@@ -2,20 +2,20 @@
 
 ## v1.17.0 → v1.18.0 (2026-11-28)
 
-**Source-compatible upgrade**: exported signatures are unchanged apart from additions, so code that compiled against v1.17.0 compiles against v1.18.0. Three contracts change (query fingerprints, pool statistics and linter rule resource lifetime) and some error positions and outputs move. Work through the checklist below; the [CHANGELOG](../CHANGELOG.md) has the full list.
+**Source-compatible upgrade**: exported signatures are unchanged apart from additions (new functions, types and struct fields), so code that compiled against v1.17.0 compiles against v1.18.0 unless it builds `dialect.Capabilities`, `ast.InsertDialectFields` or `ast.BinaryExpression` with unkeyed composite literals. Three contracts change (query fingerprints, pool statistics and linter rule resource lifetime) and some error positions and outputs move. Work through the checklist below; the [CHANGELOG](../CHANGELOG.md) has the full list.
 
 ### Why upgrade
 
 - **Faster across the board**: against v1.17.0 on the same machine, time per operation is 24% lower on geometric mean over 290 benchmarks, with none more than 5% slower. Parsing is 21-28% faster on the baseline queries, `gosqlx.Lint` 58-62% faster, `ScanSQL` 80% faster and `fingerprint.Fingerprint` 58% faster (1 allocation instead of 84).
 - **Parser fixes**: `INSERT INTO t AS u ...` target aliases, `FOR UPDATE ... LIMIT n` (PostgreSQL order), `CREATE OR REPLACE FUNCTION ... AS $$ ... $$` without a dialect, and table functions in FROM and the `<->` operator in the dialect-free parser, so `gosqlx.Lint`, fingerprinting and default LSP diagnostics stop reporting errors on valid PostgreSQL.
-- **Fingerprint v2**: a token-stream normal form that groups more queries that differ only in literals, aliases, optional keywords and repeated IN-list or VALUES rows.
+- **Fingerprint v2**: a token-stream normal form that groups more queries that differ only in literals, optional keywords (alias `AS`, join `INNER`/`OUTER`, default `ASC`) and repeated IN-list or VALUES rows. Queries that use different alias names still get different fingerprints.
 
 ### New APIs to adopt
 
 - `fingerprint.Options`, `fingerprint.Mode` (`ModeTokens`, `ModeLegacy`), `fingerprint.NormalizeWithOptions`, `fingerprint.FingerprintWithOptions`, `fingerprint.VersionOf`, `fingerprint.Version`, `fingerprint.VersionPrefix` and `fingerprint.ErrEmpty`.
 - `(*linter.Context).Nodes()` for rules that walk the cached preorder node list.
 - `dialect.Capabilities.SupportsTableFunction` and `SupportsDistanceOp`; `ast.InsertDialectFields.TableAlias` / `TableAliasQuote`; `ast.BinaryExpression.Lambda`.
-- Callers that build `dialect.Capabilities` or `ast.InsertDialectFields` with unkeyed composite literals must switch to keyed fields.
+- Callers that build `dialect.Capabilities`, `ast.InsertDialectFields` or `ast.BinaryExpression` with unkeyed composite literals must switch to keyed fields.
 
 ### Breaking changes to act on
 
@@ -27,7 +27,7 @@
 ### Behavior changes to check
 
 - [ ] **Error positions**: errors at the second word of a compound keyword (`BY` of `GROUP BY` / `ORDER BY`, `JOIN` of `LEFT JOIN`, ...) point at that word. Update tests that assert line and column.
-- [ ] **Blank input**: `parser.ValidateWithDialect` and `ValidateBytesWithDialect` return E2005 for empty or whitespace-only input, and `gosqlx.Validate` wraps it in `ErrSyntax`. Match with `errors.Is(err, gosqlx.ErrSyntax)`, not the old "empty input" text.
+- [ ] **Blank input**: `parser.ValidateWithDialect` and `ValidateBytesWithDialect` now return E2005 for empty or ASCII-whitespace-only input (they returned nil in v1.17.0), and `gosqlx.Validate` wraps E2005 or E2004 in `ErrSyntax`. Match with `errors.Is(err, gosqlx.ErrSyntax)`, not the old "empty input" text.
 - [ ] **`DetectDialect`** breaks ties in a fixed order (Oracle, Snowflake, PostgreSQL, MySQL, SQL Server, MariaDB, SQLite) instead of map order.
 - [ ] **AST slices** `Columns`, `GroupBy`, `OrderBy` and `FunctionCall.Arguments` have `len == cap`; appending reallocates. Retaining one slice of a released tree keeps its co-allocated block (up to 600 B) alive.
 - [ ] **Goroutine stacks**: a goroutine that has parsed keeps a stack of at least 16 KiB (32 KiB on Windows) until it exits or the GC shrinks it.

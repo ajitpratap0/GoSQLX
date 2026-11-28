@@ -10,10 +10,10 @@ for the full list.
 
 ### Changed
 - **Faster language server**: the bundled server picks up the v1.18.0
-  performance overhaul (allocation-light tokenizer, parser, linter and
-  security scanner), so diagnostics on large files are cheaper.
-- **Fewer false errors without a dialect**: with the default (no dialect)
-  setting, table functions in FROM (`FROM generate_series(1, 3) AS t(x)`), the
+  tokenizer and parser performance work, so diagnostics on large files are
+  cheaper (about 29% less time on a 500 KB, 3,000-statement file).
+- **Fewer false errors with the default dialect**: with the default
+  `generic` setting (which uses the dialect-free parser), table functions in FROM (`FROM generate_series(1, 3) AS t(x)`), the
   `<->` operator, `INSERT INTO t AS u`, `FOR UPDATE ... LIMIT n` and
   `CREATE OR REPLACE FUNCTION ... AS $$ ... $$` no longer report syntax errors.
 - **Error positions**: errors at the second word of a compound keyword (the
@@ -23,9 +23,10 @@ for the full list.
 - **Outline**: document symbol ranges use exact statement spans.
 
 ### Security
-- Development dependencies updated to clear npm audit advisories (`glob`,
-  `minimatch`, `@azure/identity`); the published extension has no new runtime
-  dependencies.
+- Development dependencies updated to clear npm audit advisories (`glob` 14,
+  `minimatch` 11, `@azure/msal-node` 7.2 via `@azure/identity` 4.14). No
+  runtime dependencies were added; the only runtime change is a transitive
+  bump of `@isaacs/nonrecursive-glob-match` (1.0.3 to 1.1.0).
 
 ## [1.17.0] - 2026-10-31
 

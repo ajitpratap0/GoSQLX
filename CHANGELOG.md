@@ -134,11 +134,11 @@ and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
     A noisy A/A' re-links every arm with fresh seeds before its one re-run.
     The report lists the benchmarks with under 80% estimated power to catch
     a lone +5% slowdown, and warns when the layout count cannot reach the
-    Benjamini-Hochberg level at all (matrix mode). Gate timeouts are now
-    35 minutes for the step and 45 for the job (worst case measured at
-    21.7 minutes on an EPYC 7763).
+    Benjamini-Hochberg level at all (matrix mode). Gate timeouts were raised to
+    35 minutes for the step (40 after W0-16, below) and 45 for the job
+    (worst case measured at 21.7 minutes on an EPYC 7763).
 - **Parser**: the PostgreSQL distance operator `<->` now parses when no dialect is set, in every clause position (`WHERE a <-> b`, `ORDER BY a <-> b`, the select list, `GROUP BY`). PostgreSQL already accepted it; the named dialects, including `generic`, still reject it.
-- **Parser**: SELECT now accepts a limit clause after the locking clause, the PostgreSQL order `SELECT ... ORDER BY x FOR UPDATE SKIP LOCKED LIMIT n`. After `FOR UPDATE` each of `LIMIT` / `OFFSET` / `FETCH FIRST` may appear at most once, in any order; `OFFSET` combines with either, but `LIMIT` and `FETCH` are mutually exclusive, and a limit-clause token on both sides of the locking clause is invalid — all verified against libpg_query. The SQL-standard order `LIMIT ... FOR UPDATE` was already accepted; MySQL keeps its own grammar (`FOR UPDATE ... LIMIT` stays rejected there, as MySQL puts `LIMIT` first). `SQL()` renders the clauses in canonical order, so `SELECT ... FOR UPDATE OFFSET 5 LIMIT 10` comes back as `LIMIT 10 OFFSET 5 FOR UPDATE` — valid and equivalent PostgreSQL.
+- **Parser**: with no dialect, `generic` or `postgresql`, SELECT now accepts a limit clause after the locking clause, the PostgreSQL order `SELECT ... ORDER BY x FOR UPDATE SKIP LOCKED LIMIT n`. After `FOR UPDATE` each of `LIMIT` / `OFFSET` / `FETCH FIRST` may appear at most once, in any order; `OFFSET` combines with either, but `LIMIT` and `FETCH` are mutually exclusive, and a limit-clause token on both sides of the locking clause is invalid — all verified against libpg_query. The SQL-standard order `LIMIT ... FOR UPDATE` was already accepted; The other named dialects keep rejecting `FOR UPDATE ... LIMIT`: MySQL and MariaDB put `LIMIT` first, and SQLite, Snowflake, ClickHouse, SQL Server, Oracle, BigQuery and Redshift are unchanged. `SQL()` renders the clauses in canonical order, so `SELECT ... FOR UPDATE OFFSET 5 LIMIT 10` comes back as `LIMIT 10 OFFSET 5 FOR UPDATE` — valid and equivalent PostgreSQL.
 - **Parser/AST**: INSERT now accepts the PostgreSQL target-table alias `INSERT INTO t AS u [(cols)] ...`. The alias is stored in `InsertStatement.Extras.TableAlias` (with `TableAliasQuote` for delimited identifiers, mirroring `TableNameQuote`) and rendered back by `SQL()` as `INSERT INTO t AS u`. Only the `AS` form is accepted — a bare alias without `AS` is invalid SQL for an INSERT target (real PostgreSQL rejects `INSERT INTO t u`), so `AS` in that position stays unambiguous across dialects. The MySQL row alias (`VALUES (...) AS r`) and the `INSERT ... SELECT ... FROM s AS x` source alias are unaffected. Verified against libpg_query: `INSERT INTO t AS u (a) VALUES (1)` parses, `INSERT INTO t u (a) VALUES (1)` does not.
 - **Parser**: table-valued function calls in FROM (`SELECT * FROM generate_series(1, 3) AS t(x)`) now parse when no dialect is set or the `generic` dialect is selected. The other named dialects already accepted them. Malformed calls are still rejected in every dialect.
 - **Perf gate**: adaptive layout counts size each benchmark to 80% estimated power
@@ -169,9 +169,9 @@ and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
   - Every `GOGC=off` measurement now also sets `GOMEMLIMIT` (default `64MiB`;
     override with `PERF_GOMEMLIMIT` or the `gomemlimit` dispatch input, `off`
     unsets it): `scripts/perf/ab.sh` (so `task bench:ab` and `task bench:gate`),
-    `scripts/perf/profile.sh`, `task bench:matrix` and the competitor
-    harness's `cmd/publish` (`-gomemlimit`, recorded as
-    `configs[].gomemlimit` in the results JSON). An invalid value is refused
+    `scripts/perf/profile.sh` and the competitor harness's `cmd/publish`
+    (`-gomemlimit`, recorded as `configs[].gomemlimit` in the results JSON).
+    `task bench:matrix` always uses a fixed `GOMEMLIMIT=64MiB`. An invalid value is refused
     up front instead of making every benchmark binary panic.
     Without a limit a GC-off heap only grows, so allocations land on fresh pages
     whose first-touch faults were timed and profiled; the first benchmark of
@@ -186,9 +186,9 @@ and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
     `GOMEMLIMIT` (and drops an inherited one): it gates absolute allocs/op and
     B/op only, which are exact only when no collection drains the pools.
     `docs/PERFORMANCE_METHODOLOGY.md` documents the whole method.
-  - `perf-gate.yml` and `bench-compare.yml` build with one pinned Go release,
-    `PERF_GO_VERSION` 1.26.9 (the toolchain of the recorded baselines); the
-    gate used to take 1.26.1 from `go.mod`.
+  - `perf-gate.yml` (new in this release) and `bench-compare.yml` build with
+    one pinned Go release, `PERF_GO_VERSION` 1.26.9 (the toolchain of the
+    recorded baselines), not the `go 1.26.1` line of the root `go.mod`.
   - `perf-gate.yml` profile mode adds cachegrind cache simulation (32 KiB
     8-way L1i, the Zen 3/4/5 geometry) of the gap queries: instructions, L1i
     and L1d misses per operation and the functions with the most L1i misses.
@@ -222,7 +222,8 @@ and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
 - VS Code extension: add a CI workflow that compiles, lints and runs the unit tests, and fix the lint errors and stale unit tests it surfaced.
 
 ### Performance
-- **Semantic tokens**: pooled highlighting scratch and shared case folding cut 30 KB semantic-token allocs/op by 98.9–99.0% (2,039 to 20, 1,863 to 21, 1,953 to 21), B/op by 26.0–26.8% and sec/op by 13.3–14.3% (amd64 layout-randomized gate); the new highlight golden pins output. No behaviour change. [W6-11]
+- Figures in the entries below were measured when each change landed, against the commit before it, and later changes moved several of them further. The release summary at the top of this section compares v1.17.0 with v1.18.0 directly.
+- **Semantic tokens**: pooled highlighting scratch and shared case folding cut 30 KB semantic-token allocs/op by 98.9–99.0% (2,039 to 20, 1,863 to 21, 1,953 to 21 when W6-11 landed; 13/14/14 in this release), B/op by 26.0–26.8% and sec/op by 13.3–14.3% (amd64 layout-randomized gate); the new highlight golden pins output. No behaviour change. [W6-11]
 - **Linter**: the lint pipeline uses the pooled parser and pooled dialect tokenizer; behavior is unchanged. [W6-06ab]
 - **Linter**: aliasing consistency and four visitor-based rules now reuse the cached preorder AST node list. Violations are unchanged; there is no API or behavior change. [W6-05b]
 - **Linter**: rule L007 (keyword case consistency) scans words without allocating (substring words, ASCII upper-casing into a stack buffer before the keyword lookup). Output is unchanged. On the canonical benchmarks (Apple M4, local), `BenchmarkLintRule/L007` allocates about 98% fewer objects (72565 to 1194 allocs/op) and about 97% fewer bytes, and `BenchmarkLintRW` allocates about 12.5% fewer objects. [W6-03]
@@ -262,7 +263,7 @@ and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
   (perf-gate run 43274969051, head 528b38c9, AMD EPYC 9V74, 20 layouts per
   arm, A/A' 0/52, base 1f828000) reports `Normalize` changes of -67.80%
   (simple_select, 0.32x of baseline), -53.85% (join, 0.46x) and -53.87%
-  (complex, 0.46x); allocs/op fall from 5/21/62 to 1 and B/op by 95.92%,
+  (complex, 0.46x); allocs/op fall from 5/21/62 (at that base, after W5-01/W5-02; 12/42/113 in v1.17.0) to 1 and B/op by 95.92%,
   94.22% and 93.73%; the suite geomean is -5.05% (p<0.001) with no gated
   regression. No target met the PLAN threshold (<= 0.30x) on the final head.
   Earlier runs on other runners (AMD EPYC 7763: 0.35x/0.46x/0.44x; AMD EPYC
@@ -306,7 +307,7 @@ and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
   invalid bytes were replaced with U+FFFD (3 bytes) while scanning. Valid
   UTF-8 is unaffected.
 - LSP documentSymbol outline ranges now use exact parser statement spans; see Fixed. Clients see different (correct) ranges; positions remain byte columns.
-- **Goroutine stack after a parse**: a goroutine that has parsed keeps a stack of at least 16 KiB (32 KiB on Windows, 16-32 KiB under `-race`) until it exits or the GC shrinks it; before it was 4-16 KiB depending on the statement. A Reserve call made deep inside an already-large stack (for example an LSP or JSON-RPC handler) can land the goroutine at 32 KiB, since the frame is added on top of the stack in use. Results are unchanged. [W1-04]
+- **Goroutine stack after a parse**: a goroutine that has parsed keeps a stack of at least 16 KiB (32 KiB on Windows, 16-32 KiB under `-race`) until it exits or the GC shrinks it; before it was 4-16 KiB depending on the statement. The internal stack reservation each parse entry point makes (`internal/stackgrow.Reserve`), when made deep inside an already-large stack (for example an LSP or JSON-RPC handler) can land the goroutine at 32 KiB, since the frame is added on top of the stack in use. Results are unchanged. [W1-04]
 - Compound keyword parts now have precise per-word spans across source-aware parser and model-token entry points and LSP diagnostics. `INSERT INTO t (group by) VALUES (1)` reports `expected ), got BY` at 1:22 instead of 1:16; `UPDATE t SET order by = 1` reports `expected =, got BY` at 1:20 instead of 1:14. Error codes, messages and hints are unchanged for these INSERT/UPDATE examples.
 - General rule: any error reported at the second word of a merged compound keyword (BY of GROUP BY/ORDER BY, JOIN of INNER/LEFT/RIGHT/OUTER/FULL/CROSS JOIN, SETS of GROUPING SETS) now points at that word instead of the first, with the message unchanged. For example, in postgresql and generic, `REVOKE ALL ON t FROM order\n by` now reports `expected semicolon or end of statement, got BY` at 2:2 instead of 1:22.
 - `parser.ParseBytesWithTokens` returns per-part spans for reconstructable two-word compounds, including multiline separators. Public tokenizer output remains unchanged.
@@ -316,8 +317,8 @@ and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
   - In the other non-SQLite dialects listed above, `REVOKE ALL ON t FROM order by` changes its error from `expected grantee, got ORDER` at 1:22 to `expected semicolon or end of statement, got BY` at 1:28.
   - SQLite continues to reject all three statements with `expected statement, got IDENTIFIER` at 1:1.
 - **Parser AST slices [W4-04]**: `Columns`, `GroupBy`, `OrderBy` and `FunctionCall.Arguments` now have `len == cap` (they used to carry spare capacity), so a caller that appends to them reallocates instead of writing into spare space; trees are otherwise identical (guarded by the behaviour goldens). Lifetime trade-off: because the blocks are co-allocated, retaining only `Columns`, `From` or `Arguments` of a released tree keeps the whole block (up to 600 B) alive.
-- **Dialect detection [W7-09]**: Tied positive scores now resolve in a fixed order: Oracle, Snowflake, PostgreSQL, MySQL, SQL Server, MariaDB, SQLite; previously the result depended on map iteration order. Input with only `NVL` now always returns Oracle (previously about 86% Oracle), and `TOP` with a backtick now always returns MySQL.
-- **Playground (`gosqlxLint`)**: with a non-generic dialect, a tokenizer error is now reported as `gosqlx: tokenize error: Error E1002 ...` (what the no-dialect path and gosqlx.Lint already report) instead of `gosqlx: syntax error: Error E2004 ... tokenization error: ...`. `parse_error_span` is unchanged (it already resolved to the innermost positioned error). Library `gosqlx.Lint`/`LintWithDialect` are unchanged. [W8-04]
+- **Dialect detection [W7-09]**: Tied positive scores now resolve in a fixed order: Oracle, Snowflake, PostgreSQL, MySQL, SQL Server, MariaDB, SQLite; previously the result depended on map iteration order. Input with only `NVL` now always returns Oracle (previously about 87% Oracle, otherwise Snowflake), and `TOP` with a backtick now always returns MySQL (previously about 87% SQL Server).
+- **Playground (`gosqlxLint`)**: with any explicit dialect, including `generic`, a tokenizer error is now reported as `gosqlx: tokenize error: Error E1002 ...` (what the no-dialect path and gosqlx.Lint already report) instead of `gosqlx: syntax error: Error E2004 ... tokenization error: ...`. `parse_error_span` is unchanged (it already resolved to the innermost positioned error). Library `gosqlx.Lint`/`LintWithDialect` are unchanged. [W8-04]
 - **Playground (`gosqlxLint`)**: SQL with no statements (blank, whitespace or comment-only) gets no `parse_error`, matching `gosqlx.Lint` (the linter treats it as "nothing to lint", not a syntax error). No `parse_error` on comment-only input is a maintainer-confirmed behaviour change. Library `gosqlx.Lint`/`LintWithDialect` are unchanged. The AST and Analyze tabs still report the parse error. [W8-04]
 
 ### Fixed
@@ -358,7 +359,7 @@ and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
   Server and SQLite `U&'x'` is still `U & 'x'`, and PostgreSQL still reads it
   as a Unicode-escape literal.
 - **Parser**: `CREATE OR REPLACE FUNCTION` with an `AS $$ ... $$` body now parses when no dialect is set. The generic end-of-statement scan, which the default parser and the MySQL, MariaDB and SQLite dialects use, treated the `REPLACE` of the header as a MySQL-family `REPLACE` statement and ended the `CREATE` there; a word following `OR` is now always part of the current statement (`OR REPLACE` / `OR ALTER` headers, and nothing valid ends an expression with a bare `OR`). As a result, `CREATE OR REPLACE <object>` headers are no longer split at `REPLACE` in those dialects either (for example `CREATE OR REPLACE FUNCTION ... AS $$ ... $$` under `mariadb`, which earlier failed with E2002 at `REPLACE`; MySQL and SQLite now also accept `CREATE OR REPLACE` headers for objects they do not define, such as Snowflake streams); `REPLACE INTO` still parses as a statement in the MySQL dialect.
-- **LSP documentSymbol ranges** now come from the parser's statement spans. Statements without positioned children (DROP, TRUNCATE, CREATE TABLE, ALTER TABLE, CREATE INDEX, MERGE) no longer report the range from 0:0 to the first `;`. A statement no longer extends over the statements that follow it on the same line. Range construction no longer rescans the document per statement (O(N²) → O(N) for GO-separated or long-prefix scripts). Behaviour change for LSP clients: outline ranges differ, and are now exact. Positions are still byte columns.
+- **LSP documentSymbol ranges** now come from the parser's statement spans. Statements without positioned children (DROP, TRUNCATE, CREATE TABLE, ALTER TABLE, CREATE INDEX) no longer report the range from 0:0 to the first `;`, and MERGE ranges no longer start partway through the statement at its first positioned child. A statement no longer extends over the statements that follow it on the same line. Range construction no longer rescans the document per statement (O(N²) → O(N) for GO-separated or long-prefix scripts). Behaviour change for LSP clients: outline ranges differ, and are now exact. Positions are still byte columns.
 - `gosqlxValidate` now honours its dialect argument. [W8-04]
 
 ### Security

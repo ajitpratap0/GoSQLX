@@ -6,10 +6,17 @@
 
 We release patches for security vulnerabilities. Currently supported versions:
 
-| Version | Supported          | Security Updates |
-| ------- | ------------------ | ---------------- |
-| 1.18.x  | :white_check_mark: | Active           |
-| < 1.18  | :x:                | Upgrade Required |
+| Version | Supported          | Security Updates                                  |
+| ------- | ------------------ | ------------------------------------------------- |
+| 1.18.x  | :white_check_mark: | Active                                            |
+| 1.17.x  | :warning:          | Critical and high severity fixes until 2027-02-28 |
+| < 1.17  | :x:                | Upgrade Required                                  |
+
+**Support window**: The latest minor release receives every fix. Minor
+releases can include breaking changes (see [docs/MIGRATION.md](docs/MIGRATION.md)),
+so the previous minor release keeps receiving fixes for critical and high
+severity vulnerabilities, as patch releases, for three months after its
+successor ships. After that it requires an upgrade.
 
 **Upgrade Policy**: We recommend always using the latest version for optimal security and performance.
 

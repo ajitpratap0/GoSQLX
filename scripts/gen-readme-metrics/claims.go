@@ -157,7 +157,11 @@ func parseDate(s string) (time.Time, error) {
 }
 
 func latestTagDate(version string) (string, error) {
-	out, err := exec.Command("git", "log", "-1", "--format=%cs", "v"+version).Output()
+	// Measurement dates are stamped in UTC, so read the tag's commit date in
+	// UTC too; %cs would use the committer's zone and can be a day ahead.
+	cmd := exec.Command("git", "log", "-1", "--date=format-local:%Y-%m-%d", "--format=%cd", "v"+version)
+	cmd.Env = append(os.Environ(), "TZ=UTC")
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("reading date of tag v%s: %w", version, err)
 	}

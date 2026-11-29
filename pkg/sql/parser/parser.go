@@ -18,8 +18,8 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 
+	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
 	"github.com/ajitpratap0/GoSQLX/internal/poolstats"
 	"github.com/ajitpratap0/GoSQLX/internal/stackgrow"
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -66,14 +66,12 @@ type TokenPosition struct {
 //	parser := parser.GetParser()
 //	defer parser.PutParser(parser)  // MUST return to pool
 //	ast, err := parser.Parse(tokens)
-var parserPool = sync.Pool{
-	New: func() interface{} {
-		p := &Parser{}
-		p.currentToken = &p.eof
-		p.resetDialectState()
-		return p
-	},
-}
+var parserPool = alignedpool.New(func() any {
+	p := &Parser{}
+	p.currentToken = &p.eof
+	p.resetDialectState()
+	return p
+})
 
 // GetParser returns a Parser instance from the pool.
 // The caller MUST call PutParser when done to return it to the pool.

@@ -24,6 +24,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
 	"github.com/ajitpratap0/GoSQLX/internal/poolstats"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/internal/astrelease"
@@ -183,18 +184,16 @@ var (
 	}
 
 	// AST node pools
-	astPool = sync.Pool{
-		New: func() interface{} {
-			// One allocation holds the AST and backing arrays covering the
-			// parser's 1-2 statement estimate, so a fresh AST needs no further
-			// allocation; ReleaseAST keeps any grown capacity.
-			b := &astBlock{}
-			b.ast.Statements = b.stmts[:0]
-			b.ast.StatementStarts = b.starts[:0]
-			b.ast.StatementEnds = b.ends[:0]
-			return &b.ast
-		},
-	}
+	astPool = alignedpool.New(func() any {
+		// One allocation holds the AST and backing arrays covering the
+		// parser's 1-2 statement estimate, so a fresh AST needs no further
+		// allocation; ReleaseAST keeps any grown capacity.
+		b := &astBlock{}
+		b.ast.Statements = b.stmts[:0]
+		b.ast.StatementStarts = b.starts[:0]
+		b.ast.StatementEnds = b.ends[:0]
+		return &b.ast
+	})
 
 	// Statement pools
 	selectStmtPool = sync.Pool{

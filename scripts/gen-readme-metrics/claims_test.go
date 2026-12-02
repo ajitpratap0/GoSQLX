@@ -107,6 +107,7 @@ func TestRunClaimsMissingCompareResults(t *testing.T) {
 	if out, err := exec.Command("git", "tag", "v0.0.1").CombinedOutput(); err != nil {
 		t.Fatalf("git tag: %v: %s", err, out)
 	}
+	writeParseFixtures(t)
 	problems, err := runClaims(testMetrics, "0.0.1", "", false)
 	if err != nil {
 		t.Fatal(err)

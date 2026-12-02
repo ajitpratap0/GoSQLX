@@ -1,7 +1,8 @@
 name: Claims Drift and Signals
 
 # Weekly and pull-request checks that public claims (GitHub About text, llms.txt,
-# README block) match scripts/gen-readme-metrics/metrics.json and benchmark
+# README block, the website's parse benchmarks and performance_baselines.json)
+# match scripts/gen-readme-metrics/metrics.json and benchmark
 # data is anchored to the latest release tag. Also logs weekly GitHub
 # signals (stars, traffic, referrers) to a tracking issue.
 #
@@ -21,6 +22,8 @@ on:
       - 'scripts/gen-readme-metrics/**'
       - 'benchmarks/compare/results/**'
       - 'llms.txt'
+      - 'website/src/data/metrics.ts'
+      - 'performance_baselines.json'
       - '.github/workflows/claims-drift.yml'
       - 'website/src/data/competitor-benchmarks.json'
   schedule:

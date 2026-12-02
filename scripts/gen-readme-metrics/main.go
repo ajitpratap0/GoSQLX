@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,7 +160,7 @@ func runWithArgs(args []string) error {
 	versionFlag := flags.String("version", "", "release version without leading v (default: latest git tag)")
 	claims := flags.Bool("claims", false, "check llms.txt, the About text and benchmark freshness against metrics.json instead of the README blocks")
 	about := flags.String("about", "", "with --claims: the GitHub About (repository description) text to verify")
-	record := flags.String("record", "", "record parse benchmark output from a raw go test output file")
+	record := flags.String("record", "", "record parse benchmark output from a raw go test output file into metrics.json, "+siteMetricsPath+" and "+baselinesPath)
 	tag := flags.String("tag", "", "with --record: release tag to measure (vX.Y.Z)")
 	hardware := flags.String("hardware", "", "with --record: CPU model")
 	goVersion := flags.String("go-version", "", "with --record: Go major.minor version")
@@ -218,12 +217,12 @@ func runWithArgs(args []string) error {
 		if err != nil {
 			return fmt.Errorf("reading benchmark output %s: %w", *record, err)
 		}
-		samples, err := parseBaseline(benchOutput, "SimpleSelect")
+		medians, runs, err := parseMedians(benchOutput)
 		if err != nil {
 			return err
 		}
-		m.ParseNsPerOp = int(math.Round(median(samples)))
-		m.Runs = len(samples)
+		m.ParseNsPerOp = medians["SimpleSelect"]
+		m.Runs = runs
 		m.MeasuredAt = measuredAt
 		m.MeasuredTag = *tag
 		m.Hardware = strings.TrimSpace(*hardware)
@@ -233,15 +232,39 @@ func runWithArgs(args []string) error {
 			return fmt.Errorf("encoding metrics.json: %w", err)
 		}
 		encoded = append(encoded, '\n')
-		if err := os.WriteFile("scripts/gen-readme-metrics/metrics.json", encoded, 0o644); err != nil {
-			return fmt.Errorf("writing metrics.json: %w", err)
+		// Rewrite every target in memory first, so a format mismatch in one
+		// file leaves all of them untouched.
+		site, err := os.ReadFile(siteMetricsPath)
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", siteMetricsPath, err)
+		}
+		newSite, err := recordSite(string(site), medians, runs, m.Hardware, m.GoVersion, m.MeasuredTag, measuredAt)
+		if err != nil {
+			return err
+		}
+		baselines, err := os.ReadFile(baselinesPath)
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", baselinesPath, err)
+		}
+		newBaselines, err := recordBaselines(string(baselines), medians, runs, m.Hardware, m.MeasuredTag, measuredAt)
+		if err != nil {
+			return err
+		}
+		for _, w := range []struct {
+			path string
+			data []byte
+		}{
+			{"scripts/gen-readme-metrics/metrics.json", encoded},
+			{siteMetricsPath, []byte(newSite)},
+			{baselinesPath, []byte(newBaselines)},
+		} {
+			if err := os.WriteFile(w.path, w.data, 0o644); err != nil {
+				return fmt.Errorf("writing %s: %w", w.path, err)
+			}
 		}
 		fmt.Println("Sub-benchmark\tMedian (ns/op)\tRuns")
-		for _, sub := range []string{"SimpleSelect", "ComplexQuery", "WindowFunction", "CTE", "INSERT"} {
-			values, err := parseBaseline(benchOutput, sub)
-			if err == nil {
-				fmt.Printf("%s\t%.0f\t%d\n", sub, median(values), len(values))
-			}
+		for _, c := range parseCases {
+			fmt.Printf("%s\t%d\t%d\n", c.sub, medians[c.sub], runs)
 		}
 	}
 

@@ -128,7 +128,13 @@ func TestRecordRewritesMetrics(t *testing.T) {
 	if err := os.WriteFile("doc.go", []byte("// v1.2.3: fixture\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("raw.txt", []byte("BenchmarkPerformanceBaseline/SimpleSelect-10 100 2 ns/op\nBenchmarkPerformanceBaseline/SimpleSelect-10 100 3 ns/op\nBenchmarkPerformanceBaseline/ComplexQuery-10 100 20 ns/op\n"), 0o644); err != nil {
+	writeParseFixtures(t)
+	raw := "BenchmarkPerformanceBaseline/SimpleSelect-10 100 2 ns/op\nBenchmarkPerformanceBaseline/SimpleSelect-10 100 3 ns/op\n" +
+		"BenchmarkPerformanceBaseline/ComplexQuery-10 100 20 ns/op\nBenchmarkPerformanceBaseline/ComplexQuery-10 100 21 ns/op\n" +
+		"BenchmarkPerformanceBaseline/WindowFunction-10 100 10 ns/op\nBenchmarkPerformanceBaseline/WindowFunction-10 100 11 ns/op\n" +
+		"BenchmarkPerformanceBaseline/CTE-10 100 12 ns/op\nBenchmarkPerformanceBaseline/CTE-10 100 13 ns/op\n" +
+		"BenchmarkPerformanceBaseline/INSERT-10 100 4 ns/op\nBenchmarkPerformanceBaseline/INSERT-10 100 5 ns/op\n"
+	if err := os.WriteFile("raw.txt", []byte(raw), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"--record", "raw.txt", "--tag", "v1.2.3", "--hardware", "Test CPU", "--go-version", "1.27", "--date", "2026-11-03", "--version", "1.2.3"}
@@ -155,6 +161,24 @@ func TestRecordRewritesMetrics(t *testing.T) {
 	}
 	if strings.Contains(string(gotReadme), "old table") || !strings.Contains(string(gotReadme), "3 ns parse latency") {
 		t.Fatalf("README metrics block was not rewritten: %s", gotReadme)
+	}
+	gotSite, err := os.ReadFile(siteMetricsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"nsPerOp: 3,", "nsPerOp: 21,", "nsPerOp: 11,", "nsPerOp: 13,", "nsPerOp: 5,", "measuredOn: '2026-11-03'", "hardware: 'Test CPU'", "goVersion: 'Go 1.27'", "median of 2 runs at v1.2.3, measured 2026-11-03"} {
+		if !strings.Contains(string(gotSite), want) {
+			t.Errorf("%s missing %q:\n%s", siteMetricsPath, want, gotSite)
+		}
+	}
+	gotBase, err := os.ReadFile(baselinesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"updated": "2026-11-03"`, `"~3 ns/op on Test CPU (median of 2 runs at v1.2.3, measured 2026-11-03); ~467-918`, `"~21 ns/op on Test CPU`} {
+		if !strings.Contains(string(gotBase), want) {
+			t.Errorf("%s missing %q:\n%s", baselinesPath, want, gotBase)
+		}
 	}
 	badArgs := []string{"--record", "raw.txt", "--tag", "1.2.3", "--hardware", "Test CPU", "--go-version", "1.27", "--date", "2026-11-03", "--version", "1.2.3"}
 	if err := runWithArgs(badArgs); err == nil || !strings.Contains(err.Error(), "tag") {

@@ -16,8 +16,8 @@ package tokenizer
 
 import (
 	"bytes"
-	"sync"
 
+	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
 	"github.com/ajitpratap0/GoSQLX/internal/poolstats"
 	"github.com/ajitpratap0/GoSQLX/pkg/metrics"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -54,15 +54,13 @@ const maxRetainedTokBuf = 4096
 //   - 60-80% reduction in allocations
 //   - 95%+ pool hit rate in production workloads
 //   - Zero-allocation instance reuse when pool is warm
-var tokenizerPool = sync.Pool{
-	New: func() interface{} {
-		t, err := New()
-		if err != nil {
-			panic("gosqlx: failed to initialize tokenizer pool: " + err.Error())
-		}
-		return t
-	},
-}
+var tokenizerPool = alignedpool.New(func() any {
+	t, err := New()
+	if err != nil {
+		panic("gosqlx: failed to initialize tokenizer pool: " + err.Error())
+	}
+	return t
+})
 
 // GetTokenizer retrieves a Tokenizer instance from the pool.
 //

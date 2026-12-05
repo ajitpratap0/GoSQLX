@@ -13,7 +13,8 @@ name: Glama MCP Server Sync
 #     4. Select any request to glama.ai → Headers → copy the full Cookie header value
 #     5. Add it as a repo secret: Settings → Secrets and variables → Actions → New secret
 #        Name: GLAMA_SESSION_COOKIE
-#   The cookie expires periodically. When builds start failing with "auth failed",
+#   The cookie expires periodically. When it does, the run passes with a warning
+#   and the job summary lists the manual Glama steps; to restore automation,
 #   repeat the steps above to refresh the secret.
 
 # GoReleaser publishes releases with GITHUB_TOKEN, and events created with
@@ -87,7 +88,25 @@ jobs:
             exit 1
           fi
           export COMMIT_SHA
+          # Glama's public API is read-only, so builds and releases can only be
+          # driven through the session-authenticated admin UI. When the cookie is
+          # missing or expired, leave exact manual steps instead of failing the run.
+          manual_steps() {
+            {
+              echo "## Glama: publish ${RELEASE_TAG} manually"
+              echo ""
+              echo "$1"
+              echo ""
+              echo "1. Sign in at https://glama.ai and open https://glama.ai/mcp/servers/ajitpratap0/GoSQLX/admin/dockerfile"
+              echo "2. Set **Pinned commit SHA** to \`${COMMIT_SHA}\` and click **Build**."
+              echo "3. When the test reports **success**, click **Create Release**, set **Version** to \`${RELEASE_TAG#v}\` (Glama pre-fills a guess) and publish."
+              echo ""
+              echo "To automate step 2 again, refresh the \`GLAMA_SESSION_COOKIE\` secret (see the header of glama-sync.yml)."
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          export -f manual_steps
           if [ -z "$GLAMA_SESSION_COOKIE" ]; then
+            manual_steps "GLAMA_SESSION_COOKIE is not set, so the build was not triggered."
             echo "::warning::GLAMA_SESSION_COOKIE not set — skipping Glama build trigger."
             echo ""
             echo "One-time setup to enable automatic Glama builds on each release:"
@@ -168,9 +187,11 @@ jobs:
               print("::error::Glama returned a malformed build redirect.")
               sys.exit(1)
           if any(x in target.path.lower() for x in ("sign-up", "sign_up", "login", "auth")):
-              print("::error::Glama auth failed — GLAMA_SESSION_COOKIE is expired or invalid.")
-              print("Refresh: DevTools → Network → copy Cookie header → update GLAMA_SESSION_COOKIE secret.")
-              sys.exit(1)
+              print("::warning::Glama auth failed — GLAMA_SESSION_COOKIE is expired or invalid. "
+                    "Manual steps are in the job summary.")
+              import subprocess
+              subprocess.run(["bash", "-c", 'manual_steps "GLAMA_SESSION_COOKIE is expired or invalid, so the build was not triggered."'], check=True)
+              sys.exit(0)
 
           prefix = "/mcp/servers/ajitpratap0/GoSQLX/admin/dockerfile/tests/"
           valid_path = target.path.startswith(prefix) and target.path != prefix
@@ -186,4 +207,10 @@ jobs:
               sys.exit(1)
 
           print(f"Glama build triggered for {tag} (pinned to {sha[:8]})")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(
+                  f"## Glama: build triggered for {tag}\n\n"
+                  f"When https://glama.ai{build_path} reports **success**, click **Create Release**, "
+                  f"set **Version** to `{tag.lstrip('v')}` (Glama pre-fills a guess) and publish.\n"
+              )
           PYEOF

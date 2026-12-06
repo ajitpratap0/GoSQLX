@@ -150,7 +150,12 @@ jobs:
         with:
           go-version: ${{ env.PERF_GO_VERSION }}
           check-latest: false
-          cache-dependency-path: go.sum
+          # No Go cache: this job can check out an arbitrary revision
+          # (inputs.head), and a cache saved from it would land in the
+          # default branch's scope and be restored by later trusted runs
+          # (CodeQL actions/cache-poisoning). The cost is a module
+          # download and a cold build, small next to the timed runs.
+          cache: false
 
       - name: Install instruction counters (best effort)
         continue-on-error: true
@@ -323,7 +328,12 @@ jobs:
         with:
           go-version: ${{ env.PERF_GO_VERSION }}
           check-latest: false
-          cache-dependency-path: go.sum
+          # No Go cache: this job can check out an arbitrary revision
+          # (inputs.head), and a cache saved from it would land in the
+          # default branch's scope and be restored by later trusted runs
+          # (CodeQL actions/cache-poisoning). The cost is a module
+          # download and a cold build, small next to the timed runs.
+          cache: false
 
       - name: Install perf and valgrind (best effort)
         continue-on-error: true

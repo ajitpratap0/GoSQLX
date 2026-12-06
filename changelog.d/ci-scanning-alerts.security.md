@@ -1,0 +1,2 @@
+- CI: the perf-gate workflow no longer uses the Go cache, so a manually dispatched run on an arbitrary revision cannot poison the cache that default-branch runs restore (CodeQL `actions/cache-poisoning`).
+- CI: the Python test and release workflows install their tools from hash-pinned requirement files (OpenSSF Scorecard Pinned-Dependencies).

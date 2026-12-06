@@ -238,7 +238,7 @@ jobs:
 
       - name: Build sdist
         run: |
-          python -m pip install --upgrade build twine
+          python -m pip install --require-hashes -r python/requirements-build.txt
           python -m build --sdist --outdir dist python
           python -m twine check --strict dist/*
 

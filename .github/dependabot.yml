@@ -65,3 +65,31 @@ updates:
         update-types:
           - "minor"
           - "patch"
+
+  # Hash-pinned Python test/build tooling for the pygosqlx workflows
+  - package-ecosystem: "pip"
+    directory: "/python"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "03:00"
+      timezone: "America/New_York"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "ajitpratap0"
+    assignees:
+      - "ajitpratap0"
+    labels:
+      - "dependencies"
+      - "automated"
+      - "python"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    groups:
+      python-tooling:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

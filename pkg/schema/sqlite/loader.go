@@ -121,25 +121,20 @@ func (l *Loader) listTables(db *sql.DB) ([]string, error) {
 	return names, nil
 }
 
-// tableSource returns the FROM-clause source of table names for the pragma
-// table-valued functions: the single table tableName (as a bound parameter),
-// or every user table when tableName is empty. The returned SQL is constant.
-func tableSource(tableName string) (string, []any) {
-	if tableName != "" {
-		return `(SELECT ? AS name)`, []any{tableName}
-	}
-	return `(SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%')`, nil
-}
+// tableSource selects a single bound table name when supplied, otherwise
+// all user tables. Keep the SQL itself constant for every caller.
+const tableSource = `(SELECT ?1 AS name WHERE ?1 <> ''
+	UNION ALL SELECT name FROM sqlite_master
+	WHERE ?1 = '' AND type='table' AND name NOT LIKE 'sqlite_%')`
 
 // loadColumns returns columns grouped by table name, in ordinal order.
 // An empty tableName loads every user table.
 func (l *Loader) loadColumns(db *sql.DB, tableName string) (map[string][]dbschema.Column, error) {
-	src, args := tableSource(tableName)
 	rows, err := db.Query(`
 		SELECT m.name, p.cid, p.name, p.type, p."notnull", p.dflt_value, p.pk
-		FROM `+src+` m
+		FROM `+tableSource+` m
 		JOIN pragma_table_info(m.name) p
-		ORDER BY m.name, p.cid`, args...)
+		ORDER BY m.name, p.cid`, tableName)
 	if err != nil {
 		return nil, fmt.Errorf("load columns: %w", err)
 	}
@@ -174,13 +169,12 @@ func (l *Loader) loadColumns(db *sql.DB, tableName string) (map[string][]dbschem
 // loadIndexes returns indexes grouped by table name, in index_list order, with
 // each index's columns in key order. An empty tableName loads every user table.
 func (l *Loader) loadIndexes(db *sql.DB, tableName string) (map[string][]dbschema.Index, error) {
-	src, args := tableSource(tableName)
 	rows, err := db.Query(`
 		SELECT m.name, il.name, il."unique", ii.name -- NULL for expression columns
-		FROM `+src+` m
+		FROM `+tableSource+` m
 		JOIN pragma_index_list(m.name) il
 		JOIN pragma_index_info(il.name) ii
-		ORDER BY m.name, il.seq, ii.seqno`, args...)
+		ORDER BY m.name, il.seq, ii.seqno`, tableName)
 	if err != nil {
 		return nil, fmt.Errorf("load indexes: %w", err)
 	}
@@ -219,14 +213,13 @@ func (l *Loader) loadIndexes(db *sql.DB, tableName string) (map[string][]dbschem
 // loadForeignKeys returns foreign keys grouped by table name, in id order,
 // with columns in sequence order. An empty tableName loads every user table.
 func (l *Loader) loadForeignKeys(db *sql.DB, tableName string) (map[string][]dbschema.ForeignKey, error) {
-	src, args := tableSource(tableName)
 	rows, err := db.Query(`
 		SELECT m.name, f.id, f."table", f."from",
 			COALESCE(f."to", (SELECT p.name FROM pragma_table_info(f."table") p WHERE p.pk = f.seq + 1)),
 			f.on_update, f.on_delete
-		FROM `+src+` m
+		FROM `+tableSource+` m
 		JOIN pragma_foreign_key_list(m.name) f
-		ORDER BY m.name, f.id, f.seq`, args...)
+		ORDER BY m.name, f.id, f.seq`, tableName)
 	if err != nil {
 		return nil, fmt.Errorf("load fks: %w", err)
 	}

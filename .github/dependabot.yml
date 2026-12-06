@@ -30,13 +30,6 @@ updates:
         update-types:
           - "minor"
           - "patch"
-    # Separate major version updates
-    versioning-strategy: increase
-    # Ignore specific dependencies if needed
-    ignore:
-      # Example: ignore specific major versions
-      # - dependency-name: "github.com/example/package"
-      #   update-types: ["version-update:semver-major"]
 
   # GitHub Actions dependency updates
   - package-ecosystem: "github-actions"

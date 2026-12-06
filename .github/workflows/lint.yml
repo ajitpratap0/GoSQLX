@@ -42,7 +42,7 @@ jobs:
       run: go vet ./...
     
     - name: Run staticcheck
-      uses: dominikh/staticcheck-action@ba605356b4b29a60e87ab9404b712f3461e566dc # v1.3.0
+      uses: dominikh/staticcheck-action@9716614d4101e79b4340dd97b10e54d68234e431 # v1.4.1
       with:
         version: "latest"
         install-go: false

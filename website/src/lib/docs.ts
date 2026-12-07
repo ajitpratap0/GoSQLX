@@ -162,6 +162,16 @@ function docsFileMap(): Map<string, string> {
 }
 
 /**
+ * Site route for a repo-root-relative path (e.g. `docs/MCP_GUIDE.md`) when the docs
+ * sidebar serves that file, else null. Used for links from outside docs/ (CHANGELOG.md).
+ */
+export function docRouteForRepoPath(repoPath: string): string | null {
+  if (!repoPath.startsWith('docs/')) return null;
+  const slug = docsFileMap().get(repoPath.slice('docs/'.length));
+  return slug ? `/docs/${slug}/` : null;
+}
+
+/**
  * Resolve a relative link written for GitHub (e.g. `../api/ast.md#visitor-pattern`)
  * from the doc at `fromFile` (relative to docs/). Docs pages map to their site URL;
  * anything else in the repo maps to its GitHub URL. Absolute and in-page links are

@@ -42,6 +42,36 @@ func sample(keep bool, mutate func(row, col string, idx int, out string) string)
 	return g
 }
 
+func TestCommittedGoldenRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	g := sample(false, nil)
+	files, name, err := g.openCommitted(root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := g.Render()
+	if err := files.WriteFile(name, []byte(want), 0o644); err != nil {
+		_ = files.Close()
+		t.Fatal(err)
+	}
+	if err := files.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	files, name, err = g.openCommitted(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = files.Close() })
+	got, err := files.ReadFile(name)
+	if err != nil || string(got) != want {
+		t.Fatalf("read committed fixture: %v; content matches: %v", err, string(got) == want)
+	}
+	if _, err := os.Stat(g.Path(root)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRenderIsSortedCompactAndOrderIndependent(t *testing.T) {
 	got := sample(false, nil).Render()
 	lines := strings.Split(strings.TrimSpace(got), "\n")

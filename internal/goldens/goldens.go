@@ -210,6 +210,31 @@ func (g *Golden) Path(root string) string {
 	return filepath.Join(root, filepath.FromSlash(Dir), g.name+".sha256")
 }
 
+// openCommitted anchors fixture access to testdata/goldens while preserving
+// the regular permissions of the hashes that are committed to the repository.
+func (g *Golden) openCommitted(root string, create bool) (*os.Root, string, error) {
+	name := g.name + ".sha256"
+	if g.name == "" || !filepath.IsLocal(name) || strings.ContainsAny(name, "/\\") {
+		return nil, "", fmt.Errorf("invalid golden file stem %q", g.name)
+	}
+	repo, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = repo.Close() }()
+	dir := filepath.FromSlash(Dir)
+	if create {
+		if err := repo.MkdirAll(dir, 0o755); err != nil {
+			return nil, "", err
+		}
+	}
+	files, err := repo.OpenRoot(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	return files, name, nil
+}
+
 // Check compares the recorded outputs with the committed golden file, or
 // rewrites it under -goldens.update. It also writes the -goldens.dump tree.
 func (g *Golden) Check(t testing.TB) {
@@ -224,18 +249,19 @@ func (g *Golden) Check(t testing.TB) {
 		}
 	}
 	got := g.Render()
-	path := g.Path(root)
+	files, name, err := g.openCommitted(root, *update)
+	if err != nil {
+		t.Fatalf("goldens: %v\nGenerate it with: go test -run %s ./<pkg> -args -goldens.update (or task goldens:update)", err, t.Name())
+	}
+	defer func() { _ = files.Close() }()
 	if *update {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := files.WriteFile(name, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("goldens: wrote %s (%d rows)", path, len(g.rows))
+		t.Logf("goldens: wrote %s (%d rows)", g.Path(root), len(g.rows))
 		return
 	}
-	want, err := os.ReadFile(path)
+	want, err := files.ReadFile(name)
 	if err != nil {
 		t.Fatalf("goldens: %v\nGenerate it with: go test -run %s ./<pkg> -args -goldens.update (or task goldens:update)", err, t.Name())
 	}

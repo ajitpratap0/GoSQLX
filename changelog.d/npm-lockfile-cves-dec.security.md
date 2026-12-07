@@ -1,0 +1,1 @@
+- Website and VS Code extension: update locked `cross-spawn` to 7.1.2 (GHSA-ghv9-86vm-4v8m), `terser` past GHSA-6jpm-p5cq-9q44, and the website's `minimatch` to 11.0.10 (GHSA-3924-r96c-gp9w).

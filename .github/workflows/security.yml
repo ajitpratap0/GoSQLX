@@ -39,9 +39,15 @@ jobs:
       - name: Install pinned GoSec
         shell: bash
         env:
+          # Update the release and checksum together; Dependabot does not track this archive.
+          # 2.29.0 was the scanner binary used by the v2.30.0 action.
           GOSEC_VERSION: '2.29.0'
           GOSEC_SHA256: '6431b119741c1f4a50fdfcf94e782e16b9e642afc8c7fa9b5d39d48bf3003095'
         run: |
+          if [[ "$(uname -s)/$(uname -m)" != Linux/x86_64 ]]; then
+            echo "::error::The pinned GoSec archive requires a Linux x86-64 runner."
+            exit 1
+          fi
           archive="gosec_${GOSEC_VERSION}_linux_amd64.tar.gz"
           scan_dir="$(mktemp -d "$RUNNER_TEMP/gosec.XXXXXX")"
           cd "$scan_dir"

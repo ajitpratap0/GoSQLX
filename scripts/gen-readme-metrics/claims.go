@@ -92,12 +92,13 @@ func checkMeasuredTag(measuredTag, version string) []string {
 	return nil
 }
 
-var stableReleaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+// The default picks a stable release, but --version can name a prerelease.
+var releaseTagPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
 
 func releaseTagCommit(version string) (sha, date string, err error) {
 	tag := "v" + strings.TrimPrefix(version, "v")
-	if !stableReleaseTag.MatchString(tag) {
-		return "", "", fmt.Errorf("invalid release tag %q (expected vX.Y.Z)", tag)
+	if !releaseTagPattern.MatchString(tag) {
+		return "", "", fmt.Errorf("invalid release tag %q (expected a version tag such as v1.2.3 or v1.2.3-rc.1)", tag)
 	}
 	// Resolve the exact tag, including annotated tags, instead of letting
 	// Git choose between a tag and a same-named branch. Use one commit for

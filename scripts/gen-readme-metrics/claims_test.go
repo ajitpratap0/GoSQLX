@@ -112,11 +112,14 @@ func TestRunClaimsMissingCompareResults(t *testing.T) {
 	if out, err := exec.Command("git", "-c", "tag.gpgSign=false", "tag", "-am", "annotated", "v0.0.2").CombinedOutput(); err != nil {
 		t.Fatalf("git tag: %v: %s", err, out)
 	}
+	if out, err := exec.Command("git", "tag", "v0.0.3-rc.1+build.7").CombinedOutput(); err != nil {
+		t.Fatalf("git tag: %v: %s", err, out)
+	}
 	wantSHA, err := exec.Command("git", "rev-parse", "HEAD").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []string{"0.0.1", "v0.0.2"} {
+	for _, version := range []string{"0.0.1", "v0.0.2", "v0.0.3-rc.1+build.7"} {
 		sha, date, err := releaseTagCommit(version)
 		if err != nil || sha != strings.TrimSpace(string(wantSHA)) || date != "2026-01-01" {
 			t.Fatalf("releaseTagCommit(%q) = (%q, %q, %v), want HEAD and UTC date 2026-01-01", version, sha, date, err)

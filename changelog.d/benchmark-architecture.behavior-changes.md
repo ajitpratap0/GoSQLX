@@ -1,0 +1,1 @@
+- The benchmark baseline tool now accepts Go architecture names for `-arch` and rejects path-like or custom labels.

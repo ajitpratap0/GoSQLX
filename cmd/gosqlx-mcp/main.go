@@ -43,6 +43,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -123,6 +124,9 @@ func runHTTP() error {
 	if msg := sharedClientIPWarning(cfg); msg != "" {
 		log.Print(msg)
 	}
+	if msg := unauthenticatedExposureWarning(cfg); msg != "" {
+		log.Print(msg)
+	}
 	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return fmt.Errorf("server error: %w", err)
 	}
@@ -187,6 +191,27 @@ func sharedClientIPWarning(cfg *gosqlxmcp.Config) string {
 		"If this server runs behind a reverse proxy or load balancer, every client shares the proxy's " +
 		"rate-limit bucket and per-client GET (SSE) stream cap. Set GOSQLX_MCP_TRUSTED_PROXY_HEADER " +
 		"or GOSQLX_MCP_TRUSTED_PROXY_HOPS (see docs/MCP_GUIDE.md, \"Client IP and reverse proxies\")."
+}
+
+// unauthenticatedExposureWarning returns the startup warning logged when the
+// server binds a non-loopback address without a bearer token (for example the
+// container image, which listens on 0.0.0.0), or "" otherwise.
+func unauthenticatedExposureWarning(cfg *gosqlxmcp.Config) string {
+	if cfg.AuthEnabled() || isLoopbackHost(cfg.Host) {
+		return ""
+	}
+	return "gosqlx-mcp: warning: listening on " + cfg.Host + " without authentication; anyone who can reach " +
+		"this port can call the tools. Set GOSQLX_MCP_AUTH_TOKEN, or publish the port on loopback only " +
+		"(e.g. docker run -p 127.0.0.1:8080:8080)."
+}
+
+// isLoopbackHost reports whether host is "localhost" or a loopback IP literal.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
 }
 
 // newMux builds the HTTP routes:

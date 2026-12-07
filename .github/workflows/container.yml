@@ -1,0 +1,223 @@
+name: Container image
+
+# Builds the gosqlx-mcp image from ./Dockerfile and publishes it to
+# ghcr.io/ajitpratap0/gosqlx-mcp for linux/amd64 and linux/arm64 with build
+# provenance and an SBOM. The Dockerfile cross-compiles on the runner's
+# platform, so no QEMU emulation is needed.
+#
+# - pull_request touching the image inputs: build and smoke-test only.
+# - workflow_dispatch from main: publish an existing release tag. release.yml
+#   dispatches this after GoReleaser succeeds (so the release tests gate the
+#   image) with latest=true for stable tags. A manual dispatch can backfill or
+#   re-publish a tag; leave `latest` off unless the tag is the newest stable
+#   release, or `latest` and X.Y move backwards.
+#   Only tags whose Dockerfile cross-compiles (releases after v1.18.0) build.
+#
+# No build cache is used: a dispatch checks out a caller-chosen tag, and a
+# cache saved from it would be restored by later default-branch runs
+# (CodeQL actions/cache-poisoning). The build is a single small Go binary.
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'go.mod'
+      - 'go.sum'
+      - 'cmd/gosqlx-mcp/**'
+      - 'pkg/**'
+      - '.github/workflows/container.yml'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to publish (vX.Y.Z or vX.Y.Z-pre; releases after v1.18.0)'
+        required: true
+      latest:
+        description: 'Also move the X.Y and latest tags (only for the newest stable release)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.event.pull_request.number || inputs.tag }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/ajitpratap0/gosqlx-mcp
+
+jobs:
+  smoke:
+    name: Build and smoke-test gosqlx-mcp image
+    # Publishing runs only from main's copy of this workflow.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      moving: ${{ steps.tag.outputs.moving }}
+    steps:
+      - name: Resolve tag
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_LATEST: ${{ inputs.latest }}
+        run: |
+          [ "$EVENT" = workflow_dispatch ] || exit 0
+          tag=$INPUT_TAG
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::the tag input is not a release tag (vX.Y.Z or vX.Y.Z-pre)"
+            exit 1
+          fi
+          moving=false
+          if [[ "$INPUT_LATEST" = true && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            moving=true
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "moving=$moving"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # refs/tags/ so a dispatch can only build an existing tag, not a branch or SHA.
+          ref: ${{ steps.tag.outputs.tag && format('refs/tags/{0}', steps.tag.outputs.tag) || '' }}
+          persist-credentials: false
+
+      - name: Check the tag can be published
+        if: steps.tag.outputs.tag
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          if ! grep -q 'BUILDPLATFORM' Dockerfile; then
+            echo "::error::this tag's Dockerfile predates multi-arch publishing (releases after v1.18.0 only)"
+            exit 1
+          fi
+          src="$(sed -n 's/^const Version = "\([^"]*\)".*/\1/p' pkg/gosqlx/gosqlx.go)"
+          if [ "$VERSION" != "$src" ]; then
+            echo "::error::tag version $VERSION does not match gosqlx.Version $src"
+            exit 1
+          fi
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build for smoke test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: gosqlx-mcp:smoke
+          provenance: false
+
+      # The image must serve MCP over HTTP and stdio and carry the registry
+      # label before anything is published.
+      - name: Smoke test
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker run -d --name mcp -p 127.0.0.1:8080:8080 gosqlx-mcp:smoke
+          trap 'docker logs mcp || true; docker rm -f mcp >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if health=$(curl -fsS http://127.0.0.1:8080/health); then break; fi
+            sleep 1
+          done
+          echo "health: ${health:-<none>}"
+          jq -e '.status == "ok" and .tools > 0' <<< "$health" > /dev/null
+          if [ -n "$VERSION" ]; then
+            jq -e --arg v "$VERSION" '.version == $v' <<< "$health" > /dev/null
+          fi
+          label=$(docker inspect -f '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' gosqlx-mcp:smoke)
+          [ "$label" = "$(jq -r .name server.json)" ] || { echo "::error::MCP label '$label' != server.json name"; exit 1; }
+          init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}'
+          # head closes the pipe after one line; ignore the resulting SIGPIPE and check the reply instead.
+          reply=$(printf '%s\n' "$init" | timeout 20 docker run -i --rm gosqlx-mcp:smoke --stdio | head -n 1) || true
+          echo "stdio: $reply"
+          jq -e '.id == 1 and .result.serverInfo != null' <<< "$reply" > /dev/null
+
+  publish:
+    name: Publish gosqlx-mcp image
+    needs: smoke
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write      # push to ghcr.io
+      id-token: write      # sign the provenance attestation
+      attestations: write  # store it on the repository
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ needs.smoke.outputs.tag }}
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.smoke.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.smoke.outputs.tag }},enable=${{ needs.smoke.outputs.moving }}
+            type=raw,value=latest,enable=${{ needs.smoke.outputs.moving }}
+          flavor: |
+            latest=false
+          labels: |
+            org.opencontainers.image.title=gosqlx-mcp
+            org.opencontainers.image.description=GoSQLX MCP server: SQL validation, formatting, parsing, linting and security analysis for AI assistants
+            org.opencontainers.image.version=${{ needs.smoke.outputs.version }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Summary
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          {
+            echo "### Published \`$IMAGE\`"
+            echo
+            echo "Digest: \`$DIGEST\`"
+            echo
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+            echo
+            echo "Verify: \`gh attestation verify oci://$IMAGE@$DIGEST --repo $GITHUB_REPOSITORY\`"
+          } >> "$GITHUB_STEP_SUMMARY"

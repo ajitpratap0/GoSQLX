@@ -1,5 +1,6 @@
 import { ImageResponse } from 'next/og';
 import { PROJECT } from '@/data/metrics';
+import MARK from '@/components/brand/mark.json';
 
 export const OG_SIZE = { width: 1200, height: 630 } as const;
 
@@ -36,7 +37,15 @@ export function renderOgCard({ eyebrow, title, subtitle, stat }: OgCardInput): I
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', fontSize: 40, fontWeight: 700, letterSpacing: -1 }}>GoSQLX</div>
+          <div style={{ display: 'flex', alignItems: 'center', fontSize: 40, fontWeight: 700, letterSpacing: -1 }}>
+            <svg width="48" height="48" viewBox={`0 0 ${MARK.viewBox} ${MARK.viewBox}`} style={{ marginRight: 16 }}>
+              <path d={MARK.ring.d} fill="none" stroke="#f8fafc" strokeWidth={MARK.ring.strokeWidth} />
+              {MARK.fills.map((d) => (
+                <path key={d} d={d} fill="#f8fafc" />
+              ))}
+            </svg>
+            GoSQLX
+          </div>
           <div style={{ display: 'flex', fontSize: 26, color: '#94a3b8' }}>{PROJECT.version}</div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column' }}>

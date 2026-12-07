@@ -19,10 +19,6 @@
 
 <br/>
 
-<img src=".github/assets/logo.png" alt="GoSQLX mascot: a gopher with a magnifying glass, a database and a rising arrow" width="120">
-
-<br/>
-
 <!-- metrics:start -->
 | **~3.7M parses/sec†** | **271 ns parse latency†** | **~80–85% SQL-99 (est.)** | **8 dialects** | **0 race conditions** |
 |:---:|:---:|:---:|:---:|:---:|

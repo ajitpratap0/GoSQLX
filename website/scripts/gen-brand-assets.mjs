@@ -10,6 +10,9 @@
  * with a small tolerance, because PNG encoders differ across platforms and sharp
  * versions while the image itself does not.
  *
+ * --check also fails if the mascot (public/images/logo.webp) is referenced anywhere
+ * other than the 404 page: the mark is the logo, the mascot is an illustration (#661).
+ *
  * Outputs:
  *   src/app/icon.svg                  browser tab icon: rounded tile, green mark
  *   src/app/favicon.ico               16/32/48 px PNG-in-ICO, same rounded tile
@@ -17,7 +20,10 @@
  *   public/apple-touch-icon.png       180 px, square full-bleed tile (iOS applies its own mask)
  *   public/icons/icon-{192,512}.png   manifest icons, square tile, mark inside the maskable safe zone
  *   ../.github/assets/mark-{dark,light}.svg   README <picture> sources (no background)
+ *   ../vscode-extension/images/icon.png          256 px rounded tile (Marketplace icon, min 128 px)
+ *   ../plugins/gosqlx/.claude-plugin/icon.png    512 px rounded tile (Claude plugin directory icon)
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +76,8 @@ const PNG_OUTPUTS = [
   ['public/apple-touch-icon.png', SQUARE, 180],
   ['public/icons/icon-192.png', SQUARE, 192],
   ['public/icons/icon-512.png', SQUARE, 512],
+  ['../vscode-extension/images/icon.png', TAB, 256],
+  ['../plugins/gosqlx/.claude-plugin/icon.png', TAB, 512],
 ];
 const ICO_OUTPUT = ['src/app/favicon.ico', TAB, [16, 32, 48]];
 
@@ -119,6 +127,22 @@ async function pixelDiff(a, b) {
   return sum / ra.data.length;
 }
 
+// The mascot is allowed only here; every other logo slot uses the mark.
+const MASCOT = 'logo.webp';
+const MASCOT_ALLOWED = new Set(['website/src/app/not-found.tsx']);
+
+/** Tracked files (outside release notes) that reference the mascot without being allowed to. */
+function strayMascotRefs() {
+  const args = ['grep', '-lI', '--fixed-strings', MASCOT, '--', '.', ':!CHANGELOG.md', ':!changelog.d', ':!website/scripts/gen-brand-assets.mjs'];
+  let out = '';
+  try {
+    out = execFileSync('git', args, { cwd: path.join(WEB, '..'), encoding: 'utf8' });
+  } catch (err) {
+    if (err.status !== 1) throw err; // 1 = no matches; anything else is a real failure
+  }
+  return out.split('\n').filter((f) => f && !MASCOT_ALLOWED.has(f));
+}
+
 const MAX_MEAN_DIFF = 2; // out of 255; anti-aliasing noise only
 
 async function main() {
@@ -151,6 +175,11 @@ async function main() {
   } else fs.writeFileSync(abs(icoFile), buildIco(icoPngs, icoSizes));
 
   if (check) {
+    const stray = strayMascotRefs();
+    if (stray.length) {
+      console.error(`The mascot (${MASCOT}) is only for the 404 page; use the mark (src/components/brand/Mark.tsx or the generated icons) in:\n  ${stray.join('\n  ')}`);
+      process.exit(1);
+    }
     if (stale.length) {
       console.error(`Brand assets are out of date with src/components/brand/mark.json:\n  ${stale.join('\n  ')}\nRun: cd website && npm run gen:brand`);
       process.exit(1);

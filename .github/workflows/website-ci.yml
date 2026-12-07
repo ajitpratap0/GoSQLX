@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - '.github/assets/mark-*.svg'
+      - 'vscode-extension/images/icon.png'
+      - 'plugins/gosqlx/.claude-plugin/icon.png'
       - 'website/**'
       - '.github/workflows/website-ci.yml'
       - 'README.md'
@@ -19,6 +21,8 @@ on:
   pull_request:
     paths:
       - '.github/assets/mark-*.svg'
+      - 'vscode-extension/images/icon.png'
+      - 'plugins/gosqlx/.claude-plugin/icon.png'
       - 'website/**'
       - '.github/workflows/website-ci.yml'
       - 'README.md'

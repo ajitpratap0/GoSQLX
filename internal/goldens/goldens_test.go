@@ -6,6 +6,8 @@ package goldens
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -196,6 +198,27 @@ func TestDumpRoundTripsArbitraryOutput(t *testing.T) {
 	}
 	if _, err := readDumpCell(dir, "rt", "c", "missing.sql"); err == nil {
 		t.Error("missing cell read without error")
+	}
+}
+
+func TestDumpCreatesPrivateFilesAndDirectories(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits are not enforced on Windows")
+	}
+	dir := t.TempDir()
+	g := sample(true, nil)
+	if err := g.Dump(dir); err != nil {
+		t.Fatal(err)
+	}
+	file := dumpPath(dir, "sample", "a", "dir/one.sql")
+	for path := file; path != dir; path = filepath.Dir(path) {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s has group or other permissions: %o", path, info.Mode().Perm())
+		}
 	}
 }
 

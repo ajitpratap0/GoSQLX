@@ -475,6 +475,7 @@ func LineDiff(old, cur string, ctx, maxLines int) string {
 }
 
 // Dump writes every kept output under dir/<golden>/<column>/<row>.txt.
+// Newly created dump directories and files are private to the current user.
 func (g *Golden) Dump(dir string) error {
 	if !g.keep {
 		return errors.New("outputs not kept")
@@ -487,7 +488,7 @@ func (g *Golden) Dump(dir string) error {
 				continue
 			}
 			path := dumpPath(dir, g.name, g.cols[ci], name)
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				return err
 			}
 			var b strings.Builder
@@ -495,7 +496,7 @@ func (g *Golden) Dump(dir string) error {
 				out := cell[i].output
 				fmt.Fprintf(&b, "### %d %d\n%s\n", i, len(out), out)
 			}
-			if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+			if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
 				return err
 			}
 		}

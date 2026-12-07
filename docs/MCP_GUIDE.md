@@ -100,12 +100,28 @@ curl https://mcp.gosqlx.dev/health
 
 ### Self-Hosting
 
-To run your own instance, use Docker:
+To run your own instance, use the published container image (linux/amd64 and
+linux/arm64, built from `Dockerfile` by `.github/workflows/container.yml` for
+every release after v1.18.0):
 
 ```bash
-docker build -t gosqlx-mcp .
-docker run -p 8080:8080 -e GOSQLX_MCP_HOST=0.0.0.0 gosqlx-mcp
+# HTTP on localhost:8080 (the image already listens on 0.0.0.0 inside the container)
+docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/ajitpratap0/gosqlx-mcp:latest
+curl http://127.0.0.1:8080/health
+
+# stdio, for MCP clients that spawn the server as a subprocess
+docker run -i --rm ghcr.io/ajitpratap0/gosqlx-mcp:latest --stdio
 ```
+
+Pin a release (`:X.Y.Z`, or `:X.Y` for the latest patch) instead of `latest`
+in production. Set `GOSQLX_MCP_AUTH_TOKEN` with `-e` before exposing the port
+beyond localhost. Each image carries a signed build-provenance attestation:
+
+```bash
+gh attestation verify oci://ghcr.io/ajitpratap0/gosqlx-mcp:latest --repo ajitpratap0/GoSQLX
+```
+
+To build the image yourself instead: `docker build -t gosqlx-mcp .`
 
 Or deploy to Render:
 

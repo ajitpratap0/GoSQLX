@@ -1,3 +1,3 @@
-- Replace the raster mascot logo with a flat SVG monogram across the website header and footer (`currentColor`), favicons (`icon.svg`, PNG, ICO, touch and manifest icons), social cards and README.
+- Replace the raster mascot logo with a flat SVG monogram everywhere the project shows a logo: the website header and footer (`currentColor`), favicons (`icon.svg`, PNG, ICO, touch and manifest icons), social cards, structured-data publisher logos, the README, the GitHub social preview, the VS Code extension icon and the Claude plugin icon.
   - The mark's geometry lives in one file (`website/src/components/brand/mark.json`); `npm run gen:brand` regenerates every asset from it and CI's `check:brand` fails if they drift.
-  - Move the mascot to the 404 page.
+  - The mascot now appears only on the 404 page; the unused mascot logo files are removed.

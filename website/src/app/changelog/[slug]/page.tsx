@@ -71,12 +71,14 @@ export default async function BlogPostPage({ params }: Props) {
       url: 'https://gosqlx.dev',
       logo: {
         '@type': 'ImageObject',
-        url: 'https://gosqlx.dev/images/logo.webp',
+        url: 'https://gosqlx.dev/icons/icon-512.png',
+        width: 512,
+        height: 512,
       },
     },
     image: {
       '@type': 'ImageObject',
-      url: 'https://gosqlx.dev/images/og-image.png',
+      url: `https://gosqlx.dev/changelog/${slug}/opengraph-image`,
       width: 1200,
       height: 630,
     },

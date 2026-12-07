@@ -135,6 +135,19 @@ jobs:
         TAG: ${{ github.ref_name }}
       run: gh workflow run glama-sync.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
 
+    # Publish the MCP server image only after the tests and GoReleaser have
+    # passed. Stable tags also move X.Y and latest; a prerelease gets only its
+    # own tag. Releases are tagged on main in version order, so the tag being
+    # released is the newest one.
+    - name: Dispatch container image publish
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG: ${{ github.ref_name }}
+      run: |
+        latest=false
+        [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && latest=true
+        gh workflow run container.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG" -f latest="$latest"
+
     - name: Dispatch MCP Registry publish
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

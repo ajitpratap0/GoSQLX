@@ -34,13 +34,22 @@ func ManifestPaths(root string) ([]string, error) {
 // ("<hex>  <path>"), so `cd testdata && shasum -a 256 -c bench/MANIFEST.sha256`
 // verifies it too.
 func BuildManifest(root string) (string, error) {
+	td, err := os.OpenRoot(filepath.Join(root, "testdata"))
+	if err != nil {
+		return "", fmt.Errorf("benchcorpus: open testdata: %w", err)
+	}
+	defer func() { _ = td.Close() }()
+	return buildManifest(root, td)
+}
+
+func buildManifest(root string, td *os.Root) (string, error) {
 	paths, err := ManifestPaths(root)
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
 	for _, rel := range paths {
-		data, err := os.ReadFile(filepath.Join(root, "testdata", filepath.FromSlash(rel)))
+		data, err := td.ReadFile(filepath.FromSlash(rel))
 		if err != nil {
 			return "", fmt.Errorf("benchcorpus: hash %s: %w", rel, err)
 		}
@@ -53,11 +62,16 @@ func BuildManifest(root string) (string, error) {
 // Verify compares the committed manifest with the files on disk and reports
 // every added, removed or changed file.
 func Verify(root string) error {
-	want, err := os.ReadFile(filepath.Join(root, "testdata", filepath.FromSlash(ManifestFile)))
+	td, err := os.OpenRoot(filepath.Join(root, "testdata"))
+	if err != nil {
+		return fmt.Errorf("benchcorpus: open testdata: %w", err)
+	}
+	defer func() { _ = td.Close() }()
+	want, err := td.ReadFile(filepath.FromSlash(ManifestFile))
 	if err != nil {
 		return fmt.Errorf("benchcorpus: read manifest: %w", err)
 	}
-	got, err := BuildManifest(root)
+	got, err := buildManifest(root, td)
 	if err != nil {
 		return err
 	}

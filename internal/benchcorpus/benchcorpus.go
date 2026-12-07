@@ -164,8 +164,12 @@ type Set struct {
 
 // Load reads the corpus under root (the repository root).
 func Load(root string) (*Set, error) {
-	td := filepath.Join(root, "testdata")
-	known, err := loadKnownFailures(filepath.Join(td, filepath.FromSlash(KnownFailuresFile)))
+	td, err := os.OpenRoot(filepath.Join(root, "testdata"))
+	if err != nil {
+		return nil, fmt.Errorf("benchcorpus: open testdata: %w", err)
+	}
+	defer func() { _ = td.Close() }()
+	known, err := loadKnownFailures(td, filepath.FromSlash(KnownFailuresFile))
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +180,7 @@ func Load(root string) (*Set, error) {
 			return nil, err
 		}
 		for _, rel := range files {
-			data, err := os.ReadFile(filepath.Join(td, filepath.FromSlash(rel)))
+			data, err := td.ReadFile(filepath.FromSlash(rel))
 			if err != nil {
 				return nil, fmt.Errorf("benchcorpus: read %s: %w", rel, err)
 			}
@@ -195,7 +199,7 @@ func Load(root string) (*Set, error) {
 			}
 		}
 	}
-	s.portable, err = loadPortable(filepath.Join(td, filepath.FromSlash(PortableQueriesFile)))
+	s.portable, err = loadPortable(td, filepath.FromSlash(PortableQueriesFile))
 	if err != nil {
 		return nil, err
 	}
@@ -357,8 +361,8 @@ func Script(stmts []Statement, minBytes int) Statement {
 	return out
 }
 
-func loadKnownFailures(path string) (map[string]string, error) {
-	f, err := os.Open(path)
+func loadKnownFailures(root *os.Root, path string) (map[string]string, error) {
+	f, err := root.Open(path)
 	if os.IsNotExist(err) {
 		return map[string]string{}, nil
 	}
@@ -373,8 +377,8 @@ func loadKnownFailures(path string) (map[string]string, error) {
 	return known, nil
 }
 
-func loadPortable(path string) ([]Query, error) {
-	f, err := os.Open(path)
+func loadPortable(root *os.Root, path string) ([]Query, error) {
+	f, err := root.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("benchcorpus: open portable queries: %w", err)
 	}

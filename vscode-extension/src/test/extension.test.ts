@@ -1,3 +1,4 @@
+import { describe as suite, test } from 'node:test';
 import * as assert from 'assert';
 import * as vscode from 'vscode';
 
@@ -75,7 +76,7 @@ suite('GoSQLX Extension Test Suite', () => {
         try {
             await vscode.commands.executeCommand('gosqlx.validate');
             assert.ok(true, 'Validate command handled missing editor');
-        } catch (error) {
+        } catch {
             // Command might fail if no editor is open, which is expected behavior
             assert.ok(true, 'Validate command threw expected error');
         }

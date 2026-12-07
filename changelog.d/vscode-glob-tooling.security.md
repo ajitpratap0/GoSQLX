@@ -1,0 +1,1 @@
+Updated the VS Code extension's development tooling to eliminate outdated transitive `glob` copies. The extension uses ESLint flat config and the built-in Node test runner; its runtime dependencies are unchanged.

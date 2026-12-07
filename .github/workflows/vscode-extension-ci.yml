@@ -44,6 +44,6 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      # Unit tests run under plain mocha; the integration suite needs a VS Code host.
+      # Unit tests run under the Node test runner; the integration suite needs a VS Code host.
       - name: Unit tests
         run: npm run test:unit

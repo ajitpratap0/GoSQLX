@@ -1,38 +1,32 @@
-import * as path from 'path';
-import { run } from 'node:test';
-import { glob } from 'glob';
+import { extensionTests } from '../extension.test';
 
-export async function runExtensionTests(): Promise<void> {
-    const testsRoot = path.resolve(__dirname, '..');
-    const files = (await glob('**/*.test.js', { cwd: testsRoot }))
-        .sort()
-        .map(file => path.resolve(testsRoot, file));
-    if (files.length === 0) {
-        throw new Error('No compiled extension tests found.');
-    }
+const TEST_TIMEOUT_MS = 20_000;
 
-    // Keep tests inside the VS Code extension host so they can import vscode.
-    // Current VS Code ships a Node version with in-process test isolation.
-    const options: NonNullable<Parameters<typeof run>[0]> & { isolation: 'none' } = {
-        files,
-        isolation: 'none',
-        timeout: 60000
-    };
-    let completed = false;
-    let failures = 0;
-    for await (const event of run(options)) {
-        if (event.type === 'test:fail') {
-            failures++;
-            console.error(event.data.name, event.data.details.error);
-        } else if (event.type === 'test:summary') {
-            completed = true;
-            console.log(event.data.counts);
-        }
-    }
-    if (!completed || failures > 0) {
-        throw new Error(`Extension tests failed or did not finish (${failures} reported failures).`);
+async function runWithTimeout(name: string, test: () => void | Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        await Promise.race([
+            Promise.resolve().then(test),
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error(`${name} timed out`)), TEST_TIMEOUT_MS);
+            })
+        ]);
+    } finally {
+        clearTimeout(timer);
     }
 }
 
-// VS Code invokes the module's exported run() entry point.
-export { runExtensionTests as run };
+// VS Code waits for this promise in its existing extension-host process.
+export async function run(): Promise<void> {
+    if (extensionTests.length === 0) {
+        throw new Error('No VS Code integration tests registered');
+    }
+    let passed = 0;
+    for (const [name, test] of extensionTests) {
+        console.log(`VS Code integration: ${name}`);
+        // Stop on the first failure; editor state is shared across cases.
+        await runWithTimeout(name, test);
+        passed++;
+    }
+    console.log(`VS Code integration: ${passed}/${extensionTests.length} passed`);
+}

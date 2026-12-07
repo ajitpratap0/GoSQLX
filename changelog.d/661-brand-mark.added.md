@@ -1,0 +1,3 @@
+- Replace the raster mascot logo with a flat SVG monogram across the website header and footer (`currentColor`), favicons (`icon.svg`, PNG, ICO, touch and manifest icons), social cards and README.
+  - The mark's geometry lives in one file (`website/src/components/brand/mark.json`); `npm run gen:brand` regenerates every asset from it and CI's `check:brand` fails if they drift.
+  - Move the mascot to the 404 page.

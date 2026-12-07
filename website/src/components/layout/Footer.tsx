@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import Image from 'next/image';
+import { Mark } from '@/components/brand/Mark';
 import { FadeIn } from '@/components/ui/FadeIn';
 
 const FOOTER_LINKS = {
@@ -42,7 +42,7 @@ export function Footer() {
             {/* Logo column */}
             <div className="col-span-2 md:col-span-1">
               <Link href="/" className="flex items-center gap-2.5">
-                <Image src="/images/logo.webp" alt="" width={28} height={28} />
+                <Mark size={28} className="text-fg" />
                 <span className="text-lg font-semibold text-fg">GoSQLX</span>
               </Link>
               <p className="mt-3 text-sm text-fg-muted max-w-xs">

@@ -1,0 +1,12 @@
+{
+  "$comment": "Single source of truth for the GoSQLX mark (#661). Mark.tsx and og-image.tsx read this file; scripts/gen-brand-assets.mjs generates every SVG/PNG/ICO asset from it (npm run gen:brand) and CI checks they are in sync (npm run check:brand). Edit here, then run gen:brand.",
+  "viewBox": 32,
+  "ring": { "d": "M24.839 7.161A12.5 12.5 0 1 0 28.5 16", "strokeWidth": 5 },
+  "fills": ["M18 14H31V18H18Z", "M10 10H14V22H10Z"],
+  "colors": {
+    "tile": "#0A0A0F",
+    "onTile": "#22C55E",
+    "onDark": "#F0F0F5",
+    "onLight": "#111827"
+  }
+}

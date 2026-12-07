@@ -40,7 +40,7 @@ func BuildManifest(root string) (string, error) {
 	}
 	var b strings.Builder
 	for _, rel := range paths {
-		data, err := os.ReadFile(filepath.Join(root, "testdata", filepath.FromSlash(rel)))
+		data, err := os.ReadFile(filepath.Join(root, "testdata", filepath.FromSlash(rel))) // #nosec G304 -- path is the corpus testdata dir joined with a manifest-relative path
 		if err != nil {
 			return "", fmt.Errorf("benchcorpus: hash %s: %w", rel, err)
 		}
@@ -53,7 +53,7 @@ func BuildManifest(root string) (string, error) {
 // Verify compares the committed manifest with the files on disk and reports
 // every added, removed or changed file.
 func Verify(root string) error {
-	want, err := os.ReadFile(filepath.Join(root, "testdata", filepath.FromSlash(ManifestFile)))
+	want, err := os.ReadFile(filepath.Join(root, "testdata", filepath.FromSlash(ManifestFile))) // #nosec G304 -- path is the corpus testdata dir joined with a fixed manifest filename
 	if err != nil {
 		return fmt.Errorf("benchcorpus: read manifest: %w", err)
 	}

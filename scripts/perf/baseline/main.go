@@ -126,14 +126,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, out, 0o644); err != nil {
+		if err := os.WriteFile(path, out, 0o644); err != nil { // #nosec G306 -- committed baseline JSON, must be world-readable
 			return err
 		}
 		fmt.Fprintf(stdout, "wrote %s (%d benchmarks)\n", path, len(measured))
 		return nil
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is a baseline file passed on the command line to this dev tool
 	if err != nil {
 		return fmt.Errorf("read baseline: %w (create it with -update)", err)
 	}
@@ -194,7 +194,7 @@ func gcOffEnv(environ []string) []string {
 // measure runs every line of the suite file and returns the concatenated
 // `go test` output.
 func measure(suite, benchtime string, count int, log io.Writer) ([]byte, error) {
-	f, err := os.Open(suite)
+	f, err := os.Open(suite) // #nosec G304 -- suite is a benchmark suite file passed on the command line to this dev tool
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +211,7 @@ func measure(suite, benchtime string, count int, log io.Writer) ([]byte, error) 
 			return nil, fmt.Errorf("bad suite line %q", line)
 		}
 		fmt.Fprintf(log, "baseline: %s %s\n", parts[0], parts[1])
-		cmd := exec.Command("go", "test", "-run", "^$", "-bench", parts[1], "-benchmem",
+		cmd := exec.Command("go", "test", "-run", "^$", "-bench", parts[1], "-benchmem", // #nosec G204 -- fixed `go` binary; package and benchmark names come from the repo's own suite file
 			"-benchtime", benchtime, "-count", fmt.Sprint(count), "-cpu", "1", parts[0])
 		cmd.Env = gcOffEnv(os.Environ())
 		cmd.Stderr = log

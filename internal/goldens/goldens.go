@@ -226,16 +226,16 @@ func (g *Golden) Check(t testing.TB) {
 	got := g.Render()
 	path := g.Path(root)
 	if *update {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- golden files are committed test fixtures, written only with -update
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil { // #nosec G306 -- golden files are committed test fixtures, written only with -update
 			t.Fatal(err)
 		}
 		t.Logf("goldens: wrote %s (%d rows)", path, len(g.rows))
 		return
 	}
-	want, err := os.ReadFile(path)
+	want, err := os.ReadFile(path) // #nosec G304 -- path is a golden file under the repo's testdata dir
 	if err != nil {
 		t.Fatalf("goldens: %v\nGenerate it with: go test -run %s ./<pkg> -args -goldens.update (or task goldens:update)", err, t.Name())
 	}
@@ -487,7 +487,7 @@ func (g *Golden) Dump(dir string) error {
 				continue
 			}
 			path := dumpPath(dir, g.name, g.cols[ci], name)
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- dump files are committed test fixtures, written only on request
 				return err
 			}
 			var b strings.Builder
@@ -495,7 +495,7 @@ func (g *Golden) Dump(dir string) error {
 				out := cell[i].output
 				fmt.Fprintf(&b, "### %d %d\n%s\n", i, len(out), out)
 			}
-			if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+			if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil { // #nosec G306 -- dump files are committed test fixtures, written only on request
 				return err
 			}
 		}

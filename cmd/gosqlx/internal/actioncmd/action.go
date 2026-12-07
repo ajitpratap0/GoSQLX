@@ -397,7 +397,7 @@ func validateFileWithTimeout(filePath string, timeout time.Duration) error {
 }
 
 func writeStepSummary(path string, total, valid, valErrors, lintErrors, lintWarnings int) {
-	f, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G703 -- path is the runner-provided GITHUB_STEP_SUMMARY file
 	if err != nil {
 		return
 	}

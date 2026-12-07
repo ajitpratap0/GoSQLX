@@ -94,7 +94,7 @@ func checkMeasuredTag(measuredTag, version string) []string {
 
 func tagCommit(version string) (string, error) {
 	tag := "v" + strings.TrimPrefix(version, "v")
-	out, err := exec.Command("git", "rev-parse", tag+"^{commit}").Output()
+	out, err := exec.Command("git", "rev-parse", tag+"^{commit}").Output() // #nosec G204 -- fixed git binary; tag is derived from the release version of this dev script
 	if err != nil {
 		return "", fmt.Errorf("resolving commit for tag %s: %w", tag, err)
 	}
@@ -159,7 +159,7 @@ func parseDate(s string) (time.Time, error) {
 func latestTagDate(version string) (string, error) {
 	// Measurement dates are stamped in UTC, so read the tag's commit date in
 	// UTC too; %cs would use the committer's zone and can be a day ahead.
-	cmd := exec.Command("git", "log", "-1", "--date=format-local:%Y-%m-%d", "--format=%cd", "v"+version)
+	cmd := exec.Command("git", "log", "-1", "--date=format-local:%Y-%m-%d", "--format=%cd", "v"+version) // #nosec G204 -- fixed git binary; version comes from this dev script's own flag
 	cmd.Env = append(os.Environ(), "TZ=UTC")
 	out, err := cmd.Output()
 	if err != nil {

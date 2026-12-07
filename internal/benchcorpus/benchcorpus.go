@@ -176,7 +176,7 @@ func Load(root string) (*Set, error) {
 			return nil, err
 		}
 		for _, rel := range files {
-			data, err := os.ReadFile(filepath.Join(td, filepath.FromSlash(rel)))
+			data, err := os.ReadFile(filepath.Join(td, filepath.FromSlash(rel))) // #nosec G304 -- path is the corpus testdata dir joined with a manifest-relative path
 			if err != nil {
 				return nil, fmt.Errorf("benchcorpus: read %s: %w", rel, err)
 			}
@@ -358,7 +358,7 @@ func Script(stmts []Statement, minBytes int) Statement {
 }
 
 func loadKnownFailures(path string) (map[string]string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is a repo testdata file passed by the benchmark harness
 	if os.IsNotExist(err) {
 		return map[string]string{}, nil
 	}
@@ -374,7 +374,7 @@ func loadKnownFailures(path string) (map[string]string, error) {
 }
 
 func loadPortable(path string) ([]Query, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is a repo testdata file passed by the benchmark harness
 	if err != nil {
 		return nil, fmt.Errorf("benchcorpus: open portable queries: %w", err)
 	}

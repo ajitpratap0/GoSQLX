@@ -167,7 +167,7 @@ func readFragments(dir string, diagnostics io.Writer) ([]fragment, error) {
 			problem("expected a regular fragment file")
 			continue
 		}
-		body, err := os.ReadFile(path)
+		body, err := os.ReadFile(path) // #nosec G304 -- path is a fragment file under changelog.d
 		if err != nil {
 			problem("read fragment: " + err.Error())
 			continue

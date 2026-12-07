@@ -188,7 +188,7 @@ func lintRun(cmd *cobra.Command, args []string) error {
 					perm = fileInfo.Mode()
 				}
 
-				if err := os.WriteFile(fileResult.Filename, []byte(fixed), perm); err != nil {
+				if err := os.WriteFile(fileResult.Filename, []byte(fixed), perm); err != nil { // #nosec G703 -- path is a file the user asked to lint --fix; original permissions are preserved
 					fmt.Fprintf(cmd.ErrOrStderr(), "Error writing %s: %v\n", fileResult.Filename, err)
 					continue
 				}

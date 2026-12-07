@@ -253,6 +253,7 @@ func (s *Server) Start(ctx context.Context) error {
 
 	stopped := make(chan struct{})  // ListenAndServe has returned
 	shutDown := make(chan struct{}) // both servers are shut down
+	// #nosec G118 -- shutdown must outlive the cancelled ctx, so it deliberately uses a fresh context
 	go func() {
 		defer close(shutDown)
 		select {

@@ -67,7 +67,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 
 	for _, path := range flags.Args() {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) // #nosec G304 -- path is a file the user passed on the command line to this dev tool
 		if err != nil {
 			fmt.Fprintf(stderr, "read %s: %v\n", path, err)
 			return 2

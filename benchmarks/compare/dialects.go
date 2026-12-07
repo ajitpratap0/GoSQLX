@@ -57,7 +57,7 @@ func DialectStatements(dialect string) ([]string, error) {
 	sort.Strings(files)
 	var out []string
 	for _, f := range files {
-		b, err := os.ReadFile(f)
+		b, err := os.ReadFile(f) // #nosec G304 -- path comes from the harness's own corpus file list
 		if err != nil {
 			return nil, fmt.Errorf("compare: read %s: %w", f, err)
 		}
@@ -297,7 +297,7 @@ func (c CommonAccept) Encode() string {
 // file in step with the pinned libraries.
 func LoadCommonAccept(dialect string) ([]string, error) {
 	path := filepath.Join(CommonAcceptDir, dialect+".txt")
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is CommonAcceptDir joined with a fixed dialect name
 	if err != nil {
 		return nil, fmt.Errorf("compare: open %s: %w", path, err)
 	}

@@ -203,7 +203,7 @@ func parseFile(path string) (*Run, error) {
 	if path == "" {
 		return nil, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is a benchmark output file passed on the command line to this CI gate tool
 	if err != nil {
 		return nil, err
 	}

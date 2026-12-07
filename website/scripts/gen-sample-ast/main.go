@@ -19,7 +19,7 @@ func run() error {
 	if len(os.Args) != 3 {
 		return fmt.Errorf("usage: gen-sample-ast <sql-file> <out-json>")
 	}
-	raw, err := os.ReadFile(os.Args[1])
+	raw, err := os.ReadFile(os.Args[1]) // #nosec G703 -- input path is a CLI argument of this website build script
 	if err != nil {
 		return fmt.Errorf("read sql: %w", err)
 	}
@@ -46,7 +46,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	return os.WriteFile(os.Args[2], append(b, '\n'), 0o644)
+	return os.WriteFile(os.Args[2], append(b, '\n'), 0o644) // #nosec G703 G306 -- output path is a CLI argument of this website build script; the generated JSON is a committed, public site asset
 }
 
 func main() {

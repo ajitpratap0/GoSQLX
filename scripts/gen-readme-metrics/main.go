@@ -258,7 +258,7 @@ func runWithArgs(args []string) error {
 			{siteMetricsPath, []byte(newSite)},
 			{baselinesPath, []byte(newBaselines)},
 		} {
-			if err := os.WriteFile(w.path, w.data, 0o644); err != nil {
+			if err := os.WriteFile(w.path, w.data, 0o644); err != nil { // #nosec G306 -- generated README/docs content is committed to the repo and must be world-readable
 				return fmt.Errorf("writing %s: %w", w.path, err)
 			}
 		}
@@ -284,7 +284,7 @@ func runWithArgs(args []string) error {
 
 	var drift []string
 	update := func(path string, fn func(string) (string, error)) error {
-		cur, err := os.ReadFile(path)
+		cur, err := os.ReadFile(path) // #nosec G304 -- path is a repo doc file this generator updates in place
 		if err != nil {
 			return err
 		}
@@ -299,7 +299,7 @@ func runWithArgs(args []string) error {
 		if *check {
 			return nil
 		}
-		return os.WriteFile(path, []byte(next), 0o644)
+		return os.WriteFile(path, []byte(next), 0o644) // #nosec G306 -- generated README/docs content is committed to the repo and must be world-readable
 	}
 
 	if err := update("README.md", func(s string) (string, error) {

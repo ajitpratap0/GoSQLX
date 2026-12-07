@@ -258,7 +258,7 @@ func run() error {
 		}
 		fmt.Fprintf(os.Stderr, "running [%s]: %s\n", c.ID, shellCommand(c.GOGC, *memlimit, args))
 		var buf bytes.Buffer
-		cmd := exec.Command("go", args...)
+		cmd := exec.Command("go", args...) // #nosec G204 -- fixed `go` binary; args are built by this benchmark harness from its own corpus/flag values
 		cmd.Env = envForGOGC(os.Environ(), c.GOGC, *memlimit)
 		cmd.Stdout = io.MultiWriter(&buf, os.Stderr)
 		cmd.Stderr = os.Stderr
@@ -310,7 +310,7 @@ func run() error {
 		}
 		// BenchmarkParseDialect times the checked-in set, so the JSON must
 		// describe that set, not a freshly computed one.
-		checked, err := os.ReadFile(filepath.Join(compare.CommonAcceptDir, d+".txt"))
+		checked, err := os.ReadFile(filepath.Join(compare.CommonAcceptDir, d+".txt")) // #nosec G304 -- path is CommonAcceptDir joined with a fixed dialect name from the harness's own list
 		if err != nil {
 			return fmt.Errorf("common-accept %s: %w", d, err)
 		}
@@ -762,7 +762,7 @@ func gitState() (string, bool, error) {
 }
 
 func commandOutput(name string, args ...string) (string, error) {
-	b, err := exec.Command(name, args...).Output()
+	b, err := exec.Command(name, args...).Output() // #nosec G204 -- dev-only harness helper; callers pass fixed tool names (git/go) and literal args
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
@@ -770,10 +770,10 @@ func commandOutput(name string, args ...string) (string, error) {
 }
 
 func writeFile(path string, b []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- generated benchmark docs are committed to the repo and must be world-readable
 		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
 	}
-	if err := os.WriteFile(path, b, 0o644); err != nil {
+	if err := os.WriteFile(path, b, 0o644); err != nil { // #nosec G306 -- generated benchmark docs are committed to the repo and must be world-readable
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil

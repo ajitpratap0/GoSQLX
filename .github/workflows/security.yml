@@ -37,7 +37,7 @@ jobs:
           cache: true
 
       - name: Run GoSec Security Scanner
-        uses: securego/gosec@d4617f51baf75f4f809066386a4f9d27b3ac3e46 # v2.21.4
+        uses: securego/gosec@5eb1d104ef85ff2c905c877eb600e8c1dee33a22 # v2.30.0
         continue-on-error: true  # Don't fail immediately - let validation step decide
         with:
           # Full recursive scan - severity and confidence levels configurable via env vars

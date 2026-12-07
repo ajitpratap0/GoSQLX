@@ -135,6 +135,7 @@ func tableSource(tableName string) (string, []any) {
 // An empty tableName loads every user table.
 func (l *Loader) loadColumns(db *sql.DB, tableName string) (map[string][]dbschema.Column, error) {
 	src, args := tableSource(tableName)
+	// #nosec G202 -- src is a constant fragment from tableSource; the table name is a bound parameter
 	rows, err := db.Query(`
 		SELECT m.name, p.cid, p.name, p.type, p."notnull", p.dflt_value, p.pk
 		FROM `+src+` m
@@ -175,6 +176,7 @@ func (l *Loader) loadColumns(db *sql.DB, tableName string) (map[string][]dbschem
 // each index's columns in key order. An empty tableName loads every user table.
 func (l *Loader) loadIndexes(db *sql.DB, tableName string) (map[string][]dbschema.Index, error) {
 	src, args := tableSource(tableName)
+	// #nosec G202 -- src is a constant fragment from tableSource; the table name is a bound parameter
 	rows, err := db.Query(`
 		SELECT m.name, il.name, il."unique", ii.name -- NULL for expression columns
 		FROM `+src+` m
@@ -220,6 +222,7 @@ func (l *Loader) loadIndexes(db *sql.DB, tableName string) (map[string][]dbschem
 // with columns in sequence order. An empty tableName loads every user table.
 func (l *Loader) loadForeignKeys(db *sql.DB, tableName string) (map[string][]dbschema.ForeignKey, error) {
 	src, args := tableSource(tableName)
+	// #nosec G202 -- src is a constant fragment from tableSource; the table name is a bound parameter
 	rows, err := db.Query(`
 		SELECT m.name, f.id, f."table", f."from",
 			COALESCE(f."to", (SELECT p.name FROM pragma_table_info(f."table") p WHERE p.pk = f.seq + 1)),

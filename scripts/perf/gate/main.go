@@ -159,7 +159,7 @@ func realMain(args []string, stdout io.Writer) (int, error) {
 		if err := WritePlan(&plan, Plan(res, cfg), mergeRuns(in.Base, in.BaseExt).LineFirst, level, res.TimeTests, cfg); err != nil {
 			return 0, err
 		}
-		if err := os.WriteFile(*planPath, plan.Bytes(), 0o644); err != nil {
+		if err := os.WriteFile(*planPath, plan.Bytes(), 0o600); err != nil {
 			return 0, err
 		}
 		return 0, nil
@@ -185,11 +185,11 @@ func realMain(args []string, stdout io.Writer) (int, error) {
 		if _, err := fmt.Fprint(stdout, md); err != nil {
 			return 0, err
 		}
-	} else if err := os.WriteFile(*mdPath, []byte(md), 0o644); err != nil {
+	} else if err := os.WriteFile(*mdPath, []byte(md), 0o600); err != nil {
 		return 0, err
 	}
 	if *statusPath != "" {
-		if err := os.WriteFile(*statusPath, []byte(string(res.Verdict)+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(*statusPath, []byte(string(res.Verdict)+"\n"), 0o600); err != nil {
 			return 0, err
 		}
 	}

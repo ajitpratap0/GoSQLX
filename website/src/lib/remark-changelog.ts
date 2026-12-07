@@ -4,10 +4,11 @@
  * Kept free of Node-only and path-alias imports so `node --test` can load this
  * file directly (see scripts/changelog.test.mjs).
  */
-import type { Heading, Link, Parent, PhrasingContent, Root, Text } from 'mdast';
+import type { Definition, Heading, Image, Link, Parent, PhrasingContent, Root, Text } from 'mdast';
 import { SKIP, visit } from 'unist-util-visit';
 
 export const GITHUB_REPO_URL = 'https://github.com/ajitpratap0/GoSQLX';
+const GITHUB_RAW_URL = GITHUB_REPO_URL.replace('https://github.com/', 'https://raw.githubusercontent.com/');
 
 /**
  * The page renders the release title as its only <h1>, and release sections in
@@ -70,6 +71,88 @@ export function remarkGithubIssueRefs() {
       if (!replacement) return undefined;
       parent.children.splice(index, 1, ...(replacement as Parent['children']));
       return [SKIP, index + replacement.length];
+    });
+  };
+}
+
+export interface RepoLinkOptions {
+  /**
+   * Git ref the release section was cut from (e.g. `v1.18.0`). Repo files that the
+   * site does not serve link to GitHub at this ref, so the link shows the file as
+   * it was at that release. Falls back to `main` when omitted (Unreleased).
+   */
+  ref?: string;
+  /**
+   * Map a repo-root-relative path (e.g. `docs/MCP_GUIDE.md`) to the site route that
+   * serves it (e.g. `/docs/mcp-guide/`), or null when the site does not serve it.
+   * Injected so this module stays free of Node-only and path-alias imports.
+   */
+  resolveDocRoute?: (repoPath: string) => string | null;
+}
+
+/** Collapse `.` and `..` segments; null when the path escapes the repository root. */
+function normalizeRepoPath(raw: string): string | null {
+  const out: string[] = [];
+  for (const seg of raw.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (out.pop() === undefined) return null;
+    } else out.push(seg);
+  }
+  return out.join('/');
+}
+
+/**
+ * Rewrite a repo-relative URL written for GitHub (CHANGELOG.md is rendered on GitHub
+ * AND on the site) into one that works on the site. Absolute URLs, root-relative site
+ * links and in-page anchors are returned unchanged.
+ */
+export function rewriteRepoLink(url: string, options: RepoLinkOptions = {}, asImage = false): string {
+  if (!url || /^([a-z][a-z0-9+.-]*:|\/|#)/i.test(url)) return url;
+  const suffixAt = url.search(/[?#]/);
+  const target = suffixAt === -1 ? url : url.slice(0, suffixAt);
+  const suffix = suffixAt === -1 ? '' : url.slice(suffixAt);
+  const hash = suffix.startsWith('#') ? suffix : '';
+  const repoPath = normalizeRepoPath(target);
+  if (!repoPath) return url;
+
+  if (!asImage) {
+    let decoded = repoPath;
+    try {
+      decoded = decodeURIComponent(repoPath);
+    } catch {
+      /* keep the raw path */
+    }
+    const route = options.resolveDocRoute?.(decoded);
+    // The site's heading ids are lower-case github-slugger ids.
+    if (route) return `${route}${hash.toLowerCase()}`;
+  }
+  // Note: a release page is published when its dated CHANGELOG section merges, which is
+  // shortly before the tag is pushed, and v0.9.0/v1.5.1 were never tagged. Non-doc links
+  // in such sections would 404 on GitHub until/unless the tag exists; prefer linking docs.
+  const ref = options.ref || 'main';
+  if (asImage) return `${GITHUB_RAW_URL}/${ref}/${repoPath}`;
+  const slash = target.endsWith('/');
+  const isDir = slash || !/\.[^/.]+$/.test(repoPath);
+  return `${GITHUB_REPO_URL}/${isDir ? 'tree' : 'blob'}/${ref}/${repoPath}${slash ? '/' : ''}${suffix}`;
+}
+
+/**
+ * Make repo-relative links, images and reference definitions in a CHANGELOG.md
+ * release section work on /changelog/<slug>/ (they otherwise resolve against the
+ * page URL and 404). Pair with scripts/check-docs-links.mjs, which fails CI when
+ * such a link points at a path that does not exist in the repository.
+ */
+export function remarkChangelogRepoLinks(options: RepoLinkOptions = {}) {
+  return (tree: Root) => {
+    visit(tree, (node) => {
+      if (node.type === 'link' || node.type === 'definition') {
+        const n = node as Link | Definition;
+        n.url = rewriteRepoLink(n.url, options);
+      } else if (node.type === 'image') {
+        const n = node as Image;
+        n.url = rewriteRepoLink(n.url, options, true);
+      }
     });
   };
 }

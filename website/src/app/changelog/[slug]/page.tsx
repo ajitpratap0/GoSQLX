@@ -5,7 +5,8 @@ import { notFound } from 'next/navigation';
 import { renderMarkdown } from '@/lib/markdown';
 import { JsonLd } from '@/components/JsonLd';
 import { blogPostHref, getAllPosts, getPostBySlug, getPostSlugs } from '@/lib/blog';
-import { remarkChangelogHeadings, remarkGithubIssueRefs } from '@/lib/remark-changelog';
+import { docRouteForRepoPath } from '@/lib/docs';
+import { remarkChangelogHeadings, remarkChangelogRepoLinks, remarkGithubIssueRefs } from '@/lib/remark-changelog';
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -37,7 +38,13 @@ export default async function BlogPostPage({ params }: Props) {
   const post = getPostBySlug(slug);
   if (!post) notFound();
 
-  const content = await renderMarkdown(post.content, [remarkChangelogHeadings, remarkGithubIssueRefs]);
+  // Release pages link repo files at the release tag; a version-less post falls back to main.
+  const ref = /^\d+\.\d+\.\d+/.test(post.version) ? `v${post.version}` : undefined;
+  const content = await renderMarkdown(post.content, [
+    remarkChangelogHeadings,
+    remarkGithubIssueRefs,
+    [remarkChangelogRepoLinks, { ref, resolveDocRoute: docRouteForRepoPath }],
+  ]);
 
   // Find prev/next posts for navigation
   const allPosts = getAllPosts();

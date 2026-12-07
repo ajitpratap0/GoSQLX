@@ -92,17 +92,32 @@ func checkMeasuredTag(measuredTag, version string) []string {
 	return nil
 }
 
-func tagCommit(version string) (string, error) {
+var stableReleaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+
+func releaseTagCommit(version string) (sha, date string, err error) {
 	tag := "v" + strings.TrimPrefix(version, "v")
-	out, err := exec.Command("git", "rev-parse", tag+"^{commit}").Output()
+	if !stableReleaseTag.MatchString(tag) {
+		return "", "", fmt.Errorf("invalid release tag %q (expected vX.Y.Z)", tag)
+	}
+	// Resolve the exact tag, including annotated tags, instead of letting
+	// Git choose between a tag and a same-named branch. Use one commit for
+	// both fields and the UTC committer date for measurement comparisons.
+	cmd := exec.Command("git", "show", "--no-patch", "--no-notes", "--no-show-signature",
+		"--date=format-local:%Y-%m-%d", "--format=%H%n%cd", "--end-of-options",
+		"refs/tags/"+tag+"^{commit}", "--")
+	cmd.Env = append(os.Environ(), "TZ=UTC")
+	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("resolving commit for tag %s: %w", tag, err)
+		return "", "", fmt.Errorf("reading commit for tag %s: %w", tag, err)
 	}
-	sha := strings.TrimSpace(string(out))
-	if sha == "" {
-		return "", fmt.Errorf("resolving commit for tag %s: git returned an empty commit", tag)
+	sha, date, ok := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	if !ok || sha == "" {
+		return "", "", fmt.Errorf("reading commit for tag %s: missing commit metadata", tag)
 	}
-	return sha, nil
+	if _, err := time.Parse(dateLayout, date); err != nil {
+		return "", "", fmt.Errorf("reading commit date for tag %s: %w", tag, err)
+	}
+	return sha, date, nil
 }
 
 type compareResult struct {
@@ -156,18 +171,6 @@ func parseDate(s string) (time.Time, error) {
 	return time.Parse(dateLayout, s)
 }
 
-func latestTagDate(version string) (string, error) {
-	// Measurement dates are stamped in UTC, so read the tag's commit date in
-	// UTC too; %cs would use the committer's zone and can be a day ahead.
-	cmd := exec.Command("git", "log", "-1", "--date=format-local:%Y-%m-%d", "--format=%cd", "v"+version)
-	cmd.Env = append(os.Environ(), "TZ=UTC")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("reading date of tag v%s: %w", version, err)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
 // runClaims executes every claims check and returns the problems found.
 func runClaims(m metrics, version, aboutText string, aboutSet bool) ([]string, error) {
 	var problems []string
@@ -192,17 +195,13 @@ func runClaims(m metrics, version, aboutText string, aboutSet bool) ([]string, e
 	}
 	problems = append(problems, addRefreshHint(checkParseFigures(string(site), string(baselines), m), version)...)
 
-	tagDate, err := latestTagDate(version)
+	tagSHA, tagDate, err := releaseTagCommit(version)
 	if err != nil {
 		return nil, err
 	}
 	problems = append(problems, addRefreshHint(checkFresh("scripts/gen-readme-metrics/metrics.json", m.MeasuredAt, tagDate), version)...)
 	problems = append(problems, addRefreshHint(checkMeasuredTag(m.MeasuredTag, version), version)...)
 
-	tagSHA, err := tagCommit(version)
-	if err != nil {
-		return nil, err
-	}
 	cmp, err := os.ReadFile("benchmarks/compare/results/latest.json")
 	if err != nil {
 		if os.IsNotExist(err) {

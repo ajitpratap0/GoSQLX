@@ -101,11 +101,29 @@ func TestRunClaimsMissingCompareResults(t *testing.T) {
 	if out, err := exec.Command("git", "add", "llms.txt").CombinedOutput(); err != nil {
 		t.Fatalf("git add: %v: %s", err, out)
 	}
-	if out, err := exec.Command("git", "commit", "-qm", "fixture").CombinedOutput(); err != nil {
+	commit := exec.Command("git", "commit", "-qm", "fixture")
+	commit.Env = append(os.Environ(), "GIT_COMMITTER_DATE=2026-01-02T00:15:00+05:30")
+	if out, err := commit.CombinedOutput(); err != nil {
 		t.Fatalf("git commit: %v: %s", err, out)
 	}
 	if out, err := exec.Command("git", "tag", "v0.0.1").CombinedOutput(); err != nil {
 		t.Fatalf("git tag: %v: %s", err, out)
+	}
+	if out, err := exec.Command("git", "-c", "tag.gpgSign=false", "tag", "-am", "annotated", "v0.0.2").CombinedOutput(); err != nil {
+		t.Fatalf("git tag: %v: %s", err, out)
+	}
+	wantSHA, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"0.0.1", "v0.0.2"} {
+		sha, date, err := releaseTagCommit(version)
+		if err != nil || sha != strings.TrimSpace(string(wantSHA)) || date != "2026-01-01" {
+			t.Fatalf("releaseTagCommit(%q) = (%q, %q, %v), want HEAD and UTC date 2026-01-01", version, sha, date, err)
+		}
+	}
+	if _, _, err := releaseTagCommit("0.0.3"); err == nil {
+		t.Fatal("missing release tag should fail")
 	}
 	writeParseFixtures(t)
 	problems, err := runClaims(testMetrics, "0.0.1", "", false)
@@ -118,7 +136,7 @@ func TestRunClaimsMissingCompareResults(t *testing.T) {
 	if err := os.MkdirAll("benchmarks/compare/results", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tagDate, err := latestTagDate("0.0.1")
+	_, tagDate, err := releaseTagCommit("0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -368,6 +368,37 @@ func TestClientIPSource_NeverLogsSecret(t *testing.T) {
 	}
 }
 
+func TestUnauthenticatedExposureWarning(t *testing.T) {
+	tests := []struct {
+		name     string
+		cfg      gosqlxmcp.Config
+		wantWarn bool
+	}{
+		{"all interfaces without auth warns", gosqlxmcp.Config{Host: "0.0.0.0"}, true},
+		{"ipv6 any without auth warns", gosqlxmcp.Config{Host: "::"}, true},
+		{"empty host (all interfaces) warns", gosqlxmcp.Config{Host: ""}, true},
+		{"loopback v4 is quiet", gosqlxmcp.Config{Host: "127.0.0.1"}, false},
+		{"loopback v6 is quiet", gosqlxmcp.Config{Host: "::1"}, false},
+		{"bracketed loopback v6 is quiet", gosqlxmcp.Config{Host: "[::1]"}, false},
+		{"localhost is quiet", gosqlxmcp.Config{Host: "LocalHost"}, false},
+		{"auth token silences", gosqlxmcp.Config{Host: "0.0.0.0", AuthToken: "t0ken"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := unauthenticatedExposureWarning(&tt.cfg)
+			if (got != "") != tt.wantWarn {
+				t.Fatalf("unauthenticatedExposureWarning() = %q, want warning=%v", got, tt.wantWarn)
+			}
+			if tt.wantWarn && !strings.Contains(got, "GOSQLX_MCP_AUTH_TOKEN") {
+				t.Fatalf("warning does not name GOSQLX_MCP_AUTH_TOKEN: %q", got)
+			}
+			if tt.cfg.AuthToken != "" && strings.Contains(got, tt.cfg.AuthToken) {
+				t.Fatalf("warning leaks the token: %q", got)
+			}
+		})
+	}
+}
+
 func TestSharedClientIPWarning(t *testing.T) {
 	tests := []struct {
 		name     string

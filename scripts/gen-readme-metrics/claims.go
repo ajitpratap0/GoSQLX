@@ -182,6 +182,16 @@ func runClaims(m metrics, version, aboutText string, aboutSet bool) ([]string, e
 		problems = append(problems, checkAbout(aboutText, m)...)
 	}
 
+	site, err := os.ReadFile(siteMetricsPath)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", siteMetricsPath, err)
+	}
+	baselines, err := os.ReadFile(baselinesPath)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", baselinesPath, err)
+	}
+	problems = append(problems, addRefreshHint(checkParseFigures(string(site), string(baselines), m), version)...)
+
 	tagDate, err := latestTagDate(version)
 	if err != nil {
 		return nil, err

@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src=".github/assets/logo.png" alt="GoSQLX: a gopher mascot with a magnifying glass, a database and a rising arrow" width="240">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/mark-dark.svg">
+  <img src=".github/assets/mark-light.svg" alt="" width="96" height="96">
+</picture>
 
 # GoSQLX
 
@@ -13,6 +16,10 @@
 [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/ajitpratap0/GoSQLX?style=flat-square&label=OpenSSF%20Scorecard)](https://securityscorecards.dev/viewer/?uri=github.com/ajitpratap0/GoSQLX)
 
 **[Playground](https://gosqlx.dev/playground/)** &nbsp;·&nbsp; **[Docs](https://gosqlx.dev/docs/)** &nbsp;·&nbsp; **[Benchmarks](https://gosqlx.dev/benchmarks/)** &nbsp;·&nbsp; **[VS Code](https://marketplace.visualstudio.com/items?itemName=ajitpratap0.gosqlx)** &nbsp;·&nbsp; **[MCP server](#mcp-server)**
+
+<br/>
+
+<img src=".github/assets/logo.png" alt="GoSQLX mascot: a gopher with a magnifying glass, a database and a rising arrow" width="120">
 
 <br/>
 

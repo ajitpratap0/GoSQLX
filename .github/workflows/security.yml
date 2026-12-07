@@ -36,40 +36,73 @@ jobs:
           check-latest: true
           cache: true
 
-      - name: Run GoSec Security Scanner
-        uses: securego/gosec@5eb1d104ef85ff2c905c877eb600e8c1dee33a22 # v2.30.0
-        continue-on-error: true  # Don't fail immediately - let validation step decide
-        with:
-          # Full recursive scan - severity and confidence levels configurable via env vars
-          args: '-fmt sarif -out gosec-results.sarif -severity ${{ env.GOSEC_SEVERITY }} -confidence ${{ env.GOSEC_CONFIDENCE }} -exclude=G115 ./...'
+      - name: Install pinned GoSec
+        shell: bash
+        env:
+          GOSEC_VERSION: '2.29.0'
+          GOSEC_SHA256: '6431b119741c1f4a50fdfcf94e782e16b9e642afc8c7fa9b5d39d48bf3003095'
+        run: |
+          archive="gosec_${GOSEC_VERSION}_linux_amd64.tar.gz"
+          scan_dir="$(mktemp -d "$RUNNER_TEMP/gosec.XXXXXX")"
+          cd "$scan_dir"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 \
+            "https://github.com/securego/gosec/releases/download/v${GOSEC_VERSION}/$archive" -o "$archive"
+          printf '%s  %s\n' "$GOSEC_SHA256" "$archive" | sha256sum -c
+          tar -xzf "$archive" gosec
+          printf '%s\n' "$scan_dir" >> "$GITHUB_PATH"
+
+      - name: Scan and verify GoSec coverage
+        id: gosec-report
+        shell: bash
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          report="$(mktemp "$RUNNER_TEMP/gosec-report.XXXXXX")"
+          sarif="${report}.sarif"
+          scan_rc=0
+          gosec -fmt sarif -out "$sarif" -stdout -verbose json \
+            -severity "$GOSEC_SEVERITY" -confidence "$GOSEC_CONFIDENCE" -exclude=G115 ./... \
+            > "$report" || scan_rc=$?
+
+          # The scanner reports issues with a nonzero exit status too. A report
+          # with no analysis coverage is never a successful scan.
+          issues="$(jq -es '
+            if length == 1 and (.[0] |
+              (.Stats.files | type == "number" and . > 0) and
+              (."Golang errors" | type == "object" and length == 0) and
+              (.Issues | type == "array"))
+            then .[0].Issues | length
+            else error("invalid GoSec report or incomplete Go package analysis")
+            end' "$report")"
+          if ((scan_rc > 1 || (scan_rc != 0 && issues == 0))); then
+            echo "::error::GoSec did not complete successfully"
+            exit 1
+          fi
+
+          errors="$(jq -es --argjson issues "$issues" '
+            if length != 1 or (.[0].runs | type != "array" or length == 0) then
+              error("invalid GoSec SARIF")
+            elif any(.[0].runs[]; type != "object" or
+              (.results != null and (.results | type != "array"))) then
+              error("invalid GoSec SARIF results")
+            else
+              [.[0].runs[] | (.results // []) | .[]] |
+              if length != $issues or any(.[]; type != "object") then error("GoSec reports disagree")
+              else map(select(.level == "error")) | length
+              end
+            end' "$sarif")"
+          printf 'path=%s\n' "$sarif" >> "$GITHUB_OUTPUT"
+          if ((errors > 0)); then
+            echo "::error::GoSec reported $errors error-level findings"
+            exit 1
+          fi
 
       - name: Upload GoSec SARIF file
         uses: github/codeql-action/upload-sarif@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
-        if: always()
+        if: always() && steps.gosec-report.outputs.path != ''
         with:
-          sarif_file: gosec-results.sarif
+          sarif_file: ${{ steps.gosec-report.outputs.path }}
           category: gosec
-
-      - name: Check GoSec results
-        if: always()  # Always run validation even if scanner step failed
-        run: |
-          # Fail the build if high or critical vulnerabilities are found
-          # Check if SARIF file exists and has results
-          if [ ! -f gosec-results.sarif ]; then
-            echo "❌ GoSec SARIF file not found!"
-            exit 1
-          fi
-
-          # Check if file has any error-level results using jq
-          # We use jq to filter, then check if output is non-empty with grep -q .
-          # This handles the case where jq returns empty output (no vulnerabilities)
-          if jq -r '.runs[]?.results[]? | select(.level == "error")' gosec-results.sarif 2>/dev/null | grep -q .; then
-            echo "❌ High or critical security vulnerabilities found!"
-            jq -r '.runs[]?.results[]? | select(.level == "error") | "  - \(.ruleId): \(.message.text)"' gosec-results.sarif || true
-            exit 1
-          else
-            echo "✅ No high or critical security vulnerabilities found"
-          fi
 
   trivy-repo:
     name: Trivy Repository Scan

@@ -122,7 +122,8 @@ func (l *Loader) listTables(db *sql.DB) ([]string, error) {
 }
 
 // tableSource selects a single bound table name when supplied, otherwise
-// all user tables. Keep the SQL itself constant for every caller.
+// all user tables. The ?1 conditions make the UNION ALL branches mutually
+// exclusive. Keep the SQL itself constant for every caller.
 const tableSource = `(SELECT ?1 AS name WHERE ?1 <> ''
 	UNION ALL SELECT name FROM sqlite_master
 	WHERE ?1 = '' AND type='table' AND name NOT LIKE 'sqlite_%')`

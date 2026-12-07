@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,7 +28,7 @@ var fragmentName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.([a-z-]+)\.md$`)
 var headingLine = regexp.MustCompile(`^#{1,6}(\s|$)`)
 
 type fragment struct {
-	path    string
+	name    string
 	section int
 	body    string
 }
@@ -60,7 +61,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if command != "check" && command != "preview" && command != "collect" {
 		return errors.New("usage: changelog <check|preview|collect> [-changelog path] [-dir path]")
 	}
-	fragments, err := readFragments(*dir, stderr)
+	fragmentRoot, err := os.OpenRoot(*dir)
+	if err != nil {
+		return fmt.Errorf("read fragments: %w", err)
+	}
+	defer func() { _ = fragmentRoot.Close() }()
+	fragments, err := readFragments(fragmentRoot, stderr)
 	if err != nil {
 		return err
 	}
@@ -126,15 +132,16 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("replace changelog: %w", err)
 	}
 	for _, f := range fragments {
-		if err := os.Remove(f.path); err != nil {
-			return fmt.Errorf("remove collected fragment %s: %w", f.path, err)
+		if err := fragmentRoot.Remove(f.name); err != nil {
+			return fmt.Errorf("remove collected fragment %s: %w", filepath.Join(*dir, f.name), err)
 		}
 	}
 	return nil
 }
 
-func readFragments(dir string, diagnostics io.Writer) ([]fragment, error) {
-	entries, err := os.ReadDir(dir) // ReadDir guarantees filename order.
+// Keep enumeration, reads, and collection anchored to the same opened directory.
+func readFragments(root *os.Root, diagnostics io.Writer) ([]fragment, error) {
+	entries, err := fs.ReadDir(root.FS(), ".") // ReadDir guarantees filename order.
 	if err != nil {
 		return nil, fmt.Errorf("read fragments: %w", err)
 	}
@@ -145,7 +152,7 @@ func readFragments(dir string, diagnostics io.Writer) ([]fragment, error) {
 		if name == "README.md" || strings.HasPrefix(name, ".") {
 			continue
 		}
-		path := filepath.Join(dir, name)
+		path := filepath.Join(root.Name(), name)
 		problem := func(message string) { fmt.Fprintf(diagnostics, "%s: %s\n", path, message); invalid = true }
 		match := fragmentName.FindStringSubmatch(name)
 		if match == nil {
@@ -167,7 +174,7 @@ func readFragments(dir string, diagnostics io.Writer) ([]fragment, error) {
 			problem("expected a regular fragment file")
 			continue
 		}
-		body, err := os.ReadFile(path)
+		body, err := root.ReadFile(name)
 		if err != nil {
 			problem("read fragment: " + err.Error())
 			continue
@@ -196,7 +203,7 @@ func readFragments(dir string, diagnostics io.Writer) ([]fragment, error) {
 		if !bytes.HasSuffix(body, []byte("\n")) {
 			problem("file must end with a newline")
 		}
-		fragments = append(fragments, fragment{path, index, string(body)})
+		fragments = append(fragments, fragment{name, index, string(body)})
 	}
 	if invalid {
 		return nil, errors.New("invalid changelog fragments")

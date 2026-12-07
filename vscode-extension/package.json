@@ -283,7 +283,7 @@
     "@vscode/test-electron": "^2.3.8",
     "@vscode/vsce": "^3.7.1",
     "eslint": "^8.54.0",
-    "glob": "^14.0.6",
+    "glob": "^14.0.7",
     "mocha": "^10.2.0",
     "typescript": "^5.3.2"
   },

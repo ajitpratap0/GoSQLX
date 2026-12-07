@@ -70,13 +70,17 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return usageError{err}
 	}
+	if *arch == "" || strings.Trim(*arch, "abcdefghijklmnopqrstuvwxyz0123456789") != "" {
+		return usageError{fmt.Errorf("-arch must be a lowercase Go architecture name")}
+	}
 	if *count < 1 {
 		return usageError{fmt.Errorf("-count must be positive")}
 	}
 	if *update && *input != "" && *goVersion == "" {
 		return usageError{fmt.Errorf("-update -input requires -go-version (the toolchain that produced %s, e.g. go1.26.9): the local toolchain is not recorded for external output", *input)}
 	}
-	path := filepath.Join(*dir, *arch+".json")
+	name := *arch + ".json"
+	path := filepath.Join(*dir, name)
 
 	var raw []byte
 	if *input != "" {
@@ -113,6 +117,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("no benchmarks with B/op and allocs/op found (was -benchmem set?)")
 	}
 
+	// Keep baseline reads and writes inside the chosen directory, including
+	// when entries in that directory are symbolic links. User-selected input
+	// and suite files have a separate, explicit CLI contract.
+	root, err := os.OpenRoot(*dir)
+	if err != nil {
+		return fmt.Errorf("open baseline directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
 	if *update {
 		f := File{Schema: SchemaVersion, Arch: *arch, Comment: fileComment, Benchmarks: measured,
 			Updated: time.Now().UTC().Format("2006-01-02"), GoVersion: runtime.Version()}
@@ -126,14 +139,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, out, 0o644); err != nil {
+		if err := root.WriteFile(name, out, 0o600); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "wrote %s (%d benchmarks)\n", path, len(measured))
 		return nil
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := root.ReadFile(name)
 	if err != nil {
 		return fmt.Errorf("read baseline: %w (create it with -update)", err)
 	}

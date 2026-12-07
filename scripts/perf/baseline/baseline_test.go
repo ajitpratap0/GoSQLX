@@ -275,3 +275,15 @@ func TestGCOffEnvHasNoMemoryLimit(t *testing.T) {
 		t.Fatalf("gcOffEnv = %q, want %q", got, want)
 	}
 }
+
+func TestInvalidArchIsUsageError(t *testing.T) {
+	for _, arch := range []string{"", "ARM64", "arm 64"} {
+		t.Run(arch, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := run([]string{"-arch", arch}, &out, &stderr)
+			if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), "-arch") {
+				t.Fatalf("expected architecture usage error, got %v", err)
+			}
+		})
+	}
+}

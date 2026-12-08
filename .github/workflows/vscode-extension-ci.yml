@@ -6,10 +6,16 @@ on:
     paths:
       - 'vscode-extension/**'
       - '.github/workflows/vscode-extension-ci.yml'
+      # The integration job drives the real gosqlx CLI and LSP server.
+      - 'cmd/gosqlx/**'
+      - 'pkg/lsp/**'
   pull_request:
     paths:
       - 'vscode-extension/**'
       - '.github/workflows/vscode-extension-ci.yml'
+      # The integration job drives the real gosqlx CLI and LSP server.
+      - 'cmd/gosqlx/**'
+      - 'pkg/lsp/**'
   workflow_dispatch:
 
 permissions:
@@ -31,7 +37,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: vscode-extension/package-lock.json
 
@@ -44,6 +50,56 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      # Unit tests run under plain mocha; the integration suite needs a VS Code host.
+      # Unit tests run under the Node test runner; the integration suite needs a VS Code host.
       - name: Unit tests
         run: npm run test:unit
+
+  integration:
+    name: VS Code host integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          cache: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Build GoSQLX for integration tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/gosqlx-bin"
+          go build -o "$RUNNER_TEMP/gosqlx-bin/gosqlx" ./cmd/gosqlx
+          "$RUNNER_TEMP/gosqlx-bin/gosqlx" --version
+          printf '%s\n' "$RUNNER_TEMP/gosqlx-bin" >> "$GITHUB_PATH"
+
+      - name: Ensure virtual display is available
+        run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth
+          fi
+
+      - name: Install extension dependencies
+        working-directory: vscode-extension
+        run: npm ci
+
+      - name: Run GoSQLX CLI integration tests
+        working-directory: vscode-extension
+        env:
+          GOSQLX_REQUIRE_BINARY: '1'
+        run: |
+          npm run compile
+          node --test out/test/integration/gosqlx.test.js
+
+      - name: Run tests inside the VS Code extension host
+        working-directory: vscode-extension
+        timeout-minutes: 5
+        run: xvfb-run -a node out/test/runTest.js

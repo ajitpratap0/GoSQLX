@@ -1,35 +1,32 @@
-import * as path from 'path';
-import Mocha from 'mocha';
-import { glob } from 'glob';
+import { extensionTests } from '../extension.test';
 
+const TEST_TIMEOUT_MS = 20_000;
+
+async function runWithTimeout(name: string, test: () => void | Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        await Promise.race([
+            Promise.resolve().then(test),
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error(`${name} timed out`)), TEST_TIMEOUT_MS);
+            })
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// VS Code waits for this promise in its existing extension-host process.
 export async function run(): Promise<void> {
-    // Create the mocha test
-    const mocha = new Mocha({
-        ui: 'tdd',
-        color: true,
-        timeout: 60000
-    });
-
-    const testsRoot = path.resolve(__dirname, '..');
-
-    const files = await glob('**/**.test.js', { cwd: testsRoot });
-
-    // Add files to the test suite
-    files.forEach((f: string) => mocha.addFile(path.resolve(testsRoot, f)));
-
-    return new Promise((resolve, reject) => {
-        try {
-            // Run the mocha test
-            mocha.run((failures: number) => {
-                if (failures > 0) {
-                    reject(new Error(`${failures} tests failed.`));
-                } else {
-                    resolve();
-                }
-            });
-        } catch (err) {
-            console.error(err);
-            reject(err);
-        }
-    });
+    if (extensionTests.length === 0) {
+        throw new Error('No VS Code integration tests registered');
+    }
+    let passed = 0;
+    for (const [name, test] of extensionTests) {
+        console.log(`VS Code integration: ${name}`);
+        // Stop on the first failure; editor state is shared across cases.
+        await runWithTimeout(name, test);
+        passed++;
+    }
+    console.log(`VS Code integration: ${passed}/${extensionTests.length} passed`);
 }

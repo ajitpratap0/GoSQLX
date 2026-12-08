@@ -153,10 +153,11 @@ function imgbotUnignored() {
   const ignored = new Set(JSON.parse(fs.readFileSync(new URL('../../.imgbotconfig', import.meta.url), 'utf8')).ignoredFiles ?? []);
   const repo = path.join(WEB, '..');
   const outputs = [
-    ...[...SVG_OUTPUTS, ...PNG_OUTPUTS, ICO_OUTPUT].map(([f]) => path.relative(repo, path.join(WEB, f))),
+    // .imgbotconfig uses forward slashes; path.relative returns backslashes on Windows.
+    ...[...SVG_OUTPUTS, ...PNG_OUTPUTS, ICO_OUTPUT].map(([f]) => path.relative(repo, path.join(WEB, f)).split(path.sep).join('/')),
     ...SCRIPT_GENERATED_README_IMAGES,
   ];
-  const covered = (f) => [f, `${path.dirname(f)}/*`, `*${path.extname(f)}`, `**/*${path.extname(f)}`].some((g) => ignored.has(g));
+  const covered = (f) => [f, `${path.posix.dirname(f)}/*`, `*${path.posix.extname(f)}`, `**/*${path.posix.extname(f)}`].some((g) => ignored.has(g));
   return outputs.filter((f) => !covered(f));
 }
 

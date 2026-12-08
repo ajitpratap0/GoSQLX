@@ -8,15 +8,21 @@
  *   3. a relative link to a file that does not exist
  *   4. an in-page `#anchor` that matches no heading (github-slugger ids, as rehype-slug)
  *   5. a `file.md#anchor` link whose target file has no such heading
+ * It also checks CHANGELOG.md (rendered on /changelog/<slug>/ by remarkChangelogRepoLinks
+ * in src/lib/remark-changelog.ts): every repo-relative link, image and reference definition
+ * must point at a file or directory that exists at the repo root, and a `docs/x.md#anchor`
+ * must match a heading. A link that fails here would be rewritten to a dead GitHub URL.
  * Fenced code is ignored using CommonMark rules (a closer has no info string), the same
  * rules as stripCodeFences() in src/lib/docs.ts.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import GithubSlugger from 'github-slugger';
 
-const DOCS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs');
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const DOCS = path.join(REPO, 'docs');
 
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -118,6 +124,60 @@ export function checkDocs(files) {
   return errors;
 }
 
+/**
+ * Check the repo-relative links of a CHANGELOG-style file against `root`.
+ * Matches the rewrite rules of rewriteRepoLink(): schemes, root-relative links and
+ * in-page anchors are not repo paths and are skipped.
+ */
+export function checkChangelog(file, root = REPO) {
+  const errors = [];
+  const docsDir = path.join(root, 'docs');
+  const body = stripFences(fs.readFileSync(file, 'utf8'));
+  const idCache = new Map();
+  const idsOf = (f) => {
+    if (!idCache.has(f)) idCache.set(f, headingIds(stripFences(fs.readFileSync(f, 'utf8'))));
+    return idCache.get(f);
+  };
+  const name = path.basename(file);
+  const check = (href, at) => {
+    if (/^([a-z][a-z0-9+.-]*:|\/|#)/i.test(href)) return;
+    const suffixAt = href.search(/[?#]/);
+    const target = suffixAt === -1 ? href : href.slice(0, suffixAt);
+    const hashAt = href.indexOf('#');
+    let hash = hashAt === -1 ? '' : href.slice(hashAt + 1);
+    try {
+      hash = decodeURIComponent(hash);
+    } catch {
+      /* keep raw */
+    }
+    let rel = target;
+    try {
+      rel = decodeURIComponent(target);
+    } catch {
+      /* keep raw */
+    }
+    const dest = path.resolve(root, rel);
+    if (dest !== root && !dest.startsWith(root + path.sep)) {
+      errors.push(`${at}: link ${href} escapes the repository`);
+    } else if (!fs.existsSync(dest)) {
+      errors.push(`${at}: broken repo-relative link ${href} (no such path at the repo root)`);
+    } else if (hash && dest.endsWith('.md') && dest.startsWith(docsDir + path.sep)) {
+      const ids = idsOf(dest);
+      if (!ids.has(hash.toLowerCase()) && !ids.has(hash)) {
+        errors.push(`${at}: anchor #${hash} not found in docs/${path.relative(docsDir, dest)}`);
+      }
+    }
+  };
+  body.split('\n').forEach((line, i) => {
+    const at = `${name}:${i + 1}`;
+    const text = line.replace(/`[^`]*`/g, (s) => ' '.repeat(s.length));
+    for (const m of text.matchAll(/\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)/g)) check(m[1], at);
+    const def = text.match(/^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?/);
+    if (def) check(def[1], at);
+  });
+  return errors;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--self-test')) {
     const tmp = fs.mkdtempSync(path.join(DOCS, '.docs-links-selftest-'));
@@ -134,17 +194,41 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         console.error('self-test failed', { missing, errs });
         process.exit(1);
       }
-      console.log('docs link guard self-test passed');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'changelog-links-selftest-'));
+    try {
+      fs.mkdirSync(path.join(root, 'docs'));
+      fs.mkdirSync(path.join(root, 'cmd'));
+      fs.writeFileSync(path.join(root, 'docs', 'G.md'), '# G\n\n## SQL Dialect\n');
+      fs.writeFileSync(path.join(root, 'LICENSE'), 'x\n');
+      const good = path.join(root, 'GOOD.md');
+      fs.writeFileSync(
+        good,
+        '[a](docs/G.md#sql-dialect) [b](LICENSE) [c](cmd/) [d](https://x.dev/y) [e](/docs/g/) [f](#top) ![i](LICENSE)\n\n[ref]: docs/G.md\n\n```md\n[no](docs/none.md)\n```\n'
+      );
+      const bad = path.join(root, 'BAD.md');
+      fs.writeFileSync(bad, '[a](docs/none.md) [b](docs/G.md#nope) [c](../outside.md)\n\n[ref]: docs/gone.md\n');
+      const goodErrs = checkChangelog(good, root);
+      const badErrs = checkChangelog(bad, root);
+      const needBad = ['docs/none.md', '#nope', 'escapes the repository', 'docs/gone.md'];
+      const missingBad = needBad.filter((n) => !badErrs.some((e) => e.includes(n)));
+      if (goodErrs.length || missingBad.length || badErrs.length !== needBad.length) {
+        console.error('changelog self-test failed', { goodErrs, missingBad, badErrs });
+        process.exit(1);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+    console.log('docs link guard self-test passed');
     process.exit(0);
   }
   const files = walk(DOCS).filter((f) => !f.includes(`${path.sep}superpowers${path.sep}`));
-  const errors = checkDocs(files);
+  const errors = [...checkDocs(files), ...checkChangelog(path.join(REPO, 'CHANGELOG.md'))];
   if (errors.length) {
     console.error(`docs link check failed (${errors.length}):\n` + errors.join('\n'));
     process.exit(1);
   }
-  console.log(`docs link check passed (${files.length} files)`);
+  console.log(`docs link check passed (${files.length} files + CHANGELOG.md)`);
 }

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { remark } from 'remark';
-import { remarkChangelogHeadings, remarkGithubIssueRefs } from '../src/lib/remark-changelog.ts';
+import { remarkChangelogHeadings, remarkChangelogRepoLinks, remarkGithubIssueRefs, rewriteRepoLink } from '../src/lib/remark-changelog.ts';
 
 const require = createRequire(import.meta.url);
 const { splitChangelog, slugFor, describe } = require('./split-changelog.js');
@@ -209,4 +209,68 @@ test('splitChangelog strips leading emoji from section headings only', () => {
   assert.match(r.body, /^### Tagged$/m);
   assert.match(r.body, /- 🚀 keep me/);
   assert.match(r.body, /### 🔧 in fence/);
+});
+
+// --- repo-relative links (404s on /changelog/<slug>/) ---
+
+const docRoutes = { 'docs/MCP_GUIDE.md': '/docs/mcp-guide/', 'docs/LSP_GUIDE.md': '/docs/lsp-guide/' };
+const repoLinkOpts = { ref: 'v1.18.0', resolveDocRoute: (p) => docRoutes[p] ?? null };
+const BLOB = 'https://github.com/ajitpratap0/GoSQLX/blob/v1.18.0';
+const TREE = 'https://github.com/ajitpratap0/GoSQLX/tree/v1.18.0';
+
+test('rewriteRepoLink: served docs map to site routes and keep a lower-cased anchor', () => {
+  assert.equal(rewriteRepoLink('docs/MCP_GUIDE.md', repoLinkOpts), '/docs/mcp-guide/');
+  assert.equal(rewriteRepoLink('./docs/LSP_GUIDE.md#SQL-Dialect', repoLinkOpts), '/docs/lsp-guide/#sql-dialect');
+});
+
+test('rewriteRepoLink: other repo files link to GitHub at the release tag, directories to tree', () => {
+  assert.equal(rewriteRepoLink('docs/MIGRATION.md', repoLinkOpts), `${BLOB}/docs/MIGRATION.md`);
+  assert.equal(rewriteRepoLink('pkg/a/b.go#L10', repoLinkOpts), `${BLOB}/pkg/a/b.go#L10`);
+  assert.equal(rewriteRepoLink('docs/x/../MIGRATION.md', repoLinkOpts), `${BLOB}/docs/MIGRATION.md`);
+  assert.equal(rewriteRepoLink('pkg/sql/', repoLinkOpts), `${TREE}/pkg/sql/`);
+  assert.equal(rewriteRepoLink('pkg/sql', repoLinkOpts), `${TREE}/pkg/sql`);
+  assert.equal(rewriteRepoLink('docs/MIGRATION.md'), 'https://github.com/ajitpratap0/GoSQLX/blob/main/docs/MIGRATION.md');
+});
+
+test('rewriteRepoLink: absolute, root-relative, anchor and mail links are untouched', () => {
+  for (const u of ['https://example.com/a.md', 'mailto:a@b.dev', '/docs/mcp-guide/', '#section', '//cdn.example/x']) {
+    assert.equal(rewriteRepoLink(u, repoLinkOpts), u);
+  }
+  assert.equal(rewriteRepoLink('../../etc/passwd', repoLinkOpts), '../../etc/passwd');
+});
+
+async function renderRepoLinks(md) {
+  const out = await remark().use(remarkChangelogRepoLinks, repoLinkOpts).process(md);
+  return String(out);
+}
+
+test('remarkChangelogRepoLinks: rewrites links, images and reference definitions', async () => {
+  const out = await renderRepoLinks(
+    [
+      '[guide](docs/MCP_GUIDE.md#tools) [mig](docs/MIGRATION.md) [ext](https://x.dev/a.md) [top](#top)',
+      '',
+      '![shot](docs/img/a.png)',
+      '',
+      '[see][ref] and [dir][d]',
+      '',
+      '[ref]: docs/LSP_GUIDE.md#sql-dialect',
+      '[d]: cmd/gosqlx/',
+    ].join('\n'),
+  );
+  assert.match(out, /\]\(\/docs\/mcp-guide\/#tools\)/);
+  assert.ok(out.includes(`](${BLOB}/docs/MIGRATION.md)`));
+  assert.ok(out.includes('](https://x.dev/a.md)') && out.includes('](#top)'));
+  assert.ok(out.includes('](https://raw.githubusercontent.com/ajitpratap0/GoSQLX/v1.18.0/docs/img/a.png)'));
+  assert.match(out, /\[ref\]: \/docs\/lsp-guide\/#sql-dialect/);
+  assert.ok(out.includes(`[d]: ${TREE}/cmd/gosqlx/`));
+});
+
+test('CHANGELOG.md: no release body keeps a repo-relative link after rewriting', async () => {
+  for (const r of splitChangelog(changelog)) {
+    const out = await renderRepoLinks(r.body);
+    const bad = [...out.matchAll(/\]\(<?([^)\s>]+)/g)]
+      .map((m) => m[1])
+      .filter((u) => !/^([a-z][a-z0-9+.-]*:|\/|#)/i.test(u));
+    assert.deepEqual(bad, [], `v${r.version} still has repo-relative links`);
+  }
 });

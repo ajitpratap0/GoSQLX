@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/assets/mark-*.svg'
+      - 'vscode-extension/images/icon.png'
+      - 'plugins/gosqlx/.claude-plugin/icon.png'
       - 'website/**'
       - '.github/workflows/website-ci.yml'
       - 'README.md'
@@ -17,6 +20,9 @@ on:
       - 'benchmarks/compare/results/**'
   pull_request:
     paths:
+      - '.github/assets/mark-*.svg'
+      - 'vscode-extension/images/icon.png'
+      - 'plugins/gosqlx/.claude-plugin/icon.png'
       - 'website/**'
       - '.github/workflows/website-ci.yml'
       - 'README.md'
@@ -92,6 +98,9 @@ jobs:
 
       - name: Layout regression guards
         run: npm run check:layout
+
+      - name: Brand assets in sync with src/components/brand/mark.json
+        run: npm run check:brand
 
       - name: Build (prebuild compiles the playground WASM)
         run: npm run build

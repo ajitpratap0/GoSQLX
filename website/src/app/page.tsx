@@ -53,6 +53,7 @@ const homeJsonLd = {
         '@type': 'Organization',
         name: 'GoSQLX',
         url: SITE,
+        logo: { '@type': 'ImageObject', url: `${SITE}/icons/icon-512.png`, width: 512, height: 512 },
         sameAs: [REPO],
       },
     },

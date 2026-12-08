@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import Image from 'next/image';
+import { Mark } from '@/components/brand/Mark';
 import { useState, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { m, AnimatePresence, useScroll, useTransform } from 'motion/react';
@@ -88,7 +88,7 @@ export function Navbar() {
       <nav aria-label="Main navigation" className="mx-auto max-w-7xl flex items-center justify-between px-4 sm:px-6 lg:px-8 h-16">
         {/* Logo */}
         <Link href="/" className="flex items-center gap-2.5 shrink-0">
-          <Image src="/images/logo.webp" alt="" width={32} height={32} priority />
+          <Mark size={32} className="text-fg" />
           <span className="text-lg font-semibold text-fg">GoSQLX</span>
         </Link>
 

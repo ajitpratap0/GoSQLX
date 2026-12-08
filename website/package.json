@@ -20,7 +20,9 @@
     "check:seo": "node scripts/check-seo.mjs --self-test && node scripts/check-seo.mjs",
     "check:contrast": "node scripts/check-contrast.mjs",
     "check:rendered": "node scripts/check-rendered-markdown.mjs",
-    "check:layout": "node scripts/check-layout-guards.mjs"
+    "check:layout": "node scripts/check-layout-guards.mjs",
+    "gen:brand": "node scripts/gen-brand-assets.mjs",
+    "check:brand": "node scripts/gen-brand-assets.mjs --check"
   },
   "dependencies": {
     "@codemirror/lang-sql": "^6.10.0",
@@ -58,6 +60,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.3.8",
+    "sharp": "0.35.5",
     "tailwindcss": "^4",
     "typescript": "^5"
   },

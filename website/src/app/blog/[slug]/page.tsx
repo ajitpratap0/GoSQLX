@@ -81,7 +81,7 @@ export default async function ArticlePage({ params }: Props) {
       '@type': 'Organization',
       name: 'GoSQLX',
       url: SITE_URL,
-      logo: { '@type': 'ImageObject', url: `${SITE_URL}/images/logo.webp` },
+      logo: { '@type': 'ImageObject', url: `${SITE_URL}/icons/icon-512.png`, width: 512, height: 512 },
     },
     image: { '@type': 'ImageObject', url: `${SITE_URL}${articleOgPath(slug)}`, width: 1200, height: 630 },
     mainEntityOfPage: { '@type': 'WebPage', '@id': url },

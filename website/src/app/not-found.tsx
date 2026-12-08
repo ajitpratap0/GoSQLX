@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Image from 'next/image';
 import { FadeIn } from '@/components/ui/FadeIn';
 import { Button } from '@/components/ui/Button';
 
@@ -13,6 +14,14 @@ export default function NotFound() {
     <div className="min-h-screen flex items-center justify-center">
       <div className="text-center">
         <FadeIn>
+          <Image
+            src="/images/logo.webp"
+            alt="GoSQLX gopher mascot holding a magnifying glass, searching for the missing page"
+            width={400}
+            height={223}
+            className="mx-auto mb-6 h-auto w-48"
+            priority
+          />
           <p className="text-sm font-semibold text-fg-muted uppercase tracking-wider mb-4">404</p>
         </FadeIn>
         <FadeIn delay={0.1}>

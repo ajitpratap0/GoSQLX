@@ -5,8 +5,6 @@
   "fills": ["M18 14H31V18H18Z", "M10 10H14V22H10Z"],
   "colors": {
     "tile": "#0A0A0F",
-    "onTile": "#22C55E",
-    "onDark": "#F0F0F5",
-    "onLight": "#111827"
+    "onTile": "#22C55E"
   }
 }

@@ -1,0 +1,1 @@
+- Make the README logo legible in every theme: it is now the dark tile with the green mark, the same as the favicon. The previous light and dark variants followed the operating system's colour scheme rather than GitHub's, so a dark-mode OS showed a near-white mark on GitHub's light page.

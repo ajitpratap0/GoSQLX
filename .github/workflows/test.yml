@@ -5,6 +5,10 @@ on:
     branches: [ main, develop ]
   pull_request:
     branches: [ main ]
+  # Nightly full matrix, including macOS, which pull requests skip.
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -42,7 +46,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS arm64 hosted runners are capacity-constrained: PR jobs sat queued and were
+        # abandoned ("not acquired by Runner of type hosted"), blocking merges. PRs skip macOS;
+        # pushes to main (and test.yml's nightly run) still cover it.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
         go: ['1.26']
     env:
       # Prevent Go from auto-downloading toolchain which conflicts with setup-go cache

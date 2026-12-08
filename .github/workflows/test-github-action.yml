@@ -23,7 +23,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS arm64 hosted runners are capacity-constrained: PR jobs sat queued and were
+        # abandoned ("not acquired by Runner of type hosted"), blocking merges. PRs skip macOS;
+        # pushes to main still cover it.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
 
     steps:
       - name: Checkout repository

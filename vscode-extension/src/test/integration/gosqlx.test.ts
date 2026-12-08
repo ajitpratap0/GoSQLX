@@ -1,4 +1,4 @@
-import { describe as suite, test } from 'node:test';
+import { describe as suite, test, type TestContext } from 'node:test';
 import * as assert from 'assert';
 import { spawn } from 'child_process';
 
@@ -13,6 +13,17 @@ import { spawn } from 'child_process';
 // Configuration
 const GOSQLX_PATH = process.env.GOSQLX_PATH || 'gosqlx';
 const TEST_TIMEOUT = 30000;
+// CI builds the binary, so a missing binary there is a setup bug, not a reason to skip.
+const REQUIRE_BINARY = process.env.GOSQLX_REQUIRE_BINARY === '1';
+
+// Skip when gosqlx is missing locally; fail instead when GOSQLX_REQUIRE_BINARY=1,
+// so CI cannot pass with every integration test silently skipped.
+function skipWithoutBinary(t: TestContext): void {
+    if (REQUIRE_BINARY) {
+        assert.fail(`gosqlx not found (${GOSQLX_PATH}) but GOSQLX_REQUIRE_BINARY=1`);
+    }
+    t.skip('gosqlx binary not available');
+}
 
 // Helper to check if gosqlx is available
 async function isGosqlxAvailable(): Promise<boolean> {
@@ -74,7 +85,7 @@ suite('GoSQLX Binary Availability Tests', { timeout: TEST_TIMEOUT }, () => {
     test('gosqlx binary should be available', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
         assert.strictEqual(available, true);
@@ -83,7 +94,7 @@ suite('GoSQLX Binary Availability Tests', { timeout: TEST_TIMEOUT }, () => {
     test('gosqlx --version should return version info', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -98,7 +109,7 @@ suite('GoSQLX Binary Availability Tests', { timeout: TEST_TIMEOUT }, () => {
     test('gosqlx --help should show available commands', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -118,7 +129,7 @@ suite('GoSQLX Validate Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should validate correct SQL', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -130,7 +141,7 @@ suite('GoSQLX Validate Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should detect syntax error in invalid SQL', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -148,7 +159,7 @@ suite('GoSQLX Validate Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should validate complex query with JOINs', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -169,7 +180,7 @@ suite('GoSQLX Validate Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should validate query with window functions', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -188,7 +199,7 @@ suite('GoSQLX Validate Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should validate CTE query', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -207,7 +218,7 @@ suite('GoSQLX Validate Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should handle empty input', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -220,7 +231,7 @@ suite('GoSQLX Validate Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should handle unicode in query', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -240,7 +251,7 @@ suite('GoSQLX Format Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should format simple query', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -259,7 +270,7 @@ suite('GoSQLX Format Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should format multi-line query', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -280,7 +291,7 @@ suite('GoSQLX Analyze Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should analyze query structure', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -294,7 +305,7 @@ suite('GoSQLX Analyze Command Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should handle stdin input for analyze', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -313,7 +324,7 @@ suite('GoSQLX LSP Mode Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should start in LSP mode', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -387,7 +398,7 @@ suite('GoSQLX LSP Mode Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should respond to LSP shutdown', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -453,7 +464,7 @@ suite('GoSQLX Error Handling Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should handle invalid command gracefully', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -467,7 +478,7 @@ suite('GoSQLX Error Handling Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should handle very long SQL input', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -484,7 +495,7 @@ suite('GoSQLX Error Handling Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should handle deeply nested SQL', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -503,7 +514,7 @@ suite('GoSQLX Error Handling Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should handle special characters in string literals', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -517,7 +528,7 @@ suite('GoSQLX Error Handling Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should handle SQL injection patterns gracefully', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -538,7 +549,7 @@ suite('GoSQLX Performance Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should validate simple query quickly', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -553,7 +564,7 @@ suite('GoSQLX Performance Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should handle multiple sequential validations', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -585,7 +596,7 @@ suite('GoSQLX Dialect Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should support PostgreSQL-style casting', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -599,7 +610,7 @@ suite('GoSQLX Dialect Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should support MySQL-style backtick identifiers', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -612,7 +623,7 @@ suite('GoSQLX Dialect Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should support standard double-quote identifiers', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 
@@ -625,7 +636,7 @@ suite('GoSQLX Dialect Tests', { timeout: TEST_TIMEOUT }, () => {
     test('should support bracket identifiers (SQL Server)', async (t) => {
         const available = await isGosqlxAvailable();
         if (!available) {
-            t.skip();
+            skipWithoutBinary(t);
             return;
         }
 

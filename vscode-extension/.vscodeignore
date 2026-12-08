@@ -2,7 +2,7 @@
 .vscode-test/**
 src/**
 out/test/**
-scripts/test-unit.cjs
+scripts/**
 .gitignore
 .yarnrc
 vsc-extension-quickstart.md

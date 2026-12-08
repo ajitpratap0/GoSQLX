@@ -277,7 +277,7 @@
     "@eslint/js": "^10.0.0",
     "@types/node": "^20.10.0",
     "@types/vscode": "^1.85.0",
-    "@vscode/test-electron": "^2.3.8",
+    "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^3.7.1",
     "eslint": "^10.16.0",
     "glob": "^14.0.6",

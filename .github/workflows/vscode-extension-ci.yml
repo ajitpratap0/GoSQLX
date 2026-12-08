@@ -6,10 +6,16 @@ on:
     paths:
       - 'vscode-extension/**'
       - '.github/workflows/vscode-extension-ci.yml'
+      # The integration job drives the real gosqlx CLI and LSP server.
+      - 'cmd/gosqlx/**'
+      - 'pkg/lsp/**'
   pull_request:
     paths:
       - 'vscode-extension/**'
       - '.github/workflows/vscode-extension-ci.yml'
+      # The integration job drives the real gosqlx CLI and LSP server.
+      - 'cmd/gosqlx/**'
+      - 'pkg/lsp/**'
   workflow_dispatch:
 
 permissions:
@@ -31,7 +37,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: vscode-extension/package-lock.json
 
@@ -64,7 +70,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '20'
+          node-version: '22'
           package-manager-cache: false
 
       - name: Build GoSQLX for integration tests
@@ -87,6 +93,8 @@ jobs:
 
       - name: Run GoSQLX CLI integration tests
         working-directory: vscode-extension
+        env:
+          GOSQLX_REQUIRE_BINARY: '1'
         run: |
           npm run compile
           node --test out/test/integration/gosqlx.test.js

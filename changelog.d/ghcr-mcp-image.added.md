@@ -1,3 +1,0 @@
-- The MCP server is published as a multi-arch container image, `ghcr.io/ajitpratap0/gosqlx-mcp` (linux/amd64 and linux/arm64), for each release after the release workflow's tests pass, with build-provenance and SBOM attestations. Run it with `docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/ajitpratap0/gosqlx-mcp` (HTTP) or `docker run -i --rm ghcr.io/ajitpratap0/gosqlx-mcp --stdio`.
-  - The image listens on `0.0.0.0` by default (`GOSQLX_MCP_HOST`), so a published port works without extra flags.
-  - `gosqlx-mcp` logs a warning at startup when it listens on a non-loopback address without `GOSQLX_MCP_AUTH_TOKEN`.

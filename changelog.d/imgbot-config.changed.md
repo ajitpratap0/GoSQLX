@@ -1,1 +1,0 @@
-- Keep ImgBot off generated images: `.imgbotconfig` ignores the brand assets, script-generated README images and SVG sources, and `npm run check:brand` fails if a generated asset is missing from that list. ImgBot runs monthly, and the Claude review workflow now skips every bot-authored PR rather than only Dependabot's.

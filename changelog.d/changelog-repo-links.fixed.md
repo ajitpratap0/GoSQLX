@@ -1,1 +1,0 @@
-- Fix four 404 links on the website changelog pages (v1.16.0 and v1.18.0). Repo-relative links in release notes now resolve to the matching docs page, or to the file on GitHub at that release tag, and CI rejects changelog links to paths that do not exist.

@@ -2,6 +2,24 @@
 
 All notable changes to the "GoSQLX" extension will be documented in this file.
 
+## [1.18.1] - 2026-12-09
+
+Bundles the GoSQLX v1.18.1 language server. See the
+[main CHANGELOG](https://github.com/ajitpratap0/GoSQLX/blob/main/CHANGELOG.md)
+for the full list.
+
+### Changed
+- **New icon**: the extension uses the project's new mark, a green monogram on
+  a dark rounded tile, in place of the mascot.
+
+### Security
+- The bundled `minimatch` (via `vscode-languageclient`) is raised to 11.0.9 or
+  later, fixing CVE-2026-140006, CVE-2026-140007 and CVE-2026-140008 (one
+  high, two medium) in the copy that ships inside the extension.
+- Development tooling updated to drop outdated transitive `glob` copies and to
+  pick up fixed `cross-spawn` (GHSA-ghv9-86vm-4v8m) and `terser`
+  (GHSA-6jpm-p5cq-9q44). These are not shipped in the extension.
+
 ## [1.18.0] - 2026-11-28
 
 Bundles the GoSQLX v1.18.0 language server. See the

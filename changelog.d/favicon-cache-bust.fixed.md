@@ -1,1 +1,0 @@
-- Make browsers pick up the new tab icon: the website no longer hand-links `/icon.svg` and `/favicon.png` (the old mascot URL), so Next.js links `icon.svg`, `favicon.ico` and `apple-icon.png` with content hashes that change whenever the mark does.

@@ -24,7 +24,7 @@
 //
 // # Version
 //
-// Current version: 1.18.0
+// Current version: 1.18.1
 //
 // # Architecture
 //

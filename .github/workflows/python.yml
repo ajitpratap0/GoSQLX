@@ -17,6 +17,11 @@ on:
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/python.yml'
+  # Nightly full matrix, including macOS, which pull requests skip. Catches runner-image
+  # and Python drift between pushes that touch the bindings.
+  schedule:
+    - cron: '43 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -35,7 +40,7 @@ jobs:
       matrix:
         # macOS arm64 hosted runners are capacity-constrained: PR jobs sat queued and were
         # abandoned ("not acquired by Runner of type hosted"), blocking merges. PRs skip macOS;
-        # pushes to main still cover it.
+        # pushes to main and the nightly run still cover it.
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
         python-version: [ '3.10', '3.13' ]
 

@@ -138,13 +138,16 @@ function strayMascotRefs() {
 
 /**
  * Generated assets ImgBot would rewrite. Its edits fail the byte-exact SVG check and are lost on
- * the next gen:brand, so every output must be listed in ../.imgbotconfig ignoredFiles.
+ * the next gen:brand, so every output must be listed in ../.imgbotconfig ignoredFiles. Accepted
+ * entries: the exact repo-relative path, its folder followed by a single-star wildcard, or an
+ * extension pattern (star-dot-ext, or the same prefixed with a double-star folder wildcard).
  */
 function imgbotUnignored() {
-  const cfg = JSON.parse(fs.readFileSync(path.join(WEB, '../.imgbotconfig'), 'utf8'));
-  const globs = (cfg.ignoredFiles ?? []).map((g) => new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '\0').replace(/\*/g, '[^/]*').replace(/\0/g, '(?:.*/)?')}$`));
-  const outputs = [...SVG_OUTPUTS, ...PNG_OUTPUTS, ICO_OUTPUT].map(([f]) => path.relative(path.join(WEB, '..'), path.join(WEB, f)));
-  return outputs.filter((f) => !globs.some((re) => re.test(f) || re.test(path.basename(f))));
+  const ignored = new Set(JSON.parse(fs.readFileSync(new URL('../../.imgbotconfig', import.meta.url), 'utf8')).ignoredFiles ?? []);
+  const repo = path.join(WEB, '..');
+  const outputs = [...SVG_OUTPUTS, ...PNG_OUTPUTS, ICO_OUTPUT].map(([f]) => path.relative(repo, path.join(WEB, f)));
+  const covered = (f) => [f, `${path.dirname(f)}/*`, `*${path.extname(f)}`, `**/*${path.extname(f)}`].some((g) => ignored.has(g));
+  return outputs.filter((f) => !covered(f));
 }
 
 const MAX_MEAN_DIFF = 2; // out of 255; anti-aliasing noise only

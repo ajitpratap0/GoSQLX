@@ -7,6 +7,7 @@
 **Pure-Go SQL parser, formatter, linter and security scanner for 8 dialects.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/ajitpratap0/GoSQLX/test.yml?branch=main&label=CI&style=flat-square)](https://github.com/ajitpratap0/GoSQLX/actions/workflows/test.yml)
+[![Coverage](https://img.shields.io/codecov/c/github/ajitpratap0/GoSQLX/main?style=flat-square&label=coverage)](https://codecov.io/gh/ajitpratap0/GoSQLX)
 [![Go Reference](https://img.shields.io/badge/pkg.go.dev-reference-007d9c?style=flat-square&logo=go&logoColor=white)](https://pkg.go.dev/github.com/ajitpratap0/GoSQLX)
 [![Release](https://img.shields.io/github/v/release/ajitpratap0/GoSQLX?style=flat-square)](https://github.com/ajitpratap0/GoSQLX/releases)
 [![License](https://img.shields.io/github/license/ajitpratap0/GoSQLX?style=flat-square)](LICENSE)

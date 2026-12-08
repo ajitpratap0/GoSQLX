@@ -136,6 +136,13 @@ function strayMascotRefs() {
   return out.split('\n').filter((f) => f && !MASCOT_ALLOWED.has(f));
 }
 
+/** README images rebuilt by .github/assets/build-demo.sh and build-format-image.sh; ImgBot must skip them too. */
+const SCRIPT_GENERATED_README_IMAGES = [
+  '.github/assets/demo.gif',
+  '.github/assets/format-before-after.png',
+  '.github/assets/format-before-after-dark.png',
+];
+
 /**
  * Generated assets ImgBot would rewrite. Its edits fail the byte-exact SVG check and are lost on
  * the next gen:brand, so every output must be listed in ../.imgbotconfig ignoredFiles. Accepted
@@ -145,7 +152,10 @@ function strayMascotRefs() {
 function imgbotUnignored() {
   const ignored = new Set(JSON.parse(fs.readFileSync(new URL('../../.imgbotconfig', import.meta.url), 'utf8')).ignoredFiles ?? []);
   const repo = path.join(WEB, '..');
-  const outputs = [...SVG_OUTPUTS, ...PNG_OUTPUTS, ICO_OUTPUT].map(([f]) => path.relative(repo, path.join(WEB, f)));
+  const outputs = [
+    ...[...SVG_OUTPUTS, ...PNG_OUTPUTS, ICO_OUTPUT].map(([f]) => path.relative(repo, path.join(WEB, f))),
+    ...SCRIPT_GENERATED_README_IMAGES,
+  ];
   const covered = (f) => [f, `${path.dirname(f)}/*`, `*${path.extname(f)}`, `**/*${path.extname(f)}`].some((g) => ignored.has(g));
   return outputs.filter((f) => !covered(f));
 }
@@ -189,7 +199,7 @@ async function main() {
     }
     const unignored = imgbotUnignored();
     if (unignored.length) {
-      console.error(`Generated brand assets must be listed in .imgbotconfig ignoredFiles:\n  ${unignored.join('\n  ')}`);
+      console.error(`Generated assets must be listed in .imgbotconfig ignoredFiles:\n  ${unignored.join('\n  ')}`);
       process.exit(1);
     }
     if (stale.length) {

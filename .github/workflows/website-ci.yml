@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/assets/mark.svg'
+      - '.imgbotconfig'
       - 'vscode-extension/images/icon.png'
       - 'plugins/gosqlx/.claude-plugin/icon.png'
       - 'website/**'
@@ -21,6 +22,7 @@ on:
   pull_request:
     paths:
       - '.github/assets/mark.svg'
+      - '.imgbotconfig'
       - 'vscode-extension/images/icon.png'
       - 'plugins/gosqlx/.claude-plugin/icon.png'
       - 'website/**'

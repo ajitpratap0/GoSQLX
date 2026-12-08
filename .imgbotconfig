@@ -1,0 +1,15 @@
+{
+  "schedule": "monthly",
+  "ignoredFiles": [
+    "*.svg",
+    "**/*.svg",
+    "website/src/app/apple-icon.png",
+    "website/src/app/favicon.ico",
+    "website/public/icons/*",
+    "vscode-extension/images/icon.png",
+    "plugins/gosqlx/.claude-plugin/icon.png",
+    ".github/assets/demo.gif",
+    ".github/assets/format-before-after.png",
+    ".github/assets/format-before-after-dark.png"
+  ]
+}

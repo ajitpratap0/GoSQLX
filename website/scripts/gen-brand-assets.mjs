@@ -18,7 +18,7 @@
  *   src/app/favicon.ico               16/32/48 px PNG-in-ICO, same rounded tile
  *   src/app/apple-icon.png            180 px, square full-bleed tile (iOS applies its own mask)
  *   public/icons/icon-{192,512}.png   manifest icons, square tile, mark inside the maskable safe zone
- *   ../.github/assets/mark-{dark,light}.svg   README <picture> sources (no background)
+ *   ../.github/assets/mark.svg                README logo: the tab tile, legible on light and dark pages
  *   ../vscode-extension/images/icon.png          256 px rounded tile (Marketplace icon, min 128 px)
  *   ../plugins/gosqlx/.claude-plugin/icon.png    512 px rounded tile (Claude plugin directory icon)
  */
@@ -39,10 +39,6 @@ function shapes(color) {
   return `<g fill="${color}"><path d="${MARK.ring.d}" fill="none" stroke="${color}" stroke-width="${MARK.ring.strokeWidth}"/>${fills}</g>`;
 }
 
-/** Bare mark (transparent background), for the README. */
-function bareSvg(color) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${V} ${V}">${shapes(color)}</svg>\n`;
-}
 
 /**
  * Mark on a solid tile. `pad` is the fraction of the tile left empty on each side;
@@ -67,8 +63,7 @@ const SQUARE = tileSvg({ pad: 0.125, radius: 0 });
 
 const SVG_OUTPUTS = [
   ['src/app/icon.svg', TAB],
-  ['../.github/assets/mark-dark.svg', bareSvg(C.onDark)],
-  ['../.github/assets/mark-light.svg', bareSvg(C.onLight)],
+  ['../.github/assets/mark.svg', TAB],
 ];
 const PNG_OUTPUTS = [
   ['src/app/apple-icon.png', SQUARE, 180],

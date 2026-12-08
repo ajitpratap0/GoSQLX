@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/mark-dark.svg">
-  <img src=".github/assets/mark-light.svg" alt="" width="96" height="96">
-</picture>
+<img src=".github/assets/mark.svg" alt="" width="96" height="96">
 
 # GoSQLX
 

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/assets/mark-*.svg'
+      - '.github/assets/mark.svg'
       - 'vscode-extension/images/icon.png'
       - 'plugins/gosqlx/.claude-plugin/icon.png'
       - 'website/**'
@@ -20,7 +20,7 @@ on:
       - 'benchmarks/compare/results/**'
   pull_request:
     paths:
-      - '.github/assets/mark-*.svg'
+      - '.github/assets/mark.svg'
       - 'vscode-extension/images/icon.png'
       - 'plugins/gosqlx/.claude-plugin/icon.png'
       - 'website/**'

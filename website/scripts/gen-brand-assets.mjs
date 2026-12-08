@@ -136,6 +136,31 @@ function strayMascotRefs() {
   return out.split('\n').filter((f) => f && !MASCOT_ALLOWED.has(f));
 }
 
+/** README images rebuilt by .github/assets/build-demo.sh and build-format-image.sh; ImgBot must skip them too. */
+const SCRIPT_GENERATED_README_IMAGES = [
+  '.github/assets/demo.gif',
+  '.github/assets/format-before-after.png',
+  '.github/assets/format-before-after-dark.png',
+];
+
+/**
+ * Generated assets ImgBot would rewrite. Its edits fail the byte-exact SVG check and are lost on
+ * the next gen:brand, so every output must be listed in ../.imgbotconfig ignoredFiles. Accepted
+ * entries: the exact repo-relative path, its folder followed by a single-star wildcard, or an
+ * extension pattern (star-dot-ext, or the same prefixed with a double-star folder wildcard).
+ */
+function imgbotUnignored() {
+  const ignored = new Set(JSON.parse(fs.readFileSync(new URL('../../.imgbotconfig', import.meta.url), 'utf8')).ignoredFiles ?? []);
+  const repo = path.join(WEB, '..');
+  const outputs = [
+    // .imgbotconfig uses forward slashes; path.relative returns backslashes on Windows.
+    ...[...SVG_OUTPUTS, ...PNG_OUTPUTS, ICO_OUTPUT].map(([f]) => path.relative(repo, path.join(WEB, f)).split(path.sep).join('/')),
+    ...SCRIPT_GENERATED_README_IMAGES,
+  ];
+  const covered = (f) => [f, `${path.posix.dirname(f)}/*`, `*${path.posix.extname(f)}`, `**/*${path.posix.extname(f)}`].some((g) => ignored.has(g));
+  return outputs.filter((f) => !covered(f));
+}
+
 const MAX_MEAN_DIFF = 2; // out of 255; anti-aliasing noise only
 
 async function main() {
@@ -171,6 +196,11 @@ async function main() {
     const stray = strayMascotRefs();
     if (stray.length) {
       console.error(`The mascot (${MASCOT}) is only for the 404 page; use the mark (src/components/brand/Mark.tsx or the generated icons) in:\n  ${stray.join('\n  ')}`);
+      process.exit(1);
+    }
+    const unignored = imgbotUnignored();
+    if (unignored.length) {
+      console.error(`Generated assets must be listed in .imgbotconfig ignoredFiles:\n  ${unignored.join('\n  ')}`);
       process.exit(1);
     }
     if (stale.length) {

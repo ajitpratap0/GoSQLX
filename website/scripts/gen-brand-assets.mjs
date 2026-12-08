@@ -136,6 +136,17 @@ function strayMascotRefs() {
   return out.split('\n').filter((f) => f && !MASCOT_ALLOWED.has(f));
 }
 
+/**
+ * Generated assets ImgBot would rewrite. Its edits fail the byte-exact SVG check and are lost on
+ * the next gen:brand, so every output must be listed in ../.imgbotconfig ignoredFiles.
+ */
+function imgbotUnignored() {
+  const cfg = JSON.parse(fs.readFileSync(path.join(WEB, '../.imgbotconfig'), 'utf8'));
+  const globs = (cfg.ignoredFiles ?? []).map((g) => new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '\0').replace(/\*/g, '[^/]*').replace(/\0/g, '(?:.*/)?')}$`));
+  const outputs = [...SVG_OUTPUTS, ...PNG_OUTPUTS, ICO_OUTPUT].map(([f]) => path.relative(path.join(WEB, '..'), path.join(WEB, f)));
+  return outputs.filter((f) => !globs.some((re) => re.test(f) || re.test(path.basename(f))));
+}
+
 const MAX_MEAN_DIFF = 2; // out of 255; anti-aliasing noise only
 
 async function main() {
@@ -171,6 +182,11 @@ async function main() {
     const stray = strayMascotRefs();
     if (stray.length) {
       console.error(`The mascot (${MASCOT}) is only for the 404 page; use the mark (src/components/brand/Mark.tsx or the generated icons) in:\n  ${stray.join('\n  ')}`);
+      process.exit(1);
+    }
+    const unignored = imgbotUnignored();
+    if (unignored.length) {
+      console.error(`Generated brand assets must be listed in .imgbotconfig ignoredFiles:\n  ${unignored.join('\n  ')}`);
       process.exit(1);
     }
     if (stale.length) {

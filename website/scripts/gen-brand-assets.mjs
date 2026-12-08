@@ -16,8 +16,7 @@
  * Outputs:
  *   src/app/icon.svg                  browser tab icon: rounded tile, green mark
  *   src/app/favicon.ico               16/32/48 px PNG-in-ICO, same rounded tile
- *   public/favicon.png                64 px, same rounded tile
- *   public/apple-touch-icon.png       180 px, square full-bleed tile (iOS applies its own mask)
+ *   src/app/apple-icon.png            180 px, square full-bleed tile (iOS applies its own mask)
  *   public/icons/icon-{192,512}.png   manifest icons, square tile, mark inside the maskable safe zone
  *   ../.github/assets/mark-{dark,light}.svg   README <picture> sources (no background)
  *   ../vscode-extension/images/icon.png          256 px rounded tile (Marketplace icon, min 128 px)
@@ -72,8 +71,7 @@ const SVG_OUTPUTS = [
   ['../.github/assets/mark-light.svg', bareSvg(C.onLight)],
 ];
 const PNG_OUTPUTS = [
-  ['public/favicon.png', TAB, 64],
-  ['public/apple-touch-icon.png', SQUARE, 180],
+  ['src/app/apple-icon.png', SQUARE, 180],
   ['public/icons/icon-192.png', SQUARE, 192],
   ['public/icons/icon-512.png', SQUARE, 512],
   ['../vscode-extension/images/icon.png', TAB, 256],

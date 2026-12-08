@@ -26,6 +26,9 @@ module. No migration is needed from v1.18.0.
   - The image listens on `0.0.0.0` by default (`GOSQLX_MCP_HOST`), so a published port works without extra flags.
   - `gosqlx-mcp` logs a warning at startup when it listens on a non-loopback address without `GOSQLX_MCP_AUTH_TOKEN`.
 
+### Changed
+- Keep ImgBot off generated images: `.imgbotconfig` ignores the brand assets, script-generated README images and SVG sources, and `npm run check:brand` fails if a generated asset is missing from that list. ImgBot runs monthly, and the Claude review workflow now skips every bot-authored PR rather than only Dependabot's.
+
 ### Performance
 - Allocate the tokenizer, parser and AST pools on their own 128-byte cache
   lines, so an unrelated change elsewhere in a binary can no longer shift them

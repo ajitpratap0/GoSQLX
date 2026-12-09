@@ -16,7 +16,7 @@ package security
 
 import (
 	"bytes"
-	"math/rand"
+	"math/rand/v2"
 	"os"
 	"regexp"
 	"regexp/syntax"
@@ -72,11 +72,11 @@ func TestLitMatcher_PresenceExact(t *testing.T) {
 	if raceEnabled || testing.Short() {
 		n = 20000
 	}
-	rng := rand.New(rand.NewSource(608))
+	rng := rand.New(rand.NewPCG(608, 608))
 	for i := 0; i < n; i++ {
 		var b strings.Builder
-		for j := rng.Intn(10); j > 0; j-- {
-			b.WriteString(fragments[rng.Intn(len(fragments))])
+		for j := rng.IntN(10); j > 0; j-- {
+			b.WriteString(fragments[rng.IntN(len(fragments))])
 		}
 		checkLiteralPresence(t, literalMatcher, b.String())
 	}
@@ -113,12 +113,12 @@ func generatedRegexMatch(rng *rand.Rand, re *syntax.Regexp) string {
 		var b strings.Builder
 		for _, r := range re.Rune {
 			if re.Flags&syntax.FoldCase != 0 {
-				if rng.Intn(2) == 0 {
+				if rng.IntN(2) == 0 {
 					r = unicode.ToLower(r)
 				} else {
 					r = unicode.ToUpper(r)
 				}
-				if rng.Intn(12) == 0 {
+				if rng.IntN(12) == 0 {
 					switch unicode.ToLower(r) {
 					case 's':
 						r = 'ſ'
@@ -137,13 +137,13 @@ func generatedRegexMatch(rng *rand.Rand, re *syntax.Regexp) string {
 				ascii = append(ascii, r)
 			}
 		}
-		if len(ascii) > 0 && rng.Intn(10) != 0 {
-			return string(ascii[rng.Intn(len(ascii))])
+		if len(ascii) > 0 && rng.IntN(10) != 0 {
+			return string(ascii[rng.IntN(len(ascii))])
 		}
-		i := 2 * rng.Intn(len(re.Rune)/2)
-		return string(re.Rune[i] + rune(rng.Int63n(int64(re.Rune[i+1]-re.Rune[i])+1)))
+		i := 2 * rng.IntN(len(re.Rune)/2)
+		return string(re.Rune[i] + rune(rng.Int64N(int64(re.Rune[i+1]-re.Rune[i])+1)))
 	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
-		return string("a0 \v!"[rng.Intn(5)])
+		return string("a0 \v!"[rng.IntN(5)])
 	case syntax.OpCapture:
 		return generatedRegexMatch(rng, re.Sub[0])
 	case syntax.OpConcat:
@@ -153,9 +153,9 @@ func generatedRegexMatch(rng *rand.Rand, re *syntax.Regexp) string {
 		}
 		return b.String()
 	case syntax.OpAlternate:
-		return generatedRegexMatch(rng, re.Sub[rng.Intn(len(re.Sub))])
+		return generatedRegexMatch(rng, re.Sub[rng.IntN(len(re.Sub))])
 	case syntax.OpQuest:
-		if rng.Intn(2) == 0 {
+		if rng.IntN(2) == 0 {
 			return ""
 		}
 		return generatedRegexMatch(rng, re.Sub[0])
@@ -170,7 +170,7 @@ func generatedRegexMatch(rng *rand.Rand, re *syntax.Regexp) string {
 				max = re.Max
 			}
 		}
-		n := min + rng.Intn(max-min+1)
+		n := min + rng.IntN(max-min+1)
 		var b strings.Builder
 		for i := 0; i < n; i++ {
 			b.WriteString(generatedRegexMatch(rng, re.Sub[0]))
@@ -189,7 +189,7 @@ func TestRequiredLiterals_SoundOnGeneratedMatches(t *testing.T) {
 	if raceEnabled || testing.Short() {
 		n = 200
 	}
-	rng := rand.New(rand.NewSource(60802))
+	rng := rand.New(rand.NewPCG(60802, 60802))
 	check := func(t *testing.T, p compiledPattern, m *litMatcher) {
 		t.Helper()
 		tree, err := syntax.Parse(p.re.String(), syntax.Perl)

@@ -17,7 +17,7 @@ package whitespace_test
 import (
 	"fmt"
 	"io/fs"
-	"math/rand"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -91,14 +91,14 @@ func TestRedundantWhitespaceDifferentialRandom(t *testing.T) {
 	if testing.Short() || redundantWhitespaceRace {
 		count = 30000
 	}
-	rng := rand.New(rand.NewSource(104010))
+	rng := rand.New(rand.NewPCG(104010, 104010))
 	// Invalid UTF-8 is tested separately because its columns intentionally differ.
 	pieces := []string{"", " ", "  ", "    ", "\t", "\r", "\v", "\x00", "'", `"`, "\\", ";", "--", "/*", "*/", "SELECT", "x", "é", "日本語", "🙂", "\u00a0", "\u2003"}
 	for i := 0; i < count; i++ {
 		var line strings.Builder
-		n := rng.Intn(40)
+		n := rng.IntN(40)
 		for j := 0; j < n; j++ {
-			line.WriteString(pieces[rng.Intn(len(pieces))])
+			line.WriteString(pieces[rng.IntN(len(pieces))])
 		}
 		compareRedundantWhitespace(t, line.String())
 	}

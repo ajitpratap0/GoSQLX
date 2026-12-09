@@ -8,7 +8,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/internal/goldens"
 	"github.com/ajitpratap0/GoSQLX/pkg/highlight"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
-	"math/rand"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -57,22 +57,22 @@ func TestEncodeSemanticTokensMatchesReference(t *testing.T) {
 	t.Logf("corpus differential: %d cases", corpusCases)
 
 	const randomCases = 200_000
-	rng := rand.New(rand.NewSource(1))
+	rng := rand.New(rand.NewPCG(1, 1))
 	alphabet := []string{"a", "b", " ", "\t", "\n", "\r", "\r\n", "é", "名", "😀", "\xff", "\xe2\x82", "\x00", "\x01", "\x1f", "\x7f", "Z", "~"}
 	categories := append(highlight.Categories(), highlight.Plain, highlight.Category(200))
 	for i := 0; i < randomCases; i++ {
 		var b strings.Builder
-		for n := rng.Intn(30); n > 0; n-- {
-			b.WriteString(alphabet[rng.Intn(len(alphabet))])
+		for n := rng.IntN(30); n > 0; n-- {
+			b.WriteString(alphabet[rng.IntN(len(alphabet))])
 		}
 		content := b.String()
-		spans := make([]highlight.Span, rng.Intn(9))
+		spans := make([]highlight.Span, rng.IntN(9))
 		for j := range spans {
 			// Independent endpoints include inversions, overlap and split runes or CRLF.
 			spans[j] = highlight.Span{
-				Start:    rng.Intn(len(content)+5) - 2,
-				End:      rng.Intn(len(content)+5) - 2,
-				Category: categories[rng.Intn(len(categories))],
+				Start:    rng.IntN(len(content)+5) - 2,
+				End:      rng.IntN(len(content)+5) - 2,
+				Category: categories[rng.IntN(len(categories))],
 			}
 		}
 		if i%2 == 0 {

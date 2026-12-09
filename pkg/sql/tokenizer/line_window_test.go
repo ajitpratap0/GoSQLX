@@ -15,7 +15,7 @@
 package tokenizer
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -34,10 +34,10 @@ func spacedWords(rng *rand.Rand, n int, bom bool) (input string, starts, ends []
 		sb.WriteString("\xEF\xBB\xBF")
 	}
 	for i := 0; i < n; i++ {
-		if i > 0 || rng.Intn(3) == 0 {
-			sb.WriteString(seps[rng.Intn(len(seps))])
+		if i > 0 || rng.IntN(3) == 0 {
+			sb.WriteString(seps[rng.IntN(len(seps))])
 		}
-		w := words[rng.Intn(len(words))]
+		w := words[rng.IntN(len(words))]
 		// Avoid keywords turning into different token types: all words
 		// above are non-keywords, and only positions are asserted.
 		starts = append(starts, sb.Len())
@@ -64,13 +64,13 @@ func wantLoc(input string, off int) models.Location {
 }
 
 func TestLineWindowPositionsMatchOracle(t *testing.T) {
-	rng := rand.New(rand.NewSource(42))
+	rng := rand.New(rand.NewPCG(42, 42))
 	tkz := GetTokenizer()
 	defer PutTokenizer(tkz)
 
 	for iter := 0; iter < 300; iter++ {
 		bom := iter%3 == 0
-		input, starts, ends := spacedWords(rng, 1+rng.Intn(60), bom)
+		input, starts, ends := spacedWords(rng, 1+rng.IntN(60), bom)
 		// A pooled tokenizer is reused across inputs on purpose: the cached
 		// line window must not leak from one input into the next.
 		toks, err := tkz.Tokenize([]byte(input))

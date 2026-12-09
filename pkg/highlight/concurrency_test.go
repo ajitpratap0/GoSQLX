@@ -4,7 +4,7 @@
 package highlight_test
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"reflect"
 	"sync"
 	"testing"
@@ -44,7 +44,8 @@ func TestSpansConcurrentMatchesSerial(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rng := rand.New(rand.NewSource(int64(worker + 1)))
+			seed := uint64(worker + 1)
+			rng := rand.New(rand.NewPCG(seed, seed))
 			order := rng.Perm(len(docs))
 			for iteration := 0; iteration < 50; iteration++ {
 				rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })

@@ -688,7 +688,7 @@ func (p *Parser) parseLimitClausesAfterLocking(s *ast.SelectStatement) error {
 			if err := p.parseOffsetValue(s); err != nil {
 				return err
 			}
-		case p.isType(models.TokenTypeFetch) && s.Fetch == nil && s.Limit == nil &&
+		case p.isFetchClauseStart() && s.Fetch == nil && s.Limit == nil &&
 			(s.Extras == nil || !s.Extras.LimitAll):
 			f, err := p.parseFetchClause()
 			if err != nil {

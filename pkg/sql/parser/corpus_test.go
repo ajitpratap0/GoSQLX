@@ -54,7 +54,6 @@ func TestCorpus(t *testing.T) {
 	t.Logf("found %d SQL corpus files", len(files))
 
 	for _, file := range files {
-		file := file // capture
 		relPath, _ := filepath.Rel(corpusRoot, file)
 		t.Run(relPath, func(t *testing.T) {
 			t.Parallel()
@@ -102,9 +101,9 @@ func TestCorpus(t *testing.T) {
 func splitStatements(content string) []string {
 	var statements []string
 	var current strings.Builder
-	lines := strings.Split(content, "\n")
+	lines := strings.SplitSeq(content, "\n")
 
-	for _, line := range lines {
+	for line := range lines {
 		trimmed := strings.TrimSpace(line)
 		// Skip pure comment lines for splitting purposes, but include them in current statement
 		if strings.HasPrefix(trimmed, "--") {
@@ -138,7 +137,7 @@ func splitStatements(content string) []string {
 
 // isOnlyComments returns true if the string contains only comment lines and whitespace.
 func isOnlyComments(s string) bool {
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed != "" && !strings.HasPrefix(trimmed, "--") {
 			return false

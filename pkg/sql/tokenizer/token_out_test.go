@@ -116,7 +116,7 @@ func TestTokenize_GrowsPastEstimate(t *testing.T) {
 	t.Run("scratch", func(t *testing.T) {
 		tkz := GetTokenizer()
 		defer PutTokenizer(tkz)
-		for round := 0; round < 2; round++ { // the second round reuses tokBuf
+		for round := range 2 { // the second round reuses tokBuf
 			got, err := tokscratch.String(tkz, sql)
 			if err != nil {
 				t.Fatalf("round %d: %v", round, err)

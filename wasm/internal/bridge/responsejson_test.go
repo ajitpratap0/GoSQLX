@@ -121,8 +121,8 @@ func fillAll(t *testing.T, v reflect.Value) {
 		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
 		fillAll(t, v.Index(0))
 	case reflect.Struct:
-		for i := range v.NumField() {
-			fillAll(t, v.Field(i))
+		for _, field := range v.Fields() {
+			fillAll(t, field)
 		}
 	default:
 		t.Fatalf("fillAll: add a case for %s", v.Type())

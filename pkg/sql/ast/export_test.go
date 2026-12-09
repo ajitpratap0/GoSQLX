@@ -14,13 +14,13 @@
 
 package ast
 
+import "maps"
+
 // ReservedNameWordsForTest returns a copy of reservedNameWords for the
 // external guard test in package ast_test.
 func ReservedNameWordsForTest() map[string]bool {
 	m := make(map[string]bool, len(reservedNameWords))
-	for k, v := range reservedNameWords {
-		m[k] = v
-	}
+	maps.Copy(m, reservedNameWords)
 	return m
 }
 
@@ -28,9 +28,7 @@ func ReservedNameWordsForTest() map[string]bool {
 // external guard test in package ast_test.
 func KeywordFunctionNamesForTest() map[string]bool {
 	m := make(map[string]bool, len(keywordFunctionNames))
-	for k, v := range keywordFunctionNames {
-		m[k] = v
-	}
+	maps.Copy(m, keywordFunctionNames)
 	return m
 }
 
@@ -38,8 +36,6 @@ func KeywordFunctionNamesForTest() map[string]bool {
 // external guard test in package ast_test.
 func ConstraintNameWordsForTest() map[string]bool {
 	m := make(map[string]bool, len(constraintNameWords))
-	for k, v := range constraintNameWords {
-		m[k] = v
-	}
+	maps.Copy(m, constraintNameWords)
 	return m
 }

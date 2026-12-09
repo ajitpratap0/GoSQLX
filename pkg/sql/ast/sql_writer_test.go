@@ -54,7 +54,6 @@ func TestLiteralValue_SQL_Table(t *testing.T) {
 		{"nil receiver", nil, ``},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.lit.SQL(); got != tt.want {
 				t.Errorf("SQL() = %q, want %q", got, tt.want)
@@ -88,7 +87,6 @@ func TestBinaryExpression_SQL_Table(t *testing.T) {
 		{"nil receiver", nil, ``},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.expr.SQL(); got != tt.want {
 				t.Errorf("SQL() = %q, want %q", got, tt.want)
@@ -119,7 +117,6 @@ func TestIdentifier_SQL_Quoting(t *testing.T) {
 		{"nil receiver", nil, ``},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.id.SQL(); got != tt.want {
 				t.Errorf("SQL() = %q, want %q", got, tt.want)
@@ -166,7 +163,6 @@ func TestWriteExpr_Dispatch(t *testing.T) {
 		{"writer", &Identifier{Name: "x"}, "x"},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			writeExpr(&buf, tt.expr)
@@ -219,7 +215,6 @@ func TestWriteStmt_Dispatch(t *testing.T) {
 		{"SQL() fallback", &DropStatement{ObjectType: "TABLE", Names: []string{"t"}}, "DROP TABLE t"},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			writeStmt(&buf, tt.stmt)
@@ -247,7 +242,6 @@ func TestAST_SQL_Separators(t *testing.T) {
 		{"typed nil kept as empty part", AST{Statements: []Statement{one, nilSel, one}}, "VALUES (1);\n;\nVALUES (1)"},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.tree.SQL(); got != tt.want {
 				t.Errorf("AST.SQL() = %q, want %q", got, tt.want)
@@ -326,7 +320,7 @@ func TestBufPool_NoContaminationAndNoAliasing(t *testing.T) {
 	t.Run("returned strings do not alias pooled buffers", func(t *testing.T) {
 		s := sel.SQL()
 		bin := (&BinaryExpression{Left: &Identifier{Name: "a"}, Operator: "=", Right: &Identifier{Name: "b"}}).SQL()
-		for i := 0; i < 8; i++ {
+		for range 8 {
 			buf := getBuf()
 			buf.WriteString(strings.Repeat("#", 512))
 			putBuf(buf)
@@ -348,11 +342,11 @@ func TestBufPool_NoContaminationAndNoAliasing(t *testing.T) {
 		const otherSQL = "INSERT INTO t (a, b) VALUES (1, 'it''s')"
 		var wg sync.WaitGroup
 		errs := make(chan string, 8)
-		for g := 0; g < 8; g++ {
+		for g := range 8 {
 			wg.Add(1)
 			go func(g int) {
 				defer wg.Done()
-				for i := 0; i < 2000; i++ {
+				for i := range 2000 {
 					if (g+i)%2 == 0 {
 						if got := sel.SQL(); got != first {
 							errs <- got

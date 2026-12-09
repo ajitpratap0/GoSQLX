@@ -321,8 +321,8 @@ func (s *Server) readMessage() (json.RawMessage, error) {
 		}
 
 		// Parse Content-Length header
-		if strings.HasPrefix(line, "Content-Length:") {
-			value := strings.TrimSpace(strings.TrimPrefix(line, "Content-Length:"))
+		if after, ok := strings.CutPrefix(line, "Content-Length:"); ok {
+			value := strings.TrimSpace(after)
 			contentLength, err = strconv.Atoi(value)
 			if err != nil {
 				return nil, fmt.Errorf("invalid Content-Length: %w", err)
@@ -442,7 +442,7 @@ func (s *Server) dispatchMessage(msg json.RawMessage) {
 func (s *Server) handleMalformedRequest(msg json.RawMessage, parseErr error) {
 	// Try to extract just the ID from the malformed request
 	var partial struct {
-		ID interface{} `json:"id"`
+		ID any `json:"id"`
 	}
 	if err := json.Unmarshal(msg, &partial); err == nil && partial.ID != nil {
 		s.sendError(partial.ID, ParseError, fmt.Sprintf("parse error: %v", parseErr))
@@ -450,7 +450,7 @@ func (s *Server) handleMalformedRequest(msg json.RawMessage, parseErr error) {
 }
 
 // sendResult sends a successful response
-func (s *Server) sendResult(id interface{}, result interface{}) {
+func (s *Server) sendResult(id any, result any) {
 	resp := Response{
 		JSONRPC: "2.0",
 		ID:      id,
@@ -460,7 +460,7 @@ func (s *Server) sendResult(id interface{}, result interface{}) {
 }
 
 // sendError sends an error response
-func (s *Server) sendError(id interface{}, code int, message string) {
+func (s *Server) sendError(id any, code int, message string) {
 	resp := Response{
 		JSONRPC: "2.0",
 		ID:      id,
@@ -501,7 +501,7 @@ func (s *Server) sendError(id interface{}, code int, message string) {
 //
 // If params is nil, an empty notification without params will be sent.
 // If marshaling params fails, the error is logged but no notification is sent.
-func (s *Server) SendNotification(method string, params interface{}) {
+func (s *Server) SendNotification(method string, params any) {
 	notif := Notification{
 		JSONRPC: "2.0",
 		Method:  method,
@@ -520,7 +520,7 @@ func (s *Server) SendNotification(method string, params interface{}) {
 // sendRequest sends a server-to-client request. Responses are not awaited:
 // handleMessage recognises and drops them, which suits fire-and-forget
 // requests such as workspace/semanticTokens/refresh.
-func (s *Server) sendRequest(method string, params interface{}) {
+func (s *Server) sendRequest(method string, params any) {
 	req := Request{
 		JSONRPC: "2.0",
 		ID:      s.nextRequestID.Add(1),
@@ -560,7 +560,7 @@ var msgBufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 const maxPooledMsgBuf = 1 << 20
 
 // sendMessage sends a message to the client as a single framed write.
-func (s *Server) sendMessage(msg interface{}) {
+func (s *Server) sendMessage(msg any) {
 	// Marshal outside the lock: it touches no shared state.
 	content, err := json.Marshal(msg)
 	if err != nil {

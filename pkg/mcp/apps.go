@@ -17,6 +17,7 @@ package mcp
 import (
 	"context"
 	_ "embed"
+	"maps"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -113,9 +114,7 @@ func toolMeta(cfg *Config, invoking, invoked string, withWidget bool) *mcp.Meta 
 		m["securitySchemes"] = []map[string]any{{"type": "noauth"}}
 	}
 	if withWidget {
-		for k, v := range widgetToolMeta() {
-			m[k] = v
-		}
+		maps.Copy(m, widgetToolMeta())
 	}
 	return mcp.NewMetaFromMap(m)
 }

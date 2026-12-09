@@ -859,7 +859,7 @@ func isTableHintText(h string) bool {
 	if !isBareTableHint(h[:open]) || !strings.HasSuffix(h, ")") || open+2 > len(h)-1 {
 		return false
 	}
-	for _, arg := range strings.Split(h[open+1:len(h)-1], ", ") {
+	for arg := range strings.SplitSeq(h[open+1:len(h)-1], ", ") {
 		if !isBareTableHint(arg) && !isDigits(arg) {
 			return false
 		}

@@ -49,8 +49,7 @@ func main() {
 type usageError struct{ error }
 
 func exitCode(err error) int {
-	var ue usageError
-	if errors.As(err, &ue) {
+	if _, ok := errors.AsType[usageError](err); ok {
 		return 2
 	}
 	return 1

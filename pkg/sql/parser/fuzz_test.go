@@ -42,7 +42,7 @@ func FuzzParse(f *testing.F) {
 			if err != nil {
 				continue
 			}
-			for _, stmt := range strings.Split(string(data), ";") {
+			for stmt := range strings.SplitSeq(string(data), ";") {
 				stmt = strings.TrimSpace(stmt)
 				if stmt != "" && !strings.HasPrefix(stmt, "--") {
 					f.Add(stmt)

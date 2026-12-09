@@ -416,10 +416,7 @@ func GenerateDidYouMean(actual string, possibleValues []string) string {
 	}
 
 	// Only suggest if distance is reasonable
-	threshold := len(actual) / 2
-	if threshold < 2 {
-		threshold = 2
-	}
+	threshold := max(len(actual)/2, 2)
 
 	if minDistance <= threshold && len(bestMatches) > 0 {
 		if len(bestMatches) == 1 {

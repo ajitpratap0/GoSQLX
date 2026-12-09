@@ -54,7 +54,7 @@ func TestSustainedLoad_Tokenization10Seconds(t *testing.T) {
 	startTime := time.Now()
 
 	// Start workers
-	for i := 0; i < workers; i++ {
+	for i := range workers {
 		wg.Add(1)
 		go func(workerID int) {
 			defer wg.Done()
@@ -119,13 +119,7 @@ func TestSustainedLoad_Parsing10Seconds(t *testing.T) {
 	const duration = 2 * time.Second
 	// Scale workers to available CPUs to avoid contention on smaller CI runners
 	// GitHub Actions: Ubuntu=4 cores, macOS=3 cores, Windows=2 cores
-	workers := runtime.NumCPU() * 25
-	if workers > 100 {
-		workers = 100
-	}
-	if workers < 10 {
-		workers = 10
-	}
+	workers := max(min(runtime.NumCPU()*25, 100), 10)
 
 	sql := []byte("SELECT id, name, email FROM users WHERE active = true ORDER BY created_at DESC LIMIT 100")
 
@@ -231,13 +225,7 @@ func TestSustainedLoad_EndToEnd10Seconds(t *testing.T) {
 
 	const duration = 2 * time.Second
 	// Scale workers to available CPUs to avoid contention on smaller CI runners
-	workers := runtime.NumCPU() * 25
-	if workers > 100 {
-		workers = 100
-	}
-	if workers < 10 {
-		workers = 10
-	}
+	workers := max(min(runtime.NumCPU()*25, 100), 10)
 
 	// Mix of query types to simulate real-world workload
 	queries := [][]byte{
@@ -365,13 +353,7 @@ func TestSustainedLoad_MemoryStability(t *testing.T) {
 
 	const duration = 2 * time.Second
 	// Scale workers to available CPUs to avoid contention on smaller CI runners
-	workers := runtime.NumCPU() * 25
-	if workers > 100 {
-		workers = 100
-	}
-	if workers < 10 {
-		workers = 10
-	}
+	workers := max(min(runtime.NumCPU()*25, 100), 10)
 
 	sql := []byte("SELECT id, name FROM users WHERE active = true")
 
@@ -504,10 +486,8 @@ func TestSustainedLoad_VaryingWorkers(t *testing.T) {
 		var wg sync.WaitGroup
 		startTime := time.Now()
 
-		for i := 0; i < workers; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range workers {
+			wg.Go(func() {
 				localOps := uint64(0)
 
 				for {
@@ -524,7 +504,7 @@ func TestSustainedLoad_VaryingWorkers(t *testing.T) {
 						}
 					}
 				}
-			}()
+			})
 		}
 
 		wg.Wait()
@@ -551,13 +531,7 @@ func TestSustainedLoad_ComplexQueries(t *testing.T) {
 
 	const duration = 2 * time.Second
 	// Scale workers to available CPUs to avoid contention on smaller CI runners
-	workers := runtime.NumCPU() * 25
-	if workers > 100 {
-		workers = 100
-	}
-	if workers < 10 {
-		workers = 10
-	}
+	workers := max(min(runtime.NumCPU()*25, 100), 10)
 
 	// Complex real-world queries
 	complexQueries := [][]byte{

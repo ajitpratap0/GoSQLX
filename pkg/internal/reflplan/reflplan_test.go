@@ -75,14 +75,14 @@ func indices(p *Plan) []int {
 }
 
 func TestPlans(t *testing.T) {
-	if Of(reflect.TypeOf(leaf{})).Reach || Of(reflect.TypeOf(selfLeaf{})).Reach {
+	if Of(reflect.TypeFor[leaf]()).Reach || Of(reflect.TypeFor[selfLeaf]()).Reach {
 		t.Fatal("interface-free types must not reach")
 	}
-	p := Of(reflect.TypeOf(withIface{}))
+	p := Of(reflect.TypeFor[withIface]())
 	if !p.Reach || !reflect.DeepEqual(indices(p), []int{1, 4}) {
 		t.Fatalf("withIface fields = %v", indices(p))
 	}
-	a := Of(reflect.TypeOf(&cycA{}))
+	a := Of(reflect.TypeFor[*cycA]())
 	if !a.Reach || !a.Elem.Reach || !reflect.DeepEqual(indices(a.Elem), []int{0}) {
 		t.Fatalf("cycA = %+v", a.Elem)
 	}
@@ -91,7 +91,7 @@ func TestPlans(t *testing.T) {
 		t.Fatalf("cycB = %+v", b)
 	}
 	back := b.Elem.Fields[0].Plan
-	if back.Elem == nil || back.Elem.Type != reflect.TypeOf(cycA{}) || !back.Reach {
+	if back.Elem == nil || back.Elem.Type != reflect.TypeFor[cycA]() || !back.Reach {
 		t.Fatalf("cycle back edge = %+v", back)
 	}
 }
@@ -105,10 +105,8 @@ func TestConcurrentBuild(t *testing.T) {
 	typ := reflect.TypeOf(struct{ A []map[int]*concurrentA }{})
 	start := make(chan struct{})
 	var wg sync.WaitGroup
-	for i := 0; i < 32; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 32 {
+		wg.Go(func() {
 			<-start
 			for range 32 {
 				p := Of(typ)
@@ -128,7 +126,7 @@ func TestConcurrentBuild(t *testing.T) {
 					t.Errorf("incomplete cycle plan: %+v", elem)
 				}
 			}
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

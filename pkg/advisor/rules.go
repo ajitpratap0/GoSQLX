@@ -16,6 +16,7 @@ package advisor
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -70,19 +71,16 @@ func (r *SelectStarRule) Analyze(stmt ast.Statement) []Suggestion {
 		return suggestions
 	}
 
-	for _, col := range sel.Columns {
-		if isStarIdentifier(col) {
-			suggestions = append(suggestions, Suggestion{
-				RuleID:       r.ID(),
-				Severity:     SeverityWarning,
-				Message:      "Avoid using SELECT * in production queries",
-				Detail:       "SELECT * retrieves all columns which can hurt performance by transferring unnecessary data over the network, preventing index-only scans, and making the query fragile to schema changes.",
-				Line:         1,
-				Column:       1,
-				SuggestedSQL: "List specific columns: SELECT col1, col2, ... FROM ...",
-			})
-			break // One suggestion per SELECT is enough
-		}
+	if slices.ContainsFunc(sel.Columns, isStarIdentifier) {
+		suggestions = append(suggestions, Suggestion{
+			RuleID:       r.ID(),
+			Severity:     SeverityWarning,
+			Message:      "Avoid using SELECT * in production queries",
+			Detail:       "SELECT * retrieves all columns which can hurt performance by transferring unnecessary data over the network, preventing index-only scans, and making the query fragile to schema changes.",
+			Line:         1,
+			Column:       1,
+			SuggestedSQL: "List specific columns: SELECT col1, col2, ... FROM ...",
+		}) // One suggestion per SELECT is enough
 	}
 
 	return suggestions

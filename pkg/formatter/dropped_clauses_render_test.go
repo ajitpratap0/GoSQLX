@@ -74,7 +74,6 @@ func TestRender_Issue600_KeepsClauses(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			tree := parse(t, tc.dialect, tc.sql)
 
@@ -117,7 +116,6 @@ func TestRender_Issue600_KeywordCase(t *testing.T) {
 		{"on_duplicate_key", keywords.DialectMySQL, "INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2", "on duplicate key update a = 2"},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			tree, err := gosqlx.ParseWithDialect(tc.sql, tc.dialect)
 			if err != nil {

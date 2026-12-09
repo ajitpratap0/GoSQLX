@@ -33,7 +33,7 @@ func generateLargeSelectTokens(numColumns int) []models.TokenWithSpan {
 	}
 
 	// Add multiple columns
-	for i := 0; i < numColumns; i++ {
+	for i := range numColumns {
 		if i > 0 {
 			tokens = append(tokens, tw(models.TokenTypeComma, ","))
 		}
@@ -62,7 +62,7 @@ func generateComplexJoinTokens(numJoins int) []models.TokenWithSpan {
 	}
 
 	// Add columns from joined tables
-	for i := 0; i < numJoins; i++ {
+	for i := range numJoins {
 		tokens = append(tokens,
 			tw(models.TokenTypeComma, ","),
 			tw(models.TokenTypeIdentifier, fmt.Sprintf("t%d", i+2)),
@@ -79,7 +79,7 @@ func generateComplexJoinTokens(numJoins int) []models.TokenWithSpan {
 	)
 
 	// Add multiple joins
-	for i := 0; i < numJoins; i++ {
+	for i := range numJoins {
 		tokens = append(tokens,
 			tw(models.TokenTypeJoin, "JOIN"),
 			tw(models.TokenTypeIdentifier, fmt.Sprintf("table%d", i+2)),
@@ -195,7 +195,6 @@ func BenchmarkParserComplexity(b *testing.B) {
 		{"PaginatedJoin_LimitOffset", "SELECT u.id, u.name, o.total FROM users u JOIN orders o ON u.id = o.user_id JOIN items i ON o.id = i.order_id WHERE u.active = 1 ORDER BY o.created_at DESC LIMIT 10 OFFSET 20"},
 		{"PaginatedJoin_FetchFirst", "SELECT u.id, u.name, o.total FROM users u JOIN orders o ON u.id = o.user_id JOIN items i ON o.id = i.order_id WHERE u.active = 1 ORDER BY o.created_at DESC OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY"},
 	} {
-		pj := pj
 		b.Run(pj.name, func(b *testing.B) {
 			tkz := tokenizer.GetTokenizer()
 			toks, err := tkz.Tokenize([]byte(pj.sql))
@@ -323,14 +322,12 @@ func BenchmarkParserThroughput(b *testing.B) {
 			var wg sync.WaitGroup
 			opsPerGoroutine := b.N / concurrency
 
-			for i := 0; i < concurrency; i++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+			for range concurrency {
+				wg.Go(func() {
 					parser := NewParser()
 					defer parser.Release()
 
-					for j := 0; j < opsPerGoroutine; j++ {
+					for range opsPerGoroutine {
 						tree, err := parser.ParseFromModelTokens(tokens)
 						if err != nil {
 							panic(err)
@@ -340,7 +337,7 @@ func BenchmarkParserThroughput(b *testing.B) {
 						}
 						totalOps++
 					}
-				}()
+				})
 			}
 
 			wg.Wait()
@@ -366,10 +363,8 @@ func BenchmarkParserSustainedLoad(b *testing.B) {
 		var wg sync.WaitGroup
 		concurrency := 25
 
-		for i := 0; i < concurrency; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range concurrency {
+			wg.Go(func() {
 				parser := NewParser()
 				defer parser.Release()
 
@@ -383,7 +378,7 @@ func BenchmarkParserSustainedLoad(b *testing.B) {
 					}
 					totalOps++
 				}
-			}()
+			})
 		}
 
 		wg.Wait()
@@ -536,7 +531,7 @@ func BenchmarkParserGCPressure(b *testing.B) {
 
 		for i := 0; i < b.N; i++ {
 			// Force allocation/deallocation cycles
-			for j := 0; j < 5; j++ {
+			for range 5 {
 				parser := NewParser()
 				tree, err := parser.ParseFromModelTokens(tokens)
 				if err != nil {

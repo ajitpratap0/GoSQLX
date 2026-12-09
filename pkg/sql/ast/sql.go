@@ -36,7 +36,7 @@ import (
 // never aliases the pooled array; a pooled buffer carries capacity only,
 // never content, and no AST node retains one.
 var bufPool = sync.Pool{
-	New: func() interface{} {
+	New: func() any {
 		return new(bytes.Buffer)
 	},
 }
@@ -362,7 +362,7 @@ func writeEscapedStringLiteral(buf *bytes.Buffer, s string) {
 
 // literalText renders a literal's Value as text; string Values are returned
 // as-is (no allocation), anything else is formatted with %v.
-func literalText(v interface{}) string {
+func literalText(v any) string {
 	if s, ok := v.(string); ok {
 		return s
 	}
@@ -1697,14 +1697,12 @@ func (c *CreateTableStatement) SQL() string {
 		sb.WriteString(" (")
 		parts := make([]string, 0, len(c.Columns)+len(c.PeriodDefinitions)+len(c.Constraints))
 		for _, col := range c.Columns {
-			col := col // G601: Create local copy to avoid memory aliasing
 			parts = append(parts, columnDefSQL(&col))
 		}
 		for _, pd := range c.PeriodDefinitions {
 			parts = append(parts, pd.SQL())
 		}
 		for _, con := range c.Constraints {
-			con := con // G601: Create local copy to avoid memory aliasing
 			parts = append(parts, tableConstraintSQL(&con))
 		}
 		sb.WriteString(strings.Join(parts, ", "))
@@ -1738,7 +1736,6 @@ func (a *AlterTableStatement) SQL() string {
 	sb.WriteString("ALTER TABLE ")
 	writeQualifiedName(sb, a.Table)
 	for i, action := range a.Actions {
-		action := action // G601: Create local copy to avoid memory aliasing
 		if i > 0 {
 			sb.WriteString(",")
 		}

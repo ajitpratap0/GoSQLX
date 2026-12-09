@@ -118,11 +118,11 @@ func TestLint_ConcurrentMatchesSerial(t *testing.T) {
 		mu   sync.Mutex
 		errs []string
 	)
-	for g := 0; g < goroutines; g++ {
+	for g := range goroutines {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < iterations; i++ {
+			for i := range iterations {
 				idx := (g + i) % len(inputs)
 				res, err := lintTolerant(inputs[idx])
 				if err != nil {
@@ -190,7 +190,7 @@ func TestLint_DeterministicL006L009(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for i := 0; i < 100; i++ {
+			for i := range 100 {
 				res, err := lintTolerant(tt.sql)
 				if err != nil {
 					t.Fatalf("iteration %d: Lint: %v", i, err)

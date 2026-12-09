@@ -268,7 +268,7 @@ func TestParserParallel(t *testing.T) {
 
 	t.Run("Parallel", func(t *testing.T) {
 		t.Parallel()
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			parser := NewParser()
 			tree, err := parser.Parse(tokens)
 			if err != nil {
@@ -338,7 +338,7 @@ func TestRecursionDepthLimit_DeeplyNestedFunctionCalls(t *testing.T) {
 	}
 
 	// Add opening function calls
-	for i := 0; i < 150; i++ {
+	for range 150 {
 		tokens = append(tokens,
 			token.Token{Type: models.TokenTypeIdentifier, Literal: "func"},
 			token.Token{Type: models.TokenTypeLParen, Literal: "("},
@@ -349,7 +349,7 @@ func TestRecursionDepthLimit_DeeplyNestedFunctionCalls(t *testing.T) {
 	tokens = append(tokens, token.Token{Type: models.TokenTypeIdentifier, Literal: "x"})
 
 	// Add closing parentheses
-	for i := 0; i < 150; i++ {
+	for range 150 {
 		tokens = append(tokens, token.Token{Type: models.TokenTypeRParen, Literal: ")"})
 	}
 
@@ -377,7 +377,7 @@ func TestRecursionDepthLimit_DeeplyNestedCTEs(t *testing.T) {
 	tokens := []token.Token{}
 
 	// Add nested WITH clauses (150 levels deep)
-	for i := 0; i < 150; i++ {
+	for range 150 {
 		tokens = append(tokens,
 			token.Token{Type: models.TokenTypeWith, Literal: "WITH"},
 			token.Token{Type: models.TokenTypeIdentifier, Literal: "cte"},
@@ -395,7 +395,7 @@ func TestRecursionDepthLimit_DeeplyNestedCTEs(t *testing.T) {
 	)
 
 	// Close all CTEs
-	for i := 0; i < 150; i++ {
+	for range 150 {
 		tokens = append(tokens, token.Token{Type: models.TokenTypeRParen, Literal: ")"})
 	}
 
@@ -427,7 +427,7 @@ func TestRecursionDepthLimit_DepthResetAfterError(t *testing.T) {
 	}
 
 	// Add opening function calls
-	for i := 0; i < 150; i++ {
+	for range 150 {
 		deepTokens = append(deepTokens,
 			token.Token{Type: models.TokenTypeIdentifier, Literal: "func"},
 			token.Token{Type: models.TokenTypeLParen, Literal: "("},
@@ -438,7 +438,7 @@ func TestRecursionDepthLimit_DepthResetAfterError(t *testing.T) {
 	deepTokens = append(deepTokens, token.Token{Type: models.TokenTypeIdentifier, Literal: "x"})
 
 	// Add closing parentheses
-	for i := 0; i < 150; i++ {
+	for range 150 {
 		deepTokens = append(deepTokens, token.Token{Type: models.TokenTypeRParen, Literal: ")"})
 	}
 
@@ -965,7 +965,7 @@ func TestRecursionDepthLimit_ExtremelyNestedParentheses(t *testing.T) {
 	// Build: SELECT f(f(f(...f(x)...))) FROM t with 1000 levels
 
 	// Add opening function calls (1000 levels)
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		tokens = append(tokens,
 			token.Token{Type: models.TokenTypeIdentifier, Literal: "func"},
 			token.Token{Type: models.TokenTypeLParen, Literal: "("},
@@ -976,7 +976,7 @@ func TestRecursionDepthLimit_ExtremelyNestedParentheses(t *testing.T) {
 	tokens = append(tokens, token.Token{Type: models.TokenTypeIdentifier, Literal: "x"})
 
 	// Add closing parentheses (1000 levels)
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		tokens = append(tokens, token.Token{Type: models.TokenTypeRParen, Literal: ")"})
 	}
 

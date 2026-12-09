@@ -34,7 +34,7 @@ func layoutArm(sampleSeed, layoutSeed uint64, firstSeed, rounds, k int, spread f
 	}
 	r := lcg(sampleSeed)
 	var b strings.Builder
-	for round := 0; round < rounds; round++ {
+	for round := range rounds {
 		j := round % k
 		fmt.Fprintf(&b, "layout: %d\n", firstSeed+j)
 		b.WriteString("goos: linux\ngoarch: amd64\npkg: github.com/ajitpratap0/GoSQLX/pkg/gosqlx\n")
@@ -163,7 +163,7 @@ func TestLayoutNoiseFalseAlarmRate(t *testing.T) {
 	s := quiet()
 	const trials, k, rounds = 200, 10, 20
 	var layoutFalse, pooledFalse int
-	for i := uint64(0); i < trials; i++ {
+	for i := range uint64(trials) {
 		base := mustParse(t, layoutArm(10*i+1, 10*i+2, 1, rounds, k, 0.05, s))
 		head := mustParse(t, layoutArm(10*i+3, 10*i+4, 1, rounds, k, 0.05, s))
 		if Evaluate(Inputs{Base: base, Head: head}, DefaultConfig()).Verdict == Regression {

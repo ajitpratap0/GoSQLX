@@ -245,8 +245,8 @@ func TestLiteralGolden(t *testing.T) {
 		if e.InputBytes != nil {
 			input = string(e.InputBytes)
 		}
-		if strings.HasPrefix(e.ID, "file:") {
-			data, err := readCorpusFile(filepath.FromSlash(strings.TrimPrefix(e.ID, "file:")))
+		if after, ok := strings.CutPrefix(e.ID, "file:"); ok {
+			data, err := readCorpusFile(filepath.FromSlash(after))
 			if err != nil {
 				t.Errorf("%s: cannot read corpus file: %v; regenerate the golden on the reference tree with -args -update-literal-golden", e.ID, err)
 				continue
@@ -309,8 +309,7 @@ func literalGoldenDigest(t *testing.T, tkz *Tokenizer, input string) string {
 func serializeLiteralResult(sb *strings.Builder, tokens []models.TokenWithSpan, comments []models.Comment, err error) {
 	if err != nil {
 		fmt.Fprintf(sb, "err=%q", err.Error())
-		var se *gerrors.Error
-		if errors.As(err, &se) {
+		if se, ok := errors.AsType[*gerrors.Error](err); ok {
 			fmt.Fprintf(sb, " code=%s loc=%d:%d", se.Code, se.Location.Line, se.Location.Column)
 		}
 		sb.WriteByte('\n')

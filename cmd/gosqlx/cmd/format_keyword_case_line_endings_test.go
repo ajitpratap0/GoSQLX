@@ -30,7 +30,7 @@ func TestCLIFormatCRLFInPlace(t *testing.T) {
 }
 
 func TestCLIFormatNoUppercaseExpressions(t *testing.T) {
-	res := runCLI(t, str("select a from t where b is null and c in (1) order by a desc"), "format", "--no-uppercase")
+	res := runCLI(t, new("select a from t where b is null and c in (1) order by a desc"), "format", "--no-uppercase")
 	if res.err != nil {
 		t.Fatalf("format: %v: %s", res.err, res.stderr)
 	}

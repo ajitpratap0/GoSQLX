@@ -188,12 +188,12 @@ func dialectKeywordHover(upperWord string, d keywords.SQLDialect) string {
 // unrecognised value is validated exactly like initializationOptions and
 // falls back to DialectGeneric, so a live change and a server restart with
 // the same setting always agree.
-func dialectFromSettings(settings interface{}) (d keywords.SQLDialect, ok bool) {
-	root, isMap := settings.(map[string]interface{})
+func dialectFromSettings(settings any) (d keywords.SQLDialect, ok bool) {
+	root, isMap := settings.(map[string]any)
 	if !isMap {
 		return "", false
 	}
-	section, isMap := root["gosqlx"].(map[string]interface{})
+	section, isMap := root["gosqlx"].(map[string]any)
 	if !isMap {
 		return "", false
 	}

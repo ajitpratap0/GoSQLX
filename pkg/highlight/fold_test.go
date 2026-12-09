@@ -24,7 +24,7 @@ import (
 func TestFoldUpperMatchesToUpper(t *testing.T) {
 	values := []string{"", "select", "SELECT", "MiXeD_1", "0x1f", "ſelect", "ınt", "straße", "é", "名前", "😀a", "\xffa", strings.Repeat("a", 70)}
 	r := rand.New(rand.NewPCG(1, 1))
-	for i := 0; i < 10000; i++ {
+	for range 10000 {
 		b := make([]byte, r.IntN(50))
 		for j := range b {
 			b[j] = byte(r.IntN(256))

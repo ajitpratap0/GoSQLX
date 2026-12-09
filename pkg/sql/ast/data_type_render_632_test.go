@@ -56,7 +56,7 @@ func dataTypeCorpus(t *testing.T) []string {
 				return err
 			}
 			srcs = append(srcs, string(b))
-			for _, s := range strings.Split(string(b), ";") {
+			for s := range strings.SplitSeq(string(b), ";") {
 				if strings.TrimSpace(s) != "" {
 					srcs = append(srcs, s)
 				}
@@ -74,7 +74,7 @@ func dataTypeCorpus(t *testing.T) []string {
 // reachable from v.
 func collectDataTypes(v reflect.Value, seen map[uintptr]bool, out *[]string) {
 	switch v.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if v.IsNil() || seen[v.Pointer()] {
 			return
 		}

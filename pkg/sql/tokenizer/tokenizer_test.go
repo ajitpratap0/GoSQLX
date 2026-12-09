@@ -708,9 +708,9 @@ func TestUnicode_ConcurrentAccess(t *testing.T) {
 	}
 
 	done := make(chan bool)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		go func(workerID int) {
-			for j := 0; j < 100; j++ {
+			for j := range 100 {
 				query := queries[j%len(queries)]
 
 				tkz := GetTokenizer()
@@ -738,7 +738,7 @@ func TestUnicode_ConcurrentAccess(t *testing.T) {
 	}
 
 	// Wait for all workers
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		<-done
 	}
 

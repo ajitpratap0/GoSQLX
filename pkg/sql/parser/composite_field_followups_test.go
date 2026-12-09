@@ -365,7 +365,7 @@ func TestTableFunctionAliasListInvalid(t *testing.T) {
 // TestTableFunctionFieldsReleased checks that a pooled statement reused after
 // a WITH ORDINALITY / alias-list parse does not leak those fields.
 func TestTableFunctionFieldsReleased(t *testing.T) {
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		tree, err := gosqlx.ParseWithDialect(`SELECT * FROM unnest(a) WITH ORDINALITY AS g(x, n)`, keywords.DialectPostgreSQL)
 		if err != nil {
 			t.Fatal(err)

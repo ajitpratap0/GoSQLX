@@ -260,7 +260,6 @@ func TestCapabilities_KnownFlags(t *testing.T) {
 	}
 
 	for _, row := range rows {
-		row := row
 		t.Run(string(row.dialect), func(t *testing.T) {
 			t.Parallel()
 			caps := row.dialect.Capabilities()

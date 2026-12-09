@@ -169,9 +169,9 @@ type JSONASTRepresentation struct {
 //   - Details: Type-specific details (columns, tables, clauses)
 //   - Position: Source position (optional)
 type JSONStatement struct {
-	Type     string                 `json:"type"`
-	Details  map[string]interface{} `json:"details,omitempty"`
-	Position *JSONPosition          `json:"position,omitempty"`
+	Type     string         `json:"type"`
+	Details  map[string]any `json:"details,omitempty"`
+	Position *JSONPosition  `json:"position,omitempty"`
 }
 
 // JSONToken represents a single token.
@@ -325,7 +325,7 @@ func FormatValidationJSON(result *ValidationResult, inputFiles []string, include
 }
 
 // FormatParseJSON converts parse results to JSON format
-func FormatParseJSON(astObj *ast.AST, inputSource string, showTokens bool, tokens interface{}, tokenCount int) ([]byte, error) {
+func FormatParseJSON(astObj *ast.AST, inputSource string, showTokens bool, tokens any, tokenCount int) ([]byte, error) {
 	output := &JSONParseOutput{
 		Command: "parse",
 		Input: JSONInputInfo{
@@ -488,7 +488,7 @@ func contains(s string, substrings ...string) bool {
 func convertStatementToJSON(stmt ast.Statement) JSONStatement {
 	result := JSONStatement{
 		Type:    fmt.Sprintf("%T", stmt),
-		Details: make(map[string]interface{}),
+		Details: make(map[string]any),
 	}
 
 	// Simplify type name

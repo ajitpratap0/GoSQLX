@@ -32,7 +32,6 @@ func TestSnowflakeStageOps(t *testing.T) {
 		"ls_alias": `LS @my_stage`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectSnowflake); err != nil {
 				t.Fatalf("parse failed: %v", err)

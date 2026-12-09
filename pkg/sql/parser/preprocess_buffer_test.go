@@ -100,7 +100,7 @@ func TestParseBytesWithTokens_NotAliasedByLaterParse(t *testing.T) {
 	checkToks("after return")
 
 	other := tokenizeBuf(t, bufUpdateSQL)
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		short, err := ParseBytes([]byte(bufShortSQL))
 		if err != nil {
 			t.Fatalf("ParseBytes: %v", err)
@@ -331,7 +331,7 @@ func TestParserTokenBuf_RecoveryReuse(t *testing.T) {
 		}
 		wantL, wantS := freshLegacy()
 
-		for i := 0; i < 20; i++ {
+		for i := range 20 {
 			rl := ParseMultiWithRecovery(legacyLong)
 			gotL := summarize(rl.Statements, rl.Errors)
 			rl.Release()
@@ -463,7 +463,7 @@ func TestParserPool_ConcurrentBufferReuse(t *testing.T) {
 
 	failures := make(chan string, goroutines)
 	var wg sync.WaitGroup
-	for g := 0; g < goroutines; g++ {
+	for g := range goroutines {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()

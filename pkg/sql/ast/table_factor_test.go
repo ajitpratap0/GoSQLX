@@ -155,11 +155,9 @@ func TestReleaseTableReference_PivotExtensions(t *testing.T) {
 		AggregateAlias:    "s",
 		ExtraAggregates:   []PivotAggregate{{Function: second, Alias: "c"}},
 		PivotColumn:       "k",
-		PivotExtensions: PivotExtensions{
-			InAny:        true,
-			InAnyOrderBy: []OrderByExpression{{Expression: &Identifier{Name: "k"}}},
-			SourceAlias:  "src",
-		},
+		InAny:             true,
+		InAnyOrderBy:      []OrderByExpression{{Expression: &Identifier{Name: "k"}}},
+		SourceAlias:       "src",
 	}
 	ref := TableReference{Name: "t", Pivot: pivot}
 	releaseTableReference(&ref, releaseAll)

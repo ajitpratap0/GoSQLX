@@ -114,7 +114,6 @@ func TestSQL_AllocationBudget(t *testing.T) {
 		{"15line", benchSQL15, 8},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			tree, err := gosqlx.Parse(tt.sql)
 			if err != nil {

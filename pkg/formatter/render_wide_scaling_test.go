@@ -55,7 +55,7 @@ func renderWideWant(n int, opts ast.FormatOptions) string {
 	}
 	var want strings.Builder
 	want.WriteString(selectKW + " ")
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if i > 0 {
 			want.WriteString(", ")
 		}
@@ -149,7 +149,7 @@ func TestRenderWideLinearGrowth(t *testing.T) {
 			var before, after runtime.MemStats
 			runtime.GC()
 			runtime.ReadMemStats(&before)
-			for i := 0; i < runs; i++ {
+			for range runs {
 				render(large)()
 			}
 			runtime.ReadMemStats(&after)

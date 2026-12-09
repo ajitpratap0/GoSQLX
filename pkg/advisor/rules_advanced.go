@@ -521,7 +521,7 @@ func (r *DeepSubqueryNestingRule) Analyze(stmt ast.Statement) []Suggestion {
 }
 
 // maxSubqueryDepth returns the maximum subquery nesting depth starting from a statement.
-func maxSubqueryDepth(node interface{}, depth int) int {
+func maxSubqueryDepth(node any, depth int) int {
 	if depth > 15 {
 		return depth // guard against pathological inputs
 	}

@@ -22,7 +22,7 @@ import (
 func TestLoadFromLSPInitOptions(t *testing.T) {
 	tests := []struct {
 		name    string
-		opts    interface{}
+		opts    any
 		want    func(*Config) bool
 		wantErr bool
 	}{
@@ -36,13 +36,13 @@ func TestLoadFromLSPInitOptions(t *testing.T) {
 		},
 		{
 			name: "valid options",
-			opts: map[string]interface{}{
-				"format": map[string]interface{}{
+			opts: map[string]any{
+				"format": map[string]any{
 					"indent":            float64(4),
 					"uppercaseKeywords": true,
 					"maxLineLength":     float64(80),
 				},
-				"validation": map[string]interface{}{
+				"validation": map[string]any{
 					"dialect": "mysql",
 				},
 			},
@@ -56,8 +56,8 @@ func TestLoadFromLSPInitOptions(t *testing.T) {
 		},
 		{
 			name: "partial options",
-			opts: map[string]interface{}{
-				"format": map[string]interface{}{
+			opts: map[string]any{
+				"format": map[string]any{
 					"indent": float64(4),
 				},
 			},
@@ -99,7 +99,7 @@ func TestToLSPSettings(t *testing.T) {
 	settings := ToLSPSettings(cfg)
 
 	// Check format settings
-	if format, ok := settings["format"].(map[string]interface{}); ok {
+	if format, ok := settings["format"].(map[string]any); ok {
 		if indent, ok := format["indent"].(int); !ok || indent != 4 {
 			t.Errorf("expected format.indent=4, got %v", format["indent"])
 		}
@@ -111,7 +111,7 @@ func TestToLSPSettings(t *testing.T) {
 	}
 
 	// Check validation settings
-	if validation, ok := settings["validation"].(map[string]interface{}); ok {
+	if validation, ok := settings["validation"].(map[string]any); ok {
 		if dialect, ok := validation["dialect"].(string); !ok || dialect != "mysql" {
 			t.Errorf("expected validation.dialect=mysql, got %v", validation["dialect"])
 		}
@@ -120,7 +120,7 @@ func TestToLSPSettings(t *testing.T) {
 	}
 
 	// Check LSP settings
-	if lsp, ok := settings["lsp"].(map[string]interface{}); ok {
+	if lsp, ok := settings["lsp"].(map[string]any); ok {
 		if trace, ok := lsp["traceServer"].(string); !ok || trace != "verbose" {
 			t.Errorf("expected lsp.traceServer=verbose, got %v", lsp["traceServer"])
 		}
@@ -129,7 +129,7 @@ func TestToLSPSettings(t *testing.T) {
 	}
 
 	// Check server settings
-	if server, ok := settings["server"].(map[string]interface{}); ok {
+	if server, ok := settings["server"].(map[string]any); ok {
 		if level, ok := server["logLevel"].(string); !ok || level != "debug" {
 			t.Errorf("expected server.logLevel=debug, got %v", server["logLevel"])
 		}
@@ -142,7 +142,7 @@ func TestToLSPSettings_Nil(t *testing.T) {
 	settings := ToLSPSettings(nil)
 
 	// Should return default settings
-	if format, ok := settings["format"].(map[string]interface{}); ok {
+	if format, ok := settings["format"].(map[string]any); ok {
 		if indent, ok := format["indent"].(int); !ok || indent != 2 {
 			t.Errorf("expected default indent=2, got %v", format["indent"])
 		}
@@ -152,33 +152,33 @@ func TestToLSPSettings_Nil(t *testing.T) {
 }
 
 func TestFromLSPSettings(t *testing.T) {
-	settings := map[string]interface{}{
-		"format": map[string]interface{}{
+	settings := map[string]any{
+		"format": map[string]any{
 			"indent":            float64(4),
 			"uppercaseKeywords": false,
 			"maxLineLength":     float64(100),
 			"compact":           true,
 		},
-		"validation": map[string]interface{}{
+		"validation": map[string]any{
 			"dialect":    "mysql",
 			"strictMode": true,
 			"recursive":  true,
 			"pattern":    "*.mysql",
-			"security": map[string]interface{}{
+			"security": map[string]any{
 				"maxFileSize": float64(5242880),
 			},
 		},
-		"output": map[string]interface{}{
+		"output": map[string]any{
 			"format":  "json",
 			"verbose": true,
 		},
-		"analyze": map[string]interface{}{
+		"analyze": map[string]any{
 			"security":    true,
 			"performance": true,
 			"complexity":  true,
 			"all":         true,
 		},
-		"lsp": map[string]interface{}{
+		"lsp": map[string]any{
 			"rateLimitRequests": float64(200),
 			"rateLimitWindow":   "2s",
 			"requestTimeout":    "60s",
@@ -186,7 +186,7 @@ func TestFromLSPSettings(t *testing.T) {
 			"maxContentLength":  float64(20971520),
 			"traceServer":       "verbose",
 		},
-		"server": map[string]interface{}{
+		"server": map[string]any{
 			"logLevel":        "debug",
 			"logFile":         "/tmp/lsp.log",
 			"metricsEnabled":  false,
@@ -282,11 +282,11 @@ func TestMergeLSPConfig(t *testing.T) {
 	base.Format.Indent = 2
 	base.Validation.Dialect = "postgresql"
 
-	changes := map[string]interface{}{
-		"format": map[string]interface{}{
+	changes := map[string]any{
+		"format": map[string]any{
 			"indent": float64(4),
 		},
-		"lsp": map[string]interface{}{
+		"lsp": map[string]any{
 			"traceServer": "verbose",
 		},
 	}
@@ -308,8 +308,8 @@ func TestMergeLSPConfig(t *testing.T) {
 }
 
 func TestMergeLSPConfig_NilBase(t *testing.T) {
-	changes := map[string]interface{}{
-		"format": map[string]interface{}{
+	changes := map[string]any{
+		"format": map[string]any{
 			"indent": float64(4),
 		},
 	}
@@ -333,7 +333,7 @@ func TestToLSPInitializationOptions(t *testing.T) {
 	opts := ToLSPInitializationOptions(cfg)
 
 	// Check format settings (minimal set)
-	if format, ok := opts["format"].(map[string]interface{}); ok {
+	if format, ok := opts["format"].(map[string]any); ok {
 		if indent, ok := format["indent"].(int); !ok || indent != 4 {
 			t.Errorf("expected format.indent=4, got %v", format["indent"])
 		}
@@ -342,7 +342,7 @@ func TestToLSPInitializationOptions(t *testing.T) {
 	}
 
 	// Check validation settings (minimal set)
-	if validation, ok := opts["validation"].(map[string]interface{}); ok {
+	if validation, ok := opts["validation"].(map[string]any); ok {
 		if dialect, ok := validation["dialect"].(string); !ok || dialect != "mysql" {
 			t.Errorf("expected validation.dialect=mysql, got %v", validation["dialect"])
 		}
@@ -351,7 +351,7 @@ func TestToLSPInitializationOptions(t *testing.T) {
 	}
 
 	// Check trace settings
-	if trace, ok := opts["trace"].(map[string]interface{}); ok {
+	if trace, ok := opts["trace"].(map[string]any); ok {
 		if server, ok := trace["server"].(string); !ok || server != "verbose" {
 			t.Errorf("expected trace.server=verbose, got %v", trace["server"])
 		}
@@ -409,7 +409,7 @@ func TestValidateLSPValue(t *testing.T) {
 		name    string
 		section string
 		key     string
-		value   interface{}
+		value   any
 		wantErr bool
 	}{
 		{
@@ -485,7 +485,7 @@ func TestTypeConversion(t *testing.T) {
 	// Test toInt
 	t.Run("toInt", func(t *testing.T) {
 		tests := []struct {
-			input interface{}
+			input any
 			want  int
 			ok    bool
 		}{
@@ -510,7 +510,7 @@ func TestTypeConversion(t *testing.T) {
 	// Test toInt64
 	t.Run("toInt64", func(t *testing.T) {
 		tests := []struct {
-			input interface{}
+			input any
 			want  int64
 			ok    bool
 		}{

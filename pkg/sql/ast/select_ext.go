@@ -335,7 +335,7 @@ func QueryHintNameText(name string) string {
 	if name == "" {
 		return ""
 	}
-	for _, w := range strings.Split(name, " ") {
+	for w := range strings.SplitSeq(name, " ") {
 		if w == "" || !isBareNameChars(w, false) {
 			return ""
 		}

@@ -409,7 +409,7 @@ func TestSelectIntoOutfile_RandomEquivalence(t *testing.T) {
 		"dumpfile", "DUMPFILE", "\u0131", "\u017f", "\xff", "x", "\u00e9", ";", "'"}
 	rng := rand.New(rand.NewPCG(562, 562))
 	rule := safety.NewSelectIntoOutfileRule()
-	for n := 0; n < 20000; n++ {
+	for range 20000 {
 		var sb strings.Builder
 		for k := rng.IntN(8) + 1; k > 0; k-- {
 			sb.WriteString(pieces[rng.IntN(len(pieces))])

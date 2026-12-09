@@ -30,11 +30,10 @@ func TestDDLObjects_HandBuiltSQL(t *testing.T) {
 		stmt interface{ SQL() string }
 		want string
 	}{
-		{"ctas", &CreateTableStatement{Name: "t", CreateTableExtras: CreateTableExtras{
-			OrReplace: true, Kind: "TRANSIENT", AsQuery: &SelectStatement{Columns: []Expression{&Identifier{Name: "a"}}, TableName: "u", From: []TableReference{{Name: "u"}}},
-		}}, "CREATE OR REPLACE TRANSIENT TABLE t AS SELECT a FROM u"},
+		{"ctas", &CreateTableStatement{Name: "t",
+			OrReplace: true, Kind: "TRANSIENT", AsQuery: &SelectStatement{Columns: []Expression{&Identifier{Name: "a"}}, TableName: "u", From: []TableReference{{Name: "u"}}}}, "CREATE OR REPLACE TRANSIENT TABLE t AS SELECT a FROM u"},
 		{"unknown kind falls back to temporary", &CreateTableStatement{Name: "t", Temporary: true,
-			Columns: []ColumnDef{{Name: "a", Type: "INT"}}, CreateTableExtras: CreateTableExtras{Kind: "x; DROP"}},
+			Columns: []ColumnDef{{Name: "a", Type: "INT"}}, Kind: "x; DROP"},
 			"CREATE TEMPORARY TABLE t (a INT)"},
 		{"options", &CreateTableStatement{Name: "t", Columns: []ColumnDef{{Name: "a", Type: "INT"}}, Options: []TableOption{
 			{Name: "ENGINE", Value: "InnoDB"},
@@ -49,12 +48,12 @@ func TestDDLObjects_HandBuiltSQL(t *testing.T) {
 		}}, "CREATE TABLE t (a INT) ENGINE=InnoDB COMMENT='it''s' AUTO_INCREMENT=10 TABLESPACE ts WITH (fillfactor = 70) CLUSTER BY (a) STRICT, WITHOUT ROWID"},
 		{"engine clauses", &CreateTableStatement{Name: "t", Columns: []ColumnDef{{Name: "a", Type: "UInt8"}},
 			Options: []TableOption{{Name: "ENGINE", Value: "MergeTree"}},
-			CreateTableExtras: CreateTableExtras{Engine: &TableEngineClauses{
+			Engine: &TableEngineClauses{
 				OrderBy:  &Identifier{Name: "a"},
 				TTL:      []TTLRule{{Expr: &Identifier{Name: "a"}, Action: "TO DISK", Target: "d"}, {Expr: &Identifier{Name: "a"}, Action: "bogus"}},
 				Settings: []QuerySetting{{Name: "index_granularity", Value: &LiteralValue{Value: "1", Type: "INTEGER"}}},
 				Comment:  &str,
-			}}}, "CREATE TABLE t (a UInt8) ENGINE=MergeTree ORDER BY a TTL a TO DISK 'd', a SETTINGS index_granularity = 1 COMMENT 'a table'"},
+			}}, "CREATE TABLE t (a UInt8) ENGINE=MergeTree ORDER BY a TTL a TO DISK 'd', a SETTINGS index_granularity = 1 COMMENT 'a table'"},
 		{"partitions", &CreateTableStatement{Name: "t", Columns: []ColumnDef{{Name: "a", Type: "INT"}},
 			PartitionBy: &PartitionBy{Type: "RANGE", Columns: []string{"a"}},
 			Partitions: []PartitionDefinition{
@@ -62,20 +61,20 @@ func TestDDLObjects_HandBuiltSQL(t *testing.T) {
 				{Name: "p2", Type: "VALUES", Values: []Expression{&Identifier{Name: "DEFAULT"}}},
 				{Name: "p3", Type: "unknown"},
 			}}, "CREATE TABLE t (a INT) PARTITION BY RANGE (a) (PARTITION p1 VALUES LESS THAN (MAXVALUE), PARTITION p2 VALUES (DEFAULT), PARTITION p3)"},
-		{"like", &CreateTableStatement{Name: "t", CreateTableExtras: CreateTableExtras{Like: "u"}}, "CREATE TABLE t LIKE u"},
-		{"partition of", &CreateTableStatement{Name: "t", CreateTableExtras: CreateTableExtras{PartitionOf: "p", PartitionBound: &PartitionBound{Default: true}}},
+		{"like", &CreateTableStatement{Name: "t", Like: "u"}, "CREATE TABLE t LIKE u"},
+		{"partition of", &CreateTableStatement{Name: "t", PartitionOf: "p", PartitionBound: &PartitionBound{Default: true}},
 			"CREATE TABLE t PARTITION OF p DEFAULT"},
 		{"index", &CreateIndexStatement{Name: "i", Table: "t", Columns: []IndexColumn{{Expr: &BinaryExpression{Left: &Identifier{Name: "a"}, Operator: "+", Right: &Identifier{Name: "b"}}, NullsFirst: true}},
-			CreateIndexExtras: CreateIndexExtras{Kind: "BITMAP", Include: []string{"c"}, Options: []TableOption{{Name: "LOCAL", Form: TableOptionFlag}, {Name: "BOGUS", Form: TableOptionFlag}}}},
+			Kind: "BITMAP", Include: []string{"c"}, Options: []TableOption{{Name: "LOCAL", Form: TableOptionFlag}, {Name: "BOGUS", Form: TableOptionFlag}}},
 			"CREATE BITMAP INDEX i ON t ((a + b) NULLS FIRST) INCLUDE (c) LOCAL"},
 		{"view", &CreateViewStatement{Name: "v", Query: &SelectStatement{Columns: []Expression{&Identifier{Name: "a"}}},
-			ViewExtras: ViewExtras{OrAlter: true, Modifiers: "SECURE", ReadOnly: true}}, "CREATE OR ALTER SECURE VIEW v AS SELECT a WITH READ ONLY"},
+			OrAlter: true, Modifiers: "SECURE", ReadOnly: true}, "CREATE OR ALTER SECURE VIEW v AS SELECT a WITH READ ONLY"},
 		{"view bad modifier", &CreateViewStatement{Name: "v", Temporary: true, Query: &SelectStatement{Columns: []Expression{&Identifier{Name: "a"}}},
-			ViewExtras: ViewExtras{Modifiers: "x;y"}}, "CREATE TEMPORARY VIEW v AS SELECT a"},
+			Modifiers: "x;y"}, "CREATE TEMPORARY VIEW v AS SELECT a"},
 		{"mv", &CreateMaterializedViewStatement{Name: "m", OrReplace: true, Query: &SelectStatement{Columns: []Expression{&Identifier{Name: "a"}}}, WithData: &yes,
-			ViewExtras: ViewExtras{To: "d", Populate: true}}, "CREATE OR REPLACE MATERIALIZED VIEW m TO d POPULATE AS SELECT a WITH DATA"},
+			To: "d", Populate: true}, "CREATE OR REPLACE MATERIALIZED VIEW m TO d POPULATE AS SELECT a WITH DATA"},
 		{"drop", &DropStatement{ObjectType: "INDEX", Names: []string{"i"}, CascadeType: "CASCADE CONSTRAINTS",
-			DropExtras: DropExtras{Concurrently: true, OnTable: "t", Purge: true}}, "DROP INDEX CONCURRENTLY i ON t CASCADE CONSTRAINTS PURGE"},
+			Concurrently: true, OnTable: "t", Purge: true}, "DROP INDEX CONCURRENTLY i ON t CASCADE CONSTRAINTS PURGE"},
 		{"truncate", &TruncateStatement{Tables: []string{"t"}, Storage: "REUSE STORAGE"}, "TRUNCATE TABLE t REUSE STORAGE"},
 		{"truncate bad storage", &TruncateStatement{Tables: []string{"t"}, Storage: "x"}, "TRUNCATE TABLE t"},
 	}

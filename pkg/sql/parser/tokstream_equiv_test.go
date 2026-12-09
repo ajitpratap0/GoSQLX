@@ -286,7 +286,7 @@ func diffTokens(want, got []models.TokenWithSpan) string {
 		return fmt.Sprintf("token slice nil-ness: want nil=%t, got nil=%t", want == nil, got == nil)
 	}
 	n := min(len(want), len(got))
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if d := diffToken(want[i], got[i]); d != "" {
 			return fmt.Sprintf("token %d: %s\n  want %s\n  got  %s", i, d, fmtToken(want[i]), fmtToken(got[i]))
 		}
@@ -816,9 +816,9 @@ func legacySwitchWords(t *testing.T) []string {
 // field of models.Token, models.TokenWithSpan and models.Word.
 func TestDiffTokenCoversEveryField(t *testing.T) {
 	for typ, n := range map[reflect.Type]int{
-		reflect.TypeOf(models.TokenWithSpan{}): 3, // Token, Start, End
-		reflect.TypeOf(models.Token{}):         5, // Type, Value, Word, Long, Quote
-		reflect.TypeOf(models.Word{}):          3, // Value, QuoteStyle, Keyword
+		reflect.TypeFor[models.TokenWithSpan](): 3, // Token, Start, End
+		reflect.TypeFor[models.Token]():         5, // Type, Value, Word, Long, Quote
+		reflect.TypeFor[models.Word]():          3, // Value, QuoteStyle, Keyword
 	} {
 		if typ.NumField() != n {
 			t.Errorf("%s has %d fields, diffToken compares %d: update diffToken", typ, typ.NumField(), n)

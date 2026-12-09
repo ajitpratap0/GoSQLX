@@ -38,8 +38,8 @@ func TestBoundaryCommentFidelity(t *testing.T) {
 			// ReadableStyle and Formatter terminate the final SQL statement as well.
 			want := tc.want
 			if !strings.Contains(tc.name, "last GO") {
-				if strings.HasSuffix(want, " -- t2") {
-					want = strings.TrimSuffix(want, " -- t2") + "; -- t2"
+				if before, ok := strings.CutSuffix(want, " -- t2"); ok {
+					want = before + "; -- t2"
 				} else {
 					want += ";"
 				}

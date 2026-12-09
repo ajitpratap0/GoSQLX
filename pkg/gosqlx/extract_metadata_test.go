@@ -109,7 +109,6 @@ func TestExtractMetadata_MatchesIndividualExtractors(t *testing.T) {
 	}
 
 	for _, sql := range inline {
-		sql := sql
 		t.Run(sql, func(t *testing.T) {
 			tree, err := Parse(sql)
 			if err != nil {
@@ -356,10 +355,8 @@ func TestExtractMetadata_ConcurrentSameAST(t *testing.T) {
 	const workers = 8
 	var wg sync.WaitGroup
 	errs := make(chan string, workers)
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workers {
+		wg.Go(func() {
 			md := ExtractMetadata(tree)
 			if !stringSlicesEqual(md.Tables, serial.Tables) ||
 				!stringSlicesEqual(md.Columns, serial.Columns) ||
@@ -371,7 +368,7 @@ func TestExtractMetadata_ConcurrentSameAST(t *testing.T) {
 			if got := qualifiedKeys(ExtractColumnsQualified(tree)); strings.Join(got, "|") != strings.Join(serialCols, "|") {
 				errs <- "ExtractColumnsQualified result differs from serial run"
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

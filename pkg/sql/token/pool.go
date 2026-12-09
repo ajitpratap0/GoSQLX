@@ -22,7 +22,7 @@ import (
 
 // tokenPool is the global token pool for memory-efficient token reuse.
 var tokenPool = sync.Pool{
-	New: func() interface{} {
+	New: func() any {
 		return &Token{}
 	},
 }

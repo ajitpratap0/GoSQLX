@@ -25,7 +25,7 @@ import (
 // Bool returns a pointer to the given bool value.
 // Use this helper when setting boolean config values.
 func Bool(v bool) *bool {
-	return &v
+	return new(v)
 }
 
 // BoolValue returns the value of a bool pointer, or false if nil.
@@ -165,14 +165,14 @@ func DefaultConfig() *Config {
 	return &Config{
 		Format: FormatConfig{
 			Indent:            2,
-			UppercaseKeywords: Bool(true),
+			UppercaseKeywords: new(true),
 			MaxLineLength:     120,
-			Compact:           Bool(false),
+			Compact:           new(false),
 		},
 		Validation: ValidationConfig{
 			Dialect:    "postgresql",
-			StrictMode: Bool(false),
-			Recursive:  Bool(false),
+			StrictMode: new(false),
+			Recursive:  new(false),
 			Pattern:    "*.sql",
 			Security: SecurityConfig{
 				MaxFileSize: 10 * 1024 * 1024, // 10MB
@@ -180,13 +180,13 @@ func DefaultConfig() *Config {
 		},
 		Output: OutputConfig{
 			Format:  "text",
-			Verbose: Bool(false),
+			Verbose: new(false),
 		},
 		Analyze: AnalyzeConfig{
-			Security:    Bool(false),
-			Performance: Bool(false),
-			Complexity:  Bool(false),
-			All:         Bool(false),
+			Security:    new(false),
+			Performance: new(false),
+			Complexity:  new(false),
+			All:         new(false),
 		},
 		LSP: LSPConfig{
 			RateLimitRequests: 100,
@@ -199,7 +199,7 @@ func DefaultConfig() *Config {
 		Server: ServerConfig{
 			LogLevel:        "info",
 			LogFile:         "",
-			MetricsEnabled:  Bool(true),
+			MetricsEnabled:  new(true),
 			ShutdownTimeout: 5 * time.Second,
 		},
 		Source: "default",

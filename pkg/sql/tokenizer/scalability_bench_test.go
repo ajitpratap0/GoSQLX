@@ -149,11 +149,9 @@ func BenchmarkTokenizerThroughputScaling(b *testing.B) {
 			opsPerGoroutine := b.N / concurrency
 			errCh := make(chan error, concurrency)
 
-			for i := 0; i < concurrency; i++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					for j := 0; j < opsPerGoroutine; j++ {
+			for range concurrency {
+				wg.Go(func() {
+					for range opsPerGoroutine {
 						tokenizer := GetTokenizer()
 						_, err := tokenizer.Tokenize(testSQL)
 						if err != nil {
@@ -163,7 +161,7 @@ func BenchmarkTokenizerThroughputScaling(b *testing.B) {
 						PutTokenizer(tokenizer)
 						totalOps++
 					}
-				}()
+				})
 			}
 
 			wg.Wait()
@@ -196,10 +194,8 @@ func BenchmarkTokenizerSustainedLoad(b *testing.B) {
 		var wg sync.WaitGroup
 		concurrency := 50
 
-		for i := 0; i < concurrency; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range concurrency {
+			wg.Go(func() {
 				for time.Now().Before(endTime) {
 					tokenizer := GetTokenizer()
 					_, err := tokenizer.Tokenize(testSQL)
@@ -209,7 +205,7 @@ func BenchmarkTokenizerSustainedLoad(b *testing.B) {
 					PutTokenizer(tokenizer)
 					totalOps++
 				}
-			}()
+			})
 		}
 
 		wg.Wait()
@@ -321,7 +317,7 @@ func BenchmarkTokenizerGCPressure(b *testing.B) {
 
 		for i := 0; i < b.N; i++ {
 			// Force some allocation/deallocation cycles
-			for j := 0; j < 10; j++ {
+			for range 10 {
 				tokenizer := GetTokenizer()
 				_, err := tokenizer.Tokenize(testSQL)
 				if err != nil {

@@ -35,7 +35,7 @@ func TestTokenizer_InputSizeLimit(t *testing.T) {
 		// Note: 100KB test was too slow with -race (10+ minutes), reduced to 5KB for CI
 		pattern := []byte("SELECT * FROM users WHERE id = 1; ")
 		input := make([]byte, 5*1024) // 5KB
-		for i := 0; i < len(input); i++ {
+		for i := range input {
 			input[i] = pattern[i%len(pattern)]
 		}
 
@@ -120,7 +120,7 @@ func TestTokenizer_TokenCountLimit(t *testing.T) {
 		// Using a realistic pattern: SELECT with many columns
 		var input []byte
 		input = append(input, []byte("SELECT ")...)
-		for i := 0; i < 1000; i++ {
+		for i := range 1000 {
 			if i > 0 {
 				input = append(input, []byte(", ")...)
 			}
@@ -169,7 +169,7 @@ func TestTokenizer_DoSProtectionPerformance(t *testing.T) {
 			input := make([]byte, size)
 			// Fill with repeated SQL pattern
 			pattern := []byte("SELECT * FROM users WHERE id = 1 AND ")
-			for i := 0; i < size; i++ {
+			for i := range size {
 				input[i] = pattern[i%len(pattern)]
 			}
 

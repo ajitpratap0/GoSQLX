@@ -296,7 +296,7 @@ func TestConfigCacheEviction(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	// Fill the cache to max
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		configPath := filepath.Join(tmpDir, "eviction_test_"+string(rune('a'+i))+".yaml")
 		if err := os.WriteFile(configPath, []byte("format:\n  indent: "+string(rune('0'+i))+"\n"), 0644); err != nil {
 			t.Fatalf("failed to write test config: %v", err)
@@ -363,15 +363,13 @@ func TestConfigCacheConcurrency(t *testing.T) {
 	var wg sync.WaitGroup
 
 	// Run multiple goroutines concurrently
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 100 {
+		wg.Go(func() {
 			_, err := LoadFromFileCached(configPath)
 			if err != nil {
 				t.Errorf("concurrent LoadFromFileCached failed: %v", err)
 			}
-		}()
+		})
 	}
 
 	wg.Wait()

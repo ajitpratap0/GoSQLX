@@ -457,7 +457,7 @@ func readQuotedSlowRef(tkz *Tokenizer, kind string) (models.Token, error) {
 			next1, _ := utf8.DecodeRune(tkz.input[tkz.pos.Index+1:])
 			next2, _ := utf8.DecodeRune(tkz.input[tkz.pos.Index+2:])
 			if next1 == quote && next2 == quote {
-				for i := 0; i < 3; i++ {
+				for range 3 {
 					r, size := utf8.DecodeRune(tkz.input[tkz.pos.Index:])
 					tkz.pos.AdvanceRune(r, size)
 				}

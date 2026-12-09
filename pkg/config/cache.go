@@ -39,9 +39,9 @@ type configCache struct {
 	maxSize int
 	ttl     time.Duration // Time-to-live for cache entries
 	// metrics for observability
-	hits      uint64
-	misses    uint64
-	evictions uint64
+	hits      atomic.Uint64
+	misses    atomic.Uint64
+	evictions atomic.Uint64
 }
 
 var (
@@ -65,29 +65,29 @@ func (c *configCache) get(path string) (*Config, bool) {
 
 	entry, ok := c.entries[path]
 	if !ok {
-		atomic.AddUint64(&c.misses, 1)
+		c.misses.Add(1)
 		return nil, false
 	}
 
 	// Check TTL
 	if time.Since(entry.loadedAt) > c.ttl {
-		atomic.AddUint64(&c.misses, 1)
+		c.misses.Add(1)
 		return nil, false
 	}
 
 	// Check if file has been modified
 	stat, err := os.Stat(path)
 	if err != nil {
-		atomic.AddUint64(&c.misses, 1)
+		c.misses.Add(1)
 		return nil, false
 	}
 
 	if stat.ModTime() != entry.modTime {
-		atomic.AddUint64(&c.misses, 1)
+		c.misses.Add(1)
 		return nil, false
 	}
 
-	atomic.AddUint64(&c.hits, 1)
+	c.hits.Add(1)
 	// Return a clone to prevent mutation of cached config
 	return entry.config.Clone(), true
 }
@@ -117,7 +117,7 @@ func (c *configCache) set(path string, cfg *Config) {
 			count++
 		}
 		evicted := len(c.entries) - count
-		atomic.AddUint64(&c.evictions, uint64(evicted)) // #nosec G115
+		c.evictions.Add(uint64(evicted)) // #nosec G115
 		c.entries = newEntries
 	}
 
@@ -178,9 +178,9 @@ type ConfigCacheStats struct {
 
 // GetConfigCacheStats returns current cache statistics
 func GetConfigCacheStats() ConfigCacheStats {
-	hits := atomic.LoadUint64(&fileConfigCache.hits)
-	misses := atomic.LoadUint64(&fileConfigCache.misses)
-	evictions := atomic.LoadUint64(&fileConfigCache.evictions)
+	hits := fileConfigCache.hits.Load()
+	misses := fileConfigCache.misses.Load()
+	evictions := fileConfigCache.evictions.Load()
 
 	var hitRate float64
 	total := hits + misses
@@ -202,9 +202,9 @@ func GetConfigCacheStats() ConfigCacheStats {
 // ResetConfigCacheStats resets the cache statistics counters.
 // Useful for testing and monitoring.
 func ResetConfigCacheStats() {
-	atomic.StoreUint64(&fileConfigCache.hits, 0)
-	atomic.StoreUint64(&fileConfigCache.misses, 0)
-	atomic.StoreUint64(&fileConfigCache.evictions, 0)
+	fileConfigCache.hits.Store(0)
+	fileConfigCache.misses.Store(0)
+	fileConfigCache.evictions.Store(0)
 }
 
 // LoadFromFileCached loads configuration from a file with caching.

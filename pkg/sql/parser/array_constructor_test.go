@@ -284,7 +284,7 @@ func TestParser_ArrayConstructorPooling(t *testing.T) {
 	sql := "SELECT ARRAY[1, 2, 3]"
 
 	// Run multiple times to exercise pooling
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		tkz := tokenizer.GetTokenizer()
 		tokens, err := tkz.Tokenize([]byte(sql))
 		tokenizer.PutTokenizer(tkz)

@@ -64,7 +64,7 @@ func TestParseHelpers_ParserPoolBalanced(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			before := metrics.GetPoolStats()
-			for i := 0; i < n; i++ {
+			for range n {
 				if err := tt.run(); err != nil {
 					t.Fatalf("run: %v", err)
 				}
@@ -92,7 +92,7 @@ func TestParseSQL_NodesSurviveContainerRelease(t *testing.T) {
 	}
 
 	other := mustParse(t, "SELECT a FROM b")
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		tree, err := ParseSQL("SELECT 1")
 		if err != nil {
 			t.Fatalf("ParseSQL: %v", err)
@@ -111,7 +111,7 @@ func TestParseSQL_NodesSurviveContainerRelease(t *testing.T) {
 
 func TestParseSQLWithDialect_NoDialectCarryover(t *testing.T) {
 	const sql = "SELECT TOP 10 * FROM users"
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		tree, err := ParseSQLWithDialect(sql, keywords.DialectSQLServer)
 		if err != nil {
 			t.Fatalf("iteration %d: SQL Server parse failed: %v", i, err)

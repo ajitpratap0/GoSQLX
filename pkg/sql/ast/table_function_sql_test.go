@@ -62,7 +62,6 @@ func TestTableFunctionSQL_Issue607(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			tree, err := gosqlx.ParseWithDialect(tc.sql, tc.dialect)
 			if err != nil {
@@ -125,7 +124,6 @@ func TestTableFunctionSQL_NamedArgs_Issue607(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			tree, err := gosqlx.ParseWithDialect(tc.sql, keywords.DialectSnowflake)
 			if err != nil {

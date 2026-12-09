@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -351,7 +352,7 @@ func TestSpans_Concurrent(t *testing.T) {
 	want := render(sql, Spans(sql))
 	dialects := keywords.AllDialects()
 	var wg sync.WaitGroup
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -486,13 +487,7 @@ func TestSpansUnicodeCaseFolding(t *testing.T) {
 				return
 			}
 			for _, want := range tt.want {
-				found := false
-				for _, span := range got {
-					if span == want {
-						found = true
-						break
-					}
-				}
+				found := slices.Contains(got, want)
 				if !found {
 					t.Errorf("Spans(%q) = %v, missing %v", tt.sql, got, want)
 				}

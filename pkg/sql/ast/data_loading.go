@@ -188,7 +188,7 @@ func NewEnumOption(name, value string) DataLoadingOption {
 }
 
 // NewNumberOption creates a new number-type DataLoadingOption
-func NewNumberOption(name string, value interface{}) DataLoadingOption {
+func NewNumberOption(name string, value any) DataLoadingOption {
 	return DataLoadingOption{
 		OptionName: name,
 		OptionType: DataLoadingOptionTypeNumber,

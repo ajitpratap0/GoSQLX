@@ -29,7 +29,6 @@ func TestSnowflakeVariantPath(t *testing.T) {
 		"multi_segment":    `SELECT col:a.b.c.d::int AS x FROM t`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectSnowflake); err != nil {
 				t.Fatalf("parse failed: %v", err)

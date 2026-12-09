@@ -203,11 +203,9 @@ func TestJoinUsing_PoolRelease_Issue603(t *testing.T) {
 	const sql = "SELECT * FROM a LEFT JOIN b USING (id, k) JOIN c USING (z)"
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
-	for g := 0; g < 8; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 50; i++ {
+	for range 8 {
+		wg.Go(func() {
+			for range 50 {
 				tree, err := parser.ParseWithDialect(sql, keywords.DialectGeneric)
 				if err != nil {
 					errs <- err
@@ -215,7 +213,7 @@ func TestJoinUsing_PoolRelease_Issue603(t *testing.T) {
 				}
 				ast.ReleaseAST(tree)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)
@@ -223,7 +221,7 @@ func TestJoinUsing_PoolRelease_Issue603(t *testing.T) {
 		t.Fatalf("parse failed: %v", err)
 	}
 
-	for i := 0; i < 16; i++ {
+	for range 16 {
 		s := ast.GetSelectStatement()
 		if len(s.Joins) != 0 {
 			t.Fatalf("pooled SelectStatement has %d stale joins", len(s.Joins))

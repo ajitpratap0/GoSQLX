@@ -110,7 +110,7 @@ func TestScratchFormatConcurrentCorpusAndRetainedResults(t *testing.T) {
 		baseline[i] = scratchFormatResult{strings.Clone(result.text), strings.Clone(result.err)}
 	}
 	var wg sync.WaitGroup
-	for worker := 0; worker < 8; worker++ {
+	for worker := range 8 {
 		wg.Add(1)
 		go func(worker int) {
 			defer wg.Done()

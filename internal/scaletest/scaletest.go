@@ -79,9 +79,9 @@ func AssertLinearGrowth(t testing.TB, name string, maxRatio float64, small, larg
 	start := time.Now()
 	overBudget := func() bool { return time.Since(start) > budget }
 	var last float64
-	for attempt := 0; attempt < attempts; attempt++ {
+	for attempt := range attempts {
 		bestSmall, bestLarge := time.Duration(1<<63-1), time.Duration(1<<63-1)
-		for i := 0; i < samples; i++ {
+		for i := range samples {
 			if d := timeReps(small, smallReps); d < bestSmall {
 				bestSmall = d
 			}
@@ -121,10 +121,7 @@ func calibrate(fn func()) int {
 	if one <= 0 {
 		return maxReps
 	}
-	reps := int(minSample/one) + 1
-	if reps > maxReps {
-		reps = maxReps
-	}
+	reps := min(int(minSample/one)+1, maxReps)
 	return reps
 }
 
@@ -132,7 +129,7 @@ func calibrate(fn func()) int {
 func timeReps(fn func(), reps int) time.Duration {
 	runtime.GC()
 	start := time.Now()
-	for i := 0; i < reps; i++ {
+	for range reps {
 		fn()
 	}
 	return time.Since(start) / time.Duration(reps)

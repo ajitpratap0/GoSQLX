@@ -261,7 +261,7 @@ func TestMemoryLeaks_ASTPool(t *testing.T) {
 
 	t.Logf("Running %d iterations of AST pool operations...", iterations)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		ast := NewAST()
 
 		// Add statements
@@ -321,7 +321,7 @@ func TestMemoryLeaks_SelectStatementPool(t *testing.T) {
 
 	t.Logf("Running %d iterations of SelectStatement pool operations...", iterations)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		stmt := GetSelectStatement()
 
 		stmt.TableName = "users"
@@ -383,7 +383,7 @@ func TestMemoryLeaks_InsertStatementPool(t *testing.T) {
 
 	t.Logf("Running %d iterations of InsertStatement pool operations...", iterations)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		stmt := GetInsertStatement()
 
 		stmt.TableName = "users"
@@ -442,7 +442,7 @@ func TestMemoryLeaks_UpdateStatementPool(t *testing.T) {
 
 	t.Logf("Running %d iterations of UpdateStatement pool operations...", iterations)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		stmt := GetUpdateStatement()
 
 		stmt.TableName = "users"
@@ -507,7 +507,7 @@ func TestMemoryLeaks_DeleteStatementPool(t *testing.T) {
 
 	t.Logf("Running %d iterations of DeleteStatement pool operations...", iterations)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		stmt := GetDeleteStatement()
 
 		stmt.TableName = "users"
@@ -568,7 +568,7 @@ func TestMemoryLeaks_IdentifierPool(t *testing.T) {
 
 	t.Logf("Running %d iterations of Identifier pool operations...", iterations)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		ident := GetIdentifier()
 		ident.Name = "test_column"
 		PutIdentifier(ident)
@@ -622,7 +622,7 @@ func TestMemoryLeaks_BinaryExpressionPool(t *testing.T) {
 
 	t.Logf("Running %d iterations of BinaryExpression pool operations...", iterations)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		expr := GetBinaryExpression()
 		expr.Left = &Identifier{Name: "col"}
 		expr.Operator = "="
@@ -678,7 +678,7 @@ func TestMemoryLeaks_LiteralValuePool(t *testing.T) {
 
 	t.Logf("Running %d iterations of LiteralValue pool operations...", iterations)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		lit := GetLiteralValue()
 		lit.Value = "test_value"
 		lit.Type = "STRING"

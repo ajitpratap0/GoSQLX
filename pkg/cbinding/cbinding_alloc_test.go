@@ -39,7 +39,7 @@ func TestCBindingAllocations(t *testing.T) {
 		{"extract_tables", func() string { return callLegacyRaw(exportExtractTables, &sql) }, func() string { return legacyTablesRawForTest(sql) }, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for i := 0; i < 20; i++ {
+			for range 20 {
 				allocationResultSink = tc.reference()
 				allocationResultSink = tc.current()
 			}
@@ -72,7 +72,7 @@ func parseResultWithoutRelease(sql string) ParseResult {
 
 func TestCBindingAllocASTRelease(t *testing.T) {
 	sql := benchQueries[1].sql
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		allocationParseSink = parseResultFor(sql, "")
 	}
 	withRelease := testing.AllocsPerRun(200, func() { allocationParseSink = parseResultFor(sql, "") })
@@ -170,7 +170,7 @@ func TestCBindingAllocExtractASTRelease(t *testing.T) {
 		{"tables", func() { allocationExtractSink = extractListFor(sql, "", "tables", gosqlx.ExtractTables) }, func() { allocationExtractSink = extractWithoutRelease(sql, "", "tables", gosqlx.ExtractTables) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for i := 0; i < 20; i++ {
+			for range 20 {
 				tc.released()
 			}
 			released := testing.AllocsPerRun(200, tc.released)

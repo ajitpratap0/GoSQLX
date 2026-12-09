@@ -61,7 +61,7 @@ func TestEqualsUpper_MatchesToUpper(t *testing.T) {
 		alphabet := []string{"l", "L", "i", "I", "k", "K", "e", "E", "s", "S", "n", "N",
 			"ı", "K", "ſ", "İ", "é", "\xff", "x"}
 		uppers := []string{"LIKE", "IN", "SAMPLE", "KS", "I", ""}
-		for n := 0; n < 5000; n++ {
+		for range 5000 {
 			var b strings.Builder
 			for i, l := 0, rng.IntN(7); i < l; i++ {
 				b.WriteString(alphabet[rng.IntN(len(alphabet))])

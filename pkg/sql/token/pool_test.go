@@ -87,7 +87,7 @@ func TestMemoryLeaks_TokenPool(t *testing.T) {
 
 	const iterations = 10000
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		tok := Get()
 		tok.Type = models.TokenTypeIdentifier
 		tok.Literal = "test_column_name"
@@ -145,7 +145,7 @@ func TestMemoryLeaks_TokenPool_VariableTypes(t *testing.T) {
 		{models.TokenTypeComma, ","},
 	}
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		tokType := tokenTypes[i%len(tokenTypes)]
 		tok := Get()
 		tok.Type = tokType.typ

@@ -123,7 +123,7 @@ func BenchmarkValidateLargeSQL(b *testing.B) {
 	// Build a large SQL query
 	var sb strings.Builder
 	sb.WriteString("SELECT ")
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		if i > 0 {
 			sb.WriteString(", ")
 		}

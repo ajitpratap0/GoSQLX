@@ -67,7 +67,7 @@ func TestReleaseAST_HandBuiltTreeKeepsWalk(t *testing.T) {
 }
 
 func TestReleaseAST_FlagDoesNotSurvivePooling(t *testing.T) {
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		tree := NewAST()
 		if tree.noPooledDraws {
 			t.Fatal("NewAST returned a container still marked as draw-free")

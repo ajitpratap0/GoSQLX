@@ -16,6 +16,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -252,20 +253,16 @@ func GetSchema() *ConfigSchema {
 
 // ValidateDialect checks if a dialect is valid
 func ValidateDialect(dialect string) error {
-	for _, valid := range ValidDialects {
-		if dialect == valid {
-			return nil
-		}
+	if slices.Contains(ValidDialects, dialect) {
+		return nil
 	}
 	return fmt.Errorf("invalid dialect '%s', must be one of: %s", dialect, strings.Join(ValidDialects, ", "))
 }
 
 // ValidateOutputFormat checks if an output format is valid
 func ValidateOutputFormat(format string) error {
-	for _, valid := range ValidOutputFormats {
-		if format == valid {
-			return nil
-		}
+	if slices.Contains(ValidOutputFormats, format) {
+		return nil
 	}
 	return fmt.Errorf("invalid output format '%s', must be one of: %s", format, strings.Join(ValidOutputFormats, ", "))
 }

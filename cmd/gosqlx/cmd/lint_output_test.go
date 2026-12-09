@@ -27,7 +27,7 @@ func TestLintSyntaxErrorReportedOnce(t *testing.T) {
 		args  []string
 	}{
 		{"inline", nil, []string{"lint", "SELECT FROM WHERE ("}},
-		{"stdin", str("SELECT FROM WHERE ("), []string{"lint"}},
+		{"stdin", new("SELECT FROM WHERE ("), []string{"lint"}},
 		{"file", nil, []string{"lint", bad}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

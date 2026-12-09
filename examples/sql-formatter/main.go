@@ -18,6 +18,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
@@ -178,12 +179,7 @@ func isKeyword(word string) bool {
 		"BETWEEN", "LIKE", "ASC", "DESC",
 	}
 
-	for _, k := range keywords {
-		if k == word {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(keywords, word)
 }
 
 func isSpecialChar(s string) bool {

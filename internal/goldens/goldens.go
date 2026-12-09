@@ -258,7 +258,7 @@ type parsed struct {
 
 func parseGolden(s string) parsed {
 	p := parsed{cells: map[cellKey]string{}, count: map[string]string{}}
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}

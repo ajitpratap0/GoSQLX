@@ -150,13 +150,13 @@ func TestParser_CreateMaterializedView(t *testing.T) {
 			name:     "CREATE MATERIALIZED VIEW WITH DATA",
 			sql:      "CREATE MATERIALIZED VIEW mv_data AS SELECT id FROM users WITH DATA",
 			wantName: "mv_data",
-			withData: boolPtr(true),
+			withData: new(true),
 		},
 		{
 			name:     "CREATE MATERIALIZED VIEW WITH NO DATA",
 			sql:      "CREATE MATERIALIZED VIEW mv_nodata AS SELECT id FROM users WITH NO DATA",
 			wantName: "mv_nodata",
-			withData: boolPtr(false),
+			withData: new(false),
 		},
 	}
 
@@ -224,13 +224,13 @@ func TestParser_RefreshMaterializedView(t *testing.T) {
 			name:     "REFRESH MATERIALIZED VIEW WITH DATA",
 			sql:      "REFRESH MATERIALIZED VIEW mv_test WITH DATA",
 			wantName: "mv_test",
-			withData: boolPtr(true),
+			withData: new(true),
 		},
 		{
 			name:     "REFRESH MATERIALIZED VIEW WITH NO DATA",
 			sql:      "REFRESH MATERIALIZED VIEW mv_test WITH NO DATA",
 			wantName: "mv_test",
-			withData: boolPtr(false),
+			withData: new(false),
 		},
 	}
 
@@ -574,9 +574,4 @@ func TestParser_CreateTableSimple(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Helper function to create bool pointer
-func boolPtr(b bool) *bool {
-	return &b
 }

@@ -44,7 +44,7 @@ func TestBinaryExpression_PipesOrSQL_Issue781(t *testing.T) {
 // TestBinaryExpression_PipesOrPoolReset_Issue781 checks that a released
 // BinaryExpression does not carry PipesOr to its next user.
 func TestBinaryExpression_PipesOrPoolReset_Issue781(t *testing.T) {
-	for i := 0; i < 64; i++ {
+	for range 64 {
 		e := GetBinaryExpression()
 		if e.PipesOr {
 			t.Fatal("pooled BinaryExpression has PipesOr set")

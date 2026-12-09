@@ -111,7 +111,7 @@ func scalingBinaryExpression(n int, lower bool) (*ast.AST, string) {
 
 func scalingNestedExpression(n int, lower bool) (*ast.AST, string) {
 	var expr ast.Expression = &ast.Identifier{Name: "MixedName"}
-	for i := 0; i < n; i++ {
+	for range n {
 		expr = &ast.ParenthesizedExpression{Expr: &ast.CaseExpression{
 			WhenClauses: []ast.WhenClause{{Condition: &ast.Identifier{Name: "Flag"}, Result: &ast.FunctionCall{Name: "ABS", Arguments: []ast.Expression{expr}}}},
 			ElseClause:  &ast.Identifier{Name: "Fallback"},

@@ -111,7 +111,7 @@ func startPostgresServer(t *testing.T) (db *sql.DB, host, port string) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	// Wait for the database to be fully ready to accept queries.
-	for i := 0; i < 30; i++ {
+	for range 30 {
 		if err := db.PingContext(ctx); err == nil {
 			break
 		}
@@ -613,7 +613,7 @@ func TestPostgresLoader_IndexAndKeyMetadata(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = ro.Close() })
 		var pingErr error
-		for i := 0; i < 30; i++ {
+		for range 30 {
 			if pingErr = ro.Ping(); pingErr == nil {
 				break
 			}

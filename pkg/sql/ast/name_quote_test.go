@@ -48,7 +48,7 @@ func TestNameQuote_Bits(t *testing.T) {
 	}
 	// A sixth part pushes the first one out.
 	six := ast.NameQuote(0).AppendPart(true)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		six = six.AppendPart(false)
 	}
 	if six.HasParts() {

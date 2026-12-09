@@ -102,7 +102,6 @@ ORDER BY rows DESC`,
 	}
 
 	for name, query := range queries {
-		query := query
 		t.Run(name, func(t *testing.T) {
 			parsed, err := gosqlx.ParseWithDialect(query, keywords.DialectClickHouse)
 			if err != nil {

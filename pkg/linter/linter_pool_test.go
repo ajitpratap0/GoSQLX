@@ -159,7 +159,7 @@ func TestLintPoolDifferential(t *testing.T) {
 func TestLintPoolContamination(t *testing.T) {
 	rules := poolRules()
 	l := linter.New(rules...)
-	for round := 0; round < 3; round++ {
+	for range 3 {
 		for _, d := range poolDialects() {
 			for _, sql := range poolEdges() {
 				// Exercise both pools through unrelated callers, including strict,
@@ -232,11 +232,11 @@ func TestLintPoolConcurrent(t *testing.T) {
 		}
 	}
 	var wg sync.WaitGroup
-	for worker := 0; worker < 8; worker++ {
+	for worker := range 8 {
 		wg.Add(1)
 		go func(worker int) {
 			defer wg.Done()
-			for round := 0; round < 3; round++ {
+			for range 3 {
 				for offset := range inputs {
 					in := inputs[(offset+worker)%len(inputs)]
 					if !equalPoolResult(t, in.l.LintString(in.sql, "<input>"), in.probe) {
@@ -257,11 +257,9 @@ func TestLintPoolConcurrent(t *testing.T) {
 			}
 		}(worker)
 	}
-	for worker := 0; worker < 3; worker++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 100; i++ {
+	for range 3 {
+		wg.Go(func() {
+			for range 100 {
 				tree, err := gosqlx.Parse("SELECT id FROM users WHERE id = 1")
 				if err != nil {
 					t.Error(err)
@@ -279,7 +277,7 @@ func TestLintPoolConcurrent(t *testing.T) {
 					t.Error(err)
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

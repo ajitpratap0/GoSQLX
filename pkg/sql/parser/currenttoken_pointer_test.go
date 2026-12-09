@@ -92,7 +92,6 @@ func assertCursorInvariant(t *testing.T, p *Parser, ctx string) {
 // including saved/restored cursors and the move past EOF.
 func TestCurrentToken_TracksCursor(t *testing.T) {
 	for _, sql := range currentTokenCorpus {
-		sql := sql
 		t.Run(sql, func(t *testing.T) {
 			p := NewParser()
 			defer p.Release()
@@ -165,7 +164,7 @@ func TestCurrentToken_PeekToken(t *testing.T) {
 func TestCurrentToken_SentinelUnmodifiedAfterParsing(t *testing.T) {
 	p := GetParser()
 	defer PutParser(p)
-	for round := 0; round < 3; round++ {
+	for range 3 {
 		for _, sql := range currentTokenCorpus {
 			toks := cursorTestTokens(t, sql)
 
@@ -232,7 +231,7 @@ func TestCurrentToken_ReleaseRepointsSentinel(t *testing.T) {
 func TestCurrentToken_ResetDropsOversizedBuffer(t *testing.T) {
 	var sb strings.Builder
 	sb.WriteString("SELECT 1")
-	for i := 0; i < maxPooledTokenBuf; i++ {
+	for range maxPooledTokenBuf {
 		sb.WriteString(", 1")
 	}
 	toks := cursorTestTokens(t, sb.String())
@@ -287,7 +286,6 @@ func TestCurrentToken_SentinelIsPerParser(t *testing.T) {
 // parser that was never initialised.
 func TestCurrentToken_ZeroValueParser(t *testing.T) {
 	for _, sql := range currentTokenCorpus {
-		sql := sql
 		t.Run(sql, func(t *testing.T) {
 			toks := cursorTestTokens(t, sql)
 			if tree, err := (&Parser{}).ParseFromModelTokens(toks); err == nil {
@@ -346,13 +344,11 @@ func TestCurrentToken_EmptyStreamClearsStaleCursor(t *testing.T) {
 // shared between goroutines.
 func TestCurrentToken_ConcurrentParsers(t *testing.T) {
 	var wg sync.WaitGroup
-	for g := 0; g < 8; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			p := GetParser()
 			defer PutParser(p)
-			for i := 0; i < 20; i++ {
+			for range 20 {
 				for _, sql := range currentTokenCorpus {
 					tkz := tokenizer.GetTokenizer()
 					toks, err := tkz.Tokenize([]byte(sql))
@@ -365,7 +361,7 @@ func TestCurrentToken_ConcurrentParsers(t *testing.T) {
 					tokenizer.PutTokenizer(tkz)
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

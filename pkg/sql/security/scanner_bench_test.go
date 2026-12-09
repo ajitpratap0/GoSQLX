@@ -389,7 +389,7 @@ func BenchmarkScanner_MixedPatterns(b *testing.B) {
 // generateLargeSelectQuery generates a SELECT query with specified number of columns
 func generateLargeSelectQuery(columns int) string {
 	query := "SELECT "
-	for i := 0; i < columns; i++ {
+	for i := range columns {
 		if i > 0 {
 			query += ", "
 		}

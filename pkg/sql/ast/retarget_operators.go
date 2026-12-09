@@ -121,10 +121,10 @@ type operatorRetargeter struct {
 }
 
 var (
-	binaryExprType = reflect.TypeOf(BinaryExpression{})
-	unaryExprType  = reflect.TypeOf(UnaryExpression{})
-	funcCallType   = reflect.TypeOf(FunctionCall{})
-	parenExprType  = reflect.TypeOf(ParenthesizedExpression{})
+	binaryExprType = reflect.TypeFor[BinaryExpression]()
+	unaryExprType  = reflect.TypeFor[UnaryExpression]()
+	funcCallType   = reflect.TypeFor[FunctionCall]()
+	parenExprType  = reflect.TypeFor[ParenthesizedExpression]()
 )
 
 // maxRetargetNesting bounds wrappers introduced by rewriting. The formatter

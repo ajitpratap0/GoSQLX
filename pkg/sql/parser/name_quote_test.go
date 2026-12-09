@@ -154,7 +154,7 @@ func TestNameQuote_RecordedOnAST(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected *ast.Identifier, got %T", ae.Expr)
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if !id.Quotes.Part(i) {
 			t.Errorf("identifier part %d not recorded (Quotes = %08b)", i, id.Quotes)
 		}
@@ -181,7 +181,7 @@ func TestNameQuote_PoolReuse(t *testing.T) {
 	quoted := `SELECT "A"."B" AS "C", "F"(1) FROM "T" AS "U" JOIN "V" "W" ON "U".x = "W".x`
 	plain := `SELECT A.B AS C, F(1) FROM T AS U JOIN V W ON U.x = W.x`
 	want := `SELECT A.B AS C, F(1) FROM T U INNER JOIN V W ON U.x = W.x`
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		tree, err := ParseWithDialect(quoted, keywords.DialectPostgreSQL)
 		if err != nil {
 			t.Fatalf("parse quoted: %v", err)

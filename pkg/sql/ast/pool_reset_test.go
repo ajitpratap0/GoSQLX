@@ -30,8 +30,8 @@ import (
 const maxReuseTries = 64
 
 var (
-	expressionIfaceType = reflect.TypeOf((*Expression)(nil)).Elem()
-	statementIfaceType  = reflect.TypeOf((*Statement)(nil)).Elem()
+	expressionIfaceType = reflect.TypeFor[Expression]()
+	statementIfaceType  = reflect.TypeFor[Statement]()
 )
 
 // fillNonZero sets every settable field reachable from v to a non-zero value.
@@ -51,8 +51,8 @@ func fillNonZero(v reflect.Value) {
 	case reflect.Float32, reflect.Float64:
 		v.SetFloat(1)
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			if f := v.Field(i); f.CanSet() {
+		for _, f := range v.Fields() {
+			if f.CanSet() {
 				fillNonZero(f)
 			}
 		}
@@ -179,7 +179,7 @@ func TestPutExpression_ResetsEveryField_Reflective(t *testing.T) {
 		for _, p := range puts {
 			t.Run(tc.name+"/"+p.via, func(t *testing.T) {
 				v := tc.get()
-				for try := 0; try < maxReuseTries; try++ {
+				for range maxReuseTries {
 					fillNonZero(reflect.ValueOf(v).Elem())
 					p.put(t, v)
 					w := tc.get()
@@ -319,7 +319,7 @@ func TestPutExpression_UnpooledParents_ReleaseChildren(t *testing.T) {
 
 func bigInList(n int) *InExpression {
 	in := GetInExpression()
-	for i := 0; i < n; i++ {
+	for range n {
 		in.List = append(in.List, GetLiteralValue())
 	}
 	return in
@@ -354,7 +354,7 @@ func TestPutExpression_WorkQueueClearedToHighWater(t *testing.T) {
 	defer runtime.UnlockOSThread()
 
 	fc := GetFunctionCall()
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		be := GetBinaryExpression()
 		be.Left = GetIdentifier()
 		be.Right = GetIdentifier()
@@ -420,7 +420,7 @@ func TestStatementPut_ResetsPos(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for try := 0; try < maxReuseTries; try++ {
+			for range maxReuseTries {
 				reused, got := tc.run()
 				if !reused {
 					continue

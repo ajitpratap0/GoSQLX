@@ -80,7 +80,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 	if pgPrefixOperatorTypes.has(p.currentToken.Token.Type) {
 		if op, n := p.pgPrefixOperator(); n > 0 {
 			unaryPos := p.currentLocation()
-			for i := 0; i < n; i++ {
+			for range n {
 				p.advance() // Consume the operator token(s)
 			}
 			// These are "any other operator" in PostgreSQL, which binds looser

@@ -39,7 +39,7 @@ func PipesOrToKeywordOr(stmt ast.Statement) error {
 	return nil
 }
 
-var binaryExprType = reflect.TypeOf(ast.BinaryExpression{})
+var binaryExprType = reflect.TypeFor[ast.BinaryExpression]()
 
 // clearPipesOr walks every exported field reachable from v and clears
 // PipesOr on each BinaryExpression. Reflection reaches expressions stored in

@@ -480,7 +480,7 @@ func BenchmarkSQLiteLoader_Load(b *testing.B) {
 
 			var ddl strings.Builder
 			ddl.WriteString("CREATE TABLE parent (id INTEGER PRIMARY KEY, name TEXT);\n")
-			for i := 0; i < n; i++ {
+			for i := range n {
 				fmt.Fprintf(&ddl,
 					"CREATE TABLE t%03d (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id), val TEXT NOT NULL, qty INTEGER DEFAULT 0);\n"+
 						"CREATE INDEX idx_t%03d_parent ON t%03d(parent_id);\n", i, i, i)

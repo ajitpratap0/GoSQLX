@@ -68,7 +68,7 @@ func TestDMLDialectFields_ResetOnPut(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for try := 0; try < maxReuseTries; try++ {
+			for range maxReuseTries {
 				put := tc.fill()
 				got := tc.reget()
 				if got != put {

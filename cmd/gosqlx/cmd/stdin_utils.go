@@ -123,8 +123,7 @@ func WriteOutput(content []byte, outputFile string, writer io.Writer) error {
 // This is common in Unix pipelines when the reader closes early
 func IsBrokenPipe(err error) bool {
 	// Check for EPIPE (broken pipe) on Unix-like systems
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return errno == syscall.EPIPE
 	}
 	return false

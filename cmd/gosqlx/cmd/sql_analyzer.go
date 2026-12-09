@@ -443,10 +443,7 @@ func (a *SQLAnalyzer) calculateOverallScore() int {
 
 	// Weight: 40% security, 40% performance, 20% complexity
 	complexityPenalty := int(a.ComplexityMetrics.ComplexityScore * 2)
-	complexityScore := 100 - complexityPenalty
-	if complexityScore < 0 {
-		complexityScore = 0
-	}
+	complexityScore := max(100-complexityPenalty, 0)
 
 	return (securityScore*40 + performanceScore*40 + complexityScore*20) / 100
 }

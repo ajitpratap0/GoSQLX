@@ -166,17 +166,15 @@ func checkScores(t *testing.T, s string) {
 }
 func TestDetectDialectConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
-	for i := 0; i < 32; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 100; j++ {
+	for range 32 {
+		wg.Go(func() {
+			for range 100 {
 				if got := DetectDialect("SELECT NEXTVAL(seq_orders)"); got != DialectMariaDB {
 					t.Errorf("DetectDialect: got %s, want %s", got, DialectMariaDB)
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -211,7 +209,7 @@ func TestSinglePassDifferential(t *testing.T) {
 	}
 	r := rand.New(rand.NewPCG(709, 709))
 	alphabet := []byte("abcXYZ09_ ![]:`\xff\xc4\xb1\xc5\xbf")
-	for i := 0; i < 3000; i++ {
+	for range 3000 {
 		b := make([]byte, r.IntN(100))
 		for j := range b {
 			b[j] = alphabet[r.IntN(len(alphabet))]
@@ -248,7 +246,7 @@ func TestDeterministicPriority(t *testing.T) {
 		s    string
 		want SQLDialect
 	}{{"NVL", DialectOracle}, {"TOP `", DialectMySQL}, {"", DialectGeneric}, {"SYSDATE FLATTEN ILIKE ZEROFILL NOLOCK NEXTVAL AUTOINCREMENT", DialectOracle}, {"FLATTEN", DialectSnowflake}} {
-		for i := 0; i < 1000; i++ {
+		for range 1000 {
 			if got := DetectDialect(tc.s); got != tc.want {
 				t.Fatalf("%q got %v want %v", tc.s, got, tc.want)
 			}

@@ -66,8 +66,8 @@ func Error(err error) string {
 }
 
 var (
-	locationType = reflect.TypeOf(models.Location{})
-	modulePrefix = reflect.TypeOf(ast.AST{}).PkgPath()[:len("github.com/ajitpratap0/GoSQLX")]
+	locationType = reflect.TypeFor[models.Location]()
+	modulePrefix = reflect.TypeFor[ast.AST]().PkgPath()[:len("github.com/ajitpratap0/GoSQLX")]
 )
 
 // Positions renders every models.Location reachable from tree, in field
@@ -221,8 +221,8 @@ func mayHold(t reflect.Type, visiting map[reflect.Type]bool) bool {
 		if !inModule(t) {
 			break
 		}
-		for i := 0; i < t.NumField(); i++ {
-			if mayHold(t.Field(i).Type, visiting) {
+		for field := range t.Fields() {
+			if mayHold(field.Type, visiting) {
 				r = true
 				break
 			}

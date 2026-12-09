@@ -17,6 +17,7 @@ package transpiler
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
@@ -116,7 +117,7 @@ func retargetPrefix(lit *ast.LiteralValue, target dialect.Dialect) {
 	}
 }
 
-var literalType = reflect.TypeOf(ast.LiteralValue{})
+var literalType = reflect.TypeFor[ast.LiteralValue]()
 
 // seenPtr identifies a visited pointer. The type is part of the key because
 // a struct and its first field share an address.
@@ -176,8 +177,8 @@ func forEachLiteral(v reflect.Value, seen map[seenPtr]bool, f func(*ast.LiteralV
 				}
 				continue
 			}
-			for i := len(p.Fields) - 1; i >= 0; i-- {
-				fp := p.Fields[i]
+			for _, fp := range slices.Backward(p.Fields) {
+
 				stack = append(stack, item{v.Field(fp.Index), fp.Plan})
 			}
 		case reflect.Slice, reflect.Array:

@@ -177,7 +177,7 @@ func readFragments(dir string, diagnostics io.Writer) ([]fragment, error) {
 			problem("empty body")
 		} else {
 			first := ""
-			for _, line := range strings.Split(string(body), "\n") {
+			for line := range strings.SplitSeq(string(body), "\n") {
 				if strings.TrimSpace(line) != "" {
 					first = strings.TrimSuffix(line, "\r")
 					break
@@ -187,7 +187,7 @@ func readFragments(dir string, diagnostics io.Writer) ([]fragment, error) {
 				problem("first non-blank line must start with '- '")
 			}
 		}
-		for _, line := range strings.Split(string(body), "\n") {
+		for line := range strings.SplitSeq(string(body), "\n") {
 			if headingLine.MatchString(strings.TrimSpace(line)) {
 				problem("headings are not allowed")
 				break

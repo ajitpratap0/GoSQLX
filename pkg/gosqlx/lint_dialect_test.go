@@ -72,15 +72,13 @@ func TestLintWithDialect(t *testing.T) {
 func TestLintWithDialect_Concurrent(t *testing.T) {
 	dialects := []sqlkeywords.SQLDialect{sqlkeywords.DialectSQLServer, sqlkeywords.DialectMySQL, sqlkeywords.DialectPostgreSQL, ""}
 	var wg sync.WaitGroup
-	for i := 0; i < 32; i++ {
+	for i := range 32 {
 		d := dialects[i%len(dialects)]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if _, err := LintWithDialect("SELECT * FROM users", d); err != nil {
 				t.Errorf("LintWithDialect(%q): %v", d, err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -92,7 +90,7 @@ func TestLintWithDialect_UnknownDialect(t *testing.T) {
 		return n
 	}
 	before := countCached()
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		d := sqlkeywords.SQLDialect(fmt.Sprintf("bogus-%d", i))
 		res, err := LintWithDialect("SELECT * FROM users", d)
 		if !errors.Is(err, ErrUnsupportedDialect) {

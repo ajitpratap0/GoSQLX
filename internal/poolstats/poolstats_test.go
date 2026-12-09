@@ -64,15 +64,13 @@ func TestCounterConcurrent(t *testing.T) {
 	var c Counter
 	const goroutines, per = 8, 5000
 	var wg sync.WaitGroup
-	for i := 0; i < goroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < per; j++ {
+	for range goroutines {
+		wg.Go(func() {
+			for range per {
 				c.Get()
 				c.Put()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if g, p := c.Load(); g != goroutines*per || p != goroutines*per {
@@ -122,23 +120,19 @@ func TestCounterToggleRace(t *testing.T) {
 	enablePoolStats(t)
 	var c Counter
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 5000; j++ {
+	for range 8 {
+		wg.Go(func() {
+			for range 5000 {
 				c.Get()
 				c.Put()
 			}
-		}()
+		})
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for j := 0; j < 5000; j++ {
+	wg.Go(func() {
+		for j := range 5000 {
 			metricsgate.Set(j%2 == 0)
 		}
-	}()
+	})
 	wg.Wait()
 	metricsgate.Set(true)
 	if g, p := c.Load(); g < 0 || p < 0 {

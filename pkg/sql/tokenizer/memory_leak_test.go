@@ -45,7 +45,7 @@ func TestMemoryLeakDetection(t *testing.T) {
 
 	t.Logf("Running %d iterations of tokenizer operations...", iterations)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		// Get tokenizer from pool
 		tkz := GetTokenizer()
 

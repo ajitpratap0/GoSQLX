@@ -112,7 +112,7 @@ func clearDDLSourcePositions(v reflect.Value) {
 	if !v.IsValid() {
 		return
 	}
-	if v.Type() == reflect.TypeOf(models.Location{}) && v.CanSet() {
+	if v.Type() == reflect.TypeFor[models.Location]() && v.CanSet() {
 		v.Set(reflect.Zero(v.Type()))
 		return
 	}
@@ -122,8 +122,8 @@ func clearDDLSourcePositions(v reflect.Value) {
 			clearDDLSourcePositions(v.Elem())
 		}
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			clearDDLSourcePositions(v.Field(i))
+		for _, field := range v.Fields() {
+			clearDDLSourcePositions(field)
 		}
 	case reflect.Slice:
 		for i := 0; i < v.Len(); i++ {

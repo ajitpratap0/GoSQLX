@@ -39,7 +39,7 @@ import (
 //	    "dialect": "postgresql"
 //	  }
 //	}
-func LoadFromLSPInitOptions(opts interface{}) (*Config, error) {
+func LoadFromLSPInitOptions(opts any) (*Config, error) {
 	config := DefaultConfig()
 
 	if opts == nil {
@@ -72,38 +72,38 @@ func LoadFromLSPInitOptions(opts interface{}) (*Config, error) {
 // or for serializing to VSCode settings.json.
 //
 // The returned map uses camelCase keys to match VSCode conventions.
-func ToLSPSettings(c *Config) map[string]interface{} {
+func ToLSPSettings(c *Config) map[string]any {
 	if c == nil {
 		c = DefaultConfig()
 	}
 
-	return map[string]interface{}{
-		"format": map[string]interface{}{
+	return map[string]any{
+		"format": map[string]any{
 			"indent":            c.Format.Indent,
 			"uppercaseKeywords": BoolValue(c.Format.UppercaseKeywords),
 			"maxLineLength":     c.Format.MaxLineLength,
 			"compact":           BoolValue(c.Format.Compact),
 		},
-		"validation": map[string]interface{}{
+		"validation": map[string]any{
 			"dialect":    c.Validation.Dialect,
 			"strictMode": BoolValue(c.Validation.StrictMode),
 			"recursive":  BoolValue(c.Validation.Recursive),
 			"pattern":    c.Validation.Pattern,
-			"security": map[string]interface{}{
+			"security": map[string]any{
 				"maxFileSize": c.Validation.Security.MaxFileSize,
 			},
 		},
-		"output": map[string]interface{}{
+		"output": map[string]any{
 			"format":  c.Output.Format,
 			"verbose": BoolValue(c.Output.Verbose),
 		},
-		"analyze": map[string]interface{}{
+		"analyze": map[string]any{
 			"security":    BoolValue(c.Analyze.Security),
 			"performance": BoolValue(c.Analyze.Performance),
 			"complexity":  BoolValue(c.Analyze.Complexity),
 			"all":         BoolValue(c.Analyze.All),
 		},
-		"lsp": map[string]interface{}{
+		"lsp": map[string]any{
 			"rateLimitRequests": c.LSP.RateLimitRequests,
 			"rateLimitWindow":   c.LSP.RateLimitWindow.String(),
 			"requestTimeout":    c.LSP.RequestTimeout.String(),
@@ -111,7 +111,7 @@ func ToLSPSettings(c *Config) map[string]interface{} {
 			"maxContentLength":  c.LSP.MaxContentLength,
 			"traceServer":       c.LSP.TraceServer,
 		},
-		"server": map[string]interface{}{
+		"server": map[string]any{
 			"logLevel":        c.Server.LogLevel,
 			"logFile":         c.Server.LogFile,
 			"metricsEnabled":  BoolValue(c.Server.MetricsEnabled),
@@ -123,69 +123,69 @@ func ToLSPSettings(c *Config) map[string]interface{} {
 // FromLSPSettings creates a Config from VSCode settings format.
 // This is the inverse of ToLSPSettings and can parse settings from
 // VSCode's settings.json or workspace configuration.
-func FromLSPSettings(settings map[string]interface{}) (*Config, error) {
+func FromLSPSettings(settings map[string]any) (*Config, error) {
 	config := DefaultConfig()
 
-	if format, ok := settings["format"].(map[string]interface{}); ok {
+	if format, ok := settings["format"].(map[string]any); ok {
 		if v, ok := format["indent"].(float64); ok {
 			config.Format.Indent = int(v)
 		}
 		if v, ok := format["uppercaseKeywords"].(bool); ok {
-			config.Format.UppercaseKeywords = Bool(v)
+			config.Format.UppercaseKeywords = new(v)
 		}
 		if v, ok := format["maxLineLength"].(float64); ok {
 			config.Format.MaxLineLength = int(v)
 		}
 		if v, ok := format["compact"].(bool); ok {
-			config.Format.Compact = Bool(v)
+			config.Format.Compact = new(v)
 		}
 	}
 
-	if validation, ok := settings["validation"].(map[string]interface{}); ok {
+	if validation, ok := settings["validation"].(map[string]any); ok {
 		if v, ok := validation["dialect"].(string); ok {
 			config.Validation.Dialect = v
 		}
 		if v, ok := validation["strictMode"].(bool); ok {
-			config.Validation.StrictMode = Bool(v)
+			config.Validation.StrictMode = new(v)
 		}
 		if v, ok := validation["recursive"].(bool); ok {
-			config.Validation.Recursive = Bool(v)
+			config.Validation.Recursive = new(v)
 		}
 		if v, ok := validation["pattern"].(string); ok {
 			config.Validation.Pattern = v
 		}
-		if security, ok := validation["security"].(map[string]interface{}); ok {
+		if security, ok := validation["security"].(map[string]any); ok {
 			if v, ok := security["maxFileSize"].(float64); ok {
 				config.Validation.Security.MaxFileSize = int64(v)
 			}
 		}
 	}
 
-	if output, ok := settings["output"].(map[string]interface{}); ok {
+	if output, ok := settings["output"].(map[string]any); ok {
 		if v, ok := output["format"].(string); ok {
 			config.Output.Format = v
 		}
 		if v, ok := output["verbose"].(bool); ok {
-			config.Output.Verbose = Bool(v)
+			config.Output.Verbose = new(v)
 		}
 	}
 
-	if analyze, ok := settings["analyze"].(map[string]interface{}); ok {
+	if analyze, ok := settings["analyze"].(map[string]any); ok {
 		if v, ok := analyze["security"].(bool); ok {
-			config.Analyze.Security = Bool(v)
+			config.Analyze.Security = new(v)
 		}
 		if v, ok := analyze["performance"].(bool); ok {
-			config.Analyze.Performance = Bool(v)
+			config.Analyze.Performance = new(v)
 		}
 		if v, ok := analyze["complexity"].(bool); ok {
-			config.Analyze.Complexity = Bool(v)
+			config.Analyze.Complexity = new(v)
 		}
 		if v, ok := analyze["all"].(bool); ok {
-			config.Analyze.All = Bool(v)
+			config.Analyze.All = new(v)
 		}
 	}
 
-	if lsp, ok := settings["lsp"].(map[string]interface{}); ok {
+	if lsp, ok := settings["lsp"].(map[string]any); ok {
 		if v, ok := lsp["rateLimitRequests"].(float64); ok {
 			config.LSP.RateLimitRequests = int(v)
 		}
@@ -210,7 +210,7 @@ func FromLSPSettings(settings map[string]interface{}) (*Config, error) {
 		}
 	}
 
-	if server, ok := settings["server"].(map[string]interface{}); ok {
+	if server, ok := settings["server"].(map[string]any); ok {
 		if v, ok := server["logLevel"].(string); ok {
 			config.Server.LogLevel = v
 		}
@@ -218,7 +218,7 @@ func FromLSPSettings(settings map[string]interface{}) (*Config, error) {
 			config.Server.LogFile = v
 		}
 		if v, ok := server["metricsEnabled"].(bool); ok {
-			config.Server.MetricsEnabled = Bool(v)
+			config.Server.MetricsEnabled = new(v)
 		}
 		if v, ok := server["shutdownTimeout"].(string); ok {
 			if d, err := time.ParseDuration(v); err == nil {
@@ -240,7 +240,7 @@ func FromLSPSettings(settings map[string]interface{}) (*Config, error) {
 // MergeLSPConfig merges LSP-specific configuration changes into an existing config.
 // This is useful for handling workspace configuration changes in the LSP server.
 // Only non-nil/non-zero values from changes are applied.
-func MergeLSPConfig(base *Config, changes interface{}) (*Config, error) {
+func MergeLSPConfig(base *Config, changes any) (*Config, error) {
 	if base == nil {
 		base = DefaultConfig()
 	}
@@ -249,7 +249,7 @@ func MergeLSPConfig(base *Config, changes interface{}) (*Config, error) {
 
 	// Handle different input types
 	switch v := changes.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		changeConfig, err := FromLSPSettings(v)
 		if err != nil {
 			return nil, err
@@ -285,22 +285,22 @@ func MergeLSPConfig(base *Config, changes interface{}) (*Config, error) {
 // ToLSPInitializationOptions creates a minimal initialization options object
 // suitable for sending to an LSP server. This includes only the most commonly
 // needed settings and excludes server-internal configuration.
-func ToLSPInitializationOptions(c *Config) map[string]interface{} {
+func ToLSPInitializationOptions(c *Config) map[string]any {
 	if c == nil {
 		c = DefaultConfig()
 	}
 
-	return map[string]interface{}{
-		"format": map[string]interface{}{
+	return map[string]any{
+		"format": map[string]any{
 			"indent":            c.Format.Indent,
 			"uppercaseKeywords": c.Format.UppercaseKeywords,
 			"maxLineLength":     c.Format.MaxLineLength,
 		},
-		"validation": map[string]interface{}{
+		"validation": map[string]any{
 			"dialect":    c.Validation.Dialect,
 			"strictMode": c.Validation.StrictMode,
 		},
-		"trace": map[string]interface{}{
+		"trace": map[string]any{
 			"server": c.LSP.TraceServer,
 		},
 	}
@@ -309,10 +309,10 @@ func ToLSPInitializationOptions(c *Config) map[string]interface{} {
 // LSPConfigSection represents a section of LSP configuration that can be
 // registered with the VSCode extension for dynamic configuration updates.
 type LSPConfigSection struct {
-	Section      string                 `json:"section"`
-	Properties   map[string]interface{} `json:"properties"`
-	Description  string                 `json:"description,omitempty"`
-	DefaultValue interface{}            `json:"defaultValue,omitempty"`
+	Section      string         `json:"section"`
+	Properties   map[string]any `json:"properties"`
+	Description  string         `json:"description,omitempty"`
+	DefaultValue any            `json:"defaultValue,omitempty"`
 }
 
 // GetLSPConfigSections returns all configuration sections for registration
@@ -326,7 +326,7 @@ func GetLSPConfigSections() []LSPConfigSection {
 			Section:      "gosqlx.format",
 			Description:  "SQL formatting options",
 			DefaultValue: ToLSPSettings(defaults)["format"],
-			Properties: map[string]interface{}{
+			Properties: map[string]any{
 				"indent":            "Number of spaces for indentation",
 				"uppercaseKeywords": "Convert SQL keywords to uppercase",
 				"maxLineLength":     "Maximum line length before wrapping",
@@ -337,7 +337,7 @@ func GetLSPConfigSections() []LSPConfigSection {
 			Section:      "gosqlx.validation",
 			Description:  "SQL validation options",
 			DefaultValue: ToLSPSettings(defaults)["validation"],
-			Properties: map[string]interface{}{
+			Properties: map[string]any{
 				"dialect":    "SQL dialect (" + strings.Join(keywords.DialectNames(), ", ") + ")",
 				"strictMode": "Enable strict validation mode",
 			},
@@ -346,7 +346,7 @@ func GetLSPConfigSections() []LSPConfigSection {
 			Section:      "gosqlx.lsp",
 			Description:  "LSP server configuration",
 			DefaultValue: ToLSPSettings(defaults)["lsp"],
-			Properties: map[string]interface{}{
+			Properties: map[string]any{
 				"traceServer": "LSP trace level (off, messages, verbose)",
 			},
 		},
@@ -355,7 +355,7 @@ func GetLSPConfigSections() []LSPConfigSection {
 
 // ValidateLSPValue validates a single configuration value for LSP.
 // This is useful for providing real-time validation in the VSCode extension.
-func ValidateLSPValue(section, key string, value interface{}) error {
+func ValidateLSPValue(section, key string, value any) error {
 	// Create a temporary config with the value
 	config := DefaultConfig()
 
@@ -424,7 +424,7 @@ func ValidateLSPValue(section, key string, value interface{}) error {
 
 // Helper functions for type conversion
 
-func toInt(v interface{}) (int, bool) {
+func toInt(v any) (int, bool) {
 	switch val := v.(type) {
 	case int:
 		return val, true
@@ -446,7 +446,7 @@ func toInt(v interface{}) (int, bool) {
 	}
 }
 
-func toInt64(v interface{}) (int64, bool) {
+func toInt64(v any) (int64, bool) {
 	switch val := v.(type) {
 	case int64:
 		return val, true

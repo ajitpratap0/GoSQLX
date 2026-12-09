@@ -139,7 +139,7 @@ func TestFormatStatement_SetOperationMatchesReference(t *testing.T) {
 		{KeywordCase: ast.KeywordUpper, AddSemicolon: true},
 	}
 	rng := rand.New(rand.NewPCG(1, 1))
-	for i := 0; i < 2000; i++ {
+	for i := range 2000 {
 		s := randSetOp(rng, rng.IntN(8))
 		for _, opts := range optSets {
 			got := formatter.FormatStatement(s, opts)

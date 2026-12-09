@@ -29,7 +29,7 @@ func TestGateIsHoleFree(t *testing.T) {
 		values = append(values, word)
 	}
 	values = append(values, CompoundKeys()...)
-	for typ := models.TokenType(0); typ < 600; typ++ {
+	for typ := range models.TokenType(600) {
 		wantGate := typ == models.TokenTypeIdentifier || typ == models.TokenTypeKeyword ||
 			(typ >= models.TokenTypeCount && typ <= models.TokenTypeMax) ||
 			(typ >= models.TokenTypeGroupBy && typ <= models.TokenTypeCrossJoin) ||

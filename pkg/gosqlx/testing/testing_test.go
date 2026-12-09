@@ -592,7 +592,7 @@ type mockTestingT struct {
 
 func (m *mockTestingT) Helper() {}
 
-func (m *mockTestingT) Errorf(format string, args ...interface{}) {
+func (m *mockTestingT) Errorf(format string, args ...any) {
 	m.failed = true
 	m.errorMsg = strings.TrimSpace(format)
 	if len(args) > 0 {
@@ -600,7 +600,7 @@ func (m *mockTestingT) Errorf(format string, args ...interface{}) {
 	}
 }
 
-func (m *mockTestingT) Fatalf(format string, args ...interface{}) {
+func (m *mockTestingT) Fatalf(format string, args ...any) {
 	m.fataled = true
 	m.fatalMsg = strings.TrimSpace(format)
 	if len(args) > 0 {
@@ -738,6 +738,6 @@ func TestIsSyntheticTableName(t *testing.T) {
 // Compile-time check that mockTestingT implements the necessary interface
 var _ interface {
 	Helper()
-	Errorf(format string, args ...interface{})
-	Fatalf(format string, args ...interface{})
+	Errorf(format string, args ...any)
+	Fatalf(format string, args ...any)
 } = (*mockTestingT)(nil)

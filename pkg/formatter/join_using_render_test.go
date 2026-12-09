@@ -153,7 +153,7 @@ func TestJoinUsing_FormatString_Issue603(t *testing.T) {
 // containsLine reports whether s has a line equal to want after trimming
 // surrounding whitespace and a trailing semicolon.
 func containsLine(s, want string) bool {
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if strings.TrimSuffix(strings.TrimSpace(line), ";") == want {
 			return true
 		}

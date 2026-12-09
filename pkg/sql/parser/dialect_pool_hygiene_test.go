@@ -128,11 +128,11 @@ func TestDialectEntryPoints_ConcurrentMixed(t *testing.T) {
 	)
 	var wg sync.WaitGroup
 	errCh := make(chan error, goroutines)
-	for g := 0; g < goroutines; g++ {
+	for g := range goroutines {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < iterations; i++ {
+			for i := range iterations {
 				s := dialectSamples[(g+i)%len(dialectSamples)]
 
 				tree, err := ParseBytesWithDialect([]byte(s.sql), s.dialect)

@@ -47,7 +47,6 @@ func TestFormatAST_ClickHouseParametricAggregates(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.call, func(t *testing.T) {
 			tree, err := gosqlx.ParseWithDialect(tc.sql, keywords.DialectClickHouse)
 			if err != nil {

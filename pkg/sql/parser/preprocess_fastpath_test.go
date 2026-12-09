@@ -128,7 +128,7 @@ func TestPreprocessFastPath_EveryTokenType(t *testing.T) {
 		{models.Location{Line: 1, Column: 1}, models.Location{Line: 1, Column: 40}},
 		{models.Location{Line: 1, Column: 1}, models.Location{Line: 2, Column: 3}},
 	}
-	for typ := models.TokenType(0); typ < 600; typ++ {
+	for typ := range models.TokenType(600) {
 		for _, v := range values {
 			for _, q := range []rune{0, '"', '`'} {
 				for _, sp := range spans {

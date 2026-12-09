@@ -63,7 +63,7 @@ func TestFetchVerification_AllRequirements(t *testing.T) {
 			wantFetchVal:      10,
 			wantWithTies:      false,
 			wantIsPercent:     false,
-			wantOffset:        intPtr(20),
+			wantOffset:        new(20),
 			wantOrderByCount:  1,
 			shouldHaveOrderBy: true,
 		},
@@ -308,9 +308,4 @@ func TestFetchVerification_TokenTypes(t *testing.T) {
 	// Verify ONLY token (implicitly tested by WithTies = false would mean ONLY)
 
 	t.Log("✓ All FETCH-related token types are properly defined and recognized")
-}
-
-// Helper function
-func intPtr(i int) *int {
-	return &i
 }

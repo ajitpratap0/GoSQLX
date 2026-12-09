@@ -30,7 +30,6 @@ func TestClickHouseCODEC(t *testing.T) {
 		) ENGINE = MergeTree() ORDER BY id`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectClickHouse); err != nil {
 				t.Fatalf("parse failed: %v", err)

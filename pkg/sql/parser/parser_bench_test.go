@@ -285,14 +285,14 @@ func BenchmarkParser_RecursionDepthCheck(b *testing.B) {
 			tokens: func() []models.TokenWithSpan {
 				// Build a moderately nested query (20 levels) - realistic usage
 				tokens := []models.TokenWithSpan{tw(models.TokenTypeSelect, "SELECT")}
-				for i := 0; i < 20; i++ {
+				for range 20 {
 					tokens = append(tokens,
 						tw(models.TokenTypeIdentifier, "func"),
 						tw(models.TokenTypeLParen, "("),
 					)
 				}
 				tokens = append(tokens, tw(models.TokenTypeIdentifier, "x"))
-				for i := 0; i < 20; i++ {
+				for range 20 {
 					tokens = append(tokens, tw(models.TokenTypeRParen, ")"))
 				}
 				tokens = append(tokens,
@@ -307,14 +307,14 @@ func BenchmarkParser_RecursionDepthCheck(b *testing.B) {
 			tokens: func() []models.TokenWithSpan {
 				// Build a deeply nested query (80 levels) - approaching limit
 				tokens := []models.TokenWithSpan{tw(models.TokenTypeSelect, "SELECT")}
-				for i := 0; i < 80; i++ {
+				for range 80 {
 					tokens = append(tokens,
 						tw(models.TokenTypeIdentifier, "func"),
 						tw(models.TokenTypeLParen, "("),
 					)
 				}
 				tokens = append(tokens, tw(models.TokenTypeIdentifier, "x"))
-				for i := 0; i < 80; i++ {
+				for range 80 {
 					tokens = append(tokens, tw(models.TokenTypeRParen, ")"))
 				}
 				tokens = append(tokens,
@@ -329,14 +329,14 @@ func BenchmarkParser_RecursionDepthCheck(b *testing.B) {
 			tokens: func() []models.TokenWithSpan {
 				// Build a very deeply nested query (90 levels) - near limit threshold
 				tokens := []models.TokenWithSpan{tw(models.TokenTypeSelect, "SELECT")}
-				for i := 0; i < 90; i++ {
+				for range 90 {
 					tokens = append(tokens,
 						tw(models.TokenTypeIdentifier, "func"),
 						tw(models.TokenTypeLParen, "("),
 					)
 				}
 				tokens = append(tokens, tw(models.TokenTypeIdentifier, "x"))
-				for i := 0; i < 90; i++ {
+				for range 90 {
 					tokens = append(tokens, tw(models.TokenTypeRParen, ")"))
 				}
 				tokens = append(tokens,

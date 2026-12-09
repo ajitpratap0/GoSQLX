@@ -30,7 +30,7 @@ import (
 // fields, with the field path that holds it.
 func collectIdents(v reflect.Value, path string, seen map[uintptr]bool, out map[*ast.Identifier]string) {
 	switch v.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if v.IsNil() {
 			return
 		}

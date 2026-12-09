@@ -145,7 +145,6 @@ func TestParser_NamedWindowReferenceAndRefinement(t *testing.T) {
 		"SELECT sum(x) OVER (PARTITION BY a w) FROM t",
 		"SELECT sum(x) OVER (w PARTITION) FROM t",
 	} {
-		sql := sql
 		t.Run("rejects/"+sql, func(t *testing.T) {
 			tree, err := parseSQLMayFail(t, sql)
 			if err == nil {

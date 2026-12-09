@@ -143,7 +143,7 @@ func TestParseStageCompositionMatchesParse(t *testing.T) {
 		pre := parser.BenchPreprocessOwned(toks)
 		// parseTokens must not consume or mutate its input, or the parseonly
 		// and release stages would measure a different stream after op 1.
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			p := parser.GetParser()
 			got, err := parser.BenchParseTokens(p, pre)
 			parser.PutParser(p)

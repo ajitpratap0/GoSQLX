@@ -39,7 +39,7 @@ func TestASCIIIdentTables_MatchUnicodePredicates(t *testing.T) {
 // TestASCIIIdentTables_ExplicitContents pins the table contents by explicit
 // rule so the tables and predicates cannot silently drift together.
 func TestASCIIIdentTables_ExplicitContents(t *testing.T) {
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		c := byte(i)
 		isLetter := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
 		isDigit := c >= '0' && c <= '9'

@@ -56,7 +56,7 @@ func assertDistinctSelectGets(t *testing.T) []*ast.SelectStatement {
 		ast.GetSelectStatement(),
 		ast.GetSelectStatement(),
 	}
-	for i := 0; i < len(got); i++ {
+	for i := range got {
 		for j := i + 1; j < len(got); j++ {
 			if got[i] == got[j] {
 				t.Errorf("GetSelectStatement #%d and #%d returned the same pointer %p: a statement was Put twice", i, j, got[i])
@@ -128,7 +128,7 @@ func assertDistinctDrawnExprGets(t *testing.T) {
 		arrs[i] = ast.GetArrayConstructor()
 		tups[i] = ast.GetTupleExpression()
 	}
-	for i := 0; i < len(arrs); i++ {
+	for i := range arrs {
 		for j := i + 1; j < len(arrs); j++ {
 			if arrs[i] == arrs[j] {
 				t.Errorf("GetArrayConstructor #%d and #%d returned the same pointer %p: Put twice", i, j, arrs[i])

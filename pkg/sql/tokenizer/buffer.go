@@ -51,7 +51,7 @@ type BufferPool struct {
 func NewBufferPool() *BufferPool {
 	return &BufferPool{
 		pool: sync.Pool{
-			New: func() interface{} {
+			New: func() any {
 				// Pre-allocate buffer for common token sizes
 				b := make([]byte, 0, 128)
 				return &b

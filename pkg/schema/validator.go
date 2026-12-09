@@ -27,7 +27,7 @@ import (
 // tableMapPool reuses map[string]string allocations for table alias resolution.
 // This avoids allocating a new map for every validated statement.
 var tableMapPool = sync.Pool{
-	New: func() interface{} {
+	New: func() any {
 		return make(map[string]string, 8)
 	},
 }

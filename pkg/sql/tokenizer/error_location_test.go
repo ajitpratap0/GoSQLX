@@ -28,7 +28,7 @@ import (
 // 1-based line, 1-based byte column, every byte (a tab included) one column.
 func refLocation(input string, idx int) models.Location {
 	line, lineStart := 1, 0
-	for i := 0; i < idx; i++ {
+	for i := range idx {
 		if input[i] == '\n' {
 			line++
 			lineStart = i + 1

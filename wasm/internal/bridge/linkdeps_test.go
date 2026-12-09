@@ -57,7 +57,7 @@ func TestWASMBuildOmitsJSONEngine(t *testing.T) {
 	}
 
 	edges, sawEntry := 0, false
-	for _, line := range strings.Split(out.String(), "\n") {
+	for line := range strings.SplitSeq(out.String(), "\n") {
 		from, to, ok := strings.Cut(line, " -> ")
 		if !ok {
 			continue

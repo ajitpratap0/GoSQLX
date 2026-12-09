@@ -280,9 +280,8 @@ func TestRender_TableReferenceRendersEveryField(t *testing.T) {
 		},
 	}
 	samples := tableRefFieldSamples()
-	typ := reflect.TypeOf(ast.TableReference{})
-	for i := 0; i < typ.NumField(); i++ {
-		field := typ.Field(i)
+	typ := reflect.TypeFor[ast.TableReference]()
+	for field := range typ.Fields() {
 		if !field.IsExported() {
 			continue
 		}
@@ -349,9 +348,9 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 			m.WithSchema = []ast.OpenJSONColumn{{Name: "id", Type: "INT", Path: "$.id"}}
 		},
 	}
-	typ := reflect.TypeOf(ast.TableModifiers{})
-	for i := 0; i < typ.NumField(); i++ {
-		name := typ.Field(i).Name
+	typ := reflect.TypeFor[ast.TableModifiers]()
+	for field := range typ.Fields() {
+		name := field.Name
 		set, ok := samples[name]
 		if !ok {
 			t.Errorf("TableModifiers.%s has no render sample", name)

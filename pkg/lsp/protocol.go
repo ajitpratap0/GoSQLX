@@ -73,7 +73,7 @@ import "encoding/json"
 //	}
 type Request struct {
 	JSONRPC string          `json:"jsonrpc"`
-	ID      interface{}     `json:"id,omitempty"`
+	ID      any             `json:"id,omitempty"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params,omitempty"`
 }
@@ -103,8 +103,8 @@ type Request struct {
 //	}
 type Response struct {
 	JSONRPC string         `json:"jsonrpc"`
-	ID      interface{}    `json:"id,omitempty"`
-	Result  interface{}    `json:"result,omitempty"`
+	ID      any            `json:"id,omitempty"`
+	Result  any            `json:"result,omitempty"`
 	Error   *ResponseError `json:"error,omitempty"`
 }
 
@@ -116,9 +116,9 @@ type Response struct {
 //
 // Standard error codes are defined as package constants (ParseError, InvalidRequest, etc.).
 type ResponseError struct {
-	Code    int         `json:"code"`
-	Message string      `json:"message"`
-	Data    interface{} `json:"data,omitempty"`
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
 // Notification represents a JSON-RPC 2.0 notification (request without ID).
@@ -167,7 +167,7 @@ type InitializeParams struct {
 	RootURI               string             `json:"rootUri"`
 	RootPath              string             `json:"rootPath,omitempty"`
 	Capabilities          ClientCapabilities `json:"capabilities"`
-	InitializationOptions interface{}        `json:"initializationOptions,omitempty"`
+	InitializationOptions any                `json:"initializationOptions,omitempty"`
 }
 
 // ClientCapabilities describes the client's capabilities
@@ -242,7 +242,7 @@ type ServerCapabilities struct {
 	DocumentFormattingProvider bool                     `json:"documentFormattingProvider,omitempty"`
 	DocumentSymbolProvider     bool                     `json:"documentSymbolProvider,omitempty"`
 	SignatureHelpProvider      *SignatureHelpOptions    `json:"signatureHelpProvider,omitempty"`
-	CodeActionProvider         interface{}              `json:"codeActionProvider,omitempty"` // bool or CodeActionOptions
+	CodeActionProvider         any                      `json:"codeActionProvider,omitempty"` // bool or CodeActionOptions
 	SemanticTokensProvider     *SemanticTokensOptions   `json:"semanticTokensProvider,omitempty"`
 }
 
@@ -350,7 +350,7 @@ type DidSaveTextDocumentParams struct {
 // DidChangeConfigurationParams is sent when the client's settings change.
 // Settings is client-defined; the server reads {"gosqlx": {"dialect": ...}}.
 type DidChangeConfigurationParams struct {
-	Settings interface{} `json:"settings"`
+	Settings any `json:"settings"`
 }
 
 // Position in a text document
@@ -375,7 +375,7 @@ type Location struct {
 type Diagnostic struct {
 	Range              Range                          `json:"range"`
 	Severity           DiagnosticSeverity             `json:"severity,omitempty"`
-	Code               interface{}                    `json:"code,omitempty"`
+	Code               any                            `json:"code,omitempty"`
 	Source             string                         `json:"source,omitempty"`
 	Message            string                         `json:"message"`
 	RelatedInformation []DiagnosticRelatedInformation `json:"relatedInformation,omitempty"`
@@ -471,7 +471,7 @@ type CompletionItem struct {
 	Label            string             `json:"label"`
 	Kind             CompletionItemKind `json:"kind,omitempty"`
 	Detail           string             `json:"detail,omitempty"`
-	Documentation    interface{}        `json:"documentation,omitempty"`
+	Documentation    any                `json:"documentation,omitempty"`
 	InsertText       string             `json:"insertText,omitempty"`
 	InsertTextFormat InsertTextFormat   `json:"insertTextFormat,omitempty"`
 }
@@ -604,14 +604,14 @@ type SignatureHelp struct {
 // SignatureInformation represents a function signature
 type SignatureInformation struct {
 	Label         string                 `json:"label"`
-	Documentation interface{}            `json:"documentation,omitempty"`
+	Documentation any                    `json:"documentation,omitempty"`
 	Parameters    []ParameterInformation `json:"parameters,omitempty"`
 }
 
 // ParameterInformation represents a parameter of a function signature
 type ParameterInformation struct {
-	Label         interface{} `json:"label"` // string or [int, int]
-	Documentation interface{} `json:"documentation,omitempty"`
+	Label         any `json:"label"` // string or [int, int]
+	Documentation any `json:"documentation,omitempty"`
 }
 
 // SignatureHelpOptions describes signature help options
@@ -667,9 +667,9 @@ type TextDocumentEdit struct {
 
 // Command represents a command to be executed
 type Command struct {
-	Title     string        `json:"title"`
-	Command   string        `json:"command"`
-	Arguments []interface{} `json:"arguments,omitempty"`
+	Title     string `json:"title"`
+	Command   string `json:"command"`
+	Arguments []any  `json:"arguments,omitempty"`
 }
 
 // CodeActionOptions describes code action options

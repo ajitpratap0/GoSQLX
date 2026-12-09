@@ -155,7 +155,7 @@ func (r *StringLiteralReader) handleUnicodeEscape(buf *bytes.Buffer) error {
 	}
 
 	var value rune
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		ch := r.input[r.pos.Index+i]
 		var digit rune
 		switch {

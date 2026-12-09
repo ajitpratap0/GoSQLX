@@ -186,9 +186,7 @@ func lifetimeSummary(ctx *linter.Context) ([]linter.Violation, error) {
 	var wg sync.WaitGroup
 	var message string
 	var err error
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		var parts []string
 		for _, tok := range ctx.Tokens {
 			parts = append(parts, fmt.Sprintf("%v:%s", tok.Token.Type, tok.Token.Value))
@@ -205,7 +203,7 @@ func lifetimeSummary(ctx *linter.Context) ([]linter.Violation, error) {
 		var b []byte
 		b, err = json.Marshal(ctx.AST)
 		message = strings.Join(parts, "|") + string(b)
-	}()
+	})
 	// Exercise concurrent Nodes cache readers without modifying the Context.
 	_ = ctx.Nodes()
 	wg.Wait()
@@ -233,8 +231,7 @@ func TestLintLifetimeSnapshots(t *testing.T) {
 		if r.SyntaxError() == nil {
 			t.Fatal("expected syntax error")
 		}
-		var structured *sqlerrors.Error
-		if !errors.As(r.SyntaxError(), &structured) {
+		if _, ok := errors.AsType[*sqlerrors.Error](r.SyntaxError()); !ok {
 			t.Fatalf("expected structured syntax error, got %T", r.SyntaxError())
 		}
 		failures = append(failures, r)
@@ -246,11 +243,9 @@ func TestLintLifetimeSnapshots(t *testing.T) {
 		jsonErrors = append(jsonErrors, b)
 	}
 	var wg sync.WaitGroup
-	for worker := 0; worker < 4; worker++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 30; i++ {
+	for range 4 {
+		wg.Go(func() {
+			for range 30 {
 				for _, sql := range []string{"SELECT (1, 2), ARRAY[1,2]", "SELECT \"naïve\" FROM \"table\" WHERE x <> 3", "SELECT " + strings.Repeat("column_name,", 120) + "last_column FROM users"} {
 					_ = l.LintString(sql, "churn.sql")
 					tree, err := gosqlx.Parse(sql)
@@ -266,7 +261,7 @@ func TestLintLifetimeSnapshots(t *testing.T) {
 					}
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	after, err := json.Marshal(saved)

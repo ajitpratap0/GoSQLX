@@ -118,7 +118,7 @@ func TestParseStackMemory10kGoroutines(t *testing.T) {
 	started.Add(n)
 	done.Add(n)
 	errs := make(chan error, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		sql := queries[i%len(queries)]
 		go func() {
 			defer done.Done()

@@ -29,7 +29,7 @@ import (
 var asciiIdentStart, asciiIdentPart = buildASCIIIdentTables()
 
 func buildASCIIIdentTables() (start, part [256]bool) {
-	for r := rune(0); r < utf8.RuneSelf; r++ {
+	for r := range rune(utf8.RuneSelf) {
 		start[r] = unicodeIdentifierStartSlow(r)
 		part[r] = unicodeIdentifierPartSlow(r)
 	}

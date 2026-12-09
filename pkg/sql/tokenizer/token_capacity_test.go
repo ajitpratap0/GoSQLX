@@ -38,7 +38,7 @@ type capacityCase struct {
 func inList(n int) string {
 	var sb strings.Builder
 	sb.WriteString("SELECT a,b,c FROM t WHERE id IN (")
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if i > 0 {
 			sb.WriteByte(',')
 		}

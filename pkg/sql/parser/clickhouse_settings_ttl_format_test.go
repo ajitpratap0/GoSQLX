@@ -46,7 +46,6 @@ func TestClickHouseSettingsTTLFormat(t *testing.T) {
 		"insert_format_json_each_row": `INSERT INTO events FORMAT JSONEachRow`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectClickHouse); err != nil {
 				t.Fatalf("parse failed: %v", err)

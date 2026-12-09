@@ -21,6 +21,7 @@
 package parser
 
 import (
+	"slices"
 	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -36,12 +37,7 @@ func (p *Parser) dialectAllows(ds ...dialect.Dialect) bool {
 	if p.dialectTyped == dialect.Unknown {
 		return true
 	}
-	for _, d := range ds {
-		if p.dialectTyped == d {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ds, p.dialectTyped)
 }
 
 // atColumnConstraintStart reports whether the current token begins a column

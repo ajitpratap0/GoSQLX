@@ -75,8 +75,7 @@ func dialectError(dialect string) error {
 // dialect, empty otherwise (parse errors keep reporting only the message and
 // position, exactly as the original exports always have).
 func errorCodeFor(err error) string {
-	var de *unsupportedDialectError
-	if errors.As(err, &de) {
+	if _, ok := errors.AsType[*unsupportedDialectError](err); ok {
 		return errCodeUnsupportedDialect
 	}
 	return ""

@@ -162,7 +162,7 @@ func TestReflectionPlanRealWorldWalkCoverage(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		dialect := strings.Split(filepath.ToSlash(rel), "/")[0]
+		dialect, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
 		if !keywords.IsValidDialect(dialect) {
 			return fmt.Errorf("invalid corpus dialect %q", dialect)
 		}

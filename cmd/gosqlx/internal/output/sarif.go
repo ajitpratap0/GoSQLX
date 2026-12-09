@@ -155,13 +155,13 @@ type SARIFDriver struct {
 //   - DefaultLevel: Default severity level (not used in current implementation)
 //   - Properties: Additional rule metadata (category, tags)
 type SARIFRule struct {
-	ID               string                 `json:"id"`
-	Name             string                 `json:"name,omitempty"`
-	ShortDescription SARIFMessage           `json:"shortDescription,omitempty"`
-	FullDescription  SARIFMessage           `json:"fullDescription,omitempty"`
-	Help             SARIFMessage           `json:"help,omitempty"`
-	DefaultLevel     string                 `json:"defaultConfiguration,omitempty"`
-	Properties       map[string]interface{} `json:"properties,omitempty"`
+	ID               string         `json:"id"`
+	Name             string         `json:"name,omitempty"`
+	ShortDescription SARIFMessage   `json:"shortDescription,omitempty"`
+	FullDescription  SARIFMessage   `json:"fullDescription,omitempty"`
+	Help             SARIFMessage   `json:"help,omitempty"`
+	DefaultLevel     string         `json:"defaultConfiguration,omitempty"`
+	Properties       map[string]any `json:"properties,omitempty"`
 }
 
 // SARIFResult represents a single finding.
@@ -311,7 +311,7 @@ func FormatSARIF(result *ValidationResult, toolVersion string) ([]byte, error) {
 								Help: SARIFMessage{
 									Text: "Review the SQL syntax and fix any errors. Common issues include missing keywords, incorrect punctuation, or invalid SQL constructs.",
 								},
-								Properties: map[string]interface{}{
+								Properties: map[string]any{
 									"category": "sql-validation",
 									"tags":     []string{"sql", "syntax", "validation"},
 								},
@@ -328,7 +328,7 @@ func FormatSARIF(result *ValidationResult, toolVersion string) ([]byte, error) {
 								Help: SARIFMessage{
 									Text: "Verify the SQL structure is correct and follows the expected SQL dialect syntax.",
 								},
-								Properties: map[string]interface{}{
+								Properties: map[string]any{
 									"category": "sql-validation",
 									"tags":     []string{"sql", "parsing", "validation"},
 								},
@@ -345,7 +345,7 @@ func FormatSARIF(result *ValidationResult, toolVersion string) ([]byte, error) {
 								Help: SARIFMessage{
 									Text: "Check for invalid characters, unmatched quotes, or other tokenization issues in the SQL file.",
 								},
-								Properties: map[string]interface{}{
+								Properties: map[string]any{
 									"category": "sql-validation",
 									"tags":     []string{"sql", "tokenization", "validation"},
 								},

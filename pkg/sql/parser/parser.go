@@ -17,6 +17,7 @@ package parser
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
@@ -1126,12 +1127,7 @@ func (p *Parser) matchType(expected models.TokenType) bool {
 // isAnyType checks if the current token's Type matches any of the given types.
 // More efficient than multiple isType calls when checking many alternatives.
 func (p *Parser) isAnyType(types ...models.TokenType) bool {
-	for _, t := range types {
-		if p.isType(t) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(types, p.currentToken.Token.Type)
 }
 
 // isIdentifier checks if the current token is an identifier.

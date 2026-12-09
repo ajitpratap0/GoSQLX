@@ -245,7 +245,7 @@ func TestParseWithContext_ConcurrentCalls(t *testing.T) {
 
 	done := make(chan bool, numGoroutines)
 
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		go func(id int) {
 			ast, err := ParseWithContext(ctx, sql)
 			if err != nil {
@@ -261,7 +261,7 @@ func TestParseWithContext_ConcurrentCalls(t *testing.T) {
 	}
 
 	// Wait for all goroutines to complete
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		<-done
 	}
 }

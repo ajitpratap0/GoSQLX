@@ -89,7 +89,7 @@ func Verify(root string) error {
 
 func parseManifest(s string) map[string]string {
 	m := map[string]string{}
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if hash, path, ok := strings.Cut(line, "  "); ok {
 			m[path] = hash
 		}

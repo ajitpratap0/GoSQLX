@@ -123,7 +123,7 @@ func LoadFromEnvironment(prefix string) (*Config, error) {
 	}
 	if v := os.Getenv(prefix + "FORMAT_UPPERCASE_KEYWORDS"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
-			config.Format.UppercaseKeywords = Bool(b)
+			config.Format.UppercaseKeywords = new(b)
 		}
 	}
 	if v := os.Getenv(prefix + "FORMAT_MAX_LINE_LENGTH"); v != "" {
@@ -133,7 +133,7 @@ func LoadFromEnvironment(prefix string) (*Config, error) {
 	}
 	if v := os.Getenv(prefix + "FORMAT_COMPACT"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
-			config.Format.Compact = Bool(b)
+			config.Format.Compact = new(b)
 		}
 	}
 
@@ -143,12 +143,12 @@ func LoadFromEnvironment(prefix string) (*Config, error) {
 	}
 	if v := os.Getenv(prefix + "VALIDATION_STRICT_MODE"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
-			config.Validation.StrictMode = Bool(b)
+			config.Validation.StrictMode = new(b)
 		}
 	}
 	if v := os.Getenv(prefix + "VALIDATION_RECURSIVE"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
-			config.Validation.Recursive = Bool(b)
+			config.Validation.Recursive = new(b)
 		}
 	}
 	if v := os.Getenv(prefix + "VALIDATION_PATTERN"); v != "" {
@@ -166,29 +166,29 @@ func LoadFromEnvironment(prefix string) (*Config, error) {
 	}
 	if v := os.Getenv(prefix + "OUTPUT_VERBOSE"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
-			config.Output.Verbose = Bool(b)
+			config.Output.Verbose = new(b)
 		}
 	}
 
 	// Analyze settings
 	if v := os.Getenv(prefix + "ANALYZE_SECURITY"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
-			config.Analyze.Security = Bool(b)
+			config.Analyze.Security = new(b)
 		}
 	}
 	if v := os.Getenv(prefix + "ANALYZE_PERFORMANCE"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
-			config.Analyze.Performance = Bool(b)
+			config.Analyze.Performance = new(b)
 		}
 	}
 	if v := os.Getenv(prefix + "ANALYZE_COMPLEXITY"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
-			config.Analyze.Complexity = Bool(b)
+			config.Analyze.Complexity = new(b)
 		}
 	}
 	if v := os.Getenv(prefix + "ANALYZE_ALL"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
-			config.Analyze.All = Bool(b)
+			config.Analyze.All = new(b)
 		}
 	}
 
@@ -231,7 +231,7 @@ func LoadFromEnvironment(prefix string) (*Config, error) {
 	}
 	if v := os.Getenv(prefix + "SERVER_METRICS_ENABLED"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
-			config.Server.MetricsEnabled = Bool(b)
+			config.Server.MetricsEnabled = new(b)
 		}
 	}
 	if v := os.Getenv(prefix + "SERVER_SHUTDOWN_TIMEOUT"); v != "" {

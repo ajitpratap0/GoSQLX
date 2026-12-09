@@ -61,8 +61,7 @@ func assertObservedNoJSONTags(t testing.TB, value any) bool {
 	observe(reflect.ValueOf(value), types, make(map[any]bool))
 	valid := true
 	for typ := range types {
-		for i := 0; i < typ.NumField(); i++ {
-			field := typ.Field(i)
+		for field := range typ.Fields() {
 			if tag, exists := field.Tag.Lookup("json"); exists {
 				t.Errorf("type-guided oracle requires no json tags: %s.%s has %q", typ, field.Name, tag)
 				valid = false

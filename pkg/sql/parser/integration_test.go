@@ -146,9 +146,9 @@ func extractQueries(content string) []string {
 	currentQuery := strings.Builder{}
 	inBlockComment := false
 
-	lines := strings.Split(content, "\n")
+	lines := strings.SplitSeq(content, "\n")
 
-	for _, line := range lines {
+	for line := range lines {
 		trimmed := strings.TrimSpace(line)
 
 		// Handle line comments
@@ -293,12 +293,4 @@ func testDialectQueries(t *testing.T, filePath string, dialectName string) {
 	t.Logf("  Total:   %d queries", total)
 	t.Logf("  Success: %d (%.1f%%)", successCount, successRate)
 	t.Logf("  Failed:  %d", failureCount)
-}
-
-// min returns the minimum of two integers
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

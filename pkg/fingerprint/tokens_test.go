@@ -79,7 +79,7 @@ func TestBareNameReTokenizes(t *testing.T) {
 				if tok.Type == models.TokenTypeIdentifier || tok.Type == models.TokenTypeDoubleQuotedString || tok.Type.IsKeyword() {
 					add(tok.Value)
 					if tok.Type.IsKeyword() {
-						for _, word := range strings.Fields(tok.Value) {
+						for word := range strings.FieldsSeq(tok.Value) {
 							add(word)
 						}
 					}
@@ -293,7 +293,7 @@ func TestNormalizeV2DeepFrames(t *testing.T) {
 }
 
 func TestNormalizeV2PooledDialectReset(t *testing.T) {
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		for _, tc := range []struct {
 			dialect keywords.SQLDialect
 			want    string

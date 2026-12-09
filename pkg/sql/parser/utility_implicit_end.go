@@ -52,8 +52,24 @@ var implicitStartWords = map[string]bool{
 	"WHILE": true, "BEGIN": true, "PRINT": true, "THROW": true, "RAISERROR": true,
 	"WAITFOR": true, "RETURN": true, "USE": true, "DBCC": true, "COMMIT": true,
 	"ROLLBACK": true, "GRANT": true, "REVOKE": true, "DENY": true,
+}
+
+// tsqlCursorFlowWords begin the T-SQL cursor and flow-control statements
+// (OPEN c, FETCH ... FROM c, BREAK, GOTO lbl, ...). They are kept out of
+// implicitStartWords, which the transaction-name and maintenance-table
+// grammars of every dialect also consult: there OPEN, CLOSE or BREAK is an
+// ordinary name (SAVEPOINT open). Only the SQL Server boundary checks
+// (isTSQLStartWord) treat them as statement starts.
+var tsqlCursorFlowWords = map[string]bool{
 	"OPEN": true, "FETCH": true, "CLOSE": true, "DEALLOCATE": true,
 	"BREAK": true, "CONTINUE": true, "GOTO": true,
+}
+
+// isTSQLStartWord reports whether word begins a statement in the current
+// dialect's implicit-boundary rules: implicitStartWords anywhere, plus the
+// cursor and flow-control words in SQL Server.
+func (p *Parser) isTSQLStartWord(word string) bool {
+	return implicitStartWords[word] || (tsqlCursorFlowWords[word] && p.IsSQLServer())
 }
 
 // implicitPolicy says where a statement kept verbatim may end without a ';'.
@@ -248,7 +264,7 @@ func (p *Parser) startsNewStatement(i, start int) bool {
 		return p.startsStatementInContext(i, "LABEL")
 	}
 	word := p.utilityWord(i)
-	if word == "" || !implicitStartWords[word] {
+	if word == "" || !p.isTSQLStartWord(word) {
 		return false
 	}
 	return p.startsStatementInContext(i, word)
@@ -281,8 +297,7 @@ func (p *Parser) startsStatementInContext(i int, word string) bool {
 		case "SELECT", "DISTINCT", "ALL", "JOIN", "HAVING":
 			return false
 		case "ROW", "ROWS":
-			next := p.utilityWord(i + 1)
-			if word == "FETCH" && (next == "FIRST" || next == "NEXT") {
+			if word == "FETCH" && !p.isTSQLCursorFetchAt(i) {
 				return false
 			}
 		}
@@ -676,4 +691,28 @@ func (p *Parser) lineStatementEnd(i int) error {
 	}
 	p.seek(i)
 	return p.expectedError("semicolon or end of statement")
+}
+
+// isTSQLCursorFetchAt reports whether the FETCH at token index i is a SQL
+// Server cursor statement rather than the OFFSET ... FETCH {FIRST | NEXT}
+// row-limit clause. The clause always continues FIRST or NEXT with a row
+// count or ROW / ROWS; a cursor FETCH has another orientation (PRIOR, LAST,
+// ABSOLUTE, RELATIVE), a cursor name, or FROM / GLOBAL after NEXT or FIRST.
+func (p *Parser) isTSQLCursorFetchAt(i int) bool {
+	if !p.IsSQLServer() {
+		return false
+	}
+	switch p.utilityWord(i + 1) {
+	case "FIRST", "NEXT":
+		after := p.utilityWord(i + 2)
+		return after == "FROM" || after == "GLOBAL"
+	}
+	return true
+}
+
+// isFetchClauseStart reports whether the current token begins a
+// FETCH {FIRST | NEXT} row-limit clause, and not a T-SQL cursor FETCH
+// statement that follows the query without a semicolon.
+func (p *Parser) isFetchClauseStart() bool {
+	return p.isType(models.TokenTypeFetch) && !p.isTSQLCursorFetchAt(p.currentPos)
 }

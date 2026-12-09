@@ -321,7 +321,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	}
 
 	// FETCH FIRST / NEXT
-	if p.isType(models.TokenTypeFetch) {
+	if p.isFetchClauseStart() {
 		if selectStmt.Fetch, err = p.parseFetchClause(); err != nil {
 			return nil, err
 		}

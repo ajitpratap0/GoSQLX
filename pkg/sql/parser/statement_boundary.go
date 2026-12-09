@@ -124,7 +124,7 @@ func (p *Parser) implicitStartAt(i int) bool {
 			return p.startsNewStatement(i, i-1)
 		}
 		word := p.utilityWord(i)
-		if !implicitStartWords[word] || !p.startsNewStatement(i, i-1) {
+		if !p.isTSQLStartWord(word) || !p.startsNewStatement(i, i-1) {
 			return false
 		}
 		if word == "SET" {

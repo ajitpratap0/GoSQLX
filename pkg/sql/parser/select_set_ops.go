@@ -260,7 +260,7 @@ func (p *Parser) parseParenthesizedQuery(ctx string) (ast.Statement, error) {
 // isQueryTailStart reports whether the current token starts a query-level
 // ORDER BY / LIMIT / OFFSET / FETCH clause.
 func (p *Parser) isQueryTailStart() bool {
-	return p.isAnyType(models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeOffset, models.TokenTypeFetch)
+	return p.isAnyType(models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeOffset) || p.isFetchClauseStart()
 }
 
 // attachParenthesizedQueryTail parses an ORDER BY / LIMIT / OFFSET / FETCH
@@ -320,7 +320,7 @@ func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 	if err = p.parseLimitOffsetInto(target); err != nil {
 		return err
 	}
-	if p.isType(models.TokenTypeFetch) {
+	if p.isFetchClauseStart() {
 		if target.Fetch, err = p.parseFetchClause(); err != nil {
 			return err
 		}
@@ -339,7 +339,7 @@ func (p *Parser) parseQueryTail(op *ast.SetOperation) error {
 	if err = p.parseLimitOffsetInto(tmp); err != nil {
 		return err
 	}
-	if p.isType(models.TokenTypeFetch) {
+	if p.isFetchClauseStart() {
 		if tmp.Fetch, err = p.parseFetchClause(); err != nil {
 			return err
 		}

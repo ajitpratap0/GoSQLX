@@ -784,3 +784,71 @@ func TestTSQLLabel_OtherDialectsKeepColon(t *testing.T) {
 		})
 	}
 }
+
+// TestTSQLCursorWords_StayNamesElsewhere pins that the T-SQL cursor and
+// flow-control words remain ordinary transaction, savepoint and table names
+// outside SQL Server statement boundaries (they once leaked into the shared
+// statement-start list and broke SAVEPOINT open in every dialect).
+func TestTSQLCursorWords_StayNamesElsewhere(t *testing.T) {
+	words := []string{"open", "fetch", "close", "deallocate", "break", "continue", "goto"}
+	dialects := []keywords.SQLDialect{keywords.DialectGeneric, keywords.DialectPostgreSQL,
+		keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLite, keywords.DialectOracle}
+	for _, d := range dialects {
+		for _, w := range words {
+			for _, sql := range []string{"SAVEPOINT " + w, "ROLLBACK TO SAVEPOINT " + w} {
+				tree, err := ParseWithDialect(sql, d)
+				if err != nil {
+					t.Errorf("%s: %q: %v", d, sql, err)
+					continue
+				}
+				if n := len(tree.Statements); n != 1 {
+					t.Errorf("%s: %q: got %d statements, want 1", d, sql, n)
+				}
+				ast.ReleaseAST(tree)
+			}
+		}
+	}
+	// SQL Server keeps a same-line name; only a new line starts the statement.
+	for _, w := range words {
+		sql := "BEGIN TRAN " + w
+		tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+		if err != nil {
+			t.Errorf("sqlserver: %q: %v", sql, err)
+			continue
+		}
+		if n := len(tree.Statements); n != 1 {
+			t.Errorf("sqlserver: %q: got %d statements, want 1", sql, n)
+		}
+		ast.ReleaseAST(tree)
+	}
+}
+
+// TestTSQLCursorFetch_AfterOffsetClause pins how FETCH after OFFSET ... ROWS
+// is read in SQL Server: FIRST / NEXT with a row count is the row-limit
+// clause; any other FETCH is the next (cursor) statement.
+func TestTSQLCursorFetch_AfterOffsetClause(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want int
+	}{
+		{"SELECT a FROM t ORDER BY a OFFSET 5 ROWS FETCH NEXT 3 ROWS ONLY", 1},
+		{"SELECT a FROM t ORDER BY a OFFSET 5 ROWS FETCH FIRST 1 ROW ONLY", 1},
+		{"SELECT a FROM t ORDER BY a OFFSET 5 ROWS FETCH NEXT (@n) ROWS ONLY", 1},
+		{"SELECT a FROM t ORDER BY a OFFSET 5 ROWS FETCH NEXT FROM c INTO @x", 2},
+		{"SELECT a FROM t ORDER BY a OFFSET 5 ROWS FETCH NEXT FROM GLOBAL c", 2},
+		{"SELECT a FROM t ORDER BY a OFFSET 5 ROWS FETCH PRIOR FROM c", 2},
+		{"SELECT a FROM t ORDER BY a OFFSET 5 ROWS\nFETCH c", 2},
+		{"SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 0 ROWS FETCH NEXT FROM c", 2},
+	}
+	for _, tc := range cases {
+		tree, err := ParseWithDialect(tc.sql, keywords.DialectSQLServer)
+		if err != nil {
+			t.Errorf("%q: %v", tc.sql, err)
+			continue
+		}
+		if n := len(tree.Statements); n != tc.want {
+			t.Errorf("%q: got %d statements, want %d", tc.sql, n, tc.want)
+		}
+		ast.ReleaseAST(tree)
+	}
+}

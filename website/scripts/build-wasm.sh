@@ -10,9 +10,9 @@
 #   --if-missing  only build when public/wasm/gosqlx.wasm does not exist (predev)
 set -euo pipefail
 
-# Pinned toolchain for builds without Go (Vercel). Keep in step with CI's Go 1.26.x.
-GO_VERSION="1.26.12"
-GO_SHA256="625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f" # linux-amd64
+# Pinned toolchain for builds without Go (Vercel). Keep in step with CI's Go 1.27.x.
+GO_VERSION="1.27.5"
+GO_SHA256="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91" # linux-amd64
 
 WEBSITE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "$WEBSITE_DIR/.." && pwd)"

@@ -804,7 +804,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: '1.27'
       - run: go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
       - run: gosqlx lint --fail-on-warn *.sql
 ```

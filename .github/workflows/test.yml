@@ -15,10 +15,10 @@ permissions:
 
 jobs:
   build:
+    # Job names carry no Go version, so branch protection's required checks
+    # survive Go upgrades (the version lives in go-version below).
+    name: Build
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        go-version: ['1.26']
 
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -26,7 +26,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: ${{ matrix.go-version }}
+        go-version: '1.27'
         check-latest: true
 
     - name: Build
@@ -46,7 +46,7 @@ jobs:
       run: go test -count=1 -run 'AllocBudget|StackBudget|StackReserve' ./pkg/gosqlx
 
   test:
-    name: Test
+    name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -55,7 +55,6 @@ jobs:
         # abandoned ("not acquired by Runner of type hosted"), blocking merges. PRs skip macOS;
         # pushes to main (and test.yml's nightly run) still cover it.
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
-        go: ['1.26']
     env:
       # Prevent Go from auto-downloading toolchain which conflicts with setup-go cache
       GOTOOLCHAIN: local
@@ -66,7 +65,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: ${{ matrix.go }}
+        go-version: '1.27'
         check-latest: true
         cache: true
 
@@ -85,7 +84,7 @@ jobs:
       with:
         file: ./coverage.txt
         flags: unittests
-        name: codecov-${{ matrix.os }}-${{ matrix.go }}
+        name: codecov-${{ matrix.os }}
       continue-on-error: true
 
   # `task test:race` split across runners (scripts/race-shard.sh): the heavy
@@ -104,7 +103,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version: '1.27'
         check-latest: true
         cache: true
 
@@ -146,7 +145,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version: '1.27'
         check-latest: true
         cache: true
 
@@ -167,7 +166,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version: '1.27'
         check-latest: true
 
     - name: Build README quickstart against the latest tagged release
@@ -198,7 +197,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version: '1.27'
         check-latest: true
         cache: true
 
@@ -218,7 +217,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version: '1.27'
         check-latest: true
         cache: true
 
@@ -236,7 +235,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version: '1.27'
         check-latest: true
         cache: true
 
@@ -245,3 +244,27 @@ jobs:
         go test -fuzz=FuzzTokenizer -fuzztime=10s -timeout=2m ./pkg/sql/tokenizer/ || true
         go test -fuzz=FuzzScanSQL -fuzztime=10s -timeout=2m ./pkg/sql/security/ || true
         go test -run ^$ -fuzz=FuzzNormalizeV2 -fuzztime=10s -timeout=2m ./pkg/fingerprint/
+
+  tutorials:
+    name: Tutorial examples
+    runs-on: ubuntu-latest
+    # examples/tutorials/* are separate modules that replace GoSQLX with this
+    # checkout, so an API change in pkg/ can break them; build and vet them on
+    # every run (they are copied into docs/tutorials/*.md).
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: '1.27'
+        check-latest: true
+        cache: false
+
+    - name: Build and vet tutorials
+      run: |
+        for dir in examples/tutorials/*/; do
+          echo "::group::$dir"
+          (cd "$dir" && go build ./... && go vet ./...)
+          echo "::endgroup::"
+        done

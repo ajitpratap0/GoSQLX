@@ -23,7 +23,7 @@ builds `public/wasm/gosqlx.wasm` and `wasm_exec.js` from the Go sources in this 
 
 - `npm run build` always rebuilds it (prebuild), so every deploy ships the current parser.
 - `npm run dev` builds it only if it is missing; run `npm run wasm` after changing Go code.
-- Requires Go 1.26+ locally. On Vercel, a pinned, checksum-verified Go toolchain is downloaded.
+- Requires Go 1.27+ locally. On Vercel, a pinned, checksum-verified Go toolchain is downloaded.
 
 The WASM files are build output and are not committed.
 

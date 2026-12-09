@@ -12,7 +12,7 @@
  *    --rules, --list-rules, --show-config, --init-config;
  *  - the error-code count claimed in ERROR_CODES.md matches pkg/errors;
  *  - no per-release labels such as "(v1.6.0)" or "NEW v1.6.0" in headings;
- *  - no stale Go requirement (the project needs Go 1.26+);
+ *  - no stale Go requirement (the project needs Go 1.27+);
  *  - no hand-written table of contents (the page already has "On this page"),
  *    and no "Fictional Example" wording in migration guides.
  *
@@ -90,8 +90,8 @@ const LINE_RULES = [
   },
   {
     name: 'stale Go requirement',
-    re: /(Go 1\.(1\d|2[0-5])\+?(\s+or (higher|later))?\b(?!\.\d)|golang:1\.(1\d|2[0-5])\b|go-version:\s*'1\.(1\d|2[0-5])')/,
-    hint: 'the project requires Go 1.26+',
+    re: /(Go 1\.(1\d|2[0-6])\+?(\s+or (higher|later))?\b(?!\.\d)|golang:1\.(1\d|2[0-6])\b|go-version:\s*'1\.(1\d|2[0-6])')/,
+    hint: 'the project requires Go 1.27+',
     fenced: true,
     // Benchmark-environment and historical migration notes may name older Go versions.
     skip: (file, line) =>

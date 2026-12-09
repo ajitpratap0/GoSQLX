@@ -1,6 +1,6 @@
 module github.com/ajitpratap0/GoSQLX/integrations/opentelemetry
 
-go 1.26.1
+go 1.27.0
 
 require (
 	github.com/ajitpratap0/GoSQLX v1.18.2

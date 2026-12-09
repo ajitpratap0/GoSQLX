@@ -32,7 +32,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'  # Match project requirements in go.mod
+          go-version: '1.27'  # Match project requirements in go.mod
           check-latest: true
           cache: true
 
@@ -223,7 +223,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'  # Match project requirements in go.mod
+          go-version: '1.27'  # Match project requirements in go.mod
           check-latest: true
           cache: true
 

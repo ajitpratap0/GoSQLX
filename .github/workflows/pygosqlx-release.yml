@@ -82,7 +82,7 @@ env:
   # Go toolchain for the macOS and Windows runners. Must equal GO_VERSION in
   # python/scripts/install-go-linux.sh (used in manylinux); the sdist job
   # fails if they differ.
-  GO_VERSION: '1.26.12'
+  GO_VERSION: '1.27.5'
 
 jobs:
   wheels:
@@ -135,7 +135,7 @@ jobs:
 
           # auditwheel would tag x86_64 as old as manylinux_2_5 (the Go
           # library uses only ancient glibc symbols), claiming distros that
-          # were never tested and that Go 1.26 (kernel 3.2+) may not run on.
+          # were never tested and that Go 1.27 (kernel 3.2+) may not run on.
           # Pin the floor to manylinux_2_17 (manylinux2014) on both arches.
           # cibuildwheel does not expand an {arch} placeholder here, so the
           # architecture comes from the matrix (empty on macOS/Windows, where
@@ -158,7 +158,7 @@ jobs:
             GOFLAGS="-buildvcs=false -trimpath"
             CGO_ENABLED=1
             PYGOSQLX_TEST_INSTALLED=1
-          # Go 1.26 targets macOS 12+, and cgo objects must not be built for a
+          # Go 1.27 requires macOS 13+, and cgo objects must not be built for a
           # newer macOS than the wheel tag claims.
           CIBW_ENVIRONMENT_MACOS: >-
             MACOSX_DEPLOYMENT_TARGET=13.0

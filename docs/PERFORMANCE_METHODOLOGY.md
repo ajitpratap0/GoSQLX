@@ -41,7 +41,7 @@ Adaptive layouts are enabled by `-G` with a 600-second extension budget; plain A
 
 `scripts/perf/baseline` (below) is the deliberate exception: it gates absolute allocs/op and B/op only, so it runs `GOGC=off` with no limit, where no collection drains a pool and the counts are exact for every benchmark.
 
-**Toolchain.** `perf-gate.yml` and `bench-compare.yml` build with one pinned Go release, `PERF_GO_VERSION` (1.26.9, the toolchain of the recorded baselines), with `GOTOOLCHAIN=local` so `go.mod` cannot switch it. Numbers from the gate and the competitor harness are only comparable when built by the same release.
+**Toolchain.** `perf-gate.yml` and `bench-compare.yml` build with one pinned Go release, `PERF_GO_VERSION` (1.27.5, the toolchain of the recorded baselines), with `GOTOOLCHAIN=local` so `go.mod` cannot switch it. Numbers from the gate and the competitor harness are only comparable when built by the same release.
 
 **Ratios only.** Hosted runners hand out different CPU models from job to job. Every artifact and report names the runner CPU, and reports compare base and head of the same job by ratio only; absolute ns/op hold for that CPU and job alone. The competitor harness summary likewise leads with GoSQLX/peer time ratios (`cmd/publish -ratios`).
 
@@ -88,7 +88,7 @@ On these distributions the empirical estimate is conservative by up to 0.19 and 
 `benchmarks/baselines/<goarch>.json` (`amd64.json`, `arm64.json`) records, for each gated benchmark, `ns_per_op` (trend only, never gated), `bytes_per_op` and `allocs_per_op` (gated). Keys are `<package path>:<benchmark name>`.
 
 ```bash
-task bench:baseline                    # re-measure, fail if allocs/op rose or B/op rose >2%
+task bench:baseline                    # re-measure, fail if allocs/op rose >0.01% or B/op rose >2%
 task bench:baseline:update             # re-measure and rewrite benchmarks/baselines/<GOARCH>.json
 go run ./scripts/perf/baseline -input out.txt     # check recorded `go test -bench -benchmem` output
 ```

@@ -30,7 +30,7 @@ package without the native library; build it as described below and point
 
 ### Building from source
 
-Requires a Go toolchain matching the repository's `go.mod` (Go 1.26+) with cgo
+Requires a Go toolchain matching the repository's `go.mod` (Go 1.27+) with cgo
 enabled (a C compiler on `PATH`).
 
 ```bash

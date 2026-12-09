@@ -96,9 +96,9 @@ concurrency:
 env:
   GOTOOLCHAIN: local
   # The one Go release every perf measurement uses; bench-compare.yml pins
-  # the same (scripts/perf/gate/config_test.go keeps them equal). 1.26.9 is
-  # the toolchain of the recorded C0 baselines.
-  PERF_GO_VERSION: '1.26.9'
+  # the same (scripts/perf/gate/config_test.go keeps them equal). 1.27.5 is
+  # the toolchain of the recorded baselines (re-recorded for Go 1.27).
+  PERF_GO_VERSION: '1.27.5'
   PERF_GOMEMLIMIT: ${{ inputs.gomemlimit }}
   PERF_GATE_ENFORCE: 'false'
 

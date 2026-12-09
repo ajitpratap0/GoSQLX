@@ -223,7 +223,7 @@ tasks:
       OUT: '{{default ".bench/matrix.txt" .OUT}}'
 
   bench:baseline:
-    desc: "Check allocs/op and B/op of the gated suite against benchmarks/baselines/<GOARCH>.json (ns/op is trend-only). Fails if allocs/op rose or B/op rose more than 2%"
+    desc: "Check allocs/op and B/op of the gated suite against benchmarks/baselines/<GOARCH>.json (ns/op is trend-only). Fails if allocs/op rose (beyond 0.01% parallel-benchmark noise) or B/op rose more than 2%"
     cmds:
       - go run ./scripts/perf/baseline {{.CLI_ARGS}}
 

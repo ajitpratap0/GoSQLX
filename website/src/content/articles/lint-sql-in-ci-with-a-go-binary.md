@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: '1.27'
       - run: go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@v1.18.2
       - run: gosqlx action --files '**/*.sql' --severity warning
       - run: gosqlx format --check $(git ls-files '*.sql')

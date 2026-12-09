@@ -67,7 +67,7 @@ env:
   CGO_ENABLED: '1'
   GOTOOLCHAIN: local
   # One Go release for every perf measurement; perf-gate.yml pins the same.
-  PERF_GO_VERSION: '1.26.9'
+  PERF_GO_VERSION: '1.27.5'
 
 jobs:
   test:

@@ -1,1 +1,0 @@
-- Build the pygosqlx wheels with Go 1.26.12 (previously Go 1.26.10), so the shared library they bundle carries the same `net/http` and MIME security fixes as the container image.

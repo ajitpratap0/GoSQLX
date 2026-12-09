@@ -5,7 +5,7 @@ package transpiler
 
 import (
 	"fmt"
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -19,14 +19,14 @@ var vun = []string{"-", "+", "NOT ", "~", "@", "|/", "||/", "!!", "PRIOR ", "BIN
 var vatoms = []string{"a", "b", "t.c", "1", "2.5", "'x'", "'a\\nb'", "'\\x1a'", "'\\0'", "'\\Z'", "E'a\\\\b'", "N'x'", "X'41'", "$5", "$5.00", "{'k': 1}", "U&'d\\0041'", "NULL", "?", "$1", ":p", "q'[a]'", "_utf8mb4'a'", "'a\x00b'", "'a\x1ab'", "$$a\\b$$", "`q`", "\"q\"", "[q]"}
 
 func vexpr(r *rand.Rand, d int) string {
-	if d <= 0 || r.Intn(4) == 0 {
-		return vatoms[r.Intn(len(vatoms))]
+	if d <= 0 || r.IntN(4) == 0 {
+		return vatoms[r.IntN(len(vatoms))]
 	}
-	switch r.Intn(9) {
+	switch r.IntN(9) {
 	case 0, 1, 2, 3:
-		return vexpr(r, d-1) + " " + vbin[r.Intn(len(vbin))] + " " + vexpr(r, d-1)
+		return vexpr(r, d-1) + " " + vbin[r.IntN(len(vbin))] + " " + vexpr(r, d-1)
 	case 4:
-		return vun[r.Intn(len(vun))] + vexpr(r, d-1)
+		return vun[r.IntN(len(vun))] + vexpr(r, d-1)
 	case 5:
 		return "(" + vexpr(r, d-1) + ")"
 	case 6:
@@ -40,7 +40,7 @@ func vexpr(r *rand.Rand, d int) string {
 
 func vstmt(r *rand.Rand) string {
 	var sb strings.Builder
-	switch r.Intn(10) {
+	switch r.IntN(10) {
 	case 0:
 		sb.WriteString("SELECT TOP 5 ")
 	case 1:
@@ -50,10 +50,10 @@ func vstmt(r *rand.Rand) string {
 	}
 	sb.WriteString(vexpr(r, 4))
 	sb.WriteString(" FROM t")
-	if r.Intn(2) == 0 {
+	if r.IntN(2) == 0 {
 		sb.WriteString(" WHERE " + vexpr(r, 3))
 	}
-	switch r.Intn(10) {
+	switch r.IntN(10) {
 	case 0:
 		sb.WriteString(" ORDER BY 1 LIMIT 5 WITH TIES")
 	case 1:
@@ -65,7 +65,7 @@ func vstmt(r *rand.Rand) string {
 	case 4:
 		sb.WriteString(" ORDER BY 1 OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY")
 	}
-	if r.Intn(8) == 0 {
+	if r.IntN(8) == 0 {
 		sb.WriteString("; INSERT INTO t VALUES (" + vexpr(r, 2) + ")")
 	}
 	return sb.String()
@@ -125,7 +125,7 @@ func vfixed(depths []int) []string {
 // output or error text is a bug in a prefilter or in a rule it skips.
 func TestTranspileDifferential(t *testing.T) {
 	dialects := prefilterDialects()
-	r := rand.New(rand.NewSource(42))
+	r := rand.New(rand.NewPCG(42, 42))
 	var sqls []string
 	// The deep-nesting fixtures (depths straddling the 512 recursion ceiling)
 	// over 81 pairs dominate the cost, not the random corpus. Under -race or

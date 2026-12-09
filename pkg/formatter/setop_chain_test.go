@@ -16,7 +16,7 @@ package formatter_test
 
 import (
 	"fmt"
-	"math/rand"
+	"math/rand/v2"
 	"runtime"
 	"strings"
 	"testing"
@@ -92,14 +92,14 @@ func setOpReferenceBody(s *ast.SetOperation, opts ast.FormatOptions) string {
 
 func randSetOp(rng *rand.Rand, depth int) *ast.SetOperation {
 	leaf := func() ast.Statement {
-		switch rng.Intn(8) {
+		switch rng.IntN(8) {
 		case 0:
 			return nil
 		case 1:
 			return (*ast.SetOperation)(nil)
 		default:
 			return &ast.SelectStatement{
-				Columns: []ast.Expression{&ast.Identifier{Name: string(rune('a' + rng.Intn(26)))}},
+				Columns: []ast.Expression{&ast.Identifier{Name: string(rune('a' + rng.IntN(26)))}},
 				From:    []ast.TableReference{{Name: "t"}},
 			}
 		}
@@ -109,17 +109,17 @@ func randSetOp(rng *rand.Rand, depth int) *ast.SetOperation {
 	// ast.SetOperatorText).
 	ops := []string{"UNION", "Except", "intersect", "union"}
 	s := &ast.SetOperation{
-		Operator:           ops[rng.Intn(len(ops))],
-		All:                rng.Intn(2) == 0,
-		LeftParenthesized:  rng.Intn(6) == 0,
-		RightParenthesized: rng.Intn(6) == 0,
+		Operator:           ops[rng.IntN(len(ops))],
+		All:                rng.IntN(2) == 0,
+		LeftParenthesized:  rng.IntN(6) == 0,
+		RightParenthesized: rng.IntN(6) == 0,
 	}
-	if depth > 0 && rng.Intn(4) != 0 {
+	if depth > 0 && rng.IntN(4) != 0 {
 		s.Left = randSetOp(rng, depth-1)
 	} else {
 		s.Left = leaf()
 	}
-	if depth > 0 && rng.Intn(5) == 0 {
+	if depth > 0 && rng.IntN(5) == 0 {
 		s.Right = randSetOp(rng, depth-1)
 	} else {
 		s.Right = leaf()
@@ -138,9 +138,9 @@ func TestFormatStatement_SetOperationMatchesReference(t *testing.T) {
 		{KeywordCase: ast.KeywordLower, NewlinePerClause: true, IndentWidth: 4},
 		{KeywordCase: ast.KeywordUpper, AddSemicolon: true},
 	}
-	rng := rand.New(rand.NewSource(1))
+	rng := rand.New(rand.NewPCG(1, 1))
 	for i := 0; i < 2000; i++ {
-		s := randSetOp(rng, rng.Intn(8))
+		s := randSetOp(rng, rng.IntN(8))
 		for _, opts := range optSets {
 			got := formatter.FormatStatement(s, opts)
 			if want := setOpReference(s, opts); got != want {

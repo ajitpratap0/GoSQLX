@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/internal/leakcheck"
 )
 
 // Diagnostics may be published asynchronously after Run returns.
@@ -170,6 +172,7 @@ func TestRobustnessDocumentChanges(t *testing.T) {
 				timer.Stop()
 			}
 			server.handler.debounceMu.Unlock()
+			leakcheck.Check(t)
 			got, ok := server.documents.GetContent("file:///test.sql")
 			if !ok || got != tt.want {
 				t.Fatalf("content = %q, want %q", got, tt.want)

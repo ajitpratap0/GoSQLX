@@ -23,10 +23,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/ajitpratap0/GoSQLX/internal/mcphttp"
+	"github.com/ajitpratap0/GoSQLX/internal/pipenet"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	gosqlxmcp "github.com/ajitpratap0/GoSQLX/pkg/mcp"
 )
@@ -34,10 +38,9 @@ import (
 func TestNewMux_Health(t *testing.T) {
 	cfg := gosqlxmcp.DefaultConfig()
 	srv := newTestServer(t, cfg)
-	ts := httptest.NewServer(newMux(cfg, srv))
-	t.Cleanup(ts.Close)
+	client, base := startTestServer(t, newMux(cfg, srv))
 
-	resp, err := http.Get(ts.URL + "/health")
+	resp, err := client.Get(base + "/health")
 	if err != nil {
 		t.Fatalf("GET /health: %v", err)
 	}
@@ -75,10 +78,9 @@ func TestNewMux_OpenAIAppsChallenge(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := gosqlxmcp.DefaultConfig()
 			cfg.OpenAIAppsChallenge = tt.token
-			ts := httptest.NewServer(newMux(cfg, newTestServer(t, cfg)))
-			t.Cleanup(ts.Close)
+			client, base := startTestServer(t, newMux(cfg, newTestServer(t, cfg)))
 
-			resp, err := http.Get(ts.URL + "/.well-known/openai-apps-challenge")
+			resp, err := client.Get(base + "/.well-known/openai-apps-challenge")
 			if err != nil {
 				t.Fatalf("GET challenge: %v", err)
 			}
@@ -103,6 +105,15 @@ func TestNewMux_OpenAIAppsChallenge(t *testing.T) {
 	}
 }
 
+// startTestServer serves h on httptest's in-memory network (no loopback
+// socket) and returns the client wired to it and the server's base URL.
+func startTestServer(t *testing.T, h http.Handler) (*http.Client, string) {
+	t.Helper()
+	ts := httptest.NewTestServer(t, h)
+	client := ts.Client() // sets ts.URL
+	return client, ts.URL
+}
+
 // newTestServer builds a Server whose session sweeper is stopped at test end.
 func newTestServer(t *testing.T, cfg *gosqlxmcp.Config) *gosqlxmcp.Server {
 	t.Helper()
@@ -117,7 +128,7 @@ func newTestServer(t *testing.T, cfg *gosqlxmcp.Config) *gosqlxmcp.Server {
 
 // mcpPost sends one JSON-RPC message to url. xff isolates the request in its
 // own rate-limit bucket.
-func mcpPost(t *testing.T, url, token, sessionID, xff, body string) (*http.Response, string) {
+func mcpPost(t *testing.T, client *http.Client, url, token, sessionID, xff, body string) (*http.Response, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
 	if err != nil {
@@ -132,7 +143,7 @@ func mcpPost(t *testing.T, url, token, sessionID, xff, body string) (*http.Respo
 	if sessionID != "" {
 		req.Header.Set("Mcp-Session-Id", sessionID)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("POST %s: %v", url, err)
 	}
@@ -152,15 +163,14 @@ func TestNewMux_HTTPChain(t *testing.T) {
 	const token = "s3cret"
 	cfg := gosqlxmcp.DefaultConfig()
 	cfg.AuthToken = token
-	ts := httptest.NewServer(newMux(cfg, newTestServer(t, cfg)))
-	t.Cleanup(ts.Close)
+	client, base := startTestServer(t, newMux(cfg, newTestServer(t, cfg)))
 
 	for i, path := range []string{"/mcp", "/mcp/"} {
 		t.Run(path, func(t *testing.T) {
-			url := ts.URL + path
+			url := base + path
 			xff := fmt.Sprintf("192.0.2.%d", i+1)
 
-			resp, _ := mcpPost(t, url, "", "", xff, initializeRequest)
+			resp, _ := mcpPost(t, client, url, "", "", xff, initializeRequest)
 			if resp.StatusCode != http.StatusUnauthorized {
 				t.Errorf("no token: status = %d, want 401", resp.StatusCode)
 			}
@@ -171,12 +181,12 @@ func TestNewMux_HTTPChain(t *testing.T) {
 				t.Error("no token: X-RateLimit-Limit missing; the rate limiter must run before auth")
 			}
 
-			resp, _ = mcpPost(t, url, "wrong", "", xff, initializeRequest)
+			resp, _ = mcpPost(t, client, url, "wrong", "", xff, initializeRequest)
 			if resp.StatusCode != http.StatusUnauthorized {
 				t.Errorf("wrong token: status = %d, want 401", resp.StatusCode)
 			}
 
-			resp, body := mcpPost(t, url, token, "", xff, initializeRequest)
+			resp, body := mcpPost(t, client, url, token, "", xff, initializeRequest)
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("valid token: status = %d, want 200 (body %s)", resp.StatusCode, body)
 			}
@@ -196,12 +206,12 @@ func TestNewMux_HTTPChain(t *testing.T) {
 		// X-Forwarded-For is ignored by default, so the limit keys on the
 		// loopback peer; the header only proves spoofing does not help.
 		const xff = "198.51.100.7"
-		resp, _ := mcpPost(t, ts.URL+"/mcp", token, "", xff, initializeRequest)
+		resp, _ := mcpPost(t, client, base+"/mcp", token, "", xff, initializeRequest)
 		sid := resp.Header.Get("Mcp-Session-Id")
 		call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"validate_sql","arguments":{"sql":"SELECT 1"}}}`
 		limited := false
 		for i := 0; i < 30 && !limited; i++ {
-			resp, body := mcpPost(t, ts.URL+"/mcp", token, sid, xff, call)
+			resp, body := mcpPost(t, client, base+"/mcp", token, sid, xff, call)
 			if strings.Contains(body, "Rate limit exceeded") {
 				limited = true
 				if resp.StatusCode != http.StatusTooManyRequests {
@@ -225,7 +235,7 @@ func TestNewMux_HTTPChain(t *testing.T) {
 
 	t.Run("unknown paths", func(t *testing.T) {
 		for _, p := range []string{"/", "/.well-known/oauth-authorization-server", "/.well-known/openai-apps-challenge"} {
-			resp, err := http.Get(ts.URL + p)
+			resp, err := client.Get(base + p)
 			if err != nil {
 				t.Fatalf("GET %s: %v", p, err)
 			}
@@ -248,6 +258,7 @@ func TestNewHTTPServer_Limits(t *testing.T) {
 		{"ReadHeaderTimeout", s.ReadHeaderTimeout, readHeaderTimeout},
 		{"IdleTimeout", s.IdleTimeout, idleTimeout},
 		{"MaxHeaderBytes", s.MaxHeaderBytes, maxHeaderBytes},
+		{"MaxHeaderValueCount", s.MaxHeaderValueCount, mcphttp.MaxHeaderValueCount},
 		// A global ReadTimeout/WriteTimeout would cut off GET SSE streams.
 		{"ReadTimeout unset", s.ReadTimeout, time.Duration(0)},
 		{"WriteTimeout unset", s.WriteTimeout, time.Duration(0)},
@@ -263,20 +274,19 @@ func TestNewHTTPServer_Limits(t *testing.T) {
 
 func TestNewMux_RateLimitIgnoresSpoofedXFF(t *testing.T) {
 	cfg := gosqlxmcp.DefaultConfig()
-	ts := httptest.NewServer(newMux(cfg, gosqlxmcp.New(cfg)))
-	t.Cleanup(ts.Close)
+	client, base := startTestServer(t, newMux(cfg, newTestServer(t, cfg)))
 
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 	var last int
 	for i := 0; i < 15; i++ {
-		req, err := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(body))
+		req, err := http.NewRequest(http.MethodPost, base+"/mcp", strings.NewReader(body))
 		if err != nil {
 			t.Fatalf("new request: %v", err)
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		req.Header.Set("X-Forwarded-For", fmt.Sprintf("11.0.%d.1", i))
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatalf("POST: %v", err)
 		}
@@ -324,41 +334,95 @@ func TestWithBodyDeadline_SlowBodyOutsideMCP(t *testing.T) {
 	for _, tt := range tests {
 		for _, path := range []string{"/health", "/nope"} {
 			t.Run(tt.name+path, func(t *testing.T) {
+				// Build the mux outside the bubble: its rate limiter runs a
+				// cleanup goroutine for the life of the process.
 				cfg := gosqlxmcp.DefaultConfig()
-				var h http.Handler = newMux(cfg, gosqlxmcp.New(cfg))
+				var h http.Handler = newMux(cfg, newTestServer(t, cfg))
 				if tt.wrap {
 					h = withBodyDeadline(h, 200*time.Millisecond)
 				}
-				ln, err := net.Listen("tcp", "127.0.0.1:0")
-				if err != nil {
-					t.Fatalf("listen: %v", err)
-				}
-				srv := &http.Server{Handler: h, ReadHeaderTimeout: time.Second}
-				go func() { _ = srv.Serve(ln) }()
-				t.Cleanup(func() { _ = srv.Close() })
+				// The fake clock makes the 200ms and 2s deadlines instant.
+				synctest.Test(t, func(t *testing.T) {
+					ln := pipenet.Listen()
+					srv := &http.Server{Handler: h, ReadHeaderTimeout: time.Second}
+					go func() { _ = srv.Serve(ln) }()
 
-				conn, err := net.Dial("tcp", ln.Addr().String())
-				if err != nil {
-					t.Fatalf("dial: %v", err)
-				}
-				defer conn.Close()
-				// Promise a body that never arrives.
-				req := "POST " + path + " HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc"
-				if _, err := conn.Write([]byte(req)); err != nil {
-					t.Fatalf("write: %v", err)
-				}
-				_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-				// The server replies, then must close the connection once the
-				// body-drain deadline passes instead of waiting for the body.
-				_, err = io.ReadAll(conn)
-				var ne net.Error
-				timedOut := errors.As(err, &ne) && ne.Timeout()
-				if closed := err == nil; closed != tt.wantClose || (!tt.wantClose && !timedOut) {
-					t.Errorf("connection closed by server = %v (err %v), want %v", closed, err, tt.wantClose)
-				}
+					conn, err := ln.Dial()
+					if err != nil {
+						t.Fatalf("dial: %v", err)
+					}
+					// Shutdown waits for the server's connection goroutine
+					// (which lingers in closeWriteAndWait after closing) while
+					// the bubble's clock can still advance.
+					defer func() {
+						_ = conn.Close()
+						if err := srv.Shutdown(context.Background()); err != nil {
+							t.Errorf("shutdown: %v", err)
+						}
+					}()
+					// Promise a body that never arrives.
+					req := "POST " + path + " HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc"
+					if _, err := conn.Write([]byte(req)); err != nil {
+						t.Fatalf("write: %v", err)
+					}
+					_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+					// The server replies, then must close the connection once the
+					// body-drain deadline passes instead of waiting for the body.
+					_, err = io.ReadAll(conn)
+					var ne net.Error
+					timedOut := errors.As(err, &ne) && ne.Timeout()
+					if closed := err == nil; closed != tt.wantClose || (!tt.wantClose && !timedOut) {
+						t.Errorf("connection closed by server = %v (err %v), want %v", closed, err, tt.wantClose)
+					}
+				})
 			})
 		}
 	}
+}
+
+// TestNewHTTPServer_RejectsTooManyHeaderValues sends requests through the
+// server newHTTPServer builds: one at the header value limit is served, one
+// over it is refused with 431 before it reaches the handler.
+func TestNewHTTPServer_RejectsTooManyHeaderValues(t *testing.T) {
+	// Build outside the bubble: the mux's rate limiter runs a cleanup
+	// goroutine for the life of the process.
+	cfg := gosqlxmcp.DefaultConfig()
+	built := newHTTPServer(cfg, newTestServer(t, cfg))
+	// net/http lingers 500ms before closing a refused connection; the
+	// bubble's fake clock makes that instant.
+	synctest.Test(t, func(t *testing.T) {
+		ts := httptest.NewTestServer(t, built.Handler)
+		ts.Config.ReadHeaderTimeout = built.ReadHeaderTimeout
+		ts.Config.IdleTimeout = built.IdleTimeout
+		ts.Config.MaxHeaderBytes = built.MaxHeaderBytes
+		ts.Config.MaxHeaderValueCount = built.MaxHeaderValueCount
+		client := ts.Client()
+
+		get := func(values int) int {
+			t.Helper()
+			req, err := http.NewRequest(http.MethodGet, ts.URL+"/health", nil)
+			if err != nil {
+				t.Fatalf("new request: %v", err)
+			}
+			// Host and the client's User-Agent and Accept-Encoding count too.
+			for i := range values - 3 {
+				req.Header.Add("X-Pad", strconv.Itoa(i))
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("GET with %d header values: %v", values, err)
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			return resp.StatusCode
+		}
+		if got := get(mcphttp.MaxHeaderValueCount); got != http.StatusOK {
+			t.Errorf("%d header values: status %d, want 200", mcphttp.MaxHeaderValueCount, got)
+		}
+		if got := get(mcphttp.MaxHeaderValueCount + 1); got != http.StatusRequestHeaderFieldsTooLarge {
+			t.Errorf("%d header values: status %d, want 431", mcphttp.MaxHeaderValueCount+1, got)
+		}
+	})
 }
 
 func TestClientIPSource_NeverLogsSecret(t *testing.T) {

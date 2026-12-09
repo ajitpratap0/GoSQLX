@@ -20,9 +20,12 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/ajitpratap0/GoSQLX/internal/leakcheck"
+	"github.com/ajitpratap0/GoSQLX/internal/mcphttp"
 	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -60,6 +63,13 @@ func TestServer_AuthEnabled(t *testing.T) {
 	if srv == nil {
 		t.Fatal("New() returned nil")
 	}
+}
+
+// checkNoLeaks fails t if the goroutine leak detector reports a goroutine
+// blocked forever in GoSQLX or mcp-go code (the transport this package runs).
+func checkNoLeaks(t *testing.T) {
+	t.Helper()
+	leakcheck.Check(t, leakcheck.Module, "github.com/mark3labs/mcp-go/")
 }
 
 // freePort asks the OS for an available TCP port on localhost.
@@ -114,6 +124,7 @@ func TestServer_Start_And_Shutdown(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not shut down within 5s")
 	}
+	checkNoLeaks(t)
 }
 
 func TestServer_Start_PortInUse(t *testing.T) {
@@ -165,14 +176,37 @@ func TestServer_Start_WithAuth(t *testing.T) {
 		t.Fatal("server did not become ready within timeout")
 	}
 
+	// A client of its own without keep-alives: a pooled transport may dial a
+	// spare connection that never sends a request, and Shutdown waits up to
+	// 5s for such a new connection before closing it.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
 	// Request without auth token should get 401.
-	resp, err := http.Get(addr)
+	resp, err := client.Get(addr)
 	if err != nil {
 		t.Fatalf("GET request failed: %v", err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("expected 401 without auth, got %d", resp.StatusCode)
+	}
+
+	// Start applies the shared header value limit: one value over it is
+	// refused with 431 before auth runs.
+	req, err := http.NewRequest(http.MethodGet, addr, nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	for i := range mcphttp.MaxHeaderValueCount + 1 {
+		req.Header.Add("X-Pad", strconv.Itoa(i))
+	}
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatalf("GET with too many header values: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+		t.Errorf("%d header values: status %d, want 431", mcphttp.MaxHeaderValueCount+1, resp.StatusCode)
 	}
 
 	// Clean up.

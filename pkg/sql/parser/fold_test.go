@@ -15,7 +15,7 @@
 package parser
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -57,14 +57,14 @@ func TestEqualsUpper_MatchesToUpper(t *testing.T) {
 	}
 
 	t.Run("randomized", func(t *testing.T) {
-		rng := rand.New(rand.NewSource(554))
+		rng := rand.New(rand.NewPCG(554, 554))
 		alphabet := []string{"l", "L", "i", "I", "k", "K", "e", "E", "s", "S", "n", "N",
 			"ı", "K", "ſ", "İ", "é", "\xff", "x"}
 		uppers := []string{"LIKE", "IN", "SAMPLE", "KS", "I", ""}
 		for n := 0; n < 5000; n++ {
 			var b strings.Builder
-			for i, l := 0, rng.Intn(7); i < l; i++ {
-				b.WriteString(alphabet[rng.Intn(len(alphabet))])
+			for i, l := 0, rng.IntN(7); i < l; i++ {
+				b.WriteString(alphabet[rng.IntN(len(alphabet))])
 			}
 			s := b.String()
 			for _, up := range uppers {

@@ -51,6 +51,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ajitpratap0/GoSQLX/internal/mcphttp"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	gosqlxmcp "github.com/ajitpratap0/GoSQLX/pkg/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
@@ -145,6 +146,8 @@ func newHTTPServer(cfg *gosqlxmcp.Config, srv *gosqlxmcp.Server) *http.Server {
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
+		// See mcphttp.MaxHeaderValueCount; over-limit requests get 431.
+		MaxHeaderValueCount: mcphttp.MaxHeaderValueCount,
 	}
 }
 

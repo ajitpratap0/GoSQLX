@@ -1,5 +1,5 @@
-// Command gen-sample-ast writes the real GoSQLX AST JSON and formatted SQL for
-// the homepage demo's sample query (the same encoding/json and formatter output
+// Command gen-sample-ast writes the real GoSQLX AST JSON v1 and formatted SQL
+// for the homepage demo's sample query (the same astjson and formatter output
 // wasm/main.go returns), so the demo renders real output before WASM loads.
 //
 // Usage: go run ./website/scripts/gen-sample-ast <sql-file> <out-json>
@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/astjson"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 )
@@ -28,7 +29,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("parse: %w", err)
 	}
-	astJSON, err := json.Marshal(tree)
+	astJSON, err := astjson.Marshal(tree)
 	if err != nil {
 		return fmt.Errorf("marshal ast: %w", err)
 	}

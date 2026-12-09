@@ -17,12 +17,12 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
 	"syscall/js"
 
+	"github.com/ajitpratap0/GoSQLX/internal/astjson"
 	"github.com/ajitpratap0/GoSQLX/wasm/internal/bridge"
 )
 
@@ -36,13 +36,10 @@ func dialectArg(args []js.Value) string {
 }
 
 // versionArg reads an optional integral AST JSON version as a number or numeric
-// string. Missing, null and undefined arguments preserve the legacy
-// representation during the transition.
+// string. Missing, null and undefined arguments use the current AST version.
 func versionArg(args []js.Value) (int, error) {
 	if len(args) < 3 || args[2].IsUndefined() || args[2].IsNull() {
-		// Remove with the website PR B / v1.18 release docs.
-		//lint:ignore SA1019 Part A retains the legacy default until the site switches to v1.
-		return bridge.ASTJSONLegacy, nil
+		return astjson.Version, nil
 	}
 	switch args[2].Type() {
 	case js.TypeNumber:
@@ -60,7 +57,7 @@ func versionArg(args []js.Value) (int, error) {
 }
 
 // parse accepts SQL, an optional dialect and an optional AST JSON version.
-// Omitted versions keep the legacy indented JSON during the v1 transition.
+// Omitted versions use the current AST JSON schema.
 func parse(_ js.Value, args []js.Value) any {
 	if len(args) == 0 {
 		return jsonError("no SQL provided")
@@ -84,7 +81,7 @@ func format(_ js.Value, args []js.Value) any {
 	if len(args) == 0 {
 		return jsonError("no SQL provided")
 	}
-	return jsonResult(bridge.Format(args[0].String(), dialectArg(args)))
+	return bridge.TextJSON(bridge.Format(args[0].String(), dialectArg(args)))
 }
 
 // transpile rewrites the SQL from the dialect in the second argument to the
@@ -100,7 +97,7 @@ func transpile(_ js.Value, args []js.Value) any {
 			return jsonError("transpile arguments must be strings")
 		}
 	}
-	return jsonResult(bridge.Transpile(args[0].String(), args[1].String(), args[2].String()))
+	return bridge.TextJSON(bridge.Transpile(args[0].String(), args[1].String(), args[2].String()))
 }
 
 // lint runs the full built-in rule set (L001-L030, the same rules as
@@ -109,7 +106,7 @@ func lint(_ js.Value, args []js.Value) any {
 	if len(args) == 0 {
 		return jsonError("no SQL provided")
 	}
-	return jsonResult(bridge.Lint(args[0].String(), dialectArg(args)))
+	return bridge.LintJSON(bridge.Lint(args[0].String(), dialectArg(args)))
 }
 
 // validate checks SQL syntax using the optional dialect argument.
@@ -117,11 +114,7 @@ func validate(_ js.Value, args []js.Value) any {
 	if len(args) == 0 {
 		return jsonError("no SQL provided")
 	}
-	err := bridge.Validate(args[0].String(), dialectArg(args))
-	if err != nil {
-		return jsonResult(map[string]any{"valid": false, "error": err.Error()})
-	}
-	return jsonResult(map[string]any{"valid": true})
+	return bridge.ValidateJSON(bridge.Validate(args[0].String(), dialectArg(args)))
 }
 
 // analyze runs the security scanner and the optimization advisor. SQL that
@@ -130,7 +123,7 @@ func analyze(_ js.Value, args []js.Value) any {
 	if len(args) == 0 {
 		return jsonError("no SQL provided")
 	}
-	return jsonResult(bridge.Analyze(args[0].String(), dialectArg(args)))
+	return bridge.AnalyzeJSON(bridge.Analyze(args[0].String(), dialectArg(args)))
 }
 
 // highlight classifies the SQL for syntax highlighting. It returns
@@ -142,22 +135,11 @@ func highlight(_ js.Value, args []js.Value) any {
 	if len(args) == 0 {
 		return jsonError("no SQL provided")
 	}
-	// Compact JSON: this runs on every edit and a span is five lines indented.
-	b, err := json.Marshal(bridge.Highlight(args[0].String(), dialectArg(args)))
-	if err != nil {
-		return jsonError(err.Error())
-	}
-	return string(b)
+	return bridge.HighlightJSON(bridge.Highlight(args[0].String(), dialectArg(args)))
 }
 
 func jsonError(msg string) string {
-	b, _ := json.Marshal(map[string]any{"error": msg})
-	return string(b)
-}
-
-func jsonResult(v any) string {
-	b, _ := json.MarshalIndent(v, "", "  ")
-	return string(b)
+	return bridge.ErrorJSON(msg)
 }
 
 func main() {

@@ -69,15 +69,19 @@ func (*testMarshalerPriority) MarshalJSON() ([]byte, error) {
 	return []byte(`{"json":true}`), nil
 }
 
+// TestAppend_MarshalerMethodSets pins which method set encoding/json would
+// pick. A selected MarshalJSON is rejected rather than called (rule 7); a
+// selected MarshalText is used.
 func TestAppend_MarshalerMethodSets(t *testing.T) {
+	const rejected = "implements json.Marshaler"
 	cases := []struct {
 		name  string
 		value reflect.Value
-		want  string
+		want  string // output, or an error substring when it is rejected
 	}{
 		{"unaddressable_value", reflect.ValueOf(testPointerJSON{Value: "x"}), `{"Value":"x"}`},
 		{"map_value", reflect.ValueOf(map[string]testPointerJSON{"a": {Value: "x"}}), `{"a":{"Value":"x"}}`},
-		{"addressable_pointer", reflect.ValueOf(&testPointerJSON{Value: "x"}), `{"custom":true}`},
+		{"addressable_pointer", reflect.ValueOf(&testPointerJSON{Value: "x"}), rejected},
 		{"unaddressable_text", reflect.ValueOf(testMarshalerPriority{Value: "x"}), `"text"`},
 	}
 	priority := testMarshalerPriority{Value: "x"}
@@ -85,10 +89,16 @@ func TestAppend_MarshalerMethodSets(t *testing.T) {
 		name  string
 		value reflect.Value
 		want  string
-	}{"addressable_json_over_text", reflect.ValueOf(&priority).Elem(), `{"json":true}`})
+	}{"addressable_json_over_text", reflect.ValueOf(&priority).Elem(), rejected})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := appendValue(nil, tc.value)
+			if tc.want == rejected {
+				if err == nil || !strings.Contains(err.Error(), rejected) {
+					t.Fatalf("got %s, %v; want an error containing %q", out, err, rejected)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -151,9 +161,6 @@ func TestAppend_OmissionRules(t *testing.T) {
 			t.Errorf("float %v: %s != %s", v, out, want)
 		}
 	}
-	if got := encode(testJSONFallback(1)); got != `{"native":true}` {
-		t.Errorf("fallback: %s", got)
-	}
 	if got := encode(testTextFallback("<x>")); got != `"<x>"` {
 		t.Errorf("text fallback: %s", got)
 	}
@@ -163,7 +170,7 @@ func TestAppend_OmissionRules(t *testing.T) {
 	if got := encode(lit); got != `{"node_type":"LiteralValue","Value":"a","Type":"string","Prefix":"E","RawBackslash":true}` {
 		t.Errorf("literal extras: %s", got)
 	}
-	for _, v := range []any{make(chan int), func() {}, complex(1, 2), unsafe.Pointer(nil), struct{ Unsupported chan int }{}, math.NaN(), math.Inf(1), testBadJSON(1), struct {
+	for _, v := range []any{make(chan int), func() {}, complex(1, 2), unsafe.Pointer(nil), struct{ Unsupported chan int }{}, math.NaN(), math.Inf(1), testJSONFallback(1), testBadJSON(1), struct {
 		V int `json:",string"`
 	}{1}} {
 		if out, err := appendValue(nil, reflect.ValueOf(v)); err == nil {

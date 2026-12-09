@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect, useRef } from "react";
 import type { HighlightData, TextData } from "./bridgeTypes";
+import { asAstDocument, astParseArgs, type AstDocument } from "./astJson";
 
 // The GoSQLX WASM build runs in a Web Worker (public/gosqlx-worker.js, which
 // documents the message protocol). The page downloads the binary itself, so
@@ -13,9 +14,9 @@ const WASM_URL = "/wasm/gosqlx.wasm";
 
 /** The playground API. Every call runs in the worker; failures reject with the error message. */
 export interface GoSQLXApi {
-  parse(sql: string, dialect?: string): Promise<unknown>;
+  parse(sql: string, dialect?: string): Promise<AstDocument>;
   /** parse, plus the time the WASM call itself took in microseconds (excludes messaging). */
-  parseTimed(sql: string, dialect?: string): Promise<{ result: unknown; us: number }>;
+  parseTimed(sql: string, dialect?: string): Promise<{ result: AstDocument; us: number }>;
   /**
    * Rejects with the error message when the SQL cannot be formatted.
    * Unknown or omitted dialects use generic rules, as do parse, lint, analyze and highlight.
@@ -129,7 +130,7 @@ function startWorker(bytes: ArrayBuffer): Promise<GoSQLXApi> {
       pending.clear();
     };
 
-    const call = (fn: string, args: string[]): Promise<{ raw: string; us: number }> => {
+    const call = (fn: string, args: (string | number)[]): Promise<{ raw: string; us: number }> => {
       if (!functions.has(fn)) {
         return Promise.reject(new Error(`${fn} is not available in this WASM build`));
       }
@@ -145,10 +146,10 @@ function startWorker(bytes: ArrayBuffer): Promise<GoSQLXApi> {
     const invoke = async (fn: string, args: string[]) => parseResult((await call(fn, args)).raw);
 
     const api: GoSQLXApi = {
-      parse: (sql, dialect) => invoke("gosqlxParse", dialectArgs(sql, dialect)),
+      parse: async (sql, dialect) => asAstDocument(parseResult((await call("gosqlxParse", astParseArgs(sql, dialect))).raw)),
       async parseTimed(sql, dialect) {
-        const { raw, us } = await call("gosqlxParse", dialectArgs(sql, dialect));
-        return { result: parseResult(raw), us };
+        const { raw, us } = await call("gosqlxParse", astParseArgs(sql, dialect));
+        return { result: asAstDocument(parseResult(raw)), us };
       },
       format: async (sql, dialect) => (await invoke("gosqlxFormat", dialectArgs(sql, dialect))) as TextData,
       lint: (sql, dialect) => invoke("gosqlxLint", dialectArgs(sql, dialect)),

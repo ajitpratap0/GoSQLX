@@ -34,29 +34,12 @@ function formatDuration(us: number): string {
 }
 
 /**
- * Drops null, false, empty-string, empty-array and empty-object fields so the
- * Tree tab shows the shape of the query rather than every unset struct field.
- * Returns undefined when the value itself is empty.
+ * AST JSON v1 already omits zero-valued fields, and every value it emits is
+ * meaningful (an empty string literal, a false flag set through an interface),
+ * so the Tree tab shows the document as is.
  */
-function pruneTree(value: unknown): unknown {
-  if (value === null || value === false || value === '' || value === undefined) return undefined;
-  if (Array.isArray(value)) {
-    const items = value.map(pruneTree).filter((v) => v !== undefined);
-    return items.length > 0 ? items : undefined;
-  }
-  if (typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      const pruned = pruneTree(v);
-      if (pruned !== undefined) out[k] = pruned;
-    }
-    return Object.keys(out).length > 0 ? out : undefined;
-  }
-  return value;
-}
-
 function treeText(ast: unknown): string {
-  return JSON.stringify(pruneTree(ast) ?? {}, null, 2);
+  return JSON.stringify(ast ?? {}, null, 2);
 }
 
 const STATEMENT_KEYWORDS = [

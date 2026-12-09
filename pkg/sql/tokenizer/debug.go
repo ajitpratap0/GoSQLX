@@ -14,7 +14,13 @@
 
 package tokenizer
 
-import "log/slog"
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
+)
 
 // SetLogger configures a structured logger for verbose tracing during tokenization.
 // The logger receives slog.Debug messages for each token produced, which is useful
@@ -24,6 +30,10 @@ import "log/slog"
 //
 // Logging is guarded by slog.LevelDebug checks so there is no performance cost
 // when the handler's minimum level is above Debug.
+//
+// The tokenizer reaches log/slog only through the function installed here, so
+// programs that never call SetLogger (such as the WASM playground) do not link
+// slog's handlers or the encoding/json engine they use.
 //
 // Example:
 //
@@ -39,5 +49,18 @@ import "log/slog"
 // The logger may be called from multiple goroutines if tokenizers are used
 // concurrently. *slog.Logger is safe for concurrent use.
 func (t *Tokenizer) SetLogger(logger *slog.Logger) {
-	t.logger = logger
+	if logger == nil {
+		t.traceToken = nil
+		return
+	}
+	t.traceToken = func(tw *models.TokenWithSpan) {
+		if !logger.Enabled(context.Background(), slog.LevelDebug) {
+			return
+		}
+		logger.LogAttrs(context.Background(), slog.LevelDebug, "token",
+			slog.String("type", fmt.Sprintf("%T", tw.Token)),
+			slog.Int("start_line", int(tw.Start.Line)),
+			slog.Int("start_col", int(tw.Start.Column)),
+		)
+	}
 }

@@ -10,6 +10,7 @@ import TranspileTab, { type DialectOption } from "./TranspileTab";
 import type { AnalysisData, LintData } from "./bridgeTypes";
 import type { EditorErrorMarker } from "./editorDiagnostics";
 import type { HighlightSource } from "./editorHighlight";
+import type { AstResult } from "./astJson";
 const AnalyzeTab = React.lazy(() => import("./AnalyzeTab"));
 
 // The comment shows that Format keeps comments.
@@ -50,7 +51,7 @@ interface Results {
   source: string | null;
   /** SQL, dialect and transpile target these results were computed for. */
   inputKey: string | null;
-  ast: (Record<string, unknown> & { error?: string }) | null;
+  ast: AstResult | null;
   format: SqlOutputData;
   transpile: SqlOutputData;
   lint: LintData | null;

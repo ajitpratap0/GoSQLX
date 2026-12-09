@@ -20,14 +20,12 @@
 // 4. Omission (object fields only): nil pointer; nil interface, or interface holding a typed-nil pointer; nil/empty slice, array of length 0, nil/empty map; `""`; `false`; numeric 0; a non-pointer struct value that is `reflect.Value.IsZero()`. **An omitted field means the Go zero value.** An interface field holding a non-nil dynamic value is emitted even when that value is a zero scalar (`LiteralValue.Value` = `false`, `0`, `""`): the interface's Go zero is nil, so omitting it would decode as a different value.
 // 5. Never omitted: a non-nil pointer (presence is semantic) even if its pointee is all-zero (emits `{}` or `{"node_type":"X"}`); slice/array elements (nil element -> `null`, positions kept); map values.
 // 6. Scalars: strings escaped like encoding/json minus HTML escaping (`<`,`>`,`&` stay literal; control chars, `"`, `\\`, U+2028/U+2029 escaped; invalid UTF-8 -> `�`); ints/uints decimal; floats formatted exactly as encoding/json (copy its `floatEncoder` rule); `[]byte` base64 (parity); map keys: string/int/uint kinds, sorted by their string form as encoding/json does.
-// 7. `ast.LiteralValue`: native encoder mirroring `LiteralValue.MarshalJSON` (pkg/sql/ast/literal_json.go): `node_type`, `Value`, `Type`, `Prefix`, `RawBackslash` with rule 4 omission; reads extras via `DialectExtras()`. Any other `json.Marshaler` / `encoding.TextMarshaler` reachable: call it and append the compacted result (correct fallback; none exist today).
+// 7. `ast.LiteralValue`: native encoder mirroring `LiteralValue.MarshalJSON` (pkg/sql/ast/literal_json.go): `node_type`, `Value`, `Type`, `Prefix`, `RawBackslash` with rule 4 omission; reads extras via `DialectExtras()`. Any other `encoding.TextMarshaler` reachable: call it and emit the text as a JSON string. Any other `json.Marshaler` is an encoding error: add a native encoder instead (none exist today). Calling `MarshalJSON` through an interface would make the linker keep every reachable `MarshalJSON` method, including `LiteralValue`'s, and with them the whole `encoding/json` engine in the WASM build.
 package astjson
 
 import (
-	"bytes"
 	"encoding"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
@@ -36,6 +34,12 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
+
+// marshaler is structurally identical to encoding/json.Marshaler. The encoder
+// only detects it and never calls MarshalJSON (see rule 7).
+type marshaler interface {
+	MarshalJSON() ([]byte, error)
+}
 
 // Version is the compact typed AST JSON document version.
 const Version = 1
@@ -287,16 +291,8 @@ func appendMarshaler(dst []byte, v reflect.Value) ([]byte, error) {
 		return dst, fmt.Errorf("astjson: inaccessible marshaler %s", v.Type())
 	}
 	x := v.Interface()
-	if m, ok := x.(json.Marshaler); ok {
-		b, err := m.MarshalJSON()
-		if err != nil {
-			return dst, fmt.Errorf("astjson: MarshalJSON: %w", err)
-		}
-		var compact bytes.Buffer
-		if err := json.Compact(&compact, b); err != nil {
-			return dst, fmt.Errorf("astjson: compact MarshalJSON: %w", err)
-		}
-		return append(dst, compact.Bytes()...), nil
+	if _, ok := x.(marshaler); ok {
+		return dst, fmt.Errorf("astjson: %s implements json.Marshaler; AST JSON v1 needs a native encoder for it", v.Type())
 	}
 	if m, ok := x.(encoding.TextMarshaler); ok {
 		b, err := m.MarshalText()

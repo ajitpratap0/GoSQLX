@@ -23,6 +23,8 @@ func main() {
 
 The real file does this for `gosqlxParse`, `gosqlxFormat`, `gosqlxLint`, `gosqlxValidate`, `gosqlxAnalyze`, `gosqlxHighlight` and `gosqlxTranspile`. Each takes SQL as the first argument and an optional dialect string as the second (`transpile` takes a source and a target dialect), and each returns one JSON string. Nothing richer crosses the boundary, because every `js.Value` conversion goes through the runtime and costs time. A string in, a string out is the cheapest contract and the easiest to test.
 
+The playground opts into AST JSON v1 with `gosqlxParse(sql, dialect, 1)`, using an empty dialect string when no dialect is selected. Its document starts with `{"version":1,"node_type":"AST"}` and each AST node has a `node_type` label such as `SelectStatement` or `LiteralValue`. Object fields with Go zero values are omitted; an omitted field means that zero value. Explicit literal values such as `false`, `0`, and `""` remain present, and the tree viewer shows every emitted value. Omitted, null, and undefined versions also default to v1; version 0 is rejected with an error naming the supported version.
+
 Here is the same shape as a runnable example, using `gosqlx.Validate`:
 
 ```go
@@ -73,6 +75,8 @@ Loading the module on the main thread would block the page. `public/gosqlx-worke
 The division of labour is specific. `WasmLoader.tsx` downloads the binary on the main thread, so the `<link rel="preload">` on `/playground/` and the progress bar keep working. It then transfers the `ArrayBuffer` to the worker, which calls `importScripts("/wasm/wasm_exec.js")`, instantiates the module and runs it. Because `main` never returns, the worker polls until `gosqlxParse` appears on `self`, with a 15 second timeout, and replies with the list of registered functions.
 
 Every call after that is a message `{type: "call", id, fn, args}` and a reply carrying the result string and the call's duration in microseconds. The loader keeps a map of pending ids and exposes each export as an async method, `api.parse(sql, dialect)` and so on. Two consequences follow. A call to a function the binary does not export rejects with a clear message instead of throwing a `TypeError`. And since the worker is single threaded, replies come back in the order requested. `Playground.tsx` builds on that: it computes only the active tab plus lint, and drops results for input that has changed in the meantime.
+
+The loader uses JavaScript's `JSON.parse` once on each result string. For parse results it checks the v1 document header before passing the object to the AST tab; both `parse` and `parseTimed` request v1. Copying the AST exports that document, including its version and node labels.
 
 The cost of the worker is that every call is asynchronous and the SQL and JSON are copied between threads. For editor-sized input that copy is small next to the parse.
 

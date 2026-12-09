@@ -135,6 +135,9 @@ func PutTokenizer(t *Tokenizer) {
 		// is a plain field, so restoring it is a single assignment.
 		t.dialect = keywords.DialectPostgreSQL
 		t.strEscape = sqldialect.StringEscapeStrict
+		// The logger is configuration like the dialect, so it is cleared here
+		// for the same reason.
+		t.traceToken = nil
 
 		tokenizerPool.Put(t)
 
@@ -159,7 +162,6 @@ func PutTokenizer(t *Tokenizer) {
 //     copy it first if it must outlive those
 //   - Resets position tracking to initial values
 //   - Preserves lineStarts capacity up to 8192 entries (avoids reallocation); a larger slice is dropped
-//   - Clears debug logger reference
 //
 // State After Reset:
 //   - pos: Line 1, Column 0, Index 0
@@ -173,7 +175,7 @@ func PutTokenizer(t *Tokenizer) {
 //   - dialect: preserved (Reset also runs at the start of every
 //     Tokenize call, so the configured dialect must persist; the pool restores
 //     the default dialect in PutTokenizer instead)
-//   - logger: nil (must be set again if needed)
+//   - logger: preserved, like the dialect; PutTokenizer clears it
 //   - position column cursor: invalidated
 //
 // Performance: By preserving slice capacity, subsequent Tokenize() calls
@@ -224,10 +226,9 @@ func (t *Tokenizer) Reset() {
 	t.tokStart = models.Location{}
 	t.inlLine, t.inlScan, t.inlCode = 0, 0, false
 
-	// Don't reset the dialect here: Reset also runs at the start of every
-	// Tokenize call, where the configured dialect must persist across calls.
-	// Dialect is restored to the default in PutTokenizer, at the pool boundary.
-	t.logger = nil
+	// Don't reset the dialect or the logger here: Reset also runs at the start
+	// of every Tokenize call, where both must persist across calls.
+	// PutTokenizer restores them at the pool boundary.
 
 	// Zero the used Comments (their Text is a substring of the previous
 	// input, which would otherwise stay pinned by the pooled tokenizer) and

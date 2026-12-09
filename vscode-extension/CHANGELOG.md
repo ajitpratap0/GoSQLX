@@ -2,6 +2,13 @@
 
 All notable changes to the "GoSQLX" extension will be documented in this file.
 
+## [1.18.2] - 2026-12-09
+
+Bundles the GoSQLX v1.18.2 language server, which parses SQL Server cursor
+statements, BREAK, CONTINUE, GOTO and labels. See the
+[main CHANGELOG](https://github.com/ajitpratap0/GoSQLX/blob/main/CHANGELOG.md)
+for the full list.
+
 ## [1.18.1] - 2026-12-09
 
 Bundles the GoSQLX v1.18.1 language server. See the

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.2] - 2026-12-09 — SQL Server Procedural Parsing Fixes & Go 1.26.12 Builds
+
+A patch release. SQL Server scripts that use cursors, `BREAK`, `CONTINUE`,
+`GOTO` or labels now parse, with or without semicolons. The MCP container
+image and the pygosqlx wheels are rebuilt with Go 1.26.12, which carries the
+upstream `net/http` and MIME security fixes. The Go API is unchanged; no
+migration is needed from v1.18.1.
+
+### Fixed
+- Fix SQL Server parsing of cursor OPEN, FETCH, CLOSE and DEALLOCATE statements, BREAK and CONTINUE, GOTO and label definitions, including scripts without semicolons.
+
+### Security
+- Build the `gosqlx-mcp` container image and the website's WASM playground with Go 1.26.12, which carries the upstream `net/http` and MIME security fixes; both previously used Go 1.26.9. The image builder is now pinned by exact tag and digest (`golang:1.26.12-alpine3.24`), and the container workflow fails if the built binary reports a different Go release than the Dockerfile names. Published images up to v1.18.1 were built with Go 1.26.9; v1.18.2 ships a rebuilt image.
+- Build the pygosqlx wheels with Go 1.26.12 (previously Go 1.26.10), so the shared library they bundle carries the same `net/http` and MIME security fixes as the container image.
+- Build the Glama MCP listing's server binary with Go 1.26.12 (previously Go 1.26.10) and verify the downloaded toolchain against its go.dev checksum (#1027).
+
 ## [1.18.1] - 2026-12-09 — New Logo, MCP Container Image & Security Hardening
 
 A patch release. The Go library's API and behavior are unchanged; the one
@@ -3508,7 +3524,8 @@ For questions about upgrading or changelog entries:
 - Open an issue: https://github.com/ajitpratap0/GoSQLX/issues
 - Join discussions: https://github.com/ajitpratap0/GoSQLX/discussions
 
-[Unreleased]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.1...HEAD
+[Unreleased]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.2...HEAD
+[1.18.2]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.1...v1.18.2
 [1.18.1]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.0...v1.18.1
 [1.18.0]: https://github.com/ajitpratap0/GoSQLX/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/ajitpratap0/GoSQLX/compare/v1.16.0...v1.17.0

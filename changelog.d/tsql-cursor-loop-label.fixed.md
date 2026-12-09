@@ -1,1 +1,0 @@
-- Fix SQL Server parsing of cursor OPEN, FETCH, CLOSE and DEALLOCATE statements, BREAK and CONTINUE, GOTO and label definitions, including scripts without semicolons.

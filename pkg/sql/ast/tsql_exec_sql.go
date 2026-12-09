@@ -1,0 +1,270 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package ast
+
+import (
+	"bytes"
+	"strings"
+)
+
+func writeTSQLExecArgs(buf *bytes.Buffer, args []*ExecArg) {
+	first := true
+	for _, arg := range args {
+		if arg == nil {
+			continue
+		}
+		if !first {
+			buf.WriteString(", ")
+		}
+		first = false
+		buf.WriteString(arg.SQL())
+	}
+}
+
+// SQL returns EXEC or EXECUTE, preserving its recorded spelling.
+func (s *ExecStatement) SQL() string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	if s.Keyword == "" {
+		buf.WriteString("EXEC")
+	} else {
+		buf.WriteString(s.Keyword)
+	}
+	buf.WriteByte(' ')
+	if s.ReturnVar != "" {
+		buf.WriteString(s.ReturnVar)
+		buf.WriteString(" = ")
+	}
+	switch {
+	case len(s.Dynamic) > 0:
+		buf.WriteByte('(')
+		for i, operand := range s.Dynamic {
+			if i > 0 {
+				buf.WriteString(" + ")
+			}
+			writeExpr(buf, operand)
+		}
+		if len(s.DynamicArgs) > 0 {
+			buf.WriteString(", ")
+			writeTSQLExecArgs(buf, s.DynamicArgs)
+		}
+		buf.WriteByte(')')
+	case s.ModuleVar != "":
+		buf.WriteString(s.ModuleVar)
+	default:
+		writeQualifiedNameQ(buf, s.Module.Name, s.Module.Quote)
+	}
+	if len(s.Args) > 0 {
+		buf.WriteByte(' ')
+		writeTSQLExecArgs(buf, s.Args)
+	}
+	if s.As != "" {
+		buf.WriteString(" AS ")
+		buf.WriteString(s.As)
+		buf.WriteString(" = ")
+		buf.WriteByte('\'')
+		buf.WriteString(strings.ReplaceAll(s.AsName, "'", "''"))
+		buf.WriteByte('\'')
+	}
+	if s.AtServer != "" {
+		buf.WriteString(" AT ")
+		writeQualifiedName(buf, s.AtServer)
+	}
+	if s.AtSource != "" {
+		buf.WriteString(" AT DATA_SOURCE ")
+		writeQualifiedName(buf, s.AtSource)
+	}
+	if s.Options != "" {
+		buf.WriteByte(' ')
+		if !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(s.Options)), "WITH ") {
+			buf.WriteString("WITH ")
+		}
+		buf.WriteString(s.Options)
+	}
+	return buf.String()
+}
+
+// SQL returns one positional or named EXEC argument.
+func (s *ExecArg) SQL() string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	if s.Name != "" {
+		buf.WriteString(s.Name)
+		buf.WriteString(" = ")
+	}
+	if s.Default {
+		buf.WriteString("DEFAULT")
+	} else {
+		writeExpr(buf, s.Value)
+	}
+	if s.Output {
+		buf.WriteString(" OUTPUT")
+	}
+	return buf.String()
+}
+
+// SQL returns OPEN, FETCH, CLOSE, or DEALLOCATE.
+func (s *CursorOpStatement) SQL() string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	buf.WriteString(s.Op)
+	buf.WriteByte(' ')
+	if strings.EqualFold(s.Op, "FETCH") {
+		if s.FetchDir != "" {
+			buf.WriteString(s.FetchDir)
+			buf.WriteByte(' ')
+		}
+		if s.Offset != nil {
+			writeExpr(buf, s.Offset)
+			buf.WriteByte(' ')
+		}
+		buf.WriteString("FROM ")
+	}
+	if s.Global {
+		buf.WriteString("GLOBAL ")
+	}
+	writeTSQLCursorName(buf, s.Cursor)
+	if len(s.Into) > 0 {
+		buf.WriteString(" INTO ")
+		buf.WriteString(strings.Join(s.Into, ", "))
+	}
+	return buf.String()
+}
+
+// SQL returns BREAK.
+func (s *BreakStatement) SQL() string {
+	if s == nil {
+		return ""
+	}
+	return "BREAK"
+}
+
+// SQL returns CONTINUE.
+func (s *ContinueStatement) SQL() string {
+	if s == nil {
+		return ""
+	}
+	return "CONTINUE"
+}
+
+// SQL returns GOTO and its label.
+func (s *GotoStatement) SQL() string {
+	if s == nil {
+		return ""
+	}
+	return "GOTO " + s.Label
+}
+
+// SQL returns a label definition.
+func (s *LabelStatement) SQL() string {
+	if s == nil {
+		return ""
+	}
+	return s.Name + ":"
+}
+
+// SQL returns CREATE, CREATE OR ALTER, or ALTER with a routine body.
+func (s *CreateRoutineStatement) SQL() string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	switch {
+	case s.Alter:
+		buf.WriteString("ALTER ")
+	case s.OrAlter:
+		buf.WriteString("CREATE OR ALTER ")
+	default:
+		buf.WriteString("CREATE ")
+	}
+	keyword := s.Keyword
+	if keyword == "" {
+		keyword = s.Kind
+	}
+	buf.WriteString(keyword)
+	buf.WriteByte(' ')
+	writeQualifiedNameQ(buf, s.Name.Name, s.Name.Quote)
+	function := strings.EqualFold(s.Kind, "FUNCTION") || strings.EqualFold(keyword, "FUNCTION")
+	if function {
+		buf.WriteByte('(')
+	} else if len(s.Params) > 0 {
+		buf.WriteByte(' ')
+	}
+	first := true
+	for _, param := range s.Params {
+		if param == nil {
+			continue
+		}
+		if !first {
+			buf.WriteString(", ")
+		}
+		first = false
+		buf.WriteString(param.SQL())
+	}
+	if function {
+		buf.WriteByte(')')
+	}
+	if s.Header != "" {
+		buf.WriteByte(' ')
+		buf.WriteString(s.Header)
+	}
+	buf.WriteString(" AS")
+	if s.External != "" {
+		buf.WriteString(" EXTERNAL NAME ")
+		buf.WriteString(s.External)
+	} else {
+		writeTSQLBody(buf, s.Body)
+	}
+	return buf.String()
+}
+
+// SQL returns a routine parameter and its modifiers.
+func (s *RoutineParam) SQL() string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	buf.WriteString(s.Name)
+	buf.WriteByte(' ')
+	buf.WriteString(s.DataType)
+	if s.Varying {
+		buf.WriteString(" VARYING")
+	}
+	if s.Default != nil {
+		buf.WriteString(" = ")
+		writeExpr(buf, s.Default)
+	}
+	if s.Null {
+		buf.WriteString(" NULL")
+	}
+	if s.Output {
+		buf.WriteString(" OUTPUT")
+	}
+	if s.ReadOnly {
+		buf.WriteString(" READONLY")
+	}
+	return buf.String()
+}

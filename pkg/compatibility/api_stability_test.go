@@ -96,6 +96,16 @@ func TestAPIStability_PublicFunctions(t *testing.T) {
 			expectedType: "func(*ast.AST)",
 		},
 		{
+			name:         "ast.StatementKind",
+			function:     ast.StatementKind,
+			expectedType: "func(ast.Statement) string",
+		},
+		{
+			name:         "(*ast.AST).HasOpaqueTSQL",
+			function:     (*ast.AST).HasOpaqueTSQL,
+			expectedType: "func(*ast.AST) bool",
+		},
+		{
 			name:         "parser.NewParser",
 			function:     parser.NewParser,
 			expectedType: "func(...parser.ParserOption) *parser.Parser",
@@ -343,5 +353,62 @@ func TestAPIStability_ConcurrentUsage(t *testing.T) {
 		t.Errorf("Concurrent usage stability compromised: %d/%d goroutines failed", errorCount, goroutines)
 	} else {
 		t.Logf("✓ Concurrent usage stable (%d goroutines × %d iterations)", goroutines, iterations)
+	}
+}
+
+// TestAPIStability_TSQLStructFields pins the additive procedural API. Extra fields
+// remain allowed in v1.x, but published fields and their types must stay available.
+func TestAPIStability_TSQLStructFields(t *testing.T) {
+	tests := []struct {
+		name   string
+		value  any
+		fields map[string]string
+	}{
+		{"StmtSpan", ast.StmtSpan{}, map[string]string{"Pos": "models.Location", "End": "models.Location"}},
+		{"BlockStatement", ast.BlockStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Body": "[]ast.Statement"}},
+		{"TryCatchStatement", ast.TryCatchStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Try": "[]ast.Statement", "Catch": "[]ast.Statement"}},
+		{"IfStatement", ast.IfStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Branches": "[]*ast.IfBranch", "Else": "ast.Statement"}},
+		{"IfBranch", ast.IfBranch{}, map[string]string{"Condition": "ast.Expression", "Then": "ast.Statement", "Pos": "models.Location"}},
+		{"WhileStatement", ast.WhileStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Condition": "ast.Expression", "Body": "ast.Statement"}},
+		{"DeclareStatement", ast.DeclareStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Vars": "[]*ast.VariableDecl", "Cursor": "*ast.CursorDecl"}},
+		{"VariableDecl", ast.VariableDecl{}, map[string]string{"Name": "string", "DataType": "string", "Default": "ast.Expression", "TableDef": "string", "IsCursor": "bool", "Pos": "models.Location"}},
+		{"CursorDecl", ast.CursorDecl{}, map[string]string{"Name": "string", "Options": "[]string", "Query": "ast.Statement", "ReadOnly": "bool", "ForUpdate": "bool", "UpdateOf": "[]string", "Pos": "models.Location"}},
+		{"SetVariableStatement", ast.SetVariableStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Variable": "string", "Operator": "string", "Value": "ast.Expression", "Cursor": "*ast.CursorDecl"}},
+		{"PrintStatement", ast.PrintStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Message": "ast.Expression"}},
+		{"ReturnStatement", ast.ReturnStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Value": "ast.Expression"}},
+		{"ThrowStatement", ast.ThrowStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Number": "ast.Expression", "Message": "ast.Expression", "State": "ast.Expression"}},
+		{"RaiserrorStatement", ast.RaiserrorStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Message": "ast.Expression", "Severity": "ast.Expression", "State": "ast.Expression", "Args": "[]ast.Expression", "Options": "[]string"}},
+		{"WaitForStatement", ast.WaitForStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Kind": "string", "Value": "ast.Expression"}},
+		{"ExecStatement", ast.ExecStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Keyword": "string", "ReturnVar": "string", "Module": "ast.ObjectName", "ModuleVar": "string", "Args": "[]*ast.ExecArg", "Dynamic": "[]ast.Expression", "DynamicArgs": "[]*ast.ExecArg", "As": "string", "AsName": "string", "AtServer": "string", "AtSource": "string", "Options": "string"}},
+		{"ExecArg", ast.ExecArg{}, map[string]string{"Name": "string", "Value": "ast.Expression", "Default": "bool", "Output": "bool", "Pos": "models.Location"}},
+		{"CursorOpStatement", ast.CursorOpStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Op": "string", "Global": "bool", "Cursor": "string", "FetchDir": "string", "Offset": "ast.Expression", "Into": "[]string"}},
+		{"BreakStatement", ast.BreakStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan"}},
+		{"ContinueStatement", ast.ContinueStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan"}},
+		{"GotoStatement", ast.GotoStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Label": "string"}},
+		{"LabelStatement", ast.LabelStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Name": "string"}},
+		{"CreateRoutineStatement", ast.CreateRoutineStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Kind": "string", "Keyword": "string", "Alter": "bool", "OrAlter": "bool", "Name": "ast.ObjectName", "Params": "[]*ast.RoutineParam", "Header": "string", "Body": "[]ast.Statement", "External": "string"}},
+		{"RoutineParam", ast.RoutineParam{}, map[string]string{"Name": "string", "DataType": "string", "Default": "ast.Expression", "Output": "bool", "ReadOnly": "bool", "Varying": "bool", "Null": "bool", "Pos": "models.Location"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			typ := reflect.TypeOf(tt.value)
+			for name, want := range tt.fields {
+				field, ok := typ.FieldByName(name)
+				if !ok {
+					t.Errorf("API BREAKAGE: %s missing field %s", tt.name, name)
+					continue
+				}
+				if got := field.Type.String(); got != want {
+					t.Errorf("API BREAKAGE: %s.%s type = %s, want %s", tt.name, name, got, want)
+				}
+				if name == "StmtSpan" && !field.Anonymous {
+					t.Errorf("API BREAKAGE: %s.StmtSpan must remain embedded", tt.name)
+				}
+			}
+		})
+	}
+	execField, ok := reflect.TypeOf(ast.InsertDialectFields{}).FieldByName("Exec")
+	if !ok || execField.Type != reflect.TypeOf((*ast.ExecStatement)(nil)) {
+		t.Error("API BREAKAGE: InsertDialectFields.Exec must be *ast.ExecStatement")
 	}
 }

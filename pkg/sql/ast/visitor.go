@@ -219,6 +219,10 @@ func childrenOf(n Node) []Node {
 		return t.childrenInPlace()
 	case *TriggerExecBody:
 		return t.childrenInPlace()
+	case *ExecStatement:
+		return t.childrenInPlace()
+	case *CreateRoutineStatement:
+		return t.childrenInPlace()
 	}
 	return n.Children()
 }

@@ -216,3 +216,28 @@ func TestAppend_ConcurrentFirstUse(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestMarshal_TSQLIfContract pins procedural nodes without involving the parser.
+// Embedded spans are promoted and optional zero fields retain omission behavior.
+func TestMarshal_TSQLIfContract(t *testing.T) {
+	tree := &ast.AST{Statements: []ast.Statement{&ast.IfStatement{
+		StmtSpan: ast.StmtSpan{Pos: models.Location{Line: 1, Column: 1}, End: models.Location{Line: 3, Column: 7}},
+		Branches: []*ast.IfBranch{{
+			Condition: &ast.LiteralValue{Value: true, Type: "bool"},
+			Then: &ast.BlockStatement{Body: []ast.Statement{
+				&ast.PrintStatement{Message: &ast.LiteralValue{Value: "yes", Type: "string"}},
+			}},
+			Pos: models.Location{Line: 1, Column: 1},
+		}},
+		Else: &ast.ReturnStatement{},
+	}}}
+	const want = `{"version":1,"node_type":"AST","Statements":[{"node_type":"IfStatement","Pos":{"Line":1,"Column":1},"End":{"Line":3,"Column":7},"Branches":[{"node_type":"IfBranch","Condition":{"node_type":"LiteralValue","Value":true,"Type":"bool"},"Then":{"node_type":"BlockStatement","Body":[{"node_type":"PrintStatement","Message":{"node_type":"LiteralValue","Value":"yes","Type":"string"}}]},"Pos":{"Line":1,"Column":1}}],"Else":{"node_type":"ReturnStatement"}}]}`
+	out, err := Marshal(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != want {
+		t.Errorf("T-SQL IF contract:\ngot  %s\nwant %s", out, want)
+	}
+	compareJSON(t, tree, out)
+}

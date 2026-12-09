@@ -500,3 +500,61 @@ func TestSQL_GoldenNodes(t *testing.T) {
 		})
 	}
 }
+
+// TestSQL_TSQLProcedural pins rendering independently of parser support.
+func TestSQL_TSQLProcedural(t *testing.T) {
+	id := func(s string) ast.Expression { return &ast.Identifier{Name: s} }
+	num := func(n int) ast.Expression { return &ast.LiteralValue{Value: n, Type: "number"} }
+	str := func(s string) ast.Expression { return &ast.LiteralValue{Value: s, Type: "string"} }
+	print := func(s string) ast.Statement { return &ast.PrintStatement{Message: str(s)} }
+	branch := func(c string, then ast.Statement) *ast.IfBranch { return &ast.IfBranch{Condition: id(c), Then: then} }
+	cases := []struct {
+		name string
+		node interface{ SQL() string }
+		want string
+	}{
+		{"if chain", &ast.IfStatement{Branches: []*ast.IfBranch{branch("a", print("a")), branch("b", print("b"))}, Else: print("c")}, "IF a PRINT 'a'; ELSE IF b PRINT 'b'; ELSE PRINT 'c';"},
+		{"dangling else", &ast.IfStatement{Branches: []*ast.IfBranch{branch("a", &ast.IfStatement{Branches: []*ast.IfBranch{branch("b", print("b"))}})}, Else: print("c")}, "IF a BEGIN IF b PRINT 'b'; END; ELSE PRINT 'c';"},
+		{"dangling else before branch", &ast.IfStatement{Branches: []*ast.IfBranch{branch("a", &ast.IfStatement{Branches: []*ast.IfBranch{branch("b", print("b"))}}), branch("c", print("c"))}}, "IF a BEGIN IF b PRINT 'b'; END; ELSE IF c PRINT 'c';"},
+		{"nested blocks", &ast.BlockStatement{Body: []ast.Statement{&ast.BlockStatement{Body: []ast.Statement{print("x")}}, &ast.ReturnStatement{}}}, "BEGIN BEGIN PRINT 'x'; END; RETURN; END"},
+		{"try catch", &ast.TryCatchStatement{Try: []ast.Statement{print("x")}, Catch: []ast.Statement{&ast.ThrowStatement{}}}, "BEGIN TRY PRINT 'x'; END TRY BEGIN CATCH THROW; END CATCH"},
+		{"declare scalars", &ast.DeclareStatement{Vars: []*ast.VariableDecl{{Name: "@a", DataType: "INT", Default: num(1)}, {Name: "@b", DataType: "INT"}}}, "DECLARE @a INT = 1, @b INT"},
+		{"declare table", &ast.DeclareStatement{Vars: []*ast.VariableDecl{{Name: "@t", TableDef: "id INT"}}}, "DECLARE @t TABLE (id INT)"},
+		{"declare cursor variable", &ast.DeclareStatement{Vars: []*ast.VariableDecl{{Name: "@c", IsCursor: true}}}, "DECLARE @c CURSOR"},
+		{"declare cursor", &ast.DeclareStatement{Cursor: &ast.CursorDecl{Name: "c", Options: []string{"LOCAL", "STATIC"}, Query: &ast.SelectStatement{Columns: []ast.Expression{id("id")}, From: []ast.TableReference{{Name: "t"}}}, ReadOnly: true}}, "DECLARE c CURSOR LOCAL STATIC READ_ONLY FOR SELECT id FROM t"},
+		{"ISO cursor", &ast.DeclareStatement{Cursor: &ast.CursorDecl{Name: "c", Options: []string{"INSENSITIVE", "SCROLL"}, Query: &ast.SelectStatement{Columns: []ast.Expression{id("id")}, From: []ast.TableReference{{Name: "t"}}}, ReadOnly: true}}, "DECLARE c INSENSITIVE SCROLL CURSOR FOR SELECT id FROM t FOR READ_ONLY"},
+		{"cursor variable assignment", &ast.SetVariableStatement{Variable: "@c", Cursor: &ast.CursorDecl{Options: []string{"FORWARD_ONLY"}, Query: &ast.SelectStatement{Columns: []ast.Expression{id("id")}, From: []ast.TableReference{{Name: "t"}}}, ForUpdate: true, UpdateOf: []string{"id"}}}, "SET @c = CURSOR FORWARD_ONLY FOR SELECT id FROM t FOR UPDATE OF id"},
+		{"cursor assignment readonly", &ast.SetVariableStatement{Variable: "@c", Cursor: &ast.CursorDecl{Options: []string{"LOCAL", "SCROLL"}, Query: &ast.SelectStatement{Columns: []ast.Expression{id("id")}, From: []ast.TableReference{{Name: "t"}}}, ReadOnly: true}}, "SET @c = CURSOR LOCAL SCROLL FOR SELECT id FROM t FOR READ ONLY"},
+		{"dynamic bindings", &ast.ExecStatement{Dynamic: []ast.Expression{str("SELECT ?")}, DynamicArgs: []*ast.ExecArg{{Value: id("@v"), Output: true}}, AtSource: "source", Options: "WITH RESULT SETS NONE"}, "EXEC ('SELECT ?', @v OUTPUT) AT DATA_SOURCE source WITH RESULT SETS NONE"},
+		{"exec module variable", &ast.ExecStatement{ModuleVar: "@proc", Options: "RECOMPILE"}, "EXEC @proc WITH RECOMPILE"},
+		{"alter proc external", &ast.CreateRoutineStatement{Kind: "PROCEDURE", Keyword: "PROC", Alter: true, Name: ast.ObjectName{Name: "dbo.p"}, External: "assembly.class.method"}, "ALTER PROC dbo.p AS EXTERNAL NAME assembly.class.method"},
+		{"function", &ast.CreateRoutineStatement{Kind: "FUNCTION", Name: ast.ObjectName{Name: "dbo.f"}, Params: []*ast.RoutineParam{{Name: "@v", DataType: "INT"}}, Header: "RETURNS INT", Body: []ast.Statement{&ast.BlockStatement{Body: []ast.Statement{&ast.ReturnStatement{Value: id("@v")}}}}}, "CREATE FUNCTION dbo.f(@v INT) RETURNS INT AS BEGIN RETURN @v; END;"},
+		{"opaque body", &ast.BlockStatement{Body: []ast.Statement{&ast.UtilityStatement{Kind: "SET", Text: "SET NOCOUNT ON;"}, &ast.ThrowStatement{}}}, "BEGIN SET NOCOUNT ON; THROW; END"},
+		{"set", &ast.SetVariableStatement{Variable: "@v", Operator: "+=", Value: num(1)}, "SET @v += 1"},
+		{"while", &ast.WhileStatement{Condition: id("a"), Body: &ast.BreakStatement{}}, "WHILE a BREAK;"},
+		{"exec", &ast.ExecStatement{Keyword: "EXECUTE", ReturnVar: "@rc", Module: ast.ObjectName{Name: "dbo.p"}, Args: []*ast.ExecArg{{Name: "@p", Value: num(1)}, {Value: id("@v"), Output: true}, {Default: true}}}, "EXECUTE @rc = dbo.p @p = 1, @v OUTPUT, DEFAULT"},
+		{"dynamic exec", &ast.ExecStatement{Dynamic: []ast.Expression{str("SELECT "), id("@s")}, As: "USER", AsName: "reader", AtServer: "remote"}, "EXEC ('SELECT ' + @s) AS USER = 'reader' AT remote"},
+		{"raiserror", &ast.RaiserrorStatement{Message: str("oops %s"), Severity: num(16), State: num(1), Args: []ast.Expression{str("x")}, Options: []string{"NOWAIT"}}, "RAISERROR ('oops %s', 16, 1, 'x') WITH NOWAIT"},
+		{"throw", &ast.ThrowStatement{Number: num(50000), Message: str("oops"), State: num(1)}, "THROW 50000, 'oops', 1"},
+		{"rethrow", &ast.ThrowStatement{}, "THROW"},
+		{"return", &ast.ReturnStatement{Value: num(1)}, "RETURN 1"},
+		{"waitfor", &ast.WaitForStatement{Kind: "DELAY", Value: str("00:00:01")}, "WAITFOR DELAY '00:00:01'"},
+		{"open", &ast.CursorOpStatement{Op: "OPEN", Global: true, Cursor: "c"}, "OPEN GLOBAL c"},
+		{"fetch", &ast.CursorOpStatement{Op: "FETCH", FetchDir: "ABSOLUTE", Offset: num(2), Global: true, Cursor: "c", Into: []string{"@a", "@b"}}, "FETCH ABSOLUTE 2 FROM GLOBAL c INTO @a, @b"},
+		{"close", &ast.CursorOpStatement{Op: "CLOSE", Cursor: "c"}, "CLOSE c"},
+		{"deallocate", &ast.CursorOpStatement{Op: "DEALLOCATE", Cursor: "c"}, "DEALLOCATE c"},
+		{"break", &ast.BreakStatement{}, "BREAK"},
+		{"continue", &ast.ContinueStatement{}, "CONTINUE"},
+		{"goto", &ast.GotoStatement{Label: "done"}, "GOTO done"},
+		{"label", &ast.LabelStatement{Name: "done"}, "done:"},
+		{"routine", &ast.CreateRoutineStatement{Kind: "PROCEDURE", Keyword: "PROCEDURE", OrAlter: true, Name: ast.ObjectName{Name: "dbo.p"}, Params: []*ast.RoutineParam{{Name: "@a", DataType: "INT", Default: num(1), Output: true}}, Body: []ast.Statement{&ast.BlockStatement{Body: []ast.Statement{&ast.ReturnStatement{Value: id("@a")}}}}}, "CREATE OR ALTER PROCEDURE dbo.p @a INT = 1 OUTPUT AS BEGIN RETURN @a; END;"},
+		{"insert exec", &ast.InsertStatement{TableName: "t", Extras: &ast.InsertDialectFields{Exec: &ast.ExecStatement{Module: ast.ObjectName{Name: "dbo.p"}}}}, "INSERT INTO t EXEC dbo.p"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.node.SQL(); got != tc.want {
+				t.Errorf("SQL() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main, develop ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, 'release/**' ]
   # Nightly full matrix, including macOS, which pull requests skip.
   schedule:
     - cron: '23 3 * * *'
@@ -34,6 +34,11 @@ jobs:
 
     - name: Build WASM
       run: GOOS=js GOARCH=wasm go build -o /dev/null ./wasm/
+
+    # The playground WASM must not link the encoding/json engine (~380 KB
+    # gzipped). Opt-in because a cold WASM build can outlast race-test timeouts.
+    - name: WASM omits the JSON engine
+      run: GOSQLX_WASM_LINK_CHECK=1 go test -count=1 -timeout 10m -run TestWASMBuildOmitsJSONEngine ./wasm/internal/bridge
 
     # Allocation and stack budgets skip under -race where instrumentation
     # changes the measurements, so run them here without it.

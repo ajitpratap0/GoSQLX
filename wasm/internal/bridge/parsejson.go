@@ -15,18 +15,12 @@
 package bridge
 
 import (
-	"encoding/json"
 	"fmt"
 	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/internal/astjson"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
-
-// ASTJSONLegacy selects the original indented encoding/json representation.
-//
-// Deprecated: removed when the site switches to AST JSON v1.
-const ASTJSONLegacy = 0
 
 var parseJSONBuffers = sync.Pool{New: func() any {
 	buf := make([]byte, 0, 4<<10)
@@ -41,9 +35,9 @@ func putParseJSONBuffer(buf *[]byte) {
 }
 
 // ParseJSON parses sql with the playground dialect and returns the AST JSON
-// of the requested version. Version zero preserves the legacy indented output.
+// of the requested version. Only AST JSON v1 is supported.
 func ParseJSON(sql, dialect string, version int) (string, error) {
-	if version != ASTJSONLegacy && version != astjson.Version {
+	if version != astjson.Version {
 		return "", fmt.Errorf("unsupported AST JSON version %d (supported: %d)", version, astjson.Version)
 	}
 	tree, err := Parse(sql, dialect)
@@ -51,13 +45,6 @@ func ParseJSON(sql, dialect string, version int) (string, error) {
 		return "", err
 	}
 	defer ast.ReleaseAST(tree)
-	if version == ASTJSONLegacy {
-		out, err := json.MarshalIndent(tree, "", "  ")
-		if err != nil {
-			return "", fmt.Errorf("bridge: encode legacy AST JSON: %w", err)
-		}
-		return string(out), nil
-	}
 	buf, ok := parseJSONBuffers.Get().(*[]byte)
 	if !ok {
 		return "", fmt.Errorf("bridge: invalid AST JSON buffer pool value")

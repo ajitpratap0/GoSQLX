@@ -8,7 +8,7 @@ GoSQLX is a **production-ready**, **race-free**, high-performance SQL parsing SD
 
 **Requirements**: Go 1.27+ (the module tracks the latest Go release and uses Go 1.27 APIs)
 
-**Production Status**: ✅ Validated for production deployment (v1.6.0+, current: v1.18.1)
+**Production Status**: ✅ Validated for production deployment (v1.6.0+, current: v1.18.2)
 - Thread-safe with zero race conditions (20,000+ concurrent operations tested)
 - 1.38M+ ops/sec sustained, 1.5M peak with memory-efficient object pooling
 - ~80-85% SQL-99 compliance (window functions, CTEs, set operations, MERGE, etc.)

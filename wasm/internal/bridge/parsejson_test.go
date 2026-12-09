@@ -15,7 +15,6 @@
 package bridge
 
 import (
-	"encoding/json"
 	"fmt"
 	"runtime"
 	"strings"
@@ -35,27 +34,19 @@ func TestParseJSON_Versions(t *testing.T) {
 			if err != nil {
 				continue
 			}
-			legacy, e := json.MarshalIndent(tree, "", "  ")
-			if e != nil {
-				t.Error(e)
-				ast.ReleaseAST(tree)
-				continue
-			}
 			compact, e := astjson.Marshal(tree)
 			ast.ReleaseAST(tree)
 			if e != nil {
 				t.Error(e)
 				continue
 			}
-			for version, want := range map[int]string{ASTJSONLegacy: string(legacy), astjson.Version: string(compact)} {
-				got, e := ParseJSON(in.SQL, d, version)
-				if e != nil || got != want {
-					t.Errorf("sql=%q dialect=%q version=%d got=%q err=%v want=%q", in.SQL, d, version, got, e, want)
-				}
+			got, e := ParseJSON(in.SQL, d, astjson.Version)
+			if e != nil || got != string(compact) {
+				t.Errorf("sql=%q dialect=%q version=%d got=%q err=%v want=%q", in.SQL, d, astjson.Version, got, e, compact)
 			}
 		}
 	})
-	for _, v := range []int{2, -1} {
+	for _, v := range []int{0, 2, -1} {
 		want := fmt.Sprintf("unsupported AST JSON version %d (supported: 1)", v)
 		if _, err := ParseJSON("SELEC", "", v); err == nil || err.Error() != want {
 			t.Errorf("version %d: got %v want %q", v, err, want)

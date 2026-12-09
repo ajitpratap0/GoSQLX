@@ -16,7 +16,6 @@ package astjson
 
 import (
 	"encoding"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"sync"
@@ -48,7 +47,7 @@ var (
 	astNode       = reflect.TypeFor[ast.Node]()
 	astRoot       = reflect.TypeFor[ast.AST]()
 	literalType   = reflect.TypeFor[ast.LiteralValue]()
-	jsonMarshaler = reflect.TypeFor[json.Marshaler]()
+	jsonMarshaler = reflect.TypeFor[marshaler]()
 	textMarshaler = reflect.TypeFor[encoding.TextMarshaler]()
 	planMu        sync.Mutex
 	planCache     atomic.Pointer[map[reflect.Type]*plan]

@@ -16,6 +16,7 @@ package astjson
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -27,15 +28,14 @@ type nilTextMap map[string]int
 
 func (nilTextMap) MarshalText() ([]byte, error) { return []byte("custom"), nil }
 
+// TestAppend_NilMarshalerContainers checks that a nil container with a
+// marshaler method still reaches the method check instead of encoding as null.
 func TestAppend_NilMarshalerContainers(t *testing.T) {
-	for _, tc := range []struct {
-		value any
-		want  string
-	}{{nilJSONSlice(nil), `{"custom":true}`}, {nilTextMap(nil), `"custom"`}} {
-		out, err := appendValue(nil, reflect.ValueOf(tc.value))
-		if err != nil || string(out) != tc.want {
-			t.Errorf("%T: got %s, %v; want %s", tc.value, out, err, tc.want)
-		}
+	if out, err := appendValue(nil, reflect.ValueOf(nilTextMap(nil))); err != nil || string(out) != `"custom"` {
+		t.Errorf("nilTextMap: got %s, %v; want \"custom\"", out, err)
+	}
+	if out, err := appendValue(nil, reflect.ValueOf(nilJSONSlice(nil))); err == nil || !strings.Contains(err.Error(), "implements json.Marshaler") {
+		t.Errorf("nilJSONSlice: got %s, %v; want the json.Marshaler error", out, err)
 	}
 }
 

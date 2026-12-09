@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main, develop ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, 'release/**' ]
   schedule:
     # Run weekly on Sundays at midnight UTC
     - cron: '0 0 * * 0'

@@ -1,7 +1,7 @@
 {
   "stage": "parse",
   "query": "SELECT id, name FROM users",
-  "parse_ns_per_op": 269,
+  "parse_ns_per_op": 273,
   "hardware": "Apple M4",
   "go_version": "1.27",
   "runs": 20,
@@ -10,6 +10,6 @@
   "sql99_estimate": "~80–85%",
   "dialects": 8,
   "race_conditions": 0,
-  "measured_at": "2026-12-08",
-  "measured_tag": "v1.18.1"
+  "measured_at": "2026-12-09",
+  "measured_tag": "v1.18.2"
 }

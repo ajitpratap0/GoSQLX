@@ -108,11 +108,11 @@ export const BENCH_ENV = {
   goVersion: 'Go 1.27',
   stage: 'parse stage',
   /** Date the PARSE_BENCHMARKS figures were re-measured (ISO). */
-  measuredOn: '2026-12-08',
+  measuredOn: '2026-12-09',
   /** Parse-stage benchmark source file and CI baseline file, as repo paths. */
   benchFile: 'pkg/sql/parser/performance_regression_test.go',
   baselinesFile: 'performance_baselines.json',
-  source: 'BenchmarkPerformanceBaseline, median of 20 runs at v1.18.1, measured 2026-12-08',
+  source: 'BenchmarkPerformanceBaseline, median of 20 runs at v1.18.2, measured 2026-12-09',
   /** Command that reproduces PARSE_BENCHMARKS from a repo checkout (summarise the 20 runs with benchstat). */
   command: "go test -run='^$' -bench=BenchmarkPerformanceBaseline -benchmem -count=20 ./pkg/sql/parser/",
 } as const;
@@ -128,11 +128,11 @@ export interface ParseBenchmark {
 }
 
 export const PARSE_BENCHMARKS: ParseBenchmark[] = [
-  { name: 'Simple SELECT', query: 'SELECT id, name FROM users', nsPerOp: 269, ciBaselineNs: 800 },
-  { name: 'INSERT', query: 'Simple INSERT statement', nsPerOp: 300, ciBaselineNs: 950 },
-  { name: 'CTE', query: 'WITH clause', nsPerOp: 472, ciBaselineNs: 1400 },
-  { name: 'Window Function', query: 'ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)', nsPerOp: 462, ciBaselineNs: 1500 },
-  { name: 'Complex Query', query: 'JOIN, WHERE, ORDER BY, LIMIT', nsPerOp: 913, ciBaselineNs: 2900 },
+  { name: 'Simple SELECT', query: 'SELECT id, name FROM users', nsPerOp: 273, ciBaselineNs: 800 },
+  { name: 'INSERT', query: 'Simple INSERT statement', nsPerOp: 302, ciBaselineNs: 950 },
+  { name: 'CTE', query: 'WITH clause', nsPerOp: 479, ciBaselineNs: 1400 },
+  { name: 'Window Function', query: 'ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)', nsPerOp: 469, ciBaselineNs: 1500 },
+  { name: 'Complex Query', query: 'JOIN, WHERE, ORDER BY, LIMIT', nsPerOp: 933, ciBaselineNs: 2900 },
 ];
 
 export function opsPerSec(nsPerOp: number): number {

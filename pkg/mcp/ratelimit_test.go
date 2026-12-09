@@ -520,7 +520,7 @@ func TestRateLimitMiddleware_SlowBodyTimesOut(t *testing.T) {
 		h, rl := newRateLimitHandler(nil, okHandler, 200*time.Millisecond)
 		defer rl.Close()
 		ln := pipenet.Listen()
-		srv := &http.Server{Handler: h}
+		srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 		go func() { _ = srv.Serve(ln) }()
 
 		conn, err := ln.Dial()

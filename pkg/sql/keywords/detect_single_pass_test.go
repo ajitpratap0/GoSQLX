@@ -15,7 +15,7 @@
 package keywords
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"testing"
@@ -207,15 +207,15 @@ func TestSinglePassDifferential(t *testing.T) {
 	for _, s := range dialectCorpus {
 		checkScores(t, s)
 	}
-	r := rand.New(rand.NewSource(709))
+	r := rand.New(rand.NewPCG(709, 709))
 	alphabet := []byte("abcXYZ09_ ![]:`\xff\xc4\xb1\xc5\xbf")
 	for range 3000 {
-		b := make([]byte, r.Intn(100))
+		b := make([]byte, r.IntN(100))
 		for j := range b {
-			b[j] = alphabet[r.Intn(len(alphabet))]
+			b[j] = alphabet[r.IntN(len(alphabet))]
 		}
 		checkScores(t, string(b))
-		h := frozenHints[r.Intn(len(frozenHints))].pattern
+		h := frozenHints[r.IntN(len(frozenHints))].pattern
 		checkScores(t, string(b)+h+string(b))
 	}
 }

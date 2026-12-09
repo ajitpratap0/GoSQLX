@@ -29,6 +29,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/mark3labs/mcp-go/util"
 
+	"github.com/ajitpratap0/GoSQLX/internal/mcphttp"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -249,6 +250,8 @@ func (s *Server) Start(ctx context.Context) error {
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		// See mcphttp.MaxHeaderValueCount; over-limit requests get 431.
+		MaxHeaderValueCount: mcphttp.MaxHeaderValueCount,
 	}
 
 	stopped := make(chan struct{})  // ListenAndServe has returned

@@ -5,7 +5,7 @@ package transpiler
 
 import (
 	"io/fs"
-	"math/rand"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +48,7 @@ func TestOpsSkipIsSafe(t *testing.T) {
 	if testing.Short() || raceDetector {
 		n = 200
 	}
-	r := rand.New(rand.NewSource(7))
+	r := rand.New(rand.NewPCG(7, 7))
 	for i := 0; i < n; i++ {
 		stmts = append(stmts, vstmt(r))
 	}

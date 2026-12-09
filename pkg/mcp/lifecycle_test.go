@@ -26,15 +26,26 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 // initializeBody is a minimal MCP initialize request.
 const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"lifecycle-test","version":"0"}}}`
 
+// startTestServer serves h on httptest's in-memory network (no loopback
+// socket, usable inside a synctest bubble) and returns the client wired to it
+// and the server's base URL. The server is closed when the test ends.
+func startTestServer(t *testing.T, h http.Handler) (*http.Client, string) {
+	t.Helper()
+	ts := httptest.NewTestServer(t, h)
+	client := ts.Client() // sets ts.URL
+	return client, ts.URL
+}
+
 // postInitialize sends initialize to url and returns the response status and
 // the Mcp-Session-Id header.
-func postInitialize(t *testing.T, url string) (int, string) {
+func postInitialize(t *testing.T, client *http.Client, url string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(initializeBody))
 	if err != nil {
@@ -42,7 +53,7 @@ func postInitialize(t *testing.T, url string) (int, string) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("POST initialize: %v", err)
 	}
@@ -106,27 +117,31 @@ func TestSessionIdleTTL_Value(t *testing.T) {
 // TestServer_SessionSweeperWired proves the TTL reaches the transport: with a
 // tiny TTL the sweeper removes the session's state and says so through the
 // configured logger.
+//
+// It runs in a synctest bubble, so the sweeper's ticker (at least 1s) and the
+// 5s deadline use the fake clock and the test does not wait in real time.
 func TestServer_SessionSweeperWired(t *testing.T) {
-	srv := New(DefaultConfig())
-	srv.sessionIdleTTL = 50 * time.Millisecond
-	rec := &recordingLogger{}
-	srv.transportLogger = rec
-	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+	synctest.Test(t, func(t *testing.T) {
+		srv := New(DefaultConfig())
+		srv.sessionIdleTTL = 50 * time.Millisecond
+		rec := &recordingLogger{}
+		srv.transportLogger = rec
+		t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
+		client, base := startTestServer(t, srv.Handler())
 
-	status, sid := postInitialize(t, ts.URL+"/mcp")
-	if status != http.StatusOK || sid == "" {
-		t.Fatalf("initialize: status %d, session %q", status, sid)
-	}
-	want := "Sweeping expired session: " + sid
-	for deadline := time.Now().Add(5 * time.Second); !rec.contains(want); {
-		if time.Now().After(deadline) {
-			t.Fatalf("session %s was not swept; transport log: %v", sid, rec.lines)
+		status, sid := postInitialize(t, client, base+"/mcp")
+		if status != http.StatusOK || sid == "" {
+			t.Fatalf("initialize: status %d, session %q", status, sid)
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		want := "Sweeping expired session: " + sid
+		for deadline := time.Now().Add(5 * time.Second); !rec.contains(want); {
+			if time.Now().After(deadline) {
+				t.Fatalf("session %s was not swept; transport log: %v", sid, rec.lines)
+			}
+			synctest.Sleep(50 * time.Millisecond)
+		}
+	})
 }
 
 func TestTransportLogger_DropsInfoKeepsErrors(t *testing.T) {
@@ -187,6 +202,7 @@ func TestServer_NoSweeperLeak(t *testing.T) {
 	if after := waitGoroutines(before + 2); after > before+2 {
 		t.Errorf("goroutines grew from %d to %d: session sweeper not stopped", before, after)
 	}
+	checkNoLeaks(t)
 }
 
 func TestServer_Shutdown_Idempotent(t *testing.T) {
@@ -202,9 +218,8 @@ func TestServer_Shutdown_Idempotent(t *testing.T) {
 		}
 	}
 	// A handler obtained before Shutdown keeps serving.
-	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
-	if status, sid := postInitialize(t, ts.URL+"/mcp"); status != http.StatusOK || sid == "" {
+	client, base := startTestServer(t, h)
+	if status, sid := postInitialize(t, client, base+"/mcp"); status != http.StatusOK || sid == "" {
 		t.Errorf("initialize after Shutdown: status %d, session %q", status, sid)
 	}
 }
@@ -236,4 +251,5 @@ func TestServer_Start_PortInUse_ReturnsAndCleansUp(t *testing.T) {
 	if after := waitGoroutines(before + 1); after > before+1 {
 		t.Errorf("goroutines grew from %d to %d after a failed Start", before, after)
 	}
+	checkNoLeaks(t)
 }

@@ -15,7 +15,7 @@
 package tokenizer
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -42,15 +42,15 @@ func TestTokenizer_CommentInlineMatchesReference(t *testing.T) {
 		" ", "  ", "\t", "\r", "\n", "\r\n", "--x\n", "-- y", "/**/", "/* z */",
 		"/*\n*/", "SELECT", "1", "a", ",", "(", ")", ";", "'s'", "x.y",
 	}
-	rng := rand.New(rand.NewSource(1))
+	rng := rand.New(rand.NewPCG(1, 1))
 
 	tkz := GetTokenizer()
 	defer PutTokenizer(tkz)
 
 	for range 20000 {
 		var sb strings.Builder
-		for k := rng.Intn(24); k >= 0; k-- {
-			sb.WriteString(frags[rng.Intn(len(frags))])
+		for k := rng.IntN(24); k >= 0; k-- {
+			sb.WriteString(frags[rng.IntN(len(frags))])
 		}
 		src := sb.String()
 		if _, err := tkz.TokenizeString(src); err != nil {

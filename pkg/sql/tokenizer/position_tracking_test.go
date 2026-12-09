@@ -3,7 +3,7 @@ package tokenizer
 import (
 	"bytes"
 	"context"
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -200,7 +200,7 @@ func TestToSQLPosition_BackwardAndRandomRequests(t *testing.T) {
 				}
 			}
 
-			rng := rand.New(rand.NewSource(1))
+			rng := rand.New(rand.NewPCG(1, 1))
 			order := rng.Perm(len(input) + 1)
 			for _, i := range order {
 				if got, want := tkz.toSQLPosition(Position{Index: i}), naiveLocation(input, i); got != want {

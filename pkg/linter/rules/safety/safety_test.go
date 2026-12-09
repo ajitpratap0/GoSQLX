@@ -15,7 +15,7 @@
 package safety_test
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -407,12 +407,12 @@ func TestSelectIntoOutfile_WithTokensAndAST(t *testing.T) {
 func TestSelectIntoOutfile_RandomEquivalence(t *testing.T) {
 	pieces := []string{"into", "INTO", "Into", " ", "  ", "\t", "outfile", "OUTFILE", "OutFile",
 		"dumpfile", "DUMPFILE", "\u0131", "\u017f", "\xff", "x", "\u00e9", ";", "'"}
-	rng := rand.New(rand.NewSource(562))
+	rng := rand.New(rand.NewPCG(562, 562))
 	rule := safety.NewSelectIntoOutfileRule()
 	for range 20000 {
 		var sb strings.Builder
-		for k := rng.Intn(8) + 1; k > 0; k-- {
-			sb.WriteString(pieces[rng.Intn(len(pieces))])
+		for k := rng.IntN(8) + 1; k > 0; k-- {
+			sb.WriteString(pieces[rng.IntN(len(pieces))])
 		}
 		sql := sb.String()
 		upper := strings.ToUpper(sql)

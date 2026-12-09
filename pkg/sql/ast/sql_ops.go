@@ -69,10 +69,10 @@ func (c *CollateExpression) writeSQL(buf *bytes.Buffer) {
 	name := c.Collation
 	if !c.Quoted {
 		// A programmatically built dotted name: schema.collation.
-		if dot := strings.LastIndexByte(name, '.'); dot > 0 && dot < len(name)-1 {
-			writeQualifiedName(buf, name[:dot])
+		if schema, coll, ok := strings.CutLast(name, "."); ok && schema != "" && coll != "" {
+			writeQualifiedName(buf, schema)
 			buf.WriteByte('.')
-			name = name[dot+1:]
+			name = coll
 		}
 	}
 	writeCollationName(buf, name, c.Quoted)

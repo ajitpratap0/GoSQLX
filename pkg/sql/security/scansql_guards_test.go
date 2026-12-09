@@ -16,7 +16,7 @@ package security
 
 import (
 	"io/fs"
-	"math/rand"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -112,9 +112,9 @@ func TestScanSQLGuardsEquivalence(t *testing.T) {
 	// race-test time).
 	mutator := func(rng *rand.Rand) func(string) string {
 		return func(sql string) string {
-			for n := 1 + rng.Intn(3); n > 0; n-- {
-				at := rng.Intn(len(sql) + 1)
-				sql = sql[:at] + scanSQLGuardSeeds[rng.Intn(len(scanSQLGuardSeeds))] + sql[at:]
+			for n := 1 + rng.IntN(3); n > 0; n-- {
+				at := rng.IntN(len(sql) + 1)
+				sql = sql[:at] + scanSQLGuardSeeds[rng.IntN(len(scanSQLGuardSeeds))] + sql[at:]
 			}
 			return sql
 		}
@@ -127,7 +127,8 @@ func TestScanSQLGuardsEquivalence(t *testing.T) {
 		for shard := range shards {
 			t.Run(name+"/"+strconv.Itoa(shard), func(t *testing.T) {
 				t.Parallel()
-				mutate := mutator(rand.New(rand.NewSource(int64(7 + seed*shards + shard))))
+				pcgSeed := uint64(7 + seed*shards + shard)
+				mutate := mutator(rand.New(rand.NewPCG(pcgSeed, pcgSeed)))
 				for i := shard; i < len(files); i += shards {
 					check(t, files[i])
 					check(t, mutate(files[i]))
@@ -158,12 +159,13 @@ func TestScanSQLGuardsEquivalence(t *testing.T) {
 	for shard := range shards {
 		t.Run("random/"+strconv.Itoa(shard), func(t *testing.T) {
 			t.Parallel()
-			rng := rand.New(rand.NewSource(int64(100 + shard)))
+			pcgSeed := uint64(100 + shard)
+			rng := rand.New(rand.NewPCG(pcgSeed, pcgSeed))
 			mutate := mutator(rng)
 			for i := shard; i < randomCases; i += shards {
 				var sql strings.Builder
-				for n := rng.Intn(14); n > 0; n-- {
-					sql.WriteString(alphabet[rng.Intn(len(alphabet))])
+				for n := rng.IntN(14); n > 0; n-- {
+					sql.WriteString(alphabet[rng.IntN(len(alphabet))])
 				}
 				input := sql.String()
 				// Include both random inputs and mutations throughout the seeded sample.

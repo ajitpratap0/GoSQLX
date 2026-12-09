@@ -22,7 +22,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -51,7 +50,7 @@ func (b *syncBuffer) String() string {
 
 // mcpRequest sends method to url with an optional Mcp-Session-Id header and
 // returns the status code and body.
-func mcpRequest(t *testing.T, method, url, sessionID, body string) (int, string) {
+func mcpRequest(t *testing.T, client *http.Client, method, url, sessionID, body string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(method, url, strings.NewReader(body))
 	if err != nil {
@@ -62,7 +61,7 @@ func mcpRequest(t *testing.T, method, url, sessionID, body string) (int, string)
 	if sessionID != "" {
 		req.Header.Set("Mcp-Session-Id", sessionID)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("%s: %v", method, err)
 	}
@@ -98,26 +97,25 @@ func TestNewSessionIdManager_KeepsNoTerminatedSet(t *testing.T) {
 func TestServer_CreateTerminateCyclesRetainNothing(t *testing.T) {
 	srv := New(DefaultConfig())
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
-	url := ts.URL + "/mcp"
+	client, base := startTestServer(t, srv.Handler())
+	url := base + "/mcp"
 
 	const cycles = 500
 	var first string
 	for i := 0; i < cycles; i++ {
-		status, sid := postInitialize(t, url)
+		status, sid := postInitialize(t, client, url)
 		if status != http.StatusOK || sid == "" {
 			t.Fatalf("cycle %d initialize: status %d, session %q", i, status, sid)
 		}
 		if first == "" {
 			first = sid
 		}
-		if status, body := mcpRequest(t, http.MethodDelete, url, sid, ""); status != http.StatusOK {
+		if status, body := mcpRequest(t, client, http.MethodDelete, url, sid, ""); status != http.StatusOK {
 			t.Fatalf("cycle %d DELETE: status %d, body %q", i, status, body)
 		}
 	}
 
-	status, body := mcpRequest(t, http.MethodPost, url, first, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	status, body := mcpRequest(t, client, http.MethodPost, url, first, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
 	if status != http.StatusOK {
 		t.Errorf("ping with terminated session ID: status %d, body %q; want 200 "+
 			"(a 404 means the transport records terminated IDs, which grows without bound)", status, body)
@@ -189,22 +187,21 @@ func TestServer_SessionIDsNotLoggedEndToEnd(t *testing.T) {
 	srv := New(DefaultConfig())
 	srv.transportLogger = transportLogger{logger: log.New(logBuf, "", 0)}
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
-	url := ts.URL + "/mcp"
+	client, base := startTestServer(t, srv.Handler())
+	url := base + "/mcp"
 
-	status, sid := postInitialize(t, url)
+	status, sid := postInitialize(t, client, url)
 	if status != http.StatusOK || sid == "" {
 		t.Fatalf("initialize: status %d, session %q", status, sid)
 	}
 	const forged = "client-forged-session-id"
 	samplingResponse := `{"jsonrpc":"2.0","id":7,"result":{"role":"assistant"}}`
 	for _, id := range []string{sid, forged} {
-		if status, _ := mcpRequest(t, http.MethodPost, url, id, samplingResponse); status == http.StatusOK {
+		if status, _ := mcpRequest(t, client, http.MethodPost, url, id, samplingResponse); status == http.StatusOK {
 			t.Fatalf("sampling response for %q unexpectedly accepted", id)
 		}
 	}
-	if status, _ := mcpRequest(t, http.MethodDelete, url, sid, ""); status != http.StatusOK {
+	if status, _ := mcpRequest(t, client, http.MethodDelete, url, sid, ""); status != http.StatusOK {
 		t.Fatalf("DELETE: status %d", status)
 	}
 

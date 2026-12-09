@@ -422,8 +422,8 @@ func (c *metadataCollector) addColumn(table, name string, want extractKind, alia
 		// A multi-part reference (db.t.col) carries "db.t" as its qualifier;
 		// split it at the last dot so the column's Schema/Table match
 		// ExtractTablesQualified's {Schema: "db", Name: "t"} for table db.t.
-		if dot := strings.LastIndexByte(table, '.'); dot >= 0 {
-			q.Schema, q.Table = table[:dot], table[dot+1:]
+		if schema, tbl, ok := strings.CutLast(table, "."); ok {
+			q.Schema, q.Table = schema, tbl
 		}
 		c.columnsQualified[q] = struct{}{}
 	}

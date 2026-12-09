@@ -1055,8 +1055,8 @@ func (s *Scanner) scanFunctionCall(fn *ast.FunctionCall, result *ScanResult) {
 	// DBMS_LOCK.SLEEP(5), UTL_HTTP.REQUEST(...)) is matched on its last part,
 	// and on its qualifiers for the package-level dangerous names.
 	baseName, qualifiers := funcName, ""
-	if i := strings.LastIndexByte(funcName, '.'); i >= 0 {
-		baseName, qualifiers = funcName[i+1:], funcName[:i]
+	if q, b, ok := strings.CutLast(funcName, "."); ok {
+		baseName, qualifiers = b, q
 	}
 
 	if timeBasedFuncNames[baseName] {

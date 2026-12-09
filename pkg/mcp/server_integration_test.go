@@ -16,27 +16,27 @@ package mcp
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	mcpserver "github.com/mark3labs/mcp-go/server"
 )
 
-func newTestHTTPServer(t *testing.T, authToken string) *httptest.Server {
+// newTestHTTPServer serves the auth-wrapped transport on httptest's
+// in-memory network and returns its client and base URL.
+func newTestHTTPServer(t *testing.T, authToken string) (*http.Client, string) {
 	t.Helper()
 	cfg := &Config{Host: "127.0.0.1", Port: 8080, AuthToken: authToken}
 	srv := New(cfg)
 	streamSrv := mcpserver.NewStreamableHTTPServer(srv.mcpSrv)
 	wrapped := BearerAuthMiddleware(cfg, streamSrv)
-	return httptest.NewServer(wrapped)
+	return startTestServer(t, wrapped)
 }
 
 func TestIntegration_AuthRequired_NoToken(t *testing.T) {
-	ts := newTestHTTPServer(t, "secret-token")
-	defer ts.Close()
+	client, base := newTestHTTPServer(t, "secret-token")
 
-	resp, err := http.Post(ts.URL+"/mcp", "application/json", strings.NewReader(`{}`))
+	resp, err := client.Post(base+"/mcp", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
@@ -47,13 +47,12 @@ func TestIntegration_AuthRequired_NoToken(t *testing.T) {
 }
 
 func TestIntegration_AuthRequired_WrongToken(t *testing.T) {
-	ts := newTestHTTPServer(t, "secret-token")
-	defer ts.Close()
+	client, base := newTestHTTPServer(t, "secret-token")
 
-	req, _ := http.NewRequest("POST", ts.URL+"/mcp", strings.NewReader(`{}`))
+	req, _ := http.NewRequest("POST", base+"/mcp", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer wrong-token")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
@@ -64,13 +63,12 @@ func TestIntegration_AuthRequired_WrongToken(t *testing.T) {
 }
 
 func TestIntegration_AuthRequired_ValidToken(t *testing.T) {
-	ts := newTestHTTPServer(t, "secret-token")
-	defer ts.Close()
+	client, base := newTestHTTPServer(t, "secret-token")
 
-	req, _ := http.NewRequest("POST", ts.URL+"/mcp", strings.NewReader(`{}`))
+	req, _ := http.NewRequest("POST", base+"/mcp", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer secret-token")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
@@ -81,10 +79,9 @@ func TestIntegration_AuthRequired_ValidToken(t *testing.T) {
 }
 
 func TestIntegration_NoAuth_RequestPassesThrough(t *testing.T) {
-	ts := newTestHTTPServer(t, "")
-	defer ts.Close()
+	client, base := newTestHTTPServer(t, "")
 
-	resp, err := http.Post(ts.URL+"/mcp", "application/json", strings.NewReader(`{}`))
+	resp, err := client.Post(base+"/mcp", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
@@ -95,10 +92,9 @@ func TestIntegration_NoAuth_RequestPassesThrough(t *testing.T) {
 }
 
 func TestIntegration_AuthRequired_GETAlsoBlocked(t *testing.T) {
-	ts := newTestHTTPServer(t, "secret-token")
-	defer ts.Close()
+	client, base := newTestHTTPServer(t, "secret-token")
 
-	resp, err := http.Get(ts.URL + "/mcp")
+	resp, err := client.Get(base + "/mcp")
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}

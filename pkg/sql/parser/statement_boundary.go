@@ -120,6 +120,9 @@ func (p *Parser) implicitStartAt(i int) bool {
 		if _, ok := p.batchSeparatorEnd(i); ok {
 			return true
 		}
+		if p.isTSQLLabelAt(i) {
+			return p.startsNewStatement(i, i-1)
+		}
 		word := p.utilityWord(i)
 		if !implicitStartWords[word] || !p.startsNewStatement(i, i-1) {
 			return false
@@ -184,6 +187,7 @@ var tsqlStatementWords = map[string]bool{
 	"GOTO": true, "BREAK": true, "CONTINUE": true, "TRUNCATE": true, "MERGE": true,
 	"INSERT": true, "UPDATE": true, "DELETE": true, "SELECT": true, "CREATE": true,
 	"ALTER": true, "DROP": true,
+	"OPEN": true, "FETCH": true, "CLOSE": true, "DEALLOCATE": true,
 }
 
 // isTSQLStatementStart reports whether the current token is a T-SQL word
@@ -195,7 +199,7 @@ func (p *Parser) isTSQLStatementStart() bool {
 
 // isTSQLStatementStartAt is isTSQLStatementStart in the SQL Server dialect.
 func (p *Parser) isTSQLStatementStartAt() bool {
-	if tsqlStatementWords[p.utilityWord(p.currentPos)] {
+	if p.isTSQLLabelAt(p.currentPos) || tsqlStatementWords[p.utilityWord(p.currentPos)] {
 		return true
 	}
 	_, ok := p.batchSeparatorEnd(p.currentPos)

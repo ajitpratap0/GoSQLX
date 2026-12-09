@@ -40,6 +40,8 @@ var implicitEndLeaders = map[string]bool{
 	"SET": true, "USE": true,
 	"PRINT": true, "EXEC": true, "EXECUTE": true, "THROW": true, "RAISERROR": true,
 	"WAITFOR": true, "DBCC": true, "DECLARE": true, "RETURN": true,
+	"OPEN": true, "FETCH": true, "CLOSE": true, "DEALLOCATE": true,
+	"BREAK": true, "CONTINUE": true, "GOTO": true,
 }
 
 // implicitStartWords lists the words that begin a statement in T-SQL.
@@ -50,6 +52,8 @@ var implicitStartWords = map[string]bool{
 	"WHILE": true, "BEGIN": true, "PRINT": true, "THROW": true, "RAISERROR": true,
 	"WAITFOR": true, "RETURN": true, "USE": true, "DBCC": true, "COMMIT": true,
 	"ROLLBACK": true, "GRANT": true, "REVOKE": true, "DENY": true,
+	"OPEN": true, "FETCH": true, "CLOSE": true, "DEALLOCATE": true,
+	"BREAK": true, "CONTINUE": true, "GOTO": true,
 }
 
 // implicitPolicy says where a statement kept verbatim may end without a ';'.
@@ -240,6 +244,9 @@ func (p *Parser) startsNewStatement(i, start int) bool {
 	if i <= start {
 		return false
 	}
+	if p.isTSQLLabelAt(i) {
+		return p.startsStatementInContext(i, "LABEL")
+	}
 	word := p.utilityWord(i)
 	if word == "" || !implicitStartWords[word] {
 		return false
@@ -258,7 +265,29 @@ func (p *Parser) startsStatementInContext(i int, word string) bool {
 		// t.update, SET @x = select-like word: a name, not a keyword.
 		return false
 	}
-	switch p.utilityWord(i - 1) {
+	previous := p.utilityWord(i - 1)
+	switch word {
+	case "OPEN", "FETCH", "CLOSE", "DEALLOCATE":
+		if !p.IsSQLServer() {
+			break
+		}
+		// Cursor declarations keep their SELECT verbatim. These words
+		// remain names where the query expects one, and FETCH after
+		// OFFSET ... ROWS belongs to the query's pagination clause.
+		if danglingWords[previous] || tsqlCursorOperandOperators[prev.Token.Value] {
+			return false
+		}
+		switch previous {
+		case "SELECT", "DISTINCT", "ALL", "JOIN", "HAVING":
+			return false
+		case "ROW", "ROWS":
+			next := p.utilityWord(i + 1)
+			if word == "FETCH" && (next == "FIRST" || next == "NEXT") {
+				return false
+			}
+		}
+	}
+	switch previous {
 	case "ALL", "DISTINCT":
 		// UNION ALL SELECT; NOCHECK CONSTRAINT ALL ends an ALTER TABLE.
 		if word == "SELECT" || word == "WITH" {
@@ -309,6 +338,14 @@ func (p *Parser) startsStatementInContext(i int, word string) bool {
 		return p.utilityWord(i+2) == "AS"
 	}
 	return true
+}
+
+// tsqlCursorOperandOperators precede an operand rather than a new cursor
+// statement in a query kept verbatim by DECLARE.
+var tsqlCursorOperandOperators = map[string]bool{
+	",": true, "+": true, "-": true, "*": true, "/": true, "%": true,
+	"<": true, ">": true, "<=": true, ">=": true, "<>": true, "!=": true,
+	"&": true, "|": true, "^": true, "~": true, "||": true,
 }
 
 // markImplicitEnd records that the statement ending at token index end was

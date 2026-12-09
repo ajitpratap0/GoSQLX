@@ -75,6 +75,14 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 	if !p.atStatementBoundary() {
 		return nil, false, nil
 	}
+	if p.IsSQLServer() && p.isTSQLLabelAt(p.currentPos) {
+		pos := p.currentLocation()
+		end := p.currentPos + 2
+		text := p.renderTokenRange(p.currentPos, end)
+		p.seek(end)
+		p.markImplicitEnd(end)
+		return &ast.UtilityStatement{Kind: "LABEL", Text: text, Pos: pos}, true, nil
+	}
 	word := p.utilityWord(p.currentPos)
 	if word == "" {
 		return nil, false, nil
@@ -146,7 +154,8 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 			return nil, false, nil
 		}
 		return p.parseTSQLConditional(word)
-	case "PRINT", "THROW", "RAISERROR", "DENY", "WAITFOR", "DBCC", "BULK", "EXEC", "RETURN", "REVERT":
+	case "PRINT", "THROW", "RAISERROR", "DENY", "WAITFOR", "DBCC", "BULK", "EXEC", "RETURN", "REVERT",
+		"OPEN", "FETCH", "CLOSE", "BREAK", "CONTINUE", "GOTO":
 		if p.dialect != string(keywords.DialectSQLServer) {
 			return nil, false, nil
 		}
@@ -287,6 +296,17 @@ var utilityDialects = map[string]alterDialects{
 func (p *Parser) atStatementBoundary() bool {
 	return p.currentPos == 0 || p.tokens[p.currentPos-1].Token.Type == models.TokenTypeSemicolon ||
 		p.currentPos == p.implicitEnd-1
+}
+
+// isTSQLLabelAt reports whether the tokens at index i are a SQL Server label
+// definition: an identifier followed by a single colon. Other dialects use
+// that shape for other things (Snowflake v:field, PostgreSQL a[i:j]), so it
+// is never a label outside SQL Server. Callers decide whether a statement
+// can start there.
+func (p *Parser) isTSQLLabelAt(i int) bool {
+	return p.IsSQLServer() && i >= 0 && i+1 < len(p.tokens) &&
+		p.tokens[i].Token.Type == models.TokenTypeIdentifier &&
+		p.tokens[i+1].Token.Type == models.TokenTypeColon
 }
 
 // beginIsBlock reports whether BEGIN opens a procedural block rather than a
@@ -491,6 +511,7 @@ func (p *Parser) seek(i int) {
 var standaloneUtility = map[string]bool{
 	"VACUUM": true, "ANALYZE": true, "REINDEX": true, "CLUSTER": true,
 	"CHECKPOINT": true, "THROW": true, "RETURN": true, "REVERT": true,
+	"BREAK": true, "CONTINUE": true,
 }
 
 // parseVerbatimArgs is parseVerbatimStatement for a keyword that needs

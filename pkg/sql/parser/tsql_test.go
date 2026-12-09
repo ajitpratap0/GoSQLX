@@ -609,3 +609,178 @@ func TestPivotIdentifierInNonTSQLDialects(t *testing.T) {
 		})
 	}
 }
+
+func TestTSQLCursorLoopLabel(t *testing.T) {
+	cases := []struct {
+		sql   string
+		kinds []string
+		texts []string
+	}{
+		{"OPEN c; FETCH NEXT FROM c INTO @id; CLOSE c; DEALLOCATE c;", []string{"OPEN", "FETCH", "CLOSE", "DEALLOCATE"}, []string{"OPEN c", "FETCH NEXT FROM c INTO @id", "CLOSE c", "DEALLOCATE c"}},
+		{"FETCH ABSOLUTE 5 FROM GLOBAL c INTO @a, @b;", []string{"FETCH"}, nil},
+		{"FETCH c;", []string{"FETCH"}, nil},
+		{"DECLARE c CURSOR FOR SELECT id FROM t ORDER BY id OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY OPEN c", []string{"DECLARE", "OPEN"}, []string{"DECLARE c CURSOR FOR SELECT id FROM t ORDER BY id OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY", "OPEN c"}},
+		{"DECLARE c CURSOR FOR SELECT open FROM close;", []string{"DECLARE"}, []string{"DECLARE c CURSOR FOR SELECT open FROM close"}},
+		{"DECLARE c CURSOR FOR SELECT DISTINCT open FROM t", []string{"DECLARE"}, []string{"DECLARE c CURSOR FOR SELECT DISTINCT open FROM t"}},
+		{"DECLARE c CURSOR FOR SELECT id + open FROM t", []string{"DECLARE"}, []string{"DECLARE c CURSOR FOR SELECT id + open FROM t"}},
+		{"DECLARE c CURSOR FOR SELECT id FROM t WHERE close > 0", []string{"DECLARE"}, []string{"DECLARE c CURSOR FOR SELECT id FROM t WHERE close > 0"}},
+		{"DECLARE c CURSOR FOR SELECT id, open FROM t ORDER BY open OPEN c", []string{"DECLARE", "OPEN"}, nil},
+		{"oPeN c; fEtCh c; cLoSe c; bReAk; cOnTiNuE; gOtO Lbl; Lbl:", []string{"OPEN", "FETCH", "CLOSE", "BREAK", "CONTINUE", "GOTO", "LABEL"}, []string{"oPeN c", "fEtCh c", "cLoSe c", "bReAk", "cOnTiNuE", "gOtO Lbl", "Lbl:"}},
+		{"FETCH PRIOR FROM c; FETCH FIRST FROM c; FETCH LAST FROM c; FETCH RELATIVE -2 FROM c;", []string{"FETCH", "FETCH", "FETCH", "FETCH"}, nil},
+		{"WHILE @@FETCH_STATUS = 0 BEGIN FETCH NEXT FROM c INTO @id; IF @id > 10 BREAK; CONTINUE; END", []string{"WHILE"}, nil},
+		{"lbl: PRINT 1; GOTO lbl;", []string{"LABEL", "PRINT", "GOTO"}, []string{"lbl:", "PRINT 1", "GOTO lbl"}},
+		{"DECLARE c CURSOR FOR SELECT id FROM t\nOPEN c\nFETCH NEXT FROM c INTO @id\nWHILE @@FETCH_STATUS = 0\nBEGIN\nPRINT @id\nFETCH NEXT FROM c INTO @id\nEND\nCLOSE c\nDEALLOCATE c", []string{"DECLARE", "OPEN", "FETCH", "WHILE", "CLOSE", "DEALLOCATE"}, nil},
+		{"BREAK", []string{"BREAK"}, nil},
+		{"CONTINUE", []string{"CONTINUE"}, nil},
+		{"PRINT 1 lbl_2: GOTO lbl_2", []string{"PRINT", "LABEL", "GOTO"}, nil},
+		{"label_with_more_than_sixteen_characters: PRINT 1", []string{"LABEL", "PRINT"}, nil},
+		{"IF @x = 1 BREAK ELSE CONTINUE PRINT 2", []string{"IF", "PRINT"}, nil},
+		{"WHILE @x = 1 FETCH NEXT FROM c INTO @id CLOSE c", []string{"WHILE", "CLOSE"}, nil},
+		{"BEGIN TRY OPEN c FETCH c CLOSE c END TRY BEGIN CATCH DEALLOCATE c GOTO done END CATCH done:", []string{"BEGIN", "LABEL"}, nil},
+		{"SELECT id FROM t OPEN c CLOSE c DEALLOCATE c", []string{"SELECT", "OPEN", "CLOSE", "DEALLOCATE"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.sql, func(t *testing.T) {
+			tree, err := ParseWithDialect(tc.sql, keywords.DialectSQLServer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ast.ReleaseAST(tree)
+			if len(tree.Statements) != len(tc.kinds) {
+				t.Fatalf("got %d statements, want %d", len(tree.Statements), len(tc.kinds))
+			}
+			for i, kind := range tc.kinds {
+				if kind == "SELECT" {
+					if _, ok := tree.Statements[i].(*ast.SelectStatement); !ok {
+						t.Fatalf("statement %d: got %T", i, tree.Statements[i])
+					}
+					continue
+				}
+				stmt, ok := tree.Statements[i].(*ast.UtilityStatement)
+				if !ok {
+					t.Fatalf("statement %d: got %T", i, tree.Statements[i])
+				}
+				if stmt.Kind != kind {
+					t.Errorf("statement %d: kind %q, want %q", i, stmt.Kind, kind)
+				}
+				if tc.texts != nil && stmt.SQL() != tc.texts[i] {
+					t.Errorf("SQL = %q, want %q", stmt.SQL(), tc.texts[i])
+				}
+				round, err := ParseWithDialect(stmt.SQL(), keywords.DialectSQLServer)
+				if err != nil {
+					t.Fatalf("round trip %q: %v", stmt.SQL(), err)
+				}
+				if len(round.Statements) != 1 {
+					t.Fatalf("round trip count = %d", len(round.Statements))
+				}
+				roundStmt, ok := round.Statements[0].(*ast.UtilityStatement)
+				if !ok || roundStmt.Kind != kind || roundStmt.SQL() != stmt.SQL() {
+					t.Errorf("round trip changed %q", stmt.SQL())
+				}
+				ast.ReleaseAST(round)
+			}
+		})
+	}
+}
+
+func TestTSQLCursorNamesAndOffsetFetch(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT * FROM t ORDER BY id OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY;",
+		"SELECT [open], [fetch] FROM [close]",
+		"SELECT 1::int",
+		"SELECT open FROM close",
+		"SELECT t.open FROM close AS t",
+	} {
+		t.Run(sql, func(t *testing.T) {
+			tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ast.ReleaseAST(tree)
+			if len(tree.Statements) != 1 {
+				t.Fatalf("got %d statements", len(tree.Statements))
+			}
+			if _, ok := tree.Statements[0].(*ast.SelectStatement); !ok {
+				t.Fatalf("got %T", tree.Statements[0])
+			}
+		})
+	}
+}
+
+func TestTSQLCursorLoopLabelOtherDialects(t *testing.T) {
+	for _, dialect := range []keywords.SQLDialect{"", keywords.DialectPostgreSQL, keywords.DialectMySQL} {
+		for _, sql := range []string{"OPEN c", "FETCH c", "CLOSE c", "BREAK", "CONTINUE", "GOTO x", "lbl: SELECT 1"} {
+			t.Run(string(dialect)+"/"+sql, func(t *testing.T) {
+				tree, err := ParseWithDialect(sql, dialect)
+				if tree != nil {
+					defer ast.ReleaseAST(tree)
+				}
+				assertUtilityExpectedError(t, err, "statement")
+			})
+		}
+	}
+}
+
+func TestTSQLLabelColonIsolation(t *testing.T) {
+	for _, sql := range []string{"lbl:: SELECT 1", "SELECT x: y", "SELECT :id"} {
+		t.Run(sql, func(t *testing.T) {
+			tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+			if tree != nil {
+				defer ast.ReleaseAST(tree)
+			}
+			if err == nil {
+				t.Fatal("expected a syntax error away from a label boundary")
+			}
+		})
+	}
+}
+
+func TestTSQLCursorLoopControlBodies(t *testing.T) {
+	for _, body := range []string{"OPEN c", "FETCH c", "CLOSE c", "DEALLOCATE c", "BREAK", "CONTINUE", "GOTO done", "done:"} {
+		for _, prefix := range []string{"IF @x = 1 ", "WHILE @x = 1 "} {
+			t.Run(prefix+body, func(t *testing.T) {
+				tree, err := ParseWithDialect(prefix+body+" PRINT 2", keywords.DialectSQLServer)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer ast.ReleaseAST(tree)
+				if len(tree.Statements) != 2 {
+					t.Fatalf("got %d statements, want 2", len(tree.Statements))
+				}
+				stmt, ok := tree.Statements[0].(*ast.UtilityStatement)
+				if !ok || stmt.SQL() != prefix+body {
+					t.Fatalf("body did not end before PRINT: %#v", tree.Statements[0])
+				}
+			})
+		}
+	}
+}
+
+// TestTSQLLabel_OtherDialectsKeepColon pins that the T-SQL label rule
+// (identifier followed by ':') applies only in SQL Server: elsewhere the same
+// token shape is semi-structured access or an array slice.
+func TestTSQLLabel_OtherDialectsKeepColon(t *testing.T) {
+	cases := []struct {
+		dialect keywords.SQLDialect
+		sql     string
+	}{
+		{keywords.DialectSnowflake, "SELECT v:name, v:addr.city FROM t"},
+		{keywords.DialectPostgreSQL, "SELECT arr[lo:hi], arr[1:2] FROM t"},
+		{keywords.DialectMySQL, "SELECT a FROM t"},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.dialect), func(t *testing.T) {
+			tree, err := ParseWithDialect(tc.sql, tc.dialect)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			defer ast.ReleaseAST(tree)
+			if n := len(tree.Statements); n != 1 {
+				t.Fatalf("got %d statements, want 1", n)
+			}
+			if _, ok := tree.Statements[0].(*ast.SelectStatement); !ok {
+				t.Fatalf("got %T, want *ast.SelectStatement", tree.Statements[0])
+			}
+		})
+	}
+}

@@ -1,0 +1,67 @@
+{
+  "command": "parse",
+  "input": {
+    "type": "query",
+    "files": [
+      "q\u003c1\u003e\u0026.sql"
+    ],
+    "count": 1
+  },
+  "status": "success",
+  "results": {
+    "ast": {
+      "type": "AST",
+      "statements": [
+        {
+          "type": "SelectStatement",
+          "details": {
+            "columns": 2,
+            "cte_count": 1,
+            "has_distinct": true,
+            "has_from": true,
+            "has_group_by": true,
+            "has_limit": true,
+            "has_order_by": true,
+            "has_where": true,
+            "has_with": true
+          }
+        },
+        {
+          "type": "InsertStatement",
+          "details": {
+            "has_columns": true,
+            "has_table": true,
+            "has_values": true
+          }
+        },
+        {
+          "type": "UpdateStatement",
+          "details": {
+            "has_table": true,
+            "has_where": true,
+            "set_count": 1
+          }
+        },
+        {
+          "type": "DeleteStatement",
+          "details": {
+            "has_table": true,
+            "has_where": false
+          }
+        }
+      ],
+      "statement_count": 4
+    },
+    "token_count": 65,
+    "metadata": {
+      "parser_version": "2.0.0-alpha",
+      "sql_compliance": "~80-85% SQL-99",
+      "features": [
+        "CTEs",
+        "Window Functions",
+        "JOINs",
+        "Set Operations"
+      ]
+    }
+  }
+}

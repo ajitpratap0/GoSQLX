@@ -58,6 +58,7 @@ func assertOneStatementPerPiece(t *testing.T, label, sql, dialect string) {
 var multiStatementPieces = map[string]string{
 	"tsql end then if without semicolon":       "T-SQL needs no ';' between statements",
 	"go not alone on line":                     "GO is an alias there, and T-SQL needs no ';'",
+	"go identifier prefix":                     "GOTO is not GO, and T-SQL needs no ';' before it",
 	"delimiter lowercase and double semicolon": "the client sends SELECT 1; SELECT 2 as one batch",
 }
 

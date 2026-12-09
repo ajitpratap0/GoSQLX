@@ -31,6 +31,10 @@ import (
 // This version tracks feature releases and compatibility.
 // Format: MAJOR.MINOR.PATCH (Semantic Versioning 2.0.0)
 //
+// Version 1.18.2 includes:
+//   - SQL Server cursor OPEN/FETCH/CLOSE/DEALLOCATE, BREAK/CONTINUE, GOTO and labels parse
+//   - MCP container image and pygosqlx wheels built with Go 1.26.12 security fixes
+//
 // Version 1.18.1 includes:
 //   - Tokenizer, parser and AST pools aligned to their own cache lines
 //   - MCP server published as a multi-arch image on ghcr.io/ajitpratap0/gosqlx-mcp

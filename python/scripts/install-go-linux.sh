@@ -8,9 +8,9 @@
 # linux-amd64 and linux-arm64 "archive" files).
 set -euo pipefail
 
-GO_VERSION="1.26.10"
-GO_SHA256_AMD64="ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5"
-GO_SHA256_ARM64="3f4227ce7b206a513e794f1393adb473a07b46e94d18bd15d1c684bbb7319797"
+GO_VERSION="1.26.12"
+GO_SHA256_AMD64="625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f"
+GO_SHA256_ARM64="f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428"
 
 case "$(uname -m)" in
   x86_64) arch=amd64; sha="$GO_SHA256_AMD64" ;;

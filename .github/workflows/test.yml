@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main, develop ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, 'release/**' ]
   # Nightly full matrix, including macOS, which pull requests skip.
   schedule:
     - cron: '23 3 * * *'

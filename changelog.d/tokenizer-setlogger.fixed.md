@@ -1,0 +1,1 @@
+- Fix `Tokenizer.SetLogger`, which never logged: `Tokenize` reset the tokenizer first and cleared the logger. The logger now persists across `Tokenize` and `Reset` calls, like the dialect, and `PutTokenizer` clears it.

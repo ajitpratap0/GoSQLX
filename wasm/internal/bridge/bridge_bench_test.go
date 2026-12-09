@@ -15,7 +15,6 @@
 package bridge
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -38,7 +37,7 @@ var wasmBenchQueries = []struct{ name, sql string }{
 // drives them, including the JSON encoding of the response. It runs natively
 // (go test -bench WASMBridge ./wasm/internal/bridge) and, for the real engine,
 // under Node via scripts/perf/wasm-bench.sh.
-// parse measures the AST JSON v1 path the site uses from v1.18.
+// parse measures the AST JSON v1 path used by the playground.
 func BenchmarkWASMBridge(b *testing.B) {
 	ops := []struct {
 		name string
@@ -49,28 +48,25 @@ func BenchmarkWASMBridge(b *testing.B) {
 			return len(out), err
 		}},
 		{"validate", func(s string) (int, error) {
-			// Validate returns no encoded payload.
-			return 0, Validate(s, "")
+			err := Validate(s, "")
+			return len(ValidateJSON(err)), err
 		}},
 		{"lint", func(s string) (int, error) {
 			r := Lint(s, "")
 			if r.ParseError != "" || r.Error != "" {
 				return 0, fmt.Errorf("lint error: parse=%q error=%q", r.ParseError, r.Error)
 			}
-			out, err := json.MarshalIndent(r, "", "  ")
-			return len(out), err
+			return len(LintJSON(r)), nil
 		}},
 		{"format", func(s string) (int, error) {
 			r := Format(s, "")
 			if r.Error != "" {
 				return 0, fmt.Errorf("format error: %s", r.Error)
 			}
-			out, err := json.MarshalIndent(r, "", "  ")
-			return len(out), err
+			return len(TextJSON(r)), nil
 		}},
 		{"highlight", func(s string) (int, error) {
-			out, err := json.Marshal(Highlight(s, ""))
-			return len(out), err
+			return len(HighlightJSON(Highlight(s, ""))), nil
 		}},
 	}
 	for _, op := range ops {

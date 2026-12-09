@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -319,9 +318,9 @@ type Tokenizer struct {
 	// explicitly: the default PostgreSQL keyword set still decodes the
 	// escapes every backslash-escaping dialect agrees on, and rejects the
 	// rest instead of guessing their meaning.
-	strEscape sqldialect.StringEscape
-	logger    *slog.Logger     // Optional structured logger for verbose tracing
-	Comments  []models.Comment // Comments captured during tokenization
+	strEscape  sqldialect.StringEscape
+	traceToken func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
+	Comments   []models.Comment            // Comments captured during tokenization
 
 	// emitted is the number of tokens produced so far by the current call.
 	// Together with len(Comments) it is checked against MaxTokens.
@@ -729,12 +728,8 @@ func (t *Tokenizer) tokenize(ctx context.Context, input []byte, src string, have
 			} else {
 				tw.End = t.locSlow(idx)
 			}
-			if t.logger != nil && t.logger.Enabled(context.Background(), slog.LevelDebug) {
-				t.logger.LogAttrs(context.Background(), slog.LevelDebug, "token",
-					slog.String("type", fmt.Sprintf("%T", tw.Token)),
-					slog.Int("start_line", int(tw.Start.Line)),
-					slog.Int("start_col", int(tw.Start.Column)),
-				)
+			if t.traceToken != nil {
+				t.traceToken(tw)
 			}
 		}
 	}()

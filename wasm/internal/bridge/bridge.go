@@ -25,7 +25,7 @@
 // website's typecheck. Changing a tag is a breaking change for the website and
 // must be mirrored there.
 //
-// ParseJSON supports legacy JSON and the versioned AST JSON v1 contract
+// ParseJSON supports the versioned AST JSON v1 contract
 // specified by internal/astjson.
 package bridge
 

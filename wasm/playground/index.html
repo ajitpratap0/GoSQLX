@@ -111,7 +111,8 @@ function run() {
       } else if (parsed.valid === false) {
         out.innerHTML = '<span class="error">✗ Invalid: ' + escapeHtml(parsed.error) + '</span>';
       } else {
-        out.textContent = result;
+        // Responses are compact JSON; indent them for reading.
+        out.textContent = JSON.stringify(parsed, null, 2);
       }
     } catch {
       // Not JSON (e.g., formatted SQL)

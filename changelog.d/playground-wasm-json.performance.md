@@ -1,4 +1,3 @@
 - Shrink the playground WASM by keeping the `encoding/json` encoding and decoding engine out of the binary. With Go 1.27.5, the gzipped binary falls from 3,382,041 to 3,001,503 bytes (−11%; 13.78 MB to 12.19 MB raw), smaller than the Go 1.26.12 build it replaces.
-  - The playground and the homepage demo request AST JSON v1, and `gosqlxParse` without a version now returns v1. The legacy indented output announced as transitional in v1.18.0 is removed; version 0 is rejected.
-  - Every WASM response (`format`, `transpile`, `lint`, `validate`, `analyze`) is now compact JSON written by typed encoders instead of indented JSON.
+  - WASM responses are written by typed encoders; the AST default and output format changes are listed under Breaking Changes.
   - CI fails if the WASM build links the JSON engine again.

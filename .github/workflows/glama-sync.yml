@@ -131,9 +131,11 @@ jobs:
           tag    = os.environ["RELEASE_TAG"]
 
           # Build steps run inside Glama's debian:bookworm-slim container.
-          # Update the Go version below when go.mod bumps the minimum Go requirement.
+          # Keep the Go release (and its go.dev linux-amd64 checksum) in step with
+          # the Dockerfile and website/scripts/build-wasm.sh.
           build_steps = json.dumps([
-              "curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.26.10.linux-amd64.tar.gz",
+              "curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.26.12.linux-amd64.tar.gz",
+              "echo '625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f  /tmp/go.tar.gz' | sha256sum -c -",
               "tar -C /usr/local -xzf /tmp/go.tar.gz",
               "PATH=/usr/local/go/bin:$PATH /usr/local/go/bin/go build -ldflags='-s -w' -o /app/gosqlx-mcp ./cmd/gosqlx-mcp",
           ])

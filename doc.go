@@ -287,6 +287,7 @@
 //
 // # Version History
 //
+// v1.18.1: Cache-line-aligned pools, MCP server container image, new project mark
 // v1.18.0: Performance overhaul, fingerprint v2, parser and dialect fixes
 // v1.17.0: Real-world dialect corpus, dialect-faithful round trips, security scanner and LSP hardening, faster Transpile
 // v1.16.0: Performance audit, SQL highlighting, dialect-aware LSP, Claude Code plugin and ChatGPT app, pygosqlx on PyPI

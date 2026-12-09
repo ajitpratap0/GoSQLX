@@ -57,7 +57,6 @@ func TestClickHouseNestedColumnTypes(t *testing.T) {
 		) ENGINE = Distributed('cluster', 'db', 'local_t', id)`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectClickHouse); err != nil {
 				t.Fatalf("parse failed: %v", err)

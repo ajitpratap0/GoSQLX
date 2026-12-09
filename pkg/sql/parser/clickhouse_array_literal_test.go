@@ -24,7 +24,6 @@ func TestClickHouseArrayLiteral(t *testing.T) {
 		"mixed_with_col": `SELECT id, [status, type] AS labels FROM events`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectClickHouse); err != nil {
 				t.Fatalf("ParseWithDialect failed: %v", err)

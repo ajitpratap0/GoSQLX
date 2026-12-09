@@ -61,7 +61,6 @@ func TestFormatCommand_NamedWindows(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errBuf bytes.Buffer
 			f := NewFormatter(&out, &errBuf, CLIFormatterOptions{Compact: true, Uppercase: true})

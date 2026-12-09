@@ -263,7 +263,7 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 		}
 		legacyJSONCast := p.IsPostgreSQL() && p.isJSONOperator()
 		opPos := p.currentLocation()
-		for i := 0; i < n; i++ {
+		for range n {
 			p.advance() // Consume the operator token(s)
 		}
 		rightStart := p.currentPos

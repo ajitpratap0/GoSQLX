@@ -322,7 +322,7 @@ func TestRulesForFreshSliceAndBoundedCache(t *testing.T) {
 	if len(rulesCache) != 9*9*2 {
 		t.Fatalf("cache size = %d, want 162", len(rulesCache))
 	}
-	for i := 0; i < 32; i++ {
+	for i := range 32 {
 		unknown := keywords.SQLDialect(fmt.Sprintf("unknown-%d", i))
 		for _, pipes := range []bool{false, true} {
 			for _, pair := range [][2]keywords.SQLDialect{{unknown, to}, {from, unknown}, {unknown, unknown}} {
@@ -369,7 +369,7 @@ func TestPrefilterParallelTranspile(t *testing.T) {
 		for _, to := range prefilterDialects() {
 			t.Run(string(from)+"_"+string(to), func(t *testing.T) {
 				t.Parallel()
-				for i := 0; i < 8; i++ {
+				for range 8 {
 					for _, sql := range []string{"SELECT a || b FROM t LIMIT 2", "SELECT 'a\\b' FROM t", "CREATE TABLE t (a INT)"} {
 						checkPrefilterEquivalent(t, sql, from, to)
 					}

@@ -181,10 +181,7 @@ func (s sourceLines) offset(loc models.Location) int {
 // locate returns the 1-based line holding byte offset abs and the byte offset
 // within it, clamped to the line's text.
 func (s sourceLines) locate(abs int) (int, int) {
-	i := sort.Search(len(s.starts), func(i int) bool { return s.starts[i] > abs }) - 1
-	if i < 0 {
-		i = 0
-	}
+	i := max(sort.Search(len(s.starts), func(i int) bool { return s.starts[i] > abs })-1, 0)
 	line := i + 1
 	off := min(abs-s.starts[i], len(s.text(line)))
 	return line, max(off, 0)

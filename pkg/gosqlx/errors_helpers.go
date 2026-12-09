@@ -36,8 +36,7 @@ import (
 //	    // handle expected-token error
 //	}
 func ErrorCode(err error) errors.ErrorCode {
-	var e *errors.Error
-	if stderrors.As(err, &e) {
+	if e, ok := stderrors.AsType[*errors.Error](err); ok {
 		return e.Code
 	}
 	return ""
@@ -57,8 +56,7 @@ func ErrorCode(err error) errors.ErrorCode {
 //	    fmt.Printf("Error at line %d, column %d\n", loc.Line, loc.Column)
 //	}
 func ErrorLocation(err error) *models.Location {
-	var e *errors.Error
-	if stderrors.As(err, &e) {
+	if e, ok := stderrors.AsType[*errors.Error](err); ok {
 		return &e.Location
 	}
 	return nil
@@ -77,8 +75,7 @@ func ErrorLocation(err error) *models.Location {
 //	    fmt.Printf("Hint: %s\n", hint)
 //	}
 func ErrorHint(err error) string {
-	var e *errors.Error
-	if stderrors.As(err, &e) {
+	if e, ok := stderrors.AsType[*errors.Error](err); ok {
 		return e.Hint
 	}
 	return ""

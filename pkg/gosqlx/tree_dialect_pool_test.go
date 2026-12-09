@@ -91,11 +91,11 @@ func TestParseTreeWithDialect_ConcurrentMixed(t *testing.T) {
 	ctx := context.Background()
 	var wg sync.WaitGroup
 	errCh := make(chan error, goroutines)
-	for g := 0; g < goroutines; g++ {
+	for g := range goroutines {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < iterations; i++ {
+			for i := range iterations {
 				s := gosqlxDialectSamples[(g+i)%len(gosqlxDialectSamples)]
 				if _, err := gosqlx.ParseTree(ctx, s.sql, gosqlx.WithDialect(string(s.dialect))); err != nil {
 					errCh <- fmt.Errorf("ParseTree(WithDialect(%s), %q): %w", s.dialect, s.sql, err)

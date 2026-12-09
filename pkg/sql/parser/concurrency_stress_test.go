@@ -63,7 +63,7 @@ func TestConcurrencyPoolExhaustion_10K_Tokenizer_Goroutines(t *testing.T) {
 	testSQL := []byte("SELECT * FROM users WHERE active = true")
 
 	// Launch all goroutines
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
@@ -170,7 +170,7 @@ func TestConcurrencyPoolExhaustion_10K_Full_Pipeline(t *testing.T) {
 	testSQL := []byte("SELECT * FROM users")
 
 	// Launch all goroutines
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
@@ -285,7 +285,7 @@ func TestConcurrencyPoolExhaustion_10K_AST_Creation_Release(t *testing.T) {
 	)
 
 	// Launch all goroutines
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
@@ -407,7 +407,7 @@ func TestConcurrencyPoolExhaustion_All_Objects_In_Use(t *testing.T) {
 	testSQL := []byte("SELECT COUNT(*) FROM orders GROUP BY status")
 
 	// Launch all goroutines
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
@@ -532,7 +532,7 @@ func TestConcurrencyPoolExhaustion_Goroutine_Leak_Detection(t *testing.T) {
 
 	startTime := time.Now()
 
-	for cycle := 0; cycle < numCycles; cycle++ {
+	for cycle := range numCycles {
 		cycleStart := time.Now()
 
 		var (
@@ -542,7 +542,7 @@ func TestConcurrencyPoolExhaustion_Goroutine_Leak_Detection(t *testing.T) {
 		)
 
 		// Launch goroutines for this cycle
-		for i := 0; i < goroutinesPerCycle; i++ {
+		for i := range goroutinesPerCycle {
 			wg.Add(1)
 			go func(cycleID, goroutineID int) {
 				defer wg.Done()

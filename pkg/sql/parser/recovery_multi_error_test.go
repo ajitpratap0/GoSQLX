@@ -199,8 +199,7 @@ func TestParseError_Unwrap(t *testing.T) {
 		t.Error("errors.Is should find the cause")
 	}
 
-	var target *ParseError
-	if !errors.As(pe, &target) {
+	if _, ok := errors.AsType[*ParseError](pe); !ok {
 		t.Error("errors.As should work for *ParseError")
 	}
 }

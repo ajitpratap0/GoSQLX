@@ -17,6 +17,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -85,18 +86,19 @@ func main() {
 	fmt.Println()
 
 	// Example 4: Large batch insert
-	sql4 := "INSERT INTO bulk_data (id, value) VALUES "
+	var sql4 strings.Builder
+	sql4.WriteString("INSERT INTO bulk_data (id, value) VALUES ")
 	for i := 1; i <= 10; i++ {
 		if i > 1 {
-			sql4 += ", "
+			sql4.WriteString(", ")
 		}
-		sql4 += fmt.Sprintf("(%d, 'value%d')", i, i)
+		sql4.WriteString(fmt.Sprintf("(%d, 'value%d')", i, i))
 	}
 
 	fmt.Println("Example 4: Large Batch INSERT (10 rows)")
 	fmt.Println()
 
-	astResult4, err := gosqlx.Parse(sql4)
+	astResult4, err := gosqlx.Parse(sql4.String())
 	if err != nil {
 		log.Fatalf("Failed to parse: %v", err)
 	}

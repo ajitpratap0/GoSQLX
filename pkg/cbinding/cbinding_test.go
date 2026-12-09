@@ -244,7 +244,7 @@ func TestParseResultJSON(t *testing.T) {
 	}
 
 	// Verify omitempty: error, error_line, error_column should be absent on success
-	var raw map[string]interface{}
+	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		t.Fatalf("failed to unmarshal to map: %v", err)
 	}

@@ -21,7 +21,6 @@ func TestSnowflakeStageRefs(t *testing.T) {
 		"stage_with_path":   `SELECT $1 FROM @mystage/data`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectSnowflake); err != nil {
 				t.Fatalf("parse failed: %v", err)
@@ -41,7 +40,6 @@ func TestStageRefsNotInOtherDialects(t *testing.T) {
 		keywords.DialectMySQL,
 		keywords.DialectSQLServer,
 	} {
-		d := d
 		t.Run(string(d), func(t *testing.T) {
 			// We don't assert a specific error — just that it does NOT
 			// silently produce a stage-reference TableReference.

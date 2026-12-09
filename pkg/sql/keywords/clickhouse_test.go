@@ -15,6 +15,7 @@
 package keywords_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -38,13 +39,7 @@ func TestClickHouseDialectKeywords(t *testing.T) {
 }
 
 func TestClickHouseInAllDialects(t *testing.T) {
-	found := false
-	for _, d := range keywords.AllDialects() {
-		if d == keywords.DialectClickHouse {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(keywords.AllDialects(), keywords.DialectClickHouse)
 	if !found {
 		t.Error("DialectClickHouse not in AllDialects()")
 	}

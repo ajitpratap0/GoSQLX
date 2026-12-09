@@ -155,7 +155,7 @@ func (i Identifier) Children() []Node     { return nil }
 
 // LiteralValue represents a literal value in SQL
 type LiteralValue struct {
-	Value interface{}
+	Value any
 	Type  string // INTEGER, FLOAT, STRING, BOOLEAN, NULL, etc.
 	// extras holds string introducer and escaping metadata. It is private so
 	// prefix-free raw strings can safely share immutable metadata.

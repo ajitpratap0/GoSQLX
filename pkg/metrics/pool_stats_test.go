@@ -110,14 +110,14 @@ func TestPoolStats_ConcurrentSafe(t *testing.T) {
 	metrics.ResetPoolStats()
 
 	done := make(chan struct{})
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		go func() {
 			metrics.RecordNamedPoolGet("tokenizer")
 			metrics.RecordNamedPoolPut("tokenizer")
 			done <- struct{}{}
 		}()
 	}
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		<-done
 	}
 

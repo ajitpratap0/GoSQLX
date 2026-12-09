@@ -60,6 +60,8 @@ package ast
 // and UNIQUE take Cluster. Key parts with a prefix length or a sort order
 // (name(191) DESC) keep that text in ColumnSuffix, parallel to Columns.
 
+import "slices"
+
 var (
 	// The fixed vocabularies of the constraint fields that name a keyword;
 	// the renderers write such a field only when it is one of these.
@@ -284,10 +286,8 @@ var columnConstraintKinds = []string{
 // renderers write unchanged (any case for the bare keyword kinds, exact case
 // for the others).
 func IsColumnConstraintKind(s string) bool {
-	for _, k := range columnConstraintKinds {
-		if s == k {
-			return true
-		}
+	if slices.Contains(columnConstraintKinds, s) {
+		return true
 	}
 	return ColumnConstraintText(s) == s
 }

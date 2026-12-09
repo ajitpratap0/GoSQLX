@@ -125,7 +125,7 @@ var keywordFieldGates = map[string]func(string) bool{
 // and reachable from v, the values it holds.
 func collectKeywordFields(v reflect.Value, seen map[uintptr]bool, out map[string]map[string]bool) {
 	switch v.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if v.IsNil() || seen[v.Pointer()] {
 			return
 		}

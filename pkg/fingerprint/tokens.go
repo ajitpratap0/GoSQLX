@@ -219,7 +219,7 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 	unaryColon := false
 	ddl, selected, with, main, statement, pending := false, false, false, false, false, false
 	line, lineStart := 1, 0
-	for i := 0; i < len(ts); i++ {
+	for i := range ts {
 		t := dialectToken(ts[i], doubleQuotedStrings)
 		typ := t.Token.Type
 		if typ == models.TokenTypeEOF || typ == models.TokenTypeWhitespace {

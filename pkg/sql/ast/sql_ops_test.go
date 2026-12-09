@@ -123,7 +123,7 @@ func TestDataTypeCharsetAndSignedPlain(t *testing.T) {
 func TestPooledOperatorFieldsAreCleared(t *testing.T) {
 	lit := &LiteralValue{Value: "!", Type: "STRING"}
 
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		b := GetBinaryExpression()
 		b.Operator, b.EnsureExtras().Escape = "LIKE", lit
 		PutBinaryExpression(b)

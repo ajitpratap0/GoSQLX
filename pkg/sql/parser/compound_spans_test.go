@@ -219,7 +219,7 @@ func TestCompoundSpansReturnedTokens(t *testing.T) {
 				t.Fatal(e)
 			}
 			ast.ReleaseAST(a)
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				a, _, e = parser.ParseBytesWithTokens([]byte("SELECT b FROM other ORDER BY b"))
 				if e != nil {
 					t.Fatal(e)

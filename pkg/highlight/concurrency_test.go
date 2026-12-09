@@ -40,13 +40,11 @@ func TestSpansConcurrentMatchesSerial(t *testing.T) {
 		docs[i].want = highlight.Spans(docs[i].sql, highlight.WithDialect(docs[i].dialect))
 	}
 	var wg sync.WaitGroup
-	for worker := 0; worker < 16; worker++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for worker := range 16 {
+		wg.Go(func() {
 			rng := rand.New(rand.NewSource(int64(worker + 1)))
 			order := rng.Perm(len(docs))
-			for iteration := 0; iteration < 50; iteration++ {
+			for iteration := range 50 {
 				rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
 				for _, index := range order {
 					doc := docs[index]
@@ -57,7 +55,7 @@ func TestSpansConcurrentMatchesSerial(t *testing.T) {
 					}
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

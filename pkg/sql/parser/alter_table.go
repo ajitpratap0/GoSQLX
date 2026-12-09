@@ -21,6 +21,7 @@
 package parser
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -822,12 +823,7 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 
 // alterKeywordHas reports whether kw contains word.
 func alterKeywordHas(kw []string, word string) bool {
-	for _, k := range kw {
-		if k == word {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(kw, word)
 }
 
 // tokenIsEq reports whether the token at index i is "=".

@@ -657,7 +657,7 @@ func TestLinter_LintFiles(t *testing.T) {
 			setupFiles: func(t *testing.T) []string {
 				tmpDir := t.TempDir()
 				files := make([]string, 3)
-				for i := 0; i < 3; i++ {
+				for i := range 3 {
 					filePath := filepath.Join(tmpDir, "test"+string(rune('0'+i))+".sql")
 					content := "SELECT id   \nFROM users  "
 					if err := os.WriteFile(filePath, []byte(content), 0644); err != nil {
@@ -1211,7 +1211,7 @@ func TestBaseRule(t *testing.T) {
 // Helper function to generate long SQL for testing
 func generateLongSQL(lines int) string {
 	var sb strings.Builder
-	for i := 0; i < lines; i++ {
+	for range lines {
 		sb.WriteString("SELECT id FROM users  \n")
 	}
 	return strings.TrimSuffix(sb.String(), "\n")

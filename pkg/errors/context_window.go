@@ -103,17 +103,11 @@ func clipLine(line string, off int) (display string, start, prefixLen int) {
 	if len(line) <= contextMaxLine {
 		return line, 0, 0
 	}
-	center := off
-	if center < 0 {
-		center = 0
-	}
+	center := max(off, 0)
 	if center > len(line) {
 		center = len(line)
 	}
-	start = center - contextRadius
-	if start < 0 {
-		start = 0
-	}
+	start = max(center-contextRadius, 0)
 	end := center + contextRadius
 	if end > len(line) {
 		end = len(line)
@@ -230,10 +224,7 @@ func renderContext(sb *strings.Builder, sql string, loc models.Location, highlig
 		linesAfter = len(sql) + 1
 	}
 
-	first := loc.Line - linesBefore
-	if first < 1 {
-		first = 1
-	}
+	first := max(loc.Line-linesBefore, 1)
 	lines := lineRange(sql, first, loc.Line+linesAfter)
 	errIdx := loc.Line - first
 	if errIdx >= len(lines) {
@@ -241,10 +232,7 @@ func renderContext(sb *strings.Builder, sql string, loc models.Location, highlig
 	}
 
 	endLine := first + len(lines) - 1
-	width := len(strconv.Itoa(endLine))
-	if width < 2 {
-		width = 2
-	}
+	width := max(len(strconv.Itoa(endLine)), 2)
 	off := loc.Column - 1
 
 	sb.WriteString("\n")

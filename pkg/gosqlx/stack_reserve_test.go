@@ -70,7 +70,7 @@ func TestStackReserve_LandsAt16KiB(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows reserves 32 KiB because of stackSystem")
 	}
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		if stackReserveDescentMoves(32) {
 			t.Fatal("about 10 KiB of descent moved the reserved stack; want at least 16 KiB")
 		}
@@ -132,7 +132,7 @@ func TestStackReserve_CoversPortableCorpus(t *testing.T) {
 	for _, q := range portableQueries(t) {
 		for _, api := range apis {
 			t.Run(q.ID+"/"+api.name, func(t *testing.T) {
-				for attempt := 0; attempt < 3; attempt++ {
+				for attempt := range 3 {
 					moved, err := stackReserveParseMoves(q.SQL, api.parse)
 					if err != nil {
 						t.Fatal(err)
@@ -160,7 +160,7 @@ func TestStackBudget_RealWorldCoverage(t *testing.T) {
 	var offenders []string
 	for _, statement := range statements {
 		moved := false
-		for attempt := 0; attempt < 3; attempt++ {
+		for range 3 {
 			copied, _ := stackReserveParseMoves(statement.SQL, func(sql string) error {
 				tree, err := gosqlx.ParseWithDialect(sql, keywords.SQLDialect(statement.Dialect))
 				if err == nil {

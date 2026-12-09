@@ -35,7 +35,7 @@ func generateSingleLineInList(n int) []byte {
 func generateMultiLineStatements(n int) []byte {
 	var sb strings.Builder
 	sb.Grow(n * 40)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		sb.WriteString("SELECT a, b FROM t WHERE x = ")
 		sb.WriteString(strconv.Itoa(i))
 		sb.WriteString(";\n")

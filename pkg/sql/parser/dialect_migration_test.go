@@ -170,7 +170,6 @@ func TestMigration_IsQualifyKeyword_Snowflake(t *testing.T) {
 		{"", false}, // Unknown dialect: no QUALIFY
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.dialect, func(t *testing.T) {
 			t.Parallel()
 			// Wire up a minimal parser with the current token set to "qualify".
@@ -205,7 +204,6 @@ func TestMigration_IsMatchRecognizeKeyword(t *testing.T) {
 		{"", false},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.dialect, func(t *testing.T) {
 			t.Parallel()
 			p := NewParser(WithDialect(tc.dialect))
@@ -286,7 +284,6 @@ func TestDialectTypedCached_Alias(t *testing.T) {
 		{"not-a-dialect", dialect.Unknown},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.in, func(t *testing.T) {
 			t.Parallel()
 			p := NewParser(WithDialect(tc.in))

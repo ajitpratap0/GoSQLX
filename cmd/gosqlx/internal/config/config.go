@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 
@@ -354,13 +355,7 @@ func (c *Config) Validate() error {
 
 	// Validate output format
 	validFormats := []string{"json", "yaml", "table", "tree", "auto"}
-	formatValid := false
-	for _, f := range validFormats {
-		if c.Output.Format == f {
-			formatValid = true
-			break
-		}
-	}
+	formatValid := slices.Contains(validFormats, c.Output.Format)
 	if !formatValid {
 		return fmt.Errorf("output.format must be one of: %v, got '%s'", validFormats, c.Output.Format)
 	}

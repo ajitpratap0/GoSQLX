@@ -92,7 +92,7 @@ func TestEntryPoints_ASTOutlivesTokenizerReuse(t *testing.T) {
 				t.Fatalf("parse: %v", err)
 			}
 			want := FormatAST(tree)
-			for i := 0; i < 20; i++ {
+			for i := range 20 {
 				if err := churn(i); err != nil {
 					t.Fatalf("churn %d: %v", i, err)
 				}
@@ -122,7 +122,7 @@ func TestFormat_CommentsWithScratchTokens(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Format: %v", err)
 			}
-			for i := 0; i < 5; i++ {
+			for i := range 5 {
 				if _, err := Format(fmt.Sprintf("SELECT x%d /* c */ FROM y", i), DefaultFormatOptions()); err != nil {
 					t.Fatalf("Format churn: %v", err)
 				}

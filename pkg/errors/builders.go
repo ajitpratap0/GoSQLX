@@ -265,7 +265,7 @@ func TokenLimitReachedError(count, maxTokens int, location models.Location, sql 
 // Parameters:
 //   - panicValue: The value recovered from the panic (may be an error or string)
 //   - location: Position in SQL at the time of the panic
-func TokenizerPanicError(panicValue interface{}, location models.Location) *Error {
+func TokenizerPanicError(panicValue any, location models.Location) *Error {
 	return NewError(
 		ErrCodeTokenizerPanic,
 		fmt.Sprintf("tokenizer panic recovered: %v", panicValue),

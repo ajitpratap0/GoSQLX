@@ -22,7 +22,6 @@ func TestSnowflakeLikeAnyAll(t *testing.T) {
 		"not_ilike_all": `SELECT * FROM users WHERE name NOT ILIKE ALL ('%a%', '%b%')`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectSnowflake); err != nil {
 				t.Fatalf("parse failed: %v", err)

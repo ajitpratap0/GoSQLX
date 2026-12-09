@@ -25,7 +25,6 @@ func TestClickHouseParametricAggregates(t *testing.T) {
 		"with_group_by":    `SELECT category, quantileTDigest(0.99)(price) FROM products GROUP BY category`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectClickHouse); err != nil {
 				t.Fatalf("parse failed: %v", err)
@@ -184,7 +183,6 @@ func TestClickHouseParametric_RejectsModifiersInParams_605(t *testing.T) {
 		{"SELECT f(1)(2)(3) FROM t", "at most two parenthesized", 15},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.sql, func(t *testing.T) {
 			_, err := gosqlx.ParseWithDialect(tc.sql, keywords.DialectClickHouse)
 			if err == nil {
@@ -228,7 +226,6 @@ func TestFunctionCallSubscript_605(t *testing.T) {
 		{"generic", keywords.DialectGeneric, "SELECT f(x)[1] FROM t", "SELECT f(x)[1] FROM t", false, 0},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			out, col := firstColumn605(t, tc.sql, tc.dialect)
 			var array ast.Expression

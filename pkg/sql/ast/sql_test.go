@@ -84,7 +84,7 @@ func TestSelectStatementSQL(t *testing.T) {
 				Columns: []Expression{&Identifier{Name: "*"}},
 				From:    []TableReference{{Name: "products"}},
 				OrderBy: []OrderByExpression{{Expression: &Identifier{Name: "price"}, Ascending: false}},
-				Limit:   intPtr(10),
+				Limit:   new(10),
 			},
 			want: "SELECT * FROM products ORDER BY price DESC LIMIT 10",
 		},
@@ -284,5 +284,3 @@ func TestAST_SQL_Method(t *testing.T) {
 		t.Errorf("SQL() = %q, want %q", got, want)
 	}
 }
-
-func intPtr(i int) *int { return &i }

@@ -446,7 +446,7 @@ func TestFoldASCII(t *testing.T) {
 func TestFoldASCII_Completeness(t *testing.T) {
 	allowed := map[rune]byte{0x017F: 's', 0x212A: 'k'}
 	for _, start := range []rune{'a', 'A'} {
-		for i := rune(0); i < 26; i++ {
+		for i := range rune(26) {
 			c := start + i
 			for r := unicode.SimpleFold(c); r != c; r = unicode.SimpleFold(r) {
 				if r < utf8.RuneSelf {
@@ -523,7 +523,7 @@ func TestScanSQL_Concurrent_Prefilter(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	errs := make(chan string, goroutines)
-	for g := 0; g < goroutines; g++ {
+	for g := range goroutines {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()

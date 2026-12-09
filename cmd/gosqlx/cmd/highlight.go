@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -307,10 +308,7 @@ func writeHighlightJSON(w io.Writer, sql string, spans []highlight.Span) error {
 	out := make([]highlightJSONSpan, 0, len(spans))
 	for _, s := range spans {
 		// Index of the last line starting at or before s.Start.
-		line := sort.Search(len(starts), func(i int) bool { return starts[i] > s.Start }) - 1
-		if line < 0 {
-			line = 0
-		}
+		line := max(sort.Search(len(starts), func(i int) bool { return starts[i] > s.Start })-1, 0)
 		out = append(out, highlightJSONSpan{
 			Start:    s.Start,
 			End:      s.End,
@@ -340,12 +338,7 @@ func isTerminalWriter(w io.Writer) bool {
 }
 
 func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 func init() {

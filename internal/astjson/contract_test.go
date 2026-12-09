@@ -212,14 +212,12 @@ func TestAppend_ConcurrentFirstUse(t *testing.T) {
 	resetPlanCache()
 	var wg sync.WaitGroup
 	for i := range trees {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			out, err := Marshal(trees[i])
 			if err != nil || !bytes.Equal(out, wants[i]) {
 				t.Errorf("concurrent %d: %s %v", i, out, err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -228,7 +226,7 @@ func TestAppend_ConcurrentFirstUse(t *testing.T) {
 // Embedded spans are promoted and optional zero fields retain omission behavior.
 func TestMarshal_TSQLIfContract(t *testing.T) {
 	tree := &ast.AST{Statements: []ast.Statement{&ast.IfStatement{
-		StmtSpan: ast.StmtSpan{Pos: models.Location{Line: 1, Column: 1}, End: models.Location{Line: 3, Column: 7}},
+		Pos: models.Location{Line: 1, Column: 1}, End: models.Location{Line: 3, Column: 7},
 		Branches: []*ast.IfBranch{{
 			Condition: &ast.LiteralValue{Value: true, Type: "bool"},
 			Then: &ast.BlockStatement{Body: []ast.Statement{

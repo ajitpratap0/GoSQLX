@@ -57,7 +57,7 @@ func TestTranspile_ASTPoolBalanced(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			before := metrics.GetPoolStats()
 			var out string
-			for i := 0; i < n; i++ {
+			for range n {
 				var err error
 				out, err = transpiler.Transpile(tt.sql, tt.from, tt.to)
 				if (err != nil) != tt.wantErr {
@@ -77,7 +77,7 @@ func TestTranspile_ASTPoolBalanced(t *testing.T) {
 				t.Errorf("ast gets = %d, want >= %d", g, n)
 			}
 			// The output string must be independent of pooled nodes.
-			for i := 0; i < 100; i++ {
+			for range 100 {
 				tree, err := gosqlx.Parse("SELECT x, y FROM z WHERE x = 1")
 				if err != nil {
 					t.Fatalf("Parse: %v", err)
@@ -100,11 +100,9 @@ func TestTranspile_ConcurrentRace(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make(chan string, 8)
-	for g := 0; g < 8; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 200; i++ {
+	for range 8 {
+		wg.Go(func() {
+			for range 200 {
 				got, err := transpiler.Transpile(sql, keywords.DialectMySQL, keywords.DialectPostgreSQL)
 				if err != nil || got != want {
 					errs <- "mismatch or error: " + got
@@ -117,7 +115,7 @@ func TestTranspile_ConcurrentRace(t *testing.T) {
 				}
 				ast.ReleaseAST(tree)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

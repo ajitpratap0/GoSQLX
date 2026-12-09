@@ -239,9 +239,9 @@ func TestRender_SelectRendersEveryField(t *testing.T) {
 	// The fields of SelectStatement.Extras are checked like the statement's
 	// own fields; Extras itself is only their holder.
 	var fields []reflect.StructField
-	for _, typ := range []reflect.Type{reflect.TypeOf(ast.SelectStatement{}), reflect.TypeOf(ast.SelectExtras{})} {
-		for i := 0; i < typ.NumField(); i++ {
-			if f := typ.Field(i); f.IsExported() && f.Name != "Extras" {
+	for _, typ := range []reflect.Type{reflect.TypeFor[ast.SelectStatement](), reflect.TypeFor[ast.SelectExtras]()} {
+		for f := range typ.Fields() {
+			if f.IsExported() && f.Name != "Extras" {
 				fields = append(fields, f)
 			}
 		}

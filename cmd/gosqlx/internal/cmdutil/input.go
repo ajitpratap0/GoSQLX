@@ -250,8 +250,7 @@ func WriteOutput(content []byte, outputFile string, writer io.Writer) error {
 
 // IsBrokenPipe checks if an error is a broken pipe error.
 func IsBrokenPipe(err error) bool {
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return errno == syscall.EPIPE
 	}
 	return false

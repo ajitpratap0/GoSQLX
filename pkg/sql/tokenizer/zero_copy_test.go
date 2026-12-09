@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -156,9 +157,7 @@ func TestTokenizeString_MatchesTokenize(t *testing.T) {
 	for i, s := range zeroCopyEquivalenceInputs {
 		inputs[fmt.Sprintf("input_%02d", i)] = s
 	}
-	for path, s := range corpusFiles(t) {
-		inputs[path] = s
-	}
+	maps.Copy(inputs, corpusFiles(t))
 
 	for _, dialect := range allTokenizerDialects {
 		for name, s := range inputs {
@@ -204,8 +203,7 @@ func TestTokenizeStringContext(t *testing.T) {
 
 	// A context cancelled mid-scan is observed at the next 100-token check.
 	long := "SELECT " + strings.Repeat("a, ", 500) + "b FROM t"
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	defer cancel2()
+	ctx2 := t.Context()
 	if _, err := tkz.TokenizeStringContext(ctx2, long); err != nil {
 		t.Fatalf("live ctx: %v", err)
 	}
@@ -377,7 +375,7 @@ func TestTokenize_EarlierTokensSurviveReuse(t *testing.T) {
 
 	var b strings.Builder
 	b.WriteString("SELECT ")
-	for i := 0; i < 400; i++ {
+	for i := range 400 {
 		fmt.Fprintf(&b, "col_%d, ", i)
 	}
 	b.WriteString("last FROM t -- other")
@@ -514,11 +512,11 @@ func TestTokenizer_ConcurrentNoCrossContamination(t *testing.T) {
 		}
 		return nil
 	}
-	for g := 0; g < goroutines; g++ {
+	for g := range goroutines {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < iterations; i++ {
+			for i := range iterations {
 				s := fmt.Sprintf("SELECT col_%d_a, %d -- c%d\nFROM t_%d", g, i, i, g)
 				tkz := GetTokenizer()
 				var (

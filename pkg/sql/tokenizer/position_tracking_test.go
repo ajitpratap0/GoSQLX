@@ -61,7 +61,7 @@ func skipTriviaBytes(input []byte, i int) int {
 func positionTestInputs() map[string]string {
 	var manyComments strings.Builder
 	manyComments.WriteString("SELECT a")
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		manyComments.WriteString(" /* c */ + a")
 	}
 	manyComments.WriteString(" FROM t")
@@ -92,7 +92,7 @@ func positionTestInputs() map[string]string {
 func tokenByteBounds(t *testing.T, tkz *Tokenizer, input []byte) [][2]int {
 	t.Helper()
 	tkz.load(input, string(input))
-	for i := 0; i < len(input); i++ {
+	for i := range input {
 		if input[i] == '\n' {
 			tkz.lineStarts = append(tkz.lineStarts, i+1)
 		}

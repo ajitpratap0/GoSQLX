@@ -14,6 +14,8 @@
 
 package security
 
+import "slices"
+
 import "strings"
 
 // sqlLexState tracks one dialect interpretation without decoding UTF-8. skip
@@ -189,14 +191,12 @@ func commentViews(sql string) []string {
 		if view == sql {
 			return
 		}
-		for _, old := range views {
-			if old == view {
-				return
-			}
+		if slices.Contains(views, view) {
+			return
 		}
 		views = append(views, view)
 	}
-	for mode := uint8(0); mode < 32; mode++ {
+	for mode := range uint8(32) {
 		if mode & ^enabled != 0 {
 			continue
 		}

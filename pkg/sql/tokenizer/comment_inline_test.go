@@ -47,7 +47,7 @@ func TestTokenizer_CommentInlineMatchesReference(t *testing.T) {
 	tkz := GetTokenizer()
 	defer PutTokenizer(tkz)
 
-	for n := 0; n < 20000; n++ {
+	for range 20000 {
 		var sb strings.Builder
 		for k := rng.Intn(24); k >= 0; k-- {
 			sb.WriteString(frags[rng.Intn(len(frags))])

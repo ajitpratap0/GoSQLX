@@ -110,12 +110,12 @@ func TestContextNodesDirectASTAssignment(t *testing.T) {
 }
 
 func TestContextNodesSeparateContextsConcurrent(t *testing.T) {
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		t.Run(string(rune('a'+i)), func(t *testing.T) {
 			t.Parallel()
 			statement := &ast.SelectStatement{}
 			ctx := linter.NewContext("", "").WithAST(&ast.AST{Statements: []ast.Statement{statement}}, nil)
-			for j := 0; j < 100; j++ {
+			for range 100 {
 				got := ctx.Nodes()
 				if len(got) != 1 || got[0] != statement {
 					t.Fatal("context cache contains another context's node")

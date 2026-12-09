@@ -22,11 +22,9 @@ func newReleaseModeTable() *CreateTableStatement {
 		Options: []TableOption{{
 			Name: "ENGINE", Value: "Distributed(a)", ValueArgs: []Expression{&Identifier{Name: "a"}},
 		}},
-		CreateTableExtras: CreateTableExtras{
-			Clone:          &TableClone{Source: "s", Point: &Identifier{Name: "p"}},
-			PartitionBound: &PartitionBound{From: []Expression{&Identifier{Name: "f"}}},
-			Engine:         &TableEngineClauses{OrderBy: &Identifier{Name: "o"}},
-		},
+		Clone:          &TableClone{Source: "s", Point: &Identifier{Name: "p"}},
+		PartitionBound: &PartitionBound{From: []Expression{&Identifier{Name: "f"}}},
+		Engine:         &TableEngineClauses{OrderBy: &Identifier{Name: "o"}},
 	}
 }
 

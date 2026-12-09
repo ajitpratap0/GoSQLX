@@ -169,7 +169,7 @@ func addAll[T any](s pointerSet, xs []*T) {
 func assertNeverHandedOut[T any](t *testing.T, kind string, count int, released pointerSet, get func() *T, put func(*T)) {
 	t.Helper()
 	got := make([]*T, 0, count)
-	for i := 0; i < count; i++ {
+	for range count {
 		x := get()
 		if released[x] {
 			t.Errorf("%s %p from the released tree came back from the pool: ReleaseAST Put a type the parser never draws", kind, x)
@@ -309,7 +309,7 @@ func TestReleaseAST_DrawnPoolNoContamination(t *testing.T) {
 			defer ast.ReleaseAST(want)
 			wantDrawn := collectNodes(want).drawnSeen
 
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				ast.ReleaseAST(parseTree(t, tc.a))
 				got := parseTree(t, tc.b)
 				if d := collectNodes(got).drawnSeen; d != wantDrawn {

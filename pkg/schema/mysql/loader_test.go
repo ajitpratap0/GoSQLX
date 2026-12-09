@@ -120,7 +120,7 @@ func startMySQLImage(t *testing.T, image string, env map[string]string, waitFor 
 	t.Cleanup(func() { _ = db.Close() })
 
 	// Wait for MySQL to be fully ready to accept queries.
-	for i := 0; i < 30; i++ {
+	for range 30 {
 		if err := db.PingContext(ctx); err == nil {
 			break
 		}

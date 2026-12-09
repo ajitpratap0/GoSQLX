@@ -46,7 +46,6 @@ func TestKeywords_NoConflicts_AllDialects(t *testing.T) {
 	}
 
 	for _, d := range dialects {
-		d := d
 		t.Run(string(d), func(t *testing.T) {
 			_ = New(d, true)
 			c := Conflicts()

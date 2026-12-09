@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -40,7 +41,7 @@ func arm(seed uint64, rounds int, benches []bench) string {
 	r := lcg(seed)
 	var b strings.Builder
 	b.WriteString("goos: linux\ngoarch: amd64\npkg: github.com/ajitpratap0/GoSQLX/pkg/gosqlx\n")
-	for i := 0; i < rounds; i++ {
+	for range rounds {
 		for _, bn := range benches {
 			ns := bn.ns * (1 + bn.noise*(2*r.next()-1))
 			fmt.Fprintf(&b, "%s \t  100000\t%10.1f ns/op\t%8.2f MB/s\t%g B/op\t%g allocs/op\n", bn.name, ns, 123.4, bn.bytes, bn.allocs)
@@ -63,7 +64,7 @@ func mustParse(t *testing.T, s string) *Run {
 // fraction rule (more than 10%) needs at least 3 noisy ones.
 func suite() []bench {
 	var out []bench
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		out = append(out, bench{
 			name:   fmt.Sprintf("BenchmarkParseE2E/q%02d", i),
 			ns:     1000 + 100*float64(i),
@@ -268,9 +269,7 @@ func TestInstructionCountThreshold(t *testing.T) {
 		want Verdict
 	}{{1.01, Pass}, {1.02, Regression}} {
 		head := map[string]float64{}
-		for k, v := range base {
-			head[k] = v
-		}
+		maps.Copy(head, base)
 		head["BenchmarkPerfdriver/e2e/join"] *= tc.grow
 		in := Inputs{
 			Base: mustParse(t, arm(1, rounds, s)), Head: mustParse(t, arm(2, rounds, s)),

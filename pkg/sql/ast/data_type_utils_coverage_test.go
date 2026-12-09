@@ -43,7 +43,7 @@ func TestGetStructFields(t *testing.T) {
 		Name string `json:"name"`
 		Age  int    `db:"age"`
 	}
-	fields := GetStructFields(reflect.TypeOf(TestStruct{}))
+	fields := GetStructFields(reflect.TypeFor[TestStruct]())
 	if len(fields) != 2 {
 		t.Fatalf("expected 2 fields, got %d", len(fields))
 	}

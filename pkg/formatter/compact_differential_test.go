@@ -36,7 +36,7 @@ func TestCompactFastDifferential(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		group := strings.SplitN(rel, string(filepath.Separator), 2)[0]
+		group, _, _ := strings.Cut(rel, string(filepath.Separator))
 		if _, ok := groups[group]; ok {
 			groups[group]++
 		}

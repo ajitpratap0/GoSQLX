@@ -40,8 +40,8 @@ func (s PoolStat) Active() int64 {
 
 // poolCounter is the internal per-pool atomic counter pair.
 type poolCounter struct {
-	gets int64
-	puts int64
+	gets atomic.Int64
+	puts atomic.Int64
 }
 
 var (
@@ -83,7 +83,7 @@ func RecordNamedPoolGet(name string) int64 {
 		return c.Get()
 	}
 	c := getOrCreatePoolCounter(name)
-	return atomic.AddInt64(&c.gets, 1)
+	return c.gets.Add(1)
 }
 
 // RecordNamedPoolPut records a Put() call for the named pool only while metrics
@@ -100,7 +100,7 @@ func RecordNamedPoolPut(name string) int64 {
 		return c.Put()
 	}
 	c := getOrCreatePoolCounter(name)
-	return atomic.AddInt64(&c.puts, 1)
+	return c.puts.Add(1)
 }
 
 // GetPoolStats returns a snapshot of named pool counters counting only operations
@@ -127,8 +127,8 @@ func GetPoolStats() map[string]PoolStat {
 	}
 	for name, c := range poolCounters {
 		result[name] = PoolStat{
-			Gets: atomic.LoadInt64(&c.gets),
-			Puts: atomic.LoadInt64(&c.puts),
+			Gets: c.gets.Load(),
+			Puts: c.puts.Load(),
 		}
 	}
 	return result

@@ -48,11 +48,11 @@ func TestCrossConsumerSharedTokenizerPool(t *testing.T) {
 			const goroutines, iters = 16, 60
 			var wg sync.WaitGroup
 			errs := make(chan string, goroutines*iters)
-			for g := 0; g < goroutines; g++ {
+			for g := range goroutines {
 				wg.Add(1)
 				go func(g int) {
 					defer wg.Done()
-					for i := 0; i < iters; i++ {
+					for i := range iters {
 						idx := (g + i) % len(queries)
 						q := queries[idx]
 						switch (g + i) % 4 {

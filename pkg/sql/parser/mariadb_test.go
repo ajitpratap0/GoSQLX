@@ -304,8 +304,8 @@ func TestMariaDB_SQLFiles(t *testing.T) {
 				t.Fatalf("failed to read %s: %v", f, err)
 			}
 			// Split on semicolons to get individual statements
-			stmts := strings.Split(string(data), ";")
-			for _, raw := range stmts {
+			stmts := strings.SplitSeq(string(data), ";")
+			for raw := range stmts {
 				sql := strings.TrimSpace(raw)
 				if sql == "" {
 					continue

@@ -43,7 +43,7 @@ func TestCollect(t *testing.T) {
 			for name, body := range tc.fragments {
 				writeFile(t, filepath.Join(fragments, name), body)
 			}
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				if err := run([]string{"collect", "-changelog", path, "-dir", fragments}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 					t.Fatal(err)
 				}

@@ -10,7 +10,7 @@ import (
 
 func benchOutput(runs int, ns map[string]float64) []byte {
 	var b strings.Builder
-	for i := 0; i < runs; i++ {
+	for i := range runs {
 		for _, c := range parseCases {
 			fmt.Fprintf(&b, "BenchmarkPerformanceBaseline/%s-10   \t 4000000\t%8.1f ns/op\t 128 B/op\t 3 allocs/op\n", c.sub, ns[c.sub]+float64(i%3))
 		}

@@ -83,13 +83,11 @@ func BenchmarkParseFresh(b *testing.B) {
 			var firstErr error
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					if err := parseAndRelease(q.SQL); err != nil {
 						errOnce.Do(func() { firstErr = err })
 					}
-				}()
+				})
 				wg.Wait()
 			}
 			b.StopTimer()
@@ -115,16 +113,14 @@ func BenchmarkParseFreshRW(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for _, sql := range cell.sqls {
-					wg.Add(1)
-					go func() {
-						defer wg.Done()
+					wg.Go(func() {
 						tree, err := gosqlx.ParseWithDialect(sql, cell.dialect)
 						if err != nil {
 							errOnce.Do(func() { firstErr = err })
 							return
 						}
 						ast.ReleaseAST(tree)
-					}()
+					})
 					wg.Wait()
 				}
 			}

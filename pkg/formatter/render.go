@@ -20,6 +20,7 @@ package formatter
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -370,7 +371,6 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 	}
 
 	for _, j := range s.Joins {
-		j := j
 		if !j.Comma {
 			sb.WriteString(f.clauseSep())
 		}
@@ -772,8 +772,8 @@ func renderSetOperationBody(s *ast.SetOperation, opts ast.FormatOptions) string 
 			sb.WriteString(formatStatement(innermost.Left, inner))
 		}
 	}
-	for i := len(spine) - 1; i >= 0; i-- {
-		level := spine[i]
+	for _, level := range slices.Backward(spine) {
+
 		sb.WriteString(f.clauseSep())
 		// The operator is UNION, EXCEPT or INTERSECT; anything else can only
 		// come from a hand-built AST and is written as UNION followed by the

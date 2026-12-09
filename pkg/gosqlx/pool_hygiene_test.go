@@ -68,7 +68,7 @@ func TestPoolHygiene_Balanced(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			before := metrics.GetPoolStats()
-			for i := 0; i < n; i++ {
+			for range n {
 				err := tt.run()
 				if (err != nil) != tt.wantErr {
 					t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
@@ -157,7 +157,7 @@ func errContaminated(what string) error { return contaminationError(what) }
 var errUnexpectedSuccess = contaminationError("invalid batch validated successfully")
 
 func TestValidateMultiple_ParseReleaseParseContamination(t *testing.T) {
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		if err := poolContaminationRound(); err != nil {
 			t.Fatalf("round %d: %v", i, err)
 		}
@@ -166,17 +166,15 @@ func TestValidateMultiple_ParseReleaseParseContamination(t *testing.T) {
 	const goroutines = 8
 	var wg sync.WaitGroup
 	errs := make(chan error, goroutines)
-	for g := 0; g < goroutines; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 100; i++ {
+	for range goroutines {
+		wg.Go(func() {
+			for range 100 {
 				if err := poolContaminationRound(); err != nil {
 					errs <- err
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)
@@ -190,7 +188,7 @@ func TestAnalyze_ResultIndependentOfPool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Analyze: %v", err)
 	}
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		tree, err := Parse("SELECT id, name FROM other WHERE id = 5")
 		if err != nil {
 			t.Fatalf("Parse: %v", err)
@@ -213,7 +211,7 @@ func TestPoolStats_RealPoolsGatedEndToEnd(t *testing.T) {
 	const n = 20
 	run := func() {
 		t.Helper()
-		for i := 0; i < n; i++ {
+		for range n {
 			tree, err := Parse("SELECT a FROM t WHERE b = 1")
 			if err != nil {
 				t.Fatalf("Parse: %v", err)

@@ -19,8 +19,6 @@ import (
 	"testing"
 )
 
-func covBoolPtr(v bool) *bool { return &v }
-
 func TestCreateIndexStatement_SQL(t *testing.T) {
 	stmt := &CreateIndexStatement{
 		Name:        "idx_users_email",
@@ -155,21 +153,21 @@ func TestCreateMaterializedViewStatement_SQL(t *testing.T) {
 		IfNotExists: true,
 		Columns:     []string{"x"},
 		Query:       &SelectStatement{Columns: []Expression{&Identifier{Name: "a"}}},
-		WithData:    covBoolPtr(true),
+		WithData:    new(true),
 	}
 	sql := stmt.SQL()
 	if !strings.Contains(sql, "CREATE MATERIALIZED VIEW") || !strings.Contains(sql, "WITH DATA") {
 		t.Errorf("got: %s", sql)
 	}
 
-	stmt2 := &CreateMaterializedViewStatement{Name: "mv2", Query: &SelectStatement{Columns: []Expression{&Identifier{Name: "a"}}}, WithData: covBoolPtr(false)}
+	stmt2 := &CreateMaterializedViewStatement{Name: "mv2", Query: &SelectStatement{Columns: []Expression{&Identifier{Name: "a"}}}, WithData: new(false)}
 	if !strings.Contains(stmt2.SQL(), "WITH NO DATA") {
 		t.Error("should have WITH NO DATA")
 	}
 }
 
 func TestRefreshMaterializedViewStatement_SQL(t *testing.T) {
-	stmt := &RefreshMaterializedViewStatement{Name: "mv1", Concurrently: true, WithData: covBoolPtr(false)}
+	stmt := &RefreshMaterializedViewStatement{Name: "mv1", Concurrently: true, WithData: new(false)}
 	sql := stmt.SQL()
 	if !strings.Contains(sql, "REFRESH MATERIALIZED VIEW CONCURRENTLY mv1 WITH NO DATA") {
 		t.Errorf("got: %s", sql)
@@ -487,8 +485,8 @@ func TestColumnConstraintSQL_AllTypes(t *testing.T) {
 func TestCTEWithMaterialized(t *testing.T) {
 	w := &WithClause{
 		CTEs: []*CommonTableExpr{
-			{Name: "cte1", Materialized: covBoolPtr(true), Statement: &SelectStatement{Columns: []Expression{&Identifier{Name: "a"}}}},
-			{Name: "cte2", Materialized: covBoolPtr(false), Statement: &SelectStatement{Columns: []Expression{&Identifier{Name: "b"}}}},
+			{Name: "cte1", Materialized: new(true), Statement: &SelectStatement{Columns: []Expression{&Identifier{Name: "a"}}}},
+			{Name: "cte2", Materialized: new(false), Statement: &SelectStatement{Columns: []Expression{&Identifier{Name: "b"}}}},
 		},
 	}
 	sql := w.SQL()
@@ -679,7 +677,7 @@ func TestSelectStatement_WithAndReturning(t *testing.T) {
 		GroupBy:           []Expression{&Identifier{Name: "a"}},
 		Having:            &Identifier{Name: "count(*) > 1"},
 		Windows:           []WindowSpec{{Name: "w", OrderBy: []OrderByExpression{{Expression: &Identifier{Name: "a"}, Ascending: true}}}},
-		OrderBy:           []OrderByExpression{{Expression: &Identifier{Name: "a"}, Ascending: false, NullsFirst: covBoolPtr(true)}},
+		OrderBy:           []OrderByExpression{{Expression: &Identifier{Name: "a"}, Ascending: false, NullsFirst: new(true)}},
 		Limit:             &lim,
 		Offset:            &off,
 	}
@@ -780,7 +778,7 @@ func TestOrderByNullsLast(t *testing.T) {
 	stmt := &SelectStatement{
 		Columns: []Expression{&Identifier{Name: "x"}},
 		From:    []TableReference{{Name: "t"}},
-		OrderBy: []OrderByExpression{{Expression: &Identifier{Name: "a"}, Ascending: true, NullsFirst: covBoolPtr(false)}},
+		OrderBy: []OrderByExpression{{Expression: &Identifier{Name: "a"}, Ascending: true, NullsFirst: new(false)}},
 	}
 	sql := stmt.SQL()
 	if !strings.Contains(sql, "NULLS LAST") {

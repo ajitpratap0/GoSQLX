@@ -1828,7 +1828,7 @@ func (t *Tokenizer) readTripleQuotedString(out *models.Token, quote rune) error 
 	startPos := t.pos
 
 	// Skip opening triple quotes
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r, size := utf8.DecodeRune(t.input[t.pos.Index:])
 		t.pos.AdvanceRune(r, size)
 	}

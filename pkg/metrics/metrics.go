@@ -368,35 +368,35 @@ func (c *errorCodeCounters) reset() {
 // (Enable, Disable, RecordTokenization, etc.) to interact with metrics.
 type Metrics struct {
 	// Tokenization metrics
-	tokenizeOperations int64 // Total tokenization operations
-	tokenizeErrors     int64 // Total tokenization errors
-	tokenizeDuration   int64 // Total tokenization time in nanoseconds
-	lastTokenizeTime   int64 // Last tokenization timestamp
+	tokenizeOperations atomic.Int64 // Total tokenization operations
+	tokenizeErrors     atomic.Int64 // Total tokenization errors
+	tokenizeDuration   atomic.Int64 // Total tokenization time in nanoseconds
+	lastTokenizeTime   atomic.Int64 // Last tokenization timestamp
 
 	// Parser metrics
-	parseOperations   int64 // Total parse operations
-	parseErrors       int64 // Total parse errors
-	parseDuration     int64 // Total parse time in nanoseconds
-	lastParseTime     int64 // Last parse timestamp
-	statementsCreated int64 // Total statements parsed
+	parseOperations   atomic.Int64 // Total parse operations
+	parseErrors       atomic.Int64 // Total parse errors
+	parseDuration     atomic.Int64 // Total parse time in nanoseconds
+	lastParseTime     atomic.Int64 // Last parse timestamp
+	statementsCreated atomic.Int64 // Total statements parsed
 
 	// AST pool metrics
-	astPoolGets  int64 // AST pool retrievals
-	astPoolPuts  int64 // AST pool returns
-	stmtPoolGets int64 // Statement pool retrievals
-	stmtPoolPuts int64 // Statement pool returns
-	exprPoolGets int64 // Expression pool retrievals
-	exprPoolPuts int64 // Expression pool returns
+	astPoolGets  atomic.Int64 // AST pool retrievals
+	astPoolPuts  atomic.Int64 // AST pool returns
+	stmtPoolGets atomic.Int64 // Statement pool retrievals
+	stmtPoolPuts atomic.Int64 // Statement pool returns
+	exprPoolGets atomic.Int64 // Expression pool retrievals
+	exprPoolPuts atomic.Int64 // Expression pool returns
 
 	// Memory metrics (tokenizer pool)
-	poolGets   int64 // Total pool retrievals
-	poolPuts   int64 // Total pool returns
-	poolMisses int64 // Pool misses (had to create new)
+	poolGets   atomic.Int64 // Total pool retrievals
+	poolPuts   atomic.Int64 // Total pool returns
+	poolMisses atomic.Int64 // Pool misses (had to create new)
 
 	// Query size metrics
-	minQuerySize    int64 // Minimum query size processed
-	maxQuerySize    int64 // Maximum query size processed
-	totalQueryBytes int64 // Total bytes of SQL processed
+	minQuerySize    atomic.Int64 // Minimum query size processed (-1 means not set yet)
+	maxQuerySize    atomic.Int64 // Maximum query size processed
+	totalQueryBytes atomic.Int64 // Total bytes of SQL processed
 
 	// Error tracking — buckets are keyed by ErrorCode (bounded cardinality)
 	// to eliminate the memory-DoS vector present in prior map[string]int64
@@ -415,10 +415,10 @@ type Metrics struct {
 // Global metrics instance
 var globalMetrics = &Metrics{
 	errorCounters: newErrorCodeCounters(),
-	minQuerySize:  -1, // -1 means not set yet
 }
 
 func init() {
+	globalMetrics.minQuerySize.Store(-1) // -1 means not set yet
 	globalMetrics.startTime.Store(time.Now())
 }
 
@@ -487,29 +487,29 @@ func RecordTokenization(duration time.Duration, querySize int, err error) {
 	}
 
 	// Record operation
-	atomic.AddInt64(&globalMetrics.tokenizeOperations, 1)
-	atomic.AddInt64(&globalMetrics.tokenizeDuration, int64(duration))
-	atomic.StoreInt64(&globalMetrics.lastTokenizeTime, time.Now().UnixNano())
+	globalMetrics.tokenizeOperations.Add(1)
+	globalMetrics.tokenizeDuration.Add(int64(duration))
+	globalMetrics.lastTokenizeTime.Store(time.Now().UnixNano())
 
 	// Record query size
-	atomic.AddInt64(&globalMetrics.totalQueryBytes, int64(querySize))
+	globalMetrics.totalQueryBytes.Add(int64(querySize))
 
 	// Update min/max query sizes
-	currentMin := atomic.LoadInt64(&globalMetrics.minQuerySize)
+	currentMin := globalMetrics.minQuerySize.Load()
 	if currentMin == -1 || int64(querySize) < currentMin {
-		atomic.StoreInt64(&globalMetrics.minQuerySize, int64(querySize))
+		globalMetrics.minQuerySize.Store(int64(querySize))
 	}
 
-	currentMax := atomic.LoadInt64(&globalMetrics.maxQuerySize)
+	currentMax := globalMetrics.maxQuerySize.Load()
 	if int64(querySize) > currentMax {
-		atomic.StoreInt64(&globalMetrics.maxQuerySize, int64(querySize))
+		globalMetrics.maxQuerySize.Store(int64(querySize))
 	}
 
 	// Record errors — bucket by structured ErrorCode to bound memory.
 	// Unique err.Error() strings previously grew the map without limit,
 	// creating a memory-DoS vector for fuzz or pathological inputs.
 	if err != nil {
-		atomic.AddInt64(&globalMetrics.tokenizeErrors, 1)
+		globalMetrics.tokenizeErrors.Add(1)
 		globalMetrics.errorCounters.recordTokenizeError(err)
 	}
 }
@@ -535,9 +535,9 @@ func RecordPoolGet(fromPool bool) {
 		return
 	}
 
-	atomic.AddInt64(&globalMetrics.poolGets, 1)
+	globalMetrics.poolGets.Add(1)
 	if !fromPool {
-		atomic.AddInt64(&globalMetrics.poolMisses, 1)
+		globalMetrics.poolMisses.Add(1)
 	}
 }
 
@@ -557,7 +557,7 @@ func RecordPoolPut() {
 		return
 	}
 
-	atomic.AddInt64(&globalMetrics.poolPuts, 1)
+	globalMetrics.poolPuts.Add(1)
 }
 
 // RecordParse records a parse operation with duration, statement count, and error.
@@ -583,15 +583,15 @@ func RecordParse(duration time.Duration, statementCount int, err error) {
 	}
 
 	// Record operation
-	atomic.AddInt64(&globalMetrics.parseOperations, 1)
-	atomic.AddInt64(&globalMetrics.parseDuration, int64(duration))
-	atomic.StoreInt64(&globalMetrics.lastParseTime, time.Now().UnixNano())
-	atomic.AddInt64(&globalMetrics.statementsCreated, int64(statementCount))
+	globalMetrics.parseOperations.Add(1)
+	globalMetrics.parseDuration.Add(int64(duration))
+	globalMetrics.lastParseTime.Store(time.Now().UnixNano())
+	globalMetrics.statementsCreated.Add(int64(statementCount))
 
 	// Record errors — bucket by structured ErrorCode to bound memory.
 	// See RecordTokenization for the DoS rationale.
 	if err != nil {
-		atomic.AddInt64(&globalMetrics.parseErrors, 1)
+		globalMetrics.parseErrors.Add(1)
 		globalMetrics.errorCounters.recordParseError(err)
 	}
 }
@@ -603,7 +603,7 @@ func RecordASTPoolGet() {
 	if !metricsgate.Enabled() {
 		return
 	}
-	atomic.AddInt64(&globalMetrics.astPoolGets, 1)
+	globalMetrics.astPoolGets.Add(1)
 }
 
 // RecordASTPoolPut records an AST pool return.
@@ -613,7 +613,7 @@ func RecordASTPoolPut() {
 	if !metricsgate.Enabled() {
 		return
 	}
-	atomic.AddInt64(&globalMetrics.astPoolPuts, 1)
+	globalMetrics.astPoolPuts.Add(1)
 }
 
 // RecordStatementPoolGet records a statement pool retrieval.
@@ -623,7 +623,7 @@ func RecordStatementPoolGet() {
 	if !metricsgate.Enabled() {
 		return
 	}
-	atomic.AddInt64(&globalMetrics.stmtPoolGets, 1)
+	globalMetrics.stmtPoolGets.Add(1)
 }
 
 // RecordStatementPoolPut records a statement pool return.
@@ -633,7 +633,7 @@ func RecordStatementPoolPut() {
 	if !metricsgate.Enabled() {
 		return
 	}
-	atomic.AddInt64(&globalMetrics.stmtPoolPuts, 1)
+	globalMetrics.stmtPoolPuts.Add(1)
 }
 
 // RecordExpressionPoolGet records an expression pool retrieval.
@@ -643,7 +643,7 @@ func RecordExpressionPoolGet() {
 	if !metricsgate.Enabled() {
 		return
 	}
-	atomic.AddInt64(&globalMetrics.exprPoolGets, 1)
+	globalMetrics.exprPoolGets.Add(1)
 }
 
 // RecordExpressionPoolPut records an expression pool return.
@@ -653,7 +653,7 @@ func RecordExpressionPoolPut() {
 	if !metricsgate.Enabled() {
 		return
 	}
-	atomic.AddInt64(&globalMetrics.exprPoolPuts, 1)
+	globalMetrics.exprPoolPuts.Add(1)
 }
 
 // Stats represents a snapshot of current performance statistics.
@@ -756,35 +756,35 @@ func GetStats() Stats {
 	}
 
 	// Tokenization metrics
-	tokenizeOps := atomic.LoadInt64(&globalMetrics.tokenizeOperations)
-	tokenizeErrs := atomic.LoadInt64(&globalMetrics.tokenizeErrors)
-	tokenizeDur := atomic.LoadInt64(&globalMetrics.tokenizeDuration)
-	lastTokenizeTime := atomic.LoadInt64(&globalMetrics.lastTokenizeTime)
+	tokenizeOps := globalMetrics.tokenizeOperations.Load()
+	tokenizeErrs := globalMetrics.tokenizeErrors.Load()
+	tokenizeDur := globalMetrics.tokenizeDuration.Load()
+	lastTokenizeTime := globalMetrics.lastTokenizeTime.Load()
 
 	// Parser metrics
-	parseOps := atomic.LoadInt64(&globalMetrics.parseOperations)
-	parseErrs := atomic.LoadInt64(&globalMetrics.parseErrors)
-	parseDur := atomic.LoadInt64(&globalMetrics.parseDuration)
-	lastParseTime := atomic.LoadInt64(&globalMetrics.lastParseTime)
-	stmtsCreated := atomic.LoadInt64(&globalMetrics.statementsCreated)
+	parseOps := globalMetrics.parseOperations.Load()
+	parseErrs := globalMetrics.parseErrors.Load()
+	parseDur := globalMetrics.parseDuration.Load()
+	lastParseTime := globalMetrics.lastParseTime.Load()
+	stmtsCreated := globalMetrics.statementsCreated.Load()
 
 	// Pool metrics
-	poolGets := atomic.LoadInt64(&globalMetrics.poolGets)
-	poolPuts := atomic.LoadInt64(&globalMetrics.poolPuts)
-	poolMisses := atomic.LoadInt64(&globalMetrics.poolMisses)
+	poolGets := globalMetrics.poolGets.Load()
+	poolPuts := globalMetrics.poolPuts.Load()
+	poolMisses := globalMetrics.poolMisses.Load()
 
 	// AST pool metrics
-	astPoolGets := atomic.LoadInt64(&globalMetrics.astPoolGets)
-	astPoolPuts := atomic.LoadInt64(&globalMetrics.astPoolPuts)
-	stmtPoolGets := atomic.LoadInt64(&globalMetrics.stmtPoolGets)
-	stmtPoolPuts := atomic.LoadInt64(&globalMetrics.stmtPoolPuts)
-	exprPoolGets := atomic.LoadInt64(&globalMetrics.exprPoolGets)
-	exprPoolPuts := atomic.LoadInt64(&globalMetrics.exprPoolPuts)
+	astPoolGets := globalMetrics.astPoolGets.Load()
+	astPoolPuts := globalMetrics.astPoolPuts.Load()
+	stmtPoolGets := globalMetrics.stmtPoolGets.Load()
+	stmtPoolPuts := globalMetrics.stmtPoolPuts.Load()
+	exprPoolGets := globalMetrics.exprPoolGets.Load()
+	exprPoolPuts := globalMetrics.exprPoolPuts.Load()
 
 	// Query size metrics
-	minSize := atomic.LoadInt64(&globalMetrics.minQuerySize)
-	maxSize := atomic.LoadInt64(&globalMetrics.maxQuerySize)
-	totalBytes := atomic.LoadInt64(&globalMetrics.totalQueryBytes)
+	minSize := globalMetrics.minQuerySize.Load()
+	maxSize := globalMetrics.maxQuerySize.Load()
+	totalBytes := globalMetrics.totalQueryBytes.Load()
 
 	// Load start time atomically
 	startTime := globalMetrics.startTime.Load().(time.Time)
@@ -860,10 +860,7 @@ func GetStats() Stats {
 	}
 
 	// Determine last operation time (most recent of tokenize or parse)
-	lastOpTime := lastTokenizeTime
-	if lastParseTime > lastOpTime {
-		lastOpTime = lastParseTime
-	}
+	lastOpTime := max(lastParseTime, lastTokenizeTime)
 	if lastOpTime > 0 {
 		stats.LastOperationTime = time.Unix(0, lastOpTime)
 	}
@@ -904,35 +901,35 @@ func GetStats() Stats {
 //	fmt.Printf("Operations: %d\n", stats.TokenizeOperations)
 func Reset() {
 	// Tokenization metrics
-	atomic.StoreInt64(&globalMetrics.tokenizeOperations, 0)
-	atomic.StoreInt64(&globalMetrics.tokenizeErrors, 0)
-	atomic.StoreInt64(&globalMetrics.tokenizeDuration, 0)
-	atomic.StoreInt64(&globalMetrics.lastTokenizeTime, 0)
+	globalMetrics.tokenizeOperations.Store(0)
+	globalMetrics.tokenizeErrors.Store(0)
+	globalMetrics.tokenizeDuration.Store(0)
+	globalMetrics.lastTokenizeTime.Store(0)
 
 	// Parser metrics
-	atomic.StoreInt64(&globalMetrics.parseOperations, 0)
-	atomic.StoreInt64(&globalMetrics.parseErrors, 0)
-	atomic.StoreInt64(&globalMetrics.parseDuration, 0)
-	atomic.StoreInt64(&globalMetrics.lastParseTime, 0)
-	atomic.StoreInt64(&globalMetrics.statementsCreated, 0)
+	globalMetrics.parseOperations.Store(0)
+	globalMetrics.parseErrors.Store(0)
+	globalMetrics.parseDuration.Store(0)
+	globalMetrics.lastParseTime.Store(0)
+	globalMetrics.statementsCreated.Store(0)
 
 	// Tokenizer pool metrics
-	atomic.StoreInt64(&globalMetrics.poolGets, 0)
-	atomic.StoreInt64(&globalMetrics.poolPuts, 0)
-	atomic.StoreInt64(&globalMetrics.poolMisses, 0)
+	globalMetrics.poolGets.Store(0)
+	globalMetrics.poolPuts.Store(0)
+	globalMetrics.poolMisses.Store(0)
 
 	// AST pool metrics
-	atomic.StoreInt64(&globalMetrics.astPoolGets, 0)
-	atomic.StoreInt64(&globalMetrics.astPoolPuts, 0)
-	atomic.StoreInt64(&globalMetrics.stmtPoolGets, 0)
-	atomic.StoreInt64(&globalMetrics.stmtPoolPuts, 0)
-	atomic.StoreInt64(&globalMetrics.exprPoolGets, 0)
-	atomic.StoreInt64(&globalMetrics.exprPoolPuts, 0)
+	globalMetrics.astPoolGets.Store(0)
+	globalMetrics.astPoolPuts.Store(0)
+	globalMetrics.stmtPoolGets.Store(0)
+	globalMetrics.stmtPoolPuts.Store(0)
+	globalMetrics.exprPoolGets.Store(0)
+	globalMetrics.exprPoolPuts.Store(0)
 
 	// Query size metrics
-	atomic.StoreInt64(&globalMetrics.minQuerySize, -1)
-	atomic.StoreInt64(&globalMetrics.maxQuerySize, 0)
-	atomic.StoreInt64(&globalMetrics.totalQueryBytes, 0)
+	globalMetrics.minQuerySize.Store(-1)
+	globalMetrics.maxQuerySize.Store(0)
+	globalMetrics.totalQueryBytes.Store(0)
 
 	// Error tracking — zero the bucketed counters in place. The bucket
 	// table itself is not reallocated; it was sized once at init.

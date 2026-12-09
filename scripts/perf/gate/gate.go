@@ -991,7 +991,7 @@ func Markdown(res Result, cfg Config, meta Meta) string {
 // else "unknown".
 func runnerCPU(env string) string {
 	for _, prefix := range []string{"cpu model:", "Model name:"} {
-		for _, line := range strings.Split(env, "\n") {
+		for line := range strings.SplitSeq(env, "\n") {
 			if v, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok {
 				if v = strings.TrimSpace(v); v != "" {
 					return v

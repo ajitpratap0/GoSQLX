@@ -66,7 +66,7 @@ func loadScanSQLFiles(t testing.TB, root string) []string {
 func scanSQLStatements(files []string) []string {
 	var statements []string
 	for _, file := range files {
-		for _, statement := range strings.Split(file, ";\n") {
+		for statement := range strings.SplitSeq(file, ";\n") {
 			if statement = strings.TrimSpace(statement); statement != "" {
 				statements = append(statements, statement)
 			}
@@ -124,7 +124,7 @@ func TestScanSQLGuardsEquivalence(t *testing.T) {
 	for seed, name := range []string{"realworld", "corpus"} {
 		files := loadScanSQLFiles(t, filepath.Join(root, name))
 		statements := scanSQLStatements(files)
-		for shard := 0; shard < shards; shard++ {
+		for shard := range shards {
 			t.Run(name+"/"+strconv.Itoa(shard), func(t *testing.T) {
 				t.Parallel()
 				mutate := mutator(rand.New(rand.NewSource(int64(7 + seed*shards + shard))))
@@ -135,7 +135,7 @@ func TestScanSQLGuardsEquivalence(t *testing.T) {
 				for i := shard; i < len(statements); i += shards {
 					check(t, statements[i])
 					if i%3 == 0 {
-						for n := 0; n < 4; n++ {
+						for range 4 {
 							check(t, mutate(statements[i]))
 						}
 					}
@@ -155,7 +155,7 @@ func TestScanSQLGuardsEquivalence(t *testing.T) {
 		randomCases = 20000
 	}
 	t.Logf("checking %d seeded random/mutated inputs plus all corpus and seed cases", randomCases)
-	for shard := 0; shard < shards; shard++ {
+	for shard := range shards {
 		t.Run("random/"+strconv.Itoa(shard), func(t *testing.T) {
 			t.Parallel()
 			rng := rand.New(rand.NewSource(int64(100 + shard)))
@@ -188,7 +188,7 @@ func TestHasEqualIdentPairLinear(t *testing.T) {
 	sample := func(sql string) time.Duration {
 		t.Helper()
 		start := time.Now()
-		for repeat := 0; repeat < 4; repeat++ {
+		for range 4 {
 			if hasEqualIdentPair(sql) {
 				t.Fatal("unequal identifier suffix unexpectedly passed guard")
 			}
@@ -200,7 +200,7 @@ func TestHasEqualIdentPairLinear(t *testing.T) {
 	// subtests) hits both sizes alike instead of skewing the ratio.
 	smallSQL, largeSQL := input(16*1024), input(64*1024)
 	var small, large time.Duration
-	for round := 0; round < 9; round++ {
+	for round := range 9 {
 		if s := sample(smallSQL); round == 0 || s < small {
 			small = s
 		}

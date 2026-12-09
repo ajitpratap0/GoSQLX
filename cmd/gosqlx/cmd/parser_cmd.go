@@ -151,7 +151,7 @@ func (p *Parser) displayTokens(tokens []models.TokenWithSpan) error {
 	case "json":
 		encoder := json.NewEncoder(p.Out)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(map[string]interface{}{
+		return encoder.Encode(map[string]any{
 			"tokens": tokenList,
 			"count":  len(tokenList),
 		})
@@ -162,7 +162,7 @@ func (p *Parser) displayTokens(tokens []models.TokenWithSpan) error {
 				fmt.Fprintf(p.Err, "Warning: failed to close YAML encoder: %v\n", err)
 			}
 		}()
-		return encoder.Encode(map[string]interface{}{
+		return encoder.Encode(map[string]any{
 			"tokens": tokenList,
 			"count":  len(tokenList),
 		})
@@ -184,8 +184,8 @@ func (p *Parser) displayTokens(tokens []models.TokenWithSpan) error {
 
 // StatementDisplay represents a simplified statement for display
 type StatementDisplay struct {
-	Type    string                 `json:"type" yaml:"type"`
-	Details map[string]interface{} `json:"details,omitempty" yaml:"details,omitempty"`
+	Type    string         `json:"type" yaml:"type"`
+	Details map[string]any `json:"details,omitempty" yaml:"details,omitempty"`
 }
 
 // displayAST displays AST structure
@@ -196,10 +196,10 @@ func (p *Parser) displayAST(result *ParserResult) error {
 	}
 
 	type ASTDisplay struct {
-		Type       string                 `json:"type" yaml:"type"`
-		Statements []StatementDisplay     `json:"statements" yaml:"statements"`
-		TokenCount int                    `json:"token_count" yaml:"token_count"`
-		Metadata   map[string]interface{} `json:"metadata" yaml:"metadata"`
+		Type       string             `json:"type" yaml:"type"`
+		Statements []StatementDisplay `json:"statements" yaml:"statements"`
+		TokenCount int                `json:"token_count" yaml:"token_count"`
+		Metadata   map[string]any     `json:"metadata" yaml:"metadata"`
 	}
 
 	var statements []StatementDisplay
@@ -215,7 +215,7 @@ func (p *Parser) displayAST(result *ParserResult) error {
 		Type:       "AST",
 		Statements: statements,
 		TokenCount: len(result.Tokens),
-		Metadata: map[string]interface{}{
+		Metadata: map[string]any{
 			"parser_version": "2.0.0-alpha",
 			"sql_compliance": "~80-85% SQL-99",
 			"features":       []string{"CTEs", "Window Functions", "JOINs", "Set Operations"},
@@ -323,7 +323,7 @@ func convertStatement(stmt ast.Statement) StatementDisplay {
 	}
 
 	// Add basic details based on statement type
-	details := make(map[string]interface{})
+	details := make(map[string]any)
 
 	switch s := stmt.(type) {
 	case *ast.SelectStatement:

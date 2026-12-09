@@ -51,15 +51,13 @@ func TestContextConcurrentRuleCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for iter := 0; iter < 50; iter++ {
+	for range 50 {
 		ctx := linter.NewContext(sql, "concurrent.sql").WithAST(tree, nil)
 		var wg sync.WaitGroup
 		for g := 0; g < len(rules)*2; g++ {
 			index := g % len(rules)
 			rule := rules[index]
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				got, err := rule.Check(ctx)
 				if err != nil || !reflect.DeepEqual(got, expected[index]) {
 					t.Errorf("%s: got %v, error %v", rule.ID(), got, err)
@@ -72,7 +70,7 @@ func TestContextConcurrentRuleCheck(t *testing.T) {
 				if len(ctx.Nodes()) == 0 {
 					t.Errorf("Nodes() empty")
 				}
-			}()
+			})
 		}
 		wg.Wait()
 	}

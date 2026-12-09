@@ -70,7 +70,7 @@ func containsConcat(stmt ast.Statement) bool {
 	return found
 }
 
-var funcCallType = reflect.TypeOf((*ast.FunctionCall)(nil))
+var funcCallType = reflect.TypeFor[*ast.FunctionCall]()
 
 // rewriteConcatIn walks every exported field reachable from v and replaces
 // each settable expression slot that holds a || concatenation with a CONCAT()
@@ -127,7 +127,7 @@ func rewriteConcatSlot(slot reflect.Value, p *reflplan.Plan, seen map[uintptr]st
 	rewriteConcatIn(slot, p, seen)
 }
 
-var expressionPlan = reflplan.Of(reflect.TypeOf((*ast.Expression)(nil)).Elem())
+var expressionPlan = reflplan.Of(reflect.TypeFor[ast.Expression]())
 
 // buildConcatCall flattens a || chain into CONCAT(args...), rewriting any
 // concatenation nested inside the operands as well.

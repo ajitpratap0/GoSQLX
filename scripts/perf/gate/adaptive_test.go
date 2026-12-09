@@ -43,7 +43,7 @@ func TestMergeRuns(t *testing.T) {
 func distArm(sampleSeed, layoutSeed uint64, firstSeed, k int, draw func(*lcg) float64, benches []bench, line int) string {
 	lr, sr := lcg(layoutSeed), lcg(sampleSeed)
 	var out strings.Builder
-	for j := 0; j < k; j++ {
+	for j := range k {
 		fmt.Fprintf(&out, "layout: %d\nsuite-line: %d\n", firstSeed+j, line)
 		for _, bn := range benches {
 			factor := draw(&lr)
@@ -118,7 +118,7 @@ func TestAUCPowerMatchesMonteCarlo(t *testing.T) {
 				p := aucPower(residuals, k, k, level, 5)
 				r := lcg(871)
 				hits := 0
-				for trial := 0; trial < 300; trial++ {
+				for range 300 {
 					x, y := make([]float64, k), make([]float64, k)
 					for i := range x {
 						x[i] = shape.draw(&r)
@@ -258,7 +258,7 @@ func adaptiveTrial(t *testing.T, trial int, slow bool) (Result, Result, int) {
 	res := initial
 	last := 20
 	stages := 0
-	for stage := 0; stage < 3; stage++ {
+	for stage := range 3 {
 		needs := Plan(res, cfg)
 		if len(needs) == 0 {
 			break
@@ -296,7 +296,7 @@ func TestAdaptiveLayoutsCatchAFivePercentSlowdown(t *testing.T) {
 	under := 0
 	maxStages, maxK := 0, 0
 	minCaughtPower := math.Inf(1)
-	for trial := 0; trial < 60; trial++ {
+	for trial := range 60 {
 		a, b, stages := adaptiveTrial(t, trial, true)
 		maxStages = max(maxStages, stages)
 		maxK = max(maxK, b.Rows[4].K)
@@ -325,7 +325,7 @@ func TestAdaptiveLayoutsCatchAFivePercentSlowdown(t *testing.T) {
 }
 func TestAdaptiveNoOpFalseAlarmRate(t *testing.T) {
 	alarms := 0
-	for trial := 0; trial < 150; trial++ {
+	for trial := range 150 {
 		_, res, _ := adaptiveTrial(t, 1000+trial, false)
 		if res.Verdict == Regression {
 			alarms++
@@ -605,7 +605,7 @@ func TestPowerUsesBenjaminiHochbergLevel(t *testing.T) {
 func tailSweepFixture(t *testing.T) Inputs {
 	build := func(seed uint64) *Run {
 		var a string
-		for i := 0; i < 12; i++ {
+		for i := range 12 {
 			share := .05 + .05*float64(i)
 			draw := func(r *lcg) float64 {
 				if r.next() >= share {

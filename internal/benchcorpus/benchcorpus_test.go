@@ -133,7 +133,7 @@ func TestSplitsPinned(t *testing.T) {
 		return
 	}
 	want := map[string]string{}
-	for _, l := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 		if name, rest, ok := strings.Cut(l, " "); ok {
 			want[name] = rest
 		}
@@ -143,7 +143,7 @@ func TestSplitsPinned(t *testing.T) {
 		names = append(names, c.Name)
 	}
 	gotLines := map[string]string{}
-	for _, l := range strings.Split(strings.TrimSpace(got), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(got), "\n") {
 		if name, rest, ok := strings.Cut(l, " "); ok {
 			gotLines[name] = rest
 		}

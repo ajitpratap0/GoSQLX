@@ -1,6 +1,7 @@
 package keywords_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -13,13 +14,7 @@ func TestDialectMariaDB_Constant(t *testing.T) {
 }
 
 func TestDialectMariaDB_InAllDialects(t *testing.T) {
-	found := false
-	for _, d := range keywords.AllDialects() {
-		if d == keywords.DialectMariaDB {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(keywords.AllDialects(), keywords.DialectMariaDB)
 	if !found {
 		t.Error("DialectMariaDB not found in AllDialects()")
 	}

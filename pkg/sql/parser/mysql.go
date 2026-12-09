@@ -161,7 +161,7 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 	if n := p.explainOptionTokens(); n >= 0 {
 		explain := &ast.ExplainStatement{Keyword: keyword}
 		parts := make([]string, 0, n)
-		for i := 0; i < n; i++ {
+		for range n {
 			parts = append(parts, explainTokenText(p.currentToken.Token))
 			p.advance()
 		}

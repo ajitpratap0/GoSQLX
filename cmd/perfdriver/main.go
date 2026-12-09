@@ -90,7 +90,7 @@ func caseNames(w map[string]workload) []string {
 
 // run performs n operations of the named case.
 func run(w workload, n int) error {
-	for i := 0; i < n; i++ {
+	for range n {
 		for _, sql := range w.sqls {
 			var (
 				tree *ast.AST

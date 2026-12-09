@@ -189,9 +189,7 @@ func TestScanConcurrentPooledWalker(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for worker := 0; worker < workers; worker++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for iteration := 0; iteration < iterations; iteration++ {
 				for i, tree := range trees {
 					if got := s.Scan(tree); !reflect.DeepEqual(got, serial[i]) {
@@ -200,7 +198,7 @@ func TestScanConcurrentPooledWalker(t *testing.T) {
 					}
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

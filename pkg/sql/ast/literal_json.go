@@ -11,7 +11,7 @@ import (
 // literalJSON preserves the branch's exported literal JSON fields while the
 // in-memory representation keeps the string metadata in cold storage.
 type literalJSON struct {
-	Value        interface{}
+	Value        any
 	Type         string
 	Prefix       string
 	RawBackslash bool

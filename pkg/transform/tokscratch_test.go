@@ -170,9 +170,7 @@ func TestTokenScratchCorpusConcurrent(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for worker := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for i, c := range cases {
 				for mode := range 3 {
 					tree, err := scratchParseCase(c, mode, false)
@@ -184,7 +182,7 @@ func TestTokenScratchCorpusConcurrent(t *testing.T) {
 					}
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -241,9 +239,7 @@ func TestTokenScratchExtractedNodesConcurrent(t *testing.T) {
 	ast.ReleaseAST(baseline)
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			retained, err := makeTree()
 			if err != nil {
 				t.Error(err)
@@ -261,7 +257,7 @@ func TestTokenScratchExtractedNodesConcurrent(t *testing.T) {
 			if got := scratchRender(retained, nil); !reflect.DeepEqual(got, want) {
 				t.Errorf("retained condition/join after reuse: got %#v, want %#v", got, want)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

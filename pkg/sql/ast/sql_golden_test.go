@@ -183,7 +183,6 @@ func parseGolden(t *testing.T, d keywords.SQLDialect, sql string) *ast.AST {
 
 func TestSQL_GoldenCorpus(t *testing.T) {
 	for _, tc := range goldenParseCases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			got := parseGolden(t, tc.dialect, tc.sql).SQL()
 			if got != tc.want {
@@ -488,7 +487,6 @@ func TestSQL_GoldenNodes(t *testing.T) {
 		t.Fatalf("goldenNodes has %d entries, goldenNodeWant has %d", len(nodes), len(goldenNodeWant))
 	}
 	for _, n := range nodes {
-		n := n
 		t.Run(n.name, func(t *testing.T) {
 			want, ok := goldenNodeWant[n.name]
 			if !ok {

@@ -85,7 +85,7 @@ func TestLitMatcher_PresenceExact(t *testing.T) {
 func TestLitMatcher_FoldOrbit(t *testing.T) {
 	letters := strings.Split("abcdefghijklmnopqrstuvwxyz", "")
 	m := newLitMatcher(letters)
-	for i := 0; i < 26; i++ {
+	for i := range 26 {
 		c := rune('a' + i)
 		for r := unicode.SimpleFold(c); r != c; r = unicode.SimpleFold(r) {
 			if r < utf8.RuneSelf {
@@ -172,7 +172,7 @@ func generatedRegexMatch(rng *rand.Rand, re *syntax.Regexp) string {
 		}
 		n := min + rng.Intn(max-min+1)
 		var b strings.Builder
-		for i := 0; i < n; i++ {
+		for range n {
 			b.WriteString(generatedRegexMatch(rng, re.Sub[0]))
 		}
 		return b.String()
@@ -241,7 +241,7 @@ func TestRequiredLiterals_SoundOnGeneratedMatches(t *testing.T) {
 		t.Fatal("ClickHouse alternation missing")
 	}
 	var positives []string
-	for _, name := range strings.Split(string(match[1]), "|") {
+	for name := range strings.SplitSeq(string(match[1]), "|") {
 		for _, verb := range []string{"FROM", "JOIN"} {
 			positives = append(positives, verb+" "+name+"(")
 		}

@@ -200,9 +200,9 @@ func TestMetricsConcurrency(t *testing.T) {
 	done := make(chan bool, numGoroutines)
 
 	// Start multiple goroutines recording metrics
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		go func() {
-			for j := 0; j < operationsPerGoroutine; j++ {
+			for range operationsPerGoroutine {
 				RecordTokenization(time.Microsecond*100, 50, nil)
 				RecordPoolGet(true)
 				RecordPoolPut()
@@ -212,7 +212,7 @@ func TestMetricsConcurrency(t *testing.T) {
 	}
 
 	// Wait for all goroutines to complete
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		<-done
 	}
 
@@ -263,7 +263,7 @@ func BenchmarkMetricsGetStats(b *testing.B) {
 	Enable()
 
 	// Record some data first
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		RecordTokenization(time.Microsecond*100, 50, nil)
 	}
 
@@ -284,7 +284,7 @@ func TestRecordTokenization_BoundedCardinality(t *testing.T) {
 	defer Disable()
 
 	const n = 10_000
-	for i := 0; i < n; i++ {
+	for i := range n {
 		// Each error has a unique Message (via fmt) but shares the same
 		// structured Code. Prior implementation keyed on err.Error(),
 		// which would produce 10,000 distinct map keys.
@@ -363,7 +363,7 @@ func TestRecordTokenization_UnstructuredFallback(t *testing.T) {
 	defer Disable()
 
 	const n = 1_000
-	for i := 0; i < n; i++ {
+	for i := range n {
 		// Each err has a unique string; the old implementation would
 		// produce n map entries.
 		RecordTokenization(time.Microsecond, 10,
@@ -390,7 +390,7 @@ func TestRecordParse_BoundedCardinality(t *testing.T) {
 	defer Disable()
 
 	const n = 10_000
-	for i := 0; i < n; i++ {
+	for i := range n {
 		err := sqlerrors.NewError(
 			sqlerrors.ErrCodeUnexpectedToken,
 			fmt.Sprintf("unique parse message #%d", i),
@@ -436,7 +436,7 @@ func TestGetStats_NoAllocationGrowth(t *testing.T) {
 	}
 
 	// Warm up to avoid counting init-time allocations.
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		_ = GetStats()
 	}
 
@@ -457,7 +457,7 @@ func TestGetStats_NoAllocationGrowth(t *testing.T) {
 	// Additionally verify that 1000 calls do not inflate the bucket
 	// count (i.e. no side-effect growth from the read path).
 	before := len(GetStats().ErrorsByType)
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		_ = GetStats()
 	}
 	after := len(GetStats().ErrorsByType)
@@ -477,7 +477,7 @@ func TestReset_ZerosErrorBuckets(t *testing.T) {
 	err := sqlerrors.NewError(
 		sqlerrors.ErrCodeUnexpectedChar, "boom",
 		models.Location{Line: 1, Column: 1})
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		RecordTokenization(time.Microsecond, 10, err)
 	}
 

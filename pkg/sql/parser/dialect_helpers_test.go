@@ -43,7 +43,6 @@ func TestDialectTyped_RoundTrip(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.opt, func(t *testing.T) {
 			t.Parallel()
 			p := NewParser(WithDialect(tc.opt))
@@ -107,7 +106,6 @@ func TestCapabilities_FromParser(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.opt+"_"+tc.name, func(t *testing.T) {
 			t.Parallel()
 			var p *Parser

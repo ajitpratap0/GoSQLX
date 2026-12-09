@@ -86,7 +86,6 @@ func TestParser_QualifiedNameWithKeyword_OtherKeywords(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			tree, err := parseSQLMayFail(t, tc.sql)
 			if err != nil {
@@ -141,7 +140,6 @@ func TestParser_NaturalJoinExplicit(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.wantType, func(t *testing.T) {
 			tree, err := parseSQLMayFail(t, tc.sql)
 			if err != nil {

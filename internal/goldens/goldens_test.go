@@ -25,7 +25,7 @@ func sample(keep bool, mutate func(row, col string, idx int, out string) string)
 	g.keep = keep
 	for _, row := range []string{"dir/two.sql", "dir/one.sql"} {
 		for _, col := range []string{"a", "b"} {
-			for idx := 0; idx < 2; idx++ {
+			for idx := range 2 {
 				out := "line1\nline2 " + row + "\nline3"
 				if col == "b" && row == "dir/one.sql" {
 					out = "different " + out

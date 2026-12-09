@@ -75,7 +75,7 @@ func TestLiteralValuePoolResetsStringFields(t *testing.T) {
 	lit.Value, lit.Type, lit.EnsureExtras().Prefix, lit.EnsureExtras().RawBackslash = "x", "string", "N", true
 	ast.PutLiteralValue(lit)
 
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		got := ast.GetLiteralValue()
 		if got.DialectExtras().Prefix != "" || got.DialectExtras().RawBackslash || got.Value != nil || got.Type != "" {
 			t.Fatalf("pooled literal not reset: %+v", *got)
@@ -84,7 +84,7 @@ func TestLiteralValuePoolResetsStringFields(t *testing.T) {
 	}
 }
 
-func literalWithMetadata(value interface{}, typ string, metadata ast.LiteralExtras) ast.LiteralValue {
+func literalWithMetadata(value any, typ string, metadata ast.LiteralExtras) ast.LiteralValue {
 	lit := ast.LiteralValue{Value: value, Type: typ}
 	*lit.EnsureExtras() = metadata
 	return lit

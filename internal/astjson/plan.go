@@ -17,6 +17,7 @@ package astjson
 import (
 	"encoding"
 	"fmt"
+	"maps"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -69,9 +70,7 @@ func planFor(t reflect.Type) *plan {
 	}
 	next := make(map[reflect.Type]*plan)
 	if cache != nil {
-		for k, v := range *cache {
-			next[k] = v
-		}
+		maps.Copy(next, *cache)
 	}
 	p := buildPlan(t, next)
 	// Complete error propagation through recursive placeholders before publishing.

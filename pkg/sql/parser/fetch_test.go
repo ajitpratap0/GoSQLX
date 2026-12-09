@@ -96,7 +96,7 @@ func TestParser_FetchClause(t *testing.T) {
 			wantFetchVal:  10,
 			wantWithTies:  false,
 			wantIsPercent: false,
-			wantOffset:    intPtrFetch(20),
+			wantOffset:    new(20),
 		},
 		{
 			name:          "OFFSET ROWS with FETCH",
@@ -105,7 +105,7 @@ func TestParser_FetchClause(t *testing.T) {
 			wantFetchVal:  10,
 			wantWithTies:  false,
 			wantIsPercent: false,
-			wantOffset:    intPtrFetch(20),
+			wantOffset:    new(20),
 		},
 	}
 
@@ -229,13 +229,13 @@ func TestParser_LimitVsFetch(t *testing.T) {
 		{
 			name:      "MySQL-style LIMIT only",
 			sql:       "SELECT * FROM users LIMIT 10",
-			wantLimit: intPtrFetch(10),
+			wantLimit: new(10),
 			wantFetch: false,
 		},
 		{
 			name:      "MySQL-style LIMIT with OFFSET",
 			sql:       "SELECT * FROM users LIMIT 10 OFFSET 5",
-			wantLimit: intPtrFetch(10),
+			wantLimit: new(10),
 			wantFetch: false,
 		},
 		{
@@ -280,9 +280,4 @@ func TestParser_LimitVsFetch(t *testing.T) {
 			}
 		})
 	}
-}
-
-// intPtrFetch returns a pointer to an int (named differently to avoid conflict)
-func intPtrFetch(i int) *int {
-	return &i
 }

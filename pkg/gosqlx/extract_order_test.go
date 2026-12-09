@@ -90,7 +90,7 @@ func TestExtract_DeterministicOrder_Issue619(t *testing.T) {
 				t.Fatalf("Parse(%q): %v", tc.sql, err)
 			}
 
-			for i := 0; i < runs; i++ {
+			for i := range runs {
 				m := ExtractMetadata(tree)
 				if !slices.Equal(m.Tables, tc.tables) {
 					t.Fatalf("run %d: ExtractMetadata Tables = %v, want %v", i, m.Tables, tc.tables)

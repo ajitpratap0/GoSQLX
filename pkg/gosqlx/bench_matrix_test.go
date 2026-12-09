@@ -165,7 +165,7 @@ func mxErrorCases() []mxErrorCase {
 	// error at the very end, so the failure is found after the most work.
 	var long strings.Builder
 	long.WriteString("SELECT ")
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		if i > 0 {
 			long.WriteString(", ")
 		}

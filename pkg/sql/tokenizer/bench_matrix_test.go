@@ -117,7 +117,7 @@ func rwCells(set *benchcorpus.Set) []rwCell {
 func shapeInputs() []struct{ name, sql string } {
 	var numeric, comments, escapes, nonascii strings.Builder
 	numeric.WriteString("SELECT ")
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		if i > 0 {
 			numeric.WriteString(", ")
 		}
@@ -125,12 +125,12 @@ func shapeInputs() []struct{ name, sql string } {
 	}
 	numeric.WriteString(" FROM t")
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		fmt.Fprintf(&comments, "-- line comment %d with some text\nSELECT %d /* block %d */ FROM t%d; /* trailing\n multi-line */\n", i, i, i, i)
 	}
 
 	escapes.WriteString("SELECT ")
-	for i := 0; i < 150; i++ {
+	for i := range 150 {
 		if i > 0 {
 			escapes.WriteString(", ")
 		}
@@ -139,7 +139,7 @@ func shapeInputs() []struct{ name, sql string } {
 	escapes.WriteString(" FROM t")
 
 	nonascii.WriteString("SELECT ")
-	for i := 0; i < 150; i++ {
+	for i := range 150 {
 		if i > 0 {
 			nonascii.WriteString(", ")
 		}

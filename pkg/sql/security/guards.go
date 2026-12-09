@@ -77,7 +77,7 @@ func hasEqualIdentPair(sql string) bool {
 var chNames = map[string]bool{}
 
 func init() {
-	for _, n := range strings.Split("url|urlcluster|file|filecluster|remote|remotesecure|s3|s3cluster|gcs|azureblobstorage|hdfs|hdfscluster|jdbc|odbc|mysql|postgresql|mongodb|redis|sqlite|executable", "|") {
+	for n := range strings.SplitSeq("url|urlcluster|file|filecluster|remote|remotesecure|s3|s3cluster|gcs|azureblobstorage|hdfs|hdfscluster|jdbc|odbc|mysql|postgresql|mongodb|redis|sqlite|executable", "|") {
 		chNames[n] = true
 	}
 }

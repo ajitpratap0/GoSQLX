@@ -47,7 +47,7 @@ func drawnTypesIn(tree *ast.AST) map[string]bool {
 			if !v.IsNil() {
 				walk(v.Elem(), depth+1)
 			}
-		case reflect.Ptr:
+		case reflect.Pointer:
 			if v.IsNil() || seen[v.Pointer()] {
 				return
 			}
@@ -57,8 +57,8 @@ func drawnTypesIn(tree *ast.AST) map[string]bool {
 			}
 			walk(v.Elem(), depth+1)
 		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				walk(v.Field(i), depth+1)
+			for _, field := range v.Fields() {
+				walk(field, depth+1)
 			}
 		case reflect.Slice, reflect.Array:
 			for i := 0; i < v.Len(); i++ {
@@ -180,7 +180,7 @@ func TestPooledDraws_CorpusEquivalence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, stmt := range strings.Split(string(raw), ";") {
+		for stmt := range strings.SplitSeq(string(raw), ";") {
 			if strings.TrimSpace(stmt) == "" {
 				continue
 			}

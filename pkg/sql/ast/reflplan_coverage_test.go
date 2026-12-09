@@ -24,8 +24,7 @@ func naiveTypeReachesInterface(typ reflect.Type, seen map[reflect.Type]bool) boo
 	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
 		return naiveTypeReachesInterface(typ.Elem(), seen)
 	case reflect.Struct:
-		for i := range typ.NumField() {
-			f := typ.Field(i)
+		for f := range typ.Fields() {
 			if f.IsExported() && naiveTypeReachesInterface(f.Type, seen) {
 				return true
 			}

@@ -64,34 +64,34 @@ func formatSQL(sql string) FormatResult {
 }
 
 // extractTables calls the real gosqlx_extract_tables C export and returns the decoded map.
-func extractTables(sql string) map[string]interface{} {
+func extractTables(sql string) map[string]any {
 	cSQL := C.CString(sql)
 	defer C.free(unsafe.Pointer(cSQL))
 	cResult := gosqlx_extract_tables(cSQL)
 	defer gosqlx_free(cResult)
-	var result map[string]interface{}
+	var result map[string]any
 	_ = json.Unmarshal([]byte(C.GoString(cResult)), &result)
 	return result
 }
 
 // extractColumns calls the real gosqlx_extract_columns C export and returns the decoded map.
-func extractColumns(sql string) map[string]interface{} {
+func extractColumns(sql string) map[string]any {
 	cSQL := C.CString(sql)
 	defer C.free(unsafe.Pointer(cSQL))
 	cResult := gosqlx_extract_columns(cSQL)
 	defer gosqlx_free(cResult)
-	var result map[string]interface{}
+	var result map[string]any
 	_ = json.Unmarshal([]byte(C.GoString(cResult)), &result)
 	return result
 }
 
 // extractFunctions calls the real gosqlx_extract_functions C export and returns the decoded map.
-func extractFunctions(sql string) map[string]interface{} {
+func extractFunctions(sql string) map[string]any {
 	cSQL := C.CString(sql)
 	defer C.free(unsafe.Pointer(cSQL))
 	cResult := gosqlx_extract_functions(cSQL)
 	defer gosqlx_free(cResult)
-	var result map[string]interface{}
+	var result map[string]any
 	_ = json.Unmarshal([]byte(C.GoString(cResult)), &result)
 	return result
 }
@@ -148,7 +148,7 @@ func freeNil() {
 
 // toJSONString calls the real toJSON helper and returns the JSON as a Go string,
 // freeing the intermediate C string.
-func toJSONString(v interface{}) string {
+func toJSONString(v any) string {
 	cStr := toJSON(v)
 	defer gosqlx_free(cStr)
 	return C.GoString(cStr)

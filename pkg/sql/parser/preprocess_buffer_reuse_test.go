@@ -30,7 +30,7 @@ func TestPreprocessBuffer_ErrorMidwayThenReuse(t *testing.T) {
 	good := []string{bufShortSQL, bufInsertSQL, bufUpdateSQL, bufDeleteSQL, "SELECT 1; SELECT 2; SELECT 3"}
 	for _, reuse := range []string{"noReset", "pooled"} {
 		p := NewParser()
-		for i := 0; i < 200; i++ {
+		for i := range 200 {
 			b := bad[i%len(bad)]
 			g := good[i%len(good)]
 			if reuse == "pooled" {
@@ -108,7 +108,7 @@ func TestPreprocessBuffer_CompoundGrowth(t *testing.T) {
 	// many compound-expanding tokens? Use lots of NULLS FIRST / IS NOT etc.
 	var sb strings.Builder
 	sb.WriteString("SELECT a FROM t WHERE ")
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		if i > 0 {
 			sb.WriteString(" AND ")
 		}
@@ -118,7 +118,7 @@ func TestPreprocessBuffer_CompoundGrowth(t *testing.T) {
 	toks := preprocessReuseTok(t, sb.String())
 	want, _ := freshParse(t, toks)
 	p := NewParser()
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		tree, err := p.ParseFromModelTokens(toks)
 		if err != nil || tree.SQL() != want {
 			t.Fatalf("compound: %v", err)
@@ -149,11 +149,9 @@ func TestPreprocessBuffer_RecoveryLifetime(t *testing.T) {
 	errBefore := errs[0].Error()
 	PutParser(p)
 	var wg sync.WaitGroup
-	for g := 0; g < 8; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 200; i++ {
+	for range 8 {
+		wg.Go(func() {
+			for range 200 {
 				q := GetParser()
 				tr, err := q.ParseFromModelTokens(preprocessReuseTok(t, buildWideSelect(30)))
 				if err == nil {
@@ -161,7 +159,7 @@ func TestPreprocessBuffer_RecoveryLifetime(t *testing.T) {
 				}
 				PutParser(q)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	for i, s := range stmts {
@@ -184,10 +182,10 @@ func preprocessReuseStmtSQL(s ast.Statement) string {
 // Pooled AST must not leak statements from a previous longer parse.
 func TestPreprocessBuffer_PooledASTStatements(t *testing.T) {
 	var sb strings.Builder
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		fmt.Fprintf(&sb, "SELECT %d FROM t%d; ", i, i)
 	}
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		tr, err := ParseBytes([]byte(sb.String()))
 		if err != nil {
 			t.Fatal(err)
@@ -227,11 +225,11 @@ func TestPreprocessBuffer_ConcurrentMixed(t *testing.T) {
 		}
 	}
 	var wg sync.WaitGroup
-	for g := 0; g < 16; g++ {
+	for g := range 16 {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < 300; i++ {
+			for i := range 300 {
 				k := (i + g) % len(sqls)
 				var got string
 				switch i % 3 {

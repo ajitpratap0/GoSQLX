@@ -36,7 +36,7 @@ func TestPooledParserCapabilities_MatchNewParser(t *testing.T) {
 	fresh := NewParser()
 	want := fresh.Capabilities()
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		got, typed := pooledCaps()
 		if got != want {
 			t.Fatalf("iteration %d: pooled Capabilities() = %+v, want %+v", i, got, want)
@@ -88,11 +88,11 @@ func TestPooledParserCapabilities_Concurrent(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make(chan string, 16)
-	for g := 0; g < 16; g++ {
+	for g := range 16 {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < 500; i++ {
+			for i := range 500 {
 				p := GetParser()
 				if p.Capabilities() != want || p.dialectTyped != dialect.Unknown {
 					select {

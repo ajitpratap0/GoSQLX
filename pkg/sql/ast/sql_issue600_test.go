@@ -24,7 +24,7 @@ import (
 // (#600): named arguments, IGNORE/RESPECT NULLS, INSERT ... OUTPUT,
 // ON DUPLICATE KEY UPDATE and ClickHouse SELECT ... SETTINGS.
 func TestSQL_Issue600(t *testing.T) {
-	lit := func(v interface{}) *ast.LiteralValue { return &ast.LiteralValue{Value: v, Type: "INTEGER"} }
+	lit := func(v any) *ast.LiteralValue { return &ast.LiteralValue{Value: v, Type: "INTEGER"} }
 	id := func(name string) *ast.Identifier { return &ast.Identifier{Name: name} }
 
 	t.Run("named_argument", func(t *testing.T) {

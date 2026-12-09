@@ -27,7 +27,7 @@ var splitBenchSink []string
 // fourth statement carries a PostgreSQL dollar-quoted body containing ';'.
 func splitBenchScript(dollar bool) string {
 	var sb strings.Builder
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		switch i % 4 {
 		case 0:
 			sb.WriteString("SELECT id, name FROM users WHERE id = 1 AND note = 'a;b';\n")

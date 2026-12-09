@@ -124,7 +124,7 @@ ORDER BY total_spent DESC, u.name ASC
 LIMIT 50 OFFSET 10`
 
 	// Warm up the pool and JIT caches with 10 runs before measuring.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		if err := parseAndRelease(t, sql); err != nil {
 			t.Fatalf("warmup parse %d: %v", i, err)
 		}
@@ -136,7 +136,7 @@ LIMIT 50 OFFSET 10`
 	runtime.ReadMemStats(&before)
 
 	ast.ResetPoolLeakCount()
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		if err := parseAndRelease(t, sql); err != nil {
 			t.Fatalf("iteration %d: %v", i, err)
 		}
@@ -185,7 +185,7 @@ func TestPoolLeak_LargeInList_2000Elements(t *testing.T) {
 	// Build: SELECT * FROM t WHERE id IN (1, 2, 3, ..., 2000)
 	var b strings.Builder
 	b.WriteString("SELECT * FROM t WHERE id IN (")
-	for i := 0; i < inListSize; i++ {
+	for i := range inListSize {
 		if i > 0 {
 			b.WriteString(", ")
 		}
@@ -195,7 +195,7 @@ func TestPoolLeak_LargeInList_2000Elements(t *testing.T) {
 	sql := b.String()
 
 	// Warmup.
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if err := parseAndRelease(t, sql); err != nil {
 			t.Fatalf("warmup parse %d: %v", i, err)
 		}
@@ -207,7 +207,7 @@ func TestPoolLeak_LargeInList_2000Elements(t *testing.T) {
 	runtime.ReadMemStats(&before)
 
 	ast.ResetPoolLeakCount()
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		if err := parseAndRelease(t, sql); err != nil {
 			t.Fatalf("iteration %d: %v", i, err)
 		}
@@ -282,7 +282,7 @@ func TestPoolLeak_PutExpression_OverflowDrain(t *testing.T) {
 // short lead-in so JIT/pool priming costs don't bias the measurement.
 func measureHeapDelta(t *testing.T, iterations int, warmups int, fn func() error) int64 {
 	t.Helper()
-	for i := 0; i < warmups; i++ {
+	for i := range warmups {
 		if err := fn(); err != nil {
 			t.Fatalf("warmup %d: %v", i, err)
 		}
@@ -292,7 +292,7 @@ func measureHeapDelta(t *testing.T, iterations int, warmups int, fn func() error
 	var before runtime.MemStats
 	runtime.ReadMemStats(&before)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		if err := fn(); err != nil {
 			t.Fatalf("iteration %d: %v", i, err)
 		}

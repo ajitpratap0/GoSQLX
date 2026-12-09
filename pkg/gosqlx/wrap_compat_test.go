@@ -177,7 +177,7 @@ func TestWrapErrLegacyCompatibilityCorpus(t *testing.T) {
 		"SELECT * FROM", "SELECT (", "SELECT 1 FROM t WHERE", "INSERT INTO t VALUES (",
 		"UPDATE t SET", "DELETE FROM", "SELECT 'unterminated", "SELECT \x00", "SELECT * FROM t WHERE x =", "SELECT 1 +",
 	}
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		for _, sql := range templates {
 			invalid = append(invalid, strings.Repeat("\n", i/6)+strings.Repeat(" ", i%6)+sql)
 		}

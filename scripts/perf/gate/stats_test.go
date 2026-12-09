@@ -73,7 +73,7 @@ func TestMannWhitneyExact(t *testing.T) {
 		t.Errorf("separation is two-sided: p = %g, want %g", got, want)
 	}
 	var a, b []float64
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		a = append(a, float64(i))
 		b = append(b, float64(100+i))
 	}
@@ -89,7 +89,7 @@ func TestMannWhitneyExact(t *testing.T) {
 func TestMannWhitneyWithTies(t *testing.T) {
 	// Deterministic metrics: ten 17s against ten 18s is a clear difference.
 	var a, b, c []float64
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		a = append(a, 17)
 		b = append(b, 18)
 		c = append(c, 17)

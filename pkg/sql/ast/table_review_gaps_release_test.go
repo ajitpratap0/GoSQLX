@@ -24,7 +24,7 @@ func TestDialectTableExtensionsRelease(t *testing.T) {
 			if sample.Size != nil || sample.OffsetSize != nil {
 				t.Fatal("SAMPLE expressions retained after release")
 			}
-			pivot := &PivotClause{PivotExtensions: PivotExtensions{DefaultOnNull: &LiteralValue{Value: "0", Type: "INTEGER"}}}
+			pivot := &PivotClause{DefaultOnNull: &LiteralValue{Value: "0", Type: "INTEGER"}}
 			releasePivotExtensions(pivot, mode)
 			if pivot.DefaultOnNull != nil {
 				t.Fatal("DEFAULT ON NULL retained after release")

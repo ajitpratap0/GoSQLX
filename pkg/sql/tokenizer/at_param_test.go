@@ -93,8 +93,7 @@ func renderAtParam(dialect keywords.SQLDialect, sql string) string {
 	if err != nil {
 		// Only code and position: the full rendering carries wording, context
 		// lines and help URLs that are not tokenization behaviour.
-		var te *tkerrors.Error
-		if errors.As(err, &te) {
+		if te, ok := errors.AsType[*tkerrors.Error](err); ok {
 			fmt.Fprintf(&b, "ERR %s %d:%d\n", te.Code, te.Location.Line, te.Location.Column)
 		} else {
 			fmt.Fprintf(&b, "ERR other\n")
@@ -168,7 +167,7 @@ func TestAtParam_ValueIsSourceSlice(t *testing.T) {
 func TestAtParam_NoPerTokenAlloc(t *testing.T) {
 	var sb strings.Builder
 	sb.WriteString("SELECT ")
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		fmt.Fprintf(&sb, "@p%d, ", i)
 	}
 	sb.WriteString("@@ROWCOUNT")

@@ -14,10 +14,6 @@
 
 package ast
 
-import (
-	"sync/atomic"
-)
-
 // GetUpdateExpression gets an UpdateExpression from the pool
 func GetUpdateExpression() *UpdateExpression {
 	return updateExprPool.Get().(*UpdateExpression)
@@ -810,7 +806,7 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 	// ceil(total_nodes / MaxWorkQueueSize). MaxCleanupDepth = 100 bounds this
 	// at ~10_000_000 total nodes in an AST — far beyond any real SQL query.
 	if len(workQueue) > 0 {
-		atomic.AddUint64(&poolLeakCount, uint64(len(workQueue)))
+		poolLeakCount.Add(uint64(len(workQueue)))
 		if depth < maxDepth {
 			for _, remaining := range workQueue {
 				putExpressionBounded(remaining, depth+1, mode, maxWork, maxDepth)

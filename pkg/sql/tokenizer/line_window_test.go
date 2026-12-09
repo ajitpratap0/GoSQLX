@@ -33,7 +33,7 @@ func spacedWords(rng *rand.Rand, n int, bom bool) (input string, starts, ends []
 	if bom {
 		sb.WriteString("\xEF\xBB\xBF")
 	}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if i > 0 || rng.Intn(3) == 0 {
 			sb.WriteString(seps[rng.Intn(len(seps))])
 		}
@@ -68,7 +68,7 @@ func TestLineWindowPositionsMatchOracle(t *testing.T) {
 	tkz := GetTokenizer()
 	defer PutTokenizer(tkz)
 
-	for iter := 0; iter < 300; iter++ {
+	for iter := range 300 {
 		bom := iter%3 == 0
 		input, starts, ends := spacedWords(rng, 1+rng.Intn(60), bom)
 		// A pooled tokenizer is reused across inputs on purpose: the cached

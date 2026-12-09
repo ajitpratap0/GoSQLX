@@ -656,7 +656,7 @@ func TestPoolContamination_Concurrent(t *testing.T) {
 	}
 
 	done := make(chan error, 100)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		go func(idx int) {
 			p := GetParser()
 			defer PutParser(p)
@@ -675,7 +675,7 @@ func TestPoolContamination_Concurrent(t *testing.T) {
 		}(i)
 	}
 
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		if err := <-done; err != nil {
 			t.Fatalf("Concurrent pool contamination: %v", err)
 		}
@@ -688,7 +688,7 @@ func TestContextCancellation_MidParse(t *testing.T) {
 	// Build a large token list to increase chance of mid-parse cancellation
 	var tokens []token.Token
 	tokens = append(tokens, token.Token{Type: models.TokenTypeSelect, Literal: "SELECT"})
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		if i > 0 {
 			tokens = append(tokens, token.Token{Type: models.TokenTypeComma, Literal: ","})
 		}

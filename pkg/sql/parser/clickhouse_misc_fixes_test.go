@@ -51,7 +51,6 @@ func TestClickHouseAnyJoin(t *testing.T) {
 		"asof":      `SELECT * FROM a ASOF JOIN b ON a.id = b.id AND a.ts >= b.ts`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectClickHouse); err != nil {
 				t.Fatalf("parse failed: %v", err)

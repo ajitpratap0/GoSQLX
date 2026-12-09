@@ -225,7 +225,7 @@ func TestCGosqlxExtractTables_SingleTable(t *testing.T) {
 	if _, hasError := result["error"]; hasError {
 		t.Errorf("unexpected error: %v", result["error"])
 	}
-	tables, ok := result["tables"].([]interface{})
+	tables, ok := result["tables"].([]any)
 	if !ok || len(tables) == 0 {
 		t.Errorf("expected tables array, got: %v", result)
 	}
@@ -233,7 +233,7 @@ func TestCGosqlxExtractTables_SingleTable(t *testing.T) {
 
 func TestCGosqlxExtractTables_JoinedTables(t *testing.T) {
 	result := extractTables("SELECT u.id FROM users u JOIN orders o ON u.id = o.user_id")
-	tables, ok := result["tables"].([]interface{})
+	tables, ok := result["tables"].([]any)
 	if !ok || len(tables) < 2 {
 		t.Errorf("expected at least 2 tables for JOIN, got: %v", result)
 	}
@@ -254,7 +254,7 @@ func TestCGosqlxExtractTables_InvalidSQL(t *testing.T) {
 
 func TestCGosqlxExtractColumns_BasicSelect(t *testing.T) {
 	result := extractColumns("SELECT id, name, email FROM users")
-	cols, ok := result["columns"].([]interface{})
+	cols, ok := result["columns"].([]any)
 	if !ok || len(cols) == 0 {
 		t.Errorf("expected columns array, got: %v", result)
 	}
@@ -262,7 +262,7 @@ func TestCGosqlxExtractColumns_BasicSelect(t *testing.T) {
 
 func TestCGosqlxExtractColumns_WithWhere(t *testing.T) {
 	result := extractColumns("SELECT id FROM users WHERE active = 1 AND status = 'active'")
-	cols, ok := result["columns"].([]interface{})
+	cols, ok := result["columns"].([]any)
 	if !ok || len(cols) == 0 {
 		t.Errorf("expected columns extracted from WHERE clause, got: %v", result)
 	}
@@ -282,7 +282,7 @@ func TestCGosqlxExtractColumns_InvalidSQL(t *testing.T) {
 
 func TestCGosqlxExtractFunctions_Aggregate(t *testing.T) {
 	result := extractFunctions("SELECT COUNT(*), SUM(amount), AVG(price) FROM orders")
-	fns, ok := result["functions"].([]interface{})
+	fns, ok := result["functions"].([]any)
 	if !ok || len(fns) == 0 {
 		t.Errorf("expected functions array with COUNT/SUM/AVG, got: %v", result)
 	}
@@ -290,7 +290,7 @@ func TestCGosqlxExtractFunctions_Aggregate(t *testing.T) {
 
 func TestCGosqlxExtractFunctions_Window(t *testing.T) {
 	result := extractFunctions("SELECT ROW_NUMBER() OVER (ORDER BY id) FROM users")
-	fns, ok := result["functions"].([]interface{})
+	fns, ok := result["functions"].([]any)
 	if !ok || len(fns) == 0 {
 		t.Errorf("expected functions array with ROW_NUMBER, got: %v", result)
 	}
@@ -336,7 +336,7 @@ func TestCGosqlxExtractMetadata_InvalidSQL(t *testing.T) {
 	if raw == "" {
 		t.Error("expected non-empty JSON response for invalid SQL")
 	}
-	var m map[string]interface{}
+	var m map[string]any
 	if err := json.Unmarshal([]byte(raw), &m); err != nil {
 		t.Errorf("expected valid JSON for invalid SQL, got: %v", err)
 	}

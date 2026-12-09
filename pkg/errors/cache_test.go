@@ -150,7 +150,7 @@ func TestKeywordSuggestionCacheEviction(t *testing.T) {
 	ResetSuggestionCacheStats()
 
 	// Fill the cache to max
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		// Generate unique inputs that won't match any keyword
 		input := string(rune('A'+i)) + "XYZQ" + string(rune('0'+i))
 		SuggestKeyword(input)
@@ -183,7 +183,7 @@ func TestKeywordSuggestionCacheConcurrency(t *testing.T) {
 	inputs := []string{"SELCT", "WHRE", "FRMO", "JION", "ORDR"}
 
 	// Run multiple goroutines concurrently
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()

@@ -15,6 +15,7 @@
 package gosqlx
 
 import (
+	"slices"
 	"sort"
 	"testing"
 
@@ -42,12 +43,7 @@ func stringSlicesEqual(a, b []string) bool {
 
 // Helper function to check if a string is in a slice
 func contains(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(slice, item)
 }
 
 func TestExtractTables_SimpleSelect(t *testing.T) {

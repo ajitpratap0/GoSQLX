@@ -154,7 +154,7 @@ func (f *failWriter) Write(p []byte) (int, error) {
 func TestWriters_PropagateErrors(t *testing.T) {
 	sql := "SELECT a FROM t"
 	spans := Spans(sql)
-	for n := 0; n < 3; n++ {
+	for n := range 3 {
 		if err := WriteANSI(&failWriter{n: n}, sql, spans, ANSIOptions{}); err == nil {
 			t.Errorf("WriteANSI n=%d: expected error", n)
 		}

@@ -22,7 +22,6 @@ func TestMinusAsExceptSynonym(t *testing.T) {
 	}
 	q := `SELECT id FROM a MINUS SELECT id FROM b`
 	for _, d := range dialects {
-		d := d
 		t.Run(string(d), func(t *testing.T) {
 			tree, err := gosqlx.ParseWithDialect(q, d)
 			if err != nil {

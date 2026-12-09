@@ -50,7 +50,7 @@ func TestConcurrentRetainedASTs(t *testing.T) {
 			start := make(chan struct{})
 			ready.Add(workers)
 			done.Add(workers)
-			for worker := 0; worker < workers; worker++ {
+			for worker := range workers {
 				go func() {
 					defer done.Done()
 					var held []snapshot
@@ -62,7 +62,7 @@ func TestConcurrentRetainedASTs(t *testing.T) {
 					query := func(i int) string {
 						return fmt.Sprintf(`/* worker %d query %d */ SELECT "Mixed%d", N'o''clock%d', COUNT(*) OVER (PARTITION BY g ORDER BY id) FROM "Table%d" WHERE a IS NOT NULL ORDER BY id`, worker, i, i, i, worker) + tc.tail
 					}
-					for i := 0; i < retained; i++ {
+					for i := range retained {
 						tree, err := tc.parse(query(i))
 						if err != nil {
 							t.Errorf("retain worker %d: %v", worker, err)
@@ -78,7 +78,7 @@ func TestConcurrentRetainedASTs(t *testing.T) {
 					}
 					ready.Done()
 					<-start
-					for i := 0; i < churn; i++ {
+					for i := range churn {
 						tree, err := tc.parse(query(i + retained))
 						if err != nil {
 							t.Errorf("churn worker %d: %v", worker, err)

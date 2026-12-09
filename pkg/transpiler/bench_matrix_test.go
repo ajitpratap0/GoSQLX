@@ -130,7 +130,7 @@ func benchShapes(from, to keywords.SQLDialect, variant int) (shapes []struct{ na
 	}
 	var sb strings.Builder
 	sb.WriteString("SELECT a FROM t WHERE ")
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		if i > 0 {
 			sb.WriteString(" OR ")
 		}

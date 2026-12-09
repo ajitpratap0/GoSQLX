@@ -23,7 +23,6 @@ func TestSnowflakeSample(t *testing.T) {
 		"sample_with_where":  `SELECT * FROM users SAMPLE (50) WHERE id > 100`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectSnowflake); err != nil {
 				t.Fatalf("parse failed: %v", err)

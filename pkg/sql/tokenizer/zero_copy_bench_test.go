@@ -69,7 +69,7 @@ func quoteHeavyInputs() []struct {
 	sql     string
 } {
 	var rows []string
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		rows = append(rows, "('alpha','beta','gamma','delta')")
 	}
 	stringLiterals := "INSERT INTO t (a,b,c,d) VALUES " + strings.Join(rows, ",")
@@ -83,13 +83,13 @@ func quoteHeavyInputs() []struct {
 
 	long := "'" + strings.Repeat("x", 198) + "'"
 	longs := make([]string, 0, 20)
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		longs = append(longs, long)
 	}
 	longLiterals := "SELECT " + strings.Join(longs, ",")
 
 	escaped := make([]string, 0, 100)
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		escaped = append(escaped, `'it''s'`, `'a\nb'`)
 	}
 	escapedPG := "SELECT " + strings.Join(escaped, ",")

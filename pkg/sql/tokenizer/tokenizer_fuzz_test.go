@@ -54,7 +54,7 @@ func FuzzTokenizer(f *testing.F) {
 
 	// Deeply nested expressions and subqueries
 	nestedSelect := "SELECT * FROM users"
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		nestedSelect = "SELECT * FROM (" + nestedSelect + ") AS t" + string(rune('a'+i))
 	}
 	f.Add([]byte(nestedSelect))

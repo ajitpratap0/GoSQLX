@@ -303,12 +303,12 @@ func TestParser_MaterializedCTE(t *testing.T) {
 		{
 			name:         "MATERIALIZED CTE",
 			sql:          `WITH cached_data AS MATERIALIZED (SELECT name FROM users) SELECT name FROM cached_data`,
-			materialized: boolPtr(true),
+			materialized: new(true),
 		},
 		{
 			name:         "NOT MATERIALIZED CTE",
 			sql:          `WITH inline_data AS NOT MATERIALIZED (SELECT name FROM users) SELECT name FROM inline_data`,
-			materialized: boolPtr(false),
+			materialized: new(false),
 		},
 		{
 			name:         "Default CTE (no materialization hint)",
@@ -376,5 +376,3 @@ func TestParser_MaterializedCTE(t *testing.T) {
 		})
 	}
 }
-
-// Note: boolPtr helper is defined in ddl_test.go

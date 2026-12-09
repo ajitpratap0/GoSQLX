@@ -126,7 +126,7 @@ func TestReservedNameWords_LengthBound(t *testing.T) {
 // with Quoted cleared. Not parallel: it relies on sync.Pool handing the
 // just-Put object back on the same P.
 func TestIdentifierPool_ResetsQuoted(t *testing.T) {
-	for try := 0; try < maxReuseTries; try++ {
+	for range maxReuseTries {
 		id := GetIdentifier()
 		id.Name = "x"
 		id.Quoted = true

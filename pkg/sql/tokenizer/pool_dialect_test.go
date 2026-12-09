@@ -50,7 +50,7 @@ func TestTokenize_PreservesDialectAcrossCalls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewWithDialect error = %v", err)
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if _, err := tkz.Tokenize([]byte("SELECT @@VERSION")); err != nil {
 			t.Fatalf("Tokenize #%d error = %v", i, err)
 		}

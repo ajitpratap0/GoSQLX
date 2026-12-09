@@ -97,7 +97,7 @@ func TestRedundantWhitespaceDifferentialRandom(t *testing.T) {
 	for i := 0; i < count; i++ {
 		var line strings.Builder
 		n := rng.Intn(40)
-		for j := 0; j < n; j++ {
+		for range n {
 			line.WriteString(pieces[rng.Intn(len(pieces))])
 		}
 		compareRedundantWhitespace(t, line.String())

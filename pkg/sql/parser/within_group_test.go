@@ -262,7 +262,7 @@ func TestParser_WithinGroupPooling(t *testing.T) {
 	sql := "SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY salary) FROM employees"
 
 	// Run multiple times to exercise pooling
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		tkz := tokenizer.GetTokenizer()
 		tokens, err := tkz.Tokenize([]byte(sql))
 		tokenizer.PutTokenizer(tkz)

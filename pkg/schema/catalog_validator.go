@@ -16,6 +16,7 @@ package schema
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -237,10 +238,8 @@ func isAggregateExpr(expr ast.Expression) bool {
 		if aggregateFunctions[strings.ToLower(e.Name)] {
 			return true
 		}
-		for _, arg := range e.Arguments {
-			if isAggregateExpr(arg) {
-				return true
-			}
+		if slices.ContainsFunc(e.Arguments, isAggregateExpr) {
+			return true
 		}
 	case *ast.AliasedExpression:
 		return isAggregateExpr(e.Expr)
@@ -382,8 +381,8 @@ func validateGroupByAggregates(sv *Validator, s *ast.SelectStatement, tableMap m
 			inGroupBy := groupByCols[colRef]
 			if !inGroupBy {
 				// Try just the column part (strip table qualifier)
-				if idx := strings.Index(colRef, "."); idx != -1 {
-					inGroupBy = groupByCols[colRef[idx+1:]]
+				if _, after, ok := strings.Cut(colRef, "."); ok {
+					inGroupBy = groupByCols[after]
 				}
 			}
 			if !inGroupBy {

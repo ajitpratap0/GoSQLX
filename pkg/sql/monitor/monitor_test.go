@@ -118,14 +118,14 @@ func TestSummary(t *testing.T) {
 	defer Disable()
 
 	// Record some operations
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		RecordTokenizerCall(100*time.Microsecond, 50, nil)
 		if i%10 == 0 {
 			RecordTokenizerCall(100*time.Microsecond, 0, ErrTest)
 		}
 	}
 
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		RecordParserCall(500*time.Microsecond, nil)
 		if i%25 == 0 {
 			RecordParserCall(500*time.Microsecond, ErrTest)
@@ -189,9 +189,9 @@ func TestConcurrentAccess(t *testing.T) {
 
 	// Run concurrent operations
 	done := make(chan bool)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		go func() {
-			for j := 0; j < 100; j++ {
+			for range 100 {
 				RecordTokenizerCall(100*time.Microsecond, 50, nil)
 				RecordParserCall(500*time.Microsecond, nil)
 				RecordPoolHit()
@@ -203,7 +203,7 @@ func TestConcurrentAccess(t *testing.T) {
 	}
 
 	// Wait for all goroutines
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		<-done
 	}
 

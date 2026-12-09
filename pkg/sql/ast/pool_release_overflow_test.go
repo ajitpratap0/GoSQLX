@@ -17,7 +17,6 @@ package ast
 import (
 	"fmt"
 	"runtime"
-	"sync/atomic"
 	"testing"
 )
 
@@ -33,7 +32,7 @@ var releaseModes = []struct {
 	{"releaseDrawn", releaseDrawn},
 }
 
-func leakCount() uint64 { return atomic.LoadUint64(&poolLeakCount) }
+func leakCount() uint64 { return poolLeakCount.Load() }
 
 // assertPoolsClean fails if a node handed out by the pools is not reset, or
 // if the work-queue pool retains a queue larger than maxPooledWorkQueueCap.
@@ -54,7 +53,7 @@ func assertPoolsClean(t *testing.T) {
 		"SelectStatement":  func() any { return GetSelectStatement() },
 	}
 	for name, get := range gen {
-		for i := 0; i < gets; i++ {
+		for range gets {
 			n := get()
 			if !isReset(n) {
 				t.Fatalf("pool contaminated: Get%s returned a dirty node: %+v", name, reflectElem(n))
@@ -64,7 +63,7 @@ func assertPoolsClean(t *testing.T) {
 
 	// Drain a handful of queues; none may exceed the pooling cap.
 	var held []*[]Expression
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		qp, ok := putExpressionWorkQueuePool.Get().(*[]Expression)
 		if !ok {
 			t.Fatal("work queue pool returned unexpected type")
@@ -91,7 +90,7 @@ func reflectElem(p any) any {
 func wideCall(n int) Expression {
 	fc := GetFunctionCall()
 	fc.Name = "f"
-	for i := 0; i < n; i++ {
+	for range n {
 		fc.Arguments = append(fc.Arguments, GetLiteralValue())
 	}
 	return fc
@@ -103,7 +102,7 @@ func wideCall(n int) Expression {
 func mixedChain(links int) (root Expression, nodes int, tuples []*TupleExpression) {
 	var cur Expression = GetLiteralValue()
 	nodes = 1
-	for i := 0; i < links; i++ {
+	for range links {
 		tup := GetTupleExpression()
 		tup.Expressions = append(tup.Expressions, GetLiteralValue())
 		be := GetBinaryExpression()
@@ -274,7 +273,7 @@ func TestReleaseOverflow_NestedSubqueries(t *testing.T) {
 	build := func() (*SelectStatement, []*TupleExpression) {
 		var tuples []*TupleExpression
 		var inner *SelectStatement
-		for i := 0; i < depth; i++ {
+		for range depth {
 			sel := GetSelectStatement()
 			tup := GetTupleExpression()
 			tup.Expressions = append(tup.Expressions, GetLiteralValue())

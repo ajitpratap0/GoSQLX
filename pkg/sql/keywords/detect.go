@@ -206,7 +206,7 @@ func buildDetector() {
 	add("NVL", dialectOracleIndex, 1)
 	add("NVL", dialectSnowflakeIndex, 1)
 	queue := make([]uint16, 0, nodes)
-	for c := 0; c < matcherClasses; c++ {
+	for c := range matcherClasses {
 		if n := transitions[c]; n != 0 {
 			queue = append(queue, n)
 		}
@@ -215,7 +215,7 @@ func buildDetector() {
 		n := int(queue[head])
 		f := int(fail[n])
 		outputs[n] |= outputs[f]
-		for c := 0; c < matcherClasses; c++ {
+		for c := range matcherClasses {
 			index := n*matcherClasses + c
 			child := transitions[index]
 			if child != 0 {

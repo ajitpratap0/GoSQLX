@@ -30,7 +30,6 @@ FROM events, LATERAL FLATTEN(input => events.tags) f`,
 FROM TABLE(GENERATOR(rowcount => 100))`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectSnowflake); err != nil {
 				t.Fatalf("parse failed: %v", err)

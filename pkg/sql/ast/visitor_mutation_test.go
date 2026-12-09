@@ -245,11 +245,11 @@ func TestInspect_ConcurrentPooledTrees(t *testing.T) {
 	const goroutines, iterations = 8, 200
 	var wg sync.WaitGroup
 	errs := make(chan string, goroutines)
-	for g := 0; g < goroutines; g++ {
+	for g := range goroutines {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < iterations; i++ {
+			for i := range iterations {
 				qi := (g + i) % len(queries)
 				got, err := countTree(queries[qi])
 				if err != nil {

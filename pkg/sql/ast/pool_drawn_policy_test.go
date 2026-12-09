@@ -283,8 +283,8 @@ func resetValue(v reflect.Value) bool {
 	case reflect.Slice:
 		return v.Len() == 0
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			if !resetValue(v.Field(i)) {
+		for _, field := range v.Fields() {
+			if !resetValue(field) {
 				return false
 			}
 		}

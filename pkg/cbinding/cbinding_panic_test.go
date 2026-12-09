@@ -17,7 +17,7 @@ package main
 import "testing"
 
 func TestExportsRecoverPanics(t *testing.T) {
-	sql, dialect := strPtr("SELECT 1"), strPtr("postgresql")
+	sql, dialect := new("SELECT 1"), new("postgresql")
 	type panicCase struct {
 		name string
 		call func() string

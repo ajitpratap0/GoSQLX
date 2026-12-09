@@ -43,11 +43,11 @@ func TestStressConcurrentParse(t *testing.T) {
 	var wg sync.WaitGroup
 	errors := make(chan error, goroutines*iterations)
 
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			for j := 0; j < iterations; j++ {
+			for j := range iterations {
 				sql := sqls[(idx+j)%len(sqls)]
 				result := parseSQL(sql)
 				if !result.Success {
@@ -77,11 +77,11 @@ func TestStressConcurrentValidate(t *testing.T) {
 	var wg sync.WaitGroup
 	errors := make(chan error, goroutines*iterations)
 
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			for j := 0; j < iterations; j++ {
+			for j := range iterations {
 				result := validateSQL(sql)
 				if !result.Valid {
 					errors <- fmt.Errorf("goroutine %d iter %d: validate failed: %s", idx, j, result.Error)
@@ -110,11 +110,11 @@ func TestStressConcurrentFormat(t *testing.T) {
 	var wg sync.WaitGroup
 	errors := make(chan error, goroutines*iterations)
 
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			for j := 0; j < iterations; j++ {
+			for j := range iterations {
 				result := formatSQL(sql)
 				if !result.Success {
 					errors <- fmt.Errorf("goroutine %d iter %d: format failed: %s", idx, j, result.Error)
@@ -145,11 +145,9 @@ func TestStressConcurrentAllFunctions(t *testing.T) {
 	sql := "SELECT u.id, COUNT(o.id) AS order_count FROM users u JOIN orders o ON u.id = o.user_id GROUP BY u.id"
 	var wg sync.WaitGroup
 
-	for i := 0; i < goroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < iterations; j++ {
+	for range goroutines {
+		wg.Go(func() {
+			for range iterations {
 				parseSQL(sql)
 				validateSQL(sql)
 				formatSQL(sql)
@@ -160,7 +158,7 @@ func TestStressConcurrentAllFunctions(t *testing.T) {
 				// gosqlx_version returns a caller-owned string; getVersion frees it.
 				getVersion()
 			}
-		}()
+		})
 	}
 
 	wg.Wait()
@@ -172,7 +170,7 @@ func TestStressConcurrentAllFunctions(t *testing.T) {
 
 func TestStressLargeSQL(t *testing.T) {
 	var parts []string
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		parts = append(parts, fmt.Sprintf("SELECT %d AS n, 'row_%d' AS label", i, i))
 	}
 	largeSql := strings.Join(parts, " UNION ALL ")
@@ -231,11 +229,11 @@ func TestStressMixedValidInvalid(t *testing.T) {
 	var wg sync.WaitGroup
 	errors := make(chan error, goroutines*iterations)
 
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			for j := 0; j < iterations; j++ {
+			for j := range iterations {
 				entry := sqls[(idx+j)%len(sqls)]
 				result := parseSQL(entry.sql)
 				if entry.valid && !result.Success {
@@ -267,12 +265,10 @@ func TestStressVersionConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	versions := make(chan string, goroutines)
 
-	for i := 0; i < goroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range goroutines {
+		wg.Go(func() {
 			versions <- getVersion()
-		}()
+		})
 	}
 
 	wg.Wait()

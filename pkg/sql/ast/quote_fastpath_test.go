@@ -62,9 +62,9 @@ func TestIdentifierNeedsQuoting_MatchesReference(t *testing.T) {
 		check(s)
 	}
 	check("")
-	for a := 0; a < 256; a++ {
+	for a := range 256 {
 		check(string([]byte{byte(a)}))
-		for b := 0; b < 256; b++ {
+		for b := range 256 {
 			check(string([]byte{byte(a), byte(b)}))
 		}
 	}
@@ -107,9 +107,9 @@ func TestIsReservedName_MatchesReference(t *testing.T) {
 		}
 	}
 	check("")
-	for a := 0; a < 256; a++ {
+	for a := range 256 {
 		check(string([]byte{byte(a)}))
-		for b := 0; b < 256; b++ {
+		for b := range 256 {
 			check(string([]byte{byte(a), byte(b)}))
 		}
 	}

@@ -77,10 +77,8 @@ func TestScratchConcurrentAndRetainedResults(t *testing.T) {
 				want[i] = scratchResult{strings.Clone(result.normalized), strings.Clone(result.fingerprint), strings.Clone(result.err)}
 			}
 			var wg sync.WaitGroup
-			for worker := 0; worker < 8; worker++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+			for range 8 {
+				wg.Go(func() {
 					retained := make([]scratchResult, len(queries))
 					for i, q := range queries {
 						retained[i] = scratchRun(q, mode)
@@ -99,7 +97,7 @@ func TestScratchConcurrentAndRetainedResults(t *testing.T) {
 							return
 						}
 					}
-				}()
+				})
 			}
 			wg.Wait()
 		})

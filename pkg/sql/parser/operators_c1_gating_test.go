@@ -256,7 +256,7 @@ func TestOperatorsC1_ReleaseAST(t *testing.T) {
 		{keywords.DialectClickHouse, "SELECT a ? 1 : 2 FROM t WHERE a GLOBAL IN (SELECT 1)"},
 		{keywords.DialectSQLite, "SELECT a FROM t WHERE a IN u AND b IS NOT c"},
 	}
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		for _, tc := range sqls {
 			tree, err := c1Parse(tc.sql, tc.d)
 			if err != nil {

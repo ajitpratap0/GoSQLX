@@ -164,7 +164,7 @@ func NewHandler(server *Server) *Handler {
 var errMethodNotFound = stderrors.New("method not found")
 
 // HandleRequest processes an LSP request and returns a result
-func (h *Handler) HandleRequest(method string, params json.RawMessage) (interface{}, error) {
+func (h *Handler) HandleRequest(method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "initialize":
 		return h.handleInitialize(params)
@@ -496,30 +496,18 @@ func buildDiagnostics(content string, errs []error) []Diagnostic {
 // strings.Split(content, "\n"); callers converting many errors share one split.
 func createDiagnosticFromError(content string, lines []string, err error, defaultLine int) Diagnostic {
 	var line, char int
-	var code interface{}
+	var code any
 	errMsg := err.Error()
 
 	// Extract position from recovery ParseError if available
 	if pe, ok := err.(*parser.ParseError); ok {
-		line = pe.Line - 1
-		if line < 0 {
-			line = 0
-		}
-		char = pe.Column - 1
-		if char < 0 {
-			char = 0
-		}
+		line = max(pe.Line-1, 0)
+		char = max(pe.Column-1, 0)
 		errMsg = pe.Msg
 	} else if e, ok := err.(*errors.Error); ok {
 		// Use position from structured error (convert to 0-based)
-		line = e.Location.Line - 1
-		if line < 0 {
-			line = 0
-		}
-		char = e.Location.Column - 1
-		if char < 0 {
-			char = 0
-		}
+		line = max(e.Location.Line-1, 0)
+		char = max(e.Location.Column-1, 0)
 		// Extract error code
 		code = string(e.Code)
 		// Use the cleaner message without context
@@ -570,17 +558,15 @@ func extractPositionFromError(errMsg, content string, defaultLine int) (line, ch
 	// Try line:column pattern first (e.g., "at line 5, column 10")
 	if matches := lineColPattern.FindStringSubmatch(errMsg); len(matches) >= 2 {
 		if l, err := strconv.Atoi(matches[1]); err == nil {
-			line = l - 1 // Convert to 0-based
-			if line < 0 {
-				line = 0
-			}
+			line = max(
+				// Convert to 0-based
+				l-1, 0)
 		}
 		if len(matches) >= 3 && matches[2] != "" {
 			if c, err := strconv.Atoi(matches[2]); err == nil {
-				char = c - 1 // Convert to 0-based
-				if char < 0 {
-					char = 0
-				}
+				char = max(
+					// Convert to 0-based
+					c-1, 0)
 			}
 		}
 		return
@@ -589,16 +575,10 @@ func extractPositionFromError(errMsg, content string, defaultLine int) (line, ch
 	// Try bracket pattern (e.g., "[1:5]")
 	if matches := bracketPattern.FindStringSubmatch(errMsg); len(matches) >= 3 {
 		if l, err := strconv.Atoi(matches[1]); err == nil {
-			line = l - 1
-			if line < 0 {
-				line = 0
-			}
+			line = max(l-1, 0)
 		}
 		if c, err := strconv.Atoi(matches[2]); err == nil {
-			char = c - 1
-			if char < 0 {
-				char = 0
-			}
+			char = max(c-1, 0)
 		}
 		return
 	}
@@ -1914,8 +1894,8 @@ func (h *Handler) handleSemanticTokensFull(params SemanticTokensParams) (*Semant
 // dialectFromInitOptions extracts the "dialect" entry from the client's
 // initializationOptions (as sent by the VS Code extension). A missing,
 // non-string or unrecognised value yields DialectGeneric.
-func dialectFromInitOptions(opts interface{}) keywords.SQLDialect {
-	m, ok := opts.(map[string]interface{})
+func dialectFromInitOptions(opts any) keywords.SQLDialect {
+	m, ok := opts.(map[string]any)
 	if !ok {
 		return keywords.DialectGeneric
 	}

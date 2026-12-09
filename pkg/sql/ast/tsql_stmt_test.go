@@ -25,7 +25,7 @@ import (
 func TestTSQLDeepElseIf(t *testing.T) {
 	const count = 5000
 	stmt := &ast.IfStatement{}
-	for i := 0; i < count; i++ {
+	for range count {
 		stmt.Branches = append(stmt.Branches, &ast.IfBranch{Condition: &ast.Identifier{Name: "x"}, Then: &ast.PrintStatement{Message: &ast.LiteralValue{Value: 1}}})
 	}
 	if got := strings.Count(stmt.SQL(), "IF x PRINT 1;"); got != count {

@@ -15,6 +15,8 @@
 package tokenizer
 
 import (
+	"slices"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
@@ -126,10 +128,10 @@ func (p *Position) AdvanceN(n int, lineStarts []int) {
 	p.Index += n
 
 	// Find which line we're on
-	for i := len(lineStarts) - 1; i >= 0; i-- {
-		if p.Index >= lineStarts[i] {
+	for i, lineStart := range slices.Backward(lineStarts) {
+		if p.Index >= lineStart {
 			p.Line = i + 1
-			p.Column = p.Index - lineStarts[i] + 1
+			p.Column = p.Index - lineStart + 1
 			break
 		}
 	}

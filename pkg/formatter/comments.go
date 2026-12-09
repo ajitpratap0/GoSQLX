@@ -17,6 +17,7 @@ package formatter
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -248,12 +249,7 @@ func normalizeCommentText(text string) string {
 }
 
 func hasExecutable(comments []string) bool {
-	for _, c := range comments {
-		if isExecutable(c) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(comments, isExecutable)
 }
 
 func lastComment(c []string) string {
@@ -542,8 +538,8 @@ func occurrenceSig(tokens []models.TokenWithSpan, k int) string {
 		}
 	}
 	var sb strings.Builder
-	for i := len(before) - 1; i >= 0; i-- {
-		sb.WriteString(before[i])
+	for _, b := range slices.Backward(before) {
+		sb.WriteString(b)
 		sb.WriteByte(' ')
 	}
 	sb.WriteByte('|')

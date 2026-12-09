@@ -319,10 +319,10 @@ func TestLintContextHasNoCachedState(t *testing.T) {
 	// clears them: it overwrites scratch by value from proto, and proto never
 	// reaches a rule, so its cache is always empty.
 	want := []string{"SQL", "Lines", "Tokens", "AST", "ParseErr", "Filename", "nodesCache"}
-	typ := reflect.TypeOf(linter.Context{})
+	typ := reflect.TypeFor[linter.Context]()
 	var got []string
-	for i := 0; i < typ.NumField(); i++ {
-		got = append(got, typ.Field(i).Name)
+	for field := range typ.Fields() {
+		got = append(got, field.Name)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("linter.Context fields = %v, want %v; clear any new cached field in lintInput.reset", got, want)

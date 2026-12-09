@@ -89,8 +89,8 @@ func Parse(r io.Reader) (map[string]Entry, error) {
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for sc.Scan() {
 		line := sc.Text()
-		if strings.HasPrefix(line, "pkg: ") {
-			pkg = strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(line, "pkg: ")), modPrefix)
+		if after, ok := strings.CutPrefix(line, "pkg: "); ok {
+			pkg = strings.TrimPrefix(strings.TrimSpace(after), modPrefix)
 			continue
 		}
 		fields := strings.Fields(line)

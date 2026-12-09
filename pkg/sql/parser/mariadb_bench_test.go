@@ -52,7 +52,6 @@ func BenchmarkMariaDB_Sequence(b *testing.B) {
 	}
 
 	for _, bm := range benchmarks {
-		bm := bm
 		b.Run(bm.name, func(b *testing.B) {
 			tkz := tokenizer.GetTokenizer()
 			defer tokenizer.PutTokenizer(tkz)
@@ -110,7 +109,6 @@ func BenchmarkMariaDB_ForSystemTime(b *testing.B) {
 	}
 
 	for _, bm := range benchmarks {
-		bm := bm
 		b.Run(bm.name, func(b *testing.B) {
 			tkz := tokenizer.GetTokenizer()
 			defer tokenizer.PutTokenizer(tkz)
@@ -171,7 +169,6 @@ func BenchmarkMariaDB_ConnectBy(b *testing.B) {
 	}
 
 	for _, bm := range benchmarks {
-		bm := bm
 		b.Run(bm.name, func(b *testing.B) {
 			tkz := tokenizer.GetTokenizer()
 			defer tokenizer.PutTokenizer(tkz)
@@ -233,7 +230,6 @@ func BenchmarkMariaDB_Mixed(b *testing.B) {
 	}
 
 	for _, bm := range benchmarks {
-		bm := bm
 		b.Run(bm.name, func(b *testing.B) {
 			tkz := tokenizer.GetTokenizer()
 			defer tokenizer.PutTokenizer(tkz)

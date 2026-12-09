@@ -1717,7 +1717,7 @@ func generateDeeplyNestedCTE(depth int) []token.Token {
 	tokens := []token.Token{}
 
 	// Generate nested WITH clauses
-	for i := 0; i < depth; i++ {
+	for range depth {
 		tokens = append(tokens,
 			token.Token{Type: models.TokenTypeWith, Literal: "WITH"},
 			token.Token{Type: models.TokenTypeIdentifier, Literal: "cte"},
@@ -1733,7 +1733,7 @@ func generateDeeplyNestedCTE(depth int) []token.Token {
 	)
 
 	// Close all parentheses
-	for i := 0; i < depth; i++ {
+	for range depth {
 		tokens = append(tokens, token.Token{Type: models.TokenTypeRParen, Literal: ")"})
 	}
 

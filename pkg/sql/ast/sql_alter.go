@@ -673,7 +673,7 @@ func alterWordsText(s string) string {
 	if s == "" {
 		return ""
 	}
-	for _, w := range strings.Split(s, " ") {
+	for w := range strings.SplitSeq(s, " ") {
 		if w == "" {
 			return ""
 		}

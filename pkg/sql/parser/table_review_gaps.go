@@ -15,6 +15,7 @@
 package parser
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -88,10 +89,8 @@ func (p *Parser) parseRowsFrom() (ast.TableReference, error) {
 			if temp.ColumnAliases == nil || len(temp.ColumnAliases.Types) != len(temp.ColumnAliases.Names) {
 				return ref, p.expectedError("typed column definitions in ROWS FROM")
 			}
-			for _, typ := range temp.ColumnAliases.Types {
-				if typ == "" {
-					return ref, p.expectedError("column type in ROWS FROM")
-				}
+			if slices.Contains(temp.ColumnAliases.Types, "") {
+				return ref, p.expectedError("column type in ROWS FROM")
 			}
 			item.Columns = temp.ColumnAliases
 		}

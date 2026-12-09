@@ -35,7 +35,7 @@ const bigListLen = 20_000
 
 func releaseBigInList() {
 	in := ast.GetInExpression()
-	for i := 0; i < bigListLen; i++ {
+	for range bigListLen {
 		in.List = append(in.List, ast.GetLiteralValue())
 	}
 	ast.PutExpression(in)
@@ -165,12 +165,9 @@ func BenchmarkReleaseASTOnly(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i += chunk {
-				n := chunk
-				if b.N-i < n {
-					n = b.N - i
-				}
+				n := min(b.N-i, chunk)
 				b.StopTimer()
-				for j := 0; j < n; j++ {
+				for j := range n {
 					tree, err := p.ParseFromModelTokens(tokens)
 					if err != nil {
 						b.Fatal(err)
@@ -178,7 +175,7 @@ func BenchmarkReleaseASTOnly(b *testing.B) {
 					trees[j] = tree
 				}
 				b.StartTimer()
-				for j := 0; j < n; j++ {
+				for j := range n {
 					ast.ReleaseAST(trees[j])
 					trees[j] = nil
 				}

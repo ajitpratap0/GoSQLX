@@ -34,7 +34,7 @@ import (
 // work-queue cap and were drained via the recursive fallback. Non-zero values
 // mean the AST is pathologically large (>MaxWorkQueueSize nodes in a single
 // cleanup) or the queue algorithm needs tuning. Exposed via PoolLeakCount().
-var poolLeakCount uint64
+var poolLeakCount atomic.Uint64
 
 // PoolLeakCount returns the number of times PutExpression's iterative cleanup
 // exceeded MaxWorkQueueSize and fell back to recursive drain. A non-zero
@@ -42,12 +42,12 @@ var poolLeakCount uint64
 // node — but it flags that the work-queue cap was hit. Used for diagnostics
 // and by leak tests.
 func PoolLeakCount() uint64 {
-	return atomic.LoadUint64(&poolLeakCount)
+	return poolLeakCount.Load()
 }
 
 // ResetPoolLeakCount zeroes the pool-leak counter. Test-only helper.
 func ResetPoolLeakCount() {
-	atomic.StoreUint64(&poolLeakCount, 0)
+	poolLeakCount.Store(0)
 }
 
 // Pool configuration constants control cleanup behavior to prevent resource exhaustion.
@@ -77,7 +77,7 @@ const (
 var (
 	// DDL statement pools
 	createTableStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &CreateTableStatement{
 				Columns:     make([]ColumnDef, 0, 4),
 				Constraints: make([]TableConstraint, 0, 2),
@@ -88,7 +88,7 @@ var (
 	}
 
 	alterTableStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &AlterTableStatement{
 				Actions: make([]AlterTableAction, 0, 2),
 			}
@@ -96,7 +96,7 @@ var (
 	}
 
 	createIndexStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &CreateIndexStatement{
 				Columns: make([]IndexColumn, 0, 4),
 			}
@@ -104,7 +104,7 @@ var (
 	}
 
 	mergeStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &MergeStatement{
 				WhenClauses: make([]*MergeWhenClause, 0, 2),
 				Output:      make([]Expression, 0, 2),
@@ -113,7 +113,7 @@ var (
 	}
 
 	createViewStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &CreateViewStatement{
 				Columns: make([]string, 0),
 			}
@@ -121,7 +121,7 @@ var (
 	}
 
 	createMaterializedViewStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &CreateMaterializedViewStatement{
 				Columns: make([]string, 0),
 			}
@@ -129,13 +129,13 @@ var (
 	}
 
 	refreshMaterializedViewStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &RefreshMaterializedViewStatement{}
 		},
 	}
 
 	dropStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &DropStatement{
 				Names: make([]string, 0, 2),
 			}
@@ -143,7 +143,7 @@ var (
 	}
 
 	truncateStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &TruncateStatement{
 				Tables: make([]string, 0, 2),
 			}
@@ -151,25 +151,25 @@ var (
 	}
 
 	showStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &ShowStatement{}
 		},
 	}
 
 	describeStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &DescribeStatement{}
 		},
 	}
 
 	unsupportedStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &UnsupportedStatement{}
 		},
 	}
 
 	replaceStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &ReplaceStatement{
 				Columns: make([]Expression, 0, 4),
 				Values:  make([][]Expression, 0, 4),
@@ -178,7 +178,7 @@ var (
 	}
 
 	alterStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &AlterStatement{}
 		},
 	}
@@ -197,7 +197,7 @@ var (
 
 	// Statement pools
 	selectStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &SelectStatement{
 				Columns: make([]Expression, 0, 4),
 				OrderBy: make([]OrderByExpression, 0, 1),
@@ -206,7 +206,7 @@ var (
 	}
 
 	insertStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &InsertStatement{
 				Columns: make([]Expression, 0, 4),
 				Values:  make([][]Expression, 0, 4),
@@ -215,7 +215,7 @@ var (
 	}
 
 	updateStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &UpdateStatement{
 				Assignments: make([]UpdateExpression, 0, 4),
 			}
@@ -223,40 +223,40 @@ var (
 	}
 
 	deleteStmtPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &DeleteStatement{}
 		},
 	}
 
 	// Expression pools
 	identifierPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &Identifier{}
 		},
 	}
 
 	binaryExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &BinaryExpression{}
 		},
 	}
 
 	// Add a pool for LiteralValue to reduce allocations
 	literalValuePool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &LiteralValue{}
 		},
 	}
 
 	updateExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &UpdateExpression{}
 		},
 	}
 
 	// Additional expression pools for common expression types
 	functionCallPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &FunctionCall{
 				Arguments: make([]Expression, 0, 4),
 			}
@@ -264,7 +264,7 @@ var (
 	}
 
 	caseExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &CaseExpression{
 				WhenClauses: make([]WhenClause, 0, 2),
 			}
@@ -272,13 +272,13 @@ var (
 	}
 
 	betweenExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &BetweenExpression{}
 		},
 	}
 
 	inExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &InExpression{
 				List: make([]Expression, 0, 4),
 			}
@@ -286,7 +286,7 @@ var (
 	}
 
 	tupleExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &TupleExpression{
 				Expressions: make([]Expression, 0, 4),
 			}
@@ -294,7 +294,7 @@ var (
 	}
 
 	arrayConstructorPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &ArrayConstructorExpression{
 				Elements: make([]Expression, 0, 4),
 			}
@@ -302,25 +302,25 @@ var (
 	}
 
 	subqueryExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &SubqueryExpression{}
 		},
 	}
 
 	castExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &CastExpression{}
 		},
 	}
 
 	intervalExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &IntervalExpression{}
 		},
 	}
 
 	arraySubscriptExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &ArraySubscriptExpression{
 				Indices: make([]Expression, 0, 2), // Most common: 1-2 dimensions
 			}
@@ -328,32 +328,32 @@ var (
 	}
 
 	arraySliceExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &ArraySliceExpression{}
 		},
 	}
 
 	// Additional expression pools for complete coverage
 	existsExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &ExistsExpression{}
 		},
 	}
 
 	anyExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &AnyExpression{}
 		},
 	}
 
 	allExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &AllExpression{}
 		},
 	}
 
 	listExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &ListExpression{
 				Values: make([]Expression, 0, 4),
 			}
@@ -361,53 +361,53 @@ var (
 	}
 
 	unaryExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &UnaryExpression{}
 		},
 	}
 
 	extractExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &ExtractExpression{}
 		},
 	}
 
 	positionExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &PositionExpression{}
 		},
 	}
 
 	substringExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &SubstringExpression{}
 		},
 	}
 
 	aliasedExprPool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			return &AliasedExpression{}
 		},
 	}
 
 	// Slice pools
 	exprSlicePool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			s := make([]Expression, 0, 16) // Double capacity for better performance
 			return &s
 		},
 	}
 
 	createSequencePool = sync.Pool{
-		New: func() interface{} { return &CreateSequenceStatement{} },
+		New: func() any { return &CreateSequenceStatement{} },
 	}
 
 	dropSequencePool = sync.Pool{
-		New: func() interface{} { return &DropSequenceStatement{} },
+		New: func() any { return &DropSequenceStatement{} },
 	}
 
 	alterSequencePool = sync.Pool{
-		New: func() interface{} { return &AlterSequenceStatement{} },
+		New: func() any { return &AlterSequenceStatement{} },
 	}
 
 	// putExpressionWorkQueuePool recycles the iterative work-queue slice used
@@ -422,7 +422,7 @@ var (
 	// Callers must write the mutated slice header back to the pointer
 	// before Put so subsequent Get sees the grown capacity.
 	putExpressionWorkQueuePool = sync.Pool{
-		New: func() interface{} {
+		New: func() any {
 			s := make([]Expression, 0, 32)
 			return &s
 		},

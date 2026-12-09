@@ -55,7 +55,6 @@ func TestFormatCommand_InsertUpdateForms(t *testing.T) {
 			"INSERT INTO t DEFAULT VALUES"},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name+"/"+tc.dialect, func(t *testing.T) {
 			var out, errBuf bytes.Buffer
 			f := NewFormatter(&out, &errBuf, CLIFormatterOptions{Compact: true, Uppercase: true, Dialect: tc.dialect})

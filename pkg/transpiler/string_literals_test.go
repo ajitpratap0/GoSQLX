@@ -28,7 +28,7 @@ func TestForEachLiteralDeepChain(t *testing.T) {
 	first := &ast.LiteralValue{Value: "first", Type: "string"}
 	last := &ast.LiteralValue{Value: "last", Type: "string"}
 	var expr ast.Expression = first
-	for i := 0; i < 50000; i++ {
+	for range 50000 {
 		expr = &ast.BinaryExpression{Left: expr, Operator: "OR", Right: last}
 	}
 	var got []string

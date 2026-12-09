@@ -186,7 +186,7 @@ func TestParseWithDialect_ASTOutlivesTokenizerReuse(t *testing.T) {
 				t.Fatalf("%T has no SQL method", tree.Statements[0])
 			}
 			want := sqler.SQL()
-			for i := 0; i < 50; i++ {
+			for i := range 50 {
 				other := fmt.Sprintf("SELECT zz%d, yy FROM qq%d WHERE ww = 'v%d'", i, i, i)
 				if err := Validate(other); err != nil {
 					t.Fatalf("Validate(%q): %v", other, err)

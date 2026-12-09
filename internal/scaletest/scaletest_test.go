@@ -114,7 +114,7 @@ func TestTrippingContext(t *testing.T) {
 	if ctx.Done() == nil {
 		t.Fatal("Done must be non-nil so callers poll Err")
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if err := ctx.Err(); err != nil {
 			t.Fatalf("poll %d: unexpected %v", i+1, err)
 		}

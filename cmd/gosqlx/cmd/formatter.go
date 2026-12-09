@@ -218,8 +218,8 @@ const utf8BOM = "\uFEFF"
 // it is set aside and written back in front of the result, so formatting a
 // file in place does not strip it.
 func (f *Formatter) formatSQL(sql string) (string, error) {
-	if strings.HasPrefix(sql, utf8BOM) {
-		out, err := f.formatSQLText(strings.TrimPrefix(sql, utf8BOM))
+	if after, ok := strings.CutPrefix(sql, utf8BOM); ok {
+		out, err := f.formatSQLText(after)
 		if err != nil {
 			return "", err
 		}

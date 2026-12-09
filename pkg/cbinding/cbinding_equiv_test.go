@@ -59,10 +59,10 @@ func corpusEquivalenceInputs(t *testing.T) []equivalenceInput {
 }
 
 // refExtractListFor preserves the old map result and its sorted JSON keys.
-func refExtractListFor(sql, dialect, key string, extract func(*ast.AST) []string) map[string]interface{} {
+func refExtractListFor(sql, dialect, key string, extract func(*ast.AST) []string) map[string]any {
 	tree, err := parseFor(sql, dialect)
 	if err != nil {
-		out := map[string]interface{}{"error": err.Error()}
+		out := map[string]any{"error": err.Error()}
 		if code := errorCodeFor(err); code != "" {
 			out["error_code"] = code
 		}
@@ -74,7 +74,7 @@ func refExtractListFor(sql, dialect, key string, extract func(*ast.AST) []string
 	if items == nil {
 		items = []string{}
 	}
-	return map[string]interface{}{key: items}
+	return map[string]any{key: items}
 }
 
 func referenceExport(e export, sql, dialect string) any {
@@ -130,7 +130,7 @@ func TestCBindingJSONEquivalence(t *testing.T) {
 	// subtest group waits for all of them.
 	const chunks = 16
 	t.Run("inputs", func(t *testing.T) {
-		for c := 0; c < chunks; c++ {
+		for c := range chunks {
 			t.Run(fmt.Sprintf("chunk%d", c), func(t *testing.T) {
 				t.Parallel()
 				for i := c; i < len(inputs); i += chunks {
@@ -167,7 +167,7 @@ func TestCBindingScratchReuse(t *testing.T) {
 	}
 	putScratch(initial)
 	inputs := []equivalenceInput{{"first-error", "SELECT 1 FROM", ""}, {"success", "SELECT 1; SELECT 2", ""}, {"zero", "GO", "sqlserver"}, {"other-error", "SELECT @", ""}, {"success-again", "SELECT 3", ""}}
-	for repeat := 0; repeat < 10; repeat++ {
+	for range 10 {
 		for _, in := range inputs {
 			for _, e := range []export{exportParse, exportValidate, exportFormat} {
 				assertJSONEqual(t, in.name+"/"+e.String(), callDialectRaw(e, &in.sql, &in.dialect), marshalReference(t, referenceExport(e, in.sql, in.dialect)))
@@ -206,7 +206,7 @@ func TestCBindingCachedLinterEquivalence(t *testing.T) {
 	inputs := append([]equivalenceInput(nil), edgeEquivalenceInputs()...)
 	// A deterministic spread includes dialect-specific statements throughout the corpus.
 	count := min(200, len(corpus))
-	for i := 0; i < count; i++ {
+	for i := range count {
 		inputs = append(inputs, corpus[i*len(corpus)/count])
 	}
 	t.Run("matrix", func(t *testing.T) {
@@ -260,11 +260,9 @@ func TestCBindingConcurrentEquivalence(t *testing.T) {
 		}
 	}
 	var wg sync.WaitGroup
-	for worker := 0; worker < 16; worker++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 200; i++ {
+	for worker := range 16 {
+		wg.Go(func() {
+			for i := range 200 {
 				index := (worker + i) % len(cases)
 				c := cases[index]
 				if difference := jsonDifference(c.call(), c.want); difference != "" {
@@ -272,7 +270,7 @@ func TestCBindingConcurrentEquivalence(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	entries := 0

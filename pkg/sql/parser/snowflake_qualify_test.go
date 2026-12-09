@@ -37,7 +37,6 @@ QUALIFY r <= 10
 ORDER BY id`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			tree, err := gosqlx.ParseWithDialect(q, keywords.DialectSnowflake)
 			if err != nil {

@@ -40,7 +40,6 @@ func TestWindowNullTreatment(t *testing.T) {
 		"last_value_respect": `SELECT LAST_VALUE(price) RESPECT NULLS OVER (PARTITION BY symbol ORDER BY ts) FROM ticks`,
 	}
 	for name, q := range queries {
-		q := q
 		t.Run(name, func(t *testing.T) {
 			if _, err := gosqlx.ParseWithDialect(q, keywords.DialectSnowflake); err != nil {
 				t.Fatalf("parse failed: %v", err)
@@ -61,7 +60,6 @@ func TestTryCastASTShape(t *testing.T) {
 		"cast":     {`SELECT CAST(value AS INT) FROM events`, false, "CAST"},
 	}
 	for name, tc := range tcs {
-		tc := tc
 		t.Run(name, func(t *testing.T) {
 			tree, err := gosqlx.ParseWithDialect(tc.query, keywords.DialectSnowflake)
 			if err != nil {

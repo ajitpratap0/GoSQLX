@@ -70,7 +70,7 @@ func TestStackedOracleBaseline(t *testing.T) {
 	rng := rand.New(rand.NewSource(609))
 	alphabet := []string{";", " ", "\t", "\v", "\f", "\r", "\n", "\u0085", "\u00a0", "DROP", "delete", "TRUNCATE", "update", "INſERT", "alter", "EXEC", "EXECUTE", "ı", "İ", "é", "_", "9", "\xff", "\xc5", "\xa0", "--", "/*", "*/", "'", "$$"}
 	s := NewScanner()
-	for i := 0; i < 10000; i++ {
+	for range 10000 {
 		var b strings.Builder
 		for n := rng.Intn(20); n > 0; n-- {
 			b.WriteString(alphabet[rng.Intn(len(alphabet))])

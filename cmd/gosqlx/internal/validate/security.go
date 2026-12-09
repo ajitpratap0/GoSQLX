@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -325,10 +326,8 @@ func (v *SecurityValidator) hasSuspiciousPathPattern(originalPath, cleanedPath s
 func (v *SecurityValidator) validateExtension(path string) error {
 	ext := strings.ToLower(filepath.Ext(path))
 
-	for _, allowed := range v.AllowedExtensions {
-		if ext == allowed {
-			return nil
-		}
+	if slices.Contains(v.AllowedExtensions, ext) {
+		return nil
 	}
 
 	return fmt.Errorf("unsupported file extension: %s (allowed: %v)", ext, v.AllowedExtensions)

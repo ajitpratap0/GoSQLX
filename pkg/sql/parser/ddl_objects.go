@@ -22,6 +22,7 @@ package parser
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -730,10 +731,8 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 
 // keywordIn returns w when it is one of set and "" otherwise.
 func keywordIn(w string, set ...string) string {
-	for _, s := range set {
-		if w == s {
-			return w
-		}
+	if slices.Contains(set, w) {
+		return w
 	}
 	return ""
 }

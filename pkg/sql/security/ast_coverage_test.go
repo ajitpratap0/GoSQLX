@@ -237,9 +237,7 @@ func TestScan_ASTCoverageConcurrent(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 10 {
 				for i, tree := range trees {
 					if result := scanner.Scan(tree); !reflect.DeepEqual(result, expected[i]) {
@@ -247,7 +245,7 @@ func TestScan_ASTCoverageConcurrent(t *testing.T) {
 					}
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

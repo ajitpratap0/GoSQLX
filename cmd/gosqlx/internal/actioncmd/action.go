@@ -149,7 +149,7 @@ func runAction(_ *cobra.Command, _ []string, f *actionFlags) error {
 
 	var ruleList []string
 	if rules != "" {
-		for _, r := range strings.Split(rules, ",") {
+		for r := range strings.SplitSeq(rules, ",") {
 			r = strings.TrimSpace(r)
 			if r != "" {
 				ruleList = append(ruleList, r)
@@ -176,7 +176,7 @@ func runAction(_ *cobra.Command, _ []string, f *actionFlags) error {
 			if strings.Contains(vErr.Error(), "timeout") {
 				ghAnnotation("error", displayFile, 0, fmt.Sprintf("Validation timed out after %ds", timeoutSec))
 			} else {
-				for _, line := range strings.Split(vErr.Error(), "\n") {
+				for line := range strings.SplitSeq(vErr.Error(), "\n") {
 					line = strings.TrimSpace(line)
 					if line == "" {
 						continue

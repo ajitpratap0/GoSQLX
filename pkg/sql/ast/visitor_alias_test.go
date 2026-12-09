@@ -167,7 +167,7 @@ func aliasFill(v reflect.Value, depth int) {
 				return
 			}
 		}
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if depth > 2 || v.Type().Elem().Kind() != reflect.Struct {
 			return
 		}
@@ -179,7 +179,7 @@ func aliasFill(v reflect.Value, depth int) {
 			return
 		}
 		s := reflect.MakeSlice(v.Type(), 2, 2)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			aliasFill(s.Index(i), depth+1)
 		}
 		v.Set(s)
@@ -204,9 +204,9 @@ type aliasRange struct{ lo, hi uintptr }
 // parent owns through one indirection, so it is searched too.
 func aliasCollect(v reflect.Value, ranges *[]aliasRange, ptrs map[uintptr]bool) {
 	switch v.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if !v.IsNil() {
-			if !ptrs[v.Pointer()] && v.Elem().Kind() == reflect.Struct && !v.Type().Implements(reflect.TypeOf((*Node)(nil)).Elem()) {
+			if !ptrs[v.Pointer()] && v.Elem().Kind() == reflect.Struct && !v.Type().Implements(reflect.TypeFor[Node]()) {
 				ptrs[v.Pointer()] = true
 				aliasCollect(v.Elem(), ranges, ptrs)
 			}
@@ -214,7 +214,7 @@ func aliasCollect(v reflect.Value, ranges *[]aliasRange, ptrs map[uintptr]bool) 
 		}
 	case reflect.Interface:
 		if !v.IsNil() {
-			if e := v.Elem(); e.Kind() == reflect.Ptr {
+			if e := v.Elem(); e.Kind() == reflect.Pointer {
 				ptrs[e.Pointer()] = true
 			}
 		}
@@ -227,8 +227,8 @@ func aliasCollect(v reflect.Value, ranges *[]aliasRange, ptrs map[uintptr]bool) 
 			}
 		}
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			aliasCollect(v.Field(i), ranges, ptrs)
+		for _, field := range v.Fields() {
+			aliasCollect(field, ranges, ptrs)
 		}
 	}
 }
@@ -261,7 +261,7 @@ func aliasDetached(parent reflect.Value, kids []Node) (detached []string) {
 	aliasCollect(el, &ranges, ptrs)
 	for _, k := range kids {
 		kv := reflect.ValueOf(k)
-		if kv.Kind() != reflect.Ptr {
+		if kv.Kind() != reflect.Pointer {
 			// A node stored by value in the interface is a snapshot the
 			// visitor cannot mutate through; that is a different (known)
 			// limitation, not pointer aliasing into a receiver copy.

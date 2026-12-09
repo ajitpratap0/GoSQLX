@@ -639,7 +639,7 @@ func TestNormalizeV2GroupsLikeLegacy(t *testing.T) {
 			split, coarse := 0, 0
 			classes := map[string]int{}
 			for _, g := range lg {
-				for a := 0; a < len(g); a++ {
+				for a := range g {
 					for b := a + 1; b < len(g); b++ {
 						x, y := rows[g[a]], rows[g[b]]
 						if x.v == y.v {
@@ -654,7 +654,7 @@ func TestNormalizeV2GroupsLikeLegacy(t *testing.T) {
 				}
 			}
 			for _, g := range vg {
-				for a := 0; a < len(g); a++ {
+				for a := range g {
 					for b := a + 1; b < len(g); b++ {
 						x, y := rows[g[a]], rows[g[b]]
 						if x.l == y.l {

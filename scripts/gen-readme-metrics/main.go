@@ -102,7 +102,7 @@ var baselineLine = regexp.MustCompile(`^BenchmarkPerformanceBaseline/([^\s/]+)-\
 
 func parseBaseline(raw []byte, sub string) ([]float64, error) {
 	var values []float64
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		match := baselineLine.FindStringSubmatch(line)
 		if len(match) != 3 || match[1] != sub {
 			continue
@@ -143,7 +143,7 @@ func latestTag() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("listing git tags: %w", err)
 	}
-	for _, t := range strings.Fields(string(out)) {
+	for t := range strings.FieldsSeq(string(out)) {
 		if !strings.Contains(t, "-") {
 			return strings.TrimPrefix(t, "v"), nil
 		}

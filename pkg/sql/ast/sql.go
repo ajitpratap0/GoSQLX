@@ -1493,7 +1493,7 @@ func (i *InsertStatement) SQL() string {
 // isSetForm reports whether the statement can be rendered in the MySQL
 // INSERT ... SET form recorded by SetSyntax.
 func (i *InsertStatement) isSetForm() bool {
-	return i.SetSyntax && i.Query == nil && len(i.Columns) > 0 &&
+	return i.SetSyntax && i.Query == nil && (i.Extras == nil || i.Extras.Exec == nil) && len(i.Columns) > 0 &&
 		len(i.Values) == 1 && len(i.Values[0]) == len(i.Columns)
 }
 
@@ -1533,7 +1533,10 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 		writeDMLOutput(buf, i.Output, i.DialectExtras().OutputInto)
 		i.writeInsertBeforeSource(buf)
 
-		if i.Query != nil {
+		if exec := i.DialectExtras().Exec; exec != nil {
+			buf.WriteByte(' ')
+			writeStmt(buf, exec)
+		} else if i.Query != nil {
 			buf.WriteByte(' ')
 			writeStmt(buf, i.Query)
 		} else if len(i.Values) > 0 {

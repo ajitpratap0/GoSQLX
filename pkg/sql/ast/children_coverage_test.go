@@ -213,6 +213,31 @@ func childrenCoverageCases() []childrenCoverageCase {
 		{"AlterPolicyOperation", reflect.TypeOf(AlterPolicyOperation{})},
 		{"AlterConnectorOperation", reflect.TypeOf(AlterConnectorOperation{})},
 
+		// T-SQL procedural statements and expression-kind clauses
+		{"BlockStatement", reflect.TypeOf(BlockStatement{})},
+		{"TryCatchStatement", reflect.TypeOf(TryCatchStatement{})},
+		{"IfStatement", reflect.TypeOf(IfStatement{})},
+		{"WhileStatement", reflect.TypeOf(WhileStatement{})},
+		{"DeclareStatement", reflect.TypeOf(DeclareStatement{})},
+		{"SetVariableStatement", reflect.TypeOf(SetVariableStatement{})},
+		{"PrintStatement", reflect.TypeOf(PrintStatement{})},
+		{"ReturnStatement", reflect.TypeOf(ReturnStatement{})},
+		{"ThrowStatement", reflect.TypeOf(ThrowStatement{})},
+		{"RaiserrorStatement", reflect.TypeOf(RaiserrorStatement{})},
+		{"WaitForStatement", reflect.TypeOf(WaitForStatement{})},
+		{"ExecStatement", reflect.TypeOf(ExecStatement{})},
+		{"CursorOpStatement", reflect.TypeOf(CursorOpStatement{})},
+		{"BreakStatement", reflect.TypeOf(BreakStatement{})},
+		{"ContinueStatement", reflect.TypeOf(ContinueStatement{})},
+		{"GotoStatement", reflect.TypeOf(GotoStatement{})},
+		{"LabelStatement", reflect.TypeOf(LabelStatement{})},
+		{"CreateRoutineStatement", reflect.TypeOf(CreateRoutineStatement{})},
+		{"IfBranch", reflect.TypeOf(IfBranch{})},
+		{"VariableDecl", reflect.TypeOf(VariableDecl{})},
+		{"CursorDecl", reflect.TypeOf(CursorDecl{})},
+		{"ExecArg", reflect.TypeOf(ExecArg{})},
+		{"RoutineParam", reflect.TypeOf(RoutineParam{})},
+
 		// Legacy DML duplicates in dml.go — still Node-implementing.
 		{"Select", reflect.TypeOf(Select{})},
 		{"Insert", reflect.TypeOf(Insert{})},
@@ -444,3 +469,35 @@ type covMockNode struct{ tag string }
 func (m *covMockNode) TokenLiteral() string  { return m.tag }
 func (*covMockNode) Children() []Node        { return nil }
 func newCovMockNode(tag string) *covMockNode { return &covMockNode{tag: "mock-node:" + tag} }
+
+// Concrete child pointers cannot receive the generic mock sentinels above.
+// Pin their immediate visitor edges separately from the clause registrations.
+func TestChildrenCoverage_TSQLConcreteChildren(t *testing.T) {
+	branch := &IfBranch{}
+	variable := &VariableDecl{}
+	cursor := &CursorDecl{}
+	arg := &ExecArg{}
+	dynamicArg := &ExecArg{}
+	param := &RoutineParam{}
+	exec := &ExecStatement{}
+	tests := []struct {
+		name string
+		node Node
+		want []Node
+	}{
+		{"IfStatement", &IfStatement{Branches: []*IfBranch{nil, branch}}, []Node{branch}},
+		{"DeclareStatement_variables", &DeclareStatement{Vars: []*VariableDecl{nil, variable}}, []Node{variable}},
+		{"DeclareStatement_cursor", &DeclareStatement{Cursor: cursor}, []Node{cursor}},
+		{"SetVariableStatement", &SetVariableStatement{Cursor: cursor}, []Node{cursor}},
+		{"ExecStatement", &ExecStatement{Args: []*ExecArg{nil, arg}, DynamicArgs: []*ExecArg{nil, dynamicArg}}, []Node{arg, dynamicArg}},
+		{"CreateRoutineStatement", &CreateRoutineStatement{Params: []*RoutineParam{nil, param}}, []Node{param}},
+		{"InsertStatement_exec", &InsertStatement{Extras: &InsertDialectFields{Exec: exec}}, []Node{exec}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.node.Children(); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Children() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}

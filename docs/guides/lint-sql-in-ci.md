@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: '1.27'
       - name: Install gosqlx
         run: go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@v1.18.1
       - name: Validate and lint SQL

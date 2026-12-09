@@ -20,13 +20,13 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version: '1.27'
         check-latest: true
 
     - name: golangci-lint
       uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7.0.1
       with:
-        version: v2.11.3
+        version: v2.15.0
         args: --timeout=10m --config=.golangci.yml
         verify: false
     
@@ -60,7 +60,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version: '1.27'
         check-latest: true
 
     - name: Check README metrics and version banners

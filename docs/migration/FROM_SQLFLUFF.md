@@ -362,7 +362,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v3
         with:
-          go-version: '1.26'
+          go-version: '1.27'
 
       - name: Install GoSQLX
         run: go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
@@ -642,7 +642,7 @@ time gosqlx validate migrations/*.sql
 - Assess template language usage (Jinja, dbt - not supported in GoSQLX)
 
 ### Phase 2: Preparation (Day 1-2)
-- Install Go 1.26+ on development machines
+- Install Go 1.27+ on development machines
 - Install GoSQLX: `go get github.com/ajitpratap0/GoSQLX`
 - Test GoSQLX with sample queries from your project
 - Benchmark performance improvement on your queries

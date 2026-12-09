@@ -8,7 +8,7 @@ This guide shows how to parse PostgreSQL queries in Go with GoSQLX: turn SQL tex
 go get github.com/ajitpratap0/GoSQLX
 ```
 
-GoSQLX needs Go 1.26 or later.
+GoSQLX needs Go 1.27 or later.
 
 ## Parse a query with the PostgreSQL dialect
 

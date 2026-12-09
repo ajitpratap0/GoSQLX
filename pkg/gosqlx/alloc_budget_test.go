@@ -30,7 +30,7 @@ import (
 // logs when a budget has slack). Budgets are skipped under -race, where
 // instrumentation and randomised sync.Pool eviction change the counts, so CI
 // runs them in a dedicated non-race step (.github/workflows/test.yml, build
-// job). CI floats to the latest 1.26.x (go-version '1.26' with check-latest),
+// job). CI floats to the latest 1.27.x (go-version '1.27' with check-latest),
 // so the toolchain patch level moves without a repo change. Counts can differ
 // by a few allocations between patch levels (hence the upper-bound rule), and a
 // Go patch release can therefore turn this step red on an unrelated PR. The fix

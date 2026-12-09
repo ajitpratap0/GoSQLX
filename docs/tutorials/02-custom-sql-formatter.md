@@ -20,7 +20,7 @@ In this tutorial, you'll create a SQL formatter that enforces your team's coding
 
 ## Prerequisites
 
-- Go 1.26 or higher installed
+- Go 1.27 or higher installed
 - Completion of the SQL Validator tutorial (recommended but not required)
 - Basic understanding of SQL formatting preferences
 - GoSQLX installed: `go get github.com/ajitpratap0/GoSQLX`
@@ -305,9 +305,9 @@ func (f *Formatter) formatSelectStatement(stmt *ast.SelectStatement) {
                 f.writeString(", ")
             }
             f.formatExpression(order.Expression)
-            if order.Direction != "" {
+            if !order.Ascending {
                 f.writeString(" ")
-                f.writeKeyword(order.Direction)
+                f.writeKeyword("DESC")
             }
         }
         f.newline()
@@ -816,7 +816,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v5
       with:
-        go-version: '1.26'
+        go-version: '1.27'
 
     - name: Install SQL Formatter
       run: |
@@ -860,7 +860,7 @@ stages:
 
 check-sql-format:
   stage: format-check
-  image: golang:1.26
+  image: golang:1.27
   script:
     - git clone https://github.com/ajitpratap0/GoSQLX.git
     - cd GoSQLX/examples/tutorials/02-sql-formatter

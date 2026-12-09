@@ -6,7 +6,7 @@ Welcome! This guide will get you parsing SQL in under 5 minutes. No prior experi
 
 ## Step 1: Install GoSQLX (30 seconds)
 
-**Requirements**: Go 1.26+
+**Requirements**: Go 1.27+
 
 ### Option A: Install CLI Tool (Recommended)
 ```bash
@@ -21,7 +21,7 @@ go get github.com/ajitpratap0/GoSQLX
 **Verify installation:**
 ```bash
 # Check Go version
-go version  # Should show Go 1.26+
+go version  # Should show Go 1.27+
 
 # If you installed CLI:
 gosqlx --version

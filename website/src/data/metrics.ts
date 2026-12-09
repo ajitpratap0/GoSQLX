@@ -43,7 +43,7 @@ export const PROJECT = {
   /** MCP tools exposed by the gosqlx MCP server. */
   mcpToolCount: 7,
   /** Minimum supported Go version. */
-  minGo: 'Go 1.26+',
+  minGo: 'Go 1.27+',
   /** Top-level Go test functions under pkg/ and cmd/ (counted 2026-10-14; a floor, rounded down). */
   testFunctions: 3100,
   /** SQL-99 compliance is an estimate, see docs/sql99-compliance-analysis.md. */

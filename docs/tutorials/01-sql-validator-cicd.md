@@ -20,7 +20,7 @@ In this tutorial, you'll create a SQL validation tool that scans directories for
 
 ## Prerequisites
 
-- Go 1.26 or higher installed
+- Go 1.27 or higher installed
 - Basic understanding of SQL
 - Familiarity with command-line tools
 - GoSQLX installed: `go get github.com/ajitpratap0/GoSQLX`
@@ -186,7 +186,7 @@ func PrintResults(results []ValidationResult) {
     validCount := 0
     invalidCount := 0
 
-    fmt.Println("\n=== SQL Validation Results ===\n")
+    fmt.Print("\n=== SQL Validation Results ===\n\n")
 
     for _, result := range results {
         if result.Valid {
@@ -355,7 +355,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v5
       with:
-        go-version: '1.26'
+        go-version: '1.27'
 
     - name: Install SQL Validator
       run: |
@@ -379,7 +379,7 @@ stages:
 
 validate-sql:
   stage: validate
-  image: golang:1.26
+  image: golang:1.27
   script:
     - git clone https://github.com/ajitpratap0/GoSQLX.git
     - cd GoSQLX/examples/tutorials/01-sql-validator

@@ -29,7 +29,7 @@ go get github.com/ajitpratap0/GoSQLX
 ```
 
 ### Minimum Go Version
-Go 1.26 or later is required.
+Go 1.27 or later is required.
 
 ### Import Packages
 

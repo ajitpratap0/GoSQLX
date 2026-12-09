@@ -32,11 +32,11 @@ import (
 	"time"
 )
 
-const externalFileComment = "ns_per_op is trend-only. bytes_per_op and allocs_per_op are gated by scripts/perf/baseline (allocs/op must not rise, B/op may rise at most 2 percent). " +
+const externalFileComment = "ns_per_op is trend-only. bytes_per_op and allocs_per_op are gated by scripts/perf/baseline (allocs/op may rise at most 0.01 percent, so one allocation always fails below 10000 allocs/op; B/op may rise at most 2 percent). " +
 	"Recorded from external benchmark output (-input); go_version is the toolchain declared with -go-version. Regenerate with: task bench:baseline:update"
 
 const fileComment = "ns_per_op is trend-only. bytes_per_op and allocs_per_op are gated by scripts/perf/baseline " +
-	"(allocs/op must not rise, B/op may rise at most 2 percent). Measured with GOGC=off and no GOMEMLIMIT (no GC, so no pool drains), -cpu 1, medians. " +
+	"(allocs/op may rise at most 0.01 percent, so one allocation always fails below 10000 allocs/op; B/op may rise at most 2 percent). Measured with GOGC=off and no GOMEMLIMIT (no GC, so no pool drains), -cpu 1, medians. " +
 	"Regenerate with: task bench:baseline:update"
 
 func main() {

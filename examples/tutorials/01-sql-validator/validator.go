@@ -115,7 +115,7 @@ func PrintResults(results []ValidationResult) {
 	validCount := 0
 	invalidCount := 0
 
-	fmt.Println("\n=== SQL Validation Results ===\n")
+	fmt.Print("\n=== SQL Validation Results ===\n\n")
 
 	for _, result := range results {
 		if result.Valid {

@@ -170,11 +170,15 @@ func (f *Formatter) formatSelectStatement(stmt *ast.SelectStatement) {
 	if len(stmt.OrderBy) > 0 {
 		f.writeKeyword("ORDER BY")
 		f.writeString(" ")
-		for i, expr := range stmt.OrderBy {
+		for i, item := range stmt.OrderBy {
 			if i > 0 {
 				f.writeString(", ")
 			}
-			f.formatExpression(expr)
+			f.formatExpression(item.Expression)
+			if !item.Ascending {
+				f.writeString(" ")
+				f.writeKeyword("DESC")
+			}
 		}
 		f.newline()
 	}

@@ -1,0 +1,2 @@
+- CI, the release pipeline, the GitHub Action and the documentation move to Go 1.27; golangci-lint moves to v2.15.0. The pinned benchmark toolchain (`PERF_GO_VERSION`) is now 1.27.5 and the arm64 allocation baseline was re-recorded with it, covering 82 benchmarks (previously 26).
+- The tutorial example modules (`examples/tutorials/*`) build again against the current API, and the docs that copy them are corrected; CI now builds and vets them on every run.

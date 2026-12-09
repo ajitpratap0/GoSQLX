@@ -79,6 +79,34 @@ func TestCheckGatesAllocsAndBytesNotTime(t *testing.T) {
 	}
 }
 
+// TestCheckAllocsTolerance pins the allocs/op rule: one extra allocation is a
+// violation for any benchmark under 10,000 allocs/op, while the sampling
+// noise of a b.RunParallel benchmark (+2 of ~117,578) is absorbed.
+func TestCheckAllocsTolerance(t *testing.T) {
+	cases := []struct {
+		name        string
+		base, got   float64
+		wantViolate bool
+	}{
+		{"serial +1", 50, 51, true},
+		{"just under 10k +1", 9999, 10000, true},
+		{"parallel noise +2", 117578, 117580, false},
+		{"parallel at tolerance", 100000, 100010, false},
+		{"parallel over tolerance", 100000, 100011, true},
+		{"fractional parallel noise", 2.5, 2.5002, false},
+		{"fractional real rise", 2.5, 2.6, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rep := Check(File{Benchmarks: map[string]Entry{"x": {AllocsPerOp: tc.base}}},
+				map[string]Entry{"x": {AllocsPerOp: tc.got}})
+			if got := !rep.OK(); got != tc.wantViolate {
+				t.Errorf("%g -> %g allocs/op: violation = %v, want %v", tc.base, tc.got, got, tc.wantViolate)
+			}
+		})
+	}
+}
+
 func TestCheckMissingBenchmarkDoesNotFail(t *testing.T) {
 	base := File{Benchmarks: map[string]Entry{"a": {BytesPerOp: 1, AllocsPerOp: 1}}}
 	rep := Check(base, map[string]Entry{})

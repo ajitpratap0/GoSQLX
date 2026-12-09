@@ -21,6 +21,14 @@ const SchemaVersion = 1
 // BytesTolerance is the allowed relative rise in B/op (PLAN section 2.1).
 const BytesTolerance = 0.02
 
+// AllocsTolerance is the allowed relative rise in allocs/op. allocs/op is
+// total allocations divided by b.N, so a b.RunParallel benchmark (where
+// sync.Pool reuse depends on how goroutines land on Ps) varies by a few
+// allocations out of ~10^5 between identical runs. 0.01% absorbs that while
+// staying exact for every benchmark under 10,000 allocs/op: there, even one
+// extra allocation exceeds the tolerance.
+const AllocsTolerance = 1e-4
+
 // Entry is the recorded cost of one benchmark. NsPerOp is trend-only data
 // (it is never gated); BytesPerOp and AllocsPerOp are the gated, deterministic
 // metrics.
@@ -220,8 +228,9 @@ func goMinor(v string) string {
 // compared) is judged separately by Verdict.
 func (r Report) OK() bool { return len(r.Violations) == 0 }
 
-// Check compares measured against base. allocs/op must not increase and B/op
-// must not rise by more than BytesTolerance. ns/op is reported, never gated.
+// Check compares measured against base. allocs/op must not rise by more than
+// AllocsTolerance (one allocation is always a violation below 10,000
+// allocs/op) and B/op must not rise by more than BytesTolerance. ns/op is reported, never gated.
 func Check(base File, measured map[string]Entry) Report {
 	var rep Report
 	for _, name := range sortedKeys(base.Benchmarks) {
@@ -232,7 +241,7 @@ func Check(base File, measured map[string]Entry) Report {
 			continue
 		}
 		rep.Compared++
-		if m.AllocsPerOp > b.AllocsPerOp+1e-9 {
+		if m.AllocsPerOp > b.AllocsPerOp*(1+AllocsTolerance)+1e-9 {
 			rep.Violations = append(rep.Violations, Violation{name, "allocs/op", b.AllocsPerOp, m.AllocsPerOp})
 		}
 		if m.BytesPerOp > b.BytesPerOp*(1+BytesTolerance)+1e-9 {

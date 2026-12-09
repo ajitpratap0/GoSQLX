@@ -1,139 +1,419 @@
 {
   "schema": 1,
   "arch": "arm64",
-  "comment": "ns_per_op is trend-only. bytes_per_op and allocs_per_op are gated by scripts/perf/baseline (allocs/op must not rise, B/op may rise at most 2 percent). Measured with GOGC=off, -cpu 1, medians. Regenerate with: task bench:baseline:update",
-  "updated": "2026-11-01",
-  "go_version": "go1.26.9",
+  "comment": "ns_per_op is trend-only. bytes_per_op and allocs_per_op are gated by scripts/perf/baseline (allocs/op may rise at most 0.01 percent, so one allocation always fails below 10000 allocs/op; B/op may rise at most 2 percent). Measured with GOGC=off and no GOMEMLIMIT (no GC, so no pool drains), -cpu 1, medians. Regenerate with: task bench:baseline:update",
+  "updated": "2026-12-09",
+  "go_version": "go1.27.5",
   "benchmarks": {
+    "pkg/fingerprint:BenchmarkNormalize/complex": {
+      "ns_per_op": 4617,
+      "bytes_per_op": 384,
+      "allocs_per_op": 1
+    },
+    "pkg/fingerprint:BenchmarkNormalize/join": {
+      "ns_per_op": 1710,
+      "bytes_per_op": 128,
+      "allocs_per_op": 1
+    },
+    "pkg/fingerprint:BenchmarkNormalize/simple_select": {
+      "ns_per_op": 356.7,
+      "bytes_per_op": 32,
+      "allocs_per_op": 1
+    },
     "pkg/gosqlx:BenchmarkParseE2E/aggregate": {
-      "ns_per_op": 1946,
-      "bytes_per_op": 1856,
-      "allocs_per_op": 18
+      "ns_per_op": 1248,
+      "bytes_per_op": 1760,
+      "allocs_per_op": 13
     },
     "pkg/gosqlx:BenchmarkParseE2E/complex": {
-      "ns_per_op": 7593,
-      "bytes_per_op": 6552,
-      "allocs_per_op": 50
+      "ns_per_op": 4591,
+      "bytes_per_op": 5000,
+      "allocs_per_op": 43
     },
     "pkg/gosqlx:BenchmarkParseE2E/cte": {
-      "ns_per_op": 2405,
-      "bytes_per_op": 2392,
-      "allocs_per_op": 21
+      "ns_per_op": 1495,
+      "bytes_per_op": 2120,
+      "allocs_per_op": 16
     },
     "pkg/gosqlx:BenchmarkParseE2E/delete": {
-      "ns_per_op": 732.6,
+      "ns_per_op": 444.1,
       "bytes_per_op": 400,
       "allocs_per_op": 5
     },
     "pkg/gosqlx:BenchmarkParseE2E/insert": {
-      "ns_per_op": 1328,
+      "ns_per_op": 774.3,
       "bytes_per_op": 824,
       "allocs_per_op": 17
     },
     "pkg/gosqlx:BenchmarkParseE2E/join": {
-      "ns_per_op": 2839,
-      "bytes_per_op": 2360,
-      "allocs_per_op": 17
+      "ns_per_op": 1732,
+      "bytes_per_op": 1832,
+      "allocs_per_op": 15
     },
     "pkg/gosqlx:BenchmarkParseE2E/select_where": {
-      "ns_per_op": 1796,
-      "bytes_per_op": 1560,
-      "allocs_per_op": 18
+      "ns_per_op": 1212,
+      "bytes_per_op": 1512,
+      "allocs_per_op": 16
     },
     "pkg/gosqlx:BenchmarkParseE2E/simple_select": {
-      "ns_per_op": 708.3,
-      "bytes_per_op": 816,
-      "allocs_per_op": 5
+      "ns_per_op": 425.9,
+      "bytes_per_op": 704,
+      "allocs_per_op": 3
     },
     "pkg/gosqlx:BenchmarkParseE2E/subquery": {
-      "ns_per_op": 1666,
-      "bytes_per_op": 1872,
-      "allocs_per_op": 14
+      "ns_per_op": 989.5,
+      "bytes_per_op": 1648,
+      "allocs_per_op": 10
     },
     "pkg/gosqlx:BenchmarkParseE2E/update": {
-      "ns_per_op": 1151,
+      "ns_per_op": 712,
       "bytes_per_op": 736,
       "allocs_per_op": 13
     },
     "pkg/gosqlx:BenchmarkParseE2E/window": {
-      "ns_per_op": 1596,
-      "bytes_per_op": 1312,
+      "ns_per_op": 964.8,
+      "bytes_per_op": 1264,
+      "allocs_per_op": 9
+    },
+    "pkg/gosqlx:BenchmarkParseError/long_prefix/parse": {
+      "ns_per_op": 25378,
+      "bytes_per_op": 17480,
+      "allocs_per_op": 213
+    },
+    "pkg/gosqlx:BenchmarkParseError/long_prefix/validate": {
+      "ns_per_op": 25511,
+      "bytes_per_op": 17480,
+      "allocs_per_op": 213
+    },
+    "pkg/gosqlx:BenchmarkParseError/syntax_end/parse": {
+      "ns_per_op": 794.2,
+      "bytes_per_op": 1352,
+      "allocs_per_op": 14
+    },
+    "pkg/gosqlx:BenchmarkParseError/syntax_end/validate": {
+      "ns_per_op": 819.6,
+      "bytes_per_op": 1352,
+      "allocs_per_op": 14
+    },
+    "pkg/gosqlx:BenchmarkParseError/syntax_mid/parse": {
+      "ns_per_op": 768.6,
+      "bytes_per_op": 552,
       "allocs_per_op": 11
     },
+    "pkg/gosqlx:BenchmarkParseError/syntax_mid/validate": {
+      "ns_per_op": 737.4,
+      "bytes_per_op": 552,
+      "allocs_per_op": 11
+    },
+    "pkg/gosqlx:BenchmarkParseError/tokenize/parse": {
+      "ns_per_op": 377.4,
+      "bytes_per_op": 272,
+      "allocs_per_op": 4
+    },
+    "pkg/gosqlx:BenchmarkParseError/tokenize/validate": {
+      "ns_per_op": 931.4,
+      "bytes_per_op": 1800,
+      "allocs_per_op": 21
+    },
     "pkg/gosqlx:BenchmarkParseFresh/complex": {
-      "ns_per_op": 14302,
-      "bytes_per_op": 6632,
-      "allocs_per_op": 51
+      "ns_per_op": 5526,
+      "bytes_per_op": 5080,
+      "allocs_per_op": 44
     },
-    "pkg/gosqlx:BenchmarkParseFresh/join": {
-      "ns_per_op": 8903,
-      "bytes_per_op": 2440,
-      "allocs_per_op": 18
-    },
-    "pkg/gosqlx:BenchmarkParseFresh/simple_select": {
-      "ns_per_op": 3877,
-      "bytes_per_op": 896,
+    "pkg/gosqlx:BenchmarkParseFresh/delete": {
+      "ns_per_op": 932,
+      "bytes_per_op": 480,
       "allocs_per_op": 6
     },
+    "pkg/gosqlx:BenchmarkParseFresh/insert": {
+      "ns_per_op": 1328,
+      "bytes_per_op": 904,
+      "allocs_per_op": 18
+    },
+    "pkg/gosqlx:BenchmarkParseFresh/join": {
+      "ns_per_op": 2339,
+      "bytes_per_op": 1912,
+      "allocs_per_op": 16
+    },
+    "pkg/gosqlx:BenchmarkParseFresh/simple_select": {
+      "ns_per_op": 936.9,
+      "bytes_per_op": 784,
+      "allocs_per_op": 4
+    },
+    "pkg/gosqlx:BenchmarkParseFresh/update": {
+      "ns_per_op": 1223,
+      "bytes_per_op": 816,
+      "allocs_per_op": 14
+    },
     "pkg/gosqlx:BenchmarkParseRW/clickhouse/medium": {
-      "ns_per_op": 47552,
-      "bytes_per_op": 38024,
-      "allocs_per_op": 384
+      "ns_per_op": 31130,
+      "bytes_per_op": 33784,
+      "allocs_per_op": 336
     },
     "pkg/gosqlx:BenchmarkParseRW/mariadb/medium": {
-      "ns_per_op": 73623,
-      "bytes_per_op": 66504,
-      "allocs_per_op": 530
+      "ns_per_op": 46229,
+      "bytes_per_op": 59864,
+      "allocs_per_op": 470
     },
     "pkg/gosqlx:BenchmarkParseRW/mysql/medium": {
-      "ns_per_op": 49300,
-      "bytes_per_op": 44816,
-      "allocs_per_op": 368
+      "ns_per_op": 32914,
+      "bytes_per_op": 41664,
+      "allocs_per_op": 334
     },
     "pkg/gosqlx:BenchmarkParseRW/oracle/medium": {
-      "ns_per_op": 166723,
-      "bytes_per_op": 116496,
-      "allocs_per_op": 1094
+      "ns_per_op": 112134,
+      "bytes_per_op": 103312,
+      "allocs_per_op": 962
     },
     "pkg/gosqlx:BenchmarkParseRW/postgresql/medium": {
-      "ns_per_op": 72910,
-      "bytes_per_op": 72216,
-      "allocs_per_op": 648
+      "ns_per_op": 51440,
+      "bytes_per_op": 65896,
+      "allocs_per_op": 583
     },
     "pkg/gosqlx:BenchmarkParseRW/snowflake/medium": {
-      "ns_per_op": 103799,
-      "bytes_per_op": 85416,
-      "allocs_per_op": 779
+      "ns_per_op": 65524,
+      "bytes_per_op": 75048,
+      "allocs_per_op": 630
     },
     "pkg/gosqlx:BenchmarkParseRW/sqlite/medium": {
-      "ns_per_op": 39994,
-      "bytes_per_op": 40896,
-      "allocs_per_op": 348
+      "ns_per_op": 26388,
+      "bytes_per_op": 38192,
+      "allocs_per_op": 318
     },
     "pkg/gosqlx:BenchmarkParseRW/sqlserver/medium": {
-      "ns_per_op": 138485,
-      "bytes_per_op": 92763,
-      "allocs_per_op": 937
+      "ns_per_op": 92757,
+      "bytes_per_op": 83168,
+      "allocs_per_op": 853
     },
     "pkg/gosqlx:BenchmarkPoolGetPut/serial": {
-      "ns_per_op": 65.17,
+      "ns_per_op": 28.16,
       "bytes_per_op": 0,
       "allocs_per_op": 0
     },
+    "pkg/linter:BenchmarkLintParallel/lint": {
+      "ns_per_op": 14545094,
+      "bytes_per_op": 10902959,
+      "allocs_per_op": 117578
+    },
+    "pkg/linter:BenchmarkLintParallel/rules": {
+      "ns_per_op": 8562022,
+      "bytes_per_op": 5828547,
+      "allocs_per_op": 68925
+    },
+    "pkg/linter:BenchmarkLintRW/clickhouse": {
+      "ns_per_op": 1683111,
+      "bytes_per_op": 1521779,
+      "allocs_per_op": 16339
+    },
+    "pkg/linter:BenchmarkLintRW/mariadb": {
+      "ns_per_op": 1654986,
+      "bytes_per_op": 1388352,
+      "allocs_per_op": 14532
+    },
+    "pkg/linter:BenchmarkLintRW/mysql": {
+      "ns_per_op": 1730763,
+      "bytes_per_op": 1558136,
+      "allocs_per_op": 16106
+    },
+    "pkg/linter:BenchmarkLintRW/oracle": {
+      "ns_per_op": 2045383,
+      "bytes_per_op": 1460097,
+      "allocs_per_op": 15713
+    },
+    "pkg/linter:BenchmarkLintRW/postgresql": {
+      "ns_per_op": 1438000,
+      "bytes_per_op": 1186197,
+      "allocs_per_op": 13092
+    },
+    "pkg/linter:BenchmarkLintRW/snowflake": {
+      "ns_per_op": 1550493,
+      "bytes_per_op": 1308375,
+      "allocs_per_op": 14159
+    },
+    "pkg/linter:BenchmarkLintRW/sqlite": {
+      "ns_per_op": 1510746,
+      "bytes_per_op": 1349789,
+      "allocs_per_op": 14657
+    },
+    "pkg/linter:BenchmarkLintRW/sqlserver": {
+      "ns_per_op": 1507316,
+      "bytes_per_op": 1130090,
+      "allocs_per_op": 12976
+    },
+    "pkg/linter:BenchmarkLintRule/L007": {
+      "ns_per_op": 1718142,
+      "bytes_per_op": 95208,
+      "allocs_per_op": 1194
+    },
+    "pkg/linter:BenchmarkLintRule/L010": {
+      "ns_per_op": 525033,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/keywords:BenchmarkDetectDialect/empty": {
+      "ns_per_op": 1.08,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/keywords:BenchmarkDetectDialect/generic": {
+      "ns_per_op": 147.3,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/keywords:BenchmarkDetectDialect/large_64KB": {
+      "ns_per_op": 252885,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/keywords:BenchmarkDetectDialect/mariadb": {
+      "ns_per_op": 129.7,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/keywords:BenchmarkDetectDialect/mixed": {
+      "ns_per_op": 205.1,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/keywords:BenchmarkDetectDialect/mysql": {
+      "ns_per_op": 174.7,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/keywords:BenchmarkDetectDialect/oracle": {
+      "ns_per_op": 177.6,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/keywords:BenchmarkDetectDialect/postgresql": {
+      "ns_per_op": 176.5,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/keywords:BenchmarkDetectDialect/snowflake": {
+      "ns_per_op": 256.6,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/keywords:BenchmarkDetectDialect/sqlserver": {
+      "ns_per_op": 197.2,
+      "bytes_per_op": 0,
+      "allocs_per_op": 0
+    },
+    "pkg/sql/security:BenchmarkScanSQLRW/clickhouse": {
+      "ns_per_op": 228721,
+      "bytes_per_op": 29840,
+      "allocs_per_op": 455
+    },
+    "pkg/sql/security:BenchmarkScanSQLRW/mariadb": {
+      "ns_per_op": 242563,
+      "bytes_per_op": 32312,
+      "allocs_per_op": 474
+    },
+    "pkg/sql/security:BenchmarkScanSQLRW/mysql": {
+      "ns_per_op": 282884,
+      "bytes_per_op": 34392,
+      "allocs_per_op": 518
+    },
+    "pkg/sql/security:BenchmarkScanSQLRW/oracle": {
+      "ns_per_op": 334402,
+      "bytes_per_op": 29792,
+      "allocs_per_op": 437
+    },
+    "pkg/sql/security:BenchmarkScanSQLRW/postgresql": {
+      "ns_per_op": 232756,
+      "bytes_per_op": 25984,
+      "allocs_per_op": 383
+    },
+    "pkg/sql/security:BenchmarkScanSQLRW/snowflake": {
+      "ns_per_op": 238129,
+      "bytes_per_op": 25792,
+      "allocs_per_op": 384
+    },
+    "pkg/sql/security:BenchmarkScanSQLRW/sqlite": {
+      "ns_per_op": 241176,
+      "bytes_per_op": 28272,
+      "allocs_per_op": 419
+    },
+    "pkg/sql/security:BenchmarkScanSQLRW/sqlserver": {
+      "ns_per_op": 260314,
+      "bytes_per_op": 25184,
+      "allocs_per_op": 362
+    },
+    "pkg/sql/security:BenchmarkScanSQLStackedScript/1024KB": {
+      "ns_per_op": 3107012,
+      "bytes_per_op": 28135,
+      "allocs_per_op": 1
+    },
+    "pkg/sql/security:BenchmarkScanSQLStackedScript/30KB": {
+      "ns_per_op": 91576,
+      "bytes_per_op": 88,
+      "allocs_per_op": 1
+    },
+    "pkg/sql/security:BenchmarkScanSQLStackedScript/4KB": {
+      "ns_per_op": 12383,
+      "bytes_per_op": 64,
+      "allocs_per_op": 1
+    },
     "pkg/sql/tokenizer:BenchmarkTokenize/scratch/complex": {
-      "ns_per_op": 3521,
+      "ns_per_op": 2037,
       "bytes_per_op": 0,
       "allocs_per_op": 0
     },
     "pkg/sql/tokenizer:BenchmarkTokenize/scratch/insert": {
-      "ns_per_op": 611.7,
+      "ns_per_op": 355,
       "bytes_per_op": 0,
       "allocs_per_op": 0
     },
     "pkg/sql/tokenizer:BenchmarkTokenize/scratch/join": {
-      "ns_per_op": 1337,
+      "ns_per_op": 759,
       "bytes_per_op": 0,
       "allocs_per_op": 0
+    },
+    "pkg/transform:BenchmarkTransformParse/complex": {
+      "ns_per_op": 5386,
+      "bytes_per_op": 5000,
+      "allocs_per_op": 43
+    },
+    "pkg/transform:BenchmarkTransformParse/join": {
+      "ns_per_op": 1856,
+      "bytes_per_op": 1832,
+      "allocs_per_op": 15
+    },
+    "pkg/transform:BenchmarkTransformParse/simple_select": {
+      "ns_per_op": 454.3,
+      "bytes_per_op": 704,
+      "allocs_per_op": 3
+    },
+    "wasm/internal/bridge:BenchmarkWASMBridge/lint/large": {
+      "ns_per_op": 63326,
+      "bytes_per_op": 74968,
+      "allocs_per_op": 1027
+    },
+    "wasm/internal/bridge:BenchmarkWASMBridge/lint/medium": {
+      "ns_per_op": 10032,
+      "bytes_per_op": 7768,
+      "allocs_per_op": 98
+    },
+    "wasm/internal/bridge:BenchmarkWASMBridge/lint/small": {
+      "ns_per_op": 2151,
+      "bytes_per_op": 2880,
+      "allocs_per_op": 31
+    },
+    "wasm/internal/bridge:BenchmarkWASMBridge/parse/large": {
+      "ns_per_op": 80693,
+      "bytes_per_op": 76768,
+      "allocs_per_op": 522
+    },
+    "wasm/internal/bridge:BenchmarkWASMBridge/parse/medium": {
+      "ns_per_op": 8772,
+      "bytes_per_op": 6104,
+      "allocs_per_op": 38
+    },
+    "wasm/internal/bridge:BenchmarkWASMBridge/parse/small": {
+      "ns_per_op": 1970,
+      "bytes_per_op": 1568,
+      "allocs_per_op": 8
     }
   }
 }

@@ -506,18 +506,18 @@ func TestSQL_TSQLProcedural(t *testing.T) {
 	id := func(s string) ast.Expression { return &ast.Identifier{Name: s} }
 	num := func(n int) ast.Expression { return &ast.LiteralValue{Value: n, Type: "number"} }
 	str := func(s string) ast.Expression { return &ast.LiteralValue{Value: s, Type: "string"} }
-	print := func(s string) ast.Statement { return &ast.PrintStatement{Message: str(s)} }
+	printStmt := func(s string) ast.Statement { return &ast.PrintStatement{Message: str(s)} }
 	branch := func(c string, then ast.Statement) *ast.IfBranch { return &ast.IfBranch{Condition: id(c), Then: then} }
 	cases := []struct {
 		name string
 		node interface{ SQL() string }
 		want string
 	}{
-		{"if chain", &ast.IfStatement{Branches: []*ast.IfBranch{branch("a", print("a")), branch("b", print("b"))}, Else: print("c")}, "IF a PRINT 'a'; ELSE IF b PRINT 'b'; ELSE PRINT 'c';"},
-		{"dangling else", &ast.IfStatement{Branches: []*ast.IfBranch{branch("a", &ast.IfStatement{Branches: []*ast.IfBranch{branch("b", print("b"))}})}, Else: print("c")}, "IF a BEGIN IF b PRINT 'b'; END; ELSE PRINT 'c';"},
-		{"dangling else before branch", &ast.IfStatement{Branches: []*ast.IfBranch{branch("a", &ast.IfStatement{Branches: []*ast.IfBranch{branch("b", print("b"))}}), branch("c", print("c"))}}, "IF a BEGIN IF b PRINT 'b'; END; ELSE IF c PRINT 'c';"},
-		{"nested blocks", &ast.BlockStatement{Body: []ast.Statement{&ast.BlockStatement{Body: []ast.Statement{print("x")}}, &ast.ReturnStatement{}}}, "BEGIN BEGIN PRINT 'x'; END; RETURN; END"},
-		{"try catch", &ast.TryCatchStatement{Try: []ast.Statement{print("x")}, Catch: []ast.Statement{&ast.ThrowStatement{}}}, "BEGIN TRY PRINT 'x'; END TRY BEGIN CATCH THROW; END CATCH"},
+		{"if chain", &ast.IfStatement{Branches: []*ast.IfBranch{branch("a", printStmt("a")), branch("b", printStmt("b"))}, Else: printStmt("c")}, "IF a PRINT 'a'; ELSE IF b PRINT 'b'; ELSE PRINT 'c';"},
+		{"dangling else", &ast.IfStatement{Branches: []*ast.IfBranch{branch("a", &ast.IfStatement{Branches: []*ast.IfBranch{branch("b", printStmt("b"))}})}, Else: printStmt("c")}, "IF a BEGIN IF b PRINT 'b'; END; ELSE PRINT 'c';"},
+		{"dangling else before branch", &ast.IfStatement{Branches: []*ast.IfBranch{branch("a", &ast.IfStatement{Branches: []*ast.IfBranch{branch("b", printStmt("b"))}}), branch("c", printStmt("c"))}}, "IF a BEGIN IF b PRINT 'b'; END; ELSE IF c PRINT 'c';"},
+		{"nested blocks", &ast.BlockStatement{Body: []ast.Statement{&ast.BlockStatement{Body: []ast.Statement{printStmt("x")}}, &ast.ReturnStatement{}}}, "BEGIN BEGIN PRINT 'x'; END; RETURN; END"},
+		{"try catch", &ast.TryCatchStatement{Try: []ast.Statement{printStmt("x")}, Catch: []ast.Statement{&ast.ThrowStatement{}}}, "BEGIN TRY PRINT 'x'; END TRY BEGIN CATCH THROW; END CATCH"},
 		{"declare scalars", &ast.DeclareStatement{Vars: []*ast.VariableDecl{{Name: "@a", DataType: "INT", Default: num(1)}, {Name: "@b", DataType: "INT"}}}, "DECLARE @a INT = 1, @b INT"},
 		{"declare table", &ast.DeclareStatement{Vars: []*ast.VariableDecl{{Name: "@t", TableDef: "id INT"}}}, "DECLARE @t TABLE (id INT)"},
 		{"declare cursor variable", &ast.DeclareStatement{Vars: []*ast.VariableDecl{{Name: "@c", IsCursor: true}}}, "DECLARE @c CURSOR"},

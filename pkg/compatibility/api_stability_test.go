@@ -391,9 +391,9 @@ func TestAPIStability_TSQLStructFields(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			typ := reflect.TypeOf(tt.value)
+			fields := structFields(reflect.TypeOf(tt.value))
 			for name, want := range tt.fields {
-				field, ok := typ.FieldByName(name)
+				field, ok := fields[name]
 				if !ok {
 					t.Errorf("API BREAKAGE: %s missing field %s", tt.name, name)
 					continue
@@ -407,8 +407,18 @@ func TestAPIStability_TSQLStructFields(t *testing.T) {
 			}
 		})
 	}
-	execField, ok := reflect.TypeOf(ast.InsertDialectFields{}).FieldByName("Exec")
+	execField, ok := structFields(reflect.TypeOf(ast.InsertDialectFields{}))["Exec"]
 	if !ok || execField.Type != reflect.TypeOf((*ast.ExecStatement)(nil)) {
 		t.Error("API BREAKAGE: InsertDialectFields.Exec must be *ast.ExecStatement")
 	}
+}
+
+// structFields indexes the direct fields of a struct type by name.
+func structFields(typ reflect.Type) map[string]reflect.StructField {
+	fields := make(map[string]reflect.StructField, typ.NumField())
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		fields[f.Name] = f
+	}
+	return fields
 }

@@ -218,7 +218,7 @@ func TestTSQLWalkStoredObjectNames(t *testing.T) {
 // branches renders nothing, and a trailing line comment never swallows ';'.
 func TestTSQLRender_ReviewCases(t *testing.T) {
 	id := func(n string) ast.Expression { return &ast.Identifier{Name: n} }
-	print := func(s string) ast.Statement {
+	printStmt := func(s string) ast.Statement {
 		return &ast.PrintStatement{Message: &ast.LiteralValue{Value: s, Type: "STRING"}}
 	}
 	cases := []struct {
@@ -231,9 +231,9 @@ func TestTSQLRender_ReviewCases(t *testing.T) {
 			&ast.IfStatement{
 				Branches: []*ast.IfBranch{{Condition: id("a"), Then: &ast.WhileStatement{
 					Condition: id("w"),
-					Body:      &ast.IfStatement{Branches: []*ast.IfBranch{{Condition: id("b"), Then: print("b")}}},
+					Body:      &ast.IfStatement{Branches: []*ast.IfBranch{{Condition: id("b"), Then: printStmt("b")}}},
 				}}},
-				Else: print("c"),
+				Else: printStmt("c"),
 			},
 			"IF a BEGIN WHILE w IF b PRINT 'b'; END; ELSE PRINT 'c';",
 		},
@@ -241,21 +241,21 @@ func TestTSQLRender_ReviewCases(t *testing.T) {
 			"else after closed nested if needs no block",
 			&ast.IfStatement{
 				Branches: []*ast.IfBranch{{Condition: id("a"), Then: &ast.IfStatement{
-					Branches: []*ast.IfBranch{{Condition: id("b"), Then: print("b")}},
-					Else:     print("x"),
+					Branches: []*ast.IfBranch{{Condition: id("b"), Then: printStmt("b")}},
+					Else:     printStmt("x"),
 				}}},
-				Else: print("c"),
+				Else: printStmt("c"),
 			},
 			"IF a IF b PRINT 'b'; ELSE PRINT 'x'; ELSE PRINT 'c';",
 		},
 		{
 			"label has no terminator",
-			&ast.BlockStatement{Body: []ast.Statement{&ast.LabelStatement{Name: "l"}, print("x")}},
+			&ast.BlockStatement{Body: []ast.Statement{&ast.LabelStatement{Name: "l"}, printStmt("x")}},
 			"BEGIN l: PRINT 'x'; END",
 		},
 		{
 			"if without branches",
-			&ast.IfStatement{Else: print("c")},
+			&ast.IfStatement{Else: printStmt("c")},
 			"",
 		},
 		{

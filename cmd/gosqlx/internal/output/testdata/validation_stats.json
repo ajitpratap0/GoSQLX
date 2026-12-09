@@ -1,0 +1,38 @@
+{
+  "command": "validate",
+  "input": {
+    "type": "files",
+    "files": [
+      "ok.sql",
+      "dir/\u003cbad\u003e\u0026.sql",
+      "tok.sql"
+    ],
+    "count": 3
+  },
+  "status": "failure",
+  "results": {
+    "valid": false,
+    "total_files": 3,
+    "valid_files": 1,
+    "invalid_files": 2
+  },
+  "errors": [
+    {
+      "file": "dir/\u003cbad\u003e\u0026.sql",
+      "message": "parsing failed: unexpected \u003cEOF\u003e \u0026 \"quote\" after '��' near \u2028",
+      "type": "parsing"
+    },
+    {
+      "file": "tok.sql",
+      "message": "tokenization failed: unterminated string at line 2, column 7",
+      "type": "tokenization"
+    }
+  ],
+  "stats": {
+    "duration": "1.234567s",
+    "duration_ms": 1234,
+    "total_bytes": 4097,
+    "throughput_files_per_sec": 2.430001773901295,
+    "throughput_bytes_per_sec": 3318
+  }
+}

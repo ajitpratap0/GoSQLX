@@ -1,0 +1,15 @@
+{
+  "command": "parse",
+  "input": {
+    "type": "query",
+    "files": [
+      "stdin"
+    ],
+    "count": 1
+  },
+  "status": "error",
+  "error": {
+    "message": "parsing failed: unexpected \u003cEOF\u003e \u0026 \"quote\" after '��' near \u2028",
+    "type": "parsing"
+  }
+}

@@ -147,7 +147,6 @@ interface AstTabProps {
 }
 
 export default function AstTab({ data }: AstTabProps) {
-  const [showEmpty, setShowEmpty] = useState(false);
   const { copied, copyFailed, flash } = useCopyFeedback();
   const handleCopy = useCallback(() => {
     if (!data) return;
@@ -177,15 +176,7 @@ export default function AstTab({ data }: AstTabProps) {
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-fg/[0.03]">
-        <span className="text-xs text-fg-muted uppercase tracking-wider font-medium">AST {"version" in data && data.version === 1 ? "v1" : ""}</span>
-        {!("version" in data && data.version === 1) && <label className="flex items-center gap-1.5 text-xs text-fg-muted cursor-pointer ml-auto mr-3">
-          <input
-            type="checkbox"
-            checked={showEmpty}
-            onChange={(e) => setShowEmpty(e.target.checked)}
-          />
-          Show empty fields
-        </label>}
+        <span className="text-xs text-fg-muted uppercase tracking-wider font-medium">AST v1</span>
         <button
           onClick={handleCopy}
           className="flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg transition-colors px-2 py-1 rounded hover:bg-bg-overlay"
@@ -206,9 +197,9 @@ export default function AstTab({ data }: AstTabProps) {
           )}
         </button>
       </div>
-      {"version" in data && data.version === 1 && <p className="px-4 py-2 text-xs text-fg-muted border-b border-border">Omitted fields have their Go zero values. All emitted values are shown.</p>}
+      <p className="px-4 py-2 text-xs text-fg-muted border-b border-border">Omitted fields have their Go zero values. All emitted values are shown.</p>
       <div className="flex-1 overflow-auto p-4">
-        <AstNode data={data} showEmpty={showEmpty} compact={"version" in data && data.version === 1} />
+        <AstNode data={data} compact />
       </div>
     </div>
   );

@@ -19,6 +19,8 @@ coverage.html
 
 # Security scan results
 *.sarif
+# ...but SARIF goldens under testdata are fixtures, not scan output
+!**/testdata/*.sarif
 gosec-*.json
 
 # Test directories

@@ -142,6 +142,32 @@ jobs:
           echo "stdio: $reply"
           jq -e '.id == 1 and .result.serverInfo != null' <<< "$reply" > /dev/null
 
+      # Any Go can read the build info of a binary built by a newer one.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          check-latest: true
+          cache: false
+
+      # The image must be built by the Go release the Dockerfile names, so a
+      # toolchain bump (security fixes) is visible and cannot silently drift
+      # from the pinned digest. Tags whose Dockerfile names only X.Y
+      # (v1.18.1 and earlier) must match that minor version.
+      - name: Check the binary's Go version matches the Dockerfile pin
+        run: |
+          set -euo pipefail
+          pin="$(sed -n 's/^FROM .*golang:\([0-9][0-9.]*\)-alpine.*/\1/p' Dockerfile)"
+          [ -n "$pin" ] || { echo "::error::no golang:<version>-alpine builder image in Dockerfile"; exit 1; }
+          id="$(docker create gosqlx-mcp:smoke)"
+          docker cp "$id:/gosqlx-mcp" "$RUNNER_TEMP/gosqlx-mcp"
+          docker rm "$id" > /dev/null
+          got="$(go version "$RUNNER_TEMP/gosqlx-mcp" | awk '{print $2}')"
+          echo "gosqlx-mcp built with $got; Dockerfile pins golang:$pin"
+          if [ "$got" != "go$pin" ] && [[ "$got" != "go$pin".* ]]; then
+            echo "::error::gosqlx-mcp was built with $got, but the Dockerfile pins golang:$pin"
+            exit 1
+          fi
+
   publish:
     name: Publish gosqlx-mcp image
     needs: smoke

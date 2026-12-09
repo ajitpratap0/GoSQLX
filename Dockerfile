@@ -1,12 +1,15 @@
 # Base images are pinned to multi-arch index digests (tag kept for readability).
 # To update, resolve the new index digest (e.g. `docker buildx imagetools inspect <image:tag>`).
+# The builder tag names the exact Go release (golang:X.Y.Z-alpineA.B): the
+# container workflow checks that the built binary reports that version. Keep
+# website/scripts/build-wasm.sh's GO_VERSION on the same release.
 
 # Stage 1: Build
 # The builder runs on the build host's platform and cross-compiles for the
 # target (TARGETOS/TARGETARCH from buildx), so multi-arch builds need no
 # emulation; the runtime stage only copies files. Requires BuildKit (the
 # default `docker build` since Docker 23; Render builds with BuildKit).
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:3082400e369fa24d5fc60bca20edab3f6d604e0c5a690ec66b295eff4dd87ade AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183 AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download

@@ -101,6 +101,16 @@ func scanInspectReference(s *Scanner, tree *ast.AST) *ScanResult {
 				s.scanStatementText(n.Text, result)
 				return false
 			}
+		case *ast.IfStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, result)
+				return false
+			}
+		case *ast.WhileStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, result)
+				return false
+			}
 		case *ast.SetStatement:
 			s.scanStatementText(n.Text, result)
 			return false
@@ -143,6 +153,8 @@ func scanWalkerTargetCases() []scanWalkerCase {
 		{"right set operation", "SELECT a FROM t UNION (SELECT b FROM u UNION SELECT NULL, NULL FROM information_schema.tables)", pg},
 		{"nested VALUES", "SELECT * FROM (VALUES (pg_sleep(5))) v", pg},
 		{"utility text", "EXEC xp_cmdshell 'dir'", keywords.DialectSQLServer},
+		{"if text", "IF @x = 1 EXEC xp_cmdshell 'dir' ELSE SELECT 1", keywords.DialectSQLServer},
+		{"while text", "WHILE @x = 1 EXEC xp_cmdshell 'dir'", keywords.DialectSQLServer},
 		{"set text", "SET @a = SLEEP(5)", keywords.DialectMySQL},
 		{"transaction text", "COMMIT PREPARED 'OR 1=1'", pg},
 		{"use text", "USE `OR 1=1`", keywords.DialectMySQL},

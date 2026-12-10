@@ -59,9 +59,17 @@ func TestTSQLBodyConditionalSemicolonElse(t *testing.T) {
 			if len(body) != 2 {
 				t.Fatalf("got %d children, want conditional and SELECT", len(body))
 			}
-			leaf, ok := body[0].(*ast.UtilityStatement)
-			if !ok || leaf.SQL() != branch {
-				t.Fatalf("conditional changed: %T %v", body[0], body[0])
+			var text string
+			switch stmt := body[0].(type) {
+			case *ast.IfStatement:
+				text = stmt.Text
+			case *ast.WhileStatement:
+				text = stmt.Text
+			default:
+				t.Fatalf("conditional got %T", stmt)
+			}
+			if text != branch {
+				t.Fatalf("conditional text = %q, want %q", text, branch)
 			}
 			if _, ok := body[1].(*ast.SelectStatement); !ok {
 				t.Fatalf("sibling got %T", body[1])
@@ -82,6 +90,8 @@ func TestTSQLBodyCallerTokensUnchanged(t *testing.T) {
 		"BEGIN SELECT 1; BEGIN SELECT 2 END; END",
 		"BEGIN SELECT FROM; SELECT 2 END",
 		"BEGIN TRY SELECT 1 END TRY",
+		"IF @x = 1 SELECT 1 ELSE SELECT 2",
+		"WHILE @x = 1 SELECT 1",
 	} {
 		t.Run(sql, func(t *testing.T) {
 			tokens := preprocessTokens(tokenizeBuf(t, sql))

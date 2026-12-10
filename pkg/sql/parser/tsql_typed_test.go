@@ -55,12 +55,12 @@ func TestTSQLTypedS2MixedBlock(t *testing.T) {
 	if _, ok := nested.Body[0].(*ast.SelectStatement); !ok {
 		t.Errorf("nested SELECT got %T", nested.Body[0])
 	}
-	conditional, ok := body[3].(*ast.UtilityStatement)
-	if !ok || conditional.Kind != "IF" {
+	conditional, ok := body[3].(*ast.IfStatement)
+	if !ok || len(conditional.Branches) != 1 {
 		t.Fatalf("IF got %T (%v)", body[3], body[3])
 	}
 	if !tree.HasOpaqueTSQL() {
-		t.Error("opaque IF inside typed block was not reported")
+		t.Error("opaque PRINT inside typed IF was not reported")
 	}
 }
 
@@ -332,7 +332,7 @@ func TestTSQLTypedS2ConcurrentRelease(t *testing.T) {
 	wg.Wait()
 }
 
-// IF/WHILE keep their existing opaque fallback for deeply nested bodies.
+// IF/WHILE preserve acceptance and retain the innermost opaque block fallback.
 func TestTSQLTypedS2DepthLimitInsideOpaqueConditional(t *testing.T) {
 	for _, prefix := range []string{"IF @x = 1 ", "WHILE @x = 1 "} {
 		t.Run(prefix, func(t *testing.T) {
@@ -345,9 +345,8 @@ func TestTSQLTypedS2DepthLimitInsideOpaqueConditional(t *testing.T) {
 			if len(tree.Statements) != 1 {
 				t.Fatalf("got %d statements", len(tree.Statements))
 			}
-			leaf, ok := tree.Statements[0].(*ast.UtilityStatement)
-			if !ok || leaf.Kind != strings.Fields(prefix)[0] {
-				t.Fatalf("conditional fallback got %T", tree.Statements[0])
+			if ast.StatementKind(tree.Statements[0]) != strings.Fields(prefix)[0] || !tree.HasOpaqueTSQL() {
+				t.Fatalf("conditional lost its deep opaque fallback: %T", tree.Statements[0])
 			}
 		})
 	}
@@ -396,7 +395,7 @@ func TestTSQLTypedS2CorpusRoundtrip(t *testing.T) {
 			var visit func(ast.Node)
 			visit = func(n ast.Node) {
 				switch n.(type) {
-				case *ast.BlockStatement, *ast.TryCatchStatement:
+				case *ast.BlockStatement, *ast.TryCatchStatement, *ast.IfStatement, *ast.WhileStatement:
 					hasTyped = true
 				}
 				for _, child := range n.Children() {

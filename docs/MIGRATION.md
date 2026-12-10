@@ -1,6 +1,6 @@
 # Migration Guide
 
-## v1.18.2 → v1.19.0 (2026-12-10)
+## v1.18.2 → v1.19.0 (2026-12-11)
 
 **Go 1.27 required, and a typed AST for SQL Server blocks**: v1.19.0 needs Go 1.27 or later. Exported signatures are unchanged apart from additions, except that `ast.InsertDialectFields` gains a first field, so unkeyed composite literals of it no longer compile. SQL Server `BEGIN ... END` and `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` now parse to new node types instead of `*ast.UtilityStatement`, and metadata extraction now reaches into them. WASM `gosqlxParse`, JSON escaping, `format` output for blocks and the MCP HTTP header limit also change. Work through the checklist below; the [CHANGELOG](../CHANGELOG.md) has the full list.
 

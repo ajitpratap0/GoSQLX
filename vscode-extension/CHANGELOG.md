@@ -2,7 +2,7 @@
 
 All notable changes to the "GoSQLX" extension will be documented in this file.
 
-## [1.19.0] - 2026-12-10
+## [1.19.0] - 2026-12-11
 
 Bundles the GoSQLX v1.19.0 language server. See the
 [main CHANGELOG](https://github.com/ajitpratap0/GoSQLX/blob/main/CHANGELOG.md)

@@ -9,7 +9,7 @@ We release patches for security vulnerabilities. Currently supported versions:
 | Version | Supported          | Security Updates                                  |
 | ------- | ------------------ | ------------------------------------------------- |
 | 1.19.x  | :white_check_mark: | Active                                            |
-| 1.18.x  | :warning:          | Critical and high severity fixes until 2027-03-10 |
+| 1.18.x  | :warning:          | Critical and high severity fixes until 2027-03-11 |
 | < 1.18  | :x:                | Upgrade Required                                  |
 
 **Support window**: The latest minor release receives every fix. Minor

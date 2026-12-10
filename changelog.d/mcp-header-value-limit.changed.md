@@ -1,1 +1,0 @@
-- The MCP HTTP server (`gosqlx-mcp` and `mcp.Server.Start`) now accepts at most 64 header values per request, down from the `net/http` default of 500, and answers requests over the limit with `431 Request Header Fields Too Large` before authentication or rate limiting runs. MCP clients and reverse proxies send far fewer headers than that.

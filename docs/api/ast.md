@@ -339,6 +339,241 @@ for _, stmt := range tree.Statements {
 }
 ```
 
+## T-SQL Procedural Statements
+
+Since v1.19.0, the package has typed nodes for SQL Server procedural code. The statement nodes implement `Statement`. `StmtSpan` is an embedded span, not a statement, and `IfBranch`, `VariableDecl`, `CursorDecl`, `ExecArg` and `RoutineParam` are helper nodes that are not statements. Each statement node embeds `StmtSpan`, and each node has `Children()`, `SQL()` and pool release support, so `ast.Inspect`, `ast.Walk`, `ast.ReleaseAST` and SQL rendering work on them.
+
+```go
+type StmtSpan struct{ Pos, End models.Location } // End is exclusive
+```
+
+### Produced by the parser
+
+In v1.19.0, the SQL Server dialect parser produces two of these types:
+
+| Source | Node |
+|---|---|
+| `BEGIN ... END` | `*ast.BlockStatement` |
+| `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` | `*ast.TryCatchStatement` |
+
+The statements inside a block are parsed as ordinary statements. A statement that cannot be parsed stays a `*ast.UtilityStatement` leaf, and a block that cannot be completed falls back to a verbatim `*ast.UtilityStatement`. Blocks nested past the parser depth limit (`MaxRecursionDepth`, 100) are typed while they are within the limit, and the innermost block that reaches it, or that holds a statement that reaches it, is kept verbatim. `HasOpaqueTSQL` reports that case, and nothing that parsed before is rejected. `IF`, `WHILE`, `DECLARE`, `SET @v`, `PRINT` and `EXEC` are not typed in v1.19.0: they stay verbatim `*ast.UtilityStatement` leaves, also inside blocks. Other dialects and `BEGIN TRAN[SACTION]` are unchanged. Before v1.19.0, these blocks were a verbatim `*ast.UtilityStatement` with `Kind` `"BEGIN"`.
+
+```go
+type BlockStatement struct {
+    StmtSpan
+    Body []Statement
+    Text string // the block's source text; empty in hand-built trees; SQL() does not use it
+}
+
+type TryCatchStatement struct {
+    StmtSpan
+    Try, Catch []Statement
+    Text       string // source text, as in BlockStatement
+}
+```
+
+`Text` lets text-based analysis, such as the security scanner, see the block as before.
+
+### Types for upcoming parser slices
+
+The types below are defined, traversable and renderable, but the parser does not produce them yet. Code can build them by hand. A later release will fill them in, so do not depend on their absence in parsed trees.
+
+```go
+type IfStatement struct {
+    StmtSpan
+    Branches []*IfBranch // IF and ELSE IF branches in source order, not nested
+    Else     Statement
+}
+type IfBranch struct {
+    Condition Expression
+    Then      Statement
+    Pos       models.Location
+}
+
+type WhileStatement struct {
+    StmtSpan
+    Condition Expression
+    Body      Statement
+}
+
+type DeclareStatement struct { // Vars and Cursor are exclusive
+    StmtSpan
+    Vars   []*VariableDecl
+    Cursor *CursorDecl
+}
+type VariableDecl struct {
+    Name     string
+    DataType string // source spelling
+    Default  Expression
+    TableDef string // source spelling
+    IsCursor bool
+    Pos      models.Location
+}
+type CursorDecl struct {
+    Name      string
+    Options   []string // source order, upper case
+    Query     Statement
+    ReadOnly  bool
+    ForUpdate bool
+    UpdateOf  []string
+    Pos       models.Location
+}
+
+type SetVariableStatement struct {
+    StmtSpan
+    Variable string
+    Operator string
+    Value    Expression
+    Cursor   *CursorDecl
+}
+
+type PrintStatement struct {
+    StmtSpan
+    Message Expression
+}
+
+type ReturnStatement struct {
+    StmtSpan
+    Value Expression // nil for a bare RETURN
+}
+
+type ThrowStatement struct {
+    StmtSpan
+    Number, Message, State Expression // all nil for a rethrow
+}
+
+type RaiserrorStatement struct {
+    StmtSpan
+    Message, Severity, State Expression
+    Args                     []Expression
+    Options                  []string
+}
+
+type WaitForStatement struct {
+    StmtSpan
+    Kind  string // DELAY or TIME
+    Value Expression
+}
+
+type ExecStatement struct {
+    StmtSpan
+    Keyword     string // EXEC or EXECUTE, as written
+    ReturnVar   string
+    Module      ObjectName
+    ModuleVar   string
+    Args        []*ExecArg
+    Dynamic     []Expression
+    DynamicArgs []*ExecArg
+    As          string
+    AsName      string
+    AtServer    string
+    AtSource    string
+    Options     string // WITH clause, verbatim
+}
+type ExecArg struct {
+    Name    string
+    Value   Expression
+    Default bool
+    Output  bool
+    Pos     models.Location
+}
+
+type CursorOpStatement struct { // OPEN, FETCH, CLOSE, DEALLOCATE
+    StmtSpan
+    Op       string
+    Global   bool
+    Cursor   string
+    FetchDir string
+    Offset   Expression
+    Into     []string
+}
+
+type BreakStatement struct{ StmtSpan }
+type ContinueStatement struct{ StmtSpan }
+
+type GotoStatement struct {
+    StmtSpan
+    Label string
+}
+type LabelStatement struct {
+    StmtSpan
+    Name string
+}
+
+type CreateRoutineStatement struct { // CREATE, CREATE OR ALTER or ALTER of a procedure, function or trigger
+    StmtSpan
+    Kind     string
+    Keyword  string
+    Alter    bool
+    OrAlter  bool
+    Name     ObjectName
+    Params   []*RoutineParam
+    Header   string // header clauses the node does not model
+    Body     []Statement
+    External string
+}
+type RoutineParam struct {
+    Name                            string
+    DataType                        string
+    Default                         Expression
+    Output, ReadOnly, Varying, Null bool
+    Pos                             models.Location
+}
+```
+
+### `StatementKind`
+```go
+func StatementKind(s Statement) string
+```
+
+Returns a statement's leading kind for both the verbatim `*ast.UtilityStatement` and the typed nodes. It returns `BEGIN` for a `BlockStatement` and `BEGIN TRY` for a `TryCatchStatement`, so the result is the same for a typed node and for a verbatim block, except that a verbatim TRY/CATCH block reported `BEGIN`. `*ast.ExecStatement` returns `EXEC` for both `EXEC` and `EXECUTE`, and `*ast.LabelStatement` returns `LABEL`. Routine kinds keep `PROC` versus `PROCEDURE`, and `CREATE OR ALTER` returns the `CREATE` kind. Other statements return the upper-cased `TokenLiteral()`. A nil statement returns an empty string.
+
+### `(*AST).HasOpaqueTSQL`
+```go
+func (a *AST) HasOpaqueTSQL() bool
+```
+
+Reports whether a `*ast.UtilityStatement` occurs below a typed T-SQL statement, which means part of a block could not be typed. A top-level `UtilityStatement` alone does not count. A nil `*AST` returns false.
+
+### `InsertDialectFields.Exec`
+```go
+type InsertDialectFields struct {
+    Exec *ExecStatement // SQL Server INSERT ... EXEC source
+    // ...
+}
+```
+
+`Exec` is the first field of `InsertDialectFields`, so an unkeyed composite literal of that struct no longer compiles. Use keyed fields instead, for example `ast.InsertDialectFields{Top: top}`. `Exec` holds the source of an `INSERT ... EXEC`. It is reached through `InsertStatement.DialectExtras()`, and `Children()` and `SQL()` include it. The parser does not set it in v1.19.0.
+
+### Metadata extraction
+
+`gosqlx.ExtractMetadata`, `ExtractTables`, `ExtractColumns` and `ExtractFunctions` now include the tables, columns and functions used inside SQL Server `BEGIN ... END` and `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` blocks. They returned empty results for these blocks before. This also applies to `gosqlx analyze`, the MCP analyze and extract tools, and the C binding. For `BEGIN SELECT a FROM t1 JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1; END` the tables are `t1`, `t2` and `t3`. The linter also checks the statements inside blocks, as it does at top level. Security findings are unchanged.
+
+### Example
+
+```go
+tree, _ := gosqlx.ParseWithDialect(
+    "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH",
+    keywords.DialectSQLServer)
+for _, stmt := range tree.Statements {
+    switch s := stmt.(type) {
+    case *ast.TryCatchStatement:
+        fmt.Println(ast.StatementKind(s), len(s.Try), len(s.Catch)) // BEGIN TRY 1 1
+    case *ast.BlockStatement:
+        fmt.Println(ast.StatementKind(s), len(s.Body))
+    case *ast.UtilityStatement:
+        fmt.Println(s.Kind) // verbatim fallback
+    }
+}
+fmt.Println(tree.HasOpaqueTSQL()) // false
+
+// IF is not typed in v1.19.0, so it stays a verbatim leaf inside the block.
+tree, _ = gosqlx.ParseWithDialect(
+    "BEGIN SELECT 1; IF 1=1 SELECT 2; END", keywords.DialectSQLServer)
+block, _ := tree.Statements[0].(*ast.BlockStatement)
+fmt.Println(ast.StatementKind(block), len(block.Body), tree.HasOpaqueTSQL()) // BEGIN 2 true
+```
+
 ## CTE and Set Operations
 
 ### `WithClause`

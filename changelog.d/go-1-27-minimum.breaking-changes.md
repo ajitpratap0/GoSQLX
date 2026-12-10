@@ -1,1 +1,0 @@
-- GoSQLX now requires Go 1.27 or later (`go 1.27.0` in `go.mod`, previously 1.26.1), as do the GORM and OpenTelemetry integration modules. Go 1.26 users can stay on v1.18.x. Prebuilt macOS binaries need macOS 13 (Ventura) or later, the Go 1.27 platform minimum.

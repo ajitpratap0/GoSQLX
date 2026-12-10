@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-10 — Go 1.27 and typed T-SQL blocks
+
+GoSQLX now requires Go 1.27 or later, and release binaries, the MCP image,
+Python wheels and the WASM playground are built with Go 1.27.5.
+SQL Server `BEGIN ... END` and TRY/CATCH blocks now parse to typed AST nodes,
+with unchanged top-level statement boundaries and security findings.
+The playground ships a smaller WASM binary and defaults to compact AST JSON v1.
+
+### Breaking Changes
+- GoSQLX now requires Go 1.27 or later (`go 1.27.0` in `go.mod`, previously 1.26.1), as do the GORM and OpenTelemetry integration modules. Go 1.26 users can stay on v1.18.x. Prebuilt macOS binaries need macOS 13 (Ventura) or later, the Go 1.27 platform minimum.
+- WASM `gosqlxParse` now returns AST JSON v1 when no version argument is given, and rejects version 0. The legacy indented output, announced as transitional in v1.18.0, is removed. Callers that read the legacy shape must request nothing (or `1`) and read v1: compact, with a `node_type` on each node and zero-valued fields omitted. Other WASM responses (`format`, `transpile`, `lint`, `validate`, `analyze`) are compact JSON instead of indented; their fields are unchanged.
+- SQL Server `BEGIN ... END` and `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` now parse to `ast.BlockStatement` and `ast.TryCatchStatement`, with the statements inside them parsed as ordinary statements, instead of a verbatim `*ast.UtilityStatement` with `Kind` `"BEGIN"` (#861). Top-level statement boundaries are unchanged, and other dialects and `BEGIN TRAN[SACTION]` are unaffected.
+  - Migration: code that type-switches on `*ast.UtilityStatement` for these blocks should handle the new types, or match on `ast.StatementKind`, which returns `BEGIN` for a block and `BEGIN TRY` for a typed TRY/CATCH. A TRY/CATCH that falls back to the verbatim form still reports `BEGIN`, as before. `(*ast.AST).HasOpaqueTSQL` reports whether part of a block could not be typed. The new nodes keep the block's source text in `Text`, and the security scanner scans that text as before, so its findings are unchanged.
+  - A statement inside a block that cannot be parsed is kept as a `UtilityStatement` leaf, and a block that cannot be completed falls back to the verbatim form.
+  - Blocks nested past the parser's depth limit (100), or holding a statement that reaches it, still parse as before: the blocks within the limit are typed and the innermost block that reaches it is kept verbatim, which `HasOpaqueTSQL` reports. Nothing that parsed before is rejected.
+
+### Added
+- Add T-SQL procedural AST types (`StmtSpan`, `BlockStatement`, `TryCatchStatement`, `IfStatement`, `IfBranch`, `WhileStatement`, `DeclareStatement`, `VariableDecl`, `CursorDecl`, `SetVariableStatement`, `PrintStatement`, `ReturnStatement`, `ThrowStatement`, `RaiserrorStatement`, `WaitForStatement`, `ExecStatement`, `ExecArg`, `CursorOpStatement`, `BreakStatement`, `ContinueStatement`, `GotoStatement`, `LabelStatement`, `CreateRoutineStatement`, and `RoutineParam`), `StatementKind`, `AST.HasOpaqueTSQL`, and `InsertDialectFields.Exec`, with traversal, SQL rendering, and pool release support.
+
+### Changed
+- JSON output from the CLI (`parse`, `validate`, `-f json`, SARIF), the MCP server and the LSP server now writes the replacement character for invalid UTF-8 in a string as the raw character U+FFFD instead of the escape `\ufffd`. This comes from Go 1.27's `encoding/json`, which runs on the v2 engine by default. The decoded strings are identical, and all other bytes are unchanged; a goldens test now pins the CLI's JSON and SARIF bytes. The LSP server still accepts messages with invalid UTF-8 (replaced with U+FFFD) or duplicate keys (the last one wins), as before.
+- CI, the release pipeline, the GitHub Action and the documentation move to Go 1.27; golangci-lint moves to v2.15.0. The pinned benchmark toolchain (`PERF_GO_VERSION`) is now 1.27.5 and the arm64 allocation baseline was re-recorded with it, covering 82 benchmarks (previously 26).
+- The tutorial example modules (`examples/tutorials/*`) build again against the current API, and the docs that copy them are corrected; CI now builds and vets them on every run.
+- The MCP HTTP server (`gosqlx-mcp` and `mcp.Server.Start`) now accepts at most 64 header values per request, down from the `net/http` default of 500, and answers requests over the limit with `431 Request Header Fields Too Large` before authentication or rate limiting runs. MCP clients and reverse proxies send far fewer headers than that.
+
+### Performance
+- Shrink the playground WASM by keeping the `encoding/json` encoding and decoding engine out of the binary. With Go 1.27.5, the gzipped binary falls from 3,382,041 to 3,001,503 bytes (−11%; 13.78 MB to 12.19 MB raw), smaller than the Go 1.26.12 build it replaces.
+  - WASM responses are written by typed encoders; the AST default and output format changes are listed under Breaking Changes.
+  - CI fails if the WASM build links the JSON engine again.
+
+### Behavior changes
+- `gosqlx format`, the LSP formatter and transpile print SQL Server blocks from the typed nodes, which ends each statement inside a block with `;`: `BEGIN TRY UPDATE a SET x = 1 UPDATE b SET y = 2 END TRY ...` becomes `BEGIN TRY UPDATE a SET x = 1; UPDATE b SET y = 2; END TRY ...`. The output is valid T-SQL with the same meaning.
+- Tools that read the AST now see the statements inside SQL Server `BEGIN...END` and TRY...CATCH blocks, which were opaque before (#861):
+  - Metadata extraction (`ExtractMetadata`, `ExtractTables`, `ExtractColumns`, `ExtractFunctions`, and so `gosqlx analyze`, the MCP analyze and extract tools, and the C binding) includes the tables, columns and functions used inside blocks, which were returned empty before. For example, `BEGIN SELECT a FROM t1 JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1; END` now returns tables `[t1 t2 t3]` and columns `[a id x]`.
+  - The linter checks the statements inside blocks as it does at top level, so blocks can now report findings they did not before: for example `BEGIN UPDATE t SET a = 1 END` reports L012 (UPDATE without WHERE), and L011, L013, L016 and L017 apply to DELETE, DROP and SELECT inside blocks.
+  - Security scanner findings are unchanged.
+
+### Fixed
+- Fix `Tokenizer.SetLogger`, which never logged: `Tokenize` reset the tokenizer first and cleared the logger. The logger now persists across `Tokenize` and `Reset` calls, like the dialect, and `PutTokenizer` clears it.
+
+### Security
+- Build the `gosqlx-mcp` container image, the release binaries, the Python wheels, the Glama build and the website's WASM playground with Go 1.27.5, which carries upstream security fixes in `net/http`, `mime`, `mime/multipart` and `encoding/json`. Published images up to v1.18.1 were built with Go 1.26.9. The image builder is pinned by exact tag and multi-arch digest (`golang:1.27.5-alpine3.24`), and the container workflow fails if the built binary reports a different Go release than the Dockerfile names. The Glama build now verifies the Go tarball's SHA-256 before use.
+
 ## [1.18.2] - 2026-12-09 — SQL Server Procedural Parsing Fixes & Go 1.26.12 Builds
 
 A patch release. SQL Server scripts that use cursors, `BREAK`, `CONTINUE`,
@@ -3524,7 +3567,8 @@ For questions about upgrading or changelog entries:
 - Open an issue: https://github.com/ajitpratap0/GoSQLX/issues
 - Join discussions: https://github.com/ajitpratap0/GoSQLX/discussions
 
-[Unreleased]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.2...HEAD
+[Unreleased]: https://github.com/ajitpratap0/GoSQLX/compare/v1.19.0...HEAD
+[1.19.0]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.2...v1.19.0
 [1.18.2]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.1...v1.18.2
 [1.18.1]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.0...v1.18.1
 [1.18.0]: https://github.com/ajitpratap0/GoSQLX/compare/v1.17.0...v1.18.0

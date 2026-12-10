@@ -1,5 +1,103 @@
 # Migration Guide
 
+## v1.18.2 → v1.19.0 (2026-12-10)
+
+**Go 1.27 required, and a typed AST for SQL Server blocks**: v1.19.0 needs Go 1.27 or later. Exported signatures are unchanged apart from additions, except that `ast.InsertDialectFields` gains a first field, so unkeyed composite literals of it no longer compile. SQL Server `BEGIN ... END` and `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` now parse to new node types instead of `*ast.UtilityStatement`, and metadata extraction now reaches into them. WASM `gosqlxParse`, JSON escaping, `format` output for blocks and the MCP HTTP header limit also change. Work through the checklist below; the [CHANGELOG](../CHANGELOG.md) has the full list.
+
+### Why upgrade
+
+- **Typed T-SQL blocks**: the statements inside a SQL Server block are parsed as ordinary statements, so visitors, `ast.Inspect` and metadata extraction see them. `IF`, `WHILE`, `DECLARE`, `SET @v`, `PRINT` and `EXEC` inside a block stay verbatim `*ast.UtilityStatement` leaves in this release. Top-level statement boundaries do not change.
+- **New procedural AST types**: `BlockStatement`, `TryCatchStatement` and the other nodes listed below, with traversal, SQL rendering and pool release support. Typed `IF` and `WHILE` statements are planned for a later release; in v1.19.0 they stay verbatim.
+- **Smaller playground WASM**: with Go 1.27.5 the gzipped binary falls from 3,382,041 to 3,001,503 bytes (−11%; 13.78 MB to 12.19 MB raw).
+- **Go 1.27.5 builds**: the `gosqlx-mcp` image, release binaries, Python wheels and the WASM playground are built with Go 1.27.5, which carries upstream security fixes in `net/http`, `mime`, `mime/multipart` and `encoding/json`. Images up to v1.18.1 were built with Go 1.26.9, and v1.18.2 with Go 1.26.12.
+- **Fixes**: `Tokenizer.SetLogger` now logs. The tutorial example modules build again against the current API.
+
+### New APIs to adopt
+
+- T-SQL procedural nodes in `pkg/sql/ast`: `StmtSpan`, `BlockStatement`, `TryCatchStatement`, `IfStatement`, `IfBranch`, `WhileStatement`, `DeclareStatement`, `VariableDecl`, `CursorDecl`, `SetVariableStatement`, `PrintStatement`, `ReturnStatement`, `ThrowStatement`, `RaiserrorStatement`, `WaitForStatement`, `ExecStatement`, `ExecArg`, `CursorOpStatement`, `BreakStatement`, `ContinueStatement`, `GotoStatement`, `LabelStatement`, `CreateRoutineStatement` and `RoutineParam`.
+- `ast.StatementKind(stmt)`, which returns the leading kind for both the old and the new node types.
+- `(*ast.AST).HasOpaqueTSQL()`, which reports whether part of a block could not be typed.
+- `ast.InsertDialectFields.Exec`, the SQL Server `INSERT ... EXEC` source. `Exec` is the first field of the struct, so every field moved one position and an unkeyed composite literal no longer compiles. Switch to keyed fields:
+
+  ```go
+  // Does not compile in v1.19.0: Exec is now the first field.
+  // f := ast.InsertDialectFields{top, []string{"IGNORE"}, ...}
+
+  f := ast.InsertDialectFields{Modifiers: []string{"IGNORE"}}
+  ```
+
+### Breaking changes to act on
+
+- [ ] **Go 1.27 minimum**: `go.mod` says `go 1.27.0` (previously 1.26.1), and so do the GORM and OpenTelemetry integration modules. Upgrade your toolchain, or stay on v1.18.x if you must build with Go 1.26. Prebuilt macOS binaries need macOS 13 (Ventura) or later, the Go 1.27 platform minimum.
+- [ ] **SQL Server blocks are typed**: `BEGIN ... END` parses to `*ast.BlockStatement` and `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` to `*ast.TryCatchStatement`. Before, both were a verbatim `*ast.UtilityStatement` with `Kind` `"BEGIN"`. Code that type-switches on `*ast.UtilityStatement` for these blocks must handle the new types:
+
+  ```go
+  tree, err := gosqlx.ParseWithDialect(sql, keywords.DialectSQLServer)
+  if err != nil {
+      return err
+  }
+  for _, stmt := range tree.Statements {
+      switch n := stmt.(type) {
+      case *ast.BlockStatement:
+          fmt.Println("block with", len(n.Body), "statements")
+      case *ast.TryCatchStatement:
+          fmt.Println("try:", len(n.Try), "catch:", len(n.Catch))
+      case *ast.UtilityStatement:
+          fmt.Println("utility:", n.Kind)
+      }
+  }
+  ```
+
+  - **Match on kind instead**: `ast.StatementKind(stmt)` returns `BEGIN` for a `BlockStatement` and `BEGIN TRY` for a typed `TryCatchStatement`. A TRY/CATCH that falls back to the verbatim `*ast.UtilityStatement` still reports `BEGIN`, as before, so a check for `"BEGIN"` that also meant TRY/CATCH must look for `"BEGIN TRY"` too and keep matching `"BEGIN"` for the fallback.
+  - **Visitors**: `ast.Walk` and `ast.Inspect` now descend into `Body`, `Try` and `Catch`. A visitor that counted or rewrote statements only at the top level now also sees the statements inside blocks, and so does the linter (see Behavior changes). Add a case for the new types, or use `ast.Inspect` to reach nested statements:
+
+    ```go
+    ast.Inspect(tree, func(n ast.Node) bool {
+        if s, ok := n.(*ast.SelectStatement); ok {
+            _ = s // also reached inside BEGIN ... END
+        }
+        return true
+    })
+    ```
+
+  - **`Text`**: both new nodes keep the block's source text in `Text`, as `UtilityStatement.Text` did. It is empty in hand-built trees, and `SQL()` does not use it.
+  - **Opaque parts**: a statement inside a block that cannot be parsed is kept as a `*ast.UtilityStatement` leaf. A block that cannot be completed falls back to the verbatim form. `tree.HasOpaqueTSQL()` reports whether a `UtilityStatement` occurs below a typed T-SQL statement. Top-level utility statements alone do not count.
+  - **Unchanged**: top-level statement boundaries, other dialects and `BEGIN TRAN[SACTION]`. The security scanner scans `Text` as before, so its findings are unchanged. Nothing that parsed in v1.18.x is rejected.
+  - **Depth fallback**: blocks nested past the parser's depth limit (100), or holding a statement that reaches it, still parse. The blocks within the limit are typed, and the innermost block that reaches it is kept verbatim, which `HasOpaqueTSQL` reports. Nothing that parsed before is rejected.
+- [ ] **WASM `gosqlxParse`**: with no version argument it now returns AST JSON v1, and any version other than 1 is rejected with an error. The legacy indented output is removed. Callers that read the legacy shape must read v1: compact, with a `node_type` on each node and zero-valued fields omitted. An omitted field means the zero value. Change the call and the reader together:
+
+  ```js
+  // v1.18.x: the legacy shape was the default, v1 was opt-in.
+  // const legacy = JSON.parse(gosqlxParse(sql, dialect));
+
+  // v1.19.0: v1 is the default. Passing 1 is optional.
+  const doc = JSON.parse(gosqlxParse(sql, dialect, 1));
+  // doc.version === 1; each node has node_type, e.g. "SelectStatement"
+  ```
+
+  Remove any `gosqlxParse(sql, dialect, 0)` call; only `1` or no argument is accepted.
+- [ ] **WASM response formatting**: `format`, `transpile`, `lint`, `validate` and `analyze` return compact JSON instead of indented JSON. Their fields are unchanged. Code that parses the response with `JSON.parse` needs no change; code that matches on whitespace does.
+
+### Behavior changes to check
+
+- [ ] **Metadata extraction** (`gosqlx.ExtractMetadata`, `ExtractTables`, `ExtractColumns`, `ExtractFunctions`, and so `gosqlx analyze`, the MCP `analyze` and `extract` tools and the C binding) now includes the tables, columns and functions used inside SQL Server `BEGIN ... END` and `TRY ... CATCH` blocks. They were returned empty before. `BEGIN SELECT a FROM t1 JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1; END` now reports tables `t1`, `t2` and `t3`. Update tests and dashboards that expected empty results for such batches. Security findings are unchanged.
+- [ ] **Linter**: the AST rules check the statements inside SQL Server blocks as they do at top level, so blocks can report findings they did not before. `BEGIN UPDATE t SET a = 1 END` now reports L012 (UPDATE without WHERE), and L011, L013, L016 and L017 apply to DELETE, DROP and SELECT inside blocks. Update lint baselines for SQL Server procedure code.
+- [ ] **`gosqlx format`, the LSP formatter and transpile** print SQL Server blocks from the typed nodes, and end each statement inside a block with `;`. `BEGIN TRY UPDATE a SET x = 1 UPDATE b SET y = 2 END TRY ...` becomes `BEGIN TRY UPDATE a SET x = 1; UPDATE b SET y = 2; END TRY ...`. The output is valid T-SQL with the same meaning. Regenerate golden files that contain SQL Server blocks.
+- [ ] **JSON output** from the CLI (`parse`, `validate`, `-f json`, SARIF), the MCP server and the LSP server writes the replacement character for invalid UTF-8 in a string as the raw character U+FFFD instead of the escape `\ufffd`. This comes from Go 1.27's `encoding/json`, which runs on the v2 engine by default. The decoded strings are identical and all other bytes are unchanged. Byte-for-byte comparisons of output that held invalid UTF-8 need new expected values. The LSP server still accepts messages with invalid UTF-8 (replaced with U+FFFD) or duplicate keys (the last one wins).
+- [ ] **MCP HTTP server**: `gosqlx-mcp` and `mcp.Server.Start` accept at most 64 header values per request, down from the `net/http` default of 500. A request over the limit gets `431 Request Header Fields Too Large` before authentication or rate limiting runs. MCP clients and reverse proxies send far fewer headers than that. If a proxy adds many headers, trim them upstream.
+- [ ] **`Tokenizer.SetLogger`**: the logger now persists across `Tokenize` and `Reset` calls, like the dialect, and `PutTokenizer` clears it. Code that set a logger and saw no output now gets log lines.
+- [ ] **Builds and CI**: if you copy the project's CI, container or Action setup, note that they move to Go 1.27, golangci-lint v2.15.0 and the `golang:1.27.5-alpine3.24` builder image. The pinned benchmark toolchain `PERF_GO_VERSION` is 1.27.5, and the arm64 allocation baseline was re-recorded with it, covering 82 benchmarks (previously 26).
+
+### Companion release versions
+
+| Component | v1.18.2 | v1.19.0 |
+|-----------|---------|---------|
+| Library (`github.com/ajitpratap0/GoSQLX`) | 1.18.2 | **1.19.0** |
+| CLI | 1.18.2 | **1.19.0** |
+| MCP server (`server.json`) | 1.18.2 | **1.19.0** |
+| VS Code extension and Claude Code plugin | 1.18.2 | **1.19.0** |
+| Python bindings (`pygosqlx`, `python/pyproject.toml`) | 1.18.2 | **1.19.0** |
+
 ## v1.17.0 → v1.18.0 (2026-11-28)
 
 **Source-compatible upgrade**: exported signatures are unchanged apart from additions (new functions, types and struct fields), so code that compiled against v1.17.0 compiles against v1.18.0 unless it builds `dialect.Capabilities`, `ast.InsertDialectFields` or `ast.BinaryExpression` with unkeyed composite literals. Three contracts change (query fingerprints, pool statistics and linter rule resource lifetime) and some error positions and outputs move. Work through the checklist below; the [CHANGELOG](../CHANGELOG.md) has the full list.

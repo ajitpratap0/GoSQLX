@@ -2,6 +2,25 @@
 
 All notable changes to the "GoSQLX" extension will be documented in this file.
 
+## [1.19.0] - 2026-12-10
+
+Bundles the GoSQLX v1.19.0 language server. See the
+[main CHANGELOG](https://github.com/ajitpratap0/GoSQLX/blob/main/CHANGELOG.md)
+for the full list.
+
+### Changed
+- **Formatting SQL Server blocks**: Format Document prints SQL Server
+  `BEGIN ... END` and `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` blocks
+  from the parsed statements, and each statement inside a block now ends with
+  `;`. For example, `BEGIN TRY UPDATE a SET x = 1 UPDATE b SET y = 2 END TRY
+  ...` becomes `BEGIN TRY UPDATE a SET x = 1; UPDATE b SET y = 2; END TRY ...`.
+  The output is valid T-SQL with the same meaning.
+- **Invalid UTF-8 in server messages**: where a string in a language server
+  response held invalid UTF-8, the server now writes the replacement character
+  as the raw character U+FFFD instead of the escape `\ufffd`. The decoded
+  strings are identical. The server still accepts messages with invalid UTF-8
+  (replaced with U+FFFD) or duplicate keys (the last one wins), as before.
+
 ## [1.18.2] - 2026-12-09
 
 Bundles the GoSQLX v1.18.2 language server, which parses SQL Server cursor

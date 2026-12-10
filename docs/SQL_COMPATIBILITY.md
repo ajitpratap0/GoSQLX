@@ -471,6 +471,8 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **CROSS/OUTER APPLY** | ✅ Full | 🔧 Syntax | 10% | Keywords reserved, no parsing logic |
 | **HierarchyID** | ✅ Full | 🔧 Syntax | 20% | Data type recognition |
 | **T-SQL functions** | ✅ Full | ⚠️ Partial | 40% | Subset of T-SQL functions |
+| **BEGIN ... END blocks** | ⚠️ Partial | ⚠️ Partial | — | Parsed to `ast.BlockStatement` since v1.19.0, with the statements inside parsed as ordinary statements. `BEGIN TRAN[SACTION]` is unchanged |
+| **TRY ... CATCH** | ⚠️ Partial | ⚠️ Partial | — | `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` parsed to `ast.TryCatchStatement` since v1.19.0. `gosqlx format`, the LSP formatter and transpile print the typed nodes and end each statement inside a block with `;` |
 
 ### Oracle-Specific Features
 
@@ -521,8 +523,9 @@ named dialect.
 Related grammar checks: outside SQL Server, a utility statement
 (`SET`, `USE`, `GRANT`, `COPY`, `CALL`, ...) followed on the next line by
 another statement without `;` is an error (E2002); transaction statements are
-checked against each dialect's grammar (`BEGIN banana` is rejected); an
-unbalanced SQL Server `BEGIN ... END` block is an error.
+checked against each dialect's grammar (`BEGIN banana` is rejected); a SQL
+Server `BEGIN ... END` or `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH`
+block with a missing or unmatched `END` is an error.
 
 ## SQL Standards Compliance
 
@@ -758,7 +761,9 @@ gosqlx format --dialect mysql query.sql
 #### SQL Server (T-SQL)
 - PIVOT/UNPIVOT parsed (since v1.14.0)
 - CROSS/OUTER APPLY keywords reserved but no parsing logic
-- TRY/CATCH blocks not supported
+- IF/WHILE and other procedural statements inside blocks (DECLARE, SET @v, PRINT, EXEC, ...) are kept verbatim as `UtilityStatement` leaves; typed IF/WHILE are planned for a later release
+- A statement inside a BEGIN ... END or TRY/CATCH block that cannot be parsed is kept as a `UtilityStatement` leaf, and a block that cannot be completed falls back to the verbatim `UtilityStatement`; `AST.HasOpaqueTSQL` reports both
+- Blocks nested to the parser's depth limit (100): blocks within the limit are typed, and the innermost block that reaches it (or holds a statement that reaches it) is kept verbatim and reported by `HasOpaqueTSQL`; nothing that parsed before is rejected
 - OPENROWSET / OPENQUERY not supported
 
 #### Oracle

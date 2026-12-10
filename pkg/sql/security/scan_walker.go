@@ -131,6 +131,19 @@ func (w *scanWalker) visit(node ast.Node) bool {
 	case *ast.UtilityStatement:
 		w.s.scanStatementText(n.Text, w.result)
 		return false
+	case *ast.BlockStatement:
+		// T-SQL blocks are scanned as their source text, as they were when
+		// they parsed to a verbatim UtilityStatement, so findings do not
+		// change. A hand-built block without text is walked instead.
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, w.result)
+			return false
+		}
+	case *ast.TryCatchStatement:
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, w.result)
+			return false
+		}
 	case *ast.SetStatement:
 		w.s.scanStatementText(n.Text, w.result)
 		return false

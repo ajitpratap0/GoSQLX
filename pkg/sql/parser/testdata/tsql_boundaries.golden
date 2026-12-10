@@ -1,0 +1,2371 @@
+[
+  {
+    "path": "../../../testdata/realworld/sqlserver/01_app_crud.sql",
+    "status": "ok",
+    "count": 26,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      },
+      {
+        "Line": 10,
+        "Column": 1
+      },
+      {
+        "Line": 11,
+        "Column": 1
+      },
+      {
+        "Line": 12,
+        "Column": 1
+      },
+      {
+        "Line": 13,
+        "Column": 1
+      },
+      {
+        "Line": 14,
+        "Column": 1
+      },
+      {
+        "Line": 15,
+        "Column": 1
+      },
+      {
+        "Line": 16,
+        "Column": 1
+      },
+      {
+        "Line": 17,
+        "Column": 1
+      },
+      {
+        "Line": 18,
+        "Column": 1
+      },
+      {
+        "Line": 19,
+        "Column": 1
+      },
+      {
+        "Line": 20,
+        "Column": 1
+      },
+      {
+        "Line": 21,
+        "Column": 1
+      },
+      {
+        "Line": 22,
+        "Column": 1
+      },
+      {
+        "Line": 23,
+        "Column": 1
+      },
+      {
+        "Line": 24,
+        "Column": 1
+      },
+      {
+        "Line": 25,
+        "Column": 1
+      },
+      {
+        "Line": 26,
+        "Column": 1
+      },
+      {
+        "Line": 27,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 82
+      },
+      {
+        "Line": 3,
+        "Column": 127
+      },
+      {
+        "Line": 4,
+        "Column": 110
+      },
+      {
+        "Line": 5,
+        "Column": 140
+      },
+      {
+        "Line": 6,
+        "Column": 107
+      },
+      {
+        "Line": 7,
+        "Column": 111
+      },
+      {
+        "Line": 8,
+        "Column": 144
+      },
+      {
+        "Line": 9,
+        "Column": 95
+      },
+      {
+        "Line": 10,
+        "Column": 151
+      },
+      {
+        "Line": 11,
+        "Column": 136
+      },
+      {
+        "Line": 12,
+        "Column": 60
+      },
+      {
+        "Line": 13,
+        "Column": 74
+      },
+      {
+        "Line": 14,
+        "Column": 87
+      },
+      {
+        "Line": 15,
+        "Column": 74
+      },
+      {
+        "Line": 16,
+        "Column": 96
+      },
+      {
+        "Line": 17,
+        "Column": 55
+      },
+      {
+        "Line": 18,
+        "Column": 98
+      },
+      {
+        "Line": 19,
+        "Column": 119
+      },
+      {
+        "Line": 20,
+        "Column": 110
+      },
+      {
+        "Line": 21,
+        "Column": 169
+      },
+      {
+        "Line": 22,
+        "Column": 92
+      },
+      {
+        "Line": 23,
+        "Column": 25
+      },
+      {
+        "Line": 24,
+        "Column": 19
+      },
+      {
+        "Line": 25,
+        "Column": 29
+      },
+      {
+        "Line": 26,
+        "Column": 57
+      },
+      {
+        "Line": 27,
+        "Column": 69
+      }
+    ]
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/02_reporting.sql",
+    "status": "ok",
+    "count": 26,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      },
+      {
+        "Line": 10,
+        "Column": 1
+      },
+      {
+        "Line": 11,
+        "Column": 1
+      },
+      {
+        "Line": 12,
+        "Column": 1
+      },
+      {
+        "Line": 13,
+        "Column": 1
+      },
+      {
+        "Line": 14,
+        "Column": 1
+      },
+      {
+        "Line": 15,
+        "Column": 1
+      },
+      {
+        "Line": 16,
+        "Column": 1
+      },
+      {
+        "Line": 17,
+        "Column": 1
+      },
+      {
+        "Line": 18,
+        "Column": 1
+      },
+      {
+        "Line": 19,
+        "Column": 1
+      },
+      {
+        "Line": 20,
+        "Column": 1
+      },
+      {
+        "Line": 21,
+        "Column": 1
+      },
+      {
+        "Line": 22,
+        "Column": 1
+      },
+      {
+        "Line": 23,
+        "Column": 1
+      },
+      {
+        "Line": 24,
+        "Column": 1
+      },
+      {
+        "Line": 25,
+        "Column": 1
+      },
+      {
+        "Line": 26,
+        "Column": 1
+      },
+      {
+        "Line": 27,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 238
+      },
+      {
+        "Line": 3,
+        "Column": 359
+      },
+      {
+        "Line": 4,
+        "Column": 104
+      },
+      {
+        "Line": 5,
+        "Column": 86
+      },
+      {
+        "Line": 6,
+        "Column": 81
+      },
+      {
+        "Line": 7,
+        "Column": 77
+      },
+      {
+        "Line": 8,
+        "Column": 93
+      },
+      {
+        "Line": 9,
+        "Column": 142
+      },
+      {
+        "Line": 10,
+        "Column": 71
+      },
+      {
+        "Line": 11,
+        "Column": 207
+      },
+      {
+        "Line": 12,
+        "Column": 89
+      },
+      {
+        "Line": 13,
+        "Column": 136
+      },
+      {
+        "Line": 14,
+        "Column": 122
+      },
+      {
+        "Line": 15,
+        "Column": 165
+      },
+      {
+        "Line": 16,
+        "Column": 155
+      },
+      {
+        "Line": 17,
+        "Column": 79
+      },
+      {
+        "Line": 18,
+        "Column": 99
+      },
+      {
+        "Line": 19,
+        "Column": 127
+      },
+      {
+        "Line": 20,
+        "Column": 129
+      },
+      {
+        "Line": 21,
+        "Column": 144
+      },
+      {
+        "Line": 22,
+        "Column": 129
+      },
+      {
+        "Line": 23,
+        "Column": 137
+      },
+      {
+        "Line": 24,
+        "Column": 118
+      },
+      {
+        "Line": 25,
+        "Column": 57
+      },
+      {
+        "Line": 26,
+        "Column": 152
+      },
+      {
+        "Line": 27,
+        "Column": 212
+      }
+    ]
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/03_ddl_migrations.sql",
+    "status": "ok",
+    "count": 32,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      },
+      {
+        "Line": 10,
+        "Column": 1
+      },
+      {
+        "Line": 11,
+        "Column": 1
+      },
+      {
+        "Line": 12,
+        "Column": 1
+      },
+      {
+        "Line": 13,
+        "Column": 1
+      },
+      {
+        "Line": 14,
+        "Column": 1
+      },
+      {
+        "Line": 15,
+        "Column": 1
+      },
+      {
+        "Line": 16,
+        "Column": 1
+      },
+      {
+        "Line": 17,
+        "Column": 1
+      },
+      {
+        "Line": 18,
+        "Column": 1
+      },
+      {
+        "Line": 19,
+        "Column": 1
+      },
+      {
+        "Line": 20,
+        "Column": 1
+      },
+      {
+        "Line": 21,
+        "Column": 1
+      },
+      {
+        "Line": 22,
+        "Column": 1
+      },
+      {
+        "Line": 23,
+        "Column": 1
+      },
+      {
+        "Line": 24,
+        "Column": 1
+      },
+      {
+        "Line": 25,
+        "Column": 1
+      },
+      {
+        "Line": 26,
+        "Column": 1
+      },
+      {
+        "Line": 27,
+        "Column": 1
+      },
+      {
+        "Line": 28,
+        "Column": 1
+      },
+      {
+        "Line": 29,
+        "Column": 1
+      },
+      {
+        "Line": 30,
+        "Column": 1
+      },
+      {
+        "Line": 31,
+        "Column": 1
+      },
+      {
+        "Line": 32,
+        "Column": 1
+      },
+      {
+        "Line": 33,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 318
+      },
+      {
+        "Line": 3,
+        "Column": 316
+      },
+      {
+        "Line": 4,
+        "Column": 224
+      },
+      {
+        "Line": 5,
+        "Column": 55
+      },
+      {
+        "Line": 6,
+        "Column": 88
+      },
+      {
+        "Line": 7,
+        "Column": 61
+      },
+      {
+        "Line": 8,
+        "Column": 112
+      },
+      {
+        "Line": 9,
+        "Column": 68
+      },
+      {
+        "Line": 10,
+        "Column": 45
+      },
+      {
+        "Line": 11,
+        "Column": 56
+      },
+      {
+        "Line": 12,
+        "Column": 74
+      },
+      {
+        "Line": 13,
+        "Column": 120
+      },
+      {
+        "Line": 14,
+        "Column": 58
+      },
+      {
+        "Line": 15,
+        "Column": 97
+      },
+      {
+        "Line": 16,
+        "Column": 62
+      },
+      {
+        "Line": 17,
+        "Column": 174
+      },
+      {
+        "Line": 18,
+        "Column": 69
+      },
+      {
+        "Line": 19,
+        "Column": 64
+      },
+      {
+        "Line": 20,
+        "Column": 47
+      },
+      {
+        "Line": 21,
+        "Column": 25
+      },
+      {
+        "Line": 22,
+        "Column": 32
+      },
+      {
+        "Line": 23,
+        "Column": 31
+      },
+      {
+        "Line": 24,
+        "Column": 100
+      },
+      {
+        "Line": 25,
+        "Column": 119
+      },
+      {
+        "Line": 26,
+        "Column": 32
+      },
+      {
+        "Line": 27,
+        "Column": 25
+      },
+      {
+        "Line": 28,
+        "Column": 75
+      },
+      {
+        "Line": 29,
+        "Column": 40
+      },
+      {
+        "Line": 30,
+        "Column": 28
+      },
+      {
+        "Line": 31,
+        "Column": 63
+      },
+      {
+        "Line": 32,
+        "Column": 85
+      },
+      {
+        "Line": 33,
+        "Column": 61
+      }
+    ]
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/04_window_analytics.sql",
+    "status": "ok",
+    "count": 17,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      },
+      {
+        "Line": 10,
+        "Column": 1
+      },
+      {
+        "Line": 11,
+        "Column": 1
+      },
+      {
+        "Line": 12,
+        "Column": 1
+      },
+      {
+        "Line": 13,
+        "Column": 1
+      },
+      {
+        "Line": 14,
+        "Column": 1
+      },
+      {
+        "Line": 15,
+        "Column": 1
+      },
+      {
+        "Line": 16,
+        "Column": 1
+      },
+      {
+        "Line": 17,
+        "Column": 1
+      },
+      {
+        "Line": 18,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 126
+      },
+      {
+        "Line": 3,
+        "Column": 199
+      },
+      {
+        "Line": 4,
+        "Column": 144
+      },
+      {
+        "Line": 5,
+        "Column": 131
+      },
+      {
+        "Line": 6,
+        "Column": 145
+      },
+      {
+        "Line": 7,
+        "Column": 246
+      },
+      {
+        "Line": 8,
+        "Column": 126
+      },
+      {
+        "Line": 9,
+        "Column": 134
+      },
+      {
+        "Line": 10,
+        "Column": 110
+      },
+      {
+        "Line": 11,
+        "Column": 127
+      },
+      {
+        "Line": 12,
+        "Column": 124
+      },
+      {
+        "Line": 13,
+        "Column": 205
+      },
+      {
+        "Line": 14,
+        "Column": 219
+      },
+      {
+        "Line": 15,
+        "Column": 151
+      },
+      {
+        "Line": 16,
+        "Column": 219
+      },
+      {
+        "Line": 17,
+        "Column": 110
+      },
+      {
+        "Line": 18,
+        "Column": 166
+      }
+    ]
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/05_dialect_specific.sql",
+    "status": "ok",
+    "count": 35,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      },
+      {
+        "Line": 10,
+        "Column": 1
+      },
+      {
+        "Line": 11,
+        "Column": 1
+      },
+      {
+        "Line": 12,
+        "Column": 1
+      },
+      {
+        "Line": 13,
+        "Column": 1
+      },
+      {
+        "Line": 14,
+        "Column": 1
+      },
+      {
+        "Line": 15,
+        "Column": 1
+      },
+      {
+        "Line": 16,
+        "Column": 1
+      },
+      {
+        "Line": 17,
+        "Column": 1
+      },
+      {
+        "Line": 18,
+        "Column": 1
+      },
+      {
+        "Line": 19,
+        "Column": 1
+      },
+      {
+        "Line": 20,
+        "Column": 1
+      },
+      {
+        "Line": 21,
+        "Column": 1
+      },
+      {
+        "Line": 22,
+        "Column": 1
+      },
+      {
+        "Line": 23,
+        "Column": 1
+      },
+      {
+        "Line": 24,
+        "Column": 1
+      },
+      {
+        "Line": 25,
+        "Column": 1
+      },
+      {
+        "Line": 26,
+        "Column": 1
+      },
+      {
+        "Line": 27,
+        "Column": 1
+      },
+      {
+        "Line": 28,
+        "Column": 1
+      },
+      {
+        "Line": 29,
+        "Column": 1
+      },
+      {
+        "Line": 30,
+        "Column": 1
+      },
+      {
+        "Line": 31,
+        "Column": 1
+      },
+      {
+        "Line": 32,
+        "Column": 1
+      },
+      {
+        "Line": 33,
+        "Column": 1
+      },
+      {
+        "Line": 34,
+        "Column": 1
+      },
+      {
+        "Line": 35,
+        "Column": 1
+      },
+      {
+        "Line": 36,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 181
+      },
+      {
+        "Line": 3,
+        "Column": 164
+      },
+      {
+        "Line": 4,
+        "Column": 89
+      },
+      {
+        "Line": 5,
+        "Column": 48
+      },
+      {
+        "Line": 6,
+        "Column": 50
+      },
+      {
+        "Line": 7,
+        "Column": 90
+      },
+      {
+        "Line": 8,
+        "Column": 176
+      },
+      {
+        "Line": 9,
+        "Column": 50
+      },
+      {
+        "Line": 10,
+        "Column": 80
+      },
+      {
+        "Line": 11,
+        "Column": 117
+      },
+      {
+        "Line": 12,
+        "Column": 142
+      },
+      {
+        "Line": 13,
+        "Column": 125
+      },
+      {
+        "Line": 14,
+        "Column": 80
+      },
+      {
+        "Line": 15,
+        "Column": 63
+      },
+      {
+        "Line": 16,
+        "Column": 125
+      },
+      {
+        "Line": 17,
+        "Column": 77
+      },
+      {
+        "Line": 18,
+        "Column": 35
+      },
+      {
+        "Line": 19,
+        "Column": 115
+      },
+      {
+        "Line": 20,
+        "Column": 98
+      },
+      {
+        "Line": 21,
+        "Column": 45
+      },
+      {
+        "Line": 22,
+        "Column": 75
+      },
+      {
+        "Line": 23,
+        "Column": 23
+      },
+      {
+        "Line": 24,
+        "Column": 47
+      },
+      {
+        "Line": 25,
+        "Column": 113
+      },
+      {
+        "Line": 26,
+        "Column": 60
+      },
+      {
+        "Line": 27,
+        "Column": 130
+      },
+      {
+        "Line": 28,
+        "Column": 173
+      },
+      {
+        "Line": 29,
+        "Column": 220
+      },
+      {
+        "Line": 30,
+        "Column": 53
+      },
+      {
+        "Line": 31,
+        "Column": 86
+      },
+      {
+        "Line": 32,
+        "Column": 38
+      },
+      {
+        "Line": 33,
+        "Column": 51
+      },
+      {
+        "Line": 34,
+        "Column": 34
+      },
+      {
+        "Line": 35,
+        "Column": 31
+      },
+      {
+        "Line": 36,
+        "Column": 53
+      }
+    ]
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/06_merge_etl.sql",
+    "status": "ok",
+    "count": 19,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      },
+      {
+        "Line": 10,
+        "Column": 1
+      },
+      {
+        "Line": 11,
+        "Column": 1
+      },
+      {
+        "Line": 12,
+        "Column": 1
+      },
+      {
+        "Line": 13,
+        "Column": 1
+      },
+      {
+        "Line": 14,
+        "Column": 1
+      },
+      {
+        "Line": 15,
+        "Column": 1
+      },
+      {
+        "Line": 16,
+        "Column": 1
+      },
+      {
+        "Line": 17,
+        "Column": 1
+      },
+      {
+        "Line": 18,
+        "Column": 1
+      },
+      {
+        "Line": 19,
+        "Column": 1
+      },
+      {
+        "Line": 20,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 245
+      },
+      {
+        "Line": 3,
+        "Column": 242
+      },
+      {
+        "Line": 4,
+        "Column": 257
+      },
+      {
+        "Line": 5,
+        "Column": 204
+      },
+      {
+        "Line": 6,
+        "Column": 190
+      },
+      {
+        "Line": 7,
+        "Column": 266
+      },
+      {
+        "Line": 8,
+        "Column": 147
+      },
+      {
+        "Line": 9,
+        "Column": 113
+      },
+      {
+        "Line": 10,
+        "Column": 91
+      },
+      {
+        "Line": 11,
+        "Column": 41
+      },
+      {
+        "Line": 12,
+        "Column": 57
+      },
+      {
+        "Line": 13,
+        "Column": 75
+      },
+      {
+        "Line": 14,
+        "Column": 123
+      },
+      {
+        "Line": 15,
+        "Column": 153
+      },
+      {
+        "Line": 16,
+        "Column": 73
+      },
+      {
+        "Line": 17,
+        "Column": 120
+      },
+      {
+        "Line": 18,
+        "Column": 30
+      },
+      {
+        "Line": 19,
+        "Column": 132
+      },
+      {
+        "Line": 20,
+        "Column": 158
+      }
+    ]
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/07_ctes_deep.sql",
+    "status": "ok",
+    "count": 21,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      },
+      {
+        "Line": 10,
+        "Column": 1
+      },
+      {
+        "Line": 11,
+        "Column": 1
+      },
+      {
+        "Line": 12,
+        "Column": 1
+      },
+      {
+        "Line": 13,
+        "Column": 1
+      },
+      {
+        "Line": 14,
+        "Column": 1
+      },
+      {
+        "Line": 15,
+        "Column": 1
+      },
+      {
+        "Line": 16,
+        "Column": 1
+      },
+      {
+        "Line": 17,
+        "Column": 1
+      },
+      {
+        "Line": 18,
+        "Column": 1
+      },
+      {
+        "Line": 19,
+        "Column": 1
+      },
+      {
+        "Line": 20,
+        "Column": 1
+      },
+      {
+        "Line": 21,
+        "Column": 1
+      },
+      {
+        "Line": 22,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 282
+      },
+      {
+        "Line": 3,
+        "Column": 121
+      },
+      {
+        "Line": 4,
+        "Column": 266
+      },
+      {
+        "Line": 5,
+        "Column": 325
+      },
+      {
+        "Line": 6,
+        "Column": 420
+      },
+      {
+        "Line": 7,
+        "Column": 670
+      },
+      {
+        "Line": 8,
+        "Column": 139
+      },
+      {
+        "Line": 9,
+        "Column": 188
+      },
+      {
+        "Line": 10,
+        "Column": 156
+      },
+      {
+        "Line": 11,
+        "Column": 169
+      },
+      {
+        "Line": 12,
+        "Column": 94
+      },
+      {
+        "Line": 13,
+        "Column": 74
+      },
+      {
+        "Line": 14,
+        "Column": 70
+      },
+      {
+        "Line": 15,
+        "Column": 138
+      },
+      {
+        "Line": 16,
+        "Column": 115
+      },
+      {
+        "Line": 17,
+        "Column": 139
+      },
+      {
+        "Line": 18,
+        "Column": 159
+      },
+      {
+        "Line": 19,
+        "Column": 34
+      },
+      {
+        "Line": 20,
+        "Column": 94
+      },
+      {
+        "Line": 21,
+        "Column": 131
+      },
+      {
+        "Line": 22,
+        "Column": 149
+      }
+    ]
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/08_procs_batches.sql",
+    "status": "ok",
+    "count": 32,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      },
+      {
+        "Line": 10,
+        "Column": 1
+      },
+      {
+        "Line": 11,
+        "Column": 1
+      },
+      {
+        "Line": 12,
+        "Column": 1
+      },
+      {
+        "Line": 13,
+        "Column": 1
+      },
+      {
+        "Line": 14,
+        "Column": 1
+      },
+      {
+        "Line": 15,
+        "Column": 1
+      },
+      {
+        "Line": 16,
+        "Column": 1
+      },
+      {
+        "Line": 17,
+        "Column": 1
+      },
+      {
+        "Line": 18,
+        "Column": 1
+      },
+      {
+        "Line": 19,
+        "Column": 1
+      },
+      {
+        "Line": 20,
+        "Column": 1
+      },
+      {
+        "Line": 21,
+        "Column": 1
+      },
+      {
+        "Line": 22,
+        "Column": 1
+      },
+      {
+        "Line": 23,
+        "Column": 1
+      },
+      {
+        "Line": 24,
+        "Column": 1
+      },
+      {
+        "Line": 25,
+        "Column": 1
+      },
+      {
+        "Line": 26,
+        "Column": 1
+      },
+      {
+        "Line": 27,
+        "Column": 1
+      },
+      {
+        "Line": 28,
+        "Column": 1
+      },
+      {
+        "Line": 29,
+        "Column": 1
+      },
+      {
+        "Line": 30,
+        "Column": 1
+      },
+      {
+        "Line": 31,
+        "Column": 1
+      },
+      {
+        "Line": 32,
+        "Column": 1
+      },
+      {
+        "Line": 33,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 31
+      },
+      {
+        "Line": 3,
+        "Column": 81
+      },
+      {
+        "Line": 4,
+        "Column": 87
+      },
+      {
+        "Line": 5,
+        "Column": 31
+      },
+      {
+        "Line": 6,
+        "Column": 35
+      },
+      {
+        "Line": 7,
+        "Column": 20
+      },
+      {
+        "Line": 8,
+        "Column": 56
+      },
+      {
+        "Line": 9,
+        "Column": 58
+      },
+      {
+        "Line": 10,
+        "Column": 17
+      },
+      {
+        "Line": 11,
+        "Column": 66
+      },
+      {
+        "Line": 12,
+        "Column": 16
+      },
+      {
+        "Line": 13,
+        "Column": 19
+      },
+      {
+        "Line": 14,
+        "Column": 48
+      },
+      {
+        "Line": 15,
+        "Column": 38
+      },
+      {
+        "Line": 16,
+        "Column": 17
+      },
+      {
+        "Line": 17,
+        "Column": 19
+      },
+      {
+        "Line": 18,
+        "Column": 20
+      },
+      {
+        "Line": 19,
+        "Column": 10
+      },
+      {
+        "Line": 20,
+        "Column": 89
+      },
+      {
+        "Line": 21,
+        "Column": 34
+      },
+      {
+        "Line": 22,
+        "Column": 38
+      },
+      {
+        "Line": 23,
+        "Column": 109
+      },
+      {
+        "Line": 24,
+        "Column": 55
+      },
+      {
+        "Line": 25,
+        "Column": 33
+      },
+      {
+        "Line": 26,
+        "Column": 15
+      },
+      {
+        "Line": 27,
+        "Column": 205
+      },
+      {
+        "Line": 28,
+        "Column": 218
+      },
+      {
+        "Line": 29,
+        "Column": 111
+      },
+      {
+        "Line": 30,
+        "Column": 118
+      },
+      {
+        "Line": 31,
+        "Column": 157
+      },
+      {
+        "Line": 32,
+        "Column": 52
+      },
+      {
+        "Line": 33,
+        "Column": 47
+      }
+    ]
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/09_admin_dmv.sql",
+    "status": "ok",
+    "count": 20,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      },
+      {
+        "Line": 10,
+        "Column": 1
+      },
+      {
+        "Line": 11,
+        "Column": 1
+      },
+      {
+        "Line": 12,
+        "Column": 1
+      },
+      {
+        "Line": 13,
+        "Column": 1
+      },
+      {
+        "Line": 14,
+        "Column": 1
+      },
+      {
+        "Line": 15,
+        "Column": 1
+      },
+      {
+        "Line": 16,
+        "Column": 1
+      },
+      {
+        "Line": 17,
+        "Column": 1
+      },
+      {
+        "Line": 18,
+        "Column": 1
+      },
+      {
+        "Line": 19,
+        "Column": 1
+      },
+      {
+        "Line": 20,
+        "Column": 1
+      },
+      {
+        "Line": 21,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 234
+      },
+      {
+        "Line": 3,
+        "Column": 418
+      },
+      {
+        "Line": 4,
+        "Column": 184
+      },
+      {
+        "Line": 5,
+        "Column": 200
+      },
+      {
+        "Line": 6,
+        "Column": 265
+      },
+      {
+        "Line": 7,
+        "Column": 130
+      },
+      {
+        "Line": 8,
+        "Column": 81
+      },
+      {
+        "Line": 9,
+        "Column": 126
+      },
+      {
+        "Line": 10,
+        "Column": 73
+      },
+      {
+        "Line": 11,
+        "Column": 124
+      },
+      {
+        "Line": 12,
+        "Column": 133
+      },
+      {
+        "Line": 13,
+        "Column": 120
+      },
+      {
+        "Line": 14,
+        "Column": 140
+      },
+      {
+        "Line": 15,
+        "Column": 150
+      },
+      {
+        "Line": 16,
+        "Column": 47
+      },
+      {
+        "Line": 17,
+        "Column": 46
+      },
+      {
+        "Line": 18,
+        "Column": 58
+      },
+      {
+        "Line": 19,
+        "Column": 55
+      },
+      {
+        "Line": 20,
+        "Column": 44
+      },
+      {
+        "Line": 21,
+        "Column": 9
+      }
+    ]
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/10_etl_mixed.sql",
+    "status": "ok",
+    "count": 30,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      },
+      {
+        "Line": 10,
+        "Column": 1
+      },
+      {
+        "Line": 11,
+        "Column": 1
+      },
+      {
+        "Line": 12,
+        "Column": 1
+      },
+      {
+        "Line": 13,
+        "Column": 1
+      },
+      {
+        "Line": 14,
+        "Column": 1
+      },
+      {
+        "Line": 15,
+        "Column": 1
+      },
+      {
+        "Line": 16,
+        "Column": 1
+      },
+      {
+        "Line": 17,
+        "Column": 1
+      },
+      {
+        "Line": 18,
+        "Column": 1
+      },
+      {
+        "Line": 19,
+        "Column": 1
+      },
+      {
+        "Line": 20,
+        "Column": 1
+      },
+      {
+        "Line": 21,
+        "Column": 1
+      },
+      {
+        "Line": 22,
+        "Column": 1
+      },
+      {
+        "Line": 23,
+        "Column": 1
+      },
+      {
+        "Line": 24,
+        "Column": 1
+      },
+      {
+        "Line": 25,
+        "Column": 1
+      },
+      {
+        "Line": 26,
+        "Column": 1
+      },
+      {
+        "Line": 27,
+        "Column": 1
+      },
+      {
+        "Line": 28,
+        "Column": 1
+      },
+      {
+        "Line": 29,
+        "Column": 1
+      },
+      {
+        "Line": 30,
+        "Column": 1
+      },
+      {
+        "Line": 31,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 128
+      },
+      {
+        "Line": 3,
+        "Column": 187
+      },
+      {
+        "Line": 4,
+        "Column": 95
+      },
+      {
+        "Line": 5,
+        "Column": 132
+      },
+      {
+        "Line": 6,
+        "Column": 105
+      },
+      {
+        "Line": 7,
+        "Column": 52
+      },
+      {
+        "Line": 8,
+        "Column": 50
+      },
+      {
+        "Line": 9,
+        "Column": 67
+      },
+      {
+        "Line": 10,
+        "Column": 188
+      },
+      {
+        "Line": 11,
+        "Column": 113
+      },
+      {
+        "Line": 12,
+        "Column": 64
+      },
+      {
+        "Line": 13,
+        "Column": 96
+      },
+      {
+        "Line": 14,
+        "Column": 68
+      },
+      {
+        "Line": 15,
+        "Column": 66
+      },
+      {
+        "Line": 16,
+        "Column": 69
+      },
+      {
+        "Line": 17,
+        "Column": 114
+      },
+      {
+        "Line": 18,
+        "Column": 119
+      },
+      {
+        "Line": 19,
+        "Column": 82
+      },
+      {
+        "Line": 20,
+        "Column": 47
+      },
+      {
+        "Line": 21,
+        "Column": 73
+      },
+      {
+        "Line": 22,
+        "Column": 72
+      },
+      {
+        "Line": 23,
+        "Column": 65
+      },
+      {
+        "Line": 24,
+        "Column": 70
+      },
+      {
+        "Line": 25,
+        "Column": 146
+      },
+      {
+        "Line": 26,
+        "Column": 80
+      },
+      {
+        "Line": 27,
+        "Column": 52
+      },
+      {
+        "Line": 28,
+        "Column": 70
+      },
+      {
+        "Line": 29,
+        "Column": 35
+      },
+      {
+        "Line": 30,
+        "Column": 68
+      },
+      {
+        "Line": 32,
+        "Column": 2
+      }
+    ]
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/11_batches_no_semicolons.sql",
+    "status": "E2004",
+    "count": 0,
+    "starts": [],
+    "ends": []
+  },
+  {
+    "path": "../../../testdata/realworld/sqlserver/90_review_gaps.sql",
+    "status": "ok",
+    "count": 1,
+    "starts": [
+      {
+        "Line": 2,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 2,
+        "Column": 114
+      }
+    ]
+  },
+  {
+    "path": "testdata/mariadb/connect_by.sql",
+    "status": "E2011",
+    "count": 0,
+    "starts": [],
+    "ends": []
+  },
+  {
+    "path": "testdata/mariadb/mixed.sql",
+    "status": "ok",
+    "count": 3,
+    "starts": [
+      {
+        "Line": 1,
+        "Column": 1
+      },
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 1,
+        "Column": 69
+      },
+      {
+        "Line": 6,
+        "Column": 26
+      },
+      {
+        "Line": 7,
+        "Column": 39
+      }
+    ]
+  },
+  {
+    "path": "testdata/mariadb/sequences.sql",
+    "status": "ok",
+    "count": 9,
+    "starts": [
+      {
+        "Line": 1,
+        "Column": 1
+      },
+      {
+        "Line": 2,
+        "Column": 1
+      },
+      {
+        "Line": 3,
+        "Column": 1
+      },
+      {
+        "Line": 4,
+        "Column": 1
+      },
+      {
+        "Line": 5,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 1,
+        "Column": 56
+      },
+      {
+        "Line": 2,
+        "Column": 81
+      },
+      {
+        "Line": 3,
+        "Column": 74
+      },
+      {
+        "Line": 4,
+        "Column": 26
+      },
+      {
+        "Line": 5,
+        "Column": 38
+      },
+      {
+        "Line": 6,
+        "Column": 42
+      },
+      {
+        "Line": 7,
+        "Column": 46
+      },
+      {
+        "Line": 8,
+        "Column": 43
+      },
+      {
+        "Line": 9,
+        "Column": 60
+      }
+    ]
+  },
+  {
+    "path": "testdata/mariadb/temporal.sql",
+    "status": "ok",
+    "count": 5,
+    "starts": [
+      {
+        "Line": 1,
+        "Column": 1
+      },
+      {
+        "Line": 6,
+        "Column": 1
+      },
+      {
+        "Line": 7,
+        "Column": 1
+      },
+      {
+        "Line": 8,
+        "Column": 1
+      },
+      {
+        "Line": 9,
+        "Column": 1
+      }
+    ],
+    "ends": [
+      {
+        "Line": 5,
+        "Column": 26
+      },
+      {
+        "Line": 6,
+        "Column": 84
+      },
+      {
+        "Line": 7,
+        "Column": 50
+      },
+      {
+        "Line": 8,
+        "Column": 84
+      },
+      {
+        "Line": 12,
+        "Column": 16
+      }
+    ]
+  },
+  {
+    "path": "testdata/mysql/queries.sql",
+    "status": "E2002",
+    "count": 0,
+    "starts": [],
+    "ends": []
+  },
+  {
+    "path": "testdata/postgresql/queries.sql",
+    "status": "E4001",
+    "count": 0,
+    "starts": [],
+    "ends": []
+  },
+  {
+    "path": "testdata/real_world/ecommerce.sql",
+    "status": "E4001",
+    "count": 0,
+    "starts": [],
+    "ends": []
+  }
+]

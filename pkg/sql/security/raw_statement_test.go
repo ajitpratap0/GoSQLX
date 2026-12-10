@@ -70,7 +70,8 @@ func TestScan_ReviewPayloadMatrixRawStatements(t *testing.T) {
 				}
 				switch tree.Statements[0].(type) {
 				case *ast.Values, *ast.UtilityStatement, *ast.SetStatement,
-					*ast.TransactionStatement, *ast.UseStatement, *ast.UnsupportedStatement:
+					*ast.TransactionStatement, *ast.UseStatement, *ast.UnsupportedStatement,
+					*ast.BlockStatement, *ast.TryCatchStatement:
 				default:
 					return
 				}

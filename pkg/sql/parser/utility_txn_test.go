@@ -277,7 +277,7 @@ func TestParser_NullSafeAndDoubleEqualsDialects(t *testing.T) {
 }
 
 // A T-SQL block must balance and an IF / WHILE needs a body; the block
-// bodies themselves stay verbatim.
+// bodies parse into typed block and TRY/CATCH statements.
 func TestParser_TSQLBlockShape(t *testing.T) {
 	ms := keywords.DialectSQLServer
 	runUtilityCases(t, []utilityCase{
@@ -291,9 +291,9 @@ func TestParser_TSQLBlockShape(t *testing.T) {
 		{ms, "END", nil},
 		{ms, "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2", nil},
 
-		{ms, "BEGIN SELECT 1 END", []string{tUtil}},
-		{ms, "BEGIN\n  SELECT CASE WHEN a = 1 THEN 1 END FROM t\nEND", []string{tUtil}},
-		{ms, "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", []string{tUtil}},
+		{ms, "BEGIN SELECT 1 END", []string{"*ast.BlockStatement"}},
+		{ms, "BEGIN\n  SELECT CASE WHEN a = 1 THEN 1 END FROM t\nEND", []string{"*ast.BlockStatement"}},
+		{ms, "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", []string{"*ast.TryCatchStatement"}},
 		{ms, "IF 1=1 SELECT 1 ELSE SELECT 2", []string{tUtil}},
 		{ms, "IF CASE WHEN @a = 1 THEN 1 END = 1 SELECT 1", []string{tUtil}},
 		{ms, "IF @x = 1 GOTO done", []string{tUtil}},

@@ -15,6 +15,7 @@
 package parser
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -636,7 +637,7 @@ func TestTSQLCursorLoopLabel(t *testing.T) {
 		{"label_with_more_than_sixteen_characters: PRINT 1", []string{"LABEL", "PRINT"}, nil},
 		{"IF @x = 1 BREAK ELSE CONTINUE PRINT 2", []string{"IF", "PRINT"}, nil},
 		{"WHILE @x = 1 FETCH NEXT FROM c INTO @id CLOSE c", []string{"WHILE", "CLOSE"}, nil},
-		{"BEGIN TRY OPEN c FETCH c CLOSE c END TRY BEGIN CATCH DEALLOCATE c GOTO done END CATCH done:", []string{"BEGIN", "LABEL"}, nil},
+		{"BEGIN TRY OPEN c FETCH c CLOSE c END TRY BEGIN CATCH DEALLOCATE c GOTO done END CATCH done:", []string{"BEGIN TRY", "LABEL"}, nil},
 		{"SELECT id FROM t OPEN c CLOSE c DEALLOCATE c", []string{"SELECT", "OPEN", "CLOSE", "DEALLOCATE"}, nil},
 	}
 	for _, tc := range cases {
@@ -656,26 +657,30 @@ func TestTSQLCursorLoopLabel(t *testing.T) {
 					}
 					continue
 				}
-				stmt, ok := tree.Statements[i].(*ast.UtilityStatement)
-				if !ok {
-					t.Fatalf("statement %d: got %T", i, tree.Statements[i])
+				stmt := tree.Statements[i]
+				if kind == "BEGIN TRY" {
+					if _, ok := stmt.(*ast.TryCatchStatement); !ok {
+						t.Fatalf("statement %d: got %T, want *ast.TryCatchStatement", i, stmt)
+					}
+				} else if _, ok := stmt.(*ast.UtilityStatement); !ok {
+					t.Fatalf("statement %d: got %T, want *ast.UtilityStatement", i, stmt)
 				}
-				if stmt.Kind != kind {
-					t.Errorf("statement %d: kind %q, want %q", i, stmt.Kind, kind)
+				if got := ast.StatementKind(stmt); got != kind {
+					t.Errorf("statement %d: kind %q, want %q", i, got, kind)
 				}
-				if tc.texts != nil && stmt.SQL() != tc.texts[i] {
-					t.Errorf("SQL = %q, want %q", stmt.SQL(), tc.texts[i])
+				if tc.texts != nil && utilSQLOf(t, stmt) != tc.texts[i] {
+					t.Errorf("SQL = %q, want %q", utilSQLOf(t, stmt), tc.texts[i])
 				}
-				round, err := ParseWithDialect(stmt.SQL(), keywords.DialectSQLServer)
+				round, err := ParseWithDialect(utilSQLOf(t, stmt), keywords.DialectSQLServer)
 				if err != nil {
-					t.Fatalf("round trip %q: %v", stmt.SQL(), err)
+					t.Fatalf("round trip %q: %v", utilSQLOf(t, stmt), err)
 				}
 				if len(round.Statements) != 1 {
 					t.Fatalf("round trip count = %d", len(round.Statements))
 				}
-				roundStmt, ok := round.Statements[0].(*ast.UtilityStatement)
-				if !ok || roundStmt.Kind != kind || roundStmt.SQL() != stmt.SQL() {
-					t.Errorf("round trip changed %q", stmt.SQL())
+				roundStmt := round.Statements[0]
+				if fmt.Sprintf("%T", roundStmt) != fmt.Sprintf("%T", stmt) || ast.StatementKind(roundStmt) != kind || utilSQLOf(t, roundStmt) != utilSQLOf(t, stmt) {
+					t.Errorf("round trip changed %q", utilSQLOf(t, stmt))
 				}
 				ast.ReleaseAST(round)
 			}

@@ -37,7 +37,20 @@ func (p *Parser) batchSeparatorEnd(i int) (int, bool) {
 	if !p.IsSQLServer() {
 		return 0, false
 	}
-	return batch.End(p.tokens, i)
+	end, valid, ok := p.batchLine(i)
+	return end, ok && valid
+}
+
+// batchLine is batch.Line over the parser's tokens. Inside a T-SQL body the
+// token view hides the END that closes the body behind an EOF token (see
+// limitTokenView); a GO followed on its line by that END is not alone on its
+// line, so it is not a separator.
+func (p *Parser) batchLine(i int) (end int, valid, ok bool) {
+	end, valid, ok = batch.Line(p.tokens, i)
+	if ok && p.viewEnd != 0 && end == p.viewEnd-1 && p.viewEndLine <= p.tokens[i].Start.Line {
+		return 0, false, false
+	}
+	return end, valid, ok
 }
 
 // parseBatchSeparator retains a GO line and marks the next statement boundary.
@@ -85,7 +98,7 @@ func (p *Parser) batchLineError(start int, parseErr error) (int, error) {
 		if t := &p.tokens[i].Token; t.Type != models.TokenTypeIdentifier || len(t.Value) != 2 {
 			continue
 		}
-		if _, valid, ok := batch.Line(p.tokens, i); ok {
+		if _, valid, ok := p.batchLine(i); ok {
 			loc := p.tokens[i].Start
 			if !valid {
 				return i, goerrors.InvalidSyntaxError("invalid GO repeat count: GO takes a positive whole number", loc, "")

@@ -1,0 +1,141 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package parser
+
+import (
+	"errors"
+	"strings"
+
+	sqlerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+)
+
+func (p *Parser) parseTSQLBlock() (ast.Statement, bool, error) {
+	return p.parseTSQLContainer(false)
+}
+
+func (p *Parser) parseTSQLTryCatch() (ast.Statement, bool, error) {
+	return p.parseTSQLContainer(true)
+}
+
+func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) {
+	start, pos := p.currentPos, p.currentLocation()
+	if start+1 < len(p.tokens) && p.tokens[start+1].Token.Type == models.TokenTypeSemicolon {
+		// BEGIN; is a statement of its own, as it was before blocks were
+		// typed; a later END does not close it.
+		return p.parseVerbatimStatement("BEGIN")
+	}
+	err := p.enterRecursion()
+	defer p.leaveRecursion()
+	if err != nil {
+		if isRecursionDepthError(err) {
+			// Past the depth limit the block stays verbatim, as it was
+			// before blocks were typed; the scan behind it does not recurse.
+			return p.parseVerbatimStatement("BEGIN")
+		}
+		return nil, true, err
+	}
+	saved := p.snapshotState()
+	var first, second []ast.Statement
+	fallback := func() (ast.Statement, bool, error) {
+		ast.ReleaseStatements(first)
+		ast.ReleaseStatements(second)
+		p.restoreState(saved)
+		p.seek(start)
+		return p.parseVerbatimStatement("BEGIN")
+	}
+	p.advance() // BEGIN
+	term := "END"
+	if tryCatch {
+		p.advance() // TRY
+		term = "END TRY"
+	}
+	first, err = p.parseTSQLBody(term)
+	if err != nil {
+		// The body already released its children.
+		if isRecursionDepthError(err) {
+			return fallback() // a statement inside is too deeply nested
+		}
+		return nil, true, err
+	}
+	p.advance() // END
+	if tryCatch {
+		if p.utilityWord(p.currentPos) != "TRY" {
+			return fallback()
+		}
+		p.advance()
+		if p.utilityWord(p.currentPos) != "BEGIN" || p.utilityWord(p.currentPos+1) != "CATCH" {
+			return fallback()
+		}
+		p.advance()
+		p.advance()
+		second, err = p.parseTSQLBody("END CATCH")
+		if err != nil {
+			if isRecursionDepthError(err) {
+				return fallback() // releases first
+			}
+			ast.ReleaseStatements(first)
+			return nil, true, err
+		}
+		p.advance() // END
+		if p.utilityWord(p.currentPos) != "CATCH" {
+			return fallback()
+		}
+		p.advance()
+	}
+	end := p.currentPos
+	// The existing block scanner stays authoritative for where the block
+	// ends, so top-level statement boundaries do not move.
+	typedState := p.snapshotState()
+	p.restoreState(saved)
+	p.seek(start)
+	legacyEnd, scanErr := p.utilityStatementEnd()
+	if scanErr != nil {
+		ast.ReleaseStatements(first)
+		ast.ReleaseStatements(second)
+		return nil, true, scanErr
+	}
+	if legacyEnd != end {
+		return fallback()
+	}
+	p.restoreState(typedState)
+	p.seek(end)
+	span := ast.StmtSpan{Pos: pos, End: p.tokens[end-1].End}
+	// The same text the verbatim form kept: end equals the existing
+	// scanner's end, checked above.
+	text := p.renderTokenRange(start, end)
+	if tryCatch {
+		return &ast.TryCatchStatement{StmtSpan: span, Try: first, Catch: second, Text: text}, true, nil
+	}
+	return &ast.BlockStatement{StmtSpan: span, Body: first, Text: text}, true, nil
+}
+
+// tsqlHardError reports whether err must escape block fallback: resource
+// limits, lexical errors, errors that are not structured syntax errors, and
+// an unbalanced block (a missing or unmatched END). Other syntax errors in a
+// block's statement, including a malformed CASE ... END, fall back.
+func (p *Parser) tsqlHardError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if p.tsqlUnbalanced != nil && errors.Is(err, p.tsqlUnbalanced) {
+		return true
+	}
+	var structured *sqlerrors.Error
+	if !errors.As(err, &structured) {
+		return true
+	}
+	return structured.Code == sqlerrors.ErrCodeRecursionDepthLimit ||
+		strings.HasPrefix(string(structured.Code), "E1")
+}
+
+// isRecursionDepthError reports whether err is the parser's E2007 depth
+// limit. Inside a T-SQL block it makes the innermost block that sees it fall
+// back to the verbatim form instead of failing the script, so nesting that
+// parsed before blocks were typed still parses.
+func isRecursionDepthError(err error) bool {
+	var structured *sqlerrors.Error
+	return errors.As(err, &structured) && structured.Code == sqlerrors.ErrCodeRecursionDepthLimit
+}

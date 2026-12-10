@@ -91,6 +91,16 @@ func scanInspectReference(s *Scanner, tree *ast.AST) *ScanResult {
 		case *ast.UtilityStatement:
 			s.scanStatementText(n.Text, result)
 			return false
+		case *ast.BlockStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, result)
+				return false
+			}
+		case *ast.TryCatchStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, result)
+				return false
+			}
 		case *ast.SetStatement:
 			s.scanStatementText(n.Text, result)
 			return false

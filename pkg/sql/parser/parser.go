@@ -161,6 +161,8 @@ func (p *Parser) Reset() {
 	p.resetScratch()
 	p.currentPos = 0
 	p.implicitEnd = 0
+	p.viewEnd, p.viewEndLine = 0, 0
+	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
 	p.currentToken = &p.eof
@@ -385,6 +387,13 @@ type Parser struct {
 	// statement ended without a ';' because the next statement began there
 	// (0: none). See utility_implicit_end.go.
 	implicitEnd int
+	// viewEnd is one more than the index of the token a T-SQL body's token
+	// view hides behind an EOF token (0: no view), and viewEndLine is that
+	// hidden token's source line. See limitTokenView.
+	viewEnd, viewEndLine int
+	// tsqlUnbalanced is the last error raised for an unbalanced T-SQL block
+	// (a missing or unmatched END). Block fallback never swallows it.
+	tsqlUnbalanced error
 	// openBlockWork counts the tokens that block-tracking statement scans
 	// examined before running into the end of the input inside an unclosed
 	// block. It bounds that wasted work (see utilityStatementEnd).
@@ -450,6 +459,8 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 	p.tokens = tokens
 	p.currentPos = 0
 	p.implicitEnd = 0
+	p.viewEnd, p.viewEndLine = 0, 0
+	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
 	if len(tokens) > 0 {
@@ -687,6 +698,8 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 	p.tokens = tokens
 	p.currentPos = 0
 	p.implicitEnd = 0
+	p.viewEnd, p.viewEndLine = 0, 0
+	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
 	if len(tokens) > 0 {

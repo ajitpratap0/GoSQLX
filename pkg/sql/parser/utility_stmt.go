@@ -94,6 +94,12 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 	switch word {
 	case "BEGIN":
 		if p.beginIsBlock(next) {
+			if p.IsSQLServer() {
+				if next == "TRY" {
+					return p.parseTSQLTryCatch()
+				}
+				return p.parseTSQLBlock()
+			}
 			return p.parseVerbatimStatement("BEGIN")
 		}
 		return p.parseTransactionStatement("BEGIN")

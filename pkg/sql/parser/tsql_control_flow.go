@@ -138,7 +138,11 @@ func (p *Parser) tsqlBodyEnd(i int, elseOK bool) (int, bool) {
 	}
 	p.seek(i)
 	p.markImplicitEnd(i)
-	if _, err := p.parseStatement(); err != nil {
+	stmt, err := p.parseStatement()
+	if stmt != nil {
+		ast.ReleaseStatements([]ast.Statement{stmt})
+	}
+	if err != nil {
 		return 0, false
 	}
 	end := p.currentPos
@@ -179,7 +183,14 @@ func (p *Parser) restoreState(s parserState) {
 // unmatchedEndError reports an END at the current token that closes no
 // BEGIN ... END block.
 func (p *Parser) unmatchedEndError() error {
-	return goerrors.InvalidSyntaxError("END without a matching BEGIN", p.currentLocation(), "")
+	return p.unbalancedError(goerrors.InvalidSyntaxError("END without a matching BEGIN", p.currentLocation(), ""))
+}
+
+// unbalancedError records err as an unbalanced-block error, which T-SQL block
+// fallback must not swallow (see tsqlHardError), and returns it unchanged.
+func (p *Parser) unbalancedError(err error) error {
+	p.tsqlUnbalanced = err
+	return err
 }
 
 // tsqlConditionalShapeError checks an IF / WHILE statement starting at

@@ -287,7 +287,6 @@
 //
 // # Version History
 //
-// v1.19.0: Go 1.27 minimum, typed SQL Server BEGIN/TRY blocks, T-SQL procedural AST, smaller playground WASM
 // v1.18.2: SQL Server cursor, BREAK/CONTINUE, GOTO and label parsing; Go 1.26.12 builds
 // v1.18.1: Cache-line-aligned pools, MCP server container image, new project mark
 // v1.18.0: Performance overhaul, fingerprint v2, parser and dialect fixes

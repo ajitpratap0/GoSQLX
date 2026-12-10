@@ -1,0 +1,1 @@
+- `gosqlx format`, the LSP formatter and transpile print SQL Server blocks from the typed nodes, which ends each statement inside a block with `;`: `BEGIN TRY UPDATE a SET x = 1 UPDATE b SET y = 2 END TRY ...` becomes `BEGIN TRY UPDATE a SET x = 1; UPDATE b SET y = 2; END TRY ...`. The output is valid T-SQL with the same meaning.

@@ -47,6 +47,8 @@ type IfStatement struct {
 	StmtSpan
 	Branches []*IfBranch
 	Else     Statement
+	// Text is the statement's source text; see BlockStatement.Text.
+	Text string
 }
 
 // IfBranch is a condition and its statement body.
@@ -61,6 +63,8 @@ type WhileStatement struct {
 	StmtSpan
 	Condition Expression
 	Body      Statement
+	// Text is the statement's source text; see BlockStatement.Text.
+	Text string
 }
 
 // DeclareStatement declares variables or a named cursor. Vars and Cursor are exclusive.

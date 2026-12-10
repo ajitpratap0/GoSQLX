@@ -45,6 +45,22 @@ func utilSQLOf(t *testing.T, s ast.Statement) string {
 	return sq.SQL()
 }
 
+// utilSourceText returns retained source rather than typed canonical SQL.
+func utilSourceText(t *testing.T, s ast.Statement) string {
+	t.Helper()
+	switch stmt := s.(type) {
+	case *ast.UtilityStatement:
+		return stmt.Text
+	case *ast.IfStatement:
+		return stmt.Text
+	case *ast.WhileStatement:
+		return stmt.Text
+	default:
+		t.Fatalf("%T has no utility or conditional source text", s)
+		return ""
+	}
+}
+
 // Transaction control parses into TransactionStatement in every dialect that
 // has it, keeps the statement text and records the savepoint.
 func TestParser_TransactionStatement(t *testing.T) {
@@ -334,24 +350,31 @@ func TestParser_UtilityStatementVerbatim(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(string(tt.dialect)+"/"+tt.sql, func(t *testing.T) {
 			stmt := utilParseOne(t, tt.dialect, tt.sql)
-			u, ok := stmt.(*ast.UtilityStatement)
-			if !ok {
+			if tt.dialect == keywords.DialectSQLServer && tt.kind == "IF" {
+				if _, ok := stmt.(*ast.IfStatement); !ok {
+					t.Fatalf("got %T, want *ast.IfStatement", stmt)
+				}
+			} else if _, ok := stmt.(*ast.UtilityStatement); !ok {
 				t.Fatalf("got %T, want *ast.UtilityStatement", stmt)
 			}
-			if u.Kind != tt.kind {
-				t.Errorf("Kind = %q, want %q", u.Kind, tt.kind)
+			if got := ast.StatementKind(stmt); got != tt.kind {
+				t.Errorf("Kind = %q, want %q", got, tt.kind)
 			}
 			want := tt.want
 			if want == "" {
 				want = tt.sql
 			}
-			if got := u.SQL(); got != want {
-				t.Errorf("SQL() = %q, want %q", got, want)
+			if got := utilSourceText(t, stmt); got != want {
+				t.Errorf("source text = %q, want %q", got, want)
 			}
 			// The rendering re-parses to the same statement.
-			again := utilParseOne(t, tt.dialect, u.SQL())
-			if got := utilSQLOf(t, again); got != want {
-				t.Errorf("re-parsed SQL() = %q, want %q", got, want)
+			rendered := utilSQLOf(t, stmt)
+			if _, opaque := stmt.(*ast.UtilityStatement); opaque && rendered != want {
+				t.Errorf("SQL() = %q, want %q", rendered, want)
+			}
+			again := utilParseOne(t, tt.dialect, rendered)
+			if got := utilSQLOf(t, again); got != rendered {
+				t.Errorf("re-parsed SQL() = %q, want %q", got, rendered)
 			}
 		})
 	}

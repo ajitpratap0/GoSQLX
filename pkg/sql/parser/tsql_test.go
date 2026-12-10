@@ -658,12 +658,23 @@ func TestTSQLCursorLoopLabel(t *testing.T) {
 					continue
 				}
 				stmt := tree.Statements[i]
-				if kind == "BEGIN TRY" {
+				switch kind {
+				case "BEGIN TRY":
 					if _, ok := stmt.(*ast.TryCatchStatement); !ok {
 						t.Fatalf("statement %d: got %T, want *ast.TryCatchStatement", i, stmt)
 					}
-				} else if _, ok := stmt.(*ast.UtilityStatement); !ok {
-					t.Fatalf("statement %d: got %T, want *ast.UtilityStatement", i, stmt)
+				case "IF":
+					if _, ok := stmt.(*ast.IfStatement); !ok {
+						t.Fatalf("statement %d: got %T, want *ast.IfStatement", i, stmt)
+					}
+				case "WHILE":
+					if _, ok := stmt.(*ast.WhileStatement); !ok {
+						t.Fatalf("statement %d: got %T, want *ast.WhileStatement", i, stmt)
+					}
+				default:
+					if _, ok := stmt.(*ast.UtilityStatement); !ok {
+						t.Fatalf("statement %d: got %T, want *ast.UtilityStatement", i, stmt)
+					}
 				}
 				if got := ast.StatementKind(stmt); got != kind {
 					t.Errorf("statement %d: kind %q, want %q", i, got, kind)
@@ -752,9 +763,12 @@ func TestTSQLCursorLoopControlBodies(t *testing.T) {
 				if len(tree.Statements) != 2 {
 					t.Fatalf("got %d statements, want 2", len(tree.Statements))
 				}
-				stmt, ok := tree.Statements[0].(*ast.UtilityStatement)
-				if !ok || stmt.SQL() != prefix+body {
+				stmt := tree.Statements[0]
+				if ast.StatementKind(stmt) != strings.Fields(prefix)[0] || utilSourceText(t, stmt) != prefix+body {
 					t.Fatalf("body did not end before PRINT: %#v", tree.Statements[0])
+				}
+				if got := ast.StatementKind(tree.Statements[1]); got != "PRINT" {
+					t.Fatalf("following statement kind = %q, want PRINT", got)
 				}
 			})
 		}

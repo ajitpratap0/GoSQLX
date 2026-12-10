@@ -478,7 +478,7 @@ func TestParser_TSQLElseIfChain(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%d branches: %v", n, err)
 		}
-		if got := fmt.Sprint(stmtShapes(tree)); got != "[Utility(IF) Select]" {
+		if got := fmt.Sprint(stmtShapes(tree)); got != "[If Select]" {
 			t.Errorf("%d branches: %s", n, got)
 		}
 		ast.ReleaseAST(tree)
@@ -490,7 +490,7 @@ func TestParser_TSQLElseIfChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(stmtShapes(tree)); got != "[Utility(IF) Select]" {
+	if got := fmt.Sprint(stmtShapes(tree)); got != "[If Select]" {
 		t.Errorf("chain with semicolons: %s", got)
 	}
 	ast.ReleaseAST(tree)

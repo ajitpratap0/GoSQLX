@@ -254,5 +254,5 @@ realworld/sqlserver/07_ctes_deep.sql 21 178f1e0d0da7960e 1d6afd72cc583dcc
 realworld/sqlserver/08_procs_batches.sql 32 4dcd3b4a283a042a =
 realworld/sqlserver/09_admin_dmv.sql 20 6c7638f157cc58c2 4a89aeca525263c7
 realworld/sqlserver/10_etl_mixed.sql 30 be2ccc6c6f0e62f3 =
-realworld/sqlserver/11_batches_no_semicolons.sql 18 5f92a9887ac84111 514eafdf1e16f88f
+realworld/sqlserver/11_batches_no_semicolons.sql 18 5f92a9887ac84111 d2a4f9a0132e8894
 realworld/sqlserver/90_review_gaps.sql 1 f8463443d1039b72 =

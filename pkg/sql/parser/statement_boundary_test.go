@@ -131,7 +131,7 @@ func TestParser_ScriptsWithoutSemicolons(t *testing.T) {
 			"WHILE @i < 10 SET @i = @i + 1\nSELECT @i", "[Utility(WHILE) Select]"},
 		{"try catch block then select", keywords.DialectSQLServer,
 			"BEGIN TRY\n  SELECT 1\nEND TRY\nBEGIN CATCH\n  THROW\nEND CATCH\nSELECT 2",
-			"[Utility(BEGIN) Select]"},
+			"[TryCatch Select]"},
 
 		// Other dialects: transaction statements on their own line.
 		{"pg update then commit", keywords.DialectPostgreSQL,

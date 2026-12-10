@@ -365,8 +365,8 @@ func TestAPIStability_TSQLStructFields(t *testing.T) {
 		fields map[string]string
 	}{
 		{"StmtSpan", ast.StmtSpan{}, map[string]string{"Pos": "models.Location", "End": "models.Location"}},
-		{"BlockStatement", ast.BlockStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Body": "[]ast.Statement"}},
-		{"TryCatchStatement", ast.TryCatchStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Try": "[]ast.Statement", "Catch": "[]ast.Statement"}},
+		{"BlockStatement", ast.BlockStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Body": "[]ast.Statement", "Text": "string"}},
+		{"TryCatchStatement", ast.TryCatchStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Try": "[]ast.Statement", "Catch": "[]ast.Statement", "Text": "string"}},
 		{"IfStatement", ast.IfStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Branches": "[]*ast.IfBranch", "Else": "ast.Statement"}},
 		{"IfBranch", ast.IfBranch{}, map[string]string{"Condition": "ast.Expression", "Then": "ast.Statement", "Pos": "models.Location"}},
 		{"WhileStatement", ast.WhileStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Condition": "ast.Expression", "Body": "ast.Statement"}},

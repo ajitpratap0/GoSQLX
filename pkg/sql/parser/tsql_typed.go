@@ -103,10 +103,13 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 	p.restoreState(typedState)
 	p.seek(end)
 	span := ast.StmtSpan{Pos: pos, End: p.tokens[end-1].End}
+	// The same text the verbatim form kept: end equals the existing
+	// scanner's end, checked above.
+	text := p.renderTokenRange(start, end)
 	if tryCatch {
-		return &ast.TryCatchStatement{StmtSpan: span, Try: first, Catch: second}, true, nil
+		return &ast.TryCatchStatement{StmtSpan: span, Try: first, Catch: second, Text: text}, true, nil
 	}
-	return &ast.BlockStatement{StmtSpan: span, Body: first}, true, nil
+	return &ast.BlockStatement{StmtSpan: span, Body: first, Text: text}, true, nil
 }
 
 // tsqlHardError reports whether err must escape block fallback: resource

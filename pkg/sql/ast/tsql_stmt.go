@@ -27,12 +27,19 @@ type StmtSpan struct{ Pos, End models.Location }
 type BlockStatement struct {
 	StmtSpan
 	Body []Statement
+	// Text is the block's source text as the parser keeps verbatim
+	// statements (UtilityStatement.Text), for text-based analysis such as
+	// the security scanner. It is empty in hand-built trees; SQL() does not
+	// use it.
+	Text string
 }
 
 // TryCatchStatement represents BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH.
 type TryCatchStatement struct {
 	StmtSpan
 	Try, Catch []Statement
+	// Text is the statement's source text; see BlockStatement.Text.
+	Text string
 }
 
 // IfStatement stores IF and ELSE IF branches in source order without nesting.

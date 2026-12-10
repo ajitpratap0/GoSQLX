@@ -93,7 +93,7 @@ func TestTSQLDifferentialBoundaries(t *testing.T) {
 	got := tsqlBoundarySnapshot(t)
 	const golden = "testdata/tsql_boundaries.golden"
 	if *updateTSQLBoundaries {
-		if err := os.WriteFile(golden, got, 0644); err != nil {
+		if err := os.WriteFile(golden, got, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

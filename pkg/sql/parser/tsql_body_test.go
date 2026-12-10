@@ -4,6 +4,8 @@
 package parser
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -191,4 +193,48 @@ func TestTSQLBodyKeepsMainAcceptance(t *testing.T) {
 	if _, err := ParseWithDialect("BEGIN SELECT 1\nGO\nEND", keywords.DialectSQLServer); err == nil {
 		t.Error("GO alone on its line inside a block: parsed, want an error")
 	}
+}
+
+// Cancellation is observed between the statements of a block, and block
+// fallback never swallows it.
+func TestTSQLBodyObservesCancellation(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("BEGIN\n")
+	for range 1000 {
+		b.WriteString("SELECT 1\n")
+	}
+	b.WriteString("END\n")
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	toks, err := tkz.Tokenize([]byte(b.String()))
+	if err != nil {
+		t.Fatalf("tokenize: %v", err)
+	}
+	// Err reports cancellation only after a few checks, so it happens while
+	// the block's statements are being parsed, not before the block starts.
+	ctx := &cancelAfter{Context: context.Background(), left: 5}
+	p := NewParser(WithDialect(string(keywords.DialectSQLServer)))
+	defer p.Release()
+	tree, err := p.ParseContextFromModelTokens(ctx, toks)
+	if tree != nil {
+		ast.ReleaseAST(tree)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+}
+
+// cancelAfter is a context whose Err returns context.Canceled from its
+// (left+1)-th call on.
+type cancelAfter struct {
+	context.Context
+	left int
+}
+
+func (c *cancelAfter) Err() error {
+	if c.left == 0 {
+		return context.Canceled
+	}
+	c.left--
+	return nil
 }

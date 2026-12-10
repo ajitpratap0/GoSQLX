@@ -1,7 +1,7 @@
 // Copyright 2026 GoSQLX Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package parser_test
+package cmd_test
 
 import (
 	"bytes"

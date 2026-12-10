@@ -65,7 +65,7 @@ func TestTSQLTypedS2MixedBlock(t *testing.T) {
 }
 
 func TestTSQLTypedS2EmptyAndLabel(t *testing.T) {
-	for _, sql := range []string{"BEGIN END", "BEGIN; END;"} {
+	for _, sql := range []string{"BEGIN END"} {
 		t.Run(sql, func(t *testing.T) {
 			tree := parseS2(t, sql)
 			defer ast.ReleaseAST(tree)
@@ -184,31 +184,69 @@ func TestTSQLTypedS2MalformedContainer(t *testing.T) {
 	}
 }
 
+// Blocks nested past the parser's depth limit, which parsed before blocks
+// were typed, still parse: the blocks within the limit are typed and the
+// innermost one that reaches the limit is kept verbatim.
 func TestTSQLTypedS2DepthLimit(t *testing.T) {
-	for _, depth := range []int{100, 101} {
+	for _, depth := range []int{99, 100, 101, 150, 1000} {
 		t.Run(fmt.Sprint(depth), func(t *testing.T) {
-			tree, err := ParseWithDialect(strings.Repeat("BEGIN ", depth)+strings.Repeat("END ", depth), keywords.DialectSQLServer)
+			sql := strings.Repeat("BEGIN ", depth) + "SELECT 1 " + strings.Repeat("END ", depth)
+			tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
 			defer ast.ReleaseAST(tree)
-			if depth == 101 {
-				if err == nil || !strings.Contains(err.Error(), "E2007") {
-					t.Fatalf("want E2007, got %v", err)
+			statements, typed := tree.Statements, 0
+			for {
+				if len(statements) != 1 {
+					t.Fatalf("level %d: %d statements", typed, len(statements))
+				}
+				block, ok := statements[0].(*ast.BlockStatement)
+				if !ok {
+					break
+				}
+				typed++
+				statements = block.Body
+			}
+			if typed == depth {
+				if _, ok := statements[0].(*ast.SelectStatement); !ok {
+					t.Fatalf("innermost statement is %T", statements[0])
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
+			leaf, ok := statements[0].(*ast.UtilityStatement)
+			if !ok || leaf.Kind != "BEGIN" {
+				t.Fatalf("level %d: got %T, want the verbatim block", typed, statements[0])
 			}
-			statements := tree.Statements
-			for i := 0; i < depth; i++ {
-				if len(statements) != 1 {
-					t.Fatalf("depth %d: %d statements", i, len(statements))
-				}
-				statements = requireS2Block(t, statements[0]).Body
-			}
-			if len(statements) != 0 {
-				t.Fatal("innermost block was not empty")
+			if typed == 0 || !tree.HasOpaqueTSQL() {
+				t.Fatalf("typed levels %d, HasOpaqueTSQL %v", typed, tree.HasOpaqueTSQL())
 			}
 		})
+	}
+}
+
+// A statement too deeply nested inside a block makes that block verbatim
+// instead of failing the script, as it parsed before blocks were typed.
+func TestTSQLTypedS2DeepStatementInsideBlock(t *testing.T) {
+	deep := "SELECT " + strings.Repeat("(", 300) + "1" + strings.Repeat(")", 300)
+	tree, err := ParseWithDialect("BEGIN SELECT 1; BEGIN "+deep+" END END", keywords.DialectSQLServer)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	defer ast.ReleaseAST(tree)
+	outer, ok := tree.Statements[0].(*ast.BlockStatement)
+	if !ok || len(outer.Body) != 2 {
+		t.Fatalf("outer: %T with %d statements", tree.Statements[0], len(outer.Body))
+	}
+	if _, ok := outer.Body[0].(*ast.SelectStatement); !ok {
+		t.Fatalf("first statement is %T", outer.Body[0])
+	}
+	if leaf, ok := outer.Body[1].(*ast.UtilityStatement); !ok || leaf.Kind != "BEGIN" {
+		t.Fatalf("inner block is %T, want the verbatim block", outer.Body[1])
+	}
+	// At top level the same statement is still rejected, as before.
+	if _, err := ParseWithDialect(deep, keywords.DialectSQLServer); err == nil {
+		t.Fatal("deep top-level statement parsed, want E2007")
 	}
 }
 
@@ -236,7 +274,7 @@ func s2SQL(tree *ast.AST) string { return tree.SQL() }
 
 func TestTSQLTypedS2Roundtrip(t *testing.T) {
 	for _, sql := range []string{
-		"BEGIN END", "BEGIN; END;", "done: BEGIN SELECT 1; END",
+		"BEGIN END", "done: BEGIN SELECT 1; END",
 		"BEGIN SELECT 1; INSERT INTO t (a) VALUES (2); BEGIN SELECT 3; END; IF @x = 1 PRINT 4; END",
 		"BEGIN TRY BEGIN SELECT 1; END; END TRY BEGIN CATCH SELECT 2; END CATCH",
 		"BEGIN SELECT 1; SELECT FROM; SELECT 2; END",
@@ -294,8 +332,7 @@ func TestTSQLTypedS2ConcurrentRelease(t *testing.T) {
 	wg.Wait()
 }
 
-// S3 will propagate hard errors through IF/WHILE. S2 preserves their existing
-// opaque fallback while enforcing E2007 on directly parsed typed containers.
+// IF/WHILE keep their existing opaque fallback for deeply nested bodies.
 func TestTSQLTypedS2DepthLimitInsideOpaqueConditional(t *testing.T) {
 	for _, prefix := range []string{"IF @x = 1 ", "WHILE @x = 1 "} {
 		t.Run(prefix, func(t *testing.T) {

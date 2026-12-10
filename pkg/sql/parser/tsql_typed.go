@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	sqlerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
@@ -20,12 +21,22 @@ func (p *Parser) parseTSQLTryCatch() (ast.Statement, bool, error) {
 }
 
 func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) {
+	start, pos := p.currentPos, p.currentLocation()
+	if start+1 < len(p.tokens) && p.tokens[start+1].Token.Type == models.TokenTypeSemicolon {
+		// BEGIN; is a statement of its own, as it was before blocks were
+		// typed; a later END does not close it.
+		return p.parseVerbatimStatement("BEGIN")
+	}
 	err := p.enterRecursion()
 	defer p.leaveRecursion()
 	if err != nil {
+		if isRecursionDepthError(err) {
+			// Past the depth limit the block stays verbatim, as it was
+			// before blocks were typed; the scan behind it does not recurse.
+			return p.parseVerbatimStatement("BEGIN")
+		}
 		return nil, true, err
 	}
-	start, pos := p.currentPos, p.currentLocation()
 	saved := p.snapshotState()
 	var first, second []ast.Statement
 	fallback := func() (ast.Statement, bool, error) {
@@ -43,7 +54,11 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 	}
 	first, err = p.parseTSQLBody(term)
 	if err != nil {
-		return nil, true, err // the body already released its children
+		// The body already released its children.
+		if isRecursionDepthError(err) {
+			return fallback() // a statement inside is too deeply nested
+		}
+		return nil, true, err
 	}
 	p.advance() // END
 	if tryCatch {
@@ -58,6 +73,9 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 		p.advance()
 		second, err = p.parseTSQLBody("END CATCH")
 		if err != nil {
+			if isRecursionDepthError(err) {
+				return fallback() // releases first
+			}
 			ast.ReleaseStatements(first)
 			return nil, true, err
 		}
@@ -68,34 +86,22 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 		p.advance()
 	}
 	end := p.currentPos
-	// The legacy scanner remains authoritative for the container's envelope.
-	// BEGIN; END is explicitly supported here, although the legacy scanner
-	// treated BEGIN; as a standalone statement rather than a block opener.
-	semicolonBlock := false
-	for i := start; i < end; i++ {
-		if p.tsqlSemicolonBlockAt(i) {
-			semicolonBlock = true
-			break
-		}
+	// The existing block scanner stays authoritative for where the block
+	// ends, so top-level statement boundaries do not move.
+	typedState := p.snapshotState()
+	p.restoreState(saved)
+	p.seek(start)
+	legacyEnd, scanErr := p.utilityStatementEnd()
+	if scanErr != nil {
+		ast.ReleaseStatements(first)
+		ast.ReleaseStatements(second)
+		return nil, true, scanErr
 	}
-	if !semicolonBlock {
-		typedState := p.snapshotState()
-		p.restoreState(saved)
-		p.seek(start)
-		legacyEnd, scanErr := p.utilityStatementEnd()
-		if scanErr != nil {
-			ast.ReleaseStatements(first)
-			ast.ReleaseStatements(second)
-			return nil, true, scanErr
-		}
-		if legacyEnd != end {
-			return fallback()
-		}
-		p.restoreState(typedState)
-		p.seek(end)
-	} else if p.tsqlStatementEnd(start, false) != end {
+	if legacyEnd != end {
 		return fallback()
 	}
+	p.restoreState(typedState)
+	p.seek(end)
 	span := ast.StmtSpan{Pos: pos, End: p.tokens[end-1].End}
 	if tryCatch {
 		return &ast.TryCatchStatement{StmtSpan: span, Try: first, Catch: second}, true, nil
@@ -120,4 +126,13 @@ func (p *Parser) tsqlHardError(err error) bool {
 	}
 	return structured.Code == sqlerrors.ErrCodeRecursionDepthLimit ||
 		strings.HasPrefix(string(structured.Code), "E1")
+}
+
+// isRecursionDepthError reports whether err is the parser's E2007 depth
+// limit. Inside a T-SQL block it makes the innermost block that sees it fall
+// back to the verbatim form instead of failing the script, so nesting that
+// parsed before blocks were typed still parses.
+func isRecursionDepthError(err error) bool {
+	var structured *sqlerrors.Error
+	return errors.As(err, &structured) && structured.Code == sqlerrors.ErrCodeRecursionDepthLimit
 }

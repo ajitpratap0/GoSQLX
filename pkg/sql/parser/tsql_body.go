@@ -116,13 +116,6 @@ const (
 	scanBodyClose                      // only the END that closes the enclosing body
 )
 
-func (p *Parser) tsqlStatementEnd(start int, failed bool) int {
-	if failed {
-		return p.tsqlScanEnd(start, scanFailedLeaf)
-	}
-	return p.tsqlScanEnd(start, scanStatement)
-}
-
 func (p *Parser) tsqlScanEnd(start int, mode tsqlScanMode) int {
 	failed := mode == scanFailedLeaf
 	paren, cases := 0, 0
@@ -176,19 +169,8 @@ func (p *Parser) tsqlScanEnd(start int, mode tsqlScanMode) int {
 		}
 		// CASE outside a block is tracked above; inside it blockScan owns it.
 		if cases == 0 {
-			if p.tsqlSemicolonBlockAt(i) {
-				blk.push(false) // S2 also accepts BEGIN; ... END.
-			} else {
-				i = blk.token(p, i)
-			}
+			i = blk.token(p, i)
 		}
 	}
 	return len(p.tokens)
-}
-
-func (p *Parser) tsqlSemicolonBlockAt(i int) bool {
-	return p.utilityWord(i) == "BEGIN" && i+1 < len(p.tokens) &&
-		p.tokens[i+1].Token.Type == models.TokenTypeSemicolon &&
-		(i == 0 || p.tokens[i-1].Token.Type != models.TokenTypePeriod) &&
-		!p.beginNamesColumnAt(i)
 }

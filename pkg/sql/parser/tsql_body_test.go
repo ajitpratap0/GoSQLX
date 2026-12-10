@@ -21,7 +21,7 @@ func TestTSQLBodyBoundaries(t *testing.T) {
 	for _, sql := range []string{
 		"BEGIN SELECT t.end, t.begin FROM t END",
 		"BEGIN SELECT CASE WHEN 1 = 1 THEN CASE WHEN 2 = 2 THEN 3 END ELSE 4 END END",
-		"BEGIN BEGIN; SELECT 1; END; SELECT 2; END",
+		"BEGIN BEGIN SELECT 1; END; SELECT 2; END",
 		"BEGIN PRINT CASE WHEN 1 = 1 THEN 'x' ELSE 'y' END SELECT 2 END",
 	} {
 		t.Run(sql, func(t *testing.T) {
@@ -237,4 +237,25 @@ func (c *cancelAfter) Err() error {
 	}
 	c.left--
 	return nil
+}
+
+// BEGIN; is a statement of its own, as it was before blocks were typed, so
+// statement boundaries around it do not move.
+func TestTSQLBodySemicolonBeginUnchanged(t *testing.T) {
+	tree, err := ParseWithDialect("BEGIN; SELECT 1;", keywords.DialectSQLServer)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	defer ast.ReleaseAST(tree)
+	if len(tree.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(tree.Statements))
+	}
+	if leaf, ok := tree.Statements[0].(*ast.UtilityStatement); !ok || leaf.Kind != "BEGIN" {
+		t.Fatalf("got %T, want the BEGIN utility statement", tree.Statements[0])
+	}
+	for _, sql := range []string{"BEGIN; SELECT 1; END", "BEGIN BEGIN; SELECT 1; END END"} {
+		if _, err := ParseWithDialect(sql, keywords.DialectSQLServer); err == nil {
+			t.Errorf("%q parsed, want the unmatched END error", sql)
+		}
+	}
 }

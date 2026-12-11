@@ -166,8 +166,8 @@ func parseFromStdin(cmd *cobra.Command) error {
 	out, finish := outputSink(cmd)
 	parser := NewParser(out, cmd.ErrOrStderr(), opts)
 
-	// Parse the stdin content (Parse accepts string input directly)
-	result, err := parser.Parse(string(content))
+	// Parse the stdin content: always SQL, never a file path
+	result, err := parser.ParseContent(content)
 	if err != nil {
 		return err
 	}

@@ -50,6 +50,12 @@ func validateSQLInternal(sql, dialect string) (map[string]any, error) {
 	}
 
 	if dialect != "" {
+		// ResolveDialect makes casing and the CLI aliases (pg, mssql, ...) work
+		// here too; an unknown name stays a tool-semantic failure from
+		// ParseWithDialect below.
+		if d, rerr := sqlkeywords.ResolveDialect(dialect); rerr == nil {
+			dialect = string(d)
+		}
 		_, err := gosqlx.ParseWithDialect(sql, sqlkeywords.SQLDialect(dialect))
 		if err != nil {
 			return map[string]any{
@@ -239,6 +245,9 @@ func parseSQLInternal(sql, dialect string) (map[string]any, error) {
 		tree, err = gosqlx.Parse(sql)
 	} else {
 		// ParseWithDialect validates against keywords.IsValidDialect, as validate_sql does.
+		if d, rerr := sqlkeywords.ResolveDialect(dialect); rerr == nil {
+			dialect = string(d)
+		}
 		tree, err = gosqlx.ParseWithDialect(sql, sqlkeywords.SQLDialect(dialect))
 	}
 	if err != nil {

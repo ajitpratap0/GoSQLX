@@ -797,11 +797,11 @@ Pass the SQL as one argument or pipe it on stdin.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--from` | string | `mysql` | Source dialect: `mysql`, `postgres`, `sqlite`, `sqlserver`, `oracle`, `snowflake`, `clickhouse`, `mariadb` |
+| `--from` | string | `mysql` | Source dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` (case-insensitive) |
 | `--to` | string | `postgres` | Target dialect, same names as `--from` |
 | `-o, --output` | string | stdout | Write the result to a file (global flag) |
 
-Both flags also accept `postgresql`, `pg`, `mssql`, `tsql`, `sql-server` and
+Both flags also accept the aliases `postgres`, `pg`, `mssql`, `tsql`, `sql-server` and
 `sqlite3`. `-f, --format` is not supported by this command.
 
 #### Examples
@@ -1081,7 +1081,7 @@ that cannot honour them reject them instead of ignoring them.
 
 ## Dialect Names and Aliases
 
-Every `--dialect` flag takes a canonical dialect name (`gosqlx validate
+Every `--dialect` flag takes a canonical dialect name in any casing (`gosqlx validate
 --list-dialects` prints them). These aliases are accepted too:
 
 | Alias | Dialect |
@@ -1690,7 +1690,7 @@ GoSQLX supports multiple SQL dialects with dialect-specific features:
 | ClickHouse | `clickhouse` | PREWHERE, FINAL, SETTINGS, table functions, parametric aggregates |
 | Generic | `generic` | Standard SQL only |
 
-Dialect names are case-sensitive. The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
+Dialect names are case-insensitive and the aliases `postgres`, `pg`, `mssql`, `tsql`, `sql-server` and `sqlite3` are accepted everywhere (CLI, WASM, C/Python bindings, MCP, LSP). The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
 
 ### Advanced SQL Features Supported
 

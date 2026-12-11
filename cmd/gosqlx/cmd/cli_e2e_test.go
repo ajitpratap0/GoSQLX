@@ -191,9 +191,9 @@ func TestCLI_DialectAliases(t *testing.T) {
 	if res.err == nil || !strings.Contains(res.err.Error(), "unknown SQL dialect") {
 		t.Fatalf("unknown dialect: err = %v", res.err)
 	}
-	// Case handling for canonical names is unchanged.
-	if res = runCLI(t, nil, "validate", "--dialect", "MySQL", "SELECT 1"); res.err == nil {
-		t.Fatal(`--dialect MySQL accepted; names are case-sensitive`)
+	// Names are case-insensitive on every command (keywords.ResolveDialect).
+	if res = runCLI(t, nil, "validate", "--dialect", "MySQL", "SELECT 1"); res.err != nil {
+		t.Fatalf("--dialect MySQL rejected: %v", res.err)
 	}
 }
 

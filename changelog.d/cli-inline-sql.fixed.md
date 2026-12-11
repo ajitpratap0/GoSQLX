@@ -1,0 +1,4 @@
+- Inline SQL arguments and stdin are no longer refused when they start with a statement other than the old 15-keyword list.
+  - `gosqlx validate|parse|analyze` now accept inline SQL starting with a comment, `(`, `BEGIN`, `COMMIT`, `GRANT`, `CALL`, `DO`, `COPY`, `SET`, `VALUES`, `SYSTEM FLUSH LOGS`, `VACUUM` and every other word the parser can start a statement with, for example `gosqlx validate --dialect generic 'COMMIT;'` and `gosqlx validate '(SELECT 1) UNION (SELECT 2)'`.
+  - Stdin is always treated as SQL, so `printf -- '-- c\nSELECT 1\n' | gosqlx parse` and `echo 'BEGIN SELECT a FROM t1; END' | gosqlx analyze --dialect sqlserver` work.
+  - A misspelled first keyword such as `SELEC * FROM t` reaches the parser and gets a positioned syntax error instead of "does not appear to be valid SQL". A missing path such as `missing/dir/x.sql` still reports a file error.

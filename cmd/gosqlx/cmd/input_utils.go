@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 )
 
@@ -174,19 +175,10 @@ func isValidSQLFileExtension(ext string) bool {
 	}
 }
 
-// looksLikeSQL performs basic heuristic checks to see if input looks like SQL
+// looksLikeSQL reports whether input is inline SQL rather than a file path;
+// it is cmdutil.LooksLikeSQL, the one implementation shared by every command.
 func looksLikeSQL(input string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(input))
-	keywords := []string{
-		"SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER",
-		"TRUNCATE", "WITH", "MERGE", "EXPLAIN", "ANALYZE", "SHOW", "DESCRIBE", "DESC",
-	}
-	for _, kw := range keywords {
-		if strings.HasPrefix(upper, kw+" ") || strings.HasPrefix(upper, kw+"\n") || strings.HasPrefix(upper, kw+"\t") || upper == kw {
-			return true
-		}
-	}
-	return false
+	return cmdutil.LooksLikeSQL(input)
 }
 
 // ExpandFileArgs expands file arguments, handling directories and wildcards

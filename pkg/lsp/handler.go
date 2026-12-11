@@ -1903,11 +1903,11 @@ func dialectFromInitOptions(opts any) keywords.SQLDialect {
 	if !ok {
 		return keywords.DialectGeneric
 	}
-	name = strings.ToLower(strings.TrimSpace(name))
-	if name == "" || !keywords.IsValidDialect(name) {
+	d, err := keywords.ResolveDialect(name)
+	if err != nil || d == "" {
 		return keywords.DialectGeneric
 	}
-	return keywords.SQLDialect(name)
+	return d
 }
 
 // setDialect records the SQL dialect used by all language features and

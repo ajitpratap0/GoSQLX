@@ -1,0 +1,6 @@
+- Dialect names are resolved by one function, `keywords.ResolveDialect`, on every surface (CLI, WASM, C/Python bindings, MCP, LSP).
+  - Names are case-insensitive and the aliases `postgres`, `pg`, `mssql`, `tsql`, `sql-server` and `sqlite3` work everywhere, for example `gosqlx validate --dialect PostgreSQL 'select 1'` and `pygosqlx.validate('SELECT 1', dialect='mssql')`.
+  - `gosqlx transpile --from/--to` accepts all 11 dialects, including `generic`, `bigquery` and `redshift`. Pairs without dedicated rewrite rules fail closed or reformat as before.
+  - `--dialect` help text and error messages list the aliases; the root help lists all 11 dialects.
+  - WASM: an unknown dialect name (for example `gosqlxValidate(sql, "mysq")`) now returns an error instead of silently using the generic dialect. Highlighting still falls back to the default keyword set.
+  - `gosqlx validate --list-dialects` now also prints the aliases, after the 11 dialect names, as `# alias pg = postgresql` comment lines.

@@ -159,6 +159,7 @@ func (p *Parser) Reset() {
 		p.tokenBuf = p.tokenBuf[:0]
 	}
 	p.resetScratch()
+	p.tsqlNest.reset()
 	p.currentPos = 0
 	p.implicitEnd = 0
 	p.viewEnd, p.viewEndLine = 0, 0
@@ -398,6 +399,10 @@ type Parser struct {
 	// examined before running into the end of the input inside an unclosed
 	// block. It bounds that wasted work (see utilityStatementEnd).
 	openBlockWork int
+	// tsqlNest is scratch shared by the typed T-SQL containers of one
+	// outermost block, so nesting costs time linear in the block's length
+	// (see tsqlNestState).
+	tsqlNest tsqlNestState
 	// eof is this parser's end-of-input sentinel: always the zero token. It is
 	// per parser, not a package variable, so a stray write can neither race
 	// across goroutines nor leak into other parsers. Every parse entry point,

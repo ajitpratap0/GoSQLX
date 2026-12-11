@@ -476,3 +476,53 @@ func TestTSQLTypedS2Compatibility(t *testing.T) {
 		})
 	}
 }
+
+// A label read inside a typed block is a *ast.LabelStatement and renders as
+// "name:" with no terminator.
+func TestTSQLTypedBlockLabel(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"BEGIN lbl: SELECT 1; GOTO lbl; END", "BEGIN lbl: SELECT 1; GOTO lbl; END"},
+		{"BEGIN TRY a: SELECT 1; END TRY BEGIN CATCH SELECT 2; END CATCH", "BEGIN TRY a: SELECT 1; END TRY BEGIN CATCH SELECT 2; END CATCH"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			tree := parseS2(t, tt.in)
+			defer ast.ReleaseAST(tree)
+			var body []ast.Statement
+			switch s := tree.Statements[0].(type) {
+			case *ast.BlockStatement:
+				body = s.Body
+			case *ast.TryCatchStatement:
+				body = s.Try
+			default:
+				t.Fatalf("got %T", s)
+			}
+			if _, ok := body[0].(*ast.LabelStatement); !ok {
+				t.Fatalf("label got %T, want *ast.LabelStatement", body[0])
+			}
+			if got := tree.Statements[0].(interface{ SQL() string }).SQL(); got != tt.want {
+				t.Errorf("SQL() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// A verbatim LABEL utility statement (older ASTs) renders without ';' too.
+func TestTSQLBlockLegacyLabelRenders(t *testing.T) {
+	blk := &ast.BlockStatement{Body: []ast.Statement{&ast.UtilityStatement{Kind: "LABEL", Text: "lbl:"}}}
+	if got, want := blk.SQL(), "BEGIN lbl: END"; got != want {
+		t.Errorf("SQL() = %q, want %q", got, want)
+	}
+}
+
+// Statements inside blocks render like top-level statements, so a bare JOIN
+// is written INNER JOIN (documented behaviour, see changelog.d).
+func TestTSQLTypedBlockRendersInnerJoin(t *testing.T) {
+	tree := parseS2(t, "BEGIN SELECT a FROM t1 JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1; END")
+	defer ast.ReleaseAST(tree)
+	got := tree.Statements[0].(interface{ SQL() string }).SQL()
+	want := "BEGIN SELECT a FROM t1 INNER JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1; END"
+	if got != want {
+		t.Errorf("SQL() = %q, want %q", got, want)
+	}
+}

@@ -28,6 +28,8 @@ func (p *Parser) newStringLiteral(value string) *ast.LiteralValue {
 	lit := &ast.LiteralValue{Value: value, Type: "string"}
 	if p.rawStringLiterals {
 		lit.SetRawBackslash(true)
+	} else if p.dialectTyped == dialect.MySQL || p.dialectTyped == dialect.MariaDB {
+		lit.SetRawControl(true)
 	}
 	return lit
 }

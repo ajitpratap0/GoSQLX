@@ -46,13 +46,25 @@ func TestNameQuote_Bits(t *testing.T) {
 	if q.WithPart(-1) != q || q.WithPart(5) != q || q.Part(7) {
 		t.Error("out-of-range parts must be ignored")
 	}
-	// A sixth part pushes the first one out.
-	six := ast.NameQuote(0).AppendPart(true)
-	for range 5 {
-		six = six.AppendPart(false)
+	// A fifth part pushes the first one out.
+	five := ast.NameQuote(0).AppendPart(true)
+	for range 4 {
+		five = five.AppendPart(false)
 	}
-	if six.HasParts() {
-		t.Errorf("parts beyond five not dropped: %08b", six)
+	if five.HasParts() {
+		t.Errorf("parts beyond four not dropped: %08b", five)
+	}
+	// Whole marks one delimited token containing dots; appending a part
+	// (a qualifier after it) clears it, and it is independent of the other bits.
+	w := ast.QuotedName('`').WithWhole()
+	if !w.Whole() || !w.Part(0) || w.Style() != '`' || w.BareHash() {
+		t.Errorf("WithWhole = %08b", w)
+	}
+	if w.AppendPart(false).Whole() {
+		t.Error("AppendPart kept the Whole mark")
+	}
+	if q.Whole() {
+		t.Error("Whole set without WithWhole")
 	}
 	h := q.WithBareHash(true)
 	if !h.BareHash() || h.WithBareHash(false).BareHash() || h.WithStyle('`').BareHash() != true {
@@ -124,7 +136,13 @@ func TestQuoteWith(t *testing.T) {
 		{"oracle bare hash", ast.QuoteNameWith("emp#", ast.NameQuote(0).WithBareHash(true)), "emp#"},
 		{"hash without flag", ast.QuoteNameWith("emp#", 0), `"emp#"`},
 		{"bare hash leading", ast.QuoteNameWith("#emp", ast.NameQuote(0).WithBareHash(true)), `"#emp"`},
-		{"bare hash reserved", ast.QuoteTableAliasWith("select", ast.NameQuote(0).WithBareHash(true)), `"select"`},
+		// The flag marks a name the source wrote bare: a reserved word the
+		// parser accepted bare (AS share) is written bare again.
+		{"bare reserved word", ast.QuoteTableAliasWith("select", ast.NameQuote(0).WithBareHash(true)), `select`},
+		{"bare reserved word with style", ast.QuoteNameWith("share", ast.NameQuoteOf('`').WithBareHash(true)), `share`},
+		{"bare flag keeps content quoting", ast.QuoteNameWith("a b", ast.NameQuote(0).WithBareHash(true)), `"a b"`},
+		{"whole backtick path", ast.QuoteQualifiedNameWith("proj.ds.t", ast.QuotedName('`').WithWhole()), "`proj.ds.t`"},
+		{"whole path without flag splits", ast.QuoteQualifiedNameWith("proj.ds.t", ast.QuotedName('`')), "proj.ds.`t`"},
 		{"qualified bare hash", ast.QuoteQualifiedNameWith("s.tab#1", ast.NameQuote(0).WithBareHash(true)), "s.tab#1"},
 	}
 	for _, tc := range tests {

@@ -610,7 +610,7 @@ func (p *Parser) pushSelectColumns() error {
 						return p.expectedError("alias name after AS")
 					}
 					alias = p.currentToken.Token.Value
-					aliasQuote = p.currentNameQuote()
+					aliasQuote = p.aliasNameQuote()
 					p.advance()
 				}
 				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
@@ -623,7 +623,7 @@ func (p *Parser) pushSelectColumns() error {
 				allowAlias := !isIdent || (isIdent && ident.Table == "" && p.isOraclePseudoColumn2(ident.Name)) || p.isQuotedIdentifierToken()
 				if allowAlias {
 					alias := p.currentToken.Token.Value
-					aliasQuote := p.currentNameQuote()
+					aliasQuote := p.aliasNameQuote()
 					p.advance()
 					expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
 				}

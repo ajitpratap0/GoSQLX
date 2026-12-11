@@ -76,7 +76,8 @@ func TestFormatSQL_AllowsHarmlessQuotes(t *testing.T) {
 		{name: "sqlserver bracket kept quoted", dialect: "sqlserver", in: "SELECT [Mixed Name] FROM t", want: "SELECT [Mixed Name] FROM t"},
 		{name: "oracle uppercase quoted", dialect: "oracle", in: `SELECT "ABC" FROM t`, want: "SELECT ABC FROM t"},
 		{name: "string literal kept", in: "SELECT a FROM t WHERE b = 'it''s'", want: "SELECT a FROM t WHERE b = 'it''s'"},
-		{name: "mysql escaped literal", dialect: "mysql", in: `SELECT 'a\nb'`, want: `SELECT 'a\nb'`},
+		{name: "mysql escaped literal", dialect: "mysql", in: `SELECT 'a\nb'`, want: "SELECT 'a\nb'"},
+		{name: "mysql escaped backslash", dialect: "mysql", in: `SELECT 'a\\b'`, want: `SELECT 'a\\b'`},
 		{name: "mysql adjacent literals", dialect: "mysql", in: "SELECT 'a' 'b'", want: "SELECT 'ab'"},
 		{name: "postgresql adjacent literals", dialect: "postgresql", in: "SELECT 'a' 'b' || 'c'", want: "SELECT 'ab' || 'c'"},
 		{name: "mysql string alias", dialect: "mysql", in: "SELECT a AS 'alias with space', b AS 'plain', 'lit' FROM t", want: "SELECT a AS `alias with space`, b AS plain, 'lit' FROM t"},
@@ -206,15 +207,55 @@ func TestCheckMySQLDoubleQuotes(t *testing.T) {
 	}
 }
 
-// TestFormatSQL_MySQLDoubleQuotedString checks the end-to-end refusal of a
-// MySQL double-quoted string that the renderer would write bare.
+// TestFormatSQL_MySQLDoubleQuotedString checks that a MySQL double-quoted
+// string keeps its quotes instead of being written bare as a column reference
+// (the check in checkMySQLDoubleQuotes still refuses any output that drops
+// them).
 func TestFormatSQL_MySQLDoubleQuotedString(t *testing.T) {
-	for _, in := range []string{
-		`SELECT a FROM t WHERE name = "bob"`,
-		"SELECT \"abc\", `my col` FROM t",
+	for _, tc := range []struct{ in, want string }{
+		{`SELECT a FROM t WHERE name = "bob"`, `select a from t where name = "bob"`},
+		{"SELECT \"abc\", `my col` FROM t", "select \"abc\", `my col` from t"},
 	} {
-		if out, err := formatWith(in, CLIFormatterOptions{Compact: true, Dialect: "mysql"}); err == nil {
-			t.Errorf("formatSQL(%q, mysql) = %q, want an error", in, out)
+		out, err := formatWith(tc.in, CLIFormatterOptions{Compact: true, Dialect: "mysql"})
+		if err != nil {
+			t.Errorf("formatSQL(%q, mysql): %v", tc.in, err)
+			continue
+		}
+		if out != tc.want {
+			t.Errorf("formatSQL(%q, mysql) = %q, want %q", tc.in, out, tc.want)
+		}
+	}
+}
+
+// TestFormatSQL_MySQLKeywordAlias checks that a keyword written bare as an
+// alias stays bare: the renderer used to write it in ANSI double quotes,
+// which MySQL reads as a string, and the check refused the statement.
+func TestFormatSQL_MySQLKeywordAlias(t *testing.T) {
+	for _, d := range []string{"mysql", "mariadb"} {
+		for _, in := range []string{"SELECT a AS share FROM t", "SELECT 1 AS next"} {
+			out, err := formatWith(in, CLIFormatterOptions{Compact: true, Uppercase: true, Dialect: d})
+			if err != nil {
+				t.Errorf("formatSQL(%q, %s): %v", in, d, err)
+				continue
+			}
+			if out != strings.TrimSpace(in) {
+				t.Errorf("formatSQL(%q, %s) = %q, want it unchanged", in, d, out)
+			}
+		}
+	}
+}
+
+// TestCheckMySQLDoubleQuotesFirstOffender checks that the refusal names the
+// first offending token of the output, not one picked by map order.
+func TestCheckMySQLDoubleQuotesFirstOffender(t *testing.T) {
+	tok := func(v string, q rune) models.TokenWithSpan {
+		return models.TokenWithSpan{Token: models.Token{Type: models.TokenTypeIdentifier, Value: v, Quote: q}}
+	}
+	out := []models.TokenWithSpan{tok("alpha", '"'), tok("beta", '"'), tok("gamma", '"'), tok("delta", '"')}
+	for i := 0; i < 50; i++ {
+		err := checkMySQLDoubleQuotes(nil, out, "mysql")
+		if err == nil || !strings.Contains(err.Error(), `"alpha"`) {
+			t.Fatalf("err = %v, want it to name the first output token alpha", err)
 		}
 	}
 }

@@ -93,7 +93,12 @@ func (t *Tokenizer) handleEscapeSequence(buf *bytes.Buffer) error {
 		}
 	case sqldialect.StringEscapeDropUnknown:
 		return t.decodeDropUnknownEscape(buf, r, size)
-	default: // StringEscapeLenient
+	default: // StringEscapeLenient, StringEscapeBigQuery
+		if t.strEscape == sqldialect.StringEscapeBigQuery {
+			if done, err := t.decodeBigQueryEscape(buf, r, size); done || err != nil {
+				return err
+			}
+		}
 		switch r {
 		case '`', '/', '=':
 			// ClickHouse drops the backslash before these, as it does
@@ -136,6 +141,48 @@ func (t *Tokenizer) handleEscapeSequence(buf *bytes.Buffer) error {
 
 	t.pos.AdvanceRune(r, size)
 	return nil
+}
+
+// decodeBigQueryEscape decodes the escapes BigQuery adds to the Lenient set:
+// \uhhhh, \Uhhhhhhhh and three-digit octal \ooo. done is false when r starts
+// none of them (or the digits do not follow), leaving it to the Lenient
+// rules. A code point the formatter cannot write back (a surrogate, a value
+// above U+10FFFF, Ctrl-Z) is an error rather than a silently different
+// literal.
+func (t *Tokenizer) decodeBigQueryEscape(buf *bytes.Buffer, r rune, size int) (done bool, err error) {
+	switch {
+	case r == 'u' || r == 'U':
+		n := 4
+		if r == 'U' {
+			n = 8
+		}
+		v, ok := t.escapeHexDigits(n)
+		if !ok {
+			return false, nil
+		}
+		if !utf8.ValidRune(v) || v == 0 || t.controlUnrepresentable(v) {
+			return true, t.invalidEscape(r)
+		}
+		buf.WriteRune(v)
+		t.pos.Index += 1 + n
+		t.pos.Column += 1 + n
+		return true, nil
+	case r >= '0' && r <= '7':
+		in := t.input
+		i := t.pos.Index
+		if i+2 >= len(in) || !isOctalDigit(in[i+1]) || !isOctalDigit(in[i+2]) {
+			return false, nil
+		}
+		v := rune(in[i]-'0')<<6 | rune(in[i+1]-'0')<<3 | rune(in[i+2]-'0')
+		if v == 0 || v > 0xff || (v > 0x7f) || t.controlUnrepresentable(v) {
+			return true, t.invalidEscape(r)
+		}
+		buf.WriteByte(byte(v))
+		t.pos.Index += 3
+		t.pos.Column += 3
+		return true, nil
+	}
+	return false, nil
 }
 
 // decodeDropUnknownEscape decodes the escape after a backslash in the
@@ -244,7 +291,7 @@ func (t *Tokenizer) controlUnrepresentable(c rune) bool {
 		return false
 	case sqldialect.StringEscapeNone:
 		return c == 0
-	case sqldialect.StringEscapeLenient:
+	case sqldialect.StringEscapeLenient, sqldialect.StringEscapeBigQuery:
 		return c == 0x1a
 	default:
 		return c == 0 || c == 0x1a

@@ -52,6 +52,19 @@ func (p *Parser) currentNameQuote() ast.NameQuote {
 	return p.appendNamePart(0)
 }
 
+// aliasNameQuote is currentNameQuote for a select-item alias. An alias that
+// is a reserved word and was written bare (AS share) is marked as written
+// bare, so the formatter writes it bare again instead of quoting it with
+// delimiters the dialect reads differently (ANSI quotes are a string in MySQL
+// and a different, lower-case name in Snowflake).
+func (p *Parser) aliasNameQuote() ast.NameQuote {
+	q := p.currentNameQuote()
+	if q == 0 && p.currentIdentQuote() == 0 && ast.IsReservedNameWord(p.currentToken.Token.Value) {
+		q = q.WithBareHash(true)
+	}
+	return q
+}
+
 // appendNamePart returns q extended by the current token as the next part of
 // a dotted name (see ast.NameQuote.AppendPart).
 func (p *Parser) appendNamePart(q ast.NameQuote) ast.NameQuote {
@@ -110,6 +123,9 @@ func (p *Parser) parseQualifiedNameWithTableRules(table bool) (string, ast.NameQ
 	}
 	p.advance()
 	if !p.isType(models.TokenTypePeriod) {
+		if q.Part(0) && strings.IndexByte(first, '.') >= 0 {
+			q = q.WithWhole() // `project.dataset.table`: one delimited token
+		}
 		return first, q, nil // a one-part name
 	}
 	var parts [maxQualifiedNameParts]string
@@ -215,4 +231,16 @@ func (p *Parser) recordUnicodeIdentifiers(tree *ast.AST, start, end int) {
 		tree.UnicodeIdentifiers = make(map[int][]ast.UnicodeIdentifierSpelling)
 	}
 	tree.UnicodeIdentifiers[len(tree.Statements)-1] = names
+}
+
+// doubleQuoteMayBeString reports whether the dialect can read a lone
+// double-quoted token as a string literal: MySQL and MariaDB (unless
+// ANSI_QUOTES is set), SQLite (its double-quoted string fallback) and
+// BigQuery. The formatter keeps the quotes of such a token.
+func (p *Parser) doubleQuoteMayBeString() bool {
+	switch keywords.SQLDialect(p.dialect) {
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLite, keywords.DialectBigQuery:
+		return true
+	}
+	return false
 }

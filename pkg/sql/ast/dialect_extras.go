@@ -27,6 +27,13 @@ type LiteralExtras struct {
 	// without doubling backslashes or turning line breaks into escapes.
 	// Only meaningful when Type is STRING.
 	RawBackslash bool
+	// RawControl is set on a string literal from MySQL or MariaDB. A line
+	// break inside it is written as the character itself, not as \n or \r:
+	// the escape reads back as two characters under NO_BACKSLASH_ESCAPES,
+	// while the raw character is valid with or without it. Backslashes are
+	// still doubled. Only meaningful when Type is STRING and RawBackslash is
+	// false; it is not part of the JSON form.
+	RawControl bool
 }
 
 // FunctionExtras holds dialect aggregate clauses.
@@ -42,8 +49,16 @@ type BinaryExtras struct {
 	Escape Expression
 }
 
-// rawLiteralExtras is immutable. Its address never escapes through an accessor.
-var rawLiteralExtras = LiteralExtras{RawBackslash: true}
+// rawLiteralExtras and mysqlLiteralExtras are immutable. Their addresses
+// never escape through an accessor.
+var (
+	rawLiteralExtras   = LiteralExtras{RawBackslash: true}
+	mysqlLiteralExtras = LiteralExtras{RawControl: true}
+)
+
+func (n *LiteralValue) sharedExtras() bool {
+	return n.extras == &rawLiteralExtras || n.extras == &mysqlLiteralExtras
+}
 
 // DialectExtras returns a copy of the literal's string metadata. Mutating the
 // returned value cannot affect this literal or another literal.
@@ -60,24 +75,47 @@ func (n *LiteralValue) EnsureExtras() *LiteralExtras {
 	if n.extras == nil {
 		n.extras = &LiteralExtras{}
 	}
-	if n.extras == &rawLiteralExtras {
+	if n.sharedExtras() {
 		x := *n.extras
 		n.extras = &x
 	}
 	return n.extras
 }
 
+// setSharedExtras points n at shared immutable metadata for a literal with
+// no prefix, or at none when both flags are off.
+func (n *LiteralValue) setSharedExtras(raw, control bool) {
+	switch {
+	case raw && control:
+		n.extras = &LiteralExtras{RawBackslash: true, RawControl: true}
+	case raw:
+		n.extras = &rawLiteralExtras
+	case control:
+		n.extras = &mysqlLiteralExtras
+	default:
+		n.extras = nil
+	}
+}
+
 // SetRawBackslash records the string escape mode without allocating metadata
 // for a prefix-free literal. Prefixes continue to use private mutable storage.
 func (n *LiteralValue) SetRawBackslash(raw bool) {
-	if n.extras == nil || n.extras == &rawLiteralExtras {
-		n.extras = nil
-		if raw {
-			n.extras = &rawLiteralExtras
-		}
+	if n.extras == nil || n.sharedExtras() {
+		n.setSharedExtras(raw, n.extras != nil && n.extras.RawControl)
 		return
 	}
 	n.extras.RawBackslash = raw
+}
+
+// SetRawControl records whether line breaks in the literal are written as
+// the characters themselves (see LiteralExtras.RawControl) without allocating
+// metadata for a prefix-free literal.
+func (n *LiteralValue) SetRawControl(on bool) {
+	if n.extras == nil || n.sharedExtras() {
+		n.setSharedExtras(n.extras != nil && n.extras.RawBackslash, on)
+		return
+	}
+	n.extras.RawControl = on
 }
 
 // DialectExtras returns a copy of the optional dialect metadata, or a zero

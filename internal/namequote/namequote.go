@@ -30,7 +30,7 @@ func MustStayQuoted(name string, d keywords.SQLDialect) bool {
 	// TOP is a dialect keyword, absent from the tokenizer's global keyword map.
 	return (dialect.Parse(string(d)) == dialect.SQLServer && isTOP(name)) ||
 		ast.DelimitedNameMustStayQuoted(name, Fold(d)) || tokenizer.IsKeyword(name) ||
-		isContextualKeywordName(name)
+		isContextualKeywordName(name) || IsEngineReserved(name, d)
 }
 
 // contextualKeywordNames lists, in upper case, words the tokenizer reads as

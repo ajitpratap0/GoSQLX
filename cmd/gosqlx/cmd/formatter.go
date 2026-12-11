@@ -585,8 +585,13 @@ func checkMySQLDoubleQuotes(input, output []models.TokenWithSpan, dialect string
 		}
 		pool[t.Token.Value]--
 	}
-	for v, n := range pool {
-		if n > 0 {
+	// Report the first offending name by its position in the output, so the
+	// message does not depend on map iteration order.
+	for _, t := range output {
+		if t.Token.Quote != '"' {
+			continue
+		}
+		if v := t.Token.Value; pool[v] > 0 {
 			return fmt.Errorf("formatted output writes %q in ANSI double quotes, which %s reads as a string unless ANSI_QUOTES is set (formatter limitation; input left unchanged)", v, dialect)
 		}
 	}

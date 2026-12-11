@@ -305,6 +305,13 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			identQuotes = p.appendNamePartQuoted(0, identQuote)
 		}
 		p.advance()
+		if identQuote == '"' && !p.isType(models.TokenTypePeriod) && !p.isType(models.TokenTypeLParen) && p.doubleQuoteMayBeString() {
+			// "gold" alone, as a value: in these dialects a double-quoted token
+			// is a string unless a column of that name exists (SQLite) or
+			// ANSI_QUOTES is set (MySQL), so writing it bare would turn the
+			// string into a column reference.
+			identQuotes = identQuotes.WithPart(0).WithStyle('"')
+		}
 
 		// Check for function call (identifier followed by parentheses)
 		if p.isType(models.TokenTypeLParen) {

@@ -116,9 +116,12 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 	}
 	buf.WriteString(l.safeStringPrefix())
 	buf.WriteByte('\'')
-	if l.DialectExtras().RawBackslash {
+	switch x := l.DialectExtras(); {
+	case x.RawBackslash:
 		writeRawStringLiteral(buf, text)
-	} else {
+	case x.RawControl:
+		writeEscapedStringLiteralKeepLines(buf, text)
+	default:
 		writeEscapedStringLiteral(buf, text)
 	}
 	buf.WriteByte('\'')
@@ -158,6 +161,29 @@ func writeEscapedEStringLiteral(buf *bytes.Buffer, s string) {
 			buf.WriteString(`\r`)
 		case '\t':
 			buf.WriteString(`\t`)
+		default:
+			buf.WriteRune(r)
+		}
+	}
+}
+
+// writeEscapedStringLiteralKeepLines escapes s like writeEscapedStringLiteral
+// but writes line feeds and carriage returns as they are. The backslash
+// escape for them reads back as two characters under MySQL's
+// NO_BACKSLASH_ESCAPES, the raw character is valid in both modes. NUL and
+// Ctrl-Z stay escaped: a raw NUL truncates the statement in C-string APIs and
+// a raw Ctrl-Z ends a file on Windows.
+func writeEscapedStringLiteralKeepLines(buf *bytes.Buffer, s string) {
+	for _, r := range s {
+		switch r {
+		case '\'':
+			buf.WriteString("''")
+		case '\\':
+			buf.WriteString(`\\`)
+		case '\x00':
+			buf.WriteString(`\0`)
+		case '\x1a':
+			buf.WriteString(`\Z`)
 		default:
 			buf.WriteRune(r)
 		}

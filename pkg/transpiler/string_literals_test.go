@@ -97,7 +97,7 @@ func TestTranspileStringLiteralsKeepValue(t *testing.T) {
 			want: `SELECT * FROM t WHERE a = 'x\\''' AND b = ' OR 1=1 -- '`,
 		},
 		{name: "pg path to mysql", from: pg, to: my, sql: `SELECT 'C:\dir', 'x\.y' FROM t`, want: `SELECT 'C:\\dir', 'x\\.y' FROM t`},
-		{name: "pg E-string to mysql", from: pg, to: my, sql: `SELECT E'a\nb\\c\'d'`, want: `SELECT 'a\nb\\c''d'`},
+		{name: "pg E-string to mysql", from: pg, to: my, sql: `SELECT E'a\nb\\c\'d'`, want: "SELECT 'a\nb\\\\c''d'"},
 		{name: "pg regex in where to mysql", from: pg, to: my, sql: `SELECT a FROM t WHERE b LIKE '50\%' AND c = 'it''s'`},
 		{name: "pg update to mysql", from: pg, to: my, sql: `UPDATE t SET a = 'C:\x' WHERE b IN ('p\q', 'r')`},
 		{name: "pg insert to mysql", from: pg, to: my, sql: `INSERT INTO t (a) VALUES ('a\b'), ('c''d')`},

@@ -1,0 +1,5 @@
+- Fix LSP protocol correctness.
+  - A burst of `didChange` (or any other) notifications is no longer dropped by the request rate limiter, which left the document stale. Only requests are rate limited, and they are answered with a JSON-RPC error.
+  - Diagnostic, symbol and code-action columns are UTF-16 code units rather than byte offsets, so `SELECT '😀' x y FROM t` underlines `y`.
+  - The `Content-Length` header name is matched case-insensitively (`content-length: 42` works).
+  - A negative hover, completion or signature-help position returns an empty result instead of a `-32603` internal error.

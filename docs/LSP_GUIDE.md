@@ -485,6 +485,14 @@ The server logs malformed `Content-Length` headers and invalid JSON, then
 continues processing subsequent well-framed messages. Invalid input does not
 require restarting the server.
 
+The `Content-Length` header name is matched case-insensitively. Only
+requests are rate limited (answered with a JSON-RPC error); notifications such
+as `didChange` are never dropped. Diagnostic, symbol and code-action columns
+are UTF-16 code units. A negative hover, completion or signature-help position
+returns an empty result. `documentSymbol` `detail` for statements without a
+dedicated label is the statement kind (for example `BEGIN TRY`), never a Go
+type name.
+
 Incremental `textDocument/didChange` ranges use UTF-16 positions. Negative
 positions are rejected; positions beyond a line or the document are clamped
 to its end, and reversed ranges have their endpoints swapped. The server

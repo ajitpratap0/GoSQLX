@@ -538,6 +538,12 @@ func createDiagnosticFromError(content string, lines []string, err error, defaul
 		}
 	}
 
+	// char/endChar are byte offsets; LSP positions are UTF-16 code units.
+	if line < len(lines) {
+		char = byteColToUTF16(lines[line], char)
+		endChar = byteColToUTF16(lines[line], endChar)
+	}
+
 	return Diagnostic{
 		Range: Range{
 			Start: Position{Line: line, Character: char},
@@ -805,7 +811,7 @@ func (h *Handler) handleFormatting(params json.RawMessage) ([]TextEdit, error) {
 
 	// Calculate the full document range
 	endLine := strings.Count(content, "\n")
-	endChar := len(content) - (strings.LastIndexByte(content, '\n') + 1)
+	endChar := utf16Len(content[strings.LastIndexByte(content, '\n')+1:])
 
 	return []TextEdit{
 		{
@@ -1293,8 +1299,9 @@ func locationToPosition(loc models.Location, lines []string) Position {
 	if char < 0 {
 		char = 0
 	}
-	if line < len(lines) && char > len(lines[line]) {
-		char = len(lines[line])
+	if line < len(lines) {
+		// Parser columns are byte offsets; LSP characters are UTF-16 units.
+		char = byteColToUTF16(lines[line], char)
 	}
 	return Position{Line: line, Character: char}
 }
@@ -1307,9 +1314,9 @@ func statementRange(start, end models.Location, lines []string) Range {
 func (h *Handler) extractStatementSymbol(stmt ast.Statement, index int, lines []string, span Range) *DocumentSymbol {
 	name, detail, kind := statementSymbolInfo(stmt, index)
 	selectionEnd := span.Start
-	selectionEnd.Character += len(name)
-	if selectionEnd.Line < len(lines) && selectionEnd.Character > len(lines[selectionEnd.Line]) {
-		selectionEnd.Character = len(lines[selectionEnd.Line])
+	selectionEnd.Character += utf16Len(name)
+	if selectionEnd.Line < len(lines) && selectionEnd.Character > utf16Len(lines[selectionEnd.Line]) {
+		selectionEnd.Character = utf16Len(lines[selectionEnd.Line])
 	}
 	if span.End.Line < selectionEnd.Line || (span.End.Line == selectionEnd.Line && span.End.Character < selectionEnd.Character) {
 		selectionEnd = span.End
@@ -1461,7 +1468,12 @@ func statementSymbolInfo(stmt ast.Statement, index int) (name, detail string, ki
 		name = fmt.Sprintf("WITH #%d", n)
 		kind = SymbolMethod
 	default:
-		detail = fmt.Sprintf("%T", stmt)
+		// Show the statement kind (BEGIN, BEGIN TRY, IF, ...), never a Go
+		// type name.
+		detail = ast.StatementKind(stmt)
+		if detail == "" {
+			detail = "Statement"
+		}
 		name = fmt.Sprintf("Statement #%d", n)
 		kind = SymbolVariable
 	}
@@ -1537,14 +1549,15 @@ func (h *Handler) handleSignatureHelp(params json.RawMessage) (*SignatureHelp, e
 // functionAtPosition finds the function name and parameter index at a position.
 // lines is the document split on "\n" (Document.Lines) and is not modified.
 func functionAtPosition(lines []string, pos Position) (string, int) {
-	if pos.Line >= len(lines) {
+	if pos.Line < 0 || pos.Character < 0 || pos.Line >= len(lines) {
 		return "", 0
 	}
 
 	line := lines[pos.Line]
-	if pos.Character > len(line) {
+	if pos.Character > utf16Len(line) {
 		return "", 0
 	}
+	pos.Character = utf16ColToByte(line, pos.Character)
 
 	// Look backwards for opening parenthesis to find function name
 	parenCount := 0
@@ -1838,8 +1851,8 @@ func (h *Handler) getCodeActionsForDiagnostic(uri string, diag Diagnostic) []Cod
 			lines := doc.Lines
 			if diag.Range.Start.Line < len(lines) {
 				line := lines[diag.Range.Start.Line]
-				start := diag.Range.Start.Character
-				end := diag.Range.End.Character
+				start := utf16ColToByte(line, diag.Range.Start.Character)
+				end := utf16ColToByte(line, diag.Range.End.Character)
 				if start < len(line) && end <= len(line) && start < end {
 					word := line[start:end]
 					upper := strings.ToUpper(word)

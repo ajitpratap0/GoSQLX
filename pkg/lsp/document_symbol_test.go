@@ -44,7 +44,7 @@ func TestDocumentSymbolExactRanges(t *testing.T) {
 		ranges, selections []Range
 	}{
 		{"positionless", "", "SELECT a FROM t1;\nDROP TABLE t2;\nTRUNCATE TABLE t4;", []Range{{Position{0, 0}, Position{0, 17}}, {Position{1, 0}, Position{1, 14}}, {Position{2, 0}, Position{2, 18}}}, []Range{{Position{0, 0}, Position{0, 14}}, {Position{1, 0}, Position{1, 13}}, {Position{2, 0}, Position{2, 11}}}},
-		{"same line unicode", "", "SELECT 'é' AS a FROM t1; DROP TABLE t2;", []Range{{Position{0, 0}, Position{0, 25}}, {Position{0, 26}, Position{0, 40}}}, []Range{{Position{0, 0}, Position{0, 14}}, {Position{0, 26}, Position{0, 39}}}},
+		{"same line unicode", "", "SELECT 'é' AS a FROM t1; DROP TABLE t2;", []Range{{Position{0, 0}, Position{0, 24}}, {Position{0, 25}, Position{0, 39}}}, []Range{{Position{0, 0}, Position{0, 14}}, {Position{0, 25}, Position{0, 38}}}},
 		{"comments multiline", "", "-- lead\nSELECT a\nFROM t;\n-- gap\nDROP TABLE t", []Range{{Position{1, 0}, Position{2, 7}}, {Position{4, 0}, Position{4, 12}}}, []Range{{Position{1, 0}, Position{1, 8}}, {Position{4, 0}, Position{4, 12}}}},
 		{"crlf trailing blanks", "", "DROP TABLE t;\r\n\r\n", []Range{{Position{0, 0}, Position{0, 13}}}, []Range{{Position{0, 0}, Position{0, 12}}}},
 		{"ddl and dml", "", "CREATE TABLE t (id INT);\nINSERT INTO t VALUES (1);\nALTER TABLE t ADD c INT;\nUPDATE t SET c = 1;\nCREATE INDEX ix ON t (id);", []Range{{Position{0, 0}, Position{0, 24}}, {Position{1, 0}, Position{1, 25}}, {Position{2, 0}, Position{2, 24}}, {Position{3, 0}, Position{3, 19}}, {Position{4, 0}, Position{4, 26}}}, []Range{{Position{0, 0}, Position{0, 14}}, {Position{1, 0}, Position{1, 13}}, {Position{2, 0}, Position{2, 7}}, {Position{3, 0}, Position{3, 8}}, {Position{4, 0}, Position{4, 15}}}},

@@ -25,13 +25,16 @@ import (
 
 	mcpmcp "github.com/mark3labs/mcp-go/mcp"
 
+	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/security"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 // ---------------------------------------------------------------------------
@@ -49,31 +52,111 @@ func validateSQLInternal(sql, dialect string) (map[string]any, error) {
 		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
 	}
 
-	if dialect != "" {
-		_, err := gosqlx.ParseWithDialect(sql, sqlkeywords.SQLDialect(dialect))
-		if err != nil {
-			return map[string]any{
-				"valid":   false,
-				"dialect": dialect,
-				"error":   err.Error(),
-			}, nil
-		}
-		return map[string]any{
-			"valid":   true,
-			"dialect": dialect,
-		}, nil
+	resolved, err := resolveDialect(dialect)
+	if err != nil {
+		return nil, err
 	}
 
-	err := gosqlx.Validate(sql)
+	// Empty, whitespace-only and comment-only input has no statements. It is
+	// valid (the same policy as the linter and CLI), not a positionless E2005.
+	if !hasStatementTokens(sql, resolved) {
+		out := map[string]any{"valid": true, "statement_count": 0}
+		if resolved != "" {
+			out["dialect"] = string(resolved)
+		}
+		return out, nil
+	}
+
+	var tree *ast.AST
+	if resolved != "" {
+		tree, err = gosqlx.ParseWithDialect(sql, resolved)
+	} else {
+		tree, err = gosqlx.Parse(sql)
+	}
 	if err != nil {
-		return map[string]any{
+		out := map[string]any{
 			"valid": false,
 			"error": err.Error(),
-		}, nil
+		}
+		if resolved != "" {
+			out["dialect"] = string(resolved)
+		}
+		return out, nil
 	}
-	return map[string]any{
-		"valid": true,
-	}, nil
+
+	out := map[string]any{"valid": true, "statement_count": countStatements(tree)}
+	if resolved != "" {
+		out["dialect"] = string(resolved)
+	}
+	return out, nil
+}
+
+// hasStatementTokens reports whether sql tokenizes to anything besides
+// comments, whitespace and the end-of-input marker. Tokenizer errors count as
+// content so the parser reports them with a position.
+func hasStatementTokens(sql string, dialect sqlkeywords.SQLDialect) bool {
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	if dialect != "" {
+		tkz.SetDialect(dialect)
+	}
+	tokens, err := tokscratch.String(tkz, sql)
+	if err != nil {
+		return true
+	}
+	for i := range tokens {
+		if tokens[i].Token.Type != models.TokenTypeEOF {
+			return true
+		}
+	}
+	return false
+}
+
+// countStatements counts the statements of tree, excluding GO batch
+// separators, which are client directives.
+func countStatements(tree *ast.AST) int {
+	n := 0
+	for _, stmt := range tree.Statements {
+		if _, ok := stmt.(*ast.BatchSeparator); ok {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+// dialectAliases maps the alternative names users commonly type to canonical
+// dialect names, matching the `gosqlx` CLI.
+var dialectAliases = map[string]string{
+	"postgres":   "postgresql",
+	"pg":         "postgresql",
+	"mssql":      "sqlserver",
+	"tsql":       "sqlserver",
+	"sql-server": "sqlserver",
+	"sqlite3":    "sqlite",
+}
+
+// resolveDialect normalizes the optional dialect argument: it is trimmed,
+// lower-cased and alias-resolved, and an unknown name is an error listing the
+// supported dialects. The empty string means the default pipeline.
+func resolveDialect(name string) (sqlkeywords.SQLDialect, error) {
+	canon := strings.ToLower(strings.TrimSpace(name))
+	if alias, ok := dialectAliases[canon]; ok {
+		canon = alias
+	}
+	if !sqlkeywords.IsValidDialect(canon) {
+		return "", fmt.Errorf("unsupported dialect %q: supported dialects are %s", name, strings.Join(supportedDialects, ", "))
+	}
+	return sqlkeywords.SQLDialect(canon), nil
+}
+
+// parseForDialect parses sql with the default pipeline (dialect "") or the
+// named dialect.
+func parseForDialect(sql string, dialect sqlkeywords.SQLDialect) (*ast.AST, error) {
+	if dialect == "" {
+		return gosqlx.Parse(sql)
+	}
+	return gosqlx.ParseWithDialect(sql, dialect)
 }
 
 // formatSQLInternal formats a SQL string using the provided options.
@@ -233,14 +316,11 @@ func parseSQLInternal(sql, dialect string) (map[string]any, error) {
 		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
 	}
 
-	var tree *ast.AST
-	var err error
-	if dialect == "" {
-		tree, err = gosqlx.Parse(sql)
-	} else {
-		// ParseWithDialect validates against keywords.IsValidDialect, as validate_sql does.
-		tree, err = gosqlx.ParseWithDialect(sql, sqlkeywords.SQLDialect(dialect))
+	resolved, err := resolveDialect(dialect)
+	if err != nil {
+		return nil, err
 	}
+	tree, err := parseForDialect(sql, resolved)
 	if err != nil {
 		return nil, fmt.Errorf("parse failed: %w", err)
 	}
@@ -260,12 +340,16 @@ func parseSQLInternal(sql, dialect string) (map[string]any, error) {
 }
 
 // extractMetadataInternal parses a SQL string and extracts tables, columns, and functions.
-func extractMetadataInternal(sql string) (map[string]any, error) {
+func extractMetadataInternal(sql, dialect string) (map[string]any, error) {
 	if sql == "" {
 		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
 	}
 
-	tree, err := gosqlx.Parse(sql)
+	resolved, err := resolveDialect(dialect)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := parseForDialect(sql, resolved)
 	if err != nil {
 		return nil, fmt.Errorf("parse failed: %w", err)
 	}
@@ -326,12 +410,20 @@ func securityScanInternal(sql string) (map[string]any, error) {
 }
 
 // lintSQLInternal runs the full linter rule set against a SQL string.
-func lintSQLInternal(sql string) (map[string]any, error) {
+func lintSQLInternal(sql, dialect string) (map[string]any, error) {
 	if sql == "" {
 		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
 	}
 
-	result := newFullLinter().LintString(sql, "<mcp>")
+	resolved, err := resolveDialect(dialect)
+	if err != nil {
+		return nil, err
+	}
+	l := newFullLinter()
+	if resolved != "" {
+		l.SetDialect(resolved)
+	}
+	result := l.LintString(sql, "<mcp>")
 
 	violations := make([]map[string]any, 0, len(result.Violations))
 	for _, v := range result.Violations {
@@ -570,7 +662,11 @@ func handleExtractMetadata(ctx context.Context, req mcpmcp.CallToolRequest) (*mc
 	if errRes != nil {
 		return errRes, nil
 	}
-	return toolOutcome(extractMetadataInternal(sql))
+	dialect, err := optionalString(req, "dialect", "")
+	if err != nil {
+		return mcpmcp.NewToolResultError(err.Error()), nil
+	}
+	return toolOutcome(extractMetadataInternal(sql, dialect))
 }
 
 // handleSecurityScan is the MCP tool handler for "security_scan".
@@ -588,7 +684,11 @@ func handleLintSQL(ctx context.Context, req mcpmcp.CallToolRequest) (*mcpmcp.Cal
 	if errRes != nil {
 		return errRes, nil
 	}
-	return toolOutcome(lintSQLInternal(sql))
+	dialect, err := optionalString(req, "dialect", "")
+	if err != nil {
+		return mcpmcp.NewToolResultError(err.Error()), nil
+	}
+	return toolOutcome(lintSQLInternal(sql, dialect))
 }
 
 // handleAnalyzeSQL is the MCP tool handler for "analyze_sql".
@@ -597,6 +697,13 @@ func handleAnalyzeSQL(ctx context.Context, req mcpmcp.CallToolRequest) (*mcpmcp.
 	sql, errRes := sqlArg(req)
 	if errRes != nil {
 		return errRes, nil
+	}
+	dialect, err := optionalString(req, "dialect", "")
+	if err != nil {
+		return mcpmcp.NewToolResultError(err.Error()), nil
+	}
+	if _, err := resolveDialect(dialect); err != nil {
+		return mcpmcp.NewToolResultError(err.Error()), nil
 	}
 
 	type namedResult struct {
@@ -609,11 +716,11 @@ func handleAnalyzeSQL(ctx context.Context, req mcpmcp.CallToolRequest) (*mcpmcp.
 		name string
 		fn   func() (map[string]any, error)
 	}{
-		{"validate", func() (map[string]any, error) { return validateSQLInternal(sql, "") }},
-		{"parse", func() (map[string]any, error) { return parseSQLInternal(sql, "") }},
-		{"metadata", func() (map[string]any, error) { return extractMetadataInternal(sql) }},
+		{"validate", func() (map[string]any, error) { return validateSQLInternal(sql, dialect) }},
+		{"parse", func() (map[string]any, error) { return parseSQLInternal(sql, dialect) }},
+		{"metadata", func() (map[string]any, error) { return extractMetadataInternal(sql, dialect) }},
 		{"security", func() (map[string]any, error) { return securityScanInternal(sql) }},
-		{"lint", func() (map[string]any, error) { return lintSQLInternal(sql) }},
+		{"lint", func() (map[string]any, error) { return lintSQLInternal(sql, dialect) }},
 		{"format", func() (map[string]any, error) { return formatSQLInternal(sql, 2, false, false) }},
 	}
 

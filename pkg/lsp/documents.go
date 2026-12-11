@@ -394,6 +394,58 @@ func positionToOffset(lines []string, pos Position) int {
 	return offset + index
 }
 
+// byteColToUTF16 converts a byte offset within line to an LSP UTF-16 code unit
+// offset. Offsets beyond the line clamp to its end; negative offsets are zero.
+func byteColToUTF16(line string, col int) int {
+	if col <= 0 {
+		return 0
+	}
+	if col > len(line) {
+		col = len(line)
+	}
+	units := 0
+	for i := 0; i < col; {
+		if line[i] < utf8.RuneSelf {
+			i++
+			units++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(line[i:])
+		i += size
+		units++
+		if r >= 0x10000 {
+			units++
+		}
+	}
+	return units
+}
+
+// utf16Len returns the length of s in UTF-16 code units.
+func utf16Len(s string) int { return byteColToUTF16(s, len(s)) }
+
+// utf16ColToByte converts an LSP UTF-16 offset within line to a byte offset,
+// clamping to the line. A position inside a surrogate pair rounds up.
+func utf16ColToByte(line string, col int) int {
+	if col <= 0 {
+		return 0
+	}
+	index, units := 0, 0
+	for index < len(line) && units < col {
+		if line[index] < utf8.RuneSelf {
+			index++
+			units++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(line[index:])
+		index += size
+		units++
+		if r >= 0x10000 {
+			units++
+		}
+	}
+	return index
+}
+
 // GetWordAtPosition returns the word at the given position.
 //
 // This method extracts the identifier or keyword at a specific cursor position,
@@ -425,20 +477,22 @@ func positionToOffset(lines []string, pos Position) int {
 // This method is safe for concurrent use as it operates on document fields
 // without modifying state.
 func (doc *Document) GetWordAtPosition(pos Position) string {
-	if pos.Line >= len(doc.Lines) {
+	if pos.Line < 0 || pos.Character < 0 || pos.Line >= len(doc.Lines) {
 		return ""
 	}
 
 	line := doc.Lines[pos.Line]
 	runes := []rune(line)
 
-	if pos.Character >= len(runes) {
+	// pos.Character counts UTF-16 code units; convert to a rune index.
+	charIdx := utf8.RuneCountInString(line[:utf16ColToByte(line, pos.Character)])
+	if charIdx >= len(runes) {
 		return ""
 	}
 
 	// Find word boundaries using rune indexing for UTF-8 safety
-	start := pos.Character
-	end := pos.Character
+	start := charIdx
+	end := charIdx
 
 	// Move start backwards to find word start
 	for start > 0 && isWordChar(runes[start-1]) {

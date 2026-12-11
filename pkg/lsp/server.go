@@ -320,8 +320,9 @@ func (s *Server) readMessage() (json.RawMessage, error) {
 			break
 		}
 
-		// Parse Content-Length header
-		if after, ok := strings.CutPrefix(line, "Content-Length:"); ok {
+		// Parse Content-Length header: the name is case-insensitive and
+		// whitespace may surround the colon (RFC 7230 field syntax).
+		if name, after, found := strings.Cut(line, ":"); found && strings.EqualFold(strings.TrimSpace(name), "Content-Length") {
 			value := strings.TrimSpace(after)
 			contentLength, err = strconv.Atoi(value)
 			if err != nil {
@@ -376,16 +377,6 @@ func (s *Server) handleMessageWithRecovery(msg json.RawMessage, handle func(json
 }
 
 func (s *Server) dispatchMessage(msg json.RawMessage) {
-	// Enforce rate limiting
-	if !s.checkRateLimit() {
-		// For requests with IDs, send rate limit error response
-		var req Request
-		if err := json.Unmarshal(msg, &req); err == nil && req.ID != nil {
-			s.sendError(req.ID, RequestCancelled, "rate limit exceeded")
-		}
-		return
-	}
-
 	// Validate message is not empty or too small to be valid JSON-RPC
 	if len(msg) < 2 {
 		s.logger.Printf("Invalid message: too short (%d bytes)", len(msg))
@@ -396,8 +387,25 @@ func (s *Server) dispatchMessage(msg json.RawMessage) {
 	var req Request
 	if err := json.Unmarshal(msg, &req); err != nil {
 		s.logger.Printf("Failed to parse message: %v", err)
+		if !s.checkRateLimit() {
+			var partial struct {
+				ID any `json:"id"`
+			}
+			if json.Unmarshal(msg, &partial) == nil && partial.ID != nil {
+				s.sendError(partial.ID, RequestCancelled, "rate limit exceeded")
+			}
+			return
+		}
 		// Try to extract ID for error response even with malformed JSON
 		s.handleMalformedRequest(msg, err)
+		return
+	}
+
+	// Rate limit requests only. Notifications (didOpen/didChange/didClose/
+	// didSave, ...) cannot be answered, so dropping one would silently leave
+	// the document stale; they are cheap to apply and are never limited.
+	if req.ID != nil && req.Method != "" && !s.checkRateLimit() {
+		s.sendError(req.ID, RequestCancelled, "rate limit exceeded")
 		return
 	}
 

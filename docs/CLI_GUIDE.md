@@ -785,6 +785,13 @@ An inline query is detected by the same rules as the other commands (see [Input 
 Parse SQL in one dialect and write it for another, applying the rewrite rules
 registered for that pair. The same engine backs `gosqlx.Transpile` in Go.
 
+Coverage is best-effort, but the result is fail-closed: `transpile` either
+translates a construct correctly or exits 1 with an error that names it. It
+never prints SQL that the target rejects or reads with a different meaning.
+The rewrite rules cover a subset of each dialect; for everything else the
+command checks the source tree against a table of dialect-specific constructs
+and then re-parses its own output with the target dialect's parser.
+
 #### Syntax
 
 ```bash
@@ -845,6 +852,47 @@ gosqlx transpile --from pg --to mysql "SELECT @ x, |/ y FROM t"
 
 gosqlx transpile --from mysql --to oracle "SELECT a ^ b FROM t"
 # Error: transpile: rewrite: the bitwise XOR operator ^ has no equivalent in oracle
+```
+
+#### What translates and what fails
+
+Translated, because the target has an exact equivalent:
+
+| Source | Construct | Written as |
+|--------|-----------|------------|
+| MySQL, MariaDB | `"text"` (a string unless `ANSI_QUOTES` is set) | `'text'` |
+| SQL Server | `'a' + 'b'`, `N'a' + col` (a `+` chain with a string literal) | `'a' \|\| 'b'`, or `CONCAT(...)` for MySQL and MariaDB |
+| SQL Server | `ISNULL(a, b)` | `COALESCE(a, b)` |
+| Oracle | `NVL(a, b)` | `COALESCE(a, b)` (kept for Snowflake and MariaDB) |
+| PostgreSQL | `ARRAY[1, 2]` | `[1, 2]` for ClickHouse and Snowflake |
+
+Refused with an error (exit code 1), unless the target dialect has the
+construct:
+
+- ClickHouse `FINAL`, `PREWHERE`, `SAMPLE`, `LIMIT .. BY`, `ARRAY JOIN`,
+  `SETTINGS`, `FORMAT`, `WITH FILL`.
+- MySQL and MariaDB `ON DUPLICATE KEY UPDATE`, `REPLACE`, `INSERT IGNORE`,
+  `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `ENGINE=`/`CHARSET=` table
+  options, `UNSIGNED`, `FOR SYSTEM_TIME`, sequences.
+- `RETURNING`, `ON CONFLICT`, `DISTINCT ON`, `ARRAY[...]`, `FOR UPDATE`, sequence
+  DDL and `||` concatenation for SQL Server, where they do not exist.
+- Oracle `(+)`, `ROWNUM`, `SYSDATE`, `CONNECT BY`, `DECODE`, `NVL2`, `:name` bind
+  variables.
+- SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
+  `GETDATE`, `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
+  functions.
+- Anything else the target dialect's parser rejects in the output; the error
+  quotes the first rejected text and its position in the output.
+
+```bash
+gosqlx transpile --from mysql --to postgres 'SELECT * FROM users WHERE name = "Bob"'
+# SELECT * FROM users WHERE name = 'Bob'
+
+gosqlx transpile --from sqlserver --to postgres "SELECT 'a' + 'b'"
+# SELECT 'a' || 'b'
+
+gosqlx transpile --from clickhouse --to postgres "SELECT user_id FROM events FINAL LIMIT 3"
+# Error: transpile: rewrite: ClickHouse FINAL is not supported in postgresql and has no safe equivalent (line 1, column 1)
 ```
 
 A SQL Server script with `GO` separators returns an error for any other target

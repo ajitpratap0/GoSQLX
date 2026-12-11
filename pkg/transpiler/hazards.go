@@ -1,0 +1,806 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package transpiler
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+
+	gerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
+	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
+)
+
+// UnsupportedConstructError reports a construct that Transpile cannot carry
+// to the target dialect: the target has no equivalent, or an equivalent exists
+// but no safe rewrite is registered. Transpile never emits SQL the target
+// rejects or reads differently, so it returns this error instead.
+//
+// Use errors.As to inspect it:
+//
+//	var uc *transpiler.UnsupportedConstructError
+//	if errors.As(err, &uc) { ... uc.Construct, uc.Target ... }
+type UnsupportedConstructError struct {
+	// Construct names the construct, for example "ClickHouse FINAL" or
+	// "ON DUPLICATE KEY UPDATE".
+	Construct string
+	// Pos is the construct's position in the source SQL (or, when Output is
+	// true, in the rendered output); the zero value means unknown. The
+	// position of a construct without its own location is that of the
+	// enclosing statement, clause or expression that has one.
+	Pos models.Location
+	// Target is the dialect that cannot represent the construct.
+	Target keywords.SQLDialect
+	// Output is true when the construct was found by re-parsing the rendered
+	// SQL with the target dialect's parser rather than in the source tree.
+	Output bool
+	// Hint suggests an alternative, when there is one.
+	Hint string
+	// Cause is the target parser error for an Output failure.
+	Cause error
+}
+
+// Error implements error.
+func (e *UnsupportedConstructError) Error() string {
+	var b strings.Builder
+	if e.Output {
+		fmt.Fprintf(&b, "the rendered SQL is not valid %s: %s", e.Target, e.Construct)
+		if e.Pos.Line > 0 {
+			fmt.Fprintf(&b, " (output line %d, column %d)", e.Pos.Line, e.Pos.Column)
+		}
+	} else {
+		fmt.Fprintf(&b, "%s is not supported in %s and has no safe equivalent", e.Construct, e.Target)
+		if e.Pos.Line > 0 {
+			fmt.Fprintf(&b, " (line %d, column %d)", e.Pos.Line, e.Pos.Column)
+		}
+	}
+	if e.Hint != "" {
+		b.WriteString("; ")
+		b.WriteString(e.Hint)
+	}
+	return b.String()
+}
+
+// Unwrap returns the target parser error of an Output failure.
+func (e *UnsupportedConstructError) Unwrap() error { return e.Cause }
+
+// dialects used by the support tables below.
+const (
+	dMySQL      = keywords.DialectMySQL
+	dMariaDB    = keywords.DialectMariaDB
+	dPostgres   = keywords.DialectPostgreSQL
+	dSQLite     = keywords.DialectSQLite
+	dSQLServer  = keywords.DialectSQLServer
+	dOracle     = keywords.DialectOracle
+	dSnowflake  = keywords.DialectSnowflake
+	dClickHouse = keywords.DialectClickHouse
+)
+
+// hazard describes a construct and the dialects that accept it. Every target
+// outside accepts is refused. The tables are the single list of what the
+// transpiler refuses; add a row, not a code path, to cover a new construct.
+type hazard struct {
+	name    string
+	accepts []keywords.SQLDialect
+	hint    string
+}
+
+func (h *hazard) allows(to keywords.SQLDialect) bool { return slices.Contains(h.accepts, to) }
+
+var (
+	hzFinal        = &hazard{name: "ClickHouse FINAL", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzPrewhere     = &hazard{name: "ClickHouse PREWHERE", accepts: []keywords.SQLDialect{dClickHouse}, hint: "use WHERE"}
+	hzSample       = &hazard{name: "ClickHouse SAMPLE", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzArrayJoin    = &hazard{name: "ClickHouse ARRAY JOIN", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzLimitBy      = &hazard{name: "ClickHouse LIMIT .. BY", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzSettings     = &hazard{name: "ClickHouse SETTINGS", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzFormat       = &hazard{name: "ClickHouse FORMAT", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzWithFill     = &hazard{name: "ClickHouse ORDER BY .. WITH FILL", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzInterpolate  = &hazard{name: "ClickHouse INTERPOLATE", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzInsertFunc   = &hazard{name: "ClickHouse INSERT INTO FUNCTION", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzTableHints   = &hazard{name: "SQL Server table hint (WITH (...))", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzQueryHints   = &hazard{name: "SQL Server OPTION (...) query hint", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzForOutput    = &hazard{name: "SQL Server FOR JSON / FOR XML", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzOutput       = &hazard{name: "SQL Server OUTPUT clause", accepts: []keywords.SQLDialect{dSQLServer}, hint: "use RETURNING where the target supports it"}
+	hzQualify      = &hazard{name: "QUALIFY", accepts: []keywords.SQLDialect{dSnowflake}, hint: "filter on the window function in an enclosing SELECT"}
+	hzConnectBy    = &hazard{name: "CONNECT BY / START WITH", accepts: []keywords.SQLDialect{dOracle, dMariaDB}, hint: "use WITH RECURSIVE"}
+	hzSiblings     = &hazard{name: "ORDER SIBLINGS BY", accepts: []keywords.SQLDialect{dOracle}}
+	hzOuterJoin    = &hazard{name: "Oracle outer join operator (+)", accepts: []keywords.SQLDialect{dOracle}, hint: "use LEFT/RIGHT JOIN"}
+	hzSysdate      = &hazard{name: "Oracle SYSDATE", accepts: []keywords.SQLDialect{dOracle}, hint: "use CURRENT_TIMESTAMP and check any date arithmetic: Oracle adds days as numbers"}
+	hzRownum       = &hazard{name: "Oracle ROWNUM", accepts: []keywords.SQLDialect{dOracle}, hint: "use a row limit or ROW_NUMBER()"}
+	hzDistinctOn   = &hazard{name: "DISTINCT ON", accepts: []keywords.SQLDialect{dPostgres}}
+	hzOnDuplicate  = &hazard{name: "ON DUPLICATE KEY UPDATE", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}, hint: "use ON CONFLICT or MERGE with an explicit conflict target"}
+	hzOnConflict   = &hazard{name: "ON CONFLICT", accepts: []keywords.SQLDialect{dPostgres, dSQLite}, hint: "use ON DUPLICATE KEY UPDATE or MERGE"}
+	hzReturning    = &hazard{name: "RETURNING", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dMariaDB}}
+	hzReturnNoInto = &hazard{name: "RETURNING without INTO", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dMariaDB}, hint: "Oracle requires RETURNING .. INTO"}
+	hzReplace      = &hazard{name: "REPLACE INTO", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dSQLite}}
+	hzDMLOrder     = &hazard{name: "ORDER BY / LIMIT in UPDATE or DELETE", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
+	hzSystemTime   = &hazard{name: "FOR SYSTEM_TIME", accepts: []keywords.SQLDialect{dMariaDB, dSQLServer}}
+	hzVersioning   = &hazard{name: "WITH SYSTEM VERSIONING / PERIOD FOR", accepts: []keywords.SQLDialect{dMariaDB}}
+	hzSequence     = &hazard{name: "sequence DDL", accepts: []keywords.SQLDialect{dPostgres, dSQLServer, dOracle, dMariaDB, dSnowflake}}
+	hzArrayCtor    = &hazard{name: "ARRAY[...] constructor", accepts: []keywords.SQLDialect{dPostgres}}
+	hzLocking      = &hazard{name: "FOR UPDATE / FOR SHARE locking clause", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dOracle}}
+	hzTableOptions = &hazard{name: "MySQL table option (ENGINE, CHARSET, ...)", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
+	hzUnsigned     = &hazard{name: "MySQL UNSIGNED / ZEROFILL / SIGNED type", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
+	hzPipesConcat  = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
+	hzColonParam   = &hazard{name: "named :parameter placeholder", accepts: []keywords.SQLDialect{dOracle, dSQLite, dSnowflake}}
+)
+
+// insertModifiers maps an INSERT/UPDATE/DELETE modifier keyword to its hazard.
+func modifierHazard(m string) *hazard {
+	switch strings.ToUpper(m) {
+	case "IGNORE", "LOW_PRIORITY", "HIGH_PRIORITY", "DELAYED", "QUICK":
+		return &hazard{name: "MySQL statement modifier " + strings.ToUpper(m), accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
+	case "OVERWRITE":
+		return &hazard{name: "INSERT OVERWRITE", accepts: []keywords.SQLDialect{dSnowflake}}
+	}
+	if strings.HasPrefix(strings.ToUpper(m), "OR ") {
+		return &hazard{name: "SQLite conflict clause INSERT " + strings.ToUpper(m), accepts: []keywords.SQLDialect{dSQLite}}
+	}
+	return nil
+}
+
+// funcHazards lists source-dialect functions that other dialects lack or read
+// differently, with the targets that spell them the same way. Functions with
+// a safe equivalent are translated instead (translateFunction). Names match
+// case-insensitively. argc is the required argument count, or -1 for any.
+var funcHazards = map[keywords.SQLDialect][]struct {
+	name    string
+	argc    int
+	accepts []keywords.SQLDialect
+}{
+	dOracle: {
+		{"DECODE", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
+		{"NVL2", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
+		{"SYSTIMESTAMP", -1, []keywords.SQLDialect{dOracle}},
+	},
+	dSQLServer: {
+		{"GETDATE", 0, []keywords.SQLDialect{dSQLServer}},
+		{"DATEADD", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
+		{"DATEPART", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
+		{"DATEDIFF", 3, []keywords.SQLDialect{dSQLServer, dSnowflake}},
+		{"DATENAME", -1, []keywords.SQLDialect{dSQLServer}},
+		{"CHARINDEX", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
+		{"LEN", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
+		{"NEWID", -1, []keywords.SQLDialect{dSQLServer}},
+		{"GETUTCDATE", -1, []keywords.SQLDialect{dSQLServer}},
+		{"SYSDATETIME", -1, []keywords.SQLDialect{dSQLServer}},
+	},
+}
+
+// hazardKnown reports whether d has a support table. Other targets (BigQuery,
+// Redshift, generic) are not checked.
+func hazardKnown(d keywords.SQLDialect) bool {
+	switch d {
+	case dMySQL, dMariaDB, dPostgres, dSQLite, dSQLServer, dOracle, dSnowflake, dClickHouse:
+		return true
+	}
+	return false
+}
+
+func mysqlFamily(d keywords.SQLDialect) bool { return d == dMySQL || d == dMariaDB }
+
+// hazardWalk is one pass over a statement. It visits every node reachable
+// through exported fields by reflection (like forEachLiteral) so a node held
+// by a field that Node.Children omits is still checked.
+type hazardWalk struct {
+	from, to  keywords.SQLDialect
+	translate bool // true: source-side rewrites; false: target-side checks
+	found     []*UnsupportedConstructError
+	changed   bool
+	concats   map[*ast.BinaryExpression]struct{}
+	seen      map[seenPtr]bool
+}
+
+func (w *hazardWalk) require(h *hazard, pos models.Location) {
+	if h == nil || h.allows(w.to) {
+		return
+	}
+	w.found = append(w.found, &UnsupportedConstructError{Construct: h.name, Pos: pos, Target: w.to, Hint: h.hint})
+}
+
+type hazardFrame struct {
+	v      reflect.Value
+	p      *reflplan.Plan
+	pos    models.Location
+	slotOK bool // an Identifier stored here is a value, not a name
+}
+
+var (
+	locationType = reflect.TypeFor[models.Location]()
+	exprType     = reflect.TypeFor[ast.Expression]()
+	posIndexMu   sync.Map // reflect.Type -> int (field index of Pos, or -1)
+	valueFields  = map[string]bool{
+		"SelectStatement.Columns": true, "SelectStatement.Where": true, "SelectStatement.Having": true,
+		"SelectStatement.GroupBy": true, "SelectStatement.PrewhereClause": true, "SelectStatement.Qualify": true,
+		"OrderByExpression.Expression": true, "InsertStatement.Values": true, "ReplaceStatement.Values": true,
+		"UpdateStatement.Where": true, "DeleteStatement.Where": true, "JoinClause.Condition": true,
+		"UpdateExpression.Value": true, "WindowSpec.PartitionBy": true,
+	}
+	exprOwnerMu sync.Map // reflect.Type -> bool
+)
+
+func posIndex(t reflect.Type) int {
+	if i, ok := posIndexMu.Load(t); ok {
+		if n, ok := i.(int); ok {
+			return n
+		}
+	}
+	idx := -1
+	if f, ok := t.FieldByName("Pos"); ok && f.Type == locationType && len(f.Index) == 1 {
+		idx = f.Index[0]
+	}
+	posIndexMu.Store(t, idx)
+	return idx
+}
+
+// isExprOwner reports whether t is an expression node: an Identifier stored
+// in one of its Expression fields is an operand, never a bare name.
+func isExprOwner(t reflect.Type) bool {
+	if b, ok := exprOwnerMu.Load(t); ok {
+		if v, ok := b.(bool); ok {
+			return v
+		}
+	}
+	v := reflect.PointerTo(t).Implements(exprType)
+	exprOwnerMu.Store(t, v)
+	return v
+}
+
+func (w *hazardWalk) run(root reflect.Value) {
+	w.seen = make(map[seenPtr]bool)
+	var small [64]hazardFrame
+	stack := append(small[:0], hazardFrame{v: root, p: reflplan.Of(root.Type())})
+	for len(stack) > 0 {
+		f := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		v := f.v
+		switch v.Kind() {
+		case reflect.Interface:
+			if v.IsNil() {
+				continue
+			}
+			e := v.Elem()
+			if w.translate && f.slotOK && v.CanSet() && e.Kind() == reflect.Pointer && !e.IsNil() {
+				if repl := w.replaceSlot(e); repl != nil {
+					v.Set(reflect.ValueOf(repl))
+					w.changed = true
+					continue
+				}
+			}
+			stack = append(stack, hazardFrame{v: e, p: reflplan.Of(e.Type()), pos: f.pos, slotOK: f.slotOK})
+		case reflect.Pointer:
+			if v.IsNil() {
+				continue
+			}
+			key := seenPtr{f.p.Type, v.Pointer()}
+			if w.seen[key] {
+				continue
+			}
+			w.seen[key] = true
+			stack = append(stack, hazardFrame{v: v.Elem(), p: f.p.Elem, pos: f.pos})
+		case reflect.Struct:
+			if i := posIndex(f.p.Type); i >= 0 {
+				if loc, ok := v.Field(i).Interface().(models.Location); ok && loc.Line > 0 {
+					f.pos = loc
+				}
+			}
+			w.visit(f.p.Type, v, f.pos)
+			owner := isExprOwner(f.p.Type)
+			name := f.p.Type.Name()
+			for _, fp := range slices.Backward(f.p.Fields) {
+				ok := owner || valueFields[name+"."+f.p.Type.Field(fp.Index).Name]
+				stack = append(stack, hazardFrame{v: v.Field(fp.Index), p: fp.Plan, pos: f.pos, slotOK: ok})
+			}
+		case reflect.Slice, reflect.Array:
+			if !f.p.Elem.Reach {
+				continue
+			}
+			for i := v.Len() - 1; i >= 0; i-- {
+				stack = append(stack, hazardFrame{v: v.Index(i), p: f.p.Elem, pos: f.pos, slotOK: f.slotOK})
+			}
+		case reflect.Map:
+			if !f.p.Elem.Reach {
+				continue
+			}
+			iter := v.MapRange()
+			for iter.Next() {
+				stack = append(stack, hazardFrame{v: iter.Value(), p: f.p.Elem, pos: f.pos})
+			}
+		}
+	}
+}
+
+// replaceSlot returns the node that should replace the expression held in a
+// value slot, or nil to keep it. It is the only place a node is swapped.
+func (w *hazardWalk) replaceSlot(e reflect.Value) ast.Expression {
+	// MySQL and MariaDB read "text" as a string literal unless ANSI_QUOTES is
+	// set; everywhere else it is a delimited name. Carried over as an
+	// identifier it would silently become a column.
+	if n, ok := e.Interface().(*ast.Identifier); ok && mysqlFamily(w.from) && n.QuoteStyle == '"' && n.Table == "" {
+		return &ast.LiteralValue{Value: n.Name, Type: "string"}
+	}
+	return nil
+}
+
+func addr[T any](v reflect.Value) *T {
+	if v.CanAddr() {
+		if p, ok := v.Addr().Interface().(*T); ok {
+			return p
+		}
+	}
+	if x, ok := v.Interface().(T); ok {
+		return &x
+	}
+	return nil
+}
+
+var (
+	selectType     = reflect.TypeFor[ast.SelectStatement]()
+	tableRefType   = reflect.TypeFor[ast.TableReference]()
+	insertType     = reflect.TypeFor[ast.InsertStatement]()
+	updateType     = reflect.TypeFor[ast.UpdateStatement]()
+	deleteType     = reflect.TypeFor[ast.DeleteStatement]()
+	replaceType    = reflect.TypeFor[ast.ReplaceStatement]()
+	dmlTargetType  = reflect.TypeFor[ast.DMLTargetFields]()
+	insertDialectT = reflect.TypeFor[ast.InsertDialectFields]()
+	selectExtrasT  = reflect.TypeFor[ast.SelectExtras]()
+	orderByType    = reflect.TypeFor[ast.OrderByExpression]()
+	createTableT   = reflect.TypeFor[ast.CreateTableStatement]()
+	columnDefType  = reflect.TypeFor[ast.ColumnDef]()
+	castType       = reflect.TypeFor[ast.CastExpression]()
+	binaryType     = reflect.TypeFor[ast.BinaryExpression]()
+	funcCallType   = reflect.TypeFor[ast.FunctionCall]()
+	identType      = reflect.TypeFor[ast.Identifier]()
+	literalValueT  = reflect.TypeFor[ast.LiteralValue]()
+	outerJoinType  = reflect.TypeFor[ast.OuterJoinMarker]()
+	arrayCtorType  = reflect.TypeFor[ast.ArrayConstructorExpression]()
+	utilityType    = reflect.TypeFor[ast.UtilityStatement]()
+	createSeqType  = reflect.TypeFor[ast.CreateSequenceStatement]()
+	alterSeqType   = reflect.TypeFor[ast.AlterSequenceStatement]()
+	dropSeqType    = reflect.TypeFor[ast.DropSequenceStatement]()
+)
+
+// visit dispatches on the node type. Source-side rewrites (w.translate) run
+// before the rewrite rules; target-side checks run after them, so a rule that
+// fixes a construct (LIMIT, ILIKE, ARRAY for SQLite) is never second-guessed.
+func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location) {
+	if w.translate {
+		w.visitSource(t, v)
+		return
+	}
+	switch t {
+	case selectType:
+		if s := addr[ast.SelectStatement](v); s != nil {
+			w.checkSelect(s, pos)
+		}
+	case selectExtrasT:
+		if x := addr[ast.SelectExtras](v); x != nil {
+			w.checkSelectExtras(x, pos)
+		}
+	case tableRefType:
+		if r := addr[ast.TableReference](v); r != nil {
+			if r.Final {
+				w.require(hzFinal, pos)
+			}
+			if len(r.TableHints) > 0 {
+				w.require(hzTableHints, pos)
+			}
+			if r.ForSystemTime != nil {
+				w.require(hzSystemTime, pos)
+			}
+		}
+	case orderByType:
+		if o := addr[ast.OrderByExpression](v); o != nil && o.WithFill != nil {
+			w.require(hzWithFill, pos)
+		}
+	case insertType:
+		if s := addr[ast.InsertStatement](v); s != nil {
+			w.checkInsert(s, pos)
+		}
+	case insertDialectT:
+		if x := addr[ast.InsertDialectFields](v); x != nil {
+			w.checkInsertExtras(x, pos)
+		}
+	case updateType:
+		if s := addr[ast.UpdateStatement](v); s != nil {
+			w.checkReturning(len(s.Returning) > 0, s.Extras != nil && len(s.Extras.ReturningInto) > 0, pos)
+		}
+	case deleteType:
+		if s := addr[ast.DeleteStatement](v); s != nil {
+			w.checkReturning(len(s.Returning) > 0, s.Extras != nil && len(s.Extras.ReturningInto) > 0, pos)
+		}
+	case replaceType:
+		w.require(hzReplace, pos)
+		if s := addr[ast.ReplaceStatement](v); s != nil {
+			w.checkReturning(len(s.Returning) > 0, false, pos)
+		}
+	case dmlTargetType:
+		if x := addr[ast.DMLTargetFields](v); x != nil {
+			for _, m := range x.Modifiers {
+				w.require(modifierHazard(m), pos)
+			}
+			if len(x.OrderBy) > 0 || x.Limit != nil {
+				w.require(hzDMLOrder, pos)
+			}
+			if len(x.Output) > 0 || x.OutputInto != nil {
+				w.require(hzOutput, pos)
+			}
+		}
+	case createTableT:
+		if s := addr[ast.CreateTableStatement](v); s != nil {
+			if s.WithSystemVersioning || len(s.PeriodDefinitions) > 0 {
+				w.require(hzVersioning, pos)
+			}
+			if mysqlFamily(w.from) && len(s.Options) > 0 {
+				w.require(hzTableOptions, pos)
+			}
+		}
+	case columnDefType:
+		if c := addr[ast.ColumnDef](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) {
+			w.require(hzUnsigned, pos)
+		}
+	case castType:
+		if c := addr[ast.CastExpression](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) {
+			w.require(hzUnsigned, pos)
+		}
+	case binaryType:
+		if b := addr[ast.BinaryExpression](v); b != nil && b.Operator == "||" && !b.PipesOr && b.CustomOp == nil {
+			w.require(hzPipesConcat, pos)
+		}
+	case funcCallType:
+		if f := addr[ast.FunctionCall](v); f != nil {
+			w.checkFunction(f, pos)
+		}
+	case identType:
+		if id := addr[ast.Identifier](v); id != nil && w.from == dOracle && id.QuoteStyle == 0 && !id.Quoted && id.Table == "" {
+			switch {
+			case strings.EqualFold(id.Name, "ROWNUM") || strings.EqualFold(id.Name, "ROWID"):
+				w.require(hzRownum, pos)
+			case strings.EqualFold(id.Name, "SYSDATE"):
+				w.require(hzSysdate, pos)
+			}
+		}
+	case literalValueT:
+		if l := addr[ast.LiteralValue](v); l != nil && strings.EqualFold(l.Type, "placeholder") {
+			w.checkPlaceholder(l, pos)
+		}
+	case outerJoinType:
+		w.require(hzOuterJoin, pos)
+	case arrayCtorType:
+		if a := addr[ast.ArrayConstructorExpression](v); a != nil {
+			w.checkArray(a, pos)
+		}
+	case createSeqType, alterSeqType, dropSeqType:
+		w.require(hzSequence, pos)
+	case utilityType:
+		// Only MariaDB models sequences; elsewhere CREATE/ALTER/DROP SEQUENCE
+		// is carried as written with Kind "CREATE SEQUENCE".
+		if u := addr[ast.UtilityStatement](v); u != nil && slices.Contains(strings.Fields(strings.ToUpper(u.Kind)), "SEQUENCE") {
+			w.require(hzSequence, pos)
+		}
+	}
+}
+
+func hasUnsigned(typ string) bool {
+	for _, f := range strings.Fields(typ) {
+		switch strings.ToUpper(f) {
+		case "UNSIGNED", "ZEROFILL", "SIGNED":
+			return true
+		}
+	}
+	return false
+}
+
+func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
+	if s.ArrayJoin != nil {
+		w.require(hzArrayJoin, pos)
+	}
+	if s.PrewhereClause != nil {
+		w.require(hzPrewhere, pos)
+	}
+	if s.Sample != nil {
+		w.require(hzSample, pos)
+	}
+	if s.Qualify != nil {
+		w.require(hzQualify, pos)
+	}
+	if s.ConnectBy != nil || s.StartWith != nil {
+		w.require(hzConnectBy, pos)
+	}
+	if len(s.Settings) > 0 {
+		w.require(hzSettings, pos)
+	}
+	if len(s.DistinctOnColumns) > 0 {
+		w.require(hzDistinctOn, pos)
+	}
+	if s.For != nil {
+		w.require(hzLocking, pos)
+	}
+}
+
+func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {
+	if x.OrderSiblings {
+		w.require(hzSiblings, pos)
+	}
+	if x.LimitBy != nil {
+		w.require(hzLimitBy, pos)
+	}
+	if x.Interpolate != nil {
+		w.require(hzInterpolate, pos)
+	}
+	if x.OutputFormat != "" {
+		w.require(hzFormat, pos)
+	}
+	if x.ForOutput != nil {
+		w.require(hzForOutput, pos)
+	}
+	if len(x.QueryHints) > 0 {
+		w.require(hzQueryHints, pos)
+	}
+}
+
+func (w *hazardWalk) checkInsert(s *ast.InsertStatement, pos models.Location) {
+	if s.OnDuplicateKey != nil {
+		w.require(hzOnDuplicate, pos)
+	}
+	if s.OnConflict != nil {
+		w.require(hzOnConflict, pos)
+	}
+	if len(s.Output) > 0 {
+		w.require(hzOutput, pos)
+	}
+	w.checkReturning(len(s.Returning) > 0, s.Extras != nil && len(s.Extras.ReturningInto) > 0, pos)
+}
+
+func (w *hazardWalk) checkInsertExtras(x *ast.InsertDialectFields, pos models.Location) {
+	for _, m := range x.Modifiers {
+		w.require(modifierHazard(m), pos)
+	}
+	if len(x.Settings) > 0 || x.DataFormat != "" {
+		w.require(hzSettings, pos)
+	}
+	if x.TableFunction != nil {
+		w.require(hzInsertFunc, pos)
+	}
+	if x.OutputInto != nil {
+		w.require(hzOutput, pos)
+	}
+}
+
+// checkReturning refuses RETURNING where the target has none, and, for
+// Oracle, RETURNING without the INTO list its syntax requires.
+func (w *hazardWalk) checkReturning(has, hasInto bool, pos models.Location) {
+	if !has {
+		return
+	}
+	w.require(hzReturning, pos)
+	if w.to == dOracle && !hasInto {
+		w.require(hzReturnNoInto, pos)
+	}
+}
+
+func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
+	if f.Pos.Line > 0 {
+		pos = f.Pos
+	}
+	for _, h := range funcHazards[w.from] {
+		if (h.argc < 0 || h.argc == len(f.Arguments)) && strings.EqualFold(f.Name, h.name) &&
+			!slices.Contains(h.accepts, w.to) {
+			w.found = append(w.found, &UnsupportedConstructError{
+				Construct: strings.ToUpper(h.name) + "() (" + string(w.from) + " function)", Pos: pos, Target: w.to,
+			})
+		}
+	}
+}
+
+func (w *hazardWalk) checkPlaceholder(l *ast.LiteralValue, pos models.Location) {
+	s, ok := l.Value.(string)
+	if !ok || s == "" {
+		return
+	}
+	if s[0] == ':' {
+		w.require(hzColonParam, pos)
+	}
+}
+
+// checkArray refuses ARRAY[...] outside PostgreSQL. ClickHouse and Snowflake
+// spell the same literal [...]; the rewrite is made here because the walk
+// already holds the node.
+func (w *hazardWalk) checkArray(a *ast.ArrayConstructorExpression, pos models.Location) {
+	if a.Bracket || w.to == dPostgres {
+		return
+	}
+	if (w.to == dClickHouse || w.to == dSnowflake) && a.Subquery == nil && a.Query == nil {
+		a.Bracket = true
+		return
+	}
+	w.require(hzArrayCtor, pos)
+}
+
+// visitSource applies the source-dialect rewrites that must see the tree as
+// parsed (before the rewrite rules re-quote identifiers or touch operators).
+func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value) {
+	switch t {
+	case binaryType:
+		// SQL Server + concatenates when an operand is a string literal.
+		// Written unchanged for another dialect it adds (or fails to parse).
+		if w.from != dSQLServer {
+			return
+		}
+		if b := addr[ast.BinaryExpression](v); b != nil && b.Operator == "+" {
+			w.retargetPlus(b)
+		}
+	case funcCallType:
+		if f := addr[ast.FunctionCall](v); f != nil {
+			w.translateFunction(f)
+		}
+	}
+}
+
+// retargetPlus turns every + of a chain whose operands include a string
+// literal into ||. Such a chain is valid in T-SQL only if all its operands
+// are strings, so the whole chain is concatenation.
+func (w *hazardWalk) retargetPlus(b *ast.BinaryExpression) {
+	if _, done := w.concats[b]; done {
+		return
+	}
+	var nodes []*ast.BinaryExpression
+	hasString := false
+	stack := []*ast.BinaryExpression{b}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		nodes = append(nodes, n)
+		for _, side := range [...]ast.Expression{n.Right, n.Left} {
+			switch e := side.(type) {
+			case *ast.BinaryExpression:
+				if e != nil && e.Operator == "+" && e.CustomOp == nil && !e.Not {
+					stack = append(stack, e)
+					continue
+				}
+			case *ast.LiteralValue:
+				if e != nil && strings.EqualFold(e.Type, "string") {
+					hasString = true
+				}
+			}
+		}
+	}
+	for _, n := range nodes {
+		w.concats[n] = struct{}{}
+		if hasString {
+			n.Operator = "||"
+		}
+	}
+	if hasString {
+		w.changed = true
+	}
+}
+
+// translateFunction renames functions that have a standard spelling.
+func (w *hazardWalk) translateFunction(f *ast.FunctionCall) {
+	switch {
+	case w.from == dSQLServer && w.to != dSQLServer && strings.EqualFold(f.Name, "ISNULL") && len(f.Arguments) == 2:
+		f.Name = "COALESCE"
+	case w.from == dOracle && strings.EqualFold(f.Name, "NVL") && len(f.Arguments) == 2 &&
+		w.to != dOracle && w.to != dSnowflake && w.to != dMariaDB:
+		f.Name = "COALESCE"
+	}
+}
+
+// translateSource rewrites the constructs of the source dialect that have an
+// exact equivalent in the target (see hazardWalk.visitSource and replaceSlot).
+func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
+	if from == to || stmt == nil || !hazardKnown(to) || !(mysqlFamily(from) || from == dSQLServer || from == dOracle) {
+		return nil
+	}
+	w := &hazardWalk{from: from, to: to, translate: true, concats: map[*ast.BinaryExpression]struct{}{}}
+	w.run(reflect.ValueOf(stmt))
+	if w.changed && mysqlFamily(to) {
+		// || is logical OR there: the concatenation becomes CONCAT().
+		return rules.PgConcatToMySQLConcat(stmt)
+	}
+	return nil
+}
+
+// checkTarget returns an UnsupportedConstructError for the first construct
+// (by source position) the target cannot represent.
+func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect) error {
+	if from == to || stmt == nil || !hazardKnown(to) {
+		return nil
+	}
+	w := &hazardWalk{from: from, to: to}
+	w.run(reflect.ValueOf(stmt))
+	if len(w.found) == 0 {
+		return nil
+	}
+	best := w.found[0]
+	for _, e := range w.found[1:] {
+		if before(e.Pos, best.Pos) {
+			best = e
+		}
+	}
+	return best
+}
+
+// before orders locations; an unknown (zero) location sorts last.
+func before(a, b models.Location) bool {
+	switch {
+	case a.Line == 0:
+		return false
+	case b.Line == 0:
+		return true
+	}
+	return a.Line < b.Line || (a.Line == b.Line && a.Column < b.Column)
+}
+
+// verifyTarget is the catch-all: the rendered SQL must parse with the target
+// dialect's own parser. A construct no table above knows about, and that the
+// target parser rejects, fails the transpile naming the offending text
+// instead of being emitted.
+func verifyTarget(out string, to keywords.SQLDialect) error {
+	tree, err := parser.ParseWithDialect(out, to)
+	if err == nil {
+		ast.ReleaseAST(tree)
+		return nil
+	}
+	uc := &UnsupportedConstructError{Target: to, Output: true, Cause: err, Construct: err.Error()}
+	var pe *gerrors.Error
+	if errors.As(err, &pe) {
+		uc.Pos = pe.Location
+		uc.Construct = pe.Message
+		if tok := outputWordAt(out, pe.Location); tok != "" {
+			uc.Construct = fmt.Sprintf("%s near %q", pe.Message, tok)
+		}
+	}
+	return uc
+}
+
+// outputWordAt returns the run of non-space bytes starting at loc in s.
+func outputWordAt(s string, loc models.Location) string {
+	if loc.Line < 1 || loc.Column < 1 {
+		return ""
+	}
+	line := 1
+	i := 0
+	for line < loc.Line {
+		n := strings.IndexByte(s[i:], '\n')
+		if n < 0 {
+			return ""
+		}
+		i += n + 1
+		line++
+	}
+	i += loc.Column - 1
+	if i >= len(s) {
+		return ""
+	}
+	end := i
+	for end < len(s) && s[end] != ' ' && s[end] != '\n' && s[end] != '\t' && s[end] != ';' && s[end] != ',' && s[end] != '(' && s[end] != ')' {
+		end++
+	}
+	if end == i {
+		end = i + 1
+	}
+	return s[i:end]
+}

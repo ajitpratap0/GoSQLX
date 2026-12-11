@@ -832,8 +832,12 @@ func Fingerprint(sql string) (string, error) {
 //   - PostgreSQL → MySQL  (SERIAL→AUTO_INCREMENT, ILIKE→LOWER() LIKE LOWER())
 //   - PostgreSQL → SQLite (SERIAL→INTEGER, array types→TEXT)
 //
-// For unsupported dialect pairs the SQL is parsed and reformatted without any
-// dialect-specific rewrites (passthrough with normalisation).
+// Other pairs get the common rewrites (row limits, operators, quoting, string
+// literals, and the semantic translations described in package transpiler).
+// Coverage is best-effort but fail-closed: a construct the target cannot
+// represent returns a *transpiler.UnsupportedConstructError, and the rendered
+// SQL must parse with the target dialect's parser, so Transpile never returns
+// SQL the target rejects or reads differently.
 //
 // Example:
 //

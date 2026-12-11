@@ -24,6 +24,16 @@
 // All cross-dialect pairs apply common row-limit, operator, identifier and
 // string-literal rewrites. Constructs without a safe equivalent return an error.
 //
+// Coverage is best-effort but the result is fail-closed: Transpile translates a
+// construct correctly or returns an *UnsupportedConstructError, never SQL the
+// target rejects or reads with another meaning. Three stages enforce this:
+//   - translateSource rewrites source constructs that have an exact
+//     equivalent (MySQL "text" strings, T-SQL string +, ISNULL, NVL, ...).
+//   - checkTarget walks the rewritten tree against the support tables in
+//     hazards.go and refuses constructs the target lacks (ClickHouse FINAL,
+//     ON DUPLICATE KEY, Oracle ROWNUM, sequences, ...).
+//   - verifyTarget re-parses the rendered SQL with the target dialect's parser.
+//
 // Example:
 //
 //	result, err := transpiler.Transpile(
@@ -89,6 +99,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// PipesOr and ||; no rewrite rule creates either.
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
 	for _, stmt := range tree.Statements {
+		// Source-side semantic rewrites see the tree exactly as parsed, so they
+		// run before any rule re-quotes or retargets it (see hazards.go).
+		if err := translateSource(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
 		for _, rule := range rules {
 			if err := rule(stmt); err != nil {
 				return "", fmt.Errorf("rewrite: %w", err)
@@ -104,6 +119,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			if err := retargetOperators(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", err)
 			}
+		}
+		// Constructs the target cannot represent fail here, after the rules had
+		// their chance to rewrite them, instead of being emitted (hazards.go).
+		if err := checkTarget(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
 		}
 		// requoteDataType (ast/data_type_quotes.go) is the identity without
 		// ", ` or [. The parser inserts these only from quoted type tokens
@@ -133,6 +153,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	out, err := formatter.FormatASTChecked(tree, style)
 	if err != nil {
 		return "", fmt.Errorf("format: %w", err)
+	}
+	// Catch-all: whatever no table knows about, the target's own parser must
+	// accept the output. Same-dialect runs are plain reformatting.
+	if from != to && hazardKnown(to) {
+		if err := verifyTarget(out, to); err != nil {
+			return "", fmt.Errorf("verify: %w", err)
+		}
 	}
 	return out, nil
 }

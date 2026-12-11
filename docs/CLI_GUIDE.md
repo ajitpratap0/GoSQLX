@@ -847,6 +847,35 @@ gosqlx transpile --from mysql --to oracle "SELECT a ^ b FROM t"
 # Error: transpile: rewrite: the bitwise XOR operator ^ has no equivalent in oracle
 ```
 
+Rewrites are chosen by the construct and the target dialect, whatever the
+source dialect is (MariaDB uses the MySQL rules). Covered today:
+
+| Construct | Target |
+|-----------|--------|
+| `ILIKE` to `LOWER(a) LIKE LOWER(b)` | MySQL, MariaDB, SQL Server, Oracle, SQLite |
+| `FETCH FIRST` / `OFFSET ... FETCH` to `LIMIT` / `OFFSET` (an `OFFSET` alone gets `LIMIT 18446744073709551615`, or `LIMIT -1` on SQLite) | MySQL, MariaDB, SQLite |
+| `||` to `+` with `CAST(... AS NVARCHAR(MAX))` on non-literal operands | SQL Server |
+| `||` to `CONCAT()`; `||` as OR to `OR` | MySQL, MariaDB; other targets |
+| `START TRANSACTION` to `BEGIN TRANSACTION` | SQL Server, SQLite |
+| `DATE '...'` / `TIMESTAMP '...'` to `CAST(... AS DATE / DATETIME2)` | SQL Server |
+| `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
+| `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
+| bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
+| `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
+| `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `GETDATE`, `NOW` | targets without the name |
+| ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |
+
+```bash
+gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '%p%'"
+# SELECT * FROM t WHERE LOWER(url) LIKE LOWER('%p%')
+
+gosqlx transpile --from postgres --to sqlserver "SELECT first || ' ' || last FROM t"
+# SELECT CAST(first AS NVARCHAR(MAX)) + ' ' + CAST(last AS NVARCHAR(MAX)) FROM t
+```
+
+Vendor syntax without a rule is not translated and may still be rejected by
+the target; this is not exhaustive.
+
 A SQL Server script with `GO` separators returns an error for any other target
 dialect, because batch scopes and repeat counts cannot be represented there.
 

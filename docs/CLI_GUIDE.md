@@ -227,7 +227,12 @@ source case, including their `COLUMNS` definitions, to preserve names and litera
 
 `gosqlx format` keeps comments.
 A comment between statements stays between them, a trailing comment stays after
-its statement, and a comment inside a statement moves to the line above it. An
+its statement, and a comment inside a statement stays next to the token it was
+written against (a line comment that ends a line stays after the token before it,
+any other comment goes in front of the token after it). If the renderer changed
+that part of the statement so the comment cannot be matched, it goes on the line
+above the statement. Procedure, trigger and PL/SQL bodies that are kept as written
+keep their line breaks and every comment where it was. An
 optimizer hint (`/*+ ... */`) directly after a statement's first keyword stays in
 place. Input whose hints or MySQL `/*! ... */` comments cannot be placed faithfully
 is refused with an error and left unchanged, and before `-i` rewrites a file the

@@ -24,22 +24,28 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 	if tree != nil && len(tokens) > 0 && len(tree.ExecuteSlash) == 0 {
 		layout.Starts = StatementPositions(tree)
 		layout.Batches = BatchPositions(tree)
+		if layout.Verbatim == nil && len(stmts) == len(tree.Statements) {
+			layout.Verbatim = VerbatimStatements(tree)
+		}
 		return JoinWithComments(stmts, tokens, comments, layout)
 	}
 	if tree == nil || len(stmts) != len(tree.Statements) || len(tree.StatementStarts) != len(stmts) || len(tree.StatementEnds) != len(stmts) {
 		return JoinWithComments(stmts, tokens, comments, layout)
 	}
 	parts := make([]string, 0, len(stmts))
+	verbatim := make([]bool, 0, len(stmts))
 	items := make([]item, 0, len(stmts))
 	add := func(text string, start, end models.Location, batch, execute bool) {
 		first := sort.Search(len(tokens), func(i int) bool { return !before(tokens[i].Start, start) })
 		last := sort.Search(len(tokens), func(i int) bool { return !before(tokens[i].Start, end) }) - 1
 		items = append(items, item{first: first, last: last, term: -1, batch: batch, execute: execute, start: start, end: end})
 		parts = append(parts, text)
+		verbatim = append(verbatim, false)
 	}
 	for i, stmt := range tree.Statements {
 		_, batch := stmt.(*ast.BatchSeparator)
 		add(stmts[i], tree.StatementStarts[i], tree.StatementEnds[i], batch, false)
+		_, verbatim[len(verbatim)-1] = stmt.(*ast.UtilityStatement)
 		if i < len(tree.ExecuteSlash) && tree.ExecuteSlash[i] {
 			pos := models.Location{}
 			if i < len(tree.ExecuteSlashPositions) {
@@ -54,6 +60,7 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 	}
 	// Starts describes AST statements, while items also contains execute lines.
 	layout.Starts = nil
+	layout.Verbatim = verbatim
 	return joinWithCommentItems(parts, tokens, comments, layout, items)
 }
 

@@ -1,0 +1,7 @@
+- `gosqlx format` and `gosqlx.Format` keep a comment inside a statement next to the token it was written against, instead of moving it in front of the statement.
+  - A line comment that ends a source line stays after the token before it: `SELECT a FROM t -- hi` then `WHERE b=1` formats as `FROM t -- hi` above `WHERE b = 1`, not `-- hi` above `SELECT`. Any other comment goes in front of the token after it (`SELECT a, /* new */ b` keeps `/* new */` before `b`).
+  - A comment that sat after the last token of a statement, before its `;`, goes after the statement.
+  - If the renderer changed the surrounding tokens so a comment cannot be matched, it still goes in front of the statement, in source order. A comment never moves to another statement.
+  - Procedure, function, trigger and PL/SQL bodies that GoSQLX keeps as written (for example `CREATE PROCEDURE ... AS BEGIN -- step 1` with `/* step 2 */` further down) keep their line breaks, relative indentation and every comment, optimizer hints and executable comments included, at their place instead of one line with the comments above it. Bodies without comments still print on one line as before.
+  - MySQL `#` comments are treated as line comments when deciding whether the next text may follow on the same line.
+  - `format.FormatASTChecked` has no tokens and still puts inner comments in front of the statement.

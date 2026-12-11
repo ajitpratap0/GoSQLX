@@ -239,7 +239,7 @@ func Load(path string) (*Config, error) {
 
 	config := DefaultConfig()
 	if err := yaml.Unmarshal(data, config); err != nil {
-		return nil, fmt.Errorf("failed to parse config file: %w", err)
+		return nil, fmt.Errorf("failed to parse config file %s: %w", path, err)
 	}
 
 	// Validate configuration values after unmarshaling
@@ -250,34 +250,19 @@ func Load(path string) (*Config, error) {
 	return config, nil
 }
 
-// LoadDefault tries to load configuration from standard locations with precedence.
-//
-// This function searches for configuration files in multiple standard locations
-// and loads the first one found. If no configuration file exists, it returns
-// a default configuration.
-//
-// Search order (first found wins):
-//  1. Current directory: .gosqlx.yml
-//  2. Home directory: ~/.gosqlx.yml
-//  3. System-wide: /etc/gosqlx.yml
-//  4. Built-in defaults (if no file found)
-//
-// This allows for flexible configuration strategies:
-//   - Project-specific config in current directory
-//   - User-specific config in home directory
-//   - System-wide config for all users
-//   - Automatic fallback to sensible defaults
-//
-// Returns:
-//   - *Config: Loaded configuration or defaults
-//   - error: Always returns a valid Config (errors are logged but not fatal)
-//
-// Example:
-//
-//	cfg, err := config.LoadDefault()
-//	// cfg is always non-nil, even if err != nil
-//	// err indicates which config was loaded or if defaults were used
+// LoadDefault loads the first configuration file found in the search path, or
+// the defaults when there is none. A file that is found but cannot be read,
+// parsed or validated is an error that names the file: it is never skipped, so
+// a typo in .gosqlx.yml cannot silently change what the commands do.
 func LoadDefault() (*Config, error) {
+	cfg, _, err := LoadDefaultWithSource()
+	return cfg, err
+}
+
+// LoadDefaultWithSource is LoadDefault that also reports the path of the file
+// the configuration came from. The path is empty when no file was found and
+// the defaults are returned.
+func LoadDefaultWithSource() (*Config, string, error) {
 	searchPaths := []string{
 		".gosqlx.yml",
 		"~/.gosqlx.yml",
@@ -299,15 +284,14 @@ func LoadDefault() (*Config, error) {
 		if _, err := os.Stat(expandedPath); err == nil {
 			config, err := Load(expandedPath)
 			if err != nil {
-				// Log error but continue searching
-				continue
+				return nil, expandedPath, fmt.Errorf("%s: %w", expandedPath, err)
 			}
-			return config, nil
+			return config, expandedPath, nil
 		}
 	}
 
 	// No config file found, return defaults
-	return DefaultConfig(), nil
+	return DefaultConfig(), "", nil
 }
 
 // Save writes the configuration to the specified path

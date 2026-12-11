@@ -1,0 +1,2 @@
+- An invalid `.gosqlx.yml` (unreadable, malformed YAML, or a value out of range such as `format.indent: 99` or `validate.dialect: klingon`) is now an error that names the file and exits 1 for `validate`, `format`, `parse`, `analyze` and `lint`; it used to be ignored silently and the defaults used. Fix or remove the file.
+- `-f/--format` with a value the command does not support (`gosqlx -f xml parse 'select 1'`) is a usage error instead of silently falling back to text. `format -i` together with `-o` is a usage error instead of ignoring `-o`.

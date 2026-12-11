@@ -15,13 +15,13 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -71,8 +71,13 @@ func validDialectsText() string {
 	return strings.Join(keywords.DialectNames(), ", ")
 }
 
+// noDialectDefault is the --dialect default note of commands that apply no
+// dialect unless one is named: the flag has no default value, and passing
+// none does not select PostgreSQL.
+const noDialectDefault = "default: none, no dialect is applied"
+
 // dialectFlagUsage builds the help text for a --dialect flag. suffix is the
-// command-specific default note, e.g. "default: postgresql".
+// command-specific default note, e.g. noDialectDefault or "config: validate.dialect".
 func dialectFlagUsage(suffix string) string {
 	return fmt.Sprintf("SQL dialect: %s (%s)", validDialectsText(), suffix)
 }
@@ -110,16 +115,11 @@ func parserForDialect(dialect string) *parser.Parser {
 
 // errNoStatements is returned by commands that need a statement to work on
 // (parse, analyze) when the input is empty, whitespace or only comments.
-var errNoStatements = errors.New("no SQL statements found (input is empty or contains only comments)")
+var errNoStatements = cmdutil.ErrNoStatements
 
 // hasStatementTokens reports whether tokens holds anything besides the
 // end-of-input marker. Empty, whitespace-only and comment-only input has no
 // statements; every command treats it the same way.
 func hasStatementTokens(tokens []models.TokenWithSpan) bool {
-	for i := range tokens {
-		if tokens[i].Token.Type != models.TokenTypeEOF {
-			return true
-		}
-	}
-	return false
+	return cmdutil.HasStatementTokens(tokens)
 }

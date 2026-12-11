@@ -113,8 +113,7 @@ func validateRun(cmd *cobra.Command, args []string) error {
 	// Load configuration with CLI flag overrides
 	cfg, err := config.LoadDefault()
 	if err != nil {
-		// If config load fails, use defaults
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Validate output format
@@ -219,7 +218,7 @@ func validateContent(cmd *cobra.Command, name string, content []byte) error {
 	// Load configuration
 	cfg, err := config.LoadDefault()
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -327,6 +326,11 @@ func validationFailed(err error) error {
 // validateInlineSQL validates inline SQL passed as a command argument.
 // Uses Validate(), which parses SQL and releases the resulting AST (#274).
 func validateInlineSQL(cmd *cobra.Command, sql string) error {
+	// The inline path does not apply configuration values, but a configuration
+	// file that is broken is still reported, as for every other input.
+	if _, err := config.LoadDefault(); err != nil {
+		return err
+	}
 	if validateOutputFormat == OutputFormatJSON || validateOutputFormat == OutputFormatSARIF {
 		// A machine-readable report needs the full result, not only syntax validity.
 		return validateContent(cmd, inlineDisplayName, []byte(sql))

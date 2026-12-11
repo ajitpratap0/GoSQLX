@@ -23,6 +23,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/lspcmd"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/optimizecmd"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 )
 
@@ -232,6 +233,7 @@ func init() {
 	// A plain `go build` reports the library's gosqlx.Version, so the CLI and
 	// the library (and the LSP, which reports gosqlx.Version) cannot drift.
 	rootCmd.Version = Version
+	output.ParserVersion = Version
 
 	// Errors are returned to main, which prints each one exactly once, so
 	// cobra must not print them as well. Usage is printed for flag and

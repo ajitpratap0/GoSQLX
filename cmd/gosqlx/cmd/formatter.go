@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/internal/batch"
 	pkgformatter "github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -83,8 +84,8 @@ func NewFormatter(out, err io.Writer, opts CLIFormatterOptions) *Formatter {
 func (f *Formatter) Format(args []string) (*FormatterResult, error) {
 	startTime := time.Now()
 
-	// Expand file arguments
-	files, err := expandFileArgs(args)
+	// Expand file arguments: globs and directories (*.sql only)
+	files, err := cmdutil.ExpandSQLArgs(args)
 	if err != nil {
 		return nil, fmt.Errorf("failed to expand file arguments: %w", err)
 	}
@@ -206,8 +207,16 @@ func (f *Formatter) formatFile(filename string) FileFormatterResult {
 		return result
 	}
 
+	// Formatted text ends with a newline, so -i and -o write a complete last
+	// line like the stdout path does.
+	// A file that differs from the formatted text only in its final newline
+	// is not reported as needing formatting.
+	bare := strings.TrimSuffix(formatted, "\n")
+	if formatted != "" && !strings.HasSuffix(formatted, "\n") {
+		formatted += "\n"
+	}
 	result.Formatted = formatted
-	result.Changed = (original != formatted)
+	result.Changed = original != formatted && original != bare
 	return result
 }
 
@@ -276,6 +285,9 @@ func (f *Formatter) formatSQLText(sql string) (string, error) {
 	}
 
 	// Configure formatter options
+	if err := checkIndentSize(f.Opts.IndentSize); err != nil {
+		return "", err
+	}
 	indentStr := strings.Repeat(" ", f.Opts.IndentSize)
 	formatterOpts := FormatterOptions{
 		Indent:       indentStr,

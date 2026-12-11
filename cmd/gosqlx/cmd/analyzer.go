@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -66,9 +67,20 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 	// Use robust input detection with security checks
 	inputResult, err := DetectAndReadInput(input)
 	if err != nil {
+		if errors.Is(err, ErrEmptyFile) {
+			err = errNoStatements
+		}
 		result.Error = fmt.Errorf("input processing failed: %w", err)
 		return result, result.Error
 	}
+	return a.AnalyzeContent(inputResult.Content)
+}
+
+// AnalyzeContent analyzes SQL text that is already in memory (for example
+// read from stdin): the text is SQL, never a file path.
+func (a *Analyzer) AnalyzeContent(content []byte) (*AnalyzerResult, error) {
+	result := &AnalyzerResult{}
+	inputResult := &InputResult{Type: InputTypeSQL, Content: content, Source: "stdin"}
 
 	// Acquire a tokenizer for the configured dialect (pooled for the default)
 	tkz, releaseTkz, err := tokenizerForDialect(a.Opts.Dialect)

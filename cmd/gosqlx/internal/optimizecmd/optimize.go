@@ -69,6 +69,9 @@ and detailed suggestions.`,
 }
 
 func runOptimize(cmd *cobra.Command, args []string, outputFile *string, format *string) error {
+	if err := cmdutil.CheckOutputFormat("optimize", *format, "json", "text"); err != nil {
+		return err
+	}
 	if len(args) == 0 || (len(args) == 1 && args[0] == "-") {
 		if cmdutil.ShouldReadFromStdin(args) {
 			return optimizeFromStdin(cmd, outputFile, format)

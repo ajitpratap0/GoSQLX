@@ -23,6 +23,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
@@ -115,19 +116,31 @@ func lintRun(cmd *cobra.Command, args []string) error {
 	// Create linter with default rules
 	l := createLinter()
 
-	// Process files or directories
+	// Expand quoted globs and directories, then process each file. Files go
+	// through the same access checks (extension, size, regular file) as in
+	// every other command.
+	targets, err := lintTargets(args)
+	if err != nil {
+		return err
+	}
+	if len(targets) == 0 {
+		return fmt.Errorf("no SQL files found matching the specified patterns")
+	}
 	var result linter.Result
-	if lintRecursive {
-		// Process directories recursively
-		for _, path := range args {
-			r := l.LintDirectory(path, lintPattern)
-			result.Files = append(result.Files, r.Files...)
-			result.TotalFiles += r.TotalFiles
-			result.TotalViolations += r.TotalViolations
+	for _, path := range targets {
+		if lintRecursive {
+			if st, statErr := os.Stat(path); statErr == nil && st.IsDir() {
+				r := l.LintDirectory(path, lintPattern)
+				result.Files = append(result.Files, r.Files...)
+				result.TotalFiles += r.TotalFiles
+				result.TotalViolations += r.TotalViolations
+				continue
+			}
 		}
-	} else {
-		// Process individual files
-		result = l.LintFiles(args)
+		fr := lintFileChecked(l, path)
+		result.Files = append(result.Files, fr)
+		result.TotalFiles++
+		result.TotalViolations += len(fr.Violations)
 	}
 
 	// Use a buffer to capture output when writing to file
@@ -279,6 +292,36 @@ func lintRun(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// lintTargets expands lint's arguments: quoted glob patterns and, without -r,
+// directories (their *.sql files). With -r a directory is kept as it is and
+// walked by the linter.
+func lintTargets(args []string) ([]string, error) {
+	if !lintRecursive {
+		return cmdutil.ExpandSQLArgs(args)
+	}
+	var targets []string
+	for _, arg := range args {
+		if _, err := os.Stat(arg); err != nil && cmdutil.HasGlobMeta(arg) && !looksLikeSQL(arg) {
+			matches, globErr := filepath.Glob(arg)
+			if globErr != nil {
+				return nil, fmt.Errorf("invalid pattern %q: %w", arg, globErr)
+			}
+			targets = append(targets, matches...)
+			continue
+		}
+		targets = append(targets, arg)
+	}
+	return targets, nil
+}
+
+// lintFileChecked lints one file after the shared file access checks.
+func lintFileChecked(l *linter.Linter, path string) linter.FileResult {
+	if err := ValidateFileAccess(path); err != nil {
+		return linter.FileResult{Filename: path, Error: fmt.Errorf("file access validation failed: %w", err)}
+	}
+	return l.LintFile(path)
+}
+
 // lintFromStdin handles linting from stdin input
 func lintFromStdin(cmd *cobra.Command) error {
 	// Read from stdin
@@ -317,13 +360,7 @@ func lintFromStdin(cmd *cobra.Command) error {
 		if synErr == nil {
 			fmt.Fprintln(outWriter, "No violations found.")
 		}
-		// Write to file if specified
-		if outputFile != "" {
-			if err := WriteOutput(outputBuf.Bytes(), outputFile, cmd.OutOrStdout()); err != nil {
-				return err
-			}
-		}
-		return lintOutcomeError(result.Violations, synErr)
+		return finishLintText(cmd, &outputBuf, outWriter, string(content), "stdin", result.Violations, synErr)
 	}
 
 	fmt.Fprintf(outWriter, "Found %d violation(s):\n\n", len(result.Violations))
@@ -352,14 +389,29 @@ func lintFromStdin(cmd *cobra.Command) error {
 		}
 	}
 
-	// Write to file if specified
+	return finishLintText(cmd, &outputBuf, outWriter, string(content), "stdin", result.Violations, synErr)
+}
+
+// finishLintText completes a lint of SQL given as text (stdin or inline):
+// the security scan when --security is set, writing the report to -o, and the
+// command's result. sql is the text that was linted.
+func finishLintText(cmd *cobra.Command, buf *bytes.Buffer, w io.Writer, sql, name string, violations []linter.Violation, synErr error) error {
+	securityFindings := 0
+	if lintSecurity {
+		securityFindings = runSecurityScan(sql, name, w)
+	}
 	if outputFile != "" {
-		if err := WriteOutput(outputBuf.Bytes(), outputFile, cmd.OutOrStdout()); err != nil {
+		if err := WriteOutput(buf.Bytes(), outputFile, cmd.OutOrStdout()); err != nil {
 			return err
 		}
 	}
-
-	return lintOutcomeError(result.Violations, synErr)
+	if err := lintOutcomeError(violations, synErr); err != nil {
+		return err
+	}
+	if securityFindings > 0 {
+		return fmt.Errorf("%d security finding(s) detected", securityFindings)
+	}
+	return nil
 }
 
 // lintInlineSQL lints inline SQL passed as a command argument
@@ -388,13 +440,7 @@ func lintInlineSQL(cmd *cobra.Command, sql string) error {
 		fmt.Fprintln(outWriter, "No violations found.")
 	}
 
-	if outputFile != "" {
-		if err := WriteOutput(outputBuf.Bytes(), outputFile, cmd.OutOrStdout()); err != nil {
-			return err
-		}
-	}
-
-	return lintOutcomeError(result.Violations, synErr)
+	return finishLintText(cmd, &outputBuf, outWriter, sql, "inline", result.Violations, synErr)
 }
 
 // lintOutcomeError maps one lint run of stdin or inline SQL to the command's
@@ -469,5 +515,5 @@ func init() {
 	lintCmd.Flags().IntVar(&lintMaxLength, "max-length", 100, "maximum line length (L005 rule)")
 	lintCmd.Flags().BoolVar(&lintFailOnWarn, "fail-on-warn", false, "exit with error code on warnings")
 	lintCmd.Flags().BoolVar(&lintSecurity, "security", false, "run security scanner (LIKE injection, tautology, UNION injection)")
-	lintCmd.Flags().StringVar(&lintDialect, "dialect", "", dialectFlagUsage("default: postgresql"))
+	lintCmd.Flags().StringVar(&lintDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
 }

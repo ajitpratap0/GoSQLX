@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"golang.org/x/term"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 )
@@ -60,6 +61,8 @@ type FileWatcher struct {
 	watchedFiles map[string]bool
 	watchedDirs  map[string]bool
 	watchedMu    sync.RWMutex // Protects watchedFiles and watchedDirs
+
+	outc, errc painter // colouring for opts.Out and opts.Err
 }
 
 // NewFileWatcher creates a new file watcher instance
@@ -85,6 +88,8 @@ func NewFileWatcher(opts WatchOptions) (*FileWatcher, error) {
 		debounceMap:  make(map[string]*time.Timer),
 		watchedFiles: make(map[string]bool),
 		watchedDirs:  make(map[string]bool),
+		outc:         painter{on: colorEnabled(opts.Out)},
+		errc:         painter{on: colorEnabled(opts.Err)},
 	}, nil
 }
 
@@ -115,7 +120,7 @@ func (fw *FileWatcher) Watch(args []string) error {
 
 	// Run initial processing
 	if err := fw.processAllFiles(); err != nil {
-		fmt.Fprintf(fw.opts.Err, "%s Initial processing failed: %v\n", colorRed("✗"), err)
+		fmt.Fprintf(fw.opts.Err, "%s Initial processing failed: %v\n", fw.errc.red("✗"), err)
 	}
 
 	// Start watching for changes
@@ -123,7 +128,7 @@ func (fw *FileWatcher) Watch(args []string) error {
 
 	// Wait for interrupt signal
 	<-sigChan
-	fmt.Fprintf(fw.opts.Out, "\n%s Stopping watch mode...\n", colorYellow("⚠"))
+	fmt.Fprintf(fw.opts.Out, "\n%s Stopping watch mode...\n", fw.outc.yellow("⚠"))
 	return fw.Close()
 }
 
@@ -161,7 +166,7 @@ func (fw *FileWatcher) watchLoop(ctx context.Context) {
 				return
 			}
 			if fw.opts.Verbose {
-				fmt.Fprintf(fw.opts.Err, "%s Watch error: %v\n", colorRed("✗"), err)
+				fmt.Fprintf(fw.opts.Err, "%s Watch error: %v\n", fw.errc.red("✗"), err)
 			}
 		}
 	}
@@ -197,7 +202,7 @@ func (fw *FileWatcher) debounceProcess(filename string) {
 func (fw *FileWatcher) processFile(filename string) {
 	timestamp := time.Now().Format("15:04:05")
 
-	if fw.opts.ClearScreen {
+	if fw.opts.ClearScreen && isTTY(fw.opts.Out) {
 		fmt.Fprint(fw.opts.Out, "\033[H\033[2J") // ANSI clear screen
 	}
 
@@ -220,16 +225,16 @@ func (fw *FileWatcher) validateFile(filename string, timestamp string) {
 
 	if fileResult.Error != nil {
 		fmt.Fprintf(fw.opts.Err, "[%s] %s %s - %v\n",
-			timestamp, colorRed("✗"), filename, fileResult.Error)
+			timestamp, fw.errc.red("✗"), filename, fileResult.Error)
 		return
 	}
 
 	if fileResult.Valid {
 		fmt.Fprintf(fw.opts.Out, "[%s] %s %s - Valid\n",
-			timestamp, colorGreen("✓"), filename)
+			timestamp, fw.outc.green("✓"), filename)
 	} else {
 		fmt.Fprintf(fw.opts.Out, "[%s] %s %s - Invalid\n",
-			timestamp, colorRed("✗"), filename)
+			timestamp, fw.outc.red("✗"), filename)
 	}
 }
 
@@ -247,16 +252,16 @@ func (fw *FileWatcher) formatFile(filename string, timestamp string) {
 	formatter := NewFormatter(fw.opts.Out, fw.opts.Err, opts)
 	result, err := formatter.Format([]string{filename})
 	if err != nil {
-		fmt.Fprintf(fw.opts.Err, "[%s] %s %s - %v\n", timestamp, colorRed("✗"), filename, err)
+		fmt.Fprintf(fw.opts.Err, "[%s] %s %s - %v\n", timestamp, fw.errc.red("✗"), filename, err)
 		return
 	}
 	if result.FailedFiles > 0 {
 		return // Formatter.Format has already reported the error.
 	}
 	if result.FormattedFiles > 0 {
-		fmt.Fprintf(fw.opts.Out, "[%s] %s %s - Formatted\n", timestamp, colorGreen("✓"), filename)
+		fmt.Fprintf(fw.opts.Out, "[%s] %s %s - Formatted\n", timestamp, fw.outc.green("✓"), filename)
 	} else {
-		fmt.Fprintf(fw.opts.Out, "[%s] %s %s - No changes needed\n", timestamp, colorCyan("→"), filename)
+		fmt.Fprintf(fw.opts.Out, "[%s] %s %s - No changes needed\n", timestamp, fw.outc.cyan("→"), filename)
 	}
 }
 
@@ -422,7 +427,7 @@ func (fw *FileWatcher) printWatchStatus() {
 	fw.watchedMu.RUnlock()
 
 	fmt.Fprintf(fw.opts.Out, "%s Watching %d file(s) in %d director(y/ies) for %s\n",
-		colorCyan("👁"),
+		fw.outc.cyan("👁"),
 		numFiles,
 		numDirs,
 		modeStr)
@@ -434,7 +439,7 @@ func (fw *FileWatcher) printWatchStatus() {
 		}
 	}
 
-	fmt.Fprintf(fw.opts.Out, "%s Press Ctrl+C to stop\n\n", colorYellow("ℹ"))
+	fmt.Fprintf(fw.opts.Out, "%s Press Ctrl+C to stop\n\n", fw.outc.yellow("ℹ"))
 }
 
 // Close closes the file watcher and cleans up resources
@@ -449,19 +454,34 @@ func (fw *FileWatcher) Close() error {
 	return fw.watcher.Close()
 }
 
-// Color helper functions for terminal output
-func colorRed(s string) string {
-	return fmt.Sprintf("\033[31m%s\033[0m", s)
+// painter wraps text in ANSI colours when its output is a colour-capable
+// terminal, and leaves it plain otherwise.
+type painter struct{ on bool }
+
+func (p painter) wrap(code, s string) string {
+	if !p.on {
+		return s
+	}
+	return "\033[" + code + "m" + s + "\033[0m"
 }
 
-func colorGreen(s string) string {
-	return fmt.Sprintf("\033[32m%s\033[0m", s)
+func (p painter) red(s string) string    { return p.wrap("31", s) }
+func (p painter) green(s string) string  { return p.wrap("32", s) }
+func (p painter) yellow(s string) string { return p.wrap("33", s) }
+func (p painter) cyan(s string) string   { return p.wrap("36", s) }
+
+// colorEnabled reports whether ANSI escapes belong in output written to w:
+// only when w is a terminal, NO_COLOR is unset or empty (no-color.org) and
+// TERM is not "dumb". Redirected or piped output stays plain text.
+func colorEnabled(w io.Writer) bool {
+	return os.Getenv("NO_COLOR") == "" && isTTY(w)
 }
 
-func colorYellow(s string) string {
-	return fmt.Sprintf("\033[33m%s\033[0m", s)
-}
-
-func colorCyan(s string) string {
-	return fmt.Sprintf("\033[36m%s\033[0m", s)
+// isTTY reports whether w is a terminal that understands ANSI escapes.
+func isTTY(w io.Writer) bool {
+	if os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd())) // #nosec G115
 }

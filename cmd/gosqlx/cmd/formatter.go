@@ -25,6 +25,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/internal/batch"
 	pkgformatter "github.com/ajitpratap0/GoSQLX/pkg/formatter"
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -230,6 +231,90 @@ func (f *Formatter) formatSQL(sql string) (string, error) {
 
 // formatSQLText formats SQL text without a byte order mark.
 func (f *Formatter) formatSQLText(sql string) (string, error) {
+	if isDelimiterDialect(f.Opts.Dialect) {
+		if out, ok, err := f.formatDelimiterScript(sql); ok || err != nil {
+			return out, err
+		}
+	}
+	return f.formatSQLUnit(sql)
+}
+
+// isDelimiterDialect reports whether the dialect's client tool has the
+// DELIMITER directive (MySQL, MariaDB).
+func isDelimiterDialect(d string) bool {
+	switch strings.ToLower(strings.TrimSpace(d)) {
+	case "mysql", "mariadb":
+		return true
+	}
+	return false
+}
+
+// formatDelimiterScript formats a MySQL/MariaDB script that holds DELIMITER
+// directives. The directives are client commands, not SQL, so the script is
+// split with the same splitter validate uses; each statement is formatted on
+// its own and written with the terminator in force, and the directive lines
+// are copied through unchanged. ok is false when the script holds no
+// directive, so the caller formats it as one unit.
+func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err error) {
+	parts := gosqlx.SplitScript(sql, f.Opts.Dialect)
+	hasDirective := false
+	for _, part := range parts {
+		if part.Directive {
+			hasDirective = true
+			break
+		}
+	}
+	if !hasDirective {
+		return "", false, nil
+	}
+	var sb strings.Builder
+	for _, part := range parts {
+		if part.Directive {
+			sb.WriteString(strings.TrimRight(part.Text, "\r\n"))
+			sb.WriteString("\n")
+			continue
+		}
+		stmt := strings.TrimSpace(part.Text)
+		formatted, ferr := f.formatSQLUnit(stmt)
+		if ferr != nil {
+			return "", true, ferr
+		}
+		formatted = strings.TrimRight(formatted, " \t\r\n")
+		if formatted == "" {
+			continue
+		}
+		if !f.hasStatementText(stmt) {
+			// Comments only: nothing to terminate.
+			sb.WriteString(formatted)
+			sb.WriteString("\n")
+			continue
+		}
+		if part.Terminator != ";" {
+			formatted = strings.TrimSuffix(formatted, ";")
+		}
+		sb.WriteString(formatted)
+		if part.Terminator != ";" || !strings.HasSuffix(formatted, ";") {
+			sb.WriteString(part.Terminator)
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String(), true, nil
+}
+
+// hasStatementText reports whether sql holds anything besides whitespace and
+// comments.
+func (f *Formatter) hasStatementText(sql string) bool {
+	tkz, release, err := tokenizerForDialect(f.Opts.Dialect)
+	if err != nil {
+		return true
+	}
+	defer release()
+	tokens, err := tkz.TokenizeString(sql)
+	return err != nil || hasStatementTokens(tokens)
+}
+
+// formatSQLUnit formats one self-contained piece of SQL.
+func (f *Formatter) formatSQLUnit(sql string) (string, error) {
 	// Acquire a tokenizer for the configured dialect (pooled for the default)
 	tkz, releaseTkz, err := tokenizerForDialect(f.Opts.Dialect)
 	if err != nil {
@@ -788,9 +873,9 @@ func FormatterOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool
 // checkFormattable refuses parse results the CLI cannot rewrite faithfully, so
 // format, format -i and format -o leave such input unchanged.
 //
-// DescribeStatement keeps only a name and drops DESCRIBE object kinds
-// (EXPLAIN <stmt> is an ExplainStatement, which round-trips).
-// UnsupportedStatement is rendered as a comment. Both are refused by type. As a general guard, a parse
+// UnsupportedStatement is rendered as a comment, so it is refused by type.
+// DescribeStatement keeps its keyword and object kind (DESC TABLE, DESCRIBE
+// STAGE, ...) and renders faithfully. As a general guard, a parse
 // with more statements than the input can hold means the parser split a
 // statement, which re-parsing the output cannot detect. The input holds at
 // most one statement per semicolon-separated segment; T-SQL statements may
@@ -798,8 +883,7 @@ func FormatterOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool
 // the words a statement can start with (see tsqlStatementBound).
 func checkFormattable(tree *ast.AST, tokens []models.TokenWithSpan, dialect ...string) error {
 	for _, stmt := range tree.Statements {
-		switch stmt.(type) {
-		case *ast.DescribeStatement, *ast.UnsupportedStatement:
+		if _, ok := stmt.(*ast.UnsupportedStatement); ok {
 			return fmt.Errorf("unsupported statement type: %T (input left unchanged)", stmt)
 		}
 	}

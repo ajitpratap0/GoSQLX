@@ -1,0 +1,6 @@
+- `gosqlx format` now handles MySQL/MariaDB `DELIMITER` scripts and `DESCRIBE`/`DESC` statements instead of failing the whole file.
+  - A script with `DELIMITER $$ ... DELIMITER ;` is split with the same splitter `validate` uses; each statement is formatted and written with the terminator in force, and the `DELIMITER` lines are copied through unchanged.
+  - `DESCRIBE users`, `DESC TABLE orders` (Snowflake, ClickHouse) and `DESCRIBE STAGE s` keep their keyword, object kind and name, and no longer abort the rest of the script (`echo 'DESCRIBE orders' | gosqlx format --dialect mariadb`).
+- `SplitStatements` and `ParseReaderMultiple` no longer cut Snowflake and Redshift `$$ ... $$` procedure bodies at their inner semicolons.
+  - `CREATE PROCEDURE p() ... AS $$ BEGIN INSERT INTO t VALUES (1); RETURN 1; END; $$;` is one statement.
+- Add `gosqlx.SplitScript`, which returns statements together with the client directive lines (`GO`, `DELIMITER`, a lone `/`) in script order.

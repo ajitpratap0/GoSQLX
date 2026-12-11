@@ -32,6 +32,7 @@ import (
 //
 //	"postgresql", "postgres", "pg" — dollar-quotes, E-strings, nested /*…*/
 //	"mysql", "mariadb"            — backtick identifiers
+//	"snowflake", "redshift"       — $$ … $$ procedure bodies
 //	"clickhouse"                  — backtick identifiers
 //	"sqlserver", "mssql", "tsql"  — [bracketed identifiers], GO batch separator
 //	"oracle"                      — DECLARE / IS|AS sections, "/" line terminator
@@ -63,6 +64,62 @@ func SplitStatements(sql, dialect string) []string {
 		p.supportsBackslash = d.StringEscape() != sqldialect.StringEscapeNone
 	}
 	return splitWithProfile(sql, p)
+}
+
+// ScriptPart is one piece of a script returned by SplitScript: either a
+// statement or a client directive line.
+type ScriptPart struct {
+	// Text is the statement text without its terminator, or the verbatim
+	// directive line (including its line break) when Directive is true.
+	Text string
+	// Directive reports that Text is a client directive (GO, DELIMITER, a
+	// lone "/") rather than a statement.
+	Directive bool
+	// Terminator is the statement terminator in force for a statement:
+	// ";" unless a DELIMITER directive changed it. Empty for directives.
+	Terminator string
+}
+
+// SplitScript is like SplitStatements but keeps the client directive lines
+// (GO, DELIMITER, a lone "/") as ScriptPart values in script order instead of
+// discarding them, so a tool can rewrite the statements and leave the
+// directives where they were. Blank statement segments are dropped.
+// Statement parts are the same substrings SplitStatements returns.
+func SplitScript(sql, dialect string) []ScriptPart {
+	p := profileForDialect(dialect)
+	if d := sqldialect.Parse(dialect); d != sqldialect.Unknown {
+		p.supportsBackslash = d.StringEscape() != sqldialect.StringEscapeNone
+	}
+	var dirs []scriptDirective
+	segs, open := splitCore(sql, p, &dirs)
+	if open {
+		p.noBlocks = true
+		p.noParens = true
+		dirs = dirs[:0]
+		segs, _ = splitCore(sql, p, &dirs)
+	}
+	parts := make([]ScriptPart, 0, len(segs)+len(dirs))
+	term := ";"
+	di := 0
+	emitDirs := func(n int) {
+		for di < len(dirs) && dirs[di].before <= n {
+			parts = append(parts, ScriptPart{Text: dirs[di].text, Directive: true})
+			term = ";"
+			if dirs[di].delim != "" {
+				term = dirs[di].delim
+			}
+			di++
+		}
+	}
+	for n, seg := range segs {
+		emitDirs(n)
+		if strings.TrimSpace(seg) == "" {
+			continue
+		}
+		parts = append(parts, ScriptPart{Text: seg, Terminator: term})
+	}
+	emitDirs(len(segs))
+	return parts
 }
 
 // Procedural scripts. Beyond plain ';' separation the splitter keeps compound
@@ -108,6 +165,10 @@ func profileForDialect(dialect string) dialectProfile {
 			supportsEStrings:            true,
 			supportsNestedBlockComments: true,
 		}
+	case "snowflake", "redshift":
+		// Snowflake JavaScript/SQL procedure bodies and Redshift stored
+		// procedure bodies are delimited by $$ ... $$.
+		return dialectProfile{supportsDollarQuoting: true}
 	case "mysql", "mariadb":
 		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true}
 	case "clickhouse":
@@ -135,21 +196,31 @@ func profileForDialect(dialect string) dialectProfile {
 // documents the transitions it performs so future readers do not have to
 // reconstruct the logic from a stack trace.
 func splitWithProfile(src string, p dialectProfile) []string {
-	out, open := splitCore(src, p)
+	out, open := splitCore(src, p, nil)
 	if open {
 		// Retry unbalanced blocks or parentheses once, ignoring nesting.
 		// Each malformed fragment can then reach the parser for an error
 		// without hiding later statements. Two linear passes bound the work.
 		p.noBlocks = true
 		p.noParens = true
-		out, _ = splitCore(src, p)
+		out, _ = splitCore(src, p, nil)
 	}
 	return out
 }
 
+// scriptDirective records a client directive line consumed by splitCore: the
+// verbatim line, the number of segments emitted before it, and the statement
+// terminator in force after it ("" for the default ';').
+type scriptDirective struct {
+	before int
+	text   string
+	delim  string
+}
+
 // splitCore runs the state machine. open reports that the input ended inside
-// an unclosed procedural block.
-func splitCore(src string, p dialectProfile) (out []string, open bool) {
+// an unclosed procedural block. When dirs is non-nil, every consumed client
+// directive line (GO, DELIMITER, "/") is appended to it.
+func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []string, open bool) {
 	if len(src) == 0 {
 		return nil, false
 	}
@@ -300,6 +371,9 @@ func splitCore(src string, p dialectProfile) (out []string, open bool) {
 			// or PL/SQL block.
 			if ls, le, ok := lineOnly(src, i, i+1); ok {
 				out = appendNonBlank(out, src[start:ls])
+				if dirs != nil {
+					*dirs = append(*dirs, scriptDirective{len(out), src[ls:le], ""})
+				}
 				start, i = le, le
 				st.reset()
 				continue
@@ -386,6 +460,9 @@ func splitCore(src string, p dialectProfile) (out []string, open bool) {
 			case p.tsql && len(word) == 2 && asciiFold(word[0]) == 'g' && asciiFold(word[1]) == 'o':
 				if ls, le, ok := goLine(src, i, j); ok {
 					out = appendNonBlank(out, src[start:ls])
+					if dirs != nil {
+						*dirs = append(*dirs, scriptDirective{len(out), src[ls:le], ""})
+					}
 					start, i = le, le
 					st.reset()
 					continue
@@ -393,6 +470,9 @@ func splitCore(src string, p dialectProfile) (out []string, open bool) {
 			case p.delimiter && len(word) == 9 && equalFoldASCII(word, "delimiter"):
 				if ls, le, d, ok := delimiterLine(src, i, j); ok {
 					out = appendNonBlank(out, src[start:ls])
+					if dirs != nil {
+						*dirs = append(*dirs, scriptDirective{len(out), src[ls:le], d})
+					}
 					start, i = le, le
 					delim = d
 					st.reset()

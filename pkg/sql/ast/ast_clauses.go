@@ -24,7 +24,12 @@ import (
 type WithClause struct {
 	Recursive bool
 	CTEs      []*CommonTableExpr
-	Pos       models.Location // Source position of the WITH keyword (1-based line and column)
+	// Declarations is the verbatim text of the PL/SQL function and procedure
+	// declarations that open an Oracle WITH clause (WITH FUNCTION f(...)
+	// RETURN ... IS BEGIN ... END; c AS (...) SELECT ...). Empty elsewhere.
+	// The bodies are not parsed.
+	Declarations string
+	Pos          models.Location // Source position of the WITH keyword (1-based line and column)
 }
 
 func (w *WithClause) statementNode()      {}

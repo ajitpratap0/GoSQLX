@@ -1,0 +1,5 @@
+- Oracle PL/SQL bodies are kept whole by the statement scanner, so these valid inputs now parse, validate and format instead of failing with "expected statement, got END":
+  - An anonymous block whose first word after `BEGIN` is a long or digit-bearing name, such as `BEGIN dbms_redefinition.f(1); END;`. Only names of 16 bytes or fewer were recognised, so the `;` ended the statement early.
+  - Compound triggers: `CREATE TRIGGER trg FOR UPDATE ON t COMPOUND TRIGGER AFTER STATEMENT IS BEGIN NULL; END AFTER STATEMENT; END trg;`, including `BEFORE`/`AFTER` `STATEMENT`/`EACH ROW` and `INSTEAD OF EACH ROW` timing-point sections.
+  - `CREATE TYPE BODY` with `MEMBER`, `STATIC`, `MAP`, `ORDER` and `CONSTRUCTOR` subprograms (including `RETURN SELF AS RESULT`).
+  - `WITH FUNCTION` / `WITH PROCEDURE` declarations before the query: `WITH FUNCTION f(x NUMBER) RETURN NUMBER IS BEGIN RETURN x; END; SELECT f(1) FROM dual`. The declaration text is kept verbatim in the new `ast.WithClause.Declarations` field and the query part is parsed normally.

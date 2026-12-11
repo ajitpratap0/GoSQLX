@@ -763,7 +763,7 @@ gosqlx format --dialect mysql query.sql
 
 #### Oracle
 - CONNECT BY / START WITH / PRIOR parsed (PRIOR is a prefix operator, since v1.16.0)
-- PL/SQL blocks not supported
+- PL/SQL bodies are not parsed: anonymous blocks, procedures, functions, packages, triggers (including compound triggers) and `CREATE TYPE BODY` are kept verbatim as one statement, and `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed
 - DECODE recognized as generic function only
 - Pipelined table functions not supported
 

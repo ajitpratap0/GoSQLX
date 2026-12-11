@@ -1180,6 +1180,12 @@ func renderWith(w *ast.WithClause, f *nodeFormatter) string {
 		sb.WriteString(f.kw("RECURSIVE"))
 		sb.WriteString(" ")
 	}
+	if w.Declarations != "" {
+		sb.WriteString(w.Declarations)
+		if len(w.CTEs) > 0 {
+			sb.WriteString(" ")
+		}
+	}
 	ctes := make([]string, len(w.CTEs))
 	for i, cte := range w.CTEs {
 		ctes[i] = cteSQL(cte, f)

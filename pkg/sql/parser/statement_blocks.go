@@ -39,6 +39,14 @@ type blockScan struct {
 	createN    int  // >0 while within the first words of an Oracle CREATE
 	routineHdr bool // Oracle PROCEDURE / FUNCTION / PACKAGE header awaiting IS / AS
 	trigHdr    bool // inside an Oracle CREATE TRIGGER header (DECLARE may follow)
+	// compound marks the level (always 1) that holds an Oracle compound
+	// trigger: its timing-point sections (AFTER STATEMENT IS BEGIN ... END
+	// AFTER STATEMENT;) are nested blocks and the trigger ends with END name.
+	compound bool
+	// typeBody marks the level (always 1) that holds an Oracle CREATE TYPE
+	// BODY; typeBodyHdr is set between BODY and its AS / IS.
+	typeBody    bool
+	typeBodyHdr bool
 	// closed is set when a block closes at the top level and cleared by a
 	// top-level ELSE: a T-SQL IF / WHILE / BEGIN statement may end there.
 	closed bool
@@ -65,6 +73,8 @@ func (s *blockScan) pop() {
 	s.depth--
 	if s.depth == 0 {
 		s.closed = true
+		s.compound = false
+		s.typeBody = false
 	}
 }
 
@@ -89,6 +99,7 @@ func (s *blockScan) semicolon() {
 	if s.depth == 0 {
 		s.createN = 0
 		s.trigHdr = false
+		s.typeBodyHdr = false
 	}
 }
 
@@ -209,17 +220,50 @@ func (s *blockScan) token(p *Parser, i int) int {
 			s.trigHdr = true
 		}
 		s.createN = 0
+	case "COMPOUND":
+		// CREATE TRIGGER ... COMPOUND TRIGGER: the whole trigger is one
+		// block that ends with END [name].
+		if s.oracle && s.trigHdr && s.depth == 0 && p.utilityWord(i+1) == "TRIGGER" {
+			s.trigHdr = false
+			s.push(false)
+			s.compound = true
+			s.stmtStart = true
+			return i + 1
+		}
+	case "BEFORE", "AFTER", "INSTEAD":
+		// A compound trigger timing-point section header.
+		if s.oracle && s.compound && s.depth == 1 && was && p.timingPointHeader(i) {
+			s.routineHdr = true
+		}
+	case "BODY":
+		if s.oracle && s.createN > 0 && s.depth == 0 && p.utilityWord(i-1) == "TYPE" {
+			s.typeBodyHdr = true
+		}
 	case "PROCEDURE", "FUNCTION", "PACKAGE":
 		if s.oracle {
-			if s.createN > 0 {
+			switch {
+			case s.createN > 0:
 				s.routineHdr = true
 				s.createN = 0
-			} else if s.depth > 0 && was {
+			case s.depth > 0 && was:
+				s.routineHdr = true
+			case s.typeBody && s.depth == 1 && w != "PACKAGE":
+				// MEMBER / STATIC / MAP MEMBER / ORDER MEMBER / CONSTRUCTOR
+				// FUNCTION: the keyword before it is not a statement start.
 				s.routineHdr = true
 			}
 		}
 	case "IS", "AS":
-		if s.oracle && s.routineHdr {
+		if s.oracle && s.typeBodyHdr {
+			// CREATE TYPE BODY name AS: members follow, closed by END.
+			s.typeBodyHdr = false
+			s.createN = 0
+			s.push(false)
+			s.typeBody = true
+			s.stmtStart = true
+		} else if s.oracle && s.routineHdr && w == "AS" && p.utilityWord(i+1) == "RESULT" {
+			// CONSTRUCTOR FUNCTION ... RETURN SELF AS RESULT: not the body.
+		} else if s.oracle && s.routineHdr {
 			s.routineHdr = false
 			switch p.utilityWord(i + 1) {
 			case "LANGUAGE", "EXTERNAL":
@@ -245,6 +289,13 @@ func (p *Parser) beginOpensBlockAt(i int) bool {
 			return false
 		}
 		t := &p.tokens[i+1]
+		if p.isBareNameAt(i + 1) {
+			// A name utilityWord does not report (longer than its bound or
+			// holding digits): BEGIN dbms_redefinition.f(1); ... A
+			// transaction option or a column-name continuation is always a
+			// short keyword, so any other bare name starts a statement.
+			return true
+		}
 		switch t.Token.Type {
 		case models.TokenTypeShiftLeft, models.TokenTypeDoubleQuotedString:
 			return true
@@ -284,6 +335,48 @@ func (p *Parser) beginNamesColumnAt(i int) bool {
 	switch p.utilityWord(i - 1) {
 	case "COLUMN", "ADD", "MODIFY", "CHANGE", "ALTER", "DROP", "RENAME":
 		return true
+	}
+	return false
+}
+
+// isBareNameAt reports whether the token at index i is an unquoted
+// identifier or keyword word (letters, digits, underscore), of any
+// length, rather than a literal, placeholder or punctuation.
+func (p *Parser) isBareNameAt(i int) bool {
+	if i < 0 || i >= len(p.tokens) {
+		return false
+	}
+	tok := &p.tokens[i]
+	v := tok.Token.Value
+	if v == "" || tok.Token.Quote != 0 || isQuotedSpan(tok) {
+		return false
+	}
+	switch tok.Token.Type {
+	case models.TokenTypeDoubleQuotedString, models.TokenTypeString,
+		models.TokenTypeSingleQuotedString, models.TokenTypeDollarQuotedString,
+		models.TokenTypeNumber, models.TokenTypePlaceholder:
+		return false
+	}
+	c := v[0]
+	return c == '_' || c|0x20 >= 'a' && c|0x20 <= 'z' || c >= 0x80
+}
+
+// timingPointHeader reports whether the words at token index i open an
+// Oracle compound trigger timing-point section header: BEFORE STATEMENT,
+// BEFORE EACH ROW, AFTER STATEMENT, AFTER EACH ROW, INSTEAD OF EACH ROW.
+func (p *Parser) timingPointHeader(i int) bool {
+	j := i + 1
+	if p.utilityWord(i) == "INSTEAD" {
+		if p.utilityWord(j) != "OF" {
+			return false
+		}
+		j++
+	}
+	switch p.utilityWord(j) {
+	case "STATEMENT":
+		return true
+	case "EACH":
+		return p.utilityWord(j+1) == "ROW"
 	}
 	return false
 }

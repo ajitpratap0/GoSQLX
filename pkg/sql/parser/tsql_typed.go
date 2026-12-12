@@ -46,6 +46,9 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 	var scanErr error
 	if outermost {
 		legacyEnd, scanErr = p.utilityStatementEnd()
+		// The scan moves the parser when it fails; the typed parse (and its
+		// errors) start from the BEGIN either way.
+		p.seek(start)
 		if scanErr == nil {
 			p.tsqlNestBegin(start, legacyEnd)
 			defer p.tsqlNest.reset()

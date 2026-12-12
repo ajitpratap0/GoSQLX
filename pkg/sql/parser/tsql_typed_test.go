@@ -4,12 +4,14 @@
 package parser
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 
+	sqlerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -504,6 +506,37 @@ func TestTSQLTypedBlockLabel(t *testing.T) {
 				t.Errorf("SQL() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// "name :=" is not a T-SQL label: inside a block it stays the verbatim
+// statement the parser produced before labels were typed.
+func TestTSQLBlockAssignmentIsNotTypedLabel(t *testing.T) {
+	for _, sql := range []string{"BEGIN v := v + 1; END", "BEGIN v:=1; END"} {
+		tree := parseS2(t, sql)
+		blk, ok := tree.Statements[0].(*ast.BlockStatement)
+		if !ok || len(blk.Body) != 1 {
+			t.Fatalf("%q: got %T", sql, tree.Statements[0])
+		}
+		util, ok := blk.Body[0].(*ast.UtilityStatement)
+		if !ok || util.Kind != "V" {
+			t.Errorf("%q: body is %T, want the verbatim utility statement", sql, blk.Body[0])
+		}
+		ast.ReleaseAST(tree)
+	}
+}
+
+// An unbalanced block reports the position of the end of the input, as it did
+// before nested blocks shared one boundary scan.
+func TestTSQLUnbalancedBlockErrorPosition(t *testing.T) {
+	sql := "BEGIN a(42); CASE WHEN 1 THEN b; ELSE c; END CASE; END"
+	_, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+	var se *sqlerrors.Error
+	if !errors.As(err, &se) {
+		t.Fatalf("want a structured error, got %v", err)
+	}
+	if se.Location.Line == 0 || se.Location.Column == 0 {
+		t.Errorf("error location %+v, want the position of the end of input", se.Location)
 	}
 }
 

@@ -1,3 +1,5 @@
 - MCP `analyze_sql`, `extract_metadata` and `lint_sql` accept an optional `dialect` argument (for example `sqlserver`), so T-SQL blocks such as `BEGIN TRY ... END CATCH` are analysed with the SQL Server parser. Aliases such as `mssql`, `tsql` and `postgres` are accepted by every dialect-aware tool.
   - `validate_sql` reports an unknown dialect as a tool error (`isError`), like `parse_sql`, instead of `{valid:false}`.
   - `validate_sql` on empty or comment-only input (`-- only a comment`) returns `{valid:true, statement_count:0}` instead of an invalid result at line 0, column 0.
+  - A lone `;` (or only semicolons, comments and whitespace) is valid with `statement_count: 0` in `validate_sql`, like every other surface.
+  - Dialect names are resolved by the shared `keywords.ResolveDialect`; the error for an unknown dialect now reads `unknown SQL dialect "x"; valid dialects: ... (aliases: ...)`.

@@ -258,7 +258,7 @@ func TestDialect_DefaultMatchesLegacy(t *testing.T) {
 				s.open(t, uri, sql)
 
 				_, errs := gosqlx.ParseWithRecovery(sql)
-				wantDiags := buildDiagnostics(sql, errs)
+				wantDiags := buildDiagnostics(sql, errs, false)
 				if wantDiags == nil {
 					wantDiags = []Diagnostic{}
 				}

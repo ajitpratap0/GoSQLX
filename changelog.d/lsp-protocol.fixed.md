@@ -3,3 +3,5 @@
   - Diagnostic, symbol and code-action columns are UTF-16 code units rather than byte offsets, so `SELECT '😀' x y FROM t` underlines `y`.
   - The `Content-Length` header name is matched case-insensitively (`content-length: 42` works).
   - A negative hover, completion or signature-help position returns an empty result instead of a `-32603` internal error.
+  - The server negotiates `positionEncoding` (LSP 3.17): when the client offers `utf-8` in `general.positionEncodings`, every `Position.Character` is a UTF-8 byte offset; otherwise UTF-16 code units, the protocol default.
+  - An unknown `dialect` in `initializationOptions` or `workspace/didChangeConfiguration` shows a `window/showMessage` warning listing the valid dialects and falls back to `generic`. Names are resolved case-insensitively with aliases (`mssql`, `pg`, ...) by `keywords.ResolveDialect`, the same resolver used by every surface.

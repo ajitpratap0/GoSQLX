@@ -218,7 +218,7 @@ block comments are covered. The legend uses standard LSP token types:
 | `comment` | SQL line and block comments |
 | `parameter` | Placeholders and bind variables (`$1`, `?`, `:name`, `@var`) |
 
-Positions are UTF-16 code units, as LSP requires, and multi-line tokens (block
+Positions are UTF-16 code units by default (UTF-8 bytes when the client negotiates `positionEncoding` `utf-8`, see below), and multi-line tokens (block
 comments, multi-line strings) are split into one token per line. Editors that
 support semantic tokens (VS Code, Neovim with nvim-lspconfig) use these types to
 apply richer highlighting than TextMate grammars provide. See
@@ -239,8 +239,20 @@ The server uses one SQL dialect for every feature. The client chooses it in
 
 - `dialect` is a string and accepts `generic`, `postgresql`, `mysql`,
   `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`,
-  `redshift` and `clickhouse` (case and surrounding spaces are ignored).
-- A missing, non-string, empty or unrecognised value uses `generic`.
+  `redshift` and `clickhouse`, plus the aliases `postgres`, `pg`, `mssql`,
+  `tsql`, `sql-server` and `sqlite3` (case and surrounding spaces are ignored;
+  resolved by `keywords.ResolveDialect`).
+- A missing, non-string or empty value uses `generic`. An unrecognised name
+  also uses `generic` and shows a `window/showMessage` warning that lists the
+  valid names.
+
+#### Position encoding
+
+`Position.Character` counts UTF-16 code units, the LSP default. A client that
+lists `utf-8` in `capabilities.general.positionEncodings` gets
+`capabilities.positionEncoding: "utf-8"` in the initialize result, and all
+columns (diagnostics, symbols, edits, semantic tokens) are then UTF-8 byte
+offsets.
 
 What the dialect changes:
 

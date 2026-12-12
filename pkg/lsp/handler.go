@@ -221,13 +221,18 @@ func (h *Handler) handleInitialize(params json.RawMessage) (*InitializeResult, e
 	}
 
 	h.server.Logger().Printf("Initialize request from client, rootURI: %s", initParams.RootURI)
-	h.setDialect(dialectFromInitOptions(initParams.InitializationOptions))
+	initDialect, dialectErr := dialectFromInitOptions(initParams.InitializationOptions)
+	h.setDialect(initDialect)
+	h.warnUnknownDialect(dialectErr)
 	if ws := initParams.Capabilities.Workspace; ws != nil && ws.SemanticTokens != nil {
 		h.semanticRefresh.Store(ws.SemanticTokens.RefreshSupport)
 	}
 
+	posEnc := h.negotiatePositionEncoding(initParams.Capabilities.General.PositionEncodings)
+
 	return &InitializeResult{
 		Capabilities: ServerCapabilities{
+			PositionEncoding: posEnc,
 			TextDocumentSync: &TextDocumentSyncOptions{
 				OpenClose: true,
 				Change:    SyncIncremental, // Support incremental updates for better performance
@@ -434,7 +439,7 @@ func (h *Handler) validateDocument(uri, content string, version int) {
 	// every problem at once instead of fixing them one-by-one.
 	dialect := h.currentDialect()
 	_, errs := parseWithRecoveryForDialect(content, dialect)
-	diagnostics := buildDiagnostics(content, errs)
+	diagnostics := buildDiagnostics(content, errs, h.utf8Pos())
 	if diagnostics == nil {
 		// Publish an empty (non-nil) slice so the JSON stays "diagnostics":[].
 		diagnostics = []Diagnostic{}
@@ -480,21 +485,21 @@ var (
 // split into lines exactly once, regardless of how many errors there are, so
 // the cost is O(len(content) + len(errs)) rather than O(len(content) * len(errs)).
 // It returns nil when errs is empty.
-func buildDiagnostics(content string, errs []error) []Diagnostic {
+func buildDiagnostics(content string, errs []error, utf8Pos bool) []Diagnostic {
 	if len(errs) == 0 {
 		return nil
 	}
 	lines := strings.Split(content, "\n")
 	diagnostics := make([]Diagnostic, 0, len(errs))
 	for i, err := range errs {
-		diagnostics = append(diagnostics, createDiagnosticFromError(content, lines, err, i))
+		diagnostics = append(diagnostics, createDiagnosticFromError(content, lines, err, i, utf8Pos))
 	}
 	return diagnostics
 }
 
 // createDiagnosticFromError creates a diagnostic from an error. lines must be
 // strings.Split(content, "\n"); callers converting many errors share one split.
-func createDiagnosticFromError(content string, lines []string, err error, defaultLine int) Diagnostic {
+func createDiagnosticFromError(content string, lines []string, err error, defaultLine int, utf8Pos bool) Diagnostic {
 	var line, char int
 	var code any
 	errMsg := err.Error()
@@ -538,10 +543,11 @@ func createDiagnosticFromError(content string, lines []string, err error, defaul
 		}
 	}
 
-	// char/endChar are byte offsets; LSP positions are UTF-16 code units.
+	// char/endChar are byte offsets; LSP positions are UTF-16 code units
+	// (or bytes when the client negotiated positionEncoding utf-8).
 	if line < len(lines) {
-		char = byteColToUTF16(lines[line], char)
-		endChar = byteColToUTF16(lines[line], endChar)
+		char = byteToCol(lines[line], char, utf8Pos)
+		endChar = byteToCol(lines[line], endChar, utf8Pos)
 	}
 
 	return Diagnostic{
@@ -811,7 +817,7 @@ func (h *Handler) handleFormatting(params json.RawMessage) ([]TextEdit, error) {
 
 	// Calculate the full document range
 	endLine := strings.Count(content, "\n")
-	endChar := utf16Len(content[strings.LastIndexByte(content, '\n')+1:])
+	endChar := colLen(content[strings.LastIndexByte(content, '\n')+1:], h.utf8Pos())
 
 	return []TextEdit{
 		{
@@ -1282,7 +1288,7 @@ func (h *Handler) handleDocumentSymbol(params json.RawMessage) ([]DocumentSymbol
 		}
 		var span Range
 		if validSpans {
-			span = statementRange(parsed.StatementStarts[i], parsed.StatementEnds[i], lines)
+			span = statementRange(parsed.StatementStarts[i], parsed.StatementEnds[i], lines, h.utf8Pos())
 		}
 		symbols = append(symbols, *h.extractStatementSymbol(stmt, i, lines, span))
 	}
@@ -1291,7 +1297,7 @@ func (h *Handler) handleDocumentSymbol(params json.RawMessage) ([]DocumentSymbol
 }
 
 // locationToPosition converts a parser byte location to a clamped LSP position.
-func locationToPosition(loc models.Location, lines []string) Position {
+func locationToPosition(loc models.Location, lines []string, utf8Pos bool) Position {
 	line, char := loc.Line-1, loc.Column-1
 	if line < 0 {
 		line = 0
@@ -1301,22 +1307,23 @@ func locationToPosition(loc models.Location, lines []string) Position {
 	}
 	if line < len(lines) {
 		// Parser columns are byte offsets; LSP characters are UTF-16 units.
-		char = byteColToUTF16(lines[line], char)
+		char = byteToCol(lines[line], char, utf8Pos)
 	}
 	return Position{Line: line, Character: char}
 }
 
 // statementRange converts one pair of parser spans without scanning source text.
-func statementRange(start, end models.Location, lines []string) Range {
-	return Range{Start: locationToPosition(start, lines), End: locationToPosition(end, lines)}
+func statementRange(start, end models.Location, lines []string, utf8Pos bool) Range {
+	return Range{Start: locationToPosition(start, lines, utf8Pos), End: locationToPosition(end, lines, utf8Pos)}
 }
 
 func (h *Handler) extractStatementSymbol(stmt ast.Statement, index int, lines []string, span Range) *DocumentSymbol {
 	name, detail, kind := statementSymbolInfo(stmt, index)
 	selectionEnd := span.Start
-	selectionEnd.Character += utf16Len(name)
-	if selectionEnd.Line < len(lines) && selectionEnd.Character > utf16Len(lines[selectionEnd.Line]) {
-		selectionEnd.Character = utf16Len(lines[selectionEnd.Line])
+	u8 := h.utf8Pos()
+	selectionEnd.Character += colLen(name, u8)
+	if selectionEnd.Line < len(lines) && selectionEnd.Character > colLen(lines[selectionEnd.Line], u8) {
+		selectionEnd.Character = colLen(lines[selectionEnd.Line], u8)
 	}
 	if span.End.Line < selectionEnd.Line || (span.End.Line == selectionEnd.Line && span.End.Character < selectionEnd.Character) {
 		selectionEnd = span.End
@@ -1528,7 +1535,7 @@ func (h *Handler) handleSignatureHelp(params json.RawMessage) (*SignatureHelp, e
 	}
 
 	// Get the function name at position (doc.Lines is shared and read-only)
-	funcName, paramIndex := functionAtPosition(doc.Lines, p.Position)
+	funcName, paramIndex := functionAtPosition(doc.Lines, p.Position, doc.utf8Pos)
 	if funcName == "" {
 		return &SignatureHelp{}, nil
 	}
@@ -1548,16 +1555,16 @@ func (h *Handler) handleSignatureHelp(params json.RawMessage) (*SignatureHelp, e
 
 // functionAtPosition finds the function name and parameter index at a position.
 // lines is the document split on "\n" (Document.Lines) and is not modified.
-func functionAtPosition(lines []string, pos Position) (string, int) {
+func functionAtPosition(lines []string, pos Position, utf8Pos bool) (string, int) {
 	if pos.Line < 0 || pos.Character < 0 || pos.Line >= len(lines) {
 		return "", 0
 	}
 
 	line := lines[pos.Line]
-	if pos.Character > utf16Len(line) {
+	if pos.Character > colLen(line, utf8Pos) {
 		return "", 0
 	}
-	pos.Character = utf16ColToByte(line, pos.Character)
+	pos.Character = colToByte(line, pos.Character, utf8Pos)
 
 	// Look backwards for opening parenthesis to find function name
 	parenCount := 0
@@ -1851,8 +1858,8 @@ func (h *Handler) getCodeActionsForDiagnostic(uri string, diag Diagnostic) []Cod
 			lines := doc.Lines
 			if diag.Range.Start.Line < len(lines) {
 				line := lines[diag.Range.Start.Line]
-				start := utf16ColToByte(line, diag.Range.Start.Character)
-				end := utf16ColToByte(line, diag.Range.End.Character)
+				start := colToByte(line, diag.Range.Start.Character, doc.utf8Pos)
+				end := colToByte(line, diag.Range.End.Character, doc.utf8Pos)
 				if start < len(line) && end <= len(line) && start < end {
 					word := line[start:end]
 					upper := strings.ToUpper(word)
@@ -1901,26 +1908,62 @@ func (h *Handler) handleSemanticTokensFull(params SemanticTokensParams) (*Semant
 		return &SemanticTokens{Data: []uint32{}}, nil
 	}
 	spans := highlight.Spans(content, highlight.WithDialect(h.currentDialect()))
-	return &SemanticTokens{Data: encodeSemanticTokens(content, spans)}, nil
+	return &SemanticTokens{Data: encodeSemanticTokens(content, spans, h.utf8Pos())}, nil
+}
+
+// utf8Pos reports whether the client negotiated positionEncoding "utf-8".
+func (h *Handler) utf8Pos() bool { return h.server.Documents().utf8Pos.Load() }
+
+// negotiatePositionEncoding picks the position encoding from the client's
+// general.positionEncodings (LSP 3.17): utf-8 when offered, otherwise the
+// mandatory UTF-16 default.
+func (h *Handler) negotiatePositionEncoding(offered []string) PositionEncodingKind {
+	for _, e := range offered {
+		if e == string(PositionEncodingUTF8) {
+			h.server.Documents().utf8Pos.Store(true)
+			return PositionEncodingUTF8
+		}
+	}
+	h.server.Documents().utf8Pos.Store(false)
+	return ""
 }
 
 // dialectFromInitOptions extracts the "dialect" entry from the client's
-// initializationOptions (as sent by the VS Code extension). A missing,
-// non-string or unrecognised value yields DialectGeneric.
-func dialectFromInitOptions(opts any) keywords.SQLDialect {
+// initializationOptions (as sent by the VS Code extension). A missing or
+// non-string value yields DialectGeneric. The name is resolved by
+// keywords.ResolveDialect (case-insensitive, aliases such as mssql or pg); an
+// unrecognised name yields DialectGeneric together with a non-nil
+// *keywords.UnknownDialectError so the caller can warn the user.
+func dialectFromInitOptions(opts any) (keywords.SQLDialect, error) {
 	m, ok := opts.(map[string]any)
 	if !ok {
-		return keywords.DialectGeneric
+		return keywords.DialectGeneric, nil
 	}
 	name, ok := m["dialect"].(string)
 	if !ok {
-		return keywords.DialectGeneric
+		return keywords.DialectGeneric, nil
 	}
-	name = strings.ToLower(strings.TrimSpace(name))
-	if name == "" || !keywords.IsValidDialect(name) {
-		return keywords.DialectGeneric
+	d, err := keywords.ResolveDialect(name)
+	if err != nil {
+		return keywords.DialectGeneric, err
 	}
-	return keywords.SQLDialect(name)
+	if d == "" {
+		return keywords.DialectGeneric, nil
+	}
+	return d, nil
+}
+
+// warnUnknownDialect tells the user that a configured dialect name was not
+// recognised and that the generic dialect is used instead.
+func (h *Handler) warnUnknownDialect(err error) {
+	if err == nil {
+		return
+	}
+	h.server.Logger().Printf("%v; falling back to generic", err)
+	h.server.SendNotification("window/showMessage", ShowMessageParams{
+		Type:    MessageWarning,
+		Message: fmt.Sprintf("%v. Using the generic dialect.", err),
+	})
 }
 
 // setDialect records the SQL dialect used by all language features and
@@ -2025,6 +2068,15 @@ func semanticTokensLegend() SemanticTokensLegend {
 	}
 }
 
+// semanticRuneWidth is the width of one non-ASCII rune in the negotiated
+// position encoding: its UTF-8 byte length when utf8Pos, else its UTF-16 units.
+func semanticRuneWidth(r rune, size int, utf8Pos bool) uint32 {
+	if utf8Pos {
+		return uint32(size)
+	}
+	return uint32(utf16.RuneLen(r))
+}
+
 // encodeSemanticTokens converts highlight spans over content to the LSP
 // relative semantic token encoding. Each token is 5 uint32 values:
 //
@@ -2039,7 +2091,7 @@ func semanticTokensLegend() SemanticTokensLegend {
 // The emit block is deliberately written out twice (newline branch and
 // end-of-span) so the hot loop stays free of closure calls; keep both copies
 // in sync.
-func encodeSemanticTokens(content string, spans []highlight.Span) []uint32 {
+func encodeSemanticTokens(content string, spans []highlight.Span, utf8Pos bool) []uint32 {
 	data := make([]uint32, 0, len(spans)*5)
 	pos, line, char := 0, uint32(0), uint32(0)
 	prevLine, prevChar := uint32(0), uint32(0)
@@ -2070,7 +2122,7 @@ func encodeSemanticTokens(content string, spans []highlight.Span) []uint32 {
 			default:
 				r, size := utf8.DecodeRuneInString(content[pos:])
 				pos += size
-				char += uint32(utf16.RuneLen(r))
+				char += semanticRuneWidth(r, size, utf8Pos)
 			}
 		}
 		segLine, segChar := line, char
@@ -2100,7 +2152,7 @@ func encodeSemanticTokens(content string, spans []highlight.Span) []uint32 {
 			default:
 				r, size := utf8.DecodeRuneInString(content[pos:])
 				pos += size
-				char += uint32(utf16.RuneLen(r))
+				char += semanticRuneWidth(r, size, utf8Pos)
 			}
 		}
 		if l := char - segChar; l != 0 {

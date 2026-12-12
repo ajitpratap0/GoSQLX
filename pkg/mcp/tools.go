@@ -92,7 +92,7 @@ func validateSQLInternal(sql, dialect string) (map[string]any, error) {
 }
 
 // hasStatementTokens reports whether sql tokenizes to anything besides
-// comments, whitespace and the end-of-input marker. Tokenizer errors count as
+// comments, whitespace, empty-statement semicolons and the end-of-input marker. Tokenizer errors count as
 // content so the parser reports them with a position.
 func hasStatementTokens(sql string, dialect sqlkeywords.SQLDialect) bool {
 	tkz := tokenizer.GetTokenizer()
@@ -105,7 +105,7 @@ func hasStatementTokens(sql string, dialect sqlkeywords.SQLDialect) bool {
 		return true
 	}
 	for i := range tokens {
-		if tokens[i].Token.Type != models.TokenTypeEOF {
+		if t := tokens[i].Token.Type; t != models.TokenTypeEOF && t != models.TokenTypeSemicolon {
 			return true
 		}
 	}
@@ -125,29 +125,16 @@ func countStatements(tree *ast.AST) int {
 	return n
 }
 
-// dialectAliases maps the alternative names users commonly type to canonical
-// dialect names, matching the `gosqlx` CLI.
-var dialectAliases = map[string]string{
-	"postgres":   "postgresql",
-	"pg":         "postgresql",
-	"mssql":      "sqlserver",
-	"tsql":       "sqlserver",
-	"sql-server": "sqlserver",
-	"sqlite3":    "sqlite",
-}
-
-// resolveDialect normalizes the optional dialect argument: it is trimmed,
-// lower-cased and alias-resolved, and an unknown name is an error listing the
-// supported dialects. The empty string means the default pipeline.
+// resolveDialect normalizes the optional dialect argument with the shared
+// resolver keywords.ResolveDialect (case-insensitive, aliases such as mssql,
+// tsql, pg). An unknown name is an error listing the valid dialects. The empty
+// string means the default pipeline.
 func resolveDialect(name string) (sqlkeywords.SQLDialect, error) {
-	canon := strings.ToLower(strings.TrimSpace(name))
-	if alias, ok := dialectAliases[canon]; ok {
-		canon = alias
+	d, err := sqlkeywords.ResolveDialect(name)
+	if err != nil {
+		return "", err
 	}
-	if !sqlkeywords.IsValidDialect(canon) {
-		return "", fmt.Errorf("unsupported dialect %q: supported dialects are %s", name, strings.Join(supportedDialects, ", "))
-	}
-	return sqlkeywords.SQLDialect(canon), nil
+	return d, nil
 }
 
 // parseForDialect parses sql with the default pipeline (dialect "") or the
@@ -169,8 +156,19 @@ func parseForDialect(sql string, dialect sqlkeywords.SQLDialect) (*ast.AST, erro
 // gosqlx.Format's, unchanged. indentSize 0 puts each statement on one line;
 // positive values only indent nested blocks such as CREATE TABLE columns.
 func formatSQLInternal(sql string, indentSize int, uppercaseKeywords, addSemicolon bool) (map[string]any, error) {
+	return formatSQLForDialect(sql, indentSize, uppercaseKeywords, addSemicolon, "")
+}
+
+// formatSQLForDialect is formatSQLInternal with an optional dialect: the
+// default pipeline for "", the dialect-aware parser and renderer otherwise
+// (analyze_sql uses it so T-SQL blocks format under dialect "sqlserver").
+func formatSQLForDialect(sql string, indentSize int, uppercaseKeywords, addSemicolon bool, dialect string) (map[string]any, error) {
 	if sql == "" {
 		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
+	}
+	resolved, err := resolveDialect(dialect)
+	if err != nil {
+		return nil, err
 	}
 
 	opts := gosqlx.FormatOptions{
@@ -179,7 +177,12 @@ func formatSQLInternal(sql string, indentSize int, uppercaseKeywords, addSemicol
 		AddSemicolon:      addSemicolon,
 	}
 
-	formatted, err := gosqlx.Format(sql, opts)
+	var formatted string
+	if resolved == "" {
+		formatted, err = gosqlx.Format(sql, opts)
+	} else {
+		formatted, err = gosqlx.FormatWithDialect(sql, opts, resolved)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("format failed: %w", err)
 	}
@@ -721,7 +724,7 @@ func handleAnalyzeSQL(ctx context.Context, req mcpmcp.CallToolRequest) (*mcpmcp.
 		{"metadata", func() (map[string]any, error) { return extractMetadataInternal(sql, dialect) }},
 		{"security", func() (map[string]any, error) { return securityScanInternal(sql) }},
 		{"lint", func() (map[string]any, error) { return lintSQLInternal(sql, dialect) }},
-		{"format", func() (map[string]any, error) { return formatSQLInternal(sql, 2, false, false) }},
+		{"format", func() (map[string]any, error) { return formatSQLForDialect(sql, 2, false, false, dialect) }},
 	}
 
 	results := make(chan namedResult, len(tasks))

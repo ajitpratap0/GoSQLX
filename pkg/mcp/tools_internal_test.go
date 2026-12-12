@@ -391,7 +391,7 @@ func TestDialectAliasesNormalised(t *testing.T) {
 }
 
 func TestValidateSQLInternal_EmptyOrCommentOnlyIsValid(t *testing.T) {
-	for _, sql := range []string{"-- only a comment", "/* x */", " \n "} {
+	for _, sql := range []string{"-- only a comment", "/* x */", " \n ", ";", " ; ;\n"} {
 		for _, d := range []string{"", "sqlserver"} {
 			data, err := validateSQLInternal(sql, d)
 			if err != nil {

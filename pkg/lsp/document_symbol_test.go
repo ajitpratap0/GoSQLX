@@ -15,7 +15,7 @@ import (
 )
 
 func TestLocationToPositionClampsColumn(t *testing.T) {
-	got := locationToPosition(models.Location{Line: 2, Column: 99}, []string{"first", "abc"})
+	got := locationToPosition(models.Location{Line: 2, Column: 99}, []string{"first", "abc"}, false)
 	if want := (Position{Line: 1, Character: 3}); got != want {
 		t.Fatalf("locationToPosition = %+v, want %+v", got, want)
 	}

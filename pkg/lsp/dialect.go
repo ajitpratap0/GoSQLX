@@ -188,19 +188,20 @@ func dialectKeywordHover(upperWord string, d keywords.SQLDialect) string {
 // unrecognised value is validated exactly like initializationOptions and
 // falls back to DialectGeneric, so a live change and a server restart with
 // the same setting always agree.
-func dialectFromSettings(settings any) (d keywords.SQLDialect, ok bool) {
+func dialectFromSettings(settings any) (d keywords.SQLDialect, ok bool, err error) {
 	root, isMap := settings.(map[string]any)
 	if !isMap {
-		return "", false
+		return "", false, nil
 	}
 	section, isMap := root["gosqlx"].(map[string]any)
 	if !isMap {
-		return "", false
+		return "", false, nil
 	}
 	if _, present := section["dialect"]; !present {
-		return "", false
+		return "", false, nil
 	}
-	return dialectFromInitOptions(section), true
+	d, err = dialectFromInitOptions(section)
+	return d, true, err
 }
 
 // handleDidChangeConfiguration applies a gosqlx.dialect change without a
@@ -217,11 +218,12 @@ func (h *Handler) handleDidChangeConfiguration(params json.RawMessage) {
 		return
 	}
 
-	d, ok := dialectFromSettings(p.Settings)
+	d, ok, dialectErr := dialectFromSettings(p.Settings)
 	if !ok {
 		h.server.Logger().Printf("workspace/didChangeConfiguration: no gosqlx.dialect setting; keeping %s", h.currentDialect())
 		return
 	}
+	h.warnUnknownDialect(dialectErr)
 	if !h.setDialect(d) {
 		return
 	}

@@ -88,7 +88,7 @@ func TestDiagnosticColumnsAreUTF16(t *testing.T) {
 		t.Fatal("expected a parse error")
 	}
 	lines := strings.Split(content, "\n")
-	d := createDiagnosticFromError(content, lines, err, 0)
+	d := createDiagnosticFromError(content, lines, err, 0, false)
 	start := utf16ColToByte(lines[0], d.Range.Start.Character)
 	if got := lines[0][start:]; !strings.HasPrefix(got, "y") {
 		t.Fatalf("diagnostic start %d (UTF-16) points at %q, want the token y", d.Range.Start.Character, got)

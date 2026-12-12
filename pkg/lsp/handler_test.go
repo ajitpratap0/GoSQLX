@@ -727,7 +727,7 @@ func TestGetFunctionAtPosition(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			funcName, paramIdx := functionAtPosition(strings.Split(tt.content, "\n"), tt.position)
+			funcName, paramIdx := functionAtPosition(strings.Split(tt.content, "\n"), tt.position, false)
 			if funcName != tt.expectedFunc {
 				t.Errorf("expected function %q, got %q", tt.expectedFunc, funcName)
 			}
@@ -824,7 +824,7 @@ func TestBuildDiagnostics_RangesGolden(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			errs := tt.errs
-			got := projectDiagnostics(buildDiagnostics(tt.content, errs))
+			got := projectDiagnostics(buildDiagnostics(tt.content, errs, false))
 			if len(got) != len(tt.want) {
 				t.Fatalf("got %d diagnostics, want %d: %#v", len(got), len(tt.want), got)
 			}

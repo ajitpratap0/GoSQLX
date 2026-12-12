@@ -18,6 +18,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -66,6 +67,10 @@ type DocumentManager struct {
 	mu        sync.RWMutex
 	documents map[string]*Document
 	logger    *log.Logger // Set by NewServer before the manager is shared.
+
+	// utf8Pos is set when the client negotiated positionEncoding "utf-8";
+	// Character offsets are then byte offsets instead of UTF-16 code units.
+	utf8Pos atomic.Bool
 }
 
 // Document represents an open SQL document with its current state.
@@ -94,6 +99,9 @@ type Document struct {
 	Version    int
 	Content    string
 	Lines      []string // Cached line splits; shared, read-only
+
+	// utf8Pos mirrors DocumentManager.utf8Pos at snapshot time.
+	utf8Pos bool
 }
 
 // NewDocumentManager creates a new document manager.
@@ -223,7 +231,7 @@ func (dm *DocumentManager) Update(uri string, version int, changes []TextDocumen
 				}
 				continue
 			}
-			doc.Content = applyChange(doc.Content, doc.Lines, change)
+			doc.Content = applyChange(doc.Content, doc.Lines, change, dm.utf8Pos.Load())
 			doc.Lines = splitLines(doc.Content)
 		}
 	}
@@ -283,6 +291,7 @@ func (dm *DocumentManager) Get(uri string) (*Document, bool) {
 		Version:    doc.Version,
 		Content:    doc.Content,
 		Lines:      doc.Lines,
+		utf8Pos:    dm.utf8Pos.Load(),
 	}, true
 }
 
@@ -299,6 +308,7 @@ func (dm *DocumentManager) snapshots() []*Document {
 			Version:    doc.Version,
 			Content:    doc.Content,
 			Lines:      doc.Lines,
+			utf8Pos:    dm.utf8Pos.Load(),
 		})
 	}
 	return docs
@@ -325,7 +335,7 @@ func splitLines(content string) []string {
 }
 
 // applyChange applies an incremental change to the document
-func applyChange(content string, lines []string, change TextDocumentContentChangeEvent) string {
+func applyChange(content string, lines []string, change TextDocumentContentChangeEvent, utf8Pos bool) string {
 	if change.Range == nil {
 		return change.Text
 	}
@@ -333,8 +343,8 @@ func applyChange(content string, lines []string, change TextDocumentContentChang
 		return content
 	}
 
-	startOffset := min(positionToOffset(lines, change.Range.Start), len(content))
-	endOffset := min(positionToOffset(lines, change.Range.End), len(content))
+	startOffset := min(positionToOffset(lines, change.Range.Start, utf8Pos), len(content))
+	endOffset := min(positionToOffset(lines, change.Range.End, utf8Pos), len(content))
 	// Be lenient with reversed ranges: replace the span between the endpoints.
 	if startOffset > endOffset {
 		startOffset, endOffset = endOffset, startOffset
@@ -355,11 +365,12 @@ func hasNegativePosition(r *Range) bool {
 	return r.Start.Line < 0 || r.Start.Character < 0 || r.End.Line < 0 || r.End.Character < 0
 }
 
-// positionToOffset converts an LSP UTF-16 position to a byte offset. Positions
+// positionToOffset converts an LSP position (UTF-16 code units, or bytes when
+// utf8Pos is set) to a byte offset. Positions
 // inside a surrogate pair round to the end of the rune. Out-of-range positions
 // clamp to the line/document end, excluding CRLF terminators. Negative positions
 // return zero; applyChange and Update reject them before calling this helper.
-func positionToOffset(lines []string, pos Position) int {
+func positionToOffset(lines []string, pos Position, utf8Pos bool) int {
 	if pos.Line < 0 || pos.Character < 0 {
 		return 0
 	}
@@ -377,21 +388,7 @@ func positionToOffset(lines []string, pos Position) int {
 	if len(line) > 0 && line[len(line)-1] == '\r' {
 		line = line[:len(line)-1]
 	}
-	index, units := 0, 0
-	for index < len(line) && units < pos.Character {
-		if line[index] < utf8.RuneSelf {
-			index++
-			units++
-			continue
-		}
-		r, size := utf8.DecodeRuneInString(line[index:])
-		index += size
-		units++
-		if r >= 0x10000 {
-			units++
-		}
-	}
-	return offset + index
+	return offset + colToByte(line, pos.Character, utf8Pos)
 }
 
 // byteColToUTF16 converts a byte offset within line to an LSP UTF-16 code unit
@@ -420,8 +417,38 @@ func byteColToUTF16(line string, col int) int {
 	return units
 }
 
-// utf16Len returns the length of s in UTF-16 code units.
-func utf16Len(s string) int { return byteColToUTF16(s, len(s)) }
+// byteToCol converts a byte offset within line to an LSP character offset in
+// the negotiated encoding: bytes when utf8Pos, UTF-16 code units otherwise.
+// Offsets beyond the line clamp to its end; negative offsets are zero.
+func byteToCol(line string, col int, utf8Pos bool) int {
+	if !utf8Pos {
+		return byteColToUTF16(line, col)
+	}
+	return min(max(col, 0), len(line))
+}
+
+// colLen returns the length of s as an LSP character count in the negotiated
+// encoding.
+func colLen(s string, utf8Pos bool) int { return byteToCol(s, len(s), utf8Pos) }
+
+// colToByte converts an LSP character offset within line in the negotiated
+// encoding to a byte offset, clamping to the line. A position inside a
+// multi-unit character rounds up to the end of that character.
+func colToByte(line string, col int, utf8Pos bool) int {
+	if !utf8Pos {
+		return utf16ColToByte(line, col)
+	}
+	if col <= 0 {
+		return 0
+	}
+	if col >= len(line) {
+		return len(line)
+	}
+	for col < len(line) && !utf8.RuneStart(line[col]) {
+		col++
+	}
+	return col
+}
 
 // utf16ColToByte converts an LSP UTF-16 offset within line to a byte offset,
 // clamping to the line. A position inside a surrogate pair rounds up.
@@ -484,8 +511,8 @@ func (doc *Document) GetWordAtPosition(pos Position) string {
 	line := doc.Lines[pos.Line]
 	runes := []rune(line)
 
-	// pos.Character counts UTF-16 code units; convert to a rune index.
-	charIdx := utf8.RuneCountInString(line[:utf16ColToByte(line, pos.Character)])
+	// pos.Character counts UTF-16 code units (bytes for utf-8); convert to a rune index.
+	charIdx := utf8.RuneCountInString(line[:colToByte(line, pos.Character, doc.utf8Pos)])
 	if charIdx >= len(runes) {
 		return ""
 	}

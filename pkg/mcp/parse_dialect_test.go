@@ -41,7 +41,7 @@ func TestHandleParseSQL_Dialect(t *testing.T) {
 		dialect any
 		want    string
 	}{
-		{"unknown", "not-a-dialect", "unsupported dialect"},
+		{"unknown", "not-a-dialect", "unknown SQL dialect"},
 		{"wrong type", 5.0, "parameter 'dialect' must be a string"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,5 +101,19 @@ func TestFormatSQL_CommentDescription(t *testing.T) {
 		if !strings.Contains(tool.Tool.Description, want) {
 			t.Errorf("description %q missing %q", tool.Tool.Description, want)
 		}
+	}
+}
+
+func TestAnalyzeSQLFormatsTSQLBlockUnderDialect(t *testing.T) {
+	const sql = "BEGIN TRY\n UPDATE a SET x = 1\nEND TRY\nBEGIN CATCH\n SELECT 1\nEND CATCH"
+	res, err := formatSQLForDialect(sql, 2, false, false, "mssql")
+	if err != nil {
+		t.Fatalf("formatSQLForDialect with dialect: %v", err)
+	}
+	if got, _ := res["formatted_sql"].(string); got == "" {
+		t.Fatalf("empty formatted_sql: %v", res)
+	}
+	if _, err := formatSQLForDialect(sql, 2, false, false, "bogus"); err == nil {
+		t.Fatal("expected an error for an unknown dialect")
 	}
 }

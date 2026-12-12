@@ -185,7 +185,7 @@ printing the failure to stdout or stderr.
 
 Input with no statements (empty, whitespace only, only comments, or only `;`) is valid
 for `validate`, `parse`, `lint` and `format`; `parse` prints an empty statement list.
-`analyze` and `optimize` need a statement and report `no SQL statements found`.
+`analyze` and `optimize` need a statement and report the same `no SQL statements found` error for all of these inputs.
 Inline SQL uses the dialect from `validate.dialect` in `.gosqlx.yml` unless `--dialect` is given.
 A file that fails as a whole is checked again statement by statement, so
 scripts that use the T-SQL `GO` batch separator or the MySQL `DELIMITER`

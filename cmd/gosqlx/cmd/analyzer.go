@@ -68,7 +68,9 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 	inputResult, err := DetectAndReadInput(input)
 	if err != nil {
 		if errors.Is(err, ErrEmptyFile) {
-			err = errNoStatements
+			// Same message as every other input without statements.
+			result.Error = errNoStatements
+			return result, result.Error
 		}
 		result.Error = fmt.Errorf("input processing failed: %w", err)
 		return result, result.Error

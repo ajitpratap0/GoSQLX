@@ -17,6 +17,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -285,14 +286,15 @@ func validateContent(cmd *cobra.Command, name string, content []byte) error {
 // for the machine-readable formats; text output always goes to stdout.
 func applyGlobalValidateFlags(cmd *cobra.Command) error {
 	if formatSet() {
-		if flagSet(cmd, "output-format") && validateOutputFormat != format {
+		if flagSet(cmd, "output-format") && validateOutputFormat != strings.ToLower(format) {
 			return fmt.Errorf("-f/--format %q conflicts with --output-format %q", format, validateOutputFormat)
 		}
-		switch format {
+		// Case-insensitive like the other commands (-f JSON == -f json).
+		switch f := strings.ToLower(format); f {
 		case OutputFormatJSON, OutputFormatText:
-			validateOutputFormat = format
+			validateOutputFormat = f
 		default:
-			return fmt.Errorf("validate does not support -f/--format %q (use json, or --output-format sarif)", format)
+			return fmt.Errorf("validate does not support -f/--format %q (valid: auto, json, text; sarif via --output-format)", format)
 		}
 	}
 	if outputFile != "" {

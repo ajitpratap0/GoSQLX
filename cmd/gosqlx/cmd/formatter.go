@@ -68,7 +68,11 @@ type FileFormatterResult struct {
 	Path      string
 	Formatted string
 	Changed   bool
-	Error     error
+	// Differs is true when Formatted is not byte-identical to the file,
+	// including a file that only lacks its final newline (which --check
+	// tolerates, so Changed stays false for it).
+	Differs bool
+	Error   error
 }
 
 // NewFormatter creates a new Formatter with the given options
@@ -117,7 +121,9 @@ func (f *Formatter) Format(args []string) (*FormatterResult, error) {
 		}
 
 		if f.Opts.InPlace {
-			if fileResult.Changed {
+			// A file that only lacks its final newline passes --check but is
+			// still rewritten by -i, so the result always ends in a newline.
+			if fileResult.Changed || fileResult.Differs {
 				// G306: Use 0600 for better security (owner read/write only)
 				err = os.WriteFile(file, []byte(fileResult.Formatted), 0600)
 				if err != nil {
@@ -217,6 +223,7 @@ func (f *Formatter) formatFile(filename string) FileFormatterResult {
 	}
 	result.Formatted = formatted
 	result.Changed = original != formatted && original != bare
+	result.Differs = original != formatted
 	return result
 }
 

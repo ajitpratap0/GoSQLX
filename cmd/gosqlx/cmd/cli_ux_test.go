@@ -342,3 +342,49 @@ func TestCLI_ConfiguredDialectAppliesToLintAndInlineValidate(t *testing.T) {
 		t.Error("--dialect postgresql should override the configured dialect")
 	}
 }
+
+func TestCLI_NoStatementsMessageIsTheSameForAnalyzeAndOptimize(t *testing.T) {
+	dir := t.TempDir()
+	for _, content := range []string{"", "  \n", "-- c\n", ";"} {
+		path := writeIn(t, dir, "none.sql", content)
+		for _, cmd := range []string{"analyze", "optimize"} {
+			res := runCLI(t, nil, cmd, path)
+			got := errString(res.err)
+			if !strings.HasPrefix(got, "no SQL statements found") {
+				t.Errorf("%s of %q: error = %q, want it to start with \"no SQL statements found\"", cmd, content, got)
+			}
+		}
+	}
+}
+
+func TestCLI_FormatInPlaceAddsMissingFinalNewline(t *testing.T) {
+	dir := t.TempDir()
+	a := writeIn(t, dir, "a.sql", "SELECT 1")
+	// --check tolerates a missing final newline ...
+	if res := runCLI(t, nil, "format", "--check", a); res.err != nil {
+		t.Errorf("--check: %v", res.err)
+	}
+	// ... but -i still writes one.
+	if res := runCLI(t, nil, "format", "-i", a); res.err != nil {
+		t.Fatal(res.err)
+	}
+	if got, _ := os.ReadFile(a); string(got) != "SELECT 1\n" {
+		t.Errorf("-i result = %q, want \"SELECT 1\\n\"", got)
+	}
+}
+
+func TestCLI_UnknownConfigKeyIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	writeIn(t, dir, ".gosqlx.yml", "validation:\n  dialect: klingon\n")
+	inDir(t, dir)
+	res := runCLI(t, nil, "validate", "select 1")
+	if res.err == nil || !strings.Contains(res.err.Error(), ".gosqlx.yml") {
+		t.Errorf("err = %v, want an error naming .gosqlx.yml for the unknown key", res.err)
+	}
+}
+
+func TestCLI_ValidateOutputFormatIsCaseInsensitive(t *testing.T) {
+	if res := runCLI(t, nil, "-f", "JSON", "validate", "select 1"); res.err != nil {
+		t.Errorf("-f JSON: %v", res.err)
+	}
+}

@@ -47,6 +47,15 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 	}
 	stmt.TargetTable = *tableRef
 
+	// SQL Server target table hints: MERGE t WITH (HOLDLOCK) AS x ...
+	if p.IsSQLServer() && p.isType(models.TokenTypeWith) && p.peekToken().Token.Type == models.TokenTypeLParen {
+		hints, err := p.parseTableHints()
+		if err != nil {
+			return nil, err
+		}
+		stmt.TargetTable.TableHints = hints
+	}
+
 	// Parse optional target alias (AS alias or just alias)
 	if p.isType(models.TokenTypeAs) {
 		p.advance() // Consume AS
@@ -227,26 +236,10 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 
 		// Parse SET clauses
 		for {
-			if !p.isIdentifier() && !p.canBeAlias() && !p.isWordToken() {
-				return nil, p.expectedError("column name")
+			setClause, err := p.parseMergeSetTarget()
+			if err != nil {
+				return nil, err
 			}
-			// Handle qualified column names (e.g., t.name)
-			columnName := p.currentToken.Token.Value
-			columnQuote := p.currentNameQuote()
-			p.advance()
-
-			// Check for qualified name (table.column)
-			if p.isType(models.TokenTypePeriod) {
-				p.advance() // Consume .
-				if !p.isIdentifier() && !p.canBeAlias() {
-					return nil, p.expectedError("column name after .")
-				}
-				columnName = fmt.Sprintf("%s.%s", columnName, p.currentToken.Token.Value)
-				columnQuote = p.appendNamePart(columnQuote)
-				p.advance()
-			}
-
-			setClause := ast.SetClause{Column: columnName, ColumnQuote: columnQuote}
 
 			if !p.isType(models.TokenTypeEq) {
 				return nil, p.expectedError("=")
@@ -351,6 +344,58 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 	}
 
 	return action, nil
+}
+
+// parseMergeSetTarget parses the left side of a MERGE UPDATE SET assignment:
+// a possibly qualified column (t.name) or a parenthesized column tuple
+// ((a, b) = (s.a, s.b)).
+func (p *Parser) parseMergeSetTarget() (ast.SetClause, error) {
+	if !p.isType(models.TokenTypeLParen) {
+		name, quote, err := p.parseMergeSetColumn()
+		return ast.SetClause{Column: name, ColumnQuote: quote}, err
+	}
+	p.advance() // Consume (
+	var clause ast.SetClause
+	for {
+		name, quote, err := p.parseMergeSetColumn()
+		if err != nil {
+			return clause, err
+		}
+		clause.TupleQuotes = nameQuoteList(clause.TupleQuotes, len(clause.Tuple), quote)
+		clause.Tuple = append(clause.Tuple, name)
+		if !p.isType(models.TokenTypeComma) {
+			break
+		}
+		p.advance() // Consume ,
+	}
+	if !p.isType(models.TokenTypeRParen) {
+		return clause, p.expectedError(")")
+	}
+	p.advance() // Consume )
+	return clause, nil
+}
+
+// parseMergeSetColumn parses one possibly qualified SET column name.
+func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, error) {
+	if !p.isIdentifier() && !p.canBeAlias() && !p.isWordToken() {
+		return "", 0, p.expectedError("column name")
+	}
+	// Handle qualified column names (e.g., t.name)
+	columnName := p.currentToken.Token.Value
+	columnQuote := p.currentNameQuote()
+	p.advance()
+
+	// Check for qualified name (table.column)
+	if p.isType(models.TokenTypePeriod) {
+		p.advance() // Consume .
+		if !p.isIdentifier() && !p.canBeAlias() {
+			return "", 0, p.expectedError("column name after .")
+		}
+		columnName = fmt.Sprintf("%s.%s", columnName, p.currentToken.Token.Value)
+		columnQuote = p.appendNamePart(columnQuote)
+		p.advance()
+	}
+	return columnName, columnQuote, nil
 }
 
 // parseMergeActionWhere parses the Oracle action predicates that follow a

@@ -571,10 +571,17 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 	}
 	p.advance() // Consume (
 
-	isQuery := p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith)
+	isQuery := p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || p.isType(models.TokenTypeValues)
 	if isQuery {
 		lparenPos := quantPos
-		subquery, err := p.parseSubquery()
+		var subquery ast.Statement
+		var err error
+		if p.isType(models.TokenTypeValues) {
+			// ANY (VALUES (1), (2)) / MySQL ANY (VALUES ROW(1), ROW(2)).
+			subquery, err = p.parseQueryExpression("VALUES")
+		} else {
+			subquery, err = p.parseSubquery()
+		}
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse %s subquery: %v", quantifier, err),

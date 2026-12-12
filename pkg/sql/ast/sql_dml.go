@@ -68,6 +68,14 @@ func (d *DMLTargetFields) writeDMLTargets(buf *bytes.Buffer, name string, nameQ 
 	first := true
 	if name != "" {
 		writeQualifiedNameQ(buf, name, nameQ)
+		if d.PortionOf != nil {
+			buf.WriteString(" FOR PORTION OF ")
+			writeTableAliasQ(buf, d.PortionOf.Period, d.PortionOf.PeriodQuote)
+			buf.WriteString(" FROM ")
+			writeExpr(buf, d.PortionOf.From)
+			buf.WriteString(" TO ")
+			writeExpr(buf, d.PortionOf.To)
+		}
 		if alias != "" {
 			buf.WriteByte(' ')
 			writeTableAliasQ(buf, alias, aliasQ)
@@ -143,6 +151,9 @@ func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
 	writeDMLModifiers(buf, i.DialectExtras().Modifiers)
 	writeDMLTop(buf, i.DialectExtras().Top)
 	buf.WriteString("INTO ")
+	if i.DialectExtras().TableKeyword {
+		buf.WriteString("TABLE ")
+	}
 	if i.DialectExtras().TableFunction != nil {
 		buf.WriteString("FUNCTION ")
 		i.DialectExtras().TableFunction.writeSQL(buf)
@@ -150,8 +161,22 @@ func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
 	}
 	writeQualifiedNameQ(buf, i.TableName, i.DialectExtras().TableNameQuote)
 	if x := i.DialectExtras(); x.TableAlias != "" {
-		buf.WriteString(" AS ")
+		if x.TableAliasBare {
+			buf.WriteByte(' ')
+		} else {
+			buf.WriteString(" AS ")
+		}
 		writeTableAliasQ(buf, x.TableAlias, x.TableAliasQuote)
+	}
+	if parts := i.DialectExtras().Partitions; len(parts) > 0 {
+		buf.WriteString(" PARTITION (")
+		for k, part := range parts {
+			if k > 0 {
+				buf.WriteString(", ")
+			}
+			part.writeSQL(buf)
+		}
+		buf.WriteByte(')')
 	}
 }
 
@@ -188,6 +213,7 @@ func (i *InsertStatement) writeInsertFormat(buf *bytes.Buffer) {
 	if i.DialectExtras().DataFormat != "" {
 		buf.WriteString(" FORMAT ")
 		writeSafeIdentifier(buf, i.DialectExtras().DataFormat)
+		buf.WriteString(i.DialectExtras().InlineData)
 	}
 }
 

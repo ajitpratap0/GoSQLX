@@ -521,6 +521,10 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 			sets[k] = ast.ColumnRefSQL(col) + " = " + f.exprSQL(i.Values[0][k])
 		}
 		sb.WriteString(strings.Join(sets, ", "))
+	} else if exec := i.DialectExtras().Exec; exec != nil {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw(exec.Keyword))
+		sb.WriteString(strings.TrimPrefix(exec.SQL(), exec.Keyword))
 	} else if i.Query != nil {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(formatStatement(i.Query, nestedOpts(opts)))
@@ -528,13 +532,17 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("VALUES"))
 		sb.WriteString(" ")
+		rowOpen := "("
+		if i.DialectExtras().ValuesRow {
+			rowOpen = f.kw("ROW") + "("
+		}
 		rows := make([]string, len(i.Values))
 		for idx, row := range i.Values {
 			vals := make([]string, len(row))
 			for j, v := range row {
 				vals[j] = f.exprSQL(v)
 			}
-			rows[idx] = "(" + strings.Join(vals, ", ") + ")"
+			rows[idx] = rowOpen + strings.Join(vals, ", ") + ")"
 		}
 		sb.WriteString(strings.Join(rows, ", "))
 	} else if i.DefaultValues {
@@ -974,7 +982,7 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 				sb.WriteString(" ")
 				sets := make([]string, len(when.Action.SetClauses))
 				for i, sc := range when.Action.SetClauses {
-					sets[i] = ast.QuoteQualifiedNameWith(sc.Column, f.nq(sc.ColumnQuote)) + " = " + f.exprSQL(sc.Value)
+					sets[i] = sc.TargetSQL(f.nq) + " = " + f.exprSQL(sc.Value)
 				}
 				sb.WriteString(strings.Join(sets, ", "))
 			case "DELETE":

@@ -53,6 +53,21 @@ type DMLTargetFields struct {
 	// History holds the MariaDB DELETE HISTORY partition list and BEFORE
 	// SYSTEM_TIME unit; nil for every other statement.
 	History *DeleteHistoryOptions
+	// PortionOf is the MariaDB FOR PORTION OF period FROM x TO y clause of
+	// an UPDATE or DELETE; nil for every other statement.
+	PortionOf *ForPortionOf
+}
+
+// ForPortionOf is the MariaDB (10.4+) application-time period clause
+// FOR PORTION OF period FROM from TO to of UPDATE and DELETE. It follows
+// the target table name and precedes its alias.
+type ForPortionOf struct {
+	// Period is the application-time period name; PeriodQuote records its
+	// delimiters when they must be kept (see NameQuote).
+	Period      string
+	PeriodQuote NameQuote
+	// From and To are the bounds of the portion.
+	From, To Expression
 }
 
 // DeleteHistoryOptions holds the optional parts of MariaDB's
@@ -106,7 +121,7 @@ func (d *DeleteStatement) EnsureExtras() *DMLTargetFields {
 func (d *DMLTargetFields) IsZero() bool {
 	return len(d.Modifiers) == 0 && d.Top == nil && !d.Only && len(d.Tables) == 0 &&
 		len(d.Joins) == 0 && len(d.Output) == 0 && d.OutputInto == nil &&
-		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && d.History == nil
+		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && d.History == nil && d.PortionOf == nil
 }
 
 // dmlTargetChildren appends the nodes of d to children.
@@ -131,6 +146,9 @@ func (d *DMLTargetFields) dmlTargetChildren(children []Node) []Node {
 		children = append(children, d.Limit)
 	}
 	children = append(children, nodifyExpressions(d.ReturningInto)...)
+	if d.PortionOf != nil {
+		children = append(children, nodifyExpressions([]Expression{d.PortionOf.From, d.PortionOf.To})...)
+	}
 	return children
 }
 
@@ -194,6 +212,21 @@ type InsertDialectFields struct {
 	// LogErrors is the Oracle error logging clause LOG ERRORS [INTO table]
 	// [(tag)] [REJECT LIMIT n | UNLIMITED].
 	LogErrors *LogErrorsClause
+	// TableKeyword is the ClickHouse INSERT INTO TABLE t spelling.
+	TableKeyword bool
+	// TableAliasBare marks TableAlias as written without AS (Oracle
+	// INSERT INTO t x (...)); the other dialects accept only the AS form.
+	TableAliasBare bool
+	// Partitions is the MySQL / MariaDB PARTITION (p0, p1) list that
+	// follows the table name.
+	Partitions []*Identifier
+	// ValuesRow marks the MySQL VALUES ROW(...), ROW(...) row spelling.
+	ValuesRow bool
+	// InlineData is the data that follows a ClickHouse FORMAT name in the
+	// statement text, as written. Its first byte is the separator between
+	// the format name and the data: a space, or a line feed when the data
+	// started on a later line.
+	InlineData string
 }
 
 // LogErrorsClause is the Oracle DML error logging clause:
@@ -248,6 +281,11 @@ func (d InsertDialectFields) insertDialectChildren(children []Node) []Node {
 	}
 	if d.LogErrors != nil {
 		children = append(children, d.LogErrors)
+	}
+	for _, partition := range d.Partitions {
+		if partition != nil {
+			children = append(children, partition)
+		}
 	}
 	return children
 }

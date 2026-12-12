@@ -19,6 +19,7 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -31,8 +32,8 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	// We've already consumed the INSERT token in matchType
 	stmt := &ast.InsertStatement{}
 
-	// Oracle multi-table insert: INSERT ALL ... / INSERT FIRST ...
-	if p.dialect == string(keywords.DialectOracle) &&
+	// Oracle and Snowflake multi-table insert: INSERT ALL ... / INSERT FIRST ...
+	if (p.dialect == string(keywords.DialectOracle) || p.dialect == string(keywords.DialectSnowflake)) &&
 		(p.isType(models.TokenTypeAll) || p.isTokenMatch("FIRST")) {
 		return p.parseMultiTableInsert(stmt)
 	}
@@ -60,6 +61,13 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		p.advance() // Consume INTO
 	} else if p.dialect != string(keywords.DialectSQLServer) && !p.isMySQLFamily() {
 		return nil, p.expectedError("INTO")
+	}
+
+	// ClickHouse: INSERT INTO TABLE t ... (TABLE is optional noise before
+	// the name; a table named table is followed by "(", VALUES or similar).
+	if p.dialect == string(keywords.DialectClickHouse) && p.isType(models.TokenTypeTable) && p.isInsertTableKeyword() {
+		p.advance() // Consume TABLE
+		stmt.EnsureExtras().TableKeyword = true
 	}
 
 	// ClickHouse: INSERT INTO FUNCTION table_function(...)
@@ -103,6 +111,22 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		x.TableAlias = p.currentToken.Token.Value
 		x.TableAliasQuote = p.currentNameQuote()
 		p.advance()
+	} else if p.IsOracle() && stmt.TableName != "" && p.isDMLTargetAlias() {
+		// Oracle: INSERT INTO t x (cols) ... - the alias takes no AS.
+		x := stmt.EnsureExtras()
+		x.TableAlias = p.currentToken.Token.Value
+		x.TableAliasQuote = p.currentNameQuote()
+		x.TableAliasBare = true
+		p.advance()
+	}
+
+	// MySQL / MariaDB: INSERT INTO t PARTITION (p0, p1) ...
+	if p.isMySQLFamily() && p.isType(models.TokenTypePartition) && p.peekToken().Token.Type == models.TokenTypeLParen {
+		parts, err := p.parseInsertPartitions()
+		if err != nil {
+			return nil, err
+		}
+		stmt.EnsureExtras().Partitions = parts
 	}
 
 	// Parse column list if present
@@ -179,11 +203,21 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.Query = qe
 	case p.isType(models.TokenTypeValues):
 		p.advance() // Consume VALUES
-		values, err := p.parseInsertValueRows()
+		values, rowForm, err := p.parseInsertValueRowsForm(p.IsMySQL())
 		if err != nil {
 			return nil, err
 		}
 		stmt.Values = values
+		if rowForm {
+			stmt.EnsureExtras().ValuesRow = true
+		}
+	case p.IsSQLServer() && (p.isUnquotedWord("EXEC") || p.isUnquotedWord("EXECUTE")):
+		// SQL Server INSERT ... EXEC procedure [args].
+		exec, err := p.parseInsertExec()
+		if err != nil {
+			return nil, err
+		}
+		stmt.EnsureExtras().Exec = exec
 	case p.isType(models.TokenTypeDefault) && p.peekToken().Token.Type == models.TokenTypeValues:
 		// INSERT INTO t DEFAULT VALUES (PostgreSQL, SQL Server, SQLite).
 		if len(stmt.Columns) > 0 {
@@ -321,7 +355,192 @@ func (p *Parser) parseInsertFormat(stmt *ast.InsertStatement) error {
 	}
 	stmt.EnsureExtras().DataFormat = p.currentToken.Token.Value
 	p.advance()
+	return p.parseInsertInlineData(stmt)
+}
+
+// parseInsertInlineData consumes the data that follows "FORMAT name" up to
+// the end of the statement (ClickHouse INSERT INTO t FORMAT JSONEachRow
+// {...}) and stores it as written. The token stream only keeps the position
+// of each token, so the layout between tokens is rebuilt from those
+// positions: line breaks and runs of spaces are kept, but a tab cannot be
+// told from a space, so the tab-separated formats are refused rather than
+// written back altered.
+func (p *Parser) parseInsertInlineData(stmt *ast.InsertStatement) error {
+	if p.isAnyType(models.TokenTypeSemicolon, models.TokenTypeEOF) {
+		return nil
+	}
+	format := stmt.DialectExtras().DataFormat
+	if inlineDataFormatNeedsTabs(format) {
+		return goerrors.UnsupportedFeatureError(
+			"inline data after FORMAT "+format+" (tabs in the data cannot be preserved)", p.currentLocation(), "")
+	}
+	var sb strings.Builder
+	prev := p.tokens[p.currentPos-1]
+	first := true
+	for !p.isAnyType(models.TokenTypeSemicolon, models.TokenTypeEOF) {
+		tok := p.currentToken
+		switch {
+		case prev.End.Line == 0 || tok.Start.Line == 0:
+			sb.WriteByte(' ')
+		case tok.Start.Line > prev.End.Line:
+			for l := prev.End.Line; l < tok.Start.Line; l++ {
+				sb.WriteByte('\n')
+			}
+			if !first {
+				for c := 1; c < tok.Start.Column; c++ {
+					sb.WriteByte(' ')
+				}
+			}
+		default:
+			for c := prev.End.Column; c < tok.Start.Column; c++ {
+				sb.WriteByte(' ')
+			}
+		}
+		if first && sb.Len() == 0 {
+			sb.WriteByte(' ')
+		}
+		first = false
+		p.writeTokenSource(&sb, tok)
+		prev = *tok
+		p.advance()
+	}
+	stmt.EnsureExtras().InlineData = sb.String()
 	return nil
+}
+
+// inlineDataFormatNeedsTabs reports whether the ClickHouse input format
+// separates fields with tabs, which the token stream cannot reproduce.
+func inlineDataFormatNeedsTabs(format string) bool {
+	f := strings.ToUpper(format)
+	return strings.HasPrefix(f, "TABSEPARATED") || strings.HasPrefix(f, "TSV") ||
+		strings.HasPrefix(f, "TSKV") || strings.HasPrefix(f, "CUSTOMSEPARATED") ||
+		strings.HasPrefix(f, "TEMPLATE")
+}
+
+// isInsertTableKeyword reports whether the current TABLE is the keyword of
+// INSERT INTO TABLE name, rather than a table named table.
+func (p *Parser) isInsertTableKeyword() bool {
+	next := p.peekToken().Token
+	switch next.Type {
+	case models.TokenTypeLParen, models.TokenTypeValues, models.TokenTypeSelect, models.TokenTypeWith,
+		models.TokenTypeSemicolon, models.TokenTypeEOF, models.TokenTypeComma, models.TokenTypePeriod:
+		return false
+	}
+	return !equalsUpper(next.Value, "FORMAT") && !equalsUpper(next.Value, "SETTINGS")
+}
+
+// parseInsertPartitions parses the MySQL / MariaDB "PARTITION (p0, p1)" list
+// of INSERT; the current token must be PARTITION.
+func (p *Parser) parseInsertPartitions() ([]*ast.Identifier, error) {
+	p.advance() // Consume PARTITION
+	p.advance() // Consume (
+	var parts []*ast.Identifier
+	for {
+		if !p.isIdentifier() && !p.isNonReservedKeyword() {
+			return nil, p.expectedError("partition name")
+		}
+		part := p.parseColumnName()
+		if part == nil {
+			return nil, p.expectedError("partition name")
+		}
+		parts = append(parts, part)
+		if !p.matchType(models.TokenTypeComma) {
+			break
+		}
+	}
+	if !p.matchType(models.TokenTypeRParen) {
+		return nil, p.expectedError(")")
+	}
+	return parts, nil
+}
+
+// parseInsertExec parses the SQL Server INSERT ... EXEC source:
+//
+//	EXEC | EXECUTE [@ret =] { proc | @proc_var } [arg [, arg ...]]
+//	EXEC | EXECUTE ( string_expression )
+//
+// An argument is a value, DEFAULT or @name = value | DEFAULT, each optionally
+// followed by OUTPUT or OUT. The current token is EXEC or EXECUTE.
+func (p *Parser) parseInsertExec() (*ast.ExecStatement, error) {
+	exec := &ast.ExecStatement{Keyword: strings.ToUpper(p.currentToken.Token.Value)}
+	exec.Pos = p.currentLocation()
+	p.advance() // Consume EXEC / EXECUTE
+
+	if p.isType(models.TokenTypePlaceholder) && p.peekToken().Token.Type == models.TokenTypeEq {
+		exec.ReturnVar = p.currentToken.Token.Value
+		p.advance() // Consume @ret
+		p.advance() // Consume =
+	}
+	switch {
+	case p.isType(models.TokenTypeLParen):
+		p.advance() // Consume (
+		expr, err := p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return nil, p.expectedError(")")
+		}
+		p.advance() // Consume )
+		exec.Dynamic = []ast.Expression{expr}
+		return exec, nil
+	case p.isType(models.TokenTypePlaceholder):
+		exec.ModuleVar = p.currentToken.Token.Value
+		p.advance()
+	default:
+		name, quote, err := p.parseQualifiedNameQuoted()
+		if err != nil {
+			return nil, p.qualifiedNameError(err, "procedure name")
+		}
+		exec.Module = ast.ObjectName{Name: name, Quote: quote}
+	}
+
+	for !p.isAnyType(models.TokenTypeSemicolon, models.TokenTypeEOF) && !p.isInsertExecEnd() {
+		arg := &ast.ExecArg{Pos: p.currentLocation()}
+		if p.isType(models.TokenTypePlaceholder) && p.peekToken().Token.Type == models.TokenTypeEq {
+			arg.Name = p.currentToken.Token.Value
+			p.advance() // Consume @name
+			p.advance() // Consume =
+		}
+		if p.isType(models.TokenTypeDefault) && !isDefaultFunction(p.peekToken().Token.Type) {
+			p.advance() // Consume DEFAULT
+			arg.Default = true
+		} else {
+			value, err := p.parseExpression()
+			if err != nil {
+				return nil, err
+			}
+			arg.Value = value
+		}
+		if p.isUnquotedWord("OUTPUT") || p.isUnquotedWord("OUT") {
+			arg.Output = true
+			p.advance()
+		}
+		exec.Args = append(exec.Args, arg)
+		if !p.isType(models.TokenTypeComma) {
+			break
+		}
+		p.advance() // Consume ,
+	}
+	return exec, nil
+}
+
+// isDefaultFunction reports whether DEFAULT followed by a token of type t is
+// an expression (DEFAULT(col), default.col) rather than the DEFAULT keyword.
+func isDefaultFunction(t models.TokenType) bool {
+	return t == models.TokenTypeLParen || t == models.TokenTypePeriod
+}
+
+// isInsertExecEnd reports whether the current token ends the INSERT ... EXEC
+// statement without a semicolon: the next T-SQL statement starts here.
+func (p *Parser) isInsertExecEnd() bool {
+	switch p.currentToken.Token.Type {
+	case models.TokenTypeSelect, models.TokenTypeInsert, models.TokenTypeUpdate,
+		models.TokenTypeDelete, models.TokenTypeWith, models.TokenTypeCreate,
+		models.TokenTypeDrop, models.TokenTypeAlter:
+		return true
+	}
+	return p.isTSQLStatementStart()
 }
 
 // parseInsertQuery parses the query source of INSERT ... SELECT.
@@ -370,28 +589,47 @@ func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 	return columns, nil
 }
 
-// parseInsertValueRows parses the rows after VALUES: (a, b), (c, d), ...
-// Items may be DEFAULT; an empty row "()" (MySQL) is accepted.
+// parseInsertValueRows parses the rows after VALUES in the plain (...), (...)
+// spelling; see parseInsertValueRowsForm.
 func (p *Parser) parseInsertValueRows() ([][]ast.Expression, error) {
-	values := make([][]ast.Expression, 0)
+	rows, _, err := p.parseInsertValueRowsForm(false)
+	return rows, err
+}
+
+// parseInsertValueRowsForm parses the rows after VALUES. With allowRow, the
+// MySQL spelling VALUES ROW(...), ROW(...) is accepted; rowForm reports that
+// it was used (every row then uses it). A comma that is not followed by
+// another row is an error, except in ClickHouse, whose reader skips an
+// optional comma after every row; the formatter drops it there.
+func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Expression, rowForm bool, err error) {
+	values = make([][]ast.Expression, 0)
 	for {
-		if !p.isType(models.TokenTypeLParen) {
-			if len(values) == 0 {
-				return nil, p.expectedError("(")
+		hasRow := allowRow && p.isTokenMatch("ROW") && p.peekToken().Token.Type == models.TokenTypeLParen
+		if len(values) == 0 {
+			rowForm = hasRow
+		} else if hasRow != rowForm {
+			if rowForm {
+				return nil, false, p.expectedError("ROW(")
 			}
-			break
+			return nil, false, p.expectedError("(")
+		}
+		if hasRow {
+			p.advance() // Consume ROW
+		}
+		if !p.isType(models.TokenTypeLParen) {
+			return nil, false, p.expectedError("(")
 		}
 		p.advance() // Consume (
 
 		// Parse one row of values
 		row := make([]ast.Expression, 0)
-		if !(p.isType(models.TokenTypeRParen) && p.isMySQLFamily()) {
+		if !(p.isType(models.TokenTypeRParen) && p.isMySQLFamily() && !rowForm) {
 			for {
 				// Parse value using parseExpression to support all expression types
 				// including function calls like NOW(), UUID(), etc.
 				expr, err := p.parseDMLValue()
 				if err != nil {
-					return nil, goerrors.InvalidSyntaxError(
+					return nil, false, goerrors.InvalidSyntaxError(
 						fmt.Sprintf("failed to parse value at position %d in VALUES row %d: %v", len(row)+1, len(values)+1, err),
 						p.currentLocation(),
 						"",
@@ -408,7 +646,7 @@ func (p *Parser) parseInsertValueRows() ([][]ast.Expression, error) {
 		}
 
 		if !p.isType(models.TokenTypeRParen) {
-			return nil, p.expectedError(")")
+			return nil, false, p.expectedError(")")
 		}
 		p.advance() // Consume )
 
@@ -416,11 +654,22 @@ func (p *Parser) parseInsertValueRows() ([][]ast.Expression, error) {
 
 		// Check if there are more rows (comma after closing paren)
 		if !p.isType(models.TokenTypeComma) {
-			break
+			return values, rowForm, nil
 		}
+		commaLoc := p.currentLocation()
 		p.advance() // Consume comma between rows
+		// ClickHouse skips an optional comma after every row, so
+		// "VALUES (1)," is valid there (checked on a live server).
+		if p.dialect == string(keywords.DialectClickHouse) &&
+			p.isAnyType(models.TokenTypeSemicolon, models.TokenTypeEOF) {
+			return values, rowForm, nil
+		}
+		if !p.isType(models.TokenTypeLParen) &&
+			!(allowRow && p.isTokenMatch("ROW") && p.peekToken().Token.Type == models.TokenTypeLParen) {
+			return nil, false, goerrors.ExpectedTokenError(
+				"a row after ',' in VALUES", p.currentToken.Token.Type.String(), commaLoc, "")
+		}
 	}
-	return values, nil
 }
 
 // parseInsertSetList parses the MySQL "col = expr, ..." list of INSERT/REPLACE

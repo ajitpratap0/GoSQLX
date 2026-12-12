@@ -634,6 +634,17 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	return stmt, nil
 }
 
+// nextIsTruncateName reports whether the token after the current ONLY starts
+// a table name, which makes ONLY the PostgreSQL modifier rather than a table
+// named only.
+func (p *Parser) nextIsTruncateName() bool {
+	switch p.peekToken().Token.Type {
+	case models.TokenTypeComma, models.TokenTypeSemicolon, models.TokenTypeEOF, models.TokenTypePeriod:
+		return false
+	}
+	return true
+}
+
 // parseTruncateStatement parses TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
 func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
@@ -644,8 +655,23 @@ func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
 		p.advance() // Consume TABLE
 	}
 
+	// ClickHouse: TRUNCATE [TABLE] IF EXISTS name
+	if p.isType(models.TokenTypeIf) && p.peekValueIs(1, "EXISTS") {
+		p.advance() // Consume IF
+		p.advance() // Consume EXISTS
+		stmt.IfExists = true
+	}
+
 	// Parse table names (can be comma-separated, supports schema.table qualification)
 	for {
+		// PostgreSQL: TRUNCATE ONLY name excludes the inheritance children.
+		if p.isUnquotedWord("ONLY") && p.nextIsTruncateName() {
+			p.advance() // Consume ONLY
+			for len(stmt.Only) < len(stmt.Tables) {
+				stmt.Only = append(stmt.Only, false)
+			}
+			stmt.Only = append(stmt.Only, true)
+		}
 		truncTableName, truncQuote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "table name")

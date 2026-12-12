@@ -101,3 +101,25 @@ func TestWithFunctionUnclosedDeclaration(t *testing.T) {
 		t.Error("an unclosed declaration must be an error")
 	}
 }
+
+// The long-name block opener applies to PL/SQL (Oracle) only; other
+// dialects keep their established statement boundaries.
+func TestLongNameAfterBeginOnlyOpensBlockOnOracle(t *testing.T) {
+	const sql = "BEGIN dbms_redefinition.f(1); END;"
+	count := func(d keywords.SQLDialect) int {
+		tree, err := gosqlx.ParseWithDialect(sql, d)
+		if err != nil {
+			return -1
+		}
+		defer ast.ReleaseAST(tree)
+		return len(tree.Statements)
+	}
+	if got := count(keywords.DialectOracle); got != 1 {
+		t.Fatalf("oracle: got %d statements, want 1", got)
+	}
+	for _, d := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLite, keywords.DialectGeneric} {
+		if got := count(d); got == 1 {
+			t.Errorf("%s: long name after BEGIN must not open a block outside Oracle (got %d statement)", d, got)
+		}
+	}
+}

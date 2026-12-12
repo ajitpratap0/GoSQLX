@@ -289,11 +289,13 @@ func (p *Parser) beginOpensBlockAt(i int) bool {
 			return false
 		}
 		t := &p.tokens[i+1]
-		if p.isBareNameAt(i + 1) {
+		if p.IsOracle() && p.isBareNameAt(i+1) {
 			// A name utilityWord does not report (longer than its bound or
 			// holding digits): BEGIN dbms_redefinition.f(1); ... A
 			// transaction option or a column-name continuation is always a
 			// short keyword, so any other bare name starts a statement.
+			// Gated to Oracle (PL/SQL blocks); other dialects keep their
+			// established boundaries.
 			return true
 		}
 		switch t.Token.Type {

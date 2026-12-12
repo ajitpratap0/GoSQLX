@@ -25,6 +25,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/internal/batch"
 	pkgformatter "github.com/ajitpratap0/GoSQLX/pkg/formatter"
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -230,26 +231,103 @@ func (f *Formatter) formatSQL(sql string) (string, error) {
 
 // formatSQLText formats SQL text without a byte order mark.
 func (f *Formatter) formatSQLText(sql string) (string, error) {
+	if isDelimiterDialect(f.Opts.Dialect) {
+		if out, ok, err := f.formatDelimiterScript(sql); ok || err != nil {
+			return out, err
+		}
+	}
+	return f.formatSQLUnit(sql)
+}
+
+// isDelimiterDialect reports whether the dialect's client tool has the
+// DELIMITER directive (MySQL, MariaDB).
+func isDelimiterDialect(d string) bool {
+	switch strings.ToLower(strings.TrimSpace(d)) {
+	case "mysql", "mariadb":
+		return true
+	}
+	return false
+}
+
+// formatDelimiterScript formats a MySQL/MariaDB script that holds DELIMITER
+// directives. The directives are client commands, not SQL, so the script is
+// split with the same splitter validate uses; each statement is formatted on
+// its own and written with the terminator in force, and the directive lines
+// are copied through unchanged. ok is false when the script holds no
+// directive, so the caller formats it as one unit.
+func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err error) {
+	parts := gosqlx.SplitScript(sql, f.Opts.Dialect)
+	hasDirective := false
+	for _, part := range parts {
+		if part.Directive {
+			hasDirective = true
+			break
+		}
+	}
+	if !hasDirective {
+		return "", false, nil
+	}
+	var sb strings.Builder
+	for _, part := range parts {
+		if part.Directive {
+			sb.WriteString(strings.TrimRight(part.Text, "\r\n"))
+			sb.WriteString("\n")
+			continue
+		}
+		stmt := strings.TrimSpace(part.Text)
+		formatted, hasStatementText, ferr := f.formatSQLUnitInfo(stmt)
+		if ferr != nil {
+			return "", true, ferr
+		}
+		formatted = strings.TrimRight(formatted, " \t\r\n")
+		if formatted == "" {
+			continue
+		}
+		if !hasStatementText {
+			// Comments only: nothing to terminate.
+			sb.WriteString(formatted)
+			sb.WriteString("\n")
+			continue
+		}
+		if part.Terminator != ";" {
+			formatted = strings.TrimSuffix(formatted, ";")
+		}
+		sb.WriteString(formatted)
+		if endsInLineComment(formatted, f.Opts.Dialect) {
+			// A terminator on the same line would be swallowed by the comment.
+			sb.WriteString("\n")
+		}
+		if part.Terminator != ";" || !strings.HasSuffix(formatted, ";") {
+			sb.WriteString(part.Terminator)
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String(), true, nil
+}
+
+// formatSQLUnitInfo formats one self-contained piece of SQL. The bool reports
+// whether the text holds anything besides whitespace and comments.
+func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 	// Acquire a tokenizer for the configured dialect (pooled for the default)
 	tkz, releaseTkz, err := tokenizerForDialect(f.Opts.Dialect)
 	if err != nil {
-		return "", fmt.Errorf("tokenizer setup failed: %w", err)
+		return "", true, fmt.Errorf("tokenizer setup failed: %w", err)
 	}
 	defer releaseTkz()
 
 	// Tokenize the SQL
 	tokens, err := tkz.TokenizeString(sql)
 	if err != nil {
-		return "", fmt.Errorf("tokenization failed: %w", err)
+		return "", true, fmt.Errorf("tokenization failed: %w", err)
 	}
 
 	if len(tokens) == 0 {
-		return "", nil
+		return "", false, nil
 	}
 	if !hasStatementTokens(tokens) {
 		// Whitespace or comments only: there is nothing to format, and the
 		// text is returned untouched rather than reported as a syntax error.
-		return sql, nil
+		return sql, false, nil
 	}
 	comments := tkz.Comments
 
@@ -263,7 +341,7 @@ func (f *Formatter) formatSQLText(sql string) (string, error) {
 	}
 	if err != nil {
 		// Parser failed, no AST to release
-		return "", fmt.Errorf("parsing failed: %w", err)
+		return "", true, fmt.Errorf("parsing failed: %w", err)
 	}
 
 	// CRITICAL: Always release AST, even on formatting errors
@@ -272,7 +350,7 @@ func (f *Formatter) formatSQLText(sql string) (string, error) {
 	}()
 
 	if err := checkFormattable(parsedAST, tokens, f.Opts.Dialect); err != nil {
-		return "", err
+		return "", true, err
 	}
 
 	// Configure formatter options
@@ -298,7 +376,7 @@ func (f *Formatter) formatSQLText(sql string) (string, error) {
 		formatted, err = formatter.FormatWithComments(parsedAST, tokens, comments)
 	}
 	if err != nil {
-		return "", fmt.Errorf("render: %w (input left unchanged)", err)
+		return "", true, fmt.Errorf("render: %w (input left unchanged)", err)
 	}
 
 	// Refuse output that fails verifyFormattedSQL, so format, format -i and
@@ -317,20 +395,42 @@ func (f *Formatter) formatSQLText(sql string) (string, error) {
 			verifyText, err = NewSQLFormatter(upperOpts).Format(parsedAST)
 		}
 		if err != nil {
-			return "", fmt.Errorf("render for verification: %w", err)
+			return "", true, fmt.Errorf("render for verification: %w", err)
 		}
 	}
 	// verifyFormattedSQL errors are self-describing; callers add the
 	// "formatting failed" prefix.
 	if err := verifyFormattedSQL(parsedAST, tokens, verifyText, f.Opts.Dialect); err != nil {
-		return "", err
+		return "", true, err
 	}
 	// Comments are not part of the AST, so verify them on the real output.
 	if err := verifyComments(comments, formatted, f.Opts.Dialect); err != nil {
-		return "", err
+		return "", true, err
 	}
 
-	return formatted, nil
+	return formatted, true, nil
+}
+
+// formatSQLUnit formats one self-contained piece of SQL.
+func (f *Formatter) formatSQLUnit(sql string) (string, error) {
+	out, _, err := f.formatSQLUnitInfo(sql)
+	return out, err
+}
+
+// endsInLineComment reports whether the last line of s ends in a -- or #
+// comment, which would swallow anything written after it on that line.
+func endsInLineComment(s, dialect string) bool {
+	tkz, release, err := tokenizerForDialect(dialect)
+	if err != nil {
+		return false
+	}
+	defer release()
+	if _, err := tkz.TokenizeString(s); err != nil || len(tkz.Comments) == 0 {
+		return false
+	}
+	last := tkz.Comments[len(tkz.Comments)-1]
+	return last.Style == models.LineComment &&
+		strings.HasSuffix(strings.TrimRight(s, " \t\r\n"), strings.TrimRight(last.Text, " \t\r\n"))
 }
 
 // formatMetadataAST retains source spelling and client execute lines that the
@@ -788,9 +888,9 @@ func FormatterOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool
 // checkFormattable refuses parse results the CLI cannot rewrite faithfully, so
 // format, format -i and format -o leave such input unchanged.
 //
-// DescribeStatement keeps only a name and drops DESCRIBE object kinds
-// (EXPLAIN <stmt> is an ExplainStatement, which round-trips).
-// UnsupportedStatement is rendered as a comment. Both are refused by type. As a general guard, a parse
+// UnsupportedStatement is rendered as a comment, so it is refused by type.
+// DescribeStatement keeps its keyword and object kind (DESC TABLE, DESCRIBE
+// STAGE, ...) and renders faithfully. As a general guard, a parse
 // with more statements than the input can hold means the parser split a
 // statement, which re-parsing the output cannot detect. The input holds at
 // most one statement per semicolon-separated segment; T-SQL statements may
@@ -798,8 +898,7 @@ func FormatterOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool
 // the words a statement can start with (see tsqlStatementBound).
 func checkFormattable(tree *ast.AST, tokens []models.TokenWithSpan, dialect ...string) error {
 	for _, stmt := range tree.Statements {
-		switch stmt.(type) {
-		case *ast.DescribeStatement, *ast.UnsupportedStatement:
+		if _, ok := stmt.(*ast.UnsupportedStatement); ok {
 			return fmt.Errorf("unsupported statement type: %T (input left unchanged)", stmt)
 		}
 	}

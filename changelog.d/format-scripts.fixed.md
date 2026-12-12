@@ -1,0 +1,10 @@
+- `gosqlx format` now handles MySQL/MariaDB `DELIMITER` scripts and `DESCRIBE`/`DESC` statements instead of failing the whole file.
+  - A script with `DELIMITER $$ ... DELIMITER ;` is split with the same splitter `validate` uses; each statement is formatted and written with the terminator in force, and the `DELIMITER` lines are copied through unchanged.
+  - `DESCRIBE users`, `DESC TABLE orders` (Snowflake, ClickHouse) and `DESCRIBE STAGE s` keep their keyword, object kind and name, and no longer abort the rest of the script (`echo 'DESCRIBE orders' | gosqlx format --dialect mariadb`).
+- `SplitStatements` and `ParseReaderMultiple` no longer cut Snowflake and Redshift `$$ ... $$` procedure bodies at their inner semicolons.
+  - `CREATE PROCEDURE p() ... AS $$ BEGIN INSERT INTO t VALUES (1); RETURN 1; END; $$;` is one statement.
+- Add `gosqlx.SplitScript`, which returns statements together with the client directive lines (`GO`, `DELIMITER`, a lone `/`) in script order.
+- `gosqlx format` keeps a MySQL/MariaDB executable comment that directly follows a statement keyword (`SELECT /*! SQL_NO_CACHE */ * FROM t`, `INSERT /*!50000 IGNORE */ INTO ...`) verbatim in place, as it already does for optimizer hints, instead of refusing the file. An executable comment anywhere else inside a statement is still refused with a clear error rather than moved or dropped.
+- In a `DELIMITER` script, a statement that ends in a `--` or `#` comment gets its terminator on the next line, so the terminator is never swallowed by the comment.
+- Known limits of `format` on `DELIMITER` scripts: the body of a `CREATE PROCEDURE`, `FUNCTION` or `TRIGGER` is written back as a single collapsed line, not re-laid-out. Backtick-quoted MySQL names (``DESCRIBE `my tbl` ``) are still refused, because the formatter cannot yet preserve MySQL backtick quoting; the command fails with a clear error instead of emitting changed SQL.
+- `SplitStatements` for Snowflake and Redshift recognises only the bare `$$ ... $$` quote, so a `$` inside an identifier (`a$b$c`) or a `$tag$` does not open a quote.

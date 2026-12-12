@@ -158,20 +158,6 @@ func TestVerifyFormattedSQL_StatementsWithoutSQL(t *testing.T) {
 	}
 }
 
-// TestFormatSQL_RefusesDescribeObjectKinds checks that DESCRIBE statements
-// whose object kind the AST does not keep are refused rather than rewritten
-// to a different command (e.g. Snowflake DESCRIBE STAGE -> DESCRIBE).
-func TestFormatSQL_RefusesDescribeObjectKinds(t *testing.T) {
-	for _, in := range []string{"DESCRIBE STAGE my_stage", "DESCRIBE VIEW user_summary", "DESC TABLE users"} {
-		t.Run(in, func(t *testing.T) {
-			out, err := formatWith(in, CLIFormatterOptions{Compact: true, Uppercase: true, Dialect: "snowflake"})
-			if err == nil {
-				t.Fatalf("formatSQL(%q) = %q, want an error", in, out)
-			}
-		})
-	}
-}
-
 // TestCheckMySQLDoubleQuotes checks that MySQL/MariaDB output keeps exactly
 // the input's double-quoted tokens, and that other dialects are not checked.
 func TestCheckMySQLDoubleQuotes(t *testing.T) {

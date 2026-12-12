@@ -98,7 +98,9 @@ func Format(sql, dialect string) TextResponse {
 	d := Dialect(dialect)
 	out, err := gosqlx.FormatWithDialect(sql, gosqlx.DefaultFormatOptions(), d)
 	if err != nil && holdsNoStatements(sql, d) {
-		return TextResponse{}
+		// Nothing to format: hand the input back untouched so comments and
+		// MySQL executable comments are never dropped.
+		return TextResponse{Result: sql}
 	}
 	return textResponse(out, err)
 }
@@ -167,6 +169,14 @@ func Lint(sql, dialect string) LintResponse {
 	resp := LintResponse{Violations: []LintViolation{}}
 
 	result, err := gosqlx.LintWithDialect(sql, Dialect(dialect))
+	if err != nil && holdsNoStatements(sql, Dialect(dialect)) {
+		// No statements (e.g. lone ";") is valid input with nothing to lint,
+		// consistent with Validate.
+		err = nil
+		if result == nil {
+			return resp
+		}
+	}
 	if err != nil {
 		invalidSQL := errors.Is(err, gosqlx.ErrSyntax) || errors.Is(err, gosqlx.ErrTokenize)
 		if result == nil || !invalidSQL {

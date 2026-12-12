@@ -575,3 +575,16 @@ func TestNewExports_Concurrent(t *testing.T) {
 		t.Error(e)
 	}
 }
+
+// Formatting input with no statements returns it untouched, so comments and
+// MySQL executable comments are never dropped.
+func TestFormatNoStatementsKeepsInput(t *testing.T) {
+	for _, sql := range []string{"-- keep me", "/* a */", "/*! SET x=1 */", "/*+ hint */", ""} {
+		for _, dialect := range []string{"", "mysql"} {
+			r := formatResultFor(sql, dialect)
+			if !r.Success || r.Formatted != sql {
+				t.Errorf("format(%q, %q) = %+v, want input unchanged", sql, dialect, r)
+			}
+		}
+	}
+}

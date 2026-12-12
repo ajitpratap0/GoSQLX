@@ -81,11 +81,11 @@ func resolveDialect(name string) (keywords.SQLDialect, error) {
 	if name == "" {
 		return "", nil
 	}
-	trimmed := strings.ToLower(name)
-	if trimmed == "" || !keywords.IsValidDialect(trimmed) {
+	lowered := strings.ToLower(name)
+	if !keywords.IsValidDialect(lowered) {
 		return "", &unsupportedDialectError{dialect: name}
 	}
-	return keywords.SQLDialect(trimmed), nil
+	return keywords.SQLDialect(lowered), nil
 }
 
 // errorCodeFor returns the "error_code" value for err: E4002 for an unknown
@@ -256,7 +256,9 @@ func formatFor(sql, dialect string) (string, error) {
 		out, err = gosqlx.FormatWithDialect(sql, opts, d)
 	}
 	if err != nil && holdsNoStatements(sql, d) {
-		return "", nil
+		// Nothing to format: return the input untouched so comments (including
+		// MySQL executable comments) are never dropped.
+		return sql, nil
 	}
 	return out, err
 }

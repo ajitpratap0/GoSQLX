@@ -788,3 +788,19 @@ func TestGosqlx_Normalize_V2SyntaxAndTokenErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestGosqlx_NormalizeFingerprint_Dialect(t *testing.T) {
+	got, err := Normalize("SELECT `a` FROM t WHERE x = \"s\"", WithDialect("mysql"))
+	if err != nil || got != "SELECT a FROM t WHERE x = ?" {
+		t.Fatalf("Normalize(mysql) = %q, %v", got, err)
+	}
+	a, err1 := Fingerprint(`SELECT 'it\'s' FROM t`, WithDialect("snowflake"))
+	b, err2 := Fingerprint(`SELECT 'x' FROM t`, WithDialect("snowflake"))
+	if err1 != nil || err2 != nil || a != b {
+		t.Errorf("snowflake fingerprints differ: %q %q %v %v", a, b, err1, err2)
+	}
+	n, err := Normalize("SELECT [a b] FROM t WHERE x = 1", WithDialect("sqlserver"))
+	if err != nil || n != "SELECT [a b] FROM t WHERE x = ?" {
+		t.Errorf("Normalize(sqlserver) = %q, %v", n, err)
+	}
+}

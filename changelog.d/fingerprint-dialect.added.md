@@ -1,0 +1,1 @@
+- `gosqlx.Normalize` and `gosqlx.Fingerprint` accept `WithDialect`, which tokenizes with the dialect's quoting and escape rules (MySQL backticks, SQL Server brackets, Snowflake backslash escapes). Without the option, output is byte-identical to earlier releases, so stored `v2:` fingerprints are unaffected.

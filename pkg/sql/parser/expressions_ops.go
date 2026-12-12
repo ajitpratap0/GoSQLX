@@ -328,21 +328,67 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 		if n == 0 || prec < minPrec {
 			return left, nil
 		}
+		legacyJSONCast := p.legacyShapes && p.IsPostgreSQL() && p.isJSONOperator()
 		opPos := p.currentLocation()
 		for range n {
 			p.advance() // Consume the operator token(s)
 		}
+		rightStart := p.currentPos
 		right, err := p.parseBitwiseExpression(prec + 1)
 		if err != nil {
 			return nil, err
 		}
-		left = &ast.BinaryExpression{
+		binary := &ast.BinaryExpression{
 			Left:     left,
 			Operator: op,
 			Right:    right,
 			Pos:      opPos,
 		}
+		left = binary
+		if cast, ok := right.(*ast.CastExpression); legacyJSONCast && ok {
+			left = p.hoistLegacyCast(binary, cast, rightStart)
+		}
 	}
+}
+
+// hoistLegacyCast rebuilds the pre-v1.19 association of a JSON operator and a
+// ::type cast on its right (WithLegacyExpressionShapes): the cast wraps the
+// whole operation. Arithmetic and power operands keep their own root.
+func (p *Parser) hoistLegacyCast(binary *ast.BinaryExpression, cast *ast.CastExpression, rightStart int) ast.Expression {
+	casts := p.topLevelCastCount(rightStart)
+	if casts == 0 {
+		return binary
+	}
+	inner := cast
+	for i := 1; i < casts; i++ {
+		nested, ok := inner.Expr.(*ast.CastExpression)
+		if !ok {
+			break
+		}
+		inner = nested
+	}
+	binary.Right = inner.Expr
+	inner.Expr = binary
+	return cast
+}
+
+// topLevelCastCount distinguishes postfix :: casts from explicit CAST calls
+// and casts within a parenthesized or subscript expression in a parsed operand.
+func (p *Parser) topLevelCastCount(start int) int {
+	depth, count := 0, 0
+	for i := start; i < p.currentPos; i++ {
+		switch p.tokens[i].Token.Type {
+		case models.TokenTypeLParen, models.TokenTypeLBracket, models.TokenTypeLBrace:
+			depth++
+		case models.TokenTypeRParen, models.TokenTypeRBracket, models.TokenTypeRBrace:
+			depth--
+		case models.TokenTypeDoubleColon:
+			if depth == 0 {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 // sqlServerBitwise reports whether the current token is a T-SQL bitwise
@@ -777,7 +823,7 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 	}
 	p.advance() // Consume (
 
-	isQuery := p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || p.isType(models.TokenTypeValues)
+	isQuery := p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || (p.isType(models.TokenTypeValues) && !p.legacyShapes)
 	if isQuery {
 		lparenPos := quantPos
 		subquery, err := p.parseSubquery()

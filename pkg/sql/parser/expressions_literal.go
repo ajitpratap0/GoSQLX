@@ -604,6 +604,9 @@ func (p *Parser) parseUnaryOperand() (ast.Expression, error) {
 		return nil, err
 	}
 	// A :: cast binds tighter than a prefix sign: -a::int is -(a::int).
+	if p.legacyShapes {
+		return p.parsePrimaryExpression()
+	}
 	return p.parsePrimaryWithCasts()
 }
 
@@ -647,7 +650,7 @@ func (p *Parser) parseQuerySource() (ast.Statement, error) {
 
 	// A table value constructor is a query too: x IN (VALUES (1), (2)),
 	// x = ANY (VALUES ROW(1)).
-	if p.isType(models.TokenTypeValues) {
+	if p.isType(models.TokenTypeValues) && !p.legacyShapes {
 		v, err := p.parseValuesQuery()
 		if err != nil {
 			return nil, err

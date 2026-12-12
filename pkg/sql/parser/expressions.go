@@ -408,7 +408,12 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 
 		// Parse the right side; a :: cast binds to it, not to the whole
 		// JSON expression (a -> b::int is a -> (b::int)).
-		right, err := p.parsePrimaryWithCasts()
+		var right ast.Expression
+		if p.legacyShapes {
+			right, err = p.parsePrimaryExpression()
+		} else {
+			right, err = p.parsePrimaryWithCasts()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -422,6 +427,13 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 
 		// Store operator type for semantic analysis if needed
 		_ = operatorType
+
+		if p.legacyShapes {
+			// Pre-v1.19: a cast after a JSON operation wraps the whole of it.
+			if left, err = p.parsePostfixCasts(left); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// Postfix AT TIME ZONE and COLLATE bind tighter than the arithmetic

@@ -453,7 +453,7 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	}
 
 	// Check if this is a subquery (starts with SELECT, WITH or VALUES)
-	if p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || p.isType(models.TokenTypeValues) {
+	if p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || (p.isType(models.TokenTypeValues) && !p.legacyShapes) {
 		// Parse subquery
 		subquery, err := p.parseSubquery()
 		if err != nil {

@@ -35,7 +35,8 @@ Full support for database-specific syntax:
 - **SQLite**: Lightweight syntax, ATTACH/DETACH, FTS full-text search
 - **MariaDB**: MySQL-compatible syntax plus MariaDB-specific statements
 - **Snowflake**: QUALIFY and Snowflake-specific statements
-- **BigQuery**, **Redshift**, **ClickHouse**: dialect-aware keywords and syntax (ClickHouse: ARRAY JOIN, LIMIT BY)
+- **BigQuery**, **Redshift**: use the generic keyword set with capability-gated grammar (BigQuery: QUALIFY, UNNEST, PIVOT/UNPIVOT; Redshift: ILIKE, TOP)
+- **ClickHouse**: dialect-specific keywords and syntax (ARRAY JOIN, LIMIT BY, PREWHERE, FINAL, SETTINGS)
 - **Generic SQL**: Standard SQL-99 compliance
 
 Select the dialect with the `gosqlx.dialect` setting (all 11 dialects are listed there). Support levels per feature are in the [SQL compatibility matrix](https://github.com/ajitpratap0/GoSQLX/blob/main/docs/SQL_COMPATIBILITY.md).

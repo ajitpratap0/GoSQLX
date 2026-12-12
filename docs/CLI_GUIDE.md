@@ -1695,7 +1695,7 @@ GoSQLX supports multiple SQL dialects with dialect-specific features:
 | ClickHouse | `clickhouse` | PREWHERE, FINAL, SETTINGS, table functions, parametric aggregates |
 | Generic | `generic` | Standard SQL only |
 
-Dialect names are case-sensitive. The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
+Dialect names are case-sensitive; an unknown name is an error that lists the valid names. The aliases `mssql`, `sql-server` and `tsql` (SQL Server), `pg` and `postgres` (PostgreSQL) and `sqlite3` (SQLite) are accepted everywhere the canonical names are. The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
 
 ### Advanced SQL Features Supported
 

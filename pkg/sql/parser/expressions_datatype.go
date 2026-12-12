@@ -27,6 +27,20 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
+// colonCast builds the node for expr::type. In SQL Server "::" is never a cast:
+// expr::Name(args) is a static member access (geography::Point(47.6, -122.3,
+// 4326)), kept as such so it renders back unchanged. The left side must be a bare type name (a literal is never one), and a
+// built-in type keyword before the parentheses (x::varchar(2)) keeps its cast
+// meaning.
+func (p *Parser) colonCast(expr ast.Expression, dataType string) *ast.CastExpression {
+	_, typeName := expr.(*ast.Identifier)
+	return &ast.CastExpression{
+		Expr:         expr,
+		Type:         dataType,
+		StaticMember: typeName && p.IsSQLServer() && !p.typeNameKeyword && strings.IndexByte(dataType, '(') > 0,
+	}
+}
+
 // parseDataType parses a SQL data type for CAST or :: expressions.
 //
 // It handles simple types (INTEGER, TEXT), schema-qualified types
@@ -48,8 +62,13 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	}
 
 	first := typeNameTokenSQL(p.currentToken.Token)
+	p.typeNameKeyword = p.isDataTypeKeyword()
 	isArrayName := p.isArrayTypeName()
 	p.advance() // Consume type name
+	if isArrayName && p.dialectTyped == dialect.ClickHouse && !p.isType(models.TokenTypeLParen) {
+		// ClickHouse has no bare ARRAY type: it is Array(T).
+		return "", p.expectedError("( after Array")
+	}
 
 	// Fast path: a single plain word, as in x::int or CAST(x AS text).
 	switch p.currentToken.Token.Type {
@@ -83,7 +102,7 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	}
 
 	// Check for type parameters (e.g., VARCHAR(100), DECIMAL(10,2))
-	if p.isType(models.TokenTypeLParen) && !p.typeParamsSimple() && p.dialectTyped != dialect.Unknown && p.dialectAllows(dialect.ClickHouse, dialect.Snowflake, dialect.SQLServer) {
+	if p.isType(models.TokenTypeLParen) && p.dialectTyped != dialect.Unknown && p.dialectAllows(dialect.ClickHouse, dialect.Snowflake, dialect.SQLServer) && !p.typeParamsSimple() {
 		// Nested or non-numeric parameters: Array(Nullable(String)),
 		// DateTime64(3, 'UTC'), Enum8('a' = 1), Tuple(a UInt8), ARRAY(INT),
 		// and static-method arguments such as geography::Point(@lat, 1 + 2).

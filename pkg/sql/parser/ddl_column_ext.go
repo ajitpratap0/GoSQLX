@@ -168,6 +168,7 @@ func (p *Parser) typeWordFollows(prev, first string) bool {
 // '{replica}') are collected by a depth-tracking token collector that
 // round-trips the type string.
 func (p *Parser) parseColumnType() (string, error) {
+	p.freeFormType = false
 	// Use parseColumnName to accept keyword-based type names such as
 	// INTEGER, TEXT, REAL.
 	typeName := typeNameTokenSQL(p.currentToken.Token)
@@ -221,7 +222,14 @@ func (p *Parser) parseColumnType() (string, error) {
 			p.advance()
 			prev, argsLast = "ARRAY", false
 			continue
-		case p.typeWordFollows(prev, first), !argsLast && p.sqliteTypeWord():
+		case p.typeWordFollows(prev, first):
+			typ += " " + p.currentToken.Token.Value
+			prev = strings.ToUpper(p.currentToken.Token.Value)
+			argsLast = false
+			p.advance()
+			continue
+		case !argsLast && p.sqliteTypeWord():
+			p.freeFormType = true
 			typ += " " + p.currentToken.Token.Value
 			prev = strings.ToUpper(p.currentToken.Token.Value)
 			argsLast = false
@@ -237,10 +245,19 @@ func (p *Parser) parseColumnType() (string, error) {
 // identifiers as the type ("name" in a column definition), optionally
 // followed by (n[, m]); this also covers names such as UNSIGNED BIG INT,
 // VARYING CHARACTER and NATIVE CHARACTER that no fixed list can complete.
-// GENERATED starts a generated-column clause, never a type word.
+// Words that start a column
+// constraint (GENERATED, DEFERRABLE, INITIALLY, ...) are never type words.
 func (p *Parser) sqliteTypeWord() bool {
-	return p.dialectTyped == dialect.SQLite && p.isType(models.TokenTypeIdentifier) &&
-		!p.isQuotedIdentifierToken() && !p.isUnquotedWord("GENERATED")
+	if p.dialectTyped != dialect.SQLite || !p.isType(models.TokenTypeIdentifier) || p.isQuotedIdentifierToken() {
+		return false
+	}
+	switch strings.ToUpper(p.currentToken.Token.Value) {
+	case "GENERATED", "DEFERRABLE", "INITIALLY", "AUTOINCREMENT", "VISIBLE", "INVISIBLE",
+		"SRID", "COMMENT", "CHARSET", "CODEC", "TTL", "MATERIALIZED", "ALIAS", "EPHEMERAL",
+		"IDENTITY", "WITHOUT", "ENFORCED", "NOENFORCED", "STORED", "VIRTUAL":
+		return false
+	}
+	return true
 }
 
 // parseArraySuffix consumes one "[]" or "[n]" and returns it. ok is false,

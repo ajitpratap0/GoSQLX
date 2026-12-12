@@ -387,10 +387,7 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 			return nil, err
 		}
 
-		left = &ast.CastExpression{
-			Expr: left,
-			Type: dataType,
-		}
+		left = p.colonCast(left, dataType)
 	}
 
 	// PostgreSQL JSON operators share the lower "any other operator"
@@ -441,10 +438,7 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 				return nil, err
 			}
 
-			left = &ast.CastExpression{
-				Expr: left,
-				Type: dataType,
-			}
+			left = p.colonCast(left, dataType)
 		}
 	}
 

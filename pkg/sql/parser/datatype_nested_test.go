@@ -116,3 +116,60 @@ func TestDataTypes_RejectedStill(t *testing.T) {
 		}
 	}
 }
+
+func renderSQL(t *testing.T, sql string, d keywords.SQLDialect) string {
+	t.Helper()
+	tree, err := gosqlx.ParseWithDialect(sql, d)
+	if err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	defer ast.ReleaseAST(tree)
+	return tree.Statements[0].(interface{ SQL() string }).SQL()
+}
+
+// TestDataTypes_SQLServerStaticMemberRoundTrips pins that Type::Member(args)
+// is rendered as the static call it is, never as a CAST.
+func TestDataTypes_SQLServerStaticMemberRoundTrips(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT geography::Point(47.6, -122.3, 4326)",
+		"SELECT geography::Point(47.6, 122.3, 4326)",
+		"SELECT geography::Point(@a, 1+2, f(x))",
+	} {
+		out := renderSQL(t, sql, keywords.DialectSQLServer)
+		if strings.Contains(out, "CAST") || !strings.HasPrefix(out, "SELECT geography::Point(") {
+			t.Errorf("%s renders as %q, want a static call", sql, out)
+		}
+		if again := renderSQL(t, out, keywords.DialectSQLServer); again != out {
+			t.Errorf("%s is not stable: %q then %q", sql, out, again)
+		}
+	}
+}
+
+// TestDataTypes_SQLiteFreeFormTypeRendersBare pins that a free-form SQLite
+// type is written unquoted, with its size arguments outside any quotes.
+func TestDataTypes_SQLiteFreeFormTypeRendersBare(t *testing.T) {
+	for sql, want := range map[string]string{
+		"CREATE TABLE t (a INTEGER name TEXT)":                 "CREATE TABLE t (a INTEGER name TEXT)",
+		"CREATE TABLE t (b FOO BAR(10,2))":                     "CREATE TABLE t (b FOO BAR(10, 2))",
+		"CREATE TABLE t (a INT DEFERRABLE INITIALLY DEFERRED)": "CREATE TABLE t (a INT DEFERRABLE INITIALLY DEFERRED)",
+		"CREATE TABLE t (a INT, b MY TYPE NOT NULL DEFAULT 1)": "CREATE TABLE t (a INT, b MY TYPE NOT NULL DEFAULT 1)",
+	} {
+		got := renderSQL(t, sql, keywords.DialectSQLite)
+		if got != want {
+			t.Errorf("%s renders as %q, want %q", sql, got, want)
+		}
+	}
+}
+
+// TestDataTypes_ClickHouseBareArrayRejected pins that ClickHouse needs Array(T).
+func TestDataTypes_ClickHouseBareArrayRejected(t *testing.T) {
+	if tree, err := gosqlx.ParseWithDialect("SELECT CAST(x AS ARRAY)", keywords.DialectClickHouse); err == nil {
+		ast.ReleaseAST(tree)
+		t.Error("CAST(x AS ARRAY) should be rejected in ClickHouse")
+	}
+	tree, err := gosqlx.ParseWithDialect("SELECT CAST(x AS ARRAY)", keywords.DialectSnowflake)
+	if err != nil {
+		t.Fatalf("snowflake: %v", err)
+	}
+	ast.ReleaseAST(tree)
+}

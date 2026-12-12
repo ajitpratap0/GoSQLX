@@ -426,7 +426,7 @@ func (p *Parser) parseCastOperand() (ast.Expression, error) {
 		if err != nil {
 			return nil, err
 		}
-		operand = &ast.CastExpression{Expr: operand, Type: dataType}
+		operand = p.colonCast(operand, dataType)
 	}
 	return operand, nil
 }

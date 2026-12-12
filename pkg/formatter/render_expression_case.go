@@ -76,7 +76,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 	case *ast.CastExpression:
 		copy := *v
 		copy.Expr = c.expr(v.Expr)
-		if !v.TypeAsString {
+		if !v.TypeAsString && !v.StaticMember {
 			copy.Type = c.slot(lowerDataType(v.Type))
 		}
 		return c.result(&copy)

@@ -35,7 +35,11 @@ func columnDefSQL(c *ColumnDef) string {
 	if c.Type != "" {
 		// A SQLite or ClickHouse column may have no type.
 		sb.WriteString(" ")
-		writeDataType(sb, c.Type)
+		if c.FreeFormType {
+			sb.WriteString(c.Type)
+		} else {
+			writeDataType(sb, c.Type)
+		}
 	}
 	for i := range c.Constraints {
 		sb.WriteString(" ")

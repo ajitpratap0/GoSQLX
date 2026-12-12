@@ -91,7 +91,7 @@ func restyleDataTypes(node Node, requote func(string) string) {
 	Inspect(node, func(n Node) bool {
 		switch v := n.(type) {
 		case *CastExpression:
-			if !v.TypeAsString {
+			if !v.TypeAsString && !v.StaticMember {
 				v.Type = requote(v.Type)
 			}
 		case *CreateTableStatement:

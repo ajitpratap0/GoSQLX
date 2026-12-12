@@ -91,9 +91,15 @@ func collectDataTypes(v reflect.Value, seen map[uintptr]bool, out *[]string) {
 	case reflect.Struct:
 		switch x := v.Interface().(type) {
 		case ast.ColumnDef:
-			*out = append(*out, x.Type)
+			// A SQLite free-form type renders bare only on its column (see
+			// TestSQLiteFreeFormColumnTypeRendersBare).
+			if !x.FreeFormType {
+				*out = append(*out, x.Type)
+			}
 		case ast.CastExpression:
-			*out = append(*out, x.Type)
+			if !x.StaticMember {
+				*out = append(*out, x.Type)
+			}
 		}
 		for i := 0; i < v.NumField(); i++ {
 			if v.Type().Field(i).IsExported() {
@@ -136,14 +142,6 @@ func TestCorpusDataTypesRenderBare_PR632(t *testing.T) {
 					continue // quoted in the source: quoting it back is correct
 				}
 				col := (&ast.CreateTableStatement{Name: "t", Columns: []ast.ColumnDef{{Name: "c", Type: typ}}}).SQL()
-				if d == keywords.DialectSQLite && sqliteFreeFormType(typ) {
-					// SQLite accepts any word sequence as a type name, so the
-					// renderer cannot write unknown words bare (they could be
-					// constraint keywords). It quotes the type instead; the
-					// quoted form must read back as the same type.
-					checkQuotedTypeRoundTrip(t, col, typ)
-					continue
-				}
 				if want := "CREATE TABLE t (c " + typ + ")"; col != want {
 					t.Errorf("[%s] column type %q renders as %q, want %q", d, typ, col, want)
 				}
@@ -193,24 +191,12 @@ func TestClickHouseCodecColumnRoundTrip_PR632(t *testing.T) {
 	}
 }
 
-// sqliteFreeFormType reports whether typ has a word after the first that is
-// not one of the standard type words the renderer writes bare.
-func sqliteFreeFormType(typ string) bool {
-	return ast.QuoteDataType(typ) != typ
-}
-
-// checkQuotedTypeRoundTrip checks that a quoted rendering of a column type
-// parses back, under SQLite, to the same quoted type.
-func checkQuotedTypeRoundTrip(t *testing.T, rendered, typ string) {
-	t.Helper()
-	tree, err := gosqlx.ParseWithDialect(rendered, keywords.DialectSQLite)
-	if err != nil {
-		t.Errorf("quoted rendering %q of type %q does not parse: %v", rendered, typ, err)
-		return
-	}
-	defer ast.ReleaseAST(tree)
-	stmt, ok := tree.Statements[0].(*ast.CreateTableStatement)
-	if !ok || len(stmt.Columns) != 1 || stmt.Columns[0].Type != ast.QuoteDataType(typ) {
-		t.Errorf("rendering %q does not read back as the quoted type %q", rendered, ast.QuoteDataType(typ))
+// TestSQLiteFreeFormColumnTypeRendersBare pins that a free-form SQLite type is
+// written unquoted, so it reads back as the same type and size arguments stay
+// outside any quotes.
+func TestSQLiteFreeFormColumnTypeRendersBare(t *testing.T) {
+	col := ast.ColumnDef{Name: "c", Type: "FOO BAR(10, 2)", FreeFormType: true}
+	if got, want := (&ast.CreateTableStatement{Name: "t", Columns: []ast.ColumnDef{col}}).SQL(), "CREATE TABLE t (c FOO BAR(10, 2))"; got != want {
+		t.Errorf("renders as %q, want %q", got, want)
 	}
 }

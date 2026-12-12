@@ -81,6 +81,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 	}
 
+	if err := checkSourceTypes(tree, sql, from, to); err != nil {
+		return "", fmt.Errorf("rewrite: %w", err)
+	}
+
 	// Prefilters are superset tests on source bytes: false positives only cost
 	// a walk; false negatives would change output or error order.
 	src := scanSource(sql)

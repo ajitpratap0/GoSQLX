@@ -632,6 +632,10 @@ type ColumnDef struct {
 	// NameQuote records the delimiters of Name when they must be kept
 	// (see NameQuote).
 	NameQuote NameQuote
+	// FreeFormType reports a SQLite type name written as a free sequence of
+	// identifiers (a INTEGER name TEXT); Type is then rendered verbatim
+	// instead of being quoted as one name.
+	FreeFormType bool
 }
 
 func (c *ColumnDef) expressionNode()     {}

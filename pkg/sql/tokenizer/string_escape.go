@@ -146,9 +146,10 @@ func (t *Tokenizer) handleEscapeSequence(buf *bytes.Buffer) error {
 // decodeBigQueryEscape decodes the escapes BigQuery adds to the Lenient set:
 // \uhhhh, \Uhhhhhhhh and three-digit octal \ooo. done is false when r starts
 // none of them (or the digits do not follow), leaving it to the Lenient
-// rules. A code point the formatter cannot write back (a surrogate, a value
-// above U+10FFFF, Ctrl-Z) is an error rather than a silently different
-// literal.
+// rules. A code point the formatter cannot write back (NUL, a surrogate, a
+// value above U+10FFFF, Ctrl-Z, a byte above 0x7F) is not decoded and is
+// left to the Lenient rules, exactly as before these escapes were decoded, so
+// input that was accepted is never rejected.
 func (t *Tokenizer) decodeBigQueryEscape(buf *bytes.Buffer, r rune, size int) (done bool, err error) {
 	switch {
 	case r == 'u' || r == 'U':
@@ -161,7 +162,7 @@ func (t *Tokenizer) decodeBigQueryEscape(buf *bytes.Buffer, r rune, size int) (d
 			return false, nil
 		}
 		if !utf8.ValidRune(v) || v == 0 || t.controlUnrepresentable(v) {
-			return true, t.invalidEscape(r)
+			return false, nil // keep what the Lenient rules do with it
 		}
 		buf.WriteRune(v)
 		t.pos.Index += 1 + n
@@ -174,8 +175,8 @@ func (t *Tokenizer) decodeBigQueryEscape(buf *bytes.Buffer, r rune, size int) (d
 			return false, nil
 		}
 		v := rune(in[i]-'0')<<6 | rune(in[i+1]-'0')<<3 | rune(in[i+2]-'0')
-		if v == 0 || v > 0xff || (v > 0x7f) || t.controlUnrepresentable(v) {
-			return true, t.invalidEscape(r)
+		if v == 0 || v > 0x7f || t.controlUnrepresentable(v) {
+			return false, nil // keep what the Lenient rules do with it
 		}
 		buf.WriteByte(byte(v))
 		t.pos.Index += 3

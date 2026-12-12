@@ -126,6 +126,7 @@ func (p *Parser) parseQualifiedNameWithTableRules(table bool) (string, ast.NameQ
 		return "", 0, p.expectedError("identifier")
 	}
 	first := p.currentToken.Token.Value
+	start := p.currentLocation()
 	var q ast.NameQuote
 	firstQuote := p.currentIdentQuote()
 	if p.nameQuoteRelevant(firstQuote) {
@@ -135,7 +136,7 @@ func (p *Parser) parseQualifiedNameWithTableRules(table bool) (string, ast.NameQ
 	if !p.isType(models.TokenTypePeriod) {
 		if !p.stableNames && q.Part(0) && strings.IndexByte(first, '.') >= 0 {
 			if strings.Count(first, ".") > ast.MaxWholeDots {
-				p.noteLostDelimiter() // too many dots to mark as one token
+				p.noteLostDelimiterAt(start) // too many dots to mark as one token
 			} else {
 				q = q.WithWhole() // `project.dataset.table`: one delimited token
 			}
@@ -145,7 +146,7 @@ func (p *Parser) parseQualifiedNameWithTableRules(table bool) (string, ast.NameQ
 	if firstQuote != 0 && strings.IndexByte(first, '.') >= 0 {
 		// `a.b`.c: the dot inside a delimited part cannot be told from the
 		// dots between parts once the name is joined into one string.
-		p.noteLostDelimiter()
+		p.noteLostDelimiterAt(start)
 	}
 	var parts [maxQualifiedNameParts]string
 	parts[0] = first
@@ -174,7 +175,7 @@ func (p *Parser) parseQualifiedNameWithTableRules(table bool) (string, ast.NameQ
 		}
 		parts[n] = p.currentToken.Token.Value
 		if quote := p.currentIdentQuote(); quote != 0 && strings.IndexByte(parts[n], '.') >= 0 {
-			p.noteLostDelimiter() // see above: a dot inside a delimited part
+			p.noteLostDelimiterAt(start) // see above: a dot inside a delimited part
 		}
 		if quote := p.currentIdentQuote(); q != 0 || p.nameQuoteRelevant(quote) {
 			q = p.appendNamePartQuoted(q, quote)
@@ -201,8 +202,13 @@ func (p *Parser) appendBarePart(q ast.NameQuote) ast.NameQuote {
 // noteLostDelimiter records that the name being parsed has a delimited first
 // part whose delimiters cannot be kept (see ast.AST.NoteLostNameDelimiter).
 func (p *Parser) noteLostDelimiter() {
+	p.noteLostDelimiterAt(p.currentLocation())
+}
+
+// noteLostDelimiterAt is noteLostDelimiter for a name that starts at loc.
+func (p *Parser) noteLostDelimiterAt(loc models.Location) {
 	if !p.hasLostDelimiter {
-		p.lostDelimiter, p.hasLostDelimiter = p.currentLocation(), true
+		p.lostDelimiter, p.hasLostDelimiter = loc, true
 	}
 }
 

@@ -25,6 +25,6 @@ func CheckNameDelimiters(tree *ast.AST) error {
 	if !ok {
 		return nil
 	}
-	return fmt.Errorf("%w: the name ending at line %d, column %d needs delimiters on a part that the formatter cannot record (a quoted part that contains a dot and sits next to other parts, or a quoted token with more than three dots); input left unchanged",
+	return fmt.Errorf("%w: the name at line %d, column %d needs delimiters on a part that the formatter cannot record (a quoted part that contains a dot and sits next to other parts, or a quoted token with more than three dots); input left unchanged",
 		ErrUnpreservableName, loc.Line, loc.Column)
 }

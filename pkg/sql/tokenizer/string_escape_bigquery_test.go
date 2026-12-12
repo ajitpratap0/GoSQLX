@@ -38,9 +38,12 @@ func TestStringEscapeBigQuery(t *testing.T) {
 		{"bigquery octal", keywords.DialectBigQuery, `SELECT '\101'`, "A", false},
 		{"bigquery short unicode kept", keywords.DialectBigQuery, `SELECT '\u00'`, `\u00`, false},
 		{"bigquery short octal kept", keywords.DialectBigQuery, `SELECT '\12'`, `\12`, false},
-		{"bigquery nul octal refused", keywords.DialectBigQuery, `SELECT '\000'`, "", true},
-		{"bigquery surrogate refused", keywords.DialectBigQuery, `SELECT '\ud800'`, "", true},
-		{"bigquery high octal refused", keywords.DialectBigQuery, `SELECT '\377'`, "", true},
+		// Forms that cannot be written back are not decoded and are never
+		// rejected: they read as they did before \u and \ooo were decoded.
+		{"bigquery surrogate kept", keywords.DialectBigQuery, `SELECT '\ud800'`, `\ud800`, false},
+		{"bigquery nul unicode kept", keywords.DialectBigQuery, `SELECT '\u0000'`, `\u0000`, false},
+		{"bigquery high octal kept", keywords.DialectBigQuery, `SELECT '\377'`, `\377`, false},
+		{"bigquery octal above 0xff kept", keywords.DialectBigQuery, `SELECT '\777'`, `\777`, false},
 		{"bigquery keeps escaped backslash", keywords.DialectBigQuery, `SELECT 'a\\u00e9'`, "a\\u00e9", false},
 		{"bigquery unknown escape kept", keywords.DialectBigQuery, `SELECT 'a\.b'`, `a\.b`, false},
 		{"bigquery hex still decoded", keywords.DialectBigQuery, `SELECT '\x41'`, "A", false},

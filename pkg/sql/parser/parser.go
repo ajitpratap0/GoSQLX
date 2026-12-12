@@ -188,6 +188,17 @@ func (p *Parser) currentLocation() models.Location {
 	return models.Location{}
 }
 
+// noStatementLocation is where input that holds no statement is reported: its
+// first token (a bare terminator), or 1:1 when it has none.
+func (p *Parser) noStatementLocation() models.Location {
+	for i := range p.tokens {
+		if p.tokens[i].Start.Line > 0 {
+			return p.tokens[i].Start
+		}
+	}
+	return models.Location{Line: 1, Column: 1}
+}
+
 // MaxRecursionDepth defines the maximum allowed recursion depth for parsing operations.
 // This prevents stack overflow from deeply nested expressions, CTEs, or other recursive structures.
 //
@@ -509,7 +520,7 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 		if err := p.checkStrictEmpty(); err != nil {
 			return nil, err
 		}
-		return nil, goerrors.IncompleteStatementError(models.Location{}, "")
+		return nil, goerrors.IncompleteStatementError(p.noStatementLocation(), "")
 	}
 
 	if result.ExecuteSlash != nil {

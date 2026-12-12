@@ -87,6 +87,8 @@ func TestJoinWithComments(t *testing.T) {
 			"with c as (select /*+ a */ 1) select /*+ b */ * from c",
 			"WITH c AS (SELECT /*+ a */ 1) SELECT /*+ b */ * FROM c"},
 		{"two hints on one keyword keep their order", "select /*+ a */ /*+ b */ 1", "SELECT /*+ a */ /*+ b */ 1"},
+		{"executable comment after SELECT stays there", "select /*! SQL_NO_CACHE */ * from t", "SELECT /*! SQL_NO_CACHE */ * FROM t"},
+		{"versioned executable comment after INSERT", "insert /*!50000 ignore */ into t values (1)", "INSERT /*!50000 ignore */ INTO t VALUES (1)"},
 		{"hint on second statement", "select 1; select /*+ x */ 2", "SELECT 1;\nSELECT /*+ x */ 2"},
 		{"executable comment statement kept with its semicolon",
 			"/*!40101 SET x = 1 */;\nselect 1", "/*!40101 SET x = 1 */;\nSELECT 1"},

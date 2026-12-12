@@ -80,13 +80,14 @@ type CommentLayout struct {
 //     source order. The renderer lays statements out afresh, so there is no
 //     position inside them to return to.
 //   - A comment after the last statement stays after it.
-//   - An optimizer hint directly after a SELECT, INSERT, UPDATE, DELETE,
-//     MERGE or REPLACE keyword (SELECT /*+ ... */, also one inside a CTE,
+//   - An optimizer hint or MySQL/MariaDB executable comment directly after a
+//     SELECT, INSERT, UPDATE, DELETE, MERGE or REPLACE keyword
+//     (SELECT /*+ ... */, SELECT /*! SQL_NO_CACHE */, also one inside a CTE,
 //     subquery or union branch) stays there, provided the rendered statement
 //     has the same number of that keyword and the hinted one can be told
 //     apart from the others by its surrounding words when the renderer
-//     writes them in another order. A hint anywhere else, and a MySQL
-//     executable comment (/*! ... */) inside a statement, make the call fail
+//     writes them in another order. A hint or executable comment anywhere
+//     else inside a statement makes the call fail
 //     with ErrUnplaceableComment. An executable comment followed by ';' on its
 //     own is a statement of its own and is kept verbatim with its ';'.
 //
@@ -148,7 +149,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 		case roleInner:
 			it := items[idx]
 			if sig {
-				if isHint(c.Text) {
+				if isHint(c.Text) || isExecutable(c.Text) {
 					if occs[idx] == nil {
 						occs[idx] = map[string]*hintOccs{}
 					}

@@ -4,3 +4,4 @@
 - `SplitStatements` and `ParseReaderMultiple` no longer cut Snowflake and Redshift `$$ ... $$` procedure bodies at their inner semicolons.
   - `CREATE PROCEDURE p() ... AS $$ BEGIN INSERT INTO t VALUES (1); RETURN 1; END; $$;` is one statement.
 - Add `gosqlx.SplitScript`, which returns statements together with the client directive lines (`GO`, `DELIMITER`, a lone `/`) in script order.
+- `gosqlx format` keeps a MySQL/MariaDB executable comment that directly follows a statement keyword (`SELECT /*! SQL_NO_CACHE */ * FROM t`, `INSERT /*!50000 IGNORE */ INTO ...`) verbatim in place, as it already does for optimizer hints, instead of refusing the file. An executable comment anywhere else inside a statement is still refused with a clear error rather than moved or dropped.

@@ -1313,6 +1313,23 @@ func (p *Parser) parseTableReference() (*ast.TableReference, error) {
 // isNonReservedKeyword checks if current token is a non-reserved keyword
 // that can be used as a table or column name
 func (p *Parser) isNonReservedKeyword() bool {
+	return p.isNonReservedWord(true)
+}
+
+// isNonReservedAliasKeyword is isNonReservedKeyword without the DDL words
+// (TABLE, INDEX, PARTITION, ROWS, DEFAULT ...): those can follow a table
+// reference as syntax (FROM t PARTITION (p0)), so only the plain-name words
+// may serve as a table alias.
+func (p *Parser) isNonReservedAliasKeyword() bool {
+	return p.isNonReservedWord(false) && !p.isUnquotedWord("FINAL")
+}
+
+// isTableAliasToken reports whether the current token can name a table alias.
+func (p *Parser) isTableAliasToken() bool {
+	return p.isIdentifier() || p.isNonReservedAliasKeyword()
+}
+
+func (p *Parser) isNonReservedWord(withDDL bool) bool {
 	// These keywords can be used as table/column names in most SQL dialects.
 	// Use Type where possible, with value fallback for tokens that have
 	// the generic TokenTypeKeyword.
@@ -1333,7 +1350,13 @@ func (p *Parser) isNonReservedKeyword() bool {
 		// and SQL Server (bracket) dialects, and as plain column names in ClickHouse
 		// system tables (system.parts.partition, system.replicas.table,
 		// system.tables.rows, etc).
-		return true
+		return withDDL
+	case models.TokenTypeRow:
+		// ROW is not reserved in MariaDB; MySQL 8 reserves it.
+		return p.isMariaDB() && !p.nextIsLParen()
+	case models.TokenTypeCurrent, models.TokenTypeEnd:
+		// CURRENT and END are not reserved in MySQL and MariaDB.
+		return p.isMySQLFamily() && !p.nextIsLParen()
 	case models.TokenTypeKeyword:
 		// Token may have generic Type; check value for specific keywords
 		switch strings.ToUpper(p.currentToken.Token.Value) {

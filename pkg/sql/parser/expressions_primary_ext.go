@@ -34,8 +34,8 @@ import (
 // isKeywordFunctionName reports whether the current token is a keyword that
 // names an ordinary function when it is directly followed by '(':
 // LEFT(s, 2), RIGHT(s, 2), GROUPING(a), TRUNCATE(x, 1), DEFAULT(col),
-// ROW(1, 2), INSERT(s, 1, 2, 'x'), ClickHouse any(x) and range(n), and
-// Snowflake HASH(a). It is consulted only when no other primary expression
+// ROW(1, 2), INSERT(s, 1, 2, 'x'), ClickHouse any(x), range(n), like(s, p) and ilike(s, p), and
+// Snowflake HASH(a) and FILTER(a, f). It is consulted only when no other primary expression
 // matched, so it never changes how a valid expression parses.
 func (p *Parser) isKeywordFunctionName() bool {
 	if p.peekToken().Token.Type != models.TokenTypeLParen || p.currentToken.Token.Quote != 0 {
@@ -46,6 +46,12 @@ func (p *Parser) isKeywordFunctionName() bool {
 		models.TokenTypeTruncate, models.TokenTypeDefault, models.TokenTypeRange,
 		models.TokenTypeRow, models.TokenTypeInsert, models.TokenTypeAny:
 		return true
+	case models.TokenTypeLike, models.TokenTypeILike:
+		// ClickHouse has like(s, pattern) and ilike(s, pattern) functions.
+		return p.IsClickHouse()
+	case models.TokenTypeFilter:
+		// Snowflake has a FILTER(array, lambda) function.
+		return p.dialect == string(keywords.DialectSnowflake)
 	case models.TokenTypeKeyword:
 		// Keywords without a dedicated token type (HASH, ...). Words that
 		// introduce a clause are never function names.

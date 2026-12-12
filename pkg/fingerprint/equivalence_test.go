@@ -1213,16 +1213,27 @@ func implicitAliasReparses(sql string, err error) bool {
 }
 
 func TestImplicitAliasReparses(t *testing.T) {
+	// The parser reads an implicit alias after any select item, so these
+	// statements parse as written and need no AS insertion.
+	for _, sql := range []string{
+		"SELECT id customer_id FROM customers",
+		"SELECT a.id first_id, b.id second_id FROM a JOIN b ON a.id = b.id",
+		"DELETE FROM customers RETURNING id deleted_id",
+		"SELECT * FROM (SELECT a.id old_id FROM a) q",
+		"CREATE VIEW customers AS SELECT id customer_id FROM source",
+		"SELECT a.id first_id,\nb.id second_id FROM a, b",
+	} {
+		tree, err := gosqlx.Parse(sql)
+		if err != nil {
+			t.Errorf("%q must parse: %v", sql, err)
+			continue
+		}
+		ast.ReleaseAST(tree)
+	}
 	for _, tc := range []struct {
 		name, sql string
 		want      bool
 	}{
-		{"bare", "SELECT id customer_id FROM customers", true},
-		{"qualified", "SELECT a.id first_id, b.id second_id FROM a JOIN b ON a.id = b.id", true},
-		{"returning", "DELETE FROM customers RETURNING id deleted_id", true},
-		{"nested", "SELECT * FROM (SELECT a.id old_id FROM a) q", true},
-		{"view", "CREATE VIEW customers AS SELECT id customer_id FROM source", true},
-		{"multiline", "SELECT a.id first_id,\nb.id second_id FROM a, b", true},
 		{"unrelated", "SELECT id customer_id FROM", false},
 		{"missing_comma", "SELECT id customer_id other_id FROM customers", false},
 		{"bad_limit", "SELECT id customer_id FROM customers LIMIT )", false},
@@ -1246,7 +1257,10 @@ func TestImplicitAliasReparses(t *testing.T) {
 // 44 -> 46: PR #971 widens the default-pipeline parser (table functions in
 // FROM, <-> with no dialect), so two more corpus statements fingerprint
 // through the v2 path and enter the implicit-alias check.
-const wantImplicitAliasReparseFailures = 46
+// 46 -> 2: the parser now reads an implicit alias after any select item, which
+// closes most of the gap this count tracked; the two left fail the substituted
+// parse for other reasons and stay counted.
+const wantImplicitAliasReparseFailures = 2
 
 // Only failures not repaired by explicit AS belong here. Every entry must
 // still fail the symmetric substituted parse and explain the remaining gap.

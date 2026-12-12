@@ -164,7 +164,7 @@ real_world/19_geo_location_radius_search.sql 1 f8463443d1039b72 =
 real_world/20_data_quality_audit.sql 1 269ab5f364729c58 f8463443d1039b72
 real_world/21_session_analytics_user_journey.sql 1 f8463443d1039b72 =
 real_world/22_resource_utilization_capacity.sql 1 f8463443d1039b72 =
-real_world/23_recommendation_collaborative_filtering.sql 1 f8463443d1039b72 56d7d5bfd60df0f8
+real_world/23_recommendation_collaborative_filtering.sql 1 f8463443d1039b72 =
 real_world/24_payment_reconciliation_stripe.sql 1 f8463443d1039b72 =
 real_world/25_multi_currency_revenue.sql 1 f8463443d1039b72 =
 realworld/clickhouse/01_app_crud.sql 25 a415da50fcdf7e3e =

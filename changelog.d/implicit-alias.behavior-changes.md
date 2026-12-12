@@ -1,0 +1,1 @@
+- A select item followed by a second word now parses as an aliased expression instead of failing, so `SELECT id name email FROM t` is still an error but `SELECT id name FROM t` is valid; the missing-comma mistake `SELECT a b FROM t` (meant `a, b`) is no longer reported as a syntax error. This matches every supported engine.

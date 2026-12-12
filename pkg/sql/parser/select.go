@@ -594,17 +594,11 @@ func (p *Parser) pushSelectColumns() error {
 				var alias string
 				var aliasQuote ast.NameQuote
 				if p.isStringAlias() {
-					// AS 'alias' (MySQL, MariaDB, SQLite): a string literal
-					// names the column. It is the same alias as the name
-					// written delimited, so it is recorded like one and
+					// AS 'alias' (MySQL, MariaDB, SQLite, SQL Server): a string
+					// literal names the column. It is the same alias as the
+					// name written delimited, so it is recorded like one and
 					// written back without the string quotes.
-					alias = p.currentToken.Token.Value
-					quote := '"'
-					if p.isMySQLFamily() {
-						quote = '`'
-					}
-					aliasQuote = p.appendNamePartQuoted(0, quote)
-					p.advance()
+					alias, aliasQuote = p.parseStringAlias()
 				} else {
 					if !p.isAliasAfterAS() {
 						return p.expectedError("alias name after AS")
@@ -614,19 +608,17 @@ func (p *Parser) pushSelectColumns() error {
 					p.advance()
 				}
 				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
-			} else if p.canBeAlias() {
-				// Implicit aliasing (SELECT expr alias) is allowed for non-identifier
-				// expressions (functions, literals, casts, etc.) and for bare identifiers
-				// that are known pseudo-columns (ROWNUM, SYSDATE, LEVEL, etc.) where
-				// the alias pattern is idiomatic: SELECT ROWNUM rn FROM ...
-				ident, isIdent := expr.(*ast.Identifier)
-				allowAlias := !isIdent || (isIdent && ident.Table == "" && p.isOraclePseudoColumn2(ident.Name)) || p.isQuotedIdentifierToken()
-				if allowAlias {
-					alias := p.currentToken.Token.Value
-					aliasQuote := p.currentNameQuote()
-					p.advance()
-					expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
-				}
+			} else if p.canBeAlias() && !p.isTSQLThrowStatement() {
+				// Implicit alias: SELECT expr name. canBeAlias refuses the
+				// words that end the item or start the next statement.
+				expr = &ast.AliasedExpression{Expr: expr, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote()}
+				p.advance()
+			} else if p.isStringAlias() {
+				// Implicit string alias (SELECT id 'name'), where AS 'name'
+				// is accepted too. Adjacent literals are consumed with the
+				// expression (MySQL concatenation) before this point.
+				alias, aliasQuote := p.parseStringAlias()
+				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
 			}
 		}
 
@@ -636,17 +628,37 @@ func (p *Parser) pushSelectColumns() error {
 			break
 		}
 		p.advance() // Consume comma
+		if p.dialect == string(keywords.DialectClickHouse) && p.isType(models.TokenTypeFrom) {
+			// ClickHouse accepts a trailing comma before FROM:
+			// SELECT user_id, FROM events.
+			break
+		}
 	}
 	return nil
 }
 
 // isStringAlias reports whether the current token is a string literal used as
-// a column alias after AS, which MySQL, MariaDB and SQLite accept.
+// a column alias, which MySQL, MariaDB, SQLite and SQL Server accept.
 func (p *Parser) isStringAlias() bool {
-	if !p.isMySQLFamily() && p.dialect != string(keywords.DialectSQLite) {
+	if !p.isMySQLFamily() && p.dialect != string(keywords.DialectSQLite) && p.dialect != string(keywords.DialectSQLServer) {
 		return false
 	}
 	return p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)
+}
+
+// parseStringAlias consumes the string literal at the current token as a
+// column alias and returns its name and delimiter.
+func (p *Parser) parseStringAlias() (string, ast.NameQuote) {
+	alias := p.currentToken.Token.Value
+	quote := '"'
+	if p.isMySQLFamily() {
+		quote = '`'
+	} else if p.dialect == string(keywords.DialectSQLServer) {
+		quote = '['
+	}
+	aliasQuote := p.appendNamePartQuoted(0, quote)
+	p.advance()
+	return alias, aliasQuote
 }
 
 // Co-allocation blocks for SELECT statements. The sizes are chosen against Go's
@@ -711,4 +723,13 @@ func newSelectStatement(cols []ast.Expression, hasFrom bool) (*ast.SelectStateme
 	b.stmt.Columns = make([]ast.Expression, n)
 	copy(b.stmt.Columns, cols)
 	return &b.stmt, b.from[:0:1]
+}
+
+// isTSQLThrowStatement reports whether the current token is the T-SQL THROW
+// statement, which starts the next statement of a script written without
+// semicolons ("SELECT a\nTHROW"). THROW is not a reserved word, so it is kept
+// out of tsqlStatementWords (which would also change table aliases) and only
+// refused as a select-list alias.
+func (p *Parser) isTSQLThrowStatement() bool {
+	return p.IsSQLServer() && p.utilityWord(p.currentPos) == "THROW"
 }

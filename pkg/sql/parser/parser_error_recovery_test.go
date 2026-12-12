@@ -85,8 +85,10 @@ func TestParseErrors_InvalidSyntax(t *testing.T) {
 		expectErr bool
 	}{
 		{
+			// "SELECT id name" is a column with an implicit alias; a third
+			// word is the missing comma.
 			name:      "missing comma in SELECT list",
-			sql:       "SELECT id name FROM users",
+			sql:       "SELECT id name email FROM users",
 			expectErr: true,
 		},
 		{

@@ -1089,8 +1089,19 @@ func (p *Parser) isKeywordColumnName() bool {
 			return false
 		}
 		return !p.nextIsLParen()
+	case models.TokenTypeRow:
+		// Not reserved in MariaDB (MySQL 8 reserves it: SELECT row fails
+		// there). ROW(...) is the row constructor.
+		return p.isMariaDB() && !p.nextIsLParen()
+	case models.TokenTypeCurrent, models.TokenTypeEnd:
+		// Not reserved in MySQL and MariaDB.
+		return p.isMySQLFamily() && !p.nextIsLParen()
 	case models.TokenTypeKeyword:
 		v := p.currentToken.Token.Value
+		if strings.EqualFold(v, "END") {
+			// END is not reserved in MySQL and MariaDB.
+			return p.isMySQLFamily() && !p.nextIsLParen()
+		}
 		return (strings.EqualFold(v, "FINAL") || strings.EqualFold(v, "TEMPORARY")) && !p.nextIsLParen()
 	}
 	return false

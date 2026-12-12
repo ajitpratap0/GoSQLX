@@ -255,11 +255,11 @@ SELECT * FORM users
 -- Right: Correct spelling
 SELECT * FROM users
 
--- Wrong: Missing comma
-SELECT id name FROM users
+-- Wrong: Missing comma ("SELECT id name" alone is valid: name is an alias)
+SELECT id name email FROM users
 
--- Right: Add comma
-SELECT id, name FROM users
+-- Right: Add commas
+SELECT id, name, email FROM users
 ```
 
 ---

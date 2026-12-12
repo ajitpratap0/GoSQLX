@@ -28,6 +28,10 @@ type LiteralExtras struct {
 	// without doubling backslashes or turning line breaks into escapes.
 	// Only meaningful when Type is STRING.
 	RawBackslash bool
+	// BackslashQuote is set for a BigQuery string, where a quote inside the
+	// text is written \' (a doubled '' is two adjacent literals there). Only
+	// meaningful when Type is STRING and RawBackslash is unset.
+	BackslashQuote bool
 }
 
 // FunctionExtras holds dialect aggregate clauses.
@@ -51,8 +55,12 @@ type BinaryExtras struct {
 	Escape Expression
 }
 
-// rawLiteralExtras is immutable. Its address never escapes through an accessor.
-var rawLiteralExtras = LiteralExtras{RawBackslash: true}
+// rawLiteralExtras and bigQueryLiteralExtras are immutable. Their addresses
+// never escape through an accessor.
+var (
+	rawLiteralExtras      = LiteralExtras{RawBackslash: true}
+	bigQueryLiteralExtras = LiteralExtras{BackslashQuote: true}
+)
 
 // DialectExtras returns a copy of the literal's string metadata. Mutating the
 // returned value cannot affect this literal or another literal.
@@ -63,30 +71,57 @@ func (n *LiteralValue) DialectExtras() LiteralExtras {
 	return LiteralExtras{}
 }
 
+// isSharedLiteralExtras reports whether x is one of the immutable shared
+// values.
+func isSharedLiteralExtras(x *LiteralExtras) bool {
+	return x == &rawLiteralExtras || x == &bigQueryLiteralExtras
+}
+
 // EnsureExtras returns mutable metadata, allocating it on first use or copying
 // immutable shared metadata before any mutation.
 func (n *LiteralValue) EnsureExtras() *LiteralExtras {
 	if n.extras == nil {
 		n.extras = &LiteralExtras{}
 	}
-	if n.extras == &rawLiteralExtras {
+	if isSharedLiteralExtras(n.extras) {
 		x := *n.extras
 		n.extras = &x
 	}
 	return n.extras
 }
 
+// setFlags stores both escape flags without allocating metadata for a
+// prefix-free literal: the result is nil or a shared value whenever it can be.
+func (n *LiteralValue) setFlags(raw, quote bool) {
+	if n.extras != nil && !isSharedLiteralExtras(n.extras) {
+		n.extras.RawBackslash = raw
+		n.extras.BackslashQuote = quote
+		return
+	}
+	switch (LiteralExtras{RawBackslash: raw, BackslashQuote: quote}) {
+	case LiteralExtras{}:
+		n.extras = nil
+	case rawLiteralExtras:
+		n.extras = &rawLiteralExtras
+	case bigQueryLiteralExtras:
+		n.extras = &bigQueryLiteralExtras
+	default:
+		fresh := LiteralExtras{RawBackslash: raw, BackslashQuote: quote}
+		n.extras = &fresh
+	}
+}
+
 // SetRawBackslash records the string escape mode without allocating metadata
 // for a prefix-free literal. Prefixes continue to use private mutable storage.
 func (n *LiteralValue) SetRawBackslash(raw bool) {
-	if n.extras == nil || n.extras == &rawLiteralExtras {
-		n.extras = nil
-		if raw {
-			n.extras = &rawLiteralExtras
-		}
-		return
-	}
-	n.extras.RawBackslash = raw
+	n.setFlags(raw, n.DialectExtras().BackslashQuote)
+}
+
+// SetBackslashQuote records that a quote inside the text is written \'
+// (BigQuery) instead of doubled, without allocating metadata for a
+// prefix-free literal.
+func (n *LiteralValue) SetBackslashQuote(on bool) {
+	n.setFlags(n.DialectExtras().RawBackslash, on)
 }
 
 // DialectExtras returns a copy of the optional dialect metadata, or a zero

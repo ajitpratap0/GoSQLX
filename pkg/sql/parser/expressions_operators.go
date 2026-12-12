@@ -419,6 +419,11 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 			if err != nil {
 				return nil, err
 			}
+			if call, ok := ref.(*ast.FunctionCall); ok {
+				if err := p.checkBigQueryUnnest(call); err != nil {
+					return nil, err
+				}
+			}
 			return &ast.InExpression{Expr: left, List: []ast.Expression{ref}, Not: notPrefix, Bare: true, Pos: inPos}, nil
 		}
 		// SQLite also takes a table or table-valued function: a IN tbl.
@@ -639,6 +644,12 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 			subscriptExpr.Indices = append(subscriptExpr.Indices, firstExpr)
 			result = subscriptExpr
 		}
+	}
+
+	// BigQuery selects a field of the element, arr[OFFSET(0)].name, and may
+	// subscript again after it.
+	if p.IsBigQuery() && p.isType(models.TokenTypePeriod) {
+		return p.parseCompositeIndirection(result)
 	}
 
 	return result, nil

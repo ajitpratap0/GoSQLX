@@ -384,7 +384,7 @@ func (p *Parser) parseArrayConstructor() (*ast.ArrayConstructorExpression, error
 
 	// BigQuery typed constructor: ARRAY<STRING>['a'].
 	if p.isType(models.TokenTypeLt) && p.IsBigQuery() {
-		typeArgs, err := p.parseBigQueryTypeArgs()
+		typeArgs, err := p.parseBigQueryTypeArgs(true)
 		if err != nil {
 			return nil, err
 		}

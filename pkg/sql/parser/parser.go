@@ -126,6 +126,7 @@ func (p *Parser) resetDialectState() {
 	p.capabilitiesCache = dialect.Unknown.Capabilities()
 	p.capabilitiesSet = true
 	p.rawStringLiterals = false // Unknown.StringEscape() is StringEscapeStrict.
+	p.bigQueryStrings = false
 	p.refreshPipesMode()
 }
 
@@ -277,6 +278,7 @@ func WithDialect(newDialect string) ParserOption {
 		p.capabilitiesCache = p.dialectTyped.Capabilities()
 		p.capabilitiesSet = true
 		p.rawStringLiterals = p.dialectTyped.StringEscape() == dialect.StringEscapeNone
+		p.bigQueryStrings = p.dialectTyped == dialect.BigQuery
 		p.refreshPipesMode()
 	}
 }
@@ -383,6 +385,9 @@ type Parser struct {
 	// rawStringLiterals caches the dialect's string escape mode for each
 	// literal, avoiding repeated dialect dispatch on the expression path.
 	rawStringLiterals bool
+	// bigQueryStrings is set for the BigQuery dialect, whose string literals
+	// are written back with \' for a quote.
+	bigQueryStrings bool
 	// implicitEnd is one more than the token index at which a T-SQL utility
 	// statement ended without a ';' because the next statement began there
 	// (0: none). See utility_implicit_end.go.

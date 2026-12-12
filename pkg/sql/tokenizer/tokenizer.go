@@ -318,9 +318,12 @@ type Tokenizer struct {
 	// explicitly: the default PostgreSQL keyword set still decodes the
 	// escapes every backslash-escaping dialect agrees on, and rejects the
 	// rest instead of guessing their meaning.
-	strEscape  sqldialect.StringEscape
-	traceToken func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
-	Comments   []models.Comment            // Comments captured during tokenization
+	strEscape sqldialect.StringEscape
+	// legacyBigQuery keeps the pre-v1.19 BigQuery lexing (see
+	// SetLegacyBigQueryLexing).
+	legacyBigQuery bool
+	traceToken     func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
+	Comments       []models.Comment            // Comments captured during tokenization
 
 	// emitted is the number of tokens produced so far by the current call.
 	// Together with len(Comments) it is checked against MaxTokens.
@@ -429,6 +432,24 @@ func (t *Tokenizer) SetDialect(dialect keywords.SQLDialect) {
 	}
 	t.dialect = dialect
 	t.strEscape = sqldialect.Parse(string(dialect)).StringEscape()
+}
+
+// SetLegacyBigQueryLexing makes a BigQuery tokenizer lex "..." as a quoted
+// name, treat # as an ordinary character, read r'..' and b'..' as a word
+// followed by a string, and take ? as an operator and backslashes in
+// triple-quoted strings literally, as it did before it read BigQuery's own
+// grammar. It exists so pkg/fingerprint keeps the values it has already
+// produced for stored fingerprints; nothing else should set it. It has no
+// effect on other dialects and is cleared when the tokenizer returns to the
+// pool.
+func (t *Tokenizer) SetLegacyBigQueryLexing(on bool) {
+	t.legacyBigQuery = on
+}
+
+// bigQueryLexing reports whether BigQuery's own string, comment and
+// parameter lexing applies.
+func (t *Tokenizer) bigQueryLexing() bool {
+	return t.dialect == keywords.DialectBigQuery && !t.legacyBigQuery
 }
 
 // NewWithKeywords initializes a Tokenizer from a keyword classifier.
@@ -967,7 +988,7 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 		case r >= '0' && r <= '9':
 			return t.readNumber(out, nil)
 		case r == '"' || isUnicodeQuote(r):
-			if r == '"' && t.dialect == keywords.DialectBigQuery {
+			if r == '"' && t.bigQueryLexing() {
 				// BigQuery has no double-quoted identifiers: "..." is a
 				// string literal (backticks quote names).
 				return t.readQuotedString(out, '"')
@@ -981,7 +1002,7 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 		}
 
 		// Comments: "--" (and MySQL/MariaDB "#") to end of line, "/*" to "*/".
-		if r == '#' && (t.dialect == keywords.DialectMySQL || t.dialect == keywords.DialectMariaDB || t.dialect == keywords.DialectBigQuery) {
+		if r == '#' && (t.dialect == keywords.DialectMySQL || t.dialect == keywords.DialectMariaDB || t.bigQueryLexing()) {
 			if err := t.skipLineComment(1); err != nil {
 				return err
 			}
@@ -1137,7 +1158,7 @@ func (t *Tokenizer) readIdentifier(out *models.Token) error {
 	}
 
 	// BigQuery r'..', b'..', rb'..' (see bigquery_strings.go).
-	if len(ident) <= 2 && t.dialect == keywords.DialectBigQuery && t.pos.Index < len(t.input) {
+	if len(ident) <= 2 && t.bigQueryLexing() && t.pos.Index < len(t.input) {
 		if c := t.input[t.pos.Index]; c == '\'' || c == '"' {
 			if kind := bigQueryStringPrefix(ident); kind != 0 {
 				return t.readBigQueryPrefixedString(out, kind)
@@ -1897,7 +1918,7 @@ func (t *Tokenizer) scanTripleQuotedFast(quote rune) (string, Position, bool) {
 		if r == utf8.RuneError && size == 1 {
 			return "", p, false
 		}
-		if r == '\\' && t.backslashEscapes() {
+		if r == '\\' && t.backslashEscapes() && !t.legacyBigQuery {
 			// An escape (\n, \', \\) is decoded by the slow reader.
 			return "", p, false
 		}
@@ -1935,7 +1956,7 @@ func (t *Tokenizer) readTripleQuotedStringSlow(startPos Position, quote rune) (m
 
 		// Handle regular characters
 		r, size := utf8.DecodeRune(t.input[t.pos.Index:])
-		if r == '\\' && t.backslashEscapes() {
+		if r == '\\' && t.backslashEscapes() && !t.legacyBigQuery {
 			if err := t.handleEscapeSequence(buf); err != nil {
 				return models.Token{}, errors.InvalidSyntaxError(
 					fmt.Sprintf("invalid escape sequence: %v", err),
@@ -2552,7 +2573,7 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		if t.dialect == keywords.DialectMySQL ||
 			t.dialect == keywords.DialectMariaDB ||
 			t.dialect == keywords.DialectSQLite ||
-			t.dialect == keywords.DialectBigQuery {
+			t.bigQueryLexing() {
 			// SQLite also numbers its parameters: ?1, ?2.
 			if t.dialect == keywords.DialectSQLite {
 				for t.pos.Index < len(t.input) && t.input[t.pos.Index] >= '0' && t.input[t.pos.Index] <= '9' {

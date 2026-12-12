@@ -68,3 +68,18 @@ func TestMySQLBitStringIsNotBigQueryBytes(t *testing.T) {
 		t.Fatalf("MySQL bit string transpile failed: %v", err)
 	}
 }
+
+// TestStringQuoteToBigQuery pins that a quote inside a string from another
+// dialect is written \' for BigQuery. A doubled quote there is two adjacent
+// literals, which would change the value.
+func TestStringQuoteToBigQuery(t *testing.T) {
+	for _, from := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLite} {
+		got, err := Transpile(`SELECT 'it''s'`, from, keywords.DialectBigQuery)
+		if err != nil {
+			t.Fatalf("%s: %v", from, err)
+		}
+		if want := `SELECT 'it\'s'`; got != want {
+			t.Errorf("%s: Transpile = %q, want %q", from, got, want)
+		}
+	}
+}

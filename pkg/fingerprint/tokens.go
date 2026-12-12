@@ -34,6 +34,9 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	defer tokenizer.PutTokenizer(tkz)
 	if opts.Dialect != "" {
 		tkz.SetDialect(opts.Dialect)
+		// Fingerprints are stored: keep the BigQuery token view they were
+		// computed from (see SetLegacyBigQueryLexing).
+		tkz.SetLegacyBigQueryLexing(opts.Dialect == keywords.DialectBigQuery)
 	}
 	toks, err := tokscratch.String(tkz, sql)
 	if err != nil {

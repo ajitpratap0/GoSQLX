@@ -311,3 +311,38 @@ func TestNormalizeV2PooledDialectReset(t *testing.T) {
 		}
 	}
 }
+
+// TestBigQueryFingerprintKeepsLegacyTokenView pins v2 fingerprints of BigQuery
+// input byte for byte: the tokenizer reads BigQuery's own strings and
+// comments, but stored fingerprints were computed from the older token view
+// (r and b are words before a string, # is not a comment), and must not move.
+func TestBigQueryFingerprintKeepsLegacyTokenView(t *testing.T) {
+	for _, tt := range []struct{ sql, want string }{
+		{`SELECT r'a\d', b'x' FROM t -- c`, `SELECT R ?, B ? FROM t`},
+		{"SELECT 1 # hi\nFROM t", `SELECT ? # hi FROM t`},
+		{`SELECT "x" FROM t WHERE a = ?`, `SELECT ? FROM t WHERE a = ?`},
+		{"SELECT '''a\\nb''' FROM t", `SELECT ? FROM t`},
+	} {
+		got, err := fingerprint.NormalizeWithOptions(tt.sql, fingerprint.Options{Dialect: keywords.DialectBigQuery})
+		if err != nil {
+			t.Errorf("%q: %v", tt.sql, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("Normalize(%q) = %q, want %q", tt.sql, got, tt.want)
+		}
+	}
+	// The flag must not leak out of the pool into the next tokenizer.
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	tkz.SetDialect(keywords.DialectBigQuery)
+	toks, err := tkz.Tokenize([]byte("SELECT 1 # c\n, 2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tok := range toks {
+		if tok.Token.Value == "#" {
+			t.Fatalf("a pooled tokenizer kept the legacy BigQuery lexing: %v", toks)
+		}
+	}
+}

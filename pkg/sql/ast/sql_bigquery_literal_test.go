@@ -14,7 +14,10 @@
 
 package ast
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func bqStringLiteral(prefix, text string) *LiteralValue {
 	lit := &LiteralValue{Value: text, Type: "string"}
@@ -83,5 +86,55 @@ func TestBigQueryDataTypeWithAnglesIsPlain(t *testing.T) {
 		if dataTypeIsPlain(typ) {
 			t.Errorf("dataTypeIsPlain(%q) = true, want false", typ)
 		}
+	}
+}
+
+// TestBackslashQuoteLiteral pins how a BigQuery string is written: a quote is
+// \' (never a doubled quote), the flag survives JSON, and the shared
+// immutable metadata is never mutated through a setter.
+func TestBackslashQuoteLiteral(t *testing.T) {
+	newLit := func(text string) *LiteralValue {
+		l := &LiteralValue{Value: text, Type: "string"}
+		l.SetBackslashQuote(true)
+		return l
+	}
+	for _, tt := range []struct{ text, want string }{
+		{"abc", `'abc'`},
+		{"it's", `'it\'s'`},
+		{`a\b`, `'a\\b'`},
+		{"a\nb", `'a\nb'`},
+		{"a\x00b", `'a\000b'`},
+		{"caf\u00e9", "'caf\u00e9'"},
+	} {
+		if got := newLit(tt.text).SQL(); got != tt.want {
+			t.Errorf("SQL(%q) = %q, want %q", tt.text, got, tt.want)
+		}
+	}
+
+	a, b := newLit("x"), newLit("y")
+	a.EnsureExtras().Prefix = "r"
+	if b.DialectExtras().Prefix != "" || !b.DialectExtras().BackslashQuote {
+		t.Errorf("mutating one literal's metadata changed another: %+v", b.DialectExtras())
+	}
+	b.SetBackslashQuote(false)
+	if got := b.DialectExtras(); got != (LiteralExtras{}) {
+		t.Errorf("after clearing, extras = %+v, want zero", got)
+	}
+	c := newLit("z")
+	c.SetRawBackslash(true)
+	if got := c.DialectExtras(); !got.RawBackslash || !got.BackslashQuote {
+		t.Errorf("flags are independent, got %+v", got)
+	}
+
+	data, err := json.Marshal(newLit("it's"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back LiteralValue
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !back.DialectExtras().BackslashQuote || back.SQL() != `'it\'s'` {
+		t.Errorf("JSON round trip lost the flag: %s -> %+v", data, back.DialectExtras())
 	}
 }

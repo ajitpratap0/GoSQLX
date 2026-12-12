@@ -426,6 +426,9 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if err != nil {
 		return err
 	}
+	if err := p.checkBigQueryUnnest(call); err != nil {
+		return err
+	}
 	call.NameQuote = ref.NameQuote
 	ref.TableFunc = call
 	// PostgreSQL: unnest(arr) WITH ORDINALITY. The other table-function

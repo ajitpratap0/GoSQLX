@@ -51,7 +51,7 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 
 	// BigQuery ARRAY<T> and STRUCT<name T, ...>.
 	if p.isType(models.TokenTypeLt) && p.IsBigQuery() && (equalsUpper(first, "ARRAY") || equalsUpper(first, "STRUCT")) {
-		typeArgs, err := p.parseBigQueryTypeArgs()
+		typeArgs, err := p.parseBigQueryTypeArgs(equalsUpper(first, "ARRAY"))
 		if err != nil {
 			return "", err
 		}

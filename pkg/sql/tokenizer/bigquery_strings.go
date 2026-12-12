@@ -19,7 +19,6 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // This file lexes the BigQuery string forms that other dialects do not have:
@@ -49,7 +48,7 @@ const (
 // BigQuery "..." is a string literal, so it gets the string token type
 // rather than the identifier-like double-quoted one.
 func (t *Tokenizer) quotedStringTokenType(originalQuote rune) models.TokenType {
-	if originalQuote == '"' && t.dialect == keywords.DialectBigQuery {
+	if originalQuote == '"' && t.bigQueryLexing() {
 		return models.TokenTypeSingleQuotedString
 	}
 	return quotedStringType(originalQuote)

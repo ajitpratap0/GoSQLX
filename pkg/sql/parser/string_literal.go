@@ -28,6 +28,8 @@ func (p *Parser) newStringLiteral(value string) *ast.LiteralValue {
 	lit := &ast.LiteralValue{Value: value, Type: "string"}
 	if p.rawStringLiterals {
 		lit.SetRawBackslash(true)
+	} else if p.bigQueryStrings {
+		lit.SetBackslashQuote(true)
 	}
 	return lit
 }

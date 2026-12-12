@@ -900,6 +900,7 @@ func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan
 // literal expression is written.
 func writeBigQueryStringToken(sb *strings.Builder, v, prefix string) {
 	lit := &ast.LiteralValue{Value: v, Type: "string"}
+	lit.SetBackslashQuote(true)
 	if prefix != "" {
 		lit.EnsureExtras().Prefix = prefix
 	}

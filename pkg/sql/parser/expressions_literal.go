@@ -318,6 +318,12 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			return p.parseBigQueryTypedStruct(identName, identPos)
 		}
 
+		// STRUCT<>(..): the lexer reads "<>" as one operator, but it is an
+		// empty field list, which BigQuery rejects.
+		if p.isType(models.TokenTypeNeq) && p.peekToken().Token.Type == models.TokenTypeLParen && p.isBigQueryStruct(identName) {
+			return nil, p.expectedError("STRUCT field types between < and >")
+		}
+
 		// Check for function call (identifier followed by parentheses)
 		if p.isType(models.TokenTypeLParen) {
 			// Oracle outer-join marker: col(+)

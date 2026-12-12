@@ -17,6 +17,7 @@ package parser
 import (
 	"strings"
 
+	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
@@ -118,6 +119,19 @@ func (p *Parser) isBigQueryUnnest() bool {
 		strings.EqualFold(tok.Value, "UNNEST") && p.IsBigQuery()
 }
 
+// checkBigQueryUnnest rejects UNNEST() with no array argument, which
+// BigQuery refuses. Other dialects and other functions pass through.
+func (p *Parser) checkBigQueryUnnest(call *ast.FunctionCall) error {
+	if call == nil || len(call.Arguments) > 0 || !p.IsBigQuery() || !strings.EqualFold(call.Name, "UNNEST") {
+		return nil
+	}
+	pos := call.Pos
+	if pos.IsZero() {
+		pos = p.currentLocation()
+	}
+	return goerrors.InvalidSyntaxError("UNNEST needs an array argument", pos, "")
+}
+
 // isBigQueryWithOffset reports whether the current tokens are the WITH OFFSET
 // modifier of an UNNEST table function.
 func (p *Parser) isBigQueryWithOffset(ref *ast.TableReference) bool {
@@ -150,10 +164,10 @@ func (p *Parser) parseBigQueryWithOffset(ref *ast.TableReference) error {
 	return nil
 }
 
-// isBigQueryTypedLiteralType reports whether name is one of the types that
-// are the type names, besides DATE, TIME and
-// TIMESTAMP, that BigQuery accepts before a string: DATETIME '2024-01-01
-// 12:00:00', NUMERIC '1.5', BIGNUMERIC '1.5', JSON '{"a": 1}'.
+// isBigQueryTypedLiteralType reports whether name is a type that BigQuery
+// accepts before a string, other than DATE, TIME and TIMESTAMP (which every
+// dialect takes): DATETIME '2024-01-01 12:00:00', NUMERIC '1.5',
+// BIGNUMERIC '1.5', JSON '{"a": 1}'.
 func isBigQueryTypedLiteralType(name string) bool {
 	switch len(name) {
 	case 4:
@@ -171,7 +185,7 @@ func isBigQueryTypedLiteralType(name string) bool {
 // parseBigQueryTypedStruct parses STRUCT<fields>(args). The name has been
 // consumed; the current token is '<'.
 func (p *Parser) parseBigQueryTypedStruct(name string, pos models.Location) (ast.Expression, error) {
-	typeArgs, err := p.parseBigQueryTypeArgs()
+	typeArgs, err := p.parseBigQueryTypeArgs(false)
 	if err != nil {
 		return nil, err
 	}
@@ -194,13 +208,13 @@ func (p *Parser) parseBigQueryTypedStruct(name string, pos models.Location) (ast
 // STRING>", with single spaces. The current token is '<'. The struct form is
 // recognised by the caller's keyword only through the field syntax: a field
 // is "name type" or just "type".
-func (p *Parser) parseBigQueryTypeArgs() (string, error) {
+func (p *Parser) parseBigQueryTypeArgs(array bool) (string, error) {
 	if err := p.enterRecursion(); err != nil {
 		return "", err
 	}
 	defer p.leaveRecursion()
 	var sb strings.Builder
-	shared, err := p.writeBigQueryTypeArgs(&sb)
+	shared, err := p.writeBigQueryTypeArgs(&sb, array)
 	if err != nil {
 		return "", err
 	}
@@ -213,16 +227,19 @@ func (p *Parser) parseBigQueryTypeArgs() (string, error) {
 // writeBigQueryTypeArgs writes one <...> list to sb. It reports shared when
 // the closing token was a ">>" that also closed the enclosing list, which the
 // caller then must not close again.
-func (p *Parser) writeBigQueryTypeArgs(sb *strings.Builder) (shared bool, err error) {
+func (p *Parser) writeBigQueryTypeArgs(sb *strings.Builder, array bool) (shared bool, err error) {
 	sb.WriteByte('<')
 	p.advance() // Consume <
 	for first := true; ; first = false {
 		if !first {
+			if array {
+				return false, p.expectedError("> after the single ARRAY element type")
+			}
 			sb.WriteString(", ")
 		}
 		// A field is "name type" when a second word follows the first one;
 		// otherwise the first word starts the type (or the whole field).
-		if p.isBigQueryTypeWord() && p.peekIsBigQueryTypeWord() {
+		if !array && p.isBigQueryTypeWord() && p.peekIsBigQueryTypeWord() {
 			sb.WriteString(typeNameTokenSQL(p.currentToken.Token))
 			sb.WriteByte(' ')
 			p.advance()
@@ -291,7 +308,7 @@ func (p *Parser) writeBigQueryType(sb *strings.Builder) (shared bool, err error)
 			return false, err
 		}
 		defer p.leaveRecursion()
-		return p.writeBigQueryTypeArgs(sb)
+		return p.writeBigQueryTypeArgs(sb, strings.EqualFold(word, "ARRAY"))
 	case p.isType(models.TokenTypeLParen):
 		sb.WriteByte('(')
 		p.advance()

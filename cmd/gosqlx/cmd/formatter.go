@@ -654,6 +654,10 @@ func newBareWords(dialect string) (*bareWords, func(), error) {
 // recognized by the latter (e.g. `select`, `a b`); one that is a plain bare
 // word (`users`) is indistinguishable and harmless to unquote.
 func (b *bareWords) isQuotedIdent(tok models.Token) bool {
+	if tok.Type == models.TokenTypeSingleQuotedString || tok.Type == models.TokenTypeTripleDoubleQuotedString {
+		// BigQuery "..." is a string literal whose Quote is '"'.
+		return false
+	}
 	if tok.Type == models.TokenTypeDoubleQuotedString {
 		return true
 	}

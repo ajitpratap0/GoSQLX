@@ -72,7 +72,11 @@ func (l *LiteralValue) safeStringPrefix() string {
 func (l *LiteralValue) stringSQL() string {
 	text := literalText(l.Value)
 	if l.DialectExtras().Prefix == "" {
-		if !l.DialectExtras().RawBackslash && !stringLiteralNeedsEscape(text) {
+		if l.DialectExtras().BackslashQuote {
+			if !stringLiteralNeedsEscape(text) {
+				return "'" + text + "'"
+			}
+		} else if !l.DialectExtras().RawBackslash && !stringLiteralNeedsEscape(text) {
 			return "'" + text + "'"
 		}
 		if l.DialectExtras().RawBackslash && !stringLiteralNeedsEscapeRaw(text) {
@@ -120,12 +124,40 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 	}
 	buf.WriteString(l.safeStringPrefix())
 	buf.WriteByte('\'')
-	if l.DialectExtras().RawBackslash {
+	switch x := l.DialectExtras(); {
+	case x.BackslashQuote && !x.RawBackslash:
+		writeBigQueryStringLiteral(buf, text)
+	case x.RawBackslash:
 		writeRawStringLiteral(buf, text)
-	} else {
+	default:
 		writeEscapedStringLiteral(buf, text)
 	}
 	buf.WriteByte('\'')
+}
+
+// writeBigQueryStringLiteral escapes s for a BigQuery single-quoted literal.
+// BigQuery reads two quotes in a row as the end of one literal and the start
+// of the next, so a quote is written \'. It has no \Z, and invalid UTF-8 is replaced with U+FFFD (a string
+// holds text; bytes literals are written raw or as b'..').
+func writeBigQueryStringLiteral(buf *bytes.Buffer, s string) {
+	for _, r := range s {
+		switch r {
+		case '\'':
+			buf.WriteString(`\'`)
+		case '\\':
+			buf.WriteString(`\\`)
+		case 0:
+			// Three octal digits, so a following digit is not read as part
+			// of the escape.
+			buf.WriteString(`\000`)
+		case '\n':
+			buf.WriteString(`\n`)
+		case '\r':
+			buf.WriteString(`\r`)
+		default:
+			buf.WriteRune(r)
+		}
+	}
 }
 
 // altQuoteDelimiters picks the delimiters of an Oracle q'..' literal for text:

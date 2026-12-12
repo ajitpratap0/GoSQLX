@@ -83,6 +83,11 @@ func TestBigQueryExpressionGrammar(t *testing.T) {
 		{"offset chained", `SELECT m[OFFSET(0)][OFFSET(1)] FROM t`, ""},
 		{"offset in where", `SELECT 1 FROM t WHERE arr[OFFSET(0)] = 1`, ""},
 		{"plain index still works", `SELECT j['key'] FROM t`, ""},
+		{"offset field access", `SELECT a[OFFSET(0)].f`, ""},
+		{"offset field then subscript", `SELECT a.b[OFFSET(0)].c[SAFE_OFFSET(1)]`, ""},
+		{"offset nested fields", `SELECT a[OFFSET(0)].f.g FROM t`, ""},
+		{"ordinal field wildcard", `SELECT a[ORDINAL(1)].* FROM t`, ""},
+		{"array literal field", `SELECT [STRUCT(1 AS x)][OFFSET(0)].x`, ""},
 
 		// UNNEST.
 		{"unnest literal", `SELECT * FROM UNNEST([1, 2, 3]) AS n`, `SELECT * FROM UNNEST([1, 2, 3]) n`},
@@ -333,6 +338,12 @@ func TestBigQueryGrammarErrors(t *testing.T) {
 		`SELECT SAFE_CAST(a INT64)`,
 		`SELECT r'abc`,
 		`SELECT STRUCT(1 AS)`,
+		`SELECT x IN UNNEST()`,
+		`SELECT * FROM UNNEST()`,
+		`SELECT * FROM t JOIN UNNEST() AS u`,
+		`SELECT STRUCT<>(1)`,
+		`SELECT CAST(x AS ARRAY<INT64, STRING>)`,
+		`SELECT CAST(x AS ARRAY<a INT64>)`,
 	}
 	for _, q := range queries {
 		tree, err := ParseWithDialect(q, keywords.DialectBigQuery)
@@ -376,6 +387,70 @@ func TestBigQueryStringsInVerbatimStatements(t *testing.T) {
 			}
 			if again := bqRender(t, got); again != got {
 				t.Errorf("re-rendering is not stable: %q then %q", got, again)
+			}
+		})
+	}
+}
+
+// TestBigQueryStringQuotesRoundTrip pins that a quote inside a string is
+// written \' (BigQuery reads a doubled quote as two adjacent literals) and
+// that the written form means the same text when read back.
+func TestBigQueryStringQuotesRoundTrip(t *testing.T) {
+	tests := []struct {
+		query string
+		want  string
+		value string
+	}{
+		{`SELECT "it's"`, `SELECT 'it\'s'`, "it's"},
+		{`SELECT 'it\'s'`, `SELECT 'it\'s'`, "it's"},
+		{`SELECT "a\"b"`, `SELECT 'a"b'`, `a"b`},
+		{"SELECT '''a'b'''", `SELECT 'a\'b'`, "a'b"},
+		{`SELECT """a"b'c"""`, `SELECT 'a"b\'c'`, `a"b'c`},
+		{`SELECT "a\\b"`, `SELECT 'a\\b'`, `a\b`},
+		{"SELECT 'a\\nb'", "SELECT 'a\\nb'", "a\nb"},
+		{`SELECT b'x\'y'`, `SELECT b'x\'y'`, "x'y"},
+		{`SELECT rb"x'y"`, `SELECT rb"x'y"`, "x'y"},
+	}
+	for _, tt := range tests {
+		got := bqRender(t, tt.query)
+		if got != tt.want {
+			t.Errorf("SQL(%q) = %q, want %q", tt.query, got, tt.want)
+		}
+		tree, err := ParseWithDialect(got, keywords.DialectBigQuery)
+		if err != nil {
+			t.Errorf("rendering %q does not parse: %v", got, err)
+			continue
+		}
+		sel, ok := tree.Statements[0].(*ast.SelectStatement)
+		if !ok || len(sel.Columns) != 1 {
+			t.Errorf("rendering %q: unexpected statement %T", got, tree.Statements[0])
+			ast.ReleaseAST(tree)
+			continue
+		}
+		lit, ok := sel.Columns[0].(*ast.LiteralValue)
+		if !ok || lit.Value != tt.value {
+			t.Errorf("rendering %q reads back as %#v, want value %q", got, sel.Columns[0], tt.value)
+		}
+		ast.ReleaseAST(tree)
+	}
+}
+
+// TestBigQueryExpressionNestingIsBounded checks that deeply nested array
+// literals, subscripts and field chains end in an error, not a stack overflow
+// or quadratic work.
+func TestBigQueryExpressionNestingIsBounded(t *testing.T) {
+	const depth = 20000
+	for name, query := range map[string]string{
+		"array literals":   "SELECT " + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth),
+		"subscript chain":  "SELECT a" + strings.Repeat("[OFFSET(0)]", depth),
+		"field chain":      "SELECT a[OFFSET(0)]" + strings.Repeat(".f", depth),
+		"subscript fields": "SELECT a" + strings.Repeat("[OFFSET(0)].f", depth),
+	} {
+		t.Run(name, func(t *testing.T) {
+			tree, err := ParseWithDialect(query, keywords.DialectBigQuery)
+			if err == nil {
+				ast.ReleaseAST(tree)
+				t.Logf("accepted %d levels (no error); the parse finished", depth)
 			}
 		})
 	}

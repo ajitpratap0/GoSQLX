@@ -16,13 +16,25 @@
 // input SQL, applying a chain of rewrite rules that mutate dialect-specific
 // AST constructs in place, and then reformatting the result.
 //
-// Additional dialect-specific rewrite sets:
-//   - MySQL → PostgreSQL
-//   - PostgreSQL → MySQL
-//   - PostgreSQL → SQLite
+// Rewrites are keyed by the construct and the target dialect, whatever the
+// source is: ILIKE for targets without it, FETCH FIRST for LIMIT-only targets,
+// || for SQL Server, auto-increment columns, typed literals, common vendor
+// functions and column types. A few pair rule sets remain (MySQL → PostgreSQL,
+// PostgreSQL → MySQL, PostgreSQL → SQLite); MariaDB uses the MySQL ones.
 //
 // All cross-dialect pairs apply common row-limit, operator, identifier and
 // string-literal rewrites. Constructs without a safe equivalent return an error.
+//
+// Coverage is best-effort. Transpile translates every construct in its tables
+// correctly or returns an *UnsupportedConstructError, and the output must parse
+// with the target dialect's parser. It cannot check what an unlisted function
+// means, so such a function passes through unchanged. Three stages apply:
+//   - translateSource rewrites source constructs that have an exact
+//     equivalent (MySQL "text" strings, T-SQL string +, ISNULL, NVL, ...).
+//   - checkTarget walks the rewritten tree against the support tables in
+//     hazards.go and refuses constructs the target lacks (ClickHouse FINAL,
+//     ON DUPLICATE KEY, Oracle ROWNUM, sequences, ...).
+//   - verifyTarget re-parses the rendered SQL with the target dialect's parser.
 //
 // Example:
 //
@@ -89,6 +101,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// PipesOr and ||; no rewrite rule creates either.
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
 	for _, stmt := range tree.Statements {
+		// Source-side semantic rewrites see the tree exactly as parsed, so they
+		// run before any rule re-quotes or retargets it (see hazards.go).
+		if err := translateSource(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
 		for _, rule := range rules {
 			if err := rule(stmt); err != nil {
 				return "", fmt.Errorf("rewrite: %w", err)
@@ -100,10 +117,18 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// bytes: parser.MaxRecursionDepth is 100. U& is caught by '&'; <-, =>,
 		// and := are conservative pairs; W7-05 owns pruning. This list mirrors
 		// pkg/sql/ast/retarget_operators.go and retarget_bitwise.go.
-		if !prefilter || src.ops {
+		// The ILIKE rewrite wraps both operands in LOWER, so a long chain of
+		// ILIKE operators grows deeper than the source and can reach the 512
+		// nesting guard; see rewritesILike.
+		if !prefilter || src.ops || (rewritesILike(to) && containsILike(sql)) {
 			if err := retargetOperators(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", err)
 			}
+		}
+		// Constructs the target cannot represent fail here, after the rules had
+		// their chance to rewrite them, instead of being emitted (hazards.go).
+		if err := checkTarget(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
 		}
 		// requoteDataType (ast/data_type_quotes.go) is the identity without
 		// ", ` or [. The parser inserts these only from quoted type tokens
@@ -133,6 +158,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	out, err := formatter.FormatASTChecked(tree, style)
 	if err != nil {
 		return "", fmt.Errorf("format: %w", err)
+	}
+	// Catch-all: whatever no table knows about, the target's own parser must
+	// accept the output. Same-dialect runs are plain reformatting.
+	if from != to && hazardKnown(to) {
+		if err := verifyTarget(out, to); err != nil {
+			return "", fmt.Errorf("verify: %w", err)
+		}
 	}
 	return out, nil
 }
@@ -210,4 +242,36 @@ func scanSource(sql string) sourceFeatures {
 		typeDelim: acc&srcTypeDelim != 0,
 		ops:       acc&srcOps != 0,
 	}
+}
+
+// rewritesILike reports whether the target lacks ILIKE, so the ILIKE rule
+// replaces each operator with LOWER(a) LIKE LOWER(b).
+func rewritesILike(to keywords.SQLDialect) bool {
+	switch to {
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLServer,
+		keywords.DialectOracle, keywords.DialectSQLite:
+		return true
+	}
+	return false
+}
+
+// containsILike reports whether sql contains the letters ILIKE in any case. It
+// is a superset test: a match inside a string or comment only costs a walk.
+func containsILike(sql string) bool {
+	const word = "ilike"
+	for i := 0; i+len(word) <= len(sql); i++ {
+		if sql[i]|0x20 != 'i' {
+			continue
+		}
+		j := 1
+		for ; j < len(word); j++ {
+			if sql[i+j]|0x20 != word[j] {
+				break
+			}
+		}
+		if j == len(word) {
+			return true
+		}
+	}
+	return false
 }

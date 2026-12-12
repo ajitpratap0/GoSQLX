@@ -113,8 +113,8 @@ func TestTranspile_SetOperationsForTarget(t *testing.T) {
 			"SELECT a FROM t MINUS SELECT a FROM u",
 			"SELECT a FROM t MINUS SELECT a FROM u"},
 		{keywords.DialectOracle, keywords.DialectPostgreSQL,
-			"SELECT 1 FROM dual UNION SELECT 2 FROM dual INTERSECT SELECT 3 FROM dual",
-			"(SELECT 1 FROM dual UNION SELECT 2 FROM dual) INTERSECT SELECT 3 FROM dual"},
+			"SELECT 1 FROM t UNION SELECT 2 FROM t INTERSECT SELECT 3 FROM t",
+			"(SELECT 1 FROM t UNION SELECT 2 FROM t) INTERSECT SELECT 3 FROM t"},
 	}
 	for _, tc := range tests {
 		t.Run(string(tc.from)+"_to_"+string(tc.to), func(t *testing.T) {

@@ -785,6 +785,16 @@ An inline query is detected by the same rules as the other commands (see [Input 
 Parse SQL in one dialect and write it for another, applying the rewrite rules
 registered for that pair. The same engine backs `gosqlx.Transpile` in Go.
 
+Coverage is best-effort, and the guarantee is limited to what the tool can
+check: `transpile` translates a construct correctly or exits 1 with an error
+that names it for every construct in its tables (listed below), and for any
+output that the target dialect's parser rejects. It cannot know what a
+function name means, so a function that is not in the tables passes through
+unchanged if the target parser accepts a call with that name. For example,
+`DATE_FORMAT` is checked and refused for most targets, but a vendor function
+that the tables do not list is not. Review the output of a migration before
+you run it.
+
 #### Syntax
 
 ```bash
@@ -846,6 +856,111 @@ gosqlx transpile --from pg --to mysql "SELECT @ x, |/ y FROM t"
 gosqlx transpile --from mysql --to oracle "SELECT a ^ b FROM t"
 # Error: transpile: rewrite: the bitwise XOR operator ^ has no equivalent in oracle
 ```
+
+#### What translates and what fails
+
+Translated, because the target has an exact equivalent:
+
+| Source | Construct | Written as |
+|--------|-----------|------------|
+| MySQL, MariaDB | `"text"` (a string unless `ANSI_QUOTES` is set) | `'text'` |
+| SQL Server | `'a' + 'b'`, `N'a' + col`, `CAST(a AS VARCHAR) + b`, `UPPER(a) + b` (a `+` chain with a string literal, a CAST or CONVERT to a character type, or a string function) | `'a' \|\| 'b'`, or `CONCAT(...)` for MySQL and MariaDB; an error for Oracle when an operand is not a literal (`\|\|` treats NULL as empty) |
+| SQL Server | `ISNULL(a, b)` | `COALESCE(a, b)` |
+| Oracle | `NVL(a, b)` | `COALESCE(a, b)` (kept for Snowflake and MariaDB) |
+| PostgreSQL | `ARRAY[1, 2]` | `[1, 2]` for ClickHouse and Snowflake |
+| Oracle | `SYSDATE` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`: Oracle adds days) |
+| SQL Server | `GETDATE()` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`) |
+| Oracle | `FROM DUAL` | dropped for targets that allow `SELECT` without `FROM`; kept for MySQL and MariaDB; an error with an alias or a join |
+
+Refused with an error (exit code 1), unless the target dialect has the
+construct:
+
+- ClickHouse `FINAL`, `PREWHERE`, `SAMPLE`, `LIMIT .. BY`, `ARRAY JOIN`,
+  `SETTINGS`, `FORMAT`, `WITH FILL`.
+- MySQL and MariaDB `ON DUPLICATE KEY UPDATE`, `REPLACE`, `INSERT IGNORE`,
+  `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `ENGINE=`/`CHARSET=` table
+  options, `UNSIGNED`, `FOR SYSTEM_TIME`, sequences.
+- `RETURNING`, `ON CONFLICT`, `DISTINCT ON`, `ARRAY[...]`, `FOR UPDATE` and
+  sequence DDL for targets that do not have them.
+- Snowflake `DIV0`, `DIV0NULL`, `TRY_TO_*`, `DATEADD`/`DATEDIFF` (except for SQL
+  Server), `PARSE_JSON`, `OBJECT_CONSTRUCT`, `ARRAY_CONSTRUCT`, `QUALIFY`.
+- Oracle `seq.NEXTVAL` / `seq.CURRVAL` and ClickHouse `ENGINE=` clauses.
+- Oracle `(+)`, `ROWNUM`, `CONNECT BY`, `DECODE`, `NVL2`, `:name` bind
+  variables.
+- SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
+  `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
+  functions.
+- Functions that other dialects lack or read differently: MySQL and MariaDB
+  `DATE_FORMAT`, `STR_TO_DATE`, `GROUP_CONCAT` (SQLite has it), `UNIX_TIMESTAMP`,
+  `FROM_UNIXTIME`, `DATE_ADD`, `DATE_SUB`, `ADDDATE`, `SUBDATE`, two-argument
+  `DATEDIFF`, `FIND_IN_SET`, `LAST_INSERT_ID`; PostgreSQL `DATE_TRUNC`,
+  `STRING_AGG`, `GENERATE_SERIES`, `ARRAY_AGG`, `TO_CHAR`, `AGE`; Oracle
+  `MONTHS_BETWEEN`, `ADD_MONTHS`, `NEXT_DAY`, `LAST_DAY`, `LISTAGG`; SQL Server
+  `CONVERT`; plus the ones named above. Each is refused only for targets that
+  do not spell it the same way.
+- `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
+  Oracle (except the `INTERVAL '3' MONTH` form).
+- A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
+  key: those dialects read it as a constant, other targets would read a column.
+  Write the column name with backticks.
+- Anything else the target dialect's parser rejects in the output; the error
+  quotes the first rejected text and its position in the output.
+
+Known limits (they pass through, because the tool cannot tell from the SQL
+alone):
+
+- A function that no table lists, such as a vendor function with no standard
+  spelling.
+- SQL Server `a + b` over two columns stays an addition; it is concatenation
+  only when the tree proves a string operand (see the table above).
+- `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
+  date behaviour that differs by engine is not.
+- Placeholder styles other than Oracle `:name` (`$1`, `?`, `@p`) are copied.
+
+A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
+the target dialect are the same, because writing it back as a delimited name
+would change its meaning. A `"name"` in a name position (`SET "a" = 1`,
+`USING ("a")`, a column list) stays a name.
+
+```bash
+gosqlx transpile --from mysql --to postgres 'SELECT * FROM users WHERE name = "Bob"'
+# SELECT * FROM users WHERE name = 'Bob'
+
+gosqlx transpile --from sqlserver --to postgres "SELECT 'a' + 'b'"
+# SELECT 'a' || 'b'
+
+gosqlx transpile --from clickhouse --to postgres "SELECT user_id FROM events FINAL LIMIT 3"
+# Error: transpile: rewrite: ClickHouse FINAL is not supported in postgresql and has no safe equivalent (line 1, column 1)
+```
+
+Rewrites are chosen by the construct and the target dialect, whatever the
+source dialect is (MariaDB uses the MySQL rules). Covered today:
+
+| Construct | Target |
+|-----------|--------|
+| `ILIKE` to `LOWER(a) LIKE LOWER(b)` | MySQL, MariaDB, SQL Server, Oracle, SQLite |
+| `FETCH FIRST` / `OFFSET ... FETCH` to `LIMIT` / `OFFSET` (an `OFFSET` alone gets `LIMIT 18446744073709551615`, or `LIMIT -1` on SQLite) | MySQL, MariaDB, SQLite |
+| `||` to `+` with `CAST(... AS NVARCHAR(MAX))` on non-literal operands | SQL Server |
+| `||` to `CONCAT()`; `||` as OR to `OR` | MySQL, MariaDB; other targets |
+| `START TRANSACTION` to `BEGIN TRANSACTION` | SQL Server, SQLite |
+| `DATE '...'` / `TIMESTAMP '...'` to `CAST(... AS DATE / DATETIME2)` | SQL Server |
+| `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
+| `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
+| bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
+| `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
+| `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `GETDATE`, `NOW` | targets without the name |
+| ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |
+
+```bash
+gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '%p%'"
+# SELECT * FROM t WHERE LOWER(url) LIKE LOWER('%p%')
+
+gosqlx transpile --from postgres --to sqlserver "SELECT first || ' ' || last FROM t"
+# SELECT CAST(first AS NVARCHAR(MAX)) + ' ' + CAST(last AS NVARCHAR(MAX)) FROM t
+```
+
+Coverage is best-effort, not exhaustive. Vendor syntax without a rewrite never
+reaches the output unchecked: it is refused with the errors listed above.
 
 A SQL Server script with `GO` separators returns an error for any other target
 dialect, because batch scopes and repeat counts cannot be represented there.

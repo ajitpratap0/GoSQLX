@@ -747,6 +747,12 @@ func (b *BetweenExpression) writeSQL(buf *bytes.Buffer) {
 	} else {
 		buf.WriteString(" BETWEEN ")
 	}
+	switch strings.ToUpper(b.Symmetry) {
+	case "SYMMETRIC":
+		buf.WriteString("SYMMETRIC ")
+	case "ASYMMETRIC":
+		buf.WriteString("ASYMMETRIC ")
+	}
 	writeExpr(buf, b.Lower)
 	buf.WriteString(" AND ")
 	writeExpr(buf, b.Upper)

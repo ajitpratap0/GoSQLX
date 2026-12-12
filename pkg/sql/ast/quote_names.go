@@ -863,7 +863,7 @@ func IsOperatorText(op string) bool {
 		return false
 	}
 	if c := op[0]; c|0x20 >= 'a' && c|0x20 <= 'z' {
-		return keywordOneOf(op, binaryWordOperators) != ""
+		return keywordOneOf(op, binaryWordOperators) != "" || isQualifiedOperator(op)
 	}
 	for i := 0; i < len(op); i++ {
 		switch op[i] {
@@ -884,6 +884,37 @@ func IsOperatorText(op string) bool {
 		}
 	}
 	return true
+}
+
+// isQualifiedOperator reports whether op is PostgreSQL's schema-qualified
+// operator syntax OPERATOR(schema.op), with an optional dotted qualifier of
+// names made of letters, digits and underscores followed by operator
+// punctuation (see IsOperatorText). The keyword is matched in any case.
+func isQualifiedOperator(op string) bool {
+	const kw = "OPERATOR("
+	if len(op) <= len(kw)+1 || !strings.EqualFold(op[:len(kw)], kw) || op[len(op)-1] != ')' {
+		return false
+	}
+	inner := op[len(kw) : len(op)-1]
+	// Qualifier parts end at a dot; what follows the last one is the operator.
+	for {
+		i := 0
+		for i < len(inner) && (inner[i] == '_' || inner[i] >= '0' && inner[i] <= '9' || inner[i]|0x20 >= 'a' && inner[i]|0x20 <= 'z') {
+			i++
+		}
+		if i == 0 || i >= len(inner) || inner[i] != '.' {
+			break
+		}
+		inner = inner[i+1:]
+	}
+	if inner == "" {
+		return false
+	}
+	// The operator proper is punctuation only: never a word or a dotted name.
+	if c := inner[0]; c == '_' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' {
+		return false
+	}
+	return IsOperatorText(inner)
 }
 
 // writeOperator writes a binary, set or quantified-comparison operator:
@@ -1073,7 +1104,7 @@ var (
 		"IS NULL", "IS NOT NULL", "IS", "IS NOT",
 		"IS DISTINCT FROM", "IS NOT DISTINCT FROM",
 		"IN", "NOT IN", "AGAINST", "DIV", "MOD", "OVERLAPS", "GLOB",
-		"NOT GLOB", "MATCH", "NOT MATCH", "SOUNDS LIKE",
+		"NOT GLOB", "MATCH", "NOT MATCH", "SOUNDS LIKE", "MEMBER OF",
 	}
 	// columnConstraintKeywords: the constraint kinds columnConstraintSQL
 	// writes as bare keyword text (the parser stores NULL, AUTO_INCREMENT and

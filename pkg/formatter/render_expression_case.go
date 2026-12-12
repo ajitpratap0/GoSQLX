@@ -211,9 +211,22 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy := *v
 		copy.Expr = c.expr(v.Expr)
 		copy.Array = c.expr(v.Array)
+		copy.List = c.exprs(v.List)
 		if sq, ok := v.Array.(*ast.SubqueryExpression); ok && sq != nil {
 			copy.Array = &ast.SubqueryExpression{Subquery: &ast.UtilityStatement{Text: c.slot(f.tableSubquerySQL(sq.Subquery))}}
 		}
+		return c.result(&copy)
+	case *ast.IsPredicateExpression:
+		copy := *v
+		copy.Expr = c.expr(v.Expr)
+		return c.result(&copy)
+	case *ast.CurrentOfExpression:
+		copy := *v
+		name := ast.QuoteName(v.Cursor)
+		if v.Quoted {
+			name = `"` + strings.ReplaceAll(v.Cursor, `"`, `""`) + `"`
+		}
+		copy.Cursor, copy.Quoted = c.slot(name), false
 		return c.result(&copy)
 	case *ast.FieldAccessExpression:
 		copy := *v

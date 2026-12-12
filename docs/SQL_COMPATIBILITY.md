@@ -338,6 +338,14 @@ level over a parenthesized query that already has one, such as
 |---------|------------|-------|------------|--------|--------|---------------|---------------|
 | **BETWEEN...AND** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
 | **NOT BETWEEN** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
+| **BETWEEN SYMMETRIC / ASYMMETRIC** | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ PostgreSQL and generic | 100% |
+| **WHERE CURRENT OF cursor** (UPDATE, DELETE) | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 100% |
+| **MEMBER OF (json_array)** | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ MySQL and generic | 100% |
+| **= ANY (expr, expr, ...)** | ❌ | ❌ | ❌ | ✅ | ❌ | ✅ Oracle and generic | 100% |
+| **IS [NOT] NAN / INFINITE** | ❌ | ❌ | ❌ | ✅ | ❌ | ✅ Oracle and generic | 100% |
+| **IS [NOT] JSON [VALUE\|ARRAY\|OBJECT\|SCALAR]** | ✅ (16+) | ❌ | ❌ | ✅ | ❌ | ✅ PostgreSQL, Oracle and generic | 100% |
+| **(a, b) OVERLAPS (c, d)** | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ PostgreSQL and generic | 100% |
+| **OPERATOR(schema.op)** | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ PostgreSQL and generic | 100% |
 | **IN (list)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
 | **IN (subquery)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
 | **NOT IN** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |

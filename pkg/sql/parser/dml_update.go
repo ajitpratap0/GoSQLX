@@ -93,7 +93,7 @@ func (p *Parser) parseUpdateStatement() (ast.Statement, error) {
 	// Parse WHERE clause if present
 	if p.isType(models.TokenTypeWhere) {
 		p.advance() // Consume WHERE
-		stmt.Where, err = p.parseExpression()
+		stmt.Where, err = p.parseDMLWhereCondition()
 		if err != nil {
 			return nil, err
 		}

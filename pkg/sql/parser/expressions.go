@@ -376,21 +376,11 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		left = vp
 	}
 
-	// Handle type casting (::) with highest precedence
-	// PostgreSQL: expr::type (e.g., '123'::integer, column::text)
-	for p.isType(models.TokenTypeDoubleColon) {
-		p.advance() // Consume ::
-
-		// Parse the target data type
-		dataType, err := p.parseDataType()
-		if err != nil {
-			return nil, err
-		}
-
-		left = &ast.CastExpression{
-			Expr: left,
-			Type: dataType,
-		}
+	// Postfix :: casts bind tighter than every operator (PostgreSQL:
+	// expr::type, e.g. '123'::integer, column::text).
+	left, err = p.parsePostfixCasts(left)
+	if err != nil {
+		return nil, err
 	}
 
 	// PostgreSQL JSON operators share the lower "any other operator"
@@ -416,8 +406,9 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		operatorType := p.currentToken.Token.Type
 		p.advance() // Consume JSON operator
 
-		// Parse the right side
-		right, err := p.parsePrimaryExpression()
+		// Parse the right side; a :: cast binds to it, not to the whole
+		// JSON expression (a -> b::int is a -> (b::int)).
+		right, err := p.parsePrimaryWithCasts()
 		if err != nil {
 			return nil, err
 		}
@@ -431,21 +422,6 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 
 		// Store operator type for semantic analysis if needed
 		_ = operatorType
-
-		// Check for type casting after JSON operations
-		for p.isType(models.TokenTypeDoubleColon) {
-			p.advance() // Consume ::
-
-			dataType, err := p.parseDataType()
-			if err != nil {
-				return nil, err
-			}
-
-			left = &ast.CastExpression{
-				Expr: left,
-				Type: dataType,
-			}
-		}
 	}
 
 	// Postfix AT TIME ZONE and COLLATE bind tighter than the arithmetic

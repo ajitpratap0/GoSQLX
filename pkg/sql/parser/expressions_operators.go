@@ -107,6 +107,7 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 	if p.isType(models.TokenTypeBetween) {
 		betweenPos := p.currentLocation()
 		p.advance() // Consume BETWEEN
+		symmetry := p.parseBetweenSymmetry()
 
 		// Parse lower bound - use the bitwise level to support complex expressions
 		// like: price BETWEEN price * 0.9 AND price * 1.1
@@ -136,11 +137,12 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		}
 
 		return &ast.BetweenExpression{
-			Expr:  left,
-			Lower: lower,
-			Upper: upper,
-			Not:   notPrefix,
-			Pos:   betweenPos,
+			Expr:     left,
+			Lower:    lower,
+			Upper:    upper,
+			Not:      notPrefix,
+			Symmetry: symmetry,
+			Pos:      betweenPos,
 		}, suffixPredicate, nil
 	}
 
@@ -249,6 +251,15 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		p.advance() // Consume SOUNDS
 		p.advance() // Consume LIKE
 		return p.parsePatternMatch(left, "SOUNDS LIKE", notPrefix, false, opPos)
+	}
+
+	// MySQL MEMBER OF (json_array), PostgreSQL row OVERLAPS row.
+	if t := p.currentToken.Token.Type; t == models.TokenTypeIdentifier || t == models.TokenTypeMember {
+		if pred, ok, err := p.parseWordPredicate(left); err != nil {
+			return nil, suffixNone, err
+		} else if ok {
+			return pred, suffixPredicate, nil
+		}
 	}
 
 	// ClickHouse GLOBAL IN / GLOBAL NOT IN — GLOBAL is a distributed query modifier
@@ -414,17 +425,21 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	// Expect opening parenthesis
 	if !p.isType(models.TokenTypeLParen) {
 		// SQLite also takes a table or table-valued function: a IN tbl.
-		if p.IsSQLite() && p.isIdentifier() {
+		// ClickHouse takes any single operand without parentheses: an array
+		// literal (a IN [1, 2]), a tuple function (a IN tuple(1, 2)), a query
+		// parameter (a IN {ids:Array(UInt64)}) or a set or table name.
+		if (p.IsSQLite() && p.isIdentifier()) || p.IsClickHouse() {
 			ref, err := p.parsePrimaryExpression()
 			if err != nil {
 				return nil, err
 			}
 			return &ast.InExpression{
-				Expr: left,
-				List: []ast.Expression{ref},
-				Not:  notPrefix,
-				Bare: true,
-				Pos:  inPos,
+				Expr:   left,
+				List:   []ast.Expression{ref},
+				Not:    notPrefix,
+				Global: global,
+				Bare:   true,
+				Pos:    inPos,
 			}, nil
 		}
 		return nil, p.expectedError("(")
@@ -437,8 +452,8 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 		return &ast.InExpression{Expr: left, Not: notPrefix, Pos: inPos}, nil
 	}
 
-	// Check if this is a subquery (starts with SELECT or WITH)
-	if p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) {
+	// Check if this is a subquery (starts with SELECT, WITH or VALUES)
+	if p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || p.isType(models.TokenTypeValues) {
 		// Parse subquery
 		subquery, err := p.parseSubquery()
 		if err != nil {

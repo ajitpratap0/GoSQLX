@@ -137,6 +137,12 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 			out.WriteString(" not")
 		}
 		out.WriteString(" between ")
+		switch strings.ToUpper(v.Symmetry) {
+		case "SYMMETRIC":
+			out.WriteString("symmetric ")
+		case "ASYMMETRIC":
+			out.WriteString("asymmetric ")
+		}
 		f.writeLowerExpression(out, v.Lower)
 		out.WriteString(" and ")
 		f.writeLowerExpression(out, v.Upper)

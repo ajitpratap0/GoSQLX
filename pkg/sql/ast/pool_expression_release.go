@@ -462,6 +462,12 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			if e.Array != nil {
 				workQueue = append(workQueue, e.Array)
 			}
+			workQueue = append(workQueue, e.List...)
+
+		case *IsPredicateExpression:
+			if e.Expr != nil {
+				workQueue = append(workQueue, e.Expr)
+			}
 
 		case *TernaryExpression:
 			if e.Cond != nil {

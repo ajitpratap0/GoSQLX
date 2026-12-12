@@ -21,10 +21,12 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 // peekAt returns the token offset positions after the current one (1 is the
@@ -134,6 +136,14 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		if p.IsPostgreSQL() {
 			return "<=>", 2, 1
 		}
+	case models.TokenTypeIdentifier:
+		// PostgreSQL's schema-qualified operator: a OPERATOR(pg_catalog.+) b.
+		if p.peekTypeAt(1) == models.TokenTypeLParen && equalsUpper(p.currentToken.Token.Value, "OPERATOR") &&
+			(p.IsPostgreSQL() || p.isGenericOrUnknownDialect()) {
+			if text, n := p.qualifiedOperator(); n > 0 {
+				return text, 2, n
+			}
+		}
 	case models.TokenTypeCustomBinaryOperator:
 		// PostgreSQL's distance operator. The capability flags the split:
 		// PostgreSQL and the permissive no-dialect default accept it, the
@@ -143,6 +153,63 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		}
 	}
 	return "", 0, 0
+}
+
+// isGenericOrUnknownDialect reports whether no specific dialect is selected:
+// the permissive default or the generic standard-SQL dialect.
+func (p *Parser) isGenericOrUnknownDialect() bool {
+	d := p.DialectTyped()
+	return d == dialect.Unknown || d == dialect.Generic
+}
+
+// maxOperatorQualifierTokens bounds the tokens scanned inside OPERATOR( ... ).
+const maxOperatorQualifierTokens = 12
+
+// qualifiedOperator recognizes PostgreSQL's OPERATOR(schema.op) at the current
+// token (the identifier OPERATOR, followed by "("). It returns the operator
+// text as ast.IsOperatorText accepts it and the number of tokens it spans, or
+// n == 0 when the tokens are not that form.
+func (p *Parser) qualifiedOperator() (text string, n int) {
+	// Offset 2 is the first token after "(".
+	i := 2
+	var qual []string
+	for ; i < maxOperatorQualifierTokens; i++ {
+		t := p.peekAt(i)
+		if t.Token.Type != models.TokenTypeIdentifier || t.Token.Quote != 0 ||
+			p.peekTypeAt(i+1) != models.TokenTypePeriod {
+			break
+		}
+		qual = append(qual, t.Token.Value)
+		i++ // the period
+	}
+	var op string
+	for ; i < maxOperatorQualifierTokens; i++ {
+		t := p.peekAt(i)
+		switch t.Token.Type {
+		case models.TokenTypeRParen:
+			if op == "" {
+				return "", 0
+			}
+			full := "OPERATOR(" + strings.Join(append(qual, op), ".") + ")"
+			if len(qual) == 0 {
+				full = "OPERATOR(" + op + ")"
+			}
+			if !ast.IsOperatorText(full) {
+				return "", 0
+			}
+			return full, i + 1
+		case models.TokenTypeEOF, models.TokenTypeUnknown, models.TokenTypeComma, models.TokenTypeLParen,
+			models.TokenTypeSemicolon, models.TokenTypeIdentifier, models.TokenTypeString,
+			models.TokenTypeSingleQuotedString, models.TokenTypeNumber:
+			return "", 0
+		}
+		if i > 2 && p.peekAt(i-1).End != t.Start && op != "" {
+			// Operator characters must be written together.
+			return "", 0
+		}
+		op += t.Token.Value
+	}
+	return "", 0
 }
 
 // tokenTypeSet is a set of token types with a constant-time, inlinable
@@ -261,63 +328,21 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 		if n == 0 || prec < minPrec {
 			return left, nil
 		}
-		legacyJSONCast := p.IsPostgreSQL() && p.isJSONOperator()
 		opPos := p.currentLocation()
 		for range n {
 			p.advance() // Consume the operator token(s)
 		}
-		rightStart := p.currentPos
 		right, err := p.parseBitwiseExpression(prec + 1)
 		if err != nil {
 			return nil, err
 		}
-		binary := &ast.BinaryExpression{
+		left = &ast.BinaryExpression{
 			Left:     left,
 			Operator: op,
 			Right:    right,
 			Pos:      opPos,
 		}
-		left = binary
-		// Preserve the established JSON ::type association when its right
-		// operand is just a cast. Arithmetic and power operands retain their
-		// lower JSON precedence because their root is a binary expression.
-		if cast, ok := right.(*ast.CastExpression); legacyJSONCast && ok {
-			casts := p.topLevelCastCount(rightStart)
-			if casts == 0 {
-				continue
-			}
-			inner := cast
-			for i := 1; i < casts; i++ {
-				nested, ok := inner.Expr.(*ast.CastExpression)
-				if !ok {
-					break
-				}
-				inner = nested
-			}
-			binary.Right = inner.Expr
-			inner.Expr = binary
-			left = cast
-		}
 	}
-}
-
-// topLevelCastCount distinguishes postfix :: casts from explicit CAST calls
-// and casts within a parenthesized or subscript expression in a parsed operand.
-func (p *Parser) topLevelCastCount(start int) int {
-	depth, count := 0, 0
-	for i := start; i < p.currentPos; i++ {
-		switch p.tokens[i].Token.Type {
-		case models.TokenTypeLParen, models.TokenTypeLBracket, models.TokenTypeLBrace:
-			depth++
-		case models.TokenTypeRParen, models.TokenTypeRBracket, models.TokenTypeRBrace:
-			depth--
-		case models.TokenTypeDoubleColon:
-			if depth == 0 {
-				count++
-			}
-		}
-	}
-	return count
 }
 
 // sqlServerBitwise reports whether the current token is a T-SQL bitwise
@@ -416,10 +441,22 @@ func (p *Parser) isAtTimeZone() bool {
 // parseCastOperand parses a primary expression with any trailing :: casts,
 // the operand of AT TIME ZONE ('UTC'::text).
 func (p *Parser) parseCastOperand() (ast.Expression, error) {
+	return p.parsePrimaryWithCasts()
+}
+
+// parsePrimaryWithCasts parses a primary expression and the :: casts that
+// follow it, which bind tighter than any operator, prefix signs included.
+func (p *Parser) parsePrimaryWithCasts() (ast.Expression, error) {
 	operand, err := p.parsePrimaryExpression()
 	if err != nil {
 		return nil, err
 	}
+	return p.parsePostfixCasts(operand)
+}
+
+// parsePostfixCasts wraps operand in the PostgreSQL-style postfix casts
+// (operand::type::type) that follow it.
+func (p *Parser) parsePostfixCasts(operand ast.Expression) (ast.Expression, error) {
 	for p.isType(models.TokenTypeDoubleColon) {
 		p.advance() // Consume ::
 		dataType, err := p.parseDataType()
@@ -538,7 +575,176 @@ func (p *Parser) parseIsSuffix(left ast.Expression, isPos models.Location, isNot
 		return &ast.BinaryExpression{Left: left, Operator: isOp, Right: right, Pos: isPos}, nil
 	}
 
+	if pred := p.parseIsKeywordPredicate(); pred != "" {
+		return &ast.IsPredicateExpression{Expr: left, Not: isNot, Predicate: pred, Pos: isPos}, nil
+	}
+
 	return nil, p.expectedError("NULL, TRUE, FALSE, UNKNOWN or DISTINCT FROM")
+}
+
+// parseIsKeywordPredicate parses the keyword phrase of IS [NOT] NAN,
+// IS [NOT] INFINITE (Oracle) and IS [NOT] JSON ... (PostgreSQL 16, Oracle)
+// at the current token. It returns the canonical upper-case phrase, or "" (and
+// consumes nothing) when the current token starts none of them in this
+// dialect.
+func (p *Parser) parseIsKeywordPredicate() string {
+	oracleLike := p.IsOracle() || p.isGenericOrUnknownDialect()
+	switch {
+	case oracleLike && p.isUnquotedWord("NAN"):
+		p.advance()
+		return "NAN"
+	case oracleLike && p.isUnquotedWord("INFINITE"):
+		p.advance()
+		return "INFINITE"
+	case (oracleLike || p.IsPostgreSQL()) && p.isUnquotedWord("JSON"):
+		p.advance() // Consume JSON
+		return p.parseIsJSONOptions(oracleLike)
+	}
+	return ""
+}
+
+// parseIsJSONOptions parses the options that follow IS [NOT] JSON and returns
+// the whole phrase. Each option is taken at most once, in any order:
+// VALUE | ARRAY | OBJECT | SCALAR, WITH | WITHOUT UNIQUE [KEYS], and for
+// Oracle FORMAT JSON, STRICT | LAX and ALLOW | DISALLOW SCALARS.
+func (p *Parser) parseIsJSONOptions(oracleOptions bool) string {
+	var b strings.Builder
+	b.WriteString("JSON")
+	var kind, format, mode, scalars, unique bool
+	for {
+		word := ""
+		switch {
+		case !kind && (p.isUnquotedWord("VALUE") || p.isUnquotedWord("ARRAY") ||
+			p.isUnquotedWord("OBJECT") || p.isUnquotedWord("SCALAR")):
+			kind, word = true, strings.ToUpper(p.currentToken.Token.Value)
+		case !unique && (p.isUnquotedWord("WITH") || p.isUnquotedWord("WITHOUT")) && p.peekValueIs(1, "UNIQUE"):
+			unique = true
+			b.WriteByte(' ')
+			b.WriteString(strings.ToUpper(p.currentToken.Token.Value))
+			p.advance() // WITH / WITHOUT
+			word = "UNIQUE"
+			if p.peekValueIs(1, "KEYS") {
+				p.advance() // UNIQUE
+				b.WriteString(" UNIQUE")
+				word = "KEYS"
+			}
+		case oracleOptions && !format && p.isUnquotedWord("FORMAT") && p.peekValueIs(1, "JSON"):
+			format = true
+			b.WriteString(" FORMAT")
+			p.advance() // FORMAT
+			word = "JSON"
+		case oracleOptions && !mode && (p.isUnquotedWord("STRICT") || p.isUnquotedWord("LAX")):
+			mode, word = true, strings.ToUpper(p.currentToken.Token.Value)
+		case oracleOptions && !scalars && (p.isUnquotedWord("ALLOW") || p.isUnquotedWord("DISALLOW")) && p.peekValueIs(1, "SCALARS"):
+			scalars = true
+			b.WriteByte(' ')
+			b.WriteString(strings.ToUpper(p.currentToken.Token.Value))
+			p.advance() // ALLOW / DISALLOW
+			word = "SCALARS"
+		default:
+			return b.String()
+		}
+		b.WriteByte(' ')
+		b.WriteString(word)
+		p.advance()
+	}
+}
+
+// parseBetweenSymmetry consumes the optional SYMMETRIC or ASYMMETRIC keyword
+// after BETWEEN and returns it in upper case, or "" when none follows. Only
+// PostgreSQL and the standard (generic or unselected) dialect have the
+// keywords; elsewhere they are ordinary names. A name followed by AND is a
+// bound, never the keyword.
+func (p *Parser) parseBetweenSymmetry() string {
+	word := ""
+	switch {
+	case p.isUnquotedWord("SYMMETRIC"):
+		word = "SYMMETRIC"
+	case p.isUnquotedWord("ASYMMETRIC"):
+		word = "ASYMMETRIC"
+	default:
+		return ""
+	}
+	if !p.IsPostgreSQL() && !p.isGenericOrUnknownDialect() {
+		return ""
+	}
+	if p.peekTypeAt(1) == models.TokenTypeAnd {
+		return ""
+	}
+	p.advance()
+	return word
+}
+
+// parseWordPredicate parses the predicates spelled with a word that cannot
+// otherwise follow an operand, with the current token at the word: MySQL's
+// "expr MEMBER OF (json_array)" and the row predicate
+// "(a, b) OVERLAPS (c, d)" of PostgreSQL. It reports ok == false, consuming
+// nothing, when the tokens are neither.
+func (p *Parser) parseWordPredicate(left ast.Expression) (expr ast.Expression, ok bool, err error) {
+	switch {
+	case p.isUnquotedWord("MEMBER") && p.peekValueIs(1, "OF") && p.peekTypeAt(2) == models.TokenTypeLParen &&
+		(p.IsMySQL() || p.isGenericOrUnknownDialect()):
+		opPos := p.currentLocation()
+		p.advance() // MEMBER
+		p.advance() // OF
+		parenPos := p.currentLocation()
+		p.advance() // (
+		arg, err := p.parseExpression()
+		if err != nil {
+			return nil, false, err
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return nil, false, p.expectedError(")")
+		}
+		p.advance() // )
+		return &ast.BinaryExpression{
+			Left:     left,
+			Operator: "MEMBER OF",
+			Right:    &ast.ParenthesizedExpression{Expr: arg, Pos: parenPos},
+			Pos:      opPos,
+		}, true, nil
+
+	case p.isUnquotedWord("OVERLAPS") && p.peekTypeAt(1) == models.TokenTypeLParen &&
+		(p.IsPostgreSQL() || p.isGenericOrUnknownDialect()):
+		if _, isRow := left.(*ast.TupleExpression); !isRow {
+			return nil, false, nil
+		}
+		opPos := p.currentLocation()
+		p.advance() // OVERLAPS
+		right, err := p.parseBitwiseExpression(1)
+		if err != nil {
+			return nil, false, goerrors.InvalidSyntaxError(
+				fmt.Sprintf("failed to parse OVERLAPS operand: %v", err),
+				p.currentLocation(),
+				"",
+			).WithCause(err)
+		}
+		return &ast.BinaryExpression{Left: left, Operator: "OVERLAPS", Right: right, Pos: opPos}, true, nil
+	}
+	return nil, false, nil
+}
+
+// parseDMLWhereCondition parses the condition after the WHERE of UPDATE and
+// DELETE: an expression, or the positioned form CURRENT OF [GLOBAL] cursor.
+func (p *Parser) parseDMLWhereCondition() (ast.Expression, error) {
+	if !p.isUnquotedWord("CURRENT") || !p.peekValueIs(1, "OF") {
+		return p.parseExpression()
+	}
+	node := &ast.CurrentOfExpression{Pos: p.currentLocation()}
+	p.advance() // CURRENT
+	p.advance() // OF
+	// GLOBAL is the keyword only when a cursor name follows it.
+	if p.isUnquotedWord("GLOBAL") && (p.peekTypeAt(1) == models.TokenTypeIdentifier || p.peekTypeAt(1) == models.TokenTypeDoubleQuotedString) {
+		node.Global = true
+		p.advance()
+	}
+	if !p.isIdentifier() && !p.isNonReservedKeyword() {
+		return nil, p.expectedError("cursor name")
+	}
+	node.Cursor = p.currentToken.Token.Value
+	node.Quoted = p.currentIdentQuote() != 0
+	p.advance()
+	return node, nil
 }
 
 // isSomeQuantifier reports whether the current token is the SOME quantifier
@@ -571,7 +777,7 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 	}
 	p.advance() // Consume (
 
-	isQuery := p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith)
+	isQuery := p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || p.isType(models.TokenTypeValues)
 	if isQuery {
 		lparenPos := quantPos
 		subquery, err := p.parseSubquery()
@@ -608,6 +814,34 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 			p.currentLocation(),
 			"",
 		).WithCause(err)
+	}
+	// Oracle (and the permissive default) also take a list of expressions:
+	// x = ANY (1, 2, 3).
+	if p.isType(models.TokenTypeComma) && (p.IsOracle() || p.isGenericOrUnknownDialect()) {
+		list := []ast.Expression{arg}
+		for p.isType(models.TokenTypeComma) {
+			p.advance() // Consume ,
+			item, err := p.parseExpression()
+			if err != nil {
+				return nil, goerrors.InvalidSyntaxError(
+					fmt.Sprintf("failed to parse %s argument: %v", quantifier, err),
+					p.currentLocation(),
+					"",
+				).WithCause(err)
+			}
+			list = append(list, item)
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return nil, p.expectedError(")")
+		}
+		p.advance() // Consume )
+		return &ast.AnyAllExpression{
+			Expr:       left,
+			Operator:   operator,
+			Quantifier: quantifier,
+			List:       list,
+			Pos:        quantPos,
+		}, nil
 	}
 	if !p.isType(models.TokenTypeRParen) {
 		return nil, p.expectedError(")")

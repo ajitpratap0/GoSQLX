@@ -253,7 +253,7 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 
 		// Empty, whitespace-only and comment-only content has no statements:
 		// nothing to parse, and not a syntax error.
-		if hasStatementTokens(tokens) {
+		if hasStatementTokens(tokens, tkz.Comments) {
 			// Attempt parsing with position tracking (best effort - some rules are token-only)
 			astObj, parseErr := p.ParseFromModelTokens(tokens)
 			if astObj != nil {
@@ -279,11 +279,27 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 	return result
 }
 
-// hasStatementTokens reports whether tokens holds anything besides the
-// end-of-input marker.
-func hasStatementTokens(tokens []models.TokenWithSpan) bool {
+// hasStatementTokens reports whether the input holds anything to parse besides
+// the end-of-input marker and statement terminators (lone ';' has no
+// statements). A MySQL/MariaDB executable comment (/*! ... */) next to bare
+// terminators counts as content, because the tokenizer skips the comment but
+// the server runs it.
+func hasStatementTokens(tokens []models.TokenWithSpan, comments []models.Comment) bool {
+	sawTerminator := false
 	for i := range tokens {
-		if tokens[i].Token.Type != models.TokenTypeEOF {
+		switch tokens[i].Token.Type {
+		case models.TokenTypeEOF:
+		case models.TokenTypeSemicolon:
+			sawTerminator = true
+		default:
+			return true
+		}
+	}
+	if !sawTerminator {
+		return false
+	}
+	for i := range comments {
+		if t := comments[i].Text; strings.HasPrefix(t, "/*!") || strings.HasPrefix(t, "/*M!") {
 			return true
 		}
 	}

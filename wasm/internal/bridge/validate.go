@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
 
@@ -35,4 +36,19 @@ func Validate(sql, dialect string) error {
 		return fmt.Errorf("%w: %w", gosqlx.ErrSyntax, err)
 	}
 	return nil
+}
+
+// UncheckedStatements lists the statements of valid sql that the parser kept
+// as verbatim procedural text, so their syntax was not fully checked. It
+// returns nil for blank or invalid sql.
+func UncheckedStatements(sql, dialect string) []ast.UncheckedStatement {
+	if strings.TrimSpace(sql) == "" {
+		return nil
+	}
+	tree, err := Parse(sql, dialect)
+	if err != nil || tree == nil {
+		return nil
+	}
+	defer ast.ReleaseAST(tree)
+	return tree.UncheckedStatements()
 }

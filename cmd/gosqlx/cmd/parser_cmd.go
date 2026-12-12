@@ -102,7 +102,7 @@ func (p *Parser) ParseContent(content []byte) (*ParserResult, error) {
 		return result, nil
 	}
 
-	if !hasStatementTokens(tokens) {
+	if !hasStatementTokens(tokens, tkz.Comments) {
 		result.Error = errNoStatements
 		return result, result.Error
 	}

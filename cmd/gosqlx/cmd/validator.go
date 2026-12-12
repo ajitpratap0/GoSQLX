@@ -43,7 +43,7 @@ import (
 //   - Quiet: Suppress output (exit code only)
 //   - ShowStats: Display performance statistics
 //   - Dialect: SQL dialect for validation (postgresql, mysql, etc.)
-//   - StrictMode: Enable strict validation rules
+//   - StrictMode: Fail when procedural code was accepted but not fully checked
 //   - Verbose: Enable verbose output with debugging information
 type ValidatorOptions struct {
 	Recursive  bool
@@ -200,7 +200,7 @@ func (v *Validator) Validate(args []string) (*output.ValidationResult, error) {
 
 		if fileResult.Valid {
 			if !v.Opts.Quiet {
-				fmt.Fprintf(v.Out, "✅ %s: Valid SQL\n", file) // #nosec G705
+				fmt.Fprintf(v.Out, "✅ %s: %s\n", file, validMessage(fileResult.Unchecked)) // #nosec G705
 			}
 			result.ValidFiles++
 		} else {
@@ -266,7 +266,7 @@ func (v *Validator) ValidateInput(name string, data []byte) *output.ValidationRe
 		result.InvalidFiles++
 	case fileResult.Valid:
 		if !v.Opts.Quiet {
-			fmt.Fprintf(v.Out, "✅ %s: Valid SQL\n", name) // #nosec G705
+			fmt.Fprintf(v.Out, "✅ %s: %s\n", name, validMessage(fileResult.Unchecked)) // #nosec G705
 		}
 		result.ValidFiles++
 	default:
@@ -297,15 +297,13 @@ func (v *Validator) validateData(name string, data []byte) output.FileValidation
 		return result
 	}
 
-	empty, wholeErr := v.checkSQL(string(data))
+	empty, unchecked, wholeErr := v.checkSQL(string(data), 0, 0)
 	if empty || wholeErr == nil {
-		result.Valid = true
-		return result
+		return v.accept(result, unchecked)
 	}
 
-	if ok, stmtErr := v.checkStatements(string(data)); ok {
-		result.Valid = true
-		return result
+	if ok, unchecked, stmtErr := v.checkStatements(string(data)); ok {
+		return v.accept(result, unchecked)
 	} else if stmtErr != nil && isTokenLimitError(wholeErr) {
 		// The whole-file error only says the file is too big to read at once.
 		result.Error = stmtErr
@@ -315,9 +313,51 @@ func (v *Validator) validateData(name string, data []byte) output.FileValidation
 	return result
 }
 
+// accept marks result valid, recording the statements that were accepted
+// without being fully checked. In strict mode such statements fail the file.
+func (v *Validator) accept(result output.FileValidationResult, unchecked []output.UncheckedStatement) output.FileValidationResult {
+	result.Unchecked = unchecked
+	if v.Opts.StrictMode && len(unchecked) > 0 {
+		result.Error = fmt.Errorf("strict mode: %s: %w", output.UncheckedNote(unchecked), output.ErrUncheckedStrict)
+		return result
+	}
+	result.Valid = true
+	return result
+}
+
+// validMessage is the text for a valid input: "Valid SQL", with a note when
+// some procedural code was accepted without being fully checked.
+func validMessage(unchecked []output.UncheckedStatement) string {
+	if len(unchecked) == 0 {
+		return "Valid SQL"
+	}
+	return "Valid SQL (" + output.UncheckedNote(unchecked) + ")"
+}
+
+// uncheckedOf lists the statements of tree that were kept as verbatim text,
+// with lines shifted by lineOffset (the line before src starts in its file).
+// colOffset is the number of columns src starts after the beginning of its
+// first line; it shifts only positions on that first line.
+func uncheckedOf(tree *ast.AST, lineOffset, colOffset int) []output.UncheckedStatement {
+	found := tree.UncheckedStatements()
+	if len(found) == 0 {
+		return nil
+	}
+	out := make([]output.UncheckedStatement, 0, len(found))
+	for _, u := range found {
+		col := u.Pos.Column
+		if u.Pos.Line == 1 {
+			col += colOffset
+		}
+		out = append(out, output.UncheckedStatement{Line: u.Pos.Line + lineOffset, Column: col, Kind: u.Kind})
+	}
+	return out
+}
+
 // checkSQL tokenizes and parses src as one unit. empty reports that src holds
-// no statements.
-func (v *Validator) checkSQL(src string) (empty bool, err error) {
+// no statements. unchecked lists the statements accepted as verbatim text,
+// with lines shifted by lineOffset.
+func (v *Validator) checkSQL(src string, lineOffset, colOffset int) (empty bool, unchecked []output.UncheckedStatement, err error) {
 	// Use pooled tokenizer for performance with dialect support
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
@@ -329,29 +369,30 @@ func (v *Validator) checkSQL(src string) (empty bool, err error) {
 
 	tokens, err := tkz.TokenizeString(src)
 	if err != nil {
-		return false, fmt.Errorf("tokenization failed: %w", err)
+		return false, nil, fmt.Errorf("tokenization failed: %w", err)
 	}
-	if !hasStatementTokens(tokens) {
-		return true, nil
+	if !hasStatementTokens(tokens, tkz.Comments) {
+		return true, nil, nil
 	}
 
 	// Parse to validate syntax with proper error handling for memory management
 	p := parser.NewParser(parser.WithDialect(v.Opts.Dialect))
 	astObj, err := p.ParseFromModelTokens(tokens)
 	if err != nil {
-		return false, fmt.Errorf("parsing failed: %w", err)
+		return false, nil, fmt.Errorf("parsing failed: %w", err)
 	}
 
+	unchecked = uncheckedOf(astObj, lineOffset, colOffset)
 	// CRITICAL: Always release AST
 	ast.ReleaseAST(astObj)
-	return false, nil
+	return false, unchecked, nil
 }
 
 // checkStatements validates src statement by statement. ok is true when src
 // holds at least one statement and every statement is valid. Otherwise err is
 // the first failing statement's error, prefixed with its number and start
 // line.
-func (v *Validator) checkStatements(src string) (ok bool, err error) {
+func (v *Validator) checkStatements(src string) (ok bool, unchecked []output.UncheckedStatement, err error) {
 	segments := gosqlx.SplitStatements(src, v.Opts.Dialect)
 	checked := 0
 	cursor := 0
@@ -361,20 +402,23 @@ func (v *Validator) checkStatements(src string) (ok bool, err error) {
 			continue
 		}
 		at := strings.Index(src[cursor:], seg)
-		line := 1
+		line, col := 1, 0
 		if at >= 0 {
-			line = 1 + strings.Count(src[:cursor+at], "\n")
+			before := src[:cursor+at]
+			line = 1 + strings.Count(before, "\n")
+			col = len(before) - (strings.LastIndexByte(before, '\n') + 1)
 			cursor += at + len(seg)
 		}
-		empty, segErr := v.checkSQL(seg)
+		empty, segUnchecked, segErr := v.checkSQL(seg, line-1, col)
 		if segErr != nil {
-			return false, fmt.Errorf("statement %d (starting at line %d): %w", checked+1, line, segErr)
+			return false, nil, fmt.Errorf("statement %d (starting at line %d): %w", checked+1, line, segErr)
 		}
 		if !empty {
 			checked++
 		}
+		unchecked = append(unchecked, segUnchecked...)
 	}
-	return checked > 0, nil
+	return checked > 0, unchecked, nil
 }
 
 // isTokenLimitError reports whether err is the tokenizer's token-limit error.

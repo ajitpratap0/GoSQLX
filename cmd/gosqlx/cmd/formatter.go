@@ -324,7 +324,7 @@ func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 	if len(tokens) == 0 {
 		return "", false, nil
 	}
-	if !hasStatementTokens(tokens) {
+	if !hasStatementTokens(tokens, tkz.Comments) {
 		// Whitespace or comments only: there is nothing to format, and the
 		// text is returned untouched rather than reported as a syntax error.
 		return sql, false, nil

@@ -49,6 +49,12 @@ func validateSQLInternal(sql, dialect string) (map[string]any, error) {
 		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
 	}
 
+	// Validity is decided by gosqlx.Validate (dialect-aware or not), as
+	// before; the tree is only built to list unchecked procedural code.
+	var (
+		tree *ast.AST
+		err  error
+	)
 	if dialect != "" {
 		// ResolveDialect makes casing and the CLI aliases (pg, mssql, ...) work
 		// here too; an unknown name is an explicit tool error listing the
@@ -58,30 +64,35 @@ func validateSQLInternal(sql, dialect string) (map[string]any, error) {
 			return nil, rerr
 		}
 		dialect = string(d)
-		_, err := gosqlx.ParseWithDialect(sql, sqlkeywords.SQLDialect(dialect))
-		if err != nil {
-			return map[string]any{
-				"valid":   false,
-				"dialect": dialect,
-				"error":   err.Error(),
-			}, nil
-		}
-		return map[string]any{
-			"valid":   true,
-			"dialect": dialect,
-		}, nil
+		tree, err = gosqlx.ParseWithDialect(sql, d)
+	} else if err = gosqlx.Validate(sql); err == nil {
+		tree, err = gosqlx.Parse(sql)
 	}
-
-	err := gosqlx.Validate(sql)
+	res := map[string]any{}
+	if dialect != "" {
+		res["dialect"] = dialect
+	}
 	if err != nil {
-		return map[string]any{
-			"valid": false,
-			"error": err.Error(),
-		}, nil
+		res["valid"] = false
+		res["error"] = err.Error()
+		return res, nil
 	}
-	return map[string]any{
-		"valid": true,
-	}, nil
+	defer ast.ReleaseAST(tree)
+	res["valid"] = true
+	res["unchecked_statements"] = uncheckedResult(tree)
+	return res, nil
+}
+
+// uncheckedResult reports the statements of a valid tree whose procedural
+// code was kept as verbatim text, so its syntax was not fully checked: the
+// count and each statement's position and kind.
+func uncheckedResult(tree *ast.AST) map[string]any {
+	found := tree.UncheckedStatements()
+	entries := make([]map[string]any, 0, len(found))
+	for _, u := range found {
+		entries = append(entries, map[string]any{"line": u.Pos.Line, "column": u.Pos.Column, "kind": u.Kind})
+	}
+	return map[string]any{"count": len(found), "statements": entries}
 }
 
 // formatSQLInternal formats a SQL string using the provided options.

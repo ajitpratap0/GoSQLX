@@ -1,0 +1,1 @@
+- `gosqlx validate --strict` (and `validate.strict_mode`) now has a defined meaning: it exits 1 when the input holds procedural code that was accepted as verbatim text and not fully checked. It was previously accepted but had no effect.

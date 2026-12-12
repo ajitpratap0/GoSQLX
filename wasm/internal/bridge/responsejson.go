@@ -6,6 +6,8 @@ package bridge
 import (
 	"strconv"
 	"unicode/utf8"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
 // Response encoders follow the declared schemas without a reflective marshaler.
@@ -39,6 +41,37 @@ func ValidateJSON(err error) string {
 		w.buf = append(w.buf, "true"...)
 	}
 	return string(w.finish())
+}
+
+// ValidateResultJSON is ValidateJSON plus the unchecked_statements object
+// (count and positions) for valid SQL whose procedural code was kept as
+// verbatim text. The keys stay in sorted order.
+func ValidateResultJSON(err error, unchecked []ast.UncheckedStatement) string {
+	w := responseObject(nil)
+	if err != nil {
+		w.text("error", err.Error())
+	}
+	w.key("unchecked_statements")
+	u := responseObject(nil)
+	u.number("count", len(unchecked))
+	u.key("statements")
+	u.buf = appendResponseArray(u.buf, append([]ast.UncheckedStatement{}, unchecked...), appendUnchecked)
+	w.buf = append(w.buf, u.finish()...)
+	w.key("valid")
+	if err != nil {
+		w.buf = append(w.buf, "false"...)
+	} else {
+		w.buf = append(w.buf, "true"...)
+	}
+	return string(w.finish())
+}
+
+func appendUnchecked(dst []byte, v ast.UncheckedStatement) []byte {
+	w := responseObject(dst)
+	w.number("line", v.Pos.Line)
+	w.number("column", v.Pos.Column)
+	w.text("kind", v.Kind)
+	return w.finish()
 }
 
 // HighlightJSON encodes syntax spans in compact JSON.

@@ -101,12 +101,32 @@ func parserForDialect(dialect string) *parser.Parser {
 // (parse, analyze) when the input is empty, whitespace or only comments.
 var errNoStatements = errors.New("no SQL statements found (input is empty or contains only comments)")
 
-// hasStatementTokens reports whether tokens holds anything besides the
-// end-of-input marker. Empty, whitespace-only and comment-only input has no
-// statements; every command treats it the same way.
-func hasStatementTokens(tokens []models.TokenWithSpan) bool {
+// hasStatementTokens reports whether the input holds anything to parse
+// besides the end-of-input marker and statement terminators. Empty,
+// whitespace-only, comment-only and lone-';' input has no statements; every
+// command treats it the same way.
+//
+// The tokenizer skips comments, so a MySQL/MariaDB executable comment
+// (/*! ... */, /*M! ... */) is invisible in tokens even though the server
+// runs its content. Input whose only tokens are terminators next to such a
+// comment is not treated as empty: it goes to the parser, which rejects it as
+// it always did, instead of being reported as valid unchecked text.
+func hasStatementTokens(tokens []models.TokenWithSpan, comments []models.Comment) bool {
+	sawTerminator := false
 	for i := range tokens {
-		if tokens[i].Token.Type != models.TokenTypeEOF {
+		switch tokens[i].Token.Type {
+		case models.TokenTypeEOF:
+		case models.TokenTypeSemicolon:
+			sawTerminator = true
+		default:
+			return true
+		}
+	}
+	if !sawTerminator {
+		return false
+	}
+	for i := range comments {
+		if t := comments[i].Text; strings.HasPrefix(t, "/*!") || strings.HasPrefix(t, "/*M!") {
 			return true
 		}
 	}

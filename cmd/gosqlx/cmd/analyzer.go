@@ -93,7 +93,7 @@ func (a *Analyzer) AnalyzeContent(content []byte) (*AnalyzerResult, error) {
 		return result, result.Error
 	}
 
-	if !hasStatementTokens(tokens) {
+	if !hasStatementTokens(tokens, tkz.Comments) {
 		result.Error = errNoStatements
 		return result, result.Error
 	}

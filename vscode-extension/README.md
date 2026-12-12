@@ -33,11 +33,24 @@ Full support for database-specific syntax:
 - **SQL Server**: Bracket identifiers, TOP clause, CROSS/OUTER APPLY, TRY/CATCH
 - **Oracle**: CONNECT BY hierarchical queries, ROWNUM, DECODE, MODEL clause
 - **SQLite**: Lightweight syntax, ATTACH/DETACH, FTS full-text search
+- **MariaDB**: MySQL-compatible syntax plus MariaDB-specific statements
+- **Snowflake**: QUALIFY and Snowflake-specific statements
+- **BigQuery**, **Redshift**, **ClickHouse**: dialect-aware keywords and syntax (ClickHouse: ARRAY JOIN, LIMIT BY)
 - **Generic SQL**: Standard SQL-99 compliance
+
+Select the dialect with the `gosqlx.dialect` setting (all 11 dialects are listed there). Support levels per feature are in the [SQL compatibility matrix](https://github.com/ajitpratap0/GoSQLX/blob/main/docs/SQL_COMPATIBILITY.md).
 
 ## Requirements
 
-You need to have the `gosqlx` CLI tool installed:
+The extension ships with a bundled `gosqlx` binary for supported platforms, so
+no separate CLI installation is needed. It picks the binary in this order:
+
+1. the `gosqlx.executablePath` setting, when set;
+2. the bundled binary (`bin/gosqlx` inside the extension, checksum verified);
+3. `gosqlx` found on your `PATH`.
+
+Install the CLI yourself only to use a different version or on a platform without a
+bundled binary:
 
 ```bash
 # Install via Go
@@ -47,7 +60,7 @@ go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
 gosqlx --version
 ```
 
-Make sure `gosqlx` is in your system PATH.
+If you use the PATH fallback, make sure `gosqlx` is in your system PATH.
 
 ### Platform-Specific Installation
 
@@ -76,7 +89,8 @@ This extension contributes the following settings:
 | Setting | Default | Scope | Description |
 |---------|---------|-------|-------------|
 | `gosqlx.enable` | `true` | Resource | Enable GoSQLX language server |
-| `gosqlx.executablePath` | `gosqlx` | Machine | Path to the gosqlx executable |
+| `gosqlx.executablePath` | `""` (empty) | Machine | Path to the gosqlx executable. Leave empty to use the bundled binary, then PATH |
+| `gosqlx.forcePathLookup` | `false` | Machine | Skip the bundled binary and always use `gosqlx` from PATH |
 | `gosqlx.trace.server` | `off` | Window | Traces communication with the language server |
 | `gosqlx.format.indentSize` | `2` | Resource | Number of spaces for indentation |
 | `gosqlx.format.uppercaseKeywords` | `true` | Resource | Convert keywords to uppercase |
@@ -245,7 +259,7 @@ chmod +x $(which gosqlx)
 
 **Symptom**: Extension not working in Remote SSH/WSL/Container
 
-1. **Install gosqlx in remote environment:**
+1. **Install gosqlx in remote environment** (needed only when the bundled binary does not run there, for example an unsupported architecture):
    ```bash
    # Run in remote terminal
    go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest

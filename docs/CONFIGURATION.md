@@ -200,7 +200,8 @@ Recursively process directories.
 ```yaml
 validate:
   recursive: true
-  pattern: "**/*.sql"  # All SQL files in all directories
+  pattern: "*.sql"  # Matched against each file name while walking directories recursively
+                    # ("**" is not supported here; a pattern like "**/*.sql" matches no files)
 ```
 
 #### `validate.security.max_file_size`
@@ -354,7 +355,7 @@ validate:
   dialect: mysql
   strict_mode: true
   recursive: true
-  pattern: "**/*.sql"
+  pattern: "*.sql"
   security:
     max_file_size: 52428800
 
@@ -403,13 +404,13 @@ gosqlx config validate --file .gosqlx.yml
 Common mistakes:
 
 ```yaml
-# Wrong - missing quotes for glob patterns
+# Wrong - unquoted glob characters can be parsed as YAML syntax
 validate:
-  pattern: **/*.sql  # Error!
+  pattern: *.sql  # Error! (a leading * is a YAML alias)
 
 # Right - with quotes
 validate:
-  pattern: "**/*.sql"  # Correct
+  pattern: "*.sql"  # Correct
 
 # Wrong - inconsistent indentation
 format:
@@ -430,8 +431,10 @@ CLI flags should always take highest priority:
 # Override config file settings
 gosqlx format --indent=4 --uppercase=false query.sql
 
-# Or specify explicit config file
-gosqlx format --config ~/custom-config.yml query.sql
+# The config file itself is discovered automatically (see "Configuration
+# Locations & Precedence"); format has no --config flag. To use a different file, place it
+# as .gosqlx.yml in the directory you run the command from.
+# `gosqlx config validate --file ~/custom-config.yml` checks any file.
 ```
 
 ---

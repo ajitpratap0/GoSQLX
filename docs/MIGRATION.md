@@ -309,7 +309,7 @@ gosqlx transpile --from <dialect> --to <dialect> "<sql>"   # Cross-dialect conve
 gosqlx optimize query.sql                                  # Run OPT-001 through OPT-020 advisor
 gosqlx stats                                               # Object pool utilization
 gosqlx watch queries/*.sql                                 # Continuous validation on file change
-gosqlx action --fail-on warn queries/                      # GitHub Actions integration
+gosqlx action --severity warning --files "queries/*.sql"  # GitHub Actions integration
 ```
 
 ### Behavioral change worth noting

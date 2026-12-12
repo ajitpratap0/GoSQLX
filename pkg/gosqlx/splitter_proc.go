@@ -45,6 +45,11 @@ const (
 	kwRoutine // PROCEDURE, FUNCTION, PACKAGE
 	kwTrigger
 	kwIsAs
+	kwCompound
+	kwTiming // BEFORE, AFTER, INSTEAD
+	kwType
+	kwBody
+	kwWith
 )
 
 // procState tracks BEGIN/CASE/IF/LOOP nesting for one split. depth is the
@@ -63,6 +68,16 @@ type procState struct {
 	createN    int  // >0 while within the first words of an Oracle CREATE
 	routineHdr bool // Oracle PROCEDURE/FUNCTION/PACKAGE header awaiting IS/AS
 	trigHdr    bool // inside an Oracle CREATE TRIGGER header (DECLARE may follow)
+	// compound marks the level (1) holding an Oracle compound trigger,
+	// typeBody the level (1) holding a CREATE TYPE BODY (typeBodyHdr between
+	// BODY and its AS/IS), withDecl the level (1) holding the PL/SQL
+	// declarations of a WITH FUNCTION/PROCEDURE query. They mirror the
+	// parser's blockScan so both agree on statement ends.
+	compound    bool
+	typeBody    bool
+	typeBodyHdr bool
+	withDecl    bool
+	prevType    bool // the previous word was TYPE
 }
 
 func (s *procState) init(p dialectProfile) {
@@ -85,6 +100,7 @@ func (s *procState) semicolon() {
 	if s.depth == 0 {
 		s.createN = 0
 		s.trigHdr = false
+		s.typeBodyHdr = false
 	}
 }
 
@@ -103,6 +119,11 @@ func (s *procState) pop() {
 		s.declMask &^= 1 << uint(s.depth-1)
 	}
 	s.depth--
+	if s.depth == 0 {
+		s.compound = false
+		s.typeBody = false
+		s.withDecl = false
+	}
 }
 
 // absorbBegin consumes the BEGIN that follows an Oracle declaration section:
@@ -148,6 +169,13 @@ func (s *procState) word(src string, i, j int) int {
 	k := procKind(src[i:j])
 	was := s.stmtStart
 	s.stmtStart = false
+	prevType := s.prevType
+	s.prevType = k == kwType
+	if s.withDecl && was && s.depth == 1 && k != kwRoutine {
+		// The statement after the WITH declarations: the declaration level
+		// ends here and the query is an ordinary statement.
+		s.pop()
+	}
 	if s.createN > 0 && k != kwCreate {
 		s.createN++
 		if s.createN > 6 {
@@ -243,16 +271,67 @@ func (s *procState) word(src string, i, j int) int {
 
 	case kwRoutine:
 		if s.oracle {
-			if s.createN > 0 {
+			switch {
+			case s.createN > 0:
 				s.routineHdr = true
 				s.createN = 0
-			} else if s.depth > 0 && was {
+			case s.depth > 0 && was:
+				s.routineHdr = true
+			case s.withDecl && s.depth == 1:
+				s.routineHdr = true
+			case s.typeBody && s.depth == 1 && !equalFoldASCII(src[i:j], "package"):
+				// MEMBER / STATIC / MAP MEMBER / CONSTRUCTOR FUNCTION: the
+				// keyword before it is not a statement start.
 				s.routineHdr = true
 			}
 		}
 
+	case kwWith:
+		if s.oracle && was && s.depth == 0 {
+			w, _, end := peekWordWithHash(src, j, s.hashComments)
+			if equalFoldASCII(w, "function") || equalFoldASCII(w, "procedure") {
+				// WITH function AS (...) names a CTE; a declaration is
+				// followed by the routine name.
+				w2, c2, _ := peekWordWithHash(src, end, s.hashComments)
+				if c2 != '(' && !equalFoldASCII(w2, "as") {
+					s.push(false)
+					s.withDecl = true
+				}
+			}
+		}
+
+	case kwCompound:
+		if s.oracle && s.trigHdr && s.depth == 0 {
+			if w, _, end := peekWordWithHash(src, j, s.hashComments); equalFoldASCII(w, "trigger") {
+				s.trigHdr = false
+				s.push(false)
+				s.compound = true
+				s.stmtStart = true
+				return end
+			}
+		}
+
+	case kwTiming:
+		if s.oracle && s.compound && s.depth == 1 && was && timingPointHeader(src, i, j, s.hashComments) {
+			s.routineHdr = true
+		}
+
+	case kwBody:
+		if s.oracle && s.createN > 0 && s.depth == 0 && prevType {
+			s.typeBodyHdr = true
+		}
+
 	case kwIsAs:
-		if s.oracle && s.routineHdr {
+		if s.oracle && s.typeBodyHdr {
+			// CREATE TYPE BODY name AS: members follow, closed by END.
+			s.typeBodyHdr = false
+			s.createN = 0
+			s.push(false)
+			s.typeBody = true
+			s.stmtStart = true
+		} else if s.oracle && s.routineHdr && equalFoldASCII(src[i:j], "as") && nextWordIs(src, j, s.hashComments, "result") {
+			// CONSTRUCTOR FUNCTION ... RETURN SELF AS RESULT: not the body.
+		} else if s.oracle && s.routineHdr {
 			s.routineHdr = false
 			w, _, _ := peekWordWithHash(src, j, s.hashComments)
 			var b [12]byte
@@ -307,6 +386,16 @@ func procKind(w string) uint8 {
 		return kwTrigger
 	case "is", "as":
 		return kwIsAs
+	case "compound":
+		return kwCompound
+	case "before", "after", "instead":
+		return kwTiming
+	case "type":
+		return kwType
+	case "body":
+		return kwBody
+	case "with":
+		return kwWith
 	}
 	return kwOther
 }
@@ -602,4 +691,30 @@ func appendNonBlank(out []string, seg string) []string {
 		return append(out, seg)
 	}
 	return out
+}
+
+// nextWordIs reports whether the word after src[:j] is the lower-case word.
+func nextWordIs(src string, j int, hashComments bool, lower string) bool {
+	w, _, _ := peekWordWithHash(src, j, hashComments)
+	return equalFoldASCII(w, lower)
+}
+
+// timingPointHeader reports whether the word at src[i:j] opens an Oracle
+// compound trigger timing-point header: BEFORE|AFTER STATEMENT,
+// BEFORE|AFTER EACH ROW, INSTEAD OF EACH ROW.
+func timingPointHeader(src string, i, j int, hashComments bool) bool {
+	w, _, end := peekWordWithHash(src, j, hashComments)
+	if equalFoldASCII(src[i:j], "instead") {
+		if !equalFoldASCII(w, "of") {
+			return false
+		}
+		w, _, end = peekWordWithHash(src, end, hashComments)
+	}
+	switch {
+	case equalFoldASCII(w, "statement"):
+		return true
+	case equalFoldASCII(w, "each"):
+		return nextWordIs(src, end, hashComments, "row")
+	}
+	return false
 }

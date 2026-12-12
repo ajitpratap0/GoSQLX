@@ -1799,6 +1799,12 @@ func (w *WithClause) writeSQL(buf *bytes.Buffer) {
 	if w.Recursive {
 		buf.WriteString("RECURSIVE ")
 	}
+	if w.Declarations != "" {
+		buf.WriteString(w.Declarations)
+		if len(w.CTEs) > 0 {
+			buf.WriteByte(' ')
+		}
+	}
 	for i, cte := range w.CTEs {
 		if i > 0 {
 			buf.WriteString(", ")

@@ -15,6 +15,7 @@
 package transpiler_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -188,5 +189,23 @@ func TestTranspileDeepChainFollowedBySmall(t *testing.T) {
 	}
 	if want := "SELECT CONCAT(a, b) FROM t"; got != want {
 		t.Fatalf("small transpile after large tree = %q, want %q", got, want)
+	}
+}
+
+func TestTranspileOracleWithFunctionFailsClosed(t *testing.T) {
+	sql := "WITH FUNCTION f(x NUMBER) RETURN NUMBER IS BEGIN RETURN x; END; SELECT f(1) FROM dual"
+	for _, to := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLServer} {
+		out, err := transpiler.Transpile(sql, keywords.DialectOracle, to)
+		if err == nil {
+			t.Errorf("to %s: expected an error, got %q", to, out)
+			continue
+		}
+		var uc *transpiler.UnsupportedConstructError
+		if !errors.As(err, &uc) || uc.Target != to {
+			t.Errorf("to %s: want *UnsupportedConstructError naming %s, got %T: %v", to, to, err, err)
+		}
+	}
+	if _, err := transpiler.Transpile(sql, keywords.DialectOracle, keywords.DialectOracle); err != nil {
+		t.Errorf("oracle to oracle: %v", err)
 	}
 }

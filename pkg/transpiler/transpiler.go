@@ -97,6 +97,20 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		return "", fmt.Errorf("rewrite: %w", err)
 	}
 
+	// Oracle WITH FUNCTION / PROCEDURE declarations are PL/SQL text kept
+	// verbatim; no other target can run them, so fail closed instead of
+	// emitting them unchanged.
+	if from == keywords.DialectOracle && to != keywords.DialectOracle {
+		for _, stmt := range tree.Statements {
+			if hasWithDeclarations(stmt) {
+				return "", fmt.Errorf("rewrite: %w", &UnsupportedConstructError{
+					Construct: "Oracle WITH FUNCTION/PROCEDURE declarations",
+					Target:    to,
+				})
+			}
+		}
+	}
+
 	// Prefilters are superset tests on source bytes: false positives only cost
 	// a walk; false negatives would change output or error order.
 	src := scanSource(sql)
@@ -278,4 +292,24 @@ func containsILike(sql string) bool {
 		}
 	}
 	return false
+}
+
+// hasWithDeclarations reports whether any WITH clause under stmt carries
+// verbatim PL/SQL declarations (Oracle WITH FUNCTION / PROCEDURE).
+func hasWithDeclarations(stmt ast.Statement) bool {
+	found := false
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		switch w := n.(type) {
+		case *ast.WithClause:
+			if w != nil && w.Declarations != "" {
+				found = true
+			}
+		case ast.WithClause:
+			if w.Declarations != "" {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
 }

@@ -886,7 +886,11 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 		if err != nil {
 			return nil, err
 		}
-		return p.parseSetOperationChain(v, false)
+		stmt, err := p.parseSetOperationChain(v, false)
+		if err != nil {
+			return nil, err
+		}
+		return stmt, p.attachValuesTail(v, stmt)
 	case models.TokenTypeInsert:
 		stmtPos := p.currentLocation()
 		p.advance()

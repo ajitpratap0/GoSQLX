@@ -86,6 +86,30 @@ func selectIntoSQL(in *ast.SelectInto, f *nodeFormatter) string {
 			}
 			writeIntoFileOptions(&sb, "FIELDS", in.FieldsOptions, f)
 			writeIntoFileOptions(&sb, "LINES", in.LinesOptions, f)
+			if in.AndStdout {
+				sb.WriteString(" ")
+				sb.WriteString(f.kw("AND STDOUT"))
+			}
+			if in.Append {
+				sb.WriteString(" ")
+				sb.WriteString(f.kw("APPEND"))
+			}
+			if in.Truncate {
+				sb.WriteString(" ")
+				sb.WriteString(f.kw("TRUNCATE"))
+			}
+			if in.Compression != nil {
+				sb.WriteString(" ")
+				sb.WriteString(f.kw("COMPRESSION"))
+				sb.WriteString(" ")
+				sb.WriteString(f.exprSQL(in.Compression))
+				if in.CompressionLevel != nil {
+					sb.WriteString(" ")
+					sb.WriteString(f.kw("LEVEL"))
+					sb.WriteString(" ")
+					sb.WriteString(f.exprSQL(in.CompressionLevel))
+				}
+			}
 		}
 	default:
 		if t := ast.SelectIntoTemporaryText(in.Temporary); t != "" {
@@ -154,6 +178,10 @@ func groupBySQL(s *ast.SelectStatement, f *nodeFormatter) string {
 	var sb strings.Builder
 	sb.WriteString(f.kw("GROUP BY"))
 	sb.WriteString(" ")
+	if m.Distinct {
+		sb.WriteString(f.kw("DISTINCT"))
+		sb.WriteString(" ")
+	}
 	if m.All {
 		sb.WriteString(f.kw("ALL"))
 	} else {
@@ -257,6 +285,12 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		sb.WriteString(f.kw("ROWS EXAMINED"))
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(x.RowsExamined))
+	}
+	if x := s.Extras; x != nil && x.Procedure != nil {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw("PROCEDURE"))
+		sb.WriteString(" ")
+		sb.WriteString(f.exprSQL(x.Procedure))
 	}
 }
 

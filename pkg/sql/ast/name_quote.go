@@ -314,7 +314,7 @@ func countNameParts(name string) int {
 // writeQualifiedNameQ writes a possibly dotted table or view name like
 // writeQualifiedName, honouring the delimiters recorded in q.
 func writeQualifiedNameQ(buf *bytes.Buffer, name string, q NameQuote) {
-	if q == 0 || name == "" || isStageReference(name) {
+	if q == 0 || name == "" || isBareTableName(name) {
 		writeQualifiedName(buf, name)
 		return
 	}

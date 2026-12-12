@@ -1236,6 +1236,9 @@ func orderBySQL(orders []ast.OrderByExpression) string {
 				s += " NULLS LAST"
 			}
 		}
+		if o.Collate != nil {
+			s += " COLLATE " + exprSQL(o.Collate)
+		}
 		if w := o.WithFill; w != nil {
 			s += " WITH FILL"
 			if w.From != nil {
@@ -1462,6 +1465,18 @@ func fetchSQL(fc *ast.FetchClause, f *nodeFormatter) string {
 
 // forSQL renders a FOR UPDATE/SHARE clause.
 func forSQL(lock *ast.ForClause, f *nodeFormatter) string {
+	if lock.Next == nil {
+		return forOneSQL(lock, f)
+	}
+	var sb strings.Builder
+	for l := lock; l != nil; l = l.Next {
+		sb.WriteString(forOneSQL(l, f))
+	}
+	return sb.String()
+}
+
+// forOneSQL renders one locking clause of a chain.
+func forOneSQL(lock *ast.ForClause, f *nodeFormatter) string {
 	var sb strings.Builder
 	if lock.LockInShareMode {
 		sb.WriteString(f.kw(" LOCK IN SHARE MODE"))

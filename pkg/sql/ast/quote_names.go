@@ -246,6 +246,42 @@ func isBareNameChars(name string, leadingHash bool) bool {
 	return true
 }
 
+// isBareTableName reports whether a table name is written verbatim: a
+// Snowflake stage reference or a ClickHouse query parameter.
+func isBareTableName(name string) bool {
+	return isStageReference(name) || isQueryParameterName(name)
+}
+
+// isQueryParameterName reports whether name is a ClickHouse query parameter
+// used as a table name, {table:Identifier}: braces around a parameter name, a
+// colon and a type made of word characters, parentheses, commas and spaces.
+func isQueryParameterName(name string) bool {
+	if len(name) < 5 || name[0] != '{' || name[len(name)-1] != '}' {
+		return false
+	}
+	colon := strings.IndexByte(name, ':')
+	if colon < 2 {
+		return false
+	}
+	for i := 1; i < len(name)-1; i++ {
+		c := name[i]
+		if i < colon {
+			if c != '_' && (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+				return false
+			}
+			continue
+		}
+		if i == colon {
+			continue
+		}
+		if c != '_' && c != '(' && c != ')' && c != ',' && c != ' ' && c != '\'' &&
+			(c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
 // isStageReference reports whether name is a Snowflake stage reference that
 // can be written bare: '@' followed by letters, digits and the path
 // characters '_', '.', '/', '~', '%', '$' and '-' (never "--"). Anything else
@@ -323,7 +359,7 @@ func writeQualifiedName(buf *bytes.Buffer, name string) {
 	if name == "" {
 		return
 	}
-	if isStageReference(name) {
+	if isBareTableName(name) {
 		buf.WriteString(name)
 		return
 	}
@@ -361,7 +397,7 @@ func isEmptyMiddlePart(rest string, dot int) bool {
 // qualifiedNameNeedsQuoting reports whether writeQualifiedName would quote
 // some part of the non-empty name.
 func qualifiedNameNeedsQuoting(name string) bool {
-	if isStageReference(name) {
+	if isBareTableName(name) {
 		return false
 	}
 	for first := true; ; first = false {
@@ -1448,3 +1484,7 @@ func isVariableName(name string) bool {
 	}
 	return true
 }
+
+// IsQueryParameterName reports whether name is a ClickHouse query parameter
+// such as {t:Identifier}, which is written as is when used as a table name.
+func IsQueryParameterName(name string) bool { return isQueryParameterName(name) }

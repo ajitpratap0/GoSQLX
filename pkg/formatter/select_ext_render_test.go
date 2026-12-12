@@ -189,6 +189,9 @@ func selectFieldSamples() map[string]func(*ast.SelectStatement) {
 			s.Limit = n(7)
 			s.EnsureExtras().LimitWithTies = true
 		},
+		"Procedure": func(s *ast.SelectStatement) {
+			s.EnsureExtras().Procedure = &ast.FunctionCall{Name: "ANALYSE"}
+		},
 		"RowsExamined": func(s *ast.SelectStatement) {
 			s.Limit = n(7)
 			s.EnsureExtras().RowsExamined = &ast.LiteralValue{Value: "1000", Type: "int"}

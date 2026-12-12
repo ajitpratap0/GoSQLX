@@ -239,5 +239,12 @@ func (p *Parser) parseTableNameQuoted() (string, ast.NameQuote, error) {
 		p.advance()
 		return name, 0, nil
 	}
+	// ClickHouse query parameter as a table name: FROM {t:Identifier}.
+	if p.isType(models.TokenTypePlaceholder) && p.IsClickHouse() {
+		if v := p.currentToken.Token.Value; len(v) > 4 && v[0] == '{' && ast.IsQueryParameterName(v) {
+			p.advance()
+			return v, 0, nil
+		}
+	}
 	return p.parseQualifiedNameWithTableRules(true)
 }

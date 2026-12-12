@@ -38,6 +38,9 @@ type GroupByModifiers struct {
 	WithRollup bool
 	WithCube   bool
 	WithTotals bool
+	// Distinct is the SQL:2016 / PostgreSQL 14 set quantifier GROUP BY
+	// DISTINCT, which removes duplicate grouping sets.
+	Distinct bool
 }
 
 // SelectExtras holds the less common, dialect-specific clauses of a SELECT.
@@ -63,6 +66,7 @@ type SelectExtras struct {
 	QueryHints      []QueryHint        // SQL Server OPTION (hint, ...)
 	OutputFormat    string             // ClickHouse FORMAT name
 	RowsExamined    Expression         // MariaDB LIMIT ... ROWS EXAMINED n
+	Procedure       *FunctionCall      // MySQL / MariaDB PROCEDURE ANALYSE(...)
 }
 
 // extras returns a copy of s.Extras, or a zero value when it is nil, so
@@ -178,6 +182,15 @@ type SelectInto struct {
 	// Trailing records that the clause was written after the FROM ...
 	// clauses (MySQL), rather than right after the select list.
 	Trailing bool
+	// AndStdout, Append and Truncate are the ClickHouse INTO OUTFILE
+	// modifiers AND STDOUT, APPEND and TRUNCATE.
+	AndStdout bool
+	Append    bool
+	Truncate  bool
+	// Compression and CompressionLevel are the ClickHouse INTO OUTFILE
+	// COMPRESSION 'type' [LEVEL n] options; nil when absent.
+	Compression      Expression
+	CompressionLevel Expression
 }
 
 // IntoFileOption is one OUTFILE export option such as TERMINATED BY ','.
@@ -211,6 +224,12 @@ func (s SelectInto) Children() []Node {
 		if o.Value != nil {
 			nodes = append(nodes, o.Value)
 		}
+	}
+	if s.Compression != nil {
+		nodes = append(nodes, s.Compression)
+	}
+	if s.CompressionLevel != nil {
+		nodes = append(nodes, s.CompressionLevel)
 	}
 	return nodes
 }
@@ -385,6 +404,9 @@ func (s *SelectStatement) appendSelectExtChildren(children []Node) []Node {
 	if x.RowsExamined != nil {
 		children = append(children, x.RowsExamined)
 	}
+	if x.Procedure != nil {
+		children = append(children, x.Procedure)
+	}
 	if x.ForOutput != nil {
 		children = append(children, x.ForOutput)
 	}
@@ -416,6 +438,9 @@ func releaseSelectExtras(x *SelectExtras, mode releaseMode) {
 	releaseExpression(x.LimitExpr, mode)
 	releaseExpression(x.OffsetExpr, mode)
 	releaseExpression(x.RowsExamined, mode)
+	if x.Procedure != nil {
+		releaseExpression(x.Procedure, mode)
+	}
 	if x.Into != nil {
 		for _, t := range x.Into.Targets {
 			releaseExpression(t, mode)
@@ -535,6 +560,23 @@ func writeSelectInto(buf *bytes.Buffer, in *SelectInto) {
 			}
 			writeIntoFileOptions(buf, "FIELDS", in.FieldsOptions)
 			writeIntoFileOptions(buf, "LINES", in.LinesOptions)
+			if in.AndStdout {
+				buf.WriteString(" AND STDOUT")
+			}
+			if in.Append {
+				buf.WriteString(" APPEND")
+			}
+			if in.Truncate {
+				buf.WriteString(" TRUNCATE")
+			}
+			if in.Compression != nil {
+				buf.WriteString(" COMPRESSION ")
+				writeExpr(buf, in.Compression)
+				if in.CompressionLevel != nil {
+					buf.WriteString(" LEVEL ")
+					writeExpr(buf, in.CompressionLevel)
+				}
+			}
 		}
 	default:
 		if t := SelectIntoTemporaryText(in.Temporary); t != "" {
@@ -574,6 +616,9 @@ func writeGroupBy(buf *bytes.Buffer, s *SelectStatement) {
 		return
 	}
 	buf.WriteString(" GROUP BY ")
+	if m.Distinct {
+		buf.WriteString("DISTINCT ")
+	}
 	if m.All {
 		buf.WriteString("ALL")
 	} else {
@@ -643,6 +688,10 @@ func writeLimitOffset(buf *bytes.Buffer, s *SelectStatement) {
 	if x := s.Extras; x != nil && x.RowsExamined != nil {
 		buf.WriteString(" ROWS EXAMINED ")
 		writeExpr(buf, x.RowsExamined)
+	}
+	if x := s.Extras; x != nil && x.Procedure != nil {
+		buf.WriteString(" PROCEDURE ")
+		x.Procedure.writeSQL(buf)
 	}
 }
 

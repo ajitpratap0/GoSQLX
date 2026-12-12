@@ -323,6 +323,9 @@ func (t TableReference) Children() []Node {
 		if m.PartitionFor != nil {
 			nodes = append(nodes, m.PartitionFor)
 		}
+		for _, e := range m.QueryPartition {
+			nodes = append(nodes, e)
+		}
 	}
 	if t.DialectModifiers().Values != nil {
 		nodes = append(nodes, t.DialectModifiers().Values)
@@ -344,6 +347,10 @@ type OrderByExpression struct {
 	// UsingOperator is the PostgreSQL ORDER BY expr USING <op> sort
 	// operator (<, >, <=, >=); when set it replaces ASC / DESC.
 	UsingOperator string
+	// Collate is the ClickHouse sort collation written after the sort
+	// modifiers: ORDER BY a DESC NULLS LAST COLLATE 'en'. It is a string
+	// literal; nil when absent.
+	Collate *LiteralValue
 }
 
 // WithFillClause — ClickHouse "WITH FILL [FROM x] [TO y] [STEP z]".
@@ -553,15 +560,23 @@ type ForClause struct {
 	// LockInShareMode records MySQL's LOCK IN SHARE MODE spelling of a
 	// SHARE lock (LockType "SHARE").
 	LockInShareMode bool
+	// Next is the following locking clause when a query has several:
+	// FOR SHARE OF t1 FOR UPDATE OF t2 (MySQL, PostgreSQL). The clauses are
+	// kept as a chain in source order; nil for the last (or only) clause.
+	Next *ForClause
 }
 
 func (f *ForClause) expressionNode()     {}
 func (f ForClause) TokenLiteral() string { return "FOR" }
 func (f ForClause) Children() []Node {
+	var nodes []Node
 	if f.Wait != nil {
-		return []Node{f.Wait}
+		nodes = append(nodes, f.Wait)
 	}
-	return nil
+	if f.Next != nil {
+		nodes = append(nodes, f.Next)
+	}
+	return nodes
 }
 
 // OnConflict represents ON CONFLICT DO UPDATE/NOTHING clause
@@ -920,6 +935,22 @@ type ForSystemTimeClause struct {
 	Start Expression      // used for BETWEEN, FROM
 	End   Expression      // used for BETWEEN (AND), TO
 	Pos   models.Location // Source position of the FOR keyword (1-based line and column)
+	// PointTransaction, StartTransaction and EndTransaction mark Point,
+	// Start and End as a MariaDB transaction id written with the
+	// TRANSACTION keyword (AS OF TRANSACTION 5, BETWEEN TRANSACTION 1 AND
+	// TRANSACTION 5) instead of a timestamp.
+	PointTransaction bool
+	StartTransaction bool
+	EndTransaction   bool
+}
+
+// temporalPointSQL renders a FOR SYSTEM_TIME point, with the TRANSACTION
+// keyword when txn is set.
+func temporalPointSQL(txn bool, e Expression, kw func(string) string) string {
+	if txn {
+		return kw("TRANSACTION") + " " + exprSQL(e)
+	}
+	return exprSQL(e)
 }
 
 // expressionNode satisfies the Expression interface so ForSystemTimeClause can be

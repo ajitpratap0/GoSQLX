@@ -298,16 +298,16 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 			)
 		}
 		p.advance()
-		expr, err := p.parseTemporalPointExpression()
+		expr, txn, err := p.parseTemporalPoint()
 		if err != nil {
 			return nil, err
 		}
 		clause.Type = ast.SystemTimeAsOf
-		clause.Point = expr
+		clause.Point, clause.PointTransaction = expr, txn
 	case "BETWEEN":
 		p.advance()
 		// Use parsePrimaryExpression to avoid consuming AND as a binary logical operator.
-		start, err := p.parseTemporalPointExpression()
+		start, startTxn, err := p.parseTemporalPoint()
 		if err != nil {
 			return nil, err
 		}
@@ -320,16 +320,16 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 			)
 		}
 		p.advance()
-		end, err := p.parseTemporalPointExpression()
+		end, endTxn, err := p.parseTemporalPoint()
 		if err != nil {
 			return nil, err
 		}
 		clause.Type = ast.SystemTimeBetween
-		clause.Start = start
-		clause.End = end
+		clause.Start, clause.StartTransaction = start, startTxn
+		clause.End, clause.EndTransaction = end, endTxn
 	case "FROM":
 		p.advance()
-		start, err := p.parseTemporalPointExpression()
+		start, startTxn, err := p.parseTemporalPoint()
 		if err != nil {
 			return nil, err
 		}
@@ -342,13 +342,13 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 			)
 		}
 		p.advance()
-		end, err := p.parseTemporalPointExpression()
+		end, endTxn, err := p.parseTemporalPoint()
 		if err != nil {
 			return nil, err
 		}
 		clause.Type = ast.SystemTimeFromTo
-		clause.Start = start
-		clause.End = end
+		clause.Start, clause.StartTransaction = start, startTxn
+		clause.End, clause.EndTransaction = end, endTxn
 	case "ALL":
 		p.advance()
 		clause.Type = ast.SystemTimeAll
@@ -393,6 +393,28 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 	return clause, nil
 }
 
+// parseTemporalPoint parses one FOR SYSTEM_TIME point: [TRANSACTION] expr.
+// The expression is a full arithmetic expression (NOW() - INTERVAL 1 DAY)
+// that stops before AND / TO, so BETWEEN a AND b and FROM a TO b keep their
+// separators. txn reports MariaDB's TRANSACTION keyword (a transaction id
+// instead of a timestamp).
+func (p *Parser) parseTemporalPoint() (ast.Expression, bool, error) {
+	txn := false
+	if p.isUnquotedWord("TRANSACTION") && p.isMariaDB() {
+		txn = true
+		p.advance() // TRANSACTION
+	}
+	point, err := p.parseTemporalPointExpression()
+	if err != nil {
+		return nil, false, err
+	}
+	if txn {
+		// A transaction id is a plain number or expression, not a typed literal.
+		return point, true, nil
+	}
+	return point, false, nil
+}
+
 // parseTemporalPointExpression parses a temporal point expression for FOR SYSTEM_TIME clauses.
 // Handles typed string literals like TIMESTAMP '2024-01-01' and DATE '2024-01-01',
 // as well as plain string literals and other primary expressions.
@@ -415,10 +437,11 @@ func (p *Parser) parseTemporalPointExpression() (ast.Expression, error) {
 		// We reconstruct the canonical form: TYPE 'value'.
 		value := typeKeyword + " '" + p.currentToken.Token.Value + "'"
 		p.advance()
-		return &ast.LiteralValue{Value: value, Type: "timestamp"}, nil
+		return p.parseAdditiveTail(&ast.LiteralValue{Value: value, Type: "timestamp"})
 	}
-	// Fall back to primary expression (handles plain string literals, numbers, identifiers).
-	return p.parsePrimaryExpression()
+	// Fall back to an arithmetic expression (plain string literals, numbers,
+	// identifiers, NOW() - INTERVAL 1 DAY).
+	return p.parseAdditiveExpression()
 }
 
 // parseConnectByCondition parses the condition expression for CONNECT BY with

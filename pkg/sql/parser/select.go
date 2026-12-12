@@ -327,8 +327,15 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		}
 	}
 
+	// MySQL / MariaDB: PROCEDURE ANALYSE(...) after LIMIT.
+	if p.isProcedureClauseStart() {
+		if err = p.parseSelectProcedure(selectStmt); err != nil {
+			return nil, err
+		}
+	}
+
 	// MySQL: INTO after the FROM ... clauses
-	if !hasSelectInto(selectStmt) && p.isMySQLFamily() && p.isType(models.TokenTypeInto) {
+	if !hasSelectInto(selectStmt) && p.isType(models.TokenTypeInto) && (p.isMySQLFamily() || p.isClickHouseIntoOutfile()) {
 		if err = p.parseTrailingSelectInto(selectStmt); err != nil {
 			return nil, err
 		}
@@ -338,6 +345,13 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	if p.isType(models.TokenTypeFor) && !p.isForOutputStart() {
 		if selectStmt.For, err = p.parseForClause(); err != nil {
 			return nil, err
+		}
+		// Further locking clauses: FOR SHARE OF t1 FOR UPDATE OF t2 (MySQL,
+		// PostgreSQL; MariaDB allows one).
+		for last := selectStmt.For; p.isType(models.TokenTypeFor) && !p.isForOutputStart() && !p.IsMariaDB(); last = last.Next {
+			if last.Next, err = p.parseForClause(); err != nil {
+				return nil, err
+			}
 		}
 	} else if p.isLockInShareMode() {
 		if selectStmt.For, err = p.parseLockInShareMode(); err != nil {

@@ -2835,11 +2835,11 @@ func (p *PragmaStatement) SQL() string {
 	} else {
 		sb.WriteString(p.Name)
 	}
-	if p.Arg != "" {
+	if p.Arg != "" || p.ArgQuoted {
 		sb.WriteString("(")
 		writePragmaValue(sb, p.Arg, p.ArgQuoted)
 		sb.WriteString(")")
-	} else if p.Value != "" {
+	} else if p.Value != "" || p.ValueQuoted {
 		sb.WriteString(" = ")
 		writePragmaValue(sb, p.Value, p.ValueQuoted)
 	}

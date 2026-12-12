@@ -219,6 +219,8 @@ func TestParser_PragmaOperands(t *testing.T) {
 		{"PRAGMA x = 1e3", "PRAGMA x = 1e3"},
 		{"PRAGMA x = 0x10", "PRAGMA x = 0x10"},
 		{"PRAGMA t = 'it''s'", "PRAGMA t = 'it''s'"},
+		{"PRAGMA x = ''", "PRAGMA x = ''"},
+		{"PRAGMA x('')", "PRAGMA x('')"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.sql, func(t *testing.T) {

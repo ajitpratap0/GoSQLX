@@ -74,7 +74,7 @@ func (p *Parser) isTableElementStart() bool {
 		}
 	}
 	return p.isType(models.TokenTypeLike) &&
-		p.dialectAllows(dialect.PostgreSQL, dialect.Redshift, dialect.MySQL, dialect.MariaDB)
+		p.dialectAllows(dialect.PostgreSQL, dialect.Redshift, dialect.MySQL, dialect.MariaDB, dialect.Generic)
 }
 
 // clickHouseIndexAhead reports whether the INDEX at the current token is a

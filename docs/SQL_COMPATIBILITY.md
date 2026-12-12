@@ -211,6 +211,8 @@ statement-by-statement corpus totals above do not count GO directives.
 | PARTITION BY RANGE | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ Full | 90% |
 | PARTITION BY LIST | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ Full | 90% |
 | PARTITION BY HASH | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ Full | 90% |
+| SUBPARTITION BY (MySQL, Oracle) | ❌ | ✅ | ❌ | ✅ | ❌ | ✅ Full | 90% |
+| Physical clauses: SQL Server `ON filegroup` / `TEXTIMAGE_ON`, Oracle `STORAGE` / `COMPRESS FOR` / `ORGANIZATION EXTERNAL` / `LOB ... STORE AS`, Redshift `DISTSTYLE` / `DISTKEY` / `SORTKEY` | - | - | - | - | - | ✅ Parsed and kept by `format` | - |
 
 ### JOIN Operations
 

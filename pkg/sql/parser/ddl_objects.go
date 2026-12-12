@@ -28,6 +28,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -290,6 +291,10 @@ const (
 	optFlag                          // nothing
 	optArgs                          // ( expr, ... )
 	optList                          // ( name [= value], ... )
+	optParen                         // ( clause text ) kept as written
+	optName                          // name [( clause text )] kept as written (SQL Server ON filegroup)
+	optWords                         // words of a closed set (COMPRESS FOR QUERY HIGH)
+	optLob                           // LOB (cols) STORE AS [SECUREFILE] [name] [( params )]
 )
 
 // optionSpec describes one table / index option: its words and value.
@@ -301,6 +306,29 @@ type optionSpec struct {
 // tableOptionSpecs are the CREATE TABLE options recognized after the column
 // list. Longer word sequences come before their prefixes.
 var tableOptionSpecs = []optionSpec{
+	{[]string{"COMPRESS", "FOR"}, optWords},
+	{[]string{"COMPRESS", "BASIC"}, optFlag},
+	{[]string{"ROW", "STORE", "COMPRESS"}, optWords},
+	{[]string{"COLUMN", "STORE", "COMPRESS"}, optWords},
+	{[]string{"STORAGE"}, optParen},
+	{[]string{"ORGANIZATION", "EXTERNAL"}, optParen},
+	{[]string{"REJECT", "LIMIT"}, optSpaced},
+	{[]string{"LOB"}, optLob},
+	{[]string{"CACHE"}, optFlag},
+	{[]string{"READ", "ONLY"}, optFlag},
+	{[]string{"READ", "WRITE"}, optFlag},
+	{[]string{"PAGE_COMPRESSED"}, optEqValue},
+	{[]string{"PAGE_COMPRESSION_LEVEL"}, optEqValue},
+	{[]string{"DISTSTYLE"}, optSpaced},
+	{[]string{"DISTKEY"}, optParen},
+	{[]string{"COMPOUND", "SORTKEY"}, optParen},
+	{[]string{"INTERLEAVED", "SORTKEY"}, optParen},
+	{[]string{"SORTKEY", "AUTO"}, optFlag},
+	{[]string{"SORTKEY"}, optParen},
+	{[]string{"BACKUP"}, optSpaced},
+	{[]string{"ENCODE", "AUTO"}, optFlag},
+	{[]string{"ON", "COMMIT", "DROP", "DEFINITION"}, optFlag},
+	{[]string{"ON", "COMMIT", "PRESERVE", "DEFINITION"}, optFlag},
 	{[]string{"DEFAULT", "CHARACTER", "SET"}, optEqValue},
 	{[]string{"DEFAULT", "CHARSET"}, optEqValue},
 	{[]string{"DEFAULT", "COLLATE"}, optEqValue},
@@ -370,6 +398,8 @@ var tableOptionSpecs = []optionSpec{
 // indexOptionSpecs are the CREATE INDEX options recognized after the
 // column list.
 var indexOptionSpecs = []optionSpec{
+	{[]string{"NOT", "IGNORED"}, optFlag},
+	{[]string{"IGNORED"}, optFlag},
 	{[]string{"NULLS", "NOT", "DISTINCT"}, optFlag},
 	{[]string{"NULLS", "DISTINCT"}, optFlag},
 	{[]string{"WITH"}, optList},
@@ -391,6 +421,38 @@ var indexOptionSpecs = []optionSpec{
 	{[]string{"NOPARALLEL"}, optFlag},
 	{[]string{"VISIBLE"}, optFlag},
 	{[]string{"INVISIBLE"}, optFlag},
+}
+
+// SQL Server places a table or index on a filegroup or partition scheme:
+// ON [PRIMARY], ON ps (col), TEXTIMAGE_ON fg, FILESTREAM_ON fg. They are
+// tried after the shared options, and only where the dialect may be SQL
+// Server.
+var tsqlStorageSpecs = []optionSpec{
+	{[]string{"ON"}, optName},
+	{[]string{"TEXTIMAGE_ON"}, optName},
+	{[]string{"FILESTREAM_ON"}, optName},
+}
+
+var (
+	tsqlTableOptionSpecs = append(slices.Clone(tableOptionSpecs), tsqlStorageSpecs...)
+	tsqlIndexOptionSpecs = append(slices.Clone(indexOptionSpecs),
+		optionSpec{[]string{"FILESTREAM_ON"}, optName}, optionSpec{[]string{"ON"}, optName})
+)
+
+// tableSpecs returns the CREATE TABLE option specs for the parser's dialect.
+func (p *Parser) tableSpecs() []optionSpec {
+	if p.dialectAllows(dialect.SQLServer) {
+		return tsqlTableOptionSpecs
+	}
+	return tableOptionSpecs
+}
+
+// indexSpecs returns the CREATE INDEX option specs for the parser's dialect.
+func (p *Parser) indexSpecs() []optionSpec {
+	if p.dialectAllows(dialect.SQLServer) {
+		return tsqlIndexOptionSpecs
+	}
+	return indexOptionSpecs
 }
 
 // matchOptionSpec returns the spec whose words start at the current token.
@@ -415,8 +477,17 @@ func (p *Parser) matchOptionSpec(specs []optionSpec) *optionSpec {
 			continue
 		}
 		switch s.value {
-		case optArgs, optList:
+		case optArgs, optList, optParen, optLob:
 			if p.tokenAt(len(s.words)).Token.Type != models.TokenTypeLParen {
+				continue
+			}
+		case optName:
+			// ON CLUSTER is ClickHouse's cluster clause, not a filegroup.
+			if !p.isOptionNameToken(len(s.words)) || (s.words[0] == "ON" && p.wordAt(1) == "CLUSTER") {
+				continue
+			}
+		case optWords:
+			if s.words[len(s.words)-1] == "FOR" && !p.isClauseWord(len(s.words)) {
 				continue
 			}
 		case optEqRequired:
@@ -503,6 +574,30 @@ func (p *Parser) parseOptionSpec(spec *optionSpec) (ast.TableOption, error) {
 	case optFlag:
 		opt.Form = ast.TableOptionFlag
 		return opt, nil
+	case optParen:
+		opt.Form = ast.TableOptionText
+		text, err := p.captureParenText()
+		opt.Value = text
+		return opt, err
+	case optName:
+		opt.Form = ast.TableOptionText
+		text, err := p.captureNameText()
+		opt.Value = text
+		return opt, err
+	case optWords:
+		words := p.captureClauseWords()
+		if words == "" {
+			opt.Form = ast.TableOptionFlag
+			return opt, nil
+		}
+		opt.Form = ast.TableOptionText
+		opt.Value = words
+		return opt, nil
+	case optLob:
+		opt.Form = ast.TableOptionText
+		text, err := p.captureLobText(spec)
+		opt.Value = text
+		return opt, err
 	case optArgs:
 		opt.Form = ast.TableOptionArgs
 		p.advance() // (
@@ -543,6 +638,181 @@ func (p *Parser) parseOptionSpec(spec *optionSpec) (ast.TableOption, error) {
 	return opt, p.parseOptionValue(&opt)
 }
 
+// clauseWords are the words that may follow COMPRESS FOR and ROW | COLUMN
+// STORE COMPRESS: COMPRESS FOR OLTP, COMPRESS FOR QUERY HIGH, COMPRESS FOR
+// ALL OPERATIONS, ROW STORE COMPRESS ADVANCED.
+var clauseWords = map[string]bool{
+	"BASIC": true, "ADVANCED": true, "OLTP": true, "QUERY": true, "ARCHIVE": true,
+	"LOW": true, "HIGH": true, "ALL": true, "DIRECT_LOAD": true, "OPERATIONS": true,
+}
+
+// isClauseWord reports whether the token n ahead is one of clauseWords.
+func (p *Parser) isClauseWord(n int) bool { return clauseWords[p.wordAt(n)] }
+
+// captureClauseWords consumes the clauseWords at the current token and
+// returns them separated by single spaces.
+func (p *Parser) captureClauseWords() string {
+	var words []string
+	for p.isClauseWord(0) {
+		words = append(words, p.wordAt(0))
+		p.advance()
+	}
+	return strings.Join(words, " ")
+}
+
+// isOptionNameToken reports whether the token n ahead can name a filegroup
+// or partition scheme: a word, a delimited name or a string.
+func (p *Parser) isOptionNameToken(n int) bool {
+	t := p.tokenAt(n).Token
+	if p.wordAt(n) != "" {
+		return true
+	}
+	switch t.Type {
+	case models.TokenTypeIdentifier, models.TokenTypeDoubleQuotedString, models.TokenTypeSingleQuotedString,
+		models.TokenTypeString:
+		return true
+	}
+	return t.Quote != 0 && t.Value != ""
+}
+
+// touching reports whether tokens a and b were written with no space
+// between them.
+func touching(a, b models.TokenWithSpan) bool {
+	return a.End.Line != 0 && a.End == b.Start
+}
+
+// captureLeaf appends the current token to buf, separated from prev by a
+// space unless they touched in the source, and advances.
+func (p *Parser) captureLeaf(buf *strings.Builder, prev *models.TokenWithSpan) error {
+	cur := *p.currentToken
+	if prev != nil && !touching(*prev, cur) {
+		buf.WriteByte(' ')
+	}
+	if err := p.writeRawLeaf(buf, cur.Token, false); err != nil {
+		return err
+	}
+	p.advance()
+	return nil
+}
+
+// captureParenText reads the parenthesized group at the current token,
+// "(" through its closing ")", as clause text: string literals and delimited
+// names keep their delimiters and tokens that touched in the source stay
+// together.
+func (p *Parser) captureParenText() (string, error) {
+	if !p.isType(models.TokenTypeLParen) {
+		return "", p.expectedError("(")
+	}
+	var buf strings.Builder
+	var prev *models.TokenWithSpan
+	depth := 0
+	for {
+		cur := *p.currentToken
+		switch cur.Token.Type {
+		case models.TokenTypeEOF, models.TokenTypeSemicolon:
+			return "", p.expectedError(")")
+		case models.TokenTypeLParen:
+			if prev != nil && prev.Token.Type != models.TokenTypeLParen && !touching(*prev, cur) {
+				buf.WriteByte(' ')
+			}
+			buf.WriteByte('(')
+			depth++
+			p.advance()
+			prev = &cur
+			continue
+		case models.TokenTypeRParen:
+			buf.WriteByte(')')
+			depth--
+			p.advance()
+			if depth == 0 {
+				return buf.String(), nil
+			}
+			prev = &cur
+			continue
+		case models.TokenTypeComma:
+			buf.WriteString(", ")
+			p.advance()
+			prev = nil
+			continue
+		}
+		if prev != nil && prev.Token.Type == models.TokenTypeLParen {
+			// no space after "("
+			if err := p.writeRawLeaf(&buf, cur.Token, false); err != nil {
+				return "", err
+			}
+			p.advance()
+		} else if err := p.captureLeaf(&buf, prev); err != nil {
+			return "", err
+		}
+		prev = &cur
+	}
+}
+
+// captureNameText reads one name token and an optional parenthesized group
+// that follows it (ps (col)) as clause text.
+func (p *Parser) captureNameText() (string, error) {
+	if !p.isOptionNameToken(0) {
+		return "", p.expectedError("filegroup name")
+	}
+	var buf strings.Builder
+	name := *p.currentToken
+	if err := p.captureLeaf(&buf, nil); err != nil {
+		return "", err
+	}
+	if p.isType(models.TokenTypeLParen) {
+		if !touching(name, *p.currentToken) {
+			buf.WriteByte(' ')
+		}
+		group, err := p.captureParenText()
+		if err != nil {
+			return "", err
+		}
+		buf.WriteString(group)
+	}
+	return buf.String(), nil
+}
+
+// captureLobText reads the rest of Oracle's LOB (cols) STORE AS [SECUREFILE |
+// BASICFILE] [name] [( params )] after the LOB keyword.
+func (p *Parser) captureLobText(spec *optionSpec) (string, error) {
+	cols, err := p.captureParenText()
+	if err != nil {
+		return "", err
+	}
+	if p.wordAt(0) != "STORE" || p.wordAt(1) != "AS" {
+		return "", p.expectedError("STORE AS")
+	}
+	p.advance()
+	p.advance()
+	var buf strings.Builder
+	buf.WriteString(cols)
+	buf.WriteString(" STORE AS")
+	if w := p.wordAt(0); w == "SECUREFILE" || w == "BASICFILE" {
+		buf.WriteByte(' ')
+		buf.WriteString(w)
+		p.advance()
+	}
+	if !p.isType(models.TokenTypeLParen) && p.isOptionNameToken(0) &&
+		p.matchOptionSpec(p.tableSpecs()) == nil && !p.isType(models.TokenTypeAs) &&
+		!p.isType(models.TokenTypePartition) {
+		buf.WriteByte(' ')
+		if err := p.captureLeaf(&buf, nil); err != nil {
+			return "", err
+		}
+		// captureLeaf put a space only for a prev token; none here.
+	}
+	if p.isType(models.TokenTypeLParen) {
+		group, err := p.captureParenText()
+		if err != nil {
+			return "", err
+		}
+		buf.WriteByte(' ')
+		buf.WriteString(group)
+	}
+	_ = spec
+	return buf.String(), nil
+}
+
 // parseOptionList parses "( name [= value] [, ...] )" with the current
 // token at "(": a PostgreSQL storage-parameter or SQL Server index-option
 // list.
@@ -567,6 +837,22 @@ func (p *Parser) parseOptionList() ([]ast.OptionParam, error) {
 		param := ast.OptionParam{Name: strings.Join(words, " ")}
 		if p.isType(models.TokenTypeEq) {
 			p.advance()
+			if (p.isIdentifier() || p.isWordToken()) && p.peekToken().Token.Type == models.TokenTypeLParen {
+				// ON (HISTORY_TABLE = dbo.h): a word with an argument list.
+				param.HasValue, param.Value = true, p.currentToken.Token.Value
+				p.advance()
+				group, err := p.captureParenText()
+				if err != nil {
+					return nil, err
+				}
+				param.Group = group
+				list = append(list, param)
+				if !p.isType(models.TokenTypeComma) {
+					break
+				}
+				p.advance()
+				continue
+			}
 			var v ast.TableOption
 			if err := p.parseOptionValue(&v); err != nil {
 				return nil, err
@@ -1025,6 +1311,25 @@ func (p *Parser) parseTTLRule() (ast.TTLRule, error) {
 	return r, nil
 }
 
+// parseWithData parses the optional WITH [NO] DATA of CREATE TABLE ... AS.
+func (p *Parser) parseWithData(stmt *ast.CreateTableStatement) {
+	if !p.isType(models.TokenTypeWith) {
+		return
+	}
+	if p.wordAt(1) == "DATA" {
+		p.advance()
+		p.advance()
+		v := true
+		stmt.WithData = &v
+	} else if p.wordAt(1) == "NO" && p.wordAt(2) == "DATA" {
+		p.advance()
+		p.advance()
+		p.advance()
+		v := false
+		stmt.WithData = &v
+	}
+}
+
 // parseCreateTableTail parses everything after the column list (or the
 // LIKE / CLONE / PARTITION OF / AS source) of CREATE TABLE: INHERITS,
 // WITH SYSTEM VERSIONING, PARTITION BY, table options, ClickHouse engine
@@ -1094,6 +1399,26 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 				}
 				p.advance()
 			}
+		case p.isType(models.TokenTypeAs) && stmt.GraphKind == "" && stmt.AsQuery == nil &&
+			(p.wordAt(1) == "NODE" || p.wordAt(1) == "EDGE") && p.dialectAllows(dialect.SQLServer) &&
+			p.tokenAt(1).Token.Type != models.TokenTypeSelect:
+			// SQL Server graph tables: AS NODE | AS EDGE.
+			p.advance() // AS
+			stmt.GraphKind = p.wordAt(0)
+			p.advance()
+		case p.isType(models.TokenTypeAs) && stmt.AsQuery == nil && stmt.AsTable == "" &&
+			p.tokenAt(1).Token.Type == models.TokenTypeTable &&
+			p.dialectAllows(dialect.PostgreSQL, dialect.Redshift):
+			// PostgreSQL: AS TABLE source [WITH [NO] DATA].
+			p.advance() // AS
+			p.advance() // TABLE
+			name, q, err := p.parseQualifiedNameQuoted()
+			if err != nil {
+				return p.qualifiedNameError(err, "source table after AS TABLE")
+			}
+			stmt.AsTable, stmt.SourceQuote, stmt.AsTableKeyword = name, q, true
+			p.parseWithData(stmt)
+			return nil
 		case p.isType(models.TokenTypeAs) && stmt.AsQuery == nil:
 			p.advance() // AS
 			q, err := p.parseQueryExpression("SELECT after AS")
@@ -1101,24 +1426,11 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 				return err
 			}
 			stmt.AsQuery = q
-			if p.isType(models.TokenTypeWith) {
-				if p.wordAt(1) == "DATA" {
-					p.advance()
-					p.advance()
-					v := true
-					stmt.WithData = &v
-				} else if p.wordAt(1) == "NO" && p.wordAt(2) == "DATA" {
-					p.advance()
-					p.advance()
-					p.advance()
-					v := false
-					stmt.WithData = &v
-				}
-			}
+			p.parseWithData(stmt)
 			return nil
 		default:
 			n := len(stmt.Options)
-			opts, err := p.parseTableOptions(tableOptionSpecs, stmt.Options)
+			opts, err := p.parseTableOptions(p.tableSpecs(), stmt.Options)
 			stmt.Options = opts
 			if err != nil {
 				return err

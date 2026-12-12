@@ -781,6 +781,9 @@ type PartitionBy struct {
 	Interval Expression
 	// Linear is MySQL LINEAR HASH / LINEAR KEY.
 	Linear bool
+	// Sub is the SUBPARTITION BY clause (MySQL, Oracle); its Partitions is
+	// the SUBPARTITIONS count.
+	Sub *PartitionBy
 }
 
 func (p *PartitionBy) expressionNode()     {}
@@ -793,6 +796,9 @@ func (p PartitionBy) Children() []Node {
 	}
 	if p.Interval != nil {
 		nodes = append(nodes, p.Interval)
+	}
+	if p.Sub != nil {
+		nodes = append(nodes, p.Sub)
 	}
 	return nodes
 }
@@ -872,6 +878,9 @@ type PartitionDefinition struct {
 	To         Expression   // For RANGE: TO (value)
 	InValues   []Expression // For LIST: IN (values)
 	Tablespace string       // Optional tablespace
+	// SubPartitions are the SUBPARTITION definitions listed inside the
+	// partition (MySQL, Oracle).
+	SubPartitions []PartitionDefinition
 }
 
 func (p *PartitionDefinition) expressionNode()     {}
@@ -892,6 +901,9 @@ func (p PartitionDefinition) Children() []Node {
 	}
 	for _, v := range p.InValues {
 		children = append(children, v)
+	}
+	for i := range p.SubPartitions {
+		children = append(children, &p.SubPartitions[i])
 	}
 	return children
 }

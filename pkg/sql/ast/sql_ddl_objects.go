@@ -143,6 +143,11 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	}
 	writeQualifiedNameQ(buf, c.Name, st.nq(c.NameQuote))
 	writeOnCluster(buf, c.OnCluster, st)
+	if len(c.AsColumns) > 0 && (c.AsQuery != nil || c.AsTableKeyword) {
+		buf.WriteString(" (")
+		writeColumnNameListQ(buf, c.AsColumns, st.nqList(c.AsColumnQuotes, len(c.AsColumns)))
+		buf.WriteByte(')')
+	}
 	switch {
 	case c.Like != "":
 		buf.WriteByte(' ')
@@ -170,7 +175,11 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		writePartitionBound(buf, c.PartitionBound, st)
 	case c.AsTable != "":
 		buf.WriteByte(' ')
-		st.writeKw(buf, "AS ")
+		if c.AsTableKeyword {
+			st.writeKw(buf, "AS TABLE ")
+		} else {
+			st.writeKw(buf, "AS ")
+		}
 		writeQualifiedNameQ(buf, c.AsTable, st.nq(c.SourceQuote))
 	}
 }
@@ -245,6 +254,10 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		buf.WriteByte(' ')
 		st.writeKw(buf, "WITH SYSTEM VERSIONING")
 	}
+	if k := keywordOneOf(c.GraphKind, []string{"NODE", "EDGE"}); k != "" {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "AS "+k)
+	}
 	split := c.OptionsBeforePartition
 	if split > len(c.Options) || c.PartitionBy == nil {
 		split = len(c.Options)
@@ -260,6 +273,9 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		st.writeKw(buf, "WITHOUT ROWID")
 	}
 	writeEngineClauses(buf, c.Engine, st)
+	if c.AsTableKeyword {
+		writeWithData(buf, c.WithData, st)
+	}
 	if c.AsQuery != nil {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "AS")
@@ -304,7 +320,7 @@ func writeTableOptions(buf *bytes.Buffer, opts []TableOption, st DDLStyle) {
 	for i := range opts {
 		o := &opts[i]
 		name := TableOptionNameText(o.Name)
-		if name == "" {
+		if name == "" || !optionRenderable(o) {
 			continue
 		}
 		if isSQLiteTableOption(prev) && isSQLiteTableOption(name) {
@@ -343,10 +359,85 @@ func isOptionWords(s string) bool {
 	return true
 }
 
+// optionRenderable reports whether o can be written: a TableOptionText
+// option needs clause text that RawClauseIsSafe accepts, an option list
+// entry's Group needs the same.
+func optionRenderable(o *TableOption) bool {
+	switch o.Form {
+	case TableOptionText:
+		return RawClauseIsSafe(o.Value)
+	case TableOptionList:
+		for i := range o.Sub {
+			if o.Sub[i].Group != "" && !RawClauseIsSafe(o.Sub[i].Group) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// RawClauseIsSafe reports whether s can be written verbatim as the argument
+// text of a table or index option: it is not empty, its string literals and
+// delimited names are closed, its parentheses balance, and it holds no
+// statement separator or comment opener outside a literal. The parser builds
+// such text from tokens; a hand-built node with other text is not written.
+func RawClauseIsSafe(s string) bool {
+	if strings.TrimSpace(s) == "" {
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\'', '"', '`':
+			j := i + 1
+			for ; j < len(s); j++ {
+				if s[j] == c {
+					if j+1 < len(s) && s[j+1] == c {
+						j++
+						continue
+					}
+					break
+				}
+			}
+			if j >= len(s) {
+				return false
+			}
+			i = j
+		case '[':
+			j := strings.IndexByte(s[i:], ']')
+			if j < 0 {
+				return false
+			}
+			i += j
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		case ';', '\\', '#':
+			return false
+		case '-':
+			if i+1 < len(s) && s[i+1] == '-' {
+				return false
+			}
+		case '/':
+			if i+1 < len(s) && s[i+1] == '*' {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
 func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyle) {
 	buf.WriteString(name)
 	switch o.Form {
 	case TableOptionFlag:
+	case TableOptionText:
+		buf.WriteByte(' ')
+		buf.WriteString(o.Value)
 	case TableOptionArgs:
 		buf.WriteString(" (")
 		st.writeExprList(buf, o.Args)
@@ -367,6 +458,10 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 			if sub.HasValue {
 				buf.WriteString(" = ")
 				writeOptionValueKind(buf, sub.Value, sub.ValueKind)
+			}
+			if sub.Group != "" {
+				buf.WriteByte(' ')
+				buf.WriteString(sub.Group)
 			}
 		}
 		buf.WriteByte(')')
@@ -411,9 +506,19 @@ func isDecimalDigits(s string) bool {
 }
 
 func writePartitionBy(buf *bytes.Buffer, pb *PartitionBy, st DDLStyle) {
+	writePartitionByClause(buf, pb, st, false)
+}
+
+// writePartitionByClause writes PARTITION BY ... [PARTITIONS n], or for a
+// sub is SUBPARTITION BY ... [SUBPARTITIONS n] followed by nothing further.
+func writePartitionByClause(buf *bytes.Buffer, pb *PartitionBy, st DDLStyle, sub bool) {
 	typ := strings.ToUpper(PartitionByText(pb.Type))
 	buf.WriteByte(' ')
-	st.writeKw(buf, "PARTITION BY")
+	if sub {
+		st.writeKw(buf, "SUBPARTITION BY")
+	} else {
+		st.writeKw(buf, "PARTITION BY")
+	}
 	if pb.Linear && (typ == "HASH" || typ == "KEY") {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "LINEAR")
@@ -445,8 +550,15 @@ func writePartitionBy(buf *bytes.Buffer, pb *PartitionBy, st DDLStyle) {
 	}
 	if pb.Partitions != nil {
 		buf.WriteByte(' ')
-		st.writeKw(buf, "PARTITIONS ")
+		if sub {
+			st.writeKw(buf, "SUBPARTITIONS ")
+		} else {
+			st.writeKw(buf, "PARTITIONS ")
+		}
 		st.writeExpr(buf, pb.Partitions)
+	}
+	if !sub && pb.Sub != nil {
+		writePartitionByClause(buf, pb.Sub, st, true)
 	}
 }
 
@@ -469,7 +581,13 @@ func writePartitionDefinitions(buf *bytes.Buffer, defs []PartitionDefinition, st
 var partitionDefTypes = []string{"LESS THAN", "IN", "FROM TO", "VALUES", "HISTORY", "CURRENT"}
 
 func writePartitionDefinition(buf *bytes.Buffer, d *PartitionDefinition, st DDLStyle) {
-	st.writeKw(buf, "PARTITION ")
+	writePartitionDefinitionKw(buf, d, st, "PARTITION ")
+}
+
+// writePartitionDefinitionKw writes one partition definition; kw is
+// "PARTITION " or, for a subpartition, "SUBPARTITION ".
+func writePartitionDefinitionKw(buf *bytes.Buffer, d *PartitionDefinition, st DDLStyle, kw string) {
+	st.writeKw(buf, kw)
 	writeTableAliasQ(buf, d.Name, st.nq(d.NameQuote))
 	switch typ := strings.ToUpper(keywordOneOf(d.Type, partitionDefTypes)); typ {
 	case "LESS THAN":
@@ -504,6 +622,16 @@ func writePartitionDefinition(buf *bytes.Buffer, d *PartitionDefinition, st DDLS
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TABLESPACE ")
 		writeColumnName(buf, d.Tablespace)
+	}
+	if kw == "PARTITION " && len(d.SubPartitions) > 0 {
+		buf.WriteString(" (")
+		for i := range d.SubPartitions {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			writePartitionDefinitionKw(buf, &d.SubPartitions[i], st, "SUBPARTITION ")
+		}
+		buf.WriteByte(')')
 	}
 }
 
@@ -645,14 +773,17 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 		}
 	}
 
-	buf.WriteString(" (")
-	for i := range c.Columns {
-		if i > 0 {
-			buf.WriteString(", ")
+	// A columnstore index may omit the column list.
+	if len(c.Columns) > 0 || !strings.HasSuffix(strings.ToUpper(IndexKindText(c.Kind)), "COLUMNSTORE") {
+		buf.WriteString(" (")
+		for i := range c.Columns {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			writeIndexColumn(buf, &c.Columns[i], st)
 		}
-		writeIndexColumn(buf, &c.Columns[i], st)
+		buf.WriteByte(')')
 	}
-	buf.WriteByte(')')
 
 	if len(c.Include) > 0 {
 		buf.WriteByte(' ')
@@ -664,19 +795,49 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 	if split > len(c.Options) || c.Where == nil {
 		split = len(c.Options)
 	}
-	writeIndexOptions(buf, c.Options[:split], st)
+	// The partitioning clause follows the option (LOCAL, GLOBAL) that
+	// introduces it, which may lie on either side of the WHERE predicate.
+	part := c.OptionsBeforePartitioning
+	if part > len(c.Options) || (c.Partitioning == nil && len(c.PartitionDefs) == 0) {
+		part = -1
+	}
+	first, rest := c.Options[:split], c.Options[split:]
+	if part >= 0 && part <= split {
+		writeIndexOptions(buf, first[:part], st)
+		writeIndexPartitions(buf, c, st)
+		writeIndexOptions(buf, first[part:], st)
+		part = -1
+	} else {
+		writeIndexOptions(buf, first, st)
+	}
 	if c.Where != nil {
 		buf.WriteString(st.sep())
 		st.writeKw(buf, "WHERE ")
 		st.writeExpr(buf, c.Where)
 	}
-	writeIndexOptions(buf, c.Options[split:], st)
+	if part >= 0 {
+		part -= split
+		writeIndexOptions(buf, rest[:part], st)
+		writeIndexPartitions(buf, c, st)
+		writeIndexOptions(buf, rest[part:], st)
+		return
+	}
+	writeIndexOptions(buf, rest, st)
+}
+
+// writeIndexPartitions writes the Oracle GLOBAL PARTITION BY clause or LOCAL
+// partition list of an index.
+func writeIndexPartitions(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
+	if c.Partitioning != nil {
+		writePartitionBy(buf, c.Partitioning, st)
+	}
+	writePartitionDefinitions(buf, c.PartitionDefs, st)
 }
 
 func writeIndexOptions(buf *bytes.Buffer, opts []TableOption, st DDLStyle) {
 	for i := range opts {
 		name := TableOptionNameText(opts[i].Name)
-		if name == "" {
+		if name == "" || !optionRenderable(&opts[i]) {
 			continue
 		}
 		buf.WriteByte(' ')

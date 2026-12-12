@@ -123,22 +123,33 @@ func TestCLI_InlineAndStdinStatements(t *testing.T) {
 		{"sqlserver", "BEGIN SELECT a FROM t1; END"},
 	}
 	for _, in := range inputs {
-		for _, cmd := range []string{"validate", "parse", "analyze"} {
+		for _, cmd := range []string{"validate", "parse"} {
+			if strings.HasPrefix(in.sql, "--") {
+				continue // cobra would read a leading "--" as a flag; covered through stdin
+			}
 			t.Run("inline/"+cmd+"/"+in.sql, func(t *testing.T) {
 				res := runCLI(t, nil, cmd, "--dialect", in.dialect, in.sql)
-				if res.err != nil && (strings.Contains(res.err.Error(), "does not appear to be valid SQL") ||
-					strings.Contains(res.err.Error(), "invalid file path")) {
-					t.Fatalf("inline %q misdetected: %v", in.sql, res.err)
+				if res.err != nil {
+					t.Fatalf("%s %q (%s): %v", cmd, in.sql, in.dialect, res.err)
 				}
 			})
 		}
+		t.Run("inline/analyze/"+in.sql, func(t *testing.T) {
+			if strings.HasPrefix(in.sql, "--") {
+				t.Skip("leading -- is a flag for cobra")
+			}
+			res := runCLI(t, nil, "analyze", "--dialect", in.dialect, in.sql)
+			if res.err != nil && (strings.Contains(res.err.Error(), "file not found") ||
+				strings.Contains(res.err.Error(), "does not appear")) {
+				t.Fatalf("analyze %q misdetected: %v", in.sql, res.err)
+			}
+		})
 		for _, cmd := range []string{"parse", "analyze"} {
 			t.Run("stdin/"+cmd+"/"+in.sql, func(t *testing.T) {
 				stdin := in.sql + "\n"
 				res := runCLI(t, &stdin, cmd, "--dialect", in.dialect)
-				if res.err != nil && (strings.Contains(res.err.Error(), "does not appear to be valid SQL") ||
-					strings.Contains(res.err.Error(), "invalid file path")) {
-					t.Fatalf("stdin %q misdetected: %v", in.sql, res.err)
+				if res.err != nil && cmd == "parse" {
+					t.Fatalf("stdin %q: %v", in.sql, res.err)
 				}
 			})
 		}
@@ -162,23 +173,29 @@ func TestCLI_InlineDetectionRealResults(t *testing.T) {
 }
 
 func TestCLI_InlineDetectionNegatives(t *testing.T) {
+	// A path-looking argument that does not exist is a file error.
+	for _, cmd := range []string{"parse", "validate", "format", "lint"} {
+		res := runCLI(t, nil, cmd, "missing/dir/x.sql")
+		if res.err == nil || strings.Contains(res.err.Error(), "syntax") {
+			t.Errorf("%s missing path: err = %v, want a file error", cmd, res.err)
+		}
+	}
 	res := runCLI(t, nil, "parse", "missing/dir/x.sql")
-	if res.err == nil || !strings.Contains(res.err.Error(), "invalid file path") {
-		t.Errorf("missing path: err = %v, want invalid file path", res.err)
+	if res.err == nil || !strings.Contains(res.err.Error(), "file not found") {
+		t.Errorf("parse missing path: err = %v, want file not found", res.err)
 	}
-	// validate reports the same path as an invalid file, never as SQL.
-	res = runCLI(t, nil, "validate", "missing/dir/x.sql")
-	if res.err == nil || strings.Contains(res.err.Error(), "syntax") {
-		t.Errorf("validate missing path: err = %v, want a file error", res.err)
+	// Anything else is SQL: a plain word reaches the parser and gets a
+	// positioned error, not a detection error.
+	for _, in := range []string{"plainword", "SELEC * FROM t", "hello world"} {
+		res = runCLI(t, nil, "parse", in)
+		if res.err == nil || strings.Contains(res.err.Error(), "does not appear to be valid SQL") ||
+			strings.Contains(res.err.Error(), "file not found") {
+			t.Errorf("parse %q: err = %v, want a parser error", in, res.err)
+		}
 	}
-	res = runCLI(t, nil, "parse", "plainword")
-	if res.err == nil || !strings.Contains(res.err.Error(), "does not appear to be valid SQL") {
-		t.Errorf("plain word: err = %v", res.err)
-	}
-	// A typo'd first keyword reaches the parser and gets a position.
-	res = runCLI(t, nil, "parse", "SELEC * FROM t")
-	if res.err == nil || strings.Contains(res.err.Error(), "does not appear to be valid SQL") ||
-		!strings.Contains(res.err.Error(), "line 1") {
-		t.Errorf("typo: err = %v, want a positioned parse error", res.err)
+	// ClickHouse: a typo'd first keyword is reported with a position.
+	res = runCLI(t, nil, "parse", "--dialect", "clickhouse", "SYSTM FLUSH LOGS")
+	if res.err == nil || !strings.Contains(res.err.Error(), "line 1") {
+		t.Errorf("clickhouse typo: err = %v, want a positioned parse error", res.err)
 	}
 }

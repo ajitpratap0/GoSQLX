@@ -218,6 +218,13 @@ func (h *Handler) handleDidChangeConfiguration(params json.RawMessage) {
 	}
 
 	d, ok := dialectFromSettings(p.Settings)
+	if ok {
+		if root, isMap := p.Settings.(map[string]any); isMap {
+			if msg := unknownDialectMessage(root["gosqlx"]); msg != "" {
+				h.warnClient(msg)
+			}
+		}
+	}
 	if !ok {
 		h.server.Logger().Printf("workspace/didChangeConfiguration: no gosqlx.dialect setting; keeping %s", h.currentDialect())
 		return

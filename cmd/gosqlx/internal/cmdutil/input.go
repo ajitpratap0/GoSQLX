@@ -24,7 +24,6 @@ import (
 	"syscall"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 	"golang.org/x/term"
 )
 
@@ -84,12 +83,8 @@ func DetectAndReadInput(input string) (*InputResult, error) {
 		}, nil
 	}
 
-	if !LooksLikeSQL(input) && (strings.Contains(input, string(filepath.Separator)) || strings.HasSuffix(strings.ToLower(input), ".sql")) {
-		return nil, fmt.Errorf("invalid file path: %w", statErr)
-	}
-
-	if !LooksLikeSQL(input) {
-		return nil, fmt.Errorf("input does not appear to be valid SQL or a file path: %s", input)
+	if LooksLikePath(input) {
+		return nil, fmt.Errorf("file not found: %s: %w", input, statErr)
 	}
 
 	if len(input) > MaxFileSize {
@@ -113,117 +108,28 @@ func IsValidSQLFileExtension(ext string) bool {
 	}
 }
 
-// bareStatementWords are the statement words that form a complete statement
-// with no arguments. A lone word is only taken for inline SQL when it is one
-// of them (or one of the long-standing SELECT, DESC, ... keywords), so a
-// missing file called "backup" still reports a missing file.
-var bareStatementWords = map[string]bool{
-	"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "CREATE": true,
-	"DROP": true, "ALTER": true, "TRUNCATE": true, "WITH": true, "MERGE": true,
-	"EXPLAIN": true, "ANALYZE": true, "SHOW": true, "DESCRIBE": true, "DESC": true,
-	"COMMIT": true, "ROLLBACK": true, "BEGIN": true, "END": true, "ABORT": true,
-	"VACUUM": true, "CHECKPOINT": true,
+// LooksLikePath reports whether input is a file path (or glob) rather than
+// inline SQL: a single token with no whitespace that contains a path
+// separator or a glob character, or ends in .sql or .txt. Input that starts
+// with a comment or "(" is always SQL. Everything else is inline SQL; the
+// parser reports a positioned error for text that is not SQL.
+func LooksLikePath(input string) bool {
+	s := strings.TrimSpace(input)
+	if s == "" || strings.ContainsAny(s, " \t\r\n\f\v") {
+		return false
+	}
+	if s[0] == '(' || strings.HasPrefix(s, "--") || strings.HasPrefix(s, "/*") {
+		return false
+	}
+	lower := strings.ToLower(s)
+	return strings.ContainsAny(s, "/\\*?[") || strings.ContainsRune(s, filepath.Separator) ||
+		strings.HasSuffix(lower, ".sql") || strings.HasSuffix(lower, ".txt")
 }
 
 // LooksLikeSQL reports whether input is inline SQL rather than a file path.
-// Leading whitespace, comments and "(" are skipped; input is SQL when the
-// first word is one that can start a statement (parser.IsStatementStartWord:
-// the parser's own statement table, so COMMIT, GRANT, CALL, DO, COPY, SET,
-// VALUES, SYSTEM, ... count too) and is not glued to a path character, as in
-// "set/x.sql". A lone word counts only if it is a complete statement on its
-// own. A word one edit away from a statement word followed by more text
-// ("SELEC * FROM t") is also SQL, so the typo reaches the parser and gets a
-// positioned error instead of "does not appear to be valid SQL".
+// It is the inverse of LooksLikePath for non-empty input.
 func LooksLikeSQL(input string) bool {
-	rest := skipSQLNoise(input)
-	n := 0
-	for n < len(rest) && isSQLWordByte(rest[n]) {
-		n++
-	}
-	if n == 0 {
-		return false
-	}
-	word := strings.ToUpper(rest[:n])
-	if n < len(rest) && strings.IndexByte("/\\.~", rest[n]) >= 0 {
-		return false
-	}
-	tail := strings.TrimSpace(rest[n:])
-	if parser.IsStatementStartWord(word) {
-		return tail != "" || bareStatementWords[word]
-	}
-	if tail == "" || n == len(rest) || len(word) < 4 || !isLetters(word) {
-		return false
-	}
-	for _, w := range parser.StatementStartWords() {
-		if len(w) >= 4 && oneEditApart(word, w) {
-			return true
-		}
-	}
-	return false
-}
-
-// skipSQLNoise returns s without leading whitespace, "--" and "/* */"
-// comments and "(".
-func skipSQLNoise(s string) string {
-	for {
-		s = strings.TrimLeft(s, " \t\r\n\f\v(")
-		switch {
-		case strings.HasPrefix(s, "--"):
-			i := strings.IndexByte(s, '\n')
-			if i < 0 {
-				return ""
-			}
-			s = s[i+1:]
-		case strings.HasPrefix(s, "/*"):
-			i := strings.Index(s[2:], "*/")
-			if i < 0 {
-				return ""
-			}
-			s = s[2+i+2:]
-		default:
-			return s
-		}
-	}
-}
-
-func isSQLWordByte(c byte) bool {
-	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-func isLetters(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < 'A' || s[i] > 'Z' {
-			return false
-		}
-	}
-	return true
-}
-
-// oneEditApart reports whether a and b differ by one substitution, insertion,
-// deletion or swap of two adjacent letters.
-func oneEditApart(a, b string) bool {
-	if a == b {
-		return false
-	}
-	la, lb := len(a), len(b)
-	if la-lb > 1 || lb-la > 1 {
-		return false
-	}
-	i := 0
-	for i < la && i < lb && a[i] == b[i] {
-		i++
-	}
-	switch {
-	case la == lb:
-		if a[i+1:] == b[i+1:] {
-			return true
-		}
-		return i+1 < la && a[i] == b[i+1] && a[i+1] == b[i] && a[i+2:] == b[i+2:]
-	case la > lb:
-		return a[i+1:] == b[i:]
-	default:
-		return a[i:] == b[i+1:]
-	}
+	return strings.TrimSpace(input) != "" && !LooksLikePath(input)
 }
 
 // ExpandFileArgs expands file arguments, handling directories and wildcards.

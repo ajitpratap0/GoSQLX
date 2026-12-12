@@ -4,3 +4,5 @@
   - `--dialect` help text and error messages list the aliases; the root help lists all 11 dialects.
   - WASM: an unknown dialect name (for example `gosqlxValidate(sql, "mysq")`) now returns an error instead of silently using the generic dialect. Highlighting still falls back to the default keyword set.
   - `gosqlx validate --list-dialects` now also prints the aliases, after the 11 dialect names, as `# alias pg = postgresql` comment lines.
+  - MCP `validate_sql` and `parse_sql` resolve names the same way and return an error result listing the valid names for an unknown dialect (before: `validate_sql` returned `valid: false`). The LSP server shows a `window/showMessage` warning for an unknown `dialect` in initializationOptions or configuration and falls back to generic.
+  - The C binding and Python accept the same casing and aliases; `pygosqlx.validate(sql, dialect="MySQL")` no longer raises `UnsupportedDialectError`.

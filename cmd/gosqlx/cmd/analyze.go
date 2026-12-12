@@ -188,7 +188,7 @@ func analyzeFromStdin(cmd *cobra.Command) error {
 	analyzer := NewAnalyzer(outWriter, cmd.ErrOrStderr(), opts)
 
 	// Analyze the stdin content: always SQL, never a file path
-	result, err := analyzer.AnalyzeContent(content)
+	result, err := analyzer.AnalyzeContent(bytes.TrimSpace(content))
 	if err != nil {
 		return err
 	}

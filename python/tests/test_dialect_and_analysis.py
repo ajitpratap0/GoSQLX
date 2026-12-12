@@ -262,7 +262,7 @@ class TestDialectArgument:
         assert "TOP" in pygosqlx.format(SQLSERVER_SQL, dialect="sqlserver").upper()
 
     @pytest.mark.parametrize("name,call", DIALECT_CALLS)
-    @pytest.mark.parametrize("dialect", ["fakesql", "MySQL", "postgres"])
+    @pytest.mark.parametrize("dialect", ["fakesql", "oracle11", "postgresql;"])
     def test_unknown_dialect_raises(self, name, call, dialect):
         with pytest.raises(UnsupportedDialectError) as exc_info:
             call("SELECT 1", dialect)
@@ -392,7 +392,7 @@ class TestTranspile:
         assert out.upper().startswith("SELECT")
 
     @pytest.mark.parametrize(
-        "src,dst", [("fakesql", "mysql"), ("mysql", "postgres"), ("", "mysql")]
+        "src,dst", [("fakesql", "mysql"), ("mysql", "postgres15"), ("", "mysql")]
     )
     def test_bad_dialects(self, src, dst):
         with pytest.raises(UnsupportedDialectError):
@@ -435,3 +435,19 @@ class TestNewFunctionsThreadSafety:
         for t in threads:
             t.join()
         assert errors == []
+
+
+@requires_lib
+class TestDialectAliases:
+    """The C binding resolves names like the CLI: any casing, plus aliases."""
+
+    @pytest.mark.parametrize(
+        "name",
+        ["mssql", "MSSQL", "tsql", "sql-server", "pg", "postgres", "PostgreSQL", "sqlite3", " mysql "],
+    )
+    def test_alias_accepted(self, name):
+        assert pygosqlx.validate("SELECT 1", dialect=name)
+
+    def test_unknown_dialect_still_rejected(self):
+        with pytest.raises(UnsupportedDialectError):
+            pygosqlx.validate("SELECT 1", dialect="nosuchdb")

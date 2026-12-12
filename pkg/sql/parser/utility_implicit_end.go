@@ -24,8 +24,6 @@
 package parser
 
 import (
-	"sort"
-
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
@@ -54,86 +52,6 @@ var implicitStartWords = map[string]bool{
 	"WHILE": true, "BEGIN": true, "PRINT": true, "THROW": true, "RAISERROR": true,
 	"WAITFOR": true, "RETURN": true, "USE": true, "DBCC": true, "COMMIT": true,
 	"ROLLBACK": true, "GRANT": true, "REVOKE": true, "DENY": true,
-}
-
-// typedStatementWords are the words parseStatement dispatches to a typed
-// statement parser (or, for PRAGMA and the Snowflake stage commands, to a
-// dialect-specific one) before the utility statements are considered.
-var typedStatementWords = map[string]bool{
-	"SELECT": true, "WITH": true, "VALUES": true, "INSERT": true, "UPDATE": true,
-	"DELETE": true, "MERGE": true, "CREATE": true, "ALTER": true, "DROP": true,
-	"REFRESH": true, "TRUNCATE": true, "SHOW": true, "DESCRIBE": true,
-	"EXPLAIN": true, "DESC": true, "REPLACE": true, "PRAGMA": true,
-	"PUT": true, "GET": true, "LIST": true, "REMOVE": true, "LS": true,
-}
-
-// utilityStatementWords are the words parseUtilityStatement dispatches on
-// (see its switch), in any dialect: whether a given dialect accepts one is
-// decided by the parser, which reports the ones it does not have.
-var utilityStatementWords = map[string]bool{
-	"BEGIN": true, "START": true, "COMMIT": true, "ROLLBACK": true,
-	"SAVEPOINT": true, "ABORT": true, "RELEASE": true, "SAVE": true, "END": true,
-	"SET": true, "USE": true, "CALL": true, "ANALYZE": true, "COMMENT": true,
-	"IF": true, "WHILE": true, "PRINT": true, "THROW": true, "RAISERROR": true,
-	"DENY": true, "WAITFOR": true, "DBCC": true, "BULK": true, "EXEC": true,
-	"RETURN": true, "REVERT": true, "OPEN": true, "FETCH": true, "CLOSE": true,
-	"BREAK": true, "CONTINUE": true, "GOTO": true, "EXISTS": true,
-	"GRANT": true, "REVOKE": true, "COPY": true, "DO": true, "LOAD": true,
-	"VACUUM": true, "LISTEN": true, "UNLISTEN": true, "NOTIFY": true,
-	"LOCK": true, "UNLOCK": true, "KILL": true, "FLUSH": true, "OPTIMIZE": true,
-	"CHECK": true, "REPAIR": true, "CHECKSUM": true, "PREPARE": true,
-	"EXECUTE": true, "DEALLOCATE": true, "DECLARE": true, "RENAME": true,
-	"REINDEX": true, "CLUSTER": true, "CHECKPOINT": true, "DISCARD": true,
-	"RESET": true, "XA": true, "BACKUP": true, "FLASHBACK": true, "PURGE": true,
-	"UNDROP": true, "EXCHANGE": true, "SYSTEM": true, "ATTACH": true,
-	"DETACH": true, "HANDLER": true, "INSTALL": true, "UNINSTALL": true,
-	"TABLE": true,
-}
-
-// IsStatementStartWord reports whether word (matched case-insensitively) can
-// begin a statement in at least one supported dialect. The CLI uses it to
-// tell inline SQL from a file path; a word for which it is false never
-// parses as a statement. It is derived from the parser's own dispatch
-// tables, so a statement the parser learns is recognised without a second
-// list.
-func IsStatementStartWord(word string) bool {
-	if len(word) == 0 || len(word) > 16 {
-		return false
-	}
-	var buf [16]byte
-	for i := 0; i < len(word); i++ {
-		c := word[i]
-		if c >= 'a' && c <= 'z' {
-			c -= 'a' - 'A'
-		}
-		buf[i] = c
-	}
-	return inStatementStartTables(string(buf[:len(word)]))
-}
-
-// inStatementStartTables reports whether the upper-case word is in any of the
-// statement-start tables.
-func inStatementStartTables(up string) bool {
-	return typedStatementWords[up] || utilityStatementWords[up] || implicitStartWords[up] ||
-		tsqlCursorFlowWords[up] || lineEndLeaders[up]
-}
-
-// StatementStartWords returns, sorted and upper-cased, every word for which
-// IsStatementStartWord reports true.
-func StatementStartWords() []string {
-	seen := make(map[string]bool)
-	for _, m := range []map[string]bool{typedStatementWords, utilityStatementWords,
-		implicitStartWords, tsqlCursorFlowWords, lineEndLeaders} {
-		for w := range m {
-			seen[w] = true
-		}
-	}
-	words := make([]string, 0, len(seen))
-	for w := range seen {
-		words = append(words, w)
-	}
-	sort.Strings(words)
-	return words
 }
 
 // tsqlCursorFlowWords begin the T-SQL cursor and flow-control statements

@@ -237,7 +237,7 @@ func (v *Validator) validateFile(filename string) output.FileValidationResult {
 			return result
 		}
 		// Map file path errors to "file access validation failed" for consistency
-		if strings.Contains(err.Error(), "invalid file path") || strings.Contains(err.Error(), "security validation failed") {
+		if strings.Contains(err.Error(), "file not found") || strings.Contains(err.Error(), "security validation failed") {
 			result.Error = fmt.Errorf("file access validation failed: %w", err)
 		} else {
 			result.Error = fmt.Errorf("input processing failed: %w", err)
@@ -415,7 +415,7 @@ func (v *Validator) expandFileArgs(args []string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-		} else if !looksLikeSQL(arg) && (strings.Contains(arg, "*") || strings.Contains(arg, "?") || strings.Contains(arg, "[")) {
+		} else if looksLikePath(arg) && (strings.Contains(arg, "*") || strings.Contains(arg, "?") || strings.Contains(arg, "[")) {
 			// Only treat as glob pattern if it doesn't look like SQL
 			// This prevents "SELECT * FROM" from being treated as a glob pattern
 			matches, err := filepath.Glob(arg)

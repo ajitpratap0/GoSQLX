@@ -74,7 +74,7 @@ func TestLooksLikeSQL(t *testing.T) {
 	}{
 		{"SELECT * FROM t", true},
 		{"INSERT INTO t VALUES (1)", true},
-		{"hello world", false},
+		{"hello world", true},
 		{"", false},
 		{"CREATE TABLE t (id INT)", true},
 	}
@@ -117,45 +117,16 @@ func TestLooksLikeSQLAnyStatement(t *testing.T) {
 		input string
 		want  bool
 	}{
-		{"COMMIT;", true},
-		{"commit", true},
-		{"BEGIN", true},
-		{"BEGIN; SELECT 1; COMMIT", true},
-		{"GRANT SELECT ON t TO ROLE r;", true},
-		{"CALL p(1, 'x')", true},
-		{"DO $$ BEGIN END $$", true},
-		{"COPY t FROM STDIN", true},
-		{"SET search_path = a", true},
-		{"VALUES (1), (2)", true},
-		{"TABLE t", true},
-		{"SAVEPOINT s", true},
-		{"FETCH NEXT FROM c", true},
-		{"SYSTEM FLUSH LOGS", true},
-		{"OPTIMIZE TABLE t", true},
-		{"VACUUM t", true},
-		{"USE db", true},
-		{"EXECUTE IMMEDIATE 'select 1'", true},
-		{"(SELECT 1) UNION (SELECT 2)", true},
-		{"((SELECT 1))", true},
-		{"-- c\nSELECT 1", true},
-		{"/* c */ SELECT 1", true},
-		{"/* a */ -- b\n (SELECT 1)", true},
-		{"SELEC * FROM t", true},
-		{"selct 1", true},
-		{"SELECT", true},
-		{"VACUUM", true},
-		// not SQL
-		{"backup", false},
-		{"set/x.sql", false},
-		{"select.sql", false},
-		{"missing/dir/x.sql", false},
-		{"hello world", false},
-		{"just some random text that is not SQL", false},
-		{"-- only a comment", false},
-		{"/* unterminated", false},
-		{"(", false},
-		{"", false},
-		{"x.sql", false},
+		{"COMMIT;", true}, {"commit", true}, {"BEGIN", true}, {"BEGIN; SELECT 1; COMMIT", true},
+		{"GRANT SELECT ON t TO ROLE r;", true}, {"CALL p(1, 'x')", true},
+		{"DO $$ BEGIN END $$", true}, {"COPY t FROM STDIN", true}, {"SET search_path = a", true},
+		{"VALUES (1), (2)", true}, {"SYSTEM FLUSH LOGS", true}, {"(SELECT 1) UNION (SELECT 2)", true},
+		{"((SELECT 1))", true}, {"-- c\nSELECT 1", true}, {"/* c */ SELECT 1", true},
+		{"SELEC * FROM t", true}, {"hello world", true}, {"SELECT", true}, {"backup", true},
+		{"SELECT 1 UNION/**/SELECT 2", true}, {"-- only a comment", true},
+		// paths and globs
+		{"missing/dir/x.sql", false}, {"x.sql", false}, {"q.TXT", false}, {"/path/to/file", false},
+		{"set/x.sql", false}, {"*.sql", false}, {"", false}, {"  ", false},
 	}
 	for _, tt := range tests {
 		if got := LooksLikeSQL(tt.input); got != tt.want {
@@ -165,11 +136,11 @@ func TestLooksLikeSQLAnyStatement(t *testing.T) {
 }
 
 func TestDetectAndReadInputPathErrors(t *testing.T) {
-	if _, err := DetectAndReadInput("missing/dir/x.sql"); err == nil || !strings.Contains(err.Error(), "invalid file path") {
-		t.Errorf("missing/dir/x.sql: err = %v, want invalid file path", err)
+	if _, err := DetectAndReadInput("missing/dir/x.sql"); err == nil || !strings.Contains(err.Error(), "file not found") {
+		t.Errorf("missing/dir/x.sql: err = %v, want file not found", err)
 	}
-	if _, err := DetectAndReadInput("plainword"); err == nil || !strings.Contains(err.Error(), "does not appear to be valid SQL") {
-		t.Errorf("plainword: err = %v, want not-SQL error", err)
+	if res, err := DetectAndReadInput("plainword"); err != nil || res.Type != InputTypeSQL {
+		t.Errorf("plainword is SQL for the parser to judge: res = %+v err = %v", res, err)
 	}
 	if res, err := DetectAndReadInput("COMMIT;"); err != nil || res.Type != InputTypeSQL {
 		t.Errorf("COMMIT;: res = %+v err = %v", res, err)

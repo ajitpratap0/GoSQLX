@@ -776,7 +776,7 @@ echo "SELECT 1" | gosqlx highlight
 gosqlx highlight < query.sql
 ```
 
-An inline query is detected by the same rules as the other commands (see [Input Methods](#input-methods)). A query containing `/`, such as one with a block comment, is treated as a file path, so pipe such SQL on stdin instead. Files larger than 10 MB are rejected.
+An inline query is detected by the same rules as the other commands (see [Input Methods](#input-methods)). Files larger than 10 MB are rejected.
 
 ---
 
@@ -1176,7 +1176,10 @@ gosqlx validate -r ./queries/
 gosqlx validate "SELECT * FROM users"
 gosqlx format "SELECT * FROM users WHERE id = 1"
 gosqlx analyze "SELECT COUNT(*) FROM orders"
+gosqlx validate --dialect postgresql "CALL p(1, 'x')"   # any statement: COMMIT, GRANT, SET, COPY, VALUES, ...
 ```
+
+An argument is a file when it exists. An argument with no whitespace that contains a path separator or glob character, or ends in `.sql` or `.txt`, is taken for a path, and if it does not exist the command fails with `file not found`. Every other argument is parsed as SQL, so the parser reports misspelled keywords (`SELEC * FROM t`) with a position. Stdin is always SQL.
 
 ### Stdin/Pipeline
 

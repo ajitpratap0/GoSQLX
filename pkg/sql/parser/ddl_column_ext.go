@@ -221,7 +221,7 @@ func (p *Parser) parseColumnType() (string, error) {
 			p.advance()
 			prev, argsLast = "ARRAY", false
 			continue
-		case p.typeWordFollows(prev, first):
+		case p.typeWordFollows(prev, first), !argsLast && p.sqliteTypeWord():
 			typ += " " + p.currentToken.Token.Value
 			prev = strings.ToUpper(p.currentToken.Token.Value)
 			argsLast = false
@@ -230,6 +230,17 @@ func (p *Parser) parseColumnType() (string, error) {
 		}
 		return typ, nil
 	}
+}
+
+// sqliteTypeWord reports whether the current token is one more word of a
+// SQLite type name. SQLite's type-affinity grammar accepts any sequence of
+// identifiers as the type ("name" in a column definition), optionally
+// followed by (n[, m]); this also covers names such as UNSIGNED BIG INT,
+// VARYING CHARACTER and NATIVE CHARACTER that no fixed list can complete.
+// GENERATED starts a generated-column clause, never a type word.
+func (p *Parser) sqliteTypeWord() bool {
+	return p.dialectTyped == dialect.SQLite && p.isType(models.TokenTypeIdentifier) &&
+		!p.isQuotedIdentifierToken() && !p.isUnquotedWord("GENERATED")
 }
 
 // parseArraySuffix consumes one "[]" or "[n]" and returns it. ok is false,

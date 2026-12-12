@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
@@ -79,8 +80,8 @@ Exit Codes:
   1 - Violations found, or the SQL has a syntax error. With --auto-fix the
       result is judged after the fixes are applied.
 
-Input with no statements (empty, whitespace or only comments) is not a syntax
-error.`,
+Input with no statements (empty, whitespace, only comments or only ";") is not a
+syntax error. The dialect defaults to validate.dialect from .gosqlx.yml.`,
 	Args: cobra.MinimumNArgs(0),
 	RunE: lintRun,
 }
@@ -94,6 +95,18 @@ func lintRun(cmd *cobra.Command, args []string) error {
 	}
 	if err := rejectGlobalFormat(cmd); err != nil {
 		return err
+	}
+
+	// Load .gosqlx.yml like the other commands: a broken file is an error and
+	// validate.dialect is the default dialect unless --dialect is given.
+	cfg, err := config.LoadDefault()
+	if err != nil {
+		return err
+	}
+	if !cmd.Flags().Changed("dialect") && cfg.Validation.Dialect != "" {
+		saved := lintDialect
+		lintDialect = canonicalDialect(cfg.Validation.Dialect)
+		defer func() { lintDialect = saved }()
 	}
 
 	// Handle stdin input

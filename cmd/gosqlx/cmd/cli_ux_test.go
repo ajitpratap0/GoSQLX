@@ -284,3 +284,61 @@ func TestWatchColoursOnlyOnTerminals(t *testing.T) {
 		t.Error("NO_COLOR must disable colour")
 	}
 }
+
+func TestCLI_NoStatementInputIsValidEverywhere(t *testing.T) {
+	for _, content := range []string{"", "  \n", "-- c\n", ";", " ; ;\n"} {
+		path := writeTemp(t, "none.sql", content)
+		for _, cmd := range []string{"validate", "parse", "format"} {
+			res := runCLI(t, nil, cmd, path)
+			if res.err != nil {
+				t.Errorf("%s %q: %v\n%s%s", cmd, content, res.err, res.stdout, res.stderr)
+			}
+		}
+		if strings.Contains(content, ";") {
+			if res := runCLI(t, nil, "lint", path); res.err != nil && strings.Contains(res.err.Error(), "invalid SQL") {
+				t.Errorf("lint %q: %v", content, res.err)
+			}
+		}
+	}
+	for _, cmd := range []string{"validate", "parse", "format"} {
+		if res := runCLI(t, new(";\n"), cmd); res.err != nil {
+			t.Errorf("%s of stdin ';': %v", cmd, res.err)
+		}
+	}
+}
+
+func TestCLI_LintLoadsConfig(t *testing.T) {
+	dir := t.TempDir()
+	writeIn(t, dir, ".gosqlx.yml", "format:\n  indent: 99\n")
+	inDir(t, dir)
+	for _, args := range [][]string{{"lint", "select 1"}, {"lint", "-"}} {
+		var stdin *string
+		if args[1] == "-" {
+			stdin = new("select 1\n")
+		}
+		res := runCLI(t, stdin, args...)
+		if res.err == nil || !strings.Contains(res.err.Error(), ".gosqlx.yml") {
+			t.Errorf("%v: err = %v, want an error naming .gosqlx.yml", args, res.err)
+		}
+	}
+}
+
+func TestCLI_ConfiguredDialectAppliesToLintAndInlineValidate(t *testing.T) {
+	const top = "SELECT TOP 5 * FROM t"
+	dir := t.TempDir()
+	inDir(t, dir)
+	if res := runCLI(t, nil, "validate", top); res.err == nil {
+		t.Fatal("validate of T-SQL TOP without a dialect should fail")
+	}
+	writeIn(t, dir, ".gosqlx.yml", "validate:\n  dialect: sqlserver\n")
+	if res := runCLI(t, nil, "validate", top); res.err != nil {
+		t.Errorf("validate inline with validate.dialect=sqlserver: %v", res.err)
+	}
+	if res := runCLI(t, nil, "lint", top); res.err != nil && strings.Contains(res.err.Error(), "invalid SQL") {
+		t.Errorf("lint inline with validate.dialect=sqlserver: %v", res.err)
+	}
+	// An explicit --dialect wins over the configuration.
+	if res := runCLI(t, nil, "validate", "--dialect", "postgresql", top); res.err == nil {
+		t.Error("--dialect postgresql should override the configured dialect")
+	}
+}

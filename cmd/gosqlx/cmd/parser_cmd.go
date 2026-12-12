@@ -72,7 +72,8 @@ func (p *Parser) Parse(input string) (*ParserResult, error) {
 	inputResult, err := DetectAndReadInput(input)
 	if err != nil {
 		if errors.Is(err, ErrEmptyFile) {
-			err = errNoStatements
+			// An empty file is valid input with zero statements.
+			return p.ParseContent(nil)
 		}
 		result.Error = fmt.Errorf("input processing failed: %w", err)
 		return result, result.Error
@@ -108,9 +109,11 @@ func (p *Parser) ParseContent(content []byte) (*ParserResult, error) {
 		return result, nil
 	}
 
+	// Empty, whitespace-only, comment-only and lone-';' input is valid and
+	// has zero statements: report an empty AST rather than an error.
 	if !hasStatementTokens(tokens) {
-		result.Error = errNoStatements
-		return result, result.Error
+		result.AST = ast.NewAST()
+		return result, nil
 	}
 
 	// Parse to AST with proper error handling for memory management

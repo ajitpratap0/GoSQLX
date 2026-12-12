@@ -280,10 +280,10 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 }
 
 // hasStatementTokens reports whether tokens holds anything besides the
-// end-of-input marker.
+// end-of-input marker and statement terminators (a lone ";" is no statement).
 func hasStatementTokens(tokens []models.TokenWithSpan) bool {
 	for i := range tokens {
-		if tokens[i].Token.Type != models.TokenTypeEOF {
+		if t := tokens[i].Token.Type; t != models.TokenTypeEOF && t != models.TokenTypeSemicolon {
 			return true
 		}
 	}

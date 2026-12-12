@@ -326,18 +326,22 @@ func validationFailed(err error) error {
 // validateInlineSQL validates inline SQL passed as a command argument.
 // Uses Validate(), which parses SQL and releases the resulting AST (#274).
 func validateInlineSQL(cmd *cobra.Command, sql string) error {
-	// The inline path does not apply configuration values, but a configuration
-	// file that is broken is still reported, as for every other input.
-	if _, err := config.LoadDefault(); err != nil {
+	// A broken configuration file is reported, as for every other input, and
+	// the configured dialect applies unless --dialect is given.
+	cfg, err := config.LoadDefault()
+	if err != nil {
 		return err
+	}
+	dialect := validateDialect
+	if !cmd.Flags().Changed("dialect") && cfg.Validation.Dialect != "" {
+		dialect = canonicalDialect(cfg.Validation.Dialect)
 	}
 	if validateOutputFormat == OutputFormatJSON || validateOutputFormat == OutputFormatSARIF {
 		// A machine-readable report needs the full result, not only syntax validity.
 		return validateContent(cmd, inlineDisplayName, []byte(sql))
 	}
-	var err error
-	if validateDialect != "" {
-		err = parser.ValidateWithDialect(sql, keywords.SQLDialect(validateDialect))
+	if dialect != "" {
+		err = parser.ValidateWithDialect(sql, keywords.SQLDialect(dialect))
 	} else {
 		err = parser.Validate(sql)
 	}

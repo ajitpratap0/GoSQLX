@@ -30,8 +30,9 @@ import (
 // is treated the same way whichever command reads it.
 //
 // Input with no statements (empty, whitespace only or only comments):
-//   - validate, lint and format succeed: there is nothing wrong to report.
-//   - parse, analyze and optimize need a statement to work on and fail with
+//   - validate, parse, lint and format succeed with zero statements: there is
+//     nothing wrong to report (empty, whitespace, comments, lone ";").
+//   - analyze and optimize need a statement to work on and fail with
 //     ErrNoStatements.
 //
 // Input files: a path is read only when internal/validate.ValidateInputFile
@@ -43,10 +44,10 @@ import (
 var ErrNoStatements = errors.New("no SQL statements found (input is empty or contains only comments)")
 
 // HasStatementTokens reports whether tokens holds anything besides the
-// end-of-input marker.
+// end-of-input marker and statement terminators (a lone ";" is no statement).
 func HasStatementTokens(tokens []models.TokenWithSpan) bool {
 	for i := range tokens {
-		if tokens[i].Token.Type != models.TokenTypeEOF {
+		if t := tokens[i].Token.Type; t != models.TokenTypeEOF && t != models.TokenTypeSemicolon {
 			return true
 		}
 	}

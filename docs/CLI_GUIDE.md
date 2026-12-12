@@ -183,7 +183,10 @@ cat query.sql | gosqlx validate && echo "Valid SQL"
 `validate --quiet` (or `--check`) still exits 1 on validation failure, without
 printing the failure to stdout or stderr.
 
-Input with no statements (empty, whitespace only, or only comments) is valid.
+Input with no statements (empty, whitespace only, only comments, or only `;`) is valid
+for `validate`, `parse`, `lint` and `format`; `parse` prints an empty statement list.
+`analyze` and `optimize` need a statement and report `no SQL statements found`.
+Inline SQL uses the dialect from `validate.dialect` in `.gosqlx.yml` unless `--dialect` is given.
 A file that fails as a whole is checked again statement by statement, so
 scripts that use the T-SQL `GO` batch separator or the MySQL `DELIMITER`
 directive validate, and a file over the tokenizer's 1,000,000 token limit
@@ -619,7 +622,8 @@ gosqlx lint -
 > SQL that does not tokenize or parse is reported as a syntax error and also exits 1; the style
 > rules that need no parse tree still report their violations. With `--auto-fix` the exit code
 > reflects what is left after the fixes. An empty or comment-only file, and comment-only stdin,
-> has no violations and exits 0.
+> has no violations and exits 0. `lint` reads `.gosqlx.yml` like the other commands: a broken file
+> is an error, and `validate.dialect` is the default dialect unless `--dialect` is given.
 
 ```bash
 echo 'SELEC 1' | gosqlx lint

@@ -14,8 +14,10 @@ import (
 // The END that closes the body is found once, and the body's statements are
 // parsed in a token view that ends just before it, so a utility leaf cannot
 // consume its parent's END. Both are linear in the body's length.
-func (p *Parser) parseTSQLBody(terminator string) ([]ast.Statement, error) {
-	closeAt := p.tsqlBodyClose(p.currentPos)
+//
+// opener is the index of the BEGIN that opens the body.
+func (p *Parser) parseTSQLBody(terminator string, opener int) ([]ast.Statement, error) {
+	closeAt := p.tsqlBodyClose(p.currentPos, opener)
 	restore := p.limitTokenView(closeAt)
 	body, err := p.parseTSQLBodyStatements(terminator, closeAt)
 	restore()
@@ -63,8 +65,24 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 			}
 			p.seek(end)
 		}
-		body = append(body, stmt)
+		body = append(body, p.tsqlBodyLabel(start, stmt))
 	}
+}
+
+// tsqlBodyLabel types a label (name:) read inside a block as a
+// *ast.LabelStatement, so that it renders as "name:" and not as a statement
+// that needs a terminator. Top-level labels stay verbatim utility statements.
+func (p *Parser) tsqlBodyLabel(start int, stmt ast.Statement) ast.Statement {
+	util, ok := stmt.(*ast.UtilityStatement)
+	if !ok || util.Kind != "LABEL" || !p.isTSQLLabelAt(start) {
+		return stmt
+	}
+	label := &ast.LabelStatement{
+		StmtSpan: ast.StmtSpan{Pos: util.Pos, End: p.tokens[start+1].End},
+		Name:     p.tokens[start].Token.Value,
+	}
+	ast.ReleaseStatements([]ast.Statement{stmt})
+	return label
 }
 
 // limitTokenView hides the tokens from index limit on, replacing the token
@@ -98,7 +116,13 @@ func (p *Parser) limitTokenView(limit int) (restore func()) {
 
 // tsqlBodyClose returns the index of the END that closes the body starting
 // at start (EOF or a batch separator if there is none).
-func (p *Parser) tsqlBodyClose(start int) int {
+//
+// The scan of an enclosing body already matched every BEGIN ... END inside it
+// (see tsqlNestState), so a nested body does not rescan its subtree.
+func (p *Parser) tsqlBodyClose(start, opener int) int {
+	if end, ok := p.tsqlNest.closeOf(opener); ok {
+		return end
+	}
 	return p.tsqlScanEnd(start, scanBodyClose)
 }
 
@@ -118,7 +142,12 @@ const (
 
 func (p *Parser) tsqlScanEnd(start int, mode tsqlScanMode) int {
 	failed := mode == scanFailedLeaf
+	record := mode == scanBodyClose && p.tsqlNest.active
+	if record {
+		p.tsqlNest.stack = p.tsqlNest.stack[:0]
+	}
 	paren, cases := 0, 0
+	net := 0 // parentheses opened minus closed, without clamping at zero
 	blk := p.newBlockScan()
 	policy := p.implicitEndPolicy(start)
 	conditional := p.utilityWord(start) == "IF" || p.utilityWord(start) == "WHILE"
@@ -162,14 +191,32 @@ func (p *Parser) tsqlScanEnd(start int, mode tsqlScanMode) int {
 		switch typ {
 		case models.TokenTypeLParen:
 			paren++
+			net++
 		case models.TokenTypeRParen:
 			if paren > 0 {
 				paren--
 			}
+			net--
+			if record {
+				p.tsqlNest.parenDipped(net)
+			}
 		}
 		// CASE outside a block is tracked above; inside it blockScan owns it.
 		if cases == 0 {
+			depth := blk.depth
+			at := i
 			i = blk.token(p, i)
+			if record && blk.depth != depth {
+				if blk.depth > depth {
+					begin := -1
+					if p.utilityWord(at) == "BEGIN" {
+						begin = at
+					}
+					p.tsqlNest.opened(begin, net)
+				} else {
+					p.tsqlNest.closed(at, net)
+				}
+			}
 		}
 	}
 	return len(p.tokens)

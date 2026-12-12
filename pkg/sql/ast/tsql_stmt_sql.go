@@ -27,7 +27,7 @@ func writeTSQLNested(buf *bytes.Buffer, stmt Statement) bool {
 		return false
 	}
 	buf.WriteString(text)
-	if _, label := stmt.(*LabelStatement); label {
+	if isTSQLLabel(stmt) {
 		// A label (name:) is not a statement of its own; a ';' after it
 		// would be an empty statement.
 		return true
@@ -38,6 +38,18 @@ func writeTSQLNested(buf *bytes.Buffer, stmt Statement) bool {
 	}
 	buf.WriteByte(';')
 	return true
+}
+
+// isTSQLLabel reports whether stmt is a label: a typed LabelStatement, or the
+// verbatim utility form of kind LABEL that older ASTs carry inside blocks.
+func isTSQLLabel(stmt Statement) bool {
+	switch t := stmt.(type) {
+	case *LabelStatement:
+		return true
+	case *UtilityStatement:
+		return t != nil && t.Kind == "LABEL"
+	}
+	return false
 }
 
 func writeTSQLBody(buf *bytes.Buffer, body []Statement) {

@@ -119,7 +119,11 @@ func (r *ColumnAlignmentRule) checkTokens(ctx *linter.Context) []linter.Violatio
 	}
 	toks := ctx.Tokens
 	for i := range toks {
-		if toks[i].Token.Type != models.TokenTypeSelect || !selects[toks[i].Start] {
+		if toks[i].Token.Type != models.TokenTypeSelect {
+			continue
+		}
+		// A parenthesised statement "(SELECT ...)" records the "(" position.
+		if !selects[toks[i].Start] && !(i > 0 && toks[i-1].Token.Type == models.TokenTypeLParen && selects[toks[i-1].Start]) {
 			continue
 		}
 		selectLine := toks[i].Start.Line

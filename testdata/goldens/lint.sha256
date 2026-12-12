@@ -172,11 +172,11 @@ realworld/clickhouse/02_reporting.sql 31 a170ee89c82b1050 fb9e5b367a186f0f
 realworld/clickhouse/03_ddl_migrations.sql 47 96b856ddb1031b5f 47a53b2848872bff
 realworld/clickhouse/04_window_analytics.sql 31 97205e995b90bc0d 42b0f8e8f60f78ca
 realworld/clickhouse/05_dialect_specific.sql 72 0a638e9796431358 44b3021b54db735f
-realworld/clickhouse/06_materialized_views.sql 36 65893d293682716f 821d2154fdc1f59d
+realworld/clickhouse/06_materialized_views.sql 36 c7c3a4d98af09ed5 821d2154fdc1f59d
 realworld/clickhouse/07_observability.sql 46 d235f050e8dc0fe3 68672591b69c8617
 realworld/clickhouse/08_etl_pipelines.sql 40 9a30b4919dcb1436 fa680977b618dd76
 realworld/clickhouse/09_deep_nesting.sql 36 779f49ddaf49522d b6897fbf0196d521
-realworld/clickhouse/10_misc_real.sql 28 d495effa4973bd87 70d0594bb6353c38
+realworld/clickhouse/10_misc_real.sql 28 9312045730b7c4b9 70d0594bb6353c38
 realworld/clickhouse/90_review_gaps.sql 2 10e4e00c0edd7786 07cd5c5308a4826b
 realworld/mariadb/01_app_crud.sql 35 1804a8bb18873058 86e8fc9749170167
 realworld/mariadb/02_reporting.sql 45 985d83be9fc48e8a e03ab0fb453ad5f9

@@ -95,6 +95,30 @@ func TestKeywordCaseTokenAware(t *testing.T) {
 			wantFixed: "SELECT range(1, 2), nullIf(a, b), table, partition, rows FROM system.parts WHERE `table` = 'x' AND rows > 5 ORDER BY partition",
 		},
 		{
+			name: "clickhouse non-reserved words used as columns", dialect: "clickhouse", style: keywords.CaseUpper,
+			sql:       "select offset, values, set, end, left from t order by offset",
+			wantWords: []string{"select", "from", "order", "by"},
+			wantFixed: "SELECT offset, values, set, end, left FROM t ORDER BY offset",
+		},
+		{
+			name: "clickhouse engine and index type names", dialect: "clickhouse", style: keywords.CaseUpper,
+			sql:       "create table t (a UInt8, index i a type set(100) granularity 1) engine = Join(ANY, LEFT, a); create table u (k UInt8) engine = Set",
+			wantWords: []string{"create", "table", "index", "create", "table"},
+			wantFixed: "CREATE TABLE t (a UInt8, INDEX i a type set(100) granularity 1) engine = Join(ANY, LEFT, a); CREATE TABLE u (k UInt8) engine = Set",
+		},
+		{
+			name: "clickhouse case-when and joins stay keywords", dialect: "clickhouse", style: keywords.CaseUpper,
+			sql:       "select case when x then y else z end from t left join u on t.a = u.a union all select 1",
+			wantWords: []string{"select", "case", "when", "then", "else", "end", "from", "left", "join", "on", "union", "all", "select"},
+			wantFixed: "SELECT CASE WHEN x THEN y ELSE z END FROM t LEFT JOIN u ON t.a = u.a UNION ALL SELECT 1",
+		},
+		{
+			name: "column alias spelled table", dialect: "postgresql", style: keywords.CaseUpper,
+			sql:       "select cast(a as int) as table, b from t",
+			wantWords: []string{"select", "cast", "as", "as", "from"},
+			wantFixed: "SELECT CAST(a AS int) AS table, b FROM t",
+		},
+		{
 			name: "sqlite binds, comments and delimited names", dialect: "sqlite", style: keywords.CaseUpper,
 			sql:       "select 1 -- select from where\nfrom t where a = :offset and [where] = 1 and `order` = 2 /* limit */ limit @rows",
 			wantWords: []string{"select", "from", "where", "and", "and", "limit"},

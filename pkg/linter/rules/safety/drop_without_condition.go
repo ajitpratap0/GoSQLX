@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
@@ -113,23 +114,49 @@ func (r *DropWithoutConditionRule) verbatimDrop(u *ast.UtilityStatement) (linter
 	if len(rest) >= 2 && strings.EqualFold(rest[0].Token.Value, "IF") && strings.EqualFold(rest[1].Token.Value, "EXISTS") {
 		return linter.Violation{}, false
 	}
-	// Name: the first name of the statement, qualified parts included.
-	var name strings.Builder
-	for i := 0; i < len(rest) && rest[i].Token.Type != 0; i++ {
-		v := rest[i].Token.Value
-		if name.Len() > 0 && v != "." && !strings.HasSuffix(name.String(), ".") {
-			break
+	// Names: every comma-separated (possibly qualified) name, as written in
+	// the source so quoting is kept.
+	lineStarts := []int{0}
+	for i := 0; i < len(u.Text); i++ {
+		if u.Text[i] == '\n' {
+			lineStarts = append(lineStarts, i+1)
 		}
-		name.WriteString(v)
 	}
+	offset := func(l models.Location) (int, bool) {
+		if l.Line < 1 || l.Line > len(lineStarts) || l.Column < 1 {
+			return 0, false
+		}
+		o := lineStarts[l.Line-1] + l.Column - 1
+		return o, o <= len(u.Text)
+	}
+	var names []string
+	for i := 0; i < len(rest) && rest[i].Token.Type != models.TokenTypeEOF; {
+		j := i + 1
+		for j+1 < len(rest) && rest[j].Token.Value == "." && rest[j+1].Token.Type != models.TokenTypeEOF {
+			j += 2
+		}
+		from, ok1 := offset(rest[i].Start)
+		to, ok2 := offset(rest[j-1].End)
+		if ok1 && ok2 && from < to {
+			names = append(names, u.Text[from:to])
+		} else {
+			names = append(names, rest[i].Token.Value)
+		}
+		if j < len(rest) && rest[j].Token.Value == "," {
+			i = j + 1
+			continue
+		}
+		break
+	}
+	nameList := strings.Join(names, ", ")
 	objType := kindWords[1]
 	return linter.Violation{
 		Rule:       r.ID(),
 		RuleName:   r.Name(),
 		Severity:   r.Severity(),
-		Message:    "DROP " + objType + " " + name.String() + " is missing IF EXISTS",
+		Message:    "DROP " + objType + " " + nameList + " is missing IF EXISTS",
 		Location:   linter.FirstLocation(u.Pos),
-		Suggestion: "Use DROP " + objType + " IF EXISTS " + name.String(),
+		Suggestion: "Use DROP " + objType + " IF EXISTS " + nameList,
 	}, true
 }
 

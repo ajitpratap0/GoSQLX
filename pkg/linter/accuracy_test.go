@@ -165,6 +165,11 @@ func TestL006IgnoresVerbatimAndProceduralSelects(t *testing.T) {
 			keywords.DialectPostgreSQL, []string{"L006 4:3"},
 		},
 		{
+			"parenthesised top-level select is checked",
+			"(SELECT a,\n      b,\n    c\nFROM t)",
+			keywords.DialectPostgreSQL, []string{"L006 3:5"},
+		},
+		{
 			"statements after a single-line select are not columns",
 			"SELECT a FROM t;\nINSERT INTO x (a,\n  b) VALUES (1,\n 2);",
 			keywords.DialectPostgreSQL, []string{},
@@ -177,5 +182,23 @@ func TestL006IgnoresVerbatimAndProceduralSelects(t *testing.T) {
 				t.Fatalf("findings = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestL013VerbatimDropNames(t *testing.T) {
+	sql := `DROP SCHEMA "my schema" CASCADE; DROP SCHEMA x, y`
+	res, err := gosqlx.LintWithDialect(sql, keywords.DialectPostgreSQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msgs []string
+	for _, v := range res.Violations {
+		if v.Rule == "L013" {
+			msgs = append(msgs, v.Message)
+		}
+	}
+	want := []string{`DROP SCHEMA "my schema" is missing IF EXISTS`, "DROP SCHEMA x, y is missing IF EXISTS"}
+	if strings.Join(msgs, "|") != strings.Join(want, "|") {
+		t.Fatalf("messages = %q, want %q", msgs, want)
 	}
 }

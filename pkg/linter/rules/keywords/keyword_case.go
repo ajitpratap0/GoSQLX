@@ -469,7 +469,12 @@ func (r *KeywordCaseRule) isKeywordRole(toks []models.TokenWithSpan, i int, uppe
 		// as a keyword (AS SELECT, AS MATERIALIZED, AS NOT MATERIALIZED).
 		if strings.EqualFold(pv, "AS") && prev.Token.Type != models.TokenTypeIdentifier {
 			switch upper {
-			case "SELECT", "WITH", "VALUES", "NOT", "MATERIALIZED", "RECURSIVE", "TABLE":
+			case "SELECT", "WITH", "VALUES", "NOT", "MATERIALIZED", "RECURSIVE":
+			case "TABLE":
+				// CREATE TABLE t AS TABLE src; but "AS table," is an alias.
+				if next == nil || termEnd[strings.ToUpper(next.Token.Value)] {
+					return false
+				}
 			default:
 				return false
 			}
@@ -485,10 +490,61 @@ func (r *KeywordCaseRule) isKeywordRole(toks []models.TokenWithSpan, i int, uppe
 		return false
 	}
 
+	if r.dialect == sqlkeywords.DialectClickHouse && r.clickhouseName(toks, i, upper, prev, next) {
+		return false
+	}
+
 	if ambiguousWords[upper] {
 		return !isOperandPosition(prev, next)
 	}
 	return true
+}
+
+// clickhouseStructural are words that are never plain column names: they
+// always introduce or continue a clause or are literals.
+var clickhouseStructural = map[string]bool{
+	"SELECT": true, "FROM": true, "WHERE": true, "AND": true, "OR": true, "NOT": true,
+	"IN": true, "IS": true, "NULL": true, "LIKE": true, "BETWEEN": true, "EXISTS": true,
+	"CASE": true, "WHEN": true, "THEN": true, "ELSE": true, "AS": true, "ON": true,
+	"JOIN": true, "USING": true, "GROUP": true, "BY": true, "HAVING": true, "ORDER": true,
+	"UNION": true, "EXCEPT": true, "INTERSECT": true, "INSERT": true, "INTO": true,
+	"UPDATE": true, "DELETE": true, "CREATE": true, "DROP": true, "ALTER": true,
+	"WITH": true, "DISTINCT": true, "TRUE": true, "FALSE": true, "LIMIT": true,
+}
+
+// clickhouseTermStartPunct are tokens after which a term (not a clause
+// keyword) begins.
+var clickhouseTermStartPunct = map[string]bool{
+	",": true, "(": true, "=": true, "<": true, ">": true, "<=": true, ">=": true,
+	"<>": true, "!=": true, "+": true, "-": true, "*": true, "/": true, "%": true,
+	"||": true,
+}
+
+// clickhouseName reports whether the keyword-spelled word toks[i] is, in
+// ClickHouse, a case-sensitive name: a column used as an operand (SELECT
+// offset, end FROM t ORDER BY offset), the engine or index type that follows
+// ENGINE = or TYPE (Join, Set, set(100)).
+func (r *KeywordCaseRule) clickhouseName(toks []models.TokenWithSpan, i int, upper string, prev, next *models.TokenWithSpan) bool {
+	if prev != nil {
+		pv := prev.Token.Value
+		if strings.EqualFold(pv, "TYPE") {
+			return true
+		}
+		if pv == "=" && i >= 2 && strings.EqualFold(toks[i-2].Token.Value, "ENGINE") {
+			return true
+		}
+	}
+	if clickhouseStructural[upper] {
+		return false
+	}
+	if next != nil && !termEnd[strings.ToUpper(next.Token.Value)] {
+		return false
+	}
+	if prev == nil {
+		return false
+	}
+	pv := strings.ToUpper(prev.Token.Value)
+	return clickhouseTermStartPunct[pv] || termStart[pv] || strings.HasSuffix(pv, "BY")
 }
 
 // isOperandPosition reports whether an ambiguous word between prev and next

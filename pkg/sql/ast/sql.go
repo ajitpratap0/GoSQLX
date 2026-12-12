@@ -2596,6 +2596,10 @@ func referenceSQL(r *ReferenceDefinition) string {
 		writeColumnNameListQ(sb, r.Columns, r.ColumnQuotes)
 		sb.WriteString(")")
 	}
+	if m := MatchText(r.Match); m != "" {
+		sb.WriteString(" MATCH ")
+		sb.WriteString(m)
+	}
 	if a := ReferentialActionText(r.OnDelete); a != "" {
 		sb.WriteString(" ON DELETE ")
 		sb.WriteString(a)

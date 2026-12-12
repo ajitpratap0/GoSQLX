@@ -36,7 +36,7 @@ func (p *Parser) isTableConstraintStart() bool {
 		models.TokenTypeUnique, models.TokenTypeCheck, models.TokenTypeConstraint) {
 		return true
 	}
-	return p.isTableElementStart()
+	return p.excludeAhead() || p.isTableElementStart()
 }
 
 // isTableElementStart reports whether the current token starts an element
@@ -118,6 +118,15 @@ func (p *Parser) clickHouseIndexAhead() bool {
 // parseTableConstraint parses a table constraint (PRIMARY KEY, FOREIGN KEY,
 // UNIQUE, CHECK) or one of the index elements listed above.
 func (p *Parser) parseTableConstraint() (*ast.TableConstraint, error) {
+	return p.parseTableConstraintMode(true)
+}
+
+// parseTableConstraintMode is parseTableConstraint; tail says whether the
+// characteristics after the constraint (NOT VALID, NO INHERIT, INCLUDE,
+// USING INDEX, ON CONFLICT, ENABLE / DISABLE, index options, ...) are parsed
+// into the AST. ALTER TABLE ADD CONSTRAINT passes false and keeps them as
+// written (AlterTableOperation.ConstraintSuffix); only DEFERRABLE is parsed.
+func (p *Parser) parseTableConstraintMode(tail bool) (*ast.TableConstraint, error) {
 	constraint := &ast.TableConstraint{}
 
 	// Check for optional CONSTRAINT keyword (may already be consumed by caller)
@@ -135,11 +144,16 @@ func (p *Parser) parseTableConstraint() (*ast.TableConstraint, error) {
 	// Constraint name comes before the constraint type (PRIMARY, FOREIGN, UNIQUE, CHECK).
 	// A double-quoted name is accepted too: SQL Server keeps "x y" as a
 	// DOUBLE_QUOTED_STRING token, and the renderer writes such names quoted.
-	if p.isIdentifier() &&
+	if p.isIdentifier() && !p.excludeAhead() &&
 		!p.isAnyType(models.TokenTypePrimary, models.TokenTypeForeign, models.TokenTypeUnique, models.TokenTypeCheck) {
 		constraint.Name = p.currentToken.Token.Value
 		constraint.NameQuote = p.currentNameQuote()
 		p.advance()
+	}
+
+	// PostgreSQL EXCLUDE [USING method] (element WITH operator, ...)
+	if p.excludeAhead() {
+		return p.parseExcludeConstraint(constraint)
 	}
 
 	// PRIMARY KEY [CLUSTERED] (column_list)
@@ -152,11 +166,13 @@ func (p *Parser) parseTableConstraint() (*ast.TableConstraint, error) {
 		constraint.Type = "PRIMARY KEY"
 		constraint.Cluster = p.parseClusterKeyword()
 		p.parseIndexMethod(constraint)
-		if err := p.parseKeyParts(constraint); err != nil {
+		if err := p.parseKeyPartsOrUsingIndex(constraint); err != nil {
 			return nil, err
 		}
 		p.parseIndexMethod(constraint)
-		constraint.Deferrable = p.parseDeferrableClause()
+		if err := p.finishTableConstraint(constraint, tail); err != nil {
+			return nil, err
+		}
 		return constraint, nil
 	}
 
@@ -203,10 +219,12 @@ func (p *Parser) parseTableConstraint() (*ast.TableConstraint, error) {
 			refDef.ColumnQuotes = refColumnQuotes
 		}
 
-		// Parse optional ON DELETE/UPDATE
-		refDef.OnDelete, refDef.OnUpdate = p.parseReferentialActions()
+		// Parse optional MATCH and ON DELETE/UPDATE
+		p.parseReferenceTail(refDef)
 		constraint.References = refDef
-		constraint.Deferrable = p.parseDeferrableClause()
+		if err := p.finishTableConstraint(constraint, tail); err != nil {
+			return nil, err
+		}
 		return constraint, nil
 	}
 
@@ -216,11 +234,13 @@ func (p *Parser) parseTableConstraint() (*ast.TableConstraint, error) {
 		constraint.Type = "UNIQUE"
 		p.parseIndexHead(constraint)
 		constraint.Cluster = p.parseClusterKeyword()
-		if err := p.parseKeyParts(constraint); err != nil {
+		if err := p.parseKeyPartsOrUsingIndex(constraint); err != nil {
 			return nil, err
 		}
 		p.parseIndexMethod(constraint)
-		constraint.Deferrable = p.parseDeferrableClause()
+		if err := p.finishTableConstraint(constraint, tail); err != nil {
+			return nil, err
+		}
 		return constraint, nil
 	}
 
@@ -258,7 +278,9 @@ func (p *Parser) parseTableConstraint() (*ast.TableConstraint, error) {
 			return nil, p.expectedError(") after CHECK expression")
 		}
 		p.advance() // Consume )
-		constraint.Deferrable = p.parseDeferrableClause()
+		if err := p.finishTableConstraint(constraint, tail); err != nil {
+			return nil, err
+		}
 		return constraint, nil
 	}
 
@@ -358,7 +380,12 @@ func (p *Parser) parseKeyParts(tc *ast.TableConstraint) error {
 				p.advance()
 				p.advance()
 			}
-			if p.isUnquotedWord("ASC") || p.isUnquotedWord("DESC") || p.isType(models.TokenTypeAsc) || p.isType(models.TokenTypeDesc) {
+			if p.isUnquotedWord("WITHOUT") && p.peekValueIs(1, "OVERLAPS") && p.dialectAllows(dialect.MariaDB) {
+				// MariaDB application-time period: PRIMARY KEY (a, p WITHOUT OVERLAPS).
+				p.advance() // Consume WITHOUT
+				p.advance() // Consume OVERLAPS
+				suffix = "WITHOUT OVERLAPS"
+			} else if p.isUnquotedWord("ASC") || p.isUnquotedWord("DESC") || p.isType(models.TokenTypeAsc) || p.isType(models.TokenTypeDesc) {
 				if suffix != "" {
 					suffix += " "
 				}
@@ -455,6 +482,11 @@ func (p *Parser) parseTableElement(tc *ast.TableConstraint) (*ast.TableConstrain
 		return nil, err
 	}
 	p.parseIndexMethod(tc)
+	tail, err := p.parseConstraintTail(tc.Tail, tc, tc.Type, nil)
+	if err != nil {
+		return nil, err
+	}
+	tc.Tail = tail
 	return tc, nil
 }
 
@@ -532,4 +564,406 @@ func (p *Parser) parseLikeElement(tc *ast.TableConstraint) (*ast.TableConstraint
 		p.advance()
 	}
 	return tc, nil
+}
+
+// finishTableConstraint parses what follows the body of a table constraint:
+// the full characteristics tail, or only DEFERRABLE / INITIALLY when tail is
+// false (see parseTableConstraintMode).
+func (p *Parser) finishTableConstraint(tc *ast.TableConstraint, tail bool) error {
+	if !tail {
+		tc.Deferrable = p.parseDeferrableClause()
+		return nil
+	}
+	t, err := p.parseConstraintTail(tc.Tail, tc, tc.Type, &tc.Deferrable)
+	if err != nil {
+		return err
+	}
+	tc.Tail = t
+	return nil
+}
+
+// parseKeyPartsOrUsingIndex parses the key parts of PRIMARY KEY / UNIQUE, or
+// PostgreSQL's "USING INDEX name" that promotes an existing index instead.
+func (p *Parser) parseKeyPartsOrUsingIndex(tc *ast.TableConstraint) error {
+	if p.isUnquotedWord("USING") && p.peekValueIs(1, "INDEX") && p.dialectAllows(dialect.PostgreSQL) {
+		u, err := p.parseUsingIndex()
+		if err != nil {
+			return err
+		}
+		if u.Name == "" {
+			return p.expectedError("index name after USING INDEX")
+		}
+		tc.Tail = &ast.ConstraintTail{UsingIndex: u}
+		return nil
+	}
+	return p.parseKeyParts(tc)
+}
+
+// excludeAhead reports whether the current token starts a PostgreSQL EXCLUDE
+// constraint: EXCLUDE followed by USING or "(".
+func (p *Parser) excludeAhead() bool {
+	if !p.isUnquotedWord("EXCLUDE") || !p.dialectAllows(dialect.PostgreSQL) {
+		return false
+	}
+	return p.peekValueIs(1, "USING") || p.peekAt(1).Token.Type == models.TokenTypeLParen
+}
+
+// parseExcludeConstraint parses EXCLUDE [USING method] (element WITH
+// operator, ...) [INCLUDE (cols)] [WITH (params)] [USING INDEX TABLESPACE t]
+// [WHERE (predicate)] [DEFERRABLE ...]. The current token is EXCLUDE.
+func (p *Parser) parseExcludeConstraint(tc *ast.TableConstraint) (*ast.TableConstraint, error) {
+	p.advance() // Consume EXCLUDE
+	tc.Type = "EXCLUDE"
+	ex := &ast.ExcludeConstraint{}
+	tc.Exclude = ex
+	if p.isUnquotedWord("USING") {
+		p.advance() // Consume USING
+		if !p.isWordToken() {
+			return nil, p.expectedError("index method after USING")
+		}
+		ex.AccessMethod = p.currentToken.Token.Value
+		p.advance()
+	}
+	if !p.isType(models.TokenTypeLParen) {
+		return nil, p.expectedError("( after EXCLUDE")
+	}
+	p.advance() // Consume (
+	for {
+		elem, err := p.parseExcludeElement()
+		if err != nil {
+			return nil, err
+		}
+		ex.Elems = append(ex.Elems, elem)
+		if p.isType(models.TokenTypeComma) {
+			p.advance()
+			continue
+		}
+		break
+	}
+	if !p.isType(models.TokenTypeRParen) {
+		return nil, p.expectedError(") after EXCLUDE elements")
+	}
+	p.advance() // Consume )
+	if err := p.finishTableConstraint(tc, true); err != nil {
+		return nil, err
+	}
+	return tc, nil
+}
+
+// parseExcludeElement parses "{column | (expression)} [opclass] [ASC | DESC]
+// [NULLS FIRST | LAST] WITH operator".
+func (p *Parser) parseExcludeElement() (ast.ExcludeElement, error) {
+	var elem ast.ExcludeElement
+	if p.isType(models.TokenTypeLParen) {
+		p.advance() // Consume (
+		e, err := p.parseExpression()
+		if err != nil {
+			return elem, err
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return elem, p.expectedError(") after EXCLUDE expression")
+		}
+		p.advance() // Consume )
+		elem.Expr = e
+	} else {
+		if !p.isIdentifier() && !p.isWordToken() {
+			return elem, p.expectedError("column name or (expression) in EXCLUDE")
+		}
+		elem.Expr = &ast.Identifier{Name: p.currentToken.Token.Value, Quotes: p.currentNameQuote()}
+		p.advance()
+	}
+	var words []string
+	for !p.isType(models.TokenTypeWith) && !p.isUnquotedWord("WITH") {
+		if !p.isWordToken() && !p.isAnyType(models.TokenTypeAsc, models.TokenTypeDesc) {
+			return elem, p.expectedError("WITH operator in EXCLUDE element")
+		}
+		words = append(words, p.currentToken.Token.Value)
+		p.advance()
+	}
+	elem.Suffix = strings.Join(words, " ")
+	p.advance() // Consume WITH
+	var op strings.Builder
+	for !p.isAnyType(models.TokenTypeComma, models.TokenTypeRParen, models.TokenTypeEOF) {
+		v := p.currentToken.Token.Value
+		if v == "" || p.isWordToken() || p.isStringLiteral() {
+			return elem, p.expectedError("operator after WITH")
+		}
+		op.WriteString(v)
+		p.advance()
+	}
+	if op.Len() == 0 {
+		return elem, p.expectedError("operator after WITH")
+	}
+	elem.Op = op.String()
+	return elem, nil
+}
+
+// parseUsingIndex parses "USING INDEX [name | TABLESPACE ts | (text)]". The
+// current token is USING.
+func (p *Parser) parseUsingIndex() (*ast.ConstraintUsingIndex, error) {
+	p.advance() // Consume USING
+	p.advance() // Consume INDEX
+	u := &ast.ConstraintUsingIndex{}
+	switch {
+	case p.isUnquotedWord("TABLESPACE"):
+		p.advance() // Consume TABLESPACE
+		if !p.isIdentifier() && !p.isWordToken() {
+			return nil, p.expectedError("tablespace name")
+		}
+		u.Tablespace = p.currentToken.Token.Value
+		u.TablespaceQuote = p.currentNameQuote()
+		p.advance()
+	case p.isType(models.TokenTypeLParen):
+		args, err := p.parseTypeArgsString()
+		if err != nil {
+			return nil, err
+		}
+		u.Args = args
+	case p.isIdentifier() && !p.isConstraintTailWord():
+		name, q, err := p.parseQualifiedNameQuoted()
+		if err != nil {
+			return nil, err
+		}
+		u.Name, u.NameQuote = name, q
+	}
+	return u, nil
+}
+
+// isConstraintTailWord reports whether the current unquoted word starts a
+// constraint characteristic rather than naming something.
+func (p *Parser) isConstraintTailWord() bool {
+	if p.isQuotedIdentifierToken() {
+		return false
+	}
+	for _, w := range [...]string{
+		"ENABLE", "DISABLE", "VALIDATE", "NOVALIDATE", "RELY", "NORELY", "DEFERRABLE",
+		"INITIALLY", "INCLUDE", "EXCEPTIONS", "ENFORCED",
+	} {
+		if p.isUnquotedWord(w) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseConstraintTail parses the characteristics that follow a column or
+// table constraint, in any order, into t (allocated on first use) and, for a
+// table constraint, tc.Deferrable (deferrable is nil for a column constraint,
+// whose DEFERRABLE clauses are constraints of their own). tc is nil for a
+// column constraint. It returns nil when t is nil and nothing was written.
+func (p *Parser) parseConstraintTail(t *ast.ConstraintTail, tc *ast.TableConstraint, kind string, deferrable *string) (*ast.ConstraintTail, error) {
+	isKey := kind == "PRIMARY KEY" || kind == "UNIQUE"
+	isCheck := kind == "CHECK"
+	get := func() *ast.ConstraintTail {
+		if t == nil {
+			t = &ast.ConstraintTail{}
+		}
+		return t
+	}
+	addState := func(w string) {
+		tl := get()
+		if tl.State != "" {
+			tl.State += " "
+		}
+		tl.State += w
+	}
+	for {
+		if deferrable != nil {
+			if d := p.parseDeferrableClause(); d != "" {
+				if *deferrable != "" {
+					*deferrable += " "
+				}
+				*deferrable += d
+				continue
+			}
+		}
+		switch {
+		case tc != nil && (isCheck || kind == "FOREIGN KEY") && p.isType(models.TokenTypeNot) &&
+			p.peekValueIs(1, "VALID") && p.dialectAllows(dialect.PostgreSQL):
+			p.advance() // Consume NOT
+			p.advance() // Consume VALID
+			get().NotValid = true
+
+		case isCheck && p.isUnquotedWord("NO") && p.peekValueIs(1, "INHERIT") && p.dialectAllows(dialect.PostgreSQL):
+			p.advance() // Consume NO
+			p.advance() // Consume INHERIT
+			get().NoInherit = true
+
+		case isCheck && p.isType(models.TokenTypeNot) && p.peekValueIs(1, "ENFORCED") && p.dialectAllows(dialect.MySQL):
+			p.advance() // Consume NOT
+			p.advance() // Consume ENFORCED
+			addState("NOT ENFORCED")
+
+		case isCheck && p.isUnquotedWord("ENFORCED") && p.dialectAllows(dialect.MySQL):
+			p.advance()
+			addState("ENFORCED")
+
+		case p.dialectAllows(dialect.Oracle) && p.oracleStateWord() != "":
+			w := p.oracleStateWord()
+			p.advance()
+			addState(w)
+
+		case (isKey || kind == "EXCLUDE") && p.isUnquotedWord("USING") && p.peekValueIs(1, "INDEX") &&
+			p.dialectAllows(dialect.PostgreSQL, dialect.Oracle):
+			u, err := p.parseUsingIndex()
+			if err != nil {
+				return nil, err
+			}
+			get().UsingIndex = u
+
+		case (isKey || kind == "EXCLUDE") && p.isUnquotedWord("INCLUDE") &&
+			p.peekAt(1).Token.Type == models.TokenTypeLParen && p.dialectAllows(dialect.PostgreSQL):
+			p.advance() // Consume INCLUDE
+			cols, quotes, err := p.parseConstraintColumnListQuoted()
+			if err != nil {
+				return nil, err
+			}
+			tl := get()
+			tl.Include, tl.IncludeQuotes = cols, quotes
+
+		case (isKey || kind == "EXCLUDE") && (p.isType(models.TokenTypeWith) || p.isUnquotedWord("WITH")) &&
+			p.peekAt(1).Token.Type == models.TokenTypeLParen && p.dialectAllows(dialect.PostgreSQL, dialect.SQLServer):
+			p.advance() // Consume WITH
+			args, err := p.parseTypeArgsString()
+			if err != nil {
+				return nil, err
+			}
+			get().With = args
+
+		case tc != nil && p.dialectAllows(dialect.MySQL, dialect.MariaDB) && p.isIndexOptionStart():
+			if err := p.parseIndexOption(get(), tc); err != nil {
+				return nil, err
+			}
+
+		case (isKey || kind == "NOT NULL") && p.isType(models.TokenTypeOn) && p.peekValueIs(1, "CONFLICT") &&
+			p.dialectAllows(dialect.SQLite):
+			p.advance() // Consume ON
+			p.advance() // Consume CONFLICT
+			action := strings.ToUpper(p.currentToken.Token.Value)
+			switch action {
+			case "ROLLBACK", "ABORT", "FAIL", "IGNORE", "REPLACE":
+			default:
+				return nil, p.expectedError("ROLLBACK, ABORT, FAIL, IGNORE or REPLACE after ON CONFLICT")
+			}
+			p.advance()
+			get().OnConflict = action
+
+		case tc != nil && isKey && p.isType(models.TokenTypeOn) &&
+			!p.peekValueIs(1, "CONFLICT") && p.dialectAllows(dialect.SQLServer):
+			// SQL Server: ON filegroup | ON partition_scheme (column)
+			p.advance() // Consume ON
+			if !p.isIdentifier() && !p.isWordToken() {
+				return nil, p.expectedError("filegroup after ON")
+			}
+			tl := get()
+			tl.Filegroup = p.currentToken.Token.Value
+			tl.FilegroupQuote = p.currentNameQuote()
+			p.advance()
+			if p.isType(models.TokenTypeLParen) {
+				args, err := p.parseTypeArgsString()
+				if err != nil {
+					return nil, err
+				}
+				tl.FilegroupArgs = args
+			}
+
+		case tc != nil && kind == "EXCLUDE" && p.isType(models.TokenTypeWhere):
+			p.advance() // Consume WHERE
+			if !p.isType(models.TokenTypeLParen) {
+				return nil, p.expectedError("( after WHERE")
+			}
+			p.advance() // Consume (
+			e, err := p.parseExpression()
+			if err != nil {
+				return nil, err
+			}
+			if !p.isType(models.TokenTypeRParen) {
+				return nil, p.expectedError(") after WHERE predicate")
+			}
+			p.advance() // Consume )
+			tc.Exclude.Where = e
+
+		default:
+			return t, nil
+		}
+	}
+}
+
+// oracleStateWord returns the upper-case constraint state word at the
+// current token (ENABLE, DISABLE, VALIDATE, NOVALIDATE, RELY, NORELY) or "".
+func (p *Parser) oracleStateWord() string {
+	if p.isQuotedIdentifierToken() {
+		return ""
+	}
+	for _, w := range [...]string{"ENABLE", "DISABLE", "VALIDATE", "NOVALIDATE", "RELY", "NORELY"} {
+		if p.isUnquotedWord(w) {
+			return w
+		}
+	}
+	return ""
+}
+
+// isIndexOptionStart reports whether the current token starts a MySQL index
+// option: COMMENT 'x', VISIBLE, INVISIBLE, WITH PARSER p, KEY_BLOCK_SIZE [=]
+// n, ENGINE_ATTRIBUTE / SECONDARY_ENGINE_ATTRIBUTE [=] 'x' or USING method.
+func (p *Parser) isIndexOptionStart() bool {
+	switch {
+	case p.isUnquotedWord("COMMENT"), p.isUnquotedWord("KEY_BLOCK_SIZE"),
+		p.isUnquotedWord("ENGINE_ATTRIBUTE"), p.isUnquotedWord("SECONDARY_ENGINE_ATTRIBUTE"):
+		return true
+	case p.isUnquotedWord("VISIBLE"), p.isUnquotedWord("INVISIBLE"):
+		return true
+	case p.isUnquotedWord("WITH") || p.isType(models.TokenTypeWith):
+		return p.peekValueIs(1, "PARSER")
+	case p.isUnquotedWord("USING"):
+		for _, m := range [...]string{"BTREE", "HASH", "RTREE"} {
+			if p.peekValueIs(1, m) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parseIndexOption parses one MySQL index option (see isIndexOptionStart)
+// into t, or the index method into tc.Using.
+func (p *Parser) parseIndexOption(t *ast.ConstraintTail, tc *ast.TableConstraint) error {
+	name := strings.ToUpper(p.currentToken.Token.Value)
+	switch name {
+	case "USING":
+		p.parseIndexMethod(tc)
+		return nil
+	case "VISIBLE", "INVISIBLE":
+		p.advance()
+		t.Options = append(t.Options, ast.ConstraintIndexOption{Name: name})
+	case "WITH":
+		p.advance() // Consume WITH
+		p.advance() // Consume PARSER
+		if !p.isWordToken() {
+			return p.expectedError("parser name after WITH PARSER")
+		}
+		t.Options = append(t.Options, ast.ConstraintIndexOption{Name: "WITH PARSER", Value: p.currentToken.Token.Value})
+		p.advance()
+	case "KEY_BLOCK_SIZE":
+		p.advance()
+		if p.isType(models.TokenTypeEq) {
+			p.advance()
+		}
+		if !p.isType(models.TokenTypeNumber) {
+			return p.expectedError("number after KEY_BLOCK_SIZE")
+		}
+		t.Options = append(t.Options, ast.ConstraintIndexOption{Name: name, Value: p.currentToken.Token.Value})
+		p.advance()
+	default: // COMMENT, ENGINE_ATTRIBUTE, SECONDARY_ENGINE_ATTRIBUTE
+		p.advance()
+		if name != "COMMENT" && p.isType(models.TokenTypeEq) {
+			p.advance()
+		}
+		if !p.isStringLiteral() {
+			return p.expectedError("string after " + name)
+		}
+		t.Options = append(t.Options, ast.ConstraintIndexOption{Name: name, Expr: p.newStringLiteral(p.currentToken.Token.Value)})
+		p.advance()
+	}
+	return nil
 }

@@ -664,6 +664,10 @@ type ColumnConstraint struct {
 	Value   string
 	Expr    Expression
 	Args    string
+	// Tail holds the characteristics written after the constraint (ON
+	// CONFLICT, ENABLE / DISABLE, NO INHERIT, USING INDEX, ...); nil when
+	// there are none.
+	Tail *ConstraintTail
 }
 
 func (c *ColumnConstraint) expressionNode()     {}
@@ -682,6 +686,7 @@ func (c ColumnConstraint) Children() []Node {
 	if c.Expr != nil {
 		children = append(children, c.Expr)
 	}
+	children = append(children, c.Tail.children()...)
 	return children
 }
 
@@ -728,6 +733,16 @@ type TableConstraint struct {
 	// NameQuote.
 	NameQuote    NameQuote
 	ColumnQuotes []NameQuote
+
+	// Tail holds the characteristics written after the constraint (NOT
+	// VALID, INCLUDE, USING INDEX, MySQL index options, ON CONFLICT, ...);
+	// nil when there are none.
+	Tail *ConstraintTail
+	// Exclude holds the payload of a PostgreSQL EXCLUDE constraint (Type
+	// EXCLUDE) and DefaultFor that of a SQL Server DEFAULT ... FOR column
+	// constraint (Type DEFAULT).
+	Exclude    *ExcludeConstraint
+	DefaultFor *DefaultForConstraint
 }
 
 func (t *TableConstraint) expressionNode()     {}
@@ -745,6 +760,11 @@ func (t TableConstraint) Children() []Node {
 			children = append(children, e)
 		}
 	}
+	children = append(children, t.Exclude.children()...)
+	if t.DefaultFor != nil && t.DefaultFor.Default != nil {
+		children = append(children, t.DefaultFor.Default)
+	}
+	children = append(children, t.Tail.children()...)
 	return children
 }
 

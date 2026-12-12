@@ -90,6 +90,9 @@ func normalizeLegacy(sql string, dialect keywords.SQLDialect) (string, error) {
 	opts := ast.CompactStyle()
 	var parts []string
 	for _, stmt := range astObj.Statements {
+		if pr, ok := stmt.(*ast.PragmaStatement); ok {
+			stmt = legacyPragma(pr)
+		}
 		formatted, err := formatter.FormatStatementChecked(stmt, opts)
 		if err != nil {
 			return "", fmt.Errorf("fingerprint: formatting failed: %w", err)
@@ -98,4 +101,39 @@ func normalizeLegacy(sql string, dialect keywords.SQLDialect) (string, error) {
 	}
 
 	return strings.Join(parts, "; "), nil
+}
+
+// legacyPragma returns a copy of p whose operands render the way v1.17 wrote
+// them: a bare name or a plain decimal number verbatim, everything else
+// (1e3, 0x10, quoted arguments such as 'customers') as in v1.17. Stored
+// legacy fingerprints stay byte-identical although PragmaStatement.SQL now
+// keeps quotes and writes more numeric forms verbatim.
+func legacyPragma(p *ast.PragmaStatement) *ast.PragmaStatement {
+	cp := *p
+	cp.ArgQuoted = legacyPragmaQuoted(p.Arg)
+	cp.ValueQuoted = legacyPragmaQuoted(p.Value)
+	return &cp
+}
+
+// legacyPragmaQuoted reports whether v1.17 wrote the operand v as a string
+// literal: v is not a bare name and not only digits and dots.
+func legacyPragmaQuoted(v string) bool {
+	if v == "" {
+		return false
+	}
+	digitsDots := true
+	for i := 0; i < len(v); i++ {
+		if (v[i] < '0' || v[i] > '9') && v[i] != '.' {
+			digitsDots = false
+			break
+		}
+	}
+	if digitsDots {
+		return false
+	}
+	// Anything the current renderer writes verbatim, but v1.17 did not
+	// treat as plain, was quoted by v1.17 (exponent, hex and signed numbers).
+	probe := (&ast.PragmaStatement{Name: "x", Arg: v}).SQL()
+	numeric := (v[0] >= '0' && v[0] <= '9') || v[0] == '+' || v[0] == '-'
+	return numeric && probe == "PRAGMA x("+v+")"
 }

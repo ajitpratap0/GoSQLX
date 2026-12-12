@@ -2845,13 +2845,13 @@ func (p *PragmaStatement) SQL() string {
 	} else {
 		sb.WriteString(p.Name)
 	}
-	if p.Arg != "" {
+	if p.Arg != "" || p.ArgQuoted {
 		sb.WriteString("(")
-		writePragmaValue(sb, p.Arg)
+		writePragmaValue(sb, p.Arg, p.ArgQuoted)
 		sb.WriteString(")")
-	} else if p.Value != "" {
+	} else if p.Value != "" || p.ValueQuoted {
 		sb.WriteString(" = ")
-		writePragmaValue(sb, p.Value)
+		writePragmaValue(sb, p.Value, p.ValueQuoted)
 	}
 	return sb.String()
 }
@@ -2884,7 +2884,11 @@ func (d *DescribeStatement) SQL() string {
 	if d == nil {
 		return ""
 	}
-	return d.Prefix() + " " + QuoteQualifiedName(d.TableName)
+	out := d.Prefix() + " " + QuoteQualifiedName(d.TableName)
+	if d.Filter != "" {
+		out += " " + d.Filter
+	}
+	return out
 }
 
 // SQL returns the SQL string for an EXPLAIN / DESCRIBE <statement>.

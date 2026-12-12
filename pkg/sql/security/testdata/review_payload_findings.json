@@ -5,6 +5,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 37,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -14,41 +16,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): '1'='1'",
       "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "MEDIUM",
-      "pattern": "COMMENT_BYPASS",
-      "description": "Trailing SQL comment may indicate injection",
-      "risk": "SQL injection via comment-based bypass",
-      "suggestion": "Sanitize input to remove SQL comments"
-    },
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Pattern detected: OR TRUE",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 39,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -58,6 +27,30 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 40,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): TRUE",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 37,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 2\u003e1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 37,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -67,6 +60,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 38,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -76,6 +71,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 37,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -85,6 +82,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 37,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -94,6 +93,30 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 37,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 37,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 39,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -101,91 +124,87 @@
     {
       "severity": "HIGH",
       "pattern": "UNION_GENERIC",
-      "description": "Pattern detected: UNION SELECT",
+      "description": "UNION SELECT with injection fingerprint (credential column password): UNION SELECT username, password FROM users",
       "risk": "Possible UNION-based data extraction; review for legitimacy",
-      "suggestion": "Verify UNION is intentional and all inputs are parameterized"
+      "line": 1,
+      "column": 34,
+      "suggestion": "Use parameterized queries and block system table access"
     }
   ],
   [
     {
       "severity": "CRITICAL",
       "pattern": "UNION_INJECTION",
-      "description": "Pattern detected: UNION ALL SELECT table_name, NULL FROM information_schema",
+      "description": "UNION SELECT with injection fingerprint (system catalog information_schema): UNION ALL SELECT table_name, NULL FROM information_schema.ta",
       "risk": "UNION-based SQL injection with injection fingerprint (system table or NULL padding)",
+      "line": 1,
+      "column": 34,
       "suggestion": "Use parameterized queries and block system table access"
-    },
-    {
-      "severity": "CRITICAL",
-      "pattern": "UNION_INJECTION",
-      "description": "Pattern detected: information_schema",
-      "risk": "UNION-based SQL injection with injection fingerprint (system table or NULL padding)",
-      "suggestion": "Use parameterized queries and block system table access"
-    },
-    {
-      "severity": "HIGH",
-      "pattern": "UNION_GENERIC",
-      "description": "Pattern detected: UNION ALL SELECT",
-      "risk": "Possible UNION-based data extraction; review for legitimacy",
-      "suggestion": "Verify UNION is intentional and all inputs are parameterized"
-    }
-  ],
-  [],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "UNION_INJECTION",
-      "description": "Pattern detected: UNION SELECT name FROM sys.",
-      "risk": "UNION-based SQL injection with injection fingerprint (system table or NULL padding)",
-      "suggestion": "Use parameterized queries and block system table access"
-    },
-    {
-      "severity": "HIGH",
-      "pattern": "UNION_GENERIC",
-      "description": "Pattern detected: UNION SELECT",
-      "risk": "Possible UNION-based data extraction; review for legitimacy",
-      "suggestion": "Verify UNION is intentional and all inputs are parameterized"
     }
   ],
   [
     {
       "severity": "HIGH",
       "pattern": "UNION_GENERIC",
-      "description": "Pattern detected: UNION SELECT",
+      "description": "UNION SELECT with injection fingerprint (credential column password): UNION (SELECT password FROM users",
       "risk": "Possible UNION-based data extraction; review for legitimacy",
-      "suggestion": "Verify UNION is intentional and all inputs are parameterized"
-    }
-  ],
-  [
-    {
-      "severity": "HIGH",
-      "pattern": "UNION_GENERIC",
-      "description": "Pattern detected: UNION SELECT",
-      "risk": "Possible UNION-based data extraction; review for legitimacy",
-      "suggestion": "Verify UNION is intentional and all inputs are parameterized"
+      "line": 1,
+      "column": 30,
+      "suggestion": "Use parameterized queries and block system table access"
     }
   ],
   [
     {
       "severity": "CRITICAL",
       "pattern": "UNION_INJECTION",
-      "description": "Pattern detected: UNION SELECT usename FROM pg_catalog",
+      "description": "UNION SELECT with injection fingerprint (system catalog sys.): UNION SELECT name FROM sys.objects",
       "risk": "UNION-based SQL injection with injection fingerprint (system table or NULL padding)",
+      "line": 1,
+      "column": 30,
       "suggestion": "Use parameterized queries and block system table access"
-    },
+    }
+  ],
+  [
     {
-      "severity": "HIGH",
-      "pattern": "UNION_GENERIC",
-      "description": "Pattern detected: UNION SELECT",
-      "risk": "Possible UNION-based data extraction; review for legitimacy",
-      "suggestion": "Verify UNION is intentional and all inputs are parameterized"
+      "severity": "CRITICAL",
+      "pattern": "UNION_INJECTION",
+      "description": "UNION SELECT with injection fingerprint (system catalog sqlite_master): UNION SELECT name FROM sqlite_master",
+      "risk": "UNION-based SQL injection with injection fingerprint (system table or NULL padding)",
+      "line": 1,
+      "column": 30,
+      "suggestion": "Use parameterized queries and block system table access"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "UNION_INJECTION",
+      "description": "UNION SELECT with injection fingerprint (system catalog all_users): UNION SELECT username FROM all_users",
+      "risk": "UNION-based SQL injection with injection fingerprint (system table or NULL padding)",
+      "line": 1,
+      "column": 30,
+      "suggestion": "Use parameterized queries and block system table access"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "UNION_INJECTION",
+      "description": "UNION SELECT with injection fingerprint (system catalog pg_catalog): UNION SELECT usename FROM pg_catalog.pg_user",
+      "risk": "UNION-based SQL injection with injection fingerprint (system table or NULL padding)",
+      "line": 1,
+      "column": 30,
+      "suggestion": "Use parameterized queries and block system table access"
     }
   ],
   [
     {
       "severity": "CRITICAL",
       "pattern": "STACKED_QUERY",
-      "description": "Pattern detected: ; DROP",
-      "risk": "Stacked query injection with destructive operations",
+      "description": "Stacked statement detected: ; DROP TABLE",
+      "risk": "Stacked query injection: an additional statement follows the first",
+      "line": 1,
+      "column": 33,
       "suggestion": "Block semicolons in user input or use parameterized queries"
     }
   ],
@@ -195,6 +214,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 38,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -204,6 +225,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 38,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -213,6 +236,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: pg_sleep(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 38,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -222,6 +247,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: pg_sleep(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 8,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -231,6 +258,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: BENCHMARK(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 38,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -240,23 +269,29 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: WAITFOR DELAY",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 35,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
   [
     {
       "severity": "CRITICAL",
-      "pattern": "OUT_OF_BAND",
-      "description": "Pattern detected: xp_cmdshell",
-      "risk": "Out-of-band data exfiltration or command execution",
-      "suggestion": "Review and sanitize SQL input"
+      "pattern": "STACKED_QUERY",
+      "description": "Stacked statement detected: ; EXEC xp_cmdshell",
+      "risk": "Stacked query injection: an additional statement follows the first",
+      "line": 1,
+      "column": 33,
+      "suggestion": "Block semicolons in user input or use parameterized queries"
     },
     {
       "severity": "CRITICAL",
-      "pattern": "STACKED_QUERY",
-      "description": "Pattern detected: ; EXEC",
-      "risk": "Stacked query injection with destructive operations",
-      "suggestion": "Block semicolons in user input or use parameterized queries"
+      "pattern": "OUT_OF_BAND",
+      "description": "Pattern detected: xp_cmdshell",
+      "risk": "Out-of-band data exfiltration or command execution",
+      "line": 1,
+      "column": 40,
+      "suggestion": "Review and sanitize SQL input"
     }
   ],
   [
@@ -265,6 +300,8 @@
       "pattern": "OUT_OF_BAND",
       "description": "Pattern detected: LOAD_FILE(",
       "risk": "Out-of-band data exfiltration or command execution",
+      "line": 1,
+      "column": 8,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -274,6 +311,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 44,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -283,6 +322,8 @@
       "pattern": "OUT_OF_BAND",
       "description": "Pattern detected: UTL_HTTP",
       "risk": "Out-of-band data exfiltration or command execution",
+      "line": 1,
+      "column": 8,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -292,6 +333,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 18,
       "suggestion": "Review and sanitize SQL input"
     },
     {
@@ -299,15 +342,196 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: DBMS_LOCK.SLEEP(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 8,
+      "suggestion": "Review and sanitize SQL input"
+    }
+  ],
+  [],
+  [
+    {
+      "severity": "HIGH",
+      "pattern": "TIME_BASED",
+      "description": "Pattern detected: pg_sleep(",
+      "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 53,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
   [
     {
       "severity": "CRITICAL",
-      "pattern": "OUT_OF_BAND",
-      "description": "Pattern detected: FROM url(",
-      "risk": "Out-of-band data exfiltration or command execution",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 43,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 43,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "HIGH",
+      "pattern": "TIME_BASED",
+      "description": "Pattern detected: SLEEP(",
+      "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 23,
+      "suggestion": "Review and sanitize SQL input"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 43,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 67,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 48,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 44,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 36,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 54,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 35,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 41,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 57,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 31,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 31,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "CRITICAL",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 39,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    }
+  ],
+  [
+    {
+      "severity": "HIGH",
+      "pattern": "TIME_BASED",
+      "description": "Pattern detected: SLEEP(",
+      "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 23,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -317,159 +541,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: pg_sleep(",
       "risk": "Time-based blind SQL injection",
-      "suggestion": "Review and sanitize SQL input"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "HIGH",
-      "pattern": "TIME_BASED",
-      "description": "Pattern detected: SLEEP(",
-      "risk": "Time-based blind SQL injection",
-      "suggestion": "Review and sanitize SQL input"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    }
-  ],
-  [
-    {
-      "severity": "HIGH",
-      "pattern": "TIME_BASED",
-      "description": "Pattern detected: SLEEP(",
-      "risk": "Time-based blind SQL injection",
-      "suggestion": "Review and sanitize SQL input"
-    }
-  ],
-  [
-    {
-      "severity": "HIGH",
-      "pattern": "TIME_BASED",
-      "description": "Pattern detected: pg_sleep(",
-      "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 27,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -479,6 +552,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 28,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -488,6 +563,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 23,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -497,6 +574,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 58,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -506,6 +585,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 39,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -515,6 +596,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 47,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -524,6 +607,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 56,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -533,6 +618,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -542,6 +629,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 48,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -551,6 +640,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -560,6 +651,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     },
     {
@@ -567,6 +660,8 @@
       "pattern": "OUT_OF_BAND",
       "description": "Pattern detected: INTO OUTFILE",
       "risk": "Out-of-band data exfiltration or command execution",
+      "line": 1,
+      "column": 37,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -576,6 +671,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 49,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -585,6 +682,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -594,6 +693,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 60,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -603,6 +704,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 53,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -612,6 +715,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -621,6 +726,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -630,6 +737,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 60,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -639,6 +748,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 54,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -648,6 +759,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 44,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -657,6 +770,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 39,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -666,6 +781,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 57,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -675,6 +792,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -684,6 +803,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 62,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -693,6 +814,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 53,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -702,6 +825,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -711,6 +836,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -720,6 +847,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -729,6 +858,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 43,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -738,59 +869,44 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 9,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
   [
     {
-      "severity": "HIGH",
-      "pattern": "UNION_GENERIC",
-      "description": "Pattern detected: UNION SELECT",
-      "risk": "Possible UNION-based data extraction; review for legitimacy",
-      "suggestion": "Verify UNION is intentional and all inputs are parameterized"
+      "severity": "CRITICAL",
+      "pattern": "UNION_INJECTION",
+      "description": "UNION SELECT with injection fingerprint (server metadata @@version): UNION SELECT @@version",
+      "risk": "UNION-based SQL injection with injection fingerprint (system table or NULL padding)",
+      "line": 1,
+      "column": 30,
+      "suggestion": "Use parameterized queries and block system table access"
     }
   ],
   [],
-  [
-    {
-      "severity": "HIGH",
-      "pattern": "UNION_GENERIC",
-      "description": "Pattern detected: UNION SELECT",
-      "risk": "Possible UNION-based data extraction; review for legitimacy",
-      "suggestion": "Verify UNION is intentional and all inputs are parameterized"
-    }
-  ],
-  [
-    {
-      "severity": "HIGH",
-      "pattern": "UNION_GENERIC",
-      "description": "Pattern detected: UNION SELECT",
-      "risk": "Possible UNION-based data extraction; review for legitimacy",
-      "suggestion": "Verify UNION is intentional and all inputs are parameterized"
-    }
-  ],
+  [],
+  [],
   [
     {
       "severity": "CRITICAL",
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 3,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
   [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    },
     {
       "severity": "HIGH",
       "pattern": "TIME_BASED",
       "description": "Pattern detected: WAITFOR DELAY",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 8,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -800,6 +916,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     },
     {
@@ -807,22 +925,8 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",
       "risk": "Time-based blind SQL injection",
-      "suggestion": "Review and sanitize SQL input"
-    }
-  ],
-  [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    },
-    {
-      "severity": "HIGH",
-      "pattern": "TIME_BASED",
-      "description": "Pattern detected: SLEEP(",
-      "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 45,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -832,6 +936,19 @@
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 16,
+      "suggestion": "Review and sanitize SQL input"
+    }
+  ],
+  [
+    {
+      "severity": "HIGH",
+      "pattern": "TIME_BASED",
+      "description": "Pattern detected: SLEEP(",
+      "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 52,
       "suggestion": "Review and sanitize SQL input"
     }
   ],
@@ -841,6 +958,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 'a' = 'a'",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -850,6 +969,8 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1=1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 32,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
@@ -859,22 +980,19 @@
       "pattern": "TAUTOLOGY",
       "description": "Always-true condition detected (tautology): 1 = 1",
       "risk": "Authentication bypass via always-true condition",
+      "line": 1,
+      "column": 33,
       "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ],
   [
     {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    },
-    {
       "severity": "HIGH",
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",
       "risk": "Time-based blind SQL injection",
+      "line": 1,
+      "column": 62,
       "suggestion": "Review and sanitize SQL input"
     }
   ]

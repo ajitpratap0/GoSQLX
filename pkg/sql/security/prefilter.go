@@ -30,7 +30,6 @@ type compiledPattern struct {
 	re     *regexp.Regexp
 	cnf    [][]string
 	filter litFilter
-	guard  func(string) bool // optional exact necessary condition (ASCII input only)
 }
 
 func compilePattern(expr string) compiledPattern {

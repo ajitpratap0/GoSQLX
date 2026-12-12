@@ -55,8 +55,8 @@ type Finding struct {
     Pattern     PatternType // Pattern type detected
     Description string      // Description of the finding
     Risk        string      // Risk explanation
-    Line        int         // Line number (if available)
-    Column      int         // Column number (if available)
+    Line        int         // 1-based line of the finding
+    Column      int         // 1-based column of the finding
     SQL         string      // SQL snippet (if available)
     Suggestion  string      // Fix suggestion
 }
@@ -95,7 +95,9 @@ scanner, err := security.NewScannerWithSeverity(security.SeverityHigh)
 Scan the full parsed AST, including nested queries, CTEs, expressions, joins,
 DML conditions and table functions. Statements retained as raw text (such as
 utility statements and unsupported statements) are checked through `ScanSQL`.
-A nil AST returns an empty result.
+A nil AST returns an empty result. Findings carry the position of the AST node
+(or of the statement when the node has none) and `Scan` applies the same rules
+as `ScanSQL`, including stacked statements.
 
 ```go
 scanner := security.NewScanner()
@@ -112,11 +114,16 @@ for _, finding := range result.Findings {
 
 ### `(s *Scanner) ScanSQL(sql string) *ScanResult`
 Scan the complete raw SQL input for patterns, including comments and statements
-that may not be represented as expression nodes in the AST. Matching combines
-the raw view with comment-normalised views that account for quoted strings and
-identifiers, backslash escape modes, nested block comments, MySQL/MariaDB comments
-and executable comments. This method has no dialect parameter and considers
-multiple lexical interpretations.
+that may not be represented as expression nodes in the AST. The input is
+tokenized, so strings, quoted identifiers and comments never match as code, and
+predicates made of constants are folded (`1=1`, `2>1`, `'x' LIKE 'x'`,
+`1 BETWEEN 0 AND 2`, `1 IN (1)`). Matching combines the raw view with
+comment-normalised views that account for backslash escape modes, nested block
+comments, MySQL/MariaDB comments and executable comments. This method has no
+dialect parameter and considers multiple lexical interpretations. Input that
+is a fragment of a statement (`' OR '1'='1`, `admin'--`) is analysed as if it
+started inside a string literal. Each finding has a 1-based `Line` and `Column`
+in the input.
 
 Recognised dollar-quoted string bodies (`$$...$$` and `$tag$...$tag$`) are
 excluded from matching when their openers occur outside strings, identifiers
@@ -147,16 +154,16 @@ Returns true if no findings exist.
 
 The scanner reports the following pattern categories:
 
-1. **Tautologies** - Always-true conditions (e.g., `1=1`, `'a'='a'`)
-2. **Comment Bypasses** - SQL comment-based injection (`--`, `/**/`, `#`)
-3. **UNION-Based Injection** - Data extraction via UNION SELECT
-4. **Stacked Queries** - Destructive statements after semicolon (`;DROP`, `;DELETE`)
+1. **Tautologies** - A constant-true predicate joined by `OR` (`OR 1=1`, `OR 2>1`, `OR TRUE`, `OR 'a' LIKE 'a'`; CRITICAL) or the whole `WHERE`/`HAVING` condition (`DELETE FROM t WHERE 1=1`). `WHERE 1=1 AND ...`, `SET c = c + 1` and `JOIN ... ON 1=1` are not reported
+2. **Comment Bypasses** - A comment that truncates a statement mid-clause or follows a quote (`WHERE id = '1'--`); a comment after a complete statement is not reported
+3. **UNION-Based Injection** - `UNION SELECT` with an injection fingerprint; a plain `UNION` is not reported
+4. **Stacked Queries** - A dangerous statement after `;` (CRITICAL): `DROP`, `DELETE`, `TRUNCATE`, `UPDATE`, `INSERT`, `ALTER`, `EXEC`, `EXECUTE`, `COPY`, `SYSTEM`, `UNLOAD`, `EXPORT`, `ATTACH`, `PRAGMA` or `CREATE ROLE`/`USER`/`LOGIN`. A second `SELECT` is not reported. `BEGIN ... END` blocks, procedure and trigger bodies and `;` in strings or comments are not stacked
 5. **Time-Based Blind** - Time delay functions (SLEEP, WAITFOR DELAY, pg_sleep, BENCHMARK)
-6. **Out-of-Band** - Data exfiltration (xp_cmdshell, LOAD_FILE, UTL_HTTP)
+6. **Out-of-Band** - Data exfiltration and file access (xp_cmdshell, LOAD_FILE, UTL_HTTP, pg_read_file, lo_import, load_extension, ClickHouse `url`/`s3`/`remote` with a non-literal first argument)
 7. **Dangerous Functions** - Dynamic SQL execution (EXEC, sp_executesql, PREPARE FROM)
-8. **Boolean-Based** - The exported `PatternBooleanBased` category; the current scanner does not emit it
-9. **UNION Injection Fingerprints** (`PatternUnionInjection`) - Raw-SQL UNION patterns involving system tables or NULL padding; CRITICAL severity
-10. **Generic UNION** (`PatternUnionGeneric`) - Raw-SQL UNION SELECT; HIGH severity and may be legitimate SQL requiring review
+8. **Boolean-Based** - Blind extraction such as `ASCII(SUBSTRING((SELECT ...), 1, 1)) > 64`
+9. **UNION Injection Fingerprints** (`PatternUnionInjection`) - Raw-SQL UNION whose branch is NULL-padded or reads a system catalog or server metadata; CRITICAL severity
+10. **Generic UNION** (`PatternUnionGeneric`) - Raw-SQL UNION whose branch is a column-count probe (`SELECT 1,2,3`) or selects a credential column; HIGH severity and may be legitimate SQL requiring review
 11. **Input Too Large** (`PatternInputTooLarge`) - Input exceeded the scan limit and was not inspected
 
 **Example:**
@@ -171,7 +178,7 @@ result := scanner.ScanSQL(sql)
 // Detect UNION injection
 sql = "SELECT * FROM products WHERE id = 1 UNION SELECT NULL, NULL, NULL"
 result = scanner.ScanSQL(sql)
-// Findings include UNION_INJECTION (CRITICAL) and UNION_GENERIC (HIGH)
+// Finding: UNION_INJECTION, Severity: CRITICAL (NULL-padded columns)
 
 // Detect time-based injection
 sql = "SELECT * FROM orders WHERE id = 1; SELECT SLEEP(5)"
@@ -185,7 +192,7 @@ result = scanner.ScanSQL(sql)
 ```
 
 **Performance:**
-- Pre-compiled regex patterns for performance
+- Single-pass tokenizer with pooled buffers; function-name patterns are pre-compiled and literal-prefiltered
 - Thread-safe pattern compilation (sync.Once)
 - Precise system table matching (avoids false positives)
 

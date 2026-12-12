@@ -574,10 +574,13 @@ func (a *SQLAnalyzer) convertSecurityFindings(result *security.ScanResult) {
 		}
 
 		// Create issue from security finding
-		issue := NewIssue(string(finding.Pattern), IssueCategorySecurity, sev).
+		builder := NewIssue(string(finding.Pattern), IssueCategorySecurity, sev).
 			WithDescription(finding.Description).
-			WithSuggestion(finding.Suggestion).
-			Build()
+			WithSuggestion(finding.Suggestion)
+		if finding.Line > 0 {
+			builder = builder.WithPosition(finding.Line, finding.Column)
+		}
+		issue := builder.Build()
 
 		// Add risk as impact if available
 		if finding.Risk != "" {

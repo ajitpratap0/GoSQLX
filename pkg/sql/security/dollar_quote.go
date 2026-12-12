@@ -16,7 +16,8 @@ package security
 
 import "strings"
 
-// stripDollarQuotedStrings removes bodies of PostgreSQL ($$ and $tag$) and
+// stripDollarQuotedStrings blanks (replaces with spaces, keeping line breaks and
+// length) the bodies of PostgreSQL ($$ and $tag$) and
 // Snowflake ($$) quotes outside strings, identifiers and comments. Ambiguous
 // escapes, block nesting and bracket identifiers must permit an opener in every
 // interpretation before text
@@ -48,6 +49,7 @@ func stripDollarQuotedStrings(sql string) string {
 					out.Grow(len(sql))
 				}
 				out.WriteString(sql[start:end])
+				writeBlank(&out, sql[end:end+closeAt])
 				out.WriteString(tag)
 				i = end + closeAt + len(tag) - 1
 				start = i + 1

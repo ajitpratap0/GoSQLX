@@ -207,6 +207,11 @@ func walkExpr(expr ast.Expression, fn func(ast.Expression) ast.Expression) ast.E
 	case *ast.AnyAllExpression:
 		e.Expr = walkExpr(e.Expr, fn)
 		e.Array = walkExpr(e.Array, fn)
+		for i := range e.List {
+			e.List[i] = walkExpr(e.List[i], fn)
+		}
+	case *ast.IsPredicateExpression:
+		e.Expr = walkExpr(e.Expr, fn)
 	case *ast.TernaryExpression:
 		e.Cond = walkExpr(e.Cond, fn)
 		e.Then = walkExpr(e.Then, fn)
@@ -380,6 +385,9 @@ func replaceTableInExpr(expr ast.Expression, old, new string) ast.Expression {
 		// = SOME (SELECT ...) keeps its subquery in Array.
 		e.Expr = replaceTableInExpr(e.Expr, old, new)
 		e.Array = replaceTableInExpr(e.Array, old, new)
+		for i := range e.List {
+			e.List[i] = replaceTableInExpr(e.List[i], old, new)
+		}
 		return e
 	}
 	return walkExpr(expr, func(e ast.Expression) ast.Expression {

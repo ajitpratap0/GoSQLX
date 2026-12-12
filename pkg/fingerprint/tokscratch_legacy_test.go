@@ -27,6 +27,7 @@ func LegacyNormalizeForScratchTest(sql string) (string, error) {
 
 	p := parser.GetParser()
 	defer parser.PutParser(p)
+	p.ApplyOptions(parser.WithLegacyExpressionShapes())
 
 	astObj, err := p.ParseFromModelTokens(tokens)
 	if err != nil {

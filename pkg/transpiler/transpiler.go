@@ -121,7 +121,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// the parser's OR and concatenation parsing are the only producers of
 	// PipesOr and ||; no rewrite rule creates either.
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
+	checkPredicates := predicateCheckNeeded(sql, from, to)
 	for _, stmt := range tree.Statements {
+		if checkPredicates {
+			if err := checkEnginePredicates(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", err)
+			}
+		}
 		// Source-side semantic rewrites see the tree exactly as parsed, so they
 		// run before any rule re-quotes or retargets it (see hazards.go).
 		if err := translateSource(stmt, from, to); err != nil {

@@ -603,7 +603,11 @@ func (p *Parser) parseUnaryOperand() (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.parsePrimaryExpression()
+	// A :: cast binds tighter than a prefix sign: -a::int is -(a::int).
+	if p.legacyShapes {
+		return p.parsePrimaryExpression()
+	}
+	return p.parsePrimaryWithCasts()
 }
 
 // parseNotOperand parses the operand of a boolean NOT one recursion level
@@ -642,6 +646,16 @@ func (p *Parser) parseQuerySource() (ast.Statement, error) {
 	if p.isType(models.TokenTypeSelect) {
 		p.advance() // Consume SELECT
 		return p.parseSelectWithSetOperations()
+	}
+
+	// A table value constructor is a query too: x IN (VALUES (1), (2)),
+	// x = ANY (VALUES ROW(1)).
+	if p.isType(models.TokenTypeValues) && !p.legacyShapes {
+		v, err := p.parseValuesQuery()
+		if err != nil {
+			return nil, err
+		}
+		return p.parseSetOperationChain(v, false)
 	}
 
 	return nil, goerrors.ExpectedTokenError(

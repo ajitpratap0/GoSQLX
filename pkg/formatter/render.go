@@ -1076,6 +1076,14 @@ func renderBetween(b *ast.BetweenExpression, opts ast.FormatOptions, context ...
 	}
 	sb.WriteString(f.kw("BETWEEN"))
 	sb.WriteString(" ")
+	switch strings.ToUpper(b.Symmetry) {
+	case "SYMMETRIC":
+		sb.WriteString(f.kw("SYMMETRIC"))
+		sb.WriteString(" ")
+	case "ASYMMETRIC":
+		sb.WriteString(f.kw("ASYMMETRIC"))
+		sb.WriteString(" ")
+	}
 	sb.WriteString(formatExpressionChild(b.Lower, opts, context...))
 	sb.WriteString(" ")
 	sb.WriteString(f.kw("AND"))

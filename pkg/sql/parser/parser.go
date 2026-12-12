@@ -171,6 +171,7 @@ func (p *Parser) Reset() {
 	p.ctx = nil
 	p.strict = false
 	p.pipesAsConcat = false
+	p.legacyShapes = false
 	p.dialect = ""
 	// INVARIANT: p.dialectTyped must always equal dialect.Parse(p.dialect).
 	// Reset clears both fields in lockstep; see WithDialect for the active path.
@@ -298,6 +299,20 @@ func WithPipesAsConcat() ParserOption {
 	}
 }
 
+// WithLegacyExpressionShapes makes the parser build the expression trees that
+// releases before v1.19 built for a few inputs whose tree was wrong: a '::'
+// cast after a JSON or containment operator wraps the whole operation
+// (a @> b::t is CAST(a @> b AS t)), a '::' cast after a prefix sign wraps
+// the signed operand (-a::int is CAST(-a AS int)), and VALUES inside IN (...)
+// or a quantified comparison is read as a function call.
+//
+// It exists only so the legacy fingerprint (fingerprint.ModeLegacy), whose
+// stored values must not change, keeps its normal forms. New code should not
+// use it: the default trees match PostgreSQL's grammar.
+func WithLegacyExpressionShapes() ParserOption {
+	return func(p *Parser) { p.legacyShapes = true }
+}
+
 // Dialect returns the SQL dialect configured for this parser.
 // Returns "postgresql" if no dialect was explicitly set.
 func (p *Parser) Dialect() string {
@@ -383,6 +398,8 @@ type Parser struct {
 	inConnectBy bool
 	// pipesAsConcat is the PIPES_AS_CONCAT opt-in set by WithPipesAsConcat.
 	pipesAsConcat bool
+	// legacyShapes is the opt-in set by WithLegacyExpressionShapes.
+	legacyShapes bool
 	// pipesAsOr is true when || is logical OR: the dialect has
 	// Capabilities.PipesAsLogicalOr (MySQL, MariaDB) and pipesAsConcat is
 	// unset. Derived by refreshPipesMode; never set it directly.

@@ -72,6 +72,9 @@ func normalizeLegacy(sql string, dialect keywords.SQLDialect) (string, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
+	// Stored legacy fingerprints were computed from the pre-v1.19 trees; the
+	// option keeps their normal forms byte-identical.
+	p.ApplyOptions(parser.WithLegacyExpressionShapes())
 	if dialect != "" {
 		p.ApplyOptions(parser.WithDialect(string(dialect)))
 	}

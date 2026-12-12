@@ -399,7 +399,11 @@ type BetweenExpression struct {
 	Lower Expression
 	Upper Expression
 	Not   bool
-	Pos   models.Location // Source position of the BETWEEN keyword (1-based line and column)
+	// Symmetry is the optional SYMMETRIC or ASYMMETRIC keyword written after
+	// BETWEEN (a BETWEEN SYMMETRIC 2 AND 1, which sorts the bounds first);
+	// empty when neither is written (ASYMMETRIC is the default).
+	Symmetry string
+	Pos      models.Location // Source position of the BETWEEN keyword (1-based line and column)
 }
 
 func (b *BetweenExpression) expressionNode()     {}

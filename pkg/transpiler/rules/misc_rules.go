@@ -125,17 +125,42 @@ var valuesStep = step{pred: isValues, apply: func(stmt ast.Statement) error {
 	return nil
 }}
 
-// valuesFunctionStep refuses the parser's reading of a VALUES list inside an
-// IN (...) as a call of the function VALUES(...). MySQL and MariaDB have that
-// function (it names the new row in ON DUPLICATE KEY UPDATE) and would read
-// the output as a function call returning NULL, not as a row list. A MySQL or
-// MariaDB source writes the function on purpose and is not affected.
+// valuesFunctionStep refuses a VALUES list inside IN (...) for MySQL and
+// MariaDB targets. A parser reading of it as a call of the function
+// VALUES(...) would be read by MySQL and MariaDB as that function (it names
+// the new row in ON DUPLICATE KEY UPDATE) returning NULL, not as a row list;
+// a row-constructor query in an IN subquery is not checked against the
+// engines, so it fails closed as well. A MySQL or MariaDB source writes the
+// function on purpose and is not affected.
 var valuesFunctionStep = step{
 	pred: func(n ast.Node) bool {
-		f, ok := n.(*ast.FunctionCall)
-		return ok && f != nil && strings.EqualFold(f.Name, "VALUES")
+		switch x := n.(type) {
+		case *ast.FunctionCall:
+			return x != nil && strings.EqualFold(x.Name, "VALUES")
+		case *ast.InExpression:
+			return x != nil && isValuesQuery(x.Subquery)
+		}
+		return false
 	},
 	apply: func(stmt ast.Statement) error {
 		return fmt.Errorf("a VALUES list inside IN (...) cannot be transpiled to MySQL or MariaDB: use IN (SELECT ...) or a value list")
 	},
+}
+
+// isValuesQuery reports whether q is a VALUES query, alone or as the first
+// operand of a set operation.
+func isValuesQuery(q ast.Statement) bool {
+	for {
+		switch x := q.(type) {
+		case *ast.Values:
+			return x != nil
+		case *ast.SetOperation:
+			if x == nil {
+				return false
+			}
+			q = x.Left
+		default:
+			return false
+		}
+	}
 }

@@ -55,6 +55,9 @@ type SetOperation struct {
 	LeftWithHoisted bool
 	// RightParenthesized reports that Right was written as "(query)".
 	RightParenthesized bool
+	// Pos is the source position of the set operator keyword (UNION, EXCEPT,
+	// INTERSECT, MINUS), 1-based line and column.
+	Pos models.Location
 	// Tail holds an ORDER BY / LIMIT / OFFSET / FETCH that follows the whole
 	// operation when it cannot be stored on the last SELECT (see QueryTail);
 	// nil otherwise.
@@ -871,7 +874,8 @@ func (r RefreshMaterializedViewStatement) Children() []Node     { return nil }
 // DropStatement represents a DROP statement for tables, views, indexes, etc.
 // Syntax: DROP object_type [IF EXISTS] name [CASCADE|RESTRICT]
 type DropStatement struct {
-	ObjectType  string // TABLE, VIEW, MATERIALIZED VIEW, INDEX, etc.
+	Pos         models.Location // Source position of the DROP keyword (1-based line and column)
+	ObjectType  string          // TABLE, VIEW, MATERIALIZED VIEW, INDEX, etc.
 	IfExists    bool
 	Names       []string // Can drop multiple objects
 	CascadeType string   // CASCADE, RESTRICT, or empty
@@ -891,10 +895,11 @@ func (d DropStatement) Children() []Node     { return nil }
 // TruncateStatement represents a TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
 type TruncateStatement struct {
-	Tables           []string // Table names to truncate
-	RestartIdentity  bool     // RESTART IDENTITY - reset sequences
-	ContinueIdentity bool     // CONTINUE IDENTITY - keep sequences (default)
-	CascadeType      string   // CASCADE, RESTRICT, or empty
+	Pos              models.Location // Source position of the TRUNCATE keyword (1-based line and column)
+	Tables           []string        // Table names to truncate
+	RestartIdentity  bool            // RESTART IDENTITY - reset sequences
+	ContinueIdentity bool            // CONTINUE IDENTITY - keep sequences (default)
+	CascadeType      string          // CASCADE, RESTRICT, or empty
 	// Storage is Oracle DROP STORAGE / REUSE STORAGE (or DROP ALL STORAGE),
 	// or empty.
 	Storage string

@@ -55,7 +55,7 @@ func (r *DeleteWithoutWhereRule) Check(ctx *linter.Context) ([]linter.Violation,
 				RuleName:   r.Name(),
 				Severity:   r.Severity(),
 				Message:    "DELETE statement has no WHERE clause",
-				Location:   del.Pos,
+				Location:   linter.FirstLocation(del.Pos),
 				Suggestion: "Add a WHERE clause to restrict which rows are deleted, or use TRUNCATE TABLE for full-table removal",
 			})
 		}

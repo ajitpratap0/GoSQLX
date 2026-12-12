@@ -57,7 +57,7 @@ func (r *SelectStarRule) Check(ctx *linter.Context) ([]linter.Violation, error) 
 					RuleName:   r.Name(),
 					Severity:   r.Severity(),
 					Message:    "SELECT * fetches all columns; specify only needed columns",
-					Location:   ident.Pos,
+					Location:   linter.FirstLocation(ident.Pos, sel.Pos),
 					Suggestion: "Replace SELECT * with an explicit column list: SELECT id, name, ...",
 				})
 			}

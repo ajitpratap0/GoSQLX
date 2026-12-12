@@ -254,6 +254,9 @@ func (r *AliasingConsistencyRule) checkSelectStatement(stmt *ast.SelectStatement
 	// Check FROM clause - From is []TableReference (not []Expression)
 	for i := range stmt.From {
 		tableRef := &stmt.From[i]
+		if tableRef.TableFunc != nil && tableRef.Alias == "" {
+			continue // an unaliased table function is no table (L009 change)
+		}
 		if tableRef.Alias != "" {
 			tableAliases[tableRef.Alias] = tableRef.Name
 		} else if tableRef.Name != "" {
@@ -264,6 +267,9 @@ func (r *AliasingConsistencyRule) checkSelectStatement(stmt *ast.SelectStatement
 	// Check JOINs - JoinClause has Left and Right TableReference fields
 	for i := range stmt.Joins {
 		join := &stmt.Joins[i]
+		if join.Right.TableFunc != nil && join.Right.Alias == "" {
+			continue
+		}
 		// Check the Right side of the join (the table being joined)
 		if join.Right.Alias != "" {
 			tableAliases[join.Right.Alias] = join.Right.Name

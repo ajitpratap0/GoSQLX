@@ -239,6 +239,7 @@ func (w WhenClause) Children() []Node {
 // ExistsExpression represents EXISTS (subquery)
 type ExistsExpression struct {
 	Subquery Statement
+	Pos      models.Location // Source position of the EXISTS keyword (1-based line and column)
 }
 
 func (e *ExistsExpression) expressionNode()     {}

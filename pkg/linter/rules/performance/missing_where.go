@@ -36,19 +36,22 @@ func NewMissingWhereRule() *MissingWhereRule {
 	}
 }
 
-// Check walks the AST for SELECT statements without WHERE/LIMIT on tables.
-// Fires at any nesting level — subqueries and CTE bodies that scan a table
-// without filtering are just as expensive as top-level scans.
+// Check walks the AST for SELECTs without WHERE/LIMIT on tables. Only the
+// query a statement itself runs is judged (including its derived tables): CTE
+// bodies, set-operation branches and subqueries (IN, EXISTS, scalar) are
+// filtered or combined by the query around them and are not reported.
 func (r *MissingWhereRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	if ctx.AST == nil {
 		return nil, nil
 	}
 	var violations []linter.Violation
-	for _, n := range ctx.Nodes() {
-		sel, ok := n.(*ast.SelectStatement)
-		if !ok {
-			continue
+	collect := &outermostSelects{}
+	for _, stmt := range ctx.AST.Statements {
+		if err := ast.Walk(collect, stmt); err != nil {
+			return nil, err
 		}
+	}
+	for _, sel := range collect.found {
 		// Only flag if there is at least one table reference and no WHERE or LIMIT
 		if len(sel.From) == 0 {
 			continue
@@ -67,11 +70,47 @@ func (r *MissingWhereRule) Check(ctx *linter.Context) ([]linter.Violation, error
 			RuleName:   r.Name(),
 			Severity:   r.Severity(),
 			Message:    "SELECT has no WHERE clause and no LIMIT — may cause a full table scan",
-			Location:   sel.Pos,
+			Location:   linter.FirstLocation(sel.Pos),
 			Suggestion: "Add a WHERE clause to filter rows, or add LIMIT to bound the result set",
 		})
 	}
 	return violations, nil
+}
+
+// outermostSelects collects the SELECT statements a statement itself runs:
+// the statement's own query and the derived tables (FROM subqueries) of it. A
+// SELECT reached through a CTE, a set operation or an expression (IN, EXISTS
+// or scalar subquery) is filtered or combined by the query around it and is
+// skipped, together with everything below it.
+type outermostSelects struct {
+	found []*ast.SelectStatement
+}
+
+// Visit implements ast.Visitor.
+func (v *outermostSelects) Visit(node ast.Node) (ast.Visitor, error) {
+	if node == nil {
+		return nil, nil
+	}
+	switch n := node.(type) {
+	case *ast.SelectStatement:
+		v.found = append(v.found, n)
+		return v, nil
+	case *ast.SetOperation, *ast.WithClause, *ast.CommonTableExpr, ast.Expression:
+		return skipSelects{}, nil
+	}
+	return v, nil
+}
+
+// skipSelects visits everything below an excluded construct and records
+// nothing.
+type skipSelects struct{}
+
+// Visit implements ast.Visitor.
+func (skipSelects) Visit(node ast.Node) (ast.Visitor, error) {
+	if node == nil {
+		return nil, nil
+	}
+	return skipSelects{}, nil
 }
 
 // Fix is a no-op: adding WHERE/LIMIT requires understanding business logic.

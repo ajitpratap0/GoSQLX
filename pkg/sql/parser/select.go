@@ -34,7 +34,13 @@ import (
 // parseSelectStatement parses a SELECT statement.
 // It delegates each clause to a focused helper method.
 func (p *Parser) parseSelectStatement() (ast.Statement, error) {
-	// We've already consumed the SELECT token in matchType.
+	// We've already consumed the SELECT token in matchType; remember where it
+	// was so every SELECT (CTE bodies, set-operation branches, subqueries)
+	// carries its own position, not just the statement's first one.
+	var selectPos models.Location
+	if p.currentPos > 0 && p.currentPos <= len(p.tokens) {
+		selectPos = p.tokens[p.currentPos-1].Start
+	}
 
 	// DISTINCT / ALL modifier
 	isDistinct, distinctOnColumns, err := p.parseDistinctModifier()
@@ -94,6 +100,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	}
 	selectStmt, fromBuf := newSelectStatement(p.exprScratch[colBase:], p.isType(models.TokenTypeFrom) || p.isType(models.TokenTypeInto))
 	p.exprDrop(colBase)
+	selectStmt.Pos = selectPos
 
 	// SELECT ... INTO target (SQL Server, PostgreSQL, MySQL, Oracle PL/SQL)
 	var into *ast.SelectInto
@@ -563,7 +570,7 @@ func (p *Parser) pushSelectColumns() error {
 		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
 			// Both TokenTypeAsterisk and TokenTypeMul represent '*' in SQL.
 			// The tokenizer may produce either depending on context.
-			expr = &ast.Identifier{Name: "*"}
+			expr = &ast.Identifier{Name: "*", Pos: p.currentLocation()}
 			p.advance()
 			var err error
 			if expr, err = p.parseStarModifiers(expr); err != nil {

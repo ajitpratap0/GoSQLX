@@ -816,6 +816,7 @@ func PutDropStatement(stmt *DropStatement) {
 		return
 	}
 
+	stmt.Pos = models.Location{}
 	stmt.ObjectType = ""
 	stmt.IfExists = false
 	stmt.Names = stmt.Names[:0]
@@ -839,6 +840,7 @@ func PutTruncateStatement(stmt *TruncateStatement) {
 		return
 	}
 
+	stmt.Pos = models.Location{}
 	stmt.Tables = stmt.Tables[:0]
 	stmt.RestartIdentity = false
 	stmt.ContinueIdentity = false

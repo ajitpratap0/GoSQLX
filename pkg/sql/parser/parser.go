@@ -875,7 +875,9 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ss, ok := stmt.(*ast.SelectStatement); ok && ss.Pos.IsZero() {
+		if ss, ok := stmt.(*ast.SelectStatement); ok {
+			// The statement starts at "(", not at the inner SELECT that
+			// parseSelectStatement positioned.
 			ss.Pos = stmtPos
 		}
 		return stmt, nil
@@ -970,13 +972,28 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 			}
 			return stmt, nil
 		}
-		return p.parseDropStatement()
+		stmt, err := p.parseDropStatement()
+		if err != nil {
+			return nil, err
+		}
+		if ds, ok := stmt.(*ast.DropStatement); ok && ds.Pos.IsZero() {
+			ds.Pos = stmtPos
+		}
+		return stmt, nil
 	case models.TokenTypeRefresh:
 		p.advance()
 		return p.parseRefreshStatement()
 	case models.TokenTypeTruncate:
+		stmtPos := p.currentLocation()
 		p.advance()
-		return p.parseTruncateStatement()
+		ts, err := p.parseTruncateStatement()
+		if err != nil {
+			return nil, err
+		}
+		if ts.Pos.IsZero() {
+			ts.Pos = stmtPos
+		}
+		return ts, nil
 	case models.TokenTypeShow:
 		return p.parseShowOrUtility()
 	case models.TokenTypeDescribe, models.TokenTypeExplain, models.TokenTypeDesc:

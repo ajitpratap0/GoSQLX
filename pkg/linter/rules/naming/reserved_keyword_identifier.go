@@ -88,7 +88,7 @@ func (r *ReservedKeywordIdentifierRule) Check(ctx *linter.Context) ([]linter.Vio
 					RuleName:   r.Name(),
 					Severity:   r.Severity(),
 					Message:    "Table name '" + ref.Name + "' is a SQL reserved keyword",
-					Location:   models.Location{Line: 1, Column: 1},
+					Location:   nameLocation(ctx, sel.Pos, ref.Name),
 					Suggestion: "Quote the identifier: FROM \"" + ref.Name + "\" or rename the table",
 				})
 			}
@@ -98,13 +98,23 @@ func (r *ReservedKeywordIdentifierRule) Check(ctx *linter.Context) ([]linter.Vio
 					RuleName:   r.Name(),
 					Severity:   r.Severity(),
 					Message:    "Table alias '" + ref.Alias + "' is a SQL reserved keyword",
-					Location:   models.Location{Line: 1, Column: 1},
+					Location:   nameLocation(ctx, sel.Pos, ref.Alias),
 					Suggestion: "Use a non-reserved alias instead of '" + ref.Alias + "'",
 				})
 			}
 		}
 	}
 	return violations, nil
+}
+
+// nameLocation locates a table name or alias, which carries no position of its
+// own: the first token spelling it at or after the enclosing SELECT, else the
+// SELECT itself.
+func nameLocation(ctx *linter.Context, selPos models.Location, name string) models.Location {
+	if loc, ok := ctx.FindWord(linter.FirstLocation(selPos), name); ok {
+		return loc
+	}
+	return linter.FirstLocation(selPos)
 }
 
 // Fix is a no-op: renaming identifiers requires schema changes.

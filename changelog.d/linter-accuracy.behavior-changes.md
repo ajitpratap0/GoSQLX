@@ -1,0 +1,3 @@
+- L007 reports nothing for SQL the tokenizer rejects (an unterminated string, for example); the syntax error is still reported and `--auto-fix` leaves such text unchanged. Before, keyword case was checked on the raw text of invalid SQL.
+- `Linter.SetDialect` now replaces rules that implement the new `linter.DialectAware` interface (L007) with copies bound to the dialect, so the rules returned by `Linter.Rules()` apply that dialect's case rules in `Fix`.
+- New helpers: `linter.FirstLocation` (first set location, never 0:0) and `Context.FindWord` (position of a name that has no span of its own).

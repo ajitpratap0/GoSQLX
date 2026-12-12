@@ -18,11 +18,18 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
-	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
-// DropWithoutConditionRule (L013) flags DROP TABLE/VIEW/INDEX without IF EXISTS.
+// verbatimDropKinds are the DROP object kinds the parser keeps as verbatim
+// utility statements that L013 also covers.
+var verbatimDropKinds = map[string]bool{
+	"SCHEMA": true, "SEQUENCE": true, "DOMAIN": true, "FUNCTION": true,
+}
+
+// DropWithoutConditionRule (L013) flags DROP TABLE/VIEW/INDEX/SCHEMA/SEQUENCE/
+// DOMAIN/FUNCTION without IF EXISTS.
 // Without IF EXISTS, a DROP on a non-existent object raises a fatal error in most databases.
 type DropWithoutConditionRule struct{ linter.BaseRule }
 
@@ -61,7 +68,7 @@ func (r *DropWithoutConditionRule) Check(ctx *linter.Context) ([]linter.Violatio
 					RuleName:   r.Name(),
 					Severity:   r.Severity(),
 					Message:    "DROP " + objType + " " + name + " is missing IF EXISTS",
-					Location:   models.Location{Line: 1, Column: 1},
+					Location:   linter.FirstLocation(drop.Pos),
 					Suggestion: "Use DROP " + objType + " IF EXISTS " + name,
 				})
 			}
@@ -76,13 +83,54 @@ func (r *DropWithoutConditionRule) Check(ctx *linter.Context) ([]linter.Violatio
 					RuleName:   r.Name(),
 					Severity:   r.Severity(),
 					Message:    "DROP SEQUENCE " + name + " is missing IF EXISTS",
-					Location:   drop.Pos,
+					Location:   linter.FirstLocation(drop.Pos),
 					Suggestion: "Use DROP SEQUENCE IF EXISTS " + name,
 				})
+			}
+		case *ast.UtilityStatement:
+			if v, ok := r.verbatimDrop(drop); ok {
+				violations = append(violations, v)
 			}
 		}
 	}
 	return violations, nil
+}
+
+// verbatimDrop reports DROP SCHEMA / SEQUENCE / DOMAIN / FUNCTION statements,
+// which the parser keeps as verbatim text, that lack IF EXISTS.
+func (r *DropWithoutConditionRule) verbatimDrop(u *ast.UtilityStatement) (linter.Violation, bool) {
+	kindWords := strings.Fields(u.Kind)
+	if len(kindWords) != 2 || kindWords[0] != "DROP" || !verbatimDropKinds[kindWords[1]] {
+		return linter.Violation{}, false
+	}
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	toks, err := tkz.TokenizeString(u.Text)
+	if err != nil || len(toks) <= 2 {
+		return linter.Violation{}, false
+	}
+	rest := toks[2:]
+	if len(rest) >= 2 && strings.EqualFold(rest[0].Token.Value, "IF") && strings.EqualFold(rest[1].Token.Value, "EXISTS") {
+		return linter.Violation{}, false
+	}
+	// Name: the first name of the statement, qualified parts included.
+	var name strings.Builder
+	for i := 0; i < len(rest) && rest[i].Token.Type != 0; i++ {
+		v := rest[i].Token.Value
+		if name.Len() > 0 && v != "." && !strings.HasSuffix(name.String(), ".") {
+			break
+		}
+		name.WriteString(v)
+	}
+	objType := kindWords[1]
+	return linter.Violation{
+		Rule:       r.ID(),
+		RuleName:   r.Name(),
+		Severity:   r.Severity(),
+		Message:    "DROP " + objType + " " + name.String() + " is missing IF EXISTS",
+		Location:   linter.FirstLocation(u.Pos),
+		Suggestion: "Use DROP " + objType + " IF EXISTS " + name.String(),
+	}, true
 }
 
 // Fix is a no-op: adding IF EXISTS requires careful SQL manipulation.

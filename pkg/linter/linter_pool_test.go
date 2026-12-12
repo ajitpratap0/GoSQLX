@@ -75,6 +75,9 @@ func freshLint(t *testing.T, sql, filename string, d keywords.SQLDialect, rules 
 		}
 	}
 	for _, rule := range rules {
+		if da, ok := rule.(linter.DialectAware); ok {
+			rule = da.WithDialect(d) // what Linter.SetDialect does
+		}
 		v, err := rule.Check(ctx)
 		if err != nil {
 			r.Error = fmt.Errorf("rule %s failed: %w", rule.ID(), err)

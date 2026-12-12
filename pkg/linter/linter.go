@@ -159,8 +159,20 @@ func (l *Linter) Rules() []Rule {
 //
 // This affects dialect-specific syntax such as the MySQL/SQLite `?` positional
 // parameter placeholder or MySQL `LIMIT offset, count`.
+//
+// Rules that implement DialectAware (such as L007) are replaced by copies bound
+// to the dialect, so their Fix methods, which Rules() exposes, apply the same
+// dialect. The rules slice passed to New is not modified.
 func (l *Linter) SetDialect(dialect keywords.SQLDialect) {
 	l.dialect = dialect
+	bound := make([]Rule, len(l.rules))
+	for i, r := range l.rules {
+		if da, ok := r.(DialectAware); ok {
+			r = da.WithDialect(dialect)
+		}
+		bound[i] = r
+	}
+	l.rules = bound
 }
 
 // LintFile lints a single SQL file.

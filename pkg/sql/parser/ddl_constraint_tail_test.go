@@ -48,6 +48,10 @@ func TestConstraintCharacteristics(t *testing.T) {
 		{"pg inline references match", keywords.DialectPostgreSQL, "CREATE TABLE t (a int REFERENCES p (x) MATCH SIMPLE ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE)", ""},
 		{"generic constraint attributes", keywords.DialectGeneric, "CREATE TABLE t (a int REFERENCES p (x) MATCH FULL DEFERRABLE INITIALLY IMMEDIATE, b int UNIQUE NOT DEFERRABLE)", ""},
 
+		{"pg exclude operator()", keywords.DialectPostgreSQL, "CREATE TABLE r (a int, EXCLUDE USING gist (a WITH OPERATOR(pg_catalog.=)))", ""},
+		{"sqlserver column pk filegroup", keywords.DialectSQLServer, "CREATE TABLE t (a INT PRIMARY KEY CLUSTERED ON [PRIMARY], b INT UNIQUE ON [PRIMARY])", ""},
+		{"mysql pk using", keywords.DialectMySQL, "CREATE TABLE r (a INT, PRIMARY KEY (a) USING BTREE)", "CREATE TABLE r (a INT, PRIMARY KEY USING BTREE (a))"},
+
 		// MySQL and MariaDB
 		{"mysql fulltext parser", keywords.DialectMySQL, "CREATE TABLE r (b TEXT, FULLTEXT INDEX ft (b) WITH PARSER ngram)", ""},
 		{"mysql invisible index", keywords.DialectMySQL, "CREATE TABLE r (a INT, INDEX i (a) INVISIBLE)", ""},
@@ -141,6 +145,18 @@ func TestConstraintCharacteristics_Rejected(t *testing.T) {
 		{"exclude operator cannot start a comment", keywords.DialectPostgreSQL, "CREATE TABLE t (a int, EXCLUDE (a WITH --))"},
 		{"default for needs a column", keywords.DialectSQLServer, "ALTER TABLE t ADD CONSTRAINT df DEFAULT 1 FOR"},
 		{"enable is oracle", keywords.DialectPostgreSQL, "CREATE TABLE t (a int, CHECK (a > 0) ENABLE)"},
+		{"repeated match", keywords.DialectSQLite, "CREATE TABLE t (a REFERENCES p(x) MATCH FOO ON DELETE CASCADE MATCH BAR)"},
+		{"repeated not valid", keywords.DialectPostgreSQL, "CREATE TABLE t (a int, CHECK (a > 0) NOT VALID NOT VALID)"},
+		{"repeated no inherit", keywords.DialectPostgreSQL, "CREATE TABLE t (a int, CHECK (a > 0) NO INHERIT NO INHERIT)"},
+		{"repeated using", keywords.DialectMySQL, "CREATE TABLE t (a int, PRIMARY KEY (a) USING BTREE USING HASH)"},
+		{"repeated comment", keywords.DialectMySQL, "CREATE TABLE t (a int, KEY (a) COMMENT 'a' COMMENT 'b')"},
+		{"repeated visibility", keywords.DialectMySQL, "CREATE TABLE t (a int, KEY (a) VISIBLE INVISIBLE)"},
+		{"check takes no index options", keywords.DialectMySQL, "CREATE TABLE t (a int, CHECK (a > 0) COMMENT 'x' VISIBLE)"},
+		{"foreign key takes no index options", keywords.DialectMySQL, "CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES p (a) COMMENT 'x')"},
+		{"exclude operator is one token run", keywords.DialectPostgreSQL, "CREATE TABLE t (a int, EXCLUDE (a WITH = = =))"},
+		{"dangling ON after REFERENCES", keywords.DialectPostgreSQL, "CREATE TABLE a (x INT REFERENCES p ON)"},
+		{"default without FOR", keywords.DialectSQLServer, "ALTER TABLE t ADD DEFAULT 1"},
+		{"default type without FOR", keywords.DialectSQLServer, "ALTER TABLE t ADD DEFAULT INT"},
 		{"index options are mysql", keywords.DialectPostgreSQL, "CREATE TABLE t (a int, UNIQUE (a) INVISIBLE)"},
 	}
 	for _, tc := range cases {

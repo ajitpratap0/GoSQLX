@@ -319,7 +319,9 @@ func (p *Parser) parseColumnConstraintKind() (*ast.ColumnConstraint, bool, error
 		}
 
 		// Parse optional MATCH and ON DELETE/UPDATE
-		p.parseReferenceTail(refDef)
+		if err := p.parseReferenceTail(refDef); err != nil {
+			return nil, false, err
+		}
 		constraint.References = refDef
 		return constraint, true, nil
 	}
@@ -352,7 +354,7 @@ func (p *Parser) parseColumnConstraintKind() (*ast.ColumnConstraint, bool, error
 // parseReferenceTail parses the MATCH {FULL | PARTIAL | SIMPLE | name} type
 // and the ON DELETE / ON UPDATE actions of a REFERENCES clause into r, in
 // any order (PostgreSQL writes MATCH first, SQLite accepts it anywhere).
-func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) {
+func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 	for {
 		switch {
 		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeDelete:
@@ -364,11 +366,14 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) {
 			p.advance() // Consume UPDATE
 			r.OnUpdate = p.parseReferentialAction()
 		case p.isUnquotedWord("MATCH") && p.peekAt(1).Token.Quote == 0 && isBareWordValue(p.peekAt(1).Token.Value):
+			if r.Match != "" {
+				return p.duplicateClauseError("MATCH")
+			}
 			p.advance() // Consume MATCH
 			r.Match = strings.ToUpper(p.currentToken.Token.Value)
 			p.advance()
 		default:
-			return
+			return nil
 		}
 	}
 }

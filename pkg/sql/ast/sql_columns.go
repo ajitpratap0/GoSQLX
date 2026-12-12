@@ -312,6 +312,10 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
 		}
+		if m := keywordOneOf(tc.Using, indexMethodKeywords); m != "" {
+			buf.WriteString(" USING ")
+			buf.WriteString(m)
+		}
 		writeKeyPartsOrIndex(buf, tc)
 		writeConstraintTail(buf, tc.Tail)
 		writeDeferrable(buf, tc)

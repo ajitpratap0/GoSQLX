@@ -24,6 +24,7 @@ package parser
 import (
 	"strings"
 
+	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
@@ -220,7 +221,9 @@ func (p *Parser) parseTableConstraintMode(tail bool) (*ast.TableConstraint, erro
 		}
 
 		// Parse optional MATCH and ON DELETE/UPDATE
-		p.parseReferenceTail(refDef)
+		if err := p.parseReferenceTail(refDef); err != nil {
+			return nil, err
+		}
 		constraint.References = refDef
 		if err := p.finishTableConstraint(constraint, tail); err != nil {
 			return nil, err
@@ -683,13 +686,37 @@ func (p *Parser) parseExcludeElement() (ast.ExcludeElement, error) {
 	elem.Suffix = strings.Join(words, " ")
 	p.advance() // Consume WITH
 	var op strings.Builder
-	for !p.isAnyType(models.TokenTypeComma, models.TokenTypeRParen, models.TokenTypeEOF) {
-		v := p.currentToken.Token.Value
-		if v == "" || p.isWordToken() || p.isStringLiteral() {
-			return elem, p.expectedError("operator after WITH")
+	if p.isUnquotedWord("OPERATOR") && p.peekAt(1).Token.Type == models.TokenTypeLParen {
+		// OPERATOR(schema.op)
+		op.WriteString("OPERATOR(")
+		p.advance() // Consume OPERATOR
+		p.advance() // Consume (
+		for !p.isType(models.TokenTypeRParen) {
+			v := p.currentToken.Token.Value
+			if v == "" || p.isAnyType(models.TokenTypeEOF, models.TokenTypeComma, models.TokenTypeLParen) || p.isStringLiteral() {
+				return elem, p.expectedError(") after OPERATOR(...")
+			}
+			op.WriteString(v)
+			p.advance()
 		}
-		op.WriteString(v)
-		p.advance()
+		p.advance() // Consume )
+		op.WriteString(")")
+	} else {
+		// A multi-character operator is one run of adjacent tokens; a gap
+		// would otherwise be closed up and change the operator.
+		var prevEnd models.Location
+		for !p.isAnyType(models.TokenTypeComma, models.TokenTypeRParen, models.TokenTypeEOF) {
+			v := p.currentToken.Token.Value
+			if v == "" || p.isWordToken() || p.isStringLiteral() {
+				return elem, p.expectedError("operator after WITH")
+			}
+			if op.Len() > 0 && p.currentToken.Start != prevEnd {
+				return elem, p.expectedError("single operator after WITH")
+			}
+			op.WriteString(v)
+			prevEnd = p.currentToken.End
+			p.advance()
+		}
 	}
 	if op.Len() == 0 {
 		return elem, p.expectedError("operator after WITH")
@@ -782,11 +809,17 @@ func (p *Parser) parseConstraintTail(t *ast.ConstraintTail, tc *ast.TableConstra
 			p.peekValueIs(1, "VALID") && p.dialectAllows(dialect.PostgreSQL):
 			p.advance() // Consume NOT
 			p.advance() // Consume VALID
+			if t != nil && t.NotValid {
+				return nil, p.duplicateClauseError("NOT VALID")
+			}
 			get().NotValid = true
 
 		case isCheck && p.isUnquotedWord("NO") && p.peekValueIs(1, "INHERIT") && p.dialectAllows(dialect.PostgreSQL):
 			p.advance() // Consume NO
 			p.advance() // Consume INHERIT
+			if t != nil && t.NoInherit {
+				return nil, p.duplicateClauseError("NO INHERIT")
+			}
 			get().NoInherit = true
 
 		case isCheck && p.isType(models.TokenTypeNot) && p.peekValueIs(1, "ENFORCED") && p.dialectAllows(dialect.MySQL):
@@ -830,7 +863,7 @@ func (p *Parser) parseConstraintTail(t *ast.ConstraintTail, tc *ast.TableConstra
 			}
 			get().With = args
 
-		case tc != nil && p.dialectAllows(dialect.MySQL, dialect.MariaDB) && p.isIndexOptionStart():
+		case tc != nil && isIndexKind(kind) && p.dialectAllows(dialect.MySQL, dialect.MariaDB) && p.isIndexOptionStart():
 			if err := p.parseIndexOption(get(), tc); err != nil {
 				return nil, err
 			}
@@ -848,7 +881,7 @@ func (p *Parser) parseConstraintTail(t *ast.ConstraintTail, tc *ast.TableConstra
 			p.advance()
 			get().OnConflict = action
 
-		case tc != nil && isKey && p.isType(models.TokenTypeOn) &&
+		case isKey && p.isType(models.TokenTypeOn) &&
 			!p.peekValueIs(1, "CONFLICT") && p.dialectAllows(dialect.SQLServer):
 			// SQL Server: ON filegroup | ON partition_scheme (column)
 			p.advance() // Consume ON
@@ -929,9 +962,23 @@ func (p *Parser) isIndexOptionStart() bool {
 // into t, or the index method into tc.Using.
 func (p *Parser) parseIndexOption(t *ast.ConstraintTail, tc *ast.TableConstraint) error {
 	name := strings.ToUpper(p.currentToken.Token.Value)
+	group := name
+	switch name {
+	case "VISIBLE", "INVISIBLE":
+		group = "VISIBILITY"
+	case "WITH":
+		group = "WITH PARSER"
+	}
+	if group != "USING" && t.HasIndexOption(group) {
+		return p.duplicateClauseError(group)
+	}
 	switch name {
 	case "USING":
+		prev := tc.Using
 		p.parseIndexMethod(tc)
+		if prev != "" && prev != tc.Using {
+			return p.duplicateClauseError("USING")
+		}
 		return nil
 	case "VISIBLE", "INVISIBLE":
 		p.advance()
@@ -966,4 +1013,21 @@ func (p *Parser) parseIndexOption(t *ast.ConstraintTail, tc *ast.TableConstraint
 		p.advance()
 	}
 	return nil
+}
+
+// isIndexKind reports whether a table constraint kind is a key or index
+// element, the only ones that take MySQL index options (CHECK and FOREIGN
+// KEY do not).
+func isIndexKind(kind string) bool {
+	switch kind {
+	case "PRIMARY KEY", "UNIQUE", "KEY", "INDEX", "FULLTEXT", "SPATIAL":
+		return true
+	}
+	return false
+}
+
+// duplicateClauseError reports a constraint clause written twice, which no
+// engine accepts and which would otherwise be silently collapsed.
+func (p *Parser) duplicateClauseError(clause string) error {
+	return goerrors.InvalidSyntaxError("duplicate "+clause+" clause in constraint", p.currentLocation(), "")
 }

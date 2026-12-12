@@ -302,6 +302,21 @@ func excludeSuffixIsPlain(s string) bool {
 
 // excludeOperatorIsPlain reports whether s is made of operator characters.
 func excludeOperatorIsPlain(s string) bool {
+	if body, ok := strings.CutPrefix(s, "OPERATOR("); ok {
+		// OPERATOR(schema.op): dotted plain names, then operator characters.
+		body, ok = strings.CutSuffix(body, ")")
+		if !ok || body == "" {
+			return false
+		}
+		for i := 0; i < len(body); i++ {
+			c := body[i]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c == '.') &&
+				!strings.ContainsRune("+-*/<>=~!@#%^&|?", rune(c)) {
+				return false
+			}
+		}
+		return !strings.Contains(body, "--") && !strings.Contains(body, "/*")
+	}
 	if s == "" || strings.Contains(s, "--") || strings.Contains(s, "/*") {
 		return false
 	}
@@ -311,4 +326,20 @@ func excludeOperatorIsPlain(s string) bool {
 		}
 	}
 	return true
+}
+
+// HasIndexOption reports whether t already carries the MySQL index option
+// group: "VISIBILITY" (VISIBLE or INVISIBLE) or an option name such as
+// COMMENT or KEY_BLOCK_SIZE. It is false for a nil t.
+func (t *ConstraintTail) HasIndexOption(group string) bool {
+	if t == nil {
+		return false
+	}
+	for i := range t.Options {
+		n := strings.ToUpper(t.Options[i].Name)
+		if n == group || (group == "VISIBILITY" && (n == "VISIBLE" || n == "INVISIBLE")) {
+			return true
+		}
+	}
+	return false
 }

@@ -40,7 +40,7 @@ func (p *Parser) mayStartPrefixedString() bool {
 	case models.TokenTypeIdentifier:
 		return len(tok.Value) >= 2 && tok.Value[0] == '_'
 	case models.TokenTypeSingleQuotedString:
-		return tok.Quote == 'q'
+		return tok.Quote == 'q' || bigQueryStringIntroducer(tok.Quote) != ""
 	}
 	return prefixedStringTypes.has(tok.Type)
 }
@@ -86,7 +86,15 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 	case models.TokenTypeSingleQuotedString:
 		// Oracle q'[text]': the tokenizer marks it with Quote 'q'.
 		if tok.Quote != 'q' {
-			return nil, false
+			// BigQuery r'..', b'..', rb'..': marked by the introducer.
+			intro := bigQueryStringIntroducer(tok.Quote)
+			if intro == "" {
+				return nil, false
+			}
+			p.advance()
+			lit := p.newStringLiteral(tok.Value)
+			lit.EnsureExtras().Prefix = intro
+			return lit, true
 		}
 		p.advance()
 		lit := p.newStringLiteral(tok.Value)

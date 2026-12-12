@@ -604,9 +604,18 @@ func writeFunctionName(buf *bytes.Buffer, name string) {
 // different type, so it is quoted instead.
 func dataTypeIsPlain(typ string) bool {
 	depth := 0
+	// angle counts the open "<" of a BigQuery ARRAY<..> / STRUCT<name type,
+	// ..>: the spaces inside it separate a field name from its type.
+	angle := 0
 	for i := 0; i < len(typ); i++ {
 		c := typ[i]
 		switch {
+		case c == '<':
+			angle++
+		case c == '>' && angle > 0:
+			angle--
+		case c == ' ' && depth == 0 && angle > 0:
+			// A field name or type word inside <..>.
 		case c == ' ' && depth == 0:
 			if i == 0 {
 				return false // a modifier word cannot start a type

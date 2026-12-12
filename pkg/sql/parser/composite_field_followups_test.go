@@ -92,6 +92,9 @@ func TestCompositeFieldAccessReservedLabels(t *testing.T) {
 		t.Run("dialect="+string(d), func(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(tc.query, func(t *testing.T) {
+					if d == keywords.DialectBigQuery && strings.Contains(tc.query, `."`) {
+						t.Skip(`BigQuery quotes names with backticks; "..." is a string literal there`)
+					}
 					tree, err := parseIn(d, tc.query)
 					if err != nil {
 						t.Fatalf("parse: %v", err)

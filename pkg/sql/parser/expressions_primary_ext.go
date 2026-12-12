@@ -159,6 +159,8 @@ func (p *Parser) isTypedLiteralStart() bool {
 		return false
 	case string(keywords.DialectPostgreSQL):
 		return true
+	case string(keywords.DialectBigQuery):
+		return isTypedLiteralType(p.currentToken.Token.Value) || isBigQueryTypedLiteralType(p.currentToken.Token.Value)
 	}
 	return isTypedLiteralType(p.currentToken.Token.Value)
 }
@@ -376,7 +378,8 @@ func (p *Parser) errUnexpectedPrimary() error {
 // hasBracketArrayLiterals reports whether the dialect writes array literals
 // as bare brackets: [1, 2, 3].
 func (p *Parser) hasBracketArrayLiterals() bool {
-	return p.dialect == string(keywords.DialectClickHouse) || p.dialect == string(keywords.DialectSnowflake)
+	return p.dialect == string(keywords.DialectClickHouse) || p.dialect == string(keywords.DialectSnowflake) ||
+		p.dialect == string(keywords.DialectBigQuery)
 }
 
 // parseBracketArrayPrimary parses a bare bracket array literal and any

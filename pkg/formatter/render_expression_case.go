@@ -86,7 +86,11 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		return c.result(&copy)
 	case *ast.FunctionCall:
 		copy := *v
-		nameSQL := (&ast.FunctionCall{Name: v.Name, NameQuote: v.NameQuote}).SQL()
+		nameCall := &ast.FunctionCall{Name: v.Name, NameQuote: v.NameQuote}
+		if v.Extras != nil && v.Extras.BareName {
+			nameCall.Extras = &ast.FunctionExtras{BareName: true}
+		}
+		nameSQL := nameCall.SQL()
 		nameSQL = strings.TrimSuffix(nameSQL, "()")
 		if v.NameQuote == 0 && (expressionKeywords.IsKeyword(v.Name) || builtinFunctionName(v.Name)) {
 			nameSQL = strings.ToLower(nameSQL)

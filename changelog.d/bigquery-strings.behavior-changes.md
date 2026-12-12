@@ -1,0 +1,6 @@
+- BigQuery: a double-quoted `"..."` is now a string literal, as in BigQuery, instead of a delimited name. `SELECT * FROM t WHERE x = "abc"` compared `x` with a column named `abc` and was formatted and transpiled as `x = abc`; it now compares `x` with the text `abc` and formats as `x = 'abc'`.
+  - The AST node for `"abc"` changes from `ast.Identifier` to `ast.LiteralValue` (`Type` `string`) under `bigquery` only; every other dialect still reads it as a name.
+  - The tokenizer returns `TokenTypeSingleQuotedString` (with `Quote` `"`) for it under `bigquery`; triple-quoted strings (`"""a"""`, `'''a'''`) keep their `TokenTypeTripleDoubleQuotedString` / `TokenTypeTripleSingleQuotedString` types, now with backslash escapes decoded, and are accepted in expressions.
+  - BigQuery SQL that used `"..."` as a table or column name, for example `FROM "users"` or `SELECT "id"."x"`, is no longer accepted: BigQuery itself rejects it (use backticks).
+- BigQuery: `?` is a positional parameter (no longer the PostgreSQL JSON existence operator) and `#` starts a line comment, as in BigQuery. `data ? 'k'` is rejected under `bigquery`.
+- Tokenizer and highlighter output for SQL read as `bigquery` changes accordingly (`goldens` cells for the `bigquery` dialect only).

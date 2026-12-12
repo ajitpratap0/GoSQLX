@@ -42,12 +42,21 @@ func (p *Parser) parseDataType() (string, error) {
 // type parameter error.
 func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	// Data type can be an identifier or a keyword like INT, VARCHAR, etc.
-	if !p.isIdentifier() && !p.isDataTypeKeyword() {
+	if !p.isIdentifier() && !p.isDataTypeKeyword() && !(p.isType(models.TokenTypeArray) && p.IsBigQuery()) {
 		return "", p.expectedError("data type")
 	}
 
 	first := typeNameTokenSQL(p.currentToken.Token)
 	p.advance() // Consume type name
+
+	// BigQuery ARRAY<T> and STRUCT<name T, ...>.
+	if p.isType(models.TokenTypeLt) && p.IsBigQuery() && (equalsUpper(first, "ARRAY") || equalsUpper(first, "STRUCT")) {
+		typeArgs, err := p.parseBigQueryTypeArgs()
+		if err != nil {
+			return "", err
+		}
+		return first + typeArgs, nil
+	}
 
 	// Fast path: a single plain word, as in x::int or CAST(x AS text).
 	switch p.currentToken.Token.Type {

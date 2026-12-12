@@ -413,6 +413,14 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 
 	// Expect opening parenthesis
 	if !p.isType(models.TokenTypeLParen) {
+		// BigQuery IN UNNEST(array_expr).
+		if p.isBigQueryUnnest() {
+			ref, err := p.parsePrimaryExpression()
+			if err != nil {
+				return nil, err
+			}
+			return &ast.InExpression{Expr: left, List: []ast.Expression{ref}, Not: notPrefix, Bare: true, Pos: inPos}, nil
+		}
 		// SQLite also takes a table or table-valued function: a IN tbl.
 		if p.IsSQLite() && p.isIdentifier() {
 			ref, err := p.parsePrimaryExpression()
@@ -568,7 +576,15 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 		}
 
 		// Parse first expression (index or slice start)
-		firstExpr, err := p.parseExpression()
+		var firstExpr ast.Expression
+		var err error
+		if p.isBigQuerySubscriptOffset() {
+			// BigQuery arr[OFFSET(i)], arr[ORDINAL(i)]: OFFSET is a
+			// reserved word, so it needs its own call parse.
+			firstExpr, err = p.parseBigQuerySubscriptOffset()
+		} else {
+			firstExpr, err = p.parseExpression()
+		}
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse array index/slice: %v", err),

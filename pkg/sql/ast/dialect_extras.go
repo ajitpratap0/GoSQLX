@@ -18,8 +18,9 @@ package ast
 type LiteralExtras struct {
 	// Prefix is the introducer written before a string literal's opening
 	// quote, as it appeared in the source: N for a national string, X or B for
-	// a hex or bit string, or a MySQL character-set introducer such as
-	// _utf8mb4. Empty for a plain string. Only meaningful when Type is STRING.
+	// a hex or bit string, a MySQL character-set introducer such as
+	// _utf8mb4, or a BigQuery r (raw string), b (bytes) or rb (raw bytes).
+	// Empty for a plain string. Only meaningful when Type is STRING.
 	Prefix string
 	// RawBackslash is set when the literal came from a dialect in which a
 	// backslash inside a string is an ordinary character (PostgreSQL standard
@@ -33,6 +34,14 @@ type LiteralExtras struct {
 type FunctionExtras struct {
 	Separator *LiteralValue // MySQL/MariaDB GROUP_CONCAT(... SEPARATOR 'str'); nil when absent
 	Keep      *KeepClause   // Oracle KEEP (DENSE_RANK FIRST|LAST ORDER BY ...); nil when absent
+	// TypeArgs is the BigQuery type argument list written between a
+	// constructor's name and its arguments, STRUCT<x INT64, y STRING>(1, 'a'),
+	// from "<" to the closing ">". Empty when absent.
+	TypeArgs string
+	// BareName writes Name as is, without quoting it when it is a reserved
+	// word: the BigQuery subscript index arr[OFFSET(i)] names OFFSET, which
+	// no other position accepts unquoted.
+	BareName bool
 }
 
 // BinaryExtras holds dialect pattern-matching metadata.

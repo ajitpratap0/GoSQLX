@@ -366,6 +366,11 @@ func (p *Parser) isTableModifierAfterAliasStart() bool {
 // alias: TABLESAMPLE, ClickHouse FINAL, MySQL index hints, SQLite INDEXED BY
 // / NOT INDEXED and SQL Server bare table hints t (NOLOCK).
 func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
+	if p.isBigQueryWithOffset(ref) {
+		if err := p.parseBigQueryWithOffset(ref); err != nil {
+			return err
+		}
+	}
 	if p.IsClickHouse() && p.isUnquotedWord("FINAL") {
 		ref.Final = true
 		p.advance()

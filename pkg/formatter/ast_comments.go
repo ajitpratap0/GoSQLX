@@ -4,6 +4,7 @@
 package formatter
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -20,6 +21,9 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 		// The AST already identifies the source's GO lines, including when
 		// the caller uses ReadableStyle without repeating the parse dialect.
 		layout.Dialect = "sqlserver"
+	}
+	if err := checkInlineDataComments(tree, comments); err != nil {
+		return "", err
 	}
 	if tree != nil && len(tokens) > 0 && len(tree.ExecuteSlash) == 0 {
 		layout.Starts = StatementPositions(tree)
@@ -75,4 +79,29 @@ func formatASTComments(tree *ast.AST, opts ast.FormatOptions, tokens []models.To
 		layout.Gap = " "
 	}
 	return JoinASTWithComments(tree, parts, tokens, tree.Comments, layout)
+}
+
+// checkInlineDataComments refuses a comment inside a statement that carries
+// verbatim inline data (ClickHouse INSERT ... FORMAT name <data>). The parser
+// rebuilds that data from tokens, so a comment inside it is not part of the
+// data it kept, and moving the comment out of the statement would change the
+// data the server reads.
+func checkInlineDataComments(tree *ast.AST, comments []models.Comment) error {
+	if tree == nil || len(comments) == 0 ||
+		len(tree.StatementStarts) != len(tree.Statements) || len(tree.StatementEnds) != len(tree.Statements) {
+		return nil
+	}
+	for i, stmt := range tree.Statements {
+		ins, ok := stmt.(*ast.InsertStatement)
+		if !ok || ins.DialectExtras().InlineData == "" {
+			continue
+		}
+		for _, c := range comments {
+			if !before(c.Start, tree.StatementStarts[i]) && before(c.Start, tree.StatementEnds[i]) {
+				return fmt.Errorf("%w: %s (inside the inline data of an INSERT ... FORMAT statement)",
+					ErrUnplaceableComment, abbreviate(c.Text))
+			}
+		}
+	}
+	return nil
 }

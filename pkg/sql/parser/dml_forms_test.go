@@ -152,7 +152,20 @@ func TestInsertValuesTrailingComma(t *testing.T) {
 	dialects := []keywords.SQLDialect{
 		keywords.DialectGeneric, keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSnowflake,
 		keywords.DialectSQLite, keywords.DialectPostgreSQL, keywords.DialectSQLServer, keywords.DialectOracle,
-		keywords.DialectClickHouse,
+	}
+	// ClickHouse accepts a comma after the last row (verified on a live
+	// server), so it keeps parsing; a comma followed by a non-row does not.
+	for _, sql := range []string{"INSERT INTO t (a) VALUES (1),;", "INSERT INTO t (a) VALUES (1), (2),"} {
+		tree, err := parseIn(keywords.DialectClickHouse, sql)
+		if err != nil {
+			t.Errorf("[clickhouse] %q: %v", sql, err)
+			continue
+		}
+		ast.ReleaseAST(tree)
+	}
+	if tree, err := parseIn(keywords.DialectClickHouse, "INSERT INTO t (a) VALUES (1), x"); err == nil {
+		ast.ReleaseAST(tree)
+		t.Error("[clickhouse] comma before a non-row accepted")
 	}
 	for _, d := range dialects {
 		for _, sql := range []string{

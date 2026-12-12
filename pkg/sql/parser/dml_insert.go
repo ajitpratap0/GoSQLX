@@ -599,8 +599,8 @@ func (p *Parser) parseInsertValueRows() ([][]ast.Expression, error) {
 // parseInsertValueRowsForm parses the rows after VALUES. With allowRow, the
 // MySQL spelling VALUES ROW(...), ROW(...) is accepted; rowForm reports that
 // it was used (every row then uses it). A comma that is not followed by
-// another row is an error: no engine accepts a dangling comma, and the
-// formatter would silently drop it.
+// another row is an error, except in ClickHouse, whose reader skips an
+// optional comma after every row; the formatter drops it there.
 func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Expression, rowForm bool, err error) {
 	values = make([][]ast.Expression, 0)
 	for {
@@ -658,6 +658,12 @@ func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Express
 		}
 		commaLoc := p.currentLocation()
 		p.advance() // Consume comma between rows
+		// ClickHouse skips an optional comma after every row, so
+		// "VALUES (1)," is valid there (checked on a live server).
+		if p.dialect == string(keywords.DialectClickHouse) &&
+			p.isAnyType(models.TokenTypeSemicolon, models.TokenTypeEOF) {
+			return values, rowForm, nil
+		}
 		if !p.isType(models.TokenTypeLParen) &&
 			!(allowRow && p.isTokenMatch("ROW") && p.peekToken().Token.Type == models.TokenTypeLParen) {
 			return nil, false, goerrors.ExpectedTokenError(

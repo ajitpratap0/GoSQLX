@@ -234,10 +234,20 @@ func (p *Parser) isTableVariableAt(i int) bool {
 // target: a possibly qualified name, or in SQL Server a table variable
 // (FROM @t, INSERT INTO @t, UPDATE @t, MERGE @t).
 func (p *Parser) parseTableNameQuoted() (string, ast.NameQuote, error) {
+	return p.parseTableNameRules(false)
+}
+
+// parseTargetTableNameQuoted is parseTableNameQuoted for the table an
+// INSERT writes (see parseQualifiedNameRules).
+func (p *Parser) parseTargetTableNameQuoted() (string, ast.NameQuote, error) {
+	return p.parseTableNameRules(true)
+}
+
+func (p *Parser) parseTableNameRules(target bool) (string, ast.NameQuote, error) {
 	if p.isType(models.TokenTypePlaceholder) && p.isTableVariableAt(p.currentPos) {
 		name := p.currentToken.Token.Value
 		p.advance()
 		return name, 0, nil
 	}
-	return p.parseQualifiedNameWithTableRules(true)
+	return p.parseQualifiedNameRules(true, target)
 }

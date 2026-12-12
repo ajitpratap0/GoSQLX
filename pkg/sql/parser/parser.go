@@ -1329,6 +1329,20 @@ func (p *Parser) isTableAliasToken() bool {
 	return p.isIdentifier() || p.isNonReservedAliasKeyword()
 }
 
+// isDialectUnreservedWord reports whether the current ROW, CURRENT or END
+// token is not reserved in the current dialect and so may name a table or
+// column. It ignores a following '(': a table name is followed by one in
+// INSERT INTO end (a) and CREATE TABLE end (a INT).
+func (p *Parser) isDialectUnreservedWord() bool {
+	switch p.currentToken.Token.Type {
+	case models.TokenTypeRow:
+		return p.isMariaDB()
+	case models.TokenTypeCurrent, models.TokenTypeEnd:
+		return p.isMySQLFamily()
+	}
+	return false
+}
+
 func (p *Parser) isNonReservedWord(withDDL bool) bool {
 	// These keywords can be used as table/column names in most SQL dialects.
 	// Use Type where possible, with value fallback for tokens that have
@@ -1351,12 +1365,11 @@ func (p *Parser) isNonReservedWord(withDDL bool) bool {
 		// system tables (system.parts.partition, system.replicas.table,
 		// system.tables.rows, etc).
 		return withDDL
-	case models.TokenTypeRow:
-		// ROW is not reserved in MariaDB; MySQL 8 reserves it.
-		return p.isMariaDB() && !p.nextIsLParen()
-	case models.TokenTypeCurrent, models.TokenTypeEnd:
-		// CURRENT and END are not reserved in MySQL and MariaDB.
-		return p.isMySQLFamily() && !p.nextIsLParen()
+	case models.TokenTypeRow, models.TokenTypeCurrent, models.TokenTypeEnd:
+		// Not reserved in MySQL and MariaDB (ROW only in MariaDB; MySQL 8
+		// reserves it). Where an operand starts, ROW( is the row
+		// constructor and END( a call, so a word before '(' is no name.
+		return p.isDialectUnreservedWord() && !p.nextIsLParen()
 	case models.TokenTypeKeyword:
 		// Token may have generic Type; check value for specific keywords
 		switch strings.ToUpper(p.currentToken.Token.Value) {

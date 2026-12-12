@@ -311,6 +311,39 @@ func TestParser_ImplicitAliasKeepsTSQLStatementBoundary(t *testing.T) {
 	}
 }
 
+// Statement words the parser does not support are still refused after a
+// select item in a script without semicolons, as before: they are not read as
+// an alias, which would silently absorb the statement.
+func TestParser_UnsupportedTSQLStatementWordIsNotAlias(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT a\nRECONFIGURE", "SELECT a\nSHUTDOWN", "SELECT a\nREVERT",
+		"SELECT a\nKILL 51", "SELECT a\nCHECKPOINT", "SELECT a\nSETUSER",
+		"SELECT a\nREADTEXT t.c @p 0 1",
+	} {
+		if _, err := ParseWithDialect(sql, keywords.DialectSQLServer); err == nil {
+			t.Errorf("%q parsed, want an error (the word starts a statement)", sql)
+		}
+	}
+}
+
+// TABLESAMPLE is a clause word, never an implicit select-list alias.
+func TestParser_TableSampleIsNotAnAlias(t *testing.T) {
+	for _, d := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectSQLServer, keywords.DialectGeneric} {
+		if _, err := ParseWithDialect("SELECT a TABLESAMPLE", d); err == nil {
+			t.Errorf("%s: SELECT a TABLESAMPLE parsed, want an error", d)
+		}
+	}
+}
+
+// MySQL 8 reserves ROW, so it is not a table name there.
+func TestParser_RowStaysReservedInMySQL(t *testing.T) {
+	for _, sql := range []string{"INSERT INTO row (a) VALUES (1)", "CREATE TABLE row (a INT)"} {
+		if _, err := ParseWithDialect(sql, keywords.DialectMySQL); err == nil {
+			t.Errorf("%q parsed in MySQL, want an error", sql)
+		}
+	}
+}
+
 // Words that are not reserved in a dialect are plain names there.
 func TestParser_NonReservedWordsAsNames(t *testing.T) {
 	tests := []struct {
@@ -326,6 +359,12 @@ func TestParser_NonReservedWordsAsNames(t *testing.T) {
 		{keywords.DialectMySQL, "SELECT t.end, t.row FROM t"},
 		{keywords.DialectMySQL, "SELECT end, current FROM t"},
 		{keywords.DialectMySQL, "SELECT 1 FROM t end"},
+		{keywords.DialectMySQL, "INSERT INTO end (a) VALUES (1)"},
+		{keywords.DialectMySQL, "CREATE TABLE end (current INT)"},
+		{keywords.DialectMariaDB, "INSERT INTO row (a) VALUES (1)"},
+		{keywords.DialectMariaDB, "CREATE TABLE current (end INT, row INT)"},
+		{keywords.DialectMySQL, "UPDATE end SET a = 1"},
+		{keywords.DialectMySQL, "DELETE FROM end"},
 		{keywords.DialectPostgreSQL, "SELECT 1 FROM t target WHERE target.a = 1"},
 		{keywords.DialectPostgreSQL, "SELECT 1 FROM t AS target WHERE target.a = 1"},
 		{keywords.DialectPostgreSQL, "SELECT 1 FROM t source, u matched"},

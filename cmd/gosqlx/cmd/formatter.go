@@ -496,12 +496,13 @@ func checkQuotedTokens(input, output []models.TokenWithSpan, dialect string) err
 }
 
 // isStringAlias reports whether toks[i] is a string literal that names a
-// column, as in "SELECT a AS 'x'" (MySQL, MariaDB, SQLite). The parser reads
+// column, as in "SELECT a AS 'x'" or "SELECT a 'x'" (MySQL, MariaDB, SQLite,
+// SQL Server). The parser reads
 // it as the alias x, the same as the delimited name, so the formatter writes
 // it as a name rather than as a string.
 func isStringAlias(toks []models.TokenWithSpan, i int, dialect string) bool {
 	switch strings.ToLower(dialect) {
-	case "mysql", "mariadb", "sqlite":
+	case "mysql", "mariadb", "sqlite", "sqlserver":
 	default:
 		return false
 	}
@@ -509,7 +510,20 @@ func isStringAlias(toks []models.TokenWithSpan, i int, dialect string) bool {
 	if i == 0 || (t.Type != models.TokenTypeString && t.Type != models.TokenTypeSingleQuotedString) {
 		return false
 	}
-	return toks[i-1].Token.Type == models.TokenTypeAs
+	prev := toks[i-1].Token
+	if prev.Type == models.TokenTypeAs {
+		return true
+	}
+	// Implicit form, SELECT id 'name': the string follows a token that can
+	// end a select item (a name, a closing parenthesis or a number). A
+	// character set introducer such as _utf8 'x' is a literal prefix.
+	switch prev.Type {
+	case models.TokenTypeRParen, models.TokenTypeNumber:
+		return true
+	case models.TokenTypeIdentifier:
+		return !strings.HasPrefix(prev.Value, "_")
+	}
+	return false
 }
 
 // mergeAdjacentStrings returns toks with each run of adjacent single-quoted

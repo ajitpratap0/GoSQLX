@@ -608,7 +608,7 @@ func (p *Parser) pushSelectColumns() error {
 					p.advance()
 				}
 				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
-			} else if p.canBeAlias() && !p.isTSQLThrowStatement() {
+			} else if p.canBeAlias() && !p.isSelectAliasRefused() {
 				// Implicit alias: SELECT expr name. canBeAlias refuses the
 				// words that end the item or start the next statement.
 				expr = &ast.AliasedExpression{Expr: expr, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote()}
@@ -725,11 +725,22 @@ func newSelectStatement(cols []ast.Expression, hasFrom bool) (*ast.SelectStateme
 	return &b.stmt, b.from[:0:1]
 }
 
-// isTSQLThrowStatement reports whether the current token is the T-SQL THROW
-// statement, which starts the next statement of a script written without
-// semicolons ("SELECT a\nTHROW"). THROW is not a reserved word, so it is kept
-// out of tsqlStatementWords (which would also change table aliases) and only
-// refused as a select-list alias.
-func (p *Parser) isTSQLThrowStatement() bool {
-	return p.IsSQLServer() && p.utilityWord(p.currentPos) == "THROW"
+// isSelectAliasRefused reports whether the current word, though it could be
+// an identifier, is never an implicit select-list alias because it starts
+// what follows the select item.
+//
+// In SQL Server it is the statement words that tsqlStatementWords leaves out
+// (THROW, which is not reserved, and the cursor, flow-control and maintenance
+// statements of tsqlMoreStatementWords), so a script written without
+// semicolons ("SELECT a\nTHROW", "SELECT a\nSHUTDOWN") keeps its next
+// statement. They stay out of tsqlStatementWords, which would also change
+// table aliases. TABLESAMPLE is the sampling clause in every dialect and a
+// reserved word where it is supported, so "SELECT a TABLESAMPLE" is not an
+// alias.
+func (p *Parser) isSelectAliasRefused() bool {
+	w := p.utilityWord(p.currentPos)
+	if w == "TABLESAMPLE" {
+		return true
+	}
+	return p.IsSQLServer() && (w == "THROW" || tsqlMoreStatementWords[w])
 }

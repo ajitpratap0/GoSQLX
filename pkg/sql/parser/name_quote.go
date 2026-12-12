@@ -97,10 +97,19 @@ func (p *Parser) isReservedTopName() bool {
 }
 
 func (p *Parser) parseQualifiedNameWithTableRules(table bool) (string, ast.NameQuote, error) {
+	return p.parseQualifiedNameRules(table, false)
+}
+
+// parseQualifiedNameRules is parseQualifiedNameWithTableRules; target marks
+// the name of the table a statement creates or writes (INSERT INTO t (a),
+// CREATE TABLE t (a INT)), where a '(' follows the name and the unreserved
+// words END, ROW and CURRENT of MySQL and MariaDB are names all the same. In a
+// FROM item the '(' would be a table function call.
+func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQuote, error) {
 	if table && p.isReservedTopName() {
 		return "", 0, p.expectedError("table name (TOP is reserved in SQL Server; quote it as [top])")
 	}
-	if !p.isIdentifier() && !p.isNonReservedKeyword() {
+	if !p.isIdentifier() && !p.isNonReservedKeyword() && !(target && p.isDialectUnreservedWord()) {
 		return "", 0, p.expectedError("identifier")
 	}
 	first := p.currentToken.Token.Value

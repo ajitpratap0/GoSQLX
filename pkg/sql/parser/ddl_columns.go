@@ -78,6 +78,9 @@ func (p *Parser) parseColumnDef() (*ast.ColumnDef, error) {
 		Type:      dataTypeStr,
 		NameQuote: name.Quotes,
 	}
+	if dataTypeStr != "" && p.freeFormType {
+		colDef.FreeFormType = true
+	}
 
 	// ClickHouse column options that may appear between the type and the
 	// standard constraint list: CODEC(...), DEFAULT expr, MATERIALIZED expr,

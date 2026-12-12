@@ -320,6 +320,12 @@ func (p *Parser) Dialect() string {
 // For dialect-aware parsing or strict mode, use NewParser with options, or call
 // ApplyOptions on a pooled instance before parsing.
 type Parser struct {
+	// freeFormType is set by parseColumnType when a SQLite type used free-form
+	// type words (a INTEGER name TEXT).
+	freeFormType bool
+	// typeNameKeyword is set by parseDataTypeHint when the type name it parsed
+	// was a built-in data type keyword.
+	typeNameKeyword bool
 	// pooledDraws counts the nodes this parse drew from the ast pools
 	// (ast.Get*/ast.New* other than NewAST). The parser reports it to
 	// ast.ReleaseAST through astrelease.MarkParserBuilt: a tree with no

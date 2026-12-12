@@ -718,6 +718,11 @@ type CastExpression struct {
 	// TypeAsString reports the ClickHouse form CAST(expr, 'Type'), where the
 	// target type is a string argument; Type holds its unquoted value.
 	TypeAsString bool
+	// StaticMember reports the SQL Server static member access
+	// expr::Member(args) (geography::Point(47.6, -122.3, 4326)). It is not a
+	// cast: Type holds the member name with its arguments, written back
+	// verbatim after "::".
+	StaticMember bool
 }
 
 func (c *CastExpression) expressionNode() {}

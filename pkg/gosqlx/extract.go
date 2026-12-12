@@ -170,8 +170,15 @@ func (q QualifiedName) FullName() string {
 // This function traverses the AST and collects all table references from:
 //   - FROM clauses
 //   - JOIN clauses
-//   - Subqueries and CTEs
-//   - INSERT/UPDATE/DELETE statements
+//   - Subqueries
+//   - INSERT/UPDATE/DELETE/REPLACE/MERGE statements, Oracle INSERT ALL/FIRST
+//     and ClickHouse ALTER ... UPDATE/DELETE
+//   - DDL targets: CREATE INDEX, ALTER, DROP and TRUNCATE
+//
+// CTE names are not tables and are not reported, and table functions
+// (generate_series, FLATTEN, remote, JSON_TABLE, UNNEST, ...) are reported by
+// ExtractFunctions instead. A qualified name is returned as written
+// ("public.t"); use ExtractTablesQualified for the parts.
 //
 // Returns a deduplicated slice of table names, sorted in ascending byte order.
 //
@@ -356,6 +363,78 @@ type metadataCollector struct {
 	columns          map[string]struct{}
 	columnsQualified map[QualifiedName]struct{}
 	functions        map[string]struct{}
+
+	// sc holds the scope stacks. It is allocated on first use and kept behind
+	// a pointer so that appending to a stack does not make the result maps,
+	// which would otherwise be stack-allocated, escape to the heap.
+	sc *scopeStacks
+	// noColumns is positive while bare identifiers name objects (the
+	// arguments of a table engine) instead of columns.
+	noColumns int
+	// connectBy is positive inside a SELECT that has a CONNECT BY clause,
+	// where LEVEL and the CONNECT_BY_* names are pseudo-columns.
+	connectBy int
+}
+
+// scopeStacks are the stacks the walk pushes and pops while it descends.
+type scopeStacks struct {
+	// cte lists the common table expression names visible at the current
+	// point of the walk, innermost last. A relation named like one of them
+	// is a reference to the CTE, not to a table.
+	cte nameList
+	// bound lists names that are not columns where they are used without a
+	// qualifier: lambda parameters and ClickHouse scalar WITH names.
+	bound nameList
+	// aliasBuf is the stack the SELECT-list aliases of the enclosing query
+	// blocks are kept on; each block uses the part it pushed.
+	aliasBuf nameList
+
+	// Inline storage for the first few entries of each stack, so typical
+	// queries push without a further allocation.
+	cteStore, boundStore, aliasStore [4]string
+}
+
+// stacks returns the scope stacks, allocating them on first use.
+func (c *metadataCollector) stacks() *scopeStacks {
+	if c.sc == nil {
+		sc := new(scopeStacks)
+		sc.cte, sc.bound, sc.aliasBuf = sc.cteStore[:0], sc.boundStore[:0], sc.aliasStore[:0]
+		c.sc = sc
+	}
+	return c.sc
+}
+
+// nameList is a small case-insensitive set of identifiers. It is a slice
+// because the sets are tiny and are pushed and popped like a stack.
+type nameList []string
+
+// has reports whether name is in the list, folding case like unquoted SQL
+// identifiers.
+func (l nameList) has(name string) bool {
+	for _, n := range l {
+		if strings.EqualFold(n, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// scopeMark records the scope stacks so a statement can restore them.
+type scopeMark struct{ cte, bound int }
+
+func (c *metadataCollector) mark() scopeMark {
+	if c.sc == nil {
+		return scopeMark{}
+	}
+	return scopeMark{len(c.sc.cte), len(c.sc.bound)}
+}
+
+func (c *metadataCollector) release(m scopeMark) {
+	if c.sc == nil {
+		return
+	}
+	c.sc.cte = c.sc.cte[:m.cte]
+	c.sc.bound = c.sc.bound[:m.bound]
 }
 
 func (c *metadataCollector) collect(astNode *ast.AST) {
@@ -364,6 +443,8 @@ func (c *metadataCollector) collect(astNode *ast.AST) {
 	}
 }
 
+// addTable records a table the statement defines or modifies, or one a
+// relation resolves to. Use addRelation for names that may be CTE references.
 func (c *metadataCollector) addTable(name string) {
 	if name == "" {
 		return
@@ -376,8 +457,24 @@ func (c *metadataCollector) addTable(name string) {
 	}
 }
 
+// isCTE reports whether name, as written in a FROM-style position, refers to
+// a visible common table expression. A schema-qualified name never does.
+func (c *metadataCollector) isCTE(name string) bool {
+	return c.sc != nil && len(c.sc.cte) != 0 && strings.IndexByte(name, '.') < 0 && c.sc.cte.has(name)
+}
+
+// addRelation records the relation a FROM, JOIN, USING or MERGE source names:
+// a table or view, but not a CTE reference.
+func (c *metadataCollector) addRelation(name string) {
+	if !c.isCTE(name) {
+		c.addTable(name)
+	}
+}
+
 // addTableRef adds the table a reference names; a parenthesized join group
-// adds the tables inside it.
+// adds the tables inside it. A table function (generate_series, json_each,
+// FLATTEN, remote, ...) is a function, not a table; the call itself is
+// visited as a function when the walk reaches the reference's children.
 func (c *metadataCollector) addTableRef(t *ast.TableReference) {
 	if g := ast.TableRefJoinGroup(t); g != nil {
 		for i := range g.Tables {
@@ -388,7 +485,10 @@ func (c *metadataCollector) addTableRef(t *ast.TableReference) {
 		}
 		return
 	}
-	c.addTable(t.Name)
+	if t.TableFunc != nil {
+		return
+	}
+	c.addRelation(t.Name)
 }
 
 // addDMLTargetTables adds the extra UPDATE / DELETE targets and the joined
@@ -405,14 +505,12 @@ func (c *metadataCollector) addDMLTargetTables(d *ast.DMLTargetFields) {
 	}
 }
 
-func (c *metadataCollector) addColumn(table, name string, want extractKind, aliases map[string]struct{}) {
-	if name == "" || name == "*" {
+func (c *metadataCollector) addColumn(table, name string, want extractKind, aliases nameList) {
+	if name == "" || name == "*" || c.noColumns > 0 {
 		return
 	}
-	if table == "" && len(aliases) != 0 {
-		if _, ok := aliases[strings.ToLower(name)]; ok {
-			return
-		}
+	if table == "" && (aliases.has(name) || (c.sc != nil && c.sc.bound.has(name))) {
+		return
 	}
 	if want&extractColumns != 0 {
 		c.columns[name] = struct{}{}
@@ -429,13 +527,342 @@ func (c *metadataCollector) addColumn(table, name string, want extractKind, alia
 	}
 }
 
+// niladicNames are the SQL keywords that read like a column but are
+// parameterless functions or pseudo-columns wherever they appear unqualified.
+var niladicNames = newFoldSet(
+	"CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "LOCALTIME",
+	"LOCALTIMESTAMP", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER",
+	"CURRENT_ROLE", "CURRENT_CATALOG", "CURRENT_SCHEMA", "CURRENT_PATH",
+	"SYSDATE", "SYSTIMESTAMP", "ROWNUM",
+)
+
+// connectByNames are the Oracle hierarchical-query pseudo-columns. They are
+// only keywords inside a query that has a CONNECT BY clause; elsewhere LEVEL
+// is an ordinary column name.
+var connectByNames = newFoldSet("LEVEL", "CONNECT_BY_ISLEAF", "CONNECT_BY_ISCYCLE")
+
+// foldSet is a set of ASCII names matched case-insensitively. Lookups fold the
+// candidate into a stack buffer, so they do not allocate and cost one map
+// probe instead of a string comparison per member.
+type foldSet map[string]struct{}
+
+func newFoldSet(names ...string) foldSet {
+	m := make(foldSet, len(names))
+	for _, n := range names {
+		m[strings.ToUpper(n)] = struct{}{}
+	}
+	return m
+}
+
+// has reports whether s equals a member, ignoring ASCII case.
+func (m foldSet) has(s string) bool {
+	var buf [40]byte
+	if len(s) > len(buf) {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if ch >= 'a' && ch <= 'z' {
+			ch -= 'a' - 'A'
+		} else if ch >= 0x80 {
+			return false
+		}
+		buf[i] = ch
+	}
+	_, ok := m[string(buf[:len(s)])]
+	return ok
+}
+
+// isDigits reports whether s is a non-empty run of ASCII digits.
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// addIdentifier records an identifier reference as a column unless it is a
+// keyword that only reads like one: a niladic function (CURRENT_TIMESTAMP,
+// SYSDATE), a pseudo-column (ROWNUM, LEVEL under CONNECT BY, seq.NEXTVAL),
+// or the ClickHouse tuple index in t.1, which names element 1 of column t.
+// Delimited names are always columns.
+func (c *metadataCollector) addIdentifier(id *ast.Identifier, want extractKind, aliases nameList) {
+	if want&(extractColumns|extractColumnsQualified) == 0 {
+		return
+	}
+	table, name := id.Table, id.Name
+	if !id.Quoted && id.Quotes == 0 && id.QuoteStyle == 0 {
+		switch {
+		case isDigits(name):
+			if table == "" {
+				return
+			}
+			if t, n, ok := strings.CutLast(table, "."); ok {
+				table, name = t, n
+			} else {
+				table, name = "", table
+			}
+		case table == "":
+			if len(name) >= 5 && (niladicNames.has(name) ||
+				(c.connectBy > 0 && connectByNames.has(name))) {
+				return
+			}
+		case strings.EqualFold(name, "NEXTVAL") || strings.EqualFold(name, "CURRVAL"):
+			return
+		}
+	}
+	c.addColumn(table, name, want, aliases)
+}
+
 func (c *metadataCollector) addFunction(name string) {
 	if name != "" {
 		c.functions[name] = struct{}{}
 	}
 }
 
-func (c *metadataCollector) collectFromNode(node ast.Node, aliases map[string]struct{}) {
+// pushNames adds the names of w's common table expressions to the scope.
+func (c *metadataCollector) pushNames(w *ast.WithClause) {
+	for _, cte := range w.CTEs {
+		if cte != nil && cte.ScalarExpr == nil {
+			sc := c.stacks()
+			sc.cte = append(sc.cte, cte.Name)
+		}
+	}
+}
+
+// enterWith walks the common table expressions of w and leaves their names in
+// scope for the statement the clause belongs to; the caller restores the
+// scope with release. A CTE body sees its own name (Oracle, SQL Server and
+// SQLite write recursive CTEs without RECURSIVE) and the names before it; with
+// RECURSIVE it sees all of them. A ClickHouse scalar WITH (WITH 1 AS x) names a
+// value, so it is bound instead of added to the table scope.
+func (c *metadataCollector) enterWith(w *ast.WithClause) {
+	if w.Recursive {
+		c.pushNames(w)
+	}
+	for _, cte := range w.CTEs {
+		if cte == nil {
+			continue
+		}
+		if cte.ScalarExpr != nil {
+			c.collectFromNode(cte.ScalarExpr, nil)
+			sc := c.stacks()
+			sc.bound = append(sc.bound, cte.Name)
+			continue
+		}
+		if !w.Recursive {
+			sc := c.stacks()
+			sc.cte = append(sc.cte, cte.Name)
+		}
+		c.collectFromNode(cte, nil)
+	}
+}
+
+// leftmostWith returns the WITH clause that scopes over a whole set operation:
+// the one on its first SELECT.
+func leftmostWith(s ast.Statement) *ast.WithClause {
+	for {
+		switch t := s.(type) {
+		case *ast.SetOperation:
+			s = t.Left
+		case *ast.SelectStatement:
+			return t.With
+		default:
+			return nil
+		}
+	}
+}
+
+// pushAliases appends the SELECT-list aliases of n to the alias stack and
+// returns the part just pushed.
+func (c *metadataCollector) pushAliases(n *ast.SelectStatement) nameList {
+	start := 0
+	if c.sc != nil {
+		start = len(c.sc.aliasBuf)
+	}
+	for _, col := range n.Columns {
+		if aliased, ok := col.(*ast.AliasedExpression); ok && aliased.Alias != "" {
+			sc := c.stacks()
+			sc.aliasBuf = append(sc.aliasBuf, aliased.Alias)
+		}
+	}
+	if c.sc == nil {
+		return nil
+	}
+	return c.sc.aliasBuf[start:len(c.sc.aliasBuf):len(c.sc.aliasBuf)]
+}
+
+// datePartFunctions take a date part keyword (day, MONTH, ...) as an argument.
+var datePartFunctions = newFoldSet(
+	"DATEPART", "DATENAME", "DATEADD", "DATEDIFF", "DATEDIFF_BIG", "DATE_TRUNC",
+	"DATETRUNC", "DATE_PART", "DATE_DIFF", "DATE_ADD", "DATE_SUB", "TIMESTAMPADD",
+	"TIMESTAMPDIFF", "TIMESTAMP_TRUNC", "TIMESTAMP_ADD", "TIMESTAMP_SUB",
+	"TIMESTAMP_DIFF", "TIME_TRUNC", "TIME_ADD", "TIME_DIFF", "DATETIME_TRUNC",
+	"DATETIME_ADD", "DATETIME_SUB", "DATETIME_DIFF", "TIMEADD", "TIMEDIFF",
+	"TIME_SLICE", "LAST_DAY",
+)
+
+// dateParts are the date part keywords the functions above accept bare.
+var dateParts = newFoldSet(
+	"YEAR", "YY", "YYYY", "QUARTER", "QQ", "MONTH", "MM", "DAYOFYEAR", "DY",
+	"DAY", "DD", "WEEK", "WK", "WW", "WEEKDAY", "DW", "ISOWEEK", "ISO_WEEK",
+	"ISOYEAR", "HOUR", "HH", "MINUTE", "MI", "SECOND", "SS", "MILLISECOND", "MS",
+	"MICROSECOND", "MCS", "NANOSECOND", "NS", "EPOCH", "DOW", "DOY",
+	"TIMEZONE_HOUR", "TIMEZONE_MINUTE",
+)
+
+// Single-letter abbreviations (d, m, y, q, s, n) are left out: they are
+// common column names.
+
+// keywordArgument reports whether arg of the call fc is a bare date part
+// keyword such as the day in DATEPART(day, d) or the MONTH in
+// DATE_TRUNC(d, MONTH). Only the date functions are checked, so a column
+// named day elsewhere stays a column.
+func keywordArgument(fc *ast.FunctionCall, arg ast.Expression) bool {
+	id, ok := arg.(*ast.Identifier)
+	if !ok || id.Table != "" || id.Quoted || id.Quotes != 0 || id.QuoteStyle != 0 {
+		return false
+	}
+	return dateParts.has(id.Name) && datePartFunctions.has(fc.Name)
+}
+
+// isTableKeyword reports whether a function call is the TABLE(...) collection
+// operator of Oracle and Snowflake rather than a function of that name.
+func isTableKeyword(fc *ast.FunctionCall) bool { return strings.EqualFold(fc.Name, "TABLE") }
+
+// objectNameTableFunctions are the ClickHouse table functions whose
+// arguments after the first name the remote database and table.
+var objectNameTableFunctions = newFoldSet("remote", "remoteSecure", "cluster", "clusterAllReplicas")
+
+// collectObjectNameFunction handles remote('host', db, tbl[, ...]) and
+// cluster('name', db.tbl): the first argument is an address or cluster name
+// and the bare names that follow are the remote object, not columns.
+func (c *metadataCollector) collectObjectNameFunction(fc *ast.FunctionCall, aliases nameList) {
+	c.noteFunction(fc, c.want)
+	args := fc.Arguments
+	if len(args) > 0 {
+		args = args[1:]
+	}
+	used := 0
+	if len(args) > 0 {
+		if first, ok := args[0].(*ast.Identifier); ok {
+			switch {
+			case first.Table != "":
+				c.addTable(first.Table + "." + first.Name)
+				used = 1
+			case len(args) > 1:
+				if second, ok := args[1].(*ast.Identifier); ok && second.Table == "" {
+					c.addTable(first.Name + "." + second.Name)
+					used = 2
+					break
+				}
+				fallthrough
+			default:
+				c.addTable(first.Name)
+				used = 1
+			}
+		}
+	}
+	for _, rest := range args[used:] {
+		c.collectFromNode(rest, aliases)
+	}
+	for _, p := range fc.Parameters {
+		c.collectFromNode(p, aliases)
+	}
+}
+
+// collectLambda walks a ClickHouse lambda (x, y) -> body with its parameters
+// bound, so uses of them in the body are not columns. node selects the
+// generic node walk (which also reaches subqueries inside the body) over the
+// expression walk.
+func (c *metadataCollector) collectLambda(e *ast.BinaryExpression, node bool, want extractKind, aliases nameList) {
+	m := c.mark()
+	c.bindLambdaParams(e.Left)
+	if node {
+		c.collectFromNode(e.Right, aliases)
+	} else {
+		c.collectFromExpression(e.Right, want, aliases)
+	}
+	c.release(m)
+}
+
+func (c *metadataCollector) bindLambdaParams(e ast.Expression) {
+	switch p := e.(type) {
+	case *ast.Identifier:
+		if p.Table == "" {
+			sc := c.stacks()
+			sc.bound = append(sc.bound, p.Name)
+		}
+	case *ast.ParenthesizedExpression:
+		c.bindLambdaParams(p.Expr)
+	case *ast.TupleExpression:
+		for _, x := range p.Expressions {
+			c.bindLambdaParams(x)
+		}
+	case *ast.ListExpression:
+		for _, x := range p.Values {
+			c.bindLambdaParams(x)
+		}
+	}
+}
+
+// engineArgsAreColumns reports whether the bare names in the arguments of a
+// ClickHouse table engine given as written (ReplacingMergeTree(ver)) are
+// columns of the table: true for the MergeTree family, false for engines such
+// as Distributed(cluster, db, table) whose arguments name other objects.
+func engineArgsAreColumns(engine string) bool {
+	name, _, _ := strings.Cut(engine, "(")
+	name = strings.TrimSpace(name)
+	return len(name) >= len("MergeTree") && strings.EqualFold(name[len(name)-len("MergeTree"):], "MergeTree")
+}
+
+// isOrderByAll reports the ClickHouse ORDER BY ALL, where ALL is a keyword.
+func isOrderByAll(ob *ast.OrderByExpression) bool {
+	id, ok := ob.Expression.(*ast.Identifier)
+	return ok && id.Table == "" && !id.Quoted && id.Quotes == 0 && id.QuoteStyle == 0 &&
+		strings.EqualFold(id.Name, "ALL")
+}
+
+// noteFunction records the name of a call; TABLE(...) is an operator, not a
+// function.
+func (c *metadataCollector) noteFunction(fc *ast.FunctionCall, want extractKind) {
+	if want&extractFunctions != 0 && !isTableKeyword(fc) {
+		c.addFunction(fc.Name)
+	}
+}
+
+// collectFunctionCall records a call and collects from its arguments, leaving
+// out bare date part keywords, and from its FILTER clause.
+func (c *metadataCollector) collectFunctionCall(fc *ast.FunctionCall, want extractKind, aliases nameList) {
+	c.noteFunction(fc, want)
+	for _, arg := range fc.Arguments {
+		if keywordArgument(fc, arg) {
+			continue
+		}
+		c.collectFromExpression(arg, want, aliases)
+	}
+	if fc.Filter != nil {
+		c.collectFromExpression(fc.Filter, want, aliases)
+	}
+}
+
+// walkChildren visits the children of node, skipping the WITH clause (its
+// statement entered it already) and the nodes in skip.
+func (c *metadataCollector) walkChildren(node ast.Node, aliases nameList, skip ast.Node) {
+	for _, child := range node.Children() {
+		if _, ok := child.(*ast.WithClause); ok || (skip != nil && child == skip) {
+			continue
+		}
+		c.collectFromNode(child, aliases)
+	}
+}
+
+func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 	if node == nil {
 		return
 	}
@@ -444,20 +871,69 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases map[string]st
 
 	switch n := node.(type) {
 	case *ast.Identifier:
-		c.addColumn(n.Table, n.Name, c.want, aliases)
+		c.addIdentifier(n, c.want, aliases)
+		return
+	case *ast.FunctionCall:
+		c.noteFunction(n, c.want)
+		for _, child := range node.Children() {
+			if expr, ok := child.(ast.Expression); ok && keywordArgument(n, expr) {
+				continue
+			}
+			c.collectFromNode(child, aliases)
+		}
+		return
+	case *ast.BinaryExpression:
+		if n.Lambda {
+			c.collectLambda(n, true, c.want, aliases)
+			return
+		}
+	case *ast.TableReference:
+		if tf := n.TableFunc; tf != nil && objectNameTableFunctions.has(tf.Name) {
+			c.collectObjectNameFunction(tf, aliases)
+			c.walkChildren(node, aliases, tf)
+			return
+		}
+	case *ast.TableOption:
+		if strings.EqualFold(n.Name, "ENGINE") && !engineArgsAreColumns(n.Value) {
+			// ENGINE = Distributed(cluster, db, table, rand()): the bare
+			// names are objects, not columns. The MergeTree family is the
+			// exception: ReplacingMergeTree(ver) names a column.
+			c.noColumns++
+			c.walkChildren(node, aliases, nil)
+			c.noColumns--
+			return
+		}
+	case *ast.OrderByExpression:
+		if isOrderByAll(n) {
+			c.walkChildren(node, aliases, n.Expression)
+			return
+		}
+	case *ast.ReferenceDefinition:
+		c.addTable(n.Table)
+	case *ast.SetOperation:
+		if w := leftmostWith(n); w != nil {
+			m := c.mark()
+			defer c.release(m)
+			c.pushNames(w)
+		}
 	case *ast.SelectStatement:
+		if n.With != nil {
+			m := c.mark()
+			defer c.release(m)
+			c.enterWith(n.With)
+		}
 		// Each SELECT starts a new query block, independent of outer aliases.
 		aliases = nil
+		aliasMark := 0
+		if c.sc != nil {
+			aliasMark = len(c.sc.aliasBuf)
+		}
 		if c.want&(extractColumns|extractColumnsQualified) != 0 && (n.Having != nil || len(n.OrderBy) != 0) {
-			for _, col := range n.Columns {
-				if aliased, ok := col.(*ast.AliasedExpression); ok && aliased.Alias != "" {
-					if aliases == nil {
-						aliases = make(map[string]struct{})
-					}
-					// Fold alias names case-insensitively, like unquoted SQL identifiers.
-					aliases[strings.ToLower(aliased.Alias)] = struct{}{}
-				}
-			}
+			aliases = c.pushAliases(n)
+		}
+		if n.ConnectBy != nil {
+			c.connectBy++
+			defer func() { c.connectBy-- }()
 		}
 		for i := range n.From {
 			c.addTableRef(&n.From[i])
@@ -473,12 +949,17 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases map[string]st
 			c.collectFromExpression(gb, c.want, nil)
 		}
 		c.collectFromExpression(n.Having, c.want, aliases)
-		for _, ob := range n.OrderBy {
-			c.collectFromExpression(ob.Expression, c.want, aliases)
+		for i := range n.OrderBy {
+			if !isOrderByAll(&n.OrderBy[i]) {
+				c.collectFromExpression(n.OrderBy[i].Expression, c.want, aliases)
+			}
 		}
 		// The generic walk also visits clause expressions. Apply aliases there
 		// too, without leaking them into SELECT, WHERE, GROUP BY or JOIN children.
 		for _, child := range node.Children() {
+			if _, ok := child.(*ast.WithClause); ok {
+				continue
+			}
 			_, orderBy := child.(*ast.OrderByExpression)
 			if orderBy || (n.Having != nil && child == n.Having) {
 				c.collectFromNode(child, aliases)
@@ -486,9 +967,24 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases map[string]st
 				c.collectFromNode(child, nil)
 			}
 		}
+		if c.sc != nil {
+			c.sc.aliasBuf = c.sc.aliasBuf[:aliasMark]
+		}
 		return
 	case *ast.InsertStatement:
+		if n.With != nil {
+			m := c.mark()
+			defer c.release(m)
+			c.enterWith(n.With)
+		}
 		c.addTable(n.TableName)
+		if x := n.Extras; x != nil && x.MultiTable != nil {
+			for i := range x.MultiTable.Branches {
+				for j := range x.MultiTable.Branches[i].Into {
+					c.addTable(x.MultiTable.Branches[i].Into[j].Table)
+				}
+			}
+		}
 		for _, col := range n.Columns {
 			c.collectFromExpression(col, c.want&^extractFunctions, nil)
 		}
@@ -498,23 +994,33 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases map[string]st
 			}
 		}
 	case *ast.UpdateStatement:
+		if n.With != nil {
+			m := c.mark()
+			defer c.release(m)
+			c.enterWith(n.With)
+		}
 		c.addTable(n.TableName)
 		for _, from := range n.From {
-			c.addTable(from.Name)
+			c.addRelation(from.Name)
 		}
 		c.addDMLTargetTables(n.Extras)
 		c.collectFromExpression(n.Where, c.want, nil)
 	case *ast.DeleteStatement:
+		if n.With != nil {
+			m := c.mark()
+			defer c.release(m)
+			c.enterWith(n.With)
+		}
 		// In DELETE t1 FROM t1 JOIN t2 the targets name FROM entries
 		// (often by alias), so the tables are the FROM list.
 		if len(n.From) == 0 {
 			c.addTable(n.TableName)
 		}
 		for _, using := range n.Using {
-			c.addTable(using.Name)
+			c.addRelation(using.Name)
 		}
 		for _, from := range n.From {
-			c.addTable(from.Name)
+			c.addRelation(from.Name)
 		}
 		if len(n.From) == 0 {
 			c.addDMLTargetTables(n.Extras)
@@ -524,21 +1030,62 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases map[string]st
 			}
 		}
 		c.collectFromExpression(n.Where, c.want, nil)
+	case *ast.MergeStatement:
+		c.addTableRef(&n.TargetTable)
+		c.addTableRef(&n.SourceTable)
+	case *ast.ReplaceStatement:
+		c.addTable(n.TableName)
+	case *ast.CreateTableStatement:
+		c.addTable(n.Name)
+		for _, parent := range n.Inherits {
+			c.addTable(parent)
+		}
+		c.addTable(n.Like)
+		c.addTable(n.PartitionOf)
+		c.addTable(n.AsTable)
+		if n.Clone != nil {
+			c.addTable(n.Clone.Source)
+		}
+	case *ast.AlterStatement:
+		if n.Type == ast.AlterTypeTable {
+			c.addTable(n.Name)
+		}
+	case *ast.AlterTableStatement:
+		c.addTable(n.Table)
+	case *ast.CreateIndexStatement:
+		c.addTable(n.Table)
+	case *ast.CreateViewStatement:
+		c.addTable(n.Name)
+	case *ast.CreateMaterializedViewStatement:
+		c.addTable(n.Name)
+	case *ast.RefreshMaterializedViewStatement:
+		c.addTable(n.Name)
+	case *ast.DropStatement:
+		switch n.ObjectType {
+		case "TABLE", "VIEW", "MATERIALIZED VIEW":
+			for _, name := range n.Names {
+				c.addTable(name)
+			}
+		case "INDEX":
+			c.addTable(n.OnTable)
+		}
+	case *ast.TruncateStatement:
+		for _, name := range n.Tables {
+			c.addTable(name)
+		}
 	case *ast.UpdateExpression:
 		c.collectFromExpression(n.Column, c.want&^extractFunctions, nil)
 		c.collectFromExpression(n.Value, c.want, nil)
 	}
 
 	// Recursively collect from children
-	for _, child := range node.Children() {
-		c.collectFromNode(child, aliases)
-	}
+	c.walkChildren(node, aliases, nil)
 }
 
 // collectFromExpression walks an expression tree collecting the kinds in want
 // (restricted to the expression-level kinds). aliases applies only within the
 // current ORDER BY or HAVING expression, never across a query-block boundary.
-func (c *metadataCollector) collectFromExpression(expr ast.Expression, want extractKind, aliases map[string]struct{}) {
+func (c *metadataCollector) collectFromExpression(expr ast.Expression, want extractKind, aliases nameList) {
 	want &= extractExprKinds
 	if expr == nil || want == 0 {
 		return
@@ -546,20 +1093,16 @@ func (c *metadataCollector) collectFromExpression(expr ast.Expression, want extr
 
 	switch e := expr.(type) {
 	case *ast.Identifier:
-		c.addColumn(e.Table, e.Name, want, aliases)
+		c.addIdentifier(e, want, aliases)
 	case *ast.BinaryExpression:
+		if e.Lambda {
+			c.collectLambda(e, false, want, aliases)
+			return
+		}
 		c.collectFromExpression(e.Left, want, aliases)
 		c.collectFromExpression(e.Right, want, aliases)
 	case *ast.FunctionCall:
-		if want&extractFunctions != 0 {
-			c.addFunction(e.Name)
-		}
-		for _, arg := range e.Arguments {
-			c.collectFromExpression(arg, want, aliases)
-		}
-		if e.Filter != nil {
-			c.collectFromExpression(e.Filter, want, aliases)
-		}
+		c.collectFunctionCall(e, want, aliases)
 	case *ast.UnaryExpression:
 		c.collectFromExpression(e.Expr, want, aliases)
 	case *ast.ParenthesizedExpression:

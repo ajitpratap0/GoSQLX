@@ -130,8 +130,8 @@ func TestExtractTables_WithRecursiveCTE(t *testing.T) {
 	if !contains(tables, "employees") {
 		t.Errorf("Expected to find 'employees' table, got: %v", tables)
 	}
-	if !contains(tables, "org_chart") {
-		t.Errorf("Expected to find 'org_chart' CTE reference, got: %v", tables)
+	if contains(tables, "org_chart") {
+		t.Errorf("CTE name 'org_chart' must not be listed as a table, got: %v", tables)
 	}
 }
 

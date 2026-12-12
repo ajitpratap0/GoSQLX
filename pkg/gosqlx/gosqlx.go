@@ -792,6 +792,10 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 // Keyword name parts adjacent to a dot retain their case, including ASC.
 // Existing parameter placeholders ($1, ?, :name) are preserved.
 //
+// Pass WithDialect to tokenize with a dialect's quoting and escape rules
+// (MySQL backticks and double-quoted strings, SQL Server brackets, Snowflake
+// backslash escapes). Other options are ignored.
+//
 // Normalize reports tokenization errors and empty input, but does not validate
 // SQL syntax. Call Validate first when syntax validation is required. For the
 // v1.17 parse-and-format output or dialect selection, import
@@ -801,8 +805,24 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 //
 //	norm, err := gosqlx.Normalize("SELECT * FROM users WHERE id = 42")
 //	// norm == "SELECT * FROM users WHERE id = ?"
-func Normalize(sql string) (string, error) {
-	return fingerprint.Normalize(sql)
+func Normalize(sql string, opts ...Option) (string, error) {
+	d := fingerprintDialect(opts)
+	if d == "" {
+		return fingerprint.Normalize(sql)
+	}
+	return fingerprint.NormalizeWithOptions(sql, fingerprint.Options{Dialect: d})
+}
+
+// fingerprintDialect extracts the dialect that WithDialect selected. Other
+// options do not affect normalization.
+func fingerprintDialect(opts []Option) keywords.SQLDialect {
+	var o parseOptions
+	for _, apply := range opts {
+		if apply != nil {
+			apply(&o)
+		}
+	}
+	return keywords.SQLDialect(o.dialect)
 }
 
 // Fingerprint returns "v2:" followed by the 64-character lowercase SHA-256 hex
@@ -821,8 +841,14 @@ func Normalize(sql string) (string, error) {
 //	fp1, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 1")
 //	fp2, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 999")
 //	// fp1 == fp2
-func Fingerprint(sql string) (string, error) {
-	return fingerprint.Fingerprint(sql)
+//
+// Pass WithDialect to select the dialect, as for Normalize.
+func Fingerprint(sql string, opts ...Option) (string, error) {
+	d := fingerprintDialect(opts)
+	if d == "" {
+		return fingerprint.Fingerprint(sql)
+	}
+	return fingerprint.FingerprintWithOptions(sql, fingerprint.Options{Dialect: d})
 }
 
 // Transpile converts SQL from one dialect to another.

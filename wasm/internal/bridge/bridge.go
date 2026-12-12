@@ -52,11 +52,24 @@ func Dialect(name string) sqlkeywords.SQLDialect {
 }
 
 // Parse parses sql with the given playground dialect.
+//
+// Input with no statements (empty, whitespace-only, comment-only or lone ";")
+// parses to an AST with zero statements rather than an error.
 func Parse(sql, dialect string) (*ast.AST, error) {
-	if d := Dialect(dialect); d != "" {
-		return gosqlx.ParseWithDialect(sql, d)
+	d := Dialect(dialect)
+	var (
+		tree *ast.AST
+		err  error
+	)
+	if d != "" {
+		tree, err = gosqlx.ParseWithDialect(sql, d)
+	} else {
+		tree, err = gosqlx.Parse(sql)
 	}
-	return gosqlx.Parse(sql)
+	if err != nil && holdsNoStatements(sql, d) {
+		return ast.NewAST(), nil
+	}
+	return tree, err
 }
 
 // TextResponse is the result of Format and Transpile: the rewritten SQL, or
@@ -82,7 +95,11 @@ func textResponse(result string, err error) TextResponse {
 // Comments and optimizer hints are kept; SQL whose comments cannot be placed
 // faithfully is refused with an error wrapping formatter.ErrUnplaceableComment.
 func Format(sql, dialect string) TextResponse {
-	out, err := gosqlx.FormatWithDialect(sql, gosqlx.DefaultFormatOptions(), Dialect(dialect))
+	d := Dialect(dialect)
+	out, err := gosqlx.FormatWithDialect(sql, gosqlx.DefaultFormatOptions(), d)
+	if err != nil && holdsNoStatements(sql, d) {
+		return TextResponse{}
+	}
 	return textResponse(out, err)
 }
 

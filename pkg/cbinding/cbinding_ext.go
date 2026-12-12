@@ -35,10 +35,12 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	lintrules "github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/security"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 // errCodeUnsupportedDialect is the "error_code" every export reports for a
@@ -65,10 +67,25 @@ func (e *unsupportedDialectError) Error() string {
 // keywords.IsValidDialect, and otherwise an error naming the valid dialects in
 // the same words the CLI uses.
 func dialectError(dialect string) error {
-	if keywords.IsValidDialect(dialect) {
-		return nil
+	_, err := resolveDialect(dialect)
+	return err
+}
+
+// resolveDialect is the binding-side adapter for the single dialect resolver
+// (keywords.ResolveDialect, introduced on fix/uat-cli-arguments): it matches
+// names case-insensitively and reports an unknown
+// name as an *unsupportedDialectError listing the valid names. Empty means "no
+// dialect" and resolves to "". It adds no alias table of its own; when
+// keywords.ResolveDialect lands on main this body becomes a call to it.
+func resolveDialect(name string) (keywords.SQLDialect, error) {
+	if name == "" {
+		return "", nil
 	}
-	return &unsupportedDialectError{dialect: dialect}
+	trimmed := strings.ToLower(name)
+	if trimmed == "" || !keywords.IsValidDialect(trimmed) {
+		return "", &unsupportedDialectError{dialect: name}
+	}
+	return keywords.SQLDialect(trimmed), nil
 }
 
 // errorCodeFor returns the "error_code" value for err: E4002 for an unknown
@@ -84,13 +101,22 @@ func errorCodeFor(err error) string {
 // parseFor parses sql with the given dialect. An empty dialect goes through
 // gosqlx.Parse, the path the original exports have always used.
 func parseFor(sql, dialect string) (*ast.AST, error) {
-	if err := dialectError(dialect); err != nil {
+	d, err := resolveDialect(dialect)
+	if err != nil {
 		return nil, err
 	}
-	if dialect == "" {
-		return gosqlx.Parse(sql)
+	var tree *ast.AST
+	if d == "" {
+		tree, err = gosqlx.Parse(sql)
+	} else {
+		tree, err = gosqlx.ParseWithDialect(sql, d)
 	}
-	return gosqlx.ParseWithDialect(sql, keywords.SQLDialect(dialect))
+	if err != nil && holdsNoStatements(sql, d) {
+		// Empty, whitespace-only, comment-only and lone-";" input is valid
+		// with zero statements on every surface.
+		return ast.NewAST(), nil
+	}
+	return tree, err
 }
 
 // parseResultFor builds the gosqlx_parse / gosqlx_parse_dialect result.
@@ -158,16 +184,44 @@ func formatJSON(sql, dialect string) *C.char {
 // validateFor validates sql with the given dialect. An empty dialect goes
 // through gosqlx.Validate; otherwise dialect-aware parser validation is used.
 func validateFor(sql, dialect string) error {
-	if err := dialectError(dialect); err != nil {
-		return err
+	d, derr := resolveDialect(dialect)
+	if derr != nil {
+		return derr
 	}
-	if dialect == "" {
-		return gosqlx.Validate(sql)
+	var err error
+	if d == "" {
+		err = gosqlx.Validate(sql)
+	} else if perr := parser.ValidateWithDialect(sql, d); perr != nil {
+		err = fmt.Errorf("%w: %w", gosqlx.ErrSyntax, perr)
 	}
-	if err := parser.ValidateWithDialect(sql, keywords.SQLDialect(dialect)); err != nil {
-		return fmt.Errorf("%w: %w", gosqlx.ErrSyntax, err)
+	if err != nil && holdsNoStatements(sql, d) {
+		// Empty, whitespace-only and comment-only input has no statements to
+		// reject; `gosqlx validate` reports it as valid, so validation does too.
+		return nil
 	}
-	return nil
+	return err
+}
+
+// holdsNoStatements reports whether sql tokenizes to nothing but the
+// end-of-input marker and empty statements (empty, whitespace-only,
+// comment-only or lone-";" input). It is
+// only consulted after validation failed, so it adds no cost to valid input.
+func holdsNoStatements(sql string, dialect keywords.SQLDialect) bool {
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	if dialect != "" {
+		tkz.SetDialect(dialect)
+	}
+	tokens, err := tkz.TokenizeString(sql)
+	if err != nil {
+		return false
+	}
+	for i := range tokens {
+		if t := tokens[i].Token.Type; t != models.TokenTypeEOF && t != models.TokenTypeSemicolon {
+			return false
+		}
+	}
+	return true
 }
 
 // validationResultFor builds the gosqlx_validate / gosqlx_validate_dialect result.
@@ -190,14 +244,21 @@ func validationResultFor(sql, dialect string) ValidationResult {
 // the dialect and renders dialect-specific constructs for it. Either way
 // comments and optimizer hints are preserved.
 func formatFor(sql, dialect string) (string, error) {
-	if err := dialectError(dialect); err != nil {
+	d, err := resolveDialect(dialect)
+	if err != nil {
 		return "", err
 	}
 	opts := gosqlx.DefaultFormatOptions()
-	if dialect == "" {
-		return gosqlx.Format(sql, opts)
+	var out string
+	if d == "" {
+		out, err = gosqlx.Format(sql, opts)
+	} else {
+		out, err = gosqlx.FormatWithDialect(sql, opts, d)
 	}
-	return gosqlx.FormatWithDialect(sql, opts, keywords.SQLDialect(dialect))
+	if err != nil && holdsNoStatements(sql, d) {
+		return "", nil
+	}
+	return out, err
 }
 
 // formatResultFor builds the gosqlx_format / gosqlx_format_dialect result.
@@ -478,8 +539,8 @@ func newLinter(maxLineLength int, dialect string) *linter.Linter {
 	cfg := lintrules.DefaultCoreConfig()
 	cfg.MaxLineLength = maxLineLength
 	l := linter.New(lintrules.CoreRules(cfg)...)
-	if dialect != "" {
-		l.SetDialect(keywords.SQLDialect(dialect))
+	if d, err := resolveDialect(dialect); err == nil && d != "" {
+		l.SetDialect(d)
 	}
 	return l
 }
@@ -691,7 +752,9 @@ func transpileFor(sql, from, to string) TranspileResult {
 			return TranspileResult{Error: err.Error(), ErrorCode: errorCodeFor(err)}
 		}
 	}
-	out, err := gosqlx.Transpile(sql, keywords.SQLDialect(from), keywords.SQLDialect(to))
+	src, _ := resolveDialect(from) // validated above
+	dst, _ := resolveDialect(to)
+	out, err := gosqlx.Transpile(sql, src, dst)
 	if err != nil {
 		return TranspileResult{Error: err.Error()}
 	}

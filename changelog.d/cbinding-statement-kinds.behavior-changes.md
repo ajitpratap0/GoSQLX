@@ -1,0 +1,7 @@
+- The C binding and `pygosqlx` now name T-SQL blocks and procedural statements by their statement kind in `statement_types` instead of `OTHER`.
+  - Names use upper-snake style: `BEGIN`, `BEGIN_TRY`, `IF`, `WHILE`, `LABEL`, `EXEC`, and so on.
+  - Example: `pygosqlx.parse("BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", dialect="sqlserver").statement_types` is now `["BEGIN_TRY"]` (was `["OTHER"]`). `OTHER` remains only for statements with no kind.
+- Input with no statements (empty, whitespace-only, comment-only or a lone `;`) is now valid with zero statements in the C binding, `pygosqlx` and the WASM bridge, matching `gosqlx validate`.
+  - Example: `validate_detailed("-- c")` was an `E2005` error and is now valid; `parse("")` returns `statement_count == 0` (it raised `ParseError`) and `format("")` returns `""` (it raised `FormatError`). The WASM `gosqlxValidate`, `gosqlxParse` and `gosqlxFormat` follow the same rule.
+  - The library call `parser.ValidateWithDialect` is unchanged; only the binding surfaces differ.
+- The C binding matches dialect names case-insensitively (`MySQL`, `SQLServer` now work); unknown names keep reporting `E4002` with the list of valid names. Until `keywords.ResolveDialect` lands, a small adapter in `pkg/cbinding` implements this (no alias table: `postgres` is still unknown there).

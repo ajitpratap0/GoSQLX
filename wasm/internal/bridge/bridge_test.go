@@ -16,6 +16,7 @@ package bridge
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -348,5 +349,35 @@ func TestTextResponse_JSONContract(t *testing.T) {
 				t.Errorf("error payload contains unused error_span: %s", bad)
 			}
 		})
+	}
+}
+
+func TestValidateResultJSONReportsUncheckedStatements(t *testing.T) {
+	sql := "CREATE PROCEDURE p() BEGIN SELEC 1; END"
+	if err := Validate(sql, "mysql"); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	unchecked := UncheckedStatements(sql, "mysql")
+	var got struct {
+		Valid     bool `json:"valid"`
+		Unchecked struct {
+			Count      int `json:"count"`
+			Statements []struct {
+				Line int    `json:"line"`
+				Kind string `json:"kind"`
+			} `json:"statements"`
+		} `json:"unchecked_statements"`
+	}
+	if err := json.Unmarshal([]byte(ValidateResultJSON(nil, unchecked)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Valid || got.Unchecked.Count != 1 || got.Unchecked.Statements[0].Kind != "CREATE PROCEDURE" {
+		t.Errorf("unexpected %+v", got)
+	}
+	if n := len(UncheckedStatements("SELECT 1", "")); n != 0 {
+		t.Errorf("plain SELECT reported %d unchecked", n)
+	}
+	if !json.Valid([]byte(ValidateResultJSON(errors.New("boom"), nil))) {
+		t.Error("error response is not valid JSON")
 	}
 }

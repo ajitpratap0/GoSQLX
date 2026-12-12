@@ -16,6 +16,7 @@ package output
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -41,7 +42,25 @@ type JSONValidationOutput struct {
 	Status  string                `json:"status"`
 	Results JSONValidationResults `json:"results"`
 	Errors  []JSONValidationError `json:"errors,omitempty"`
-	Stats   *JSONValidationStats  `json:"stats,omitempty"`
+	// UncheckedStatements reports procedural code that was accepted but kept
+	// as verbatim text, so its syntax was not fully checked.
+	UncheckedStatements JSONUncheckedStatements `json:"unchecked_statements"`
+	Stats               *JSONValidationStats    `json:"stats,omitempty"`
+}
+
+// JSONUncheckedStatements counts and locates the statements that were
+// accepted without being fully checked.
+type JSONUncheckedStatements struct {
+	Count      int                  `json:"count"`
+	Statements []JSONUncheckedEntry `json:"statements"`
+}
+
+// JSONUncheckedEntry is one statement that was not fully checked.
+type JSONUncheckedEntry struct {
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Column int    `json:"column"`
+	Kind   string `json:"kind"`
 }
 
 // JSONInputInfo contains information about the input.
@@ -278,21 +297,35 @@ func FormatValidationJSON(result *ValidationResult, inputFiles []string, include
 			ValidFiles:   result.ValidFiles,
 			InvalidFiles: result.InvalidFiles,
 		},
-		Errors: make([]JSONValidationError, 0),
+		Errors:              make([]JSONValidationError, 0),
+		UncheckedStatements: JSONUncheckedStatements{Statements: make([]JSONUncheckedEntry, 0)},
 	}
 
 	// Add errors
 	for _, fileResult := range result.Files {
 		if fileResult.Error != nil {
 			errCode := extractErrorCode(fileResult.Error)
+			errType := categorizeByCode(errCode, fileResult.Error.Error())
+			if errors.Is(fileResult.Error, ErrUncheckedStrict) {
+				errType = "unchecked"
+			}
 			output.Errors = append(output.Errors, JSONValidationError{
 				File:    fileResult.Path,
 				Message: fileResult.Error.Error(),
 				Code:    errCode,
-				Type:    categorizeByCode(errCode, fileResult.Error.Error()),
+				Type:    errType,
 			})
 		}
 	}
+
+	for _, fileResult := range result.Files {
+		for _, u := range fileResult.Unchecked {
+			output.UncheckedStatements.Statements = append(output.UncheckedStatements.Statements, JSONUncheckedEntry{
+				File: fileResult.Path, Line: u.Line, Column: u.Column, Kind: u.Kind,
+			})
+		}
+	}
+	output.UncheckedStatements.Count = len(output.UncheckedStatements.Statements)
 
 	// Add statistics if requested
 	if includeStats {

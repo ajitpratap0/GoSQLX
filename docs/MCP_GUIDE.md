@@ -312,7 +312,7 @@ Requests missing or carrying an incorrect token receive HTTP `401 Unauthorized`.
 
 All tools accept a required `sql` string parameter. Errors are reported at three levels:
 
-- **Result data**: `validate_sql` reports invalid SQL as a normal result with `valid: false`; `analyze_sql` reports sub-tool failures under its `errors` key.
+- **Result data**: `validate_sql` reports invalid SQL as a normal result with `valid: false`, and valid SQL whose procedural code (BEGIN blocks, stored routines, PL/SQL) is kept as verbatim text under `unchecked_statements` (`count` and `statements[]` with `line`, `column`, `kind`; kind is `unknown` when the text does not start with a known keyword), because such bodies are not syntax-checked; `analyze_sql` reports sub-tool failures under its `errors` key.
 - **Tool errors** (`isError: true`, message in the text content): input problems the model can fix, such as a missing, empty or non-string `sql`, SQL that `parse_sql`, `extract_metadata` or `format_sql` cannot parse, or an optional argument of the wrong type or out of range (the message names the argument).
 - **JSON-RPC errors**: unknown tools, malformed requests and genuine server faults.
 

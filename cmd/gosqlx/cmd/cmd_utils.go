@@ -113,11 +113,14 @@ func parserForDialect(dialect string) *parser.Parser {
 var errNoStatements = errors.New("no SQL statements found (input is empty or contains only comments)")
 
 // hasStatementTokens reports whether tokens holds anything besides the
-// end-of-input marker. Empty, whitespace-only and comment-only input has no
-// statements; every command treats it the same way.
+// end-of-input marker and statement terminators. Empty, whitespace-only,
+// comment-only and lone-';' input has no statements; every command treats it
+// the same way.
 func hasStatementTokens(tokens []models.TokenWithSpan) bool {
 	for i := range tokens {
-		if tokens[i].Token.Type != models.TokenTypeEOF {
+		switch tokens[i].Token.Type {
+		case models.TokenTypeEOF, models.TokenTypeSemicolon:
+		default:
 			return true
 		}
 	}

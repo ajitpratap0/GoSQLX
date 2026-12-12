@@ -23,6 +23,7 @@ import (
 	"syscall/js"
 
 	"github.com/ajitpratap0/GoSQLX/internal/astjson"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/wasm/internal/bridge"
 )
 
@@ -114,7 +115,13 @@ func validate(_ js.Value, args []js.Value) any {
 	if len(args) == 0 {
 		return jsonError("no SQL provided")
 	}
-	return bridge.ValidateJSON(bridge.Validate(args[0].String(), dialectArg(args)))
+	sql, dialect := args[0].String(), dialectArg(args)
+	err := bridge.Validate(sql, dialect)
+	var unchecked []ast.UncheckedStatement
+	if err == nil {
+		unchecked = bridge.UncheckedStatements(sql, dialect)
+	}
+	return bridge.ValidateResultJSON(err, unchecked)
 }
 
 // analyze runs the security scanner and the optimization advisor. SQL that

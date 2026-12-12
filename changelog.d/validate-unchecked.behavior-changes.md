@@ -1,0 +1,6 @@
+- `gosqlx validate` no longer says a plain "Valid SQL" for procedural code whose body GoSQLX keeps as verbatim text (T-SQL blocks and unparsed statements inside them, MySQL/MariaDB routines and triggers, PL/SQL blocks and packages). The exit code stays 0, but the message becomes `Valid SQL (N statement(s) contain procedural code that was not fully checked: lines a, b)`.
+  - Example: `CREATE PROCEDURE p() BEGIN SELEC 1; END` with `--dialect mysql` still validates, now with the note.
+  - JSON output gains `unchecked_statements` (`count` and `statements[]` with `file`, `line`, `column`, `kind`); SARIF gains note-level results with rule `sql-unchecked-procedural-code`.
+  - MCP `validate_sql` and the WASM playground `validate` return the same information as `unchecked_statements` (`count` and `statements[]` with `line`, `column`, `kind`) next to `valid: true`. The count is 0 for ordinary SQL.
+  - `kind` is a keyword-derived statement kind (`BEGIN`, `CREATE PROCEDURE`, `WAITFOR`, ...) or `unknown` when the text does not start with a known keyword, for example the misspelt `SELEC` in `BEGIN TRY SELEC 1 END TRY BEGIN CATCH END CATCH`; it is never the first word of the invalid text.
+  - Empty, whitespace-only, comment-only and lone-`;` input is valid with no statements: `gosqlx validate ";"` previously failed with "incomplete SQL statement" and now succeeds.

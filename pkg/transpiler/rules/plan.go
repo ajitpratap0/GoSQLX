@@ -71,6 +71,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 	switch to {
 	case keywords.DialectMySQL, keywords.DialectMariaDB:
 		entries = append(entries, gated(iLikeStep))
+		if from != keywords.DialectMySQL && from != keywords.DialectMariaDB {
+			entries = append(entries, gated(valuesFunctionStep))
+		}
 		if to == keywords.DialectMySQL {
 			entries = append(entries, gated(valuesStep))
 		}

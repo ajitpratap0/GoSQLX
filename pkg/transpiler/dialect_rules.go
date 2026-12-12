@@ -134,7 +134,7 @@ func pipesRule(from, to keywords.SQLDialect) RewriteRule {
 	case !fromOr && toOr:
 		return rules.PgConcatToMySQLConcat
 	case fromOr && !toOr:
-		return rules.PipesOrToKeywordOr
+		return rules.PipesOrForTarget(to)
 	case !fromOr && to == keywords.DialectSQLServer:
 		return rules.ConcatToSQLServerPlus
 	}

@@ -15,8 +15,45 @@
 package rules
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
+
+// nonTextConcatOperand reports whether e is syntactically an array or JSON
+// value, for which || appends or merges instead of concatenating text
+// (PostgreSQL ARRAY[1] || ARRAY[2], jsonb || jsonb). Neither SQL Server's +
+// nor MySQL's CONCAT() can express that, so the || rewrites refuse it. A bare
+// column of such a type cannot be recognised without a schema and is not
+// checked.
+func nonTextConcatOperand(e ast.Expression) bool {
+	switch x := e.(type) {
+	case *ast.ParenthesizedExpression:
+		return x != nil && nonTextConcatOperand(x.Expr)
+	case *ast.ArrayConstructorExpression:
+		return x != nil
+	case *ast.CastExpression:
+		if x == nil {
+			return false
+		}
+		t := strings.ToLower(x.Type)
+		return strings.Contains(t, "json") || strings.Contains(t, "[]") || strings.HasPrefix(t, "array")
+	}
+	return false
+}
+
+// checkConcatOperands returns a rewriter that fails on a || with an array or
+// JSON operand and otherwise leaves every expression alone.
+func checkConcatOperands(to keywords.SQLDialect) exprRewriter {
+	return func(e ast.Expression) (ast.Expression, error) {
+		if bin, ok := isConcat(e); ok && (nonTextConcatOperand(bin.Left) || nonTextConcatOperand(bin.Right)) {
+			return nil, fmt.Errorf("|| on an array or JSON value cannot be transpiled to %s", to)
+		}
+		return e, nil
+	}
+}
 
 // ConcatToSQLServerPlus rewrites the || concatenation operator to SQL Server's
 // + operator. The transpiler applies it whenever the source dialect reads ||
@@ -35,6 +72,9 @@ import (
 func ConcatToSQLServerPlus(stmt ast.Statement) error {
 	if stmt == nil || !containsConcat(stmt) {
 		return nil
+	}
+	if err := rewriteExprs(stmt, checkConcatOperands(keywords.DialectSQLServer)); err != nil {
+		return err
 	}
 	built := make(map[*ast.BinaryExpression]struct{})
 	isString := func(e ast.Expression) bool {

@@ -15,6 +15,7 @@
 package rules
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -28,14 +29,20 @@ import (
 // ClickHouse: url ILIKE '%p%'
 // MySQL:      LOWER(url) LIKE LOWER('%p%')
 //
+// ILIKE ANY (...) and ILIKE ALL (...) have no LIKE equivalent in these targets
+// and return an error.
+//
 // LOWER on both sides matches ILIKE for ASCII and for any collation LOWER
 // folds; MySQL's default case-insensitive collations already ignore case.
 func ILikeToLower(stmt ast.Statement) error { return iLikeStep.rule(stmt) }
 
 var iLikeStep = exprStep(isILike, func(e ast.Expression) (ast.Expression, error) {
 	bin, ok := e.(*ast.BinaryExpression)
-	if !ok || bin == nil || !strings.EqualFold(bin.Operator, "ILIKE") {
+	if !ok || bin == nil || !isILikeOperator(bin.Operator) {
 		return e, nil
+	}
+	if !strings.EqualFold(bin.Operator, "ILIKE") {
+		return nil, fmt.Errorf("%s cannot be transpiled to a target without ILIKE", strings.ToUpper(bin.Operator))
 	}
 	bin.Operator = "LIKE"
 	bin.Left = &ast.FunctionCall{Name: "LOWER", Arguments: []ast.Expression{bin.Left}}
@@ -45,5 +52,11 @@ var iLikeStep = exprStep(isILike, func(e ast.Expression) (ast.Expression, error)
 
 func isILike(n ast.Node) bool {
 	bin, ok := n.(*ast.BinaryExpression)
-	return ok && bin != nil && strings.EqualFold(bin.Operator, "ILIKE")
+	return ok && bin != nil && isILikeOperator(bin.Operator)
+}
+
+// isILikeOperator matches ILIKE and its quantified forms ILIKE ANY / ILIKE ALL.
+func isILikeOperator(op string) bool {
+	return len(op) >= len("ILIKE") && strings.EqualFold(op[:len("ILIKE")], "ILIKE") &&
+		(len(op) == len("ILIKE") || op[len("ILIKE")] == ' ')
 }

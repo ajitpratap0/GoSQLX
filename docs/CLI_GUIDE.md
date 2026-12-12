@@ -865,6 +865,13 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `GETDATE`, `NOW` | targets without the name |
 | ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |
 
+Refused instead of rewritten (the output would be invalid or read differently):
+a MySQL / MariaDB `||` (logical OR) to SQL Server outside a `WHERE`, `HAVING`,
+`ON` or `CASE WHEN` condition or between non-comparison operands; `||` on an
+`ARRAY[...]` or JSON-cast operand to SQL Server or MySQL / MariaDB;
+`ILIKE ANY` / `ILIKE ALL` to a target without `ILIKE`; a `VALUES` list inside
+`IN (...)` to MySQL / MariaDB from any other source.
+
 ```bash
 gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '%p%'"
 # SELECT * FROM t WHERE LOWER(url) LIKE LOWER('%p%')

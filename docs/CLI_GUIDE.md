@@ -232,7 +232,9 @@ written against (a line comment that ends a line stays after the token before it
 any other comment goes in front of the token after it). If the renderer changed
 that part of the statement so the comment cannot be matched, it goes on the line
 above the statement. Procedure, trigger and PL/SQL bodies that are kept as written
-keep their line breaks and every comment where it was. An
+keep their line breaks and every comment where it was. A procedural unit that is
+the last statement loses its final `;` as any last statement does; Oracle needs it,
+so add it before running the output there. An
 optimizer hint (`/*+ ... */`) directly after a statement's first keyword stays in
 place. Input whose hints or MySQL `/*! ... */` comments cannot be placed faithfully
 is refused with an error and left unchanged, and before `-i` rewrites a file the

@@ -979,13 +979,14 @@ func StatementPositions(tree *ast.AST) []models.Location {
 	return tree.StatementStarts
 }
 
-// renderedTokens tokenizes a rendered statement with the dialect's lexer and
-// returns its tokens (without EOF) with their byte offsets in stmt.
+// renderedToken is a token of a rendered statement with its byte offsets.
 type renderedToken struct {
 	tok        models.TokenWithSpan
 	start, end int
 }
 
+// tokenizeRendered tokenizes a rendered statement with the dialect's lexer and
+// returns its tokens (without EOF) with their byte offsets in stmt.
 func tokenizeRendered(stmt, dialect string) ([]renderedToken, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
@@ -1046,7 +1047,13 @@ func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, com
 			return "", false
 		}
 	}
+	// Indentation is relative to the first token of the line the statement
+	// starts on, which is not the statement's own when it follows another
+	// statement on the same line.
 	firstCol := src[0].Start.Column
+	for j := it.first; j > 0 && tokens[j-1].Start.Line == src[0].Start.Line; j-- {
+		firstCol = tokens[j-1].Start.Column
+	}
 	var sb strings.Builder
 	sb.Grow(len(rendered) + 32)
 	sb.WriteString(rendered[:rt[0].start])
@@ -1133,7 +1140,12 @@ func tokenKey(tok models.Token) string {
 		models.TokenTypeUnicodeStringLiteral, models.TokenTypeHexStringLiteral:
 		return "\x00s"
 	}
-	return strings.ToUpper(tok.Value)
+	// The renderer writes a bare JOIN as INNER JOIN, which the lexer reads as
+	// one token: both spellings are the same token.
+	if v := strings.ToUpper(tok.Value); v != "INNER JOIN" {
+		return v
+	}
+	return "JOIN"
 }
 
 // pairKeys returns, for every token of toks, its key joined with the key of

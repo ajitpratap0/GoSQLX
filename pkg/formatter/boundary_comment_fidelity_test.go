@@ -136,6 +136,18 @@ func TestInnerCommentsStayInPlace(t *testing.T) {
 		{"oracle procedure body", keywords.DialectOracle,
 			"CREATE OR REPLACE PROCEDURE p IS BEGIN -- step 1\n NULL; -- trailing\n NULL; END;",
 			"CREATE OR REPLACE PROCEDURE p IS BEGIN -- step 1\n NULL; -- trailing\n NULL; END"},
+		{"trailing comment before a bare JOIN", keywords.DialectPostgreSQL,
+			"SELECT a FROM t -- one\nJOIN u ON 1=1",
+			"SELECT a\nFROM t -- one\nINNER JOIN u ON 1 = 1"},
+		{"block comment before a bare JOIN", keywords.DialectPostgreSQL,
+			"SELECT a FROM t /* one */ JOIN u ON 1=1",
+			"SELECT a\nFROM t /* one */\nINNER JOIN u ON 1 = 1"},
+		{"own-line comment before a bare JOIN", keywords.DialectPostgreSQL,
+			"SELECT a FROM t\n-- one\nJOIN u ON 1=1",
+			"SELECT a\nFROM t\n-- one\nINNER JOIN u ON 1 = 1"},
+		{"comments around two bare JOINs", keywords.DialectPostgreSQL,
+			"SELECT a FROM t t1 -- one\nJOIN t t2 -- two\nON 1=1",
+			"SELECT a\nFROM t t1 -- one\nINNER JOIN t t2 -- two\nON 1 = 1"},
 		{"oracle hint inside a PL/SQL block", keywords.DialectOracle,
 			"CREATE OR REPLACE PROCEDURE p IS\nBEGIN\n  INSERT /*+ APPEND */ INTO t SELECT 1 FROM dual;\nEND;",
 			"CREATE OR REPLACE PROCEDURE p IS\nBEGIN\n  INSERT /*+ APPEND */ INTO t SELECT 1 FROM dual;\nEND"},
@@ -224,5 +236,19 @@ func BenchmarkFormatInnerComments(b *testing.B) {
 		if _, err := gosqlx.FormatWithDialect(sql, opts, keywords.DialectSQLServer); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// TestVerbatimBodyIndentAfterSameLineStatement pins that a procedural body
+// keeps its relative indentation when it starts mid-line after another
+// statement.
+func TestVerbatimBodyIndentAfterSameLineStatement(t *testing.T) {
+	in := "SELECT 1; CREATE PROCEDURE p AS BEGIN\n  SELECT 2; -- c\n  SELECT 3;\nEND"
+	out, err := gosqlx.FormatWithDialect(in, gosqlx.DefaultFormatOptions(), keywords.DialectSQLServer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "\n  SELECT 2; -- c\n  SELECT 3;") {
+		t.Errorf("indentation lost:\n%s", out)
 	}
 }

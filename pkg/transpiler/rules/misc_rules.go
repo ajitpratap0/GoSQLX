@@ -124,3 +124,18 @@ var valuesStep = step{pred: isValues, apply: func(stmt ast.Statement) error {
 	})
 	return nil
 }}
+
+// valuesFunctionStep refuses the parser's reading of a VALUES list inside an
+// IN (...) as a call of the function VALUES(...). MySQL and MariaDB have that
+// function (it names the new row in ON DUPLICATE KEY UPDATE) and would read
+// the output as a function call returning NULL, not as a row list. A MySQL or
+// MariaDB source writes the function on purpose and is not affected.
+var valuesFunctionStep = step{
+	pred: func(n ast.Node) bool {
+		f, ok := n.(*ast.FunctionCall)
+		return ok && f != nil && strings.EqualFold(f.Name, "VALUES")
+	},
+	apply: func(stmt ast.Statement) error {
+		return fmt.Errorf("a VALUES list inside IN (...) cannot be transpiled to MySQL or MariaDB: use IN (SELECT ...) or a value list")
+	},
+}

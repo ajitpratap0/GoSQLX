@@ -42,7 +42,7 @@ func plainCall(e ast.Expression, argc int, names ...string) *ast.FunctionCall {
 // rewrite; the pre-check skips the reflective walk for every other call.
 var portableFunctionNames = map[string]struct{}{
 	"IFF": {}, "IIF": {}, "ISNULL": {}, "IFNULL": {}, "NVL": {},
-	"ZEROIFNULL": {}, "NULLIFZERO": {}, "GETDATE": {}, "NOW": {},
+	"ZEROIFNULL": {}, "NULLIFZERO": {}, "NOW": {},
 }
 
 func isPortableFunction(n ast.Node) bool {
@@ -89,7 +89,11 @@ func nativeFunction(to keywords.SQLDialect, name string) bool {
 //	NVL(a, b)                    COALESCE(a, b)
 //	ZEROIFNULL(x)                COALESCE(x, 0)
 //	NULLIFZERO(x)                NULLIF(x, 0)
-//	GETDATE(), NOW()             the target's current-timestamp spelling
+//	NOW()                        the target's current-timestamp spelling
+//
+// SQL Server GETDATE() and Oracle SYSDATE are not handled here: the
+// fail-closed current-time hazard owns them (CURRENT_TIMESTAMP, or an error
+// under date arithmetic), and GETDATE from any other source is a user function.
 //
 // Only the argument counts above are rewritten (MySQL's one-argument ISNULL
 // tests for NULL and is not a COALESCE). Functions with no exact equivalent
@@ -115,7 +119,7 @@ func portableStep(to keywords.SQLDialect) step {
 		if f := plainCall(e, 1, "NULLIFZERO"); f != nil && !nativeFunction(to, "NULLIFZERO") {
 			return &ast.FunctionCall{Name: "NULLIF", Arguments: []ast.Expression{f.Arguments[0], intLit(0)}}, nil
 		}
-		if f := plainCall(e, 0, "GETDATE", "NOW"); f != nil {
+		if f := plainCall(e, 0, "NOW"); f != nil {
 			return currentTimestamp(f, to), nil
 		}
 		return e, nil

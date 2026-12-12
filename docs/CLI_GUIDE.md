@@ -948,8 +948,15 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
 | bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
-| `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `GETDATE`, `NOW` | targets without the name |
+| `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
 | ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |
+
+Refused instead of rewritten (the output would be invalid or read differently):
+a MySQL / MariaDB `||` (logical OR) to SQL Server outside a `WHERE`, `HAVING`,
+`ON` or `CASE WHEN` condition or between non-comparison operands; `||` on an
+`ARRAY[...]` or JSON-cast operand to SQL Server or MySQL / MariaDB;
+`ILIKE ANY` / `ILIKE ALL` to a target without `ILIKE`; a `VALUES` list inside
+`IN (...)` to MySQL / MariaDB from any other source.
 
 ```bash
 gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '%p%'"

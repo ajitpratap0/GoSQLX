@@ -19,6 +19,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // PgConcatToMySQLConcat rewrites the || concatenation operator to the MySQL
@@ -36,6 +37,9 @@ import (
 func PgConcatToMySQLConcat(stmt ast.Statement) error {
 	if stmt == nil || !containsConcat(stmt) {
 		return nil
+	}
+	if err := rewriteExprs(stmt, checkConcatOperands(keywords.DialectMySQL)); err != nil {
+		return err
 	}
 	v := reflect.ValueOf(stmt)
 	rewriteConcatIn(v, reflplan.Of(v.Type()), make(map[uintptr]struct{}))

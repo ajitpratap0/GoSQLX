@@ -86,8 +86,8 @@ func TestScan_Tautology_NumericEquality(t *testing.T) {
 	tree := &ast.AST{Statements: []ast.Statement{selectStmt}}
 	result := scanner.Scan(tree)
 
-	if result.CriticalCount == 0 {
-		t.Error("expected at least one critical finding for 1=1 tautology")
+	if result.CriticalCount != 0 || result.MediumCount == 0 {
+		t.Error("expected a MEDIUM finding for the SELECT-wide 1=1 filter")
 	}
 
 	found := false
@@ -118,8 +118,8 @@ func TestScan_Tautology_StringEquality(t *testing.T) {
 	tree := &ast.AST{Statements: []ast.Statement{selectStmt}}
 	result := scanner.Scan(tree)
 
-	if result.CriticalCount == 0 {
-		t.Error("expected at least one critical finding for 'a'='a' tautology")
+	if result.CriticalCount != 0 || result.MediumCount == 0 {
+		t.Error("expected a MEDIUM finding for the SELECT-wide 'a'='a' filter")
 	}
 }
 
@@ -139,8 +139,8 @@ func TestScan_Tautology_IdentifierEquality(t *testing.T) {
 	tree := &ast.AST{Statements: []ast.Statement{selectStmt}}
 	result := scanner.Scan(tree)
 
-	if result.CriticalCount == 0 {
-		t.Error("expected at least one critical finding for col=col tautology")
+	if result.CriticalCount != 0 || result.MediumCount == 0 {
+		t.Error("expected a MEDIUM finding for the SELECT-wide col=col filter")
 	}
 }
 
@@ -467,8 +467,8 @@ func TestScan_HavingClause(t *testing.T) {
 	tree := &ast.AST{Statements: []ast.Statement{selectStmt}}
 	result := scanner.Scan(tree)
 
-	if result.CriticalCount == 0 {
-		t.Error("expected critical finding for HAVING 1=1 tautology")
+	if result.CriticalCount != 0 || result.MediumCount == 0 {
+		t.Error("expected a MEDIUM finding for HAVING 1=1")
 	}
 }
 

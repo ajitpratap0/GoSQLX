@@ -73,9 +73,9 @@ Each finding has a `Pattern` that names the technique:
 
 | Pattern | What it catches |
 |---|---|
-| `TAUTOLOGY` | A constant-true condition joined by `OR`, such as `OR 1=1`, `OR 2>1`, `OR TRUE` or `OR 'a' LIKE 'a'`, or a whole `WHERE 1=1`. `WHERE 1=1 AND ...` and `SET c = c + 1` are not reported |
+| `TAUTOLOGY` | A constant-true condition joined by `OR`, such as `OR 1=1`, `OR 2>1`, `OR TRUE` or `OR 'a' LIKE 'a'`, or a whole `WHERE 1=1` (MEDIUM on `SELECT`). `WHERE 1=1 AND ...` and `SET c = c + 1` are not reported |
 | `UNION_GENERIC`, `UNION_BASED`, `UNION_INJECTION` | `UNION SELECT` with an injection fingerprint: `NULL` padding, system catalogs or server metadata (`UNION_INJECTION`), a column-count probe or a credential column (`UNION_GENERIC`). A plain `UNION` is not reported |
-| `STACKED_QUERY` | A dangerous statement after `;`, such as `; DROP TABLE users`, `; CREATE ROLE evil`, `; COPY ... TO PROGRAM`, `; PRAGMA` or `; ATTACH`. A second `SELECT` is not reported, and `BEGIN ... END` bodies are one statement |
+| `STACKED_QUERY` | Any statement after the first: CRITICAL for data, schema, privilege and server statements such as `; DROP TABLE users`, `; GRANT`, `; CREATE ROLE evil`, `; COPY ... TO PROGRAM`, `; PRAGMA` or `; ATTACH`, MEDIUM for others such as `; SELECT * FROM users`. `BEGIN ... END` bodies are one statement |
 | `COMMENT_BYPASS` | A `--`, `#` or `/* */` that cuts off the rest of a clause, or follows a quote (`WHERE id = '1'--`) |
 | `TIME_BASED` | Delay functions for blind injection: `SLEEP`, `pg_sleep`, `WAITFOR DELAY`, `BENCHMARK` |
 | `BOOLEAN_BASED` | Conditional logic used to extract data one bit at a time |

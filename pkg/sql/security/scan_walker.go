@@ -113,10 +113,10 @@ func (w *scanWalker) visit(node ast.Node) bool {
 			w.s.checkUnionInjection(n, false, at, w.result)
 		}
 	case *ast.SelectStatement:
-		w.s.scanCondition(n.Where, at, true, w.result)
-		w.s.scanCondition(n.Having, at, true, w.result)
-		w.s.scanCondition(n.Qualify, at, true, w.result)
-		w.s.scanCondition(n.PrewhereClause, at, true, w.result)
+		w.s.scanReadCondition(n.Where, at, w.result)
+		w.s.scanReadCondition(n.Having, at, w.result)
+		w.s.scanReadCondition(n.Qualify, at, w.result)
+		w.s.scanReadCondition(n.PrewhereClause, at, w.result)
 		w.s.scanCondition(n.StartWith, at, false, w.result)
 	case *ast.ConnectByClause:
 		w.s.scanCondition(n.Condition, at, false, w.result)

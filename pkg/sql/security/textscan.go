@@ -88,6 +88,7 @@ type textScan struct {
 	frag       bool // the text was lexed from inside an injected string
 	raw        bool // the text still holds its comments
 	hasPipesOr bool
+	bodyScan   bool // anonymous blocks after a plain query are scanned for DML
 }
 
 // analyzeText lexes the views under the interpretations that can expose
@@ -344,6 +345,24 @@ func statementVerb(w string) bool {
 	return ok
 }
 
+// aloneOnLine reports whether token i has only whitespace before it and after
+// it on its line.
+func (t *textScan) aloneOnLine(i int) bool {
+	l, s := t.l, t.sql
+	tk := l.toks[i]
+	before := 0
+	if i > 0 {
+		before = l.toks[i-1].end
+	}
+	if i > 0 && !strings.ContainsAny(s[before:tk.start], "\r\n") {
+		return false
+	}
+	if i+1 < len(l.toks) {
+		return strings.ContainsAny(s[tk.end:l.toks[i+1].start], "\r\n")
+	}
+	return true
+}
+
 func (t *textScan) splitBlocks(useBlocks bool) ([]stmtRange, bool) {
 	l, s := t.l, t.sql
 	out := l.ranges[:0]
@@ -367,6 +386,16 @@ func (t *textScan) splitBlocks(useBlocks bool) ([]stmtRange, bool) {
 					lo = i + 1
 					paren = 0
 				}
+				subprog = false
+			}
+			continue
+		case tkOp:
+			// SQL*Plus and SQLcl end a block with a "/" on a line of its own.
+			if s[tk.start] == '/' && tk.end-tk.start == 1 && t.aloneOnLine(i) {
+				out = append(out, stmtRange{lo, i})
+				lo = i + 1
+				paren = 0
+				stack = stack[:0]
 				subprog = false
 			}
 			continue
@@ -439,29 +468,37 @@ func (t *textScan) splitBlocks(useBlocks bool) ([]stmtRange, bool) {
 	return out, true
 }
 
-// findStacked reports the first dangerous statement that follows the first
-// statement, classified by its leading keywords.
+// findStacked reports statements that follow the first one. Any additional
+// top-level statement is a finding: CRITICAL when it changes data, schema,
+// privileges or the server or reaches files, networks and programs, and
+// MEDIUM for every other statement (a second SELECT, DDL), because the extra
+// statement is the injection even when the verb is harmless.
 func (t *textScan) findStacked(ranges []stmtRange) {
 	l, s := t.l, t.sql
-	critical := -1
+	critical, other := -1, -1
+	// Statement bodies are scanned only after a plain query: a script that
+	// opens with a block or a CREATE is a deployment script whose blocks are
+	// expected to hold DML.
+	t.bodyScan = len(ranges) > 0 && ranges[0].lo < ranges[0].hi && t.plainQuery(ranges[0].lo)
 	for ri, r := range ranges {
 		if ri == 0 || r.lo >= r.hi {
 			continue
 		}
-		if critical < 0 && t.stackedCritical(r) {
+		if t.stackedCritical(r) {
 			critical = ri
+			break
+		}
+		if other < 0 && t.startsStatement(r.lo) {
+			other = ri
 		}
 	}
 	emit := func(ri int, sev Severity) {
 		r := ranges[ri]
-		snippet := ";"
-		if ri > 0 {
-			end := r.lo + 2
-			if end > r.hi {
-				end = r.hi
-			}
-			snippet = "; " + s[l.toks[r.lo].start:l.toks[end-1].end]
+		end := r.lo + 2
+		if end > r.hi {
+			end = r.hi
 		}
+		snippet := "; " + s[l.toks[r.lo].start:l.toks[end-1].end]
 		off := l.toks[r.lo].start
 		if semi := r.lo - 1; semi >= 0 && l.punct(s, semi, ';') {
 			off = l.toks[semi].start
@@ -473,17 +510,58 @@ func (t *textScan) findStacked(ranges []stmtRange) {
 	}
 	if critical >= 0 {
 		emit(critical, SeverityCritical)
+	} else if other >= 0 {
+		emit(other, SeverityMedium)
 	}
 }
 
-// criticalVerbs lead statements that change data, schema or the server, or
-// that reach files, networks and programs. A second statement that starts with
-// one of them is a stacked query; ordinary SELECT, SET, BEGIN and similar
-// statements are not reported, because scripts hold many of them.
+// plainQuery reports whether the statement at token lo is a query or DML
+// statement rather than a block or a DDL/script statement.
+func (t *textScan) plainQuery(lo int) bool {
+	switch t.l.toks[lo].kw {
+	case kwBegin, kwDeclare, kwCreate, kwAlter, kwDrop:
+		return false
+	}
+	return true
+}
+
+// startsStatement reports whether the token at lo opens a statement. Words
+// that are not statement keywords come from a comment or string read under the
+// wrong dialect rules ("# note; text") and are not statements.
+func (t *textScan) startsStatement(lo int) bool {
+	tk := t.l.toks[lo]
+	if tk.kind == tkPunct {
+		return t.sql[tk.start] == '('
+	}
+	if tk.kind != tkWord {
+		return false
+	}
+	w := t.sql[tk.start:tk.end]
+	if tk.kw != kwNone && tk.kw != kwNull && tk.kw != kwTrue && tk.kw != kwFalse {
+		switch tk.kw {
+		case kwAnd, kwOr, kwNot, kwWhere, kwOn, kwThen, kwElse, kwIn, kwIs, kwLike, kwAs, kwFrom, kwInto:
+			return false
+		}
+		return true
+	}
+	ok, _ := lookupFold(startVerbs, w)
+	return ok || statementVerb(w) || mustLookup(criticalVerbs, w)
+}
+
+func mustLookup(m map[string]bool, w string) bool {
+	ok, _ := lookupFold(m, w)
+	return ok
+}
+
+// criticalVerbs lead statements that change data, schema, privileges or the
+// server, or that reach files, networks and programs.
 var criticalVerbs = map[string]bool{
 	"drop": true, "delete": true, "truncate": true, "update": true, "insert": true,
 	"alter": true, "exec": true, "execute": true, "copy": true, "system": true,
 	"unload": true, "export": true, "attach": true, "pragma": true,
+	"grant": true, "revoke": true, "replace": true, "merge": true, "call": true,
+	"load": true, "vacuum": true, "waitfor": true, "shutdown": true, "kill": true,
+	"backup": true, "restore": true, "rename": true, "put": true, "remove": true,
 }
 
 // criticalCreate lists CREATE objects that grant access.
@@ -511,7 +589,37 @@ func (t *textScan) stackedCritical(r stmtRange) bool {
 	case kwCreate:
 		ok, _ := lookupFold(criticalCreate, next(1))
 		return ok
+	case kwSet:
+		return strings.EqualFold(next(1), "role") || strings.EqualFold(next(1), "session") && strings.EqualFold(next(2), "authorization")
+	case kwBegin, kwDeclare:
+		if !t.bodyScan {
+			return false
+		}
+		// An anonymous block: the statements inside run as part of it.
+		for i := r.lo + 1; i < r.hi; i++ {
+			prev := l.toks[i-1]
+			if prev.kind == tkPunct && s[prev.start] != ';' || prev.kind != tkPunct && prev.kw != kwBegin && prev.kw != kwThen && prev.kw != kwElse {
+				continue
+			}
+			if l.toks[i].kind == tkWord {
+				if ok, _ := lookupFold(criticalVerbs, s[l.toks[i].start:l.toks[i].end]); ok {
+					return true
+				}
+			}
+		}
 	case kwSelect, kwWith:
+		// A CTE feeding a data-changing statement.
+		depth := 0
+		for i := r.lo; i < r.hi; i++ {
+			switch {
+			case l.punct(s, i, '('):
+				depth++
+			case l.punct(s, i, ')') && depth > 0:
+				depth--
+			case depth == 0 && first.kw == kwWith && (l.word(i, kwDelete) || l.word(i, kwUpdate) || l.word(i, kwInsert)):
+				return true
+			}
+		}
 		// A stacked SELECT that calls a server-administration or file function.
 		for i := r.lo; i < r.hi; i++ {
 			if l.toks[i].kind == tkWord {
@@ -779,6 +887,12 @@ func (t *textScan) findComments(ranges []stmtRange) {
 			!c.block && len(code) > 0 && strings.IndexByte("'\")]", code[0]) >= 0:
 			t.sink.add(c.start, SeverityHigh, PatternComment, "commentquote",
 				"Comment after quote/bracket (potential bypass)",
+				"SQL injection via comment-based bypass", "Sanitize input to remove SQL comments")
+			continue
+		case c.block && c.closed && c.before > 0 && !t.frag && l.toks[c.before-1].kind == tkStr && l.toks[c.before-1].end == c.start &&
+			!(len(body) > 2 && body[2] == '!'):
+			t.sink.add(c.start, SeverityMedium, PatternComment, "commentblockquote",
+				"Block comment directly after a quote (potential bypass)",
 				"SQL injection via comment-based bypass", "Sanitize input to remove SQL comments")
 			continue
 		case c.block && !c.closed:

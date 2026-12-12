@@ -154,10 +154,10 @@ Returns true if no findings exist.
 
 The scanner reports the following pattern categories:
 
-1. **Tautologies** - A constant-true predicate joined by `OR` (`OR 1=1`, `OR 2>1`, `OR TRUE`, `OR 'a' LIKE 'a'`; CRITICAL) or the whole `WHERE`/`HAVING` condition (`DELETE FROM t WHERE 1=1`). `WHERE 1=1 AND ...`, `SET c = c + 1` and `JOIN ... ON 1=1` are not reported
+1. **Tautologies** - A constant-true predicate joined by `OR` (`OR 1=1`, `OR 2>1`, `OR TRUE`, `OR 'a' LIKE 'a'`; CRITICAL) or the whole `WHERE`/`HAVING` condition (`DELETE FROM t WHERE 1=1` is CRITICAL; a `SELECT ... WHERE 1=1` is MEDIUM). `WHERE 1=1 AND ...`, `SET c = c + 1` and `JOIN ... ON 1=1` are not reported
 2. **Comment Bypasses** - A comment that truncates a statement mid-clause or follows a quote (`WHERE id = '1'--`); a comment after a complete statement is not reported
 3. **UNION-Based Injection** - `UNION SELECT` with an injection fingerprint; a plain `UNION` is not reported
-4. **Stacked Queries** - A dangerous statement after `;` (CRITICAL): `DROP`, `DELETE`, `TRUNCATE`, `UPDATE`, `INSERT`, `ALTER`, `EXEC`, `EXECUTE`, `COPY`, `SYSTEM`, `UNLOAD`, `EXPORT`, `ATTACH`, `PRAGMA` or `CREATE ROLE`/`USER`/`LOGIN`. A second `SELECT` is not reported. `BEGIN ... END` blocks, procedure and trigger bodies and `;` in strings or comments are not stacked
+4. **Stacked Queries** - Any statement after the first. CRITICAL for `DROP`, `DELETE`, `TRUNCATE`, `UPDATE`, `INSERT`, `ALTER`, `EXEC`, `EXECUTE`, `COPY`, `SYSTEM`, `UNLOAD`, `EXPORT`, `ATTACH`, `PRAGMA`, `GRANT`, `REVOKE`, `REPLACE`, `MERGE`, `CALL`, `LOAD`, `VACUUM`, `WAITFOR`, `SET ROLE`, `CREATE ROLE`/`USER`/`LOGIN` and similar; MEDIUM for every other statement (a second `SELECT`, DDL). `BEGIN ... END` blocks, procedure and trigger bodies and `;` in strings or comments are not stacked
 5. **Time-Based Blind** - Time delay functions (SLEEP, WAITFOR DELAY, pg_sleep, BENCHMARK)
 6. **Out-of-Band** - Data exfiltration and file access (xp_cmdshell, LOAD_FILE, UTL_HTTP, pg_read_file, lo_import, load_extension, ClickHouse `url`/`s3`/`remote` with a non-literal first argument)
 7. **Dangerous Functions** - Dynamic SQL execution (EXEC, sp_executesql, PREPARE FROM)

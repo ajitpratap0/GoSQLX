@@ -265,6 +265,15 @@
   ],
   [
     {
+      "severity": "CRITICAL",
+      "pattern": "STACKED_QUERY",
+      "description": "Stacked statement detected: ; WAITFOR DELAY",
+      "risk": "Stacked query injection: an additional statement follows the first",
+      "line": 1,
+      "column": 33,
+      "suggestion": "Block semicolons in user input or use parameterized queries"
+    },
+    {
       "severity": "HIGH",
       "pattern": "TIME_BASED",
       "description": "Pattern detected: WAITFOR DELAY",
@@ -911,15 +920,6 @@
     }
   ],
   [
-    {
-      "severity": "CRITICAL",
-      "pattern": "TAUTOLOGY",
-      "description": "Always-true condition detected (tautology): 1=1",
-      "risk": "Authentication bypass via always-true condition",
-      "line": 1,
-      "column": 33,
-      "suggestion": "Use parameterized queries to prevent tautology injection"
-    },
     {
       "severity": "HIGH",
       "pattern": "TIME_BASED",

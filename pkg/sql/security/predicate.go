@@ -162,6 +162,43 @@ type termResult struct {
 // operandAt parses a constant operand at token i: a signed number, string,
 // TRUE/FALSE/NULL, or a column path. It returns the index after the operand.
 func (t *textScan) operandAt(i, hi int) (constVal, int, bool) {
+	a, j, ok := t.primaryAt(i, hi)
+	if !ok || a.kind != ckNum {
+		return a, j, ok
+	}
+	// Fold "1+1" and "2*3" when every operator has the same precedence, so
+	// that no precedence rule is needed.
+	l, s := t.l, t.sql
+	var first byte
+	for j < hi && l.toks[j].kind == tkOp && l.toks[j].end-l.toks[j].start == 1 {
+		op := s[l.toks[j].start]
+		if op != '+' && op != '-' && op != '*' {
+			break
+		}
+		if first == 0 {
+			first = op
+		} else if (first == '*') != (op == '*') {
+			return constVal{}, i, false
+		}
+		b, k, ok := t.primaryAt(j+1, hi)
+		if !ok || b.kind != ckNum {
+			return constVal{}, i, false
+		}
+		switch op {
+		case '+':
+			a.num += b.num
+		case '-':
+			a.num -= b.num
+		default:
+			a.num *= b.num
+		}
+		j = k
+	}
+	return a, j, true
+}
+
+// primaryAt parses a single constant operand: see operandAt.
+func (t *textScan) primaryAt(i, hi int) (constVal, int, bool) {
 	l, s := t.l, t.sql
 	if i >= hi {
 		return constVal{}, i, false
@@ -185,6 +222,15 @@ func (t *textScan) operandAt(i, hi int) (constVal, int, bool) {
 			return constVal{}, i, false
 		}
 		return constVal{kind: ckNum, num: v}, i + 1, true
+	case tkPunct:
+		// "(1)": a parenthesised literal.
+		if s[tk.start] == '(' && i+2 < hi && l.punct(s, i+2, ')') {
+			if in := l.toks[i+1]; in.kind == tkNum || in.kind == tkStr {
+				if v, j, ok := t.primaryAt(i+1, hi); ok && j == i+2 {
+					return v, i + 3, true
+				}
+			}
+		}
 	case tkStr:
 		return constVal{kind: ckStr, str: stringContent(s[tk.start:tk.end])}, i + 1, true
 	case tkWord:
@@ -592,16 +638,42 @@ func (t *textScan) tautologySeverity(a, e, lo, hi int, res termResult) (Severity
 	if left >= lo && t.l.word(left, kwNot) {
 		return "", false
 	}
-	if t.isOrConnector(left, lo, hi, res.plain) || t.isOrConnector(right, lo, hi, res.plain) {
+	// AND binds tighter than OR: in "a OR 1=1 AND b" the constant belongs to
+	// the AND group, which is only as true as b.
+	leftAnd := left >= lo && t.l.word(left, kwAnd)
+	rightAnd := right < hi && t.l.word(right, kwAnd)
+	if t.isOrConnector(left, lo, hi, res.plain) && !rightAnd || t.isOrConnector(right, lo, hi, res.plain) && !leftAnd {
 		return SeverityCritical, true
 	}
 	if bare {
 		return "", false
 	}
+	// A SELECT whose whole filter is constant-true is the ORM builder idiom
+	// ("WHERE 1=1") and is only MEDIUM; the same filter on UPDATE or DELETE
+	// hits every row and stays CRITICAL.
+	sev := SeverityCritical
+	if t.selectOnly(lo) {
+		sev = SeverityMedium
+	}
 	if left >= lo && (t.l.word(left, kwWhere) || t.l.word(left, kwHaving) || t.l.word(left, kwQualify) || t.l.word(left, kwPrewhere)) && (right >= hi || !t.l.word(right, kwAnd) && !t.l.word(right, kwOr)) {
-		return SeverityCritical, true
+		return sev, true
 	}
 	return "", false
+}
+
+// selectOnly reports whether the statement starting at token lo only reads
+// data: it begins with SELECT, or with WITH and contains no DML keyword.
+func (t *textScan) selectOnly(lo int) bool {
+	if lo >= len(t.l.toks) {
+		return false
+	}
+	switch t.l.toks[lo].kw {
+	case kwSelect:
+		return true
+	case kwWith:
+		return t.l.kwSeen&(1<<kwDelete|1<<kwUpdate|1<<kwInsert) == 0
+	}
+	return false
 }
 
 // findTautologies reports constant-true predicates in statement tokens [lo, hi).
@@ -615,7 +687,10 @@ func (t *textScan) findTautologies(lo, hi int) {
 	for i := lo; i < hi; i++ {
 		tk := l.toks[i]
 		if tk.kind != tkNum && tk.kind != tkStr && tk.kind != tkWord && tk.kind != tkQIdent && tk.kind != tkOp {
-			continue
+			// "(1)=(1)": a parenthesised literal starts a term.
+			if !(tk.kind == tkPunct && t.sql[tk.start] == '(' && i+1 < hi && (l.toks[i+1].kind == tkNum || l.toks[i+1].kind == tkStr)) {
+				continue
+			}
 		}
 		if !t.termStartOK(i, lo) {
 			continue

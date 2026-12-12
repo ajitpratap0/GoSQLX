@@ -60,10 +60,10 @@ func scanInspectReference(s *Scanner, tree *ast.AST) *ScanResult {
 				s.checkUnionInjection(n, false, models.Location{}, result)
 			}
 		case *ast.SelectStatement:
-			s.scanCondition(n.Where, models.Location{}, true, result)
-			s.scanCondition(n.Having, models.Location{}, true, result)
-			s.scanCondition(n.Qualify, models.Location{}, true, result)
-			s.scanCondition(n.PrewhereClause, models.Location{}, true, result)
+			s.scanReadCondition(n.Where, models.Location{}, result)
+			s.scanReadCondition(n.Having, models.Location{}, result)
+			s.scanReadCondition(n.Qualify, models.Location{}, result)
+			s.scanReadCondition(n.PrewhereClause, models.Location{}, result)
 			s.scanCondition(n.StartWith, models.Location{}, false, result)
 		case *ast.ConnectByClause:
 			s.scanCondition(n.Condition, models.Location{}, false, result)

@@ -85,6 +85,39 @@ func astConst(e ast.Expression) (constVal, bool) {
 		case "null":
 			return constVal{kind: ckNull}, true
 		}
+	case *ast.UnaryExpression:
+		if n == nil || n.Operator != ast.Minus && n.Operator != ast.Plus {
+			return constVal{}, false
+		}
+		c, ok := astConst(n.Expr)
+		if !ok || c.kind != ckNum {
+			return constVal{}, false
+		}
+		if n.Operator == ast.Minus {
+			c.num = -c.num
+		}
+		return c, true
+	case *ast.BinaryExpression:
+		if n == nil {
+			return constVal{}, false
+		}
+		switch n.Operator {
+		case "+", "-", "*":
+			a, ok1 := astConst(n.Left)
+			b, ok2 := astConst(n.Right)
+			if !ok1 || !ok2 || a.kind != ckNum || b.kind != ckNum {
+				return constVal{}, false
+			}
+			switch n.Operator {
+			case "+":
+				a.num += b.num
+			case "-":
+				a.num -= b.num
+			default:
+				a.num *= b.num
+			}
+			return a, true
+		}
 	case *ast.Identifier:
 		if n == nil || n.Name == "" {
 			return constVal{}, false
@@ -139,7 +172,7 @@ func astConstTrue(e ast.Expression) (isTrue, bare bool) {
 			return likeConst(subject, b.str) != n.Not, false
 		case "IS NULL":
 			a, ok := astConst(n.Left)
-			return ok && a.kind != ckNull && a.kind != ckIdent && n.Not, false
+			return ok && a.kind != ckIdent && (a.kind == ckNull) != n.Not, false
 		}
 	case *ast.BetweenExpression:
 		a, ok1 := astConst(n.Expr)
@@ -183,6 +216,18 @@ func astConstTrue(e ast.Expression) (isTrue, bare bool) {
 // constant AND-ed with other terms is the 1=1 query-builder idiom and is not
 // reported. Inspect separately handles functions and nested statements.
 func (s *Scanner) scanCondition(expr ast.Expression, at models.Location, whole bool, result *ScanResult) {
+	s.scanConditionSev(expr, at, whole, SeverityCritical, result)
+}
+
+// scanReadCondition checks the filter of a SELECT. A constant-true filter that
+// is the entire condition ("WHERE 1=1", the ORM builder idiom) selects rows
+// the query would select anyway, so it is reported as MEDIUM; an OR-connected
+// constant stays CRITICAL.
+func (s *Scanner) scanReadCondition(expr ast.Expression, at models.Location, result *ScanResult) {
+	s.scanConditionSev(expr, at, true, SeverityMedium, result)
+}
+
+func (s *Scanner) scanConditionSev(expr ast.Expression, at models.Location, whole bool, wholeSev Severity, result *ScanResult) {
 	expr = unwrapParens(expr)
 	if expr == nil {
 		return
@@ -193,7 +238,7 @@ func (s *Scanner) scanCondition(expr ast.Expression, at models.Location, whole b
 			if op := strings.ToUpper(n.Operator); op != "AND" && op != "OR" && op != "&&" && op != "||" {
 				if isTrue, bare := astConstTrue(n); isTrue && !bare {
 					s.add(result, Finding{
-						Severity:    SeverityCritical,
+						Severity:    wholeSev,
 						Pattern:     PatternTautology,
 						Description: "Always-true condition detected (tautology)",
 						Risk:        "Authentication bypass via always-true condition",
@@ -205,7 +250,7 @@ func (s *Scanner) scanCondition(expr ast.Expression, at models.Location, whole b
 		case *ast.BetweenExpression, *ast.InExpression:
 			if isTrue, bare := astConstTrue(n); isTrue && !bare {
 				s.add(result, Finding{
-					Severity:    SeverityCritical,
+					Severity:    wholeSev,
 					Pattern:     PatternTautology,
 					Description: "Always-true condition detected (tautology)",
 					Risk:        "Authentication bypass via always-true condition",
@@ -665,6 +710,8 @@ func (s *Scanner) scanStacked(tree *ast.AST, result *ScanResult) {
 	}
 	if critical >= 0 {
 		emit(critical, SeverityCritical)
+	} else if len(tree.Statements) > 1 {
+		emit(1, SeverityMedium)
 	}
 }
 
@@ -679,6 +726,9 @@ func astStatementCritical(stmt ast.Statement) bool {
 	words := strings.Fields(kind)
 	if ok, _ := lookupFold(criticalVerbs, words[0]); ok {
 		return true
+	}
+	if len(words) > 1 && strings.EqualFold(words[0], "SET") {
+		return strings.EqualFold(words[1], "role") || strings.EqualFold(words[1], "session")
 	}
 	if len(words) > 1 && strings.EqualFold(words[0], "CREATE") {
 		ok, _ := lookupFold(criticalCreate, words[1])

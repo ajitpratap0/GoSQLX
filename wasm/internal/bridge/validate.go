@@ -24,7 +24,10 @@ import (
 
 // Validate checks SQL syntax in the selected playground dialect.
 func Validate(sql, dialect string) error {
-	d := Dialect(dialect)
+	d, err := Dialect(dialect)
+	if err != nil {
+		return err
+	}
 	if strings.TrimSpace(sql) == "" || d == "" {
 		return gosqlx.Validate(sql)
 	}

@@ -70,6 +70,14 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 		return result, result.Error
 	}
 
+	return a.AnalyzeContent(inputResult.Content)
+}
+
+// AnalyzeContent analyzes SQL text that is already in memory (stdin): it is
+// SQL by definition, so no file-or-SQL detection is applied to it.
+func (a *Analyzer) AnalyzeContent(content []byte) (*AnalyzerResult, error) {
+	result := &AnalyzerResult{}
+
 	// Acquire a tokenizer for the configured dialect (pooled for the default)
 	tkz, releaseTkz, err := tokenizerForDialect(a.Opts.Dialect)
 	if err != nil {
@@ -79,7 +87,7 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 	defer releaseTkz()
 
 	// Tokenize
-	tokens, err := tkz.Tokenize(inputResult.Content)
+	tokens, err := tkz.Tokenize(content)
 	if err != nil {
 		result.Error = fmt.Errorf("tokenization failed: %w", err)
 		return result, result.Error
@@ -106,7 +114,7 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 
 	// Use AST-based analyzer for deep analysis
 	analyzer := NewSQLAnalyzer()
-	report, err := analyzer.Analyze(astObj, string(inputResult.Content))
+	report, err := analyzer.Analyze(astObj, string(content))
 	if err != nil {
 		// AST will be released by defer above
 		result.Error = fmt.Errorf("analysis failed: %w", err)

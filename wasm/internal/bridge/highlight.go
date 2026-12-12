@@ -44,7 +44,9 @@ type HighlightResponse struct {
 // error and the rest is a single "error" span.
 func Highlight(sql, dialect string) HighlightResponse {
 	var opts []highlight.Option
-	if d := Dialect(dialect); d != "" {
+	// Highlight never fails: an unknown dialect highlights with the default
+	// keyword set.
+	if d, err := Dialect(dialect); err == nil && d != "" {
 		opts = append(opts, highlight.WithDialect(d))
 	}
 	return HighlightResponse{Spans: UTF16Spans(sql, highlight.Spans(sql, opts...))}

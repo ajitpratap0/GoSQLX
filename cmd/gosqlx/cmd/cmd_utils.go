@@ -53,17 +53,6 @@ func trackChangedFlags(cmd *cobra.Command) map[string]bool {
 	return flagsChanged
 }
 
-// validateDialectName returns an error if dialect is a non-empty, unrecognized
-// SQL dialect name. An empty string means "use the default dialect" and is
-// always accepted.
-// Names are matched case-sensitively, as keywords.IsValidDialect does.
-func validateDialectName(dialect string) error {
-	if dialect != "" && !keywords.IsValidDialect(dialect) {
-		return fmt.Errorf("unknown SQL dialect %q; valid dialects: %s (aliases: %s)", dialect, validDialectsText(), dialectAliasText())
-	}
-	return nil
-}
-
 // validDialectsText returns the comma-separated list of user-selectable
 // dialect names, derived from keywords.DialectNames so CLI help and errors
 // never drift from what the library accepts.
@@ -74,7 +63,7 @@ func validDialectsText() string {
 // dialectFlagUsage builds the help text for a --dialect flag. suffix is the
 // command-specific default note, e.g. "default: postgresql".
 func dialectFlagUsage(suffix string) string {
-	return fmt.Sprintf("SQL dialect: %s (%s)", validDialectsText(), suffix)
+	return fmt.Sprintf("SQL dialect: %s (%s); case-insensitive, aliases: %s", validDialectsText(), suffix, dialectAliasText())
 }
 
 // tokenizerForDialect returns a tokenizer configured for the given dialect

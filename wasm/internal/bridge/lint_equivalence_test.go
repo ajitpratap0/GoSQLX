@@ -36,7 +36,8 @@ func TestLint_MatchesDoubleParseReference(t *testing.T) {
 			return
 		}
 		// E2004 also wraps ordinary parser errors; only tokenization wrappers change.
-		tokenizerChange := Dialect(in.dialect) != "" && strings.HasPrefix(want.ParseError, "gosqlx: syntax error: ") && strings.Contains(want.ParseError, "E2004") && strings.Contains(want.ParseError, "tokenization error:")
+		rd, _ := Dialect(in.dialect)
+		tokenizerChange := rd != "" && strings.HasPrefix(want.ParseError, "gosqlx: syntax error: ") && strings.Contains(want.ParseError, "E2004") && strings.Contains(want.ParseError, "tokenization error:")
 		if tokenizerChange {
 			if !strings.HasPrefix(got.ParseError, "gosqlx: tokenize error: ") {
 				t.Errorf("tokenizer error sql=%q dialect=%q: got %q", in.sql, in.dialect, got.ParseError)
@@ -59,7 +60,7 @@ func TestLint_MatchesDoubleParseReference(t *testing.T) {
 func noStatementTokens(sql, dialect string) bool {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
-	if d := Dialect(dialect); d != "" {
+	if d, _ := Dialect(dialect); d != "" {
 		tkz.SetDialect(d)
 	}
 	tokens, err := tkz.TokenizeString(sql)
@@ -82,7 +83,8 @@ func lintReference(sql, dialect string) LintResponse {
 		resp.ParseErrorSpan = errorSpan(sql, err)
 	}
 
-	result, err := gosqlx.LintWithDialect(sql, Dialect(dialect))
+	ld, _ := Dialect(dialect)
+	result, err := gosqlx.LintWithDialect(sql, ld)
 	if err != nil {
 		// Invalid SQL is reported through ParseError above; the violations of
 		// the rules that still ran are returned with the error.

@@ -15,48 +15,27 @@
 package cmd
 
 import (
-	"sort"
 	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
-// dialectAliases maps the alternative names users commonly type to the
-// canonical dialect names of keywords.DialectNames. Matching is exact
-// (lower case), like the canonical names.
-var dialectAliases = map[string]string{
-	"postgres":   "postgresql",
-	"pg":         "postgresql",
-	"mssql":      "sqlserver",
-	"tsql":       "sqlserver",
-	"sql-server": "sqlserver",
-	"sqlite3":    "sqlite",
-}
-
-// canonicalDialect returns the canonical dialect name for name: aliases are
-// resolved, anything else is returned unchanged for validateDialectName to
-// accept or reject.
-func canonicalDialect(name string) string {
-	if canon, ok := dialectAliases[name]; ok {
-		return canon
-	}
-	return name
-}
-
-// normalizeDialectFlag resolves aliases in the dialect flag value *name in
-// place and rejects unknown dialects. Every command that takes --dialect
-// calls it first, so "postgres", "pg", "mssql" and "tsql" work everywhere,
-// not only in transpile.
+// normalizeDialectFlag resolves the dialect flag value *name in place with
+// keywords.ResolveDialect, the one resolver every surface shares: matching is
+// case-insensitive and the aliases postgres, pg, mssql, tsql, sql-server and
+// sqlite3 map to their canonical dialects. Unknown dialects are rejected.
+// Every command that takes --dialect calls it first.
 func normalizeDialectFlag(name *string) error {
-	*name = canonicalDialect(*name)
-	return validateDialectName(*name)
+	d, err := keywords.ResolveDialect(*name)
+	if err != nil {
+		return err
+	}
+	*name = string(d)
+	return nil
 }
 
-// dialectAliasText lists the accepted aliases for error messages, e.g.
-// "mssql, pg, postgres, sql-server, sqlite3, tsql".
+// dialectAliasText lists the accepted aliases for help and error messages,
+// e.g. "mssql, pg, postgres, sql-server, sqlite3, tsql".
 func dialectAliasText() string {
-	names := make([]string, 0, len(dialectAliases))
-	for alias := range dialectAliases {
-		names = append(names, alias)
-	}
-	sort.Strings(names)
-	return strings.Join(names, ", ")
+	return strings.Join(keywords.DialectAliases(), ", ")
 }

@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	mcpmcp "github.com/mark3labs/mcp-go/mcp"
 )
 
 func TestHandleParseSQL_Dialect(t *testing.T) {
@@ -41,7 +42,7 @@ func TestHandleParseSQL_Dialect(t *testing.T) {
 		dialect any
 		want    string
 	}{
-		{"unknown", "not-a-dialect", "unsupported dialect"},
+		{"unknown", "not-a-dialect", "unknown SQL dialect"},
 		{"wrong type", 5.0, "parameter 'dialect' must be a string"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,4 +103,19 @@ func TestFormatSQL_CommentDescription(t *testing.T) {
 			t.Errorf("description %q missing %q", tool.Tool.Description, want)
 		}
 	}
+}
+
+func TestMCP_DialectAliasesAndUnknown(t *testing.T) {
+	for _, d := range []string{"PostgreSQL", "pg", "mssql", "tsql", "sql-server", "sqlite3", "BigQuery"} {
+		for name, h := range map[string]func(context.Context, mcpmcp.CallToolRequest) (*mcpmcp.CallToolResult, error){
+			"validate_sql": handleValidateSQL, "parse_sql": handleParseSQL,
+		} {
+			res, err := h(context.Background(), makeReq(map[string]any{"sql": "SELECT 1", "dialect": d}))
+			if err != nil || res == nil || res.IsError {
+				t.Errorf("%s dialect %q: res=%+v err=%v", name, d, res, err)
+			}
+		}
+	}
+	res, err := handleValidateSQL(context.Background(), makeReq(map[string]any{"sql": "SELECT 1", "dialect": "nosuch"}))
+	requireToolError(t, res, err, "valid dialects:")
 }

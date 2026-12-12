@@ -72,6 +72,14 @@ func (p *Parser) Parse(input string) (*ParserResult, error) {
 		return result, result.Error
 	}
 
+	return p.ParseContent(inputResult.Content)
+}
+
+// ParseContent parses SQL text that is already in memory (stdin): it is SQL by
+// definition, so no file-or-SQL detection is applied to it.
+func (p *Parser) ParseContent(content []byte) (*ParserResult, error) {
+	result := &ParserResult{}
+
 	// Acquire a tokenizer for the configured dialect (pooled for the default)
 	tkz, releaseTkz, err := tokenizerForDialect(p.Opts.Dialect)
 	if err != nil {
@@ -81,7 +89,7 @@ func (p *Parser) Parse(input string) (*ParserResult, error) {
 	defer releaseTkz()
 
 	// Tokenize
-	tokens, err := tkz.Tokenize(inputResult.Content)
+	tokens, err := tkz.Tokenize(content)
 	if err != nil {
 		result.Error = fmt.Errorf("tokenization failed: %w", err)
 		return result, result.Error

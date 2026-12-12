@@ -61,7 +61,8 @@ func TestValidate_Dialect(t *testing.T) {
 		{"SELECT a FROM t LIMIT 1", "oracle", false},
 		{"SELECT a FROM t LIMIT 1", "", true},
 		{"SELECT a FROM t LIMIT 1", "postgresql", true},
-		{"SELECT a FROM t LIMIT 1", "unknown", true},
+		{"SELECT a FROM t LIMIT 1", "Postgres", true},
+		{"SELECT TOP 5 * FROM t", "MSSQL", true},
 	} {
 		t.Run(tc.dialect+tc.sql, func(t *testing.T) {
 			err := Validate(tc.sql, tc.dialect)
@@ -73,7 +74,7 @@ func TestValidate_Dialect(t *testing.T) {
 			}
 		})
 	}
-	for _, d := range []string{"", "postgresql", "sqlserver", "mysql", "oracle", "unknown"} {
+	for _, d := range []string{"", "postgresql", "sqlserver", "mysql", "oracle"} {
 		if got, want := Validate("", d), gosqlx.Validate(""); got == nil || got.Error() != want.Error() {
 			t.Errorf("blank %q: got %v want %v", d, got, want)
 		}

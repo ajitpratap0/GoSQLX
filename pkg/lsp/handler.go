@@ -136,6 +136,10 @@ type Handler struct {
 	// semanticRefresh records whether the client advertised
 	// workspace.semanticTokens.refreshSupport in initialize.
 	semanticRefresh atomic.Bool
+
+	// initDialectWarning holds the warning for an unknown dialect in
+	// initializationOptions; it is shown once the client sends "initialized".
+	initDialectWarning atomic.Pointer[string]
 }
 
 // NewHandler creates a new LSP request handler.
@@ -222,6 +226,9 @@ func (h *Handler) handleInitialize(params json.RawMessage) (*InitializeResult, e
 
 	h.server.Logger().Printf("Initialize request from client, rootURI: %s", initParams.RootURI)
 	h.setDialect(dialectFromInitOptions(initParams.InitializationOptions))
+	if msg := unknownDialectMessage(initParams.InitializationOptions); msg != "" {
+		h.initDialectWarning.Store(&msg)
+	}
 	if ws := initParams.Capabilities.Workspace; ws != nil && ws.SemanticTokens != nil {
 		h.semanticRefresh.Store(ws.SemanticTokens.RefreshSupport)
 	}
@@ -265,6 +272,15 @@ func (h *Handler) handleInitialize(params json.RawMessage) (*InitializeResult, e
 // handleInitialized is called when the client confirms initialization
 func (h *Handler) handleInitialized() {
 	h.server.Logger().Println("Client initialized")
+	if msg := h.initDialectWarning.Swap(nil); msg != nil {
+		h.warnClient(*msg)
+	}
+}
+
+// warnClient shows msg to the user as a window/showMessage warning.
+func (h *Handler) warnClient(msg string) {
+	h.server.Logger().Printf("warning: %s", msg)
+	h.server.SendNotification("window/showMessage", ShowMessageParams{Type: MessageWarning, Message: msg})
 }
 
 // handleShutdown handles the shutdown request
@@ -1903,11 +1919,29 @@ func dialectFromInitOptions(opts any) keywords.SQLDialect {
 	if !ok {
 		return keywords.DialectGeneric
 	}
-	name = strings.ToLower(strings.TrimSpace(name))
-	if name == "" || !keywords.IsValidDialect(name) {
+	d, err := keywords.ResolveDialect(name)
+	if err != nil || d == "" {
 		return keywords.DialectGeneric
 	}
-	return keywords.SQLDialect(name)
+	return d
+}
+
+// unknownDialectMessage returns a user-facing warning when the "dialect"
+// entry of opts names no supported dialect (the server then uses generic), or
+// "" when it is absent, empty or valid.
+func unknownDialectMessage(opts any) string {
+	m, ok := opts.(map[string]any)
+	if !ok {
+		return ""
+	}
+	name, ok := m["dialect"].(string)
+	if !ok {
+		return ""
+	}
+	if _, err := keywords.ResolveDialect(name); err != nil {
+		return fmt.Sprintf("%v; using the generic dialect", err)
+	}
+	return ""
 }
 
 // setDialect records the SQL dialect used by all language features and

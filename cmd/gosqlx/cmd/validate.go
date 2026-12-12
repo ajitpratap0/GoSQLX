@@ -78,6 +78,12 @@ func validateRun(cmd *cobra.Command, args []string) error {
 		for _, d := range keywords.AllDialects() {
 			fmt.Fprintln(cmd.OutOrStdout(), string(d))
 		}
+		// Aliases follow as comment lines so scripts reading one dialect
+		// per line can skip them.
+		for _, alias := range keywords.DialectAliases() {
+			target, _ := keywords.DialectAliasTarget(alias)
+			fmt.Fprintf(cmd.OutOrStdout(), "# alias %s = %s\n", alias, target)
+		}
 		return nil
 	}
 

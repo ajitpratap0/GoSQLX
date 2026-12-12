@@ -151,7 +151,7 @@ func TestFormatDialect_GenericMatchesLegacy(t *testing.T) {
 
 func TestDialectVariants_UnknownDialect(t *testing.T) {
 	for _, e := range allExports {
-		for _, d := range []string{"fakesql", "MySQL", " postgresql"} {
+		for _, d := range []string{"fakesql", "my-sql", "postgresql;"} {
 			t.Run(e.String()+"/"+d, func(t *testing.T) {
 				m := decodeMap(t, callDialectRaw(e, new("SELECT 1"), new(d)))
 				if succeeded(e, m) {
@@ -452,7 +452,7 @@ func TestTranspile_ErrorPaths(t *testing.T) {
 		{"null from", new("SELECT 1"), nil, new("mysql"), "E4002"},
 		{"empty to", new("SELECT 1"), new("mysql"), new(""), "E4002"},
 		{"unknown from", new("SELECT 1"), new("fakesql"), new("mysql"), "E4002"},
-		{"unknown to", new("SELECT 1"), new("mysql"), new("postgres"), "E4002"},
+		{"unknown to", new("SELECT 1"), new("mysql"), new("fakesql"), "E4002"},
 		{"invalid sql", new("SELECT * FROM"), new("mysql"), new("postgresql"), ""},
 		{"empty sql", new(""), new("mysql"), new("postgresql"), ""},
 		{"null sql", nil, new("mysql"), new("postgresql"), ""},

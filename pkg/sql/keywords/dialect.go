@@ -14,7 +14,13 @@
 
 package keywords
 
-import "github.com/ajitpratap0/GoSQLX/pkg/models"
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
+)
 
 // SQLDialect represents different SQL database dialects.
 // Each dialect may have specific keywords that are not part of standard SQL.
@@ -125,6 +131,73 @@ func IsValidDialect(name string) bool {
 		}
 	}
 	return false
+}
+
+// dialectAliases maps the alternative names users commonly type to canonical
+// dialect names. Keys are lower case; ResolveDialect lower-cases its input.
+var dialectAliases = map[string]SQLDialect{
+	"postgres":   DialectPostgreSQL,
+	"pg":         DialectPostgreSQL,
+	"mssql":      DialectSQLServer,
+	"tsql":       DialectSQLServer,
+	"sql-server": DialectSQLServer,
+	"sqlite3":    DialectSQLite,
+}
+
+// DialectAliases returns the accepted alternative dialect names, sorted, e.g.
+// "mssql", "pg", "postgres", "sql-server", "sqlite3", "tsql".
+func DialectAliases() []string {
+	names := make([]string, 0, len(dialectAliases))
+	for alias := range dialectAliases {
+		names = append(names, alias)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// DialectAliasTarget returns the canonical dialect an alias such as "pg" or
+// "mssql" stands for, and false when name is not an alias. Matching is
+// case-insensitive.
+func DialectAliasTarget(name string) (SQLDialect, bool) {
+	d, ok := dialectAliases[strings.ToLower(strings.TrimSpace(name))]
+	return d, ok
+}
+
+// UnknownDialectError is returned by ResolveDialect for a name that is neither
+// a canonical dialect nor an alias.
+type UnknownDialectError struct {
+	// Name is the dialect name as given by the caller.
+	Name string
+}
+
+// Error lists the valid dialect names and aliases.
+func (e *UnknownDialectError) Error() string {
+	return fmt.Sprintf("unknown SQL dialect %q; valid dialects: %s (aliases: %s)",
+		e.Name, strings.Join(DialectNames(), ", "), strings.Join(DialectAliases(), ", "))
+}
+
+// ResolveDialect is the one canonical dialect-name resolver for every surface
+// (CLI, WASM, C/Python bindings, MCP, LSP). Matching is case-insensitive and
+// surrounding whitespace is ignored; the aliases postgres, pg, mssql, tsql,
+// sql-server and sqlite3 resolve to their canonical dialects. An empty name
+// resolves to "" (use the default dialect) without error. Any other name
+// returns a *UnknownDialectError.
+//
+// Example:
+//
+//	d, _ := keywords.ResolveDialect("MSSQL") // keywords.DialectSQLServer
+func ResolveDialect(name string) (SQLDialect, error) {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return "", nil
+	}
+	if d, ok := dialectAliases[n]; ok {
+		return d, nil
+	}
+	if IsValidDialect(n) {
+		return SQLDialect(n), nil
+	}
+	return "", &UnknownDialectError{Name: name}
 }
 
 // AllDialects returns all supported SQL dialect identifiers.

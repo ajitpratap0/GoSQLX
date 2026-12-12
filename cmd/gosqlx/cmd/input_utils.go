@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 )
 
@@ -72,8 +73,8 @@ type InputResult struct {
 // Detection logic:
 //  1. Check if input is a valid file path (os.Stat succeeds)
 //  2. If file exists, validate security and read content
-//  3. If not a file, accept input that looks like SQL
-//  4. Otherwise report missing file paths or invalid input
+//  3. If not a file, treat a path-like token (separator, glob or .sql/.txt, no whitespace) as a missing file, anything else as SQL
+//  4. The parser reports invalid SQL with a position
 //
 // Security measures:
 //   - File path validation (path traversal prevention)
@@ -141,17 +142,11 @@ func DetectAndReadInput(input string) (*InputResult, error) {
 
 	// SQL can contain path separators in comments, division, or string literals.
 	// Only report a missing path when the input does not look like SQL.
-	if !looksLikeSQL(input) && (strings.Contains(input, string(filepath.Separator)) || strings.HasSuffix(strings.ToLower(input), ".sql")) {
-		// Looks like a file path but doesn't exist - return the original stat error
-		return nil, fmt.Errorf("invalid file path: %w", statErr)
+	if looksLikePath(input) {
+		return nil, fmt.Errorf("file not found: %s: %w", input, statErr)
 	}
 
-	// Input is not a file path, treat as direct SQL
-	// Validate that it looks like SQL (basic heuristics)
-	if !looksLikeSQL(input) {
-		return nil, fmt.Errorf("input does not appear to be valid SQL or a file path: %s", input)
-	}
-
+	// Not a path: treat as direct SQL; the parser reports positioned errors.
 	// Security check: SQL length limit
 	if len(input) > MaxFileSize {
 		return nil, fmt.Errorf("SQL query too long: %d characters (max %d)", len(input), MaxFileSize)
@@ -174,19 +169,10 @@ func isValidSQLFileExtension(ext string) bool {
 	}
 }
 
-// looksLikeSQL performs basic heuristic checks to see if input looks like SQL
+// looksLikeSQL reports whether input is inline SQL rather than a file path;
+// it is cmdutil.LooksLikeSQL, the one implementation shared by every command.
 func looksLikeSQL(input string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(input))
-	keywords := []string{
-		"SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER",
-		"TRUNCATE", "WITH", "MERGE", "EXPLAIN", "ANALYZE", "SHOW", "DESCRIBE", "DESC",
-	}
-	for _, kw := range keywords {
-		if strings.HasPrefix(upper, kw+" ") || strings.HasPrefix(upper, kw+"\n") || strings.HasPrefix(upper, kw+"\t") || upper == kw {
-			return true
-		}
-	}
-	return false
+	return cmdutil.LooksLikeSQL(input)
 }
 
 // ExpandFileArgs expands file arguments, handling directories and wildcards
@@ -256,4 +242,10 @@ func ValidateFileAccess(path string) error {
 // expandFileArgs is a lowercase alias for ExpandFileArgs for backward compatibility
 func expandFileArgs(args []string) ([]string, error) {
 	return ExpandFileArgs(args)
+}
+
+// looksLikePath reports whether input is a file path or glob rather than
+// inline SQL; it is cmdutil.LooksLikePath.
+func looksLikePath(input string) bool {
+	return cmdutil.LooksLikePath(input)
 }

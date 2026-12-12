@@ -40,20 +40,22 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/security"
 )
 
-// Dialect resolves a playground dialect string. Any name accepted by
-// keywords.IsValidDialect (see keywords.DialectNames) resolves to that
-// dialect; unknown or empty values resolve to "" (the parser's default
-// dialect).
-func Dialect(name string) sqlkeywords.SQLDialect {
-	if name == "" || !sqlkeywords.IsValidDialect(name) {
-		return ""
-	}
-	return sqlkeywords.SQLDialect(name)
+// Dialect resolves a playground dialect string with keywords.ResolveDialect:
+// names are case-insensitive and the CLI aliases (postgres, pg, mssql, tsql,
+// sql-server, sqlite3) resolve to their canonical dialects. An empty name
+// resolves to "" (the parser's default dialect). An unknown name is an error
+// instead of silently using the default dialect.
+func Dialect(name string) (sqlkeywords.SQLDialect, error) {
+	return sqlkeywords.ResolveDialect(name)
 }
 
 // Parse parses sql with the given playground dialect.
 func Parse(sql, dialect string) (*ast.AST, error) {
-	if d := Dialect(dialect); d != "" {
+	d, err := Dialect(dialect)
+	if err != nil {
+		return nil, err
+	}
+	if d != "" {
 		return gosqlx.ParseWithDialect(sql, d)
 	}
 	return gosqlx.Parse(sql)
@@ -82,7 +84,11 @@ func textResponse(result string, err error) TextResponse {
 // Comments and optimizer hints are kept; SQL whose comments cannot be placed
 // faithfully is refused with an error wrapping formatter.ErrUnplaceableComment.
 func Format(sql, dialect string) TextResponse {
-	out, err := gosqlx.FormatWithDialect(sql, gosqlx.DefaultFormatOptions(), Dialect(dialect))
+	d, err := Dialect(dialect)
+	if err != nil {
+		return textResponse("", err)
+	}
+	out, err := gosqlx.FormatWithDialect(sql, gosqlx.DefaultFormatOptions(), d)
 	return textResponse(out, err)
 }
 
@@ -93,10 +99,11 @@ func transpileDialect(role, name string) (sqlkeywords.SQLDialect, error) {
 	if name == "" {
 		return sqlkeywords.DialectGeneric, nil
 	}
-	if !sqlkeywords.IsValidDialect(name) {
-		return "", fmt.Errorf("unsupported %s dialect %q", role, name)
+	d, err := sqlkeywords.ResolveDialect(name)
+	if err != nil {
+		return "", fmt.Errorf("unsupported %s dialect %q: %w", role, name, err)
 	}
-	return sqlkeywords.SQLDialect(name), nil
+	return d, nil
 }
 
 // Transpile rewrites sql from one playground dialect to another with
@@ -149,7 +156,12 @@ type LintResponse struct {
 func Lint(sql, dialect string) LintResponse {
 	resp := LintResponse{Violations: []LintViolation{}}
 
-	result, err := gosqlx.LintWithDialect(sql, Dialect(dialect))
+	d, err := Dialect(dialect)
+	if err != nil {
+		resp.Error = err.Error()
+		return resp
+	}
+	result, err := gosqlx.LintWithDialect(sql, d)
 	if err != nil {
 		invalidSQL := errors.Is(err, gosqlx.ErrSyntax) || errors.Is(err, gosqlx.ErrTokenize)
 		if result == nil || !invalidSQL {

@@ -776,7 +776,7 @@ echo "SELECT 1" | gosqlx highlight
 gosqlx highlight < query.sql
 ```
 
-An inline query is detected by the same rules as the other commands (see [Input Methods](#input-methods)). A query containing `/`, such as one with a block comment, is treated as a file path, so pipe such SQL on stdin instead. Files larger than 10 MB are rejected.
+An inline query is detected by the same rules as the other commands (see [Input Methods](#input-methods)). Files larger than 10 MB are rejected.
 
 ---
 
@@ -797,11 +797,11 @@ Pass the SQL as one argument or pipe it on stdin.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--from` | string | `mysql` | Source dialect: `mysql`, `postgres`, `sqlite`, `sqlserver`, `oracle`, `snowflake`, `clickhouse`, `mariadb` |
+| `--from` | string | `mysql` | Source dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` (case-insensitive) |
 | `--to` | string | `postgres` | Target dialect, same names as `--from` |
 | `-o, --output` | string | stdout | Write the result to a file (global flag) |
 
-Both flags also accept `postgresql`, `pg`, `mssql`, `tsql`, `sql-server` and
+Both flags also accept the aliases `postgres`, `pg`, `mssql`, `tsql`, `sql-server` and
 `sqlite3`. `-f, --format` is not supported by this command.
 
 #### Examples
@@ -1081,7 +1081,7 @@ that cannot honour them reject them instead of ignoring them.
 
 ## Dialect Names and Aliases
 
-Every `--dialect` flag takes a canonical dialect name (`gosqlx validate
+Every `--dialect` flag takes a canonical dialect name in any casing (`gosqlx validate
 --list-dialects` prints them). These aliases are accepted too:
 
 | Alias | Dialect |
@@ -1176,7 +1176,10 @@ gosqlx validate -r ./queries/
 gosqlx validate "SELECT * FROM users"
 gosqlx format "SELECT * FROM users WHERE id = 1"
 gosqlx analyze "SELECT COUNT(*) FROM orders"
+gosqlx validate --dialect postgresql "CALL p(1, 'x')"   # any statement: COMMIT, GRANT, SET, COPY, VALUES, ...
 ```
+
+An argument is a file when it exists. An argument with no whitespace that contains a path separator or glob character, or ends in `.sql` or `.txt`, is taken for a path, and if it does not exist the command fails with `file not found`. Every other argument is parsed as SQL, so the parser reports misspelled keywords (`SELEC * FROM t`) with a position. Stdin is always SQL.
 
 ### Stdin/Pipeline
 
@@ -1690,7 +1693,7 @@ GoSQLX supports multiple SQL dialects with dialect-specific features:
 | ClickHouse | `clickhouse` | PREWHERE, FINAL, SETTINGS, table functions, parametric aggregates |
 | Generic | `generic` | Standard SQL only |
 
-Dialect names are case-sensitive. The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
+Dialect names are case-insensitive and the aliases `postgres`, `pg`, `mssql`, `tsql`, `sql-server` and `sqlite3` are accepted everywhere (CLI, WASM, C/Python bindings, MCP, LSP). The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
 
 ### Advanced SQL Features Supported
 

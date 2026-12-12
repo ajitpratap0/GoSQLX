@@ -52,23 +52,26 @@ const errCodeInvalidOptions = "INVALID_OPTIONS"
 // defaultLintMaxLineLength mirrors the default of `gosqlx lint --max-length`.
 const defaultLintMaxLineLength = 100
 
-// unsupportedDialectError is the error dialectError returns, so callers can
+// unsupportedDialectError is the error resolveDialect returns, so callers can
 // tell an unknown dialect apart from a parse failure.
 type unsupportedDialectError struct{ dialect string }
 
 func (e *unsupportedDialectError) Error() string {
 	return fmt.Sprintf("unknown SQL dialect %q; valid dialects: %s",
-		e.dialect, strings.Join(keywords.DialectNames(), ", "))
+		e.dialect, strings.Join(keywords.DialectNames(), ", ")) +
+		fmt.Sprintf(" (aliases: %s)", strings.Join(keywords.DialectAliases(), ", "))
 }
 
-// dialectError returns nil when dialect is empty or a name accepted by
-// keywords.IsValidDialect, and otherwise an error naming the valid dialects in
-// the same words the CLI uses.
-func dialectError(dialect string) error {
-	if keywords.IsValidDialect(dialect) {
-		return nil
+// resolveDialect resolves dialect with keywords.ResolveDialect, so every name
+// the CLI accepts (any casing, plus the postgres/pg/mssql/tsql/sql-server/
+// sqlite3 aliases) works here too. It returns the canonical dialect name, ""
+// for an empty name, or an *unsupportedDialectError naming the valid dialects.
+func resolveDialect(dialect string) (string, error) {
+	d, err := keywords.ResolveDialect(dialect)
+	if err != nil {
+		return "", &unsupportedDialectError{dialect: dialect}
 	}
-	return &unsupportedDialectError{dialect: dialect}
+	return string(d), nil
 }
 
 // errorCodeFor returns the "error_code" value for err: E4002 for an unknown
@@ -84,7 +87,8 @@ func errorCodeFor(err error) string {
 // parseFor parses sql with the given dialect. An empty dialect goes through
 // gosqlx.Parse, the path the original exports have always used.
 func parseFor(sql, dialect string) (*ast.AST, error) {
-	if err := dialectError(dialect); err != nil {
+	dialect, err := resolveDialect(dialect)
+	if err != nil {
 		return nil, err
 	}
 	if dialect == "" {
@@ -158,7 +162,8 @@ func formatJSON(sql, dialect string) *C.char {
 // validateFor validates sql with the given dialect. An empty dialect goes
 // through gosqlx.Validate; otherwise dialect-aware parser validation is used.
 func validateFor(sql, dialect string) error {
-	if err := dialectError(dialect); err != nil {
+	dialect, err := resolveDialect(dialect)
+	if err != nil {
 		return err
 	}
 	if dialect == "" {
@@ -190,7 +195,8 @@ func validationResultFor(sql, dialect string) ValidationResult {
 // the dialect and renders dialect-specific constructs for it. Either way
 // comments and optimizer hints are preserved.
 func formatFor(sql, dialect string) (string, error) {
-	if err := dialectError(dialect); err != nil {
+	dialect, err := resolveDialect(dialect)
+	if err != nil {
 		return "", err
 	}
 	opts := gosqlx.DefaultFormatOptions()
@@ -537,7 +543,8 @@ func lintFor(sql, optionsJSON string) LintResult {
 	if err != nil {
 		return fail(err, errCodeInvalidOptions)
 	}
-	if err := dialectError(opts.Dialect); err != nil {
+	opts.Dialect, err = resolveDialect(opts.Dialect)
+	if err != nil {
 		return fail(err, errorCodeFor(err))
 	}
 	maxLen := defaultLintMaxLineLength
@@ -679,7 +686,8 @@ type TranspileResult struct {
 // transpileFor converts sql between two dialects with gosqlx.Transpile. Both
 // dialects are required and must be names from keywords.DialectNames.
 func transpileFor(sql, from, to string) TranspileResult {
-	for _, d := range [...]struct{ role, name string }{{"source", from}, {"target", to}} {
+	var resolved [2]string
+	for i, d := range [...]struct{ role, name string }{{"source", from}, {"target", to}} {
 		if d.name == "" {
 			return TranspileResult{
 				Error: fmt.Sprintf("%s dialect is required; valid dialects: %s",
@@ -687,11 +695,14 @@ func transpileFor(sql, from, to string) TranspileResult {
 				ErrorCode: errCodeUnsupportedDialect,
 			}
 		}
-		if err := dialectError(d.name); err != nil {
+		name, err := resolveDialect(d.name)
+		if err != nil {
 			return TranspileResult{Error: err.Error(), ErrorCode: errorCodeFor(err)}
 		}
+		resolved[i] = name
 	}
-	out, err := gosqlx.Transpile(sql, keywords.SQLDialect(from), keywords.SQLDialect(to))
+	src, dst := resolved[0], resolved[1]
+	out, err := gosqlx.Transpile(sql, keywords.SQLDialect(src), keywords.SQLDialect(dst))
 	if err != nil {
 		return TranspileResult{Error: err.Error()}
 	}

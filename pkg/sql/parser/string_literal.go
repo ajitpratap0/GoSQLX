@@ -15,6 +15,8 @@
 package parser
 
 import (
+	"strings"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
@@ -25,11 +27,20 @@ import (
 // ordinary character, so the formatter writes the text back under the same
 // rules instead of doubling every backslash on each pass.
 func (p *Parser) newStringLiteral(value string) *ast.LiteralValue {
+	return p.newStringLiteralFrom(value, p.currentPos-1)
+}
+
+// newStringLiteralFrom is newStringLiteral for a literal made of the tokens
+// from index first up to the one before the current token, all consumed.
+func (p *Parser) newStringLiteralFrom(value string, first int) *ast.LiteralValue {
 	lit := &ast.LiteralValue{Value: value, Type: "string"}
 	if p.rawStringLiterals {
 		lit.SetRawBackslash(true)
-	} else if p.dialectTyped == dialect.MySQL || p.dialectTyped == dialect.MariaDB {
+	} else if (p.dialectTyped == dialect.MySQL || p.dialectTyped == dialect.MariaDB) && p.sourceHadLineBreak(value, first) {
 		lit.SetRawControl(true)
+	}
+	if p.dialectTyped == dialect.BigQuery {
+		lit.SetBackslashQuote(true)
 	}
 	return lit
 }
@@ -112,4 +123,22 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 		return lit, true
 	}
 	return nil, false
+}
+
+// sourceHadLineBreak reports whether a MySQL or MariaDB string literal made
+// of the consumed tokens from index first was written with a real line break
+// inside the quotes, as opposed to the \n escape. Both decode to the same text,
+// so the token spans decide: only a token that crosses lines had one written
+// raw. The formatter keeps each form as written (the escape is not valid under
+// NO_BACKSLASH_ESCAPES, the raw break is valid with or without it).
+func (p *Parser) sourceHadLineBreak(value string, first int) bool {
+	if strings.IndexByte(value, '\n') < 0 {
+		return false
+	}
+	for i := max(first, 0); i < p.currentPos && i < len(p.tokens); i++ {
+		if t := &p.tokens[i]; t.End.Line > t.Start.Line {
+			return true
+		}
+	}
+	return false
 }

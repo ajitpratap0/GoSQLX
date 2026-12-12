@@ -22,6 +22,9 @@ func formatASTCheckedWithTokens(a *ast.AST, opts ast.FormatOptions, tokens []mod
 	if a == nil {
 		return "", nil
 	}
+	if err := CheckNameDelimiters(a); err != nil {
+		return "", err
+	}
 	n, err := prepareDialectNode(a, opts.Dialect)
 	if err != nil {
 		return "", err

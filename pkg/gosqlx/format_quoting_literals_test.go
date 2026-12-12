@@ -73,6 +73,12 @@ func TestFormatKeepsNeededQuotesAndLiterals(t *testing.T) {
 			`SELECT 'a\\b' AS s`, []string{`'a\\b'`}, nil},
 		{"mysql keeps a real newline raw", keywords.DialectMySQL,
 			"SELECT 'a\nb' AS s", []string{"'a\nb'"}, []string{`\n`}},
+		{"mysql keeps an escaped newline escaped", keywords.DialectMySQL,
+			`SELECT 'a\nb' AS s`, []string{`'a\nb'`}, []string{"'a\nb'"}},
+		{"mariadb keeps an escaped newline escaped", keywords.DialectMariaDB,
+			`SELECT 'a\nb' AS s`, []string{`'a\nb'`}, []string{"'a\nb'"}},
+		{"bigquery writes an embedded quote with a backslash", keywords.DialectBigQuery,
+			`SELECT 'it\'s' AS s`, []string{`'it\'s'`}, []string{`''`}},
 		{"mysql still escapes a backslash", keywords.DialectMySQL,
 			`SELECT 'a\\b' AS s`, []string{`'a\\b'`}, nil},
 	}
@@ -101,5 +107,34 @@ func TestFormatKeepsNeededQuotesAndLiterals(t *testing.T) {
 				t.Errorf("not idempotent: %q then %q", got, again)
 			}
 		})
+	}
+}
+
+// TestFormatRefusesNamesWhoseDelimitersCannotBeKept pins that a name whose
+// delimiters cannot be recorded makes format fail instead of writing a
+// different name.
+func TestFormatRefusesNamesWhoseDelimitersCannotBeKept(t *testing.T) {
+	opts := gosqlx.DefaultFormatOptions()
+	for _, sql := range []string{
+		"SELECT a FROM `p.d.t.x.y`",
+		"SELECT a FROM `p.d.t`.x",
+		"SELECT a FROM x.`p.d`",
+	} {
+		out, err := gosqlx.FormatWithDialect(sql, opts, keywords.DialectBigQuery)
+		if err == nil {
+			t.Errorf("format %q = %q, want an error", sql, out)
+		}
+		// The input stays valid: only formatting refuses it.
+		if _, err := gosqlx.ParseWithDialect(sql, keywords.DialectBigQuery); err != nil {
+			t.Errorf("parse %q: %v", sql, err)
+		}
+	}
+	// A five-part name keeps every delimited part.
+	got, err := gosqlx.FormatWithDialect(`SELECT "Srv".db.s.t.c FROM x`, opts, keywords.DialectPostgreSQL)
+	if err != nil {
+		t.Fatalf("five-part name: %v", err)
+	}
+	if !strings.Contains(got, `"Srv".db.s.t.c`) {
+		t.Errorf("five-part name = %q, want the first part quoted", got)
 	}
 }

@@ -28,7 +28,7 @@ import (
 //     identifiers that must stay delimited to keep their meaning (a name
 //     quoted for its letter case, such as "CreatedAt", or a keyword such as
 //     "table"). Part 0 is the last part of the name, part 1 the one before
-//     it, and so on; up to four parts are recorded.
+//     it, and so on; up to five parts are recorded.
 //   - the delimiter the source used: ANSI double quotes, MySQL backticks or
 //     SQL Server brackets. Renderers use it both for the recorded parts and
 //     for parts that need delimiters because of their content (a space, a
@@ -42,7 +42,9 @@ import (
 //     would make it case-sensitive or, in MySQL, turn it into a string.
 //   - Whole: the name is one delimited token whose text contains dots
 //     (BigQuery `project.dataset.table`). It is written back as that single
-//     token instead of being split into dotted parts.
+//     token instead of being split into dotted parts. It shares the mark of
+//     the fifth part, which only a name of five parts has, so it is valid for
+//     a token with at most MaxWholeDots dots.
 //
 // The zero value means "nothing recorded": names are then quoted only when
 // their content requires it, in ANSI double quotes. Parts that were
@@ -51,10 +53,9 @@ import (
 type NameQuote uint8
 
 const (
-	nameQuoteMaxParts                = 4
+	nameQuoteMaxParts                = 5
 	nameQuotePartsMask     NameQuote = 1<<nameQuoteMaxParts - 1
-	nameQuoteWhole         NameQuote = 1 << nameQuoteMaxParts
-	nameQuoteStyleShift              = 5
+	nameQuoteStyleShift              = nameQuoteMaxParts
 	nameQuoteStyleMask     NameQuote = 3 << nameQuoteStyleShift
 	nameQuoteBareHash      NameQuote = 1 << 7
 	nameQuoteStyleANSI     NameQuote = 1 << nameQuoteStyleShift
@@ -90,7 +91,7 @@ func (q NameQuote) WithStyle(style rune) NameQuote {
 }
 
 // WithPart returns q with part i (0 = the last part) marked as delimited.
-// Parts beyond the fourth are ignored.
+// Parts beyond the fifth are ignored.
 func (q NameQuote) WithPart(i int) NameQuote {
 	if i < 0 || i >= nameQuoteMaxParts {
 		return q
@@ -107,15 +108,37 @@ func (q NameQuote) AppendPart(keep bool) NameQuote {
 	if keep {
 		parts |= 1
 	}
-	return q&^(nameQuotePartsMask|nameQuoteWhole) | parts
+	return q&^nameQuotePartsMask | parts
 }
 
-// Whole reports whether the name is one delimited token whose text contains
-// dots (see NameQuote).
-func (q NameQuote) Whole() bool { return q&nameQuoteWhole != 0 }
+// DropsOnAppend reports whether appending one more part to q pushes the
+// first recorded part out of the mark capacity, so that its delimiters can no
+// longer be preserved (a sixth part, or a whole-path mark followed by more
+// parts). The parser records the position (AST.NoteLostNameDelimiter) and the
+// formatter refuses such input rather than write the name without them.
+func (q NameQuote) DropsOnAppend() bool { return q.Part(nameQuoteMaxParts - 1) }
 
-// WithWhole returns q marked as a single delimited token containing dots.
-func (q NameQuote) WithWhole() NameQuote { return q | nameQuoteWhole }
+// MaxWholeDots is the most dots a single delimited token can contain and
+// still be recorded as a whole path (see WithWhole).
+const MaxWholeDots = nameQuoteMaxParts - 2
+
+// Whole reports whether the mark that WithWhole sets is present. The mark is
+// the one of the fifth part of a dotted name, which a name of fewer than five
+// parts never carries, so a renderer must read it as a whole-path mark only
+// for a name whose text has fewer than five parts (see WholeFor).
+func (q NameQuote) Whole() bool { return q.Part(nameQuoteMaxParts - 1) }
+
+// WholeFor reports whether q marks name, which has dots in its text, as one
+// delimited token (BigQuery `project.dataset.table`) rather than as dotted
+// parts.
+func (q NameQuote) WholeFor(name string) bool {
+	return q.Whole() && q.Part(0) && countNameParts(name) < nameQuoteMaxParts
+}
+
+// WithWhole returns q marked as a single delimited token containing dots. It
+// is only valid for a token with at most MaxWholeDots dots; a caller must not
+// use it for a longer one.
+func (q NameQuote) WithWhole() NameQuote { return q | 1<<(nameQuoteMaxParts-1) }
 
 // WithParts returns q with the part marks of other added; the style of
 // other is used when q records none.
@@ -339,7 +362,7 @@ func writeQualifiedNameQ(buf *bytes.Buffer, name string, q NameQuote) {
 		return
 	}
 	style := q.Style()
-	if q.Whole() && q.Part(0) {
+	if q.WholeFor(name) {
 		writeDelimitedIdentifier(buf, name, style)
 		return
 	}

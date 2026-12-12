@@ -360,7 +360,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 				ident.Table = ident.Name
 				ident.Name = "*"
 				ident.Quoted = false
-				ident.Quotes = ident.Quotes.AppendPart(false)
+				ident.Quotes = p.appendBarePart(ident.Quotes)
 				p.advance()
 			} else if p.isQualifiedNamePart() {
 				// Handle table.column (qualified identifier).
@@ -686,7 +686,7 @@ func (p *Parser) parseMultiPartColumnRef(ident *ast.Identifier) error {
 		case p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul):
 			parts[n] = "*"
 			lastQuoted = false
-			ident.Quotes = ident.Quotes.AppendPart(false)
+			ident.Quotes = p.appendBarePart(ident.Quotes)
 			n++
 			p.advance()
 			if p.isType(models.TokenTypePeriod) {

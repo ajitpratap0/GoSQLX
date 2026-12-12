@@ -213,6 +213,33 @@ type AST struct {
 	// skips the release walk. It is never set on hand-built trees, which keep
 	// the full walk, and ReleaseAST clears it before the container is pooled.
 	noPooledDraws bool
+	// lostLine and lostCol hold the first position noted by
+	// NoteLostNameDelimiter (zero line: none). They sit in the padding after
+	// noPooledDraws, so the tree does not grow.
+	lostCol  uint16
+	lostLine uint32
+}
+
+// NoteLostNameDelimiter records that the tree holds a name whose delimiters
+// must be kept but cannot be recorded in a NameQuote (a delimited part that
+// contains a dot next to other parts, or a delimited token with more than
+// MaxWholeDots dots). Only the first position is kept. Formatters refuse such
+// input (see LostNameDelimiter) instead of writing the name without them.
+func (a *AST) NoteLostNameDelimiter(loc models.Location) {
+	if a.lostLine != 0 {
+		return
+	}
+	a.lostLine = uint32(min(max(loc.Line, 1), 1<<31)) // line 1 when the position is unknown
+	a.lostCol = uint16(min(max(loc.Column, 0), 1<<16-1))
+}
+
+// LostNameDelimiter returns the first position noted by NoteLostNameDelimiter
+// and true, or false when no such name occurs (every ordinary input).
+func (a *AST) LostNameDelimiter() (models.Location, bool) {
+	if a == nil || a.lostLine == 0 {
+		return models.Location{}, false
+	}
+	return models.Location{Line: int(a.lostLine), Column: int(a.lostCol)}, true
 }
 
 // UnicodeIdentifierSpelling pairs a decoded name with its source spelling.

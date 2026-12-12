@@ -183,7 +183,7 @@ realworld/mariadb/02_reporting.sql 45 3d403dafd8eb6695 1e864117d2c1079f e2db4bd1
 realworld/mariadb/03_ddl_migrations.sql 54 70dc816d304861b7 = = = = = = = =
 realworld/mariadb/04_window_analytics.sql 23 810140e992d73bd4 2e4bc19e09550882 810140e992d73bd4 = 4a6907104bd6d43d 745e8749ef7a7c62 810140e992d73bd4 = 123967b3e7e445bd
 realworld/mariadb/05_mariadb_specific.sql 70 df70dbfc5b9f1241 8f106248247ecd69 df70dbfc5b9f1241 9fd5c852177c2ef8 a1e924ca9dda5459 d37b838a8d08f4f7 b6294f8c5f454cec 15ec8225b8f2e4d8 df70dbfc5b9f1241
-realworld/mariadb/06_etl_admin.sql 41 1f7284434ca9879a b8c19dd4fb692a8a 1f7284434ca9879a = 372379246088fabc 78f2d0d2b8dcd7f9 2a353c18ff6ce045 = 72cf2af16185847d
+realworld/mariadb/06_etl_admin.sql 41 1f7284434ca9879a 9432ef0ec88df636 1f7284434ca9879a = 372379246088fabc 78f2d0d2b8dcd7f9 2a353c18ff6ce045 = e7a16371332d12bf
 realworld/mariadb/07_stored_programs.sql 19 685665e7885ecaa2 = = = = = = = =
 realworld/mariadb/08_complex_queries.sql 31 97c5a7fc695c95db = = = b197235ffa736799 3b6156be719d9a3c 97c5a7fc695c95db = =
 realworld/mariadb/09_mysql_compat_misc.sql 56 abf9778136886742 412b5eb7dc5cf424 08707426cd2a9801 1bfc0aab1a41908f feef2f3c9b2443dd aefba9b150b57e69 099aca43acb6cd86 235ed0846398b606 412b5eb7dc5cf424
@@ -225,7 +225,7 @@ realworld/snowflake/01_app_crud.sql 22 c607048512000d83 43fd219f592853f6 de18915
 realworld/snowflake/02_reporting.sql 27 ed8229be89d5c8ef = = = 9d479d9f04b35c48 fb6af671fbd84a62 160b91943ddc13cc ed8229be89d5c8ef =
 realworld/snowflake/03_ddl_migrations.sql 37 cbe9eb1eb0de7df2 = = = = = = = =
 realworld/snowflake/04_window_analytics.sql 18 2f04b2340853609a 1d08d8528c04041f 2f04b2340853609a = cdf4d1c66e37b00b c05a1756a9928877 = 2f04b2340853609a 1d08d8528c04041f
-realworld/snowflake/05_dialect_specific.sql 51 f663e93a73f78958 f01daf131b4edf90 5e4783d2bfe0bbf9 b5b336cd7a1590a9 268a7f146cdf5660 f3ceac9cd6aceca7 ae8bd485dbf53436 fb5cb03ef3ab660d bc65dd4066305345
+realworld/snowflake/05_dialect_specific.sql 51 f663e93a73f78958 243822222980d256 5e4783d2bfe0bbf9 b5b336cd7a1590a9 268a7f146cdf5660 f3ceac9cd6aceca7 ae8bd485dbf53436 fb5cb03ef3ab660d 05e4aed862dd8996
 realworld/snowflake/06_etl_merge.sql 36 fec44f26a3e7af51 = = = = = = = =
 realworld/snowflake/07_admin.sql 53 16cdb8b42bd1888a = = = 50ffba2944afaff8 2c250432bc7f03b1 16cdb8b42bd1888a = =
 realworld/snowflake/08_pivot_match.sql 23 7c9f1874a9ecd7d7 = = = = = = = =

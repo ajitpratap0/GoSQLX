@@ -68,6 +68,9 @@ func normalizeLegacy(sql string, dialect keywords.SQLDialect) (string, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
+	// Stored fingerprints must not change when the formatter learns to keep
+	// more quotes, so names are marked with the rules they were stored with.
+	p.ApplyOptions(parser.WithStableNameMarks())
 	if dialect != "" {
 		p.ApplyOptions(parser.WithDialect(string(dialect)))
 	}

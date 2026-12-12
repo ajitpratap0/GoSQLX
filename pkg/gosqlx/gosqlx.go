@@ -688,6 +688,9 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 	// cannot be put back faithfully (an optimizer hint that is not directly
 	// after its statement's first keyword) is an error rather than silently
 	// dropped or moved: either would change what the statement does.
+	if err := formatter.CheckNameDelimiters(parsedAST); err != nil {
+		return "", fmt.Errorf("cannot format SQL: %w", err)
+	}
 	stmts := make([]string, len(parsedAST.Statements))
 	for i, stmt := range parsedAST.Statements {
 		localOpts := astOpts

@@ -26,6 +26,7 @@ func LegacyNormalizeForScratchTest(sql string) (string, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
+	p.ApplyOptions(parser.WithStableNameMarks())
 	astObj, err := p.ParseFromModelTokens(tokens)
 	if err != nil {
 		return "", fmt.Errorf("fingerprint: parsing failed: %w", err)

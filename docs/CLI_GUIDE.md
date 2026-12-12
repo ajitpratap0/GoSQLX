@@ -270,6 +270,30 @@ order by cast(a as integer) desc
 With `--dialect sqlserver`, the statement-count guard counts `GO` lines and
 statements that end without `;`, and comments stay on their side of a `GO` line.
 
+#### Quoting and string literals
+
+`gosqlx format` never changes which name or value a statement refers to.
+
+- A name the source delimited keeps its delimiters when dropping them would be
+  invalid or would change the name: the words its engine reserves
+  (`"window"`, `"returning"` in PostgreSQL, `[Open]`, `[File]` in SQL Server,
+  `"DATE"`, `"SIZE"` in Oracle, `"isnull"` in SQLite) and names whose case
+  matters. Other delimited names lose their quotes (`"name"` becomes `name`).
+- A name written bare stays bare, so `SELECT 1 AS share` is not rewritten to
+  `AS "share"` (a different, lower-case name in Snowflake; a string in MySQL and
+  MariaDB).
+- In MySQL, MariaDB, SQLite and BigQuery a double-quoted token standing alone in
+  an expression (`WHERE name = "Bob"`) keeps its quotes, since the dialect may
+  read it as a string.
+- A BigQuery `` `project.dataset.table` `` is one token and is written back as one.
+  A name whose delimiters cannot be recorded (a quoted part with a dot next to
+  other parts, such as `s."a.b"`, or a quoted token with more than three dots) is
+  refused with an error and left unchanged; `validate` still accepts it.
+- String literals keep their escapes as written (`'a\nb'` stays `'a\nb'`); in
+  MySQL and MariaDB a literal written with a real line break keeps it. BigQuery
+  writes an embedded quote as `\'` and writes the character that a `\uhhhh`,
+  `\Uhhhhhhhh` or `\ooo` escape names, so its value does not change.
+
 #### Examples
 
 ```bash

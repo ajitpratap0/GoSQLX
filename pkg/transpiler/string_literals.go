@@ -50,7 +50,10 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 			return
 		}
 		retargetPrefix(lit, target)
-		lit.SetRawControl(target == dialect.MySQL || target == dialect.MariaDB)
+		if target != dialect.MySQL && target != dialect.MariaDB {
+			lit.SetRawControl(false)
+		}
+		lit.SetBackslashQuote(target == dialect.BigQuery)
 		if lit.DialectExtras().Prefix == "E" || lit.DialectExtras().Prefix == "e" {
 			// A kept E'..' is always written with escapes.
 			lit.SetRawBackslash(false)

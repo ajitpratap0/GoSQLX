@@ -177,6 +177,7 @@ func (p *Parser) parseTypedLiteral() ast.Expression {
 // they are merged.
 func (p *Parser) parseStringLiteralExpr() ast.Expression {
 	value := p.currentToken.Token.Value
+	first := p.currentPos
 	p.advance()
 	if (p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)) &&
 		p.concatsAdjacentStrings() {
@@ -188,7 +189,7 @@ func (p *Parser) parseStringLiteralExpr() ast.Expression {
 		}
 		value = sb.String()
 	}
-	return p.newStringLiteral(value)
+	return p.newStringLiteralFrom(value, first)
 }
 
 // concatsAdjacentStrings reports whether the dialect reads adjacent string

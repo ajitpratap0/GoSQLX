@@ -506,8 +506,9 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (*ast.ColumnC
 		if !p.isStringLiteral() {
 			return nil, false, p.expectedError("string after COMMENT")
 		}
-		c.Type, c.Expr = "COMMENT", p.newStringLiteral(p.currentToken.Token.Value)
+		text := p.currentToken.Token.Value
 		p.advance()
+		c.Type, c.Expr = "COMMENT", p.newStringLiteral(text)
 		return c, true, nil
 
 	case (p.isUnquotedWord("CHARACTER") && p.peekValueIs(1, "SET") || p.isUnquotedWord("CHARSET")) &&

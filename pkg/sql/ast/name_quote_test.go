@@ -46,24 +46,35 @@ func TestNameQuote_Bits(t *testing.T) {
 	if q.WithPart(-1) != q || q.WithPart(5) != q || q.Part(7) {
 		t.Error("out-of-range parts must be ignored")
 	}
-	// A fifth part pushes the first one out.
+	// A sixth part pushes the first one out, and DropsOnAppend says so before.
 	five := ast.NameQuote(0).AppendPart(true)
 	for range 4 {
+		if five.DropsOnAppend() {
+			t.Fatalf("five parts fit but DropsOnAppend is set: %08b", five)
+		}
 		five = five.AppendPart(false)
 	}
-	if five.HasParts() {
-		t.Errorf("parts beyond four not dropped: %08b", five)
+	if !five.Part(4) || !five.DropsOnAppend() {
+		t.Errorf("first of five parts not kept / not reported: %08b", five)
 	}
-	// Whole marks one delimited token containing dots; appending a part
-	// (a qualifier after it) clears it, and it is independent of the other bits.
+	if six := five.AppendPart(false); six.HasParts() {
+		t.Errorf("parts beyond five not dropped: %08b", six)
+	}
+	// Whole marks one delimited token containing dots. It shares the mark of
+	// the fifth part, so it only counts for a name with fewer than five parts;
+	// appending a part (a qualifier after it) clears it and DropsOnAppend
+	// reports that.
 	w := ast.QuotedName('`').WithWhole()
-	if !w.Whole() || !w.Part(0) || w.Style() != '`' || w.BareHash() {
+	if !w.WholeFor("proj.ds.t") || !w.Part(0) || w.Style() != '`' || w.BareHash() {
 		t.Errorf("WithWhole = %08b", w)
 	}
-	if w.AppendPart(false).Whole() {
-		t.Error("AppendPart kept the Whole mark")
+	if w.WholeFor("a.b.c.d.e") {
+		t.Error("a five-part text read as a whole path")
 	}
-	if q.Whole() {
+	if !w.DropsOnAppend() || w.AppendPart(false).Whole() {
+		t.Error("appending a part after a whole path must drop the mark and be reported")
+	}
+	if q.WholeFor("a.b") {
 		t.Error("Whole set without WithWhole")
 	}
 	h := q.WithBareHash(true)

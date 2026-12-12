@@ -802,6 +802,9 @@ func FormatterOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool
 // also end without ';', so for SQL Server the bound also counts GO lines and
 // the words a statement can start with (see tsqlStatementBound).
 func checkFormattable(tree *ast.AST, tokens []models.TokenWithSpan, dialect ...string) error {
+	if err := pkgformatter.CheckNameDelimiters(tree); err != nil {
+		return err
+	}
 	for _, stmt := range tree.Statements {
 		switch stmt.(type) {
 		case *ast.DescribeStatement, *ast.UnsupportedStatement:

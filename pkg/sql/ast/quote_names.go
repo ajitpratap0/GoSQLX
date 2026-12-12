@@ -817,22 +817,64 @@ func QuoteTableOptionValue(v string) string {
 // writePragmaValue writes a PRAGMA argument or assigned value: a bare word or
 // an unsigned decimal number is written verbatim, anything else as a string
 // literal (SQLite accepts either form).
-func writePragmaValue(buf *bytes.Buffer, v string) {
-	plain := v != "" && isBareNameChars(v, false)
-	if !plain && v != "" {
-		plain = true
-		for i := 0; i < len(v); i++ {
-			if (v[i] < '0' || v[i] > '9') && v[i] != '.' {
-				plain = false
-				break
-			}
-		}
-	}
-	if plain {
+func writePragmaValue(buf *bytes.Buffer, v string, quoted bool) {
+	if !quoted && v != "" && (isBareNameChars(v, false) || isPragmaNumber(v)) {
 		buf.WriteString(v)
 		return
 	}
 	writeStringLiteral(buf, v)
+}
+
+// isPragmaNumber reports whether v is a numeric literal as a PRAGMA value
+// may be written: an optional sign, then digits with an optional fraction
+// and exponent, or a hexadecimal integer (-64000, +5, 1.5, 1e3, 0x10).
+func isPragmaNumber(v string) bool {
+	if v != "" && (v[0] == '+' || v[0] == '-') {
+		v = v[1:]
+	}
+	if len(v) > 2 && v[0] == '0' && (v[1] == 'x' || v[1] == 'X') {
+		for i := 2; i < len(v); i++ {
+			c := v[i] | 0x20
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+		return true
+	}
+	digits, dots := 0, 0
+	i := 0
+	for ; i < len(v); i++ {
+		c := v[i]
+		if c >= '0' && c <= '9' {
+			digits++
+		} else if c == '.' && dots == 0 {
+			dots++
+		} else {
+			break
+		}
+	}
+	if digits == 0 {
+		return false
+	}
+	if i == len(v) {
+		return true
+	}
+	if v[i]|0x20 != 'e' {
+		return false
+	}
+	i++
+	if i < len(v) && (v[i] == '+' || v[i] == '-') {
+		i++
+	}
+	if i == len(v) {
+		return false
+	}
+	for ; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // customOperatorIsSafe reports whether a PostgreSQL OPERATOR(schema.op)

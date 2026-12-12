@@ -126,6 +126,10 @@ func renderDescribe(s *ast.DescribeStatement, opts ast.FormatOptions) string {
 		sb.WriteString(" ")
 		sb.WriteString(ast.QuoteQualifiedName(s.TableName))
 	}
+	if s.Filter != "" {
+		sb.WriteString(" ")
+		sb.WriteString(s.Filter)
+	}
 	return sb.String()
 }
 

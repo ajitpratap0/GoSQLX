@@ -881,6 +881,7 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 	stmt.TableName = ""
 	stmt.Keyword = ""
 	stmt.ObjectKind = ""
+	stmt.Filter = ""
 
 	describeStmtPool.Put(stmt)
 }

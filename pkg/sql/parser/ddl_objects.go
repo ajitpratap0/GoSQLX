@@ -90,6 +90,8 @@ var verbatimCreateKinds = map[string]bool{
 	"PLUGGABLE": true, "CONTROLFILE": true, "PFILE": true, "SPFILE": true,
 	"RESTORE": true, "AUDIT": true, "APPLICATION": true, "NOTEBOOK": true,
 	"COMPUTE": true, "DATA": true, "MODEL": true,
+	// Snowflake CREATE {STORAGE | NOTIFICATION | API} INTEGRATION.
+	"STORAGE": true, "NOTIFICATION": true, "API": true,
 }
 
 // createModifierWords may precede the object kind after CREATE.
@@ -109,6 +111,7 @@ var verbatimKindSuffixes = map[string]bool{
 	"PROFILE": true, "BODY": true, "TRIGGER": true, "SYNONYM": true, "FUNCTION": true,
 	"PROCEDURE": true, "TABLESPACE": true, "SEARCH": true, "METHOD": true,
 	"COLLECTION": true, "WRAPPER": true, "SCHEME": true, "MONITOR": true,
+	"INTEGRATION": true,
 }
 
 // createVerbatimKind looks past the modifiers that follow CREATE (the

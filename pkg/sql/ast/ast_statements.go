@@ -915,6 +915,12 @@ type PragmaStatement struct {
 	Value string // Optional: assigned value, e.g. "WAL"
 
 	Schema string // Optional: schema qualifier, e.g. "main" in PRAGMA main.synchronous
+
+	// ArgQuoted and ValueQuoted record that Arg or Value was written as a
+	// single-quoted string (PRAGMA table_info('t')), so SQL() writes the quotes
+	// back instead of printing a bare name.
+	ArgQuoted   bool
+	ValueQuoted bool
 }
 
 func (p *PragmaStatement) statementNode()      {}
@@ -938,6 +944,7 @@ type DescribeStatement struct {
 
 	Keyword    string // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
 	ObjectKind string // object kind written before the name (TABLE, VIEW, STAGE, ...), upper-cased
+	Filter     string // MySQL DESCRIBE tbl [col_name | 'wild']: the column or pattern as written
 }
 
 func (d *DescribeStatement) statementNode()      {}

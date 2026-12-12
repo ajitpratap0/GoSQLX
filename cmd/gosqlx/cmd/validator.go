@@ -297,7 +297,7 @@ func (v *Validator) validateData(name string, data []byte) output.FileValidation
 		return result
 	}
 
-	empty, unchecked, wholeErr := v.checkSQL(string(data), 0)
+	empty, unchecked, wholeErr := v.checkSQL(string(data), 0, 0)
 	if empty || wholeErr == nil {
 		return v.accept(result, unchecked)
 	}
@@ -336,14 +336,20 @@ func validMessage(unchecked []output.UncheckedStatement) string {
 
 // uncheckedOf lists the statements of tree that were kept as verbatim text,
 // with lines shifted by lineOffset (the line before src starts in its file).
-func uncheckedOf(tree *ast.AST, lineOffset int) []output.UncheckedStatement {
+// colOffset is the number of columns src starts after the beginning of its
+// first line; it shifts only positions on that first line.
+func uncheckedOf(tree *ast.AST, lineOffset, colOffset int) []output.UncheckedStatement {
 	found := tree.UncheckedStatements()
 	if len(found) == 0 {
 		return nil
 	}
 	out := make([]output.UncheckedStatement, 0, len(found))
 	for _, u := range found {
-		out = append(out, output.UncheckedStatement{Line: u.Pos.Line + lineOffset, Column: u.Pos.Column, Kind: u.Kind})
+		col := u.Pos.Column
+		if u.Pos.Line == 1 {
+			col += colOffset
+		}
+		out = append(out, output.UncheckedStatement{Line: u.Pos.Line + lineOffset, Column: col, Kind: u.Kind})
 	}
 	return out
 }
@@ -351,7 +357,7 @@ func uncheckedOf(tree *ast.AST, lineOffset int) []output.UncheckedStatement {
 // checkSQL tokenizes and parses src as one unit. empty reports that src holds
 // no statements. unchecked lists the statements accepted as verbatim text,
 // with lines shifted by lineOffset.
-func (v *Validator) checkSQL(src string, lineOffset int) (empty bool, unchecked []output.UncheckedStatement, err error) {
+func (v *Validator) checkSQL(src string, lineOffset, colOffset int) (empty bool, unchecked []output.UncheckedStatement, err error) {
 	// Use pooled tokenizer for performance with dialect support
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
@@ -365,7 +371,7 @@ func (v *Validator) checkSQL(src string, lineOffset int) (empty bool, unchecked 
 	if err != nil {
 		return false, nil, fmt.Errorf("tokenization failed: %w", err)
 	}
-	if !hasStatementTokens(tokens) {
+	if !hasStatementTokens(tokens, tkz.Comments) {
 		return true, nil, nil
 	}
 
@@ -376,7 +382,7 @@ func (v *Validator) checkSQL(src string, lineOffset int) (empty bool, unchecked 
 		return false, nil, fmt.Errorf("parsing failed: %w", err)
 	}
 
-	unchecked = uncheckedOf(astObj, lineOffset)
+	unchecked = uncheckedOf(astObj, lineOffset, colOffset)
 	// CRITICAL: Always release AST
 	ast.ReleaseAST(astObj)
 	return false, unchecked, nil
@@ -396,12 +402,14 @@ func (v *Validator) checkStatements(src string) (ok bool, unchecked []output.Unc
 			continue
 		}
 		at := strings.Index(src[cursor:], seg)
-		line := 1
+		line, col := 1, 0
 		if at >= 0 {
-			line = 1 + strings.Count(src[:cursor+at], "\n")
+			before := src[:cursor+at]
+			line = 1 + strings.Count(before, "\n")
+			col = len(before) - (strings.LastIndexByte(before, '\n') + 1)
 			cursor += at + len(seg)
 		}
-		empty, segUnchecked, segErr := v.checkSQL(seg, line-1)
+		empty, segUnchecked, segErr := v.checkSQL(seg, line-1, col)
 		if segErr != nil {
 			return false, nil, fmt.Errorf("statement %d (starting at line %d): %w", checked+1, line, segErr)
 		}

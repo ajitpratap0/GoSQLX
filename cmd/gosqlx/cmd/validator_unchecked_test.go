@@ -36,6 +36,10 @@ func TestValidateInputReportsUncheckedProceduralCode(t *testing.T) {
 		{"plpgsql-free routine in mysql trigger", "mysql", "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW BEGIN SET NEW.x = 1; END", 1, 1},
 		{"oracle package body", "oracle", "CREATE OR REPLACE PACKAGE BODY pk AS PROCEDURE a IS BEGIN NULL; END; END pk;", 1, 1},
 		{"invalid statement in TRY block", "sqlserver", "BEGIN TRY SELEC 1 END TRY BEGIN CATCH END CATCH", 1, 1},
+		{"T-SQL CREATE PROC", "sqlserver", "CREATE PROC p AS SELEC 1", 1, 1},
+		{"T-SQL ALTER PROCEDURE", "sqlserver", "ALTER PROCEDURE p AS BEGIN SELEC 1 END", 1, 1},
+		{"T-SQL ALTER FUNCTION", "sqlserver", "ALTER FUNCTION f() RETURNS INT AS BEGIN RETURN SELEC 1 END", 1, 1},
+		{"T-SQL ALTER TRIGGER", "sqlserver", "ALTER TRIGGER t ON x AFTER INSERT AS SELEC 1", 1, 1},
 		{"plain select", "postgresql", "SELECT 1", 0, 0},
 		{"grant is not procedural", "postgresql", "GRANT SELECT ON t TO u", 0, 0},
 	}
@@ -123,5 +127,30 @@ func TestValidateEmptyInputsAreValid(t *testing.T) {
 		if res.InvalidFiles != 0 || res.ValidFiles != 1 || len(res.Files[0].Unchecked) != 0 {
 			t.Errorf("%q: want valid with no statements, got %+v", sql, res)
 		}
+	}
+}
+
+// An executable comment (/*! ... */) next to bare terminators is code the
+// tokenizer cannot see, so it is not treated as empty input: it keeps the
+// parse error it has always had instead of validating silently.
+func TestValidateExecutableCommentOnlyIsNotEmpty(t *testing.T) {
+	for _, sql := range []string{"/*!40101 SELEC garbage ((( */;", "/*M!100100 SET x=1 */;"} {
+		v := NewValidator(&bytes.Buffer{}, &bytes.Buffer{}, ValidatorOptions{Dialect: "mysql"})
+		if res := v.ValidateInput("in.sql", []byte(sql)); res.InvalidFiles != 1 {
+			t.Errorf("%q: want invalid, got %+v", sql, res)
+		}
+	}
+}
+
+// When the file is validated statement by statement, a statement that starts
+// mid-line reports its column in the file, not within the segment.
+func TestUncheckedColumnIsFileRelative(t *testing.T) {
+	v := NewValidator(&bytes.Buffer{}, &bytes.Buffer{}, ValidatorOptions{Dialect: "mysql"})
+	ok, unchecked, err := v.checkStatements("SELECT 1; CREATE PROCEDURE p() BEGIN SELEC 1; END")
+	if err != nil || !ok || len(unchecked) == 0 {
+		t.Fatalf("ok=%v unchecked=%+v err=%v", ok, unchecked, err)
+	}
+	if got := unchecked[0].Column; got != 11 {
+		t.Errorf("column = %d, want 11", got)
 	}
 }

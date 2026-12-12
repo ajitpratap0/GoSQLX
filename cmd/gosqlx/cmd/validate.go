@@ -387,7 +387,7 @@ func inlineUnchecked(sql, dialect string) []output.UncheckedStatement {
 		return nil
 	}
 	defer ast.ReleaseAST(astObj)
-	return uncheckedOf(astObj, 0)
+	return uncheckedOf(astObj, 0, 0)
 }
 
 func init() {

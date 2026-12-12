@@ -44,7 +44,9 @@ var uncheckedProceduralKinds = map[string]bool{
 	"BEGIN": true, "DECLARE": true, "IF": true, "WHILE": true,
 	"CREATE PROCEDURE": true, "CREATE FUNCTION": true, "CREATE TRIGGER": true,
 	"CREATE EVENT": true, "CREATE PACKAGE": true, "CREATE PACKAGE BODY": true,
-	"CREATE TYPE BODY": true,
+	"CREATE TYPE BODY": true, "CREATE PROC": true,
+	"ALTER PROCEDURE": true, "ALTER FUNCTION": true, "ALTER TRIGGER": true,
+	"ALTER EVENT": true,
 }
 
 // UncheckedKindUnknown is the Kind reported for an unchecked statement whose
@@ -94,8 +96,8 @@ func stableUncheckedKind(kind string) string {
 //   - every UtilityStatement below a typed T-SQL statement (the
 //     HasOpaqueTSQL rule), and
 //   - top-level verbatim procedural code in any dialect: BEGIN / DECLARE
-//     blocks, CREATE PROCEDURE / FUNCTION / TRIGGER / EVENT / PACKAGE [BODY]
-//     and IF / WHILE statements (PL/SQL, MySQL routines, T-SQL fallbacks).
+//     blocks, CREATE PROCEDURE (or PROC) / FUNCTION / TRIGGER / EVENT / PACKAGE [BODY],
+//     the matching ALTER PROCEDURE / FUNCTION / TRIGGER / EVENT, and IF / WHILE statements (PL/SQL, MySQL routines, T-SQL fallbacks).
 //
 // Other top-level verbatim statements are not reported. The traversal is
 // iterative; shared or cyclic pointer nodes are visited once per context.

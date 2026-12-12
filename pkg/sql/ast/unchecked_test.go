@@ -43,6 +43,11 @@ func TestUncheckedStatements(t *testing.T) {
 		{"PL/SQL DECLARE", []ast.Statement{util("DECLARE", 3)}, []want{{0, "DECLARE", 3}}},
 		{"MySQL routine", []ast.Statement{util("CREATE PROCEDURE", 2)}, []want{{0, "CREATE PROCEDURE", 2}}},
 		{"package body", []ast.Statement{util("CREATE PACKAGE BODY", 2)}, []want{{0, "CREATE PACKAGE BODY", 2}}},
+		{"T-SQL CREATE PROC", []ast.Statement{util("CREATE PROC", 1)}, []want{{0, "CREATE PROC", 1}}},
+		{"ALTER PROCEDURE", []ast.Statement{util("ALTER PROCEDURE", 1)}, []want{{0, "ALTER PROCEDURE", 1}}},
+		{"ALTER FUNCTION", []ast.Statement{util("ALTER FUNCTION", 1)}, []want{{0, "ALTER FUNCTION", 1}}},
+		{"ALTER TRIGGER", []ast.Statement{util("ALTER TRIGGER", 1)}, []want{{0, "ALTER TRIGGER", 1}}},
+		{"ALTER VIEW is not procedural", []ast.Statement{util("ALTER VIEW", 1)}, nil},
 		{"IF fallback", []ast.Statement{util("IF", 4)}, []want{{0, "IF", 4}}},
 		{"CREATE VIEW is not procedural", []ast.Statement{util("CREATE VIEW", 1)}, nil},
 		{

@@ -245,21 +245,22 @@ func TestParser_GenericDialectEndAbort(t *testing.T) {
 	}
 }
 
-// <=> is MySQL's null-safe equality and pgvector's distance operator in
-// PostgreSQL; == is equality in SQLite and ClickHouse. Other dialects have
+// <=> is MySQL's null-safe equality, pgvector's distance operator in
+// PostgreSQL and ClickHouse's null-safe equality; == is equality in SQLite and ClickHouse. Other dialects have
 // neither.
 func TestParser_NullSafeAndDoubleEqualsDialects(t *testing.T) {
 	ok := []string{tSel}
 	var tests []utilityCase
 	for _, d := range []keywords.SQLDialect{
 		keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectPostgreSQL,
+		keywords.DialectClickHouse,
 	} {
 		tests = append(tests, utilityCase{d, "SELECT a <=> b FROM t", ok})
 	}
 	tests = append(tests, utilityCase{keywords.DialectMySQL, "SELECT a FROM t WHERE a <= > b", nil})
 	for _, d := range []keywords.SQLDialect{
 		keywords.DialectSQLServer, keywords.DialectOracle, keywords.DialectSQLite,
-		keywords.DialectSnowflake, keywords.DialectClickHouse, keywords.DialectGeneric,
+		keywords.DialectSnowflake, keywords.DialectGeneric,
 	} {
 		tests = append(tests, utilityCase{d, "SELECT a <=> b FROM t", nil})
 	}

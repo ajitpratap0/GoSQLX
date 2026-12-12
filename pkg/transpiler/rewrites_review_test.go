@@ -63,3 +63,31 @@ func TestPortableFunctions_GetdateNotMappedToNow(t *testing.T) {
 		{name: "now to mysql kept", from: postgres, to: mysql, in: "SELECT NOW()", want: "SELECT NOW()"},
 	})
 }
+
+// TestPGDistanceOperatorFailsClosed: PostgreSQL <=> (pgvector cosine distance)
+// reads as NULL-safe equality in MySQL, MariaDB and ClickHouse, so it is
+// refused for every other target instead of being carried over.
+func TestPGDistanceOperatorFailsClosed(t *testing.T) {
+	const q = "SELECT id FROM docs ORDER BY embedding <=> '[0.1]' LIMIT 5"
+	runRewriteCases(t, []rewriteCase{
+		{name: "pg <=> to clickhouse", from: postgres, to: clickhouse, in: q, wantErr: "distance operator <=>"},
+		{name: "pg <=> to mysql", from: postgres, to: mysql, in: q, wantErr: "distance operator <=>"},
+		{name: "pg <=> to postgres kept", from: postgres, to: postgres, in: q, want: q},
+		{name: "mysql <=> to mariadb kept", from: mysql, to: mariadb,
+			in: "SELECT a FROM t WHERE a <=> NULL", want: "SELECT a FROM t WHERE a <=> NULL"},
+	})
+}
+
+// TestOracleTableAliasNeverAS: Oracle rejects AS before a table alias, so an
+// alias that would otherwise read as a PIVOT/UNPIVOT/QUALIFY clause is written
+// as its delimited upper-case spelling (the same name in Oracle) instead.
+func TestOracleTableAliasNeverAS(t *testing.T) {
+	runRewriteCases(t, []rewriteCase{
+		{name: "pivot alias to oracle", from: snowflake, to: oracle,
+			in: "SELECT pivot.a FROM t AS pivot", want: `SELECT pivot.a FROM t "PIVOT"`},
+		{name: "plain alias to oracle", from: snowflake, to: oracle,
+			in: "SELECT x.a FROM t AS x", want: "SELECT x.a FROM t x"},
+		{name: "pivot alias to snowflake keeps AS", from: postgres, to: snowflake,
+			in: "SELECT pivot.a FROM t AS pivot", want: "SELECT pivot.a FROM t AS pivot"},
+	})
+}

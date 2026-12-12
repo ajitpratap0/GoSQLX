@@ -41,6 +41,8 @@ func corpusDialect(s benchcorpus.Statement) keywords.SQLDialect {
 func equivalenceTokens(sql string, d keywords.SQLDialect) ([]models.TokenWithSpan, error) {
 	tk := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tk)
+	tk.KeepExecutableComments(true)
+	tk.LegacyLexing(true)
 	if d != "" {
 		tk.SetDialect(d)
 	}

@@ -184,7 +184,9 @@ func TestCapabilities_KnownFlags(t *testing.T) {
 				{"Prewhere", func(c Capabilities) bool { return c.SupportsPrewhere }, true},
 				{"Sample", func(c Capabilities) bool { return c.SupportsSample }, true},
 				{"Backtick", func(c Capabilities) bool { return c.SupportsBacktickQuoting }, true},
-				{"Qualify", func(c Capabilities) bool { return c.SupportsQualify }, false},
+				{"Qualify", func(c Capabilities) bool { return c.SupportsQualify }, true},
+				{"Top", func(c Capabilities) bool { return c.SupportsTop }, true},
+				{"ILike", func(c Capabilities) bool { return c.SupportsILike }, true},
 			},
 		},
 		{

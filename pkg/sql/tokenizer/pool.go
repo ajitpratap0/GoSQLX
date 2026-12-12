@@ -138,6 +138,8 @@ func PutTokenizer(t *Tokenizer) {
 		// The logger is configuration like the dialect, so it is cleared here
 		// for the same reason.
 		t.traceToken = nil
+		t.keepExecComments = false
+		t.legacyLexing = false
 
 		tokenizerPool.Put(t)
 
@@ -243,6 +245,13 @@ func (t *Tokenizer) Reset() {
 		t.Comments = t.Comments[:0]
 	}
 	t.emitted = 0
+
+	// Executable comments, like Comments, hold substrings of the previous
+	// input.
+	clear(t.ExecutableComments)
+	t.ExecutableComments = t.ExecutableComments[:0]
+	t.inExec = false
+	t.execStartPos = Position{}
 
 	// Zero the scratch tokens and the Words handed out from the scratch slab
 	// (their strings belong to the previous input) and keep the backing

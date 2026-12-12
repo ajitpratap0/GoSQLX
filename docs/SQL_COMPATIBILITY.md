@@ -107,7 +107,7 @@ statement-by-statement corpus totals above do not count GO directives.
   - **Type Casting** - `::` operator for PostgreSQL-style casts (`SELECT 1::int`)
   - **UPSERT** - `INSERT ... ON CONFLICT DO UPDATE/NOTHING`
   - **Positional Parameters** - `$1`, `$2` style parameter placeholders (PostgreSQL); `?` placeholders for MySQL/MariaDB/SQLite (dialect-gated); `:1`/`:name` bind variables for Oracle (dialect-gated)
-  - **JSONB Operators** - Additional `@?` and `@@` operators
+  - **JSONB Operators** - Additional `@?` and `@@` operators; pgvector `<#>`, network `<<=` / `>>=` and `!~~` / `!~~*`; nested block comments
   - **Regex Operators** - `~`, `~*`, `!~`, `!~*` for pattern matching
 - ✅ **ARRAY Constructors**: `ARRAY[1, 2, 3]` expressions with subscript/slice operations
 - ✅ **WITHIN GROUP** - Ordered-set aggregate functions
@@ -467,7 +467,7 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | Feature | Support Level | GoSQLX Parser | Test Coverage | Notes |
 |---------|---------------|---------------|---------------|-------|
 | **MERGE** | ✅ Full | ✅ Full | 95% | MERGE statements with WHEN clauses |
-| **PIVOT/UNPIVOT** | ✅ Full | ✅ Full | — | Parsed and rendered since v1.14.0 (`FROM s PIVOT (...) AS p`). Also parsed for Oracle, Snowflake and BigQuery: PIVOT/UNPIVOT is gated on the dialect capability `SupportsPivotUnpivot` |
+| **PIVOT/UNPIVOT** | ✅ Full | ✅ Full | — | Parsed and rendered since v1.14.0 (`FROM s PIVOT (...) AS p`). Also parsed for Oracle, Snowflake, BigQuery and Redshift: PIVOT/UNPIVOT is gated on the dialect capability `SupportsPivotUnpivot`. A bare table alias spelled `pivot`, `unpivot` or `qualify` is read as the clause in those dialects; write `AS pivot` (format does) |
 | **CROSS/OUTER APPLY** | ✅ Full | 🔧 Syntax | 10% | Keywords reserved, no parsing logic |
 | **HierarchyID** | ✅ Full | 🔧 Syntax | 20% | Data type recognition |
 | **T-SQL functions** | ✅ Full | ⚠️ Partial | 40% | Subset of T-SQL functions |
@@ -514,9 +514,31 @@ named dialect.
 | **CREATE / ALTER / DROP SEQUENCE** | PostgreSQL, Oracle, Snowflake | ⚠️ Partial | Parsed and kept as statement text (`UtilityStatement`); `AST.SQL()` no longer drops them. MariaDB has a full `CreateSequenceStatement` (see MariaDB-Specific Features) |
 | **EXPLAIN** | PostgreSQL, MySQL, SQLite | ✅ Full | `ExplainStatement` now retains the explained statement as an AST (`EXPLAIN ANALYZE ...`, SQLite `EXPLAIN QUERY PLAN ...`) |
 | **SQL\*Plus `/` line** | Oracle | ✅ Full | A line holding only `/` ends a statement in the parser and in `SplitStatements`; `/` with other SQL on the line is still division. Known gap: formatting drops the `/` lines |
-| **`<=>` operator** | MySQL, MariaDB, PostgreSQL | ✅ Full | Null-safe equality (MySQL family) and pgvector distance (PostgreSQL). Accepted only in these dialects and rejected in the others; v1.16.0 accepted `<=>` in no dialect |
+| **`<=>` operator** | MySQL, MariaDB, PostgreSQL, ClickHouse | ✅ Full | Null-safe equality (MySQL family, ClickHouse) and pgvector distance (PostgreSQL). Accepted only in these dialects and rejected in the others; v1.16.0 accepted `<=>` in no dialect |
 | **`<->` operator** | PostgreSQL and the default (no dialect) parser | ✅ Full | pgvector distance operator in every clause position (`WHERE a <-> b`, `ORDER BY`, select list, `GROUP BY`). The generic dialect rejects it, consistent with "parse standard SQL only" |
 | **`==` operator** | SQLite, ClickHouse | ✅ Full | Accepted only in these dialects and rejected in the others; v1.16.0 accepted `==` in no dialect |
+| **`SELECT TOP n`** | SQL Server, Snowflake, Redshift, ClickHouse | ✅ Full | `TOP n [PERCENT] [WITH TIES]` for SQL Server (and Snowflake as before). Redshift and ClickHouse take no `PERCENT` (`TOP 5 PERCENT a` is a column named `PERCENT` in ClickHouse); `WITH TIES` is read for SQL Server, Snowflake and ClickHouse but not Redshift |
+| **`ILIKE`** | PostgreSQL, Snowflake, Redshift, ClickHouse, DuckDB | ✅ Full | Rejected in the dialects without it (MySQL, BigQuery, generic, ...) |
+| **`QUALIFY`** | Snowflake, BigQuery, ClickHouse | ✅ Full | ClickHouse reads `FROM t qualify` as the clause, like the engine; an alias needs `AS` |
+| **JSONPath `@?`** | PostgreSQL | ✅ Full | `data @? '$.a'`; elsewhere `?` is a placeholder |
+| **pgvector `<#>`, network `<<=` / `>>=`, `!~~` / `!~~*`** | PostgreSQL | ✅ Full | Negative inner product, "contained within or equals" / "contains or equals", and `NOT LIKE` / `NOT ILIKE` operators |
+| **`^=`** | Oracle | ✅ Full | Oracle's spelling of `!=`; format writes `!=` |
+| **`!<` and `!>`** | SQL Server | ✅ Full | "Not less than" and "not greater than"; format writes `>=` and `<=` |
+| **`nq'[..]'`, `:"quoted bind"`** | Oracle | ✅ Full | National alternative-quote literal and quoted bind names. A `:"x"` that touches the name before it (`src:"a b"`) is path access, not a bind |
+| **`N'..'`, `X'..'`, `B'..'`** | generic, and the dialects that already took them | ✅ Full | National, hexadecimal and bit-string literals; the generic dialect now accepts them and keeps the prefix when formatting |
+| **`#` operator** | generic, PostgreSQL | ✅ Full | Written back by format; MySQL and MariaDB read `#` as a line comment |
+| **MySQL charset introducers** | MySQL, MariaDB | ✅ Full | `_binary 'x'` and `_utf8mb4 'x' COLLATE utf8mb4_bin`, with or without a space after the introducer. The name must be a real character set (`_col 'x'` is not one) |
+| **Quoted and dotted user variables** | MySQL, MariaDB | ✅ Full | `@`my var``, `@'name'`, `@"name"` and `@a.b`; an account name such as `'app'@'localhost'` is not a variable |
+
+#### Comments by dialect
+
+| Rule | Dialects |
+|------|----------|
+| `--` starts a line comment only before whitespace, a control character or the end of the input | MySQL, MariaDB (`10--5` is `10 - -5`; `--comment` is an error there, as in the engines). Every other dialect: `--` always starts a comment |
+| `#` starts a line comment | MySQL, MariaDB |
+| Block comments nest (`/* a /* b */ c */`) | PostgreSQL, SQL Server. Other dialects end the comment at the first `*/` |
+| `/*! .. */`, `/*!NNNNN .. */`, `/*M!NNNNN .. */` (MariaDB) are executable comments: their content is SQL | MySQL, MariaDB. `parse`, `validate` and `analyze` read the content; `format`, `fingerprint`, `lint`, `transform` and `highlight` keep the comment as written. A version is exactly five or six digits and is compared with fixed reference versions (MySQL 9.9, MariaDB 12.9), so `/*!99999 .. */` is skipped like an ordinary comment |
+| Where `format` can put an executable comment back | right after the statement keyword (`SELECT /*!40001 SQL_NO_CACHE */`, `INSERT /*!40000 IGNORE */`), in front of a statement, or at the end of a statement before its `;`. An executable comment between clauses makes `format` stop with an error instead of moving or dropping it |
 
 Related grammar checks: outside SQL Server, a utility statement
 (`SET`, `USE`, `GRANT`, `COPY`, `CALL`, ...) followed on the next line by
@@ -724,10 +746,10 @@ GoSQLX provides a first-class dialect mode engine that threads the SQL dialect t
 | **Oracle** | `"oracle"` | Oracle keywords | DUAL table, basic PL/SQL keywords, MINUS as EXCEPT, `:1`/`:name` binds, CONNECT BY / START WITH / PRIOR | ⚠️ Keywords + basic parsing |
 | **SQLite** | `"sqlite"` | SQLite keywords | Flexible typing, simplified syntax | ⚠️ Keywords + basic parsing |
 | **Snowflake** | `"snowflake"` | Snowflake keywords | MATCH_RECOGNIZE, @stage, SAMPLE, QUALIFY, VARIANT paths, time-travel, MINUS, LATERAL FLATTEN, TRY_CAST, IGNORE/RESPECT NULLS, LIKE ANY/ALL, CREATE STAGE/STREAM/TASK/PIPE stubs | ✅ 87/87 QA pass |
-| **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT | ✅ 83/83 QA pass (was 69/83 in v1.14.0) |
+| **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 QA pass (was 69/83 in v1.14.0) |
 | **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, WITH SYSTEM VERSIONING, PERIOD FOR, CONNECT BY | ✅ |
 | **BigQuery** | `"bigquery"` | BigQuery keywords | Composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT | ⚠️ Keywords + basic parsing |
-| **Redshift** | `"redshift"` | Redshift keywords | Keyword recognition | ⚠️ Keywords + basic parsing |
+| **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT | ⚠️ Keywords + basic parsing |
 | **Generic** | `"generic"` | Standard SQL keywords | No dialect-specific syntax; table functions in FROM/JOIN (accepted by every dialect) and composite field access allowed | ✅ |
 
 ### Usage

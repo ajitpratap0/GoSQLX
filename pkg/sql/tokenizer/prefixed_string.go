@@ -31,6 +31,7 @@ import (
 //	B'101'    bit string               (TokenTypeByteStringLiteral)
 //	E'a\tb'   PostgreSQL escape string (TokenTypeEscapedStringLiteral)
 //	q'[it's]' Oracle alternative quote (TokenTypeSingleQuotedString, Quote 'q')
+//	nq'[it's]' Oracle national alternative quote (TokenTypeSingleQuotedString, Quote 'n')
 //
 // Each token's Value is the decoded text. The introducer decides the token
 // type, so the parser can keep it for the round trip (N, X, B) or discard it
@@ -43,13 +44,18 @@ func (t *Tokenizer) prefixedStringAllowed(letter byte) bool {
 	d := t.dialect
 	switch letter {
 	case 'N':
+		// N'..' is SQL-92 national character data, so the generic (standard
+		// SQL) dialect reads it too.
 		return d == keywords.DialectSQLServer || d == keywords.DialectOracle ||
-			d == keywords.DialectMySQL || d == keywords.DialectMariaDB || d == keywords.DialectPostgreSQL
+			d == keywords.DialectMySQL || d == keywords.DialectMariaDB || d == keywords.DialectPostgreSQL ||
+			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'X':
 		return d == keywords.DialectMySQL || d == keywords.DialectMariaDB ||
-			d == keywords.DialectSQLite || d == keywords.DialectPostgreSQL || d == keywords.DialectSnowflake
+			d == keywords.DialectSQLite || d == keywords.DialectPostgreSQL || d == keywords.DialectSnowflake ||
+			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'B':
-		return d == keywords.DialectMySQL || d == keywords.DialectMariaDB || d == keywords.DialectPostgreSQL
+		return d == keywords.DialectMySQL || d == keywords.DialectMariaDB || d == keywords.DialectPostgreSQL ||
+			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'E':
 		return d == keywords.DialectPostgreSQL
 	case 'Q':
@@ -87,8 +93,19 @@ func (t *Tokenizer) readPrefixedString(letter byte) (tok models.Token, ok bool, 
 		tok, err := t.readEscapedString()
 		return tok, true, err
 	default: // 'Q'
-		return t.readAltQuotedString()
+		return t.readAltQuotedString(false)
 	}
+}
+
+// readNationalAltQuotedString lexes an Oracle nq'<d>..<d>' literal whose "nq"
+// introducer has just been consumed, leaving t.pos on the opening quote. ok is
+// false, with nothing consumed, when the dialect is not Oracle or no delimiter
+// follows the quote.
+func (t *Tokenizer) readNationalAltQuotedString() (tok models.Token, ok bool, err error) {
+	if t.dialect != keywords.DialectOracle {
+		return models.Token{}, false, nil
+	}
+	return t.readAltQuotedString(true)
 }
 
 // readEscapedString reads the body of a PostgreSQL E'...' string. t.pos is on
@@ -219,7 +236,7 @@ func (t *Tokenizer) decodePGEscape(buf *bytes.Buffer) {
 // bracket, any other character closes with itself. t.pos is on the opening
 // quote. ok is false, with nothing consumed, when no delimiter follows the
 // quote (q is then an ordinary word).
-func (t *Tokenizer) readAltQuotedString() (models.Token, bool, error) {
+func (t *Tokenizer) readAltQuotedString(national bool) (models.Token, bool, error) {
 	in := t.input
 	d := t.pos.Index + 1
 	if d >= len(in) {
@@ -251,7 +268,11 @@ func (t *Tokenizer) readAltQuotedString() (models.Token, bool, error) {
 				cr, cs := utf8.DecodeRune(in[t.pos.Index:])
 				t.pos.AdvanceRune(cr, cs)
 			}
-			return models.Token{Type: models.TokenTypeSingleQuotedString, Value: value, Quote: 'q'}, true, nil
+			quote := 'q'
+			if national {
+				quote = 'n'
+			}
+			return models.Token{Type: models.TokenTypeSingleQuotedString, Value: value, Quote: quote}, true, nil
 		}
 		i += size
 	}

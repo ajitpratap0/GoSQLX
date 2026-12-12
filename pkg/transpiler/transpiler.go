@@ -78,7 +78,10 @@ func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
 func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string, error) {
 	// Use ParseWithDialect so the tokenizer and parser understand dialect-
 	// specific syntax (e.g. MySQL backtick identifiers, PG ILIKE, etc.).
-	tree, err := parser.ParseWithDialect(sql, from)
+	//
+	// Executable comments (/*! .. */) stay comments: their content may be
+	// MySQL-only SQL that the target would reject, so it is not rewritten.
+	tree, err := parser.ParseWithDialectKeepingExecutableComments(sql, from)
 	if err != nil {
 		return "", fmt.Errorf("parse: %w", err)
 	}

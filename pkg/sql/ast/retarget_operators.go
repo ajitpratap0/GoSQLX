@@ -344,6 +344,12 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 			}
 			return r.rewritePower(x)
 		}
+		// PostgreSQL <=> is pgvector's cosine distance; MySQL, MariaDB and
+		// ClickHouse read <=> as NULL-safe equality, and no other target
+		// has it, so it cannot be carried over.
+		if x.Operator == "<=>" && r.from == "postgresql" && r.to != "postgresql" && r.to != "" {
+			return nil, fmt.Errorf("the PostgreSQL distance operator <=> has no equivalent in %s", r.target())
+		}
 		if form, _ := binaryTargetForm(x.Operator, x.PipesOr, x.Lambda, r.to); form == formConcat {
 			return r.rewriteConcat(x), nil
 		}

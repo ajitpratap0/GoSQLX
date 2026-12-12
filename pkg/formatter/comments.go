@@ -31,7 +31,7 @@ import (
 // ErrUnplaceableComment is returned by JoinWithComments for a comment that
 // carries meaning to the database (an optimizer hint such as /*+ FULL(t) */ or
 // a MySQL executable comment such as /*!40101 ... */) and cannot be put back
-// where it was. Writing such a comment elsewhere, or dropping it, would change
+// where it was (see JoinWithComments for the positions that are kept). Writing such a comment elsewhere, or dropping it, would change
 // what the statement does, so the caller must leave the input unformatted.
 var ErrUnplaceableComment = errors.New("formatter: cannot preserve comment")
 
@@ -80,16 +80,22 @@ type CommentLayout struct {
 //     source order. The renderer lays statements out afresh, so there is no
 //     position inside them to return to.
 //   - A comment after the last statement stays after it.
-//   - An optimizer hint or MySQL/MariaDB executable comment directly after a
-//     SELECT, INSERT, UPDATE, DELETE, MERGE or REPLACE keyword
-//     (SELECT /*+ ... */, SELECT /*! SQL_NO_CACHE */, also one inside a CTE,
+//   - An optimizer hint (/*+ ... */) or MySQL executable comment (/*! ... */)
+//     directly after a SELECT, INSERT, UPDATE, DELETE, MERGE or REPLACE keyword
+//     (SELECT /*+ ... */, INSERT /*!40000 IGNORE */, also one inside a CTE,
 //     subquery or union branch) stays there, provided the rendered statement
 //     has the same number of that keyword and the hinted one can be told
 //     apart from the others by its surrounding words when the renderer
-//     writes them in another order. A hint or executable comment anywhere
-//     else inside a statement makes the call fail
-//     with ErrUnplaceableComment. An executable comment followed by ';' on its
-//     own is a statement of its own and is kept verbatim with its ';'.
+//     writes them in another order.
+//   - An executable comment in front of a statement stays in front of it, and
+//     one after the last token of a statement (mysqldump's
+//     ") ENGINE=InnoDB /*!40101 DEFAULT CHARSET=utf8 */;") stays at its end,
+//     before the ';'. Both are written verbatim.
+//   - A hint anywhere else, and an executable comment anywhere else inside a
+//     statement, make the call fail with ErrUnplaceableComment: the renderer
+//     lays the clauses out afresh and there is no position left to put the
+//     comment back. An executable comment followed by ';' on its own is a
+//     statement of its own and is kept verbatim with its ';'.
 //
 // When the statements cannot be matched to the source (stmts and the runs of
 // tokens differ in number, or a run does not begin at its layout.Starts
@@ -124,6 +130,9 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 		leading  []string
 		trailing []string
 		hints    []placedHint
+		// endExec holds executable comments written after the last token of
+		// the statement, before its ';'.
+		endExec []string
 	}
 	att := make([]attach, len(items))
 	occs := make([]map[string]*hintOccs, len(items)) // per item, built on demand
@@ -135,13 +144,15 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 		idx, role := locateComment(items, c)
 		switch role {
 		case roleLeading:
-			if sig && !items[idx].empty && isExecutable(c.Text) {
-				// An executable comment in front of a statement, with no ';'
-				// of its own, runs together with it.
-				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
-			}
+			// An executable comment in front of a statement, with no ';' of its
+			// own, runs together with it. It stays in front of it, on its own
+			// line, which is only whitespace to the server.
 			att[idx].leading = append(att[idx].leading, c.Text)
 		case roleTrailing:
+			if sig && isExecutable(c.Text) && items[idx].unterminated(tokens, c, idx, len(items)) {
+				att[idx].endExec = append(att[idx].endExec, c.Text)
+				continue
+			}
 			if sig && isExecutable(c.Text) {
 				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
 			}
@@ -150,6 +161,9 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			it := items[idx]
 			if sig {
 				if isHint(c.Text) || isExecutable(c.Text) {
+					// An optimizer hint or an executable comment directly
+					// after a statement keyword (SELECT /*+ H */,
+					// INSERT /*!40000 IGNORE */) stays there.
 					if occs[idx] == nil {
 						occs[idx] = map[string]*hintOccs{}
 					}
@@ -158,10 +172,20 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 						continue
 					}
 				}
+				if isExecutable(c.Text) && it.endsBefore(tokens, c) {
+					// After the last token of the statement, as mysqldump
+					// writes table options: ") ENGINE=InnoDB /*!40100 .. */;".
+					att[idx].endExec = append(att[idx].endExec, c.Text)
+					continue
+				}
 				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
 			}
 			att[idx].leading = append(att[idx].leading, c.Text)
 		case roleTail:
+			if sig && isExecutable(c.Text) && items[idx].unterminated(tokens, c, idx, len(items)) {
+				att[idx].endExec = append(att[idx].endExec, c.Text)
+				continue
+			}
 			if sig && isExecutable(c.Text) {
 				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
 			}
@@ -204,6 +228,9 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 				if stmt, err = insertHints(stmt, a.hints, layout.Dialect); err != nil {
 					return "", err
 				}
+			}
+			if len(a.endExec) > 0 {
+				stmt = appendExecutable(stmt, a.endExec)
 			}
 			chunk.WriteString(stmt)
 			if i < len(items)-1 && !it.batch && !items[i+1].execute {
@@ -438,6 +465,44 @@ func splitItems(tokens []models.TokenWithSpan, layout CommentLayout) []item {
 	}
 	flush()
 	return items
+}
+
+// unterminated reports whether the item is the last statement of the source
+// and no token, ';' included, lies between its last token and the comment, so
+// that the comment still belongs to the statement.
+func (it item) unterminated(tokens []models.TokenWithSpan, c models.Comment, idx, n int) bool {
+	if it.empty || idx != n-1 || !it.endsBefore(tokens, c) {
+		return false
+	}
+	if j := it.last + 1; j < len(tokens) && tokens[j].Token.Type != models.TokenTypeEOF && !before(c.Start, tokens[j].Start) {
+		return false
+	}
+	return true
+}
+
+// endsBefore reports whether c lies after the last token of the statement.
+func (it item) endsBefore(tokens []models.TokenWithSpan, c models.Comment) bool {
+	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
+		return false
+	}
+	return !before(c.Start, tokens[it.last].End)
+}
+
+// appendExecutable writes executable comments after the rendered statement,
+// before its terminating ';' when it has one.
+func appendExecutable(stmt string, comments []string) string {
+	body, term := stmt, ""
+	if trimmed := strings.TrimRight(stmt, " \t\r\n"); strings.HasSuffix(trimmed, ";") {
+		body, term = strings.TrimSuffix(trimmed, ";"), ";"
+	}
+	var sb strings.Builder
+	sb.WriteString(body)
+	for _, c := range comments {
+		sb.WriteByte(' ')
+		sb.WriteString(c)
+	}
+	sb.WriteString(term)
+	return sb.String()
 }
 
 // placedHint is an optimizer hint written right after a statement keyword:
@@ -844,6 +909,9 @@ func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
 	out := map[string][]wordOcc{}
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}

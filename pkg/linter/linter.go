@@ -231,6 +231,9 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 	// every rule has finished using the tokens and AST.
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 	if l.dialect != "" && l.dialect != keywords.DialectUnknown {

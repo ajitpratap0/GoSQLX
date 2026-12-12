@@ -97,17 +97,25 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 		writeEscapedEStringLiteral(buf, text)
 		buf.WriteByte('\'')
 		return
-	case "q", "Q":
+	case "q", "Q", "nq", "NQ", "nQ", "Nq":
 		// Oracle alternative quoting: no escaping at all, so pick a delimiter
 		// that does not close early. If none works, fall back to a plain
-		// string, which means the same.
+		// string, which means the same (a national string for nq).
+		national := len(l.DialectExtras().Prefix) == 2
 		if open, closer, ok := altQuoteDelimiters(text); ok {
-			buf.WriteString("q'")
+			if national {
+				buf.WriteString("nq'")
+			} else {
+				buf.WriteString("q'")
+			}
 			buf.WriteByte(open)
 			buf.WriteString(text)
 			buf.WriteByte(closer)
 			buf.WriteByte('\'')
 			return
+		}
+		if national {
+			buf.WriteByte('N')
 		}
 		buf.WriteByte('\'')
 		writeRawStringLiteral(buf, text)

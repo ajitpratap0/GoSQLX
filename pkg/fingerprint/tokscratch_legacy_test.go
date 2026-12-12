@@ -17,6 +17,8 @@ import (
 func LegacyNormalizeForScratchTest(sql string) (string, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	tkz.KeepExecutableComments(true)
+	tkz.LegacyLexing(true)
 
 	tokens, err := tkz.TokenizeString(sql)
 	if err != nil {

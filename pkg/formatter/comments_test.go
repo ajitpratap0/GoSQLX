@@ -92,6 +92,16 @@ func TestJoinWithComments(t *testing.T) {
 		{"hint on second statement", "select 1; select /*+ x */ 2", "SELECT 1;\nSELECT /*+ x */ 2"},
 		{"executable comment statement kept with its semicolon",
 			"/*!40101 SET x = 1 */;\nselect 1", "/*!40101 SET x = 1 */;\nSELECT 1"},
+		{"executable comment after the statement keyword stays",
+			"select /*!40001 SQL_NO_CACHE */ a from t", "SELECT /*!40001 SQL_NO_CACHE */ a FROM t"},
+		{"executable comment on insert stays",
+			"insert /*!40000 IGNORE */ into t (a) values (1)", "INSERT /*!40000 IGNORE */ INTO t (a) VALUES (1)"},
+		{"executable comment at the end of the statement stays there",
+			"select a from t /*!40100 where a = 1 */;", "SELECT a FROM t /*!40100 where a = 1 */"},
+		{"executable comment after the last token without a semicolon",
+			"select a from t /*!40100 where a = 1 */", "SELECT a FROM t /*!40100 where a = 1 */"},
+		{"executable comment before a statement stays before it",
+			"/*!40101 SET x = 1 */ select 1", "/*!40101 SET x = 1 */\nSELECT 1"},
 		{"comment-only statement between statements",
 			"select 1;\n/*!40101 SET x = 1 */;\nselect 2", "SELECT 1;\n/*!40101 SET x = 1 */;\nSELECT 2"},
 	}
@@ -111,10 +121,10 @@ func TestJoinWithComments(t *testing.T) {
 func TestJoinWithComments_RefusesWhatItCannotPlace(t *testing.T) {
 	layout := CommentLayout{Terminator: ";", Gap: "\n"}
 	for name, sql := range map[string]string{
-		"hint after from":        "select a from /*+ x */ t",
-		"executable in stmt":     "select 1 /*!50000 + 1 */",
-		"executable before stmt": "/*!40101 SET x = 1 */ select 1",
-		"oracle line hint":       "select --+ FULL(t)\n a from t",
+		"hint after from":       "select a from /*+ x */ t",
+		"executable in stmt":    "select a /*!50000 , b */ from t",
+		"executable after term": "select 1; /*!50000 select 2 */",
+		"oracle line hint":      "select --+ FULL(t)\n a from t",
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := renderJoin(t, sql, layout)

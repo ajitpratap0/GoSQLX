@@ -145,6 +145,9 @@ type classifier struct {
 func (h *classifier) run(limit int) ([]Span, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if h.dialect != "" {
 		tkz.SetDialect(h.dialect)
 	}

@@ -40,7 +40,7 @@ func (p *Parser) mayStartPrefixedString() bool {
 	case models.TokenTypeIdentifier:
 		return len(tok.Value) >= 2 && tok.Value[0] == '_'
 	case models.TokenTypeSingleQuotedString:
-		return tok.Quote == 'q'
+		return tok.Quote == 'q' || tok.Quote == 'n'
 	}
 	return prefixedStringTypes.has(tok.Type)
 }
@@ -84,13 +84,20 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 		lit.SetRawBackslash(false) // an E-string is written with escapes
 		return lit, true
 	case models.TokenTypeSingleQuotedString:
-		// Oracle q'[text]': the tokenizer marks it with Quote 'q'.
-		if tok.Quote != 'q' {
+		// Oracle q'[text]' and nq'[text]': the tokenizer marks them with
+		// Quote 'q' and 'n'.
+		var prefix string
+		switch tok.Quote {
+		case 'q':
+			prefix = "q"
+		case 'n':
+			prefix = "nq"
+		default:
 			return nil, false
 		}
 		p.advance()
 		lit := p.newStringLiteral(tok.Value)
-		lit.EnsureExtras().Prefix = "q"
+		lit.EnsureExtras().Prefix = prefix
 		return lit, true
 	case models.TokenTypeIdentifier:
 		// _charset'text': an underscore word directly followed by a string.
@@ -99,7 +106,7 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 			return nil, false
 		}
 		next := p.peekToken()
-		if next.Token.Type != models.TokenTypeSingleQuotedString || next.Start != p.currentToken.End {
+		if next.Token.Type != models.TokenTypeSingleQuotedString || next.Start != p.currentToken.End && !isCharsetName(tok.Value[1:]) {
 			return nil, false
 		}
 		p.advance() // charset name
@@ -110,4 +117,36 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 		return lit, true
 	}
 	return nil, false
+}
+
+// charsetNames holds the lower-case names of the MySQL and MariaDB character
+// sets (and the aliases they accept), which can introduce a string literal
+// with whitespace in between: _utf8mb4 'text', _binary 'text'. An introducer
+// touching its string may carry any name (_utf8mb4'text'); with whitespace a
+// name that is no character set is a column and the string its alias.
+var charsetNames = map[string]struct{}{
+	"armscii8": {}, "ascii": {}, "big5": {}, "binary": {}, "cp1250": {}, "cp1251": {}, "cp1256": {},
+	"cp1257": {}, "cp850": {}, "cp852": {}, "cp866": {}, "cp932": {}, "dec8": {}, "eucjpms": {},
+	"euckr": {}, "gb18030": {}, "gb2312": {}, "gbk": {}, "geostd8": {}, "greek": {}, "hebrew": {},
+	"hp8": {}, "keybcs2": {}, "koi8r": {}, "koi8u": {}, "latin1": {}, "latin2": {}, "latin5": {},
+	"latin7": {}, "macce": {}, "macroman": {}, "sjis": {}, "swe7": {}, "tis620": {}, "ucs2": {},
+	"ujis": {}, "utf16": {}, "utf16le": {}, "utf32": {}, "utf8": {}, "utf8mb3": {}, "utf8mb4": {},
+}
+
+// isCharsetName reports whether name (without the leading underscore) is a
+// MySQL or MariaDB character set name, in any case.
+func isCharsetName(name string) bool {
+	if len(name) < 3 || len(name) > 8 {
+		return false
+	}
+	var buf [8]byte
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	_, ok := charsetNames[string(buf[:len(name)])]
+	return ok
 }

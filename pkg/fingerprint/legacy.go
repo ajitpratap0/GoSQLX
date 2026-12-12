@@ -55,6 +55,10 @@ func (n *literalNormalizer) Visit(node ast.Node) (ast.Visitor, error) {
 func normalizeLegacy(sql string, dialect keywords.SQLDialect) (string, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments, and the token shapes stay
+	// those of the releases that stored fingerprints (see LegacyLexing).
+	tkz.KeepExecutableComments(true)
+	tkz.LegacyLexing(true)
 
 	if dialect != "" {
 		tkz.SetDialect(dialect)

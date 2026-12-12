@@ -72,10 +72,11 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		)
 	}
 
-	// TOP is a clause only in SQL Server and Snowflake. Other dialects
-	// have already rejected it above or treat it as an ordinary name.
+	// TOP is a clause only where Capabilities.SupportsTop is set (SQL Server,
+	// Snowflake, Redshift, ClickHouse). Other dialects have already rejected
+	// it above or treat it as an ordinary name.
 	var topClause *ast.TopClause
-	if p.dialect == string(keywords.DialectSQLServer) || p.dialect == string(keywords.DialectSnowflake) {
+	if p.Capabilities().SupportsTop {
 		if topClause, err = p.parseTopClause(); err != nil {
 			return nil, err
 		}
@@ -459,8 +460,9 @@ func (p *Parser) isNonTopDialect() bool {
 	return false
 }
 
-// parseTopClause parses SQL Server's TOP n [PERCENT] [WITH TIES] clause.
-// Returns nil when the current dialect is not SQL Server or TOP is absent.
+// parseTopClause parses the TOP n [PERCENT] [WITH TIES] clause of SQL Server,
+// Snowflake, Redshift and ClickHouse. Returns nil when the current dialect has
+// no TOP clause or TOP is absent.
 //
 // Note: "TOP" is detected via a string comparison rather than a dedicated token-type
 // constant because the lexer does not define a TokenTypeTOP - it tokenises TOP as a
@@ -472,8 +474,9 @@ func (p *Parser) parseTopClause() (*ast.TopClause, error) {
 		if !p.isUnquotedWord("TOP") {
 			return nil, nil
 		}
-	case string(keywords.DialectSnowflake):
-		// Snowflake TOP <n>; a column named top is left alone.
+	case string(keywords.DialectSnowflake), string(keywords.DialectRedshift), string(keywords.DialectClickHouse):
+		// Snowflake, Redshift and ClickHouse TOP <n>; a column named top is
+		// left alone.
 		if !p.isUnquotedWord("TOP") || p.peekToken().Token.Type != models.TokenTypeNumber {
 			return nil, nil
 		}
@@ -511,15 +514,22 @@ func (p *Parser) parseTopClause() (*ast.TopClause, error) {
 
 	topClause := &ast.TopClause{Count: countExpr, Parenthesized: hasParen}
 
+	// PERCENT is a SQL Server (and, as before, Snowflake) modifier. Redshift
+	// and ClickHouse take a plain row count: in ClickHouse "TOP 5 PERCENT a"
+	// is a column named PERCENT. WITH TIES is read by SQL Server, Snowflake
+	// and ClickHouse, not by Redshift.
+	takesPercent := p.dialect != string(keywords.DialectRedshift) && p.dialect != string(keywords.DialectClickHouse)
+	takesTies := p.dialect != string(keywords.DialectRedshift)
+
 	// Optional PERCENT
-	if p.isType(models.TokenTypePercent) ||
-		(p.currentToken.Token.Type == models.TokenTypeKeyword && equalsUpper(p.currentToken.Token.Value, "PERCENT")) {
+	if takesPercent && (p.isType(models.TokenTypePercent) ||
+		(p.currentToken.Token.Type == models.TokenTypeKeyword && equalsUpper(p.currentToken.Token.Value, "PERCENT"))) {
 		topClause.IsPercent = true
 		p.advance()
 	}
 
 	// Optional WITH TIES
-	if p.isType(models.TokenTypeWith) && p.peekToken().Token.Type == models.TokenTypeTies {
+	if takesTies && p.isType(models.TokenTypeWith) && p.peekToken().Token.Type == models.TokenTypeTies {
 		topClause.WithTies = true
 		p.advance() // Consume WITH
 		p.advance() // Consume TIES

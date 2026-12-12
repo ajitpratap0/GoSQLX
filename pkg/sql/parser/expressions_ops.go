@@ -135,11 +135,21 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 			return "<=>", 2, 1
 		}
 	case models.TokenTypeCustomBinaryOperator:
-		// PostgreSQL's distance operator. The capability flags the split:
-		// PostgreSQL and the permissive no-dialect default accept it, the
-		// generic dialect ("parse standard SQL only") rejects it.
-		if p.currentToken.Token.Value == "<->" && p.Capabilities().SupportsDistanceOp {
-			return "<->", 2, 1
+		switch v := p.currentToken.Token.Value; v {
+		case "<->", "<#>":
+			// PostgreSQL's distance operators (pg_trgm, pgvector's <-> and
+			// <#>). The capability flags the split: PostgreSQL and the
+			// permissive no-dialect default accept them, the generic dialect
+			// ("parse standard SQL only") rejects them.
+			if p.Capabilities().SupportsDistanceOp {
+				return v, 2, 1
+			}
+		case "@?", "!~~", "!~~*", "<<=", ">>=":
+			// PostgreSQL's jsonpath existence, NOT LIKE / NOT ILIKE and
+			// network containment operators. The tokenizer reads them only in
+			// the PostgreSQL dialect (and so in the no-dialect default); like
+			// the other "any other operator" forms they bind at level 2.
+			return v, 2, 1
 		}
 	}
 	return "", 0, 0
@@ -649,14 +659,14 @@ func (p *Parser) parseEscapeClause() (ast.Expression, error) {
 
 // combinedComparison reports a comparison operator the tokenizer may split
 // into several tokens that sits at the current token: the null-safe <=> of
-// MySQL and MariaDB (the tokens <= and >) and the == spelling of equality of
+// MySQL, MariaDB and ClickHouse (the tokens <= and >) and the == spelling of equality of
 // SQLite and ClickHouse. Other dialects have neither (PostgreSQL's <=> is
 // pgvector's distance operator, see bitwiseOperator). It returns the
 // operator text and the number of tokens, or n == 0.
 func (p *Parser) combinedComparison() (op string, n int) {
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeLtEq:
-		if p.isMySQLFamily() && p.peekTypeAt(1) == models.TokenTypeGt && p.nextAdjacent(1) {
+		if p.hasNullSafeEq() && p.peekTypeAt(1) == models.TokenTypeGt && p.nextAdjacent(1) {
 			return "<=>", 2
 		}
 	case models.TokenTypeEq:
@@ -664,7 +674,7 @@ func (p *Parser) combinedComparison() (op string, n int) {
 			return "==", 2
 		}
 	case models.TokenTypeSpaceship:
-		if p.isMySQLFamily() {
+		if p.hasNullSafeEq() {
 			return "<=>", 1
 		}
 	case models.TokenTypeDoubleEq:
@@ -673,6 +683,12 @@ func (p *Parser) combinedComparison() (op string, n int) {
 		}
 	}
 	return "", 0
+}
+
+// hasNullSafeEq reports whether the dialect has the null-safe equality
+// operator <=> (MySQL, MariaDB and ClickHouse).
+func (p *Parser) hasNullSafeEq() bool {
+	return p.isMySQLFamily() || p.IsClickHouse()
 }
 
 // hasDoubleEq reports whether the dialect spells equality == as well as =.

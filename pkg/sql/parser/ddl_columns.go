@@ -487,7 +487,7 @@ func (p *Parser) writeRawLeaf(buf *strings.Builder, tok models.Token, afterWord 
 	}
 
 	switch {
-	case tok.Quote == 'q' && tok.Type == models.TokenTypeSingleQuotedString:
+	case (tok.Quote == 'q' || tok.Quote == 'n') && tok.Type == models.TokenTypeSingleQuotedString:
 		// A normal doubled-quote literal has the same value and also passes
 		// the raw clause's conservative safety validation.
 		writeDelimitedToken(buf, val, '\'')

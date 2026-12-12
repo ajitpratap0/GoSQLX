@@ -1324,7 +1324,19 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	sb.WriteString(ast.TableRefPreAliasSQL(t, f.kw))
 	if t.Alias != "" && !ast.TableAliasFollowsClause(t) {
 		sb.WriteString(" ")
-		sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		switch {
+		case !ast.TableAliasNeedsAS(t.Alias, f.nq(t.AliasQuote)):
+			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		case f.opts.Dialect == "oracle":
+			// Oracle rejects AS before a table alias. It folds unquoted
+			// names to upper case, so the delimited upper-case spelling
+			// names the same alias without starting a PIVOT clause.
+			sb.WriteString(`"` + strings.ToUpper(t.Alias) + `"`)
+		default:
+			sb.WriteString(f.kw("AS"))
+			sb.WriteString(" ")
+			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		}
 		sb.WriteString(ast.TableColumnAliasesSQLWith(t, f.nq))
 	} else {
 		sb.WriteString(ast.TableRefSourceAliasSQLWith(t, f.nq))

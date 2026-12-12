@@ -146,6 +146,9 @@ type dialectProfile struct {
 	supportsBackslash           bool
 	supportsNestedBlockComments bool
 	hashComments                bool
+	// dashNeedsSpace is MySQL and MariaDB: "--" starts a comment only when
+	// whitespace, a control character or the end of the input follows.
+	dashNeedsSpace bool
 
 	// Procedural-script features (see splitter_proc.go).
 	tsql      bool // GO batches; IF/WHILE/LOOP are not delimited by END IF etc.
@@ -171,11 +174,11 @@ func profileForDialect(dialect string) dialectProfile {
 		// procedure bodies are delimited by $$ ... $$.
 		return dialectProfile{supportsDollarQuoting: true, bareDollarOnly: true}
 	case "mysql", "mariadb":
-		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true}
+		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true, dashNeedsSpace: true}
 	case "clickhouse":
 		return dialectProfile{supportsBackticks: true}
 	case "sqlserver", "mssql", "tsql":
-		return dialectProfile{supportsBrackets: true, tsql: true}
+		return dialectProfile{supportsBrackets: true, tsql: true, supportsNestedBlockComments: true}
 	case "oracle":
 		return dialectProfile{oracle: true}
 	default:
@@ -355,7 +358,8 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 			continue
 		}
 		switch {
-		case c == '-' && i+1 < len(src) && src[i+1] == '-':
+		case c == '-' && i+1 < len(src) && src[i+1] == '-' &&
+			(!p.dashNeedsSpace || i+2 >= len(src) || src[i+2] <= ' ' || src[i+2] == 0x7f):
 			inLine = true
 			i += 2
 

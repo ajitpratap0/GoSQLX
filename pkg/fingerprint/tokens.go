@@ -32,6 +32,10 @@ func putNormalBuffer(b *normalBuffer) {
 func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments, and the token shapes stay
+	// those of the releases that stored fingerprints (see LegacyLexing).
+	tkz.KeepExecutableComments(true)
+	tkz.LegacyLexing(true)
 	if opts.Dialect != "" {
 		tkz.SetDialect(opts.Dialect)
 	}

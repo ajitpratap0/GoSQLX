@@ -15,6 +15,7 @@
 package parser_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -229,6 +230,9 @@ func TestViewsSequencesAlter_Rejects(t *testing.T) {
 		{"sequence option without value", keywords.DialectMariaDB, "CREATE SEQUENCE s START WITH"},
 		{"sequence sign without number", keywords.DialectMariaDB, "CREATE SEQUENCE s START WITH -"},
 		{"mv log without on", keywords.DialectOracle, "CREATE MATERIALIZED VIEW LOG t"},
+		{"mv log without table", keywords.DialectOracle, "CREATE MATERIALIZED VIEW LOG ON"},
+		{"mv log outside oracle", keywords.DialectPostgreSQL, "CREATE MATERIALIZED VIEW log ON t AS SELECT 1"},
+		{"mv refresh start without expression", keywords.DialectOracle, "CREATE MATERIALIZED VIEW m REFRESH START WITH AS SELECT 1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -255,5 +259,26 @@ func TestViewsSequencesAlter_ExistingForms(t *testing.T) {
 	}
 	if op, ok := g.Operation.(*ast.AlterTableOperation); !ok || op.Type != ast.DropColumn {
 		t.Fatalf("generic DROP unused: op = %+v", g.Operation)
+	}
+}
+
+// TestViewsSequencesAlter_ClickHouseLogView pins that a ClickHouse view named
+// log with ON CLUSTER keeps its typed parse.
+func TestViewsSequencesAlter_ClickHouseLogView(t *testing.T) {
+	sql := "CREATE MATERIALIZED VIEW log ON CLUSTER c TO dst AS SELECT a FROM src"
+	if _, ok := parseOne(t, keywords.DialectClickHouse, sql).(*ast.CreateMaterializedViewStatement); !ok {
+		t.Fatal("want *ast.CreateMaterializedViewStatement")
+	}
+}
+
+// TestViewsSequencesAlter_ValuesViewErrorPosition pins that a rejected VALUES
+// view body reports a real position, not line 0, column 0.
+func TestViewsSequencesAlter_ValuesViewErrorPosition(t *testing.T) {
+	_, err := gosqlx.ParseWithDialect("CREATE VIEW v AS VALUES", keywords.DialectGeneric)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if strings.Contains(err.Error(), "line 0, column 0") {
+		t.Fatalf("unpositioned error: %v", err)
 	}
 }

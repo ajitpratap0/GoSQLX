@@ -100,7 +100,17 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		}
 		p.advance() // Consume VIEW
 		// Oracle: CREATE MATERIALIZED VIEW LOG ON table ... is kept as written.
-		if p.wordAt(0) == "LOG" && p.wordAt(1) == "ON" && modText == "" && !orAlter && !orReplace {
+		// ClickHouse names a view "log" with ON CLUSTER, so that spelling and
+		// every dialect without the statement keep the structured parse.
+		if p.wordAt(0) == "LOG" && p.wordAt(1) == "ON" && p.wordAt(2) != "CLUSTER" &&
+			p.alterDialect(dialectOracle) && modText == "" && !orAlter && !orReplace {
+			saved := p.currentPos
+			p.advance() // LOG
+			p.advance() // ON
+			if _, err := p.parseQualifiedName(); err != nil {
+				return nil, p.qualifiedNameError(err, "table name after ON")
+			}
+			p.seek(saved)
 			return p.parseVerbatimFrom(createIdx, "CREATE MATERIALIZED VIEW LOG")
 		}
 		if modText != "" || orAlter {

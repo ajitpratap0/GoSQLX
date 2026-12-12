@@ -100,8 +100,14 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 	if !p.isQueryStart() && !p.isType(models.TokenTypeValues) {
 		return nil, p.expectedError("SELECT")
 	}
+	isValues := p.isType(models.TokenTypeValues)
 	query, err := p.parseQueryExpression("SELECT")
 	if err != nil {
+		if isValues {
+			// The VALUES error carries its own position; wrapping it
+			// would replace the position with line 0, column 0.
+			return nil, err
+		}
 		return nil, goerrors.WrapError(
 			goerrors.ErrCodeInvalidSyntax,
 			"error parsing view query",

@@ -136,6 +136,11 @@ type StaticMemberExpression struct {
 	Member string
 	Args   []Expression
 	Pos    models.Location // Source position of the ::
+	// AsCast renders the call as CAST(Target AS Member(args)), the form
+	// releases before v1.19 wrote for it. Only legacy fingerprints set it, so
+	// stored fingerprints of such statements stay identical. Its arguments
+	// are then part of the type text and are not visited.
+	AsCast bool
 }
 
 func (s *StaticMemberExpression) expressionNode()     {}
@@ -143,6 +148,9 @@ func (s StaticMemberExpression) TokenLiteral() string { return "::" }
 
 // Children returns the target and the arguments.
 func (s StaticMemberExpression) Children() []Node {
+	if s.AsCast {
+		return nil
+	}
 	nodes := make([]Node, 0, 1+len(s.Args))
 	if s.Target != nil {
 		nodes = append(nodes, s.Target)
@@ -168,6 +176,21 @@ func (s *StaticMemberExpression) SQL() string {
 
 func (s *StaticMemberExpression) writeSQL(buf *bytes.Buffer) {
 	if s == nil {
+		return
+	}
+	if s.AsCast {
+		buf.WriteString("CAST(")
+		writeExpr(buf, s.Target)
+		buf.WriteString(" AS ")
+		writeSafeIdentifier(buf, s.Member)
+		buf.WriteByte('(')
+		for i, a := range s.Args {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			writeExpr(buf, a)
+		}
+		buf.WriteString("))")
 		return
 	}
 	writeExpr(buf, s.Target)

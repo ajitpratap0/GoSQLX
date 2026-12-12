@@ -225,7 +225,7 @@ realworld/snowflake/01_app_crud.sql 22 c607048512000d83 43fd219f592853f6 de18915
 realworld/snowflake/02_reporting.sql 27 ed8229be89d5c8ef = = = 9d479d9f04b35c48 fb6af671fbd84a62 160b91943ddc13cc ed8229be89d5c8ef =
 realworld/snowflake/03_ddl_migrations.sql 37 cbe9eb1eb0de7df2 = = = = = = = =
 realworld/snowflake/04_window_analytics.sql 18 2f04b2340853609a 1d08d8528c04041f 2f04b2340853609a = cdf4d1c66e37b00b 2f04b2340853609a = = 1d08d8528c04041f
-realworld/snowflake/05_dialect_specific.sql 51 f663e93a73f78958 243822222980d256 5e4783d2bfe0bbf9 b5b336cd7a1590a9 268a7f146cdf5660 f3ceac9cd6aceca7 ae8bd485dbf53436 2b4b65f83219f0d6 05e4aed862dd8996
+realworld/snowflake/05_dialect_specific.sql 51 f663e93a73f78958 243822222980d256 5e4783d2bfe0bbf9 b5b336cd7a1590a9 268a7f146cdf5660 f3ceac9cd6aceca7 ae8bd485dbf53436 fb5cb03ef3ab660d 05e4aed862dd8996
 realworld/snowflake/06_etl_merge.sql 36 fec44f26a3e7af51 = = = = = = = =
 realworld/snowflake/07_admin.sql 53 16cdb8b42bd1888a = = = 50ffba2944afaff8 2c250432bc7f03b1 16cdb8b42bd1888a = =
 realworld/snowflake/08_pivot_match.sql 23 7c9f1874a9ecd7d7 = = = = = = = =

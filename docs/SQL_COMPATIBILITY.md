@@ -462,8 +462,8 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **PRIOR operator** | ✅ Full | ✅ Full | 90% | Reference parent row in CONNECT BY |
 | **NOCYCLE** | ✅ Full | ✅ Full | 85% | Prevent infinite loops in cyclic graphs |
 | **Dynamic-column values** | ✅ Full | ✅ Full | — | `COLUMN_CREATE('a', 1, 'b', 'x' AS CHAR)`, `COLUMN_ADD(d, 'a', 1 AS INTEGER)`, `COLUMN_GET(d, 'a' AS CHAR)`; the `AS type` is kept |
-| **PREVIOUS VALUE FOR** | ✅ Full | ✅ Full | — | `PREVIOUS VALUE FOR seq` (`NextValueForExpression.Previous`); a column named `previous` stays an identifier |
-| **ODBC escapes** | ✅ Full | ✅ Full | — | `{d '...'}`, `{t '...'}`, `{ts '...'}`, `{fn NOW()}` (MySQL and MariaDB) |
+| **PREVIOUS VALUE FOR** | ✅ Full | ✅ Full | — | `PREVIOUS VALUE FOR seq` (`NextValueForExpression.Previous`); a column named `previous` stays an identifier. Parse and format only: `transpile` refuses it for other targets |
+| **ODBC escapes** | ✅ Full | ✅ Full | — | `{d '...'}`, `{t '...'}`, `{ts '...'}`, `{fn NOW()}` (MySQL and MariaDB). Parse and format only: `transpile` refuses them for other targets |
 
 ### SQL Server-Specific Features
 
@@ -474,7 +474,7 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **CROSS/OUTER APPLY** | ✅ Full | 🔧 Syntax | 10% | Keywords reserved, no parsing logic |
 | **HierarchyID** | ✅ Full | 🔧 Syntax | 20% | Data type recognition |
 | **T-SQL functions** | ✅ Full | ⚠️ Partial | 40% | Subset of T-SQL functions |
-| **Static and method calls** | ✅ Full | ✅ Full | — | `geography::Point(1, 2, 4326).STDistance(g)`, `@x.value('(/a)[1]', 'int')`, `CAST(x AS xml).value(...)` are written back as they were; `type::Member(args)` is no longer rewritten to a `CAST` |
+| **Static and method calls** | ✅ Full | ✅ Full | — | `geography::Point(1, 2, 4326).STDistance(g)`, `@x.value('(/a)[1]', 'int')`, `CAST(x AS xml).value(...)` are written back as they were; `type::Member(args)` is no longer rewritten to a `CAST`. Parse and format only: `transpile` refuses it for other targets |
 | **$PARTITION, TOP (subquery)** | ✅ Full | ✅ Full | — | `$PARTITION.pf(x)` and `TOP (SELECT ...)` |
 
 ### Oracle-Specific Features

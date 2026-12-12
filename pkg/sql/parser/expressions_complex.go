@@ -244,19 +244,18 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 	isCall := p.isType(models.TokenTypeLParen) &&
 		(p.dialect == string(keywords.DialectMySQL) || p.dialect == string(keywords.DialectMariaDB))
 
-	// Unquoted value: INTERVAL <expr> <unit>
-	valueStart := p.currentPos
-	value, err := p.parseUnaryOperand()
+	// Unquoted value: INTERVAL <expr> <unit>. MySQL, MariaDB and ClickHouse
+	// accept an arithmetic expression (INTERVAL 1 + 1 HOUR); the operand is
+	// parsed exactly once so nested INTERVALs stay linear.
+	var value ast.Expression
+	var err error
+	if !isCall && p.intervalAcceptsExpression() {
+		value, err = p.parseAdditiveExpression()
+	} else {
+		value, err = p.parseUnaryOperand()
+	}
 	if err != nil {
 		return nil, err
-	}
-	if !isCall && p.intervalUnit() == "" && p.isIntervalOperandOperator() {
-		// INTERVAL 1 + 1 HOUR: the value is an arithmetic expression, so it
-		// extends up to the unit.
-		p.seek(valueStart)
-		if value, err = p.parseAdditiveExpression(); err != nil {
-			return nil, err
-		}
 	}
 	if unit := p.intervalUnit(); unit != "" {
 		p.advance() // Consume the unit
@@ -287,12 +286,11 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 	).WithHint("Use INTERVAL '1 day' or INTERVAL 1 DAY syntax")
 }
 
-// isIntervalOperandOperator reports whether the current token is a binary
-// arithmetic operator that continues the value of INTERVAL <expr> <unit>.
-func (p *Parser) isIntervalOperandOperator() bool {
-	switch p.currentToken.Token.Type {
-	case models.TokenTypePlus, models.TokenTypeMinus, models.TokenTypeMul, models.TokenTypeAsterisk,
-		models.TokenTypeDiv, models.TokenTypeMod:
+// intervalAcceptsExpression reports whether the dialect allows an arbitrary
+// arithmetic expression as the value of INTERVAL <expr> <unit>.
+func (p *Parser) intervalAcceptsExpression() bool {
+	switch p.dialect {
+	case string(keywords.DialectMySQL), string(keywords.DialectMariaDB), string(keywords.DialectClickHouse):
 		return true
 	}
 	return false

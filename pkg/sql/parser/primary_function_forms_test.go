@@ -17,11 +17,13 @@ package parser_test
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
 
 // squash upper-cases s and drops all white space, so two renderings compare
@@ -202,5 +204,59 @@ func TestPrimaryFunctionFormsRejected(t *testing.T) {
 				t.Fatalf("expected a parse error for %q (%s)", tt.sql, tt.dialect)
 			}
 		})
+	}
+}
+
+// TestIntervalExpressionNestingIsLinear guards against re-parsing the operand
+// of INTERVAL <expr> <unit> at every nesting level.
+func TestIntervalExpressionNestingIsLinear(t *testing.T) {
+	q := "1"
+	for i := 0; i < 60; i++ {
+		q = "INTERVAL (" + q + ") + 1 DAY"
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = parser.ParseWithDialect("SELECT "+q, keywords.DialectClickHouse)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("nested INTERVAL parse is not linear")
+	}
+}
+
+// TestIntervalExpressionIsDialectGated: arithmetic INTERVAL operands are a
+// MySQL, MariaDB and ClickHouse form only.
+func TestIntervalExpressionIsDialectGated(t *testing.T) {
+	const sql = "SELECT INTERVAL 1 + 1 HOUR"
+	for _, d := range []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectClickHouse} {
+		if _, err := parser.ParseWithDialect(sql, d); err != nil {
+			t.Errorf("%s: %v", d, err)
+		}
+	}
+	if _, err := parser.ParseWithDialect(sql, keywords.DialectPostgreSQL); err == nil {
+		t.Error("postgresql accepted INTERVAL 1 + 1 HOUR")
+	}
+}
+
+// TestClickHouseChainedTupleElements: the lexer reads 2.1 in tuple(..).2.1 as
+// one number; each part is its own element access.
+func TestClickHouseChainedTupleElements(t *testing.T) {
+	tree, err := parser.ParseWithDialect("SELECT tuple(1, (2, 3)).2.1", keywords.DialectClickHouse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ast.ReleaseAST(tree)
+	sel, ok := tree.Statements[0].(*ast.SelectStatement)
+	if !ok {
+		t.Fatalf("got %T", tree.Statements[0])
+	}
+	outer, ok := sel.Columns[0].(*ast.FieldAccessExpression)
+	if !ok || outer.Field != "1" {
+		t.Fatalf("outer access: %#v", sel.Columns[0])
+	}
+	if inner, ok := outer.Expr.(*ast.FieldAccessExpression); !ok || inner.Field != "2" {
+		t.Fatalf("inner access: %#v", outer.Expr)
 	}
 }

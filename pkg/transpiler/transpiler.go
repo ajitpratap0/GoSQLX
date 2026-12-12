@@ -36,6 +36,7 @@ package transpiler
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -100,7 +101,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// bytes: parser.MaxRecursionDepth is 100. U& is caught by '&'; <-, =>,
 		// and := are conservative pairs; W7-05 owns pruning. This list mirrors
 		// pkg/sql/ast/retarget_operators.go and retarget_bitwise.go.
-		if !prefilter || src.ops {
+		if !prefilter || src.ops || src.forms {
 			if err := retargetOperators(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", err)
 			}
@@ -139,7 +140,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 
 // sourceFeatures records possible source constructs; ops indicates an operator,
 // literal or nesting that ast.RetargetOperators rewrites or refuses.
-type sourceFeatures struct{ pipe, quote, nonASCII, typeDelim, ops bool }
+type sourceFeatures struct{ pipe, quote, nonASCII, typeDelim, ops, forms bool }
 
 const (
 	srcPipe uint8 = 1 << iota
@@ -209,5 +210,63 @@ func scanSource(sql string) sourceFeatures {
 		nonASCII:  acc&srcNonASCII != 0,
 		typeDelim: acc&srcTypeDelim != 0,
 		ops:       acc&srcOps != 0,
+		forms:     hasEngineFormWord(sql),
 	}
+}
+
+// hasEngineFormWord reports whether sql may contain an engine-specific
+// expression form that ast.RetargetOperators refuses for targets without it
+// (ast/retarget_forms.go): a keyword of those forms, or a ')' followed by '.'
+// (member access on a call result), or '::' (SQL Server static member). False
+// positives only cost a walk.
+func hasEngineFormWord(sql string) bool {
+	start := -1
+	for i := 0; i <= len(sql); i++ {
+		var c byte
+		if i < len(sql) {
+			c = sql[i]
+		}
+		word := c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if word {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			if isEngineFormWord(sql[start:i]) {
+				return true
+			}
+			start = -1
+		}
+		if i+1 < len(sql) && (c == ')' && sql[i+1] == '.' || c == ':' && sql[i+1] == ':') {
+			return true
+		}
+	}
+	return false
+}
+
+func isEngineFormWord(w string) bool {
+	switch len(w) {
+	case 4:
+		return strings.EqualFold(w, "ZONE") || strings.EqualFold(w, "JSON")
+	case 5:
+		return strings.EqualFold(w, "LOCAL") || strings.EqualFold(w, "TREAT") || strings.EqualFold(w, "EMPTY")
+	case 6:
+		return strings.EqualFold(w, "PRETTY")
+	case 7:
+		return strings.EqualFold(w, "WRAPPER")
+	case 8:
+		return strings.EqualFold(w, "INTERVAL") || strings.EqualFold(w, "PREVIOUS") || strings.EqualFold(w, "SIMILAR")
+	case 9:
+		return strings.EqualFold(w, "RETURNING")
+	case 10:
+		return strings.EqualFold(w, "JSON_VALUE") || strings.EqualFold(w, "JSON_QUERY")
+	case 13:
+		return strings.EqualFold(w, "JSON_ARRAYAGG")
+	case 14:
+		return strings.EqualFold(w, "JSON_OBJECTAGG") || strings.EqualFold(w, "JSON_SERIALIZE") ||
+			strings.EqualFold(w, "JSON_TRANSFORM")
+	}
+	return false
 }

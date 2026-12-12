@@ -358,6 +358,11 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 			return nil, nil
 		}
 		return r.rewritePGPrefix(x)
+	case *TypedLiteral, *IntervalExpression, *FieldAccessExpression, *StaticMemberExpression,
+		*AtTimeZoneExpression, *JSONPredicate, *NextValueForExpression, *FunctionCall:
+		if r.from != r.to {
+			return nil, r.checkEngineForm(e)
+		}
 	case *LiteralValue:
 		if x != nil && r.from == "sqlserver" && r.to != r.from && isMoneyLiteral(x) {
 			return nil, fmt.Errorf("the SQL Server money literal %v has no equivalent in %s", x.Value, r.target())
@@ -371,7 +376,7 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 			return nil, fmt.Errorf("the ODBC escape sequence {%s ...} has no equivalent in %s", x.Kind, r.target())
 		}
 	case *ObjectLiteral:
-		if x != nil && r.to != "snowflake" && r.to != "clickhouse" {
+		if x != nil && r.to != "snowflake" {
 			return nil, fmt.Errorf("the Snowflake object constant {...} has no equivalent in %s", r.target())
 		}
 	}

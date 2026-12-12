@@ -135,12 +135,21 @@ func (p *Parser) isTupleElementAccess() bool {
 	if next.Type != models.TokenTypeNumber || next.Value == "" {
 		return false
 	}
+	// The lexer reads the 2.1 of tuple(..).2.1 as one number: each dot-separated
+	// run of digits is a further element access.
+	prevDot := true
 	for i := 0; i < len(next.Value); i++ {
-		if next.Value[i] < '0' || next.Value[i] > '9' {
+		c := next.Value[i]
+		switch {
+		case c >= '0' && c <= '9':
+			prevDot = false
+		case c == '.' && !prevDot:
+			prevDot = true
+		default:
 			return false
 		}
 	}
-	return true
+	return !prevDot
 }
 
 // isSQLServerMethodCall reports whether the current '.' starts a SQL Server
@@ -199,8 +208,10 @@ func (p *Parser) parseCallResultAccess(expr ast.Expression) (ast.Expression, err
 		case p.isTupleElementAccess() && isCallResult(expr, false):
 			pos := p.currentLocation()
 			p.advance() // Consume .
-			expr = &ast.FieldAccessExpression{Expr: expr, Field: p.currentToken.Token.Value, Bare: true, Pos: pos}
-			p.advance() // Consume the element number
+			for _, elem := range strings.Split(p.currentToken.Token.Value, ".") {
+				expr = &ast.FieldAccessExpression{Expr: expr, Field: elem, Bare: true, Pos: pos}
+			}
+			p.advance() // Consume the element number(s)
 		case p.isSQLServerMethodCall() && isCallResult(expr, true), p.isOracleMethodCall(expr):
 			call, err := p.parseMethodCall(expr, true)
 			if err != nil {

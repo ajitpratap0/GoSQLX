@@ -17,6 +17,8 @@ package cmd
 import (
 	"strings"
 	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 )
 
 // TestFormatSQL_Describe checks that DESCRIBE / DESC statements, with and
@@ -100,5 +102,41 @@ func TestFormatSQL_DelimiterScripts(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A statement ending in a line comment must not have its terminator written
+// inside the comment.
+func TestFormatSQL_DelimiterScriptTrailingLineComment(t *testing.T) {
+	for _, tc := range []struct{ name, in string }{
+		{"semicolon", "DELIMITER ;\nselect 1 -- trailing\n;select 2"},
+		{"slashes", "DELIMITER //\nselect 1 -- trailing\n//"},
+		{"hash", "DELIMITER $$\nselect 1 # trailing\n$$"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := formatWith(tc.in, CLIFormatterOptions{Uppercase: true, Dialect: "mysql"})
+			if err != nil {
+				t.Fatalf("format: %v", err)
+			}
+			for _, line := range strings.Split(out, "\n") {
+				if (strings.Contains(line, "-- trailing") || strings.Contains(line, "# trailing")) &&
+					(strings.HasSuffix(line, ";") || strings.HasSuffix(line, "//") || strings.HasSuffix(line, "$$")) {
+					t.Fatalf("terminator inside comment: %q", out)
+				}
+			}
+			// The output splits into the same statements as the input.
+			count := func(sql string) int {
+				n := 0
+				for _, part := range gosqlx.SplitScript(sql, "mysql") {
+					if !part.Directive {
+						n++
+					}
+				}
+				return n
+			}
+			if count(tc.in) != count(out) {
+				t.Fatalf("statement count changed %d -> %d:\n%s", count(tc.in), count(out), out)
+			}
+		})
 	}
 }

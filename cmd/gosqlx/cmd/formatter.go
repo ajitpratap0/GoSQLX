@@ -275,7 +275,7 @@ func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err 
 			continue
 		}
 		stmt := strings.TrimSpace(part.Text)
-		formatted, ferr := f.formatSQLUnit(stmt)
+		formatted, hasStatementText, ferr := f.formatSQLUnitInfo(stmt)
 		if ferr != nil {
 			return "", true, ferr
 		}
@@ -283,7 +283,7 @@ func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err 
 		if formatted == "" {
 			continue
 		}
-		if !f.hasStatementText(stmt) {
+		if !hasStatementText {
 			// Comments only: nothing to terminate.
 			sb.WriteString(formatted)
 			sb.WriteString("\n")
@@ -293,6 +293,10 @@ func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err 
 			formatted = strings.TrimSuffix(formatted, ";")
 		}
 		sb.WriteString(formatted)
+		if endsInLineComment(formatted, f.Opts.Dialect) {
+			// A terminator on the same line would be swallowed by the comment.
+			sb.WriteString("\n")
+		}
 		if part.Terminator != ";" || !strings.HasSuffix(formatted, ";") {
 			sb.WriteString(part.Terminator)
 		}
@@ -301,40 +305,29 @@ func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err 
 	return sb.String(), true, nil
 }
 
-// hasStatementText reports whether sql holds anything besides whitespace and
-// comments.
-func (f *Formatter) hasStatementText(sql string) bool {
-	tkz, release, err := tokenizerForDialect(f.Opts.Dialect)
-	if err != nil {
-		return true
-	}
-	defer release()
-	tokens, err := tkz.TokenizeString(sql)
-	return err != nil || hasStatementTokens(tokens)
-}
-
-// formatSQLUnit formats one self-contained piece of SQL.
-func (f *Formatter) formatSQLUnit(sql string) (string, error) {
+// formatSQLUnitInfo formats one self-contained piece of SQL. The bool reports
+// whether the text holds anything besides whitespace and comments.
+func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 	// Acquire a tokenizer for the configured dialect (pooled for the default)
 	tkz, releaseTkz, err := tokenizerForDialect(f.Opts.Dialect)
 	if err != nil {
-		return "", fmt.Errorf("tokenizer setup failed: %w", err)
+		return "", true, fmt.Errorf("tokenizer setup failed: %w", err)
 	}
 	defer releaseTkz()
 
 	// Tokenize the SQL
 	tokens, err := tkz.TokenizeString(sql)
 	if err != nil {
-		return "", fmt.Errorf("tokenization failed: %w", err)
+		return "", true, fmt.Errorf("tokenization failed: %w", err)
 	}
 
 	if len(tokens) == 0 {
-		return "", nil
+		return "", false, nil
 	}
 	if !hasStatementTokens(tokens) {
 		// Whitespace or comments only: there is nothing to format, and the
 		// text is returned untouched rather than reported as a syntax error.
-		return sql, nil
+		return sql, false, nil
 	}
 	comments := tkz.Comments
 
@@ -348,7 +341,7 @@ func (f *Formatter) formatSQLUnit(sql string) (string, error) {
 	}
 	if err != nil {
 		// Parser failed, no AST to release
-		return "", fmt.Errorf("parsing failed: %w", err)
+		return "", true, fmt.Errorf("parsing failed: %w", err)
 	}
 
 	// CRITICAL: Always release AST, even on formatting errors
@@ -357,7 +350,7 @@ func (f *Formatter) formatSQLUnit(sql string) (string, error) {
 	}()
 
 	if err := checkFormattable(parsedAST, tokens, f.Opts.Dialect); err != nil {
-		return "", err
+		return "", true, err
 	}
 
 	// Configure formatter options
@@ -383,7 +376,7 @@ func (f *Formatter) formatSQLUnit(sql string) (string, error) {
 		formatted, err = formatter.FormatWithComments(parsedAST, tokens, comments)
 	}
 	if err != nil {
-		return "", fmt.Errorf("render: %w (input left unchanged)", err)
+		return "", true, fmt.Errorf("render: %w (input left unchanged)", err)
 	}
 
 	// Refuse output that fails verifyFormattedSQL, so format, format -i and
@@ -402,20 +395,42 @@ func (f *Formatter) formatSQLUnit(sql string) (string, error) {
 			verifyText, err = NewSQLFormatter(upperOpts).Format(parsedAST)
 		}
 		if err != nil {
-			return "", fmt.Errorf("render for verification: %w", err)
+			return "", true, fmt.Errorf("render for verification: %w", err)
 		}
 	}
 	// verifyFormattedSQL errors are self-describing; callers add the
 	// "formatting failed" prefix.
 	if err := verifyFormattedSQL(parsedAST, tokens, verifyText, f.Opts.Dialect); err != nil {
-		return "", err
+		return "", true, err
 	}
 	// Comments are not part of the AST, so verify them on the real output.
 	if err := verifyComments(comments, formatted, f.Opts.Dialect); err != nil {
-		return "", err
+		return "", true, err
 	}
 
-	return formatted, nil
+	return formatted, true, nil
+}
+
+// formatSQLUnit formats one self-contained piece of SQL.
+func (f *Formatter) formatSQLUnit(sql string) (string, error) {
+	out, _, err := f.formatSQLUnitInfo(sql)
+	return out, err
+}
+
+// endsInLineComment reports whether the last line of s ends in a -- or #
+// comment, which would swallow anything written after it on that line.
+func endsInLineComment(s, dialect string) bool {
+	tkz, release, err := tokenizerForDialect(dialect)
+	if err != nil {
+		return false
+	}
+	defer release()
+	if _, err := tkz.TokenizeString(s); err != nil || len(tkz.Comments) == 0 {
+		return false
+	}
+	last := tkz.Comments[len(tkz.Comments)-1]
+	return last.Style == models.LineComment &&
+		strings.HasSuffix(strings.TrimRight(s, " \t\r\n"), strings.TrimRight(last.Text, " \t\r\n"))
 }
 
 // formatMetadataAST retains source spelling and client execute lines that the

@@ -139,6 +139,7 @@ func SplitScript(sql, dialect string) []ScriptPart {
 // the state machine by value-ish (read-only) pointer.
 type dialectProfile struct {
 	supportsDollarQuoting       bool
+	bareDollarOnly              bool // only $$ ... $$ (no $tag$); $ may appear inside identifiers
 	supportsBackticks           bool
 	supportsBrackets            bool
 	supportsEStrings            bool
@@ -168,7 +169,7 @@ func profileForDialect(dialect string) dialectProfile {
 	case "snowflake", "redshift":
 		// Snowflake JavaScript/SQL procedure bodies and Redshift stored
 		// procedure bodies are delimited by $$ ... $$.
-		return dialectProfile{supportsDollarQuoting: true}
+		return dialectProfile{supportsDollarQuoting: true, bareDollarOnly: true}
 	case "mysql", "mariadb":
 		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true}
 	case "clickhouse":
@@ -408,6 +409,10 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 			i++
 
 		case p.supportsDollarQuoting && c == '$':
+			if p.bareDollarOnly && !bareDollarOpens(src, i) {
+				i++
+				continue
+			}
 			if tag, ok := readDollarTag(src, i); ok {
 				dollarTag = tag
 				i += len(tag)
@@ -497,6 +502,16 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 		out = append(out, src[start:])
 	}
 	return out, open
+}
+
+// bareDollarOpens reports whether the '$' at src[i] opens a bare $$ quote:
+// it must be a doubled '$' that does not continue an identifier (Snowflake
+// allows '$' inside identifiers such as a$b$c).
+func bareDollarOpens(src string, i int) bool {
+	if i+1 >= len(src) || src[i+1] != '$' {
+		return false
+	}
+	return i == 0 || !(isWordByte(src[i-1]) || src[i-1] == '$')
 }
 
 // readDollarTag attempts to read a PostgreSQL dollar-quote opener starting at

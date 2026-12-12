@@ -53,3 +53,18 @@ func TestParseReaderMultiple_SnowflakeDollarBody(t *testing.T) {
 		t.Fatalf("got %d trees, want 2", len(trees))
 	}
 }
+
+// Snowflake and Redshift have only bare $$ quoting; '$' may appear inside
+// identifiers and $tag$ is not a quote opener.
+func TestSplitStatements_SnowflakeDollarInIdentifiers(t *testing.T) {
+	for _, d := range []string{"snowflake", "redshift"} {
+		for sql, want := range map[string]int{
+			"SELECT a$b$c FROM t; SELECT 2":       2,
+			"SELECT $a$ x ; $a$ FROM t; SELECT 2": 3,
+		} {
+			if got := SplitStatements(sql, d); len(got) != want {
+				t.Errorf("%s: SplitStatements(%q) = %q, want %d statements", d, sql, got, want)
+			}
+		}
+	}
+}

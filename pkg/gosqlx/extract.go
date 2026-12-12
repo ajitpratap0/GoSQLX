@@ -655,12 +655,34 @@ func (c *metadataCollector) enterWith(w *ast.WithClause) {
 			sc.bound = append(sc.bound, cte.Name)
 			continue
 		}
-		if !w.Recursive {
+		if w.Recursive {
+			c.collectFromNode(cte, nil)
+			continue
+		}
+		// The name enters scope before the body only when the body can
+		// recurse; otherwise it is visible from the next CTE on.
+		recurse := selfReferenceMayRecurse(cte)
+		if recurse {
 			sc := c.stacks()
 			sc.cte = append(sc.cte, cte.Name)
 		}
 		c.collectFromNode(cte, nil)
+		if !recurse {
+			sc := c.stacks()
+			sc.cte = append(sc.cte, cte.Name)
+		}
 	}
+}
+
+// selfReferenceMayRecurse reports whether a CTE written without RECURSIVE can
+// still refer to itself. Oracle, SQL Server and SQLite recurse without the
+// keyword, but a recursive CTE always combines an anchor and a recursive member
+// with a set operation. A plain SELECT body naming its own CTE therefore reads a
+// base table of that name, as in PostgreSQL and MySQL
+// (WITH o AS (SELECT * FROM o WHERE x > 1) ...).
+func selfReferenceMayRecurse(cte *ast.CommonTableExpr) bool {
+	_, ok := cte.Statement.(*ast.SetOperation)
+	return ok
 }
 
 // leftmostWith returns the WITH clause that scopes over a whole set operation:
@@ -728,8 +750,23 @@ func keywordArgument(fc *ast.FunctionCall, arg ast.Expression) bool {
 	if !ok || id.Table != "" || id.Quoted || id.Quotes != 0 || id.QuoteStyle != 0 {
 		return false
 	}
-	return dateParts.has(id.Name) && datePartFunctions.has(fc.Name)
+	if dateParts.has(id.Name) && datePartFunctions.has(fc.Name) {
+		return true
+	}
+	// SQL Server CONVERT(INT, x) and TRY_CONVERT(INT, x) lead with a type name.
+	// The MySQL form CONVERT(x, type) leads with the value, so only a bare type
+	// keyword in first position is skipped.
+	return len(fc.Arguments) > 0 && fc.Arguments[0] == arg && convertTypeNames.has(id.Name) &&
+		(strings.EqualFold(fc.Name, "CONVERT") || strings.EqualFold(fc.Name, "TRY_CONVERT"))
 }
+
+// convertTypeNames are the data type keywords that can lead a T-SQL CONVERT.
+var convertTypeNames = newFoldSet(
+	"INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "BIT", "FLOAT", "REAL",
+	"DECIMAL", "NUMERIC", "MONEY", "SMALLMONEY", "DATE", "TIME", "DATETIME",
+	"DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET", "CHAR", "VARCHAR", "NCHAR",
+	"NVARCHAR", "TEXT", "NTEXT", "BINARY", "VARBINARY", "UNIQUEIDENTIFIER", "XML",
+)
 
 // isTableKeyword reports whether a function call is the TABLE(...) collection
 // operator of Oracle and Snowflake rather than a function of that name.

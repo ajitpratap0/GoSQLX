@@ -150,6 +150,10 @@ func TestExtractMetadata_CTENamesAreNotTables(t *testing.T) {
 			[]string{"dst", "src"}, []string{"a"}, nil},
 		{"delete using CTE", keywords.DialectPostgreSQL, "WITH old AS (SELECT id FROM log) DELETE FROM t USING old WHERE t.id = old.id",
 			[]string{"log", "t"}, []string{"id"}, nil},
+		{"non-recursive CTE reads the base table of its name", mysql, "WITH o AS (SELECT * FROM o WHERE x > 1) SELECT * FROM o",
+			[]string{"o"}, []string{"x"}, nil},
+		{"plain SELECT CTE naming itself", ansi, "WITH t AS (SELECT a FROM t) SELECT a FROM t",
+			[]string{"t"}, []string{"a"}, nil},
 		{"clickhouse scalar WITH", keywords.DialectClickHouse, "WITH 1 AS x SELECT x + a FROM t",
 			[]string{"t"}, []string{"a"}, nil},
 	})
@@ -219,6 +223,8 @@ func TestExtractMetadata_KeywordsAreNotColumns(t *testing.T) {
 			[]string{"t"}, []string{"d"}, []string{"DATE_TRUNC"}},
 		{"unit name outside a date function is a column", pg, "SELECT day FROM t WHERE coalesce(day, 1) > 0",
 			[]string{"t"}, []string{"day"}, []string{"coalesce"}},
+		{"CONVERT leading type", tsql, "SELECT CONVERT(INT, x), TRY_CONVERT(DATE, y) FROM t",
+			[]string{"t"}, []string{"x", "y"}, []string{"CONVERT", "TRY_CONVERT"}},
 		{"CAST type and EXTRACT field", pg, "SELECT CAST(a AS INT), EXTRACT(YEAR FROM d) FROM t",
 			[]string{"t"}, []string{"a", "d"}, nil},
 	})

@@ -440,7 +440,7 @@ func runSecurityScan(sql string, filename string, outWriter io.Writer) int {
 	}
 	defer ast.ReleaseAST(tree)
 	scanner := sqlsecurity.NewScanner()
-	result := mergeSecurityFindings(scanner.Scan(tree), scanner.ScanSQL(sql))
+	result := mergeSecurityFindings(scanner.ScanSQL(sql), scanner.Scan(tree))
 	for _, f := range result.Findings {
 		fmt.Fprintf(outWriter, "  [%s] %s:%d:%d - %s (%s)\n",
 			f.Severity, filename, f.Line, f.Column, f.Description, f.Pattern)

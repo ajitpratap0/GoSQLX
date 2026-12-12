@@ -1,0 +1,738 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package security
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+)
+
+// add appends a finding at pos when it meets the severity threshold.
+func (s *Scanner) add(result *ScanResult, f Finding, pos models.Location) {
+	if !s.shouldInclude(f.Severity) {
+		return
+	}
+	f.Line, f.Column = pos.Line, pos.Column
+	result.Findings = append(result.Findings, f)
+}
+
+// scanTableReference checks a function-call table reference such as
+// ClickHouse FROM url(...) or PostgreSQL FROM generate_series(...): the
+// function name is checked against the out-of-band table functions. A call
+// whose first argument is a string literal names a fixed location and is not a
+// finding; a concatenation, parameter or column makes the location dynamic.
+// Inspect separately visits the FunctionCall and its arguments.
+func (s *Scanner) scanTableReference(ref *ast.TableReference, at models.Location, result *ScanResult) {
+	if ref == nil || ref.TableFunc == nil {
+		return
+	}
+	if risk, found := outOfBandTableFuncNames[strings.ToUpper(ref.TableFunc.Name)]; found {
+		if args := ref.TableFunc.Arguments; len(args) > 0 && literalFixedFuncs[strings.ToLower(ref.TableFunc.Name)] {
+			if lit, ok := unwrapParens(args[0]).(*ast.LiteralValue); ok && strings.EqualFold(lit.Type, "string") {
+				return
+			}
+		}
+		pos := ref.TableFunc.Pos
+		if pos.Line == 0 {
+			pos = at
+		}
+		s.add(result, Finding{
+			Severity:    SeverityCritical,
+			Pattern:     PatternOutOfBand,
+			Description: "Out-of-band table function with a non-literal argument: " + ref.TableFunc.Name,
+			Risk:        risk,
+			Suggestion:  "Block table functions that reach files, URLs or other servers, or use an allowlist",
+		}, pos)
+	}
+}
+
+// astConst converts an expression into a constant operand.
+func astConst(e ast.Expression) (constVal, bool) {
+	switch n := unwrapParens(e).(type) {
+	case *ast.LiteralValue:
+		if n == nil {
+			return constVal{}, false
+		}
+		text := fmt.Sprint(n.Value)
+		switch strings.ToLower(n.Type) {
+		case "int", "integer", "float", "decimal", "number", "numeric", "real":
+			f, ok := parseNumber(text)
+			return constVal{kind: ckNum, num: f}, ok
+		case "bool", "boolean":
+			if strings.EqualFold(text, "true") {
+				return constVal{kind: ckNum, num: 1}, true
+			}
+			return constVal{kind: ckNum, num: 0}, true
+		case "string":
+			return constVal{kind: ckStr, str: text}, true
+		case "null":
+			return constVal{kind: ckNull}, true
+		}
+	case *ast.UnaryExpression:
+		if n == nil || n.Operator != ast.Minus && n.Operator != ast.Plus {
+			return constVal{}, false
+		}
+		c, ok := astConst(n.Expr)
+		if !ok || c.kind != ckNum {
+			return constVal{}, false
+		}
+		if n.Operator == ast.Minus {
+			c.num = -c.num
+		}
+		return c, true
+	case *ast.BinaryExpression:
+		if n == nil {
+			return constVal{}, false
+		}
+		switch n.Operator {
+		case "+", "-", "*":
+			a, ok1 := astConst(n.Left)
+			b, ok2 := astConst(n.Right)
+			if !ok1 || !ok2 || a.kind != ckNum || b.kind != ckNum {
+				return constVal{}, false
+			}
+			switch n.Operator {
+			case "+":
+				a.num += b.num
+			case "-":
+				a.num -= b.num
+			default:
+				a.num *= b.num
+			}
+			return a, true
+		}
+	case *ast.Identifier:
+		if n == nil || n.Name == "" {
+			return constVal{}, false
+		}
+		path := strings.ToLower(n.Name)
+		if n.Table != "" {
+			path = strings.ToLower(n.Table) + "." + path
+		}
+		return constVal{kind: ckIdent, str: path}, true
+	}
+	return constVal{}, false
+}
+
+// astConstTrue reports whether e is a boolean expression that is always true
+// whatever the data: a comparison of equal or ordered constants (1=1, 2>1,
+// 'a'='a'), col = col, LIKE, BETWEEN and IN over constants, and AND of such
+// terms. bare is set for a lone TRUE or nonzero number. OR is not folded: an
+// OR with a constant-true operand is reported at that OR.
+func astConstTrue(e ast.Expression) (isTrue, bare bool) {
+	switch n := unwrapParens(e).(type) {
+	case *ast.LiteralValue:
+		c, ok := astConst(n)
+		return ok && c.kind == ckNum && c.num != 0, true
+	case *ast.BinaryExpression:
+		if n == nil {
+			return false, false
+		}
+		op := strings.ToUpper(n.Operator)
+		switch op {
+		case "AND", "&&":
+			l, _ := astConstTrue(n.Left)
+			r, _ := astConstTrue(n.Right)
+			return l && r, false
+		case "=", "==", "<=>", "<>", "!=", "<", ">", "<=", ">=":
+			a, ok1 := astConst(n.Left)
+			b, ok2 := astConst(n.Right)
+			if !ok1 || !ok2 {
+				return false, false
+			}
+			v, known := cmpConst(a, op, b)
+			return known && v, false
+		case "LIKE", "ILIKE":
+			a, ok1 := astConst(n.Left)
+			b, ok2 := astConst(n.Right)
+			if !ok1 || !ok2 || b.kind != ckStr || a.kind != ckStr && a.kind != ckNum {
+				return false, false
+			}
+			subject := a.str
+			if a.kind == ckNum {
+				subject = strconv.FormatFloat(a.num, 'f', -1, 64)
+			}
+			return likeConst(subject, b.str) != n.Not, false
+		case "IS NULL":
+			a, ok := astConst(n.Left)
+			return ok && a.kind != ckIdent && (a.kind == ckNull) != n.Not, false
+		}
+	case *ast.BetweenExpression:
+		a, ok1 := astConst(n.Expr)
+		lo, ok2 := astConst(n.Lower)
+		hi, ok3 := astConst(n.Upper)
+		if !ok1 || !ok2 || !ok3 {
+			return false, false
+		}
+		ge, k1 := cmpConst(a, ">=", lo)
+		le, k2 := cmpConst(a, "<=", hi)
+		return k1 && k2 && (ge && le) != n.Not, false
+	case *ast.InExpression:
+		if n.Subquery != nil || len(n.List) == 0 {
+			return false, false
+		}
+		a, ok := astConst(n.Expr)
+		if !ok || a.kind != ckNum && a.kind != ckStr {
+			return false, false
+		}
+		found := false
+		for _, item := range n.List {
+			v, ok := astConst(item)
+			if !ok || v.kind != ckNum && v.kind != ckStr {
+				return false, false
+			}
+			if eq, known := cmpConst(a, "=", v); known && eq {
+				found = true
+			}
+		}
+		return found != n.Not, false
+	}
+	return false, false
+}
+
+// scanCondition checks a boolean condition for always-true predicates. Only
+// predicate contexts are passed in: WHERE, HAVING, JOIN ON and CASE WHEN
+// conditions, never the assignments of SET, ON DUPLICATE KEY UPDATE, ON
+// CONFLICT DO UPDATE or ALTER .. UPDATE. A constant-true operand of an OR
+// makes the whole condition true (CRITICAL). A condition that is nothing but a
+// constant comparison selects every row (CRITICAL, WHERE and HAVING only); a
+// constant AND-ed with other terms is the 1=1 query-builder idiom and is not
+// reported. Inspect separately handles functions and nested statements.
+func (s *Scanner) scanCondition(expr ast.Expression, at models.Location, whole bool, result *ScanResult) {
+	s.scanConditionSev(expr, at, whole, SeverityCritical, result)
+}
+
+// scanReadCondition checks the filter of a SELECT. A constant-true filter that
+// is the entire condition ("WHERE 1=1", the ORM builder idiom) selects rows
+// the query would select anyway, so it is reported as MEDIUM; an OR-connected
+// constant stays CRITICAL.
+func (s *Scanner) scanReadCondition(expr ast.Expression, at models.Location, result *ScanResult) {
+	s.scanConditionSev(expr, at, true, SeverityMedium, result)
+}
+
+func (s *Scanner) scanConditionSev(expr ast.Expression, at models.Location, whole bool, wholeSev Severity, result *ScanResult) {
+	expr = unwrapParens(expr)
+	if expr == nil {
+		return
+	}
+	if whole {
+		switch n := expr.(type) {
+		case *ast.BinaryExpression:
+			if op := strings.ToUpper(n.Operator); op != "AND" && op != "OR" && op != "&&" && op != "||" {
+				if isTrue, bare := astConstTrue(n); isTrue && !bare {
+					s.add(result, Finding{
+						Severity:    wholeSev,
+						Pattern:     PatternTautology,
+						Description: "Always-true condition detected (tautology)",
+						Risk:        "Authentication bypass via always-true condition",
+						Suggestion:  "Use parameterized queries to prevent tautology injection",
+					}, exprPos(n, at))
+					return
+				}
+			}
+		case *ast.BetweenExpression, *ast.InExpression:
+			if isTrue, bare := astConstTrue(n); isTrue && !bare {
+				s.add(result, Finding{
+					Severity:    wholeSev,
+					Pattern:     PatternTautology,
+					Description: "Always-true condition detected (tautology)",
+					Risk:        "Authentication bypass via always-true condition",
+					Suggestion:  "Use parameterized queries to prevent tautology injection",
+				}, exprPos(n, at))
+				return
+			}
+		}
+	}
+	s.scanBoolTree(expr, at, result)
+}
+
+// scanBoolTree finds OR nodes with a constant-true operand.
+func (s *Scanner) scanBoolTree(expr ast.Expression, at models.Location, result *ScanResult) bool {
+	switch e := unwrapParens(expr).(type) {
+	case *ast.BinaryExpression:
+		if e == nil {
+			return false
+		}
+		op := strings.ToUpper(e.Operator)
+		switch op {
+		case "OR", "||":
+			if op == "||" && !e.PipesOr {
+				return false
+			}
+			for _, side := range []ast.Expression{e.Left, e.Right} {
+				u := unwrapParens(side)
+				if b, ok := u.(*ast.BinaryExpression); ok && strings.EqualFold(b.Operator, "OR") {
+					continue
+				}
+				if isTrue, bare := astConstTrue(u); isTrue {
+					_ = bare
+					s.add(result, Finding{
+						Severity:    SeverityCritical,
+						Pattern:     PatternTautology,
+						Description: "OR condition with tautology detected (e.g., OR 1=1)",
+						Risk:        "Authentication bypass, unauthorized data access",
+						Suggestion:  "Review and sanitize input parameters",
+					}, exprPos(u, exprPos(e, at)))
+					return true
+				}
+			}
+			return s.scanBoolTree(e.Left, at, result) || s.scanBoolTree(e.Right, at, result)
+		case "AND", "&&":
+			return s.scanBoolTree(e.Left, at, result) || s.scanBoolTree(e.Right, at, result)
+		}
+	case *ast.UnaryExpression:
+		if e != nil {
+			return s.scanBoolTree(e.Expr, at, result)
+		}
+	}
+	return false
+}
+
+// exprPos returns the first source position found in e, or fallback.
+func exprPos(e ast.Expression, fallback models.Location) models.Location {
+	switch n := e.(type) {
+	case *ast.Identifier:
+		if n != nil && n.Pos.Line > 0 {
+			return n.Pos
+		}
+	case *ast.FunctionCall:
+		if n != nil && n.Pos.Line > 0 {
+			return n.Pos
+		}
+	case *ast.InExpression:
+		if n != nil && n.Pos.Line > 0 {
+			return n.Pos
+		}
+	case *ast.BetweenExpression:
+		if n != nil && n.Pos.Line > 0 {
+			return n.Pos
+		}
+	case *ast.CaseExpression:
+		if n != nil && n.Pos.Line > 0 {
+			return n.Pos
+		}
+	case *ast.ParenthesizedExpression:
+		if n != nil && n.Pos.Line > 0 {
+			return n.Pos
+		}
+	case *ast.UnaryExpression:
+		if n != nil && n.Pos.Line > 0 {
+			return n.Pos
+		}
+		if n != nil {
+			return exprPos(n.Expr, fallback)
+		}
+	case *ast.BinaryExpression:
+		if n != nil {
+			if p := exprPos(n.Left, models.Location{}); p.Line > 0 {
+				return p
+			}
+			return exprPos(n.Right, fallback)
+		}
+	}
+	return fallback
+}
+
+// unwrapParens strips any number of enclosing ParenthesizedExpression nodes so
+// that grouping parentheses, e.g. `OR (1 = 1)`, do not hide injection patterns.
+func unwrapParens(expr ast.Expression) ast.Expression {
+	for {
+		p, ok := expr.(*ast.ParenthesizedExpression)
+		if !ok || p == nil {
+			return expr
+		}
+		expr = p.Expr
+	}
+}
+
+// checkUnionInjection analyzes UNION for potential data extraction. It walks
+// the whole set-operation tree and checks every SELECT that appears anywhere in
+// the right-hand operand of a UNION (inUnionRight), including the leftmost
+// SELECT of a parenthesized group such as "x UNION (SELECT ... UNION ...)".
+// Each SELECT is visited exactly once, so no finding is reported twice.
+func (s *Scanner) checkUnionInjection(stmt *ast.SetOperation, inUnionRight bool, at models.Location, result *ScanResult) {
+	isUnion := strings.EqualFold(stmt.Operator, "UNION")
+	s.checkUnionOperand(stmt.Left, inUnionRight, false, at, result)
+	s.checkUnionOperand(stmt.Right, inUnionRight || isUnion, astLiteralOnly(stmt.Left), at, result)
+}
+
+// astLiteralOnly reports whether the rightmost SELECT of op reads no table,
+// as in the row constructor "SELECT 1, 2 UNION ALL SELECT 3, 4".
+func astLiteralOnly(op ast.Statement) bool {
+	switch n := op.(type) {
+	case *ast.SelectStatement:
+		return n != nil && len(n.From) == 0 && n.TableName == "" && len(n.Joins) == 0
+	case *ast.SetOperation:
+		return n != nil && astLiteralOnly(n.Right)
+	}
+	return false
+}
+
+// checkUnionOperand dispatches one set-operation operand for checkUnionInjection.
+// leftLiteral is set when the operand to its left selects no table.
+func (s *Scanner) checkUnionOperand(operand ast.Statement, inUnionRight, leftLiteral bool, at models.Location, result *ScanResult) {
+	switch op := operand.(type) {
+	case *ast.SetOperation:
+		s.checkUnionInjection(op, inUnionRight, at, result)
+	case *ast.SelectStatement:
+		if inUnionRight {
+			s.checkUnionSelect(op, leftLiteral, at, result)
+		}
+	}
+}
+
+// checkUnionSelect checks a single SELECT used as a UNION operand for an
+// injection fingerprint: NULL padding, a system catalog, server metadata,
+// credential columns or a numeric column-count probe (not after a SELECT that
+// reads no table, which is a row constructor). A SELECT of ordinary
+// tables is not a finding.
+func (s *Scanner) checkUnionSelect(rightSelect *ast.SelectStatement, leftLiteral bool, at models.Location, result *ScanResult) {
+	if rightSelect.Pos.Line > 0 {
+		at = rightSelect.Pos
+	}
+	nullCount, numCount := 0, 0
+	meta, sensitive := "", ""
+	for _, col := range rightSelect.Columns {
+		if alias, ok := col.(*ast.AliasedExpression); ok && alias != nil {
+			col = alias.Expr
+		}
+		switch c := unwrapParens(col).(type) {
+		case *ast.LiteralValue:
+			if c == nil {
+				continue
+			}
+			switch strings.ToLower(c.Type) {
+			case "null":
+				nullCount++
+			case "int", "integer", "float", "number":
+				numCount++
+			}
+		case *ast.Identifier:
+			if c == nil {
+				continue
+			}
+			switch {
+			case strings.EqualFold(c.Name, "NULL"):
+				nullCount++
+			case isMetaWord(c.Name, false):
+				meta = c.Name
+			default:
+				if ok, _ := lookupFold(sensitiveColumns, c.Name); ok && sensitive == "" {
+					sensitive = c.Name
+				}
+			}
+		case *ast.FunctionCall:
+			if c != nil && isMetaWord(c.Name, true) {
+				meta = c.Name
+			}
+		case *ast.SystemVariable:
+			if c != nil {
+				meta = "@@" + c.Name
+			}
+		}
+	}
+
+	// Multiple NULLs in UNION SELECT is suspicious
+	if nullCount >= 2 {
+		s.add(result, Finding{
+			Severity:    SeverityHigh,
+			Pattern:     PatternUnionBased,
+			Description: "UNION SELECT with multiple NULL columns detected",
+			Risk:        "Data extraction via UNION-based injection",
+			Suggestion:  "Verify UNION is intentional and inputs are sanitized",
+		}, at)
+	}
+	if numCount >= 2 && numCount == len(rightSelect.Columns) && !leftLiteral {
+		s.add(result, Finding{
+			Severity:    SeverityHigh,
+			Pattern:     PatternUnionBased,
+			Description: "UNION SELECT of numeric literals (column-count probe) detected",
+			Risk:        "Data extraction via UNION-based injection",
+			Suggestion:  "Verify UNION is intentional and inputs are sanitized",
+		}, at)
+	}
+	if meta != "" {
+		s.add(result, Finding{
+			Severity:    SeverityCritical,
+			Pattern:     PatternUnionBased,
+			Description: "UNION SELECT reading server metadata detected: " + meta,
+			Risk:        "Database fingerprinting via UNION-based injection",
+			Suggestion:  "Block server metadata access from user queries",
+		}, at)
+	}
+	if sensitive != "" {
+		s.add(result, Finding{
+			Severity:    SeverityHigh,
+			Pattern:     PatternUnionBased,
+			Description: "UNION SELECT of a credential column detected: " + sensitive,
+			Risk:        "Data extraction via UNION-based injection",
+			Suggestion:  "Verify UNION is intentional and inputs are sanitized",
+		}, at)
+	}
+
+	// Check for system table access using precise matching
+	if rightSelect.TableName != "" {
+		if s.isSystemTable(rightSelect.TableName) {
+			s.add(result, Finding{
+				Severity:    SeverityCritical,
+				Pattern:     PatternUnionBased,
+				Description: "UNION SELECT accessing system tables detected",
+				Risk:        "Database schema enumeration, privilege escalation",
+				Suggestion:  "Block access to system tables from user queries",
+			}, at)
+		}
+	}
+}
+
+// isSystemTable checks if a table name refers to a system table using precise matching.
+// Uses prefix matching and exact name matching to avoid false positives.
+func (s *Scanner) isSystemTable(tableName string) bool {
+	tableLower := strings.ToLower(tableName)
+
+	// Check exact matches first
+	if slices.Contains(systemTableNames, tableLower) || catalogName(tableLower) != "" {
+		return true
+	}
+
+	// Check prefix matches (e.g., "information_schema.tables", "pg_class")
+	for _, prefix := range systemTablePrefixes {
+		if strings.HasPrefix(tableLower, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// timeBasedFuncNames lists time-based blind injection functions (upper case).
+// Read-only after package init; safe for concurrent use.
+var timeBasedFuncNames = map[string]bool{
+	"SLEEP":     true,
+	"PG_SLEEP":  true,
+	"BENCHMARK": true,
+	"WAITFOR":   true,
+}
+
+// dangerousFuncNames maps out-of-band / dangerous functions (upper case) to their
+// risk. Read-only after package init; safe for concurrent use.
+var dangerousFuncNames = map[string]string{
+	"LOAD_FILE":     "File system access",
+	"LOAD DATA":     "File system access",
+	"XP_CMDSHELL":   "Command execution",
+	"SP_OACREATE":   "OLE automation",
+	"UTL_HTTP":      "Network access",
+	"DBMS_LDAP":     "LDAP access",
+	"EXEC":          "Dynamic SQL execution",
+	"SP_EXECUTESQL": "Dynamic SQL execution",
+}
+
+// outOfBandTableFuncNames maps ClickHouse table functions (upper case) that
+// read from or write to files, URLs, object stores, other database servers or
+// external programs to their risk. They are only matched on table-function
+// references in FROM/JOIN, not on ordinary function calls, to avoid flagging
+// unrelated scalar functions that share a name. Read-only after package init;
+// safe for concurrent use.
+var outOfBandTableFuncNames = map[string]string{
+	"URL":              "Network access",
+	"URLCLUSTER":       "Network access",
+	"FILE":             "File system access",
+	"FILECLUSTER":      "File system access",
+	"REMOTE":           "Remote server access",
+	"REMOTESECURE":     "Remote server access",
+	"S3":               "Object storage access",
+	"S3CLUSTER":        "Object storage access",
+	"GCS":              "Object storage access",
+	"AZUREBLOBSTORAGE": "Object storage access",
+	"HDFS":             "Remote file system access",
+	"HDFSCLUSTER":      "Remote file system access",
+	"JDBC":             "Remote database access",
+	"ODBC":             "Remote database access",
+	"MYSQL":            "Remote database access",
+	"POSTGRESQL":       "Remote database access",
+	"MONGODB":          "Remote database access",
+	"REDIS":            "Remote database access",
+	"SQLITE":           "File system access",
+	"EXECUTABLE":       "Command execution",
+}
+
+// scanFunctionCall checks only this call name; Inspect visits its children.
+func (s *Scanner) scanFunctionCall(fn *ast.FunctionCall, at models.Location, result *ScanResult) {
+	if fn == nil {
+		return
+	}
+	if fn.Pos.Line > 0 {
+		at = fn.Pos
+	}
+
+	funcName := strings.ToUpper(fn.Name)
+	// A schema- or package-qualified call (pg_catalog.pg_sleep(5),
+	// DBMS_LOCK.SLEEP(5), UTL_HTTP.REQUEST(...)) is matched on its last part,
+	// and on its qualifiers for the package-level dangerous names.
+	baseName, qualifiers := funcName, ""
+	if q, b, ok := strings.CutLast(funcName, "."); ok {
+		baseName, qualifiers = b, q
+	}
+
+	if timeBasedFuncNames[baseName] {
+		s.add(result, Finding{
+			Severity:    SeverityHigh,
+			Pattern:     PatternTimeBased,
+			Description: "Time-based blind injection function detected: " + fn.Name,
+			Risk:        "Time-based blind SQL injection, DoS",
+			Suggestion:  "Block or restrict time delay functions",
+		}, at)
+	}
+
+	risk, found := dangerousFuncNames[baseName]
+	for q := qualifiers; !found && q != ""; {
+		part := q
+		if i := strings.IndexByte(q, '.'); i >= 0 {
+			part, q = q[:i], q[i+1:]
+		} else {
+			q = ""
+		}
+		risk, found = dangerousFuncNames[part]
+	}
+	if found {
+		s.add(result, Finding{
+			Severity:    SeverityCritical,
+			Pattern:     PatternOutOfBand,
+			Description: "Dangerous function detected: " + fn.Name,
+			Risk:        risk,
+			Suggestion:  "Block dangerous functions or use allowlist",
+		}, at)
+	}
+
+	if rule, ok := funcRuleFor(fn.Name); ok && (!rule.errBased || astArgsEmbedSubquery(fn.Arguments, true)) {
+		s.add(result, Finding{
+			Severity:    rule.severity,
+			Pattern:     rule.pattern,
+			Description: "Dangerous function detected: " + fn.Name,
+			Risk:        rule.risk,
+			Suggestion:  "Block dangerous functions or use an allowlist",
+		}, at)
+	}
+}
+
+// astArgsEmbedSubquery reports whether any argument holds a subquery or, with
+// concat, builds a string with CONCAT, CHAR, CHR or ||.
+func astArgsEmbedSubquery(args []ast.Expression, concat bool) bool {
+	found := false
+	for _, a := range args {
+		ast.Inspect(a, func(n ast.Node) bool {
+			switch e := n.(type) {
+			case *ast.SubqueryExpression:
+				found = true
+			case *ast.FunctionCall:
+				if concat {
+					switch strings.ToLower(e.Name) {
+					case "concat", "concat_ws", "char", "chr", "group_concat":
+						found = true
+					}
+				}
+			case *ast.BinaryExpression:
+				if concat && e.Operator == "||" && !e.PipesOr {
+					found = true
+				}
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// scanBlindComparison flags ASCII(SUBSTRING((SELECT ...), 1, 1)) > 64: one
+// character of a subquery result tested in a comparison.
+func (s *Scanner) scanBlindComparison(expr *ast.BinaryExpression, at models.Location, result *ScanResult) {
+	if expr == nil || !comparisonOps[expr.Operator] {
+		return
+	}
+	for _, side := range []ast.Expression{expr.Left, expr.Right} {
+		fn, ok := unwrapParens(side).(*ast.FunctionCall)
+		if !ok || fn == nil {
+			continue
+		}
+		if outer, _ := lookupFold(blindOuter, fn.Name); outer && astArgsEmbedSubquery(fn.Arguments, false) {
+			s.add(result, Finding{
+				Severity:    SeverityHigh,
+				Pattern:     PatternBooleanBased,
+				Description: "Blind extraction: a character of a subquery result is compared (" + fn.Name + ")",
+				Risk:        "Boolean-based blind SQL injection reads data one character at a time",
+				Suggestion:  "Use parameterized queries and review the subquery",
+			}, exprPos(fn, at))
+			return
+		}
+	}
+}
+
+// scanStacked reports statements that follow the first one. Statements are
+// classified by their leading keywords; there is no allowlist of verbs.
+func (s *Scanner) scanStacked(tree *ast.AST, result *ScanResult) {
+	critical := -1
+	for i := 1; i < len(tree.Statements) && critical < 0; i++ {
+		if astStatementCritical(tree.Statements[i]) {
+			critical = i
+		}
+	}
+	emit := func(i int, sev Severity) {
+		var pos models.Location
+		if len(tree.StatementStarts) == len(tree.Statements) {
+			pos = tree.StatementStarts[i]
+		}
+		kind := ast.StatementKind(tree.Statements[i])
+		s.add(result, Finding{
+			Severity:    sev,
+			Pattern:     PatternStackedQuery,
+			Description: "Stacked statement detected: ; " + kind,
+			Risk:        "Stacked query injection: an additional statement follows the first",
+			Suggestion:  "Block semicolons in user input or use parameterized queries",
+		}, pos)
+	}
+	if critical >= 0 {
+		emit(critical, SeverityCritical)
+	} else if len(tree.Statements) > 1 {
+		emit(1, SeverityMedium)
+	}
+}
+
+// astStatementCritical classifies a stacked statement by its leading kind:
+// statements that change data, schema, privileges or the server, or that reach
+// files, networks and programs.
+func astStatementCritical(stmt ast.Statement) bool {
+	kind := ast.StatementKind(stmt)
+	if kind == "" {
+		return false
+	}
+	words := strings.Fields(kind)
+	if ok, _ := lookupFold(criticalVerbs, words[0]); ok {
+		return true
+	}
+	if len(words) > 1 && strings.EqualFold(words[0], "SET") {
+		return strings.EqualFold(words[1], "role") || strings.EqualFold(words[1], "session")
+	}
+	if len(words) > 1 && strings.EqualFold(words[0], "CREATE") {
+		ok, _ := lookupFold(criticalCreate, words[1])
+		return ok
+	}
+	return false
+}

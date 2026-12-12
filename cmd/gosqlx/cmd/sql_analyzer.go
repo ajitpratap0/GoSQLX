@@ -73,7 +73,7 @@ func (a *SQLAnalyzer) Analyze(astObj *ast.AST, sqlArgs ...string) (*AnalysisRepo
 
 	// Run security scanner for injection patterns (tautologies, UNION-based, time-based, etc.)
 	securityScanner := security.NewScanner()
-	securityResult := mergeSecurityFindings(securityScanner.Scan(astObj), securityScanner.ScanSQL(sql))
+	securityResult := mergeSecurityFindings(securityScanner.ScanSQL(sql), securityScanner.Scan(astObj))
 	a.convertSecurityFindings(securityResult)
 
 	// Calculate final metrics and scores
@@ -574,10 +574,13 @@ func (a *SQLAnalyzer) convertSecurityFindings(result *security.ScanResult) {
 		}
 
 		// Create issue from security finding
-		issue := NewIssue(string(finding.Pattern), IssueCategorySecurity, sev).
+		builder := NewIssue(string(finding.Pattern), IssueCategorySecurity, sev).
 			WithDescription(finding.Description).
-			WithSuggestion(finding.Suggestion).
-			Build()
+			WithSuggestion(finding.Suggestion)
+		if finding.Line > 0 {
+			builder = builder.WithPosition(finding.Line, finding.Column)
+		}
+		issue := builder.Build()
 
 		// Add risk as impact if available
 		if finding.Risk != "" {
@@ -589,8 +592,12 @@ func (a *SQLAnalyzer) convertSecurityFindings(result *security.ScanResult) {
 	}
 }
 
-// mergeSecurityFindings combines AST and raw SQL scans, preserving distinct
-// descriptions while avoiding duplicate reports from the two scan paths.
+// mergeSecurityFindings combines scan results, preserving distinct descriptions
+// while avoiding duplicate reports from the scan paths. Pass the raw-text scan
+// first: its positions point at the offending token, the AST scan's at the
+// enclosing node. A finding is dropped only when an earlier result already
+// reported the same finding as many times, so two identical findings at
+// different locations in one statement both survive.
 func mergeSecurityFindings(results ...*security.ScanResult) *security.ScanResult {
 	merged := &security.ScanResult{}
 	type findingKey struct {
@@ -598,14 +605,15 @@ func mergeSecurityFindings(results ...*security.ScanResult) *security.ScanResult
 		severity    security.Severity
 		description string
 	}
-	seen := make(map[findingKey]bool)
+	seen := make(map[findingKey]int)
 	for _, result := range results {
+		local := make(map[findingKey]int)
 		for _, finding := range result.Findings {
 			key := findingKey{finding.Pattern, finding.Severity, finding.Description}
-			if seen[key] {
+			local[key]++
+			if local[key] <= seen[key] {
 				continue
 			}
-			seen[key] = true
 			merged.Findings = append(merged.Findings, finding)
 			merged.TotalCount++
 			switch finding.Severity {
@@ -617,6 +625,11 @@ func mergeSecurityFindings(results ...*security.ScanResult) *security.ScanResult
 				merged.MediumCount++
 			case security.SeverityLow:
 				merged.LowCount++
+			}
+		}
+		for k, n := range local {
+			if n > seen[k] {
+				seen[k] = n
 			}
 		}
 	}

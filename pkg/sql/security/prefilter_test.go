@@ -312,8 +312,6 @@ func TestRequiredLiterals_Golden(t *testing.T) {
 
 func TestRequiredLiterals_ProductionPatterns(t *testing.T) {
 	want := []literalGoldenCase{
-		{`(?i)\bOR[\s\v]+TRUE\b`, [][]string{{"or"}, {"true"}}},
-		{`(?i)\|\|[\s\v]*TRUE\b`, [][]string{{"||"}, {"true"}}},
 		{`(?i)\bSLEEP[\s\v]*\(`, [][]string{{"sleep"}, {"("}}},
 		{`(?i)\bWAITFOR[\s\v]+DELAY\b`, [][]string{{"waitfor"}, {"delay"}}},
 		{`(?i)\bpg_sleep[\s\v]*\(`, [][]string{{"pg_sleep"}, {"("}}},
@@ -327,24 +325,10 @@ func TestRequiredLiterals_ProductionPatterns(t *testing.T) {
 		{`(?i)\bDBMS_LDAP\b`, [][]string{{"dbms_ldap"}}},
 		{`(?i)\bEXEC[\s\v]+master\b`, [][]string{{"exec"}, {"master"}}},
 		{`(?i)\bsp_oacreate\b`, [][]string{{"sp_oacreate"}}},
-		{`(?i)\b(?:FROM|JOIN)[\s\v]+(?:url|urlCluster|file|fileCluster|remote|remoteSecure|s3|s3Cluster|gcs|azureBlobStorage|hdfs|hdfsCluster|jdbc|odbc|mysql|postgresql|mongodb|redis|sqlite|executable)[\s\v]*\(`, [][]string{{"from", "join"}, {"url", "file", "remote", "s3", "gcs", "azureblobstorage", "hdfs", "jdbc", "odbc", "mysql", "postgresql", "mongodb", "redis", "sqlite", "executable"}, {"("}}},
 		{`(?i)\bEXEC[\s\v]*\(`, [][]string{{"exec"}, {"("}}},
 		{`(?i)\bEXECUTE[\s\v]+IMMEDIATE\b`, [][]string{{"execute"}, {"immediate"}}},
 		{`(?i)\bsp_executesql\b`, [][]string{{"sp_executesql"}}},
 		{`(?i)\bPREPARE[\s\v]+\w+[\s\v]+FROM\b`, [][]string{{"prepare"}, {"from"}}},
-		{`(?i)UNION[\s\v]+(ALL[\s\v]+)?SELECT.*\b(information_schema|pg_catalog|mysql\b|sys\.)\b`, [][]string{{"union"}, {"select"}, {"information_schema", "pg_catalog", "mysql", "sys."}}},
-		{`(?i)UNION[\s\v]+(ALL[\s\v]+)?SELECT[\s\v]+(?:NULL,?[\s\v]*){2,}`, [][]string{{"union"}, {"select"}, {"null"}}},
-		{`(?i)\binformation_schema\b`, [][]string{{"information_schema"}}},
-		{`(?i)\bUNION[\s\v]+(ALL[\s\v]+)?SELECT\b`, [][]string{{"union"}, {"select"}}},
-		{`--[\s\v]*$`, [][]string{{"--"}}},
-		{`--[\s\v]*['")\]]`, [][]string{{"--"}}},
-		{`/\*[^*]*\*+(?:[^/*][^*]*\*+)*/[\s\v]*$`, [][]string{{"/*"}}},
-		{`(?is)/\*(?:M)?!.*\*/`, [][]string{{"/*m!", "/*!"}, {"*/"}}},
-		{`#[\s\v]*$`, [][]string{{"#"}}},
-		{`;[\s\v]*--`, [][]string{{";"}, {"--"}}},
-		{`(?i)\b(\d{1,6})[\s\v]*=[\s\v]*(\d{1,6})\b`, [][]string{{"="}}},
-		{`(?i)('[^']{0,50}')[\s\v]*=[\s\v]*('[^']{0,50}')`, [][]string{{"'"}, {"="}}},
-		{`(?i)\b([a-z_][a-z0-9_.]{0,50})[\s\v]*=[\s\v]*([a-z_][a-z0-9_.]{0,50})\b`, [][]string{{"="}}},
 	}
 	all := allCompiledPatterns(t)
 	if len(all) != len(want) {
@@ -365,20 +349,13 @@ func allCompiledPatterns(t *testing.T) []compiledPattern {
 	t.Helper()
 	NewScanner() // initialize the package-level tables
 	var all []compiledPattern
-	for _, pt := range []PatternType{
-		PatternTautology, PatternTimeBased, PatternOutOfBand, PatternDangerousFunc,
-		PatternUnionInjection, PatternUnionGeneric, PatternStackedQuery,
-	} {
+	for _, pt := range []PatternType{PatternTimeBased, PatternOutOfBand, PatternDangerousFunc} {
 		g, ok := regexGroups[pt]
 		if !ok {
 			t.Fatalf("regexGroups missing %s", pt)
 		}
 		all = append(all, g.patterns...)
 	}
-	for _, p := range commentPatterns {
-		all = append(all, p.compiledPattern)
-	}
-	all = append(all, tautologyCapturePatterns...)
 	return all
 }
 
@@ -387,8 +364,8 @@ func allCompiledPatterns(t *testing.T) []compiledPattern {
 // empty string (which justifies using FindString in detectRegexPatterns).
 func TestCompiledPatterns_AllHaveLiterals(t *testing.T) {
 	all := allCompiledPatterns(t)
-	if len(all) != 33 {
-		t.Errorf("expected 33 compiled patterns (24 group + 6 comment + 3 tautology), got %d", len(all))
+	if len(all) != 17 {
+		t.Errorf("expected 17 compiled patterns, got %d", len(all))
 	}
 	for _, p := range all {
 		if len(p.cnf) == 0 {
@@ -557,13 +534,13 @@ func TestScanSQL_ObfuscatedPayloadsDetected(t *testing.T) {
 		{"long s pg_sleep", "SELECT pg_ſleep(1)", PatternTimeBased, true},
 		{"long s after word char", "SELECT xſleep(1)", PatternTimeBased, true},
 		{"long s sp_executesql after word char", "EXEC xſp_executesql", PatternDangerousFunc, true},
-		{"long s in information_schema", "SELECT * FROM information_ſchema.tables", PatternUnionInjection, true},
+		{"long s in information_schema", "SELECT 1 UNION SELECT * FROM information_ſchema.tables", PatternUnionInjection, true},
 		{"benchmark", "SELECT BENCHMARK(1,1)", PatternTimeBased, true},
 		{"kelvin benchmark", "SELECT BENCHMAR\u212A(1,1)", PatternTimeBased, true},
 		{"mixed case union null", "x uNiOn SeLeCt NULL,NULL", PatternUnionInjection, true},
 		{"waitfor tab", "x; WAITFOR\tDELAY '0:0:5'", PatternTimeBased, true},
 		{"stacked drop", "x; dRoP TABLE x", PatternStackedQuery, true},
-		{"info schema", "SELECT * FROM InFoRmAtIoN_sChEmA.tables", PatternUnionInjection, true},
+		{"info schema", "SELECT 1 UNION SELECT * FROM InFoRmAtIoN_sChEmA.tables", PatternUnionInjection, true},
 		{"sleepy user", "SELECT sleepy_user FROM t", PatternTimeBased, false},
 		{"unionized", "SELECT unionized FROM t", PatternUnionGeneric, false},
 		{"executed at", "SELECT executed_at FROM t", PatternDangerousFunc, false},

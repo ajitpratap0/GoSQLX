@@ -34,6 +34,24 @@ func TestScanSQL_ReviewPayloadMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("UPDATE_REVIEW_GOLDEN") != "" {
+		s := NewScanner()
+		out := make([][]Finding, len(reviewPayloads))
+		for i, sql := range reviewPayloads {
+			out[i] = s.ScanSQL(sql).Findings
+			if out[i] == nil {
+				out[i] = []Finding{}
+			}
+		}
+		b, err := json.MarshalIndent(out, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile("testdata/review_payload_findings.json", append(b, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	var expected [][]Finding
 	if err := json.Unmarshal(data, &expected); err != nil {
 		t.Fatal(err)
@@ -97,7 +115,6 @@ func TestScan_RawStatementsMatchScanSQL(t *testing.T) {
 		{keywords.DialectPostgreSQL, "VALUES (CAST(SLEEP(5) AS INTEGER))"},
 		{keywords.DialectPostgreSQL, "VALUES (CASE WHEN id = 1 THEN SLEEP(5) ELSE 0 END)"},
 		{keywords.DialectPostgreSQL, "VALUES ((SELECT pg_sleep(5)))"},
-		{keywords.DialectPostgreSQL, "VALUES ('OR 1=1')"},
 		{keywords.DialectSQLServer, "IF 1=1 WAITFOR DELAY '0:0:5'"},
 		{keywords.DialectSQLServer, "WHILE 1=1 BEGIN WAITFOR DELAY '0:0:5' END"},
 		{keywords.DialectSQLServer, "BEGIN WAITFOR DELAY '0:0:5' END"},

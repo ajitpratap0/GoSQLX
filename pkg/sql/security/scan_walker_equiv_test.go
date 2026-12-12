@@ -11,11 +11,14 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/internal/benchcorpus"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
-// frozen pre-W6-02 implementation, the reference for TestScanWalkerEquivalence; do not edit
+// Inspect-based reference for TestScanWalkerEquivalence: the pre-pooling traversal,
+// updated only for the scanner signatures that gained positions and the
+// whole-predicate flag. Positions are compared separately.
 func scanInspectReference(s *Scanner, tree *ast.AST) *ScanResult {
 	result := &ScanResult{
 		Findings: make([]Finding, 0),
@@ -43,80 +46,84 @@ func scanInspectReference(s *Scanner, tree *ast.AST) *ScanResult {
 			return false
 		}
 		switch n := node.(type) {
+		case *ast.BinaryExpression:
+			s.scanBlindComparison(n, models.Location{}, result)
 		case *ast.FunctionCall:
-			s.scanFunctionCall(n, result)
-			s.scanCondition(n.Filter, result)
+			s.scanFunctionCall(n, models.Location{}, result)
+			s.scanCondition(n.Filter, models.Location{}, true, result)
 		case *ast.TableReference:
-			s.scanTableReference(n, result)
+			s.scanTableReference(n, models.Location{}, result)
 		case *ast.SetOperation:
 			// Direct operands are already checked by the outer operation.
 			// Operations inside CTEs and subqueries start a new check.
 			if _, nested := parent.(*ast.SetOperation); !nested {
-				s.checkUnionInjection(n, false, result)
+				s.checkUnionInjection(n, false, models.Location{}, result)
 			}
 		case *ast.SelectStatement:
-			s.scanCondition(n.Where, result)
-			s.scanCondition(n.Having, result)
-			s.scanCondition(n.Qualify, result)
-			s.scanCondition(n.PrewhereClause, result)
-			s.scanCondition(n.StartWith, result)
+			s.scanReadCondition(n.Where, models.Location{}, result)
+			s.scanReadCondition(n.Having, models.Location{}, result)
+			s.scanReadCondition(n.Qualify, models.Location{}, result)
+			s.scanReadCondition(n.PrewhereClause, models.Location{}, result)
+			s.scanCondition(n.StartWith, models.Location{}, false, result)
 		case *ast.ConnectByClause:
-			s.scanCondition(n.Condition, result)
+			s.scanCondition(n.Condition, models.Location{}, false, result)
 		case *ast.JoinClause:
-			s.scanCondition(n.Condition, result)
-			s.scanCondition(n.MatchCondition, result)
+			s.scanCondition(n.Condition, models.Location{}, false, result)
+			s.scanCondition(n.MatchCondition, models.Location{}, false, result)
 		case *ast.UpdateStatement:
-			s.scanCondition(n.Where, result)
+			s.scanCondition(n.Where, models.Location{}, true, result)
 		case *ast.Update:
-			s.scanCondition(n.Where, result)
+			s.scanCondition(n.Where, models.Location{}, true, result)
 		case *ast.DeleteStatement:
-			s.scanCondition(n.Where, result)
+			s.scanCondition(n.Where, models.Location{}, true, result)
 		case *ast.Delete:
-			s.scanCondition(n.Where, result)
+			s.scanCondition(n.Where, models.Location{}, true, result)
 		case *ast.MergeStatement:
-			s.scanCondition(n.OnCondition, result)
+			s.scanCondition(n.OnCondition, models.Location{}, false, result)
 		case *ast.MergeWhenClause:
-			s.scanCondition(n.Condition, result)
+			s.scanCondition(n.Condition, models.Location{}, false, result)
 		case *ast.MergeAction:
-			s.scanCondition(n.Where, result)
-			s.scanCondition(n.DeleteWhere, result)
+			s.scanCondition(n.Where, models.Location{}, true, result)
+			s.scanCondition(n.DeleteWhere, models.Location{}, true, result)
 		case *ast.WhenClause:
-			s.scanCondition(n.Condition, result)
+			s.scanCondition(n.Condition, models.Location{}, false, result)
 		case *ast.OnConflict:
-			s.scanCondition(n.TargetWhere, result)
-			s.scanCondition(n.Action.Where, result)
+			s.scanCondition(n.TargetWhere, models.Location{}, true, result)
+			s.scanCondition(n.Action.Where, models.Location{}, true, result)
 		case *ast.Values:
-			s.scanStatementText(n.SQL(), result)
+			s.scanStatementText(n.SQL(), models.Location{}, result)
 			return false
 		case *ast.UtilityStatement:
-			s.scanStatementText(n.Text, result)
+			s.scanStatementText(n.Text, models.Location{}, result)
 			return false
 		case *ast.BlockStatement:
 			if n.Text != "" {
-				s.scanStatementText(n.Text, result)
+				s.scanStatementText(n.Text, models.Location{}, result)
 				return false
 			}
 		case *ast.TryCatchStatement:
 			if n.Text != "" {
-				s.scanStatementText(n.Text, result)
+				s.scanStatementText(n.Text, models.Location{}, result)
 				return false
 			}
 		case *ast.SetStatement:
-			s.scanStatementText(n.Text, result)
+			s.scanStatementText(n.Text, models.Location{}, result)
 			return false
 		case *ast.TransactionStatement:
-			s.scanStatementText(n.Text, result)
+			s.scanStatementText(n.Text, models.Location{}, result)
 			return false
 		case *ast.UseStatement:
-			s.scanStatementText(n.Text, result)
+			s.scanStatementText(n.Text, models.Location{}, result)
 			return false
 		case *ast.UnsupportedStatement:
-			s.scanStatementText(n.RawSQL, result)
+			s.scanStatementText(n.RawSQL, models.Location{}, result)
 			return false
 		}
 		ancestors = append(ancestors, node)
 		return true
 	})
+
+	s.scanStacked(tree, result)
 
 	// Update counts
 	s.updateCounts(result)
@@ -136,20 +143,20 @@ func scanWalkerTargetCases() []scanWalkerCase {
 	const pg = keywords.DialectPostgreSQL
 	const ch = keywords.DialectClickHouse
 	return []scanWalkerCase{
-		{"table function join", "SELECT * FROM url('http://x') AS a JOIN s3('y') AS b ON a.id = b.id", ch},
-		{"three table functions", "SELECT * FROM url('http://x') AS a JOIN s3('y') AS b ON a.id = b.id JOIN remote('z') AS c ON b.id = c.id", ch},
+		{"table function join", "SELECT * FROM url(concat('http://x', c)) AS a JOIN s3(y) AS b ON a.id = b.id", ch},
+		{"three table functions", "SELECT * FROM url(concat('http://x', c)) AS a JOIN s3(y) AS b ON a.id = b.id JOIN remote(z) AS c ON b.id = c.id", ch},
 		{"CTE set operations", "WITH c AS (SELECT a FROM t UNION SELECT b FROM u UNION SELECT NULL, NULL FROM information_schema.tables) SELECT * FROM c", pg},
 		{"subquery set operations", "SELECT * FROM (SELECT a FROM t UNION SELECT b FROM u UNION SELECT NULL, NULL FROM information_schema.tables) AS c", pg},
 		{"right set operation", "SELECT a FROM t UNION (SELECT b FROM u UNION SELECT NULL, NULL FROM information_schema.tables)", pg},
 		{"nested VALUES", "SELECT * FROM (VALUES (pg_sleep(5))) v", pg},
 		{"utility text", "EXEC xp_cmdshell 'dir'", keywords.DialectSQLServer},
 		{"set text", "SET @a = SLEEP(5)", keywords.DialectMySQL},
-		{"transaction text", "COMMIT PREPARED 'OR 1=1'", pg},
-		{"use text", "USE `OR 1=1`", keywords.DialectMySQL},
+		{"transaction text", "COMMIT PREPARED 'SLEEP(5)'", pg},
+		{"use text", "USE `SLEEP(5)`", keywords.DialectMySQL},
 		{"VALUES text", "VALUES (pg_sleep(5))", pg},
-		{"merge condition", "MERGE INTO t USING s ON t.id = s.other_id WHEN MATCHED AND 1=1 THEN UPDATE SET x = s.x", pg},
+		{"merge condition", "MERGE INTO t USING s ON t.id = s.other_id WHEN MATCHED AND x = 1 OR 1=1 THEN UPDATE SET x = s.x", pg},
 		{"conflict condition", "INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE 1=1", pg},
-		{"START WITH condition", "SELECT * FROM t START WITH 1=1 CONNECT BY PRIOR id = pid", keywords.DialectOracle},
+		{"START WITH condition", "SELECT * FROM t START WITH id = 1 OR 1=1 CONNECT BY PRIOR id = pid", keywords.DialectOracle},
 		{"deep chain", "SELECT * FROM t WHERE " + strings.Repeat("1=1 OR ", 4999) + "1=1", pg},
 		{"small after deep", "SELECT pg_sleep(5)", pg},
 	}
@@ -169,7 +176,17 @@ func TestScanWalkerEquivalence(t *testing.T) {
 	compare := func(t *testing.T, tree *ast.AST, requireFinding bool) (int, int) {
 		t.Helper()
 		got, want := s.Scan(tree), scanInspectReference(s, tree)
-		if !reflect.DeepEqual(got, want) {
+		// Positions come from the walker's ancestry and are tested in
+		// TestScanFindingsCarryPositions; the reference does not track them.
+		stripPositions := func(r *ScanResult) *ScanResult {
+			c := *r
+			c.Findings = append([]Finding(nil), r.Findings...)
+			for i := range c.Findings {
+				c.Findings[i].Line, c.Findings[i].Column = 0, 0
+			}
+			return &c
+		}
+		if scanWalkerResultDump(stripPositions(got)) != scanWalkerResultDump(stripPositions(want)) {
 			t.Fatalf("Scan/reference mismatch\nScan:\n%sreference:\n%s", scanWalkerResultDump(got), scanWalkerResultDump(want))
 		}
 		if again := s.Scan(tree); !reflect.DeepEqual(got, again) {

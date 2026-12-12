@@ -2318,6 +2318,9 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	writeTableRefPreAlias(buf, t, identityKeyword)
 	if t.Alias != "" && !tableAliasFollowsClause(t) {
 		buf.WriteByte(' ')
+		if TableAliasNeedsAS(t.Alias, t.AliasQuote) {
+			buf.WriteString("AS ")
+		}
 		writeTableAliasQ(buf, t.Alias, t.AliasQuote)
 		writeTableColumnAliases(buf, t)
 	} else if alias, q := tableRefSourceAlias(t); alias != "" {

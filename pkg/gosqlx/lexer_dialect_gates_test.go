@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -84,8 +85,16 @@ func TestLexerAndDialectGates(t *testing.T) {
 		{"redshift column named top", keywords.DialectRedshift, "SELECT top FROM t", "SELECT top FROM t"},
 		{"redshift pivot", keywords.DialectRedshift, "SELECT * FROM t PIVOT (SUM(x) FOR y IN (1, 2))", ""},
 		{"clickhouse top", keywords.DialectClickHouse, "SELECT TOP 5 a FROM t", "SELECT TOP 5 a FROM t"},
+		{"clickhouse top with ties", keywords.DialectClickHouse, "SELECT TOP 5 WITH TIES a FROM t ORDER BY a", "SELECT TOP 5 WITH TIES a FROM t ORDER BY a"},
 		{"clickhouse column named top", keywords.DialectClickHouse, "SELECT top FROM t", "SELECT top FROM t"},
 		{"clickhouse qualify", keywords.DialectClickHouse, "SELECT a FROM t QUALIFY row_number() OVER () = 1", ""},
+
+		// A table alias spelled like a clause keyword keeps its AS.
+		{"clickhouse alias named qualify", keywords.DialectClickHouse, "SELECT a FROM t AS qualify WHERE 1", "SELECT a FROM t AS qualify WHERE 1"},
+		{"clickhouse qualified alias named qualify", keywords.DialectClickHouse, "SELECT qualify.a FROM t AS qualify", "SELECT qualify.a FROM t AS qualify"},
+		{"clickhouse join alias named qualify", keywords.DialectClickHouse, "SELECT a FROM t JOIN u AS qualify ON t.a = qualify.a", "SELECT a FROM t INNER JOIN u AS qualify ON t.a = qualify.a"},
+		{"snowflake alias named qualify", keywords.DialectSnowflake, "SELECT a FROM t AS qualify WHERE 1", "SELECT a FROM t AS qualify WHERE 1"},
+		{"redshift alias named pivot", keywords.DialectRedshift, "SELECT a FROM t AS pivot", "SELECT a FROM t AS pivot"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -138,6 +147,56 @@ func TestExecutableCommentsParseButFormatKeepsThem(t *testing.T) {
 	}
 }
 
+// TestExecutableCommentsStayWhereWritten: format keeps a MySQL executable
+// comment verbatim where it can be put back (after the statement keyword, in
+// front of the statement, or at its end) and refuses the others rather than
+// move or drop it.
+func TestExecutableCommentsStayWhereWritten(t *testing.T) {
+	for _, c := range []struct{ sql, want string }{
+		{"SELECT /*!40001 SQL_NO_CACHE */ * FROM t", "SELECT /*!40001 SQL_NO_CACHE */ * FROM t"},
+		{"INSERT /*!40000 IGNORE */ INTO t VALUES (1);", "INSERT /*!40000 IGNORE */ INTO t VALUES (1)"},
+		{"CREATE TABLE t (a int) ENGINE=InnoDB /*!40100 DEFAULT CHARSET=utf8 */;", "CREATE TABLE t ( a int ) ENGINE=InnoDB /*!40100 DEFAULT CHARSET=utf8 */"},
+		{"SELECT a FROM t /*!40100 WHERE a = 1 */", "SELECT a FROM t /*!40100 WHERE a = 1 */"},
+		{"/*!40101 SET x = 1 */ SELECT 1", "/*!40101 SET x = 1 */ SELECT 1"},
+	} {
+		out, err := FormatWithDialect(c.sql, DefaultFormatOptions(), keywords.DialectMySQL)
+		if err != nil {
+			t.Errorf("format %q: %v", c.sql, err)
+			continue
+		}
+		if flat(out) != c.want {
+			t.Errorf("format %q\n got %q\nwant %q", c.sql, flat(out), c.want)
+		}
+	}
+	if _, err := FormatWithDialect("SELECT a /*!40100 , b */ FROM t", DefaultFormatOptions(), keywords.DialectMySQL); err == nil {
+		t.Error("an executable comment between clauses cannot be put back: want an error")
+	}
+}
+
+// TestVersionedExecutableComments: the content of /*!NNNNN .. */ is SQL only
+// when the version is one a server can have; /*!99999 .. */ is the idiom for
+// "never run".
+func TestVersionedExecutableComments(t *testing.T) {
+	tree, err := ParseWithDialect("SELECT 1 /*!99999 FROM nonexist */", keywords.DialectMySQL)
+	if err != nil {
+		t.Fatalf("never-run comment: %v", err)
+	}
+	sel, ok := tree.Statements[0].(*ast.SelectStatement)
+	if !ok {
+		t.Fatalf("got %T, want *ast.SelectStatement", tree.Statements[0])
+	}
+	if len(sel.From) != 0 {
+		t.Errorf("/*!99999 .. */ was parsed as SQL: %d FROM entries", len(sel.From))
+	}
+	if _, err := ParseWithDialect("SELECT 1 /*!50000 FROM t */", keywords.DialectMySQL); err != nil {
+		t.Errorf("versioned comment: %v", err)
+	}
+	// Fewer than five digits are not a version: "12" is part of the SQL.
+	if _, err := ParseWithDialect("SELECT /*!12 + */ 2", keywords.DialectMySQL); err != nil {
+		t.Errorf("short digit run: %v", err)
+	}
+}
+
 // TestSplitStatementsMySQLDoubleDash: "--" without whitespace is no comment in
 // MySQL, so a ';' after it still ends the statement; T-SQL nests comments.
 func TestSplitStatementsMySQLDoubleDash(t *testing.T) {
@@ -177,6 +236,12 @@ func TestRejectedDialectGates(t *testing.T) {
 		{keywords.DialectMySQL, "SELECT a @? b FROM t"},
 		{keywords.DialectOracle, "SELECT a !< b FROM t"},
 		{keywords.DialectPostgreSQL, "SELECT 1 /* a /* b */"},
+		// Redshift takes a plain TOP row count; WITH TIES is not read there.
+		{keywords.DialectRedshift, "SELECT TOP 5 WITH TIES a FROM t ORDER BY a"},
+		// QUALIFY and PIVOT are clauses there, as in the engines: a bare alias
+		// of that spelling needs AS.
+		{keywords.DialectClickHouse, "SELECT a FROM t qualify"},
+		{keywords.DialectRedshift, "SELECT a FROM t pivot"},
 	} {
 		if _, err := ParseWithDialect(c.sql, c.d); err == nil {
 			t.Errorf("%s %q: want an error", c.d, c.sql)

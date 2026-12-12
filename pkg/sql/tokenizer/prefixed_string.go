@@ -48,14 +48,14 @@ func (t *Tokenizer) prefixedStringAllowed(letter byte) bool {
 		// SQL) dialect reads it too.
 		return d == keywords.DialectSQLServer || d == keywords.DialectOracle ||
 			d == keywords.DialectMySQL || d == keywords.DialectMariaDB || d == keywords.DialectPostgreSQL ||
-			d == keywords.DialectGeneric
+			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'X':
 		return d == keywords.DialectMySQL || d == keywords.DialectMariaDB ||
 			d == keywords.DialectSQLite || d == keywords.DialectPostgreSQL || d == keywords.DialectSnowflake ||
-			d == keywords.DialectGeneric
+			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'B':
 		return d == keywords.DialectMySQL || d == keywords.DialectMariaDB || d == keywords.DialectPostgreSQL ||
-			d == keywords.DialectGeneric
+			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'E':
 		return d == keywords.DialectPostgreSQL
 	case 'Q':

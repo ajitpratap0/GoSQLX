@@ -32,9 +32,10 @@ func putNormalBuffer(b *normalBuffer) {
 func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
-	// Executable comments (/*! .. */) stay comments: this code reproduces or
-	// classifies the source text and must not unwrap them.
+	// Executable comments (/*! .. */) stay comments, and the token shapes stay
+	// those of the releases that stored fingerprints (see LegacyLexing).
 	tkz.KeepExecutableComments(true)
+	tkz.LegacyLexing(true)
 	if opts.Dialect != "" {
 		tkz.SetDialect(opts.Dialect)
 	}
@@ -42,7 +43,6 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("fingerprint: tokenization failed: %w", err)
 	}
-	unquoteOracleBinds(toks)
 	b, ok := normalBuffers.Get().(*normalBuffer)
 	if !ok || b == nil {
 		b = &normalBuffer{}
@@ -596,19 +596,4 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 	}
 	b, _ = flushAliases(b, written, pendingAS)
 	return b
-}
-
-// unquoteOracleBinds rewrites Oracle quoted bind placeholders (:"Name") to the
-// unquoted spelling (:Name). The tokenizer emits the quoted form as one
-// placeholder; fingerprints have always spelled it without the quotes, and
-// stay byte-identical.
-func unquoteOracleBinds(toks []models.TokenWithSpan) {
-	for i := range toks {
-		t := &toks[i].Token
-		if t.Type != models.TokenTypePlaceholder || len(t.Value) < 4 || t.Value[0] != ':' || t.Value[1] != '"' {
-			continue
-		}
-		inner := t.Value[2 : len(t.Value)-1]
-		t.Value = ":" + strings.ReplaceAll(inner, `""`, `"`)
-	}
 }

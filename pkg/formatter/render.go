@@ -1310,6 +1310,10 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	sb.WriteString(ast.TableRefPreAliasSQL(t, f.kw))
 	if t.Alias != "" && !ast.TableAliasFollowsClause(t) {
 		sb.WriteString(" ")
+		if ast.TableAliasNeedsAS(t.Alias, f.nq(t.AliasQuote)) {
+			sb.WriteString(f.kw("AS"))
+			sb.WriteString(" ")
+		}
 		sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
 		sb.WriteString(ast.TableColumnAliasesSQLWith(t, f.nq))
 	} else {

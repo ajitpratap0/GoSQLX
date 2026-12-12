@@ -42,6 +42,7 @@ func equivalenceTokens(sql string, d keywords.SQLDialect) ([]models.TokenWithSpa
 	tk := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tk)
 	tk.KeepExecutableComments(true)
+	tk.LegacyLexing(true)
 	if d != "" {
 		tk.SetDialect(d)
 	}
@@ -267,15 +268,16 @@ func rebuiltVariant(sql string, ts []models.TokenWithSpan, o mutationOracle, see
 // insertion changes the significant token sequence at these tokenizer-sensitive
 // gaps; keeping separators at existing whitespace (and padding -- after a minus)
 // preserves both token sequence and normal form. Count/key changes need a reason.
-// MySQL and MariaDB no longer read -- without a following space as a comment,
-// so the three statements whose rebuilt `--` was one no longer need a fallback.
-const literalLayoutFallbackCount = 25
+const literalLayoutFallbackCount = 28
 
 var literalLayoutFallbackKeys = [literalLayoutFallbackCount]string{
 	"realworld/clickhouse/01_app_crud.sql#13",
 	"realworld/clickhouse/02_reporting.sql#1",
 	"realworld/clickhouse/08_etl_pipelines.sql#32",
 	"realworld/clickhouse/09_deep_nesting.sql#13",
+	"realworld/mariadb/08_complex_queries.sql#5",
+	"realworld/mariadb/09_mysql_compat_misc.sql#31",
+	"realworld/mysql/09_deep_nesting.sql#1",
 	"realworld/oracle/06_etl_merge.sql#23",
 	"realworld/oracle/07_admin_ops.sql#39",
 	"realworld/postgresql/02_reporting.sql#6",

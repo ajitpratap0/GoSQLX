@@ -92,7 +92,9 @@ func TestExecutableComments(t *testing.T) {
 		{keywords.DialectMySQL, "/*!50503 SET NAMES utf8mb4 */", "SET NAMES utf8mb4"},
 		{keywords.DialectMySQL, "/*!SET NAMES utf8mb4 */;", "SET NAMES utf8mb4 ;"},
 		{keywords.DialectMySQL, "SELECT /*!50000 SQL_NO_CACHE */ a FROM t", "SELECT SQL_NO_CACHE a FROM t"},
-		{keywords.DialectMySQL, "SELECT /*!801234 a */ FROM t", "SELECT a FROM t"},
+		{keywords.DialectMySQL, "SELECT /*!100100 a */ FROM t", "SELECT a FROM t"},
+		{keywords.DialectMySQL, "SELECT /*!12 1 */ , 2", "SELECT 12 1 , 2"},
+		{keywords.DialectMySQL, "SELECT /*!1234 1 */", "SELECT 1234 1"},
 		{keywords.DialectMariaDB, "/*M!100100 SET x = 1 */", "SET x = 1"},
 		{keywords.DialectMariaDB, "/*!40101 SET x = 1 */", "SET x = 1"},
 		{keywords.DialectMySQL, "SELECT '*/' /*!50000 , 1 */", "SELECT */ , 1"},
@@ -114,6 +116,10 @@ func TestExecutableComments(t *testing.T) {
 		sql string
 	}{
 		{keywords.DialectMySQL, "SELECT 1 /*M!100100 , 2 */"},
+		// A version newer than any server is never executed.
+		{keywords.DialectMySQL, "SELECT 1 /*!99999 FROM nonexist */"},
+		{keywords.DialectMariaDB, "SELECT 1 /*M!999999 FROM nonexist */"},
+		{keywords.DialectMySQL, "SELECT 1 /*!999999 FROM nonexist */"},
 		{keywords.DialectPostgreSQL, "SELECT 1 /*!50000 , 2 */"},
 		{keywords.DialectSQLServer, "SELECT 1 /*!50000 , 2 */"},
 	} {
@@ -339,5 +345,91 @@ func TestGenericPrefixedLiterals(t *testing.T) {
 		if toks[i].Token.Type != w {
 			t.Errorf("token %d: %v, want %v", i, toks[i].Token.Type, w)
 		}
+	}
+}
+
+// TestLegacyLexing: LegacyLexing restores the token shapes of releases before
+// v1.19 (stored fingerprints depend on them) and PutTokenizer clears it.
+func TestLegacyLexing(t *testing.T) {
+	cases := []struct {
+		d       keywords.SQLDialect
+		sql     string
+		current string
+		legacy  string
+	}{
+		{keywords.DialectPostgreSQL, "a @? b", "a @? b", "a @ ? b"},
+		{keywords.DialectPostgreSQL, "a <#> b", "a <#> b", "a < #> b"},
+		{keywords.DialectPostgreSQL, "a !~~ b", "a !~~ b", "a !~ ~ b"},
+		{keywords.DialectPostgreSQL, "a <<= b", "a <<= b", "a << = b"},
+		{keywords.DialectSQLServer, "a !< b", "a >= b", "a ! < b"},
+		{keywords.DialectOracle, "a ^= b", "a != b", "a ^ = b"},
+		{keywords.DialectOracle, `a = :"B"`, `a = :"B"`, `a = : B`},
+		{keywords.DialectMySQL, "10--5", "10 - - 5", "10"},
+		{keywords.DialectMySQL, "@`v`", "@`v`", "@ v"},
+		{keywords.DialectGeneric, "N'a'", "a", "N a"},
+		{keywords.DialectPostgreSQL, "1 /* a /* b */ c */ 2", "1 2", "1 c * / 2"},
+	}
+	for _, c := range cases {
+		cur, _ := lexValues(t, c.d, c.sql)
+		if cur != c.current {
+			t.Errorf("%s %q: tokens %q, want %q", c.d, c.sql, cur, c.current)
+		}
+		tkz, err := NewWithDialect(c.d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tkz.LegacyLexing(true)
+		toks, err := tkz.TokenizeString(c.sql)
+		if err != nil {
+			t.Fatalf("%s %q: legacy: %v", c.d, c.sql, err)
+		}
+		var vals []string
+		for _, tk := range toks {
+			if tk.Token.Type != models.TokenTypeEOF {
+				vals = append(vals, tk.Token.Value)
+			}
+		}
+		if got := strings.Join(vals, " "); got != c.legacy {
+			t.Errorf("%s %q: legacy tokens %q, want %q", c.d, c.sql, got, c.legacy)
+		}
+	}
+
+	tkz := GetTokenizer()
+	tkz.LegacyLexing(true)
+	PutTokenizer(tkz)
+	if got := GetTokenizer(); got.legacyLexing {
+		t.Error("PutTokenizer leaked the legacy setting")
+	}
+}
+
+// TestOracleQuotedBindNotPathAccess: an Oracle quoted bind starts a token, so
+// the Snowflake path access src:"customer id" (a colon touching the name
+// before it) is not read as one.
+func TestOracleQuotedBindNotPathAccess(t *testing.T) {
+	tkz, err := NewWithDialect(keywords.DialectOracle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toks, err := tkz.TokenizeString(`SELECT src:"customer id" FROM t`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range toks {
+		if tk.Token.Type == models.TokenTypePlaceholder {
+			t.Errorf("path access read as a bind placeholder %q", tk.Token.Value)
+		}
+	}
+	toks, err = tkz.TokenizeString(`SELECT * FROM t WHERE a = :"My Bind"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tk := range toks {
+		if tk.Token.Type == models.TokenTypePlaceholder && tk.Token.Value == `:"My Bind"` {
+			found = true
+		}
+	}
+	if !found {
+		t.Error(`:"My Bind" is not one placeholder`)
 	}
 }

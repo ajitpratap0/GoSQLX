@@ -514,15 +514,22 @@ func (p *Parser) parseTopClause() (*ast.TopClause, error) {
 
 	topClause := &ast.TopClause{Count: countExpr, Parenthesized: hasParen}
 
+	// PERCENT is a SQL Server (and, as before, Snowflake) modifier. Redshift
+	// and ClickHouse take a plain row count: in ClickHouse "TOP 5 PERCENT a"
+	// is a column named PERCENT. WITH TIES is read by SQL Server, Snowflake
+	// and ClickHouse, not by Redshift.
+	takesPercent := p.dialect != string(keywords.DialectRedshift) && p.dialect != string(keywords.DialectClickHouse)
+	takesTies := p.dialect != string(keywords.DialectRedshift)
+
 	// Optional PERCENT
-	if p.isType(models.TokenTypePercent) ||
-		(p.currentToken.Token.Type == models.TokenTypeKeyword && equalsUpper(p.currentToken.Token.Value, "PERCENT")) {
+	if takesPercent && (p.isType(models.TokenTypePercent) ||
+		(p.currentToken.Token.Type == models.TokenTypeKeyword && equalsUpper(p.currentToken.Token.Value, "PERCENT"))) {
 		topClause.IsPercent = true
 		p.advance()
 	}
 
 	// Optional WITH TIES
-	if p.isType(models.TokenTypeWith) && p.peekToken().Token.Type == models.TokenTypeTies {
+	if takesTies && p.isType(models.TokenTypeWith) && p.peekToken().Token.Type == models.TokenTypeTies {
 		topClause.WithTies = true
 		p.advance() // Consume WITH
 		p.advance() // Consume TIES

@@ -408,6 +408,26 @@ func QuoteNameWith(name string, q NameQuote) string {
 	return quoteWith(name, q, writeNameQ)
 }
 
+// TableAliasNeedsAS reports whether a table alias written bare must follow AS
+// to read back as an alias. QUALIFY, PIVOT and UNPIVOT start a clause after a
+// table reference in some dialects (Snowflake, BigQuery, ClickHouse, Redshift,
+// Oracle, SQL Server), so "FROM t qualify" is the clause there while
+// "FROM t AS qualify" is an alias in all of them. The words stay unquoted,
+// because quoting would change how a case-folding dialect resolves the alias.
+// An alias written with its own delimiters (q) needs no AS.
+func TableAliasNeedsAS(name string, q NameQuote) bool {
+	if q != 0 && q.HasParts() {
+		return false
+	}
+	switch len(name) {
+	case 7:
+		return strings.EqualFold(name, "QUALIFY") || strings.EqualFold(name, "UNPIVOT")
+	case 5:
+		return strings.EqualFold(name, "PIVOT")
+	}
+	return false
+}
+
 // QuoteTableAliasWith returns a table alias as QuoteTableAlias does,
 // honouring the delimiters recorded in q.
 func QuoteTableAliasWith(name string, q NameQuote) string {

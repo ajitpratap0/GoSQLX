@@ -312,7 +312,7 @@ Requests missing or carrying an incorrect token receive HTTP `401 Unauthorized`.
 
 All tools accept a required `sql` string parameter. Errors are reported at three levels:
 
-- **Result data**: `validate_sql` reports invalid SQL as a normal result with `valid: false` (an unknown dialect is a tool error); `analyze_sql` reports sub-tool failures under its `errors` key.
+- **Result data**: `validate_sql` reports invalid SQL as a normal result with `valid: false` (an unknown dialect is a tool error); empty, comment-only and lone-`;` input is valid with `statement_count: 0` in every tool; `analyze_sql` reports sub-tool failures under its `errors` key.
 - **Tool errors** (`isError: true`, message in the text content): input problems the model can fix, such as a missing, empty or non-string `sql`, SQL that `parse_sql`, `extract_metadata` or `format_sql` cannot parse, or an optional argument of the wrong type or out of range (the message names the argument).
 - **JSON-RPC errors**: unknown tools, malformed requests and genuine server faults.
 
@@ -380,6 +380,7 @@ Invalid SQL:
 | `indent_size` | integer | no | `2` | Spaces per indent level (0–16) |
 | `uppercase_keywords` | boolean | no | `false` | Uppercase SQL keywords |
 | `add_semicolon` | boolean | no | `false` | Append a trailing semicolon |
+| `dialect` | string | no | *(generic)* | Dialect or alias (`sqlserver`, `mssql`, `tsql`, ...); use `sqlserver` to format T-SQL blocks. Unknown dialect is a tool error |
 
 #### Response
 

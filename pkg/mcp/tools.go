@@ -57,21 +57,13 @@ func validateSQLInternal(sql, dialect string) (map[string]any, error) {
 		return nil, err
 	}
 
-	// Empty, whitespace-only and comment-only input has no statements. It is
-	// valid (the same policy as the linter and CLI), not a positionless E2005.
-	if !hasStatementTokens(sql, resolved) {
+	tree, empty, err := parseOrEmpty(sql, resolved)
+	if empty {
 		out := map[string]any{"valid": true, "statement_count": 0}
 		if resolved != "" {
 			out["dialect"] = string(resolved)
 		}
 		return out, nil
-	}
-
-	var tree *ast.AST
-	if resolved != "" {
-		tree, err = gosqlx.ParseWithDialect(sql, resolved)
-	} else {
-		tree, err = gosqlx.Parse(sql)
 	}
 	if err != nil {
 		out := map[string]any{
@@ -89,6 +81,19 @@ func validateSQLInternal(sql, dialect string) (map[string]any, error) {
 		out["dialect"] = string(resolved)
 	}
 	return out, nil
+}
+
+// parseOrEmpty parses sql once. Empty, whitespace-only, comment-only and
+// lone-';' input has no statements: it is valid with zero statements (the
+// shared policy of the linter and CLI), not a positionless E2005, so a failed
+// parse of such input returns empty=true. The tokenizer is consulted only on
+// failure, so successful parses pay no extra pass.
+func parseOrEmpty(sql string, dialect sqlkeywords.SQLDialect) (tree *ast.AST, empty bool, err error) {
+	tree, err = parseForDialect(sql, dialect)
+	if err != nil && !hasStatementTokens(sql, dialect) {
+		return nil, true, nil
+	}
+	return tree, false, err
 }
 
 // hasStatementTokens reports whether sql tokenizes to anything besides
@@ -146,7 +151,7 @@ func parseForDialect(sql string, dialect sqlkeywords.SQLDialect) (*ast.AST, erro
 	return gosqlx.ParseWithDialect(sql, dialect)
 }
 
-// formatSQLInternal formats a SQL string using the provided options.
+// formatSQLForDialect formats a SQL string using the provided options.
 //
 // gosqlx.Format always emits clause keywords (SELECT, FROM, WHERE, ...) in
 // upper case and leaves the case of other keywords (like, case, ...) to the
@@ -155,13 +160,10 @@ func parseForDialect(sql string, dialect sqlkeywords.SQLDialect) (*ast.AST, erro
 // here (data type names are left alone); when false the output is
 // gosqlx.Format's, unchanged. indentSize 0 puts each statement on one line;
 // positive values only indent nested blocks such as CREATE TABLE columns.
-func formatSQLInternal(sql string, indentSize int, uppercaseKeywords, addSemicolon bool) (map[string]any, error) {
-	return formatSQLForDialect(sql, indentSize, uppercaseKeywords, addSemicolon, "")
-}
-
-// formatSQLForDialect is formatSQLInternal with an optional dialect: the
-// default pipeline for "", the dialect-aware parser and renderer otherwise
-// (analyze_sql uses it so T-SQL blocks format under dialect "sqlserver").
+// The dialect is optional: the default pipeline for "", the dialect-aware
+// parser and renderer otherwise (so T-SQL blocks format under "sqlserver").
+// Input with no statements (comments, whitespace, ';' only) is returned as
+// written.
 func formatSQLForDialect(sql string, indentSize int, uppercaseKeywords, addSemicolon bool, dialect string) (map[string]any, error) {
 	if sql == "" {
 		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
@@ -182,6 +184,11 @@ func formatSQLForDialect(sql string, indentSize int, uppercaseKeywords, addSemic
 		formatted, err = gosqlx.Format(sql, opts)
 	} else {
 		formatted, err = gosqlx.FormatWithDialect(sql, opts, resolved)
+	}
+	if err != nil && !hasStatementTokens(sql, resolved) {
+		// No statements (comments, whitespace, ';' only): nothing to
+		// format; return the input as written rather than failing.
+		formatted, err = strings.TrimRight(sql, " \t\r\n"), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("format failed: %w", err)
@@ -323,9 +330,12 @@ func parseSQLInternal(sql, dialect string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	tree, err := parseForDialect(sql, resolved)
+	tree, empty, err := parseOrEmpty(sql, resolved)
 	if err != nil {
 		return nil, fmt.Errorf("parse failed: %w", err)
+	}
+	if empty {
+		return map[string]any{"statement_count": 0, "statement_types": []string{}}, nil
 	}
 
 	stmtTypes := make([]string, 0, len(tree.Statements))
@@ -352,9 +362,12 @@ func extractMetadataInternal(sql, dialect string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	tree, err := parseForDialect(sql, resolved)
+	tree, empty, err := parseOrEmpty(sql, resolved)
 	if err != nil {
 		return nil, fmt.Errorf("parse failed: %w", err)
+	}
+	if empty {
+		return map[string]any{"tables": []string{}, "columns": []string{}, "functions": []string{}}, nil
 	}
 
 	meta := gosqlx.ExtractMetadata(tree)
@@ -643,7 +656,11 @@ func handleFormatSQL(ctx context.Context, req mcpmcp.CallToolRequest) (*mcpmcp.C
 	if err != nil {
 		return mcpmcp.NewToolResultError(err.Error()), nil
 	}
-	return toolOutcome(formatSQLInternal(sql, indentSize, uppercaseKeywords, addSemicolon))
+	dialect, err := optionalString(req, "dialect", "")
+	if err != nil {
+		return mcpmcp.NewToolResultError(err.Error()), nil
+	}
+	return toolOutcome(formatSQLForDialect(sql, indentSize, uppercaseKeywords, addSemicolon, dialect))
 }
 
 // handleParseSQL is the MCP tool handler for "parse_sql".

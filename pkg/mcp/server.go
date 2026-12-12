@@ -21,6 +21,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -307,6 +308,15 @@ func newTool(name, title, description string, meta *mcp.Meta, opts ...mcp.ToolOp
 // one is accepted by gosqlx.ParseWithDialect.
 var supportedDialects = sqlkeywords.DialectNames()
 
+// dialectEnum is the JSON-schema enum of every dialect argument: the canonical
+// names plus the aliases the resolver accepts, so a client that enforces the
+// advertised enum can still send mssql, tsql or pg.
+var dialectEnum = func() []string {
+	aliases := sqlkeywords.DialectAliases()
+	sort.Strings(aliases)
+	return append(append([]string{}, supportedDialects...), aliases...)
+}()
+
 // registerTools adds all 7 GoSQLX tools with their JSON Schema definitions.
 func (s *Server) registerTools() {
 	cfg := s.cfg
@@ -322,7 +332,7 @@ func (s *Server) registerTools() {
 			),
 			mcp.WithString("dialect",
 				mcp.Description("SQL dialect: "+strings.Join(supportedDialects, ", ")),
-				mcp.Enum(supportedDialects...),
+				mcp.Enum(dialectEnum...),
 			),
 		),
 		handleValidateSQL,
@@ -351,6 +361,10 @@ func (s *Server) registerTools() {
 			mcp.WithBoolean("add_semicolon",
 				mcp.Description("Append a trailing semicolon (default: false)"),
 			),
+			mcp.WithString("dialect",
+				mcp.Description("SQL dialect: "+strings.Join(supportedDialects, ", ")+". Aliases such as mssql, tsql and postgres are accepted. Default: generic parsing (use sqlserver to format T-SQL blocks)"),
+				mcp.Enum(dialectEnum...),
+			),
 		),
 		handleFormatSQL,
 	)
@@ -367,7 +381,7 @@ func (s *Server) registerTools() {
 			),
 			mcp.WithString("dialect",
 				mcp.Description("SQL dialect: "+strings.Join(supportedDialects, ", ")),
-				mcp.Enum(supportedDialects...),
+				mcp.Enum(dialectEnum...),
 			),
 		),
 		handleParseSQL,
@@ -384,7 +398,7 @@ func (s *Server) registerTools() {
 			),
 			mcp.WithString("dialect",
 				mcp.Description("SQL dialect: "+strings.Join(supportedDialects, ", ")+". Aliases such as mssql, tsql and postgres are accepted. Default: generic parsing"),
-				mcp.Enum(supportedDialects...),
+				mcp.Enum(dialectEnum...),
 			),
 		),
 		handleExtractMetadata,
@@ -417,7 +431,7 @@ func (s *Server) registerTools() {
 			),
 			mcp.WithString("dialect",
 				mcp.Description("SQL dialect: "+strings.Join(supportedDialects, ", ")+". Aliases such as mssql, tsql and postgres are accepted. Default: generic parsing"),
-				mcp.Enum(supportedDialects...),
+				mcp.Enum(dialectEnum...),
 			),
 		),
 		handleLintSQL,
@@ -435,7 +449,7 @@ func (s *Server) registerTools() {
 			),
 			mcp.WithString("dialect",
 				mcp.Description("SQL dialect: "+strings.Join(supportedDialects, ", ")+". Aliases such as mssql, tsql and postgres are accepted. Default: generic parsing"),
-				mcp.Enum(supportedDialects...),
+				mcp.Enum(dialectEnum...),
 			),
 		),
 		handleAnalyzeSQL,

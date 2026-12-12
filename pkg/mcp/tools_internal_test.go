@@ -79,17 +79,17 @@ func TestValidateSQLInternal_InvalidWithDialect(t *testing.T) {
 	}
 }
 
-// --- formatSQLInternal ---
+// --- formatSQLForDialect ---
 
 func TestFormatSQLInternal_EmptySQL(t *testing.T) {
-	_, err := formatSQLInternal("", 2, false, false)
+	_, err := formatSQLForDialect("", 2, false, false, "")
 	if err == nil {
 		t.Fatal("expected error for empty sql")
 	}
 }
 
 func TestFormatSQLInternal_ValidSQL(t *testing.T) {
-	data, err := formatSQLInternal("select id from users", 4, true, true)
+	data, err := formatSQLForDialect("select id from users", 4, true, true, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestFormatSQLInternal_ValidSQL(t *testing.T) {
 }
 
 func TestFormatSQLInternal_InvalidSQL(t *testing.T) {
-	_, err := formatSQLInternal(")))((( @@@ !!!", 2, false, false)
+	_, err := formatSQLForDialect(")))((( @@@ !!!", 2, false, false, "")
 	if err == nil {
 		t.Fatal("expected format error for completely invalid SQL")
 	}

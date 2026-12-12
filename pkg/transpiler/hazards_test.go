@@ -51,7 +51,7 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		{"mysql backticks stay names", "SELECT `a` FROM `t`", my, pg, `SELECT a FROM t`},
 		{"sqlserver plus concatenates to postgres", `SELECT 'a' + 'b' AS s`, ms, pg, `SELECT 'a' || 'b' AS s`},
 		{"sqlserver plus N string to mysql", `SELECT N'a' + b`, ms, my, `SELECT CONCAT(N'a', b)`},
-		{"sqlserver plus chain to oracle", `SELECT a + ' ' + b FROM t`, ms, ora, `SELECT a || ' ' || b FROM t`},
+		{"sqlserver literal plus chain to oracle", `SELECT 'a' + ' ' + 'b'`, ms, ora, `SELECT 'a' || ' ' || 'b'`},
 		{"sqlserver numeric plus stays", `SELECT a + 1 FROM t`, ms, my, `SELECT a + 1 FROM t`},
 		{"sqlserver isnull", `SELECT ISNULL(a, 0) FROM t`, ms, pg, `SELECT COALESCE(a, 0) FROM t`},
 		{"oracle nvl", `SELECT NVL(a, 0) FROM t`, ora, pg, `SELECT COALESCE(a, 0) FROM t`},
@@ -248,6 +248,110 @@ func TestTranspileDoubleQuotedStrings(t *testing.T) {
 			t.Errorf("Transpile(%q, %s->%s): %v", tc.sql, tc.from, tc.to, err)
 		} else if got != tc.want {
 			t.Errorf("Transpile(%q, %s->%s)\n got: %s\nwant: %s", tc.sql, tc.from, tc.to, got, tc.want)
+		}
+	}
+}
+
+// TestTranspileDoubleQuotedStringSlots pins that a "text" string is a string
+// in every value position, not only in the common clauses, and that names
+// written with double quotes in name positions keep working.
+func TestTranspileDoubleQuotedStringSlots(t *testing.T) {
+	cases := []struct {
+		name     string
+		from, to keywords.SQLDialect
+		sql      string
+		want     string
+	}{
+		{"call argument", my, pg, `CALL p("x")`, `CALL p('x')`},
+		{"function argument", my, pg, `SELECT COALESCE(a, "x") FROM t`, `SELECT COALESCE(a, 'x') FROM t`},
+		{"alter default", my, pg, `ALTER TABLE t ALTER COLUMN a SET DEFAULT "x"`, `ALTER TABLE t ALTER COLUMN a SET DEFAULT 'x'`},
+		{"insert returning", mar, pg, `INSERT INTO t VALUES (1) RETURNING "x"`, `INSERT INTO t VALUES (1) RETURNING 'x'`},
+		{"update value", my, pg, `UPDATE t SET a = "x"`, `UPDATE t SET a = 'x'`},
+		{"between", my, pg, `SELECT * FROM t WHERE a BETWEEN "a" AND "b"`, `SELECT * FROM t WHERE a BETWEEN 'a' AND 'b'`},
+		{"in list", my, pg, `SELECT * FROM t WHERE a IN ("a", "b")`, `SELECT * FROM t WHERE a IN ('a', 'b')`},
+		{"case", my, pg, `SELECT CASE WHEN a = "x" THEN "y" ELSE "z" END FROM t`, `SELECT CASE WHEN a = 'x' THEN 'y' ELSE 'z' END FROM t`},
+		{"set column name stays a name", my, pg, `UPDATE t SET "a" = 1`, `UPDATE t SET a = 1`},
+		{"using column stays a name", my, pg, `SELECT * FROM t JOIN u USING ("a")`, `SELECT * FROM t INNER JOIN u USING (a)`},
+		{"insert column list stays names", my, pg, `INSERT INTO t ("a", "b") VALUES (1, 2)`, `INSERT INTO t (a, b) VALUES (1, 2)`},
+		{"same dialect keeps the string", my, my, `SELECT * FROM t WHERE a = "b"`, `SELECT * FROM t WHERE a = 'b'`},
+		{"same dialect mariadb", mar, mar, `SELECT "b"`, `SELECT 'b'`},
+		{"order by string to mysql family", my, mar, `SELECT a FROM t ORDER BY "a"`, `SELECT a FROM t ORDER BY 'a'`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Transpile(tc.sql, tc.from, tc.to)
+			if err != nil {
+				t.Fatalf("Transpile(%q): %v", tc.sql, err)
+			}
+			if got != tc.want {
+				t.Errorf("Transpile(%q)\n got: %s\nwant: %s", tc.sql, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestTranspileMoreFailClosed pins constructs found by review: they error
+// with an UnsupportedConstructError instead of passing through.
+func TestTranspileMoreFailClosed(t *testing.T) {
+	cases := []struct {
+		name     string
+		sql      string
+		from, to keywords.SQLDialect
+		want     string
+	}{
+		{"mysql order by dq string to pg", `SELECT a FROM t ORDER BY "a"`, my, pg, "ORDER BY"},
+		{"mysql group by dq string to pg", `SELECT COUNT(*) AS cnt FROM t GROUP BY "cnt"`, my, pg, "GROUP BY"},
+		{"mysql date_format", `SELECT DATE_FORMAT(a, '%Y') FROM t`, my, ora, "DATE_FORMAT"},
+		{"mysql date_format to sqlserver", `SELECT DATE_FORMAT(a, '%Y') FROM t`, my, ms, "DATE_FORMAT"},
+		{"mysql date_format to sqlite", `SELECT DATE_FORMAT(a, '%Y') FROM t`, my, sl, "DATE_FORMAT"},
+		{"mysql group_concat to oracle", `SELECT GROUP_CONCAT(a) FROM t`, my, ora, "GROUP_CONCAT"},
+		{"mysql group_concat to sqlserver", `SELECT GROUP_CONCAT(a) FROM t`, my, ms, "GROUP_CONCAT"},
+		{"mysql unix_timestamp", `SELECT UNIX_TIMESTAMP() FROM t`, my, ora, "UNIX_TIMESTAMP"},
+		{"mysql date_sub", `SELECT DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 DAY)`, my, ora, "DATE_SUB"},
+		{"mysql date_sub to sqlite", `SELECT DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 DAY)`, my, sl, "DATE_SUB"},
+		{"pg interval to sqlite", `SELECT d + INTERVAL '3 MONTH' FROM t`, pg, sl, "INTERVAL"},
+		{"oracle months_between", `SELECT MONTHS_BETWEEN(SYSDATE, x) FROM t`, ora, pg, "MONTHS_BETWEEN"},
+		{"oracle trunc sysdate arithmetic", `SELECT TRUNC(SYSDATE) - 1 FROM dual`, ora, pg, "SYSDATE"},
+		{"oracle wrapped sysdate arithmetic", `SELECT CAST(SYSDATE AS DATE) - 1 FROM dual`, ora, pg, "SYSDATE"},
+		{"sqlserver convert to sqlite", `SELECT CONVERT(VARCHAR(10), a) + b FROM t`, ms, sl, "CONVERT"},
+		{"sqlserver plus column to oracle", `SELECT a + 'b' FROM t`, ms, ora, "NULL"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Transpile(tc.sql, tc.from, tc.to)
+			if err == nil {
+				t.Fatalf("Transpile(%q, %s->%s) = %q, want error", tc.sql, tc.from, tc.to, got)
+			}
+			var uc *UnsupportedConstructError
+			if !errors.As(err, &uc) {
+				t.Fatalf("error %v is not an *UnsupportedConstructError", err)
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.want)) {
+				t.Errorf("error %q does not name %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestTranspileSQLServerPlusStrings pins that a T-SQL + chain with an operand
+// that is provably a string is concatenation in the target.
+func TestTranspileSQLServerPlusStrings(t *testing.T) {
+	cases := []struct {
+		sql      string
+		from, to keywords.SQLDialect
+		want     string
+	}{
+		{`SELECT CAST(a AS VARCHAR(10)) + b FROM t`, ms, pg, `SELECT CAST(a AS VARCHAR(10)) || b FROM t`},
+		{`SELECT UPPER(a) + b FROM t`, ms, my, `SELECT CONCAT(UPPER(a), b) FROM t`},
+		{`SELECT 'x' + 'y'`, ms, ora, `SELECT 'x' || 'y'`},
+		{`SELECT a + b FROM t`, ms, my, `SELECT a + b FROM t`},
+	}
+	for _, tc := range cases {
+		got, err := Transpile(tc.sql, tc.from, tc.to)
+		if err != nil {
+			t.Errorf("Transpile(%q): %v", tc.sql, err)
+		} else if got != tc.want {
+			t.Errorf("Transpile(%q)\n got: %s\nwant: %s", tc.sql, got, tc.want)
 		}
 	}
 }

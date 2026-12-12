@@ -785,12 +785,15 @@ An inline query is detected by the same rules as the other commands (see [Input 
 Parse SQL in one dialect and write it for another, applying the rewrite rules
 registered for that pair. The same engine backs `gosqlx.Transpile` in Go.
 
-Coverage is best-effort, but the result is fail-closed: `transpile` either
-translates a construct correctly or exits 1 with an error that names it. It
-never prints SQL that the target rejects or reads with a different meaning.
-The rewrite rules cover a subset of each dialect; for everything else the
-command checks the source tree against a table of dialect-specific constructs
-and then re-parses its own output with the target dialect's parser.
+Coverage is best-effort, and the guarantee is limited to what the tool can
+check: `transpile` translates a construct correctly or exits 1 with an error
+that names it for every construct in its tables (listed below), and for any
+output that the target dialect's parser rejects. It cannot know what a
+function name means, so a function that is not in the tables passes through
+unchanged if the target parser accepts a call with that name. For example,
+`DATE_FORMAT` is checked and refused for most targets, but a vendor function
+that the tables do not list is not. Review the output of a migration before
+you run it.
 
 #### Syntax
 
@@ -861,7 +864,7 @@ Translated, because the target has an exact equivalent:
 | Source | Construct | Written as |
 |--------|-----------|------------|
 | MySQL, MariaDB | `"text"` (a string unless `ANSI_QUOTES` is set) | `'text'` |
-| SQL Server | `'a' + 'b'`, `N'a' + col` (a `+` chain with a string literal) | `'a' \|\| 'b'`, or `CONCAT(...)` for MySQL and MariaDB |
+| SQL Server | `'a' + 'b'`, `N'a' + col`, `CAST(a AS VARCHAR) + b`, `UPPER(a) + b` (a `+` chain with a string literal, a CAST or CONVERT to a character type, or a string function) | `'a' \|\| 'b'`, or `CONCAT(...)` for MySQL and MariaDB; an error for Oracle when an operand is not a literal (`\|\|` treats NULL as empty) |
 | SQL Server | `ISNULL(a, b)` | `COALESCE(a, b)` |
 | Oracle | `NVL(a, b)` | `COALESCE(a, b)` (kept for Snowflake and MariaDB) |
 | PostgreSQL | `ARRAY[1, 2]` | `[1, 2]` for ClickHouse and Snowflake |
@@ -887,8 +890,37 @@ construct:
 - SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
   `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
   functions.
+- Functions that other dialects lack or read differently: MySQL and MariaDB
+  `DATE_FORMAT`, `STR_TO_DATE`, `GROUP_CONCAT` (SQLite has it), `UNIX_TIMESTAMP`,
+  `FROM_UNIXTIME`, `DATE_ADD`, `DATE_SUB`, `ADDDATE`, `SUBDATE`, two-argument
+  `DATEDIFF`, `FIND_IN_SET`, `LAST_INSERT_ID`; PostgreSQL `DATE_TRUNC`,
+  `STRING_AGG`, `GENERATE_SERIES`, `ARRAY_AGG`, `TO_CHAR`, `AGE`; Oracle
+  `MONTHS_BETWEEN`, `ADD_MONTHS`, `NEXT_DAY`, `LAST_DAY`, `LISTAGG`; SQL Server
+  `CONVERT`; plus the ones named above. Each is refused only for targets that
+  do not spell it the same way.
+- `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
+  Oracle (except the `INTERVAL '3' MONTH` form).
+- A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
+  key: those dialects read it as a constant, other targets would read a column.
+  Write the column name with backticks.
 - Anything else the target dialect's parser rejects in the output; the error
   quotes the first rejected text and its position in the output.
+
+Known limits (they pass through, because the tool cannot tell from the SQL
+alone):
+
+- A function that no table lists, such as a vendor function with no standard
+  spelling.
+- SQL Server `a + b` over two columns stays an addition; it is concatenation
+  only when the tree proves a string operand (see the table above).
+- `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
+  date behaviour that differs by engine is not.
+- Placeholder styles other than Oracle `:name` (`$1`, `?`, `@p`) are copied.
+
+A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
+the target dialect are the same, because writing it back as a delimited name
+would change its meaning. A `"name"` in a name position (`SET "a" = 1`,
+`USING ("a")`, a column list) stays a name.
 
 ```bash
 gosqlx transpile --from mysql --to postgres 'SELECT * FROM users WHERE name = "Bob"'

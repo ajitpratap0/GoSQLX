@@ -35,11 +35,12 @@ Source and target dialects:
   snowflake, clickhouse, mariadb
 
 Any source/target combination is accepted. Dialect-specific rewrites cover a
-subset of SQL features, so coverage is best-effort; the result is fail-closed.
-A construct is translated correctly or the command exits 1 with an error that
-names it (for example ClickHouse FINAL, MySQL ON DUPLICATE KEY UPDATE, Oracle
-ROWNUM or (+) for another target). The output is also re-parsed with the target
-dialect's parser, and SQL it rejects is an error, never printed.
+subset of SQL features, so coverage is best-effort. A construct that the tool
+knows is translated correctly or the command exits 1 with an error that names
+it (for example ClickHouse FINAL, MySQL ON DUPLICATE KEY UPDATE, Oracle ROWNUM
+or (+) for another target). The output is also re-parsed with the target
+dialect's parser, and SQL it rejects is an error, never printed. A function
+that is in no table passes through unchecked, so review the output.
 
 SQL can be provided as a positional argument or piped via stdin.
 

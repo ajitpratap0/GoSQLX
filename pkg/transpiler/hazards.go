@@ -33,8 +33,9 @@ import (
 
 // UnsupportedConstructError reports a construct that Transpile cannot carry
 // to the target dialect: the target has no equivalent, or an equivalent exists
-// but no safe rewrite is registered. Transpile never emits SQL the target
-// rejects or reads differently, so it returns this error instead.
+// but no safe rewrite is registered. Transpile returns this error instead of
+// emitting SQL the target rejects or reads differently, for every construct in
+// its tables; a function the tables do not list is not checked.
 //
 // Use errors.As to inspect it:
 //
@@ -145,6 +146,7 @@ var (
 	hzSeqRef       = &hazard{name: "sequence NEXTVAL / CURRVAL reference", accepts: []keywords.SQLDialect{dOracle, dSnowflake}, hint: "use the target's sequence function"}
 	hzUnsigned     = &hazard{name: "MySQL UNSIGNED / ZEROFILL / SIGNED type", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzPipesConcat  = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
+	hzInterval     = &hazard{name: "INTERVAL expression", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSnowflake, dClickHouse}, hint: "use the target's date arithmetic functions"}
 	hzColonParam   = &hazard{name: "named :parameter placeholder", accepts: []keywords.SQLDialect{dOracle, dSQLite, dSnowflake}}
 )
 
@@ -162,16 +164,51 @@ func modifierHazard(m string) *hazard {
 	return nil
 }
 
+// mysqlFuncHazards are the MySQL and MariaDB functions with no same-named,
+// same-meaning function in other dialects.
+var mysqlFuncHazards = []funcHazard{
+	{"DATE_FORMAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"STR_TO_DATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"GROUP_CONCAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB, dSQLite}},
+	{"UNIX_TIMESTAMP", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"FROM_UNIXTIME", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"DATE_SUB", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"DATE_ADD", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"ADDDATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"SUBDATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"DATEDIFF", 2, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"FIND_IN_SET", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"LAST_INSERT_ID", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+}
+
+// funcHazard is one row of funcHazards.
+type funcHazard = struct {
+	name    string
+	argc    int
+	accepts []keywords.SQLDialect
+}
+
 // funcHazards lists source-dialect functions that other dialects lack or read
 // differently, with the targets that spell them the same way. Functions with
 // a safe equivalent are translated instead (translateFunction). Names match
 // case-insensitively. argc is the required argument count, or -1 for any.
-var funcHazards = map[keywords.SQLDialect][]struct {
-	name    string
-	argc    int
-	accepts []keywords.SQLDialect
-}{
+var funcHazards = map[keywords.SQLDialect][]funcHazard{
+	dMySQL:   mysqlFuncHazards,
+	dMariaDB: mysqlFuncHazards,
+	dPostgres: {
+		{"DATE_TRUNC", -1, []keywords.SQLDialect{dPostgres, dSnowflake}},
+		{"STRING_AGG", -1, []keywords.SQLDialect{dPostgres, dSQLServer}},
+		{"GENERATE_SERIES", -1, []keywords.SQLDialect{dPostgres}},
+		{"ARRAY_AGG", -1, []keywords.SQLDialect{dPostgres, dSnowflake}},
+		{"TO_CHAR", -1, []keywords.SQLDialect{dPostgres, dOracle, dSnowflake}},
+		{"AGE", -1, []keywords.SQLDialect{dPostgres}},
+	},
 	dOracle: {
+		{"MONTHS_BETWEEN", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
+		{"ADD_MONTHS", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
+		{"LAST_DAY", -1, []keywords.SQLDialect{dOracle, dSnowflake, dMySQL, dMariaDB}},
+		{"NEXT_DAY", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
+		{"LISTAGG", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"DECODE", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"NVL2", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"SYSTIMESTAMP", -1, []keywords.SQLDialect{dOracle}},
@@ -192,6 +229,7 @@ var funcHazards = map[keywords.SQLDialect][]struct {
 	},
 	dSQLServer: {
 		{"GETDATE", 0, []keywords.SQLDialect{dSQLServer}},
+		{"CONVERT", -1, []keywords.SQLDialect{dSQLServer}},
 		{"DATEADD", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
 		{"DATEPART", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
 		{"DATEDIFF", 3, []keywords.SQLDialect{dSQLServer, dSnowflake}},
@@ -231,6 +269,8 @@ type hazardWalk struct {
 	found        []*UnsupportedConstructError
 	changed      bool
 	plusToConcat bool // a T-SQL + chain became ||
+	dqOnly       bool // only the double-quoted string translation (from == to or unchecked target)
+	arithSeen    map[ast.Node]struct{}
 	concats      map[*ast.BinaryExpression]struct{}
 	arith        map[ast.Expression]struct{} // current-time operands of + or -
 	seen         map[seenPtr]bool
@@ -248,20 +288,27 @@ type hazardFrame struct {
 	p      *reflplan.Plan
 	pos    models.Location
 	slotOK bool // an Identifier stored here is a value, not a name
+	konst  bool // ORDER BY / GROUP BY key: a string here is a constant
 }
 
 var (
 	locationType = reflect.TypeFor[models.Location]()
-	exprType     = reflect.TypeFor[ast.Expression]()
 	posIndexMu   sync.Map // reflect.Type -> int (field index of Pos, or -1)
-	valueFields  = map[string]bool{
-		"SelectStatement.Columns": true, "SelectStatement.Where": true, "SelectStatement.Having": true,
-		"SelectStatement.GroupBy": true, "SelectStatement.PrewhereClause": true, "SelectStatement.Qualify": true,
-		"OrderByExpression.Expression": true, "InsertStatement.Values": true, "ReplaceStatement.Values": true,
-		"UpdateStatement.Where": true, "DeleteStatement.Where": true, "JoinClause.Condition": true,
-		"UpdateExpression.Value": true, "WindowSpec.PartitionBy": true,
+	// nameFields lists the expression-typed fields whose Identifier children
+	// are names (columns, assignment targets), never values. Everything else
+	// is a value position, where a MySQL "text" is a string.
+	nameFields = map[string]bool{
+		"UpdateExpression.Column": true, "JoinClause.Using": true, "InsertStatement.Columns": true,
+		"ReplaceStatement.Columns": true, "OnConflict.Target": true, "OutputInto.Columns": true,
+		"MultiInsertInto.Columns": true, "MatchAgainstExpression.Columns": true,
+		"AssignmentExpression.Target": true, "SelectInto.Targets": true, "Insert.Columns": true,
+		"TableEngineClauses.PrimaryKey": true, "SelectStatement.DistinctOnColumns": true,
+		"AlterTableOperation.Using": true, "AlterPolicyOperation.Using": true,
 	}
-	exprOwnerMu sync.Map // reflect.Type -> bool
+	// constFields lists the fields where a double-quoted Identifier read as a
+	// string would be a constant sort or group key: refused unless the target
+	// reads "text" the same way.
+	constFields = map[string]bool{"OrderByExpression.Expression": true, "SelectStatement.GroupBy": true}
 )
 
 func posIndex(t reflect.Type) int {
@@ -276,19 +323,6 @@ func posIndex(t reflect.Type) int {
 	}
 	posIndexMu.Store(t, idx)
 	return idx
-}
-
-// isExprOwner reports whether t is an expression node: an Identifier stored
-// in one of its Expression fields is an operand, never a bare name.
-func isExprOwner(t reflect.Type) bool {
-	if b, ok := exprOwnerMu.Load(t); ok {
-		if v, ok := b.(bool); ok {
-			return v
-		}
-	}
-	v := reflect.PointerTo(t).Implements(exprType)
-	exprOwnerMu.Store(t, v)
-	return v
 }
 
 func (w *hazardWalk) run(root reflect.Value) {
@@ -306,10 +340,12 @@ func (w *hazardWalk) run(root reflect.Value) {
 			}
 			e := v.Elem()
 			if w.translate && f.slotOK && v.CanSet() && e.Kind() == reflect.Pointer && !e.IsNil() {
-				if repl := w.replaceSlot(e); repl != nil {
-					v.Set(reflect.ValueOf(repl))
-					w.changed = true
-					continue
+				if repl := w.replaceSlot(e, f.konst, f.pos); repl != nil {
+					if rv := reflect.ValueOf(repl); rv.Type().AssignableTo(v.Type()) {
+						v.Set(rv)
+						w.changed = true
+						continue
+					}
 				}
 			}
 			stack = append(stack, hazardFrame{v: e, p: reflplan.Of(e.Type()), pos: f.pos, slotOK: f.slotOK})
@@ -330,18 +366,18 @@ func (w *hazardWalk) run(root reflect.Value) {
 				}
 			}
 			w.visit(f.p.Type, v, f.pos)
-			owner := isExprOwner(f.p.Type)
 			name := f.p.Type.Name()
 			for _, fp := range slices.Backward(f.p.Fields) {
-				ok := owner || valueFields[name+"."+f.p.Type.Field(fp.Index).Name]
-				stack = append(stack, hazardFrame{v: v.Field(fp.Index), p: fp.Plan, pos: f.pos, slotOK: ok})
+				key := name + "." + f.p.Type.Field(fp.Index).Name
+				stack = append(stack, hazardFrame{v: v.Field(fp.Index), p: fp.Plan, pos: f.pos,
+					slotOK: !nameFields[key], konst: constFields[key]})
 			}
 		case reflect.Slice, reflect.Array:
 			if !f.p.Elem.Reach {
 				continue
 			}
 			for i := v.Len() - 1; i >= 0; i-- {
-				stack = append(stack, hazardFrame{v: v.Index(i), p: f.p.Elem, pos: f.pos, slotOK: f.slotOK})
+				stack = append(stack, hazardFrame{v: v.Index(i), p: f.p.Elem, pos: f.pos, slotOK: f.slotOK, konst: f.konst})
 			}
 		case reflect.Map:
 			if !f.p.Elem.Reach {
@@ -357,12 +393,25 @@ func (w *hazardWalk) run(root reflect.Value) {
 
 // replaceSlot returns the node that should replace the expression held in a
 // value slot, or nil to keep it. It is the only place a node is swapped.
-func (w *hazardWalk) replaceSlot(e reflect.Value) ast.Expression {
+func (w *hazardWalk) replaceSlot(e reflect.Value, konst bool, pos models.Location) ast.Expression {
 	// MySQL and MariaDB read "text" as a string literal unless ANSI_QUOTES is
 	// set; everywhere else it is a delimited name. Carried over as an
 	// identifier it would silently become a column.
 	if n, ok := e.Interface().(*ast.Identifier); ok && stringDoubleQuotes(w.from) && n.QuoteStyle == '"' && n.Table == "" {
+		if konst && !mysqlFamily(w.to) {
+			if n.Pos.Line > 0 {
+				pos = n.Pos
+			}
+			w.found = append(w.found, &UnsupportedConstructError{
+				Construct: `double-quoted string "` + n.Name + `" as an ORDER BY / GROUP BY key`, Pos: pos, Target: w.to,
+				Hint: "MySQL reads it as a constant, not a column; write the column name with backticks",
+			})
+			return nil
+		}
 		return &ast.LiteralValue{Value: n.Name, Type: "string"}
+	}
+	if w.dqOnly {
+		return nil
 	}
 	if x, ok := e.Interface().(ast.Expression); ok && isCurrentTime(x, w.from) {
 		if _, inArith := w.arith[x]; inArith {
@@ -408,27 +457,49 @@ func currentTimePos(e ast.Expression) models.Location {
 	return models.Location{}
 }
 
-// markArithmetic records the current-time operands of a + or - (looking
-// through parentheses): SYSDATE - 1 means one day in Oracle, which no target
-// reads the same way, so those operands are refused instead of translated.
+// markArithmetic records every current-time node below a + or - (at any
+// depth, through parentheses, casts and calls): SYSDATE - 1 means one day in
+// Oracle, TRUNC(SYSDATE) - 1 depends on TRUNC, and no target reads these the
+// same way, so those operands are refused instead of translated. Each node is
+// visited once, so deeply nested chains stay linear.
 func (w *hazardWalk) markArithmetic(b *ast.BinaryExpression) {
 	if b.Operator != "+" && b.Operator != "-" {
 		return
 	}
-	for _, side := range [...]ast.Expression{b.Left, b.Right} {
-		for {
-			p, ok := side.(*ast.ParenthesizedExpression)
-			if !ok || p == nil {
-				break
-			}
-			side = p.Expr
+	w.markCurrentTimeBelow(b)
+}
+
+// markCurrentTimeBelow marks the current-time nodes in the subtree of root.
+func (w *hazardWalk) markCurrentTimeBelow(root ast.Node) {
+	if w.arithSeen == nil {
+		w.arithSeen = map[ast.Node]struct{}{}
+	}
+	stack := []ast.Node{root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n == nil {
+			continue
 		}
-		if side != nil && isCurrentTime(side, w.from) {
+		// Only pointers are comparable map keys for every node type; a node
+		// held by value is walked without the visited check.
+		if rv := reflect.ValueOf(n); rv.Kind() == reflect.Pointer {
+			if rv.IsNil() {
+				continue
+			}
+			if _, done := w.arithSeen[n]; done {
+				continue
+			}
+			w.arithSeen[n] = struct{}{}
+		}
+		if x, ok := n.(ast.Expression); ok && isCurrentTime(x, w.from) {
 			if w.arith == nil {
 				w.arith = map[ast.Expression]struct{}{}
 			}
-			w.arith[side] = struct{}{}
+			w.arith[x] = struct{}{}
+			continue
 		}
+		stack = append(stack, n.Children()...)
 	}
 }
 
@@ -487,6 +558,7 @@ var (
 	funcCallType   = reflect.TypeFor[ast.FunctionCall]()
 	identType      = reflect.TypeFor[ast.Identifier]()
 	literalValueT  = reflect.TypeFor[ast.LiteralValue]()
+	intervalType   = reflect.TypeFor[ast.IntervalExpression]()
 	outerJoinType  = reflect.TypeFor[ast.OuterJoinMarker]()
 	arrayCtorType  = reflect.TypeFor[ast.ArrayConstructorExpression]()
 	utilityType    = reflect.TypeFor[ast.UtilityStatement]()
@@ -610,6 +682,11 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 	case outerJoinType:
 		w.require(hzOuterJoin, pos)
+	case intervalType:
+		// Oracle has the ANSI qualified form INTERVAL '3' MONTH only.
+		if iv := addr[ast.IntervalExpression](v); iv != nil && !(w.to == dOracle && iv.Qualifier != "" && iv.ValueExpr == nil) {
+			w.require(hzInterval, pos)
+		}
 	case arrayCtorType:
 		if a := addr[ast.ArrayConstructorExpression](v); a != nil {
 			w.checkArray(a, pos)
@@ -773,6 +850,9 @@ func (w *hazardWalk) checkArray(a *ast.ArrayConstructorExpression, pos models.Lo
 // visitSource applies the source-dialect rewrites that must see the tree as
 // parsed (before the rewrite rules re-quote identifiers or touch operators).
 func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value) {
+	if w.dqOnly {
+		return
+	}
 	switch t {
 	case selectType:
 		if w.from == dOracle {
@@ -794,34 +874,51 @@ func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value) {
 		}
 	case funcCallType:
 		if f := addr[ast.FunctionCall](v); f != nil {
+			if w.from == dOracle && (strings.EqualFold(f.Name, "TRUNC") || strings.EqualFold(f.Name, "ROUND")) {
+				// TRUNC/ROUND of a date shift to day precision in Oracle only.
+				for _, a := range f.Arguments {
+					w.markCurrentTimeBelow(a)
+				}
+			}
 			w.translateFunction(f)
 		}
 	}
 }
 
-// retargetPlus turns every + of a chain whose operands include a string
-// literal into ||. Such a chain is valid in T-SQL only if all its operands
-// are strings, so the whole chain is concatenation.
+// retargetPlus turns every + of a chain whose operands include a string into
+// ||. Such a chain is valid in T-SQL only if all its operands are strings, so
+// the whole chain is concatenation. Strings are recognised by what the tree
+// proves: a string literal, a CAST or CONVERT to a character type, or a
+// string function. Operands of unknown type (a bare column) prove nothing, so
+// a + b over two varchar columns stays an addition; that needs a schema.
 func (w *hazardWalk) retargetPlus(b *ast.BinaryExpression) {
 	if _, done := w.concats[b]; done {
 		return
 	}
 	var nodes []*ast.BinaryExpression
-	hasString := false
+	hasString, allLiteral := false, true
 	stack := []*ast.BinaryExpression{b}
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		nodes = append(nodes, n)
 		for _, side := range [...]ast.Expression{n.Right, n.Left} {
-			switch e := side.(type) {
-			case *ast.BinaryExpression:
-				if e != nil && e.Operator == "+" && e.CustomOp == nil && !e.Not {
-					stack = append(stack, e)
-					continue
+			for {
+				p, ok := side.(*ast.ParenthesizedExpression)
+				if !ok || p == nil {
+					break
 				}
-			case *ast.LiteralValue:
-				if e != nil && strings.EqualFold(e.Type, "string") {
+				side = p.Expr
+			}
+			if e, ok := side.(*ast.BinaryExpression); ok && e != nil && e.Operator == "+" && e.CustomOp == nil && !e.Not {
+				stack = append(stack, e)
+				continue
+			}
+			if isStringLiteral(side) {
+				hasString = true
+			} else {
+				allLiteral = false
+				if isStringTyped(side) {
 					hasString = true
 				}
 			}
@@ -829,14 +926,73 @@ func (w *hazardWalk) retargetPlus(b *ast.BinaryExpression) {
 	}
 	for _, n := range nodes {
 		w.concats[n] = struct{}{}
-		if hasString {
-			n.Operator = "||"
+	}
+	if !hasString {
+		return
+	}
+	if w.to == dOracle && !allLiteral {
+		// Oracle's || treats NULL as an empty string; T-SQL + yields NULL.
+		w.found = append(w.found, &UnsupportedConstructError{
+			Construct: "T-SQL string + with a non-literal operand (NULL handling differs from ||)", Pos: b.Pos, Target: w.to,
+			Hint: "use CONCAT() with explicit NULL handling",
+		})
+		return
+	}
+	for _, n := range nodes {
+		n.Operator = "||"
+	}
+	w.changed = true
+	w.plusToConcat = true
+}
+
+func isStringLiteral(e ast.Expression) bool {
+	l, ok := e.(*ast.LiteralValue)
+	return ok && l != nil && strings.EqualFold(l.Type, "string")
+}
+
+// charType reports whether a type name (CHAR, NVARCHAR(10), TEXT ...) is a
+// character type.
+func charType(t string) bool {
+	t = strings.ToUpper(strings.TrimSpace(t))
+	if i := strings.IndexAny(t, "( "); i >= 0 {
+		t = t[:i]
+	}
+	switch t {
+	case "CHAR", "VARCHAR", "NCHAR", "NVARCHAR", "TEXT", "NTEXT", "CHARACTER", "STRING":
+		return true
+	}
+	return false
+}
+
+// stringFuncs are T-SQL functions that return a character string.
+var stringFuncs = map[string]bool{
+	"UPPER": true, "LOWER": true, "LTRIM": true, "RTRIM": true, "TRIM": true, "REPLACE": true,
+	"SUBSTRING": true, "LEFT": true, "RIGHT": true, "STR": true, "CONCAT": true, "CONCAT_WS": true,
+	"CHAR": true, "NCHAR": true, "REVERSE": true, "SPACE": true, "REPLICATE": true, "FORMAT": true,
+	"STUFF": true, "QUOTENAME": true, "UNICODE_STRING": true,
+}
+
+// isStringTyped reports whether the tree proves e is a character string.
+func isStringTyped(e ast.Expression) bool {
+	switch x := e.(type) {
+	case *ast.CastExpression:
+		return x != nil && charType(x.Type)
+	case *ast.FunctionCall:
+		if x == nil {
+			return false
 		}
+		if strings.EqualFold(x.Name, "CONVERT") && len(x.Arguments) > 0 {
+			switch t := x.Arguments[0].(type) {
+			case *ast.FunctionCall:
+				return t != nil && charType(t.Name)
+			case *ast.Identifier:
+				return t != nil && charType(t.Name)
+			}
+			return false
+		}
+		return stringFuncs[strings.ToUpper(x.Name)]
 	}
-	if hasString {
-		w.changed = true
-		w.plusToConcat = true
-	}
+	return false
 }
 
 // translateFunction renames functions that have a standard spelling.
@@ -853,10 +1009,17 @@ func (w *hazardWalk) translateFunction(f *ast.FunctionCall) {
 // translateSource rewrites the constructs of the source dialect that have an
 // exact equivalent in the target (see hazardWalk.visitSource and replaceSlot).
 func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
-	if from == to || stmt == nil || !hazardKnown(to) || !(stringDoubleQuotes(from) || from == dSQLServer || from == dOracle) {
+	if stmt == nil {
 		return nil
 	}
-	w := &hazardWalk{from: from, to: to, translate: true, concats: map[*ast.BinaryExpression]struct{}{}}
+	// A "text" string of MySQL, MariaDB and BigQuery is translated for every
+	// target, including the source dialect itself: written back as an
+	// identifier it would become a column.
+	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from))
+	if !full && !stringDoubleQuotes(from) {
+		return nil
+	}
+	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) > 0 {
 		return firstError(w.found)

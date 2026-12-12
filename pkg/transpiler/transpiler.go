@@ -25,9 +25,10 @@
 // All cross-dialect pairs apply common row-limit, operator, identifier and
 // string-literal rewrites. Constructs without a safe equivalent return an error.
 //
-// Coverage is best-effort but the result is fail-closed: Transpile translates a
-// construct correctly or returns an *UnsupportedConstructError, never SQL the
-// target rejects or reads with another meaning. Three stages enforce this:
+// Coverage is best-effort. Transpile translates every construct in its tables
+// correctly or returns an *UnsupportedConstructError, and the output must parse
+// with the target dialect's parser. It cannot check what an unlisted function
+// means, so such a function passes through unchanged. Three stages apply:
 //   - translateSource rewrites source constructs that have an exact
 //     equivalent (MySQL "text" strings, T-SQL string +, ISNULL, NVL, ...).
 //   - checkTarget walks the rewritten tree against the support tables in

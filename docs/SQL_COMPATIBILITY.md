@@ -212,6 +212,12 @@ statement-by-statement corpus totals above do not count GO directives.
 | PARTITION BY LIST | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ Full | 90% |
 | PARTITION BY HASH | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ Full | 90% |
 
+View, sequence and ALTER details:
+
+- **View options**: `WITH SCHEMABINDING | ENCRYPTION | VIEW_METADATA` (SQL Server, also after `CREATE OR ALTER`), `COMMENT = '...'` and `COPY GRANTS` (Snowflake), `[NON]EDITIONABLE` and `EDITIONING` (Oracle), `WITH READ ONLY | CHECK OPTION [CONSTRAINT name]` (Oracle), `WITH NO SCHEMA BINDING` (Redshift), and a `VALUES (...)` view body.
+- **Oracle materialized views**: `REFRESH FAST | COMPLETE | FORCE`, `ON DEMAND | COMMIT`, `START WITH expr` and `NEXT expr` are parsed; the schedule is written back after the other REFRESH words (`REFRESH FAST WITH PRIMARY KEY START WITH ... NEXT ...`), which Oracle accepts in any order. `CREATE MATERIALIZED VIEW LOG ON ...` is kept as written (`UtilityStatement`).
+- **ALTER**: `ALTER SYSTEM SET | RESET` (PostgreSQL) and `ALTER PACKAGE name COMPILE [BODY]` (Oracle) are kept as written; Oracle `ALTER TABLE ... SET UNUSED`, `DROP UNUSED COLUMNS` and `MERGE PARTITIONS p1, p2 INTO PARTITION p3`, MariaDB `ALTER TABLE t WAIT n | NOWAIT`, Snowflake `ALTER TABLE t ALTER | MODIFY (c SET DATA TYPE ...)`, PostgreSQL `ALTER COLUMN c SET DATA TYPE t COLLATE c` and Redshift `ALTER TABLE ... APPEND FROM src` are parsed.
+
 ### JOIN Operations
 
 | Feature | PostgreSQL | MySQL | SQL Server | Oracle | SQLite | GoSQLX Parser | Test Coverage |
@@ -447,10 +453,10 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 
 | Feature | Support Level | GoSQLX Parser | Test Coverage | Notes |
 |---------|---------------|---------------|---------------|-------|
-| **CREATE SEQUENCE** | ✅ Full | ✅ Full | 95% | Full DDL with all sequence options |
-| **DROP SEQUENCE** | ✅ Full | ✅ Full | 95% | DROP SEQUENCE [IF EXISTS] |
-| **ALTER SEQUENCE** | ✅ Full | ✅ Full | 90% | RESTART, RESTART WITH, and all options |
-| **Sequence options** | ✅ Full | ✅ Full | 95% | START WITH, INCREMENT BY, MINVALUE, MAXVALUE, CACHE, CYCLE, NOCACHE, NOCYCLE, RESTART, RESTART WITH |
+| **CREATE SEQUENCE** | ✅ Full | ✅ Full | 95% | `[OR REPLACE] [TEMPORARY] SEQUENCE [IF NOT EXISTS] [db.]name`, sequence options, then table options (`ENGINE=InnoDB`, `COMMENT='...'`) |
+| **DROP SEQUENCE** | ✅ Full | ✅ Full | 95% | DROP SEQUENCE [IF EXISTS] name [, name ...] |
+| **ALTER SEQUENCE** | ✅ Full | ✅ Full | 90% | RESTART, RESTART [WITH] n, and all options |
+| **Sequence options** | ✅ Full | ✅ Full | 95% | START [WITH \| =] n, INCREMENT [BY \| =] n, MINVALUE / MAXVALUE [=] n, NO MINVALUE / NOMINVALUE, NO MAXVALUE / NOMAXVALUE, CACHE [=] n, NOCACHE, CYCLE, NOCYCLE, RESTART. Numbers may be signed (`START WITH -1`). Output is normalised to `START WITH`, `INCREMENT BY`, `NO MINVALUE` |
 | **FOR SYSTEM_TIME AS OF** | ✅ Full | ✅ Full | 95% | Point-in-time query on system-versioned tables |
 | **FOR SYSTEM_TIME BETWEEN** | ✅ Full | ✅ Full | 95% | Range query on system-versioned tables |
 | **FOR SYSTEM_TIME FROM/TO** | ✅ Full | ✅ Full | 95% | Range query (inclusive/exclusive) |

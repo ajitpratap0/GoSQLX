@@ -68,7 +68,8 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		}
 		switch w := p.wordAt(0); w {
 		case "TEMPORARY", "TEMP", "GLOBAL", "LOCAL", "UNLOGGED", "TRANSIENT",
-			"VOLATILE", "SECURE", "FORCE", "RECURSIVE":
+			"VOLATILE", "SECURE", "FORCE", "RECURSIVE",
+			"EDITIONABLE", "NONEDITIONABLE", "EDITIONING":
 			mods = append(mods, w)
 			p.advance()
 			continue
@@ -98,6 +99,10 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 			return nil, p.expectedError("VIEW after MATERIALIZED")
 		}
 		p.advance() // Consume VIEW
+		// Oracle: CREATE MATERIALIZED VIEW LOG ON table ... is kept as written.
+		if p.wordAt(0) == "LOG" && p.wordAt(1) == "ON" && modText == "" && !orAlter && !orReplace {
+			return p.parseVerbatimFrom(createIdx, "CREATE MATERIALIZED VIEW LOG")
+		}
 		if modText != "" || orAlter {
 			return nil, p.expectedError("MATERIALIZED VIEW without " + modText)
 		}
@@ -133,6 +138,20 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		}
 		return stmt, nil
 	}
+	// MariaDB: CREATE [OR REPLACE] [TEMPORARY] SEQUENCE
+	if p.isMariaDB() && p.isTokenMatch("SEQUENCE") && !orAlter && (modText == "" || modText == "TEMPORARY") {
+		seqPos := p.currentLocation() // position of SEQUENCE token
+		p.advance()                   // Consume SEQUENCE
+		stmt, err := p.parseCreateSequenceStatement(orReplace)
+		if err != nil {
+			return nil, err
+		}
+		stmt.Temporary = temporary
+		if stmt.Pos.IsZero() {
+			stmt.Pos = seqPos
+		}
+		return stmt, nil
+	}
 	if modText != "" || orAlter {
 		return nil, p.expectedError("TABLE or VIEW after " + modText)
 	}
@@ -160,19 +179,6 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	}
 	if unique {
 		return nil, p.expectedError("INDEX after UNIQUE")
-	}
-
-	if p.isMariaDB() && p.isTokenMatch("SEQUENCE") {
-		seqPos := p.currentLocation() // position of SEQUENCE token
-		p.advance()                   // Consume SEQUENCE
-		stmt, err := p.parseCreateSequenceStatement(orReplace)
-		if err != nil {
-			return nil, err
-		}
-		if stmt.Pos.IsZero() {
-			stmt.Pos = seqPos
-		}
-		return stmt, nil
 	}
 
 	return nil, p.expectedError("TABLE, VIEW, MATERIALIZED VIEW, or INDEX after CREATE")

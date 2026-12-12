@@ -1122,6 +1122,7 @@ var (
 		"NULLS NOT DISTINCT", "NULLS DISTINCT", "ALGORITHM", "LOCK", "LOCAL", "GLOBAL",
 		"ONLINE", "REVERSE", "VISIBLE", "INVISIBLE",
 	}
+	viewAttributeKeywords  = []string{"SCHEMABINDING", "ENCRYPTION", "VIEW_METADATA"}
 	viewWithOptionKeywords = []string{"CHECK OPTION", "CASCADED CHECK OPTION", "LOCAL CHECK OPTION"}
 	// mergeWhenKeywords: the parser stores MATCHED, NOT_MATCHED and
 	// NOT_MATCHED_BY_SOURCE, which the renderers spell out; a hand-built AST
@@ -1193,6 +1194,10 @@ func AlterTableActionText(s string) string { return keywordOneOf(s, alterTableAc
 // CHARSET, COLLATE, COMMENT, ...; any case) and "" otherwise; an option with
 // an unknown name is dropped.
 func TableOptionNameText(s string) string { return keywordOneOf(s, tableOptionNames) }
+
+// ViewAttributeText returns s when it is a SQL Server view attribute
+// (SCHEMABINDING, ENCRYPTION, VIEW_METADATA; any case) and "" otherwise.
+func ViewAttributeText(s string) string { return keywordOneOf(s, viewAttributeKeywords) }
 
 // ViewWithOptionText returns s when it is a view WITH option (CHECK OPTION,
 // CASCADED CHECK OPTION, LOCAL CHECK OPTION; any case) and "" otherwise; an

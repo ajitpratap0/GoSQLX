@@ -207,6 +207,25 @@ type ViewExtras struct {
 	Refresh string
 	// ReadOnly is Oracle WITH READ ONLY.
 	ReadOnly bool
+	// ConstraintName is the CONSTRAINT name of Oracle WITH READ ONLY
+	// CONSTRAINT c and WITH CHECK OPTION CONSTRAINT c; ConstraintQuote
+	// records its delimiters when they must be kept.
+	ConstraintName  string
+	ConstraintQuote NameQuote
+	// Attributes are the SQL Server view attributes written between the
+	// column list and AS (WITH SCHEMABINDING, ENCRYPTION, VIEW_METADATA),
+	// upper-cased.
+	Attributes []string
+	// NoSchemaBinding is Redshift WITH NO SCHEMA BINDING.
+	NoSchemaBinding bool
+	// Options are the view properties written before AS: Snowflake
+	// COMMENT = '...', COPY GRANTS, CHANGE_TRACKING = TRUE and CLUSTER BY.
+	Options []TableOption
+	// RefreshStart and RefreshNext are the expressions of the Oracle
+	// materialized-view clauses REFRESH ... START WITH expr NEXT expr; the
+	// other REFRESH words stay in Refresh.
+	RefreshStart Expression
+	RefreshNext  Expression
 }
 
 // DropExtras holds the DROP forms beyond the core. It is embedded in
@@ -391,7 +410,10 @@ func resetViewExtras(x *ViewExtras, mode releaseMode) {
 		}
 	}
 	resetTableOptions(x.EngineOptions, mode)
+	resetTableOptions(x.Options, mode)
 	releaseEngineClauses(x.Engine, mode)
+	releaseExpression(x.RefreshStart, mode)
+	releaseExpression(x.RefreshNext, mode)
 	*x = ViewExtras{}
 }
 

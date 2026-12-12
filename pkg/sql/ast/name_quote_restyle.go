@@ -210,4 +210,5 @@ func restyleAlterTableOperation(op *AlterTableOperation, restyle func(NameQuote)
 		}
 	}
 	op.NewTableName.Quote = restyle(op.NewTableName.Quote)
+	op.CollateQuote = restyle(op.CollateQuote)
 }

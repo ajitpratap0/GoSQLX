@@ -934,6 +934,7 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	stmt.Only = false
 	stmt.Modifiers = nil
 	stmt.OnCluster = ""
+	stmt.Wait = ""
 	for i := range stmt.Operations {
 		stmt.Operations[i] = nil
 	}

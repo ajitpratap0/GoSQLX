@@ -220,3 +220,58 @@ func TestCreateTableTrailingClauses_UnsafeText(t *testing.T) {
 		t.Errorf("SQL() = %q, want %q", got, want)
 	}
 }
+
+// TestCreateTableGenericLikeColumnParity pins that a column called like keeps
+// parsing under the generic dialect while LIKE source_table is an element.
+func TestCreateTableGenericLikeColumnParity(t *testing.T) {
+	columns := []string{
+		"CREATE TABLE t (like INT, b int)",
+		"CREATE TABLE t (like TEXT NOT NULL)",
+		"CREATE TABLE t (like text)",
+		"CREATE TABLE t (a int, like VARCHAR(10) DEFAULT 'x')",
+	}
+	for _, sql := range columns {
+		stmt, ok := parseOne(t, keywords.DialectGeneric, sql).(*ast.CreateTableStatement)
+		if !ok {
+			t.Fatalf("%s: not a CreateTableStatement", sql)
+		}
+		if len(stmt.Constraints) != 0 {
+			t.Errorf("%s: read as a LIKE element: %+v", sql, stmt.Constraints)
+		}
+	}
+	elements := []string{
+		"CREATE TABLE t (LIKE s)",
+		"CREATE TABLE t (LIKE sch.s)",
+		"CREATE TABLE t (LIKE int INCLUDING ALL)",
+	}
+	for _, sql := range elements {
+		stmt, ok := parseOne(t, keywords.DialectGeneric, sql).(*ast.CreateTableStatement)
+		if !ok {
+			t.Fatalf("%s: not a CreateTableStatement", sql)
+		}
+		if len(stmt.Constraints) != 1 || stmt.Constraints[0].Type != "LIKE" {
+			t.Errorf("%s: want one LIKE element, got %+v", sql, stmt.Constraints)
+		}
+	}
+}
+
+// TestTableOptionTextNeverDropped pins that option text the renderer cannot
+// write is a parse error, and that closed word sets and filegroup names are
+// not looser than the engine grammars.
+func TestTableOptionTextNeverDropped(t *testing.T) {
+	bad := []struct {
+		d   keywords.SQLDialect
+		sql string
+	}{
+		{keywords.DialectRedshift, "CREATE TABLE t (a int) DISTKEY(a#)"},
+		{keywords.DialectPostgreSQL, "CREATE TABLE t (a int) STORAGE (x a # b)"},
+		{keywords.DialectOracle, "CREATE TABLE t (a int) ROW STORE COMPRESS ADVANCED ADVANCED"},
+		{keywords.DialectSQLServer, "CREATE TABLE t (a int) ON a ON b"},
+		{keywords.DialectSQLServer, "CREATE TABLE t (a int) ON 'x'"},
+	}
+	for _, tc := range bad {
+		if _, err := gosqlx.ParseWithDialect(tc.sql, tc.d); err == nil {
+			t.Errorf("%s accepted: %s", tc.d, tc.sql)
+		}
+	}
+}

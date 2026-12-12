@@ -653,7 +653,9 @@ func (p *Parser) isClauseWord(n int) bool { return clauseWords[p.wordAt(n)] }
 // returns them separated by single spaces.
 func (p *Parser) captureClauseWords() string {
 	var words []string
-	for p.isClauseWord(0) {
+	seen := map[string]bool{}
+	for p.isClauseWord(0) && !seen[p.wordAt(0)] {
+		seen[p.wordAt(0)] = true
 		words = append(words, p.wordAt(0))
 		p.advance()
 	}
@@ -668,8 +670,9 @@ func (p *Parser) isOptionNameToken(n int) bool {
 		return true
 	}
 	switch t.Type {
-	case models.TokenTypeIdentifier, models.TokenTypeDoubleQuotedString, models.TokenTypeSingleQuotedString,
-		models.TokenTypeString:
+	case models.TokenTypeSingleQuotedString, models.TokenTypeString:
+		return false
+	case models.TokenTypeIdentifier, models.TokenTypeDoubleQuotedString:
 		return true
 	}
 	return t.Quote != 0 && t.Value != ""
@@ -891,9 +894,20 @@ func (p *Parser) parseTableOptions(specs []optionSpec, opts []ast.TableOption) (
 		if spec == nil {
 			return opts, nil
 		}
+		if spec.value == optName || spec.value == optWords {
+			name := strings.Join(spec.words, " ")
+			for i := range opts {
+				if opts[i].Name == name {
+					return opts, p.expectedError("a single " + name + " clause")
+				}
+			}
+		}
 		opt, err := p.parseOptionSpec(spec)
 		if err != nil {
 			return opts, err
+		}
+		if !ast.OptionRenderable(&opt) {
+			return opts, p.expectedError("option text without ';', '#' or '\\'")
 		}
 		opts = append(opts, opt)
 	}

@@ -467,16 +467,19 @@ func (p *Parser) isNumericLiteral() bool {
 }
 
 // isDataTypeKeyword checks if current token is a SQL data type keyword
-func (p *Parser) isDataTypeKeyword() bool {
+func (p *Parser) isDataTypeKeyword() bool { return isDataTypeKeywordToken(p.currentToken.Token) }
+
+// isDataTypeKeywordToken reports whether tok is a SQL data type keyword.
+func isDataTypeKeywordToken(tok models.Token) bool {
 	// Check Type for known data type tokens
-	switch p.currentToken.Token.Type {
+	switch tok.Type {
 	case models.TokenTypeInt, models.TokenTypeInteger, models.TokenTypeVarchar,
 		models.TokenTypeText, models.TokenTypeBoolean, models.TokenTypeFloat,
 		models.TokenTypeInterval:
 		return true
 	}
 	// Fallback: check literal for data type keywords not all represented in models
-	switch strings.ToUpper(p.currentToken.Token.Value) {
+	switch strings.ToUpper(tok.Value) {
 	case "INT", "INTEGER", "BIGINT", "SMALLINT", "FLOAT", "DOUBLE", "DECIMAL",
 		"NUMERIC", "VARCHAR", "CHAR", "TEXT", "BOOLEAN", "DATE", "TIME",
 		"TIMESTAMP", "INTERVAL", "BLOB", "CLOB", "JSON", "UUID":

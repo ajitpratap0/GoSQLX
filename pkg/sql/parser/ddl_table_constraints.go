@@ -73,8 +73,48 @@ func (p *Parser) isTableElementStart() bool {
 			return p.peekAt(2).Token.Type == models.TokenTypeLParen && p.peekValueIs(3, "SELECT")
 		}
 	}
-	return p.isType(models.TokenTypeLike) &&
-		p.dialectAllows(dialect.PostgreSQL, dialect.Redshift, dialect.MySQL, dialect.MariaDB, dialect.Generic)
+	if !p.isType(models.TokenTypeLike) {
+		return false
+	}
+	if p.dialectTyped == dialect.Generic {
+		return p.genericLikeElementAhead()
+	}
+	return p.dialectAllows(dialect.PostgreSQL, dialect.Redshift, dialect.MySQL, dialect.MariaDB)
+}
+
+// genericLikeElementAhead decides, for the generic dialect only, whether the
+// LIKE at the current token starts a LIKE source_table element or a column
+// that is called like (SQLite and others allow that name). It is an element
+// when a possibly qualified name follows and then INCLUDING, EXCLUDING, a
+// comma or the closing parenthesis; a single name that is a data type
+// (like INT, b INT) stays a column, as it was before LIKE elements existed
+// under generic.
+func (p *Parser) genericLikeElementAhead() bool {
+	i, parts := 1, 0
+	for {
+		t := p.peekAt(i).Token
+		if t.Value == "" && t.Quote == 0 {
+			return false
+		}
+		if t.Type == models.TokenTypeSingleQuotedString || t.Type == models.TokenTypeString {
+			return false
+		}
+		parts++
+		i++
+		if p.peekAt(i).Token.Type != models.TokenTypePeriod {
+			break
+		}
+		i++
+	}
+	next := p.peekAt(i).Token
+	switch {
+	case next.Quote == 0 && (strings.EqualFold(next.Value, "INCLUDING") || strings.EqualFold(next.Value, "EXCLUDING")):
+		return true
+	case next.Type == models.TokenTypeComma || next.Type == models.TokenTypeRParen:
+		first := p.peekAt(1).Token
+		return parts > 1 || first.Quote != 0 || !isDataTypeKeywordToken(first)
+	}
+	return false
 }
 
 // clickHouseIndexAhead reports whether the INDEX at the current token is a

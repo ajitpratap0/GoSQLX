@@ -362,7 +362,12 @@ func isOptionWords(s string) bool {
 // optionRenderable reports whether o can be written: a TableOptionText
 // option needs clause text that RawClauseIsSafe accepts, an option list
 // entry's Group needs the same.
-func optionRenderable(o *TableOption) bool {
+func optionRenderable(o *TableOption) bool { return OptionRenderable(o) }
+
+// OptionRenderable reports whether o can be written back without losing
+// text. The parser rejects an option that fails this check so a parsed
+// statement is never formatted with a clause silently dropped.
+func OptionRenderable(o *TableOption) bool {
 	switch o.Form {
 	case TableOptionText:
 		return RawClauseIsSafe(o.Value)

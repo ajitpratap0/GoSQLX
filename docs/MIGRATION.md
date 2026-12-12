@@ -27,7 +27,7 @@
 ### Behavior changes to check
 
 - [ ] **Error positions**: errors at the second word of a compound keyword (`BY` of `GROUP BY` / `ORDER BY`, `JOIN` of `LEFT JOIN`, ...) point at that word. Update tests that assert line and column.
-- [ ] **Blank input**: `parser.ValidateWithDialect` and `ValidateBytesWithDialect` now return E2005 for empty or ASCII-whitespace-only input (they returned nil in v1.17.0), and `gosqlx.Validate` wraps E2005 or E2004 in `ErrSyntax`. Match with `errors.Is(err, gosqlx.ErrSyntax)`, not the old "empty input" text.
+- [ ] **Blank input**: `parser.ValidateWithDialect` and `ValidateBytesWithDialect` now return E2005 for empty or ASCII-whitespace-only input (they returned nil in v1.17.0), and `gosqlx.Validate` wraps E2005 or E2004 in `ErrSyntax`. Match with `errors.Is(err, gosqlx.ErrSyntax)`, not the old "empty input" text. The C binding, `pygosqlx` and the WASM bridge are the exception: they report empty, comment-only and lone-`;` input as valid with zero statements.
 - [ ] **`DetectDialect`** breaks ties in a fixed order (Oracle, Snowflake, PostgreSQL, MySQL, SQL Server, MariaDB, SQLite) instead of map order.
 - [ ] **AST slices** `Columns`, `GroupBy`, `OrderBy` and `FunctionCall.Arguments` have `len == cap`; appending reallocates. Retaining one slice of a released tree keeps its co-allocated block (up to 600 B) alive.
 - [ ] **Goroutine stacks**: a goroutine that has parsed keeps a stack of at least 16 KiB (32 KiB on Windows) until it exits or the GC shrinks it.

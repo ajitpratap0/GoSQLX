@@ -354,10 +354,20 @@ func (p *Parser) parseQueryTail(op *ast.SetOperation) error {
 
 // attachValuesTail parses an ORDER BY / LIMIT / OFFSET / FETCH that follows a
 // VALUES query written on its own (VALUES (1), (2) ORDER BY 1 DESC). stmt is
-// what parseSetOperationChain returned for v: a tail after a set operation
-// belongs to that operation and has been handled already.
+// what parseSetOperationChain returned for v. A tail after a set operation
+// whose last operand is a plain VALUES (VALUES (1) UNION VALUES (2) ORDER BY
+// 1) belongs to the whole operation and becomes its Tail.
 func (p *Parser) attachValuesTail(v *ast.Values, stmt ast.Statement) error {
-	if sv, ok := stmt.(*ast.Values); !ok || sv != v || !p.isQueryTailStart() {
+	if !p.isQueryTailStart() {
+		return nil
+	}
+	if op, ok := stmt.(*ast.SetOperation); ok {
+		if _, last := lastSetOperation(op).Right.(*ast.Values); last && op.Tail == nil {
+			return p.parseQueryTail(op)
+		}
+		return nil
+	}
+	if sv, ok := stmt.(*ast.Values); !ok || sv != v {
 		return nil
 	}
 	tmp := &ast.SelectStatement{}

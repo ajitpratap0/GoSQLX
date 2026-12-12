@@ -243,6 +243,21 @@ func (p *Parser) parseTableNameQuoted() (string, ast.NameQuote, error) {
 	if p.isType(models.TokenTypePlaceholder) && p.IsClickHouse() {
 		if v := p.currentToken.Token.Value; len(v) > 4 && v[0] == '{' && ast.IsQueryParameterName(v) {
 			p.advance()
+			// {db:Identifier}.{t:Identifier} and {db:Identifier}.t.
+			for p.isType(models.TokenTypePeriod) {
+				next := p.peekToken()
+				part := next.Token.Value
+				if next.Token.Type == models.TokenTypePlaceholder {
+					if len(part) < 5 || part[0] != '{' || !ast.IsQueryParameterName(part) {
+						break
+					}
+				} else if next.Token.Type != models.TokenTypeIdentifier {
+					break
+				}
+				v += "." + part
+				p.advance()
+				p.advance()
+			}
 			return v, 0, nil
 		}
 	}

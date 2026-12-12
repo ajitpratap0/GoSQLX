@@ -252,10 +252,54 @@ func isBareTableName(name string) bool {
 	return isStageReference(name) || isQueryParameterName(name)
 }
 
-// isQueryParameterName reports whether name is a ClickHouse query parameter
-// used as a table name, {table:Identifier}: braces around a parameter name, a
-// colon and a type made of word characters, parentheses, commas and spaces.
+// isQueryParameterName reports whether name is a ClickHouse table name made
+// of dot-separated parts that include at least one query parameter:
+// {t:Identifier}, {db:Identifier}.{t:Identifier} or db.{t:Identifier}. The
+// other parts are plain word identifiers.
 func isQueryParameterName(name string) bool {
+	if len(name) < 5 || strings.IndexByte(name, '{') < 0 {
+		return false
+	}
+	params := 0
+	for {
+		dot := strings.IndexByte(name, '.')
+		part := name
+		if dot >= 0 {
+			part = name[:dot]
+		}
+		switch {
+		case isSingleQueryParameter(part):
+			params++
+		case isWordIdentifier(part):
+		default:
+			return false
+		}
+		if dot < 0 {
+			return params > 0
+		}
+		name = name[dot+1:]
+	}
+}
+
+// isWordIdentifier reports whether s is a non-empty run of ASCII letters,
+// digits and underscores that does not start with a digit.
+func isWordIdentifier(s string) bool {
+	if s == "" || s[0] >= '0' && s[0] <= '9' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
+// isSingleQueryParameter reports whether name is one ClickHouse query
+// parameter, {table:Identifier}: braces around a parameter name, a colon and
+// a type made of word characters, parentheses, commas and spaces.
+func isSingleQueryParameter(name string) bool {
 	if len(name) < 5 || name[0] != '{' || name[len(name)-1] != '}' {
 		return false
 	}

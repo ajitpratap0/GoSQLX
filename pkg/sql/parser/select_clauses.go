@@ -27,6 +27,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -306,6 +307,13 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 	// unit that a following JOIN applies to as a whole, so it is kept as a
 	// join group rather than flattened into the enclosing chain.
 	if p.isType(models.TokenTypeComma) {
+		if !p.IsMySQL() && !p.IsMariaDB() {
+			return ast.TableReference{}, nil, goerrors.UnsupportedFeatureError(
+				"comma-separated table list inside a parenthesized join",
+				p.currentLocation(),
+				"",
+			)
+		}
 		tables, groupJoins, err := p.parseTableListAndJoins(&first, joins, nil)
 		if err != nil {
 			return ast.TableReference{}, nil, err
@@ -872,7 +880,7 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 	}
 
 	// GROUP BY DISTINCT removes duplicate grouping sets (SQL:2016).
-	if p.isType(models.TokenTypeDistinct) {
+	if p.isType(models.TokenTypeDistinct) && p.dialectAllows(dialect.PostgreSQL) {
 		p.advance() // Consume DISTINCT
 		stmt.EnsureExtras().GroupByModifiers.Distinct = true
 	}

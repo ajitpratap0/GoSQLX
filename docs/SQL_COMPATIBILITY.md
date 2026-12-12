@@ -113,6 +113,7 @@ statement-by-statement corpus totals above do not count GO directives.
 - ✅ **WITHIN GROUP** - Ordered-set aggregate functions
 - ✅ **INTERVAL Expressions** - `INTERVAL '1 day'` temporal literals, plus the ANSI qualifier form `INTERVAL '1' DAY` / `INTERVAL '1-2' YEAR TO MONTH`
 - ✅ **FOR UPDATE/SHARE** - Row-level locking clauses, including several clauses in one query (`FOR SHARE OF t1 FOR UPDATE OF t2`) and `OF` targets such as `OF t.col` (Oracle)
+- ✅ **Parenthesized comma table list** - `FROM (t1, t2) JOIN t3 ON ...` parses for MySQL and MariaDB only; every other dialect returns E4001. `GROUP BY DISTINCT` parses for PostgreSQL and the generic dialect only.
 - ✅ **Multi-row INSERT** - `INSERT INTO t VALUES (1), (2), (3)` batch inserts
 
 #### PostgreSQL Extensions and SQL Standards

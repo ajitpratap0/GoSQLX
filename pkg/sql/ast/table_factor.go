@@ -352,20 +352,6 @@ func writeTableRefPreAlias(w textWriter, t *TableReference, kw func(string) stri
 // TABLESAMPLE, ClickHouse FINAL, MySQL index hints and SQLite INDEXED BY.
 // Each is preceded by a space.
 func writeTableRefPostAlias(w textWriter, t *TableReference, kw func(string) string) {
-	if m := t.Modifiers; m != nil && len(m.QueryPartition) > 0 {
-		defer func() {
-			w.WriteByte(' ')
-			w.WriteString(kw("PARTITION BY"))
-			w.WriteString(" (")
-			for i, e := range m.QueryPartition {
-				if i > 0 {
-					w.WriteString(", ")
-				}
-				w.WriteString(exprSQL(e))
-			}
-			w.WriteByte(')')
-		}()
-	}
 	if t.Final {
 		w.WriteByte(' ')
 		w.WriteString(kw("FINAL"))
@@ -392,6 +378,18 @@ func writeTableRefPostAlias(w textWriter, t *TableReference, kw func(string) str
 	} else if m.NotIndexed {
 		w.WriteByte(' ')
 		w.WriteString(kw("NOT INDEXED"))
+	}
+	if len(m.QueryPartition) > 0 {
+		w.WriteByte(' ')
+		w.WriteString(kw("PARTITION BY"))
+		w.WriteString(" (")
+		for i, e := range m.QueryPartition {
+			if i > 0 {
+				w.WriteString(", ")
+			}
+			w.WriteString(exprSQL(e))
+		}
+		w.WriteByte(')')
 	}
 }
 

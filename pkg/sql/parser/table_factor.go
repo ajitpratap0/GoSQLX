@@ -325,9 +325,6 @@ func (p *Parser) atTableRefEnd() bool {
 // SYSTEM_TIME, Snowflake time travel, SAMPLE / TABLESAMPLE and Oracle
 // flashback.
 func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
-	if err := p.parseQueryPartition(ref); err != nil {
-		return err
-	}
 	// PostgreSQL descendant marker: FROM parent * (the table and its
 	// inheritance children).
 	if p.isType(models.TokenTypeMul) && ref.Name != "" && ref.TableFunc == nil && p.dialectAllows(dialect.PostgreSQL) {

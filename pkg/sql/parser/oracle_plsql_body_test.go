@@ -123,3 +123,19 @@ func TestLongNameAfterBeginOnlyOpensBlockOnOracle(t *testing.T) {
 		}
 	}
 }
+
+// FUNCTION and PROCEDURE are not reserved in Oracle: they may name a CTE.
+func TestOracleCTENamedFunctionOrProcedure(t *testing.T) {
+	for _, sql := range []string{
+		"WITH function AS (SELECT 1 x FROM dual) SELECT * FROM function",
+		"WITH procedure AS (SELECT 1 x FROM dual) SELECT * FROM procedure",
+		"WITH function (x) AS (SELECT 1 FROM dual) SELECT x FROM function",
+	} {
+		tree, err := gosqlx.ParseWithDialect(sql, keywords.DialectOracle)
+		if err != nil {
+			t.Errorf("%q: %v", sql, err)
+			continue
+		}
+		ast.ReleaseAST(tree)
+	}
+}

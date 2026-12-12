@@ -427,7 +427,20 @@ func (p *Parser) isDeclarationKeyword() bool {
 		return false
 	}
 	v := tok.Token.Value
-	return strings.EqualFold(v, "FUNCTION") || strings.EqualFold(v, "PROCEDURE")
+	if !strings.EqualFold(v, "FUNCTION") && !strings.EqualFold(v, "PROCEDURE") {
+		return false
+	}
+	// FUNCTION and PROCEDURE are not reserved in Oracle, so they can name a
+	// CTE: WITH function AS (...), WITH procedure (c) AS (...). A
+	// declaration is followed by the routine name, never by AS or '('.
+	if p.currentPos+1 >= len(p.tokens) {
+		return false
+	}
+	next := &p.tokens[p.currentPos+1]
+	if next.Token.Type == models.TokenTypeLParen || strings.EqualFold(next.Token.Value, "AS") {
+		return false
+	}
+	return true
 }
 
 // startsMainStatementAfterWith reports whether the current token starts the

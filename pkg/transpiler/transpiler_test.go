@@ -190,3 +190,15 @@ func TestTranspileDeepChainFollowedBySmall(t *testing.T) {
 		t.Fatalf("small transpile after large tree = %q, want %q", got, want)
 	}
 }
+
+func TestTranspileOracleWithFunctionFailsClosed(t *testing.T) {
+	sql := "WITH FUNCTION f(x NUMBER) RETURN NUMBER IS BEGIN RETURN x; END; SELECT f(1) FROM dual"
+	for _, to := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLServer} {
+		if out, err := transpiler.Transpile(sql, keywords.DialectOracle, to); err == nil {
+			t.Errorf("to %s: expected an error, got %q", to, out)
+		}
+	}
+	if _, err := transpiler.Transpile(sql, keywords.DialectOracle, keywords.DialectOracle); err != nil {
+		t.Errorf("oracle to oracle: %v", err)
+	}
+}

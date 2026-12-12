@@ -329,7 +329,7 @@ func (v *Validator) checkSQL(src string) (empty bool, err error) {
 
 	tokens, err := tkz.TokenizeString(src)
 	if err != nil {
-		return false, fmt.Errorf("tokenization failed: %w", err)
+		return false, earliestTokenizeError(src, v.Opts.Dialect, err)
 	}
 	if !hasStatementTokens(tokens) {
 		return true, nil
@@ -345,6 +345,33 @@ func (v *Validator) checkSQL(src string) (empty bool, err error) {
 	// CRITICAL: Always release AST
 	ast.ReleaseAST(astObj)
 	return false, nil
+}
+
+// earliestTokenizeError reports a lexical error found in a whole script. A
+// syntax error in a complete statement before the bad token comes first in
+// the file, so it is reported instead (the same rule as parser.Validate).
+func earliestTokenizeError(src, dialect string, tokErr error) error {
+	var verr error
+	if dialect != "" {
+		verr = parser.ValidateWithDialect(src, keywords.SQLDialect(dialect))
+	} else {
+		verr = parser.Validate(src)
+	}
+	if verr != nil && !causedByTokenizer(verr) {
+		return fmt.Errorf("parsing failed: %w", verr)
+	}
+	return fmt.Errorf("tokenization failed: %w", tokErr)
+}
+
+// causedByTokenizer reports whether err wraps a tokenizer (E1xxx) error.
+func causedByTokenizer(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		var e *pkgerrors.Error
+		if errors.As(err, &e) && strings.HasPrefix(string(e.Code), "E1") {
+			return true
+		}
+	}
+	return false
 }
 
 // checkStatements validates src statement by statement. ok is true when src

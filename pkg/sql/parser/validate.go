@@ -149,12 +149,9 @@ func (in sqlText) endLocation() models.Location {
 // position is the first token (a bare terminator) when there is one, else the
 // end of the input.
 func (in sqlText) noStatementsError(tokens []models.TokenWithSpan) error {
-	loc := in.endLocation()
-	for i := range tokens {
-		if tokens[i].Start.Line > 0 {
-			loc = tokens[i].Start
-			break
-		}
+	loc, ok := firstTokenLocation(tokens)
+	if !ok {
+		loc = in.endLocation()
 	}
 	return goerrors.IncompleteStatementError(loc, in.source())
 }
@@ -189,8 +186,8 @@ func (in sqlText) prefix(off int) sqlText {
 	return sqlText{b: in.b[:off]}
 }
 
-// validateTokenizeError reports a lexical error found while validating a
-// whole script. A script is checked in order, so a syntax error in a complete
+// validateTokenizeError reports a lexical error found while parsing or
+// validating a whole script (Parse* and Validate* agree). A script is checked in order, so a syntax error in a complete
 // statement before the lexical error is reported instead: the statements
 // before the bad token are tokenized and parsed, and the first syntax error
 // among them wins. When they parse, the lexical error is reported as usual.
@@ -231,10 +228,11 @@ func validateTokenizeError(in sqlText, tkz *tokenizer.Tokenizer, tokErr error, c
 		ast.ReleaseAST(astResult)
 		return lexErr
 	}
-	// A block left open by the cut reports its error at or after the last
-	// ';'; only an error before it belongs to a complete statement.
+	// A block left open by the cut reports its error after the last ';' (at
+	// the end of the cut input); an error at or before the ';' belongs to a
+	// complete statement, e.g. "SELECT 1 +;" fails at the ';' itself.
 	at := locationOf(parseErr, models.Location{})
-	if at.Line == 0 || at.Line > semi.Line || (at.Line == semi.Line && at.Column >= semi.Column) {
+	if at.Line == 0 || at.Line > semi.Line || (at.Line == semi.Line && at.Column > semi.Column) {
 		return lexErr
 	}
 	return parseErr
@@ -268,7 +266,7 @@ func ParseBytes(input []byte) (*ast.AST, error) {
 	in := sqlText{b: input}
 	tokens, err := in.tokenize(tkz)
 	if err != nil {
-		return nil, wrapTokenizeError(in, err)
+		return nil, validateTokenizeError(in, tkz, err, func(*Parser) {})
 	}
 
 	if len(tokens) == 0 {
@@ -290,7 +288,7 @@ func ParseBytesWithTokens(input []byte) (*ast.AST, []models.TokenWithSpan, error
 
 	tokens, err := tkz.Tokenize(input)
 	if err != nil {
-		return nil, nil, wrapTokenizeError(sqlText{b: input}, err)
+		return nil, nil, validateTokenizeError(sqlText{b: input}, tkz, err, func(*Parser) {})
 	}
 
 	if len(tokens) == 0 {
@@ -390,7 +388,7 @@ func parseWithDialect(in sqlText, dialect keywords.SQLDialect) (*ast.AST, error)
 
 	tokens, err := in.tokenize(tkz)
 	if err != nil {
-		return nil, wrapTokenizeError(in, err)
+		return nil, validateTokenizeError(in, tkz, err, func(p *Parser) { p.ApplyOptions(WithDialect(string(dialect))) })
 	}
 
 	if len(tokens) == 0 {

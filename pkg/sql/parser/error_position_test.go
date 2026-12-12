@@ -228,3 +228,32 @@ func TestViewQueryErrorPosition(t *testing.T) {
 		}
 	}
 }
+
+// A syntax error reported at the ';' that ends a complete statement is still
+// earlier than a later lexical error, and Parse* agrees with Validate*.
+func TestEarliestErrorAtStatementTerminator(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT 1 +;\nSELECT `abc",
+		"SELECT 1 FROM;\nSELECT 'x",
+		"\xEF\xBB\xBFSELECT 1 FROM;\nSELECT 'x",
+		"SELECT 'é', 1 +;\nSELECT 'é' 'x",
+		"SELECT 1; SELECT 'é' + ; SELECT 'é', \"abc",
+		"SELECT 1; SELECT FROM t; SELECT 'a",
+	} {
+		check := func(name string, err error) {
+			var e *errors.Error
+			if !stderrors.As(err, &e) {
+				t.Errorf("%s(%q) = %v, want *errors.Error", name, sql, err)
+				return
+			}
+			if strings.Contains(err.Error(), "tokenization error") {
+				t.Errorf("%s(%q) reported the lexical error: %v", name, sql, err)
+			}
+		}
+		check("ValidateWithDialect", ValidateWithDialect(sql, keywords.DialectMySQL))
+		_, err := ParseWithDialect(sql, keywords.DialectMySQL)
+		check("ParseWithDialect", err)
+		_, err = ParseBytes([]byte(sql))
+		check("ParseBytes", err)
+	}
+}

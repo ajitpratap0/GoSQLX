@@ -188,13 +188,24 @@ func (p *Parser) currentLocation() models.Location {
 	return models.Location{}
 }
 
-// noStatementLocation is where input that holds no statement is reported: its
-// first token (a bare terminator), or 1:1 when it has none.
-func (p *Parser) noStatementLocation() models.Location {
-	for i := range p.tokens {
-		if p.tokens[i].Start.Line > 0 {
-			return p.tokens[i].Start
+// firstTokenLocation returns the position of the first positioned token, the
+// place input without a statement (a bare terminator) is reported.
+func firstTokenLocation(tokens []models.TokenWithSpan) (models.Location, bool) {
+	for i := range tokens {
+		if tokens[i].Start.Line > 0 {
+			return tokens[i].Start, true
 		}
+	}
+	return models.Location{}, false
+}
+
+// noStatementLocation is where input that holds no statement is reported when
+// only tokens are known (ParseFromModelTokens): its first token, or 1:1. The
+// text-based entry points use sqlText.noStatementsError, which falls back to
+// the end of the input.
+func (p *Parser) noStatementLocation() models.Location {
+	if loc, ok := firstTokenLocation(p.tokens); ok {
+		return loc
 	}
 	return models.Location{Line: 1, Column: 1}
 }

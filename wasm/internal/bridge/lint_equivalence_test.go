@@ -47,7 +47,7 @@ func TestLint_MatchesDoubleParseReference(t *testing.T) {
 			return
 		}
 		if noStatements {
-			if got.ParseError != "" {
+			if got.ParseError != "" || got.ParseErrorSpan != nil {
 				t.Errorf("no-statements error sql=%q dialect=%q: got %q", in.sql, in.dialect, got.ParseError)
 			}
 			return

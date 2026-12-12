@@ -1,0 +1,10 @@
+- Parse INSERT, MERGE, UPDATE, DELETE and TRUNCATE forms that were rejected, and render them in `SQL()` and the formatter:
+  - SQL Server `INSERT INTO r EXEC dbo.p @a = 1` (also `EXECUTE`, `@rc = proc`, a module variable, `EXEC ('...')`, `OUTPUT` and `DEFAULT` arguments). The source is stored in `InsertDialectFields.Exec` as an `ExecStatement`; the formatter keeps `EXEC dbo.p @a = 1` on its own line after the column list.
+  - SQL Server `MERGE t WITH (HOLDLOCK) AS x USING ...`: the target hints are stored in `MergeStatement.TargetTable.TableHints`.
+  - `MERGE ... WHEN MATCHED THEN UPDATE SET (a, b) = (s.a, s.b)`: a tuple target, stored in `SetClause.Tuple` (with `Column` empty).
+  - MySQL `INSERT INTO t VALUES ROW(1, 2), ROW(3, 4)` (`InsertDialectFields.ValuesRow`) and `x = ANY (VALUES ROW(1), ROW(2))`; `x = ANY (VALUES (1), (2))` also parses in the other dialects.
+  - MySQL and MariaDB `INSERT INTO t PARTITION (p0, p1) ...` (`InsertDialectFields.Partitions`).
+  - MariaDB `UPDATE t FOR PORTION OF p FROM x TO y SET ...` and `DELETE FROM t FOR PORTION OF p FROM x TO y` (`DMLTargetFields.PortionOf`).
+  - ClickHouse `TRUNCATE TABLE IF EXISTS logs` (also without `TABLE`), `INSERT INTO TABLE events (a) VALUES (1)` and `INSERT INTO t FORMAT JSONEachRow {...}` with the data kept as written (`InsertDialectFields.InlineData`). Tokens carry no tab characters, so inline data after the tab-separated formats (`TSV`, `TabSeparated*`, `TSKV`, `CustomSeparated*`, `Template*`) is refused with an unsupported-feature error instead of being written back altered; line breaks and runs of spaces are kept.
+  - PostgreSQL `TRUNCATE ONLY t, u` (`TruncateStatement.Only`, per table) and `TRUNCATE TABLE IF EXISTS` (`TruncateStatement.IfExists`).
+  - Oracle `INSERT INTO t x (a) VALUES (1)` (a target alias without `AS`, `InsertDialectFields.TableAliasBare`) and Snowflake `INSERT ALL | FIRST INTO ... SELECT` multi-table inserts.

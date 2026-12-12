@@ -852,6 +852,8 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 				stmt.WhenClauses[i].Action.SetClauses[j].Value = nil
 				stmt.WhenClauses[i].Action.SetClauses[j].Column = ""
 				stmt.WhenClauses[i].Action.SetClauses[j].ColumnQuote = 0
+				stmt.WhenClauses[i].Action.SetClauses[j].Tuple = nil
+				stmt.WhenClauses[i].Action.SetClauses[j].TupleQuotes = nil
 			}
 			stmt.WhenClauses[i].Action.SetClauses = stmt.WhenClauses[i].Action.SetClauses[:0]
 			for j, expr := range stmt.WhenClauses[i].Action.Values {

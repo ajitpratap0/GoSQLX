@@ -15,6 +15,8 @@
 package ast
 
 import (
+	"strings"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
@@ -777,10 +779,40 @@ type SetClause struct {
 	// ColumnQuote records the delimiters of Column's parts when they must
 	// be kept (see NameQuote).
 	ColumnQuote NameQuote
+	// Tuple holds the column names of a tuple target, (a, b) = (x, y), whose
+	// Column is empty; TupleQuotes records their delimiters by index (nil
+	// when none keeps delimiters).
+	Tuple       []string
+	TupleQuotes []NameQuote
 }
 
 func (s *SetClause) expressionNode()     {}
 func (s SetClause) TokenLiteral() string { return s.Column }
+
+// TargetSQL returns the assignment target as SQL: the column name, or the
+// parenthesized column list of a tuple target. nq maps each recorded
+// delimiter set to the one to write; nil keeps them as recorded.
+func (s *SetClause) TargetSQL(nq func(NameQuote) NameQuote) string {
+	conv := func(q NameQuote) NameQuote {
+		if nq == nil {
+			return q
+		}
+		return nq(q)
+	}
+	if len(s.Tuple) == 0 {
+		return QuoteQualifiedNameWith(s.Column, conv(s.ColumnQuote))
+	}
+	var sb strings.Builder
+	sb.WriteByte('(')
+	for i, c := range s.Tuple {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(QuoteQualifiedNameWith(c, conv(nameQuoteAt(s.TupleQuotes, i))))
+	}
+	sb.WriteByte(')')
+	return sb.String()
+}
 func (s SetClause) Children() []Node {
 	if s.Value != nil {
 		return []Node{s.Value}
@@ -901,6 +933,11 @@ type TruncateStatement struct {
 	// TableQuotes records the delimiters of each Tables entry by index (nil
 	// when none keeps delimiters); see NameQuote.
 	TableQuotes []NameQuote
+	// IfExists is the IF EXISTS of TRUNCATE TABLE IF EXISTS (ClickHouse).
+	IfExists bool
+	// Only marks, by index into Tables, the names written with the
+	// PostgreSQL ONLY modifier (TRUNCATE ONLY t); nil when none is.
+	Only []bool
 }
 
 func (t *TruncateStatement) statementNode()      {}

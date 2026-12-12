@@ -1541,7 +1541,11 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 			writeStmt(buf, i.Query)
 		} else if len(i.Values) > 0 {
 			buf.WriteString(" VALUES ")
-			writeValueRows(buf, i.Values)
+			if i.DialectExtras().ValuesRow {
+				writeRowConstructorRows(buf, i.Values)
+			} else {
+				writeValueRows(buf, i.Values)
+			}
 		} else if i.DefaultValues {
 			buf.WriteString(" DEFAULT VALUES")
 		}
@@ -2633,7 +2637,7 @@ func mergeActionSQL(a *MergeAction) string {
 	case "UPDATE":
 		sets := make([]string, len(a.SetClauses))
 		for i, s := range a.SetClauses {
-			sets[i] = QuoteQualifiedNameWith(s.Column, s.ColumnQuote) + " = " + exprSQL(s.Value)
+			sets[i] = s.TargetSQL(nil) + " = " + exprSQL(s.Value)
 		}
 		return "UPDATE SET " + strings.Join(sets, ", ")
 	case "INSERT":

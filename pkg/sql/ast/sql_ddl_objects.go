@@ -884,7 +884,23 @@ func TruncateSQL(t *TruncateStatement, st DDLStyle) string {
 
 func writeTruncate(buf *bytes.Buffer, t *TruncateStatement, st DDLStyle) {
 	st.writeKw(buf, "TRUNCATE TABLE ")
-	writeQualifiedNameListQ(buf, t.Tables, st.nqList(t.TableQuotes, len(t.Tables)))
+	if t.IfExists {
+		st.writeKw(buf, "IF EXISTS ")
+	}
+	quotes := st.nqList(t.TableQuotes, len(t.Tables))
+	if len(t.Only) == 0 {
+		writeQualifiedNameListQ(buf, t.Tables, quotes)
+	} else {
+		for i, name := range t.Tables {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			if i < len(t.Only) && t.Only[i] {
+				st.writeKw(buf, "ONLY ")
+			}
+			writeQualifiedNameQ(buf, name, nameQuoteAt(quotes, i))
+		}
+	}
 	if t.RestartIdentity {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "RESTART IDENTITY")

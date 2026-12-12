@@ -54,6 +54,20 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d ast.DMLTargetField
 	first := true
 	if name != "" {
 		sb.WriteString(ast.QuoteQualifiedNameWith(name, f.nq(nameQ)))
+		if po := d.PortionOf; po != nil {
+			sb.WriteString(" ")
+			sb.WriteString(f.kw("FOR PORTION OF"))
+			sb.WriteString(" ")
+			sb.WriteString(ast.QuoteTableAliasWith(po.Period, f.nq(po.PeriodQuote)))
+			sb.WriteString(" ")
+			sb.WriteString(f.kw("FROM"))
+			sb.WriteString(" ")
+			sb.WriteString(f.exprSQL(po.From))
+			sb.WriteString(" ")
+			sb.WriteString(f.kw("TO"))
+			sb.WriteString(" ")
+			sb.WriteString(f.exprSQL(po.To))
+		}
 		if alias != "" {
 			sb.WriteString(" ")
 			sb.WriteString(ast.QuoteTableAliasWith(alias, f.nq(aliasQ)))
@@ -142,6 +156,10 @@ func writeInsertHead(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 	writeDMLTop(sb, f, i.DialectExtras().Top)
 	sb.WriteString(f.kw("INTO"))
 	sb.WriteString(" ")
+	if i.DialectExtras().TableKeyword {
+		sb.WriteString(f.kw("TABLE"))
+		sb.WriteString(" ")
+	}
 	if i.DialectExtras().TableFunction != nil {
 		sb.WriteString(f.kw("FUNCTION"))
 		sb.WriteString(" ")
@@ -151,9 +169,23 @@ func writeInsertHead(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 	sb.WriteString(ast.QuoteQualifiedNameWith(i.TableName, f.nq(i.DialectExtras().TableNameQuote)))
 	if x := i.DialectExtras(); x.TableAlias != "" {
 		sb.WriteString(" ")
-		sb.WriteString(f.kw("AS"))
-		sb.WriteString(" ")
+		if !x.TableAliasBare {
+			sb.WriteString(f.kw("AS"))
+			sb.WriteString(" ")
+		}
 		sb.WriteString(ast.QuoteTableAliasWith(x.TableAlias, f.nq(x.TableAliasQuote)))
+	}
+	if parts := i.DialectExtras().Partitions; len(parts) > 0 {
+		sb.WriteString(" ")
+		sb.WriteString(f.kw("PARTITION"))
+		sb.WriteString(" (")
+		for k, part := range parts {
+			if k > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(f.exprSQL(part))
+		}
+		sb.WriteString(")")
 	}
 }
 
@@ -222,6 +254,7 @@ func writeInsertTail(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 		sb.WriteString(f.kw("FORMAT"))
 		sb.WriteString(" ")
 		sb.WriteString(formatNameSQL(i.DialectExtras().DataFormat))
+		sb.WriteString(i.DialectExtras().InlineData)
 	}
 }
 

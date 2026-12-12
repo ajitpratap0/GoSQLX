@@ -366,8 +366,12 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 		if x != nil && r.to != "postgresql" && (r.from == "" || r.from != r.to) {
 			return nil, fmt.Errorf("the PostgreSQL Unicode escape syntax U& has no equivalent in %s", r.target())
 		}
+	case *ODBCEscape:
+		if x != nil && r.to != "mysql" && r.to != "mariadb" {
+			return nil, fmt.Errorf("the ODBC escape sequence {%s ...} has no equivalent in %s", x.Kind, r.target())
+		}
 	case *ObjectLiteral:
-		if x != nil && r.to != "snowflake" {
+		if x != nil && r.to != "snowflake" && r.to != "clickhouse" {
 			return nil, fmt.Errorf("the Snowflake object constant {...} has no equivalent in %s", r.target())
 		}
 	}

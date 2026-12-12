@@ -21,10 +21,12 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 // peekAt returns the token offset positions after the current one (1 is the
@@ -389,6 +391,10 @@ func (p *Parser) parsePostfixOperators(left ast.Expression) (ast.Expression, err
 				return nil, err
 			}
 			left = collate
+		case p.isAtLocal():
+			left = &ast.AtTimeZoneExpression{Expr: left, Local: true, Pos: p.currentLocation()}
+			p.advance() // Consume AT
+			p.advance() // Consume LOCAL
 		case p.isAtTimeZone():
 			atPos := p.currentLocation()
 			p.advance() // Consume AT
@@ -403,6 +409,14 @@ func (p *Parser) parsePostfixOperators(left ast.Expression) (ast.Expression, err
 			return left, nil
 		}
 	}
+}
+
+// isAtLocal reports whether the current tokens spell Oracle's AT LOCAL.
+func (p *Parser) isAtLocal() bool {
+	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !equalsUpper(p.currentToken.Token.Value, "AT") {
+		return false
+	}
+	return p.peekValueIs(1, "LOCAL") && p.dialectAllows(dialect.Oracle)
 }
 
 // isAtTimeZone reports whether the current tokens spell AT TIME ZONE.
@@ -529,6 +543,10 @@ func (p *Parser) parseIsSuffix(left ast.Expression, isPos models.Location, isNot
 		}
 		return &ast.BinaryExpression{Left: left, Operator: op, Right: right, Pos: isPos}, nil
 
+	case p.isWord("JSON") && p.dialectAllows(dialect.Oracle, dialect.PostgreSQL):
+		right := p.parseJSONPredicate()
+		return &ast.BinaryExpression{Left: left, Operator: isOp, Right: right, Pos: isPos}, nil
+
 	case p.IsSQLite():
 		// SQLite: "a IS b" is null-safe equality, with any expression on the right.
 		right, err := p.parseBitwiseExpression(1)
@@ -539,6 +557,41 @@ func (p *Parser) parseIsSuffix(left ast.Expression, isPos models.Location, isNot
 	}
 
 	return nil, p.expectedError("NULL, TRUE, FALSE, UNKNOWN or DISTINCT FROM")
+}
+
+// parseJSONPredicate parses JSON [VALUE|ARRAY|OBJECT|SCALAR] [STRICT|LAX]
+// [FORMAT JSON] [ALLOW|DISALLOW SCALARS] [WITH|WITHOUT UNIQUE [KEYS]] after
+// IS [NOT]. The current token is JSON.
+func (p *Parser) parseJSONPredicate() *ast.JSONPredicate {
+	pred := &ast.JSONPredicate{Pos: p.currentLocation()}
+	p.advance() // Consume JSON
+	for {
+		switch {
+		case p.isWord("VALUE"), p.isWord("ARRAY"), p.isWord("OBJECT"), p.isWord("SCALAR"),
+			p.isWord("STRICT"), p.isWord("LAX"):
+			pred.Options = append(pred.Options, strings.ToUpper(p.currentToken.Token.Value))
+			p.advance()
+		case p.isWord("FORMAT") && p.peekValueIs(1, "JSON"):
+			pred.Options = append(pred.Options, "FORMAT JSON")
+			p.advance()
+			p.advance()
+		case (p.isWord("ALLOW") || p.isWord("DISALLOW")) && p.peekValueIs(1, "SCALARS"):
+			pred.Options = append(pred.Options, strings.ToUpper(p.currentToken.Token.Value)+" SCALARS")
+			p.advance()
+			p.advance()
+		case (p.isType(models.TokenTypeWith) || p.isWord("WITHOUT")) && p.peekValueIs(1, "UNIQUE"):
+			opt := strings.ToUpper(p.currentToken.Token.Value) + " UNIQUE"
+			p.advance()
+			p.advance()
+			if p.isWord("KEYS") {
+				opt += " KEYS"
+				p.advance()
+			}
+			pred.Options = append(pred.Options, opt)
+		default:
+			return pred
+		}
+	}
 }
 
 // isSomeQuantifier reports whether the current token is the SOME quantifier

@@ -489,7 +489,14 @@ func (p *Parser) parseTopClause() (*ast.TopClause, error) {
 
 	var countExpr ast.Expression
 	var err error
-	if hasParen {
+	if hasParen && (p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith)) {
+		// TOP (SELECT ...): a scalar subquery gives the row count.
+		pos := p.currentLocation()
+		var sub ast.Statement
+		if sub, err = p.parseSubquery(); err == nil {
+			countExpr = &ast.SubqueryExpression{Subquery: sub, Pos: pos, Bare: true}
+		}
+	} else if hasParen {
 		countExpr, err = p.parseExpression()
 	} else {
 		countExpr, err = p.parsePrimaryExpression()

@@ -331,6 +331,11 @@ type FieldAccessExpression struct {
 	// '.', 'NVARCHAR(MAX)'). Field is the method name and Args its arguments.
 	IsCall bool
 	Args   []Expression
+	// Bare is set when Expr is the result of a call or cast written without
+	// parentheses before the dot: tuple(1, 2).1 (ClickHouse), value(p).name
+	// (Oracle), @x.value('/a', 'int') (SQL Server). SQL() then omits the
+	// parentheses it writes around other bases.
+	Bare bool
 }
 
 func (f *FieldAccessExpression) expressionNode() {}

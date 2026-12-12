@@ -33,6 +33,15 @@ type LiteralExtras struct {
 type FunctionExtras struct {
 	Separator *LiteralValue // MySQL/MariaDB GROUP_CONCAT(... SEPARATOR 'str'); nil when absent
 	Keep      *KeepClause   // Oracle KEEP (DENSE_RANK FIRST|LAST ORDER BY ...); nil when absent
+	// All is set for the ALL set quantifier written before the arguments:
+	// COUNT(ALL x). It is the counterpart of FunctionCall.Distinct.
+	All bool
+	// Tail holds the clauses written after the arguments (and any ORDER BY)
+	// inside the parentheses, as KeywordArgument values: JSON_VALUE(doc, p
+	// RETURNING SIGNED NULL ON EMPTY), JSON_QUERY(.. WITH ARRAY WRAPPER),
+	// JSON_ARRAYAGG(x RETURNING CLOB), JSON_SERIALIZE(doc PRETTY). Empty when
+	// the call has none.
+	Tail []Expression
 }
 
 // BinaryExtras holds dialect pattern-matching metadata.

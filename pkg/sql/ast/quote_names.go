@@ -531,6 +531,9 @@ func QuoteConstraintName(name string) string {
 // true) that is a word the parser rejects bare in every name position and
 // does not accept as a function name, such as "select"(x).
 func functionNamePartNeedsQuoting(part string, single bool) bool {
+	if len(part) == len("$PARTITION") && part[0] == '$' && strings.EqualFold(part, "$PARTITION") {
+		return false // SQL Server $PARTITION.function(expr)
+	}
 	if part == "" || !isBareNameChars(part, false) {
 		return true
 	}

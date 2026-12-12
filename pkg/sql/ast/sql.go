@@ -925,11 +925,19 @@ func (f *FunctionCall) writeSQL(buf *bytes.Buffer) {
 	buf.WriteByte('(')
 	if f.Distinct {
 		buf.WriteString("DISTINCT ")
+	} else if f.Extras != nil && f.Extras.All {
+		buf.WriteString("ALL ")
 	}
 	writeFunctionArgs(buf, f.Arguments)
 	if len(f.OrderBy) > 0 {
 		buf.WriteString(" ORDER BY ")
 		writeOrderBy(buf, f.OrderBy)
+	}
+	if f.Extras != nil {
+		for _, t := range f.Extras.Tail {
+			buf.WriteByte(' ')
+			writeExpr(buf, t)
+		}
 	}
 	if f.DialectExtras().Separator != nil {
 		buf.WriteString(" SEPARATOR ")

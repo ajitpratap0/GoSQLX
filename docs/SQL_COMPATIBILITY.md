@@ -461,6 +461,9 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **START WITH (CONNECT BY)** | ✅ Full | ✅ Full | 90% | Root condition for hierarchical traversal |
 | **PRIOR operator** | ✅ Full | ✅ Full | 90% | Reference parent row in CONNECT BY |
 | **NOCYCLE** | ✅ Full | ✅ Full | 85% | Prevent infinite loops in cyclic graphs |
+| **Dynamic-column values** | ✅ Full | ✅ Full | — | `COLUMN_CREATE('a', 1, 'b', 'x' AS CHAR)`, `COLUMN_ADD(d, 'a', 1 AS INTEGER)`, `COLUMN_GET(d, 'a' AS CHAR)`; the `AS type` is kept |
+| **PREVIOUS VALUE FOR** | ✅ Full | ✅ Full | — | `PREVIOUS VALUE FOR seq` (`NextValueForExpression.Previous`); a column named `previous` stays an identifier |
+| **ODBC escapes** | ✅ Full | ✅ Full | — | `{d '...'}`, `{t '...'}`, `{ts '...'}`, `{fn NOW()}` (MySQL and MariaDB) |
 
 ### SQL Server-Specific Features
 
@@ -471,6 +474,8 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **CROSS/OUTER APPLY** | ✅ Full | 🔧 Syntax | 10% | Keywords reserved, no parsing logic |
 | **HierarchyID** | ✅ Full | 🔧 Syntax | 20% | Data type recognition |
 | **T-SQL functions** | ✅ Full | ⚠️ Partial | 40% | Subset of T-SQL functions |
+| **Static and method calls** | ✅ Full | ✅ Full | — | `geography::Point(1, 2, 4326).STDistance(g)`, `@x.value('(/a)[1]', 'int')`, `CAST(x AS xml).value(...)` are written back as they were; `type::Member(args)` is no longer rewritten to a `CAST` |
+| **$PARTITION, TOP (subquery)** | ✅ Full | ✅ Full | — | `$PARTITION.pf(x)` and `TOP (SELECT ...)` |
 
 ### Oracle-Specific Features
 
@@ -483,6 +488,8 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **Dual table** | ✅ Full | ✅ Full | 100% | Standard table reference |
 | **Bind variables** (`:1`, `:name`) | ✅ Full | ✅ Full | 90% | Positional and named binds tokenized as placeholders (dialect-gated). In Oracle mode `:` followed by a digit or identifier is always a bind, so array slices such as `arr[1:2]` and `arr[1:n]` do not parse (`expected ], got PLACEHOLDER`); Oracle has no array slices, and `arr[:2]` still parses |
 | **Analytic functions** | ✅ Full | ⚠️ Partial | 60% | Subset via window functions |
+| **SQL/JSON clauses** | ✅ Full | ✅ Full | — | `JSON_QUERY(.. RETURNING t WITH [CONDITIONAL] ARRAY WRAPPER)`, `JSON_VALUE(.. RETURNING t .. ON EMPTY/ERROR)`, `JSON_ARRAYAGG/JSON_OBJECTAGG(.. RETURNING t)`, `JSON_SERIALIZE(.. PRETTY)`, `JSON_TRANSFORM(doc, SET .., REMOVE ..)` and `expr IS [NOT] JSON [STRICT\|LAX] [WITH\|WITHOUT UNIQUE KEYS]` |
+| **Object access, AT LOCAL, TREAT** | ✅ Full | ✅ Full | — | `value(p).name`, `XMLAGG(..).getclobval()`, `ts AT LOCAL`, `TREAT(x AS [REF] type)` |
 
 ### SQLite-Specific Features
 

@@ -245,9 +245,18 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 		(p.dialect == string(keywords.DialectMySQL) || p.dialect == string(keywords.DialectMariaDB))
 
 	// Unquoted value: INTERVAL <expr> <unit>
+	valueStart := p.currentPos
 	value, err := p.parseUnaryOperand()
 	if err != nil {
 		return nil, err
+	}
+	if !isCall && p.intervalUnit() == "" && p.isIntervalOperandOperator() {
+		// INTERVAL 1 + 1 HOUR: the value is an arithmetic expression, so it
+		// extends up to the unit.
+		p.seek(valueStart)
+		if value, err = p.parseAdditiveExpression(); err != nil {
+			return nil, err
+		}
 	}
 	if unit := p.intervalUnit(); unit != "" {
 		p.advance() // Consume the unit
@@ -276,6 +285,17 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 		p.currentLocation(),
 		"",
 	).WithHint("Use INTERVAL '1 day' or INTERVAL 1 DAY syntax")
+}
+
+// isIntervalOperandOperator reports whether the current token is a binary
+// arithmetic operator that continues the value of INTERVAL <expr> <unit>.
+func (p *Parser) isIntervalOperandOperator() bool {
+	switch p.currentToken.Token.Type {
+	case models.TokenTypePlus, models.TokenTypeMinus, models.TokenTypeMul, models.TokenTypeAsterisk,
+		models.TokenTypeDiv, models.TokenTypeMod:
+		return true
+	}
+	return false
 }
 
 // canStartIntervalValue reports whether the current token can begin the

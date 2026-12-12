@@ -365,6 +365,14 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		return nil, err
 	}
 
+	// Member access on a call result: tuple(1, 2).1, value(p).name,
+	// @x.value('/a', 'int').
+	if p.isType(models.TokenTypePeriod) {
+		if left, err = p.parseCallResultAccess(left); err != nil {
+			return nil, err
+		}
+	}
+
 	// Snowflake VARIANT path: `expr:field[.field|[idx]]*`. Must run before
 	// the `::` cast loop so that `col:a.b::int` casts the full path rather
 	// than treating the path as a bare expression.
@@ -379,6 +387,12 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 	// Handle type casting (::) with highest precedence
 	// PostgreSQL: expr::type (e.g., '123'::integer, column::text)
 	for p.isType(models.TokenTypeDoubleColon) {
+		if p.isStaticMemberCall(left) {
+			if left, err = p.parseStaticMemberCall(left); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		p.advance() // Consume ::
 
 		// Parse the target data type
@@ -390,6 +404,13 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		left = &ast.CastExpression{
 			Expr: left,
 			Type: dataType,
+		}
+	}
+
+	// A method call after a static member call: geography::Point(..).M().
+	if p.isType(models.TokenTypePeriod) {
+		if left, err = p.parseCallResultAccess(left); err != nil {
+			return nil, err
 		}
 	}
 

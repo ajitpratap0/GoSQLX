@@ -35,6 +35,10 @@ func (a *AtTimeZoneExpression) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	writePostfixOperand(buf, a.Expr)
+	if a.Local {
+		buf.WriteString(" AT LOCAL")
+		return
+	}
 	buf.WriteString(" AT TIME ZONE ")
 	writePostfixOperand(buf, a.Zone)
 }

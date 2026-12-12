@@ -1099,14 +1099,21 @@ func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, com
 
 // VerbatimStatements reports, for every statement of tree, whether the
 // renderer keeps it as its source tokens joined by single spaces
-// (CommentLayout.Verbatim). It returns nil for a nil tree.
+// (CommentLayout.Verbatim). It returns nil for a nil tree and when no
+// statement is verbatim, which avoids an allocation on the common path.
 func VerbatimStatements(tree *ast.AST) []bool {
 	if tree == nil {
 		return nil
 	}
-	out := make([]bool, len(tree.Statements))
+	var out []bool
 	for i, stmt := range tree.Statements {
-		_, out[i] = stmt.(*ast.UtilityStatement)
+		if _, ok := stmt.(*ast.UtilityStatement); !ok {
+			continue
+		}
+		if out == nil {
+			out = make([]bool, len(tree.Statements))
+		}
+		out[i] = true
 	}
 	return out
 }

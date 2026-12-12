@@ -56,6 +56,18 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		{"sqlserver isnull", `SELECT ISNULL(a, 0) FROM t`, ms, pg, `SELECT COALESCE(a, 0) FROM t`},
 		{"oracle nvl", `SELECT NVL(a, 0) FROM t`, ora, pg, `SELECT COALESCE(a, 0) FROM t`},
 		{"oracle nvl to snowflake is native", `SELECT NVL(a, 0) FROM t`, ora, sf, `SELECT NVL(a, 0) FROM t`},
+		{"pg concat to sqlserver", `SELECT a || b FROM t`, pg, ms, `SELECT CAST(a AS NVARCHAR(MAX)) + CAST(b AS NVARCHAR(MAX)) FROM t`},
+		{"pg concat literal to sqlserver", `SELECT 'x' || a FROM t`, pg, ms, `SELECT 'x' + CAST(a AS NVARCHAR(MAX)) FROM t`},
+		{"oracle sysdate", `SELECT SYSDATE FROM t`, ora, pg, `SELECT CURRENT_TIMESTAMP FROM t`},
+		{"oracle sysdate comparison", `SELECT a FROM t WHERE d < SYSDATE`, ora, my, `SELECT a FROM t WHERE d < CURRENT_TIMESTAMP`},
+		{"sqlserver getdate", `SELECT GETDATE()`, ms, pg, `SELECT CURRENT_TIMESTAMP`},
+		{"sqlserver getdate in call", `SELECT CAST(GETDATE() AS DATE)`, ms, sl, `SELECT CAST(CURRENT_TIMESTAMP AS DATE)`},
+		{"oracle dual dropped", `SELECT 1 FROM DUAL`, ora, pg, `SELECT 1`},
+		{"oracle dual dropped sqlserver", `SELECT SYSDATE FROM dual`, ora, ms, `SELECT CURRENT_TIMESTAMP`},
+		{"oracle dual where", `SELECT 1 FROM dual WHERE 1 = 1`, ora, sl, `SELECT 1 WHERE 1 = 1`},
+		{"oracle dual kept for mysql", `SELECT 1 FROM dual`, ora, my, `SELECT 1 FROM dual`},
+		{"oracle subquery dual", `SELECT (SELECT 1 FROM dual) FROM t`, ora, pg, `SELECT (SELECT 1) FROM t`},
+		{"snowflake dateadd to sqlserver", `SELECT DATEADD(day, 1, a) FROM t`, sf, ms, `SELECT DATEADD(day, 1, a) FROM t`},
 		{"array to clickhouse", `SELECT ARRAY[1, 2]`, pg, ch, `SELECT [1, 2]`},
 	}
 	for _, tc := range cases {
@@ -100,18 +112,30 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"sequence to sqlite", `CREATE SEQUENCE s`, pg, sl, "sequence"},
 		{"generic sequence to mysql", `CREATE SEQUENCE s`, gen, my, "sequence"},
 		{"oracle decode", `SELECT DECODE(a, 1, 'x', 'y') FROM t`, ora, pg, "DECODE"},
-		{"oracle sysdate", `SELECT SYSDATE FROM t`, ora, pg, "SYSDATE"},
-		{"sqlserver getdate", `SELECT GETDATE()`, ms, pg, "GETDATE"},
 		{"oracle rownum", `SELECT * FROM t WHERE ROWNUM <= 5`, ora, pg, "ROWNUM"},
 		{"oracle outer join", `SELECT * FROM a, b WHERE a.x = b.x(+)`, ora, pg, "(+)"},
 		{"oracle connect by", `SELECT id FROM t CONNECT BY PRIOR id = pid`, ora, pg, "CONNECT BY"},
 		{"oracle bind", `SELECT * FROM t WHERE id = :id`, ora, pg, "placeholder"},
 		{"sqlserver table hint", `SELECT a FROM t WITH (NOLOCK)`, ms, my, "table hint"},
 		{"sqlserver dateadd", `SELECT DATEADD(day, 1, d) FROM t`, ms, pg, "DATEADD"},
-		{"pg concat to sqlserver", `SELECT a || b FROM t`, pg, ms, "||"},
+		{"oracle sysdate arithmetic", `SELECT SYSDATE - 30 FROM t`, ora, pg, "SYSDATE in date arithmetic"},
+		{"oracle sysdate parenthesised plus", `SELECT (SYSDATE) + 1 FROM t`, ora, my, "SYSDATE in date arithmetic"},
+		{"sqlserver getdate arithmetic", `SELECT GETDATE() - 1`, ms, pg, "GETDATE() in date arithmetic"},
+		{"sqlserver getdate plus", `SELECT 1 + GETDATE()`, ms, my, "GETDATE() in date arithmetic"},
+		{"oracle dual with alias", `SELECT d.dummy FROM dual d`, ora, pg, "DUAL"},
+		{"oracle dual with join", `SELECT 1 FROM dual, t`, ora, pg, "DUAL"},
+		{"snowflake div0", `SELECT DIV0(a, b) FROM t`, sf, pg, "DIV0"},
+		{"snowflake div0null", `SELECT DIV0NULL(a, b) FROM t`, sf, my, "DIV0NULL"},
+		{"snowflake try_to_number", `SELECT TRY_TO_NUMBER(a) FROM t`, sf, pg, "TRY_TO_NUMBER"},
+		{"snowflake try_to_date", `SELECT try_to_date(a) FROM t`, sf, ms, "TRY_TO_DATE"},
+		{"snowflake dateadd to postgres", `SELECT DATEADD(day, 1, a) FROM t`, sf, pg, "DATEADD"},
+		{"snowflake dateadd to mysql", `SELECT DATEADD(day, 1, a) FROM t`, sf, my, "DATEADD"},
+		{"snowflake qualify", `SELECT a FROM t QUALIFY ROW_NUMBER() OVER (ORDER BY a) = 1`, sf, pg, "QUALIFY"},
+		{"clickhouse engine to pg", `CREATE TABLE t (a UInt8) ENGINE=Memory`, ch, pg, "ENGINE"},
+		{"oracle nextval to pg", `SELECT s.NEXTVAL FROM dual`, ora, pg, "NEXTVAL"},
+		{"oracle currval to mysql", `INSERT INTO t VALUES (s.currval)`, ora, my, "CURRVAL"},
 		{"pg array to sqlserver", `SELECT ARRAY[1, 2]`, pg, ms, "ARRAY"},
 		{"pg array to mysql", `SELECT ARRAY[1, 2]`, pg, my, "ARRAY"},
-		{"pg ilike to sqlserver", `SELECT a FROM t WHERE n ILIKE 'x%'`, pg, ms, "ILIKE"},
 		{"pg on conflict to mysql", `INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO NOTHING`, pg, my, "ON CONFLICT"},
 		{"pg distinct on to mysql", `SELECT DISTINCT ON (a) a, b FROM t`, pg, my, "DISTINCT ON"},
 		{"pg returning to oracle needs into", `INSERT INTO t (a) VALUES (1) RETURNING a`, pg, ora, "RETURNING"},
@@ -202,5 +226,28 @@ func TestVerifyTargetCatchAll(t *testing.T) {
 	}
 	if err := verifyTarget("SELECT a FROM t", ms); err != nil {
 		t.Errorf("valid output rejected: %v", err)
+	}
+}
+
+// TestTranspileDoubleQuotedStrings pins that a "text" string of MySQL,
+// MariaDB and BigQuery never becomes a column reference in the target.
+func TestTranspileDoubleQuotedStrings(t *testing.T) {
+	cases := []struct {
+		from, to keywords.SQLDialect
+		sql      string
+		want     string
+	}{
+		{my, pg, `SELECT * FROM users WHERE name = "Bob"`, `SELECT * FROM users WHERE name = 'Bob'`},
+		{mar, pg, `SELECT * FROM users WHERE name = "bob"`, `SELECT * FROM users WHERE name = 'bob'`},
+		{mar, my, `SELECT * FROM t WHERE n = "x" OR "y" = n`, `SELECT * FROM t WHERE n = 'x' OR 'y' = n`},
+		{keywords.DialectBigQuery, pg, `SELECT * FROM t WHERE n = "Bob"`, `SELECT * FROM t WHERE n = 'Bob'`},
+	}
+	for _, tc := range cases {
+		got, err := Transpile(tc.sql, tc.from, tc.to)
+		if err != nil {
+			t.Errorf("Transpile(%q, %s->%s): %v", tc.sql, tc.from, tc.to, err)
+		} else if got != tc.want {
+			t.Errorf("Transpile(%q, %s->%s)\n got: %s\nwant: %s", tc.sql, tc.from, tc.to, got, tc.want)
+		}
 	}
 }

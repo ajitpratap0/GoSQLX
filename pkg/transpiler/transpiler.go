@@ -16,10 +16,11 @@
 // input SQL, applying a chain of rewrite rules that mutate dialect-specific
 // AST constructs in place, and then reformatting the result.
 //
-// Additional dialect-specific rewrite sets:
-//   - MySQL → PostgreSQL
-//   - PostgreSQL → MySQL
-//   - PostgreSQL → SQLite
+// Rewrites are keyed by the construct and the target dialect, whatever the
+// source is: ILIKE for targets without it, FETCH FIRST for LIMIT-only targets,
+// || for SQL Server, auto-increment columns, typed literals, common vendor
+// functions and column types. A few pair rule sets remain (MySQL → PostgreSQL,
+// PostgreSQL → MySQL, PostgreSQL → SQLite); MariaDB uses the MySQL ones.
 //
 // All cross-dialect pairs apply common row-limit, operator, identifier and
 // string-literal rewrites. Constructs without a safe equivalent return an error.
@@ -115,7 +116,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// bytes: parser.MaxRecursionDepth is 100. U& is caught by '&'; <-, =>,
 		// and := are conservative pairs; W7-05 owns pruning. This list mirrors
 		// pkg/sql/ast/retarget_operators.go and retarget_bitwise.go.
-		if !prefilter || src.ops {
+		// The ILIKE rewrite wraps both operands in LOWER, so a long chain of
+		// ILIKE operators grows deeper than the source and can reach the 512
+		// nesting guard; see rewritesILike.
+		if !prefilter || src.ops || (rewritesILike(to) && containsILike(sql)) {
 			if err := retargetOperators(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", err)
 			}
@@ -237,4 +241,36 @@ func scanSource(sql string) sourceFeatures {
 		typeDelim: acc&srcTypeDelim != 0,
 		ops:       acc&srcOps != 0,
 	}
+}
+
+// rewritesILike reports whether the target lacks ILIKE, so the ILIKE rule
+// replaces each operator with LOWER(a) LIKE LOWER(b).
+func rewritesILike(to keywords.SQLDialect) bool {
+	switch to {
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLServer,
+		keywords.DialectOracle, keywords.DialectSQLite:
+		return true
+	}
+	return false
+}
+
+// containsILike reports whether sql contains the letters ILIKE in any case. It
+// is a superset test: a match inside a string or comment only costs a walk.
+func containsILike(sql string) bool {
+	const word = "ilike"
+	for i := 0; i+len(word) <= len(sql); i++ {
+		if sql[i]|0x20 != 'i' {
+			continue
+		}
+		j := 1
+		for ; j < len(word); j++ {
+			if sql[i+j]|0x20 != word[j] {
+				break
+			}
+		}
+		if j == len(word) {
+			return true
+		}
+	}
+	return false
 }

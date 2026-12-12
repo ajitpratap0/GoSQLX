@@ -20,6 +20,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
 )
 
 // rowLimitRule normalizes TOP before target rendering, including nested
@@ -27,13 +28,20 @@ import (
 // rather than given different semantics in the target dialect. Set-level limits
 // require ORDER BY for SQL Server OFFSET/FETCH: TOP would limit one branch,
 // and RewriteRule cannot replace a root set operation with a wrapping SELECT.
-func rowLimitRule(to keywords.SQLDialect) RewriteRule {
+func rowLimitRule(from, to keywords.SQLDialect, plan *rules.Plan) RewriteRule {
 	return func(stmt ast.Statement) error {
 		var rewriteErr error
 		var setLevel map[*ast.SelectStatement]bool
+		var scanner rules.Scanner
+		if plan != nil {
+			scanner = plan.Scanner()
+		}
 		ast.Inspect(stmt, func(n ast.Node) bool {
 			if rewriteErr != nil {
 				return false
+			}
+			if plan != nil {
+				scanner.Observe(n)
 			}
 			// SELECT TOP is consumed below before visiting its children.
 			// A remaining TOP belongs to DML, which has no portable LIMIT rewrite.
@@ -44,6 +52,9 @@ func rowLimitRule(to keywords.SQLDialect) RewriteRule {
 			if tail, ok := n.(*ast.QueryTail); ok {
 				view := tail.Select()
 				if rewriteErr = normalizeTies(view, to); rewriteErr != nil {
+					return false
+				}
+				if rewriteErr = limitForm(view, from, to); rewriteErr != nil {
 					return false
 				}
 				*tail = *ast.QueryTailFrom(view)
@@ -137,6 +148,9 @@ func rowLimitRule(to keywords.SQLDialect) RewriteRule {
 					s.Limit = nil
 				}
 			}
+			if rewriteErr = limitForm(s, from, to); rewriteErr != nil {
+				return false
+			}
 			if to == keywords.DialectSQLServer && setLevel[s] {
 				rewriteErr = sqlServerSetLimit(s)
 				return rewriteErr == nil
@@ -158,7 +172,10 @@ func rowLimitRule(to keywords.SQLDialect) RewriteRule {
 			}
 			return true
 		})
-		return rewriteErr
+		if rewriteErr != nil || plan == nil {
+			return rewriteErr
+		}
+		return scanner.Apply(stmt)
 	}
 }
 
@@ -236,4 +253,80 @@ func normalizeTies(s *ast.SelectStatement, to keywords.SQLDialect) error {
 	default:
 		return fmt.Errorf("WITH TIES cannot be transpiled to %s", to)
 	}
+}
+
+// limitForm adapts the row-limit clauses to targets whose only spelling is
+// LIMIT/OFFSET (MySQL, MariaDB, SQLite):
+//
+//   - FETCH FIRST|NEXT n ROWS ONLY, with or without OFFSET n ROWS, becomes
+//     LIMIT n OFFSET m. PERCENT and WITH TIES have no LIMIT form and error.
+//   - OFFSET without a limit gets the target's "no limit" limit, because both
+//     require a LIMIT before OFFSET: LIMIT 18446744073709551615 on MySQL and
+//     MariaDB (the documented maximum), LIMIT -1 on SQLite.
+//   - PostgreSQL's LIMIT ALL is dropped, as it limits nothing.
+//
+// From SQLite, a negative LIMIT means no limit and is dropped for every target.
+func limitForm(s *ast.SelectStatement, from, to keywords.SQLDialect) error {
+	if from == keywords.DialectSQLite && negativeLimit(s) {
+		s.Limit = nil
+		if s.Extras != nil {
+			s.Extras.LimitExpr = nil
+		}
+	}
+	switch to {
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLite:
+	default:
+		return nil
+	}
+	if f := s.Fetch; f != nil {
+		if f.IsPercent || f.WithTies {
+			return fmt.Errorf("FETCH ... PERCENT or WITH TIES cannot be transpiled to %s", to)
+		}
+		if s.HasLimit() {
+			return fmt.Errorf("FETCH combined with LIMIT cannot be transpiled to %s", to)
+		}
+		switch {
+		case f.FetchValue != nil:
+			n := int(*f.FetchValue)
+			s.Limit = &n
+		case f.FetchExpr != nil:
+			s.EnsureExtras().LimitExpr = f.FetchExpr
+		default:
+			one := 1
+			s.Limit = &one
+		}
+		if f.OffsetValue != nil && !s.HasOffset() {
+			off := int(*f.OffsetValue)
+			s.Offset = &off
+		}
+		s.Fetch = nil
+	}
+	if s.Extras != nil {
+		s.Extras.OffsetRows = false
+		if s.Extras.LimitAll {
+			s.Extras.LimitAll = false
+		}
+	}
+	if s.HasOffset() && !s.HasLimit() {
+		if to == keywords.DialectSQLite {
+			s.EnsureExtras().LimitExpr = &ast.UnaryExpression{Operator: ast.Minus, Expr: &ast.LiteralValue{Value: "1", Type: "int"}}
+		} else {
+			s.EnsureExtras().LimitExpr = &ast.LiteralValue{Value: "18446744073709551615", Type: "int"}
+		}
+	}
+	return nil
+}
+
+// negativeLimit reports whether the limit is a negative literal.
+func negativeLimit(s *ast.SelectStatement) bool {
+	if s.Limit != nil && *s.Limit < 0 {
+		return true
+	}
+	if x := s.DialectExtras().LimitExpr; x != nil {
+		if u, ok := x.(*ast.UnaryExpression); ok && u != nil && u.Operator == ast.Minus {
+			_, lit := u.Expr.(*ast.LiteralValue)
+			return lit
+		}
+	}
+	return false
 }

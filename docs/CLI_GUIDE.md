@@ -865,6 +865,9 @@ Translated, because the target has an exact equivalent:
 | SQL Server | `ISNULL(a, b)` | `COALESCE(a, b)` |
 | Oracle | `NVL(a, b)` | `COALESCE(a, b)` (kept for Snowflake and MariaDB) |
 | PostgreSQL | `ARRAY[1, 2]` | `[1, 2]` for ClickHouse and Snowflake |
+| Oracle | `SYSDATE` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`: Oracle adds days) |
+| SQL Server | `GETDATE()` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`) |
+| Oracle | `FROM DUAL` | dropped for targets that allow `SELECT` without `FROM`; kept for MySQL and MariaDB; an error with an alias or a join |
 
 Refused with an error (exit code 1), unless the target dialect has the
 construct:
@@ -874,12 +877,15 @@ construct:
 - MySQL and MariaDB `ON DUPLICATE KEY UPDATE`, `REPLACE`, `INSERT IGNORE`,
   `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `ENGINE=`/`CHARSET=` table
   options, `UNSIGNED`, `FOR SYSTEM_TIME`, sequences.
-- `RETURNING`, `ON CONFLICT`, `DISTINCT ON`, `ARRAY[...]`, `FOR UPDATE`, sequence
-  DDL and `||` concatenation for SQL Server, where they do not exist.
-- Oracle `(+)`, `ROWNUM`, `SYSDATE`, `CONNECT BY`, `DECODE`, `NVL2`, `:name` bind
+- `RETURNING`, `ON CONFLICT`, `DISTINCT ON`, `ARRAY[...]`, `FOR UPDATE` and
+  sequence DDL for targets that do not have them.
+- Snowflake `DIV0`, `DIV0NULL`, `TRY_TO_*`, `DATEADD`/`DATEDIFF` (except for SQL
+  Server), `PARSE_JSON`, `OBJECT_CONSTRUCT`, `ARRAY_CONSTRUCT`, `QUALIFY`.
+- Oracle `seq.NEXTVAL` / `seq.CURRVAL` and ClickHouse `ENGINE=` clauses.
+- Oracle `(+)`, `ROWNUM`, `CONNECT BY`, `DECODE`, `NVL2`, `:name` bind
   variables.
 - SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
-  `GETDATE`, `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
+  `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
   functions.
 - Anything else the target dialect's parser rejects in the output; the error
   quotes the first rejected text and its position in the output.
@@ -894,6 +900,35 @@ gosqlx transpile --from sqlserver --to postgres "SELECT 'a' + 'b'"
 gosqlx transpile --from clickhouse --to postgres "SELECT user_id FROM events FINAL LIMIT 3"
 # Error: transpile: rewrite: ClickHouse FINAL is not supported in postgresql and has no safe equivalent (line 1, column 1)
 ```
+
+Rewrites are chosen by the construct and the target dialect, whatever the
+source dialect is (MariaDB uses the MySQL rules). Covered today:
+
+| Construct | Target |
+|-----------|--------|
+| `ILIKE` to `LOWER(a) LIKE LOWER(b)` | MySQL, MariaDB, SQL Server, Oracle, SQLite |
+| `FETCH FIRST` / `OFFSET ... FETCH` to `LIMIT` / `OFFSET` (an `OFFSET` alone gets `LIMIT 18446744073709551615`, or `LIMIT -1` on SQLite) | MySQL, MariaDB, SQLite |
+| `||` to `+` with `CAST(... AS NVARCHAR(MAX))` on non-literal operands | SQL Server |
+| `||` to `CONCAT()`; `||` as OR to `OR` | MySQL, MariaDB; other targets |
+| `START TRANSACTION` to `BEGIN TRANSACTION` | SQL Server, SQLite |
+| `DATE '...'` / `TIMESTAMP '...'` to `CAST(... AS DATE / DATETIME2)` | SQL Server |
+| `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
+| `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
+| bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
+| `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
+| `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `GETDATE`, `NOW` | targets without the name |
+| ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |
+
+```bash
+gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '%p%'"
+# SELECT * FROM t WHERE LOWER(url) LIKE LOWER('%p%')
+
+gosqlx transpile --from postgres --to sqlserver "SELECT first || ' ' || last FROM t"
+# SELECT CAST(first AS NVARCHAR(MAX)) + ' ' + CAST(last AS NVARCHAR(MAX)) FROM t
+```
+
+Coverage is best-effort, not exhaustive. Vendor syntax without a rewrite never
+reaches the output unchecked: it is refused with the errors listed above.
 
 A SQL Server script with `GO` separators returns an error for any other target
 dialect, because batch scopes and repeat counts cannot be represented there.

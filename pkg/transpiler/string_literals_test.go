@@ -108,8 +108,8 @@ func TestTranspileStringLiteralsKeepValue(t *testing.T) {
 		{name: "mysql charset introducer to pg", from: my, to: pg, sql: `SELECT _utf8mb4'x\\y'`, want: `SELECT 'x\y'`},
 		{name: "mysql charset introducer kept for mariadb", from: my, to: keywords.DialectMariaDB, sql: `SELECT _utf8mb4'x'`, want: `SELECT _utf8mb4'x'`},
 
-		{name: "oracle q-quote to pg", from: ora, to: pg, sql: `SELECT q'[it's]' FROM dual`, want: `SELECT 'it''s' FROM dual`},
-		{name: "oracle q-quote with backslash to pg", from: ora, to: pg, sql: `SELECT q'{a\b}' FROM dual`, want: `SELECT 'a\b' FROM dual`},
+		{name: "oracle q-quote to pg", from: ora, to: pg, sql: `SELECT q'[it's]' FROM dual`, want: `SELECT 'it''s'`},
+		{name: "oracle q-quote with backslash to pg", from: ora, to: pg, sql: `SELECT q'{a\b}' FROM dual`, want: `SELECT 'a\b'`},
 		{name: "oracle backslash to mysql", from: ora, to: my, sql: `SELECT 'a\b', q'[c\d]' FROM dual`, want: `SELECT 'a\\b', 'c\\d' FROM dual`},
 		{name: "oracle q-quote kept for oracle", from: ora, to: ora, sql: `SELECT q'[it's]' FROM dual`, want: `SELECT q'[it's]' FROM dual`},
 		{name: "pg E-string kept for pg", from: pg, to: pg, sql: `SELECT E'a\\b'`, want: `SELECT E'a\\b'`},

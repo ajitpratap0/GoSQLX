@@ -110,6 +110,11 @@ func retargetPrefix(lit *ast.LiteralValue, target dialect.Dialect) {
 		if target != dialect.Oracle {
 			lit.EnsureExtras().Prefix = ""
 		}
+	case strings.EqualFold(p, "nq"):
+		// Oracle nq'[..]' is a national string: N'..' elsewhere.
+		if target != dialect.Oracle {
+			lit.EnsureExtras().Prefix = "N"
+		}
 	case p[0] == '_':
 		if target != dialect.MySQL && target != dialect.MariaDB {
 			lit.EnsureExtras().Prefix = ""

@@ -843,6 +843,9 @@ func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
 	out := map[string][]wordOcc{}
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}

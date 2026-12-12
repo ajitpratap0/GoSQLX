@@ -216,7 +216,7 @@ realworld/postgresql/01_app_crud.sql 26 b0970c4ee231e3b4 b863da7a7b88fc7c b0970c
 realworld/postgresql/02_reporting.sql 28 199fd648694eb5da f90f7427104a21ca 199fd648694eb5da = d768925e0ef9592b 76db7715960929da 199fd648694eb5da = f90f7427104a21ca
 realworld/postgresql/03_ddl_migrations.sql 66 bc4dd45061d147ff 2a46d492e395f2d3 bc4dd45061d147ff bb5929c230f79e96 bc4dd45061d147ff = = = =
 realworld/postgresql/04_window_analytics.sql 22 1ab0719e9bfff12c a0ae3686cefea362 1ab0719e9bfff12c = 83df4d7dd822cfb9 1ab0719e9bfff12c = = a0ae3686cefea362
-realworld/postgresql/05_dialect_specific.sql 57 a5d61738155a2661 bc4d999f3956468e 94dc6ca72e2f01a0 bc0990de27bfc789 d69c2f05c7e7a334 807378b57002af22 929336dfa6db127e fb25b2d708a85558 d2cba45771f23a7f
+realworld/postgresql/05_dialect_specific.sql 57 1a2100aba9499957 bc4d999f3956468e 94dc6ca72e2f01a0 bc0990de27bfc789 d69c2f05c7e7a334 807378b57002af22 929336dfa6db127e fb25b2d708a85558 d2cba45771f23a7f
 realworld/postgresql/06_cte_dml_etl.sql 27 2c4c7bea341bab7c = = = 266d7bdc98977c21 433eb71720bd9edd 7982c714428bf988 95262ecd87f66bca 2c4c7bea341bab7c
 realworld/postgresql/07_admin_ops.sql 45 1fdd4ec156dd94ef a9dce8b697657ba2 1fdd4ec156dd94ef = f5e19d855699eaf2 03aab733d758a31b 1fdd4ec156dd94ef = a9dce8b697657ba2
 realworld/postgresql/08_supabase_rls_misc.sql 29 34d2833c57910a24 aa9a7ca928885adf 34d2833c57910a24 60276dcc6348f501 0209a732c494f967 3b40a235afdb8ac1 19914bde2a28c144 acfc50c7b75bc9d4 b1f1ad52d509c2a6

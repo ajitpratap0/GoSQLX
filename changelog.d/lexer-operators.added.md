@@ -1,0 +1,7 @@
+- Tokenizer and parser accept more valid SQL per dialect:
+  - PostgreSQL: the jsonpath operator `@?` (`data @? '$.a'`), pgvector's `<#>`, the `NOT LIKE` / `NOT ILIKE` operators `!~~` and `!~~*` (they used to lex as `!~` followed by `~`), and the network operators `<<=` and `>>=`. Other dialects read these characters as before, and format refuses them for a target that has no equivalent.
+  - Oracle: `^=` (written back as `!=`), `nq'[text]'` national alternative-quote literals (kept as written for Oracle, written as `N'text'` for other targets) and quoted bind names such as `:"My Bind"`.
+  - SQL Server: `!<` and `!>`, written back as `>=` and `<=`, their exact equivalents.
+  - MySQL and MariaDB: character-set introducers separated from the string by whitespace (`_binary 'abc'`, `_utf8mb4 'x' COLLATE utf8mb4_bin`, `_latin1 'x'`; the name must be a character set, so `_col 'x'` is still not a literal), and quoted or dotted user variables (``@`my var` ``, `@'name'`, `@"name"`, `@a.b`). Format writes the introducer next to the string, `_binary'abc'`, which the engines read the same.
+  - The generic dialect reads `N'..'`, `X'..'` and `B'..'` literals, and format keeps the `#` operator it parses instead of refusing it.
+  - Redshift accepts `ILIKE`, `SELECT TOP n` and `PIVOT` / `UNPIVOT`, and ClickHouse accepts `QUALIFY`, `SELECT TOP n`, `ILIKE` and the null-safe `<=>`. A column named `top` still parses in these dialects (the clause needs a number after `TOP`).

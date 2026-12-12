@@ -23,7 +23,8 @@ const (
 //
 //   - # is PostgreSQL's bitwise XOR (# starts a comment in MySQL): ^ in the
 //     MySQL family and SQL Server, BITXOR() in Snowflake, bitXor() in
-//     ClickHouse; Oracle, SQLite and the generic dialect have no XOR.
+//     ClickHouse; Oracle and SQLite have no XOR. The generic dialect reads #
+//     as an operator and keeps it.
 //   - << >> & | become Snowflake/ClickHouse functions, SQL Server
 //     LEFT_SHIFT()/RIGHT_SHIFT() and Oracle BITAND(); Oracle has no |, << or >>.
 //   - || concatenation becomes CONCAT() in MySQL and MariaDB, where || is OR.
@@ -47,7 +48,9 @@ func binaryTargetForm(op string, pipesOr, lambda bool, target string) (binaryFor
 		}
 	case "#":
 		switch target {
-		case "postgresql":
+		case "postgresql", "":
+			// The generic dialect parses # as an operator, so it writes it
+			// back as one.
 			return formKeep, ""
 		case "mysql", "mariadb", "sqlserver":
 			return formXorOp, ""
@@ -89,7 +92,8 @@ func binaryTargetForm(op string, pipesOr, lambda bool, target string) (binaryFor
 		if !pipesOr && (target == "mysql" || target == "mariadb") {
 			return formConcat, ""
 		}
-	case "@>", "<@", "?", "?|", "?&", "#>", "#>>", "#-", "@@", "&&", "<->", "~", "~*", "!~", "!~*":
+	case "@>", "<@", "?", "?|", "?&", "#>", "#>>", "#-", "@@", "&&", "<->", "<#>", "@?", "~", "~*", "!~", "!~*",
+		"!~~", "!~~*", "<<=", ">>=":
 		switch target {
 		case "mysql", "mariadb", "sqlserver", "oracle", "sqlite", "snowflake", "clickhouse":
 			return formRefuse, ""

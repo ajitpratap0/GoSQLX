@@ -53,6 +53,7 @@ func freshLint(t *testing.T, sql, filename string, d keywords.SQLDialect, rules 
 	if err != nil {
 		t.Fatal(err)
 	}
+	tkz.KeepExecutableComments(true)
 	var opts []parser.ParserOption
 	if d != "" && d != keywords.DialectUnknown {
 		opts = append(opts, parser.WithDialect(string(d)))

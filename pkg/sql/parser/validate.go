@@ -251,15 +251,25 @@ func validateWithDialect(in sqlText, dialect keywords.SQLDialect) error {
 // ParseWithDialect parses SQL using the specified dialect for keyword recognition.
 // This is a convenience function combining dialect-aware tokenization and parsing.
 func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
-	return parseWithDialect(sqlText{s: sql, isString: true}, dialect)
+	return parseWithDialect(sqlText{s: sql, isString: true}, dialect, false)
+}
+
+// ParseWithDialectKeepingExecutableComments is ParseWithDialect except that
+// MySQL and MariaDB executable comments (/*! .. */) stay ordinary comments
+// instead of being parsed as the SQL they hold (see
+// tokenizer.Tokenizer.KeepExecutableComments). It is for tools that rewrite
+// SQL for another dialect and must not turn a version-conditional comment into
+// plain statements.
+func ParseWithDialectKeepingExecutableComments(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
+	return parseWithDialect(sqlText{s: sql, isString: true}, dialect, true)
 }
 
 // ParseBytesWithDialect is like ParseWithDialect but accepts []byte.
 func ParseBytesWithDialect(input []byte, dialect keywords.SQLDialect) (*ast.AST, error) {
-	return parseWithDialect(sqlText{b: input}, dialect)
+	return parseWithDialect(sqlText{b: input}, dialect, false)
 }
 
-func parseWithDialect(in sqlText, dialect keywords.SQLDialect) (*ast.AST, error) {
+func parseWithDialect(in sqlText, dialect keywords.SQLDialect, keepExecComments bool) (*ast.AST, error) {
 	if !keywords.IsValidDialect(string(dialect)) {
 		return nil, goerrors.InvalidSyntaxError(
 			fmt.Sprintf("unknown SQL dialect %q; valid dialects: %s", dialect, validDialectList()),
@@ -271,6 +281,7 @@ func parseWithDialect(in sqlText, dialect keywords.SQLDialect) (*ast.AST, error)
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	tkz.SetDialect(dialect)
+	tkz.KeepExecutableComments(keepExecComments)
 
 	tokens, err := in.tokenize(tkz)
 	if err != nil {

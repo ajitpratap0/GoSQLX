@@ -236,6 +236,9 @@ func (f *Formatter) formatSQLText(sql string) (string, error) {
 		return "", fmt.Errorf("tokenizer setup failed: %w", err)
 	}
 	defer releaseTkz()
+	// Executable comments (/*! .. */) stay comments: format reproduces the source
+	// text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 
 	// Tokenize the SQL
 	tokens, err := tkz.TokenizeString(sql)
@@ -366,6 +369,9 @@ func verifyComments(input []models.Comment, formatted, dialect string) error {
 		return fmt.Errorf("tokenizer setup failed: %w", err)
 	}
 	defer release()
+	// Executable comments (/*! .. */) stay comments: format reproduces the source
+	// text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if _, err := tkz.TokenizeString(formatted); err != nil {
 		return fmt.Errorf("formatted output does not re-tokenize (formatter bug; input left unchanged): %w", err)
 	}
@@ -407,6 +413,9 @@ func verifyFormattedSQL(original *ast.AST, inputTokens []models.TokenWithSpan, f
 		return fmt.Errorf("tokenizer setup failed: %w", err)
 	}
 	defer release()
+	// Executable comments (/*! .. */) stay comments: format reproduces the source
+	// text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 
 	tokens, err := tkz.TokenizeString(formatted)
 	if err != nil {
@@ -645,6 +654,9 @@ func newBareWords(dialect string) (*bareWords, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// Executable comments (/*! .. */) stay comments: format reproduces the source
+	// text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	return &bareWords{dialect: dialect, tkz: tkz, memo: make(map[string]bool)}, release, nil
 }
 

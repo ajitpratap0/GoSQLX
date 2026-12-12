@@ -290,7 +290,6 @@ func TestPivot_DialectGating_Issue854(t *testing.T) {
 		keywords.DialectMariaDB,
 		keywords.DialectSQLite,
 		keywords.DialectClickHouse,
-		keywords.DialectRedshift,
 	}
 	for _, d := range rejecting {
 		t.Run(string(d)+" rejects", func(t *testing.T) {
@@ -308,6 +307,7 @@ func TestPivot_DialectGating_Issue854(t *testing.T) {
 		keywords.DialectOracle,
 		keywords.DialectSnowflake,
 		keywords.DialectBigQuery,
+		keywords.DialectRedshift,
 	}
 	for _, d := range accepting {
 		t.Run(string(d)+" accepts", func(t *testing.T) {

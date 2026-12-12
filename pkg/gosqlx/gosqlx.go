@@ -633,6 +633,9 @@ func FormatWithDialect(sql string, options FormatOptions, dialect keywords.SQLDi
 func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (string, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if dialect != "" {
 		tkz.SetDialect(dialect)
 	}

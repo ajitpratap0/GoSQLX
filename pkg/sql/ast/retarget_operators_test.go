@@ -233,7 +233,7 @@ func TestRetargetPostgreSQLBitwiseAndOnlyOperators(t *testing.T) {
 		{"xor clickhouse", "clickhouse", bin("#"), "bitXor(a, b)"},
 		{"xor oracle", "oracle", bin("#"), "error"},
 		{"xor sqlite", "sqlite", bin("#"), "error"},
-		{"xor generic", "generic", bin("#"), "error"},
+		{"xor generic", "generic", bin("#"), "a # b"},
 		{"xor postgresql", "postgresql", bin("#"), "a # b"},
 		{"not snowflake", "snowflake", &UnaryExpression{Operator: PGBitwiseNot, Expr: id("a")}, "BITNOT(a)"},
 		{"not clickhouse", "clickhouse", &UnaryExpression{Operator: PGBitwiseNot, Expr: id("a")}, "bitNot(a)"},

@@ -322,6 +322,26 @@ type Tokenizer struct {
 	traceToken func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
 	Comments   []models.Comment            // Comments captured during tokenization
 
+	// ExecutableComments lists, in source order, the MySQL/MariaDB executable
+	// comments (/*! .. */, /*!NNNNN .. */ and MariaDB /*M!NNNNN .. */) whose
+	// content was lexed as SQL instead of being skipped, with their full text
+	// including the delimiters. They are not in Comments, because the SQL they
+	// hold is part of the token stream. Cleared by Reset; empty unless the
+	// dialect is MySQL or MariaDB.
+	ExecutableComments []models.Comment
+
+	// keepExecComments, set by KeepExecutableComments, makes executable
+	// comments ordinary comments (recorded in Comments, content not lexed),
+	// for callers that rewrite or classify the source text and must not
+	// unwrap them. It is configuration like the dialect: Reset keeps it and
+	// PutTokenizer clears it.
+	keepExecComments bool
+	// inExec is true while the content of an executable comment is being
+	// lexed; its closing "*/" then ends the comment instead of lexing as * and
+	// /. execStart is the byte offset of the opening "/*".
+	inExec       bool
+	execStartPos Position
+
 	// emitted is the number of tokens produced so far by the current call.
 	// Together with len(Comments) it is checked against MaxTokens.
 	emitted int
@@ -734,6 +754,10 @@ func (t *Tokenizer) tokenize(ctx context.Context, input []byte, src string, have
 		}
 	}()
 
+	if tokenErr == nil && t.inExec {
+		tokenErr = errors.UnterminatedBlockCommentError(t.toSQLPosition(t.execStartPos), t.src)
+	}
+
 	if scratch {
 		// Keep the slice, partial or not, so the next Reset zeroes it and
 		// the next scratch call can reuse it.
@@ -956,6 +980,9 @@ func (t *Tokenizer) skipWhitespace() {
 func (t *Tokenizer) nextToken(out *models.Token) error {
 	for {
 		if t.pos.Index >= len(t.input) {
+			if t.inExec {
+				return errors.UnterminatedBlockCommentError(t.toSQLPosition(t.execStartPos), t.src)
+			}
 			return setToken(out, models.Token{Type: models.TokenTypeEOF})
 		}
 
@@ -984,9 +1011,17 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 			t.tokStart = t.toSQLPosition(t.pos)
 			continue
 		}
+		if t.inExec && r == '*' && t.pos.Index+1 < len(t.input) && t.input[t.pos.Index+1] == '/' {
+			// The "*/" that closes an executable comment whose content is
+			// being lexed.
+			t.endExecutableComment()
+			t.skipWhitespace()
+			t.tokStart = t.toSQLPosition(t.pos)
+			continue
+		}
 		if (r == '-' || r == '/') && t.pos.Index+1 < len(t.input) {
 			next := t.input[t.pos.Index+1]
-			if r == '-' && next == '-' {
+			if r == '-' && next == '-' && t.dashDashStartsComment() {
 				if err := t.skipLineComment(2); err != nil {
 					return err
 				}
@@ -995,6 +1030,12 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 				continue
 			}
 			if r == '/' && next == '*' {
+				if openEnd := t.executableCommentOpener(); openEnd > 0 {
+					t.beginExecutableComment(openEnd)
+					t.skipWhitespace()
+					t.tokStart = t.toSQLPosition(t.pos)
+					continue
+				}
 				if err := t.skipBlockComment(); err != nil {
 					return err
 				}
@@ -1007,6 +1048,84 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 		// Slower path for punctuation and operators
 		return t.readPunctuation(out)
 	}
+}
+
+// dashDashStartsComment reports whether the "--" at t.pos starts a line
+// comment. In every dialect but MySQL and MariaDB it always does. Those two
+// need whitespace, a control character or the end of the input after the
+// dashes: "10--5" is 10 - -5, and "--5" is not a comment.
+func (t *Tokenizer) dashDashStartsComment() bool {
+	if t.dialect != keywords.DialectMySQL && t.dialect != keywords.DialectMariaDB {
+		return true
+	}
+	i := t.pos.Index + 2
+	if i >= len(t.input) {
+		return true
+	}
+	c := t.input[i]
+	return c <= ' ' || c == 0x7f
+}
+
+// KeepExecutableComments selects how MySQL and MariaDB executable comments
+// are tokenized. By default (keep false) the content of /*! .. */,
+// /*!NNNNN .. */ and MariaDB's /*M!NNNNN .. */ is lexed as SQL, as the
+// engines execute it (see ExecutableComments). With keep true they are
+// ordinary comments recorded in Comments and their content is skipped; the
+// formatter, the transformer, the fingerprinter and the highlighter use that,
+// because they reproduce the source text and must not unwrap them. Like the
+// dialect, the setting survives Tokenize calls and PutTokenizer clears it.
+func (t *Tokenizer) KeepExecutableComments(keep bool) {
+	t.keepExecComments = keep
+}
+
+// executableCommentOpener reports, for a "/*" at t.pos, the byte offset just
+// past the opener of a MySQL/MariaDB executable comment ("/*!", "/*!" plus a
+// version number of up to six digits, or MariaDB's "/*M!" plus a version), or
+// 0 when it is an ordinary comment in this dialect or mode.
+func (t *Tokenizer) executableCommentOpener() int {
+	if t.keepExecComments || t.inExec ||
+		(t.dialect != keywords.DialectMySQL && t.dialect != keywords.DialectMariaDB) {
+		return 0
+	}
+	i := t.pos.Index + 2
+	switch {
+	case i < len(t.input) && t.input[i] == '!':
+		i++
+	case i+1 < len(t.input) && t.input[i] == 'M' && t.input[i+1] == '!' && t.dialect == keywords.DialectMariaDB:
+		i += 2
+	default:
+		return 0
+	}
+	for n := 0; n < 6 && i < len(t.input) && t.input[i] >= '0' && t.input[i] <= '9'; n++ {
+		i++
+	}
+	return i
+}
+
+// beginExecutableComment consumes the opener of an executable comment, which
+// ends at byte offset openEnd, and starts lexing its content as SQL. The
+// opener is ASCII.
+func (t *Tokenizer) beginExecutableComment(openEnd int) {
+	t.execStartPos = t.pos
+	t.inExec = true
+	n := openEnd - t.pos.Index
+	t.pos.Index += n
+	t.pos.Column += n
+}
+
+// endExecutableComment consumes the "*/" at t.pos that closes the executable
+// comment being lexed and records the whole comment in ExecutableComments.
+func (t *Tokenizer) endExecutableComment() {
+	t.pos.Index += 2
+	t.pos.Column += 2
+	t.inExec = false
+	t.ExecutableComments = append(t.ExecutableComments, models.Comment{
+		Text:   t.src[t.execStartPos.Index:t.pos.Index],
+		Style:  models.BlockComment,
+		Start:  t.toSQLPosition(t.execStartPos),
+		End:    t.toSQLPosition(t.pos),
+		Inline: t.hasCodeBeforeOnLine(t.execStartPos.Index),
+	})
 }
 
 // skipLineComment consumes a line comment starting at t.pos whose opener is
@@ -1055,8 +1174,8 @@ func (t *Tokenizer) commentLimitError() error {
 }
 
 // skipBlockComment consumes a "/* ... */" comment starting at t.pos and
-// records it in t.Comments. Block comments do not nest. It returns an
-// unterminated-comment error when no closing "*/" follows, and a token-limit
+// records it in t.Comments. Block comments nest in PostgreSQL and SQL Server
+// and do not nest elsewhere. It returns an unterminated-comment error when no closing "*/" follows, and a token-limit
 // error when the comment would exceed MaxTokens.
 func (t *Tokenizer) skipBlockComment() error {
 	if err := t.commentLimitError(); err != nil {
@@ -1066,15 +1185,24 @@ func (t *Tokenizer) skipBlockComment() error {
 	commentStartPos := t.toSQLPosition(t.pos)
 	t.pos.Index += 2 // "/*"
 	t.pos.Column += 2
-	// Skip until */ or EOF
+	// PostgreSQL and SQL Server nest block comments: every "/*" inside needs
+	// its own "*/". The other dialects end the comment at the first "*/".
+	nests := t.dialect == keywords.DialectPostgreSQL || t.dialect == keywords.DialectSQLServer
+	depth := 1
+	// Skip until the matching */ or EOF
 	closed := false
 	for t.pos.Index < len(t.input) {
 		cr, csize := utf8.DecodeRune(t.input[t.pos.Index:])
 		t.pos.AdvanceRune(cr, csize)
 		if cr == '*' && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '/' {
-			t.pos.AdvanceRune('/', 1) // End of block comment
-			closed = true
-			break
+			t.pos.AdvanceRune('/', 1)
+			if depth--; depth == 0 {
+				closed = true // End of block comment
+				break
+			}
+		} else if nests && cr == '/' && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '*' {
+			t.pos.AdvanceRune('*', 1)
+			depth++
 		}
 	}
 	if !closed {
@@ -1127,6 +1255,12 @@ func (t *Tokenizer) readIdentifier(out *models.Token) error {
 	// qualifies.
 	if len(ident) == 1 && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '\'' {
 		if tok, ok, err := t.readPrefixedString(ident[0]); ok || err != nil {
+			return storeToken(out, tok, err)
+		}
+	}
+	if len(ident) == 2 && (ident[0] == 'n' || ident[0] == 'N') && (ident[1] == 'q' || ident[1] == 'Q') &&
+		t.pos.Index < len(t.input) && t.input[t.pos.Index] == '\'' {
+		if tok, ok, err := t.readNationalAltQuotedString(); ok || err != nil {
 			return storeToken(out, tok, err)
 		}
 	}
@@ -1269,6 +1403,66 @@ func (t *Tokenizer) scanAtName() bool {
 		}
 	}
 	return true
+}
+
+// atFollowsNameChar reports whether the byte before offset i ends a name or a
+// quoted string: an identifier character or a quote.
+func (t *Tokenizer) atFollowsNameChar(i int) bool {
+	if i == 0 {
+		return false
+	}
+	switch c := t.input[i-1]; {
+	case c == '\'' || c == '"' || c == '`':
+		return true
+	case c >= utf8.RuneSelf || c == '_' || c == '$' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z':
+		return true
+	}
+	return false
+}
+
+// scanDottedVariableTail extends a MySQL/MariaDB user variable name over the
+// ".part" segments that follow it: the name of @a.b is "a.b". A dot that no
+// identifier character follows is left alone.
+func (t *Tokenizer) scanDottedVariableTail() {
+	for t.pos.Index+1 < len(t.input) && t.input[t.pos.Index] == '.' {
+		nr, _ := utf8.DecodeRune(t.input[t.pos.Index+1:])
+		if !isIdentifierChar(nr) {
+			return
+		}
+		t.pos.Index++
+		t.pos.Column++
+		t.scanIdentifierTail()
+	}
+}
+
+// readQuotedUserVariable reads a quoted MySQL/MariaDB user variable such as
+// @`my var`, @'name' or @"name". atStart is the offset of the '@' and t.pos is
+// on the opening quote. The token is a placeholder whose value is the text as
+// written, quotes included. A doubled quote stands for the quote character;
+// backslash escapes the next character inside '...' and "..." names.
+func (t *Tokenizer) readQuotedUserVariable(out *models.Token, atStart int, quote rune) error {
+	openPos := t.pos
+	t.pos.Index++ // the quote is ASCII
+	t.pos.Column++
+	for t.pos.Index < len(t.input) {
+		cr, csize := utf8.DecodeRune(t.input[t.pos.Index:])
+		switch {
+		case cr == quote:
+			t.pos.AdvanceRune(cr, csize)
+			if t.pos.Index < len(t.input) && rune(t.input[t.pos.Index]) == quote {
+				t.pos.AdvanceRune(quote, 1) // doubled quote
+				continue
+			}
+			return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[atStart:t.pos.Index]})
+		case cr == '\\' && quote != '`' && t.pos.Index+1 < len(t.input):
+			t.pos.AdvanceRune(cr, csize)
+			ncr, ncsize := utf8.DecodeRune(t.input[t.pos.Index:])
+			t.pos.AdvanceRune(ncr, ncsize)
+		default:
+			t.pos.AdvanceRune(cr, csize)
+		}
+	}
+	return errors.UnterminatedStringError(t.toSQLPosition(openPos), t.src)
 }
 
 // compoundKeywordStarts is a set of keywords that can start compound keywords
@@ -2279,7 +2473,20 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				return setToken(out, models.Token{Type: models.TokenTypeLtEq, Value: "<="})
 			} else if nxtR == '<' {
 				t.pos.AdvanceRune(nxtR, nxtSize)
+				// <<= is the PostgreSQL "is contained within or equals"
+				// network operator.
+				if t.dialect == keywords.DialectPostgreSQL && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '=' {
+					t.pos.Index++
+					t.pos.Column++
+					return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "<<="})
+				}
 				return setToken(out, models.Token{Type: models.TokenTypeShiftLeft, Value: "<<"})
+			} else if nxtR == '#' && t.dialect == keywords.DialectPostgreSQL &&
+				t.pos.Index+1 < len(t.input) && t.input[t.pos.Index+1] == '>' {
+				// <#> is the pgvector negative inner product operator.
+				t.pos.Index += 2
+				t.pos.Column += 2
+				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "<#>"})
 			} else if nxtR == '-' && t.pos.Index+1 < len(t.input) && t.input[t.pos.Index+1] == '>' {
 				// <-> is the distance operator (PostgreSQL pg_trgm, PostGIS,
 				// pgvector).
@@ -2306,6 +2513,12 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 			}
 			if nxtR == '>' {
 				t.pos.AdvanceRune(nxtR, nxtSize)
+				// >>= is the PostgreSQL "contains or equals" network operator.
+				if t.dialect == keywords.DialectPostgreSQL && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '=' {
+					t.pos.Index++
+					t.pos.Column++
+					return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: ">>="})
+				}
 				return setToken(out, models.Token{Type: models.TokenTypeShiftRight, Value: ">>"})
 			}
 		}
@@ -2318,9 +2531,29 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				return setToken(out, models.Token{Type: models.TokenTypeNeq, Value: "!="})
 			}
+			// T-SQL "not less than" and "not greater than" are >= and <=.
+			if t.dialect == keywords.DialectSQLServer && (nxtR == '<' || nxtR == '>') {
+				t.pos.AdvanceRune(nxtR, nxtSize)
+				if nxtR == '<' {
+					return setToken(out, models.Token{Type: models.TokenTypeGtEq, Value: ">="})
+				}
+				return setToken(out, models.Token{Type: models.TokenTypeLtEq, Value: "<="})
+			}
 			// Check for PostgreSQL regex operators !~ and !~*
 			if nxtR == '~' {
 				t.pos.AdvanceRune(nxtR, nxtSize)
+				// !~~ and !~~* are the PostgreSQL NOT LIKE and NOT ILIKE
+				// operators.
+				if t.dialect == keywords.DialectPostgreSQL && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '~' {
+					t.pos.Index++
+					t.pos.Column++
+					if t.pos.Index < len(t.input) && t.input[t.pos.Index] == '*' {
+						t.pos.Index++
+						t.pos.Column++
+						return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "!~~*"})
+					}
+					return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "!~~"})
+				}
 				// Check for !~* (case-insensitive regex non-match)
 				if t.pos.Index < len(t.input) {
 					thirdR, thirdSize := utf8.DecodeRune(t.input[t.pos.Index:])
@@ -2367,6 +2600,23 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 					t.scanIdentifierTail()
 					return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[bindStart:t.pos.Index]})
 				}
+				// Oracle quoted bind name :"My Bind".
+				if nxtR == '"' && t.dialect == keywords.DialectOracle {
+					openPos := t.pos
+					t.pos.AdvanceRune(nxtR, nxtSize)
+					for t.pos.Index < len(t.input) {
+						cr, csize := utf8.DecodeRune(t.input[t.pos.Index:])
+						t.pos.AdvanceRune(cr, csize)
+						if cr == '"' {
+							if t.pos.Index < len(t.input) && t.input[t.pos.Index] == '"' {
+								t.pos.AdvanceRune('"', 1) // doubled quote
+								continue
+							}
+							return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[bindStart:t.pos.Index]})
+						}
+					}
+					return errors.UnterminatedStringError(t.toSQLPosition(openPos), t.src)
+				}
 			}
 		}
 		return setToken(out, models.Token{Type: models.TokenTypeColon, Value: ":"})
@@ -2404,6 +2654,13 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		if t.pos.Index < len(t.input) {
 			nextR, nextSize := utf8.DecodeRune(t.input[t.pos.Index:])
 
+			// @? is the PostgreSQL jsonpath existence operator. Elsewhere '?'
+			// is a placeholder, so the pair is not an operator there.
+			if nextR == '?' && t.dialect == keywords.DialectPostgreSQL {
+				t.pos.AdvanceRune(nextR, nextSize)
+				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "@?"})
+			}
+
 			// Check for @> (contains operator)
 			if nextR == '>' {
 				t.pos.AdvanceRune(nextR, nextSize)
@@ -2435,9 +2692,24 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				return setToken(out, models.Token{Type: models.TokenTypeAtAt, Value: "@@"})
 			}
 
+			// MySQL and MariaDB user variables may be quoted (@`my var`,
+			// @'name', @"name") and their unquoted names may contain dots
+			// (@a.b is one variable).
+			// A '@' that touches the name or quoted string before it is the
+			// separator of an account name ('app'@'host', app@localhost.com),
+			// not the start of a variable.
+			mysqlFamily := (t.dialect == keywords.DialectMySQL || t.dialect == keywords.DialectMariaDB) &&
+				!t.atFollowsNameChar(atStart)
+			if mysqlFamily && (nextR == '`' || nextR == '\'' || nextR == '"') {
+				return t.readQuotedUserVariable(out, atStart, nextR)
+			}
+
 			// Check for parameter syntax (@variable)
 			if isIdentifierStart(nextR) {
 				if t.scanAtName() {
+					if mysqlFamily {
+						t.scanDottedVariableTail()
+					}
 					return setToken(out, models.Token{
 						Type:  models.TokenTypePlaceholder,
 						Value: t.src[atStart:t.pos.Index],
@@ -2446,6 +2718,13 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				// This is a parameter like @variable, read the identifier part
 				if err := t.readIdentifier(out); err != nil {
 					return err
+				}
+				if mysqlFamily && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '.' {
+					t.scanDottedVariableTail()
+					return setToken(out, models.Token{
+						Type:  models.TokenTypePlaceholder,
+						Value: t.src[atStart:t.pos.Index],
+					})
 				}
 				return setToken(out, models.Token{
 					Type:  models.TokenTypePlaceholder,
@@ -2639,6 +2918,12 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 			t.pos.Index++
 			t.pos.Column++
 			return setToken(out, models.Token{Type: models.TokenTypeCaretAt, Value: "^@"})
+		}
+		// ^= is Oracle's spelling of !=.
+		if t.dialect == keywords.DialectOracle && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '=' {
+			t.pos.Index++
+			t.pos.Column++
+			return setToken(out, models.Token{Type: models.TokenTypeNeq, Value: "!="})
 		}
 		return setToken(out, models.Token{Type: models.TokenTypeCaret, Value: "^"})
 	case '{':

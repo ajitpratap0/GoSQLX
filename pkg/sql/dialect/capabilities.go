@@ -158,7 +158,7 @@ type Capabilities struct {
 	// --- Query clauses ---
 
 	// SupportsQualify indicates QUALIFY clause support
-	// (Snowflake, BigQuery, Databricks, DuckDB).
+	// (Snowflake, BigQuery, ClickHouse, Databricks, DuckDB).
 	SupportsQualify bool
 
 	// SupportsArrayJoin indicates ARRAY JOIN clause support (ClickHouse).
@@ -181,7 +181,7 @@ type Capabilities struct {
 	SupportsMatchRecognize bool
 
 	// SupportsPivotUnpivot indicates PIVOT / UNPIVOT support
-	// (Oracle 11g+, SQL Server, Snowflake, Databricks).
+	// (Oracle 11g+, SQL Server, Snowflake, BigQuery, Redshift, Databricks).
 	SupportsPivotUnpivot bool
 
 	// SupportsWindowIgnoreNulls indicates IGNORE NULLS / RESPECT NULLS in
@@ -195,7 +195,7 @@ type Capabilities struct {
 	// --- Row limiting ---
 
 	// SupportsTop indicates TOP N row limiting
-	// (SQL Server, Snowflake, Sybase).
+	// (SQL Server, Snowflake, Redshift, ClickHouse, Sybase).
 	SupportsTop bool
 
 	// SupportsLimitOffset indicates LIMIT / OFFSET row limiting
@@ -254,7 +254,7 @@ type Capabilities struct {
 	// --- String and pattern matching ---
 
 	// SupportsILike indicates case-insensitive LIKE via the ILIKE operator
-	// (PostgreSQL, Snowflake, DuckDB, Redshift).
+	// (PostgreSQL, Snowflake, ClickHouse, DuckDB, Redshift).
 	SupportsILike bool
 
 	// --- Operators ---
@@ -267,7 +267,7 @@ type Capabilities struct {
 	PipesAsLogicalOr bool
 
 	// SupportsDistanceOp indicates the pg_trgm / pgvector distance
-	// operator <->. It is PostgreSQL-only syntax, not standard SQL, so the
+	// operators <-> and <#>. It is PostgreSQL-only syntax, not standard SQL, so the
 	// generic dialect rejects it; the permissive no-dialect default accepts
 	// it to match the parser's pre-typed-dialect PostgreSQL-ish behaviour
 	// (same precedent as SupportsILike).
@@ -405,6 +405,9 @@ func (d Dialect) Capabilities() Capabilities {
 
 	case ClickHouse:
 		return Capabilities{
+			SupportsQualify:               true, // 23.x+
+			SupportsTop:                   true, // SELECT TOP n
+			SupportsILike:                 true,
 			SupportsArrayJoin:             true,
 			SupportsPrewhere:              true,
 			SupportsSample:                true,
@@ -433,6 +436,8 @@ func (d Dialect) Capabilities() Capabilities {
 
 	case Redshift:
 		return Capabilities{
+			SupportsTop:                   true, // SELECT TOP n
+			SupportsPivotUnpivot:          true, // PIVOT / UNPIVOT
 			SupportsSample:                true,
 			SupportsWindowIgnoreNulls:     true,
 			SupportsLimitOffset:           true,

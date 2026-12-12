@@ -158,16 +158,12 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 				operator = "ILIKE"
 			}
 		}
-		// ILIKE is supported by PostgreSQL, Snowflake, and ClickHouse natively.
-		// Reject in other dialects (e.g. MySQL, SQL Server, SQLite, Oracle) where
-		// it is not a recognized operator.
+		// ILIKE is supported by PostgreSQL, Snowflake, Redshift and ClickHouse
+		// natively (Capabilities.SupportsILike). Reject it in other dialects
+		// (e.g. MySQL, SQL Server, SQLite, Oracle) where it is not a
+		// recognized operator.
 		if strings.EqualFold(operator, "ILIKE") && p.dialect != "" {
-			switch p.dialect {
-			case string(keywords.DialectPostgreSQL),
-				string(keywords.DialectSnowflake),
-				string(keywords.DialectClickHouse):
-				// supported
-			default:
+			if !p.Capabilities().SupportsILike {
 				return nil, suffixNone, goerrors.UnsupportedFeatureError(
 					fmt.Sprintf("ILIKE is not supported in %s; use LIKE or LOWER() for case-insensitive matching", p.dialect),
 					p.currentLocation(),

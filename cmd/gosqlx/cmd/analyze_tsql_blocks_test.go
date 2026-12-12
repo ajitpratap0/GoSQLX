@@ -42,31 +42,63 @@ func analyzeSQLServer(t *testing.T, sql string) *AnalysisReport {
 // TestAnalyzeTSQLBlocksLookInside pins that analyze examines the statements
 // inside SQL Server BEGIN...END and TRY...CATCH blocks as it does top-level
 // statements: the same statements give the same issues whether or not a
-// block wraps them.
+// block wraps them. STACKED_QUERY is the exception: it is a property of
+// top-level statements following a first one, and a block is one statement
+// whose body the scanner treats as a deployment script, so it is left out of
+// the comparison (and the scores, which it moves, are compared only when the
+// top-level form has no stacked finding).
 func TestAnalyzeTSQLBlocksLookInside(t *testing.T) {
 	tests := []struct {
 		name, block, top string
 		minIssues        int
+		topStacked       bool
 	}{
-		{"update without where in BEGIN", "BEGIN UPDATE t SET a = 1 END", "UPDATE t SET a = 1", 1},
+		{"update without where in BEGIN", "BEGIN UPDATE t SET a = 1 END", "UPDATE t SET a = 1", 1, false},
 		{"join and update", "BEGIN SELECT a FROM t1 JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1; END",
-			"SELECT a FROM t1 JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1", 1},
+			"SELECT a FROM t1 JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1", 1, true},
+	}
+	counts := func(r *AnalysisReport) (total, critical, high, medium, stacked int) {
+		for _, is := range r.Issues {
+			if is.ID == "STACKED_QUERY" {
+				stacked++
+				continue
+			}
+			total++
+			switch is.Severity {
+			case IssueSeverityCritical:
+				critical++
+			case IssueSeverityHigh:
+				high++
+			case IssueSeverityMedium:
+				medium++
+			}
+		}
+		return
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			blk, top := analyzeSQLServer(t, tt.block), analyzeSQLServer(t, tt.top)
-			if blk.TotalIssues < tt.minIssues {
-				t.Fatalf("block reports %d issues, want at least %d", blk.TotalIssues, tt.minIssues)
+			bt, bc, bh, bm, bs := counts(blk)
+			tt0, tc, th, tm, ts := counts(top)
+			if bt < tt.minIssues {
+				t.Fatalf("block reports %d issues, want at least %d", bt, tt.minIssues)
 			}
-			if blk.TotalIssues != top.TotalIssues || blk.CriticalIssues != top.CriticalIssues ||
-				blk.HighIssues != top.HighIssues || blk.MediumIssues != top.MediumIssues {
+			if bs != 0 {
+				t.Errorf("block reports %d STACKED_QUERY findings, want 0", bs)
+			}
+			if wantTS := map[bool]int{false: 0, true: 1}[tt.topStacked]; ts != wantTS {
+				t.Errorf("top-level reports %d STACKED_QUERY findings, want %d", ts, wantTS)
+			}
+			if bt != tt0 || bc != tc || bh != th || bm != tm {
 				t.Errorf("block issues %d/%d/%d/%d differ from top-level %d/%d/%d/%d",
-					blk.TotalIssues, blk.CriticalIssues, blk.HighIssues, blk.MediumIssues,
-					top.TotalIssues, top.CriticalIssues, top.HighIssues, top.MediumIssues)
+					bt, bc, bh, bm, tt0, tc, th, tm)
 			}
-			if blk.SecurityScore != top.SecurityScore || blk.PerformanceScore != top.PerformanceScore {
+			if !tt.topStacked && (blk.SecurityScore != top.SecurityScore || blk.PerformanceScore != top.PerformanceScore) {
 				t.Errorf("block scores %d/%d differ from top-level %d/%d",
 					blk.SecurityScore, blk.PerformanceScore, top.SecurityScore, top.PerformanceScore)
+			}
+			if blk.PerformanceScore != top.PerformanceScore {
+				t.Errorf("block performance score %d differs from top-level %d", blk.PerformanceScore, top.PerformanceScore)
 			}
 		})
 	}

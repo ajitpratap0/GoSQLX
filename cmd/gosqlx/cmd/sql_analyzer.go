@@ -656,6 +656,11 @@ func mergeSecurityFindings(results ...*security.ScanResult) *security.ScanResult
 		local := make(map[findingKey]int)
 		for _, finding := range result.Findings {
 			key := findingKey{finding.Pattern, finding.Severity, finding.Description}
+			if finding.Pattern == security.PatternStackedQuery {
+				// Each scan path reports at most one stacked statement per
+				// input, with its own wording; the two describe one finding.
+				key.description = ""
+			}
 			local[key]++
 			if local[key] <= seen[key] {
 				continue

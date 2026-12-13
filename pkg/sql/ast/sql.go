@@ -2720,87 +2720,13 @@ func mergeActionSQL(a *MergeAction) string {
 }
 
 // ToSQL returns the SQL string for CREATE SEQUENCE.
-func (s *CreateSequenceStatement) ToSQL() string {
-	var b strings.Builder
-	b.WriteString("CREATE ")
-	if s.OrReplace {
-		b.WriteString("OR REPLACE ")
-	}
-	b.WriteString("SEQUENCE ")
-	if s.IfNotExists {
-		b.WriteString("IF NOT EXISTS ")
-	}
-	if s.Name != nil {
-		b.WriteString(QuoteQualifiedName(s.Name.Name))
-	}
-	writeSequenceOptions(&b, s.Options)
-	return b.String()
-}
+func (s *CreateSequenceStatement) ToSQL() string { return CreateSequenceSQL(s, DDLStyle{}) }
 
 // ToSQL returns the SQL string for DROP SEQUENCE.
-func (s *DropSequenceStatement) ToSQL() string {
-	var b strings.Builder
-	b.WriteString("DROP SEQUENCE ")
-	if s.IfExists {
-		b.WriteString("IF EXISTS ")
-	}
-	if s.Name != nil {
-		b.WriteString(QuoteQualifiedName(s.Name.Name))
-	}
-	return b.String()
-}
+func (s *DropSequenceStatement) ToSQL() string { return DropSequenceSQL(s, DDLStyle{}) }
 
 // ToSQL returns the SQL string for ALTER SEQUENCE.
-func (s *AlterSequenceStatement) ToSQL() string {
-	var b strings.Builder
-	b.WriteString("ALTER SEQUENCE ")
-	if s.IfExists {
-		b.WriteString("IF EXISTS ")
-	}
-	if s.Name != nil {
-		b.WriteString(QuoteQualifiedName(s.Name.Name))
-	}
-	writeSequenceOptions(&b, s.Options)
-	return b.String()
-}
-
-// writeSequenceOptions is a shared helper for CREATE/ALTER SEQUENCE serialization.
-func writeSequenceOptions(b *strings.Builder, opts SequenceOptions) {
-	if opts.StartWith != nil {
-		b.WriteString(" START WITH ")
-		b.WriteString(opts.StartWith.TokenLiteral())
-	}
-	if opts.IncrementBy != nil {
-		b.WriteString(" INCREMENT BY ")
-		b.WriteString(opts.IncrementBy.TokenLiteral())
-	}
-	if opts.MinValue != nil {
-		b.WriteString(" MINVALUE ")
-		b.WriteString(opts.MinValue.TokenLiteral())
-	}
-	if opts.MaxValue != nil {
-		b.WriteString(" MAXVALUE ")
-		b.WriteString(opts.MaxValue.TokenLiteral())
-	}
-	if opts.Cache != nil {
-		b.WriteString(" CACHE ")
-		b.WriteString(opts.Cache.TokenLiteral())
-	} else if opts.NoCache {
-		b.WriteString(" NOCACHE")
-	}
-	switch opts.CycleMode {
-	case CycleBehavior:
-		b.WriteString(" CYCLE")
-	case NoCycleBehavior:
-		b.WriteString(" NOCYCLE")
-	}
-	if opts.RestartWith != nil {
-		b.WriteString(" RESTART WITH ")
-		b.WriteString(opts.RestartWith.TokenLiteral())
-	} else if opts.Restart {
-		b.WriteString(" RESTART")
-	}
-}
+func (s *AlterSequenceStatement) ToSQL() string { return AlterSequenceSQL(s, DDLStyle{}) }
 
 // SQL implements the Expression interface for ForSystemTimeClause.
 func (c *ForSystemTimeClause) SQL() string { return c.ToSQL() }

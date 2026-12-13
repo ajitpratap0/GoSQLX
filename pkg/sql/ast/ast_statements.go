@@ -852,10 +852,11 @@ type CreateViewStatement struct {
 func (c *CreateViewStatement) statementNode()      {}
 func (c CreateViewStatement) TokenLiteral() string { return "CREATE VIEW" }
 func (c CreateViewStatement) Children() []Node {
+	children := appendTableOptionChildren(nil, c.Options)
 	if c.Query != nil {
-		return []Node{c.Query}
+		children = append(children, c.Query)
 	}
-	return nil
+	return children
 }
 
 // CreateMaterializedViewStatement represents a CREATE MATERIALIZED VIEW statement
@@ -889,7 +890,10 @@ func (c CreateMaterializedViewStatement) Children() []Node {
 		children = append(children, &c.ColumnDefs[i])
 	}
 	children = appendTableOptionChildren(children, c.EngineOptions)
+	children = appendTableOptionChildren(children, c.Options)
 	children = appendEngineChildren(children, c.Engine)
+	children = appendExprChild(children, c.RefreshStart)
+	children = appendExprChild(children, c.RefreshNext)
 	if c.Query != nil {
 		children = append(children, c.Query)
 	}
@@ -1080,6 +1084,11 @@ type SequenceOptions struct {
 	IncrementBy *LiteralValue // INCREMENT BY n (default 1)
 	MinValue    *LiteralValue // MINVALUE n or nil when NO MINVALUE
 	MaxValue    *LiteralValue // MAXVALUE n or nil when NO MAXVALUE
+	// NoMinValue and NoMaxValue are an explicit NO MINVALUE / NOMINVALUE and
+	// NO MAXVALUE / NOMAXVALUE; they matter in ALTER SEQUENCE, where they
+	// reset the bound to its default.
+	NoMinValue  bool
+	NoMaxValue  bool
 	Cache       *LiteralValue // CACHE n or nil when NO CACHE / NOCACHE
 	CycleMode   CycleOption   // CYCLE / NOCYCLE / NO CYCLE (CycleUnspecified if not specified)
 	NoCache     bool          // NOCACHE (explicit; Cache=nil alone is ambiguous)
@@ -1089,13 +1098,18 @@ type SequenceOptions struct {
 
 // CreateSequenceStatement represents:
 //
-//	CREATE [OR REPLACE] SEQUENCE [IF NOT EXISTS] name [options...]
+//	CREATE [OR REPLACE] [TEMPORARY] SEQUENCE [IF NOT EXISTS] name [options...] [table options]
 type CreateSequenceStatement struct {
 	Name        *Identifier
 	OrReplace   bool
 	IfNotExists bool
-	Options     SequenceOptions
-	Pos         models.Location // Source position of the CREATE keyword (1-based line and column)
+	// Temporary is MariaDB CREATE TEMPORARY SEQUENCE.
+	Temporary bool
+	Options   SequenceOptions
+	// TableOptions are the MariaDB table options of the sequence's backing
+	// table (ENGINE = InnoDB, COMMENT = '...').
+	TableOptions []TableOption
+	Pos          models.Location // Source position of the CREATE keyword (1-based line and column)
 }
 
 func (s *CreateSequenceStatement) statementNode()       {}
@@ -1109,20 +1123,28 @@ func (s *CreateSequenceStatement) Children() []Node {
 
 // DropSequenceStatement represents:
 //
-//	DROP SEQUENCE [IF EXISTS | IF NOT EXISTS] name
+//	DROP SEQUENCE [IF EXISTS | IF NOT EXISTS] name [, name ...]
 type DropSequenceStatement struct {
 	Name     *Identifier
 	IfExists bool
-	Pos      models.Location // Source position of the DROP keyword (1-based line and column)
+	// MoreNames are the names after the first of MariaDB DROP SEQUENCE a, b.
+	MoreNames []*Identifier
+	Pos       models.Location // Source position of the DROP keyword (1-based line and column)
 }
 
 func (s *DropSequenceStatement) statementNode()       {}
 func (s *DropSequenceStatement) TokenLiteral() string { return "DROP" }
 func (s *DropSequenceStatement) Children() []Node {
+	var children []Node
 	if s.Name != nil {
-		return []Node{s.Name}
+		children = append(children, s.Name)
 	}
-	return nil
+	for _, n := range s.MoreNames {
+		if n != nil {
+			children = append(children, n)
+		}
+	}
+	return children
 }
 
 // AlterSequenceStatement represents:

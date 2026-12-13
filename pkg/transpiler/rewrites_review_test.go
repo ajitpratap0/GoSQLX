@@ -91,3 +91,16 @@ func TestOracleTableAliasNeverAS(t *testing.T) {
 			in: "SELECT pivot.a FROM t AS pivot", want: "SELECT pivot.a FROM t AS pivot"},
 	})
 }
+
+// TestAlterSystemNeverCrossesDialects: ALTER SYSTEM is kept as written and is
+// engine-specific, so it is refused for every other target.
+func TestAlterSystemNeverCrossesDialects(t *testing.T) {
+	runRewriteCases(t, []rewriteCase{
+		{name: "oracle alter system to postgres", from: oracle, to: postgres,
+			in: "ALTER SYSTEM SET open_cursors = 500 SCOPE = BOTH", wantErr: "ALTER SYSTEM is not supported in postgresql"},
+		{name: "oracle kill session to postgres", from: oracle, to: postgres,
+			in: "ALTER SYSTEM KILL SESSION '123,4567' IMMEDIATE", wantErr: "ALTER SYSTEM"},
+		{name: "oracle alter system kept", from: oracle, to: oracle,
+			in: "ALTER SYSTEM SET open_cursors = 500 SCOPE = BOTH", want: "ALTER SYSTEM SET open_cursors = 500 SCOPE = BOTH"},
+	})
+}

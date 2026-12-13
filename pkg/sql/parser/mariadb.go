@@ -53,9 +53,26 @@ func (p *Parser) isMariaDBClauseStartAt() bool {
 	return false
 }
 
+// sequenceTableOptionSpecs are the table options MariaDB accepts after the
+// options of CREATE SEQUENCE (they describe its backing table).
+var sequenceTableOptionSpecs = []optionSpec{
+	{[]string{"DEFAULT", "CHARACTER", "SET"}, optEqValue},
+	{[]string{"DEFAULT", "CHARSET"}, optEqValue},
+	{[]string{"DEFAULT", "COLLATE"}, optEqValue},
+	{[]string{"CHARACTER", "SET"}, optEqValue},
+	{[]string{"CHARSET"}, optEqValue},
+	{[]string{"COLLATE"}, optEqValue},
+	{[]string{"ENGINE"}, optEqValue},
+	{[]string{"COMMENT"}, optEqValue},
+	{[]string{"ROW_FORMAT"}, optEqValue},
+	{[]string{"KEY_BLOCK_SIZE"}, optEqValue},
+	{[]string{"PAGE_CHECKSUM"}, optEqValue},
+	{[]string{"TRANSACTIONAL"}, optEqValue},
+}
+
 // parseCreateSequenceStatement parses:
 //
-//	CREATE [OR REPLACE] SEQUENCE [IF NOT EXISTS] name [options...]
+//	CREATE [OR REPLACE] [TEMPORARY] SEQUENCE [IF NOT EXISTS] name [options...] [table options...]
 //
 // The caller has already consumed CREATE and SEQUENCE.
 func (p *Parser) parseCreateSequenceStatement(orReplace bool) (*ast.CreateSequenceStatement, error) {
@@ -77,21 +94,42 @@ func (p *Parser) parseCreateSequenceStatement(orReplace bool) (*ast.CreateSequen
 		stmt.IfNotExists = true
 	}
 
-	name := p.parseIdent()
-	if name == nil || name.Name == "" {
-		return nil, p.expectedError("sequence name")
-	}
-	stmt.Name = name
-
-	opts, err := p.parseSequenceOptions()
+	name, err := p.parseSequenceName()
 	if err != nil {
 		return nil, err
 	}
-	stmt.Options = opts
+	stmt.Name = name
+
+	// Sequence options and table options may be mixed in any order.
+	for {
+		before := p.currentPos
+		if err := p.parseSequenceOptions(&stmt.Options); err != nil {
+			return nil, err
+		}
+		if stmt.TableOptions, err = p.parseTableOptions(sequenceTableOptionSpecs, stmt.TableOptions); err != nil {
+			return nil, err
+		}
+		if p.currentPos == before {
+			break
+		}
+	}
 	return stmt, nil
 }
 
-// parseDropSequenceStatement parses: DROP SEQUENCE [IF EXISTS | IF NOT EXISTS] name
+// parseSequenceName parses a possibly qualified sequence name.
+func (p *Parser) parseSequenceName() (*ast.Identifier, error) {
+	pos := p.currentLocation()
+	name, quotes, err := p.parseQualifiedNameQuoted()
+	if err != nil {
+		return nil, p.qualifiedNameError(err, "sequence name")
+	}
+	return &ast.Identifier{Name: name, Pos: pos, Quotes: quotes}, nil
+}
+
+// parseDropSequenceStatement parses:
+//
+//	DROP SEQUENCE [IF EXISTS | IF NOT EXISTS] name [, name ...]
+//
 // The caller has already consumed DROP and SEQUENCE.
 func (p *Parser) parseDropSequenceStatement() (*ast.DropSequenceStatement, error) {
 	stmt := ast.NewDropSequenceStatement()
@@ -117,11 +155,19 @@ func (p *Parser) parseDropSequenceStatement() (*ast.DropSequenceStatement, error
 		}
 	}
 
-	name := p.parseIdent()
-	if name == nil || name.Name == "" {
-		return nil, p.expectedError("sequence name")
+	name, err := p.parseSequenceName()
+	if err != nil {
+		return nil, err
 	}
 	stmt.Name = name
+	for p.isType(models.TokenTypeComma) {
+		p.advance()
+		more, err := p.parseSequenceName()
+		if err != nil {
+			return nil, err
+		}
+		stmt.MoreNames = append(stmt.MoreNames, more)
+	}
 	return stmt, nil
 }
 
@@ -140,23 +186,30 @@ func (p *Parser) parseAlterSequenceStatement() (*ast.AlterSequenceStatement, err
 		stmt.IfExists = true
 	}
 
-	name := p.parseIdent()
-	if name == nil || name.Name == "" {
-		return nil, p.expectedError("sequence name")
-	}
-	stmt.Name = name
-
-	opts, err := p.parseSequenceOptions()
+	name, err := p.parseSequenceName()
 	if err != nil {
 		return nil, err
 	}
-	stmt.Options = opts
+	stmt.Name = name
+
+	if err := p.parseSequenceOptions(&stmt.Options); err != nil {
+		return nil, err
+	}
 	return stmt, nil
 }
 
-// parseSequenceOptions parses sequence option keywords until no more are found.
-func (p *Parser) parseSequenceOptions() (ast.SequenceOptions, error) {
-	var opts ast.SequenceOptions
+// skipSequenceEquals consumes the optional "=" of a sequence option written
+// as NAME = value.
+func (p *Parser) skipSequenceEquals() {
+	if p.isType(models.TokenTypeEq) {
+		p.advance()
+	}
+}
+
+// parseSequenceOptions parses sequence option keywords into opts until no
+// more are found. Values may be signed (START WITH -1) and, in MariaDB, may
+// be written with "=" instead of a word (START = 5, CACHE = 5).
+func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 	for {
 		if p.isType(models.TokenTypeSemicolon) || p.isType(models.TokenTypeEOF) {
 			break
@@ -168,52 +221,64 @@ func (p *Parser) parseSequenceOptions() (ast.SequenceOptions, error) {
 			p.advance()
 			if strings.EqualFold(p.currentToken.Token.Value, "WITH") {
 				p.advance()
+			} else {
+				p.skipSequenceEquals()
 			}
 			lit, err := p.parseNumericLit()
 			if err != nil {
-				return opts, err
+				return err
 			}
 			opts.StartWith = lit
 		case "INCREMENT":
 			p.advance()
 			if strings.EqualFold(p.currentToken.Token.Value, "BY") {
 				p.advance()
+			} else {
+				p.skipSequenceEquals()
 			}
 			lit, err := p.parseNumericLit()
 			if err != nil {
-				return opts, err
+				return err
 			}
 			opts.IncrementBy = lit
 		case "MINVALUE":
 			p.advance()
+			p.skipSequenceEquals()
 			lit, err := p.parseNumericLit()
 			if err != nil {
-				return opts, err
+				return err
 			}
-			opts.MinValue = lit
+			opts.MinValue, opts.NoMinValue = lit, false
 		case "MAXVALUE":
 			p.advance()
+			p.skipSequenceEquals()
 			lit, err := p.parseNumericLit()
 			if err != nil {
-				return opts, err
+				return err
 			}
-			opts.MaxValue = lit
+			opts.MaxValue, opts.NoMaxValue = lit, false
+		case "NOMINVALUE":
+			p.advance()
+			opts.MinValue, opts.NoMinValue = nil, true
+		case "NOMAXVALUE":
+			p.advance()
+			opts.MaxValue, opts.NoMaxValue = nil, true
 		case "NO":
 			p.advance()
 			sub := strings.ToUpper(p.currentToken.Token.Value)
 			p.advance()
 			switch sub {
 			case "MINVALUE":
-				opts.MinValue = nil
+				opts.MinValue, opts.NoMinValue = nil, true
 			case "MAXVALUE":
-				opts.MaxValue = nil
+				opts.MaxValue, opts.NoMaxValue = nil, true
 			case "CYCLE":
 				opts.CycleMode = ast.NoCycleBehavior
 			case "CACHE":
 				opts.Cache = nil
 				opts.NoCache = true
 			default:
-				return opts, p.expectedError("MINVALUE, MAXVALUE, CYCLE, or CACHE after NO")
+				return p.expectedError("MINVALUE, MAXVALUE, CYCLE, or CACHE after NO")
 			}
 		case "CYCLE":
 			p.advance()
@@ -223,9 +288,10 @@ func (p *Parser) parseSequenceOptions() (ast.SequenceOptions, error) {
 			opts.CycleMode = ast.NoCycleBehavior
 		case "CACHE":
 			p.advance()
+			p.skipSequenceEquals()
 			lit, err := p.parseNumericLit()
 			if err != nil {
-				return opts, err
+				return err
 			}
 			opts.Cache = lit
 		case "NOCACHE":
@@ -233,37 +299,63 @@ func (p *Parser) parseSequenceOptions() (ast.SequenceOptions, error) {
 			opts.NoCache = true
 		case "RESTART":
 			p.advance()
-			if strings.EqualFold(p.currentToken.Token.Value, "WITH") {
+			// RESTART [[WITH | =] n]
+			switch {
+			case strings.EqualFold(p.currentToken.Token.Value, "WITH"):
 				p.advance()
-				lit, err := p.parseNumericLit()
-				if err != nil {
-					return opts, err
-				}
-				opts.RestartWith = lit
-			} else {
+			case p.isType(models.TokenTypeEq):
+				p.advance()
+			case !p.isSignedNumberStart():
 				opts.Restart = true
+				continue
 			}
+			lit, err := p.parseNumericLit()
+			if err != nil {
+				return err
+			}
+			opts.RestartWith = lit
 		default:
-			return opts, nil
+			return p.checkSequenceCacheConflict(opts)
 		}
 	}
-	// Validate: CACHE n and NOCACHE are mutually exclusive.
+	return p.checkSequenceCacheConflict(opts)
+}
+
+// checkSequenceCacheConflict reports the contradictory options CACHE n and
+// NOCACHE.
+func (p *Parser) checkSequenceCacheConflict(opts *ast.SequenceOptions) error {
 	if opts.Cache != nil && opts.NoCache {
-		return opts, goerrors.InvalidSyntaxError(
+		return goerrors.InvalidSyntaxError(
 			"contradictory sequence options: CACHE and NOCACHE cannot both be specified",
 			p.currentLocation(),
 			"",
 		)
 	}
-	return opts, nil
+	return nil
 }
 
-// parseNumericLit reads a numeric literal token and returns a LiteralValue.
+// isSignedNumberStart reports whether the current token starts a numeric
+// literal, possibly preceded by a sign.
+func (p *Parser) isSignedNumberStart() bool {
+	if p.isNumericLiteral() {
+		return true
+	}
+	return p.isAnyType(models.TokenTypeMinus, models.TokenTypePlus) &&
+		p.peekToken().Token.Type == models.TokenTypeNumber
+}
+
+// parseNumericLit reads an optionally signed numeric literal token and
+// returns a LiteralValue; a sign stays part of its value (-1).
 func (p *Parser) parseNumericLit() (*ast.LiteralValue, error) {
+	sign := ""
+	if p.isAnyType(models.TokenTypeMinus, models.TokenTypePlus) && p.peekToken().Token.Type == models.TokenTypeNumber {
+		sign = p.currentToken.Token.Value
+		p.advance()
+	}
 	if !p.isNumericLiteral() {
 		return nil, p.expectedError("numeric literal")
 	}
-	value := p.currentToken.Token.Value
+	value := sign + p.currentToken.Token.Value
 	p.advance()
 	return &ast.LiteralValue{Value: value, Type: numericLiteralType(value)}, nil
 }

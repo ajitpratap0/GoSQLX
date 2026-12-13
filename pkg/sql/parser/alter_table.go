@@ -59,6 +59,19 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		p.advance()
 	}
 
+	// MariaDB: ALTER TABLE tbl WAIT n | NOWAIT action ...
+	if p.alterDialect(dialectMariaDB) {
+		switch w := p.utilityWord(p.currentPos); {
+		case w == "WAIT" && p.tokenAt(1).Token.Type == models.TokenTypeNumber && isDecimalDigitString(p.tokenAt(1).Token.Value):
+			stmt.Wait = "WAIT " + p.tokenAt(1).Token.Value
+			p.advance()
+			p.advance()
+		case w == "NOWAIT":
+			stmt.Wait = "NOWAIT"
+			p.advance()
+		}
+	}
+
 	for {
 		op, err := p.parseAlterTableAction()
 		if err != nil {
@@ -118,6 +131,11 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	}
 
 	switch word {
+	case "SET":
+		// Oracle SET UNUSED (c, ...) | COLUMN c
+		if p.alterDialectStrict(dialectOracle) && p.utilityWord(p.currentPos+1) == "UNUSED" {
+			return p.parseAlterGeneric(op, "")
+		}
 	case "ADD":
 		p.advance()
 		return p.parseAlterAdd(op)
@@ -128,10 +146,13 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 		if !p.alterColumnFollows(1) {
 			return p.parseAlterGeneric(op, "")
 		}
+		if p.snowflakeColumnActionList() {
+			return p.parseAlterGeneric(op, "")
+		}
 		p.advance()
 		return p.parseAlterColumn(op, ast.AlterColumn)
 	case "MODIFY":
-		if p.alterGenericAllowed("MODIFY", p.utilityWord(p.currentPos+1)) {
+		if p.alterGenericAllowed("MODIFY", p.utilityWord(p.currentPos+1)) || p.snowflakeColumnActionList() {
 			return p.parseAlterGeneric(op, "")
 		}
 		if !p.alterDialect(dialectMySQLFamily, dialectOracle, dialectClickHouse, dialectSnowflake) {
@@ -163,6 +184,41 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 		return p.parseAlterGeneric(op, "")
 	}
 	return nil, p.expectedError("ADD, DROP, RENAME, or ALTER")
+}
+
+// isDecimalDigitString reports whether s is one or more ASCII digits.
+func isDecimalDigitString(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// snowflakeColumnActionList reports whether the ALTER / MODIFY at the current
+// token starts Snowflake's parenthesized list of column actions:
+//
+//	ALTER ( [COLUMN] c SET DATA TYPE t, [COLUMN] d DROP DEFAULT )
+func (p *Parser) snowflakeColumnActionList() bool {
+	if !p.alterDialect(dialectSnowflake) || p.tokenAt(1).Token.Type != models.TokenTypeLParen {
+		return false
+	}
+	i := 2
+	if p.utilityWord(p.currentPos+i) == "COLUMN" {
+		i++
+	}
+	if pos := p.currentPos + i; !p.isIdentifierAt(pos) && p.utilityWord(pos) == "" {
+		return false
+	}
+	switch p.utilityWord(p.currentPos + i + 1) {
+	case "SET", "DROP", "UNSET", "COMMENT":
+		return true
+	}
+	return false
 }
 
 // alterColumnFollows reports whether the token at offset n from the current
@@ -465,6 +521,11 @@ func (p *Parser) parseAlterDrop(op *ast.AlterTableOperation) (*ast.AlterTableOpe
 			op.ConstraintKind = "CHECK"
 			return p.parseAlterDropNames(op, "constraint name", func(i *ast.Ident) { op.ConstraintName = i })
 		}
+	case "UNUSED":
+		// Oracle DROP UNUSED COLUMNS
+		if p.alterDialect(dialectOracle) && p.utilityWord(p.currentPos+1) == "COLUMNS" {
+			return p.parseAlterGeneric(op, "DROP")
+		}
 	case "INDEX", "KEY":
 		if p.alterDialect(dialectMySQLFamily, dialectClickHouse) {
 			p.advance()
@@ -691,6 +752,14 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 			return false, err
 		}
 		op.DataType = typeName
+		if p.isType(models.TokenTypeCollate) {
+			p.advance()
+			collate, quote, err := p.parseQualifiedNameQuoted()
+			if err != nil {
+				return false, p.qualifiedNameError(err, "collation name")
+			}
+			op.Collate, op.CollateQuote = collate, quote
+		}
 		if p.isType(models.TokenTypeUsing) {
 			p.advance()
 			expr, err := p.parseExpression()
@@ -815,6 +884,10 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 	case len(kw) > 0 && p.dialect == string(keywords.DialectSnowflake) && (kw[0] == "SET" || kw[0] == "UNSET"):
 		commaInside = true
 	case p.dialect == string(keywords.DialectClickHouse) && len(kw) > 1 && (kw[1] == "SETTING" || kw[1] == "SETTINGS"):
+		commaInside = true
+	case len(kw) > 0 && kw[0] == "MERGE":
+		// Oracle MERGE PARTITIONS p1, p2 INTO PARTITION p3: the comma lists
+		// partitions.
 		commaInside = true
 	case p.alterDialectStrict(dialectMySQLFamily) && alterKeywordHas(kw, "PARTITION"):
 		// DROP PARTITION p1, p2: the comma lists partitions; MySQL does not

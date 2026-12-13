@@ -917,21 +917,62 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 		writeNameListQ(buf, c.Columns, st.nqList(c.ColumnQuotes, len(c.Columns)))
 		buf.WriteByte(')')
 	}
+	writeViewAttributes(buf, c.Attributes, st)
+	writeTableOptions(buf, c.Options, st)
 	buf.WriteByte(' ')
 	st.writeKw(buf, "AS")
 	buf.WriteString(st.sep())
 	st.writeStmt(buf, c.Query)
+	opt := ViewWithOptionText(c.WithOption)
 	if c.ReadOnly {
 		buf.WriteString(st.sep())
 		st.writeKw(buf, "WITH READ ONLY")
+		if opt == "" {
+			writeViewConstraint(buf, c, st)
+		}
 	}
 	// WithOption is CHECK OPTION, CASCADED or LOCAL CHECK OPTION; anything
 	// else can only come from a hand-built AST and is dropped.
-	if opt := ViewWithOptionText(c.WithOption); opt != "" {
+	if opt != "" {
 		buf.WriteString(st.sep())
 		st.writeKw(buf, "WITH ")
 		st.writeKw(buf, opt)
+		writeViewConstraint(buf, c, st)
 	}
+	if c.NoSchemaBinding {
+		buf.WriteString(st.sep())
+		st.writeKw(buf, "WITH NO SCHEMA BINDING")
+	}
+}
+
+// writeViewAttributes writes WITH a, b for the SQL Server view attributes;
+// an unknown attribute can only come from a hand-built AST and is dropped.
+func writeViewAttributes(buf *bytes.Buffer, attrs []string, st DDLStyle) {
+	n := 0
+	for _, a := range attrs {
+		if a = ViewAttributeText(a); a == "" {
+			continue
+		}
+		if n == 0 {
+			buf.WriteByte(' ')
+			st.writeKw(buf, "WITH ")
+		} else {
+			buf.WriteString(", ")
+		}
+		st.writeKw(buf, a)
+		n++
+	}
+}
+
+// writeViewConstraint writes the Oracle CONSTRAINT name that follows WITH
+// READ ONLY and WITH CHECK OPTION.
+func writeViewConstraint(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
+	if c.ConstraintName == "" {
+		return
+	}
+	buf.WriteByte(' ')
+	st.writeKw(buf, "CONSTRAINT ")
+	writeQualifiedNameQ(buf, c.ConstraintName, st.nq(c.ConstraintQuote))
 }
 
 // CreateMaterializedViewSQL renders a CREATE MATERIALIZED VIEW statement in
@@ -979,6 +1020,7 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 		st.writeKw(buf, "TABLESPACE ")
 		writeColumnName(buf, c.Tablespace)
 	}
+	writeTableOptions(buf, c.Options, st)
 	writeTableOptions(buf, c.EngineOptions, st)
 	writeEngineClauses(buf, c.Engine, st)
 	if c.Populate {
@@ -988,6 +1030,16 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 	if r := KeywordWordsText(c.Refresh); r != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, r)
+	}
+	if c.RefreshStart != nil {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "START WITH ")
+		st.writeExpr(buf, c.RefreshStart)
+	}
+	if c.RefreshNext != nil {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "NEXT ")
+		st.writeExpr(buf, c.RefreshNext)
 	}
 	buf.WriteByte(' ')
 	st.writeKw(buf, "AS")
@@ -1081,5 +1133,130 @@ func writeTruncate(buf *bytes.Buffer, t *TruncateStatement, st DDLStyle) {
 	if s := TruncateStorageText(t.Storage); s != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, s)
+	}
+}
+
+// CreateSequenceSQL renders a CREATE SEQUENCE statement in the given style.
+func CreateSequenceSQL(s *CreateSequenceStatement, st DDLStyle) string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	st.writeKw(buf, "CREATE")
+	if s.OrReplace {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "OR REPLACE")
+	}
+	if s.Temporary {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "TEMPORARY")
+	}
+	buf.WriteByte(' ')
+	st.writeKw(buf, "SEQUENCE")
+	if s.IfNotExists {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "IF NOT EXISTS")
+	}
+	writeSequenceName(buf, s.Name, st)
+	writeSequenceOptions(buf, s.Options, st)
+	writeTableOptions(buf, s.TableOptions, st)
+	return buf.String()
+}
+
+// DropSequenceSQL renders a DROP SEQUENCE statement in the given style.
+func DropSequenceSQL(s *DropSequenceStatement, st DDLStyle) string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	st.writeKw(buf, "DROP SEQUENCE")
+	if s.IfExists {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "IF EXISTS")
+	}
+	writeSequenceName(buf, s.Name, st)
+	for _, n := range s.MoreNames {
+		if n == nil || n.Name == "" {
+			continue
+		}
+		buf.WriteByte(',')
+		writeSequenceName(buf, n, st)
+	}
+	return buf.String()
+}
+
+// AlterSequenceSQL renders an ALTER SEQUENCE statement in the given style.
+func AlterSequenceSQL(s *AlterSequenceStatement, st DDLStyle) string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	st.writeKw(buf, "ALTER SEQUENCE")
+	if s.IfExists {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "IF EXISTS")
+	}
+	writeSequenceName(buf, s.Name, st)
+	writeSequenceOptions(buf, s.Options, st)
+	return buf.String()
+}
+
+// writeSequenceName writes a space and the sequence name; nothing for a
+// missing name.
+func writeSequenceName(buf *bytes.Buffer, name *Identifier, st DDLStyle) {
+	if name == nil || name.Name == "" {
+		return
+	}
+	buf.WriteByte(' ')
+	writeQualifiedNameQ(buf, name.Name, st.nq(name.Quotes))
+}
+
+// writeSequenceOptions writes the options of CREATE / ALTER SEQUENCE, each
+// with a leading space. A sign stays attached to its number (START WITH -1).
+func writeSequenceOptions(buf *bytes.Buffer, opts SequenceOptions, st DDLStyle) {
+	opt := func(kw string, v *LiteralValue) {
+		buf.WriteByte(' ')
+		st.writeKw(buf, kw)
+		buf.WriteByte(' ')
+		buf.WriteString(v.TokenLiteral())
+	}
+	flag := func(kw string) {
+		buf.WriteByte(' ')
+		st.writeKw(buf, kw)
+	}
+	if opts.StartWith != nil {
+		opt("START WITH", opts.StartWith)
+	}
+	if opts.IncrementBy != nil {
+		opt("INCREMENT BY", opts.IncrementBy)
+	}
+	if opts.MinValue != nil {
+		opt("MINVALUE", opts.MinValue)
+	} else if opts.NoMinValue {
+		flag("NO MINVALUE")
+	}
+	if opts.MaxValue != nil {
+		opt("MAXVALUE", opts.MaxValue)
+	} else if opts.NoMaxValue {
+		flag("NO MAXVALUE")
+	}
+	if opts.Cache != nil {
+		opt("CACHE", opts.Cache)
+	} else if opts.NoCache {
+		flag("NOCACHE")
+	}
+	switch opts.CycleMode {
+	case CycleBehavior:
+		flag("CYCLE")
+	case NoCycleBehavior:
+		flag("NOCYCLE")
+	}
+	if opts.RestartWith != nil {
+		opt("RESTART WITH", opts.RestartWith)
+	} else if opts.Restart {
+		flag("RESTART")
 	}
 }

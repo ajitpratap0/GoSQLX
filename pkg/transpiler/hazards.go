@@ -696,8 +696,16 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 	case utilityType:
 		// Only MariaDB models sequences; elsewhere CREATE/ALTER/DROP SEQUENCE
 		// is carried as written with Kind "CREATE SEQUENCE".
-		if u := addr[ast.UtilityStatement](v); u != nil && slices.Contains(strings.Fields(strings.ToUpper(u.Kind)), "SEQUENCE") {
+		u := addr[ast.UtilityStatement](v)
+		if u != nil && slices.Contains(strings.Fields(strings.ToUpper(u.Kind)), "SEQUENCE") {
 			w.require(hzSequence, pos)
+		}
+		// ALTER SYSTEM is kept as written; its parameters and clauses
+		// (Oracle SCOPE, KILL SESSION, ClickHouse SYSTEM commands) belong
+		// to one engine, so it never crosses dialects.
+		if u != nil && w.from != w.to && strings.EqualFold(u.Kind, "ALTER SYSTEM") {
+			w.found = append(w.found, &UnsupportedConstructError{Construct: "ALTER SYSTEM", Pos: pos, Target: w.to,
+				Hint: "system parameters and commands are engine-specific"})
 		}
 	}
 }

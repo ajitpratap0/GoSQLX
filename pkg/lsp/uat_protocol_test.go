@@ -32,8 +32,6 @@ func newTestServerIO(t *testing.T, input string) (*Server, *bytes.Buffer) {
 	return NewServer(strings.NewReader(input), out, log.New(io.Discard, "", 0)), out
 }
 
-func frame(body string) string { return fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body) }
-
 func TestReadMessage_HeaderNameCaseInsensitive(t *testing.T) {
 	body := `{"jsonrpc":"2.0","id":1,"method":"shutdown"}`
 	for _, header := range []string{

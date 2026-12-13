@@ -129,7 +129,7 @@ gosqlx validate query1.sql query2.sql query3.sql
 
 # Validate with glob pattern (must quote)
 gosqlx validate "*.sql"
-gosqlx validate "queries/**/*.sql"
+gosqlx validate "queries/*.sql"
 
 # Recursively validate directory
 gosqlx validate -r ./queries/
@@ -348,7 +348,7 @@ gosqlx format --check query.sql
 
 # Format all SQL files with glob
 gosqlx format "*.sql"
-gosqlx format "queries/**/*.sql"
+gosqlx format "queries/*.sql"
 
 # Save to specific file
 gosqlx format -o formatted.sql query.sql
@@ -437,8 +437,8 @@ gosqlx parse -f yaml query.sql
 # Parse to table format
 gosqlx parse -f table query.sql
 
-# Combine with other tools
-gosqlx parse -f json query.sql | jq '.Statements[0]'
+# Combine with other tools: the first statement of the AST
+gosqlx parse -f json query.sql | jq '.results.ast.statements[0]'
 
 # Write the output to a file
 gosqlx parse -f json -o ast.json query.sql
@@ -465,10 +465,9 @@ gosqlx parse < query.sql
 
 #### Output Formats
 
-- **json**: JSON output for programmatic consumption
+- **json**: JSON output for programmatic consumption (`results.ast.statements[]`)
 - **yaml**: YAML output for human-readable structure
-- **table**: Table format for quick inspection
-- **tree**: Tree visualization for visual AST inspection
+- **table**, **tree**: the plain-text AST summary (same output); use `--tree` for the drawn tree
 
 ---
 
@@ -520,8 +519,8 @@ gosqlx analyze --all query.sql
 # Analyze with JSON output
 gosqlx analyze -f json query.sql > analysis.json
 
-# Analyze multiple files
-gosqlx analyze --all query1.sql query2.sql
+# Analyze several files (analyze takes one file or query per run)
+for f in query1.sql query2.sql; do gosqlx analyze --all "$f"; done
 ```
 
 #### Pipeline/Stdin Examples
@@ -570,7 +569,7 @@ gosqlx analyze < query.sql
 
 ### `gosqlx lint` - Style and Quality Checking
 
-Check SQL files for style issues and best practices with the style rules L001-L010. The full set of 30 rules (L001-L030) is available from the Go library through `gosqlx.Lint`.
+Check SQL files for style issues and best practices. **The command-line `lint` runs only the ten style rules L001-L010.** The full set of 30 rules (L001-L030) runs from the Go library (`gosqlx.Lint`) and the WASM playground, not from this command; see [Linting Rules](LINTING_RULES.md).
 
 #### Syntax
 
@@ -640,7 +639,7 @@ gosqlx lint --max-length 120 query.sql
 gosqlx lint --fail-on-warn query.sql
 
 # Lint with custom pattern
-gosqlx lint -r --pattern "**/*.sql" ./src/
+gosqlx lint -r --pattern "*.sql" ./src/
 ```
 
 #### Pipeline/Stdin Examples
@@ -1334,9 +1333,9 @@ gosqlx validate query.sql
 # Multiple files
 gosqlx validate query1.sql query2.sql query3.sql
 
-# Glob patterns (must quote)
+# Glob patterns (must quote; "*" does not cross directories, use -r for those)
 gosqlx validate "*.sql"
-gosqlx validate "queries/**/*.sql"
+gosqlx validate "queries/*.sql"
 
 # Directory (with -r flag)
 gosqlx validate -r ./queries/
@@ -1401,7 +1400,8 @@ Structured JSON for programmatic consumption.
 
 ```bash
 gosqlx validate -f json query.sql
-# {"file": "query.sql", "valid": true, "errors": []}
+# {"command": "validate", "input": {"type": "file", "files": ["query.sql"], "count": 1},
+#  "status": "success", "results": {"valid": true, "total_files": 1, "valid_files": 1, "invalid_files": 0}}
 
 gosqlx analyze -f json query.sql > analysis.json
 ```
@@ -1412,35 +1412,40 @@ Human-readable structured output.
 
 ```bash
 gosqlx parse -f yaml query.sql
+# type: AST
+# statements:
+#     - type: SelectStatement
+#       details:
+#         columns: 1
+# token_count: 4
+```
+
+### Table and Tree
+
+`parse -f table` and `parse -f tree` print the same plain-text AST summary
+(the statement kinds with per-statement details). They do not draw a tree; use
+the `--tree` flag for the tree drawing.
+
+```bash
+gosqlx parse -f table "SELECT id FROM users"
+# AST Structure:
+#   Type: AST
+#   Statements: 1
+#   Token Count: 5
+#   SQL Compliance: ~80-85% SQL-99
+#
 # Statements:
-#   - Type: SELECT
-#     Columns: [...]
-```
+#   [1] SelectStatement
+#       columns: 1
+#       has_from: true
 
-### Table
-
-Tabular output for quick inspection.
-
-```bash
-gosqlx parse -f table query.sql
-# +------+----------+--------+
-# | Type | Line     | Column |
-# +------+----------+--------+
-# | ...  | ...      | ...    |
-# +------+----------+--------+
-```
-
-### Tree
-
-Tree visualization for AST structure.
-
-```bash
-gosqlx parse -f tree query.sql
-# SELECT
-#   ├── Columns
-#   │   └── *
-#   └── FROM
-#       └── users
+gosqlx parse --tree "SELECT id, name FROM users WHERE id = 1"
+# AST Tree Structure:
+# ├── AST Root
+# └── SelectStatement
+#     ├── Columns (2 items)
+#     ├── From (1 tables)
+#     ├── Where
 ```
 
 ### SARIF
@@ -1541,7 +1546,7 @@ jobs:
       - name: Lint SQL
         run: gosqlx lint --fail-on-warn -r queries/
       - name: Format check
-        run: gosqlx format --check -r queries/
+        run: gosqlx format --check queries/
 ```
 
 ### GitHub Code Scanning
@@ -1564,7 +1569,7 @@ sql-validation:
     - go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
     - gosqlx validate -r --strict queries/
     - gosqlx lint --fail-on-warn -r queries/
-    - gosqlx format --check -r queries/
+    - gosqlx format --check queries/
 ```
 
 ### Pre-commit Hook
@@ -1611,12 +1616,12 @@ tasks:
   sql:format:
     desc: Format SQL files in place
     cmds:
-      - gosqlx format -i -r queries/
+      - gosqlx format -i queries/
 
   sql:format:check:
     desc: Check SQL formatting
     cmds:
-      - gosqlx format --check -r queries/
+      - gosqlx format --check queries/
 
   sql:lint:
     desc: Lint SQL files
@@ -1626,7 +1631,7 @@ tasks:
   sql:analyze:
     desc: Analyze SQL security
     cmds:
-      - gosqlx analyze --all -r queries/
+      - for f in queries/*.sql; do gosqlx analyze --all "$f"; done
 
   sql:check:
     desc: Full SQL check suite
@@ -1663,10 +1668,10 @@ faster runs:
 gosqlx validate -r queries/
 
 # Format with consistent style
-gosqlx format -i --indent 2 --uppercase -r queries/
+gosqlx format -i --indent 2 --uppercase queries/
 
-# CI format check
-gosqlx format --check -r queries/ || exit 1
+# CI format check (a directory expands to its *.sql files; format has no -r flag)
+gosqlx format --check queries/ || exit 1
 ```
 
 ### Security Analysis
@@ -1679,7 +1684,7 @@ gosqlx analyze --security query.sql
 gosqlx analyze --all query.sql
 
 # Batch security scan with JSON output
-gosqlx analyze --security -f json -r queries/ > security-report.json
+for f in queries/*.sql; do gosqlx analyze --security -f json "$f"; done > security-report.json
 ```
 
 ### Linting for Code Quality
@@ -1866,7 +1871,7 @@ GoSQLX supports multiple SQL dialects with dialect-specific features:
 | ClickHouse | `clickhouse` | PREWHERE, FINAL, SETTINGS, table functions, parametric aggregates |
 | Generic | `generic` | Standard SQL only |
 
-Dialect names are case-insensitive and the aliases `postgres`, `pg`, `mssql`, `tsql`, `sql-server` and `sqlite3` are accepted everywhere (CLI, WASM, C/Python bindings, MCP, LSP). The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
+Dialect names are case-insensitive; an unknown name is an error that lists the valid names. The aliases `mssql`, `sql-server` and `tsql` (SQL Server), `pg` and `postgres` (PostgreSQL) and `sqlite3` (SQLite) are accepted everywhere the canonical names are (CLI, WASM, C/Python bindings, MCP, LSP). The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
 
 ### Advanced SQL Features Supported
 

@@ -61,6 +61,10 @@ The linter checks for common issues like:
   • L009: Aliasing consistency (table aliases)
   • L010: Redundant whitespace (multiple spaces)
 
+The command line runs these ten rules (L001-L010) only. The remaining rules
+(L011-L030, 30 in total) run from the Go library (gosqlx.Lint) and the WASM
+playground, not from this command.
+
 Examples:
   gosqlx lint query.sql                # Lint single file
   gosqlx lint query1.sql query2.sql    # Lint multiple files

@@ -21,11 +21,11 @@ GoSQLX ships 30 linting rules in six categories: whitespace, style, keywords, sa
 
 | Entry point | Rules that run |
 |-------------|----------------|
-| `gosqlx.Lint()` (Go library) | All 30 rules (L001-L030), enabled by default |
+| `gosqlx.Lint()` (Go library) and the WASM playground | All 30 rules (L001-L030), enabled by default |
 | `pkg/linter` | The rules you pass to `linter.New(...)`. All 30 rule constructors are exported from `pkg/linter/rules/*` |
 | `gosqlx lint` (CLI), `gosqlx action` and the MCP `lint_sql` tool | The style rules L001-L010 |
 
-The safety, performance and naming rules (L011-L030) are applied through the Go library. To enforce them in CI, call `gosqlx.Lint` from a Go test, as shown in [Lint SQL in CI](guides/lint-sql-in-ci.md).
+The CLI help for `gosqlx lint` says the same: it runs L001-L010 only. The LSP server reports syntax diagnostics and does not run the lint rules. The safety, performance and naming rules (L011-L030) are applied through the Go library and the WASM playground. To enforce them in CI, call `gosqlx.Lint` from a Go test, as shown in [Lint SQL in CI](guides/lint-sql-in-ci.md).
 
 ---
 

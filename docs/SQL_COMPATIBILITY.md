@@ -4,11 +4,18 @@
 
 This matrix documents the comprehensive SQL feature support in GoSQLX across different SQL dialects and standards. The testing was conducted using the comprehensive integration test suite with 700+ test cases covering real-world SQL patterns.
 
-### Real-world dialect audit (October 2026)
+### Project corpus results (October 2026)
 
-The real-world corpus contains 2,813 production-style statements: SQL written
-by hand to imitate what ORMs, migration tools and applications send, not SQL
-collected from production systems. Every statement passes
+**These percentages are project-corpus metrics. They are not real-world
+coverage and not a measure of how much of a dialect GoSQLX supports.** The
+corpus (`testdata/realworld`) contains 2,813 production-style statements: SQL
+written by hand to imitate what ORMs, migration tools and applications send,
+not SQL collected from production systems or captured from a real database.
+The same project authors wrote the corpus and the parser, so a 100% row says
+that the statements the project thought of pass; SQL outside the corpus can and
+does fail. A statement that the parser keeps as verbatim text (stored routines,
+triggers, events and procedural blocks) passes the round-trip check although its
+body was not parsed; see [Verbatim procedural code](#verbatim-procedural-code). Every statement passes
 split → dialect-aware parse → format → reparse → format idempotency, plus a
 check for dropped SQL words. `testdata/realworld/known_failures.txt` lists no
 failures.
@@ -16,7 +23,7 @@ These results describe this corpus; they do not establish complete dialect
 coverage or database execution equivalence. Some routine and utility statements
 retain their text rather than receiving a complete semantic AST.
 
-| Dialect | Passing statements | Known failures | Pass rate |
+| Dialect | Passing statements (project corpus) | Known failures | Corpus pass rate |
 | --- | ---: | ---: | ---: |
 | PostgreSQL | 305 / 305 | 0 | 100% |
 | MySQL | 414 / 414 | 0 | 100% |
@@ -67,8 +74,8 @@ statement-by-statement corpus totals above do not count GO directives.
 ### Feature Highlights
 
 #### Snowflake and ClickHouse
-- ✅ **Snowflake**: 87/87 QA corpus pass (MATCH_RECOGNIZE, QUALIFY, VARIANT paths, time-travel, LATERAL FLATTEN, stage/stream/task/pipe stubs)
-- ✅ **ClickHouse**: 83/83 QA corpus pass: `ARRAY JOIN`, scalar CTEs, `CREATE MATERIALIZED VIEW`, numeric `SAMPLE ... OFFSET`, `LIMIT offset, count`
+- ✅ **Snowflake**: 87/87 of the project's own Snowflake QA corpus pass (a project-corpus metric, not real-world coverage; MATCH_RECOGNIZE, QUALIFY, VARIANT paths, time-travel, LATERAL FLATTEN, stage/stream/task/pipe stubs)
+- ✅ **ClickHouse**: 83/83 of the project's own ClickHouse QA corpus pass (a project-corpus metric, not real-world coverage): `ARRAY JOIN`, scalar CTEs, `CREATE MATERIALIZED VIEW`, numeric `SAMPLE ... OFFSET`, `LIMIT offset, count`
 - See [Snowflake](#snowflake) and [ClickHouse](#clickhouse) below for per-dialect details
 
 #### SQLite, Security Scanner and Error Codes
@@ -177,15 +184,15 @@ statement-by-statement corpus totals above do not count GO directives.
 | Multi-table UPDATE | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ Full | 80% |
 | **DELETE** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
 | DELETE with JOIN | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ Full | 90% |
-| **TRUNCATE** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 95% |
+| **TRUNCATE** | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ Full | 95% |
 | TRUNCATE with CASCADE | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ Full | 90% |
 | **MERGE** (SQL:2003 F312) | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 95% |
 | MERGE WHEN MATCHED | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 95% |
 | MERGE WHEN NOT MATCHED | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 95% |
-| **RETURNING Clause** (PostgreSQL) | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 95% |
-| INSERT...RETURNING | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 95% |
-| UPDATE...RETURNING | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 95% |
-| DELETE...RETURNING | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 95% |
+| **RETURNING Clause** (PostgreSQL) | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ Full | 95% |
+| INSERT...RETURNING | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ Full | 95% |
+| UPDATE...RETURNING | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ Full | 95% |
+| DELETE...RETURNING | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ Full | 95% |
 
 ### Data Definition Language (DDL)
 
@@ -233,8 +240,8 @@ View, sequence and ALTER details:
 |---------|------------|-------|------------|--------|--------|---------------|---------------|
 | **INNER JOIN** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
 | **LEFT JOIN** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
-| **RIGHT JOIN** | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ Full | 100% |
-| **FULL OUTER JOIN** | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 85% |
+| **RIGHT JOIN** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
+| **FULL OUTER JOIN** | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ Full | 85% |
 | **CROSS JOIN** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
 | **NATURAL JOIN** | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ Full | 95% |
 | Multiple table JOINs | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
@@ -271,7 +278,7 @@ View, sequence and ALTER details:
 | COUNT(*) FILTER (WHERE...) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ Full | 95% |
 | Aggregate ORDER BY (PostgreSQL) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ Full | 95% |
 | **GROUP_CONCAT** | ❌ | ✅ | ❌ | ❌ | ✅ | ✅ Full | 95% |
-| **STRING_AGG** | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 90% |
+| **STRING_AGG** | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ Full | 90% |
 | **ARRAY_AGG** | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ Full | 90% |
 
 ## Advanced SQL Features
@@ -317,10 +324,15 @@ View, sequence and ALTER details:
 |---------|------------|-------|------------|--------|--------|---------------|---------------|
 | **UNION** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
 | **UNION ALL** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
-| **INTERSECT** | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ Full | 90% |
-| **EXCEPT/MINUS** | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ Full | 90% |
+| **INTERSECT** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 90% |
+| **EXCEPT/MINUS** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 90% |
 | Parenthesized set-operation operands | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ Full | 90% |
 | Set operation / WITH / double-parenthesized query as derived table | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 90% |
+
+Engine columns describe the current database releases: MySQL 8.0.31+ and
+SQLite support `INTERSECT` and `EXCEPT` (`MINUS` is Oracle-only syntax, which GoSQLX also
+accepts for Snowflake); SQLite 3.35+ supports `RETURNING`, 3.39+ `RIGHT`/`FULL OUTER JOIN`,
+3.30+ `NULLS FIRST/LAST` and 3.44+ `string_agg`; SQLite has no `TRUNCATE`.
 
 Parenthesized operands such as `(SELECT ... ORDER BY a LIMIT 5) UNION ALL (SELECT ...)` and
 `SELECT ... EXCEPT (SELECT ... UNION SELECT ...)` keep their parentheses when rendered. An
@@ -343,9 +355,9 @@ level over a parenthesized query that already has one, such as
 
 | Feature | PostgreSQL | MySQL | SQL Server | Oracle | SQLite | GoSQLX Parser | Test Coverage |
 |---------|------------|-------|------------|--------|--------|---------------|---------------|
-| **NULLS FIRST** | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ Full | 95% |
-| **NULLS LAST** | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ Full | 95% |
-| Multiple columns with NULLS | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ Full | 90% |
+| **NULLS FIRST** | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ Full | 95% |
+| **NULLS LAST** | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ Full | 95% |
+| Multiple columns with NULLS | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ Full | 90% |
 
 ### Expression Operators
 
@@ -372,7 +384,7 @@ level over a parenthesized query that already has one, such as
 
 ## Dialect-Specific Features
 
-**Note**: This section documents dialect-specific features where "Support Level" refers to the native database's support, while "GoSQLX Parser" and "Test Coverage" indicate GoSQLX implementation status. Many features listed have keyword recognition only (🔧 Syntax) without full parsing logic.
+**Note**: This section documents dialect-specific features where "Support Level" refers to the native database's support, while "GoSQLX Parser" and "Test Coverage" indicate GoSQLX implementation status. Rows marked 🔧 Syntax are recognised but not analysed semantically. Stored routines, triggers, events and procedural blocks are accepted as verbatim text; see [Verbatim procedural code](#verbatim-procedural-code).
 
 ### PostgreSQL-Specific Features
 
@@ -470,20 +482,21 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 
 | Feature | Support Level | GoSQLX Parser | Test Coverage | Notes |
 |---------|---------------|---------------|---------------|-------|
-| **CREATE SEQUENCE** | ✅ Full | ✅ Full | 95% | `[OR REPLACE] [TEMPORARY] SEQUENCE [IF NOT EXISTS] [db.]name`, sequence options, then table options (`ENGINE=InnoDB`, `COMMENT='...'`) |
+| **CREATE SEQUENCE** | ✅ Full | ✅ Full | 95% | `[OR REPLACE] [TEMPORARY] SEQUENCE [IF NOT EXISTS] [db.]name`, sequence options, then table options (`ENGINE=InnoDB`, `COMMENT='...'`). Not parsed: `AS <type>` |
 | **DROP SEQUENCE** | ✅ Full | ✅ Full | 95% | DROP SEQUENCE [IF EXISTS] name [, name ...] |
 | **ALTER SEQUENCE** | ✅ Full | ✅ Full | 90% | RESTART, RESTART [WITH] n, and all options |
 | **Sequence options** | ✅ Full | ✅ Full | 95% | START [WITH \| =] n, INCREMENT [BY \| =] n, MINVALUE / MAXVALUE [=] n, NO MINVALUE / NOMINVALUE, NO MAXVALUE / NOMAXVALUE, CACHE [=] n, NOCACHE, CYCLE, NOCYCLE, RESTART. Numbers may be signed (`START WITH -1`). Output is normalised to `START WITH`, `INCREMENT BY`, `NO MINVALUE` |
-| **FOR SYSTEM_TIME AS OF** | ✅ Full | ✅ Full | 95% | Point-in-time query on system-versioned tables; the point is any arithmetic expression (`AS OF NOW() - INTERVAL 1 DAY`) or `TRANSACTION n` (MariaDB) |
+| **NEXT VALUE FOR / NEXTVAL / LASTVAL / SETVAL** | ✅ Full | ✅ Full | — | `SELECT NEXT VALUE FOR s`, `NEXTVAL(s)`, `LASTVAL(s)`, `SETVAL(s, n)`; `PREVIOUS VALUE FOR` below |
+| **FOR SYSTEM_TIME AS OF** | ✅ Full | ✅ Full | 95% | Point-in-time query on system-versioned tables; the point is any arithmetic expression (`AS OF NOW() - INTERVAL 1 DAY`) or `TRANSACTION n` (MariaDB). The `TIMESTAMP (expr)` form is not parsed |
 | **FOR SYSTEM_TIME BETWEEN** | ✅ Full | ✅ Full | 95% | Range query on system-versioned tables; each bound may be `TRANSACTION n` (MariaDB) |
 | **FOR SYSTEM_TIME FROM/TO** | ✅ Full | ✅ Full | 95% | Range query (inclusive/exclusive); each bound may be `TRANSACTION n` (MariaDB) |
 | **FOR SYSTEM_TIME ALL** | ✅ Full | ✅ Full | 95% | All rows including historical |
-| **WITH SYSTEM VERSIONING** | ✅ Full | ✅ Full | 90% | CREATE TABLE ... WITH SYSTEM VERSIONING |
-| **PERIOD FOR** | ✅ Full | ✅ Full | 85% | Application-time period definitions |
-| **CONNECT BY** | ✅ Full | ✅ Full | 90% | Hierarchical queries with PRIOR and NOCYCLE |
-| **START WITH (CONNECT BY)** | ✅ Full | ✅ Full | 90% | Root condition for hierarchical traversal |
-| **PRIOR operator** | ✅ Full | ✅ Full | 90% | Reference parent row in CONNECT BY |
-| **NOCYCLE** | ✅ Full | ✅ Full | 85% | Prevent infinite loops in cyclic graphs |
+| **FOR PORTION OF** (UPDATE/DELETE) | ✅ Full | ✅ Full | — | `UPDATE t FOR PORTION OF p FROM ... TO ... SET ...` and `DELETE FROM t FOR PORTION OF p FROM ... TO ...` |
+| **WITH SYSTEM VERSIONING** | ✅ Full | ✅ Full | 90% | CREATE TABLE ... WITH SYSTEM VERSIONING, `ALTER TABLE ... ADD/DROP SYSTEM VERSIONING`, `GENERATED ALWAYS AS ROW START/END`, `PARTITION BY SYSTEM_TIME` |
+| **PERIOD FOR** | ✅ Full | ✅ Full | 85% | Application-time period definitions in CREATE TABLE and `ALTER TABLE ADD/DROP PERIOD FOR` |
+| **DESCRIBE / DESC** | ✅ Full | ✅ Full | 95% | `DESCRIBE t`, `DESC db.t`, the column argument (`DESC t col`, `DESC t 'c%'`) and `DESCRIBE <statement>` (parsed as `EXPLAIN`) |
+| **CONNECT BY** (Oracle-style) | ❌ Not a MariaDB feature | 🔧 Syntax | 90% | MariaDB servers have no `START WITH ... CONNECT BY` hierarchical query (recursive CTEs are the MariaDB way). GoSQLX accepts the Oracle form under `--dialect mariadb` (`START WITH`, `CONNECT BY [NOCYCLE] PRIOR`), so a script that parses here can still fail on a real MariaDB server |
+| **Stored procedures, functions, triggers, events** | ✅ Full | 🔧 Syntax | — | Accepted as verbatim text (`UtilityStatement`); the body is not parsed. `validate` reports them as not fully checked, and `validate --strict` fails. See [Verbatim procedural code](#verbatim-procedural-code) |
 | **Dynamic-column values** | ✅ Full | ✅ Full | — | `COLUMN_CREATE('a', 1, 'b', 'x' AS CHAR)`, `COLUMN_ADD(d, 'a', 1 AS INTEGER)`, `COLUMN_GET(d, 'a' AS CHAR)`; the `AS type` is kept |
 | **PREVIOUS VALUE FOR** | ✅ Full | ✅ Full | — | `PREVIOUS VALUE FOR seq` (`NextValueForExpression.Previous`); a column named `previous` stays an identifier. Parse and format only: `transpile` refuses it for other targets |
 | **ODBC escapes** | ✅ Full | ✅ Full | — | `{d '...'}`, `{t '...'}`, `{ts '...'}`, `{fn NOW()}` (MySQL and MariaDB). Parse and format only: `transpile` refuses them for other targets |
@@ -494,7 +507,9 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 |---------|---------------|---------------|---------------|-------|
 | **MERGE** | ✅ Full | ✅ Full | 95% | MERGE statements with WHEN clauses |
 | **PIVOT/UNPIVOT** | ✅ Full | ✅ Full | — | Parsed and rendered since v1.14.0 (`FROM s PIVOT (...) AS p`). Also parsed for Oracle, Snowflake, BigQuery and Redshift: PIVOT/UNPIVOT is gated on the dialect capability `SupportsPivotUnpivot`. A bare table alias spelled `pivot`, `unpivot` or `qualify` is read as the clause in those dialects; write `AS pivot` (format does) |
-| **CROSS/OUTER APPLY** | ✅ Full | 🔧 Syntax | 10% | Keywords reserved, no parsing logic |
+| **CROSS/OUTER APPLY** | ✅ Full | ✅ Full | — | `CROSS APPLY f(t.id) x`, `OUTER APPLY (SELECT ...) y` and `CROSS APPLY OPENJSON(...) WITH (...)` parse and format back as written |
+| **TRY/CATCH** | ✅ Full | ✅ Full | — | `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` parses to a `TryCatchStatement` |
+| **Procedures, functions, triggers, T-SQL blocks** | ✅ Full | 🔧 Syntax | — | `CREATE PROCEDURE/FUNCTION/TRIGGER`, `IF`/`WHILE`, `DECLARE` and `EXEC` are accepted as verbatim text. See [Verbatim procedural code](#verbatim-procedural-code) |
 | **HierarchyID** | ✅ Full | 🔧 Syntax | 20% | Data type recognition |
 | **T-SQL functions** | ✅ Full | ⚠️ Partial | 40% | Subset of T-SQL functions |
 | **Static and method calls** | ✅ Full | ✅ Full | — | `geography::Point(1, 2, 4326).STDistance(g)`, `@x.value('(/a)[1]', 'int')`, `CAST(x AS xml).value(...)` are written back as they were; `type::Member(args)` is no longer rewritten to a `CAST`. Parse and format only: `transpile` refuses it for other targets |
@@ -508,6 +523,8 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **PRIOR operator** | ✅ Full | ✅ Full | — | Prefix operator (`CONNECT BY PRIOR id = parent_id + 1`); a column named `prior` stays an identifier |
 | **DECODE function** | ✅ Full | ⚠️ Partial | 40% | Recognized as function, no special handling |
 | **NVL/NVL2** | ✅ Full | ⚠️ Partial | 40% | Recognized as function, no special handling |
+| **PL/SQL blocks** (anonymous `BEGIN ... END;`, `DECLARE ... BEGIN ... END;`) | ✅ Full | 🔧 Syntax | — | Accepted as verbatim text; statements inside are not parsed or checked, and formatting leaves the block as written |
+| **Procedures, functions, packages, package bodies, triggers, types** | ✅ Full | 🔧 Syntax | — | `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]` is accepted as verbatim text (`UtilityStatement`). See [Verbatim procedural code](#verbatim-procedural-code) |
 | **Dual table** | ✅ Full | ✅ Full | 100% | Standard table reference |
 | **Bind variables** (`:1`, `:name`) | ✅ Full | ✅ Full | 90% | Positional and named binds tokenized as placeholders (dialect-gated). In Oracle mode `:` followed by a digit or identifier is always a bind, so array slices such as `arr[1:2]` and `arr[1:n]` do not parse (`expected ], got PLACEHOLDER`); Oracle has no array slices, and `arr[:2]` still parses |
 | **Analytic functions** | ✅ Full | ⚠️ Partial | 60% | Subset via window functions |
@@ -519,7 +536,11 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | Feature | Support Level | GoSQLX Parser | Test Coverage | Notes |
 |---------|---------------|---------------|---------------|-------|
 | **PRAGMA** | ✅ Full | ✅ Full | 90% | Bare, arg, and assignment forms fully parsed; signed numbers and quoted arguments kept |
-| **ATTACH/DETACH** | ✅ Full | 🔧 Syntax | 10% | Keywords reserved, no parsing logic |
+| **ATTACH/DETACH** | ✅ Full | 🔧 Syntax | 10% | Parsed as verbatim text (`UtilityStatement`); no semantic analysis |
+| **VACUUM / REINDEX / ANALYZE** | ✅ Full | 🔧 Syntax | — | Parsed as verbatim text (`UtilityStatement`) |
+| **CREATE VIRTUAL TABLE** (FTS5, rtree) | ✅ Full | 🔧 Syntax | — | `CREATE VIRTUAL TABLE t USING fts5(...)` is accepted as verbatim text; the module arguments are not analysed |
+| **Triggers** | ✅ Full | 🔧 Syntax | — | `CREATE TRIGGER ... BEGIN ... END` is accepted as verbatim text; `DROP TRIGGER` likewise |
+| **RETURNING, UPSERT, `UPDATE ... FROM`, `->`/`->>`, STRICT, generated columns** | ✅ Full | ✅ Full | — | Parse under `--dialect sqlite` |
 | **Type affinity** | ✅ Full | ⚠️ Partial | 30% | Flexible typing |
 | **WITHOUT ROWID** | ✅ Full | ✅ Full | 85% | CREATE TABLE option fully supported |
 | **Simplified syntax** | ✅ Full | ✅ Full | 85% | SQLite variations |
@@ -541,7 +562,7 @@ named dialect.
 | **ARRAY JOIN / LIMIT BY** | ClickHouse | ✅ Full | `SELECT a FROM t ARRAY JOIN arr AS x LIMIT 1 BY a`. Parsed since earlier releases; AST walkers (`ast.Inspect`, `Walk`, security scanner, linter, table extraction) now reach `ARRAY JOIN` |
 | **MERGE with a VALUES source** | PostgreSQL, SQL Server | ✅ Full | `MERGE INTO t USING (VALUES (1, 'a')) AS s (id, val) ON ...`; the source's column alias list is kept when rendering |
 | **CREATE TABLE ... CLONE ... AT** | Snowflake | ✅ Full | `CREATE TABLE t2 CLONE t1 AT (TIMESTAMP => ...)`; walkers now reach the clone clause |
-| **CREATE / ALTER / DROP SEQUENCE** | PostgreSQL, Oracle, Snowflake | ⚠️ Partial | Parsed and kept as statement text (`UtilityStatement`); `AST.SQL()` no longer drops them. MariaDB has a full `CreateSequenceStatement` (see MariaDB-Specific Features) |
+| **CREATE / ALTER / DROP SEQUENCE** | PostgreSQL, Oracle, Snowflake | ⚠️ Partial | Parsed and kept as statement text (`UtilityStatement`); `AST.SQL()` no longer drops them. MariaDB has a typed `CreateSequenceStatement` (see MariaDB-Specific Features) |
 | **EXPLAIN** | PostgreSQL, MySQL, SQLite | ✅ Full | `ExplainStatement` now retains the explained statement as an AST (`EXPLAIN ANALYZE ...`, SQLite `EXPLAIN QUERY PLAN ...`) |
 | **SQL\*Plus `/` line** | Oracle | ✅ Full | A line holding only `/` ends a statement in the parser and in `SplitStatements`; `/` with other SQL on the line is still division. Known gap: formatting drops the `/` lines |
 | **`<=>` operator** | MySQL, MariaDB, PostgreSQL, ClickHouse | ✅ Full | Null-safe equality (MySQL family, ClickHouse) and pgvector distance (PostgreSQL). Accepted only in these dialects and rejected in the others; v1.16.0 accepted `<=>` in no dialect |
@@ -575,6 +596,30 @@ Related grammar checks: outside SQL Server, a utility statement
 another statement without `;` is an error (E2002); transaction statements are
 checked against each dialect's grammar (`BEGIN banana` is rejected); an
 unbalanced SQL Server `BEGIN ... END` block is an error.
+
+### Verbatim procedural code
+
+Some statements are accepted as verbatim text (a `UtilityStatement` or a
+procedural leaf) instead of being parsed into an AST:
+
+| Dialect | Statements kept as verbatim text |
+|---------|----------------------------------|
+| MySQL, MariaDB | `CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`, `ALTER/DROP EVENT`, `HANDLER`, `XA` |
+| SQL Server | `CREATE PROCEDURE/FUNCTION/TRIGGER`, `IF`, `WHILE`, `DECLARE`, `EXEC` |
+| Oracle | anonymous and `DECLARE` PL/SQL blocks, `CREATE PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]` |
+| SQLite | `CREATE TRIGGER`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `CREATE VIRTUAL TABLE` |
+| PostgreSQL | `CREATE FUNCTION/PROCEDURE/TRIGGER` and `DO` blocks (including PL/pgSQL) |
+
+What this means in practice:
+
+- The statement is delimited correctly and survives `format` and `SQL()` unchanged
+  (formatting does not re-layout the body), but nothing inside it is parsed.
+- `gosqlx validate` exits 0 and reports how many statements were accepted but not
+  fully checked, with their line numbers, instead of a plain "Valid SQL".
+  `validate --strict` exits 1 for such input. JSON output adds
+  `unchecked_statements`, SARIF adds a note-level result, and the MCP
+  `validate_sql` tool and the WASM `validate` function report the same count.
+- A syntax error inside a verbatim body is not detected.
 
 ## SQL Standards Compliance
 
@@ -771,13 +816,13 @@ GoSQLX provides a first-class dialect mode engine that threads the SQL dialect t
 | Dialect | Dialect String | Keyword Set | Dialect-Specific Parsing | Status |
 |---------|---------------|-------------|--------------------------|--------|
 | **PostgreSQL** | `"postgresql"` | Full PG keywords | `::`, `ON CONFLICT`, `$$`, JSONB ops, LATERAL, DISTINCT ON | ✅ Default dialect |
-| **MySQL** | `"mysql"` | MySQL keywords | SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE KEY, LIMIT n,m, GROUP_CONCAT, MATCH AGAINST, REGEXP, `\|\|` as logical OR | ✅ Full support |
-| **SQL Server** | `"sqlserver"` | T-SQL keywords | MERGE, bracket identifiers `[col]`, PIVOT/UNPIVOT | ✅ PIVOT/UNPIVOT (since v1.14.0) |
-| **Oracle** | `"oracle"` | Oracle keywords | DUAL table, basic PL/SQL keywords, MINUS as EXCEPT, `:1`/`:name` binds, CONNECT BY / START WITH / PRIOR | ⚠️ Keywords + basic parsing |
-| **SQLite** | `"sqlite"` | SQLite keywords | Flexible typing, simplified syntax | ⚠️ Keywords + basic parsing |
-| **Snowflake** | `"snowflake"` | Snowflake keywords | MATCH_RECOGNIZE, @stage, SAMPLE, QUALIFY, VARIANT paths, time-travel, MINUS, LATERAL FLATTEN, TRY_CAST, IGNORE/RESPECT NULLS, LIKE ANY/ALL, CREATE STAGE/STREAM/TASK/PIPE stubs | ✅ 87/87 QA pass |
-| **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 QA pass (was 69/83 in v1.14.0) |
-| **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, WITH SYSTEM VERSIONING, PERIOD FOR, CONNECT BY | ✅ |
+| **MySQL** | `"mysql"` | MySQL keywords | SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE KEY, LIMIT n,m, GROUP_CONCAT, MATCH AGAINST, REGEXP, `\|\|` as logical OR; routines, triggers, events, HANDLER and XA are verbatim text | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text |
+| **SQL Server** | `"sqlserver"` | T-SQL keywords | MERGE, bracket identifiers `[col]`, PIVOT/UNPIVOT | ✅ PIVOT/UNPIVOT (since v1.14.0); CROSS/OUTER APPLY and TRY/CATCH parse; procedures and T-SQL blocks are verbatim text |
+| **Oracle** | `"oracle"` | Oracle keywords | DUAL table, basic PL/SQL keywords, MINUS as EXCEPT, `:1`/`:name` binds, CONNECT BY / START WITH / PRIOR | ⚠️ Queries and DDL parse; PL/SQL is verbatim text |
+| **SQLite** | `"sqlite"` | SQLite keywords | Flexible typing, PRAGMA, upsert, RETURNING, WITHOUT ROWID/STRICT; ATTACH, VACUUM, virtual tables and triggers are verbatim text | ⚠️ Core syntax parses; utility statements are verbatim text |
+| **Snowflake** | `"snowflake"` | Snowflake keywords | MATCH_RECOGNIZE, @stage, SAMPLE, QUALIFY, VARIANT paths, time-travel, MINUS, LATERAL FLATTEN, TRY_CAST, IGNORE/RESPECT NULLS, LIKE ANY/ALL, CREATE STAGE/STREAM/TASK/PIPE stubs | ✅ 87/87 on the project's QA corpus (project metric, not real-world coverage) |
+| **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 on the project's QA corpus (project metric, not real-world coverage; was 69/83 in v1.14.0) |
+| **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, FOR PORTION OF, WITH SYSTEM VERSIONING, PERIOD FOR; Oracle-style CONNECT BY is accepted although MariaDB servers lack it | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text; see [MariaDB-Specific Features](#mariadb-specific-features) |
 | **BigQuery** | `"bigquery"` | BigQuery keywords | Composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT | ⚠️ Keywords + basic parsing |
 | **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT | ⚠️ Keywords + basic parsing |
 | **Generic** | `"generic"` | Standard SQL keywords | No dialect-specific syntax; table functions in FROM/JOIN (accepted by every dialect) and composite field access allowed | ✅ |
@@ -802,30 +847,29 @@ gosqlx format --dialect mysql query.sql
 - Full-text search `tsvector`/`tsquery` syntax-only recognition
 
 #### MySQL
-- Stored procedures / functions not parsed
-- HANDLER statements not supported
-- XA transactions not supported
-- CREATE EVENT not supported
+- Stored procedures, functions, triggers and `CREATE/ALTER/DROP EVENT` are accepted as verbatim text (`UtilityStatement`): they parse and round-trip, but their bodies are not parsed or checked. `validate` reports them as "not fully checked" and `validate --strict` exits 1 (see [Verbatim procedural code](#verbatim-procedural-code))
+- `HANDLER` and `XA` statements are accepted as verbatim text as well
+- `DESCRIBE t col` and `EXPLAIN FOR CONNECTION n` are not parsed
 
 #### SQL Server (T-SQL)
 - PIVOT/UNPIVOT parsed (since v1.14.0)
-- CROSS/OUTER APPLY keywords reserved but no parsing logic
-- TRY/CATCH blocks not supported
-- OPENROWSET / OPENQUERY not supported
+- `CROSS APPLY` / `OUTER APPLY` parse (derived tables, table-valued functions, `OPENJSON ... WITH`)
+- `TRY ... CATCH` parses; `OPENROWSET` and `OPENQUERY` parse as table functions
+- Procedures, functions, triggers, `IF`/`WHILE`, `DECLARE` and `EXEC` are accepted as verbatim text and reported by `validate` as not fully checked
+- The project-corpus pass rate (277/277) is a project metric, not a statement about real-world T-SQL
 
 #### Oracle
 - CONNECT BY / START WITH / PRIOR parsed (PRIOR is a prefix operator, since v1.16.0)
-- PL/SQL bodies are not parsed: anonymous blocks, procedures, functions, packages, triggers (including compound triggers) and `CREATE TYPE BODY` are kept verbatim as one statement, and `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed
-- DECODE recognized as generic function only
-- Pipelined table functions not supported
+- PL/SQL is accepted as verbatim text: anonymous `BEGIN ... END;` and `DECLARE ... BEGIN ... END;` blocks, `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]`. `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed. Still unsupported: parsing or validating anything inside a block (statements, declarations, exception handlers), and keeping the `/` terminator line when formatting
+- DECODE and NVL are recognized as generic functions only
+- Table functions (`SELECT * FROM TABLE(f(1))`) parse
 
 #### SQLite
-- ATTACH/DETACH not parsed (keywords reserved)
-- VACUUM not supported
-- Virtual tables (FTS5, rtree) not supported
+- `ATTACH`/`DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `CREATE VIRTUAL TABLE ... USING fts5/rtree(...)` and `CREATE/DROP TRIGGER` are accepted as verbatim text (`UtilityStatement`); nothing inside them is analysed
+- `PRAGMA`, `INSERT OR REPLACE`, `REPLACE INTO`, upserts, `RETURNING`, `UPDATE ... FROM`, `STRICT` and `WITHOUT ROWID` tables, generated columns and `->`/`->>` are parsed
 
 #### Snowflake
-- 87/87 QA corpus pass (100%)
+- 87/87 of the project's Snowflake QA corpus pass (a project-corpus metric, not real-world coverage; the corpus was written alongside the parser)
 - MATCH_RECOGNIZE (SQL:2016 R010), @stage references, SAMPLE/TABLESAMPLE, QUALIFY
 - VARIANT colon-path expressions (`expr:field.sub[0]`)
 - Time-travel: AT/BEFORE/CHANGES
@@ -833,12 +877,15 @@ gosqlx format --dialect mysql query.sql
 - TRY_CAST, IGNORE NULLS / RESPECT NULLS
 - LIKE ANY/ALL and ILIKE ANY/ALL
 - CREATE STAGE/STREAM/TASK/PIPE stubs (parsed but not semantically validated)
-- USE [WAREHOUSE|DATABASE|SCHEMA|ROLE], DESCRIBE with object-kind prefixes
+- USE [WAREHOUSE|DATABASE|SCHEMA|ROLE]
+- DESCRIBE parses for `TABLE`, `VIEW`, `STAGE`, `WAREHOUSE`, `TASK`, `STREAM`, `PIPE` and `SCHEMA`. These are not parsed: `DESCRIBE DATABASE`, `FUNCTION`, `INTEGRATION`, `SEQUENCE`, `USER`, `SHARE`, `FILE FORMAT`, `DYNAMIC TABLE`, `MATERIALIZED VIEW`, `RESULT`, and `DESCRIBE TABLE ... TYPE = ...`
 - COPY INTO / PUT / GET / LIST / REMOVE stubs
 
 #### MariaDB
-- Inherits all MySQL known gaps (stored procedures, HANDLER, XA transactions, CREATE EVENT)
-- JSON_TABLE not supported
+- Inherits the MySQL gaps: stored procedures, functions, triggers, `CREATE EVENT`, `HANDLER` and `XA` are accepted as verbatim text and reported by `validate` as not fully checked
+- Sequences: common options parse; `ENGINE=`/`COMMENT` table options, `AS <type>`, `TEMPORARY` and `PREVIOUS VALUE FOR` do not (see [MariaDB-Specific Features](#mariadb-specific-features))
+- `FOR SYSTEM_TIME` with an arithmetic expression or `TRANSACTION n`, and `FOR PORTION OF`, do not parse
+- `CONNECT BY` is accepted under the mariadb dialect although MariaDB servers do not implement it
 - Spider storage engine syntax not parsed
 - ColumnStore-specific syntax not supported
 
@@ -860,6 +907,7 @@ gosqlx format --dialect mysql query.sql
 #### BigQuery
 - PIVOT / UNPIVOT (#854): aggregate aliases and multiple aggregates (`PIVOT (SUM(s) AS total, COUNT(*) AS n FOR q IN ('Q1' AS q1, 'Q2' q2))`), `UNPIVOT INCLUDE NULLS` / `EXCLUDE NULLS`, row-value aliases with or without `AS` (string or INT64), and multi-column UNPIVOT (`UNPIVOT ((a, b) FOR k IN ((c1, c2) AS 'x', (c3, c4) AS 'y'))`)
 - PIVOT `IN` values must be literals or names; constant expressions such as `IN (1 + 1)` or `IN (DATE '2024-01-01')` are not parsed
+- QUALIFY is accepted for Snowflake, BigQuery and ClickHouse (23.x+) and rejected for the other dialects
 - QUALIFY, `UNNEST` in FROM and `(struct).field` access are capability-gated; BigQuery has no dedicated keyword set
 - Quoted PIVOT aggregate aliases and UNPIVOT value-column names retain their source delimiters, including BigQuery backticks and Oracle double quotes
 - Strings: `"..."` is a string literal, never a name (BigQuery quotes names with backticks), so `WHERE x = "abc"` compares `x` with the text `abc`. Raw strings (`r'a\d'`, `R"a\d"`), bytes strings (`b'abc'`), raw bytes (`rb'a\d'`, `br'a\d'`) and triple-quoted strings (`"""..."""`, `'''...'''`, which may span lines) are lexed, and `#` starts a line comment. A raw string is written back raw when its text allows, otherwise as an ordinary string with the same value; `b'..'` keeps its prefix. A quote inside an ordinary string is written `\'` (BigQuery reads a doubled `''` as two adjacent literals), also when transpiling to BigQuery. `UNNEST()` with no argument, `STRUCT<>(..)` and an `ARRAY<..>` type with two element types are rejected
@@ -908,12 +956,12 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 |----------|---------------|------------|----------------|-------|
 | **PostgreSQL** | 95% | 85% | ⭐⭐⭐⭐⭐ Excellent | Default dialect, best supported |
 | **MySQL** | 95% | 85% | ⭐⭐⭐⭐⭐ Excellent | Full dialect parsing (since v1.8.0) |
-| **SQL Server** | 85% | 65% | ⭐⭐⭐⭐ Very Good | Keywords + MERGE |
-| **Oracle** | 80% | 60% | ⭐⭐⭐⭐ Good | Keywords + basic features |
-| **SQLite** | 85% | 50% | ⭐⭐⭐⭐ Good | Keywords + basic features |
-| **MariaDB** | 95% | 90% | ⭐⭐⭐⭐⭐ Excellent | MySQL superset + SEQUENCE DDL, temporal tables, CONNECT BY  |
-| **Snowflake** | n/a | n/a | ⭐⭐⭐⭐ Good | 87/87 QA corpus pass; the QA pass rate is not a core/extension percentage |
-| **ClickHouse** | n/a | n/a | ⭐⭐⭐⭐ Good | 83/83 QA corpus pass; the QA pass rate is not a core/extension percentage |
+| **SQL Server** | 85% | 65% | ⭐⭐⭐⭐ Very Good | Queries, MERGE, APPLY, PIVOT; procedural code is verbatim text |
+| **Oracle** | 80% | 60% | ⭐⭐⭐⭐ Good | Queries, CONNECT BY, MERGE; PL/SQL is verbatim text |
+| **SQLite** | 85% | 50% | ⭐⭐⭐⭐ Good | Core syntax; utility statements are verbatim text |
+| **MariaDB** | 95% | n/a | ⭐⭐⭐⭐ Very Good | The extension share is not measured; MySQL superset + SEQUENCE DDL and temporal tables (partial); CONNECT BY is accepted but not a MariaDB feature |
+| **Snowflake** | n/a | n/a | ⭐⭐⭐⭐ Good | 87/87 on the project's QA corpus; a project metric, not real-world coverage and not a core/extension percentage |
+| **ClickHouse** | n/a | n/a | ⭐⭐⭐⭐ Good | 83/83 on the project's QA corpus; a project metric, not real-world coverage and not a core/extension percentage |
 
 ## Performance Characteristics by Feature
 
@@ -1012,7 +1060,7 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 
 ### Suitable with Considerations
 
-- **Advanced dialect-specific features** (keyword recognition only for: CROSS/OUTER APPLY, ATTACH/DETACH)
+- **Advanced dialect-specific features** (verbatim text only: stored routines, triggers, events, PL/SQL and T-SQL blocks, ATTACH/DETACH, virtual tables)
 - **Complex XML operations** (syntax recognition only)
 - **Dialect-specific functions** (DECODE, NVL, recognized as generic functions)
 - **Newest SQL standard features (SQL-2011+)**

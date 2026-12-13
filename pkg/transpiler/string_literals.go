@@ -49,7 +49,15 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 		if err != nil || !strings.EqualFold(lit.Type, "string") {
 			return
 		}
+		if p := lit.DialectExtras().Prefix; (p == "b" || p == "rb") && target != dialect.BigQuery {
+			// A BigQuery bytes literal (the parser writes its prefix in lower
+			// case; a MySQL bit string is B'..') is a BYTES value, not text;
+			// no other dialect's string or bit-string literal means the same.
+			err = fmt.Errorf("BigQuery bytes literal %s'...' has no equivalent in %s", lit.DialectExtras().Prefix, to)
+			return
+		}
 		retargetPrefix(lit, target)
+		lit.SetBackslashQuote(target == dialect.BigQuery)
 		if lit.DialectExtras().Prefix == "E" || lit.DialectExtras().Prefix == "e" {
 			// A kept E'..' is always written with escapes.
 			lit.SetRawBackslash(false)
@@ -114,6 +122,11 @@ func retargetPrefix(lit *ast.LiteralValue, target dialect.Dialect) {
 		// Oracle nq'[..]' is a national string: N'..' elsewhere.
 		if target != dialect.Oracle {
 			lit.EnsureExtras().Prefix = "N"
+		}
+	case p == "r" || p == "R":
+		// BigQuery raw string: the value is the text between the quotes.
+		if target != dialect.BigQuery {
+			lit.EnsureExtras().Prefix = ""
 		}
 	case p[0] == '_':
 		if target != dialect.MySQL && target != dialect.MariaDB {

@@ -135,6 +135,7 @@ func PutTokenizer(t *Tokenizer) {
 		// is a plain field, so restoring it is a single assignment.
 		t.dialect = keywords.DialectPostgreSQL
 		t.strEscape = sqldialect.StringEscapeStrict
+		t.legacyBigQuery = false
 		// The logger is configuration like the dialect, so it is cleared here
 		// for the same reason.
 		t.traceToken = nil

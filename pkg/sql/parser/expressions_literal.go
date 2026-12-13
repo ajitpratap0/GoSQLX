@@ -141,6 +141,13 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		return p.parseTryCastExpression()
 	}
 
+	// BigQuery SAFE_CAST(expr AS type).
+	if (p.isType(models.TokenTypeIdentifier) || p.isType(models.TokenTypeKeyword)) &&
+		len(p.currentToken.Token.Value) == len("SAFE_CAST") && p.peekToken().Token.Type == models.TokenTypeLParen &&
+		p.isBigQuerySafeCast() {
+		return p.parseSafeCastExpression()
+	}
+
 	if p.isType(models.TokenTypeInterval) {
 		// Handle INTERVAL 'value' expressions
 		return p.parseIntervalExpression()
@@ -323,6 +330,17 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			identQuotes = p.appendNamePartQuoted(0, identQuote)
 		}
 		p.advance()
+
+		// BigQuery typed struct constructor: STRUCT<x INT64>(1).
+		if p.isType(models.TokenTypeLt) && p.isBigQueryStruct(identName) {
+			return p.parseBigQueryTypedStruct(identName, identPos)
+		}
+
+		// STRUCT<>(..): the lexer reads "<>" as one operator, but it is an
+		// empty field list, which BigQuery rejects.
+		if p.isType(models.TokenTypeNeq) && p.peekToken().Token.Type == models.TokenTypeLParen && p.isBigQueryStruct(identName) {
+			return nil, p.expectedError("STRUCT field types between < and >")
+		}
 
 		// Check for function call (identifier followed by parentheses)
 		if p.isType(models.TokenTypeLParen) {

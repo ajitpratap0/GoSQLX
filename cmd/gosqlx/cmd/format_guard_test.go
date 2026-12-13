@@ -209,3 +209,28 @@ func TestFormatSQL_MySQLDoubleQuotedString(t *testing.T) {
 		}
 	}
 }
+
+// TestFormatSQL_BigQueryStrings checks that valid BigQuery strings holding a
+// quote or an escape format, and that the quote is written \' (a doubled
+// quote is two adjacent literals in BigQuery). They used to be refused as
+// "dropped identifier quotes" because the check read the "..." token as a name.
+func TestFormatSQL_BigQueryStrings(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{`SELECT "it's"`, `SELECT 'it\'s'`},
+		{`SELECT "a\"b"`, `SELECT 'a"b'`},
+		{`SELECT """a"b"""`, `SELECT 'a"b'`},
+		{"SELECT '''a'b'''", `SELECT 'a\'b'`},
+		{`SELECT "a\nb", b"x'y"`, `SELECT 'a\nb', b'x\'y'`},
+		{`SELECT r"it's"`, `SELECT r"it's"`},
+	}
+	for _, tt := range tests {
+		out, err := formatWith(tt.in, CLIFormatterOptions{Compact: true, Uppercase: true, Dialect: "bigquery"})
+		if err != nil {
+			t.Errorf("formatSQL(%q): %v", tt.in, err)
+			continue
+		}
+		if strings.TrimSpace(out) != tt.want {
+			t.Errorf("formatSQL(%q) = %q, want %q", tt.in, out, tt.want)
+		}
+	}
+}

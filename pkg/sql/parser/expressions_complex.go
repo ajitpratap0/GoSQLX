@@ -400,6 +400,18 @@ func (p *Parser) parseArrayConstructor() (*ast.ArrayConstructorExpression, error
 	arrayExpr := ast.GetArrayConstructor()
 	p.notePooledDraw()
 
+	// BigQuery typed constructor: ARRAY<STRING>['a'].
+	if p.isType(models.TokenTypeLt) && p.IsBigQuery() {
+		typeArgs, err := p.parseBigQueryTypeArgs(true)
+		if err != nil {
+			return nil, err
+		}
+		arrayExpr.TypeArgs = typeArgs
+		if !p.isType(models.TokenTypeLBracket) {
+			return nil, p.expectedError("[ after ARRAY type")
+		}
+	}
+
 	// Check for square bracket syntax: ARRAY[...]
 	if p.isType(models.TokenTypeLBracket) {
 		p.advance() // Consume [

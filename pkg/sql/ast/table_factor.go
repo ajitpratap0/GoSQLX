@@ -158,10 +158,22 @@ type TableModifiers struct {
 	// outer join, written after the table (and its alias): t1 PARTITION BY
 	// (c) RIGHT OUTER JOIN t2 ON ....
 	QueryPartition []Expression
+	// WithOffset is the BigQuery WITH OFFSET [AS alias] of an UNNEST table
+	// function, which adds a column numbering the array elements from 0.
+	WithOffset *WithOffsetClause
 	// Group is set when the reference is a parenthesized joined table used as
 	// a join operand: a JOIN (b JOIN c ON ...) ON ... or t1 LEFT JOIN (t2, t3)
 	// ON .... The reference has no name, alias or other modifier then.
 	Group *JoinGroup
+}
+
+// WithOffsetClause is the BigQuery WITH OFFSET [AS alias] modifier of an
+// UNNEST table function.
+type WithOffsetClause struct {
+	// Alias is the name of the offset column ("" when it keeps the default,
+	// offset), with the delimiters the source gave it in AliasQuote.
+	Alias      string
+	AliasQuote NameQuote
 }
 
 // PartitionForClause holds the partition key values of an Oracle PARTITION
@@ -391,6 +403,16 @@ func writeTableRefPostAlias(w textWriter, t *TableReference, kw func(string) str
 		}
 		w.WriteByte(')')
 	}
+	if o := m.WithOffset; o != nil {
+		w.WriteByte(' ')
+		w.WriteString(kw("WITH OFFSET"))
+		if o.Alias != "" {
+			w.WriteByte(' ')
+			w.WriteString(kw("AS"))
+			w.WriteByte(' ')
+			w.WriteString(QuoteNameWith(o.Alias, o.AliasQuote))
+		}
+	}
 }
 
 // TableRefPreAliasSQL returns the table modifiers written between a table
@@ -417,7 +439,7 @@ func TableRefPreAliasSQL(t *TableReference, kw func(string) string) string {
 // space; see TableRefPreAliasSQL.
 func TableRefPostAliasSQL(t *TableReference, kw func(string) string) string {
 	if t == nil || (!t.Final && (t.tableSample() == nil || !t.tableSample().AfterAlias) &&
-		(t.Modifiers == nil || (t.Modifiers.Sample == nil && len(t.Modifiers.IndexHints) == 0 && t.Modifiers.IndexedBy == "" && !t.Modifiers.NotIndexed && len(t.Modifiers.QueryPartition) == 0))) {
+		(t.Modifiers == nil || (t.Modifiers.Sample == nil && len(t.Modifiers.IndexHints) == 0 && t.Modifiers.IndexedBy == "" && !t.Modifiers.NotIndexed && len(t.Modifiers.QueryPartition) == 0 && t.Modifiers.WithOffset == nil))) {
 		return ""
 	}
 	if kw == nil {

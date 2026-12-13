@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/ajitpratap0/GoSQLX/internal/tokhook"
 	"github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/metrics"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -318,9 +319,12 @@ type Tokenizer struct {
 	// explicitly: the default PostgreSQL keyword set still decodes the
 	// escapes every backslash-escaping dialect agrees on, and rejects the
 	// rest instead of guessing their meaning.
-	strEscape  sqldialect.StringEscape
-	traceToken func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
-	Comments   []models.Comment            // Comments captured during tokenization
+	strEscape sqldialect.StringEscape
+	// legacyBigQuery keeps the pre-v1.19 BigQuery lexing (see
+	// internal/tokhook.SetLegacyBigQueryLexing).
+	legacyBigQuery bool
+	traceToken     func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
+	Comments       []models.Comment            // Comments captured during tokenization
 
 	// ExecutableComments lists, in source order, the MySQL/MariaDB executable
 	// comments (/*! .. */, /*!NNNNN .. */ and MariaDB /*M!NNNNN .. */) whose
@@ -453,6 +457,22 @@ func (t *Tokenizer) SetDialect(dialect keywords.SQLDialect) {
 	}
 	t.dialect = dialect
 	t.strEscape = sqldialect.Parse(string(dialect)).StringEscape()
+}
+
+func init() {
+	// The legacy BigQuery token view is for pkg/fingerprint only, so it is
+	// reachable through an internal hook rather than a public method.
+	tokhook.SetLegacyBigQueryLexing = func(tkz any, on bool) {
+		if t, ok := tkz.(*Tokenizer); ok && t != nil {
+			t.legacyBigQuery = on
+		}
+	}
+}
+
+// bigQueryLexing reports whether BigQuery's own string, comment and
+// parameter lexing applies.
+func (t *Tokenizer) bigQueryLexing() bool {
+	return t.dialect == keywords.DialectBigQuery && !t.legacyBigQuery
 }
 
 // NewWithKeywords initializes a Tokenizer from a keyword classifier.
@@ -998,6 +1018,11 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 		case r >= '0' && r <= '9':
 			return t.readNumber(out, nil)
 		case r == '"' || isUnicodeQuote(r):
+			if r == '"' && t.bigQueryLexing() {
+				// BigQuery has no double-quoted identifiers: "..." is a
+				// string literal (backticks quote names).
+				return t.readQuotedString(out, '"')
+			}
 			return t.readQuotedIdentifier(out)
 		case r == '`':
 			// MySQL-style backtick identifier
@@ -1007,7 +1032,7 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 		}
 
 		// Comments: "--" (and MySQL/MariaDB "#") to end of line, "/*" to "*/".
-		if r == '#' && (t.dialect == keywords.DialectMySQL || t.dialect == keywords.DialectMariaDB) {
+		if r == '#' && (t.dialect == keywords.DialectMySQL || t.dialect == keywords.DialectMariaDB || t.bigQueryLexing()) {
 			if err := t.skipLineComment(1); err != nil {
 				return err
 			}
@@ -1309,6 +1334,15 @@ func (t *Tokenizer) readIdentifier(out *models.Token) error {
 		t.pos.Index < len(t.input) && t.input[t.pos.Index] == '\'' {
 		if tok, ok, err := t.readNationalAltQuotedString(); ok || err != nil {
 			return storeToken(out, tok, err)
+		}
+	}
+
+	// BigQuery r'..', b'..', rb'..' (see bigquery_strings.go).
+	if len(ident) <= 2 && t.bigQueryLexing() && t.pos.Index < len(t.input) {
+		if c := t.input[t.pos.Index]; c == '\'' || c == '"' {
+			if kind := bigQueryStringPrefix(ident); kind != 0 {
+				return t.readBigQueryPrefixedString(out, kind)
+			}
 		}
 	}
 
@@ -1893,7 +1927,7 @@ func (t *Tokenizer) readQuotedString(out *models.Token, quote rune) error {
 	if v, p, ok := t.scanQuotedStringFast(quote, originalQuote == quote); ok {
 		t.pos = p
 		return setToken(out, models.Token{
-			Type:  quotedStringType(originalQuote),
+			Type:  t.quotedStringTokenType(originalQuote),
 			Value: v,
 			Quote: originalQuote,
 		})
@@ -2001,7 +2035,7 @@ func (t *Tokenizer) readQuotedStringSlow(startPos Position, originalQuote, quote
 			t.pos.Column++
 
 			return models.Token{
-				Type:  quotedStringType(originalQuote),
+				Type:  t.quotedStringTokenType(originalQuote),
 				Value: buf.String(),
 				Quote: originalQuote,
 			}, nil
@@ -2124,6 +2158,10 @@ func (t *Tokenizer) scanTripleQuotedFast(quote rune) (string, Position, bool) {
 		if r == utf8.RuneError && size == 1 {
 			return "", p, false
 		}
+		if r == '\\' && t.backslashEscapes() && !t.legacyBigQuery {
+			// An escape (\n, \', \\) is decoded by the slow reader.
+			return "", p, false
+		}
 		p.Index += size
 		if r == '\n' {
 			p.Line++
@@ -2158,6 +2196,16 @@ func (t *Tokenizer) readTripleQuotedStringSlow(startPos Position, quote rune) (m
 
 		// Handle regular characters
 		r, size := utf8.DecodeRune(t.input[t.pos.Index:])
+		if r == '\\' && t.backslashEscapes() && !t.legacyBigQuery {
+			if err := t.handleEscapeSequence(buf); err != nil {
+				return models.Token{}, errors.InvalidSyntaxError(
+					fmt.Sprintf("invalid escape sequence: %v", err),
+					t.getCurrentPosition(),
+					t.src,
+				)
+			}
+			continue
+		}
 		if r == '\n' {
 			buf.WriteRune(r)
 			t.pos.Index += size
@@ -2849,7 +2897,8 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		// operator lookahead below.
 		if t.dialect == keywords.DialectMySQL ||
 			t.dialect == keywords.DialectMariaDB ||
-			t.dialect == keywords.DialectSQLite {
+			t.dialect == keywords.DialectSQLite ||
+			t.bigQueryLexing() {
 			// SQLite also numbers its parameters: ?1, ?2.
 			if t.dialect == keywords.DialectSQLite {
 				for t.pos.Index < len(t.input) && t.input[t.pos.Index] >= '0' && t.input[t.pos.Index] <= '9' {

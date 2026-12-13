@@ -914,7 +914,14 @@ func (p *Parser) needsSpaceBefore(a, b *models.TokenWithSpan) bool {
 func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan) {
 	t := tok.Token
 	switch t.Type {
-	case models.TokenTypeString, models.TokenTypeSingleQuotedString:
+	case models.TokenTypeSingleQuotedString:
+		if intro := bigQueryStringIntroducer(t.Quote); intro != "" {
+			writeBigQueryStringToken(sb, t.Value, intro)
+			return
+		}
+		p.writeQuotedLiteral(sb, tok, "")
+		return
+	case models.TokenTypeString:
 		p.writeQuotedLiteral(sb, tok, "")
 		return
 	case models.TokenTypeNationalStringLiteral:
@@ -932,15 +939,10 @@ func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan
 	case models.TokenTypeByteStringLiteral:
 		p.writeQuotedLiteral(sb, tok, "B")
 		return
-	case models.TokenTypeTripleSingleQuotedString:
-		sb.WriteString("'''")
-		sb.WriteString(t.Value)
-		sb.WriteString("'''")
-		return
-	case models.TokenTypeTripleDoubleQuotedString:
-		sb.WriteString(`"""`)
-		sb.WriteString(t.Value)
-		sb.WriteString(`"""`)
+	case models.TokenTypeTripleSingleQuotedString, models.TokenTypeTripleDoubleQuotedString:
+		// The tokenizer decoded the escapes of a BigQuery triple-quoted
+		// string; write it as an ordinary string with the same value.
+		writeBigQueryStringToken(sb, t.Value, "")
 		return
 	case models.TokenTypeDollarQuotedString:
 		tag := "$$"
@@ -974,6 +976,18 @@ func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan
 		return
 	}
 	sb.WriteString(t.Value)
+}
+
+// writeBigQueryStringToken writes the BigQuery string token with the decoded
+// value v and literal prefix prefix ("", "r", "b" or "rb") the way a string
+// literal expression is written.
+func writeBigQueryStringToken(sb *strings.Builder, v, prefix string) {
+	lit := &ast.LiteralValue{Value: v, Type: "string"}
+	lit.SetBackslashQuote(true)
+	if prefix != "" {
+		lit.EnsureExtras().Prefix = prefix
+	}
+	sb.WriteString(lit.SQL())
 }
 
 // writeDelimited writes v between open and close, doubling close inside.

@@ -663,6 +663,8 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 	}
 	if c.Try {
 		buf.WriteString("TRY_CAST(")
+	} else if c.Safe {
+		buf.WriteString("SAFE_CAST(")
 	} else {
 		buf.WriteString("CAST(")
 	}
@@ -926,7 +928,14 @@ func (f *FunctionCall) writeSQL(buf *bytes.Buffer) {
 	if f == nil {
 		return
 	}
-	writeFunctionNameQ(buf, f.Name, f.NameQuote)
+	if f.Extras != nil && f.Extras.BareName && f.NameQuote == 0 && isBareNameChars(f.Name, false) {
+		buf.WriteString(f.Name)
+	} else {
+		writeFunctionNameQ(buf, f.Name, f.NameQuote)
+	}
+	if f.Extras != nil && f.Extras.TypeArgs != "" {
+		buf.WriteString(f.Extras.TypeArgs)
+	}
 	if len(f.Parameters) > 0 {
 		// ClickHouse parametric aggregates: quantile(0.5)(x).
 		// Parameters are rendered in their own parenthesis group before args.
@@ -1199,7 +1208,9 @@ func (a *ArrayConstructorExpression) writeSQL(buf *bytes.Buffer) {
 	if a.Bracket {
 		buf.WriteByte('[')
 	} else {
-		buf.WriteString("ARRAY[")
+		buf.WriteString("ARRAY")
+		buf.WriteString(a.TypeArgs)
+		buf.WriteByte('[')
 	}
 	writeExprList(buf, a.Elements)
 	buf.WriteByte(']')

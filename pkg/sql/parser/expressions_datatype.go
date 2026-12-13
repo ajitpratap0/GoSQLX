@@ -57,7 +57,7 @@ func (p *Parser) parseDataType() (string, error) {
 // type parameter error.
 func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	// Data type can be an identifier or a keyword like INT, VARCHAR, etc.
-	if !p.isIdentifier() && !p.isDataTypeKeyword() && !p.isArrayTypeName() {
+	if !p.isIdentifier() && !p.isDataTypeKeyword() && !p.isArrayTypeName() && !(p.isType(models.TokenTypeArray) && p.IsBigQuery()) {
 		return "", p.expectedError("data type")
 	}
 
@@ -68,6 +68,15 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	if isArrayName && p.dialectTyped == dialect.ClickHouse && !p.isType(models.TokenTypeLParen) {
 		// ClickHouse has no bare ARRAY type: it is Array(T).
 		return "", p.expectedError("( after Array")
+	}
+
+	// BigQuery ARRAY<T> and STRUCT<name T, ...>.
+	if p.isType(models.TokenTypeLt) && p.IsBigQuery() && (equalsUpper(first, "ARRAY") || equalsUpper(first, "STRUCT")) {
+		typeArgs, err := p.parseBigQueryTypeArgs(equalsUpper(first, "ARRAY"))
+		if err != nil {
+			return "", err
+		}
+		return first + typeArgs, nil
 	}
 
 	// Fast path: a single plain word, as in x::int or CAST(x AS text).

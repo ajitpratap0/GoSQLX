@@ -420,6 +420,19 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 
 	// Expect opening parenthesis
 	if !p.isType(models.TokenTypeLParen) {
+		// BigQuery IN UNNEST(array_expr).
+		if p.isBigQueryUnnest() {
+			ref, err := p.parsePrimaryExpression()
+			if err != nil {
+				return nil, err
+			}
+			if call, ok := ref.(*ast.FunctionCall); ok {
+				if err := p.checkBigQueryUnnest(call); err != nil {
+					return nil, err
+				}
+			}
+			return &ast.InExpression{Expr: left, List: []ast.Expression{ref}, Not: notPrefix, Bare: true, Pos: inPos}, nil
+		}
 		// SQLite also takes a table or table-valued function: a IN tbl.
 		// ClickHouse takes any single operand without parentheses: an array
 		// literal (a IN [1, 2]), a tuple function (a IN tuple(1, 2)), a query
@@ -579,7 +592,15 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 		}
 
 		// Parse first expression (index or slice start)
-		firstExpr, err := p.parseExpression()
+		var firstExpr ast.Expression
+		var err error
+		if p.isBigQuerySubscriptOffset() {
+			// BigQuery arr[OFFSET(i)], arr[ORDINAL(i)]: OFFSET is a
+			// reserved word, so it needs its own call parse.
+			firstExpr, err = p.parseBigQuerySubscriptOffset()
+		} else {
+			firstExpr, err = p.parseExpression()
+		}
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse array index/slice: %v", err),
@@ -634,6 +655,12 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 			subscriptExpr.Indices = append(subscriptExpr.Indices, firstExpr)
 			result = subscriptExpr
 		}
+	}
+
+	// BigQuery selects a field of the element, arr[OFFSET(0)].name, and may
+	// subscript again after it.
+	if p.IsBigQuery() && p.isType(models.TokenTypePeriod) {
+		return p.parseCompositeIndirection(result)
 	}
 
 	return result, nil

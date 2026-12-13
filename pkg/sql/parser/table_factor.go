@@ -432,6 +432,11 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 		p.advance() // Consume PATH
 		tableModifiers(ref).ForPath = true
 	}
+	if p.isBigQueryWithOffset(ref) {
+		if err := p.parseBigQueryWithOffset(ref); err != nil {
+			return err
+		}
+	}
 	if p.IsClickHouse() && p.isUnquotedWord("FINAL") {
 		ref.Final = true
 		p.advance()

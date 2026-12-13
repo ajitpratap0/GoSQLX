@@ -153,8 +153,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				p.exprDrop(argBase)
 				return nil, err
 			}
-			if quirky && p.isType(models.TokenTypeAs) && isXMLNamedArgFunc(funcName) {
-				// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name)
+			if quirky && p.isType(models.TokenTypeAs) && (isXMLNamedArgFunc(funcName) || p.isBigQueryStruct(funcName)) {
+				// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name) /
+				// BigQuery STRUCT(1 AS a)
 				p.advance() // Consume AS
 				if !p.isAliasAfterAS() {
 					p.exprDrop(argBase)
@@ -821,7 +822,7 @@ func isXMLNamedArgFunc(funcName string) bool {
 func hasQuirkyArgs(funcName string) bool {
 	switch len(funcName) {
 	case 6:
-		return equalsUpper(funcName, "CURSOR")
+		return equalsUpper(funcName, "CURSOR") || equalsUpper(funcName, "STRUCT")
 	case 8:
 		return equalsUpper(funcName, "MULTISET") || equalsUpper(funcName, "XMLTABLE")
 	case 9:

@@ -349,6 +349,7 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 		"Group": func(m *ast.TableModifiers) {
 			m.Group = &ast.JoinGroup{Tables: []ast.TableReference{{Name: "u"}, {Name: "v"}}}
 		},
+		"WithOffset": func(m *ast.TableModifiers) { m.WithOffset = &ast.WithOffsetClause{Alias: "o"} },
 		"WithSchema": func(m *ast.TableModifiers) {
 			m.WithSchema = []ast.OpenJSONColumn{{Name: "id", Type: "INT", Path: "$.id"}}
 		},

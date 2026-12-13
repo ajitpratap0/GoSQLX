@@ -28,6 +28,8 @@ func (p *Parser) newStringLiteral(value string) *ast.LiteralValue {
 	lit := &ast.LiteralValue{Value: value, Type: "string"}
 	if p.rawStringLiterals {
 		lit.SetRawBackslash(true)
+	} else if p.bigQueryStrings {
+		lit.SetBackslashQuote(true)
 	}
 	return lit
 }
@@ -40,7 +42,7 @@ func (p *Parser) mayStartPrefixedString() bool {
 	case models.TokenTypeIdentifier:
 		return len(tok.Value) >= 2 && tok.Value[0] == '_'
 	case models.TokenTypeSingleQuotedString:
-		return tok.Quote == 'q' || tok.Quote == 'n'
+		return tok.Quote == 'q' || tok.Quote == 'n' || bigQueryStringIntroducer(tok.Quote) != ""
 	}
 	return prefixedStringTypes.has(tok.Type)
 }
@@ -93,7 +95,12 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 		case 'n':
 			prefix = "nq"
 		default:
-			return nil, false
+			// BigQuery r'..', b'..', rb'..': marked by the introducer.
+			intro := bigQueryStringIntroducer(tok.Quote)
+			if intro == "" {
+				return nil, false
+			}
+			prefix = intro
 		}
 		p.advance()
 		lit := p.newStringLiteral(tok.Value)

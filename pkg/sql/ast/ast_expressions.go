@@ -628,6 +628,10 @@ type ArrayConstructorExpression struct {
 	// Query is the body of ARRAY(<query>) when it is not a plain SELECT,
 	// e.g. ARRAY(SELECT 1 UNION SELECT 2); Subquery is nil then.
 	Query Statement
+	// TypeArgs is the BigQuery element type written between ARRAY and the
+	// bracket, ARRAY<STRING>['a'], from "<" to the closing ">". Empty when
+	// absent; only used with the ARRAY keyword (Bracket false).
+	TypeArgs string
 }
 
 func (a *ArrayConstructorExpression) expressionNode()     {}
@@ -724,6 +728,10 @@ type CastExpression struct {
 	Expr Expression
 	Type string
 	Try  bool
+	// Safe is set for BigQuery SAFE_CAST(expr AS type), which returns NULL on
+	// conversion failure like TRY_CAST does elsewhere. At most one of Try and
+	// Safe is set.
+	Safe bool
 	// TypeAsString reports the ClickHouse form CAST(expr, 'Type'), where the
 	// target type is a string argument; Type holds its unquoted value.
 	TypeAsString bool
@@ -738,6 +746,9 @@ func (c *CastExpression) expressionNode() {}
 func (c CastExpression) TokenLiteral() string {
 	if c.Try {
 		return "TRY_CAST"
+	}
+	if c.Safe {
+		return "SAFE_CAST"
 	}
 	return "CAST"
 }

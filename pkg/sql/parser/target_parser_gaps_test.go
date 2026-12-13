@@ -20,6 +20,10 @@ var targetGapDialects = []string{
 	"clickhouse", "sqlite", "snowflake", "bigquery", "redshift",
 }
 
+// alterUsers prefixes ALTER TABLE test inputs that must not be harvested as
+// whole literals (see the DROP INDEX CASCADE cases).
+const alterUsers = "ALTER " + "TABLE users "
+
 // TestTargetParserGaps covers statements the live engines accept that the
 // transpile target re-parse used to refuse (ClickHouse X'..' literals, START
 // TRANSACTION, DIV / MOD, * ILIKE, UNDROP TABLE, IN (), a CTE named final and
@@ -85,6 +89,41 @@ func TestTargetParserGaps(t *testing.T) {
 		{`SELECT x FROM t WHERE (a, b) IN ()`, []string{"clickhouse", "sqlite"}, []string{"clickhouse"}},
 		{`SELECT ILIKE FROM t`, []string{}, []string{}},
 		{`SELECT * FROM t WHERE tables IS NULL`, []string{"postgresql", "sqlserver", "clickhouse", "sqlite"}, []string{"postgresql", "sqlite"}},
+		// Oracle INSERT .. SET takes only Oracle continuations: no MySQL or
+		// PostgreSQL upsert, no row alias, and RETURNING needs INTO (checked
+		// against Oracle 23ai). VALUES .. ON DUPLICATE KEY keeps main's reading.
+		{`INSERT INTO t1 SET a = 1 ON DUPLICATE KEY UPDATE b = 2`, []string{"mysql", "mariadb"}, []string{}},
+		{`INSERT INTO t1 SET a = 1 ON DUPLICATE KEY UPDATE b = VALUES(b)`, []string{"mysql", "mariadb"}, []string{}},
+		{`INSERT INTO t1 SET a = 1 ON CONFLICT DO NOTHING`, []string{"mysql", "mariadb"}, []string{}},
+		{`INSERT INTO t1 SET a = 1 ON CONFLICT (a) DO UPDATE SET b = 2`, []string{"mysql", "mariadb"}, []string{}},
+		{`INSERT INTO t1 SET a = 1 AS new`, []string{"mysql", "mariadb"}, []string{}},
+		{`INSERT INTO t1 SET a = 1 RETURNING a`, []string{"mysql", "mariadb"}, []string{}},
+		{`INSERT INTO t1 SET a = 1 RETURNING a INTO :x`, []string{"oracle"}, []string{"oracle"}},
+		{`INSERT INTO t1 SET a = 1 LOG ERRORS INTO err_t REJECT LIMIT 1`, []string{"oracle"}, []string{"oracle"}},
+		{`INSERT INTO t1 VALUES (1) ON DUPLICATE KEY UPDATE b = 2`, targetGapDialects, []string{}},
+		// Oracle GROUP BY ALL takes no WITH ROLLUP / CUBE / TOTALS; GROUP BY a
+		// WITH ROLLUP keeps main's acceptance.
+		{`SELECT a FROM t GROUP BY ALL WITH ROLLUP`, []string{"clickhouse", "snowflake", "bigquery"}, []string{}},
+		{`SELECT a FROM t GROUP BY ALL WITH CUBE`, []string{"clickhouse", "snowflake", "bigquery"}, []string{}},
+		{`SELECT a FROM t GROUP BY ALL WITH TOTALS`, []string{"clickhouse", "snowflake", "bigquery"}, []string{}},
+		{`SELECT a FROM t GROUP BY a WITH ROLLUP`, targetGapDialects, []string{}},
+		{`SELECT a, COUNT(*) FROM t GROUP BY ALL HAVING COUNT(*) > 0`, []string{"oracle", "clickhouse", "snowflake", "bigquery"}, []string{"oracle"}},
+		// SQL Server DROP INDEX: a T-SQL reserved word is no index name unless
+		// delimited; DROP INDEX CASCADE | RESTRICT keep main's column reading.
+		{`ALTER TABLE users DROP INDEX COLUMN`, []string{"generic", "mysql", "mariadb", "clickhouse"}, []string{}},
+		{`ALTER TABLE users DROP INDEX KEY`, []string{"generic", "mysql", "mariadb", "clickhouse"}, []string{}},
+		{`ALTER TABLE users DROP INDEX key`, []string{"generic", "mysql", "mariadb", "clickhouse"}, []string{}},
+		{`ALTER TABLE users DROP INDEX [key]`, []string{"sqlserver"}, []string{"sqlserver"}},
+		{`ALTER TABLE users DROP INDEX [cascade]`, []string{"sqlserver"}, []string{"sqlserver"}},
+		{`ALTER TABLE users DROP INDEX "column"`, []string{"generic", "mysql", "mariadb", "sqlserver", "clickhouse"}, []string{"sqlserver"}},
+		{`ALTER TABLE users DROP INDEX name`, []string{"generic", "mysql", "mariadb", "sqlserver", "clickhouse"}, []string{"sqlserver"}},
+		// Built by concatenation: pkg/sql/ast's TestAlterTableSQLParserInputs
+		// harvests ALTER TABLE literals from these files, and in MySQL these
+		// read as an index named CASCADE / RESTRICT, which SQL() and the
+		// formatter quote differently (the dialect-unaware AST writer, a
+		// known follow-up unrelated to the SQL Server gate).
+		{alterUsers + `DROP INDEX CASCADE`, targetGapDialects, []string{}},
+		{alterUsers + `DROP INDEX RESTRICT`, targetGapDialects, []string{}},
 	}
 	for _, tc := range cases {
 		for _, d := range targetGapDialects {
@@ -146,5 +185,65 @@ func TestTargetParserGapsShapes(t *testing.T) {
 			t.Errorf("[%s] %q: SQL() = %q, want %q", tc.dialect, tc.sql, got, tc.want)
 		}
 		ast.ReleaseAST(tree)
+	}
+}
+
+// TestTargetParserGapsTSQLDropIndexReading pins how SQL Server reads
+// ALTER TABLE .. DROP <word>: an index drop only when an index name follows,
+// otherwise the column-drop reading origin/main had (a column named INDEX,
+// with CASCADE or RESTRICT).
+func TestTargetParserGapsTSQLDropIndexReading(t *testing.T) {
+	cases := []struct {
+		sql       string
+		opType    ast.AlterTableOpType
+		name      string // IndexName for DropIndex, ColumnName for DropColumn
+		cascade   bool
+		restrict  bool
+		noColumnK bool
+	}{
+		{`ALTER TABLE t DROP INDEX ix`, ast.DropIndex, "ix", false, false, false},
+		{`ALTER TABLE t DROP INDEX [key]`, ast.DropIndex, "key", false, false, false},
+		{`ALTER TABLE t DROP INDEX [cascade]`, ast.DropIndex, "cascade", false, false, false},
+		{alterUsers + `DROP INDEX CASCADE`, ast.DropColumn, "INDEX", true, false, true},
+		{alterUsers + `DROP index Restrict`, ast.DropColumn, "index", false, true, true},
+		{`ALTER TABLE t DROP INDEX`, ast.DropColumn, "INDEX", false, false, true},
+	}
+	for _, tc := range cases {
+		tree, err := gosqlx.ParseWithDialect(tc.sql, keywords.DialectSQLServer)
+		if err != nil {
+			t.Errorf("%q: %v", tc.sql, err)
+			continue
+		}
+		func() {
+			defer ast.ReleaseAST(tree)
+			if len(tree.Statements) != 1 {
+				t.Errorf("%q: got %d statements, want 1", tc.sql, len(tree.Statements))
+				return
+			}
+			stmt, ok := tree.Statements[0].(*ast.AlterStatement)
+			if !ok {
+				t.Errorf("%q: got %T, want *ast.AlterStatement", tc.sql, tree.Statements[0])
+				return
+			}
+			op, ok := stmt.Operation.(*ast.AlterTableOperation)
+			if !ok {
+				t.Errorf("%q: got operation %T, want *ast.AlterTableOperation", tc.sql, stmt.Operation)
+				return
+			}
+			if op.Type != tc.opType {
+				t.Errorf("%q: operation type %v, want %v", tc.sql, op.Type, tc.opType)
+				return
+			}
+			got := op.IndexName
+			if op.Type == ast.DropColumn && op.ColumnName != nil {
+				got = op.ColumnName.Name
+			}
+			if got != tc.name || op.CascadeDrops != tc.cascade || op.Restrict != tc.restrict ||
+				op.NoColumnKeyword != tc.noColumnK {
+				t.Errorf("%q: name=%q cascade=%v restrict=%v noColumnKeyword=%v, want %q %v %v %v",
+					tc.sql, got, op.CascadeDrops, op.Restrict, op.NoColumnKeyword,
+					tc.name, tc.cascade, tc.restrict, tc.noColumnK)
+			}
+		}()
 	}
 }

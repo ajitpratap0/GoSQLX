@@ -527,10 +527,12 @@ func (p *Parser) parseAlterDrop(op *ast.AlterTableOperation) (*ast.AlterTableOpe
 			return p.parseAlterGeneric(op, "DROP")
 		}
 	case "INDEX", "KEY":
-		// SQL Server: DROP INDEX name (no IF EXISTS). A bare DROP INDEX stays
-		// the column-drop reading it had before.
+		// SQL Server: DROP INDEX name (no IF EXISTS). The name is a regular
+		// or delimited identifier, never a reserved word; a bare DROP INDEX
+		// and DROP INDEX CASCADE | RESTRICT keep the column-drop reading they
+		// had before.
 		tsqlIndex := word == "INDEX" && p.alterDialect(dialectSQLServer) &&
-			p.isNamePartAt(p.currentPos+1) && p.utilityWord(p.currentPos+1) != "IF"
+			p.isTSQLIndexNameAt(p.currentPos+1)
 		if tsqlIndex || p.alterDialect(dialectMySQLFamily, dialectClickHouse) {
 			p.advance()
 			op.Type = ast.DropIndex
@@ -554,6 +556,72 @@ func (p *Parser) parseAlterDrop(op *ast.AlterTableOperation) (*ast.AlterTableOpe
 	// DROP name / DROP IF EXISTS name: a column without the COLUMN keyword.
 	op.NoColumnKeyword = true
 	return p.parseAlterDropColumn(op)
+}
+
+// isTSQLIndexNameAt reports whether token i can be the index name of a SQL
+// Server ALTER TABLE ... DROP INDEX name: a delimited identifier, or a bare
+// word that is not a T-SQL reserved keyword (SQL Server rejects DROP INDEX
+// KEY, DROP INDEX COLUMN and DROP INDEX IF EXISTS ix).
+func (p *Parser) isTSQLIndexNameAt(i int) bool {
+	if !p.isNamePartAt(i) {
+		return false
+	}
+	tok := &p.tokens[i]
+	if tok.Token.Quote != 0 || isQuotedSpan(tok) || tok.Token.Type == models.TokenTypeDoubleQuotedString {
+		return true
+	}
+	return !tsqlReservedWords[strings.ToUpper(tok.Token.Value)]
+}
+
+// tsqlReservedWords are the SQL Server reserved keywords that the engine
+// refuses as a bare identifier. The documented list was checked against a
+// live engine (ALTER TABLE t DROP INDEX <word>): DISK, DUMP, LOAD,
+// PRECISION, SECURITYAUDIT and WITHIN are documented but accepted there,
+// so they are not included.
+var tsqlReservedWords = map[string]bool{
+	"ADD": true, "ALL": true, "ALTER": true, "AND": true, "ANY": true, "AS": true,
+	"ASC": true, "AUTHORIZATION": true, "BACKUP": true, "BEGIN": true,
+	"BETWEEN": true, "BREAK": true, "BROWSE": true, "BULK": true, "BY": true,
+	"CASCADE": true, "CASE": true, "CHECK": true, "CHECKPOINT": true,
+	"CLOSE": true, "CLUSTERED": true, "COALESCE": true, "COLLATE": true,
+	"COLUMN": true, "COMMIT": true, "COMPUTE": true, "CONSTRAINT": true,
+	"CONTAINS": true, "CONTAINSTABLE": true, "CONTINUE": true, "CONVERT": true,
+	"CREATE": true, "CROSS": true, "CURRENT": true, "CURRENT_DATE": true,
+	"CURRENT_TIME": true, "CURRENT_TIMESTAMP": true, "CURRENT_USER": true,
+	"CURSOR": true, "DATABASE": true, "DBCC": true, "DEALLOCATE": true,
+	"DECLARE": true, "DEFAULT": true, "DELETE": true, "DENY": true, "DESC": true,
+	"DISTINCT": true, "DISTRIBUTED": true, "DOUBLE": true, "DROP": true,
+	"ELSE": true, "END": true, "ERRLVL": true, "ESCAPE": true, "EXCEPT": true,
+	"EXEC": true, "EXECUTE": true, "EXISTS": true, "EXIT": true,
+	"EXTERNAL": true, "FETCH": true, "FILE": true, "FILLFACTOR": true,
+	"FOR": true, "FOREIGN": true, "FREETEXT": true, "FREETEXTTABLE": true,
+	"FROM": true, "FULL": true, "FUNCTION": true, "GOTO": true, "GRANT": true,
+	"GROUP": true, "HAVING": true, "HOLDLOCK": true, "IDENTITY": true,
+	"IDENTITY_INSERT": true, "IDENTITYCOL": true, "IF": true, "IN": true,
+	"INDEX": true, "INNER": true, "INSERT": true, "INTERSECT": true, "INTO": true,
+	"IS": true, "JOIN": true, "KEY": true, "KILL": true, "LEFT": true,
+	"LIKE": true, "LINENO": true, "MERGE": true, "NATIONAL": true,
+	"NOCHECK": true, "NONCLUSTERED": true, "NOT": true, "NULL": true,
+	"NULLIF": true, "OF": true, "OFF": true, "OFFSETS": true, "ON": true,
+	"OPEN": true, "OPENDATASOURCE": true, "OPENQUERY": true, "OPENROWSET": true,
+	"OPENXML": true, "OPTION": true, "OR": true, "ORDER": true, "OUTER": true,
+	"OVER": true, "PERCENT": true, "PIVOT": true, "PLAN": true, "PRIMARY": true,
+	"PRINT": true, "PROC": true, "PROCEDURE": true, "PUBLIC": true,
+	"RAISERROR": true, "READ": true, "READTEXT": true, "RECONFIGURE": true,
+	"REFERENCES": true, "REPLICATION": true, "RESTORE": true, "RESTRICT": true,
+	"RETURN": true, "REVERT": true, "REVOKE": true, "RIGHT": true,
+	"ROLLBACK": true, "ROWCOUNT": true, "ROWGUIDCOL": true, "RULE": true,
+	"SAVE": true, "SCHEMA": true, "SELECT": true,
+	"SEMANTICKEYPHRASETABLE": true, "SEMANTICSIMILARITYDETAILSTABLE": true,
+	"SEMANTICSIMILARITYTABLE": true, "SESSION_USER": true, "SET": true,
+	"SETUSER": true, "SHUTDOWN": true, "SOME": true, "STATISTICS": true,
+	"SYSTEM_USER": true, "TABLE": true, "TABLESAMPLE": true, "TEXTSIZE": true,
+	"THEN": true, "TO": true, "TOP": true, "TRAN": true, "TRANSACTION": true,
+	"TRIGGER": true, "TRUNCATE": true, "TRY_CONVERT": true, "TSEQUAL": true,
+	"UNION": true, "UNIQUE": true, "UNPIVOT": true, "UPDATE": true,
+	"UPDATETEXT": true, "USE": true, "USER": true, "VALUES": true,
+	"VARYING": true, "VIEW": true, "WAITFOR": true, "WHEN": true, "WHERE": true,
+	"WHILE": true, "WITH": true, "WRITETEXT": true,
 }
 
 // parseAlterDropColumn parses [IF EXISTS] name [, name ...] [CASCADE | RESTRICT]

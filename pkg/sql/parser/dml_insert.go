@@ -256,9 +256,20 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		}
 	}
 
+	// Oracle 23ai INSERT ... SET takes only Oracle's own continuations
+	// (RETURNING ... INTO, LOG ERRORS); the MySQL and PostgreSQL upsert
+	// clauses are not part of it.
+	oracleSet := stmt.SetSyntax && p.IsOracle()
+
 	// Parse ON CONFLICT clause (PostgreSQL) or ON DUPLICATE KEY UPDATE (MySQL)
 	if p.isType(models.TokenTypeOn) {
 		next := p.peekToken().Token.Value
+		if oracleSet && (equalsUpper(next, "CONFLICT") || equalsUpper(next, "DUPLICATE")) {
+			return nil, goerrors.UnsupportedFeatureError(
+				"ON "+strings.ToUpper(next)+" after Oracle INSERT ... SET",
+				p.currentLocation(), "",
+			)
+		}
 		if equalsUpper(next, "CONFLICT") {
 			p.advance() // Consume ON
 			p.advance() // Consume CONFLICT
@@ -298,6 +309,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		}
 		if err != nil {
 			return nil, err
+		}
+		if oracleSet && len(into) == 0 {
+			// Oracle's RETURNING always names its INTO targets.
+			return nil, p.expectedError("INTO after the RETURNING list")
 		}
 	}
 

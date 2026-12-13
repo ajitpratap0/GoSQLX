@@ -73,9 +73,9 @@ Each finding has a `Pattern` that names the technique:
 
 | Pattern | What it catches |
 |---|---|
-| `TAUTOLOGY` | A constant-true condition joined by `OR`, such as `OR 1=1`, `OR 2>1`, `OR TRUE` or `OR 'a' LIKE 'a'`, or a whole `WHERE 1=1` (MEDIUM on `SELECT`). `WHERE 1=1 AND ...` and `SET c = c + 1` are not reported |
+| `TAUTOLOGY` | A constant-true condition joined by `OR`, such as `OR 1=1`, `OR 2>1`, `OR TRUE` or `OR 'a' LIKE 'a'`, or an always-true whole condition (CRITICAL on `UPDATE`/`DELETE`, MEDIUM on `SELECT`). A `SELECT ... WHERE 1=1` or `WHERE 1=1 AND ...` and `SET c = c + 1` are not reported |
 | `UNION_GENERIC`, `UNION_BASED`, `UNION_INJECTION` | `UNION SELECT` with an injection fingerprint: `NULL` padding, system catalogs or server metadata (`UNION_INJECTION`), a column-count probe or a credential column (`UNION_GENERIC`). A plain `UNION` is not reported |
-| `STACKED_QUERY` | Any statement after the first: CRITICAL for data, schema, privilege and server statements such as `; DROP TABLE users`, `; GRANT`, `; CREATE ROLE evil`, `; COPY ... TO PROGRAM`, `; PRAGMA` or `; ATTACH`, MEDIUM for others such as `; SELECT * FROM users`. `BEGIN ... END` bodies are one statement |
+| `STACKED_QUERY` | A data, schema, privilege or server statement after the first, such as `; DROP TABLE users`, `; GRANT`, `; CREATE ROLE evil`, `; COPY ... TO PROGRAM`, `; PRAGMA` or `; ATTACH` (CRITICAL). Others such as `; SELECT * FROM users` are not reported. `BEGIN ... END` bodies are one statement |
 | `COMMENT_BYPASS` | A `--`, `#` or `/* */` that cuts off the rest of a clause, or follows a quote (`WHERE id = '1'--`) |
 | `TIME_BASED` | Delay functions for blind injection: `SLEEP`, `pg_sleep`, `WAITFOR DELAY`, `BENCHMARK` |
 | `BOOLEAN_BASED` | Conditional logic used to extract data one bit at a time |
@@ -153,10 +153,10 @@ gosqlx lint --security queries/report.sql
 For a file containing `SELECT * FROM users WHERE name = 'x' OR 1=1;` and `SELECT id FROM orders WHERE total > 10 UNION SELECT username, password FROM users;`:
 
 ```text
-  [CRITICAL] queries/report.sql:1:27 - OR condition with tautology detected (e.g., OR 1=1) (TAUTOLOGY)
-  [HIGH] queries/report.sql:2:1 - UNION SELECT of a credential column detected: password (UNION_BASED)
   [CRITICAL] queries/report.sql:1:41 - Always-true condition detected (tautology): 1=1 (TAUTOLOGY)
   [HIGH] queries/report.sql:2:40 - UNION SELECT with injection fingerprint (credential column password): UNION SELECT username, password FROM users (UNION_GENERIC)
+  [CRITICAL] queries/report.sql:1:27 - OR condition with tautology detected (e.g., OR 1=1) (TAUTOLOGY)
+  [HIGH] queries/report.sql:2:46 - UNION SELECT of a credential column detected: password (UNION_BASED)
 Error: 4 security finding(s) detected
 ```
 

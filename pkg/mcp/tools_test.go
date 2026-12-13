@@ -574,7 +574,7 @@ func TestHandleExtractMetadata_AggregateFunctions(t *testing.T) {
 func TestHandleSecurityScan_TautologyAttack(t *testing.T) {
 	ctx := context.Background()
 	req := makeReq(map[string]any{
-		"sql": "SELECT * FROM users WHERE 1=1",
+		"sql": "SELECT * FROM users WHERE id = 1 OR 1=1",
 	})
 	res, err := handleSecurityScan(ctx, req)
 	if err != nil {

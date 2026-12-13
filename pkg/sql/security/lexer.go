@@ -461,25 +461,72 @@ var keywordTable = map[string]kwID{
 	"intersect": kwIntersect, "except": kwExcept, "minus": kwMinus,
 }
 
+// kwEntry is one keyword in keywordIndex.
+type kwEntry struct {
+	word string
+	id   kwID
+}
+
+// keywordIndex buckets keywordTable by length and first letter, so the lexer
+// finds a keyword with a few byte comparisons instead of a map lookup.
+var keywordIndex = func() (idx [12][26][]kwEntry) {
+	for w, id := range keywordTable {
+		b := &idx[len(w)][w[0]-'a']
+		*b = append(*b, kwEntry{w, id})
+	}
+	return idx
+}()
+
 // keywordID returns the keyword for the identifier w, ignoring ASCII case.
 func keywordID(w string) kwID {
 	if len(w) < 2 || len(w) > 11 {
 		return kwNone
 	}
-	var buf [11]byte
+	c := w[0] | 0x20
+	if c < 'a' || c > 'z' {
+		if w[0] >= 0x80 {
+			return keywordIDFold(w)
+		}
+		return kwNone
+	}
+	for _, e := range keywordIndex[len(w)][c-'a'] {
+		if equalFoldLower(w, e.word) {
+			return e.id
+		}
+	}
+	for i := 1; i < len(w); i++ {
+		if w[i] >= 0x80 {
+			return keywordIDFold(w)
+		}
+	}
+	return kwNone
+}
+
+// keywordIDFold handles a word with non-ASCII bytes: only the letters that
+// fold to ASCII (U+017F, U+212A) can still spell a keyword.
+func keywordIDFold(w string) kwID {
+	if f := asciiFold(w); isASCII(f) && f != w {
+		return keywordID(f)
+	}
+	return kwNone
+}
+
+// equalFoldLower reports whether w equals the lower-case ASCII word kw,
+// ignoring ASCII case in w. A non-ASCII byte in w never matches.
+func equalFoldLower(w, kw string) bool {
+	if len(w) != len(kw) {
+		return false
+	}
 	for i := 0; i < len(w); i++ {
 		c := w[i]
 		if c >= 'A' && c <= 'Z' {
 			c += 'a' - 'A'
-		} else if c >= 0x80 {
-			if f := asciiFold(w); isASCII(f) {
-				return keywordID(f)
-			}
-			return kwNone
 		}
-		buf[i] = c
+		if c != kw[i] {
+			return false
+		}
 	}
-	return keywordTable[string(buf[:len(w)])]
+	return true
 }
 
 // asciiFold lowercases w and maps the non-ASCII letters that fold to ASCII

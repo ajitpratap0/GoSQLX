@@ -199,6 +199,7 @@ func TestDataTypes_SQLServerStaticMemberReceiver(t *testing.T) {
 		{"SELECT dbo.MyType::Parse('x')", true},
 		{"SELECT [dbo].[MyType]::Parse('x')", true},
 		{"SELECT [dbo].MyType::Parse('x')", true},
+		{"SELECT dbo.x::Foo(-1) FROM dbo", true},
 		{"SELECT x::Foo(1) FROM t", false},
 		{"SELECT [x]::Foo(1) FROM t", false},
 		{"SELECT t.x::Foo(1) FROM t", false},

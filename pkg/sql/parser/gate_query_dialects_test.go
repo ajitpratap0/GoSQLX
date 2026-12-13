@@ -127,6 +127,11 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT [dbo].[MyType]::Parse('x')`, "....O......", "..........."},
 		{`SELECT [dbo].[MyType]::Parse('x').ToString()`, "....O......", "..........."},
 		{`SELECT geography::Point(1, 2, 4326).STAsText()`, "....O......", "..........."},
+		// A dbo or sys prefix is read as a schema, as SQL Server itself reads
+		// every a.b:: receiver as a type, so a table or alias named dbo or sys
+		// gives a static member call (#1045 review). Only acceptance is added.
+		{`SELECT dbo.x::Foo(-1) FROM dbo`, "....O......", "..........."},
+		{`SELECT sys.x::Foo('a')`, "....O...O..", "..........."},
 		{`SELECT CAST(x AS NUMERIC(+10, 2)) FROM t`, "...........", "..........."},
 		{`SELECT CAST(x AS DECIMAL(10.5, 2)) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT * FROM t WHERE x IN (VALUES ROW(1), ROW(2))`, "..O........", "..........."},

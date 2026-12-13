@@ -107,7 +107,7 @@ func checkInlineDataComments(tree *ast.AST, comments []models.Comment) error {
 	}
 	for i, stmt := range tree.Statements {
 		ins, ok := stmt.(*ast.InsertStatement)
-		if !ok || ins.DialectExtras().InlineData == "" {
+		if !ok || insertExtras(ins).InlineData == "" {
 			continue
 		}
 		for _, c := range comments {

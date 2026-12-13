@@ -1,0 +1,6 @@
+- Keep the parser, formatter and validation error paths as fast as v1.18 after the new grammar.
+  - The parser checks a plain identifier operand against only the forms an identifier can start. It also skips the postfix-operator checks when a `,`, `)` or clause keyword follows an operand. Wide select lists parse about 6% faster than in v1.18.
+  - `Parser` is back in the 352-byte allocation class. The T-SQL block scratch is allocated only when a T-SQL block is parsed. A fresh `NewParser` allocates 128 bytes less.
+  - `SQL()` and the formatter read INSERT, SELECT, UPDATE and DELETE dialect metadata in place instead of copying it for each field. INSERT rendering is back to its v1.18 cost.
+  - `gosqlx.Validate`, `ParseWithDialect`, MCP `validate_sql` and the WASM and C bindings no longer tokenize invalid input a second time to check whether it is blank. A tokenizer error is re-checked for an earlier syntax error only when a `;` precedes it.
+  - Canonical dialect names skip case folding in `keywords.ResolveDialect` and `dialect.Parse`.

@@ -41,7 +41,7 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 	// outermost block ends, so top-level statement boundaries do not move.
 	// It runs once, here: the blocks nested in it end where the typed parse
 	// finds their END, and share the text and matching ENDs found below.
-	outermost := !p.tsqlNest.active
+	outermost := !p.tsqlNestActive()
 	var legacyEnd int
 	var scanErr error
 	if outermost {

@@ -43,3 +43,24 @@ func TestOnlyTerminators(t *testing.T) {
 		tokenizer.PutTokenizer(tkz)
 	}
 }
+
+// TestHoldsNoStatementsScreen checks that the startsWithWord screen only
+// short-cuts inputs the tokenizer also finds statements in.
+func TestHoldsNoStatementsScreen(t *testing.T) {
+	inputs := []string{
+		"SELECT 1", "  select", ";;x", "\n\tGO", "go;", "_a", "1", "9 ;",
+		"SELECT a FROM t WHERE s = 'unterminated", "DELIMITER //", "x\u00a0",
+		"", " ", ";", "-- c", "/* c */", "/*! SET x=1 */;", "#c", "\xef\xbb\xbfSELECT 1", "'", "\"",
+	}
+	for _, d := range []keywords.SQLDialect{"", keywords.DialectMySQL, keywords.DialectSQLServer, keywords.DialectOracle, keywords.DialectPostgreSQL} {
+		for _, sql := range inputs {
+			slow := tokenizesToNoStatements(sql, d)
+			if startsWithWord(sql) && slow {
+				t.Errorf("%s %q: screen says statements, tokenizer says none", d, sql)
+			}
+			if got := HoldsNoStatements(sql, d); got != slow {
+				t.Errorf("%s %q: HoldsNoStatements = %v, tokenizer = %v", d, sql, got, slow)
+			}
+		}
+	}
+}

@@ -151,6 +151,11 @@ func Parse(s string) Dialect {
 	if s == "" {
 		return Unknown
 	}
+	// A canonical name as written (the common case: callers pass the
+	// constants) needs no case folding or trimming.
+	if d := Dialect(s); d.IsValid() {
+		return d
+	}
 	n := strings.ToLower(strings.TrimSpace(s))
 	switch n {
 	case "postgresql":

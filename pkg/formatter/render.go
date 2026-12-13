@@ -429,7 +429,7 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 
 	if len(s.OrderBy) > 0 {
 		sb.WriteString(f.clauseSep())
-		if s.DialectExtras().OrderSiblings {
+		if selectExtras(s).OrderSiblings {
 			sb.WriteString(f.kw("ORDER SIBLINGS BY"))
 		} else {
 			sb.WriteString(f.kw("ORDER BY"))
@@ -479,7 +479,7 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 	if i == nil {
 		return ""
 	}
-	if i.DialectExtras().MultiTable != nil {
+	if insertExtras(i).MultiTable != nil {
 		// Oracle INSERT ALL / FIRST: rendered on one line by the AST.
 		if opts.AddSemicolon {
 			return i.SQL() + ";"
@@ -507,7 +507,7 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 	}
 
 	if !setForm {
-		writeDMLOutput(sb, f, i.Output, i.DialectExtras().OutputInto)
+		writeDMLOutput(sb, f, i.Output, insertExtras(i).OutputInto)
 		writeInsertBeforeSource(sb, f, i)
 	}
 
@@ -520,7 +520,7 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 			sets[k] = ast.ColumnRefSQL(col) + " = " + f.exprSQL(i.Values[0][k])
 		}
 		sb.WriteString(strings.Join(sets, ", "))
-	} else if exec := i.DialectExtras().Exec; exec != nil {
+	} else if exec := insertExtras(i).Exec; exec != nil {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw(exec.Keyword))
 		sb.WriteString(strings.TrimPrefix(exec.SQL(), exec.Keyword))
@@ -532,7 +532,7 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.kw("VALUES"))
 		sb.WriteString(" ")
 		rowOpen := "("
-		if i.DialectExtras().ValuesRow {
+		if insertExtras(i).ValuesRow {
 			rowOpen = f.kw("ROW") + "("
 		}
 		rows := make([]string, len(i.Values))
@@ -586,7 +586,7 @@ func renderUpdate(u *ast.UpdateStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.clauseSep())
 	}
 
-	x := u.DialectExtras()
+	x := dmlExtras(u.Extras)
 	sb.WriteString(f.kw("UPDATE"))
 	sb.WriteString(" ")
 	writeDMLModifiers(sb, f, x.Modifiers)
@@ -646,7 +646,7 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.clauseSep())
 	}
 
-	x := d.DialectExtras()
+	x := dmlExtras(d.Extras)
 	sb.WriteString(f.kw("DELETE"))
 	sb.WriteString(" ")
 	writeDMLModifiers(sb, f, x.Modifiers)

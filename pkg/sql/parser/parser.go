@@ -160,7 +160,9 @@ func (p *Parser) Reset() {
 		p.tokenBuf = p.tokenBuf[:0]
 	}
 	p.resetScratch()
-	p.tsqlNest.reset()
+	if p.tsqlNest != nil {
+		p.tsqlNest.reset()
+	}
 	p.currentPos = 0
 	p.implicitEnd = 0
 	p.viewEnd, p.viewEndLine = 0, 0
@@ -378,19 +380,7 @@ func (p *Parser) Dialect() string {
 // For dialect-aware parsing or strict mode, use NewParser with options, or call
 // ApplyOptions on a pooled instance before parsing.
 type Parser struct {
-	// freeFormType is set by parseColumnType when a SQLite type used free-form
-	// type words (a INTEGER name TEXT).
-	freeFormType bool
-	// typeNameKeyword is set by parseDataTypeHint when the type name it parsed
-	// was a built-in data type keyword.
-	typeNameKeyword bool
-	// pooledDraws counts the nodes this parse drew from the ast pools
-	// (ast.Get*/ast.New* other than NewAST). The parser reports it to
-	// ast.ReleaseAST through astrelease.MarkParserBuilt: a tree with no
-	// pooled draws is released in O(1). Every such draw site must call
-	// notePooledDraw (TestReleaseDrawnPolicy_ParserCountsDraws enforces it).
-	pooledDraws int
-	tokens      []models.TokenWithSpan
+	tokens []models.TokenWithSpan
 	// tokenBuf is parser-owned scratch holding the preprocessed token stream
 	// (see preprocess). It is reused across parses and never exposed to
 	// callers. INVARIANT: tokenBuf[len:cap] is always zeroed.
@@ -404,7 +394,6 @@ type Parser struct {
 	currentToken *models.TokenWithSpan
 	depth        int             // Current recursion depth
 	ctx          context.Context // Optional context for cancellation support
-	strict       bool            // Strict mode rejects empty statements
 	// dialect holds the SQL dialect for dialect-aware parsing as a raw
 	// string (default: "" which the string-returning Dialect() method
 	// reports as "postgresql" for v1.x backward compatibility).
@@ -453,13 +442,35 @@ type Parser struct {
 	// bigQueryStrings is set for the BigQuery dialect, whose string literals
 	// are written back with \' for a quote.
 	bigQueryStrings bool
-	// lostDelimiter is the first position noted by noteLostDelimiter for the
-	// tree being built; the tree takes it over when parsing ends.
-	lostDelimiter    models.Location
+	strict          bool // Strict mode rejects empty statements
+	// freeFormType is set by parseColumnType when a SQLite type used free-form
+	// type words (a INTEGER name TEXT).
+	freeFormType bool
+	// typeNameKeyword is set by parseDataTypeHint when the type name it parsed
+	// was a built-in data type keyword.
+	typeNameKeyword  bool
 	hasLostDelimiter bool
 	// stableNames selects the name-mark rules fingerprints were stored with
 	// (see WithStableNameMarks).
 	stableNames bool
+	// The flags above are grouped after capabilitiesCache (a struct of
+	// bools) so they share its last word: Parser stays in the 352-byte size
+	// class that NewParser allocates.
+	// lostDelimiter is the first position noted by noteLostDelimiter for the
+	// tree being built; the tree takes it over when parsing ends.
+	lostDelimiter models.Location
+	// pooledDraws counts the nodes this parse drew from the ast pools
+	// (ast.Get*/ast.New* other than NewAST). The parser reports it to
+	// ast.ReleaseAST through astrelease.MarkParserBuilt: a tree with no
+	// pooled draws is released in O(1). Every such draw site must call
+	// notePooledDraw (TestReleaseDrawnPolicy_ParserCountsDraws enforces it).
+	// It is an int32 paired with openBlockWork to keep Parser small.
+	pooledDraws int32
+	// openBlockWork counts the tokens that block-tracking statement scans
+	// examined before running into the end of the input inside an unclosed
+	// block. It bounds that wasted work (see utilityStatementEnd); it
+	// saturates at math.MaxInt32.
+	openBlockWork int32
 	// implicitEnd is one more than the token index at which a T-SQL utility
 	// statement ended without a ';' because the next statement began there
 	// (0: none). See utility_implicit_end.go.
@@ -471,14 +482,11 @@ type Parser struct {
 	// tsqlUnbalanced is the last error raised for an unbalanced T-SQL block
 	// (a missing or unmatched END). Block fallback never swallows it.
 	tsqlUnbalanced error
-	// openBlockWork counts the tokens that block-tracking statement scans
-	// examined before running into the end of the input inside an unclosed
-	// block. It bounds that wasted work (see utilityStatementEnd).
-	openBlockWork int
 	// tsqlNest is scratch shared by the typed T-SQL containers of one
 	// outermost block, so nesting costs time linear in the block's length
-	// (see tsqlNestState).
-	tsqlNest tsqlNestState
+	// (see tsqlNestState). It is allocated on first use and kept with the
+	// pooled parser, so parsers that never meet a T-SQL block stay small.
+	tsqlNest *tsqlNestState
 	// eof is this parser's end-of-input sentinel: always the zero token. It is
 	// per parser, not a package variable, so a stray write can neither race
 	// across goroutines nor leak into other parsers. Every parse entry point,
@@ -601,7 +609,7 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 	if p.hasLostDelimiter {
 		result.NoteLostNameDelimiter(p.lostDelimiter)
 	}
-	astrelease.MarkParserBuilt(result, p.pooledDraws)
+	astrelease.MarkParserBuilt(result, int(p.pooledDraws))
 	return result, nil
 }
 
@@ -847,7 +855,7 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 	if p.hasLostDelimiter {
 		result.NoteLostNameDelimiter(p.lostDelimiter)
 	}
-	astrelease.MarkParserBuilt(result, p.pooledDraws)
+	astrelease.MarkParserBuilt(result, int(p.pooledDraws))
 	return result, nil
 }
 

@@ -28,9 +28,38 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
-// selectExtras returns a copy of the optional SELECT dialect clauses.
-func selectExtras(s *ast.SelectStatement) ast.SelectExtras {
-	return s.DialectExtras()
+// Read-only views of the optional dialect metadata. The DialectExtras
+// accessors return a copy of the whole struct, which the renderers would pay
+// once per field they read; these return the node's own metadata, or a
+// shared zero value when it has none. Never write through the result.
+var (
+	zeroSelectExtras ast.SelectExtras
+	zeroInsertExtras ast.InsertDialectFields
+	zeroDMLExtras    ast.DMLTargetFields
+)
+
+// dmlExtras returns the optional UPDATE / DELETE dialect fields, read-only.
+func dmlExtras(x *ast.DMLTargetFields) *ast.DMLTargetFields {
+	if x != nil {
+		return x
+	}
+	return &zeroDMLExtras
+}
+
+// selectExtras returns the optional SELECT dialect clauses, read-only.
+func selectExtras(s *ast.SelectStatement) *ast.SelectExtras {
+	if s.Extras != nil {
+		return s.Extras
+	}
+	return &zeroSelectExtras
+}
+
+// insertExtras returns the optional INSERT dialect fields, read-only.
+func insertExtras(i *ast.InsertStatement) *ast.InsertDialectFields {
+	if i.Extras != nil {
+		return i.Extras
+	}
+	return &zeroInsertExtras
 }
 
 // writeSelectPrologue writes the MySQL select modifiers and the TOP clause,
@@ -171,7 +200,7 @@ func arrayJoinSQL(a *ast.ArrayJoinClause, f *nodeFormatter) string {
 // groupBySQL renders the GROUP BY clause with its modifiers, or "" when the
 // statement has none.
 func groupBySQL(s *ast.SelectStatement, f *nodeFormatter) string {
-	m := s.DialectExtras().GroupByModifiers
+	m := selectExtras(s).GroupByModifiers
 	if len(s.GroupBy) == 0 && !m.All {
 		return ""
 	}
@@ -256,12 +285,12 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		switch {
 		case s.Limit != nil:
 			sb.WriteString(strconv.Itoa(*s.Limit))
-		case s.DialectExtras().LimitExpr != nil:
-			sb.WriteString(f.exprSQL(s.DialectExtras().LimitExpr))
+		case selectExtras(s).LimitExpr != nil:
+			sb.WriteString(f.exprSQL(selectExtras(s).LimitExpr))
 		default:
 			sb.WriteString(f.kw("ALL"))
 		}
-		if s.DialectExtras().LimitWithTies {
+		if selectExtras(s).LimitWithTies {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("WITH TIES"))
 		}
@@ -273,9 +302,9 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		if s.Offset != nil {
 			sb.WriteString(strconv.Itoa(*s.Offset))
 		} else {
-			sb.WriteString(f.exprSQL(s.DialectExtras().OffsetExpr))
+			sb.WriteString(f.exprSQL(selectExtras(s).OffsetExpr))
 		}
-		if s.DialectExtras().OffsetRows || s.Fetch != nil {
+		if selectExtras(s).OffsetRows || s.Fetch != nil {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw(ast.OffsetRowsKeyword(s)))
 		}
@@ -449,7 +478,7 @@ func normalizeLimitForDialect(s *ast.SelectStatement, dialect string) {
 		s.Extras = &x
 		s.Extras.LimitAll = false
 	}
-	if s.Limit == nil && s.DialectExtras().LimitExpr == nil {
+	if s.Limit == nil && selectExtras(s).LimitExpr == nil {
 		return
 	}
 	newFetch := func(fetchType string) *ast.FetchClause {
@@ -458,7 +487,7 @@ func normalizeLimitForDialect(s *ast.SelectStatement, dialect string) {
 			v := int64(*s.Limit)
 			fc.FetchValue = &v
 		} else {
-			fc.FetchExpr = s.DialectExtras().LimitExpr
+			fc.FetchExpr = selectExtras(s).LimitExpr
 		}
 		return fc
 	}
@@ -476,7 +505,7 @@ func normalizeLimitForDialect(s *ast.SelectStatement, dialect string) {
 			v := int64(*s.Offset)
 			fc.OffsetValue = &v
 			s.Offset = nil
-		case s.DialectExtras().OffsetExpr == nil && defaultZero:
+		case selectExtras(s).OffsetExpr == nil && defaultZero:
 			var zero int64
 			fc.OffsetValue = &zero
 		}
@@ -494,7 +523,7 @@ func normalizeLimitForDialect(s *ast.SelectStatement, dialect string) {
 			moveOffset(s.Fetch, true)
 		} else {
 			// Simple TOP N
-			var count ast.Expression = s.DialectExtras().LimitExpr
+			var count ast.Expression = selectExtras(s).LimitExpr
 			if s.Limit != nil {
 				count = &ast.LiteralValue{Value: *s.Limit, Type: "int"}
 			}

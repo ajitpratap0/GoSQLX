@@ -586,8 +586,8 @@ func (b BinaryExpression) Children() []Node {
 	if b.Right != nil {
 		nodes = append(nodes, b.Right)
 	}
-	if b.DialectExtras().Escape != nil {
-		nodes = append(nodes, b.DialectExtras().Escape)
+	if b.extrasRO().Escape != nil {
+		nodes = append(nodes, b.extrasRO().Escape)
 	}
 	return nodes
 }

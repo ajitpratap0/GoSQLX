@@ -186,7 +186,10 @@ func (p *Parser) zoneLiteralHead() bool {
 	default:
 		return false
 	}
-	if p.currentToken.Token.Quote != 0 || !isTypedLiteralType(p.currentToken.Token.Value) ||
+	// TIME and TIMESTAMP start with T, whose only case-fold partner is t:
+	// a byte test turns other words away before the EqualFold calls.
+	if p.currentToken.Token.Value[0]|0x20 != 't' ||
+		p.currentToken.Token.Quote != 0 || !isTypedLiteralType(p.currentToken.Token.Value) ||
 		strings.EqualFold(p.currentToken.Token.Value, "DATE") {
 		return false
 	}

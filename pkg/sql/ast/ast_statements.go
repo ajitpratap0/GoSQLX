@@ -390,7 +390,7 @@ func (i InsertStatement) Children() []Node {
 	if i.OnDuplicateKey != nil {
 		children = append(children, i.OnDuplicateKey)
 	}
-	return i.DialectExtras().insertDialectChildren(children)
+	return i.extrasRO().insertDialectChildren(children)
 }
 
 // Values represents VALUES clause

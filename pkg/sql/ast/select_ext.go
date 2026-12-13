@@ -69,15 +69,6 @@ type SelectExtras struct {
 	Procedure       *FunctionCall      // MySQL / MariaDB PROCEDURE ANALYSE(...)
 }
 
-// extras returns a copy of s.Extras, or a zero value when it is nil, so
-// renderers and walkers can read the clauses without nil checks.
-func (s *SelectStatement) extras() SelectExtras {
-	if s.Extras != nil {
-		return *s.Extras
-	}
-	return SelectExtras{}
-}
-
 // EnsureExtras returns s.Extras, allocating it first when it is nil. Use it
 // to set one of the SelectExtras clauses.
 func (s *SelectStatement) EnsureExtras() *SelectExtras {
@@ -374,18 +365,18 @@ func FormatNameText(name string) string {
 // HasLimit reports whether the statement has a LIMIT value in any form
 // (integer, expression or ALL).
 func (s *SelectStatement) HasLimit() bool {
-	return s != nil && (s.Limit != nil || s.DialectExtras().LimitExpr != nil || s.DialectExtras().LimitAll)
+	return s != nil && (s.Limit != nil || s.extrasRO().LimitExpr != nil || s.extrasRO().LimitAll)
 }
 
 // HasOffset reports whether the statement has an OFFSET value in any form.
 func (s *SelectStatement) HasOffset() bool {
-	return s != nil && (s.Offset != nil || s.DialectExtras().OffsetExpr != nil)
+	return s != nil && (s.Offset != nil || s.extrasRO().OffsetExpr != nil)
 }
 
 // appendSelectExtChildren appends the expression children of the clauses
 // declared in this file to children.
 func (s *SelectStatement) appendSelectExtChildren(children []Node) []Node {
-	x := s.extras()
+	x := s.extrasRO()
 	if x.Into != nil {
 		children = append(children, x.Into)
 	}
@@ -395,11 +386,11 @@ func (s *SelectStatement) appendSelectExtChildren(children []Node) []Node {
 	if x.LimitBy != nil {
 		children = append(children, x.LimitBy)
 	}
-	if s.DialectExtras().LimitExpr != nil {
-		children = append(children, s.DialectExtras().LimitExpr)
+	if s.extrasRO().LimitExpr != nil {
+		children = append(children, s.extrasRO().LimitExpr)
 	}
-	if s.DialectExtras().OffsetExpr != nil {
-		children = append(children, s.DialectExtras().OffsetExpr)
+	if s.extrasRO().OffsetExpr != nil {
+		children = append(children, s.extrasRO().OffsetExpr)
 	}
 	if x.RowsExamined != nil {
 		children = append(children, x.RowsExamined)
@@ -611,7 +602,7 @@ func writeIntoFileOptions(buf *bytes.Buffer, clause string, opts []IntoFileOptio
 
 // writeGroupBy writes the GROUP BY clause including its modifiers.
 func writeGroupBy(buf *bytes.Buffer, s *SelectStatement) {
-	m := s.DialectExtras().GroupByModifiers
+	m := s.extrasRO().GroupByModifiers
 	if len(s.GroupBy) == 0 && !m.All {
 		return
 	}
@@ -640,8 +631,8 @@ func writeLimitValue(buf *bytes.Buffer, s *SelectStatement) {
 	switch {
 	case s.Limit != nil:
 		writeInt(buf, int64(*s.Limit))
-	case s.DialectExtras().LimitExpr != nil:
-		writeExpr(buf, s.DialectExtras().LimitExpr)
+	case s.extrasRO().LimitExpr != nil:
+		writeExpr(buf, s.extrasRO().LimitExpr)
 	default:
 		buf.WriteString("ALL")
 	}
@@ -653,14 +644,14 @@ func writeOffsetValue(buf *bytes.Buffer, s *SelectStatement) {
 		writeInt(buf, int64(*s.Offset))
 		return
 	}
-	writeExpr(buf, s.DialectExtras().OffsetExpr)
+	writeExpr(buf, s.extrasRO().OffsetExpr)
 }
 
 // writeLimitOffset writes the LIMIT BY, LIMIT and OFFSET clauses. OFFSET
 // keeps ROWS when it was written or when FETCH follows (OFFSET n ROWS FETCH
 // ... is required by SQL Server, Oracle and MariaDB).
 func writeLimitOffset(buf *bytes.Buffer, s *SelectStatement) {
-	if lb := s.extras().LimitBy; lb != nil && lb.Count != nil && len(lb.Exprs) > 0 {
+	if lb := s.extrasRO().LimitBy; lb != nil && lb.Count != nil && len(lb.Exprs) > 0 {
 		buf.WriteString(" LIMIT ")
 		writeExpr(buf, lb.Count)
 		if lb.Offset != nil {
@@ -673,14 +664,14 @@ func writeLimitOffset(buf *bytes.Buffer, s *SelectStatement) {
 	if s.HasLimit() {
 		buf.WriteString(" LIMIT ")
 		writeLimitValue(buf, s)
-		if s.DialectExtras().LimitWithTies {
+		if s.extrasRO().LimitWithTies {
 			buf.WriteString(" WITH TIES")
 		}
 	}
 	if s.HasOffset() {
 		buf.WriteString(" OFFSET ")
 		writeOffsetValue(buf, s)
-		if s.DialectExtras().OffsetRows || s.Fetch != nil {
+		if s.extrasRO().OffsetRows || s.Fetch != nil {
 			buf.WriteByte(' ')
 			buf.WriteString(OffsetRowsKeyword(s))
 		}

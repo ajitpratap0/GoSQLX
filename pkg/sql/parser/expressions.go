@@ -364,6 +364,11 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
+	// No suffix below starts at an operand end (a ",", FROM, ")" ...): skip
+	// the probes, which every select item and argument would otherwise pay.
+	if p.atOperandEnd() {
+		return left, nil
+	}
 
 	// Member access on a call result: tuple(1, 2).1, value(p).name,
 	// @x.value('/a', 'int').
@@ -387,9 +392,10 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 	// Postfix :: casts bind tighter than every operator (PostgreSQL:
 	// expr::type, e.g. '123'::integer, column::text). SQL Server's
 	// type::Member(...) static call shares the token (parsePostfixCasts).
-	left, err = p.parsePostfixCasts(left)
-	if err != nil {
-		return nil, err
+	if p.isType(models.TokenTypeDoubleColon) {
+		if left, err = p.parsePostfixCasts(left); err != nil {
+			return nil, err
+		}
 	}
 
 	// A method call after a static member call: geography::Point(..).M().

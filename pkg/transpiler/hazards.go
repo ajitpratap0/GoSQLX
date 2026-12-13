@@ -1083,12 +1083,30 @@ func sqliteParamName(l *ast.LiteralValue) string {
 // renameSQLiteParams writes SQLite $name and @name as :name, the spelling
 // the target keeps (hzColonParam). SQLite reads :a, $a and @a as three
 // different parameters, so a statement that would merge two of them under
-// one name (the target compares unquoted names without case) is refused.
-// Two :name spellings are left as they were.
+// one name (the target compares unquoted names without case) is refused, and
+// so is a name Oracle cannot take as a bind name (oracleBindName). Two :name
+// spellings are left as they were.
 func (w *hazardWalk) renameSQLiteParams() {
-	first := make(map[string]string, len(w.params))
+	if len(w.params) == 0 {
+		return
+	}
+	var first map[string]string // upper-cased name -> first spelling
 	for _, p := range w.params {
 		s := sqliteParamName(p.lit)
+		if s[0] != ':' && w.to == dOracle && !oracleBindName(s[1:]) {
+			w.found = append(w.found, &UnsupportedConstructError{
+				Construct: "SQLite parameter " + s, Pos: p.pos, Target: w.to,
+				Reason: fmt.Sprintf("SQLite parameter %s would become :%s, which oracle does not accept as a bind variable name", s, s[1:]),
+				Hint:   "rename the parameter (a letter first, not a reserved word)",
+			})
+			continue
+		}
+		if len(w.params) == 1 {
+			break
+		}
+		if first == nil {
+			first = make(map[string]string, len(w.params))
+		}
 		key := strings.ToUpper(s[1:])
 		prev, seen := first[key]
 		if !seen {
@@ -1098,7 +1116,7 @@ func (w *hazardWalk) renameSQLiteParams() {
 		if prev != s && (prev[0] != ':' || s[0] != ':') {
 			w.found = append(w.found, &UnsupportedConstructError{
 				Construct: "SQLite parameters " + prev + " and " + s, Pos: p.pos, Target: w.to,
-				Reason: fmt.Sprintf("SQLite parameters %s and %s are different parameters, but %s would read both as :%s", prev, s, w.to, s[1:]),
+				Reason: fmt.Sprintf("SQLite parameters %s and %s are different parameters, but both would become :%s for %s", prev, s, s[1:], w.to),
 				Hint:   "give each parameter its own name",
 			})
 		}
@@ -1112,6 +1130,58 @@ func (w *hazardWalk) renameSQLiteParams() {
 			w.changed = true
 		}
 	}
+}
+
+// oracleReservedBindWords are the words Oracle refuses as a bare bind
+// variable name (ORA-01745). Checked against Oracle 23ai with DBMS_SQL.PARSE
+// over every keyword in V$RESERVED_WORDS: these 109 fail, all others parse.
+var oracleReservedBindWords = func() map[string]struct{} {
+	m := make(map[string]struct{}, 109)
+	for _, w := range strings.Fields(`ACCESS ADD ALL ALTER AND ANY AS ASC AUDIT
+		BETWEEN BY CHAR CHECK CLUSTER COLUMN COMMENT COMPRESS CONNECT CREATE
+		CURRENT DATE DECIMAL DEFAULT DELETE DESC DISTINCT DROP ELSE EXCEPT
+		EXCLUSIVE EXISTS FILE FLOAT FOR FROM GRANT GROUP HAVING IDENTIFIED
+		IMMEDIATE IN INCREMENT INDEX INITIAL INSERT INTEGER INTERSECT INTO IS
+		LEVEL LIKE LOCK LONG MAXEXTENTS MINUS MLSLABEL MODE MODIFY NOAUDIT
+		NOCOMPRESS NOT NOWAIT NULL NUMBER OF OFFLINE ON ONLINE OPTION OR ORDER
+		PCTFREE PRIOR PUBLIC RAW RENAME RESOURCE REVOKE ROW ROWID ROWNUM ROWS
+		SELECT SESSION SET SHARE SIZE SMALLINT START SUCCESSFUL SYNONYM SYSDATE
+		TABLE THEN TO TRIGGER UID UNION UNIQUE UPDATE USER VALIDATE VALUES
+		VARCHAR VARCHAR2 VIEW WHENEVER WHERE WITH`) {
+		m[w] = struct{}{}
+	}
+	return m
+}()
+
+// oracleBindName reports whether Oracle accepts :name as a bind variable:
+// all digits (:1), or an ASCII letter followed by letters, digits, _, $ and
+// #, and not a reserved word. Names outside this set (_x, 1a, non-ASCII) are
+// refused rather than guessed.
+func oracleBindName(name string) bool {
+	if name == "" {
+		return false
+	}
+	digits := true
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= '0' && c <= '9':
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+			digits = false
+		case i > 0 && (c == '_' || c == '$' || c == '#'):
+			digits = false
+		default:
+			return false
+		}
+	}
+	if digits {
+		return true
+	}
+	if c := name[0]; c >= '0' && c <= '9' {
+		return false
+	}
+	_, reserved := oracleReservedBindWords[strings.ToUpper(name)]
+	return !reserved
 }
 
 // checkArray refuses ARRAY[...] outside PostgreSQL. ClickHouse and Snowflake
@@ -1295,7 +1365,7 @@ func (w *hazardWalk) translateFunction(f *ast.FunctionCall) {
 
 // translateSource rewrites the constructs of the source dialect that have an
 // exact equivalent in the target (see hazardWalk.visitSource and replaceSlot).
-func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
+func translateSource(stmt ast.Statement, from, to keywords.SQLDialect, sqliteNamed bool) error {
 	if stmt == nil {
 		return nil
 	}
@@ -1304,7 +1374,9 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	// identifier it would become a column.
 	// SQLite $name and @name parameters become :name for the targets that
 	// keep :name (renameSQLiteParams).
-	sqliteParams := from == dSQLite && hzColonParam.allows(to)
+	// sqliteNamed is false when the source text has no $ or @, so a statement
+	// without those parameters skips the walk.
+	sqliteParams := sqliteNamed && from == dSQLite && hzColonParam.allows(to)
 	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from) || sqliteParams)
 	if !full && !stringDoubleQuotes(from) {
 		return nil

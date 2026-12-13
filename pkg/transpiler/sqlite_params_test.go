@@ -200,3 +200,81 @@ func TestNonSQLiteParamsUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// TestSQLiteParamsOracleBindNames covers the rename's check of the new name:
+// Oracle refuses a reserved word (ORA-01745) or a name that does not start
+// with a letter (ORA-00911) as a bind variable, so such a $name or @name is
+// refused instead of being renamed into SQL Oracle rejects. Checked against
+// Oracle 23ai with DBMS_SQL.PARSE.
+func TestSQLiteParamsOracleBindNames(t *testing.T) {
+	ok := []struct{ sql, want string }{
+		{`SELECT * FROM t WHERE a = $1`, `SELECT * FROM t WHERE a = :1`},
+		{`SELECT * FROM t WHERE a = @a1_b`, `SELECT * FROM t WHERE a = :a1_b`},
+		{`SELECT * FROM t ORDER BY a OFFSET @Skip ROWS FETCH FIRST $Take ROWS ONLY`, ``},
+		{`SELECT * FROM t WHERE a = $user_id`, `SELECT * FROM t WHERE a = :user_id`},
+		// :name is copied as before, even when Oracle refuses the name.
+		{`SELECT * FROM t WHERE a = :From`, `SELECT * FROM t WHERE a = :From`},
+	}
+	for _, tc := range ok {
+		out, uc := transpileOutcome(t, tc.sql, sl, ora)
+		if uc != nil {
+			t.Errorf("Transpile(%q, sqlite->oracle) error: %v", tc.sql, uc)
+			continue
+		}
+		if tc.want != "" && out != tc.want {
+			t.Errorf("Transpile(%q, sqlite->oracle) = %q, want %q", tc.sql, out, tc.want)
+		}
+	}
+	for _, p := range []string{"$select", "@From", "$To", "@level", "$USER", "@_x", "$rowid"} {
+		sql := "SELECT * FROM t WHERE a = " + p
+		out, uc := transpileOutcome(t, sql, sl, ora)
+		if uc == nil {
+			t.Errorf("Transpile(%q, sqlite->oracle) = %q, want a refusal", sql, out)
+			continue
+		}
+		if !strings.Contains(uc.Error(), "bind variable name") || !strings.Contains(uc.Error(), p) {
+			t.Errorf("Transpile(%q, sqlite->oracle) error %q does not name the parameter", sql, uc)
+		}
+	}
+	for name, want := range map[string]bool{
+		"name": true, "a1_b": true, "1": true, "01": true, "a$b": true, "a#b": true, "Skip": true,
+		"": false, "_x": false, "1a": false, "select": false, "To": false, "rowid": false, "é": false, "a-b": false,
+	} {
+		if got := oracleBindName(name); got != want {
+			t.Errorf("oracleBindName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// TestSQLiteDollarNumberRefused pins that a SQLite $1 is a named parameter
+// like $name: SQLite numbers it by first use, not by its digits, so it is not
+// PostgreSQL's positional $1. It is refused where $name is and becomes :1
+// for Oracle.
+func TestSQLiteDollarNumberRefused(t *testing.T) {
+	for _, to := range []keywords.SQLDialect{pg, my, mar, ms, ch} {
+		sql := "SELECT * FROM t WHERE a = $1"
+		out, uc := transpileOutcome(t, sql, sl, to)
+		if uc == nil {
+			t.Errorf("Transpile(%q, sqlite->%s) = %q, want a refusal", sql, to, out)
+			continue
+		}
+		if !strings.Contains(uc.Error(), "named $parameter placeholder") {
+			t.Errorf("Transpile(%q, sqlite->%s) error %q, want the named parameter refusal", sql, to, uc)
+		}
+	}
+}
+
+// TestSQLiteParamsMergeReason checks the merge refusal names the shared
+// target spelling, for Oracle and Snowflake alike.
+func TestSQLiteParamsMergeReason(t *testing.T) {
+	for _, to := range []keywords.SQLDialect{ora, sf} {
+		_, uc := transpileOutcome(t, `SELECT * FROM t WHERE a = $a AND b = $A`, sl, to)
+		if uc == nil {
+			t.Fatalf("sqlite->%s: want a refusal", to)
+		}
+		want := "SQLite parameters $a and $A are different parameters, but both would become :A for " + string(to)
+		if !strings.Contains(uc.Error(), want) {
+			t.Errorf("sqlite->%s: error %q, want it to contain %q", to, uc, want)
+		}
+	}
+}

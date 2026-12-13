@@ -270,3 +270,78 @@ func TestFormat_ExecutableCommentStatement(t *testing.T) {
 		t.Error("expected a syntax error")
 	}
 }
+
+// TestFormatStatement_PLSQLUnitKeepsTerminator checks that the per-statement
+// entry points apply the same RequiresTerminator rule as FormatAST: an Oracle
+// PL/SQL unit ends with exactly one ";" whatever AddSemicolon says, and other
+// statements and dialects are unchanged.
+func TestFormatStatement_PLSQLUnitKeepsTerminator(t *testing.T) {
+	for _, unit := range plsqlUnits {
+		tree := parseOracle(t, unit+";")
+		stmt := tree.Statements[0]
+		for _, semi := range []bool{false, true} {
+			for _, style := range []ast.FormatOptions{ast.CompactStyle(), ast.ReadableStyle()} {
+				opts := style
+				opts.Dialect = "oracle"
+				opts.AddSemicolon = semi
+				checked, err := formatter.FormatStatementChecked(stmt, opts)
+				if err != nil {
+					t.Fatalf("FormatStatementChecked(%q): %v", unit, err)
+				}
+				if !strings.HasSuffix(checked, ";") || strings.HasSuffix(checked, ";;") {
+					t.Errorf("FormatStatementChecked(%q, semi=%v) = %q, want exactly one final ';'", unit, semi, checked)
+				}
+				if plain := formatter.FormatStatement(stmt, opts); plain != checked {
+					t.Errorf("FormatStatement(%q) = %q, FormatStatementChecked = %q", unit, plain, checked)
+				}
+				treeOut, err := formatter.FormatASTChecked(tree, opts)
+				if err != nil {
+					t.Fatalf("FormatASTChecked(%q): %v", unit, err)
+				}
+				if treeOut != checked {
+					t.Errorf("FormatStatementChecked(%q, semi=%v) = %q, FormatASTChecked = %q", unit, semi, checked, treeOut)
+				}
+			}
+		}
+		// Without an Oracle target the usual rule (no final ";") holds.
+		opts := ast.CompactStyle()
+		if got := formatter.FormatStatement(stmt, opts); strings.HasSuffix(got, ";") {
+			t.Errorf("FormatStatement(%q, no dialect) = %q, want no final ';'", unit, got)
+		}
+		ast.ReleaseAST(tree)
+	}
+
+	tree := parseOracle(t, "SELECT 1 FROM dual")
+	defer ast.ReleaseAST(tree)
+	opts := ast.CompactStyle()
+	opts.Dialect = "oracle"
+	if got := formatter.FormatStatement(tree.Statements[0], opts); strings.HasSuffix(got, ";") {
+		t.Errorf("FormatStatement(SELECT, oracle) = %q, want no final ';'", got)
+	}
+	if got := formatter.FormatStatement(nil, opts); got != "" {
+		t.Errorf("FormatStatement(nil) = %q, want empty", got)
+	}
+}
+
+// TestFormat_PLSQLUnitsInSequenceSingleTerminator checks that joining units
+// rendered by FormatStatementChecked (which now end with ";") does not add a
+// second terminator before the next statement, with and without comments.
+func TestFormat_PLSQLUnitsInSequenceSingleTerminator(t *testing.T) {
+	for _, src := range []string{
+		"BEGIN NULL; END;\nBEGIN NULL; END;",
+		"-- a\nBEGIN NULL; END;\n-- b\nBEGIN NULL; END;\n-- c\nSELECT 1 FROM dual",
+		"BEGIN NULL; END; -- a\nSELECT 1 FROM dual",
+	} {
+		for _, semi := range []bool{false, true} {
+			opts := gosqlx.DefaultFormatOptions()
+			opts.AddSemicolon = semi
+			got, err := gosqlx.FormatWithDialect(src, opts, keywords.DialectOracle)
+			if err != nil {
+				t.Fatalf("FormatWithDialect(%q): %v", src, err)
+			}
+			if strings.Contains(got, ";;") || strings.Count(got, "END;") != strings.Count(src, "END;") {
+				t.Errorf("FormatWithDialect(%q, semi=%v) = %q, want one ';' per unit", src, semi, got)
+			}
+		}
+	}
+}

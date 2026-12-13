@@ -90,6 +90,7 @@ func FormatAST(a *ast.AST, opts ast.FormatOptions) string {
 // FormatStatement renders a statement. If a target-dialect conversion is
 // unsupported, it returns an empty string and discards the error. Use
 // FormatStatementChecked whenever the result can carry a target dialect.
+// An Oracle PL/SQL unit (see RequiresTerminator) always ends with ";".
 func FormatStatement(s ast.Statement, opts ast.FormatOptions) string {
 	out, _ := FormatStatementChecked(s, opts)
 	return out

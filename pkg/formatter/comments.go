@@ -302,7 +302,12 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			}
 			chunk.WriteString(stmt)
 			if i < len(items)-1 && !it.batch && !items[i+1].execute {
-				chunk.WriteString(layout.Terminator)
+				// A PL/SQL unit may already carry its own ";" (see
+				// FormatStatementChecked); a second one would add an empty
+				// statement.
+				if !layout.terminated(si-1, len(stmts)) || !strings.HasSuffix(stmt, ";") {
+					chunk.WriteString(layout.Terminator)
+				}
 			} else if i == len(items)-1 && layout.terminated(si-1, len(stmts)) && !strings.HasSuffix(stmt, ";") {
 				chunk.WriteString(";")
 			}
@@ -375,7 +380,8 @@ func joinPlain(stmts []string, layout CommentLayout) string {
 	var sb strings.Builder
 	for i, s := range stmts {
 		if i > 0 {
-			if !isBatchText(stmts[i-1], layout.Dialect) {
+			if !isBatchText(stmts[i-1], layout.Dialect) &&
+				(!layout.terminated(i-1, len(stmts)) || !strings.HasSuffix(stmts[i-1], ";")) {
 				sb.WriteString(layout.Terminator)
 			}
 			if isBatchText(s, layout.Dialect) || isBatchText(stmts[i-1], layout.Dialect) {

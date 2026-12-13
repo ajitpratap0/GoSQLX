@@ -622,11 +622,19 @@ func DefaultFormatOptions() FormatOptions {
 //
 // Comments are preserved: a comment between statements stays between them, a
 // trailing comment stays after its statement, and a comment inside a statement
-// moves to the line above that statement. An optimizer hint (/*+ ... */)
-// directly after the first keyword of a statement is kept there. SQL whose
-// comments cannot be kept faithfully, such as a hint inside a subquery, is
-// rejected with an error wrapping formatter.ErrUnplaceableComment instead of
-// being rewritten without them.
+// stays next to the token it was written against. An optimizer hint
+// (/*+ ... */) directly after the first keyword of a statement is kept there.
+// A statement that holds a MySQL/MariaDB executable comment (/*!50001 ... */,
+// /*M! ... */) is written exactly as in the source; the other statements are
+// formatted. SQL whose comments cannot be kept faithfully, such as a hint
+// inside a subquery, is rejected with an error wrapping
+// formatter.ErrUnplaceableComment instead of being rewritten without them.
+//
+// Procedure, trigger and block bodies kept as written keep their source line
+// layout, and typed SQL Server BEGIN ... END and TRY/CATCH blocks are laid out
+// one statement per line, unless options ask for compact output. With the
+// SQL Server dialect a MERGE keeps its ';' even as the last statement or
+// before GO, since SQL Server requires it (error 10713).
 //
 // Input with no statements formats to "" when blank and is returned
 // verbatim when it holds only comments or ";". That includes a MySQL/MariaDB
@@ -709,7 +717,9 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 	}
 
 	if len(comments) == 0 {
-		out, err := formatter.FormatASTChecked(parsedAST, astOpts)
+		// The source lets readable output keep the line layout of bodies
+		// the parser keeps as written (procedures, PL/SQL blocks).
+		out, err := formatter.FormatASTSource(parsedAST, astOpts, sql, tokens)
 		if err != nil {
 			return "", fmt.Errorf("cannot format SQL: %w", err)
 		}
@@ -736,7 +746,8 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 		stmts[i] = formatter.RestoreUnicodeIdentifiers(parsedAST, i, stmts[i], localOpts.Dialect)
 		stmts[i] = formatter.EnsureStatementTerminator(stmt, stmts[i], localOpts.AddSemicolon)
 	}
-	layout := formatter.CommentLayout{Terminator: ";", Gap: "\n", Dialect: string(dialect), Batches: formatter.BatchPositions(parsedAST), Starts: formatter.StatementPositions(parsedAST)}
+	layout := formatter.CommentLayout{Terminator: ";", Gap: "\n", Dialect: string(dialect), Batches: formatter.BatchPositions(parsedAST), Starts: formatter.StatementPositions(parsedAST),
+		VerbatimLines: astOpts.NewlinePerClause, Source: sql}
 	if options.AddSemicolon {
 		layout.Terminator = "" // non-batch statements already end with ';'
 	}

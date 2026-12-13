@@ -197,7 +197,7 @@ func (f *Formatter) Format(sql string) (string, error) {
 	}
 	style.Dialect = f.opts.Dialect
 
-	return formatASTCheckedWithTokens(parsedAST, style, tokens)
+	return formatASTCheckedWithTokens(parsedAST, style, tokens, sql)
 }
 
 // FormatString is a convenience function that formats SQL with default options.

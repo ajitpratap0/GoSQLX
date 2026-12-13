@@ -75,7 +75,7 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 	return joinWithCommentItems(parts, tokens, comments, layout, items)
 }
 
-func formatASTComments(tree *ast.AST, opts ast.FormatOptions, tokens []models.TokenWithSpan) (string, error) {
+func formatASTComments(tree *ast.AST, opts ast.FormatOptions, tokens []models.TokenWithSpan, source string) (string, error) {
 	parts := make([]string, len(tree.Statements))
 	for i, stmt := range tree.Statements {
 		local := opts
@@ -85,7 +85,8 @@ func formatASTComments(tree *ast.AST, opts ast.FormatOptions, tokens []models.To
 		parts[i] = RestoreUnicodeIdentifiers(tree, i, formatStatement(stmt, local), local.Dialect)
 		parts[i] = EnsureStatementTerminator(stmt, parts[i], local.AddSemicolon)
 	}
-	layout := CommentLayout{Dialect: opts.Dialect, Terminator: ";", Gap: "\n", Batches: BatchPositions(tree), Starts: StatementPositions(tree)}
+	layout := CommentLayout{Dialect: opts.Dialect, Terminator: ";", Gap: "\n", Batches: BatchPositions(tree), Starts: StatementPositions(tree),
+		VerbatimLines: opts.NewlinePerClause, Source: source}
 	if opts.AddSemicolon {
 		layout.Terminator = ""
 	}

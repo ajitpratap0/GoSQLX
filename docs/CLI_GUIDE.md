@@ -251,19 +251,27 @@ written against (a line comment that ends a line stays after the token before it
 any other comment goes in front of the token after it). If the renderer changed
 that part of the statement so the comment cannot be matched, it goes on the line
 above the statement. Procedure, trigger and PL/SQL bodies that are kept as written
-keep their line breaks and every comment where it was. The last statement gets no
-`;`, except an Oracle PL/SQL unit (an anonymous `BEGIN`/`DECLARE` block, or `CREATE`
-`PROCEDURE`, `FUNCTION`, `PACKAGE [BODY]`, `TRIGGER` or `TYPE [BODY]`) with
-`--dialect oracle`: Oracle does not compile one without the `;` after its final
-`END`, so format keeps it. Other dialects accept a routine or block without it and
-keep the usual rule. An
-optimizer hint (`/*+ ... */`) directly after a statement's first keyword stays in
-place. A MySQL/MariaDB executable comment that is a statement of its own
-(`/*!40101 SET NAMES utf8 */;`) is written back as it was, also when it is the
-only statement of the input. Input whose hints or MySQL `/*! ... */` comments cannot be placed faithfully
-is refused with an error and left unchanged, and before `-i` rewrites a file the
-command checks that the output holds exactly the input's comments. A leading byte
-order mark is kept.
+keep their source line breaks, indentation and every comment where it was, with or
+without comments. SQL Server `BEGIN ... END` and `BEGIN TRY ... END CATCH` blocks
+are written one statement per line, indented. `--compact` keeps everything on one
+line. The last statement gets no `;`, except:
+
+- an Oracle PL/SQL unit (an anonymous `BEGIN`/`DECLARE` block, or `CREATE`
+  `PROCEDURE`, `FUNCTION`, `PACKAGE [BODY]`, `TRIGGER` or `TYPE [BODY]`) with
+  `--dialect oracle`: Oracle does not compile one without the `;` after its final
+  `END`;
+- a `MERGE` with `--dialect sqlserver`: SQL Server requires its `;` (error 10713).
+
+Both also keep their `;` before a `GO` or `/` line. Other dialects accept a routine,
+block or `MERGE` without it and keep the usual rule. An optimizer hint
+(`/*+ ... */`) directly after a statement's first keyword stays in place. A
+statement that holds a MySQL/MariaDB executable comment (`/*!50001 ... */`,
+`/*! ... */`, `/*M! ... */`) anywhere is written back exactly as in the source; the
+other statements are formatted. An executable comment that is a statement of its
+own (`/*!40101 SET NAMES utf8 */;`) keeps its `;`, also in a `DELIMITER` script.
+Input whose hints cannot be placed faithfully is refused with an error and left
+unchanged, and before `-i` rewrites a file the command checks that the output holds
+exactly the input's comments. A leading byte order mark is kept.
 
 ```bash
 printf -- '-- top users\nselect id, /* pk */ email from users where id = 1; -- one user\nselect 2\n' | gosqlx format

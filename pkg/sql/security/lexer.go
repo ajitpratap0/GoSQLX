@@ -78,6 +78,11 @@ type lexed struct {
 	// the token buffers.
 	ranges []stmtRange
 	stack  []byte
+	// assign and assignStack are scratch space for textScan.setContext, and
+	// pathA and pathB for textScan.samePath.
+	assign       []bool
+	assignStack  []bool
+	pathA, pathB []byte
 }
 
 var lexedPool = sync.Pool{New: func() any {

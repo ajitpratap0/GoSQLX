@@ -71,12 +71,12 @@ func TestScanTSQLConditionalsMatchVerbatimForm(t *testing.T) {
 			// The reference walker intentionally omits source coordinates.
 			// Typed-versus-verbatim equality above checks coordinates directly.
 			withoutPositions := func(r *ScanResult) *ScanResult {
-				copy := *r
-				copy.Findings = append([]Finding(nil), r.Findings...)
-				for i := range copy.Findings {
-					copy.Findings[i].Line, copy.Findings[i].Column = 0, 0
+				normalized := *r
+				normalized.Findings = append([]Finding(nil), r.Findings...)
+				for i := range normalized.Findings {
+					normalized.Findings[i].Line, normalized.Findings[i].Column = 0, 0
 				}
-				return &copy
+				return &normalized
 			}
 			if ref := scanInspectReference(NewScanner(), tree); !reflect.DeepEqual(withoutPositions(got), withoutPositions(ref)) {
 				t.Fatalf("walker findings differ from reference:\nwalker: %+v\nreference: %+v", got, ref)

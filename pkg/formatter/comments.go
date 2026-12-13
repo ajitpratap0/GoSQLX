@@ -67,6 +67,12 @@ type CommentLayout struct {
 	// are written back at the source line layout instead of being moved. nil
 	// or a different length than the statements disables it.
 	Verbatim []bool
+	// Terminated marks, per rendered statement, the statements that end with
+	// ";" even when they are the last one (Oracle PL/SQL units), as
+	// TerminatedStatements returns them. The ";" is written after the last
+	// statement when it is marked and its text does not end with one. nil or
+	// a different length than the statements disables it.
+	Terminated []bool
 }
 
 // JoinWithComments joins already-rendered statements and puts the comments of
@@ -297,6 +303,8 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			chunk.WriteString(stmt)
 			if i < len(items)-1 && !it.batch && !items[i+1].execute {
 				chunk.WriteString(layout.Terminator)
+			} else if i == len(items)-1 && layout.terminated(si-1, len(stmts)) && !strings.HasSuffix(stmt, ";") {
+				chunk.WriteString(";")
 			}
 		}
 		for i, t := range a.trailing {
@@ -357,6 +365,11 @@ func lastComment(c []string) string {
 	return c[len(c)-1]
 }
 
+// terminated reports whether layout.Terminated marks statement i of n.
+func (layout CommentLayout) terminated(i, n int) bool {
+	return len(layout.Terminated) == n && i >= 0 && i < n && layout.Terminated[i]
+}
+
 // joinPlain joins statements without comments.
 func joinPlain(stmts []string, layout CommentLayout) string {
 	var sb strings.Builder
@@ -372,6 +385,9 @@ func joinPlain(stmts []string, layout CommentLayout) string {
 			}
 		}
 		sb.WriteString(s)
+	}
+	if last := len(stmts) - 1; layout.terminated(last, len(stmts)) && stmts[last] != "" && !strings.HasSuffix(stmts[last], ";") {
+		sb.WriteByte(';')
 	}
 	return sb.String()
 }

@@ -93,6 +93,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -167,6 +168,12 @@ func (f *Formatter) Format(sql string) (string, error) {
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {
+		if emptyinput.OnlyTerminators(tokens) {
+			// No statement to render: comments and ";" only (executable
+			// comments such as /*! SET x=1 */; included) are kept as
+			// written.
+			return emptyinput.FormatResult(sql), nil
+		}
 		return "", fmt.Errorf("parsing failed: %w", err)
 	}
 	defer ast.ReleaseAST(parsedAST)

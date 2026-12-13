@@ -108,6 +108,9 @@ func tokenByteBounds(t *testing.T, tkz *Tokenizer, input []byte) [][2]int {
 		if err := tkz.nextToken(&tok); err != nil {
 			t.Fatalf("replay nextToken: %v", err)
 		}
+		if tok.Type == models.TokenTypeEOF {
+			break // only comments were left
+		}
 		bounds = append(bounds, [2]int{start, tkz.pos.Index})
 	}
 	return bounds

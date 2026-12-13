@@ -251,11 +251,16 @@ written against (a line comment that ends a line stays after the token before it
 any other comment goes in front of the token after it). If the renderer changed
 that part of the statement so the comment cannot be matched, it goes on the line
 above the statement. Procedure, trigger and PL/SQL bodies that are kept as written
-keep their line breaks and every comment where it was. A procedural unit that is
-the last statement loses its final `;` as any last statement does; Oracle needs it,
-so add it before running the output there. An
+keep their line breaks and every comment where it was. The last statement gets no
+`;`, except an Oracle PL/SQL unit (an anonymous `BEGIN`/`DECLARE` block, or `CREATE`
+`PROCEDURE`, `FUNCTION`, `PACKAGE [BODY]`, `TRIGGER` or `TYPE [BODY]`) with
+`--dialect oracle`: Oracle does not compile one without the `;` after its final
+`END`, so format keeps it. Other dialects accept a routine or block without it and
+keep the usual rule. An
 optimizer hint (`/*+ ... */`) directly after a statement's first keyword stays in
-place. Input whose hints or MySQL `/*! ... */` comments cannot be placed faithfully
+place. A MySQL/MariaDB executable comment that is a statement of its own
+(`/*!40101 SET NAMES utf8 */;`) is written back as it was, also when it is the
+only statement of the input. Input whose hints or MySQL `/*! ... */` comments cannot be placed faithfully
 is refused with an error and left unchanged, and before `-i` rewrites a file the
 command checks that the output holds exactly the input's comments. A leading byte
 order mark is kept.

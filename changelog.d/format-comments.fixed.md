@@ -5,4 +5,3 @@
   - Procedure, function, trigger and PL/SQL bodies that GoSQLX keeps as written (for example `CREATE PROCEDURE ... AS BEGIN -- step 1` with `/* step 2 */` further down) keep their line breaks, relative indentation and every comment, optimizer hints and executable comments included, at their place instead of one line with the comments above it. Bodies without comments still print on one line as before.
   - MySQL `#` comments are treated as line comments when deciding whether the next text may follow on the same line.
   - `format.FormatASTChecked` has no tokens and still puts inner comments in front of the statement.
-  - Known limit: a procedural unit that is the last statement loses its final `;` (`END;` prints as `END`) unless a terminator is added, as before. Oracle rejects a PL/SQL unit without it, so add the `;` (or a `/` line) when you run the formatted text on Oracle.

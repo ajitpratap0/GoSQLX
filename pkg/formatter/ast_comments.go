@@ -31,6 +31,9 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 		if layout.Verbatim == nil && len(stmts) == len(tree.Statements) {
 			layout.Verbatim = VerbatimStatements(tree)
 		}
+		if layout.Terminated == nil && len(stmts) == len(tree.Statements) {
+			layout.Terminated = TerminatedStatements(tree, layout.Dialect)
+		}
 		return JoinWithComments(stmts, tokens, comments, layout)
 	}
 	if tree == nil || len(stmts) != len(tree.Statements) || len(tree.StatementStarts) != len(stmts) || len(tree.StatementEnds) != len(stmts) {
@@ -38,6 +41,7 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 	}
 	parts := make([]string, 0, len(stmts))
 	verbatim := make([]bool, 0, len(stmts))
+	terminated := make([]bool, 0, len(stmts))
 	items := make([]item, 0, len(stmts))
 	add := func(text string, start, end models.Location, batch, execute bool) {
 		first := sort.Search(len(tokens), func(i int) bool { return !before(tokens[i].Start, start) })
@@ -45,11 +49,13 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 		items = append(items, item{first: first, last: last, term: -1, batch: batch, execute: execute, start: start, end: end})
 		parts = append(parts, text)
 		verbatim = append(verbatim, false)
+		terminated = append(terminated, false)
 	}
 	for i, stmt := range tree.Statements {
 		_, batch := stmt.(*ast.BatchSeparator)
 		add(stmts[i], tree.StatementStarts[i], tree.StatementEnds[i], batch, false)
 		_, verbatim[len(verbatim)-1] = stmt.(*ast.UtilityStatement)
+		terminated[len(terminated)-1] = RequiresTerminator(stmt, layout.Dialect)
 		if i < len(tree.ExecuteSlash) && tree.ExecuteSlash[i] {
 			pos := models.Location{}
 			if i < len(tree.ExecuteSlashPositions) {
@@ -65,6 +71,7 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 	// Starts describes AST statements, while items also contains execute lines.
 	layout.Starts = nil
 	layout.Verbatim = verbatim
+	layout.Terminated = terminated
 	return joinWithCommentItems(parts, tokens, comments, layout, items)
 }
 

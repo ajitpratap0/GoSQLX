@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // nodeFormatter holds state during a single rendering pass.
@@ -105,17 +106,10 @@ func EnsureStatementTerminator(stmt ast.Statement, part string, addSemicolon boo
 }
 
 // ExecuteSlashStatement appends an Oracle execute command without adding a
-// SQL statement terminator. PL/SQL blocks retain their required END semicolon.
+// SQL statement terminator. PL/SQL units (see RequiresTerminator) retain the
+// ";" that ends them.
 func ExecuteSlashStatement(stmt ast.Statement, part string) string {
-	if utility, ok := stmt.(*ast.UtilityStatement); ok && !strings.HasSuffix(part, ";") {
-		text := strings.ToUpper(utility.Text)
-		if utility.Kind == "BEGIN" || utility.Kind == "DECLARE" ||
-			utility.Kind == "CREATE PACKAGE" || utility.Kind == "CREATE PACKAGE BODY" ||
-			(strings.HasPrefix(text, "CREATE ") && strings.Contains(text, " BEGIN ")) {
-			part += ";"
-		}
-	}
-	return part + "\n/"
+	return terminateLast(stmt, part, string(keywords.DialectOracle)) + "\n/"
 }
 
 // FormatExpression renders an expression. If a target-dialect conversion is
@@ -137,7 +131,7 @@ func formatAST(a *ast.AST, opts ast.FormatOptions) string {
 		(len(a.ExecuteSlash) == 0 || !a.ExecuteSlash[0]) {
 		stmt := a.Statements[0]
 		part := RestoreUnicodeIdentifiers(a, 0, formatStatement(stmt, opts), opts.Dialect)
-		return EnsureStatementTerminator(stmt, part, opts.AddSemicolon)
+		return terminateLast(stmt, EnsureStatementTerminator(stmt, part, opts.AddSemicolon), opts.Dialect)
 	}
 	parts := make([]string, 0, len(a.Statements))
 	hasBatch := false
@@ -157,6 +151,10 @@ func formatAST(a *ast.AST, opts ast.FormatOptions) string {
 			hasBatch = true // execute commands also separate statements without a semicolon
 		} else {
 			part = EnsureStatementTerminator(stmt, part, opts.AddSemicolon)
+			if i == len(a.Statements)-1 {
+				// The separator below terminates every other statement.
+				part = terminateLast(stmt, part, opts.Dialect)
+			}
 		}
 		parts = append(parts, part)
 	}

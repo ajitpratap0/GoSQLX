@@ -297,6 +297,11 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		posWith  = `SELECT a, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`
 		posFn    = `SELECT a, SUM(v) FROM t GROUP BY ROLLUP(1)`
 		posSets  = `SELECT a, SUM(v) FROM t GROUP BY GROUPING SETS((1), ())`
+		cubeOB   = `SELECT a, b, SUM(v) FROM t GROUP BY CUBE(a, b) ORDER BY 1`
+		rowOB    = `SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a, (a, b)) ORDER BY a`
+		rowKey   = `SELECT a, b, SUM(v) FROM t GROUP BY (a, b)`
+		rowFlat  = `SELECT a, b, SUM(v) FROM t GROUP BY a, b`
+		rowConst = `SELECT b, a, SUM(v) FROM t GROUP BY (1, a)`
 
 		cRollup   = "refuse: GROUP BY ROLLUP(...)"
 		cCube     = "refuse: GROUP BY CUBE(...)"
@@ -309,6 +314,8 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		cNoRollup = "refuse: GROUPING() without ROLLUP"
 		cPosition = "refuse: GROUP BY position"
 		cConstant = "refuse: GROUP BY position inside ROLLUP, CUBE or GROUPING SETS"
+		cRowConst = "refuse: a row value GROUP BY key holding a constant"
+		cRowWith  = "refuse: a row value GROUP BY key with WITH ROLLUP"
 	)
 	cases := []struct {
 		sql      string
@@ -346,6 +353,10 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		{mixed, pg, mar, cRollup},
 		{rowItem, pg, mar, cRollup},
 		{rollupOB, pg, mar, cOrderBy},
+		// A form MariaDB lacks is refused for itself even with ORDER BY:
+		// sorting outside would not help (CUBE: error 1630).
+		{cubeOB, ora, mar, cCube},
+		{rowOB, pg, mar, cRollup},
 		{withOB, my, mar, cOrderBy},
 		{grpWith, my, mar, cGrouping},
 		{grpRoll, pg, mar, cGrouping},
@@ -418,6 +429,34 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		{posWith, my, rs, cConstant},
 		{posFn, pg, rs, cConstant},
 
+		// A row value GROUP BY key is written as its elements for MySQL,
+		// MariaDB (error 1241), SQLite ("row value misused") and SQL Server
+		// (error 102): the same groups on every engine. PostgreSQL, Oracle
+		// and ClickHouse read the row; Snowflake, BigQuery and Redshift copy
+		// it as before (documentation only, plain GROUP BY not walked).
+		{rowKey, pg, my, rowFlat},
+		{rowKey, ora, mar, rowFlat},
+		{rowKey, ch, sl, rowFlat},
+		{rowKey, pg, ms, rowFlat},
+		{rowKey, pg, bq, rowKey},
+		{rowKey, pg, rs, rowKey},
+		{rowKey, pg, ora, rowKey},
+		{rowKey, pg, ch, rowKey},
+		{rowKey, ora, sf, rowKey},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY ((a, b), v) ORDER BY a`, pg, my,
+			`SELECT a, b, SUM(v) FROM t GROUP BY a, b, v ORDER BY a`},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b), ROLLUP(v)`, pg, ms,
+			`SELECT a, b, SUM(v) FROM t GROUP BY a, b, ROLLUP(v)`},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b), ROLLUP(v)`, pg, my, cMixed},
+		// An integer in the row is a position in PostgreSQL but a constant in
+		// Oracle and ClickHouse, so only PostgreSQL's row is written out.
+		{rowConst, pg, my, `SELECT b, a, SUM(v) FROM t GROUP BY 1, a`},
+		{rowConst, pg, ms, cPosition},
+		{rowConst, ora, my, cRowConst},
+		{rowConst, ch, mar, cRowConst},
+		// WITH ROLLUP over a row has one level for the whole row.
+		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b) WITH ROLLUP`, ch, my, cRowWith},
+
 		// The checks reach every SELECT of the statement.
 		{`SELECT x.a FROM (SELECT a, b, SUM(v) FROM t GROUP BY CUBE(a, b)) x`, pg, my, cCube},
 		{`SELECT a FROM t UNION ALL SELECT a FROM u GROUP BY a, ROLLUP(b)`, pg, ch, cMixed},
@@ -436,6 +475,39 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		}
 		if err != nil || got != tc.want {
 			t.Errorf("%s -> %s %q:\n got  %q, %v\n want %q", tc.from, tc.to, tc.sql, got, err, tc.want)
+		}
+	}
+}
+
+// TestGroupingPrefilterEquivalence pins the grouping-word prefilter that
+// skips the grouping walk for BigQuery and Redshift, which have no other
+// target table: the filtered and unfiltered pipelines agree on every grouping
+// form, in any letter case, and on SQL without one.
+func TestGroupingPrefilterEquivalence(t *testing.T) {
+	sqls := []string{
+		`SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH ROLLUP`,
+		`select a, sum(v) from t group by a with cube`,
+		`SELECT a, count(*) FROM t GrOuP BY ALL WITH ROLLUP`,
+		`SELECT a, count(*) FROM t GROUP BY a WITH TOTALS`,
+		`SELECT a, b, SUM(v) FROM t GROUP BY a, ROLLUP(b)`,
+		`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(GROUPING SETS((a)), (b))`,
+		`SELECT a, b, SUM(v) FROM t GROUP BY (a, b)`,
+		`SELECT a, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`,
+		`SELECT x FROM (SELECT a AS x FROM t GROUP BY a WITH ROLLUP) s`,
+		`SELECT a, SUM(v) FROM t WHERE a > 1 ORDER BY a LIMIT 3`,
+		`SELECT u.a, COUNT(*) FROM t JOIN u ON t.id = u.id HAVING COUNT(*) > 1`,
+		`SELECT u.a, COUNT(*) FROM t JOIN u ON t.id = u.id GROUP BY u.a HAVING COUNT(*) > 1 ORDER BY 2`,
+		`SELECT a, GROUPING(a) FROM t GROUP BY a`,
+		`SELECT a, SUM(v) FROM t GROUP BY ROLLUP(1)`,
+		`SELECT a, b, SUM(v) FROM t GROUP BY a, b, ROLLUP(v)`,
+		`SELECT a, b, SUM(v) FROM t GROUP BY Cube(a), b`,
+	}
+	froms := []keywords.SQLDialect{pg, my, mar, ms, ora, sl, sf, ch, bq, rs}
+	for _, sql := range sqls {
+		for _, from := range froms {
+			for _, to := range []keywords.SQLDialect{bq, rs} {
+				checkPrefilterEquivalent(t, sql, from, to)
+			}
 		}
 	}
 }

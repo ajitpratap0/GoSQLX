@@ -1011,6 +1011,12 @@ construct:
   - A positional key (`GROUP BY 1`, also inside `ROLLUP(...)`, `CUBE(...)` or
     `GROUPING SETS`) for Oracle and SQL Server, which read it as a constant
     (ORA-03162, error 164), and for Redshift inside those forms.
+  - For MySQL, MariaDB, SQLite and SQL Server, a row value key `(a, b)` that
+    cannot be written as its columns (see the rewrite table below): one
+    holding an integer, which PostgreSQL reads as a position but Oracle and
+    ClickHouse as a constant, unless the source is PostgreSQL, and one under
+    ClickHouse `WITH ROLLUP` / `WITH CUBE`, which makes one level for the
+    whole row.
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -1075,6 +1081,7 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
 | `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake, BigQuery, Redshift |
 | `GROUP BY ROLLUP(a, b)` (the whole `GROUP BY`, no `ORDER BY`) to `GROUP BY a, b WITH ROLLUP` | MariaDB |
+| `GROUP BY (a, b)` (a row value key) to `GROUP BY a, b` | MySQL, MariaDB, SQLite, SQL Server |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
 | ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |

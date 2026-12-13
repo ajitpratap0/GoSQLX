@@ -69,15 +69,18 @@ type groupingSupport struct {
 	nestedRollup       bool // ROLLUP() / CUBE() as an element of GROUPING SETS
 	nestedSets         bool // GROUPING SETS as an element of GROUPING SETS
 	rowItems           bool // a row value (a, b) as an element of ROLLUP() / CUBE()
-	rollupOrderBy      bool // ROLLUP with ORDER BY in the same SELECT
-	grouping           groupingFunc
-	positions          bool // an integer GROUP BY key is a select-list position
-	extConstants       bool // ... also inside ROLLUP(), CUBE() and GROUPING SETS
+	// rowKeys: a row value (a, b) as a GROUP BY key. Without it the row is
+	// written as its elements, which group the same rows.
+	rowKeys       bool
+	rollupOrderBy bool // ROLLUP with ORDER BY in the same SELECT
+	grouping      groupingFunc
+	positions     bool // an integer GROUP BY key is a select-list position
+	extConstants  bool // ... also inside ROLLUP(), CUBE() and GROUPING SETS
 }
 
 var groupingTargets = map[keywords.SQLDialect]groupingSupport{
 	dPostgres: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixAny,
-		nestedRollup: true, nestedSets: true, rowItems: true, rollupOrderBy: true,
+		nestedRollup: true, nestedSets: true, rowItems: true, rowKeys: true, rollupOrderBy: true,
 		positions: true, extConstants: true},
 	// MySQL 8.4: CUBE() needs the HeatWave secondary engine (error 3889);
 	// ROLLUP() is the whole GROUP BY, over single values (error 1241 for a
@@ -92,27 +95,33 @@ var groupingTargets = map[keywords.SQLDialect]groupingSupport{
 	dSQLite: {mix: mixNone, rollupOrderBy: true, grouping: groupingNone, positions: true, extConstants: true},
 	// SQL Server and Oracle (group_by_position_enabled FALSE, the default)
 	// read an integer GROUP BY key as a constant: error 164 and ORA-03162.
+	// MySQL, MariaDB (error 1241), SQLite ("row value misused") and SQL
+	// Server (error 102) have no row value GROUP BY key; PostgreSQL, Oracle
+	// and ClickHouse group by its elements.
 	dSQLServer: {withRollup: true, withCube: true, rollup: true, cube: true, sets: true, mix: mixAny,
 		nestedRollup: true, rowItems: true, rollupOrderBy: true},
 	dOracle: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixAny,
-		nestedRollup: true, rowItems: true, rollupOrderBy: true},
+		nestedRollup: true, rowItems: true, rowKeys: true, rollupOrderBy: true},
 	dSnowflake: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixAny,
-		nestedRollup: true, nestedSets: true, rowItems: true, rollupOrderBy: true,
+		nestedRollup: true, nestedSets: true, rowItems: true, rowKeys: true, rollupOrderBy: true,
 		positions: true, extConstants: true},
 	// ClickHouse: each grouping form only as the whole GROUP BY (Code 62),
 	// and none inside GROUPING SETS.
 	dClickHouse: {withRollup: true, withCube: true, withTotals: true, rollup: true, cube: true, sets: true,
-		mix: mixNone, rowItems: true, rollupOrderBy: true, positions: true, extConstants: true},
+		mix: mixNone, rowItems: true, rowKeys: true, rollupOrderBy: true, positions: true, extConstants: true},
 	// BigQuery: GROUP BY is plain items, ALL, GROUPING SETS, ROLLUP, CUBE
 	// or (); GROUPING SETS may hold ROLLUP and CUBE; column ordinals are
 	// groupable items.
 	keywords.DialectBigQuery: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixNone,
-		nestedRollup: true, rowItems: true, rollupOrderBy: true, positions: true, extConstants: true},
+		nestedRollup: true, rowItems: true, rowKeys: true, rollupOrderBy: true, positions: true, extConstants: true},
 	// Redshift: GROUP BY expr, ..., ROLLUP|CUBE(...) (partial ROLLUP and
 	// CUBE), nested grouping inside GROUPING SETS, and no constant as a
 	// grouping column of an aggregation extension.
+	// For both, only the forms spelled with ROLLUP, CUBE, GROUPING or TOTALS
+	// are checked (hasGroupingWord); a plain GROUP BY, a row value key
+	// included, is copied as before.
 	keywords.DialectRedshift: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixTrailing,
-		nestedRollup: true, nestedSets: true, rowItems: true, rollupOrderBy: true, positions: true},
+		nestedRollup: true, nestedSets: true, rowItems: true, rowKeys: true, rollupOrderBy: true, positions: true},
 }
 
 // groupingKnown reports whether the grouping forms are checked for d. This
@@ -136,6 +145,7 @@ func (w *hazardWalk) checkGrouping(s *ast.SelectStatement, pos models.Location) 
 	if !ok {
 		return
 	}
+	flattenRowKeys(s, g, w.from)
 	rewriteGroupingModifiers(s, g)
 	e := groupingRefusal(s, g)
 	if e == nil {
@@ -232,18 +242,92 @@ func rewriteGroupingModifiers(s *ast.SelectStatement, g groupingSupport) {
 	}
 	// With ORDER BY the WITH ROLLUP form is refused as well (MariaDB error
 	// 1221), so the ROLLUP() stays for the refusal to name.
-	if !g.rollupToWith || len(s.GroupBy) != 1 || len(s.OrderBy) > 0 {
+	if !g.rollupToWith || len(s.OrderBy) > 0 {
 		return
+	}
+	if r := rollupAsWith(s); r != nil {
+		s.GroupBy = r.Expressions
+		s.EnsureExtras().GroupByModifiers.WithRollup = true
+	}
+}
+
+// rollupAsWith returns the ROLLUP(...) of a GROUP BY that is that one
+// ROLLUP over single values and no modifier, which WITH ROLLUP can spell;
+// otherwise nil. ORDER BY is not looked at.
+func rollupAsWith(s *ast.SelectStatement) *ast.RollupExpression {
+	if len(s.GroupBy) != 1 {
+		return nil
 	}
 	r, ok := s.GroupBy[0].(*ast.RollupExpression)
 	if !ok || r == nil || !plainGroupingList(r.Expressions) {
-		return
+		return nil
 	}
 	if x := s.Extras; x != nil && (!x.GroupByModifiers.IsZero() || x.GroupByModifiers.Distinct) {
+		return nil
+	}
+	return r
+}
+
+// flattenRowKeys writes a row value GROUP BY key (a, b) as its elements a, b
+// for a target without row keys: grouping by the row and by its elements
+// gives the same groups. An integer element is a select-list position in
+// PostgreSQL (GROUP BY (1, 2) is GROUP BY 1, 2) but a constant in Oracle and
+// ClickHouse, so a row holding one is written out only from PostgreSQL. A
+// row next to a trailing modifier is left whole too: WITH ROLLUP over (a, b)
+// has one level for the row, not one per element. groupingRefusal refuses
+// the rows left.
+func flattenRowKeys(s *ast.SelectStatement, g groupingSupport, from keywords.SQLDialect) {
+	if g.rowKeys || !hasRowKey(s.GroupBy) {
 		return
 	}
-	s.GroupBy = r.Expressions
-	s.EnsureExtras().GroupByModifiers.WithRollup = true
+	if x := s.Extras; x != nil && !x.GroupByModifiers.IsZero() {
+		return
+	}
+	if from != dPostgres && rowKeyConstant(s.GroupBy) {
+		return
+	}
+	var flat []ast.Expression
+	var add func(list []ast.Expression)
+	add = func(list []ast.Expression) {
+		for _, e := range list {
+			if t, ok := e.(*ast.TupleExpression); ok && t != nil {
+				add(t.Expressions)
+				continue
+			}
+			flat = append(flat, e)
+		}
+	}
+	add(s.GroupBy)
+	s.GroupBy = flat
+}
+
+// rowKeyConstant reports whether a row value key in list holds an integer.
+func rowKeyConstant(list []ast.Expression) bool {
+	for _, e := range list {
+		t, ok := e.(*ast.TupleExpression)
+		if !ok || t == nil {
+			continue
+		}
+		for _, x := range t.Expressions {
+			if l, ok := x.(*ast.LiteralValue); ok && l != nil && l.Type == "int" {
+				return true
+			}
+		}
+		if rowKeyConstant(t.Expressions) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasRowKey reports whether list holds a non-empty row value key.
+func hasRowKey(list []ast.Expression) bool {
+	for _, e := range list {
+		if t, ok := e.(*ast.TupleExpression); ok && t != nil && len(t.Expressions) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // plainGroupingList reports whether list is non-empty and holds only plain
@@ -280,15 +364,33 @@ func groupingRefusal(s *ast.SelectStatement, g groupingSupport) *groupingError {
 			hasRollup = true
 		}
 	}
+	if !g.rowKeys && hasRowKey(s.GroupBy) {
+		if !m.IsZero() {
+			return refuseGrouping("a row value GROUP BY key with WITH ROLLUP or WITH CUBE", groupingLevelsHint, true)
+		}
+		return refuseGrouping("a row value GROUP BY key holding a constant",
+			"write the row's columns as separate GROUP BY keys", true)
+	}
+	// The GROUP BY keys are checked first: a form the target does not have
+	// is refused for itself, since sorting outside would not help. A
+	// ROLLUP() that becomes WITH ROLLUP once the ORDER BY is moved out
+	// (MariaDB) counts as one the target has.
+	lg := g
+	if g.rollupToWith && rollupAsWith(s) != nil {
+		lg.rollup = true
+	}
+	if e := groupingListRefusal(s.GroupBy, lg); e != nil {
+		return e
+	}
 	if hasRollup && len(s.OrderBy) > 0 && !g.rollupOrderBy {
 		name := "GROUP BY ROLLUP(...) with ORDER BY"
-		if m.WithRollup || m.WithCube {
+		switch {
+		case m.WithRollup:
 			name = "GROUP BY ... WITH ROLLUP with ORDER BY"
+		case m.WithCube:
+			name = "GROUP BY ... WITH CUBE with ORDER BY"
 		}
 		return refuseGrouping(name, "sort in an enclosing SELECT: SELECT * FROM (...) AS s ORDER BY ...", true)
-	}
-	if e := groupingListRefusal(s.GroupBy, g); e != nil {
-		return e
 	}
 	if call := groupingCall(s); call != nil {
 		var e *groupingError

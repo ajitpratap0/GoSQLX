@@ -139,6 +139,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// PipesOr and ||; no rewrite rule creates either.
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
+	// BigQuery and Redshift have no hazard table, only grouping rows
+	// (grouping.go), and every form those rows rewrite or refuse is spelled
+	// with one of the grouping words.
+	checkTargets := !prefilter || hazardKnown(to) || hasGroupingWord(sql)
 	for _, stmt := range tree.Statements {
 		if checkPredicates {
 			if err := checkEnginePredicates(stmt, from, to); err != nil {
@@ -172,8 +176,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 		// Constructs the target cannot represent fail here, after the rules had
 		// their chance to rewrite them, instead of being emitted (hazards.go).
-		if err := checkTarget(stmt, from, to); err != nil {
-			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+		if checkTargets {
+			if err := checkTarget(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
 		}
 		// requoteDataType (ast/data_type_quotes.go) is the identity without
 		// ", ` or [. The parser inserts these only from quoted type tokens
@@ -332,6 +338,15 @@ func containsILike(sql string) bool {
 		}
 	}
 	return false
+}
+
+// hasGroupingWord reports whether sql may hold a grouping form the BigQuery
+// and Redshift grouping rows act on: ROLLUP, CUBE, GROUPING SETS / GROUPING()
+// or WITH TOTALS, in any case. A plain GROUP BY (keys, positions, row
+// values) is copied for them, so it needs no walk.
+func hasGroupingWord(sql string) bool {
+	return containsFold(sql, "rollup") || containsFold(sql, "cube") ||
+		containsFold(sql, "grouping") || containsFold(sql, "totals")
 }
 
 // hasWithDeclarations reports whether any WITH clause under stmt carries

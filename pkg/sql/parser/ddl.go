@@ -28,6 +28,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -72,6 +73,14 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 			mods = append(mods, w)
 			p.advance()
 			continue
+		case "PRIVATE":
+			// Oracle: CREATE PRIVATE TEMPORARY TABLE.
+			if nw := p.wordAt(1); nw == "TEMPORARY" {
+				mods = append(mods, w, nw)
+				p.advance()
+				p.advance()
+				continue
+			}
 		case "NO":
 			if p.wordAt(1) == "FORCE" {
 				mods = append(mods, "NO", "FORCE")
@@ -147,10 +156,18 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	if k := ast.IndexKindText(p.wordAt(0)); k != "" && p.wordAt(1) == "INDEX" {
 		indexKind = k
 		p.advance()
+	} else if k != "" && p.wordAt(1) == "COLUMNSTORE" && p.wordAt(2) == "INDEX" &&
+		(k == "CLUSTERED" || k == "NONCLUSTERED") {
+		indexKind = k + " COLUMNSTORE"
+		p.advance()
+		p.advance()
+	} else if p.wordAt(0) == "COLUMNSTORE" && p.wordAt(1) == "INDEX" {
+		indexKind = "COLUMNSTORE"
+		p.advance()
 	}
 	if p.isType(models.TokenTypeIndex) {
 		p.advance() // Consume INDEX
-		stmt, err := p.parseCreateIndex(unique)
+		stmt, err := p.parseCreateIndex(unique, indexKind)
 		if err != nil {
 			return nil, err
 		}
@@ -225,10 +242,12 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		return nil, err
 	}
 	if !hasSource && p.isType(models.TokenTypeLParen) && !p.isInsertQueryParenStart() {
-		if err := p.parseCreateTableElements(stmt); err != nil {
+		if cols, quotes, ok := p.parseCTASColumnList(); ok {
+			stmt.AsColumns, stmt.AsColumnQuotes = cols, quotes
+		} else if err := p.parseCreateTableElements(stmt); err != nil {
 			return nil, err
 		}
-	} else if !hasSource && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(tableOptionSpecs) == nil &&
+	} else if !hasSource && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(p.tableSpecs()) == nil &&
 		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) {
 		return nil, p.expectedError("(")
 	}
@@ -238,11 +257,66 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 	}
 	// Without a column list, a source or a query there is nothing to
 	// create: CREATE TABLE t ENGINE = x.
-	if !hasSource && stmt.AsQuery == nil &&
+	if !hasSource && stmt.AsQuery == nil && !stmt.AsTableKeyword &&
 		len(stmt.Columns)+len(stmt.Constraints)+len(stmt.PeriodDefinitions) == 0 {
 		return nil, p.expectedError("( or AS")
 	}
 	return stmt, nil
+}
+
+// parseCTASColumnList parses the column-name list of CREATE TABLE t (a, b)
+// AS query when the parenthesized list holds only names and is followed by
+// AS and a query; it reports false and leaves the position unchanged
+// otherwise (the list then holds column definitions).
+func (p *Parser) parseCTASColumnList() ([]string, []ast.NameQuote, bool) {
+	start := p.currentPos
+	saved := p.snapshotState()
+	// First pass without allocating: is this a name list followed by AS
+	// and a query? Column definitions (the common case) fail at once.
+	ok := p.skipCTASColumnNames(nil, nil)
+	p.restoreState(saved)
+	p.seek(start)
+	if !ok {
+		return nil, nil, false
+	}
+	var cols []string
+	var quotes []ast.NameQuote
+	p.skipCTASColumnNames(&cols, &quotes)
+	return cols, quotes, true
+}
+
+// skipCTASColumnNames consumes "(name, ...) AS" when a query follows it,
+// collecting the names into cols and quotes when they are not nil. It
+// reports whether the pattern matched; the position is then after the ")".
+func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bool {
+	p.advance() // (
+	n := 0
+	for p.isIdentifier() || p.isNonReservedKeyword() {
+		if cols != nil {
+			*quotes = nameQuoteList(*quotes, n, p.currentNameQuote())
+			*cols = append(*cols, p.currentToken.Token.Value)
+		}
+		n++
+		p.advance()
+		if p.isType(models.TokenTypeComma) {
+			p.advance()
+			continue
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return false
+		}
+		p.advance()
+		if !p.isType(models.TokenTypeAs) {
+			return false
+		}
+		switch p.tokenAt(1).Token.Type {
+		case models.TokenTypeTable, models.TokenTypeSelect, models.TokenTypeWith,
+			models.TokenTypeValues, models.TokenTypeLParen:
+			return true
+		}
+		return false
+	}
+	return false
 }
 
 // parseCreateTableElements parses the parenthesized column definitions,
@@ -254,7 +328,7 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 	likeSeen := false
 	for {
 		// MariaDB: PERIOD FOR name (start_col, end_col) — application-time or system-time period
-		if p.isMariaDB() && p.isTokenMatch("PERIOD") {
+		if (p.isMariaDB() || p.dialectTyped == dialect.SQLServer) && p.isTokenMatch("PERIOD") {
 			periodPos := p.currentLocation() // position of PERIOD keyword
 			pd, err := p.parsePeriodDefinition()
 			if err != nil {
@@ -305,6 +379,13 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 // [PARTITIONS n], Oracle INTERVAL (expr), and MariaDB SYSTEM_TIME
 // [INTERVAL n unit].
 func (p *Parser) parsePartitionByClause() (*ast.PartitionBy, error) {
+	return p.parsePartitionByMethod(false)
+}
+
+// parsePartitionByMethod parses a partitioning method and key. With sub it
+// parses the SUBPARTITION BY form: the count keyword is SUBPARTITIONS and a
+// further SUBPARTITION BY is not allowed.
+func (p *Parser) parsePartitionByMethod(sub bool) (*ast.PartitionBy, error) {
 	partitionBy := &ast.PartitionBy{}
 
 	if p.wordAt(0) == "LINEAR" {
@@ -396,14 +477,29 @@ func (p *Parser) parsePartitionByClause() (*ast.PartitionBy, error) {
 		p.advance()
 		partitionBy.Interval = e
 	}
-	// MySQL / Oracle partition count: PARTITIONS n
-	if p.wordAt(0) == "PARTITIONS" && p.peekToken().Token.Type == models.TokenTypeNumber {
+	// MySQL / Oracle partition count: PARTITIONS n (SUBPARTITIONS n)
+	countWord := "PARTITIONS"
+	if sub {
+		countWord = "SUBPARTITIONS"
+	}
+	if p.wordAt(0) == countWord && p.peekToken().Token.Type == models.TokenTypeNumber {
 		p.advance()
 		e, err := p.parseExpression()
 		if err != nil {
 			return nil, err
 		}
 		partitionBy.Partitions = e
+	}
+	// MySQL / Oracle composite partitioning: SUBPARTITION BY method (key)
+	// [SUBPARTITIONS n]
+	if !sub && p.wordAt(0) == "SUBPARTITION" && p.wordAt(1) == "BY" {
+		p.advance() // SUBPARTITION
+		p.advance() // BY
+		s, err := p.parsePartitionByMethod(true)
+		if err != nil {
+			return nil, err
+		}
+		partitionBy.Sub = s
 	}
 
 	return partitionBy, nil
@@ -413,10 +509,20 @@ func (p *Parser) parsePartitionByClause() (*ast.PartitionBy, error) {
 // PARTITION name [VALUES LESS THAN (...) | VALUES IN (...) | VALUES (...) |
 // VALUES FROM (...) TO (...) | HISTORY | CURRENT] [TABLESPACE ts].
 func (p *Parser) parsePartitionDefinition() (*ast.PartitionDefinition, error) {
+	return p.parsePartitionDef(false)
+}
+
+// parsePartitionDef parses a partition definition, or with sub a
+// SUBPARTITION definition (MySQL, Oracle), which has the same form.
+func (p *Parser) parsePartitionDef(sub bool) (*ast.PartitionDefinition, error) {
 	partDef := &ast.PartitionDefinition{}
 
-	// Expect PARTITION keyword
-	if !p.isType(models.TokenTypePartition) {
+	// Expect PARTITION (or SUBPARTITION) keyword
+	if sub {
+		if p.wordAt(0) != "SUBPARTITION" {
+			return nil, p.expectedError("SUBPARTITION")
+		}
+	} else if !p.isType(models.TokenTypePartition) {
 		return nil, p.expectedError("PARTITION")
 	}
 	p.advance() // Consume PARTITION
@@ -448,6 +554,26 @@ func (p *Parser) parsePartitionDefinition() (*ast.PartitionDefinition, error) {
 			return nil, p.expectedError("tablespace name")
 		}
 		partDef.Tablespace = p.currentToken.Token.Value
+		p.advance()
+	}
+
+	// Subpartitions: (SUBPARTITION s0, SUBPARTITION s1)
+	if !sub && p.isType(models.TokenTypeLParen) && p.wordAt(1) == "SUBPARTITION" {
+		p.advance() // (
+		for {
+			s, err := p.parsePartitionDef(true)
+			if err != nil {
+				return nil, err
+			}
+			partDef.SubPartitions = append(partDef.SubPartitions, *s)
+			if !p.isType(models.TokenTypeComma) {
+				break
+			}
+			p.advance()
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return nil, p.expectedError(")")
+		}
 		p.advance()
 	}
 

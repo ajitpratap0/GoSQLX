@@ -54,6 +54,20 @@ func TestDecode_UnknownKeysAreReportedNotRejected(t *testing.T) {
 			check:   func(c *Config) bool { return c.Format.Indent == 3 },
 		},
 		{
+			// The merge key is applied by yaml.v3, so it is not unknown; the
+			// anchor-only top-level key is.
+			name:    "merge key",
+			yml:     "base: &b\n  indent: 6\nformat:\n  <<: *b\n",
+			unknown: []string{"base (line 1)"},
+			check:   func(c *Config) bool { return c.Format.Indent == 6 },
+		},
+		{
+			name:    "typo inside merged anchor",
+			yml:     "base: &b\n  indnt: 4\nformat:\n  <<: *b\n",
+			unknown: []string{"base (line 1)", "format.indnt (line 2)"},
+			check:   func(c *Config) bool { return c.Format.Indent == 2 },
+		},
+		{
 			name:  "known keys only",
 			yml:   "validate:\n  dialect: mysql\n",
 			check: func(c *Config) bool { return c.Validation.Dialect == "mysql" },
@@ -129,6 +143,11 @@ func TestCollectUnknownKeys_ContainerShapes(t *testing.T) {
 		{"map of slices of pointers", "nested:\n  k:\n    - bad: 1\n", []string{"nested.k[0].bad (line 3)"}},
 		{"map keys are data", "plain:\n  anything: 1\n", nil},
 		{"alias", "base: &b\n  bad: 1\nptr: *b\n", []string{"base (line 1)", "ptr.bad (line 2)"}},
+		{"merge key is not unknown", "base: &b\n  name: a\nptr:\n  <<: *b\n", []string{"base (line 1)"}},
+		{"typo inside merged anchor", "base: &b\n  nmae: a\nptr:\n  <<: *b\n  name: c\n", []string{"base (line 1)", "ptr.nmae (line 2)"}},
+		{"merge sequence", "a: &a\n  name: x\nb: &b\n  bad: 1\nptr:\n  <<: [*a, *b]\n", []string{"a (line 1)", "b (line 3)", "ptr.bad (line 4)"}},
+		{"inline merged mapping", "list:\n  - <<: {nmae: x}\n", []string{"list[0].nmae (line 2)"}},
+		{"merge into map", "m: &m\n  k:\n    bad: 1\nby_name:\n  <<: *m\n", []string{"m (line 1)", "by_name.k.bad (line 3)"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

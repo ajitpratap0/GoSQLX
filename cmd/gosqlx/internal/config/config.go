@@ -314,6 +314,10 @@ func collectUnknownKeys(node *yaml.Node, typ reflect.Type, prefix string, unknow
 		}
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key, val := node.Content[i], node.Content[i+1]
+			if isMergeKey(key) {
+				unknown = collectMerged(val, typ, prefix, unknown)
+				continue
+			}
 			name := prefix + key.Value
 			field, ok := yamlField(typ, key.Value)
 			if !ok {
@@ -334,10 +338,38 @@ func collectUnknownKeys(node *yaml.Node, typ reflect.Type, prefix string, unknow
 			return unknown
 		}
 		for i := 0; i+1 < len(node.Content); i += 2 {
+			if isMergeKey(node.Content[i]) {
+				unknown = collectMerged(node.Content[i+1], typ, prefix, unknown)
+				continue
+			}
 			unknown = collectUnknownKeys(node.Content[i+1], typ.Elem(), prefix+node.Content[i].Value+".", unknown)
 		}
 	}
 	return unknown
+}
+
+// isMergeKey reports whether key is the YAML merge key (`<<`, tag !!merge),
+// which yaml.v3 resolves by merging the referenced mapping(s) into the
+// enclosing one instead of decoding it as a field.
+func isMergeKey(key *yaml.Node) bool {
+	return key.Kind == yaml.ScalarNode && key.ShortTag() == "!!merge"
+}
+
+// collectMerged checks the mapping(s) a merge key brings in against the type
+// of the mapping they are merged into, so a typo inside a merged anchor is
+// reported with the enclosing prefix. The value is a mapping, an alias to
+// one, or a sequence of those.
+func collectMerged(val *yaml.Node, typ reflect.Type, prefix string, unknown []string) []string {
+	if val.Kind == yaml.AliasNode && val.Alias != nil {
+		val = val.Alias
+	}
+	if val.Kind == yaml.SequenceNode {
+		for _, elem := range val.Content {
+			unknown = collectMerged(elem, typ, prefix, unknown)
+		}
+		return unknown
+	}
+	return collectUnknownKeys(val, typ, prefix, unknown)
 }
 
 // yamlField finds the struct field whose yaml tag (or lower-cased name, the

@@ -414,15 +414,24 @@ func TestCLI_UnknownConfigKeyWarnsOncePerRun(t *testing.T) {
 	a := writeIn(t, dir, "a.sql", "SELECT 1;\n")
 	b := writeIn(t, dir, "b.sql", "SELECT 2;\n")
 	inDir(t, dir)
-	// validate loads the configuration once per file: still one warning per
-	// run, and every run reports it again (nothing is kept between runs).
-	for i := range 2 {
-		res := runCLI(t, nil, "validate", a, b)
-		if res.err != nil {
-			t.Fatalf("run %d: %v", i, res.err)
-		}
-		if n := strings.Count(res.stderr, "warning:"); n != 1 {
-			t.Errorf("run %d: %d warnings, want 1: %q", i, n, res.stderr)
+	// One warning per run, and every run reports it again (nothing is kept
+	// between runs). Inline SQL with a machine-readable format loads the
+	// configuration twice in one run (validateInlineSQL, then
+	// validateContent), so it is the case the per-run dedupe exists for.
+	runs := [][]string{
+		{"validate", a, b},
+		{"validate", "-f", "json", "select 1"},
+		{"validate", "--output-format", "sarif", "select 1"},
+	}
+	for _, args := range runs {
+		for i := range 2 {
+			res := runCLI(t, nil, args...)
+			if res.err != nil {
+				t.Fatalf("%v run %d: %v", args, i, res.err)
+			}
+			if n := strings.Count(res.stderr, "warning:"); n != 1 {
+				t.Errorf("%v run %d: %d warnings, want 1: %q", args, i, n, res.stderr)
+			}
 		}
 	}
 	res := runCLI(t, nil, "config", "validate", "--file", ".gosqlx.yml")

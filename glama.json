@@ -53,7 +53,7 @@
     },
     {
       "name": "format_sql",
-      "description": "Pretty-print SQL: one clause per line, configurable indent size, optional upper-case keywords and trailing semicolon. Comments are not kept. Returns {formatted_sql, options}."
+      "description": "Pretty-print SQL: one clause per line, configurable indent size, optional upper-case keywords and trailing semicolon. Comments are preserved. Returns {formatted_sql, options}."
     },
     {
       "name": "parse_sql",

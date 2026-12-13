@@ -339,6 +339,7 @@ Optional arguments must match their schema type. Absent or `null` means the defa
 | `error` | string | *(present on failure)* Parse error message |
 | `dialect` | string | *(present when dialect was specified)* Echo of the canonical dialect used |
 | `statement_count` | int | *(present when valid)* Number of statements; `0` for empty or comment-only input, which is valid |
+| `unchecked_statements` | object | *(present when valid)* Procedural code kept as verbatim text and not fully syntax-checked: `count` (int, `0` for ordinary SQL) and `statements[]` with `line`, `column` and `kind` (`unknown` when the text does not start with a known keyword) |
 
 An unknown dialect is returned as a tool error (`isError`), exactly like `parse_sql`; aliases such as `mssql` and `tsql` are normalised. Dialect names are case-insensitive in every tool (`PostgreSQL` works); the schema enum lists the lower-case spellings and the aliases, and the `dialect` description in `tools/list` says so.
 

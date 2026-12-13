@@ -28,7 +28,8 @@ type configWarningsKey struct{}
 // startConfigWarnings gives this command run its own config.Warnings, writing
 // to the command's stderr, so that each unknown .gosqlx.yml key is reported
 // once per file per run however many times the run loads the configuration
-// (validate loads it once per file). Nothing is shared between runs.
+// (inline SQL with validate -f json or --output-format sarif loads it twice). Nothing is
+// shared between runs.
 func startConfigWarnings(cmd *cobra.Command) {
 	ctx := cmd.Context()
 	if ctx == nil {

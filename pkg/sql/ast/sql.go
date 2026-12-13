@@ -1898,9 +1898,10 @@ func (v *Values) writeSQL(buf *bytes.Buffer) {
 	buf.WriteString("VALUES ")
 	if v.RowConstructor {
 		writeRowConstructorRows(buf, v.Rows)
-		return
+	} else {
+		writeValueRows(buf, v.Rows)
 	}
-	writeValueRows(buf, v.Rows)
+	writeQueryTail(buf, v.Tail)
 }
 
 // SQL returns the full SQL string for this CREATE VIEW statement including the
@@ -2278,6 +2279,10 @@ func writeOrderBy(buf *bytes.Buffer, orders []OrderByExpression) {
 				buf.WriteString(" NULLS LAST")
 			}
 		}
+		if o.Collate != nil {
+			buf.WriteString(" COLLATE ")
+			writeExpr(buf, o.Collate)
+		}
 		if o.WithFill != nil {
 			writeWithFill(buf, o.WithFill)
 		}
@@ -2511,6 +2516,12 @@ func writeFetch(buf *bytes.Buffer, f *FetchClause) {
 }
 
 func writeFor(buf *bytes.Buffer, f *ForClause) {
+	for ; f != nil; f = f.Next {
+		writeForOne(buf, f)
+	}
+}
+
+func writeForOne(buf *bytes.Buffer, f *ForClause) {
 	if f.LockInShareMode {
 		buf.WriteString(" LOCK IN SHARE MODE")
 		if f.NoWait {
@@ -2797,22 +2808,22 @@ func (c *ForSystemTimeClause) ToSQL() string {
 	switch c.Type {
 	case SystemTimeAsOf:
 		b.WriteString("AS OF ")
-		b.WriteString(exprSQL(c.Point))
+		b.WriteString(temporalPointSQL(c.PointTransaction, c.Point, identityKeyword))
 	case SystemTimeBetween:
 		b.WriteString("BETWEEN ")
-		b.WriteString(exprSQL(c.Start))
+		b.WriteString(temporalPointSQL(c.StartTransaction, c.Start, identityKeyword))
 		b.WriteString(" AND ")
-		b.WriteString(exprSQL(c.End))
+		b.WriteString(temporalPointSQL(c.EndTransaction, c.End, identityKeyword))
 	case SystemTimeFromTo:
 		b.WriteString("FROM ")
-		b.WriteString(exprSQL(c.Start))
+		b.WriteString(temporalPointSQL(c.StartTransaction, c.Start, identityKeyword))
 		b.WriteString(" TO ")
-		b.WriteString(exprSQL(c.End))
+		b.WriteString(temporalPointSQL(c.EndTransaction, c.End, identityKeyword))
 	case SystemTimeContainedIn:
 		b.WriteString("CONTAINED IN (")
-		b.WriteString(exprSQL(c.Start))
+		b.WriteString(temporalPointSQL(c.StartTransaction, c.Start, identityKeyword))
 		b.WriteString(", ")
-		b.WriteString(exprSQL(c.End))
+		b.WriteString(temporalPointSQL(c.EndTransaction, c.End, identityKeyword))
 		b.WriteString(")")
 	case SystemTimeAll:
 		b.WriteString("ALL")

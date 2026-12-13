@@ -249,6 +249,86 @@ func isBareNameChars(name string, leadingHash bool) bool {
 	return true
 }
 
+// isBareTableName reports whether a table name is written verbatim: a
+// Snowflake stage reference or a ClickHouse query parameter.
+func isBareTableName(name string) bool {
+	return isStageReference(name) || isQueryParameterName(name)
+}
+
+// isQueryParameterName reports whether name is a ClickHouse table name made
+// of dot-separated parts that include at least one query parameter:
+// {t:Identifier}, {db:Identifier}.{t:Identifier} or db.{t:Identifier}. The
+// other parts are plain word identifiers.
+func isQueryParameterName(name string) bool {
+	if len(name) < 5 || strings.IndexByte(name, '{') < 0 {
+		return false
+	}
+	params := 0
+	for {
+		dot := strings.IndexByte(name, '.')
+		part := name
+		if dot >= 0 {
+			part = name[:dot]
+		}
+		switch {
+		case isSingleQueryParameter(part):
+			params++
+		case isWordIdentifier(part):
+		default:
+			return false
+		}
+		if dot < 0 {
+			return params > 0
+		}
+		name = name[dot+1:]
+	}
+}
+
+// isWordIdentifier reports whether s is a non-empty run of ASCII letters,
+// digits and underscores that does not start with a digit.
+func isWordIdentifier(s string) bool {
+	if s == "" || s[0] >= '0' && s[0] <= '9' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
+// isSingleQueryParameter reports whether name is one ClickHouse query
+// parameter, {table:Identifier}: braces around a parameter name, a colon and
+// a type made of word characters, parentheses, commas and spaces.
+func isSingleQueryParameter(name string) bool {
+	if len(name) < 5 || name[0] != '{' || name[len(name)-1] != '}' {
+		return false
+	}
+	colon := strings.IndexByte(name, ':')
+	if colon < 2 {
+		return false
+	}
+	for i := 1; i < len(name)-1; i++ {
+		c := name[i]
+		if i < colon {
+			if c != '_' && (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+				return false
+			}
+			continue
+		}
+		if i == colon {
+			continue
+		}
+		if c != '_' && c != '(' && c != ')' && c != ',' && c != ' ' && c != '\'' &&
+			(c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
 // isStageReference reports whether name is a Snowflake stage reference that
 // can be written bare: '@' followed by letters, digits and the path
 // characters '_', '.', '/', '~', '%', '$' and '-' (never "--"). Anything else
@@ -326,7 +406,7 @@ func writeQualifiedName(buf *bytes.Buffer, name string) {
 	if name == "" {
 		return
 	}
-	if isStageReference(name) {
+	if isBareTableName(name) {
 		buf.WriteString(name)
 		return
 	}
@@ -364,7 +444,7 @@ func isEmptyMiddlePart(rest string, dot int) bool {
 // qualifiedNameNeedsQuoting reports whether writeQualifiedName would quote
 // some part of the non-empty name.
 func qualifiedNameNeedsQuoting(name string) bool {
-	if isStageReference(name) {
+	if isBareTableName(name) {
 		return false
 	}
 	for first := true; ; first = false {
@@ -1527,3 +1607,7 @@ func isVariableName(name string) bool {
 	}
 	return true
 }
+
+// IsQueryParameterName reports whether name is a ClickHouse query parameter
+// such as {t:Identifier}, which is written as is when used as a table name.
+func IsQueryParameterName(name string) bool { return isQueryParameterName(name) }

@@ -155,7 +155,8 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 	// ClickHouse scalar CTE: WITH <expr> AS <name>, ...
 	// Detected when the token after WITH is not an identifier, or is an
 	// identifier not followed by AS/( (which would be a standard CTE).
-	if p.dialect == string(keywords.DialectClickHouse) && !p.isIdentifier() && !p.isCTENameStart() {
+	if p.dialect == string(keywords.DialectClickHouse) &&
+		((!p.isIdentifier() && !p.isCTENameStart()) || p.isClickHouseScalarCTE()) {
 		scalarExpr, err := p.parseExpression()
 		if err != nil {
 			return nil, err
@@ -305,6 +306,67 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 		}
 	}
 	return cte, nil
+}
+
+// isClickHouseScalarCTE reports whether a WITH item that starts with a word
+// is a ClickHouse scalar CTE (WITH toDate('2024-01-01') AS start, WITH x + 1
+// AS y) rather than a standard CTE name [(columns)] AS [MATERIALIZED] (query).
+// A standard CTE has "(" after its AS, so the item is a scalar expression
+// when the word is followed by something other than AS or "(", or by an AS
+// that is not followed by "(", or when a "(" opens a call whose closing ")"
+// is followed by AS name instead of by a column list's AS (query). It only
+// looks ahead and does not change parser state.
+func (p *Parser) isClickHouseScalarCTE() bool {
+	toks := p.tokens
+	i := p.currentPos + 1
+	if i >= len(toks) {
+		return false
+	}
+	isStandardAsTail := func(as int) bool {
+		// as is the index of an AS token; a standard CTE continues with
+		// [NOT] [MATERIALIZED] "(".
+		if as >= len(toks) || toks[as].Token.Type != models.TokenTypeAs {
+			return false
+		}
+		j := as + 1
+		if j >= len(toks) {
+			return false
+		}
+		if t := toks[j].Token.Type; t == models.TokenTypeNot || t == models.TokenTypeMaterialized || t == models.TokenTypeLParen {
+			return true
+		}
+		return false
+	}
+	switch toks[i].Token.Type {
+	case models.TokenTypeAs:
+		return !isStandardAsTail(i)
+	case models.TokenTypeLParen:
+		depth := 0
+		for j := i; j < len(toks); j++ {
+			switch toks[j].Token.Type {
+			case models.TokenTypeLParen:
+				depth++
+			case models.TokenTypeRParen:
+				depth--
+				if depth == 0 {
+					return !isStandardAsTail(j + 1)
+				}
+			case models.TokenTypeEOF:
+				return false
+			}
+		}
+		return false
+	}
+	// A word followed by an operator, ".", "[" and the like starts an
+	// expression; anything that ends or restarts the item keeps the
+	// standard CTE path and its error messages.
+	switch toks[i].Token.Type {
+	case models.TokenTypeComma, models.TokenTypeRParen, models.TokenTypeSemicolon, models.TokenTypeEOF,
+		models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeInsert, models.TokenTypeUpdate,
+		models.TokenTypeDelete, models.TokenTypeIdentifier:
+		return false
+	}
+	return true
 }
 
 // parseMainStatementAfterWith parses the main statement after WITH clause.

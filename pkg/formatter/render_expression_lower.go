@@ -316,6 +316,10 @@ func (f *nodeFormatter) writeLowerOrders(out *strings.Builder, orders []ast.Orde
 				out.WriteString(" nulls last")
 			}
 		}
+		if o.Collate != nil {
+			out.WriteString(" collate ")
+			f.writeLowerExpression(out, o.Collate)
+		}
 		if w := o.WithFill; w != nil {
 			out.WriteString(" with fill")
 			if w.From != nil {

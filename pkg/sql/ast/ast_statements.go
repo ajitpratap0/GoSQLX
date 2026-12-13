@@ -385,6 +385,11 @@ type Values struct {
 	// RowConstructor reports the MySQL form VALUES ROW(1, 2), ROW(3, 4),
 	// used when VALUES is a query (derived table, set operand, CTE body).
 	RowConstructor bool
+	// Tail is the ORDER BY / LIMIT / OFFSET / FETCH written after a
+	// stand-alone or parenthesized VALUES query: VALUES (1), (2) ORDER BY 1
+	// DESC LIMIT 1. It is nil for a VALUES operand of a set operation, whose
+	// tail belongs to the whole operation (SetOperation.Tail).
+	Tail *QueryTail
 }
 
 func (v *Values) statementNode()      {}
@@ -393,6 +398,9 @@ func (v Values) Children() []Node {
 	children := make([]Node, 0)
 	for _, row := range v.Rows {
 		children = append(children, nodifyExpressions(row)...)
+	}
+	if v.Tail != nil {
+		children = append(children, v.Tail)
 	}
 	return children
 }

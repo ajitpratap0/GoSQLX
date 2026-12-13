@@ -837,6 +837,9 @@ func appendOrderByExprs(q []Expression, obs []OrderByExpression) []Expression {
 		if obs[i].Expression != nil {
 			q = append(q, obs[i].Expression)
 		}
+		if obs[i].Collate != nil {
+			q = append(q, obs[i].Collate)
+		}
 		if wf := obs[i].WithFill; wf != nil {
 			if wf.From != nil {
 				q = append(q, wf.From)

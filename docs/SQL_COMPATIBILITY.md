@@ -112,7 +112,8 @@ statement-by-statement corpus totals above do not count GO directives.
 - ✅ **ARRAY Constructors**: `ARRAY[1, 2, 3]` expressions with subscript/slice operations
 - ✅ **WITHIN GROUP** - Ordered-set aggregate functions
 - ✅ **INTERVAL Expressions** - `INTERVAL '1 day'` temporal literals, plus the ANSI qualifier form `INTERVAL '1' DAY` / `INTERVAL '1-2' YEAR TO MONTH`
-- ✅ **FOR UPDATE/SHARE** - Row-level locking clauses
+- ✅ **FOR UPDATE/SHARE** - Row-level locking clauses, including several clauses in one query (`FOR SHARE OF t1 FOR UPDATE OF t2`) and `OF` targets such as `OF t.col` (Oracle)
+- ✅ **Parenthesized comma table list** - `FROM (t1, t2) JOIN t3 ON ...` parses for MySQL and MariaDB only; every other dialect returns E4001. `GROUP BY DISTINCT` parses for PostgreSQL and the generic dialect only.
 - ✅ **Multi-row INSERT** - `INSERT INTO t VALUES (1), (2), (3)` batch inserts
 
 #### PostgreSQL Extensions and SQL Standards
@@ -459,9 +460,9 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **DROP SEQUENCE** | ✅ Full | ✅ Full | 95% | DROP SEQUENCE [IF EXISTS] |
 | **ALTER SEQUENCE** | ✅ Full | ✅ Full | 90% | RESTART, RESTART WITH, and all options |
 | **Sequence options** | ✅ Full | ✅ Full | 95% | START WITH, INCREMENT BY, MINVALUE, MAXVALUE, CACHE, CYCLE, NOCACHE, NOCYCLE, RESTART, RESTART WITH |
-| **FOR SYSTEM_TIME AS OF** | ✅ Full | ✅ Full | 95% | Point-in-time query on system-versioned tables |
-| **FOR SYSTEM_TIME BETWEEN** | ✅ Full | ✅ Full | 95% | Range query on system-versioned tables |
-| **FOR SYSTEM_TIME FROM/TO** | ✅ Full | ✅ Full | 95% | Range query (inclusive/exclusive) |
+| **FOR SYSTEM_TIME AS OF** | ✅ Full | ✅ Full | 95% | Point-in-time query on system-versioned tables; the point is any arithmetic expression (`AS OF NOW() - INTERVAL 1 DAY`) or `TRANSACTION n` (MariaDB) |
+| **FOR SYSTEM_TIME BETWEEN** | ✅ Full | ✅ Full | 95% | Range query on system-versioned tables; each bound may be `TRANSACTION n` (MariaDB) |
+| **FOR SYSTEM_TIME FROM/TO** | ✅ Full | ✅ Full | 95% | Range query (inclusive/exclusive); each bound may be `TRANSACTION n` (MariaDB) |
 | **FOR SYSTEM_TIME ALL** | ✅ Full | ✅ Full | 95% | All rows including historical |
 | **WITH SYSTEM VERSIONING** | ✅ Full | ✅ Full | 90% | CREATE TABLE ... WITH SYSTEM VERSIONING |
 | **PERIOD FOR** | ✅ Full | ✅ Full | 85% | Application-time period definitions |

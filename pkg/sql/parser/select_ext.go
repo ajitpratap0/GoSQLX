@@ -64,7 +64,7 @@ func (p *Parser) isSelectExtClauseStartAt() bool {
 		return p.isJoinStrictnessStart() ||
 			(p.isUnquotedWord("MATCH_CONDITION") && p.peekToken().Token.Type == models.TokenTypeLParen)
 	case string(keywords.DialectMySQL), string(keywords.DialectMariaDB):
-		return p.isUnquotedWord("STRAIGHT_JOIN") || p.isLockInShareMode()
+		return p.isUnquotedWord("STRAIGHT_JOIN") || p.isLockInShareMode() || p.isProcedureClauseStart()
 	case string(keywords.DialectSQLServer):
 		return p.isQueryHintStart()
 	case string(keywords.DialectOracle):
@@ -324,10 +324,21 @@ func (p *Parser) parseStarColumnList() ([]string, error) {
 // supportsSelectInto reports whether SELECT ... INTO is accepted.
 func (p *Parser) supportsSelectInto() bool {
 	switch p.dialect {
-	case string(keywords.DialectSQLite), string(keywords.DialectClickHouse):
+	case string(keywords.DialectSQLite):
 		return false
+	case string(keywords.DialectClickHouse):
+		// ClickHouse has no SELECT ... INTO <table>; INTO OUTFILE exports
+		// the result to a file.
+		return p.isClickHouseIntoOutfile()
 	}
 	return true
+}
+
+// isClickHouseIntoOutfile reports whether the current tokens are the
+// ClickHouse INTO OUTFILE clause.
+func (p *Parser) isClickHouseIntoOutfile() bool {
+	return p.dialect == string(keywords.DialectClickHouse) && p.isType(models.TokenTypeInto) &&
+		equalsUpper(p.peekToken().Token.Value, "OUTFILE")
 }
 
 // parseSelectInto parses an INTO clause; the current token is INTO.
@@ -337,7 +348,8 @@ func (p *Parser) parseSelectInto(trailing bool) (*ast.SelectInto, error) {
 	in := &ast.SelectInto{Trailing: trailing}
 	switch {
 	case p.isUnquotedWord("OUTFILE") || p.isUnquotedWord("DUMPFILE"):
-		if !p.isMySQLFamily() {
+		chOutfile := p.dialect == string(keywords.DialectClickHouse) && p.isUnquotedWord("OUTFILE")
+		if !p.isMySQLFamily() && !chOutfile {
 			return nil, p.expectedError("INTO target")
 		}
 		in.Kind = strings.ToUpper(p.currentToken.Token.Value)
@@ -351,7 +363,12 @@ func (p *Parser) parseSelectInto(trailing bool) (*ast.SelectInto, error) {
 		}
 		in.File = file
 		if in.Kind == ast.SelectIntoOutfile {
-			if err := p.parseOutfileOptions(in); err != nil {
+			if chOutfile {
+				err = p.parseClickHouseOutfileOptions(in)
+			} else {
+				err = p.parseOutfileOptions(in)
+			}
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -393,6 +410,47 @@ func (p *Parser) parseSelectInto(trailing bool) (*ast.SelectInto, error) {
 	}
 	in.Table = name
 	return in, nil
+}
+
+// parseClickHouseOutfileOptions parses the ClickHouse INTO OUTFILE options:
+//
+//	[AND STDOUT] [APPEND | TRUNCATE] [COMPRESSION 'type' [LEVEL n]]
+//
+// The output FORMAT that may follow belongs to the query (OutputFormat).
+func (p *Parser) parseClickHouseOutfileOptions(in *ast.SelectInto) error {
+	if p.isType(models.TokenTypeAnd) && equalsUpper(p.peekToken().Token.Value, "STDOUT") {
+		p.advance() // AND
+		p.advance() // STDOUT
+		in.AndStdout = true
+	}
+	switch {
+	case p.isUnquotedWord("APPEND"):
+		in.Append = true
+		p.advance()
+	case p.isUnquotedWord("TRUNCATE"):
+		in.Truncate = true
+		p.advance()
+	}
+	if p.isUnquotedWord("COMPRESSION") {
+		p.advance()
+		if !p.isStringLiteral() {
+			return p.expectedError("compression type string after COMPRESSION")
+		}
+		c, err := p.parsePrimaryExpression()
+		if err != nil {
+			return err
+		}
+		in.Compression = c
+		if p.isUnquotedWord("LEVEL") {
+			p.advance()
+			l, err := p.parsePrimaryExpression()
+			if err != nil {
+				return err
+			}
+			in.CompressionLevel = l
+		}
+	}
+	return nil
 }
 
 // parseOutfileOptions parses the MySQL INTO OUTFILE options:
@@ -583,6 +641,32 @@ func (p *Parser) parseLimitOffsetInto(s *ast.SelectStatement) error {
 // hasSelectInto reports whether s already has an INTO clause.
 func hasSelectInto(s *ast.SelectStatement) bool {
 	return s.Extras != nil && s.Extras.Into != nil
+}
+
+// isProcedureClauseStart reports whether the current tokens are the MySQL /
+// MariaDB PROCEDURE name(...) clause of a SELECT.
+func (p *Parser) isProcedureClauseStart() bool {
+	return p.isMySQLFamily() && p.isUnquotedWord("PROCEDURE") && p.peekTypeAt(2) == models.TokenTypeLParen
+}
+
+// parseSelectProcedure parses "PROCEDURE name(args)" into s; the current
+// token is PROCEDURE.
+func (p *Parser) parseSelectProcedure(s *ast.SelectStatement) error {
+	p.advance() // PROCEDURE
+	if !p.isIdentifier() && !p.isNonReservedKeyword() {
+		return p.expectedError("procedure name after PROCEDURE")
+	}
+	name := p.currentToken.Token.Value
+	p.advance()
+	if !p.isType(models.TokenTypeLParen) {
+		return p.expectedError("( after procedure name")
+	}
+	call, err := p.parseFunctionCall(name)
+	if err != nil {
+		return err
+	}
+	s.EnsureExtras().Procedure = call
+	return nil
 }
 
 // parseTrailingSelectInto parses a MySQL INTO written after the FROM ...

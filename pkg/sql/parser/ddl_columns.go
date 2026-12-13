@@ -545,7 +545,7 @@ func (p *Parser) isClauseArgument(funcName string) bool {
 	switch {
 	case equalsUpper(funcName, "JSON_TABLE"):
 		return p.isUnquotedWord("COLUMNS") && p.peekToken().Token.Type == models.TokenTypeLParen &&
-			p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle)
+			p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.PostgreSQL)
 	case equalsUpper(funcName, "XMLTABLE"):
 		return (p.isUnquotedWord("PASSING") || p.isUnquotedWord("COLUMNS")) &&
 			p.dialectAllows(dialect.Oracle, dialect.PostgreSQL)

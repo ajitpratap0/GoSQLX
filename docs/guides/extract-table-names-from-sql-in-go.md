@@ -107,6 +107,22 @@ md := gosqlx.ExtractMetadata(tree.Raw())
 fmt.Println(md.Tables, md.Columns, md.Functions)
 ```
 
+## Known limitations
+
+Some statements are parsed as utility statements whose text GoSQLX keeps without building an AST for it. Extraction returns no tables, columns or functions for them:
+
+- `COPY` (PostgreSQL) and `COPY INTO` (Snowflake), so neither the target table nor the tables in a `COPY INTO @stage FROM (SELECT ...)` query are listed.
+- `CREATE TRIGGER` in every dialect, so the table the trigger is defined on (`ON orders`) and the tables its body uses are not listed.
+- `CREATE TASK` (Snowflake), so the tables its `AS` statement reads and writes are not listed.
+
+```go
+a, _ := gosqlx.ParseWithDialect("COPY INTO orders FROM @stage/orders.csv", keywords.DialectSnowflake)
+fmt.Println(gosqlx.ExtractTables(a))
+// []
+```
+
+If an access check depends on these statements, reject them by kind (`*ast.UtilityStatement`) instead of trusting an empty table list.
+
 ## Use it as a guard
 
 A common pattern is to reject queries that touch tables a caller is not allowed to read:

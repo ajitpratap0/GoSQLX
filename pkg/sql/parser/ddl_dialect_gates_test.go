@@ -83,6 +83,12 @@ func TestDDLDialectGates(t *testing.T) {
 		{"CREATE EDITIONABLE VIEW v AS SELECT a FROM t", "...........", "1....1....."},
 		{"CREATE OR REPLACE NONEDITIONABLE VIEW v AS SELECT a FROM t", "...........", "1....1....."},
 		{"CREATE EDITIONING VIEW v AS SELECT a FROM t", "...........", "1....1....."},
+		// EDITIONABLE before the verbatim kinds keeps main's acceptance:
+		// PACKAGE is Oracle only, the others parse in every dialect.
+		{"CREATE EDITIONABLE PACKAGE p AS PROCEDURE x; END p;", ".....1.....", ".....1....."},
+		{"CREATE OR REPLACE NONEDITIONABLE PACKAGE BODY p AS PROCEDURE x IS BEGIN NULL; END; END p;", ".....1.....", ".....1....."},
+		{"CREATE EDITIONABLE PROCEDURE p AS BEGIN NULL; END;", "11111111111", "11111111111"},
+		{"CREATE EDITIONABLE SYNONYM s FOR t", "11111111111", "11111111111"},
 		{"CREATE VIEW v COMMENT='x' AS SELECT a FROM t", "...........", "1......1..."},
 		{"CREATE VIEW v COPY GRANTS AS SELECT a FROM t", "...........", "1......1..."},
 		{"CREATE VIEW v CHANGE_TRACKING = TRUE AS SELECT a FROM t", "...........", "1......1..."},
@@ -218,5 +224,41 @@ func TestDDLDialectGates(t *testing.T) {
 				t.Errorf("accepted in %s, want %s (generic pg my ma ms or sl sf bq rs ch)", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestSpecDialectSlots checks that every dialect has its own slot in the
+// per-dialect option spec tables, below the slot of a parser without a
+// dialect, so a new alterDialects bit cannot share or overflow a slot.
+func TestSpecDialectSlots(t *testing.T) {
+	seen := make(map[int]keywords.SQLDialect)
+	for _, d := range keywords.AllDialects() {
+		p := NewParser(WithDialect(string(d)))
+		mask := p.alterMask()
+		slot := specSlot(mask)
+		if d == keywords.DialectGeneric {
+			if mask != dialectAll || slot != specDialectSlots-1 {
+				t.Errorf("generic: mask %#x slot %d, want dialectAll and slot %d", mask, slot, specDialectSlots-1)
+			}
+			continue
+		}
+		if mask == dialectAll || mask&(mask-1) != 0 {
+			t.Errorf("%s: mask %#x is not a single dialect bit", d, mask)
+			continue
+		}
+		if slot < 0 || slot >= specDialectSlots-1 {
+			t.Errorf("%s: slot %d outside [0, %d)", d, slot, specDialectSlots-1)
+			continue
+		}
+		if alterDialects(1)<<slot != mask {
+			t.Errorf("%s: slot %d does not map back to mask %#x", d, slot, mask)
+		}
+		if prev, dup := seen[slot]; dup {
+			t.Errorf("%s and %s share slot %d", prev, d, slot)
+		}
+		seen[slot] = d
+	}
+	if len(seen) != specDialectSlots-1 {
+		t.Errorf("%d dialects use a slot, want specDialectSlots-1 = %d", len(seen), specDialectSlots-1)
 	}
 }

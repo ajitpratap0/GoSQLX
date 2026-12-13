@@ -263,9 +263,11 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		return nil, err
 	}
 	if !hasSource && p.isType(models.TokenTypeLParen) && !p.isInsertQueryParenStart() {
-		// CREATE TABLE t (a, b) AS query: PostgreSQL, Oracle, SQLite,
-		// Snowflake and Redshift name the columns without types; MySQL,
-		// MariaDB, SQL Server, BigQuery and ClickHouse reject the form.
+		// CREATE TABLE t (a, b) AS query: PostgreSQL, Oracle, Snowflake
+		// and Redshift name the columns without types; MySQL, MariaDB,
+		// SQL Server, BigQuery and ClickHouse reject the form. SQLite
+		// rejects it too (live SQLite 3.54), but origin/main accepted it
+		// under sqlite, so it stays accepted there for parity only.
 		var cols []string
 		var quotes []ast.NameQuote
 		ok := false

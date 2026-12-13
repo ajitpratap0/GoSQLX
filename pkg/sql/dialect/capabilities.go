@@ -99,13 +99,27 @@ const (
 // aliasNames is the one table of alternative dialect names: Parse and
 // keywords.ResolveDialect (the resolver every surface uses) both read it.
 // Keys are lower case.
+//
+// The table is the union of every alias any entry point accepted before the
+// resolvers were unified (v1.18): the CLI --dialect aliases (postgres, pg,
+// mssql, tsql, sql-server, sqlite3) and the aliases of dialect.Parse, which
+// SplitStatements, Tokenizer.SetDialect, parser.WithDialect and the
+// transpiler used (ch, bq, ansi, standard, plsql, pl/sql, sql_server).
+// Removing an entry rejects a name that was accepted before, so do not.
 var aliasNames = map[string]Dialect{
 	"postgres":   PostgreSQL,
 	"pg":         PostgreSQL,
 	"mssql":      SQLServer,
 	"tsql":       SQLServer,
 	"sql-server": SQLServer,
+	"sql_server": SQLServer,
 	"sqlite3":    SQLite,
+	"plsql":      Oracle,
+	"pl/sql":     Oracle,
+	"ch":         ClickHouse,
+	"bq":         BigQuery,
+	"ansi":       Generic,
+	"standard":   Generic,
 }
 
 // AliasOf returns the dialect an alternative name such as "pg" or "mssql"

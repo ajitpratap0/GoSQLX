@@ -57,14 +57,16 @@ func TestParse(t *testing.T) {
 		{"sqlite3", SQLite},
 		{"sql-server", SQLServer},
 
-		// Names outside the one alias table are unknown, as in
-		// keywords.ResolveDialect.
-		{"ch", Unknown},
-		{"bq", Unknown},
-		{"ansi", Unknown},
-		{"standard", Unknown},
-		{"plsql", Unknown},
-		{"sql_server", Unknown},
+		// Aliases Parse accepted before the alias tables were unified
+		// stay accepted (the table is the union).
+		{"ch", ClickHouse},
+		{"bq", BigQuery},
+		{"ansi", Generic},
+		{"standard", Generic},
+		{"plsql", Oracle},
+		{"pl/sql", Oracle},
+		{"PL/SQL", Oracle},
+		{"sql_server", SQLServer},
 
 		// Empty / unknown
 		{"", Unknown},

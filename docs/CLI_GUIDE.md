@@ -861,8 +861,8 @@ Pass the SQL as one argument or pipe it on stdin.
 | `--to` | string | `postgres` | Target dialect, same names as `--from` |
 | `-o, --output` | string | stdout | Write the result to a file (global flag) |
 
-Both flags also accept the aliases `postgres`, `pg`, `mssql`, `tsql`, `sql-server` and
-`sqlite3`. `-f, --format` is not supported by this command.
+Both flags also accept the aliases listed under
+[Dialect Names and Aliases](#dialect-names-and-aliases). `-f, --format` is not supported by this command.
 
 #### Examples
 
@@ -1259,8 +1259,12 @@ Every `--dialect` flag takes a canonical dialect name in any casing (`gosqlx val
 | Alias | Dialect |
 |-------|---------|
 | `postgres`, `pg` | `postgresql` |
-| `mssql`, `tsql`, `sql-server` | `sqlserver` |
+| `mssql`, `tsql`, `sql-server`, `sql_server` | `sqlserver` |
 | `sqlite3` | `sqlite` |
+| `plsql`, `pl/sql` | `oracle` |
+| `ch` | `clickhouse` |
+| `bq` | `bigquery` |
+| `ansi`, `standard` | `generic` |
 
 ```bash
 gosqlx validate --dialect pg "SELECT 1"
@@ -1871,7 +1875,7 @@ GoSQLX supports multiple SQL dialects with dialect-specific features:
 | ClickHouse | `clickhouse` | PREWHERE, FINAL, SETTINGS, table functions, parametric aggregates |
 | Generic | `generic` | Standard SQL only |
 
-Dialect names are case-insensitive; an unknown name is an error that lists the valid names. The aliases `mssql`, `sql-server` and `tsql` (SQL Server), `pg` and `postgres` (PostgreSQL) and `sqlite3` (SQLite) are accepted everywhere the canonical names are (CLI, WASM, C/Python bindings, MCP, LSP). The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
+Dialect names are case-insensitive; an unknown name is an error that lists the valid names. The aliases `mssql`, `sql-server`, `sql_server` and `tsql` (SQL Server), `pg` and `postgres` (PostgreSQL), `sqlite3` (SQLite), `plsql` and `pl/sql` (Oracle), `ch` (ClickHouse), `bq` (BigQuery) and `ansi` and `standard` (generic) are accepted everywhere the canonical names are (CLI, WASM, C/Python bindings, MCP, LSP). The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
 
 ### Advanced SQL Features Supported
 

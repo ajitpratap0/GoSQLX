@@ -64,8 +64,8 @@ func (e *unsupportedDialectError) Error() string {
 }
 
 // resolveDialect resolves dialect with keywords.ResolveDialect, so every name
-// the CLI accepts (any casing, plus the postgres/pg/mssql/tsql/sql-server/
-// sqlite3 aliases) works here too. It returns the canonical dialect name, ""
+// the CLI accepts (any casing, plus the aliases of keywords.DialectAliases)
+// works here too. It returns the canonical dialect name, ""
 // for an empty name, or an *unsupportedDialectError naming the valid dialects.
 func resolveDialect(dialect string) (string, error) {
 	d, err := keywords.ResolveDialect(dialect)

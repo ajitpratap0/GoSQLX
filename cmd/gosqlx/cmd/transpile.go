@@ -33,7 +33,8 @@ var transpileCmd = &cobra.Command{
 Source and target dialects (case-insensitive):
   generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake,
   bigquery, redshift, clickhouse
-Aliases: mssql, pg, postgres, sql-server, sqlite3, tsql
+Aliases: ansi, bq, ch, mssql, pg, pl/sql, plsql, postgres, sql-server,
+  sql_server, sqlite3, standard, tsql
 
 Any source/target combination is accepted. Dialect-specific rewrites cover a
 subset of SQL features, so coverage is best-effort. A construct that the tool

@@ -240,7 +240,8 @@ The server uses one SQL dialect for every feature. The client chooses it in
 - `dialect` is a string and accepts `generic`, `postgresql`, `mysql`,
   `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`,
   `redshift` and `clickhouse`, plus the aliases `postgres`, `pg`, `mssql`,
-  `tsql`, `sql-server` and `sqlite3` (case and surrounding spaces are ignored;
+  `tsql`, `sql-server`, `sql_server`, `sqlite3`, `plsql`, `pl/sql`, `ch`, `bq`,
+  `ansi` and `standard` (case and surrounding spaces are ignored;
   resolved by `keywords.ResolveDialect`).
 - A missing, non-string or empty value uses `generic`. An unrecognised name
   also uses `generic` and shows a `window/showMessage` warning that lists the

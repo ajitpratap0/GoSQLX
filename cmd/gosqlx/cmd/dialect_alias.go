@@ -22,8 +22,8 @@ import (
 
 // normalizeDialectFlag resolves the dialect flag value *name in place with
 // keywords.ResolveDialect, the one resolver every surface shares: matching is
-// case-insensitive and the aliases postgres, pg, mssql, tsql, sql-server and
-// sqlite3 map to their canonical dialects. Unknown dialects are rejected.
+// case-insensitive and the aliases of keywords.DialectAliases (pg, mssql,
+// ch, bq, ...) map to their canonical dialects. Unknown dialects are rejected.
 // Every command that takes --dialect calls it first.
 func normalizeDialectFlag(name *string) error {
 	d, err := keywords.ResolveDialect(*name)
@@ -35,7 +35,7 @@ func normalizeDialectFlag(name *string) error {
 }
 
 // dialectAliasText lists the accepted aliases for help and error messages,
-// e.g. "mssql, pg, postgres, sql-server, sqlite3, tsql".
+// e.g. "ansi, bq, ch, mssql, pg, pl/sql, plsql, postgres, ...".
 func dialectAliasText() string {
 	return strings.Join(keywords.DialectAliases(), ", ")
 }

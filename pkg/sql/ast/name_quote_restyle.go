@@ -99,8 +99,10 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 				}
 				for i := range w.Action.SetClauses {
 					w.Action.SetClauses[i].ColumnQuote = restyle(w.Action.SetClauses[i].ColumnQuote)
-					for j := range w.Action.SetClauses[i].TupleQuotes {
-						w.Action.SetClauses[i].TupleQuotes[j] = restyle(w.Action.SetClauses[i].TupleQuotes[j])
+					if tu := w.Action.SetClauses[i].Tuple; tu != nil {
+						for j := range tu.Quotes {
+							tu.Quotes[j] = restyle(tu.Quotes[j])
+						}
 					}
 				}
 				for i := range w.Action.ColumnQuotes {

@@ -370,24 +370,25 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			stmt.PeriodDefinitions = append(stmt.PeriodDefinitions, pd)
 		} else if p.isTableConstraintStart() {
 			// Check for table-level constraints and index elements
-			constraint, err := p.parseTableConstraint()
-			if err != nil {
+			var constraint ast.TableConstraint
+			if err := p.parseTableConstraintInto(&constraint, true); err != nil {
 				return err
 			}
 			likeSeen = likeSeen || constraint.Type == "LIKE"
-			stmt.Constraints = append(stmt.Constraints, *constraint)
+			stmt.Constraints = append(stmt.Constraints, constraint)
 		} else {
 			// The constraint list is rendered after the columns, which
 			// would move the columns before a LIKE source's own.
 			if likeSeen {
 				return p.expectedError("no column definition after LIKE source_table")
 			}
-			// Parse column definition
-			colDef, err := p.parseColumnDef()
-			if err != nil {
+			// Parse column definition into a local value (no heap
+			// object per column); the list keeps a copy.
+			var colDef ast.ColumnDef
+			if err := p.parseColumnDefInto(&colDef); err != nil {
 				return err
 			}
-			stmt.Columns = append(stmt.Columns, *colDef)
+			stmt.Columns = append(stmt.Columns, colDef)
 		}
 
 		// Check for more definitions

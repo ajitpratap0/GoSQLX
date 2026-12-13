@@ -47,11 +47,12 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		distinctPos = p.currentLocation()
 		p.advance()
 	} else if p.isType(models.TokenTypeAll) && p.peekToken().Token.Type != models.TokenTypeRParen &&
-		p.peekToken().Token.Type != models.TokenTypeComma && !p.IsSnowflake() && !p.IsBigQuery() {
+		p.peekToken().Token.Type != models.TokenTypeComma && !p.IsSnowflake() && !p.IsBigQuery() && !p.IsRedshift() {
 		// COUNT(ALL x): the ALL set quantifier, the default, written out.
-		// PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, ClickHouse
-		// and Redshift accept it; Snowflake and BigQuery document only
-		// DISTINCT, so they keep rejecting it as main did.
+		// Live PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite and
+		// ClickHouse accept it. Snowflake, BigQuery and Redshift were not
+		// checked against an engine or their documentation, so they keep
+		// rejecting it as main did.
 		allQuantifier = true
 		p.advance()
 	}

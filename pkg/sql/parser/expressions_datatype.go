@@ -142,10 +142,11 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 				p.advance() // Consume comma
 			}
 
-			// Parse parameter (should be a number or identifier), with an
-			// optional sign: geography::Point(47.6, -122.3, 4326).
-			if (p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus)) && p.peekTypeAt(1) == models.TokenTypeNumber &&
-				(staticMember || p.signedTypeParamsAllowed()) {
+			// Parse parameter (should be a number or identifier). Only the
+			// arguments of a SQL Server static member call take a sign:
+			// geography::Point(47.6, -122.3, 4326). A type parameter list
+			// keeps v1.18's unsigned grammar in every dialect.
+			if staticMember && (p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus)) && p.peekTypeAt(1) == models.TokenTypeNumber {
 				sb.WriteString(p.currentToken.Token.Value)
 				p.advance()
 			}
@@ -216,14 +217,6 @@ func (p *Parser) nestedTypeArgsAllowed(first string, staticMember bool) bool {
 			equalsUpper(first, "MAP") || equalsUpper(first, "VECTOR")
 	}
 	return false
-}
-
-// signedTypeParamsAllowed reports whether a type parameter may carry a sign,
-// as in NUMERIC(10, -2). PostgreSQL, Oracle, SQLite and ClickHouse accept it;
-// MySQL, MariaDB and SQL Server reject it, and Snowflake, BigQuery and
-// Redshift take scales from 0 up.
-func (p *Parser) signedTypeParamsAllowed() bool {
-	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.Oracle, dialect.SQLite, dialect.ClickHouse)
 }
 
 // isArrayTypeName reports whether the current token is the unquoted word

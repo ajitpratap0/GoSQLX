@@ -29,22 +29,16 @@ var gateDialects = [...]keywords.SQLDialect{
 	keywords.DialectClickHouse, keywords.DialectBigQuery, keywords.DialectRedshift,
 }
 
-// parityExceptions are cells where main accepted and the tree already
-// rejected before the query-grammar gates (none of them is narrowed here):
-// MySQL reads VALUES in IN / SOME as a VALUES ROW(...) subquery, and MySQL
-// 8.4 rejects VALUES(1) outside ON DUPLICATE KEY UPDATE as well.
-var parityExceptions = map[string]string{
-	`SELECT * FROM t WHERE x IN (VALUES (1), (2))`: "mysql",
-	`SELECT x FROM t WHERE x = SOME (VALUES (1))`:  "mysql",
-}
-
 // TestQueryGrammarDialectGates pins, per dialect, the query and expression
 // grammar added after main: each form is accepted only in the dialects whose
 // engine accepts it (checked against live PostgreSQL 17, MySQL 8.4, MariaDB
-// 11, SQL Server, Oracle 23ai, ClickHouse and SQLite 3, and against the
-// vendor documentation for Snowflake, BigQuery and Redshift), plus the
-// generic dialect for standard forms. main is the mask origin/main gives;
-// every dialect main accepted must still accept (parity).
+// 11, SQL Server, Oracle 23ai, ClickHouse and SQLite 3), plus the generic
+// dialect for standard forms. Snowflake, BigQuery and Redshift were not
+// checked, so the gates keep main's verdict there; the exceptions are their
+// own type grammar added in this release (Snowflake ARRAY / OBJECT(...),
+// BigQuery ARRAY<T>), which the gates narrow but do not remove. main is the
+// mask origin/main gives; every dialect main accepted must still accept
+// (parity).
 //
 // Columns: generic postgresql mysql mariadb sqlserver oracle sqlite
 // snowflake clickhouse bigquery redshift.
@@ -63,8 +57,9 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT * FROM t WHERE x = ANY (VALUES (1), (2))`, "OO.O.O..O..", "..........."},
 		{`SELECT * FROM t WHERE x > ALL (VALUES (1), (2))`, "OO.O.O..O..", "..........."},
 		{`SELECT * FROM t WHERE x = ANY (VALUES ROW(1), ROW(2))`, "..O........", "..........."},
-		{`SELECT * FROM t WHERE x IN (VALUES (1), (2))`, "OO.OOOOOOOO", "OOOOOOOOOOO"},
-		{`SELECT x FROM t WHERE x = SOME (VALUES (1))`, "OO.OOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t WHERE x IN (VALUES (1), (2))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT x FROM t WHERE x = SOME (VALUES (1))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t WHERE x = ANY (VALUES (1))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT * FROM t WHERE EXISTS (VALUES (1))`, "OO.O..O....", "..........."},
 		{`SELECT * FROM t WHERE NOT EXISTS (VALUES (1))`, "OO.O..O....", "..........."},
 		{`SELECT {'a': 1, 'b': 2} AS m`, ".......O...", ".......O..."},
@@ -82,7 +77,7 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT JSON_OBJECTAGG(k VALUE v RETURNING CLOB) FROM t`, ".O...O.....", "..........."},
 		{`SELECT JSON_SERIALIZE(doc RETURNING CLOB PRETTY) FROM t`, "OO...O.....", "..........."},
 		{`SELECT JSON_TRANSFORM(doc, SET '$.a' = 1, REMOVE '$.b') FROM t`, "O....O.....", "..........."},
-		{`SELECT COUNT(ALL x) FROM t`, "OOOOOOO.O.O", "..........."},
+		{`SELECT COUNT(ALL x) FROM t`, "OOOOOOO.O..", "..........."},
 		{`SELECT SUBSTRING(x SIMILAR 'a' ESCAPE '#') FROM t`, "OO.........", "..........."},
 		{`SELECT SUBSTRING(x FROM 1 FOR 2) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT TREAT(x AS ty) FROM t`, "OO...O.....", "..........."},
@@ -98,9 +93,15 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`VALUES (1), (2)`, "OO.OOOOOOOO", "OO.OOOOOOOO"},
 		{`SELECT TIMESTAMP WITH TIME ZONE '2024-01-01 00:00:00+00'`, "OO.........", "..........."},
 		{`SELECT TIME WITHOUT TIME ZONE '10:00:00'`, "OO.........", "..........."},
-		{`SELECT CAST(x AS DECIMAL(10, -2)) FROM t`, "OO...OO.O..", "..........."},
+		{`SELECT CAST(x AS DECIMAL(10, -2)) FROM t`, "...........", "..........."},
 		{`CREATE TABLE t (a NUMERIC(10, -2))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
-		{`SELECT geography::Point(47.6, -122.3, 4326)`, "OO..OOO.O..", "..........."},
+		{`SELECT geography::Point(47.6, -122.3, 4326)`, "....O......", "..........."},
+		{`SELECT geography::Point(47.6, 122.3, 4326)`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT x::NUMERIC(10, -2) FROM t`, "....O......", "..........."},
+		{`SELECT x::NUMERIC(10, +2) FROM t`, "....O......", "..........."},
+		{`SELECT CAST(x AS NUMERIC(+10, 2)) FROM t`, "...........", "..........."},
+		{`SELECT CAST(x AS DECIMAL(10.5, 2)) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t WHERE x IN (VALUES ROW(1), ROW(2))`, "..O........", "..........."},
 		{`SELECT CAST(x AS Nullable(Decimal(18, 4))) FROM t`, "........O..", "..........."},
 		{`SELECT CAST(x AS Array(String)) FROM t`, ".......OO..", "..........."},
 		{`SELECT CAST(x AS ARRAY) FROM t`, ".......O...", "..........."},
@@ -125,7 +126,7 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 			if want := tc.want[i] == 'O'; got != want {
 				t.Errorf("%-10s %s: accepted=%v, want %v (err: %v)", d, tc.sql, got, want, err)
 			}
-			if tc.main[i] == 'O' && tc.want[i] != 'O' && parityExceptions[tc.sql] != string(d) {
+			if tc.main[i] == 'O' && tc.want[i] != 'O' {
 				t.Errorf("%-10s %s: main accepted it, the mask rejects it (parity)", d, tc.sql)
 			}
 		}

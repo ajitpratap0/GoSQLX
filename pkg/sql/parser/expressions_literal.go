@@ -732,8 +732,16 @@ const (
 //
 // SQL Server, Snowflake, BigQuery and Redshift accept VALUES only in FROM or
 // INSERT, so they never read it as a subquery here.
+//
+// MySQL writes each row of a table value constructor as ROW(...), so there
+// VALUES is a subquery only when ROW( follows. Without it (x IN (VALUES (1),
+// (2)), x = SOME (VALUES (1))) the parser keeps v1.18's reading of VALUES(...)
+// as a function call, which is what origin/main accepted.
 func (p *Parser) valuesSubqueryAllowed(ctx valuesContext) bool {
 	if p.legacyShapes {
+		return false
+	}
+	if p.IsMySQL() && !(p.peekValueIs(1, "ROW") && p.peekTypeAt(2) == models.TokenTypeLParen) {
 		return false
 	}
 	switch ctx {

@@ -10,8 +10,8 @@
     `Type::Member(args)` is kept as a static call (it was rewritten as `CAST(geography AS Point(...))`, which is not T-SQL;
     this also fixes the non-negative form `geography::Point(47.6, 122.3, 4326)`, so its formatted output changes).
     A built-in type keyword before the parentheses (`x::varchar(2)`) or a non-identifier left side keeps its cast meaning.
-    Signed type parameters such as `CAST(x AS numeric(10, -2))` parse in PostgreSQL, Oracle, SQLite, ClickHouse and generic, and in SQL Server static member calls;
-    MySQL, MariaDB and SQL Server reject them in a cast, as their engines do (column definitions are unchanged).
+    A sign is read only in the arguments of a SQL Server static member call; a type parameter list in `CAST` or `::`
+    (`CAST(x AS numeric(10, -2))`) stays an error in every dialect, as in v1.18 (column definitions are unchanged).
   - SQLite: a column type is any sequence of identifiers optionally followed by `(n[, m])`, per SQLite's type-affinity rules,
     e.g. `CREATE TABLE t (a UNSIGNED BIG INT, b INTEGER name TEXT)`. Such types are written back unquoted and unchanged
     (`b FOO BAR(10, 2)`). Words that start a column constraint (`GENERATED`, `DEFERRABLE`, `INITIALLY`, ...) never join the type,

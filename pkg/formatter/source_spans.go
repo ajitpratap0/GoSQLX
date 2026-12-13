@@ -69,12 +69,17 @@ func (s *sourceText) offset(loc models.Location) int {
 // execSpan is the source range of a statement that holds an executable
 // comment, written back as text instead of the rendered statement. For a
 // statement with tokens it runs from its first token, or an executable
-// comment in front of it, to its last token or the executable comment after
-// it, without its ';'. For a statement that is only executable comments and
-// a ';' it runs from the first of them to the ';', included.
+// comment in front of it, to its last token, the executable comment after
+// it, or the last comment between those and its ';', without the ';'. For a
+// statement that is only executable comments and a ';' it runs from the
+// first of them to the ';', included.
 type execSpan struct {
 	start, end models.Location
 	text       string
+	// endsInLine is set when the span ends with a line comment (-- or #):
+	// text then ends with a line break, so a ';' written after it is not
+	// commented out.
+	endsInLine bool
 }
 
 // contains reports whether loc lies inside the span.
@@ -141,6 +146,22 @@ func executableSpans(items []item, tokens []models.TokenWithSpan, comments []mod
 			sp.end = c.End
 		}
 	}
+	if spans == nil {
+		return nil
+	}
+	// A comment between the end of a span and its statement's ';' is written
+	// with the span, where it is: the text between the last token and the
+	// ';' holds only comments and blanks, so the source keeps them in place.
+	for _, c := range comments {
+		idx, role := locateComment(items, c)
+		if role != roleInner || idx >= len(spans) || spans[idx] == nil || items[idx].empty {
+			continue
+		}
+		if sp := spans[idx]; before(sp.end, c.End) && !before(c.Start, sp.end) {
+			sp.end = c.End
+			sp.endsInLine = isLineText(c.Text)
+		}
+	}
 	for idx, sp := range spans {
 		if sp == nil {
 			continue
@@ -151,6 +172,9 @@ func executableSpans(items []item, tokens []models.TokenWithSpan, comments []mod
 			continue
 		}
 		sp.text = source[from:to]
+		if sp.endsInLine && !strings.HasSuffix(sp.text, "\n") {
+			sp.text += "\n"
+		}
 	}
 	// Every executable comment of a span must be in it at its place.
 	for _, c := range comments {

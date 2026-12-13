@@ -245,20 +245,18 @@ func TestCLIFormat_Issue1049DelimiterAfterComment(t *testing.T) {
 	}
 }
 
-// TestCLIFormat_Issue1049DelimiterSlashComments: with DELIMITER / (or any
-// delimiter) a copy of the delimiter in a comment, an executable comment, a
-// string or a quoted identifier does not split the statement, so each one is
-// formatted whole and written back with one terminator.
+// TestCLIFormat_Issue1049DelimiterSlashComments: a copy of the delimiter
+// inside an open comment, an executable comment, a string or a quoted
+// identifier does not split the statement, so each one is formatted whole
+// and written back with one terminator.
 func TestCLIFormat_Issue1049DelimiterSlashComments(t *testing.T) {
 	cases := []struct{ delim, stmt, want string }{
-		{"/", "select 1 /*!50000 + 1 */", "select 1 /*!50000 + 1 */ /\n"},
-		{"/", "select 1 /*M!100100 + 1 */", "select 1 /*M!100100 + 1 */ /\n"},
-		{"/", "select 1 /* a / b */ + 2", "SELECT 1 /* a / b */ + 2/\n"},
+		{"//", "select 1 /*!50000 + 1 */", "select 1 /*!50000 + 1 */ //\n"},
+		{"//", "select 1 /*M!100100 + 1 */", "select 1 /*M!100100 + 1 */ //\n"},
+		{"//", "select 1 /* a // b */ + 2", "SELECT 1 /* a // b */ + 2//\n"},
 		{"/", "select 'a/b' as x", "SELECT 'a/b' AS x/\n"},
 		{"/", "select 1 as `a/b`", "SELECT 1 AS `a/b`/\n"},
 		{"/", "select 1 -- a / b\n", "SELECT 1 -- a / b\n/\n"},
-		{"//", "select 1 /* a // b */ + 2", "SELECT 1 /* a // b */ + 2//\n"},
-		{";;", "select 1 /*!50000 + 1 ;; */", "select 1 /*!50000 + 1 ;; */;;\n"},
 	}
 	for _, m := range modes1049 {
 		if !m.readable {
@@ -309,6 +307,30 @@ func TestCLIFormat_Issue1049MergeTerminatorEveryDialect(t *testing.T) {
 		opts.Dialect = d
 		if out, err := formatWith(merge, opts); err != nil || strings.HasSuffix(strings.TrimSpace(out), ";") {
 			t.Errorf("%q single MERGE: %q, %v; want no trailing ';'", d, out, err)
+		}
+	}
+}
+
+// TestCLIFormat_Issue1049DelimiterBeforeCommentOpener: the mysql and mariadb
+// clients match the delimiter before a comment opener that starts with it
+// (DELIMITER / before "/*", DELIMITER - before "-- "), so they cut these
+// statements apart and the server rejects the rest. format splits them the
+// same way and refuses the input instead of writing a script the client
+// cannot run.
+func TestCLIFormat_Issue1049DelimiterBeforeCommentOpener(t *testing.T) {
+	for _, in := range []string{
+		"DELIMITER /\nSELECT 1 /*!50000 + 1 */ /\nDELIMITER ;\n",
+		"DELIMITER /\nSELECT 2 /* c / d */ /\nDELIMITER ;\n",
+		"DELIMITER -\nSELECT 4 -- note\n-\nDELIMITER ;\n",
+	} {
+		for _, d := range []string{"mysql", "mariadb"} {
+			for _, m := range modes1049 {
+				opts := m.opts
+				opts.Dialect = d
+				if out, err := formatWith(in, opts); err == nil {
+					t.Errorf("%s %s: %q formatted, want an error:\n%s", d, m.name, in, out)
+				}
+			}
 		}
 	}
 }

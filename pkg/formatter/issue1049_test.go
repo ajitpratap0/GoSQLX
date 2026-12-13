@@ -265,6 +265,26 @@ func TestIssue1049_TypedTSQLBlockLayout(t *testing.T) {
 	}
 }
 
+// TestIssue1049_TSQLBlockCommentBeforeTerminator: a block comment between
+// the last token of a statement in a typed T-SQL block and its ";" stands
+// apart from the token before it.
+func TestIssue1049_TSQLBlockCommentBeforeTerminator(t *testing.T) {
+	cases := map[string]string{
+		"BEGIN SELECT 1 /* c */ ; END":          "BEGIN\n  SELECT 1 /* c */ ;\nEND",
+		"BEGIN SELECT 1 /* c */; SELECT 2; END": "BEGIN\n  SELECT 1 /* c */ ;\n  SELECT 2;\nEND",
+		"BEGIN SELECT f(/* c */ a) FROM t; END": "BEGIN\n  SELECT f(/* c */ a) FROM t;\nEND",
+	}
+	for in, want := range cases {
+		got, err := gosqlx.FormatWithDialect(in, gosqlx.DefaultFormatOptions(), keywords.DialectSQLServer)
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if got != want {
+			t.Errorf("%q:\ngot:\n%s\nwant:\n%s", in, got, want)
+		}
+	}
+}
+
 // TestIssue1049_MergeKeepsTerminator: SQL Server requires a MERGE to end
 // with ";" (error 10713), also as the last statement and before GO.
 func TestIssue1049_MergeKeepsTerminator(t *testing.T) {
@@ -443,6 +463,36 @@ func TestIssue1049_ExecutableCommentStatementVerbatim(t *testing.T) {
 			verbatim:  []string{"CREATE TABLE t2 (a INT) /*M!100100 PAGE_CHECKSUM=1 */", "select /*M!100000 STRAIGHT_JOIN */  a from t"},
 			formatted: "select  b from u",
 			sql:       "CREATE TABLE t2 (a INT) /*M!100100 PAGE_CHECKSUM=1 */;\nselect  b from u;\nselect /*M!100000 STRAIGHT_JOIN */  a from t;",
+		},
+		// A comment between the statement's last token (or executable
+		// comment) and its ';' is written with it, where it is.
+		{
+			name:      "block comment before terminator",
+			dialect:   "mysql",
+			verbatim:  []string{"SELECT /*!50000 a */ b FROM t /* mid */"},
+			formatted: "select  b from u",
+			sql:       "-- lead\nSELECT /*!50000 a */ b FROM t /* mid */ ;\nselect  b from u;",
+		},
+		{
+			name:      "line comment before terminator",
+			dialect:   "mysql",
+			verbatim:  []string{"CREATE TABLE t (a int) /*!40101 DEFAULT CHARSET=utf8 */ -- note\n"},
+			formatted: "select  b from u",
+			sql:       "CREATE TABLE t (a int) /*!40101 DEFAULT CHARSET=utf8 */ -- note\n;\nselect  b from u;",
+		},
+		{
+			name:      "comment after executable tail",
+			dialect:   "mysql",
+			verbatim:  []string{"INSERT INTO t VALUES (1) /*!50000 ON DUPLICATE KEY UPDATE a=1 */ /* c */"},
+			formatted: "select  b from u",
+			sql:       "INSERT INTO t VALUES (1) /*!50000 ON DUPLICATE KEY UPDATE a=1 */ /* c */;\nselect  b from u;",
+		},
+		{
+			name:      "mariadb line comment before terminator",
+			dialect:   "mariadb",
+			verbatim:  []string{"SELECT /*M!100100 a */ b FROM t\n-- next\n"},
+			formatted: "select  b from u",
+			sql:       "SELECT /*M!100100 a */ b FROM t\n-- next\n; select  b from u",
 		},
 	}
 	for _, tc := range cases {

@@ -283,9 +283,11 @@ Other dialects accept a routine or block without it and keep the usual rule. An 
 (`/*+ ... */`) directly after a statement's first keyword stays in place. A
 statement that holds a MySQL/MariaDB executable comment (`/*!50001 ... */`,
 `/*! ... */`, `/*M! ... */`) anywhere is written back exactly as in the source; the
-other statements are formatted. In a `DELIMITER` script, the delimiter ends a
-statement only outside strings, quoted names and comments: with `DELIMITER /`,
-`SELECT 1 /*!50000 + 1 */ /` is one statement. An executable comment that is a
+other statements are formatted. Comments between such a statement and its `;`
+stay with it, where they are. In a `DELIMITER` script, a delimiter inside a string,
+quoted name or open comment is text. As in the `mysql` and `mariadb` clients, the
+delimiter is matched before a comment opener that starts with it: with `DELIMITER /`
+the `/` of `/*` ends the statement, so such input is refused. An executable comment that is a
 statement of its own (`/*!40101 SET NAMES utf8 */;`) keeps its `;`, also in a `DELIMITER` script,
 where a delimiter that starts with `/` is written after a space (`*/ //`) so the
 `mysql` client does not read it inside the comment. This applies to `--dialect

@@ -1397,6 +1397,16 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 	}
 	var ins []insertion
 	isSpace := func(b byte) bool { return b == ' ' || b == '\t' }
+	// sep returns the blank a comment written in front of the rendered token
+	// at offset at needs to stand apart from the token before it, as in
+	// "SELECT 1 /* c */ ;" inside a T-SQL block. After an opening bracket the
+	// comment stays next to it.
+	sep := func(at int) string {
+		if at == 0 || isSpace(stmt[at-1]) || stmt[at-1] == '\n' || stmt[at-1] == '(' || stmt[at-1] == '[' {
+			return ""
+		}
+		return " "
+	}
 	for _, c := range work {
 		n := sort.Search(len(src), func(k int) bool { return before(c.Start, src[k].Start) })
 		prev, next := n-1, n // source tokens around the comment; next < len(src)
@@ -1449,10 +1459,10 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 					ins = append(ins, insertion{ls, 0, ind + c.Text + "\n"})
 					placed = true
 				case line:
-					ins = append(ins, insertion{at, 0, c.Text + "\n"})
+					ins = append(ins, insertion{at, 0, sep(at) + c.Text + "\n"})
 					placed = true
 				default:
-					ins = append(ins, insertion{at, 0, c.Text + " "})
+					ins = append(ins, insertion{at, 0, sep(at) + c.Text + " "})
 					placed = true
 				}
 			}

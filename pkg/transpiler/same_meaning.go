@@ -40,11 +40,16 @@ func isProceduralUnitKind(kind string) bool {
 }
 
 // sameProceduralFamily reports whether a procedural body written for from
-// runs unchanged on to: the same dialect, or MySQL and MariaDB. The generic
-// dialect names no procedural language, so it shares none.
+// runs unchanged on to: the same dialect, MySQL and MariaDB (one routine
+// language), or PostgreSQL and Redshift (Redshift stored procedures are
+// PL/pgSQL). BigQuery scripting, T-SQL, PL/SQL, SQLite, Snowflake Scripting
+// and ClickHouse are each their own family. The generic dialect names no
+// procedural language, so it shares none.
 func sameProceduralFamily(from, to keywords.SQLDialect) bool {
-	return from == to || mysqlFamily(from) && mysqlFamily(to)
+	return from == to || mysqlFamily(from) && mysqlFamily(to) || pgFamily(from) && pgFamily(to)
 }
+
+func pgFamily(d keywords.SQLDialect) bool { return d == dPostgres || d == keywords.DialectRedshift }
 
 // proceduralUnitRefused reports whether a verbatim statement of this kind
 // from the source dialect cannot be carried to the target. MySQL DO evaluates

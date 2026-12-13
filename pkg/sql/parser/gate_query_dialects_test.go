@@ -161,6 +161,20 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`INSERT INTO t x (a) VALUES (1)`, ".....O.....", "..........."},
 		{`WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n FROM c) CYCLE n RESTRICT SELECT * FROM c`, "...O.......", "..........."},
 		{`SELECT a FROM t GROUP BY a WITH ROLLUP`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		// Snowflake ? and :N bind variables (qmark and numeric binding, #1043);
+		// after an operand ? stays the generic operator and v:1 stays
+		// rejected (a path needs a name).
+		{`SELECT * FROM t WHERE a = ?`, "..OO..OO.O.", "..OO..O..O."},
+		{`SELECT * FROM t WHERE a = :1`, ".....OOO...", ".....OO...."},
+		{`SELECT ?, :2 FROM t`, "......OO...", "......O...."},
+		{`SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?`, "..OO..OO.O.", "..OO..O..O."},
+		{`SELECT * FROM t ORDER BY a LIMIT :1 OFFSET :2`, "......OO...", "......O...."},
+		{`INSERT INTO t VALUES (?, :1)`, "......OO...", "......O...."},
+		{`SELECT a ? b FROM t`, "OO..OO.O..O", "OO..OO.O..O"},
+		{`SELECT v:a FROM t`, ".......O...", ".......O..."},
+		{`SELECT v:1 FROM t`, "...........", "..........."},
+		{`SELECT a[:2] FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT {'a': 1} AS o`, ".......O...", ".......O..."},
 	}
 	for _, tc := range cases {
 		if len(tc.want) != len(gateDialects) || len(tc.main) != len(gateDialects) {

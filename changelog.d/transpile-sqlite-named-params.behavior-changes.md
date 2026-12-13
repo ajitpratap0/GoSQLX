@@ -2,13 +2,15 @@
   or refuses them, instead of copying them (#1043). The full matrix is in
   `docs/CLI_GUIDE.md` (Bind parameters and engine variables). Output that
   used to be produced and is now an error:
-  - PostgreSQL and Redshift `$n` for SQL Server, ClickHouse and Snowflake, and
-    for MySQL, MariaDB, Oracle and BigQuery when a parameter is used twice or
-    out of order (`a = $2 AND b = $1`): those targets bind by position. `$0`
-    and SQLite `?0` are refused as invalid numbers.
-  - SQLite `?`, `?NNN`, `:name`, `$name`, `@name` and `$1` for SQL Server,
-    ClickHouse and Snowflake; named ones for PostgreSQL, Redshift, MySQL and
-    MariaDB. SQLite `$1..$n` are named parameters numbered by first use, so
+  - PostgreSQL and Redshift `$n` for SQL Server and ClickHouse, and for
+    MySQL, MariaDB, Oracle and BigQuery when a parameter is used twice or out
+    of order (`a = $2 AND b = $1`): those targets bind by position.
+  - `$0`, SQLite `?0` and Snowflake `:0`, for every other target, generic and
+    PostgreSQL to Redshift included ("PostgreSQL parameters start at $1").
+  - SQLite `?`, `?NNN`, `:name`, `$name`, `@name` and `$1` for SQL Server and
+    ClickHouse; named ones for PostgreSQL, Redshift, MySQL, MariaDB and
+    Snowflake.
+  - A Snowflake statement that mixes `?` and `:N`. SQLite `$1..$n` are named parameters numbered by first use, so
     they are kept for PostgreSQL only when first used in the order 1..n, and
     become Oracle `:1..:n` only when also used once each (Oracle binds `:n` by
     position).
@@ -21,11 +23,21 @@
     (kept between MySQL and MariaDB), SQL Server `@v` and `@@ROWCOUNT`,
     BigQuery `@@v`, Snowflake `$v`, `$1` and `@stage`, ClickHouse `{v:T}`.
     PostgreSQL read MySQL `@v - 1` as the absolute value of `v - 1`.
-  - A parameter in a parsed part the transpiler copies as written (the body
-    of PostgreSQL `PREPARE s AS ...`, `XMLTABLE`). Text inside string
-    literals, such as MySQL `PREPARE s FROM 'SELECT ?'`, is not examined.
+  - A parameter in a parsed part the transpiler copies as written
+    (`XMLTABLE`). Text inside string literals is not examined.
+  - SQL-level prepared statements for a target that writes them differently.
+    MySQL `PREPARE s FROM '...'` for PostgreSQL (which reports a syntax error
+    at `FROM`), PostgreSQL `PREPARE s AS ...`, `EXECUTE s (1)` and
+    `DEALLOCATE s` for MySQL (error 1064), and every `PREPARE`, `EXECUTE` and
+    `DEALLOCATE` for targets without these commands (SQL Server, Oracle,
+    SQLite, Snowflake, ClickHouse, BigQuery). `EXECUTE s` and
+    `DEALLOCATE PREPARE s` are still kept between MySQL and PostgreSQL.
+  - Procedures, functions, triggers and blocks of another procedural family
+    for BigQuery and Redshift, which copied them. PostgreSQL and Redshift are
+    one family, so a Redshift PL/pgSQL procedure is now kept for PostgreSQL.
   Placeholders inside a procedure, function, trigger or block kept as written
-  (Oracle `:NEW.col`, SQL Server `@p`) are left to the procedural-body rule,
-  as before.
+  (Oracle `:NEW.col`, SQL Server `@p`) are left to the procedural-body rule.
   Each refusal is an `UnsupportedConstructError` at the parameter, raised by
-  the rewrite stage. Parsing is unchanged.
+  the rewrite stage (prepared statements and procedural units at the
+  statement). Parsing is unchanged, except that the Snowflake dialect now
+  accepts `?` and `:N` parameters.

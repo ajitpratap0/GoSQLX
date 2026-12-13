@@ -819,6 +819,11 @@ func (t *Tokenizer) tokenize(ctx context.Context, input []byte, src string, have
 	} else {
 		tokens = append(tokens, eof)
 	}
+	// Snowflake ? and :N bind variables (markSnowflakeBinds); the legacy
+	// shapes that fingerprints depend on keep the ? and : tokens.
+	if t.dialect == keywords.DialectSnowflake && !t.legacyLexing {
+		tokens = markSnowflakeBinds(tokens)
+	}
 	if scratch {
 		t.tokBuf = tokens
 		t.noteWordSlabUse()

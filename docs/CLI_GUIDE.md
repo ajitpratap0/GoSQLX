@@ -972,8 +972,16 @@ construct:
   PostgreSQL `STRING_AGG(x, 'sep')` without `ORDER BY` or `OVER`.
 - Procedural units kept as written (`CREATE PROCEDURE`, `FUNCTION`, `PACKAGE`,
   `TRIGGER`, `TYPE`, Oracle `BEGIN`/`DECLARE` blocks, T-SQL `DECLARE`,
-  PostgreSQL `DO`) for a target of another dialect family (MySQL and MariaDB
-  are one family): their body is the source dialect's procedural code.
+  BigQuery scripts, PostgreSQL `DO`) for a target of another procedural family,
+  BigQuery and Redshift included: their body is the source dialect's
+  procedural code. MySQL and MariaDB are one family, and so are PostgreSQL and
+  Redshift (PL/pgSQL); generic keeps the unit as written.
+- SQL-level prepared statements for a target that writes them differently:
+  MySQL and MariaDB `PREPARE s FROM '...'`, `EXECUTE s USING @v` and
+  `DEALLOCATE PREPARE s`; PostgreSQL and Redshift `PREPARE s AS ...`,
+  `EXECUTE s (values)` and `DEALLOCATE s`. `EXECUTE s` and
+  `DEALLOCATE PREPARE s` are kept between the two families; other targets
+  have no such commands.
 - For Oracle: `SELECT ... INTO new_table` (use `CREATE TABLE ... AS SELECT`)
   and a bare `OFFSET n` without `ROWS` or a limit (Oracle requires
   `OFFSET n ROWS`).
@@ -998,13 +1006,13 @@ alone):
   generic dialect does not say how a driver binds them. `?` parameters still
   keep their source order, so MySQL, MariaDB and SQLite `LIMIT ?, ?` stays
   `LIMIT ?, ?` for generic.
-- Text inside a string literal is not examined: MySQL
-  `PREPARE s FROM 'SELECT ?'` is copied with its `?` unchanged.
+- Text inside a string literal is not examined, such as the statement text of
+  MySQL `PREPARE s FROM '...'` kept for MariaDB or generic.
 
 #### Bind parameters and engine variables
 
 The same spelling binds differently across engines: `?` is the next
-parameter in MySQL, SQLite and BigQuery; `$1` is parameter 1 in PostgreSQL
+parameter in MySQL, SQLite, BigQuery and Snowflake; `$1` is parameter 1 in PostgreSQL
 but a named parameter in SQLite (numbered by first use) and a staged-file
 column in Snowflake; `@v` is a session variable in MySQL, a declared variable
 in SQL Server, a named parameter in SQLite and BigQuery, and the
@@ -1013,15 +1021,23 @@ parameters of each statement in source order and writes each one in the form
 the target binds the same way, or fails with an error at the parameter
 (exit code 1). Same-dialect runs keep the parameters as written.
 
-| Source form | PostgreSQL, Redshift | MySQL, MariaDB | SQLite | Oracle | BigQuery |
-|---|---|---|---|---|---|
-| `?` (SQLite, MySQL, MariaDB, BigQuery) | `$1..$n` | `?` | `?` | `:1..:n` | `?` |
-| SQLite `?NNN` | `$NNN` | `?` | kept | `:NNN` | `?` |
-| PostgreSQL / Redshift `$n` | kept | `?` | `?`, or `?n` when the order changes | `:n` | `?` |
-| SQLite `$1..$n` | kept when first used in the order 1..n | error | kept | `:1..:n` when first used in the order 1..n, each once | error |
-| SQLite `:name`, `$name`, `@name` | error | error | kept | `:name` | `@name` |
-| Oracle `:name`, `:n` | error | error | `:name`, `:n` | kept | `@name` |
-| BigQuery `@name` | error | error | `@name` | `:name` | kept |
+| Source form | PostgreSQL, Redshift | MySQL, MariaDB | SQLite | Oracle | BigQuery | Snowflake |
+|---|---|---|---|---|---|---|
+| `?` (SQLite, MySQL, MariaDB, BigQuery, Snowflake) | `$1..$n` | `?` | `?` | `:1..:n` | `?` | `?` |
+| SQLite `?NNN` | `$NNN` | `?` | kept | `:NNN` | `?` | `?`, or `:NNN` when the order changes |
+| PostgreSQL / Redshift `$n`, Snowflake `:N` | `$n` | `?` | `?`, or `?n` when the order changes | `:n` | `?` | `?`, or `:n` when the order changes |
+| SQLite `$1..$n` | kept when first used in the order 1..n | error | kept | `:1..:n` when first used in the order 1..n, each once | error | `?` or `:n`, when first used in the order 1..n |
+| SQLite `:name`, `$name`, `@name` | error | error | kept | `:name` | `@name` | error |
+| Oracle `:name`, `:n` | error | error | `:name`, `:n` | kept | `@name` | error |
+| BigQuery `@name` | error | error | `@name` | `:name` | kept | error |
+
+Snowflake binds `?` (qmark) and `:N` (numeric binding: parameter N, which may
+be used more than once) on the server, in its connectors and SQL API
+([Python connector, binding data](https://docs.snowflake.com/en/developer-guide/python-connector/python-connector-example#qmark-or-numeric-binding),
+[SQL API bind variables](https://docs.snowflake.com/en/developer-guide/sql-api/submitting-requests#using-bind-variables-in-a-statement)).
+The Snowflake dialect reads `?` and `:N` (colon and digits together) where an
+operand starts; after an operand `?` stays an operator and `:` a path
+(`v:a`). A Snowflake statement that mixes `?` and `:N` is an error.
 
 - Oracle binds `:1` by name or by position depending on the driver, so an
   Oracle `:n` is carried only where the target binds names the same way.
@@ -1030,31 +1046,36 @@ the target binds the same way, or fails with an error at the parameter
   `a = $2 AND b = $1` or `LIMIT $1 OFFSET $2` for Oracle (which writes
   `OFFSET .. FETCH`) is an error. The same holds for SQLite `$1..$n` (and
   `:1..:n`) sent to Oracle: `a = $1 OR b = $1` is an error. SQLite writes
-  `?n` instead, which binds by number. Every number from 1 to n must be used,
-  and `$0` or `?0` is an error.
+  `?n` and Snowflake `:n` instead, which bind by number. Every number from 1
+  to n must be used. `$0`, `?0` and Snowflake `:0` are an error for every
+  other target, generic included ("PostgreSQL parameters start at $1").
 - A statement that mixes positional and named parameters is an error.
 - Oracle and BigQuery fold name case, so SQLite `:a` and `:A` (or `:a` and
   `$a`, two parameters in SQLite) in one statement are an error. Oracle
   rejects a reserved word (ORA-01745, such as `:from`; the list was checked
   against Oracle 23ai) or a leading `_` as a bind name; BigQuery needs a
   letter or `_` first.
-- SQL Server (named `@p` parameters its caller declares), ClickHouse (typed
-  `{name:Type}`) and Snowflake (`?` and `:N`, which the Snowflake parser does
-  not accept, so the output could not be checked) bind none of these forms:
-  every parameter is an error for them.
+- Oracle `:name` is carried as a name (`:name`, `@name`) on the contract that
+  the caller binds Oracle statements by name. A name used more than once is
+  one parameter only when bound by name: bound by position, Oracle counts
+  each occurrence of a SQL statement's bind variables. Positional targets
+  (PostgreSQL, MySQL, Snowflake) refuse Oracle binds, so the contract only
+  matters for SQLite and BigQuery.
+- SQL Server (named `@p` parameters its caller declares) and ClickHouse (typed
+  `{name:Type}`) bind none of these forms: every parameter is an error for
+  them.
 - Engine variables carry only within MySQL and MariaDB: MySQL and MariaDB
   `@v` and `@@v`, SQL Server `@v` and `@@ROWCOUNT`, BigQuery `@@v`, Snowflake
-  `$v`, `$1` and `@stage`, and ClickHouse `{v:UInt8}` are an error for every
-  other target.
-- A parameter in a part of the statement the transpiler copies as text (the
-  parsed body of PostgreSQL `PREPARE s AS ...`, `XMLTABLE`) is an error,
-  because it cannot be rewritten. Text inside string literals is not
-  examined.
+  `$v`, staged-file column `$1` and `@stage`, and ClickHouse `{v:UInt8}` are
+  an error for every other target.
+- A parameter in a part of the statement the transpiler copies as text
+  (`XMLTABLE`) is an error, because it cannot be rewritten. Text inside string
+  literals is not examined.
 - Placeholders inside a procedure, function, trigger or block that is kept as
   written (Oracle `:NEW.col`, a SQL Server procedure's `@p`) belong to its
   procedural language: the unit as a whole follows the procedural-body rule
-  above (an error for targets that check it, copied for BigQuery, Redshift
-  and generic).
+  above (an error for every target of another procedural family, kept for
+  generic).
 
 ```bash
 gosqlx transpile --from sqlite --to postgres "SELECT * FROM t WHERE a = ? AND b = ?"
@@ -1062,6 +1083,9 @@ gosqlx transpile --from sqlite --to postgres "SELECT * FROM t WHERE a = ? AND b 
 
 gosqlx transpile --from mysql --to postgres "SELECT id FROM t ORDER BY id LIMIT ?, ?"
 # SELECT id FROM t ORDER BY id LIMIT $2 OFFSET $1
+
+gosqlx transpile --from postgres --to snowflake "SELECT * FROM t WHERE a = \$2 OR b = \$1"
+# SELECT * FROM t WHERE a = :2 OR b = :1
 
 gosqlx transpile --from mysql --to postgres "SELECT @v - 1"
 # Error: transpile: rewrite: MySQL user variable @v has no equivalent in postgresql (line 1, column 8); engine variables do not carry across engines; pass the value as a parameter

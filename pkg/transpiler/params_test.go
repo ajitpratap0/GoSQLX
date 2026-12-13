@@ -59,13 +59,11 @@ type paramCell struct {
 }
 
 // refusedNoBind is the refusal for the targets that bind none of the source
-// forms: SQL Server (named @p declared by the caller), ClickHouse (typed
-// {name:Type}) and Snowflake (? and :N, which the Snowflake parser does not
-// accept, so the output could not be checked).
+// forms: SQL Server (named @p declared by the caller) and ClickHouse (typed
+// {name:Type}).
 var refusedNoBind = map[keywords.SQLDialect]string{
 	ms: "!SQL Server binds only named @parameters",
 	ch: "!ClickHouse binds only typed {name:Type} parameters",
-	sf: "!Snowflake binds only ? and :N",
 }
 
 func cells(from keywords.SQLDialect, sql string, want map[keywords.SQLDialect]string) paramCell {
@@ -91,6 +89,7 @@ func TestParamMatrix(t *testing.T) {
 			pg: w + "a = $1 AND b = $2", rs: w + "a = $1 AND b = $2", my: w + "a = ? AND b = ?",
 			mar: w + "a = ? AND b = ?", ora: w + "a = :1 AND b = :2", bq: w + "a = ? AND b = ?",
 			gen: w + "a = ? AND b = ?",
+			sf:  w + "a = ? AND b = ?",
 		}),
 		// SQLite ?NNN binds parameter NNN: $NNN in PostgreSQL. The ? and
 		// Oracle targets bind by position, so ?2 before ?1 is refused.
@@ -98,11 +97,13 @@ func TestParamMatrix(t *testing.T) {
 			pg: w + "a = $2 AND b = $1", rs: w + "a = $2 AND b = $1",
 			my: "!?2 is used before ?1", mar: "!?2 is used before ?1", ora: "!?2 is used before ?1", bq: "!?2 is used before ?1",
 			gen: w + "a = ?2 AND b = ?1",
+			sf:  w + "a = :2 AND b = :1",
 		}),
 		cells(sl, w+"a = ?1 AND b = ?2", map[keywords.SQLDialect]string{
 			pg: w + "a = $1 AND b = $2", rs: w + "a = $1 AND b = $2", my: w + "a = ? AND b = ?",
 			mar: w + "a = ? AND b = ?", ora: w + "a = :1 AND b = :2", bq: w + "a = ? AND b = ?",
 			gen: w + "a = ?1 AND b = ?2",
+			sf:  w + "a = ? AND b = ?",
 		}),
 		// ? after ?3 is parameter 4; parameter 2 is never used, which
 		// PostgreSQL cannot prepare and the ? targets cannot express.
@@ -111,6 +112,7 @@ func TestParamMatrix(t *testing.T) {
 			my: "!parameter 2 is never used", mar: "!parameter 2 is never used",
 			ora: "!parameter 2 is never used", bq: "!parameter 2 is never used",
 			gen: w + "a = ? AND b = ?3",
+			sf:  "!parameter 2 is never used",
 		}),
 		// SQLite $1..$n are named parameters numbered by first use. They
 		// match PostgreSQL's $n only when first used in order 1..n. Oracle
@@ -120,30 +122,35 @@ func TestParamMatrix(t *testing.T) {
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
 			ora: w + "a = :1 AND b = :2", bq: "!which bigquery does not accept as a parameter name",
 			gen: w + "a = $1 AND b = $2",
+			sf:  w + "a = ? AND b = ?",
 		}),
 		cells(sl, w+"a = $1 AND b = $2 OR c = $1", map[keywords.SQLDialect]string{
 			pg: w + "a = $1 AND b = $2 OR c = $1", rs: w + "a = $1 AND b = $2 OR c = $1",
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
 			ora: "!$1 is used more than once", bq: "!which bigquery does not accept as a parameter name",
 			gen: w + "a = $1 AND b = $2 OR c = $1",
+			sf:  w + "a = :1 AND b = :2 OR c = :1",
 		}),
 		cells(sl, w+"a = $2 AND b = $1", map[keywords.SQLDialect]string{
 			pg: "!SQLite numbers $2 as parameter 1", rs: "!SQLite numbers $2 as parameter 1",
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
 			ora: "!SQLite numbers $2 as parameter 1 (by first use), but oracle reads it as parameter 2", bq: "!which bigquery does not accept as a parameter name",
 			gen: w + "a = $2 AND b = $1",
+			sf:  "!SQLite numbers $2 as parameter 1 (by first use), but snowflake reads it as parameter 2",
 		}),
 		cells(sl, w+"a = $1 AND b = $3", map[keywords.SQLDialect]string{
 			pg: "!SQLite numbers $3 as parameter 2", rs: "!SQLite numbers $3 as parameter 2",
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
 			ora: "!SQLite numbers $3 as parameter 2", bq: "!which bigquery does not accept as a parameter name",
 			gen: w + "a = $1 AND b = $3",
+			sf:  "!SQLite numbers $3 as parameter 2",
 		}),
 		cells(sl, w+"a = $1 AND b = ?", map[keywords.SQLDialect]string{
 			pg: "!mixes positional and named parameters", rs: "!mixes positional and named parameters",
 			my: "!mixes positional and named parameters", mar: "!mixes positional and named parameters",
 			ora: "!mixes positional and named parameters", bq: "!mixes positional and named parameters",
 			gen: w + "a = $1 AND b = ?",
+			sf:  "!mixes positional and named parameters",
 		}),
 		// SQLite named parameters: :name for Oracle, @name for BigQuery.
 		cells(sl, w+"a = :a AND b = $b AND c = @c", map[keywords.SQLDialect]string{
@@ -151,6 +158,7 @@ func TestParamMatrix(t *testing.T) {
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
 			ora: w + "a = :a AND b = :b AND c = :c", bq: w + "a = @a AND b = @b AND c = @c",
 			gen: w + "a = :a AND b = $b AND c = @c",
+			sf:  "!snowflake binds only positional ? and :n parameters",
 		}),
 		// SQLite names are case-sensitive and keep their prefix: :a and :A
 		// (or :a and $a) are two parameters. Oracle and BigQuery fold case.
@@ -160,6 +168,7 @@ func TestParamMatrix(t *testing.T) {
 			ora: "!SQLite parameters :a and :A are different parameters, but both would become :A in oracle",
 			bq:  "!SQLite parameters :a and :A are different parameters, but both would become @A in bigquery",
 			gen: w + "a = :a AND b = :A",
+			sf:  "!snowflake binds only positional ? and :n parameters",
 		}),
 		cells(sl, w+"a = :a AND b = $a", map[keywords.SQLDialect]string{
 			pg: "!postgresql binds only positional $n parameters", rs: "!redshift binds only positional $n parameters",
@@ -167,6 +176,7 @@ func TestParamMatrix(t *testing.T) {
 			ora: "!SQLite parameters :a and $a are different parameters, but both would become :a in oracle",
 			bq:  "!SQLite parameters :a and $a are different parameters, but both would become @a in bigquery",
 			gen: w + "a = :a AND b = $a",
+			sf:  "!snowflake binds only positional ? and :n parameters",
 		}),
 		// Oracle refuses a reserved word as a bind name (ORA-01745), also
 		// for a plain :name; BigQuery accepts it.
@@ -175,18 +185,21 @@ func TestParamMatrix(t *testing.T) {
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
 			ora: "!SQLite parameter :From is not valid in oracle, which does not accept it as a bind variable name", bq: w + "a = @From",
 			gen: w + "a = :From",
+			sf:  "!snowflake binds only positional ? and :n parameters",
 		}),
 		cells(sl, w+"a = @_x", map[keywords.SQLDialect]string{
 			pg: "!postgresql binds only positional $n parameters", rs: "!redshift binds only positional $n parameters",
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
 			ora: "!which oracle does not accept as a bind variable name", bq: w + "a = @_x",
 			gen: w + "a = @_x",
+			sf:  "!snowflake binds only positional ? and :n parameters",
 		}),
 		cells(sl, w+"a = :a AND b = ?", map[keywords.SQLDialect]string{
 			pg: "!mixes positional and named parameters", rs: "!mixes positional and named parameters",
 			my: "!mixes positional and named parameters", mar: "!mixes positional and named parameters",
 			ora: "!mixes positional and named parameters", bq: "!mixes positional and named parameters",
 			gen: w + "a = :a AND b = ?",
+			sf:  "!mixes positional and named parameters",
 		}),
 
 		// MySQL ?: $n for PostgreSQL and Redshift, :n for Oracle.
@@ -194,6 +207,7 @@ func TestParamMatrix(t *testing.T) {
 			pg: w + "a = $1 AND b = $2", rs: w + "a = $1 AND b = $2", mar: w + "a = ? AND b = ?",
 			sl: w + "a = ? AND b = ?", ora: w + "a = :1 AND b = :2", bq: w + "a = ? AND b = ?",
 			gen: w + "a = ? AND b = ?",
+			sf:  w + "a = ? AND b = ?",
 		}),
 		// LIMIT offset, count binds the offset first. PostgreSQL numbers
 		// them; MariaDB, SQLite and generic (parameters kept as written) keep
@@ -207,6 +221,7 @@ func TestParamMatrix(t *testing.T) {
 			ora: "SELECT * FROM t ORDER BY a OFFSET :1 ROWS FETCH FIRST :2 ROWS ONLY",
 			bq:  "!would bind the ? parameters in a different order",
 			gen: "SELECT * FROM t ORDER BY a LIMIT ?, ?",
+			sf:  "SELECT * FROM t ORDER BY a LIMIT :2 OFFSET :1",
 		}),
 		// MySQL user variables and system variables: MariaDB shares them;
 		// elsewhere @v is an operator, a bind parameter or invalid.
@@ -236,16 +251,19 @@ func TestParamMatrix(t *testing.T) {
 			rs: w + "a = $1 AND b = $2", my: w + "a = ? AND b = ?", mar: w + "a = ? AND b = ?",
 			sl: w + "a = ? AND b = ?", ora: w + "a = :1 AND b = :2", bq: w + "a = ? AND b = ?",
 			gen: w + "a = $1 AND b = $2",
+			sf:  w + "a = ? AND b = ?",
 		}),
 		cells(pg, w+"a = $2 AND b = $1", map[keywords.SQLDialect]string{
 			rs: w + "a = $2 AND b = $1", my: "!$2 is used before $1", mar: "!$2 is used before $1",
 			sl: w + "a = ?2 AND b = ?1", ora: "!$2 is used before $1", bq: "!$2 is used before $1",
 			gen: w + "a = $2 AND b = $1",
+			sf:  w + "a = :2 AND b = :1",
 		}),
 		cells(pg, w+"a = $1 OR b = $1", map[keywords.SQLDialect]string{
 			rs: w + "a = $1 OR b = $1", my: "!$1 is used more than once", mar: "!$1 is used more than once",
 			sl: w + "a = ?1 OR b = ?1", ora: "!$1 is used more than once", bq: "!$1 is used more than once",
 			gen: w + "a = $1 OR b = $1",
+			sf:  w + "a = :1 OR b = :1",
 		}),
 		// LIMIT $1 OFFSET $2 keeps its order for the ? targets; Oracle writes
 		// OFFSET first, which would bind them the other way round.
@@ -254,11 +272,13 @@ func TestParamMatrix(t *testing.T) {
 			mar: "SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?", sl: "SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?",
 			ora: "!would bind the parameters in a different order", bq: "SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?",
 			gen: "SELECT * FROM t ORDER BY a LIMIT $1 OFFSET $2",
+			sf:  "SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?",
 		}),
 		cells(rs, w+"a = $1 AND b = $2", map[keywords.SQLDialect]string{
 			pg: w + "a = $1 AND b = $2", my: w + "a = ? AND b = ?", mar: w + "a = ? AND b = ?",
 			sl: w + "a = ? AND b = ?", ora: w + "a = :1 AND b = :2", bq: w + "a = ? AND b = ?",
 			gen: w + "a = $1 AND b = $2",
+			sf:  w + "a = ? AND b = ?",
 		}),
 
 		// SQL Server @v is a declared variable or a parameter the caller
@@ -282,11 +302,13 @@ func TestParamMatrix(t *testing.T) {
 			pg: "!postgresql binds only positional $n parameters", rs: "!redshift binds only positional $n parameters",
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
 			sl: w + "a = :a AND b = :a", bq: w + "a = @a AND b = @a", gen: w + "a = :a AND b = :A",
+			sf: "!snowflake binds only positional ? and :n parameters",
 		}),
 		cells(ora, w+"a = :1", map[keywords.SQLDialect]string{
 			pg: "!postgresql binds only positional $n parameters", rs: "!redshift binds only positional $n parameters",
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
 			sl: w + "a = :1", bq: "!which bigquery does not accept as a parameter name", gen: w + "a = :1",
+			sf: "!snowflake binds only positional ? and :n parameters",
 		}),
 
 		// BigQuery @name and ?.
@@ -294,13 +316,37 @@ func TestParamMatrix(t *testing.T) {
 			pg: "!postgresql binds only positional $n parameters", rs: "!redshift binds only positional $n parameters",
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
 			sl: w + "a = @a AND b = @a", ora: w + "a = :a AND b = :a", gen: w + "a = @a AND b = @A",
+			sf: "!snowflake binds only positional ? and :n parameters",
 		}),
 		cells(bq, w+"a = ? AND b = ?", map[keywords.SQLDialect]string{
 			pg: w + "a = $1 AND b = $2", rs: w + "a = $1 AND b = $2", my: w + "a = ? AND b = ?",
 			mar: w + "a = ? AND b = ?", sl: w + "a = ? AND b = ?", ora: w + "a = :1 AND b = :2",
 			gen: w + "a = ? AND b = ?",
+			sf:  w + "a = ? AND b = ?",
 		}),
 
+		// Snowflake ? and :N are bind parameters (qmark and numeric binding):
+		// ? is the next parameter, :N parameter N.
+		cells(sf, w+"a = ? AND b = ?", map[keywords.SQLDialect]string{
+			pg: w + "a = $1 AND b = $2", rs: w + "a = $1 AND b = $2", my: w + "a = ? AND b = ?",
+			mar: w + "a = ? AND b = ?", sl: w + "a = ? AND b = ?", ora: w + "a = :1 AND b = :2",
+			bq: w + "a = ? AND b = ?", gen: w + "a = ? AND b = ?",
+		}),
+		cells(sf, w+"a = :2 AND b = :1", map[keywords.SQLDialect]string{
+			pg: w + "a = $2 AND b = $1", rs: w + "a = $2 AND b = $1", my: "!:2 is used before :1",
+			mar: "!:2 is used before :1", sl: w + "a = ?2 AND b = ?1", ora: "!:2 is used before :1",
+			bq: "!:2 is used before :1", gen: w + "a = :2 AND b = :1",
+		}),
+		cells(sf, w+"a = :1 OR b = :1", map[keywords.SQLDialect]string{
+			pg: w + "a = $1 OR b = $1", rs: w + "a = $1 OR b = $1", my: "!:1 is used more than once",
+			mar: "!:1 is used more than once", sl: w + "a = ?1 OR b = ?1", ora: "!:1 is used more than once",
+			bq: "!:1 is used more than once", gen: w + "a = :1 OR b = :1",
+		}),
+		cells(sf, w+"a = ? AND b = :1", map[keywords.SQLDialect]string{
+			pg: "!mixes ? and :n parameters", rs: "!mixes ? and :n parameters", my: "!mixes ? and :n parameters",
+			mar: "!mixes ? and :n parameters", sl: "!mixes ? and :n parameters", ora: "!mixes ? and :n parameters",
+			bq: "!mixes ? and :n parameters", gen: w + "a = ? AND b = :1",
+		}),
 		// Snowflake $v is a session variable and $1 a staged-file column;
 		// ClickHouse {v:T} is a typed server parameter.
 		cells(sf, w+"a = $v", map[keywords.SQLDialect]string{
@@ -463,17 +509,24 @@ func TestParamOracleNumbered(t *testing.T) {
 	}
 }
 
-// TestParamZeroNumber checks $0 and ?0, which no engine binds, are refused
-// as an invalid number rather than as an ordering problem.
+// TestParamZeroNumber checks $0, ?0 and Snowflake :0, which no engine binds
+// (PostgreSQL: "there is no parameter $0"; SQLite: "variable number must be
+// between ?1 and ?500000"), are refused for every other target, generic
+// included, with the number they must start at.
 func TestParamZeroNumber(t *testing.T) {
 	cases := []struct {
 		from, to keywords.SQLDialect
 		sql      string
 		want     string
 	}{
-		{pg, my, "SELECT * FROM t WHERE a = $0", "PostgreSQL parameter $0 is not a valid parameter number: parameters are numbered from 1"},
-		{pg, ora, "SELECT * FROM t WHERE a = $0", "PostgreSQL parameter $0 is not a valid parameter number"},
-		{sl, my, "SELECT * FROM t WHERE a = ?0", "SQLite parameter ?0 is not a valid parameter number"},
+		{pg, my, "SELECT * FROM t WHERE a = $0", "PostgreSQL parameter $0 is not valid: PostgreSQL parameters start at $1"},
+		{pg, ora, "SELECT * FROM t WHERE a = $0", "PostgreSQL parameters start at $1"},
+		{pg, rs, "SELECT * FROM t WHERE a = $0", "PostgreSQL parameters start at $1"},
+		{pg, gen, "SELECT * FROM t WHERE a = $1 OR b = $0", "PostgreSQL parameters start at $1"},
+		{rs, pg, "SELECT * FROM t WHERE a = $00", "Redshift parameters start at $1"},
+		{sl, my, "SELECT * FROM t WHERE a = ?0", "SQLite parameter ?0 is not valid: SQLite parameters start at ?1"},
+		{sl, gen, "SELECT * FROM t WHERE a = ?0", "SQLite parameters start at ?1"},
+		{sf, pg, "SELECT * FROM t WHERE a = :0", "Snowflake parameters start at :1"},
 		{sl, pg, "SELECT * FROM t WHERE a = $0", "SQLite parameter $0 cannot be carried to postgresql, which numbers parameters from 1"},
 	}
 	for _, tc := range cases {
@@ -482,11 +535,9 @@ func TestParamZeroNumber(t *testing.T) {
 			t.Errorf("%s->%s %q = (%q, %v), want %q", tc.from, tc.to, tc.sql, out, uc, tc.want)
 		}
 	}
-	// Kept as written within the family and for generic.
-	for _, to := range []keywords.SQLDialect{rs, gen} {
-		if out, uc := transpileOutcome(t, "SELECT * FROM t WHERE a = $0", pg, to); uc != nil || out != "SELECT * FROM t WHERE a = $0" {
-			t.Errorf("pg->%s $0 = (%q, %v)", to, out, uc)
-		}
+	// Same-dialect runs reformat without checking parameters.
+	if out, uc := transpileOutcome(t, "SELECT * FROM t WHERE a = $0", pg, pg); uc != nil || out != "SELECT * FROM t WHERE a = $0" {
+		t.Errorf("pg->pg $0 = (%q, %v)", out, uc)
 	}
 }
 
@@ -511,22 +562,41 @@ func TestParamGenericTargetOrder(t *testing.T) {
 	}
 }
 
-// TestParamProceduralUnits checks that placeholders inside a procedural unit
-// kept as written (Oracle trigger :NEW.col, a T-SQL procedure's @p, a MySQL
-// routine's @v) are left to the procedural-body rule: targets with a support
-// table refuse the whole unit, the others keep it as written, as before
-// #1043. A parameter outside the unit is still checked.
+// TestParamProceduralUnits checks that a procedural unit kept as written
+// (Oracle trigger with :NEW.col, a T-SQL procedure's @p, a MySQL routine's
+// @v) is refused as a whole by the procedural-body rule for every target of
+// another procedural family, BigQuery and Redshift included, instead of
+// being copied or refused at one of its placeholders. PostgreSQL and
+// Redshift share PL/pgSQL; MySQL and MariaDB share their routines; generic
+// names no procedural language and keeps the unit as written.
 func TestParamProceduralUnits(t *testing.T) {
 	const trigger = "CREATE OR REPLACE TRIGGER trg BEFORE INSERT ON orders FOR EACH ROW BEGIN IF :NEW.id IS NULL THEN :NEW.id := 1; END IF; END"
 	const proc = "CREATE PROCEDURE p @a INT AS BEGIN SELECT @a; END"
 	const routine = "CREATE PROCEDURE p() BEGIN SET @v = 1; END"
+	const plpgsql = "CREATE OR REPLACE PROCEDURE p() LANGUAGE plpgsql AS $$ BEGIN INSERT INTO t VALUES (1); END; $$"
+	const bqScript = "CREATE PROCEDURE ds.p() BEGIN SELECT 1; END"
+	refused := []struct {
+		from, to keywords.SQLDialect
+		sql      string
+	}{
+		{ora, bq, trigger}, {ora, rs, trigger}, {ora, pg, trigger}, {ora, my, trigger}, {ora, ms, trigger},
+		{ms, bq, proc}, {ms, rs, proc},
+		{my, bq, routine}, {my, rs, routine},
+		{pg, bq, plpgsql}, {rs, bq, plpgsql},
+		{bq, rs, bqScript}, {bq, pg, bqScript},
+	}
+	for _, tc := range refused {
+		out, uc := transpileOutcome(t, tc.sql+";", tc.from, tc.to)
+		if uc == nil || !strings.Contains(uc.Error(), "procedural body kept as written") || uc.Pos.Line != 1 || uc.Pos.Column != 1 {
+			t.Errorf("%s->%s %q = (%q, %v), want the procedural-body refusal at the unit", tc.from, tc.to, tc.sql, out, uc)
+		}
+	}
 	kept := []struct {
 		from, to keywords.SQLDialect
 		sql      string
 	}{
-		{ora, bq, trigger}, {ora, rs, trigger}, {ora, gen, trigger},
-		{ms, bq, proc}, {ms, rs, proc},
-		{my, bq, routine},
+		{ora, gen, trigger}, {ms, gen, proc}, {my, mar, routine},
+		{pg, rs, plpgsql}, {rs, pg, plpgsql},
 	}
 	for _, tc := range kept {
 		out, uc := transpileOutcome(t, tc.sql+";", tc.from, tc.to)
@@ -534,20 +604,10 @@ func TestParamProceduralUnits(t *testing.T) {
 			t.Errorf("%s->%s %q = (%q, %v), want it kept", tc.from, tc.to, tc.sql, out, uc)
 		}
 	}
-	for _, to := range []keywords.SQLDialect{pg, my, ms} {
-		_, uc := transpileOutcome(t, trigger+";", ora, to)
-		if uc == nil || !strings.Contains(uc.Error(), "procedural body kept as written") {
-			t.Errorf("oracle->%s trigger: %v, want the procedural-body refusal", to, uc)
-		}
-	}
-	// A parameter after the unit is still a parameter.
-	_, uc := transpileOutcome(t, proc+"; SELECT @b", ms, bq)
-	if uc == nil || !strings.Contains(uc.Error(), "SQL Server variable @b has no equivalent in bigquery") {
-		t.Errorf("sqlserver->bigquery @b after a procedure: %v", uc)
-	}
-	_, uc = transpileOutcome(t, trigger+";\nSELECT :x FROM dual", ora, rs)
-	if uc == nil || !strings.Contains(uc.Error(), "Oracle bind variable :x") || uc.Pos.Line != 2 {
-		t.Errorf("oracle->redshift :x after a trigger: %v, want the refusal at :x", uc)
+	// The unit is refused before any parameter of a later statement.
+	_, uc := transpileOutcome(t, trigger+";\nSELECT :x FROM dual", ora, rs)
+	if uc == nil || !strings.Contains(uc.Error(), "CREATE TRIGGER (procedural body kept as written)") || uc.Pos.Line != 1 {
+		t.Errorf("oracle->redshift trigger then :x: %v, want the trigger refusal", uc)
 	}
 }
 
@@ -567,7 +627,8 @@ func TestParamNotAParameter(t *testing.T) {
 }
 
 // TestParamParseAcceptanceUnchanged pins what each dialect's parser accepts
-// for the parameter forms: #1043 changes transpile only.
+// for the parameter forms. #1043 changes transpile, and adds Snowflake ? and
+// :N (qmark and numeric binding); nothing accepted before is rejected.
 func TestParamParseAcceptanceUnchanged(t *testing.T) {
 	forms := []string{"?", "?1", "$1", ":a", ":1", "$a", "@a", "@@version", "{a:UInt8}"}
 	// accepted[dialect] lists the forms the parser accepts in
@@ -582,7 +643,7 @@ func TestParamParseAcceptanceUnchanged(t *testing.T) {
 		bq:  "? $1 $a @a @@version",
 		ms:  "$1 $a @a @@version",
 		ch:  "$1 $a @a @@version {a:UInt8}",
-		sf:  "$1 $a @a @@version {a:UInt8}",
+		sf:  "? $1 :1 $a @a @@version {a:UInt8}", // ? and :N since #1043 (bind parameters)
 		gen: "$1 $a @a @@version",
 	}
 	for d, list := range accepted {
@@ -621,6 +682,51 @@ func TestBindNameRules(t *testing.T) {
 	} {
 		if got := bigQueryParamName(name); got != want {
 			t.Errorf("bigQueryParamName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// TestParamSnowflakeBinds pins Snowflake ? (qmark) and :N (numeric) binding
+// (#1043): the Snowflake connectors bind both on the server, ? by position
+// and :N as parameter N, which may repeat ("Use numeric binding to bind the
+// same value more than once", docs.snowflake.com, Python connector, Binding
+// data). A target gets ? when the output uses parameters 1..n once each in
+// order, else :N. Staged-file columns ($1) and stages (@stage) stay
+// Snowflake-only.
+func TestParamSnowflakeBinds(t *testing.T) {
+	cases := []struct {
+		from, to  keywords.SQLDialect
+		sql, want string
+	}{
+		{sf, pg, "SELECT ?, :2 FROM t", "!mixes ? and :n parameters"},
+		{sf, pg, "SELECT * FROM t WHERE a = :0", "!Snowflake parameters start at :1"},
+		{sf, pg, "SELECT * FROM t WHERE a = :1 AND b = :3", "!parameter 2 is never used"},
+		{sf, pg, "INSERT INTO t VALUES (:1, SUBSTRING(:1, :2, :3))", "INSERT INTO t VALUES ($1, SUBSTRING($1, $2, $3))"},
+		{sf, pg, "SELECT CASE WHEN ? THEN ? ELSE ? END FROM t", "SELECT CASE WHEN $1 THEN $2 ELSE $3 END FROM t"},
+		{sf, pg, "SELECT $1 FROM @st", "!Snowflake staged-file column $1 has no equivalent in postgresql"},
+		{sf, my, "SELECT * FROM t LIMIT ? OFFSET ?", "SELECT * FROM t LIMIT ? OFFSET ?"},
+		{pg, sf, "SELECT * FROM t WHERE a = $1; SELECT $2, $1", "SELECT * FROM t WHERE a = ?;\nSELECT :2, :1"},
+		{pg, sf, "SELECT * FROM t WHERE a = $1 AND b = $3", "!parameter 2 is never used"},
+		{my, sf, "SELECT * FROM t WHERE a IN (?, ?) ORDER BY a LIMIT ?", "SELECT * FROM t WHERE a IN (?, ?) ORDER BY a LIMIT ?"},
+		{sl, sf, "SELECT * FROM t WHERE a = ?2 OR b = ?2 OR c = ?1", "SELECT * FROM t WHERE a = :2 OR b = :2 OR c = :1"},
+		{sl, sf, "SELECT * FROM t WHERE a = $0", "!SQLite parameter $0 cannot be carried to snowflake, which numbers parameters from 1"},
+		{ora, sf, "SELECT * FROM t WHERE a = :x", "!snowflake binds only positional ? and :n parameters"},
+		{ms, sf, "SELECT * FROM t WHERE a = @p", "!SQL Server variable @p has no equivalent in snowflake"},
+		// A ? after an operand is not a parameter: it stays the ? operator,
+		// refused for Snowflake as on main.
+		{sf, pg, "SELECT a ? b, ? FROM t", "SELECT a ? b, $1 FROM t"},
+		{sf, sf, "SELECT f(?) FROM t WHERE a = :1", "SELECT f(?) FROM t WHERE a = :1"},
+	}
+	for _, tc := range cases {
+		out, uc := transpileOutcome(t, tc.sql, tc.from, tc.to)
+		if refusal, isRefusal := strings.CutPrefix(tc.want, "!"); isRefusal {
+			if uc == nil || uc.Output || !strings.Contains(uc.Error(), refusal) || uc.Pos.Line == 0 {
+				t.Errorf("%s->%s %q = (%q, %v), want a rewrite refusal containing %q", tc.from, tc.to, tc.sql, out, uc, refusal)
+			}
+			continue
+		}
+		if uc != nil || out != tc.want {
+			t.Errorf("%s->%s %q = (%q, %v), want %q", tc.from, tc.to, tc.sql, out, uc, tc.want)
 		}
 	}
 }

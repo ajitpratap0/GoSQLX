@@ -17,7 +17,7 @@ package transpiler
 // Bind parameters and engine variables (#1043).
 //
 // The same spelling means different things across engines: ? is the next
-// parameter in MySQL, SQLite and BigQuery; $1 is parameter 1 in PostgreSQL
+// parameter in MySQL, SQLite, BigQuery and Snowflake; $1 is parameter 1 in PostgreSQL
 // and Redshift but a named parameter in SQLite and a staged-file column in
 // Snowflake; @v is a session variable in MySQL, a declared variable in SQL
 // Server, a named parameter in SQLite and BigQuery and an operator applied to
@@ -35,24 +35,27 @@ package transpiler
 //     and in the output (LIMIT offset, count is the usual trap).
 //   - SQLite: ? when the output keeps the order, else ?NNN (exact); named
 //     parameters keep their name.
+//   - Snowflake: ? when the output keeps the order, else :N (numeric
+//     binding, which binds parameter N and may repeat it); SQLite $1..$n are
+//     taken when first used in the order 1..n. Named parameters are refused.
 //   - Oracle: :n for positional parameters (Oracle binds a SQL statement by
 //     name or by occurrence, so the order rule of ? applies; SQLite $1..$n,
 //     :1..:n and @1..@n become :n under the same rule) and :name for named
 //     ones, if Oracle accepts the name (oracleBindName).
-//   - SQL Server, ClickHouse, Snowflake: refused. SQL Server binds only
-//     @parameters its caller declares, ClickHouse only typed {name:Type},
-//     and Snowflake ? and :N, which the Snowflake grammar does not accept, so
-//     the output could not be checked.
+//   - SQL Server, ClickHouse: refused. SQL Server binds only @parameters its
+//     caller declares, ClickHouse only typed {name:Type}.
 //   - Engine variables (MySQL/MariaDB @v and @@v, SQL Server @v and @@v,
 //     BigQuery @@v, Snowflake $v, $1 and @stage, ClickHouse {v:T}) are kept
 //     only within the engine family (MySQL and MariaDB) and refused elsewhere.
 //
-// Same-dialect runs, a generic source and a generic target keep the
-// parameters as written; a positional ? that the output would bind in a
-// different order is still refused (LIMIT ?, ? is written back as it was).
-// Placeholders inside a procedural unit kept as written (a routine, trigger
-// or block: Oracle :NEW.col, T-SQL @p) belong to the procedural language and
-// are left to the procedural-body rule (proceduralUnitRefused).
+// Parameter number 0 ($0, ?0, Snowflake :0), which no engine binds, is refused
+// for every other target. Same-dialect runs, a generic source and a generic
+// target otherwise keep the parameters as written; a positional ? that the
+// output would bind in a different order is still refused (LIMIT ?, ? is
+// written back as it was). A procedural unit kept as written (a routine,
+// trigger or block: Oracle :NEW.col, T-SQL @p) never reaches this stage with
+// a target of another procedural family: the procedural-body rule refuses it
+// first (proceduralUnitRefused), so its placeholders are not examined here.
 
 import (
 	"fmt"
@@ -78,7 +81,7 @@ type paramClass uint8
 const (
 	pcNone       paramClass = iota
 	pcPositional            // ?: the next parameter
-	pcIndexed               // $n (PostgreSQL, Redshift), ?NNN (SQLite): parameter n
+	pcIndexed               // $n (PostgreSQL, Redshift), ?NNN (SQLite), :N (Snowflake): parameter n
 	pcNamed                 // :name $name @name (SQLite), :name (Oracle), @name (BigQuery)
 	pcVariable              // an engine variable or reference, never a bind parameter
 )
@@ -91,9 +94,6 @@ type paramTok struct {
 	lits  []*ast.LiteralValue // tree nodes of the token; nil when the tree keeps it as a name or text
 	stmt  int
 	index int // parameter number of a positional or indexed parameter
-	// procedural is set for a token inside a procedural unit kept as
-	// written; the stage leaves it alone.
-	procedural bool
 }
 
 // paramStage translates the parameters of one Transpile call.
@@ -127,7 +127,7 @@ func paramPrefilter(from keywords.SQLDialect) string {
 	case dOracle:
 		return ":"
 	case dSnowflake:
-		return "$@"
+		return "?:$@"
 	case dClickHouse:
 		return "{"
 	}
@@ -176,54 +176,6 @@ func newParamStage(sql string, from, to keywords.SQLDialect, prefilter bool) *pa
 		return nil
 	}
 	return ps
-}
-
-// countParamTokens returns how many tokens of text newParamStage would
-// classify, or -1 when text does not tokenize.
-func countParamTokens(text string, from keywords.SQLDialect) int {
-	tkz := tokenizer.GetTokenizer()
-	defer tokenizer.PutTokenizer(tkz)
-	tkz.SetDialect(from)
-	tkz.KeepExecutableComments(true)
-	tokens, err := tkz.Tokenize([]byte(text))
-	if err != nil {
-		return -1
-	}
-	n := 0
-	for i := range tokens {
-		if classifyParam(from, tokens[i].Token.Type, tokens[i].Token.Value) != pcNone {
-			n++
-		}
-	}
-	return n
-}
-
-// markProcedural flags the tokens of each top-level procedural unit kept as
-// written (CREATE PROCEDURE, FUNCTION, TRIGGER, ..., BEGIN, DECLARE,
-// PostgreSQL DO). Their placeholders are references of the procedural
-// language (Oracle :NEW.col, T-SQL @p, MySQL @v in a routine), not bind
-// parameters of the statement; whether the unit may cross dialects at all is
-// the procedural-body rule's decision. The unit's tokens are found by
-// counting the classified tokens of its text from its start position.
-func (ps *paramStage) markProcedural(stmts []ast.Statement) {
-	k := 0
-	for _, stmt := range stmts {
-		u, ok := stmt.(*ast.UtilityStatement)
-		if !ok || u == nil || u.Pos.Line == 0 || !isProceduralUnitKind(u.Kind) || (u.Kind == "DO" && ps.from != dPostgres) {
-			continue
-		}
-		n := countParamTokens(u.Text, ps.from)
-		if n <= 0 {
-			continue
-		}
-		for k < len(ps.toks) && before(ps.toks[k].pos, u.Pos) {
-			k++
-		}
-		for ; n > 0 && k < len(ps.toks) && len(ps.toks[k].lits) == 0; n-- {
-			ps.toks[k].procedural = true
-			k++
-		}
-	}
 }
 
 // classifyParam returns what a token means in the source dialect.
@@ -277,7 +229,12 @@ func classifyParam(from keywords.SQLDialect, typ models.TokenType, text string) 
 			return pcNamed
 		}
 	case dSnowflake:
-		if text[0] == '$' || text[0] == '@' {
+		switch {
+		case text == "?":
+			return pcPositional
+		case text[0] == ':':
+			return pcIndexed
+		case text[0] == '$' || text[0] == '@':
 			return pcVariable
 		}
 	case dClickHouse:
@@ -409,8 +366,6 @@ func noBindReason(to keywords.SQLDialect) string {
 		return "SQL Server binds only named @parameters that the caller declares"
 	case dClickHouse:
 		return "ClickHouse binds only typed {name:Type} parameters"
-	case dSnowflake:
-		return "Snowflake binds only ? and :N, which GoSQLX does not parse for Snowflake, so the output could not be checked"
 	}
 	return ""
 }
@@ -444,14 +399,12 @@ func (ps *paramStage) bind(stmts []ast.Statement) error {
 			ps.toks[i].stmt = si
 		})
 	}
-	ps.markProcedural(stmts)
 	var found []*UnsupportedConstructError
 	groups := make(map[int][]int)
 	var order []int
 	for i := range ps.toks {
 		t := &ps.toks[i]
 		switch {
-		case t.procedural:
 		case t.class == pcVariable:
 			if !ps.keeps() {
 				found = append(found, ps.refuse(t, fmt.Sprintf("%s has no equivalent in %s", ps.describe(t), ps.to),
@@ -490,6 +443,11 @@ func (ps *paramStage) planStatement(idx []int) []*UnsupportedConstructError {
 			pos = append(pos, i)
 		}
 	}
+	for _, i := range pos {
+		if e := ps.zeroParam(&ps.toks[i]); e != nil {
+			return []*UnsupportedConstructError{e}
+		}
+	}
 	if ps.keeps() {
 		// Kept as written. Plain ? parameters bind by occurrence, so the
 		// output must still list them in the source order.
@@ -504,6 +462,9 @@ func (ps *paramStage) planStatement(idx []int) []*UnsupportedConstructError {
 		return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s is not supported in %s: %s", ps.describe(t), ps.to, r),
 			"rewrite the parameters for the target's driver")}
 	}
+	if e := ps.mixedSnowflakeForms(pos); e != nil {
+		return []*UnsupportedConstructError{e}
+	}
 	if len(pos) > 0 && len(named) > 0 {
 		t := &ps.toks[named[0]]
 		if ps.toks[pos[0]].pos.Line < t.pos.Line || (ps.toks[pos[0]].pos.Line == t.pos.Line && ps.toks[pos[0]].pos.Column < t.pos.Column) {
@@ -516,6 +477,47 @@ func (ps *paramStage) planStatement(idx []int) []*UnsupportedConstructError {
 		return ps.planPositional(pos)
 	}
 	return ps.planNamed(named)
+}
+
+// zeroParam refuses parameter number 0 ($0, ?0, Snowflake :0): PostgreSQL
+// reports "there is no parameter $0", SQLite "variable number must be
+// between ?1 and ...", and no engine binds it.
+func (ps *paramStage) zeroParam(t *paramTok) *UnsupportedConstructError {
+	if t.class != pcIndexed {
+		return nil
+	}
+	if n, ok := digitsValue(t.text[1:]); !ok || n != 0 {
+		return nil
+	}
+	return ps.refuse(t, fmt.Sprintf("%s is not valid: %s parameters start at %s1", ps.describe(t), dialectName(ps.from), t.text[:1]),
+		"number the parameters from 1")
+}
+
+// mixedSnowflakeForms refuses a Snowflake statement that uses both ? (the
+// next parameter) and :N (parameter N): the connectors take one binding
+// style per statement, so the numbering of the mix is not defined.
+func (ps *paramStage) mixedSnowflakeForms(pos []int) *UnsupportedConstructError {
+	if ps.from != dSnowflake {
+		return nil
+	}
+	var q, n *paramTok
+	for _, i := range pos {
+		t := &ps.toks[i]
+		if t.class == pcPositional && q == nil {
+			q = t
+		} else if t.class == pcIndexed && n == nil {
+			n = t
+		}
+	}
+	if q == nil || n == nil {
+		return nil
+	}
+	t := n
+	if before(q.pos, n.pos) {
+		t = q
+	}
+	return ps.refuse(t, fmt.Sprintf("the statement mixes ? and :n parameters (%s and %s), which Snowflake numbers differently", q.text, n.text),
+		"use one kind of parameter")
 }
 
 // keeps reports whether the target keeps the source's parameters and
@@ -537,13 +539,13 @@ func allPlainQuestionMarks(toks []paramTok, pos []int) bool {
 
 // numberPositional sets each positional or indexed parameter's number: SQLite
 // gives ? the largest number so far plus one and ?NNN the number NNN; the
-// other sources number ? by occurrence and $n is n.
+// other sources number ? by occurrence, and $n and Snowflake :N are n.
 func (ps *paramStage) numberPositional(pos []int) {
 	maxN, next := 0, 0
 	for _, i := range pos {
 		t := &ps.toks[i]
 		switch {
-		case t.class == pcIndexed && t.text[0] == '?':
+		case t.class == pcIndexed && (t.text[0] == '?' || t.text[0] == ':'):
 			t.index, _ = digitsValue(t.text[1:])
 		case t.class == pcIndexed:
 			t.index, _ = dollarNumber(t.text)
@@ -559,12 +561,6 @@ func (ps *paramStage) numberPositional(pos []int) {
 
 func (ps *paramStage) planPositional(pos []int) []*UnsupportedConstructError {
 	ps.numberPositional(pos)
-	for _, i := range pos {
-		if t := &ps.toks[i]; t.index < 1 {
-			return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s is not a valid parameter number: parameters are numbered from 1", ps.describe(t)),
-				"number the parameters from 1")}
-		}
-	}
 	// Every number from 1 to the largest must be used: PostgreSQL cannot
 	// infer the type of an unused parameter, and ? has no way to skip one.
 	used := map[int]int{}
@@ -596,13 +592,22 @@ func (ps *paramStage) planPositional(pos []int) []*UnsupportedConstructError {
 		}
 		return nil
 	}
-	if ps.to != dSQLite {
+	// SQLite ?NNN and Snowflake :N bind by number, so the order and repeats
+	// of the source need no check; the others bind by occurrence.
+	if !bindsByNumber(ps.to) {
 		if e := ps.checkOccurrenceOrder(pos, used); e != nil {
 			return []*UnsupportedConstructError{e}
 		}
 	}
 	ps.markAll(pos)
 	return nil
+}
+
+// bindsByNumber reports whether the target has a numbered form of ? that
+// finish falls back to when the output order differs from 1..n: SQLite ?NNN
+// and Snowflake :N.
+func bindsByNumber(to keywords.SQLDialect) bool {
+	return to == dSQLite || to == dSnowflake
 }
 
 // checkOccurrenceOrder refuses parameters that a target binding by
@@ -630,8 +635,8 @@ func (ps *paramStage) checkOccurrenceOrder(pos []int, used map[int]int) *Unsuppo
 }
 
 // planNamed translates named parameters: SQLite $1..$n to PostgreSQL and
-// Redshift, and the named forms of SQLite, Oracle and BigQuery to each
-// other's spelling.
+// Redshift, SQLite names spelled as numbers to Oracle and Snowflake, and the
+// named forms of SQLite, Oracle and BigQuery to each other's spelling.
 func (ps *paramStage) planNamed(named []int) []*UnsupportedConstructError {
 	switch ps.to {
 	case dPostgres, dRedshift:
@@ -640,9 +645,17 @@ func (ps *paramStage) planNamed(named []int) []*UnsupportedConstructError {
 		t := &ps.toks[named[0]]
 		return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s is not supported in %s: %s binds only positional ? parameters", ps.describe(t), ps.to, ps.to),
 			"rename the parameters for the target's driver")}
+	case dSnowflake:
+		// Only SQLite names spelled as numbers carry: Oracle :n binds by
+		// name or by position depending on the driver.
+		if ps.from != dSQLite || !hasNumberName(ps.toks, named) {
+			t := &ps.toks[named[0]]
+			return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s is not supported in %s: %s binds only positional ? and :n parameters", ps.describe(t), ps.to, ps.to),
+				"rename the parameters for the target's driver")}
+		}
 	}
-	if ps.to == dOracle && hasNumberName(ps.toks, named) {
-		return ps.planOracleNumbered(named)
+	if (ps.to == dOracle || ps.to == dSnowflake) && ps.from == dSQLite && hasNumberName(ps.toks, named) {
+		return ps.planNumberedNames(named)
 	}
 	var prefix byte
 	switch ps.to {
@@ -769,11 +782,12 @@ func (ps *paramStage) checkFirstUseNumbers(named []int, prefix string) *Unsuppor
 	return nil
 }
 
-// planOracleNumbered carries SQLite parameters named by a number ($1, :1,
-// @1) to Oracle :n. Oracle binds :n by position like ?, so the names must be
-// 1..n in order of first use (SQLite's numbering) and each used once, in
-// order, in the output as well.
-func (ps *paramStage) planOracleNumbered(named []int) []*UnsupportedConstructError {
+// planNumberedNames carries SQLite parameters named by a number ($1, :1,
+// @1) to Oracle :n and Snowflake ? or :N. The names must be 1..n in order of
+// first use (SQLite's numbering). Oracle binds :n by position like ?, so
+// each must also be used once, in order, in the output as well; Snowflake :N
+// binds by number.
+func (ps *paramStage) planNumberedNames(named []int) []*UnsupportedConstructError {
 	var num, other *paramTok
 	for _, i := range named {
 		t := &ps.toks[i]
@@ -785,7 +799,7 @@ func (ps *paramStage) planOracleNumbered(named []int) []*UnsupportedConstructErr
 				num = t
 			}
 		case digits:
-			return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s has a leading zero, so it is not a parameter number oracle can bind by position", ps.describe(t)),
+			return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s has a leading zero, so it is not a parameter number %s can bind", ps.describe(t), ps.to),
 				"number the parameters 1..n without leading zeros")}
 		case other == nil:
 			other = t
@@ -796,20 +810,22 @@ func (ps *paramStage) planOracleNumbered(named []int) []*UnsupportedConstructErr
 		if before(num.pos, other.pos) {
 			t = num
 		}
-		return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("the statement mixes numbered and named parameters (%s and %s), which oracle cannot bind the same way",
-			num.text, other.text), "use one kind of parameter")}
+		return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("the statement mixes numbered and named parameters (%s and %s), which %s cannot bind the same way",
+			num.text, other.text, ps.to), "use one kind of parameter")}
 	}
 	if e := ps.checkFirstUseNumbers(named, ps.toks[named[0]].text[:1]); e != nil {
 		return []*UnsupportedConstructError{e}
 	}
-	used := map[int]int{}
-	for _, i := range named {
-		if _, ok := used[ps.toks[i].index]; !ok {
-			used[ps.toks[i].index] = i
+	if !bindsByNumber(ps.to) {
+		used := map[int]int{}
+		for _, i := range named {
+			if _, ok := used[ps.toks[i].index]; !ok {
+				used[ps.toks[i].index] = i
+			}
 		}
-	}
-	if e := ps.checkOccurrenceOrder(named, used); e != nil {
-		return []*UnsupportedConstructError{e}
+		if e := ps.checkOccurrenceOrder(named, used); e != nil {
+			return []*UnsupportedConstructError{e}
+		}
 	}
 	ps.markAll(named)
 	return nil
@@ -897,7 +913,8 @@ func (ps *paramStage) apply() {
 
 // finish checks that the rendered output binds the marked parameters in
 // order and writes their final spelling: ? (MySQL, MariaDB, BigQuery,
-// SQLite), :n (Oracle), or ?NNN for SQLite when the order changed.
+// SQLite, Snowflake), :n (Oracle), or, when the order changed, ?NNN for
+// SQLite and :N for Snowflake.
 func (ps *paramStage) finish(out string) (string, error) {
 	if len(ps.marks) == 0 {
 		return out, nil
@@ -958,7 +975,7 @@ func (ps *paramStage) finish(out string) (string, error) {
 			}
 		}
 	}
-	if firstBad != nil && ps.to != dSQLite {
+	if firstBad != nil && !bindsByNumber(ps.to) {
 		return "", reorder(firstBad)
 	}
 	lineStart := []int{0}
@@ -988,6 +1005,8 @@ func (ps *paramStage) finish(out string) (string, error) {
 			b.WriteString(":" + strconv.Itoa(t.index))
 		case ps.to == dSQLite && !inOrder[t.stmt]:
 			b.WriteString("?" + strconv.Itoa(t.index))
+		case ps.to == dSnowflake && !inOrder[t.stmt]:
+			b.WriteString(":" + strconv.Itoa(t.index))
 		default:
 			b.WriteString("?")
 		}

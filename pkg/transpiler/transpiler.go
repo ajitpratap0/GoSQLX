@@ -147,6 +147,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}
+		// Statements kept as written whose meaning is the source engine's
+		// (prepared statements, procedural units for BigQuery and Redshift).
+		if err := checkStatementUnit(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
 		// Source-side semantic rewrites see the tree exactly as parsed, so they
 		// run before any rule re-quotes or retargets it (see hazards.go).
 		if err := translateSource(stmt, from, to); err != nil {

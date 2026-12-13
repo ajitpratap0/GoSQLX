@@ -797,14 +797,39 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 
 // hasAutoIncrement reports whether the column carries an auto-increment
 // constraint in any source spelling: MySQL AUTO_INCREMENT, SQLite
-// AUTOINCREMENT, T-SQL / Snowflake IDENTITY.
+// AUTOINCREMENT, T-SQL / Snowflake IDENTITY, the SQL-standard
+// GENERATED ... AS IDENTITY (PostgreSQL, Oracle) and the PostgreSQL SERIAL
+// type family. ClickHouse has none of them.
 func hasAutoIncrement(c *ast.ColumnDef) bool {
+	if isSerialType(c.Type) {
+		return true
+	}
 	for i := range c.Constraints {
 		k := &c.Constraints[i]
 		if k.AutoIncrement || strings.EqualFold(k.Type, "AUTO_INCREMENT") ||
-			strings.EqualFold(k.Type, "AUTOINCREMENT") || strings.EqualFold(k.Type, "IDENTITY") {
+			strings.EqualFold(k.Type, "AUTOINCREMENT") || strings.EqualFold(k.Type, "IDENTITY") ||
+			isIdentityGeneration(k.Type) {
 			return true
 		}
+	}
+	return false
+}
+
+// isIdentityGeneration reports a GENERATED ... AS IDENTITY constraint
+// (ALWAYS, BY DEFAULT, BY DEFAULT ON NULL), but not a computed column
+// (GENERATED ALWAYS AS (expr)).
+func isIdentityGeneration(typ string) bool {
+	const suffix = " AS IDENTITY"
+	return len(typ) > len(suffix) && strings.EqualFold(typ[:9], "GENERATED") &&
+		strings.EqualFold(typ[len(typ)-len(suffix):], suffix)
+}
+
+// isSerialType reports the PostgreSQL auto-increment pseudo-types SERIAL,
+// SMALLSERIAL, BIGSERIAL and their SERIAL2/4/8 spellings.
+func isSerialType(typ string) bool {
+	switch strings.ToUpper(strings.TrimSpace(typ)) {
+	case "SERIAL", "SMALLSERIAL", "BIGSERIAL", "SERIAL2", "SERIAL4", "SERIAL8":
+		return true
 	}
 	return false
 }

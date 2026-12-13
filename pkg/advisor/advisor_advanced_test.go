@@ -662,3 +662,23 @@ func TestOptimizer_NotInSubquery_Score(t *testing.T) {
 
 // Ensure the ast package import is used (for type assertions in future tests).
 var _ ast.Statement
+
+// TestOPT016_UnusedAliasOrderIsDeterministic pins the suggestion order to the
+// SELECT-list order. The rule used to range over a map, so two or more unused
+// aliases came out in a different order on different runs.
+func TestOPT016_UnusedAliasOrderIsDeterministic(t *testing.T) {
+	rule := &UnusedAliasRule{}
+	const sql = "SELECT a AS first_alias, b AS Second_Alias, c AS third_alias, d AS fourth_alias, e AS fifth_alias, f AS sixth_alias, g AS SECOND_ALIAS FROM t ORDER BY a"
+	want := []string{"first_alias", "second_alias", "third_alias", "fourth_alias", "fifth_alias", "sixth_alias"}
+	for run := 0; run < 100; run++ {
+		sug := analyzeWithRule(t, sql, rule)
+		if len(sug) != len(want) {
+			t.Fatalf("run %d: got %d suggestions, want %d", run, len(sug), len(want))
+		}
+		for i, s := range sug {
+			if wantMsg := fmt.Sprintf("Column alias %q is defined but never referenced in ORDER BY or HAVING", want[i]); s.Message != wantMsg {
+				t.Fatalf("run %d: suggestion %d = %q, want %q", run, i, s.Message, wantMsg)
+			}
+		}
+	}
+}

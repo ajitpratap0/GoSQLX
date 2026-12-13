@@ -17,6 +17,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -129,8 +130,7 @@ func validateRun(cmd *cobra.Command, args []string) error {
 	// Load configuration with CLI flag overrides
 	cfg, err := config.LoadDefault()
 	if err != nil {
-		// If config load fails, use defaults
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Validate output format
@@ -235,7 +235,7 @@ func validateContent(cmd *cobra.Command, name string, content []byte) error {
 	// Load configuration
 	cfg, err := config.LoadDefault()
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -302,14 +302,15 @@ func validateContent(cmd *cobra.Command, name string, content []byte) error {
 // for the machine-readable formats; text output always goes to stdout.
 func applyGlobalValidateFlags(cmd *cobra.Command) error {
 	if formatSet() {
-		if flagSet(cmd, "output-format") && validateOutputFormat != format {
+		if flagSet(cmd, "output-format") && validateOutputFormat != strings.ToLower(format) {
 			return fmt.Errorf("-f/--format %q conflicts with --output-format %q", format, validateOutputFormat)
 		}
-		switch format {
+		// Case-insensitive like the other commands (-f JSON == -f json).
+		switch f := strings.ToLower(format); f {
 		case OutputFormatJSON, OutputFormatText:
-			validateOutputFormat = format
+			validateOutputFormat = f
 		default:
-			return fmt.Errorf("validate does not support -f/--format %q (use json, or --output-format sarif)", format)
+			return fmt.Errorf("validate does not support -f/--format %q (valid: auto, json, text; sarif via --output-format)", format)
 		}
 	}
 	if outputFile != "" {
@@ -343,13 +344,26 @@ func validationFailed(err error) error {
 // validateInlineSQL validates inline SQL passed as a command argument.
 // Uses Validate(), which parses SQL and releases the resulting AST (#274).
 func validateInlineSQL(cmd *cobra.Command, sql string) error {
+	// A broken configuration file is reported, as for every other input, and
+	// the configured dialect applies unless --dialect is given.
+	cfg, err := config.LoadDefault()
+	if err != nil {
+		return err
+	}
+	dialect := validateDialect
+	if !cmd.Flags().Changed("dialect") && cfg.Validation.Dialect != "" {
+		d, err := keywords.ResolveDialect(cfg.Validation.Dialect)
+		if err != nil {
+			return fmt.Errorf("validate.dialect: %w", err)
+		}
+		dialect = string(d)
+	}
 	if validateOutputFormat == OutputFormatJSON || validateOutputFormat == OutputFormatSARIF {
 		// A machine-readable report needs the full result, not only syntax validity.
 		return validateContent(cmd, inlineDisplayName, []byte(sql))
 	}
-	var err error
-	if validateDialect != "" {
-		err = parser.ValidateWithDialect(sql, keywords.SQLDialect(validateDialect))
+	if dialect != "" {
+		err = parser.ValidateWithDialect(sql, keywords.SQLDialect(dialect))
 	} else {
 		err = parser.Validate(sql)
 	}

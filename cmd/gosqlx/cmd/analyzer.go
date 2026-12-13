@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -66,10 +67,14 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 	// Use robust input detection with security checks
 	inputResult, err := DetectAndReadInput(input)
 	if err != nil {
+		if errors.Is(err, ErrEmptyFile) {
+			// Same message as every other input without statements.
+			result.Error = errNoStatements
+			return result, result.Error
+		}
 		result.Error = fmt.Errorf("input processing failed: %w", err)
 		return result, result.Error
 	}
-
 	return a.AnalyzeContent(inputResult.Content)
 }
 

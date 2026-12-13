@@ -15,13 +15,13 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -60,8 +60,13 @@ func validDialectsText() string {
 	return strings.Join(keywords.DialectNames(), ", ")
 }
 
+// noDialectDefault is the --dialect default note of commands that apply no
+// dialect unless one is named: the flag has no default value, and passing
+// none does not select PostgreSQL.
+const noDialectDefault = "default: none, no dialect is applied"
+
 // dialectFlagUsage builds the help text for a --dialect flag. suffix is the
-// command-specific default note, e.g. "default: postgresql".
+// command-specific default note, e.g. noDialectDefault or "config: validate.dialect".
 func dialectFlagUsage(suffix string) string {
 	return fmt.Sprintf("SQL dialect: %s (%s); case-insensitive, aliases: %s", validDialectsText(), suffix, dialectAliasText())
 }
@@ -98,37 +103,12 @@ func parserForDialect(dialect string) *parser.Parser {
 }
 
 // errNoStatements is returned by commands that need a statement to work on
-// (parse, analyze) when the input is empty, whitespace or only comments.
-var errNoStatements = errors.New("no SQL statements found (input is empty or contains only comments)")
+// (analyze, optimize) when the input is empty, whitespace, only comments or only ";".
+var errNoStatements = cmdutil.ErrNoStatements
 
 // hasStatementTokens reports whether the input holds anything to parse
-// besides the end-of-input marker and statement terminators. Empty,
-// whitespace-only, comment-only and lone-';' input has no statements; every
-// command treats it the same way.
-//
-// The tokenizer skips comments, so a MySQL/MariaDB executable comment
-// (/*! ... */, /*M! ... */) is invisible in tokens even though the server
-// runs its content. Input whose only tokens are terminators next to such a
-// comment is not treated as empty: it goes to the parser, which rejects it as
-// it always did, instead of being reported as valid unchecked text.
+// besides the end-of-input marker and statement terminators; it is
+// cmdutil.HasStatementTokens.
 func hasStatementTokens(tokens []models.TokenWithSpan, comments []models.Comment) bool {
-	sawTerminator := false
-	for i := range tokens {
-		switch tokens[i].Token.Type {
-		case models.TokenTypeEOF:
-		case models.TokenTypeSemicolon:
-			sawTerminator = true
-		default:
-			return true
-		}
-	}
-	if !sawTerminator {
-		return false
-	}
-	for i := range comments {
-		if t := comments[i].Text; strings.HasPrefix(t, "/*!") || strings.HasPrefix(t, "/*M!") {
-			return true
-		}
-	}
-	return false
+	return cmdutil.HasStatementTokens(tokens, comments)
 }

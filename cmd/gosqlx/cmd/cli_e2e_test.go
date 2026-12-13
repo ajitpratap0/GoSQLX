@@ -166,13 +166,15 @@ func TestCLI_NoStatementsIsNotAnError(t *testing.T) {
 	if res = runCLI(t, new("-- keep me\n"), "validate"); res.err != nil {
 		t.Fatalf("validate of a comment-only stdin: %v", res.err)
 	}
-	// parse and analyze need a statement to show; they say so.
+	// parse is valid with zero statements; analyze needs a statement to
+	// analyze and says so.
 	path := writeTemp(t, "c.sql", "-- only a comment\n")
-	for _, cmd := range []string{"parse", "analyze"} {
-		res := runCLI(t, nil, cmd, path)
-		if res.err == nil || !strings.Contains(res.err.Error(), "no SQL statements") {
-			t.Errorf("%s of a comment-only file: err = %v, want a 'no SQL statements' error", cmd, res.err)
-		}
+	if res = runCLI(t, nil, "parse", path); res.err != nil {
+		t.Errorf("parse of a comment-only file: %v", res.err)
+	}
+	res = runCLI(t, nil, "analyze", path)
+	if res.err == nil || !strings.Contains(res.err.Error(), "no SQL statements") {
+		t.Errorf("analyze of a comment-only file: err = %v, want a 'no SQL statements' error", res.err)
 	}
 }
 

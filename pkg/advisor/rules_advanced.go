@@ -357,10 +357,17 @@ func (r *UnusedAliasRule) Analyze(stmt ast.Statement) []Suggestion {
 	}
 
 	// Collect all aliases defined in the SELECT list
+	// order keeps the SELECT-list order, so the suggestions come out in the
+	// same order on every run (ranging over the map would not).
 	aliases := make(map[string]bool)
+	var order []string
 	for _, col := range sel.Columns {
 		if aliased, ok := col.(*ast.AliasedExpression); ok && aliased.Alias != "" {
-			aliases[strings.ToLower(aliased.Alias)] = false // false = not yet used
+			key := strings.ToLower(aliased.Alias)
+			if _, dup := aliases[key]; !dup {
+				order = append(order, key)
+			}
+			aliases[key] = false // false = not yet used
 		}
 	}
 
@@ -377,8 +384,8 @@ func (r *UnusedAliasRule) Analyze(stmt ast.Statement) []Suggestion {
 
 	// Report aliases that are never referenced
 	var suggestions []Suggestion
-	for alias, used := range aliases {
-		if !used {
+	for _, alias := range order {
+		if !aliases[alias] {
 			suggestions = append(suggestions, Suggestion{
 				RuleID:   r.ID(),
 				Severity: SeverityInfo,

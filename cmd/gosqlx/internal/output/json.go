@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
@@ -360,6 +361,11 @@ func FormatValidationJSON(result *ValidationResult, inputFiles []string, include
 	return data, nil
 }
 
+// ParserVersion is the version reported in parse metadata. The CLI sets it
+// to its own version (which release builds set with -ldflags); the default is
+// the library version.
+var ParserVersion = gosqlx.Version
+
 // FormatParseJSON converts parse results to JSON format
 func FormatParseJSON(astObj *ast.AST, inputSource string, showTokens bool, tokens any, tokenCount int) ([]byte, error) {
 	output := &JSONParseOutput{
@@ -373,7 +379,7 @@ func FormatParseJSON(astObj *ast.AST, inputSource string, showTokens bool, token
 		Results: &JSONParseResult{
 			TokenCount: tokenCount,
 			Metadata: JSONParseMetadata{
-				ParserVersion: "2.0.0-alpha",
+				ParserVersion: ParserVersion,
 				SQLCompliance: "~80-85% SQL-99",
 				Features:      []string{"CTEs", "Window Functions", "JOINs", "Set Operations"},
 			},

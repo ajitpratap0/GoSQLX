@@ -231,7 +231,7 @@ func (v *Validator) validateFile(filename string) output.FileValidationResult {
 	inputResult, err := DetectAndReadInput(filename)
 	if err != nil {
 		// Special handling for empty files - they're considered valid
-		if strings.Contains(err.Error(), "file is empty") {
+		if errors.Is(err, ErrEmptyFile) {
 			result.Valid = true
 			result.Size = 0
 			return result

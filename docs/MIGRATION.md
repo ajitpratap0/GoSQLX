@@ -78,7 +78,7 @@
 - [ ] **`ScanSQL`** reports more findings (comment-obfuscated keywords, tautology checks over the whole input) and always adds a CRITICAL `INPUT_TOO_LARGE` finding above 10 MiB. `a.id = b.id` is no longer reported as a tautology.
 - [ ] **Transpile to SQL Server**: LIMIT / OFFSET on a UNION, INTERSECT or EXCEPT becomes `ORDER BY ... OFFSET ... FETCH`; without ORDER BY it returns an error. Unrepresentable literals and operators, `TOP PERCENT` / `WITH TIES` where the target has no equivalent, and rewrites nested more than 512 levels deep return errors.
 - [ ] **LSP**: capabilities use the standard `textDocumentSync` key, so custom clients that read `textDocumentSyncOptions` must switch; unknown methods return `-32601`; `didChange` columns are UTF-16 code units.
-- [ ] **CLI**: `gosqlx lint` exits 1 on syntax errors; `analyze --security` and `lint` include `ScanSQL` findings; empty and comment-only input is valid for `validate`, `lint` and `format`; `postgres`, `pg`, `mssql`, `tsql` and `sqlite3` work for every `--dialect`.
+- [ ] **CLI**: `gosqlx lint` exits 1 on syntax errors; `analyze --security` and `lint` include `ScanSQL` findings; empty, comment-only and lone-`;` input is valid for `validate`, `parse`, `lint` and `format`; `lint` reads `.gosqlx.yml`; `postgres`, `pg`, `mssql`, `tsql` and `sqlite3` work for every `--dialect`.
 - [ ] **C binding**: the ABI is unchanged. A recovered panic returns a JSON `"internal error"` result, and `gosqlx_version()` returns NULL in that case, so handle NULL.
 
 ### Companion release versions

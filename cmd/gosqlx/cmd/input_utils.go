@@ -15,6 +15,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,6 +36,9 @@ const (
 	//   - Processing timeouts
 	MaxFileSize = 10 * 1024 * 1024
 )
+
+// ErrEmptyFile is returned (wrapped) when an input file has no content.
+var ErrEmptyFile = errors.New("file is empty")
 
 // InputType represents the type of input detected.
 //
@@ -130,7 +134,7 @@ func DetectAndReadInput(input string) (*InputResult, error) {
 		}
 
 		if len(content) == 0 {
-			return nil, fmt.Errorf("file is empty: %s", input)
+			return nil, fmt.Errorf("%w: %s", ErrEmptyFile, input)
 		}
 
 		return &InputResult{
@@ -237,11 +241,6 @@ func expandDirectory(dir string) ([]string, error) {
 func ValidateFileAccess(path string) error {
 	// Use the enhanced security validator from internal package
 	return validate.ValidateInputFile(path)
-}
-
-// expandFileArgs is a lowercase alias for ExpandFileArgs for backward compatibility
-func expandFileArgs(args []string) ([]string, error) {
-	return ExpandFileArgs(args)
 }
 
 // looksLikePath reports whether input is a file path or glob rather than

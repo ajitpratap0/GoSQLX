@@ -339,7 +339,7 @@ func (c *Config) Validate() error {
 
 	// Validate dialect (empty string means permissive/no dialect gates)
 	if c.Validation.Dialect != "" {
-		if !keywords.IsValidDialect(c.Validation.Dialect) {
+		if _, err := keywords.ResolveDialect(c.Validation.Dialect); err != nil {
 			return fmt.Errorf("validate.dialect must be one of: %v, got '%s'", keywords.DialectNames(), c.Validation.Dialect)
 		}
 	}

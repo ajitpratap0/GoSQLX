@@ -624,10 +624,11 @@ func Format(sql string, options FormatOptions) (string, error) {
 // An empty dialect behaves like Format. An unknown dialect returns an error
 // wrapping ErrUnsupportedDialect.
 func FormatWithDialect(sql string, options FormatOptions, dialect keywords.SQLDialect) (string, error) {
-	if dialect != "" && !keywords.IsValidDialect(string(dialect)) {
+	d, err := keywords.ResolveDialect(string(dialect))
+	if err != nil {
 		return "", fmt.Errorf("%w: %q", ErrUnsupportedDialect, dialect)
 	}
-	return formatSQL(sql, options, dialect)
+	return formatSQL(sql, options, d)
 }
 
 func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (string, error) {
@@ -781,10 +782,11 @@ func ParseWithRecovery(sql string) ([]ast.Statement, []error) {
 // Errors are wrapped with gosqlx sentinel errors (ErrUnsupportedDialect, ErrSyntax,
 // ErrTokenize) so callers can match via errors.Is.
 func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
-	if !keywords.IsValidDialect(string(dialect)) {
+	d, rerr := keywords.ResolveDialect(string(dialect))
+	if rerr != nil {
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, dialect)
 	}
-	astNode, err := parser.ParseWithDialect(sql, dialect)
+	astNode, err := parser.ParseWithDialect(sql, d)
 	if err != nil {
 		return nil, newWrap(ErrSyntax, err)
 	}

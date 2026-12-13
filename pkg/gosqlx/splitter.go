@@ -162,24 +162,24 @@ type dialectProfile struct {
 // lookup is case-insensitive and tolerant of the common aliases users pass
 // through WithDialect.
 func profileForDialect(dialect string) dialectProfile {
-	switch strings.ToLower(strings.TrimSpace(dialect)) {
-	case "postgresql", "postgres", "pg":
+	switch sqldialect.Parse(dialect) {
+	case sqldialect.PostgreSQL:
 		return dialectProfile{
 			supportsDollarQuoting:       true,
 			supportsEStrings:            true,
 			supportsNestedBlockComments: true,
 		}
-	case "snowflake", "redshift":
+	case sqldialect.Snowflake, sqldialect.Redshift:
 		// Snowflake JavaScript/SQL procedure bodies and Redshift stored
 		// procedure bodies are delimited by $$ ... $$.
 		return dialectProfile{supportsDollarQuoting: true, bareDollarOnly: true}
-	case "mysql", "mariadb":
+	case sqldialect.MySQL, sqldialect.MariaDB:
 		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true, dashNeedsSpace: true}
-	case "clickhouse":
+	case sqldialect.ClickHouse:
 		return dialectProfile{supportsBackticks: true}
-	case "sqlserver", "mssql", "tsql":
+	case sqldialect.SQLServer:
 		return dialectProfile{supportsBrackets: true, tsql: true, supportsNestedBlockComments: true}
-	case "oracle":
+	case sqldialect.Oracle:
 		return dialectProfile{oracle: true}
 	default:
 		return dialectProfile{}

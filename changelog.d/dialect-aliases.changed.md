@@ -1,4 +1,4 @@
-- Dialect names are resolved by one function, `keywords.ResolveDialect`, on every surface (CLI, WASM, C/Python bindings, MCP, LSP).
+- Dialect names are resolved by one function, `keywords.ResolveDialect`, on every surface (CLI, WASM, C/Python bindings, MCP, LSP) and every library entry point that takes a dialect name (`gosqlx.ParseWithDialect`, `FormatWithDialect`, `LintWithDialect`, `gosqlx.WithDialect`, `parser.ParseWithDialect`/`ValidateWithDialect`, `fingerprint.Options.Dialect`, `transpiler.Transpile`, `highlight.WithDialect`, `SplitStatements`, `Tokenizer.SetDialect`, `Linter.SetDialect`, the config files).
   - Names are case-insensitive and the aliases `postgres`, `pg`, `mssql`, `tsql`, `sql-server` and `sqlite3` work everywhere, for example `gosqlx validate --dialect PostgreSQL 'select 1'` and `pygosqlx.validate('SELECT 1', dialect='mssql')`.
   - `gosqlx transpile --from/--to` accepts all 11 dialects, including `generic`, `bigquery` and `redshift`. Pairs without dedicated rewrite rules fail closed or reformat as before.
   - `--dialect` help text and error messages list the aliases; the root help lists all 11 dialects.
@@ -6,3 +6,4 @@
   - `gosqlx validate --list-dialects` now also prints the aliases, after the 11 dialect names, as `# alias pg = postgresql` comment lines.
   - MCP `validate_sql` and `parse_sql` resolve names the same way and return an error result listing the valid names for an unknown dialect (before: `validate_sql` returned `valid: false`). The LSP server shows a `window/showMessage` warning for an unknown `dialect` in initializationOptions or configuration and falls back to generic.
   - The C binding and Python accept the same casing and aliases; `pygosqlx.validate(sql, dialect="MySQL")` no longer raises `UnsupportedDialectError`.
+  - There is one alias table (`dialect.AliasNames`). `dialect.Parse` no longer accepts names outside it (`ch`, `bq`, `ansi`, `standard`, `plsql`, `pl/sql`, `sql_server`), matching `keywords.ResolveDialect`. `transpiler.Transpile` now rejects an unknown target dialect instead of treating it as generic.

@@ -164,6 +164,11 @@ func (l *Linter) Rules() []Rule {
 // to the dialect, so their Fix methods, which Rules() exposes, apply the same
 // dialect. The rules slice passed to New is not modified.
 func (l *Linter) SetDialect(dialect keywords.SQLDialect) {
+	// Aliases and other casings (pg, MSSQL) resolve to the canonical name;
+	// an unknown name is kept as given.
+	if d, err := keywords.ResolveDialect(string(dialect)); err == nil {
+		dialect = d
+	}
 	l.dialect = dialect
 	bound := make([]Rule, len(l.rules))
 	for i, r := range l.rules {

@@ -79,7 +79,9 @@ func Spans(sql string, opts ...Option) []Span {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if cfg.dialect != "" && !keywords.IsValidDialect(string(cfg.dialect)) {
+	if d, err := keywords.ResolveDialect(string(cfg.dialect)); err == nil {
+		cfg.dialect = d
+	} else {
 		cfg.dialect = ""
 	}
 	if sql == "" {

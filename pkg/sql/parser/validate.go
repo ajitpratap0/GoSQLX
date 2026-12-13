@@ -325,13 +325,15 @@ func validateWithDialect(in sqlText, dialect keywords.SQLDialect) error {
 		return in.noStatementsError(nil)
 	}
 
-	if !keywords.IsValidDialect(string(dialect)) {
+	resolved, rerr := keywords.ResolveDialect(string(dialect))
+	if rerr != nil {
 		return goerrors.InvalidSyntaxError(
 			fmt.Sprintf("unknown SQL dialect %q; valid dialects: %s", dialect, validDialectList()),
 			models.Location{},
 			"",
 		)
 	}
+	dialect = resolved
 
 	// Pooled tokenizer: PutTokenizer restores the default dialect, so the
 	// configured dialect never leaks to a later pool user.
@@ -384,13 +386,15 @@ func ParseBytesWithDialect(input []byte, dialect keywords.SQLDialect) (*ast.AST,
 }
 
 func parseWithDialect(in sqlText, dialect keywords.SQLDialect, keepExecComments bool) (*ast.AST, error) {
-	if !keywords.IsValidDialect(string(dialect)) {
+	resolved, rerr := keywords.ResolveDialect(string(dialect))
+	if rerr != nil {
 		return nil, goerrors.InvalidSyntaxError(
 			fmt.Sprintf("unknown SQL dialect %q; valid dialects: %s", dialect, validDialectList()),
 			models.Location{},
 			"",
 		)
 	}
+	dialect = resolved
 
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)

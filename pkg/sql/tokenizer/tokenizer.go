@@ -455,8 +455,14 @@ func (t *Tokenizer) SetDialect(dialect keywords.SQLDialect) {
 		t.strEscape = sqldialect.StringEscapeStrict
 		return
 	}
+	d := sqldialect.Parse(string(dialect))
+	if d != sqldialect.Unknown {
+		// Aliases and other casings (pg, MSSQL) resolve to the canonical
+		// name, as keywords.ResolveDialect does.
+		dialect = keywords.SQLDialect(d.String())
+	}
 	t.dialect = dialect
-	t.strEscape = sqldialect.Parse(string(dialect)).StringEscape()
+	t.strEscape = d.StringEscape()
 }
 
 func init() {

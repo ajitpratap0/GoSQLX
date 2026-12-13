@@ -313,9 +313,11 @@ func ParseTree(ctx context.Context, sql string, opts ...Option) (*Tree, error) {
 func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AST, error) {
 	// Validate the dialect up front so we return a well-typed sentinel rather
 	// than a free-form error from deeper layers.
-	if cfg.dialect != "" && !keywords.IsValidDialect(cfg.dialect) {
+	d, err := keywords.ResolveDialect(cfg.dialect)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, cfg.dialect)
 	}
+	cfg.dialect = string(d)
 
 	// PutTokenizer restores the default dialect, so a dialect configured here
 	// never leaks to a later pool user.

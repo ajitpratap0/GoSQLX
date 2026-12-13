@@ -72,8 +72,19 @@ type RewriteRule func(stmt ast.Statement) error
 // XOR, PostgreSQL prefix operators, SQL Server money literals, Snowflake
 // object constants) are rewritten for the target or return an error; see
 // retargetOperators.
+//
+// Dialect names are resolved with keywords.ResolveDialect (any casing, plus
+// the pg/mssql/... aliases); an unknown name is an error.
 func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
-	return transpile(sql, from, to, true)
+	f, err := keywords.ResolveDialect(string(from))
+	if err != nil {
+		return "", fmt.Errorf("transpile: source dialect: %w", err)
+	}
+	t, err := keywords.ResolveDialect(string(to))
+	if err != nil {
+		return "", fmt.Errorf("transpile: target dialect: %w", err)
+	}
+	return transpile(sql, f, t, true)
 }
 
 func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string, error) {

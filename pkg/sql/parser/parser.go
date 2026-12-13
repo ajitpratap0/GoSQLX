@@ -299,8 +299,13 @@ func WithStrictMode() ParserOption {
 // and Parser.Capabilities() remain O(1) for the parser's lifetime.
 func WithDialect(newDialect string) ParserOption {
 	return func(p *Parser) {
-		p.dialect = newDialect
 		p.dialectTyped = dialect.Parse(newDialect)
+		// Aliases and other casings (pg, MSSQL) resolve to the canonical
+		// name, as keywords.ResolveDialect does; an unknown name is kept.
+		p.dialect = newDialect
+		if p.dialectTyped != dialect.Unknown {
+			p.dialect = p.dialectTyped.String()
+		}
 		p.capabilitiesCache = p.dialectTyped.Capabilities()
 		p.capabilitiesSet = true
 		p.rawStringLiterals = p.dialectTyped.StringEscape() == dialect.StringEscapeNone

@@ -44,7 +44,7 @@ import (
 )
 
 // errCodeUnsupportedDialect is the "error_code" every export reports for a
-// dialect name that keywords.IsValidDialect rejects.
+// dialect name that keywords.ResolveDialect rejects.
 var errCodeUnsupportedDialect = string(goerrors.ErrCodeUnsupportedDialect)
 
 // errCodeInvalidOptions is the "error_code" gosqlx_lint reports for an

@@ -131,8 +131,8 @@ func (f *Formatter) Format(sql string) (string, error) {
 	// The dialect selects the tokenizer and parser rules (string escapes,
 	// quoting, dialect-only syntax) as well as the rendering. An unknown
 	// dialect name is ignored for tokenizing and parsing, as before.
-	dialect := keywords.SQLDialect(strings.ToLower(f.opts.Dialect))
-	useDialect := dialect != "" && keywords.IsValidDialect(string(dialect))
+	dialect, derr := keywords.ResolveDialect(f.opts.Dialect)
+	useDialect := derr == nil && dialect != ""
 
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)

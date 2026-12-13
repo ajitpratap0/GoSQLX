@@ -33,7 +33,10 @@
 //   - Migration happens call-site by call-site as scheduled for v2.0.
 package dialect
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Dialect is a typed SQL dialect identifier. The zero value is Unknown
 // (empty string), which means "no dialect specified" and selects the
@@ -93,9 +96,40 @@ const (
 	Generic Dialect = "generic"
 )
 
+// aliasNames is the one table of alternative dialect names: Parse and
+// keywords.ResolveDialect (the resolver every surface uses) both read it.
+// Keys are lower case.
+var aliasNames = map[string]Dialect{
+	"postgres":   PostgreSQL,
+	"pg":         PostgreSQL,
+	"mssql":      SQLServer,
+	"tsql":       SQLServer,
+	"sql-server": SQLServer,
+	"sqlite3":    SQLite,
+}
+
+// AliasOf returns the dialect an alternative name such as "pg" or "mssql"
+// stands for, and false when name is not an alias. Matching is
+// case-insensitive and ignores surrounding whitespace.
+func AliasOf(name string) (Dialect, bool) {
+	d, ok := aliasNames[strings.ToLower(strings.TrimSpace(name))]
+	return d, ok
+}
+
+// AliasNames returns the accepted alternative dialect names, sorted.
+func AliasNames() []string {
+	names := make([]string, 0, len(aliasNames))
+	for n := range aliasNames {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // Parse normalises a free-form dialect string to a typed Dialect. The match
-// is case-insensitive and tolerates a short list of well-known aliases
-// ("postgres" -> PostgreSQL, "mssql" -> SQLServer). Unknown strings map to
+// is case-insensitive, ignores surrounding whitespace and accepts the
+// aliases of AliasNames ("postgres" -> PostgreSQL, "mssql" -> SQLServer),
+// the same names keywords.ResolveDialect accepts. Unknown strings map to
 // Unknown.
 //
 // Empty input returns Unknown.
@@ -103,32 +137,35 @@ func Parse(s string) Dialect {
 	if s == "" {
 		return Unknown
 	}
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "postgresql", "postgres", "pg":
+	n := strings.ToLower(strings.TrimSpace(s))
+	switch n {
+	case "postgresql":
 		return PostgreSQL
 	case "mysql":
 		return MySQL
 	case "mariadb":
 		return MariaDB
-	case "sqlserver", "mssql", "tsql", "sql_server", "sql-server":
+	case "sqlserver":
 		return SQLServer
-	case "oracle", "plsql", "pl/sql":
+	case "oracle":
 		return Oracle
-	case "sqlite", "sqlite3":
+	case "sqlite":
 		return SQLite
 	case "snowflake":
 		return Snowflake
-	case "clickhouse", "ch":
+	case "clickhouse":
 		return ClickHouse
-	case "bigquery", "bq":
+	case "bigquery":
 		return BigQuery
 	case "redshift":
 		return Redshift
-	case "generic", "ansi", "standard":
+	case "generic":
 		return Generic
-	default:
-		return Unknown
 	}
+	if d, ok := aliasNames[n]; ok {
+		return d
+	}
+	return Unknown
 }
 
 // String satisfies fmt.Stringer. Returns the canonical lowercase dialect

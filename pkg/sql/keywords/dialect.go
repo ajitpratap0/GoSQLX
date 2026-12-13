@@ -16,10 +16,10 @@ package keywords
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	sqldialect "github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 // SQLDialect represents different SQL database dialects.
@@ -133,34 +133,22 @@ func IsValidDialect(name string) bool {
 	return false
 }
 
-// dialectAliases maps the alternative names users commonly type to canonical
-// dialect names. Keys are lower case; ResolveDialect lower-cases its input.
-var dialectAliases = map[string]SQLDialect{
-	"postgres":   DialectPostgreSQL,
-	"pg":         DialectPostgreSQL,
-	"mssql":      DialectSQLServer,
-	"tsql":       DialectSQLServer,
-	"sql-server": DialectSQLServer,
-	"sqlite3":    DialectSQLite,
-}
-
 // DialectAliases returns the accepted alternative dialect names, sorted, e.g.
-// "mssql", "pg", "postgres", "sql-server", "sqlite3", "tsql".
+// "mssql", "pg", "postgres", "sql-server", "sqlite3", "tsql". The table lives
+// in pkg/sql/dialect (dialect.AliasNames), the only alias table.
 func DialectAliases() []string {
-	names := make([]string, 0, len(dialectAliases))
-	for alias := range dialectAliases {
-		names = append(names, alias)
-	}
-	sort.Strings(names)
-	return names
+	return sqldialect.AliasNames()
 }
 
 // DialectAliasTarget returns the canonical dialect an alias such as "pg" or
 // "mssql" stands for, and false when name is not an alias. Matching is
 // case-insensitive.
 func DialectAliasTarget(name string) (SQLDialect, bool) {
-	d, ok := dialectAliases[strings.ToLower(strings.TrimSpace(name))]
-	return d, ok
+	d, ok := sqldialect.AliasOf(name)
+	if !ok {
+		return "", false
+	}
+	return SQLDialect(d.String()), true
 }
 
 // UnknownDialectError is returned by ResolveDialect for a name that is neither
@@ -191,7 +179,7 @@ func ResolveDialect(name string) (SQLDialect, error) {
 	if n == "" {
 		return "", nil
 	}
-	if d, ok := dialectAliases[n]; ok {
+	if d, ok := DialectAliasTarget(n); ok {
 		return d, nil
 	}
 	if IsValidDialect(n) {

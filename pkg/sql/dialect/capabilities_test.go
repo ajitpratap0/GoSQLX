@@ -55,10 +55,16 @@ func TestParse(t *testing.T) {
 		{"mssql", SQLServer},
 		{"tsql", SQLServer},
 		{"sqlite3", SQLite},
-		{"ch", ClickHouse},
-		{"bq", BigQuery},
-		{"ansi", Generic},
-		{"standard", Generic},
+		{"sql-server", SQLServer},
+
+		// Names outside the one alias table are unknown, as in
+		// keywords.ResolveDialect.
+		{"ch", Unknown},
+		{"bq", Unknown},
+		{"ansi", Unknown},
+		{"standard", Unknown},
+		{"plsql", Unknown},
+		{"sql_server", Unknown},
 
 		// Empty / unknown
 		{"", Unknown},

@@ -233,19 +233,13 @@ func formatFor(sql, dialect string) (string, error) {
 	}
 	d := keywords.SQLDialect(name)
 	opts := gosqlx.DefaultFormatOptions()
-	var out string
+	// Input with no statements needs no special case here: gosqlx.Format
+	// itself returns "" for blank input and comment-only input verbatim,
+	// the rule MCP and WASM share (#1051).
 	if d == "" {
-		out, err = gosqlx.Format(sql, opts)
-	} else {
-		out, err = gosqlx.FormatWithDialect(sql, opts, d)
+		return gosqlx.Format(sql, opts)
 	}
-	if err != nil && holdsNoStatements(sql, d) {
-		// Nothing to format: "" for blank input, otherwise the input
-		// untouched so comments (including MySQL executable comments) are
-		// never dropped; the rule of gosqlx.Format, MCP and WASM.
-		return emptyinput.FormatResult(sql), nil
-	}
-	return out, err
+	return gosqlx.FormatWithDialect(sql, opts, d)
 }
 
 // formatResultFor builds the gosqlx_format / gosqlx_format_dialect result.

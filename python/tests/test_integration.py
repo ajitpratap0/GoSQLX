@@ -162,14 +162,22 @@ class TestFormat:
                 pytest.skip("gosqlx_format not available in this build")
             raise
 
-    def test_format_blank_input_is_empty(self):
-        """Blank input has nothing to format: "" as in WASM, MCP and gosqlx.Format (#1051)."""
-        assert format("") == ""
-        assert format("   ") == ""
-        assert format(" \n\t", dialect="postgresql") == ""
-
-    def test_format_comment_only_input_is_kept(self):
-        assert format("-- keep") == "-- keep"
+    @pytest.mark.parametrize(
+        ("sql", "dialect", "want"),
+        [
+            # Blank input has nothing to format: "" as in WASM, MCP and
+            # gosqlx.Format (#1051).
+            ("", None, ""),
+            ("   ", None, ""),
+            (" \n\t", "postgresql", ""),
+            # Comment-only input is returned as written.
+            ("-- keep", None, "-- keep"),
+        ],
+    )
+    def test_format_input_without_statements(self, sql, dialect, want):
+        got = format(sql) if dialect is None else format(sql, dialect=dialect)
+        if got != want:
+            pytest.fail(f"format({sql!r}, dialect={dialect!r}) = {got!r}; want {want!r}")
 
     def test_format_invalid_sql_raises(self):
         """Formatting invalid SQL should raise an error."""

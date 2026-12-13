@@ -47,9 +47,13 @@ func TestFormatBlankInputCarriesEmptyFormatted(t *testing.T) {
 			}
 		}
 	}
-	// Comment-only input is returned as written (gosqlx.Format's rule).
-	in := "-- keep\n"
-	if r := formatResultFor(in, ""); !r.Success || r.Formatted != in {
-		t.Errorf("format(%q) = %+v; want the input unchanged", in, r)
+	// Comment-only input, and input made only of terminators and comments,
+	// is returned as written (gosqlx.Format's rule), so no comment is lost.
+	for _, in := range []string{"-- keep\n", ";", "/* c */ ;", "/*!50001 c */ ;"} {
+		for _, d := range []string{"", "mysql"} {
+			if r := formatResultFor(in, d); !r.Success || r.Formatted != in {
+				t.Errorf("format(%q, %q) = %+v; want the input unchanged", in, d, r)
+			}
+		}
 	}
 }

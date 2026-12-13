@@ -36,6 +36,7 @@ func TestEveryRefusalIsUnsupportedConstructError(t *testing.T) {
 		{"pg distance operator", keywords.DialectPostgreSQL, keywords.DialectMariaDB, "SELECT a <=> b FROM t"},
 		{"static member call", keywords.DialectSQLServer, keywords.DialectPostgreSQL, "SELECT geography::Point(1, 2, 4326)"},
 		{"|| on arrays", keywords.DialectPostgreSQL, keywords.DialectSQLServer, "SELECT ARRAY[1] || ARRAY[2]"},
+		{"|| on JSON to mariadb", keywords.DialectPostgreSQL, keywords.DialectMariaDB, "SELECT a FROM t WHERE (data || '{}'::jsonb) IS NOT NULL"},
 		{"ILIKE ANY", keywords.DialectPostgreSQL, keywords.DialectMariaDB, "SELECT a FROM t WHERE a ILIKE ANY (ARRAY['x'])"},
 		{"IN (VALUES)", keywords.DialectPostgreSQL, keywords.DialectMariaDB, "SELECT a FROM t WHERE a IN (VALUES (1), (2))"},
 		{"INTO OUTFILE", keywords.DialectMySQL, keywords.DialectClickHouse, "SELECT a FROM t INTO OUTFILE '/tmp/x'"},

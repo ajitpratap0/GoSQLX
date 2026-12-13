@@ -35,10 +35,20 @@ import (
 // PostgreSQL: SELECT first || ' ' || last FROM t
 // MySQL:      SELECT CONCAT(first, ' ', last) FROM t
 func PgConcatToMySQLConcat(stmt ast.Statement) error {
+	return pgConcatToConcat(stmt, keywords.DialectMySQL)
+}
+
+// PgConcatToConcatFor is PgConcatToMySQLConcat for target to (MySQL or
+// MariaDB): its refusal of || on an array or JSON value names to.
+func PgConcatToConcatFor(to keywords.SQLDialect) func(ast.Statement) error {
+	return func(stmt ast.Statement) error { return pgConcatToConcat(stmt, to) }
+}
+
+func pgConcatToConcat(stmt ast.Statement, to keywords.SQLDialect) error {
 	if stmt == nil || !containsConcat(stmt) {
 		return nil
 	}
-	if err := rewriteExprs(stmt, checkConcatOperands(keywords.DialectMySQL)); err != nil {
+	if err := rewriteExprs(stmt, checkConcatOperands(to)); err != nil {
 		return err
 	}
 	v := reflect.ValueOf(stmt)

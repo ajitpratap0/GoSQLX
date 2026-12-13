@@ -132,7 +132,7 @@ func pipesRule(from, to keywords.SQLDialect) RewriteRule {
 	toOr := dialect.Parse(string(to)).Capabilities().PipesAsLogicalOr
 	switch {
 	case !fromOr && toOr:
-		return rules.PgConcatToMySQLConcat
+		return rules.PgConcatToConcatFor(to)
 	case fromOr && !toOr:
 		return rules.PipesOrForTarget(to)
 	case !fromOr && to == keywords.DialectSQLServer:

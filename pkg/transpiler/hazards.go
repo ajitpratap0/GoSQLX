@@ -1063,7 +1063,7 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	}
 	if w.plusToConcat && mysqlFamily(to) {
 		// || is logical OR there: the concatenation becomes CONCAT().
-		return rules.PgConcatToMySQLConcat(stmt)
+		return rules.PgConcatToConcatFor(to)(stmt)
 	}
 	return nil
 }

@@ -178,6 +178,11 @@ func modelledSequenceOptions(o *ast.SequenceOptions) []string {
 // name itself are skipped.
 func sequenceTextOptions(text string) []string {
 	toks := sqlWords(text)
+	// Only CREATE and ALTER SEQUENCE carry options. DROP SEQUENCE lists
+	// names, and a sequence may be named nocycle or nocache.
+	if len(toks) == 0 || (toks[0] != "CREATE" && toks[0] != "ALTER") {
+		return nil
+	}
 	i := 0
 	for i < len(toks) && toks[i] != "SEQUENCE" {
 		i++
@@ -191,6 +196,11 @@ func sequenceTextOptions(text string) []string {
 		i++ // EXISTS
 	}
 	i++ // the name
+	// PostgreSQL ALTER SEQUENCE ... RENAME TO / OWNER TO / SET SCHEMA name
+	// changes no option; the word that follows is a name.
+	if i < len(toks) && (toks[i] == "RENAME" || toks[i] == "OWNER" || toks[i] == "SET") {
+		return nil
+	}
 	var out []string
 	for ; i < len(toks); i++ {
 		if toks[i] == "NO" && i+1 < len(toks) {

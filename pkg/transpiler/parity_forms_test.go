@@ -160,6 +160,14 @@ func TestTranspileKeepsEngineAcceptedForms(t *testing.T) {
 		{"SELECT c FROM t WHERE c IN (VALUES (1), (2))", pg, ch, "SELECT c FROM t WHERE c IN (VALUES (1), (2))"},
 		{"SELECT a, COUNT(*) FROM t GROUP BY ALL", sf, ch, "SELECT a, COUNT(*) FROM t GROUP BY ALL"},
 		{"SELECT a, COUNT(*) FROM t GROUP BY ALL", ch, sf, "SELECT a, COUNT(*) FROM t GROUP BY ALL"},
+		// DROP SEQUENCE lists names, and ALTER SEQUENCE RENAME / OWNER /
+		// SET SCHEMA names a target: a sequence called nocache or nocycle
+		// is not an option.
+		{"DROP SEQUENCE s1, nocache", ora, pg, "DROP SEQUENCE s1, nocache"},
+		{"DROP SEQUENCE nocycle", pg, ms, "DROP SEQUENCE nocycle"},
+		{"DROP SEQUENCE IF EXISTS s1, nocycle", pg, ms, "DROP SEQUENCE IF EXISTS s1, nocycle"},
+		{"ALTER SEQUENCE s RENAME TO nocache", pg, ms, "ALTER SEQUENCE s RENAME TO nocache"},
+		{"ALTER SEQUENCE s SET SCHEMA nocycle", pg, ms, "ALTER SEQUENCE s SET SCHEMA nocycle"},
 		// The source dialect itself is never refused.
 		{"ALTER TABLE t SET UNUSED COLUMN c", ora, ora, "ALTER TABLE t SET UNUSED COLUMN c"},
 		{"SELECT a, COUNT(*) FROM t GROUP BY ALL", ora, ora, "SELECT a, COUNT(*) FROM t GROUP BY ALL"},

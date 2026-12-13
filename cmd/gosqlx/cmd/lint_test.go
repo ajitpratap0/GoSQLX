@@ -176,13 +176,13 @@ func TestLintCmd_NonExistentFile(t *testing.T) {
 	}
 }
 
-// TestLintCmd_EmptyFileList tests error handling for empty file list
+// TestLintCmd_EmptyFileList: with no file arguments, a zero-byte piped
+// stdin is empty input, like an empty file: nothing to lint and no error
+// (#1051).
 func TestLintCmd_EmptyFileList(t *testing.T) {
-	// Save original stdin
 	oldStdin := os.Stdin
 	defer func() { os.Stdin = oldStdin }()
 
-	// Create a fake stdin that returns terminal (not pipe)
 	r, w, _ := os.Pipe()
 	os.Stdin = r
 	w.Close()
@@ -192,16 +192,11 @@ func TestLintCmd_EmptyFileList(t *testing.T) {
 	cmd.SetOut(&outBuf)
 	cmd.SetErr(&errBuf)
 
-	err := lintRun(cmd, []string{})
-
-	if err == nil {
-		t.Error("Expected error for empty file list")
+	if err := lintRun(cmd, []string{}); err != nil {
+		t.Errorf("lint of zero-byte stdin: %v", err)
 	}
-
-	// The error message could be either "no input provided" or "failed to read from stdin: stdin is empty"
-	// depending on whether stdin is detected as pipe or not
-	if !strings.Contains(err.Error(), "no input provided") && !strings.Contains(err.Error(), "stdin is empty") {
-		t.Errorf("Expected 'no input provided' or 'stdin is empty' error, got: %v", err)
+	if !strings.Contains(outBuf.String(), "No violations found.") {
+		t.Errorf("lint of zero-byte stdin printed %q", outBuf.String())
 	}
 }
 
@@ -658,10 +653,10 @@ func TestLintCmd_Stdin(t *testing.T) {
 			skipTest:       true, // Violations trigger os.Exit(1)
 		},
 		{
-			name:           "Empty stdin",
+			name:           "Empty stdin is empty input (#1051)",
 			input:          "",
-			expectedOutput: []string{},
-			wantError:      true,
+			expectedOutput: []string{"Linting stdin input", "No violations found"},
+			wantError:      false,
 		},
 		{
 			name:           "Large input from stdin",

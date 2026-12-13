@@ -104,6 +104,10 @@ type InputResult struct {
 //	result, err := DetectAndReadInput("SELECT * FROM users")
 //	// result.Type == InputTypeSQL, result.Content contains SQL query
 //
+//	// Blank input is SQL with no statements
+//	result, err := DetectAndReadInput("")
+//	// result.Type == InputTypeSQL, len(result.Content) == 0
+//
 //	// Error case
 //	result, err := DetectAndReadInput("nonexistent.sql")
 //	// Returns file not found error
@@ -111,11 +115,11 @@ type InputResult struct {
 // DetectAndReadInput robustly detects whether input is a file path or direct SQL
 // and returns the SQL content with proper validation and security limits
 func DetectAndReadInput(input string) (*InputResult, error) {
-	if input == "" {
-		return nil, fmt.Errorf("empty input provided")
-	}
-
-	// Trim whitespace for better detection
+	// Blank input is inline SQL with no statements, like an empty file or
+	// stdin; os.Stat("") fails, so it is never read as a path.
+	// Detect paths on the trimmed text, but keep SQL as written so error
+	// positions are those of the input (as for stdin and files).
+	sql := input
 	input = strings.TrimSpace(input)
 
 	// Check if input looks like a file path using os.Stat
@@ -152,13 +156,13 @@ func DetectAndReadInput(input string) (*InputResult, error) {
 
 	// Not a path: treat as direct SQL; the parser reports positioned errors.
 	// Security check: SQL length limit
-	if len(input) > MaxFileSize {
-		return nil, fmt.Errorf("SQL query too long: %d characters (max %d)", len(input), MaxFileSize)
+	if len(sql) > MaxFileSize {
+		return nil, fmt.Errorf("SQL query too long: %d characters (max %d)", len(sql), MaxFileSize)
 	}
 
 	return &InputResult{
 		Type:    InputTypeSQL,
-		Content: []byte(input),
+		Content: []byte(sql),
 		Source:  "direct input",
 	}, nil
 }

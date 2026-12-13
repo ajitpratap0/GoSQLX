@@ -20,10 +20,10 @@ import (
 
 // --- validateSQLInternal ---
 
+// Empty sql is input with no statements, not an error (#1051).
 func TestValidateSQLInternal_EmptySQL(t *testing.T) {
-	_, err := validateSQLInternal("", "")
-	if err == nil {
-		t.Fatal("expected error for empty sql")
+	if _, err := validateSQLInternal("", ""); err != nil {
+		t.Fatalf("empty sql: %v", err)
 	}
 }
 
@@ -81,10 +81,10 @@ func TestValidateSQLInternal_InvalidWithDialect(t *testing.T) {
 
 // --- formatSQLForDialect ---
 
+// Empty sql is input with no statements, not an error (#1051).
 func TestFormatSQLInternal_EmptySQL(t *testing.T) {
-	_, err := formatSQLForDialect("", 2, false, false, "")
-	if err == nil {
-		t.Fatal("expected error for empty sql")
+	if _, err := formatSQLForDialect("", 2, false, false, ""); err != nil {
+		t.Fatalf("empty sql: %v", err)
 	}
 }
 
@@ -120,10 +120,10 @@ func TestFormatSQLInternal_InvalidSQL(t *testing.T) {
 
 // --- parseSQLInternal ---
 
+// Empty sql is input with no statements, not an error (#1051).
 func TestParseSQLInternal_EmptySQL(t *testing.T) {
-	_, err := parseSQLInternal("", "")
-	if err == nil {
-		t.Fatal("expected error for empty sql")
+	if _, err := parseSQLInternal("", ""); err != nil {
+		t.Fatalf("empty sql: %v", err)
 	}
 }
 
@@ -167,10 +167,10 @@ func TestParseSQLInternal_InvalidSQL(t *testing.T) {
 
 // --- extractMetadataInternal ---
 
+// Empty sql is input with no statements, not an error (#1051).
 func TestExtractMetadataInternal_EmptySQL(t *testing.T) {
-	_, err := extractMetadataInternal("", "")
-	if err == nil {
-		t.Fatal("expected error for empty sql")
+	if _, err := extractMetadataInternal("", ""); err != nil {
+		t.Fatalf("empty sql: %v", err)
 	}
 }
 
@@ -232,10 +232,10 @@ func TestExtractMetadataInternal_InvalidSQL(t *testing.T) {
 
 // --- securityScanInternal ---
 
+// Empty sql is input with no statements, not an error (#1051).
 func TestSecurityScanInternal_EmptySQL(t *testing.T) {
-	_, err := securityScanInternal("")
-	if err == nil {
-		t.Fatal("expected error for empty sql")
+	if _, err := securityScanInternal(""); err != nil {
+		t.Fatalf("empty sql: %v", err)
 	}
 }
 
@@ -296,10 +296,10 @@ func TestSecurityScanInternal_CommentBypass(t *testing.T) {
 
 // --- lintSQLInternal ---
 
+// Empty sql is input with no statements, not an error (#1051).
 func TestLintSQLInternal_EmptySQL(t *testing.T) {
-	_, err := lintSQLInternal("", "")
-	if err == nil {
-		t.Fatal("expected error for empty sql")
+	if _, err := lintSQLInternal("", ""); err != nil {
+		t.Fatalf("empty sql: %v", err)
 	}
 }
 

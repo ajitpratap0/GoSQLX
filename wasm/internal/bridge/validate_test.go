@@ -135,3 +135,19 @@ func TestLintNoStatementsIsClean(t *testing.T) {
 		}
 	}
 }
+
+// Oracle WITH FUNCTION / WITH PROCEDURE declarations are not parsed, so the
+// playground reports them as unchecked, as the CLI and MCP do (#1051).
+func TestUncheckedReportsWithFunction(t *testing.T) {
+	const sql = "WITH FUNCTION f(x NUMBER) RETURN NUMBER IS BEGIN RETURN x*2; END; SELECT f(1) FROM dual"
+	if err := Validate(sql, "oracle"); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	got := UncheckedStatements(sql, "oracle")
+	if len(got) != 1 || got[0].Kind != "WITH FUNCTION" || got[0].Pos.Line != 1 || got[0].Pos.Column != 1 {
+		t.Fatalf("UncheckedStatements = %+v, want one WITH FUNCTION at 1:1", got)
+	}
+	if js := ValidateResultJSON(nil, got); !strings.Contains(js, `"count":1`) {
+		t.Errorf("ValidateResultJSON = %s, want count 1", js)
+	}
+}

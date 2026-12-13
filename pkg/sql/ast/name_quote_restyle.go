@@ -67,6 +67,9 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 			if v.Unpivot != nil {
 				v.Unpivot.SourceAliasQuote = restyle(v.Unpivot.SourceAliasQuote)
 			}
+			if v.MatchRecognize != nil {
+				v.MatchRecognize.SourceAliasQuote = restyle(v.MatchRecognize.SourceAliasQuote)
+			}
 			if v.ColumnAliases != nil {
 				for i := range v.ColumnAliases.Quotes {
 					v.ColumnAliases.Quotes[i] = restyle(v.ColumnAliases.Quotes[i])

@@ -1147,6 +1147,13 @@ type MatchRecognizeClause struct {
 	Pattern      string // raw pattern text: "UP+ DOWN+"
 	Definitions  []PatternDef
 	Pos          models.Location
+	// SourceAlias is the alias of the table or derived table the clause
+	// reads: t x MATCH_RECOGNIZE (...) mr. The MATCH_RECOGNIZE alias stays
+	// in TableReference.Alias.
+	SourceAlias string
+	// SourceAliasQuote records the delimiters of SourceAlias when they must
+	// be kept (see NameQuote).
+	SourceAliasQuote NameQuote
 }
 
 // MeasureDef is one MEASURES entry: expr AS alias.

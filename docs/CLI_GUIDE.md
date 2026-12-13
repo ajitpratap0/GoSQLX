@@ -972,6 +972,12 @@ construct:
   `OFFSET n ROWS`).
 - `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
   Oracle (except the `INTERVAL '3' MONTH` form).
+- `GROUP BY ... WITH ROLLUP` for SQLite (it has no `ROLLUP` in any form),
+  `GROUP BY ... WITH CUBE` for MySQL, MariaDB and SQLite, either one after
+  ClickHouse `GROUP BY ALL` for a target without the `WITH` form (there are no
+  columns to put under `ROLLUP(...)`), and ClickHouse `WITH TOTALS`. Where the
+  target has `ROLLUP(...)` / `CUBE(...)`, the modifier is rewritten instead
+  (see the rewrite table below).
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -988,6 +994,13 @@ alone):
 - `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
   date behaviour that differs by engine is not.
 - Placeholder styles other than Oracle `:name` (`$1`, `?`, `@p`) are copied.
+- The standard `GROUP BY ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS (...)`
+  are copied, except for the MariaDB rewrite below: MariaDB and SQLite have
+  none of them, and MySQL runs only `ROLLUP(...)` as the whole `GROUP BY`.
+- `ORDER BY` places the `NULL` subtotal rows of `ROLLUP` / `CUBE` where the
+  target sorts `NULL` (first in ascending order for MySQL, MariaDB, SQL Server
+  and SQLite; last for PostgreSQL, Oracle, Snowflake and ClickHouse), as for
+  any other `ORDER BY`.
 
 A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
 the target dialect are the same, because writing it back as a delimited name
@@ -1019,6 +1032,8 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
 | `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
 | bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
+| `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake |
+| `GROUP BY ROLLUP(a, b)` (the whole `GROUP BY`, no `ORDER BY`) to `GROUP BY a, b WITH ROLLUP` | MariaDB |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
 | ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |
@@ -1036,6 +1051,9 @@ gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '
 
 gosqlx transpile --from postgres --to sqlserver "SELECT first || ' ' || last FROM t"
 # SELECT CAST(first AS NVARCHAR(MAX)) + ' ' + CAST(last AS NVARCHAR(MAX)) FROM t
+
+gosqlx transpile --from mysql --to postgres "SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH ROLLUP"
+# SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a, b)
 ```
 
 Coverage is best-effort, not exhaustive. Vendor syntax without a rewrite never

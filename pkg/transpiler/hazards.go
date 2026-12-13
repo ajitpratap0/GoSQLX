@@ -173,16 +173,23 @@ var (
 	// is ClickHouse's alone. Snowflake is refused too, but it was not checked
 	// against a live engine. Like every hazard these apply only to targets
 	// with a support table (hazardKnown): BigQuery, Redshift and generic still
-	// receive the modifiers unchanged. ROLLUP and CUBE have a GROUP BY
-	// ROLLUP(...) / CUBE(...) equivalent that is not written automatically.
-	hzWithRollup = &hazard{name: "GROUP BY ... WITH ROLLUP", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer, dClickHouse}, hint: "use GROUP BY ROLLUP(...)", manual: true}
-	hzWithCube   = &hazard{name: "GROUP BY ... WITH CUBE", accepts: []keywords.SQLDialect{dSQLServer, dClickHouse}, hint: "use GROUP BY CUBE(...)", manual: true}
+	// receive the modifiers unchanged. For PostgreSQL, Oracle and Snowflake
+	// rewriteGroupingModifiers first writes WITH ROLLUP / WITH CUBE as
+	// ROLLUP(...) / CUBE(...), so these refuse only the targets without
+	// ROLLUP() / CUBE() (SQLite; MySQL and MariaDB for CUBE) and a GROUP BY
+	// ALL, which names no columns to put under ROLLUP().
+	hzWithRollup = &hazard{name: "GROUP BY ... WITH ROLLUP", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer, dClickHouse}, hint: groupingLevelsHint, manual: true}
+	hzWithCube   = &hazard{name: "GROUP BY ... WITH CUBE", accepts: []keywords.SQLDialect{dSQLServer, dClickHouse}, hint: groupingLevelsHint, manual: true}
 	hzWithTotals = &hazard{name: "ClickHouse GROUP BY ... WITH TOTALS", accepts: []keywords.SQLDialect{dClickHouse}}
 	// GROUP BY ALL: Oracle stays refused for the same reason as QUALIFY
 	// (the supported Oracle target is 19c; GROUP BY ALL needs 23ai). The
 	// other checked engines have no such form (#1041).
 	hzGroupByAll = &hazard{name: "GROUP BY ALL", accepts: []keywords.SQLDialect{dSnowflake, dClickHouse}, hint: "list the grouping expressions", manual: true}
 )
+
+// groupingLevelsHint is the manual equivalent of WITH ROLLUP / WITH CUBE for a
+// target that has neither the modifier nor ROLLUP() / CUBE().
+const groupingLevelsHint = "combine one GROUP BY query per grouping level with UNION ALL"
 
 // insertModifiers maps an INSERT/UPDATE/DELETE modifier keyword to its hazard.
 func modifierHazard(m string) *hazard {
@@ -580,6 +587,79 @@ func addDual(s *ast.SelectStatement) {
 	s.TableName = "DUAL"
 }
 
+// groupingFunctionTarget reports whether GROUP BY ROLLUP(...) and
+// GROUP BY CUBE(...) are written for d in place of the trailing WITH ROLLUP /
+// WITH CUBE, which d rejects. Checked against live engines (PostgreSQL 17,
+// Oracle 23ai) with the same rows as MySQL, MariaDB, SQL Server and
+// ClickHouse return for the WITH form, NULL subtotal rows included;
+// Snowflake from its documentation.
+func groupingFunctionTarget(d keywords.SQLDialect) bool {
+	return d == dPostgres || d == dOracle || d == dSnowflake
+}
+
+// rewriteGroupingModifiers translates between the trailing GROUP BY
+// modifiers and the standard grouping functions where they mean the same.
+// WITH ROLLUP covers the whole GROUP BY list, so GROUP BY a, b WITH ROLLUP is
+// GROUP BY ROLLUP(a, b), and WITH CUBE is CUBE(a, b). It runs in the target
+// walk, which reaches every SELECT of the statement:
+//   - for PostgreSQL, Oracle and Snowflake, which reject the WITH form, it
+//     writes ROLLUP(...) / CUBE(...);
+//   - for MariaDB, which has no ROLLUP() function form, a GROUP BY that is
+//     one ROLLUP(...) over plain expressions, in a SELECT without ORDER BY,
+//     becomes WITH ROLLUP. MySQL 8.4 runs ROLLUP() itself, so it is left
+//     alone.
+//
+// Anything else (GROUP BY ALL, a list that already holds grouping sets or
+// row values, WITH TOTALS) is left for the hazard check to refuse.
+func rewriteGroupingModifiers(s *ast.SelectStatement, to keywords.SQLDialect) {
+	if x := s.Extras; x != nil && (x.GroupByModifiers.WithRollup || x.GroupByModifiers.WithCube) {
+		m := &x.GroupByModifiers
+		if !groupingFunctionTarget(to) || m.All || !plainGroupingList(s.GroupBy) {
+			return
+		}
+		var g ast.Expression
+		if m.WithRollup {
+			g = &ast.RollupExpression{Expressions: s.GroupBy}
+		} else {
+			g = &ast.CubeExpression{Expressions: s.GroupBy}
+		}
+		s.GroupBy = []ast.Expression{g}
+		m.WithRollup, m.WithCube = false, false
+		return
+	}
+	// MariaDB refuses WITH ROLLUP together with ORDER BY (error 1221), so
+	// that form is left as it was.
+	if to != dMariaDB || len(s.GroupBy) != 1 || len(s.OrderBy) > 0 {
+		return
+	}
+	r, ok := s.GroupBy[0].(*ast.RollupExpression)
+	if !ok || r == nil || !plainGroupingList(r.Expressions) {
+		return
+	}
+	if x := s.Extras; x != nil && (!x.GroupByModifiers.IsZero() || x.GroupByModifiers.Distinct) {
+		return
+	}
+	s.GroupBy = r.Expressions
+	s.EnsureExtras().GroupByModifiers.WithRollup = true
+}
+
+// plainGroupingList reports whether list is non-empty and holds only plain
+// grouping expressions: no ROLLUP / CUBE / GROUPING SETS and no row value,
+// whose meaning inside ROLLUP() (one composite column) differs from a
+// trailing WITH ROLLUP.
+func plainGroupingList(list []ast.Expression) bool {
+	if len(list) == 0 {
+		return false
+	}
+	for _, e := range list {
+		switch e.(type) {
+		case nil, *ast.RollupExpression, *ast.CubeExpression, *ast.GroupingSetsExpression, *ast.TupleExpression:
+			return false
+		}
+	}
+	return true
+}
+
 func addr[T any](v reflect.Value) *T {
 	if v.CanAddr() {
 		if p, ok := v.Addr().Interface().(*T); ok {
@@ -932,6 +1012,7 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 	if w.to == dOracle {
 		addDual(s)
 	}
+	rewriteGroupingModifiers(s, w.to)
 	if s.ArrayJoin != nil {
 		w.require(hzArrayJoin, pos)
 	}

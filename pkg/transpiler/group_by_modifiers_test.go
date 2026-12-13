@@ -23,9 +23,11 @@ import (
 )
 
 // TestTranspileGroupByModifiersFailClosed pins the trailing GROUP BY
-// modifiers: every parser reads GROUP BY a WITH ROLLUP (main did too), so
-// only the hazard table keeps transpile from printing it for an engine that
-// rejects it (Oracle: ORA-03048; PostgreSQL, SQLite: syntax error).
+// modifiers that have no equivalent in the target: every parser reads
+// GROUP BY a WITH ROLLUP (main did too), so only the hazard table keeps
+// transpile from printing it for an engine that rejects it. SQLite has no
+// ROLLUP or CUBE in any form; MySQL and MariaDB have no CUBE (MySQL's CUBE()
+// needs the HeatWave secondary engine); WITH TOTALS is ClickHouse's alone.
 func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 	const (
 		rollup = `SELECT a, count(*) FROM t GROUP BY a WITH ROLLUP`
@@ -37,15 +39,20 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 		from, to keywords.SQLDialect
 		name     string
 	}{
-		{rollup, ch, ora, "WITH ROLLUP"},
-		{cube, ch, ora, "WITH CUBE"},
-		{rollup, my, ora, "WITH ROLLUP"},
-		{rollup, ch, pg, "WITH ROLLUP"},
 		{rollup, ms, sl, "WITH ROLLUP"},
+		{rollup, my, sl, "WITH ROLLUP"},
 		{cube, ch, my, "WITH CUBE"},
 		{cube, ms, mar, "WITH CUBE"},
+		{cube, ch, sl, "WITH CUBE"},
 		{totals, ch, pg, "WITH TOTALS"},
 		{totals, ch, ms, "WITH TOTALS"},
+		// ROLLUP is rewritten for PostgreSQL, but WITH TOTALS still has no
+		// equivalent.
+		{`SELECT a, count(*) FROM t GROUP BY a WITH ROLLUP WITH TOTALS`, ch, pg, "WITH TOTALS"},
+		// GROUP BY ALL names no grouping columns to put under ROLLUP();
+		// Snowflake has GROUP BY ALL but no WITH ROLLUP / WITH CUBE.
+		{`SELECT a, count(*) FROM t GROUP BY ALL WITH ROLLUP`, ch, sf, "WITH ROLLUP"},
+		{`SELECT a, count(*) FROM t GROUP BY ALL WITH CUBE`, ch, sf, "WITH CUBE"},
 	}
 	for _, tc := range refused {
 		out, err := Transpile(tc.sql, tc.from, tc.to)
@@ -57,35 +64,151 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 		if !strings.Contains(uc.Construct, tc.name) || uc.Target != tc.to {
 			t.Errorf("%s -> %s: construct %q target %s, want %q for %s", tc.from, tc.to, uc.Construct, uc.Target, tc.name, tc.to)
 		}
-		// ROLLUP and CUBE have an equivalent the transpiler does not write;
-		// the message must not claim there is none.
+		// ROLLUP and CUBE can be written by hand as UNION ALL of the
+		// grouping levels; the message must not claim there is no equivalent.
 		if tc.name != "WITH TOTALS" {
 			if msg := err.Error(); strings.Contains(msg, "no safe equivalent") || !strings.Contains(msg, "not translated automatically") {
 				t.Errorf("%s -> %s: message %q, want it to say the modifier is not translated automatically", tc.from, tc.to, msg)
 			}
 		}
 	}
-	// Targets without a support table get no hazard check, so the modifiers
-	// pass through unchanged there (documented in the changelog).
+	// Targets without a support table get no hazard check and no rewrite,
+	// so the modifiers pass through unchanged there (documented in the
+	// changelog).
 	for _, to := range []keywords.SQLDialect{keywords.DialectBigQuery, keywords.DialectRedshift, keywords.DialectGeneric} {
 		if got, err := Transpile(cube, ch, to); err != nil || got != cube {
 			t.Errorf("%s -> %s %q: got %q, %v; want it unchanged (no support table)", ch, to, cube, got, err)
 		}
 	}
-	kept := []struct {
+}
+
+// TestTranspileGroupByRollupCubeMatrix is the source x target matrix for the
+// trailing GROUP BY modifiers (#1042). WITH ROLLUP over the whole GROUP BY
+// list is ROLLUP() over the same list, and WITH CUBE is CUBE(): checked on
+// live engines (PostgreSQL 17, Oracle 23ai, Azure SQL Edge, MySQL 8.4,
+// MariaDB 11, ClickHouse) with the same rows, NULL subtotal rows included.
+// Targets that accept the WITH form keep it; PostgreSQL, Oracle and Snowflake
+// (from its documentation) get the function form; the rest refuse.
+func TestTranspileGroupByRollupCubeMatrix(t *testing.T) {
+	const (
+		rollup   = `SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`
+		cube     = `SELECT a, b, count(*) FROM t GROUP BY a, b WITH CUBE`
+		totals   = `SELECT a, b, count(*) FROM t GROUP BY a, b WITH TOTALS`
+		rollupFn = `SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b)`
+		cubeFn   = `SELECT a, b, count(*) FROM t GROUP BY CUBE(a, b)`
+		refuse   = "refuse"
+		same     = "same"
+	)
+	var (
+		bq  = keywords.DialectBigQuery
+		rs  = keywords.DialectRedshift
+		gen = keywords.DialectGeneric
+	)
+	targets := []keywords.SQLDialect{pg, my, mar, sl, ms, ora, sf, ch, bq, rs, gen}
+	forms := []struct {
+		sql     string
+		sources []keywords.SQLDialect
+		want    map[keywords.SQLDialect]string
+	}{
+		{rollup, []keywords.SQLDialect{my, mar, ms, ch}, map[keywords.SQLDialect]string{
+			pg: rollupFn, ora: rollupFn, sf: rollupFn,
+			my: same, mar: same, ms: same, ch: same,
+			sl: refuse,
+			bq: same, rs: same, gen: same,
+		}},
+		{cube, []keywords.SQLDialect{ms, ch}, map[keywords.SQLDialect]string{
+			pg: cubeFn, ora: cubeFn, sf: cubeFn,
+			ms: same, ch: same,
+			my: refuse, mar: refuse, sl: refuse,
+			bq: same, rs: same, gen: same,
+		}},
+		{totals, []keywords.SQLDialect{ch}, map[keywords.SQLDialect]string{
+			ch: same,
+			pg: refuse, my: refuse, mar: refuse, sl: refuse, ms: refuse, ora: refuse, sf: refuse,
+			bq: same, rs: same, gen: same,
+		}},
+	}
+	for _, f := range forms {
+		for _, from := range f.sources {
+			for _, to := range targets {
+				want, ok := f.want[to]
+				if !ok {
+					t.Fatalf("no expectation for %s in %q", to, f.sql)
+				}
+				got, err := Transpile(f.sql, from, to)
+				switch want {
+				case refuse:
+					var uc *UnsupportedConstructError
+					if !errors.As(err, &uc) {
+						t.Errorf("%s -> %s %q: got %q, %v; want *UnsupportedConstructError", from, to, f.sql, got, err)
+					}
+					continue
+				case same:
+					want = f.sql
+				}
+				if err != nil || got != want {
+					t.Errorf("%s -> %s %q:\n got  %q, %v\n want %q", from, to, f.sql, got, err, want)
+				}
+			}
+		}
+	}
+}
+
+// TestTranspileGroupByRollupRewriteShapes pins where the WITH ROLLUP / WITH
+// CUBE rewrite applies: in every SELECT of the statement, with the clauses
+// around GROUP BY kept, and only when the whole GROUP BY list is plain
+// expressions (that is what the trailing modifier covers).
+func TestTranspileGroupByRollupRewriteShapes(t *testing.T) {
+	cases := []struct {
 		sql      string
 		from, to keywords.SQLDialect
+		want     string
 	}{
-		{rollup, ch, my},
-		{rollup, ch, mar},
-		{rollup, my, ms},
-		{cube, ch, ms},
-		{cube, ms, ch},
+		{`SELECT a, SUM(v) FROM t GROUP BY a WITH ROLLUP HAVING SUM(v) > 20 ORDER BY a`, my, pg,
+			`SELECT a, SUM(v) FROM t GROUP BY ROLLUP(a) HAVING SUM(v) > 20 ORDER BY a`},
+		{`SELECT a, b, SUM(v), GROUPING(a) FROM t GROUP BY a, b WITH ROLLUP`, my, ora,
+			`SELECT a, b, SUM(v), GROUPING(a) FROM t GROUP BY ROLLUP(a, b)`},
+		{`SELECT a + 1, SUM(v) FROM t GROUP BY a + 1 WITH ROLLUP`, mar, pg,
+			`SELECT a + 1, SUM(v) FROM t GROUP BY ROLLUP(a + 1)`},
+		{`SELECT x.a, SUM(x.v) FROM (SELECT a, v FROM t) x GROUP BY x.a WITH ROLLUP ORDER BY x.a LIMIT 5`, my, pg,
+			`SELECT x.a, SUM(x.v) FROM (SELECT a, v FROM t) x GROUP BY ROLLUP(x.a) ORDER BY x.a LIMIT 5`},
+		{`SELECT * FROM (SELECT a, count(*) AS n FROM t GROUP BY a WITH ROLLUP) AS s`, my, pg,
+			`SELECT * FROM (SELECT a, count(*) AS n FROM t GROUP BY ROLLUP(a)) s`},
+		{`WITH c AS (SELECT a, count(*) AS n FROM t GROUP BY a WITH CUBE) SELECT * FROM c`, ms, pg,
+			`WITH c AS (SELECT a, count(*) AS n FROM t GROUP BY CUBE(a)) SELECT * FROM c`},
+		{`SELECT a, count(*) FROM t GROUP BY a WITH ROLLUP UNION ALL SELECT b, count(*) FROM u GROUP BY b WITH ROLLUP`, my, sf,
+			`SELECT a, count(*) FROM t GROUP BY ROLLUP(a) UNION ALL SELECT b, count(*) FROM u GROUP BY ROLLUP(b)`},
+		{`SELECT a, count(*) FROM t WHERE a IN (SELECT a FROM u GROUP BY a WITH ROLLUP) GROUP BY a`, my, pg,
+			`SELECT a, count(*) FROM t WHERE a IN (SELECT a FROM u GROUP BY ROLLUP(a)) GROUP BY a`},
+		// The reverse direction: a GROUP BY that is one ROLLUP() over plain
+		// expressions is exactly WITH ROLLUP, which MariaDB needs (it has no
+		// ROLLUP() function form).
+		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b)`, pg, mar,
+			`SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`},
+		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b) LIMIT 3`, pg, mar,
+			`SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP LIMIT 3`},
+		{`SELECT a, count(*) FROM t GROUP BY ROLLUP(a)`, ms, mar,
+			`SELECT a, count(*) FROM t GROUP BY a WITH ROLLUP`},
+		// Not one plain ROLLUP(): no exact WITH ROLLUP equivalent, so the
+		// output is unchanged (as before #1042).
+		{`SELECT a, b, count(*) FROM t GROUP BY a, ROLLUP(b)`, pg, mar,
+			`SELECT a, b, count(*) FROM t GROUP BY a, ROLLUP(b)`},
+		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, (a, b))`, pg, mar,
+			`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, (a, b))`},
+		// MariaDB refuses WITH ROLLUP with ORDER BY (error 1221).
+		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b) ORDER BY a`, pg, mar,
+			`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b) ORDER BY a`},
+		// The source already is MariaDB: no target-side rewrite.
+		{`SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`, mar, mar,
+			`SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`},
+		// MySQL 8.4 runs ROLLUP() itself; PostgreSQL to MySQL is unchanged.
+		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b)`, pg, my,
+			`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b)`},
 	}
-	for _, tc := range kept {
+	for _, tc := range cases {
 		got, err := Transpile(tc.sql, tc.from, tc.to)
-		if err != nil || got != tc.sql {
-			t.Errorf("%s -> %s %q: got %q, %v; want it unchanged", tc.from, tc.to, tc.sql, got, err)
+		if err != nil || got != tc.want {
+			t.Errorf("%s -> %s %q:\n got  %q, %v\n want %q", tc.from, tc.to, tc.sql, got, err, tc.want)
 		}
 	}
 }

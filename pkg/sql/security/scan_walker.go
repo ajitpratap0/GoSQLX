@@ -36,6 +36,8 @@ type scanWalker struct {
 	tree      *ast.AST
 	stmtIdx   int
 	stmtStart models.Location
+	// readOnly is set while walking a top-level SELECT or set operation.
+	readOnly bool
 }
 
 var scanWalkerPool = sync.Pool{New: func() any {
@@ -44,7 +46,7 @@ var scanWalkerPool = sync.Pool{New: func() any {
 
 func (w *scanWalker) reset(s *Scanner, r *ScanResult, tree *ast.AST) {
 	w.s, w.result, w.tree = s, r, tree
-	w.stmtIdx, w.stmtStart = 0, models.Location{}
+	w.stmtIdx, w.stmtStart, w.readOnly = 0, models.Location{}, false
 	w.ancestors = w.ancestors[:0]
 }
 
@@ -91,6 +93,12 @@ func (w *scanWalker) visit(node ast.Node) bool {
 			w.stmtStart = w.tree.StatementStarts[w.stmtIdx]
 		}
 		w.stmtIdx++
+		switch node.(type) {
+		case *ast.SelectStatement, *ast.SetOperation:
+			w.readOnly = true
+		default:
+			w.readOnly = false
+		}
 	}
 	if join, ok := parent.(*ast.JoinClause); ok && node == &join.Left {
 		// Left repeats FROM or an earlier join's right reference,
@@ -113,7 +121,7 @@ func (w *scanWalker) visit(node ast.Node) bool {
 			w.s.checkUnionInjection(n, false, at, w.result)
 		}
 	case *ast.SelectStatement:
-		w.s.scanReadCondition(n.Where, at, w.result)
+		w.s.scanSelectWhere(n.Where, at, w.readOnly, w.result)
 		w.s.scanReadCondition(n.Having, at, w.result)
 		w.s.scanReadCondition(n.Qualify, at, w.result)
 		w.s.scanReadCondition(n.PrewhereClause, at, w.result)

@@ -72,24 +72,32 @@ func TestScan_EmptyAST(t *testing.T) {
 
 func TestScan_Tautology_NumericEquality(t *testing.T) {
 	scanner := NewScanner()
-
-	// Create AST with WHERE 1=1
-	selectStmt := &ast.SelectStatement{
-		Columns: []ast.Expression{&ast.Identifier{Name: "*"}},
-		Where: &ast.BinaryExpression{
-			Left:     &ast.LiteralValue{Value: "1", Type: "INTEGER"},
+	where := func(v string) ast.Expression {
+		return &ast.BinaryExpression{
+			Left:     &ast.LiteralValue{Value: v, Type: "INTEGER"},
 			Operator: "=",
-			Right:    &ast.LiteralValue{Value: "1", Type: "INTEGER"},
-		},
+			Right:    &ast.LiteralValue{Value: v, Type: "INTEGER"},
+		}
 	}
 
-	tree := &ast.AST{Statements: []ast.Statement{selectStmt}}
+	// A SELECT whose whole WHERE is 1=1 is the ORM builder idiom: no finding.
+	tree := &ast.AST{Statements: []ast.Statement{&ast.SelectStatement{
+		Columns: []ast.Expression{&ast.Identifier{Name: "*"}},
+		Where:   where("1"),
+	}}}
+	if result := scanner.Scan(tree); len(result.Findings) != 0 {
+		t.Errorf("SELECT WHERE 1=1: want no finding, got %+v", result.Findings)
+	}
+
+	// Any other constant comparison keeps its MEDIUM finding on a SELECT.
+	tree = &ast.AST{Statements: []ast.Statement{&ast.SelectStatement{
+		Columns: []ast.Expression{&ast.Identifier{Name: "*"}},
+		Where:   where("2"),
+	}}}
 	result := scanner.Scan(tree)
-
 	if result.CriticalCount != 0 || result.MediumCount == 0 {
-		t.Error("expected a MEDIUM finding for the SELECT-wide 1=1 filter")
+		t.Errorf("SELECT WHERE 2=2: want a MEDIUM finding, got %+v", result.Findings)
 	}
-
 	found := false
 	for _, f := range result.Findings {
 		if f.Pattern == PatternTautology {
@@ -99,6 +107,15 @@ func TestScan_Tautology_NumericEquality(t *testing.T) {
 	}
 	if !found {
 		t.Error("expected TAUTOLOGY pattern to be detected")
+	}
+
+	// DELETE WHERE 1=1 deletes every row and stays CRITICAL.
+	tree = &ast.AST{Statements: []ast.Statement{&ast.DeleteStatement{
+		TableName: "users",
+		Where:     where("1"),
+	}}}
+	if result := scanner.Scan(tree); result.CriticalCount == 0 {
+		t.Errorf("DELETE WHERE 1=1: want CRITICAL, got %+v", result.Findings)
 	}
 }
 

@@ -208,7 +208,9 @@ package security
 
 import (
 	"fmt"
+	"regexp"
 	"sync"
+	"unsafe"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -266,6 +268,9 @@ func initPatterns() {
 			patterns = append(patterns, &group.patterns[i])
 		}
 	}
+	// The token-analysis gate literals share the matcher, so finding them
+	// costs nothing beyond the scan ScanSQL already does.
+	patterns = append(patterns, gatePatterns()...)
 	literalMatcher = buildLiteralMatcher(patterns)
 }
 
@@ -627,14 +632,20 @@ func (s *Scanner) scanSQL(sql string, prefilter bool) *ScanResult {
 	// Tautologies, UNION fingerprints, comment truncation, stacked statements
 	// and dangerous functions are decided on tokens, in every view and under
 	// each string-escape interpretation.
-	sink := getSink(orig)
-	analyzeText(sql, views, sink)
-	for _, f := range sink.findings {
-		if s.shouldInclude(f.Severity) {
-			result.Findings = append(result.Findings, f)
+	// With the prefilter on, texts that hold none of the literals any token
+	// check needs skip the analysis (needsTextAnalysis), and so do comment views
+	// that lex to the raw text's tokens. The reference path runs everything, so
+	// the equivalence tests prove neither shortcut drops a finding.
+	if !pf.on || needsTextAnalysis(sql, pf.present) {
+		sink := getSink(orig)
+		analyzeText(sql, views, sink, pf.on)
+		for _, f := range sink.findings {
+			if s.shouldInclude(f.Severity) {
+				result.Findings = append(result.Findings, f)
+			}
 		}
+		putSink(sink)
 	}
-	putSink(sink)
 
 	s.detectRegexPatterns(orig, views, pf, PatternTimeBased, result)
 	s.detectRegexPatterns(orig, views, pf, PatternOutOfBand, result)
@@ -683,12 +694,12 @@ func (s *Scanner) detectRegexPatterns(sql string, views []string, pf scanPrefilt
 		// no match, and a non-empty result is the same leftmost-first match that
 		// FindStringSubmatch(sql)[0] would return.
 		for _, view := range views {
-			if loc := p.re.FindStringIndex(view); loc != nil {
-				line, col := lineCol(sql, loc[0])
+			if m := p.re.FindString(view); m != "" {
+				line, col := lineCol(sql, matchOffset(view, m, p.re))
 				finding := Finding{
 					Severity:    group.severity,
 					Pattern:     patternType,
-					Description: "Pattern detected: " + view[loc[0]:loc[1]],
+					Description: "Pattern detected: " + m,
 					Risk:        group.risk,
 					Suggestion:  group.suggestion,
 					Line:        line,
@@ -701,6 +712,21 @@ func (s *Scanner) detectRegexPatterns(sql string, views []string, pf scanPrefilt
 			}
 		}
 	}
+}
+
+// matchOffset returns the byte offset in view of m, the leftmost match that
+// re.FindString returned. FindString returns a substring of its input, so the
+// offset is the distance between the two string pointers; this avoids the
+// allocation of FindStringIndex on the common path.
+func matchOffset(view, m string, re *regexp.Regexp) int {
+	off := int(uintptr(unsafe.Pointer(unsafe.StringData(m))) - uintptr(unsafe.Pointer(unsafe.StringData(view))))
+	if off >= 0 && off+len(m) <= len(view) && view[off:off+len(m)] == m {
+		return off
+	}
+	if loc := re.FindStringIndex(view); loc != nil {
+		return loc[0]
+	}
+	return 0
 }
 
 // shouldInclude checks if a finding meets the minimum severity threshold.

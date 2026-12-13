@@ -63,6 +63,35 @@ func (s *Scanner) scanTableReference(ref *ast.TableReference, at models.Location
 	}
 }
 
+// literalText returns the text of a literal value; the parser stores it as a
+// string, which is returned without formatting.
+func literalText(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
+}
+
+// literalTypeKind classifies a LiteralValue type name, ignoring ASCII case
+// without allocating: ckNum for numbers, ckStr, ckNull, ckIdent for booleans
+// and ckNone for anything else.
+func literalTypeKind(t string) constKind {
+	for _, n := range [...]string{"int", "integer", "float", "decimal", "number", "numeric", "real"} {
+		if equalFoldLower(t, n) {
+			return ckNum
+		}
+	}
+	switch {
+	case equalFoldLower(t, "bool"), equalFoldLower(t, "boolean"):
+		return ckIdent
+	case equalFoldLower(t, "string"):
+		return ckStr
+	case equalFoldLower(t, "null"):
+		return ckNull
+	}
+	return ckNone
+}
+
 // astConst converts an expression into a constant operand.
 func astConst(e ast.Expression) (constVal, bool) {
 	switch n := unwrapParens(e).(type) {
@@ -70,19 +99,19 @@ func astConst(e ast.Expression) (constVal, bool) {
 		if n == nil {
 			return constVal{}, false
 		}
-		text := fmt.Sprint(n.Value)
-		switch strings.ToLower(n.Type) {
-		case "int", "integer", "float", "decimal", "number", "numeric", "real":
+		text := literalText(n.Value)
+		switch literalTypeKind(n.Type) {
+		case ckNum:
 			f, ok := parseNumber(text)
 			return constVal{kind: ckNum, num: f}, ok
-		case "bool", "boolean":
+		case ckIdent: // boolean
 			if strings.EqualFold(text, "true") {
 				return constVal{kind: ckNum, num: 1}, true
 			}
 			return constVal{kind: ckNum, num: 0}, true
-		case "string":
+		case ckStr:
 			return constVal{kind: ckStr, str: text}, true
-		case "null":
+		case ckNull:
 			return constVal{kind: ckNull}, true
 		}
 	case *ast.UnaryExpression:
@@ -225,6 +254,37 @@ func (s *Scanner) scanCondition(expr ast.Expression, at models.Location, whole b
 // constant stays CRITICAL.
 func (s *Scanner) scanReadCondition(expr ast.Expression, at models.Location, result *ScanResult) {
 	s.scanConditionSev(expr, at, true, SeverityMedium, result)
+}
+
+// scanSelectWhere checks the WHERE of a SELECT. In a read-only statement a
+// WHERE that is exactly the numeric "1 = 1" is the ORM query-builder idiom and
+// is not reported; as a leading AND conjunct it is never reported anyway.
+func (s *Scanner) scanSelectWhere(expr ast.Expression, at models.Location, readOnly bool, result *ScanResult) {
+	if readOnly && astOneEqualsOne(expr) {
+		return
+	}
+	s.scanReadCondition(expr, at, result)
+}
+
+// astOneEqualsOne reports whether e, inside grouping parentheses, is the
+// comparison of the integer literals 1 = 1.
+func astOneEqualsOne(e ast.Expression) bool {
+	b, ok := unwrapParens(e).(*ast.BinaryExpression)
+	if !ok || b == nil || b.Operator != "=" {
+		return false
+	}
+	return astLiteralOne(b.Left) && astLiteralOne(b.Right)
+}
+
+func astLiteralOne(e ast.Expression) bool {
+	v, ok := e.(*ast.LiteralValue)
+	if !ok || v == nil {
+		return false
+	}
+	if equalFoldLower(v.Type, "int") || equalFoldLower(v.Type, "integer") {
+		return literalText(v.Value) == "1"
+	}
+	return false
 }
 
 func (s *Scanner) scanConditionSev(expr ast.Expression, at models.Location, whole bool, wholeSev Severity, result *ScanResult) {
@@ -685,8 +745,10 @@ func (s *Scanner) scanBlindComparison(expr *ast.BinaryExpression, at models.Loca
 	}
 }
 
-// scanStacked reports statements that follow the first one. Statements are
-// classified by their leading keywords; there is no allowlist of verbs.
+// scanStacked reports the first statement after the first one that changes
+// data, schema, privileges or the server (astStatementCritical). Other
+// follow-on statements (a second SELECT, DDL, SET) are an ordinary script and
+// are not reported, as on origin/main.
 func (s *Scanner) scanStacked(tree *ast.AST, result *ScanResult) {
 	critical := -1
 	for i := 1; i < len(tree.Statements) && critical < 0; i++ {
@@ -694,25 +756,20 @@ func (s *Scanner) scanStacked(tree *ast.AST, result *ScanResult) {
 			critical = i
 		}
 	}
-	emit := func(i int, sev Severity) {
-		var pos models.Location
-		if len(tree.StatementStarts) == len(tree.Statements) {
-			pos = tree.StatementStarts[i]
-		}
-		kind := ast.StatementKind(tree.Statements[i])
-		s.add(result, Finding{
-			Severity:    sev,
-			Pattern:     PatternStackedQuery,
-			Description: "Stacked statement detected: ; " + kind,
-			Risk:        "Stacked query injection: an additional statement follows the first",
-			Suggestion:  "Block semicolons in user input or use parameterized queries",
-		}, pos)
+	if critical < 0 {
+		return
 	}
-	if critical >= 0 {
-		emit(critical, SeverityCritical)
-	} else if len(tree.Statements) > 1 {
-		emit(1, SeverityMedium)
+	var pos models.Location
+	if len(tree.StatementStarts) == len(tree.Statements) {
+		pos = tree.StatementStarts[critical]
 	}
+	s.add(result, Finding{
+		Severity:    SeverityCritical,
+		Pattern:     PatternStackedQuery,
+		Description: "Stacked statement detected: ; " + ast.StatementKind(tree.Statements[critical]),
+		Risk:        "Stacked query injection: an additional statement follows the first",
+		Suggestion:  "Block semicolons in user input or use parameterized queries",
+	}, pos)
 }
 
 // astStatementCritical classifies a stacked statement by its leading kind:

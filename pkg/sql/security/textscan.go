@@ -94,11 +94,25 @@ type textScan struct {
 // analyzeText lexes the views under the interpretations that can expose
 // executable code and runs every token-based check on each. views[0] is the
 // raw text; the others have comments removed (same length, comments blanked).
-func analyzeText(sql string, views []string, sink *findingSink) {
+//
+// Each extra interpretation runs only when the text holds what makes it differ
+// from the default lexing: a backslash, a '#', a "--" followed by a non-space
+// byte, or a quote that could open a string. A one-line query without them is
+// lexed once.
+func analyzeText(sql string, views []string, sink *findingSink, skipSame bool) {
 	hasBackslash := strings.IndexByte(sql, '\\') >= 0
 	hasHash := strings.IndexByte(sql, '#') >= 0
-	hasDashDash := strings.Contains(sql, "--")
+	hasDashDash := mysqlDashDiffers(sql)
+	hasQuote := strings.IndexByte(sql, '\'') >= 0 || strings.IndexByte(sql, '"') >= 0
+	// With skipSame, a comment-blanked view whose tokens equal those of the raw
+	// text under the default interpretation is skipped: it adds nothing
+	// (sameTokensAsView). Only that single interpretation runs on the views
+	// when the text has no backslash.
+	var redundant uint64
 	for vi, view := range views {
+		if vi > 0 && vi <= 64 && redundant&(1<<(vi-1)) != 0 {
+			continue
+		}
 		// Interpretations that differ in how strings end. Input spliced into an
 		// application's literal ("x' OR 1=1 --") is left inside a string by every
 		// one of them; only then is it analyzed as starting inside the string.
@@ -108,7 +122,11 @@ func analyzeText(sql string, views []string, sink *findingSink) {
 			if bs && !hasBackslash {
 				continue
 			}
-			open[mode] = analyzeLexing(view, lexOpts{backslash: bs}, vi == 0, false, sink)
+			if skipSame && vi == 0 && mode == 0 && !hasBackslash && len(views) > 1 {
+				open[mode], redundant = analyzeLexingViews(view, lexOpts{}, true, false, sink, views[1:])
+			} else {
+				open[mode] = analyzeLexing(view, lexOpts{backslash: bs}, vi == 0, false, sink)
+			}
 			if open[mode] == 0 {
 				allOpen = false
 			}
@@ -119,7 +137,7 @@ func analyzeText(sql string, views []string, sink *findingSink) {
 				analyzeLexing(view, lexOpts{backslash: bs, mysqlDash: true}, true, false, sink)
 			}
 		}
-		if !allOpen && vi == 0 {
+		if !allOpen && vi == 0 && hasQuote {
 			// Quotes that balance by count can still be misaligned: the text
 			// "' OR '1'='1" has four. A text that does not begin like a statement
 			// is a fragment of one.
@@ -138,6 +156,23 @@ func analyzeText(sql string, views []string, sink *findingSink) {
 				}
 			}
 		}
+	}
+}
+
+// mysqlDashDiffers reports whether MySQL's "--" rule (a comment only when
+// whitespace or the end follows) can lex s differently from the standard rule:
+// some "--" is followed by a byte other than whitespace.
+func mysqlDashDiffers(s string) bool {
+	for i := 0; ; {
+		j := strings.Index(s[i:], "--")
+		if j < 0 {
+			return false
+		}
+		i += j
+		if i+2 < len(s) && s[i+2] > ' ' {
+			return true
+		}
+		i += 2
 	}
 }
 
@@ -225,12 +260,56 @@ var startVerbs = map[string]bool{
 // analyzeLexing lexes view under o, runs every token-based check and returns
 // the quote byte of a string left open at the end, or 0.
 func analyzeLexing(view string, o lexOpts, raw, frag bool, sink *findingSink) byte {
+	open, _ := analyzeLexingViews(view, o, raw, frag, sink, nil)
+	return open
+}
+
+// analyzeLexingViews is analyzeLexing that also reports, for each of others
+// (up to 64), whether lexing it under o yields exactly the tokens of view
+// (sameTokensAsView). Such a view needs no analysis of its own.
+func analyzeLexingViews(view string, o lexOpts, raw, frag bool, sink *findingSink, others []string) (byte, uint64) {
 	l := getLexed()
 	defer putLexed(l)
 	lexSQL(view, o, l)
 	t := textScan{sql: view, l: l, sink: sink, raw: raw, frag: frag, hasPipesOr: strings.Contains(view, "||")}
 	t.run()
-	return l.unterminated
+	var same uint64
+	if l.unterminated == 0 {
+		for i, other := range others {
+			if i < 64 && sameTokensAsView(view, other, l.comments) {
+				same |= 1 << i
+			}
+		}
+	}
+	return l.unterminated, same
+}
+
+// sameTokensAsView reports whether other, a comment-blanked view of the same
+// length as view, lexes to the tokens of view: outside the comments the lexer
+// found in view the two texts are equal, and each such comment is either kept
+// verbatim or blanked whole (spaces, line breaks kept). The lexer only looks
+// past a token's end for a "]" ([name] identifiers), so a text with "[" is
+// never treated as equal. Findings of other would then repeat those of view,
+// except comment findings, which only the raw view reports.
+func sameTokensAsView(view, other string, comments []comment) bool {
+	if len(view) != len(other) || strings.IndexByte(view, '[') >= 0 {
+		return false
+	}
+	at := 0
+	for _, c := range comments {
+		if view[at:c.start] != other[at:c.start] {
+			return false
+		}
+		if seg := other[c.start:c.end]; seg != view[c.start:c.end] {
+			for k := 0; k < len(seg); k++ {
+				if seg[k] != ' ' && (seg[k] != view[c.start+k] || seg[k] != '\n' && seg[k] != '\r') {
+					return false
+				}
+			}
+		}
+		at = c.end
+	}
+	return view[at:] == other[at:]
 }
 
 func (t *textScan) run() {
@@ -468,32 +547,24 @@ func (t *textScan) splitBlocks(useBlocks bool) ([]stmtRange, bool) {
 	return out, true
 }
 
-// findStacked reports statements that follow the first one. Any additional
-// top-level statement is a finding: CRITICAL when it changes data, schema,
-// privileges or the server or reaches files, networks and programs, and
-// MEDIUM for every other statement (a second SELECT, DDL), because the extra
-// statement is the injection even when the verb is harmless.
+// findStacked reports the first statement after the first one that changes
+// data, schema, privileges or the server, or reaches files, networks and
+// programs (stackedCritical). Other follow-on statements (a second SELECT,
+// DDL, SET, a transaction statement) are an ordinary script and are not
+// reported, as on origin/main.
 func (t *textScan) findStacked(ranges []stmtRange) {
+	if len(ranges) < 2 {
+		return
+	}
 	l, s := t.l, t.sql
-	critical, other := -1, -1
 	// Statement bodies are scanned only after a plain query: a script that
 	// opens with a block or a CREATE is a deployment script whose blocks are
 	// expected to hold DML.
-	t.bodyScan = len(ranges) > 0 && ranges[0].lo < ranges[0].hi && t.plainQuery(ranges[0].lo)
+	t.bodyScan = ranges[0].lo < ranges[0].hi && t.plainQuery(ranges[0].lo)
 	for ri, r := range ranges {
-		if ri == 0 || r.lo >= r.hi {
+		if ri == 0 || r.lo >= r.hi || !t.stackedCritical(r) {
 			continue
 		}
-		if t.stackedCritical(r) {
-			critical = ri
-			break
-		}
-		if other < 0 && t.startsStatement(r.lo) {
-			other = ri
-		}
-	}
-	emit := func(ri int, sev Severity) {
-		r := ranges[ri]
 		end := r.lo + 2
 		if end > r.hi {
 			end = r.hi
@@ -503,15 +574,11 @@ func (t *textScan) findStacked(ranges []stmtRange) {
 		if semi := r.lo - 1; semi >= 0 && l.punct(s, semi, ';') {
 			off = l.toks[semi].start
 		}
-		t.sink.add(off, sev, PatternStackedQuery, "stacked"+string(sev),
+		t.sink.add(off, SeverityCritical, PatternStackedQuery, "stacked"+string(SeverityCritical),
 			"Stacked statement detected: "+clip(snippet, 60),
 			"Stacked query injection: an additional statement follows the first",
 			"Block semicolons in user input or use parameterized queries")
-	}
-	if critical >= 0 {
-		emit(critical, SeverityCritical)
-	} else if other >= 0 {
-		emit(other, SeverityMedium)
+		return
 	}
 }
 
@@ -523,34 +590,6 @@ func (t *textScan) plainQuery(lo int) bool {
 		return false
 	}
 	return true
-}
-
-// startsStatement reports whether the token at lo opens a statement. Words
-// that are not statement keywords come from a comment or string read under the
-// wrong dialect rules ("# note; text") and are not statements.
-func (t *textScan) startsStatement(lo int) bool {
-	tk := t.l.toks[lo]
-	if tk.kind == tkPunct {
-		return t.sql[tk.start] == '('
-	}
-	if tk.kind != tkWord {
-		return false
-	}
-	w := t.sql[tk.start:tk.end]
-	if tk.kw != kwNone && tk.kw != kwNull && tk.kw != kwTrue && tk.kw != kwFalse {
-		switch tk.kw {
-		case kwAnd, kwOr, kwNot, kwWhere, kwOn, kwThen, kwElse, kwIn, kwIs, kwLike, kwAs, kwFrom, kwInto:
-			return false
-		}
-		return true
-	}
-	ok, _ := lookupFold(startVerbs, w)
-	return ok || statementVerb(w) || mustLookup(criticalVerbs, w)
-}
-
-func mustLookup(m map[string]bool, w string) bool {
-	ok, _ := lookupFold(m, w)
-	return ok
 }
 
 // criticalVerbs lead statements that change data, schema, privileges or the

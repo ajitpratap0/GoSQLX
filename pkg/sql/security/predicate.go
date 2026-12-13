@@ -255,6 +255,9 @@ func (t *textScan) primaryAt(i, hi int) (constVal, int, bool) {
 // columnPath parses a (possibly qualified) column reference at token i.
 func (t *textScan) columnPath(i, hi int) (constVal, int, bool) {
 	l, s := t.l, t.sql
+	if v, j, ok := t.plainColumnPath(i, hi); ok {
+		return v, j, true
+	}
 	var path strings.Builder
 	first := ""
 	j := i
@@ -290,6 +293,39 @@ func (t *textScan) columnPath(i, hi int) (constVal, int, bool) {
 		return constVal{}, i, false // function call
 	}
 	return constVal{kind: ckIdent, str: path.String()}, j, true
+}
+
+// plainColumnPath is the allocation-free form of columnPath for the common
+// case: unquoted lower-case parts written without spaces ("o.id"), whose
+// normalized path is the source text itself. ok is false when columnPath must
+// build the path (quotes, upper case, spacing) or the operand is not a column.
+func (t *textScan) plainColumnPath(i, hi int) (constVal, int, bool) {
+	l, s := t.l, t.sql
+	j := i
+	for {
+		if j >= hi || l.toks[j].kind != tkWord {
+			return constVal{}, i, false
+		}
+		w := s[l.toks[j].start:l.toks[j].end]
+		for k := 0; k < len(w); k++ {
+			if c := w[k]; c >= 'A' && c <= 'Z' || c >= 0x80 {
+				return constVal{}, i, false
+			}
+		}
+		j++
+		if l.punct(s, j, '.') && j+1 < hi {
+			if l.toks[j].start != l.toks[j-1].end || l.toks[j+1].start != l.toks[j].end {
+				return constVal{}, i, false
+			}
+			j++
+			continue
+		}
+		break
+	}
+	if l.punct(s, j, '(') {
+		return constVal{}, i, false // function call: columnPath rejects it too
+	}
+	return constVal{kind: ckIdent, str: s[l.toks[i].start:l.toks[j-1].end]}, j, true
 }
 
 // identLikeKeyword reports whether a keyword token may still be a column name.
@@ -648,17 +684,53 @@ func (t *textScan) tautologySeverity(a, e, lo, hi int, res termResult) (Severity
 	if bare {
 		return "", false
 	}
-	// A SELECT whose whole filter is constant-true is the ORM builder idiom
-	// ("WHERE 1=1") and is only MEDIUM; the same filter on UPDATE or DELETE
-	// hits every row and stays CRITICAL.
+	// A SELECT whose whole filter is constant-true is only MEDIUM; the same
+	// filter on UPDATE or DELETE hits every row and stays CRITICAL. A numeric
+	// "WHERE 1=1" on a SELECT is the ORM query-builder idiom and is not a
+	// finding at all (as a leading AND conjunct it never reaches here).
 	sev := SeverityCritical
 	if t.selectOnly(lo) {
+		if t.l.word(left, kwWhere) && t.oneEqualsOne(a, e) {
+			return "", false
+		}
 		sev = SeverityMedium
 	}
 	if left >= lo && (t.l.word(left, kwWhere) || t.l.word(left, kwHaving) || t.l.word(left, kwQualify) || t.l.word(left, kwPrewhere)) && (right >= hi || !t.l.word(right, kwAnd) && !t.l.word(right, kwOr)) {
 		return sev, true
 	}
 	return "", false
+}
+
+// oneEqualsOne reports whether the tokens [a, e) are exactly "1 = 1".
+func (t *textScan) oneEqualsOne(a, e int) bool {
+	l, s := t.l, t.sql
+	return e == a+3 && l.toks[a].kind == tkNum && s[l.toks[a].start:l.toks[a].end] == "1" &&
+		l.op(s, a+1, "=") && l.toks[a+2].kind == tkNum && s[l.toks[a+2].start:l.toks[a+2].end] == "1"
+}
+
+// wholeFilterStart reports whether a term starting at token i is the start of
+// a WHERE, HAVING, QUALIFY or PREWHERE condition, possibly inside grouping
+// parentheses: without an OR connector that is the only place
+// tautologySeverity can report a term.
+func (t *textScan) wholeFilterStart(i, lo int) bool {
+	for k := i - 1; k >= lo; k-- {
+		tk := &t.l.toks[k]
+		switch tk.kind {
+		case tkPunct:
+			if t.sql[tk.start] != '(' {
+				return false
+			}
+		case tkWord:
+			switch tk.kw {
+			case kwWhere, kwHaving, kwQualify, kwPrewhere:
+				return true
+			}
+			return false
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // selectOnly reports whether the statement starting at token lo only reads
@@ -682,10 +754,19 @@ func (t *textScan) findTautologies(lo, hi int) {
 	if l.kwSeen&(1<<kwOr|1<<kwWhere|1<<kwHaving) == 0 && !t.hasPipesOr {
 		return
 	}
+	// Without an OR (or a "||" that MySQL reads as OR) only a whole filter
+	// condition can be reported, so other term starts are skipped cheaply.
+	orFree := l.kwSeen&(1<<kwOr) == 0 && !t.hasPipesOr
+	if orFree && l.kwSeen&(1<<kwWhere|1<<kwHaving|1<<kwQualify|1<<kwPrewhere) == 0 {
+		return
+	}
 	var assign []bool
 	assignReady := false
 	for i := lo; i < hi; i++ {
 		tk := l.toks[i]
+		if orFree && !t.wholeFilterStart(i, lo) {
+			continue
+		}
 		if tk.kind != tkNum && tk.kind != tkStr && tk.kind != tkWord && tk.kind != tkQIdent && tk.kind != tkOp {
 			// "(1)=(1)": a parenthesised literal starts a term.
 			if !(tk.kind == tkPunct && t.sql[tk.start] == '(' && i+1 < hi && (l.toks[i+1].kind == tkNum || l.toks[i+1].kind == tkStr)) {

@@ -48,7 +48,8 @@ func TestScan_ParenthesizedExpressionsAreTransparent(t *testing.T) {
 		sql     string
 		pattern PatternType
 	}{
-		{"paren tautology", "SELECT a FROM t WHERE (1 = 1)", PatternTautology},
+		{"paren tautology", "SELECT a FROM t WHERE (2 = 2)", PatternTautology},
+		{"paren tautology delete", "DELETE FROM t WHERE (1 = 1)", PatternTautology},
 		{"or paren tautology", "SELECT a FROM t WHERE id = 1 OR (1 = 1)", PatternTautology},
 		{"paren operands tautology", "SELECT a FROM t WHERE id = 1 OR (1) = (1)", PatternTautology},
 		{"paren dangerous func", "SELECT a FROM t WHERE (pg_sleep(5) IS NULL)", PatternTimeBased},

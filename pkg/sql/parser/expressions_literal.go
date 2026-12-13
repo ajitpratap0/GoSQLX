@@ -282,7 +282,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			p.advance() // Consume the fraction
 			return &ast.LiteralValue{Value: value, Type: "money"}, nil
 		}
-		ph := &ast.LiteralValue{Value: value, Type: "placeholder"}
+		ph := ast.NewPlaceholder(value, pos)
 		// MySQL user-variable assignment: @rownum := @rownum + 1
 		if p.isVariableAssignment() && isUserVariable(ph) {
 			return p.parseVariableAssignment(ph)

@@ -166,14 +166,9 @@ var (
 	hzUnsigned     = &hazard{name: "MySQL UNSIGNED / ZEROFILL / SIGNED type", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzPipesConcat  = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
 	hzInterval     = &hazard{name: "INTERVAL expression", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSnowflake, dClickHouse}, hint: "use the target's date arithmetic functions"}
-	hzColonParam   = &hazard{name: "named :parameter placeholder", accepts: []keywords.SQLDialect{dOracle, dSQLite, dSnowflake}}
-	// SQLite also names parameters $name and @name. They are carried exactly
-	// as :name is: renamed to :name for the targets that keep :name
-	// (renameSQLiteParams), refused for the others. Copied as written, @name
-	// is a variable in SQL Server, MySQL and MariaDB and $name a session
-	// variable in Snowflake.
-	hzDollarParam = &hazard{name: "named $parameter placeholder", accepts: hzColonParam.accepts}
-	hzAtParam     = &hazard{name: "named @parameter placeholder", accepts: hzColonParam.accepts}
+	// Bind parameters and variables (?, $1, :name, @name, @@name, ...) are
+	// translated or refused by the parameter stage (params.go), which sees
+	// the source token order.
 	// Trailing GROUP BY modifiers. Checked against live engines: Oracle
 	// (ORA-03048), PostgreSQL and SQLite reject all three; MySQL has no WITH
 	// CUBE (MariaDB parses it but refuses it as not supported); WITH TOTALS
@@ -316,14 +311,6 @@ type hazardWalk struct {
 	concats      map[*ast.BinaryExpression]struct{}
 	arith        map[ast.Expression]struct{} // current-time operands of + or -
 	seen         map[seenPtr]bool
-	params       []sqliteParam // SQLite named parameters, in source order
-}
-
-// sqliteParam is a SQLite named parameter (:name, $name or @name) found by
-// the source walk, with the position of its enclosing node.
-type sqliteParam struct {
-	lit *ast.LiteralValue
-	pos models.Location
 }
 
 func (w *hazardWalk) require(h *hazard, pos models.Location) {
@@ -627,7 +614,6 @@ var (
 	binaryType     = reflect.TypeFor[ast.BinaryExpression]()
 	funcCallType   = reflect.TypeFor[ast.FunctionCall]()
 	identType      = reflect.TypeFor[ast.Identifier]()
-	literalValueT  = reflect.TypeFor[ast.LiteralValue]()
 	intervalType   = reflect.TypeFor[ast.IntervalExpression]()
 	outerJoinType  = reflect.TypeFor[ast.OuterJoinMarker]()
 	arrayCtorType  = reflect.TypeFor[ast.ArrayConstructorExpression]()
@@ -645,7 +631,7 @@ var (
 // fixes a construct (LIMIT, ILIKE, ARRAY for SQLite) is never second-guessed.
 func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location) {
 	if w.translate {
-		w.visitSource(t, v, pos)
+		w.visitSource(t, v)
 		return
 	}
 	switch t {
@@ -812,10 +798,6 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			case strings.EqualFold(id.Name, "SYSDATE"):
 				w.require(hzSysdate, pos)
 			}
-		}
-	case literalValueT:
-		if l := addr[ast.LiteralValue](v); l != nil && strings.EqualFold(l.Type, "placeholder") {
-			w.checkPlaceholder(l, pos)
 		}
 	case outerJoinType:
 		w.require(hzOuterJoin, pos)
@@ -1092,142 +1074,6 @@ func funcNameMatches(name, entry string) bool {
 	return strings.EqualFold(name, entry)
 }
 
-func (w *hazardWalk) checkPlaceholder(l *ast.LiteralValue, pos models.Location) {
-	s, ok := l.Value.(string)
-	if !ok || s == "" {
-		return
-	}
-	switch s[0] {
-	case ':':
-		w.require(hzColonParam, pos)
-	case '$':
-		if w.from == dSQLite {
-			w.require(hzDollarParam, pos)
-		}
-	case '@':
-		if w.from == dSQLite {
-			w.require(hzAtParam, pos)
-		}
-	}
-}
-
-// sqliteParamName returns the text of a SQLite named parameter placeholder
-// (:name, $name, @name), or "" for any other literal (?, ?NNN).
-func sqliteParamName(l *ast.LiteralValue) string {
-	if !strings.EqualFold(l.Type, "placeholder") {
-		return ""
-	}
-	s, ok := l.Value.(string)
-	if !ok || len(s) < 2 || (s[0] != ':' && s[0] != '$' && s[0] != '@') {
-		return ""
-	}
-	return s
-}
-
-// renameSQLiteParams writes SQLite $name and @name as :name, the spelling
-// the target keeps (hzColonParam). SQLite reads :a, $a and @a as three
-// different parameters, so a statement that would merge two of them under
-// one name (the target compares unquoted names without case) is refused, and
-// so is a name Oracle cannot take as a bind name (oracleBindName). Two :name
-// spellings are left as they were.
-func (w *hazardWalk) renameSQLiteParams() {
-	if len(w.params) == 0 {
-		return
-	}
-	var first map[string]string // upper-cased name -> first spelling
-	for _, p := range w.params {
-		s := sqliteParamName(p.lit)
-		if s[0] != ':' && w.to == dOracle && !oracleBindName(s[1:]) {
-			w.found = append(w.found, &UnsupportedConstructError{
-				Construct: "SQLite parameter " + s, Pos: p.pos, Target: w.to,
-				Reason: fmt.Sprintf("SQLite parameter %s would become :%s, which oracle does not accept as a bind variable name", s, s[1:]),
-				Hint:   "rename the parameter (a letter first, not a reserved word)",
-			})
-			continue
-		}
-		if len(w.params) == 1 {
-			break
-		}
-		if first == nil {
-			first = make(map[string]string, len(w.params))
-		}
-		key := strings.ToUpper(s[1:])
-		prev, seen := first[key]
-		if !seen {
-			first[key] = s
-			continue
-		}
-		if prev != s && (prev[0] != ':' || s[0] != ':') {
-			w.found = append(w.found, &UnsupportedConstructError{
-				Construct: "SQLite parameters " + prev + " and " + s, Pos: p.pos, Target: w.to,
-				Reason: fmt.Sprintf("SQLite parameters %s and %s are different parameters, but both would become :%s for %s", prev, s, s[1:], w.to),
-				Hint:   "give each parameter its own name",
-			})
-		}
-	}
-	if len(w.found) > 0 {
-		return
-	}
-	for _, p := range w.params {
-		if s := sqliteParamName(p.lit); s[0] != ':' {
-			p.lit.Value = ":" + s[1:]
-			w.changed = true
-		}
-	}
-}
-
-// oracleReservedBindWords are the words Oracle refuses as a bare bind
-// variable name (ORA-01745). Checked against Oracle 23ai with DBMS_SQL.PARSE
-// over every keyword in V$RESERVED_WORDS: these 109 fail, all others parse.
-var oracleReservedBindWords = func() map[string]struct{} {
-	m := make(map[string]struct{}, 109)
-	for _, w := range strings.Fields(`ACCESS ADD ALL ALTER AND ANY AS ASC AUDIT
-		BETWEEN BY CHAR CHECK CLUSTER COLUMN COMMENT COMPRESS CONNECT CREATE
-		CURRENT DATE DECIMAL DEFAULT DELETE DESC DISTINCT DROP ELSE EXCEPT
-		EXCLUSIVE EXISTS FILE FLOAT FOR FROM GRANT GROUP HAVING IDENTIFIED
-		IMMEDIATE IN INCREMENT INDEX INITIAL INSERT INTEGER INTERSECT INTO IS
-		LEVEL LIKE LOCK LONG MAXEXTENTS MINUS MLSLABEL MODE MODIFY NOAUDIT
-		NOCOMPRESS NOT NOWAIT NULL NUMBER OF OFFLINE ON ONLINE OPTION OR ORDER
-		PCTFREE PRIOR PUBLIC RAW RENAME RESOURCE REVOKE ROW ROWID ROWNUM ROWS
-		SELECT SESSION SET SHARE SIZE SMALLINT START SUCCESSFUL SYNONYM SYSDATE
-		TABLE THEN TO TRIGGER UID UNION UNIQUE UPDATE USER VALIDATE VALUES
-		VARCHAR VARCHAR2 VIEW WHENEVER WHERE WITH`) {
-		m[w] = struct{}{}
-	}
-	return m
-}()
-
-// oracleBindName reports whether Oracle accepts :name as a bind variable:
-// all digits (:1), or an ASCII letter followed by letters, digits, _, $ and
-// #, and not a reserved word. Names outside this set (_x, 1a, non-ASCII) are
-// refused rather than guessed.
-func oracleBindName(name string) bool {
-	if name == "" {
-		return false
-	}
-	digits := true
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		switch {
-		case c >= '0' && c <= '9':
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
-			digits = false
-		case i > 0 && (c == '_' || c == '$' || c == '#'):
-			digits = false
-		default:
-			return false
-		}
-	}
-	if digits {
-		return true
-	}
-	if c := name[0]; c >= '0' && c <= '9' {
-		return false
-	}
-	_, reserved := oracleReservedBindWords[strings.ToUpper(name)]
-	return !reserved
-}
-
 // checkArray refuses ARRAY[...] outside PostgreSQL. ClickHouse and Snowflake
 // spell the same literal [...]; the rewrite is made here because the walk
 // already holds the node.
@@ -1244,17 +1090,11 @@ func (w *hazardWalk) checkArray(a *ast.ArrayConstructorExpression, pos models.Lo
 
 // visitSource applies the source-dialect rewrites that must see the tree as
 // parsed (before the rewrite rules re-quote identifiers or touch operators).
-func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value, pos models.Location) {
+func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value) {
 	if w.dqOnly {
 		return
 	}
 	switch t {
-	case literalValueT:
-		if w.from == dSQLite {
-			if l := addr[ast.LiteralValue](v); l != nil && sqliteParamName(l) != "" {
-				w.params = append(w.params, sqliteParam{lit: l, pos: pos})
-			}
-		}
 	case selectType:
 		if w.from == dOracle {
 			if sel := addr[ast.SelectStatement](v); sel != nil {
@@ -1409,27 +1249,19 @@ func (w *hazardWalk) translateFunction(f *ast.FunctionCall) {
 
 // translateSource rewrites the constructs of the source dialect that have an
 // exact equivalent in the target (see hazardWalk.visitSource and replaceSlot).
-func translateSource(stmt ast.Statement, from, to keywords.SQLDialect, sqliteNamed bool) error {
+func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	if stmt == nil {
 		return nil
 	}
 	// A "text" string of MySQL, MariaDB and BigQuery is translated for every
 	// target, including the source dialect itself: written back as an
 	// identifier it would become a column.
-	// SQLite $name and @name parameters become :name for the targets that
-	// keep :name (renameSQLiteParams).
-	// sqliteNamed is false when the source text has no $ or @, so a statement
-	// without those parameters skips the walk.
-	sqliteParams := sqliteNamed && from == dSQLite && hzColonParam.allows(to)
-	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from) || sqliteParams)
+	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from))
 	if !full && !stringDoubleQuotes(from) {
 		return nil
 	}
 	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}
 	w.run(reflect.ValueOf(stmt))
-	if len(w.found) == 0 && sqliteParams {
-		w.renameSQLiteParams()
-	}
 	if len(w.found) > 0 {
 		return firstError(w.found)
 	}

@@ -953,16 +953,9 @@ construct:
 - Oracle `seq.NEXTVAL` / `seq.CURRVAL` and ClickHouse `ENGINE=` clauses
   (a lone `ENGINE = Memory` is kept for MySQL and MariaDB, which have the same
   in-memory engine).
-- Oracle `(+)`, `ROWNUM`, `CONNECT BY`, `DECODE`, `NVL2`, `:name` bind
-  variables.
-- SQLite named parameters `:name`, `$name` and `@name`, for every target except
-  Oracle and SQLite (the same targets for all three forms). For Oracle,
-  `$name` and `@name` become `:name`; a statement that uses two of them with
-  the same name (`:a` and `$a`, or `$a` and `$A`) is refused, because SQLite
-  reads them as different parameters, and so is a name Oracle cannot bind
-  (a reserved word such as `$select`, or `@_x`). SQLite `$1` counts as
-  `$name`: SQLite numbers it by first use, not by its digits, so it is
-  refused for PostgreSQL too and becomes `:1` for Oracle.
+- Oracle `(+)`, `ROWNUM`, `CONNECT BY`, `DECODE`, `NVL2`.
+- Bind parameters and engine variables that the target cannot bind the same
+  way (see [Bind parameters and engine variables](#bind-parameters-and-engine-variables)).
 - SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
   `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
   functions.
@@ -1001,9 +994,65 @@ alone):
   only when the tree proves a string operand (see the table above).
 - `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
   date behaviour that differs by engine is not.
-- Placeholder styles other than `:name` and SQLite `$name` / `@name` / `$1`
-  (`?`, PostgreSQL `$1`, and `@p` from SQL Server, MySQL or MariaDB) are
-  copied; the target parser still rejects the ones it cannot read.
+- Generic as the source or the target copies parameters as written: the
+  generic dialect does not say how a driver binds them.
+
+#### Bind parameters and engine variables
+
+The same spelling binds differently across engines: `?` is the next
+parameter in MySQL, SQLite and BigQuery; `$1` is parameter 1 in PostgreSQL
+but a named parameter in SQLite (numbered by first use) and a staged-file
+column in Snowflake; `@v` is a session variable in MySQL, a declared variable
+in SQL Server, a named parameter in SQLite and BigQuery, and the
+absolute-value operator applied to `v` in PostgreSQL. `transpile` numbers the
+parameters of each statement in source order and writes each one in the form
+the target binds the same way, or fails with an error at the parameter
+(exit code 1). Same-dialect runs keep the parameters as written.
+
+| Source form | PostgreSQL, Redshift | MySQL, MariaDB | SQLite | Oracle | BigQuery |
+|---|---|---|---|---|---|
+| `?` (SQLite, MySQL, MariaDB, BigQuery) | `$1..$n` | `?` | `?` | `:1..:n` | `?` |
+| SQLite `?NNN` | `$NNN` | `?` | kept | `:NNN` | `?` |
+| PostgreSQL / Redshift `$n` | kept | `?` | `?`, or `?n` when the order changes | `:n` | `?` |
+| SQLite `$1..$n` | kept when first used in the order 1..n | error | kept | `:1..:n` | error |
+| SQLite `:name`, `$name`, `@name` | error | error | kept | `:name` | `@name` |
+| Oracle `:name`, `:n` | error | error | `:name`, `:n` | kept | `@name` |
+| BigQuery `@name` | error | error | `@name` | `:name` | kept |
+
+- Oracle binds `:1` by name or by position depending on the driver, so an
+  Oracle `:n` is carried only where the target binds names the same way.
+- Targets that bind by position (`?` and Oracle `:n`) need every parameter
+  used once, in increasing order, in the output as well: PostgreSQL
+  `a = $2 AND b = $1` or `LIMIT $1 OFFSET $2` for Oracle (which writes
+  `OFFSET .. FETCH`) is an error. SQLite writes `?n` instead, which binds by
+  number. Every number from 1 to n must be used.
+- A statement that mixes positional and named parameters is an error.
+- Oracle and BigQuery fold name case, so SQLite `:a` and `:A` (or `:a` and
+  `$a`, two parameters in SQLite) in one statement are an error. Oracle
+  rejects a reserved word (ORA-01745, such as `:from`; the list was checked
+  against Oracle 23ai) or a leading `_` as a bind name; BigQuery needs a
+  letter or `_` first.
+- SQL Server (named `@p` parameters its caller declares), ClickHouse (typed
+  `{name:Type}`) and Snowflake (`?` and `:N`, which the Snowflake parser does
+  not accept, so the output could not be checked) bind none of these forms:
+  every parameter is an error for them.
+- Engine variables carry only within MySQL and MariaDB: MySQL and MariaDB
+  `@v` and `@@v`, SQL Server `@v` and `@@ROWCOUNT`, BigQuery `@@v`, Snowflake
+  `$v`, `$1` and `@stage`, and ClickHouse `{v:UInt8}` are an error for every
+  other target.
+- A parameter in a part of the statement the transpiler copies as text (a
+  `PREPARE` body, `XMLTABLE`) is an error, because it cannot be rewritten.
+
+```bash
+gosqlx transpile --from sqlite --to postgres "SELECT * FROM t WHERE a = ? AND b = ?"
+# SELECT * FROM t WHERE a = $1 AND b = $2
+
+gosqlx transpile --from mysql --to postgres "SELECT id FROM t ORDER BY id LIMIT ?, ?"
+# SELECT id FROM t ORDER BY id LIMIT $2 OFFSET $1
+
+gosqlx transpile --from mysql --to postgres "SELECT @v - 1"
+# Error: transpile: rewrite: MySQL user variable @v has no equivalent in postgresql (line 1, column 8); engine variables do not carry across engines; pass the value as a parameter
+```
 
 A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
 the target dialect are the same, because writing it back as a delimited name

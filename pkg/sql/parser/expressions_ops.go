@@ -906,6 +906,8 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 		}, nil
 	}
 
+	argLoc := p.currentLocation()
+	argIsValues := p.isType(models.TokenTypeValues)
 	arg, err := p.parseExpression()
 	if err != nil {
 		return nil, goerrors.InvalidSyntaxError(
@@ -917,6 +919,18 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 	// Oracle (and the permissive default) also take a list of expressions:
 	// x = ANY (1, 2, 3).
 	if p.isType(models.TokenTypeComma) && (p.IsOracle() || p.isGenericOrUnknownDialect()) {
+		// Oracle rejects a VALUES table constructor here (ORA-63813) and
+		// origin/main rejected x = ANY (VALUES (1), (2)) under Oracle, so a
+		// list that starts with VALUES(...) is not read as VALUES(1), (2).
+		// The single-item x = ANY (VALUES(1)), which main accepted, still
+		// parses as a function call.
+		if argIsValues && p.IsOracle() {
+			return nil, goerrors.UnsupportedFeatureError(
+				fmt.Sprintf("a VALUES table constructor in %s (...) is not supported in %s", quantifier, p.dialect),
+				argLoc,
+				"",
+			)
+		}
 		list := []ast.Expression{arg}
 		for p.isType(models.TokenTypeComma) {
 			p.advance() // Consume ,

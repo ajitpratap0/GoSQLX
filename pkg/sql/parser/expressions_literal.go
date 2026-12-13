@@ -565,13 +565,17 @@ const (
 //
 //   - EXISTS (VALUES ...): PostgreSQL, MySQL (VALUES ROW(...)), MariaDB and
 //     SQLite; Oracle, SQL Server and ClickHouse reject it.
-//   - IN (VALUES ...): the same plus Oracle and ClickHouse. Elsewhere the
-//     parser keeps main's reading of VALUES(...) as a function call.
-//   - ANY / ALL (VALUES ...): PostgreSQL, MySQL, MariaDB, Oracle and
-//     ClickHouse; SQLite has no quantified comparison.
+//   - IN (VALUES ...): the same plus ClickHouse. Elsewhere the parser keeps
+//     main's reading of VALUES(...) as a function call.
+//   - ANY / ALL (VALUES ...): PostgreSQL, MySQL, MariaDB and ClickHouse;
+//     SQLite has no quantified comparison.
 //
 // SQL Server, Snowflake, BigQuery and Redshift accept VALUES only in FROM or
-// INSERT, so they never read it as a subquery here.
+// INSERT, so they never read it as a subquery here. Oracle 23ai rejects a
+// table value constructor in these positions (ORA-63813), and origin/main
+// rejected x = ANY (VALUES (1), (2)) under Oracle, so Oracle keeps main's
+// reading too: x IN (VALUES (1), (2)) and x = ANY (VALUES (1)) still parse
+// there with VALUES(...) as a function call, as main accepted them.
 //
 // MySQL writes each row of a table value constructor as ROW(...), so there
 // VALUES is a subquery only when ROW( follows. Without it (x IN (VALUES (1),
@@ -587,10 +591,10 @@ func (p *Parser) valuesSubqueryAllowed(ctx valuesContext) bool {
 	switch ctx {
 	case valuesInList:
 		return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,
-			dialect.SQLite, dialect.Oracle, dialect.ClickHouse) && p.valuesRowsAhead()
+			dialect.SQLite, dialect.ClickHouse) && p.valuesRowsAhead()
 	case valuesInQuantified:
 		return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,
-			dialect.Oracle, dialect.ClickHouse)
+			dialect.ClickHouse)
 	}
 	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.SQLite)
 }

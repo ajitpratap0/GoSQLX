@@ -179,3 +179,54 @@ func TestDataTypes_ClickHouseBareArrayRejected(t *testing.T) {
 	}
 	ast.ReleaseAST(tree)
 }
+
+// TestDataTypes_SQLServerStaticMemberReceiver pins which receivers start a
+// SQL Server static member call (#1045): a CLR system type (geography,
+// geometry, hierarchyid), bare, bracketed or sys-qualified, or a type in the
+// dbo or sys schema. A column, bracketed or qualified by a table (t.x,
+// [t].[x], [x]), keeps the cast reading v1.18 gave it.
+func TestDataTypes_SQLServerStaticMemberReceiver(t *testing.T) {
+	cases := []struct {
+		sql    string
+		static bool
+	}{
+		{"SELECT geography::Point(1, 2, 4326)", true},
+		{"SELECT [geography]::Point(1, 2, 4326)", true},
+		{"SELECT GEOMETRY::STGeomFromText('POINT(1 1)', 0)", true},
+		{"SELECT hierarchyid::GetRoot()", true},
+		{"SELECT sys.geography::Point(1, 2, 4326)", true},
+		{"SELECT [sys].[geography]::Point(1, 2, 4326)", true},
+		{"SELECT dbo.MyType::Parse('x')", true},
+		{"SELECT [dbo].[MyType]::Parse('x')", true},
+		{"SELECT [dbo].MyType::Parse('x')", true},
+		{"SELECT x::Foo(1) FROM t", false},
+		{"SELECT [x]::Foo(1) FROM t", false},
+		{"SELECT t.x::Foo(1) FROM t", false},
+		{"SELECT [t].[x]::Foo(1) FROM t", false},
+		{"SELECT t.geography::Point(1, 2, 4326) FROM t", false},
+		{"SELECT a.b.c::Foo(1) FROM t", false},
+	}
+	for _, tc := range cases {
+		tree, err := gosqlx.ParseWithDialect(tc.sql, keywords.DialectSQLServer)
+		if err != nil {
+			t.Errorf("%s: %v", tc.sql, err)
+			continue
+		}
+		sel, ok := tree.Statements[0].(*ast.SelectStatement)
+		if !ok || len(sel.Columns) == 0 {
+			t.Errorf("%s: got %T, want a SELECT with a column", tc.sql, tree.Statements[0])
+			ast.ReleaseAST(tree)
+			continue
+		}
+		expr := sel.Columns[0]
+		_, static := expr.(*ast.StaticMemberExpression)
+		_, cast := expr.(*ast.CastExpression)
+		switch {
+		case tc.static && !static:
+			t.Errorf("%s: got %T, want a static member call", tc.sql, expr)
+		case !tc.static && !cast:
+			t.Errorf("%s: got %T, want a cast", tc.sql, expr)
+		}
+		ast.ReleaseAST(tree)
+	}
+}

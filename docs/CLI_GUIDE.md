@@ -252,7 +252,8 @@ any other comment goes in front of the token after it). If the renderer changed
 that part of the statement so the comment cannot be matched, it goes on the line
 above the statement. Procedure, trigger and PL/SQL bodies that are kept as written
 keep their source line breaks, indentation and every comment where it was, with or
-without comments. SQL Server `BEGIN ... END` and `BEGIN TRY ... END CATCH` blocks
+without comments; such a body is not re-laid out, so one written on a single line
+stays on one line. SQL Server `BEGIN ... END` and `BEGIN TRY ... END CATCH` blocks
 are written one statement per line, indented. `--compact` keeps everything on one
 line. The last statement gets no `;`, except:
 
@@ -261,6 +262,8 @@ line. The last statement gets no `;`, except:
   `--dialect oracle`: Oracle does not compile one without the `;` after its final
   `END`;
 - a `MERGE` with `--dialect sqlserver`: SQL Server requires its `;` (error 10713).
+  That includes an `IF`, `ELSE`, `WHILE` or procedure body that ends with a
+  `MERGE` without `BEGIN ... END`.
 
 Both also keep their `;` before a `GO` or `/` line. Other dialects accept a routine,
 block or `MERGE` without it and keep the usual rule. An optimizer hint
@@ -268,7 +271,10 @@ block or `MERGE` without it and keep the usual rule. An optimizer hint
 statement that holds a MySQL/MariaDB executable comment (`/*!50001 ... */`,
 `/*! ... */`, `/*M! ... */`) anywhere is written back exactly as in the source; the
 other statements are formatted. An executable comment that is a statement of its
-own (`/*!40101 SET NAMES utf8 */;`) keeps its `;`, also in a `DELIMITER` script.
+own (`/*!40101 SET NAMES utf8 */;`) keeps its `;`, also in a `DELIMITER` script,
+where a delimiter that starts with `/` is written after a space (`*/ //`) so the
+`mysql` client does not read it inside the comment. This applies to `--dialect
+mysql` and `mariadb` only; other dialects treat `/*! ... */` as an ordinary comment.
 Input whose hints cannot be placed faithfully is refused with an error and left
 unchanged, and before `-i` rewrites a file the command checks that the output holds
 exactly the input's comments. A leading byte order mark is kept.

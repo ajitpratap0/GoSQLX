@@ -9,6 +9,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // This file holds the two places where the formatter writes source text back
@@ -19,6 +20,22 @@ import (
 //     in readable output, with or without comments inside it;
 //   - a statement that holds a MySQL/MariaDB executable comment is written
 //     exactly as in the source.
+
+// isMySQLFamilyDialect reports whether dialect names MySQL or MariaDB,
+// aliases included: the dialects whose servers run executable comments.
+func isMySQLFamilyDialect(dialect string) bool {
+	if dialect == "" {
+		return false
+	}
+	d := keywords.SQLDialect(dialect)
+	if d != keywords.DialectMySQL && d != keywords.DialectMariaDB {
+		var err error
+		if d, err = keywords.ResolveDialect(dialect); err != nil {
+			return false
+		}
+	}
+	return d == keywords.DialectMySQL || d == keywords.DialectMariaDB
+}
 
 // sourceText maps token and comment positions to byte offsets of the text they
 // were read from.
@@ -70,8 +87,12 @@ func (sp *execSpan) contains(loc models.Location) bool {
 // there are none or the source is not known. An executable comment belongs
 // to the statement it runs together with: the one it is inside, in front of
 // or (as the last statement's unterminated tail) after.
-func executableSpans(items []item, tokens []models.TokenWithSpan, comments []models.Comment, source string) []*execSpan {
-	if source == "" || len(items) == 0 {
+//
+// Only MySQL and MariaDB run executable comments; in every other dialect
+// "/*! ... */" is an ordinary comment and keeps the usual placement rules, so
+// executableSpans returns nil for them.
+func executableSpans(items []item, tokens []models.TokenWithSpan, comments []models.Comment, source, dialect string) []*execSpan {
+	if source == "" || len(items) == 0 || !isMySQLFamilyDialect(dialect) {
 		return nil
 	}
 	var spans []*execSpan

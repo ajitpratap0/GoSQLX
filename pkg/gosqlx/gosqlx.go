@@ -624,9 +624,9 @@ func DefaultFormatOptions() FormatOptions {
 // trailing comment stays after its statement, and a comment inside a statement
 // stays next to the token it was written against. An optimizer hint
 // (/*+ ... */) directly after the first keyword of a statement is kept there.
-// A statement that holds a MySQL/MariaDB executable comment (/*!50001 ... */,
-// /*M! ... */) is written exactly as in the source; the other statements are
-// formatted. SQL whose comments cannot be kept faithfully, such as a hint
+// With the MySQL and MariaDB dialects (FormatWithDialect), a statement that
+// holds an executable comment (/*!50001 ... */, /*M! ... */) is written
+// exactly as in the source; the other statements are formatted. SQL whose comments cannot be kept faithfully, such as a hint
 // inside a subquery, is rejected with an error wrapping
 // formatter.ErrUnplaceableComment instead of being rewritten without them.
 //
@@ -634,7 +634,8 @@ func DefaultFormatOptions() FormatOptions {
 // layout, and typed SQL Server BEGIN ... END and TRY/CATCH blocks are laid out
 // one statement per line, unless options ask for compact output. With the
 // SQL Server dialect a MERGE keeps its ';' even as the last statement or
-// before GO, since SQL Server requires it (error 10713).
+// before GO, also as the end of an IF, WHILE or procedure body kept as
+// written, since SQL Server requires it (error 10713).
 //
 // Input with no statements formats to "" when blank and is returned
 // verbatim when it holds only comments or ";". That includes a MySQL/MariaDB

@@ -1,5 +1,5 @@
 - Formatter output changes for #1049:
-  - Procedure, function, trigger and block bodies kept as written keep their source line breaks and indentation instead of printing on one line; typed SQL Server `BEGIN ... END` and `TRY/CATCH` blocks print one statement per line. `--compact` and `Compact: true` output is unchanged.
-  - With the SQL Server dialect a `MERGE` ends with `;` even as the last statement, before `GO`, and with `AddSemicolon` off.
-  - With the MySQL and MariaDB dialects a statement that holds an executable comment is returned exactly as written (original case, spacing and quoting), where it used to be reformatted around the comment or refused.
+  - Procedure, function, trigger and block bodies kept as written keep their source line breaks and indentation instead of printing on one line (a body written on one line stays on one line); typed SQL Server `BEGIN ... END` and `TRY/CATCH` blocks print one statement per line. `--compact` and `Compact: true` output is unchanged.
+  - With the SQL Server dialect a `MERGE` ends with `;` even as the last statement, before `GO`, and with `AddSemicolon` off. So does an `IF`, `WHILE` or `CREATE PROCEDURE` kept as written whose text ends with a `MERGE`.
+  - With the MySQL and MariaDB dialects a statement that holds an executable comment is returned exactly as written (original case, spacing and quoting), where it used to be reformatted around the comment or refused. Other dialects are unchanged: there `/*! ... */` is an ordinary comment.
   - New API: `formatter.FormatASTSource`, the `CommentLayout.VerbatimLines` and `CommentLayout.Source` fields, and `ast.TSQLNested`.

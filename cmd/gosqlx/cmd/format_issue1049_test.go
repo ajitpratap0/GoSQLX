@@ -123,7 +123,8 @@ func TestCLIFormat_Issue1049ProceduralBodyLayout(t *testing.T) {
 
 func TestCLIFormat_Issue1049MergeTerminator(t *testing.T) {
 	const merge = "MERGE INTO t AS tgt USING s ON tgt.id = s.id WHEN MATCHED THEN UPDATE SET a = s.a;"
-	for _, in := range []string{merge, "SELECT 1;\n" + merge, merge + "\nGO\n" + merge + "\nGO", "-- c\n" + merge + " -- d"} {
+	for _, in := range []string{merge, "SELECT 1;\n" + merge, merge + "\nGO\n" + merge + "\nGO", "-- c\n" + merge + " -- d",
+		"IF 1 = 1 " + merge, "WHILE 1 = 0 " + merge, "IF 1 = 1 SELECT 1 ELSE " + merge, "CREATE PROCEDURE p AS IF 1 = 1 " + merge + "\nGO"} {
 		for _, m := range modes1049 {
 			t.Run(m.name, func(t *testing.T) {
 				out := check1049(t, in, "sqlserver", m.opts)
@@ -201,6 +202,45 @@ func TestCLIFormat_Issue1049DelimiterExecutableTerminator(t *testing.T) {
 		}
 		if strings.Contains(out, "-- plain comment;") {
 			t.Errorf("%s: a plain comment got a terminator:\n%s", m.name, out)
+		}
+	}
+}
+
+// TestCLIFormat_Issue1049DelimiterAfterComment: with a delimiter that starts
+// with "/", the mysql client would find "//" inside the "*///" that ends an
+// executable comment, so a space separates them. Other delimiters stay
+// attached.
+func TestCLIFormat_Issue1049DelimiterAfterComment(t *testing.T) {
+	cases := []struct{ in, want, notWant string }{
+		{
+			in:      "DELIMITER //\n/*!40101 SET @y = 2 */ //\nSELECT @y //\nDELIMITER ;",
+			want:    "/*!40101 SET @y = 2 */ //\n",
+			notWant: "*///",
+		},
+		{
+			in:      "DELIMITER //\n/*!50003 CREATE PROCEDURE zp() BEGIN SELECT 1; END */ //\nDELIMITER ;",
+			want:    "/*!50003 CREATE PROCEDURE zp() BEGIN SELECT 1; END */ //\n",
+			notWant: "*///",
+		},
+		{
+			in:   "DELIMITER $$\n/*!40101 SET @y = 2 */ $$\nDELIMITER ;",
+			want: "/*!40101 SET @y = 2 */$$\n",
+		},
+	}
+	for _, m := range modes1049 {
+		for _, tc := range cases {
+			opts := m.opts
+			opts.Dialect = "mysql"
+			out, err := formatWith(tc.in, opts)
+			if err != nil {
+				t.Fatalf("%s: %v", m.name, err)
+			}
+			if !strings.Contains(out, tc.want) || (tc.notWant != "" && strings.Contains(out, tc.notWant)) {
+				t.Errorf("%s: want %q (not %q) in\n%s", m.name, tc.want, tc.notWant, out)
+			}
+			if again, err := formatWith(out, opts); err != nil || again != out {
+				t.Errorf("%s: not idempotent (%v)\nfirst:\n%s\nsecond:\n%s", m.name, err, out, again)
+			}
 		}
 	}
 }

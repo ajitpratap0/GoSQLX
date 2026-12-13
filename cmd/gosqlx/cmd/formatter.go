@@ -315,6 +315,13 @@ func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err 
 			sb.WriteString("\n")
 		}
 		if part.Terminator != ";" || !strings.HasSuffix(formatted, ";") {
+			if strings.HasSuffix(formatted, "*/") && strings.Index("*/"+part.Terminator, part.Terminator) < 2 {
+				// The mysql client looks for the delimiter inside an
+				// executable comment, so with DELIMITER // the text
+				// "*///" ends the comment at the "//" that starts inside
+				// its "*/"; a space keeps them apart (#1049).
+				sb.WriteString(" ")
+			}
 			sb.WriteString(part.Terminator)
 		}
 		sb.WriteString("\n")

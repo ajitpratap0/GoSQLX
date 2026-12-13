@@ -6,8 +6,10 @@ package formatter
 import (
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 // RequiresTerminator reports whether stmt, formatted for dialect, must end
@@ -25,7 +27,10 @@ import (
 //     into invalid output. A CREATE TYPE specification compiles either way
 //     and keeps it too.
 //   - a SQL Server MERGE statement: SQL Server rejects a MERGE that is not
-//     terminated by ";" (error 10713), also at the end of a batch.
+//     terminated by ";" (error 10713), also at the end of a batch. That
+//     holds as well for a statement kept as written (UtilityStatement) that
+//     ends with a MERGE, such as IF/ELSE or WHILE with a MERGE body, or a
+//     CREATE PROCEDURE whose body ends with one without BEGIN ... END.
 //
 // The decision uses the statement's AST kind, not its text. Other statements
 // and dialects return false: MySQL, MariaDB, PostgreSQL and Snowflake accept
@@ -35,7 +40,13 @@ import (
 func RequiresTerminator(stmt ast.Statement, dialect string) bool {
 	switch s := stmt.(type) {
 	case *ast.UtilityStatement:
-		return s != nil && isOracleDialect(dialect) && isPLSQLUnitKind(s.Kind)
+		if s == nil {
+			return false
+		}
+		if isSQLServerTerminatorDialect(dialect) {
+			return endsWithMerge(s.Text)
+		}
+		return isOracleDialect(dialect) && isPLSQLUnitKind(s.Kind)
 	case *ast.MergeStatement:
 		return s != nil && isSQLServerTerminatorDialect(dialect)
 	}
@@ -61,6 +72,45 @@ func TerminatedStatements(tree *ast.AST, dialect string) []bool {
 		out[i] = true
 	}
 	return out
+}
+
+// endsWithMerge reports whether text, a statement kept as written, ends with
+// a MERGE statement: a MERGE keyword comes after its last ";". A ";" after
+// any SQL Server statement is valid, so a false positive (a MERGE keyword
+// that does not start the last nested statement) only adds a harmless ";".
+func endsWithMerge(text string) bool {
+	if !containsFold(text, "MERGE") {
+		return false // the common case: no tokenizing
+	}
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	tkz.SetDialect(keywords.DialectSQLServer)
+	tokens, err := tkz.TokenizeString(text)
+	if err != nil {
+		return false
+	}
+	merge := false
+	for _, tok := range tokens {
+		switch {
+		case tok.Token.Type == models.TokenTypeSemicolon:
+			merge = false
+		case tok.Token.Type == models.TokenTypeMerge,
+			tok.Token.Type == models.TokenTypeKeyword && strings.EqualFold(tok.Token.Value, "MERGE"):
+			merge = true
+		}
+	}
+	return merge
+}
+
+// containsFold reports whether s contains the ASCII upper-case word w in
+// any letter case, without allocating.
+func containsFold(s, w string) bool {
+	for i := 0; i+len(w) <= len(s); i++ {
+		if strings.EqualFold(s[i:i+len(w)], w) {
+			return true
+		}
+	}
+	return false
 }
 
 // isPLSQLUnitKind reports whether a UtilityStatement kind, as the Oracle

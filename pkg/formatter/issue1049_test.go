@@ -4,6 +4,7 @@
 package formatter_test
 
 import (
+	"errors"
 	"sort"
 	"strings"
 	"testing"
@@ -275,6 +276,12 @@ func TestIssue1049_MergeKeepsTerminator(t *testing.T) {
 		merge + "\nGO\nSELECT 1;\n" + merge + "\nGO\n",
 		"-- note\n" + merge + " -- done",
 		merge + "\nGO\n" + merge + " /* c */\nGO",
+		// Statements kept as written that end with a MERGE.
+		"IF 1 = 1 " + merge,
+		"WHILE 1 = 0 " + merge,
+		"IF 1 = 1 SELECT 1 ELSE " + merge,
+		"CREATE PROCEDURE p AS IF 1 = 1 " + merge + "\nGO",
+		"CREATE PROCEDURE p AS\nIF 1 = 1\n  " + merge + "\nGO\nSELECT 1",
 	}
 	for _, in := range inputs {
 		for _, p := range formatPaths1049() {
@@ -317,6 +324,50 @@ func TestIssue1049_MergeKeepsTerminator(t *testing.T) {
 	}
 	if !formatter.RequiresTerminator(tree.Statements[0], "mssql") || formatter.RequiresTerminator(tree.Statements[0], "oracle") {
 		t.Error("RequiresTerminator(MERGE): want true for SQL Server only")
+	}
+	// A statement kept as written needs it only when it ends with a MERGE.
+	for in, want := range map[string]bool{
+		"IF 1 = 1 " + merge:                                    true,
+		"IF 1 = 1 SELECT 1 ELSE " + merge:                      true,
+		"CREATE PROCEDURE p AS BEGIN " + merge + " END":        false,
+		"IF 1 = 1 BEGIN " + merge + " END ELSE SELECT 'merge'": false,
+		"IF 1 = 1 SELECT 'merge'":                              false,
+	} {
+		tree, err := gosqlx.ParseWithDialect(in, keywords.DialectSQLServer)
+		if err != nil {
+			t.Fatalf("parse %q: %v", in, err)
+		}
+		if got := formatter.RequiresTerminator(tree.Statements[0], "sqlserver"); got != want {
+			t.Errorf("RequiresTerminator(%T %q) = %v, want %v", tree.Statements[0], in, got, want)
+		}
+		if formatter.RequiresTerminator(tree.Statements[0], "postgresql") {
+			t.Errorf("RequiresTerminator(%q, postgresql) = true", in)
+		}
+	}
+}
+
+// TestIssue1049_ExecutableCommentOtherDialects: only MySQL and MariaDB run
+// executable comments. In every other dialect "/*! ... */" is an ordinary
+// comment: the statement is not written back as in the source, and a comment
+// between clauses is refused as before.
+func TestIssue1049_ExecutableCommentOtherDialects(t *testing.T) {
+	const in = "select  a /*!50001 x */ from t where b=1"
+	for _, d := range []keywords.SQLDialect{"", keywords.DialectGeneric, keywords.DialectPostgreSQL, keywords.DialectSQLServer, keywords.DialectSQLite} {
+		out, err := gosqlx.FormatWithDialect(in, gosqlx.DefaultFormatOptions(), d)
+		if err == nil || !errors.Is(err, formatter.ErrUnplaceableComment) {
+			t.Errorf("%q: got %q, %v; want ErrUnplaceableComment", d, out, err)
+		}
+	}
+	for _, d := range []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectMariaDB} {
+		out, err := gosqlx.FormatWithDialect(in, gosqlx.DefaultFormatOptions(), d)
+		if err != nil || !strings.Contains(out, in) {
+			t.Errorf("%q: got %q, %v; want the statement as written", d, out, err)
+		}
+	}
+	// A comment at a placeable spot is formatted around in other dialects.
+	out, err := gosqlx.FormatWithDialect("/*!50001 x */ select  a from t", gosqlx.DefaultFormatOptions(), keywords.DialectPostgreSQL)
+	if err != nil || strings.Contains(out, "select  a") || !strings.Contains(out, "/*!50001 x */") {
+		t.Errorf("postgresql leading comment: got %q, %v", out, err)
 	}
 }
 

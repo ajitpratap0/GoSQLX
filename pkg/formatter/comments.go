@@ -80,7 +80,7 @@ type CommentLayout struct {
 	// unless a comment inside it needs the source lines.
 	VerbatimLines bool
 	// Source is the text the tokens and comments were read from. When it is
-	// set, a statement that holds a MySQL/MariaDB executable comment
+	// set and Dialect is MySQL or MariaDB, a statement that holds a MySQL/MariaDB executable comment
 	// (/*! ... */, /*!NNNNN ... */, /*M!NNNNN ... */) is written exactly as
 	// in Source instead of its rendering: from its first token, or the
 	// executable comment in front of it, to its last token or the executable
@@ -130,12 +130,14 @@ type CommentLayout struct {
 //     is written exactly as in the source, from its first token or comment to
 //     its last, and the other statements are formatted as usual. An
 //     executable comment followed by ';' on its own is a statement of its own
-//     and is kept verbatim with its ';'.
+//     and is kept verbatim with its ';'. This needs a MySQL or MariaDB
+//     layout.Dialect; in other dialects /*! ... */ is an ordinary comment.
 //   - Without layout.Source, an executable comment in front of a statement
 //     stays in front of it, and one after the last token of a statement
 //     (mysqldump's ") ENGINE=InnoDB /*!40101 DEFAULT CHARSET=utf8 */;") stays
 //     at its end, before the ';'. Both are written verbatim.
-//   - A hint anywhere else, and (without layout.Source) an executable comment
+//   - A hint anywhere else, and (without layout.Source or outside MySQL and
+//     MariaDB) an executable comment
 //     anywhere else inside a statement, make the call fail with
 //     ErrUnplaceableComment: the renderer lays the clauses out afresh and
 //     there is no position left to put the comment back.
@@ -180,7 +182,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 	}
 	// Statements that hold an executable comment are written as in the
 	// source; the comments inside those spans are part of that text.
-	spans := executableSpans(items, tokens, comments, layout.Source)
+	spans := executableSpans(items, tokens, comments, layout.Source, layout.Dialect)
 
 	// Attach every comment to an item.
 	type attach struct {

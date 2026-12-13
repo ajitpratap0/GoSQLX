@@ -18,5 +18,4 @@
     - Example: a MySQL `CREATE TRIGGER ... SET NEW.x = NOW()` sent to PostgreSQL used to come out unchanged. A routine sent to Oracle also gained the `;` of the PL/SQL terminator rule. The 12 golden rows that `;` changed now refuse.
     - Same-dialect and MySQL to MariaDB output is unchanged.
   - `SELECT ... INTO new_table` (SQL Server, PostgreSQL) to Oracle. Oracle reports ORA-00905; use `CREATE TABLE ... AS SELECT`.
-  - A bare `OFFSET n` without `ROWS` and without a limit, to Oracle (for example PostgreSQL `OFFSET 10`, or SQLite `LIMIT -1 OFFSET 5`). Oracle reports ORA-02000. `LIMIT n OFFSET m` still becomes `OFFSET m ROWS FETCH FIRST n ROWS ONLY`.
 - Transpile and formatting keep the alias of the table that `MATCH_RECOGNIZE` reads. `FROM t AS x MATCH_RECOGNIZE (...) AS mr` used to lose `x`. It now comes out as `FROM t x MATCH_RECOGNIZE (...) mr` for Oracle (without `AS`, which Oracle rejects; checked on Oracle 23ai) and as `t x MATCH_RECOGNIZE (...) AS mr` elsewhere. The parser stores the alias in the new `ast.MatchRecognizeClause.SourceAlias` field, as `PIVOT` already does.

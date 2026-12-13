@@ -57,6 +57,9 @@ func rowLimitRule(from, to keywords.SQLDialect, plan *rules.Plan) RewriteRule {
 				if rewriteErr = limitForm(view, from, to); rewriteErr != nil {
 					return false
 				}
+				if to == keywords.DialectOracle {
+					oracleOffset(view)
+				}
 				*tail = *ast.QueryTailFrom(view)
 			}
 			if set, ok := n.(*ast.SetOperation); ok && to == keywords.DialectSQLServer {
@@ -151,6 +154,9 @@ func rowLimitRule(from, to keywords.SQLDialect, plan *rules.Plan) RewriteRule {
 			if rewriteErr = limitForm(s, from, to); rewriteErr != nil {
 				return false
 			}
+			if to == keywords.DialectOracle {
+				oracleOffset(s)
+			}
 			if to == keywords.DialectSQLServer && setLevel[s] {
 				rewriteErr = sqlServerSetLimit(s)
 				return rewriteErr == nil
@@ -221,6 +227,23 @@ func sqlServerOffset(s *ast.SelectStatement) {
 	if s.HasOffset() {
 		s.EnsureExtras().OffsetRows = true
 	}
+}
+
+// oracleOffset spells a bare OFFSET n with the ROWS suffix Oracle requires
+// (ORA-02000 without it), as sqlServerOffset does for SQL Server. An OFFSET
+// that comes with a LIMIT or FETCH already gets it from the renderer, which
+// turns the LIMIT into FETCH FIRST.
+func oracleOffset(s *ast.SelectStatement) {
+	if bareOffset(s) {
+		s.EnsureExtras().OffsetRows = true
+	}
+}
+
+// bareOffset reports whether s has an OFFSET that the renderer would write
+// without ROWS: no ROWS in the source, no FETCH and no LIMIT.
+func bareOffset(s *ast.SelectStatement) bool {
+	return s.HasOffset() && s.Fetch == nil && !s.DialectExtras().OffsetRows &&
+		s.Limit == nil && s.DialectExtras().LimitExpr == nil
 }
 
 // normalizeTies preserves tied-row semantics, refusing targets without an

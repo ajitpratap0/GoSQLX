@@ -114,6 +114,10 @@ type hazard struct {
 	name    string
 	accepts []keywords.SQLDialect
 	hint    string
+	// manual marks a construct that has an equivalent the transpiler does
+	// not write for the user (hint names it); the refusal says so instead of
+	// claiming there is no safe equivalent.
+	manual bool
 }
 
 func (h *hazard) allows(to keywords.SQLDialect) bool { return slices.Contains(h.accepts, to) }
@@ -163,12 +167,16 @@ var (
 	hzPipesConcat  = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
 	hzInterval     = &hazard{name: "INTERVAL expression", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSnowflake, dClickHouse}, hint: "use the target's date arithmetic functions"}
 	hzColonParam   = &hazard{name: "named :parameter placeholder", accepts: []keywords.SQLDialect{dOracle, dSQLite, dSnowflake}}
-	// Trailing GROUP BY modifiers, checked against the engines: Oracle
-	// (ORA-03048), PostgreSQL, SQLite and Snowflake reject all three; MySQL
-	// has no WITH CUBE (MariaDB parses it but refuses it as not supported);
-	// WITH TOTALS is ClickHouse's alone.
-	hzWithRollup = &hazard{name: "GROUP BY ... WITH ROLLUP", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer, dClickHouse}, hint: "use GROUP BY ROLLUP(...)"}
-	hzWithCube   = &hazard{name: "GROUP BY ... WITH CUBE", accepts: []keywords.SQLDialect{dSQLServer, dClickHouse}, hint: "use GROUP BY CUBE(...)"}
+	// Trailing GROUP BY modifiers. Checked against live engines: Oracle
+	// (ORA-03048), PostgreSQL and SQLite reject all three; MySQL has no WITH
+	// CUBE (MariaDB parses it but refuses it as not supported); WITH TOTALS
+	// is ClickHouse's alone. Snowflake is refused too, but it was not checked
+	// against a live engine. Like every hazard these apply only to targets
+	// with a support table (hazardKnown): BigQuery, Redshift and generic still
+	// receive the modifiers unchanged. ROLLUP and CUBE have a GROUP BY
+	// ROLLUP(...) / CUBE(...) equivalent that is not written automatically.
+	hzWithRollup = &hazard{name: "GROUP BY ... WITH ROLLUP", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer, dClickHouse}, hint: "use GROUP BY ROLLUP(...)", manual: true}
+	hzWithCube   = &hazard{name: "GROUP BY ... WITH CUBE", accepts: []keywords.SQLDialect{dSQLServer, dClickHouse}, hint: "use GROUP BY CUBE(...)", manual: true}
 	hzWithTotals = &hazard{name: "ClickHouse GROUP BY ... WITH TOTALS", accepts: []keywords.SQLDialect{dClickHouse}}
 )
 
@@ -303,7 +311,11 @@ func (w *hazardWalk) require(h *hazard, pos models.Location) {
 	if h == nil || h.allows(w.to) {
 		return
 	}
-	w.found = append(w.found, &UnsupportedConstructError{Construct: h.name, Pos: pos, Target: w.to, Hint: h.hint})
+	e := &UnsupportedConstructError{Construct: h.name, Pos: pos, Target: w.to, Hint: h.hint}
+	if h.manual {
+		e.Reason = fmt.Sprintf("%s is not supported in %s and is not translated automatically", h.name, w.to)
+	}
+	w.found = append(w.found, e)
 }
 
 type hazardFrame struct {

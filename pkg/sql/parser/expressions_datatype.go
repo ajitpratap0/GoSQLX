@@ -66,7 +66,7 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	isArrayName := p.isArrayTypeName()
 	// In SQL Server "::" introduces a static member call (geography::Point(
 	// -122.3, @lat)), whose arguments are expressions, not type parameters.
-	staticMember := p.IsSQLServer() && p.currentPos > 0 && p.tokens[p.currentPos-1].Token.Type == models.TokenTypeDoubleColon
+	staticMember := p.IsSQLServer() && p.staticMemberReceiver(p.currentPos-1)
 	bigQueryArray := p.isType(models.TokenTypeArray) && p.IsBigQuery()
 	p.advance() // Consume type name
 	if bigQueryArray && !p.isType(models.TokenTypeLt) {
@@ -123,6 +123,11 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 		// Nested or non-numeric parameters: Array(Nullable(String)),
 		// DateTime64(3, 'UTC'), Enum8('a' = 1), Tuple(a UInt8), ARRAY(INT),
 		// and static-method arguments such as geography::Point(@lat, 1 + 2).
+		if !staticMember {
+			if err := p.checkTypeArgsUnsigned(paramHint); err != nil {
+				return "", err
+			}
+		}
 		args, err := p.parseTypeArgsString()
 		if err != nil {
 			return "", err
@@ -198,6 +203,60 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	}
 
 	return sb.String(), nil
+}
+
+// staticMemberReceiver reports whether the "::" at token index colon follows
+// a name that can be a SQL Server CLR type, so that the "::" may start a
+// static member call (geography::Point(47.6, -122.3, 4326)) rather than a
+// cast: one of the built-in CLR types geography, geometry and hierarchyid, a
+// bracketed name ([dbo].[MyType]::Parse('x')) or a qualified one
+// (dbo.MyType::Parse('x')). A plain column such as x in x::DECIMAL(10, 2)
+// keeps v1.18's cast reading.
+func (p *Parser) staticMemberReceiver(colon int) bool {
+	if colon < 1 || colon >= len(p.tokens) || p.tokens[colon].Token.Type != models.TokenTypeDoubleColon {
+		return false
+	}
+	recv := p.tokens[colon-1].Token
+	if recv.Quote == '[' {
+		return true
+	}
+	if colon >= 2 && p.tokens[colon-2].Token.Type == models.TokenTypePeriod {
+		return true
+	}
+	return equalsUpper(recv.Value, "GEOGRAPHY") || equalsUpper(recv.Value, "GEOMETRY") ||
+		equalsUpper(recv.Value, "HIERARCHYID")
+}
+
+// checkTypeArgsUnsigned rejects arithmetic in the nested type parameter group
+// at the current token, as v1.18 did for every type parameter: a sign or an
+// operator in Nullable(Decimal(10, -2)), Decimal(10, -(2)) or Decimal(10, 1+1).
+// The only sign kept is an Enum value's (Enum8('a' = -1)). It consumes nothing.
+func (p *Parser) checkTypeArgsUnsigned(paramHint string) error {
+	depth := 0
+	for i := 0; ; i++ {
+		tok := p.tokenAt(i)
+		switch tok.Token.Type {
+		case models.TokenTypeLParen:
+			depth++
+		case models.TokenTypeRParen:
+			if depth--; depth == 0 {
+				return nil
+			}
+		case models.TokenTypeEOF:
+			return nil // parseTypeArgsString reports the missing ")"
+		case models.TokenTypeMinus, models.TokenTypePlus:
+			if p.tokenAt(i-1).Token.Type == models.TokenTypeEq && p.tokenAt(i+1).Token.Type == models.TokenTypeNumber {
+				continue
+			}
+			fallthrough
+		case models.TokenTypeMul, models.TokenTypeAsterisk, models.TokenTypeDiv, models.TokenTypeMod:
+			return goerrors.InvalidSyntaxError(
+				fmt.Sprintf("expected numeric type parameter, got '%s'", tok.Token.Value),
+				tok.Start,
+				"",
+			).WithHint(paramHint)
+		}
+	}
 }
 
 // nestedTypeArgsAllowed reports whether the type name first may take nested or

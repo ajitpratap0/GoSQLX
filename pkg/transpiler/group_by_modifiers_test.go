@@ -57,6 +57,20 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 		if !strings.Contains(uc.Construct, tc.name) || uc.Target != tc.to {
 			t.Errorf("%s -> %s: construct %q target %s, want %q for %s", tc.from, tc.to, uc.Construct, uc.Target, tc.name, tc.to)
 		}
+		// ROLLUP and CUBE have an equivalent the transpiler does not write;
+		// the message must not claim there is none.
+		if tc.name != "WITH TOTALS" {
+			if msg := err.Error(); strings.Contains(msg, "no safe equivalent") || !strings.Contains(msg, "not translated automatically") {
+				t.Errorf("%s -> %s: message %q, want it to say the modifier is not translated automatically", tc.from, tc.to, msg)
+			}
+		}
+	}
+	// Targets without a support table get no hazard check, so the modifiers
+	// pass through unchanged there (documented in the changelog).
+	for _, to := range []keywords.SQLDialect{keywords.DialectBigQuery, keywords.DialectRedshift, keywords.DialectGeneric} {
+		if got, err := Transpile(cube, ch, to); err != nil || got != cube {
+			t.Errorf("%s -> %s %q: got %q, %v; want it unchanged (no support table)", ch, to, cube, got, err)
+		}
 	}
 	kept := []struct {
 		sql      string

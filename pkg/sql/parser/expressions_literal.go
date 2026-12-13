@@ -747,12 +747,68 @@ func (p *Parser) valuesSubqueryAllowed(ctx valuesContext) bool {
 	switch ctx {
 	case valuesInList:
 		return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,
-			dialect.SQLite, dialect.Oracle, dialect.ClickHouse)
+			dialect.SQLite, dialect.Oracle, dialect.ClickHouse) && p.valuesRowsAhead()
 	case valuesInQuantified:
 		return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,
 			dialect.Oracle, dialect.ClickHouse)
 	}
 	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.SQLite)
+}
+
+// valuesRowsAhead reports whether the VALUES at the current token starts a
+// table value constructor that runs to the end of its enclosing parenthesis:
+// a comma-separated list of parenthesised rows (or MySQL ROW(...) rows)
+// followed by ")" or by a set operation or ORDER BY / LIMIT / OFFSET / FETCH.
+// Anything else, as in x IN (VALUES(a), b) or x IN (VALUES(a) + 1), keeps
+// v1.18's reading of VALUES(...) as a function call (MySQL's VALUES(col) in
+// ON DUPLICATE KEY UPDATE), which origin/main accepted in every dialect.
+// VALUES not followed by "(" is left to the table constructor parser. It
+// consumes nothing and runs only for VALUES directly inside IN (...).
+func (p *Parser) valuesRowsAhead() bool {
+	i := 1
+	if p.tokenAt(i).Token.Type != models.TokenTypeLParen {
+		return true
+	}
+	for {
+		if i = p.skipParenGroupAt(i); i < 0 {
+			return true // unbalanced: let the constructor parser report it
+		}
+		switch p.tokenAt(i).Token.Type {
+		case models.TokenTypeRParen, models.TokenTypeUnion, models.TokenTypeExcept,
+			models.TokenTypeIntersect, models.TokenTypeOrder, models.TokenTypeLimit,
+			models.TokenTypeOffset, models.TokenTypeFetch:
+			return true
+		case models.TokenTypeComma:
+			i++
+			if equalsUpper(p.tokenAt(i).Token.Value, "ROW") && p.tokenAt(i+1).Token.Type == models.TokenTypeLParen {
+				i++
+			}
+			if p.tokenAt(i).Token.Type != models.TokenTypeLParen {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+}
+
+// skipParenGroupAt returns the offset just past the parenthesised group that
+// opens at offset i from the current token, or -1 if it is not closed.
+func (p *Parser) skipParenGroupAt(i int) int {
+	depth := 0
+	for ; ; i++ {
+		switch p.tokenAt(i).Token.Type {
+		case models.TokenTypeLParen:
+			depth++
+		case models.TokenTypeRParen:
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		case models.TokenTypeEOF: // also past the end of input
+			return -1
+		}
+	}
 }
 
 // parseValuesSubquery parses a VALUES table constructor, and any set

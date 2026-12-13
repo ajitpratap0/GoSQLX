@@ -25,6 +25,10 @@ func FormatASTChecked(a *ast.AST, opts ast.FormatOptions) (string, error) {
 // source lines, and a statement holding a MySQL/MariaDB executable comment is
 // written exactly as in source (see CommentLayout.Source). tokens must be the
 // tokens of source, as the parser read them.
+//
+// The layout rule is by design: typed statements get the canonical layout,
+// and text the parser keeps opaque (UtilityStatement) keeps its source
+// layout, because the formatter never re-flows text it did not parse.
 func FormatASTSource(a *ast.AST, opts ast.FormatOptions, source string, tokens []models.TokenWithSpan) (string, error) {
 	return formatASTCheckedWithTokens(a, opts, tokens, source)
 }

@@ -641,6 +641,23 @@ func goLine(src string, i, j int) (ls, le int, ok bool) {
 	return ls, le, true
 }
 
+// commentOpenerLen returns the length of the comment opener that starts at
+// src[i] under profile p ("/*" is 2, "--" followed by the whitespace MySQL
+// requires is 2, "#" is 1), or 0 when no comment starts there. It uses the
+// same rules as the top-level comment cases of splitCore.
+func commentOpenerLen(src string, i int, p dialectProfile) int {
+	switch c := src[i]; {
+	case c == '/' && i+1 < len(src) && src[i+1] == '*':
+		return 2
+	case c == '-' && i+1 < len(src) && src[i+1] == '-' &&
+		(!p.dashNeedsSpace || i+2 >= len(src) || src[i+2] <= ' ' || src[i+2] == 0x7f):
+		return 2
+	case c == '#' && p.hashComments:
+		return 1
+	}
+	return 0
+}
+
 // maxDelimiterLen caps the MySQL DELIMITER token length. Real delimiters are
 // a few bytes (";", "//", "$$"); a longer token is treated as plain text.
 const maxDelimiterLen = 32

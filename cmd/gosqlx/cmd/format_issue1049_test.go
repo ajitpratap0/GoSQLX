@@ -244,3 +244,71 @@ func TestCLIFormat_Issue1049DelimiterAfterComment(t *testing.T) {
 		}
 	}
 }
+
+// TestCLIFormat_Issue1049DelimiterSlashComments: with DELIMITER / (or any
+// delimiter) a copy of the delimiter in a comment, an executable comment, a
+// string or a quoted identifier does not split the statement, so each one is
+// formatted whole and written back with one terminator.
+func TestCLIFormat_Issue1049DelimiterSlashComments(t *testing.T) {
+	cases := []struct{ delim, stmt, want string }{
+		{"/", "select 1 /*!50000 + 1 */", "select 1 /*!50000 + 1 */ /\n"},
+		{"/", "select 1 /*M!100100 + 1 */", "select 1 /*M!100100 + 1 */ /\n"},
+		{"/", "select 1 /* a / b */ + 2", "SELECT 1 /* a / b */ + 2/\n"},
+		{"/", "select 'a/b' as x", "SELECT 'a/b' AS x/\n"},
+		{"/", "select 1 as `a/b`", "SELECT 1 AS `a/b`/\n"},
+		{"/", "select 1 -- a / b\n", "SELECT 1 -- a / b\n/\n"},
+		{"//", "select 1 /* a // b */ + 2", "SELECT 1 /* a // b */ + 2//\n"},
+		{";;", "select 1 /*!50000 + 1 ;; */", "select 1 /*!50000 + 1 ;; */;;\n"},
+	}
+	for _, m := range modes1049 {
+		if !m.readable {
+			continue
+		}
+		for _, tc := range cases {
+			in := "DELIMITER " + tc.delim + "\n" + tc.stmt + " " + tc.delim + "\nDELIMITER ;\n"
+			opts := m.opts
+			opts.Dialect = "mysql"
+			out, err := formatWith(in, opts)
+			if err != nil {
+				t.Fatalf("%s: %q: %v", m.name, in, err)
+			}
+			want := tc.want
+			if !opts.Uppercase {
+				want = strings.NewReplacer("SELECT", "select", " AS ", " as ").Replace(want)
+			}
+			if !strings.Contains(out, want) || strings.Count(out, "\n"+tc.delim+"\n")+strings.Count(out, tc.delim+"\n") == 0 {
+				t.Errorf("%s: want %q in\n%s", m.name, want, out)
+			}
+			if again, err := formatWith(out, opts); err != nil || again != out {
+				t.Errorf("%s: not idempotent (%v)\nfirst:\n%s\nsecond:\n%s", m.name, err, out, again)
+			}
+		}
+	}
+}
+
+// TestCLIFormat_Issue1049MergeTerminatorEveryDialect: in every dialect a
+// MERGE that ends multi-statement output keeps its ";", so the script runs
+// on SQL Server too; a single MERGE keeps the usual rule outside SQL Server.
+func TestCLIFormat_Issue1049MergeTerminatorEveryDialect(t *testing.T) {
+	const merge = "MERGE INTO t USING s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET a = s.a;"
+	for _, d := range []string{"", "generic", "postgresql", "oracle", "snowflake"} {
+		for _, in := range []string{"SELECT 1;\n" + merge, "-- c\nSELECT 1;\n" + merge + " -- d", merge + "\n" + merge} {
+			for _, m := range modes1049 {
+				opts := m.opts
+				opts.Dialect = d
+				out, err := formatWith(in, opts)
+				if err != nil {
+					t.Fatalf("%q %s: %v", d, m.name, err)
+				}
+				if got, want := strings.Count(strings.ToLower(out), "a = s.a;"), strings.Count(in, "MERGE"); got != want {
+					t.Errorf("%q %s: %d of %d MERGE statements keep ';'\ninput:\n%s\noutput:\n%s", d, m.name, got, want, in, out)
+				}
+			}
+		}
+		opts := modes1049[0].opts
+		opts.Dialect = d
+		if out, err := formatWith(merge, opts); err != nil || strings.HasSuffix(strings.TrimSpace(out), ";") {
+			t.Errorf("%q single MERGE: %q, %v; want no trailing ';'", d, out, err)
+		}
+	}
+}

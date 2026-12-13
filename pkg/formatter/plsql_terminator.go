@@ -36,7 +36,12 @@ import (
 // and dialects return false: MySQL, MariaDB, PostgreSQL and Snowflake accept
 // every statement without a final ";", and so does SQL Server for every
 // statement but MERGE, so the formatter's usual rule (no ";" after the last
-// statement) holds for them.
+// statement) holds for a statement formatted on its own.
+//
+// Output that separates several statements is a script, and there a MERGE
+// keeps its ";" in every dialect, also as the last statement; that rule
+// needs the whole tree and is applied by TerminatedStatements and the
+// formatters (FormatAST, gosqlx.Format, gosqlx format).
 func RequiresTerminator(stmt ast.Statement, dialect string) bool {
 	switch s := stmt.(type) {
 	case *ast.UtilityStatement:
@@ -44,7 +49,7 @@ func RequiresTerminator(stmt ast.Statement, dialect string) bool {
 			return false
 		}
 		if isSQLServerTerminatorDialect(dialect) {
-			return endsWithMerge(s.Text)
+			return endsWithMerge(s.Text, dialect)
 		}
 		return isOracleDialect(dialect) && isPLSQLUnitKind(s.Kind)
 	case *ast.MergeStatement:
@@ -53,17 +58,25 @@ func RequiresTerminator(stmt ast.Statement, dialect string) bool {
 	return false
 }
 
-// TerminatedStatements reports, for every statement of tree, whether
-// RequiresTerminator holds for it in dialect (CommentLayout.Terminated). It
-// returns nil for a nil tree and when no statement needs it, which avoids an
-// allocation on the common path.
+// TerminatedStatements reports, for every statement of tree, whether it ends
+// with ";" even when it is the last one (CommentLayout.Terminated): when
+// RequiresTerminator holds for it in dialect, and, when tree holds more than
+// one statement, for a MERGE in every dialect (see scriptTerminated). A
+// statement followed by an Oracle "/" execute line is marked only for
+// RequiresTerminator. It returns nil for a nil tree and when no statement
+// needs it, which avoids an allocation on the common path.
 func TerminatedStatements(tree *ast.AST, dialect string) []bool {
-	if tree == nil || (!isOracleDialect(dialect) && !isSQLServerTerminatorDialect(dialect)) {
+	if tree == nil {
+		return nil
+	}
+	script := len(tree.Statements) > 1
+	if !script && !isOracleDialect(dialect) && !isSQLServerTerminatorDialect(dialect) {
 		return nil
 	}
 	var out []bool
 	for i, stmt := range tree.Statements {
-		if !RequiresTerminator(stmt, dialect) {
+		slash := i < len(tree.ExecuteSlash) && tree.ExecuteSlash[i]
+		if !terminatedIn(stmt, dialect, script && !slash) {
 			continue
 		}
 		if out == nil {
@@ -74,17 +87,47 @@ func TerminatedStatements(tree *ast.AST, dialect string) []bool {
 	return out
 }
 
-// endsWithMerge reports whether text, a statement kept as written, ends with
-// a MERGE statement: a MERGE keyword comes after its last ";". A ";" after
-// any SQL Server statement is valid, so a false positive (a MERGE keyword
-// that does not start the last nested statement) only adds a harmless ";".
-func endsWithMerge(text string) bool {
+// terminatedIn reports whether stmt keeps its ";" as the last statement:
+// RequiresTerminator, or, when script is set (the output separates several
+// statements), scriptTerminated.
+func terminatedIn(stmt ast.Statement, dialect string, script bool) bool {
+	return RequiresTerminator(stmt, dialect) || (script && scriptTerminated(stmt, dialect))
+}
+
+// scriptTerminated reports whether stmt is a MERGE, or a statement kept as
+// written that ends with one, in any dialect. In output that separates
+// several statements, such a statement keeps its ";" also when it is the
+// last one: the output is a script, and a script may be run on SQL Server,
+// which rejects a MERGE without it (error 10713), while every engine that
+// has MERGE accepts the ";" (PostgreSQL, Oracle in SQL*Plus or SQLcl,
+// Snowflake, BigQuery, Redshift). A single statement is not a script and
+// keeps the usual rule outside SQL Server: Oracle drivers reject a ";" after
+// a plain SQL statement.
+func scriptTerminated(stmt ast.Statement, dialect string) bool {
+	switch s := stmt.(type) {
+	case *ast.MergeStatement:
+		return s != nil
+	case *ast.UtilityStatement:
+		return s != nil && endsWithMerge(s.Text, dialect)
+	}
+	return false
+}
+
+// endsWithMerge reports whether text, a statement kept as written in
+// dialect, ends with a MERGE statement: a MERGE keyword comes after its last
+// ";". The text is read with the dialect's lexical rules, so a MERGE inside
+// a string or a dollar-quoted body does not count. A ";" after any statement
+// of a script is valid, so a false positive (a MERGE keyword that does not
+// start the last nested statement) only adds a harmless ";".
+func endsWithMerge(text, dialect string) bool {
 	if !containsFold(text, "MERGE") {
 		return false // the common case: no tokenizing
 	}
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
-	tkz.SetDialect(keywords.DialectSQLServer)
+	if d, err := keywords.ResolveDialect(dialect); err == nil && d != "" {
+		tkz.SetDialect(d)
+	}
 	tokens, err := tkz.TokenizeString(text)
 	if err != nil {
 		return false
@@ -165,7 +208,13 @@ func isSQLServerTerminatorDialect(dialect string) bool {
 // terminator as the last statement (see RequiresTerminator) and part does
 // not end with one yet.
 func terminateLast(stmt ast.Statement, part, dialect string) string {
-	if part == "" || strings.HasSuffix(part, ";") || !RequiresTerminator(stmt, dialect) {
+	return terminateLastIn(stmt, part, dialect, false)
+}
+
+// terminateLastIn is terminateLast for the last statement of output that
+// separates several statements when script is set (see scriptTerminated).
+func terminateLastIn(stmt ast.Statement, part, dialect string, script bool) string {
+	if part == "" || strings.HasSuffix(part, ";") || !terminatedIn(stmt, dialect, script) {
 		return part
 	}
 	return part + ";"

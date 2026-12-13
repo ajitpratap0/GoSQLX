@@ -75,7 +75,9 @@ type CommentLayout struct {
 	Terminated []bool
 	// VerbatimLines writes every Verbatim statement at its source line
 	// layout (line breaks and indentation relative to its first line), also
-	// one without comments inside it, when tokens are given. Readable output
+	// one without comments inside it, when tokens are given. Verbatim
+	// statements are opaque text, which the formatter never re-flows: typed
+	// statements get the canonical layout, opaque text keeps its source one. Readable output
 	// sets it. Without it such a statement keeps its one-line rendering
 	// unless a comment inside it needs the source lines.
 	VerbatimLines bool

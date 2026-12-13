@@ -55,8 +55,9 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 		_, batch := stmt.(*ast.BatchSeparator)
 		add(stmts[i], tree.StatementStarts[i], tree.StatementEnds[i], batch, false)
 		_, verbatim[len(verbatim)-1] = stmt.(*ast.UtilityStatement)
-		terminated[len(terminated)-1] = RequiresTerminator(stmt, layout.Dialect)
-		if i < len(tree.ExecuteSlash) && tree.ExecuteSlash[i] {
+		slash := i < len(tree.ExecuteSlash) && tree.ExecuteSlash[i]
+		terminated[len(terminated)-1] = terminatedIn(stmt, layout.Dialect, len(tree.Statements) > 1 && !slash)
+		if slash {
 			pos := models.Location{}
 			if i < len(tree.ExecuteSlashPositions) {
 				pos = tree.ExecuteSlashPositions[i]

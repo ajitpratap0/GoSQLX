@@ -349,9 +349,16 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 		}
 
 		// ─── Top-level: look for openers and semicolons ───────────────────
-		if delim != "" && strings.HasPrefix(src[i:], delim) {
+		if delim != "" && strings.HasPrefix(src[i:], delim) && commentOpenerLen(src, i, p) <= len(delim) {
 			// MySQL client DELIMITER in force: only the custom delimiter
-			// terminates a statement; ';' is ordinary text.
+			// terminates a statement; ';' is ordinary text. The delimiter is
+			// matched at top level only, so a copy of it inside a string, a
+			// quoted identifier or a comment (executable comments included)
+			// is text. Where a comment opener starts with the delimiter
+			// (DELIMITER / before "/*", DELIMITER - before "-- ") the longer
+			// token is read, as any lexer would: the comment (#1049). Where
+			// both are the same text (DELIMITER #), the delimiter wins, as in
+			// the mysql client.
 			out = append(out, src[start:i])
 			i += len(delim)
 			start = i

@@ -612,8 +612,9 @@ procedural leaf) instead of being parsed into an AST:
 
 What this means in practice:
 
-- The statement is delimited correctly and survives `format` and `SQL()` unchanged
-  (formatting does not re-layout the body), but nothing inside it is parsed.
+- The statement is delimited correctly and survives `format` and `SQL()` unchanged,
+  but nothing inside it is parsed. By design, `format` keeps such a body's source
+  layout: typed statements get the canonical layout, opaque text is never re-flowed.
 - `gosqlx validate` exits 0 and reports how many statements were accepted but not
   fully checked, with their line numbers, instead of a plain "Valid SQL".
   `validate --strict` exits 1 for such input. JSON output adds

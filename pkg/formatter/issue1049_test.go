@@ -465,3 +465,73 @@ func TestIssue1049_ExecutableCommentStatementVerbatim(t *testing.T) {
 		}
 	}
 }
+
+// TestIssue1049_MergeTerminatorEveryDialect: a MERGE keeps its ";" in every
+// dialect whenever the output separates statements, also as the last
+// statement: generic output may be run on SQL Server, which requires it
+// (error 10713), and every engine with MERGE accepts it. A single MERGE
+// without AddSemicolon gets none outside SQL Server (Oracle drivers reject a
+// trailing ";" on a plain SQL statement), and a MERGE before an Oracle "/"
+// line gets none either (SQL*Plus would run it twice).
+func TestIssue1049_MergeTerminatorEveryDialect(t *testing.T) {
+	const merge = "MERGE INTO t USING s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET a = s.a;"
+	dialects := []string{"", "generic", "postgresql", "oracle", "snowflake", "bigquery", "redshift", "sqlserver"}
+	inputs := []string{
+		"SELECT 1;\n" + merge,
+		merge + "\n" + merge,
+		"-- note\nSELECT 1;\n" + merge + " -- done",
+		"SELECT 1; /* c */ " + merge,
+	}
+	for _, d := range dialects {
+		for _, in := range inputs {
+			for _, p := range formatPaths1049() {
+				t.Run(d+"/"+p.name, func(t *testing.T) {
+					out, err := p.format(in, d)
+					if err != nil {
+						t.Fatalf("format %q: %v", in, err)
+					}
+					checkInvariants1049(t, p, d, in, out)
+					if n, want := countMergeTerminators(t, out), strings.Count(in, "MERGE"); n != want {
+						t.Errorf("%d of %d MERGE statements end with ';'\ninput:\n%s\noutput:\n%s", n, want, in, out)
+					}
+				})
+			}
+		}
+	}
+	for _, d := range dialects {
+		tree, err := gosqlx.ParseWithDialect("SELECT 1;\n"+merge, keywords.SQLDialect(d))
+		if err != nil {
+			t.Fatalf("%q: %v", d, err)
+		}
+		for _, style := range []ast.FormatOptions{ast.CompactStyle(), ast.ReadableStyle()} {
+			style.Dialect = d
+			style.AddSemicolon = false
+			out, err := formatter.FormatASTChecked(tree, style)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix(out, "a = s.a;") {
+				t.Errorf("%q FormatASTChecked: the last MERGE has no ';':\n%s", d, out)
+			}
+		}
+		if got := formatter.TerminatedStatements(tree, d); len(got) != 2 || got[0] || !got[1] {
+			t.Errorf("%q TerminatedStatements = %v, want [false true]", d, got)
+		}
+		// One MERGE alone: only SQL Server needs the ";".
+		one, err := gosqlx.FormatWithDialect(merge, gosqlx.DefaultFormatOptions(), keywords.SQLDialect(d))
+		if want := d == "sqlserver"; err != nil || strings.HasSuffix(one, ";") != want {
+			t.Errorf("%q single MERGE: %q, %v; want trailing ';' = %v", d, one, err, want)
+		}
+	}
+	// Before an Oracle "/" line the MERGE keeps no ";".
+	const slash = "SELECT 1 FROM dual;\nMERGE INTO t USING s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET a = s.a\n/\nSELECT 2 FROM dual"
+	for _, p := range formatPaths1049() {
+		out, err := p.format(slash, "oracle")
+		if err != nil {
+			t.Fatalf("%s: %v", p.name, err)
+		}
+		if strings.Contains(out, "a = s.a;") || !strings.Contains(out, "/") {
+			t.Errorf("%s: MERGE before '/' must keep no ';':\n%s", p.name, out)
+		}
+	}
+}

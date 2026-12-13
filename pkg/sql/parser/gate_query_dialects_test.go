@@ -161,6 +161,15 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`INSERT INTO t x (a) VALUES (1)`, ".....O.....", "..........."},
 		{`WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n FROM c) CYCLE n RESTRICT SELECT * FROM c`, "...O.......", "..........."},
 		{`SELECT a FROM t GROUP BY a WITH ROLLUP`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		// WITH ... MERGE (#1049): PostgreSQL 15+ and SQL Server run it; Oracle
+		// 23ai rejects it (ORA-00928), MySQL, MariaDB, SQLite and ClickHouse
+		// have no MERGE, and PostgreSQL rejects WITH RECURSIVE before MERGE
+		// ("WITH RECURSIVE is not supported for MERGE statement").
+		{`WITH s AS (SELECT 1 AS id) MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET x = 1`, "OO..O......", "..........."},
+		{`WITH s AS (SELECT 1 AS id), u AS (SELECT id FROM s) MERGE t AS tgt USING u ON tgt.id = u.id WHEN MATCHED THEN DELETE`, "OO..O......", "..........."},
+		{`WITH s (id) AS (SELECT 1) MERGE INTO t USING s ON t.id = s.id WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id)`, "OO..O......", "..........."},
+		{`WITH RECURSIVE s (id) AS (SELECT 1) MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE`, "...........", "..........."},
+		{`WITH s AS (SELECT 1 AS id) MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET x = 1 RETURNING t.id`, "OO..O......", "..........."},
 	}
 	for _, tc := range cases {
 		if len(tc.want) != len(gateDialects) || len(tc.main) != len(gateDialects) {

@@ -166,7 +166,7 @@ func formatASTTokens(a *ast.AST, opts ast.FormatOptions, tokens []models.TokenWi
 			if i == len(a.Statements)-1 || isBatchSeparator(a.Statements[i+1]) {
 				// The separator below terminates every other statement; the
 				// last one and the one before a GO line get none from it.
-				part = terminateLast(stmt, part, opts.Dialect)
+				part = terminateLastIn(stmt, part, opts.Dialect, len(a.Statements) > 1)
 			}
 		}
 		parts = append(parts, part)
@@ -935,6 +935,11 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 	}
 	f := newNodeFormatter(opts)
 	sb := f.sb
+
+	if m.With != nil {
+		sb.WriteString(renderWith(m.With, f))
+		sb.WriteString(f.clauseSep())
+	}
 
 	sb.WriteString(f.kw("MERGE INTO"))
 	sb.WriteString(" ")

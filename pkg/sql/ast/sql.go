@@ -1969,6 +1969,10 @@ func (m *MergeStatement) SQL() string {
 	}
 	sb := getBuf()
 	defer putBuf(sb)
+	if m.With != nil {
+		m.With.writeSQL(sb)
+		sb.WriteByte(' ')
+	}
 	sb.WriteString("MERGE INTO ")
 	sb.WriteString(tableRefSQL(&m.TargetTable))
 	if m.TargetAlias != "" {

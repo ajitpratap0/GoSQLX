@@ -70,20 +70,20 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 	entries = append(entries, gated(portableStep(to)), plain(AutoIncrementTo(to)))
 	switch to {
 	case keywords.DialectMySQL, keywords.DialectMariaDB:
-		entries = append(entries, gated(iLikeStep))
+		entries = append(entries, gated(iLikeStepFor(to)))
 		if from != keywords.DialectMySQL && from != keywords.DialectMariaDB {
-			entries = append(entries, gated(valuesFunctionStep))
+			entries = append(entries, gated(valuesFunctionStep(to)))
 		}
 		if to == keywords.DialectMySQL {
 			entries = append(entries, gated(valuesStep))
 		}
 	case keywords.DialectSQLite:
-		entries = append(entries, gated(iLikeStep), plain(StartTransactionToBegin(to)), gated(typedFuncStep))
+		entries = append(entries, gated(iLikeStepFor(to)), plain(StartTransactionToBegin(to)), gated(typedFuncStep))
 	case keywords.DialectOracle:
-		entries = append(entries, gated(iLikeStep), gated(boolStep(to)))
+		entries = append(entries, gated(iLikeStepFor(to)), gated(boolStep(to)))
 	case keywords.DialectSQLServer:
 		entries = append(entries,
-			gated(iLikeStep),
+			gated(iLikeStepFor(to)),
 			plain(StartTransactionToBegin(to)),
 			gated(typedCastStep),
 			gated(extractStep),

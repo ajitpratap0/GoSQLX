@@ -57,8 +57,13 @@ type UnsupportedConstructError struct {
 	Output bool
 	// Hint suggests an alternative, when there is one.
 	Hint string
-	// Cause is the target parser error for an Output failure.
+	// Cause is the target parser error for an Output failure, or the error
+	// a rewrite rule returned.
 	Cause error
+	// Reason, when set, is the complete refusal sentence of a rewrite rule
+	// (it names the construct and the target); Error writes it in place of
+	// the generic "... is not supported in ..." sentence.
+	Reason string
 }
 
 // Error implements error.
@@ -68,6 +73,11 @@ func (e *UnsupportedConstructError) Error() string {
 		fmt.Fprintf(&b, "the rendered SQL is not valid %s: %s", e.Target, e.Construct)
 		if e.Pos.Line > 0 {
 			fmt.Fprintf(&b, " (output line %d, column %d)", e.Pos.Line, e.Pos.Column)
+		}
+	} else if e.Reason != "" {
+		b.WriteString(e.Reason)
+		if e.Pos.Line > 0 {
+			fmt.Fprintf(&b, " (line %d, column %d)", e.Pos.Line, e.Pos.Column)
 		}
 	} else {
 		fmt.Fprintf(&b, "%s is not supported in %s and has no safe equivalent", e.Construct, e.Target)
@@ -595,6 +605,17 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			if r.ForSystemTime != nil {
 				w.require(hzSystemTime, pos)
 			}
+			if m := r.Modifiers; m != nil {
+				// FROM t * (PostgreSQL: include descendant tables) and FOR
+				// PATH (SQL Server graph) belong to one engine each.
+				if m.InheritStar && w.to != dPostgres {
+					w.found = append(w.found, &UnsupportedConstructError{Construct: "PostgreSQL FROM t * (descendant tables)", Pos: pos, Target: w.to,
+						Hint: "list the tables, or drop the * if the table has no children"})
+				}
+				if m.ForPath && w.to != dSQLServer {
+					w.found = append(w.found, &UnsupportedConstructError{Construct: "SQL Server graph FOR PATH", Pos: pos, Target: w.to})
+				}
+			}
 		}
 	case orderByType:
 		if o := addr[ast.OrderByExpression](v); o != nil && o.WithFill != nil {
@@ -748,6 +769,14 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {
+	if in := x.Into; in != nil && (in.Kind == ast.SelectIntoOutfile || in.Kind == ast.SelectIntoDumpfile) &&
+		w.from != w.to && !(mysqlFamily(w.from) && mysqlFamily(w.to)) {
+		// MySQL and MariaDB write the file on the server with FIELDS/LINES
+		// options; ClickHouse writes it on the client with a FORMAT. Only
+		// the MySQL family shares the meaning.
+		w.found = append(w.found, &UnsupportedConstructError{Construct: "INTO " + in.Kind, Pos: pos, Target: w.to,
+			Hint: "file export is engine-specific"})
+	}
 	if x.OrderSiblings {
 		w.require(hzSiblings, pos)
 	}

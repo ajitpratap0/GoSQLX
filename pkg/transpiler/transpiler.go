@@ -47,6 +47,7 @@
 package transpiler
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -103,13 +104,17 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if to != keywords.DialectSQLServer {
 		for _, stmt := range tree.Statements {
 			if _, ok := stmt.(*ast.BatchSeparator); ok {
-				return "", fmt.Errorf("rewrite: SQL Server GO batch scopes are not supported in %s", to)
+				return "", fmt.Errorf("rewrite: %w", &UnsupportedConstructError{
+					Construct: "SQL Server GO batch separator",
+					Target:    to,
+					Reason:    fmt.Sprintf("SQL Server GO batch scopes are not supported in %s", to),
+				})
 			}
 		}
 	}
 
 	if err := checkSourceTypes(tree, sql, from, to); err != nil {
-		return "", fmt.Errorf("rewrite: %w", err)
+		return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 	}
 
 	// Oracle WITH FUNCTION / PROCEDURE declarations are PL/SQL text kept
@@ -137,17 +142,17 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	for _, stmt := range tree.Statements {
 		if checkPredicates {
 			if err := checkEnginePredicates(stmt, from, to); err != nil {
-				return "", fmt.Errorf("rewrite: %w", err)
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}
 		// Source-side semantic rewrites see the tree exactly as parsed, so they
 		// run before any rule re-quotes or retargets it (see hazards.go).
 		if err := translateSource(stmt, from, to); err != nil {
-			return "", fmt.Errorf("rewrite: %w", err)
+			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 		}
 		for _, rule := range rules {
 			if err := rule(stmt); err != nil {
-				return "", fmt.Errorf("rewrite: %w", err)
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}
 		// RetargetOperators acts on ops spellings, $ money, { objects and U& escapes.
@@ -162,13 +167,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// src.forms flags the engine-specific expression forms (hasEngineFormWord).
 		if !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) {
 			if err := retargetOperators(stmt, from, to); err != nil {
-				return "", fmt.Errorf("rewrite: %w", err)
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}
 		// Constructs the target cannot represent fail here, after the rules had
 		// their chance to rewrite them, instead of being emitted (hazards.go).
 		if err := checkTarget(stmt, from, to); err != nil {
-			return "", fmt.Errorf("rewrite: %w", err)
+			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 		}
 		// requoteDataType (ast/data_type_quotes.go) is the identity without
 		// ", ` or [. The parser inserts these only from quoted type tokens
@@ -185,7 +190,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if !prefilter || src.quote || src.nonASCII {
 		for _, stmt := range tree.Statements {
 			if err := retargetStringLiterals(stmt, to); err != nil {
-				return "", fmt.Errorf("rewrite: %w", err)
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}
 	}
@@ -207,6 +212,18 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 	}
 	return out, nil
+}
+
+// refusal returns err as an *UnsupportedConstructError for target to, the one
+// error type of every transpile refusal. An error that already is one (or
+// wraps one) is returned unchanged; any other rewrite error keeps its text as
+// the Reason and stays reachable through Unwrap.
+func refusal(err error, to keywords.SQLDialect) error {
+	var uc *UnsupportedConstructError
+	if errors.As(err, &uc) {
+		return err
+	}
+	return &UnsupportedConstructError{Construct: err.Error(), Target: to, Reason: err.Error(), Cause: err}
 }
 
 // sourceFeatures records possible source constructs; ops indicates an operator,

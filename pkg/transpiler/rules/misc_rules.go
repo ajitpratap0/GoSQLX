@@ -132,19 +132,21 @@ var valuesStep = step{pred: isValues, apply: func(stmt ast.Statement) error {
 // a row-constructor query in an IN subquery is not checked against the
 // engines, so it fails closed as well. A MySQL or MariaDB source writes the
 // function on purpose and is not affected.
-var valuesFunctionStep = step{
-	pred: func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.FunctionCall:
-			return x != nil && strings.EqualFold(x.Name, "VALUES")
-		case *ast.InExpression:
-			return x != nil && isValuesQuery(x.Subquery)
-		}
-		return false
-	},
-	apply: func(stmt ast.Statement) error {
-		return fmt.Errorf("a VALUES list inside IN (...) cannot be transpiled to MySQL or MariaDB: use IN (SELECT ...) or a value list")
-	},
+func valuesFunctionStep(to keywords.SQLDialect) step {
+	return step{
+		pred: func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.FunctionCall:
+				return x != nil && strings.EqualFold(x.Name, "VALUES")
+			case *ast.InExpression:
+				return x != nil && isValuesQuery(x.Subquery)
+			}
+			return false
+		},
+		apply: func(stmt ast.Statement) error {
+			return fmt.Errorf("a VALUES list inside IN (...) cannot be transpiled to %s: use IN (SELECT ...) or a value list", to)
+		},
+	}
 }
 
 // isValuesQuery reports whether q is a VALUES query, alone or as the first

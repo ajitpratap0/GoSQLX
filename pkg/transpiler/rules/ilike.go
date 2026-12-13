@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // ILikeToLower rewrites ILIKE to the LOWER(a) LIKE LOWER(b) pair for targets
@@ -36,19 +37,29 @@ import (
 // folds; MySQL's default case-insensitive collations already ignore case.
 func ILikeToLower(stmt ast.Statement) error { return iLikeStep.rule(stmt) }
 
-var iLikeStep = exprStep(isILike, func(e ast.Expression) (ast.Expression, error) {
-	bin, ok := e.(*ast.BinaryExpression)
-	if !ok || bin == nil || !isILikeOperator(bin.Operator) {
-		return e, nil
-	}
-	if !strings.EqualFold(bin.Operator, "ILIKE") {
-		return nil, fmt.Errorf("%s cannot be transpiled to a target without ILIKE", strings.ToUpper(bin.Operator))
-	}
-	bin.Operator = "LIKE"
-	bin.Left = &ast.FunctionCall{Name: "LOWER", Arguments: []ast.Expression{bin.Left}}
-	bin.Right = &ast.FunctionCall{Name: "LOWER", Arguments: []ast.Expression{bin.Right}}
-	return bin, nil
-})
+var iLikeStep = iLikeStepFor("")
+
+// iLikeStepFor is the ILIKE rewrite for target to; its refusal of ILIKE ANY
+// and ILIKE ALL names the target ("" means any target without ILIKE).
+func iLikeStepFor(to keywords.SQLDialect) step {
+	return exprStep(isILike, func(e ast.Expression) (ast.Expression, error) {
+		bin, ok := e.(*ast.BinaryExpression)
+		if !ok || bin == nil || !isILikeOperator(bin.Operator) {
+			return e, nil
+		}
+		if !strings.EqualFold(bin.Operator, "ILIKE") {
+			target := string(to)
+			if target == "" {
+				target = "a target without ILIKE"
+			}
+			return nil, fmt.Errorf("%s cannot be transpiled to %s", strings.ToUpper(bin.Operator), target)
+		}
+		bin.Operator = "LIKE"
+		bin.Left = &ast.FunctionCall{Name: "LOWER", Arguments: []ast.Expression{bin.Left}}
+		bin.Right = &ast.FunctionCall{Name: "LOWER", Arguments: []ast.Expression{bin.Right}}
+		return bin, nil
+	})
+}
 
 func isILike(n ast.Node) bool {
 	bin, ok := n.(*ast.BinaryExpression)

@@ -5,4 +5,5 @@
   - Oracle table options `COMPRESS` and `NOCOMPRESS` outside Oracle.
   - View `WITH CHECK OPTION` to SQLite and ClickHouse; `WITH LOCAL CHECK OPTION` and `WITH CASCADED CHECK OPTION` also to Oracle and SQL Server.
   - `x IN (VALUES (1), (2))` to Oracle (ORA-63813) and SQL Server. Both accept `x IN (SELECT v FROM (VALUES (1), (2)) AS x (v))`.
-  - Of the golden transpile cells, 24 change: 36 statements that used to be printed now fail, and 2 failures name the index kind instead of the re-parse error.
+  - `GROUP BY ALL` to Oracle, which has it only from 23ai; the supported Oracle target is 19c, as for `QUALIFY`. It is kept for Snowflake and ClickHouse. To PostgreSQL, MySQL, MariaDB, SQL Server and SQLite it already failed the target re-parse before this release (v1.18.2 printed it), and the error now names `GROUP BY ALL`. Not checked on a live 19c engine. The Oracle parser still accepts it, and Oracle to Oracle is printed unchanged.
+  - Of the golden transpile cells, 24 change: 36 statements that used to be printed now fail, and 2 failures name the index kind instead of the re-parse error. For `GROUP BY ALL` 12 more cells change: 2 statements to Oracle now fail, and 10 failures name the construct instead of the re-parse error.

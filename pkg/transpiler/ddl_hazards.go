@@ -39,7 +39,8 @@ var (
 	// IN (VALUES ...) is ORA-63813 on Oracle 23ai and a syntax error in SQL
 	// Server; both accept the derived-table form of the hint. MySQL and
 	// MariaDB parse it, but rules.valuesFunctionStep refuses it for them
-	// first (the function VALUES() reads differently there).
+	// first (the function VALUES() reads differently there). MariaDB 11.8
+	// runs the row-list form; that step still fails closed for it.
 	hzInValues = &hazard{name: "VALUES list inside IN (...)",
 		accepts: []keywords.SQLDialect{dPostgres, dSQLite, dClickHouse, dMySQL, dMariaDB},
 		hint:    "use IN (SELECT v FROM (VALUES ...) AS x (v))", manual: true}

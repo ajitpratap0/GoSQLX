@@ -100,6 +100,10 @@ func TestTranspileRefusesParityBoundForms(t *testing.T) {
 		{"SELECT c FROM t WHERE c IN (VALUES (1), (2))", pg, ora, "VALUES"},
 		{"SELECT c FROM t WHERE c IN (VALUES (1), (2))", pg, ms, "VALUES"},
 		{"SELECT c FROM t WHERE c NOT IN (VALUES (1), (2))", sl, ora, "VALUES"},
+		// GROUP BY ALL needs Oracle 23ai; the supported Oracle target is 19c,
+		// as for QUALIFY. The Oracle parser still accepts it (23ai grammar).
+		{"SELECT a, COUNT(*) FROM t GROUP BY ALL", sf, ora, "GROUP BY ALL"},
+		{"SELECT a, COUNT(*) FROM t GROUP BY ALL", ch, ora, "GROUP BY ALL"},
 	}
 	for _, tc := range refused {
 		out, err := Transpile(tc.sql, tc.from, tc.to)
@@ -154,8 +158,11 @@ func TestTranspileKeepsEngineAcceptedForms(t *testing.T) {
 		{"CREATE VIEW v AS SELECT c FROM t WITH CASCADED CHECK OPTION", my, pg, "CREATE VIEW v AS SELECT c FROM t WITH CASCADED CHECK OPTION"},
 		{"SELECT c FROM t WHERE c IN (VALUES (1), (2))", pg, sl, "SELECT c FROM t WHERE c IN (VALUES (1), (2))"},
 		{"SELECT c FROM t WHERE c IN (VALUES (1), (2))", pg, ch, "SELECT c FROM t WHERE c IN (VALUES (1), (2))"},
+		{"SELECT a, COUNT(*) FROM t GROUP BY ALL", sf, ch, "SELECT a, COUNT(*) FROM t GROUP BY ALL"},
+		{"SELECT a, COUNT(*) FROM t GROUP BY ALL", ch, sf, "SELECT a, COUNT(*) FROM t GROUP BY ALL"},
 		// The source dialect itself is never refused.
 		{"ALTER TABLE t SET UNUSED COLUMN c", ora, ora, "ALTER TABLE t SET UNUSED COLUMN c"},
+		{"SELECT a, COUNT(*) FROM t GROUP BY ALL", ora, ora, "SELECT a, COUNT(*) FROM t GROUP BY ALL"},
 		// Snowflake has no live engine here (#1044): its output is unchanged.
 		{"ALTER TABLE t SET UNUSED COLUMN c", ora, sf, "ALTER TABLE t SET UNUSED COLUMN c"},
 	}

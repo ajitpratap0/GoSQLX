@@ -178,6 +178,10 @@ var (
 	hzWithRollup = &hazard{name: "GROUP BY ... WITH ROLLUP", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer, dClickHouse}, hint: "use GROUP BY ROLLUP(...)", manual: true}
 	hzWithCube   = &hazard{name: "GROUP BY ... WITH CUBE", accepts: []keywords.SQLDialect{dSQLServer, dClickHouse}, hint: "use GROUP BY CUBE(...)", manual: true}
 	hzWithTotals = &hazard{name: "ClickHouse GROUP BY ... WITH TOTALS", accepts: []keywords.SQLDialect{dClickHouse}}
+	// GROUP BY ALL: Oracle stays refused for the same reason as QUALIFY
+	// (the supported Oracle target is 19c; GROUP BY ALL needs 23ai). The
+	// other checked engines have no such form (#1041).
+	hzGroupByAll = &hazard{name: "GROUP BY ALL", accepts: []keywords.SQLDialect{dSnowflake, dClickHouse}, hint: "list the grouping expressions", manual: true}
 )
 
 // insertModifiers maps an INSERT/UPDATE/DELETE modifier keyword to its hazard.
@@ -955,6 +959,9 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {
+	if x.GroupByModifiers.All {
+		w.require(hzGroupByAll, pos)
+	}
 	if x.GroupByModifiers.WithRollup {
 		w.require(hzWithRollup, pos)
 	}

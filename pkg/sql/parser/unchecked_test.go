@@ -42,6 +42,12 @@ func TestUncheckedStatementsFromParser(t *testing.T) {
 		{"PL/SQL anonymous block", "oracle", "BEGIN SELECT 1 INTO x FROM dual DBMS_OUTPUT.PUT_LINE('x'); END;", []string{"BEGIN"}},
 		{"PL/SQL DECLARE block", "oracle", "DECLARE x NUMBER; BEGIN x := 1; END;", []string{"DECLARE"}},
 		{"ordinary select in oracle", "oracle", "SELECT 1 FROM dual", nil},
+		// WITH FUNCTION / PROCEDURE declarations are kept as verbatim text
+		// and not parsed (#1051); the query after them is parsed.
+		{"Oracle WITH FUNCTION", "oracle", "WITH FUNCTION f(x NUMBER) RETURN NUMBER IS BEGIN RETURN x*2; END; SELECT f(1) FROM dual", []string{"WITH FUNCTION"}},
+		{"Oracle WITH PROCEDURE", "oracle", "WITH PROCEDURE p IS BEGIN NULL; END; SELECT 1 FROM dual", []string{"WITH PROCEDURE"}},
+		{"Oracle WITH PROCEDURE then FUNCTION is one clause", "oracle", "WITH PROCEDURE p IS BEGIN NULL; END; FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; c AS (SELECT f() v FROM dual) SELECT v FROM c", []string{"WITH PROCEDURE"}},
+		{"Oracle CTE named function is not procedural", "oracle", "WITH function AS (SELECT 1 a FROM dual) SELECT a FROM function", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,5 +72,30 @@ func TestUncheckedStatementsFromParser(t *testing.T) {
 				t.Errorf("unchecked kinds = %v, want %v", kinds, tc.kinds)
 			}
 		})
+	}
+}
+
+// TestUncheckedWithFunctionPosition pins the reported position of Oracle WITH
+// FUNCTION declarations: the WITH keyword that opens them (#1051).
+func TestUncheckedWithFunctionPosition(t *testing.T) {
+	sql := "SELECT 1 FROM dual;\nWITH\n  FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;\nSELECT f() FROM dual"
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	tkz.SetDialect(keywords.DialectOracle)
+	tokens, err := tkz.TokenizeString(sql)
+	if err != nil {
+		t.Fatalf("tokenize: %v", err)
+	}
+	tree, err := parser.NewParser(parser.WithDialect("oracle")).ParseFromModelTokens(tokens)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	defer ast.ReleaseAST(tree)
+	got := tree.UncheckedStatements()
+	if len(got) != 1 {
+		t.Fatalf("unchecked = %+v, want one entry", got)
+	}
+	if u := got[0]; u.Index != 1 || u.Kind != "WITH FUNCTION" || u.Pos.Line != 2 || u.Pos.Column != 1 {
+		t.Errorf("unchecked = %+v, want index 1, kind WITH FUNCTION at 2:1", u)
 	}
 }

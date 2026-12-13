@@ -42,13 +42,17 @@ var ValidOutputFormats = []string{OutputFormatText, OutputFormatJSON, OutputForm
 // This includes both local flags and parent persistent flags.
 func trackChangedFlags(cmd *cobra.Command) map[string]bool {
 	flagsChanged := make(map[string]bool)
-	cmd.Flags().Visit(func(f *pflag.Flag) {
-		flagsChanged[f.Name] = true
-	})
-	if cmd.Parent() != nil && cmd.Parent().PersistentFlags() != nil {
-		cmd.Parent().PersistentFlags().Visit(func(f *pflag.Flag) {
+	// f.Changed, not Visit: Visit lists every flag ever set on the FlagSet,
+	// so a reused command (tests run several in one process) would report
+	// flags of an earlier run as set.
+	mark := func(f *pflag.Flag) {
+		if f.Changed {
 			flagsChanged[f.Name] = true
-		})
+		}
+	}
+	cmd.Flags().VisitAll(mark)
+	if cmd.Parent() != nil && cmd.Parent().PersistentFlags() != nil {
+		cmd.Parent().PersistentFlags().VisitAll(mark)
 	}
 	return flagsChanged
 }

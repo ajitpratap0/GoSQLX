@@ -232,9 +232,9 @@ func TestInputValidation(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:    "empty content",
+			name:    "empty content is valid (no statements, #1051)",
 			content: []byte(""),
-			wantErr: true,
+			wantErr: false,
 		},
 		{
 			name:    "binary data",

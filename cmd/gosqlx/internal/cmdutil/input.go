@@ -58,10 +58,8 @@ type InputResult struct {
 // DetectAndReadInput robustly detects whether input is a file path or direct SQL
 // and returns the SQL content with proper validation and security limits.
 func DetectAndReadInput(input string) (*InputResult, error) {
-	if input == "" {
-		return nil, fmt.Errorf("empty input provided")
-	}
-
+	// Blank input is inline SQL with no statements, like an empty file or
+	// stdin; os.Stat("") fails, so it is never read as a path.
 	input = strings.TrimSpace(input)
 
 	_, statErr := os.Stat(input)
@@ -130,9 +128,10 @@ func LooksLikePath(input string) bool {
 }
 
 // LooksLikeSQL reports whether input is inline SQL rather than a file path.
-// It is the inverse of LooksLikePath for non-empty input.
+// It is the inverse of LooksLikePath: blank input is inline SQL with no
+// statements, so `gosqlx validate ""` gets the verdict of an empty file.
 func LooksLikeSQL(input string) bool {
-	return strings.TrimSpace(input) != "" && !LooksLikePath(input)
+	return !LooksLikePath(input)
 }
 
 // ExpandFileArgs expands file arguments, handling directories and wildcards.
@@ -212,10 +211,6 @@ func ReadFromStdin() ([]byte, error) {
 		return nil, fmt.Errorf("stdin input too large: exceeds %d bytes limit", MaxStdinSize)
 	}
 
-	if len(content) == 0 {
-		return nil, fmt.Errorf("stdin is empty")
-	}
-
 	return content, nil
 }
 
@@ -266,10 +261,7 @@ func IsBrokenPipe(err error) bool {
 
 // ValidateStdinInput validates stdin content for security.
 func ValidateStdinInput(content []byte) error {
-	if len(content) == 0 {
-		return fmt.Errorf("empty input")
-	}
-
+	// Empty input is valid: it holds no statements, like an empty file.
 	if len(content) > MaxStdinSize {
 		return fmt.Errorf("input too large: %d bytes (max %d)", len(content), MaxStdinSize)
 	}

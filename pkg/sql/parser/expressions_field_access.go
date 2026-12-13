@@ -289,8 +289,8 @@ func (p *Parser) isOracleMethodCall(expr ast.Expression) bool {
 // static member call on the type named by left: geography::Point(1, 2, 4326).
 // SQL Server has no :: cast, so the call form is a member of a CLR type; a
 // member that is a built-in type name followed by '(' stays a cast. left must
-// look like a CLR type (staticMemberReceiver): on a plain column, x::Foo(1, 2)
-// keeps v1.18's cast reading.
+// name a CLR type (staticMemberReceiver): on a column, bare, bracketed or
+// qualified (x, [x], t.x), x::Foo(1, 2) keeps v1.18's cast reading.
 func (p *Parser) isStaticMemberCall(left ast.Expression) bool {
 	if !p.IsSQLServer() {
 		return false

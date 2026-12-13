@@ -15,7 +15,15 @@ import (
 func TestNeedsTextAnalysis(t *testing.T) {
 	patternsOnce.Do(initPatterns)
 	need := []string{
-		"SELECT 1; SELECT 2",
+		"SELECT 1; DROP TABLE x",
+		"SELECT 1;\n\tdelete FROM t",
+		"SELECT 1; SELECT SYSTEM$WHITELIST()",
+		"SELECT 1; SELECT * INTO OUTFILE '/tmp/x' FROM t",
+		"SELECT 1; WITH d AS (DELETE FROM t) SELECT 1",
+		"SELECT 1; CREATE ROLE r",
+		"SELECT 1; \"drop\" t",
+		"SELECT 1; DELIMITER //",
+		"SELECT 1; ſelect 1",
 		"SELECT * FROM u -- c",
 		"SELECT * FROM u /* c */",
 		"SELECT * FROM u # c",
@@ -61,6 +69,9 @@ func TestNeedsTextAnalysis(t *testing.T) {
 		"SELECT * FROM t WHERE name LIKE ? AND x IS NULL",
 		"SELECT count(*) FROM records WHERE author = 'x'",
 		"SELECT a / b FROM t",
+		"SELECT 1; SELECT 2",
+		"SELECT 1;\nSELECT update_count FROM t;",
+		"SELECT 1;(SELECT 2); 3",
 	}
 	for _, sql := range skip {
 		if needsTextAnalysis(sql, literalMatcher.scan(sql)) {
@@ -79,6 +90,8 @@ func TestTextShortcutsEquivalence(t *testing.T) {
 		"--", "-- ", "#", "\\", "'", "\"", "`", "[", "]", "(", ")", ";", "$", "@", ":", "?",
 		"UNION", "SELECT ", " FROM t ", "url", "ord", "ascii", "sleep", "pg_read_file",
 		"TRUE", "NULL", "IS", "ſ", ".", "||", "DELETE", "BEGIN", "END", "x", "N'", "E'",
+		"DROP", "drop ", "CREATE ", "ROLE", "WITH ", "INTO ", "OUTFILE", "system$x", "DELIMITER",
+		"; SELECT ", ";\n", "update_count",
 	}
 	cases := 100000
 	if testing.Short() || raceEnabled {
@@ -138,5 +151,21 @@ func TestScanSQLOneLineAllocs(t *testing.T) {
 		if n := testing.AllocsPerRun(50, func() { s.ScanSQL(sql) }); n > 1 {
 			t.Errorf("ScanSQL(%q): %v allocations, want 1", sql, n)
 		}
+	}
+}
+
+// A long stacked script of plain queries is gated by the byte scan
+// (stackedMayMatch) and is not lexed: it allocates only the result.
+func TestScanSQLStackedScriptAllocs(t *testing.T) {
+	if raceEnabled {
+		t.Skip("allocation counts differ under the race detector")
+	}
+	s := NewScanner()
+	sql := strings.Repeat("SELECT 1234567;\n", 4096) + "SELECT update_count FROM t"
+	if n := testing.AllocsPerRun(20, func() { s.ScanSQL(sql) }); n > 1 {
+		t.Errorf("ScanSQL(stacked script): %v allocations, want 1", n)
+	}
+	if r := s.ScanSQL(sql + ";\nDROP TABLE t"); r.CriticalCount == 0 {
+		t.Errorf("stacked DROP after a long script not reported: %+v", r.Findings)
 	}
 }

@@ -109,26 +109,22 @@ var selectListEnd = map[string]bool{
 // ends at the first FROM/INTO/... or ";" token, not at a line that happens to
 // begin with one. Only a column that starts its own line, outside any
 // parentheses, counts as a column line.
+//
+// The AST is consulted only for a SELECT whose list spans two or more column
+// lines, the only lists that can be misaligned, so most queries are checked
+// from the tokens alone.
 func (r *ColumnAlignmentRule) checkTokens(ctx *linter.Context) []linter.Violation {
 	violations := []linter.Violation{}
-	selects := make(map[models.Location]bool)
-	for _, n := range ctx.Nodes() {
-		if sel, ok := n.(*ast.SelectStatement); ok && sel.Pos.Line > 0 {
-			selects[sel.Pos] = true
-		}
-	}
+	var selects map[models.Location]bool // built on the first multi-line list
+	var indents, lines, cols []int       // reused for every list
 	toks := ctx.Tokens
 	for i := range toks {
 		if toks[i].Token.Type != models.TokenTypeSelect {
 			continue
 		}
-		// A parenthesised statement "(SELECT ...)" records the "(" position.
-		if !selects[toks[i].Start] && !(i > 0 && toks[i-1].Token.Type == models.TokenTypeLParen && selects[toks[i-1].Start]) {
-			continue
-		}
 		selectLine := toks[i].Start.Line
 		line := ctx.GetLine(selectLine)
-		var indents, lines, cols []int
+		indents, lines, cols = indents[:0], lines[:0], cols[:0]
 
 		depth := 0
 		prevEnd := selectLine
@@ -138,7 +134,7 @@ func (r *ColumnAlignmentRule) checkTokens(ctx *linter.Context) []linter.Violatio
 			switch {
 			case t.Token.Type == models.TokenTypeEOF, t.Token.Type == models.TokenTypeSemicolon:
 				break list
-			case depth == 0 && t.Token.Type.IsKeyword() && selectListEnd[strings.ToUpper(t.Token.Value)]:
+			case depth == 0 && t.Token.Type.IsKeyword() && endsSelectList(t.Token.Value):
 				break list
 			case t.Token.Type == models.TokenTypeRParen && depth == 0:
 				break list // end of the enclosing subquery
@@ -167,11 +163,50 @@ func (r *ColumnAlignmentRule) checkTokens(ctx *linter.Context) []linter.Violatio
 				prevEnd = t.End.Line
 			}
 		}
-		if len(indents) > 1 {
-			violations = append(violations, r.checkColumnAlignment(indents, lines, cols, selectLine, ctx)...)
+		if len(indents) < 2 {
+			continue
 		}
+		if selects == nil {
+			selects = querySelects(ctx)
+		}
+		// A parenthesised statement "(SELECT ...)" records the "(" position.
+		if !selects[toks[i].Start] && !(i > 0 && toks[i-1].Token.Type == models.TokenTypeLParen && selects[toks[i-1].Start]) {
+			continue
+		}
+		violations = append(violations, r.checkColumnAlignment(indents, lines, cols, selectLine, ctx)...)
 	}
 	return violations
+}
+
+// querySelects returns the positions of the SELECT statements of ctx.AST.
+func querySelects(ctx *linter.Context) map[models.Location]bool {
+	selects := make(map[models.Location]bool)
+	for _, n := range ctx.Nodes() {
+		if sel, ok := n.(*ast.SelectStatement); ok && sel.Pos.Line > 0 {
+			selects[sel.Pos] = true
+		}
+	}
+	return selects
+}
+
+// endsSelectList reports selectListEnd[strings.ToUpper(word)] without
+// allocating for ASCII words.
+func endsSelectList(word string) bool {
+	var buf [16]byte
+	if len(word) > len(buf) {
+		return selectListEnd[strings.ToUpper(word)]
+	}
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		if c >= 0x80 {
+			return selectListEnd[strings.ToUpper(word)]
+		}
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	return selectListEnd[string(buf[:len(word)])]
 }
 
 // checkLines is the text-only variant used when the SQL has no AST (it does

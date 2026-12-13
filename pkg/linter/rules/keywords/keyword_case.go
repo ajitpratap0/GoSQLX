@@ -15,7 +15,6 @@
 package keywords
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
@@ -216,21 +215,84 @@ const maxKeywordLen = 16
 // lookup does not allocate; words containing non-ASCII bytes are never keywords
 // (Unicode case folding would map e.g. U+017F to S).
 func isSQLKeyword(word string) bool {
+	_, ok := keywordUpper(word)
+	return ok
+}
+
+// sqlKeywordNames maps each keyword of sqlKeywords to itself, so a lookup
+// returns the upper-case spelling without allocating it.
+var sqlKeywordNames = func() map[string]string {
+	m := make(map[string]string, len(sqlKeywords))
+	for k := range sqlKeywords {
+		m[k] = k
+	}
+	return m
+}()
+
+// keywordUpper returns the upper-case spelling of word when word, compared
+// case-insensitively, is in sqlKeywords (see isSQLKeyword). It does not
+// allocate.
+func keywordUpper(word string) (string, bool) {
 	var buf [maxKeywordLen]byte
 	if len(word) > maxKeywordLen {
-		return false
+		return "", false
 	}
 	for i := 0; i < len(word); i++ {
 		c := word[i]
 		if c >= 0x80 {
-			return false
+			return "", false
 		}
 		if c >= 'a' && c <= 'z' {
 			c -= 'a' - 'A'
 		}
 		buf[i] = c
 	}
-	return sqlKeywords[string(buf[:len(word)])]
+	up, ok := sqlKeywordNames[string(buf[:len(word)])]
+	return up, ok
+}
+
+// maxLookupLen bounds the ASCII words upperLookup folds on the stack; it is
+// longer than every key of the word tables it is used with.
+const maxLookupLen = 24
+
+// upperLookup returns m[strings.ToUpper(s)] without allocating for ASCII s.
+func upperLookup(m map[string]bool, s string) bool {
+	var buf [maxLookupLen]byte
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return m[strings.ToUpper(s)]
+		}
+	}
+	if len(s) > maxLookupLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	return m[string(buf[:len(s)])]
+}
+
+// hasSuffixFoldBY reports strings.HasSuffix(strings.ToUpper(s), "BY") without
+// allocating for ASCII s.
+func hasSuffixFoldBY(s string) bool {
+	if !isASCIIWord(s) {
+		return strings.HasSuffix(strings.ToUpper(s), "BY")
+	}
+	n := len(s)
+	return n >= 2 && s[n-2]|0x20 == 'b' && s[n-1]|0x20 == 'y'
+}
+
+func isASCIIWord(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // IsKeywordWord reports whether word, compared case-insensitively, is one of
@@ -241,18 +303,16 @@ func IsKeywordWord(word string) bool { return isSQLKeyword(word) }
 // keywordHits calls emit, in source order, for every token of toks that is an
 // unquoted keyword in keyword position. src is the text the tokens came from.
 func (r *KeywordCaseRule) keywordHits(src string, toks []models.TokenWithSpan, emit func(keywordHit)) {
-	var lineStarts []int // built on the first candidate
+	lines := lineIndex{src: src, line: 1}
 	for i := range toks {
 		word := toks[i].Token.Value
 		if strings.IndexByte(word, ' ') > 0 {
 			// A compound keyword token such as "ORDER BY" or "INNER JOIN".
-			if lineStarts == nil {
-				lineStarts = lineOffsets(src)
-			}
-			compoundHits(src, lineStarts, &toks[i], emit)
+			compoundHits(src, &lines, &toks[i], emit)
 			continue
 		}
-		if !isSQLKeyword(word) {
+		upper, ok := keywordUpper(word)
+		if !ok {
 			continue
 		}
 		start := toks[i].Start
@@ -260,17 +320,15 @@ func (r *KeywordCaseRule) keywordHits(src string, toks []models.TokenWithSpan, e
 			toks[i].End.Column-start.Column != len(word) {
 			continue // spans more than the bare word: quoted or delimited
 		}
-		if lineStarts == nil {
-			lineStarts = lineOffsets(src)
-		}
-		if start.Line > len(lineStarts) {
+		lineStart, ok := lines.start(start.Line)
+		if !ok {
 			continue
 		}
-		off := lineStarts[start.Line-1] + start.Column - 1
+		off := lineStart + start.Column - 1
 		if off+len(word) > len(src) || src[off:off+len(word)] != word {
 			continue
 		}
-		if !r.isKeywordRole(toks, i, strings.ToUpper(word)) {
+		if !r.isKeywordRole(toks, i, upper) {
 			continue
 		}
 		emit(keywordHit{start: off, end: off + len(word), line: start.Line, col: start.Column})
@@ -282,20 +340,22 @@ func (r *KeywordCaseRule) keywordHits(src string, toks []models.TokenWithSpan, e
 // by any whitespace and comments in the source, so they are read from the
 // token's span. The compound is skipped when the source does not spell exactly
 // the token's words.
-func compoundHits(src string, lineStarts []int, tok *models.TokenWithSpan, emit func(keywordHit)) {
-	parts := strings.Fields(tok.Token.Value)
-	for _, part := range parts {
+func compoundHits(src string, lines *lineIndex, tok *models.TokenWithSpan, emit func(keywordHit)) {
+	nparts := 0
+	for part := range strings.FieldsSeq(tok.Token.Value) {
 		if !isSQLKeyword(part) {
 			return
 		}
+		nparts++
 	}
-	from, ok := offsetOf(lineStarts, src, tok.Start)
-	to, ok2 := offsetOf(lineStarts, src, tok.End)
+	from, ok := lines.offset(src, tok.Start)
+	to, ok2 := lines.offset(src, tok.End)
 	if !ok || !ok2 || from >= to {
 		return
 	}
 	type run struct{ start, end int }
-	var runs []run
+	var buf [4]run
+	runs := buf[:0]
 	for i := from; i < to; {
 		c := src[i]
 		switch {
@@ -322,41 +382,72 @@ func compoundHits(src string, lineStarts []int, tok *models.TokenWithSpan, emit 
 			return // anything else means the span is not just the words
 		}
 	}
-	if len(runs) != len(parts) {
+	if len(runs) != nparts {
 		return
 	}
-	for k, r := range runs {
-		if !strings.EqualFold(src[r.start:r.end], parts[k]) {
+	k := 0
+	for part := range strings.FieldsSeq(tok.Token.Value) {
+		if !strings.EqualFold(src[runs[k].start:runs[k].end], part) {
 			return
 		}
+		k++
 	}
+	// Every run lies after tok.Start: count the line breaks up to each one.
+	line, lineStart, at := tok.Start.Line, from-(tok.Start.Column-1), from
 	for _, r := range runs {
-		line := sort.Search(len(lineStarts), func(i int) bool { return lineStarts[i] > r.start })
-		emit(keywordHit{start: r.start, end: r.end, line: line, col: r.start - lineStarts[line-1] + 1})
+		for ; at < r.start; at++ {
+			if src[at] == '\n' {
+				line++
+				lineStart = at + 1
+			}
+		}
+		emit(keywordHit{start: r.start, end: r.end, line: line, col: r.start - lineStart + 1})
 	}
 }
 
-// offsetOf converts a 1-based line and byte column to a byte offset in src.
-func offsetOf(lineStarts []int, src string, loc models.Location) (int, bool) {
-	if loc.Line < 1 || loc.Line > len(lineStarts) || loc.Column < 1 {
+// lineIndex finds the byte offsets of lines of src. It moves forward from the
+// last line it found, so lookups in source order scan src once without
+// allocating; a lookup of an earlier line starts again at the top.
+type lineIndex struct {
+	src  string
+	line int // 1-based line that starts at off
+	off  int
+}
+
+// start returns the byte offset of the 1-based line. ok is false when src
+// has fewer lines.
+func (x *lineIndex) start(line int) (int, bool) {
+	if line < 1 {
 		return 0, false
 	}
-	off := lineStarts[loc.Line-1] + loc.Column - 1
+	if line < x.line {
+		x.line, x.off = 1, 0
+	}
+	for x.line < line {
+		k := strings.IndexByte(x.src[x.off:], '\n')
+		if k < 0 {
+			return 0, false
+		}
+		x.off += k + 1
+		x.line++
+	}
+	return x.off, true
+}
+
+// offset converts a 1-based line and byte column to a byte offset in src.
+func (x *lineIndex) offset(src string, loc models.Location) (int, bool) {
+	if loc.Column < 1 {
+		return 0, false
+	}
+	lineStart, ok := x.start(loc.Line)
+	if !ok {
+		return 0, false
+	}
+	off := lineStart + loc.Column - 1
 	if off > len(src) {
 		return 0, false
 	}
 	return off, true
-}
-
-// lineOffsets returns the byte offset of the start of every line of s.
-func lineOffsets(s string) []int {
-	offsets := make([]int, 1, strings.Count(s, "\n")+1)
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' {
-			offsets = append(offsets, i+1)
-		}
-	}
-	return offsets
 }
 
 // Fix converts the keywords in keyword position to the preferred case.
@@ -472,7 +563,7 @@ func (r *KeywordCaseRule) isKeywordRole(toks []models.TokenWithSpan, i int, uppe
 			case "SELECT", "WITH", "VALUES", "NOT", "MATERIALIZED", "RECURSIVE":
 			case "TABLE":
 				// CREATE TABLE t AS TABLE src; but "AS table," is an alias.
-				if next == nil || termEnd[strings.ToUpper(next.Token.Value)] {
+				if next == nil || upperLookup(termEnd, next.Token.Value) {
 					return false
 				}
 			default:
@@ -537,20 +628,20 @@ func (r *KeywordCaseRule) clickhouseName(toks []models.TokenWithSpan, i int, upp
 	if clickhouseStructural[upper] {
 		return false
 	}
-	if next != nil && !termEnd[strings.ToUpper(next.Token.Value)] {
+	if next != nil && !upperLookup(termEnd, next.Token.Value) {
 		return false
 	}
 	if prev == nil {
 		return false
 	}
-	pv := strings.ToUpper(prev.Token.Value)
-	return clickhouseTermStartPunct[pv] || termStart[pv] || strings.HasSuffix(pv, "BY")
+	pv := prev.Token.Value
+	return upperLookup(clickhouseTermStartPunct, pv) || upperLookup(termStart, pv) || hasSuffixFoldBY(pv)
 }
 
 // isOperandPosition reports whether an ambiguous word between prev and next
 // is a column or table name rather than a keyword.
 func isOperandPosition(prev, next *models.TokenWithSpan) bool {
-	nextEnds := next == nil || termEnd[strings.ToUpper(next.Token.Value)]
+	nextEnds := next == nil || upperLookup(termEnd, next.Token.Value)
 	if !nextEnds {
 		return false
 	}
@@ -560,8 +651,8 @@ func isOperandPosition(prev, next *models.TokenWithSpan) bool {
 	if prev.Token.Type == models.TokenTypeNumber {
 		return false // 5 ROWS, 1 PRECEDING
 	}
-	pv := strings.ToUpper(prev.Token.Value)
-	if sqlKeywords[pv] && !termStart[pv] {
+	pv := prev.Token.Value
+	if upperLookup(sqlKeywords, pv) && !upperLookup(termStart, pv) {
 		return false // PRIMARY KEY, CURRENT ROW, CREATE TABLE, ADD COLUMN
 	}
 	return true

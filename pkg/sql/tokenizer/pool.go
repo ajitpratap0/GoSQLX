@@ -209,7 +209,6 @@ func (t *Tokenizer) Reset() {
 
 	// Reset position tracking
 	t.pos = NewPosition(1, 0)
-	t.lineStart = Position{}
 
 	// Keep the lineStarts backing array for reuse up to maxRetainedLineStarts
 	// entries; a larger one (an input with many lines) is dropped so the pool
@@ -252,7 +251,7 @@ func (t *Tokenizer) Reset() {
 	clear(t.ExecutableComments)
 	t.ExecutableComments = t.ExecutableComments[:0]
 	t.inExec = false
-	t.execStartPos = Position{}
+	t.execStart = 0
 
 	// Zero the scratch tokens and the Words handed out from the scratch slab
 	// (their strings belong to the previous input) and keep the backing

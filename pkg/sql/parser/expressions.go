@@ -359,8 +359,17 @@ func (p *Parser) parsePowerTail(left ast.Expression) (ast.Expression, error) {
 // parseJSONExpression parses JSON/JSONB operators (PostgreSQL) and type casting
 // Handles: ->, ->>, #>, #>>, @>, <@, ?, ?|, ?&, #-, ::
 func (p *Parser) parseJSONExpression() (ast.Expression, error) {
-	// Parse the left side using primary expression
-	left, err := p.parsePrimaryExpression()
+	// Parse the left side using primary expression. A plain identifier goes
+	// straight to parseIdentifierPrimary, as parsePrimaryExpression would
+	// send it (same two checks): skipping that frame keeps nested calls
+	// f(g(h(x))) at one frame less per level.
+	var left ast.Expression
+	var err error
+	if tok := &p.currentToken.Token; tok.Type == models.TokenTypeIdentifier && tok.Quote != 'U' {
+		left, err = p.parseIdentifierPrimary()
+	} else {
+		left, err = p.parsePrimaryExpression()
+	}
 	if err != nil {
 		return nil, err
 	}

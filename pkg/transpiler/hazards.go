@@ -282,6 +282,7 @@ type hazardWalk struct {
 	from, to     keywords.SQLDialect
 	translate    bool // true: source-side rewrites; false: target-side checks
 	found        []*UnsupportedConstructError
+	late         []*UnsupportedConstructError // reported only when found is empty
 	changed      bool
 	plusToConcat bool // a T-SQL + chain became ||
 	dqOnly       bool // only the double-quoted string translation (from == to or unchecked target)
@@ -579,8 +580,10 @@ var (
 	insertDialectT = reflect.TypeFor[ast.InsertDialectFields]()
 	selectExtrasT  = reflect.TypeFor[ast.SelectExtras]()
 	orderByType    = reflect.TypeFor[ast.OrderByExpression]()
-	queryTailType  = reflect.TypeFor[ast.QueryTail]()
 	createTableT   = reflect.TypeFor[ast.CreateTableStatement]()
+	createViewT    = reflect.TypeFor[ast.CreateViewStatement]()
+	dropType       = reflect.TypeFor[ast.DropStatement]()
+	truncateType   = reflect.TypeFor[ast.TruncateStatement]()
 	columnDefType  = reflect.TypeFor[ast.ColumnDef]()
 	castType       = reflect.TypeFor[ast.CastExpression]()
 	binaryType     = reflect.TypeFor[ast.BinaryExpression]()
@@ -615,6 +618,9 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 	case tableRefType:
 		if r := addr[ast.TableReference](v); r != nil {
+			if r.Subquery == nil && r.TableFunc == nil {
+				w.checkObjectName(r.Name, r.NameQuote, pos)
+			}
 			if r.Final {
 				w.require(hzFinal, pos)
 			}
@@ -636,16 +642,17 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 				}
 			}
 		}
-	case queryTailType:
-		if t := addr[ast.QueryTail](v); t != nil && w.to == dOracle && bareOffset(t.Select()) {
-			w.found = append(w.found, offsetWithoutRows(pos))
-		}
 	case orderByType:
 		if o := addr[ast.OrderByExpression](v); o != nil && o.WithFill != nil {
 			w.require(hzWithFill, pos)
 		}
 	case insertType:
 		if s := addr[ast.InsertStatement](v); s != nil {
+			var q ast.NameQuote
+			if s.Extras != nil {
+				q = s.Extras.TableNameQuote
+			}
+			w.checkObjectName(s.TableName, q, pos)
 			w.checkInsert(s, pos)
 		}
 	case insertDialectT:
@@ -654,10 +661,12 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 	case updateType:
 		if s := addr[ast.UpdateStatement](v); s != nil {
+			w.checkObjectName(s.TableName, s.TableNameQuote, pos)
 			w.checkReturning(len(s.Returning) > 0, s.Extras != nil && len(s.Extras.ReturningInto) > 0, pos)
 		}
 	case deleteType:
 		if s := addr[ast.DeleteStatement](v); s != nil {
+			w.checkObjectName(s.TableName, s.TableNameQuote, pos)
 			w.checkReturning(len(s.Returning) > 0, s.Extras != nil && len(s.Extras.ReturningInto) > 0, pos)
 		}
 	case replaceType:
@@ -679,6 +688,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 	case createTableT:
 		if s := addr[ast.CreateTableStatement](v); s != nil {
+			w.checkObjectName(s.Name, s.NameQuote, pos)
 			if s.WithSystemVersioning || len(s.PeriodDefinitions) > 0 {
 				w.require(hzVersioning, pos)
 			}
@@ -695,6 +705,29 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if c := addr[ast.ColumnDef](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) &&
 			!(w.to == dClickHouse && clickHouseIntegerType(c.Type)) {
 			w.require(hzUnsigned, pos)
+		}
+		// ClickHouse has no auto-increment column (Code 62: AUTO_INCREMENT
+		// is not supported); the other targets get their own spelling from
+		// the AutoIncrementTo rule before this check runs.
+		if c := addr[ast.ColumnDef](v); c != nil && w.to == dClickHouse && hasAutoIncrement(c) {
+			w.found = append(w.found, &UnsupportedConstructError{Construct: "auto-increment column", Pos: pos, Target: w.to,
+				Hint: "generate the key in the application or with a function such as generateSerialID"})
+		}
+	case createViewT:
+		if s := addr[ast.CreateViewStatement](v); s != nil {
+			w.checkObjectName(s.Name, s.NameQuote, pos)
+		}
+	case dropType:
+		if s := addr[ast.DropStatement](v); s != nil {
+			for i, n := range s.Names {
+				w.checkObjectName(n, quoteAt(s.NameQuotes, i), pos)
+			}
+		}
+	case truncateType:
+		if s := addr[ast.TruncateStatement](v); s != nil {
+			for i, n := range s.Tables {
+				w.checkObjectName(n, quoteAt(s.TableQuotes, i), pos)
+			}
 		}
 	case castType:
 		if c := addr[ast.CastExpression](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) {
@@ -762,6 +795,44 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 	}
 }
 
+// hasAutoIncrement reports whether the column carries an auto-increment
+// constraint in any source spelling: MySQL AUTO_INCREMENT, SQLite
+// AUTOINCREMENT, T-SQL / Snowflake IDENTITY.
+func hasAutoIncrement(c *ast.ColumnDef) bool {
+	for i := range c.Constraints {
+		k := &c.Constraints[i]
+		if k.AutoIncrement || strings.EqualFold(k.Type, "AUTO_INCREMENT") ||
+			strings.EqualFold(k.Type, "AUTOINCREMENT") || strings.EqualFold(k.Type, "IDENTITY") {
+			return true
+		}
+	}
+	return false
+}
+
+// checkObjectName refuses a table or object name of three or more parts
+// (db.schema.table) for ClickHouse, whose names have at most two
+// (database.table): the engine rejects the third part with Code 62 although
+// our ClickHouse parser accepts it. A name written as one delimited token
+// containing dots (BigQuery `project.dataset.table`) is one part, and a
+// Snowflake @stage path is not a table name. The name carries the position
+// of its statement, so it is reported only when nothing else in the
+// statement is refused: a statement refused before keeps its message.
+func (w *hazardWalk) checkObjectName(name string, q ast.NameQuote, pos models.Location) {
+	dots := strings.Count(name, ".")
+	if w.to != dClickHouse || dots < 2 || q.WholeFor(name) || strings.HasPrefix(name, "@") {
+		return
+	}
+	w.late = append(w.late, &UnsupportedConstructError{Construct: fmt.Sprintf("%d-part name %s", dots+1, name), Pos: pos, Target: w.to,
+		Hint: "ClickHouse names have at most two parts (database.table)"})
+}
+
+func quoteAt(qs []ast.NameQuote, i int) ast.NameQuote {
+	if i < len(qs) {
+		return qs[i]
+	}
+	return 0
+}
+
 func hasUnsigned(typ string) bool {
 	for _, f := range strings.Fields(typ) {
 		switch strings.ToUpper(f) {
@@ -800,24 +871,6 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 	if s.For != nil {
 		w.require(hzLocking, pos)
 	}
-	if w.to == dOracle && bareOffset(s) {
-		w.found = append(w.found, offsetWithoutRows(pos))
-	}
-}
-
-// bareOffset reports whether s has an OFFSET that the Oracle renderer writes
-// without ROWS: no ROWS in the source, no FETCH and no LIMIT (the renderer
-// turns a LIMIT into FETCH FIRST and then writes OFFSET n ROWS).
-func bareOffset(s *ast.SelectStatement) bool {
-	return s.HasOffset() && s.Fetch == nil && !s.DialectExtras().OffsetRows &&
-		s.Limit == nil && s.DialectExtras().LimitExpr == nil
-}
-
-// offsetWithoutRows refuses a bare OFFSET n for Oracle, which requires
-// OFFSET n ROWS (ORA-02000).
-func offsetWithoutRows(pos models.Location) *UnsupportedConstructError {
-	return &UnsupportedConstructError{Construct: "OFFSET without ROWS", Pos: pos, Target: dOracle,
-		Hint: "write OFFSET n ROWS"}
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {
@@ -899,13 +952,22 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 	if f.Pos.Line > 0 {
 		pos = f.Pos
 	}
+	refused := false
 	for _, h := range funcHazards[w.from] {
 		if (h.argc < 0 || h.argc == len(f.Arguments)) && funcNameMatches(f.Name, h.name) &&
 			!slices.Contains(h.accepts, w.to) && !sameMeaningCall(f, w.from, w.to) {
 			w.found = append(w.found, &UnsupportedConstructError{
 				Construct: strings.ToUpper(f.Name) + "() (" + string(w.from) + " function)", Pos: pos, Target: w.to,
 			})
+			refused = true
 		}
+	}
+	// Our ClickHouse parser accepts an ordered-set aggregate's WITHIN GROUP
+	// (ORDER BY ...), but the engine does not (Code 62). A function the
+	// table above already refuses keeps that message.
+	if w.to == dClickHouse && len(f.WithinGroup) > 0 && !refused {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(f.Name) + "() WITHIN GROUP", Pos: pos, Target: w.to,
+			Hint: "rewrite it with a ClickHouse aggregate (a quantile* function, or groupArray over a sorted subquery)"})
 	}
 }
 
@@ -1146,6 +1208,9 @@ func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	w := &hazardWalk{from: from, to: to}
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) == 0 {
+		if len(w.late) > 0 {
+			return firstError(w.late)
+		}
 		return nil
 	}
 	return firstError(w.found)

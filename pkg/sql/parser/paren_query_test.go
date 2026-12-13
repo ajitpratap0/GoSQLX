@@ -509,7 +509,6 @@ func TestParenQuery_Controls(t *testing.T) {
 	}{
 		{"SELECT * FROM (a) x", "E4001", "alias after a parenthesized join group", ""},
 		{"SELECT * FROM (t JOIN u ON true) x", "E4001", "alias after a parenthesized join group", ""},
-		{"SELECT * FROM ((SELECT a FROM x), y)", "E4001", "comma-separated table list inside a parenthesized join", ""},
 		{"SELECT * FROM (1) t", "E2002", "expected SELECT in derived table, got NUMBER", "1:16"},
 		{"(1)", "E2002", "expected statement, got LPAREN", "1:1"},
 		{"SELECT 1 UNION 2", "E2002", "expected SELECT after set operation, got NUMBER", "1:16"},

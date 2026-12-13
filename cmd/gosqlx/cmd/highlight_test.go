@@ -231,7 +231,7 @@ func TestHighlightCmd_InvalidFlags(t *testing.T) {
 		{"invalid format", []string{"highlight", "-f", "yaml", "SELECT 1"}, "valid formats: ansi, html, json, css"},
 		{"invalid color", []string{"highlight", "--color", "sometimes", "SELECT 1"}, "valid modes: auto, always, never"},
 		{"standalone without html", []string{"highlight", "--standalone", "SELECT 1"}, "--standalone requires --format html"},
-		{"missing file", []string{"highlight", filepath.Join(t.TempDir(), "missing.sql")}, "invalid file path"},
+		{"missing file", []string{"highlight", filepath.Join(t.TempDir(), "missing.sql")}, "file not found"},
 		{"too many args", []string{"highlight", "SELECT 1", "SELECT 2"}, "accepts at most 1 arg"},
 	}
 	for _, tt := range tests {

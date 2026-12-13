@@ -68,6 +68,14 @@ func (d *DMLTargetFields) writeDMLTargets(buf *bytes.Buffer, name string, nameQ 
 	first := true
 	if name != "" {
 		writeQualifiedNameQ(buf, name, nameQ)
+		if d.PortionOf != nil {
+			buf.WriteString(" FOR PORTION OF ")
+			writeTableAliasQ(buf, d.PortionOf.Period, d.PortionOf.PeriodQuote)
+			buf.WriteString(" FROM ")
+			writeExpr(buf, d.PortionOf.From)
+			buf.WriteString(" TO ")
+			writeExpr(buf, d.PortionOf.To)
+		}
 		if alias != "" {
 			buf.WriteByte(' ')
 			writeTableAliasQ(buf, alias, aliasQ)
@@ -140,29 +148,46 @@ func writeReturning(buf *bytes.Buffer, returning, into []Expression) {
 // statement, including the ClickHouse FUNCTION target.
 func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
 	buf.WriteString("INSERT ")
-	writeDMLModifiers(buf, i.DialectExtras().Modifiers)
-	writeDMLTop(buf, i.DialectExtras().Top)
+	writeDMLModifiers(buf, i.extrasRO().Modifiers)
+	writeDMLTop(buf, i.extrasRO().Top)
 	buf.WriteString("INTO ")
-	if i.DialectExtras().TableFunction != nil {
+	if i.extrasRO().TableKeyword {
+		buf.WriteString("TABLE ")
+	}
+	if i.extrasRO().TableFunction != nil {
 		buf.WriteString("FUNCTION ")
-		i.DialectExtras().TableFunction.writeSQL(buf)
+		i.extrasRO().TableFunction.writeSQL(buf)
 		return
 	}
-	writeQualifiedNameQ(buf, i.TableName, i.DialectExtras().TableNameQuote)
-	if x := i.DialectExtras(); x.TableAlias != "" {
-		buf.WriteString(" AS ")
+	writeQualifiedNameQ(buf, i.TableName, i.extrasRO().TableNameQuote)
+	if x := i.extrasRO(); x.TableAlias != "" {
+		if x.TableAliasBare {
+			buf.WriteByte(' ')
+		} else {
+			buf.WriteString(" AS ")
+		}
 		writeTableAliasQ(buf, x.TableAlias, x.TableAliasQuote)
+	}
+	if parts := i.extrasRO().Partitions; len(parts) > 0 {
+		buf.WriteString(" PARTITION (")
+		for k, part := range parts {
+			if k > 0 {
+				buf.WriteString(", ")
+			}
+			part.writeSQL(buf)
+		}
+		buf.WriteByte(')')
 	}
 }
 
 // writeInsertBeforeSource writes the clauses between the column list and the
 // row source: ClickHouse SETTINGS and PostgreSQL OVERRIDING ... VALUE.
 func (i *InsertStatement) writeInsertBeforeSource(buf *bytes.Buffer) {
-	if len(i.DialectExtras().Settings) > 0 {
+	if len(i.extrasRO().Settings) > 0 {
 		buf.WriteString(" SETTINGS ")
-		writeQuerySettings(buf, i.DialectExtras().Settings)
+		writeQuerySettings(buf, i.extrasRO().Settings)
 	}
-	if t := OverridingText(i.DialectExtras().Overriding); t != "" {
+	if t := OverridingText(i.extrasRO().Overriding); t != "" {
 		buf.WriteString(" OVERRIDING ")
 		buf.WriteString(t)
 		buf.WriteString(" VALUE")
@@ -171,29 +196,30 @@ func (i *InsertStatement) writeInsertBeforeSource(buf *bytes.Buffer) {
 
 // writeInsertRowAlias writes the MySQL row alias " AS name [(cols)]".
 func (i *InsertStatement) writeInsertRowAlias(buf *bytes.Buffer) {
-	if i.DialectExtras().RowAlias == "" {
+	if i.extrasRO().RowAlias == "" {
 		return
 	}
 	buf.WriteString(" AS ")
-	writeTableAlias(buf, i.DialectExtras().RowAlias)
-	if len(i.DialectExtras().RowAliasColumns) > 0 {
+	writeTableAlias(buf, i.extrasRO().RowAlias)
+	if len(i.extrasRO().RowAliasColumns) > 0 {
 		buf.WriteString(" (")
-		writeColumnNameList(buf, i.DialectExtras().RowAliasColumns)
+		writeColumnNameList(buf, i.extrasRO().RowAliasColumns)
 		buf.WriteByte(')')
 	}
 }
 
 // writeInsertFormat writes the ClickHouse " FORMAT name" suffix.
 func (i *InsertStatement) writeInsertFormat(buf *bytes.Buffer) {
-	if i.DialectExtras().DataFormat != "" {
+	if i.extrasRO().DataFormat != "" {
 		buf.WriteString(" FORMAT ")
-		writeSafeIdentifier(buf, i.DialectExtras().DataFormat)
+		writeSafeIdentifier(buf, i.extrasRO().DataFormat)
+		buf.WriteString(i.extrasRO().InlineData)
 	}
 }
 
 // writeMultiTableInsert writes an Oracle INSERT ALL / INSERT FIRST statement.
 func (i *InsertStatement) writeMultiTableInsert(buf *bytes.Buffer) {
-	m := i.DialectExtras().MultiTable
+	m := i.extrasRO().MultiTable
 	if m.First {
 		buf.WriteString("INSERT FIRST")
 	} else {

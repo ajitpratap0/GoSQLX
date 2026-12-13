@@ -10,6 +10,7 @@ so performance work cannot change behaviour silently.
 | `parse` | `pkg/sql/parser` `TestGoldenParse` | corpus file x (11 dialects + `default`) | `ParseWithDialect` `SQL()` or error code, location, hint and message; every AST `models.Location`; `ValidateWithDialect`. `default`: the same for `gosqlx.Parse` (wrapped errors included), plus `parser.Validate` and `gosqlx.Validate` |
 | `format` | `pkg/formatter` `TestGoldenFormat` | corpus file x 6 renderings | `FormatWithDialect` (2 option sets), `FormatASTChecked` compact, readable, lower, compact without dialect |
 | `fingerprint` | `pkg/fingerprint` `TestGoldenFingerprint` | corpus file x 2 | `Normalize`, `Fingerprint` |
+| `metadata` | `pkg/gosqlx` `TestGoldenMetadata` | corpus file x (own dialect + `default`) | every `ExtractMetadata` field, including qualified names, after `ParseWithDialect` or `Parse`; parse errors |
 | `lint` | `pkg/linter` `TestGoldenLint` | corpus file x 2 | every violation of `LintWithDialect` (own dialect) and `Lint` |
 | `security` | `pkg/sql/security` `TestGoldenSecurity` | corpus file x 2 | `ScanSQL` and `Scan` (AST) findings and counts |
 | `transpile` | `pkg/transpiler` `TestGoldenTranspile` | corpus file x 9 targets | `Transpile` from the corpus dialect to each target, identity included |

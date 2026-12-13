@@ -4,12 +4,14 @@
 package parser
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 func TestTSQLTypedS3Shapes(t *testing.T) {
@@ -91,14 +93,8 @@ func TestTSQLConditionalLargeInputsAreLinear(t *testing.T) {
 		"ifBegin99":   strings.Repeat("IF @x=1 BEGIN ", 49) + "IF @x=1 SELECT 1 " + strings.Repeat("END ", 49),
 	} {
 		t.Run(name, func(t *testing.T) {
-			start := time.Now()
 			tree := parseS2(t, sql)
-			elapsed := time.Since(start)
 			defer ast.ReleaseAST(tree)
-			if elapsed >= time.Second {
-				t.Fatalf("parse took %s (want under 1s)", elapsed)
-			}
-			t.Logf("parse took %s", elapsed)
 			if len(tree.Statements) != 1 {
 				t.Fatalf("count = %d", len(tree.Statements))
 			}
@@ -107,6 +103,60 @@ func TestTSQLConditionalLargeInputsAreLinear(t *testing.T) {
 				if !ok || len(s.Branches) != 20000 {
 					t.Fatalf("chain got %T", tree.Statements[0])
 				}
+			}
+		})
+	}
+}
+
+// Count the parser's cancellation observations instead of asserting a wall
+// clock budget under race instrumentation, atomic coverage and shared runners.
+// Body parses and statement scans observe cancellation, so revisiting the
+// chain's statements makes this work count grow faster than its input.
+func TestTSQLConditionalChainWorkIsLinear(t *testing.T) {
+	checks := func(branches int) int {
+		sql := "IF @x=1 SELECT 1" + strings.Repeat(" ELSE IF @x=1 SELECT 1", branches-1)
+		tkz := tokenizer.GetTokenizer()
+		defer tokenizer.PutTokenizer(tkz)
+		tokens, err := tkz.TokenizeString(sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := NewParser(WithDialect(string(keywords.DialectSQLServer)))
+		defer p.Release()
+		ctx := &tsqlS3CancelAfter{cancelAfter: cancelAfter{Context: context.Background(), left: 100000000}}
+		tree, err := p.ParseContextFromModelTokens(ctx, tokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ast.ReleaseAST(tree)
+		if len(tree.Statements) != 1 {
+			t.Fatalf("got %d statements, want 1", len(tree.Statements))
+		}
+		conditional, ok := tree.Statements[0].(*ast.IfStatement)
+		if !ok || len(conditional.Branches) != branches {
+			t.Fatalf("got %T, want IF with %d branches", tree.Statements[0], branches)
+		}
+		return ctx.checks
+	}
+	small, large := checks(10000), checks(20000)
+	t.Logf("cancellation observations for 10000/20000 branches: %d/%d", small, large)
+	if small == 0 || large <= small || large > 2*small+10 {
+		t.Fatalf("parser work grew from %d to %d for 2x branches, want linear", small, large)
+	}
+}
+
+func BenchmarkTSQLConditionalChain(b *testing.B) {
+	for _, branches := range []int{1000, 10000, 20000} {
+		b.Run(fmt.Sprintf("branches%d", branches), func(b *testing.B) {
+			sql := "IF @x=1 SELECT 1" + strings.Repeat(" ELSE IF @x=1 SELECT 1", branches-1)
+			b.ReportAllocs()
+			b.SetBytes(int64(len(sql)))
+			for b.Loop() {
+				tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+				if err != nil {
+					b.Fatal(err)
+				}
+				ast.ReleaseAST(tree)
 			}
 		})
 	}

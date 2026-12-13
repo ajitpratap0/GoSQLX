@@ -1,0 +1,6 @@
+- `Transpile` and `gosqlx transpile` are 2 to 3.7 times slower than in v1.18, by design: every call now walks the tree for constructs the target lacks and re-parses the rendered SQL with the target dialect's parser (see the transpile-fail-closed entry). Medians of 6 runs of the package benchmarks on one machine, v1.18 `main` against this release:
+  - `BenchmarkTranspile`: 1.91 us to 5.92 us (3.1x), 43 to 68 allocations, 2.8 KB to 5.7 KB.
+  - `BenchmarkTranspile_SetOpLimit`: 2.57 us to 9.49 us (3.7x), 47 to 71 allocations.
+  - `BenchmarkTranspile_SelectOps/mysql2pg`: 24.6 us to 62.0 us (2.5x), 164 to 334 allocations; `pg2mysql`: 30.4 us to 58.6 us (1.9x), 194 to 298 allocations.
+  - `BenchmarkTranspile_WideExpression` (a 200-term expression): `OR` and `AND` 59 us to 182 us (3.1x), `||` 88 us to 171 us (1.9x).
+  - Parsing, formatting and validation are not affected; only `Transpile` pays for the checks.

@@ -19,6 +19,8 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/performance"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
@@ -95,6 +97,23 @@ func TestMissingWhere_Violation(t *testing.T) {
 	}
 	if v[0].Rule != "L017" {
 		t.Errorf("expected rule L017, got %s", v[0].Rule)
+	}
+}
+
+func TestMissingWhere_TSQLIfBranch(t *testing.T) {
+	const sql = "IF EXISTS (SELECT id FROM flags)\n  SELECT id FROM users"
+	tree, err := parser.ParseWithDialect(sql, keywords.DialectSQLServer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ast.ReleaseAST(tree)
+	ctx := linter.NewContext(sql, "<test>").WithAST(tree, nil)
+	got, err := performance.NewMissingWhereRule().Check(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Location.Line != 2 {
+		t.Fatalf("violations = %+v, want only the branch body on line 2", got)
 	}
 }
 

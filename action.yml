@@ -380,15 +380,27 @@ runs:
       if: inputs.format-check == 'true' && steps.find-files.outputs.file-count != '0'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_DIALECT: ${{ inputs.dialect }}
       run: |
         echo "::group::SQL Format Check"
 
         NEEDS_FORMATTING=0
 
+        # Pass the dialect input like the validate step does (same allow-list)
+        DIALECT_ARGS=()
+        if [ -n "$INPUT_DIALECT" ]; then
+          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
+            DIALECT_ARGS=(--dialect "$INPUT_DIALECT")
+          else
+            echo "::warning::Invalid dialect '$INPUT_DIALECT', skipping dialect flag"
+          fi
+        fi
+
         while IFS= read -r file; do
           echo "Checking format: $file"
 
-          if ! "$HOME/go/bin/gosqlx" format --check "$file" 2>&1; then
+          if ! "$HOME/go/bin/gosqlx" format "${DIALECT_ARGS[@]}" --check "$file" 2>&1; then
             echo "✗ Needs formatting: $file"
             echo "::warning file=$file::File needs formatting"
             NEEDS_FORMATTING=$((NEEDS_FORMATTING + 1))
@@ -418,6 +430,8 @@ runs:
       if: inputs.lint == 'true' && steps.find-files.outputs.file-count != '0'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_DIALECT: ${{ inputs.dialect }}
       run: |
         echo "::group::SQL Linting"
         echo "::notice::Advanced linting features are in development (Phase 4)"
@@ -425,11 +439,21 @@ runs:
 
         LINT_ISSUES=0
 
+        # Pass the dialect input like the validate step does (same allow-list)
+        DIALECT_ARGS=()
+        if [ -n "$INPUT_DIALECT" ]; then
+          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
+            DIALECT_ARGS=(--dialect "$INPUT_DIALECT")
+          else
+            echo "::warning::Invalid dialect '$INPUT_DIALECT', skipping dialect flag"
+          fi
+        fi
+
         while IFS= read -r file; do
           echo "Analyzing: $file"
 
           # Use analyze command for basic linting
-          if "$HOME/go/bin/gosqlx" analyze --all "$file" 2>&1; then
+          if "$HOME/go/bin/gosqlx" analyze "${DIALECT_ARGS[@]}" --all "$file" 2>&1; then
             echo "✓ No issues: $file"
           else
             echo "⚠ Issues found: $file"

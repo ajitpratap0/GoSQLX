@@ -16,6 +16,7 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -433,6 +434,12 @@ func TestStatementTypeName(t *testing.T) {
 		{&ast.DropStatement{}, "DROP"},
 		{&ast.MergeStatement{}, "MERGE"},
 		{&ast.TruncateStatement{}, "TRUNCATE"},
+		{&ast.BlockStatement{}, "BEGIN"},
+		{&ast.TryCatchStatement{}, "BEGIN_TRY"},
+		{&ast.IfStatement{}, "IF"},
+		{&ast.WhileStatement{}, "WHILE"},
+		{&ast.LabelStatement{}, "LABEL"},
+		{&ast.ExecStatement{}, "EXEC"},
 	}
 
 	for _, tt := range tests {
@@ -508,6 +515,33 @@ func TestParseResultCountsExcludeGO(t *testing.T) {
 				if r.StmtTypes[i] != tc.wantTypes[i] {
 					t.Errorf("types = %v, want %v", r.StmtTypes, tc.wantTypes)
 				}
+			}
+		})
+	}
+}
+
+// T-SQL blocks are named by their statement kind instead of "OTHER".
+func TestParseTSQLBlockStatementTypes(t *testing.T) {
+	tests := []struct {
+		name, sql string
+		want      []string
+	}{
+		{"begin end", "BEGIN SELECT 1 END", []string{"BEGIN"}},
+		{"try catch", "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", []string{"BEGIN_TRY"}},
+		{"if", "IF 1 = 1 SELECT 1", []string{"IF"}},
+		{"mixed", "SELECT 1; WHILE 1 = 0 SELECT 2", []string{"SELECT", "WHILE"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got ParseResult
+			if err := json.Unmarshal([]byte(callDialectRaw(exportParse, new(tt.sql), new("sqlserver"))), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !got.Success {
+				t.Fatalf("parse failed: %s", got.Error)
+			}
+			if !reflect.DeepEqual(got.StmtTypes, tt.want) {
+				t.Errorf("statement_types = %v, want %v", got.StmtTypes, tt.want)
 			}
 		})
 	}

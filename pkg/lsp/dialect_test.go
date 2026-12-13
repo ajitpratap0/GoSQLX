@@ -258,7 +258,7 @@ func TestDialect_DefaultMatchesLegacy(t *testing.T) {
 				s.open(t, uri, sql)
 
 				_, errs := gosqlx.ParseWithRecovery(sql)
-				wantDiags := buildDiagnostics(sql, errs)
+				wantDiags := buildDiagnostics(sql, errs, false)
 				if wantDiags == nil {
 					wantDiags = []Diagnostic{}
 				}
@@ -416,6 +416,14 @@ func TestDialect_DidChangeConfiguration(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("unknown dialect warns and falls back", func(t *testing.T) {
+		s := newDialectServer(t, dialectOpts("postgresql"), false)
+		s.changeConfig(`{"gosqlx":{"dialect":"fakesql"}}`)
+		if len(s.methodFrames(t, "window/showMessage")) != 1 {
+			t.Error("expected a showMessage warning for an unknown dialect")
+		}
+	})
 
 	t.Run("malformed params keep current", func(t *testing.T) {
 		s := newDialectServer(t, dialectOpts("postgresql"), false)
@@ -607,5 +615,21 @@ func TestDialect_DocumentSymbolsWithGO(t *testing.T) {
 			t.Errorf("symbol %d (%s) spans lines %d-%d, want %d-%d", i, sym.Name,
 				sym.Range.Start.Line, sym.Range.End.Line, wantLines[i][0], wantLines[i][1])
 		}
+	}
+}
+
+func TestDialect_UnknownInitDialectWarnsOnInitialized(t *testing.T) {
+	s := newDialectServer(t, dialectOpts("fakesql"), false)
+	if got := s.handler.currentDialect(); got != keywords.DialectGeneric {
+		t.Errorf("dialect = %q, want generic", got)
+	}
+	s.handler.HandleNotification("initialized", json.RawMessage(`{}`))
+	if len(s.methodFrames(t, "window/showMessage")) != 1 {
+		t.Error("expected one showMessage warning naming the unknown dialect")
+	}
+	s = newDialectServer(t, dialectOpts("MSSQL"), false)
+	s.handler.HandleNotification("initialized", json.RawMessage(`{}`))
+	if got := s.handler.currentDialect(); got != keywords.DialectSQLServer || len(s.methodFrames(t, "window/showMessage")) != 0 {
+		t.Errorf("alias: dialect = %q, warnings = %d", got, len(s.methodFrames(t, "window/showMessage")))
 	}
 }

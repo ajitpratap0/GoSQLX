@@ -1,5 +1,5 @@
 {
-  "base": "e5ac72825145fea4f12a46517af43dfef00a494e",
+  "base": "612df08df391dfaea6af8e2d3ad4bcc30ce7431e",
   "records": [
     {
       "name": "edge/00",
@@ -10495,8 +10495,853 @@
     },
     {
       "name": "corpus/../../../testdata/realworld/sqlserver/11_batches_no_semicolons.sql",
-      "error": "Error E2004 at line 22, column 1: invalid syntax: GO batch separator inside a statement: a line holding only GO ends the batch\n\n\nHint: Review the SQL syntax documentation for this statement type\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2004",
-      "count": 0
+      "count": 67,
+      "starts": [
+        {
+          "Line": 3,
+          "Column": 1
+        },
+        {
+          "Line": 4,
+          "Column": 1
+        },
+        {
+          "Line": 5,
+          "Column": 1
+        },
+        {
+          "Line": 6,
+          "Column": 1
+        },
+        {
+          "Line": 7,
+          "Column": 1
+        },
+        {
+          "Line": 8,
+          "Column": 1
+        },
+        {
+          "Line": 10,
+          "Column": 1
+        },
+        {
+          "Line": 16,
+          "Column": 1
+        },
+        {
+          "Line": 17,
+          "Column": 1
+        },
+        {
+          "Line": 18,
+          "Column": 1
+        },
+        {
+          "Line": 19,
+          "Column": 1
+        },
+        {
+          "Line": 20,
+          "Column": 1
+        },
+        {
+          "Line": 21,
+          "Column": 1
+        },
+        {
+          "Line": 22,
+          "Column": 1
+        },
+        {
+          "Line": 23,
+          "Column": 1
+        },
+        {
+          "Line": 24,
+          "Column": 1
+        },
+        {
+          "Line": 25,
+          "Column": 1
+        },
+        {
+          "Line": 26,
+          "Column": 1
+        },
+        {
+          "Line": 27,
+          "Column": 1
+        },
+        {
+          "Line": 28,
+          "Column": 1
+        },
+        {
+          "Line": 30,
+          "Column": 1
+        },
+        {
+          "Line": 31,
+          "Column": 1
+        },
+        {
+          "Line": 32,
+          "Column": 1
+        },
+        {
+          "Line": 33,
+          "Column": 1
+        },
+        {
+          "Line": 34,
+          "Column": 1
+        },
+        {
+          "Line": 35,
+          "Column": 1
+        },
+        {
+          "Line": 36,
+          "Column": 1
+        },
+        {
+          "Line": 37,
+          "Column": 1
+        },
+        {
+          "Line": 38,
+          "Column": 1
+        },
+        {
+          "Line": 39,
+          "Column": 1
+        },
+        {
+          "Line": 41,
+          "Column": 1
+        },
+        {
+          "Line": 42,
+          "Column": 1
+        },
+        {
+          "Line": 43,
+          "Column": 1
+        },
+        {
+          "Line": 44,
+          "Column": 1
+        },
+        {
+          "Line": 45,
+          "Column": 1
+        },
+        {
+          "Line": 46,
+          "Column": 1
+        },
+        {
+          "Line": 47,
+          "Column": 1
+        },
+        {
+          "Line": 48,
+          "Column": 1
+        },
+        {
+          "Line": 49,
+          "Column": 1
+        },
+        {
+          "Line": 50,
+          "Column": 1
+        },
+        {
+          "Line": 60,
+          "Column": 1
+        },
+        {
+          "Line": 61,
+          "Column": 1
+        },
+        {
+          "Line": 69,
+          "Column": 1
+        },
+        {
+          "Line": 70,
+          "Column": 1
+        },
+        {
+          "Line": 71,
+          "Column": 1
+        },
+        {
+          "Line": 72,
+          "Column": 1
+        },
+        {
+          "Line": 73,
+          "Column": 1
+        },
+        {
+          "Line": 78,
+          "Column": 1
+        },
+        {
+          "Line": 79,
+          "Column": 1
+        },
+        {
+          "Line": 80,
+          "Column": 1
+        },
+        {
+          "Line": 81,
+          "Column": 1
+        },
+        {
+          "Line": 82,
+          "Column": 1
+        },
+        {
+          "Line": 86,
+          "Column": 1
+        },
+        {
+          "Line": 87,
+          "Column": 1
+        },
+        {
+          "Line": 88,
+          "Column": 1
+        },
+        {
+          "Line": 89,
+          "Column": 1
+        },
+        {
+          "Line": 94,
+          "Column": 1
+        },
+        {
+          "Line": 95,
+          "Column": 1
+        },
+        {
+          "Line": 96,
+          "Column": 1
+        },
+        {
+          "Line": 97,
+          "Column": 1
+        },
+        {
+          "Line": 98,
+          "Column": 1
+        },
+        {
+          "Line": 99,
+          "Column": 1
+        },
+        {
+          "Line": 100,
+          "Column": 1
+        },
+        {
+          "Line": 101,
+          "Column": 1
+        },
+        {
+          "Line": 102,
+          "Column": 1
+        },
+        {
+          "Line": 103,
+          "Column": 1
+        },
+        {
+          "Line": 104,
+          "Column": 1
+        }
+      ],
+      "ends": [
+        {
+          "Line": 3,
+          "Column": 12
+        },
+        {
+          "Line": 4,
+          "Column": 3
+        },
+        {
+          "Line": 5,
+          "Column": 15
+        },
+        {
+          "Line": 6,
+          "Column": 18
+        },
+        {
+          "Line": 7,
+          "Column": 3
+        },
+        {
+          "Line": 9,
+          "Column": 30
+        },
+        {
+          "Line": 15,
+          "Column": 2
+        },
+        {
+          "Line": 16,
+          "Column": 63
+        },
+        {
+          "Line": 17,
+          "Column": 3
+        },
+        {
+          "Line": 18,
+          "Column": 18
+        },
+        {
+          "Line": 19,
+          "Column": 61
+        },
+        {
+          "Line": 20,
+          "Column": 66
+        },
+        {
+          "Line": 21,
+          "Column": 19
+        },
+        {
+          "Line": 22,
+          "Column": 3
+        },
+        {
+          "Line": 23,
+          "Column": 15
+        },
+        {
+          "Line": 24,
+          "Column": 69
+        },
+        {
+          "Line": 25,
+          "Column": 16
+        },
+        {
+          "Line": 26,
+          "Column": 3
+        },
+        {
+          "Line": 27,
+          "Column": 71
+        },
+        {
+          "Line": 29,
+          "Column": 75
+        },
+        {
+          "Line": 30,
+          "Column": 58
+        },
+        {
+          "Line": 31,
+          "Column": 41
+        },
+        {
+          "Line": 32,
+          "Column": 97
+        },
+        {
+          "Line": 33,
+          "Column": 3
+        },
+        {
+          "Line": 34,
+          "Column": 52
+        },
+        {
+          "Line": 35,
+          "Column": 50
+        },
+        {
+          "Line": 36,
+          "Column": 68
+        },
+        {
+          "Line": 37,
+          "Column": 3
+        },
+        {
+          "Line": 38,
+          "Column": 69
+        },
+        {
+          "Line": 40,
+          "Column": 44
+        },
+        {
+          "Line": 41,
+          "Column": 3
+        },
+        {
+          "Line": 42,
+          "Column": 46
+        },
+        {
+          "Line": 43,
+          "Column": 52
+        },
+        {
+          "Line": 44,
+          "Column": 44
+        },
+        {
+          "Line": 45,
+          "Column": 3
+        },
+        {
+          "Line": 46,
+          "Column": 33
+        },
+        {
+          "Line": 47,
+          "Column": 101
+        },
+        {
+          "Line": 48,
+          "Column": 45
+        },
+        {
+          "Line": 49,
+          "Column": 3
+        },
+        {
+          "Line": 59,
+          "Column": 10
+        },
+        {
+          "Line": 60,
+          "Column": 3
+        },
+        {
+          "Line": 68,
+          "Column": 4
+        },
+        {
+          "Line": 69,
+          "Column": 3
+        },
+        {
+          "Line": 70,
+          "Column": 50
+        },
+        {
+          "Line": 71,
+          "Column": 76
+        },
+        {
+          "Line": 72,
+          "Column": 3
+        },
+        {
+          "Line": 77,
+          "Column": 50
+        },
+        {
+          "Line": 78,
+          "Column": 17
+        },
+        {
+          "Line": 79,
+          "Column": 3
+        },
+        {
+          "Line": 80,
+          "Column": 64
+        },
+        {
+          "Line": 81,
+          "Column": 88
+        },
+        {
+          "Line": 85,
+          "Column": 32
+        },
+        {
+          "Line": 86,
+          "Column": 19
+        },
+        {
+          "Line": 87,
+          "Column": 3
+        },
+        {
+          "Line": 88,
+          "Column": 25
+        },
+        {
+          "Line": 93,
+          "Column": 4
+        },
+        {
+          "Line": 94,
+          "Column": 27
+        },
+        {
+          "Line": 95,
+          "Column": 3
+        },
+        {
+          "Line": 96,
+          "Column": 18
+        },
+        {
+          "Line": 97,
+          "Column": 68
+        },
+        {
+          "Line": 98,
+          "Column": 61
+        },
+        {
+          "Line": 99,
+          "Column": 3
+        },
+        {
+          "Line": 100,
+          "Column": 58
+        },
+        {
+          "Line": 101,
+          "Column": 49
+        },
+        {
+          "Line": 102,
+          "Column": 45
+        },
+        {
+          "Line": 103,
+          "Column": 59
+        },
+        {
+          "Line": 104,
+          "Column": 3
+        }
+      ],
+      "statements": [
+        {
+          "kind": "*ast.UseStatement"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "*ast.SetStatement"
+        },
+        {
+          "kind": "*ast.SetStatement"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "IF",
+          "text": "IF OBJECT_ID(N'dbo.OrderAudit', N'U') IS NOT NULL DROP TABLE dbo.OrderAudit"
+        },
+        {
+          "kind": "*ast.CreateTableStatement"
+        },
+        {
+          "kind": "*ast.CreateIndexStatement"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "*ast.TransactionStatement"
+        },
+        {
+          "kind": "*ast.UpdateStatement"
+        },
+        {
+          "kind": "*ast.InsertStatement"
+        },
+        {
+          "kind": "*ast.TransactionStatement"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "*ast.SetStatement"
+        },
+        {
+          "kind": "*ast.SelectStatement",
+          "children": [
+            {
+              "kind": "*ast.TableReference"
+            }
+          ]
+        },
+        {
+          "kind": "*ast.SetStatement"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "DECLARE"
+        },
+        {
+          "kind": "*ast.InsertStatement",
+          "children": [
+            {
+              "kind": "*ast.SelectStatement",
+              "children": [
+                {
+                  "kind": "*ast.TableReference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "*ast.UpdateStatement"
+        },
+        {
+          "kind": "*ast.DeleteStatement"
+        },
+        {
+          "kind": "*ast.SelectStatement",
+          "children": [
+            {
+              "kind": "*ast.TableReference"
+            },
+            {
+              "kind": "*ast.TableReference"
+            },
+            {
+              "kind": "*ast.TableReference"
+            }
+          ]
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "DECLARE"
+        },
+        {
+          "kind": "*ast.DeleteStatement"
+        },
+        {
+          "kind": "PRINT"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "*ast.UpdateStatement"
+        },
+        {
+          "kind": "IF",
+          "text": "IF @@ROWCOUNT = 0 PRINT N'No inventory row for product 7'"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "*ast.AlterStatement"
+        },
+        {
+          "kind": "*ast.AlterStatement"
+        },
+        {
+          "kind": "*ast.AlterStatement"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "*ast.TruncateStatement"
+        },
+        {
+          "kind": "*ast.InsertStatement",
+          "children": [
+            {
+              "kind": "*ast.SelectStatement",
+              "children": [
+                {
+                  "kind": "*ast.TableReference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "EXEC"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "*ast.TryCatchStatement",
+          "children": [
+            {
+              "kind": "*ast.TransactionStatement"
+            },
+            {
+              "kind": "*ast.UpdateStatement"
+            },
+            {
+              "kind": "*ast.UpdateStatement"
+            },
+            {
+              "kind": "*ast.TransactionStatement"
+            },
+            {
+              "kind": "*ast.TransactionStatement"
+            },
+            {
+              "kind": "THROW"
+            }
+          ]
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "CREATE PROCEDURE"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "EXEC"
+        },
+        {
+          "kind": "*ast.SelectStatement",
+          "children": [
+            {
+              "kind": "*ast.TableReference"
+            }
+          ]
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "*ast.SelectStatement",
+          "children": [
+            {
+              "kind": "*ast.WithClause",
+              "children": [
+                {
+                  "kind": "*ast.CommonTableExpr",
+                  "children": [
+                    {
+                      "kind": "*ast.SelectStatement",
+                      "children": [
+                        {
+                          "kind": "*ast.WindowSpec"
+                        },
+                        {
+                          "kind": "*ast.TableReference"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "*ast.TableReference"
+            }
+          ]
+        },
+        {
+          "kind": "*ast.SelectStatement"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "IF",
+          "text": "IF OBJECT_ID(N'tempdb..#Totals') IS NOT NULL DROP TABLE #Totals"
+        },
+        {
+          "kind": "*ast.SelectStatement",
+          "children": [
+            {
+              "kind": "*ast.TableReference"
+            }
+          ]
+        },
+        {
+          "kind": "IF",
+          "text": "IF EXISTS (SELECT 1 FROM #Totals WHERE Total \u003e 100000) PRINT N'Large customers found' ELSE PRINT N'No large customers'"
+        },
+        {
+          "kind": "*ast.DropStatement"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "DECLARE"
+        },
+        {
+          "kind": "WHILE",
+          "text": "WHILE @Retries \u003c 3 BEGIN SET @Retries = @Retries + 1 WAITFOR DELAY '00:00:01' END"
+        },
+        {
+          "kind": "*ast.SelectStatement"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "*ast.TransactionStatement"
+        },
+        {
+          "kind": "*ast.DeleteStatement"
+        },
+        {
+          "kind": "IF",
+          "text": "IF @@ERROR \u003c\u003e 0 ROLLBACK TRANSACTION ELSE COMMIT TRANSACTION"
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        },
+        {
+          "kind": "GRANT"
+        },
+        {
+          "kind": "DENY"
+        },
+        {
+          "kind": "REVOKE"
+        },
+        {
+          "kind": "*ast.SelectStatement",
+          "children": [
+            {
+              "kind": "*ast.TableReference"
+            }
+          ]
+        },
+        {
+          "kind": "*ast.BatchSeparator"
+        }
+      ]
     },
     {
       "name": "corpus/../../../testdata/realworld/sqlserver/90_review_gaps.sql",
@@ -12215,6 +13060,7 @@
     "corpus/../../../testdata/realworld/sqlserver/08_procs_batches.sql",
     "corpus/../../../testdata/realworld/sqlserver/09_admin_dmv.sql",
     "corpus/../../../testdata/realworld/sqlserver/10_etl_mixed.sql",
+    "corpus/../../../testdata/realworld/sqlserver/11_batches_no_semicolons.sql",
     "corpus/../../../testdata/realworld/sqlserver/90_review_gaps.sql",
     "corpus/testdata/mariadb/mixed.sql",
     "corpus/testdata/mariadb/sequences.sql",

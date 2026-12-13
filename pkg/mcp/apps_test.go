@@ -501,3 +501,29 @@ func TestServer_ToolCount(t *testing.T) {
 		t.Errorf("ToolCount() = %d, want 7", got)
 	}
 }
+
+func TestValidateSQLReportsUncheckedProceduralCode(t *testing.T) {
+	cases := []struct {
+		sql, dialect string
+		want         int
+	}{
+		{"CREATE PROCEDURE p() BEGIN SELEC 1; END", "mysql", 1},
+		{"BEGIN SELECT 1 INTO x FROM dual DBMS_OUTPUT.PUT_LINE('x'); END;", "oracle", 1},
+		{"BEGIN TRY SELEC 1 END TRY BEGIN CATCH END CATCH", "sqlserver", 1},
+		{"SELECT 1", "", 0},
+		{"SELECT 1", "mysql", 0},
+	}
+	for _, tc := range cases {
+		res, err := validateSQLInternal(tc.sql, tc.dialect)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.sql, err)
+		}
+		if res["valid"] != true {
+			t.Fatalf("%q: not valid: %v", tc.sql, res)
+		}
+		u, ok := res["unchecked_statements"].(map[string]any)
+		if !ok || u["count"] != tc.want {
+			t.Errorf("%q: unchecked = %v, want count %d", tc.sql, res["unchecked_statements"], tc.want)
+		}
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"sort"
 	"strconv"
 	"testing"
 	"time"
@@ -234,7 +235,9 @@ func TestValidateSQL_DialectEnumMatchesLibrary(t *testing.T) {
 	if !ok {
 		t.Fatalf("dialect enum has unexpected type %T", prop["enum"])
 	}
-	want := sqlkeywords.DialectNames()
+	// The enum is the canonical names followed by the accepted aliases.
+	want := append(append([]string{}, sqlkeywords.DialectNames()...), sqlkeywords.DialectAliases()...)
+	sort.Strings(want[len(sqlkeywords.DialectNames()):])
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("validate_sql dialect enum = %v, want %v", got, want)
 	}

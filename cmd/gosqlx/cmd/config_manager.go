@@ -54,6 +54,9 @@ type ConfigValidateResult struct {
 	Source string
 	Config *config.Config
 	Error  error
+	// Reported is true when Validate already printed the failure, so the
+	// caller must only set the exit status.
+	Reported bool
 }
 
 // ConfigShowResult contains the result of config display
@@ -128,17 +131,20 @@ func (cm *ConfigManager) Validate(configFile string) (*ConfigValidateResult, err
 
 	// Load from specified file or default location
 	if configFile != "" {
-		cfg, err = config.Load(configFile)
+		cfg, err = config.LoadWith(configFile, config.NewWarnings(cm.Err))
 		source = configFile
 	} else {
-		cfg, err = config.LoadDefault()
-		source = "default locations"
+		cfg, source, err = config.LoadDefaultWith(config.NewWarnings(cm.Err))
+		if source == "" {
+			source = "default configuration (no config file found)"
+		}
 	}
 
 	if err != nil {
 		// Check if this is a validation error (from config.Load calling Validate internally)
 		if strings.Contains(err.Error(), "invalid configuration:") {
 			result.Error = err
+			result.Reported = true
 			fmt.Fprintf(cm.Out, "❌ Configuration validation failed:\n")
 			fmt.Fprintf(cm.Out, "   %v\n", err)
 			return result, result.Error
@@ -153,6 +159,7 @@ func (cm *ConfigManager) Validate(configFile string) (*ConfigValidateResult, err
 	// Validate the configuration (should already be validated by Load, but double-check)
 	if err := cfg.Validate(); err != nil {
 		result.Error = err
+		result.Reported = true
 		fmt.Fprintf(cm.Out, "❌ Configuration validation failed:\n")
 		fmt.Fprintf(cm.Out, "   %v\n", err)
 		return result, result.Error
@@ -162,11 +169,7 @@ func (cm *ConfigManager) Validate(configFile string) (*ConfigValidateResult, err
 
 	// Display success message
 	fmt.Fprintf(cm.Out, "✅ Configuration is valid\n")
-	if configFile != "" {
-		fmt.Fprintf(cm.Out, "   Source: %s\n", configFile)
-	} else {
-		fmt.Fprintf(cm.Out, "   Source: %s\n", source)
-	}
+	fmt.Fprintf(cm.Out, "   Source: %s\n", source)
 
 	return result, nil
 }
@@ -181,11 +184,13 @@ func (cm *ConfigManager) Show(configFile string) (*ConfigShowResult, error) {
 
 	// Load from specified file or default location
 	if configFile != "" {
-		cfg, err = config.Load(configFile)
+		cfg, err = config.LoadWith(configFile, config.NewWarnings(cm.Err))
 		source = configFile
 	} else {
-		cfg, err = config.LoadDefault()
-		source = "default configuration"
+		cfg, source, err = config.LoadDefaultWith(config.NewWarnings(cm.Err))
+		if source == "" {
+			source = "default configuration"
+		}
 	}
 
 	if err != nil {

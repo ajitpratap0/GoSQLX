@@ -67,9 +67,9 @@ func TestValidateDialectName_AcceptsLibraryDialects(t *testing.T) {
 		}
 	}
 
-	// Case handling is unchanged: names are matched case-sensitively.
-	if err := validateDialectName("MySQL"); err == nil {
-		t.Error(`validateDialectName("MySQL") = nil, want error (case-sensitive)`)
+	// Names are matched case-insensitively.
+	if err := validateDialectName("MySQL"); err != nil {
+		t.Errorf(`validateDialectName("MySQL") = %v, want nil`, err)
 	}
 
 	err := validateDialectName("bogus")
@@ -177,4 +177,13 @@ func TestDocDialectLists_MatchLibrary(t *testing.T) {
 			t.Errorf("%s: no dialect list found (update this test if the list moved)", rel)
 		}
 	}
+}
+
+// validateDialectName (test helper) returns an error if dialect is a non-empty, unrecognized
+// SQL dialect name (see keywords.ResolveDialect: case-insensitive, aliases
+// accepted). An empty string means "use the default dialect" and is always
+// accepted.
+func validateDialectName(dialect string) error {
+	_, err := keywords.ResolveDialect(dialect)
+	return err
 }

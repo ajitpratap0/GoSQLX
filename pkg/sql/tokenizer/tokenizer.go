@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/ajitpratap0/GoSQLX/internal/tokhook"
 	"github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/metrics"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -309,7 +310,6 @@ type Tokenizer struct {
 	litBuf bytes.Buffer
 
 	pos        Position            // Current scanning position
-	lineStart  Position            // Start of current line
 	lineStarts []int               // Byte offsets of line starts (for position tracking)
 	line       int                 // Current line number (1-based)
 	dialect    keywords.SQLDialect // SQL dialect for dialect-specific keyword recognition
@@ -318,9 +318,39 @@ type Tokenizer struct {
 	// explicitly: the default PostgreSQL keyword set still decodes the
 	// escapes every backslash-escaping dialect agrees on, and rejects the
 	// rest instead of guessing their meaning.
-	strEscape  sqldialect.StringEscape
+	//
+	// The one-byte fields from strEscape to inExec share one word; keep them
+	// together so the struct stays in the 416-byte allocation class (see
+	// TestTokenizerSize).
+	strEscape sqldialect.StringEscape
+	// legacyBigQuery keeps the pre-v1.19 BigQuery lexing (see
+	// internal/tokhook.SetLegacyBigQueryLexing).
+	legacyBigQuery bool
+	// keepExecComments, set by KeepExecutableComments, makes executable
+	// comments ordinary comments (recorded in Comments, content not lexed),
+	// for callers that rewrite or classify the source text and must not
+	// unwrap them. It is configuration like the dialect: Reset keeps it and
+	// PutTokenizer clears it.
+	keepExecComments bool
+	// legacyLexing, set by LegacyLexing, restores the token shapes of
+	// releases before v1.19 for callers whose stored output depends on them
+	// (fingerprints). Like keepExecComments it is configuration.
+	legacyLexing bool
+	// inExec is true while the content of an executable comment is being
+	// lexed; its closing "*/" then ends the comment instead of lexing as * and
+	// /. execStart is the byte offset of the opening "/*".
+	inExec     bool
+	execStart  int
 	traceToken func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
 	Comments   []models.Comment            // Comments captured during tokenization
+
+	// ExecutableComments lists, in source order, the MySQL/MariaDB executable
+	// comments (/*! .. */, /*!NNNNN .. */ and MariaDB /*M!NNNNN .. */) whose
+	// content was lexed as SQL instead of being skipped, with their full text
+	// including the delimiters. They are not in Comments, because the SQL they
+	// hold is part of the token stream. Cleared by Reset; empty unless the
+	// dialect is MySQL or MariaDB.
+	ExecutableComments []models.Comment
 
 	// emitted is the number of tokens produced so far by the current call.
 	// Together with len(Comments) it is checked against MaxTokens.
@@ -427,8 +457,30 @@ func (t *Tokenizer) SetDialect(dialect keywords.SQLDialect) {
 		t.strEscape = sqldialect.StringEscapeStrict
 		return
 	}
+	d := sqldialect.Parse(string(dialect))
+	if d != sqldialect.Unknown {
+		// Aliases and other casings (pg, MSSQL) resolve to the canonical
+		// name, as keywords.ResolveDialect does.
+		dialect = keywords.SQLDialect(d.String())
+	}
 	t.dialect = dialect
-	t.strEscape = sqldialect.Parse(string(dialect)).StringEscape()
+	t.strEscape = d.StringEscape()
+}
+
+func init() {
+	// The legacy BigQuery token view is for pkg/fingerprint only, so it is
+	// reachable through an internal hook rather than a public method.
+	tokhook.SetLegacyBigQueryLexing = func(tkz any, on bool) {
+		if t, ok := tkz.(*Tokenizer); ok && t != nil {
+			t.legacyBigQuery = on
+		}
+	}
+}
+
+// bigQueryLexing reports whether BigQuery's own string, comment and
+// parameter lexing applies.
+func (t *Tokenizer) bigQueryLexing() bool {
+	return t.dialect == keywords.DialectBigQuery && !t.legacyBigQuery
 }
 
 // NewWithKeywords initializes a Tokenizer from a keyword classifier.
@@ -734,6 +786,10 @@ func (t *Tokenizer) tokenize(ctx context.Context, input []byte, src string, have
 		}
 	}()
 
+	if tokenErr == nil && t.inExec {
+		tokenErr = errors.UnterminatedBlockCommentError(t.toSQLPosition(Position{Index: t.execStart}), t.src)
+	}
+
 	if scratch {
 		// Keep the slice, partial or not, so the next Reset zeroes it and
 		// the next scratch call can reuse it.
@@ -749,12 +805,20 @@ func (t *Tokenizer) tokenize(ctx context.Context, input []byte, src string, have
 		return nil, tokenErr
 	}
 
-	// Add EOF token
-	tokens = append(tokens, models.TokenWithSpan{
+	// Add the EOF token. When only comments (an executable comment's "*/"
+	// included) followed the last token, nextToken skipped them, reached the
+	// end of the input and already produced it as the last token: that one
+	// becomes the single EOF instead of a second one being appended.
+	eof := models.TokenWithSpan{
 		Token: models.Token{Type: models.TokenTypeEOF},
 		Start: t.getCurrentPosition(),
 		End:   t.getCurrentPosition(),
-	})
+	}
+	if n := len(tokens); n > 0 && tokens[n-1].Token.Type == models.TokenTypeEOF {
+		tokens[n-1] = eof
+	} else {
+		tokens = append(tokens, eof)
+	}
 	if scratch {
 		t.tokBuf = tokens
 		t.noteWordSlabUse()
@@ -956,6 +1020,9 @@ func (t *Tokenizer) skipWhitespace() {
 func (t *Tokenizer) nextToken(out *models.Token) error {
 	for {
 		if t.pos.Index >= len(t.input) {
+			if t.inExec {
+				return errors.UnterminatedBlockCommentError(t.toSQLPosition(Position{Index: t.execStart}), t.src)
+			}
 			return setToken(out, models.Token{Type: models.TokenTypeEOF})
 		}
 
@@ -967,6 +1034,11 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 		case r >= '0' && r <= '9':
 			return t.readNumber(out, nil)
 		case r == '"' || isUnicodeQuote(r):
+			if r == '"' && t.bigQueryLexing() {
+				// BigQuery has no double-quoted identifiers: "..." is a
+				// string literal (backticks quote names).
+				return t.readQuotedString(out, '"')
+			}
 			return t.readQuotedIdentifier(out)
 		case r == '`':
 			// MySQL-style backtick identifier
@@ -976,7 +1048,7 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 		}
 
 		// Comments: "--" (and MySQL/MariaDB "#") to end of line, "/*" to "*/".
-		if r == '#' && (t.dialect == keywords.DialectMySQL || t.dialect == keywords.DialectMariaDB) {
+		if r == '#' && (t.dialect == keywords.DialectMySQL || t.dialect == keywords.DialectMariaDB || t.bigQueryLexing()) {
 			if err := t.skipLineComment(1); err != nil {
 				return err
 			}
@@ -984,9 +1056,17 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 			t.tokStart = t.toSQLPosition(t.pos)
 			continue
 		}
+		if r == '*' && t.inExec && t.pos.Index+1 < len(t.input) && t.input[t.pos.Index+1] == '/' {
+			// The "*/" that closes an executable comment whose content is
+			// being lexed.
+			t.endExecutableComment()
+			t.skipWhitespace()
+			t.tokStart = t.toSQLPosition(t.pos)
+			continue
+		}
 		if (r == '-' || r == '/') && t.pos.Index+1 < len(t.input) {
 			next := t.input[t.pos.Index+1]
-			if r == '-' && next == '-' {
+			if r == '-' && next == '-' && t.dashDashStartsComment() {
 				if err := t.skipLineComment(2); err != nil {
 					return err
 				}
@@ -995,6 +1075,12 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 				continue
 			}
 			if r == '/' && next == '*' {
+				if openEnd, live := t.executableCommentOpener(); openEnd > 0 && live {
+					t.beginExecutableComment(openEnd)
+					t.skipWhitespace()
+					t.tokStart = t.toSQLPosition(t.pos)
+					continue
+				}
 				if err := t.skipBlockComment(); err != nil {
 					return err
 				}
@@ -1007,6 +1093,127 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 		// Slower path for punctuation and operators
 		return t.readPunctuation(out)
 	}
+}
+
+// dashDashStartsComment reports whether the "--" at t.pos starts a line
+// comment. In every dialect but MySQL and MariaDB it always does. Those two
+// need whitespace, a control character or the end of the input after the
+// dashes: "10--5" is 10 - -5, and "--5" is not a comment.
+func (t *Tokenizer) dashDashStartsComment() bool {
+	if t.legacyLexing || t.dialect != keywords.DialectMySQL && t.dialect != keywords.DialectMariaDB {
+		return true
+	}
+	i := t.pos.Index + 2
+	if i >= len(t.input) {
+		return true
+	}
+	c := t.input[i]
+	return c <= ' ' || c == 0x7f
+}
+
+// KeepExecutableComments selects how MySQL and MariaDB executable comments
+// are tokenized. By default (keep false) the content of /*! .. */,
+// /*!NNNNN .. */ and MariaDB's /*M!NNNNN .. */ is lexed as SQL, as the
+// engines execute it (see ExecutableComments). With keep true they are
+// ordinary comments recorded in Comments and their content is skipped; the
+// formatter, the transformer, the fingerprinter and the highlighter use that,
+// because they reproduce the source text and must not unwrap them. Like the
+// dialect, the setting survives Tokenize calls and PutTokenizer clears it.
+func (t *Tokenizer) KeepExecutableComments(keep bool) {
+	t.keepExecComments = keep
+}
+
+// LegacyLexing selects the token shapes of releases before v1.19 (legacy
+// true) instead of the dialect-accurate ones: MySQL and MariaDB read "--"
+// without a following space as a comment, block comments never nest, and the
+// operators @?, <#>, <<=, >>=, !~~, !~~*, ^=, !< and !> and the quoted user
+// variables, Oracle quoted binds and generic N”, X” and B” literals are
+// lexed as the shorter tokens they were split into before. Fingerprints
+// depend on the token stream and are stored by callers, so they use it; every
+// other consumer should keep the default. Like the dialect, the setting
+// survives Tokenize calls and PutTokenizer clears it.
+func (t *Tokenizer) LegacyLexing(legacy bool) {
+	t.legacyLexing = legacy
+}
+
+// Reference server versions for versioned executable comments. The tokenizer
+// does not know the version of the server the SQL is for, so a versioned
+// comment (/*!80000 .. */) is live when its version is not newer than the
+// newest MySQL (9.9) for the five-digit form, or MariaDB (12.9) for the
+// six-digit form. The idiomatic "never run" versions 99999 and 999999 are
+// therefore skipped as ordinary comments.
+const (
+	maxExecutableVersion5 = 90999
+	maxExecutableVersion6 = 129999
+)
+
+// executableCommentOpener reports, for a "/*" at t.pos, the byte offset just
+// past the opener of a MySQL/MariaDB executable comment: "/*!", MariaDB's
+// "/*M!", and the optional version number after either. A version is exactly
+// five or six digits, as in the servers; shorter digit runs belong to the
+// content ("/*!12 1 */" holds "12 1"). It returns 0 for an ordinary comment
+// in this dialect or mode. live is false when the version is newer than the
+// reference versions above: the comment is then skipped like any other.
+func (t *Tokenizer) executableCommentOpener() (end int, live bool) {
+	if t.keepExecComments || t.inExec ||
+		(t.dialect != keywords.DialectMySQL && t.dialect != keywords.DialectMariaDB) {
+		return 0, false
+	}
+	i := t.pos.Index + 2
+	switch {
+	case i < len(t.input) && t.input[i] == '!':
+		i++
+	case i+1 < len(t.input) && t.input[i] == 'M' && t.input[i+1] == '!' && t.dialect == keywords.DialectMariaDB:
+		i += 2
+	default:
+		return 0, false
+	}
+	n := 0
+	for i+n < len(t.input) && t.input[i+n] >= '0' && t.input[i+n] <= '9' {
+		n++
+	}
+	switch {
+	case n >= 6:
+		n = 6
+	case n == 5:
+	default:
+		return i, true // no version: always live
+	}
+	version := 0
+	for _, c := range t.input[i : i+n] {
+		version = version*10 + int(c-'0')
+	}
+	limit := maxExecutableVersion5
+	if n == 6 {
+		limit = maxExecutableVersion6
+	}
+	return i + n, version <= limit
+}
+
+// beginExecutableComment consumes the opener of an executable comment, which
+// ends at byte offset openEnd, and starts lexing its content as SQL. The
+// opener is ASCII.
+func (t *Tokenizer) beginExecutableComment(openEnd int) {
+	t.execStart = t.pos.Index
+	t.inExec = true
+	n := openEnd - t.pos.Index
+	t.pos.Index += n
+	t.pos.Column += n
+}
+
+// endExecutableComment consumes the "*/" at t.pos that closes the executable
+// comment being lexed and records the whole comment in ExecutableComments.
+func (t *Tokenizer) endExecutableComment() {
+	t.pos.Index += 2
+	t.pos.Column += 2
+	t.inExec = false
+	t.ExecutableComments = append(t.ExecutableComments, models.Comment{
+		Text:   t.src[t.execStart:t.pos.Index],
+		Style:  models.BlockComment,
+		Start:  t.toSQLPosition(Position{Index: t.execStart}),
+		End:    t.toSQLPosition(t.pos),
+		Inline: t.hasCodeBeforeOnLine(t.execStart),
+	})
 }
 
 // skipLineComment consumes a line comment starting at t.pos whose opener is
@@ -1055,8 +1262,8 @@ func (t *Tokenizer) commentLimitError() error {
 }
 
 // skipBlockComment consumes a "/* ... */" comment starting at t.pos and
-// records it in t.Comments. Block comments do not nest. It returns an
-// unterminated-comment error when no closing "*/" follows, and a token-limit
+// records it in t.Comments. Block comments nest in PostgreSQL and SQL Server
+// and do not nest elsewhere. It returns an unterminated-comment error when no closing "*/" follows, and a token-limit
 // error when the comment would exceed MaxTokens.
 func (t *Tokenizer) skipBlockComment() error {
 	if err := t.commentLimitError(); err != nil {
@@ -1066,15 +1273,24 @@ func (t *Tokenizer) skipBlockComment() error {
 	commentStartPos := t.toSQLPosition(t.pos)
 	t.pos.Index += 2 // "/*"
 	t.pos.Column += 2
-	// Skip until */ or EOF
+	// PostgreSQL and SQL Server nest block comments: every "/*" inside needs
+	// its own "*/". The other dialects end the comment at the first "*/".
+	nests := !t.legacyLexing && (t.dialect == keywords.DialectPostgreSQL || t.dialect == keywords.DialectSQLServer)
+	depth := 1
+	// Skip until the matching */ or EOF
 	closed := false
 	for t.pos.Index < len(t.input) {
 		cr, csize := utf8.DecodeRune(t.input[t.pos.Index:])
 		t.pos.AdvanceRune(cr, csize)
 		if cr == '*' && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '/' {
-			t.pos.AdvanceRune('/', 1) // End of block comment
-			closed = true
-			break
+			t.pos.AdvanceRune('/', 1)
+			if depth--; depth == 0 {
+				closed = true // End of block comment
+				break
+			}
+		} else if nests && cr == '/' && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '*' {
+			t.pos.AdvanceRune('*', 1)
+			depth++
 		}
 	}
 	if !closed {
@@ -1093,6 +1309,33 @@ func (t *Tokenizer) skipBlockComment() error {
 // isIdentifierStart checks if a rune can start an identifier
 func isIdentifierStart(r rune) bool {
 	return isUnicodeIdentifierStart(r)
+}
+
+// readPrefixedWordString reads the string literal that the one- or
+// two-letter word ident introduces when the quote c directly follows it, the
+// word itself already consumed: a prefixed string (N'..', X'..', B'..',
+// E'..', q'[..]', see prefixed_string.go), Oracle nq'[..]', or BigQuery
+// r'..', b'..', rb'..' (see bigquery_strings.go), tried in that order. done
+// reports that a token was stored in out or that err is set; otherwise
+// nothing was consumed and ident is an ordinary word.
+func (t *Tokenizer) readPrefixedWordString(out *models.Token, ident string, c byte) (done bool, err error) {
+	if len(ident) == 1 && c == '\'' {
+		if tok, ok, err := t.readPrefixedString(ident[0]); ok || err != nil {
+			return true, storeToken(out, tok, err)
+		}
+	}
+	if !t.legacyLexing && len(ident) == 2 && (ident[0] == 'n' || ident[0] == 'N') && (ident[1] == 'q' || ident[1] == 'Q') &&
+		c == '\'' {
+		if tok, ok, err := t.readNationalAltQuotedString(); ok || err != nil {
+			return true, storeToken(out, tok, err)
+		}
+	}
+	if t.bigQueryLexing() {
+		if kind := bigQueryStringPrefix(ident); kind != 0 {
+			return true, t.readBigQueryPrefixedString(out, kind)
+		}
+	}
+	return false, nil
 }
 
 // readIdentifier reads an identifier (e.g. foo or foo.bar)
@@ -1122,12 +1365,13 @@ func (t *Tokenizer) readIdentifier(out *models.Token) error {
 
 	ident := t.src[start:t.pos.Index]
 
-	// Prefixed string literal: N'..', X'..', B'..', E'..', q'[..]' (see
-	// prefixed_string.go). Only a single letter directly followed by a quote
-	// qualifies.
-	if len(ident) == 1 && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '\'' {
-		if tok, ok, err := t.readPrefixedString(ident[0]); ok || err != nil {
-			return storeToken(out, tok, err)
+	// A string prefix is one or two letters directly followed by a quote;
+	// one test keeps every other word off the three checks below.
+	if len(ident) <= 2 && t.pos.Index < len(t.input) {
+		if c := t.input[t.pos.Index]; c == '\'' || c == '"' {
+			if done, err := t.readPrefixedWordString(out, ident, c); done {
+				return err
+			}
 		}
 	}
 
@@ -1269,6 +1513,66 @@ func (t *Tokenizer) scanAtName() bool {
 		}
 	}
 	return true
+}
+
+// atFollowsNameChar reports whether the byte before offset i ends a name or a
+// quoted string: an identifier character or a quote.
+func (t *Tokenizer) atFollowsNameChar(i int) bool {
+	if i == 0 {
+		return false
+	}
+	switch c := t.input[i-1]; {
+	case c == '\'' || c == '"' || c == '`':
+		return true
+	case c >= utf8.RuneSelf || c == '_' || c == '$' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z':
+		return true
+	}
+	return false
+}
+
+// scanDottedVariableTail extends a MySQL/MariaDB user variable name over the
+// ".part" segments that follow it: the name of @a.b is "a.b". A dot that no
+// identifier character follows is left alone.
+func (t *Tokenizer) scanDottedVariableTail() {
+	for t.pos.Index+1 < len(t.input) && t.input[t.pos.Index] == '.' {
+		nr, _ := utf8.DecodeRune(t.input[t.pos.Index+1:])
+		if !isIdentifierChar(nr) {
+			return
+		}
+		t.pos.Index++
+		t.pos.Column++
+		t.scanIdentifierTail()
+	}
+}
+
+// readQuotedUserVariable reads a quoted MySQL/MariaDB user variable such as
+// @`my var`, @'name' or @"name". atStart is the offset of the '@' and t.pos is
+// on the opening quote. The token is a placeholder whose value is the text as
+// written, quotes included. A doubled quote stands for the quote character;
+// backslash escapes the next character inside '...' and "..." names.
+func (t *Tokenizer) readQuotedUserVariable(out *models.Token, atStart int, quote rune) error {
+	openPos := t.pos
+	t.pos.Index++ // the quote is ASCII
+	t.pos.Column++
+	for t.pos.Index < len(t.input) {
+		cr, csize := utf8.DecodeRune(t.input[t.pos.Index:])
+		switch {
+		case cr == quote:
+			t.pos.AdvanceRune(cr, csize)
+			if t.pos.Index < len(t.input) && rune(t.input[t.pos.Index]) == quote {
+				t.pos.AdvanceRune(quote, 1) // doubled quote
+				continue
+			}
+			return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[atStart:t.pos.Index]})
+		case cr == '\\' && quote != '`' && t.pos.Index+1 < len(t.input):
+			t.pos.AdvanceRune(cr, csize)
+			ncr, ncsize := utf8.DecodeRune(t.input[t.pos.Index:])
+			t.pos.AdvanceRune(ncr, ncsize)
+		default:
+			t.pos.AdvanceRune(cr, csize)
+		}
+	}
+	return errors.UnterminatedStringError(t.toSQLPosition(openPos), t.src)
 }
 
 // compoundKeywordStarts is a set of keywords that can start compound keywords
@@ -1614,7 +1918,7 @@ func (t *Tokenizer) readBacktickIdentifierSlow(startPos Position) (models.Token,
 		t.pos.Index++
 	}
 
-	return models.Token{}, errors.UnterminatedStringError(
+	return models.Token{}, errors.UnterminatedBacktickError(
 		t.toSQLPosition(startPos),
 		t.src,
 	)
@@ -1652,7 +1956,7 @@ func (t *Tokenizer) readQuotedString(out *models.Token, quote rune) error {
 	if v, p, ok := t.scanQuotedStringFast(quote, originalQuote == quote); ok {
 		t.pos = p
 		return setToken(out, models.Token{
-			Type:  quotedStringType(originalQuote),
+			Type:  t.quotedStringTokenType(originalQuote),
 			Value: v,
 			Quote: originalQuote,
 		})
@@ -1760,7 +2064,7 @@ func (t *Tokenizer) readQuotedStringSlow(startPos Position, originalQuote, quote
 			t.pos.Column++
 
 			return models.Token{
-				Type:  quotedStringType(originalQuote),
+				Type:  t.quotedStringTokenType(originalQuote),
 				Value: buf.String(),
 				Quote: originalQuote,
 			}, nil
@@ -1883,6 +2187,10 @@ func (t *Tokenizer) scanTripleQuotedFast(quote rune) (string, Position, bool) {
 		if r == utf8.RuneError && size == 1 {
 			return "", p, false
 		}
+		if r == '\\' && t.backslashEscapes() && !t.legacyBigQuery {
+			// An escape (\n, \', \\) is decoded by the slow reader.
+			return "", p, false
+		}
 		p.Index += size
 		if r == '\n' {
 			p.Line++
@@ -1917,6 +2225,16 @@ func (t *Tokenizer) readTripleQuotedStringSlow(startPos Position, quote rune) (m
 
 		// Handle regular characters
 		r, size := utf8.DecodeRune(t.input[t.pos.Index:])
+		if r == '\\' && t.backslashEscapes() && !t.legacyBigQuery {
+			if err := t.handleEscapeSequence(buf); err != nil {
+				return models.Token{}, errors.InvalidSyntaxError(
+					fmt.Sprintf("invalid escape sequence: %v", err),
+					t.getCurrentPosition(),
+					t.src,
+				)
+			}
+			continue
+		}
 		if r == '\n' {
 			buf.WriteRune(r)
 			t.pos.Index += size
@@ -2279,7 +2597,20 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				return setToken(out, models.Token{Type: models.TokenTypeLtEq, Value: "<="})
 			} else if nxtR == '<' {
 				t.pos.AdvanceRune(nxtR, nxtSize)
+				// <<= is the PostgreSQL "is contained within or equals"
+				// network operator.
+				if t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '=' {
+					t.pos.Index++
+					t.pos.Column++
+					return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "<<="})
+				}
 				return setToken(out, models.Token{Type: models.TokenTypeShiftLeft, Value: "<<"})
+			} else if nxtR == '#' && t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing &&
+				t.pos.Index+1 < len(t.input) && t.input[t.pos.Index+1] == '>' {
+				// <#> is the pgvector negative inner product operator.
+				t.pos.Index += 2
+				t.pos.Column += 2
+				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "<#>"})
 			} else if nxtR == '-' && t.pos.Index+1 < len(t.input) && t.input[t.pos.Index+1] == '>' {
 				// <-> is the distance operator (PostgreSQL pg_trgm, PostGIS,
 				// pgvector).
@@ -2306,6 +2637,12 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 			}
 			if nxtR == '>' {
 				t.pos.AdvanceRune(nxtR, nxtSize)
+				// >>= is the PostgreSQL "contains or equals" network operator.
+				if t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '=' {
+					t.pos.Index++
+					t.pos.Column++
+					return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: ">>="})
+				}
 				return setToken(out, models.Token{Type: models.TokenTypeShiftRight, Value: ">>"})
 			}
 		}
@@ -2318,9 +2655,29 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				return setToken(out, models.Token{Type: models.TokenTypeNeq, Value: "!="})
 			}
+			// T-SQL "not less than" and "not greater than" are >= and <=.
+			if t.dialect == keywords.DialectSQLServer && !t.legacyLexing && (nxtR == '<' || nxtR == '>') {
+				t.pos.AdvanceRune(nxtR, nxtSize)
+				if nxtR == '<' {
+					return setToken(out, models.Token{Type: models.TokenTypeGtEq, Value: ">="})
+				}
+				return setToken(out, models.Token{Type: models.TokenTypeLtEq, Value: "<="})
+			}
 			// Check for PostgreSQL regex operators !~ and !~*
 			if nxtR == '~' {
 				t.pos.AdvanceRune(nxtR, nxtSize)
+				// !~~ and !~~* are the PostgreSQL NOT LIKE and NOT ILIKE
+				// operators.
+				if t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '~' {
+					t.pos.Index++
+					t.pos.Column++
+					if t.pos.Index < len(t.input) && t.input[t.pos.Index] == '*' {
+						t.pos.Index++
+						t.pos.Column++
+						return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "!~~*"})
+					}
+					return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "!~~"})
+				}
 				// Check for !~* (case-insensitive regex non-match)
 				if t.pos.Index < len(t.input) {
 					thirdR, thirdSize := utf8.DecodeRune(t.input[t.pos.Index:])
@@ -2367,6 +2724,23 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 					t.scanIdentifierTail()
 					return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[bindStart:t.pos.Index]})
 				}
+				// Oracle quoted bind name :"My Bind".
+				if nxtR == '"' && t.dialect == keywords.DialectOracle && !t.legacyLexing && !t.atFollowsNameChar(bindStart) {
+					openPos := t.pos
+					t.pos.AdvanceRune(nxtR, nxtSize)
+					for t.pos.Index < len(t.input) {
+						cr, csize := utf8.DecodeRune(t.input[t.pos.Index:])
+						t.pos.AdvanceRune(cr, csize)
+						if cr == '"' {
+							if t.pos.Index < len(t.input) && t.input[t.pos.Index] == '"' {
+								t.pos.AdvanceRune('"', 1) // doubled quote
+								continue
+							}
+							return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[bindStart:t.pos.Index]})
+						}
+					}
+					return errors.UnterminatedStringError(t.toSQLPosition(openPos), t.src)
+				}
 			}
 		}
 		return setToken(out, models.Token{Type: models.TokenTypeColon, Value: ":"})
@@ -2404,6 +2778,13 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		if t.pos.Index < len(t.input) {
 			nextR, nextSize := utf8.DecodeRune(t.input[t.pos.Index:])
 
+			// @? is the PostgreSQL jsonpath existence operator. Elsewhere '?'
+			// is a placeholder, so the pair is not an operator there.
+			if nextR == '?' && t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing {
+				t.pos.AdvanceRune(nextR, nextSize)
+				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "@?"})
+			}
+
 			// Check for @> (contains operator)
 			if nextR == '>' {
 				t.pos.AdvanceRune(nextR, nextSize)
@@ -2435,9 +2816,24 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				return setToken(out, models.Token{Type: models.TokenTypeAtAt, Value: "@@"})
 			}
 
+			// MySQL and MariaDB user variables may be quoted (@`my var`,
+			// @'name', @"name") and their unquoted names may contain dots
+			// (@a.b is one variable).
+			// A '@' that touches the name or quoted string before it is the
+			// separator of an account name ('app'@'host', app@localhost.com),
+			// not the start of a variable.
+			mysqlFamily := !t.legacyLexing && (t.dialect == keywords.DialectMySQL || t.dialect == keywords.DialectMariaDB) &&
+				!t.atFollowsNameChar(atStart)
+			if mysqlFamily && (nextR == '`' || nextR == '\'' || nextR == '"') {
+				return t.readQuotedUserVariable(out, atStart, nextR)
+			}
+
 			// Check for parameter syntax (@variable)
 			if isIdentifierStart(nextR) {
 				if t.scanAtName() {
+					if mysqlFamily {
+						t.scanDottedVariableTail()
+					}
 					return setToken(out, models.Token{
 						Type:  models.TokenTypePlaceholder,
 						Value: t.src[atStart:t.pos.Index],
@@ -2446,6 +2842,13 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				// This is a parameter like @variable, read the identifier part
 				if err := t.readIdentifier(out); err != nil {
 					return err
+				}
+				if mysqlFamily && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '.' {
+					t.scanDottedVariableTail()
+					return setToken(out, models.Token{
+						Type:  models.TokenTypePlaceholder,
+						Value: t.src[atStart:t.pos.Index],
+					})
 				}
 				return setToken(out, models.Token{
 					Type:  models.TokenTypePlaceholder,
@@ -2523,7 +2926,8 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		// operator lookahead below.
 		if t.dialect == keywords.DialectMySQL ||
 			t.dialect == keywords.DialectMariaDB ||
-			t.dialect == keywords.DialectSQLite {
+			t.dialect == keywords.DialectSQLite ||
+			t.bigQueryLexing() {
 			// SQLite also numbers its parameters: ?1, ?2.
 			if t.dialect == keywords.DialectSQLite {
 				for t.pos.Index < len(t.input) && t.input[t.pos.Index] >= '0' && t.input[t.pos.Index] <= '9' {
@@ -2639,6 +3043,12 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 			t.pos.Index++
 			t.pos.Column++
 			return setToken(out, models.Token{Type: models.TokenTypeCaretAt, Value: "^@"})
+		}
+		// ^= is Oracle's spelling of !=.
+		if t.dialect == keywords.DialectOracle && !t.legacyLexing && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '=' {
+			t.pos.Index++
+			t.pos.Column++
+			return setToken(out, models.Token{Type: models.TokenTypeNeq, Value: "!="})
 		}
 		return setToken(out, models.Token{Type: models.TokenTypeCaret, Value: "^"})
 	case '{':

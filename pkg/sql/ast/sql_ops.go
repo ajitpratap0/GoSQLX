@@ -35,6 +35,10 @@ func (a *AtTimeZoneExpression) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	writePostfixOperand(buf, a.Expr)
+	if a.Local {
+		buf.WriteString(" AT LOCAL")
+		return
+	}
 	buf.WriteString(" AT TIME ZONE ")
 	writePostfixOperand(buf, a.Zone)
 }
@@ -144,13 +148,74 @@ func (a *AnyAllExpression) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString("ANY")
 	}
 	buf.WriteString(" (")
-	if sq, ok := a.Array.(*SubqueryExpression); ok && sq != nil {
+	if a.Array == nil && len(a.List) > 0 {
+		writeExprList(buf, a.List)
+	} else if sq, ok := a.Array.(*SubqueryExpression); ok && sq != nil {
 		// SOME (SELECT ...): the subquery brings the parentheses.
 		writeStmt(buf, sq.Subquery)
 	} else {
 		writeExpr(buf, a.Array)
 	}
 	buf.WriteByte(')')
+}
+
+// SQL returns "expr IS [NOT] predicate".
+func (i *IsPredicateExpression) SQL() string {
+	if i == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	i.writeSQL(buf)
+	return buf.String()
+}
+
+func (i *IsPredicateExpression) writeSQL(buf *bytes.Buffer) {
+	if i == nil {
+		return
+	}
+	// The operand of IS binds like a comparison: a hand-built infix operand
+	// keeps its parentheses, a parsed one already carries its own.
+	parens := !parsedOperand(i.Pos.Line != 0, i.Expr) && expressionPrecedence(i.Expr) <= 5
+	if parens {
+		buf.WriteByte('(')
+	}
+	writeExpr(buf, i.Expr)
+	if parens {
+		buf.WriteByte(')')
+	}
+	if i.Not {
+		buf.WriteString(" IS NOT ")
+	} else {
+		buf.WriteString(" IS ")
+	}
+	buf.WriteString(i.Predicate)
+}
+
+// SQL returns "CURRENT OF [GLOBAL] cursor".
+func (c *CurrentOfExpression) SQL() string {
+	if c == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	c.writeSQL(buf)
+	return buf.String()
+}
+
+func (c *CurrentOfExpression) writeSQL(buf *bytes.Buffer) {
+	if c == nil {
+		return
+	}
+	buf.WriteString("CURRENT OF ")
+	if c.Global {
+		buf.WriteString("GLOBAL ")
+	}
+	if c.Quoted {
+		writeQuotedIdentifier(buf, c.Cursor)
+	} else {
+		writeName(buf, c.Cursor)
+	}
 }
 
 // SQL returns "cond ? then : else".

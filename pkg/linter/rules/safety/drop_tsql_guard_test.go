@@ -98,7 +98,7 @@ func TestDropWithoutConditionTSQLPreservesLocations(t *testing.T) {
 		name, sql string
 		want      models.Location
 	}{
-		{"drop", "IF @x = 1 BEGIN\n DROP TABLE dbo.t; END", models.Location{Line: 1, Column: 1}},
+		{"drop", "IF @x = 1 BEGIN\n DROP TABLE dbo.t; END", models.Location{Line: 2, Column: 2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			violations, err := safety.NewDropWithoutConditionRule().Check(tsqlGuardContext(t, tc.sql))

@@ -122,19 +122,6 @@ func identifierByte(c byte) bool {
 		c >= '0' && c <= '9' || c == '_' || c == '$'
 }
 
-func sqlWhitespace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
-}
-
-func sqlWordBoundary(sql string, pos int) bool {
-	word := func(c byte) bool {
-		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
-	}
-	before := pos > 0 && word(sql[pos-1])
-	after := pos < len(sql) && word(sql[pos])
-	return before != after
-}
-
 // dollarTagEnd implements $([A-Za-z_][A-Za-z0-9_]*)?$ without a regex.
 func dollarTagEnd(s string, i int) int {
 	j := i + 1
@@ -216,6 +203,18 @@ func commentViews(sql string) []string {
 	return views
 }
 
+// writeBlank writes one space per byte of s, keeping line breaks, so that a
+// blanked region occupies the same offsets and lines as the original.
+func writeBlank(out *strings.Builder, s string) {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' || s[i] == '\r' {
+			out.WriteByte(s[i])
+		} else {
+			out.WriteByte(' ')
+		}
+	}
+}
+
 func normalizeComments(sql string, nested bool) (string, bool) {
 	return normalizeCommentView(sql, nested, false, false, false, false, false)
 }
@@ -232,15 +231,17 @@ func normalizeCommentView(sql string, nested, escapes, brackets, hash, mysqlDash
 					out.Grow(len(sql))
 				}
 				out.WriteString(sql[start:i])
-				out.WriteByte(' ')
 				width := 2
 				if sql[i] == '#' {
 					width = 1
 				}
-				for i += width; i < len(sql) && sql[i] != '\n' && sql[i] != '\r'; i++ {
+				end := i + width
+				for end < len(sql) && sql[end] != '\n' && sql[end] != '\r' {
+					end++
 				}
-				start = i
-				i--
+				writeBlank(&out, sql[i:end])
+				start = end
+				i = end - 1
 				continue
 			}
 			if sql[i] == '/' && sql[i+1] == '*' {
@@ -248,7 +249,6 @@ func normalizeCommentView(sql string, nested, escapes, brackets, hash, mysqlDash
 					out.Grow(len(sql))
 				}
 				out.WriteString(sql[start:i])
-				out.WriteByte(' ')
 				body := i + 2
 				executable := body < len(sql) && sql[body] == '!'
 				if body+1 < len(sql) && (sql[body] == 'M' || sql[body] == 'm') && sql[body+1] == '!' {
@@ -285,15 +285,21 @@ func normalizeCommentView(sql string, nested, escapes, brackets, hash, mysqlDash
 				if depth != 0 {
 					j = len(sql)
 				}
-				if executable && depth == 0 {
-					out.WriteString(sql[body:j])
-					out.WriteByte(' ')
-				}
+				end := j
 				if j < len(sql) {
-					j += 2
+					end = j + 2
 				}
-				start = j
-				i = j - 1
+				// Every byte keeps its offset: the comment is blanked, except the
+				// body of an executable comment, which stays in place.
+				if executable && depth == 0 {
+					writeBlank(&out, sql[i:body])
+					out.WriteString(sql[body:j])
+					writeBlank(&out, sql[j:end])
+				} else {
+					writeBlank(&out, sql[i:end])
+				}
+				start = end
+				i = end - 1
 				continue
 			}
 		}

@@ -93,6 +93,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -131,11 +132,14 @@ func (f *Formatter) Format(sql string) (string, error) {
 	// The dialect selects the tokenizer and parser rules (string escapes,
 	// quoting, dialect-only syntax) as well as the rendering. An unknown
 	// dialect name is ignored for tokenizing and parsing, as before.
-	dialect := keywords.SQLDialect(strings.ToLower(f.opts.Dialect))
-	useDialect := dialect != "" && keywords.IsValidDialect(string(dialect))
+	dialect, derr := keywords.ResolveDialect(f.opts.Dialect)
+	useDialect := derr == nil && dialect != ""
 
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if useDialect {
 		tkz.SetDialect(dialect)
 	}
@@ -164,6 +168,12 @@ func (f *Formatter) Format(sql string) (string, error) {
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {
+		if emptyinput.OnlyTerminators(tokens) {
+			// No statement to render: comments and ";" only (executable
+			// comments such as /*! SET x=1 */; included) are kept as
+			// written.
+			return emptyinput.FormatResult(sql), nil
+		}
 		return "", fmt.Errorf("parsing failed: %w", err)
 	}
 	defer ast.ReleaseAST(parsedAST)

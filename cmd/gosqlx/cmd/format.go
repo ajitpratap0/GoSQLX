@@ -20,9 +20,11 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-
-	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 )
+
+// maxIndentSize is the widest indentation format accepts; it matches the
+// range of format.indent in the configuration file.
+const maxIndentSize = 8
 
 var (
 	formatInPlace    bool
@@ -76,6 +78,14 @@ func formatRun(cmd *cobra.Command, args []string) error {
 	if err := resolveUppercaseFlags(cmd); err != nil {
 		return err
 	}
+	if formatInPlace && outputFile != "" {
+		return fmt.Errorf("-i/--in-place and -o/--output cannot be used together: -i rewrites each input file, -o writes one new file")
+	}
+	if flagSet(cmd, "indent") {
+		if err := checkIndentSize(formatIndentSize); err != nil {
+			return err
+		}
+	}
 	if outputFile != "" && len(args) > 1 {
 		return fmt.Errorf("-o/--output writes one file but %d inputs were given; format them one at a time or use -i", len(args))
 	}
@@ -98,10 +108,9 @@ func formatRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Load configuration with CLI flag overrides
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		// If config load fails, use defaults
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -142,6 +151,15 @@ func formatRun(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// checkIndentSize rejects indentation widths outside the range the
+// configuration file accepts (format.indent: 0 to 8).
+func checkIndentSize(n int) error {
+	if n < 0 || n > maxIndentSize {
+		return fmt.Errorf("indent must be between 0 and %d, got %d", maxIndentSize, n)
+	}
+	return nil
+}
+
 // formatFromStdin handles formatting from stdin input
 func formatFromStdin(cmd *cobra.Command) error {
 	// Read from stdin
@@ -161,9 +179,9 @@ func formatFromStdin(cmd *cobra.Command) error {
 	}
 
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -218,9 +236,9 @@ func formatFromStdin(cmd *cobra.Command) error {
 // formatInlineSQL formats inline SQL passed as a command argument
 func formatInlineSQL(cmd *cobra.Command, sql string) error {
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -261,7 +279,7 @@ func init() {
 	formatCmd.Flags().BoolVar(&formatCompact, "compact", false, "compact format (config: format.compact)")
 	formatCmd.Flags().BoolVar(&formatCheck, "check", false, "check if files need formatting (CI mode)")
 	formatCmd.Flags().IntVar(&formatMaxLine, "max-line", 80, "maximum line length (config: format.max_line_length)")
-	formatCmd.Flags().StringVar(&formatDialect, "dialect", "", dialectFlagUsage("default: postgresql"))
+	formatCmd.Flags().StringVar(&formatDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
 
 	// Negation flag. It has its own variable: sharing formatUppercase made
 	// --no-uppercase set uppercase to true.

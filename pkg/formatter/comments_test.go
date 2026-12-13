@@ -71,10 +71,10 @@ func TestJoinWithComments(t *testing.T) {
 			"select a from t;\n-- two\nselect b from u", "SELECT a FROM t;\n-- two\nSELECT b FROM u"},
 		{"comment after the last statement on its own line",
 			"select a from t;\n-- end", "SELECT a FROM t\n-- end"},
-		{"inner comment moves above its statement",
-			"select a, /* b is new */ b from t", "/* b is new */\nSELECT a, b FROM t"},
-		{"inner line comment moves above its statement",
-			"select a, -- first\n b from t", "-- first\nSELECT a, b FROM t"},
+		{"inner comment stays before the token it precedes",
+			"select a, /* b is new */ b from t", "SELECT a, /* b is new */ b FROM t"},
+		{"inner line comment stays after the token it follows",
+			"select a, -- first\n b from t", "SELECT a, -- first\nb FROM t"},
 		{"hint after first keyword stays", "select /*+ FULL(t) */ a from t", "SELECT /*+ FULL(t) */ a FROM t"},
 		{"hint plus comment", "select /*+ FULL(t) */ a from t -- note", "SELECT /*+ FULL(t) */ a FROM t -- note"},
 		{"hint on insert", "insert /*+ APPEND */ into t (a) values (1)", "INSERT /*+ APPEND */ INTO t (a) VALUES (1)"},
@@ -87,9 +87,21 @@ func TestJoinWithComments(t *testing.T) {
 			"with c as (select /*+ a */ 1) select /*+ b */ * from c",
 			"WITH c AS (SELECT /*+ a */ 1) SELECT /*+ b */ * FROM c"},
 		{"two hints on one keyword keep their order", "select /*+ a */ /*+ b */ 1", "SELECT /*+ a */ /*+ b */ 1"},
+		{"executable comment after SELECT stays there", "select /*! SQL_NO_CACHE */ * from t", "SELECT /*! SQL_NO_CACHE */ * FROM t"},
+		{"versioned executable comment after INSERT", "insert /*!50000 ignore */ into t values (1)", "INSERT /*!50000 ignore */ INTO t VALUES (1)"},
 		{"hint on second statement", "select 1; select /*+ x */ 2", "SELECT 1;\nSELECT /*+ x */ 2"},
 		{"executable comment statement kept with its semicolon",
 			"/*!40101 SET x = 1 */;\nselect 1", "/*!40101 SET x = 1 */;\nSELECT 1"},
+		{"executable comment after the statement keyword stays",
+			"select /*!40001 SQL_NO_CACHE */ a from t", "SELECT /*!40001 SQL_NO_CACHE */ a FROM t"},
+		{"executable comment on insert stays",
+			"insert /*!40000 IGNORE */ into t (a) values (1)", "INSERT /*!40000 IGNORE */ INTO t (a) VALUES (1)"},
+		{"executable comment at the end of the statement stays there",
+			"select a from t /*!40100 where a = 1 */;", "SELECT a FROM t /*!40100 where a = 1 */"},
+		{"executable comment after the last token without a semicolon",
+			"select a from t /*!40100 where a = 1 */", "SELECT a FROM t /*!40100 where a = 1 */"},
+		{"executable comment before a statement stays before it",
+			"/*!40101 SET x = 1 */ select 1", "/*!40101 SET x = 1 */\nSELECT 1"},
 		{"comment-only statement between statements",
 			"select 1;\n/*!40101 SET x = 1 */;\nselect 2", "SELECT 1;\n/*!40101 SET x = 1 */;\nSELECT 2"},
 	}
@@ -109,10 +121,10 @@ func TestJoinWithComments(t *testing.T) {
 func TestJoinWithComments_RefusesWhatItCannotPlace(t *testing.T) {
 	layout := CommentLayout{Terminator: ";", Gap: "\n"}
 	for name, sql := range map[string]string{
-		"hint after from":        "select a from /*+ x */ t",
-		"executable in stmt":     "select 1 /*!50000 + 1 */",
-		"executable before stmt": "/*!40101 SET x = 1 */ select 1",
-		"oracle line hint":       "select --+ FULL(t)\n a from t",
+		"hint after from":       "select a from /*+ x */ t",
+		"executable in stmt":    "select a /*!50000 , b */ from t",
+		"executable after term": "select 1; /*!50000 select 2 */",
+		"oracle line hint":      "select --+ FULL(t)\n a from t",
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := renderJoin(t, sql, layout)
@@ -383,9 +395,9 @@ func TestJoinWithComments_FollowsParserStatementStarts(t *testing.T) {
 		{"trigger body", keywords.DialectMySQL,
 			"-- Section one\nSELECT 1 FROM users;\n-- Section two: trigger\nCREATE TRIGGER t AFTER INSERT ON x FOR EACH ROW BEGIN SELECT 1; SELECT 2; END;\n-- Section three\nSELECT 3 FROM orders;\n",
 			"-- Section one\nSELECT 1 FROM users;\n-- Section two: trigger\nCREATE TRIGGER t AFTER INSERT ON x FOR EACH ROW BEGIN SELECT 1; SELECT 2; END;\n-- Section three\nSELECT 3 FROM orders"},
-		{"comment inside a body moves above its statement", keywords.DialectMySQL,
+		{"comment inside a body keeps its line", keywords.DialectMySQL,
 			"SELECT 0;\nCREATE TRIGGER t AFTER INSERT ON x FOR EACH ROW BEGIN SELECT 1; -- inner\nSELECT 2; END; -- after\nSELECT 3",
-			"SELECT 0;\n-- inner\nCREATE TRIGGER t AFTER INSERT ON x FOR EACH ROW BEGIN SELECT 1; SELECT 2; END; -- after\nSELECT 3"},
+			"SELECT 0;\nCREATE TRIGGER t AFTER INSERT ON x FOR EACH ROW BEGIN SELECT 1; -- inner\nSELECT 2; END; -- after\nSELECT 3"},
 		// As without starts: a comment after a stray ';' leads the next
 		// statement.
 		{"stray semicolons stay empty statements", keywords.DialectPostgreSQL,

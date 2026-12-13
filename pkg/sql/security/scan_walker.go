@@ -17,6 +17,7 @@ package security
 import (
 	"sync"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
@@ -30,28 +31,36 @@ type scanWalker struct {
 	s         *Scanner
 	result    *ScanResult
 	ancestors []ast.Node
+	// tree is the AST being walked; stmtIdx counts its statements as the walk
+	// enters them and stmtStart is where the current one begins.
+	tree      *ast.AST
+	stmtIdx   int
+	stmtStart models.Location
+	// readOnly is set while walking a top-level SELECT or set operation.
+	readOnly bool
 }
 
 var scanWalkerPool = sync.Pool{New: func() any {
 	return &scanWalker{ancestors: make([]ast.Node, 0, 16)}
 }}
 
-func (w *scanWalker) reset(s *Scanner, r *ScanResult) {
-	w.s, w.result = s, r
+func (w *scanWalker) reset(s *Scanner, r *ScanResult, tree *ast.AST) {
+	w.s, w.result, w.tree = s, r, tree
+	w.stmtIdx, w.stmtStart, w.readOnly = 0, models.Location{}, false
 	w.ancestors = w.ancestors[:0]
 }
 
-func acquireScanWalker(s *Scanner, r *ScanResult) *scanWalker {
+func acquireScanWalker(s *Scanner, r *ScanResult, tree *ast.AST) *scanWalker {
 	w, ok := scanWalkerPool.Get().(*scanWalker)
 	if !ok {
 		w = &scanWalker{ancestors: make([]ast.Node, 0, 16)}
 	}
-	w.reset(s, r)
+	w.reset(s, r, tree)
 	return w
 }
 
 func (w *scanWalker) release() (pooled bool) {
-	w.s, w.result = nil, nil
+	w.s, w.result, w.tree = nil, nil, nil
 	if cap(w.ancestors) > maxPooledScanDepth {
 		return false
 	}
@@ -77,96 +86,140 @@ func (w *scanWalker) visit(node ast.Node) bool {
 	if len(w.ancestors) > 0 {
 		parent = w.ancestors[len(w.ancestors)-1]
 	}
+	if len(w.ancestors) == 1 && w.tree != nil && parent == ast.Node(w.tree) {
+		// Entering a top-level statement.
+		w.stmtStart = models.Location{}
+		if len(w.tree.StatementStarts) == len(w.tree.Statements) && w.stmtIdx < len(w.tree.StatementStarts) {
+			w.stmtStart = w.tree.StatementStarts[w.stmtIdx]
+		}
+		w.stmtIdx++
+		switch node.(type) {
+		case *ast.SelectStatement, *ast.SetOperation:
+			w.readOnly = true
+		default:
+			w.readOnly = false
+		}
+	}
 	if join, ok := parent.(*ast.JoinClause); ok && node == &join.Left {
 		// Left repeats FROM or an earlier join's right reference,
 		// including its subquery and table function.
 		return false
 	}
+	// A finding is placed at the node's own Pos when it carries one, else at
+	// the statement start. Each case resolves that itself, so the many nodes
+	// with no check (identifiers, literals, lists) skip the lookup.
+	at := w.stmtStart
 	switch n := node.(type) {
+	case *ast.Identifier, *ast.LiteralValue:
+		// Leaves with no check: returning false skips the walk's child
+		// lookup and the closing Visit(nil), so nothing is pushed.
+		return false
+	case *ast.BinaryExpression:
+		w.s.scanBlindComparison(n, at, w.result)
 	case *ast.FunctionCall:
-		w.s.scanFunctionCall(n, w.result)
-		w.s.scanCondition(n.Filter, w.result)
+		at = posOr(n.Pos, at)
+		w.s.scanFunctionCall(n, at, w.result)
+		w.s.scanCondition(n.Filter, at, true, w.result)
 	case *ast.TableReference:
-		w.s.scanTableReference(n, w.result)
+		w.s.scanTableReference(n, at, w.result)
 	case *ast.SetOperation:
 		// Direct operands are already checked by the outer operation.
 		// Operations inside CTEs and subqueries start a new check.
 		if _, nested := parent.(*ast.SetOperation); !nested {
-			w.s.checkUnionInjection(n, false, w.result)
+			w.s.checkUnionInjection(n, false, at, w.result)
 		}
 	case *ast.SelectStatement:
-		w.s.scanCondition(n.Where, w.result)
-		w.s.scanCondition(n.Having, w.result)
-		w.s.scanCondition(n.Qualify, w.result)
-		w.s.scanCondition(n.PrewhereClause, w.result)
-		w.s.scanCondition(n.StartWith, w.result)
+		at = posOr(n.Pos, at)
+		if n.Where != nil {
+			w.s.scanSelectWhere(n.Where, at, w.readOnly, w.result)
+		}
+		if n.Having != nil {
+			w.s.scanReadCondition(n.Having, at, w.result)
+		}
+		if n.Qualify != nil {
+			w.s.scanReadCondition(n.Qualify, at, w.result)
+		}
+		if n.PrewhereClause != nil {
+			w.s.scanReadCondition(n.PrewhereClause, at, w.result)
+		}
+		if n.StartWith != nil {
+			w.s.scanCondition(n.StartWith, at, false, w.result)
+		}
 	case *ast.ConnectByClause:
-		w.s.scanCondition(n.Condition, w.result)
+		w.s.scanCondition(n.Condition, at, false, w.result)
 	case *ast.JoinClause:
-		w.s.scanCondition(n.Condition, w.result)
-		w.s.scanCondition(n.MatchCondition, w.result)
+		w.s.scanCondition(n.Condition, at, false, w.result)
+		w.s.scanCondition(n.MatchCondition, at, false, w.result)
 	case *ast.UpdateStatement:
-		w.s.scanCondition(n.Where, w.result)
+		w.s.scanCondition(n.Where, posOr(n.Pos, at), true, w.result)
 	case *ast.Update:
-		w.s.scanCondition(n.Where, w.result)
+		w.s.scanCondition(n.Where, at, true, w.result)
 	case *ast.DeleteStatement:
-		w.s.scanCondition(n.Where, w.result)
+		w.s.scanCondition(n.Where, posOr(n.Pos, at), true, w.result)
 	case *ast.Delete:
-		w.s.scanCondition(n.Where, w.result)
+		w.s.scanCondition(n.Where, at, true, w.result)
 	case *ast.MergeStatement:
-		w.s.scanCondition(n.OnCondition, w.result)
+		w.s.scanCondition(n.OnCondition, at, false, w.result)
 	case *ast.MergeWhenClause:
-		w.s.scanCondition(n.Condition, w.result)
+		w.s.scanCondition(n.Condition, at, false, w.result)
 	case *ast.MergeAction:
-		w.s.scanCondition(n.Where, w.result)
-		w.s.scanCondition(n.DeleteWhere, w.result)
+		w.s.scanCondition(n.Where, at, true, w.result)
+		w.s.scanCondition(n.DeleteWhere, at, true, w.result)
 	case *ast.WhenClause:
-		w.s.scanCondition(n.Condition, w.result)
+		w.s.scanCondition(n.Condition, at, false, w.result)
 	case *ast.OnConflict:
-		w.s.scanCondition(n.TargetWhere, w.result)
-		w.s.scanCondition(n.Action.Where, w.result)
+		w.s.scanCondition(n.TargetWhere, at, true, w.result)
+		w.s.scanCondition(n.Action.Where, at, true, w.result)
 	case *ast.Values:
-		w.s.scanStatementText(n.SQL(), w.result)
+		w.s.scanStatementText(n.SQL(), at, w.result)
 		return false
 	case *ast.UtilityStatement:
-		w.s.scanStatementText(n.Text, w.result)
+		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
 	case *ast.BlockStatement:
 		// T-SQL blocks are scanned as their source text, as they were when
 		// they parsed to a verbatim UtilityStatement, so findings do not
 		// change. A hand-built block without text is walked instead.
 		if n.Text != "" {
-			w.s.scanStatementText(n.Text, w.result)
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
 	case *ast.TryCatchStatement:
 		if n.Text != "" {
-			w.s.scanStatementText(n.Text, w.result)
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
 	case *ast.IfStatement:
 		if n.Text != "" {
-			w.s.scanStatementText(n.Text, w.result)
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
 	case *ast.WhileStatement:
 		if n.Text != "" {
-			w.s.scanStatementText(n.Text, w.result)
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
 	case *ast.SetStatement:
-		w.s.scanStatementText(n.Text, w.result)
+		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
 	case *ast.TransactionStatement:
-		w.s.scanStatementText(n.Text, w.result)
+		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
 	case *ast.UseStatement:
-		w.s.scanStatementText(n.Text, w.result)
+		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
 	case *ast.UnsupportedStatement:
-		w.s.scanStatementText(n.RawSQL, w.result)
+		w.s.scanStatementText(n.RawSQL, at, w.result)
 		return false
 	}
 	w.ancestors = append(w.ancestors, node)
 	return true
+}
+
+// posOr returns p when it is a source position, else fallback.
+func posOr(p, fallback models.Location) models.Location {
+	if p.Line > 0 {
+		return p
+	}
+	return fallback
 }

@@ -15,6 +15,8 @@
 package ast
 
 import (
+	"strings"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
@@ -55,6 +57,9 @@ type SetOperation struct {
 	LeftWithHoisted bool
 	// RightParenthesized reports that Right was written as "(query)".
 	RightParenthesized bool
+	// Pos is the source position of the set operator keyword (UNION, EXCEPT,
+	// INTERSECT, MINUS), 1-based line and column.
+	Pos models.Location
 	// Tail holds an ORDER BY / LIMIT / OFFSET / FETCH that follows the whole
 	// operation when it cannot be stored on the last SELECT (see QueryTail);
 	// nil otherwise.
@@ -178,10 +183,21 @@ type SelectStatement struct {
 	OrderBy   []OrderByExpression
 	Limit     *int
 	Offset    *int
-	Fetch     *FetchClause    // SQL-99 FETCH FIRST/NEXT clause (F861, F862)
-	For       *ForClause      // Row-level locking clause (SQL:2003, PostgreSQL, MySQL)
-	Settings  []QuerySetting  // ClickHouse trailing SETTINGS name = value, ... (query-level settings)
-	Pos       models.Location // Source position of the SELECT keyword (1-based line and column)
+	Fetch     *FetchClause   // SQL-99 FETCH FIRST/NEXT clause (F861, F862)
+	For       *ForClause     // Row-level locking clause (SQL:2003, PostgreSQL, MySQL)
+	Settings  []QuerySetting // ClickHouse trailing SETTINGS name = value, ... (query-level settings)
+	// Pos is the 1-based source position of the SELECT keyword, also when
+	// the query is parenthesised or nested (a subquery, CTE body, set
+	// operation operand, INSERT ... (SELECT ...), CREATE VIEW ... AS
+	// (SELECT ...)); where the "(" position is kept, an enclosing node such
+	// as SubqueryExpression records it. The one exception is a SELECT that
+	// is a whole top-level statement in parentheses, such as "(SELECT 1)",
+	// "(SELECT 1) ORDER BY 1" or "(WITH c AS (...) SELECT ...)", with no set
+	// operator after it: no enclosing node exists there, so Pos is the "("
+	// where the statement starts (the outermost one for "((SELECT 1))").
+	// After an unparenthesised leading WITH clause, Pos is the SELECT
+	// keyword that follows the clause, not WITH.
+	Pos models.Location
 
 	// Extras holds the rarer dialect-specific clauses (select modifiers,
 	// INTO, INTERPOLATE, LIMIT BY, FOR JSON/XML, OPTION hints, FORMAT); nil
@@ -374,7 +390,7 @@ func (i InsertStatement) Children() []Node {
 	if i.OnDuplicateKey != nil {
 		children = append(children, i.OnDuplicateKey)
 	}
-	return i.DialectExtras().insertDialectChildren(children)
+	return i.extrasRO().insertDialectChildren(children)
 }
 
 // Values represents VALUES clause
@@ -383,6 +399,11 @@ type Values struct {
 	// RowConstructor reports the MySQL form VALUES ROW(1, 2), ROW(3, 4),
 	// used when VALUES is a query (derived table, set operand, CTE body).
 	RowConstructor bool
+	// Tail is the ORDER BY / LIMIT / OFFSET / FETCH written after a
+	// stand-alone or parenthesized VALUES query: VALUES (1), (2) ORDER BY 1
+	// DESC LIMIT 1. It is nil for a VALUES operand of a set operation, whose
+	// tail belongs to the whole operation (SetOperation.Tail).
+	Tail *QueryTail
 }
 
 func (v *Values) statementNode()      {}
@@ -391,6 +412,9 @@ func (v Values) Children() []Node {
 	children := make([]Node, 0)
 	for _, row := range v.Rows {
 		children = append(children, nodifyExpressions(row)...)
+	}
+	if v.Tail != nil {
+		children = append(children, v.Tail)
 	}
 	return children
 }
@@ -777,10 +801,47 @@ type SetClause struct {
 	// ColumnQuote records the delimiters of Column's parts when they must
 	// be kept (see NameQuote).
 	ColumnQuote NameQuote
+	// Tuple is the column list of a tuple target, (a, b) = (x, y), whose
+	// Column is empty; nil for a single-column target. It sits behind a
+	// pointer so the common single-column SetClause keeps its 48-byte size.
+	Tuple *SetTuple
+}
+
+// SetTuple is the parenthesized column list of a tuple SET target (MERGE
+// UPDATE SET (a, b) = (x, y)). Quotes records the delimiters of each Columns
+// entry by index (nil when none keeps delimiters).
+type SetTuple struct {
+	Columns []string
+	Quotes  []NameQuote
 }
 
 func (s *SetClause) expressionNode()     {}
 func (s SetClause) TokenLiteral() string { return s.Column }
+
+// TargetSQL returns the assignment target as SQL: the column name, or the
+// parenthesized column list of a tuple target. nq maps each recorded
+// delimiter set to the one to write; nil keeps them as recorded.
+func (s *SetClause) TargetSQL(nq func(NameQuote) NameQuote) string {
+	conv := func(q NameQuote) NameQuote {
+		if nq == nil {
+			return q
+		}
+		return nq(q)
+	}
+	if s.Tuple == nil || len(s.Tuple.Columns) == 0 {
+		return QuoteQualifiedNameWith(s.Column, conv(s.ColumnQuote))
+	}
+	var sb strings.Builder
+	sb.WriteByte('(')
+	for i, c := range s.Tuple.Columns {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(QuoteQualifiedNameWith(c, conv(nameQuoteAt(s.Tuple.Quotes, i))))
+	}
+	sb.WriteByte(')')
+	return sb.String()
+}
 func (s SetClause) Children() []Node {
 	if s.Value != nil {
 		return []Node{s.Value}
@@ -812,10 +873,11 @@ type CreateViewStatement struct {
 func (c *CreateViewStatement) statementNode()      {}
 func (c CreateViewStatement) TokenLiteral() string { return "CREATE VIEW" }
 func (c CreateViewStatement) Children() []Node {
+	children := appendTableOptionChildren(nil, c.Options)
 	if c.Query != nil {
-		return []Node{c.Query}
+		children = append(children, c.Query)
 	}
-	return nil
+	return children
 }
 
 // CreateMaterializedViewStatement represents a CREATE MATERIALIZED VIEW statement
@@ -849,7 +911,10 @@ func (c CreateMaterializedViewStatement) Children() []Node {
 		children = append(children, &c.ColumnDefs[i])
 	}
 	children = appendTableOptionChildren(children, c.EngineOptions)
+	children = appendTableOptionChildren(children, c.Options)
 	children = appendEngineChildren(children, c.Engine)
+	children = appendExprChild(children, c.RefreshStart)
+	children = appendExprChild(children, c.RefreshNext)
 	if c.Query != nil {
 		children = append(children, c.Query)
 	}
@@ -871,7 +936,8 @@ func (r RefreshMaterializedViewStatement) Children() []Node     { return nil }
 // DropStatement represents a DROP statement for tables, views, indexes, etc.
 // Syntax: DROP object_type [IF EXISTS] name [CASCADE|RESTRICT]
 type DropStatement struct {
-	ObjectType  string // TABLE, VIEW, MATERIALIZED VIEW, INDEX, etc.
+	Pos         models.Location // Source position of the DROP keyword (1-based line and column)
+	ObjectType  string          // TABLE, VIEW, MATERIALIZED VIEW, INDEX, etc.
 	IfExists    bool
 	Names       []string // Can drop multiple objects
 	CascadeType string   // CASCADE, RESTRICT, or empty
@@ -891,16 +957,22 @@ func (d DropStatement) Children() []Node     { return nil }
 // TruncateStatement represents a TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
 type TruncateStatement struct {
-	Tables           []string // Table names to truncate
-	RestartIdentity  bool     // RESTART IDENTITY - reset sequences
-	ContinueIdentity bool     // CONTINUE IDENTITY - keep sequences (default)
-	CascadeType      string   // CASCADE, RESTRICT, or empty
+	Pos              models.Location // Source position of the TRUNCATE keyword (1-based line and column)
+	Tables           []string        // Table names to truncate
+	RestartIdentity  bool            // RESTART IDENTITY - reset sequences
+	ContinueIdentity bool            // CONTINUE IDENTITY - keep sequences (default)
+	CascadeType      string          // CASCADE, RESTRICT, or empty
 	// Storage is Oracle DROP STORAGE / REUSE STORAGE (or DROP ALL STORAGE),
 	// or empty.
 	Storage string
 	// TableQuotes records the delimiters of each Tables entry by index (nil
 	// when none keeps delimiters); see NameQuote.
 	TableQuotes []NameQuote
+	// IfExists is the IF EXISTS of TRUNCATE TABLE IF EXISTS (ClickHouse).
+	IfExists bool
+	// Only marks, by index into Tables, the names written with the
+	// PostgreSQL ONLY modifier (TRUNCATE ONLY t); nil when none is.
+	Only []bool
 }
 
 func (t *TruncateStatement) statementNode()      {}
@@ -915,6 +987,12 @@ type PragmaStatement struct {
 	Value string // Optional: assigned value, e.g. "WAL"
 
 	Schema string // Optional: schema qualifier, e.g. "main" in PRAGMA main.synchronous
+
+	// ArgQuoted and ValueQuoted record that Arg or Value was written as a
+	// single-quoted string (PRAGMA table_info('t')), so SQL() writes the quotes
+	// back instead of printing a bare name.
+	ArgQuoted   bool
+	ValueQuoted bool
 }
 
 func (p *PragmaStatement) statementNode()      {}
@@ -938,6 +1016,7 @@ type DescribeStatement struct {
 
 	Keyword    string // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
 	ObjectKind string // object kind written before the name (TABLE, VIEW, STAGE, ...), upper-cased
+	Filter     string // MySQL DESCRIBE tbl [col_name | 'wild']: the column or pattern as written
 }
 
 func (d *DescribeStatement) statementNode()      {}
@@ -1024,10 +1103,18 @@ const (
 // SequenceOptions holds configuration for CREATE SEQUENCE and ALTER SEQUENCE.
 // Fields are pointers so that unspecified options are distinguishable from zero values.
 type SequenceOptions struct {
+	// DataType is the MariaDB AS int_type of the sequence, upper-cased with
+	// its sign, e.g. "BIGINT" or "TINYINT UNSIGNED"; empty when not given.
+	DataType    string
 	StartWith   *LiteralValue // START WITH n
 	IncrementBy *LiteralValue // INCREMENT BY n (default 1)
 	MinValue    *LiteralValue // MINVALUE n or nil when NO MINVALUE
 	MaxValue    *LiteralValue // MAXVALUE n or nil when NO MAXVALUE
+	// NoMinValue and NoMaxValue are an explicit NO MINVALUE / NOMINVALUE and
+	// NO MAXVALUE / NOMAXVALUE; they matter in ALTER SEQUENCE, where they
+	// reset the bound to its default.
+	NoMinValue  bool
+	NoMaxValue  bool
 	Cache       *LiteralValue // CACHE n or nil when NO CACHE / NOCACHE
 	CycleMode   CycleOption   // CYCLE / NOCYCLE / NO CYCLE (CycleUnspecified if not specified)
 	NoCache     bool          // NOCACHE (explicit; Cache=nil alone is ambiguous)
@@ -1037,13 +1124,18 @@ type SequenceOptions struct {
 
 // CreateSequenceStatement represents:
 //
-//	CREATE [OR REPLACE] SEQUENCE [IF NOT EXISTS] name [options...]
+//	CREATE [OR REPLACE] [TEMPORARY] SEQUENCE [IF NOT EXISTS] name [options...] [table options]
 type CreateSequenceStatement struct {
 	Name        *Identifier
 	OrReplace   bool
 	IfNotExists bool
-	Options     SequenceOptions
-	Pos         models.Location // Source position of the CREATE keyword (1-based line and column)
+	// Temporary is MariaDB CREATE TEMPORARY SEQUENCE.
+	Temporary bool
+	Options   SequenceOptions
+	// TableOptions are the MariaDB table options of the sequence's backing
+	// table (ENGINE = InnoDB, COMMENT = '...').
+	TableOptions []TableOption
+	Pos          models.Location // Source position of the CREATE keyword (1-based line and column)
 }
 
 func (s *CreateSequenceStatement) statementNode()       {}
@@ -1057,20 +1149,28 @@ func (s *CreateSequenceStatement) Children() []Node {
 
 // DropSequenceStatement represents:
 //
-//	DROP SEQUENCE [IF EXISTS | IF NOT EXISTS] name
+//	DROP SEQUENCE [IF EXISTS | IF NOT EXISTS] name [, name ...]
 type DropSequenceStatement struct {
 	Name     *Identifier
 	IfExists bool
-	Pos      models.Location // Source position of the DROP keyword (1-based line and column)
+	// MoreNames are the names after the first of MariaDB DROP SEQUENCE a, b.
+	MoreNames []*Identifier
+	Pos       models.Location // Source position of the DROP keyword (1-based line and column)
 }
 
 func (s *DropSequenceStatement) statementNode()       {}
 func (s *DropSequenceStatement) TokenLiteral() string { return "DROP" }
 func (s *DropSequenceStatement) Children() []Node {
+	var children []Node
 	if s.Name != nil {
-		return []Node{s.Name}
+		children = append(children, s.Name)
 	}
-	return nil
+	for _, n := range s.MoreNames {
+		if n != nil {
+			children = append(children, n)
+		}
+	}
+	return children
 }
 
 // AlterSequenceStatement represents:

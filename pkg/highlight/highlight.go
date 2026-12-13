@@ -79,7 +79,9 @@ func Spans(sql string, opts ...Option) []Span {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if cfg.dialect != "" && !keywords.IsValidDialect(string(cfg.dialect)) {
+	if d, err := keywords.ResolveDialect(string(cfg.dialect)); err == nil {
+		cfg.dialect = d
+	} else {
 		cfg.dialect = ""
 	}
 	if sql == "" {
@@ -145,6 +147,9 @@ type classifier struct {
 func (h *classifier) run(limit int) ([]Span, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if h.dialect != "" {
 		tkz.SetDialect(h.dialect)
 	}

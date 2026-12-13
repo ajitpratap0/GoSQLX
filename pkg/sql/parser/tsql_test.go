@@ -726,6 +726,9 @@ func TestTSQLCursorNamesAndOffsetFetch(t *testing.T) {
 func TestTSQLCursorLoopLabelOtherDialects(t *testing.T) {
 	for _, dialect := range []keywords.SQLDialect{"", keywords.DialectPostgreSQL, keywords.DialectMySQL} {
 		for _, sql := range []string{"OPEN c", "FETCH c", "CLOSE c", "BREAK", "CONTINUE", "GOTO x", "lbl: SELECT 1"} {
+			if (sql == "FETCH c" || sql == "CLOSE c") && dialect != keywords.DialectMySQL {
+				continue // SQL-standard / PostgreSQL cursor statements (see TestParser_AdminUtilityStatements)
+			}
 			t.Run(string(dialect)+"/"+sql, func(t *testing.T) {
 				tree, err := ParseWithDialect(sql, dialect)
 				if tree != nil {

@@ -53,7 +53,7 @@ echo "SELECT COUNT(*) FROM orders GROUP BY status" | gosqlx analyze
 ```
 
 **Available CLI Commands:**
-- `validate` - Ultra-fast SQL validation with security scanning
+- `validate` - Ultra-fast SQL validation (syntax; use `lint --security` or `analyze --security` for the security scanner)
 - `format` - High-performance SQL formatting with style options
 - `analyze` - Advanced SQL analysis with complexity metrics
 - `parse` - AST structure inspection (JSON/text output)
@@ -70,7 +70,7 @@ echo "SELECT COUNT(*) FROM orders GROUP BY status" | gosqlx analyze
 **More CLI examples:**
 ```bash
 # Security scanning for SQL injection
-gosqlx validate --security query.sql
+gosqlx analyze --security query.sql
 
 # Lint SQL files with auto-fix
 gosqlx lint --auto-fix queries/*.sql
@@ -78,8 +78,8 @@ gosqlx lint --auto-fix queries/*.sql
 # Start LSP server for VSCode/Neovim
 gosqlx lsp --log /tmp/lsp.log
 
-# Format with configuration
-gosqlx format --config .gosqlx.yml query.sql
+# Format with configuration (.gosqlx.yml in the current or home directory is read automatically)
+gosqlx format query.sql
 ```
 
 See [CLI Guide](CLI_GUIDE.md) for complete documentation.
@@ -197,13 +197,13 @@ func ValidateCodeStyle(sql string) error {
     gosqlx validate migrations/*.sql
 
     # Check security
-    gosqlx validate --security queries/*.sql
+    gosqlx lint --security queries/*.sql
 
     # Enforce style
     gosqlx lint --fail-on-warn migrations/*.sql queries/*.sql
 
     # Format check
-    gosqlx format --check --diff queries/*.sql
+    gosqlx format --check queries/*.sql
 ```
 
 ### IDE Integration with LSP

@@ -390,7 +390,7 @@ func TestParser_UnclosedBlocksBoundedWork(t *testing.T) {
 			if n := len(tree.Statements); n != 2000 {
 				t.Errorf("statements = %d, want 2000", n)
 			}
-			if limit := 8 * len(p.tokens); p.openBlockWork > limit {
+			if limit := 8 * len(p.tokens); int(p.openBlockWork) > limit {
 				t.Errorf("wasted block-scan work = %d tokens, want at most %d", p.openBlockWork, limit)
 			}
 		})

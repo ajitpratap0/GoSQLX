@@ -82,7 +82,7 @@ func UnpivotSQL(u *UnpivotClause, kw func(string) string) string {
 }
 
 // TableRefSourceAliasSQL returns " alias" for the alias of the table that a
-// PIVOT / UNPIVOT applies to, or "".
+// PIVOT / UNPIVOT / MATCH_RECOGNIZE applies to, or "".
 func TableRefSourceAliasSQL(t *TableReference) string {
 	return TableRefSourceAliasSQLWith(t, nil)
 }
@@ -109,6 +109,9 @@ func tableRefSourceAlias(t *TableReference) (string, NameQuote) {
 	}
 	if t.Unpivot != nil {
 		return t.Unpivot.SourceAlias, t.Unpivot.SourceAliasQuote
+	}
+	if t.MatchRecognize != nil {
+		return t.MatchRecognize.SourceAlias, t.MatchRecognize.SourceAliasQuote
 	}
 	return "", 0
 }

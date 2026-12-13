@@ -492,7 +492,7 @@ func (b *BinaryExpression) writeSQL(buf *bytes.Buffer) {
 			buf.WriteString(canon)
 			buf.WriteByte(' ')
 			writeBinaryOperand(buf, b, b.Right, true)
-			writeEscape(buf, b.DialectExtras().Escape)
+			writeEscape(buf, b.extrasRO().Escape)
 			return
 		}
 		buf.WriteString("NOT (")
@@ -515,7 +515,7 @@ func (b *BinaryExpression) writeSQL(buf *bytes.Buffer) {
 	}
 	buf.WriteByte(' ')
 	writeBinaryOperand(buf, b, b.Right, true)
-	writeEscape(buf, b.DialectExtras().Escape)
+	writeEscape(buf, b.extrasRO().Escape)
 }
 
 // notQualifiedOperator reports whether op (case-insensitively) is one of the
@@ -655,8 +655,16 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 	if c == nil {
 		return
 	}
+	if c.StaticMember {
+		writeExpr(buf, c.Expr)
+		buf.WriteString("::")
+		buf.WriteString(c.Type)
+		return
+	}
 	if c.Try {
 		buf.WriteString("TRY_CAST(")
+	} else if c.Safe {
+		buf.WriteString("SAFE_CAST(")
 	} else {
 		buf.WriteString("CAST(")
 	}
@@ -746,6 +754,12 @@ func (b *BetweenExpression) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString(" NOT BETWEEN ")
 	} else {
 		buf.WriteString(" BETWEEN ")
+	}
+	switch strings.ToUpper(b.Symmetry) {
+	case "SYMMETRIC":
+		buf.WriteString("SYMMETRIC ")
+	case "ASYMMETRIC":
+		buf.WriteString("ASYMMETRIC ")
 	}
 	writeExpr(buf, b.Lower)
 	buf.WriteString(" AND ")
@@ -914,7 +928,14 @@ func (f *FunctionCall) writeSQL(buf *bytes.Buffer) {
 	if f == nil {
 		return
 	}
-	writeFunctionNameQ(buf, f.Name, f.NameQuote)
+	if f.Extras != nil && f.Extras.BareName && f.NameQuote == 0 && isBareNameChars(f.Name, false) {
+		buf.WriteString(f.Name)
+	} else {
+		writeFunctionNameQ(buf, f.Name, f.NameQuote)
+	}
+	if f.Extras != nil && f.Extras.TypeArgs != "" {
+		buf.WriteString(f.Extras.TypeArgs)
+	}
 	if len(f.Parameters) > 0 {
 		// ClickHouse parametric aggregates: quantile(0.5)(x).
 		// Parameters are rendered in their own parenthesis group before args.
@@ -925,18 +946,26 @@ func (f *FunctionCall) writeSQL(buf *bytes.Buffer) {
 	buf.WriteByte('(')
 	if f.Distinct {
 		buf.WriteString("DISTINCT ")
+	} else if f.Extras != nil && f.Extras.All {
+		buf.WriteString("ALL ")
 	}
 	writeFunctionArgs(buf, f.Arguments)
 	if len(f.OrderBy) > 0 {
 		buf.WriteString(" ORDER BY ")
 		writeOrderBy(buf, f.OrderBy)
 	}
-	if f.DialectExtras().Separator != nil {
+	if f.Extras != nil {
+		for _, t := range f.Extras.Tail {
+			buf.WriteByte(' ')
+			writeExpr(buf, t)
+		}
+	}
+	if f.extrasRO().Separator != nil {
 		buf.WriteString(" SEPARATOR ")
-		f.DialectExtras().Separator.writeSQL(buf)
+		f.extrasRO().Separator.writeSQL(buf)
 	}
 	buf.WriteByte(')')
-	f.DialectExtras().Keep.writeSQL(buf)
+	f.extrasRO().Keep.writeSQL(buf)
 	// NullTreatment is IGNORE NULLS or RESPECT NULLS; anything else can only
 	// come from a hand-built AST and is dropped rather than written raw.
 	if NullTreatmentText(f.NullTreatment) != "" {
@@ -1179,7 +1208,9 @@ func (a *ArrayConstructorExpression) writeSQL(buf *bytes.Buffer) {
 	if a.Bracket {
 		buf.WriteByte('[')
 	} else {
-		buf.WriteString("ARRAY[")
+		buf.WriteString("ARRAY")
+		buf.WriteString(a.TypeArgs)
+		buf.WriteByte('[')
 	}
 	writeExprList(buf, a.Elements)
 	buf.WriteByte(']')
@@ -1349,7 +1380,7 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 	} else if s.Distinct {
 		buf.WriteString("DISTINCT ")
 	}
-	x := s.extras()
+	x := s.extrasRO()
 	writeSelectModifiers(buf, x.SelectModifiers)
 	writeTop(buf, s.Top)
 
@@ -1442,7 +1473,7 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 	}
 
 	if len(s.OrderBy) > 0 {
-		if s.DialectExtras().OrderSiblings {
+		if s.extrasRO().OrderSiblings {
 			buf.WriteString(" ORDER SIBLINGS BY ")
 		} else {
 			buf.WriteString(" ORDER BY ")
@@ -1507,7 +1538,7 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(' ')
 	}
 
-	if i.DialectExtras().MultiTable != nil {
+	if i.extrasRO().MultiTable != nil {
 		i.writeMultiTableInsert(buf)
 		return
 	}
@@ -1530,10 +1561,10 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 			buf.WriteByte(')')
 		}
 
-		writeDMLOutput(buf, i.Output, i.DialectExtras().OutputInto)
+		writeDMLOutput(buf, i.Output, i.extrasRO().OutputInto)
 		i.writeInsertBeforeSource(buf)
 
-		if exec := i.DialectExtras().Exec; exec != nil {
+		if exec := i.extrasRO().Exec; exec != nil {
 			buf.WriteByte(' ')
 			writeStmt(buf, exec)
 		} else if i.Query != nil {
@@ -1541,7 +1572,11 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 			writeStmt(buf, i.Query)
 		} else if len(i.Values) > 0 {
 			buf.WriteString(" VALUES ")
-			writeValueRows(buf, i.Values)
+			if i.extrasRO().ValuesRow {
+				writeRowConstructorRows(buf, i.Values)
+			} else {
+				writeValueRows(buf, i.Values)
+			}
 		} else if i.DefaultValues {
 			buf.WriteString(" DEFAULT VALUES")
 		}
@@ -1557,8 +1592,8 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 		writeAssignments(buf, i.OnDuplicateKey.Updates)
 	}
 
-	writeReturning(buf, i.Returning, i.DialectExtras().ReturningInto)
-	writeLogErrors(buf, i.DialectExtras().LogErrors)
+	writeReturning(buf, i.Returning, i.extrasRO().ReturningInto)
+	writeLogErrors(buf, i.extrasRO().LogErrors)
 	i.writeInsertFormat(buf)
 }
 
@@ -1585,7 +1620,7 @@ func (u *UpdateStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(' ')
 	}
 
-	x := dmlExtras(u.Extras)
+	x := dmlExtrasRO(u.Extras)
 	buf.WriteString("UPDATE ")
 	writeDMLModifiers(buf, x.Modifiers)
 	writeDMLTop(buf, x.Top)
@@ -1634,7 +1669,7 @@ func (d *DeleteStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(' ')
 	}
 
-	x := dmlExtras(d.Extras)
+	x := dmlExtrasRO(d.Extras)
 	buf.WriteString("DELETE ")
 	writeDMLModifiers(buf, x.Modifiers)
 	writeDMLTop(buf, x.Top)
@@ -1789,6 +1824,12 @@ func (w *WithClause) writeSQL(buf *bytes.Buffer) {
 	if w.Recursive {
 		buf.WriteString("RECURSIVE ")
 	}
+	if w.Declarations != "" {
+		buf.WriteString(w.Declarations)
+		if len(w.CTEs) > 0 {
+			buf.WriteByte(' ')
+		}
+	}
 	for i, cte := range w.CTEs {
 		if i > 0 {
 			buf.WriteString(", ")
@@ -1868,9 +1909,10 @@ func (v *Values) writeSQL(buf *bytes.Buffer) {
 	buf.WriteString("VALUES ")
 	if v.RowConstructor {
 		writeRowConstructorRows(buf, v.Rows)
-		return
+	} else {
+		writeValueRows(buf, v.Rows)
 	}
-	writeValueRows(buf, v.Rows)
+	writeQueryTail(buf, v.Tail)
 }
 
 // SQL returns the full SQL string for this CREATE VIEW statement including the
@@ -2248,6 +2290,10 @@ func writeOrderBy(buf *bytes.Buffer, orders []OrderByExpression) {
 				buf.WriteString(" NULLS LAST")
 			}
 		}
+		if o.Collate != nil {
+			buf.WriteString(" COLLATE ")
+			writeExpr(buf, o.Collate)
+		}
 		if o.WithFill != nil {
 			writeWithFill(buf, o.WithFill)
 		}
@@ -2304,9 +2350,9 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		buf.WriteByte('(')
 		t.SetSubquery.writeSQL(buf)
 		buf.WriteByte(')')
-	} else if t.DialectModifiers().Values != nil {
+	} else if t.modifiersRO().Values != nil {
 		buf.WriteByte('(')
-		t.DialectModifiers().Values.writeSQL(buf)
+		t.modifiersRO().Values.writeSQL(buf)
 		buf.WriteByte(')')
 	} else {
 		if t.Only {
@@ -2318,6 +2364,9 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	writeTableRefPreAlias(buf, t, identityKeyword)
 	if t.Alias != "" && !tableAliasFollowsClause(t) {
 		buf.WriteByte(' ')
+		if TableAliasNeedsAS(t.Alias, t.AliasQuote) {
+			buf.WriteString("AS ")
+		}
 		writeTableAliasQ(buf, t.Alias, t.AliasQuote)
 		writeTableColumnAliases(buf, t)
 	} else if alias, q := tableRefSourceAlias(t); alias != "" {
@@ -2478,6 +2527,12 @@ func writeFetch(buf *bytes.Buffer, f *FetchClause) {
 }
 
 func writeFor(buf *bytes.Buffer, f *ForClause) {
+	for ; f != nil; f = f.Next {
+		writeForOne(buf, f)
+	}
+}
+
+func writeForOne(buf *bytes.Buffer, f *ForClause) {
 	if f.LockInShareMode {
 		buf.WriteString(" LOCK IN SHARE MODE")
 		if f.NoWait {
@@ -2596,6 +2651,10 @@ func referenceSQL(r *ReferenceDefinition) string {
 		writeColumnNameListQ(sb, r.Columns, r.ColumnQuotes)
 		sb.WriteString(")")
 	}
+	if m := MatchText(r.Match); m != "" {
+		sb.WriteString(" MATCH ")
+		sb.WriteString(m)
+	}
 	if a := ReferentialActionText(r.OnDelete); a != "" {
 		sb.WriteString(" ON DELETE ")
 		sb.WriteString(a)
@@ -2633,7 +2692,7 @@ func mergeActionSQL(a *MergeAction) string {
 	case "UPDATE":
 		sets := make([]string, len(a.SetClauses))
 		for i, s := range a.SetClauses {
-			sets[i] = QuoteQualifiedNameWith(s.Column, s.ColumnQuote) + " = " + exprSQL(s.Value)
+			sets[i] = s.TargetSQL(nil) + " = " + exprSQL(s.Value)
 		}
 		return "UPDATE SET " + strings.Join(sets, ", ")
 	case "INSERT":
@@ -2672,87 +2731,13 @@ func mergeActionSQL(a *MergeAction) string {
 }
 
 // ToSQL returns the SQL string for CREATE SEQUENCE.
-func (s *CreateSequenceStatement) ToSQL() string {
-	var b strings.Builder
-	b.WriteString("CREATE ")
-	if s.OrReplace {
-		b.WriteString("OR REPLACE ")
-	}
-	b.WriteString("SEQUENCE ")
-	if s.IfNotExists {
-		b.WriteString("IF NOT EXISTS ")
-	}
-	if s.Name != nil {
-		b.WriteString(QuoteQualifiedName(s.Name.Name))
-	}
-	writeSequenceOptions(&b, s.Options)
-	return b.String()
-}
+func (s *CreateSequenceStatement) ToSQL() string { return CreateSequenceSQL(s, DDLStyle{}) }
 
 // ToSQL returns the SQL string for DROP SEQUENCE.
-func (s *DropSequenceStatement) ToSQL() string {
-	var b strings.Builder
-	b.WriteString("DROP SEQUENCE ")
-	if s.IfExists {
-		b.WriteString("IF EXISTS ")
-	}
-	if s.Name != nil {
-		b.WriteString(QuoteQualifiedName(s.Name.Name))
-	}
-	return b.String()
-}
+func (s *DropSequenceStatement) ToSQL() string { return DropSequenceSQL(s, DDLStyle{}) }
 
 // ToSQL returns the SQL string for ALTER SEQUENCE.
-func (s *AlterSequenceStatement) ToSQL() string {
-	var b strings.Builder
-	b.WriteString("ALTER SEQUENCE ")
-	if s.IfExists {
-		b.WriteString("IF EXISTS ")
-	}
-	if s.Name != nil {
-		b.WriteString(QuoteQualifiedName(s.Name.Name))
-	}
-	writeSequenceOptions(&b, s.Options)
-	return b.String()
-}
-
-// writeSequenceOptions is a shared helper for CREATE/ALTER SEQUENCE serialization.
-func writeSequenceOptions(b *strings.Builder, opts SequenceOptions) {
-	if opts.StartWith != nil {
-		b.WriteString(" START WITH ")
-		b.WriteString(opts.StartWith.TokenLiteral())
-	}
-	if opts.IncrementBy != nil {
-		b.WriteString(" INCREMENT BY ")
-		b.WriteString(opts.IncrementBy.TokenLiteral())
-	}
-	if opts.MinValue != nil {
-		b.WriteString(" MINVALUE ")
-		b.WriteString(opts.MinValue.TokenLiteral())
-	}
-	if opts.MaxValue != nil {
-		b.WriteString(" MAXVALUE ")
-		b.WriteString(opts.MaxValue.TokenLiteral())
-	}
-	if opts.Cache != nil {
-		b.WriteString(" CACHE ")
-		b.WriteString(opts.Cache.TokenLiteral())
-	} else if opts.NoCache {
-		b.WriteString(" NOCACHE")
-	}
-	switch opts.CycleMode {
-	case CycleBehavior:
-		b.WriteString(" CYCLE")
-	case NoCycleBehavior:
-		b.WriteString(" NOCYCLE")
-	}
-	if opts.RestartWith != nil {
-		b.WriteString(" RESTART WITH ")
-		b.WriteString(opts.RestartWith.TokenLiteral())
-	} else if opts.Restart {
-		b.WriteString(" RESTART")
-	}
-}
+func (s *AlterSequenceStatement) ToSQL() string { return AlterSequenceSQL(s, DDLStyle{}) }
 
 // SQL implements the Expression interface for ForSystemTimeClause.
 func (c *ForSystemTimeClause) SQL() string { return c.ToSQL() }
@@ -2764,22 +2749,22 @@ func (c *ForSystemTimeClause) ToSQL() string {
 	switch c.Type {
 	case SystemTimeAsOf:
 		b.WriteString("AS OF ")
-		b.WriteString(exprSQL(c.Point))
+		b.WriteString(temporalPointSQL(c.PointTransaction, c.Point, identityKeyword))
 	case SystemTimeBetween:
 		b.WriteString("BETWEEN ")
-		b.WriteString(exprSQL(c.Start))
+		b.WriteString(temporalPointSQL(c.StartTransaction, c.Start, identityKeyword))
 		b.WriteString(" AND ")
-		b.WriteString(exprSQL(c.End))
+		b.WriteString(temporalPointSQL(c.EndTransaction, c.End, identityKeyword))
 	case SystemTimeFromTo:
 		b.WriteString("FROM ")
-		b.WriteString(exprSQL(c.Start))
+		b.WriteString(temporalPointSQL(c.StartTransaction, c.Start, identityKeyword))
 		b.WriteString(" TO ")
-		b.WriteString(exprSQL(c.End))
+		b.WriteString(temporalPointSQL(c.EndTransaction, c.End, identityKeyword))
 	case SystemTimeContainedIn:
 		b.WriteString("CONTAINED IN (")
-		b.WriteString(exprSQL(c.Start))
+		b.WriteString(temporalPointSQL(c.StartTransaction, c.Start, identityKeyword))
 		b.WriteString(", ")
-		b.WriteString(exprSQL(c.End))
+		b.WriteString(temporalPointSQL(c.EndTransaction, c.End, identityKeyword))
 		b.WriteString(")")
 	case SystemTimeAll:
 		b.WriteString("ALL")
@@ -2835,13 +2820,13 @@ func (p *PragmaStatement) SQL() string {
 	} else {
 		sb.WriteString(p.Name)
 	}
-	if p.Arg != "" {
+	if p.Arg != "" || p.ArgQuoted {
 		sb.WriteString("(")
-		writePragmaValue(sb, p.Arg)
+		writePragmaValue(sb, p.Arg, p.ArgQuoted)
 		sb.WriteString(")")
-	} else if p.Value != "" {
+	} else if p.Value != "" || p.ValueQuoted {
 		sb.WriteString(" = ")
-		writePragmaValue(sb, p.Value)
+		writePragmaValue(sb, p.Value, p.ValueQuoted)
 	}
 	return sb.String()
 }
@@ -2874,7 +2859,11 @@ func (d *DescribeStatement) SQL() string {
 	if d == nil {
 		return ""
 	}
-	return d.Prefix() + " " + QuoteQualifiedName(d.TableName)
+	out := d.Prefix() + " " + QuoteQualifiedName(d.TableName)
+	if d.Filter != "" {
+		out += " " + d.Filter
+	}
+	return out
 }
 
 // SQL returns the SQL string for an EXPLAIN / DESCRIBE <statement>.

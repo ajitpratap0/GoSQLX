@@ -59,23 +59,27 @@ func writeRawStringLiteral(buf *bytes.Buffer, s string) {
 // plain word (letters, digits, underscore). A hand-built AST could otherwise
 // smuggle arbitrary text in front of the opening quote.
 func (l *LiteralValue) safeStringPrefix() string {
-	for i := 0; i < len(l.DialectExtras().Prefix); i++ {
-		c := l.DialectExtras().Prefix[i]
+	for i := 0; i < len(l.extrasRO().Prefix); i++ {
+		c := l.extrasRO().Prefix[i]
 		if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
 			return ""
 		}
 	}
-	return l.DialectExtras().Prefix
+	return l.extrasRO().Prefix
 }
 
 // stringSQL renders a STRING literal.
 func (l *LiteralValue) stringSQL() string {
 	text := literalText(l.Value)
-	if l.DialectExtras().Prefix == "" {
-		if !l.DialectExtras().RawBackslash && !stringLiteralNeedsEscape(text) {
+	if l.extrasRO().Prefix == "" {
+		if l.extrasRO().BackslashQuote {
+			if !stringLiteralNeedsEscape(text) {
+				return "'" + text + "'"
+			}
+		} else if !l.extrasRO().RawBackslash && !stringLiteralNeedsEscape(text) {
 			return "'" + text + "'"
 		}
-		if l.DialectExtras().RawBackslash && !stringLiteralNeedsEscapeRaw(text) {
+		if l.extrasRO().RawBackslash && !stringLiteralNeedsEscapeRaw(text) {
 			return "'" + text + "'"
 		}
 	}
@@ -89,7 +93,7 @@ func (l *LiteralValue) stringSQL() string {
 // quote, the text escaped with the literal's own rules, and the closing quote.
 func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 	text := literalText(l.Value)
-	switch l.DialectExtras().Prefix {
+	switch l.extrasRO().Prefix {
 	case "E", "e":
 		// PostgreSQL escape string: backslash sequences are decoded, so the
 		// text is escaped like a MySQL string, except that Ctrl-Z has no \Z.
@@ -97,31 +101,73 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 		writeEscapedEStringLiteral(buf, text)
 		buf.WriteByte('\'')
 		return
-	case "q", "Q":
+	case "q", "Q", "nq", "NQ", "nQ", "Nq":
 		// Oracle alternative quoting: no escaping at all, so pick a delimiter
 		// that does not close early. If none works, fall back to a plain
-		// string, which means the same.
+		// string, which means the same (a national string for nq).
+		national := len(l.extrasRO().Prefix) == 2
 		if open, closer, ok := altQuoteDelimiters(text); ok {
-			buf.WriteString("q'")
+			if national {
+				buf.WriteString("nq'")
+			} else {
+				buf.WriteString("q'")
+			}
 			buf.WriteByte(open)
 			buf.WriteString(text)
 			buf.WriteByte(closer)
 			buf.WriteByte('\'')
 			return
 		}
+		if national {
+			buf.WriteByte('N')
+		}
 		buf.WriteByte('\'')
 		writeRawStringLiteral(buf, text)
 		buf.WriteByte('\'')
 		return
 	}
+	if raw, isBytes := bigQueryRawPrefix(l.extrasRO().Prefix); raw {
+		writeBigQueryRawString(buf, text, isBytes)
+		return
+	}
 	buf.WriteString(l.safeStringPrefix())
 	buf.WriteByte('\'')
-	if l.DialectExtras().RawBackslash {
+	switch x := l.extrasRO(); {
+	case x.BackslashQuote && !x.RawBackslash:
+		writeBigQueryStringLiteral(buf, text)
+	case x.RawBackslash:
 		writeRawStringLiteral(buf, text)
-	} else {
+	case x.RawControl:
+		writeEscapedStringLiteralVariant(buf, text, true, false)
+	default:
 		writeEscapedStringLiteral(buf, text)
 	}
 	buf.WriteByte('\'')
+}
+
+// writeBigQueryStringLiteral escapes s for a BigQuery single-quoted literal.
+// BigQuery reads two quotes in a row as the end of one literal and the start
+// of the next, so a quote is written \'. It has no \Z, and invalid UTF-8 is replaced with U+FFFD (a string
+// holds text; bytes literals are written raw or as b'..').
+func writeBigQueryStringLiteral(buf *bytes.Buffer, s string) {
+	for _, r := range s {
+		switch r {
+		case '\'':
+			buf.WriteString(`\'`)
+		case '\\':
+			buf.WriteString(`\\`)
+		case 0:
+			// Three octal digits, so a following digit is not read as part
+			// of the escape.
+			buf.WriteString(`\000`)
+		case '\n':
+			buf.WriteString(`\n`)
+		case '\r':
+			buf.WriteString(`\r`)
+		default:
+			buf.WriteRune(r)
+		}
+	}
 }
 
 // altQuoteDelimiters picks the delimiters of an Oracle q'..' literal for text:
@@ -158,6 +204,140 @@ func writeEscapedEStringLiteral(buf *bytes.Buffer, s string) {
 			buf.WriteString(`\r`)
 		case '\t':
 			buf.WriteString(`\t`)
+		default:
+			buf.WriteRune(r)
+		}
+	}
+}
+
+// bigQueryRawPrefix reports whether prefix is a BigQuery raw string
+// introducer: r (raw string) or rb / br (raw bytes), in any case.
+func bigQueryRawPrefix(prefix string) (raw, isBytes bool) {
+	switch len(prefix) {
+	case 1:
+		return prefix[0]|0x20 == 'r', false
+	case 2:
+		a, b := prefix[0]|0x20, prefix[1]|0x20
+		ok := (a == 'r' && b == 'b') || (a == 'b' && b == 'r')
+		return ok, ok
+	}
+	return false, false
+}
+
+// bigQueryRawFits reports whether text can stand between the delimiter
+// quote (one character, or three when triple) of a raw string unchanged. A
+// raw string keeps a backslash and the character after it, so \' does not
+// close it, but a backslash may not end the text, a single-quoted body may
+// not hold a line break, and a triple-quoted body may not end with the quote.
+func bigQueryRawFits(text string, quote byte, triple bool) bool {
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case c == '\\':
+			if i+1 >= len(text) {
+				return false
+			}
+			i++
+		case c == 0:
+			return false
+		case !triple && (c == quote || c == '\n' || c == '\r'):
+			return false
+		case triple && c == quote && i+2 < len(text) && text[i+1] == quote && text[i+2] == quote:
+			return false
+		}
+	}
+	return !triple || text == "" || text[len(text)-1] != quote
+}
+
+// writeBigQueryRawString writes text as a BigQuery raw string (r'..', or
+// rb'..' when isBytes), picking the first delimiter among ' " \'\'\' and """
+// that holds the text unchanged. A text no raw form can hold (it ends in a
+// backslash, or has a NUL or invalid UTF-8) is written as an ordinary string
+// or bytes literal with the same value instead.
+func writeBigQueryRawString(buf *bytes.Buffer, text string, isBytes bool) {
+	if utf8.ValidString(text) {
+		for _, d := range [...]struct {
+			quote  byte
+			triple bool
+		}{{'\'', false}, {'"', false}, {'\'', true}, {'"', true}} {
+			if !bigQueryRawFits(text, d.quote, d.triple) {
+				continue
+			}
+			buf.WriteByte('r')
+			if isBytes {
+				buf.WriteByte('b')
+			}
+			n := 1
+			if d.triple {
+				n = 3
+			}
+			for range n {
+				buf.WriteByte(d.quote)
+			}
+			buf.WriteString(text)
+			for range n {
+				buf.WriteByte(d.quote)
+			}
+			return
+		}
+	}
+	if isBytes {
+		buf.WriteByte('b')
+	}
+	buf.WriteByte('\'')
+	for _, r := range text {
+		switch r {
+		case '\'':
+			buf.WriteString(`\'`)
+		case '\\':
+			buf.WriteString(`\\`)
+		case '\n':
+			buf.WriteString(`\n`)
+		case '\r':
+			buf.WriteString(`\r`)
+		case 0:
+			buf.WriteString(`\0`)
+		default:
+			buf.WriteRune(r)
+		}
+	}
+	buf.WriteByte('\'')
+}
+
+// writeEscapedStringLiteralVariant escapes s like writeEscapedStringLiteral
+// with two dialect variants. keepLines writes line feeds and carriage returns
+// as they are: the backslash escape for them reads back as two characters
+// under MySQL's NO_BACKSLASH_ESCAPES, the raw character is valid in both
+// modes. backslashQuote writes an embedded quote as \' because BigQuery does
+// not read a doubled quote. NUL and Ctrl-Z stay escaped: a raw NUL truncates
+// the statement in C-string APIs and a raw Ctrl-Z ends a file on Windows.
+func writeEscapedStringLiteralVariant(buf *bytes.Buffer, s string, keepLines, backslashQuote bool) {
+	for _, r := range s {
+		switch r {
+		case '\'':
+			if backslashQuote {
+				buf.WriteString(`\'`)
+			} else {
+				buf.WriteString("''")
+			}
+		case '\\':
+			buf.WriteString(`\\`)
+		case '\x00':
+			buf.WriteString(`\0`)
+		case '\x1a':
+			buf.WriteString(`\Z`)
+		case '\n':
+			if keepLines {
+				buf.WriteByte('\n')
+			} else {
+				buf.WriteString(`\n`)
+			}
+		case '\r':
+			if keepLines {
+				buf.WriteByte('\r')
+			} else {
+				buf.WriteString(`\r`)
+			}
 		default:
 			buf.WriteRune(r)
 		}

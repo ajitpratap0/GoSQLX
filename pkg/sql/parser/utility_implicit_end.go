@@ -42,6 +42,7 @@ var implicitEndLeaders = map[string]bool{
 	"WAITFOR": true, "DBCC": true, "DECLARE": true, "RETURN": true,
 	"OPEN": true, "FETCH": true, "CLOSE": true, "DEALLOCATE": true,
 	"BREAK": true, "CONTINUE": true, "GOTO": true,
+	"RESTORE": true, "RECONFIGURE": true, "SHUTDOWN": true, "ENABLE": true, "DISABLE": true,
 }
 
 // implicitStartWords lists the words that begin a statement in T-SQL.
@@ -63,6 +64,7 @@ var implicitStartWords = map[string]bool{
 var tsqlCursorFlowWords = map[string]bool{
 	"OPEN": true, "FETCH": true, "CLOSE": true, "DEALLOCATE": true,
 	"BREAK": true, "CONTINUE": true, "GOTO": true,
+	"RESTORE": true, "RECONFIGURE": true, "SHUTDOWN": true, "ENABLE": true, "DISABLE": true,
 }
 
 // isTSQLStartWord reports whether word begins a statement in the current
@@ -237,6 +239,9 @@ func (p *Parser) startsNewDDLStatement(i, start int, schema bool) bool {
 		return false
 	}
 	switch word := p.utilityWord(i); word {
+	case "ENABLE", "DISABLE":
+		// ALTER TABLE t DISABLE TRIGGER x is one statement.
+		return false
 	case "SET":
 		// ALTER DATABASE d SET RECOVERY SIMPLE: only a variable
 		// assignment certainly starts a statement.
@@ -283,6 +288,16 @@ func (p *Parser) startsStatementInContext(i int, word string) bool {
 	}
 	previous := p.utilityWord(i - 1)
 	switch word {
+	case "ENABLE", "DISABLE":
+		// ENABLE | DISABLE TRIGGER ...; elsewhere a name (a column called
+		// enable, ALTER TABLE t DISABLE CHANGE_TRACKING).
+		return p.utilityWord(i+1) == "TRIGGER"
+	case "RESTORE":
+		return restoreTargets[p.utilityWord(i+1)]
+	case "RECONFIGURE", "SHUTDOWN":
+		// A statement of its own only where one begins: these words are
+		// also names.
+		return p.startsLine(i) || p.tokens[i-1].Token.Type == models.TokenTypeSemicolon
 	case "OPEN", "FETCH", "CLOSE", "DEALLOCATE":
 		if !p.IsSQLServer() {
 			break
@@ -355,6 +370,14 @@ func (p *Parser) startsStatementInContext(i int, word string) bool {
 	return true
 }
 
+// restoreTargets are the words that follow T-SQL RESTORE.
+var restoreTargets = map[string]bool{
+	"DATABASE": true, "LOG": true, "FILELISTONLY": true, "HEADERONLY": true,
+	"LABELONLY": true, "REWINDONLY": true, "VERIFYONLY": true, "MASTER": true,
+	"SERVICE": true, "SYMMETRIC": true, "CERTIFICATE": true, "FILE": true,
+	"FILEGROUP": true, "PAGE": true, "SNAPSHOT": true,
+}
+
 // tsqlCursorOperandOperators precede an operand rather than a new cursor
 // statement in a query kept verbatim by DECLARE.
 var tsqlCursorOperandOperators = map[string]bool{
@@ -421,6 +444,9 @@ var lineEndLeaders = map[string]bool{
 	"INSTALL": true, "UNINSTALL": true, "COMMENT": true, "SHOW": true,
 	"TABLE": true, "EXISTS": true, "EXECUTE": true, "PUT": true, "GET": true,
 	"LIST": true, "REMOVE": true, "LS": true, "FLASHBACK": true,
+	"FETCH": true, "MOVE": true, "CLOSE": true, "REASSIGN": true, "SECURITY": true,
+	"IMPORT": true, "START": true, "STOP": true, "CHANGE": true, "SHUTDOWN": true,
+	"BINLOG": true, "CACHE": true, "RESTORE": true, "UNLOAD": true, "UNSET": true,
 }
 
 // lineClosedObjects lists the objects of CREATE / ALTER statements kept
@@ -439,6 +465,7 @@ var lineClosedObjects = map[string]bool{
 	"ACCESS": true, "TEXT": true, "FOREIGN": true, "NAMED": true,
 	"MASKING": true, "INDEX": true, "SESSION": true, "SYSTEM": true,
 	"ACCOUNT": true, "PLUGGABLE": true, "STREAM": true, "SCHEMA": true,
+	"STORAGE": true, "NOTIFICATION": true, "API": true,
 }
 
 // lineEndPolicy is implicitEndPolicy outside SQL Server.
@@ -516,7 +543,7 @@ var lineStatementWords = map[string]alterDialects{
 	"OPTIMIZE": dialectMySQLFamily | dialectClickHouse,
 	"KILL":     dialectMySQLFamily | dialectClickHouse,
 	"FLUSH":    dialectMySQLFamily, "RENAME": dialectMySQLFamily | dialectClickHouse,
-	"SYSTEM": dialectClickHouse, "UNDROP": dialectSnowflake,
+	"SYSTEM": dialectClickHouse, "UNDROP": dialectSnowflake | dialectClickHouse,
 	"PUT": dialectSnowflake, "GET": dialectSnowflake, "LIST": dialectSnowflake,
 	"REMOVE": dialectSnowflake,
 }

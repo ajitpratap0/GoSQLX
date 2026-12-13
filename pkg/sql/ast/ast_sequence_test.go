@@ -70,7 +70,7 @@ func TestCreateSequenceStatement_ToSQL(t *testing.T) {
 		{
 			name: "nil name does not panic",
 			stmt: &ast.CreateSequenceStatement{},
-			want: "CREATE SEQUENCE ",
+			want: "CREATE SEQUENCE",
 		},
 	}
 	for _, tt := range tests {
@@ -102,7 +102,7 @@ func TestDropSequenceStatement_ToSQL(t *testing.T) {
 		{
 			name: "nil name does not panic",
 			stmt: &ast.DropSequenceStatement{},
-			want: "DROP SEQUENCE ",
+			want: "DROP SEQUENCE",
 		},
 	}
 	for _, tt := range tests {
@@ -142,7 +142,7 @@ func TestAlterSequenceStatement_ToSQL(t *testing.T) {
 		{
 			name: "nil name does not panic",
 			stmt: &ast.AlterSequenceStatement{},
-			want: "ALTER SEQUENCE ",
+			want: "ALTER SEQUENCE",
 		},
 	}
 	for _, tt := range tests {

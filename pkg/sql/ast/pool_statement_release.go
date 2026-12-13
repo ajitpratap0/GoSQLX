@@ -490,6 +490,10 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 	for i := range stmt.OrderBy {
 		releaseExpression(stmt.OrderBy[i].Expression, mode)
 		stmt.OrderBy[i].Expression = nil
+		if c := stmt.OrderBy[i].Collate; c != nil {
+			releaseExpression(c, mode)
+			stmt.OrderBy[i].Collate = nil
+		}
 		if wf := stmt.OrderBy[i].WithFill; wf != nil {
 			releaseExpression(wf.From, mode)
 			releaseExpression(wf.To, mode)
@@ -508,8 +512,8 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 		releaseExpression(stmt.Fetch.FetchExpr, mode)
 	}
 	stmt.Fetch = nil
-	if stmt.For != nil {
-		releaseExpression(stmt.For.Wait, mode)
+	for f := stmt.For; f != nil; f = f.Next {
+		releaseExpression(f.Wait, mode)
 	}
 	stmt.For = nil
 
@@ -667,6 +671,10 @@ func releaseValues(v *Values, mode releaseMode) {
 		}
 	}
 	v.Rows = nil
+	if v.Tail != nil {
+		v.Tail.release(mode)
+		v.Tail = nil
+	}
 }
 
 // ============================================================
@@ -852,6 +860,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 				stmt.WhenClauses[i].Action.SetClauses[j].Value = nil
 				stmt.WhenClauses[i].Action.SetClauses[j].Column = ""
 				stmt.WhenClauses[i].Action.SetClauses[j].ColumnQuote = 0
+				stmt.WhenClauses[i].Action.SetClauses[j].Tuple = nil
 			}
 			stmt.WhenClauses[i].Action.SetClauses = stmt.WhenClauses[i].Action.SetClauses[:0]
 			for j, expr := range stmt.WhenClauses[i].Action.Values {

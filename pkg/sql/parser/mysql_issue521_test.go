@@ -328,8 +328,6 @@ func TestIssue521_Rejections(t *testing.T) {
 	}{
 		{"comma after group with joins", keywords.DialectMySQL,
 			"SELECT * FROM (a JOIN b ON a.id = b.id), c", "comma-separated table list after a parenthesized join"},
-		{"comma inside group", keywords.DialectMySQL,
-			"SELECT * FROM (a, b) JOIN c ON a.id = c.id", "inside a parenthesized join"},
 		{"unclosed group", keywords.DialectMySQL,
 			"SELECT * FROM (a JOIN b ON a.id = b.id", ""},
 		{"alias on join group", keywords.DialectMySQL,

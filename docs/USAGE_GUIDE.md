@@ -1419,12 +1419,9 @@ Example formatting:
 SELECT u.id,u.name,o.total FROM users u JOIN orders o ON u.id=o.user_id WHERE u.active=true
 
 # After:
-SELECT
-  u.id,
-  u.name,
-  o.total
+SELECT u.id, u.name, o.total
 FROM users u
-JOIN orders o ON u.id = o.user_id
+INNER JOIN orders o ON u.id = o.user_id
 WHERE u.active = true
 ```
 
@@ -1446,14 +1443,17 @@ gosqlx analyze --format json query.sql
 Example output:
 
 ```
-SQL Analysis Results:
-  Query Type: SELECT
-  Table Count: 3
-  Join Count: 2
-  Subquery Count: 1
-  Complexity: Medium
-  Estimated Execution: Fast
+SQL Analysis Report
+Summary:
+   Overall Score: 92/100 (Grade: A)
+   Issues: 1 (Critical: 0, High: 0, Medium: 1, Low: 0)
+   Query Size: 43 characters, 1 statements, 1 lines
+Security Analysis: no security issues detected
+Performance Analysis: [MEDIUM] SELECT without WHERE clause may scan entire table
+Complexity Metrics: Overall: MEDIUM (Score: 9.5), JOINs: 0, Nesting: 3, Functions: 1
 ```
+
+`analyze` takes one file or query per run.
 
 ### Parse Command
 
@@ -1466,8 +1466,8 @@ gosqlx parse query.sql
 # Parse with JSON format
 gosqlx parse --format json query.sql
 
-# Parse with pretty-printed JSON
-gosqlx parse -f json --pretty query.sql
+# JSON output is always indented; extract one statement with jq
+gosqlx parse -f json query.sql | jq '.results.ast.statements[0]'
 
 # Parse and save to file
 gosqlx parse -f json -o output.json query.sql
@@ -1485,19 +1485,21 @@ gosqlx lint query.sql
 gosqlx lint *.sql
 ```
 
-### Security Scan Command
+### Security Scan
 
-Scan for SQL injection patterns:
+There is no `gosqlx security` subcommand. Scan for SQL injection patterns with
+`analyze --security` (report) or `lint --security` (style rules plus the scanner;
+findings exit non-zero), or call `security.ScanSQL` from Go:
 
 ```bash
-# Scan SQL file
-gosqlx security scan query.sql
+# Security-focused analysis of a SQL file
+gosqlx analyze --security query.sql
 
-# Scan with severity threshold
-gosqlx security scan --severity high user_input.sql
+# Same, as a JSON report
+gosqlx analyze --security -f json -o report.json query.sql
 
-# Scan and output JSON report
-gosqlx security scan --format json --output report.json query.sql
+# Style rules plus the security scanner (non-zero exit on findings)
+gosqlx lint --security user_input.sql
 ```
 
 ### LSP Command
@@ -1570,7 +1572,7 @@ gosqlx format -i migrations/*.sql
 gosqlx lint migrations/*.sql
 
 # 3. Security scan
-gosqlx security scan migrations/*.sql
+gosqlx lint --security migrations/*.sql
 
 # 4. Validate syntax
 gosqlx validate migrations/*.sql
@@ -1589,7 +1591,7 @@ echo "Running linter..."
 gosqlx lint sql/*.sql || exit 1
 
 echo "Security scan..."
-gosqlx security scan --severity high sql/*.sql || exit 1
+gosqlx lint --security sql/*.sql || exit 1
 
 echo "All checks passed!"
 ```
@@ -2189,7 +2191,7 @@ func BenchmarkTokenization(b *testing.B) {
 ### CI/CD Integration
 17. **Validate SQL** in CI/CD pipelines with `gosqlx validate`
 18. **Format SQL** consistently with `gosqlx format -i`
-19. **Security scan** all SQL files with `gosqlx security scan`
+19. **Security scan** all SQL files with `gosqlx lint --security` or `gosqlx analyze --security`
 20. **Lint SQL** files to catch style issues early
 
 ### PostgreSQL-Specific
@@ -2210,16 +2212,16 @@ Example comprehensive workflow:
 
 ```bash
 # 1. Format all SQL files
-gosqlx format -i sql/**/*.sql
+gosqlx format -i sql/*.sql
 
-# 2. Run linter with configuration
-gosqlx lint sql/**/*.sql
+# 2. Run linter (style rules L001-L010)
+gosqlx lint sql/*.sql
 
-# 3. Security scan with high severity threshold
-gosqlx security scan --severity high sql/**/*.sql
+# 3. Security scan
+gosqlx lint --security sql/*.sql
 
 # 4. Validate all files
-gosqlx validate sql/**/*.sql
+gosqlx validate sql/*.sql
 
 # 5. Run Go tests with race detection
 go test -race ./...

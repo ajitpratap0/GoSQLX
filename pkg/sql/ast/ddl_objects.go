@@ -39,6 +39,12 @@ const (
 	// TableOptionList is NAME (option, ...) where each entry is itself a
 	// TableOption (WITH (fillfactor = 70), WITH (FILLFACTOR = 90, ONLINE = ON)).
 	TableOptionList
+	// TableOptionText is NAME followed by the clause text kept as written in
+	// Value (STORAGE (INITIAL 64K), COMPRESS FOR OLTP, DISTKEY (a), the
+	// SQL Server ON [PRIMARY]). The parser builds Value from the clause
+	// tokens, string literals and delimited names keeping their
+	// delimiters; renderers write it only when RawClauseIsSafe accepts it.
+	TableOptionText
 )
 
 // OptionParam is one entry of a parenthesized option list: name [= value]
@@ -49,6 +55,9 @@ type OptionParam struct {
 	HasValue  bool
 	Value     string
 	ValueKind TableOptionValueKind
+	// Group is a parenthesized argument list written after the value, kept
+	// as text (SYSTEM_VERSIONING = ON (HISTORY_TABLE = dbo.h)).
+	Group string
 }
 
 // TableOptionValueKind says how a TableOption value is written.
@@ -75,6 +84,14 @@ type CreateTableExtras struct {
 	Kind string
 	// OnCluster is the ClickHouse ON CLUSTER name.
 	OnCluster string
+	// GraphKind is the SQL Server graph table kind: NODE for AS NODE, EDGE
+	// for AS EDGE, written after the column list.
+	GraphKind string
+	// AsColumns are the column names of CREATE TABLE t (a, b) AS query;
+	// AsColumnQuotes records their delimiters by index (nil when none keeps
+	// delimiters).
+	AsColumns      []string
+	AsColumnQuotes []NameQuote
 	// InheritsQuotes records the delimiters of each Inherits entry by index
 	// (nil when none keeps delimiters); see NameQuote.
 	InheritsQuotes []NameQuote
@@ -88,6 +105,9 @@ type CreateTableExtras struct {
 	PartitionBound *PartitionBound
 	// AsTable is the ClickHouse source table of CREATE TABLE t AS other.
 	AsTable string
+	// AsTableKeyword marks PostgreSQL CREATE TABLE t AS TABLE source, whose
+	// source is AsTable and is written after AS TABLE.
+	AsTableKeyword bool
 	// SourceQuote records the delimiters of the source table name (Like,
 	// Clone.Source, PartitionOf or AsTable, whichever is set) when they
 	// must be kept (see NameQuote).
@@ -177,6 +197,14 @@ type CreateIndexExtras struct {
 	// OptionsBeforeWhere is how many Options precede the WHERE predicate
 	// (PostgreSQL writes WITH (...) before WHERE, SQL Server after it).
 	OptionsBeforeWhere int
+	// Partitioning is the Oracle GLOBAL PARTITION BY clause of an index;
+	// PartitionDefs are its partitions, or the partitions of an Oracle
+	// LOCAL (PARTITION p, ...) list when Partitioning is nil. Both are
+	// written after the first OptionsBeforePartitioning options, which end
+	// with the LOCAL or GLOBAL flag.
+	Partitioning              *PartitionBy
+	PartitionDefs             []PartitionDefinition
+	OptionsBeforePartitioning int
 }
 
 // ViewExtras holds the CREATE VIEW / CREATE MATERIALIZED VIEW forms beyond
@@ -207,6 +235,25 @@ type ViewExtras struct {
 	Refresh string
 	// ReadOnly is Oracle WITH READ ONLY.
 	ReadOnly bool
+	// ConstraintName is the CONSTRAINT name of Oracle WITH READ ONLY
+	// CONSTRAINT c and WITH CHECK OPTION CONSTRAINT c; ConstraintQuote
+	// records its delimiters when they must be kept.
+	ConstraintName  string
+	ConstraintQuote NameQuote
+	// Attributes are the SQL Server view attributes written between the
+	// column list and AS (WITH SCHEMABINDING, ENCRYPTION, VIEW_METADATA),
+	// upper-cased.
+	Attributes []string
+	// NoSchemaBinding is Redshift WITH NO SCHEMA BINDING.
+	NoSchemaBinding bool
+	// Options are the view properties written before AS: Snowflake
+	// COMMENT = '...', COPY GRANTS, CHANGE_TRACKING = TRUE and CLUSTER BY.
+	Options []TableOption
+	// RefreshStart and RefreshNext are the expressions of the Oracle
+	// materialized-view clauses REFRESH ... START WITH expr NEXT expr; the
+	// other REFRESH words stay in Refresh.
+	RefreshStart Expression
+	RefreshNext  Expression
 }
 
 // DropExtras holds the DROP forms beyond the core. It is embedded in
@@ -238,7 +285,7 @@ func TruncateStorageText(s string) string { return keywordOneOf(s, truncateStora
 // tableKindKeywords are the CREATE TABLE kind modifiers the renderers write.
 var tableKindKeywords = []string{
 	"TEMP", "TEMPORARY", "GLOBAL TEMPORARY", "LOCAL TEMPORARY", "GLOBAL TEMP",
-	"LOCAL TEMP", "UNLOGGED", "TRANSIENT", "VOLATILE",
+	"LOCAL TEMP", "UNLOGGED", "TRANSIENT", "VOLATILE", "PRIVATE TEMPORARY",
 }
 
 // TableKindText returns s when it is a CREATE TABLE kind modifier (TEMP,
@@ -249,10 +296,12 @@ func TableKindText(s string) string { return keywordOneOf(s, tableKindKeywords) 
 // indexKindKeywords are the CREATE INDEX kinds the renderers write.
 var indexKindKeywords = []string{
 	"FULLTEXT", "SPATIAL", "BITMAP", "CLUSTERED", "NONCLUSTERED",
+	"COLUMNSTORE", "CLUSTERED COLUMNSTORE", "NONCLUSTERED COLUMNSTORE",
 }
 
 // IndexKindText returns s when it is a CREATE INDEX kind (FULLTEXT,
-// SPATIAL, BITMAP, CLUSTERED, NONCLUSTERED; any case) and "" otherwise.
+// SPATIAL, BITMAP, CLUSTERED, NONCLUSTERED, [NON]CLUSTERED COLUMNSTORE; any
+// case) and "" otherwise.
 func IndexKindText(s string) string { return keywordOneOf(s, indexKindKeywords) }
 
 // KeywordWordsText returns s when it is one or more upper-case words
@@ -391,7 +440,10 @@ func resetViewExtras(x *ViewExtras, mode releaseMode) {
 		}
 	}
 	resetTableOptions(x.EngineOptions, mode)
+	resetTableOptions(x.Options, mode)
 	releaseEngineClauses(x.Engine, mode)
+	releaseExpression(x.RefreshStart, mode)
+	releaseExpression(x.RefreshNext, mode)
 	*x = ViewExtras{}
 }
 
@@ -401,6 +453,11 @@ func releasePartitionByExtras(pb *PartitionBy, mode releaseMode) {
 	putExpressions(pb.Expressions, mode)
 	releaseExpression(pb.Partitions, mode)
 	releaseExpression(pb.Interval, mode)
+	if pb.Sub != nil {
+		putExpressions(pb.Sub.Expressions, mode)
+		releaseExpression(pb.Sub.Partitions, mode)
+		pb.Sub = nil
+	}
 	pb.Expressions = nil
 	pb.Partitions = nil
 	pb.Interval = nil

@@ -29,7 +29,16 @@ mkdir -p "$OUTPUT_DIR"
 echo "Platform: $OS/$ARCH"
 echo "Output: $OUTPUT_DIR/libgosqlx.$EXT"
 
+# On macOS the dylib's install name defaults to the bare output path, which
+# makes anything linked against it depend on the build directory. Use an
+# @rpath-relative install name so consumers can locate it via their rpath.
+LDFLAGS=()
+if [ "$OS" = "darwin" ]; then
+    LDFLAGS=(-ldflags "-extldflags=-Wl,-install_name,@rpath/libgosqlx.dylib")
+fi
+
 CGO_ENABLED=1 go build -buildmode=c-shared \
+    "${LDFLAGS[@]}" \
     -o "$OUTPUT_DIR/libgosqlx.${EXT}" \
     .
 

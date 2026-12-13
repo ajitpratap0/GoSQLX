@@ -48,7 +48,7 @@ func TestFormatSARIF(t *testing.T) {
 			},
 			version:    "1.4.0",
 			wantSchema: "https://json.schemastore.org/sarif-2.1.0.json",
-			wantRules:  3,
+			wantRules:  4,
 			wantErrors: 1,
 		},
 		{
@@ -68,7 +68,7 @@ func TestFormatSARIF(t *testing.T) {
 			},
 			version:    "1.4.0",
 			wantSchema: "https://json.schemastore.org/sarif-2.1.0.json",
-			wantRules:  3,
+			wantRules:  4,
 			wantErrors: 1,
 		},
 		{
@@ -98,7 +98,7 @@ func TestFormatSARIF(t *testing.T) {
 			},
 			version:    "1.4.0",
 			wantSchema: "https://json.schemastore.org/sarif-2.1.0.json",
-			wantRules:  3,
+			wantRules:  4,
 			wantErrors: 2,
 		},
 		{
@@ -123,7 +123,7 @@ func TestFormatSARIF(t *testing.T) {
 			},
 			version:    "1.4.0",
 			wantSchema: "https://json.schemastore.org/sarif-2.1.0.json",
-			wantRules:  3,
+			wantRules:  4,
 			wantErrors: 0,
 		},
 	}

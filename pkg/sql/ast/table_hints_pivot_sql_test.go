@@ -60,7 +60,7 @@ func hintsPivotCases() []hintsPivotCase {
 		{"oracle_unpivot", keywords.DialectOracle, "SELECT * FROM s UNPIVOT (v FOR n IN (c1, c2))", "SELECT * FROM s UNPIVOT (v FOR n IN (c1, c2))"},
 		{"snowflake_pivot", keywords.DialectSnowflake, "SELECT * FROM s PIVOT (SUM(amt) FOR q IN (1, 2)) AS p", "SELECT * FROM s PIVOT (SUM(amt) FOR q IN (1, 2)) AS p"},
 		{"snowflake_unpivot", keywords.DialectSnowflake, "SELECT * FROM s UNPIVOT (amount FOR quarter IN (q1, q2)) AS u", "SELECT * FROM s UNPIVOT (amount FOR quarter IN (q1, q2)) AS u"},
-		{"postgres_pivot_is_alias", keywords.DialectPostgreSQL, "SELECT * FROM t pivot", "SELECT * FROM t pivot"},
+		{"postgres_pivot_is_alias", keywords.DialectPostgreSQL, "SELECT * FROM t pivot", "SELECT * FROM t AS pivot"},
 	}
 }
 

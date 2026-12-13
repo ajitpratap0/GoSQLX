@@ -55,8 +55,7 @@ func (p *Parser) parsePragmaStatement() (*ast.PragmaStatement, error) {
 	case p.isType(models.TokenTypeLParen):
 		p.advance() // consume (
 		if !p.isType(models.TokenTypeEOF) && !p.isType(models.TokenTypeRParen) {
-			stmt.Arg = p.currentToken.Token.Value
-			p.advance()
+			stmt.Arg, stmt.ArgQuoted = p.pragmaOperand()
 		}
 		if !p.isType(models.TokenTypeRParen) {
 			return nil, p.expectedError(")")
@@ -65,10 +64,27 @@ func (p *Parser) parsePragmaStatement() (*ast.PragmaStatement, error) {
 	case p.isType(models.TokenTypeEq) || p.isType(models.TokenTypeAssignment):
 		p.advance() // consume =
 		if !p.isType(models.TokenTypeEOF) && !p.isType(models.TokenTypeSemicolon) {
-			stmt.Value = p.currentToken.Token.Value
-			p.advance()
+			stmt.Value, stmt.ValueQuoted = p.pragmaOperand()
 		}
 	}
 
 	return stmt, nil
+}
+
+// pragmaOperand consumes a PRAGMA argument or value: a name, a number with
+// an optional sign (PRAGMA cache_size = -64000) or a single-quoted string.
+// quoted reports the string form, whose quotes SQL() writes back.
+func (p *Parser) pragmaOperand() (value string, quoted bool) {
+	sign := ""
+	if p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus) {
+		next := p.peekToken().Token.Type
+		if next == models.TokenTypeNumber {
+			sign = p.currentToken.Token.Value
+			p.advance()
+		}
+	}
+	quoted = p.currentToken.Token.Type == models.TokenTypeSingleQuotedString
+	value = sign + p.currentToken.Token.Value
+	p.advance()
+	return value, quoted
 }

@@ -28,6 +28,10 @@
       "type": "tokenization"
     }
   ],
+  "unchecked_statements": {
+    "count": 0,
+    "statements": []
+  },
   "stats": {
     "duration": "1.234567s",
     "duration_ms": 1234,

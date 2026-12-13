@@ -30,7 +30,7 @@ import (
 //
 // where an element is a column or an expression with optional COLLATE,
 // operator class, ASC | DESC and NULLS FIRST | LAST.
-func (p *Parser) parseCreateIndex(unique bool) (*ast.CreateIndexStatement, error) {
+func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexStatement, error) {
 	stmt := &ast.CreateIndexStatement{
 		Unique: unique,
 	}
@@ -93,32 +93,41 @@ func (p *Parser) parseCreateIndex(unique bool) (*ast.CreateIndexStatement, error
 		p.advance()
 	}
 
-	// Expect opening parenthesis
-	if !p.isType(models.TokenTypeLParen) {
-		return nil, p.expectedError("(")
+	// A clustered columnstore index has no key columns, so SQL Server also
+	// accepts it without a column list (CREATE CLUSTERED COLUMNSTORE INDEX
+	// cci ON t).
+	columnList := true
+	if kind == "CLUSTERED COLUMNSTORE" && !p.isType(models.TokenTypeLParen) {
+		columnList = false
 	}
-	p.advance() // Consume (
-
-	// Parse the index elements
-	for {
-		col, err := p.parseIndexElement()
-		if err != nil {
-			return nil, err
+	if columnList {
+		// Expect opening parenthesis
+		if !p.isType(models.TokenTypeLParen) {
+			return nil, p.expectedError("(")
 		}
-		stmt.Columns = append(stmt.Columns, col)
+		p.advance() // Consume (
 
-		if p.isType(models.TokenTypeComma) {
-			p.advance() // Consume comma
-			continue
+		// Parse the index elements
+		for {
+			col, err := p.parseIndexElement()
+			if err != nil {
+				return nil, err
+			}
+			stmt.Columns = append(stmt.Columns, col)
+
+			if p.isType(models.TokenTypeComma) {
+				p.advance() // Consume comma
+				continue
+			}
+			break
 		}
-		break
-	}
 
-	// Expect closing parenthesis
-	if !p.isType(models.TokenTypeRParen) {
-		return nil, p.expectedError(")")
+		// Expect closing parenthesis
+		if !p.isType(models.TokenTypeRParen) {
+			return nil, p.expectedError(")")
+		}
+		p.advance() // Consume )
 	}
-	p.advance() // Consume )
 
 	// INCLUDE (cols): PostgreSQL / SQL Server covering columns
 	if p.wordAt(0) == "INCLUDE" && p.peekToken().Token.Type == models.TokenTypeLParen {
@@ -142,7 +151,7 @@ func (p *Parser) parseCreateIndex(unique bool) (*ast.CreateIndexStatement, error
 		p.advance()
 	}
 
-	if stmt.Options, err = p.parseTableOptions(indexOptionSpecs, stmt.Options); err != nil {
+	if stmt.Options, err = p.parseIndexOptions(stmt, stmt.Options); err != nil {
 		return nil, err
 	}
 	stmt.OptionsBeforeWhere = len(stmt.Options)
@@ -155,12 +164,67 @@ func (p *Parser) parseCreateIndex(unique bool) (*ast.CreateIndexStatement, error
 			return nil, err
 		}
 		stmt.Where = whereClause
-		if stmt.Options, err = p.parseTableOptions(indexOptionSpecs, stmt.Options); err != nil {
+		if stmt.Options, err = p.parseIndexOptions(stmt, stmt.Options); err != nil {
 			return nil, err
 		}
 	}
 
 	return stmt, nil
+}
+
+// parseIndexOptions parses the index options at the current token and, after
+// an Oracle LOCAL or GLOBAL option, the partitioning clause that belongs to
+// it: LOCAL (PARTITION p [TABLESPACE ts], ...) or GLOBAL PARTITION BY RANGE
+// (cols) (PARTITION p VALUES LESS THAN (...), ...).
+func (p *Parser) parseIndexOptions(stmt *ast.CreateIndexStatement, opts []ast.TableOption) ([]ast.TableOption, error) {
+	for {
+		var err error
+		if opts, err = p.parseTableOptions(p.indexSpecs(), opts); err != nil {
+			return opts, err
+		}
+		if stmt.Partitioning != nil || len(stmt.PartitionDefs) > 0 || len(opts) == 0 {
+			return opts, nil
+		}
+		if !p.alterDialect(dialectOracle) {
+			// The partitioning clause of LOCAL / GLOBAL is Oracle's.
+			return opts, nil
+		}
+		switch last := opts[len(opts)-1]; {
+		case last.Name == "LOCAL" && p.isType(models.TokenTypeLParen) && p.wordAt(1) == "PARTITION" ||
+			last.Name == "GLOBAL" && p.isType(models.TokenTypePartition) && p.wordAt(1) == "BY":
+			stmt.OptionsBeforePartitioning = len(opts)
+			if last.Name == "GLOBAL" {
+				p.advance() // PARTITION
+				p.advance() // BY
+				pb, err := p.parsePartitionByClause()
+				if err != nil {
+					return opts, err
+				}
+				stmt.Partitioning = pb
+				if !p.isType(models.TokenTypeLParen) {
+					return opts, p.expectedError("(")
+				}
+			}
+			p.advance() // (
+			for {
+				def, err := p.parsePartitionDefinition()
+				if err != nil {
+					return opts, err
+				}
+				stmt.PartitionDefs = append(stmt.PartitionDefs, *def)
+				if !p.isType(models.TokenTypeComma) {
+					break
+				}
+				p.advance()
+			}
+			if !p.isType(models.TokenTypeRParen) {
+				return opts, p.expectedError(")")
+			}
+			p.advance()
+		default:
+			return opts, nil
+		}
+	}
 }
 
 // parseIndexElement parses one CREATE INDEX element: a column or an

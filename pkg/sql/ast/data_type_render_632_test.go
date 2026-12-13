@@ -91,9 +91,15 @@ func collectDataTypes(v reflect.Value, seen map[uintptr]bool, out *[]string) {
 	case reflect.Struct:
 		switch x := v.Interface().(type) {
 		case ast.ColumnDef:
-			*out = append(*out, x.Type)
+			// A SQLite free-form type renders bare only on its column (see
+			// TestSQLiteFreeFormColumnTypeRendersBare).
+			if !x.FreeFormType {
+				*out = append(*out, x.Type)
+			}
 		case ast.CastExpression:
-			*out = append(*out, x.Type)
+			if !x.StaticMember {
+				*out = append(*out, x.Type)
+			}
 		}
 		for i := 0; i < v.NumField(); i++ {
 			if v.Type().Field(i).IsExported() {
@@ -182,5 +188,15 @@ func TestClickHouseCodecColumnRoundTrip_PR632(t *testing.T) {
 	// argument list stays quoted.
 	if got := (&ast.CastExpression{Expr: &ast.Identifier{Name: "x"}, Type: "a CODEC"}).SQL(); got != `CAST(x AS "a CODEC")` {
 		t.Errorf("type %q renders as %s", "a CODEC", got)
+	}
+}
+
+// TestSQLiteFreeFormColumnTypeRendersBare pins that a free-form SQLite type is
+// written unquoted, so it reads back as the same type and size arguments stay
+// outside any quotes.
+func TestSQLiteFreeFormColumnTypeRendersBare(t *testing.T) {
+	col := ast.ColumnDef{Name: "c", Type: "FOO BAR(10, 2)", FreeFormType: true}
+	if got, want := (&ast.CreateTableStatement{Name: "t", Columns: []ast.ColumnDef{col}}).SQL(), "CREATE TABLE t (c FOO BAR(10, 2))"; got != want {
+		t.Errorf("renders as %q, want %q", got, want)
 	}
 }

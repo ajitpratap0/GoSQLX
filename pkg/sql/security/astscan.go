@@ -160,6 +160,46 @@ func astConst(e ast.Expression) (constVal, bool) {
 	return constVal{}, false
 }
 
+// operandShape is the coarse form of a comparison operand, read from its node
+// type alone. astConst can turn only an identifier (shIdent) or a literal,
+// signed value or arithmetic (shConst) into a constant, and cmpConst decides a
+// comparison only between two identifiers or two non-identifier constants.
+// Operands of different shapes, or of shape shOther, can therefore never fold
+// to a known result, and astConstTrue skips the constant conversion for them.
+type operandShape uint8
+
+const (
+	shOther operandShape = iota
+	shIdent
+	shConst
+)
+
+func astOperandShape(e ast.Expression) operandShape {
+	switch unwrapParens(e).(type) {
+	case *ast.Identifier:
+		return shIdent
+	case *ast.LiteralValue, *ast.UnaryExpression, *ast.BinaryExpression:
+		return shConst
+	}
+	return shOther
+}
+
+// sameFoldableShape reports whether a and b may compare to a known result.
+func sameFoldableShape(a, b ast.Expression) bool {
+	sa := astOperandShape(a)
+	return sa != shOther && sa == astOperandShape(b)
+}
+
+// upperOp returns strings.ToUpper(op), answering the operators the parser
+// emits in canonical form without scanning them.
+func upperOp(op string) string {
+	switch op {
+	case "=", "<>", "!=", "<", ">", "<=", ">=", "AND", "OR", "||", "&&", "LIKE", "IS NULL":
+		return op
+	}
+	return strings.ToUpper(op)
+}
+
 // astConstTrue reports whether e is a boolean expression that is always true
 // whatever the data: a comparison of equal or ordered constants (1=1, 2>1,
 // 'a'='a'), col = col, LIKE, BETWEEN and IN over constants, and AND of such
@@ -174,13 +214,18 @@ func astConstTrue(e ast.Expression) (isTrue, bare bool) {
 		if n == nil {
 			return false, false
 		}
-		op := strings.ToUpper(n.Operator)
+		op := upperOp(n.Operator)
 		switch op {
 		case "AND", "&&":
-			l, _ := astConstTrue(n.Left)
+			if l, _ := astConstTrue(n.Left); !l {
+				return false, false
+			}
 			r, _ := astConstTrue(n.Right)
-			return l && r, false
+			return r, false
 		case "=", "==", "<=>", "<>", "!=", "<", ">", "<=", ">=":
+			if !sameFoldableShape(n.Left, n.Right) {
+				return false, false
+			}
 			a, ok1 := astConst(n.Left)
 			b, ok2 := astConst(n.Right)
 			if !ok1 || !ok2 {
@@ -189,6 +234,9 @@ func astConstTrue(e ast.Expression) (isTrue, bare bool) {
 			v, known := cmpConst(a, op, b)
 			return known && v, false
 		case "LIKE", "ILIKE":
+			if astOperandShape(n.Left) != shConst || astOperandShape(n.Right) != shConst {
+				return false, false
+			}
 			a, ok1 := astConst(n.Left)
 			b, ok2 := astConst(n.Right)
 			if !ok1 || !ok2 || b.kind != ckStr || a.kind != ckStr && a.kind != ckNum {
@@ -200,10 +248,16 @@ func astConstTrue(e ast.Expression) (isTrue, bare bool) {
 			}
 			return likeConst(subject, b.str) != n.Not, false
 		case "IS NULL":
+			if astOperandShape(n.Left) != shConst {
+				return false, false
+			}
 			a, ok := astConst(n.Left)
 			return ok && a.kind != ckIdent && (a.kind == ckNull) != n.Not, false
 		}
 	case *ast.BetweenExpression:
+		if !sameFoldableShape(n.Expr, n.Lower) || !sameFoldableShape(n.Expr, n.Upper) {
+			return false, false
+		}
 		a, ok1 := astConst(n.Expr)
 		lo, ok2 := astConst(n.Lower)
 		hi, ok3 := astConst(n.Upper)
@@ -214,7 +268,7 @@ func astConstTrue(e ast.Expression) (isTrue, bare bool) {
 		le, k2 := cmpConst(a, "<=", hi)
 		return k1 && k2 && (ge && le) != n.Not, false
 	case *ast.InExpression:
-		if n.Subquery != nil || len(n.List) == 0 {
+		if n.Subquery != nil || len(n.List) == 0 || astOperandShape(n.Expr) != shConst {
 			return false, false
 		}
 		a, ok := astConst(n.Expr)
@@ -295,7 +349,7 @@ func (s *Scanner) scanConditionSev(expr ast.Expression, at models.Location, whol
 	if whole {
 		switch n := expr.(type) {
 		case *ast.BinaryExpression:
-			if op := strings.ToUpper(n.Operator); op != "AND" && op != "OR" && op != "&&" && op != "||" {
+			if op := upperOp(n.Operator); op != "AND" && op != "OR" && op != "&&" && op != "||" {
 				if isTrue, bare := astConstTrue(n); isTrue && !bare {
 					s.add(result, Finding{
 						Severity:    wholeSev,
@@ -330,7 +384,7 @@ func (s *Scanner) scanBoolTree(expr ast.Expression, at models.Location, result *
 		if e == nil {
 			return false
 		}
-		op := strings.ToUpper(e.Operator)
+		op := upperOp(e.Operator)
 		switch op {
 		case "OR", "||":
 			if op == "||" && !e.PipesOr {
@@ -478,10 +532,10 @@ func (s *Scanner) checkUnionSelect(rightSelect *ast.SelectStatement, leftLiteral
 			if c == nil {
 				continue
 			}
-			switch strings.ToLower(c.Type) {
-			case "null":
+			switch t := c.Type; {
+			case equalFoldLower(t, "null"):
 				nullCount++
-			case "int", "integer", "float", "number":
+			case equalFoldLower(t, "int"), equalFoldLower(t, "integer"), equalFoldLower(t, "float"), equalFoldLower(t, "number"):
 				numCount++
 			}
 		case *ast.Identifier:
@@ -491,10 +545,10 @@ func (s *Scanner) checkUnionSelect(rightSelect *ast.SelectStatement, leftLiteral
 			switch {
 			case strings.EqualFold(c.Name, "NULL"):
 				nullCount++
-			case isMetaWord(c.Name, false):
+			case isMetaColumn(c.Name):
 				meta = c.Name
 			default:
-				if ok, _ := lookupFold(sensitiveColumns, c.Name); ok && sensitive == "" {
+				if sensitive == "" && sensitiveColumnSet.has(c.Name) {
 					sensitive = c.Name
 				}
 			}
@@ -561,13 +615,72 @@ func (s *Scanner) checkUnionSelect(rightSelect *ast.SelectStatement, leftLiteral
 	}
 }
 
+// foldSet reports whether lookupFold finds a word in m, for the word sets
+// consulted for every column of a UNION operand and every table it reads.
+// Most words are not in the set; a key-length mask and a filter on the first
+// two bytes reject them without hashing. Both tests are exact only where
+// folding cannot change them: the length test for ASCII words, the byte-pair
+// test when the first two bytes are ASCII (folding lower-cases them in place).
+type foldSet struct {
+	m     map[string]bool
+	lens  uint64      // bit min(len(key), 63) for every key
+	pairs [256]uint64 // bit key[1]&63 of pairs[key[0]], for keys of 2+ bytes
+	short bool        // some key is shorter than 2 bytes
+}
+
+func newFoldSet(m map[string]bool) *foldSet {
+	f := &foldSet{m: m}
+	for k := range m {
+		f.lens |= 1 << min(len(k), 63)
+		if len(k) < 2 {
+			f.short = true
+			continue
+		}
+		f.pairs[k[0]] |= 1 << (k[1] & 63)
+	}
+	return f
+}
+
+func lowerASCII(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
+func (f *foldSet) has(w string) bool {
+	if !f.short && len(w) >= 2 && w[0] < 0x80 && w[1] < 0x80 &&
+		f.pairs[lowerASCII(w[0])]&(1<<(lowerASCII(w[1])&63)) == 0 {
+		return false
+	}
+	if f.lens&(1<<min(len(w), 63)) == 0 && isASCII(w) {
+		return false
+	}
+	ok, _ := lookupFold(f.m, w)
+	return ok
+}
+
+var (
+	metaNameSet        = newFoldSet(metaNames)
+	sensitiveColumnSet = newFoldSet(sensitiveColumns)
+	catalogWordSet     = newFoldSet(catalogWords)
+)
+
+// isMetaColumn reports isMetaWord(w, false).
+func isMetaColumn(w string) bool {
+	if len(w) > 2 && w[0] == '@' && w[1] == '@' {
+		return true
+	}
+	return metaNameSet.has(w)
+}
+
 // isSystemTable checks if a table name refers to a system table using precise matching.
 // Uses prefix matching and exact name matching to avoid false positives.
 func (s *Scanner) isSystemTable(tableName string) bool {
 	tableLower := strings.ToLower(tableName)
 
 	// Check exact matches first
-	if slices.Contains(systemTableNames, tableLower) || catalogName(tableLower) != "" {
+	if slices.Contains(systemTableNames, tableLower) {
 		return true
 	}
 
@@ -578,7 +691,11 @@ func (s *Scanner) isSystemTable(tableName string) bool {
 		}
 	}
 
-	return false
+	// catalogName(tableLower) != "", with the cheaper set test.
+	if len(tableLower) > 2 && tableLower[0] == 'v' && tableLower[1] == '$' {
+		return true // Oracle dynamic performance views
+	}
+	return catalogWordSet.has(tableLower)
 }
 
 // timeBasedFuncNames lists time-based blind injection functions (upper case).
@@ -724,12 +841,18 @@ func astArgsEmbedSubquery(args []ast.Expression, concat bool) bool {
 // scanBlindComparison flags ASCII(SUBSTRING((SELECT ...), 1, 1)) > 64: one
 // character of a subquery result tested in a comparison.
 func (s *Scanner) scanBlindComparison(expr *ast.BinaryExpression, at models.Location, result *ScanResult) {
-	if expr == nil || !comparisonOps[expr.Operator] {
+	if expr == nil {
 		return
 	}
-	for _, side := range []ast.Expression{expr.Left, expr.Right} {
-		fn, ok := unwrapParens(side).(*ast.FunctionCall)
-		if !ok || fn == nil {
+	// Most comparisons have no function-call operand; test that before the
+	// operator lookup.
+	lf, _ := unwrapParens(expr.Left).(*ast.FunctionCall)
+	rf, _ := unwrapParens(expr.Right).(*ast.FunctionCall)
+	if lf == nil && rf == nil || !comparisonOps[expr.Operator] {
+		return
+	}
+	for _, fn := range [2]*ast.FunctionCall{lf, rf} {
+		if fn == nil {
 			continue
 		}
 		if outer, _ := lookupFold(blindOuter, fn.Name); outer && astArgsEmbedSubquery(fn.Arguments, false) {

@@ -33,17 +33,17 @@ import (
 // The PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL Server, Oracle 23ai,
 // ClickHouse and SQLite 3.54 rows were checked on live engines, each refused
 // form rejected and each kept form run. Snowflake, BigQuery and Redshift come
-// from their documentation; a Snowflake form the documentation does not
-// settle keeps the earlier pass-through.
+// from their documentation; a form it does not confirm is refused.
 
 // groupingMix says which GROUP BY lists may hold ROLLUP(), CUBE() or
 // GROUPING SETS next to another key.
 type groupingMix uint8
 
 const (
-	mixAny      groupingMix = iota // any mix of plain keys and grouping forms
-	mixNone                        // a grouping form is the whole GROUP BY
-	mixTrailing                    // plain keys, then one ROLLUP() or CUBE() (Redshift partial ROLLUP / CUBE)
+	mixAny          groupingMix = iota // any mix of plain keys and grouping forms
+	mixNone                            // a grouping form is the whole GROUP BY
+	mixTrailing                        // plain keys, then one ROLLUP() or CUBE() (Redshift partial ROLLUP / CUBE)
+	mixTrailingSets                    // plain keys, then one ROLLUP(), CUBE() or GROUPING SETS (Snowflake)
 )
 
 // groupingFunc says where GROUPING() runs.
@@ -68,10 +68,14 @@ type groupingSupport struct {
 	mix                groupingMix
 	nestedRollup       bool // ROLLUP() / CUBE() as an element of GROUPING SETS
 	nestedSets         bool // GROUPING SETS as an element of GROUPING SETS
-	rowItems           bool // a row value (a, b) as an element of ROLLUP() / CUBE()
+	rowItems           bool // a row value (a, b) as an element of ROLLUP(), CUBE() or a grouping set
 	// rowKeys: a row value (a, b) as a GROUP BY key. Without it the row is
 	// written as its elements, which group the same rows.
-	rowKeys       bool
+	rowKeys bool
+	// rowPositions: an integer inside a row value key is a select-list
+	// position (PostgreSQL: GROUP BY (1, a) is GROUP BY 1, a); Oracle and
+	// ClickHouse read it as a constant.
+	rowPositions  bool
 	rollupOrderBy bool // ROLLUP with ORDER BY in the same SELECT
 	grouping      groupingFunc
 	positions     bool // an integer GROUP BY key is a select-list position
@@ -80,8 +84,8 @@ type groupingSupport struct {
 
 var groupingTargets = map[keywords.SQLDialect]groupingSupport{
 	dPostgres: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixAny,
-		nestedRollup: true, nestedSets: true, rowItems: true, rowKeys: true, rollupOrderBy: true,
-		positions: true, extConstants: true},
+		nestedRollup: true, nestedSets: true, rowItems: true, rowKeys: true, rowPositions: true,
+		rollupOrderBy: true, positions: true, extConstants: true},
 	// MySQL 8.4: CUBE() needs the HeatWave secondary engine (error 3889);
 	// ROLLUP() is the whole GROUP BY, over single values (error 1241 for a
 	// row value).
@@ -102,9 +106,14 @@ var groupingTargets = map[keywords.SQLDialect]groupingSupport{
 		nestedRollup: true, rowItems: true, rollupOrderBy: true},
 	dOracle: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixAny,
 		nestedRollup: true, rowItems: true, rowKeys: true, rollupOrderBy: true},
-	dSnowflake: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixAny,
-		nestedRollup: true, nestedSets: true, rowItems: true, rowKeys: true, rollupOrderBy: true,
-		positions: true, extConstants: true},
+	// Snowflake: GROUP BY [groupItem, ...,] ROLLUP|CUBE|GROUPING SETS (...),
+	// where groupItem is a column alias, a position or an expression and a
+	// grouping set is one groupItem or a parenthesized list of them
+	// (docs.snowflake.com/en/sql-reference/constructs/group-by,
+	// .../group-by-rollup, .../group-by-cube, .../group-by-grouping-sets).
+	// Nested grouping forms, row values and other mixes are not documented.
+	dSnowflake: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixTrailingSets,
+		rollupOrderBy: true, positions: true, extConstants: true},
 	// ClickHouse: each grouping form only as the whole GROUP BY (Code 62),
 	// and none inside GROUPING SETS.
 	dClickHouse: {withRollup: true, withCube: true, withTotals: true, rollup: true, cube: true, sets: true,
@@ -113,15 +122,15 @@ var groupingTargets = map[keywords.SQLDialect]groupingSupport{
 	// or (); GROUPING SETS may hold ROLLUP and CUBE; column ordinals are
 	// groupable items.
 	keywords.DialectBigQuery: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixNone,
-		nestedRollup: true, rowItems: true, rowKeys: true, rollupOrderBy: true, positions: true, extConstants: true},
+		nestedRollup: true, rowItems: true, rollupOrderBy: true, positions: true, extConstants: true},
 	// Redshift: GROUP BY expr, ..., ROLLUP|CUBE(...) (partial ROLLUP and
 	// CUBE), nested grouping inside GROUPING SETS, and no constant as a
 	// grouping column of an aggregation extension.
-	// For both, only the forms spelled with ROLLUP, CUBE, GROUPING or TOTALS
-	// are checked (hasGroupingWord); a plain GROUP BY, a row value key
-	// included, is copied as before.
+	// Neither documents a row value GROUP BY key, so it is written as its
+	// elements. For both, a statement without GROUP BY is not walked
+	// (targetCheckNeeded).
 	keywords.DialectRedshift: {rewriteWith: true, rollup: true, cube: true, sets: true, mix: mixTrailing,
-		nestedRollup: true, nestedSets: true, rowItems: true, rowKeys: true, rollupOrderBy: true, positions: true},
+		nestedRollup: true, nestedSets: true, rowItems: true, rollupOrderBy: true, positions: true},
 }
 
 // groupingKnown reports whether the grouping forms are checked for d. This
@@ -147,12 +156,16 @@ func (w *hazardWalk) checkGrouping(s *ast.SelectStatement, pos models.Location) 
 	}
 	flattenRowKeys(s, g, w.from)
 	rewriteGroupingModifiers(s, g)
-	e := groupingRefusal(s, g)
+	e := groupingRefusal(s, g, w.from)
 	if e == nil {
 		return
 	}
 	e.Target = w.to
-	if e.manual {
+	switch {
+	case e.meaning:
+		e.Reason = fmt.Sprintf("%s in %s does not mean the same in %s, which reads it as a select-list position",
+			e.Construct, w.from, w.to)
+	case e.manual:
 		e.Reason = fmt.Sprintf("%s is not supported in %s and is not translated automatically", e.Construct, w.to)
 	}
 	// The refusal is placed at the first located node of its clause (the
@@ -206,10 +219,13 @@ func firstLocated(list []ast.Expression) models.Location {
 type groupingError struct {
 	UnsupportedConstructError
 	manual bool
+	// meaning: the target runs the construct with another meaning than the
+	// source (an integer key read as a select-list position).
+	meaning bool
 }
 
 func refuseGrouping(construct, hint string, manual bool) *groupingError {
-	return &groupingError{UnsupportedConstructError{Construct: construct, Hint: hint}, manual}
+	return &groupingError{UnsupportedConstructError: UnsupportedConstructError{Construct: construct, Hint: hint}, manual: manual}
 }
 
 // rewriteGroupingModifiers translates between the trailing GROUP BY
@@ -347,9 +363,27 @@ func plainGroupingList(list []ast.Expression) bool {
 	return true
 }
 
+// groupingCheck is a target row applied to a statement from one source.
+type groupingCheck struct {
+	groupingSupport
+	// constKeys: the source does not read an integer GROUP BY key as a
+	// select-list position. Oracle (group_by_position_enabled FALSE, the
+	// default) reads it as a constant, also inside ROLLUP(), CUBE() and
+	// GROUPING SETS; SQL Server rejects it anywhere (error 164).
+	constKeys bool
+}
+
+// Refusals of an integer GROUP BY key whose meaning the target would change.
+const (
+	integerKey      = "integer GROUP BY key"
+	integerRowKey   = "integer inside a row value GROUP BY key"
+	integerKeyHint  = "group by the column or expression it stands for, or drop a constant key"
+	groupingSetsRow = "a row value inside ROLLUP(...), CUBE(...) or GROUPING SETS"
+)
+
 // groupingRefusal returns the first grouping form of s that target row g
-// cannot run, or nil.
-func groupingRefusal(s *ast.SelectStatement, g groupingSupport) *groupingError {
+// cannot run, or would run with another meaning than source from, or nil.
+func groupingRefusal(s *ast.SelectStatement, g groupingSupport, from keywords.SQLDialect) *groupingError {
 	var m ast.GroupByModifiers
 	if s.Extras != nil {
 		m = s.Extras.GroupByModifiers
@@ -371,11 +405,15 @@ func groupingRefusal(s *ast.SelectStatement, g groupingSupport) *groupingError {
 		return refuseGrouping("a row value GROUP BY key holding a constant",
 			"write the row's columns as separate GROUP BY keys", true)
 	}
+	// Only PostgreSQL reads an integer inside a row key as a position.
+	if g.rowPositions && from != dPostgres && rowKeyConstant(s.GroupBy) {
+		return refuseMeaning(integerRowKey)
+	}
 	// The GROUP BY keys are checked first: a form the target does not have
 	// is refused for itself, since sorting outside would not help. A
 	// ROLLUP() that becomes WITH ROLLUP once the ORDER BY is moved out
 	// (MariaDB) counts as one the target has.
-	lg := g
+	lg := groupingCheck{g, from == dOracle || from == dSQLServer}
 	if g.rollupToWith && rollupAsWith(s) != nil {
 		lg.rollup = true
 	}
@@ -383,14 +421,8 @@ func groupingRefusal(s *ast.SelectStatement, g groupingSupport) *groupingError {
 		return e
 	}
 	if hasRollup && len(s.OrderBy) > 0 && !g.rollupOrderBy {
-		name := "GROUP BY ROLLUP(...) with ORDER BY"
-		switch {
-		case m.WithRollup:
-			name = "GROUP BY ... WITH ROLLUP with ORDER BY"
-		case m.WithCube:
-			name = "GROUP BY ... WITH CUBE with ORDER BY"
-		}
-		return refuseGrouping(name, "sort in an enclosing SELECT: SELECT * FROM (...) AS s ORDER BY ...", true)
+		return refuseGrouping(rollupName(s.GroupBy, m)+" with ORDER BY",
+			"sort in an enclosing SELECT: SELECT * FROM (...) AS s ORDER BY ...", true)
 	}
 	if call := groupingCall(s); call != nil {
 		var e *groupingError
@@ -406,6 +438,31 @@ func groupingRefusal(s *ast.SelectStatement, g groupingSupport) *groupingError {
 		return e
 	}
 	return nil
+}
+
+// rollupName names the first ROLLUP or CUBE of a SELECT, in its spelling.
+func rollupName(list []ast.Expression, m ast.GroupByModifiers) string {
+	switch {
+	case m.WithRollup:
+		return "GROUP BY ... WITH ROLLUP"
+	case m.WithCube:
+		return "GROUP BY ... WITH CUBE"
+	}
+	for _, k := range list {
+		if _, ok := k.(*ast.CubeExpression); ok {
+			return "GROUP BY CUBE(...)"
+		}
+		if _, ok := k.(*ast.RollupExpression); ok {
+			break
+		}
+	}
+	return "GROUP BY ROLLUP(...)"
+}
+
+func refuseMeaning(construct string) *groupingError {
+	e := refuseGrouping(construct, integerKeyHint, false)
+	e.meaning = true
+	return e
 }
 
 // modifierRefusal refuses a trailing GROUP BY modifier that is still in
@@ -432,7 +489,7 @@ func modifierRefusal(m ast.GroupByModifiers, g groupingSupport) *groupingError {
 
 // groupingListRefusal checks the GROUP BY keys: the grouping forms the
 // target has, how they combine, what they hold, and positional keys.
-func groupingListRefusal(list []ast.Expression, g groupingSupport) *groupingError {
+func groupingListRefusal(list []ast.Expression, g groupingCheck) *groupingError {
 	exts := 0
 	for _, k := range list {
 		switch k.(type) {
@@ -481,33 +538,42 @@ func mixAllowed(list []ast.Expression, exts int, mix groupingMix) bool {
 	switch mix {
 	case mixAny:
 		return true
-	case mixTrailing:
+	case mixTrailing, mixTrailingSets:
 		if exts != 1 {
 			return false
 		}
 		switch list[len(list)-1].(type) {
 		case *ast.RollupExpression, *ast.CubeExpression:
 			return true
+		case *ast.GroupingSetsExpression:
+			return mix == mixTrailingSets
 		}
 	}
 	return false
 }
 
 // groupingItemsRefusal checks the elements of a ROLLUP() or CUBE().
-func groupingItemsRefusal(items []ast.Expression, g groupingSupport) *groupingError {
+func groupingItemsRefusal(items []ast.Expression, g groupingCheck) *groupingError {
 	for _, it := range items {
-		if t, ok := it.(*ast.TupleExpression); ok && t != nil {
-			if !g.rowItems {
-				return refuseGrouping("a row value inside ROLLUP(...) or CUBE(...)", groupingLevelsHint, true)
-			}
-			for _, x := range t.Expressions {
-				if e := positionRefusal(x, g, true); e != nil {
-					return e
-				}
-			}
-			continue
+		if e := groupingItemRefusal(it, g); e != nil {
+			return e
 		}
-		if e := positionRefusal(it, g, true); e != nil {
+	}
+	return nil
+}
+
+// groupingItemRefusal checks one element of a ROLLUP(), CUBE() or grouping
+// set: a single value or a row value.
+func groupingItemRefusal(it ast.Expression, g groupingCheck) *groupingError {
+	t, ok := it.(*ast.TupleExpression)
+	if !ok || t == nil {
+		return positionRefusal(it, g, true)
+	}
+	if !g.rowItems {
+		return refuseGrouping(groupingSetsRow, groupingLevelsHint, true)
+	}
+	for _, x := range t.Expressions {
+		if e := positionRefusal(x, g, true); e != nil {
 			return e
 		}
 	}
@@ -515,7 +581,7 @@ func groupingItemsRefusal(items []ast.Expression, g groupingSupport) *groupingEr
 }
 
 // groupingSetsRefusal checks the sets of a GROUPING SETS.
-func groupingSetsRefusal(gs *ast.GroupingSetsExpression, g groupingSupport) *groupingError {
+func groupingSetsRefusal(gs *ast.GroupingSetsExpression, g groupingCheck) *groupingError {
 	if gs == nil {
 		return nil
 	}
@@ -539,7 +605,7 @@ func groupingSetsRefusal(gs *ast.GroupingSetsExpression, g groupingSupport) *gro
 					e = groupingSetsRefusal(it, g)
 				}
 			default:
-				e = positionRefusal(it, g, true)
+				e = groupingItemRefusal(it, g)
 			}
 			if e != nil {
 				return e
@@ -558,8 +624,9 @@ func nestedRefusal(ok bool) *groupingError {
 }
 
 // positionRefusal refuses an integer GROUP BY key where the target does not
-// read it as a select-list position (inExt: inside a grouping form).
-func positionRefusal(k ast.Expression, g groupingSupport, inExt bool) *groupingError {
+// read it as a select-list position (inExt: inside a grouping form), or
+// reads it as one when the source does not.
+func positionRefusal(k ast.Expression, g groupingCheck, inExt bool) *groupingError {
 	l, ok := k.(*ast.LiteralValue)
 	if !ok || l == nil || l.Type != "int" {
 		return nil
@@ -569,6 +636,8 @@ func positionRefusal(k ast.Expression, g groupingSupport, inExt bool) *groupingE
 		return refuseGrouping("GROUP BY position", positionHint, true)
 	case inExt && !g.extConstants:
 		return refuseGrouping("GROUP BY position inside ROLLUP, CUBE or GROUPING SETS", positionHint, true)
+	case g.constKeys:
+		return refuseMeaning(integerKey)
 	}
 	return nil
 }

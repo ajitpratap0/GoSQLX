@@ -19,7 +19,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
 
 const (
@@ -302,6 +304,9 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		rowKey   = `SELECT a, b, SUM(v) FROM t GROUP BY (a, b)`
 		rowFlat  = `SELECT a, b, SUM(v) FROM t GROUP BY a, b`
 		rowConst = `SELECT b, a, SUM(v) FROM t GROUP BY (1, a)`
+		srcConst = `SELECT SUM(v) FROM t GROUP BY 1`
+		srcFn    = `SELECT SUM(v) FROM t GROUP BY ROLLUP(1)`
+		srcSets  = `SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS((a, b), (1))`
 
 		cRollup   = "refuse: GROUP BY ROLLUP(...)"
 		cCube     = "refuse: GROUP BY CUBE(...)"
@@ -316,6 +321,8 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		cConstant = "refuse: GROUP BY position inside ROLLUP, CUBE or GROUPING SETS"
 		cRowConst = "refuse: a row value GROUP BY key holding a constant"
 		cRowWith  = "refuse: a row value GROUP BY key with WITH ROLLUP"
+		cSrcConst = "refuse: integer GROUP BY key"
+		cRowPos   = "refuse: integer inside a row value GROUP BY key"
 	)
 	cases := []struct {
 		sql      string
@@ -438,11 +445,19 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		{rowKey, ora, mar, rowFlat},
 		{rowKey, ch, sl, rowFlat},
 		{rowKey, pg, ms, rowFlat},
-		{rowKey, pg, bq, rowKey},
-		{rowKey, pg, rs, rowKey},
 		{rowKey, pg, ora, rowKey},
 		{rowKey, pg, ch, rowKey},
-		{rowKey, ora, sf, rowKey},
+		// BigQuery, Redshift and Snowflake document no row value GROUP BY
+		// key, so it is written as its elements for them too.
+		{rowKey, pg, bq, rowFlat},
+		{rowKey, my, bq, rowFlat},
+		{rowKey, pg, rs, rowFlat},
+		{rowKey, ora, sf, rowFlat},
+		{`SELECT x FROM (SELECT a AS x, b, SUM(v) FROM t GROUP BY (a, b)) s`, ora, rs,
+			`SELECT x FROM (SELECT a AS x, b, SUM(v) FROM t GROUP BY a, b) s`},
+		{rowConst, pg, bq, `SELECT b, a, SUM(v) FROM t GROUP BY 1, a`},
+		{rowConst, ch, rs, cRowConst},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b), ROLLUP(v)`, pg, bq, cMixed},
 		{`SELECT a, b, SUM(v) FROM t GROUP BY ((a, b), v) ORDER BY a`, pg, my,
 			`SELECT a, b, SUM(v) FROM t GROUP BY a, b, v ORDER BY a`},
 		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b), ROLLUP(v)`, pg, ms,
@@ -454,8 +469,71 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		{rowConst, pg, ms, cPosition},
 		{rowConst, ora, my, cRowConst},
 		{rowConst, ch, mar, cRowConst},
+		// An integer inside a row key is a position in PostgreSQL only
+		// (Oracle and ClickHouse: a constant).
+		{rowConst, ora, pg, cRowPos},
+		{rowConst, ch, pg, cRowPos},
+		{rowConst, ora, ch, rowConst},
+		{rowConst, ch, ora, rowConst},
 		// WITH ROLLUP over a row has one level for the whole row.
 		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b) WITH ROLLUP`, ch, my, cRowWith},
+
+		// Oracle (group_by_position_enabled FALSE) reads an integer GROUP BY
+		// key as a constant, also inside ROLLUP, CUBE and GROUPING SETS; SQL
+		// Server rejects it (error 164). Every other target reads it as a
+		// select-list position, which would change the query.
+		{srcConst, ora, pg, cSrcConst},
+		{srcConst, ora, my, cSrcConst},
+		{srcConst, ora, mar, cSrcConst},
+		{srcConst, ora, sl, cSrcConst},
+		{srcConst, ora, ch, cSrcConst},
+		{srcConst, ora, sf, cSrcConst},
+		{srcConst, ora, bq, cSrcConst},
+		{srcConst, ora, rs, cSrcConst},
+		{posPlain, ora, pg, cSrcConst},
+		{srcFn, ora, pg, cSrcConst},
+		{srcFn, ora, my, cSrcConst},
+		{srcFn, ora, mar, cSrcConst},
+		{srcFn, ora, ch, cSrcConst},
+		{`SELECT SUM(v) FROM t GROUP BY CUBE(1)`, ora, sf, cSrcConst},
+		{srcSets, ora, pg, cSrcConst},
+		{srcSets, ora, bq, cSrcConst},
+		{srcSets, ora, sf, cSrcConst},
+		{srcSets, ora, rs, cConstant},
+		{srcConst, ms, pg, cSrcConst},
+		{srcConst, ms, my, cSrcConst},
+		{srcFn, ms, mar, cSrcConst},
+		{srcSets, ms, ch, cSrcConst},
+		// Both read it as a constant / reject it: the target rule applies.
+		{srcConst, ora, ms, cPosition},
+		{srcConst, ms, ora, cPosition},
+		// Other keys from Oracle are copied; a ClickHouse integer key is a
+		// position as in the target.
+		{`SELECT a + 1, SUM(v) FROM t GROUP BY a + 1, 'x'`, ora, pg, `SELECT a + 1, SUM(v) FROM t GROUP BY a + 1, 'x'`},
+		{posPlain, ch, pg, posPlain},
+		{posPlain, sf, my, posPlain},
+
+		// Snowflake: plain keys, then one ROLLUP, CUBE or GROUPING SETS,
+		// over column aliases, positions and expressions; a grouping set is
+		// one item or a parenthesized list. Nested grouping forms, row values
+		// inside them and other mixes are not documented and are refused.
+		{rollupFn, pg, sf, rollupFn},
+		{cubeFn, pg, sf, cubeFn},
+		{sets, pg, sf, sets},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS((a, b), (a), ())`, pg, sf,
+			`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS((a, b), (a), ())`},
+		{posFn, pg, sf, posFn},
+		{mixedCub, pg, sf, mixedCub},
+		{grpRoll, pg, sf, grpRoll},
+		{nested, pg, sf, cNested},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(GROUPING SETS((a)), (b))`, pg, sf, cNested},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(CUBE(a), (b))`, ora, sf, cNested},
+		{rowItem, pg, sf, cRow},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY CUBE(a, (a, b))`, pg, sf, cRow},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(((a, b)), (b))`, pg, sf, cRow},
+		{extFirst, pg, sf, cMixed},
+		{twoExt, pg, sf, cMixed},
+		{twoRoll, ora, sf, cMixed},
 
 		// The checks reach every SELECT of the statement.
 		{`SELECT x.a FROM (SELECT a, b, SUM(v) FROM t GROUP BY CUBE(a, b)) x`, pg, my, cCube},
@@ -479,7 +557,7 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 	}
 }
 
-// TestGroupingPrefilterEquivalence pins the grouping-word prefilter that
+// TestGroupingPrefilterEquivalence pins the GROUP BY prefilter that
 // skips the grouping walk for BigQuery and Redshift, which have no other
 // target table: the filtered and unfiltered pipelines agree on every grouping
 // form, in any letter case, and on SQL without one.
@@ -507,6 +585,70 @@ func TestGroupingPrefilterEquivalence(t *testing.T) {
 		for _, from := range froms {
 			for _, to := range []keywords.SQLDialect{bq, rs} {
 				checkPrefilterEquivalent(t, sql, from, to)
+			}
+		}
+	}
+}
+
+// TestGroupingOrderByRefusalNamesForm pins the name of the ORDER BY refusal
+// (MariaDB error 1221): it names the grouping form the SELECT holds, so a
+// CUBE(...) is never reported as ROLLUP(...).
+func TestGroupingOrderByRefusalNamesForm(t *testing.T) {
+	g := groupingTargets[dMariaDB]
+	g.rollup, g.cube = true, true // a row with both functions but no ORDER BY beside them
+	for sql, want := range map[string]string{
+		`SELECT a, SUM(v) FROM t GROUP BY CUBE(a) ORDER BY a`:   "GROUP BY CUBE(...) with ORDER BY",
+		`SELECT a, SUM(v) FROM t GROUP BY ROLLUP(a) ORDER BY a`: "GROUP BY ROLLUP(...) with ORDER BY",
+	} {
+		tree, err := parser.ParseWithDialect(sql, keywords.DialectPostgreSQL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, ok := tree.Statements[0].(*ast.SelectStatement)
+		if !ok {
+			t.Fatalf("got %T", tree.Statements[0])
+		}
+		e := groupingRefusal(s, g, keywords.DialectPostgreSQL)
+		ast.ReleaseAST(tree)
+		if e == nil || e.Construct != want {
+			t.Errorf("%q: got %+v, want %q", sql, e, want)
+		}
+	}
+	// Through Transpile, MariaDB has no CUBE(): it is refused as CUBE.
+	_, err := Transpile(`SELECT a, b, SUM(v) FROM t GROUP BY CUBE(a, b) ORDER BY a`, ora, mar)
+	var uc *UnsupportedConstructError
+	if !errors.As(err, &uc) || uc.Construct != "GROUP BY CUBE(...)" {
+		t.Errorf("CUBE with ORDER BY to MariaDB: got %v", err)
+	}
+}
+
+// TestGroupingWalkSkippedWithoutGroupBy pins the fast path for BigQuery and
+// Redshift, which have no target table besides the grouping rows: a
+// statement without GROUP BY (or WITH TOTALS) is not walked, so it costs no
+// more than before the grouping rows, while a GROUP BY statement is walked
+// (its row value keys are flattened).
+func TestGroupingWalkSkippedWithoutGroupBy(t *testing.T) {
+	for _, to := range []keywords.SQLDialect{bq, rs} {
+		for _, sql := range []string{
+			`SELECT a, b FROM t WHERE a > 1 ORDER BY a LIMIT 3`,
+			`SELECT u.a, COUNT(*) FROM t JOIN u ON t.id = u.id HAVING COUNT(*) > 1`,
+		} {
+			if targetCheckNeeded(sql, to) {
+				t.Errorf("%s: %q is walked", to, sql)
+			}
+			filtered := testing.AllocsPerRun(20, func() { _, _ = transpile(sql, pg, to, true) })
+			walked := testing.AllocsPerRun(20, func() { _, _ = transpile(sql, pg, to, false) })
+			if filtered >= walked {
+				t.Errorf("%s: %q: %v allocs with the prefilter, %v with the walk; want fewer", to, sql, filtered, walked)
+			}
+		}
+		for _, sql := range []string{
+			`SELECT a, b, SUM(v) FROM t GROUP BY (a, b)`,
+			`select a from t group by a`,
+			`SELECT a, count(*) FROM t GROUP BY a WITH TOTALS`,
+		} {
+			if !targetCheckNeeded(sql, to) {
+				t.Errorf("%s: %q is not walked", to, sql)
 			}
 		}
 	}

@@ -986,8 +986,9 @@ construct:
   `OFFSET n ROWS`).
 - `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
   Oracle (except the `INTERVAL '3' MONTH` form).
-- Grouping forms the target engine does not run (BigQuery and Redshift are
-  checked for these too, from their documentation):
+- Grouping forms the target engine does not run (Snowflake, BigQuery and
+  Redshift are checked from their documentation; a form it does not confirm
+  is refused):
   - `GROUP BY ... WITH ROLLUP` for SQLite, `WITH CUBE` for MySQL, MariaDB and
     SQLite, either one after ClickHouse `GROUP BY ALL` for a target without
     the `WITH` form (there are no columns to put under `ROLLUP(...)`), and
@@ -999,11 +1000,12 @@ construct:
     MariaDB unless it becomes `WITH ROLLUP`.
   - A grouping form next to another `GROUP BY` key (`GROUP BY a, ROLLUP(b)`)
     for MySQL, MariaDB, ClickHouse and BigQuery. Redshift keeps plain keys
-    followed by one `ROLLUP(...)` or `CUBE(...)`.
-  - A row value inside `ROLLUP(...)` (`ROLLUP(a, (a, b))`) for MySQL;
-    `ROLLUP(...)` / `CUBE(...)` inside `GROUPING SETS` for ClickHouse;
-    `GROUPING SETS` inside `GROUPING SETS` for every target but PostgreSQL,
-    Snowflake and Redshift.
+    followed by one `ROLLUP(...)` or `CUBE(...)`, Snowflake plain keys
+    followed by one `ROLLUP(...)`, `CUBE(...)` or `GROUPING SETS`.
+  - A row value inside `ROLLUP(...)`, `CUBE(...)` or a grouping set
+    (`ROLLUP(a, (a, b))`) for MySQL and Snowflake; `ROLLUP(...)` / `CUBE(...)`
+    inside `GROUPING SETS` for ClickHouse and Snowflake; `GROUPING SETS`
+    inside `GROUPING SETS` for every target but PostgreSQL and Redshift.
   - For MariaDB, `WITH ROLLUP` or `ROLLUP(...)` together with `ORDER BY` in the
     same `SELECT` (error 1221; sort in an enclosing `SELECT`) and
     `GROUPING()`, which MariaDB does not have. For MySQL, `GROUPING()` in a
@@ -1011,12 +1013,18 @@ construct:
   - A positional key (`GROUP BY 1`, also inside `ROLLUP(...)`, `CUBE(...)` or
     `GROUPING SETS`) for Oracle and SQL Server, which read it as a constant
     (ORA-03162, error 164), and for Redshift inside those forms.
-  - For MySQL, MariaDB, SQLite and SQL Server, a row value key `(a, b)` that
-    cannot be written as its columns (see the rewrite table below): one
-    holding an integer, which PostgreSQL reads as a position but Oracle and
-    ClickHouse as a constant, unless the source is PostgreSQL, and one under
-    ClickHouse `WITH ROLLUP` / `WITH CUBE`, which makes one level for the
-    whole row.
+  - The reverse: an integer key from an Oracle or SQL Server source for every
+    other target, which reads it as a select-list position. Oracle (with
+    `group_by_position_enabled` FALSE, the default) reads `GROUP BY 1` as a
+    constant, also inside `ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS`; SQL
+    Server rejects it (error 164).
+  - For MySQL, MariaDB, SQLite, SQL Server, Snowflake, BigQuery and Redshift,
+    a row value key `(a, b)` that cannot be written as its columns (see the
+    rewrite table below): one holding an integer, which PostgreSQL reads as a
+    position but Oracle and ClickHouse as a constant, unless the source is
+    PostgreSQL, and one under ClickHouse `WITH ROLLUP` / `WITH CUBE`, which
+    makes one level for the whole row. For the same reason a row key holding
+    an integer is refused for PostgreSQL from any other source.
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -1081,7 +1089,7 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
 | `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake, BigQuery, Redshift |
 | `GROUP BY ROLLUP(a, b)` (the whole `GROUP BY`, no `ORDER BY`) to `GROUP BY a, b WITH ROLLUP` | MariaDB |
-| `GROUP BY (a, b)` (a row value key) to `GROUP BY a, b` | MySQL, MariaDB, SQLite, SQL Server |
+| `GROUP BY (a, b)` (a row value key) to `GROUP BY a, b` | MySQL, MariaDB, SQLite, SQL Server, Snowflake, BigQuery, Redshift |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
 | ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |

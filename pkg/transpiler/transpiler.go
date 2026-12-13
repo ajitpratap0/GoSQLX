@@ -140,9 +140,8 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
 	// BigQuery and Redshift have no hazard table, only grouping rows
-	// (grouping.go), and every form those rows rewrite or refuse is spelled
-	// with one of the grouping words.
-	checkTargets := !prefilter || hazardKnown(to) || hasGroupingWord(sql)
+	// (grouping.go), which act on GROUP BY alone.
+	checkTargets := !prefilter || targetCheckNeeded(sql, to)
 	for _, stmt := range tree.Statements {
 		if checkPredicates {
 			if err := checkEnginePredicates(stmt, from, to); err != nil {
@@ -340,13 +339,16 @@ func containsILike(sql string) bool {
 	return false
 }
 
-// hasGroupingWord reports whether sql may hold a grouping form the BigQuery
-// and Redshift grouping rows act on: ROLLUP, CUBE, GROUPING SETS / GROUPING()
-// or WITH TOTALS, in any case. A plain GROUP BY (keys, positions, row
-// values) is copied for them, so it needs no walk.
-func hasGroupingWord(sql string) bool {
-	return containsFold(sql, "rollup") || containsFold(sql, "cube") ||
-		containsFold(sql, "grouping") || containsFold(sql, "totals")
+// targetCheckNeeded reports whether checkTarget must walk a statement of
+// sql for target to: always for a target with a support table, and for
+// BigQuery and Redshift, which have only grouping rows, when sql may hold a
+// GROUP BY (or ClickHouse WITH TOTALS), in any letter case. Other SQL keeps
+// the fast path.
+func targetCheckNeeded(sql string, to keywords.SQLDialect) bool {
+	if hazardKnown(to) {
+		return true
+	}
+	return groupingKnown(to) && (containsFold(sql, "group") || containsFold(sql, "totals"))
 }
 
 // hasWithDeclarations reports whether any WITH clause under stmt carries

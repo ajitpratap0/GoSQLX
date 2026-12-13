@@ -8,7 +8,10 @@
   copied and the target either rejected them or bound different values.
 - The Snowflake dialect parses `?` and `:N` bind parameters (qmark and
   numeric binding) where an operand starts, and translates them to other
-  targets. `a ? b`, `v:a` and `a[:2]` read as before.
+  targets. This includes `IS DISTINCT FROM ?`, `LIKE ? ESCAPE ?`,
+  `SUBSTRING(x FROM :1 FOR :2)`, `POSITION('a' IN ?)`, `TRIM(BOTH ? FROM x)`
+  and `FETCH NEXT ? ROWS`. `a ? b`, `first ? 'a'` (a column named `first`),
+  `v:a` and `a[:2]` read as before.
 - MySQL, MariaDB and SQLite `LIMIT ?, ?` (also as the output of a
   translation) is written back as `LIMIT offset, count` instead of
   `LIMIT ? OFFSET ?`, which bound the two values the other way round, also by

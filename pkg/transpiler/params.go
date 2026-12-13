@@ -465,6 +465,11 @@ func (ps *paramStage) planStatement(idx []int) []*UnsupportedConstructError {
 	if e := ps.mixedSnowflakeForms(pos); e != nil {
 		return []*UnsupportedConstructError{e}
 	}
+	for _, i := range pos {
+		if e := ps.paddedSnowflakeNumber(&ps.toks[i]); e != nil {
+			return []*UnsupportedConstructError{e}
+		}
+	}
 	if len(pos) > 0 && len(named) > 0 {
 		t := &ps.toks[named[0]]
 		if ps.toks[pos[0]].pos.Line < t.pos.Line || (ps.toks[pos[0]].pos.Line == t.pos.Line && ps.toks[pos[0]].pos.Column < t.pos.Column) {
@@ -491,6 +496,17 @@ func (ps *paramStage) zeroParam(t *paramTok) *UnsupportedConstructError {
 	}
 	return ps.refuse(t, fmt.Sprintf("%s is not valid: %s parameters start at %s1", ps.describe(t), dialectName(ps.from), t.text[:1]),
 		"number the parameters from 1")
+}
+
+// paddedSnowflakeNumber refuses a Snowflake :N written with a leading zero
+// (:01). Snowflake documents numeric binding as :1..:n and does not say
+// whether :01 is parameter 1, so it is not translated by guess.
+func (ps *paramStage) paddedSnowflakeNumber(t *paramTok) *UnsupportedConstructError {
+	if ps.from != dSnowflake || t.class != pcIndexed || len(t.text) < 3 || t.text[1] != '0' {
+		return nil
+	}
+	return ps.refuse(t, fmt.Sprintf("%s has a leading zero, which Snowflake numeric binding does not define", ps.describe(t)),
+		"write the parameters as :1..:n without leading zeros")
 }
 
 // mixedSnowflakeForms refuses a Snowflake statement that uses both ? (the

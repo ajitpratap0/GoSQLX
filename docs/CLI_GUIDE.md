@@ -1036,8 +1036,12 @@ be used more than once) on the server, in its connectors and SQL API
 ([Python connector, binding data](https://docs.snowflake.com/en/developer-guide/python-connector/python-connector-example#qmark-or-numeric-binding),
 [SQL API bind variables](https://docs.snowflake.com/en/developer-guide/sql-api/submitting-requests#using-bind-variables-in-a-statement)).
 The Snowflake dialect reads `?` and `:N` (colon and digits together) where an
-operand starts; after an operand `?` stays an operator and `:` a path
-(`v:a`). A Snowflake statement that mixes `?` and `:N` is an error.
+operand starts, including after `FROM`, `FOR`, `IN`, `ESCAPE`,
+`FETCH FIRST`/`NEXT` and `TRIM(BOTH`/`LEADING`/`TRAILING`; after an operand
+`?` stays an operator and `:` a path (`v:a`), so `first ? 'a'` still applies
+`?` to a column named `first`. A Snowflake statement that mixes `?` and `:N`
+is an error, and so is `:N` with a leading zero (`:01`) for other targets:
+Snowflake documents `:1..:n` only.
 
 - Oracle binds `:1` by name or by position depending on the driver, so an
   Oracle `:n` is carried only where the target binds names the same way.

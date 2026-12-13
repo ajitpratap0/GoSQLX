@@ -38,7 +38,7 @@ func markSnowflakeBinds(tokens []models.TokenWithSpan) []models.TokenWithSpan {
 		tok := &tokens[i].Token
 		switch tok.Type {
 		case models.TokenTypeQuestion:
-			if i == 0 || !endsOperand(&tokens[i-1].Token) {
+			if i == 0 || !endsOperand(tokens, i-1) {
 				tok.Type = models.TokenTypePlaceholder
 			}
 		case models.TokenTypeColon:
@@ -46,7 +46,7 @@ func markSnowflakeBinds(tokens []models.TokenWithSpan) []models.TokenWithSpan {
 				tokens[i+1].Start != tokens[i].End || !allASCIIDigits(tokens[i+1].Token.Value) {
 				continue
 			}
-			if i > 0 && (endsOperand(&tokens[i-1].Token) || tokens[i-1].Token.Type == models.TokenTypeLBracket) {
+			if i > 0 && (endsOperand(tokens, i-1) || tokens[i-1].Token.Type == models.TokenTypeLBracket) {
 				continue
 			}
 			tokens[i].Token = models.Token{Type: models.TokenTypePlaceholder, Value: ":" + tokens[i+1].Token.Value}
@@ -58,14 +58,18 @@ func markSnowflakeBinds(tokens []models.TokenWithSpan) []models.TokenWithSpan {
 	return tokens
 }
 
-// endsOperand reports whether tok can end an operand, so that a ? or : after
-// it is an operator: a name, a literal, a placeholder, a closing bracket, or
-// any word but the keywords after which an expression starts.
-func endsOperand(tok *models.Token) bool {
+// endsOperand reports whether tokens[i] can end an operand, so that a ? or :
+// after it is an operator: a name, a literal, a placeholder, a closing
+// bracket, or any word but one after which an expression starts.
+func endsOperand(tokens []models.TokenWithSpan, i int) bool {
+	tok := &tokens[i].Token
 	switch tok.Type {
 	case models.TokenTypeNumber, models.TokenTypePlaceholder, models.TokenTypeIdentifier,
 		models.TokenTypeRParen, models.TokenTypeRBracket, models.TokenTypeRBrace,
 		models.TokenTypeNull, models.TokenTypeTrue, models.TokenTypeFalse:
+		if tok.Type == models.TokenTypeIdentifier && tok.Quote == 0 && startsOperandInContext(tokens, i) {
+			return false
+		}
 		return true
 	}
 	if tok.Quote != 0 || tok.Type >= models.TokenTypeString && tok.Type <= models.TokenTypeHexStringLiteral {
@@ -79,15 +83,40 @@ func endsOperand(tok *models.Token) bool {
 			return false
 		}
 	}
-	return true
+	return !startsOperandInContext(tokens, i)
 }
 
-// operandStartWords are the keywords an expression can directly follow.
+// operandStartWords are the reserved keywords an expression can directly
+// follow. They are never column names, so a ? or :N after them is a bind.
+// FROM covers IS [NOT] DISTINCT FROM, EXTRACT(part FROM x) and
+// SUBSTRING(x FROM n), FOR SUBSTRING(x FROM n FOR m), IN POSITION(s IN x).
 var operandStartWords = [...]string{
 	"SELECT", "WHERE", "AND", "OR", "NOT", "ON", "CASE", "WHEN", "THEN", "ELSE",
-	"LIMIT", "OFFSET", "TOP", "FIRST", "NEXT", "FETCH", "HAVING", "QUALIFY",
-	"LIKE", "ILIKE", "RLIKE", "REGEXP", "BETWEEN", "ESCAPE", "DISTINCT", "ALL",
-	"ANY", "SOME", "BY", "RETURN",
+	"LIMIT", "OFFSET", "FETCH", "HAVING", "LIKE", "ILIKE", "BETWEEN", "DISTINCT",
+	"ALL", "BY", "FROM", "FOR", "IN",
+}
+
+// startsOperandInContext reports the words that are column names in some
+// places (first ? 'a' applies the ? operator to a column named first) and
+// keywords before an expression in others:
+//   - FIRST and NEXT after FETCH (FETCH FIRST ? ROWS ONLY);
+//   - BOTH, LEADING and TRAILING as the first argument of TRIM;
+//   - the infix keywords ESCAPE, RLIKE, REGEXP and QUALIFY right after an
+//     operand (x LIKE 'a' ESCAPE ?, x RLIKE ?, FROM t QUALIFY ?), where a
+//     column name cannot stand.
+func startsOperandInContext(tokens []models.TokenWithSpan, i int) bool {
+	v := tokens[i].Token.Value
+	switch {
+	case strings.EqualFold(v, "FIRST"), strings.EqualFold(v, "NEXT"):
+		return i > 0 && strings.EqualFold(tokens[i-1].Token.Value, "FETCH")
+	case strings.EqualFold(v, "BOTH"), strings.EqualFold(v, "LEADING"), strings.EqualFold(v, "TRAILING"):
+		return i > 1 && tokens[i-1].Token.Type == models.TokenTypeLParen &&
+			tokens[i-2].Token.Quote == 0 && strings.EqualFold(tokens[i-2].Token.Value, "TRIM")
+	case strings.EqualFold(v, "ESCAPE"), strings.EqualFold(v, "RLIKE"), strings.EqualFold(v, "REGEXP"),
+		strings.EqualFold(v, "QUALIFY"):
+		return i > 0 && endsOperand(tokens, i-1)
+	}
+	return false
 }
 
 func isWordValue(s string) bool {

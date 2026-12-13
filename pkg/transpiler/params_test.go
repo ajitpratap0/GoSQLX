@@ -716,6 +716,18 @@ func TestParamSnowflakeBinds(t *testing.T) {
 		// refused for Snowflake as on main.
 		{sf, pg, "SELECT a ? b, ? FROM t", "SELECT a ? b, $1 FROM t"},
 		{sf, sf, "SELECT f(?) FROM t WHERE a = :1", "SELECT f(?) FROM t WHERE a = :1"},
+		// Binds after FROM, FOR, IN, ESCAPE, FETCH NEXT and inside TRIM.
+		{sf, pg, "SELECT * FROM t WHERE a IS DISTINCT FROM ? AND b IS NOT DISTINCT FROM ?",
+			"SELECT * FROM t WHERE a IS DISTINCT FROM $1 AND b IS NOT DISTINCT FROM $2"},
+		{sf, pg, "SELECT * FROM t WHERE x LIKE ? ESCAPE ?", "SELECT * FROM t WHERE x LIKE $1 ESCAPE $2"},
+		{sf, pg, "SELECT SUBSTRING(x FROM :1 FOR :2), POSITION('a' IN :3), TRIM(BOTH :4 FROM x), EXTRACT(YEAR FROM :5) FROM t",
+			"SELECT SUBSTRING(x FROM $1 FOR $2), POSITION('a' IN $3), TRIM(BOTH $4 FROM x), EXTRACT(YEAR FROM $5) FROM t"},
+		{sf, pg, "SELECT a FROM t ORDER BY a OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+			"SELECT a FROM t ORDER BY a OFFSET $1 ROWS FETCH NEXT $2 ROWS ONLY"},
+		// Snowflake documents :1..:n; :01 is not read as parameter 1 by guess.
+		{sf, pg, "SELECT * FROM t WHERE a = :01", "!Snowflake parameter :01 has a leading zero, which Snowflake numeric binding does not define"},
+		{sf, my, "SELECT * FROM t WHERE a = :1 OR b = :02", "!Snowflake parameter :02 has a leading zero"},
+		{sf, gen, "SELECT * FROM t WHERE a = :01", "SELECT * FROM t WHERE a = :01"},
 	}
 	for _, tc := range cases {
 		out, uc := transpileOutcome(t, tc.sql, tc.from, tc.to)

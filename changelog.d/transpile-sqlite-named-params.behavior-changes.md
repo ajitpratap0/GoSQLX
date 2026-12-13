@@ -10,7 +10,8 @@
   - SQLite `?`, `?NNN`, `:name`, `$name`, `@name` and `$1` for SQL Server and
     ClickHouse; named ones for PostgreSQL, Redshift, MySQL, MariaDB and
     Snowflake.
-  - A Snowflake statement that mixes `?` and `:N`. SQLite `$1..$n` are named parameters numbered by first use, so
+  - A Snowflake statement that mixes `?` and `:N`, and Snowflake `:N` with a
+    leading zero (`:01`), which Snowflake does not document. SQLite `$1..$n` are named parameters numbered by first use, so
     they are kept for PostgreSQL only when first used in the order 1..n, and
     become Oracle `:1..:n` only when also used once each (Oracle binds `:n` by
     position).

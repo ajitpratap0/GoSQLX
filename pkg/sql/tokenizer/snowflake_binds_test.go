@@ -47,6 +47,22 @@ func TestSnowflakeBindTokens(t *testing.T) {
 		{"SELECT :1.5", "kw:SELECT|op::|num:1.5"},
 		{"SELECT x::INT", "kw:SELECT|id:x|op:::|id:INT"},
 		{"SELECT f(?) ? 1", "kw:SELECT|id:f|op:(|ph:?|op:)|op:?|num:1"},
+		// Reserved words an operand follows (FROM, FOR, IN).
+		{"SELECT a IS NOT DISTINCT FROM ?", "kw:SELECT|id:a|kw:IS|kw:NOT|kw:DISTINCT|kw:FROM|ph:?"},
+		{"SELECT a IS DISTINCT FROM :1", "kw:SELECT|id:a|kw:IS|kw:DISTINCT|kw:FROM|ph::1"},
+		{"SELECT SUBSTRING(x FROM :1 FOR :2)", "kw:SELECT|id:SUBSTRING|op:(|id:x|kw:FROM|ph::1|kw:FOR|ph::2|op:)"},
+		{"SELECT POSITION('a' IN ?)", "kw:SELECT|id:POSITION|op:(|str:a|kw:IN|ph:?|op:)"},
+		// Words that are column names elsewhere start an operand only in
+		// their keyword position.
+		{"SELECT first ? 'a', next ? 'b'", "kw:SELECT|kw:first|op:?|str:a|op:,|kw:next|op:?|str:b"},
+		{"SELECT a FETCH FIRST ? ROWS ONLY", "kw:SELECT|id:a|kw:FETCH|kw:FIRST|ph:?|kw:ROWS|kw:ONLY"},
+		{"SELECT a FETCH NEXT :1 ROWS ONLY", "kw:SELECT|id:a|kw:FETCH|kw:NEXT|ph::1|kw:ROWS|kw:ONLY"},
+		{"SELECT x LIKE ? ESCAPE ?", "kw:SELECT|id:x|kw:LIKE|ph:?|id:ESCAPE|ph:?"},
+		{"SELECT escape ? 'a'", "kw:SELECT|id:escape|op:?|str:a"},
+		{"SELECT x RLIKE ?, y REGEXP :1", "kw:SELECT|id:x|id:RLIKE|ph:?|op:,|id:y|id:REGEXP|ph::1"},
+		{"SELECT rlike ? 'a'", "kw:SELECT|id:rlike|op:?|str:a"},
+		{"SELECT TRIM(BOTH ? FROM x), TRIM(LEADING :1 FROM x)", "kw:SELECT|id:TRIM|op:(|id:BOTH|ph:?|kw:FROM|id:x|op:)|op:,|id:TRIM|op:(|id:LEADING|ph::1|kw:FROM|id:x|op:)"},
+		{"SELECT both ? 'a', f(trailing ? 'b')", "kw:SELECT|id:both|op:?|str:a|op:,|id:f|op:(|id:trailing|op:?|str:b|op:)"},
 	}
 	for _, tc := range cases {
 		tkz := tokenizer.GetTokenizer()

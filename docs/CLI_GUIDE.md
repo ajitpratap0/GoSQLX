@@ -201,10 +201,12 @@ cat query.sql | gosqlx validate && echo "Valid SQL"
 printing the failure to stdout or stderr.
 
 Input with no statements (empty, whitespace only, only comments, or only `;`) is valid
-for `validate`, `parse`, `lint` and `format`, and gets the same verdict inline, from a
-file or from stdin (including stdin with no bytes at all); `parse` prints an empty
-statement list, `analyze` an empty report, and `format` of blank input prints nothing.
-`optimize` needs a statement and reports `no SQL statements found` for all of these inputs.
+for `validate`, `parse`, `analyze`, `lint` and `format`, and gets the same verdict inline
+(including an empty argument such as `gosqlx validate ""`), from a file or from stdin
+(including stdin with no bytes at all); `parse` prints an empty statement list, `analyze`
+an empty report, and `format` and `highlight` of empty input print nothing.
+`optimize` needs a statement and reports `no SQL statements found` for all of these inputs;
+`transpile` also needs a statement and fails on empty input.
 Inline SQL uses the dialect from `validate.dialect` in `.gosqlx.yml` unless `--dialect` is given.
 A file that fails as a whole is checked again statement by statement, so
 scripts that use the T-SQL `GO` batch separator or the MySQL `DELIMITER`

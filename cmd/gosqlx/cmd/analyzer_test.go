@@ -71,13 +71,13 @@ func TestAnalyzer_Analyze(t *testing.T) {
 			errorContains: "parsing failed",
 		},
 		{
+			// Empty input has no statements, as an empty file or stdin (#1051).
 			name:  "empty input",
 			input: "",
 			opts: CLIAnalyzerOptions{
 				Format: "table",
 			},
-			expectError:   true,
-			errorContains: "empty input",
+			expectError: false,
 		},
 	}
 

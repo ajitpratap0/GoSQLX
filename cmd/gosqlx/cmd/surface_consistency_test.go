@@ -108,6 +108,62 @@ func TestCLI_ZeroByteStdinIsEmptyInput(t *testing.T) {
 	}
 }
 
+// An empty or blank inline argument is input with no statements, as an empty
+// file or zero-byte stdin is (#1051): every command gives the same verdict
+// and output from all three sources.
+func TestCLI_BlankInlineArgumentIsEmptyInput(t *testing.T) {
+	inDir(t, t.TempDir())
+	for _, sql := range []string{"", "   ", "\n\t"} {
+		path := writeTemp(t, "blank.sql", sql)
+		for _, c := range []string{"validate", "format", "parse", "analyze", "lint", "highlight"} {
+			inline := runCLI(t, nil, c, sql)
+			file := runCLI(t, nil, c, path)
+			stdin := runCLI(t, new(sql), c)
+			if c == "lint" && sql != "" {
+				// lint flags whitespace-only lines (L001, L003) from every
+				// source; a warning fails a file run only (lint's exit codes).
+				for name, res := range map[string]cliResult{"inline": inline, "file": file, "stdin": stdin} {
+					if !strings.Contains(res.stdout, "L001") {
+						t.Errorf("lint of %s %q = %q, want L001", name, sql, res.stdout)
+					}
+				}
+				continue
+			}
+			for name, res := range map[string]cliResult{"inline": inline, "file": file, "stdin": stdin} {
+				if res.err != nil {
+					t.Errorf("%s of %s %q: %v\n%s%s", c, name, sql, res.err, res.stdout, res.stderr)
+				}
+			}
+			if c == "format" || c == "highlight" {
+				for name, res := range map[string]cliResult{"inline": inline, "file": file, "stdin": stdin} {
+					if c == "highlight" && sql != "" {
+						continue // highlight echoes the whitespace it was given
+					}
+					if res.stdout != "" {
+						t.Errorf("%s of %s %q printed %q, want nothing", c, name, sql, res.stdout)
+					}
+				}
+			}
+		}
+		if res := runCLI(t, nil, "validate", sql); strings.TrimSpace(res.stdout) != "✅ Valid SQL" {
+			t.Errorf("validate %q = %q, want ✅ Valid SQL", sql, res.stdout)
+		}
+		// optimize needs a statement, from every source.
+		if res := runCLI(t, nil, "optimize", sql); res.err == nil || !strings.Contains(res.err.Error(), "no SQL statements found") {
+			t.Errorf("optimize %q: err=%v, want no SQL statements found", sql, res.err)
+		}
+	}
+	// transpile needs a statement too: empty input is an error, inline or stdin.
+	for _, src := range []struct {
+		stdin *string
+		args  []string
+	}{{new(""), []string{"transpile"}}, {new("  "), []string{"transpile"}}, {nil, []string{"transpile", ""}}, {nil, []string{"transpile", "  "}}} {
+		if res := runCLI(t, src.stdin, src.args...); res.err == nil {
+			t.Errorf("%v of blank input succeeded; transpile needs a statement", src.args)
+		}
+	}
+}
+
 // Oracle WITH FUNCTION / WITH PROCEDURE declarations are not parsed, so
 // validate reports them as unchecked procedural code and --strict fails
 // (#1051), as for every other verbatim PL/SQL body.

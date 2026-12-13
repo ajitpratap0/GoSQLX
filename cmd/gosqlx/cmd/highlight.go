@@ -192,7 +192,7 @@ func readHighlightInput(args []string) (*InputResult, error) {
 
 // renderHighlight highlights sql and renders it in cfg.format. tty reports
 // whether the output is an interactive terminal; getenv supplies NO_COLOR and
-// COLORTERM. The result always ends with a newline.
+// COLORTERM. A non-empty result always ends with a newline.
 func renderHighlight(sql string, input *InputResult, cfg highlightConfig, tty bool, getenv func(string) string) ([]byte, error) {
 	var opts []highlight.Option
 	if cfg.dialect != "" {
@@ -223,7 +223,8 @@ func renderHighlight(sql string, input *InputResult, cfg highlightConfig, tty bo
 		return nil, fmt.Errorf("invalid format %q", cfg.format)
 	}
 
-	if !bytes.HasSuffix(buf.Bytes(), []byte("\n")) {
+	// Empty input renders as nothing, not as a blank line (as format does).
+	if buf.Len() > 0 && !bytes.HasSuffix(buf.Bytes(), []byte("\n")) {
 		buf.WriteByte('\n')
 	}
 	return buf.Bytes(), nil

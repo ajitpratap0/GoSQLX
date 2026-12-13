@@ -104,6 +104,10 @@ type InputResult struct {
 //	result, err := DetectAndReadInput("SELECT * FROM users")
 //	// result.Type == InputTypeSQL, result.Content contains SQL query
 //
+//	// Blank input is SQL with no statements
+//	result, err := DetectAndReadInput("")
+//	// result.Type == InputTypeSQL, len(result.Content) == 0
+//
 //	// Error case
 //	result, err := DetectAndReadInput("nonexistent.sql")
 //	// Returns file not found error
@@ -111,10 +115,8 @@ type InputResult struct {
 // DetectAndReadInput robustly detects whether input is a file path or direct SQL
 // and returns the SQL content with proper validation and security limits
 func DetectAndReadInput(input string) (*InputResult, error) {
-	if input == "" {
-		return nil, fmt.Errorf("empty input provided")
-	}
-
+	// Blank input is inline SQL with no statements, like an empty file or
+	// stdin; os.Stat("") fails, so it is never read as a path.
 	// Detect paths on the trimmed text, but keep SQL as written so error
 	// positions are those of the input (as for stdin and files).
 	sql := input

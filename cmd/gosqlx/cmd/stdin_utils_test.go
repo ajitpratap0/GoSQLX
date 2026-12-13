@@ -280,9 +280,10 @@ func TestGetInputSource(t *testing.T) {
 			wantSrc: "direct input",
 		},
 		{
+			// Empty input has no statements, as an empty file or stdin (#1051).
 			name:    "empty input",
 			arg:     "",
-			wantErr: true,
+			wantSrc: "direct input",
 		},
 	}
 

@@ -889,6 +889,14 @@ echo "SELECT * FROM users WHERE name ILIKE '%alice%'" | gosqlx transpile --from 
 gosqlx transpile --from mysql --to postgres -o out.sql "SELECT 1"
 ```
 
+The checks are written for these engine releases: MySQL 8.4 LTS (MySQL 8.0
+reached end of life in April 2026), MariaDB 11, PostgreSQL 17, SQL Server 2019
+and later, Oracle 19c (forms that need Oracle 23ai, such as `QUALIFY` and
+`GROUP BY ALL`, are refused), SQLite 3, and current ClickHouse.
+They were run against live PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL Server
+(Azure SQL Edge), Oracle 23ai, ClickHouse and SQLite 3.54 engines. Snowflake,
+BigQuery and Redshift entries come from their documentation.
+
 Strings and quoted identifiers
 are written with the target dialect's escape rules and delimiters, and
 dialect-specific operators are mapped. `^` is exponentiation in PostgreSQL and
@@ -978,14 +986,31 @@ construct:
   `OFFSET n ROWS`).
 - `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
   Oracle (except the `INTERVAL '3' MONTH` form).
-- `GROUP BY ... WITH ROLLUP` for SQLite (it has no `ROLLUP` in any form),
-  `GROUP BY ... WITH CUBE` for MySQL, MariaDB and SQLite, either one after
-  ClickHouse `GROUP BY ALL` for a target without the `WITH` form (there are no
-  columns to put under `ROLLUP(...)`), and ClickHouse `WITH TOTALS`. Where the
-  target has `ROLLUP(...)` / `CUBE(...)`, the modifier is rewritten instead
-  (see the rewrite table below). For Oracle the rewrite is skipped, and the
-  modifier refused, when a key is a position (`GROUP BY 1 WITH ROLLUP`) or a
-  select-list alias: Oracle reads neither as a `GROUP BY` key.
+- Grouping forms the target engine does not run (BigQuery and Redshift are
+  checked for these too, from their documentation):
+  - `GROUP BY ... WITH ROLLUP` for SQLite, `WITH CUBE` for MySQL, MariaDB and
+    SQLite, either one after ClickHouse `GROUP BY ALL` for a target without
+    the `WITH` form (there are no columns to put under `ROLLUP(...)`), and
+    ClickHouse `WITH TOTALS`. Where the target has `ROLLUP(...)` /
+    `CUBE(...)`, the modifier is rewritten instead (see the rewrite table
+    below).
+  - `ROLLUP(...)`, `CUBE(...)`, `GROUPING SETS` and `GROUPING()` for SQLite;
+    `CUBE(...)` and `GROUPING SETS` for MySQL and MariaDB; `ROLLUP(...)` for
+    MariaDB unless it becomes `WITH ROLLUP`.
+  - A grouping form next to another `GROUP BY` key (`GROUP BY a, ROLLUP(b)`)
+    for MySQL, MariaDB, ClickHouse and BigQuery. Redshift keeps plain keys
+    followed by one `ROLLUP(...)` or `CUBE(...)`.
+  - A row value inside `ROLLUP(...)` (`ROLLUP(a, (a, b))`) for MySQL;
+    `ROLLUP(...)` / `CUBE(...)` inside `GROUPING SETS` for ClickHouse;
+    `GROUPING SETS` inside `GROUPING SETS` for every target but PostgreSQL,
+    Snowflake and Redshift.
+  - For MariaDB, `WITH ROLLUP` or `ROLLUP(...)` together with `ORDER BY` in the
+    same `SELECT` (error 1221; sort in an enclosing `SELECT`) and
+    `GROUPING()`, which MariaDB does not have. For MySQL, `GROUPING()` in a
+    `SELECT` without `ROLLUP` (error 1111).
+  - A positional key (`GROUP BY 1`, also inside `ROLLUP(...)`, `CUBE(...)` or
+    `GROUPING SETS`) for Oracle and SQL Server, which read it as a constant
+    (ORA-03162, error 164), and for Redshift inside those forms.
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -1002,18 +1027,21 @@ alone):
 - `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
   date behaviour that differs by engine is not.
 - Placeholder styles other than Oracle `:name` (`$1`, `?`, `@p`) are copied.
-- The standard `GROUP BY ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS (...)`
-  are copied, except for the MariaDB rewrite below: MariaDB and SQLite have
-  none of them, and MySQL runs only `ROLLUP(...)` as the whole `GROUP BY`.
-- For MariaDB, `WITH ROLLUP` or `ROLLUP(...)` together with `ORDER BY`, and
-  `GROUPING(...)`, are copied; MariaDB rejects both (`WITH ROLLUP` with
-  `ORDER BY` is error 1221, and MariaDB has no `GROUPING()`).
-- A positional `GROUP BY 1` is copied; Oracle rejects it unless
-  `group_by_position_enabled` is set.
 - `ORDER BY` places the `NULL` subtotal rows of `ROLLUP` / `CUBE` where the
   target sorts `NULL` (first in ascending order for MySQL, MariaDB, SQL Server
   and SQLite; last for PostgreSQL, Oracle, Snowflake and ClickHouse), as for
   any other `ORDER BY`.
+- ClickHouse fills the subtotal rows of `ROLLUP`, `CUBE`, `GROUPING SETS` and
+  `WITH ROLLUP` / `WITH CUBE` with the type's default value (`0`, `''`)
+  instead of `NULL` for a key column that is not `Nullable`, unless the
+  setting `group_by_use_nulls = 1` is on. The other engines write `NULL`.
+  `transpile` does not know the column types, so a query moved to or from
+  ClickHouse can show `0` where the other engine shows `NULL` (or the reverse).
+- A select-list alias used as a `GROUP BY` key is copied. Oracle reads it from
+  23ai on, also inside `ROLLUP(...)` / `CUBE(...)` (a name that is also a
+  column means the column, as in MySQL and PostgreSQL); Oracle 19c has no
+  alias keys and reports an invalid identifier (ORA-00904). SQL Server has no
+  alias keys either and reports an unknown column.
 
 A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
 the target dialect are the same, because writing it back as a delimited name
@@ -1045,7 +1073,7 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
 | `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
 | bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
-| `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake |
+| `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake, BigQuery, Redshift |
 | `GROUP BY ROLLUP(a, b)` (the whole `GROUP BY`, no `ORDER BY`) to `GROUP BY a, b WITH ROLLUP` | MariaDB |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |

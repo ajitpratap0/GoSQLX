@@ -1,0 +1,8 @@
+- `transpile` refuses the grouping forms the target engine rejects (`*UnsupportedConstructError`) instead of copying them, although the target dialect's parser reads them (#1042). Each refusal was checked on the live engine (SQLite 3.54, MySQL 8.4, MariaDB 11, ClickHouse, Oracle 23ai, SQL Server); BigQuery and Redshift follow their documentation. v1.18.2 printed these forms.
+  - `ROLLUP(...)`, `CUBE(...)`, `GROUPING SETS` and `GROUPING()` to SQLite.
+  - `CUBE(...)`, `GROUPING SETS`, a row value inside `ROLLUP(...)` (`ROLLUP(a, (a, b))`, error 1241), and `GROUPING()` in a `SELECT` without `ROLLUP` (error 1111) to MySQL.
+  - `ROLLUP(...)` that is not one list of single values, `CUBE(...)`, `GROUPING SETS`, `GROUPING()`, and `WITH ROLLUP` or `ROLLUP(...)` with `ORDER BY` in the same `SELECT` (error 1221) to MariaDB. Sorting in an enclosing `SELECT` still works.
+  - A grouping form next to another `GROUP BY` key (`GROUP BY a, ROLLUP(b)`, `ROLLUP(a), CUBE(b)`) to MySQL, MariaDB, ClickHouse and BigQuery; for Redshift only plain keys followed by one `ROLLUP(...)` or `CUBE(...)` are kept.
+  - `ROLLUP(...)` or `CUBE(...)` inside `GROUPING SETS` to ClickHouse, and `GROUPING SETS` inside `GROUPING SETS` to Oracle, SQL Server, ClickHouse and BigQuery.
+  - A positional `GROUP BY` key (`GROUP BY 1`, also inside `ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS`) to Oracle and SQL Server, which read it as a constant (ORA-03162, error 164); for Redshift only inside `ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS`.
+  - `WITH ROLLUP` / `WITH CUBE` after `GROUP BY ALL`, and ClickHouse `WITH TOTALS`, to BigQuery and Redshift, which have neither modifier. These are the only checks for BigQuery and Redshift targets; their other constructs are still copied unchecked.

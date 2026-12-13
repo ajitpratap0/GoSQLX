@@ -22,6 +22,11 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
+const (
+	bq = keywords.DialectBigQuery
+	rs = keywords.DialectRedshift
+)
+
 // TestTranspileGroupByModifiersFailClosed pins the trailing GROUP BY
 // modifiers that have no equivalent in the target: every parser reads
 // GROUP BY a WITH ROLLUP (main did too), so only the hazard table keeps
@@ -57,9 +62,14 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 		// 23ai, group_by_position_enabled FALSE) nor, in 19c, a select-list
 		// alias as a GROUP BY key, so those keys stay refused as before #1042
 		// instead of moving into ROLLUP() / CUBE().
-		{`SELECT a, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`, my, ora, "WITH ROLLUP"},
-		{`SELECT a, b, SUM(v) FROM t GROUP BY a, 2 WITH CUBE`, ms, ora, "WITH CUBE"},
-		{`SELECT a AS x, count(*) FROM t GROUP BY x WITH ROLLUP`, my, ora, "WITH ROLLUP"},
+		{`SELECT a, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`, my, ora, "GROUP BY position"},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY a, 2 WITH CUBE`, ch, ora, "GROUP BY position"},
+		// BigQuery and Redshift have ROLLUP() / CUBE() but neither trailing
+		// modifier (from their documentation): GROUP BY ALL leaves nothing
+		// to rewrite, and WITH TOTALS has no equivalent.
+		{`SELECT a, count(*) FROM t GROUP BY ALL WITH ROLLUP`, ch, bq, "WITH ROLLUP"},
+		{totals, ch, bq, "WITH TOTALS"},
+		{totals, ch, rs, "WITH TOTALS"},
 	}
 	for _, tc := range refused {
 		out, err := Transpile(tc.sql, tc.from, tc.to)
@@ -79,13 +89,10 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 			}
 		}
 	}
-	// Targets without a support table get no hazard check and no rewrite,
-	// so the modifiers pass through unchanged there (documented in the
-	// changelog).
-	for _, to := range []keywords.SQLDialect{keywords.DialectBigQuery, keywords.DialectRedshift, keywords.DialectGeneric} {
-		if got, err := Transpile(cube, ch, to); err != nil || got != cube {
-			t.Errorf("%s -> %s %q: got %q, %v; want it unchanged (no support table)", ch, to, cube, got, err)
-		}
+	// The generic target has no support table, so the modifiers pass
+	// through unchanged there (documented in the changelog).
+	if got, err := Transpile(cube, ch, keywords.DialectGeneric); err != nil || got != cube {
+		t.Errorf("%s -> generic %q: got %q, %v; want it unchanged (no support table)", ch, cube, got, err)
 	}
 }
 
@@ -94,8 +101,9 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 // list is ROLLUP() over the same list, and WITH CUBE is CUBE(): checked on
 // live engines (PostgreSQL 17, Oracle 23ai, Azure SQL Edge, MySQL 8.4,
 // MariaDB 11, ClickHouse) with the same rows, NULL subtotal rows included.
-// Targets that accept the WITH form keep it; PostgreSQL, Oracle and Snowflake
-// (from its documentation) get the function form; the rest refuse.
+// Targets that accept the WITH form keep it; PostgreSQL, Oracle, Snowflake,
+// BigQuery and Redshift (the last three from their documentation) get the
+// function form; the rest refuse.
 func TestTranspileGroupByRollupCubeMatrix(t *testing.T) {
 	const (
 		rollup   = `SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`
@@ -105,11 +113,6 @@ func TestTranspileGroupByRollupCubeMatrix(t *testing.T) {
 		cubeFn   = `SELECT a, b, count(*) FROM t GROUP BY CUBE(a, b)`
 		refuse   = "refuse"
 		same     = "same"
-	)
-	var (
-		bq  = keywords.DialectBigQuery
-		rs  = keywords.DialectRedshift
-		gen = keywords.DialectGeneric
 	)
 	targets := []keywords.SQLDialect{pg, my, mar, sl, ms, ora, sf, ch, bq, rs, gen}
 	forms := []struct {
@@ -121,18 +124,18 @@ func TestTranspileGroupByRollupCubeMatrix(t *testing.T) {
 			pg: rollupFn, ora: rollupFn, sf: rollupFn,
 			my: same, mar: same, ms: same, ch: same,
 			sl: refuse,
-			bq: same, rs: same, gen: same,
+			bq: rollupFn, rs: rollupFn, gen: same,
 		}},
 		{cube, []keywords.SQLDialect{ms, ch}, map[keywords.SQLDialect]string{
 			pg: cubeFn, ora: cubeFn, sf: cubeFn,
 			ms: same, ch: same,
 			my: refuse, mar: refuse, sl: refuse,
-			bq: same, rs: same, gen: same,
+			bq: cubeFn, rs: cubeFn, gen: same,
 		}},
 		{totals, []keywords.SQLDialect{ch}, map[keywords.SQLDialect]string{
 			ch: same,
 			pg: refuse, my: refuse, mar: refuse, sl: refuse, ms: refuse, ora: refuse, sf: refuse,
-			bq: same, rs: same, gen: same,
+			bq: refuse, rs: refuse, gen: same,
 		}},
 	}
 	for _, f := range forms {
@@ -193,11 +196,20 @@ func TestTranspileGroupByRollupRewriteShapes(t *testing.T) {
 		{`SELECT a, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`, my, pg,
 			`SELECT a, SUM(v) FROM t GROUP BY ROLLUP(1)`},
 		// Oracle: a qualified name, or an alias that names its own column,
-		// is still a column key.
+		// is a column key.
 		{`SELECT t.a AS x, count(*) FROM t GROUP BY t.a WITH ROLLUP`, my, ora,
 			`SELECT t.a AS x, count(*) FROM t GROUP BY ROLLUP(t.a)`},
 		{`SELECT a AS a, count(*) FROM t GROUP BY a WITH ROLLUP`, my, ora,
 			`SELECT a AS a, count(*) FROM t GROUP BY ROLLUP(a)`},
+		// Oracle 23ai reads a select-list alias in GROUP BY and inside
+		// ROLLUP() / CUBE(), and a name that is both an alias and a column
+		// is the column there, as in MySQL (checked on live engines).
+		{`SELECT a AS x, count(*) FROM t GROUP BY x WITH ROLLUP`, my, ora,
+			`SELECT a AS x, count(*) FROM t GROUP BY ROLLUP(x)`},
+		{`SELECT a + 1 AS x, count(*) FROM t GROUP BY x WITH CUBE`, ms, ora,
+			`SELECT a + 1 AS x, count(*) FROM t GROUP BY CUBE(x)`},
+		{`SELECT b AS a, count(*) FROM t GROUP BY a, b WITH ROLLUP`, my, ora,
+			`SELECT b AS a, count(*) FROM t GROUP BY ROLLUP(a, b)`},
 		// The reverse direction: a GROUP BY that is one ROLLUP() over plain
 		// expressions is exactly WITH ROLLUP, which MariaDB needs (it has no
 		// ROLLUP() function form).
@@ -207,17 +219,9 @@ func TestTranspileGroupByRollupRewriteShapes(t *testing.T) {
 			`SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP LIMIT 3`},
 		{`SELECT a, count(*) FROM t GROUP BY ROLLUP(a)`, ms, mar,
 			`SELECT a, count(*) FROM t GROUP BY a WITH ROLLUP`},
-		// Not one plain ROLLUP(): no exact WITH ROLLUP equivalent, so the
-		// output is unchanged (as before #1042).
-		{`SELECT a, b, count(*) FROM t GROUP BY a, ROLLUP(b)`, pg, mar,
-			`SELECT a, b, count(*) FROM t GROUP BY a, ROLLUP(b)`},
-		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, (a, b))`, pg, mar,
-			`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, (a, b))`},
-		// MariaDB refuses WITH ROLLUP with ORDER BY (error 1221), so there is
-		// no MariaDB form to write; the output is unchanged from v1.18.2 and
-		// MariaDB still rejects it (a known limit, see CLI_GUIDE).
-		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b) ORDER BY a`, pg, mar,
-			`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b) ORDER BY a`},
+		// Not one plain ROLLUP() (a, ROLLUP(b) or ROLLUP(a, (a, b))): no
+		// WITH ROLLUP equivalent, refused for MariaDB (see
+		// TestTranspileGroupingFormsTargetSupport).
 		// The source already is MariaDB: no target-side rewrite.
 		{`SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`, mar, mar,
 			`SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`},
@@ -259,6 +263,179 @@ func TestTranspileQueryGrammarTargetGates(t *testing.T) {
 		got, err := Transpile(tc.sql, tc.from, tc.to)
 		if (err == nil) != tc.ok {
 			t.Errorf("%s -> %s %q: got %q, %v; want ok=%v", tc.from, tc.to, tc.sql, got, err, tc.ok)
+		}
+	}
+}
+
+// TestTranspileGroupingFormsTargetSupport is the support table for the
+// standard grouping forms (#1042): every GoSQLX target parser reads ROLLUP(),
+// CUBE(), GROUPING SETS and GROUPING(), so only this table keeps transpile
+// from printing a form the target engine rejects. Each refusal and each
+// still-allowed form was run on the live engine (PostgreSQL 17, MySQL 8.4,
+// MariaDB 11, SQL Server, Oracle 23ai, ClickHouse, SQLite 3.54); BigQuery,
+// Redshift and Snowflake rows follow their documentation. want is the output,
+// or "refuse: <construct>" for an *UnsupportedConstructError naming it.
+func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
+	const (
+		rollupFn = `SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a, b)`
+		cubeFn   = `SELECT a, b, SUM(v) FROM t GROUP BY CUBE(a, b)`
+		sets     = `SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS((a), (b), ())`
+		mixed    = `SELECT a, b, SUM(v) FROM t GROUP BY a, ROLLUP(b)`
+		mixedCub = `SELECT a, b, SUM(v) FROM t GROUP BY a, CUBE(b)`
+		twoExt   = `SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a), CUBE(b)`
+		twoRoll  = `SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a), ROLLUP(b)`
+		extFirst = `SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a), b`
+		mixedSet = `SELECT a, b, SUM(v) FROM t GROUP BY a, GROUPING SETS((b), ())`
+		nested   = `SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(ROLLUP(a), (b))`
+		rowItem  = `SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a, (a, b))`
+		rollupOB = `SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a, b) ORDER BY a, b`
+		withOB   = `SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH ROLLUP ORDER BY a, b`
+		grpRoll  = `SELECT a, b, SUM(v), GROUPING(a) FROM t GROUP BY ROLLUP(a, b)`
+		grpWith  = `SELECT a, b, SUM(v), GROUPING(a) FROM t GROUP BY a, b WITH ROLLUP`
+		grpPlain = `SELECT a, SUM(v), GROUPING(a) FROM t GROUP BY a`
+		posPlain = `SELECT a, SUM(v) FROM t GROUP BY 1`
+		posWith  = `SELECT a, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`
+		posFn    = `SELECT a, SUM(v) FROM t GROUP BY ROLLUP(1)`
+		posSets  = `SELECT a, SUM(v) FROM t GROUP BY GROUPING SETS((1), ())`
+
+		cRollup   = "refuse: GROUP BY ROLLUP(...)"
+		cCube     = "refuse: GROUP BY CUBE(...)"
+		cSets     = "refuse: GROUP BY GROUPING SETS"
+		cMixed    = "refuse: combined with other GROUP BY keys"
+		cNested   = "refuse: inside GROUPING SETS"
+		cRow      = "refuse: row value inside ROLLUP"
+		cOrderBy  = "refuse: with ORDER BY"
+		cGrouping = "refuse: GROUPING()"
+		cNoRollup = "refuse: GROUPING() without ROLLUP"
+		cPosition = "refuse: GROUP BY position"
+		cConstant = "refuse: GROUP BY position inside ROLLUP, CUBE or GROUPING SETS"
+	)
+	cases := []struct {
+		sql      string
+		from, to keywords.SQLDialect
+		want     string
+	}{
+		// SQLite has no grouping forms and no GROUPING().
+		{rollupFn, pg, sl, cRollup},
+		{cubeFn, pg, sl, cCube},
+		{sets, pg, sl, cSets},
+		{grpPlain, pg, sl, cGrouping},
+		{posPlain, pg, sl, posPlain},
+
+		// MySQL 8.4: ROLLUP() alone, over single values, with ORDER BY and
+		// positions; no CUBE() (HeatWave only, error 3889), no GROUPING SETS,
+		// no other key beside ROLLUP(); GROUPING() only with ROLLUP (1111).
+		{rollupFn, pg, my, rollupFn},
+		{rollupOB, pg, my, rollupOB},
+		{posFn, pg, my, posFn},
+		{grpRoll, pg, my, grpRoll},
+		{cubeFn, pg, my, cCube},
+		{sets, pg, my, cSets},
+		{mixed, pg, my, cMixed},
+		{twoRoll, ora, my, cMixed},
+		{rowItem, pg, my, cRow},
+		{grpPlain, pg, my, cNoRollup},
+		{withOB, mar, my, withOB},
+
+		// MariaDB 11: only the trailing WITH ROLLUP, never with ORDER BY
+		// (1221), and no GROUPING().
+		{rollupFn, pg, mar, `SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH ROLLUP`},
+		{posFn, pg, mar, posWith},
+		{cubeFn, pg, mar, cCube},
+		{sets, pg, mar, cSets},
+		{mixed, pg, mar, cRollup},
+		{rowItem, pg, mar, cRollup},
+		{rollupOB, pg, mar, cOrderBy},
+		{withOB, my, mar, cOrderBy},
+		{grpWith, my, mar, cGrouping},
+		{grpRoll, pg, mar, cGrouping},
+		{grpPlain, pg, mar, cGrouping},
+		{`SELECT * FROM (SELECT a, SUM(v) AS s FROM t GROUP BY a WITH ROLLUP) AS x ORDER BY a`, my, mar,
+			`SELECT * FROM (SELECT a, SUM(v) AS s FROM t GROUP BY a WITH ROLLUP) x ORDER BY a`},
+
+		// ClickHouse: each form alone, never beside another key or nested.
+		{rollupFn, pg, ch, rollupFn},
+		{cubeFn, pg, ch, cubeFn},
+		{sets, pg, ch, sets},
+		{rowItem, pg, ch, rowItem},
+		{rollupOB, pg, ch, rollupOB},
+		{grpPlain, pg, ch, grpPlain},
+		{mixed, pg, ch, cMixed},
+		{mixedSet, pg, ch, cMixed},
+		{twoExt, ora, ch, cMixed},
+		{nested, pg, ch, cNested},
+
+		// Oracle 23ai (group_by_position_enabled FALSE) and SQL Server read
+		// an integer GROUP BY key as a constant, not a position: ORA-03162,
+		// error 164.
+		{posPlain, my, ora, cPosition},
+		{posWith, my, ora, cPosition},
+		{posFn, pg, ora, cPosition},
+		{posSets, pg, ora, cPosition},
+		{posPlain, my, ms, cPosition},
+		{posWith, my, ms, cPosition},
+		{posFn, pg, ms, cPosition},
+		{`SELECT a + 1, SUM(v) FROM t GROUP BY a + 1`, my, ora, `SELECT a + 1, SUM(v) FROM t GROUP BY a + 1`},
+		{mixed, pg, ora, mixed},
+		{nested, pg, ora, nested},
+		{mixed, pg, ms, mixed},
+		{nested, pg, ms, nested},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(GROUPING SETS((a)), (b))`, pg, ms, cNested},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(GROUPING SETS((a)), (b))`, pg, ora, cNested},
+		{grpPlain, pg, ms, grpPlain},
+
+		// PostgreSQL and Snowflake read every form, positions included.
+		{posWith, my, pg, `SELECT a, SUM(v) FROM t GROUP BY ROLLUP(1)`},
+		{mixed, ora, pg, mixed},
+		{mixed, pg, sf, mixed},
+		{mixedSet, pg, sf, mixedSet},
+
+		// BigQuery: one ROLLUP / CUBE / GROUPING SETS as the whole GROUP BY,
+		// ordinals included.
+		{`SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH ROLLUP`, my, bq, rollupFn},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH CUBE`, ms, bq, cubeFn},
+		{posWith, my, bq, `SELECT a, SUM(v) FROM t GROUP BY ROLLUP(1)`},
+		{sets, pg, bq, sets},
+		{nested, pg, bq, nested},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(GROUPING SETS((a)), (b))`, pg, bq, cNested},
+		{grpRoll, pg, bq, grpRoll},
+		{mixed, pg, bq, cMixed},
+		{twoExt, pg, bq, cMixed},
+
+		// Redshift: plain keys followed by one ROLLUP() or CUBE() (partial
+		// ROLLUP / CUBE), no constant inside an aggregation extension.
+		{`SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH ROLLUP`, my, rs, rollupFn},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH CUBE`, ms, rs, cubeFn},
+		{mixed, pg, rs, mixed},
+		{mixedCub, pg, rs, mixedCub},
+		{nested, pg, rs, nested},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(GROUPING SETS((a)), (b))`, pg, rs,
+			`SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(GROUPING SETS((a)), (b))`},
+		{posPlain, my, rs, posPlain},
+		{extFirst, pg, rs, cMixed},
+		{twoExt, pg, rs, cMixed},
+		{mixedSet, pg, rs, cMixed},
+		{posWith, my, rs, cConstant},
+		{posFn, pg, rs, cConstant},
+
+		// The checks reach every SELECT of the statement.
+		{`SELECT x.a FROM (SELECT a, b, SUM(v) FROM t GROUP BY CUBE(a, b)) x`, pg, my, cCube},
+		{`SELECT a FROM t UNION ALL SELECT a FROM u GROUP BY a, ROLLUP(b)`, pg, ch, cMixed},
+		// A GROUPING() in a subquery belongs to that subquery's GROUP BY.
+		{`SELECT a, (SELECT GROUPING(b) FROM u GROUP BY ROLLUP(b) LIMIT 1) FROM t GROUP BY a WITH ROLLUP`, mar, my,
+			`SELECT a, (SELECT GROUPING(b) FROM u GROUP BY ROLLUP(b) LIMIT 1) FROM t GROUP BY a WITH ROLLUP`},
+	}
+	for _, tc := range cases {
+		got, err := Transpile(tc.sql, tc.from, tc.to)
+		if name, ok := strings.CutPrefix(tc.want, "refuse: "); ok {
+			var uc *UnsupportedConstructError
+			if !errors.As(err, &uc) || uc.Target != tc.to || !strings.Contains(uc.Construct, name) {
+				t.Errorf("%s -> %s %q: got %q, %v; want a refusal naming %q", tc.from, tc.to, tc.sql, got, err, name)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s -> %s %q:\n got  %q, %v\n want %q", tc.from, tc.to, tc.sql, got, err, tc.want)
 		}
 	}
 }

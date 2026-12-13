@@ -199,6 +199,8 @@ func TestCLI_DialectAliases(t *testing.T) {
 	}
 }
 
+// Blank inline input gets one verdict in every dialect and output format:
+// it holds no statements, so it is valid, as an empty file or stdin (#1051).
 func TestCLI_ValidateBlankInputParity(t *testing.T) {
 	tests := []struct {
 		name string
@@ -212,8 +214,8 @@ func TestCLI_ValidateBlankInputParity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			res := runCLI(t, nil, tt.args...)
-			if res.err == nil {
-				t.Fatalf("%v succeeded for blank input; want non-zero exit", tt.args)
+			if res.err != nil {
+				t.Fatalf("%v failed for blank input: %v; want it valid with no statements", tt.args, res.err)
 			}
 		})
 	}

@@ -154,7 +154,7 @@ func (f *Formatter) Format(args []string) (*FormatterResult, error) {
 			result.FormattedFiles++
 		} else {
 			output := fileResult.Formatted
-			if !strings.HasSuffix(output, "\n") {
+			if output != "" && !strings.HasSuffix(output, "\n") {
 				output += "\n"
 			}
 			fmt.Fprint(f.Out, output)

@@ -17,6 +17,7 @@ package ast
 import (
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
@@ -97,7 +98,10 @@ func stableUncheckedKind(kind string) string {
 //     HasOpaqueTSQL rule), and
 //   - top-level verbatim procedural code in any dialect: BEGIN / DECLARE
 //     blocks, CREATE PROCEDURE (or PROC) / FUNCTION / TRIGGER / EVENT / PACKAGE [BODY],
-//     the matching ALTER PROCEDURE / FUNCTION / TRIGGER / EVENT, and IF / WHILE statements (PL/SQL, MySQL routines, T-SQL fallbacks).
+//     the matching ALTER PROCEDURE / FUNCTION / TRIGGER / EVENT, and IF / WHILE statements (PL/SQL, MySQL routines, T-SQL fallbacks), and
+//   - Oracle WITH FUNCTION / WITH PROCEDURE declarations (WithClause.Declarations),
+//     reported once per WITH clause, at its WITH keyword, with kind
+//     "WITH FUNCTION" or "WITH PROCEDURE" after its first declaration.
 //
 // Other top-level verbatim statements are not reported. The traversal is
 // iterative; shared or cyclic pointer nodes are visited once per context.
@@ -145,6 +149,9 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 			}
 			continue
 		}
+		if w, ok := current.node.(*WithClause); ok && w.Declarations != "" {
+			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos})
+		}
 		switch current.node.(type) {
 		case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
 			*DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement,
@@ -167,4 +174,15 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 		return out[i].Pos.Column < out[j].Pos.Column
 	})
 	return out
+}
+
+// withDeclarationsKind is the unchecked kind of an Oracle WITH clause's
+// declarations, named after the first one: "WITH PROCEDURE" or
+// "WITH FUNCTION".
+func withDeclarationsKind(declarations string) string {
+	const procedure = "PROCEDURE"
+	if len(declarations) >= len(procedure) && strings.EqualFold(declarations[:len(procedure)], procedure) {
+		return "WITH PROCEDURE"
+	}
+	return "WITH FUNCTION"
 }

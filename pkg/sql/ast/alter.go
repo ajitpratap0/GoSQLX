@@ -116,6 +116,9 @@ type AlterStatement struct {
 	// NameQuote records the delimiters of Name when they must be kept
 	// (see NameQuote).
 	NameQuote NameQuote
+	// Wait is the MariaDB lock-wait clause written after the table name:
+	// "WAIT n" (n decimal digits) or "NOWAIT"; empty when absent.
+	Wait string
 }
 
 func (a *AlterStatement) statementNode() {}
@@ -233,6 +236,11 @@ type AlterTableOperation struct {
 	// ALTER COLUMN ... [SET DATA] TYPE.
 	DataType string
 	Using    Expression
+	// Collate is the COLLATE collation of ALTER COLUMN ... [SET DATA] TYPE t
+	// COLLATE c (PostgreSQL); CollateQuote records its delimiters (see
+	// NameQuote), which PostgreSQL needs to keep (COLLATE "C").
+	Collate      string
+	CollateQuote NameQuote
 	// Assignments, PartitionExpr and Where describe a ClickHouse UPDATE or
 	// DELETE mutation.
 	Assignments   []UpdateExpression

@@ -20,20 +20,20 @@ func TestNormalizeComments(t *testing.T) {
 	tests := []struct {
 		input, flat, nested string
 	}{
-		{"a/*x*/b", "a b", "a b"},
-		{"a--x\rb", "a \rb", "a \rb"},
-		{"a--x\nb", "a \nb", "a \nb"},
-		{"a/*unfinished", "a ", "a "},
-		{"a/*!50000unfinished", "a ", "a "},
-		{"a/*!50000UNION*/b", "a UNION b", "a UNION b"},
-		{"a/*!UNION*/b", "a UNION b", "a UNION b"},
-		{"a/*+ hint */b", "a b", "a b"},
-		{"a/* /* */ */b", "a  */b", "a b"},
+		{"a/*x*/b", "a     b", "a     b"},
+		{"a--x\rb", "a   \rb", "a   \rb"},
+		{"a--x\nb", "a   \nb", "a   \nb"},
+		{"a/*unfinished", "a            ", "a            "},
+		{"a/*!50000unfinished", "a                  ", "a                  "},
+		{"a/*!50000UNION*/b", "a        UNION  b", "a        UNION  b"},
+		{"a/*!UNION*/b", "a   UNION  b", "a   UNION  b"},
+		{"a/*+ hint */b", "a           b", "a           b"},
+		{"a/* /* */ */b", "a         */b", "a           b"},
 		{"a#x\nb", "a#x\nb", "a#x\nb"},
-		{"'a''/*b*/' --x", "'a''/*b*/'  ", "'a''/*b*/'  "},
+		{"'a''/*b*/' --x", "'a''/*b*/'    ", "'a''/*b*/'    "},
 		{"\"a\"\"/*b*/\"", "\"a\"\"/*b*/\"", "\"a\"\"/*b*/\""},
 		{"`a``--b`", "`a``--b`", "`a``--b`"},
-		{"\xff/*x*/\xfe", "\xff \xfe", "\xff \xfe"},
+		{"\xff/*x*/\xfe", "\xff     \xfe", "\xff     \xfe"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
@@ -42,7 +42,11 @@ func TestNormalizeComments(t *testing.T) {
 				if nested {
 					want = tt.nested
 				}
-				if got, _ := normalizeComments(tt.input, nested); got != want {
+				got, _ := normalizeComments(tt.input, nested)
+				if len(got) != len(tt.input) {
+					t.Errorf("nested=%v: length %d, want %d (offsets must not move)", nested, len(got), len(tt.input))
+				}
+				if got != want {
 					t.Errorf("nested=%v: got %q, want %q", nested, got, want)
 				}
 			}

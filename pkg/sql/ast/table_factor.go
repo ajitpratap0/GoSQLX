@@ -147,10 +147,33 @@ type TableModifiers struct {
 	NotIndexed bool
 	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
 	WithSchema []OpenJSONColumn
+	// InheritStar is the PostgreSQL descendant marker after a table name
+	// (FROM parent *): the table and all its inheritance children.
+	InheritStar bool
+	// ForPath is the SQL Server graph FOR PATH modifier (FROM Person FOR
+	// PATH AS p) that marks a table as a path variable of an arbitrary
+	// length pattern.
+	ForPath bool
+	// QueryPartition is the Oracle query partition clause of a partitioned
+	// outer join, written after the table (and its alias): t1 PARTITION BY
+	// (c) RIGHT OUTER JOIN t2 ON ....
+	QueryPartition []Expression
+	// WithOffset is the BigQuery WITH OFFSET [AS alias] of an UNNEST table
+	// function, which adds a column numbering the array elements from 0.
+	WithOffset *WithOffsetClause
 	// Group is set when the reference is a parenthesized joined table used as
 	// a join operand: a JOIN (b JOIN c ON ...) ON ... or t1 LEFT JOIN (t2, t3)
 	// ON .... The reference has no name, alias or other modifier then.
 	Group *JoinGroup
+}
+
+// WithOffsetClause is the BigQuery WITH OFFSET [AS alias] modifier of an
+// UNNEST table function.
+type WithOffsetClause struct {
+	// Alias is the name of the offset column ("" when it keeps the default,
+	// offset), with the delimiters the source gave it in AliasQuote.
+	Alias      string
+	AliasQuote NameQuote
 }
 
 // PartitionForClause holds the partition key values of an Oracle PARTITION
@@ -288,6 +311,13 @@ func writeTableRefNameSuffix(w textWriter, t *TableReference) {
 // MySQL PARTITION (...), FOR SYSTEM_TIME, Snowflake AT / BEFORE / CHANGES,
 // Oracle SAMPLE and flashback clauses. Each is preceded by a space.
 func writeTableRefPreAlias(w textWriter, t *TableReference, kw func(string) string) {
+	if m := t.Modifiers; m != nil && m.InheritStar {
+		w.WriteString(" *")
+	}
+	if m := t.Modifiers; m != nil && m.ForPath {
+		w.WriteByte(' ')
+		w.WriteString(kw("FOR PATH"))
+	}
 	if m := t.Modifiers; m != nil && len(m.WithSchema) > 0 {
 		writeOpenJSONSchema(w, m.WithSchema, kw)
 	}
@@ -361,6 +391,28 @@ func writeTableRefPostAlias(w textWriter, t *TableReference, kw func(string) str
 		w.WriteByte(' ')
 		w.WriteString(kw("NOT INDEXED"))
 	}
+	if len(m.QueryPartition) > 0 {
+		w.WriteByte(' ')
+		w.WriteString(kw("PARTITION BY"))
+		w.WriteString(" (")
+		for i, e := range m.QueryPartition {
+			if i > 0 {
+				w.WriteString(", ")
+			}
+			w.WriteString(exprSQL(e))
+		}
+		w.WriteByte(')')
+	}
+	if o := m.WithOffset; o != nil {
+		w.WriteByte(' ')
+		w.WriteString(kw("WITH OFFSET"))
+		if o.Alias != "" {
+			w.WriteByte(' ')
+			w.WriteString(kw("AS"))
+			w.WriteByte(' ')
+			w.WriteString(QuoteNameWith(o.Alias, o.AliasQuote))
+		}
+	}
 }
 
 // TableRefPreAliasSQL returns the table modifiers written between a table
@@ -370,7 +422,8 @@ func writeTableRefPostAlias(w textWriter, t *TableReference, kw func(string) str
 func TableRefPreAliasSQL(t *TableReference, kw func(string) string) string {
 	if t == nil || (t.ForSystemTime == nil && t.TimeTravel == nil && t.flashback() == nil &&
 		(t.tableSample() == nil || t.tableSample().AfterAlias) &&
-		(t.Modifiers == nil || (len(t.Modifiers.Partitions) == 0 && t.Modifiers.PartitionFor == nil && len(t.Modifiers.WithSchema) == 0))) {
+		(t.Modifiers == nil || (len(t.Modifiers.Partitions) == 0 && t.Modifiers.PartitionFor == nil && len(t.Modifiers.WithSchema) == 0 &&
+			!t.Modifiers.InheritStar && !t.Modifiers.ForPath))) {
 		return ""
 	}
 	if kw == nil {
@@ -386,7 +439,7 @@ func TableRefPreAliasSQL(t *TableReference, kw func(string) string) string {
 // space; see TableRefPreAliasSQL.
 func TableRefPostAliasSQL(t *TableReference, kw func(string) string) string {
 	if t == nil || (!t.Final && (t.tableSample() == nil || !t.tableSample().AfterAlias) &&
-		(t.Modifiers == nil || (t.Modifiers.Sample == nil && len(t.Modifiers.IndexHints) == 0 && t.Modifiers.IndexedBy == "" && !t.Modifiers.NotIndexed))) {
+		(t.Modifiers == nil || (t.Modifiers.Sample == nil && len(t.Modifiers.IndexHints) == 0 && t.Modifiers.IndexedBy == "" && !t.Modifiers.NotIndexed && len(t.Modifiers.QueryPartition) == 0 && t.Modifiers.WithOffset == nil))) {
 		return ""
 	}
 	if kw == nil {
@@ -429,29 +482,29 @@ func writeForSystemTime(w textWriter, c *ForSystemTimeClause, kw func(string) st
 	case SystemTimeAsOf:
 		w.WriteString(kw("AS OF"))
 		w.WriteByte(' ')
-		w.WriteString(exprSQL(c.Point))
+		w.WriteString(temporalPointSQL(c.PointTransaction, c.Point, kw))
 	case SystemTimeBetween:
 		w.WriteString(kw("BETWEEN"))
 		w.WriteByte(' ')
-		w.WriteString(exprSQL(c.Start))
+		w.WriteString(temporalPointSQL(c.StartTransaction, c.Start, kw))
 		w.WriteByte(' ')
 		w.WriteString(kw("AND"))
 		w.WriteByte(' ')
-		w.WriteString(exprSQL(c.End))
+		w.WriteString(temporalPointSQL(c.EndTransaction, c.End, kw))
 	case SystemTimeFromTo:
 		w.WriteString(kw("FROM"))
 		w.WriteByte(' ')
-		w.WriteString(exprSQL(c.Start))
+		w.WriteString(temporalPointSQL(c.StartTransaction, c.Start, kw))
 		w.WriteByte(' ')
 		w.WriteString(kw("TO"))
 		w.WriteByte(' ')
-		w.WriteString(exprSQL(c.End))
+		w.WriteString(temporalPointSQL(c.EndTransaction, c.End, kw))
 	case SystemTimeContainedIn:
 		w.WriteString(kw("CONTAINED IN"))
 		w.WriteString(" (")
-		w.WriteString(exprSQL(c.Start))
+		w.WriteString(temporalPointSQL(c.StartTransaction, c.Start, kw))
 		w.WriteString(", ")
-		w.WriteString(exprSQL(c.End))
+		w.WriteString(temporalPointSQL(c.EndTransaction, c.End, kw))
 		w.WriteByte(')')
 	case SystemTimeAll:
 		w.WriteString(kw("ALL"))

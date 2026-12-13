@@ -330,8 +330,13 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 		"Sample": func(m *ast.TableModifiers) {
 			m.Sample = &ast.SampleClause{Size: &ast.LiteralValue{Value: "0.5", Type: "float"}}
 		},
-		"Flashback":  func(m *ast.TableModifiers) { m.Flashback = &ast.FlashbackClause{Kind: "SCN", Point: num("9")} },
-		"DBLink":     func(m *ast.TableModifiers) { m.DBLink = "lnk" },
+		"Flashback":   func(m *ast.TableModifiers) { m.Flashback = &ast.FlashbackClause{Kind: "SCN", Point: num("9")} },
+		"DBLink":      func(m *ast.TableModifiers) { m.DBLink = "lnk" },
+		"InheritStar": func(m *ast.TableModifiers) { m.InheritStar = true },
+		"ForPath":     func(m *ast.TableModifiers) { m.ForPath = true },
+		"QueryPartition": func(m *ast.TableModifiers) {
+			m.QueryPartition = []ast.Expression{&ast.Identifier{Name: "c"}}
+		},
 		"Partitions": func(m *ast.TableModifiers) { m.Partitions = []string{"p0"} },
 		"IndexHints": func(m *ast.TableModifiers) {
 			m.IndexHints = []ast.IndexHint{{Action: "FORCE", Keyword: "INDEX", Names: []string{"ix"}}}
@@ -344,6 +349,7 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 		"Group": func(m *ast.TableModifiers) {
 			m.Group = &ast.JoinGroup{Tables: []ast.TableReference{{Name: "u"}, {Name: "v"}}}
 		},
+		"WithOffset": func(m *ast.TableModifiers) { m.WithOffset = &ast.WithOffsetClause{Alias: "o"} },
 		"WithSchema": func(m *ast.TableModifiers) {
 			m.WithSchema = []ast.OpenJSONColumn{{Name: "id", Type: "INT", Path: "$.id"}}
 		},

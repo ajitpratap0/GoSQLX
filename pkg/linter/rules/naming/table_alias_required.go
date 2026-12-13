@@ -62,7 +62,7 @@ func (r *TableAliasRequiredRule) Check(ctx *linter.Context) ([]linter.Violation,
 					RuleName:   r.Name(),
 					Severity:   r.Severity(),
 					Message:    "Table '" + ref.Name + "' has no alias in a multi-table query",
-					Location:   sel.Pos,
+					Location:   linter.FirstLocation(sel.Pos),
 					Suggestion: "Add an alias: FROM " + ref.Name + " AS " + abbreviate(ref.Name),
 				})
 			}
@@ -75,7 +75,7 @@ func (r *TableAliasRequiredRule) Check(ctx *linter.Context) ([]linter.Violation,
 					RuleName:   r.Name(),
 					Severity:   r.Severity(),
 					Message:    "Table '" + join.Right.Name + "' has no alias in a JOIN",
-					Location:   join.Pos,
+					Location:   linter.FirstLocation(join.Pos, sel.Pos),
 					Suggestion: "Add an alias: JOIN " + join.Right.Name + " AS " + abbreviate(join.Right.Name),
 				})
 			}

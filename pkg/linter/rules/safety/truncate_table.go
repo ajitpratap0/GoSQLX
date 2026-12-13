@@ -18,7 +18,6 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
-	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
@@ -60,7 +59,7 @@ func (r *TruncateTableRule) Check(ctx *linter.Context) ([]linter.Violation, erro
 			RuleName:   r.Name(),
 			Severity:   r.Severity(),
 			Message:    "TRUNCATE TABLE " + tableName + " is irreversible and bypasses triggers",
-			Location:   models.Location{Line: 1, Column: 1},
+			Location:   linter.FirstLocation(trunc.Pos),
 			Suggestion: "Prefer DELETE FROM " + tableName + " WHERE ... for reversible partial deletes, or ensure TRUNCATE is intentional in migration scripts",
 		})
 	}

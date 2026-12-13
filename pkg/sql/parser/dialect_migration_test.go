@@ -133,8 +133,9 @@ func TestMigration_Qualify_BigQueryAccepts(t *testing.T) {
 func TestMigration_Qualify_CapabilityIsolation(t *testing.T) {
 	t.Parallel()
 	want := map[dialect.Dialect]bool{
-		dialect.Snowflake: true,
-		dialect.BigQuery:  true,
+		dialect.Snowflake:  true,
+		dialect.BigQuery:   true,
+		dialect.ClickHouse: true,
 	}
 	for _, d := range []dialect.Dialect{
 		dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,
@@ -166,7 +167,7 @@ func TestMigration_IsQualifyKeyword_Snowflake(t *testing.T) {
 		{string(keywords.DialectBigQuery), true},
 		{string(keywords.DialectPostgreSQL), false},
 		{string(keywords.DialectMySQL), false},
-		{string(keywords.DialectClickHouse), false},
+		{string(keywords.DialectClickHouse), true},
 		{"", false}, // Unknown dialect: no QUALIFY
 	}
 	for _, tc := range cases {

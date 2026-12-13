@@ -53,6 +53,7 @@ func freshLint(t *testing.T, sql, filename string, d keywords.SQLDialect, rules 
 	if err != nil {
 		t.Fatal(err)
 	}
+	tkz.KeepExecutableComments(true)
 	var opts []parser.ParserOption
 	if d != "" && d != keywords.DialectUnknown {
 		opts = append(opts, parser.WithDialect(string(d)))
@@ -75,6 +76,9 @@ func freshLint(t *testing.T, sql, filename string, d keywords.SQLDialect, rules 
 		}
 	}
 	for _, rule := range rules {
+		if da, ok := rule.(linter.DialectAware); ok {
+			rule = da.WithDialect(d) // what Linter.SetDialect does
+		}
 		v, err := rule.Check(ctx)
 		if err != nil {
 			r.Error = fmt.Errorf("rule %s failed: %w", rule.ID(), err)

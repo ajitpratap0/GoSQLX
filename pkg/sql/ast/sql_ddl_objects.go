@@ -143,6 +143,11 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	}
 	writeQualifiedNameQ(buf, c.Name, st.nq(c.NameQuote))
 	writeOnCluster(buf, c.OnCluster, st)
+	if len(c.AsColumns) > 0 && (c.AsQuery != nil || c.AsTableKeyword) {
+		buf.WriteString(" (")
+		writeColumnNameListQ(buf, c.AsColumns, st.nqList(c.AsColumnQuotes, len(c.AsColumns)))
+		buf.WriteByte(')')
+	}
 	switch {
 	case c.Like != "":
 		buf.WriteByte(' ')
@@ -170,7 +175,11 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		writePartitionBound(buf, c.PartitionBound, st)
 	case c.AsTable != "":
 		buf.WriteByte(' ')
-		st.writeKw(buf, "AS ")
+		if c.AsTableKeyword {
+			st.writeKw(buf, "AS TABLE ")
+		} else {
+			st.writeKw(buf, "AS ")
+		}
 		writeQualifiedNameQ(buf, c.AsTable, st.nq(c.SourceQuote))
 	}
 }
@@ -245,6 +254,10 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		buf.WriteByte(' ')
 		st.writeKw(buf, "WITH SYSTEM VERSIONING")
 	}
+	if k := keywordOneOf(c.GraphKind, []string{"NODE", "EDGE"}); k != "" {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "AS "+k)
+	}
 	split := c.OptionsBeforePartition
 	if split > len(c.Options) || c.PartitionBy == nil {
 		split = len(c.Options)
@@ -260,6 +273,9 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		st.writeKw(buf, "WITHOUT ROWID")
 	}
 	writeEngineClauses(buf, c.Engine, st)
+	if c.AsTableKeyword {
+		writeWithData(buf, c.WithData, st)
+	}
 	if c.AsQuery != nil {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "AS")
@@ -304,7 +320,7 @@ func writeTableOptions(buf *bytes.Buffer, opts []TableOption, st DDLStyle) {
 	for i := range opts {
 		o := &opts[i]
 		name := TableOptionNameText(o.Name)
-		if name == "" {
+		if name == "" || !optionRenderable(o) {
 			continue
 		}
 		if isSQLiteTableOption(prev) && isSQLiteTableOption(name) {
@@ -343,10 +359,90 @@ func isOptionWords(s string) bool {
 	return true
 }
 
+// optionRenderable reports whether o can be written: a TableOptionText
+// option needs clause text that RawClauseIsSafe accepts, an option list
+// entry's Group needs the same.
+func optionRenderable(o *TableOption) bool { return OptionRenderable(o) }
+
+// OptionRenderable reports whether o can be written back without losing
+// text. The parser rejects an option that fails this check so a parsed
+// statement is never formatted with a clause silently dropped.
+func OptionRenderable(o *TableOption) bool {
+	switch o.Form {
+	case TableOptionText:
+		return RawClauseIsSafe(o.Value)
+	case TableOptionList:
+		for i := range o.Sub {
+			if o.Sub[i].Group != "" && !RawClauseIsSafe(o.Sub[i].Group) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// RawClauseIsSafe reports whether s can be written verbatim as the argument
+// text of a table or index option: it is not empty, its string literals and
+// delimited names are closed, its parentheses balance, and it holds no
+// statement separator or comment opener outside a literal. The parser builds
+// such text from tokens; a hand-built node with other text is not written.
+func RawClauseIsSafe(s string) bool {
+	if strings.TrimSpace(s) == "" {
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\'', '"', '`':
+			j := i + 1
+			for ; j < len(s); j++ {
+				if s[j] == c {
+					if j+1 < len(s) && s[j+1] == c {
+						j++
+						continue
+					}
+					break
+				}
+			}
+			if j >= len(s) {
+				return false
+			}
+			i = j
+		case '[':
+			j := strings.IndexByte(s[i:], ']')
+			if j < 0 {
+				return false
+			}
+			i += j
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		case ';', '\\', '#':
+			return false
+		case '-':
+			if i+1 < len(s) && s[i+1] == '-' {
+				return false
+			}
+		case '/':
+			if i+1 < len(s) && s[i+1] == '*' {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
 func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyle) {
 	buf.WriteString(name)
 	switch o.Form {
 	case TableOptionFlag:
+	case TableOptionText:
+		buf.WriteByte(' ')
+		buf.WriteString(o.Value)
 	case TableOptionArgs:
 		buf.WriteString(" (")
 		st.writeExprList(buf, o.Args)
@@ -367,6 +463,10 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 			if sub.HasValue {
 				buf.WriteString(" = ")
 				writeOptionValueKind(buf, sub.Value, sub.ValueKind)
+			}
+			if sub.Group != "" {
+				buf.WriteByte(' ')
+				buf.WriteString(sub.Group)
 			}
 		}
 		buf.WriteByte(')')
@@ -411,9 +511,19 @@ func isDecimalDigits(s string) bool {
 }
 
 func writePartitionBy(buf *bytes.Buffer, pb *PartitionBy, st DDLStyle) {
+	writePartitionByClause(buf, pb, st, false)
+}
+
+// writePartitionByClause writes PARTITION BY ... [PARTITIONS n], or for a
+// sub is SUBPARTITION BY ... [SUBPARTITIONS n] followed by nothing further.
+func writePartitionByClause(buf *bytes.Buffer, pb *PartitionBy, st DDLStyle, sub bool) {
 	typ := strings.ToUpper(PartitionByText(pb.Type))
 	buf.WriteByte(' ')
-	st.writeKw(buf, "PARTITION BY")
+	if sub {
+		st.writeKw(buf, "SUBPARTITION BY")
+	} else {
+		st.writeKw(buf, "PARTITION BY")
+	}
 	if pb.Linear && (typ == "HASH" || typ == "KEY") {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "LINEAR")
@@ -445,8 +555,15 @@ func writePartitionBy(buf *bytes.Buffer, pb *PartitionBy, st DDLStyle) {
 	}
 	if pb.Partitions != nil {
 		buf.WriteByte(' ')
-		st.writeKw(buf, "PARTITIONS ")
+		if sub {
+			st.writeKw(buf, "SUBPARTITIONS ")
+		} else {
+			st.writeKw(buf, "PARTITIONS ")
+		}
 		st.writeExpr(buf, pb.Partitions)
+	}
+	if !sub && pb.Sub != nil {
+		writePartitionByClause(buf, pb.Sub, st, true)
 	}
 }
 
@@ -469,7 +586,13 @@ func writePartitionDefinitions(buf *bytes.Buffer, defs []PartitionDefinition, st
 var partitionDefTypes = []string{"LESS THAN", "IN", "FROM TO", "VALUES", "HISTORY", "CURRENT"}
 
 func writePartitionDefinition(buf *bytes.Buffer, d *PartitionDefinition, st DDLStyle) {
-	st.writeKw(buf, "PARTITION ")
+	writePartitionDefinitionKw(buf, d, st, "PARTITION ")
+}
+
+// writePartitionDefinitionKw writes one partition definition; kw is
+// "PARTITION " or, for a subpartition, "SUBPARTITION ".
+func writePartitionDefinitionKw(buf *bytes.Buffer, d *PartitionDefinition, st DDLStyle, kw string) {
+	st.writeKw(buf, kw)
 	writeTableAliasQ(buf, d.Name, st.nq(d.NameQuote))
 	switch typ := strings.ToUpper(keywordOneOf(d.Type, partitionDefTypes)); typ {
 	case "LESS THAN":
@@ -504,6 +627,16 @@ func writePartitionDefinition(buf *bytes.Buffer, d *PartitionDefinition, st DDLS
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TABLESPACE ")
 		writeColumnName(buf, d.Tablespace)
+	}
+	if kw == "PARTITION " && len(d.SubPartitions) > 0 {
+		buf.WriteString(" (")
+		for i := range d.SubPartitions {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			writePartitionDefinitionKw(buf, &d.SubPartitions[i], st, "SUBPARTITION ")
+		}
+		buf.WriteByte(')')
 	}
 }
 
@@ -645,14 +778,17 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 		}
 	}
 
-	buf.WriteString(" (")
-	for i := range c.Columns {
-		if i > 0 {
-			buf.WriteString(", ")
+	// A columnstore index may omit the column list.
+	if len(c.Columns) > 0 || !strings.HasSuffix(strings.ToUpper(IndexKindText(c.Kind)), "COLUMNSTORE") {
+		buf.WriteString(" (")
+		for i := range c.Columns {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			writeIndexColumn(buf, &c.Columns[i], st)
 		}
-		writeIndexColumn(buf, &c.Columns[i], st)
+		buf.WriteByte(')')
 	}
-	buf.WriteByte(')')
 
 	if len(c.Include) > 0 {
 		buf.WriteByte(' ')
@@ -664,19 +800,49 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 	if split > len(c.Options) || c.Where == nil {
 		split = len(c.Options)
 	}
-	writeIndexOptions(buf, c.Options[:split], st)
+	// The partitioning clause follows the option (LOCAL, GLOBAL) that
+	// introduces it, which may lie on either side of the WHERE predicate.
+	part := c.OptionsBeforePartitioning
+	if part > len(c.Options) || (c.Partitioning == nil && len(c.PartitionDefs) == 0) {
+		part = -1
+	}
+	first, rest := c.Options[:split], c.Options[split:]
+	if part >= 0 && part <= split {
+		writeIndexOptions(buf, first[:part], st)
+		writeIndexPartitions(buf, c, st)
+		writeIndexOptions(buf, first[part:], st)
+		part = -1
+	} else {
+		writeIndexOptions(buf, first, st)
+	}
 	if c.Where != nil {
 		buf.WriteString(st.sep())
 		st.writeKw(buf, "WHERE ")
 		st.writeExpr(buf, c.Where)
 	}
-	writeIndexOptions(buf, c.Options[split:], st)
+	if part >= 0 {
+		part -= split
+		writeIndexOptions(buf, rest[:part], st)
+		writeIndexPartitions(buf, c, st)
+		writeIndexOptions(buf, rest[part:], st)
+		return
+	}
+	writeIndexOptions(buf, rest, st)
+}
+
+// writeIndexPartitions writes the Oracle GLOBAL PARTITION BY clause or LOCAL
+// partition list of an index.
+func writeIndexPartitions(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
+	if c.Partitioning != nil {
+		writePartitionBy(buf, c.Partitioning, st)
+	}
+	writePartitionDefinitions(buf, c.PartitionDefs, st)
 }
 
 func writeIndexOptions(buf *bytes.Buffer, opts []TableOption, st DDLStyle) {
 	for i := range opts {
 		name := TableOptionNameText(opts[i].Name)
-		if name == "" {
+		if name == "" || !optionRenderable(&opts[i]) {
 			continue
 		}
 		buf.WriteByte(' ')
@@ -751,21 +917,62 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 		writeNameListQ(buf, c.Columns, st.nqList(c.ColumnQuotes, len(c.Columns)))
 		buf.WriteByte(')')
 	}
+	writeViewAttributes(buf, c.Attributes, st)
+	writeTableOptions(buf, c.Options, st)
 	buf.WriteByte(' ')
 	st.writeKw(buf, "AS")
 	buf.WriteString(st.sep())
 	st.writeStmt(buf, c.Query)
+	opt := ViewWithOptionText(c.WithOption)
 	if c.ReadOnly {
 		buf.WriteString(st.sep())
 		st.writeKw(buf, "WITH READ ONLY")
+		if opt == "" {
+			writeViewConstraint(buf, c, st)
+		}
 	}
 	// WithOption is CHECK OPTION, CASCADED or LOCAL CHECK OPTION; anything
 	// else can only come from a hand-built AST and is dropped.
-	if opt := ViewWithOptionText(c.WithOption); opt != "" {
+	if opt != "" {
 		buf.WriteString(st.sep())
 		st.writeKw(buf, "WITH ")
 		st.writeKw(buf, opt)
+		writeViewConstraint(buf, c, st)
 	}
+	if c.NoSchemaBinding {
+		buf.WriteString(st.sep())
+		st.writeKw(buf, "WITH NO SCHEMA BINDING")
+	}
+}
+
+// writeViewAttributes writes WITH a, b for the SQL Server view attributes;
+// an unknown attribute can only come from a hand-built AST and is dropped.
+func writeViewAttributes(buf *bytes.Buffer, attrs []string, st DDLStyle) {
+	n := 0
+	for _, a := range attrs {
+		if a = ViewAttributeText(a); a == "" {
+			continue
+		}
+		if n == 0 {
+			buf.WriteByte(' ')
+			st.writeKw(buf, "WITH ")
+		} else {
+			buf.WriteString(", ")
+		}
+		st.writeKw(buf, a)
+		n++
+	}
+}
+
+// writeViewConstraint writes the Oracle CONSTRAINT name that follows WITH
+// READ ONLY and WITH CHECK OPTION.
+func writeViewConstraint(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
+	if c.ConstraintName == "" {
+		return
+	}
+	buf.WriteByte(' ')
+	st.writeKw(buf, "CONSTRAINT ")
+	writeQualifiedNameQ(buf, c.ConstraintName, st.nq(c.ConstraintQuote))
 }
 
 // CreateMaterializedViewSQL renders a CREATE MATERIALIZED VIEW statement in
@@ -813,6 +1020,7 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 		st.writeKw(buf, "TABLESPACE ")
 		writeColumnName(buf, c.Tablespace)
 	}
+	writeTableOptions(buf, c.Options, st)
 	writeTableOptions(buf, c.EngineOptions, st)
 	writeEngineClauses(buf, c.Engine, st)
 	if c.Populate {
@@ -822,6 +1030,16 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 	if r := KeywordWordsText(c.Refresh); r != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, r)
+	}
+	if c.RefreshStart != nil {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "START WITH ")
+		st.writeExpr(buf, c.RefreshStart)
+	}
+	if c.RefreshNext != nil {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "NEXT ")
+		st.writeExpr(buf, c.RefreshNext)
 	}
 	buf.WriteByte(' ')
 	st.writeKw(buf, "AS")
@@ -884,7 +1102,23 @@ func TruncateSQL(t *TruncateStatement, st DDLStyle) string {
 
 func writeTruncate(buf *bytes.Buffer, t *TruncateStatement, st DDLStyle) {
 	st.writeKw(buf, "TRUNCATE TABLE ")
-	writeQualifiedNameListQ(buf, t.Tables, st.nqList(t.TableQuotes, len(t.Tables)))
+	if t.IfExists {
+		st.writeKw(buf, "IF EXISTS ")
+	}
+	quotes := st.nqList(t.TableQuotes, len(t.Tables))
+	if len(t.Only) == 0 {
+		writeQualifiedNameListQ(buf, t.Tables, quotes)
+	} else {
+		for i, name := range t.Tables {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			if i < len(t.Only) && t.Only[i] {
+				st.writeKw(buf, "ONLY ")
+			}
+			writeQualifiedNameQ(buf, name, nameQuoteAt(quotes, i))
+		}
+	}
 	if t.RestartIdentity {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "RESTART IDENTITY")
@@ -899,5 +1133,133 @@ func writeTruncate(buf *bytes.Buffer, t *TruncateStatement, st DDLStyle) {
 	if s := TruncateStorageText(t.Storage); s != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, s)
+	}
+}
+
+// CreateSequenceSQL renders a CREATE SEQUENCE statement in the given style.
+func CreateSequenceSQL(s *CreateSequenceStatement, st DDLStyle) string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	st.writeKw(buf, "CREATE")
+	if s.OrReplace {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "OR REPLACE")
+	}
+	if s.Temporary {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "TEMPORARY")
+	}
+	buf.WriteByte(' ')
+	st.writeKw(buf, "SEQUENCE")
+	if s.IfNotExists {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "IF NOT EXISTS")
+	}
+	writeSequenceName(buf, s.Name, st)
+	writeSequenceOptions(buf, s.Options, st)
+	writeTableOptions(buf, s.TableOptions, st)
+	return buf.String()
+}
+
+// DropSequenceSQL renders a DROP SEQUENCE statement in the given style.
+func DropSequenceSQL(s *DropSequenceStatement, st DDLStyle) string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	st.writeKw(buf, "DROP SEQUENCE")
+	if s.IfExists {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "IF EXISTS")
+	}
+	writeSequenceName(buf, s.Name, st)
+	for _, n := range s.MoreNames {
+		if n == nil || n.Name == "" {
+			continue
+		}
+		buf.WriteByte(',')
+		writeSequenceName(buf, n, st)
+	}
+	return buf.String()
+}
+
+// AlterSequenceSQL renders an ALTER SEQUENCE statement in the given style.
+func AlterSequenceSQL(s *AlterSequenceStatement, st DDLStyle) string {
+	if s == nil {
+		return ""
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	st.writeKw(buf, "ALTER SEQUENCE")
+	if s.IfExists {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "IF EXISTS")
+	}
+	writeSequenceName(buf, s.Name, st)
+	writeSequenceOptions(buf, s.Options, st)
+	return buf.String()
+}
+
+// writeSequenceName writes a space and the sequence name; nothing for a
+// missing name.
+func writeSequenceName(buf *bytes.Buffer, name *Identifier, st DDLStyle) {
+	if name == nil || name.Name == "" {
+		return
+	}
+	buf.WriteByte(' ')
+	writeQualifiedNameQ(buf, name.Name, st.nq(name.Quotes))
+}
+
+// writeSequenceOptions writes the options of CREATE / ALTER SEQUENCE, each
+// with a leading space. A sign stays attached to its number (START WITH -1).
+func writeSequenceOptions(buf *bytes.Buffer, opts SequenceOptions, st DDLStyle) {
+	opt := func(kw string, v *LiteralValue) {
+		buf.WriteByte(' ')
+		st.writeKw(buf, kw)
+		buf.WriteByte(' ')
+		buf.WriteString(v.TokenLiteral())
+	}
+	flag := func(kw string) {
+		buf.WriteByte(' ')
+		st.writeKw(buf, kw)
+	}
+	if opts.DataType != "" {
+		flag("AS " + opts.DataType)
+	}
+	if opts.StartWith != nil {
+		opt("START WITH", opts.StartWith)
+	}
+	if opts.IncrementBy != nil {
+		opt("INCREMENT BY", opts.IncrementBy)
+	}
+	if opts.MinValue != nil {
+		opt("MINVALUE", opts.MinValue)
+	} else if opts.NoMinValue {
+		flag("NO MINVALUE")
+	}
+	if opts.MaxValue != nil {
+		opt("MAXVALUE", opts.MaxValue)
+	} else if opts.NoMaxValue {
+		flag("NO MAXVALUE")
+	}
+	if opts.Cache != nil {
+		opt("CACHE", opts.Cache)
+	} else if opts.NoCache {
+		flag("NOCACHE")
+	}
+	switch opts.CycleMode {
+	case CycleBehavior:
+		flag("CYCLE")
+	case NoCycleBehavior:
+		flag("NOCYCLE")
+	}
+	if opts.RestartWith != nil {
+		opt("RESTART WITH", opts.RestartWith)
+	} else if opts.Restart {
+		flag("RESTART")
 	}
 }

@@ -737,14 +737,14 @@ func TestSQLAnalyzer_SecurityScannerIntegration(t *testing.T) {
 			sql:               "SELECT * FROM users WHERE username = 'admin' OR '1'='1'",
 			expectedIssues:    []string{"TAUTOLOGY"},
 			expectedSeverity:  "critical",
-			expectedMinIssues: 2, // TAUTOLOGY (from OR check) + TAUTOLOGY (from direct check)
+			expectedMinIssues: 1, // one TAUTOLOGY: the same condition is no longer reported twice
 		},
 		{
 			name:              "Tautology detection - numeric equality",
 			sql:               "SELECT * FROM users WHERE id = 1 OR 1=1",
 			expectedIssues:    []string{"TAUTOLOGY"},
 			expectedSeverity:  "critical",
-			expectedMinIssues: 2,
+			expectedMinIssues: 1,
 		},
 		{
 			name:              "Time-based injection - SLEEP function",

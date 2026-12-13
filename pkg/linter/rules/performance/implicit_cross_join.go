@@ -65,7 +65,7 @@ func (r *ImplicitCrossJoinRule) Check(ctx *linter.Context) ([]linter.Violation, 
 					RuleName:   r.Name(),
 					Severity:   r.Severity(),
 					Message:    "Comma-separated tables in FROM clause create an implicit cross join",
-					Location:   sel.Pos,
+					Location:   linter.FirstLocation(sel.Pos),
 					Suggestion: "Use explicit JOIN syntax with an ON condition instead of comma-separated tables",
 				})
 			}

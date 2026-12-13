@@ -344,6 +344,12 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 			}
 			return r.rewritePower(x)
 		}
+		// PostgreSQL <=> is pgvector's cosine distance; MySQL, MariaDB and
+		// ClickHouse read <=> as NULL-safe equality, and no other target
+		// has it, so it cannot be carried over.
+		if x.Operator == "<=>" && r.from == "postgresql" && r.to != "postgresql" && r.to != "" {
+			return nil, fmt.Errorf("the PostgreSQL distance operator <=> has no equivalent in %s", r.target())
+		}
 		if form, _ := binaryTargetForm(x.Operator, x.PipesOr, x.Lambda, r.to); form == formConcat {
 			return r.rewriteConcat(x), nil
 		}
@@ -358,6 +364,11 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 			return nil, nil
 		}
 		return r.rewritePGPrefix(x)
+	case *TypedLiteral, *IntervalExpression, *FieldAccessExpression, *StaticMemberExpression,
+		*AtTimeZoneExpression, *NextValueForExpression, *FunctionCall:
+		if r.from != r.to {
+			return nil, r.checkEngineForm(e)
+		}
 	case *LiteralValue:
 		if x != nil && r.from == "sqlserver" && r.to != r.from && isMoneyLiteral(x) {
 			return nil, fmt.Errorf("the SQL Server money literal %v has no equivalent in %s", x.Value, r.target())
@@ -365,6 +376,10 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 	case *UnicodeEscapeExpression:
 		if x != nil && r.to != "postgresql" && (r.from == "" || r.from != r.to) {
 			return nil, fmt.Errorf("the PostgreSQL Unicode escape syntax U& has no equivalent in %s", r.target())
+		}
+	case *ODBCEscape:
+		if x != nil && r.to != "mysql" && r.to != "mariadb" {
+			return nil, fmt.Errorf("the ODBC escape sequence {%s ...} has no equivalent in %s", x.Kind, r.target())
 		}
 	case *ObjectLiteral:
 		if x != nil && r.to != "snowflake" {

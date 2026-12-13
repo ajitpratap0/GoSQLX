@@ -34,6 +34,10 @@ func TestTranspile_IdentifierDelimiters(t *testing.T) {
 		in       string
 		want     string
 	}{
+		{"mysql bare reserved alias to oracle", keywords.DialectMySQL, keywords.DialectOracle,
+			"SELECT 1 AS share FROM t", `SELECT 1 AS "share" FROM t`},
+		{"snowflake bare reserved alias to oracle", keywords.DialectSnowflake, keywords.DialectOracle,
+			"SELECT 1 AS share FROM t", `SELECT 1 AS "share" FROM t`},
 		{"mysql to pg column", keywords.DialectMySQL, keywords.DialectPostgreSQL,
 			"SELECT `my col` FROM t", `SELECT "my col" FROM t`},
 		{"sqlserver to pg", keywords.DialectSQLServer, keywords.DialectPostgreSQL,

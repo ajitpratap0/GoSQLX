@@ -41,7 +41,7 @@ func TestScanWalkerReleaseInvariant(t *testing.T) {
 			tree := scanWalkerTestTree(t, tc.sql, keywords.DialectClickHouse)
 			s := NewScanner()
 			r := &ScanResult{Findings: make([]Finding, 0)}
-			w := acquireScanWalker(s, r)
+			w := acquireScanWalker(s, r, nil)
 			if err := ast.Walk(w, tree); err != nil {
 				t.Fatal(err)
 			}
@@ -71,7 +71,7 @@ func TestScanWalkerDropsOversized(t *testing.T) {
 	}{{5000, false}, {16, true}} {
 		t.Run(fmt.Sprint(tc.terms), func(t *testing.T) {
 			tree := scanWalkerTestTree(t, scanWalkerChain(tc.terms), keywords.DialectPostgreSQL)
-			w := acquireScanWalker(NewScanner(), &ScanResult{})
+			w := acquireScanWalker(NewScanner(), &ScanResult{}, nil)
 			if err := ast.Walk(w, tree); err != nil {
 				t.Fatal(err)
 			}
@@ -85,7 +85,7 @@ func TestScanWalkerDropsOversized(t *testing.T) {
 
 func TestScanWalkerAcquireState(t *testing.T) {
 	s, r := NewScanner(), &ScanResult{}
-	w := acquireScanWalker(s, r)
+	w := acquireScanWalker(s, r, nil)
 	if w.s != s || w.result != r || len(w.ancestors) != 0 {
 		t.Errorf("acquire did not reset state: scanner=%p result=%p len=%d", w.s, w.result, len(w.ancestors))
 	}
@@ -98,7 +98,7 @@ func TestScanWalkerResetClearsDirtyState(t *testing.T) {
 		ancestors: []ast.Node{&ast.SetOperation{}, &ast.JoinClause{}, &ast.SetOperation{}},
 	}
 	s, r := NewScanner(), &ScanResult{}
-	w.reset(s, r)
+	w.reset(s, r, nil)
 	if len(w.ancestors) != 0 || w.s != s || w.result != r {
 		t.Errorf("reset did not replace state: len=%d scanner=%p result=%p", len(w.ancestors), w.s, w.result)
 	}

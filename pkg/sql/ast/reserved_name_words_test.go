@@ -21,7 +21,35 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
+
+// bareNameDialects lists the words a dialect does not reserve: the parser takes
+// them as plain names there although other dialects reject them. SQL() still
+// quotes them, which every dialect reads back as the same name.
+var bareNameDialects = map[string][]keywords.SQLDialect{
+	"CURRENT": {keywords.DialectMySQL, keywords.DialectMariaDB},
+	"END":     {keywords.DialectMySQL, keywords.DialectMariaDB},
+	"ROW":     {keywords.DialectMariaDB},
+}
+
+// bareFunctionDialects lists the keywords a dialect calls as functions
+// (ClickHouse like(s, p) and ilike(s, p), Snowflake FILTER(array, lambda)).
+// SQL() writes them quoted, which those dialects accept as the same call.
+var bareFunctionDialects = map[string][]keywords.SQLDialect{
+	"LIKE":   {keywords.DialectClickHouse},
+	"ILIKE":  {keywords.DialectClickHouse},
+	"FILTER": {keywords.DialectSnowflake},
+}
+
+func dialectListed(list []keywords.SQLDialect, d keywords.SQLDialect) bool {
+	for _, x := range list {
+		if x == d {
+			return true
+		}
+	}
+	return false
+}
 
 // TestReservedNameWordsRejectedBare guards the static reserved-name list in
 // quote_names.go: every word must be rejected bare by the parser in every
@@ -57,8 +85,10 @@ func TestReservedNameWordsRejectedBare(t *testing.T) {
 				bare := fmt.Sprintf(f.tmpl, w)
 				if tree, err := gosqlx.ParseWithDialect(bare, d); err == nil {
 					ast.ReleaseAST(tree)
-					t.Errorf("%s/%s: bare %q parsed; remove %s from reservedNameWords", f.name, d, bare, word)
-					continue
+					if !dialectListed(bareNameDialects[word], d) {
+						t.Errorf("%s/%s: bare %q parsed; remove %s from reservedNameWords", f.name, d, bare, word)
+						continue
+					}
 				}
 				quoted := fmt.Sprintf(f.tmpl, `"`+w+`"`)
 				tree, err := gosqlx.ParseWithDialect(quoted, d)
@@ -96,6 +126,9 @@ func TestKeywordFunctionNames(t *testing.T) {
 		w := strings.ToLower(word)
 		parsedAsCall := false
 		for _, d := range quotedRenderDialects {
+			if dialectListed(bareFunctionDialects[word], d) {
+				continue
+			}
 			// As a scalar function in the select list.
 			if tree, err := gosqlx.ParseWithDialect("SELECT "+w+"(1) FROM t", d); err == nil {
 				if sel, ok := tree.Statements[0].(*ast.SelectStatement); ok && len(sel.Columns) == 1 {

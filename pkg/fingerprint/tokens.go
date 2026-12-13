@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/internal/namequote"
+	"github.com/ajitpratap0/GoSQLX/internal/tokhook"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -32,8 +33,15 @@ func putNormalBuffer(b *normalBuffer) {
 func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments, and the token shapes stay
+	// those of the releases that stored fingerprints (see LegacyLexing).
+	tkz.KeepExecutableComments(true)
+	tkz.LegacyLexing(true)
 	if opts.Dialect != "" {
 		tkz.SetDialect(opts.Dialect)
+		// Fingerprints are stored: keep the BigQuery token view they were
+		// computed from (see internal/tokhook).
+		tokhook.SetLegacyBigQueryLexing(tkz, opts.Dialect == keywords.DialectBigQuery)
 	}
 	toks, err := tokscratch.String(tkz, sql)
 	if err != nil {

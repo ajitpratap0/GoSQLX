@@ -46,6 +46,17 @@ type subqueryJoinVisitor struct {
 	inWhere    bool
 }
 
+// violationAt returns the location of a violation raised at pos. When the
+// parser recorded no position, it is left unset here and filled with the
+// enclosing SELECT's position once that SELECT's WHERE has been walked (the
+// visitor does not carry the position, so it stays as small as before).
+func violationAt(pos models.Location) models.Location {
+	if pos.Line > 0 {
+		return linter.FirstLocation(pos)
+	}
+	return models.Location{}
+}
+
 func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	if node == nil {
 		return nil, nil
@@ -60,8 +71,16 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 		nonWhereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: false}
 
 		if sel.Where != nil {
+			first := len(*v.violations)
 			if err := ast.Walk(whereV, sel.Where); err != nil {
 				return nil, err
+			}
+			// Violations of nested SELECTs already have a location; the
+			// unset ones belong to this SELECT.
+			for i := first; i < len(*v.violations); i++ {
+				if loc := &(*v.violations)[i].Location; loc.Line == 0 {
+					*loc = linter.FirstLocation(sel.Pos)
+				}
 			}
 		}
 		if sel.With != nil {
@@ -99,13 +118,13 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	}
 
 	// Check for EXISTS (subquery) in WHERE
-	if _, ok := node.(*ast.ExistsExpression); ok {
+	if exists, ok := node.(*ast.ExistsExpression); ok {
 		*v.violations = append(*v.violations, linter.Violation{
 			Rule:       v.rule.ID(),
 			RuleName:   v.rule.Name(),
 			Severity:   v.rule.Severity(),
 			Message:    "EXISTS subquery in WHERE may be rewritable as an INNER JOIN",
-			Location:   models.Location{Line: 1, Column: 1},
+			Location:   violationAt(exists.Pos),
 			Suggestion: "Consider rewriting EXISTS (...) as an INNER JOIN or LEFT JOIN ... IS NULL for better readability",
 		})
 	}
@@ -118,7 +137,7 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 				RuleName:   v.rule.Name(),
 				Severity:   v.rule.Severity(),
 				Message:    "IN (subquery) in WHERE may be rewritable as an INNER JOIN",
-				Location:   inExpr.Pos,
+				Location:   violationAt(inExpr.Pos),
 				Suggestion: "Consider rewriting col IN (SELECT ...) as an INNER JOIN for better performance",
 			})
 		}

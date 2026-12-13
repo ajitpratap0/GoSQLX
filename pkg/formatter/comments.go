@@ -31,7 +31,7 @@ import (
 // ErrUnplaceableComment is returned by JoinWithComments for a comment that
 // carries meaning to the database (an optimizer hint such as /*+ FULL(t) */ or
 // a MySQL executable comment such as /*!40101 ... */) and cannot be put back
-// where it was. Writing such a comment elsewhere, or dropping it, would change
+// where it was (see JoinWithComments for the positions that are kept). Writing such a comment elsewhere, or dropping it, would change
 // what the statement does, so the caller must leave the input unformatted.
 var ErrUnplaceableComment = errors.New("formatter: cannot preserve comment")
 
@@ -60,6 +60,19 @@ type CommentLayout struct {
 	// and statements without a ';' between them (T-SQL) are told apart. When
 	// it is nil, statements are found by splitting the tokens at ';'.
 	Starts []models.Location
+	// Verbatim marks, per rendered statement, the statements the renderer
+	// writes as their source tokens joined by single spaces (UtilityStatement:
+	// procedure and function bodies, PL/SQL blocks, DECLARE, ...), as
+	// VerbatimStatements returns them. Their inner comments, hints included,
+	// are written back at the source line layout instead of being moved. nil
+	// or a different length than the statements disables it.
+	Verbatim []bool
+	// Terminated marks, per rendered statement, the statements that end with
+	// ";" even when they are the last one (Oracle PL/SQL units), as
+	// TerminatedStatements returns them. The ";" is written after the last
+	// statement when it is marked and its text does not end with one. nil or
+	// a different length than the statements disables it.
+	Terminated []bool
 }
 
 // JoinWithComments joins already-rendered statements and puts the comments of
@@ -76,19 +89,36 @@ type CommentLayout struct {
 //   - A comment between two statements goes in front of the next statement,
 //     except one that follows the previous statement on the same line, which
 //     stays after it (SELECT 1; -- done).
-//   - A comment inside a statement is moved in front of that statement, in
-//     source order. The renderer lays statements out afresh, so there is no
-//     position inside them to return to.
+//   - A comment inside a statement stays next to the token it was written
+//     against: a line comment that ends a source line stays after the token
+//     before it, any other comment goes in front of the token after it.
+//     The rendered statement is matched to the source by the token and the
+//     token that follows it, counted in order; when the renderer changed
+//     that part of the statement so it cannot be matched (or the comment
+//     follows the statement's last token), the comment goes in front of the
+//     statement (after its last token for the latter, in source order).
+//     A comment never leaves its statement.
+//   - Statements the renderer keeps as written (layout.Verbatim, such as
+//     procedure bodies) are written with the source line breaks, relative
+//     indentation and every comment, hints and executable comments
+//     included, at their place.
 //   - A comment after the last statement stays after it.
-//   - An optimizer hint directly after a SELECT, INSERT, UPDATE, DELETE,
-//     MERGE or REPLACE keyword (SELECT /*+ ... */, also one inside a CTE,
+//   - An optimizer hint (/*+ ... */) or MySQL executable comment (/*! ... */)
+//     directly after a SELECT, INSERT, UPDATE, DELETE, MERGE or REPLACE keyword
+//     (SELECT /*+ ... */, INSERT /*!40000 IGNORE */, also one inside a CTE,
 //     subquery or union branch) stays there, provided the rendered statement
 //     has the same number of that keyword and the hinted one can be told
 //     apart from the others by its surrounding words when the renderer
-//     writes them in another order. A hint anywhere else, and a MySQL
-//     executable comment (/*! ... */) inside a statement, make the call fail
-//     with ErrUnplaceableComment. An executable comment followed by ';' on its
-//     own is a statement of its own and is kept verbatim with its ';'.
+//     writes them in another order.
+//   - An executable comment in front of a statement stays in front of it, and
+//     one after the last token of a statement (mysqldump's
+//     ") ENGINE=InnoDB /*!40101 DEFAULT CHARSET=utf8 */;") stays at its end,
+//     before the ';'. Both are written verbatim.
+//   - A hint anywhere else, and an executable comment anywhere else inside a
+//     statement, make the call fail with ErrUnplaceableComment: the renderer
+//     lays the clauses out afresh and there is no position left to put the
+//     comment back. An executable comment followed by ';' on its own is a
+//     statement of its own and is kept verbatim with its ';'.
 //
 // When the statements cannot be matched to the source (stmts and the runs of
 // tokens differ in number, or a run does not begin at its layout.Starts
@@ -123,8 +153,37 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 		leading  []string
 		trailing []string
 		hints    []placedHint
+		// endExec holds executable comments written after the last token of
+		// the statement, before its ';'.
+		endExec  []string
+		inner    []models.Comment // non-significant comments inside the statement
+		verbatim bool             // text holds the statement with its comments
+		text     string
 	}
 	att := make([]attach, len(items))
+	stmtOf := make([]int, len(items)) // rendered statement of each non-empty item
+	for i, si := 0, 0; i < len(items); i++ {
+		stmtOf[i] = -1
+		if !items[i].empty {
+			stmtOf[i] = si
+			si++
+		}
+	}
+	if len(layout.Verbatim) == len(stmts) {
+		verbIn := map[int][]models.Comment{}
+		for ci := range comments {
+			c := comments[ci]
+			c.Text = normalizeCommentText(c.Text)
+			if idx, role := locateComment(items, c); role == roleInner && stmtOf[idx] >= 0 && layout.Verbatim[stmtOf[idx]] {
+				verbIn[idx] = append(verbIn[idx], c)
+			}
+		}
+		for idx, cs := range verbIn {
+			if text, ok := verbatimLayout(stmts[stmtOf[idx]], items[idx], tokens, cs, layout.Dialect); ok {
+				att[idx].verbatim, att[idx].text = true, text
+			}
+		}
+	}
 	occs := make([]map[string]*hintOccs, len(items)) // per item, built on demand
 	var tail []string
 	for ci := range comments {
@@ -134,21 +193,33 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 		idx, role := locateComment(items, c)
 		switch role {
 		case roleLeading:
-			if sig && !items[idx].empty && isExecutable(c.Text) {
-				// An executable comment in front of a statement, with no ';'
-				// of its own, runs together with it.
-				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
-			}
+			// An executable comment in front of a statement, with no ';' of its
+			// own, runs together with it. It stays in front of it, on its own
+			// line, which is only whitespace to the server.
 			att[idx].leading = append(att[idx].leading, c.Text)
 		case roleTrailing:
+			if sig && isExecutable(c.Text) && items[idx].unterminated(tokens, c, idx, len(items)) {
+				att[idx].endExec = append(att[idx].endExec, c.Text)
+				continue
+			}
 			if sig && isExecutable(c.Text) {
 				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
 			}
 			att[idx].trailing = append(att[idx].trailing, c.Text)
 		case roleInner:
 			it := items[idx]
+			if att[idx].verbatim {
+				continue // written with the statement
+			}
+			if !sig && stmtOf[idx] >= 0 {
+				att[idx].inner = append(att[idx].inner, c)
+				continue
+			}
 			if sig {
-				if isHint(c.Text) {
+				if isHint(c.Text) || isExecutable(c.Text) {
+					// An optimizer hint or an executable comment directly
+					// after a statement keyword (SELECT /*+ H */,
+					// INSERT /*!40000 IGNORE */) stays there.
 					if occs[idx] == nil {
 						occs[idx] = map[string]*hintOccs{}
 					}
@@ -157,10 +228,20 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 						continue
 					}
 				}
+				if isExecutable(c.Text) && it.endsBefore(tokens, c) {
+					// After the last token of the statement, as mysqldump
+					// writes table options: ") ENGINE=InnoDB /*!40100 .. */;".
+					att[idx].endExec = append(att[idx].endExec, c.Text)
+					continue
+				}
 				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
 			}
 			att[idx].leading = append(att[idx].leading, c.Text)
 		case roleTail:
+			if sig && isExecutable(c.Text) && items[idx].unterminated(tokens, c, idx, len(items)) {
+				att[idx].endExec = append(att[idx].endExec, c.Text)
+				continue
+			}
 			if sig && isExecutable(c.Text) {
 				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
 			}
@@ -184,12 +265,12 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			text := strings.Join(a.leading, "\n")
 			chunk.WriteString(text)
 			if hasExecutable(a.leading) {
-				if strings.HasPrefix(lastComment(a.leading), "--") {
+				if isLineText(lastComment(a.leading)) {
 					chunk.WriteString("\n")
 				}
 				chunk.WriteString(";")
 			} else {
-				endsInLine = strings.HasPrefix(lastComment(a.leading), "--")
+				endsInLine = isLineText(lastComment(a.leading))
 			}
 		} else {
 			for _, l := range a.leading {
@@ -198,19 +279,45 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			}
 			stmt := stmts[si]
 			si++
+			if a.verbatim {
+				stmt = a.text
+			} else if len(a.inner) > 0 {
+				var rest []models.Comment
+				stmt, rest, a.trailing = placeInner(stmt, it, tokens, a.inner, layout.Dialect, a.trailing)
+				// Comments that have no place in the rendered statement
+				// go in front of it, in source order.
+				for _, c := range rest {
+					chunk.WriteString(c.Text)
+					chunk.WriteString("\n")
+				}
+			}
 			if len(a.hints) > 0 {
 				var err error
 				if stmt, err = insertHints(stmt, a.hints, layout.Dialect); err != nil {
 					return "", err
 				}
 			}
+			if len(a.endExec) > 0 {
+				stmt = appendExecutable(stmt, a.endExec)
+			}
 			chunk.WriteString(stmt)
 			if i < len(items)-1 && !it.batch && !items[i+1].execute {
-				chunk.WriteString(layout.Terminator)
+				// A PL/SQL unit may already carry its own ";" (see
+				// FormatStatementChecked); a second one would add an empty
+				// statement.
+				if !layout.terminated(si-1, len(stmts)) || !strings.HasSuffix(stmt, ";") {
+					chunk.WriteString(layout.Terminator)
+				}
+			} else if i == len(items)-1 && layout.terminated(si-1, len(stmts)) && !strings.HasSuffix(stmt, ";") {
+				chunk.WriteString(";")
 			}
 		}
-		for _, t := range a.trailing {
-			chunk.WriteString(" ")
+		for i, t := range a.trailing {
+			if i > 0 && isLineText(a.trailing[i-1]) {
+				chunk.WriteString("\n") // a line comment runs to the end of its line
+			} else {
+				chunk.WriteString(" ")
+			}
 			chunk.WriteString(t)
 		}
 		if chunk.Len() == 0 {
@@ -227,7 +334,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 		}
 		sb.WriteString(chunk.String())
 		if len(a.trailing) > 0 {
-			endsInLine = strings.HasPrefix(lastComment(a.trailing), "--")
+			endsInLine = isLineText(lastComment(a.trailing))
 		}
 		prevEndsInLine = endsInLine
 		prevBatch = it.batch
@@ -238,6 +345,10 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 	}
 	return sb.String(), nil
 }
+
+// isLineText reports whether a comment runs to the end of its line: -- and
+// MySQL # comments, as opposed to /* */.
+func isLineText(text string) bool { return text != "" && !strings.HasPrefix(text, "/*") }
 
 // normalizeCommentText uses LF endings, including the CR a line comment can
 // retain from a source CRLF terminator.
@@ -259,12 +370,18 @@ func lastComment(c []string) string {
 	return c[len(c)-1]
 }
 
+// terminated reports whether layout.Terminated marks statement i of n.
+func (layout CommentLayout) terminated(i, n int) bool {
+	return len(layout.Terminated) == n && i >= 0 && i < n && layout.Terminated[i]
+}
+
 // joinPlain joins statements without comments.
 func joinPlain(stmts []string, layout CommentLayout) string {
 	var sb strings.Builder
 	for i, s := range stmts {
 		if i > 0 {
-			if !isBatchText(stmts[i-1], layout.Dialect) {
+			if !isBatchText(stmts[i-1], layout.Dialect) &&
+				(!layout.terminated(i-1, len(stmts)) || !strings.HasSuffix(stmts[i-1], ";")) {
 				sb.WriteString(layout.Terminator)
 			}
 			if isBatchText(s, layout.Dialect) || isBatchText(stmts[i-1], layout.Dialect) {
@@ -274,6 +391,9 @@ func joinPlain(stmts []string, layout CommentLayout) string {
 			}
 		}
 		sb.WriteString(s)
+	}
+	if last := len(stmts) - 1; layout.terminated(last, len(stmts)) && stmts[last] != "" && !strings.HasSuffix(stmts[last], ";") {
+		sb.WriteByte(';')
 	}
 	return sb.String()
 }
@@ -437,6 +557,44 @@ func splitItems(tokens []models.TokenWithSpan, layout CommentLayout) []item {
 	}
 	flush()
 	return items
+}
+
+// unterminated reports whether the item is the last statement of the source
+// and no token, ';' included, lies between its last token and the comment, so
+// that the comment still belongs to the statement.
+func (it item) unterminated(tokens []models.TokenWithSpan, c models.Comment, idx, n int) bool {
+	if it.empty || idx != n-1 || !it.endsBefore(tokens, c) {
+		return false
+	}
+	if j := it.last + 1; j < len(tokens) && tokens[j].Token.Type != models.TokenTypeEOF && !before(c.Start, tokens[j].Start) {
+		return false
+	}
+	return true
+}
+
+// endsBefore reports whether c lies after the last token of the statement.
+func (it item) endsBefore(tokens []models.TokenWithSpan, c models.Comment) bool {
+	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
+		return false
+	}
+	return !before(c.Start, tokens[it.last].End)
+}
+
+// appendExecutable writes executable comments after the rendered statement,
+// before its terminating ';' when it has one.
+func appendExecutable(stmt string, comments []string) string {
+	body, term := stmt, ""
+	if trimmed := strings.TrimRight(stmt, " \t\r\n"); strings.HasSuffix(trimmed, ";") {
+		body, term = strings.TrimSuffix(trimmed, ";"), ";"
+	}
+	var sb strings.Builder
+	sb.WriteString(body)
+	for _, c := range comments {
+		sb.WriteByte(' ')
+		sb.WriteString(c)
+	}
+	sb.WriteString(term)
+	return sb.String()
 }
 
 // placedHint is an optimizer hint written right after a statement keyword:
@@ -843,6 +1001,9 @@ func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
 	out := map[string][]wordOcc{}
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}
@@ -907,4 +1068,339 @@ func StatementPositions(tree *ast.AST) []models.Location {
 		return nil
 	}
 	return tree.StatementStarts
+}
+
+// renderedToken is a token of a rendered statement with its byte offsets.
+type renderedToken struct {
+	tok        models.TokenWithSpan
+	start, end int
+}
+
+// tokenizeRendered tokenizes a rendered statement with the dialect's lexer and
+// returns its tokens (without EOF) with their byte offsets in stmt.
+func tokenizeRendered(stmt, dialect string) ([]renderedToken, error) {
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	if dialect != "" {
+		tkz.SetDialect(keywords.SQLDialect(dialect))
+	}
+	tokens, err := tkz.TokenizeString(stmt)
+	if err != nil {
+		return nil, err
+	}
+	lineStart := []int{0}
+	for i := range stmt {
+		if stmt[i] == '\n' {
+			lineStart = append(lineStart, i+1)
+		}
+	}
+	out := make([]renderedToken, 0, len(tokens))
+	for _, tok := range tokens {
+		if tok.Token.Type == models.TokenTypeEOF {
+			continue
+		}
+		if tok.Start.Line < 1 || tok.Start.Line > len(lineStart) || tok.End.Line < 1 || tok.End.Line > len(lineStart) {
+			return nil, fmt.Errorf("token %q has no position", tok.Token.Value)
+		}
+		start := lineStart[tok.Start.Line-1] + tok.Start.Column - 1
+		end := lineStart[tok.End.Line-1] + tok.End.Column - 1
+		if start < 0 || end > len(stmt) || start > end {
+			return nil, fmt.Errorf("token %q is outside the statement", tok.Token.Value)
+		}
+		out = append(out, renderedToken{tok: tok, start: start, end: end})
+	}
+	return out, nil
+}
+
+// verbatimLayout writes a statement the renderer keeps as its source tokens
+// (rendered) the way it was written: the source line breaks, the indentation
+// relative to the statement's first token and every comment inside it. The
+// rendered statement must consist of exactly the source tokens of it (plus a
+// terminating ';' the renderer may add); otherwise ok is false.
+func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string) (string, bool) {
+	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
+		return "", false
+	}
+	src := tokens[it.first : it.last+1]
+	rt, err := tokenizeRendered(rendered, dialect)
+	if err != nil {
+		return "", false
+	}
+	n := len(src)
+	if len(rt) == n+1 && rt[n].tok.Token.Type == models.TokenTypeSemicolon {
+		rt = rt[:n]
+	}
+	if len(rt) != n {
+		return "", false
+	}
+	for i := range src {
+		if !strings.EqualFold(src[i].Token.Value, rt[i].tok.Token.Value) {
+			return "", false
+		}
+	}
+	// Indentation is relative to the first token of the line the statement
+	// starts on, which is not the statement's own when it follows another
+	// statement on the same line.
+	firstCol := src[0].Start.Column
+	for j := it.first; j > 0 && tokens[j-1].Start.Line == src[0].Start.Line; j-- {
+		firstCol = tokens[j-1].Start.Column
+	}
+	var sb strings.Builder
+	sb.Grow(len(rendered) + 32)
+	sb.WriteString(rendered[:rt[0].start])
+	// Elements are the tokens and the comments between them, in source order.
+	type elem struct {
+		start, end models.Location
+		text       string
+		tok        int // index into src, -1 for a comment
+		line       bool
+	}
+	elems := make([]elem, 0, n+len(comments))
+	ci := 0
+	for k := range src {
+		for ci < len(comments) && before(comments[ci].Start, src[k].Start) {
+			c := comments[ci]
+			elems = append(elems, elem{start: c.Start, end: c.End, text: c.Text, tok: -1, line: isLineText(c.Text)})
+			ci++
+		}
+		elems = append(elems, elem{start: src[k].Start, end: src[k].End, text: rendered[rt[k].start:rt[k].end], tok: k})
+	}
+	for ; ci < len(comments); ci++ {
+		c := comments[ci]
+		elems = append(elems, elem{start: c.Start, end: c.End, text: c.Text, tok: -1, line: isLineText(c.Text)})
+	}
+	for i, e := range elems {
+		if i > 0 {
+			p := elems[i-1]
+			prevLine := p.end.Line
+			if p.line {
+				prevLine = p.start.Line // the line comment's end is the next line's start
+			}
+			switch d := e.start.Line - prevLine; {
+			case d > 0:
+				sb.WriteString(strings.Repeat("\n", d))
+				sb.WriteString(strings.Repeat(" ", max(0, e.start.Column-firstCol)))
+			case p.tok >= 0 && e.tok >= 0:
+				sb.WriteString(rendered[rt[p.tok].end:rt[e.tok].start])
+			default:
+				sb.WriteByte(' ')
+			}
+		}
+		sb.WriteString(e.text)
+	}
+	if last := elems[len(elems)-1]; last.line {
+		sb.WriteByte('\n')
+	}
+	sb.WriteString(rendered[rt[n-1].end:])
+	return sb.String(), true
+}
+
+// VerbatimStatements reports, for every statement of tree, whether the
+// renderer keeps it as its source tokens joined by single spaces
+// (CommentLayout.Verbatim). It returns nil for a nil tree and when no
+// statement is verbatim, which avoids an allocation on the common path.
+func VerbatimStatements(tree *ast.AST) []bool {
+	if tree == nil {
+		return nil
+	}
+	var out []bool
+	for i, stmt := range tree.Statements {
+		if _, ok := stmt.(*ast.UtilityStatement); !ok {
+			continue
+		}
+		if out == nil {
+			out = make([]bool, len(tree.Statements))
+		}
+		out[i] = true
+	}
+	return out
+}
+
+// tokenKey is the identity of a token for matching a source statement to its
+// rendering: upper-cased text, so that keyword case and identifier quoting do
+// not matter. String literals match any string literal (the renderer may
+// re-escape them); ';' and the end of input match each other.
+func tokenKey(tok models.Token) string {
+	switch tok.Type {
+	case models.TokenTypeEOF, models.TokenTypeSemicolon:
+		return ""
+	case models.TokenTypeString, models.TokenTypeSingleQuotedString,
+		models.TokenTypeTripleSingleQuotedString, models.TokenTypeTripleDoubleQuotedString,
+		models.TokenTypeDollarQuotedString, models.TokenTypeByteStringLiteral,
+		models.TokenTypeNationalStringLiteral, models.TokenTypeEscapedStringLiteral,
+		models.TokenTypeUnicodeStringLiteral, models.TokenTypeHexStringLiteral:
+		return "\x00s"
+	}
+	// The renderer writes a bare JOIN as INNER JOIN, which the lexer reads as
+	// one token: both spellings are the same token.
+	if v := strings.ToUpper(tok.Value); v != "INNER JOIN" {
+		return v
+	}
+	return "JOIN"
+}
+
+// pairKeys returns, for every token of toks, its key joined with the key of
+// the token after it. The pair identifies the token by its surroundings:
+// "WHERE b", "FROM t".
+func pairKeys[T any](toks []T, key func(T) string) []string {
+	out := make([]string, len(toks))
+	for i := range toks {
+		next := ""
+		if i+1 < len(toks) {
+			next = key(toks[i+1])
+		}
+		out[i] = key(toks[i]) + "\x01" + next
+	}
+	return out
+}
+
+// ordinals returns, per index, how many earlier entries equal it, and the
+// total count of each value.
+func ordinals(keys []string) (ord []int, total map[string]int) {
+	ord = make([]int, len(keys))
+	total = make(map[string]int, len(keys))
+	for i, k := range keys {
+		ord[i] = total[k]
+		total[k]++
+	}
+	return ord, total
+}
+
+// placeInner writes the comments written inside a rendered statement back next
+// to the tokens they were written against (see JoinWithComments). comments
+// are in source order. It returns the statement with the comments that could
+// be placed, those that could not (rest, in source order), and the trailing
+// comments of the statement with the ones that sat after its last token put
+// in front of trailing.
+func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string, trailing []string) (out string, rest []models.Comment, newTrailing []string) {
+	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
+		return stmt, comments, trailing
+	}
+	src := tokens[it.first : it.last+1]
+	var atEnd []string
+	var work []models.Comment
+	for _, c := range comments {
+		if !before(c.Start, src[len(src)-1].End) {
+			atEnd = append(atEnd, c.Text)
+		} else {
+			work = append(work, c)
+		}
+	}
+	newTrailing = trailing
+	if len(atEnd) > 0 {
+		newTrailing = slices.Concat(atEnd, trailing)
+	}
+	if len(work) == 0 {
+		return stmt, nil, newTrailing
+	}
+	rt, err := tokenizeRendered(stmt, dialect)
+	if err != nil || len(rt) == 0 {
+		return stmt, work, newTrailing
+	}
+	srcKeys := pairKeys(src, func(t models.TokenWithSpan) string { return tokenKey(t.Token) })
+	rKeys := pairKeys(rt, func(t renderedToken) string { return tokenKey(t.tok.Token) })
+	srcOrd, srcTotal := ordinals(srcKeys)
+	byKey := make(map[string][]int, len(rKeys))
+	for i, k := range rKeys {
+		byKey[k] = append(byKey[k], i)
+	}
+	// find returns the rendered token that corresponds to source token i.
+	find := func(i int) (int, bool) {
+		k := srcKeys[i]
+		occ := byKey[k]
+		if len(occ) != srcTotal[k] || srcOrd[i] >= len(occ) {
+			return 0, false
+		}
+		return occ[srcOrd[i]], true
+	}
+	type insertion struct {
+		at, skip int
+		text     string
+	}
+	var ins []insertion
+	isSpace := func(b byte) bool { return b == ' ' || b == '\t' }
+	for _, c := range work {
+		n := sort.Search(len(src), func(k int) bool { return before(c.Start, src[k].Start) })
+		prev, next := n-1, n // source tokens around the comment; next < len(src)
+		line := isLineText(c.Text)
+		trails := prev >= 0 && c.Start.Line == src[prev].End.Line &&
+			(line || src[next].Start.Line > c.End.Line)
+		if !trails && prev >= 0 && c.Start.Line == src[prev].End.Line {
+			// A block comment between two tokens of a line stays after the
+			// first when the renderer starts a new line at the second.
+			if r, ok := find(next); ok {
+				ls := rt[r].start
+				for ls > 0 && isSpace(stmt[ls-1]) {
+					ls--
+				}
+				trails = ls > 0 && stmt[ls-1] == '\n'
+			}
+		}
+		placed := false
+		if trails {
+			if r, ok := find(prev); ok {
+				at := rt[r].end
+				skip := 0
+				text := " " + c.Text
+				if line {
+					j := at
+					for j < len(stmt) && isSpace(stmt[j]) {
+						j++
+					}
+					if j < len(stmt) && stmt[j] != '\n' && stmt[j] != '\r' {
+						text += "\n"
+						skip = j - at
+					}
+				}
+				ins = append(ins, insertion{at, skip, text})
+				placed = true
+			}
+		}
+		if !placed {
+			if r, ok := find(next); ok {
+				at := rt[r].start
+				ls := at
+				for ls > 0 && isSpace(stmt[ls-1]) {
+					ls--
+				}
+				switch {
+				case ls == 0 || stmt[ls-1] == '\n':
+					// The token starts a line: the comment gets a line of
+					// its own with the same indentation.
+					ind := stmt[ls:at]
+					ins = append(ins, insertion{ls, 0, ind + c.Text + "\n"})
+					placed = true
+				case line:
+					ins = append(ins, insertion{at, 0, c.Text + "\n"})
+					placed = true
+				default:
+					ins = append(ins, insertion{at, 0, c.Text + " "})
+					placed = true
+				}
+			}
+		}
+		if !placed {
+			rest = append(rest, c)
+		}
+	}
+	if len(ins) == 0 {
+		return stmt, rest, newTrailing
+	}
+	sort.SliceStable(ins, func(a, b int) bool { return ins[a].at < ins[b].at })
+	var sb strings.Builder
+	sb.Grow(len(stmt) + 32*len(ins))
+	prev := 0
+	for _, in := range ins {
+		if in.at < prev {
+			// Inside whitespace an earlier insertion replaced: write the
+			// comment here rather than lose it.
+			sb.WriteString(in.text)
+			continue
+		}
+		sb.WriteString(stmt[prev:in.at])
+		sb.WriteString(in.text)
+		prev = in.at + in.skip
+	}
+	sb.WriteString(stmt[prev:])
+	return sb.String(), rest, newTrailing
 }

@@ -28,13 +28,20 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // parseSelectStatement parses a SELECT statement.
 // It delegates each clause to a focused helper method.
 func (p *Parser) parseSelectStatement() (ast.Statement, error) {
-	// We've already consumed the SELECT token in matchType.
+	// We've already consumed the SELECT token in matchType; remember where it
+	// was so every SELECT (CTE bodies, set-operation branches, subqueries)
+	// carries its own position, not just the statement's first one.
+	var selectPos models.Location
+	if p.currentPos > 0 && p.currentPos <= len(p.tokens) {
+		selectPos = p.tokens[p.currentPos-1].Start
+	}
 
 	// DISTINCT / ALL modifier
 	isDistinct, distinctOnColumns, err := p.parseDistinctModifier()
@@ -72,10 +79,11 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		)
 	}
 
-	// TOP is a clause only in SQL Server and Snowflake. Other dialects
-	// have already rejected it above or treat it as an ordinary name.
+	// TOP is a clause only where Capabilities.SupportsTop is set (SQL Server,
+	// Snowflake, Redshift, ClickHouse). Other dialects have already rejected
+	// it above or treat it as an ordinary name.
 	var topClause *ast.TopClause
-	if p.dialect == string(keywords.DialectSQLServer) || p.dialect == string(keywords.DialectSnowflake) {
+	if p.Capabilities().SupportsTop {
 		if topClause, err = p.parseTopClause(); err != nil {
 			return nil, err
 		}
@@ -94,6 +102,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	}
 	selectStmt, fromBuf := newSelectStatement(p.exprScratch[colBase:], p.isType(models.TokenTypeFrom) || p.isType(models.TokenTypeInto))
 	p.exprDrop(colBase)
+	selectStmt.Pos = selectPos
 
 	// SELECT ... INTO target (SQL Server, PostgreSQL, MySQL, Oracle PL/SQL)
 	var into *ast.SelectInto
@@ -327,8 +336,15 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		}
 	}
 
+	// MySQL / MariaDB: PROCEDURE ANALYSE(...) after LIMIT.
+	if p.isProcedureClauseStart() {
+		if err = p.parseSelectProcedure(selectStmt); err != nil {
+			return nil, err
+		}
+	}
+
 	// MySQL: INTO after the FROM ... clauses
-	if !hasSelectInto(selectStmt) && p.isMySQLFamily() && p.isType(models.TokenTypeInto) {
+	if !hasSelectInto(selectStmt) && p.isType(models.TokenTypeInto) && (p.isMySQLFamily() || p.isClickHouseIntoOutfile()) {
 		if err = p.parseTrailingSelectInto(selectStmt); err != nil {
 			return nil, err
 		}
@@ -338,6 +354,13 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	if p.isType(models.TokenTypeFor) && !p.isForOutputStart() {
 		if selectStmt.For, err = p.parseForClause(); err != nil {
 			return nil, err
+		}
+		// Further locking clauses: FOR SHARE OF t1 FOR UPDATE OF t2 (MySQL,
+		// PostgreSQL). MariaDB, Oracle, SQL Server and SQLite allow one.
+		for last := selectStmt.For; p.isType(models.TokenTypeFor) && !p.isForOutputStart() && p.supportsLockingClauseList(); last = last.Next {
+			if last.Next, err = p.parseForClause(); err != nil {
+				return nil, err
+			}
 		}
 	} else if p.isLockInShareMode() {
 		if selectStmt.For, err = p.parseLockInShareMode(); err != nil {
@@ -459,8 +482,9 @@ func (p *Parser) isNonTopDialect() bool {
 	return false
 }
 
-// parseTopClause parses SQL Server's TOP n [PERCENT] [WITH TIES] clause.
-// Returns nil when the current dialect is not SQL Server or TOP is absent.
+// parseTopClause parses the TOP n [PERCENT] [WITH TIES] clause of SQL Server,
+// Snowflake, Redshift and ClickHouse. Returns nil when the current dialect has
+// no TOP clause or TOP is absent.
 //
 // Note: "TOP" is detected via a string comparison rather than a dedicated token-type
 // constant because the lexer does not define a TokenTypeTOP - it tokenises TOP as a
@@ -472,8 +496,9 @@ func (p *Parser) parseTopClause() (*ast.TopClause, error) {
 		if !p.isUnquotedWord("TOP") {
 			return nil, nil
 		}
-	case string(keywords.DialectSnowflake):
-		// Snowflake TOP <n>; a column named top is left alone.
+	case string(keywords.DialectSnowflake), string(keywords.DialectRedshift), string(keywords.DialectClickHouse):
+		// Snowflake, Redshift and ClickHouse TOP <n>; a column named top is
+		// left alone.
 		if !p.isUnquotedWord("TOP") || p.peekToken().Token.Type != models.TokenTypeNumber {
 			return nil, nil
 		}
@@ -489,7 +514,14 @@ func (p *Parser) parseTopClause() (*ast.TopClause, error) {
 
 	var countExpr ast.Expression
 	var err error
-	if hasParen {
+	if hasParen && (p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith)) {
+		// TOP (SELECT ...): a scalar subquery gives the row count.
+		pos := p.currentLocation()
+		var sub ast.Statement
+		if sub, err = p.parseSubquery(); err == nil {
+			countExpr = &ast.SubqueryExpression{Subquery: sub, Pos: pos, Bare: true}
+		}
+	} else if hasParen {
 		countExpr, err = p.parseExpression()
 	} else {
 		countExpr, err = p.parsePrimaryExpression()
@@ -511,15 +543,22 @@ func (p *Parser) parseTopClause() (*ast.TopClause, error) {
 
 	topClause := &ast.TopClause{Count: countExpr, Parenthesized: hasParen}
 
+	// PERCENT is a SQL Server (and, as before, Snowflake) modifier. Redshift
+	// and ClickHouse take a plain row count: in ClickHouse "TOP 5 PERCENT a"
+	// is a column named PERCENT. WITH TIES is read by SQL Server, Snowflake
+	// and ClickHouse, not by Redshift.
+	takesPercent := p.dialect != string(keywords.DialectRedshift) && p.dialect != string(keywords.DialectClickHouse)
+	takesTies := p.dialect != string(keywords.DialectRedshift)
+
 	// Optional PERCENT
-	if p.isType(models.TokenTypePercent) ||
-		(p.currentToken.Token.Type == models.TokenTypeKeyword && equalsUpper(p.currentToken.Token.Value, "PERCENT")) {
+	if takesPercent && (p.isType(models.TokenTypePercent) ||
+		(p.currentToken.Token.Type == models.TokenTypeKeyword && equalsUpper(p.currentToken.Token.Value, "PERCENT"))) {
 		topClause.IsPercent = true
 		p.advance()
 	}
 
 	// Optional WITH TIES
-	if p.isType(models.TokenTypeWith) && p.peekToken().Token.Type == models.TokenTypeTies {
+	if takesTies && p.isType(models.TokenTypeWith) && p.peekToken().Token.Type == models.TokenTypeTies {
 		topClause.WithTies = true
 		p.advance() // Consume WITH
 		p.advance() // Consume TIES
@@ -563,7 +602,7 @@ func (p *Parser) pushSelectColumns() error {
 		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
 			// Both TokenTypeAsterisk and TokenTypeMul represent '*' in SQL.
 			// The tokenizer may produce either depending on context.
-			expr = &ast.Identifier{Name: "*"}
+			expr = &ast.Identifier{Name: "*", Pos: p.currentLocation()}
 			p.advance()
 			var err error
 			if expr, err = p.parseStarModifiers(expr); err != nil {
@@ -588,45 +627,41 @@ func (p *Parser) pushSelectColumns() error {
 				}
 			}
 
-			// Optional alias: AS name  or  implicit name (non-identifier expressions only)
-			if p.isType(models.TokenTypeAs) {
+			// Optional alias: AS name  or  implicit name (non-identifier expressions only).
+			// A "," after the item (the common case) starts no alias.
+			switch {
+			case p.isType(models.TokenTypeComma):
+				// No alias.
+			case p.isType(models.TokenTypeAs):
 				p.advance() // Consume AS
 				var alias string
 				var aliasQuote ast.NameQuote
 				if p.isStringAlias() {
-					// AS 'alias' (MySQL, MariaDB, SQLite): a string literal
-					// names the column. It is the same alias as the name
-					// written delimited, so it is recorded like one and
+					// AS 'alias' (MySQL, MariaDB, SQLite, SQL Server): a string
+					// literal names the column. It is the same alias as the
+					// name written delimited, so it is recorded like one and
 					// written back without the string quotes.
-					alias = p.currentToken.Token.Value
-					quote := '"'
-					if p.isMySQLFamily() {
-						quote = '`'
-					}
-					aliasQuote = p.appendNamePartQuoted(0, quote)
-					p.advance()
+					alias, aliasQuote = p.parseStringAlias()
 				} else {
 					if !p.isAliasAfterAS() {
 						return p.expectedError("alias name after AS")
 					}
 					alias = p.currentToken.Token.Value
-					aliasQuote = p.currentNameQuote()
+					aliasQuote = p.aliasNameQuote()
 					p.advance()
 				}
 				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
-			} else if p.canBeAlias() {
-				// Implicit aliasing (SELECT expr alias) is allowed for non-identifier
-				// expressions (functions, literals, casts, etc.) and for bare identifiers
-				// that are known pseudo-columns (ROWNUM, SYSDATE, LEVEL, etc.) where
-				// the alias pattern is idiomatic: SELECT ROWNUM rn FROM ...
-				ident, isIdent := expr.(*ast.Identifier)
-				allowAlias := !isIdent || (isIdent && ident.Table == "" && p.isOraclePseudoColumn2(ident.Name)) || p.isQuotedIdentifierToken()
-				if allowAlias {
-					alias := p.currentToken.Token.Value
-					aliasQuote := p.currentNameQuote()
-					p.advance()
-					expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
-				}
+			case p.canBeAlias() && !p.isSelectAliasRefused():
+				// Implicit alias: SELECT expr name. canBeAlias refuses the
+				// words that end the item or start the next statement.
+				expr = &ast.AliasedExpression{Expr: expr, Alias: p.currentToken.Token.Value, AliasQuote: p.aliasNameQuote()}
+				p.advance()
+			case p.isStringAlias():
+				// Implicit string alias (SELECT id 'name'), where AS 'name'
+				// is accepted too. Adjacent literals are consumed with the
+				// expression (MySQL concatenation) before this point.
+				alias, aliasQuote := p.parseStringAlias()
+				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
 			}
 		}
 
@@ -636,17 +671,37 @@ func (p *Parser) pushSelectColumns() error {
 			break
 		}
 		p.advance() // Consume comma
+		if p.isType(models.TokenTypeFrom) && p.dialect == string(keywords.DialectClickHouse) {
+			// ClickHouse accepts a trailing comma before FROM:
+			// SELECT user_id, FROM events.
+			break
+		}
 	}
 	return nil
 }
 
 // isStringAlias reports whether the current token is a string literal used as
-// a column alias after AS, which MySQL, MariaDB and SQLite accept.
+// a column alias, which MySQL, MariaDB, SQLite and SQL Server accept.
 func (p *Parser) isStringAlias() bool {
-	if !p.isMySQLFamily() && p.dialect != string(keywords.DialectSQLite) {
+	if t := p.currentToken.Token.Type; t != models.TokenTypeString && t != models.TokenTypeSingleQuotedString {
 		return false
 	}
-	return p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)
+	return p.isMySQLFamily() || p.dialect == string(keywords.DialectSQLite) || p.dialect == string(keywords.DialectSQLServer)
+}
+
+// parseStringAlias consumes the string literal at the current token as a
+// column alias and returns its name and delimiter.
+func (p *Parser) parseStringAlias() (string, ast.NameQuote) {
+	alias := p.currentToken.Token.Value
+	quote := '"'
+	if p.isMySQLFamily() {
+		quote = '`'
+	} else if p.dialect == string(keywords.DialectSQLServer) {
+		quote = '['
+	}
+	aliasQuote := p.appendNamePartQuoted(0, quote)
+	p.advance()
+	return alias, aliasQuote
 }
 
 // Co-allocation blocks for SELECT statements. The sizes are chosen against Go's
@@ -711,4 +766,31 @@ func newSelectStatement(cols []ast.Expression, hasFrom bool) (*ast.SelectStateme
 	b.stmt.Columns = make([]ast.Expression, n)
 	copy(b.stmt.Columns, cols)
 	return &b.stmt, b.from[:0:1]
+}
+
+// isSelectAliasRefused reports whether the current word, though it could be
+// an identifier, is never an implicit select-list alias because it starts
+// what follows the select item.
+//
+// In SQL Server it is the statement words that tsqlStatementWords leaves out
+// (THROW, which is not reserved, and the cursor, flow-control and maintenance
+// statements of tsqlMoreStatementWords), so a script written without
+// semicolons ("SELECT a\nTHROW", "SELECT a\nSHUTDOWN") keeps its next
+// statement. They stay out of tsqlStatementWords, which would also change
+// table aliases. TABLESAMPLE is the sampling clause in every dialect and a
+// reserved word where it is supported, so "SELECT a TABLESAMPLE" is not an
+// alias.
+func (p *Parser) isSelectAliasRefused() bool {
+	w := p.utilityWord(p.currentPos)
+	if w == "TABLESAMPLE" {
+		return true
+	}
+	return p.IsSQLServer() && (w == "THROW" || tsqlMoreStatementWords[w])
+}
+
+// supportsLockingClauseList reports whether a SELECT may carry more than one
+// locking clause (FOR SHARE OF t1 FOR UPDATE OF t2): PostgreSQL and MySQL
+// accept it; MariaDB, Oracle, SQL Server and SQLite reject it.
+func (p *Parser) supportsLockingClauseList() bool {
+	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL)
 }

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -313,9 +314,11 @@ func ParseTree(ctx context.Context, sql string, opts ...Option) (*Tree, error) {
 func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AST, error) {
 	// Validate the dialect up front so we return a well-typed sentinel rather
 	// than a free-form error from deeper layers.
-	if cfg.dialect != "" && !keywords.IsValidDialect(cfg.dialect) {
+	d, err := keywords.ResolveDialect(cfg.dialect)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, cfg.dialect)
 	}
+	cfg.dialect = string(d)
 
 	// PutTokenizer restores the default dialect, so a dialect configured here
 	// never leaks to a later pool user.
@@ -363,6 +366,13 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, wrapContextErr(ctxErr)
+		}
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			astNode = ast.NewAST()
+			if cfg.comments {
+				attachComments(astNode, tkz.Comments)
+			}
+			return astNode, nil
 		}
 		return nil, newWrap(ErrSyntax, err)
 	}

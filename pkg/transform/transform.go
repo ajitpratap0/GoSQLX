@@ -115,6 +115,9 @@ func (e *ErrUnsupportedStatement) Error() string {
 func parseSQL(sql string) (ast.Statement, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
@@ -210,6 +213,9 @@ func stmtTypeName(stmt ast.Statement) string {
 func ParseSQL(sql string) (*ast.AST, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
@@ -290,6 +296,9 @@ func FormatSQLWithDialectChecked(stmt ast.Statement, dialect keywords.SQLDialect
 func ParseSQLWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 
 	if dialect != "" {
 		tkz.SetDialect(dialect)

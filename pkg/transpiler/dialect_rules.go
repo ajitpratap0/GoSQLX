@@ -29,8 +29,9 @@ type dialectPair struct {
 var ruleRegistry = map[dialectPair][]RewriteRule{}
 
 func init() {
+	// Pair rules are written for a canonical dialect pair: MariaDB is a MySQL
+	// family dialect, so a MariaDB source or target uses the MySQL rules.
 	register(keywords.DialectMySQL, keywords.DialectPostgreSQL,
-		rules.MySQLAutoIncrementToSerial,
 		rules.MySQLBacktickToDoubleQuote,
 		rules.MySQLLimitCommaToOffset,
 		rules.MySQLBooleanToPgBool,
@@ -38,12 +39,19 @@ func init() {
 	register(keywords.DialectPostgreSQL, keywords.DialectMySQL,
 		rules.PgSerialToAutoIncrement,
 		rules.PgDoubleQuoteToBacktick,
-		rules.PgILikeToLower,
 	)
 	register(keywords.DialectPostgreSQL, keywords.DialectSQLite,
 		rules.PgSerialToIntegerPK,
 		rules.PgArrayToJSON,
 	)
+}
+
+// family folds MariaDB into MySQL for pair-rule lookup.
+func family(d keywords.SQLDialect) keywords.SQLDialect {
+	if d == keywords.DialectMariaDB {
+		return keywords.DialectMySQL
+	}
+	return d
 }
 
 func register(from, to keywords.SQLDialect, rs ...RewriteRule) {
@@ -98,9 +106,14 @@ func buildRules(from, to keywords.SQLDialect, pipes bool) []RewriteRule {
 	if from == to {
 		return nil
 	}
-	rs := ruleRegistry[dialectPair{from, to}]
-	// Never append into the registry's backing array.
-	rs = append(rs[:len(rs):len(rs)], rowLimitRule(to))
+	var rs []RewriteRule
+	if ff, ft := family(from), family(to); ff != ft {
+		// Never append into the registry's backing array.
+		rs = append(rs, ruleRegistry[dialectPair{ff, ft}]...)
+	}
+	// The row-limit pass walks every node anyway; it also feeds the dialect
+	// plan's scanner and then applies the plan, so the plan adds no traversal.
+	rs = append(rs, rowLimitRule(from, to, rules.NewPlan(from, to)))
 	if !pipes {
 		return rs
 	}
@@ -119,9 +132,11 @@ func pipesRule(from, to keywords.SQLDialect) RewriteRule {
 	toOr := dialect.Parse(string(to)).Capabilities().PipesAsLogicalOr
 	switch {
 	case !fromOr && toOr:
-		return rules.PgConcatToMySQLConcat
+		return rules.PgConcatToConcatFor(to)
 	case fromOr && !toOr:
-		return rules.PipesOrToKeywordOr
+		return rules.PipesOrForTarget(to)
+	case !fromOr && to == keywords.DialectSQLServer:
+		return rules.ConcatToSQLServerPlus
 	}
 	return nil
 }

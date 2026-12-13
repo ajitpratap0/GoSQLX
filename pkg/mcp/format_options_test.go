@@ -90,9 +90,9 @@ func TestFormatSQLInternal_Options(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			res, err := formatSQLInternal(tt.sql, tt.indent, tt.upper, tt.semicolon)
+			res, err := formatSQLForDialect(tt.sql, tt.indent, tt.upper, tt.semicolon, "")
 			if err != nil {
-				t.Fatalf("formatSQLInternal: %v", err)
+				t.Fatalf("formatSQLForDialect: %v", err)
 			}
 			if got := formattedSQL(t, res); got != tt.want {
 				t.Errorf("formatted_sql =\n%q\nwant\n%q", got, tt.want)
@@ -117,9 +117,9 @@ func TestFormatSQLInternal_DefaultMatchesGosqlxFormat(t *testing.T) {
 		if err != nil {
 			t.Fatalf("gosqlx.Format: %v", err)
 		}
-		res, err := formatSQLInternal(q, 2, false, false)
+		res, err := formatSQLForDialect(q, 2, false, false, "")
 		if err != nil {
-			t.Fatalf("formatSQLInternal: %v", err)
+			t.Fatalf("formatSQLForDialect: %v", err)
 		}
 		if got := formattedSQL(t, res); got != want {
 			t.Errorf("default output changed:\n got %q\nwant %q", got, want)
@@ -133,9 +133,9 @@ func TestFormatSQLInternal_UppercasePassesL007(t *testing.T) {
 	q := "with c as (select a from t where exists (select 1 from u where u.a = t.a)) " +
 		"select case when a > 1 then 'x' else 'y' end, coalesce(b, 0) from c left join d on c.a = d.a " +
 		"where a between 1 and 9 and b not like 'z%' group by a having count(*) > 1 order by a desc"
-	res, err := formatSQLInternal(q, 2, true, false)
+	res, err := formatSQLForDialect(q, 2, true, false, "")
 	if err != nil {
-		t.Fatalf("formatSQLInternal: %v", err)
+		t.Fatalf("formatSQLForDialect: %v", err)
 	}
 	out := formattedSQL(t, res)
 	result := linter.New(keywords.NewKeywordCaseRule(keywords.CaseUpper)).LintString(out, "<test>")
@@ -210,7 +210,7 @@ func TestHandleFormatSQL_OptionsChangeOutput(t *testing.T) {
 }
 
 // TestAnalyzeSQL_FormatSectionUsesDefaults pins analyze_sql's format section
-// (formatted_sql and options) to formatSQLInternal(sql, 2, false, false).
+// (formatted_sql and options) to formatSQLForDialect(sql, 2, false, false).
 func TestAnalyzeSQL_FormatSectionUsesDefaults(t *testing.T) {
 	req := mcpmcp.CallToolRequest{}
 	req.Params.Name = "analyze_sql"
@@ -223,9 +223,9 @@ func TestAnalyzeSQL_FormatSectionUsesDefaults(t *testing.T) {
 	if !ok {
 		t.Fatalf("structuredContent is %T", res.StructuredContent)
 	}
-	want, err := formatSQLInternal(fmtProbeSQL, 2, false, false)
+	want, err := formatSQLForDialect(fmtProbeSQL, 2, false, false, "")
 	if err != nil {
-		t.Fatalf("formatSQLInternal: %v", err)
+		t.Fatalf("formatSQLForDialect: %v", err)
 	}
 	roundTrip := func(v any) any {
 		b, err := json.Marshal(v)

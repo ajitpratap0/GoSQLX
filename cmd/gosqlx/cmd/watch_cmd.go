@@ -100,7 +100,7 @@ func newWatcherFromCommand(cmd *cobra.Command) (*FileWatcher, error) {
 }
 
 func init() {
-	watchCmd.Flags().String("dialect", "", dialectFlagUsage("default: postgresql"))
+	watchCmd.Flags().String("dialect", "", dialectFlagUsage(noDialectDefault))
 	watchCmd.Flags().String("mode", "validate", "watch mode: validate or format")
 	watchCmd.Flags().Int("debounce", 300, "debounce delay in milliseconds")
 	watchCmd.Flags().Bool("clear", false, "clear screen before each re-run")

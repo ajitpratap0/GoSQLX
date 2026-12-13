@@ -25,8 +25,11 @@ import "github.com/ajitpratap0/GoSQLX/pkg/models"
 // AtTimeZone(AtTimeZone(a, 'UTC'), 'PST').
 type AtTimeZoneExpression struct {
 	Expr Expression
-	Zone Expression
+	Zone Expression      // nil for the Oracle form AT LOCAL
 	Pos  models.Location // Source position of the AT keyword
+	// Local is set for Oracle's AT LOCAL, which converts to the session time
+	// zone and takes no zone operand.
+	Local bool
 }
 
 func (a *AtTimeZoneExpression) expressionNode()     {}
@@ -93,7 +96,10 @@ type AnyAllExpression struct {
 	Operator   string
 	Quantifier string
 	Array      Expression
-	Pos        models.Location // Source position of the quantifier keyword
+	// List holds the right side written as a parenthesised expression list
+	// (Oracle: x = ANY (1, 2, 3)); Array is then nil.
+	List []Expression
+	Pos  models.Location // Source position of the quantifier keyword
 }
 
 func (a *AnyAllExpression) expressionNode() {}
@@ -111,8 +117,49 @@ func (a AnyAllExpression) Children() []Node {
 	if a.Array != nil {
 		nodes = append(nodes, a.Array)
 	}
+	nodes = append(nodes, nodifyExpressions(a.List)...)
 	return nodes
 }
+
+// IsPredicateExpression represents an IS [NOT] test whose right side is a
+// keyword phrase rather than a value: Oracle's IS [NOT] NAN and
+// IS [NOT] INFINITE, and IS [NOT] JSON [VALUE|ARRAY|OBJECT|SCALAR]
+// [WITH|WITHOUT UNIQUE [KEYS]] (PostgreSQL 16, Oracle):
+//
+//	price IS NOT NAN
+//	doc IS JSON OBJECT WITH UNIQUE KEYS
+//
+// Predicate is the canonical upper-case keyword phrase after IS [NOT].
+type IsPredicateExpression struct {
+	Expr      Expression
+	Not       bool
+	Predicate string
+	Pos       models.Location // Source position of the IS keyword
+}
+
+func (i *IsPredicateExpression) expressionNode()     {}
+func (i IsPredicateExpression) TokenLiteral() string { return "IS" }
+func (i IsPredicateExpression) Children() []Node {
+	if i.Expr == nil {
+		return nil
+	}
+	return []Node{i.Expr}
+}
+
+// CurrentOfExpression represents the positioned-update condition
+// WHERE CURRENT OF cursor of UPDATE and DELETE (PostgreSQL, Oracle's PL/SQL,
+// SQL Server, standard SQL). Global records SQL Server's GLOBAL keyword.
+type CurrentOfExpression struct {
+	Cursor string
+	// Quoted records a cursor name written as a quoted identifier.
+	Quoted bool
+	Global bool
+	Pos    models.Location // Source position of the CURRENT keyword
+}
+
+func (c *CurrentOfExpression) expressionNode()     {}
+func (c CurrentOfExpression) TokenLiteral() string { return "CURRENT OF" }
+func (c CurrentOfExpression) Children() []Node     { return nil }
 
 // TernaryExpression represents the ClickHouse conditional operator
 // cond ? then : else.

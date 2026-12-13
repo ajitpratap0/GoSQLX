@@ -21,6 +21,7 @@
 package parser
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -30,6 +31,9 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
+// maxReplicationWordLen fits GROUP_REPLICATION.
+const maxReplicationWordLen = 24
+
 // maxUtilityWordLen bounds the leading words matched by utilityWord.
 const maxUtilityWordLen = 16
 
@@ -37,12 +41,18 @@ const maxUtilityWordLen = 16
 // is a bare (unquoted) word that could start or qualify a utility statement,
 // and "" otherwise.
 func (p *Parser) utilityWord(i int) string {
+	return p.utilityWordMax(i, maxUtilityWordLen)
+}
+
+// utilityWordMax is utilityWord for words of up to limit bytes
+// (GROUP_REPLICATION is longer than maxUtilityWordLen).
+func (p *Parser) utilityWordMax(i, limit int) string {
 	if i < 0 || i >= len(p.tokens) {
 		return ""
 	}
 	tok := &p.tokens[i]
 	v := tok.Token.Value
-	if v == "" || len(v) > maxUtilityWordLen || tok.Token.Quote != 0 || isQuotedSpan(tok) {
+	if v == "" || len(v) > limit || tok.Token.Quote != 0 || isQuotedSpan(tok) {
 		return ""
 	}
 	switch tok.Token.Type {
@@ -104,10 +114,21 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 		}
 		return p.parseTransactionStatement("BEGIN")
 	case "START":
-		if next != "TRANSACTION" {
-			return nil, false, nil
+		if next == "" {
+			next = p.utilityWordMax(p.currentPos+1, maxReplicationWordLen)
 		}
-		return p.parseTransactionStatement("START TRANSACTION")
+		switch next {
+		case "TRANSACTION":
+			return p.parseTransactionStatement("START TRANSACTION")
+		case "REPLICA", "SLAVE", "GROUP_REPLICATION", "ALL":
+			return p.parseReplicationControl(word, next)
+		}
+		return nil, false, nil
+	case "STOP":
+		if next == "" {
+			next = p.utilityWordMax(p.currentPos+1, maxReplicationWordLen)
+		}
+		return p.parseReplicationControl(word, next)
 	case "COMMIT", "ROLLBACK", "SAVEPOINT":
 		return p.parseTransactionStatement(word)
 	case "ABORT":
@@ -160,11 +181,31 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 			return nil, false, nil
 		}
 		return p.parseTSQLConditional(word)
+	case "FETCH", "CLOSE":
+		// SQL Server cursor statements, and the SQL-standard / PostgreSQL
+		// ones (FETCH [direction] FROM c, CLOSE c | ALL).
+		if p.dialect != string(keywords.DialectSQLServer) && p.alterMask()&txnPostgres == 0 {
+			return nil, false, nil
+		}
+		return p.parseVerbatimArgs(word)
 	case "PRINT", "THROW", "RAISERROR", "DENY", "WAITFOR", "DBCC", "BULK", "EXEC", "RETURN", "REVERT",
-		"OPEN", "FETCH", "CLOSE", "BREAK", "CONTINUE", "GOTO":
+		"OPEN", "BREAK", "CONTINUE", "GOTO":
 		if p.dialect != string(keywords.DialectSQLServer) {
 			return nil, false, nil
 		}
+		return p.parseVerbatimArgs(word)
+	case "MOVE":
+		return p.parseVerbatimArgs(word) // PostgreSQL: MOVE [direction] [FROM | IN] cursor
+	case "REASSIGN", "SECURITY", "IMPORT", "CACHE", "CHANGE", "ENABLE", "DISABLE", "EXPORT":
+		// A bare MOVE, SECURITY, CHANGE, ... is a name, not a statement:
+		// the second word of the statement is required.
+		if !utilitySecondWords[word][next] {
+			return nil, false, nil
+		}
+		return p.parseVerbatimArgs(word)
+	case "SHUTDOWN", "RECONFIGURE":
+		return p.parseVerbatimArgs(word)
+	case "BINLOG", "RESTORE", "AUDIT", "NOAUDIT", "UNLOAD", "ASSERT", "UNSET":
 		return p.parseVerbatimArgs(word)
 	case "EXISTS":
 		// ClickHouse EXISTS [TEMPORARY] TABLE | DATABASE | DICTIONARY name.
@@ -228,8 +269,13 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 		"CHECK", "REPAIR", "CHECKSUM", "PREPARE",
 		"EXECUTE", "DEALLOCATE", "DECLARE", "RENAME", "REINDEX",
 		"CLUSTER", "CHECKPOINT", "DISCARD", "RESET", "XA", "BACKUP", "FLASHBACK",
-		"PURGE", "UNDROP", "EXCHANGE", "SYSTEM", "ATTACH", "DETACH", "HANDLER",
+		"PURGE", "EXCHANGE", "SYSTEM", "ATTACH", "DETACH", "HANDLER",
 		"INSTALL", "UNINSTALL":
+		return p.parseVerbatimArgs(word)
+	case "UNDROP":
+		if p.IsClickHouse() {
+			return p.parseGrammarStatement(word, p.clickHouseUndropEnd)
+		}
 		return p.parseVerbatimArgs(word)
 	case "TABLE":
 		// TABLE name [ORDER BY ...] [LIMIT ...] (PostgreSQL, MySQL 8).
@@ -239,6 +285,18 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 		return p.parseVerbatimStatement(word)
 	}
 	return nil, false, nil
+}
+
+// utilitySecondWords lists, for the utility statements that start with a
+// word that is also an ordinary name (CHANGE, MOVE, SECURITY), the words
+// that must follow it.
+var utilitySecondWords = map[string]map[string]bool{
+	"REASSIGN": {"OWNED": true}, "SECURITY": {"LABEL": true},
+	"IMPORT": {"FOREIGN": true}, "CACHE": {"INDEX": true},
+	"CHANGE":  {"MASTER": true, "REPLICATION": true},
+	"ENABLE":  {"TRIGGER": true},
+	"DISABLE": {"TRIGGER": true},
+	"EXPORT":  {"DATA": true},
 }
 
 // utilityDialects lists, for the utility statements that only some
@@ -280,7 +338,7 @@ var utilityDialects = map[string]alterDialects{
 	"BACKUP":     dialectSQLServer | dialectClickHouse | dialectMariaDB,
 	"FLASHBACK":  dialectOracle,
 	"PURGE":      dialectOracle | dialectMySQLFamily,
-	"UNDROP":     dialectSnowflake,
+	"UNDROP":     dialectSnowflake | dialectClickHouse,
 	"EXCHANGE":   dialectClickHouse, "SYSTEM": dialectClickHouse,
 	"ATTACH": dialectSQLite | dialectClickHouse, "DETACH": dialectSQLite | dialectClickHouse,
 	"COPY":    txnPostgres | dialectSnowflake,
@@ -291,6 +349,37 @@ var utilityDialects = map[string]alterDialects{
 	"USE":     dialectMySQLFamily | dialectSnowflake | dialectClickHouse | dialectSQLServer,
 	"ANALYZE": txnPostgres | dialectMySQLFamily | dialectOracle | dialectSQLite,
 	"SET":     dialectAll &^ dialectSQLite,
+
+	// Cursor, replication, backup and administration statements.
+	"MOVE": txnPostgres, "REASSIGN": txnPostgres, "SECURITY": dialectPostgres,
+	"IMPORT": dialectPostgres, "CACHE": dialectMySQLFamily,
+	"CHANGE": dialectMySQLFamily, "STOP": dialectMySQLFamily,
+	"BINLOG":   dialectMySQLFamily,
+	"SHUTDOWN": dialectMySQLFamily | dialectSQLServer,
+	"ENABLE":   dialectSQLServer, "DISABLE": dialectSQLServer, "RECONFIGURE": dialectSQLServer,
+	"RESTORE": dialectSQLServer | dialectClickHouse,
+	"AUDIT":   dialectOracle, "NOAUDIT": dialectOracle,
+	"UNLOAD": dialectRedshift, "EXPORT": dialectBigQuery, "ASSERT": dialectBigQuery,
+	"UNSET": dialectSnowflake,
+}
+
+// parseReplicationControl parses START | STOP {REPLICA | SLAVE | GROUP_REPLICATION}
+// (MySQL, MariaDB; MariaDB also has STOP ALL SLAVES), kept as written. ok is
+// false when the words do not form such a statement in the dialect.
+func (p *Parser) parseReplicationControl(word, next string) (ast.Statement, bool, error) {
+	if p.alterMask()&dialectMySQLFamily == 0 {
+		return nil, false, nil
+	}
+	switch next {
+	case "REPLICA", "SLAVE", "GROUP_REPLICATION":
+	case "ALL": // MariaDB: START | STOP ALL SLAVES
+		if p.utilityWord(p.currentPos+2) != "SLAVES" {
+			return nil, false, nil
+		}
+	default:
+		return nil, false, nil
+	}
+	return p.parseVerbatimStatement(word)
 }
 
 // atStatementBoundary reports whether the current token starts the input or
@@ -351,13 +440,13 @@ func (p *Parser) utilityStatementEnd() (int, error) {
 	// statement of a script full of unclosed blocks (BEGIN x; BEGIN y; ...)
 	// that is quadratic, so once such scans have cost a few passes over the
 	// input, the remaining statements use plain ';' boundaries straight away.
-	if p.openBlockWork <= openBlockWorkPasses*len(p.tokens) {
+	if int(p.openBlockWork) <= openBlockWorkPasses*len(p.tokens) {
 		start := p.currentPos
 		end, open, err := p.scanStatementEnd(true)
 		if err != nil || !open {
 			return end, err
 		}
-		p.openBlockWork += len(p.tokens) - start
+		p.openBlockWork = int32(min(int(p.openBlockWork)+len(p.tokens)-start, math.MaxInt32))
 	}
 	// An unclosed block: like gosqlx.SplitStatements, fall back to plain
 	// ';' boundaries rather than swallowing the rest of the input.
@@ -517,7 +606,7 @@ func (p *Parser) seek(i int) {
 var standaloneUtility = map[string]bool{
 	"VACUUM": true, "ANALYZE": true, "REINDEX": true, "CLUSTER": true,
 	"CHECKPOINT": true, "THROW": true, "RETURN": true, "REVERT": true,
-	"BREAK": true, "CONTINUE": true,
+	"BREAK": true, "CONTINUE": true, "SHUTDOWN": true, "RECONFIGURE": true,
 }
 
 // parseVerbatimArgs is parseVerbatimStatement for a keyword that needs
@@ -831,7 +920,14 @@ func (p *Parser) needsSpaceBefore(a, b *models.TokenWithSpan) bool {
 func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan) {
 	t := tok.Token
 	switch t.Type {
-	case models.TokenTypeString, models.TokenTypeSingleQuotedString:
+	case models.TokenTypeSingleQuotedString:
+		if intro := bigQueryStringIntroducer(t.Quote); intro != "" {
+			writeBigQueryStringToken(sb, t.Value, intro)
+			return
+		}
+		p.writeQuotedLiteral(sb, tok, "")
+		return
+	case models.TokenTypeString:
 		p.writeQuotedLiteral(sb, tok, "")
 		return
 	case models.TokenTypeNationalStringLiteral:
@@ -849,15 +945,10 @@ func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan
 	case models.TokenTypeByteStringLiteral:
 		p.writeQuotedLiteral(sb, tok, "B")
 		return
-	case models.TokenTypeTripleSingleQuotedString:
-		sb.WriteString("'''")
-		sb.WriteString(t.Value)
-		sb.WriteString("'''")
-		return
-	case models.TokenTypeTripleDoubleQuotedString:
-		sb.WriteString(`"""`)
-		sb.WriteString(t.Value)
-		sb.WriteString(`"""`)
+	case models.TokenTypeTripleSingleQuotedString, models.TokenTypeTripleDoubleQuotedString:
+		// The tokenizer decoded the escapes of a BigQuery triple-quoted
+		// string; write it as an ordinary string with the same value.
+		writeBigQueryStringToken(sb, t.Value, "")
 		return
 	case models.TokenTypeDollarQuotedString:
 		tag := "$$"
@@ -891,6 +982,18 @@ func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan
 		return
 	}
 	sb.WriteString(t.Value)
+}
+
+// writeBigQueryStringToken writes the BigQuery string token with the decoded
+// value v and literal prefix prefix ("", "r", "b" or "rb") the way a string
+// literal expression is written.
+func writeBigQueryStringToken(sb *strings.Builder, v, prefix string) {
+	lit := &ast.LiteralValue{Value: v, Type: "string"}
+	lit.SetBackslashQuote(true)
+	if prefix != "" {
+		lit.EnsureExtras().Prefix = prefix
+	}
+	sb.WriteString(lit.SQL())
 }
 
 // writeDelimited writes v between open and close, doubling close inside.
@@ -1089,8 +1192,17 @@ func (p *Parser) isKeywordColumnName() bool {
 			return false
 		}
 		return !p.nextIsLParen()
+	case models.TokenTypeRow, models.TokenTypeCurrent, models.TokenTypeEnd:
+		// Not reserved in MySQL and MariaDB (ROW in MariaDB only: MySQL 8
+		// reserves it). ROW(...) is the row constructor.
+		return p.isDialectUnreservedWord() && !p.nextIsLParen()
 	case models.TokenTypeKeyword:
 		v := p.currentToken.Token.Value
+		if strings.EqualFold(v, "TABLES") {
+			// An ordinary column name in PostgreSQL and SQLite; the other
+			// dialects keep their earlier reading of the keyword.
+			return (p.dialect == string(keywords.DialectPostgreSQL) || p.IsSQLite()) && !p.nextIsLParen()
+		}
 		return (strings.EqualFold(v, "FINAL") || strings.EqualFold(v, "TEMPORARY")) && !p.nextIsLParen()
 	}
 	return false

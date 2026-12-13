@@ -25,7 +25,8 @@ func Fingerprint(sql string) (string, error) {
 // ModeLegacy with an empty dialect reproduces the v1.17 output byte for byte.
 // Explicit dialects have no corresponding v1.17 compatibility guarantee.
 func NormalizeWithOptions(sql string, opts Options) (string, error) {
-	if err := opts.validate(); err != nil {
+	opts, err := opts.normalize()
+	if err != nil {
 		return "", err
 	}
 	if opts.Mode == ModeLegacy {
@@ -39,7 +40,8 @@ func NormalizeWithOptions(sql string, opts Options) (string, error) {
 // ModeLegacy produces an unprefixed 64-character lowercase SHA-256 digest.
 // Only ModeLegacy with an empty dialect reproduces v1.17 values byte for byte.
 func FingerprintWithOptions(sql string, opts Options) (string, error) {
-	if err := opts.validate(); err != nil {
+	opts, err := opts.normalize()
+	if err != nil {
 		return "", err
 	}
 	if opts.Mode == ModeTokens {

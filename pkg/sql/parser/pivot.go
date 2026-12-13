@@ -71,7 +71,7 @@ func (p *Parser) renderCurrentIdent() string {
 // as is.
 func (p *Parser) renderPivotValue() string {
 	if p.isStringLiteral() {
-		return p.newStringLiteral(p.currentToken.Token.Value).SQL()
+		return p.newStringLiteralFrom(p.currentToken.Token.Value, p.currentPos+1).SQL()
 	}
 	return p.renderCurrentIdent()
 }

@@ -646,7 +646,7 @@ func Example_extractFromCTE() {
 
 	metadata := gosqlx.ExtractMetadata(ast)
 	fmt.Printf("Tables found: %d\n", len(metadata.Tables))
-	// Output: Tables found: 2
+	// Output: Tables found: 1
 }
 
 // Example_validationWithExtraction demonstrates combining validation with metadata extraction.

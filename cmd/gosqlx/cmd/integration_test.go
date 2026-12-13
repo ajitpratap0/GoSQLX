@@ -131,8 +131,9 @@ func TestLooksLikeSQL(t *testing.T) {
 		{"CreateStatement", "CREATE TABLE users (id INT)", true},
 		{"WithCTE", "WITH cte AS (SELECT 1) SELECT * FROM cte", true},
 		{"LowercaseSelect", "select id from users", true},
-		{"SQLWithSemicolon", "some random text; but has semicolon", false},
-		{"PlainText", "this is just plain text", false},
+		{"PlainText", "this is just plain text", true},
+		{"CommitOnly", "COMMIT;", true},
+		{"LeadingComment", "-- c\nSELECT 1", true},
 		{"Filename", "myfile.sql", false},
 		{"Path", "/path/to/file", false},
 		{"Empty", "", false},
@@ -353,14 +354,17 @@ func TestFileExtensionValidation(t *testing.T) {
 
 // TestErrorPathsIntegration tests error handling improvements
 func TestErrorPathsIntegration(t *testing.T) {
-	t.Run("InvalidSQLPattern", func(t *testing.T) {
-		// Test that non-SQL input is properly rejected
-		_, err := DetectAndReadInput("just some random text that is not SQL")
-		if err == nil {
-			t.Error("Expected error for non-SQL input, got success")
+	t.Run("NonexistentPathIsFileError", func(t *testing.T) {
+		_, err := DetectAndReadInput("some/missing/query.sql")
+		if err == nil || !strings.Contains(err.Error(), "file not found") {
+			t.Errorf("Expected file not found error, got: %v", err)
 		}
-		if !strings.Contains(err.Error(), "does not appear to be valid SQL") {
-			t.Errorf("Expected SQL validation error, got: %v", err)
+	})
+
+	t.Run("PlainTextIsLeftToTheParser", func(t *testing.T) {
+		res, err := DetectAndReadInput("just some random text that is not SQL")
+		if err != nil || res.Type != InputTypeSQL {
+			t.Errorf("non-path text must reach the parser: res=%+v err=%v", res, err)
 		}
 	})
 

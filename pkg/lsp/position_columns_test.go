@@ -49,7 +49,7 @@ func TestDiagnosticPosition_TabsAndComments(t *testing.T) {
 				t.Fatalf("expected a structured error, got %T: %v", err, err)
 			}
 			lines := strings.Split(tt.content, "\n")
-			diag := createDiagnosticFromError(tt.content, lines, se, 0)
+			diag := createDiagnosticFromError(tt.content, lines, se, 0, false)
 
 			if diag.Range.Start.Line != tt.wantLine || diag.Range.Start.Character != tt.wantChar {
 				t.Fatalf("diagnostic starts at %d:%d, want %d:%d",
@@ -66,7 +66,7 @@ func TestDiagnosticPosition_TabsAndComments(t *testing.T) {
 // and a comment before a token do not shift it.
 func TestSemanticTokens_TabAndCommentOffsets(t *testing.T) {
 	content := "a\tb /* x */ c"
-	data := encodeSemanticTokens(content, highlight.Spans(content))
+	data := encodeSemanticTokens(content, highlight.Spans(content), false)
 
 	// [deltaLine, deltaStartChar, length, type, modifiers] per token.
 	type enc struct{ dLine, dStart, length uint32 }

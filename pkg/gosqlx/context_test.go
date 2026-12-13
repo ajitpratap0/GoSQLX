@@ -418,13 +418,12 @@ func TestParseWithContext_EmptySQL(t *testing.T) {
 
 	ast, err := ParseWithContext(ctx, "")
 
-	// Should get an error
-	if err == nil {
-		t.Error("Expected error for empty SQL")
+	// Input with no statements parses to an empty AST.
+	if err != nil {
+		t.Errorf("ParseWithContext(\"\") error = %v, want nil", err)
 	}
-
-	if ast != nil {
-		t.Error("Expected nil AST for empty SQL")
+	if ast == nil || len(ast.Statements) != 0 {
+		t.Errorf("ParseWithContext(\"\") = %v, want an AST with zero statements", ast)
 	}
 }
 

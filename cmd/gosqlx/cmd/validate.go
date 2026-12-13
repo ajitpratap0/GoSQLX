@@ -17,13 +17,15 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 var (
@@ -59,6 +61,14 @@ Pipeline/Stdin Examples:
   gosqlx validate -                               # Explicit stdin marker
   gosqlx validate < query.sql                     # Input redirection
 
+Procedural code:
+  BEGIN...END blocks, stored routines, triggers and PL/SQL bodies that GoSQLX
+  keeps as verbatim text are accepted, but their syntax is not checked. validate
+  still exits 0 and says so, for example:
+    Valid SQL (1 statement(s) contain procedural code that was not fully checked: line 1)
+  JSON output adds unchecked_statements and SARIF adds a note-level result.
+  --strict makes such input fail with exit 1.
+
 Output Formats:
   text  - Human-readable output (default)
   json  - JSON format for programmatic consumption
@@ -77,6 +87,12 @@ func validateRun(cmd *cobra.Command, args []string) error {
 	if validateListDialects {
 		for _, d := range keywords.AllDialects() {
 			fmt.Fprintln(cmd.OutOrStdout(), string(d))
+		}
+		// Aliases follow as comment lines so scripts reading one dialect
+		// per line can skip them.
+		for _, alias := range keywords.DialectAliases() {
+			target, _ := keywords.DialectAliasTarget(alias)
+			fmt.Fprintf(cmd.OutOrStdout(), "# alias %s = %s\n", alias, target)
 		}
 		return nil
 	}
@@ -111,10 +127,9 @@ func validateRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Load configuration with CLI flag overrides
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		// If config load fails, use defaults
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Validate output format
@@ -217,9 +232,9 @@ func validateFromStdin(cmd *cobra.Command) error {
 // reports it under name in the selected output format.
 func validateContent(cmd *cobra.Command, name string, content []byte) error {
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -286,14 +301,15 @@ func validateContent(cmd *cobra.Command, name string, content []byte) error {
 // for the machine-readable formats; text output always goes to stdout.
 func applyGlobalValidateFlags(cmd *cobra.Command) error {
 	if formatSet() {
-		if flagSet(cmd, "output-format") && validateOutputFormat != format {
+		if flagSet(cmd, "output-format") && validateOutputFormat != strings.ToLower(format) {
 			return fmt.Errorf("-f/--format %q conflicts with --output-format %q", format, validateOutputFormat)
 		}
-		switch format {
+		// Case-insensitive like the other commands (-f JSON == -f json).
+		switch f := strings.ToLower(format); f {
 		case OutputFormatJSON, OutputFormatText:
-			validateOutputFormat = format
+			validateOutputFormat = f
 		default:
-			return fmt.Errorf("validate does not support -f/--format %q (use json, or --output-format sarif)", format)
+			return fmt.Errorf("validate does not support -f/--format %q (valid: auto, json, text; sarif via --output-format)", format)
 		}
 	}
 	if outputFile != "" {
@@ -327,13 +343,26 @@ func validationFailed(err error) error {
 // validateInlineSQL validates inline SQL passed as a command argument.
 // Uses Validate(), which parses SQL and releases the resulting AST (#274).
 func validateInlineSQL(cmd *cobra.Command, sql string) error {
+	// A broken configuration file is reported, as for every other input, and
+	// the configured dialect applies unless --dialect is given.
+	cfg, err := loadConfig(cmd)
+	if err != nil {
+		return err
+	}
+	dialect := validateDialect
+	if !cmd.Flags().Changed("dialect") && cfg.Validation.Dialect != "" {
+		d, err := keywords.ResolveDialect(cfg.Validation.Dialect)
+		if err != nil {
+			return fmt.Errorf("validate.dialect: %w", err)
+		}
+		dialect = string(d)
+	}
 	if validateOutputFormat == OutputFormatJSON || validateOutputFormat == OutputFormatSARIF {
 		// A machine-readable report needs the full result, not only syntax validity.
 		return validateContent(cmd, inlineDisplayName, []byte(sql))
 	}
-	var err error
-	if validateDialect != "" {
-		err = parser.ValidateWithDialect(sql, keywords.SQLDialect(validateDialect))
+	if dialect != "" {
+		err = parser.ValidateWithDialect(sql, keywords.SQLDialect(dialect))
 	} else {
 		err = parser.Validate(sql)
 	}
@@ -344,10 +373,40 @@ func validateInlineSQL(cmd *cobra.Command, sql string) error {
 		return validationFailed(fmt.Errorf("validation failed: %w", err))
 	}
 
+	// The syntax is valid; report procedural code that was only accepted as
+	// verbatim text.
+	unchecked := inlineUnchecked(sql, validateDialect)
+	if validateStrict && len(unchecked) > 0 {
+		err := fmt.Errorf("strict mode: %s: %w", output.UncheckedNote(unchecked), output.ErrUncheckedStrict)
+		if !validateQuiet {
+			fmt.Fprintf(cmd.ErrOrStderr(), "❌ Invalid SQL: %v\n", err)
+		}
+		return validationFailed(fmt.Errorf("validation failed: %w", err))
+	}
 	if !validateQuiet {
-		fmt.Fprintln(cmd.OutOrStdout(), "✅ Valid SQL")
+		fmt.Fprintf(cmd.OutOrStdout(), "✅ %s\n", validMessage(unchecked))
 	}
 	return nil
+}
+
+// inlineUnchecked parses sql, which already validated, and lists the
+// statements accepted as verbatim text. A failure to parse again lists none.
+func inlineUnchecked(sql, dialect string) []output.UncheckedStatement {
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	if dialect != "" {
+		tkz.SetDialect(keywords.SQLDialect(dialect))
+	}
+	tokens, err := tkz.TokenizeString(sql)
+	if err != nil {
+		return nil
+	}
+	astObj, err := parser.NewParser(parser.WithDialect(dialect)).ParseFromModelTokens(tokens)
+	if err != nil {
+		return nil
+	}
+	defer ast.ReleaseAST(astObj)
+	return uncheckedOf(astObj, 0, 0)
 }
 
 func init() {
@@ -359,7 +418,7 @@ func init() {
 	validateCmd.Flags().BoolVar(&validateQuiet, "check", false, "check mode (alias for --quiet): exit code only, no output")
 	validateCmd.Flags().BoolVarP(&validateStats, "stats", "s", false, "show performance statistics")
 	validateCmd.Flags().StringVar(&validateDialect, "dialect", "", dialectFlagUsage("config: validate.dialect"))
-	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "enable strict validation mode (config: validate.strict_mode)")
+	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "fail (exit 1) when procedural code was accepted but not fully checked (config: validate.strict_mode)")
 	validateCmd.Flags().StringVar(&validateOutputFormat, "output-format", "text", "output format: text, json, sarif")
 	validateCmd.Flags().StringVar(&validateOutputFile, "output-file", "", "output file path (default: stdout)")
 	validateCmd.Flags().BoolVar(&validateListDialects, "list-dialects", false, "print all valid SQL dialects and exit")

@@ -22,6 +22,9 @@ func formatASTCheckedWithTokens(a *ast.AST, opts ast.FormatOptions, tokens []mod
 	if a == nil {
 		return "", nil
 	}
+	if err := CheckNameDelimiters(a); err != nil {
+		return "", err
+	}
 	n, err := prepareDialectNode(a, opts.Dialect)
 	if err != nil {
 		return "", err
@@ -37,6 +40,9 @@ func formatASTCheckedWithTokens(a *ast.AST, opts ast.FormatOptions, tokens []mod
 }
 
 // FormatStatementChecked is FormatStatement with target-dialect errors.
+//
+// An Oracle PL/SQL unit (see RequiresTerminator) always ends with ";", also
+// when opts.AddSemicolon is off, as FormatAST and gosqlx.Format write it.
 func FormatStatementChecked(s ast.Statement, opts ast.FormatOptions) (string, error) {
 	if s == nil {
 		return "", nil
@@ -49,7 +55,7 @@ func FormatStatementChecked(s ast.Statement, opts ast.FormatOptions) (string, er
 	if !ok {
 		return "", fmt.Errorf("unexpected formatted statement type %T", n)
 	}
-	return formatStatement(copy, opts), nil
+	return terminateLast(copy, formatStatement(copy, opts), opts.Dialect), nil
 }
 
 // FormatExpressionChecked is FormatExpression with target-dialect errors.
@@ -110,7 +116,7 @@ func needsDialectRewrite(n ast.Node, target string) bool {
 	}
 	switch x := n.(type) {
 	case *ast.CastExpression:
-		if !x.TypeAsString && ast.DataTypeNeedsRestyleForDialect(x.Type, target) {
+		if !x.TypeAsString && !x.StaticMember && ast.DataTypeNeedsRestyleForDialect(x.Type, target) {
 			return true
 		}
 	case *ast.ColumnDef:

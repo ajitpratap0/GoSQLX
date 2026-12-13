@@ -15,6 +15,7 @@
 package safety
 
 import (
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -45,13 +46,20 @@ func NewSelectIntoOutfileRule() *SelectIntoOutfileRule {
 // The scan is case-insensitive and allocation-free.
 func (r *SelectIntoOutfileRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	var violations []linter.Violation
-	if containsUpperFold(ctx.SQL, "INTO OUTFILE") || containsUpperFold(ctx.SQL, "INTO DUMPFILE") {
+	at := indexUpperFold(ctx.SQL, "INTO OUTFILE")
+	if d := indexUpperFold(ctx.SQL, "INTO DUMPFILE"); d >= 0 && (at < 0 || d < at) {
+		at = d
+	}
+	if at >= 0 {
+		line := 1 + strings.Count(ctx.SQL[:at], "\n")
+		col := at - strings.LastIndexByte(ctx.SQL[:at], '\n')
 		violations = append(violations, linter.Violation{
 			Rule:       r.ID(),
 			RuleName:   r.Name(),
 			Severity:   r.Severity(),
 			Message:    "SELECT INTO OUTFILE/DUMPFILE writes data to the server filesystem",
-			Location:   models.Location{Line: 1, Column: 1},
+			Location:   models.Location{Line: line, Column: col},
+			Line:       ctx.GetLine(line),
 			Suggestion: "Use application-layer export instead of server-side file write",
 		})
 	}
@@ -63,15 +71,15 @@ func (r *SelectIntoOutfileRule) Fix(content string, violations []linter.Violatio
 	return content, nil
 }
 
-// containsUpperFold reports whether strings.ToUpper(s) would contain pat,
+// indexUpperFold returns the byte offset in s of the first match of pat, or -1,
 // where pat is upper-case ASCII, without allocating the upper-cased copy.
-// It is equivalent to strings.Contains(strings.ToUpper(s), pat): ToUpper maps
+// It matches exactly where strings.Contains(strings.ToUpper(s), pat) would: ToUpper maps
 // rune by rune with unicode.ToUpper (invalid UTF-8 bytes become
 // utf8.RuneError), and because pat is pure ASCII a byte match in the
 // upper-cased text is exactly a rune-wise match here.
-func containsUpperFold(s, pat string) bool {
+func indexUpperFold(s, pat string) int {
 	if len(pat) == 0 {
-		return true
+		return 0
 	}
 	first := pat[0]
 	for i := 0; i < len(s); {
@@ -86,18 +94,18 @@ func containsUpperFold(s, pat string) bool {
 				continue
 			}
 			if matchUpperAt(s[i:], pat) {
-				return true
+				return i
 			}
 			i++
 			continue
 		}
 		if matchUpperAt(s[i:], pat) {
-			return true
+			return i
 		}
 		_, size := utf8.DecodeRuneInString(s[i:])
 		i += size
 	}
-	return false
+	return -1
 }
 
 // matchUpperAt reports whether the upper-cased runes at the start of s equal pat.

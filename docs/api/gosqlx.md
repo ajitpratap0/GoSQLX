@@ -175,10 +175,11 @@ The lower-level `linter.FileResult` (package `pkg/linter`) gains the fields `Tok
 
 ## Normalization and Fingerprints
 
-### `Normalize(sql string) (string, error)`
-Returns the normalized form of a query, with literals replaced by `?`. Since v1.18.0 this is the token-stream normal form (version 2) from `pkg/fingerprint`.
+### `Normalize(sql string, opts ...Option) (string, error)`
+Pass `WithDialect` to tokenize with a dialect's quoting and escape rules (backticks, brackets, backslash strings); without it the result is unchanged. Returns the normalized form of a query, with literals replaced by `?`. Since v1.18.0 this is the token-stream normal form (version 2) from `pkg/fingerprint`.
 
-### `Fingerprint(sql string) (string, error)`
+### `Fingerprint(sql string, opts ...Option) (string, error)`
+Accepts `WithDialect`, as `Normalize` does.
 Returns a stable fingerprint of the normalized query: `"v2:"` followed by 64 lowercase hex characters (67 bytes). Queries that differ only in literal values share a fingerprint. For v1.17-compatible values, use `fingerprint.FingerprintWithOptions(sql, fingerprint.Options{Mode: fingerprint.ModeLegacy})`; `fingerprint.VersionOf` reports which version a stored value is.
 
 ## Script Splitting

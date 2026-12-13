@@ -53,6 +53,21 @@ func UnterminatedStringError(location models.Location, sql string) *Error {
 	).WithContext(sql, 1).WithHint(GenerateHint(ErrCodeUnterminatedString, "", ""))
 }
 
+// UnterminatedBacktickError creates an E1002 error for a backtick-quoted
+// identifier that is never closed. It names the backtick so the message does
+// not describe the identifier as a string literal.
+//
+// Parameters:
+//   - location: Line/column of the opening backtick
+//   - sql: Full SQL source used to generate visual context
+func UnterminatedBacktickError(location models.Location, sql string) *Error {
+	return NewError(
+		ErrCodeUnterminatedString,
+		"unterminated backtick-quoted identifier (missing closing `)",
+		location,
+	).WithContext(sql, 1).WithHint("Close the identifier with a matching backtick (`)")
+}
+
 // UnterminatedBlockCommentError creates an E1009 error for a block comment that
 // was opened with /* but never closed with */. The hint guides the caller to add
 // the missing closing delimiter.

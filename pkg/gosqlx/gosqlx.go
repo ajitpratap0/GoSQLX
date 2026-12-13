@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -124,6 +125,9 @@ func Parse(sql string) (*ast.AST, error) {
 
 	astNode, err := p.ParseFromModelTokens(tokens)
 	if err != nil {
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 
@@ -217,6 +221,9 @@ func ParseWithContext(ctx context.Context, sql string) (*ast.AST, error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, newWrap(ErrTimeout, ctxErr)
 		}
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 
@@ -270,10 +277,17 @@ func ParseWithTimeout(sql string, timeout time.Duration) (*ast.AST, error) {
 //	    fmt.Printf("Invalid SQL: %v\n", err)
 //	}
 //
+// Input with no statements (empty, whitespace-only, comment-only or
+// ";"-only) is valid: Validate returns nil, and Parse returns an AST with
+// zero statements.
+//
 // Returns nil if SQL is valid, or an error describing the problem.
 func Validate(sql string) error {
 	err := parser.Validate(sql)
 	if err != nil {
+		if emptyinput.HoldsNoStatements(sql, "") {
+			return nil
+		}
 		return newWrap(ErrSyntax, err)
 	}
 
@@ -308,6 +322,9 @@ func ParseBytes(sql []byte) (*ast.AST, error) {
 
 	astNode, err := p.ParseFromModelTokens(tokens)
 	if err != nil {
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 
@@ -611,6 +628,11 @@ func DefaultFormatOptions() FormatOptions {
 // rejected with an error wrapping formatter.ErrUnplaceableComment instead of
 // being rewritten without them.
 //
+// Input with no statements formats to "" when blank and is returned
+// verbatim when it holds only comments or ";". That includes a MySQL/MariaDB
+// executable comment with only ";" around it (/*! SET x=1 */;), which is
+// kept exactly as written.
+//
 // Returns the formatted SQL string or an error if SQL is invalid.
 func Format(sql string, options FormatOptions) (string, error) {
 	return formatSQL(sql, options, "")
@@ -624,15 +646,19 @@ func Format(sql string, options FormatOptions) (string, error) {
 // An empty dialect behaves like Format. An unknown dialect returns an error
 // wrapping ErrUnsupportedDialect.
 func FormatWithDialect(sql string, options FormatOptions, dialect keywords.SQLDialect) (string, error) {
-	if dialect != "" && !keywords.IsValidDialect(string(dialect)) {
+	d, err := keywords.ResolveDialect(string(dialect))
+	if err != nil {
 		return "", fmt.Errorf("%w: %q", ErrUnsupportedDialect, dialect)
 	}
-	return formatSQL(sql, options, dialect)
+	return formatSQL(sql, options, d)
 }
 
 func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (string, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if dialect != "" {
 		tkz.SetDialect(dialect)
 	}
@@ -657,6 +683,12 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {
+		if emptyinput.OnlyTerminators(tokens) {
+			// Nothing to format: blank input formats to "", comments are
+			// returned verbatim, executable comments (/*! SET x=1 */;)
+			// included.
+			return emptyinput.FormatResult(sql), nil
+		}
 		return "", fmt.Errorf("cannot format invalid SQL: %w: %w", ErrSyntax, err)
 	}
 	defer ast.ReleaseAST(parsedAST)
@@ -688,6 +720,9 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 	// cannot be put back faithfully (an optimizer hint that is not directly
 	// after its statement's first keyword) is an error rather than silently
 	// dropped or moved: either would change what the statement does.
+	if err := formatter.CheckNameDelimiters(parsedAST); err != nil {
+		return "", fmt.Errorf("cannot format SQL: %w", err)
+	}
 	stmts := make([]string, len(parsedAST.Statements))
 	for i, stmt := range parsedAST.Statements {
 		localOpts := astOpts
@@ -775,11 +810,15 @@ func ParseWithRecovery(sql string) ([]ast.Statement, []error) {
 // Errors are wrapped with gosqlx sentinel errors (ErrUnsupportedDialect, ErrSyntax,
 // ErrTokenize) so callers can match via errors.Is.
 func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
-	if !keywords.IsValidDialect(string(dialect)) {
+	d, rerr := keywords.ResolveDialect(string(dialect))
+	if rerr != nil {
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, dialect)
 	}
-	astNode, err := parser.ParseWithDialect(sql, dialect)
+	astNode, err := parser.ParseWithDialect(sql, d)
 	if err != nil {
+		if emptyinput.HoldsNoStatements(sql, d) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 	return astNode, nil
@@ -792,6 +831,10 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 // Keyword name parts adjacent to a dot retain their case, including ASC.
 // Existing parameter placeholders ($1, ?, :name) are preserved.
 //
+// Pass WithDialect to tokenize with a dialect's quoting and escape rules
+// (MySQL backticks and double-quoted strings, SQL Server brackets, Snowflake
+// backslash escapes). Other options are ignored.
+//
 // Normalize reports tokenization errors and empty input, but does not validate
 // SQL syntax. Call Validate first when syntax validation is required. For the
 // v1.17 parse-and-format output or dialect selection, import
@@ -801,8 +844,24 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 //
 //	norm, err := gosqlx.Normalize("SELECT * FROM users WHERE id = 42")
 //	// norm == "SELECT * FROM users WHERE id = ?"
-func Normalize(sql string) (string, error) {
-	return fingerprint.Normalize(sql)
+func Normalize(sql string, opts ...Option) (string, error) {
+	d := fingerprintDialect(opts)
+	if d == "" {
+		return fingerprint.Normalize(sql)
+	}
+	return fingerprint.NormalizeWithOptions(sql, fingerprint.Options{Dialect: d})
+}
+
+// fingerprintDialect extracts the dialect that WithDialect selected. Other
+// options do not affect normalization.
+func fingerprintDialect(opts []Option) keywords.SQLDialect {
+	var o parseOptions
+	for _, apply := range opts {
+		if apply != nil {
+			apply(&o)
+		}
+	}
+	return keywords.SQLDialect(o.dialect)
 }
 
 // Fingerprint returns "v2:" followed by the 64-character lowercase SHA-256 hex
@@ -821,8 +880,14 @@ func Normalize(sql string) (string, error) {
 //	fp1, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 1")
 //	fp2, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 999")
 //	// fp1 == fp2
-func Fingerprint(sql string) (string, error) {
-	return fingerprint.Fingerprint(sql)
+//
+// Pass WithDialect to select the dialect, as for Normalize.
+func Fingerprint(sql string, opts ...Option) (string, error) {
+	d := fingerprintDialect(opts)
+	if d == "" {
+		return fingerprint.Fingerprint(sql)
+	}
+	return fingerprint.FingerprintWithOptions(sql, fingerprint.Options{Dialect: d})
 }
 
 // Transpile converts SQL from one dialect to another.
@@ -832,8 +897,13 @@ func Fingerprint(sql string) (string, error) {
 //   - PostgreSQL → MySQL  (SERIAL→AUTO_INCREMENT, ILIKE→LOWER() LIKE LOWER())
 //   - PostgreSQL → SQLite (SERIAL→INTEGER, array types→TEXT)
 //
-// For unsupported dialect pairs the SQL is parsed and reformatted without any
-// dialect-specific rewrites (passthrough with normalisation).
+// Other pairs get the common rewrites (row limits, operators, quoting, string
+// literals, and the semantic translations described in package transpiler).
+// Coverage is best-effort. A construct listed in the package transpiler
+// tables that the target cannot represent returns a
+// *transpiler.UnsupportedConstructError, and the rendered SQL must parse with
+// the target dialect's parser. A function that no table lists is not checked
+// for its meaning, so it can pass through unchanged.
 //
 // Example:
 //

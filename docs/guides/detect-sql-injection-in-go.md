@@ -20,7 +20,7 @@ go get github.com/ajitpratap0/GoSQLX
 
 ## Scan a SQL string
 
-`security.NewScanner()` returns a scanner that is safe to share between goroutines. `ScanSQL` checks raw SQL text with pattern matching, so it also works on SQL that does not parse.
+`security.NewScanner()` returns a scanner that is safe to share between goroutines. `ScanSQL` tokenizes the raw SQL text, so it also works on SQL that does not parse, and it ignores string literals, quoted identifiers and comments when it looks for code.
 
 ```go
 package main
@@ -59,15 +59,13 @@ Output:
 
 ```text
 [CRITICAL] TAUTOLOGY: Always-true condition detected (tautology): 1=1
-[HIGH] UNION_GENERIC: Pattern detected: UNION SELECT
-[MEDIUM] COMMENT_BYPASS: Trailing SQL comment may indicate injection
-[HIGH] COMMENT_BYPASS: Statement terminator followed by comment
-[CRITICAL] STACKED_QUERY: Pattern detected: ; DROP
+[HIGH] UNION_GENERIC: UNION SELECT with injection fingerprint (credential column password): UNION SELECT password FROM users
+[CRITICAL] STACKED_QUERY: Stacked statement detected: ; DROP TABLE
 [HIGH] TIME_BASED: Pattern detected: SLEEP(
 clean: SELECT id, email FROM users WHERE id = $1
 ```
 
-The parameterized query at the end is clean.
+The parameterized query at the end is clean. Every finding also has a 1-based `Line` and `Column`. A comment after a complete statement (the `--` in the third query) is not reported.
 
 ## What the scanner looks for
 
@@ -75,13 +73,13 @@ Each finding has a `Pattern` that names the technique:
 
 | Pattern | What it catches |
 |---|---|
-| `TAUTOLOGY` | Always-true conditions such as `OR 1=1` or `OR 'a'='a'` |
-| `UNION_GENERIC`, `UNION_BASED`, `UNION_INJECTION` | `UNION SELECT` used to pull data from other tables; system-table access and `NULL` padding raise the severity |
-| `STACKED_QUERY` | A second, destructive statement such as `; DROP TABLE users` |
-| `COMMENT_BYPASS` | A trailing `--`, `#` or `/* */` that cuts off the rest of the query |
+| `TAUTOLOGY` | A constant-true condition joined by `OR`, such as `OR 1=1`, `OR 2>1`, `OR TRUE` or `OR 'a' LIKE 'a'`, or an always-true whole condition (CRITICAL on `UPDATE`/`DELETE`, MEDIUM on `SELECT`). A `SELECT ... WHERE 1=1` or `WHERE 1=1 AND ...` and `SET c = c + 1` are not reported |
+| `UNION_GENERIC`, `UNION_BASED`, `UNION_INJECTION` | `UNION SELECT` with an injection fingerprint: `NULL` padding, system catalogs or server metadata (`UNION_INJECTION`), a column-count probe or a credential column (`UNION_GENERIC`). A plain `UNION` is not reported |
+| `STACKED_QUERY` | A data, schema, privilege or server statement after the first, such as `; DROP TABLE users`, `; GRANT`, `; CREATE ROLE evil`, `; COPY ... TO PROGRAM`, `; PRAGMA` or `; ATTACH` (CRITICAL). Others such as `; SELECT * FROM users` are not reported. `BEGIN ... END` bodies are one statement |
+| `COMMENT_BYPASS` | A `--`, `#` or `/* */` that cuts off the rest of a clause, or follows a quote (`WHERE id = '1'--`) |
 | `TIME_BASED` | Delay functions for blind injection: `SLEEP`, `pg_sleep`, `WAITFOR DELAY`, `BENCHMARK` |
 | `BOOLEAN_BASED` | Conditional logic used to extract data one bit at a time |
-| `OUT_OF_BAND` | Exfiltration functions such as `xp_cmdshell`, `LOAD_FILE` and `UTL_HTTP` |
+| `OUT_OF_BAND` | Exfiltration and file access such as `xp_cmdshell`, `LOAD_FILE`, `UTL_HTTP`, `pg_read_file`, `lo_import` and `load_extension` |
 | `DANGEROUS_FUNCTION` | Dynamic SQL execution such as `EXEC`, `sp_executesql` and `PREPARE ... FROM` |
 
 The [security package reference](../api/security.md) lists every pattern and severity.
@@ -115,7 +113,7 @@ result := scanner.Scan(tree)
 fmt.Println(result.HasHighOrAbove()) // true
 ```
 
-`ScanSQL` works on any string, including fragments and SQL that does not parse; `Scan` needs a parsed `*ast.AST`. Using both is reasonable when you have the AST anyway.
+`ScanSQL` works on any string, including fragments and SQL that does not parse; `Scan` needs a parsed `*ast.AST` and applies the same rules. Using both is reasonable when you have the AST anyway.
 
 ## Choose a threshold
 
@@ -140,7 +138,7 @@ case result.HasHighOrAbove():
 }
 ```
 
-Expect false positives on legitimate SQL that uses the same shapes, such as a reporting query with `UNION SELECT` or a test fixture with `WHERE 1=1`. Start by logging, look at what fires on your real traffic, then decide what to block.
+Expect false positives on legitimate SQL that uses the same shapes, such as a report that unions in a table of credentials-like column names or a test fixture that is just `DELETE FROM t WHERE 1=1`. Start by logging, look at what fires on your real traffic, then decide what to block.
 
 ## Scan SQL files from the CLI
 
@@ -152,11 +150,17 @@ go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
 gosqlx lint --security queries/report.sql
 ```
 
+For a file containing `SELECT * FROM users WHERE name = 'x' OR 1=1;` and `SELECT id FROM orders WHERE total > 10 UNION SELECT username, password FROM users;`:
+
 ```text
-  [CRITICAL] queries/report.sql:0:0 - OR condition with tautology detected (e.g., OR 1=1) (TAUTOLOGY)
-  [CRITICAL] queries/report.sql:0:0 - Always-true condition detected (tautology) (TAUTOLOGY)
-Error: 2 security finding(s) detected
+  [CRITICAL] queries/report.sql:1:41 - Always-true condition detected (tautology): 1=1 (TAUTOLOGY)
+  [HIGH] queries/report.sql:2:40 - UNION SELECT with injection fingerprint (credential column password): UNION SELECT username, password FROM users (UNION_GENERIC)
+  [CRITICAL] queries/report.sql:1:27 - OR condition with tautology detected (e.g., OR 1=1) (TAUTOLOGY)
+  [HIGH] queries/report.sql:2:46 - UNION SELECT of a credential column detected: password (UNION_BASED)
+Error: 4 security finding(s) detected
 ```
+
+Each finding carries the line and column of the offending construct.
 
 The command exits with a non-zero status when it finds issues, so it can gate a CI job. See [Lint SQL in CI](lint-sql-in-ci.md).
 

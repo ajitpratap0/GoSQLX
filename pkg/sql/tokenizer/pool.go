@@ -135,9 +135,12 @@ func PutTokenizer(t *Tokenizer) {
 		// is a plain field, so restoring it is a single assignment.
 		t.dialect = keywords.DialectPostgreSQL
 		t.strEscape = sqldialect.StringEscapeStrict
+		t.legacyBigQuery = false
 		// The logger is configuration like the dialect, so it is cleared here
 		// for the same reason.
 		t.traceToken = nil
+		t.keepExecComments = false
+		t.legacyLexing = false
 
 		tokenizerPool.Put(t)
 
@@ -206,7 +209,6 @@ func (t *Tokenizer) Reset() {
 
 	// Reset position tracking
 	t.pos = NewPosition(1, 0)
-	t.lineStart = Position{}
 
 	// Keep the lineStarts backing array for reuse up to maxRetainedLineStarts
 	// entries; a larger one (an input with many lines) is dropped so the pool
@@ -243,6 +245,13 @@ func (t *Tokenizer) Reset() {
 		t.Comments = t.Comments[:0]
 	}
 	t.emitted = 0
+
+	// Executable comments, like Comments, hold substrings of the previous
+	// input.
+	clear(t.ExecutableComments)
+	t.ExecutableComments = t.ExecutableComments[:0]
+	t.inExec = false
+	t.execStart = 0
 
 	// Zero the scratch tokens and the Words handed out from the scratch slab
 	// (their strings belong to the previous input) and keep the backing

@@ -462,6 +462,11 @@ func (p *Parser) parseGeneratedConstraint(c *ast.ColumnConstraint) error {
 		}
 		p.advance() // Consume START or END
 		c.Type = "GENERATED ALWAYS AS ROW " + rowRole
+		if p.isUnquotedWord("HIDDEN") && p.dialectAllows(dialect.SQLServer) {
+			// SQL Server temporal period columns: ... ROW START HIDDEN.
+			c.Keyword = "HIDDEN"
+			p.advance()
+		}
 		return nil
 	case p.isType(models.TokenTypeLParen) && (always || byDefault):
 		c.Type = "GENERATED ALWAYS AS"
@@ -557,9 +562,29 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (*ast.ColumnC
 		return c, true, nil
 
 	case (p.isUnquotedWord("INVISIBLE") || p.isUnquotedWord("VISIBLE")) &&
-		p.dialectAllows(dialect.MySQL, dialect.MariaDB):
+		p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle):
 		c.Type = strings.ToUpper(t.Value)
 		p.advance()
+		return c, true, nil
+
+	case p.isUnquotedWord("SPARSE") && p.dialectAllows(dialect.SQLServer):
+		// SQL Server: SPARSE column attribute.
+		c.Type = "SPARSE"
+		p.advance()
+		return c, true, nil
+
+	case p.isUnquotedWord("COMPRESSED") && p.dialectAllows(dialect.MariaDB):
+		// MariaDB: COMPRESSED[=algorithm] column attribute.
+		c.Type = "COMPRESSED"
+		p.advance()
+		if p.isType(models.TokenTypeEq) {
+			p.advance()
+			if !p.isWordToken() || p.isQuotedIdentifierToken() {
+				return nil, false, p.expectedError("compression method after COMPRESSED=")
+			}
+			c.Value = p.currentToken.Token.Value
+			p.advance()
+		}
 		return c, true, nil
 
 	case p.isUnquotedWord("SRID") && p.peekTypeAt(1) == models.TokenTypeNumber &&
@@ -578,13 +603,13 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (*ast.ColumnC
 		c.Type, c.Args = "IDENTITY", args
 		return c, true, nil
 
-	case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift):
+	case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic):
 		p.advance()
 		c.Type = "DEFERRABLE"
 		return c, true, nil
 
 	case p.isUnquotedWord("INITIALLY") && (p.peekValueIs(1, "DEFERRED") || p.peekValueIs(1, "IMMEDIATE")) &&
-		p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift):
+		p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic):
 		p.advance() // Consume INITIALLY
 		c.Type = "INITIALLY " + strings.ToUpper(p.currentToken.Token.Value)
 		p.advance()
@@ -640,7 +665,7 @@ func (p *Parser) parseClickHouseColumnClause(c *ast.ColumnConstraint) (*ast.Colu
 // {DEFERRED | IMMEDIATE} clauses that end a table constraint and returns them
 // normalised to upper case, or "".
 func (p *Parser) parseDeferrableClause() string {
-	if !p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift) {
+	if !p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic) {
 		return ""
 	}
 	var parts []string

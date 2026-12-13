@@ -169,6 +169,23 @@ func (p *Parser) parseColumnConstraint() (*ast.ColumnConstraint, bool, error) {
 // parseColumnConstraintBody parses the constraint itself, without a leading
 // CONSTRAINT <name>.
 func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error) {
+	c, ok, err := p.parseColumnConstraintKind()
+	if err != nil || !ok {
+		return c, ok, err
+	}
+	switch c.Type {
+	case "PRIMARY KEY", "NOT NULL", "UNIQUE", "CHECK", "REFERENCES":
+		c.Tail, err = p.parseConstraintTail(c.Tail, nil, c.Type, nil)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return c, true, nil
+}
+
+// parseColumnConstraintKind parses the constraint itself, without its
+// characteristics (see parseConstraintTail).
+func (p *Parser) parseColumnConstraintKind() (*ast.ColumnConstraint, bool, error) {
 	constraint := &ast.ColumnConstraint{}
 
 	// PRIMARY KEY
@@ -180,6 +197,11 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 		p.advance() // Consume KEY
 		constraint.Type = "PRIMARY KEY"
 		constraint.Keyword = p.parseClusterKeyword()
+		if p.isAnyType(models.TokenTypeAsc, models.TokenTypeDesc) && p.dialectAllows(dialect.SQLite) {
+			// SQLite: PRIMARY KEY ASC | DESC
+			constraint.Tail = &ast.ConstraintTail{Order: strings.ToUpper(p.currentToken.Token.Value)}
+			p.advance()
+		}
 		return constraint, true, nil
 	}
 
@@ -190,7 +212,7 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 		case p.isType(models.TokenTypeNull):
 			p.advance() // Consume NULL
 			constraint.Type = "NOT NULL"
-		case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift):
+		case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic):
 			p.advance() // Consume DEFERRABLE
 			constraint.Type = "NOT DEFERRABLE"
 		case p.isType(models.TokenTypeFor) && p.peekValueIs(1, "REPLICATION") && p.dialectAllows(dialect.SQLServer):
@@ -222,6 +244,12 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 	if p.isType(models.TokenTypeDefault) {
 		p.advance() // Consume DEFAULT
 		constraint.Type = "DEFAULT"
+		if p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeNull && p.dialectAllows(dialect.Oracle) {
+			// Oracle: DEFAULT ON NULL expr
+			p.advance() // Consume ON
+			p.advance() // Consume NULL
+			constraint.Keyword = "ON NULL"
+		}
 
 		// Parse default value - can be a literal, function call, or expression in parentheses
 		expr, err := p.parseExpression()
@@ -293,8 +321,10 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 			p.advance() // Consume )
 		}
 
-		// Parse optional ON DELETE/UPDATE
-		refDef.OnDelete, refDef.OnUpdate = p.parseReferentialActions()
+		// Parse optional MATCH and ON DELETE/UPDATE
+		if err := p.parseReferenceTail(refDef); err != nil {
+			return nil, false, err
+		}
 		constraint.References = refDef
 		return constraint, true, nil
 	}
@@ -324,22 +354,31 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 	return p.parseColumnConstraintExt(constraint)
 }
 
-// parseReferentialActions parses ON DELETE and ON UPDATE actions
-func (p *Parser) parseReferentialActions() (onDelete, onUpdate string) {
-	for p.isType(models.TokenTypeOn) {
-		p.advance() // Consume ON
-
-		if p.isType(models.TokenTypeDelete) {
+// parseReferenceTail parses the MATCH {FULL | PARTIAL | SIMPLE | name} type
+// and the ON DELETE / ON UPDATE actions of a REFERENCES clause into r, in
+// any order (PostgreSQL writes MATCH first, SQLite accepts it anywhere).
+func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
+	for {
+		switch {
+		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeDelete:
+			p.advance() // Consume ON
 			p.advance() // Consume DELETE
-			onDelete = p.parseReferentialAction()
-		} else if p.isType(models.TokenTypeUpdate) {
+			r.OnDelete = p.parseReferentialAction()
+		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeUpdate:
+			p.advance() // Consume ON
 			p.advance() // Consume UPDATE
-			onUpdate = p.parseReferentialAction()
-		} else {
-			break
+			r.OnUpdate = p.parseReferentialAction()
+		case p.isUnquotedWord("MATCH") && p.peekAt(1).Token.Quote == 0 && isBareWordValue(p.peekAt(1).Token.Value):
+			if r.Match != "" {
+				return p.duplicateClauseError("MATCH")
+			}
+			p.advance() // Consume MATCH
+			r.Match = strings.ToUpper(p.currentToken.Token.Value)
+			p.advance()
+		default:
+			return nil
 		}
 	}
-	return
 }
 
 // parseReferentialAction parses a single referential action (CASCADE, SET NULL, etc.)
@@ -622,4 +661,19 @@ func (p *Parser) parseRawUntilClose() (string, error) {
 		prevWasWord = true
 		p.advance()
 	}
+}
+
+// isBareWordValue reports whether s is one bare word: a letter or '_'
+// followed by letters, digits and '_'.
+func isBareWordValue(s string) bool {
+	if s == "" || (s[0] >= '0' && s[0] <= '9') {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && (c|0x20 < 'a' || c|0x20 > 'z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }

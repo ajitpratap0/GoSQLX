@@ -197,6 +197,12 @@ statement-by-statement corpus totals above do not count GO directives.
 | Foreign keys | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
 | Unique constraints | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
 | Check constraints | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 95% |
+| Constraint characteristics (`[NOT] DEFERRABLE`, `INITIALLY`, `MATCH FULL\|PARTIAL\|SIMPLE`) | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ Full | 90% |
+| `NOT VALID`, `NO INHERIT`, `INCLUDE (cols)`, `UNIQUE\|PRIMARY KEY USING INDEX name`, `EXCLUDE [USING m] (e WITH op) [WHERE (p)]` | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ Full | 90% |
+| `ENABLE\|DISABLE [VALIDATE\|NOVALIDATE]`, `USING INDEX`, `DEFAULT ON NULL`, `INVISIBLE` | ❌ | ❌ | ❌ | ✅ | ❌ | ✅ Full | 90% |
+| `ON CONFLICT` actions, `PRIMARY KEY ASC\|DESC` | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ Full | 90% |
+| Index options (`COMMENT`, `VISIBLE`/`INVISIBLE`, `WITH PARSER`, `KEY_BLOCK_SIZE`), `WITHOUT OVERLAPS` (MariaDB), `COMPRESSED` (MariaDB), `CHECK ... [NOT] ENFORCED` | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ Full | 90% |
+| `WITH (index options)`, `ON filegroup`, `DEFAULT expr FOR col`, `SPARSE`, `GENERATED ALWAYS AS ROW START\|END [HIDDEN]` (the `PERIOD FOR SYSTEM_TIME` clause is a separate feature) | ❌ | ❌ | ✅ | ❌ | ❌ | ✅ Full | 90% |
 | **ALTER TABLE** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 95% |
 | ADD COLUMN | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |
 | DROP COLUMN | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Full | 100% |

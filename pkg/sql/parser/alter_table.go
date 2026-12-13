@@ -191,6 +191,14 @@ func (p *Parser) parseAlterAdd(op *ast.AlterTableOperation) (*ast.AlterTableOper
 		}
 	case "CONSTRAINT", "PRIMARY", "FOREIGN", "CHECK":
 		return p.parseAlterAddConstraint(op)
+	case "DEFAULT":
+		if p.alterDialect(dialectSQLServer) {
+			return p.parseAlterAddConstraint(op)
+		}
+	case "EXCLUDE":
+		if p.excludeAhead() {
+			return p.parseAlterAddConstraint(op)
+		}
 	case "UNIQUE":
 		if p.alterDialectStrict(dialectMySQLFamily, dialectClickHouse) {
 			return p.parseAlterAddIndex(op)
@@ -328,7 +336,11 @@ func (p *Parser) parseAlterAddConstraint(op *ast.AlterTableOperation) (*ast.Alte
 		c.ColumnQuotes = colQuotes
 	} else {
 		var err error
-		c, err = p.parseTableConstraint()
+		if p.isType(models.TokenTypeDefault) && p.alterDialect(dialectSQLServer) {
+			c, err = p.parseDefaultForConstraint()
+		} else {
+			c, err = p.parseTableConstraintMode(false)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -373,7 +385,8 @@ func (p *Parser) clusteringWordAt() int {
 func (p *Parser) alterConstraintSuffixStarts() bool {
 	switch p.utilityWord(p.currentPos) {
 	case "NOT", "DEFERRABLE", "INITIALLY", "ENFORCED", "NOENFORCED", "ENABLE", "DISABLE", "VALIDATE",
-		"NOVALIDATE", "RELY", "NORELY", "USING", "WITH", "ON", "INVISIBLE", "VISIBLE", "COMMENT":
+		"NOVALIDATE", "RELY", "NORELY", "USING", "WITH", "ON", "INVISIBLE", "VISIBLE", "COMMENT",
+		"NO", "INCLUDE":
 		return true
 	}
 	return p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing) || p.isType(models.TokenTypeNot)
@@ -951,4 +964,26 @@ func (p *Parser) parseMutationAssignments(op *ast.AlterTableOperation) error {
 		}
 		p.advance()
 	}
+}
+
+// parseDefaultForConstraint parses SQL Server's "DEFAULT expression FOR
+// column" constraint of ALTER TABLE ... ADD [CONSTRAINT name]; the current
+// token is DEFAULT.
+func (p *Parser) parseDefaultForConstraint() (*ast.TableConstraint, error) {
+	p.advance() // Consume DEFAULT
+	expr, err := p.parseExpression()
+	if err != nil {
+		return nil, err
+	}
+	if !p.isType(models.TokenTypeFor) {
+		return nil, p.expectedError("FOR column after DEFAULT expression")
+	}
+	p.advance() // Consume FOR
+	if !p.isIdentifier() && !p.isWordToken() {
+		return nil, p.expectedError("column name after FOR")
+	}
+	c := &ast.TableConstraint{Type: "DEFAULT", DefaultFor: &ast.DefaultForConstraint{Default: expr}}
+	c.DefaultFor.Column, c.DefaultFor.ColumnQuote = p.currentToken.Token.Value, p.currentNameQuote()
+	p.advance()
+	return c, nil
 }

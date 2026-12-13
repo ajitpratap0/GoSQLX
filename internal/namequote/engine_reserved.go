@@ -100,13 +100,43 @@ UNBOUNDED UNION UNNEST USING WHEN WHERE WINDOW WITH WITHIN`
 // rounded up; longer names are never reserved.
 const maxEngineReservedLen = 32
 
-type wordSet map[string]struct{}
+// wordFilterBits is the size in bits of a wordSet's prefilter.
+const wordFilterBits = 4096
 
-func newWordSet(lists ...string) wordSet {
-	s := make(wordSet, 256)
+// wordSet is one engine's reserved words, upper case. filter is a two-probe
+// Bloom filter over the same words: a name whose probes are not
+// both set is not in words, so most names (which are not reserved) skip the
+// map lookup. With about 250 words in 4096 bits about 1% of other names still
+// reach the map. It never rejects a listed word (see wordHashStep).
+type wordSet struct {
+	words  map[string]struct{}
+	filter [wordFilterBits / 64]uint64
+}
+
+// wordHashStep advances the hash the filter is built and probed with: FNV-1a
+// over the upper-case bytes, as IsEngineReserved computes it while folding the
+// name.
+func wordHashStep(h uint32, c byte) uint32 { return (h ^ uint32(c)) * 16777619 }
+
+const wordHashInit uint32 = 2166136261
+
+func (s *wordSet) mayContain(h uint32) bool {
+	a, b := h%wordFilterBits, (h>>16)%wordFilterBits
+	return s.filter[a/64]&(1<<(a%64)) != 0 && s.filter[b/64]&(1<<(b%64)) != 0
+}
+
+func newWordSet(lists ...string) *wordSet {
+	s := &wordSet{words: make(map[string]struct{}, 256)}
 	for _, list := range lists {
 		for _, w := range strings.Fields(list) {
-			s[w] = struct{}{}
+			s.words[w] = struct{}{}
+			h := wordHashInit
+			for i := 0; i < len(w); i++ {
+				h = wordHashStep(h, w[i])
+			}
+			a, b := h%wordFilterBits, (h>>16)%wordFilterBits
+			s.filter[a/64] |= 1 << (a % 64)
+			s.filter[b/64] |= 1 << (b % 64)
 		}
 	}
 	return s
@@ -128,7 +158,7 @@ var (
 // Generic and unknown dialects use PostgreSQL's list, the strictest standard
 // SQL flavour. ClickHouse reserves no word that cannot be a name, so it has
 // no list.
-func engineReservedSet(d keywords.SQLDialect) wordSet {
+func engineReservedSet(d keywords.SQLDialect) *wordSet {
 	switch d {
 	case keywords.DialectMySQL:
 		return mysqlWords
@@ -163,6 +193,7 @@ func IsEngineReserved(name string, d keywords.SQLDialect) bool {
 		return false
 	}
 	var up [maxEngineReservedLen]byte
+	h := wordHashInit
 	for i := 0; i < len(name); i++ {
 		c := name[i]
 		switch {
@@ -173,7 +204,11 @@ func IsEngineReserved(name string, d keywords.SQLDialect) bool {
 			return false
 		}
 		up[i] = c
+		h = wordHashStep(h, c)
 	}
-	_, ok := set[string(up[:len(name)])]
+	if !set.mayContain(h) {
+		return false
+	}
+	_, ok := set.words[string(up[:len(name)])]
 	return ok
 }

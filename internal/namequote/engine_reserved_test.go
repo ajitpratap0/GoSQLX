@@ -4,6 +4,7 @@
 package namequote
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -46,5 +47,25 @@ func TestIsEngineReservedDoesNotAllocate(t *testing.T) {
 		_ = IsEngineReserved("customer_id", keywords.DialectOracle)
 	}); n != 0 {
 		t.Errorf("IsEngineReserved allocates %v times per run, want 0", n)
+	}
+}
+
+// TestIsEngineReservedFindsEveryListedWord checks that the prefilter in front
+// of the word map never rejects a listed word, in either case.
+func TestIsEngineReservedFindsEveryListedWord(t *testing.T) {
+	for _, d := range []keywords.SQLDialect{
+		keywords.DialectPostgreSQL, keywords.DialectRedshift, keywords.DialectMySQL, keywords.DialectMariaDB,
+		keywords.DialectSQLServer, keywords.DialectOracle, keywords.DialectSQLite, keywords.DialectSnowflake,
+		keywords.DialectBigQuery,
+	} {
+		set := engineReservedSet(d)
+		if set == nil || len(set.words) == 0 {
+			t.Fatalf("%s: empty reserved word set", d)
+		}
+		for w := range set.words {
+			if !IsEngineReserved(w, d) || !IsEngineReserved(strings.ToLower(w), d) {
+				t.Errorf("IsEngineReserved(%q, %s) = false for a listed word", w, d)
+			}
+		}
 	}
 }

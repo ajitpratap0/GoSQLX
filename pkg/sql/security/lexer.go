@@ -103,11 +103,31 @@ func getLexed() *lexed {
 	return l
 }
 
+// maxPooledTokens is the largest token buffer putLexed returns to the pool
+// (6 MB); the pool is emptied by the GC.
+const maxPooledTokens = 1 << 18
+
 func putLexed(l *lexed) {
-	if cap(l.toks) > 1<<18 { // 6 MB; the pool is emptied by the GC
+	if cap(l.toks) > maxPooledTokens {
 		return
 	}
 	lexedPool.Put(l)
+}
+
+// reserveTokens makes room in out for the tokens of a text of n bytes before
+// lexing it. A buffer fresh from the pool holds 64 tokens, and growing it by
+// append to the size a long script needs copies it about five times over. SQL
+// averages a little over 4 bytes per token (4.4 on the benchmark corpus), so
+// n/4 tokens, capped at the largest pooled buffer, usually suffices in one
+// allocation; append still grows the buffer past that when needed.
+func reserveTokens(out *lexed, n int) {
+	want := min(n/4, maxPooledTokens)
+	if want <= cap(out.toks) {
+		return
+	}
+	toks := make([]token, len(out.toks), want)
+	copy(toks, out.toks)
+	out.toks = toks
 }
 
 func wordStart(c byte) bool {
@@ -145,6 +165,7 @@ func scanQuoted(s string, i int, q byte, backslash bool) (end int, closed bool) 
 // lexSQL splits s into tokens. Comments are skipped and recorded. It never
 // fails: unterminated strings and comments extend to the end of s.
 func lexSQL(s string, o lexOpts, out *lexed) {
+	reserveTokens(out, len(s))
 	i := 0
 	if o.startQuote != 0 {
 		end, closed := scanQuoted(s, 0, o.startQuote, o.backslash)

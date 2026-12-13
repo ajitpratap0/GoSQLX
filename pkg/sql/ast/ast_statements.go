@@ -801,11 +801,18 @@ type SetClause struct {
 	// ColumnQuote records the delimiters of Column's parts when they must
 	// be kept (see NameQuote).
 	ColumnQuote NameQuote
-	// Tuple holds the column names of a tuple target, (a, b) = (x, y), whose
-	// Column is empty; TupleQuotes records their delimiters by index (nil
-	// when none keeps delimiters).
-	Tuple       []string
-	TupleQuotes []NameQuote
+	// Tuple is the column list of a tuple target, (a, b) = (x, y), whose
+	// Column is empty; nil for a single-column target. It sits behind a
+	// pointer so the common single-column SetClause keeps its 48-byte size.
+	Tuple *SetTuple
+}
+
+// SetTuple is the parenthesized column list of a tuple SET target (MERGE
+// UPDATE SET (a, b) = (x, y)). Quotes records the delimiters of each Columns
+// entry by index (nil when none keeps delimiters).
+type SetTuple struct {
+	Columns []string
+	Quotes  []NameQuote
 }
 
 func (s *SetClause) expressionNode()     {}
@@ -821,16 +828,16 @@ func (s *SetClause) TargetSQL(nq func(NameQuote) NameQuote) string {
 		}
 		return nq(q)
 	}
-	if len(s.Tuple) == 0 {
+	if s.Tuple == nil || len(s.Tuple.Columns) == 0 {
 		return QuoteQualifiedNameWith(s.Column, conv(s.ColumnQuote))
 	}
 	var sb strings.Builder
 	sb.WriteByte('(')
-	for i, c := range s.Tuple {
+	for i, c := range s.Tuple.Columns {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		sb.WriteString(QuoteQualifiedNameWith(c, conv(nameQuoteAt(s.TupleQuotes, i))))
+		sb.WriteString(QuoteQualifiedNameWith(c, conv(nameQuoteAt(s.Tuple.Quotes, i))))
 	}
 	sb.WriteByte(')')
 	return sb.String()

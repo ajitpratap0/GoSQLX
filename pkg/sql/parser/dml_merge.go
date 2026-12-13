@@ -357,14 +357,15 @@ func (p *Parser) parseMergeSetTarget() (ast.SetClause, error) {
 		return ast.SetClause{Column: name, ColumnQuote: quote}, err
 	}
 	p.advance() // Consume (
-	var clause ast.SetClause
+	tuple := &ast.SetTuple{}
+	clause := ast.SetClause{Tuple: tuple}
 	for {
 		name, quote, err := p.parseMergeSetColumn()
 		if err != nil {
 			return clause, err
 		}
-		clause.TupleQuotes = nameQuoteList(clause.TupleQuotes, len(clause.Tuple), quote)
-		clause.Tuple = append(clause.Tuple, name)
+		tuple.Quotes = nameQuoteList(tuple.Quotes, len(tuple.Columns), quote)
+		tuple.Columns = append(tuple.Columns, name)
 		if !p.isType(models.TokenTypeComma) {
 			break
 		}

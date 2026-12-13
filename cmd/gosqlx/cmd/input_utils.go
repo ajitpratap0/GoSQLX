@@ -115,7 +115,9 @@ func DetectAndReadInput(input string) (*InputResult, error) {
 		return nil, fmt.Errorf("empty input provided")
 	}
 
-	// Trim whitespace for better detection
+	// Detect paths on the trimmed text, but keep SQL as written so error
+	// positions are those of the input (as for stdin and files).
+	sql := input
 	input = strings.TrimSpace(input)
 
 	// Check if input looks like a file path using os.Stat
@@ -152,13 +154,13 @@ func DetectAndReadInput(input string) (*InputResult, error) {
 
 	// Not a path: treat as direct SQL; the parser reports positioned errors.
 	// Security check: SQL length limit
-	if len(input) > MaxFileSize {
-		return nil, fmt.Errorf("SQL query too long: %d characters (max %d)", len(input), MaxFileSize)
+	if len(sql) > MaxFileSize {
+		return nil, fmt.Errorf("SQL query too long: %d characters (max %d)", len(sql), MaxFileSize)
 	}
 
 	return &InputResult{
 		Type:    InputTypeSQL,
-		Content: []byte(input),
+		Content: []byte(sql),
 		Source:  "direct input",
 	}, nil
 }

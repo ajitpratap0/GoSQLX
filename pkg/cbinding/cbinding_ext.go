@@ -240,9 +240,10 @@ func formatFor(sql, dialect string) (string, error) {
 		out, err = gosqlx.FormatWithDialect(sql, opts, d)
 	}
 	if err != nil && holdsNoStatements(sql, d) {
-		// Nothing to format: return the input untouched so comments (including
-		// MySQL executable comments) are never dropped.
-		return sql, nil
+		// Nothing to format: "" for blank input, otherwise the input
+		// untouched so comments (including MySQL executable comments) are
+		// never dropped; the rule of gosqlx.Format, MCP and WASM.
+		return emptyinput.FormatResult(sql), nil
 	}
 	return out, err
 }

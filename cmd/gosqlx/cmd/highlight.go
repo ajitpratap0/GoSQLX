@@ -17,6 +17,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -179,6 +180,10 @@ func readHighlightInput(args []string) (*InputResult, error) {
 	}
 
 	input, err := GetInputSource(args[0])
+	if errors.Is(err, ErrEmptyFile) {
+		// An empty file is empty input, as zero-byte stdin: nothing to highlight.
+		return &InputResult{Type: InputTypeFile, Content: nil, Source: args[0]}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to read input: %w", err)
 	}

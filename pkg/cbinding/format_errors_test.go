@@ -26,3 +26,30 @@ func TestFormatResultReportsNumericTrailingJunk(t *testing.T) {
 		}
 	}
 }
+
+// Blank input has nothing to format: the result is a success whose JSON
+// carries "formatted": "", as gosqlx.Format returns "" (#1051). Without the
+// key, a binding cannot tell an empty result from a missing one (pygosqlx
+// fell back to echoing the input).
+func TestFormatBlankInputCarriesEmptyFormatted(t *testing.T) {
+	for _, sql := range []string{"", "   ", " \n\t"} {
+		in := sql
+		raws := []string{callLegacyRaw(exportFormat, &in)}
+		for _, d := range []string{"postgresql", "oracle"} {
+			dialect := d
+			raws = append(raws, callDialectRaw(exportFormat, &in, &dialect))
+		}
+		for _, raw := range raws {
+			decoded := decodeMap(t, raw)
+			formatted, ok := decoded["formatted"].(string)
+			if decoded["success"] != true || !ok || formatted != "" {
+				t.Errorf("format(%q) JSON = %s; want success with \"formatted\":\"\"", sql, raw)
+			}
+		}
+	}
+	// Comment-only input is returned as written (gosqlx.Format's rule).
+	in := "-- keep\n"
+	if r := formatResultFor(in, ""); !r.Success || r.Formatted != in {
+		t.Errorf("format(%q) = %+v; want the input unchanged", in, r)
+	}
+}

@@ -109,8 +109,10 @@ type ValidationResult struct {
 
 // FormatResult represents the result of formatting SQL.
 type FormatResult struct {
-	Success   bool   `json:"success"`
-	Formatted string `json:"formatted,omitempty"`
+	Success bool `json:"success"`
+	// Formatted is always present, so blank input that formats to ""
+	// is told apart from a missing result (#1051); it is "" on failure.
+	Formatted string `json:"formatted"`
 	Error     string `json:"error,omitempty"`
 	// ErrorCode is set only by the *_dialect exports for an unknown dialect.
 	ErrorCode string `json:"error_code,omitempty"`

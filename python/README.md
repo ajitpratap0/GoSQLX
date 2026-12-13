@@ -224,7 +224,7 @@ except GoSQLXError as e:
 | `parse(sql, *, dialect=None)` | `ParseResult` | Parse SQL; raises `ParseError` on failure |
 | `validate(sql, *, dialect=None)` | `bool` | Check if SQL is syntactically valid |
 | `validate_detailed(sql, *, dialect=None)` | `ValidationResult` | Validate with error line/column details |
-| `format(sql, *, dialect=None)` | `str` | Format/pretty-print a SQL statement |
+| `format(sql, *, dialect=None)` | `str` | Format/pretty-print a SQL statement; blank input returns `""` and comment-only input is returned unchanged |
 | `extract_tables(sql, *, dialect=None)` | `list[str]` | Extract all table names |
 | `extract_columns(sql, *, dialect=None)` | `list[str]` | Extract all column names |
 | `extract_functions(sql, *, dialect=None)` | `list[str]` | Extract all function calls |

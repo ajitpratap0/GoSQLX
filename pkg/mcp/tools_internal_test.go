@@ -79,17 +79,17 @@ func TestValidateSQLInternal_InvalidWithDialect(t *testing.T) {
 	}
 }
 
-// --- formatSQLInternal ---
+// --- formatSQLForDialect ---
 
 func TestFormatSQLInternal_EmptySQL(t *testing.T) {
-	_, err := formatSQLInternal("", 2, false, false)
+	_, err := formatSQLForDialect("", 2, false, false, "")
 	if err == nil {
 		t.Fatal("expected error for empty sql")
 	}
 }
 
 func TestFormatSQLInternal_ValidSQL(t *testing.T) {
-	data, err := formatSQLInternal("select id from users", 4, true, true)
+	data, err := formatSQLForDialect("select id from users", 4, true, true, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestFormatSQLInternal_ValidSQL(t *testing.T) {
 }
 
 func TestFormatSQLInternal_InvalidSQL(t *testing.T) {
-	_, err := formatSQLInternal(")))((( @@@ !!!", 2, false, false)
+	_, err := formatSQLForDialect(")))((( @@@ !!!", 2, false, false, "")
 	if err == nil {
 		t.Fatal("expected format error for completely invalid SQL")
 	}
@@ -168,14 +168,14 @@ func TestParseSQLInternal_InvalidSQL(t *testing.T) {
 // --- extractMetadataInternal ---
 
 func TestExtractMetadataInternal_EmptySQL(t *testing.T) {
-	_, err := extractMetadataInternal("")
+	_, err := extractMetadataInternal("", "")
 	if err == nil {
 		t.Fatal("expected error for empty sql")
 	}
 }
 
 func TestExtractMetadataInternal_WithJoins(t *testing.T) {
-	data, err := extractMetadataInternal("SELECT u.id, o.total FROM users u JOIN orders o ON u.id = o.user_id")
+	data, err := extractMetadataInternal("SELECT u.id, o.total FROM users u JOIN orders o ON u.id = o.user_id", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestExtractMetadataInternal_WithJoins(t *testing.T) {
 }
 
 func TestExtractMetadataInternal_WithFunctions(t *testing.T) {
-	data, err := extractMetadataInternal("SELECT COUNT(*), MAX(price) FROM products")
+	data, err := extractMetadataInternal("SELECT COUNT(*), MAX(price) FROM products", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -210,7 +210,7 @@ func TestExtractMetadataInternal_WithFunctions(t *testing.T) {
 }
 
 func TestExtractMetadataInternal_NoTablesReturnsEmptySlice(t *testing.T) {
-	data, err := extractMetadataInternal("SELECT 1")
+	data, err := extractMetadataInternal("SELECT 1", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestExtractMetadataInternal_NoTablesReturnsEmptySlice(t *testing.T) {
 }
 
 func TestExtractMetadataInternal_InvalidSQL(t *testing.T) {
-	_, err := extractMetadataInternal(")))((( @@@ !!!")
+	_, err := extractMetadataInternal(")))((( @@@ !!!", "")
 	if err == nil {
 		t.Fatal("expected parse error for invalid SQL")
 	}
@@ -297,14 +297,14 @@ func TestSecurityScanInternal_CommentBypass(t *testing.T) {
 // --- lintSQLInternal ---
 
 func TestLintSQLInternal_EmptySQL(t *testing.T) {
-	_, err := lintSQLInternal("")
+	_, err := lintSQLInternal("", "")
 	if err == nil {
 		t.Fatal("expected error for empty sql")
 	}
 }
 
 func TestLintSQLInternal_CleanSQL(t *testing.T) {
-	data, err := lintSQLInternal("SELECT id FROM users")
+	data, err := lintSQLInternal("SELECT id FROM users", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestLintSQLInternal_CleanSQL(t *testing.T) {
 }
 
 func TestLintSQLInternal_WithViolations(t *testing.T) {
-	data, err := lintSQLInternal("select id from users   \n")
+	data, err := lintSQLInternal("select id from users   \n", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -365,5 +365,68 @@ func TestNewFullLinter_Returns10Rules(t *testing.T) {
 	result := l.LintString("SELECT 1", "<test>")
 	if result.Filename != "<test>" {
 		t.Errorf("expected filename '<test>', got %q", result.Filename)
+	}
+}
+
+// --- dialect handling (UAT) ---
+
+func TestValidateSQLInternal_UnknownDialectIsError(t *testing.T) {
+	for _, d := range []string{"nosuchdb", "oraclee"} {
+		if _, err := validateSQLInternal("SELECT 1", d); err == nil {
+			t.Errorf("dialect %q: expected an error like parse_sql, got nil", d)
+		}
+	}
+}
+
+func TestDialectAliasesNormalised(t *testing.T) {
+	for alias, want := range map[string]string{"mssql": "sqlserver", "TSQL": "sqlserver", "postgres": "postgresql", " pg ": "postgresql"} {
+		data, err := validateSQLInternal("SELECT 1", alias)
+		if err != nil {
+			t.Fatalf("%q: %v", alias, err)
+		}
+		if data["dialect"] != want || data["valid"] != true {
+			t.Errorf("%q: got %v, want valid with dialect %q", alias, data, want)
+		}
+	}
+}
+
+func TestValidateSQLInternal_EmptyOrCommentOnlyIsValid(t *testing.T) {
+	for _, sql := range []string{"-- only a comment", "/* x */", " \n ", ";", " ; ;\n"} {
+		for _, d := range []string{"", "sqlserver"} {
+			data, err := validateSQLInternal(sql, d)
+			if err != nil {
+				t.Fatalf("%q/%q: %v", sql, d, err)
+			}
+			if data["valid"] != true || data["statement_count"] != 0 {
+				t.Errorf("%q/%q: got %v, want valid with statement_count 0", sql, d, data)
+			}
+		}
+	}
+}
+
+func TestTSQLBlocksVisibleWithDialect(t *testing.T) {
+	sql := "BEGIN SELECT a FROM t1; END"
+	generic, err := extractMetadataInternal(sql, "")
+	if err == nil {
+		if tables, _ := generic["tables"].([]string); len(tables) != 0 {
+			t.Logf("generic dialect already sees tables: %v", tables)
+		}
+	}
+	data, err := extractMetadataInternal(sql, "mssql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables, _ := data["tables"].([]string)
+	if len(tables) != 1 || tables[0] != "t1" {
+		t.Fatalf("tables = %v, want [t1]", tables)
+	}
+	if _, err := extractMetadataInternal(sql, "nosuchdb"); err == nil {
+		t.Error("unknown dialect must be an error")
+	}
+	if _, err := lintSQLInternal(sql, "nosuchdb"); err == nil {
+		t.Error("lint: unknown dialect must be an error")
+	}
+	if _, err := lintSQLInternal(sql, "tsql"); err != nil {
+		t.Errorf("lint with tsql: %v", err)
 	}
 }

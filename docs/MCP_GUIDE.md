@@ -312,7 +312,7 @@ Requests missing or carrying an incorrect token receive HTTP `401 Unauthorized`.
 
 All tools accept a required `sql` string parameter. Errors are reported at three levels:
 
-- **Result data**: `validate_sql` reports invalid SQL as a normal result with `valid: false`, and valid SQL whose procedural code (BEGIN blocks, stored routines, PL/SQL) is kept as verbatim text under `unchecked_statements` (`count` and `statements[]` with `line`, `column`, `kind`; kind is `unknown` when the text does not start with a known keyword), because such bodies are not syntax-checked; `analyze_sql` reports sub-tool failures under its `errors` key.
+- **Result data**: `validate_sql` reports invalid SQL as a normal result with `valid: false` (an unknown dialect is a tool error), and valid SQL whose procedural code (BEGIN blocks, stored routines, PL/SQL) is kept as verbatim text under `unchecked_statements` (`count` and `statements[]` with `line`, `column`, `kind`; kind is `unknown` when the text does not start with a known keyword), because such bodies are not syntax-checked; empty, comment-only and lone-`;` input is valid with `statement_count: 0` in every tool; `analyze_sql` reports sub-tool failures under its `errors` key.
 - **Tool errors** (`isError: true`, message in the text content): input problems the model can fix, such as a missing, empty or non-string `sql`, SQL that `parse_sql`, `extract_metadata` or `format_sql` cannot parse, or an optional argument of the wrong type or out of range (the message names the argument).
 - **JSON-RPC errors**: unknown tools, malformed requests and genuine server faults.
 
@@ -337,7 +337,10 @@ Optional arguments must match their schema type. Absent or `null` means the defa
 |-------|------|-------------|
 | `valid` | bool | `true` if syntax is valid |
 | `error` | string | *(present on failure)* Parse error message |
-| `dialect` | string | *(present when dialect was specified)* Echo of the dialect used |
+| `dialect` | string | *(present when dialect was specified)* Echo of the canonical dialect used |
+| `statement_count` | int | *(present when valid)* Number of statements; `0` for empty or comment-only input, which is valid |
+
+An unknown dialect is returned as a tool error (`isError`), exactly like `parse_sql`; aliases such as `mssql` and `tsql` are normalised.
 
 #### Example
 
@@ -377,6 +380,7 @@ Invalid SQL:
 | `indent_size` | integer | no | `2` | Spaces per indent level (0–16) |
 | `uppercase_keywords` | boolean | no | `false` | Uppercase SQL keywords |
 | `add_semicolon` | boolean | no | `false` | Append a trailing semicolon |
+| `dialect` | string | no | *(generic)* | Dialect or alias (`sqlserver`, `mssql`, `tsql`, ...); use `sqlserver` to format T-SQL blocks. Unknown dialect is a tool error |
 
 #### Response
 
@@ -459,6 +463,7 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `sql` | string | yes | The SQL string to analyze |
+| `dialect` | string | no | Defaults to generic parsing; one of the dialects listed under `validate_sql`. Aliases (`mssql`, `tsql`, `postgres`, `pg`) are accepted. Use `sqlserver` to analyse T-SQL blocks such as `BEGIN TRY ... END CATCH`. An unknown dialect is a tool error |
 
 #### Response
 
@@ -557,6 +562,7 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `sql` | string | yes | The SQL string to lint |
+| `dialect` | string | no | Defaults to generic parsing; one of the dialects listed under `validate_sql`. Aliases (`mssql`, `tsql`, `postgres`, `pg`) are accepted. Use `sqlserver` to analyse T-SQL blocks such as `BEGIN TRY ... END CATCH`. An unknown dialect is a tool error |
 
 #### Response
 
@@ -616,6 +622,7 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `sql` | string | yes | The SQL string to analyze |
+| `dialect` | string | no | Defaults to generic parsing; one of the dialects listed under `validate_sql`. Aliases (`mssql`, `tsql`, `postgres`, `pg`) are accepted. Use `sqlserver` to analyse T-SQL blocks such as `BEGIN TRY ... END CATCH`. An unknown dialect is a tool error |
 
 #### Response
 

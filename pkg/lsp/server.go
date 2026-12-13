@@ -320,8 +320,9 @@ func (s *Server) readMessage() (json.RawMessage, error) {
 			break
 		}
 
-		// Parse Content-Length header
-		if after, ok := strings.CutPrefix(line, "Content-Length:"); ok {
+		// Parse Content-Length header: the name is case-insensitive and
+		// whitespace may surround the colon (RFC 7230 field syntax).
+		if name, after, found := strings.Cut(line, ":"); found && strings.EqualFold(strings.TrimSpace(name), "Content-Length") {
 			value := strings.TrimSpace(after)
 			contentLength, err = strconv.Atoi(value)
 			if err != nil {
@@ -376,12 +377,17 @@ func (s *Server) handleMessageWithRecovery(msg json.RawMessage, handle func(json
 }
 
 func (s *Server) dispatchMessage(msg json.RawMessage) {
-	// Enforce rate limiting
+	// Enforce rate limiting on every message, notifications included: the
+	// limiter is the guard against a flood of didOpen/didChange traffic.
+	// A request over the limit gets an error response; a notification over
+	// the limit is dropped (the client's next full-text change resyncs it).
 	if !s.checkRateLimit() {
-		// For requests with IDs, send rate limit error response
-		var req Request
-		if err := json.Unmarshal(msg, &req); err == nil && req.ID != nil {
-			s.sendError(req.ID, RequestCancelled, "rate limit exceeded")
+		var partial struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(msg, &partial) == nil && partial.ID != nil && partial.Method != "" {
+			s.sendError(partial.ID, RequestCancelled, "rate limit exceeded")
 		}
 		return
 	}

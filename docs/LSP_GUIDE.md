@@ -218,7 +218,7 @@ block comments are covered. The legend uses standard LSP token types:
 | `comment` | SQL line and block comments |
 | `parameter` | Placeholders and bind variables (`$1`, `?`, `:name`, `@var`) |
 
-Positions are UTF-16 code units, as LSP requires, and multi-line tokens (block
+Positions are UTF-16 code units by default (UTF-8 bytes when the client negotiates `positionEncoding` `utf-8`, see below), and multi-line tokens (block
 comments, multi-line strings) are split into one token per line. Editors that
 support semantic tokens (VS Code, Neovim with nvim-lspconfig) use these types to
 apply richer highlighting than TextMate grammars provide. See
@@ -239,8 +239,20 @@ The server uses one SQL dialect for every feature. The client chooses it in
 
 - `dialect` is a string and accepts `generic`, `postgresql`, `mysql`,
   `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`,
-  `redshift` and `clickhouse` (case and surrounding spaces are ignored).
-- A missing, non-string, empty or unrecognised value uses `generic`.
+  `redshift` and `clickhouse`, plus the aliases `postgres`, `pg`, `mssql`,
+  `tsql`, `sql-server` and `sqlite3` (case and surrounding spaces are ignored;
+  resolved by `keywords.ResolveDialect`).
+- A missing, non-string or empty value uses `generic`. An unrecognised name
+  also uses `generic` and shows a `window/showMessage` warning that lists the
+  valid names.
+
+#### Position encoding
+
+`Position.Character` counts UTF-16 code units, the LSP default. A client that
+lists `utf-8` in `capabilities.general.positionEncodings` gets
+`capabilities.positionEncoding: "utf-8"` in the initialize result, and all
+columns (diagnostics, symbols, edits, semantic tokens) are then UTF-8 byte
+offsets.
 
 What the dialect changes:
 
@@ -484,6 +496,14 @@ Unknown request methods return JSON-RPC error `-32601` (`MethodNotFound`).
 The server logs malformed `Content-Length` headers and invalid JSON, then
 continues processing subsequent well-framed messages. Invalid input does not
 require restarting the server.
+
+The `Content-Length` header name is matched case-insensitively. All
+messages count toward the rate limit (100 per second): a request over it is
+answered with a JSON-RPC error, a notification over it is dropped. Diagnostic, symbol and code-action columns
+are UTF-16 code units. A negative hover, completion or signature-help position
+returns an empty result. `documentSymbol` `detail` for statements without a
+dedicated label is the statement kind (for example `BEGIN TRY`), never a Go
+type name.
 
 Incremental `textDocument/didChange` ranges use UTF-16 positions. Negative
 positions are rejected; positions beyond a line or the document are clamped

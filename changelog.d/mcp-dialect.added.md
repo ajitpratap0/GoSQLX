@@ -1,0 +1,9 @@
+- MCP `analyze_sql`, `extract_metadata` and `lint_sql` accept an optional `dialect` argument (for example `sqlserver`), so T-SQL blocks such as `BEGIN TRY ... END CATCH` are analysed with the SQL Server parser. Aliases such as `mssql`, `tsql` and `postgres` are accepted by every dialect-aware tool.
+  - `validate_sql` reports an unknown dialect as a tool error (`isError`), like `parse_sql`, instead of `{valid:false}`.
+  - `validate_sql` on empty or comment-only input (`-- only a comment`) returns `{valid:true, statement_count:0}` instead of an invalid result at line 0, column 0.
+  - A lone `;` (or only semicolons, comments and whitespace) is valid with `statement_count: 0` in `validate_sql`, like every other surface.
+  - Dialect names are resolved by the shared `keywords.ResolveDialect`; the error for an unknown dialect now reads `unknown SQL dialect "x"; valid dialects: ... (aliases: ...)`.
+  - `format_sql` accepts the same optional `dialect` argument (`sqlserver` formats T-SQL blocks).
+  - Empty-equivalent input (comment-only, whitespace-only, lone `;`) is valid with zero statements in every MCP tool: `parse_sql` returns `statement_count: 0`, `extract_metadata` empty lists, `format_sql` returns the input as written. Previously `parse_sql`, `extract_metadata` and `format_sql` failed with a positionless E2005 at line 0, column 0 (and `analyze_sql` reported it under `errors`).
+  - The `dialect` schema enum of every tool now lists the accepted aliases (`mssql`, `tsql`, `pg`, `postgres`, ...) next to the canonical names, so clients that enforce the enum can send them.
+  - Known gap: `validate_sql` does not yet report the unchecked-procedural-statement count; it needs the `UncheckedStatements` API from the validate branch.

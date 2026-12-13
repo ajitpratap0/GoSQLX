@@ -83,7 +83,7 @@ func TestParseSQL_DialectSchema(t *testing.T) {
 	if !ok {
 		t.Fatalf("dialect enum has type %T", prop["enum"])
 	}
-	if !reflect.DeepEqual(got, sqlkeywords.DialectNames()) {
+	if !reflect.DeepEqual(got, dialectEnum) {
 		t.Errorf("dialect enum = %v", got)
 	}
 	for _, required := range tool.Tool.InputSchema.Required {
@@ -118,4 +118,41 @@ func TestMCP_DialectAliasesAndUnknown(t *testing.T) {
 	}
 	res, err := handleValidateSQL(context.Background(), makeReq(map[string]any{"sql": "SELECT 1", "dialect": "nosuch"}))
 	requireToolError(t, res, err, "valid dialects:")
+}
+
+func TestAnalyzeSQLFormatsTSQLBlockUnderDialect(t *testing.T) {
+	const sql = "BEGIN TRY\n UPDATE a SET x = 1\nEND TRY\nBEGIN CATCH\n SELECT 1\nEND CATCH"
+	res, err := formatSQLForDialect(sql, 2, false, false, "mssql")
+	if err != nil {
+		t.Fatalf("formatSQLForDialect with dialect: %v", err)
+	}
+	if got, _ := res["formatted_sql"].(string); got == "" {
+		t.Fatalf("empty formatted_sql: %v", res)
+	}
+	if _, err := formatSQLForDialect(sql, 2, false, false, "bogus"); err == nil {
+		t.Fatal("expected an error for an unknown dialect")
+	}
+}
+
+func TestDialectEnumIncludesAliases(t *testing.T) {
+	for _, tool := range []string{"validate_sql", "parse_sql", "format_sql", "analyze_sql", "extract_metadata", "lint_sql"} {
+		tl := New(DefaultConfig()).mcpSrv.GetTool(tool)
+		if tl == nil {
+			t.Fatalf("%s not registered", tool)
+		}
+		prop, ok := tl.Tool.InputSchema.Properties["dialect"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: no dialect property", tool)
+		}
+		enum, _ := prop["enum"].([]string)
+		have := map[string]bool{}
+		for _, e := range enum {
+			have[e] = true
+		}
+		for _, want := range []string{"sqlserver", "mssql", "tsql", "pg", "postgres"} {
+			if !have[want] {
+				t.Errorf("%s: dialect enum missing %q", tool, want)
+			}
+		}
+	}
 }

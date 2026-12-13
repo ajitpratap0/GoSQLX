@@ -52,6 +52,24 @@ func HasStatementTokens(tokens []models.TokenWithSpan, comments []models.Comment
 	return false
 }
 
+// OnlyTerminators reports whether tokens hold nothing besides the
+// end-of-input marker and bare ";" terminators, whatever comments surround
+// them. The formatter, which keeps every comment as written (executable
+// comments included), has no statement to render in such input and returns
+// it verbatim (FormatResult): a MySQL/MariaDB executable comment followed by
+// ";" (/*! SET x=1 */;) is then kept exactly as written, while validate,
+// which unwraps executable comments, checks the statement inside it.
+func OnlyTerminators(tokens []models.TokenWithSpan) bool {
+	for i := range tokens {
+		switch tokens[i].Token.Type {
+		case models.TokenTypeEOF, models.TokenTypeSemicolon:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // HoldsNoStatements reports whether sql, tokenized for dialect ("" is the
 // default), holds no statements. Executable comments are kept as comments,
 // as in the formatter. Text the tokenizer rejects holds statements (the

@@ -629,7 +629,9 @@ func DefaultFormatOptions() FormatOptions {
 // being rewritten without them.
 //
 // Input with no statements formats to "" when blank and is returned
-// verbatim when it holds only comments or ";".
+// verbatim when it holds only comments or ";". That includes a MySQL/MariaDB
+// executable comment with only ";" around it (/*! SET x=1 */;), which is
+// kept exactly as written.
 //
 // Returns the formatted SQL string or an error if SQL is invalid.
 func Format(sql string, options FormatOptions) (string, error) {
@@ -681,9 +683,10 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {
-		if !emptyinput.HasStatementTokens(tokens, comments) {
+		if emptyinput.OnlyTerminators(tokens) {
 			// Nothing to format: blank input formats to "", comments are
-			// returned verbatim.
+			// returned verbatim, executable comments (/*! SET x=1 */;)
+			// included.
 			return emptyinput.FormatResult(sql), nil
 		}
 		return "", fmt.Errorf("cannot format invalid SQL: %w: %w", ErrSyntax, err)

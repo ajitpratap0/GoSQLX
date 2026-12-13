@@ -803,12 +803,20 @@ func (t *Tokenizer) tokenize(ctx context.Context, input []byte, src string, have
 		return nil, tokenErr
 	}
 
-	// Add EOF token
-	tokens = append(tokens, models.TokenWithSpan{
+	// Add the EOF token. When only comments (an executable comment's "*/"
+	// included) followed the last token, nextToken skipped them, reached the
+	// end of the input and already produced it as the last token: that one
+	// becomes the single EOF instead of a second one being appended.
+	eof := models.TokenWithSpan{
 		Token: models.Token{Type: models.TokenTypeEOF},
 		Start: t.getCurrentPosition(),
 		End:   t.getCurrentPosition(),
-	})
+	}
+	if n := len(tokens); n > 0 && tokens[n-1].Token.Type == models.TokenTypeEOF {
+		tokens[n-1] = eof
+	} else {
+		tokens = append(tokens, eof)
+	}
 	if scratch {
 		t.tokBuf = tokens
 		t.noteWordSlabUse()

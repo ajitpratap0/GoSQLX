@@ -350,6 +350,12 @@ func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 		// reported as a syntax error, as in gosqlx.Format.
 		return emptyinput.FormatResult(sql), false, nil
 	}
+	if emptyinput.OnlyTerminators(tokens) {
+		// Executable comments (/*! SET x=1 */;) with only ";" around them:
+		// there is no statement to render, so they are kept as written. The
+		// server runs them, so they count as statement text.
+		return emptyinput.FormatResult(sql), true, nil
+	}
 	comments := tkz.Comments
 
 	// Parse to AST with proper error handling for memory management

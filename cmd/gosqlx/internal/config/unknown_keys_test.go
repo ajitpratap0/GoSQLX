@@ -16,11 +16,16 @@ package config
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestDecode_UnknownKeysAreReportedNotRejected(t *testing.T) {
@@ -94,38 +99,150 @@ func TestDecode_MalformedAndMistypedAreErrors(t *testing.T) {
 	}
 }
 
-func TestLoad_UnknownKeyWarnsOncePerFile(t *testing.T) {
-	var buf bytes.Buffer
-	SetWarningOutput(&buf)
-	t.Cleanup(func() { SetWarningOutput(nil) })
-
-	path := filepath.Join(t.TempDir(), ".gosqlx.yml")
-	if err := os.WriteFile(path, []byte("dialect: postgresql\nvalidate:\n  dialect: mysql\n"), 0o600); err != nil {
-		t.Fatal(err)
+func TestCollectUnknownKeys_ContainerShapes(t *testing.T) {
+	// Config has no pointer, slice or map fields today; these types check
+	// that a struct reached through any of them is still checked.
+	type item struct {
+		Name string `yaml:"name"`
 	}
-	for range 2 {
-		cfg, err := Load(path)
-		if err != nil {
-			t.Fatalf("Load: %v", err)
-		}
-		if cfg.Validation.Dialect != "mysql" {
-			t.Errorf("dialect = %q, want mysql", cfg.Validation.Dialect)
-		}
+	type shapes struct {
+		Ptr    *item           `yaml:"ptr"`
+		PtrPtr **item          `yaml:"ptrptr"`
+		List   []item          `yaml:"list"`
+		Ptrs   []*item         `yaml:"ptrs"`
+		Arr    [1]item         `yaml:"arr"`
+		ByName map[string]item `yaml:"by_name"`
+		Nested map[string][]*item
+		Plain  map[string]int `yaml:"plain"`
 	}
-	got := buf.String()
-	if strings.Count(got, "warning:") != 1 || !strings.Contains(got, path) || !strings.Contains(got, "dialect (line 1)") {
-		t.Errorf("warnings = %q, want one warning naming %s and the key", got, path)
+	cases := []struct {
+		name, yml string
+		unknown   []string
+	}{
+		{"pointer", "ptr:\n  name: a\n  nmae: b\n", []string{"ptr.nmae (line 3)"}},
+		{"pointer to pointer", "ptrptr:\n  bad: 1\n", []string{"ptrptr.bad (line 2)"}},
+		{"null pointer", "ptr: null\n", nil},
+		{"slice", "list:\n  - name: a\n  - nmae: b\n", []string{"list[1].nmae (line 3)"}},
+		{"slice of pointers", "ptrs:\n  - bad: 1\n", []string{"ptrs[0].bad (line 2)"}},
+		{"array", "arr:\n  - bad: 1\n", []string{"arr[0].bad (line 2)"}},
+		{"map", "by_name:\n  x:\n    name: a\n  y:\n    bad: 1\n", []string{"by_name.y.bad (line 5)"}},
+		{"map of slices of pointers", "nested:\n  k:\n    - bad: 1\n", []string{"nested.k[0].bad (line 3)"}},
+		{"map keys are data", "plain:\n  anything: 1\n", nil},
+		{"alias", "base: &b\n  bad: 1\nptr: *b\n", []string{"base (line 1)", "ptr.bad (line 2)"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var root yaml.Node
+			if err := yaml.Unmarshal([]byte(tc.yml), &root); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			got := collectUnknownKeys(root.Content[0], reflect.TypeOf(shapes{}), "", nil)
+			if !slices.Equal(got, tc.unknown) {
+				t.Errorf("unknown = %q, want %q", got, tc.unknown)
+			}
+		})
 	}
 }
 
-func TestLoad_InvalidValueOfKnownKeyIsStillAnError(t *testing.T) {
-	SetWarningOutput(&bytes.Buffer{})
-	t.Cleanup(func() { SetWarningOutput(nil) })
-	path := filepath.Join(t.TempDir(), "c.yml")
-	if err := os.WriteFile(path, []byte("extra: 1\nvalidate:\n  dialect: klingon\n"), 0o600); err != nil {
+func writeConfig(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "invalid configuration") {
+	return path
+}
+
+func TestLoadWith_SharedWarningsReportEachFileOnce(t *testing.T) {
+	var buf bytes.Buffer
+	warn := NewWarnings(&buf)
+	a := writeConfig(t, ".gosqlx.yml", "dialect: postgresql\nvalidate:\n  dialect: mysql\n")
+	b := writeConfig(t, ".gosqlx.yml", "extra: 1\n")
+	for range 2 {
+		for _, path := range []string{a, b} {
+			if _, err := LoadWith(path, warn); err != nil {
+				t.Fatalf("LoadWith(%s): %v", path, err)
+			}
+		}
+	}
+	got := buf.String()
+	if strings.Count(got, "warning:") != 2 ||
+		!strings.Contains(got, a+": unknown configuration key dialect (line 1)") ||
+		!strings.Contains(got, b+": unknown configuration key extra (line 1)") {
+		t.Errorf("warnings = %q, want one per file", got)
+	}
+}
+
+func TestLoadWith_SeparateWarningsShareNothing(t *testing.T) {
+	// A long-lived process (an editor integration, an embedder) that loads
+	// the same file again with a new Warnings is told again: there is no
+	// process-wide record of what was reported.
+	path := writeConfig(t, ".gosqlx.yml", "dialect: postgresql\n")
+	for i := range 3 {
+		var buf bytes.Buffer
+		if _, err := LoadWith(path, NewWarnings(&buf)); err != nil {
+			t.Fatalf("LoadWith: %v", err)
+		}
+		if strings.Count(buf.String(), "warning:") != 1 {
+			t.Errorf("load %d: warnings = %q, want one", i, buf.String())
+		}
+	}
+}
+
+func TestLoadWith_NilWarningsDiscards(t *testing.T) {
+	path := writeConfig(t, "c.yml", "dialect: postgresql\n")
+	if _, err := LoadWith(path, nil); err != nil {
+		t.Fatalf("LoadWith: %v", err)
+	}
+	if _, err := LoadWith(path, NewWarnings(nil)); err != nil {
+		t.Fatalf("LoadWith: %v", err)
+	}
+}
+
+func TestLoadWith_ConcurrentLoadsAreRaceFree(t *testing.T) {
+	var buf safeBuffer
+	warn := NewWarnings(&buf)
+	path := writeConfig(t, ".gosqlx.yml", "dialect: postgresql\n")
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := LoadWith(path, warn); err != nil {
+				t.Errorf("LoadWith: %v", err)
+			}
+			// Independent Warnings may run alongside the shared one.
+			if _, err := LoadWith(path, NewWarnings(io.Discard)); err != nil {
+				t.Errorf("LoadWith: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := buf.String(); strings.Count(got, "warning:") != 1 {
+		t.Errorf("warnings = %q, want exactly one", got)
+	}
+}
+
+type safeBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *safeBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestLoad_InvalidValueOfKnownKeyIsStillAnError(t *testing.T) {
+	path := writeConfig(t, "c.yml", "extra: 1\nvalidate:\n  dialect: klingon\n")
+	if _, err := LoadWith(path, nil); err == nil || !strings.Contains(err.Error(), "invalid configuration") {
 		t.Fatalf("err = %v, want an invalid configuration error", err)
 	}
 }

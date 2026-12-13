@@ -131,10 +131,10 @@ func (cm *ConfigManager) Validate(configFile string) (*ConfigValidateResult, err
 
 	// Load from specified file or default location
 	if configFile != "" {
-		cfg, err = config.Load(configFile)
+		cfg, err = config.LoadWith(configFile, config.NewWarnings(cm.Err))
 		source = configFile
 	} else {
-		cfg, source, err = config.LoadDefaultWithSource()
+		cfg, source, err = config.LoadDefaultWith(config.NewWarnings(cm.Err))
 		if source == "" {
 			source = "default configuration (no config file found)"
 		}
@@ -184,10 +184,10 @@ func (cm *ConfigManager) Show(configFile string) (*ConfigShowResult, error) {
 
 	// Load from specified file or default location
 	if configFile != "" {
-		cfg, err = config.Load(configFile)
+		cfg, err = config.LoadWith(configFile, config.NewWarnings(cm.Err))
 		source = configFile
 	} else {
-		cfg, source, err = config.LoadDefaultWithSource()
+		cfg, source, err = config.LoadDefaultWith(config.NewWarnings(cm.Err))
 		if source == "" {
 			source = "default configuration"
 		}

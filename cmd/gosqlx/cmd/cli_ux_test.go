@@ -408,6 +408,29 @@ func TestCLI_UnknownConfigKeyWarnsAndKeepsExitStatus(t *testing.T) {
 	}
 }
 
+func TestCLI_UnknownConfigKeyWarnsOncePerRun(t *testing.T) {
+	dir := t.TempDir()
+	writeIn(t, dir, ".gosqlx.yml", "dialect: postgresql\n")
+	a := writeIn(t, dir, "a.sql", "SELECT 1;\n")
+	b := writeIn(t, dir, "b.sql", "SELECT 2;\n")
+	inDir(t, dir)
+	// validate loads the configuration once per file: still one warning per
+	// run, and every run reports it again (nothing is kept between runs).
+	for i := range 2 {
+		res := runCLI(t, nil, "validate", a, b)
+		if res.err != nil {
+			t.Fatalf("run %d: %v", i, res.err)
+		}
+		if n := strings.Count(res.stderr, "warning:"); n != 1 {
+			t.Errorf("run %d: %d warnings, want 1: %q", i, n, res.stderr)
+		}
+	}
+	res := runCLI(t, nil, "config", "validate", "--file", ".gosqlx.yml")
+	if res.err != nil || strings.Count(res.stderr, "warning:") != 1 {
+		t.Errorf("config validate: err = %v, stderr = %q, want one warning", res.err, res.stderr)
+	}
+}
+
 func TestCLI_ValidateOutputFormatIsCaseInsensitive(t *testing.T) {
 	if res := runCLI(t, nil, "-f", "JSON", "validate", "select 1"); res.err != nil {
 		t.Errorf("-f JSON: %v", res.err)

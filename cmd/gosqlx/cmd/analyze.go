@@ -22,7 +22,6 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
-	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 )
 
 var (
@@ -84,7 +83,7 @@ func analyzeRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Load configuration with CLI flag overrides
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return err
 	}
@@ -153,7 +152,7 @@ func analyzeFromStdin(cmd *cobra.Command) error {
 	}
 
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return err
 	}

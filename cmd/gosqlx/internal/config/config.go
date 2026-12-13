@@ -218,10 +218,12 @@ func DefaultConfig() *Config {
 //   - File not found or inaccessible
 //   - Invalid YAML syntax, or a value of the wrong type for a known key
 //   - Configuration validation failure (invalid values)
+//   - Home directory lookup failure (for ~ expansion)
 //
 // Keys the configuration does not define are not errors: they are ignored and
-// reported as warnings (see SetWarningOutput).
-//   - Home directory lookup failure (for ~ expansion)
+// each is reported as a warning on os.Stderr. Load keeps no state between
+// calls; use LoadWith to choose the writer and to report a file only once
+// across several loads.
 //
 // Example:
 //
@@ -231,6 +233,13 @@ func DefaultConfig() *Config {
 //	}
 //	fmt.Printf("Using dialect: %s\n", cfg.Validation.Dialect)
 func Load(path string) (*Config, error) {
+	return LoadWith(path, NewWarnings(os.Stderr))
+}
+
+// LoadWith is Load that reports unknown keys to warn instead of os.Stderr. A
+// nil warn discards the warnings. Passing the same Warnings to several calls
+// reports each file once across them; the CLI creates one per command run.
+func LoadWith(path string, warn *Warnings) (*Config, error) {
 	// Expand home directory if present
 	if len(path) > 0 && path[0] == '~' {
 		home, err := os.UserHomeDir()
@@ -253,7 +262,7 @@ func Load(path string) (*Config, error) {
 	// Unknown keys are ignored, as they always were, so an existing file
 	// keeps working; a warning names each one so that a misspelled section
 	// (validation: instead of validate:) does not go unnoticed.
-	warnUnknownKeys(path, unknown)
+	warn.report(path, unknown)
 
 	// Validate configuration values after unmarshaling
 	if err := config.Validate(); err != nil {
@@ -286,21 +295,47 @@ func decode(data []byte) (*Config, []string, error) {
 	return config, unknown, nil
 }
 
-// collectUnknownKeys walks a mapping node alongside the struct type it decodes
-// into and appends every key that has no matching yaml field.
+// collectUnknownKeys walks a node alongside the type it decodes into and
+// appends every mapping key that has no matching yaml field. It looks through
+// pointers and descends into the elements of slices, arrays and maps, so a
+// struct reached through any of them is checked too; map keys themselves are
+// data, not configuration keys, and are never reported.
 func collectUnknownKeys(node *yaml.Node, typ reflect.Type, prefix string, unknown []string) []string {
-	if node.Kind != yaml.MappingNode || typ.Kind() != reflect.Struct {
-		return unknown
+	for typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
 	}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		key, val := node.Content[i], node.Content[i+1]
-		name := prefix + key.Value
-		field, ok := yamlField(typ, key.Value)
-		if !ok {
-			unknown = append(unknown, fmt.Sprintf("%s (line %d)", name, key.Line))
-			continue
+	if node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	switch typ.Kind() {
+	case reflect.Struct:
+		if node.Kind != yaml.MappingNode {
+			return unknown
 		}
-		unknown = collectUnknownKeys(val, field.Type, name+".", unknown)
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key, val := node.Content[i], node.Content[i+1]
+			name := prefix + key.Value
+			field, ok := yamlField(typ, key.Value)
+			if !ok {
+				unknown = append(unknown, fmt.Sprintf("%s (line %d)", name, key.Line))
+				continue
+			}
+			unknown = collectUnknownKeys(val, field.Type, name+".", unknown)
+		}
+	case reflect.Slice, reflect.Array:
+		if node.Kind != yaml.SequenceNode {
+			return unknown
+		}
+		for i, elem := range node.Content {
+			unknown = collectUnknownKeys(elem, typ.Elem(), fmt.Sprintf("%s[%d].", strings.TrimSuffix(prefix, "."), i), unknown)
+		}
+	case reflect.Map:
+		if node.Kind != yaml.MappingNode {
+			return unknown
+		}
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			unknown = collectUnknownKeys(node.Content[i+1], typ.Elem(), prefix+node.Content[i].Value+".", unknown)
+		}
 	}
 	return unknown
 }
@@ -327,39 +362,40 @@ func yamlField(typ reflect.Type, name string) (reflect.StructField, bool) {
 	return reflect.StructField{}, false
 }
 
-var (
-	warnMu  sync.Mutex
-	warnOut io.Writer = os.Stderr
-	warned            = map[string]bool{}
-)
-
-// SetWarningOutput directs configuration warnings (unknown keys) to w and
-// forgets which files were already reported, so each command invocation
-// reports a file once. The CLI calls it with the command's stderr.
-func SetWarningOutput(w io.Writer) {
-	warnMu.Lock()
-	defer warnMu.Unlock()
-	if w == nil {
-		w = os.Stderr
-	}
-	warnOut = w
-	warned = map[string]bool{}
+// Warnings reports the unknown keys of configuration files, each file at most
+// once, to a writer. It is safe for concurrent use. Create one per unit of
+// work that should report a file once (the CLI uses one per command run); a
+// long-lived process such as an editor integration should create a fresh one
+// per load so that a file edited between loads is reported again. A nil
+// *Warnings discards every warning.
+type Warnings struct {
+	mu       sync.Mutex
+	out      io.Writer
+	reported map[string]bool
 }
 
-// warnUnknownKeys prints one warning per unknown key of the file at path,
-// once per file until the next SetWarningOutput.
-func warnUnknownKeys(path string, unknown []string) {
-	if len(unknown) == 0 {
+// NewWarnings returns a Warnings that writes to w. A nil w discards warnings.
+func NewWarnings(w io.Writer) *Warnings {
+	if w == nil {
+		w = io.Discard
+	}
+	return &Warnings{out: w, reported: map[string]bool{}}
+}
+
+// report prints one warning per unknown key of the file at path, unless this
+// Warnings has already reported that file.
+func (w *Warnings) report(path string, unknown []string) {
+	if w == nil || len(unknown) == 0 {
 		return
 	}
-	warnMu.Lock()
-	defer warnMu.Unlock()
-	if warned[path] {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.reported[path] {
 		return
 	}
-	warned[path] = true
+	w.reported[path] = true
 	for _, key := range unknown {
-		_, _ = fmt.Fprintf(warnOut, "warning: %s: unknown configuration key %s ignored\n", path, key)
+		_, _ = fmt.Fprintf(w.out, "warning: %s: unknown configuration key %s ignored\n", path, key)
 	}
 }
 
@@ -367,6 +403,7 @@ func warnUnknownKeys(path string, unknown []string) {
 // the defaults when there is none. A file that is found but cannot be read,
 // parsed or validated is an error that names the file: it is never skipped, so
 // a typo in .gosqlx.yml cannot silently change what the commands do.
+// Unknown keys are reported on os.Stderr, as by Load.
 func LoadDefault() (*Config, error) {
 	cfg, _, err := LoadDefaultWithSource()
 	return cfg, err
@@ -376,6 +413,12 @@ func LoadDefault() (*Config, error) {
 // the configuration came from. The path is empty when no file was found and
 // the defaults are returned.
 func LoadDefaultWithSource() (*Config, string, error) {
+	return LoadDefaultWith(NewWarnings(os.Stderr))
+}
+
+// LoadDefaultWith is LoadDefaultWithSource that reports unknown keys to warn,
+// as LoadWith does.
+func LoadDefaultWith(warn *Warnings) (*Config, string, error) {
 	searchPaths := []string{
 		".gosqlx.yml",
 		"~/.gosqlx.yml",
@@ -395,7 +438,7 @@ func LoadDefaultWithSource() (*Config, string, error) {
 
 		// Check if file exists
 		if _, err := os.Stat(expandedPath); err == nil {
-			config, err := Load(expandedPath)
+			config, err := LoadWith(expandedPath, warn)
 			if err != nil {
 				return nil, expandedPath, fmt.Errorf("%s: %w", expandedPath, err)
 			}

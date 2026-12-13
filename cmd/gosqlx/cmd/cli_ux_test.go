@@ -375,13 +375,68 @@ func TestCLI_FormatInPlaceAddsMissingFinalNewline(t *testing.T) {
 	}
 }
 
-func TestCLI_UnknownConfigKeyIsAnError(t *testing.T) {
+func TestCLI_UnknownConfigKeyWarnsAndKeepsExitStatus(t *testing.T) {
+	cases := map[string]struct {
+		yml, key string
+	}{
+		// origin/main ignored these silently; existing CI must keep passing.
+		"top-level dialect":  {"dialect: postgresql\n", "dialect (line 1)"},
+		"misspelled section": {"validation:\n  dialect: klingon\n", "validation (line 1)"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeIn(t, dir, ".gosqlx.yml", tc.yml)
+			inDir(t, dir)
+			for _, args := range [][]string{
+				{"validate", "select 1"}, {"format", "select 1"}, {"parse", "select 1"},
+				{"analyze", "select 1"}, {"lint", "select 1"},
+			} {
+				res := runCLI(t, nil, args...)
+				if res.err != nil {
+					t.Errorf("%v: err = %v, want success", args, res.err)
+				}
+				if strings.Count(res.stderr, "warning:") != 1 ||
+					!strings.Contains(res.stderr, ".gosqlx.yml") || !strings.Contains(res.stderr, tc.key) {
+					t.Errorf("%v: stderr = %q, want one warning naming .gosqlx.yml and %s", args, res.stderr, tc.key)
+				}
+				if strings.Contains(res.stdout, "warning:") {
+					t.Errorf("%v: the warning leaked to stdout: %q", args, res.stdout)
+				}
+			}
+		})
+	}
+}
+
+func TestCLI_UnknownConfigKeyWarnsOncePerRun(t *testing.T) {
 	dir := t.TempDir()
-	writeIn(t, dir, ".gosqlx.yml", "validation:\n  dialect: klingon\n")
+	writeIn(t, dir, ".gosqlx.yml", "dialect: postgresql\n")
+	a := writeIn(t, dir, "a.sql", "SELECT 1;\n")
+	b := writeIn(t, dir, "b.sql", "SELECT 2;\n")
 	inDir(t, dir)
-	res := runCLI(t, nil, "validate", "select 1")
-	if res.err == nil || !strings.Contains(res.err.Error(), ".gosqlx.yml") {
-		t.Errorf("err = %v, want an error naming .gosqlx.yml for the unknown key", res.err)
+	// One warning per run, and every run reports it again (nothing is kept
+	// between runs). Inline SQL with a machine-readable format loads the
+	// configuration twice in one run (validateInlineSQL, then
+	// validateContent), so it is the case the per-run dedupe exists for.
+	runs := [][]string{
+		{"validate", a, b},
+		{"validate", "-f", "json", "select 1"},
+		{"validate", "--output-format", "sarif", "select 1"},
+	}
+	for _, args := range runs {
+		for i := range 2 {
+			res := runCLI(t, nil, args...)
+			if res.err != nil {
+				t.Fatalf("%v run %d: %v", args, i, res.err)
+			}
+			if n := strings.Count(res.stderr, "warning:"); n != 1 {
+				t.Errorf("%v run %d: %d warnings, want 1: %q", args, i, n, res.stderr)
+			}
+		}
+	}
+	res := runCLI(t, nil, "config", "validate", "--file", ".gosqlx.yml")
+	if res.err != nil || strings.Count(res.stderr, "warning:") != 1 {
+		t.Errorf("config validate: err = %v, stderr = %q, want one warning", res.err, res.stderr)
 	}
 }
 

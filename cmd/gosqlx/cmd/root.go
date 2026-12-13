@@ -242,6 +242,9 @@ func init() {
 	rootCmd.SilenceErrors = true
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		cmd.SilenceUsage = true
+		// Warnings about .gosqlx.yml (unknown keys) go to this command's
+		// stderr, once per file per invocation.
+		startConfigWarnings(cmd)
 	}
 
 	// Global flags available to all subcommands

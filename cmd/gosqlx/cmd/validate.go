@@ -21,7 +21,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -128,7 +127,7 @@ func validateRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Load configuration with CLI flag overrides
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return err
 	}
@@ -233,7 +232,7 @@ func validateFromStdin(cmd *cobra.Command) error {
 // reports it under name in the selected output format.
 func validateContent(cmd *cobra.Command, name string, content []byte) error {
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return err
 	}
@@ -346,7 +345,7 @@ func validationFailed(err error) error {
 func validateInlineSQL(cmd *cobra.Command, sql string) error {
 	// A broken configuration file is reported, as for every other input, and
 	// the configured dialect applies unless --dialect is given.
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return err
 	}

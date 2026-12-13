@@ -20,8 +20,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-
-	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 )
 
 // maxIndentSize is the widest indentation format accepts; it matches the
@@ -110,7 +108,7 @@ func formatRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Load configuration with CLI flag overrides
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return err
 	}
@@ -181,7 +179,7 @@ func formatFromStdin(cmd *cobra.Command) error {
 	}
 
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return err
 	}
@@ -238,7 +236,7 @@ func formatFromStdin(cmd *cobra.Command) error {
 // formatInlineSQL formats inline SQL passed as a command argument
 func formatInlineSQL(cmd *cobra.Command, sql string) error {
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return err
 	}

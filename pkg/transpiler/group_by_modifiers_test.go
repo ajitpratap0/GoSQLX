@@ -53,6 +53,13 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 		// Snowflake has GROUP BY ALL but no WITH ROLLUP / WITH CUBE.
 		{`SELECT a, count(*) FROM t GROUP BY ALL WITH ROLLUP`, ch, sf, "WITH ROLLUP"},
 		{`SELECT a, count(*) FROM t GROUP BY ALL WITH CUBE`, ch, sf, "WITH CUBE"},
+		// Oracle reads neither a position (ORA-03162 for ROLLUP(1) on Oracle
+		// 23ai, group_by_position_enabled FALSE) nor, in 19c, a select-list
+		// alias as a GROUP BY key, so those keys stay refused as before #1042
+		// instead of moving into ROLLUP() / CUBE().
+		{`SELECT a, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`, my, ora, "WITH ROLLUP"},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY a, 2 WITH CUBE`, ms, ora, "WITH CUBE"},
+		{`SELECT a AS x, count(*) FROM t GROUP BY x WITH ROLLUP`, my, ora, "WITH ROLLUP"},
 	}
 	for _, tc := range refused {
 		out, err := Transpile(tc.sql, tc.from, tc.to)
@@ -180,6 +187,17 @@ func TestTranspileGroupByRollupRewriteShapes(t *testing.T) {
 			`SELECT a, count(*) FROM t GROUP BY ROLLUP(a) UNION ALL SELECT b, count(*) FROM u GROUP BY ROLLUP(b)`},
 		{`SELECT a, count(*) FROM t WHERE a IN (SELECT a FROM u GROUP BY a WITH ROLLUP) GROUP BY a`, my, pg,
 			`SELECT a, count(*) FROM t WHERE a IN (SELECT a FROM u GROUP BY ROLLUP(a)) GROUP BY a`},
+		// PostgreSQL reads ROLLUP(1) as the first select column (the same
+		// rows as MySQL GROUP BY 1 WITH ROLLUP, checked on PostgreSQL 17);
+		// the Oracle guard is Oracle's alone.
+		{`SELECT a, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`, my, pg,
+			`SELECT a, SUM(v) FROM t GROUP BY ROLLUP(1)`},
+		// Oracle: a qualified name, or an alias that names its own column,
+		// is still a column key.
+		{`SELECT t.a AS x, count(*) FROM t GROUP BY t.a WITH ROLLUP`, my, ora,
+			`SELECT t.a AS x, count(*) FROM t GROUP BY ROLLUP(t.a)`},
+		{`SELECT a AS a, count(*) FROM t GROUP BY a WITH ROLLUP`, my, ora,
+			`SELECT a AS a, count(*) FROM t GROUP BY ROLLUP(a)`},
 		// The reverse direction: a GROUP BY that is one ROLLUP() over plain
 		// expressions is exactly WITH ROLLUP, which MariaDB needs (it has no
 		// ROLLUP() function form).
@@ -195,7 +213,9 @@ func TestTranspileGroupByRollupRewriteShapes(t *testing.T) {
 			`SELECT a, b, count(*) FROM t GROUP BY a, ROLLUP(b)`},
 		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, (a, b))`, pg, mar,
 			`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, (a, b))`},
-		// MariaDB refuses WITH ROLLUP with ORDER BY (error 1221).
+		// MariaDB refuses WITH ROLLUP with ORDER BY (error 1221), so there is
+		// no MariaDB form to write; the output is unchanged from v1.18.2 and
+		// MariaDB still rejects it (a known limit, see CLI_GUIDE).
 		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b) ORDER BY a`, pg, mar,
 			`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b) ORDER BY a`},
 		// The source already is MariaDB: no target-side rewrite.

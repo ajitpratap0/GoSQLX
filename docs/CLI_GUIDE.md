@@ -977,7 +977,9 @@ construct:
   ClickHouse `GROUP BY ALL` for a target without the `WITH` form (there are no
   columns to put under `ROLLUP(...)`), and ClickHouse `WITH TOTALS`. Where the
   target has `ROLLUP(...)` / `CUBE(...)`, the modifier is rewritten instead
-  (see the rewrite table below).
+  (see the rewrite table below). For Oracle the rewrite is skipped, and the
+  modifier refused, when a key is a position (`GROUP BY 1 WITH ROLLUP`) or a
+  select-list alias: Oracle reads neither as a `GROUP BY` key.
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -997,6 +999,11 @@ alone):
 - The standard `GROUP BY ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS (...)`
   are copied, except for the MariaDB rewrite below: MariaDB and SQLite have
   none of them, and MySQL runs only `ROLLUP(...)` as the whole `GROUP BY`.
+- For MariaDB, `WITH ROLLUP` or `ROLLUP(...)` together with `ORDER BY`, and
+  `GROUPING(...)`, are copied; MariaDB rejects both (`WITH ROLLUP` with
+  `ORDER BY` is error 1221, and MariaDB has no `GROUPING()`).
+- A positional `GROUP BY 1` is copied; Oracle rejects it unless
+  `group_by_position_enabled` is set.
 - `ORDER BY` places the `NULL` subtotal rows of `ROLLUP` / `CUBE` where the
   target sorts `NULL` (first in ascending order for MySQL, MariaDB, SQL Server
   and SQLite; last for PostgreSQL, Oracle, Snowflake and ClickHouse), as for

@@ -603,7 +603,8 @@ func groupingFunctionTarget(d keywords.SQLDialect) bool {
 // GROUP BY ROLLUP(a, b), and WITH CUBE is CUBE(a, b). It runs in the target
 // walk, which reaches every SELECT of the statement:
 //   - for PostgreSQL, Oracle and Snowflake, which reject the WITH form, it
-//     writes ROLLUP(...) / CUBE(...);
+//     writes ROLLUP(...) / CUBE(...) (for Oracle only over keys it reads as
+//     expressions: see oracleGroupingKeys);
 //   - for MariaDB, which has no ROLLUP() function form, a GROUP BY that is
 //     one ROLLUP(...) over plain expressions, in a SELECT without ORDER BY,
 //     becomes WITH ROLLUP. MySQL 8.4 runs ROLLUP() itself, so it is left
@@ -615,6 +616,9 @@ func rewriteGroupingModifiers(s *ast.SelectStatement, to keywords.SQLDialect) {
 	if x := s.Extras; x != nil && (x.GroupByModifiers.WithRollup || x.GroupByModifiers.WithCube) {
 		m := &x.GroupByModifiers
 		if !groupingFunctionTarget(to) || m.All || !plainGroupingList(s.GroupBy) {
+			return
+		}
+		if to == dOracle && !oracleGroupingKeys(s) {
 			return
 		}
 		var g ast.Expression
@@ -655,6 +659,42 @@ func plainGroupingList(list []ast.Expression) bool {
 		switch e.(type) {
 		case nil, *ast.RollupExpression, *ast.CubeExpression, *ast.GroupingSetsExpression, *ast.TupleExpression:
 			return false
+		}
+	}
+	return true
+}
+
+// oracleGroupingKeys reports whether every GROUP BY key of s is one Oracle
+// reads as an expression. Oracle has no positional GROUP BY by default
+// (GROUP BY ROLLUP(1) fails with ORA-03162 when group_by_position_enabled is
+// FALSE, checked on Oracle 23ai) and the supported Oracle target, 19c, has no
+// select-list alias in GROUP BY. A literal key or an unqualified name that is
+// a select-list alias of another expression is therefore left to the WITH
+// ROLLUP / WITH CUBE refusal, as before #1042, instead of being moved into
+// ROLLUP() / CUBE().
+func oracleGroupingKeys(s *ast.SelectStatement) bool {
+	var aliases map[string]bool
+	for _, c := range s.Columns {
+		a, ok := c.(*ast.AliasedExpression)
+		if !ok || a == nil || a.Alias == "" {
+			continue
+		}
+		if id, ok := a.Expr.(*ast.Identifier); ok && id != nil && strings.EqualFold(id.Name, a.Alias) {
+			continue // a AS a: the key names the column either way
+		}
+		if aliases == nil {
+			aliases = make(map[string]bool)
+		}
+		aliases[strings.ToUpper(a.Alias)] = true
+	}
+	for _, e := range s.GroupBy {
+		switch k := e.(type) {
+		case *ast.LiteralValue:
+			return false
+		case *ast.Identifier:
+			if k != nil && k.Table == "" && aliases[strings.ToUpper(k.Name)] {
+				return false
+			}
 		}
 	}
 	return true

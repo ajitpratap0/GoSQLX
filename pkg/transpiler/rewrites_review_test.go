@@ -89,6 +89,50 @@ func TestOracleTableAliasNeverAS(t *testing.T) {
 			in: "SELECT x.a FROM t AS x", want: "SELECT x.a FROM t x"},
 		{name: "pivot alias to snowflake keeps AS", from: postgres, to: snowflake,
 			in: "SELECT pivot.a FROM t AS pivot", want: "SELECT pivot.a FROM t AS pivot"},
+		{name: "derived table alias to oracle", from: postgres, to: oracle,
+			in: "SELECT s.a FROM (SELECT a FROM t) AS s", want: "SELECT s.a FROM (SELECT a FROM t) s"},
+		{name: "join alias named unpivot to oracle", from: snowflake, to: oracle,
+			in: "SELECT * FROM t AS x JOIN u AS unpivot ON x.a = unpivot.a", want: `SELECT * FROM t x INNER JOIN u "UNPIVOT" ON x.a = unpivot.a`},
+		// The alias after a PIVOT, UNPIVOT or MATCH_RECOGNIZE clause.
+		{name: "pivot clause alias oracle to oracle", from: oracle, to: oracle,
+			in: "SELECT * FROM t PIVOT (SUM(a) FOR b IN (1, 2)) p", want: "SELECT * FROM t PIVOT (SUM(a) FOR b IN (1, 2)) p"},
+		{name: "unpivot clause alias named pivot", from: snowflake, to: oracle,
+			in: "SELECT * FROM t UNPIVOT (v FOR k IN (a, b)) AS pivot", want: `SELECT * FROM t UNPIVOT (v FOR k IN (a, b)) "PIVOT"`},
+		{name: "match_recognize alias oracle to oracle", from: oracle, to: oracle,
+			in:   "SELECT * FROM t MATCH_RECOGNIZE (PARTITION BY a ORDER BY b MEASURES FIRST(b) AS fb PATTERN (x+) DEFINE x AS b > 0) mr",
+			want: "SELECT * FROM t MATCH_RECOGNIZE (PARTITION BY a ORDER BY b MEASURES FIRST(b) AS fb PATTERN (x+) DEFINE x AS b > 0) mr"},
+		{name: "pivot clause alias to snowflake keeps AS", from: snowflake, to: snowflake,
+			in: "SELECT * FROM t PIVOT (SUM(a) FOR b IN (1, 2)) p", want: "SELECT * FROM t PIVOT (SUM(a) FOR b IN (1, 2)) AS p"},
+	})
+}
+
+// TestSelectWithoutFromToOracle: Oracle requires a FROM clause (before 23ai),
+// so every SELECT without one gets FROM DUAL in the AST: top level, set
+// operation branches and every kind of subquery. Oracle SQL itself, and
+// other targets, are left as written.
+func TestSelectWithoutFromToOracle(t *testing.T) {
+	runRewriteCases(t, []rewriteCase{
+		{name: "top level", from: postgres, to: oracle, in: "SELECT 1", want: "SELECT 1 FROM DUAL"},
+		{name: "where without from", from: mysql, to: oracle, in: "SELECT 1 AS a WHERE 1 = 1", want: "SELECT 1 AS a FROM DUAL WHERE 1 = 1"},
+		{name: "set operation branches", from: postgres, to: oracle,
+			in: "SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 ORDER BY 1", want: "SELECT 1 FROM DUAL UNION ALL SELECT 2 FROM DUAL UNION ALL SELECT 3 FROM DUAL ORDER BY 1"},
+		{name: "mixed set operation", from: sqlserver, to: oracle, in: "SELECT a FROM t UNION SELECT 3", want: "SELECT a FROM t UNION SELECT 3 FROM DUAL"},
+		{name: "parenthesized branches", from: mysql, to: oracle, in: "(SELECT 1) UNION (SELECT 2)", want: "(SELECT 1 FROM DUAL) UNION (SELECT 2 FROM DUAL)"},
+		{name: "in subquery", from: postgres, to: oracle, in: "SELECT a FROM t WHERE a IN (SELECT 1)", want: "SELECT a FROM t WHERE a IN (SELECT 1 FROM DUAL)"},
+		{name: "scalar subquery", from: postgres, to: oracle, in: "SELECT (SELECT 2) AS x FROM t", want: "SELECT (SELECT 2 FROM DUAL) AS x FROM t"},
+		{name: "exists in case", from: postgres, to: oracle,
+			in: "SELECT CASE WHEN EXISTS (SELECT 1) THEN 1 ELSE 0 END", want: "SELECT CASE WHEN EXISTS (SELECT 1 FROM DUAL) THEN 1 ELSE 0 END FROM DUAL"},
+		{name: "derived table", from: postgres, to: oracle, in: "SELECT * FROM (SELECT 1 AS a) s", want: "SELECT * FROM (SELECT 1 AS a FROM DUAL) s"},
+		{name: "cte with set operation", from: postgres, to: oracle,
+			in: "WITH c AS (SELECT 1 AS a UNION ALL SELECT 2) SELECT a FROM c", want: "WITH c AS (SELECT 1 AS a FROM DUAL UNION ALL SELECT 2 FROM DUAL) SELECT a FROM c"},
+		{name: "insert select", from: postgres, to: oracle, in: "INSERT INTO t (a, b) SELECT 1, 2", want: "INSERT INTO t (a, b) SELECT 1, 2 FROM DUAL"},
+		{name: "update subqueries", from: postgres, to: oracle,
+			in: "UPDATE t SET a = (SELECT 1) WHERE b = (SELECT 2)", want: "UPDATE t SET a = (SELECT 1 FROM DUAL) WHERE b = (SELECT 2 FROM DUAL)"},
+		{name: "limit becomes fetch after dual", from: postgres, to: oracle, in: "SELECT 1 LIMIT 1", want: "SELECT 1 FROM DUAL FETCH FIRST 1 ROW ONLY"},
+		{name: "existing from untouched", from: postgres, to: oracle, in: "SELECT COUNT(*) FROM t", want: "SELECT COUNT(*) FROM t"},
+		{name: "mysql dual kept", from: mysql, to: oracle, in: "SELECT 1 FROM DUAL", want: "SELECT 1 FROM DUAL"},
+		{name: "oracle source untouched", from: oracle, to: oracle, in: "SELECT 1", want: "SELECT 1"},
+		{name: "other target untouched", from: postgres, to: mysql, in: "SELECT 1 UNION SELECT 2", want: "SELECT 1 UNION SELECT 2"},
 	})
 }
 

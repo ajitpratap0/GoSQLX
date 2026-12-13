@@ -51,7 +51,7 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		{"mysql backticks stay names", "SELECT `a` FROM `t`", my, pg, `SELECT a FROM t`},
 		{"sqlserver plus concatenates to postgres", `SELECT 'a' + 'b' AS s`, ms, pg, `SELECT 'a' || 'b' AS s`},
 		{"sqlserver plus N string to mysql", `SELECT N'a' + b`, ms, my, `SELECT CONCAT(N'a', b)`},
-		{"sqlserver literal plus chain to oracle", `SELECT 'a' + ' ' + 'b'`, ms, ora, `SELECT 'a' || ' ' || 'b'`},
+		{"sqlserver literal plus chain to oracle", `SELECT 'a' + ' ' + 'b'`, ms, ora, `SELECT 'a' || ' ' || 'b' FROM DUAL`},
 		{"sqlserver numeric plus stays", `SELECT a + 1 FROM t`, ms, my, `SELECT a + 1 FROM t`},
 		{"sqlserver isnull", `SELECT ISNULL(a, 0) FROM t`, ms, pg, `SELECT COALESCE(a, 0) FROM t`},
 		{"oracle nvl", `SELECT NVL(a, 0) FROM t`, ora, pg, `SELECT COALESCE(a, 0) FROM t`},
@@ -343,7 +343,7 @@ func TestTranspileSQLServerPlusStrings(t *testing.T) {
 	}{
 		{`SELECT CAST(a AS VARCHAR(10)) + b FROM t`, ms, pg, `SELECT CAST(a AS VARCHAR(10)) || b FROM t`},
 		{`SELECT UPPER(a) + b FROM t`, ms, my, `SELECT CONCAT(UPPER(a), b) FROM t`},
-		{`SELECT 'x' + 'y'`, ms, ora, `SELECT 'x' || 'y'`},
+		{`SELECT 'x' + 'y'`, ms, ora, `SELECT 'x' || 'y' FROM DUAL`},
 		{`SELECT a + b FROM t`, ms, my, `SELECT a + b FROM t`},
 	}
 	for _, tc := range cases {

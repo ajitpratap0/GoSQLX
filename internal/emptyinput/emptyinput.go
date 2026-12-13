@@ -76,6 +76,17 @@ func OnlyTerminators(tokens []models.TokenWithSpan) bool {
 // caller's parse error stands). Callers consult it only after a parse or
 // validation failed, so valid input pays nothing.
 func HoldsNoStatements(sql string, dialect keywords.SQLDialect) bool {
+	if startsWithWord(sql) {
+		// A letter, digit or '_' always starts a token that is not ";",
+		// or a tokenizer error: either way the input holds statements.
+		// This spares the error paths a second tokenization of the input.
+		return false
+	}
+	return tokenizesToNoStatements(sql, dialect)
+}
+
+// tokenizesToNoStatements is HoldsNoStatements without the screen.
+func tokenizesToNoStatements(sql string, dialect keywords.SQLDialect) bool {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	tkz.KeepExecutableComments(true)
@@ -97,4 +108,20 @@ func FormatResult(sql string) string {
 		return ""
 	}
 	return sql
+}
+
+// startsWithWord reports whether the first byte of sql after ASCII spaces,
+// tabs, line breaks and ';' is an ASCII letter, digit or '_'. Any other byte
+// (a comment, a quote, a byte order mark ...) needs the tokenizer to decide.
+func startsWithWord(sql string) bool {
+	for i := 0; i < len(sql); i++ {
+		switch c := sql[i]; {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ';':
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_':
+			return true
+		default:
+			return false
+		}
+	}
+	return false
 }

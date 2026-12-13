@@ -50,10 +50,19 @@ func (n *tsqlNestState) reset() {
 	}
 }
 
+// tsqlNestActive reports whether an outermost T-SQL block's shared state is
+// in use.
+func (p *Parser) tsqlNestActive() bool {
+	return p.tsqlNest != nil && p.tsqlNest.active
+}
+
 // begin prepares the state for the outermost block made of tokens
 // [start, end): it renders their text once, remembering token offsets.
 func (p *Parser) tsqlNestBegin(start, end int) {
-	n := &p.tsqlNest
+	if p.tsqlNest == nil {
+		p.tsqlNest = &tsqlNestState{}
+	}
+	n := p.tsqlNest
 	n.active = true
 	n.base = start
 	n.offs = n.offs[:0]
@@ -84,8 +93,8 @@ func (p *Parser) tsqlNestBegin(start, end int) {
 // renderTokenRange, taken from the outermost block's rendering when it
 // covers them.
 func (p *Parser) tsqlText(start, end int) string {
-	n := &p.tsqlNest
-	if n.active && start >= n.base && end > start && 2*(end-n.base) <= len(n.offs) {
+	n := p.tsqlNest
+	if n != nil && n.active && start >= n.base && end > start && 2*(end-n.base) <= len(n.offs) {
 		return n.text[n.offs[2*(start-n.base)]:n.offs[2*(end-1-n.base)+1]]
 	}
 	return p.renderTokenRange(start, end)
@@ -94,6 +103,9 @@ func (p *Parser) tsqlText(start, end int) string {
 // closeOf returns the index of the END matching the BEGIN at opener, if the
 // scan of an enclosing body recorded it.
 func (n *tsqlNestState) closeOf(opener int) (int, bool) {
+	if n == nil {
+		return 0, false
+	}
 	i := opener - n.base
 	if !n.active || i < 0 || i >= len(n.closes) || n.closes[i] == 0 {
 		return 0, false

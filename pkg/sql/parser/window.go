@@ -112,7 +112,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 
 			var arg ast.Expression
 			var err error
-			var transformRest []ast.Expression
+			pushed := false
 			if quirky && p.isBareSubqueryArg(funcName) {
 				// Oracle CURSOR(SELECT ...) / MULTISET(SELECT ...): the query is
 				// the argument, with no parentheses of its own.
@@ -130,10 +130,11 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				return nil, p.expectedError(")")
 			}
 			if quirky && len(p.exprScratch) > argBase && equalsUpper(funcName, "JSON_TRANSFORM") && p.isJSONTransformOp() {
-				if arg, transformRest, err = p.parseJSONTransformOp(); err != nil {
+				if arg, err = p.pushJSONTransformOp(); err != nil {
 					p.exprDrop(argBase)
 					return nil, err
 				}
+				pushed = true
 			} else if quirky && p.isJSONObjectFunc(funcName) {
 				if arg, err = p.parseJSONObjectArg(); err != nil {
 					p.exprDrop(argBase)
@@ -164,9 +165,8 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				arg = &ast.AliasedExpression{Expr: arg, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote()}
 				p.advance()
 			}
-			p.exprPushOutOfLine(arg)
-			for _, r := range transformRest {
-				p.exprPushOutOfLine(r)
+			if !pushed {
+				p.exprPushOutOfLine(arg)
 			}
 
 			// Check for comma or end of arguments
@@ -263,13 +263,15 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 
 	// JSON function clauses after the arguments: RETURNING type, WRAPPER,
 	// ON EMPTY / ON ERROR handlers, PRETTY. Ordinary calls end here at ')'.
-	var jsonTail []ast.Expression
+	// The clauses go straight into the call's extras, so no slice of them
+	// stays live in this frame (every nested call repeats it).
 	if !p.isType(models.TokenTypeRParen) && hasJSONTail(funcName) && p.isJSONTailStart() {
-		tail, err := p.parseJSONTail()
-		if err != nil {
+		if funcCall == nil {
+			funcCall = &ast.FunctionCall{Arguments: arguments}
+		}
+		if err := p.parseJSONTailInto(funcCall); err != nil {
 			return nil, err
 		}
-		jsonTail = tail
 	}
 
 	// Handle MySQL SEPARATOR clause (GROUP_CONCAT). It is kept apart from the
@@ -301,9 +303,6 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	}
 	if allQuantifier {
 		funcCall.EnsureExtras().All = true
-	}
-	if len(jsonTail) > 0 {
-		funcCall.EnsureExtras().Tail = jsonTail
 	}
 
 	// ClickHouse parametric aggregates: funcName(params)(args).

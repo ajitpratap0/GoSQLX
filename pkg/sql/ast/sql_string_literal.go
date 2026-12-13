@@ -59,27 +59,27 @@ func writeRawStringLiteral(buf *bytes.Buffer, s string) {
 // plain word (letters, digits, underscore). A hand-built AST could otherwise
 // smuggle arbitrary text in front of the opening quote.
 func (l *LiteralValue) safeStringPrefix() string {
-	for i := 0; i < len(l.DialectExtras().Prefix); i++ {
-		c := l.DialectExtras().Prefix[i]
+	for i := 0; i < len(l.extrasRO().Prefix); i++ {
+		c := l.extrasRO().Prefix[i]
 		if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
 			return ""
 		}
 	}
-	return l.DialectExtras().Prefix
+	return l.extrasRO().Prefix
 }
 
 // stringSQL renders a STRING literal.
 func (l *LiteralValue) stringSQL() string {
 	text := literalText(l.Value)
-	if l.DialectExtras().Prefix == "" {
-		if l.DialectExtras().BackslashQuote {
+	if l.extrasRO().Prefix == "" {
+		if l.extrasRO().BackslashQuote {
 			if !stringLiteralNeedsEscape(text) {
 				return "'" + text + "'"
 			}
-		} else if !l.DialectExtras().RawBackslash && !stringLiteralNeedsEscape(text) {
+		} else if !l.extrasRO().RawBackslash && !stringLiteralNeedsEscape(text) {
 			return "'" + text + "'"
 		}
-		if l.DialectExtras().RawBackslash && !stringLiteralNeedsEscapeRaw(text) {
+		if l.extrasRO().RawBackslash && !stringLiteralNeedsEscapeRaw(text) {
 			return "'" + text + "'"
 		}
 	}
@@ -93,7 +93,7 @@ func (l *LiteralValue) stringSQL() string {
 // quote, the text escaped with the literal's own rules, and the closing quote.
 func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 	text := literalText(l.Value)
-	switch l.DialectExtras().Prefix {
+	switch l.extrasRO().Prefix {
 	case "E", "e":
 		// PostgreSQL escape string: backslash sequences are decoded, so the
 		// text is escaped like a MySQL string, except that Ctrl-Z has no \Z.
@@ -105,7 +105,7 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 		// Oracle alternative quoting: no escaping at all, so pick a delimiter
 		// that does not close early. If none works, fall back to a plain
 		// string, which means the same (a national string for nq).
-		national := len(l.DialectExtras().Prefix) == 2
+		national := len(l.extrasRO().Prefix) == 2
 		if open, closer, ok := altQuoteDelimiters(text); ok {
 			if national {
 				buf.WriteString("nq'")
@@ -126,13 +126,13 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 		buf.WriteByte('\'')
 		return
 	}
-	if raw, isBytes := bigQueryRawPrefix(l.DialectExtras().Prefix); raw {
+	if raw, isBytes := bigQueryRawPrefix(l.extrasRO().Prefix); raw {
 		writeBigQueryRawString(buf, text, isBytes)
 		return
 	}
 	buf.WriteString(l.safeStringPrefix())
 	buf.WriteByte('\'')
-	switch x := l.DialectExtras(); {
+	switch x := l.extrasRO(); {
 	case x.BackslashQuote && !x.RawBackslash:
 		writeBigQueryStringLiteral(buf, text)
 	case x.RawBackslash:

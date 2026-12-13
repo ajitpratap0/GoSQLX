@@ -310,7 +310,6 @@ type Tokenizer struct {
 	litBuf bytes.Buffer
 
 	pos        Position            // Current scanning position
-	lineStart  Position            // Start of current line
 	lineStarts []int               // Byte offsets of line starts (for position tracking)
 	line       int                 // Current line number (1-based)
 	dialect    keywords.SQLDialect // SQL dialect for dialect-specific keyword recognition
@@ -319,21 +318,14 @@ type Tokenizer struct {
 	// explicitly: the default PostgreSQL keyword set still decodes the
 	// escapes every backslash-escaping dialect agrees on, and rejects the
 	// rest instead of guessing their meaning.
+	//
+	// The one-byte fields from strEscape to inExec share one word; keep them
+	// together so the struct stays in the 416-byte allocation class (see
+	// TestTokenizerSize).
 	strEscape sqldialect.StringEscape
 	// legacyBigQuery keeps the pre-v1.19 BigQuery lexing (see
 	// internal/tokhook.SetLegacyBigQueryLexing).
 	legacyBigQuery bool
-	traceToken     func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
-	Comments       []models.Comment            // Comments captured during tokenization
-
-	// ExecutableComments lists, in source order, the MySQL/MariaDB executable
-	// comments (/*! .. */, /*!NNNNN .. */ and MariaDB /*M!NNNNN .. */) whose
-	// content was lexed as SQL instead of being skipped, with their full text
-	// including the delimiters. They are not in Comments, because the SQL they
-	// hold is part of the token stream. Cleared by Reset; empty unless the
-	// dialect is MySQL or MariaDB.
-	ExecutableComments []models.Comment
-
 	// keepExecComments, set by KeepExecutableComments, makes executable
 	// comments ordinary comments (recorded in Comments, content not lexed),
 	// for callers that rewrite or classify the source text and must not
@@ -347,8 +339,18 @@ type Tokenizer struct {
 	// inExec is true while the content of an executable comment is being
 	// lexed; its closing "*/" then ends the comment instead of lexing as * and
 	// /. execStart is the byte offset of the opening "/*".
-	inExec       bool
-	execStartPos Position
+	inExec     bool
+	execStart  int
+	traceToken func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
+	Comments   []models.Comment            // Comments captured during tokenization
+
+	// ExecutableComments lists, in source order, the MySQL/MariaDB executable
+	// comments (/*! .. */, /*!NNNNN .. */ and MariaDB /*M!NNNNN .. */) whose
+	// content was lexed as SQL instead of being skipped, with their full text
+	// including the delimiters. They are not in Comments, because the SQL they
+	// hold is part of the token stream. Cleared by Reset; empty unless the
+	// dialect is MySQL or MariaDB.
+	ExecutableComments []models.Comment
 
 	// emitted is the number of tokens produced so far by the current call.
 	// Together with len(Comments) it is checked against MaxTokens.
@@ -785,7 +787,7 @@ func (t *Tokenizer) tokenize(ctx context.Context, input []byte, src string, have
 	}()
 
 	if tokenErr == nil && t.inExec {
-		tokenErr = errors.UnterminatedBlockCommentError(t.toSQLPosition(t.execStartPos), t.src)
+		tokenErr = errors.UnterminatedBlockCommentError(t.toSQLPosition(Position{Index: t.execStart}), t.src)
 	}
 
 	if scratch {
@@ -1019,7 +1021,7 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 	for {
 		if t.pos.Index >= len(t.input) {
 			if t.inExec {
-				return errors.UnterminatedBlockCommentError(t.toSQLPosition(t.execStartPos), t.src)
+				return errors.UnterminatedBlockCommentError(t.toSQLPosition(Position{Index: t.execStart}), t.src)
 			}
 			return setToken(out, models.Token{Type: models.TokenTypeEOF})
 		}
@@ -1054,7 +1056,7 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 			t.tokStart = t.toSQLPosition(t.pos)
 			continue
 		}
-		if t.inExec && r == '*' && t.pos.Index+1 < len(t.input) && t.input[t.pos.Index+1] == '/' {
+		if r == '*' && t.inExec && t.pos.Index+1 < len(t.input) && t.input[t.pos.Index+1] == '/' {
 			// The "*/" that closes an executable comment whose content is
 			// being lexed.
 			t.endExecutableComment()
@@ -1192,7 +1194,7 @@ func (t *Tokenizer) executableCommentOpener() (end int, live bool) {
 // ends at byte offset openEnd, and starts lexing its content as SQL. The
 // opener is ASCII.
 func (t *Tokenizer) beginExecutableComment(openEnd int) {
-	t.execStartPos = t.pos
+	t.execStart = t.pos.Index
 	t.inExec = true
 	n := openEnd - t.pos.Index
 	t.pos.Index += n
@@ -1206,11 +1208,11 @@ func (t *Tokenizer) endExecutableComment() {
 	t.pos.Column += 2
 	t.inExec = false
 	t.ExecutableComments = append(t.ExecutableComments, models.Comment{
-		Text:   t.src[t.execStartPos.Index:t.pos.Index],
+		Text:   t.src[t.execStart:t.pos.Index],
 		Style:  models.BlockComment,
-		Start:  t.toSQLPosition(t.execStartPos),
+		Start:  t.toSQLPosition(Position{Index: t.execStart}),
 		End:    t.toSQLPosition(t.pos),
-		Inline: t.hasCodeBeforeOnLine(t.execStartPos.Index),
+		Inline: t.hasCodeBeforeOnLine(t.execStart),
 	})
 }
 
@@ -1309,6 +1311,33 @@ func isIdentifierStart(r rune) bool {
 	return isUnicodeIdentifierStart(r)
 }
 
+// readPrefixedWordString reads the string literal that the one- or
+// two-letter word ident introduces when the quote c directly follows it, the
+// word itself already consumed: a prefixed string (N'..', X'..', B'..',
+// E'..', q'[..]', see prefixed_string.go), Oracle nq'[..]', or BigQuery
+// r'..', b'..', rb'..' (see bigquery_strings.go), tried in that order. done
+// reports that a token was stored in out or that err is set; otherwise
+// nothing was consumed and ident is an ordinary word.
+func (t *Tokenizer) readPrefixedWordString(out *models.Token, ident string, c byte) (done bool, err error) {
+	if len(ident) == 1 && c == '\'' {
+		if tok, ok, err := t.readPrefixedString(ident[0]); ok || err != nil {
+			return true, storeToken(out, tok, err)
+		}
+	}
+	if !t.legacyLexing && len(ident) == 2 && (ident[0] == 'n' || ident[0] == 'N') && (ident[1] == 'q' || ident[1] == 'Q') &&
+		c == '\'' {
+		if tok, ok, err := t.readNationalAltQuotedString(); ok || err != nil {
+			return true, storeToken(out, tok, err)
+		}
+	}
+	if t.bigQueryLexing() {
+		if kind := bigQueryStringPrefix(ident); kind != 0 {
+			return true, t.readBigQueryPrefixedString(out, kind)
+		}
+	}
+	return false, nil
+}
+
 // readIdentifier reads an identifier (e.g. foo or foo.bar)
 func (t *Tokenizer) readIdentifier(out *models.Token) error {
 	if (t.input[t.pos.Index] == 'U' || t.input[t.pos.Index] == 'u') && t.pos.Index+2 < len(t.input) &&
@@ -1336,26 +1365,12 @@ func (t *Tokenizer) readIdentifier(out *models.Token) error {
 
 	ident := t.src[start:t.pos.Index]
 
-	// Prefixed string literal: N'..', X'..', B'..', E'..', q'[..]' (see
-	// prefixed_string.go). Only a single letter directly followed by a quote
-	// qualifies.
-	if len(ident) == 1 && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '\'' {
-		if tok, ok, err := t.readPrefixedString(ident[0]); ok || err != nil {
-			return storeToken(out, tok, err)
-		}
-	}
-	if !t.legacyLexing && len(ident) == 2 && (ident[0] == 'n' || ident[0] == 'N') && (ident[1] == 'q' || ident[1] == 'Q') &&
-		t.pos.Index < len(t.input) && t.input[t.pos.Index] == '\'' {
-		if tok, ok, err := t.readNationalAltQuotedString(); ok || err != nil {
-			return storeToken(out, tok, err)
-		}
-	}
-
-	// BigQuery r'..', b'..', rb'..' (see bigquery_strings.go).
-	if len(ident) <= 2 && t.bigQueryLexing() && t.pos.Index < len(t.input) {
+	// A string prefix is one or two letters directly followed by a quote;
+	// one test keeps every other word off the three checks below.
+	if len(ident) <= 2 && t.pos.Index < len(t.input) {
 		if c := t.input[t.pos.Index]; c == '\'' || c == '"' {
-			if kind := bigQueryStringPrefix(ident); kind != 0 {
-				return t.readBigQueryPrefixedString(out, kind)
+			if done, err := t.readPrefixedWordString(out, ident, c); done {
+				return err
 			}
 		}
 	}

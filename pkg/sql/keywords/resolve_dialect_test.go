@@ -72,3 +72,18 @@ func TestResolveDialectUnknown(t *testing.T) {
 		}
 	}
 }
+
+// TestResolveDialectCanonicalFastPath pins the assumption of ResolveDialect's
+// fast path: no canonical dialect name is also an alias key, so returning a
+// canonical name unchanged is what the alias lookup would give.
+func TestResolveDialectCanonicalFastPath(t *testing.T) {
+	for _, d := range AllDialects() {
+		if target, ok := DialectAliasTarget(string(d)); ok && target != d {
+			t.Errorf("canonical dialect %q is an alias of %q", d, target)
+		}
+		got, err := ResolveDialect(string(d))
+		if err != nil || got != d {
+			t.Errorf("ResolveDialect(%q) = %q, %v; want %q", d, got, err, d)
+		}
+	}
+}

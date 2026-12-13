@@ -21,6 +21,7 @@
 package parser
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -439,13 +440,13 @@ func (p *Parser) utilityStatementEnd() (int, error) {
 	// statement of a script full of unclosed blocks (BEGIN x; BEGIN y; ...)
 	// that is quadratic, so once such scans have cost a few passes over the
 	// input, the remaining statements use plain ';' boundaries straight away.
-	if p.openBlockWork <= openBlockWorkPasses*len(p.tokens) {
+	if int(p.openBlockWork) <= openBlockWorkPasses*len(p.tokens) {
 		start := p.currentPos
 		end, open, err := p.scanStatementEnd(true)
 		if err != nil || !open {
 			return end, err
 		}
-		p.openBlockWork += len(p.tokens) - start
+		p.openBlockWork = int32(min(int(p.openBlockWork)+len(p.tokens)-start, math.MaxInt32))
 	}
 	// An unclosed block: like gosqlx.SplitStatements, fall back to plain
 	// ';' boundaries rather than swallowing the rest of the input.

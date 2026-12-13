@@ -134,7 +134,7 @@ func (n *LiteralValue) setFlags(x LiteralExtras) {
 
 // escapeFlags returns the literal's escape flags without its prefix.
 func (n *LiteralValue) escapeFlags() LiteralExtras {
-	x := n.DialectExtras()
+	x := n.extrasRO()
 	return LiteralExtras{RawBackslash: x.RawBackslash, BackslashQuote: x.BackslashQuote, RawControl: x.RawControl}
 }
 
@@ -217,7 +217,7 @@ func (n *InsertStatement) EnsureExtras() *InsertDialectFields {
 
 // DialectExtras returns a copy of the SELECT dialect clauses. Use EnsureExtras
 // to modify clauses on this node.
-func (s *SelectStatement) DialectExtras() SelectExtras { return s.extras() }
+func (s *SelectStatement) DialectExtras() SelectExtras { return *s.extrasRO() }
 
 // DialectModifiers returns a copy of the optional table modifiers. Use
 // EnsureModifiers to modify modifiers on this node.

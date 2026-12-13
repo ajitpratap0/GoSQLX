@@ -530,6 +530,19 @@ func (p *Parser) wrapperClauseLen() int {
 	return 0
 }
 
+// parseJSONTailInto parses the JSON function clauses (parseJSONTail) and,
+// when there are any, stores them as fc's Tail extra.
+func (p *Parser) parseJSONTailInto(fc *ast.FunctionCall) error {
+	tail, err := p.parseJSONTail()
+	if err != nil {
+		return err
+	}
+	if len(tail) > 0 {
+		fc.EnsureExtras().Tail = tail
+	}
+	return nil
+}
+
 // parseJSONTail parses the clauses after the arguments of a SQL/JSON function
 // (see isJSONTailStart) into keyword arguments. Parsing stops at the first
 // token that is not a clause.
@@ -630,6 +643,25 @@ func (p *Parser) isJSONTransformOp() bool {
 		}
 	}
 	return false
+}
+
+// pushJSONTransformOp parses one JSON_TRANSFORM operation and pushes it, then
+// the operations parseJSONTransformOp split off it, onto the scratch stack,
+// in that order. It returns the operation. Nothing is pushed on error. It is
+// a separate function so that the slice of split-off operations does not
+// take room in parseFunctionCall's frame, which every nested call repeats.
+// JSON_TRANSFORM takes no "arg AS name" and no clause argument, so
+// parseFunctionCall has nothing to do between parsing and pushing.
+func (p *Parser) pushJSONTransformOp() (ast.Expression, error) {
+	arg, rest, err := p.parseJSONTransformOp()
+	if err != nil {
+		return nil, err
+	}
+	p.exprPushOutOfLine(arg)
+	for _, r := range rest {
+		p.exprPushOutOfLine(r)
+	}
+	return arg, nil
 }
 
 // parseJSONTransformOp parses one JSON_TRANSFORM operation, such as

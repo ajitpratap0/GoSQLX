@@ -492,7 +492,7 @@ func (b *BinaryExpression) writeSQL(buf *bytes.Buffer) {
 			buf.WriteString(canon)
 			buf.WriteByte(' ')
 			writeBinaryOperand(buf, b, b.Right, true)
-			writeEscape(buf, b.DialectExtras().Escape)
+			writeEscape(buf, b.extrasRO().Escape)
 			return
 		}
 		buf.WriteString("NOT (")
@@ -515,7 +515,7 @@ func (b *BinaryExpression) writeSQL(buf *bytes.Buffer) {
 	}
 	buf.WriteByte(' ')
 	writeBinaryOperand(buf, b, b.Right, true)
-	writeEscape(buf, b.DialectExtras().Escape)
+	writeEscape(buf, b.extrasRO().Escape)
 }
 
 // notQualifiedOperator reports whether op (case-insensitively) is one of the
@@ -960,12 +960,12 @@ func (f *FunctionCall) writeSQL(buf *bytes.Buffer) {
 			writeExpr(buf, t)
 		}
 	}
-	if f.DialectExtras().Separator != nil {
+	if f.extrasRO().Separator != nil {
 		buf.WriteString(" SEPARATOR ")
-		f.DialectExtras().Separator.writeSQL(buf)
+		f.extrasRO().Separator.writeSQL(buf)
 	}
 	buf.WriteByte(')')
-	f.DialectExtras().Keep.writeSQL(buf)
+	f.extrasRO().Keep.writeSQL(buf)
 	// NullTreatment is IGNORE NULLS or RESPECT NULLS; anything else can only
 	// come from a hand-built AST and is dropped rather than written raw.
 	if NullTreatmentText(f.NullTreatment) != "" {
@@ -1380,7 +1380,7 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 	} else if s.Distinct {
 		buf.WriteString("DISTINCT ")
 	}
-	x := s.extras()
+	x := s.extrasRO()
 	writeSelectModifiers(buf, x.SelectModifiers)
 	writeTop(buf, s.Top)
 
@@ -1473,7 +1473,7 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 	}
 
 	if len(s.OrderBy) > 0 {
-		if s.DialectExtras().OrderSiblings {
+		if s.extrasRO().OrderSiblings {
 			buf.WriteString(" ORDER SIBLINGS BY ")
 		} else {
 			buf.WriteString(" ORDER BY ")
@@ -1538,7 +1538,7 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(' ')
 	}
 
-	if i.DialectExtras().MultiTable != nil {
+	if i.extrasRO().MultiTable != nil {
 		i.writeMultiTableInsert(buf)
 		return
 	}
@@ -1561,10 +1561,10 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 			buf.WriteByte(')')
 		}
 
-		writeDMLOutput(buf, i.Output, i.DialectExtras().OutputInto)
+		writeDMLOutput(buf, i.Output, i.extrasRO().OutputInto)
 		i.writeInsertBeforeSource(buf)
 
-		if exec := i.DialectExtras().Exec; exec != nil {
+		if exec := i.extrasRO().Exec; exec != nil {
 			buf.WriteByte(' ')
 			writeStmt(buf, exec)
 		} else if i.Query != nil {
@@ -1572,7 +1572,7 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 			writeStmt(buf, i.Query)
 		} else if len(i.Values) > 0 {
 			buf.WriteString(" VALUES ")
-			if i.DialectExtras().ValuesRow {
+			if i.extrasRO().ValuesRow {
 				writeRowConstructorRows(buf, i.Values)
 			} else {
 				writeValueRows(buf, i.Values)
@@ -1592,8 +1592,8 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 		writeAssignments(buf, i.OnDuplicateKey.Updates)
 	}
 
-	writeReturning(buf, i.Returning, i.DialectExtras().ReturningInto)
-	writeLogErrors(buf, i.DialectExtras().LogErrors)
+	writeReturning(buf, i.Returning, i.extrasRO().ReturningInto)
+	writeLogErrors(buf, i.extrasRO().LogErrors)
 	i.writeInsertFormat(buf)
 }
 
@@ -1620,7 +1620,7 @@ func (u *UpdateStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(' ')
 	}
 
-	x := dmlExtras(u.Extras)
+	x := dmlExtrasRO(u.Extras)
 	buf.WriteString("UPDATE ")
 	writeDMLModifiers(buf, x.Modifiers)
 	writeDMLTop(buf, x.Top)
@@ -1669,7 +1669,7 @@ func (d *DeleteStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(' ')
 	}
 
-	x := dmlExtras(d.Extras)
+	x := dmlExtrasRO(d.Extras)
 	buf.WriteString("DELETE ")
 	writeDMLModifiers(buf, x.Modifiers)
 	writeDMLTop(buf, x.Top)
@@ -2350,9 +2350,9 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		buf.WriteByte('(')
 		t.SetSubquery.writeSQL(buf)
 		buf.WriteByte(')')
-	} else if t.DialectModifiers().Values != nil {
+	} else if t.modifiersRO().Values != nil {
 		buf.WriteByte('(')
-		t.DialectModifiers().Values.writeSQL(buf)
+		t.modifiersRO().Values.writeSQL(buf)
 		buf.WriteByte(')')
 	} else {
 		if t.Only {

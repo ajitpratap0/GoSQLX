@@ -38,6 +38,11 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		p.advance()
 		return expr, nil
 	}
+	// A plain identifier is the commonest operand (every column reference).
+	// Only a few of the probes below can match one, so it takes its own path.
+	if p.currentToken.Token.Type == models.TokenTypeIdentifier {
+		return p.parseIdentifierPrimary()
+	}
 	// Handle unary minus/plus (-6, -3.14, +x)
 	if p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus) {
 		unaryPos := p.currentLocation()
@@ -95,25 +100,13 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 
 	// MySQL / MariaDB BINARY expr: casts the operand to a binary string.
 	if p.isMySQLBinaryOperator() {
-		unaryPos := p.currentLocation()
-		p.advance() // Consume BINARY
-		expr, err := p.parseUnaryOperand()
-		if err != nil {
-			return nil, err
-		}
-		return &ast.UnaryExpression{Operator: ast.MySQLBinary, Expr: expr, Pos: unaryPos}, nil
+		return p.parseMySQLBinaryOperator()
 	}
 
 	// CONNECT BY: PRIOR is a prefix operator that binds to its operand, so
 	// "PRIOR a + 1" is "(PRIOR a) + 1" (#783).
 	if p.inConnectBy && p.isConnectByPrior() {
-		priorPos := p.currentLocation()
-		p.advance() // Consume PRIOR
-		operand, err := p.parseUnaryOperand()
-		if err != nil {
-			return nil, err
-		}
-		return &ast.UnaryExpression{Operator: ast.Prior, Expr: operand, Pos: priorPos}, nil
+		return p.parseConnectByPrior()
 	}
 
 	if p.mayStartPrefixedString() {
@@ -301,160 +294,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 	}
 
 	if p.isType(models.TokenTypeIdentifier) || p.isType(models.TokenTypeDoubleQuotedString) || p.isKeywordColumnName() || ((p.dialect == string(keywords.DialectSQLServer) || p.dialect == string(keywords.DialectClickHouse)) && p.isNonReservedKeyword()) {
-		// Handle identifiers and function calls
-		// Double-quoted strings are treated as identifiers in SQL (e.g., "column_name")
-		// Non-reserved keywords (TARGET, SOURCE, etc.) can also be used as identifiers
-		// Typed literal: DATE '2024-01-01', inet '10.0.0.1' (PostgreSQL).
-		if p.nextIsStringLiteral() {
-			if p.isTypedLiteralStart() {
-				return p.parseTypedLiteral(), nil
-			}
-		} else if p.zoneLiteralHead() {
-			if n := p.timeZoneLiteralLen(); n > 0 {
-				return p.parseZoneTypedLiteral(n), nil
-			}
-		}
-		if p.isPreviousValueFor() {
-			return p.parseNextValueFor()
-		}
-		// Oracle CONNECT_BY_ROOT expr, and PRIOR expr in the select list.
-		if p.isHierarchicalOperator() {
-			return p.parseHierarchicalOperator()
-		}
-
-		identPos := p.currentLocation()
-		identName := p.currentToken.Token.Value
-		identQuote := p.digitLeadingQuote(identName, p.currentIdentQuote())
-		var identQuotes ast.NameQuote
-		if p.nameQuoteRelevant(identQuote) {
-			identQuotes = p.appendNamePartQuoted(0, identQuote)
-		}
-		p.advance()
-		if identQuote == '"' && !p.isType(models.TokenTypePeriod) && !p.isType(models.TokenTypeLParen) && p.doubleQuoteMayBeString() {
-			// "gold" alone, as a value: in these dialects a double-quoted token
-			// is a string unless a column of that name exists (SQLite) or
-			// ANSI_QUOTES is set (MySQL), so writing it bare would turn the
-			// string into a column reference.
-			identQuotes = identQuotes.WithPart(0).WithStyle('"')
-		}
-
-		// BigQuery typed struct constructor: STRUCT<x INT64>(1).
-		if p.isType(models.TokenTypeLt) && p.isBigQueryStruct(identName) {
-			return p.parseBigQueryTypedStruct(identName, identPos)
-		}
-
-		// STRUCT<>(..): the lexer reads "<>" as one operator, but it is an
-		// empty field list, which BigQuery rejects.
-		if p.isType(models.TokenTypeNeq) && p.peekToken().Token.Type == models.TokenTypeLParen && p.isBigQueryStruct(identName) {
-			return nil, p.expectedError("STRUCT field types between < and >")
-		}
-
-		// Check for function call (identifier followed by parentheses)
-		if p.isType(models.TokenTypeLParen) {
-			// Oracle outer-join marker: col(+)
-			if p.isOuterJoinMarker() {
-				return p.parseOuterJoinMarker(&ast.Identifier{Name: identName, Pos: identPos, Quoted: identQuote == '"', QuoteStyle: identQuote, Quotes: identQuotes}), nil
-			}
-			// This is a function call
-			funcCall, err := p.parseFunctionCall(identName)
-			if err != nil {
-				return nil, err
-			}
-			funcCall.NameQuote = identQuotes
-			// Assign position of function name
-			if funcCall.Pos.IsZero() {
-				funcCall.Pos = identPos
-			}
-
-			// MySQL MATCH(...) AGAINST(...) full-text search
-			if strings.EqualFold(identName, "MATCH") && strings.EqualFold(p.currentToken.Token.Value, "AGAINST") {
-				return p.parseMatchAgainst(funcCall)
-			}
-
-			// Subscript or slice on the call result: groupArray(x)[1],
-			// quantiles(0.5, 0.9)(x)[1] (#605). Mirrors identifier[...] below.
-			// SQLite tokenizes [name] as LBRACKET, where it is a bracket-quoted
-			// alias (count(*) [cnt]), so it is not treated as a subscript there.
-			if p.isType(models.TokenTypeLBracket) && p.dialect != string(keywords.DialectSQLite) {
-				return p.parseArrayAccessExpression(funcCall)
-			}
-
-			return funcCall, nil
-		}
-
-		// Handle regular identifier or qualified identifier (table.column or table.*)
-		ident := &ast.Identifier{Name: identName, Pos: identPos, Quoted: identQuote == '"', QuoteStyle: identQuote, Quotes: identQuotes}
-
-		// Check for qualified identifier (table.column) or qualified asterisk (table.*)
-		if p.isType(models.TokenTypePeriod) {
-			p.advance() // Consume .
-			if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
-				// Handle table.* (qualified asterisk).
-				// Both TokenTypeAsterisk and TokenTypeMul represent '*'.
-				// ident has not escaped yet, so promote it in place
-				// (one allocation per qualified reference). Pos is already identPos.
-				ident.Table = ident.Name
-				ident.Name = "*"
-				ident.Quoted = false
-				ident.Quotes = p.appendBarePart(ident.Quotes)
-				p.advance()
-			} else if p.isQualifiedNamePart() {
-				// Handle table.column (qualified identifier).
-				// isNonReservedKeyword covers reserved words valid as column
-				// names after a dot, e.g. table.KEY, schema.INDEX, alias.VIEW.
-				// ClickHouse also allows numeric element access: d.1, tuple.2.
-				// ident has not escaped yet, so promote it in place; Table must
-				// be copied from Name before Name is overwritten.
-				ident.Table = ident.Name
-				ident.Name = p.currentToken.Token.Value
-				q := p.digitLeadingQuote(ident.Name, p.currentIdentQuote())
-				ident.Quoted = q == '"'
-				if q != 0 {
-					ident.QuoteStyle = q
-				}
-				if ident.Quotes != 0 || p.nameQuoteRelevant(q) {
-					ident.Quotes = p.appendNamePartQuoted(ident.Quotes, q)
-				}
-				p.advance()
-
-				// Multi-part reference: db.table.column (MySQL/MariaDB),
-				// catalog.schema.table.column (PostgreSQL, SQL Server, Snowflake).
-				// Every qualifier is folded into Table as a dotted string, mirroring
-				// TableReference.Name ("db.table"), so Table + "." + Name always
-				// reproduces the source reference. Only reached with 3+ parts, so the
-				// two-part path stays single-allocation.
-				if p.isType(models.TokenTypePeriod) {
-					if err := p.parseMultiPartColumnRef(ident); err != nil {
-						return nil, err
-					}
-				}
-			} else {
-				return nil, goerrors.InvalidSyntaxError(
-					"expected column name or * after table qualifier (use table.column or table.*)",
-					p.currentLocation(),
-					"",
-				)
-			}
-		}
-
-		if p.isType(models.TokenTypeLParen) {
-			// Oracle outer-join marker: t.col(+)
-			if p.isOuterJoinMarker() {
-				return p.parseOuterJoinMarker(ident), nil
-			}
-			// Qualified function call: pg_catalog.now(), pkg.fn(1)
-			if ident.Table != "" && ident.Name != "*" {
-				return p.parseQualifiedFunctionCall(ident)
-			}
-		}
-
-		// Check for array subscript or slice syntax: identifier[...]
-		// This handles: arr[1], arr[1][2], arr[1:3], arr[2:], arr[:5]
-		if p.isType(models.TokenTypeLBracket) {
-			return p.parseArrayAccessExpression(ident)
-		}
-
-		return ident, nil
+		return p.parseIdentifierPrimary()
 	}
 
 	if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
@@ -940,4 +780,237 @@ func (p *Parser) digitLeadingQuote(name string, quote rune) rune {
 		return '`'
 	}
 	return quote
+}
+
+// parseMySQLBinaryOperator parses MySQL / MariaDB BINARY expr; the current
+// token is BINARY (see isMySQLBinaryOperator).
+func (p *Parser) parseMySQLBinaryOperator() (ast.Expression, error) {
+	unaryPos := p.currentLocation()
+	p.advance() // Consume BINARY
+	expr, err := p.parseUnaryOperand()
+	if err != nil {
+		return nil, err
+	}
+	return &ast.UnaryExpression{Operator: ast.MySQLBinary, Expr: expr, Pos: unaryPos}, nil
+}
+
+// parseConnectByPrior parses PRIOR operand inside CONNECT BY; PRIOR binds to
+// its operand, so "PRIOR a + 1" is "(PRIOR a) + 1" (#783).
+func (p *Parser) parseConnectByPrior() (ast.Expression, error) {
+	priorPos := p.currentLocation()
+	p.advance() // Consume PRIOR
+	operand, err := p.parseUnaryOperand()
+	if err != nil {
+		return nil, err
+	}
+	return &ast.UnaryExpression{Operator: ast.Prior, Expr: operand, Pos: priorPos}, nil
+}
+
+// parseIdentifierPrimary parses an operand that starts with a name: an
+// identifier, a double-quoted name or a keyword usable as a column name. It
+// covers typed literals (DATE '..'), function calls, qualified names
+// (t.c, t.*) and subscripts.
+//
+// parsePrimaryExpression calls it first thing for a TokenTypeIdentifier
+// token, the commonest operand, so it first runs, in the same order, the
+// probes of parsePrimaryExpression that can match such a token; every other
+// probe there tests for a different token type. For the other tokens it is
+// reached after those probes already failed, and they would fail again.
+func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
+	if p.currentToken.Token.Type == models.TokenTypeIdentifier {
+		if expr, ok, err := p.parseIdentifierLedForm(); ok {
+			return expr, err
+		}
+	}
+	// Handle identifiers and function calls
+	// Double-quoted strings are treated as identifiers in SQL (e.g., "column_name")
+	// Non-reserved keywords (TARGET, SOURCE, etc.) can also be used as identifiers
+	// Typed literal: DATE '2024-01-01', inet '10.0.0.1' (PostgreSQL).
+	if p.nextIsStringLiteral() {
+		if p.isTypedLiteralStart() {
+			return p.parseTypedLiteral(), nil
+		}
+	} else if n := len(p.currentToken.Token.Value); (n == 4 || n == 9) && p.zoneLiteralHead() {
+		// The length screen (TIME, TIMESTAMP) keeps the call off the path
+		// of every other name.
+		if n := p.timeZoneLiteralLen(); n > 0 {
+			return p.parseZoneTypedLiteral(n), nil
+		}
+	}
+	if len(p.currentToken.Token.Value) == len("PREVIOUS") && p.isPreviousValueFor() {
+		return p.parseNextValueFor()
+	}
+	// Oracle CONNECT_BY_ROOT expr, and PRIOR expr in the select list.
+	if p.isHierarchicalOperator() {
+		return p.parseHierarchicalOperator()
+	}
+
+	identPos := p.currentLocation()
+	identName := p.currentToken.Token.Value
+	identQuote := p.digitLeadingQuote(identName, p.currentIdentQuote())
+	var identQuotes ast.NameQuote
+	if p.nameQuoteRelevant(identQuote) {
+		identQuotes = p.appendNamePartQuoted(0, identQuote)
+	}
+	p.advance()
+	if identQuote == '"' && !p.isType(models.TokenTypePeriod) && !p.isType(models.TokenTypeLParen) && p.doubleQuoteMayBeString() {
+		// "gold" alone, as a value: in these dialects a double-quoted token
+		// is a string unless a column of that name exists (SQLite) or
+		// ANSI_QUOTES is set (MySQL), so writing it bare would turn the
+		// string into a column reference.
+		identQuotes = identQuotes.WithPart(0).WithStyle('"')
+	}
+
+	// BigQuery typed struct constructor: STRUCT<x INT64>(1).
+	if p.isType(models.TokenTypeLt) && p.isBigQueryStruct(identName) {
+		return p.parseBigQueryTypedStruct(identName, identPos)
+	}
+
+	// STRUCT<>(..): the lexer reads "<>" as one operator, but it is an
+	// empty field list, which BigQuery rejects.
+	if p.isType(models.TokenTypeNeq) && p.peekToken().Token.Type == models.TokenTypeLParen && p.isBigQueryStruct(identName) {
+		return nil, p.expectedError("STRUCT field types between < and >")
+	}
+
+	// Check for function call (identifier followed by parentheses)
+	if p.isType(models.TokenTypeLParen) {
+		// Oracle outer-join marker: col(+)
+		if p.isOuterJoinMarker() {
+			return p.parseOuterJoinMarker(&ast.Identifier{Name: identName, Pos: identPos, Quoted: identQuote == '"', QuoteStyle: identQuote, Quotes: identQuotes}), nil
+		}
+		// This is a function call
+		funcCall, err := p.parseFunctionCall(identName)
+		if err != nil {
+			return nil, err
+		}
+		funcCall.NameQuote = identQuotes
+		// Assign position of function name
+		if funcCall.Pos.IsZero() {
+			funcCall.Pos = identPos
+		}
+
+		// MySQL MATCH(...) AGAINST(...) full-text search
+		if strings.EqualFold(identName, "MATCH") && strings.EqualFold(p.currentToken.Token.Value, "AGAINST") {
+			return p.parseMatchAgainst(funcCall)
+		}
+
+		// Subscript or slice on the call result: groupArray(x)[1],
+		// quantiles(0.5, 0.9)(x)[1] (#605). Mirrors identifier[...] below.
+		// SQLite tokenizes [name] as LBRACKET, where it is a bracket-quoted
+		// alias (count(*) [cnt]), so it is not treated as a subscript there.
+		if p.isType(models.TokenTypeLBracket) && p.dialect != string(keywords.DialectSQLite) {
+			return p.parseArrayAccessExpression(funcCall)
+		}
+
+		return funcCall, nil
+	}
+
+	// Handle regular identifier or qualified identifier (table.column or table.*)
+	ident := &ast.Identifier{Name: identName, Pos: identPos, Quoted: identQuote == '"', QuoteStyle: identQuote, Quotes: identQuotes}
+
+	// Check for qualified identifier (table.column) or qualified asterisk (table.*)
+	if p.isType(models.TokenTypePeriod) {
+		p.advance() // Consume .
+		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
+			// Handle table.* (qualified asterisk).
+			// Both TokenTypeAsterisk and TokenTypeMul represent '*'.
+			// ident has not escaped yet, so promote it in place
+			// (one allocation per qualified reference). Pos is already identPos.
+			ident.Table = ident.Name
+			ident.Name = "*"
+			ident.Quoted = false
+			ident.Quotes = p.appendBarePart(ident.Quotes)
+			p.advance()
+		} else if p.isQualifiedNamePart() {
+			// Handle table.column (qualified identifier).
+			// isNonReservedKeyword covers reserved words valid as column
+			// names after a dot, e.g. table.KEY, schema.INDEX, alias.VIEW.
+			// ClickHouse also allows numeric element access: d.1, tuple.2.
+			// ident has not escaped yet, so promote it in place; Table must
+			// be copied from Name before Name is overwritten.
+			ident.Table = ident.Name
+			ident.Name = p.currentToken.Token.Value
+			q := p.digitLeadingQuote(ident.Name, p.currentIdentQuote())
+			ident.Quoted = q == '"'
+			if q != 0 {
+				ident.QuoteStyle = q
+			}
+			if ident.Quotes != 0 || p.nameQuoteRelevant(q) {
+				ident.Quotes = p.appendNamePartQuoted(ident.Quotes, q)
+			}
+			p.advance()
+
+			// Multi-part reference: db.table.column (MySQL/MariaDB),
+			// catalog.schema.table.column (PostgreSQL, SQL Server, Snowflake).
+			// Every qualifier is folded into Table as a dotted string, mirroring
+			// TableReference.Name ("db.table"), so Table + "." + Name always
+			// reproduces the source reference. Only reached with 3+ parts, so the
+			// two-part path stays single-allocation.
+			if p.isType(models.TokenTypePeriod) {
+				if err := p.parseMultiPartColumnRef(ident); err != nil {
+					return nil, err
+				}
+			}
+		} else {
+			return nil, goerrors.InvalidSyntaxError(
+				"expected column name or * after table qualifier (use table.column or table.*)",
+				p.currentLocation(),
+				"",
+			)
+		}
+	}
+
+	if p.isType(models.TokenTypeLParen) {
+		// Oracle outer-join marker: t.col(+)
+		if p.isOuterJoinMarker() {
+			return p.parseOuterJoinMarker(ident), nil
+		}
+		// Qualified function call: pg_catalog.now(), pkg.fn(1)
+		if ident.Table != "" && ident.Name != "*" {
+			return p.parseQualifiedFunctionCall(ident)
+		}
+	}
+
+	// Check for array subscript or slice syntax: identifier[...]
+	// This handles: arr[1], arr[1][2], arr[1:3], arr[2:], arr[:5]
+	if p.isType(models.TokenTypeLBracket) {
+		return p.parseArrayAccessExpression(ident)
+	}
+
+	return ident, nil
+}
+
+// parseIdentifierLedForm parses the operands of parsePrimaryExpression that
+// are introduced by an identifier token and are not names: MySQL BINARY x,
+// PRIOR x in CONNECT BY, _charset'..' strings, TRY_CAST, SAFE_CAST and
+// EXTRACT. ok is false, with nothing consumed, when none applies.
+func (p *Parser) parseIdentifierLedForm() (expr ast.Expression, ok bool, err error) {
+	if p.isMySQLBinaryOperator() {
+		expr, err = p.parseMySQLBinaryOperator()
+		return expr, true, err
+	}
+	if p.inConnectBy && p.isConnectByPrior() {
+		expr, err = p.parseConnectByPrior()
+		return expr, true, err
+	}
+	if p.mayStartPrefixedString() {
+		if lit, ok := p.parsePrefixedStringLiteral(); ok {
+			return lit, true, nil
+		}
+	}
+	v := p.currentToken.Token.Value
+	if len(v) >= len("EXTRACT") && p.peekToken().Token.Type == models.TokenTypeLParen {
+		switch {
+		case len(v) >= len("TRY_CAST") && strings.EqualFold(v, "TRY_CAST"):
+			expr, err = p.parseTryCastExpression()
+			return expr, true, err
+		case len(v) == len("SAFE_CAST") && p.isBigQuerySafeCast():
+			expr, err = p.parseSafeCastExpression()
+			return expr, true, err
+		case strings.EqualFold(v, "EXTRACT"):
+			expr, err = p.parseExtractExpression()
+			return expr, true, err
+		}
+	}
+	return nil, false, nil
 }

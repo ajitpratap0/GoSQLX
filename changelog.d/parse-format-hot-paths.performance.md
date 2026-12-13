@@ -1,0 +1,7 @@
+- Win back most of the parse, format and validation-error time that the new grammar and dialect lexing added in this release. On an Apple M4, measured against the v1.18 line on `main` (a99a9e1a) with interleaved runs over randomized code layouts, `gosqlx.Parse` on the benchmark corpus is now within about ±2% of that baseline, and allocations per operation are unchanged. Some statements still execute up to about 1.7% more instructions because of the new grammar checks.
+  - The parser checks a plain identifier operand only against the forms an identifier can start. It skips the postfix-operator checks when a `,`, `)` or clause keyword follows an operand.
+  - Nested function calls use less stack per level, so deeply nested expressions such as `f(g(h(...)))` parse slightly faster than on that baseline.
+  - `Parser` stays in the 352-byte allocation class and `Tokenizer` at 400 bytes, as on that baseline, despite the new fields: rarely used state is packed or allocated on first use, and the T-SQL block scratch is allocated only when a T-SQL block is parsed.
+  - `SQL()` and the formatter read INSERT, SELECT, UPDATE and DELETE dialect metadata in place instead of copying it for each field.
+  - `gosqlx.Validate`, `ParseWithDialect`, MCP `validate_sql` and the WASM and C bindings no longer tokenize invalid input a second time to check whether it is blank. A tokenizer error is re-checked for an earlier syntax error only when a `;` precedes it.
+  - Canonical dialect names skip case folding in `keywords.ResolveDialect` and `dialect.Parse`.

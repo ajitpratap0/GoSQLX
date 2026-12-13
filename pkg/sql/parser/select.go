@@ -626,8 +626,12 @@ func (p *Parser) pushSelectColumns() error {
 				}
 			}
 
-			// Optional alias: AS name  or  implicit name (non-identifier expressions only)
-			if p.isType(models.TokenTypeAs) {
+			// Optional alias: AS name  or  implicit name (non-identifier expressions only).
+			// A "," after the item (the common case) starts no alias.
+			switch {
+			case p.isType(models.TokenTypeComma):
+				// No alias.
+			case p.isType(models.TokenTypeAs):
 				p.advance() // Consume AS
 				var alias string
 				var aliasQuote ast.NameQuote
@@ -646,12 +650,12 @@ func (p *Parser) pushSelectColumns() error {
 					p.advance()
 				}
 				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
-			} else if p.canBeAlias() && !p.isSelectAliasRefused() {
+			case p.canBeAlias() && !p.isSelectAliasRefused():
 				// Implicit alias: SELECT expr name. canBeAlias refuses the
 				// words that end the item or start the next statement.
 				expr = &ast.AliasedExpression{Expr: expr, Alias: p.currentToken.Token.Value, AliasQuote: p.aliasNameQuote()}
 				p.advance()
-			} else if p.isStringAlias() {
+			case p.isStringAlias():
 				// Implicit string alias (SELECT id 'name'), where AS 'name'
 				// is accepted too. Adjacent literals are consumed with the
 				// expression (MySQL concatenation) before this point.
@@ -666,7 +670,7 @@ func (p *Parser) pushSelectColumns() error {
 			break
 		}
 		p.advance() // Consume comma
-		if p.dialect == string(keywords.DialectClickHouse) && p.isType(models.TokenTypeFrom) {
+		if p.isType(models.TokenTypeFrom) && p.dialect == string(keywords.DialectClickHouse) {
 			// ClickHouse accepts a trailing comma before FROM:
 			// SELECT user_id, FROM events.
 			break
@@ -678,10 +682,10 @@ func (p *Parser) pushSelectColumns() error {
 // isStringAlias reports whether the current token is a string literal used as
 // a column alias, which MySQL, MariaDB, SQLite and SQL Server accept.
 func (p *Parser) isStringAlias() bool {
-	if !p.isMySQLFamily() && p.dialect != string(keywords.DialectSQLite) && p.dialect != string(keywords.DialectSQLServer) {
+	if t := p.currentToken.Token.Type; t != models.TokenTypeString && t != models.TokenTypeSingleQuotedString {
 		return false
 	}
-	return p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)
+	return p.isMySQLFamily() || p.dialect == string(keywords.DialectSQLite) || p.dialect == string(keywords.DialectSQLServer)
 }
 
 // parseStringAlias consumes the string literal at the current token as a

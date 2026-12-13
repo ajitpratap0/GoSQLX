@@ -17,6 +17,7 @@
 package parser
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -111,11 +112,12 @@ func (in sqlText) tokenize(tkz *tokenizer.Tokenizer) ([]models.TokenWithSpan, er
 // entry point reports it. The wrapper carries the position the tokenizer
 // reported, so callers reading Location (the Go API, JSON output, LSP) get a
 // real line and column instead of 0:0.
-func wrapTokenizeError(in sqlText, err error) error {
+// loc is the position locationOf took from err.
+func wrapTokenizeError(in sqlText, err error, loc models.Location) error {
 	return goerrors.WrapError(
 		goerrors.ErrCodeInvalidSyntax,
 		fmt.Sprintf("tokenization error: %v", err),
-		locationOf(err, models.Location{}),
+		loc,
 		in.source(),
 		err,
 	)
@@ -124,6 +126,14 @@ func wrapTokenizeError(in sqlText, err error) error {
 // locationOf returns the position carried by err (or by an error it wraps),
 // or fallback when err has none.
 func locationOf(err error, fallback models.Location) models.Location {
+	// errors.As tests err itself first; the direct assertion gives the same
+	// answer for the common unwrapped error without the heap-allocated target.
+	if e, ok := err.(*goerrors.Error); ok {
+		if e.Location.Line > 0 {
+			return e.Location
+		}
+		return fallback
+	}
 	var e *goerrors.Error
 	if errors.As(err, &e) && e.Location.Line > 0 {
 		return e.Location
@@ -178,6 +188,15 @@ func (in sqlText) offsetOf(loc models.Location) int {
 	return off
 }
 
+// hasSemicolon reports whether the input contains a ';' byte. Without one the
+// tokenizer cannot produce a statement terminator.
+func (in sqlText) hasSemicolon() bool {
+	if in.isString {
+		return strings.IndexByte(in.s, ';') >= 0
+	}
+	return bytes.IndexByte(in.b, ';') >= 0
+}
+
 // prefix returns the input up to byte offset off.
 func (in sqlText) prefix(off int) sqlText {
 	if in.isString {
@@ -193,8 +212,8 @@ func (in sqlText) prefix(off int) sqlText {
 // among them wins. When they parse, the lexical error is reported as usual.
 // configure applies the caller's dialect to the parser.
 func validateTokenizeError(in sqlText, tkz *tokenizer.Tokenizer, tokErr error, configure func(*Parser)) error {
-	lexErr := wrapTokenizeError(in, tokErr)
 	loc := locationOf(tokErr, models.Location{})
+	lexErr := wrapTokenizeError(in, tokErr, loc)
 	if loc.Line == 0 {
 		return lexErr
 	}
@@ -203,6 +222,10 @@ func validateTokenizeError(in sqlText, tkz *tokenizer.Tokenizer, tokErr error, c
 		return lexErr
 	}
 	pre := in.prefix(off)
+	if !pre.hasSemicolon() {
+		// No ';' before the lexical error, so no complete statement to check.
+		return lexErr
+	}
 	tokens, err := pre.tokenize(tkz)
 	if err != nil {
 		return lexErr

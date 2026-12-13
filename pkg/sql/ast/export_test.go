@@ -14,7 +14,10 @@
 
 package ast
 
-import "maps"
+import (
+	"maps"
+	"reflect"
+)
 
 // ReservedNameWordsForTest returns a copy of reservedNameWords for the
 // external guard test in package ast_test.
@@ -38,4 +41,25 @@ func ConstraintNameWordsForTest() map[string]bool {
 	m := make(map[string]bool, len(constraintNameWords))
 	maps.Copy(m, constraintNameWords)
 	return m
+}
+
+// MutatedZeroExtras names every shared zero value behind the read-only
+// extras views (extras_ro.go) that no longer equals its type's zero value,
+// for the guard test in package ast_test. A write through a view of a node
+// without metadata lands in one of them.
+func MutatedZeroExtras() []string {
+	var bad []string
+	check := func(name string, ok bool) {
+		if !ok {
+			bad = append(bad, name)
+		}
+	}
+	check("zeroLiteralExtras", reflect.DeepEqual(zeroLiteralExtras, LiteralExtras{}))
+	check("zeroFunctionExtras", reflect.DeepEqual(zeroFunctionExtras, FunctionExtras{}))
+	check("zeroBinaryExtras", reflect.DeepEqual(zeroBinaryExtras, BinaryExtras{}))
+	check("zeroInsertExtras", reflect.DeepEqual(zeroInsertExtras, InsertDialectFields{}))
+	check("zeroSelectExtras", reflect.DeepEqual(zeroSelectExtras, SelectExtras{}))
+	check("zeroDMLExtras", reflect.DeepEqual(zeroDMLExtras, DMLTargetFields{}))
+	check("zeroTableModifiers", reflect.DeepEqual(zeroTableModifiers, TableModifiers{}))
+	return bad
 }

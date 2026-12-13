@@ -142,7 +142,7 @@ const (
 
 func (p *Parser) tsqlScanEnd(start int, mode tsqlScanMode) int {
 	failed := mode == scanFailedLeaf
-	record := mode == scanBodyClose && p.tsqlNest.active
+	record := mode == scanBodyClose && p.tsqlNestActive()
 	if record {
 		p.tsqlNest.stack = p.tsqlNest.stack[:0]
 	}

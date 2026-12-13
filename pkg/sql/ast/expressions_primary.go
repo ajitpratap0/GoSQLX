@@ -507,11 +507,11 @@ func writeIntervalUnit(buf *bytes.Buffer, unit string) {
 // appendClauseChildren appends the SEPARATOR expression and the KEEP ORDER BY
 // items of f to children.
 func (f *FunctionCall) appendClauseChildren(children []Node) []Node {
-	if f.DialectExtras().Separator != nil {
-		children = append(children, f.DialectExtras().Separator)
+	if f.extrasRO().Separator != nil {
+		children = append(children, f.extrasRO().Separator)
 	}
-	if f.DialectExtras().Keep != nil {
-		children = append(children, f.DialectExtras().Keep)
+	if f.extrasRO().Keep != nil {
+		children = append(children, f.extrasRO().Keep)
 	}
 	if f.Extras != nil {
 		for _, t := range f.Extras.Tail {

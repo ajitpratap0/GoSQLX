@@ -176,6 +176,13 @@ func (e *UnknownDialectError) Error() string {
 //
 //	d, _ := keywords.ResolveDialect("MSSQL") // keywords.DialectSQLServer
 func ResolveDialect(name string) (SQLDialect, error) {
+	// A canonical name as written (the common case: callers pass the
+	// Dialect* constants) resolves to itself. No canonical name is also an
+	// alias (TestResolveDialectCanonicalFastPath), so this is the answer the
+	// lookup below gives, without folding the name and probing the aliases.
+	if name != "" && IsValidDialect(name) {
+		return SQLDialect(name), nil
+	}
 	n := strings.ToLower(strings.TrimSpace(name))
 	if n == "" {
 		return "", nil

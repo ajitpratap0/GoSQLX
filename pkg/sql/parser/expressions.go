@@ -359,10 +359,24 @@ func (p *Parser) parsePowerTail(left ast.Expression) (ast.Expression, error) {
 // parseJSONExpression parses JSON/JSONB operators (PostgreSQL) and type casting
 // Handles: ->, ->>, #>, #>>, @>, <@, ?, ?|, ?&, #-, ::
 func (p *Parser) parseJSONExpression() (ast.Expression, error) {
-	// Parse the left side using primary expression
-	left, err := p.parsePrimaryExpression()
+	// Parse the left side using primary expression. A plain identifier goes
+	// straight to parseIdentifierPrimary, as parsePrimaryExpression would
+	// send it (same two checks): skipping that frame keeps nested calls
+	// f(g(h(x))) at one frame less per level.
+	var left ast.Expression
+	var err error
+	if tok := &p.currentToken.Token; tok.Type == models.TokenTypeIdentifier && tok.Quote != 'U' {
+		left, err = p.parseIdentifierPrimary()
+	} else {
+		left, err = p.parsePrimaryExpression()
+	}
 	if err != nil {
 		return nil, err
+	}
+	// No suffix below starts at an operand end (a ",", FROM, ")" ...): skip
+	// the probes, which every select item and argument would otherwise pay.
+	if p.atOperandEnd() {
+		return left, nil
 	}
 
 	// Member access on a call result: tuple(1, 2).1, value(p).name,
@@ -387,9 +401,10 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 	// Postfix :: casts bind tighter than every operator (PostgreSQL:
 	// expr::type, e.g. '123'::integer, column::text). SQL Server's
 	// type::Member(...) static call shares the token (parsePostfixCasts).
-	left, err = p.parsePostfixCasts(left)
-	if err != nil {
-		return nil, err
+	if p.isType(models.TokenTypeDoubleColon) {
+		if left, err = p.parsePostfixCasts(left); err != nil {
+			return nil, err
+		}
 	}
 
 	// A method call after a static member call: geography::Point(..).M().

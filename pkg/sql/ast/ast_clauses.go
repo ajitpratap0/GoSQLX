@@ -332,8 +332,8 @@ func (t TableReference) Children() []Node {
 			nodes = append(nodes, e)
 		}
 	}
-	if t.DialectModifiers().Values != nil {
-		nodes = append(nodes, t.DialectModifiers().Values)
+	if t.modifiersRO().Values != nil {
+		nodes = append(nodes, t.modifiersRO().Values)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		nodes = append(nodes, g.Group)

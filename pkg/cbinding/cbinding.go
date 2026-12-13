@@ -71,6 +71,7 @@ import "C"
 import (
 	"regexp"
 	"strconv"
+	"strings"
 	"unsafe"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -182,8 +183,20 @@ func statementTypeName(stmt ast.Statement) string {
 	case *ast.TruncateStatement:
 		return "TRUNCATE"
 	default:
+		return otherStatementName(stmt)
+	}
+}
+
+// otherStatementName names statements without a dedicated C-binding constant
+// (T-SQL blocks, control flow, DECLARE, EXEC and other typed procedural nodes)
+// by their ast.StatementKind in upper-snake style, so BEGIN TRY is "BEGIN_TRY"
+// rather than "OTHER". "OTHER" remains only for statements with no kind.
+func otherStatementName(stmt ast.Statement) string {
+	kind := strings.Join(strings.Fields(ast.StatementKind(stmt)), "_")
+	if kind == "" {
 		return "OTHER"
 	}
+	return kind
 }
 
 // gosqlx_parse parses a SQL string and returns a JSON-encoded ParseResult.

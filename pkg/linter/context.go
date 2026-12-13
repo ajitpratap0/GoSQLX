@@ -147,6 +147,23 @@ func (c *Context) WithAST(astObj *ast.AST, err error) *Context {
 	return c
 }
 
+// FindWord returns the position of the first token at or after from whose
+// text equals word, ignoring case. AST nodes without a recorded position, such
+// as table references, use it to locate their name: from is the position of the
+// enclosing statement. It reports false when there are no tokens or no match.
+func (c *Context) FindWord(from models.Location, word string) (models.Location, bool) {
+	for i := range c.Tokens {
+		t := &c.Tokens[i]
+		if t.Start.Line < from.Line || (t.Start.Line == from.Line && t.Start.Column < from.Column) {
+			continue
+		}
+		if strings.EqualFold(t.Token.Value, word) {
+			return t.Start, true
+		}
+	}
+	return models.Location{}, false
+}
+
 // GetLine returns a specific line by number (1-indexed).
 //
 // This is a convenience method for rules that need to access individual lines

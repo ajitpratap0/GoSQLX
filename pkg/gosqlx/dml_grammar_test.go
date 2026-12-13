@@ -17,6 +17,7 @@ package gosqlx
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -238,5 +239,23 @@ func TestDMLGrammarExtractTables(t *testing.T) {
 				t.Errorf("ExtractTables = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A comment inside ClickHouse inline FORMAT data is part of what the server
+// reads; format must refuse it rather than move it out of the statement.
+func TestFormatInlineDataRefusesInnerComments(t *testing.T) {
+	for _, sql := range []string{
+		"INSERT INTO t FORMAT CSV\n1,2\n3,/* c */ 4",
+		"INSERT INTO t FORMAT CSV\n1,2\n-- note\n3,4",
+	} {
+		out, err := FormatWithDialect(sql, DefaultFormatOptions(), keywords.DialectClickHouse)
+		if err == nil {
+			t.Errorf("%q formatted to %q, want an error", sql, out)
+		}
+	}
+	out, err := FormatWithDialect("INSERT INTO t FORMAT CSV\n1,2\n3,4", DefaultFormatOptions(), keywords.DialectClickHouse)
+	if err != nil || !strings.Contains(out, "3,4") {
+		t.Errorf("plain inline data: %q, %v", out, err)
 	}
 }

@@ -40,9 +40,12 @@ func TextEnd(src string, wordEnd int) (int, bool) {
 				if src[k] == '\n' {
 					crossedLine = true
 				}
-				// Match the tokenizer: block comments do not nest.
+				// Match the tokenizer: T-SQL block comments nest.
 				if k+1 < len(src) && src[k:k+2] == "*/" {
 					depth--
+					k += 2
+				} else if k+1 < len(src) && src[k:k+2] == "/*" {
+					depth++
 					k += 2
 				} else {
 					k++

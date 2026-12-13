@@ -1,0 +1,5 @@
+- `pygosqlx` raises `TypeError` for non-`str` SQL (for example `parse(None)`, which raised `AttributeError`), and `ValueError` for SQL containing an embedded NUL (it was silently truncated at the NUL) or a lone surrogate.
+- The macOS `libgosqlx.dylib` built by `pkg/cbinding/build.sh` now uses the install name `@rpath/libgosqlx.dylib`, so programs linked against it no longer depend on the build directory.
+- The WASM exports (`gosqlxParse`, `gosqlxFormat`, `gosqlxLint`, `gosqlxValidate`, `gosqlxAnalyze`, `gosqlxHighlight`) return a `SQL must be a string` error for non-string SQL instead of parsing text such as `<number: 5>`.
+- The GitHub Action now passes the `dialect` input to the format-check and lint steps, as the validate step already did.
+- Tutorial 1's `invalid.sql` is now genuinely invalid SQL, and Tutorial 2's formatter output matches `expected.sql` (leading commas indented with the column list).

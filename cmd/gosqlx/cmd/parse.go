@@ -20,7 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
@@ -63,6 +63,9 @@ func parseRun(cmd *cobra.Command, args []string) error {
 	if err := normalizeDialectFlag(&parseDialect); err != nil {
 		return err
 	}
+	if err := cmdutil.CheckOutputFormat("parse", format, "json", "yaml", "text", "table", "tree"); err != nil {
+		return err
+	}
 
 	// Handle stdin input
 	if len(args) == 0 || (len(args) == 1 && args[0] == "-") {
@@ -73,10 +76,9 @@ func parseRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Load configuration with CLI flag overrides
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		// If config load fails, use defaults
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -136,9 +138,9 @@ func parseFromStdin(cmd *cobra.Command) error {
 	}
 
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -166,8 +168,8 @@ func parseFromStdin(cmd *cobra.Command) error {
 	out, finish := outputSink(cmd)
 	parser := NewParser(out, cmd.ErrOrStderr(), opts)
 
-	// Parse the stdin content (Parse accepts string input directly)
-	result, err := parser.Parse(string(content))
+	// Parse the stdin content: always SQL, never a file path
+	result, err := parser.ParseContent(content)
 	if err != nil {
 		return err
 	}
@@ -190,5 +192,5 @@ func init() {
 	parseCmd.Flags().BoolVar(&parseShowAST, "ast", false, "show detailed AST structure")
 	parseCmd.Flags().BoolVar(&parseShowTokens, "tokens", false, "show tokenization output")
 	parseCmd.Flags().BoolVar(&parseTreeView, "tree", false, "show tree visualization")
-	parseCmd.Flags().StringVar(&parseDialect, "dialect", "", dialectFlagUsage("default: postgresql"))
+	parseCmd.Flags().StringVar(&parseDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
 }

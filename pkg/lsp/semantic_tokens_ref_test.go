@@ -45,7 +45,7 @@ func TestEncodeSemanticTokensMatchesReference(t *testing.T) {
 			for _, cut := range []int{len(st.SQL), len(st.SQL) / 2} {
 				content := st.SQL[:cut]
 				spans := highlight.Spans(content, highlight.WithDialect(keywords.SQLDialect(dialect)))
-				got := encodeSemanticTokens(content, spans)
+				got := encodeSemanticTokens(content, spans, false)
 				want := encodeSemanticTokensReference(content, spans)
 				if !slices.Equal(got, want) {
 					t.Fatalf("corpus dialect %s cut %d content %q spans %+v: got %v, want %v", dialect, cut, content, spans, got, want)
@@ -78,7 +78,7 @@ func TestEncodeSemanticTokensMatchesReference(t *testing.T) {
 		if i%2 == 0 {
 			slices.SortStableFunc(spans, func(a, b highlight.Span) int { return a.Start - b.Start })
 		}
-		got := encodeSemanticTokens(content, spans)
+		got := encodeSemanticTokens(content, spans, false)
 		want := encodeSemanticTokensReference(content, spans)
 		if !slices.Equal(got, want) {
 			t.Fatalf("random case %d content %q spans %+v: got %v, want %v", i, content, spans, got, want)

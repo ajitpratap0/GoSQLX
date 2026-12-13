@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/stackgrow"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -159,8 +160,25 @@ func (l *Linter) Rules() []Rule {
 //
 // This affects dialect-specific syntax such as the MySQL/SQLite `?` positional
 // parameter placeholder or MySQL `LIMIT offset, count`.
+//
+// Rules that implement DialectAware (such as L007) are replaced by copies bound
+// to the dialect, so their Fix methods, which Rules() exposes, apply the same
+// dialect. The rules slice passed to New is not modified.
 func (l *Linter) SetDialect(dialect keywords.SQLDialect) {
+	// Aliases and other casings (pg, MSSQL) resolve to the canonical name;
+	// an unknown name is kept as given.
+	if d, err := keywords.ResolveDialect(string(dialect)); err == nil {
+		dialect = d
+	}
 	l.dialect = dialect
+	bound := make([]Rule, len(l.rules))
+	for i, r := range l.rules {
+		if da, ok := r.(DialectAware); ok {
+			r = da.WithDialect(dialect)
+		}
+		bound[i] = r
+	}
+	l.rules = bound
 }
 
 // LintFile lints a single SQL file.
@@ -231,6 +249,9 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 	// every rule has finished using the tokens and AST.
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 	if l.dialect != "" && l.dialect != keywords.DialectUnknown {
@@ -253,7 +274,7 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 
 		// Empty, whitespace-only and comment-only content has no statements:
 		// nothing to parse, and not a syntax error.
-		if hasStatementTokens(tokens) {
+		if hasStatementTokens(tokens, tkz.Comments) {
 			// Attempt parsing with position tracking (best effort - some rules are token-only)
 			astObj, parseErr := p.ParseFromModelTokens(tokens)
 			if astObj != nil {
@@ -279,15 +300,13 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 	return result
 }
 
-// hasStatementTokens reports whether tokens holds anything besides the
-// end-of-input marker.
-func hasStatementTokens(tokens []models.TokenWithSpan) bool {
-	for i := range tokens {
-		if tokens[i].Token.Type != models.TokenTypeEOF {
-			return true
-		}
-	}
-	return false
+// hasStatementTokens reports whether the input holds anything to parse besides
+// the end-of-input marker and statement terminators (lone ';' has no
+// statements). A MySQL/MariaDB executable comment (/*! ... */) next to bare
+// terminators counts as content, because the tokenizer skips the comment but
+// the server runs it.
+func hasStatementTokens(tokens []models.TokenWithSpan, comments []models.Comment) bool {
+	return emptyinput.HasStatementTokens(tokens, comments)
 }
 
 // LintFiles lints multiple files in batch.

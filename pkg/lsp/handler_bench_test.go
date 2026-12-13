@@ -491,7 +491,7 @@ func BenchmarkPositionToOffset(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		pos := positions[i%len(positions)]
-		_ = positionToOffset(lines, pos)
+		_ = positionToOffset(lines, pos, false)
 	}
 }
 
@@ -578,7 +578,7 @@ func BenchmarkBuildDiagnostics(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				_ = buildDiagnostics(content, errs)
+				_ = buildDiagnostics(content, errs, false)
 			}
 		})
 	}

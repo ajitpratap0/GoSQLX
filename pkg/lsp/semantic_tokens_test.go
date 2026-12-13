@@ -377,7 +377,7 @@ func TestSemanticTokens_RejectsMalformedSpans(t *testing.T) {
 		{Start: 7, End: 7, Category: highlight.Number},
 		{Start: 7, End: 99, Category: highlight.Number},
 	}
-	assertTokens(t, decodeSemanticTokens(t, encodeSemanticTokens(content, spans)), []semTok{
+	assertTokens(t, decodeSemanticTokens(t, encodeSemanticTokens(content, spans, false)), []semTok{
 		{0, 0, 6, "keyword", ""},
 	})
 }
@@ -394,7 +394,7 @@ func FuzzEncodeSemanticTokens(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, content string) {
 		spans := highlight.Spans(content)
-		data := encodeSemanticTokens(content, spans)
+		data := encodeSemanticTokens(content, spans, false)
 		if want := encodeSemanticTokensReference(content, spans); !slices.Equal(data, want) {
 			t.Fatalf("content %q spans %+v: got %v, want %v", content, spans, data, want)
 		}
@@ -437,7 +437,7 @@ func FuzzEncodeSemanticTokensSpans(f *testing.F) {
 				Category: highlight.Category(entry[4]),
 			}
 		}
-		got := encodeSemanticTokens(content, spans)
+		got := encodeSemanticTokens(content, spans, false)
 		want := encodeSemanticTokensReference(content, spans)
 		if !slices.Equal(got, want) {
 			t.Fatalf("content %q spans %+v: got %v, want %v", content, spans, got, want)

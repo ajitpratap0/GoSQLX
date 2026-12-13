@@ -50,38 +50,6 @@ func PgDoubleQuoteToBacktick(_ ast.Statement) error {
 	return nil
 }
 
-// PgILikeToLower rewrites PostgreSQL ILIKE to a LOWER() … LIKE LOWER() pair
-// that is compatible with MySQL.
-//
-// PostgreSQL: col ILIKE '%alice%'
-// MySQL:      LOWER(col) LIKE LOWER('%alice%')
-func PgILikeToLower(stmt ast.Statement) error {
-	return ast.Walk(&ilikeLowerer{}, stmt)
-}
-
-type ilikeLowerer struct{}
-
-func (v *ilikeLowerer) Visit(node ast.Node) (ast.Visitor, error) {
-	if node == nil {
-		return nil, nil
-	}
-	bin, ok := node.(*ast.BinaryExpression)
-	if !ok {
-		return v, nil
-	}
-	if !strings.EqualFold(bin.Operator, "ILIKE") {
-		return v, nil
-	}
-	// Rewrite: left ILIKE right  →  LOWER(left) LIKE LOWER(right)
-	bin.Operator = "LIKE"
-	bin.Left = &ast.FunctionCall{
-		Name:      "LOWER",
-		Arguments: []ast.Expression{bin.Left},
-	}
-	bin.Right = &ast.FunctionCall{
-		Name:      "LOWER",
-		Arguments: []ast.Expression{bin.Right},
-	}
-	// Return nil so we do not recurse into the newly-created LOWER() wrappers.
-	return nil, nil
-}
+// PgILikeToLower is the PostgreSQL -> MySQL name of ILikeToLower, kept for
+// callers that registered it by name.
+func PgILikeToLower(stmt ast.Statement) error { return ILikeToLower(stmt) }

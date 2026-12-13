@@ -14,7 +14,10 @@
 
 package security
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestStripDollarQuotedStrings(t *testing.T) {
 	tests := []struct {
@@ -23,11 +26,11 @@ func TestStripDollarQuotedStrings(t *testing.T) {
 		expected string
 	}{
 		{"no dollar quotes", "SELECT 1", "SELECT 1"},
-		{"basic empty tag", "SELECT $$hello$$ FROM t", "SELECT $$$$ FROM t"},
-		{"named tag", "SELECT $fn$body$fn$ FROM t", "SELECT $fn$$fn$ FROM t"},
-		{"nested", "$$outer $inner$x$inner$ outer$$", "$$$$"},
+		{"basic empty tag", "SELECT $$hello$$ FROM t", "SELECT $$     $$ FROM t"},
+		{"named tag", "SELECT $fn$body$fn$ FROM t", "SELECT $fn$    $fn$ FROM t"},
+		{"nested", "$$outer $inner$x$inner$ outer$$", "$$" + strings.Repeat(" ", 27) + "$$"},
 		{"unterminated", "$$hello", "$$hello"},
-		{"multiple", "$$a$$ AND $$b$$", "$$$$ AND $$$$"},
+		{"multiple", "$$a$$ AND $$b$$", "$$ $$ AND $$ $$"},
 	}
 
 	for _, tt := range tests {

@@ -255,11 +255,11 @@ SELECT * FORM users
 -- Right: Correct spelling
 SELECT * FROM users
 
--- Wrong: Missing comma
-SELECT id name FROM users
+-- Wrong: Missing comma ("SELECT id name" alone is valid: name is an alias)
+SELECT id name email FROM users
 
--- Right: Add comma
-SELECT id, name FROM users
+-- Right: Add commas
+SELECT id, name, email FROM users
 ```
 
 ---
@@ -303,7 +303,9 @@ UPDATE users SET name = 'John'
 
 ### E2004 - Invalid Syntax
 
-General SQL syntax error.
+General SQL syntax error. This code also wraps a lexical (E1xxx) failure found while
+parsing or validating; the wrapper carries the line and column the tokenizer reported,
+and the E1xxx error stays available through `errors.Unwrap`.
 
 ```sql
 -- Wrong: Duplicate WHERE
@@ -317,7 +319,10 @@ SELECT * FROM users WHERE age > 18
 
 ### E2005 - Incomplete Statement
 
-SQL statement started but not completed.
+SQL statement started but not completed. Input that holds no statement at all (empty
+input, comments only, or a lone `;`) also reports E2005, positioned at the `;` or the end
+of the input. The CLI, MCP and binding validate surfaces treat that input as valid with 0
+statements.
 
 ```sql
 -- Wrong: Incomplete WHERE

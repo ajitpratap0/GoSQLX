@@ -51,9 +51,20 @@ func (p *Parser) parseColumnName() *ast.Identifier {
 
 // parseColumnDef parses a column definition including column constraints
 func (p *Parser) parseColumnDef() (*ast.ColumnDef, error) {
+	colDef := &ast.ColumnDef{}
+	if err := p.parseColumnDefInto(colDef); err != nil {
+		return nil, err
+	}
+	return colDef, nil
+}
+
+// parseColumnDefInto is parseColumnDef writing into colDef, a zero value the
+// caller owns, so CREATE TABLE can parse straight into its column list
+// without a heap object per column.
+func (p *Parser) parseColumnDefInto(colDef *ast.ColumnDef) error {
 	name := p.parseColumnName()
 	if name == nil {
-		return nil, goerrors.ExpectedTokenError(
+		return goerrors.ExpectedTokenError(
 			"column name",
 			p.currentToken.Token.Type.String(),
 			p.currentLocation(),
@@ -69,14 +80,13 @@ func (p *Parser) parseColumnDef() (*ast.ColumnDef, error) {
 		var err error
 		dataTypeStr, err = p.parseColumnType()
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
 
-	colDef := &ast.ColumnDef{
-		Name:      name.Name,
-		Type:      dataTypeStr,
-		NameQuote: name.Quotes,
+	colDef.Name, colDef.Type, colDef.NameQuote = name.Name, dataTypeStr, name.Quotes
+	if dataTypeStr != "" && p.freeFormType {
+		colDef.FreeFormType = true
 	}
 
 	// ClickHouse column options that may appear between the type and the
@@ -91,7 +101,7 @@ func (p *Parser) parseColumnDef() (*ast.ColumnDef, error) {
 				p.advance() // CODEC
 				args, err := p.parseTypeArgsString()
 				if err != nil {
-					return nil, err
+					return err
 				}
 				colDef.Type += " CODEC" + args
 				continue
@@ -100,13 +110,16 @@ func (p *Parser) parseColumnDef() (*ast.ColumnDef, error) {
 		}
 	}
 
-	// Parse column constraints
+	// Parse column constraints. Each is parsed into a local value and
+	// copied into the list, so the probe that ends the loop (and every
+	// constraint) costs no heap object of its own.
 	var generated, hasDefault bool
 	for {
 		pos := p.currentLocation()
-		constraint, ok, err := p.parseColumnConstraint()
+		var constraint ast.ColumnConstraint
+		ok, err := p.parseColumnConstraint(&constraint)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !ok {
 			break
@@ -116,17 +129,17 @@ func (p *Parser) parseColumnDef() (*ast.ColumnDef, error) {
 		// "both default and identity specified" and similar).
 		switch isGen, isDefault := isGeneratedColumnConstraint(constraint.Type), constraint.Type == "DEFAULT"; {
 		case isGen && generated:
-			return nil, goerrors.InvalidSyntaxError("multiple identity or generation clauses for column "+colDef.Name, pos, "")
+			return goerrors.InvalidSyntaxError("multiple identity or generation clauses for column "+colDef.Name, pos, "")
 		case (isGen && hasDefault) || (isDefault && generated):
-			return nil, goerrors.InvalidSyntaxError("both DEFAULT and an identity or generation clause for column "+colDef.Name, pos, "")
+			return goerrors.InvalidSyntaxError("both DEFAULT and an identity or generation clause for column "+colDef.Name, pos, "")
 		default:
 			generated = generated || isGen
 			hasDefault = hasDefault || isDefault
 		}
-		colDef.Constraints = append(colDef.Constraints, *constraint)
+		colDef.Constraints = append(colDef.Constraints, constraint)
 	}
 
-	return colDef, nil
+	return nil
 }
 
 // isGeneratedColumnConstraint reports whether a column constraint type is a
@@ -141,10 +154,11 @@ func isGeneratedColumnConstraint(typ string) bool {
 }
 
 // parseColumnConstraint parses a single column constraint, optionally named
-// with CONSTRAINT <name>. Returns (constraint, found, error).
-func (p *Parser) parseColumnConstraint() (*ast.ColumnConstraint, bool, error) {
+// with CONSTRAINT <name>, into c (a zero value the caller owns). It reports
+// whether a constraint was found.
+func (p *Parser) parseColumnConstraint(c *ast.ColumnConstraint) (bool, error) {
 	if !p.isType(models.TokenTypeConstraint) {
-		return p.parseColumnConstraintBody()
+		return p.parseColumnConstraintBody(c)
 	}
 	p.advance() // Consume CONSTRAINT
 	name := ""
@@ -152,32 +166,52 @@ func (p *Parser) parseColumnConstraint() (*ast.ColumnConstraint, bool, error) {
 		name = p.currentToken.Token.Value
 		p.advance()
 	}
-	constraint, ok, err := p.parseColumnConstraintBody()
+	ok, err := p.parseColumnConstraintBody(c)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 	if !ok {
-		return nil, false, p.expectedError("constraint after CONSTRAINT name")
+		return false, p.expectedError("constraint after CONSTRAINT name")
 	}
-	constraint.Name = name
-	return constraint, true, nil
+	c.Name = name
+	return true, nil
 }
 
 // parseColumnConstraintBody parses the constraint itself, without a leading
 // CONSTRAINT <name>.
-func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error) {
-	constraint := &ast.ColumnConstraint{}
+func (p *Parser) parseColumnConstraintBody(c *ast.ColumnConstraint) (bool, error) {
+	ok, err := p.parseColumnConstraintKind(c)
+	if err != nil || !ok {
+		return ok, err
+	}
+	switch c.Type {
+	case "PRIMARY KEY", "NOT NULL", "UNIQUE", "CHECK", "REFERENCES":
+		c.Tail, err = p.parseConstraintTail(c.Tail, nil, c.Type, nil)
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
 
+// parseColumnConstraintKind parses the constraint itself into constraint,
+// without its characteristics (see parseConstraintTail).
+func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bool, error) {
 	// PRIMARY KEY
 	if p.isType(models.TokenTypePrimary) {
 		p.advance() // Consume PRIMARY
 		if !p.isType(models.TokenTypeKey) {
-			return nil, false, p.expectedError("KEY after PRIMARY")
+			return false, p.expectedError("KEY after PRIMARY")
 		}
 		p.advance() // Consume KEY
 		constraint.Type = "PRIMARY KEY"
 		constraint.Keyword = p.parseClusterKeyword()
-		return constraint, true, nil
+		if p.isAnyType(models.TokenTypeAsc, models.TokenTypeDesc) && p.dialectAllows(dialect.SQLite) {
+			// SQLite: PRIMARY KEY ASC | DESC
+			constraint.Tail = &ast.ConstraintTail{Order: strings.ToUpper(p.currentToken.Token.Value)}
+			p.advance()
+		}
+		return true, nil
 	}
 
 	// NOT NULL, NOT DEFERRABLE, NOT FOR REPLICATION
@@ -187,7 +221,7 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 		case p.isType(models.TokenTypeNull):
 			p.advance() // Consume NULL
 			constraint.Type = "NOT NULL"
-		case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift):
+		case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic):
 			p.advance() // Consume DEFERRABLE
 			constraint.Type = "NOT DEFERRABLE"
 		case p.isType(models.TokenTypeFor) && p.peekValueIs(1, "REPLICATION") && p.dialectAllows(dialect.SQLServer):
@@ -195,16 +229,16 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 			p.advance() // Consume REPLICATION
 			constraint.Type = "NOT FOR REPLICATION"
 		default:
-			return nil, false, p.expectedError("NULL after NOT")
+			return false, p.expectedError("NULL after NOT")
 		}
-		return constraint, true, nil
+		return true, nil
 	}
 
 	// NULL (explicit nullable)
 	if p.isType(models.TokenTypeNull) {
 		p.advance() // Consume NULL
 		constraint.Type = "NULL"
-		return constraint, true, nil
+		return true, nil
 	}
 
 	// UNIQUE
@@ -212,21 +246,27 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 		p.advance() // Consume UNIQUE
 		constraint.Type = "UNIQUE"
 		constraint.Keyword = p.parseClusterKeyword()
-		return constraint, true, nil
+		return true, nil
 	}
 
 	// DEFAULT value
 	if p.isType(models.TokenTypeDefault) {
 		p.advance() // Consume DEFAULT
 		constraint.Type = "DEFAULT"
+		if p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeNull && p.dialectAllows(dialect.Oracle) {
+			// Oracle: DEFAULT ON NULL expr
+			p.advance() // Consume ON
+			p.advance() // Consume NULL
+			constraint.Keyword = "ON NULL"
+		}
 
 		// Parse default value - can be a literal, function call, or expression in parentheses
 		expr, err := p.parseExpression()
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		constraint.Default = expr
-		return constraint, true, nil
+		return true, nil
 	}
 
 	// CHECK (expression)
@@ -235,21 +275,21 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 		constraint.Type = "CHECK"
 
 		if !p.isType(models.TokenTypeLParen) {
-			return nil, false, p.expectedError("( after CHECK")
+			return false, p.expectedError("( after CHECK")
 		}
 		p.advance() // Consume (
 
 		expr, err := p.parseExpression()
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		constraint.Check = expr
 
 		if !p.isType(models.TokenTypeRParen) {
-			return nil, false, p.expectedError(") after CHECK expression")
+			return false, p.expectedError(") after CHECK expression")
 		}
 		p.advance() // Consume )
-		return constraint, true, nil
+		return true, nil
 	}
 
 	// REFERENCES table(column) - inline foreign key
@@ -259,11 +299,11 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 
 		// Parse referenced table name (supports quoted and schema-qualified names)
 		if !p.isIdentifier() {
-			return nil, false, p.expectedError("table name after REFERENCES")
+			return false, p.expectedError("table name after REFERENCES")
 		}
 		refTable, refTableQuote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		refDef := &ast.ReferenceDefinition{Table: refTable, TableQuote: refTableQuote}
 
@@ -272,7 +312,7 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 			p.advance() // Consume (
 			for {
 				if !p.isIdentifier() {
-					return nil, false, p.expectedError("column name in REFERENCES")
+					return false, p.expectedError("column name in REFERENCES")
 				}
 				refDef.ColumnQuotes = nameQuoteList(refDef.ColumnQuotes, len(refDef.Columns), p.currentNameQuote())
 				refDef.Columns = append(refDef.Columns, p.currentToken.Token.Value)
@@ -285,15 +325,17 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 				break
 			}
 			if !p.isType(models.TokenTypeRParen) {
-				return nil, false, p.expectedError(") after REFERENCES columns")
+				return false, p.expectedError(") after REFERENCES columns")
 			}
 			p.advance() // Consume )
 		}
 
-		// Parse optional ON DELETE/UPDATE
-		refDef.OnDelete, refDef.OnUpdate = p.parseReferentialActions()
+		// Parse optional MATCH and ON DELETE/UPDATE
+		if err := p.parseReferenceTail(refDef); err != nil {
+			return false, err
+		}
 		constraint.References = refDef
-		return constraint, true, nil
+		return true, nil
 	}
 
 	// AUTO_INCREMENT (MySQL)
@@ -309,11 +351,11 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 		if p.IsSnowflake() {
 			args, err := p.parseIdentityOptions()
 			if err != nil {
-				return nil, false, err
+				return false, err
 			}
 			constraint.Args = args
 		}
-		return constraint, true, nil
+		return true, nil
 	}
 
 	// Dialect constraints (GENERATED, COMMENT, COLLATE, ON UPDATE, IDENTITY,
@@ -321,22 +363,34 @@ func (p *Parser) parseColumnConstraintBody() (*ast.ColumnConstraint, bool, error
 	return p.parseColumnConstraintExt(constraint)
 }
 
-// parseReferentialActions parses ON DELETE and ON UPDATE actions
-func (p *Parser) parseReferentialActions() (onDelete, onUpdate string) {
-	for p.isType(models.TokenTypeOn) {
-		p.advance() // Consume ON
-
-		if p.isType(models.TokenTypeDelete) {
+// parseReferenceTail parses the MATCH {FULL | PARTIAL | SIMPLE | name} type
+// and the ON DELETE / ON UPDATE actions of a REFERENCES clause into r, in
+// any order (PostgreSQL writes MATCH first, SQLite accepts it anywhere).
+func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
+	for {
+		switch {
+		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeDelete:
+			p.advance() // Consume ON
 			p.advance() // Consume DELETE
-			onDelete = p.parseReferentialAction()
-		} else if p.isType(models.TokenTypeUpdate) {
+			r.OnDelete = p.parseReferentialAction()
+		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeUpdate:
+			p.advance() // Consume ON
 			p.advance() // Consume UPDATE
-			onUpdate = p.parseReferentialAction()
-		} else {
-			break
+			r.OnUpdate = p.parseReferentialAction()
+		case p.isUnquotedWord("MATCH") && p.peekAt(1).Token.Quote == 0 && isBareWordValue(p.peekAt(1).Token.Value) &&
+			p.alterDialect(dialectPostgres, dialectMySQLFamily, dialectSQLite, dialectSnowflake):
+			// MATCH FULL | PARTIAL | SIMPLE: Oracle, SQL Server, Redshift,
+			// BigQuery and ClickHouse have no MATCH clause.
+			if r.Match != "" {
+				return p.duplicateClauseError("MATCH")
+			}
+			p.advance() // Consume MATCH
+			r.Match = strings.ToUpper(p.currentToken.Token.Value)
+			p.advance()
+		default:
+			return nil
 		}
 	}
-	return
 }
 
 // parseReferentialAction parses a single referential action (CASCADE, SET NULL, etc.)
@@ -484,7 +538,7 @@ func (p *Parser) writeRawLeaf(buf *strings.Builder, tok models.Token, afterWord 
 	}
 
 	switch {
-	case tok.Quote == 'q' && tok.Type == models.TokenTypeSingleQuotedString:
+	case (tok.Quote == 'q' || tok.Quote == 'n') && tok.Type == models.TokenTypeSingleQuotedString:
 		// A normal doubled-quote literal has the same value and also passes
 		// the raw clause's conservative safety validation.
 		writeDelimitedToken(buf, val, '\'')
@@ -542,7 +596,7 @@ func (p *Parser) isClauseArgument(funcName string) bool {
 	switch {
 	case equalsUpper(funcName, "JSON_TABLE"):
 		return p.isUnquotedWord("COLUMNS") && p.peekToken().Token.Type == models.TokenTypeLParen &&
-			p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle)
+			p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.PostgreSQL)
 	case equalsUpper(funcName, "XMLTABLE"):
 		return (p.isUnquotedWord("PASSING") || p.isUnquotedWord("COLUMNS")) &&
 			p.dialectAllows(dialect.Oracle, dialect.PostgreSQL)
@@ -619,4 +673,19 @@ func (p *Parser) parseRawUntilClose() (string, error) {
 		prevWasWord = true
 		p.advance()
 	}
+}
+
+// isBareWordValue reports whether s is one bare word: a letter or '_'
+// followed by letters, digits and '_'.
+func isBareWordValue(s string) bool {
+	if s == "" || (s[0] >= '0' && s[0] <= '9') {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && (c|0x20 < 'a' || c|0x20 > 'z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }

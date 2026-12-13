@@ -29,7 +29,7 @@ const (
 	// PostgreSQL 'x\.y' is four characters, in MySQL three). Refusing the
 	// literal is better than silently changing its value on a format pass.
 	StringEscapeStrict StringEscape = iota
-	// StringEscapeLenient is ClickHouse and BigQuery: C-style backslash
+	// StringEscapeLenient is ClickHouse (and the base of BigQuery): C-style backslash
 	// escapes (\b \f \n \r \t \0 \a \v \xHH, and \/ \= as in ClickHouse)
 	// are decoded and an unrecognised sequence keeps its backslash, as
 	// ClickHouse does so that LIKE patterns and regular expressions survive.
@@ -50,6 +50,11 @@ const (
 	// PostgreSQL's pre-9.1 escape rules (its documented default LIKE escape
 	// is written as two backslashes in a literal).
 	StringEscapeDropUnknown
+	// StringEscapeBigQuery is BigQuery: the Lenient rules plus the escapes
+	// BigQuery documents beyond them, \uhhhh, \Uhhhhhhhh and three-digit
+	// octal \ooo, which are decoded so the formatter writes the character
+	// itself instead of doubling the backslash and changing the value.
+	StringEscapeBigQuery
 )
 
 // StringEscape returns how the dialect treats a backslash in a string
@@ -63,8 +68,10 @@ func (d Dialect) StringEscape() StringEscape {
 		return StringEscapeMySQL
 	case Snowflake, Redshift:
 		return StringEscapeDropUnknown
-	case ClickHouse, BigQuery:
+	case ClickHouse:
 		return StringEscapeLenient
+	case BigQuery:
+		return StringEscapeBigQuery
 	default:
 		return StringEscapeStrict
 	}

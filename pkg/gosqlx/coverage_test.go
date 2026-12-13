@@ -114,7 +114,6 @@ func TestParseEdgeCases(t *testing.T) {
 		sql     string
 		wantErr bool
 	}{
-		{"whitespace only", "   \t\n  ", true},
 		{"very long SQL", "SELECT " + strings.Repeat("col, ", 500) + "col FROM t", false},
 		{"line comment then SQL", "-- comment\nSELECT * FROM users", false},
 		{"block comment then SQL", "/* block */ SELECT * FROM users", false},
@@ -161,9 +160,9 @@ func TestValidateEdgeCases(t *testing.T) {
 		sql     string
 		wantErr bool
 	}{
-		{"empty", "", true},
-		{"whitespace only", "   ", true},
-		{"comment only", "-- just a comment", true},
+		{"empty", "", false},
+		{"whitespace only", "   ", false},
+		{"comment only", "-- just a comment", false},
 		{"trailing semicolon", "SELECT 1;", false},
 		{"CREATE TABLE", "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)", false},
 		{"DROP TABLE", "DROP TABLE t", false},
@@ -187,7 +186,6 @@ func TestFormatEdgeCases(t *testing.T) {
 		opts    FormatOptions
 		wantErr bool
 	}{
-		{"whitespace only", "   ", DefaultFormatOptions(), true},
 		{"custom indent", "SELECT a, b FROM t WHERE x = 1", FormatOptions{IndentSize: 8, SingleLineLimit: 40}, false},
 		{"uppercase keywords", "select * from users", FormatOptions{UppercaseKeywords: true, SingleLineLimit: 80}, false},
 	}
@@ -554,16 +552,16 @@ func TestExtractEdgeCases(t *testing.T) {
 // TestParseBytesEdgeCases adds more coverage for ParseBytes.
 func TestParseBytesEdgeCases(t *testing.T) {
 	t.Run("empty bytes", func(t *testing.T) {
-		_, err := ParseBytes([]byte(""))
-		if err == nil {
-			t.Error("expected error for empty bytes")
+		tree, err := ParseBytes([]byte(""))
+		if err != nil || tree == nil || len(tree.Statements) != 0 {
+			t.Errorf("ParseBytes(empty) = %v, %v; want zero statements", tree, err)
 		}
 	})
 
 	t.Run("nil bytes", func(t *testing.T) {
-		_, err := ParseBytes(nil)
-		if err == nil {
-			t.Error("expected error for nil bytes")
+		tree, err := ParseBytes(nil)
+		if err != nil || tree == nil || len(tree.Statements) != 0 {
+			t.Errorf("ParseBytes(nil) = %v, %v; want zero statements", tree, err)
 		}
 	})
 }

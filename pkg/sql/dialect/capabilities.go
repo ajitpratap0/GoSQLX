@@ -33,7 +33,10 @@
 //   - Migration happens call-site by call-site as scheduled for v2.0.
 package dialect
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Dialect is a typed SQL dialect identifier. The zero value is Unknown
 // (empty string), which means "no dialect specified" and selects the
@@ -93,9 +96,54 @@ const (
 	Generic Dialect = "generic"
 )
 
+// aliasNames is the one table of alternative dialect names: Parse and
+// keywords.ResolveDialect (the resolver every surface uses) both read it.
+// Keys are lower case.
+//
+// The table is the union of every alias any entry point accepted before the
+// resolvers were unified (v1.18): the CLI --dialect aliases (postgres, pg,
+// mssql, tsql, sql-server, sqlite3) and the aliases of dialect.Parse, which
+// SplitStatements, Tokenizer.SetDialect, parser.WithDialect and the
+// transpiler used (ch, bq, ansi, standard, plsql, pl/sql, sql_server).
+// Removing an entry rejects a name that was accepted before, so do not.
+var aliasNames = map[string]Dialect{
+	"postgres":   PostgreSQL,
+	"pg":         PostgreSQL,
+	"mssql":      SQLServer,
+	"tsql":       SQLServer,
+	"sql-server": SQLServer,
+	"sql_server": SQLServer,
+	"sqlite3":    SQLite,
+	"plsql":      Oracle,
+	"pl/sql":     Oracle,
+	"ch":         ClickHouse,
+	"bq":         BigQuery,
+	"ansi":       Generic,
+	"standard":   Generic,
+}
+
+// AliasOf returns the dialect an alternative name such as "pg" or "mssql"
+// stands for, and false when name is not an alias. Matching is
+// case-insensitive and ignores surrounding whitespace.
+func AliasOf(name string) (Dialect, bool) {
+	d, ok := aliasNames[strings.ToLower(strings.TrimSpace(name))]
+	return d, ok
+}
+
+// AliasNames returns the accepted alternative dialect names, sorted.
+func AliasNames() []string {
+	names := make([]string, 0, len(aliasNames))
+	for n := range aliasNames {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // Parse normalises a free-form dialect string to a typed Dialect. The match
-// is case-insensitive and tolerates a short list of well-known aliases
-// ("postgres" -> PostgreSQL, "mssql" -> SQLServer). Unknown strings map to
+// is case-insensitive, ignores surrounding whitespace and accepts the
+// aliases of AliasNames ("postgres" -> PostgreSQL, "mssql" -> SQLServer),
+// the same names keywords.ResolveDialect accepts. Unknown strings map to
 // Unknown.
 //
 // Empty input returns Unknown.
@@ -103,32 +151,40 @@ func Parse(s string) Dialect {
 	if s == "" {
 		return Unknown
 	}
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "postgresql", "postgres", "pg":
+	// A canonical name as written (the common case: callers pass the
+	// constants) needs no case folding or trimming.
+	if d := Dialect(s); d.IsValid() {
+		return d
+	}
+	n := strings.ToLower(strings.TrimSpace(s))
+	switch n {
+	case "postgresql":
 		return PostgreSQL
 	case "mysql":
 		return MySQL
 	case "mariadb":
 		return MariaDB
-	case "sqlserver", "mssql", "tsql", "sql_server", "sql-server":
+	case "sqlserver":
 		return SQLServer
-	case "oracle", "plsql", "pl/sql":
+	case "oracle":
 		return Oracle
-	case "sqlite", "sqlite3":
+	case "sqlite":
 		return SQLite
 	case "snowflake":
 		return Snowflake
-	case "clickhouse", "ch":
+	case "clickhouse":
 		return ClickHouse
-	case "bigquery", "bq":
+	case "bigquery":
 		return BigQuery
 	case "redshift":
 		return Redshift
-	case "generic", "ansi", "standard":
+	case "generic":
 		return Generic
-	default:
-		return Unknown
 	}
+	if d, ok := aliasNames[n]; ok {
+		return d
+	}
+	return Unknown
 }
 
 // String satisfies fmt.Stringer. Returns the canonical lowercase dialect
@@ -158,7 +214,7 @@ type Capabilities struct {
 	// --- Query clauses ---
 
 	// SupportsQualify indicates QUALIFY clause support
-	// (Snowflake, BigQuery, Databricks, DuckDB).
+	// (Snowflake, BigQuery, ClickHouse, Databricks, DuckDB).
 	SupportsQualify bool
 
 	// SupportsArrayJoin indicates ARRAY JOIN clause support (ClickHouse).
@@ -181,7 +237,7 @@ type Capabilities struct {
 	SupportsMatchRecognize bool
 
 	// SupportsPivotUnpivot indicates PIVOT / UNPIVOT support
-	// (Oracle 11g+, SQL Server, Snowflake, Databricks).
+	// (Oracle 11g+, SQL Server, Snowflake, BigQuery, Redshift, Databricks).
 	SupportsPivotUnpivot bool
 
 	// SupportsWindowIgnoreNulls indicates IGNORE NULLS / RESPECT NULLS in
@@ -195,7 +251,7 @@ type Capabilities struct {
 	// --- Row limiting ---
 
 	// SupportsTop indicates TOP N row limiting
-	// (SQL Server, Snowflake, Sybase).
+	// (SQL Server, Snowflake, Redshift, ClickHouse, Sybase).
 	SupportsTop bool
 
 	// SupportsLimitOffset indicates LIMIT / OFFSET row limiting
@@ -254,7 +310,7 @@ type Capabilities struct {
 	// --- String and pattern matching ---
 
 	// SupportsILike indicates case-insensitive LIKE via the ILIKE operator
-	// (PostgreSQL, Snowflake, DuckDB, Redshift).
+	// (PostgreSQL, Snowflake, ClickHouse, DuckDB, Redshift).
 	SupportsILike bool
 
 	// --- Operators ---
@@ -267,7 +323,7 @@ type Capabilities struct {
 	PipesAsLogicalOr bool
 
 	// SupportsDistanceOp indicates the pg_trgm / pgvector distance
-	// operator <->. It is PostgreSQL-only syntax, not standard SQL, so the
+	// operators <-> and <#>. It is PostgreSQL-only syntax, not standard SQL, so the
 	// generic dialect rejects it; the permissive no-dialect default accepts
 	// it to match the parser's pre-typed-dialect PostgreSQL-ish behaviour
 	// (same precedent as SupportsILike).
@@ -405,6 +461,9 @@ func (d Dialect) Capabilities() Capabilities {
 
 	case ClickHouse:
 		return Capabilities{
+			SupportsQualify:               true, // 23.x+
+			SupportsTop:                   true, // SELECT TOP n
+			SupportsILike:                 true,
 			SupportsArrayJoin:             true,
 			SupportsPrewhere:              true,
 			SupportsSample:                true,
@@ -433,6 +492,8 @@ func (d Dialect) Capabilities() Capabilities {
 
 	case Redshift:
 		return Capabilities{
+			SupportsTop:                   true, // SELECT TOP n
+			SupportsPivotUnpivot:          true, // PIVOT / UNPIVOT
 			SupportsSample:                true,
 			SupportsWindowIgnoreNulls:     true,
 			SupportsLimitOffset:           true,

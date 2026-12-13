@@ -144,6 +144,12 @@ func TestQuotedIdentifierRender_Issue611(t *testing.T) {
 					want = tc.upperWant
 				}
 			case keywords.DialectGeneric, keywords.DialectPostgreSQL:
+			case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLite:
+				// A lone double-quoted token may be a string here, so it
+				// keeps its quotes (see parser doubleQuoteMayBeString).
+				if tc.noneWant != "" && tc.name != "select_space_case_table_space" {
+					want = tc.noneWant
+				}
 			default:
 				if tc.noneWant != "" {
 					want = tc.noneWant

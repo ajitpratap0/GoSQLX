@@ -21,6 +21,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -307,6 +308,27 @@ func newTool(name, title, description string, meta *mcp.Meta, opts ...mcp.ToolOp
 // one is accepted by gosqlx.ParseWithDialect.
 var supportedDialects = sqlkeywords.DialectNames()
 
+// dialectEnum is the JSON-schema enum of every dialect argument: the canonical
+// names plus the aliases the resolver accepts, so a client that enforces the
+// advertised enum can still send mssql, tsql or pg.
+var dialectEnum = func() []string {
+	aliases := sqlkeywords.DialectAliases()
+	sort.Strings(aliases)
+	return append(append([]string{}, supportedDialects...), aliases...)
+}()
+
+// dialectDescription is the description of every dialect argument. The enum
+// lists the lower-case spellings; the server also accepts any casing of them.
+func dialectDescription(extra string) string {
+	d := "SQL dialect: " + strings.Join(supportedDialects, ", ") +
+		". Names are case-insensitive and aliases are accepted (" +
+		strings.Join(sqlkeywords.DialectAliases(), ", ") + "); the enum lists the lower-case spellings."
+	if extra != "" {
+		d += " " + extra
+	}
+	return d
+}
+
 // registerTools adds all 7 GoSQLX tools with their JSON Schema definitions.
 func (s *Server) registerTools() {
 	cfg := s.cfg
@@ -314,15 +336,17 @@ func (s *Server) registerTools() {
 	s.mcpSrv.AddTool(
 		newTool("validate_sql", "Validate SQL",
 			"Use this when the user wants to know whether a SQL statement is syntactically valid, "+
-				"optionally for a specific dialect. Returns {valid: bool, error?: string, dialect?: string}.",
+				"optionally for a specific dialect. Returns {valid: bool, error?: string, dialect?: string, "+
+				"statement_count?: number, unchecked_statements?: {count, statements}}; unchecked_statements lists "+
+				"procedural code kept as verbatim text, whose syntax was not fully checked.",
 			toolMeta(cfg, "Validating SQL…", "Validated SQL", false),
 			mcp.WithString("sql",
 				mcp.Required(),
 				mcp.Description("The SQL string to validate"),
 			),
 			mcp.WithString("dialect",
-				mcp.Description("SQL dialect: "+strings.Join(supportedDialects, ", ")),
-				mcp.Enum(supportedDialects...),
+				mcp.Description(dialectDescription("Default: generic parsing")),
+				mcp.Enum(dialectEnum...),
 			),
 		),
 		handleValidateSQL,
@@ -351,6 +375,10 @@ func (s *Server) registerTools() {
 			mcp.WithBoolean("add_semicolon",
 				mcp.Description("Append a trailing semicolon (default: false)"),
 			),
+			mcp.WithString("dialect",
+				mcp.Description(dialectDescription("Default: generic parsing (use sqlserver to format T-SQL blocks)")),
+				mcp.Enum(dialectEnum...),
+			),
 		),
 		handleFormatSQL,
 	)
@@ -366,8 +394,8 @@ func (s *Server) registerTools() {
 				mcp.Description("The SQL string to parse"),
 			),
 			mcp.WithString("dialect",
-				mcp.Description("SQL dialect: "+strings.Join(supportedDialects, ", ")),
-				mcp.Enum(supportedDialects...),
+				mcp.Description(dialectDescription("Default: generic parsing")),
+				mcp.Enum(dialectEnum...),
 			),
 		),
 		handleParseSQL,
@@ -381,6 +409,10 @@ func (s *Server) registerTools() {
 			mcp.WithString("sql",
 				mcp.Required(),
 				mcp.Description("The SQL string to analyze"),
+			),
+			mcp.WithString("dialect",
+				mcp.Description(dialectDescription("Default: generic parsing")),
+				mcp.Enum(dialectEnum...),
 			),
 		),
 		handleExtractMetadata,
@@ -411,6 +443,10 @@ func (s *Server) registerTools() {
 				mcp.Required(),
 				mcp.Description("The SQL string to lint"),
 			),
+			mcp.WithString("dialect",
+				mcp.Description(dialectDescription("Default: generic parsing")),
+				mcp.Enum(dialectEnum...),
+			),
 		),
 		handleLintSQL,
 	)
@@ -424,6 +460,10 @@ func (s *Server) registerTools() {
 			mcp.WithString("sql",
 				mcp.Required(),
 				mcp.Description("The SQL string to analyze"),
+			),
+			mcp.WithString("dialect",
+				mcp.Description(dialectDescription("Default: generic parsing")),
+				mcp.Enum(dialectEnum...),
 			),
 		),
 		handleAnalyzeSQL,

@@ -178,19 +178,28 @@ func (p *Parser) parseDMLTargetRef() (ast.TableReference, error) {
 		return p.parseFromTableReference()
 	}
 	var ref ast.TableReference
-	err := p.parseDMLTargetName(&ref.Name, &ref.NameQuote, &ref.Alias, &ref.AliasQuote)
+	err := p.parseDMLTargetName(&ref.Name, &ref.NameQuote, &ref.Alias, &ref.AliasQuote, nil)
 	return ref, err
 }
 
 // parseDMLTargetName parses a plain UPDATE/DELETE target: a possibly
 // qualified table name with an optional alias. The alias is set only after
-// the name parsed; on an error after AS only the name is set.
-func (p *Parser) parseDMLTargetName(name *string, nameQuote *ast.NameQuote, alias *string, aliasQuote *ast.NameQuote) error {
+// the name parsed; on an error after AS only the name is set. When portion
+// is not nil, a MariaDB FOR PORTION OF clause between the name and the alias
+// is parsed into it.
+func (p *Parser) parseDMLTargetName(name *string, nameQuote *ast.NameQuote, alias *string, aliasQuote *ast.NameQuote, portion **ast.ForPortionOf) error {
 	n, q, err := p.parseTableNameQuoted()
 	if err != nil {
 		return p.qualifiedNameError(err, "table name")
 	}
 	*name, *nameQuote = n, q
+	if portion != nil && p.isMariaDB() && p.isType(models.TokenTypeFor) && p.peekValueIs(1, "PORTION") {
+		po, err := p.parseForPortionOf()
+		if err != nil {
+			return err
+		}
+		*portion = po
+	}
 	if p.isType(models.TokenTypeAs) {
 		p.advance() // Consume AS
 		if !p.isIdentifier() || p.isReservedTopName() {
@@ -203,6 +212,38 @@ func (p *Parser) parseDMLTargetName(name *string, nameQuote *ast.NameQuote, alia
 		p.advance()
 	}
 	return nil
+}
+
+// parseForPortionOf parses the MariaDB "FOR PORTION OF period FROM x TO y"
+// of UPDATE and DELETE; the current token is FOR.
+func (p *Parser) parseForPortionOf() (*ast.ForPortionOf, error) {
+	p.advance() // Consume FOR
+	p.advance() // Consume PORTION
+	if !p.isUnquotedWord("OF") {
+		return nil, p.expectedError("OF after PORTION")
+	}
+	p.advance() // Consume OF
+	if !p.isIdentifier() && !p.isNonReservedKeyword() {
+		return nil, p.expectedError("period name")
+	}
+	po := &ast.ForPortionOf{Period: p.currentToken.Token.Value, PeriodQuote: p.currentNameQuote()}
+	p.advance()
+	if !p.isType(models.TokenTypeFrom) {
+		return nil, p.expectedError("FROM")
+	}
+	p.advance() // Consume FROM
+	var err error
+	if po.From, err = p.parseExpression(); err != nil {
+		return nil, err
+	}
+	if !p.isUnquotedWord("TO") {
+		return nil, p.expectedError("TO")
+	}
+	p.advance() // Consume TO
+	if po.To, err = p.parseExpression(); err != nil {
+		return nil, err
+	}
+	return po, nil
 }
 
 // dmlTargetQuotes points to the TableNameQuote and AliasQuote fields of the
@@ -234,7 +275,7 @@ func (p *Parser) parseDMLTargets(name, alias *string, q *dmlTargetQuotes, d *ast
 		// building a TableReference.
 		var n, a string
 		var nq, aq ast.NameQuote
-		if err := p.parseDMLTargetName(&n, &nq, &a, &aq); err != nil {
+		if err := p.parseDMLTargetName(&n, &nq, &a, &aq, &d.PortionOf); err != nil {
 			return false, err
 		}
 		*name, *alias = n, a

@@ -31,7 +31,7 @@ func TestStringEscape(t *testing.T) {
 		{MariaDB, StringEscapeMySQL},
 		{ClickHouse, StringEscapeLenient},
 		{Snowflake, StringEscapeDropUnknown},
-		{BigQuery, StringEscapeLenient},
+		{BigQuery, StringEscapeBigQuery},
 		{Redshift, StringEscapeDropUnknown},
 		{Parse("postgres"), StringEscapeNone},
 		{Parse("mssql"), StringEscapeNone},

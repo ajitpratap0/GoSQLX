@@ -56,12 +56,12 @@ func QueryTailFrom(s *SelectStatement) *QueryTail {
 	return &QueryTail{
 		OrderBy:       s.OrderBy,
 		Limit:         s.Limit,
-		LimitExpr:     s.DialectExtras().LimitExpr,
-		LimitAll:      s.DialectExtras().LimitAll,
-		LimitWithTies: s.DialectExtras().LimitWithTies,
+		LimitExpr:     s.extrasRO().LimitExpr,
+		LimitAll:      s.extrasRO().LimitAll,
+		LimitWithTies: s.extrasRO().LimitWithTies,
 		Offset:        s.Offset,
-		OffsetExpr:    s.DialectExtras().OffsetExpr,
-		OffsetRows:    s.DialectExtras().OffsetRows,
+		OffsetExpr:    s.extrasRO().OffsetExpr,
+		OffsetRows:    s.extrasRO().OffsetRows,
 		Fetch:         s.Fetch,
 	}
 }

@@ -16,6 +16,7 @@ package bridge
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -209,19 +210,35 @@ func TestAnalyze_SuggestionsUseSnakeCaseKeys(t *testing.T) {
 }
 
 func TestDialect(t *testing.T) {
-	if Dialect("postgresql") == "" {
-		t.Error("postgresql should resolve to a dialect")
+	if d, err := Dialect("postgresql"); err != nil || d == "" {
+		t.Errorf("postgresql = %q, %v", d, err)
 	}
-	if Dialect("nope") != "" {
-		t.Error("unknown dialect should resolve to the default")
+	if _, err := Dialect("nope"); err == nil {
+		t.Error("unknown dialect must be an error, not silently generic")
 	}
-	if Dialect("") != "" {
-		t.Error("empty dialect should resolve to the default")
+	if d, err := Dialect(""); err != nil || d != "" {
+		t.Errorf("empty dialect = %q, %v; want default", d, err)
 	}
 	for _, name := range sqlkeywords.DialectNames() {
-		if got := Dialect(name); string(got) != name {
-			t.Errorf("Dialect(%q) = %q, want %q", name, got, name)
+		if got, err := Dialect(name); err != nil || string(got) != name {
+			t.Errorf("Dialect(%q) = %q, %v, want %q", name, got, err, name)
 		}
+	}
+	aliases := map[string]string{"mssql": "sqlserver", "TSQL": "sqlserver", "pg": "postgresql",
+		"Postgres": "postgresql", "sqlite3": "sqlite", "PostgreSQL": "postgresql"}
+	for alias, want := range aliases {
+		if got, err := Dialect(alias); err != nil || string(got) != want {
+			t.Errorf("Dialect(%q) = %q, %v, want %q", alias, got, err, want)
+		}
+	}
+}
+
+func TestValidate_UnknownDialectErrors(t *testing.T) {
+	if err := Validate("SELECT 1", "nope"); err == nil {
+		t.Error("Validate with an unknown dialect must error")
+	}
+	if err := Validate("BEGIN TRY SELECT 1; END TRY BEGIN CATCH SELECT 2; END CATCH", "mssql"); err != nil {
+		t.Errorf("mssql alias should validate T-SQL: %v", err)
 	}
 }
 
@@ -234,8 +251,8 @@ func TestFormat(t *testing.T) {
 	}{
 		{name: "sqlserver keeps TOP", sql: "SELECT TOP 10 * FROM t", dialect: "sqlserver", want: "SELECT TOP 10 *\nFROM t"},
 		{name: "leading comment kept", sql: "-- c\nSELECT 1", dialect: "generic", want: "-- c\nSELECT 1"},
-		{name: "inline comment moves above the statement", sql: "-- top\nSELECT /* inline */ a FROM t", dialect: "sqlserver", want: "-- top\n/* inline */\nSELECT a\nFROM t"},
-		{name: "unknown dialect is generic", sql: "SELECT 1", dialect: "nope", want: "SELECT 1"},
+		{name: "inline comment stays in place", sql: "-- top\nSELECT /* inline */ a FROM t", dialect: "sqlserver", want: "-- top\nSELECT /* inline */ a\nFROM t"},
+		{name: "alias mssql keeps TOP", sql: "SELECT TOP 10 * FROM t", dialect: "MSSQL", want: "SELECT TOP 10 *\nFROM t"},
 		{name: "empty dialect is generic", sql: "select id,name from users where id>5", dialect: "", want: "SELECT id, name\nFROM users\nWHERE id > 5"},
 	}
 	for _, tt := range tests {
@@ -348,5 +365,35 @@ func TestTextResponse_JSONContract(t *testing.T) {
 				t.Errorf("error payload contains unused error_span: %s", bad)
 			}
 		})
+	}
+}
+
+func TestValidateResultJSONReportsUncheckedStatements(t *testing.T) {
+	sql := "CREATE PROCEDURE p() BEGIN SELEC 1; END"
+	if err := Validate(sql, "mysql"); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	unchecked := UncheckedStatements(sql, "mysql")
+	var got struct {
+		Valid     bool `json:"valid"`
+		Unchecked struct {
+			Count      int `json:"count"`
+			Statements []struct {
+				Line int    `json:"line"`
+				Kind string `json:"kind"`
+			} `json:"statements"`
+		} `json:"unchecked_statements"`
+	}
+	if err := json.Unmarshal([]byte(ValidateResultJSON(nil, unchecked)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Valid || got.Unchecked.Count != 1 || got.Unchecked.Statements[0].Kind != "CREATE PROCEDURE" {
+		t.Errorf("unexpected %+v", got)
+	}
+	if n := len(UncheckedStatements("SELECT 1", "")); n != 0 {
+		t.Errorf("plain SELECT reported %d unchecked", n)
+	}
+	if !json.Valid([]byte(ValidateResultJSON(errors.New("boom"), nil))) {
+		t.Error("error response is not valid JSON")
 	}
 }

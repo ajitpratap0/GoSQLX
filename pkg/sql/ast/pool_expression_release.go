@@ -320,8 +320,8 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			if e.Right != nil {
 				workQueue = append(workQueue, e.Right)
 			}
-			if e.DialectExtras().Escape != nil {
-				workQueue = append(workQueue, e.DialectExtras().Escape)
+			if e.extrasRO().Escape != nil {
+				workQueue = append(workQueue, e.extrasRO().Escape)
 			}
 			if mode == releaseAll {
 				// CustomOp is not pooled; the reset drops it for the GC.
@@ -356,11 +356,18 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			workQueue = appendOrderByExprs(workQueue, e.OrderBy)
 			workQueue = appendOrderByExprs(workQueue, e.WithinGroup)
 			workQueue = appendWindowSpecExprs(workQueue, e.Over)
-			if sep := e.DialectExtras().Separator; sep != nil {
+			if sep := e.extrasRO().Separator; sep != nil {
 				workQueue = append(workQueue, sep)
 			}
-			if e.DialectExtras().Keep != nil {
-				workQueue = appendOrderByExprs(workQueue, e.DialectExtras().Keep.OrderBy)
+			if e.extrasRO().Keep != nil {
+				workQueue = appendOrderByExprs(workQueue, e.extrasRO().Keep.OrderBy)
+			}
+			if e.Extras != nil {
+				for _, t := range e.Extras.Tail {
+					if t != nil {
+						workQueue = append(workQueue, t)
+					}
+				}
 			}
 			if mode == releaseAll {
 				// Keep Arguments/Parameters capacity; OrderBy, WithinGroup and
@@ -461,6 +468,12 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			}
 			if e.Array != nil {
 				workQueue = append(workQueue, e.Array)
+			}
+			workQueue = append(workQueue, e.List...)
+
+		case *IsPredicateExpression:
+			if e.Expr != nil {
+				workQueue = append(workQueue, e.Expr)
 			}
 
 		case *TernaryExpression:
@@ -823,6 +836,9 @@ func appendOrderByExprs(q []Expression, obs []OrderByExpression) []Expression {
 	for i := range obs {
 		if obs[i].Expression != nil {
 			q = append(q, obs[i].Expression)
+		}
+		if obs[i].Collate != nil {
+			q = append(q, obs[i].Collate)
 		}
 		if wf := obs[i].WithFill; wf != nil {
 			if wf.From != nil {

@@ -16,13 +16,25 @@
 // input SQL, applying a chain of rewrite rules that mutate dialect-specific
 // AST constructs in place, and then reformatting the result.
 //
-// Additional dialect-specific rewrite sets:
-//   - MySQL → PostgreSQL
-//   - PostgreSQL → MySQL
-//   - PostgreSQL → SQLite
+// Rewrites are keyed by the construct and the target dialect, whatever the
+// source is: ILIKE for targets without it, FETCH FIRST for LIMIT-only targets,
+// || for SQL Server, auto-increment columns, typed literals, common vendor
+// functions and column types. A few pair rule sets remain (MySQL → PostgreSQL,
+// PostgreSQL → MySQL, PostgreSQL → SQLite); MariaDB uses the MySQL ones.
 //
 // All cross-dialect pairs apply common row-limit, operator, identifier and
 // string-literal rewrites. Constructs without a safe equivalent return an error.
+//
+// Coverage is best-effort. Transpile translates every construct in its tables
+// correctly or returns an *UnsupportedConstructError, and the output must parse
+// with the target dialect's parser. It cannot check what an unlisted function
+// means, so such a function passes through unchanged. Three stages apply:
+//   - translateSource rewrites source constructs that have an exact
+//     equivalent (MySQL "text" strings, T-SQL string +, ISNULL, NVL, ...).
+//   - checkTarget walks the rewritten tree against the support tables in
+//     hazards.go and refuses constructs the target lacks (ClickHouse FINAL,
+//     ON DUPLICATE KEY, Oracle ROWNUM, sequences, ...).
+//   - verifyTarget re-parses the rendered SQL with the target dialect's parser.
 //
 // Example:
 //
@@ -35,7 +47,9 @@
 package transpiler
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -59,14 +73,28 @@ type RewriteRule func(stmt ast.Statement) error
 // XOR, PostgreSQL prefix operators, SQL Server money literals, Snowflake
 // object constants) are rewritten for the target or return an error; see
 // retargetOperators.
+//
+// Dialect names are resolved with keywords.ResolveDialect (any casing, plus
+// the pg/mssql/... aliases); an unknown name is an error.
 func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
-	return transpile(sql, from, to, true)
+	f, err := keywords.ResolveDialect(string(from))
+	if err != nil {
+		return "", fmt.Errorf("transpile: source dialect: %w", err)
+	}
+	t, err := keywords.ResolveDialect(string(to))
+	if err != nil {
+		return "", fmt.Errorf("transpile: target dialect: %w", err)
+	}
+	return transpile(sql, f, t, true)
 }
 
 func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string, error) {
 	// Use ParseWithDialect so the tokenizer and parser understand dialect-
 	// specific syntax (e.g. MySQL backtick identifiers, PG ILIKE, etc.).
-	tree, err := parser.ParseWithDialect(sql, from)
+	//
+	// Executable comments (/*! .. */) stay comments: their content may be
+	// MySQL-only SQL that the target would reject, so it is not rewritten.
+	tree, err := parser.ParseWithDialectKeepingExecutableComments(sql, from)
 	if err != nil {
 		return "", fmt.Errorf("parse: %w", err)
 	}
@@ -76,7 +104,29 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if to != keywords.DialectSQLServer {
 		for _, stmt := range tree.Statements {
 			if _, ok := stmt.(*ast.BatchSeparator); ok {
-				return "", fmt.Errorf("rewrite: SQL Server GO batch scopes are not supported in %s", to)
+				return "", fmt.Errorf("rewrite: %w", &UnsupportedConstructError{
+					Construct: "SQL Server GO batch separator",
+					Target:    to,
+					Reason:    fmt.Sprintf("SQL Server GO batch scopes are not supported in %s", to),
+				})
+			}
+		}
+	}
+
+	if err := checkSourceTypes(tree, sql, from, to); err != nil {
+		return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+	}
+
+	// Oracle WITH FUNCTION / PROCEDURE declarations are PL/SQL text kept
+	// verbatim; no other target can run them, so fail closed instead of
+	// emitting them unchanged.
+	if from == keywords.DialectOracle && to != keywords.DialectOracle {
+		for _, stmt := range tree.Statements {
+			if hasWithDeclarations(stmt) {
+				return "", fmt.Errorf("rewrite: %w", &UnsupportedConstructError{
+					Construct: "Oracle WITH FUNCTION/PROCEDURE declarations",
+					Target:    to,
+				})
 			}
 		}
 	}
@@ -88,10 +138,21 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// the parser's OR and concatenation parsing are the only producers of
 	// PipesOr and ||; no rewrite rule creates either.
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
+	checkPredicates := predicateCheckNeeded(sql, from, to)
 	for _, stmt := range tree.Statements {
+		if checkPredicates {
+			if err := checkEnginePredicates(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
+		// Source-side semantic rewrites see the tree exactly as parsed, so they
+		// run before any rule re-quotes or retargets it (see hazards.go).
+		if err := translateSource(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+		}
 		for _, rule := range rules {
 			if err := rule(stmt); err != nil {
-				return "", fmt.Errorf("rewrite: %w", err)
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}
 		// RetargetOperators acts on ops spellings, $ money, { objects and U& escapes.
@@ -100,10 +161,19 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// bytes: parser.MaxRecursionDepth is 100. U& is caught by '&'; <-, =>,
 		// and := are conservative pairs; W7-05 owns pruning. This list mirrors
 		// pkg/sql/ast/retarget_operators.go and retarget_bitwise.go.
-		if !prefilter || src.ops {
+		// The ILIKE rewrite wraps both operands in LOWER, so a long chain of
+		// ILIKE operators grows deeper than the source and can reach the 512
+		// nesting guard; see rewritesILike.
+		// src.forms flags the engine-specific expression forms (hasEngineFormWord).
+		if !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) {
 			if err := retargetOperators(stmt, from, to); err != nil {
-				return "", fmt.Errorf("rewrite: %w", err)
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
+		}
+		// Constructs the target cannot represent fail here, after the rules had
+		// their chance to rewrite them, instead of being emitted (hazards.go).
+		if err := checkTarget(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 		}
 		// requoteDataType (ast/data_type_quotes.go) is the identity without
 		// ", ` or [. The parser inserts these only from quoted type tokens
@@ -120,7 +190,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if !prefilter || src.quote || src.nonASCII {
 		for _, stmt := range tree.Statements {
 			if err := retargetStringLiterals(stmt, to); err != nil {
-				return "", fmt.Errorf("rewrite: %w", err)
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}
 	}
@@ -134,12 +204,31 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if err != nil {
 		return "", fmt.Errorf("format: %w", err)
 	}
+	// Catch-all: whatever no table knows about, the target's own parser must
+	// accept the output. Same-dialect runs are plain reformatting.
+	if from != to && hazardKnown(to) {
+		if err := verifyTarget(out, to); err != nil {
+			return "", fmt.Errorf("verify: %w", err)
+		}
+	}
 	return out, nil
+}
+
+// refusal returns err as an *UnsupportedConstructError for target to, the one
+// error type of every transpile refusal. An error that already is one (or
+// wraps one) is returned unchanged; any other rewrite error keeps its text as
+// the Reason and stays reachable through Unwrap.
+func refusal(err error, to keywords.SQLDialect) error {
+	var uc *UnsupportedConstructError
+	if errors.As(err, &uc) {
+		return err
+	}
+	return &UnsupportedConstructError{Construct: err.Error(), Target: to, Reason: err.Error(), Cause: err}
 }
 
 // sourceFeatures records possible source constructs; ops indicates an operator,
 // literal or nesting that ast.RetargetOperators rewrites or refuses.
-type sourceFeatures struct{ pipe, quote, nonASCII, typeDelim, ops bool }
+type sourceFeatures struct{ pipe, quote, nonASCII, typeDelim, ops, forms bool }
 
 const (
 	srcPipe uint8 = 1 << iota
@@ -209,5 +298,115 @@ func scanSource(sql string) sourceFeatures {
 		nonASCII:  acc&srcNonASCII != 0,
 		typeDelim: acc&srcTypeDelim != 0,
 		ops:       acc&srcOps != 0,
+		forms:     hasEngineFormWord(sql),
 	}
+}
+
+// rewritesILike reports whether the target lacks ILIKE, so the ILIKE rule
+// replaces each operator with LOWER(a) LIKE LOWER(b).
+func rewritesILike(to keywords.SQLDialect) bool {
+	switch to {
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLServer,
+		keywords.DialectOracle, keywords.DialectSQLite:
+		return true
+	}
+	return false
+}
+
+// containsILike reports whether sql contains the letters ILIKE in any case. It
+// is a superset test: a match inside a string or comment only costs a walk.
+func containsILike(sql string) bool {
+	const word = "ilike"
+	for i := 0; i+len(word) <= len(sql); i++ {
+		if sql[i]|0x20 != 'i' {
+			continue
+		}
+		j := 1
+		for ; j < len(word); j++ {
+			if sql[i+j]|0x20 != word[j] {
+				break
+			}
+		}
+		if j == len(word) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasWithDeclarations reports whether any WITH clause under stmt carries
+// verbatim PL/SQL declarations (Oracle WITH FUNCTION / PROCEDURE).
+func hasWithDeclarations(stmt ast.Statement) bool {
+	found := false
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		switch w := n.(type) {
+		case *ast.WithClause:
+			if w != nil && w.Declarations != "" {
+				found = true
+			}
+		case ast.WithClause:
+			if w.Declarations != "" {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// hasEngineFormWord reports whether sql may contain an engine-specific
+// expression form that ast.RetargetOperators refuses for targets without it
+// (ast/retarget_forms.go): a keyword of those forms, or a ')' followed by '.'
+// (member access on a call result), or '::' (SQL Server static member). False
+// positives only cost a walk.
+func hasEngineFormWord(sql string) bool {
+	start := -1
+	for i := 0; i <= len(sql); i++ {
+		var c byte
+		if i < len(sql) {
+			c = sql[i]
+		}
+		word := c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if word {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			if isEngineFormWord(sql[start:i]) {
+				return true
+			}
+			start = -1
+		}
+		if i+1 < len(sql) && (c == ')' && sql[i+1] == '.' || c == ':' && sql[i+1] == ':') {
+			return true
+		}
+	}
+	return false
+}
+
+func isEngineFormWord(w string) bool {
+	switch len(w) {
+	case 4:
+		return strings.EqualFold(w, "ZONE") || strings.EqualFold(w, "JSON")
+	case 5:
+		return strings.EqualFold(w, "LOCAL") || strings.EqualFold(w, "TREAT") || strings.EqualFold(w, "EMPTY")
+	case 6:
+		return strings.EqualFold(w, "PRETTY")
+	case 7:
+		return strings.EqualFold(w, "WRAPPER")
+	case 8:
+		return strings.EqualFold(w, "INTERVAL") || strings.EqualFold(w, "PREVIOUS") || strings.EqualFold(w, "SIMILAR")
+	case 9:
+		return strings.EqualFold(w, "RETURNING")
+	case 10:
+		return strings.EqualFold(w, "JSON_VALUE") || strings.EqualFold(w, "JSON_QUERY")
+	case 13:
+		return strings.EqualFold(w, "JSON_ARRAYAGG")
+	case 14:
+		return strings.EqualFold(w, "JSON_OBJECTAGG") || strings.EqualFold(w, "JSON_SERIALIZE") ||
+			strings.EqualFold(w, "JSON_TRANSFORM")
+	}
+	return false
 }

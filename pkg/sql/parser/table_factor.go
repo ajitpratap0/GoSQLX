@@ -25,6 +25,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 // tableModifiers returns ref.Modifiers, allocating it on first use.
@@ -74,6 +75,52 @@ func (p *Parser) parseOracleDBLink(ref *ast.TableReference) {
 		p.advance()
 	}
 	tableModifiers(ref).DBLink = link
+}
+
+// parseQueryPartition parses the Oracle query partition clause of a
+// partitioned outer join, PARTITION BY (expr, ...) or PARTITION BY expr, which
+// follows a table reference (and its alias) before the outer join keywords.
+func (p *Parser) parseQueryPartition(ref *ast.TableReference) error {
+	if !p.isType(models.TokenTypePartition) || !p.dialectAllows(dialect.Oracle) ||
+		p.peekToken().Token.Type != models.TokenTypeBy {
+		return nil
+	}
+	p.advance() // Consume PARTITION
+	p.advance() // Consume BY
+	var exprs []ast.Expression
+	if p.isType(models.TokenTypeLParen) {
+		p.advance() // Consume (
+		for {
+			e, err := p.parseExpression()
+			if err != nil {
+				return err
+			}
+			exprs = append(exprs, e)
+			if !p.isType(models.TokenTypeComma) {
+				break
+			}
+			p.advance() // Consume ,
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return p.expectedError(") after PARTITION BY list")
+		}
+		p.advance() // Consume )
+	} else {
+		e, err := p.parseExpression()
+		if err != nil {
+			return err
+		}
+		exprs = append(exprs, e)
+	}
+	tableModifiers(ref).QueryPartition = exprs
+	return nil
+}
+
+// isForPathStart reports whether the current tokens are the SQL Server graph
+// FOR PATH table modifier.
+func (p *Parser) isForPathStart() bool {
+	return p.isType(models.TokenTypeFor) && p.dialectAllows(dialect.SQLServer) &&
+		equalsUpper(p.peekToken().Token.Value, "PATH")
 }
 
 // isForSystemTimeStart reports whether the current token starts a
@@ -278,6 +325,17 @@ func (p *Parser) atTableRefEnd() bool {
 // SYSTEM_TIME, Snowflake time travel, SAMPLE / TABLESAMPLE and Oracle
 // flashback.
 func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
+	// PostgreSQL descendant marker: FROM parent * (the table and its
+	// inheritance children).
+	if p.isType(models.TokenTypeMul) && ref.Name != "" && ref.TableFunc == nil && p.dialectAllows(dialect.PostgreSQL) {
+		p.advance() // Consume *
+		tableModifiers(ref).InheritStar = true
+	}
+	if p.isForPathStart() {
+		p.advance() // Consume FOR
+		p.advance() // Consume PATH
+		tableModifiers(ref).ForPath = true
+	}
 	if p.isOpenJSONSchemaStart(ref) {
 		cols, err := p.parseOpenJSONSchema()
 		if err != nil {
@@ -366,6 +424,19 @@ func (p *Parser) isTableModifierAfterAliasStart() bool {
 // alias: TABLESAMPLE, ClickHouse FINAL, MySQL index hints, SQLite INDEXED BY
 // / NOT INDEXED and SQL Server bare table hints t (NOLOCK).
 func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
+	if err := p.parseQueryPartition(ref); err != nil {
+		return err
+	}
+	if p.isForPathStart() {
+		p.advance() // Consume FOR
+		p.advance() // Consume PATH
+		tableModifiers(ref).ForPath = true
+	}
+	if p.isBigQueryWithOffset(ref) {
+		if err := p.parseBigQueryWithOffset(ref); err != nil {
+			return err
+		}
+	}
 	if p.IsClickHouse() && p.isUnquotedWord("FINAL") {
 		ref.Final = true
 		p.advance()
@@ -764,6 +835,13 @@ func (p *Parser) parseCTESearchCycle(cte *ast.CommonTableExpr) error {
 			return err
 		}
 		cycle.Columns = cols
+		if p.isTokenMatch("RESTRICT") && p.dialectAllows(dialect.MariaDB) {
+			// MariaDB: CYCLE col [, col ...] RESTRICT (no other engine has it)
+			p.advance() // Consume RESTRICT
+			cycle.Restrict = true
+			cte.Cycle = cycle
+			return nil
+		}
 		set, err := p.parseCTEClauseSet()
 		if err != nil {
 			return err

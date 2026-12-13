@@ -27,7 +27,7 @@
 ### Behavior changes to check
 
 - [ ] **Error positions**: errors at the second word of a compound keyword (`BY` of `GROUP BY` / `ORDER BY`, `JOIN` of `LEFT JOIN`, ...) point at that word. Update tests that assert line and column.
-- [ ] **Blank input**: `parser.ValidateWithDialect` and `ValidateBytesWithDialect` now return E2005 for empty or ASCII-whitespace-only input (they returned nil in v1.17.0), and `gosqlx.Validate` wraps E2005 or E2004 in `ErrSyntax`. Match with `errors.Is(err, gosqlx.ErrSyntax)`, not the old "empty input" text.
+- [ ] **Blank input**: `parser.ValidateWithDialect` and `ValidateBytesWithDialect` now return E2005 for empty or ASCII-whitespace-only input (they returned nil in v1.17.0), while the `gosqlx` package (`Validate`, the `Parse` family, `Format`, `Analyze`), the CLI, MCP, LSP, the C binding, `pygosqlx` and the WASM bridge report empty, whitespace-only, comment-only and lone-`;` input as valid with zero statements. Match parser errors with `errors.Is`, not the old "empty input" text.
 - [ ] **`DetectDialect`** breaks ties in a fixed order (Oracle, Snowflake, PostgreSQL, MySQL, SQL Server, MariaDB, SQLite) instead of map order.
 - [ ] **AST slices** `Columns`, `GroupBy`, `OrderBy` and `FunctionCall.Arguments` have `len == cap`; appending reallocates. Retaining one slice of a released tree keeps its co-allocated block (up to 600 B) alive.
 - [ ] **Goroutine stacks**: a goroutine that has parsed keeps a stack of at least 16 KiB (32 KiB on Windows) until it exits or the GC shrinks it.
@@ -78,7 +78,7 @@
 - [ ] **`ScanSQL`** reports more findings (comment-obfuscated keywords, tautology checks over the whole input) and always adds a CRITICAL `INPUT_TOO_LARGE` finding above 10 MiB. `a.id = b.id` is no longer reported as a tautology.
 - [ ] **Transpile to SQL Server**: LIMIT / OFFSET on a UNION, INTERSECT or EXCEPT becomes `ORDER BY ... OFFSET ... FETCH`; without ORDER BY it returns an error. Unrepresentable literals and operators, `TOP PERCENT` / `WITH TIES` where the target has no equivalent, and rewrites nested more than 512 levels deep return errors.
 - [ ] **LSP**: capabilities use the standard `textDocumentSync` key, so custom clients that read `textDocumentSyncOptions` must switch; unknown methods return `-32601`; `didChange` columns are UTF-16 code units.
-- [ ] **CLI**: `gosqlx lint` exits 1 on syntax errors; `analyze --security` and `lint` include `ScanSQL` findings; empty and comment-only input is valid for `validate`, `lint` and `format`; `postgres`, `pg`, `mssql`, `tsql` and `sqlite3` work for every `--dialect`.
+- [ ] **CLI**: `gosqlx lint` exits 1 on syntax errors; `analyze --security` and `lint` include `ScanSQL` findings; empty, comment-only and lone-`;` input is valid for `validate`, `parse`, `lint` and `format`; `lint` reads `.gosqlx.yml`; `postgres`, `pg`, `mssql`, `tsql` and `sqlite3` work for every `--dialect`.
 - [ ] **C binding**: the ABI is unchanged. A recovered panic returns a JSON `"internal error"` result, and `gosqlx_version()` returns NULL in that case, so handle NULL.
 
 ### Companion release versions
@@ -265,7 +265,18 @@ result, err := gosqlx.Transpile(
 Or from the CLI:
 
 ```bash
+gosqlx transpile --from postgresql --to sqlite "SELECT id, name FROM users WHERE email ILIKE '%@example.com' LIMIT 10"
+# SELECT id, name FROM users WHERE LOWER(email) LIKE LOWER('%@example.com') LIMIT 10
+```
+
+Transpilation fails closed: a construct the target cannot express is an error
+(`*transpiler.UnsupportedConstructError`, exit status 1 in the CLI) instead of
+SQL the target rejects or reads differently. For example, PostgreSQL
+`ARRAY[1,2,3]` has no SQLite equivalent:
+
+```bash
 gosqlx transpile --from postgresql --to sqlite "SELECT * FROM users WHERE id = ANY(ARRAY[1,2,3])"
+# Error: transpile: rewrite: ARRAY[...] constructor is not supported in sqlite and has no safe equivalent (line 1, column 32)
 ```
 
 #### Live schema introspection
@@ -309,7 +320,7 @@ gosqlx transpile --from <dialect> --to <dialect> "<sql>"   # Cross-dialect conve
 gosqlx optimize query.sql                                  # Run OPT-001 through OPT-020 advisor
 gosqlx stats                                               # Object pool utilization
 gosqlx watch queries/*.sql                                 # Continuous validation on file change
-gosqlx action --fail-on warn queries/                      # GitHub Actions integration
+gosqlx action --severity warning --files "queries/*.sql"  # GitHub Actions integration
 ```
 
 ### Behavioral change worth noting

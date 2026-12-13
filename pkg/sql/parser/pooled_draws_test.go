@@ -89,7 +89,7 @@ func parseCounting(sql string, d keywords.SQLDialect) (*ast.AST, int, error) {
 	p := NewParser(WithDialect(string(d)))
 	defer p.Release()
 	tree, err := p.ParseFromModelTokens(tokens)
-	return tree, p.pooledDraws, err
+	return tree, int(p.pooledDraws), err
 }
 
 type drawCase struct {

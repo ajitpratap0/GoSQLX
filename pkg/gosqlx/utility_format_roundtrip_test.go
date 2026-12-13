@@ -48,7 +48,7 @@ func TestFormatRoundTrip_UtilityAndIdentifiers(t *testing.T) {
 		{keywords.DialectClickHouse, "SET max_threads = 8", "SET max_threads = 8"},
 		{keywords.DialectSQLite, "PRAGMA main.synchronous = NORMAL", "PRAGMA main.synchronous = NORMAL"},
 		{keywords.DialectSQLite, "END TRANSACTION", "END TRANSACTION"},
-		{keywords.DialectPostgreSQL, "SELECT a AS share FROM t", "SELECT a AS \"share\"\nFROM t"},
+		{keywords.DialectPostgreSQL, "SELECT a AS share FROM t", "SELECT a AS share\nFROM t"},
 		{keywords.DialectPostgreSQL, "SELECT owner FROM t", "SELECT owner\nFROM t"},
 		{keywords.DialectMySQL, "SELECT `from` FROM t", "SELECT `from`\nFROM t"},
 		{keywords.DialectMySQL, "SELECT `key` FROM t", "SELECT `key`\nFROM t"},

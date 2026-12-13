@@ -262,7 +262,7 @@ class TestDialectArgument:
         assert "TOP" in pygosqlx.format(SQLSERVER_SQL, dialect="sqlserver").upper()
 
     @pytest.mark.parametrize("name,call", DIALECT_CALLS)
-    @pytest.mark.parametrize("dialect", ["fakesql", "MySQL", "postgres"])
+    @pytest.mark.parametrize("dialect", ["fakesql", "oracle11", "postgresql;", "my sql"])
     def test_unknown_dialect_raises(self, name, call, dialect):
         with pytest.raises(UnsupportedDialectError) as exc_info:
             call("SELECT 1", dialect)
@@ -294,11 +294,10 @@ class TestDialectArgument:
                 fn("SELECT * FROM", dialect="mysql")
 
     def test_empty_sql_with_dialect(self):
-        with pytest.raises(ParseError):
-            pygosqlx.parse("", dialect="mysql")
-        assert not pygosqlx.validate("", dialect="mysql")
-        with pytest.raises(FormatError):
-            pygosqlx.format("", dialect="mysql")
+        # No statements is valid with zero statements, as in `gosqlx validate`.
+        assert pygosqlx.parse("", dialect="mysql").statement_count == 0
+        assert pygosqlx.validate("", dialect="mysql")
+        assert pygosqlx.format("", dialect="mysql") == ""
 
 
 @requires_lib
@@ -392,7 +391,7 @@ class TestTranspile:
         assert out.upper().startswith("SELECT")
 
     @pytest.mark.parametrize(
-        "src,dst", [("fakesql", "mysql"), ("mysql", "postgres"), ("", "mysql")]
+        "src,dst", [("fakesql", "mysql"), ("mysql", "postgres15"), ("", "mysql")]
     )
     def test_bad_dialects(self, src, dst):
         with pytest.raises(UnsupportedDialectError):
@@ -435,3 +434,56 @@ class TestNewFunctionsThreadSafety:
         for t in threads:
             t.join()
         assert errors == []
+
+
+@requires_lib
+class TestDialectAliases:
+    """The C binding resolves names like the CLI: any casing, plus aliases."""
+
+    @pytest.mark.parametrize(
+        "name",
+        ["mssql", "MSSQL", "tsql", "sql-server", "pg", "postgres", "PostgreSQL", "sqlite3", " mysql "],
+    )
+    def test_alias_accepted(self, name):
+        assert pygosqlx.validate("SELECT 1", dialect=name)
+
+    def test_unknown_dialect_still_rejected(self):
+        with pytest.raises(UnsupportedDialectError):
+            pygosqlx.validate("SELECT 1", dialect="nosuchdb")
+
+
+def test_tsql_blocks_have_named_statement_types():
+    import pygosqlx
+
+    r = pygosqlx.parse(
+        "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", dialect="sqlserver"
+    )
+    assert r.statement_types == ["BEGIN_TRY"]
+
+
+def test_comment_only_sql_is_valid():
+    import pygosqlx
+
+    for sql in ("", "  ", "-- c", "/* c */"):
+        assert pygosqlx.validate_detailed(sql).valid, sql
+
+
+def test_non_str_sql_raises_type_error():
+    import pygosqlx
+    import pytest
+
+    for bad in (None, 5, b"SELECT 1"):
+        with pytest.raises(TypeError):
+            pygosqlx.parse(bad)
+        with pytest.raises(TypeError):
+            pygosqlx.validate(bad)
+
+
+def test_embedded_nul_and_lone_surrogate_raise_value_error():
+    import pygosqlx
+    import pytest
+
+    with pytest.raises(ValueError, match="NUL"):
+        pygosqlx.parse("SELECT 1\x00 FROM t")
+    with pytest.raises(ValueError, match="UTF-8"):
+        pygosqlx.parse("SELECT '\ud800'")

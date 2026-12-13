@@ -35,14 +35,19 @@ const VersionPrefix = "v2:"
 // ErrEmpty means that no SQL statement token remains after tokenization.
 var ErrEmpty = errors.New("fingerprint: no SQL statement")
 
-func (o Options) validate() error {
+// normalize checks o and returns it with the dialect name resolved by
+// keywords.ResolveDialect (any casing, plus the pg/mssql/... aliases), so an
+// alias fingerprints exactly like its canonical dialect.
+func (o Options) normalize() (Options, error) {
 	if o.Mode != ModeTokens && o.Mode != ModeLegacy {
-		return fmt.Errorf("fingerprint: unknown mode %d", o.Mode)
+		return o, fmt.Errorf("fingerprint: unknown mode %d", o.Mode)
 	}
-	if o.Dialect != "" && !keywords.IsValidDialect(string(o.Dialect)) {
-		return fmt.Errorf("fingerprint: unsupported dialect %q", o.Dialect)
+	d, err := keywords.ResolveDialect(string(o.Dialect))
+	if err != nil {
+		return o, fmt.Errorf("fingerprint: unsupported dialect %q", o.Dialect)
 	}
-	return nil
+	o.Dialect = d
+	return o, nil
 }
 
 // VersionOf reports 2 for a valid version-2 fingerprint, 1 for a valid

@@ -20,7 +20,7 @@ func TestCommentedLines(t *testing.T) {
 		{"GO -- c", true}, {"GO /* c */", true}, {"GO 2 /* c */", true},
 		{"GO /* multi\nline */", true}, {"GO 0", false}, {"GO x", false},
 		{"GO 2 /* c */ x", false}, {"GO /* c */ 2", true},
-		{"GO /* outer /* inner */ x */", false},
+		{"GO /* outer /* inner */ x */", true}, // T-SQL block comments nest
 	} {
 		for _, ending := range []string{"\n", "\r\n"} {
 			t.Run(tc.text+ending, func(t *testing.T) {

@@ -1418,8 +1418,8 @@ func initCompiledPatterns() {
 ```bash
 # CLI usage
 $ gosqlx analyze query.sql
-$ gosqlx analyze --security-only query.sql
-$ gosqlx analyze --min-severity HIGH query.sql
+$ gosqlx analyze --security query.sql     # focus on security findings
+$ gosqlx lint --security query.sql        # style rules plus the security scanner
 
 # Programmatic usage
 scanner := security.NewScanner()
@@ -1435,17 +1435,18 @@ for _, finding := range results.Findings {
 
 The security scanner integrates with the `analyze` command:
 ```bash
-$ gosqlx analyze suspicious.sql
+$ gosqlx analyze --security "SELECT * FROM users WHERE id = 1 OR 1=1"
 
-Security Findings:
-  [CRITICAL] Tautology at line 3: Always-true condition '1=1'
-  [HIGH] Comment Bypass at line 5: Trailing comment may indicate injection
-
-Suggestions:
-  - Use parameterized queries instead of string concatenation
-  - Validate and sanitize all user inputs
-  - Implement prepared statements
+Security Analysis:
+   Score: 10/100
+   Issues found:
+   • [CRITICAL]
+     OR condition with tautology detected (e.g., OR 1=1)
+     → Review and sanitize input parameters
+   ...
 ```
+
+The CLI has no severity filter; use `scanner.SetMinSeverity` in Go code to filter by severity.
 
 ## Scalability Characteristics
 

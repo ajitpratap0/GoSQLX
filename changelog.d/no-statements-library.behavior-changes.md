@@ -1,0 +1,6 @@
+- `gosqlx` treats input with no statements (empty, whitespace-only, comment-only or `;`-only) as valid with zero statements instead of returning an E2005 `ErrSyntax` error. This makes the library match the CLI, MCP, WASM, LSP and the C/Python bindings.
+  - `Validate` returns nil. `Parse`, `ParseBytes`, `ParseWithContext`, `ParseWithTimeout`, `ParseWithDialect`, `MustParse` and `ParseTree` return an AST with zero statements.
+  - `Format` / `FormatWithDialect` return `""` for blank input and the input verbatim (comments, `;`) otherwise. `gosqlx format` follows the same rule: whitespace-only input now formats to an empty file.
+  - `Analyze` returns an empty report (no suggestions, score 100, complexity `simple`).
+  - Input the tokenizer rejects (for example a lone vertical tab or no-break space) is still an error. A MySQL executable comment (`/*! ... */`) next to a bare `;` counts as a statement. `ParseMultiple`, `ValidateMultiple` and the low-level `parser` package are unchanged and still report E2005.
+  - Internal: one implementation (`internal/emptyinput`) now decides "no statements" for the library, CLI, linter, MCP, WASM and the C binding.

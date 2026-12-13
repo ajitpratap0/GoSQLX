@@ -78,13 +78,16 @@ func NewSQLFormatter(opts FormatterOptions) *SQLFormatter {
 }
 
 // Format renders every statement of astObj, separated by "; " in compact mode
-// and ";\n\n" otherwise. No trailing semicolon is added.
+// and ";\n\n" otherwise. No trailing semicolon is added, except after an
+// Oracle PL/SQL unit, which needs it (see pkgformatter.RequiresTerminator).
 func (f *SQLFormatter) Format(astObj *ast.AST) (string, error) {
 	stmts, err := f.formatStatements(astObj)
 	if err != nil {
 		return "", err
 	}
-	return pkgformatter.JoinWithComments(stmts, nil, nil, f.layout())
+	layout := f.layout()
+	layout.Terminated = pkgformatter.TerminatedStatements(astObj, f.style.Dialect)
+	return pkgformatter.JoinWithComments(stmts, nil, nil, layout)
 }
 
 // FormatWithComments is Format for input that had comments: tokens and
@@ -98,6 +101,8 @@ func (f *SQLFormatter) FormatWithComments(astObj *ast.AST, tokens []models.Token
 	layout := f.layout()
 	layout.Batches = pkgformatter.BatchPositions(astObj)
 	layout.Starts = pkgformatter.StatementPositions(astObj)
+	layout.Verbatim = pkgformatter.VerbatimStatements(astObj)
+	layout.Terminated = pkgformatter.TerminatedStatements(astObj, f.style.Dialect)
 	return pkgformatter.JoinWithComments(stmts, tokens, comments, layout)
 }
 

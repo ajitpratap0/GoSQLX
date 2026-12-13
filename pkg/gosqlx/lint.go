@@ -91,7 +91,7 @@ func lintResult(fileResult linter.FileResult) (*LintResult, error) {
 }
 
 // dialectLinters caches one linter per dialect for LintWithDialect. Only
-// dialects accepted by sqlkeywords.IsValidDialect are ever stored, so the cache
+// canonical names returned by sqlkeywords.ResolveDialect are ever stored, so the cache
 // is bounded by the size of sqlkeywords.AllDialects(). Each cached
 // Linter has its dialect set exactly once, before it is published, and is never
 // mutated afterwards, so sharing it follows the same invariant as defaultLinter.
@@ -124,10 +124,11 @@ func LintWithDialect(sql string, dialect sqlkeywords.SQLDialect) (*LintResult, e
 	if dialect == "" {
 		return Lint(sql)
 	}
-	if !sqlkeywords.IsValidDialect(string(dialect)) {
+	d, err := sqlkeywords.ResolveDialect(string(dialect))
+	if err != nil {
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, dialect)
 	}
-	return lintResult(linterForDialect(dialect).LintString(sql, "<input>"))
+	return lintResult(linterForDialect(d).LintString(sql, "<input>"))
 }
 
 // allRules returns all 30 built-in lint rules with sensible defaults: the

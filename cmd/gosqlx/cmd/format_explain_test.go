@@ -15,9 +15,6 @@
 package cmd
 
 import (
-	"bytes"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -53,7 +50,7 @@ func TestFormatSQL_PreservesExplain(t *testing.T) {
 }
 
 // TestFormatSQL_RefusesDescribe guards statements the formatter cannot
-// rewrite faithfully: DESCRIBE drops object kinds, and EXPLAIN of a statement
+// rewrite faithfully: EXPLAIN of a statement
 // the parser does not wrap would otherwise be split in two.
 func TestFormatSQL_RefusesDescribe(t *testing.T) {
 	tests := []struct {
@@ -63,8 +60,6 @@ func TestFormatSQL_RefusesDescribe(t *testing.T) {
 	}{
 		{name: "explain verbose drop", in: "EXPLAIN VERBOSE DROP TABLE users"},
 		{name: "explain verbose truncate", in: "EXPLAIN VERBOSE TRUNCATE TABLE users"},
-		{name: "describe table", in: "DESCRIBE users"},
-		{name: "snowflake describe table kind", dialect: "snowflake", in: "DESCRIBE TABLE users"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,32 +77,6 @@ func TestFormatSQL_RefusesDescribe(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestFormat_InPlaceLeavesDescribeUnchanged checks the end-to-end format -i
-// path: the file must be left untouched and counted as failed.
-func TestFormat_InPlaceLeavesDescribeUnchanged(t *testing.T) {
-	const original = "DESCRIBE users;\n"
-	path := filepath.Join(t.TempDir(), "r.sql")
-	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
-		t.Fatal(err)
-	}
-	var out, errBuf bytes.Buffer
-	f := NewFormatter(&out, &errBuf, CLIFormatterOptions{InPlace: true, IndentSize: 2, Uppercase: true, Dialect: "postgresql"})
-	res, err := f.Format([]string{path})
-	if err != nil {
-		t.Fatalf("Format: %v", err)
-	}
-	if res.FailedFiles != 1 || res.FormattedFiles != 0 {
-		t.Fatalf("FailedFiles=%d FormattedFiles=%d, want 1 and 0 (stderr: %s)", res.FailedFiles, res.FormattedFiles, errBuf.String())
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != original {
-		t.Fatalf("format -i rewrote the file:\n%s", got)
 	}
 }
 
@@ -140,14 +109,6 @@ func TestStatementSegments(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("statementSegments(%q) = %d, want %d", tc.in, got, tc.want)
 		}
-	}
-}
-
-// TestFormatSQL_UnsupportedStatementMessage checks the refusal names the type.
-func TestFormatSQL_UnsupportedStatementMessage(t *testing.T) {
-	_, err := formatWith("DESCRIBE users", CLIFormatterOptions{Compact: true})
-	if err == nil || !strings.Contains(err.Error(), "DescribeStatement") {
-		t.Fatalf("want an error naming DescribeStatement, got %v", err)
 	}
 }
 

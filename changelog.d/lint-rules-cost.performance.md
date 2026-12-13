@@ -1,4 +1,4 @@
-- The lint rules that became more precise in this release no longer cost more than before. Measured against `main` with randomized code layouts, `gosqlx lint` / `LintWithDialect` over the multi-dialect corpus takes the same time or up to 4% less with 1% to 5% fewer allocations, and the playground's WASM lint call is no slower with fewer allocations.
+- The lint rules that became more precise in this release no longer cost more than before. Measured against `main` with randomized code layouts, `gosqlx lint` / `LintWithDialect` over the multi-dialect corpus takes about the same time with 0.4% to 2.9% fewer allocations, and the playground's WASM lint call is no slower with fewer allocations.
   - L006 (column alignment) asks the AST only about SELECT lists that span two or more column lines: about 80% faster than on `main`, 6 allocations instead of 4,498 on the corpus.
   - L007 (keyword case) folds case and finds line offsets without allocating: 1,194 allocations to 450.
   - L017 (missing WHERE) walks the tree for outermost SELECTs only when the shared node list holds an unbounded SELECT. Run alone on a context, it also builds that node list.

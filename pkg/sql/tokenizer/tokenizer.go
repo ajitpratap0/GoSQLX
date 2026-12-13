@@ -1889,7 +1889,7 @@ func (t *Tokenizer) readBacktickIdentifierSlow(startPos Position) (models.Token,
 		t.pos.Index++
 	}
 
-	return models.Token{}, errors.UnterminatedStringError(
+	return models.Token{}, errors.UnterminatedBacktickError(
 		t.toSQLPosition(startPos),
 		t.src,
 	)

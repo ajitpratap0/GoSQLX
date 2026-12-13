@@ -17,6 +17,7 @@
 package parser
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -43,7 +44,7 @@ func ValidateBytes(input []byte) error {
 
 func validateSQL(in sqlText) error {
 	if in.blank() {
-		return goerrors.IncompleteStatementError(models.Location{}, "")
+		return in.noStatementsError(nil)
 	}
 
 	tkz := tokenizer.GetTokenizer()
@@ -51,11 +52,11 @@ func validateSQL(in sqlText) error {
 
 	tokens, err := in.tokenize(tkz)
 	if err != nil {
-		return wrapTokenizeError(in, err)
+		return validateTokenizeError(in, tkz, err, func(*Parser) {})
 	}
 
 	if len(tokens) == 0 {
-		return goerrors.IncompleteStatementError(models.Location{}, "")
+		return in.noStatementsError(tokens)
 	}
 
 	p := GetParser()
@@ -107,15 +108,134 @@ func (in sqlText) tokenize(tkz *tokenizer.Tokenizer) ([]models.TokenWithSpan, er
 }
 
 // wrapTokenizeError wraps a tokenizer error the way every package-level
-// entry point reports it.
+// entry point reports it. The wrapper carries the position the tokenizer
+// reported, so callers reading Location (the Go API, JSON output, LSP) get a
+// real line and column instead of 0:0.
 func wrapTokenizeError(in sqlText, err error) error {
 	return goerrors.WrapError(
 		goerrors.ErrCodeInvalidSyntax,
 		fmt.Sprintf("tokenization error: %v", err),
-		models.Location{},
+		locationOf(err, models.Location{}),
 		in.source(),
 		err,
 	)
+}
+
+// locationOf returns the position carried by err (or by an error it wraps),
+// or fallback when err has none.
+func locationOf(err error, fallback models.Location) models.Location {
+	var e *goerrors.Error
+	if errors.As(err, &e) && e.Location.Line > 0 {
+		return e.Location
+	}
+	return fallback
+}
+
+// endLocation returns the 1-based position just past the last byte of the
+// input. It is only used to position errors for input without statements.
+func (in sqlText) endLocation() models.Location {
+	src := in.source()
+	line, lineStart := 1, 0
+	for i := 0; i < len(src); i++ {
+		if src[i] == '\n' {
+			line++
+			lineStart = i + 1
+		}
+	}
+	return models.Location{Line: line, Column: len(src) - lineStart + 1}
+}
+
+// noStatementsError is the E2005 error for input that holds no statement. The
+// position is the first token (a bare terminator) when there is one, else the
+// end of the input.
+func (in sqlText) noStatementsError(tokens []models.TokenWithSpan) error {
+	loc, ok := firstTokenLocation(tokens)
+	if !ok {
+		loc = in.endLocation()
+	}
+	return goerrors.IncompleteStatementError(loc, in.source())
+}
+
+// offsetOf converts a 1-based line and byte column into a byte offset into
+// the input, or -1 when the position is outside it.
+func (in sqlText) offsetOf(loc models.Location) int {
+	src := in.source()
+	start := 0
+	if strings.HasPrefix(src, "\xEF\xBB\xBF") {
+		start = 3 // the tokenizer starts line 1 after a UTF-8 byte order mark
+	}
+	for line := 1; line < loc.Line; line++ {
+		i := strings.IndexByte(src[start:], '\n')
+		if i < 0 {
+			return -1
+		}
+		start += i + 1
+	}
+	off := start + loc.Column - 1
+	if loc.Column < 1 || off > len(src) {
+		return -1
+	}
+	return off
+}
+
+// prefix returns the input up to byte offset off.
+func (in sqlText) prefix(off int) sqlText {
+	if in.isString {
+		return sqlText{s: in.s[:off], isString: true}
+	}
+	return sqlText{b: in.b[:off]}
+}
+
+// validateTokenizeError reports a lexical error found while parsing or
+// validating a whole script (Parse* and Validate* agree). A script is checked in order, so a syntax error in a complete
+// statement before the lexical error is reported instead: the statements
+// before the bad token are tokenized and parsed, and the first syntax error
+// among them wins. When they parse, the lexical error is reported as usual.
+// configure applies the caller's dialect to the parser.
+func validateTokenizeError(in sqlText, tkz *tokenizer.Tokenizer, tokErr error, configure func(*Parser)) error {
+	lexErr := wrapTokenizeError(in, tokErr)
+	loc := locationOf(tokErr, models.Location{})
+	if loc.Line == 0 {
+		return lexErr
+	}
+	off := in.offsetOf(loc)
+	if off <= 0 {
+		return lexErr
+	}
+	pre := in.prefix(off)
+	tokens, err := pre.tokenize(tkz)
+	if err != nil {
+		return lexErr
+	}
+	// Only statements closed by a ';' are complete; the text after the last
+	// ';' is cut off by the lexical error, so parsing it would only report
+	// the truncation.
+	last := -1
+	for i := range tokens {
+		if tokens[i].Token.Type == models.TokenTypeSemicolon {
+			last = i
+		}
+	}
+	if last <= 0 {
+		return lexErr
+	}
+	semi := tokens[last].Start
+	p := GetParser()
+	defer PutParser(p)
+	configure(p)
+	astResult, parseErr := p.ParseFromModelTokens(tokens[:last+1])
+	if parseErr == nil {
+		ast.ReleaseAST(astResult)
+		return lexErr
+	}
+	// A block left open by the cut reports its error after the last ';' (at
+	// the end of the cut input); an error at or before the ';' belongs to a
+	// complete statement, e.g. "SELECT 1 +;" fails at the ';' itself.
+	at := locationOf(parseErr, models.Location{})
+	if at.Line == 0 || at.Line > semi.Line || (at.Line == semi.Line && at.Column > semi.Column) {
+		return lexErr
+	}
+	return parseErr
 }
 
 // trimBytes returns input with leading/trailing whitespace removed.
@@ -146,11 +266,11 @@ func ParseBytes(input []byte) (*ast.AST, error) {
 	in := sqlText{b: input}
 	tokens, err := in.tokenize(tkz)
 	if err != nil {
-		return nil, wrapTokenizeError(in, err)
+		return nil, validateTokenizeError(in, tkz, err, func(*Parser) {})
 	}
 
 	if len(tokens) == 0 {
-		return nil, goerrors.IncompleteStatementError(models.Location{}, "")
+		return nil, in.noStatementsError(tokens)
 	}
 
 	p := GetParser()
@@ -168,17 +288,11 @@ func ParseBytesWithTokens(input []byte) (*ast.AST, []models.TokenWithSpan, error
 
 	tokens, err := tkz.Tokenize(input)
 	if err != nil {
-		return nil, nil, goerrors.WrapError(
-			goerrors.ErrCodeInvalidSyntax,
-			fmt.Sprintf("tokenization error: %v", err),
-			models.Location{},
-			string(input),
-			err,
-		)
+		return nil, nil, validateTokenizeError(sqlText{b: input}, tkz, err, func(*Parser) {})
 	}
 
 	if len(tokens) == 0 {
-		return nil, nil, goerrors.IncompleteStatementError(models.Location{}, "")
+		return nil, nil, sqlText{b: input}.noStatementsError(tokens)
 	}
 
 	p := GetParser()
@@ -208,7 +322,7 @@ func ValidateBytesWithDialect(input []byte, dialect keywords.SQLDialect) error {
 
 func validateWithDialect(in sqlText, dialect keywords.SQLDialect) error {
 	if in.blank() {
-		return goerrors.IncompleteStatementError(models.Location{}, "")
+		return in.noStatementsError(nil)
 	}
 
 	if !keywords.IsValidDialect(string(dialect)) {
@@ -227,11 +341,11 @@ func validateWithDialect(in sqlText, dialect keywords.SQLDialect) error {
 
 	tokens, err := in.tokenize(tkz)
 	if err != nil {
-		return wrapTokenizeError(in, err)
+		return validateTokenizeError(in, tkz, err, func(p *Parser) { p.ApplyOptions(WithDialect(string(dialect))) })
 	}
 
 	if len(tokens) == 0 {
-		return goerrors.IncompleteStatementError(models.Location{}, "")
+		return in.noStatementsError(tokens)
 	}
 
 	// Pooled parser: PutParser -> Reset clears dialect, typed dialect,
@@ -285,11 +399,11 @@ func parseWithDialect(in sqlText, dialect keywords.SQLDialect, keepExecComments 
 
 	tokens, err := in.tokenize(tkz)
 	if err != nil {
-		return nil, wrapTokenizeError(in, err)
+		return nil, validateTokenizeError(in, tkz, err, func(p *Parser) { p.ApplyOptions(WithDialect(string(dialect))) })
 	}
 
 	if len(tokens) == 0 {
-		return nil, goerrors.IncompleteStatementError(models.Location{}, "")
+		return nil, in.noStatementsError(tokens)
 	}
 
 	// The returned AST does not alias parser or tokenizer pooled state, so it

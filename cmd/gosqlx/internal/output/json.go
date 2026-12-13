@@ -102,11 +102,13 @@ type JSONValidationResults struct {
 //   - Message: Error message text
 //   - Code: Error code (e.g., "E1001") if available
 //   - Type: Error category ("tokenization", "parsing", "syntax", "io")
+//   - Position: Line and column of the error (1-based) when the error carries one
 type JSONValidationError struct {
-	File    string `json:"file"`
-	Message string `json:"message"`
-	Code    string `json:"code,omitempty"`
-	Type    string `json:"type"` // "tokenization", "parsing", "syntax", "io"
+	File     string        `json:"file"`
+	Message  string        `json:"message"`
+	Code     string        `json:"code,omitempty"`
+	Type     string        `json:"type"` // "tokenization", "parsing", "syntax", "io"
+	Position *JSONPosition `json:"position,omitempty"`
 }
 
 // JSONValidationStats contains performance statistics.
@@ -310,10 +312,11 @@ func FormatValidationJSON(result *ValidationResult, inputFiles []string, include
 				errType = "unchecked"
 			}
 			output.Errors = append(output.Errors, JSONValidationError{
-				File:    fileResult.Path,
-				Message: fileResult.Error.Error(),
-				Code:    errCode,
-				Type:    errType,
+				File:     fileResult.Path,
+				Message:  fileResult.Error.Error(),
+				Code:     errCode,
+				Type:     errType,
+				Position: errorPosition(fileResult.Error),
 			})
 		}
 	}
@@ -418,9 +421,10 @@ func FormatParseErrorJSON(err error, inputSource string) ([]byte, error) {
 		},
 		Status: "error",
 		Error: &JSONParseError{
-			Message: err.Error(),
-			Code:    errCode,
-			Type:    categorizeByCode(errCode, err.Error()),
+			Message:  err.Error(),
+			Code:     errCode,
+			Type:     categorizeByCode(errCode, err.Error()),
+			Position: errorPosition(err),
 		},
 	}
 
@@ -467,6 +471,16 @@ func extractErrorCode(err error) string {
 		return string(code)
 	}
 	return ""
+}
+
+// errorPosition returns the line and column carried by a structured error, or
+// nil when the error has no position.
+func errorPosition(err error) *JSONPosition {
+	var e *goerrors.Error
+	if errors.As(err, &e) && e.Location.Line > 0 {
+		return &JSONPosition{Line: e.Location.Line, Column: e.Location.Column}
+	}
+	return nil
 }
 
 // categorizeByCode categorizes errors by error code if available

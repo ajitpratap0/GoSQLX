@@ -172,7 +172,7 @@ realworld/clickhouse/02_reporting.sql 31 0726ee5c3b4a83d9 ab7c098e0563281d
 realworld/clickhouse/03_ddl_migrations.sql 47 a948e1bf66be3a30 5a310ad9d7266848
 realworld/clickhouse/04_window_analytics.sql 31 ac14502c2768ab71 1165bc6baa99272f
 realworld/clickhouse/05_dialect_specific.sql 72 c87e41c639c7b05f 51726d9328914fad
-realworld/clickhouse/06_materialized_views.sql 36 48de4705ac1fefdd 4869f81323a251b2
+realworld/clickhouse/06_materialized_views.sql 36 48de4705ac1fefdd a85c76b521c44554
 realworld/clickhouse/07_observability.sql 46 f6a7746e2b781f2c ec1cee60ad80d214
 realworld/clickhouse/08_etl_pipelines.sql 40 bae44325de0eb82e facb5c7cbeecad3b
 realworld/clickhouse/09_deep_nesting.sql 36 be83fdfc3242c823 ae673255b27915ed
@@ -208,7 +208,7 @@ realworld/oracle/02_reporting.sql 37 e76767fc5ea6cb83 9f9b7cde4971d511
 realworld/oracle/03_ddl_migrations.sql 61 553b9aaf3b241b76 =
 realworld/oracle/04_window_analytics.sql 28 47b67e1c92ec92df 614f6c6924c0dbf9
 realworld/oracle/05_dialect_specific.sql 72 1b5dd95b217e4187 99b3f16c24958613
-realworld/oracle/06_etl_merge.sql 38 99d54577ca2a82f3 c998f698ffbcd2f7
+realworld/oracle/06_etl_merge.sql 38 99d54577ca2a82f3 db422c2fd7b6b9a8
 realworld/oracle/07_admin_ops.sql 52 88919f780fa63daf 9bebfbaba21b3223
 realworld/oracle/08_complex_nested.sql 26 5638450328581930 985e28584faac70f
 realworld/oracle/09_plsql_blocks.sql 16 462500593f555530 8f16deaa8b7da7de

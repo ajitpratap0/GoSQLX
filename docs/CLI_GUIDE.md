@@ -847,8 +847,11 @@ output that the target dialect's parser rejects. It cannot know what a
 function name means, so a function that is not in the tables passes through
 unchanged if the target parser accepts a call with that name. For example,
 `DATE_FORMAT` is checked and refused for most targets, but a vendor function
-that the tables do not list is not. Review the output of a migration before
-you run it.
+that the tables do not list is not. Constructs that are valid in both dialects
+but return different results, such as NULL ordering or integer division, are
+copied unchanged: see
+[Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate).
+Review the output of a migration before you run it.
 
 #### Syntax
 
@@ -987,6 +990,9 @@ alone):
   only when the tree proves a string operand (see the table above).
 - `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
   date behaviour that differs by engine is not.
+- Constructs that both dialects accept but evaluate differently (NULL
+  ordering, `LAG`/`LEAD` on ClickHouse, integer division, collation); see
+  [Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate).
 - Placeholder styles other than Oracle `:name` (`$1`, `?`, `@p`) are copied.
 
 A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
@@ -1043,6 +1049,74 @@ reaches the output unchecked: it is refused with the errors listed above.
 
 A SQL Server script with `GO` separators returns an error for any other target
 dialect, because batch scopes and repeat counts cannot be represented there.
+
+#### Semantic differences transpile does not translate
+
+`transpile` maps syntax, not semantics. The constructs below are copied
+unchanged, apart from the syntax rewrites noted, but the engines return
+different results for them. Write the portable form yourself before you
+transpile. Each row was run on PostgreSQL 17, MySQL 8.4, MariaDB 11.8, SQL Server (Azure SQL Edge,
+2019 engine), Oracle 23ai, ClickHouse 26.11 and SQLite 3.54 with default
+server settings.
+
+**`LAG` / `LEAD` past the window edge (ClickHouse).** ClickHouse returns the
+column type's default (`0`, `''`) instead of NULL when the column is not
+`Nullable`. Every other engine returns NULL.
+
+```bash
+gosqlx transpile --from postgres --to clickhouse \
+  "SELECT id, LAG(v) OVER (ORDER BY id) AS prev, LEAD(v) OVER (ORDER BY id) AS nxt FROM t"
+# SELECT id, LAG(v) OVER (ORDER BY id) AS prev, LEAD(v) OVER (ORDER BY id) AS nxt FROM t
+```
+
+| `t(id, v)` = (1, 10), (2, 20), (3, 30), `v INT NOT NULL` | id 1 `prev` | id 3 `nxt` |
+|---|---|---|
+| PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite | NULL | NULL |
+| ClickHouse (`v Int32`) | `0` | `0` |
+| ClickHouse with `LAG(v, 1, NULL)` / `LEAD(v, 1, NULL)` or a `Nullable(Int32)` column | NULL | NULL |
+
+Portable form: pass the default explicitly, `LAG(v, 1, NULL)`. The other
+engines above accept the three-argument form, except MariaDB, which rejects
+the third argument.
+
+**Default NULL ordering.** Without `NULLS FIRST` / `NULLS LAST`, a NULL sorts
+in a different place on each engine:
+
+| Engine | `ORDER BY v` (ASC) | `ORDER BY v DESC` | Accepts `NULLS FIRST` / `NULLS LAST` |
+|---|---|---|---|
+| PostgreSQL, Oracle | NULLs last | NULLs first | Yes |
+| MySQL, MariaDB, SQL Server | NULLs first | NULLs last | No (syntax error) |
+| SQLite | NULLs first | NULLs last | Yes |
+| ClickHouse | NULLs last | NULLs last | Yes |
+
+`ORDER BY v` and `ORDER BY v DESC` are copied as written, so the row order
+changes with the target. An explicit `NULLS FIRST` / `NULLS LAST` is also
+copied unchanged, including to MySQL, MariaDB and SQL Server, which then reject
+the statement. A sort key that puts NULLs where you want them works on all
+seven engines:
+
+```sql
+-- NULLs last, descending, on every engine
+SELECT id, v FROM t ORDER BY CASE WHEN v IS NULL THEN 1 ELSE 0 END, v DESC
+```
+
+**Other differences.** `transpile` copies each example below unchanged, apart
+from the syntax rewrites noted in a row:
+
+| Construct | Results by engine | Portable form |
+|---|---|---|
+| Integer division `7 / 2` | `3`: PostgreSQL, SQL Server, SQLite. `3.5`: MySQL, MariaDB, Oracle, ClickHouse | `7 * 1.0 / 2` gives `3.5` everywhere |
+| Division by zero `1 / 0` | NULL: MySQL, MariaDB, SQLite. Error: PostgreSQL, SQL Server, Oracle. `inf`: ClickHouse | `1 / NULLIF(d, 0)` gives NULL everywhere |
+| `CONCAT('a', NULL)` | `'a'`: PostgreSQL, SQL Server, Oracle, SQLite. NULL: MySQL, MariaDB, ClickHouse | `CONCAT(COALESCE(a, ''), COALESCE(b, ''))` |
+| `'a' \|\| NULL` (written as `CONCAT` for MySQL and MariaDB, as `+` for SQL Server) | NULL on every engine except Oracle, which returns `'a'` | `COALESCE` each operand |
+| Empty string `''` | Oracle stores and compares `''` as NULL: `'' IS NULL` is true and `'' = ''` is not true. Every other engine keeps `''` | Do not use `''` as a value distinct from NULL when Oracle is a target |
+| `'a' = 'A'` | Equal: MySQL, MariaDB, SQL Server (case-insensitive default collations). Different: PostgreSQL, Oracle, SQLite, ClickHouse | `LOWER(a) = LOWER(b)` for a case-insensitive match |
+| `'ABC' LIKE 'a%'` | Match: MySQL, MariaDB, SQL Server, SQLite. No match: PostgreSQL, Oracle, ClickHouse | `LOWER(a) LIKE LOWER(b)`, or `ILIKE`, which `transpile` rewrites to that form for targets without it |
+| `'abc' = 0` | True: MySQL, MariaDB (the string converts to `0`). False: SQLite. Error: PostgreSQL, SQL Server, Oracle, ClickHouse | Compare a string with a string (`code = '0'`) and a number with a number |
+| `CURRENT_DATE + 1` | Next day: PostgreSQL, Oracle, ClickHouse. A number such as `20261214`: MySQL, MariaDB. `2027` (the year plus 1): SQLite. SQL Server rejects the output (`CAST(GETDATE() AS DATE) + 1`, operand type clash) | Use the target's date function (`+ INTERVAL '1' DAY`, `DATE_ADD`, `DATEADD`, `date(d, '+1 day')`) |
+
+The case-sensitivity rows depend on the collation of the database or column;
+the results above are the engines' defaults.
 
 ---
 

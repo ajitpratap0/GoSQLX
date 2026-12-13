@@ -36,6 +36,14 @@
 //     ON DUPLICATE KEY, Oracle ROWNUM, sequences, ...).
 //   - verifyTarget re-parses the rendered SQL with the target dialect's parser.
 //
+// Transpile maps syntax, not semantics. SQL that both dialects accept but
+// evaluate differently is copied unchanged: default NULL ordering, ClickHouse
+// LAG/LEAD returning the type default instead of NULL, integer division,
+// CONCAT with NULL, Oracle's empty string, collation-dependent comparisons and
+// date arithmetic. The differences checked on live engines, with portable
+// forms, are listed in
+// https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-differences-transpile-does-not-translate
+//
 // Example:
 //
 //	result, err := transpiler.Transpile(

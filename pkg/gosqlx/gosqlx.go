@@ -903,7 +903,10 @@ func Fingerprint(sql string, opts ...Option) (string, error) {
 // tables that the target cannot represent returns a
 // *transpiler.UnsupportedConstructError, and the rendered SQL must parse with
 // the target dialect's parser. A function that no table lists is not checked
-// for its meaning, so it can pass through unchanged.
+// for its meaning, so it can pass through unchanged. SQL that both dialects
+// accept but evaluate differently (NULL ordering, ClickHouse LAG/LEAD,
+// integer division) is also copied unchanged; see
+// https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-differences-transpile-does-not-translate
 //
 // Example:
 //

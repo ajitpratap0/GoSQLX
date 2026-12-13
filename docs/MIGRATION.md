@@ -279,6 +279,10 @@ gosqlx transpile --from postgresql --to sqlite "SELECT * FROM users WHERE id = A
 # Error: transpile: rewrite: ARRAY[...] constructor is not supported in sqlite and has no safe equivalent (line 1, column 32)
 ```
 
+SQL that both dialects accept but evaluate differently (NULL ordering,
+ClickHouse `LAG`/`LEAD`, integer division, collation) is copied unchanged; see
+[Semantic differences transpile does not translate](CLI_GUIDE.md#semantic-differences-transpile-does-not-translate).
+
 #### Live schema introspection
 
 ```go

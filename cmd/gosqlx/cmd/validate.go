@@ -15,6 +15,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -22,10 +23,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 var (
@@ -62,8 +60,9 @@ Pipeline/Stdin Examples:
   gosqlx validate < query.sql                     # Input redirection
 
 Procedural code:
-  BEGIN...END blocks, stored routines, triggers and PL/SQL bodies that GoSQLX
-  keeps as verbatim text are accepted, but their syntax is not checked. validate
+  BEGIN...END blocks, stored routines, triggers, PL/SQL bodies and Oracle WITH
+  FUNCTION / WITH PROCEDURE declarations that GoSQLX keeps as verbatim text are
+  accepted, but their syntax is not checked. validate
   still exits 0 and says so, for example:
     Valid SQL (1 statement(s) contain procedural code that was not fully checked: line 1)
   JSON output adds unchecked_statements and SARIF adds a note-level result.
@@ -340,73 +339,64 @@ func validationFailed(err error) error {
 	return err
 }
 
-// validateInlineSQL validates inline SQL passed as a command argument.
-// Uses Validate(), which parses SQL and releases the resulting AST (#274).
+// validateInlineSQL validates inline SQL passed as a command argument. It
+// runs the same checks as a file or stdin (Validator.ValidateInput), so the
+// same text gets the same verdict from every source: input with no statements
+// (";", comments) is valid, and procedural code that was only kept as text is
+// reported. Text output keeps its inline form ("✅ Valid SQL" or
+// "❌ Invalid SQL: <error>").
 func validateInlineSQL(cmd *cobra.Command, sql string) error {
+	if validateOutputFormat == OutputFormatJSON || validateOutputFormat == OutputFormatSARIF {
+		// A machine-readable report needs the full result, not only syntax validity.
+		return validateContent(cmd, inlineDisplayName, []byte(sql))
+	}
 	// A broken configuration file is reported, as for every other input, and
 	// the configured dialect applies unless --dialect is given.
 	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return err
 	}
-	dialect := validateDialect
-	if !cmd.Flags().Changed("dialect") && cfg.Validation.Dialect != "" {
-		d, err := keywords.ResolveDialect(cfg.Validation.Dialect)
-		if err != nil {
-			return fmt.Errorf("validate.dialect: %w", err)
-		}
-		dialect = string(d)
-	}
-	if validateOutputFormat == OutputFormatJSON || validateOutputFormat == OutputFormatSARIF {
-		// A machine-readable report needs the full result, not only syntax validity.
-		return validateContent(cmd, inlineDisplayName, []byte(sql))
-	}
-	if dialect != "" {
-		err = parser.ValidateWithDialect(sql, keywords.SQLDialect(dialect))
-	} else {
-		err = parser.Validate(sql)
-	}
+	opts := ValidatorOptionsFromConfig(cfg, trackChangedFlags(cmd), ValidatorFlags{
+		Quiet:      true, // the inline form is printed below
+		Dialect:    validateDialect,
+		StrictMode: validateStrict,
+		Verbose:    verbose,
+	})
+	d, err := keywords.ResolveDialect(opts.Dialect)
 	if err != nil {
-		if !validateQuiet {
-			fmt.Fprintf(cmd.ErrOrStderr(), "❌ Invalid SQL: %v\n", err)
-		}
-		return validationFailed(fmt.Errorf("validation failed: %w", err))
+		return fmt.Errorf("validate.dialect: %w", err)
 	}
-
-	// The syntax is valid; report procedural code that was only accepted as
-	// verbatim text.
-	unchecked := inlineUnchecked(sql, validateDialect)
-	if validateStrict && len(unchecked) > 0 {
-		err := fmt.Errorf("strict mode: %s: %w", output.UncheckedNote(unchecked), output.ErrUncheckedStrict)
-		if !validateQuiet {
-			fmt.Fprintf(cmd.ErrOrStderr(), "❌ Invalid SQL: %v\n", err)
+	opts.Dialect = string(d)
+	result := NewValidator(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts).ValidateInput(inlineDisplayName, []byte(sql))
+	file := result.Files[0]
+	if !file.Valid {
+		err := file.Error
+		if err == nil {
+			err = fmt.Errorf("invalid SQL")
 		}
-		return validationFailed(fmt.Errorf("validation failed: %w", err))
+		if !validateQuiet {
+			fmt.Fprintf(cmd.ErrOrStderr(), "❌ Invalid SQL: %v\n", inlineError(err))
+		}
+		return validationFailed(fmt.Errorf("validation failed: %w", inlineError(err)))
 	}
 	if !validateQuiet {
-		fmt.Fprintf(cmd.OutOrStdout(), "✅ %s\n", validMessage(unchecked))
+		fmt.Fprintf(cmd.OutOrStdout(), "✅ %s\n", validMessage(file.Unchecked))
 	}
 	return nil
 }
 
-// inlineUnchecked parses sql, which already validated, and lists the
-// statements accepted as verbatim text. A failure to parse again lists none.
-func inlineUnchecked(sql, dialect string) []output.UncheckedStatement {
-	tkz := tokenizer.GetTokenizer()
-	defer tokenizer.PutTokenizer(tkz)
-	if dialect != "" {
-		tkz.SetDialect(keywords.SQLDialect(dialect))
+// inlineError drops the validator's "parsing failed: " or "tokenization
+// failed: " prefix, which inline output never had: the parser's or
+// tokenizer's message (with its position) is the error.
+func inlineError(err error) error {
+	inner := errors.Unwrap(err)
+	if inner == nil {
+		return err
 	}
-	tokens, err := tkz.TokenizeString(sql)
-	if err != nil {
-		return nil
+	if msg := err.Error(); strings.HasPrefix(msg, "parsing failed: ") || strings.HasPrefix(msg, "tokenization failed: ") {
+		return inner
 	}
-	astObj, err := parser.NewParser(parser.WithDialect(dialect)).ParseFromModelTokens(tokens)
-	if err != nil {
-		return nil
-	}
-	defer ast.ReleaseAST(astObj)
-	return uncheckedOf(astObj, 0, 0)
+	return err
 }
 
 func init() {

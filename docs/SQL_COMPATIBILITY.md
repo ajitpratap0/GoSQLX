@@ -609,7 +609,7 @@ procedural leaf) instead of being parsed into an AST:
 |---------|----------------------------------|
 | MySQL, MariaDB | `CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`, `ALTER/DROP EVENT`, `HANDLER`, `XA` |
 | SQL Server | `CREATE PROCEDURE/FUNCTION/TRIGGER`, `IF`, `WHILE`, `DECLARE`, `EXEC` |
-| Oracle | anonymous and `DECLARE` PL/SQL blocks, `CREATE PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]` |
+| Oracle | anonymous and `DECLARE` PL/SQL blocks, `CREATE PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]`, `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query (the query is parsed) |
 | SQLite | `CREATE TRIGGER`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `CREATE VIRTUAL TABLE` |
 | PostgreSQL | `CREATE FUNCTION/PROCEDURE/TRIGGER` and `DO` blocks (including PL/pgSQL) |
 
@@ -866,7 +866,7 @@ gosqlx format --dialect mysql query.sql
 
 #### Oracle
 - CONNECT BY / START WITH / PRIOR parsed (PRIOR is a prefix operator, since v1.16.0)
-- PL/SQL is accepted as verbatim text: anonymous `BEGIN ... END;` and `DECLARE ... BEGIN ... END;` blocks, `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]`. `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed. Still unsupported: parsing or validating anything inside a block (statements, declarations, exception handlers), and keeping the `/` terminator line when formatting
+- PL/SQL is accepted as verbatim text: anonymous `BEGIN ... END;` and `DECLARE ... BEGIN ... END;` blocks, `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]`. `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed; `validate` reports them as not fully checked. Still unsupported: parsing or validating anything inside a block (statements, declarations, exception handlers), and keeping the `/` terminator line when formatting
 - DECODE and NVL are recognized as generic functions only
 - Table functions (`SELECT * FROM TABLE(f(1))`) parse
 

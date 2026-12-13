@@ -90,11 +90,14 @@ func TestDetectAndReadInput(t *testing.T) {
 		}
 	})
 
-	// Test 5: Empty input
+	// Test 5: Empty input is inline SQL with no statements, like an empty
+	// file or stdin (#1051).
 	t.Run("EmptyInput", func(t *testing.T) {
-		_, err := DetectAndReadInput("")
-		if err == nil {
-			t.Error("Expected error for empty input, got success")
+		for _, in := range []string{"", "   "} {
+			res, err := DetectAndReadInput(in)
+			if err != nil || res.Type != InputTypeSQL || strings.TrimSpace(string(res.Content)) != "" {
+				t.Errorf("DetectAndReadInput(%q) = %+v, %v; want empty inline SQL", in, res, err)
+			}
 		}
 	})
 
@@ -136,7 +139,8 @@ func TestLooksLikeSQL(t *testing.T) {
 		{"LeadingComment", "-- c\nSELECT 1", true},
 		{"Filename", "myfile.sql", false},
 		{"Path", "/path/to/file", false},
-		{"Empty", "", false},
+		{"Empty", "", true}, // inline SQL with no statements (#1051)
+		{"Blank", "  ", true},
 	}
 
 	for _, tc := range testCases {

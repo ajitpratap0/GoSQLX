@@ -222,8 +222,9 @@ func formatFromStdin(cmd *cobra.Command) error {
 		return nil
 	}
 
-	// Write formatted output with trailing newline
-	if !strings.HasSuffix(formattedSQL, "\n") {
+	// Write formatted output with a trailing newline; blank input formats to
+	// nothing, as in gosqlx.Format, MCP, WASM and the bindings.
+	if formattedSQL != "" && !strings.HasSuffix(formattedSQL, "\n") {
 		formattedSQL += "\n"
 	}
 	if err := WriteOutput([]byte(formattedSQL), outputFile, cmd.OutOrStdout()); err != nil {
@@ -263,7 +264,7 @@ func formatInlineSQL(cmd *cobra.Command, sql string) error {
 	}
 
 	// Ensure trailing newline
-	if !strings.HasSuffix(formattedSQL, "\n") {
+	if formattedSQL != "" && !strings.HasSuffix(formattedSQL, "\n") {
 		formattedSQL += "\n"
 	}
 

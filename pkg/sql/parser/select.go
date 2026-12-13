@@ -635,14 +635,14 @@ func (p *Parser) pushSelectColumns() error {
 						return p.expectedError("alias name after AS")
 					}
 					alias = p.currentToken.Token.Value
-					aliasQuote = p.currentNameQuote()
+					aliasQuote = p.aliasNameQuote()
 					p.advance()
 				}
 				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
 			} else if p.canBeAlias() && !p.isSelectAliasRefused() {
 				// Implicit alias: SELECT expr name. canBeAlias refuses the
 				// words that end the item or start the next statement.
-				expr = &ast.AliasedExpression{Expr: expr, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote()}
+				expr = &ast.AliasedExpression{Expr: expr, Alias: p.currentToken.Token.Value, AliasQuote: p.aliasNameQuote()}
 				p.advance()
 			} else if p.isStringAlias() {
 				// Implicit string alias (SELECT id 'name'), where AS 'name'

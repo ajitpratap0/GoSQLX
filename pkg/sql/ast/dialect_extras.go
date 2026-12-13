@@ -32,6 +32,14 @@ type LiteralExtras struct {
 	// text is written \' (a doubled '' is two adjacent literals there). Only
 	// meaningful when Type is STRING and RawBackslash is unset.
 	BackslashQuote bool
+	// RawControl is set on a string literal from MySQL or MariaDB that was
+	// written with a real line break inside the quotes. A line break is then
+	// written as the character itself, not as \n or \r: the escape reads back
+	// as two characters under NO_BACKSLASH_ESCAPES, while the raw character
+	// is valid with or without it. Backslashes are still doubled. Only
+	// meaningful when Type is STRING and RawBackslash is false; it is not part
+	// of the JSON form.
+	RawControl bool
 }
 
 // FunctionExtras holds dialect aggregate clauses.
@@ -64,11 +72,12 @@ type BinaryExtras struct {
 	Escape Expression
 }
 
-// rawLiteralExtras and bigQueryLiteralExtras are immutable. Their addresses
-// never escape through an accessor.
+// rawLiteralExtras, bigQueryLiteralExtras and mysqlLiteralExtras are
+// immutable. Their addresses never escape through an accessor.
 var (
 	rawLiteralExtras      = LiteralExtras{RawBackslash: true}
 	bigQueryLiteralExtras = LiteralExtras{BackslashQuote: true}
+	mysqlLiteralExtras    = LiteralExtras{RawControl: true}
 )
 
 // DialectExtras returns a copy of the literal's string metadata. Mutating the
@@ -83,7 +92,7 @@ func (n *LiteralValue) DialectExtras() LiteralExtras {
 // isSharedLiteralExtras reports whether x is one of the immutable shared
 // values.
 func isSharedLiteralExtras(x *LiteralExtras) bool {
-	return x == &rawLiteralExtras || x == &bigQueryLiteralExtras
+	return x == &rawLiteralExtras || x == &bigQueryLiteralExtras || x == &mysqlLiteralExtras
 }
 
 // EnsureExtras returns mutable metadata, allocating it on first use or copying
@@ -99,38 +108,60 @@ func (n *LiteralValue) EnsureExtras() *LiteralExtras {
 	return n.extras
 }
 
-// setFlags stores both escape flags without allocating metadata for a
+// setFlags stores the escape flags without allocating metadata for a
 // prefix-free literal: the result is nil or a shared value whenever it can be.
-func (n *LiteralValue) setFlags(raw, quote bool) {
+func (n *LiteralValue) setFlags(x LiteralExtras) {
 	if n.extras != nil && !isSharedLiteralExtras(n.extras) {
-		n.extras.RawBackslash = raw
-		n.extras.BackslashQuote = quote
+		n.extras.RawBackslash = x.RawBackslash
+		n.extras.BackslashQuote = x.BackslashQuote
+		n.extras.RawControl = x.RawControl
 		return
 	}
-	switch (LiteralExtras{RawBackslash: raw, BackslashQuote: quote}) {
+	switch x {
 	case LiteralExtras{}:
 		n.extras = nil
 	case rawLiteralExtras:
 		n.extras = &rawLiteralExtras
 	case bigQueryLiteralExtras:
 		n.extras = &bigQueryLiteralExtras
+	case mysqlLiteralExtras:
+		n.extras = &mysqlLiteralExtras
 	default:
-		fresh := LiteralExtras{RawBackslash: raw, BackslashQuote: quote}
+		fresh := x
 		n.extras = &fresh
 	}
+}
+
+// escapeFlags returns the literal's escape flags without its prefix.
+func (n *LiteralValue) escapeFlags() LiteralExtras {
+	x := n.DialectExtras()
+	return LiteralExtras{RawBackslash: x.RawBackslash, BackslashQuote: x.BackslashQuote, RawControl: x.RawControl}
 }
 
 // SetRawBackslash records the string escape mode without allocating metadata
 // for a prefix-free literal. Prefixes continue to use private mutable storage.
 func (n *LiteralValue) SetRawBackslash(raw bool) {
-	n.setFlags(raw, n.DialectExtras().BackslashQuote)
+	x := n.escapeFlags()
+	x.RawBackslash = raw
+	n.setFlags(x)
 }
 
 // SetBackslashQuote records that a quote inside the text is written \'
 // (BigQuery) instead of doubled, without allocating metadata for a
 // prefix-free literal.
 func (n *LiteralValue) SetBackslashQuote(on bool) {
-	n.setFlags(n.DialectExtras().RawBackslash, on)
+	x := n.escapeFlags()
+	x.BackslashQuote = on
+	n.setFlags(x)
+}
+
+// SetRawControl records whether line breaks in the literal are written as
+// the characters themselves (see LiteralExtras.RawControl) without
+// allocating metadata for a prefix-free literal.
+func (n *LiteralValue) SetRawControl(on bool) {
+	x := n.escapeFlags()
+	x.RawControl = on
+	n.setFlags(x)
 }
 
 // DialectExtras returns a copy of the optional dialect metadata, or a zero

@@ -178,6 +178,13 @@ func isReservedName(name string, table bool) bool {
 	return false
 }
 
+// IsReservedNameWord reports whether name is one of the words the renderer
+// quotes when a name carries no record of how the source wrote it (see
+// reservedNameWords). A parser uses it to note that a name the source wrote
+// bare is such a word, so the renderer writes it bare again. It does not
+// allocate.
+func IsReservedNameWord(name string) bool { return isReservedName(name, false) }
+
 // nameNeedsQuoting reports whether a single name part must be double-quoted
 // to re-parse as the same name: it contains a character other than a letter,
 // digit or '_' (or, after the first rune, a combining mark or connector

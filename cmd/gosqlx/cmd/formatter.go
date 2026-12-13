@@ -708,8 +708,13 @@ func checkMySQLDoubleQuotes(input, output []models.TokenWithSpan, dialect string
 		}
 		pool[t.Token.Value]--
 	}
-	for v, n := range pool {
-		if n > 0 {
+	// Report the first offending name by its position in the output, so the
+	// message does not depend on map iteration order.
+	for _, t := range output {
+		if t.Token.Quote != '"' {
+			continue
+		}
+		if v := t.Token.Value; pool[v] > 0 {
 			return fmt.Errorf("formatted output writes %q in ANSI double quotes, which %s reads as a string unless ANSI_QUOTES is set (formatter limitation; input left unchanged)", v, dialect)
 		}
 	}
@@ -927,6 +932,9 @@ func FormatterOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool
 // also end without ';', so for SQL Server the bound also counts GO lines and
 // the words a statement can start with (see tsqlStatementBound).
 func checkFormattable(tree *ast.AST, tokens []models.TokenWithSpan, dialect ...string) error {
+	if err := pkgformatter.CheckNameDelimiters(tree); err != nil {
+		return err
+	}
 	for _, stmt := range tree.Statements {
 		if _, ok := stmt.(*ast.UnsupportedStatement); ok {
 			return fmt.Errorf("unsupported statement type: %T (input left unchanged)", stmt)

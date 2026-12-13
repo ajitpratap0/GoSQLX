@@ -137,6 +137,8 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 		writeBigQueryStringLiteral(buf, text)
 	case x.RawBackslash:
 		writeRawStringLiteral(buf, text)
+	case x.RawControl:
+		writeEscapedStringLiteralVariant(buf, text, true, false)
 	default:
 		writeEscapedStringLiteral(buf, text)
 	}
@@ -300,4 +302,44 @@ func writeBigQueryRawString(buf *bytes.Buffer, text string, isBytes bool) {
 		}
 	}
 	buf.WriteByte('\'')
+}
+
+// writeEscapedStringLiteralVariant escapes s like writeEscapedStringLiteral
+// with two dialect variants. keepLines writes line feeds and carriage returns
+// as they are: the backslash escape for them reads back as two characters
+// under MySQL's NO_BACKSLASH_ESCAPES, the raw character is valid in both
+// modes. backslashQuote writes an embedded quote as \' because BigQuery does
+// not read a doubled quote. NUL and Ctrl-Z stay escaped: a raw NUL truncates
+// the statement in C-string APIs and a raw Ctrl-Z ends a file on Windows.
+func writeEscapedStringLiteralVariant(buf *bytes.Buffer, s string, keepLines, backslashQuote bool) {
+	for _, r := range s {
+		switch r {
+		case '\'':
+			if backslashQuote {
+				buf.WriteString(`\'`)
+			} else {
+				buf.WriteString("''")
+			}
+		case '\\':
+			buf.WriteString(`\\`)
+		case '\x00':
+			buf.WriteString(`\0`)
+		case '\x1a':
+			buf.WriteString(`\Z`)
+		case '\n':
+			if keepLines {
+				buf.WriteByte('\n')
+			} else {
+				buf.WriteString(`\n`)
+			}
+		case '\r':
+			if keepLines {
+				buf.WriteByte('\r')
+			} else {
+				buf.WriteString(`\r`)
+			}
+		default:
+			buf.WriteRune(r)
+		}
+	}
 }

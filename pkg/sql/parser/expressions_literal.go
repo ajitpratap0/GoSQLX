@@ -330,6 +330,13 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			identQuotes = p.appendNamePartQuoted(0, identQuote)
 		}
 		p.advance()
+		if identQuote == '"' && !p.isType(models.TokenTypePeriod) && !p.isType(models.TokenTypeLParen) && p.doubleQuoteMayBeString() {
+			// "gold" alone, as a value: in these dialects a double-quoted token
+			// is a string unless a column of that name exists (SQLite) or
+			// ANSI_QUOTES is set (MySQL), so writing it bare would turn the
+			// string into a column reference.
+			identQuotes = identQuotes.WithPart(0).WithStyle('"')
+		}
 
 		// BigQuery typed struct constructor: STRUCT<x INT64>(1).
 		if p.isType(models.TokenTypeLt) && p.isBigQueryStruct(identName) {
@@ -389,7 +396,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 				ident.Table = ident.Name
 				ident.Name = "*"
 				ident.Quoted = false
-				ident.Quotes = ident.Quotes.AppendPart(false)
+				ident.Quotes = p.appendBarePart(ident.Quotes)
 				p.advance()
 			} else if p.isQualifiedNamePart() {
 				// Handle table.column (qualified identifier).
@@ -729,7 +736,7 @@ func (p *Parser) parseMultiPartColumnRef(ident *ast.Identifier) error {
 		case p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul):
 			parts[n] = "*"
 			lastQuoted = false
-			ident.Quotes = ident.Quotes.AppendPart(false)
+			ident.Quotes = p.appendBarePart(ident.Quotes)
 			n++
 			p.advance()
 			if p.isType(models.TokenTypePeriod) {

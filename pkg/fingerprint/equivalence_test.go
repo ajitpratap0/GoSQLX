@@ -879,7 +879,11 @@ var formatDifferenceCounts = map[string]int{
 	// functions in FROM, <-> with no dialect), so more corpus statements
 	// fingerprint instead of erroring, and more cast mismatches surface.
 	"cast": 38, "reorder": 6, "paren": 4, "reorder+paren": 1,
-	"keyword-name": 7, "legacy-lossy": 1, "split": 4,
+	// keyword-name 7 -> 0: a keyword written bare as an alias (AS next,
+	// AS share) is now formatted bare instead of quoted, so formatting no
+	// longer changes the normal form of those statements. Normalize of the
+	// original SQL is unchanged (see the fingerprint golden).
+	"keyword-name": 0, "legacy-lossy": 1, "split": 4,
 	"ident-case": formatIdentCaseCount, "unclassified": 0,
 }
 

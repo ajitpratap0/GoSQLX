@@ -29,9 +29,7 @@ import (
 // formatted output does not yet round-trip because of a pkg/formatter or SQL()
 // rendering gap. For these the CLI must refuse to format (return an error)
 // rather than emit changed SQL; once the gap is fixed they simply pass.
-var corpusFormatKnownGaps = map[string]string{
-	"realworld/mysql/05_dialect_specific.sql": `the MySQL double-quoted string "dq" is rendered without its quotes, so the CLI refuses the file rather than emit SQL that reads as a column`,
-}
+var corpusFormatKnownGaps = map[string]string{}
 
 // corpusDialect maps a testdata path to the dialect its SQL is written in.
 func corpusDialect(rel string) string {

@@ -167,6 +167,8 @@ func (p *Parser) Reset() {
 	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
+	p.hasLostDelimiter = false
+	p.stableNames = false
 	p.currentToken = &p.eof
 	p.depth = 0
 	p.ctx = nil
@@ -307,6 +309,18 @@ func WithDialect(newDialect string) ParserOption {
 	}
 }
 
+// WithStableNameMarks makes the parser record how names were delimited with
+// the rules of the releases before the formatter learned the engines' own
+// reserved words: no delimiters kept for engine-reserved words, no bare mark
+// on keyword aliases, no quotes on a lone double-quoted value, no whole-path
+// BigQuery names. Normalize and Fingerprint use it, because stored
+// fingerprints must stay byte-identical; do not use it for formatting.
+func WithStableNameMarks() ParserOption {
+	return func(p *Parser) {
+		p.stableNames = true
+	}
+}
+
 // WithPipesAsConcat mirrors the MySQL / MariaDB PIPES_AS_CONCAT SQL mode:
 // || is parsed as string concatenation instead of logical OR.
 //
@@ -434,6 +448,13 @@ type Parser struct {
 	// bigQueryStrings is set for the BigQuery dialect, whose string literals
 	// are written back with \' for a quote.
 	bigQueryStrings bool
+	// lostDelimiter is the first position noted by noteLostDelimiter for the
+	// tree being built; the tree takes it over when parsing ends.
+	lostDelimiter    models.Location
+	hasLostDelimiter bool
+	// stableNames selects the name-mark rules fingerprints were stored with
+	// (see WithStableNameMarks).
+	stableNames bool
 	// implicitEnd is one more than the token index at which a T-SQL utility
 	// statement ended without a ';' because the next statement began there
 	// (0: none). See utility_implicit_end.go.
@@ -518,6 +539,7 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
+	p.hasLostDelimiter = false
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {
@@ -570,6 +592,9 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 	if result.ExecuteSlash != nil {
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
+	}
+	if p.hasLostDelimiter {
+		result.NoteLostNameDelimiter(p.lostDelimiter)
 	}
 	astrelease.MarkParserBuilt(result, p.pooledDraws)
 	return result, nil
@@ -757,6 +782,7 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
+	p.hasLostDelimiter = false
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {
@@ -812,6 +838,9 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 	if result.ExecuteSlash != nil {
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
+	}
+	if p.hasLostDelimiter {
+		result.NoteLostNameDelimiter(p.lostDelimiter)
 	}
 	astrelease.MarkParserBuilt(result, p.pooledDraws)
 	return result, nil

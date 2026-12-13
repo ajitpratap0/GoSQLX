@@ -57,6 +57,9 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 			return
 		}
 		retargetPrefix(lit, target)
+		if target != dialect.MySQL && target != dialect.MariaDB {
+			lit.SetRawControl(false)
+		}
 		lit.SetBackslashQuote(target == dialect.BigQuery)
 		if lit.DialectExtras().Prefix == "E" || lit.DialectExtras().Prefix == "e" {
 			// A kept E'..' is always written with escapes.
@@ -93,7 +96,7 @@ func unrepresentable(lit *ast.LiteralValue, esc dialect.StringEscape, text strin
 		return 0, hasNUL
 	case esc == dialect.StringEscapeMySQL:
 		return 0, false
-	case esc == dialect.StringEscapeLenient:
+	case esc == dialect.StringEscapeLenient, esc == dialect.StringEscapeBigQuery:
 		return 0x1a, hasSUB
 	case hasNUL:
 		return 0, true

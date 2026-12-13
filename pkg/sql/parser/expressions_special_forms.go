@@ -453,8 +453,9 @@ func (p *Parser) parseSeparatorLiteral() (*ast.LiteralValue, error) {
 	if !p.isStringLiteral() {
 		return nil, p.expectedError("string literal after SEPARATOR")
 	}
-	lit := p.newStringLiteral(p.currentToken.Token.Value)
+	text := p.currentToken.Token.Value
 	p.advance()
+	lit := p.newStringLiteral(text)
 	return lit, nil
 }
 

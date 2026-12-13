@@ -35,7 +35,13 @@ import (
 // ast.DelimitedNameMustStayQuoted, plus any word the tokenizer reads as a
 // keyword when bare.
 func (p *Parser) delimitedNameMustStayQuoted(name string, quote rune) bool {
-	return quote != 0 && namequote.MustStayQuoted(name, keywords.SQLDialect(p.dialect))
+	if quote == 0 {
+		return false
+	}
+	if p.stableNames {
+		return namequote.MustStayQuoted(name, keywords.SQLDialect(p.dialect))
+	}
+	return namequote.MustStayQuotedForEngine(name, keywords.SQLDialect(p.dialect))
 }
 
 // isOracleBareHashName reports whether the current token is a bare Oracle
@@ -50,6 +56,19 @@ func (p *Parser) isOracleBareHashName() bool {
 // identifier that must stay delimited (see delimitedNameMustStayQuoted).
 func (p *Parser) currentNameQuote() ast.NameQuote {
 	return p.appendNamePart(0)
+}
+
+// aliasNameQuote is currentNameQuote for a select-item alias. An alias that
+// is a reserved word and was written bare (AS share) is marked as written
+// bare, so the formatter writes it bare again instead of quoting it with
+// delimiters the dialect reads differently (ANSI quotes are a string in MySQL
+// and a different, lower-case name in Snowflake).
+func (p *Parser) aliasNameQuote() ast.NameQuote {
+	q := p.currentNameQuote()
+	if !p.stableNames && q == 0 && p.currentIdentQuote() == 0 && ast.IsReservedNameWord(p.currentToken.Token.Value) {
+		q = q.WithBareHash(true)
+	}
+	return q
 }
 
 // appendNamePart returns q extended by the current token as the next part of
@@ -70,6 +89,9 @@ func (p *Parser) nameQuoteRelevant(quote rune) bool {
 // appendNamePartQuoted is appendNamePart for a caller that already has the
 // current token's delimiter (p.currentIdentQuote()).
 func (p *Parser) appendNamePartQuoted(q ast.NameQuote, quote rune) ast.NameQuote {
+	if q.DropsOnAppend() {
+		p.noteLostDelimiter()
+	}
 	if quote == 0 {
 		q = q.AppendPart(false)
 		if p.isOracleBareHashName() {
@@ -113,13 +135,27 @@ func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQu
 		return "", 0, p.expectedError("identifier")
 	}
 	first := p.currentToken.Token.Value
+	start := p.currentLocation()
 	var q ast.NameQuote
-	if quote := p.currentIdentQuote(); p.nameQuoteRelevant(quote) {
-		q = p.appendNamePartQuoted(0, quote)
+	firstQuote := p.currentIdentQuote()
+	if p.nameQuoteRelevant(firstQuote) {
+		q = p.appendNamePartQuoted(0, firstQuote)
 	}
 	p.advance()
 	if !p.isType(models.TokenTypePeriod) {
+		if !p.stableNames && q.Part(0) && strings.IndexByte(first, '.') >= 0 {
+			if strings.Count(first, ".") > ast.MaxWholeDots {
+				p.noteLostDelimiterAt(start) // too many dots to mark as one token
+			} else {
+				q = q.WithWhole() // `project.dataset.table`: one delimited token
+			}
+		}
 		return first, q, nil // a one-part name
+	}
+	if firstQuote != 0 && strings.IndexByte(first, '.') >= 0 {
+		// `a.b`.c: the dot inside a delimited part cannot be told from the
+		// dots between parts once the name is joined into one string.
+		p.noteLostDelimiterAt(start)
 	}
 	var parts [maxQualifiedNameParts]string
 	parts[0] = first
@@ -131,7 +167,7 @@ func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQu
 		if p.isEmptyNamePart() && n < maxQualifiedNameParts {
 			// SQL Server db..t: the default schema, written as an empty part.
 			if q != 0 {
-				q = q.AppendPart(false)
+				q = p.appendBarePart(q)
 			}
 			n++
 			continue
@@ -147,6 +183,9 @@ func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQu
 			return "", 0, p.expectedError("identifier after .")
 		}
 		parts[n] = p.currentToken.Token.Value
+		if quote := p.currentIdentQuote(); quote != 0 && strings.IndexByte(parts[n], '.') >= 0 {
+			p.noteLostDelimiterAt(start) // see above: a dot inside a delimited part
+		}
 		if quote := p.currentIdentQuote(); q != 0 || p.nameQuoteRelevant(quote) {
 			q = p.appendNamePartQuoted(q, quote)
 		}
@@ -158,6 +197,28 @@ func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQu
 		return parts[0], q, nil
 	}
 	return strings.Join(parts[:n], "."), q, nil
+}
+
+// appendBarePart is q.AppendPart(false) for a part that is not delimited (an
+// empty part or a trailing *), noting a delimiter the capacity cannot keep.
+func (p *Parser) appendBarePart(q ast.NameQuote) ast.NameQuote {
+	if q.DropsOnAppend() {
+		p.noteLostDelimiter()
+	}
+	return q.AppendPart(false)
+}
+
+// noteLostDelimiter records that the name being parsed has a delimited first
+// part whose delimiters cannot be kept (see ast.AST.NoteLostNameDelimiter).
+func (p *Parser) noteLostDelimiter() {
+	p.noteLostDelimiterAt(p.currentLocation())
+}
+
+// noteLostDelimiterAt is noteLostDelimiter for a name that starts at loc.
+func (p *Parser) noteLostDelimiterAt(loc models.Location) {
+	if !p.hasLostDelimiter {
+		p.lostDelimiter, p.hasLostDelimiter = loc, true
+	}
 }
 
 // nameQuoteList returns qs with q appended at index i, allocating the slice
@@ -224,4 +285,19 @@ func (p *Parser) recordUnicodeIdentifiers(tree *ast.AST, start, end int) {
 		tree.UnicodeIdentifiers = make(map[int][]ast.UnicodeIdentifierSpelling)
 	}
 	tree.UnicodeIdentifiers[len(tree.Statements)-1] = names
+}
+
+// doubleQuoteMayBeString reports whether the dialect can read a lone
+// double-quoted token as a string literal: MySQL and MariaDB (unless
+// ANSI_QUOTES is set), SQLite (its double-quoted string fallback) and
+// BigQuery. The formatter keeps the quotes of such a token.
+func (p *Parser) doubleQuoteMayBeString() bool {
+	if p.stableNames {
+		return false
+	}
+	switch keywords.SQLDialect(p.dialect) {
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLite, keywords.DialectBigQuery:
+		return true
+	}
+	return false
 }

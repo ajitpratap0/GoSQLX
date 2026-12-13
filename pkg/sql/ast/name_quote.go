@@ -34,9 +34,17 @@ import (
 //     for parts that need delimiters because of their content (a space, a
 //     reserved word), so a MySQL `exists` alias is written back with
 //     backticks rather than in double quotes, which MySQL reads as a string.
-//   - BareHash: the name was written bare in Oracle, where '#' may appear in
-//     an identifier after its first character (s.serial#). Such a part is
-//     written bare again; delimiting it would make it case-sensitive.
+//   - BareHash: the name was written bare in the source although a bare
+//     rendering would normally be refused: in Oracle, where '#' may appear in
+//     an identifier after its first character (s.serial#), or where a word
+//     from the reserved-name list was accepted bare as an alias (AS share in
+//     MySQL or Snowflake). Such a part is written bare again; delimiting it
+//     would make it case-sensitive or, in MySQL, turn it into a string.
+//   - Whole: the name is one delimited token whose text contains dots
+//     (BigQuery `project.dataset.table`). It is written back as that single
+//     token instead of being split into dotted parts. It shares the mark of
+//     the fifth part, which only a name of five parts has, so it is valid for
+//     a token with at most MaxWholeDots dots.
 //
 // The zero value means "nothing recorded": names are then quoted only when
 // their content requires it, in ANSI double quotes. Parts that were
@@ -103,6 +111,35 @@ func (q NameQuote) AppendPart(keep bool) NameQuote {
 	return q&^nameQuotePartsMask | parts
 }
 
+// DropsOnAppend reports whether appending one more part to q pushes the
+// first recorded part out of the mark capacity, so that its delimiters can no
+// longer be preserved (a sixth part, or a whole-path mark followed by more
+// parts). The parser records the position (AST.NoteLostNameDelimiter) and the
+// formatter refuses such input rather than write the name without them.
+func (q NameQuote) DropsOnAppend() bool { return q.Part(nameQuoteMaxParts - 1) }
+
+// MaxWholeDots is the most dots a single delimited token can contain and
+// still be recorded as a whole path (see WithWhole).
+const MaxWholeDots = nameQuoteMaxParts - 2
+
+// Whole reports whether the mark that WithWhole sets is present. The mark is
+// the one of the fifth part of a dotted name, which a name of fewer than five
+// parts never carries, so a renderer must read it as a whole-path mark only
+// for a name whose text has fewer than five parts (see WholeFor).
+func (q NameQuote) Whole() bool { return q.Part(nameQuoteMaxParts - 1) }
+
+// WholeFor reports whether q marks name, which has dots in its text, as one
+// delimited token (BigQuery `project.dataset.table`) rather than as dotted
+// parts.
+func (q NameQuote) WholeFor(name string) bool {
+	return q.Whole() && q.Part(0) && countNameParts(name) < nameQuoteMaxParts
+}
+
+// WithWhole returns q marked as a single delimited token containing dots. It
+// is only valid for a token with at most MaxWholeDots dots; a caller must not
+// use it for a longer one.
+func (q NameQuote) WithWhole() NameQuote { return q | 1<<(nameQuoteMaxParts-1) }
+
 // WithParts returns q with the part marks of other added; the style of
 // other is used when q records none.
 func (q NameQuote) WithParts(other NameQuote) NameQuote {
@@ -149,8 +186,9 @@ func (q NameQuote) WithDefaultStyle(style rune) NameQuote {
 	return q.WithStyle(style)
 }
 
-// BareHash reports whether the name was written bare in Oracle and may
-// contain '#' after its first character (see NameQuote).
+// BareHash reports whether the name was written bare in the source: an
+// Oracle name that may contain '#' after its first character, or a reserved
+// word accepted bare as an alias (see NameQuote).
 func (q NameQuote) BareHash() bool { return q&nameQuoteBareHash != 0 }
 
 // WithBareHash returns q with the BareHash mark set to on.
@@ -240,8 +278,13 @@ func partDelimited(part string, keep, need bool, q NameQuote) bool {
 	if keep {
 		return true
 	}
-	if need && q.BareHash() && strings.IndexByte(part, '#') > 0 && isOracleBareName(part) && !isReservedName(part, true) {
-		return false
+	if need && q.BareHash() {
+		if isBareNameChars(part, false) {
+			return false // only a reserved word, which the source wrote bare
+		}
+		if strings.IndexByte(part, '#') > 0 && isOracleBareName(part) && !isReservedName(part, true) {
+			return false
+		}
 	}
 	return need
 }
@@ -319,6 +362,10 @@ func writeQualifiedNameQ(buf *bytes.Buffer, name string, q NameQuote) {
 		return
 	}
 	style := q.Style()
+	if q.WholeFor(name) {
+		writeDelimitedIdentifier(buf, name, style)
+		return
+	}
 	idx := countNameParts(name) - 1
 	for {
 		dot := strings.IndexByte(name, '.')

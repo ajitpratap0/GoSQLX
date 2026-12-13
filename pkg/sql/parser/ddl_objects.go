@@ -22,6 +22,7 @@ package parser
 
 import (
 	"fmt"
+	"math/bits"
 	"slices"
 	"strings"
 
@@ -175,7 +176,7 @@ func (p *Parser) createVerbatimKind() string {
 		if createModifierWords[w] {
 			continue
 		}
-		if !verbatimCreateKinds[w] {
+		if !verbatimCreateKinds[w] || !p.verbatimKindAllowed(i) {
 			return ""
 		}
 		kind := w
@@ -185,6 +186,17 @@ func (p *Parser) createVerbatimKind() string {
 		return "CREATE " + kind
 	}
 	return ""
+}
+
+// verbatimKindAllowed reports whether the verbatim object kind at token
+// offset i is accepted by the parser's dialect. Snowflake's STORAGE,
+// NOTIFICATION and API kinds exist only as ... INTEGRATION.
+func (p *Parser) verbatimKindAllowed(i int) bool {
+	switch p.wordAt(i) {
+	case "STORAGE", "NOTIFICATION", "API":
+		return p.wordAt(i+1) == "INTEGRATION" && p.alterDialect(dialectSnowflake)
+	}
+	return true
 }
 
 // isCreateOptionFollower reports whether w may follow the value of a MySQL
@@ -259,6 +271,9 @@ func (p *Parser) dropVerbatimKind() string {
 		return ""
 	}
 	if w == "SEQUENCE" && (p.isMariaDB() || p.dialect == string(keywords.DialectMySQL)) {
+		return ""
+	}
+	if verbatimCreateKinds[w] && !p.verbatimKindAllowed(0) {
 		return ""
 	}
 	if !verbatimCreateKinds[w] {
@@ -442,20 +457,101 @@ var (
 		optionSpec{[]string{"FILESTREAM_ON"}, optName}, optionSpec{[]string{"ON"}, optName})
 )
 
+// optionSpecDialects lists the table and index options that only some
+// dialects accept, keyed by their words. An option missing here is accepted
+// in every dialect. A parser without a dialect (or with "generic") accepts
+// all of them.
+var optionSpecDialects = map[string]alterDialects{
+	// Oracle physical attributes and table properties.
+	"COMPRESS FOR":                  dialectOracle,
+	"COMPRESS BASIC":                dialectOracle,
+	"ROW STORE COMPRESS":            dialectOracle,
+	"COLUMN STORE COMPRESS":         dialectOracle,
+	"STORAGE":                       dialectOracle,
+	"ORGANIZATION EXTERNAL":         dialectOracle,
+	"REJECT LIMIT":                  dialectOracle,
+	"LOB":                           dialectOracle,
+	"CACHE":                         dialectOracle,
+	"READ ONLY":                     dialectOracle,
+	"READ WRITE":                    dialectOracle,
+	"ON COMMIT DROP DEFINITION":     dialectOracle,
+	"ON COMMIT PRESERVE DEFINITION": dialectOracle,
+	// MariaDB InnoDB page compression.
+	"PAGE_COMPRESSED":        dialectMariaDB,
+	"PAGE_COMPRESSION_LEVEL": dialectMariaDB,
+	// Redshift distribution, sort key and backup attributes.
+	"DISTSTYLE":           dialectRedshift,
+	"DISTKEY":             dialectRedshift,
+	"COMPOUND SORTKEY":    dialectRedshift,
+	"INTERLEAVED SORTKEY": dialectRedshift,
+	"SORTKEY AUTO":        dialectRedshift,
+	"SORTKEY":             dialectRedshift,
+	"BACKUP":              dialectRedshift,
+	"ENCODE AUTO":         dialectRedshift,
+	// MariaDB ignored indexes.
+	"IGNORED":     dialectMariaDB,
+	"NOT IGNORED": dialectMariaDB,
+}
+
+// specDialectSlots is the number of dialect slots of the per-dialect option
+// spec tables: one per dialect bit of alterDialects and one for a parser
+// without a dialect.
+const specDialectSlots = 11
+
+// specSlot returns the slot of mask in the per-dialect option spec tables.
+func specSlot(mask alterDialects) int {
+	if mask == dialectAll || mask == 0 {
+		return specDialectSlots - 1
+	}
+	return bits.TrailingZeros16(uint16(mask))
+}
+
+// filterOptionSpecs returns the specs of all that the dialect set mask
+// accepts, in their order.
+func filterOptionSpecs(all []optionSpec, mask alterDialects) []optionSpec {
+	out := make([]optionSpec, 0, len(all))
+	for _, s := range all {
+		if d, ok := optionSpecDialects[strings.Join(s.words, " ")]; ok && d&mask == 0 {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// The option specs for each dialect slot, built once: [slot][0] without and
+// [slot][1] with the SQL Server storage clauses.
+var tableSpecsBySlot, indexSpecsBySlot = func() (t, i [specDialectSlots][2][]optionSpec) {
+	for slot := range specDialectSlots {
+		mask := dialectAll
+		if slot < specDialectSlots-1 {
+			mask = alterDialects(1) << slot
+		}
+		t[slot][0] = filterOptionSpecs(tableOptionSpecs, mask)
+		t[slot][1] = filterOptionSpecs(tsqlTableOptionSpecs, mask)
+		i[slot][0] = filterOptionSpecs(indexOptionSpecs, mask)
+		i[slot][1] = filterOptionSpecs(tsqlIndexOptionSpecs, mask)
+	}
+	return t, i
+}()
+
+// tsqlSpecs returns 1 when the SQL Server storage clauses (ON filegroup,
+// TEXTIMAGE_ON, FILESTREAM_ON) apply to the parser's dialect, else 0.
+func (p *Parser) tsqlSpecs() int {
+	if p.dialectAllows(dialect.SQLServer) {
+		return 1
+	}
+	return 0
+}
+
 // tableSpecs returns the CREATE TABLE option specs for the parser's dialect.
 func (p *Parser) tableSpecs() []optionSpec {
-	if p.dialectAllows(dialect.SQLServer) {
-		return tsqlTableOptionSpecs
-	}
-	return tableOptionSpecs
+	return tableSpecsBySlot[specSlot(p.alterMask())][p.tsqlSpecs()]
 }
 
 // indexSpecs returns the CREATE INDEX option specs for the parser's dialect.
 func (p *Parser) indexSpecs() []optionSpec {
-	if p.dialectAllows(dialect.SQLServer) {
-		return tsqlIndexOptionSpecs
-	}
-	return indexOptionSpecs
+	return indexSpecsBySlot[specSlot(p.alterMask())][p.tsqlSpecs()]
 }
 
 // matchOptionSpec returns the spec whose words start at the current token.
@@ -843,7 +939,8 @@ func (p *Parser) parseOptionList() ([]ast.OptionParam, error) {
 		param := ast.OptionParam{Name: strings.Join(words, " ")}
 		if p.isType(models.TokenTypeEq) {
 			p.advance()
-			if (p.isIdentifier() || p.isWordToken()) && p.peekToken().Token.Type == models.TokenTypeLParen {
+			if (p.isIdentifier() || p.isWordToken()) && p.peekToken().Token.Type == models.TokenTypeLParen &&
+				p.alterDialect(dialectSQLServer) {
 				// ON (HISTORY_TABLE = dbo.h): a word with an argument list.
 				param.HasValue, param.Value = true, p.currentToken.Token.Value
 				p.advance()

@@ -174,7 +174,8 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 		return explain, nil
 	}
 
-	if keyword != "ANALYZE" && p.utilityWord(p.currentPos) == "FOR" && p.utilityWord(p.currentPos+1) == "CONNECTION" {
+	if keyword != "ANALYZE" && p.utilityWord(p.currentPos) == "FOR" && p.utilityWord(p.currentPos+1) == "CONNECTION" &&
+		p.alterDialect(dialectMySQLFamily) {
 		// MySQL: EXPLAIN [FORMAT = fmt] FOR CONNECTION connection_id.
 		return p.parseExplainForConnection()
 	}

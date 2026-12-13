@@ -368,7 +368,10 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 			p.advance() // Consume ON
 			p.advance() // Consume UPDATE
 			r.OnUpdate = p.parseReferentialAction()
-		case p.isUnquotedWord("MATCH") && p.peekAt(1).Token.Quote == 0 && isBareWordValue(p.peekAt(1).Token.Value):
+		case p.isUnquotedWord("MATCH") && p.peekAt(1).Token.Quote == 0 && isBareWordValue(p.peekAt(1).Token.Value) &&
+			p.alterDialect(dialectPostgres, dialectMySQLFamily, dialectSQLite, dialectSnowflake):
+			// MATCH FULL | PARTIAL | SIMPLE: Oracle, SQL Server, Redshift,
+			// BigQuery and ClickHouse have no MATCH clause.
 			if r.Match != "" {
 				return p.duplicateClauseError("MATCH")
 			}

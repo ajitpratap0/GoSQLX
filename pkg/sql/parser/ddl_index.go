@@ -185,6 +185,10 @@ func (p *Parser) parseIndexOptions(stmt *ast.CreateIndexStatement, opts []ast.Ta
 		if stmt.Partitioning != nil || len(stmt.PartitionDefs) > 0 || len(opts) == 0 {
 			return opts, nil
 		}
+		if !p.alterDialect(dialectOracle) {
+			// The partitioning clause of LOCAL / GLOBAL is Oracle's.
+			return opts, nil
+		}
 		switch last := opts[len(opts)-1]; {
 		case last.Name == "LOCAL" && p.isType(models.TokenTypeLParen) && p.wordAt(1) == "PARTITION" ||
 			last.Name == "GLOBAL" && p.isType(models.TokenTypePartition) && p.wordAt(1) == "BY":

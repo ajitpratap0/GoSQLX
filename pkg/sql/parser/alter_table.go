@@ -441,9 +441,11 @@ func (p *Parser) clusteringWordAt() int {
 func (p *Parser) alterConstraintSuffixStarts() bool {
 	switch p.utilityWord(p.currentPos) {
 	case "NOT", "DEFERRABLE", "INITIALLY", "ENFORCED", "NOENFORCED", "ENABLE", "DISABLE", "VALIDATE",
-		"NOVALIDATE", "RELY", "NORELY", "USING", "WITH", "ON", "INVISIBLE", "VISIBLE", "COMMENT",
-		"NO", "INCLUDE":
+		"NOVALIDATE", "RELY", "NORELY", "USING", "WITH", "ON", "INVISIBLE", "VISIBLE", "COMMENT":
 		return true
+	case "NO", "INCLUDE":
+		// PostgreSQL: CHECK (...) NO INHERIT, PRIMARY KEY (...) INCLUDE (...).
+		return p.alterDialect(dialectPostgres)
 	}
 	return p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing) || p.isType(models.TokenTypeNot)
 }
@@ -824,7 +826,8 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 			return false, err
 		}
 		op.DataType = typeName
-		if p.isType(models.TokenTypeCollate) {
+		// PostgreSQL: ALTER COLUMN c TYPE t COLLATE name.
+		if p.isType(models.TokenTypeCollate) && p.alterDialect(dialectPostgres) {
 			p.advance()
 			collate, quote, err := p.parseQualifiedNameQuoted()
 			if err != nil {

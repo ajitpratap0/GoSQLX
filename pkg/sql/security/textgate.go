@@ -23,7 +23,9 @@ import "strings"
 // interpretation, because it looks at the raw bytes whether or not they end
 // up inside a string or comment:
 //
-//   - stacked statements need ";" or a SQL*Plus "/" on its own line;
+//   - stacked statements need a SQL*Plus "/" on its own line or a ";"
+//     followed by a word that can begin a reportable statement
+//     (stackedMayMatch);
 //   - comment findings need "--", "/*" or "#";
 //   - UNION findings need "union";
 //   - an OR-connected tautology needs the word OR or "||";
@@ -35,7 +37,10 @@ import "strings"
 //
 // A backslash changes how strings end, so it also runs the analysis.
 var (
-	gateAlways = compiledPattern{cnf: [][]string{{";", "--", "/*", "#", "\\", "union", "||"}}}
+	gateAlways = compiledPattern{cnf: [][]string{{"--", "/*", "#", "\\", "union", "||"}}}
+	gateSemi   = compiledPattern{cnf: [][]string{{";"}}}
+	// gateSelect: a stacked SELECT is only reported for these words.
+	gateSelect = compiledPattern{cnf: [][]string{{"system$", "outfile", "dumpfile"}}}
 	gateOr     = compiledPattern{cnf: [][]string{{"or"}}}
 	gateFilter = compiledPattern{cnf: [][]string{{"where", "having", "qualify", "prewhere"}}}
 	gateSlash  = compiledPattern{cnf: [][]string{{"/"}}}
@@ -44,7 +49,7 @@ var (
 
 // gatePatterns are the gate literals added to the prefilter matcher.
 func gatePatterns() []*compiledPattern {
-	return []*compiledPattern{&gateAlways, &gateOr, &gateFilter, &gateSlash, &gateParen}
+	return []*compiledPattern{&gateAlways, &gateSemi, &gateSelect, &gateOr, &gateFilter, &gateSlash, &gateParen}
 }
 
 // callNames holds every function name findFunctions reacts to.
@@ -67,6 +72,9 @@ var callNames = func() map[string]bool {
 // possible.
 func needsTextAnalysis(sql string, present litSet) bool {
 	if gateAlways.filter.pass(present) {
+		return true
+	}
+	if gateSemi.filter.pass(present) && stackedMayMatch(sql, gateSelect.filter.pass(present)) {
 		return true
 	}
 	if gateSlash.filter.pass(present) && strings.ContainsAny(sql, "\r\n") {
@@ -282,5 +290,72 @@ func callMayBeListed(sql string) bool {
 			}
 		}
 		i = k + 1
+	}
+}
+
+// stackedStarters holds every word that can begin a statement findStacked
+// reports (stackedCritical), or that changes where the next statement begins
+// (DELIMITER). SELECT is handled by stackedMayMatch.
+var stackedStarters = func() map[string]bool {
+	m := make(map[string]bool, len(criticalVerbs)+6)
+	for k := range criticalVerbs {
+		m[k] = true
+	}
+	for _, k := range [...]string{"create", "set", "begin", "declare", "with", "delimiter"} {
+		m[k] = true
+	}
+	return m
+}()
+
+// stackedMayMatch reports whether some ";" in sql may be followed by a
+// statement that findStacked reports. The gate only calls it when sql has no
+// comment and no backslash (gateAlways runs the analysis otherwise), so under
+// every lexing the token after a ";" token starts at the next non-space byte.
+// It returns false only when each ";" is followed by the end of the text, a
+// byte that cannot begin a word token, or an ASCII word that cannot begin a
+// reported statement. A stacked SELECT is reported only for a system$ call or
+// INTO OUTFILE/DUMPFILE, so it counts only when selectRisk is set: the text
+// spells one of those words (the literal matcher also folds U+017F and U+212A,
+// which only widens the check).
+func stackedMayMatch(sql string, selectRisk bool) bool {
+	for i := 0; ; {
+		k := strings.IndexByte(sql[i:], ';')
+		if k < 0 {
+			return false
+		}
+		j := i + k + 1
+		for j < len(sql) && isSpaceByte(sql[j]) {
+			j++
+		}
+		if j >= len(sql) {
+			return false
+		}
+		i = j
+		switch c := sql[j]; {
+		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_':
+			e, hi := j+1, byte(0)
+			for e < len(sql) && wordPart(sql[e]) {
+				hi |= sql[e]
+				e++
+			}
+			w := sql[j:e]
+			i = e
+			if hi >= 0x80 {
+				return true // non-ASCII: may fold to a starter
+			}
+			if equalFoldLower(w, "select") {
+				if selectRisk {
+					return true
+				}
+				continue
+			}
+			if ok, _ := lookupFold(stackedStarters, w); ok {
+				return true
+			}
+		case digit(c) || strings.IndexByte("();,=<>+*%.'", c) >= 0:
+			// Not a word token.
+		default:
+			return true // a quoted name, variable, sigil or non-ASCII byte
+		}
 	}
 }

@@ -22,9 +22,15 @@ type litMatcher struct {
 	nclass int
 	next   []uint16 // state*nclass + class -> state
 	hasOut []bool
-	out    []litSet
-	lits   []string
+	// trans is next premultiplied for scan: the target state times nclass,
+	// with transOut set when the target has outputs.
+	trans []uint32
+	out   []litSet
+	lits  []string
 }
+
+// transOut marks a trans entry whose target state has outputs.
+const transOut = 1 << 31
 
 func newLitMatcher(lits []string) *litMatcher {
 	a := &litMatcher{lits: lits}
@@ -94,6 +100,14 @@ func newLitMatcher(lits []string) *litMatcher {
 		a.out[i] = nodes[i].out
 		a.hasOut[i] = nodes[i].out != (litSet{})
 	}
+	a.trans = make([]uint32, len(a.next))
+	for i, t := range a.next {
+		v := uint32(t) * uint32(a.nclass)
+		if a.hasOut[t] {
+			v |= transOut
+		}
+		a.trans[i] = v
+	}
 	return a
 }
 
@@ -102,8 +116,9 @@ func newLitMatcher(lits []string) *litMatcher {
 // which is equivalent to foldASCII for the ASCII-only literal alphabet.
 func (a *litMatcher) scan(s string) litSet {
 	var pres litSet
-	st := 0
-	n := a.nclass
+	st := uint32(0) // current state times nclass
+	n := uint32(a.nclass)
+	trans := a.trans
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		k := a.class[c]
@@ -116,10 +131,12 @@ func (a *litMatcher) scan(s string) litSet {
 				i += 2
 			}
 		}
-		st = int(a.next[st*n+int(k)])
-		if a.hasOut[st] {
-			pres[0] |= a.out[st][0]
-			pres[1] |= a.out[st][1]
+		v := trans[st+uint32(k)]
+		st = v &^ transOut
+		if v&transOut != 0 {
+			o := &a.out[st/n]
+			pres[0] |= o[0]
+			pres[1] |= o[1]
 		}
 	}
 	return pres

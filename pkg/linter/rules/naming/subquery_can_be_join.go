@@ -44,7 +44,17 @@ type subqueryJoinVisitor struct {
 	rule       *SubqueryCanBeJoinRule
 	violations *[]linter.Violation
 	inWhere    bool
-	selPos     models.Location // position of the enclosing SELECT
+}
+
+// violationAt returns the location of a violation raised at pos. When the
+// parser recorded no position, it is left unset here and filled with the
+// enclosing SELECT's position once that SELECT's WHERE has been walked (the
+// visitor does not carry the position, so it stays as small as before).
+func violationAt(pos models.Location) models.Location {
+	if pos.Line > 0 {
+		return linter.FirstLocation(pos)
+	}
+	return models.Location{}
 }
 
 func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
@@ -57,12 +67,20 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	// default child traversal; we walk every child ourselves to preserve
 	// full nested coverage across CTEs, FROM subqueries, JOINs, etc.
 	if sel, ok := node.(*ast.SelectStatement); ok {
-		whereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: true, selPos: sel.Pos}
-		nonWhereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: false, selPos: sel.Pos}
+		whereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: true}
+		nonWhereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: false}
 
 		if sel.Where != nil {
+			first := len(*v.violations)
 			if err := ast.Walk(whereV, sel.Where); err != nil {
 				return nil, err
+			}
+			// Violations of nested SELECTs already have a location; the
+			// unset ones belong to this SELECT.
+			for i := first; i < len(*v.violations); i++ {
+				if loc := &(*v.violations)[i].Location; loc.Line == 0 {
+					*loc = linter.FirstLocation(sel.Pos)
+				}
 			}
 		}
 		if sel.With != nil {
@@ -106,7 +124,7 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 			RuleName:   v.rule.Name(),
 			Severity:   v.rule.Severity(),
 			Message:    "EXISTS subquery in WHERE may be rewritable as an INNER JOIN",
-			Location:   linter.FirstLocation(exists.Pos, v.selPos),
+			Location:   violationAt(exists.Pos),
 			Suggestion: "Consider rewriting EXISTS (...) as an INNER JOIN or LEFT JOIN ... IS NULL for better readability",
 		})
 	}
@@ -119,7 +137,7 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 				RuleName:   v.rule.Name(),
 				Severity:   v.rule.Severity(),
 				Message:    "IN (subquery) in WHERE may be rewritable as an INNER JOIN",
-				Location:   linter.FirstLocation(inExpr.Pos, v.selPos),
+				Location:   violationAt(inExpr.Pos),
 				Suggestion: "Consider rewriting col IN (SELECT ...) as an INNER JOIN for better performance",
 			})
 		}

@@ -97,11 +97,30 @@ func (r *DropWithoutConditionRule) Check(ctx *linter.Context) ([]linter.Violatio
 	return violations, nil
 }
 
+// dropKind returns the object kind of a utility statement kind that is
+// exactly the two words "DROP <kind>" with <kind> in verbatimDropKinds. It
+// does not allocate, unlike splitting the kind with strings.Fields.
+func dropKind(kind string) (string, bool) {
+	var words [2]string
+	n := 0
+	for w := range strings.FieldsSeq(kind) {
+		if n == len(words) {
+			return "", false
+		}
+		words[n] = w
+		n++
+	}
+	if n != 2 || words[0] != "DROP" || !verbatimDropKinds[words[1]] {
+		return "", false
+	}
+	return words[1], true
+}
+
 // verbatimDrop reports DROP SCHEMA / SEQUENCE / DOMAIN / FUNCTION statements,
 // which the parser keeps as verbatim text, that lack IF EXISTS.
 func (r *DropWithoutConditionRule) verbatimDrop(u *ast.UtilityStatement) (linter.Violation, bool) {
-	kindWords := strings.Fields(u.Kind)
-	if len(kindWords) != 2 || kindWords[0] != "DROP" || !verbatimDropKinds[kindWords[1]] {
+	objType, ok := dropKind(u.Kind)
+	if !ok {
 		return linter.Violation{}, false
 	}
 	tkz := tokenizer.GetTokenizer()
@@ -149,7 +168,6 @@ func (r *DropWithoutConditionRule) verbatimDrop(u *ast.UtilityStatement) (linter
 		break
 	}
 	nameList := strings.Join(names, ", ")
-	objType := kindWords[1]
 	return linter.Violation{
 		Rule:       r.ID(),
 		RuleName:   r.Name(),

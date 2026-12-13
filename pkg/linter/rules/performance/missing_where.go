@@ -44,6 +44,19 @@ func (r *MissingWhereRule) Check(ctx *linter.Context) ([]linter.Violation, error
 	if ctx.AST == nil {
 		return nil, nil
 	}
+	// The node list is shared by every rule of a lint run. Most statements
+	// have no unbounded SELECT at all, and then the walk that tells which
+	// SELECTs are outermost is not needed.
+	any := false
+	for _, n := range ctx.Nodes() {
+		if sel, ok := n.(*ast.SelectStatement); ok && unbounded(sel) {
+			any = true
+			break
+		}
+	}
+	if !any {
+		return nil, nil
+	}
 	var violations []linter.Violation
 	collect := &outermostSelects{}
 	for _, stmt := range ctx.AST.Statements {
@@ -52,17 +65,7 @@ func (r *MissingWhereRule) Check(ctx *linter.Context) ([]linter.Violation, error
 		}
 	}
 	for _, sel := range collect.found {
-		// Only flag if there is at least one table reference and no WHERE or LIMIT
-		if len(sel.From) == 0 {
-			continue
-		}
-		if sel.Where != nil {
-			continue
-		}
-		if sel.Limit != nil {
-			continue
-		}
-		if sel.Fetch != nil {
+		if !unbounded(sel) {
 			continue
 		}
 		violations = append(violations, linter.Violation{
@@ -75,6 +78,12 @@ func (r *MissingWhereRule) Check(ctx *linter.Context) ([]linter.Violation, error
 		})
 	}
 	return violations, nil
+}
+
+// unbounded reports whether sel reads at least one table reference with no
+// WHERE, LIMIT or FETCH.
+func unbounded(sel *ast.SelectStatement) bool {
+	return len(sel.From) > 0 && sel.Where == nil && sel.Limit == nil && sel.Fetch == nil
 }
 
 // outermostSelects collects the SELECT statements a statement itself runs:
@@ -96,21 +105,9 @@ func (v *outermostSelects) Visit(node ast.Node) (ast.Visitor, error) {
 		v.found = append(v.found, n)
 		return v, nil
 	case *ast.SetOperation, *ast.WithClause, *ast.CommonTableExpr, ast.Expression:
-		return skipSelects{}, nil
+		return nil, nil // nothing below is collected: do not descend
 	}
 	return v, nil
-}
-
-// skipSelects visits everything below an excluded construct and records
-// nothing.
-type skipSelects struct{}
-
-// Visit implements ast.Visitor.
-func (skipSelects) Visit(node ast.Node) (ast.Visitor, error) {
-	if node == nil {
-		return nil, nil
-	}
-	return skipSelects{}, nil
 }
 
 // Fix is a no-op: adding WHERE/LIMIT requires understanding business logic.

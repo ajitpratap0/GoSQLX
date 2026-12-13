@@ -375,13 +375,36 @@ func TestCLI_FormatInPlaceAddsMissingFinalNewline(t *testing.T) {
 	}
 }
 
-func TestCLI_UnknownConfigKeyIsAnError(t *testing.T) {
-	dir := t.TempDir()
-	writeIn(t, dir, ".gosqlx.yml", "validation:\n  dialect: klingon\n")
-	inDir(t, dir)
-	res := runCLI(t, nil, "validate", "select 1")
-	if res.err == nil || !strings.Contains(res.err.Error(), ".gosqlx.yml") {
-		t.Errorf("err = %v, want an error naming .gosqlx.yml for the unknown key", res.err)
+func TestCLI_UnknownConfigKeyWarnsAndKeepsExitStatus(t *testing.T) {
+	cases := map[string]struct {
+		yml, key string
+	}{
+		// origin/main ignored these silently; existing CI must keep passing.
+		"top-level dialect":  {"dialect: postgresql\n", "dialect (line 1)"},
+		"misspelled section": {"validation:\n  dialect: klingon\n", "validation (line 1)"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeIn(t, dir, ".gosqlx.yml", tc.yml)
+			inDir(t, dir)
+			for _, args := range [][]string{
+				{"validate", "select 1"}, {"format", "select 1"}, {"parse", "select 1"},
+				{"analyze", "select 1"}, {"lint", "select 1"},
+			} {
+				res := runCLI(t, nil, args...)
+				if res.err != nil {
+					t.Errorf("%v: err = %v, want success", args, res.err)
+				}
+				if strings.Count(res.stderr, "warning:") != 1 ||
+					!strings.Contains(res.stderr, ".gosqlx.yml") || !strings.Contains(res.stderr, tc.key) {
+					t.Errorf("%v: stderr = %q, want one warning naming .gosqlx.yml and %s", args, res.stderr, tc.key)
+				}
+				if strings.Contains(res.stdout, "warning:") {
+					t.Errorf("%v: the warning leaked to stdout: %q", args, res.stdout)
+				}
+			}
+		})
 	}
 }
 

@@ -391,6 +391,11 @@ err = cfg.Validate()
 // err: "validate.dialect must be one of: [postgresql mysql ...], got 'unknown'"
 ```
 
+Keys the configuration does not define (`validation:` for `validate:`, or a
+top-level `dialect:`) are not errors: `Load` ignores them and writes one
+warning per key to the writer set with `SetWarningOutput` (stderr by default),
+for example `warning: .gosqlx.yml: unknown configuration key dialect (line 1) ignored`.
+
 ## Template File
 
 The package includes a template configuration file (`template.yml`) with:

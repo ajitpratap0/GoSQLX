@@ -3,6 +3,7 @@
   - `DESCRIBE users`, `DESC TABLE orders` (Snowflake, ClickHouse) and `DESCRIBE STAGE s` keep their keyword, object kind and name, and no longer abort the rest of the script (`echo 'DESCRIBE orders' | gosqlx format --dialect mariadb`).
 - `SplitStatements` and `ParseReaderMultiple` no longer cut Snowflake and Redshift `$$ ... $$` procedure bodies at their inner semicolons.
   - `CREATE PROCEDURE p() ... AS $$ BEGIN INSERT INTO t VALUES (1); RETURN 1; END; $$;` is one statement.
+  - This also changes the statement count for PostgreSQL-style `$$` function bodies split under `snowflake` or `redshift`: `testdata/realworld/postgresql/07_admin_ops.sql` now splits into 46 statements under those dialects, as under `postgresql`, instead of 47, because `CREATE FUNCTION touch() ... AS $$ BEGIN ...; END; $$ LANGUAGE plpgsql` is no longer cut after `END`.
 - Add `gosqlx.SplitScript`, which returns statements together with the client directive lines (`GO`, `DELIMITER`, a lone `/`) in script order.
 - `gosqlx format` keeps a MySQL/MariaDB executable comment that directly follows a statement keyword (`SELECT /*! SQL_NO_CACHE */ * FROM t`, `INSERT /*!50000 IGNORE */ INTO ...`) verbatim in place, as it already does for optimizer hints, instead of refusing the file. An executable comment anywhere else inside a statement is still refused with a clear error rather than moved or dropped.
 - In a `DELIMITER` script, a statement that ends in a `--` or `#` comment gets its terminator on the next line, so the terminator is never swallowed by the comment.

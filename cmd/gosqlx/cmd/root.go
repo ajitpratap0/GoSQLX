@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/actioncmd"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/lspcmd"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/optimizecmd"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
@@ -242,6 +243,9 @@ func init() {
 	rootCmd.SilenceErrors = true
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		cmd.SilenceUsage = true
+		// Warnings about .gosqlx.yml (unknown keys) go to this command's
+		// stderr, once per file per invocation.
+		config.SetWarningOutput(cmd.ErrOrStderr())
 	}
 
 	// Global flags available to all subcommands

@@ -385,6 +385,21 @@ Valid values: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`
 
 Valid values: `json`, `yaml`, `table`, `tree`, `auto`
 
+### Errors and Warnings
+
+A configuration file that cannot be read, is not valid YAML, gives a known key
+a value of the wrong type, or breaks one of the rules above is an error: the
+command names the file and exits 1.
+
+A key the configuration does not define, such as a misspelled section
+(`validation:` instead of `validate:`) or a top-level `dialect:` (the setting is
+`validate.dialect`), is ignored. The command prints a warning on stderr naming
+the file, the key and its line, and its exit status is unchanged:
+
+```text
+warning: .gosqlx.yml: unknown configuration key dialect (line 1) ignored
+```
+
 ---
 
 ## Troubleshooting

@@ -265,7 +265,18 @@ result, err := gosqlx.Transpile(
 Or from the CLI:
 
 ```bash
+gosqlx transpile --from postgresql --to sqlite "SELECT id, name FROM users WHERE email ILIKE '%@example.com' LIMIT 10"
+# SELECT id, name FROM users WHERE LOWER(email) LIKE LOWER('%@example.com') LIMIT 10
+```
+
+Transpilation fails closed: a construct the target cannot express is an error
+(`*transpiler.UnsupportedConstructError`, exit status 1 in the CLI) instead of
+SQL the target rejects or reads differently. For example, PostgreSQL
+`ARRAY[1,2,3]` has no SQLite equivalent:
+
+```bash
 gosqlx transpile --from postgresql --to sqlite "SELECT * FROM users WHERE id = ANY(ARRAY[1,2,3])"
+# Error: transpile: rewrite: ARRAY[...] constructor is not supported in sqlite and has no safe equivalent (line 1, column 32)
 ```
 
 #### Live schema introspection

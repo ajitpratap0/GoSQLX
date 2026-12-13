@@ -21,7 +21,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -213,8 +216,11 @@ func DefaultConfig() *Config {
 //
 // Possible errors:
 //   - File not found or inaccessible
-//   - Invalid YAML syntax
+//   - Invalid YAML syntax, or a value of the wrong type for a known key
 //   - Configuration validation failure (invalid values)
+//
+// Keys the configuration does not define are not errors: they are ignored and
+// reported as warnings (see SetWarningOutput).
 //   - Home directory lookup failure (for ~ expansion)
 //
 // Example:
@@ -240,14 +246,14 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	config := DefaultConfig()
-	// Unknown keys are errors: a misspelled section (validation: instead of
-	// validate:) must not be silently ignored. An empty file keeps the defaults.
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(config); err != nil && !errors.Is(err, io.EOF) {
+	config, unknown, err := decode(data)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse config file %s: %w", path, err)
 	}
+	// Unknown keys are ignored, as they always were, so an existing file
+	// keeps working; a warning names each one so that a misspelled section
+	// (validation: instead of validate:) does not go unnoticed.
+	warnUnknownKeys(path, unknown)
 
 	// Validate configuration values after unmarshaling
 	if err := config.Validate(); err != nil {
@@ -255,6 +261,106 @@ func Load(path string) (*Config, error) {
 	}
 
 	return config, nil
+}
+
+// decode parses a configuration file over the defaults. Malformed YAML and
+// values of the wrong type for a known key are errors. Keys the configuration
+// does not define are returned as dotted paths with their line numbers, for
+// example "validation (line 1)". An empty file keeps the defaults.
+func decode(data []byte) (*Config, []string, error) {
+	config := DefaultConfig()
+	var root yaml.Node
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&root); err != nil {
+		if errors.Is(err, io.EOF) {
+			return config, nil, nil
+		}
+		return nil, nil, err
+	}
+	if err := root.Decode(config); err != nil {
+		return nil, nil, err
+	}
+	var unknown []string
+	if len(root.Content) > 0 {
+		unknown = collectUnknownKeys(root.Content[0], reflect.TypeOf(*config), "", unknown)
+	}
+	return config, unknown, nil
+}
+
+// collectUnknownKeys walks a mapping node alongside the struct type it decodes
+// into and appends every key that has no matching yaml field.
+func collectUnknownKeys(node *yaml.Node, typ reflect.Type, prefix string, unknown []string) []string {
+	if node.Kind != yaml.MappingNode || typ.Kind() != reflect.Struct {
+		return unknown
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, val := node.Content[i], node.Content[i+1]
+		name := prefix + key.Value
+		field, ok := yamlField(typ, key.Value)
+		if !ok {
+			unknown = append(unknown, fmt.Sprintf("%s (line %d)", name, key.Line))
+			continue
+		}
+		unknown = collectUnknownKeys(val, field.Type, name+".", unknown)
+	}
+	return unknown
+}
+
+// yamlField finds the struct field whose yaml tag (or lower-cased name, the
+// yaml.v3 default) is name.
+func yamlField(typ reflect.Type, name string) (reflect.StructField, bool) {
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+		if tag == "-" {
+			continue
+		}
+		if tag == "" {
+			tag = strings.ToLower(f.Name)
+		}
+		if tag == name {
+			return f, true
+		}
+	}
+	return reflect.StructField{}, false
+}
+
+var (
+	warnMu  sync.Mutex
+	warnOut io.Writer = os.Stderr
+	warned            = map[string]bool{}
+)
+
+// SetWarningOutput directs configuration warnings (unknown keys) to w and
+// forgets which files were already reported, so each command invocation
+// reports a file once. The CLI calls it with the command's stderr.
+func SetWarningOutput(w io.Writer) {
+	warnMu.Lock()
+	defer warnMu.Unlock()
+	if w == nil {
+		w = os.Stderr
+	}
+	warnOut = w
+	warned = map[string]bool{}
+}
+
+// warnUnknownKeys prints one warning per unknown key of the file at path,
+// once per file until the next SetWarningOutput.
+func warnUnknownKeys(path string, unknown []string) {
+	if len(unknown) == 0 {
+		return
+	}
+	warnMu.Lock()
+	defer warnMu.Unlock()
+	if warned[path] {
+		return
+	}
+	warned[path] = true
+	for _, key := range unknown {
+		_, _ = fmt.Fprintf(warnOut, "warning: %s: unknown configuration key %s ignored\n", path, key)
+	}
 }
 
 // LoadDefault loads the first configuration file found in the search path, or

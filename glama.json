@@ -49,7 +49,7 @@
   "tools": [
     {
       "name": "validate_sql",
-      "description": "Check whether SQL is syntactically valid, optionally for a specific dialect (dialect parameter: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse). Returns {valid: bool, error?: string, dialect?: string}."
+      "description": "Check whether SQL is syntactically valid, optionally for a specific dialect (dialect parameter: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse; case-insensitive, aliases such as mssql, tsql and postgres are accepted). Returns {valid: bool, error?: string, dialect?: string, statement_count?: number, unchecked_statements?: {count, statements}}."
     },
     {
       "name": "format_sql",

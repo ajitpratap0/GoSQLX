@@ -6,4 +6,5 @@
   - `format_sql` accepts the same optional `dialect` argument (`sqlserver` formats T-SQL blocks).
   - Empty-equivalent input (comment-only, whitespace-only, lone `;`) is valid with zero statements in every MCP tool: `parse_sql` returns `statement_count: 0`, `extract_metadata` empty lists, `format_sql` returns the input as written. Previously `parse_sql`, `extract_metadata` and `format_sql` failed with a positionless E2005 at line 0, column 0 (and `analyze_sql` reported it under `errors`).
   - The `dialect` schema enum of every tool now lists the accepted aliases (`mssql`, `tsql`, `pg`, `postgres`, ...) next to the canonical names, so clients that enforce the enum can send them.
-  - Known gap: `validate_sql` does not yet report the unchecked-procedural-statement count; it needs the `UncheckedStatements` API from the validate branch.
+  - The `dialect` description of every tool in `tools/list` says that names are case-insensitive and lists the accepted aliases; the enum itself lists the lower-case spellings. The `validate_sql` description lists its `statement_count` and `unchecked_statements` result fields.
+  - `validate_sql` reports procedural code kept as verbatim text under `unchecked_statements` (see the validate-unchecked entry).

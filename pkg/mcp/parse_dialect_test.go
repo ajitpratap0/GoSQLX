@@ -156,3 +156,23 @@ func TestDialectEnumIncludesAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestMCP_DialectDescriptionNamesCaseAndAliases(t *testing.T) {
+	srv := New(DefaultConfig()).mcpSrv
+	for _, name := range []string{"validate_sql", "format_sql", "parse_sql", "extract_metadata", "lint_sql", "analyze_sql"} {
+		tool := srv.GetTool(name)
+		if tool == nil {
+			t.Fatalf("%s not registered", name)
+		}
+		prop, ok := tool.Tool.InputSchema.Properties["dialect"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: dialect property missing", name)
+		}
+		desc, _ := prop["description"].(string)
+		for _, want := range []string{"case-insensitive", "aliases are accepted", "mssql", "postgres"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("%s: dialect description %q missing %q", name, desc, want)
+			}
+		}
+	}
+}

@@ -340,7 +340,7 @@ Optional arguments must match their schema type. Absent or `null` means the defa
 | `dialect` | string | *(present when dialect was specified)* Echo of the canonical dialect used |
 | `statement_count` | int | *(present when valid)* Number of statements; `0` for empty or comment-only input, which is valid |
 
-An unknown dialect is returned as a tool error (`isError`), exactly like `parse_sql`; aliases such as `mssql` and `tsql` are normalised.
+An unknown dialect is returned as a tool error (`isError`), exactly like `parse_sql`; aliases such as `mssql` and `tsql` are normalised. Dialect names are case-insensitive in every tool (`PostgreSQL` works); the schema enum lists the lower-case spellings and the aliases, and the `dialect` description in `tools/list` says so.
 
 #### Example
 

@@ -64,7 +64,15 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	first := typeNameTokenSQL(p.currentToken.Token)
 	p.typeNameKeyword = p.isDataTypeKeyword()
 	isArrayName := p.isArrayTypeName()
+	// In SQL Server "::" introduces a static member call (geography::Point(
+	// -122.3, @lat)), whose arguments are expressions, not type parameters.
+	staticMember := p.IsSQLServer() && p.staticMemberReceiver(p.currentPos-1)
+	bigQueryArray := p.isType(models.TokenTypeArray) && p.IsBigQuery()
 	p.advance() // Consume type name
+	if bigQueryArray && !p.isType(models.TokenTypeLt) {
+		// BigQuery has no bare ARRAY or ARRAY(T) type: it is ARRAY<T>.
+		return "", p.expectedError("< after ARRAY")
+	}
 	if isArrayName && p.dialectTyped == dialect.ClickHouse && !p.isType(models.TokenTypeLParen) {
 		// ClickHouse has no bare ARRAY type: it is Array(T).
 		return "", p.expectedError("( after Array")
@@ -111,10 +119,15 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	}
 
 	// Check for type parameters (e.g., VARCHAR(100), DECIMAL(10,2))
-	if p.isType(models.TokenTypeLParen) && p.dialectTyped != dialect.Unknown && p.dialectAllows(dialect.ClickHouse, dialect.Snowflake, dialect.SQLServer) && !p.typeParamsSimple() {
+	if p.isType(models.TokenTypeLParen) && p.nestedTypeArgsAllowed(first, staticMember) && !p.typeParamsSimple() {
 		// Nested or non-numeric parameters: Array(Nullable(String)),
 		// DateTime64(3, 'UTC'), Enum8('a' = 1), Tuple(a UInt8), ARRAY(INT),
 		// and static-method arguments such as geography::Point(@lat, 1 + 2).
+		if !staticMember {
+			if err := p.checkTypeArgsUnsigned(paramHint); err != nil {
+				return "", err
+			}
+		}
 		args, err := p.parseTypeArgsString()
 		if err != nil {
 			return "", err
@@ -134,9 +147,11 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 				p.advance() // Consume comma
 			}
 
-			// Parse parameter (should be a number or identifier), with an
-			// optional sign: geography::Point(47.6, -122.3, 4326).
-			if (p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus)) && p.peekTypeAt(1) == models.TokenTypeNumber {
+			// Parse parameter (should be a number or identifier). Only the
+			// arguments of a SQL Server static member call take a sign:
+			// geography::Point(47.6, -122.3, 4326). A type parameter list
+			// keeps v1.18's unsigned grammar in every dialect.
+			if staticMember && (p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus)) && p.peekTypeAt(1) == models.TokenTypeNumber {
 				sb.WriteString(p.currentToken.Token.Value)
 				p.advance()
 			}
@@ -188,6 +203,79 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	}
 
 	return sb.String(), nil
+}
+
+// staticMemberReceiver reports whether the "::" at token index colon follows
+// a name that can be a SQL Server CLR type, so that the "::" may start a
+// static member call (geography::Point(47.6, -122.3, 4326)) rather than a
+// cast: one of the built-in CLR types geography, geometry and hierarchyid, a
+// bracketed name ([dbo].[MyType]::Parse('x')) or a qualified one
+// (dbo.MyType::Parse('x')). A plain column such as x in x::DECIMAL(10, 2)
+// keeps v1.18's cast reading.
+func (p *Parser) staticMemberReceiver(colon int) bool {
+	if colon < 1 || colon >= len(p.tokens) || p.tokens[colon].Token.Type != models.TokenTypeDoubleColon {
+		return false
+	}
+	recv := p.tokens[colon-1].Token
+	if recv.Quote == '[' {
+		return true
+	}
+	if colon >= 2 && p.tokens[colon-2].Token.Type == models.TokenTypePeriod {
+		return true
+	}
+	return equalsUpper(recv.Value, "GEOGRAPHY") || equalsUpper(recv.Value, "GEOMETRY") ||
+		equalsUpper(recv.Value, "HIERARCHYID")
+}
+
+// checkTypeArgsUnsigned rejects arithmetic in the nested type parameter group
+// at the current token, as v1.18 did for every type parameter: a sign or an
+// operator in Nullable(Decimal(10, -2)), Decimal(10, -(2)) or Decimal(10, 1+1).
+// The only sign kept is an Enum value's (Enum8('a' = -1)). It consumes nothing.
+func (p *Parser) checkTypeArgsUnsigned(paramHint string) error {
+	depth := 0
+	for i := 0; ; i++ {
+		tok := p.tokenAt(i)
+		switch tok.Token.Type {
+		case models.TokenTypeLParen:
+			depth++
+		case models.TokenTypeRParen:
+			if depth--; depth == 0 {
+				return nil
+			}
+		case models.TokenTypeEOF:
+			return nil // parseTypeArgsString reports the missing ")"
+		case models.TokenTypeMinus, models.TokenTypePlus:
+			if p.tokenAt(i-1).Token.Type == models.TokenTypeEq && p.tokenAt(i+1).Token.Type == models.TokenTypeNumber {
+				continue
+			}
+			fallthrough
+		case models.TokenTypeMul, models.TokenTypeAsterisk, models.TokenTypeDiv, models.TokenTypeMod:
+			return goerrors.InvalidSyntaxError(
+				fmt.Sprintf("expected numeric type parameter, got '%s'", tok.Token.Value),
+				tok.Start,
+				"",
+			).WithHint(paramHint)
+		}
+	}
+}
+
+// nestedTypeArgsAllowed reports whether the type name first may take nested or
+// non-numeric parameters: ClickHouse types such as Array(Nullable(String)),
+// DateTime64(3, 'UTC') and Enum8('a' = 1); Snowflake's structured ARRAY(T),
+// OBJECT(...), MAP(K, V) and VECTOR(T, n); and the arguments of a SQL Server
+// static member call. SQL Server rejects such parameters in CAST, and
+// Snowflake rejects them on other type names.
+func (p *Parser) nestedTypeArgsAllowed(first string, staticMember bool) bool {
+	switch p.dialectTyped {
+	case dialect.ClickHouse:
+		return true
+	case dialect.SQLServer:
+		return staticMember
+	case dialect.Snowflake:
+		return equalsUpper(first, "ARRAY") || equalsUpper(first, "OBJECT") ||
+			equalsUpper(first, "MAP") || equalsUpper(first, "VECTOR")
+	}
+	return false
 }
 
 // isArrayTypeName reports whether the current token is the unquoted word

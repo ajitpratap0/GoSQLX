@@ -28,6 +28,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -355,8 +356,8 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 			return nil, err
 		}
 		// Further locking clauses: FOR SHARE OF t1 FOR UPDATE OF t2 (MySQL,
-		// PostgreSQL; MariaDB allows one).
-		for last := selectStmt.For; p.isType(models.TokenTypeFor) && !p.isForOutputStart() && !p.IsMariaDB(); last = last.Next {
+		// PostgreSQL). MariaDB, Oracle, SQL Server and SQLite allow one.
+		for last := selectStmt.For; p.isType(models.TokenTypeFor) && !p.isForOutputStart() && p.supportsLockingClauseList(); last = last.Next {
 			if last.Next, err = p.parseForClause(); err != nil {
 				return nil, err
 			}
@@ -785,4 +786,11 @@ func (p *Parser) isSelectAliasRefused() bool {
 		return true
 	}
 	return p.IsSQLServer() && (w == "THROW" || tsqlMoreStatementWords[w])
+}
+
+// supportsLockingClauseList reports whether a SELECT may carry more than one
+// locking clause (FOR SHARE OF t1 FOR UPDATE OF t2): PostgreSQL and MySQL
+// accept it; MariaDB, Oracle, SQL Server and SQLite reject it.
+func (p *Parser) supportsLockingClauseList() bool {
+	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL)
 }

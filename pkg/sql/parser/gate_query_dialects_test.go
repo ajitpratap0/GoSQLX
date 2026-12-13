@@ -1,0 +1,150 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package parser_test
+
+import (
+	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+)
+
+// gateDialects is the column order of the accept masks in
+// TestQueryGrammarDialectGates: an 'O' accepts, a '.' rejects.
+var gateDialects = [...]keywords.SQLDialect{
+	keywords.DialectGeneric, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB,
+	keywords.DialectSQLServer, keywords.DialectOracle, keywords.DialectSQLite, keywords.DialectSnowflake,
+	keywords.DialectClickHouse, keywords.DialectBigQuery, keywords.DialectRedshift,
+}
+
+// TestQueryGrammarDialectGates pins, per dialect, the query and expression
+// grammar added after main: each form is accepted only in the dialects whose
+// engine accepts it (checked against live PostgreSQL 17, MySQL 8.4, MariaDB
+// 11, SQL Server, Oracle 23ai, ClickHouse and SQLite 3), plus the generic
+// dialect for standard forms. Snowflake, BigQuery and Redshift were not
+// checked, so the gates keep main's verdict there; the exceptions are their
+// own type grammar added in this release (Snowflake ARRAY / OBJECT(...),
+// BigQuery ARRAY<T>), which the gates narrow but do not remove. main is the
+// mask origin/main gives; every dialect main accepted must still accept
+// (parity).
+//
+// Columns: generic postgresql mysql mariadb sqlserver oracle sqlite
+// snowflake clickhouse bigquery redshift.
+func TestQueryGrammarDialectGates(t *testing.T) {
+	cases := []struct {
+		sql, want, main string
+	}{
+		{`SELECT a FROM t GROUP BY ()`, "OO..OO..O..", "..........."},
+		{`SELECT a FROM t GROUP BY (), a`, "OO..OO..O..", "..........."},
+		{`SELECT count(*) FROM t GROUP BY GROUPING SETS ((a), ())`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t1, t2 FOR SHARE OF t1 FOR UPDATE OF t2`, "OOO........", "..........."},
+		{`SELECT * FROM t1 FOR UPDATE FOR SHARE`, "OOO........", "..........."},
+		{`SELECT * FROM t FOR UPDATE OF t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t FOR UPDATE OF t.a`, "OOO..O.....", "..........."},
+		{`SELECT * FROM t FOR UPDATE OF s.t`, "OOO..O.....", "..........."},
+		{`SELECT * FROM t WHERE x = ANY (VALUES (1), (2))`, "OO.O.O..O..", "..........."},
+		{`SELECT * FROM t WHERE x > ALL (VALUES (1), (2))`, "OO.O.O..O..", "..........."},
+		{`SELECT * FROM t WHERE x = ANY (VALUES ROW(1), ROW(2))`, "..O........", "..........."},
+		{`SELECT * FROM t WHERE x IN (VALUES (1), (2))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT x FROM t WHERE x = SOME (VALUES (1))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t WHERE x = ANY (VALUES (1))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t WHERE EXISTS (VALUES (1))`, "OO.O..O....", "..........."},
+		{`SELECT * FROM t WHERE NOT EXISTS (VALUES (1))`, "OO.O..O....", "..........."},
+		{`SELECT {'a': 1, 'b': 2} AS m`, ".......O...", ".......O..."},
+		{`INSERT INTO e VALUES (1, {'k': 'v'})`, ".......OO..", ".......O..."},
+		{`SELECT JSON_VALUE(j, '$.b' RETURNING SIGNED) FROM t`, "OOO..O.....", "..........."},
+		{`SELECT JSON_VALUE(j, '$.b' RETURNING CHAR(10)) FROM t`, "OOO..O.....", "..........."},
+		{`SELECT JSON_VALUE(j, '$.b' RETURNING INT) FROM t`, "OO...O.....", "..........."},
+		{`SELECT JSON_VALUE(j, '$.b' RETURNING NUMBER) FROM t`, "OO...O.....", "..........."},
+		{`SELECT JSON_VALUE(j, '$.b' DEFAULT 'x' ON EMPTY) FROM t`, "OOO..O.....", "..........."},
+		{`SELECT JSON_VALUE(j, '$.b' NULL ON ERROR) FROM t`, "OOO..O.....", "..........."},
+		{`SELECT JSON_VALUE(j, '$.b') FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT JSON_QUERY(j, '$.b' WITH WRAPPER) FROM t`, "OO...O.....", "..........."},
+		{`SELECT JSON_QUERY(j, '$.b' RETURNING VARCHAR2(100) WITH CONDITIONAL ARRAY WRAPPER) FROM t`, "OO...O.....", "..........."},
+		{`SELECT JSON_ARRAYAGG(x ORDER BY y RETURNING CLOB) FROM t`, "OO...O.....", "..........."},
+		{`SELECT JSON_OBJECTAGG(k VALUE v RETURNING CLOB) FROM t`, ".O...O.....", "..........."},
+		{`SELECT JSON_SERIALIZE(doc RETURNING CLOB PRETTY) FROM t`, "OO...O.....", "..........."},
+		{`SELECT JSON_TRANSFORM(doc, SET '$.a' = 1, REMOVE '$.b') FROM t`, "O....O.....", "..........."},
+		{`SELECT COUNT(ALL x) FROM t`, "OOOOOOO.O..", "..........."},
+		{`SELECT SUBSTRING(x SIMILAR 'a' ESCAPE '#') FROM t`, "OO.........", "..........."},
+		{`SELECT SUBSTRING(x FROM 1 FOR 2) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT TREAT(x AS ty) FROM t`, "OO...O.....", "..........."},
+		{`SELECT TREAT(x AS REF ty) FROM t`, "O....O.....", "..........."},
+		{`SELECT TREAT(x) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT COLUMN_CREATE('a', 1, 'b', 'x' AS CHAR)`, "...O.......", "..........."},
+		{`SELECT COLUMN_ADD(d, 'a', 1 AS INTEGER) FROM t`, "...O.......", "..........."},
+		{`SELECT COLUMN_GET(d, 'a' AS INT) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT a FROM t PROCEDURE ANALYSE()`, "...O.......", "..........."},
+		{`VALUES (1), (2) ORDER BY 1`, "OO.O.O.....", "..........."},
+		{`VALUES (1) UNION VALUES (2) ORDER BY 1`, "OO.O.O.....", "..........."},
+		{`VALUES ROW(1, 2), ROW(3, 4) ORDER BY 1`, "..O........", "..........."},
+		{`VALUES (1), (2)`, "OO.OOOOOOOO", "OO.OOOOOOOO"},
+		{`SELECT TIMESTAMP WITH TIME ZONE '2024-01-01 00:00:00+00'`, "OO.........", "..........."},
+		{`SELECT TIME WITHOUT TIME ZONE '10:00:00'`, "OO.........", "..........."},
+		{`SELECT CAST(x AS DECIMAL(10, -2)) FROM t`, "...........", "..........."},
+		{`CREATE TABLE t (a NUMERIC(10, -2))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT geography::Point(47.6, -122.3, 4326)`, "....O......", "..........."},
+		{`SELECT geography::Point(47.6, 122.3, 4326)`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT x::NUMERIC(10, -2) FROM t`, "...........", "..........."},
+		{`SELECT x::NUMERIC(10, +2) FROM t`, "...........", "..........."},
+		{`SELECT x::DECIMAL(10,-2) FROM t`, "...........", "..........."},
+		{`SELECT x::DECIMAL(10, 2) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT geography::STGeomFromText('POINT(1 2)', -1)`, "....O......", "..........."},
+		{`SELECT [geography]::Point(1, -2, 4326)`, "....O......", "..........."},
+		{`SELECT hierarchyid::GetRoot()`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT CAST(x AS NUMERIC(+10, 2)) FROM t`, "...........", "..........."},
+		{`SELECT CAST(x AS DECIMAL(10.5, 2)) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t WHERE x IN (VALUES ROW(1), ROW(2))`, "..O........", "..........."},
+		{`SELECT * FROM t WHERE x IN (VALUES(a), b)`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t WHERE x IN (VALUES(1), 2)`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t WHERE x IN (VALUES(a) + 1, b)`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t WHERE x IN (VALUES(1), (2) + 1)`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT * FROM t WHERE x IN (VALUES (1), (2) UNION VALUES (3))`, "OO.O.OO.O..", "..........."},
+		{`INSERT INTO t VALUES (1, 1) ON DUPLICATE KEY UPDATE b = IF(b IN (VALUES(b), 0), 1, 2)`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT CAST(x AS Nullable(Decimal(18, 4))) FROM t`, "........O..", "..........."},
+		{`SELECT CAST(x AS Nullable(Decimal(10, -2))) FROM t`, "...........", "..........."},
+		{`SELECT CAST(x AS Decimal(10, -(2))) FROM t`, "...........", "..........."},
+		{`SELECT CAST(x AS Decimal(10, 1+1)) FROM t`, "...........", "..........."},
+		{`SELECT x::Decimal(10, -(2)) FROM t`, "...........", "..........."},
+		{`SELECT CAST(x AS Enum8('a' = -1, 'b' = 2)) FROM t`, "........O..", "..........."},
+		{`SELECT CAST(x AS Array(String)) FROM t`, ".......OO..", "..........."},
+		{`SELECT CAST(x AS ARRAY) FROM t`, ".......O...", "..........."},
+		{`SELECT CAST(x AS ARRAY<INT64>) FROM t`, ".........O.", "..........."},
+		{`SELECT CAST(x AS OBJECT(a INT)) FROM t`, ".......OO..", "..........."},
+		{`UPDATE t SET a = 1 WHERE CURRENT OF c`, "OO..OO.....", "..........."},
+		{`DELETE FROM t WHERE CURRENT OF c`, "OO..OO.....", "..........."},
+		{`MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET (a, b) = (s.a, s.b)`, "OO.........", "..........."},
+		{`MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = s.a`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`INSERT INTO TABLE events (a) VALUES (1)`, "........O..", "..........."},
+		{`INSERT INTO t x (a) VALUES (1)`, ".....O.....", "..........."},
+		{`WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n FROM c) CYCLE n RESTRICT SELECT * FROM c`, "...O.......", "..........."},
+		{`SELECT a FROM t GROUP BY a WITH ROLLUP`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+	}
+	for _, tc := range cases {
+		if len(tc.want) != len(gateDialects) || len(tc.main) != len(gateDialects) {
+			t.Fatalf("%s: masks must have %d columns", tc.sql, len(gateDialects))
+		}
+		for i, d := range gateDialects {
+			_, err := gosqlx.ParseWithDialect(tc.sql, d)
+			got := err == nil
+			if want := tc.want[i] == 'O'; got != want {
+				t.Errorf("%-10s %s: accepted=%v, want %v (err: %v)", d, tc.sql, got, want, err)
+			}
+			if tc.main[i] == 'O' && tc.want[i] != 'O' {
+				t.Errorf("%-10s %s: main accepted it, the mask rejects it (parity)", d, tc.sql)
+			}
+		}
+	}
+}

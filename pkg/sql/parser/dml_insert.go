@@ -111,8 +111,12 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		x.TableAlias = p.currentToken.Token.Value
 		x.TableAliasQuote = p.currentNameQuote()
 		p.advance()
-	} else if p.IsOracle() && stmt.TableName != "" && p.isDMLTargetAlias() {
-		// Oracle: INSERT INTO t x (cols) ... - the alias takes no AS.
+	} else if p.IsOracle() && stmt.TableName != "" && p.isDMLTargetAlias() &&
+		(tableQuoteOf(stmt) != 0 || !strings.EqualFold(stmt.TableName, "TABLE")) {
+		// Oracle: INSERT INTO t x (cols) ... - the alias takes no AS. TABLE
+		// is reserved in Oracle, so "INSERT INTO TABLE events" is not a
+		// table named TABLE with an alias (ORA-00903); main's leniency for
+		// a target named table is kept, but it takes no alias.
 		x := stmt.EnsureExtras()
 		x.TableAlias = p.currentToken.Token.Value
 		x.TableAliasQuote = p.currentNameQuote()
@@ -203,7 +207,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.Query = qe
 	case p.isType(models.TokenTypeValues):
 		p.advance() // Consume VALUES
+		prevInValues := p.inInsertValues
+		p.inInsertValues = true
 		values, rowForm, err := p.parseInsertValueRowsForm(p.IsMySQL())
+		p.inInsertValues = prevInValues
 		if err != nil {
 			return nil, err
 		}
@@ -948,4 +955,12 @@ func (p *Parser) parseLogErrors() (*ast.LogErrorsClause, error) {
 		p.advance()
 	}
 	return l, nil
+}
+
+// tableQuoteOf returns the delimiter of stmt's target name, or 0.
+func tableQuoteOf(stmt *ast.InsertStatement) ast.NameQuote {
+	if stmt.Extras == nil {
+		return 0
+	}
+	return stmt.Extras.TableNameQuote
 }

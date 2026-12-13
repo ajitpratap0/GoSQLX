@@ -23,6 +23,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -348,9 +349,10 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 
 // parseMergeSetTarget parses the left side of a MERGE UPDATE SET assignment:
 // a possibly qualified column (t.name) or a parenthesized column tuple
-// ((a, b) = (s.a, s.b)).
+// ((a, b) = (s.a, s.b)). The tuple form is PostgreSQL's; Oracle, SQL Server
+// and the other engines with MERGE reject it.
 func (p *Parser) parseMergeSetTarget() (ast.SetClause, error) {
-	if !p.isType(models.TokenTypeLParen) {
+	if !p.isType(models.TokenTypeLParen) || !p.dialectAllows(dialect.Generic, dialect.PostgreSQL) {
 		name, quote, err := p.parseMergeSetColumn()
 		return ast.SetClause{Column: name, ColumnQuote: quote}, err
 	}

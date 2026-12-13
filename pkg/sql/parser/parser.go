@@ -183,6 +183,7 @@ func (p *Parser) Reset() {
 	p.resetDialectState()
 	p.dmlReturning = false
 	p.inConnectBy = false
+	p.inInsertValues = false
 }
 
 // currentLocation returns the source location of the current token.
@@ -425,6 +426,9 @@ type Parser struct {
 	// UPDATE ... FROM list, where an unquoted RETURNING starts the RETURNING
 	// clause and must not be taken as an implicit alias (#610).
 	dmlReturning bool
+	// inInsertValues is true while parsing the rows of INSERT ... VALUES,
+	// the one place ClickHouse accepts a map literal {'k': v}.
+	inInsertValues bool
 	// inConnectBy is true while parsing a CONNECT BY condition, where PRIOR
 	// is a prefix operator binding to its operand (#783).
 	inConnectBy bool

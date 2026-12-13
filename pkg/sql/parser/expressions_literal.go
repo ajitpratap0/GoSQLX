@@ -25,6 +25,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -166,9 +167,11 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 	}
 
 	// Snowflake object constant and ClickHouse map literal {'k': v, ...}.
+	// ClickHouse reads the map literal only in the rows of INSERT ... VALUES;
+	// in a query it is written map('k', v).
 	if p.isType(models.TokenTypeLBrace) {
 		switch {
-		case p.dialect == string(keywords.DialectSnowflake) || p.dialect == string(keywords.DialectClickHouse):
+		case p.dialect == string(keywords.DialectSnowflake) || (p.dialect == string(keywords.DialectClickHouse) && p.inInsertValues):
 			return p.parseObjectLiteral()
 		case p.isMySQLFamily():
 			return p.parseODBCEscape()
@@ -533,14 +536,10 @@ func (p *Parser) parseQuerySource() (ast.Statement, error) {
 		return p.parseSelectWithSetOperations()
 	}
 
-	// A table value constructor is a query too: x IN (VALUES (1), (2)),
-	// x = ANY (VALUES ROW(1)).
-	if p.isType(models.TokenTypeValues) && !p.legacyShapes {
-		v, err := p.parseValuesQuery()
-		if err != nil {
-			return nil, err
-		}
-		return p.parseSetOperationChain(v, false)
+	// A table value constructor is a query too: EXISTS (VALUES (1)),
+	// x IN (VALUES (1), (2)), x = ANY (VALUES ROW(1)).
+	if p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInQuery) {
+		return p.parseValuesSubquery()
 	}
 
 	return nil, goerrors.ExpectedTokenError(
@@ -549,6 +548,122 @@ func (p *Parser) parseQuerySource() (ast.Statement, error) {
 		p.currentLocation(),
 		"",
 	)
+}
+
+// valuesContext names where a VALUES table constructor is read as a
+// subquery; the engines differ per context.
+type valuesContext uint8
+
+const (
+	valuesInQuery      valuesContext = iota // EXISTS (VALUES ...), (VALUES ...) and other query positions
+	valuesInList                            // x IN (VALUES ...)
+	valuesInQuantified                      // x = ANY | ALL | SOME (VALUES ...)
+)
+
+// valuesSubqueryAllowed reports whether a VALUES table constructor is read as
+// a subquery in context ctx. The sets were checked against the engines:
+//
+//   - EXISTS (VALUES ...): PostgreSQL, MySQL (VALUES ROW(...)), MariaDB and
+//     SQLite; Oracle, SQL Server and ClickHouse reject it.
+//   - IN (VALUES ...): the same plus Oracle and ClickHouse. Elsewhere the
+//     parser keeps main's reading of VALUES(...) as a function call.
+//   - ANY / ALL (VALUES ...): PostgreSQL, MySQL, MariaDB, Oracle and
+//     ClickHouse; SQLite has no quantified comparison.
+//
+// SQL Server, Snowflake, BigQuery and Redshift accept VALUES only in FROM or
+// INSERT, so they never read it as a subquery here.
+//
+// MySQL writes each row of a table value constructor as ROW(...), so there
+// VALUES is a subquery only when ROW( follows. Without it (x IN (VALUES (1),
+// (2)), x = SOME (VALUES (1))) the parser keeps v1.18's reading of VALUES(...)
+// as a function call, which is what origin/main accepted.
+func (p *Parser) valuesSubqueryAllowed(ctx valuesContext) bool {
+	if p.legacyShapes {
+		return false
+	}
+	if p.IsMySQL() && !(p.peekValueIs(1, "ROW") && p.peekTypeAt(2) == models.TokenTypeLParen) {
+		return false
+	}
+	switch ctx {
+	case valuesInList:
+		return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,
+			dialect.SQLite, dialect.Oracle, dialect.ClickHouse) && p.valuesRowsAhead()
+	case valuesInQuantified:
+		return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,
+			dialect.Oracle, dialect.ClickHouse)
+	}
+	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.SQLite)
+}
+
+// valuesRowsAhead reports whether the VALUES at the current token starts a
+// table value constructor that runs to the end of its enclosing parenthesis:
+// a comma-separated list of parenthesised rows (or MySQL ROW(...) rows)
+// followed by ")" or by a set operation or ORDER BY / LIMIT / OFFSET / FETCH.
+// Anything else, as in x IN (VALUES(a), b) or x IN (VALUES(a) + 1), keeps
+// v1.18's reading of VALUES(...) as a function call (MySQL's VALUES(col) in
+// ON DUPLICATE KEY UPDATE), which origin/main accepted in every dialect.
+// VALUES not followed by "(" is left to the table constructor parser. It
+// consumes nothing and runs only for VALUES directly inside IN (...).
+func (p *Parser) valuesRowsAhead() bool {
+	i := 1
+	if p.tokenAt(i).Token.Type != models.TokenTypeLParen {
+		return true
+	}
+	for {
+		if i = p.skipParenGroupAt(i); i < 0 {
+			return true // unbalanced: let the constructor parser report it
+		}
+		switch p.tokenAt(i).Token.Type {
+		case models.TokenTypeRParen, models.TokenTypeUnion, models.TokenTypeExcept,
+			models.TokenTypeIntersect, models.TokenTypeOrder, models.TokenTypeLimit,
+			models.TokenTypeOffset, models.TokenTypeFetch:
+			return true
+		case models.TokenTypeComma:
+			i++
+			if equalsUpper(p.tokenAt(i).Token.Value, "ROW") && p.tokenAt(i+1).Token.Type == models.TokenTypeLParen {
+				i++
+			}
+			if p.tokenAt(i).Token.Type != models.TokenTypeLParen {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+}
+
+// skipParenGroupAt returns the offset just past the parenthesised group that
+// opens at offset i from the current token, or -1 if it is not closed.
+func (p *Parser) skipParenGroupAt(i int) int {
+	depth := 0
+	for ; ; i++ {
+		switch p.tokenAt(i).Token.Type {
+		case models.TokenTypeLParen:
+			depth++
+		case models.TokenTypeRParen:
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		case models.TokenTypeEOF: // also past the end of input
+			return -1
+		}
+	}
+}
+
+// parseValuesSubquery parses a VALUES table constructor, and any set
+// operation that follows it, as a subquery; the current token is VALUES.
+func (p *Parser) parseValuesSubquery() (ast.Statement, error) {
+	prev := p.dmlReturning
+	p.dmlReturning = false
+	prevConnectBy := p.inConnectBy
+	p.inConnectBy = false
+	defer func() { p.dmlReturning = prev; p.inConnectBy = prevConnectBy }()
+	v, err := p.parseValuesQuery()
+	if err != nil {
+		return nil, err
+	}
+	return p.parseSetOperationChain(v, false)
 }
 
 // maxColumnRefParts caps the number of dot-separated parts in a column

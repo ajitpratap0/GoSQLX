@@ -1,14 +1,17 @@
 - More data types parse in `CAST`, `::` and column definitions (accepts more valid SQL).
   - Snowflake: `SELECT x::ARRAY`, `CAST(x AS ARRAY)` and `CAST(x AS ARRAY(INT))`. ClickHouse still requires `Array(T)`; a bare `CAST(x AS ARRAY)` stays an error there.
-  - ClickHouse (and Snowflake / SQL Server): nested parametrised types such as `CAST(x AS Array(String))`, `y::Array(UInt8)`,
+  - ClickHouse: nested parametrised types such as `CAST(x AS Array(String))`, `y::Array(UInt8)`,
     `CAST(x AS Nullable(Decimal(18, 4)))`, `DateTime64(3, 'UTC')`, `Map(K, V)`, `Tuple(a UInt8)` and `Enum8('a' = 1)`.
-    The dialect must be set explicitly; with no dialect `DECIMAL(,2)` and `DECIMAL('x')` stay errors.
+    The dialect must be set explicitly; with no dialect `DECIMAL(,2)` and `DECIMAL('x')` stay errors. Snowflake takes nested parameters only on its
+    structured types (`ARRAY(T)`, `OBJECT(...)`, `MAP(K, V)`, `VECTOR(T, n)`), SQL Server only in a `Type::Member(args)` call, and BigQuery
+    only as `ARRAY<T>` (a bare `ARRAY` or `ARRAY(T)` is an error there).
   - PostgreSQL / Redshift: the SQL-standard postfix form `CAST(x AS int ARRAY)` and `x::int ARRAY[3]` (not in the generic dialect).
   - SQL Server: static member calls with signed or expression arguments, e.g. `SELECT geography::Point(47.6, -122.3, 4326)`.
     `Type::Member(args)` is kept as a static call (it was rewritten as `CAST(geography AS Point(...))`, which is not T-SQL;
     this also fixes the non-negative form `geography::Point(47.6, 122.3, 4326)`, so its formatted output changes).
     A built-in type keyword before the parentheses (`x::varchar(2)`) or a non-identifier left side keeps its cast meaning.
-    Signed type parameters such as `numeric(10, -2)` parse in every dialect.
+    A sign is read only in the arguments of a SQL Server static member call; a type parameter list in `CAST` or `::`
+    (`CAST(x AS numeric(10, -2))`) stays an error in every dialect, as in v1.18 (column definitions are unchanged).
   - SQLite: a column type is any sequence of identifiers optionally followed by `(n[, m])`, per SQLite's type-affinity rules,
     e.g. `CREATE TABLE t (a UNSIGNED BIG INT, b INTEGER name TEXT)`. Such types are written back unquoted and unchanged
     (`b FOO BAR(10, 2)`). Words that start a column constraint (`GENERATED`, `DEFERRABLE`, `INITIALLY`, ...) never join the type,

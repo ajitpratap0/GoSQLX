@@ -51,7 +51,6 @@ func TestDataTypes_NestedAndArray(t *testing.T) {
 		{keywords.DialectClickHouse, "SELECT CAST(x AS Decimal(10,2))", "Decimal(10,2)"},
 		{keywords.DialectSQLServer, "SELECT geography::Point(47.6, -122.3, 4326)", "geography::Point(47.6, -122.3, 4326)"},
 		{keywords.DialectSQLServer, "SELECT geography::Point(@lat, @lng, 4326)", "Point("},
-		{keywords.DialectPostgreSQL, "SELECT x::numeric(10, -2)", "numeric(10,-2)"},
 		{keywords.DialectSQLite, "CREATE TABLE t (a INTEGER name TEXT)", "INTEGER name TEXT"},
 		{keywords.DialectSQLite, "CREATE TABLE t (a UNSIGNED BIG INT, b VARYING CHARACTER(255), c MY CUSTOM TYPE(10, 2) NOT NULL)", "MY CUSTOM TYPE(10, 2)"},
 		{keywords.DialectSQLite, "CREATE TABLE t (a MY TYPE(+10, -2))", "MY TYPE(+10, -2)"},

@@ -462,9 +462,15 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	}
 
 	// Check if this is a subquery (starts with SELECT, WITH or VALUES)
-	if p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || (p.isType(models.TokenTypeValues) && !p.legacyShapes) {
+	if isValues := p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInList); isValues || p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) {
 		// Parse subquery
-		subquery, err := p.parseSubquery()
+		var subquery ast.Statement
+		var err error
+		if isValues {
+			subquery, err = p.parseValuesSubquery()
+		} else {
+			subquery, err = p.parseSubquery()
+		}
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse IN subquery: %v", err),

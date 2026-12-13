@@ -20,10 +20,13 @@
 package parser
 
 import (
+	"fmt"
 	"strings"
 
+	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 // specialForm identifies a function whose argument list may contain
@@ -93,6 +96,27 @@ func specialFormOf(name string) specialForm {
 		}
 	}
 	return formNone
+}
+
+// specialFormFor returns the special form of the function named name in the
+// current dialect. The forms added after main are gated to the engines that
+// take them, so elsewhere the call keeps main's plain argument list:
+// TREAT(x AS type) is PostgreSQL and Oracle, and COLUMN_CREATE / COLUMN_ADD
+// with typed values (v AS CHAR) are MariaDB's.
+func (p *Parser) specialFormFor(name string) specialForm {
+	form := specialFormOf(name)
+	switch form {
+	case formTreat:
+		if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.Oracle) {
+			return formNone
+		}
+	case formColumnGet:
+		// COLUMN_GET keeps main's reading in every dialect.
+		if !strings.EqualFold(name, "COLUMN_GET") && !p.dialectAllows(dialect.MariaDB) {
+			return formNone
+		}
+	}
+	return form
 }
 
 // isWord reports whether the current token is the unquoted word w (any
@@ -188,10 +212,10 @@ func (p *Parser) parseKeywordArgs(form specialForm, args *[]ast.Expression) erro
 				kw = "FOR"
 			case form == formOverlay && p.isWord("PLACING"):
 				kw = "PLACING"
-			case form == formSubstring && p.isWord("SIMILAR"):
-				// SUBSTRING(s SIMILAR pattern ESCAPE esc)
+			case form == formSubstring && p.isWord("SIMILAR") && p.dialectAllows(dialect.Generic, dialect.PostgreSQL):
+				// SUBSTRING(s SIMILAR pattern ESCAPE esc), PostgreSQL only.
 				kw = "SIMILAR"
-			case form == formSubstring && p.isWord("ESCAPE"):
+			case form == formSubstring && p.isWord("ESCAPE") && p.dialectAllows(dialect.Generic, dialect.PostgreSQL):
 				kw = "ESCAPE"
 			}
 		case formTrim:
@@ -216,7 +240,8 @@ func (p *Parser) parseKeywordArgs(form specialForm, args *[]ast.Expression) erro
 			if p.isType(models.TokenTypeAs) {
 				p.advance() // Consume AS
 				keyword := "AS"
-				if form == formTreat && p.isWord("REF") && p.peekToken().Token.Type != models.TokenTypeRParen {
+				if form == formTreat && p.isWord("REF") && p.peekToken().Token.Type != models.TokenTypeRParen &&
+					p.dialectAllows(dialect.Generic, dialect.Oracle) {
 					keyword = "AS REF" // TREAT(x AS REF type)
 					p.advance()
 				}
@@ -478,6 +503,47 @@ func hasJSONTail(funcName string) bool {
 	return false
 }
 
+// jsonTailAllowed reports whether the SQL/JSON clauses of funcName (see
+// hasJSONTail) are read in the current dialect. Checked against the engines:
+// PostgreSQL 17 and Oracle take them; MySQL takes only JSON_VALUE's
+// RETURNING <cast type> and ON EMPTY / ON ERROR handlers; MariaDB, SQL
+// Server, SQLite and ClickHouse reject them, and Snowflake, BigQuery and
+// Redshift have no such clauses. JSON_TRANSFORM is Oracle's alone.
+func (p *Parser) jsonTailAllowed(funcName string) bool {
+	if !hasJSONTail(funcName) {
+		return false
+	}
+	switch p.dialectTyped {
+	case dialect.Unknown, dialect.Generic, dialect.Oracle:
+		return true
+	case dialect.PostgreSQL:
+		return !equalsUpper(funcName, "JSON_TRANSFORM")
+	case dialect.MySQL:
+		return equalsUpper(funcName, "JSON_VALUE")
+	}
+	return false
+}
+
+// mysqlJSONValueTypes are the cast types MySQL accepts after RETURNING in
+// JSON_VALUE (the CAST target types); INT or VARCHAR(10) are syntax errors.
+var mysqlJSONValueTypes = [...]string{"SIGNED", "UNSIGNED", "CHAR", "NCHAR", "BINARY", "DECIMAL", "DEC",
+	"FLOAT", "DOUBLE", "REAL", "DATE", "TIME", "DATETIME", "YEAR", "JSON"}
+
+// isMySQLJSONValueType reports whether typ, as parseDataType returned it, is
+// a MySQL cast type.
+func isMySQLJSONValueType(typ string) bool {
+	word := typ
+	if i := strings.IndexAny(word, " ("); i >= 0 {
+		word = word[:i]
+	}
+	for _, w := range mysqlJSONValueTypes {
+		if strings.EqualFold(word, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // isJSONTailStart reports whether the current token starts a SQL/JSON
 // function clause: RETURNING type, [WITH|WITHOUT] [CONDITIONAL|UNCONDITIONAL]
 // [ARRAY] WRAPPER, WITH|WITHOUT UNIQUE KEYS, <action> ON EMPTY|ERROR|NULL,
@@ -485,6 +551,17 @@ func hasJSONTail(funcName string) bool {
 func (p *Parser) isJSONTailStart() bool {
 	t := p.currentToken.Token
 	if t.Quote != 0 || p.isStringLiteral() {
+		return false
+	}
+	if p.IsMySQL() {
+		// MySQL JSON_VALUE: RETURNING type and the ON EMPTY / ON ERROR
+		// handlers (NULL, ERROR, DEFAULT value) only.
+		switch {
+		case p.isWord("RETURNING"), p.isWord("DEFAULT"):
+			return true
+		case p.isWord("ERROR"), p.isWord("NULL"):
+			return p.onHandlerAhead()
+		}
 		return false
 	}
 	switch {
@@ -553,9 +630,15 @@ func (p *Parser) parseJSONTail() ([]ast.Expression, error) {
 		switch {
 		case p.isWord("RETURNING"):
 			p.advance()
+			typePos := p.currentLocation()
 			typ, err := p.parseDataType()
 			if err != nil {
 				return nil, err
+			}
+			if p.IsMySQL() && !isMySQLJSONValueType(typ) {
+				return nil, goerrors.InvalidSyntaxError(
+					fmt.Sprintf("MySQL JSON_VALUE RETURNING takes a cast type such as SIGNED, CHAR(n) or DECIMAL, not %s", typ),
+					typePos, "")
 			}
 			out = append(out, &ast.KeywordArgument{Keyword: "RETURNING", TypeName: typ, Pos: pos})
 		case p.isWord("FORMAT"):

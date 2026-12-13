@@ -538,6 +538,19 @@ func (w *hazardWalk) dropDual(s *ast.SelectStatement) {
 	}
 }
 
+// addDual gives a SELECT without FROM Oracle's dummy FROM DUAL: before 23ai
+// Oracle requires a FROM clause (ORA-00923). The walk reaches every SELECT
+// of the statement, so subqueries, CTE bodies and set-operation branches are
+// covered. It runs only for a source other than Oracle (checkTarget skips
+// from == to), so Oracle SQL is written as the source has it.
+func addDual(s *ast.SelectStatement) {
+	if len(s.From) > 0 || len(s.Joins) > 0 || s.TableName != "" {
+		return
+	}
+	s.From = append(s.From, ast.TableReference{Name: "DUAL"})
+	s.TableName = "DUAL"
+}
+
 func addr[T any](v reflect.Value) *T {
 	if v.CanAddr() {
 		if p, ok := v.Addr().Interface().(*T); ok {
@@ -742,6 +755,9 @@ func hasUnsigned(typ string) bool {
 }
 
 func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
+	if w.to == dOracle {
+		addDual(s)
+	}
 	if s.ArrayJoin != nil {
 		w.require(hzArrayJoin, pos)
 	}

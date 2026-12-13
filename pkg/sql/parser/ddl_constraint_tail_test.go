@@ -58,6 +58,10 @@ func TestConstraintCharacteristics(t *testing.T) {
 		{"mysql comment visible", keywords.DialectMySQL, "CREATE TABLE r (a INT, KEY i (a) COMMENT 'x' VISIBLE)", ""},
 		{"mysql key block size", keywords.DialectMySQL, "CREATE TABLE r (a INT, KEY i (a) KEY_BLOCK_SIZE=8 USING BTREE)", "CREATE TABLE r (a INT, KEY i USING BTREE (a) KEY_BLOCK_SIZE = 8)"},
 		{"mysql unique options", keywords.DialectMySQL, "CREATE TABLE r (a INT, UNIQUE KEY i (a) COMMENT 'x' INVISIBLE)", ""},
+		// origin/main accepts USING both before and after the key part list
+		// (parity); MySQL keeps the last one, and so does the AST.
+		{"mysql key using before and after columns", keywords.DialectMySQL, "CREATE TABLE r (a INT, KEY i USING BTREE (a) USING HASH)", "CREATE TABLE r (a INT, KEY i USING HASH (a))"},
+		{"mysql alter key using before and after columns", keywords.DialectMySQL, "ALTER TABLE r ADD UNIQUE KEY i USING BTREE (a) USING HASH", ""},
 		{"mysql pk comment", keywords.DialectMySQL, "CREATE TABLE r (a INT, PRIMARY KEY (a) COMMENT 'x')", ""},
 		{"mysql check not enforced", keywords.DialectMySQL, "CREATE TABLE r (a INT, CHECK (a > 0) NOT ENFORCED)", ""},
 		{"mariadb without overlaps", keywords.DialectMariaDB, "CREATE TABLE r (a INT, UNIQUE (a, pp WITHOUT OVERLAPS))", ""},

@@ -1334,13 +1334,10 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	if t.Alias != "" && !ast.TableAliasFollowsClause(t) {
 		sb.WriteString(" ")
 		switch {
+		case f.oracleTarget():
+			sb.WriteString(f.oracleTableAlias(t))
 		case !ast.TableAliasNeedsAS(t.Alias, f.nq(t.AliasQuote)):
 			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
-		case f.opts.Dialect == "oracle":
-			// Oracle rejects AS before a table alias. It folds unquoted
-			// names to upper case, so the delimited upper-case spelling
-			// names the same alias without starting a PIVOT clause.
-			sb.WriteString(`"` + strings.ToUpper(t.Alias) + `"`)
 		default:
 			sb.WriteString(f.kw("AS"))
 			sb.WriteString(" ")
@@ -1371,14 +1368,35 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	sb.WriteString(ast.MatchRecognizeSQL(t.MatchRecognize, f.kw))
 	if t.Alias != "" && ast.TableAliasFollowsClause(t) {
 		// PIVOT/UNPIVOT aliases conventionally use AS to avoid ambiguity
-		// with the closing paren of the clause.
+		// with the closing paren of the clause; Oracle rejects it.
 		sb.WriteString(" ")
-		sb.WriteString(f.kw("AS"))
-		sb.WriteString(" ")
-		sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		if f.oracleTarget() {
+			sb.WriteString(f.oracleTableAlias(t))
+		} else {
+			sb.WriteString(f.kw("AS"))
+			sb.WriteString(" ")
+			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		}
 		sb.WriteString(ast.TableColumnAliasesSQLWith(t, f.nq))
 	}
 	return sb.String()
+}
+
+// oracleTarget reports whether the output is for Oracle, which rejects AS
+// before a table alias (ORA-03048) anywhere a table alias can appear.
+func (f *nodeFormatter) oracleTarget() bool {
+	return strings.EqualFold(f.opts.Dialect, "oracle")
+}
+
+// oracleTableAlias returns t's alias for Oracle output, which never writes
+// AS before it. A bare word that would start a PIVOT, UNPIVOT or QUALIFY
+// clause (ast.TableAliasNeedsAS) is written delimited in upper case: Oracle
+// folds unquoted names to upper case, so it names the same alias.
+func (f *nodeFormatter) oracleTableAlias(t *ast.TableReference) string {
+	if ast.TableAliasNeedsAS(t.Alias, f.nq(t.AliasQuote)) {
+		return `"` + strings.ToUpper(t.Alias) + `"`
+	}
+	return ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote))
 }
 
 // joinSQL renders a JOIN clause.

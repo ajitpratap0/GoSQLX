@@ -156,7 +156,7 @@ func TestTranspileUnicodeAmpersandElsewhere(t *testing.T) {
 		{keywords.DialectMariaDB, keywords.DialectMariaDB, `SELECT U&'x'`, `SELECT U & 'x'`},
 		{keywords.DialectSQLServer, keywords.DialectSQLServer, `SELECT U&'x'`, `SELECT U & 'x'`},
 		{keywords.DialectSQLite, keywords.DialectSQLite, `SELECT U&'x'`, `SELECT U & 'x'`},
-		{keywords.DialectMySQL, keywords.DialectOracle, `SELECT U&'x'`, `SELECT BITAND(U, 'x')`},
+		{keywords.DialectMySQL, keywords.DialectOracle, `SELECT U&'x'`, `SELECT BITAND(U, 'x') FROM DUAL`},
 		{keywords.DialectMySQL, keywords.DialectClickHouse, `SELECT U&'x'`, `SELECT bitAnd(U, 'x')`},
 		{keywords.DialectPostgreSQL, keywords.DialectPostgreSQL, `SELECT U&'d\0061t'`, `SELECT U&'d\0061t'`},
 		// Spaced, & stays an operator in the dialects without U& literals.

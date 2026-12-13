@@ -926,6 +926,7 @@ Translated, because the target has an exact equivalent:
 | Oracle | `SYSDATE` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`: Oracle adds days) |
 | SQL Server | `GETDATE()` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`) |
 | Oracle | `FROM DUAL` | dropped for targets that allow `SELECT` without `FROM`; kept for MySQL and MariaDB; an error with an alias or a join |
+| Any but Oracle | `SELECT` without `FROM` (top level, set-operation branches, CTEs and subqueries) | `SELECT ... FROM DUAL` for Oracle |
 
 Refused with an error (exit code 1), unless the target dialect has the
 construct:

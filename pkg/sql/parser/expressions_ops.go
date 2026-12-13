@@ -408,19 +408,30 @@ func (p *Parser) sqlServerBitwise() bool {
 	return (t == models.TokenTypeAmpersand || t == models.TokenTypePipe || t == models.TokenTypeCaret) && p.IsSQLServer()
 }
 
-// mysqlWordMulOperator reports whether the current token is MySQL's integer
-// division or modulo keyword operator (DIV, MOD), returning its canonical
-// text. They are reserved words in MySQL and MariaDB, so they cannot be an
-// alias there.
-func (p *Parser) mysqlWordMulOperator() (string, bool) {
-	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !p.isMySQLFamily() {
+// wordMulOperator reports whether the current token is the integer division
+// or modulo keyword operator (DIV, MOD) of MySQL, MariaDB or ClickHouse,
+// returning its canonical text. They are reserved words in MySQL and
+// MariaDB, so they cannot be an alias there. In ClickHouse a DIV or MOD
+// followed by the end of the operand (FROM, ",", ")" ...) stays the alias it
+// was read as before ClickHouse had the operators.
+func (p *Parser) wordMulOperator() (string, bool) {
+	if p.currentToken.Token.Type != models.TokenTypeIdentifier {
 		return "", false
 	}
+	var op string
 	switch v := p.currentToken.Token.Value; {
 	case equalsUpper(v, "DIV"):
-		return "DIV", true
+		op = "DIV"
 	case equalsUpper(v, "MOD"):
-		return "MOD", true
+		op = "MOD"
+	default:
+		return "", false
+	}
+	if p.isMySQLFamily() {
+		return op, true
+	}
+	if p.IsClickHouse() && !operandEndTypes.has(p.peekToken().Token.Type) {
+		return op, true
 	}
 	return "", false
 }

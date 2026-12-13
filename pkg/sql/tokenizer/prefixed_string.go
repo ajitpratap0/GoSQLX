@@ -52,9 +52,12 @@ func (t *Tokenizer) prefixedStringAllowed(letter byte) bool {
 	case 'X':
 		return d == keywords.DialectMySQL || d == keywords.DialectMariaDB ||
 			d == keywords.DialectSQLite || d == keywords.DialectPostgreSQL || d == keywords.DialectSnowflake ||
+			d == keywords.DialectClickHouse ||
 			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'B':
+		// ClickHouse reads x'..' and b'..' as the string the digits spell.
 		return d == keywords.DialectMySQL || d == keywords.DialectMariaDB || d == keywords.DialectPostgreSQL ||
+			d == keywords.DialectClickHouse ||
 			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'E':
 		return d == keywords.DialectPostgreSQL

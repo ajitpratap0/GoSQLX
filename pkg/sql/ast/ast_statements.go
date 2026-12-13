@@ -1085,6 +1085,9 @@ const (
 // SequenceOptions holds configuration for CREATE SEQUENCE and ALTER SEQUENCE.
 // Fields are pointers so that unspecified options are distinguishable from zero values.
 type SequenceOptions struct {
+	// DataType is the MariaDB AS int_type of the sequence, upper-cased with
+	// its sign, e.g. "BIGINT" or "TINYINT UNSIGNED"; empty when not given.
+	DataType    string
 	StartWith   *LiteralValue // START WITH n
 	IncrementBy *LiteralValue // INCREMENT BY n (default 1)
 	MinValue    *LiteralValue // MINVALUE n or nil when NO MINVALUE

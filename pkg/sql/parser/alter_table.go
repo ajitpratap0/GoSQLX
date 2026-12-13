@@ -527,7 +527,11 @@ func (p *Parser) parseAlterDrop(op *ast.AlterTableOperation) (*ast.AlterTableOpe
 			return p.parseAlterGeneric(op, "DROP")
 		}
 	case "INDEX", "KEY":
-		if p.alterDialect(dialectMySQLFamily, dialectClickHouse) {
+		// SQL Server: DROP INDEX name (no IF EXISTS). A bare DROP INDEX stays
+		// the column-drop reading it had before.
+		tsqlIndex := word == "INDEX" && p.alterDialect(dialectSQLServer) &&
+			p.isNamePartAt(p.currentPos+1) && p.utilityWord(p.currentPos+1) != "IF"
+		if tsqlIndex || p.alterDialect(dialectMySQLFamily, dialectClickHouse) {
 			p.advance()
 			op.Type = ast.DropIndex
 			op.IndexKeyword = word

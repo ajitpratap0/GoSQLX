@@ -268,8 +268,13 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 		"CHECK", "REPAIR", "CHECKSUM", "PREPARE",
 		"EXECUTE", "DEALLOCATE", "DECLARE", "RENAME", "REINDEX",
 		"CLUSTER", "CHECKPOINT", "DISCARD", "RESET", "XA", "BACKUP", "FLASHBACK",
-		"PURGE", "UNDROP", "EXCHANGE", "SYSTEM", "ATTACH", "DETACH", "HANDLER",
+		"PURGE", "EXCHANGE", "SYSTEM", "ATTACH", "DETACH", "HANDLER",
 		"INSTALL", "UNINSTALL":
+		return p.parseVerbatimArgs(word)
+	case "UNDROP":
+		if p.IsClickHouse() {
+			return p.parseGrammarStatement(word, p.clickHouseUndropEnd)
+		}
 		return p.parseVerbatimArgs(word)
 	case "TABLE":
 		// TABLE name [ORDER BY ...] [LIMIT ...] (PostgreSQL, MySQL 8).
@@ -332,7 +337,7 @@ var utilityDialects = map[string]alterDialects{
 	"BACKUP":     dialectSQLServer | dialectClickHouse | dialectMariaDB,
 	"FLASHBACK":  dialectOracle,
 	"PURGE":      dialectOracle | dialectMySQLFamily,
-	"UNDROP":     dialectSnowflake,
+	"UNDROP":     dialectSnowflake | dialectClickHouse,
 	"EXCHANGE":   dialectClickHouse, "SYSTEM": dialectClickHouse,
 	"ATTACH": dialectSQLite | dialectClickHouse, "DETACH": dialectSQLite | dialectClickHouse,
 	"COPY":    txnPostgres | dialectSnowflake,
@@ -1192,6 +1197,11 @@ func (p *Parser) isKeywordColumnName() bool {
 		return p.isDialectUnreservedWord() && !p.nextIsLParen()
 	case models.TokenTypeKeyword:
 		v := p.currentToken.Token.Value
+		if strings.EqualFold(v, "TABLES") {
+			// An ordinary column name in PostgreSQL and SQLite; the other
+			// dialects keep their earlier reading of the keyword.
+			return (p.dialect == string(keywords.DialectPostgreSQL) || p.IsSQLite()) && !p.nextIsLParen()
+		}
 		return (strings.EqualFold(v, "FINAL") || strings.EqualFold(v, "TEMPORARY")) && !p.nextIsLParen()
 	}
 	return false

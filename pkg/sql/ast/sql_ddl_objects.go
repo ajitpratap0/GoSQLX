@@ -1227,6 +1227,9 @@ func writeSequenceOptions(buf *bytes.Buffer, opts SequenceOptions, st DDLStyle) 
 		buf.WriteByte(' ')
 		st.writeKw(buf, kw)
 	}
+	if opts.DataType != "" {
+		flag("AS " + opts.DataType)
+	}
 	if opts.StartWith != nil {
 		opt("START WITH", opts.StartWith)
 	}

@@ -412,10 +412,16 @@ func TestCTEKeywordNamesAndSearchCycle(t *testing.T) {
 		ast.ReleaseAST(tree)
 		t.Error("WITH select AS (...) parsed")
 	}
-	// FINAL stays a table modifier in ClickHouse.
-	if tree, err := gosqlx.ParseWithDialect("SELECT * FROM final", keywords.DialectClickHouse); err == nil {
-		ast.ReleaseAST(tree)
-		t.Error("ClickHouse FROM final parsed as a table name")
+	// FINAL stays a table modifier after a ClickHouse table, and names the
+	// table where a name is required (ClickHouse accepts FROM final, as in
+	// dbt's WITH final AS (...) SELECT * FROM final).
+	sel, ok = parseOne(t, keywords.DialectClickHouse, "SELECT * FROM t FINAL").(*ast.SelectStatement)
+	if !ok || len(sel.From) != 1 || sel.From[0].Name != "t" || !sel.From[0].Final || sel.From[0].Alias != "" {
+		t.Errorf("ClickHouse FROM t FINAL: want table t with the FINAL modifier, got %+v", sel)
+	}
+	sel, ok = parseOne(t, keywords.DialectClickHouse, "SELECT * FROM final FINAL").(*ast.SelectStatement)
+	if !ok || len(sel.From) != 1 || sel.From[0].Name != "final" || !sel.From[0].Final {
+		t.Errorf("ClickHouse FROM final FINAL: want table final with the FINAL modifier, got %+v", sel)
 	}
 }
 

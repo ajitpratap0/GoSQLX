@@ -172,7 +172,8 @@ func (p *Parser) isStarModifierStart() bool {
 		return p.dialect == string(keywords.DialectSnowflake) &&
 			(next == models.TokenTypeLParen || next == models.TokenTypeIdentifier)
 	case p.isUnquotedWord("ILIKE"):
-		return p.dialect == string(keywords.DialectSnowflake)
+		// Snowflake * ILIKE 'pat'; ClickHouse reads it as COLUMNS('(?i)pat').
+		return p.dialect == string(keywords.DialectSnowflake) || p.dialect == string(keywords.DialectClickHouse)
 	case p.isUnquotedWord("APPLY"):
 		return p.dialect == string(keywords.DialectClickHouse) && next == models.TokenTypeLParen
 	}

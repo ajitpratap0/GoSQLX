@@ -543,7 +543,7 @@ var lineStatementWords = map[string]alterDialects{
 	"OPTIMIZE": dialectMySQLFamily | dialectClickHouse,
 	"KILL":     dialectMySQLFamily | dialectClickHouse,
 	"FLUSH":    dialectMySQLFamily, "RENAME": dialectMySQLFamily | dialectClickHouse,
-	"SYSTEM": dialectClickHouse, "UNDROP": dialectSnowflake,
+	"SYSTEM": dialectClickHouse, "UNDROP": dialectSnowflake | dialectClickHouse,
 	"PUT": dialectSnowflake, "GET": dialectSnowflake, "LIST": dialectSnowflake,
 	"REMOVE": dialectSnowflake,
 }

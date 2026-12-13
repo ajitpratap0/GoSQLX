@@ -455,8 +455,8 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	}
 	p.advance() // Consume (
 
-	// SQLite accepts an empty list: a IN () is always false.
-	if p.isType(models.TokenTypeRParen) && p.IsSQLite() {
+	// SQLite and ClickHouse accept an empty list: a IN () is always false.
+	if p.isType(models.TokenTypeRParen) && (p.IsSQLite() || p.IsClickHouse()) {
 		p.advance() // Consume )
 		return &ast.InExpression{Expr: left, Not: notPrefix, Pos: inPos}, nil
 	}

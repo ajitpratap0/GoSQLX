@@ -155,7 +155,8 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 	// ClickHouse scalar CTE: WITH <expr> AS <name>, ...
 	// Detected when the token after WITH is not an identifier, or is an
 	// identifier not followed by AS/( (which would be a standard CTE).
-	if p.dialect == string(keywords.DialectClickHouse) &&
+	keywordName := p.isClickHouseKeywordCTEName()
+	if p.dialect == string(keywords.DialectClickHouse) && !keywordName &&
 		((!p.isIdentifier() && !p.isCTENameStart()) || p.isClickHouseScalarCTE()) {
 		scalarExpr, err := p.parseExpression()
 		if err != nil {
@@ -182,7 +183,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 
 	// Parse CTE name (supports double-quoted identifiers and keywords
 	// used as names: WITH source AS (...), WITH final AS (...))
-	if !p.isIdentifier() && !p.isCTENameStart() {
+	if !p.isIdentifier() && !p.isCTENameStart() && !keywordName {
 		return nil, p.expectedError("CTE name")
 	}
 	cteNamePos := p.currentLocation()
@@ -306,6 +307,15 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 		}
 	}
 	return cte, nil
+}
+
+// isClickHouseKeywordCTEName reports whether the current token is a bare
+// FINAL that names a standard ClickHouse CTE (WITH final AS (SELECT ...)):
+// FINAL is no alias there because it is a table modifier, but followed by AS
+// and the "(" of a query it can only be a CTE name. It only looks ahead.
+func (p *Parser) isClickHouseKeywordCTEName() bool {
+	return p.isClickHouseFinalName() &&
+		p.peekTypeAt(1) == models.TokenTypeAs && p.peekTypeAt(2) == models.TokenTypeLParen
 }
 
 // isClickHouseScalarCTE reports whether a WITH item that starts with a word

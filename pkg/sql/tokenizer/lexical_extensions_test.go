@@ -215,6 +215,8 @@ func TestLexPrefixedStrings(t *testing.T) {
 		{"hex lower sqlite", keywords.DialectSQLite, `x'CAFE'`, models.TokenTypeHexStringLiteral, "CAFE", 'X'},
 		{"bit mysql", keywords.DialectMySQL, `b'101'`, models.TokenTypeByteStringLiteral, "101", 'B'},
 		{"bit upper postgres", keywords.DialectPostgreSQL, `B'101'`, models.TokenTypeByteStringLiteral, "101", 'B'},
+		{"hex clickhouse", keywords.DialectClickHouse, `X'4D'`, models.TokenTypeHexStringLiteral, "4D", 'X'},
+		{"bit lower clickhouse", keywords.DialectClickHouse, `b'0101'`, models.TokenTypeByteStringLiteral, "0101", 'B'},
 		{"national oracle", keywords.DialectOracle, `N'x'`, models.TokenTypeNationalStringLiteral, "x", 'N'},
 		{"national lower mysql", keywords.DialectMySQL, `n'x'`, models.TokenTypeNationalStringLiteral, "x", 'N'},
 		{"national sqlserver", keywords.DialectSQLServer, `N'it''s'`, models.TokenTypeNationalStringLiteral, "it's", 'N'},
@@ -266,7 +268,8 @@ func TestLexPrefixLettersOutsideTheirDialect(t *testing.T) {
 		{keywords.DialectMySQL, `q'[x]'`},
 		{keywords.DialectSQLite, `N'x'`},
 		{keywords.DialectSQLite, `b'1'`},
-		{keywords.DialectClickHouse, `X'4D'`},
+		{keywords.DialectSQLServer, `X'4D'`},
+		{keywords.DialectSnowflake, `B'101'`},
 	}
 	for _, tt := range tests {
 		got := lexAll(t, tt.dialect, tt.sql)

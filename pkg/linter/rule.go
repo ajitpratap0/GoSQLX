@@ -16,6 +16,7 @@ package linter
 
 import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // Severity represents the severity level of a lint violation.
@@ -166,6 +167,35 @@ type Rule interface {
 	//
 	// Returns the fixed content and any error encountered during fixing.
 	Fix(content string, violations []Violation) (string, error)
+}
+
+// FirstLocation returns the first location of locs that is set (Line > 0).
+// When none is, it returns 1:1, so a violation raised from an AST node whose
+// position the parser did not record still points into the file rather than
+// at the invalid 0:0.
+func FirstLocation(locs ...models.Location) models.Location {
+	for _, l := range locs {
+		if l.Line > 0 {
+			if l.Column < 1 {
+				l.Column = 1
+			}
+			return l
+		}
+	}
+	return models.Location{Line: 1, Column: 1}
+}
+
+// DialectAware is implemented by rules whose findings or fixes depend on the
+// SQL dialect, such as L007 (ClickHouse names are case-sensitive).
+// Linter.SetDialect replaces each such rule with the copy WithDialect returns,
+// so Check and Fix, which receive no dialect of their own, tokenize and judge
+// text the way the linter's parser does. WithDialect must not modify the
+// receiver: rule instances are shared.
+type DialectAware interface {
+	Rule
+	// WithDialect returns a copy of the rule bound to dialect. An empty or
+	// DialectUnknown value selects the default dialect.
+	WithDialect(dialect keywords.SQLDialect) Rule
 }
 
 // BaseRule provides common functionality for implementing rules.

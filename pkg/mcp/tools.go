@@ -133,13 +133,10 @@ func formatSQLInternal(sql string, indentSize int, uppercaseKeywords, addSemicol
 	}, nil
 }
 
-// keywordCaseRule is lint_sql's L007 rule; its keyword list decides, together
-// with the generic reserved words, which words uppercaseSQLKeywords changes,
-// so format_sql output with uppercase_keywords passes L007.
-var (
-	keywordCaseRule = keywords.NewKeywordCaseRule(keywords.CaseUpper)
-	genericKeywords = sqlkeywords.New(sqlkeywords.DialectGeneric, true)
-)
+// genericKeywords and L007's keyword list (keywords.IsKeywordWord) decide which
+// words uppercaseSQLKeywords changes, so format_sql output with
+// uppercase_keywords passes L007.
+var genericKeywords = sqlkeywords.New(sqlkeywords.DialectGeneric, true)
 
 // isUppercasableKeyword reports whether word is a SQL keyword that
 // uppercaseSQLKeywords should upper-case.
@@ -147,10 +144,8 @@ func isUppercasableKeyword(word string) bool {
 	if genericKeywords.IsReserved(word) {
 		return true
 	}
-	// L007's Fix upper-cases exactly the words in its keyword list.
-	lower := strings.ToLower(word)
-	fixed, err := keywordCaseRule.Fix(lower, nil)
-	return err == nil && fixed != lower
+	// L007 upper-cases exactly the words in its keyword list.
+	return keywords.IsKeywordWord(word)
 }
 
 // uppercaseSQLKeywords upper-cases the SQL keywords in formatted SQL. String

@@ -181,18 +181,27 @@ func TestScan_ASTCoverageUnion(t *testing.T) {
 	if countUnionSystemTableFindings(baseline) == 0 {
 		t.Fatalf("top-level UNION missing CRITICAL finding: %+v", baseline.Findings)
 	}
-	for _, sql := range []string{
-		"WITH c AS (" + unionSQL + ") SELECT * FROM c",
-		"SELECT * FROM (" + unionSQL + ") s",
+	for _, nested := range []struct{ prefix, suffix string }{
+		{"WITH c AS (", ") SELECT * FROM c"},
+		{"SELECT * FROM (", ") s"},
 	} {
-		tree, err := parser.ParseWithDialect(sql, keywords.DialectPostgreSQL)
+		tree, err := parser.ParseWithDialect(nested.prefix+unionSQL+nested.suffix, keywords.DialectPostgreSQL)
 		if err != nil {
 			t.Fatal(err)
 		}
 		result := scanner.Scan(tree)
 		ast.ReleaseAST(tree)
-		if !reflect.DeepEqual(result.Findings, baseline.Findings) {
-			t.Errorf("nested UNION findings = %+v, want top-level findings %+v", result.Findings, baseline.Findings)
+		// The nested query reports the same findings, at the same place in
+		// the query, which starts len(prefix) columns further right.
+		want := make([]Finding, len(baseline.Findings))
+		for i, f := range baseline.Findings {
+			if f.Line == 1 && f.Column > 0 {
+				f.Column += len(nested.prefix)
+			}
+			want[i] = f
+		}
+		if !reflect.DeepEqual(result.Findings, want) {
+			t.Errorf("nested UNION findings = %+v, want %+v", result.Findings, want)
 		}
 	}
 	tree, err := parser.ParseWithDialect("SELECT * FROM t1 UNION ALL SELECT * FROM t2", keywords.DialectPostgreSQL)

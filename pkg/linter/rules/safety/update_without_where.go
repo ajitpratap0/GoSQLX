@@ -55,7 +55,7 @@ func (r *UpdateWithoutWhereRule) Check(ctx *linter.Context) ([]linter.Violation,
 				RuleName:   r.Name(),
 				Severity:   r.Severity(),
 				Message:    "UPDATE statement has no WHERE clause",
-				Location:   upd.Pos,
+				Location:   linter.FirstLocation(upd.Pos),
 				Suggestion: "Add a WHERE clause to restrict which rows are updated",
 			})
 		}

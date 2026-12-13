@@ -533,6 +533,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 
 	if p.isType(models.TokenTypeExists) {
 		// Handle EXISTS (subquery)
+		existsPos := p.currentLocation()
 		p.advance() // Consume EXISTS
 
 		// Expect opening parenthesis
@@ -557,7 +558,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		}
 		p.advance() // Consume )
 
-		return &ast.ExistsExpression{Subquery: subquery}, nil
+		return &ast.ExistsExpression{Subquery: subquery, Pos: existsPos}, nil
 	}
 
 	if p.isType(models.TokenTypeNot) {
@@ -567,6 +568,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 
 		if p.isType(models.TokenTypeExists) {
 			// NOT EXISTS (subquery)
+			existsPos := p.currentLocation()
 			p.advance() // Consume EXISTS
 
 			if !p.isType(models.TokenTypeLParen) {
@@ -590,7 +592,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 
 			// Return NOT EXISTS as a BinaryExpression with NOT flag
 			return &ast.BinaryExpression{
-				Left:     &ast.ExistsExpression{Subquery: subquery},
+				Left:     &ast.ExistsExpression{Subquery: subquery, Pos: existsPos},
 				Operator: "NOT",
 				Right:    nil,
 				Not:      true,

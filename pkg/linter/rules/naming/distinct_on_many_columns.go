@@ -64,7 +64,7 @@ func (r *DistinctOnManyColumnsRule) Check(ctx *linter.Context) ([]linter.Violati
 				RuleName:   r.Name(),
 				Severity:   r.Severity(),
 				Message:    fmt.Sprintf("DISTINCT on %d columns is expensive and may indicate a missing GROUP BY or join issue", colCount),
-				Location:   sel.Pos,
+				Location:   linter.FirstLocation(sel.Pos),
 				Suggestion: "Consider using GROUP BY with aggregate functions, or investigate whether the query structure can be simplified",
 			})
 		}

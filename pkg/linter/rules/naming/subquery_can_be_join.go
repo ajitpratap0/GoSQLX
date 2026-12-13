@@ -44,6 +44,7 @@ type subqueryJoinVisitor struct {
 	rule       *SubqueryCanBeJoinRule
 	violations *[]linter.Violation
 	inWhere    bool
+	selPos     models.Location // position of the enclosing SELECT
 }
 
 func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
@@ -56,8 +57,8 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	// default child traversal; we walk every child ourselves to preserve
 	// full nested coverage across CTEs, FROM subqueries, JOINs, etc.
 	if sel, ok := node.(*ast.SelectStatement); ok {
-		whereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: true}
-		nonWhereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: false}
+		whereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: true, selPos: sel.Pos}
+		nonWhereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: false, selPos: sel.Pos}
 
 		if sel.Where != nil {
 			if err := ast.Walk(whereV, sel.Where); err != nil {
@@ -99,13 +100,13 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	}
 
 	// Check for EXISTS (subquery) in WHERE
-	if _, ok := node.(*ast.ExistsExpression); ok {
+	if exists, ok := node.(*ast.ExistsExpression); ok {
 		*v.violations = append(*v.violations, linter.Violation{
 			Rule:       v.rule.ID(),
 			RuleName:   v.rule.Name(),
 			Severity:   v.rule.Severity(),
 			Message:    "EXISTS subquery in WHERE may be rewritable as an INNER JOIN",
-			Location:   models.Location{Line: 1, Column: 1},
+			Location:   linter.FirstLocation(exists.Pos, v.selPos),
 			Suggestion: "Consider rewriting EXISTS (...) as an INNER JOIN or LEFT JOIN ... IS NULL for better readability",
 		})
 	}
@@ -118,7 +119,7 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 				RuleName:   v.rule.Name(),
 				Severity:   v.rule.Severity(),
 				Message:    "IN (subquery) in WHERE may be rewritable as an INNER JOIN",
-				Location:   inExpr.Pos,
+				Location:   linter.FirstLocation(inExpr.Pos, v.selPos),
 				Suggestion: "Consider rewriting col IN (SELECT ...) as an INNER JOIN for better performance",
 			})
 		}

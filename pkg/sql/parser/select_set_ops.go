@@ -108,6 +108,7 @@ func (p *Parser) parseSetOperationsFrom(left ast.Statement, leftParens bool, min
 		setOp := &ast.SetOperation{
 			Operator:          p.currentToken.Token.Value,
 			LeftParenthesized: leftParens,
+			Pos:               p.currentLocation(),
 		}
 		if p.isMinusSetOp() {
 			setOp.Operator = "EXCEPT" // canonical name; the spelling is kept in Minus

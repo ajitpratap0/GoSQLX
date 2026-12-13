@@ -162,6 +162,21 @@ class TestFormat:
                 pytest.skip("gosqlx_format not available in this build")
             raise
 
+    @pytest.mark.parametrize(
+        ("sql", "dialect", "expected"),
+        [
+            ("", None, ""),
+            ("   ", None, ""),
+            (" \n\t", "postgresql", ""),
+            ("-- keep", None, "-- keep"),
+        ],
+    )
+    def test_format_without_statements(self, sql, dialect, expected):
+        """Blank input formats to an empty string and comments survive verbatim."""
+        result = format(sql, dialect=dialect)
+        if result != expected:
+            pytest.fail(f"format({sql!r}, dialect={dialect!r}) returned {result!r}, expected {expected!r}")
+
     def test_format_invalid_sql_raises(self):
         """Formatting invalid SQL should raise an error."""
         try:

@@ -157,7 +157,8 @@ gosqlx validate --output-format json query.sql > results.json
 #### Procedural code that is not fully checked
 
 BEGIN...END blocks, stored routines (`CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`),
-PL/SQL blocks and packages, and the statements GoSQLX cannot parse inside T-SQL
+PL/SQL blocks and packages, Oracle `WITH FUNCTION` / `WITH PROCEDURE` declarations
+(reported at the `WITH` keyword; the query after them is checked), and the statements GoSQLX cannot parse inside T-SQL
 blocks are accepted as verbatim text, so syntax errors inside them are not
 reported. `validate` keeps exit code 0 but says so:
 
@@ -200,14 +201,19 @@ cat query.sql | gosqlx validate && echo "Valid SQL"
 printing the failure to stdout or stderr.
 
 Input with no statements (empty, whitespace only, only comments, or only `;`) is valid
-for `validate`, `parse`, `lint` and `format`; `parse` prints an empty statement list.
-`analyze` and `optimize` need a statement and report the same `no SQL statements found` error for all of these inputs.
+for `validate`, `parse`, `analyze`, `lint` and `format`, and gets the same verdict inline
+(including an empty argument such as `gosqlx validate ""`), from a file or from stdin
+(including stdin with no bytes at all); `parse` prints an empty statement list, `analyze`
+an empty report, and `format` and `highlight` of empty input print nothing.
+`optimize` needs a statement and reports `no SQL statements found` for all of these inputs;
+`transpile` also needs a statement and fails on empty input.
 Inline SQL uses the dialect from `validate.dialect` in `.gosqlx.yml` unless `--dialect` is given.
 A file that fails as a whole is checked again statement by statement, so
 scripts that use the T-SQL `GO` batch separator or the MySQL `DELIMITER`
 directive validate, and a file over the tokenizer's 1,000,000 token limit
 validates when every statement is under it. Results read from stdin are named
-`<stdin>`; stdin with no bytes at all is reported as an error. `--quiet` prints nothing, not even errors.
+`<stdin>`. Stdin and inline SQL are read as written, so error positions count
+leading blank lines and indentation in every command. `--quiet` prints nothing, not even errors.
 
 ```bash
 printf 'SELECT 1\nGO\nSELECT 2\nGO\n' | gosqlx validate --dialect mssql

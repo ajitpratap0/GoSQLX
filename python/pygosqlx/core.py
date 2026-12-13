@@ -548,7 +548,9 @@ def format(sql: str, *, dialect: Optional[str] = None) -> str:
     if data.get("error"):
         raise FormatError(message=data["error"])
 
-    return data.get("formatted", data.get("result", sql))
+    # Blank input formats to "" (as gosqlx.Format, WASM and MCP do); never
+    # fall back to echoing the input.
+    return data.get("formatted", data.get("result", ""))
 
 
 def extract_tables(sql: str, *, dialect: Optional[str] = None) -> List[str]:

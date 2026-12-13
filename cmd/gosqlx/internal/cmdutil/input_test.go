@@ -75,7 +75,7 @@ func TestLooksLikeSQL(t *testing.T) {
 		{"SELECT * FROM t", true},
 		{"INSERT INTO t VALUES (1)", true},
 		{"hello world", true},
-		{"", false},
+		{"", true}, // inline SQL with no statements (#1051)
 		{"CREATE TABLE t (id INT)", true},
 	}
 	for _, tt := range tests {
@@ -126,7 +126,9 @@ func TestLooksLikeSQLAnyStatement(t *testing.T) {
 		{"SELECT 1 UNION/**/SELECT 2", true}, {"-- only a comment", true},
 		// paths and globs
 		{"missing/dir/x.sql", false}, {"x.sql", false}, {"q.TXT", false}, {"/path/to/file", false},
-		{"set/x.sql", false}, {"*.sql", false}, {"", false}, {"  ", false},
+		{"set/x.sql", false}, {"*.sql", false},
+		// blank input is inline SQL with no statements (#1051)
+		{"", true}, {"  ", true},
 	}
 	for _, tt := range tests {
 		if got := LooksLikeSQL(tt.input); got != tt.want {

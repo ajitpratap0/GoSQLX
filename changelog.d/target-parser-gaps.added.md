@@ -1,0 +1,7 @@
+- Parse statements the live engines accept that the dialect parsers rejected, so `transpile` no longer refuses them when its target check re-parses the output. Each form is accepted only in the dialects whose engine runs it:
+  - ClickHouse: `X'..'` and `B'..'` string literals; `START TRANSACTION` (bare; `READ ONLY` and `WITH CONSISTENT SNAPSHOT` are still rejected, as ClickHouse rejects them); the `DIV` and `MOD` operators (a trailing `a mod` before `FROM` or `,` stays an alias, as before); the `SELECT * ILIKE 'pat'` column matcher; `UNDROP TABLE [db.]t [UUID '...'] [ON CLUSTER c]` (no `IF EXISTS`, no `UNDROP DATABASE`); an empty `IN ()`; `final` as a table or CTE name (`WITH final AS (...) SELECT * FROM final`, `FROM db.final`, `FROM final FINAL`; `FINAL` after a table is still the modifier); and `(expr).field`, read as `tupleElement`.
+  - Oracle (23ai): `GROUP BY ALL`, `INSERT INTO t SET a = 1, b = 'x'`, and `(expr).attribute` on a parenthesized object value. `(expr).*` and a field of a subquery or row value are still rejected, as Oracle rejects them.
+  - SQL Server: `ALTER TABLE t DROP INDEX ix` (not `DROP INDEX IF EXISTS`, which SQL Server rejects).
+  - MariaDB: the `AS int_type` sequence option (`CREATE SEQUENCE s AS BIGINT UNSIGNED START WITH 1`, `ALTER SEQUENCE s AS INT`), kept in the new `ast.SequenceOptions.DataType` and written back by `SQL()` and `format`. Non-integer types still fail.
+  - PostgreSQL and SQLite: `tables` as a column name (`SELECT tables FROM t`).
+  - Other dialects accept and reject the same statements as before.

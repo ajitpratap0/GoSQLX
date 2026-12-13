@@ -113,6 +113,14 @@ func (p *Parser) parseQualifiedNameQuoted() (string, ast.NameQuote, error) {
 	return p.parseQualifiedNameWithTableRules(false)
 }
 
+// isClickHouseFinalName reports whether the current token is a bare FINAL
+// where ClickHouse expects an object name (FROM final, WITH final AS (...)
+// SELECT * FROM db.final). FINAL is no alias there because it is the table
+// modifier of FROM t FINAL, but where a name is required it can only be one.
+func (p *Parser) isClickHouseFinalName() bool {
+	return p.IsClickHouse() && p.isUnquotedWord("FINAL")
+}
+
 // isReservedTopName checks the dialect before inspecting the token text.
 func (p *Parser) isReservedTopName() bool {
 	return p.IsSQLServer() && p.isUnquotedWord("TOP")
@@ -131,7 +139,8 @@ func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQu
 	if table && p.isReservedTopName() {
 		return "", 0, p.expectedError("table name (TOP is reserved in SQL Server; quote it as [top])")
 	}
-	if !p.isIdentifier() && !p.isNonReservedKeyword() && !(target && p.isDialectUnreservedWord()) {
+	if !p.isIdentifier() && !p.isNonReservedKeyword() && !(target && p.isDialectUnreservedWord()) &&
+		!p.isClickHouseFinalName() {
 		return "", 0, p.expectedError("identifier")
 	}
 	first := p.currentToken.Token.Value
@@ -179,7 +188,7 @@ func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQu
 				"",
 			).WithCause(errQualifiedNameTooLong)
 		}
-		if (table && p.isReservedTopName()) || (!p.isIdentifier() && !p.isNonReservedKeyword()) {
+		if (table && p.isReservedTopName()) || (!p.isIdentifier() && !p.isNonReservedKeyword() && !p.isClickHouseFinalName()) {
 			return "", 0, p.expectedError("identifier after .")
 		}
 		parts[n] = p.currentToken.Token.Value

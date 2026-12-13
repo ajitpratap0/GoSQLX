@@ -217,6 +217,13 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 
 		word := strings.ToUpper(p.currentToken.Token.Value)
 		switch word {
+		case "AS":
+			p.advance()
+			typ, err := p.parseSequenceIntType()
+			if err != nil {
+				return err
+			}
+			opts.DataType = typ
 		case "START":
 			p.advance()
 			if strings.EqualFold(p.currentToken.Token.Value, "WITH") {
@@ -319,6 +326,28 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 		}
 	}
 	return p.checkSequenceCacheConflict(opts)
+}
+
+// parseSequenceIntType parses the integer type of a MariaDB sequence's
+// AS int_type option, TINYINT through BIGINT with an optional SIGNED or
+// UNSIGNED, and returns it upper-cased.
+func (p *Parser) parseSequenceIntType() (string, error) {
+	if p.currentToken.Token.Quote != 0 {
+		return "", p.expectedError("integer type after AS")
+	}
+	typ := strings.ToUpper(p.currentToken.Token.Value)
+	switch typ {
+	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT":
+	default:
+		return "", p.expectedError("integer type after AS")
+	}
+	p.advance()
+	if sign := strings.ToUpper(p.currentToken.Token.Value); (sign == "SIGNED" || sign == "UNSIGNED") &&
+		p.currentToken.Token.Quote == 0 {
+		typ += " " + sign
+		p.advance()
+	}
+	return typ, nil
 }
 
 // checkSequenceCacheConflict reports the contradictory options CACHE n and

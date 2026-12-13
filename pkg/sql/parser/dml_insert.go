@@ -230,9 +230,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		p.advance() // Consume DEFAULT
 		p.advance() // Consume VALUES
 		stmt.DefaultValues = true
-	case p.isType(models.TokenTypeSet) && p.isMySQLFamily():
-		// MySQL/MariaDB INSERT INTO t SET col = expr, ... - stored as
-		// Columns plus one Values row; SetSyntax keeps the source form.
+	case p.isType(models.TokenTypeSet) && (p.isMySQLFamily() || p.IsOracle()):
+		// MySQL/MariaDB and Oracle 23ai INSERT INTO t SET col = expr, ... -
+		// stored as Columns plus one Values row; SetSyntax keeps the source
+		// form.
 		if len(stmt.Columns) > 0 {
 			return nil, p.expectedError("VALUES or SELECT after a column list")
 		}

@@ -147,14 +147,14 @@ func TestCompositeFieldAccessLabelInvalid(t *testing.T) {
 }
 
 // TestCompositeFieldAccessDialectGate covers #839: (expr).field parses only
-// in dialects with composite / struct values (PostgreSQL, BigQuery, Generic
-// and the default dialect). Elsewhere it is a clear E4001 error, while other
-// uses of a parenthesized expression keep parsing.
+// in dialects with composite / struct values (PostgreSQL, BigQuery, Generic,
+// the default dialect and ClickHouse, which reads it as tupleElement; Oracle
+// allows only (expr).attribute). Elsewhere it is a clear E4001 error, while
+// other uses of a parenthesized expression keep parsing.
 func TestCompositeFieldAccessDialectGate(t *testing.T) {
 	gated := []keywords.SQLDialect{
 		keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLServer,
-		keywords.DialectSQLite, keywords.DialectOracle, keywords.DialectSnowflake,
-		keywords.DialectClickHouse, keywords.DialectRedshift,
+		keywords.DialectSQLite, keywords.DialectSnowflake, keywords.DialectRedshift,
 	}
 	rejected := []string{
 		`SELECT (a).b FROM t`,
@@ -193,13 +193,25 @@ func TestCompositeFieldAccessDialectGate(t *testing.T) {
 			}
 		})
 	}
-	for _, d := range []keywords.SQLDialect{"", keywords.DialectGeneric, keywords.DialectPostgreSQL, keywords.DialectBigQuery} {
+	for _, d := range []keywords.SQLDialect{"", keywords.DialectGeneric, keywords.DialectPostgreSQL, keywords.DialectBigQuery, keywords.DialectClickHouse} {
 		for _, query := range rejected {
 			tree, err := parseIn(d, query)
 			if err != nil {
 				t.Errorf("dialect %q, %q: %v", d, query, err)
 				continue
 			}
+			ast.ReleaseAST(tree)
+		}
+	}
+	// Oracle selects an object attribute from a parenthesized value, but has
+	// no (expr).*, no field of a subquery and no field of a row value.
+	for i, query := range rejected {
+		tree, err := gosqlx.ParseWithDialect(query, keywords.DialectOracle)
+		wantOK := i == 0 || i == 4 // (a).b
+		if (err == nil) != wantOK {
+			t.Errorf("oracle %q: accepted=%v, want %v (%v)", query, err == nil, wantOK, err)
+		}
+		if err == nil {
 			ast.ReleaseAST(tree)
 		}
 	}

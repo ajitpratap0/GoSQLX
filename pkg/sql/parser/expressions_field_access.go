@@ -28,9 +28,10 @@ import (
 // after a parenthesized value: (f(x)).a, (row).*, (row).items[1].name.
 // Qualified identifiers keep their existing representation and parse path.
 //
-// Field selection is gated by Capabilities.SupportsCompositeFieldAccess
-// (PostgreSQL, BigQuery, Generic and the default dialect); array subscripts
-// are accepted in every dialect, as before field selection existed.
+// Field selection is gated by compositeFieldAccessAllowed (PostgreSQL,
+// BigQuery, Generic, the default dialect and ClickHouse; Oracle attributes);
+// array subscripts are accepted in every dialect, as before field selection
+// existed.
 func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression, error) {
 	fields := 0
 	for {
@@ -49,7 +50,7 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 			}
 			expr = call
 		case p.isType(models.TokenTypePeriod):
-			if !p.Capabilities().SupportsCompositeFieldAccess {
+			if !p.compositeFieldAccessAllowed(expr) {
 				return nil, goerrors.UnsupportedFeatureError(
 					fmt.Sprintf("composite field access (expr).field is not supported in %s", p.dialect),
 					p.currentLocation(), "",
@@ -88,6 +89,28 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 			return expr, nil
 		}
 	}
+}
+
+// compositeFieldAccessAllowed reports whether the current '.' may select a
+// field of expr, a parenthesized value or a field already selected from one.
+// Beyond Capabilities.SupportsCompositeFieldAccess, ClickHouse reads
+// (expr).name as tupleElement(expr, 'name'), and Oracle selects an object
+// attribute with (expr).attribute; Oracle has no (expr).* and no field of a
+// subquery or row value.
+func (p *Parser) compositeFieldAccessAllowed(expr ast.Expression) bool {
+	if p.Capabilities().SupportsCompositeFieldAccess || p.IsClickHouse() {
+		return true
+	}
+	if !p.IsOracle() {
+		return false
+	}
+	switch expr.(type) {
+	case *ast.ParenthesizedExpression, *ast.FieldAccessExpression:
+	default:
+		return false
+	}
+	next := p.peekToken().Token.Type
+	return next != models.TokenTypeAsterisk && next != models.TokenTypeMul
 }
 
 // isFieldLabelWord reports whether the current token is a bare word that may

@@ -30,7 +30,7 @@ import (
 // (or "generic") accepts the forms of every dialect.
 const (
 	txnPostgres  = dialectPostgres | dialectRedshift
-	txnStartTxn  = txnPostgres | dialectMySQLFamily | dialectSnowflake
+	txnStartTxn  = txnPostgres | dialectMySQLFamily | dialectSnowflake | dialectClickHouse
 	txnEndAbort  = txnPostgres // END and ABORT; SQLite adds END
 	txnSavepoint = txnPostgres | dialectMySQLFamily | dialectOracle | dialectSQLite
 )

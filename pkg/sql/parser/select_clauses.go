@@ -870,8 +870,8 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 	}
 	p.advance() // Consume BY
 
-	// Snowflake / ClickHouse / BigQuery GROUP BY ALL: group by every
-	// non-aggregate select item.
+	// Snowflake / ClickHouse / BigQuery / Oracle 23ai GROUP BY ALL: group by
+	// every non-aggregate select item.
 	if p.isType(models.TokenTypeAll) && p.supportsGroupByAll() {
 		p.advance() // Consume ALL
 		stmt.EnsureExtras().GroupByModifiers.All = true
@@ -930,7 +930,7 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 func (p *Parser) supportsGroupByAll() bool {
 	switch p.dialect {
 	case string(keywords.DialectSnowflake), string(keywords.DialectClickHouse),
-		string(keywords.DialectBigQuery):
+		string(keywords.DialectBigQuery), string(keywords.DialectOracle):
 		return true
 	}
 	return false

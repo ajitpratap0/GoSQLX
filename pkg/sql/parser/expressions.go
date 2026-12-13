@@ -292,7 +292,7 @@ func (p *Parser) parseMultiplicativeTail(left ast.Expression) (ast.Expression, e
 		wordOp, isWord := "", false
 		if !(p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) ||
 			p.isType(models.TokenTypeDiv) || p.isType(models.TokenTypeMod)) {
-			if wordOp, isWord = p.mysqlWordMulOperator(); !isWord {
+			if wordOp, isWord = p.wordMulOperator(); !isWord {
 				break
 			}
 		}

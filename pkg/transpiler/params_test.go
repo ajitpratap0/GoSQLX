@@ -113,23 +113,30 @@ func TestParamMatrix(t *testing.T) {
 			gen: w + "a = ? AND b = ?3",
 		}),
 		// SQLite $1..$n are named parameters numbered by first use. They
-		// match PostgreSQL's $n only when first used in order 1..n.
+		// match PostgreSQL's $n only when first used in order 1..n. Oracle
+		// binds :n by position, so each must also be used once, in order.
+		cells(sl, w+"a = $1 AND b = $2", map[keywords.SQLDialect]string{
+			pg: w + "a = $1 AND b = $2", rs: w + "a = $1 AND b = $2",
+			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
+			ora: w + "a = :1 AND b = :2", bq: "!which bigquery does not accept as a parameter name",
+			gen: w + "a = $1 AND b = $2",
+		}),
 		cells(sl, w+"a = $1 AND b = $2 OR c = $1", map[keywords.SQLDialect]string{
 			pg: w + "a = $1 AND b = $2 OR c = $1", rs: w + "a = $1 AND b = $2 OR c = $1",
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
-			ora: w + "a = :1 AND b = :2 OR c = :1", bq: "!which bigquery does not accept as a parameter name",
+			ora: "!$1 is used more than once", bq: "!which bigquery does not accept as a parameter name",
 			gen: w + "a = $1 AND b = $2 OR c = $1",
 		}),
 		cells(sl, w+"a = $2 AND b = $1", map[keywords.SQLDialect]string{
 			pg: "!SQLite numbers $2 as parameter 1", rs: "!SQLite numbers $2 as parameter 1",
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
-			ora: w + "a = :2 AND b = :1", bq: "!which bigquery does not accept as a parameter name",
+			ora: "!SQLite numbers $2 as parameter 1 (by first use), but oracle reads it as parameter 2", bq: "!which bigquery does not accept as a parameter name",
 			gen: w + "a = $2 AND b = $1",
 		}),
 		cells(sl, w+"a = $1 AND b = $3", map[keywords.SQLDialect]string{
 			pg: "!SQLite numbers $3 as parameter 2", rs: "!SQLite numbers $3 as parameter 2",
 			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
-			ora: w + "a = :1 AND b = :3", bq: "!which bigquery does not accept as a parameter name",
+			ora: "!SQLite numbers $3 as parameter 2", bq: "!which bigquery does not accept as a parameter name",
 			gen: w + "a = $1 AND b = $3",
 		}),
 		cells(sl, w+"a = $1 AND b = ?", map[keywords.SQLDialect]string{
@@ -189,9 +196,9 @@ func TestParamMatrix(t *testing.T) {
 			gen: w + "a = ? AND b = ?",
 		}),
 		// LIMIT offset, count binds the offset first. PostgreSQL numbers
-		// them; MariaDB and SQLite keep the comma form; Oracle writes OFFSET
-		// first; BigQuery has only LIMIT count OFFSET offset, which would
-		// swap the two ? parameters.
+		// them; MariaDB, SQLite and generic (parameters kept as written) keep
+		// the comma form; Oracle writes OFFSET first; BigQuery has only
+		// LIMIT count OFFSET offset, which would swap the two ? parameters.
 		cells(my, "SELECT * FROM t ORDER BY a LIMIT ?, ?", map[keywords.SQLDialect]string{
 			pg:  "SELECT * FROM t ORDER BY a LIMIT $2 OFFSET $1",
 			rs:  "SELECT * FROM t ORDER BY a LIMIT $2 OFFSET $1",
@@ -199,7 +206,7 @@ func TestParamMatrix(t *testing.T) {
 			sl:  "SELECT * FROM t ORDER BY a LIMIT ?, ?",
 			ora: "SELECT * FROM t ORDER BY a OFFSET :1 ROWS FETCH FIRST :2 ROWS ONLY",
 			bq:  "!would bind the ? parameters in a different order",
-			gen: "SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?",
+			gen: "SELECT * FROM t ORDER BY a LIMIT ?, ?",
 		}),
 		// MySQL user variables and system variables: MariaDB shares them;
 		// elsewhere @v is an operator, a bind parameter or invalid.
@@ -421,6 +428,126 @@ func TestParamSameDialectLimitOrder(t *testing.T) {
 		if want := "SELECT * FROM t LIMIT 10 OFFSET ?"; out != want {
 			t.Errorf("%s: got %q, want %q", d, out, want)
 		}
+	}
+}
+
+// TestParamOracleNumbered pins SQLite parameters named by a number ($1, :1,
+// @1) sent to Oracle: Oracle binds :n by position, so they get the rule of
+// ? and PostgreSQL $n (each once, in order, in the output too). Live on
+// Oracle 23ai, EXECUTE IMMEDIATE '... :1 OR 2 = :1' USING 1 fails with
+// ORA-01008, and OFFSET :2 ROWS FETCH FIRST :1 ROWS binds the values swapped.
+func TestParamOracleNumbered(t *testing.T) {
+	cases := []struct{ sql, want string }{
+		{"SELECT * FROM t WHERE a = $1 AND b = $2", "SELECT * FROM t WHERE a = :1 AND b = :2"},
+		{"SELECT * FROM t WHERE a = :1 AND b = :2", "SELECT * FROM t WHERE a = :1 AND b = :2"},
+		{"SELECT * FROM t WHERE a = $1 OR b = $1", "!$1 is used more than once"},
+		{"SELECT $1, $1, $2", "!$1 is used more than once"},
+		{"SELECT * FROM t LIMIT $1 OFFSET $2", "!would bind the parameters in a different order"},
+		{"SELECT $2, $1", "!SQLite numbers $2 as parameter 1 (by first use), but oracle reads it as parameter 2"},
+		{"SELECT :1, $1", "!SQLite numbers $1 as parameter 2"},
+		{"SELECT $1, :a", "!mixes numbered and named parameters ($1 and :a)"},
+		{"SELECT :01", "!has a leading zero"},
+		{"SELECT $0", "!which numbers parameters from 1"},
+	}
+	for _, tc := range cases {
+		out, uc := transpileOutcome(t, tc.sql, sl, ora)
+		if refusal, isRefusal := strings.CutPrefix(tc.want, "!"); isRefusal {
+			if uc == nil || !strings.Contains(uc.Error(), refusal) || uc.Pos.Line == 0 || uc.Output {
+				t.Errorf("%q = (%q, %v), want a rewrite refusal containing %q", tc.sql, out, uc, refusal)
+			}
+			continue
+		}
+		if uc != nil || out != tc.want {
+			t.Errorf("%q = (%q, %v), want %q", tc.sql, out, uc, tc.want)
+		}
+	}
+}
+
+// TestParamZeroNumber checks $0 and ?0, which no engine binds, are refused
+// as an invalid number rather than as an ordering problem.
+func TestParamZeroNumber(t *testing.T) {
+	cases := []struct {
+		from, to keywords.SQLDialect
+		sql      string
+		want     string
+	}{
+		{pg, my, "SELECT * FROM t WHERE a = $0", "PostgreSQL parameter $0 is not a valid parameter number: parameters are numbered from 1"},
+		{pg, ora, "SELECT * FROM t WHERE a = $0", "PostgreSQL parameter $0 is not a valid parameter number"},
+		{sl, my, "SELECT * FROM t WHERE a = ?0", "SQLite parameter ?0 is not a valid parameter number"},
+		{sl, pg, "SELECT * FROM t WHERE a = $0", "SQLite parameter $0 cannot be carried to postgresql, which numbers parameters from 1"},
+	}
+	for _, tc := range cases {
+		out, uc := transpileOutcome(t, tc.sql, tc.from, tc.to)
+		if uc == nil || !strings.Contains(uc.Error(), tc.want) {
+			t.Errorf("%s->%s %q = (%q, %v), want %q", tc.from, tc.to, tc.sql, out, uc, tc.want)
+		}
+	}
+	// Kept as written within the family and for generic.
+	for _, to := range []keywords.SQLDialect{rs, gen} {
+		if out, uc := transpileOutcome(t, "SELECT * FROM t WHERE a = $0", pg, to); uc != nil || out != "SELECT * FROM t WHERE a = $0" {
+			t.Errorf("pg->%s $0 = (%q, %v)", to, out, uc)
+		}
+	}
+}
+
+// TestParamGenericTargetOrder checks a generic target keeps parameters as
+// written and still keeps ? parameters in their source order: MySQL and
+// SQLite LIMIT ?, ? stays in the comma form instead of LIMIT ? OFFSET ?,
+// which binds the two values the other way round.
+func TestParamGenericTargetOrder(t *testing.T) {
+	for _, from := range []keywords.SQLDialect{my, mar, sl} {
+		out, uc := transpileOutcome(t, "SELECT * FROM t LIMIT ?, ?", from, gen)
+		if uc != nil || out != "SELECT * FROM t LIMIT ?, ?" {
+			t.Errorf("%s->generic LIMIT ?, ? = (%q, %v)", from, out, uc)
+		}
+		// Literal values have no binding order: the OFFSET form is kept.
+		out, uc = transpileOutcome(t, "SELECT * FROM t LIMIT 5, 10", from, gen)
+		if uc != nil || out != "SELECT * FROM t LIMIT 10 OFFSET 5" {
+			t.Errorf("%s->generic LIMIT 5, 10 = (%q, %v)", from, out, uc)
+		}
+	}
+	if out, uc := transpileOutcome(t, "SELECT * FROM t LIMIT ?2, ?1", sl, gen); uc != nil || out != "SELECT * FROM t LIMIT ?2, ?1" {
+		t.Errorf("sqlite->generic LIMIT ?2, ?1 = (%q, %v)", out, uc)
+	}
+}
+
+// TestParamProceduralUnits checks that placeholders inside a procedural unit
+// kept as written (Oracle trigger :NEW.col, a T-SQL procedure's @p, a MySQL
+// routine's @v) are left to the procedural-body rule: targets with a support
+// table refuse the whole unit, the others keep it as written, as before
+// #1043. A parameter outside the unit is still checked.
+func TestParamProceduralUnits(t *testing.T) {
+	const trigger = "CREATE OR REPLACE TRIGGER trg BEFORE INSERT ON orders FOR EACH ROW BEGIN IF :NEW.id IS NULL THEN :NEW.id := 1; END IF; END"
+	const proc = "CREATE PROCEDURE p @a INT AS BEGIN SELECT @a; END"
+	const routine = "CREATE PROCEDURE p() BEGIN SET @v = 1; END"
+	kept := []struct {
+		from, to keywords.SQLDialect
+		sql      string
+	}{
+		{ora, bq, trigger}, {ora, rs, trigger}, {ora, gen, trigger},
+		{ms, bq, proc}, {ms, rs, proc},
+		{my, bq, routine},
+	}
+	for _, tc := range kept {
+		out, uc := transpileOutcome(t, tc.sql+";", tc.from, tc.to)
+		if uc != nil || out != tc.sql {
+			t.Errorf("%s->%s %q = (%q, %v), want it kept", tc.from, tc.to, tc.sql, out, uc)
+		}
+	}
+	for _, to := range []keywords.SQLDialect{pg, my, ms} {
+		_, uc := transpileOutcome(t, trigger+";", ora, to)
+		if uc == nil || !strings.Contains(uc.Error(), "procedural body kept as written") {
+			t.Errorf("oracle->%s trigger: %v, want the procedural-body refusal", to, uc)
+		}
+	}
+	// A parameter after the unit is still a parameter.
+	_, uc := transpileOutcome(t, proc+"; SELECT @b", ms, bq)
+	if uc == nil || !strings.Contains(uc.Error(), "SQL Server variable @b has no equivalent in bigquery") {
+		t.Errorf("sqlserver->bigquery @b after a procedure: %v", uc)
+	}
+	_, uc = transpileOutcome(t, trigger+";\nSELECT :x FROM dual", ora, rs)
+	if uc == nil || !strings.Contains(uc.Error(), "Oracle bind variable :x") || uc.Pos.Line != 2 {
+		t.Errorf("oracle->redshift :x after a trigger: %v, want the refusal at :x", uc)
 	}
 }
 

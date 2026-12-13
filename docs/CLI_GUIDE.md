@@ -995,7 +995,11 @@ alone):
 - `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
   date behaviour that differs by engine is not.
 - Generic as the source or the target copies parameters as written: the
-  generic dialect does not say how a driver binds them.
+  generic dialect does not say how a driver binds them. `?` parameters still
+  keep their source order, so MySQL, MariaDB and SQLite `LIMIT ?, ?` stays
+  `LIMIT ?, ?` for generic.
+- Text inside a string literal is not examined: MySQL
+  `PREPARE s FROM 'SELECT ?'` is copied with its `?` unchanged.
 
 #### Bind parameters and engine variables
 
@@ -1014,7 +1018,7 @@ the target binds the same way, or fails with an error at the parameter
 | `?` (SQLite, MySQL, MariaDB, BigQuery) | `$1..$n` | `?` | `?` | `:1..:n` | `?` |
 | SQLite `?NNN` | `$NNN` | `?` | kept | `:NNN` | `?` |
 | PostgreSQL / Redshift `$n` | kept | `?` | `?`, or `?n` when the order changes | `:n` | `?` |
-| SQLite `$1..$n` | kept when first used in the order 1..n | error | kept | `:1..:n` | error |
+| SQLite `$1..$n` | kept when first used in the order 1..n | error | kept | `:1..:n` when first used in the order 1..n, each once | error |
 | SQLite `:name`, `$name`, `@name` | error | error | kept | `:name` | `@name` |
 | Oracle `:name`, `:n` | error | error | `:name`, `:n` | kept | `@name` |
 | BigQuery `@name` | error | error | `@name` | `:name` | kept |
@@ -1024,8 +1028,10 @@ the target binds the same way, or fails with an error at the parameter
 - Targets that bind by position (`?` and Oracle `:n`) need every parameter
   used once, in increasing order, in the output as well: PostgreSQL
   `a = $2 AND b = $1` or `LIMIT $1 OFFSET $2` for Oracle (which writes
-  `OFFSET .. FETCH`) is an error. SQLite writes `?n` instead, which binds by
-  number. Every number from 1 to n must be used.
+  `OFFSET .. FETCH`) is an error. The same holds for SQLite `$1..$n` (and
+  `:1..:n`) sent to Oracle: `a = $1 OR b = $1` is an error. SQLite writes
+  `?n` instead, which binds by number. Every number from 1 to n must be used,
+  and `$0` or `?0` is an error.
 - A statement that mixes positional and named parameters is an error.
 - Oracle and BigQuery fold name case, so SQLite `:a` and `:A` (or `:a` and
   `$a`, two parameters in SQLite) in one statement are an error. Oracle
@@ -1040,8 +1046,15 @@ the target binds the same way, or fails with an error at the parameter
   `@v` and `@@v`, SQL Server `@v` and `@@ROWCOUNT`, BigQuery `@@v`, Snowflake
   `$v`, `$1` and `@stage`, and ClickHouse `{v:UInt8}` are an error for every
   other target.
-- A parameter in a part of the statement the transpiler copies as text (a
-  `PREPARE` body, `XMLTABLE`) is an error, because it cannot be rewritten.
+- A parameter in a part of the statement the transpiler copies as text (the
+  parsed body of PostgreSQL `PREPARE s AS ...`, `XMLTABLE`) is an error,
+  because it cannot be rewritten. Text inside string literals is not
+  examined.
+- Placeholders inside a procedure, function, trigger or block that is kept as
+  written (Oracle `:NEW.col`, a SQL Server procedure's `@p`) belong to its
+  procedural language: the unit as a whole follows the procedural-body rule
+  above (an error for targets that check it, copied for BigQuery, Redshift
+  and generic).
 
 ```bash
 gosqlx transpile --from sqlite --to postgres "SELECT * FROM t WHERE a = ? AND b = ?"

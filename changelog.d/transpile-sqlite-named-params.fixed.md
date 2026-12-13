@@ -8,6 +8,6 @@
 - MySQL, MariaDB and SQLite `LIMIT ?, ?` (also as the output of a
   translation) is written back as `LIMIT offset, count` instead of
   `LIMIT ? OFFSET ?`, which bound the two values the other way round, also by
-  `format` and same-dialect `transpile`. Translations whose output would bind
+  `format`, same-dialect `transpile` and `transpile --to generic`. Translations whose output would bind
   the parameters in a different order than the source (`LIMIT $1 OFFSET $2`
   for Oracle) are refused.

@@ -36,8 +36,9 @@ package transpiler
 //   - SQLite: ? when the output keeps the order, else ?NNN (exact); named
 //     parameters keep their name.
 //   - Oracle: :n for positional parameters (Oracle binds a SQL statement by
-//     name or by occurrence, so the order rule of ? applies) and :name for
-//     named ones, if Oracle accepts the name (oracleBindName).
+//     name or by occurrence, so the order rule of ? applies; SQLite $1..$n,
+//     :1..:n and @1..@n become :n under the same rule) and :name for named
+//     ones, if Oracle accepts the name (oracleBindName).
 //   - SQL Server, ClickHouse, Snowflake: refused. SQL Server binds only
 //     @parameters its caller declares, ClickHouse only typed {name:Type},
 //     and Snowflake ? and :N, which the Snowflake grammar does not accept, so
@@ -46,7 +47,12 @@ package transpiler
 //     BigQuery @@v, Snowflake $v, $1 and @stage, ClickHouse {v:T}) are kept
 //     only within the engine family (MySQL and MariaDB) and refused elsewhere.
 //
-// Generic as source or target, and same-dialect runs, are copied as written.
+// Same-dialect runs, a generic source and a generic target keep the
+// parameters as written; a positional ? that the output would bind in a
+// different order is still refused (LIMIT ?, ? is written back as it was).
+// Placeholders inside a procedural unit kept as written (a routine, trigger
+// or block: Oracle :NEW.col, T-SQL @p) belong to the procedural language and
+// are left to the procedural-body rule (proceduralUnitRefused).
 
 import (
 	"fmt"
@@ -85,6 +91,9 @@ type paramTok struct {
 	lits  []*ast.LiteralValue // tree nodes of the token; nil when the tree keeps it as a name or text
 	stmt  int
 	index int // parameter number of a positional or indexed parameter
+	// procedural is set for a token inside a procedural unit kept as
+	// written; the stage leaves it alone.
+	procedural bool
 }
 
 // paramStage translates the parameters of one Transpile call.
@@ -127,9 +136,9 @@ func paramPrefilter(from keywords.SQLDialect) string {
 
 // newParamStage tokenizes the source and classifies its placeholders. It
 // returns nil when there is nothing to translate: same dialect, a generic
-// side, or no parameter or variable in the source.
+// source, or no parameter or variable in the source.
 func newParamStage(sql string, from, to keywords.SQLDialect, prefilter bool) *paramStage {
-	if from == to || from == dGeneric || to == dGeneric {
+	if from == to || from == dGeneric {
 		return nil
 	}
 	bytes := paramPrefilter(from)
@@ -167,6 +176,54 @@ func newParamStage(sql string, from, to keywords.SQLDialect, prefilter bool) *pa
 		return nil
 	}
 	return ps
+}
+
+// countParamTokens returns how many tokens of text newParamStage would
+// classify, or -1 when text does not tokenize.
+func countParamTokens(text string, from keywords.SQLDialect) int {
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	tkz.SetDialect(from)
+	tkz.KeepExecutableComments(true)
+	tokens, err := tkz.Tokenize([]byte(text))
+	if err != nil {
+		return -1
+	}
+	n := 0
+	for i := range tokens {
+		if classifyParam(from, tokens[i].Token.Type, tokens[i].Token.Value) != pcNone {
+			n++
+		}
+	}
+	return n
+}
+
+// markProcedural flags the tokens of each top-level procedural unit kept as
+// written (CREATE PROCEDURE, FUNCTION, TRIGGER, ..., BEGIN, DECLARE,
+// PostgreSQL DO). Their placeholders are references of the procedural
+// language (Oracle :NEW.col, T-SQL @p, MySQL @v in a routine), not bind
+// parameters of the statement; whether the unit may cross dialects at all is
+// the procedural-body rule's decision. The unit's tokens are found by
+// counting the classified tokens of its text from its start position.
+func (ps *paramStage) markProcedural(stmts []ast.Statement) {
+	k := 0
+	for _, stmt := range stmts {
+		u, ok := stmt.(*ast.UtilityStatement)
+		if !ok || u == nil || u.Pos.Line == 0 || !isProceduralUnitKind(u.Kind) || (u.Kind == "DO" && ps.from != dPostgres) {
+			continue
+		}
+		n := countParamTokens(u.Text, ps.from)
+		if n <= 0 {
+			continue
+		}
+		for k < len(ps.toks) && before(ps.toks[k].pos, u.Pos) {
+			k++
+		}
+		for ; n > 0 && k < len(ps.toks) && len(ps.toks[k].lits) == 0; n-- {
+			ps.toks[k].procedural = true
+			k++
+		}
+	}
 }
 
 // classifyParam returns what a token means in the source dialect.
@@ -387,19 +444,21 @@ func (ps *paramStage) bind(stmts []ast.Statement) error {
 			ps.toks[i].stmt = si
 		})
 	}
+	ps.markProcedural(stmts)
 	var found []*UnsupportedConstructError
 	groups := make(map[int][]int)
 	var order []int
 	for i := range ps.toks {
 		t := &ps.toks[i]
 		switch {
+		case t.procedural:
 		case t.class == pcVariable:
-			if !sameFamily(ps.from, ps.to) {
+			if !ps.keeps() {
 				found = append(found, ps.refuse(t, fmt.Sprintf("%s has no equivalent in %s", ps.describe(t), ps.to),
 					"engine variables do not carry across engines; pass the value as a parameter"))
 			}
 		case len(t.lits) == 0:
-			if !sameFamily(ps.from, ps.to) {
+			if !ps.keeps() {
 				found = append(found, ps.refuse(t, fmt.Sprintf("%s is in a position that is not rewritten for %s", ps.describe(t), ps.to), ""))
 			}
 		default:
@@ -431,9 +490,10 @@ func (ps *paramStage) planStatement(idx []int) []*UnsupportedConstructError {
 			pos = append(pos, i)
 		}
 	}
-	if sameFamily(ps.from, ps.to) {
-		// Kept as written; MySQL and MariaDB still check the output order.
-		if mysqlFamily(ps.to) && len(pos) > 0 {
+	if ps.keeps() {
+		// Kept as written. Plain ? parameters bind by occurrence, so the
+		// output must still list them in the source order.
+		if len(pos) > 0 && allPlainQuestionMarks(ps.toks, pos) {
 			ps.numberPositional(pos)
 			ps.markAll(pos)
 		}
@@ -456,6 +516,23 @@ func (ps *paramStage) planStatement(idx []int) []*UnsupportedConstructError {
 		return ps.planPositional(pos)
 	}
 	return ps.planNamed(named)
+}
+
+// keeps reports whether the target keeps the source's parameters and
+// variables as written: the same family (MySQL and MariaDB, PostgreSQL and
+// Redshift) or the generic dialect, which binds nothing of its own.
+func (ps *paramStage) keeps() bool {
+	return sameFamily(ps.from, ps.to) || ps.to == dGeneric
+}
+
+// allPlainQuestionMarks reports whether every parameter in pos is a plain ?.
+func allPlainQuestionMarks(toks []paramTok, pos []int) bool {
+	for _, i := range pos {
+		if toks[i].text != "?" {
+			return false
+		}
+	}
+	return true
 }
 
 // numberPositional sets each positional or indexed parameter's number: SQLite
@@ -482,6 +559,12 @@ func (ps *paramStage) numberPositional(pos []int) {
 
 func (ps *paramStage) planPositional(pos []int) []*UnsupportedConstructError {
 	ps.numberPositional(pos)
+	for _, i := range pos {
+		if t := &ps.toks[i]; t.index < 1 {
+			return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s is not a valid parameter number: parameters are numbered from 1", ps.describe(t)),
+				"number the parameters from 1")}
+		}
+	}
 	// Every number from 1 to the largest must be used: PostgreSQL cannot
 	// infer the type of an unused parameter, and ? has no way to skip one.
 	used := map[int]int{}
@@ -514,22 +597,35 @@ func (ps *paramStage) planPositional(pos []int) []*UnsupportedConstructError {
 		return nil
 	}
 	if ps.to != dSQLite {
-		// ? and Oracle :n bind by occurrence: each parameter once, in order.
-		for j, i := range pos {
-			t := &ps.toks[i]
-			if t.index == j+1 {
-				continue
-			}
-			first := &ps.toks[used[t.index]]
-			why := fmt.Sprintf("%s is used more than once", t.text)
-			if first == t {
-				why = fmt.Sprintf("%s is used before %s", t.text, ps.toks[used[j+1]].text)
-			}
-			return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s cannot be written for %s, which binds parameters by position: %s", ps.describe(t), ps.to, why),
-				"use each parameter once, in order")}
+		if e := ps.checkOccurrenceOrder(pos, used); e != nil {
+			return []*UnsupportedConstructError{e}
 		}
 	}
 	ps.markAll(pos)
+	return nil
+}
+
+// checkOccurrenceOrder refuses parameters that a target binding by
+// occurrence (? and Oracle :n) would bind differently: each parameter must
+// be used once, in order 1..n. used maps a number to its first token.
+func (ps *paramStage) checkOccurrenceOrder(pos []int, used map[int]int) *UnsupportedConstructError {
+	for j, i := range pos {
+		t := &ps.toks[i]
+		if t.index == j+1 {
+			continue
+		}
+		first := &ps.toks[used[t.index]]
+		why := fmt.Sprintf("%s is used more than once", t.text)
+		if first == t {
+			if k, ok := used[j+1]; ok {
+				why = fmt.Sprintf("%s is used before %s", t.text, ps.toks[k].text)
+			} else {
+				why = fmt.Sprintf("%s is not parameter %d", t.text, j+1)
+			}
+		}
+		return ps.refuse(t, fmt.Sprintf("%s cannot be written for %s, which binds parameters by position: %s", ps.describe(t), ps.to, why),
+			"use each parameter once, in order")
+	}
 	return nil
 }
 
@@ -544,6 +640,9 @@ func (ps *paramStage) planNamed(named []int) []*UnsupportedConstructError {
 		t := &ps.toks[named[0]]
 		return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s is not supported in %s: %s binds only positional ? parameters", ps.describe(t), ps.to, ps.to),
 			"rename the parameters for the target's driver")}
+	}
+	if ps.to == dOracle && hasNumberName(ps.toks, named) {
+		return ps.planOracleNumbered(named)
 	}
 	var prefix byte
 	switch ps.to {
@@ -610,7 +709,6 @@ func (ps *paramStage) sourceIdentity(text string) string {
 // unchanged when SQLite's number for each (its order of first use) is the
 // number PostgreSQL reads in the name.
 func (ps *paramStage) planSQLiteDollarNumbers(named []int) []*UnsupportedConstructError {
-	first := map[string]int{}
 	for _, i := range named {
 		t := &ps.toks[i]
 		n, ok := dollarNumber(t.text)
@@ -618,15 +716,102 @@ func (ps *paramStage) planSQLiteDollarNumbers(named []int) []*UnsupportedConstru
 			return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s is not supported in %s: %s binds only positional $n parameters", ps.describe(t), ps.to, ps.to),
 				"rename the parameters for the target's driver")}
 		}
-		if _, seen := first[t.text]; seen {
-			continue
-		}
-		first[t.text] = len(first) + 1
-		if k := first[t.text]; k != n {
-			return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("SQLite numbers %s as parameter %d (by first use), but %s reads it as parameter %d", t.text, k, ps.to, n),
-				"use $1..$n in order of first use, or ? parameters")}
+	}
+	if e := ps.checkFirstUseNumbers(named, "$"); e != nil {
+		return []*UnsupportedConstructError{e}
+	}
+	return nil
+}
+
+// numberName returns the number a named parameter spells (SQLite $1, :1,
+// @1), when its name is a canonical decimal number.
+func numberName(text string) (int, bool) {
+	n, ok := digitsValue(text[1:])
+	return n, ok && strconv.Itoa(n) == text[1:]
+}
+
+// hasNumberName reports whether a named parameter in named is spelled as a
+// number (any digits, so :01 counts too).
+func hasNumberName(toks []paramTok, named []int) bool {
+	for _, i := range named {
+		if _, ok := digitsValue(toks[i].text[1:]); ok {
+			return true
 		}
 	}
+	return false
+}
+
+// checkFirstUseNumbers checks SQLite named parameters spelled as numbers for
+// a target that reads the number as the parameter's position: SQLite numbers
+// named parameters by first use, so the k-th distinct name must be k. It
+// sets each token's index.
+func (ps *paramStage) checkFirstUseNumbers(named []int, prefix string) *UnsupportedConstructError {
+	first := map[string]int{}
+	for _, i := range named {
+		t := &ps.toks[i]
+		n, _ := numberName(t.text)
+		if n < 1 {
+			return ps.refuse(t, fmt.Sprintf("%s cannot be carried to %s, which numbers parameters from 1", ps.describe(t), ps.to),
+				"number the parameters from 1")
+		}
+		if k, seen := first[t.text]; seen {
+			t.index = k
+			continue
+		}
+		k := len(first) + 1
+		first[t.text] = k
+		t.index = n
+		if k != n {
+			return ps.refuse(t, fmt.Sprintf("SQLite numbers %s as parameter %d (by first use), but %s reads it as parameter %d", t.text, k, ps.to, n),
+				"use "+prefix+"1.."+prefix+"n in order of first use, or ? parameters")
+		}
+	}
+	return nil
+}
+
+// planOracleNumbered carries SQLite parameters named by a number ($1, :1,
+// @1) to Oracle :n. Oracle binds :n by position like ?, so the names must be
+// 1..n in order of first use (SQLite's numbering) and each used once, in
+// order, in the output as well.
+func (ps *paramStage) planOracleNumbered(named []int) []*UnsupportedConstructError {
+	var num, other *paramTok
+	for _, i := range named {
+		t := &ps.toks[i]
+		_, canonical := numberName(t.text)
+		_, digits := digitsValue(t.text[1:])
+		switch {
+		case canonical:
+			if num == nil {
+				num = t
+			}
+		case digits:
+			return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s has a leading zero, so it is not a parameter number oracle can bind by position", ps.describe(t)),
+				"number the parameters 1..n without leading zeros")}
+		case other == nil:
+			other = t
+		}
+	}
+	if num != nil && other != nil {
+		t := other
+		if before(num.pos, other.pos) {
+			t = num
+		}
+		return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("the statement mixes numbered and named parameters (%s and %s), which oracle cannot bind the same way",
+			num.text, other.text), "use one kind of parameter")}
+	}
+	if e := ps.checkFirstUseNumbers(named, ps.toks[named[0]].text[:1]); e != nil {
+		return []*UnsupportedConstructError{e}
+	}
+	used := map[int]int{}
+	for _, i := range named {
+		if _, ok := used[ps.toks[i].index]; !ok {
+			used[ps.toks[i].index] = i
+		}
+	}
+	if e := ps.checkOccurrenceOrder(named, used); e != nil {
+		return []*UnsupportedConstructError{e}
+	}
+	ps.markAll(named)
 	return nil
 }
 

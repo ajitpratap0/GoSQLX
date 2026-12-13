@@ -336,11 +336,12 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 // limitCommaOperands returns the OFFSET and LIMIT values of a statement that
 // must be written LIMIT offset, count: both are placeholders, the offset
 // came first in the source (MySQL, MariaDB and SQLite LIMIT ?, ?), and the
-// dialect accepts the comma form. Placeholders bind in text order, so
-// writing LIMIT count OFFSET offset would bind them the other way round.
+// dialect accepts the comma form or, like generic, keeps parameters as
+// written. Placeholders bind in text order, so writing
+// LIMIT count OFFSET offset would bind them the other way round.
 func limitCommaOperands(s *ast.SelectStatement, dialect string) (offset, count ast.Expression, ok bool) {
 	switch dialect {
-	case "mysql", "mariadb", "sqlite":
+	case "mysql", "mariadb", "sqlite", "generic":
 	default:
 		return nil, nil, false
 	}

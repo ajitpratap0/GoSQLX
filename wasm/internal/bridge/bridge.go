@@ -50,15 +50,24 @@ func Dialect(name string) (sqlkeywords.SQLDialect, error) {
 }
 
 // Parse parses sql with the given playground dialect.
+//
+// Input with no statements (empty, whitespace-only, comment-only or lone ";")
+// parses to an AST with zero statements rather than an error.
 func Parse(sql, dialect string) (*ast.AST, error) {
 	d, err := Dialect(dialect)
 	if err != nil {
 		return nil, err
 	}
+	var tree *ast.AST
 	if d != "" {
-		return gosqlx.ParseWithDialect(sql, d)
+		tree, err = gosqlx.ParseWithDialect(sql, d)
+	} else {
+		tree, err = gosqlx.Parse(sql)
 	}
-	return gosqlx.Parse(sql)
+	if err != nil && holdsNoStatements(sql, d) {
+		return ast.NewAST(), nil
+	}
+	return tree, err
 }
 
 // TextResponse is the result of Format and Transpile: the rewritten SQL, or
@@ -89,6 +98,11 @@ func Format(sql, dialect string) TextResponse {
 		return textResponse("", err)
 	}
 	out, err := gosqlx.FormatWithDialect(sql, gosqlx.DefaultFormatOptions(), d)
+	if err != nil && holdsNoStatements(sql, d) {
+		// Nothing to format: hand the input back untouched so comments and
+		// MySQL executable comments are never dropped.
+		return TextResponse{Result: sql}
+	}
 	return textResponse(out, err)
 }
 
@@ -162,6 +176,14 @@ func Lint(sql, dialect string) LintResponse {
 		return resp
 	}
 	result, err := gosqlx.LintWithDialect(sql, d)
+	if err != nil && holdsNoStatements(sql, d) {
+		// No statements (e.g. lone ";") is valid input with nothing to lint,
+		// consistent with Validate.
+		err = nil
+		if result == nil {
+			return resp
+		}
+	}
 	if err != nil {
 		invalidSQL := errors.Is(err, gosqlx.ErrSyntax) || errors.Is(err, gosqlx.ErrTokenize)
 		if result == nil || !invalidSQL {

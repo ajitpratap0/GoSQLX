@@ -261,10 +261,10 @@ jobs:
         check-latest: true
         cache: false
 
-    - name: Build and vet tutorials
+    - name: Build, vet and test tutorials
       run: |
         for dir in examples/tutorials/*/; do
           echo "::group::$dir"
-          (cd "$dir" && go build ./... && go vet ./...)
+          (cd "$dir" && go build ./... && go vet ./... && go test ./...)
           echo "::endgroup::"
         done

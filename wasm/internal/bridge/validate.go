@@ -19,9 +19,53 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
+
+// holdsNoStatements reports whether sql tokenizes to nothing but the
+// end-of-input marker and empty statements: empty, whitespace-only,
+// comment-only or lone-";" input. Such input is valid with zero statements, as
+// in `gosqlx validate`. It is only consulted after parsing or validation
+// failed, so valid input pays nothing.
+func holdsNoStatements(sql string, dialect sqlkeywords.SQLDialect) bool {
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! ... */) are comments here, as in the
+	// formatter and the CLI: input that is only such a comment has no
+	// statements of its own.
+	tkz.KeepExecutableComments(true)
+	if dialect != "" {
+		tkz.SetDialect(dialect)
+	}
+	tokens, err := tkz.TokenizeString(sql)
+	if err != nil {
+		return false
+	}
+	sawTerminator := false
+	for i := range tokens {
+		switch tokens[i].Token.Type {
+		case models.TokenTypeEOF:
+		case models.TokenTypeSemicolon:
+			sawTerminator = true
+		default:
+			return false
+		}
+	}
+	// An executable comment next to bare terminators is content the server
+	// runs (the CLI's rule), not empty input.
+	if sawTerminator {
+		for i := range tkz.Comments {
+			if t := tkz.Comments[i].Text; strings.HasPrefix(t, "/*!") || strings.HasPrefix(t, "/*M!") {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 // Validate checks SQL syntax in the selected playground dialect.
 func Validate(sql, dialect string) error {
@@ -29,13 +73,15 @@ func Validate(sql, dialect string) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(sql) == "" || d == "" {
-		return gosqlx.Validate(sql)
+	if d == "" {
+		err = gosqlx.Validate(sql)
+	} else if perr := parser.ValidateWithDialect(sql, d); perr != nil {
+		err = fmt.Errorf("%w: %w", gosqlx.ErrSyntax, perr)
 	}
-	if err := parser.ValidateWithDialect(sql, d); err != nil {
-		return fmt.Errorf("%w: %w", gosqlx.ErrSyntax, err)
+	if err != nil && holdsNoStatements(sql, d) {
+		return nil
 	}
-	return nil
+	return err
 }
 
 // UncheckedStatements lists the statements of valid sql that the parser kept

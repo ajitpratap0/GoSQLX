@@ -91,10 +91,11 @@ class TestParse:
             parse("SELECT FROM WHERE")
         assert exc_info.value.message  # Should have an error message
 
-    def test_parse_empty_string_raises(self):
-        """Empty SQL should raise ParseError."""
-        with pytest.raises((ParseError, GoSQLXError)):
-            parse("")
+    def test_parse_empty_string_has_no_statements(self):
+        """Empty SQL is valid with zero statements (matches `gosqlx validate`)."""
+        result = parse("")
+        assert result.statement_count == 0
+        assert result.statement_types == []
 
     def test_parse_complex_query(self):
         sql = """

@@ -75,8 +75,10 @@ func TestValidate_Dialect(t *testing.T) {
 		})
 	}
 	for _, d := range []string{"", "postgresql", "sqlserver", "mysql", "oracle"} {
-		if got, want := Validate("", d), gosqlx.Validate(""); got == nil || got.Error() != want.Error() {
-			t.Errorf("blank %q: got %v want %v", d, got, want)
+		for _, blank := range []string{"", " \n", "-- c", ";"} {
+			if got := Validate(blank, d); got != nil {
+				t.Errorf("no-statements %q (%q) must be valid, got %v", blank, d, got)
+			}
 		}
 	}
 }
@@ -93,8 +95,37 @@ func TestValidate_ConsistentWithParse(t *testing.T) {
 		if (parseErr == nil) != (validateErr == nil) {
 			t.Errorf("Validate/Parse divergence sql=%q dialect=%q: Validate=%v Parse=%v", in.sql, in.dialect, validateErr, parseErr)
 		}
-		if noStatementTokens(in.sql, in.dialect) && (parseErr == nil || validateErr == nil) {
-			t.Errorf("no-statements input sql=%q dialect=%q: Validate=%v Parse=%v", in.sql, in.dialect, validateErr, parseErr)
+		if noStatementTokens(in.sql, in.dialect) && (parseErr != nil || validateErr != nil) {
+			t.Errorf("no-statements input sql=%q dialect=%q must be valid: Validate=%v Parse=%v", in.sql, in.dialect, validateErr, parseErr)
 		}
 	})
+}
+
+// Input with no statements parses and formats to nothing instead of failing.
+func TestNoStatementsInputIsValidEverywhere(t *testing.T) {
+	for _, sql := range []string{"", "  \n", "-- c", "/* c */", ";", " ; ;", "/*! SET x=1 */", "/*+ hint */"} {
+		for _, d := range []string{"", "postgresql", "sqlserver"} {
+			tree, err := Parse(sql, d)
+			if err != nil {
+				t.Errorf("Parse(%q, %q) = %v", sql, d, err)
+				continue
+			}
+			if n := len(tree.Statements); n != 0 {
+				t.Errorf("Parse(%q, %q) has %d statements", sql, d, n)
+			}
+			ast.ReleaseAST(tree)
+			if got := Format(sql, d); got.Error != "" || got.Result != sql {
+				t.Errorf("Format(%q, %q) = %+v, want input returned unchanged", sql, d, got)
+			}
+		}
+	}
+}
+
+func TestLintNoStatementsIsClean(t *testing.T) {
+	for _, sql := range []string{"", "-- c", ";", " ; ;"} {
+		got := Lint(sql, "")
+		if got.ParseError != "" || got.Error != "" || len(got.Violations) != 0 {
+			t.Errorf("Lint(%q) = %+v, want clean", sql, got)
+		}
+	}
 }

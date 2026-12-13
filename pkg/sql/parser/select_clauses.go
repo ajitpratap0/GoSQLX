@@ -875,7 +875,10 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 	if p.isType(models.TokenTypeAll) && p.supportsGroupByAll() {
 		p.advance() // Consume ALL
 		stmt.EnsureExtras().GroupByModifiers.All = true
-		p.parseGroupByWithModifiers(stmt)
+		// Oracle has no WITH ROLLUP / CUBE / TOTALS after GROUP BY ALL.
+		if !p.IsOracle() {
+			p.parseGroupByWithModifiers(stmt)
+		}
 		return nil, nil
 	}
 

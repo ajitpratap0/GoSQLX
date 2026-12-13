@@ -40,6 +40,7 @@ const (
 	formParse                 // TRY_PARSE / PARSE (x AS type [USING culture]) (SQL Server)
 	formColumnGet             // COLUMN_GET(d, name AS type) (MariaDB)
 	formListagg               // LISTAGG(a, sep ON OVERFLOW ...) (Oracle, Snowflake)
+	formTreat                 // TREAT(x AS [REF] type) (Oracle)
 )
 
 // specialFormOf returns the special form of the function named name, or
@@ -54,6 +55,9 @@ func specialFormOf(name string) specialForm {
 	case 5:
 		if strings.EqualFold(name, "PARSE") {
 			return formParse
+		}
+		if strings.EqualFold(name, "TREAT") {
+			return formTreat
 		}
 	case 6:
 		if strings.EqualFold(name, "SUBSTR") {
@@ -80,7 +84,11 @@ func specialFormOf(name string) specialForm {
 			return formParse
 		}
 	case 10:
-		if strings.EqualFold(name, "COLUMN_GET") {
+		if strings.EqualFold(name, "COLUMN_GET") || strings.EqualFold(name, "COLUMN_ADD") {
+			return formColumnGet
+		}
+	case 13:
+		if strings.EqualFold(name, "COLUMN_CREATE") {
 			return formColumnGet
 		}
 	}
@@ -180,6 +188,11 @@ func (p *Parser) parseKeywordArgs(form specialForm, args *[]ast.Expression) erro
 				kw = "FOR"
 			case form == formOverlay && p.isWord("PLACING"):
 				kw = "PLACING"
+			case form == formSubstring && p.isWord("SIMILAR"):
+				// SUBSTRING(s SIMILAR pattern ESCAPE esc)
+				kw = "SIMILAR"
+			case form == formSubstring && p.isWord("ESCAPE"):
+				kw = "ESCAPE"
 			}
 		case formTrim:
 			if p.isType(models.TokenTypeFrom) {
@@ -199,14 +212,19 @@ func (p *Parser) parseKeywordArgs(form specialForm, args *[]ast.Expression) erro
 				p.advance() // Consume charset
 				continue
 			}
-		case formParse, formColumnGet:
+		case formParse, formColumnGet, formTreat:
 			if p.isType(models.TokenTypeAs) {
 				p.advance() // Consume AS
+				keyword := "AS"
+				if form == formTreat && p.isWord("REF") && p.peekToken().Token.Type != models.TokenTypeRParen {
+					keyword = "AS REF" // TREAT(x AS REF type)
+					p.advance()
+				}
 				typ, err := p.parseDataType()
 				if err != nil {
 					return err
 				}
-				*args = append(*args, &ast.KeywordArgument{Keyword: "AS", TypeName: typ, Pos: pos})
+				*args = append(*args, &ast.KeywordArgument{Keyword: keyword, TypeName: typ, Pos: pos})
 				continue
 			}
 			if form == formParse && p.isType(models.TokenTypeUsing) {
@@ -438,4 +456,239 @@ func (p *Parser) parseSeparatorLiteral() (*ast.LiteralValue, error) {
 	lit := p.newStringLiteral(p.currentToken.Token.Value)
 	p.advance()
 	return lit, nil
+}
+
+// hasJSONTail reports whether funcName is a SQL/JSON function whose
+// arguments may be followed by clauses (RETURNING, WRAPPER, ON EMPTY, ...)
+// before the closing parenthesis. It looks at the name length first and is
+// only consulted where an argument list would otherwise be a syntax error.
+func hasJSONTail(funcName string) bool {
+	switch len(funcName) {
+	case 10:
+		return equalsUpper(funcName, "JSON_VALUE") || equalsUpper(funcName, "JSON_QUERY")
+	case 11:
+		return equalsUpper(funcName, "JSON_EXISTS")
+	case 13:
+		return equalsUpper(funcName, "JSON_ARRAYAGG")
+	case 14:
+		return equalsUpper(funcName, "JSON_OBJECTAGG") || equalsUpper(funcName, "JSON_SERIALIZE") ||
+			equalsUpper(funcName, "JSON_TRANSFORM")
+	}
+	return false
+}
+
+// isJSONTailStart reports whether the current token starts a SQL/JSON
+// function clause: RETURNING type, [WITH|WITHOUT] [CONDITIONAL|UNCONDITIONAL]
+// [ARRAY] WRAPPER, WITH|WITHOUT UNIQUE KEYS, <action> ON EMPTY|ERROR|NULL,
+// PRETTY, ASCII, TRUNCATE, STRICT or FORMAT JSON.
+func (p *Parser) isJSONTailStart() bool {
+	t := p.currentToken.Token
+	if t.Quote != 0 || p.isStringLiteral() {
+		return false
+	}
+	switch {
+	case p.isWord("RETURNING"), p.isWord("PRETTY"), p.isWord("ASCII"), p.isWord("TRUNCATE"), p.isWord("STRICT"):
+		return true
+	case p.isWord("FORMAT"):
+		return p.peekValueIs(1, "JSON")
+	case p.isWord("WITH"), p.isWord("WITHOUT"):
+		return p.wrapperClauseLen() > 0 || p.peekValueIs(1, "UNIQUE")
+	case p.isWord("ERROR"), p.isWord("NULL"), p.isWord("EMPTY"), p.isWord("ABSENT"),
+		p.isWord("TRUE"), p.isWord("FALSE"):
+		return p.onHandlerAhead()
+	case p.isWord("DEFAULT"):
+		return true
+	}
+	return false
+}
+
+// onHandlerAhead reports whether the current action word is followed by
+// [ARRAY|OBJECT] ON, as in ERROR ON ERROR or EMPTY ARRAY ON EMPTY.
+func (p *Parser) onHandlerAhead() bool {
+	i := 1
+	if p.isWord("EMPTY") && (p.peekValueIs(1, "ARRAY") || p.peekValueIs(1, "OBJECT")) {
+		i = 2
+	}
+	return p.tokenAt(i).Token.Type == models.TokenTypeOn
+}
+
+// wrapperClauseLen returns the number of tokens in the WITH|WITHOUT
+// [CONDITIONAL|UNCONDITIONAL] [ARRAY] WRAPPER clause at the current token, or
+// 0 when the current tokens are not that clause.
+func (p *Parser) wrapperClauseLen() int {
+	i := 1
+	if w := p.tokenAt(i).Token.Value; strings.EqualFold(w, "CONDITIONAL") || strings.EqualFold(w, "UNCONDITIONAL") {
+		i++
+	}
+	if strings.EqualFold(p.tokenAt(i).Token.Value, "ARRAY") {
+		i++
+	}
+	if strings.EqualFold(p.tokenAt(i).Token.Value, "WRAPPER") {
+		return i + 1
+	}
+	return 0
+}
+
+// parseJSONTail parses the clauses after the arguments of a SQL/JSON function
+// (see isJSONTailStart) into keyword arguments. Parsing stops at the first
+// token that is not a clause.
+func (p *Parser) parseJSONTail() ([]ast.Expression, error) {
+	var out []ast.Expression
+	for p.isJSONTailStart() {
+		pos := p.currentLocation()
+		switch {
+		case p.isWord("RETURNING"):
+			p.advance()
+			typ, err := p.parseDataType()
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, &ast.KeywordArgument{Keyword: "RETURNING", TypeName: typ, Pos: pos})
+		case p.isWord("FORMAT"):
+			p.advance()
+			p.advance()
+			out = append(out, &ast.KeywordArgument{Keyword: "FORMAT JSON", Pos: pos})
+		case p.isWord("WITH") || p.isWord("WITHOUT"):
+			kw := strings.ToUpper(p.currentToken.Token.Value)
+			if n := p.wrapperClauseLen(); n > 0 {
+				for i := 1; i < n; i++ {
+					kw += " " + strings.ToUpper(p.tokenAt(i).Token.Value)
+				}
+				for i := 0; i < n; i++ {
+					p.advance()
+				}
+			} else {
+				p.advance() // WITH / WITHOUT
+				p.advance() // UNIQUE
+				kw += " UNIQUE"
+				if p.isWord("KEYS") {
+					p.advance()
+				}
+				kw += " KEYS"
+			}
+			out = append(out, &ast.KeywordArgument{Keyword: kw, Pos: pos})
+		case p.isWord("DEFAULT"):
+			p.advance()
+			v, err := p.parseExpression()
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, &ast.KeywordArgument{Keyword: "DEFAULT", Value: v, Pos: pos})
+			if err := p.parseOnTarget(&out); err != nil {
+				return nil, err
+			}
+		case p.isWord("ERROR"), p.isWord("NULL"), p.isWord("EMPTY"), p.isWord("ABSENT"),
+			p.isWord("TRUE"), p.isWord("FALSE"):
+			kw := strings.ToUpper(p.currentToken.Token.Value)
+			p.advance()
+			if kw == "EMPTY" && (p.isWord("ARRAY") || p.isWord("OBJECT")) {
+				kw += " " + strings.ToUpper(p.currentToken.Token.Value)
+				p.advance()
+			}
+			out = append(out, &ast.KeywordArgument{Keyword: kw, Pos: pos})
+			if err := p.parseOnTarget(&out); err != nil {
+				return nil, err
+			}
+		default: // PRETTY, ASCII, TRUNCATE, STRICT
+			kw := strings.ToUpper(p.currentToken.Token.Value)
+			p.advance()
+			out = append(out, &ast.KeywordArgument{Keyword: kw, Pos: pos})
+		}
+	}
+	return out, nil
+}
+
+// parseOnTarget parses ON EMPTY | ON ERROR | ON NULL after a handler action
+// and appends it.
+func (p *Parser) parseOnTarget(out *[]ast.Expression) error {
+	pos := p.currentLocation()
+	if !p.isType(models.TokenTypeOn) {
+		return p.expectedError("ON after the JSON handler")
+	}
+	p.advance() // Consume ON
+	for _, w := range [...]string{"EMPTY", "ERROR", "NULL"} {
+		if p.isWord(w) {
+			p.advance()
+			*out = append(*out, &ast.KeywordArgument{Keyword: "ON " + w, Pos: pos})
+			return nil
+		}
+	}
+	return p.expectedError("EMPTY, ERROR or NULL after ON")
+}
+
+// jsonTransformOps are the operation words of Oracle JSON_TRANSFORM.
+var jsonTransformOps = [...]string{"SET", "REMOVE", "INSERT", "REPLACE", "APPEND", "PREPEND", "RENAME", "KEEP", "INTERSECT", "UNION"}
+
+// isJSONTransformOp reports whether the current token starts a JSON_TRANSFORM
+// operation (SET path = value, REMOVE path, ...).
+func (p *Parser) isJSONTransformOp() bool {
+	for _, w := range jsonTransformOps {
+		if p.isWord(w) {
+			next := p.peekToken().Token.Type
+			return next != models.TokenTypeComma && next != models.TokenTypeRParen
+		}
+	}
+	return false
+}
+
+// parseJSONTransformOp parses one JSON_TRANSFORM operation, such as
+// SET '$.a' = 1 IGNORE ON MISSING or REMOVE '$.b'. The first result is the
+// operation, a comma-introduced keyword argument; the rest are its clauses
+// (RENAME ... WITH name, FORMAT JSON, handlers such as IGNORE ON MISSING),
+// which follow it in the argument list without a comma.
+func (p *Parser) parseJSONTransformOp() (ast.Expression, []ast.Expression, error) {
+	pos := p.currentLocation()
+	kw := strings.ToUpper(p.currentToken.Token.Value)
+	p.advance()
+	v, err := p.parseExpression()
+	if err != nil {
+		return nil, nil, err
+	}
+	op := &ast.KeywordArgument{Keyword: kw, Value: v, Comma: true, Pos: pos}
+	var rest []ast.Expression
+	for {
+		cpos := p.currentLocation()
+		switch {
+		case p.isType(models.TokenTypeWith) && kw == "RENAME":
+			p.advance()
+			name, err := p.parseExpression()
+			if err != nil {
+				return nil, nil, err
+			}
+			rest = append(rest, &ast.KeywordArgument{Keyword: "WITH", Value: name, Pos: cpos})
+		case p.isWord("FORMAT") && p.peekValueIs(1, "JSON"):
+			p.advance()
+			p.advance()
+			rest = append(rest, &ast.KeywordArgument{Keyword: "FORMAT JSON", Pos: cpos})
+		case p.isJSONTransformHandler():
+			h := strings.ToUpper(p.currentToken.Token.Value)
+			p.advance() // action
+			p.advance() // ON
+			h += " ON " + strings.ToUpper(p.currentToken.Token.Value)
+			p.advance() // MISSING / EXISTING / NULL
+			rest = append(rest, &ast.KeywordArgument{Keyword: h, Pos: cpos})
+		default:
+			return op, rest, nil
+		}
+	}
+}
+
+// isJSONTransformHandler reports whether the current tokens are a
+// JSON_TRANSFORM handler: IGNORE|ERROR|CREATE|REPLACE|REMOVE|NULL ON
+// MISSING|EXISTING|NULL.
+func (p *Parser) isJSONTransformHandler() bool {
+	if p.tokenAt(1).Token.Type != models.TokenTypeOn {
+		return false
+	}
+	ok := false
+	for _, w := range [...]string{"IGNORE", "ERROR", "CREATE", "REPLACE", "REMOVE", "NULL"} {
+		if p.isWord(w) {
+			ok = true
+		}
+	}
+	if !ok {
+		return false
+	}
+	t := p.tokenAt(2).Token.Value
+	return strings.EqualFold(t, "MISSING") || strings.EqualFold(t, "EXISTING") || strings.EqualFold(t, "NULL")
 }

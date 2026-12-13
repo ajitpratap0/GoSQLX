@@ -1160,7 +1160,7 @@ func renderSubquery(s *ast.SubqueryExpression, opts ast.FormatOptions) string {
 	if s == nil {
 		return ""
 	}
-	if opts.KeywordCase == ast.KeywordLower && s.Bare {
+	if s.Bare {
 		return formatStatement(s.Subquery, nestedOpts(opts))
 	}
 	f := newNodeFormatter(opts)

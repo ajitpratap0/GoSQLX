@@ -163,6 +163,85 @@ func (p *Parser) isTypedLiteralStart() bool {
 	return isTypedLiteralType(p.currentToken.Token.Value)
 }
 
+// zoneLiteralHead reports whether the current identifier may begin
+// TIME/TIMESTAMP [(n)] WITH|WITHOUT TIME ZONE 'value'. It is the cheap screen
+// for timeZoneLiteralLen: a TIME or TIMESTAMP word followed by WITH, WITHOUT
+// or a parenthesis, in a dialect that has the syntax (MySQL, MariaDB,
+// ClickHouse, SQL Server and SQLite read the words as a column and an alias).
+func (p *Parser) zoneLiteralHead() bool {
+	n := len(p.currentToken.Token.Value)
+	if n != 4 && n != 9 || p.currentToken.Token.Type != models.TokenTypeIdentifier {
+		return false
+	}
+	switch p.peekToken().Token.Type {
+	case models.TokenTypeWith, models.TokenTypeIdentifier, models.TokenTypeLParen:
+	default:
+		return false
+	}
+	if p.currentToken.Token.Quote != 0 || !isTypedLiteralType(p.currentToken.Token.Value) ||
+		strings.EqualFold(p.currentToken.Token.Value, "DATE") {
+		return false
+	}
+	switch p.dialect {
+	case string(keywords.DialectSQLServer), string(keywords.DialectSQLite),
+		string(keywords.DialectMySQL), string(keywords.DialectMariaDB), string(keywords.DialectClickHouse):
+		return false
+	}
+	return true
+}
+
+// timeZoneLiteralLen returns the number of tokens before the string literal
+// of TIME|TIMESTAMP [(n)] WITH|WITHOUT TIME ZONE 'value' when the current
+// tokens spell that literal, and 0 otherwise.
+func (p *Parser) timeZoneLiteralLen() int {
+	i := 1
+	if p.tokenAt(i).Token.Type == models.TokenTypeLParen {
+		if p.tokenAt(i+1).Token.Type != models.TokenTypeNumber || p.tokenAt(i+2).Token.Type != models.TokenTypeRParen {
+			return 0
+		}
+		i += 3
+	}
+	w := p.tokenAt(i).Token
+	if w.Quote != 0 || !strings.EqualFold(w.Value, "WITH") && !strings.EqualFold(w.Value, "WITHOUT") {
+		return 0
+	}
+	if w.Type != models.TokenTypeWith && w.Type != models.TokenTypeIdentifier {
+		return 0
+	}
+	for j, word := range [...]string{"TIME", "ZONE"} {
+		t := p.tokenAt(i + 1 + j).Token
+		if t.Quote != 0 || !strings.EqualFold(t.Value, word) {
+			return 0
+		}
+	}
+	if t := p.tokenAt(i + 3).Token.Type; t != models.TokenTypeString && t != models.TokenTypeSingleQuotedString {
+		return 0
+	}
+	return i + 3
+}
+
+// parseZoneTypedLiteral parses TIME|TIMESTAMP [(n)] WITH|WITHOUT TIME ZONE
+// 'value'; n is the token count timeZoneLiteralLen returned. The type name
+// keeps the words as written, joined by single spaces.
+func (p *Parser) parseZoneTypedLiteral(n int) ast.Expression {
+	lit := &ast.TypedLiteral{Pos: p.currentLocation()}
+	var sb strings.Builder
+	prev := ""
+	for i := 0; i < n; i++ {
+		v := p.currentToken.Token.Value
+		if i > 0 && v != "(" && v != ")" && prev != "(" {
+			sb.WriteByte(' ')
+		}
+		sb.WriteString(v)
+		prev = v
+		p.advance()
+	}
+	lit.TypeName = sb.String()
+	lit.Value = p.currentToken.Token.Value
+	p.advance() // Consume the string
+	return lit
+}
+
 // parseTypedLiteral parses TYPE 'value'; the current token is the type name.
 func (p *Parser) parseTypedLiteral() ast.Expression {
 	lit := &ast.TypedLiteral{TypeName: p.currentToken.Token.Value, Pos: p.currentLocation()}
@@ -208,10 +287,22 @@ func (p *Parser) isNextValueFor() bool {
 		p.tokenAt(2).Token.Type == models.TokenTypeFor
 }
 
-// parseNextValueFor parses NEXT VALUE FOR [schema.]sequence.
+// isPreviousValueFor reports whether the current tokens start MariaDB's
+// PREVIOUS VALUE FOR. PREVIOUS is an ordinary word, so it must be followed
+// by VALUE FOR to count.
+func (p *Parser) isPreviousValueFor() bool {
+	return len(p.currentToken.Token.Value) == len("PREVIOUS") && p.currentToken.Token.Quote == 0 &&
+		strings.EqualFold(p.currentToken.Token.Value, "PREVIOUS") &&
+		p.peekValueIs(1, "VALUE") && p.tokenAt(2).Token.Type == models.TokenTypeFor &&
+		(p.dialect == string(keywords.DialectMariaDB) || p.dialect == "" || p.dialect == string(keywords.DialectGeneric))
+}
+
+// parseNextValueFor parses NEXT VALUE FOR [schema.]sequence, or MariaDB's
+// PREVIOUS VALUE FOR [schema.]sequence.
 func (p *Parser) parseNextValueFor() (ast.Expression, error) {
 	pos := p.currentLocation()
-	p.advance() // Consume NEXT
+	previous := !p.isType(models.TokenTypeNext)
+	p.advance() // Consume NEXT / PREVIOUS
 	p.advance() // Consume VALUE
 	p.advance() // Consume FOR
 	if !p.isIdentifier() && !p.isNonReservedKeyword() {
@@ -229,7 +320,7 @@ func (p *Parser) parseNextValueFor() (ast.Expression, error) {
 		sb.WriteString(p.currentToken.Token.Value)
 		p.advance()
 	}
-	return &ast.NextValueForExpression{Sequence: sb.String(), Pos: pos}, nil
+	return &ast.NextValueForExpression{Sequence: sb.String(), Previous: previous, Pos: pos}, nil
 }
 
 // isSystemVariable reports whether the current token starts a MySQL/MariaDB
@@ -390,4 +481,68 @@ func (p *Parser) parseBracketArrayPrimary() (ast.Expression, error) {
 		return p.parseArrayAccessExpression(arr)
 	}
 	return arr, nil
+}
+
+// parseODBCEscape parses an ODBC escape sequence, which MySQL and MariaDB
+// accept: {d 'date'}, {t 'time'}, {ts 'timestamp'} and {fn function(...)}.
+// The current token is the opening brace.
+func (p *Parser) parseODBCEscape() (ast.Expression, error) {
+	esc := &ast.ODBCEscape{Pos: p.currentLocation()}
+	p.advance() // Consume {
+	kind := ""
+	if t := p.currentToken.Token; t.Quote == 0 && t.Type != models.TokenTypeString &&
+		t.Type != models.TokenTypeSingleQuotedString {
+		kind = strings.ToLower(ast.ODBCEscapeKindText(t.Value))
+	}
+	if kind == "" {
+		return nil, p.expectedError("d, t, ts or fn after { (ODBC escape)")
+	}
+	esc.Kind = kind
+	p.advance() // Consume the kind
+	if kind == "fn" {
+		fn, err := p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := fn.(*ast.FunctionCall); !ok {
+			return nil, p.expectedError("function call after {fn")
+		}
+		esc.Expr = fn
+	} else {
+		if !p.isStringLiteral() {
+			return nil, p.expectedError("string literal after {" + kind)
+		}
+		esc.Expr = p.newStringLiteral(p.currentToken.Token.Value)
+		p.advance()
+	}
+	if !p.isType(models.TokenTypeRBrace) {
+		return nil, p.expectedError("} to close the ODBC escape")
+	}
+	p.advance() // Consume }
+	return esc, nil
+}
+
+// parsePartitionFunction parses the SQL Server $PARTITION.[db.]function(expr)
+// call after the $PARTITION word; the current token is the '.'. It is a call
+// whose name is the dotted text.
+func (p *Parser) parsePartitionFunction(word string, pos models.Location) (ast.Expression, error) {
+	var sb strings.Builder
+	sb.WriteString(word)
+	for p.isType(models.TokenTypePeriod) {
+		p.advance() // Consume .
+		if !p.isIdentifier() && !p.isNonReservedKeyword() {
+			return nil, p.expectedError("partition function name after $PARTITION.")
+		}
+		sb.WriteByte('.')
+		sb.WriteString(p.currentToken.Token.Value)
+		p.advance()
+	}
+	fc, err := p.parseFunctionCall(sb.String())
+	if err != nil {
+		return nil, err
+	}
+	if fc.Pos.IsZero() {
+		fc.Pos = pos
+	}
+	return fc, nil
 }

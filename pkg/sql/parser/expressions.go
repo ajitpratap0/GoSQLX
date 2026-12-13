@@ -365,6 +365,14 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		return nil, err
 	}
 
+	// Member access on a call result: tuple(1, 2).1, value(p).name,
+	// @x.value('/a', 'int').
+	if p.isType(models.TokenTypePeriod) {
+		if left, err = p.parseCallResultAccess(left); err != nil {
+			return nil, err
+		}
+	}
+
 	// Snowflake VARIANT path: `expr:field[.field|[idx]]*`. Must run before
 	// the `::` cast loop so that `col:a.b::int` casts the full path rather
 	// than treating the path as a bare expression.
@@ -377,10 +385,18 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 	}
 
 	// Postfix :: casts bind tighter than every operator (PostgreSQL:
-	// expr::type, e.g. '123'::integer, column::text).
+	// expr::type, e.g. '123'::integer, column::text). SQL Server's
+	// type::Member(...) static call shares the token (parsePostfixCasts).
 	left, err = p.parsePostfixCasts(left)
 	if err != nil {
 		return nil, err
+	}
+
+	// A method call after a static member call: geography::Point(..).M().
+	if p.isType(models.TokenTypePeriod) {
+		if left, err = p.parseCallResultAccess(left); err != nil {
+			return nil, err
+		}
 	}
 
 	// PostgreSQL JSON operators share the lower "any other operator"

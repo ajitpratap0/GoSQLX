@@ -23,7 +23,7 @@ func TestSourceOnlyTypesFailClosed(t *testing.T) {
 		{"SELECT CAST(y AS ARRAY(INT))", keywords.DialectSnowflake, keywords.DialectPostgreSQL, "ARRAY(INT)"},
 		{"SELECT CAST(x AS Nullable(Decimal(18, 4)))", keywords.DialectClickHouse, keywords.DialectPostgreSQL, "Nullable"},
 		{"SELECT CAST(x AS DateTime64(3, 'UTC'))", keywords.DialectClickHouse, keywords.DialectMySQL, "DateTime64"},
-		{"SELECT geography::Point(47.6, -122.3, 4326)", keywords.DialectSQLServer, keywords.DialectPostgreSQL, "static member"},
+		{"SELECT geography::Point(47.6, -122.3, 4326)", keywords.DialectSQLServer, keywords.DialectPostgreSQL, "static call"},
 		{"CREATE TABLE t (a INTEGER name TEXT)", keywords.DialectSQLite, keywords.DialectPostgreSQL, "free-form"},
 	} {
 		out, err := transpiler.Transpile(tc.sql, tc.from, tc.to)

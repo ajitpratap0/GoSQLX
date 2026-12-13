@@ -49,7 +49,7 @@ func TestDataTypes_NestedAndArray(t *testing.T) {
 		{keywords.DialectClickHouse, "SELECT CAST(x AS Tuple(a UInt8, b String))", "Tuple(a UInt8, b String)"},
 		{keywords.DialectClickHouse, "SELECT CAST(x AS Enum8('a' = 1, 'b' = 2))", "Enum8("},
 		{keywords.DialectClickHouse, "SELECT CAST(x AS Decimal(10,2))", "Decimal(10,2)"},
-		{keywords.DialectSQLServer, "SELECT geography::Point(47.6, -122.3, 4326)", "Point(47.6,-122.3,4326)"},
+		{keywords.DialectSQLServer, "SELECT geography::Point(47.6, -122.3, 4326)", "geography::Point(47.6, -122.3, 4326)"},
 		{keywords.DialectSQLServer, "SELECT geography::Point(@lat, @lng, 4326)", "Point("},
 		{keywords.DialectPostgreSQL, "SELECT x::numeric(10, -2)", "numeric(10,-2)"},
 		{keywords.DialectSQLite, "CREATE TABLE t (a INTEGER name TEXT)", "INTEGER name TEXT"},

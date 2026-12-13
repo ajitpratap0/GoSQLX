@@ -118,3 +118,15 @@ func TestFingerprintV2IsHashOfNormalize(t *testing.T) {
 		}
 	}
 }
+
+// TestLegacySQLServerStaticMemberStaysCast pins G3: legacy fingerprints of
+// geography::Point(..) keep the v1.17 CAST normal form.
+func TestLegacySQLServerStaticMemberStaysCast(t *testing.T) {
+	got, err := fingerprint.NormalizeWithOptions("SELECT geography::Point(1,2,3) FROM t", fingerprint.Options{Mode: fingerprint.ModeLegacy, Dialect: "sqlserver"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "SELECT CAST(geography AS Point(1,2,3)) FROM t"; got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}

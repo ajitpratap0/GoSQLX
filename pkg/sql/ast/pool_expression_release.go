@@ -362,6 +362,13 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			if e.DialectExtras().Keep != nil {
 				workQueue = appendOrderByExprs(workQueue, e.DialectExtras().Keep.OrderBy)
 			}
+			if e.Extras != nil {
+				for _, t := range e.Extras.Tail {
+					if t != nil {
+						workQueue = append(workQueue, t)
+					}
+				}
+			}
 			if mode == releaseAll {
 				// Keep Arguments/Parameters capacity; OrderBy, WithinGroup and
 				// Over are rare and left to the GC.

@@ -470,6 +470,10 @@ func (p *Parser) parsePostfixOperators(left ast.Expression) (ast.Expression, err
 				return nil, err
 			}
 			left = collate
+		case p.isAtLocal():
+			left = &ast.AtTimeZoneExpression{Expr: left, Local: true, Pos: p.currentLocation()}
+			p.advance() // Consume AT
+			p.advance() // Consume LOCAL
 		case p.isAtTimeZone():
 			atPos := p.currentLocation()
 			p.advance() // Consume AT
@@ -484,6 +488,14 @@ func (p *Parser) parsePostfixOperators(left ast.Expression) (ast.Expression, err
 			return left, nil
 		}
 	}
+}
+
+// isAtLocal reports whether the current tokens spell Oracle's AT LOCAL.
+func (p *Parser) isAtLocal() bool {
+	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !equalsUpper(p.currentToken.Token.Value, "AT") {
+		return false
+	}
+	return p.peekValueIs(1, "LOCAL") && p.dialectAllows(dialect.Oracle)
 }
 
 // isAtTimeZone reports whether the current tokens spell AT TIME ZONE.
@@ -514,6 +526,14 @@ func (p *Parser) parsePrimaryWithCasts() (ast.Expression, error) {
 // (operand::type::type) that follow it.
 func (p *Parser) parsePostfixCasts(operand ast.Expression) (ast.Expression, error) {
 	for p.isType(models.TokenTypeDoubleColon) {
+		if p.isStaticMemberCall(operand) {
+			// SQL Server type::Member(args), e.g. geography::Point(1, 2, 4326).
+			var err error
+			if operand, err = p.parseStaticMemberCall(operand); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		p.advance() // Consume ::
 		dataType, err := p.parseDataType()
 		if err != nil {

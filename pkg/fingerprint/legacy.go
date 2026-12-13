@@ -38,6 +38,13 @@ func (n *literalNormalizer) Visit(node ast.Node) (ast.Visitor, error) {
 	if node == nil {
 		return nil, nil
 	}
+	if sm, ok := node.(*ast.StaticMemberExpression); ok {
+		// v1.17 read geography::Point(1, 2, 4326) as a CAST whose type text
+		// keeps its arguments; keep that normal form so stored fingerprints of
+		// such statements do not change.
+		sm.AsCast = true
+		return n, nil
+	}
 	if lit, ok := node.(*ast.LiteralValue); ok {
 		// Skip existing parameter placeholders — they must be preserved.
 		if strings.EqualFold(lit.Type, "placeholder") {

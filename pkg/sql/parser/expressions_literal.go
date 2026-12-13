@@ -165,9 +165,14 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		return p.parseBracketArrayPrimary()
 	}
 
-	// Snowflake object constant {'k': v, ...}.
-	if p.isType(models.TokenTypeLBrace) && p.dialect == string(keywords.DialectSnowflake) {
-		return p.parseObjectLiteral()
+	// Snowflake object constant and ClickHouse map literal {'k': v, ...}.
+	if p.isType(models.TokenTypeLBrace) {
+		switch {
+		case p.dialect == string(keywords.DialectSnowflake) || p.dialect == string(keywords.DialectClickHouse):
+			return p.parseObjectLiteral()
+		case p.isMySQLFamily():
+			return p.parseODBCEscape()
+		}
 	}
 
 	// Handle MySQL VALUES(column) helper in ON DUPLICATE KEY UPDATE.
@@ -261,7 +266,11 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		// Handle SQL placeholders (e.g., $1, $2 for PostgreSQL; @param for
 		// SQL Server; ? for MySQL/MariaDB/SQLite; :1, :name for Oracle)
 		value := p.currentToken.Token.Value
+		pos := p.currentLocation()
 		p.advance()
+		if p.IsSQLServer() && p.isType(models.TokenTypePeriod) && strings.EqualFold(value, "$PARTITION") {
+			return p.parsePartitionFunction(value, pos)
+		}
 		if p.IsSQLServer() && isMoneyPrefix(value) && p.peekMoneyFraction() {
 			// SQL Server money literal $5.00: the tokenizer reads "$5" as a
 			// placeholder and ".00" as a separate number.
@@ -289,8 +298,17 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		// Double-quoted strings are treated as identifiers in SQL (e.g., "column_name")
 		// Non-reserved keywords (TARGET, SOURCE, etc.) can also be used as identifiers
 		// Typed literal: DATE '2024-01-01', inet '10.0.0.1' (PostgreSQL).
-		if p.nextIsStringLiteral() && p.isTypedLiteralStart() {
-			return p.parseTypedLiteral(), nil
+		if p.nextIsStringLiteral() {
+			if p.isTypedLiteralStart() {
+				return p.parseTypedLiteral(), nil
+			}
+		} else if p.zoneLiteralHead() {
+			if n := p.timeZoneLiteralLen(); n > 0 {
+				return p.parseZoneTypedLiteral(n), nil
+			}
+		}
+		if p.isPreviousValueFor() {
+			return p.parseNextValueFor()
 		}
 		// Oracle CONNECT_BY_ROOT expr, and PRIOR expr in the select list.
 		if p.isHierarchicalOperator() {

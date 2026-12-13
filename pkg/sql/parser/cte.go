@@ -372,21 +372,50 @@ func (p *Parser) isClickHouseScalarCTE() bool {
 // parseMainStatementAfterWith parses the main statement after WITH clause.
 // It supports SELECT, INSERT, UPDATE, and DELETE statements, routing them to the appropriate
 // parsers while preserving set operation support for SELECT statements.
+//
+// The DML statement takes the position of its own keyword, as it does without
+// a WITH clause (parseStatement) and as a SELECT after WITH does.
 func (p *Parser) parseMainStatementAfterWith() (ast.Statement, error) {
 	if p.isType(models.TokenTypeSelect) {
 		p.advance() // Consume SELECT
 		return p.parseSelectWithSetOperations()
-	} else if p.isType(models.TokenTypeInsert) {
-		p.advance() // Consume INSERT
-		return p.parseInsertStatement()
-	} else if p.isType(models.TokenTypeUpdate) {
-		p.advance() // Consume UPDATE
-		return p.parseUpdateStatement()
-	} else if p.isType(models.TokenTypeDelete) {
-		p.advance() // Consume DELETE
-		return p.parseDeleteStatement()
 	}
-	return nil, p.expectedError("SELECT, INSERT, UPDATE, or DELETE after WITH")
+	pos := p.currentLocation()
+	var (
+		stmt ast.Statement
+		err  error
+	)
+	switch {
+	case p.isType(models.TokenTypeInsert):
+		p.advance() // Consume INSERT
+		stmt, err = p.parseInsertStatement()
+	case p.isType(models.TokenTypeUpdate):
+		p.advance() // Consume UPDATE
+		stmt, err = p.parseUpdateStatement()
+	case p.isType(models.TokenTypeDelete):
+		p.advance() // Consume DELETE
+		stmt, err = p.parseDeleteStatement()
+	default:
+		return nil, p.expectedError("SELECT, INSERT, UPDATE, or DELETE after WITH")
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch s := stmt.(type) {
+	case *ast.InsertStatement:
+		if s.Pos.IsZero() {
+			s.Pos = pos
+		}
+	case *ast.UpdateStatement:
+		if s.Pos.IsZero() {
+			s.Pos = pos
+		}
+	case *ast.DeleteStatement:
+		if s.Pos.IsZero() {
+			s.Pos = pos
+		}
+	}
+	return stmt, nil
 }
 
 // parseWithParenthesizedQuery parses the query expression after a WITH clause

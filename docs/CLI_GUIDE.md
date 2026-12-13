@@ -949,6 +949,11 @@ construct:
   in-memory engine).
 - Oracle `(+)`, `ROWNUM`, `CONNECT BY`, `DECODE`, `NVL2`, `:name` bind
   variables.
+- SQLite named parameters `:name`, `$name` and `@name`, for every target except
+  Oracle and SQLite (the same targets for all three forms). For Oracle,
+  `$name` and `@name` become `:name`; a statement that uses two of them with
+  the same name (`:a` and `$a`, or `$a` and `$A`) is refused, because SQLite
+  reads them as different parameters.
 - SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
   `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
   functions.
@@ -987,7 +992,9 @@ alone):
   only when the tree proves a string operand (see the table above).
 - `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
   date behaviour that differs by engine is not.
-- Placeholder styles other than Oracle `:name` (`$1`, `?`, `@p`) are copied.
+- Placeholder styles other than `:name` and SQLite `$name` / `@name` (`$1`,
+  `?`, and `@p` from SQL Server, MySQL or MariaDB) are copied; the target
+  parser still rejects the ones it cannot read.
 
 A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
 the target dialect are the same, because writing it back as a delimited name

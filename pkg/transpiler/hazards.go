@@ -167,6 +167,13 @@ var (
 	hzPipesConcat  = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
 	hzInterval     = &hazard{name: "INTERVAL expression", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSnowflake, dClickHouse}, hint: "use the target's date arithmetic functions"}
 	hzColonParam   = &hazard{name: "named :parameter placeholder", accepts: []keywords.SQLDialect{dOracle, dSQLite, dSnowflake}}
+	// SQLite also names parameters $name and @name. They are carried exactly
+	// as :name is: renamed to :name for the targets that keep :name
+	// (renameSQLiteParams), refused for the others. Copied as written, @name
+	// is a variable in SQL Server, MySQL and MariaDB and $name a session
+	// variable in Snowflake.
+	hzDollarParam = &hazard{name: "named $parameter placeholder", accepts: hzColonParam.accepts}
+	hzAtParam     = &hazard{name: "named @parameter placeholder", accepts: hzColonParam.accepts}
 	// Trailing GROUP BY modifiers. Checked against live engines: Oracle
 	// (ORA-03048), PostgreSQL and SQLite reject all three; MySQL has no WITH
 	// CUBE (MariaDB parses it but refuses it as not supported); WITH TOTALS
@@ -305,6 +312,14 @@ type hazardWalk struct {
 	concats      map[*ast.BinaryExpression]struct{}
 	arith        map[ast.Expression]struct{} // current-time operands of + or -
 	seen         map[seenPtr]bool
+	params       []sqliteParam // SQLite named parameters, in source order
+}
+
+// sqliteParam is a SQLite named parameter (:name, $name or @name) found by
+// the source walk, with the position of its enclosing node.
+type sqliteParam struct {
+	lit *ast.LiteralValue
+	pos models.Location
 }
 
 func (w *hazardWalk) require(h *hazard, pos models.Location) {
@@ -623,7 +638,7 @@ var (
 // fixes a construct (LIMIT, ILIKE, ARRAY for SQLite) is never second-guessed.
 func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location) {
 	if w.translate {
-		w.visitSource(t, v)
+		w.visitSource(t, v, pos)
 		return
 	}
 	switch t {
@@ -1038,8 +1053,64 @@ func (w *hazardWalk) checkPlaceholder(l *ast.LiteralValue, pos models.Location) 
 	if !ok || s == "" {
 		return
 	}
-	if s[0] == ':' {
+	switch s[0] {
+	case ':':
 		w.require(hzColonParam, pos)
+	case '$':
+		if w.from == dSQLite {
+			w.require(hzDollarParam, pos)
+		}
+	case '@':
+		if w.from == dSQLite {
+			w.require(hzAtParam, pos)
+		}
+	}
+}
+
+// sqliteParamName returns the text of a SQLite named parameter placeholder
+// (:name, $name, @name), or "" for any other literal (?, ?NNN).
+func sqliteParamName(l *ast.LiteralValue) string {
+	if !strings.EqualFold(l.Type, "placeholder") {
+		return ""
+	}
+	s, ok := l.Value.(string)
+	if !ok || len(s) < 2 || (s[0] != ':' && s[0] != '$' && s[0] != '@') {
+		return ""
+	}
+	return s
+}
+
+// renameSQLiteParams writes SQLite $name and @name as :name, the spelling
+// the target keeps (hzColonParam). SQLite reads :a, $a and @a as three
+// different parameters, so a statement that would merge two of them under
+// one name (the target compares unquoted names without case) is refused.
+// Two :name spellings are left as they were.
+func (w *hazardWalk) renameSQLiteParams() {
+	first := make(map[string]string, len(w.params))
+	for _, p := range w.params {
+		s := sqliteParamName(p.lit)
+		key := strings.ToUpper(s[1:])
+		prev, seen := first[key]
+		if !seen {
+			first[key] = s
+			continue
+		}
+		if prev != s && (prev[0] != ':' || s[0] != ':') {
+			w.found = append(w.found, &UnsupportedConstructError{
+				Construct: "SQLite parameters " + prev + " and " + s, Pos: p.pos, Target: w.to,
+				Reason: fmt.Sprintf("SQLite parameters %s and %s are different parameters, but %s would read both as :%s", prev, s, w.to, s[1:]),
+				Hint:   "give each parameter its own name",
+			})
+		}
+	}
+	if len(w.found) > 0 {
+		return
+	}
+	for _, p := range w.params {
+		if s := sqliteParamName(p.lit); s[0] != ':' {
+			p.lit.Value = ":" + s[1:]
+			w.changed = true
+		}
 	}
 }
 
@@ -1059,11 +1130,17 @@ func (w *hazardWalk) checkArray(a *ast.ArrayConstructorExpression, pos models.Lo
 
 // visitSource applies the source-dialect rewrites that must see the tree as
 // parsed (before the rewrite rules re-quote identifiers or touch operators).
-func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value) {
+func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value, pos models.Location) {
 	if w.dqOnly {
 		return
 	}
 	switch t {
+	case literalValueT:
+		if w.from == dSQLite {
+			if l := addr[ast.LiteralValue](v); l != nil && sqliteParamName(l) != "" {
+				w.params = append(w.params, sqliteParam{lit: l, pos: pos})
+			}
+		}
 	case selectType:
 		if w.from == dOracle {
 			if sel := addr[ast.SelectStatement](v); sel != nil {
@@ -1225,12 +1302,18 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	// A "text" string of MySQL, MariaDB and BigQuery is translated for every
 	// target, including the source dialect itself: written back as an
 	// identifier it would become a column.
-	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from))
+	// SQLite $name and @name parameters become :name for the targets that
+	// keep :name (renameSQLiteParams).
+	sqliteParams := from == dSQLite && hzColonParam.allows(to)
+	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from) || sqliteParams)
 	if !full && !stringDoubleQuotes(from) {
 		return nil
 	}
 	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}
 	w.run(reflect.ValueOf(stmt))
+	if len(w.found) == 0 && sqliteParams {
+		w.renameSQLiteParams()
+	}
 	if len(w.found) > 0 {
 		return firstError(w.found)
 	}

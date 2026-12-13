@@ -86,8 +86,10 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 		return nil, err
 	}
 	// Snowflake: COMMENT = '...', COPY GRANTS, CHANGE_TRACKING = ...
-	if stmt.Options, err = p.parseTableOptions(viewOptionSpecs, stmt.Options); err != nil {
-		return nil, err
+	if p.alterDialect(dialectSnowflake) {
+		if stmt.Options, err = p.parseTableOptions(viewOptionSpecs, stmt.Options); err != nil {
+			return nil, err
+		}
 	}
 
 	// Expect AS
@@ -96,11 +98,13 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 	}
 	p.advance() // Consume AS
 
-	// Parse the query (SELECT, WITH ... SELECT, a parenthesized query or VALUES)
-	if !p.isQueryStart() && !p.isType(models.TokenTypeValues) {
+	// Parse the query (SELECT, WITH ... SELECT, a parenthesized query or,
+	// in PostgreSQL, MariaDB and SQLite, VALUES)
+	isValues := p.isType(models.TokenTypeValues) &&
+		p.alterDialect(dialectPostgres, dialectMariaDB, dialectSQLite)
+	if !p.isQueryStart() && !isValues {
 		return nil, p.expectedError("SELECT")
 	}
-	isValues := p.isType(models.TokenTypeValues)
 	query, err := p.parseQueryExpression("SELECT")
 	if err != nil {
 		if isValues {
@@ -130,7 +134,8 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 	}
 
 	// Redshift: WITH NO SCHEMA BINDING
-	if p.isType(models.TokenTypeWith) && p.wordAt(1) == "NO" && p.wordAt(2) == "SCHEMA" && p.wordAt(3) == "BINDING" {
+	if p.isType(models.TokenTypeWith) && p.wordAt(1) == "NO" && p.wordAt(2) == "SCHEMA" && p.wordAt(3) == "BINDING" &&
+		p.alterDialect(dialectRedshift) {
 		for range 4 {
 			p.advance()
 		}
@@ -191,7 +196,8 @@ var mvOptionSpecs = append([]optionSpec{
 // list: WITH SCHEMABINDING | ENCRYPTION | VIEW_METADATA [, ...]. It returns
 // nil without consuming anything when WITH does not start such a list.
 func (p *Parser) parseViewAttributes() ([]string, error) {
-	if !p.isType(models.TokenTypeWith) || ast.ViewAttributeText(p.wordAt(1)) == "" {
+	if !p.isType(models.TokenTypeWith) || ast.ViewAttributeText(p.wordAt(1)) == "" ||
+		!p.alterDialect(dialectSQLServer) {
 		return nil, nil
 	}
 	p.advance() // WITH
@@ -213,7 +219,7 @@ func (p *Parser) parseViewAttributes() ([]string, error) {
 // parseViewConstraintName parses the optional CONSTRAINT name that follows
 // WITH READ ONLY and WITH CHECK OPTION (Oracle).
 func (p *Parser) parseViewConstraintName(stmt *ast.CreateViewStatement) error {
-	if !p.isType(models.TokenTypeConstraint) {
+	if !p.isType(models.TokenTypeConstraint) || !p.alterDialect(dialectOracle) {
 		return nil
 	}
 	p.advance() // CONSTRAINT
@@ -317,7 +323,7 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 	}
 
 	// Snowflake: COMMENT = '...', COPY GRANTS, CLUSTER BY (...)
-	if !clickhouse {
+	if !clickhouse && p.alterDialect(dialectSnowflake) {
 		if stmt.Options, err = p.parseTableOptions(mvOptionSpecs, stmt.Options); err != nil {
 			return nil, err
 		}
@@ -350,8 +356,9 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 				return nil, p.expectedError("AS")
 			}
 			// REFRESH ... START WITH expr NEXT expr
-			if (w == "START" && p.wordAt(1) == "WITH" && stmt.RefreshStart == nil) ||
-				(w == "NEXT" && stmt.RefreshNext == nil) {
+			if p.alterDialect(dialectOracle) &&
+				((w == "START" && p.wordAt(1) == "WITH" && stmt.RefreshStart == nil) ||
+					(w == "NEXT" && stmt.RefreshNext == nil)) {
 				p.advance()
 				if w == "START" {
 					p.advance()

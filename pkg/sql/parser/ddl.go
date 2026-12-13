@@ -69,14 +69,20 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		}
 		switch w := p.wordAt(0); w {
 		case "TEMPORARY", "TEMP", "GLOBAL", "LOCAL", "UNLOGGED", "TRANSIENT",
-			"VOLATILE", "SECURE", "FORCE", "RECURSIVE",
-			"EDITIONABLE", "NONEDITIONABLE", "EDITIONING":
+			"VOLATILE", "SECURE", "FORCE", "RECURSIVE":
 			mods = append(mods, w)
 			p.advance()
 			continue
+		case "EDITIONABLE", "NONEDITIONABLE", "EDITIONING":
+			// Oracle edition-based redefinition: CREATE EDITIONABLE VIEW.
+			if p.alterDialect(dialectOracle) {
+				mods = append(mods, w)
+				p.advance()
+				continue
+			}
 		case "PRIVATE":
 			// Oracle: CREATE PRIVATE TEMPORARY TABLE.
-			if nw := p.wordAt(1); nw == "TEMPORARY" {
+			if nw := p.wordAt(1); nw == "TEMPORARY" && p.alterDialect(dialectOracle) {
 				mods = append(mods, w, nw)
 				p.advance()
 				p.advance()
@@ -182,16 +188,15 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		unique = true
 	}
 	indexKind := ""
-	if k := ast.IndexKindText(p.wordAt(0)); k != "" && p.wordAt(1) == "INDEX" {
+	if k := ast.IndexKindText(p.wordAt(0)); k != "" && p.wordAt(1) == "INDEX" &&
+		(k != "COLUMNSTORE" || p.alterDialect(dialectSQLServer)) {
 		indexKind = k
 		p.advance()
 	} else if k != "" && p.wordAt(1) == "COLUMNSTORE" && p.wordAt(2) == "INDEX" &&
-		(k == "CLUSTERED" || k == "NONCLUSTERED") {
+		(k == "CLUSTERED" || k == "NONCLUSTERED") && p.alterDialect(dialectSQLServer) {
+		// SQL Server columnstore indexes.
 		indexKind = k + " COLUMNSTORE"
 		p.advance()
-		p.advance()
-	} else if p.wordAt(0) == "COLUMNSTORE" && p.wordAt(1) == "INDEX" {
-		indexKind = "COLUMNSTORE"
 		p.advance()
 	}
 	if p.isType(models.TokenTypeIndex) {
@@ -258,7 +263,18 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		return nil, err
 	}
 	if !hasSource && p.isType(models.TokenTypeLParen) && !p.isInsertQueryParenStart() {
-		if cols, quotes, ok := p.parseCTASColumnList(); ok {
+		// CREATE TABLE t (a, b) AS query: PostgreSQL, Oracle, Snowflake
+		// and Redshift name the columns without types; MySQL, MariaDB,
+		// SQL Server, BigQuery and ClickHouse reject the form. SQLite
+		// rejects it too (live SQLite 3.54), but origin/main accepted it
+		// under sqlite, so it stays accepted there for parity only.
+		var cols []string
+		var quotes []ast.NameQuote
+		ok := false
+		if p.alterDialect(dialectPostgres, dialectOracle, dialectSQLite, dialectSnowflake, dialectRedshift) {
+			cols, quotes, ok = p.parseCTASColumnList()
+		}
+		if ok {
 			stmt.AsColumns, stmt.AsColumnQuotes = cols, quotes
 		} else if err := p.parseCreateTableElements(stmt); err != nil {
 			return nil, err
@@ -508,7 +524,8 @@ func (p *Parser) parsePartitionByMethod(sub bool) (*ast.PartitionBy, error) {
 	}
 	// MySQL / Oracle composite partitioning: SUBPARTITION BY method (key)
 	// [SUBPARTITIONS n]
-	if !sub && p.wordAt(0) == "SUBPARTITION" && p.wordAt(1) == "BY" {
+	if !sub && p.wordAt(0) == "SUBPARTITION" && p.wordAt(1) == "BY" &&
+		p.alterDialect(dialectMySQLFamily, dialectOracle) {
 		p.advance() // SUBPARTITION
 		p.advance() // BY
 		s, err := p.parsePartitionByMethod(true)
@@ -574,7 +591,8 @@ func (p *Parser) parsePartitionDef(sub bool) (*ast.PartitionDefinition, error) {
 	}
 
 	// Subpartitions: (SUBPARTITION s0, SUBPARTITION s1)
-	if !sub && p.isType(models.TokenTypeLParen) && p.wordAt(1) == "SUBPARTITION" {
+	if !sub && p.isType(models.TokenTypeLParen) && p.wordAt(1) == "SUBPARTITION" &&
+		p.alterDialect(dialectMySQLFamily, dialectOracle) {
 		p.advance() // (
 		for {
 			s, err := p.parsePartitionDef(true)
@@ -797,8 +815,9 @@ func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
 		p.advance() // Consume TABLE
 	}
 
-	// ClickHouse: TRUNCATE [TABLE] IF EXISTS name
-	if p.isType(models.TokenTypeIf) && p.peekValueIs(1, "EXISTS") {
+	// ClickHouse, Snowflake: TRUNCATE [TABLE] IF EXISTS name
+	if p.isType(models.TokenTypeIf) && p.peekValueIs(1, "EXISTS") &&
+		p.alterDialect(dialectClickHouse, dialectSnowflake) {
 		p.advance() // Consume IF
 		p.advance() // Consume EXISTS
 		stmt.IfExists = true
@@ -807,7 +826,7 @@ func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
 	// Parse table names (can be comma-separated, supports schema.table qualification)
 	for {
 		// PostgreSQL: TRUNCATE ONLY name excludes the inheritance children.
-		if p.isUnquotedWord("ONLY") && p.nextIsTruncateName() {
+		if p.isUnquotedWord("ONLY") && p.alterDialect(dialectPostgres) && p.nextIsTruncateName() {
 			p.advance() // Consume ONLY
 			for len(stmt.Only) < len(stmt.Tables) {
 				stmt.Only = append(stmt.Only, false)

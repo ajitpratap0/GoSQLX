@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -124,6 +125,9 @@ func Parse(sql string) (*ast.AST, error) {
 
 	astNode, err := p.ParseFromModelTokens(tokens)
 	if err != nil {
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 
@@ -217,6 +221,9 @@ func ParseWithContext(ctx context.Context, sql string) (*ast.AST, error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, newWrap(ErrTimeout, ctxErr)
 		}
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 
@@ -270,10 +277,17 @@ func ParseWithTimeout(sql string, timeout time.Duration) (*ast.AST, error) {
 //	    fmt.Printf("Invalid SQL: %v\n", err)
 //	}
 //
+// Input with no statements (empty, whitespace-only, comment-only or
+// ";"-only) is valid: Validate returns nil, and Parse returns an AST with
+// zero statements.
+//
 // Returns nil if SQL is valid, or an error describing the problem.
 func Validate(sql string) error {
 	err := parser.Validate(sql)
 	if err != nil {
+		if emptyinput.HoldsNoStatements(sql, "") {
+			return nil
+		}
 		return newWrap(ErrSyntax, err)
 	}
 
@@ -308,6 +322,9 @@ func ParseBytes(sql []byte) (*ast.AST, error) {
 
 	astNode, err := p.ParseFromModelTokens(tokens)
 	if err != nil {
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 
@@ -611,6 +628,9 @@ func DefaultFormatOptions() FormatOptions {
 // rejected with an error wrapping formatter.ErrUnplaceableComment instead of
 // being rewritten without them.
 //
+// Input with no statements formats to "" when blank and is returned
+// verbatim when it holds only comments or ";".
+//
 // Returns the formatted SQL string or an error if SQL is invalid.
 func Format(sql string, options FormatOptions) (string, error) {
 	return formatSQL(sql, options, "")
@@ -661,6 +681,11 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {
+		if !emptyinput.HasStatementTokens(tokens, comments) {
+			// Nothing to format: blank input formats to "", comments are
+			// returned verbatim.
+			return emptyinput.FormatResult(sql), nil
+		}
 		return "", fmt.Errorf("cannot format invalid SQL: %w: %w", ErrSyntax, err)
 	}
 	defer ast.ReleaseAST(parsedAST)
@@ -788,6 +813,9 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 	}
 	astNode, err := parser.ParseWithDialect(sql, d)
 	if err != nil {
+		if emptyinput.HoldsNoStatements(sql, d) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 	return astNode, nil

@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/stackgrow"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -305,25 +306,7 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 // terminators counts as content, because the tokenizer skips the comment but
 // the server runs it.
 func hasStatementTokens(tokens []models.TokenWithSpan, comments []models.Comment) bool {
-	sawTerminator := false
-	for i := range tokens {
-		switch tokens[i].Token.Type {
-		case models.TokenTypeEOF:
-		case models.TokenTypeSemicolon:
-			sawTerminator = true
-		default:
-			return true
-		}
-	}
-	if !sawTerminator {
-		return false
-	}
-	for i := range comments {
-		if t := comments[i].Text; strings.HasPrefix(t, "/*!") || strings.HasPrefix(t, "/*M!") {
-			return true
-		}
-	}
-	return false
+	return emptyinput.HasStatementTokens(tokens, comments)
 }
 
 // LintFiles lints multiple files in batch.

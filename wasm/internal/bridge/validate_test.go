@@ -114,8 +114,14 @@ func TestNoStatementsInputIsValidEverywhere(t *testing.T) {
 				t.Errorf("Parse(%q, %q) has %d statements", sql, d, n)
 			}
 			ast.ReleaseAST(tree)
-			if got := Format(sql, d); got.Error != "" || got.Result != sql {
-				t.Errorf("Format(%q, %q) = %+v, want input returned unchanged", sql, d, got)
+			// Blank input formats to "", anything else is returned
+			// unchanged (gosqlx.Format's rule).
+			want := sql
+			if strings.TrimSpace(sql) == "" {
+				want = ""
+			}
+			if got := Format(sql, d); got.Error != "" || got.Result != want {
+				t.Errorf("Format(%q, %q) = %+v, want %q", sql, d, got, want)
 			}
 		}
 	}

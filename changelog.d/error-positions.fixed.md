@@ -1,6 +1,6 @@
 - Every parse and validate error now carries a real line and column. Before, tokenizer errors, input without statements and MERGE errors were reported at `0:0` ("line 0, column 0") in the Go API, JSON output, LSP and MCP.
   - Tokenizer failures (unterminated string, quoted identifier or block comment) are wrapped as E2004 with the position the tokenizer found, for example `parser.ParseWithDialect("SELECT * FROM users WHERE name = 'bob;", keywords.DialectMySQL)` reports `1:34` instead of `0:0`.
-  - An empty `;` statement or comment-only input is still E2005, now positioned at the `;` (or the end of the input) instead of `0:0`. The library keeps E2005 for such input; treating it as valid with 0 statements on the CLI, MCP and binding surfaces is done by the cli-ux, lsp-mcp and bindings-integrations changes, not by this fragment.
+  - The low-level `parser` package still reports E2005 for an empty `;` statement or comment-only input, now positioned at the `;` (or the end of the input) instead of `0:0`. The `gosqlx` package and every surface accept such input with zero statements (see Behavior changes).
   - `MERGE` without a `WHEN` clause (including `MERGE ... REMOVE DUPLICATES`) reports the token where `WHEN` was expected.
   - `gosqlx validate -f json` and `gosqlx parse -f json` add a structured `position` (`line`, `column`) to each error that has one.
   - An unterminated backtick identifier is reported as "unterminated backtick-quoted identifier" instead of "unterminated string literal".

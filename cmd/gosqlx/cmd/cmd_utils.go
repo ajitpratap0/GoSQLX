@@ -102,10 +102,6 @@ func parserForDialect(dialect string) *parser.Parser {
 	return parser.NewParser(parser.WithDialect(dialect))
 }
 
-// errNoStatements is returned by commands that need a statement to work on
-// (analyze, optimize) when the input is empty, whitespace, only comments or only ";".
-var errNoStatements = cmdutil.ErrNoStatements
-
 // hasStatementTokens reports whether the input holds anything to parse
 // besides the end-of-input marker and statement terminators; it is
 // cmdutil.HasStatementTokens.

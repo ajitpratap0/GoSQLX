@@ -17,6 +17,7 @@ package gosqlx
 import (
 	"fmt"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/stackgrow"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -78,6 +79,10 @@ func Analyze(sql string) (*AnalysisResult, error) {
 
 	tree, err := p.ParseFromModelTokens(tokens)
 	if err != nil {
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			// No statements: an empty report.
+			return &AnalysisResult{QueryComplexity: "simple", Score: 100}, nil
+		}
 		return nil, fmt.Errorf("parsing failed: %w", err)
 	}
 	// The tree is pooled on return, so analyzeStatement and

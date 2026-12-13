@@ -25,16 +25,14 @@ import (
 
 	mcpmcp "github.com/mark3labs/mcp-go/mcp"
 
-	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/keywords"
-	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/security"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 // ---------------------------------------------------------------------------
@@ -125,36 +123,7 @@ func parseOrEmpty(sql string, dialect sqlkeywords.SQLDialect) (tree *ast.AST, em
 // comments, whitespace, empty-statement semicolons and the end-of-input marker. Tokenizer errors count as
 // content so the parser reports them with a position.
 func hasStatementTokens(sql string, dialect sqlkeywords.SQLDialect) bool {
-	tkz := tokenizer.GetTokenizer()
-	defer tokenizer.PutTokenizer(tkz)
-	if dialect != "" {
-		tkz.SetDialect(dialect)
-	}
-	tokens, err := tokscratch.String(tkz, sql)
-	if err != nil {
-		return true
-	}
-	sawTerminator := false
-	for i := range tokens {
-		switch tokens[i].Token.Type {
-		case models.TokenTypeEOF:
-		case models.TokenTypeSemicolon:
-			sawTerminator = true
-		default:
-			return true
-		}
-	}
-	// A MySQL/MariaDB executable comment (/*! ... */) next to bare
-	// terminators is content the server runs, so it is not empty input
-	// (the same rule as the CLI and the linter).
-	if sawTerminator {
-		for i := range tkz.Comments {
-			if t := tkz.Comments[i].Text; strings.HasPrefix(t, "/*!") || strings.HasPrefix(t, "/*M!") {
-				return true
-			}
-		}
-	}
-	return false
+	return !emptyinput.HoldsNoStatements(sql, dialect)
 }
 
 // countStatements counts the statements of tree, excluding GO batch
@@ -228,7 +197,7 @@ func formatSQLForDialect(sql string, indentSize int, uppercaseKeywords, addSemic
 	if err != nil && !hasStatementTokens(sql, resolved) {
 		// No statements (comments, whitespace, ';' only): nothing to
 		// format; return the input as written rather than failing.
-		formatted, err = strings.TrimRight(sql, " \t\r\n"), nil
+		formatted, err = emptyinput.FormatResult(sql), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("format failed: %w", err)

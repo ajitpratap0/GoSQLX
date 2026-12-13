@@ -166,15 +166,15 @@ func TestCLI_NoStatementsIsNotAnError(t *testing.T) {
 	if res = runCLI(t, new("-- keep me\n"), "validate"); res.err != nil {
 		t.Fatalf("validate of a comment-only stdin: %v", res.err)
 	}
-	// parse is valid with zero statements; analyze needs a statement to
-	// analyze and says so.
+	// parse is valid with zero statements; analyze prints an empty report
+	// (gosqlx.Analyze's rule).
 	path := writeTemp(t, "c.sql", "-- only a comment\n")
 	if res = runCLI(t, nil, "parse", path); res.err != nil {
 		t.Errorf("parse of a comment-only file: %v", res.err)
 	}
 	res = runCLI(t, nil, "analyze", path)
-	if res.err == nil || !strings.Contains(res.err.Error(), "no SQL statements") {
-		t.Errorf("analyze of a comment-only file: err = %v, want a 'no SQL statements' error", res.err)
+	if res.err != nil || !strings.Contains(res.stdout, "0 statements") {
+		t.Errorf("analyze of a comment-only file: %q, %v; want an empty report", res.stdout, res.err)
 	}
 }
 

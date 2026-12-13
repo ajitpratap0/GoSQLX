@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -365,6 +366,13 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, wrapContextErr(ctxErr)
+		}
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			astNode = ast.NewAST()
+			if cfg.comments {
+				attachComments(astNode, tkz.Comments)
+			}
+			return astNode, nil
 		}
 		return nil, newWrap(ErrSyntax, err)
 	}

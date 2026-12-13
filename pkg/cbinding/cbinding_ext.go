@@ -31,16 +31,15 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	lintrules "github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
-	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/security"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 // errCodeUnsupportedDialect is the "error_code" every export reports for a
@@ -205,39 +204,7 @@ func validateFor(sql, dialect string) error {
 // comment-only or lone-";" input). It is
 // only consulted after validation failed, so it adds no cost to valid input.
 func holdsNoStatements(sql string, dialect keywords.SQLDialect) bool {
-	tkz := tokenizer.GetTokenizer()
-	defer tokenizer.PutTokenizer(tkz)
-	// Executable comments (/*! ... */) are comments here, as in the
-	// formatter and the CLI: input that is only such a comment has no
-	// statements of its own.
-	tkz.KeepExecutableComments(true)
-	if dialect != "" {
-		tkz.SetDialect(dialect)
-	}
-	tokens, err := tkz.TokenizeString(sql)
-	if err != nil {
-		return false
-	}
-	sawTerminator := false
-	for i := range tokens {
-		switch tokens[i].Token.Type {
-		case models.TokenTypeEOF:
-		case models.TokenTypeSemicolon:
-			sawTerminator = true
-		default:
-			return false
-		}
-	}
-	// An executable comment next to bare terminators is content the server
-	// runs (the CLI's rule), not empty input.
-	if sawTerminator {
-		for i := range tkz.Comments {
-			if t := tkz.Comments[i].Text; strings.HasPrefix(t, "/*!") || strings.HasPrefix(t, "/*M!") {
-				return false
-			}
-		}
-	}
-	return true
+	return emptyinput.HoldsNoStatements(sql, dialect)
 }
 
 // validationResultFor builds the gosqlx_validate / gosqlx_validate_dialect result.

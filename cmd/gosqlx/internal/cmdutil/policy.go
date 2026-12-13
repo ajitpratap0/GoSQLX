@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
@@ -30,10 +31,11 @@ import (
 // is treated the same way whichever command reads it.
 //
 // Input with no statements (empty, whitespace only or only comments):
-//   - validate, parse, lint and format succeed with zero statements: there is
-//     nothing wrong to report (empty, whitespace, comments, lone ";").
-//   - analyze and optimize need a statement to work on and fail with
-//     ErrNoStatements.
+//   - validate, parse, lint, format and analyze succeed with zero statements:
+//     there is nothing wrong to report (empty, whitespace, comments, lone
+//     ";"), as in the gosqlx library, MCP, WASM and the C binding. analyze
+//     prints an empty report.
+//   - optimize needs a statement to work on and fails with ErrNoStatements.
 //
 // Input files: a path is read only when internal/validate.ValidateInputFile
 // accepts it (extension .sql, .txt or none, a regular file within the size
@@ -54,25 +56,7 @@ var ErrNoStatements = errors.New("no SQL statements found (input is empty or con
 // comment is not treated as empty: it goes to the parser, which rejects it as
 // it always did, instead of being reported as valid unchecked text.
 func HasStatementTokens(tokens []models.TokenWithSpan, comments []models.Comment) bool {
-	sawTerminator := false
-	for i := range tokens {
-		switch tokens[i].Token.Type {
-		case models.TokenTypeEOF:
-		case models.TokenTypeSemicolon:
-			sawTerminator = true
-		default:
-			return true
-		}
-	}
-	if !sawTerminator {
-		return false
-	}
-	for i := range comments {
-		if t := comments[i].Text; strings.HasPrefix(t, "/*!") || strings.HasPrefix(t, "/*M!") {
-			return true
-		}
-	}
-	return false
+	return emptyinput.HasStatementTokens(tokens, comments)
 }
 
 // HasStatements reports whether sql holds any statement text. Text the

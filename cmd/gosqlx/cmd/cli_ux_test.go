@@ -343,16 +343,18 @@ func TestCLI_ConfiguredDialectAppliesToLintAndInlineValidate(t *testing.T) {
 	}
 }
 
-func TestCLI_NoStatementsMessageIsTheSameForAnalyzeAndOptimize(t *testing.T) {
+func TestCLI_NoStatementsAnalyzeReportsEmptyOptimizeRefuses(t *testing.T) {
 	dir := t.TempDir()
 	for _, content := range []string{"", "  \n", "-- c\n", ";"} {
 		path := writeIn(t, dir, "none.sql", content)
-		for _, cmd := range []string{"analyze", "optimize"} {
-			res := runCLI(t, nil, cmd, path)
-			got := errString(res.err)
-			if !strings.HasPrefix(got, "no SQL statements found") {
-				t.Errorf("%s of %q: error = %q, want it to start with \"no SQL statements found\"", cmd, content, got)
-			}
+		// analyze: an empty report, as gosqlx.Analyze, MCP and WASM.
+		if res := runCLI(t, nil, "analyze", path); res.err != nil || !strings.Contains(res.stdout, "0 statements") {
+			t.Errorf("analyze of %q: %q, %v; want an empty report", content, res.stdout, res.err)
+		}
+		// optimize needs a statement to work on.
+		res := runCLI(t, nil, "optimize", path)
+		if got := errString(res.err); !strings.HasPrefix(got, "no SQL statements found") {
+			t.Errorf("optimize of %q: error = %q, want it to start with \"no SQL statements found\"", content, got)
 		}
 	}
 }

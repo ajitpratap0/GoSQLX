@@ -25,6 +25,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/internal/batch"
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	pkgformatter "github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -345,8 +346,9 @@ func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 	}
 	if !hasStatementTokens(tokens, tkz.Comments) {
 		// Whitespace or comments only: there is nothing to format, and the
-		// text is returned untouched rather than reported as a syntax error.
-		return sql, false, nil
+		// text is returned untouched (blank input as "") rather than
+		// reported as a syntax error, as in gosqlx.Format.
+		return emptyinput.FormatResult(sql), false, nil
 	}
 	comments := tkz.Comments
 

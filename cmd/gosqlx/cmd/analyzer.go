@@ -68,9 +68,9 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 	inputResult, err := DetectAndReadInput(input)
 	if err != nil {
 		if errors.Is(err, ErrEmptyFile) {
-			// Same message as every other input without statements.
-			result.Error = errNoStatements
-			return result, result.Error
+			// An empty file holds no statements: an empty report, as for
+			// every other input without statements.
+			return a.AnalyzeContent(nil)
 		}
 		result.Error = fmt.Errorf("input processing failed: %w", err)
 		return result, result.Error
@@ -98,18 +98,19 @@ func (a *Analyzer) AnalyzeContent(content []byte) (*AnalyzerResult, error) {
 		return result, result.Error
 	}
 
+	// Input with no statements gets an empty report (gosqlx.Analyze's rule).
+	var astObj *ast.AST
 	if !hasStatementTokens(tokens, tkz.Comments) {
-		result.Error = errNoStatements
-		return result, result.Error
-	}
-
-	// Parse with proper error handling for memory management
-	p := parserForDialect(a.Opts.Dialect)
-	astObj, err := p.ParseFromModelTokens(tokens)
-	if err != nil {
-		// Parser failed, no AST to release
-		result.Error = fmt.Errorf("parsing failed: %w", err)
-		return result, result.Error
+		astObj = ast.NewAST()
+	} else {
+		// Parse with proper error handling for memory management
+		p := parserForDialect(a.Opts.Dialect)
+		astObj, err = p.ParseFromModelTokens(tokens)
+		if err != nil {
+			// Parser failed, no AST to release
+			result.Error = fmt.Errorf("parsing failed: %w", err)
+			return result, result.Error
+		}
 	}
 
 	// CRITICAL: Always release AST, even on analysis errors

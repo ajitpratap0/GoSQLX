@@ -81,11 +81,6 @@ func TestParse(t *testing.T) {
 			sql:     "SELECT * FROM users WHERE name = 'unclosed",
 			wantErr: true,
 		},
-		{
-			name:    "empty string",
-			sql:     "",
-			wantErr: true,
-		},
 	}
 
 	for _, tt := range tests {
@@ -171,9 +166,9 @@ func TestValidateBlankInputErrorContract(t *testing.T) {
 		wantCode  goerrors.ErrorCode
 		wantCause string
 	}{
-		{name: "empty", sql: "", wantCode: goerrors.ErrCodeIncompleteStatement},
-		{name: "ASCII spaces", sql: " \t\r\n", wantCode: goerrors.ErrCodeIncompleteStatement},
-		{name: "byte order mark", sql: "\uFEFF", wantCode: goerrors.ErrCodeIncompleteStatement},
+		// Empty, ASCII-space and BOM-only input holds no statements and is
+		// valid (TestNoStatementInputIsValidEverywhere); whitespace the
+		// tokenizer rejects is still an error.
 		{name: "vertical tab", sql: "\v", wantCode: goerrors.ErrCodeInvalidSyntax, wantCause: "E1001"},
 		{name: "form feed", sql: "\f", wantCode: goerrors.ErrCodeInvalidSyntax, wantCause: "E1001"},
 		{name: "no-break space", sql: "\u00a0", wantCode: goerrors.ErrCodeInvalidSyntax, wantCause: "E1001"},
@@ -199,12 +194,11 @@ func TestValidateBlankInputErrorContract(t *testing.T) {
 	}
 }
 
-func TestValidateCommentOnlyInputIsIncomplete(t *testing.T) {
+func TestValidateCommentOnlyInputIsValid(t *testing.T) {
 	for _, sql := range []string{"-- c", "/* x */"} {
 		t.Run(sql, func(t *testing.T) {
-			err := Validate(sql)
-			if !errors.Is(err, ErrSyntax) || !hasStructuredCode(err, goerrors.ErrCodeIncompleteStatement) {
-				t.Errorf("Validate(%q) = %v, want ErrSyntax wrapping E2005", sql, err)
+			if err := Validate(sql); err != nil {
+				t.Errorf("Validate(%q) = %v, want nil (no statements)", sql, err)
 			}
 		})
 	}
@@ -623,12 +617,6 @@ func TestFormat(t *testing.T) {
 		{
 			name:    "invalid SQL",
 			sql:     "INVALID SQL",
-			options: DefaultFormatOptions(),
-			wantErr: true,
-		},
-		{
-			name:    "empty SQL",
-			sql:     "",
 			options: DefaultFormatOptions(),
 			wantErr: true,
 		},

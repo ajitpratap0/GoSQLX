@@ -86,7 +86,7 @@ func (w *scanWalker) visit(node ast.Node) bool {
 	if len(w.ancestors) > 0 {
 		parent = w.ancestors[len(w.ancestors)-1]
 	}
-	if w.tree != nil && parent == ast.Node(w.tree) {
+	if len(w.ancestors) == 1 && w.tree != nil && parent == ast.Node(w.tree) {
 		// Entering a top-level statement.
 		w.stmtStart = models.Location{}
 		if len(w.tree.StatementStarts) == len(w.tree.Statements) && w.stmtIdx < len(w.tree.StatementStarts) {
@@ -105,11 +105,19 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		// including its subquery and table function.
 		return false
 	}
-	at := nodePos(node, w.stmtStart)
+	// A finding is placed at the node's own Pos when it carries one, else at
+	// the statement start. Each case resolves that itself, so the many nodes
+	// with no check (identifiers, literals, lists) skip the lookup.
+	at := w.stmtStart
 	switch n := node.(type) {
+	case *ast.Identifier, *ast.LiteralValue:
+		// Leaves with no check: returning false skips the walk's child
+		// lookup and the closing Visit(nil), so nothing is pushed.
+		return false
 	case *ast.BinaryExpression:
 		w.s.scanBlindComparison(n, at, w.result)
 	case *ast.FunctionCall:
+		at = posOr(n.Pos, at)
 		w.s.scanFunctionCall(n, at, w.result)
 		w.s.scanCondition(n.Filter, at, true, w.result)
 	case *ast.TableReference:
@@ -121,22 +129,33 @@ func (w *scanWalker) visit(node ast.Node) bool {
 			w.s.checkUnionInjection(n, false, at, w.result)
 		}
 	case *ast.SelectStatement:
-		w.s.scanSelectWhere(n.Where, at, w.readOnly, w.result)
-		w.s.scanReadCondition(n.Having, at, w.result)
-		w.s.scanReadCondition(n.Qualify, at, w.result)
-		w.s.scanReadCondition(n.PrewhereClause, at, w.result)
-		w.s.scanCondition(n.StartWith, at, false, w.result)
+		at = posOr(n.Pos, at)
+		if n.Where != nil {
+			w.s.scanSelectWhere(n.Where, at, w.readOnly, w.result)
+		}
+		if n.Having != nil {
+			w.s.scanReadCondition(n.Having, at, w.result)
+		}
+		if n.Qualify != nil {
+			w.s.scanReadCondition(n.Qualify, at, w.result)
+		}
+		if n.PrewhereClause != nil {
+			w.s.scanReadCondition(n.PrewhereClause, at, w.result)
+		}
+		if n.StartWith != nil {
+			w.s.scanCondition(n.StartWith, at, false, w.result)
+		}
 	case *ast.ConnectByClause:
 		w.s.scanCondition(n.Condition, at, false, w.result)
 	case *ast.JoinClause:
 		w.s.scanCondition(n.Condition, at, false, w.result)
 		w.s.scanCondition(n.MatchCondition, at, false, w.result)
 	case *ast.UpdateStatement:
-		w.s.scanCondition(n.Where, at, true, w.result)
+		w.s.scanCondition(n.Where, posOr(n.Pos, at), true, w.result)
 	case *ast.Update:
 		w.s.scanCondition(n.Where, at, true, w.result)
 	case *ast.DeleteStatement:
-		w.s.scanCondition(n.Where, at, true, w.result)
+		w.s.scanCondition(n.Where, posOr(n.Pos, at), true, w.result)
 	case *ast.Delete:
 		w.s.scanCondition(n.Where, at, true, w.result)
 	case *ast.MergeStatement:
@@ -155,29 +174,29 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		w.s.scanStatementText(n.SQL(), at, w.result)
 		return false
 	case *ast.UtilityStatement:
-		w.s.scanStatementText(n.Text, at, w.result)
+		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
 	case *ast.BlockStatement:
 		// T-SQL blocks are scanned as their source text, as they were when
 		// they parsed to a verbatim UtilityStatement, so findings do not
 		// change. A hand-built block without text is walked instead.
 		if n.Text != "" {
-			w.s.scanStatementText(n.Text, at, w.result)
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
 	case *ast.TryCatchStatement:
 		if n.Text != "" {
-			w.s.scanStatementText(n.Text, at, w.result)
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
 	case *ast.SetStatement:
-		w.s.scanStatementText(n.Text, at, w.result)
+		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
 	case *ast.TransactionStatement:
-		w.s.scanStatementText(n.Text, at, w.result)
+		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
 	case *ast.UseStatement:
-		w.s.scanStatementText(n.Text, at, w.result)
+		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
 	case *ast.UnsupportedStatement:
 		w.s.scanStatementText(n.RawSQL, at, w.result)
@@ -187,33 +206,8 @@ func (w *scanWalker) visit(node ast.Node) bool {
 	return true
 }
 
-// nodePos returns the source position of node when it has one, else fallback.
-func nodePos(node ast.Node, fallback models.Location) models.Location {
-	var p models.Location
-	switch n := node.(type) {
-	case *ast.SelectStatement:
-		p = n.Pos
-	case *ast.UpdateStatement:
-		p = n.Pos
-	case *ast.DeleteStatement:
-		p = n.Pos
-	case *ast.InsertStatement:
-		p = n.Pos
-	case *ast.FunctionCall:
-		p = n.Pos
-	case *ast.UtilityStatement:
-		p = n.Pos
-	case *ast.BlockStatement:
-		p = n.Pos
-	case *ast.TryCatchStatement:
-		p = n.Pos
-	case *ast.SetStatement:
-		p = n.Pos
-	case *ast.TransactionStatement:
-		p = n.Pos
-	case *ast.UseStatement:
-		p = n.Pos
-	}
+// posOr returns p when it is a source position, else fallback.
+func posOr(p, fallback models.Location) models.Location {
 	if p.Line > 0 {
 		return p
 	}

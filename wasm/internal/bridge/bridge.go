@@ -41,8 +41,8 @@ import (
 )
 
 // Dialect resolves a playground dialect string with keywords.ResolveDialect:
-// names are case-insensitive and the CLI aliases (postgres, pg, mssql, tsql,
-// sql-server, sqlite3) resolve to their canonical dialects. An empty name
+// names are case-insensitive and the aliases of keywords.DialectAliases
+// (postgres, pg, mssql, tsql, ch, bq, ...) resolve to their canonical dialects. An empty name
 // resolves to "" (the parser's default dialect). An unknown name is an error
 // instead of silently using the default dialect.
 func Dialect(name string) (sqlkeywords.SQLDialect, error) {

@@ -26,7 +26,7 @@ func TestMustStayQuoted(t *testing.T) {
 		{"tOp", keywords.DialectSQLServer, true},
 		{"top", "mssql", true},
 		{"top", "tsql", true},
-		{"top", "sql_server", false}, // not an alias of the one resolver
+		{"top", "sql_server", true},
 		{"top", "sql-server", true},
 		{"top", "SQLSERVER", true},
 		{"top", keywords.DialectMySQL, false},

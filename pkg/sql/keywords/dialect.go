@@ -134,7 +134,7 @@ func IsValidDialect(name string) bool {
 }
 
 // DialectAliases returns the accepted alternative dialect names, sorted, e.g.
-// "mssql", "pg", "postgres", "sql-server", "sqlite3", "tsql". The table lives
+// "ansi", "bq", "ch", "mssql", "pg", "pl/sql", "plsql", "postgres". The table lives
 // in pkg/sql/dialect (dialect.AliasNames), the only alias table.
 func DialectAliases() []string {
 	return sqldialect.AliasNames()
@@ -166,8 +166,9 @@ func (e *UnknownDialectError) Error() string {
 
 // ResolveDialect is the one canonical dialect-name resolver for every surface
 // (CLI, WASM, C/Python bindings, MCP, LSP). Matching is case-insensitive and
-// surrounding whitespace is ignored; the aliases postgres, pg, mssql, tsql,
-// sql-server and sqlite3 resolve to their canonical dialects. An empty name
+// surrounding whitespace is ignored; the aliases of DialectAliases (postgres,
+// pg, mssql, tsql, sql-server, sql_server, sqlite3, plsql, pl/sql, ch, bq,
+// ansi, standard) resolve to their canonical dialects. An empty name
 // resolves to "" (use the default dialect) without error. Any other name
 // returns a *UnknownDialectError.
 //

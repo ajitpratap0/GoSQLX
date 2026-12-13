@@ -180,6 +180,12 @@ func (q QualifiedName) FullName() string {
 // ExtractFunctions instead. A qualified name is returned as written
 // ("public.t"); use ExtractTablesQualified for the parts.
 //
+// Known limitation: statements the parser keeps as unparsed utility text
+// report no tables, columns or functions. These include COPY and Snowflake
+// COPY INTO, CREATE TRIGGER (in every dialect) and Snowflake CREATE TASK, so
+// the table a trigger is defined on and the tables a COPY or a task's body
+// reads or writes are not returned.
+//
 // Returns a deduplicated slice of table names, sorted in ascending byte order.
 //
 // Example:
@@ -193,9 +199,9 @@ func ExtractTables(astNode *ast.AST) []string {
 		return nil
 	}
 
-	c := &metadataCollector{want: extractTables, tables: make(map[string]struct{})}
+	c := &metadataCollector{want: extractTables}
 	c.collect(astNode)
-	return stringSetToSlice(c.tables)
+	return stringSetToSlice(&c.tables)
 }
 
 // ExtractTablesQualified extracts all table names with their qualifiers (schema.table).
@@ -218,9 +224,9 @@ func ExtractTablesQualified(astNode *ast.AST) []QualifiedName {
 		return nil
 	}
 
-	c := &metadataCollector{want: extractTablesQualified, tablesQualified: make(map[QualifiedName]struct{})}
+	c := &metadataCollector{want: extractTablesQualified}
 	c.collect(astNode)
-	return qualifiedSetToSlice(c.tablesQualified)
+	return qualifiedSetToSlice(&c.tablesQualified)
 }
 
 // ExtractColumns extracts all column references from an AST.
@@ -250,9 +256,9 @@ func ExtractColumns(astNode *ast.AST) []string {
 		return nil
 	}
 
-	c := &metadataCollector{want: extractColumns, columns: make(map[string]struct{})}
+	c := &metadataCollector{want: extractColumns}
 	c.collect(astNode)
-	return stringSetToSlice(c.columns)
+	return stringSetToSlice(&c.columns)
 }
 
 // ExtractColumnsQualified extracts all column references with their table qualifiers.
@@ -284,9 +290,9 @@ func ExtractColumnsQualified(astNode *ast.AST) []QualifiedName {
 		return nil
 	}
 
-	c := &metadataCollector{want: extractColumnsQualified, columnsQualified: make(map[QualifiedName]struct{})}
+	c := &metadataCollector{want: extractColumnsQualified}
 	c.collect(astNode)
-	return qualifiedSetToSlice(c.columnsQualified)
+	return qualifiedSetToSlice(&c.columnsQualified)
 }
 
 // ExtractFunctions extracts all function calls from an AST.
@@ -309,9 +315,9 @@ func ExtractFunctions(astNode *ast.AST) []string {
 		return nil
 	}
 
-	c := &metadataCollector{want: extractFunctions, functions: make(map[string]struct{})}
+	c := &metadataCollector{want: extractFunctions}
 	c.collect(astNode)
-	return stringSetToSlice(c.functions)
+	return stringSetToSlice(&c.functions)
 }
 
 // extractKind is a bitmask selecting which outputs a metadataCollector gathers.
@@ -353,16 +359,16 @@ func parseQualifiedTableName(name string) QualifiedName {
 }
 
 // metadataCollector gathers any combination of tables, columns and functions
-// in a single AST traversal. Maps for kinds that were not requested stay nil
-// and are never written to.
+// in a single AST traversal. Sets for kinds that were not requested stay
+// empty and are never written to.
 type metadataCollector struct {
 	visits           int
 	want             extractKind
-	tables           map[string]struct{}
-	tablesQualified  map[QualifiedName]struct{}
-	columns          map[string]struct{}
-	columnsQualified map[QualifiedName]struct{}
-	functions        map[string]struct{}
+	tables           smallSet[string]
+	tablesQualified  smallSet[QualifiedName]
+	columns          smallSet[string]
+	columnsQualified smallSet[QualifiedName]
+	functions        smallSet[string]
 
 	// sc holds the scope stacks. It is allocated on first use and kept behind
 	// a pointer so that appending to a stack does not make the result maps,
@@ -374,6 +380,61 @@ type metadataCollector struct {
 	// connectBy is positive inside a SELECT that has a CONNECT BY clause,
 	// where LEVEL and the CONNECT_BY_* names are pseudo-columns.
 	connectBy int
+}
+
+// smallSetInline is how many members a smallSet holds before it spills into
+// a map. Most statements name fewer tables and functions than this.
+const smallSetInline = 8
+
+// smallSet is a set that keeps its first few members in an array and only
+// builds a map once it outgrows it. The walk records a name each time it meets
+// it, and it meets most names twice (the expression walk and the generic
+// walk), so a short scan that usually hits beats hashing into a map. The zero
+// value is an empty set.
+type smallSet[T comparable] struct {
+	n      int
+	inline [smallSetInline]T
+	m      map[T]struct{}
+}
+
+// add inserts v.
+func (s *smallSet[T]) add(v T) {
+	if s.m == nil {
+		for i := 0; i < s.n; i++ {
+			if s.inline[i] == v {
+				return
+			}
+		}
+		if s.n < len(s.inline) {
+			s.inline[s.n] = v
+			s.n++
+			return
+		}
+		s.m = make(map[T]struct{}, 2*len(s.inline))
+		for _, x := range s.inline {
+			s.m[x] = struct{}{}
+		}
+	}
+	s.m[v] = struct{}{}
+}
+
+// len returns the number of members.
+func (s *smallSet[T]) len() int {
+	if s.m != nil {
+		return len(s.m)
+	}
+	return s.n
+}
+
+// appendTo appends the members to dst in no particular order.
+func (s *smallSet[T]) appendTo(dst []T) []T {
+	if s.m == nil {
+		return append(dst, s.inline[:s.n]...)
+	}
+	for v := range s.m {
+		dst = append(dst, v)
+	}
+	return dst
 }
 
 // scopeStacks are the stacks the walk pushes and pops while it descends.
@@ -450,10 +511,10 @@ func (c *metadataCollector) addTable(name string) {
 		return
 	}
 	if c.want&extractTables != 0 {
-		c.tables[name] = struct{}{}
+		c.tables.add(name)
 	}
 	if c.want&extractTablesQualified != 0 {
-		c.tablesQualified[parseQualifiedTableName(name)] = struct{}{}
+		c.tablesQualified.add(parseQualifiedTableName(name))
 	}
 }
 
@@ -513,7 +574,7 @@ func (c *metadataCollector) addColumn(table, name string, want extractKind, alia
 		return
 	}
 	if want&extractColumns != 0 {
-		c.columns[name] = struct{}{}
+		c.columns.add(name)
 	}
 	if want&extractColumnsQualified != 0 {
 		q := QualifiedName{Table: table, Name: name}
@@ -523,7 +584,7 @@ func (c *metadataCollector) addColumn(table, name string, want extractKind, alia
 		if schema, tbl, ok := strings.CutLast(table, "."); ok {
 			q.Schema, q.Table = schema, tbl
 		}
-		c.columnsQualified[q] = struct{}{}
+		c.columnsQualified.add(q)
 	}
 }
 
@@ -612,7 +673,8 @@ func (c *metadataCollector) addIdentifier(id *ast.Identifier, want extractKind, 
 				(c.connectBy > 0 && connectByNames.has(name))) {
 				return
 			}
-		case strings.EqualFold(name, "NEXTVAL") || strings.EqualFold(name, "CURRVAL"):
+		case len(name) == len("NEXTVAL") &&
+			(strings.EqualFold(name, "NEXTVAL") || strings.EqualFold(name, "CURRVAL")):
 			return
 		}
 	}
@@ -621,7 +683,7 @@ func (c *metadataCollector) addIdentifier(id *ast.Identifier, want extractKind, 
 
 func (c *metadataCollector) addFunction(name string) {
 	if name != "" {
-		c.functions[name] = struct{}{}
+		c.functions.add(name)
 	}
 }
 
@@ -741,23 +803,82 @@ var dateParts = newFoldSet(
 // Single-letter abbreviations (d, m, y, q, s, n) are left out: they are
 // common column names.
 
-// keywordArgument reports whether arg of the call fc is a bare date part
-// keyword such as the day in DATEPART(day, d) or the MONTH in
-// DATE_TRUNC(d, MONTH). Only the date functions are checked, so a column
-// named day elsewhere stays a column.
-func keywordArgument(fc *ast.FunctionCall, arg ast.Expression) bool {
+// keywordArgFunc classifies a call by whether some of its arguments can be
+// bare keywords rather than column references.
+type keywordArgFunc uint8
+
+const (
+	// noKeywordArgs: every bare identifier argument is a column.
+	noKeywordArgs keywordArgFunc = iota
+	// datePartArgs: a date function, where a bare date part keyword (day,
+	// MONTH) can appear in any argument position.
+	datePartArgs
+	// convertTypeArg: T-SQL CONVERT or TRY_CONVERT, which can lead with a
+	// type name.
+	convertTypeArg
+)
+
+// keywordArgFuncOf classifies fc once per call, so the per-argument check
+// costs nothing for the common functions (COUNT, UPPER, ...). The name is
+// pre-filtered on its first letter and length before any set lookup.
+func keywordArgFuncOf(fc *ast.FunctionCall) keywordArgFunc {
+	name := fc.Name
+	if len(name) < len("TIMEADD") {
+		return noKeywordArgs
+	}
+	switch name[0] | 0x20 {
+	case 'd', 'l':
+	case 't':
+		if strings.EqualFold(name, "TRY_CONVERT") {
+			return convertTypeArg
+		}
+	case 'c':
+		if strings.EqualFold(name, "CONVERT") {
+			return convertTypeArg
+		}
+		return noKeywordArgs
+	default:
+		return noKeywordArgs
+	}
+	if datePartFunctions.has(name) {
+		return datePartArgs
+	}
+	return noKeywordArgs
+}
+
+// keywordArgument reports whether arg of the call fc, classified by kind, is
+// a bare keyword rather than a column: a date part such as the day in
+// DATEPART(day, d) or the MONTH in DATE_TRUNC(d, MONTH), or the leading type
+// name of CONVERT(INT, x). Only the date and convert functions are checked,
+// so a column named day elsewhere stays a column.
+func keywordArgument(fc *ast.FunctionCall, kind keywordArgFunc, arg ast.Expression) bool {
+	return kind != noKeywordArgs && isKeywordArgument(fc, kind, arg)
+}
+
+// isKeywordArgument is keywordArgument for a call that can take keyword
+// arguments; it is kept out of line so the common no-keyword case inlines.
+func isKeywordArgument(fc *ast.FunctionCall, kind keywordArgFunc, arg ast.Expression) bool {
 	id, ok := arg.(*ast.Identifier)
 	if !ok || id.Table != "" || id.Quoted || id.Quotes != 0 || id.QuoteStyle != 0 {
 		return false
 	}
-	if dateParts.has(id.Name) && datePartFunctions.has(fc.Name) {
-		return true
+	if kind == datePartArgs {
+		return dateParts.has(id.Name)
 	}
 	// SQL Server CONVERT(INT, x) and TRY_CONVERT(INT, x) lead with a type name.
 	// The MySQL form CONVERT(x, type) leads with the value, so only a bare type
 	// keyword in first position is skipped.
-	return len(fc.Arguments) > 0 && fc.Arguments[0] == arg && convertTypeNames.has(id.Name) &&
-		(strings.EqualFold(fc.Name, "CONVERT") || strings.EqualFold(fc.Name, "TRY_CONVERT"))
+	return len(fc.Arguments) > 0 && fc.Arguments[0] == arg && convertTypeNames.has(id.Name)
+}
+
+// keywordArgFuncFor returns the classification of fc when the walk collects
+// columns, and noKeywordArgs otherwise: skipping a keyword argument only
+// matters for columns, as a bare identifier holds no function or table.
+func keywordArgFuncFor(fc *ast.FunctionCall, want extractKind) keywordArgFunc {
+	if want&(extractColumns|extractColumnsQualified) == 0 {
+		return noKeywordArgs
+	}
+	return keywordArgFuncOf(fc)
 }
 
 // convertTypeNames are the data type keywords that can lead a T-SQL CONVERT.
@@ -770,7 +891,9 @@ var convertTypeNames = newFoldSet(
 
 // isTableKeyword reports whether a function call is the TABLE(...) collection
 // operator of Oracle and Snowflake rather than a function of that name.
-func isTableKeyword(fc *ast.FunctionCall) bool { return strings.EqualFold(fc.Name, "TABLE") }
+func isTableKeyword(fc *ast.FunctionCall) bool {
+	return len(fc.Name) == len("TABLE") && strings.EqualFold(fc.Name, "TABLE")
+}
 
 // objectNameTableFunctions are the ClickHouse table functions whose
 // arguments after the first name the remote database and table.
@@ -877,14 +1000,54 @@ func (c *metadataCollector) noteFunction(fc *ast.FunctionCall, want extractKind)
 // out bare date part keywords, and from its FILTER clause.
 func (c *metadataCollector) collectFunctionCall(fc *ast.FunctionCall, want extractKind, aliases nameList) {
 	c.noteFunction(fc, want)
+	kind := keywordArgFuncFor(fc, want)
 	for _, arg := range fc.Arguments {
-		if keywordArgument(fc, arg) {
+		if keywordArgument(fc, kind, arg) {
 			continue
 		}
 		c.collectFromExpression(arg, want, aliases)
 	}
 	if fc.Filter != nil {
 		c.collectFromExpression(fc.Filter, want, aliases)
+	}
+}
+
+// walkFunctionChildren visits the children of fc, leaving out the bare
+// keyword arguments kind identifies. A call without Extras is walked field by
+// field in the order of FunctionCall.Children, which saves the slice Children
+// allocates for every call; TestFunctionCallDirectChildren pins the two
+// orders together.
+func (c *metadataCollector) walkFunctionChildren(fc *ast.FunctionCall, kind keywordArgFunc, aliases nameList) {
+	if fc.Extras != nil {
+		for _, child := range fc.Children() {
+			if expr, ok := child.(ast.Expression); ok && keywordArgument(fc, kind, expr) {
+				continue
+			}
+			c.collectFromNode(child, aliases)
+		}
+		return
+	}
+	for _, arg := range fc.Arguments {
+		if !keywordArgument(fc, kind, arg) {
+			c.collectFromNode(arg, aliases)
+		}
+	}
+	for _, p := range fc.Parameters {
+		if !keywordArgument(fc, kind, p) {
+			c.collectFromNode(p, aliases)
+		}
+	}
+	if fc.Over != nil {
+		c.collectFromNode(fc.Over, aliases)
+	}
+	if fc.Filter != nil && !keywordArgument(fc, kind, fc.Filter) {
+		c.collectFromNode(fc.Filter, aliases)
+	}
+	for i := range fc.OrderBy {
+		c.collectFromNode(&fc.OrderBy[i], aliases)
+	}
+	for i := range fc.WithinGroup {
+		c.collectFromNode(&fc.WithinGroup[i], aliases)
 	}
 }
 
@@ -899,6 +1062,9 @@ func (c *metadataCollector) walkChildren(node ast.Node, aliases nameList, skip a
 	}
 }
 
+// collectFromNode is the generic walk. It handles the expression nodes that
+// make up most of a tree here and leaves the rest to collectFromOtherNode, so
+// the per-node path stays small.
 func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 	if node == nil {
 		return
@@ -912,18 +1078,40 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 		return
 	case *ast.FunctionCall:
 		c.noteFunction(n, c.want)
-		for _, child := range node.Children() {
-			if expr, ok := child.(ast.Expression); ok && keywordArgument(n, expr) {
-				continue
-			}
-			c.collectFromNode(child, aliases)
-		}
+		c.walkFunctionChildren(n, keywordArgFuncFor(n, c.want), aliases)
 		return
 	case *ast.BinaryExpression:
 		if n.Lambda {
 			c.collectLambda(n, true, c.want, aliases)
 			return
 		}
+		// The children of BinaryExpression.Children, without the slice it
+		// allocates.
+		if n.Left != nil {
+			c.collectFromNode(n.Left, aliases)
+		}
+		if n.Right != nil {
+			c.collectFromNode(n.Right, aliases)
+		}
+		if esc := n.DialectExtras().Escape; esc != nil {
+			c.collectFromNode(esc, aliases)
+		}
+		return
+	}
+	c.collectFromOtherNode(node, aliases)
+}
+
+// collectFromOtherNode handles the statement and clause nodes of the generic
+// walk, then visits the node's children.
+func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList) {
+	// A statement with a WITH clause brings names into scope for its own
+	// subtree; scoped records where to restore the scope when it is done.
+	// The restore is explicit rather than deferred: a defer would cost every
+	// node the walk visits.
+	var scope scopeMark
+	scoped := false
+
+	switch n := node.(type) {
 	case *ast.TableReference:
 		if tf := n.TableFunc; tf != nil && objectNameTableFunctions.has(tf.Name) {
 			c.collectObjectNameFunction(tf, aliases)
@@ -949,14 +1137,12 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 		c.addTable(n.Table)
 	case *ast.SetOperation:
 		if w := leftmostWith(n); w != nil {
-			m := c.mark()
-			defer c.release(m)
+			scope, scoped = c.mark(), true
 			c.pushNames(w)
 		}
 	case *ast.SelectStatement:
 		if n.With != nil {
-			m := c.mark()
-			defer c.release(m)
+			scope, scoped = c.mark(), true
 			c.enterWith(n.With)
 		}
 		// Each SELECT starts a new query block, independent of outer aliases.
@@ -970,7 +1156,6 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 		}
 		if n.ConnectBy != nil {
 			c.connectBy++
-			defer func() { c.connectBy-- }()
 		}
 		for i := range n.From {
 			c.addTableRef(&n.From[i])
@@ -1007,11 +1192,16 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 		if c.sc != nil {
 			c.sc.aliasBuf = c.sc.aliasBuf[:aliasMark]
 		}
+		if n.ConnectBy != nil {
+			c.connectBy--
+		}
+		if scoped {
+			c.release(scope)
+		}
 		return
 	case *ast.InsertStatement:
 		if n.With != nil {
-			m := c.mark()
-			defer c.release(m)
+			scope, scoped = c.mark(), true
 			c.enterWith(n.With)
 		}
 		c.addTable(n.TableName)
@@ -1032,8 +1222,7 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 		}
 	case *ast.UpdateStatement:
 		if n.With != nil {
-			m := c.mark()
-			defer c.release(m)
+			scope, scoped = c.mark(), true
 			c.enterWith(n.With)
 		}
 		c.addTable(n.TableName)
@@ -1044,8 +1233,7 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 		c.collectFromExpression(n.Where, c.want, nil)
 	case *ast.DeleteStatement:
 		if n.With != nil {
-			m := c.mark()
-			defer c.release(m)
+			scope, scoped = c.mark(), true
 			c.enterWith(n.With)
 		}
 		// In DELETE t1 FROM t1 JOIN t2 the targets name FROM entries
@@ -1117,6 +1305,9 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 
 	// Recursively collect from children
 	c.walkChildren(node, aliases, nil)
+	if scoped {
+		c.release(scope)
+	}
 }
 
 // collectFromExpression walks an expression tree collecting the kinds in want
@@ -1207,17 +1398,14 @@ func (c *metadataCollector) collectFromExpression(expr ast.Expression, want extr
 	}
 }
 
-// stringSetToSlice returns the keys of m as independent strings. AST values
+// stringSetToSlice returns the members of m as independent strings. AST values
 // are substrings of the parsed SQL, so returning them as-is would let a
 // caller that keeps only a table name keep the whole input alive. Each
 // distinct value is copied once, into a single allocation shared by the
 // result (see detachStrings). The keys are returned in ascending byte order
 // so the output is deterministic regardless of map iteration order (#619).
-func stringSetToSlice(m map[string]struct{}) []string {
-	result := make([]string, 0, len(m))
-	for k := range m {
-		result = append(result, k)
-	}
+func stringSetToSlice(m *smallSet[string]) []string {
+	result := m.appendTo(make([]string, 0, m.len()))
 	slices.Sort(result)
 	detachStrings(result)
 	return result
@@ -1233,14 +1421,13 @@ func compareQualifiedName(a, b QualifiedName) int {
 	)
 }
 
-// qualifiedSetToSlice returns the keys of m with every part copied; see
+// qualifiedSetToSlice returns the members of m with every part copied; see
 // stringSetToSlice. The result is sorted by (Schema, Table, Name) so the
 // output is deterministic regardless of map iteration order (#619).
-func qualifiedSetToSlice(m map[QualifiedName]struct{}) []QualifiedName {
-	result := make([]QualifiedName, 0, len(m))
+func qualifiedSetToSlice(m *smallSet[QualifiedName]) []QualifiedName {
+	result := m.appendTo(make([]QualifiedName, 0, m.len()))
 	parts := 0
-	for k := range m {
-		result = append(result, k)
+	for _, k := range result {
 		parts += len(k.Schema) + len(k.Table) + len(k.Name)
 	}
 	slices.SortFunc(result, compareQualifiedName)
@@ -1296,6 +1483,9 @@ func detachStrings(ss []string) {
 // Performance: This function performs a single AST traversal that gathers every
 // metadata kind at once. Calling the individual extraction functions is only
 // useful when you need fewer outputs.
+//
+// Known limitation: COPY, COPY INTO, CREATE TRIGGER and CREATE TASK are kept
+// as unparsed utility statements and yield empty metadata; see ExtractTables.
 //
 // Thread Safety: This function is thread-safe and can be called concurrently on
 // different AST instances.
@@ -1358,22 +1548,15 @@ func ExtractMetadata(astNode *ast.AST) *Metadata {
 		return &Metadata{}
 	}
 
-	c := &metadataCollector{
-		want:             extractAll,
-		tables:           make(map[string]struct{}),
-		tablesQualified:  make(map[QualifiedName]struct{}),
-		columns:          make(map[string]struct{}),
-		columnsQualified: make(map[QualifiedName]struct{}),
-		functions:        make(map[string]struct{}),
-	}
+	c := &metadataCollector{want: extractAll}
 	c.collect(astNode)
 
 	return &Metadata{
-		Tables:           stringSetToSlice(c.tables),
-		TablesQualified:  qualifiedSetToSlice(c.tablesQualified),
-		Columns:          stringSetToSlice(c.columns),
-		ColumnsQualified: qualifiedSetToSlice(c.columnsQualified),
-		Functions:        stringSetToSlice(c.functions),
+		Tables:           stringSetToSlice(&c.tables),
+		TablesQualified:  qualifiedSetToSlice(&c.tablesQualified),
+		Columns:          stringSetToSlice(&c.columns),
+		ColumnsQualified: qualifiedSetToSlice(&c.columnsQualified),
+		Functions:        stringSetToSlice(&c.functions),
 	}
 }
 

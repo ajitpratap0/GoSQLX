@@ -27,7 +27,7 @@ func extractVisitCount(t *testing.T, sql string) int {
 		t.Fatal(err)
 	}
 	defer ast.ReleaseAST(tree)
-	c := metadataCollector{want: extractTables, tables: make(map[string]struct{})}
+	c := metadataCollector{want: extractTables}
 	c.collect(tree)
 	assertMetadataMatchesExtractors(t, tree)
 	return c.visits

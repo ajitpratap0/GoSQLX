@@ -227,6 +227,10 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			return tableRef, err
 		}
 		tableRef.MatchRecognize = mr
+		// An alias already read for the table is the clause's source alias,
+		// as for PIVOT: t x MATCH_RECOGNIZE (...) mr.
+		mr.SourceAlias, tableRef.Alias = tableRef.Alias, ""
+		mr.SourceAliasQuote, tableRef.AliasQuote = tableRef.AliasQuote, 0
 		// Optional alias after MATCH_RECOGNIZE (...)
 		if p.isType(models.TokenTypeAs) {
 			p.advance()

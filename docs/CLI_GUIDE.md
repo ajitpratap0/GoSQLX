@@ -935,12 +935,18 @@ construct:
   `SETTINGS`, `FORMAT`, `WITH FILL`.
 - MySQL and MariaDB `ON DUPLICATE KEY UPDATE`, `REPLACE`, `INSERT IGNORE`,
   `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `ENGINE=`/`CHARSET=` table
-  options, `UNSIGNED`, `FOR SYSTEM_TIME`, sequences.
-- `RETURNING`, `ON CONFLICT`, `DISTINCT ON`, `ARRAY[...]`, `FOR UPDATE` and
-  sequence DDL for targets that do not have them.
+  options, `UNSIGNED`, `FOR SYSTEM_TIME`, sequences. For ClickHouse, integer
+  columns with `UNSIGNED` or `SIGNED` (`TINYINT` to `BIGINT`, not `MEDIUMINT`
+  or `ZEROFILL`) are kept, because ClickHouse maps them to integers of the
+  same range.
+- `RETURNING`, `ON CONFLICT`, `DISTINCT ON` (kept for ClickHouse),
+  `ARRAY[...]`, `FOR UPDATE` and sequence DDL for targets that do not have them.
 - Snowflake `DIV0`, `DIV0NULL`, `TRY_TO_*`, `DATEADD`/`DATEDIFF` (except for SQL
-  Server), `PARSE_JSON`, `OBJECT_CONSTRUCT`, `ARRAY_CONSTRUCT`, `QUALIFY`.
-- Oracle `seq.NEXTVAL` / `seq.CURRVAL` and ClickHouse `ENGINE=` clauses.
+  Server), `PARSE_JSON`, `OBJECT_CONSTRUCT`, `ARRAY_CONSTRUCT`, `QUALIFY`
+  (kept for ClickHouse; refused for Oracle, whose supported target is 19c).
+- Oracle `seq.NEXTVAL` / `seq.CURRVAL` and ClickHouse `ENGINE=` clauses
+  (a lone `ENGINE = Memory` is kept for MySQL and MariaDB, which have the same
+  in-memory engine).
 - Oracle `(+)`, `ROWNUM`, `CONNECT BY`, `DECODE`, `NVL2`, `:name` bind
   variables.
 - SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
@@ -953,7 +959,17 @@ construct:
   `STRING_AGG`, `GENERATE_SERIES`, `ARRAY_AGG`, `TO_CHAR`, `AGE`; Oracle
   `MONTHS_BETWEEN`, `ADD_MONTHS`, `NEXT_DAY`, `LAST_DAY`, `LISTAGG`; SQL Server
   `CONVERT`; plus the ones named above. Each is refused only for targets that
-  do not spell it the same way.
+  do not spell it the same way. For ClickHouse, two forms checked against the
+  source engine are kept: `DATE_FORMAT(d, '...')` with a literal format that
+  uses only `%Y %y %m %d %e %H %h %i %s %S %M %W %a %b %p %j %T %w %%`, and
+  PostgreSQL `STRING_AGG(x, 'sep')` without `ORDER BY` or `OVER`.
+- Procedural units kept as written (`CREATE PROCEDURE`, `FUNCTION`, `PACKAGE`,
+  `TRIGGER`, `TYPE`, Oracle `BEGIN`/`DECLARE` blocks, T-SQL `DECLARE`,
+  PostgreSQL `DO`) for a target of another dialect family (MySQL and MariaDB
+  are one family): their body is the source dialect's procedural code.
+- For Oracle: `SELECT ... INTO new_table` (use `CREATE TABLE ... AS SELECT`)
+  and a bare `OFFSET n` without `ROWS` or a limit (Oracle requires
+  `OFFSET n ROWS`).
 - `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
   Oracle (except the `INTERVAL '3' MONTH` form).
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`

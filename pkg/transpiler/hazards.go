@@ -119,27 +119,32 @@ type hazard struct {
 func (h *hazard) allows(to keywords.SQLDialect) bool { return slices.Contains(h.accepts, to) }
 
 var (
-	hzFinal        = &hazard{name: "ClickHouse FINAL", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzPrewhere     = &hazard{name: "ClickHouse PREWHERE", accepts: []keywords.SQLDialect{dClickHouse}, hint: "use WHERE"}
-	hzSample       = &hazard{name: "ClickHouse SAMPLE", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzArrayJoin    = &hazard{name: "ClickHouse ARRAY JOIN", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzLimitBy      = &hazard{name: "ClickHouse LIMIT .. BY", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzSettings     = &hazard{name: "ClickHouse SETTINGS", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzFormat       = &hazard{name: "ClickHouse FORMAT", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzWithFill     = &hazard{name: "ClickHouse ORDER BY .. WITH FILL", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzInterpolate  = &hazard{name: "ClickHouse INTERPOLATE", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzInsertFunc   = &hazard{name: "ClickHouse INSERT INTO FUNCTION", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzTableHints   = &hazard{name: "SQL Server table hint (WITH (...))", accepts: []keywords.SQLDialect{dSQLServer}}
-	hzQueryHints   = &hazard{name: "SQL Server OPTION (...) query hint", accepts: []keywords.SQLDialect{dSQLServer}}
-	hzForOutput    = &hazard{name: "SQL Server FOR JSON / FOR XML", accepts: []keywords.SQLDialect{dSQLServer}}
-	hzOutput       = &hazard{name: "SQL Server OUTPUT clause", accepts: []keywords.SQLDialect{dSQLServer}, hint: "use RETURNING where the target supports it"}
-	hzQualify      = &hazard{name: "QUALIFY", accepts: []keywords.SQLDialect{dSnowflake}, hint: "filter on the window function in an enclosing SELECT"}
-	hzConnectBy    = &hazard{name: "CONNECT BY / START WITH", accepts: []keywords.SQLDialect{dOracle, dMariaDB}, hint: "use WITH RECURSIVE"}
-	hzSiblings     = &hazard{name: "ORDER SIBLINGS BY", accepts: []keywords.SQLDialect{dOracle}}
-	hzOuterJoin    = &hazard{name: "Oracle outer join operator (+)", accepts: []keywords.SQLDialect{dOracle}, hint: "use LEFT/RIGHT JOIN"}
-	hzSysdate      = &hazard{name: "Oracle SYSDATE", accepts: []keywords.SQLDialect{dOracle}, hint: "use CURRENT_TIMESTAMP and check any date arithmetic: Oracle adds days as numbers"}
-	hzRownum       = &hazard{name: "Oracle ROWNUM", accepts: []keywords.SQLDialect{dOracle}, hint: "use a row limit or ROW_NUMBER()"}
-	hzDistinctOn   = &hazard{name: "DISTINCT ON", accepts: []keywords.SQLDialect{dPostgres}}
+	hzFinal       = &hazard{name: "ClickHouse FINAL", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzPrewhere    = &hazard{name: "ClickHouse PREWHERE", accepts: []keywords.SQLDialect{dClickHouse}, hint: "use WHERE"}
+	hzSample      = &hazard{name: "ClickHouse SAMPLE", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzArrayJoin   = &hazard{name: "ClickHouse ARRAY JOIN", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzLimitBy     = &hazard{name: "ClickHouse LIMIT .. BY", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzSettings    = &hazard{name: "ClickHouse SETTINGS", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzFormat      = &hazard{name: "ClickHouse FORMAT", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzWithFill    = &hazard{name: "ClickHouse ORDER BY .. WITH FILL", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzInterpolate = &hazard{name: "ClickHouse INTERPOLATE", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzInsertFunc  = &hazard{name: "ClickHouse INSERT INTO FUNCTION", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzTableHints  = &hazard{name: "SQL Server table hint (WITH (...))", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzQueryHints  = &hazard{name: "SQL Server OPTION (...) query hint", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzForOutput   = &hazard{name: "SQL Server FOR JSON / FOR XML", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzOutput      = &hazard{name: "SQL Server OUTPUT clause", accepts: []keywords.SQLDialect{dSQLServer}, hint: "use RETURNING where the target supports it"}
+	// QUALIFY: ClickHouse filters after the window functions as Snowflake
+	// does (checked on a live server). Oracle stays refused: the supported
+	// Oracle target is 19c, and QUALIFY needs 23ai.
+	hzQualify   = &hazard{name: "QUALIFY", accepts: []keywords.SQLDialect{dSnowflake, dClickHouse}, hint: "filter on the window function in an enclosing SELECT"}
+	hzConnectBy = &hazard{name: "CONNECT BY / START WITH", accepts: []keywords.SQLDialect{dOracle, dMariaDB}, hint: "use WITH RECURSIVE"}
+	hzSiblings  = &hazard{name: "ORDER SIBLINGS BY", accepts: []keywords.SQLDialect{dOracle}}
+	hzOuterJoin = &hazard{name: "Oracle outer join operator (+)", accepts: []keywords.SQLDialect{dOracle}, hint: "use LEFT/RIGHT JOIN"}
+	hzSysdate   = &hazard{name: "Oracle SYSDATE", accepts: []keywords.SQLDialect{dOracle}, hint: "use CURRENT_TIMESTAMP and check any date arithmetic: Oracle adds days as numbers"}
+	hzRownum    = &hazard{name: "Oracle ROWNUM", accepts: []keywords.SQLDialect{dOracle}, hint: "use a row limit or ROW_NUMBER()"}
+	// DISTINCT ON: ClickHouse sorts before it keeps the first row of each
+	// group, as PostgreSQL does (checked on a live server).
+	hzDistinctOn   = &hazard{name: "DISTINCT ON", accepts: []keywords.SQLDialect{dPostgres, dClickHouse}}
 	hzOnDuplicate  = &hazard{name: "ON DUPLICATE KEY UPDATE", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}, hint: "use ON CONFLICT or MERGE with an explicit conflict target"}
 	hzOnConflict   = &hazard{name: "ON CONFLICT", accepts: []keywords.SQLDialect{dPostgres, dSQLite}, hint: "use ON DUPLICATE KEY UPDATE or MERGE"}
 	hzReturning    = &hazard{name: "RETURNING", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dMariaDB}}
@@ -574,6 +579,7 @@ var (
 	insertDialectT = reflect.TypeFor[ast.InsertDialectFields]()
 	selectExtrasT  = reflect.TypeFor[ast.SelectExtras]()
 	orderByType    = reflect.TypeFor[ast.OrderByExpression]()
+	queryTailType  = reflect.TypeFor[ast.QueryTail]()
 	createTableT   = reflect.TypeFor[ast.CreateTableStatement]()
 	columnDefType  = reflect.TypeFor[ast.ColumnDef]()
 	castType       = reflect.TypeFor[ast.CastExpression]()
@@ -630,6 +636,10 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 				}
 			}
 		}
+	case queryTailType:
+		if t := addr[ast.QueryTail](v); t != nil && w.to == dOracle && bareOffset(t.Select()) {
+			w.found = append(w.found, offsetWithoutRows(pos))
+		}
 	case orderByType:
 		if o := addr[ast.OrderByExpression](v); o != nil && o.WithFill != nil {
 			w.require(hzWithFill, pos)
@@ -676,13 +686,14 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 				switch {
 				case mysqlFamily(w.from):
 					w.require(hzTableOptions, pos)
-				case w.from == dClickHouse:
+				case w.from == dClickHouse && !(mysqlFamily(w.to) && memoryEngineOnly(s)):
 					w.require(hzCHTableOpts, pos)
 				}
 			}
 		}
 	case columnDefType:
-		if c := addr[ast.ColumnDef](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) {
+		if c := addr[ast.ColumnDef](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) &&
+			!(w.to == dClickHouse && clickHouseIntegerType(c.Type)) {
 			w.require(hzUnsigned, pos)
 		}
 	case castType:
@@ -741,6 +752,13 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			w.found = append(w.found, &UnsupportedConstructError{Construct: "ALTER SYSTEM", Pos: pos, Target: w.to,
 				Hint: "system parameters and commands are engine-specific"})
 		}
+		// A routine, trigger, type or anonymous block is kept as written:
+		// its body is procedural code of the source dialect, which no other
+		// dialect family runs (MySQL and MariaDB share theirs).
+		if u != nil && proceduralUnitRefused(u.Kind, w.from, w.to) {
+			w.found = append(w.found, &UnsupportedConstructError{Construct: u.Kind + " (procedural body kept as written)", Pos: pos, Target: w.to,
+				Hint: "rewrite the body in the target's procedural language"})
+		}
 	}
 }
 
@@ -782,9 +800,33 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 	if s.For != nil {
 		w.require(hzLocking, pos)
 	}
+	if w.to == dOracle && bareOffset(s) {
+		w.found = append(w.found, offsetWithoutRows(pos))
+	}
+}
+
+// bareOffset reports whether s has an OFFSET that the Oracle renderer writes
+// without ROWS: no ROWS in the source, no FETCH and no LIMIT (the renderer
+// turns a LIMIT into FETCH FIRST and then writes OFFSET n ROWS).
+func bareOffset(s *ast.SelectStatement) bool {
+	return s.HasOffset() && s.Fetch == nil && !s.DialectExtras().OffsetRows &&
+		s.Limit == nil && s.DialectExtras().LimitExpr == nil
+}
+
+// offsetWithoutRows refuses a bare OFFSET n for Oracle, which requires
+// OFFSET n ROWS (ORA-02000).
+func offsetWithoutRows(pos models.Location) *UnsupportedConstructError {
+	return &UnsupportedConstructError{Construct: "OFFSET without ROWS", Pos: pos, Target: dOracle,
+		Hint: "write OFFSET n ROWS"}
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {
+	if in := x.Into; in != nil && in.Kind == ast.SelectIntoTable && w.to == dOracle {
+		// Oracle has SELECT ... INTO only for PL/SQL variables; as SQL it is
+		// ORA-00905.
+		w.found = append(w.found, &UnsupportedConstructError{Construct: "SELECT ... INTO a new table", Pos: pos, Target: w.to,
+			Hint: "use CREATE TABLE ... AS SELECT"})
+	}
 	if in := x.Into; in != nil && (in.Kind == ast.SelectIntoOutfile || in.Kind == ast.SelectIntoDumpfile) &&
 		w.from != w.to && !(mysqlFamily(w.from) && mysqlFamily(w.to)) {
 		// MySQL and MariaDB write the file on the server with FIELDS/LINES
@@ -859,7 +901,7 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 	}
 	for _, h := range funcHazards[w.from] {
 		if (h.argc < 0 || h.argc == len(f.Arguments)) && funcNameMatches(f.Name, h.name) &&
-			!slices.Contains(h.accepts, w.to) {
+			!slices.Contains(h.accepts, w.to) && !sameMeaningCall(f, w.from, w.to) {
 			w.found = append(w.found, &UnsupportedConstructError{
 				Construct: strings.ToUpper(f.Name) + "() (" + string(w.from) + " function)", Pos: pos, Target: w.to,
 			})

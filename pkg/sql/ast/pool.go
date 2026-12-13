@@ -581,6 +581,7 @@ func ReleaseAST(ast *AST) {
 	ast.ExecuteSlash = nil
 	ast.ExecuteSlashPositions = nil
 	ast.UnicodeIdentifiers = nil
+	ast.lostLine, ast.lostCol = 0, 0
 
 	// Reset comments but keep capacity; clear drops the Text strings so the
 	// pooled AST does not retain them (clear on nil is a no-op). A slice
@@ -816,6 +817,7 @@ func PutDropStatement(stmt *DropStatement) {
 		return
 	}
 
+	stmt.Pos = models.Location{}
 	stmt.ObjectType = ""
 	stmt.IfExists = false
 	stmt.Names = stmt.Names[:0]
@@ -839,6 +841,7 @@ func PutTruncateStatement(stmt *TruncateStatement) {
 		return
 	}
 
+	stmt.Pos = models.Location{}
 	stmt.Tables = stmt.Tables[:0]
 	stmt.RestartIdentity = false
 	stmt.ContinueIdentity = false
@@ -881,6 +884,7 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 	stmt.TableName = ""
 	stmt.Keyword = ""
 	stmt.ObjectKind = ""
+	stmt.Filter = ""
 
 	describeStmtPool.Put(stmt)
 }
@@ -934,6 +938,7 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	stmt.Only = false
 	stmt.Modifiers = nil
 	stmt.OnCluster = ""
+	stmt.Wait = ""
 	for i := range stmt.Operations {
 		stmt.Operations[i] = nil
 	}

@@ -292,7 +292,7 @@ func (p *Parser) parseMultiplicativeTail(left ast.Expression) (ast.Expression, e
 		wordOp, isWord := "", false
 		if !(p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) ||
 			p.isType(models.TokenTypeDiv) || p.isType(models.TokenTypeMod)) {
-			if wordOp, isWord = p.mysqlWordMulOperator(); !isWord {
+			if wordOp, isWord = p.wordMulOperator(); !isWord {
 				break
 			}
 		}
@@ -359,10 +359,32 @@ func (p *Parser) parsePowerTail(left ast.Expression) (ast.Expression, error) {
 // parseJSONExpression parses JSON/JSONB operators (PostgreSQL) and type casting
 // Handles: ->, ->>, #>, #>>, @>, <@, ?, ?|, ?&, #-, ::
 func (p *Parser) parseJSONExpression() (ast.Expression, error) {
-	// Parse the left side using primary expression
-	left, err := p.parsePrimaryExpression()
+	// Parse the left side using primary expression. A plain identifier goes
+	// straight to parseIdentifierPrimary, as parsePrimaryExpression would
+	// send it (same two checks): skipping that frame keeps nested calls
+	// f(g(h(x))) at one frame less per level.
+	var left ast.Expression
+	var err error
+	if tok := &p.currentToken.Token; tok.Type == models.TokenTypeIdentifier && tok.Quote != 'U' {
+		left, err = p.parseIdentifierPrimary()
+	} else {
+		left, err = p.parsePrimaryExpression()
+	}
 	if err != nil {
 		return nil, err
+	}
+	// No suffix below starts at an operand end (a ",", FROM, ")" ...): skip
+	// the probes, which every select item and argument would otherwise pay.
+	if p.atOperandEnd() {
+		return left, nil
+	}
+
+	// Member access on a call result: tuple(1, 2).1, value(p).name,
+	// @x.value('/a', 'int').
+	if p.isType(models.TokenTypePeriod) {
+		if left, err = p.parseCallResultAccess(left); err != nil {
+			return nil, err
+		}
 	}
 
 	// Snowflake VARIANT path: `expr:field[.field|[idx]]*`. Must run before
@@ -376,20 +398,19 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		left = vp
 	}
 
-	// Handle type casting (::) with highest precedence
-	// PostgreSQL: expr::type (e.g., '123'::integer, column::text)
-	for p.isType(models.TokenTypeDoubleColon) {
-		p.advance() // Consume ::
-
-		// Parse the target data type
-		dataType, err := p.parseDataType()
-		if err != nil {
+	// Postfix :: casts bind tighter than every operator (PostgreSQL:
+	// expr::type, e.g. '123'::integer, column::text). SQL Server's
+	// type::Member(...) static call shares the token (parsePostfixCasts).
+	if p.isType(models.TokenTypeDoubleColon) {
+		if left, err = p.parsePostfixCasts(left); err != nil {
 			return nil, err
 		}
+	}
 
-		left = &ast.CastExpression{
-			Expr: left,
-			Type: dataType,
+	// A method call after a static member call: geography::Point(..).M().
+	if p.isType(models.TokenTypePeriod) {
+		if left, err = p.parseCallResultAccess(left); err != nil {
+			return nil, err
 		}
 	}
 
@@ -416,8 +437,14 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		operatorType := p.currentToken.Token.Type
 		p.advance() // Consume JSON operator
 
-		// Parse the right side
-		right, err := p.parsePrimaryExpression()
+		// Parse the right side; a :: cast binds to it, not to the whole
+		// JSON expression (a -> b::int is a -> (b::int)).
+		var right ast.Expression
+		if p.legacyShapes {
+			right, err = p.parsePrimaryExpression()
+		} else {
+			right, err = p.parsePrimaryWithCasts()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -432,18 +459,10 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		// Store operator type for semantic analysis if needed
 		_ = operatorType
 
-		// Check for type casting after JSON operations
-		for p.isType(models.TokenTypeDoubleColon) {
-			p.advance() // Consume ::
-
-			dataType, err := p.parseDataType()
-			if err != nil {
+		if p.legacyShapes {
+			// Pre-v1.19: a cast after a JSON operation wraps the whole of it.
+			if left, err = p.parsePostfixCasts(left); err != nil {
 				return nil, err
-			}
-
-			left = &ast.CastExpression{
-				Expr: left,
-				Type: dataType,
 			}
 		}
 	}
@@ -467,16 +486,19 @@ func (p *Parser) isNumericLiteral() bool {
 }
 
 // isDataTypeKeyword checks if current token is a SQL data type keyword
-func (p *Parser) isDataTypeKeyword() bool {
+func (p *Parser) isDataTypeKeyword() bool { return isDataTypeKeywordToken(p.currentToken.Token) }
+
+// isDataTypeKeywordToken reports whether tok is a SQL data type keyword.
+func isDataTypeKeywordToken(tok models.Token) bool {
 	// Check Type for known data type tokens
-	switch p.currentToken.Token.Type {
+	switch tok.Type {
 	case models.TokenTypeInt, models.TokenTypeInteger, models.TokenTypeVarchar,
 		models.TokenTypeText, models.TokenTypeBoolean, models.TokenTypeFloat,
 		models.TokenTypeInterval:
 		return true
 	}
 	// Fallback: check literal for data type keywords not all represented in models
-	switch strings.ToUpper(p.currentToken.Token.Value) {
+	switch strings.ToUpper(tok.Value) {
 	case "INT", "INTEGER", "BIGINT", "SMALLINT", "FLOAT", "DOUBLE", "DECIMAL",
 		"NUMERIC", "VARCHAR", "CHAR", "TEXT", "BOOLEAN", "DATE", "TIME",
 		"TIMESTAMP", "INTERVAL", "BLOB", "CLOB", "JSON", "UUID":

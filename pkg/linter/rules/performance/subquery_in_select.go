@@ -56,7 +56,7 @@ func (r *SubqueryInSelectRule) Check(ctx *linter.Context) ([]linter.Violation, e
 					RuleName:   r.Name(),
 					Severity:   r.Severity(),
 					Message:    "Scalar subquery in SELECT column list executes once per row",
-					Location:   sub.Pos,
+					Location:   linter.FirstLocation(sub.Pos),
 					Suggestion: "Rewrite as a JOIN or use a lateral join to avoid per-row execution",
 				})
 			}
@@ -68,7 +68,7 @@ func (r *SubqueryInSelectRule) Check(ctx *linter.Context) ([]linter.Violation, e
 						RuleName:   r.Name(),
 						Severity:   r.Severity(),
 						Message:    "Scalar subquery in SELECT column list executes once per row",
-						Location:   sub.Pos,
+						Location:   linter.FirstLocation(sub.Pos),
 						Suggestion: "Rewrite as a JOIN or use a lateral join to avoid per-row execution",
 					})
 				}

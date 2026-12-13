@@ -1,0 +1,3 @@
+- `gosqlx analyze` no longer reports `JOIN_WITHOUT_CONDITION` or `CARTESIAN_PRODUCT` for a source that is evaluated per row of the tables before it, because such a join has no condition to add: `CROSS JOIN LATERAL (...)` and `, LATERAL (...)` (PostgreSQL), `CROSS APPLY` and `OUTER APPLY` (SQL Server), and table functions such as `generate_series(1, 3)`, `jsonb_array_elements(t.j)` and `UNNEST(t.arr)`. The score and grade of such queries rise accordingly.
+  - Example: `gosqlx analyze --dialect sqlserver "SELECT * FROM t CROSS APPLY (SELECT * FROM u WHERE u.id = t.id) x"` used to report a HIGH `JOIN_WITHOUT_CONDITION` issue and now reports none.
+  - A plain `CROSS JOIN u` and a comma join of two tables (`FROM t, u`) are still reported.

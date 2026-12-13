@@ -71,6 +71,27 @@
                   "validation"
                 ]
               }
+            },
+            {
+              "id": "sql-unchecked-procedural-code",
+              "name": "Procedural Code Not Fully Checked",
+              "shortDescription": {
+                "text": "Procedural code was accepted but not fully checked"
+              },
+              "fullDescription": {
+                "text": "The statement is procedural code (a BEGIN/END block, routine, trigger or package body) that GoSQLX keeps as verbatim text. It was accepted, but syntax errors inside it are not reported."
+              },
+              "help": {
+                "text": "Check the procedural code with the database engine. Run gosqlx validate --strict to fail when such code is present."
+              },
+              "properties": {
+                "category": "sql-validation",
+                "tags": [
+                  "sql",
+                  "procedural",
+                  "validation"
+                ]
+              }
             }
           ],
           "semanticVersion": "1.0.0"

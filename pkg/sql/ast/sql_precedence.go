@@ -30,7 +30,7 @@ func expressionPrecedence(e Expression) int {
 			return 3
 		case "NOT":
 			return 4
-		case "=", "!=", "<>", "<", ">", "<=", ">=", "==", "IS", "IS NOT", "IS NULL", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "ILIKE", "SIMILAR TO", "REGEXP", "RLIKE", "GLOB", "MATCH", "SOUNDS LIKE":
+		case "=", "!=", "<>", "<", ">", "<=", ">=", "==", "IS", "IS NOT", "IS NULL", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "ILIKE", "SIMILAR TO", "REGEXP", "RLIKE", "GLOB", "MATCH", "SOUNDS LIKE", "MEMBER OF", "OVERLAPS":
 			return 5
 		case "+", "-":
 			return 7
@@ -54,7 +54,7 @@ func expressionPrecedence(e Expression) int {
 			}
 		}
 		return 10
-	case *BetweenExpression, *InExpression, *AnyExpression, *AllExpression, *AnyAllExpression:
+	case *BetweenExpression, *InExpression, *AnyExpression, *AllExpression, *AnyAllExpression, *IsPredicateExpression:
 		return 5
 	case *AtTimeZoneExpression, *CollateExpression:
 		return 10
@@ -80,6 +80,8 @@ func parsedOperand(parentPositioned bool, child Expression) bool {
 	case *InExpression:
 		return x.Pos.Line != 0
 	case *AnyAllExpression:
+		return x.Pos.Line != 0
+	case *IsPredicateExpression:
 		return x.Pos.Line != 0
 	case *AtTimeZoneExpression:
 		return x.Pos.Line != 0

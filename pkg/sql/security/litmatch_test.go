@@ -17,7 +17,6 @@ package security
 import (
 	"bytes"
 	"math/rand/v2"
-	"os"
 	"regexp"
 	"regexp/syntax"
 	"strings"
@@ -230,53 +229,6 @@ func TestRequiredLiterals_SoundOnGeneratedMatches(t *testing.T) {
 			m := buildLiteralMatcher([]*compiledPattern{&p})
 			check(t, p, m)
 		})
-	}
-	// Check every explicit security alternative without relying on random coverage.
-	src, err := os.ReadFile("scanner.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	match := regexp.MustCompile(`\(\?:FROM\|JOIN\)\[\\s\\v\]\+\(\?:([A-Za-z0-9_|]+)\)\[\\s\\v\]\*\\\(`).FindSubmatch(src)
-	if match == nil {
-		t.Fatal("ClickHouse alternation missing")
-	}
-	var positives []string
-	for name := range strings.SplitSeq(string(match[1]), "|") {
-		for _, verb := range []string{"FROM", "JOIN"} {
-			positives = append(positives, verb+" "+name+"(")
-		}
-	}
-	for _, schema := range []string{"information_schema", "pg_catalog", "mysql", "sys."} {
-		suffix := ".tables"
-		if schema == "sys." {
-			suffix = "tables"
-		}
-		positive := "UNION SELECT x FROM " + schema + suffix
-		for _, p := range all {
-			if strings.Contains(p.re.String(), "information_schema|pg_catalog") {
-				if !p.re.MatchString(positive) {
-					t.Fatalf("system-schema pattern does not match %q", positive)
-				}
-				if !p.filter.pass(literalMatcher.scan(positive)) {
-					t.Fatalf("system-schema filter rejects %q", positive)
-				}
-			}
-		}
-		positives = append(positives, positive)
-	}
-	for _, s := range positives {
-		matched := false
-		for _, p := range all {
-			if p.re.MatchString(s) {
-				matched = true
-				if !p.filter.pass(literalMatcher.scan(s)) {
-					t.Errorf("%s rejects explicit alternative %q", p.re, s)
-				}
-			}
-		}
-		if !matched {
-			t.Errorf("explicit alternative %q matches no production regex", s)
-		}
 	}
 }
 

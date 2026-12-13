@@ -1,0 +1,1 @@
+- `gosqlx format --dialect mysql` (and `mariadb`), `gosqlx.Format`/`FormatWithDialect` and `formatter.Formatter.Format` no longer fail with E2005 on input whose only statement is an executable comment, such as `/*! SET x=1 */;` or a mysqldump header of `/*!40101 ... */;` lines. `validate` accepts that input, and format now returns it exactly as written.

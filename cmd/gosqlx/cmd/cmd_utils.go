@@ -15,13 +15,13 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -42,26 +42,19 @@ var ValidOutputFormats = []string{OutputFormatText, OutputFormatJSON, OutputForm
 // This includes both local flags and parent persistent flags.
 func trackChangedFlags(cmd *cobra.Command) map[string]bool {
 	flagsChanged := make(map[string]bool)
-	cmd.Flags().Visit(func(f *pflag.Flag) {
-		flagsChanged[f.Name] = true
-	})
-	if cmd.Parent() != nil && cmd.Parent().PersistentFlags() != nil {
-		cmd.Parent().PersistentFlags().Visit(func(f *pflag.Flag) {
+	// f.Changed, not Visit: Visit lists every flag ever set on the FlagSet,
+	// so a reused command (tests run several in one process) would report
+	// flags of an earlier run as set.
+	mark := func(f *pflag.Flag) {
+		if f.Changed {
 			flagsChanged[f.Name] = true
-		})
+		}
+	}
+	cmd.Flags().VisitAll(mark)
+	if cmd.Parent() != nil && cmd.Parent().PersistentFlags() != nil {
+		cmd.Parent().PersistentFlags().VisitAll(mark)
 	}
 	return flagsChanged
-}
-
-// validateDialectName returns an error if dialect is a non-empty, unrecognized
-// SQL dialect name. An empty string means "use the default dialect" and is
-// always accepted.
-// Names are matched case-sensitively, as keywords.IsValidDialect does.
-func validateDialectName(dialect string) error {
-	if dialect != "" && !keywords.IsValidDialect(dialect) {
-		return fmt.Errorf("unknown SQL dialect %q; valid dialects: %s (aliases: %s)", dialect, validDialectsText(), dialectAliasText())
-	}
-	return nil
 }
 
 // validDialectsText returns the comma-separated list of user-selectable
@@ -71,10 +64,15 @@ func validDialectsText() string {
 	return strings.Join(keywords.DialectNames(), ", ")
 }
 
+// noDialectDefault is the --dialect default note of commands that apply no
+// dialect unless one is named: the flag has no default value, and passing
+// none does not select PostgreSQL.
+const noDialectDefault = "default: none, no dialect is applied"
+
 // dialectFlagUsage builds the help text for a --dialect flag. suffix is the
-// command-specific default note, e.g. "default: postgresql".
+// command-specific default note, e.g. noDialectDefault or "config: validate.dialect".
 func dialectFlagUsage(suffix string) string {
-	return fmt.Sprintf("SQL dialect: %s (%s)", validDialectsText(), suffix)
+	return fmt.Sprintf("SQL dialect: %s (%s); case-insensitive, aliases: %s", validDialectsText(), suffix, dialectAliasText())
 }
 
 // tokenizerForDialect returns a tokenizer configured for the given dialect
@@ -108,18 +106,9 @@ func parserForDialect(dialect string) *parser.Parser {
 	return parser.NewParser(parser.WithDialect(dialect))
 }
 
-// errNoStatements is returned by commands that need a statement to work on
-// (parse, analyze) when the input is empty, whitespace or only comments.
-var errNoStatements = errors.New("no SQL statements found (input is empty or contains only comments)")
-
-// hasStatementTokens reports whether tokens holds anything besides the
-// end-of-input marker. Empty, whitespace-only and comment-only input has no
-// statements; every command treats it the same way.
-func hasStatementTokens(tokens []models.TokenWithSpan) bool {
-	for i := range tokens {
-		if tokens[i].Token.Type != models.TokenTypeEOF {
-			return true
-		}
-	}
-	return false
+// hasStatementTokens reports whether the input holds anything to parse
+// besides the end-of-input marker and statement terminators; it is
+// cmdutil.HasStatementTokens.
+func hasStatementTokens(tokens []models.TokenWithSpan, comments []models.Comment) bool {
+	return cmdutil.HasStatementTokens(tokens, comments)
 }

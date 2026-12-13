@@ -91,10 +91,11 @@ class TestParse:
             parse("SELECT FROM WHERE")
         assert exc_info.value.message  # Should have an error message
 
-    def test_parse_empty_string_raises(self):
-        """Empty SQL should raise ParseError."""
-        with pytest.raises((ParseError, GoSQLXError)):
-            parse("")
+    def test_parse_empty_string_has_no_statements(self):
+        """Empty SQL is valid with zero statements (matches `gosqlx validate`)."""
+        result = parse("")
+        assert result.statement_count == 0
+        assert result.statement_types == []
 
     def test_parse_complex_query(self):
         sql = """
@@ -160,6 +161,21 @@ class TestFormat:
             if "not available" in str(e):
                 pytest.skip("gosqlx_format not available in this build")
             raise
+
+    @pytest.mark.parametrize(
+        ("sql", "dialect", "expected"),
+        [
+            ("", None, ""),
+            ("   ", None, ""),
+            (" \n\t", "postgresql", ""),
+            ("-- keep", None, "-- keep"),
+        ],
+    )
+    def test_format_without_statements(self, sql, dialect, expected):
+        """Blank input formats to an empty string and comments survive verbatim."""
+        result = format(sql, dialect=dialect)
+        if result != expected:
+            pytest.fail(f"format({sql!r}, dialect={dialect!r}) returned {result!r}, expected {expected!r}")
 
     def test_format_invalid_sql_raises(self):
         """Formatting invalid SQL should raise an error."""

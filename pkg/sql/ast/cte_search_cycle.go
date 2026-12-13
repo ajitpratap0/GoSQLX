@@ -49,7 +49,10 @@ type CTECycleClause struct {
 	Default Expression
 	// Using is the generated path column (PostgreSQL).
 	Using string
-	Pos   models.Location
+	// Restrict is the MariaDB form CYCLE col [, col ...] RESTRICT, which
+	// stops the recursion at a repeated row and has no mark column.
+	Restrict bool
+	Pos      models.Location
 }
 
 func (c *CTECycleClause) expressionNode()     {}
@@ -96,7 +99,14 @@ func writeCTESearchCycle(w textWriter, cte *CommonTableExpr, kw func(string) str
 		w.WriteByte(' ')
 		w.WriteString(QuoteName(s.Set))
 	}
-	if c := cte.Cycle; c != nil && len(c.Columns) > 0 && c.Set != "" {
+	if c := cte.Cycle; c != nil && len(c.Columns) > 0 && c.Restrict {
+		w.WriteByte(' ')
+		w.WriteString(kw("CYCLE"))
+		w.WriteByte(' ')
+		writeQuotedNameList(w, c.Columns)
+		w.WriteByte(' ')
+		w.WriteString(kw("RESTRICT"))
+	} else if c != nil && len(c.Columns) > 0 && c.Set != "" {
 		w.WriteByte(' ')
 		w.WriteString(kw("CYCLE"))
 		w.WriteByte(' ')

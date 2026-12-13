@@ -41,7 +41,7 @@ func TestFormat_PreservesCommentsAndHints(t *testing.T) {
 		{"oracle full hint", "select /*+ FULL(t) */ a from t", compact, "SELECT /*+ FULL(t) */ a FROM t"},
 		{"leading comment", "-- report\nselect a from t", compact, "-- report\nSELECT a FROM t"},
 		{"comment between statements", "select 1; -- one\n-- two\nselect 2", compact, "SELECT 1; -- one\n-- two\nSELECT 2"},
-		{"inner comment moves up", "select a, /* new */ b from t", compact, "/* new */\nSELECT a, b FROM t"},
+		{"inner comment stays in place", "select a, /* new */ b from t", compact, "SELECT a, /* new */ b FROM t"},
 		{"no comments unchanged path", "select a from t", compact, "SELECT a FROM t"},
 	}
 	for _, tt := range tests {

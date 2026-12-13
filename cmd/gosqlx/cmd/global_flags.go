@@ -41,7 +41,7 @@ func formatSet() bool { return format != "" && format != "auto" }
 // a command that has only one output format.
 func rejectGlobalFormat(cmd *cobra.Command) error {
 	if formatSet() {
-		return fmt.Errorf("%s does not support -f/--format (got %q)", cmd.CommandPath(), format)
+		return fmt.Errorf("%s does not support -f/--format %q (it has a single output format; use auto)", cmd.CommandPath(), format)
 	}
 	return nil
 }

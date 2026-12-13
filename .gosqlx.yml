@@ -1,44 +1,24 @@
 # GoSQLX Configuration Example
-# Place this file in your project root as .gosqlx.yml
+# Place this file in your project root as .gosqlx.yml. Every key must be one
+# the CLI knows (see `gosqlx config init` for the full template): an unknown
+# key is an error. CLI flags override these settings.
 
-# SQL dialect (auto-detect if not specified)
-# Options: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse
-dialect: postgresql
-
-# Linting rules
-lint:
-  # Enable/disable specific rule categories
-  rules:
-    - L007                # Keyword Case — enforce uppercase SQL keywords
-    - L001                # Trailing Whitespace — no trailing whitespace
-    - L002                # Mixed Indentation — consistent indentation
-    - L006                # No SELECT * — discourage SELECT *
-    - L009                # Aliasing Consistency — require table aliases in JOINs
-
-  # Maximum line length (0 = unlimited)
-  max-line-length: 120
-
-  # Severity threshold: error, warning, info
-  severity: warning
-
-  # Auto-fix violations where possible
-  auto-fix: false
-
-# Validation settings
+# Validation settings (validate, and the default dialect of lint)
 validate:
+  # SQL dialect; empty applies no dialect
+  # Options: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse
+  dialect: postgresql
+
   # Strict mode: additional syntax checks
-  strict: false
+  strict_mode: false
 
-  # Fail on first error or collect all
-  fail-fast: false
+  # Process directories recursively, matching this pattern
+  recursive: false
+  pattern: "*.sql"
 
-# File patterns
-files:
-  # Include patterns
-  include:
-    - "**/*.sql"
-  # Exclude patterns
-  exclude:
-    - "**/vendor/**"
-    - "**/node_modules/**"
-    - "**/testdata/**"
+# Format settings
+format:
+  indent: 2
+  uppercase_keywords: true
+  # Maximum line length (0 = unlimited)
+  max_line_length: 120

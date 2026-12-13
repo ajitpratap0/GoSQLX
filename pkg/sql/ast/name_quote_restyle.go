@@ -67,6 +67,9 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 			if v.Unpivot != nil {
 				v.Unpivot.SourceAliasQuote = restyle(v.Unpivot.SourceAliasQuote)
 			}
+			if v.MatchRecognize != nil {
+				v.MatchRecognize.SourceAliasQuote = restyle(v.MatchRecognize.SourceAliasQuote)
+			}
 			if v.ColumnAliases != nil {
 				for i := range v.ColumnAliases.Quotes {
 					v.ColumnAliases.Quotes[i] = restyle(v.ColumnAliases.Quotes[i])
@@ -96,6 +99,11 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 				}
 				for i := range w.Action.SetClauses {
 					w.Action.SetClauses[i].ColumnQuote = restyle(w.Action.SetClauses[i].ColumnQuote)
+					if tu := w.Action.SetClauses[i].Tuple; tu != nil {
+						for j := range tu.Quotes {
+							tu.Quotes[j] = restyle(tu.Quotes[j])
+						}
+					}
 				}
 				for i := range w.Action.ColumnQuotes {
 					w.Action.ColumnQuotes[i] = restyle(w.Action.ColumnQuotes[i])
@@ -210,4 +218,5 @@ func restyleAlterTableOperation(op *AlterTableOperation, restyle func(NameQuote)
 		}
 	}
 	op.NewTableName.Quote = restyle(op.NewTableName.Quote)
+	op.CollateQuote = restyle(op.CollateQuote)
 }

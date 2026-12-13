@@ -361,7 +361,8 @@ func (c *expressionCase) postfixExpr(e ast.Expression) ast.Expression {
 	slotted := c.expr(e)
 	switch e.(type) {
 	case *ast.BinaryExpression, *ast.BetweenExpression, *ast.InExpression,
-		*ast.AnyExpression, *ast.AllExpression, *ast.AnyAllExpression, *ast.TernaryExpression:
+		*ast.AnyExpression, *ast.AllExpression, *ast.AnyAllExpression, *ast.TernaryExpression,
+		*ast.IsPredicateExpression:
 		return &ast.ParenthesizedExpression{Expr: slotted}
 	default:
 		return slotted

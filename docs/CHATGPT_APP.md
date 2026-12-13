@@ -77,8 +77,9 @@ Only `analyze_sql` gets the widget. The widget renders the composite report shap
 tools return different shapes and stay text and JSON only.
 
 The `validate_sql` `dialect` enum is `generic, postgresql, mysql, mariadb, sqlserver,
-oracle, sqlite, snowflake, clickhouse`. All nine are accepted by
-`gosqlx.ParseWithDialect`, and a test checks each one.
+oracle, sqlite, snowflake, bigquery, redshift, clickhouse`: all 11 dialects GoSQLX
+supports, the same list the other tools' `dialect` parameters use. A test checks that
+each one is accepted by `gosqlx.ParseWithDialect`.
 
 `lint_sql` applies the 10 rules that `newFullLinter` registers. They are the same set
 `gosqlx lint` uses: L001–L010, with a line-length limit of 100.

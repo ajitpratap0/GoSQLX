@@ -110,7 +110,7 @@ gosqlx validate [file...] [flags]
 | `-q, --quiet` | bool | false | Quiet mode: print nothing, report the result through the exit code only |
 | `--check` | bool | false | Alias for `--quiet` |
 | `-s, --stats` | bool | false | Show performance statistics |
-| `--strict` | bool | false | Enable strict validation mode |
+| `--strict` | bool | false | Exit 1 when procedural code was accepted but not fully checked (see below) |
 | `--output-format` | string | text | Output format (text, json, sarif) |
 | `--output-file` | string | stdout | Output file path |
 | `--list-dialects` | bool | false | Print all valid SQL dialects and exit |
@@ -129,7 +129,7 @@ gosqlx validate query1.sql query2.sql query3.sql
 
 # Validate with glob pattern (must quote)
 gosqlx validate "*.sql"
-gosqlx validate "queries/**/*.sql"
+gosqlx validate "queries/*.sql"
 
 # Recursively validate directory
 gosqlx validate -r ./queries/
@@ -144,7 +144,7 @@ if [ $? -eq 0 ]; then echo "Valid!"; fi
 # Show performance statistics
 gosqlx validate --stats ./queries/
 
-# Strict validation mode
+# Fail when procedural code was accepted but not fully checked
 gosqlx validate --strict query.sql
 
 # SARIF output for GitHub Code Scanning
@@ -153,6 +153,23 @@ gosqlx validate --output-format sarif --output-file results.sarif queries/
 # JSON output for programmatic consumption
 gosqlx validate --output-format json query.sql > results.json
 ```
+
+#### Procedural code that is not fully checked
+
+BEGIN...END blocks, stored routines (`CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`),
+PL/SQL blocks and packages, Oracle `WITH FUNCTION` / `WITH PROCEDURE` declarations
+(reported at the `WITH` keyword; the query after them is checked), and the statements GoSQLX cannot parse inside T-SQL
+blocks are accepted as verbatim text, so syntax errors inside them are not
+reported. `validate` keeps exit code 0 but says so:
+
+```
+✅ proc.sql: Valid SQL (1 statement(s) contain procedural code that was not fully checked: line 1)
+```
+
+JSON output adds `unchecked_statements` (`count` and `statements` with `file`,
+`line`, `column`, `kind`), and SARIF adds a note-level result with rule
+`sql-unchecked-procedural-code`. With `--strict` (or `validate.strict_mode`) such
+input fails with exit code 1. Validate the bodies with your database engine.
 
 #### Pipeline/Stdin Examples
 
@@ -183,12 +200,20 @@ cat query.sql | gosqlx validate && echo "Valid SQL"
 `validate --quiet` (or `--check`) still exits 1 on validation failure, without
 printing the failure to stdout or stderr.
 
-Input with no statements (empty, whitespace only, or only comments) is valid.
+Input with no statements (empty, whitespace only, only comments, or only `;`) is valid
+for `validate`, `parse`, `analyze`, `lint` and `format`, and gets the same verdict inline
+(including an empty argument such as `gosqlx validate ""`), from a file or from stdin
+(including stdin with no bytes at all); `parse` prints an empty statement list, `analyze`
+an empty report, and `format` and `highlight` of empty input print nothing.
+`optimize` needs a statement and reports `no SQL statements found` for all of these inputs;
+`transpile` also needs a statement and fails on empty input.
+Inline SQL uses the dialect from `validate.dialect` in `.gosqlx.yml` unless `--dialect` is given.
 A file that fails as a whole is checked again statement by statement, so
 scripts that use the T-SQL `GO` batch separator or the MySQL `DELIMITER`
 directive validate, and a file over the tokenizer's 1,000,000 token limit
 validates when every statement is under it. Results read from stdin are named
-`<stdin>`; stdin with no bytes at all is reported as an error. `--quiet` prints nothing, not even errors.
+`<stdin>`. Stdin and inline SQL are read as written, so error positions count
+leading blank lines and indentation in every command. `--quiet` prints nothing, not even errors.
 
 ```bash
 printf 'SELECT 1\nGO\nSELECT 2\nGO\n' | gosqlx validate --dialect mssql
@@ -227,9 +252,21 @@ source case, including their `COLUMNS` definitions, to preserve names and litera
 
 `gosqlx format` keeps comments.
 A comment between statements stays between them, a trailing comment stays after
-its statement, and a comment inside a statement moves to the line above it. An
+its statement, and a comment inside a statement stays next to the token it was
+written against (a line comment that ends a line stays after the token before it,
+any other comment goes in front of the token after it). If the renderer changed
+that part of the statement so the comment cannot be matched, it goes on the line
+above the statement. Procedure, trigger and PL/SQL bodies that are kept as written
+keep their line breaks and every comment where it was. The last statement gets no
+`;`, except an Oracle PL/SQL unit (an anonymous `BEGIN`/`DECLARE` block, or `CREATE`
+`PROCEDURE`, `FUNCTION`, `PACKAGE [BODY]`, `TRIGGER` or `TYPE [BODY]`) with
+`--dialect oracle`: Oracle does not compile one without the `;` after its final
+`END`, so format keeps it. Other dialects accept a routine or block without it and
+keep the usual rule. An
 optimizer hint (`/*+ ... */`) directly after a statement's first keyword stays in
-place. Input whose hints or MySQL `/*! ... */` comments cannot be placed faithfully
+place. A MySQL/MariaDB executable comment that is a statement of its own
+(`/*!40101 SET NAMES utf8 */;`) is written back as it was, also when it is the
+only statement of the input. Input whose hints or MySQL `/*! ... */` comments cannot be placed faithfully
 is refused with an error and left unchanged, and before `-i` rewrites a file the
 command checks that the output holds exactly the input's comments. A leading byte
 order mark is kept.
@@ -270,6 +307,30 @@ order by cast(a as integer) desc
 With `--dialect sqlserver`, the statement-count guard counts `GO` lines and
 statements that end without `;`, and comments stay on their side of a `GO` line.
 
+#### Quoting and string literals
+
+`gosqlx format` never changes which name or value a statement refers to.
+
+- A name the source delimited keeps its delimiters when dropping them would be
+  invalid or would change the name: the words its engine reserves
+  (`"window"`, `"returning"` in PostgreSQL, `[Open]`, `[File]` in SQL Server,
+  `"DATE"`, `"SIZE"` in Oracle, `"isnull"` in SQLite) and names whose case
+  matters. Other delimited names lose their quotes (`"name"` becomes `name`).
+- A name written bare stays bare, so `SELECT 1 AS share` is not rewritten to
+  `AS "share"` (a different, lower-case name in Snowflake; a string in MySQL and
+  MariaDB).
+- In MySQL, MariaDB, SQLite and BigQuery a double-quoted token standing alone in
+  an expression (`WHERE name = "Bob"`) keeps its quotes, since the dialect may
+  read it as a string.
+- A BigQuery `` `project.dataset.table` `` is one token and is written back as one.
+  A name whose delimiters cannot be recorded (a quoted part with a dot next to
+  other parts, such as `s."a.b"`, or a quoted token with more than three dots) is
+  refused with an error and left unchanged; `validate` still accepts it.
+- String literals keep their escapes as written (`'a\nb'` stays `'a\nb'`); in
+  MySQL and MariaDB a literal written with a real line break keeps it. BigQuery
+  writes an embedded quote as `\'` and writes the character that a `\uhhhh`,
+  `\Uhhhhhhhh` or `\ooo` escape names, so its value does not change.
+
 #### Examples
 
 ```bash
@@ -298,7 +359,7 @@ gosqlx format --check query.sql
 
 # Format all SQL files with glob
 gosqlx format "*.sql"
-gosqlx format "queries/**/*.sql"
+gosqlx format "queries/*.sql"
 
 # Save to specific file
 gosqlx format -o formatted.sql query.sql
@@ -387,8 +448,8 @@ gosqlx parse -f yaml query.sql
 # Parse to table format
 gosqlx parse -f table query.sql
 
-# Combine with other tools
-gosqlx parse -f json query.sql | jq '.Statements[0]'
+# Combine with other tools: the first statement of the AST
+gosqlx parse -f json query.sql | jq '.results.ast.statements[0]'
 
 # Write the output to a file
 gosqlx parse -f json -o ast.json query.sql
@@ -415,10 +476,9 @@ gosqlx parse < query.sql
 
 #### Output Formats
 
-- **json**: JSON output for programmatic consumption
+- **json**: JSON output for programmatic consumption (`results.ast.statements[]`)
 - **yaml**: YAML output for human-readable structure
-- **table**: Table format for quick inspection
-- **tree**: Tree visualization for visual AST inspection
+- **table**, **tree**: the plain-text AST summary (same output); use `--tree` for the drawn tree
 
 ---
 
@@ -470,8 +530,8 @@ gosqlx analyze --all query.sql
 # Analyze with JSON output
 gosqlx analyze -f json query.sql > analysis.json
 
-# Analyze multiple files
-gosqlx analyze --all query1.sql query2.sql
+# Analyze several files (analyze takes one file or query per run)
+for f in query1.sql query2.sql; do gosqlx analyze --all "$f"; done
 ```
 
 #### Pipeline/Stdin Examples
@@ -520,7 +580,7 @@ gosqlx analyze < query.sql
 
 ### `gosqlx lint` - Style and Quality Checking
 
-Check SQL files for style issues and best practices with the style rules L001-L010. The full set of 30 rules (L001-L030) is available from the Go library through `gosqlx.Lint`.
+Check SQL files for style issues and best practices. **The command-line `lint` runs only the ten style rules L001-L010.** The full set of 30 rules (L001-L030) runs from the Go library (`gosqlx.Lint`) and the WASM playground, not from this command; see [Linting Rules](LINTING_RULES.md).
 
 #### Syntax
 
@@ -590,7 +650,7 @@ gosqlx lint --max-length 120 query.sql
 gosqlx lint --fail-on-warn query.sql
 
 # Lint with custom pattern
-gosqlx lint -r --pattern "**/*.sql" ./src/
+gosqlx lint -r --pattern "*.sql" ./src/
 ```
 
 #### Pipeline/Stdin Examples
@@ -619,7 +679,8 @@ gosqlx lint -
 > SQL that does not tokenize or parse is reported as a syntax error and also exits 1; the style
 > rules that need no parse tree still report their violations. With `--auto-fix` the exit code
 > reflects what is left after the fixes. An empty or comment-only file, and comment-only stdin,
-> has no violations and exits 0.
+> has no violations and exits 0. `lint` reads `.gosqlx.yml` like the other commands: a broken file
+> is an error, and `validate.dialect` is the default dialect unless `--dialect` is given.
 
 ```bash
 echo 'SELEC 1' | gosqlx lint
@@ -776,7 +837,7 @@ echo "SELECT 1" | gosqlx highlight
 gosqlx highlight < query.sql
 ```
 
-An inline query is detected by the same rules as the other commands (see [Input Methods](#input-methods)). A query containing `/`, such as one with a block comment, is treated as a file path, so pipe such SQL on stdin instead. Files larger than 10 MB are rejected.
+An inline query is detected by the same rules as the other commands (see [Input Methods](#input-methods)). Files larger than 10 MB are rejected.
 
 ---
 
@@ -784,6 +845,16 @@ An inline query is detected by the same rules as the other commands (see [Input 
 
 Parse SQL in one dialect and write it for another, applying the rewrite rules
 registered for that pair. The same engine backs `gosqlx.Transpile` in Go.
+
+Coverage is best-effort, and the guarantee is limited to what the tool can
+check: `transpile` translates a construct correctly or exits 1 with an error
+that names it for every construct in its tables (listed below), and for any
+output that the target dialect's parser rejects. It cannot know what a
+function name means, so a function that is not in the tables passes through
+unchanged if the target parser accepts a call with that name. For example,
+`DATE_FORMAT` is checked and refused for most targets, but a vendor function
+that the tables do not list is not. Review the output of a migration before
+you run it.
 
 #### Syntax
 
@@ -797,12 +868,12 @@ Pass the SQL as one argument or pipe it on stdin.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--from` | string | `mysql` | Source dialect: `mysql`, `postgres`, `sqlite`, `sqlserver`, `oracle`, `snowflake`, `clickhouse`, `mariadb` |
+| `--from` | string | `mysql` | Source dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` (case-insensitive) |
 | `--to` | string | `postgres` | Target dialect, same names as `--from` |
 | `-o, --output` | string | stdout | Write the result to a file (global flag) |
 
-Both flags also accept `postgresql`, `pg`, `mssql`, `tsql`, `sql-server` and
-`sqlite3`. `-f, --format` is not supported by this command.
+Both flags also accept the aliases listed under
+[Dialect Names and Aliases](#dialect-names-and-aliases). `-f, --format` is not supported by this command.
 
 #### Examples
 
@@ -846,6 +917,135 @@ gosqlx transpile --from pg --to mysql "SELECT @ x, |/ y FROM t"
 gosqlx transpile --from mysql --to oracle "SELECT a ^ b FROM t"
 # Error: transpile: rewrite: the bitwise XOR operator ^ has no equivalent in oracle
 ```
+
+#### What translates and what fails
+
+Translated, because the target has an exact equivalent:
+
+| Source | Construct | Written as |
+|--------|-----------|------------|
+| MySQL, MariaDB | `"text"` (a string unless `ANSI_QUOTES` is set) | `'text'` |
+| SQL Server | `'a' + 'b'`, `N'a' + col`, `CAST(a AS VARCHAR) + b`, `UPPER(a) + b` (a `+` chain with a string literal, a CAST or CONVERT to a character type, or a string function) | `'a' \|\| 'b'`, or `CONCAT(...)` for MySQL and MariaDB; an error for Oracle when an operand is not a literal (`\|\|` treats NULL as empty) |
+| SQL Server | `ISNULL(a, b)` | `COALESCE(a, b)` |
+| Oracle | `NVL(a, b)` | `COALESCE(a, b)` (kept for Snowflake and MariaDB) |
+| PostgreSQL | `ARRAY[1, 2]` | `[1, 2]` for ClickHouse and Snowflake |
+| Oracle | `SYSDATE` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`: Oracle adds days) |
+| SQL Server | `GETDATE()` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`) |
+| Oracle | `FROM DUAL` | dropped for targets that allow `SELECT` without `FROM`; kept for MySQL and MariaDB; an error with an alias or a join |
+| Any but Oracle | `SELECT` without `FROM` (top level, set-operation branches, CTEs and subqueries) | `SELECT ... FROM DUAL` for Oracle |
+
+Refused with an error (exit code 1), unless the target dialect has the
+construct:
+
+- ClickHouse `FINAL`, `PREWHERE`, `SAMPLE`, `LIMIT .. BY`, `ARRAY JOIN`,
+  `SETTINGS`, `FORMAT`, `WITH FILL`.
+- MySQL and MariaDB `ON DUPLICATE KEY UPDATE`, `REPLACE`, `INSERT IGNORE`,
+  `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `ENGINE=`/`CHARSET=` table
+  options, `UNSIGNED`, `FOR SYSTEM_TIME`, sequences. For ClickHouse, integer
+  columns with `UNSIGNED` or `SIGNED` (`TINYINT` to `BIGINT`, not `MEDIUMINT`
+  or `ZEROFILL`) are kept, because ClickHouse maps them to integers of the
+  same range.
+- `RETURNING`, `ON CONFLICT`, `DISTINCT ON` (kept for ClickHouse),
+  `ARRAY[...]`, `FOR UPDATE` and sequence DDL for targets that do not have them.
+- Snowflake `DIV0`, `DIV0NULL`, `TRY_TO_*`, `DATEADD`/`DATEDIFF` (except for SQL
+  Server), `PARSE_JSON`, `OBJECT_CONSTRUCT`, `ARRAY_CONSTRUCT`, `QUALIFY`
+  (kept for ClickHouse; refused for Oracle, whose supported target is 19c).
+- Oracle `seq.NEXTVAL` / `seq.CURRVAL` and ClickHouse `ENGINE=` clauses
+  (a lone `ENGINE = Memory` is kept for MySQL and MariaDB, which have the same
+  in-memory engine).
+- Oracle `(+)`, `ROWNUM`, `CONNECT BY`, `DECODE`, `NVL2`, `:name` bind
+  variables.
+- SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
+  `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
+  functions.
+- Functions that other dialects lack or read differently: MySQL and MariaDB
+  `DATE_FORMAT`, `STR_TO_DATE`, `GROUP_CONCAT` (SQLite has it), `UNIX_TIMESTAMP`,
+  `FROM_UNIXTIME`, `DATE_ADD`, `DATE_SUB`, `ADDDATE`, `SUBDATE`, two-argument
+  `DATEDIFF`, `FIND_IN_SET`, `LAST_INSERT_ID`; PostgreSQL `DATE_TRUNC`,
+  `STRING_AGG`, `GENERATE_SERIES`, `ARRAY_AGG`, `TO_CHAR`, `AGE`; Oracle
+  `MONTHS_BETWEEN`, `ADD_MONTHS`, `NEXT_DAY`, `LAST_DAY`, `LISTAGG`; SQL Server
+  `CONVERT`; plus the ones named above. Each is refused only for targets that
+  do not spell it the same way. For ClickHouse, two forms checked against the
+  source engine are kept: `DATE_FORMAT(d, '...')` with a literal format that
+  uses only `%Y %y %m %d %e %H %h %i %s %S %M %W %a %b %p %j %T %w %%`, and
+  PostgreSQL `STRING_AGG(x, 'sep')` without `ORDER BY` or `OVER`.
+- Procedural units kept as written (`CREATE PROCEDURE`, `FUNCTION`, `PACKAGE`,
+  `TRIGGER`, `TYPE`, Oracle `BEGIN`/`DECLARE` blocks, T-SQL `DECLARE`,
+  PostgreSQL `DO`) for a target of another dialect family (MySQL and MariaDB
+  are one family): their body is the source dialect's procedural code.
+- For Oracle: `SELECT ... INTO new_table` (use `CREATE TABLE ... AS SELECT`)
+  and a bare `OFFSET n` without `ROWS` or a limit (Oracle requires
+  `OFFSET n ROWS`).
+- `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
+  Oracle (except the `INTERVAL '3' MONTH` form).
+- A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
+  key: those dialects read it as a constant, other targets would read a column.
+  Write the column name with backticks.
+- Anything else the target dialect's parser rejects in the output; the error
+  quotes the first rejected text and its position in the output.
+
+Known limits (they pass through, because the tool cannot tell from the SQL
+alone):
+
+- A function that no table lists, such as a vendor function with no standard
+  spelling.
+- SQL Server `a + b` over two columns stays an addition; it is concatenation
+  only when the tree proves a string operand (see the table above).
+- `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
+  date behaviour that differs by engine is not.
+- Placeholder styles other than Oracle `:name` (`$1`, `?`, `@p`) are copied.
+
+A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
+the target dialect are the same, because writing it back as a delimited name
+would change its meaning. A `"name"` in a name position (`SET "a" = 1`,
+`USING ("a")`, a column list) stays a name.
+
+```bash
+gosqlx transpile --from mysql --to postgres 'SELECT * FROM users WHERE name = "Bob"'
+# SELECT * FROM users WHERE name = 'Bob'
+
+gosqlx transpile --from sqlserver --to postgres "SELECT 'a' + 'b'"
+# SELECT 'a' || 'b'
+
+gosqlx transpile --from clickhouse --to postgres "SELECT user_id FROM events FINAL LIMIT 3"
+# Error: transpile: rewrite: ClickHouse FINAL is not supported in postgresql and has no safe equivalent (line 1, column 1)
+```
+
+Rewrites are chosen by the construct and the target dialect, whatever the
+source dialect is (MariaDB uses the MySQL rules). Covered today:
+
+| Construct | Target |
+|-----------|--------|
+| `ILIKE` to `LOWER(a) LIKE LOWER(b)` | MySQL, MariaDB, SQL Server, Oracle, SQLite |
+| `FETCH FIRST` / `OFFSET ... FETCH` to `LIMIT` / `OFFSET` (an `OFFSET` alone gets `LIMIT 18446744073709551615`, or `LIMIT -1` on SQLite) | MySQL, MariaDB, SQLite |
+| `||` to `+` with `CAST(... AS NVARCHAR(MAX))` on non-literal operands | SQL Server |
+| `||` to `CONCAT()`; `||` as OR to `OR` | MySQL, MariaDB; other targets |
+| `START TRANSACTION` to `BEGIN TRANSACTION` | SQL Server, SQLite |
+| `DATE '...'` / `TIMESTAMP '...'` to `CAST(... AS DATE / DATETIME2)` | SQL Server |
+| `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
+| `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
+| bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
+| `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
+| `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
+| ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |
+
+Refused instead of rewritten (the output would be invalid or read differently):
+a MySQL / MariaDB `||` (logical OR) to SQL Server outside a `WHERE`, `HAVING`,
+`ON` or `CASE WHEN` condition or between non-comparison operands; `||` on an
+`ARRAY[...]` or JSON-cast operand to SQL Server or MySQL / MariaDB;
+`ILIKE ANY` / `ILIKE ALL` to a target without `ILIKE`; a `VALUES` list inside
+`IN (...)` to MySQL / MariaDB from any other source.
+
+```bash
+gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '%p%'"
+# SELECT * FROM t WHERE LOWER(url) LIKE LOWER('%p%')
+
+gosqlx transpile --from postgres --to sqlserver "SELECT first || ' ' || last FROM t"
+# SELECT CAST(first AS NVARCHAR(MAX)) + ' ' + CAST(last AS NVARCHAR(MAX)) FROM t
+```
+
+Coverage is best-effort, not exhaustive. Vendor syntax without a rewrite never
+reaches the output unchecked: it is refused with the errors listed above.
 
 A SQL Server script with `GO` separators returns an error for any other target
 dialect, because batch scopes and repeat counts cannot be represented there.
@@ -991,7 +1191,7 @@ format:
 # Validation settings - controls SQL validation behavior
 validate:
   dialect: postgresql          # SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse)
-  strict_mode: false           # Enable strict validation
+  strict_mode: false           # Fail validate when procedural code is not fully checked
   recursive: false             # Recursively process directories
   pattern: "*.sql"             # File pattern for recursive processing
 
@@ -1081,14 +1281,18 @@ that cannot honour them reject them instead of ignoring them.
 
 ## Dialect Names and Aliases
 
-Every `--dialect` flag takes a canonical dialect name (`gosqlx validate
+Every `--dialect` flag takes a canonical dialect name in any casing (`gosqlx validate
 --list-dialects` prints them). These aliases are accepted too:
 
 | Alias | Dialect |
 |-------|---------|
 | `postgres`, `pg` | `postgresql` |
-| `mssql`, `tsql`, `sql-server` | `sqlserver` |
+| `mssql`, `tsql`, `sql-server`, `sql_server` | `sqlserver` |
 | `sqlite3` | `sqlite` |
+| `plsql`, `pl/sql` | `oracle` |
+| `ch` | `clickhouse` |
+| `bq` | `bigquery` |
+| `ansi`, `standard` | `generic` |
 
 ```bash
 gosqlx validate --dialect pg "SELECT 1"
@@ -1161,9 +1365,9 @@ gosqlx validate query.sql
 # Multiple files
 gosqlx validate query1.sql query2.sql query3.sql
 
-# Glob patterns (must quote)
+# Glob patterns (must quote; "*" does not cross directories, use -r for those)
 gosqlx validate "*.sql"
-gosqlx validate "queries/**/*.sql"
+gosqlx validate "queries/*.sql"
 
 # Directory (with -r flag)
 gosqlx validate -r ./queries/
@@ -1176,7 +1380,10 @@ gosqlx validate -r ./queries/
 gosqlx validate "SELECT * FROM users"
 gosqlx format "SELECT * FROM users WHERE id = 1"
 gosqlx analyze "SELECT COUNT(*) FROM orders"
+gosqlx validate --dialect postgresql "CALL p(1, 'x')"   # any statement: COMMIT, GRANT, SET, COPY, VALUES, ...
 ```
+
+An argument is a file when it exists. An argument with no whitespace that contains a path separator or glob character, or ends in `.sql` or `.txt`, is taken for a path, and if it does not exist the command fails with `file not found`. Every other argument is parsed as SQL, so the parser reports misspelled keywords (`SELEC * FROM t`) with a position. Stdin is always SQL.
 
 ### Stdin/Pipeline
 
@@ -1225,7 +1432,8 @@ Structured JSON for programmatic consumption.
 
 ```bash
 gosqlx validate -f json query.sql
-# {"file": "query.sql", "valid": true, "errors": []}
+# {"command": "validate", "input": {"type": "file", "files": ["query.sql"], "count": 1},
+#  "status": "success", "results": {"valid": true, "total_files": 1, "valid_files": 1, "invalid_files": 0}}
 
 gosqlx analyze -f json query.sql > analysis.json
 ```
@@ -1236,35 +1444,40 @@ Human-readable structured output.
 
 ```bash
 gosqlx parse -f yaml query.sql
+# type: AST
+# statements:
+#     - type: SelectStatement
+#       details:
+#         columns: 1
+# token_count: 4
+```
+
+### Table and Tree
+
+`parse -f table` and `parse -f tree` print the same plain-text AST summary
+(the statement kinds with per-statement details). They do not draw a tree; use
+the `--tree` flag for the tree drawing.
+
+```bash
+gosqlx parse -f table "SELECT id FROM users"
+# AST Structure:
+#   Type: AST
+#   Statements: 1
+#   Token Count: 5
+#   SQL Compliance: ~80-85% SQL-99
+#
 # Statements:
-#   - Type: SELECT
-#     Columns: [...]
-```
+#   [1] SelectStatement
+#       columns: 1
+#       has_from: true
 
-### Table
-
-Tabular output for quick inspection.
-
-```bash
-gosqlx parse -f table query.sql
-# +------+----------+--------+
-# | Type | Line     | Column |
-# +------+----------+--------+
-# | ...  | ...      | ...    |
-# +------+----------+--------+
-```
-
-### Tree
-
-Tree visualization for AST structure.
-
-```bash
-gosqlx parse -f tree query.sql
-# SELECT
-#   ├── Columns
-#   │   └── *
-#   └── FROM
-#       └── users
+gosqlx parse --tree "SELECT id, name FROM users WHERE id = 1"
+# AST Tree Structure:
+# ├── AST Root
+# └── SelectStatement
+#     ├── Columns (2 items)
+#     ├── From (1 tables)
+#     ├── Where
 ```
 
 ### SARIF
@@ -1365,7 +1578,7 @@ jobs:
       - name: Lint SQL
         run: gosqlx lint --fail-on-warn -r queries/
       - name: Format check
-        run: gosqlx format --check -r queries/
+        run: gosqlx format --check queries/
 ```
 
 ### GitHub Code Scanning
@@ -1388,7 +1601,7 @@ sql-validation:
     - go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
     - gosqlx validate -r --strict queries/
     - gosqlx lint --fail-on-warn -r queries/
-    - gosqlx format --check -r queries/
+    - gosqlx format --check queries/
 ```
 
 ### Pre-commit Hook
@@ -1435,12 +1648,12 @@ tasks:
   sql:format:
     desc: Format SQL files in place
     cmds:
-      - gosqlx format -i -r queries/
+      - gosqlx format -i queries/
 
   sql:format:check:
     desc: Check SQL formatting
     cmds:
-      - gosqlx format --check -r queries/
+      - gosqlx format --check queries/
 
   sql:lint:
     desc: Lint SQL files
@@ -1450,7 +1663,7 @@ tasks:
   sql:analyze:
     desc: Analyze SQL security
     cmds:
-      - gosqlx analyze --all -r queries/
+      - for f in queries/*.sql; do gosqlx analyze --all "$f"; done
 
   sql:check:
     desc: Full SQL check suite
@@ -1487,10 +1700,10 @@ faster runs:
 gosqlx validate -r queries/
 
 # Format with consistent style
-gosqlx format -i --indent 2 --uppercase -r queries/
+gosqlx format -i --indent 2 --uppercase queries/
 
-# CI format check
-gosqlx format --check -r queries/ || exit 1
+# CI format check (a directory expands to its *.sql files; format has no -r flag)
+gosqlx format --check queries/ || exit 1
 ```
 
 ### Security Analysis
@@ -1503,7 +1716,7 @@ gosqlx analyze --security query.sql
 gosqlx analyze --all query.sql
 
 # Batch security scan with JSON output
-gosqlx analyze --security -f json -r queries/ > security-report.json
+for f in queries/*.sql; do gosqlx analyze --security -f json "$f"; done > security-report.json
 ```
 
 ### Linting for Code Quality
@@ -1690,7 +1903,7 @@ GoSQLX supports multiple SQL dialects with dialect-specific features:
 | ClickHouse | `clickhouse` | PREWHERE, FINAL, SETTINGS, table functions, parametric aggregates |
 | Generic | `generic` | Standard SQL only |
 
-Dialect names are case-sensitive. The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
+Dialect names are case-insensitive; an unknown name is an error that lists the valid names. The aliases `mssql`, `sql-server`, `sql_server` and `tsql` (SQL Server), `pg` and `postgres` (PostgreSQL), `sqlite3` (SQLite), `plsql` and `pl/sql` (Oracle), `ch` (ClickHouse), `bq` (BigQuery) and `ansi` and `standard` (generic) are accepted everywhere the canonical names are (CLI, WASM, C/Python bindings, MCP, LSP). The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
 
 ### Advanced SQL Features Supported
 

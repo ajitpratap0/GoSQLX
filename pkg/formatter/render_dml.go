@@ -46,7 +46,7 @@ func writeDMLTop(sb *strings.Builder, f *nodeFormatter, top *ast.TopClause) {
 }
 
 // writeDMLTargets writes the UPDATE / DELETE target list.
-func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d ast.DMLTargetFields, name string, nameQ ast.NameQuote, alias string, aliasQ ast.NameQuote) {
+func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFields, name string, nameQ ast.NameQuote, alias string, aliasQ ast.NameQuote) {
 	if d.Only {
 		sb.WriteString(f.kw("ONLY"))
 		sb.WriteString(" ")
@@ -54,6 +54,20 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d ast.DMLTargetField
 	first := true
 	if name != "" {
 		sb.WriteString(ast.QuoteQualifiedNameWith(name, f.nq(nameQ)))
+		if po := d.PortionOf; po != nil {
+			sb.WriteString(" ")
+			sb.WriteString(f.kw("FOR PORTION OF"))
+			sb.WriteString(" ")
+			sb.WriteString(ast.QuoteTableAliasWith(po.Period, f.nq(po.PeriodQuote)))
+			sb.WriteString(" ")
+			sb.WriteString(f.kw("FROM"))
+			sb.WriteString(" ")
+			sb.WriteString(f.exprSQL(po.From))
+			sb.WriteString(" ")
+			sb.WriteString(f.kw("TO"))
+			sb.WriteString(" ")
+			sb.WriteString(f.exprSQL(po.To))
+		}
 		if alias != "" {
 			sb.WriteString(" ")
 			sb.WriteString(ast.QuoteTableAliasWith(alias, f.nq(aliasQ)))
@@ -102,7 +116,7 @@ func writeDMLOutput(sb *strings.Builder, f *nodeFormatter, output []ast.Expressi
 }
 
 // writeDMLOrderLimit writes the single-table ORDER BY ... LIMIT n clauses.
-func writeDMLOrderLimit(sb *strings.Builder, f *nodeFormatter, d ast.DMLTargetFields) {
+func writeDMLOrderLimit(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFields) {
 	if len(d.OrderBy) > 0 {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("ORDER BY"))
@@ -138,40 +152,58 @@ func writeReturning(sb *strings.Builder, f *nodeFormatter, returning, into []ast
 func writeInsertHead(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStatement) {
 	sb.WriteString(f.kw("INSERT"))
 	sb.WriteString(" ")
-	writeDMLModifiers(sb, f, i.DialectExtras().Modifiers)
-	writeDMLTop(sb, f, i.DialectExtras().Top)
+	writeDMLModifiers(sb, f, insertExtras(i).Modifiers)
+	writeDMLTop(sb, f, insertExtras(i).Top)
 	sb.WriteString(f.kw("INTO"))
 	sb.WriteString(" ")
-	if i.DialectExtras().TableFunction != nil {
+	if insertExtras(i).TableKeyword {
+		sb.WriteString(f.kw("TABLE"))
+		sb.WriteString(" ")
+	}
+	if insertExtras(i).TableFunction != nil {
 		sb.WriteString(f.kw("FUNCTION"))
 		sb.WriteString(" ")
-		sb.WriteString(f.exprSQL(i.DialectExtras().TableFunction))
+		sb.WriteString(f.exprSQL(insertExtras(i).TableFunction))
 		return
 	}
-	sb.WriteString(ast.QuoteQualifiedNameWith(i.TableName, f.nq(i.DialectExtras().TableNameQuote)))
-	if x := i.DialectExtras(); x.TableAlias != "" {
+	sb.WriteString(ast.QuoteQualifiedNameWith(i.TableName, f.nq(insertExtras(i).TableNameQuote)))
+	if x := insertExtras(i); x.TableAlias != "" {
 		sb.WriteString(" ")
-		sb.WriteString(f.kw("AS"))
-		sb.WriteString(" ")
+		if !x.TableAliasBare {
+			sb.WriteString(f.kw("AS"))
+			sb.WriteString(" ")
+		}
 		sb.WriteString(ast.QuoteTableAliasWith(x.TableAlias, f.nq(x.TableAliasQuote)))
+	}
+	if parts := insertExtras(i).Partitions; len(parts) > 0 {
+		sb.WriteString(" ")
+		sb.WriteString(f.kw("PARTITION"))
+		sb.WriteString(" (")
+		for k, part := range parts {
+			if k > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(f.exprSQL(part))
+		}
+		sb.WriteString(")")
 	}
 }
 
 // writeInsertBeforeSource writes ClickHouse SETTINGS and PostgreSQL
 // OVERRIDING ... VALUE, which sit between the column list and the source.
 func writeInsertBeforeSource(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStatement) {
-	if len(i.DialectExtras().Settings) > 0 {
+	if len(insertExtras(i).Settings) > 0 {
 		sb.WriteString(" ")
 		sb.WriteString(f.kw("SETTINGS"))
 		sb.WriteString(" ")
-		for k := range i.DialectExtras().Settings {
+		for k := range insertExtras(i).Settings {
 			if k > 0 {
 				sb.WriteString(", ")
 			}
-			sb.WriteString(i.DialectExtras().Settings[k].SQL())
+			sb.WriteString(insertExtras(i).Settings[k].SQL())
 		}
 	}
-	if t := ast.OverridingText(i.DialectExtras().Overriding); t != "" {
+	if t := ast.OverridingText(insertExtras(i).Overriding); t != "" {
 		sb.WriteString(" ")
 		sb.WriteString(f.kw("OVERRIDING " + t + " VALUE"))
 	}
@@ -179,24 +211,24 @@ func writeInsertBeforeSource(sb *strings.Builder, f *nodeFormatter, i *ast.Inser
 
 // writeInsertAfterSource writes the MySQL row alias AS name [(cols)].
 func writeInsertAfterSource(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStatement) {
-	if i.DialectExtras().RowAlias == "" {
+	if insertExtras(i).RowAlias == "" {
 		return
 	}
 	sb.WriteString(" ")
 	sb.WriteString(f.kw("AS"))
 	sb.WriteString(" ")
-	sb.WriteString(ast.QuoteTableAlias(i.DialectExtras().RowAlias))
-	if len(i.DialectExtras().RowAliasColumns) > 0 {
+	sb.WriteString(ast.QuoteTableAlias(insertExtras(i).RowAlias))
+	if len(insertExtras(i).RowAliasColumns) > 0 {
 		sb.WriteString(" (")
-		sb.WriteString(quoteColumnNames(i.DialectExtras().RowAliasColumns))
+		sb.WriteString(quoteColumnNames(insertExtras(i).RowAliasColumns))
 		sb.WriteString(")")
 	}
 }
 
 // writeInsertTail writes RETURNING [INTO] and the ClickHouse FORMAT name.
 func writeInsertTail(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStatement) {
-	writeReturning(sb, f, i.Returning, i.DialectExtras().ReturningInto)
-	if l := i.DialectExtras().LogErrors; l != nil {
+	writeReturning(sb, f, i.Returning, insertExtras(i).ReturningInto)
+	if l := insertExtras(i).LogErrors; l != nil {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("LOG ERRORS"))
 		if l.Into != "" {
@@ -217,11 +249,12 @@ func writeInsertTail(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 			sb.WriteString(f.kw(lim))
 		}
 	}
-	if i.DialectExtras().DataFormat != "" {
+	if insertExtras(i).DataFormat != "" {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("FORMAT"))
 		sb.WriteString(" ")
-		sb.WriteString(formatNameSQL(i.DialectExtras().DataFormat))
+		sb.WriteString(formatNameSQL(insertExtras(i).DataFormat))
+		sb.WriteString(insertExtras(i).InlineData)
 	}
 }
 

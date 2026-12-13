@@ -1,0 +1,1 @@
+- Documented limitation: `COPY` and Snowflake `COPY INTO`, `CREATE TRIGGER` (in every dialect) and Snowflake `CREATE TASK` are parsed as utility statements, so metadata extraction returns no tables, columns or functions for them (for example, the `ON orders` table of a trigger is not listed). See "Known limitations" in `docs/guides/extract-table-names-from-sql-in-go.md`.

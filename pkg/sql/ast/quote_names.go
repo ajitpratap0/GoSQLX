@@ -46,7 +46,10 @@ import (
 // name equal to it must have been quoted in the source, and quoting it on
 // output reproduces the source exactly. TestReservedNameWordsRejectedBare
 // enforces this: if the parser starts accepting one of these words bare, the
-// word must be removed from the list.
+// word must be removed from the list. Words that only some dialects reserve
+// stay listed (CURRENT and END in MySQL/MariaDB, ROW in MariaDB are plain
+// names there): SQL() quotes them, and the quoted name reads back as the same
+// name in every dialect. TestReservedNameWordsRejectedBare lists the exceptions.
 var reservedNameWords = map[string]bool{
 	// Reserved in every name position.
 	"ADD": true, "ALL": true, "ALTER": true, "AND": true, "ARRAY": true,
@@ -175,6 +178,13 @@ func isReservedName(name string, table bool) bool {
 	return false
 }
 
+// IsReservedNameWord reports whether name is one of the words the renderer
+// quotes when a name carries no record of how the source wrote it (see
+// reservedNameWords). A parser uses it to note that a name the source wrote
+// bare is such a word, so the renderer writes it bare again. It does not
+// allocate.
+func IsReservedNameWord(name string) bool { return isReservedName(name, false) }
+
 // nameNeedsQuoting reports whether a single name part must be double-quoted
 // to re-parse as the same name: it contains a character other than a letter,
 // digit or '_' (or, after the first rune, a combining mark or connector
@@ -242,6 +252,86 @@ func isBareNameChars(name string, leadingHash bool) bool {
 			continue
 		}
 		return false
+	}
+	return true
+}
+
+// isBareTableName reports whether a table name is written verbatim: a
+// Snowflake stage reference or a ClickHouse query parameter.
+func isBareTableName(name string) bool {
+	return isStageReference(name) || isQueryParameterName(name)
+}
+
+// isQueryParameterName reports whether name is a ClickHouse table name made
+// of dot-separated parts that include at least one query parameter:
+// {t:Identifier}, {db:Identifier}.{t:Identifier} or db.{t:Identifier}. The
+// other parts are plain word identifiers.
+func isQueryParameterName(name string) bool {
+	if len(name) < 5 || strings.IndexByte(name, '{') < 0 {
+		return false
+	}
+	params := 0
+	for {
+		dot := strings.IndexByte(name, '.')
+		part := name
+		if dot >= 0 {
+			part = name[:dot]
+		}
+		switch {
+		case isSingleQueryParameter(part):
+			params++
+		case isWordIdentifier(part):
+		default:
+			return false
+		}
+		if dot < 0 {
+			return params > 0
+		}
+		name = name[dot+1:]
+	}
+}
+
+// isWordIdentifier reports whether s is a non-empty run of ASCII letters,
+// digits and underscores that does not start with a digit.
+func isWordIdentifier(s string) bool {
+	if s == "" || s[0] >= '0' && s[0] <= '9' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
+// isSingleQueryParameter reports whether name is one ClickHouse query
+// parameter, {table:Identifier}: braces around a parameter name, a colon and
+// a type made of word characters, parentheses, commas and spaces.
+func isSingleQueryParameter(name string) bool {
+	if len(name) < 5 || name[0] != '{' || name[len(name)-1] != '}' {
+		return false
+	}
+	colon := strings.IndexByte(name, ':')
+	if colon < 2 {
+		return false
+	}
+	for i := 1; i < len(name)-1; i++ {
+		c := name[i]
+		if i < colon {
+			if c != '_' && (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+				return false
+			}
+			continue
+		}
+		if i == colon {
+			continue
+		}
+		if c != '_' && c != '(' && c != ')' && c != ',' && c != ' ' && c != '\'' &&
+			(c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+			return false
+		}
 	}
 	return true
 }
@@ -323,7 +413,7 @@ func writeQualifiedName(buf *bytes.Buffer, name string) {
 	if name == "" {
 		return
 	}
-	if isStageReference(name) {
+	if isBareTableName(name) {
 		buf.WriteString(name)
 		return
 	}
@@ -361,7 +451,7 @@ func isEmptyMiddlePart(rest string, dot int) bool {
 // qualifiedNameNeedsQuoting reports whether writeQualifiedName would quote
 // some part of the non-empty name.
 func qualifiedNameNeedsQuoting(name string) bool {
-	if isStageReference(name) {
+	if isBareTableName(name) {
 		return false
 	}
 	for first := true; ; first = false {
@@ -531,6 +621,9 @@ func QuoteConstraintName(name string) string {
 // true) that is a word the parser rejects bare in every name position and
 // does not accept as a function name, such as "select"(x).
 func functionNamePartNeedsQuoting(part string, single bool) bool {
+	if len(part) == len("$PARTITION") && part[0] == '$' && strings.EqualFold(part, "$PARTITION") {
+		return false // SQL Server $PARTITION.function(expr)
+	}
 	if part == "" || !isBareNameChars(part, false) {
 		return true
 	}
@@ -604,9 +697,18 @@ func writeFunctionName(buf *bytes.Buffer, name string) {
 // different type, so it is quoted instead.
 func dataTypeIsPlain(typ string) bool {
 	depth := 0
+	// angle counts the open "<" of a BigQuery ARRAY<..> / STRUCT<name type,
+	// ..>: the spaces inside it separate a field name from its type.
+	angle := 0
 	for i := 0; i < len(typ); i++ {
 		c := typ[i]
 		switch {
+		case c == '<':
+			angle++
+		case c == '>' && angle > 0:
+			angle--
+		case c == ' ' && depth == 0 && angle > 0:
+			// A field name or type word inside <..>.
 		case c == ' ' && depth == 0:
 			if i == 0 {
 				return false // a modifier word cannot start a type
@@ -817,22 +919,64 @@ func QuoteTableOptionValue(v string) string {
 // writePragmaValue writes a PRAGMA argument or assigned value: a bare word or
 // an unsigned decimal number is written verbatim, anything else as a string
 // literal (SQLite accepts either form).
-func writePragmaValue(buf *bytes.Buffer, v string) {
-	plain := v != "" && isBareNameChars(v, false)
-	if !plain && v != "" {
-		plain = true
-		for i := 0; i < len(v); i++ {
-			if (v[i] < '0' || v[i] > '9') && v[i] != '.' {
-				plain = false
-				break
-			}
-		}
-	}
-	if plain {
+func writePragmaValue(buf *bytes.Buffer, v string, quoted bool) {
+	if !quoted && v != "" && (isBareNameChars(v, false) || isPragmaNumber(v)) {
 		buf.WriteString(v)
 		return
 	}
 	writeStringLiteral(buf, v)
+}
+
+// isPragmaNumber reports whether v is a numeric literal as a PRAGMA value
+// may be written: an optional sign, then digits with an optional fraction
+// and exponent, or a hexadecimal integer (-64000, +5, 1.5, 1e3, 0x10).
+func isPragmaNumber(v string) bool {
+	if v != "" && (v[0] == '+' || v[0] == '-') {
+		v = v[1:]
+	}
+	if len(v) > 2 && v[0] == '0' && (v[1] == 'x' || v[1] == 'X') {
+		for i := 2; i < len(v); i++ {
+			c := v[i] | 0x20
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+		return true
+	}
+	digits, dots := 0, 0
+	i := 0
+	for ; i < len(v); i++ {
+		c := v[i]
+		if c >= '0' && c <= '9' {
+			digits++
+		} else if c == '.' && dots == 0 {
+			dots++
+		} else {
+			break
+		}
+	}
+	if digits == 0 {
+		return false
+	}
+	if i == len(v) {
+		return true
+	}
+	if v[i]|0x20 != 'e' {
+		return false
+	}
+	i++
+	if i < len(v) && (v[i] == '+' || v[i] == '-') {
+		i++
+	}
+	if i == len(v) {
+		return false
+	}
+	for ; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // customOperatorIsSafe reports whether a PostgreSQL OPERATOR(schema.op)
@@ -863,7 +1007,7 @@ func IsOperatorText(op string) bool {
 		return false
 	}
 	if c := op[0]; c|0x20 >= 'a' && c|0x20 <= 'z' {
-		return keywordOneOf(op, binaryWordOperators) != ""
+		return keywordOneOf(op, binaryWordOperators) != "" || isQualifiedOperator(op)
 	}
 	for i := 0; i < len(op); i++ {
 		switch op[i] {
@@ -884,6 +1028,37 @@ func IsOperatorText(op string) bool {
 		}
 	}
 	return true
+}
+
+// isQualifiedOperator reports whether op is PostgreSQL's schema-qualified
+// operator syntax OPERATOR(schema.op), with an optional dotted qualifier of
+// names made of letters, digits and underscores followed by operator
+// punctuation (see IsOperatorText). The keyword is matched in any case.
+func isQualifiedOperator(op string) bool {
+	const kw = "OPERATOR("
+	if len(op) <= len(kw)+1 || !strings.EqualFold(op[:len(kw)], kw) || op[len(op)-1] != ')' {
+		return false
+	}
+	inner := op[len(kw) : len(op)-1]
+	// Qualifier parts end at a dot; what follows the last one is the operator.
+	for {
+		i := 0
+		for i < len(inner) && (inner[i] == '_' || inner[i] >= '0' && inner[i] <= '9' || inner[i]|0x20 >= 'a' && inner[i]|0x20 <= 'z') {
+			i++
+		}
+		if i == 0 || i >= len(inner) || inner[i] != '.' {
+			break
+		}
+		inner = inner[i+1:]
+	}
+	if inner == "" {
+		return false
+	}
+	// The operator proper is punctuation only: never a word or a dotted name.
+	if c := inner[0]; c == '_' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' {
+		return false
+	}
+	return IsOperatorText(inner)
 }
 
 // writeOperator writes a binary, set or quantified-comparison operator:
@@ -1073,7 +1248,7 @@ var (
 		"IS NULL", "IS NOT NULL", "IS", "IS NOT",
 		"IS DISTINCT FROM", "IS NOT DISTINCT FROM",
 		"IN", "NOT IN", "AGAINST", "DIV", "MOD", "OVERLAPS", "GLOB",
-		"NOT GLOB", "MATCH", "NOT MATCH", "SOUNDS LIKE",
+		"NOT GLOB", "MATCH", "NOT MATCH", "SOUNDS LIKE", "MEMBER OF",
 	}
 	// columnConstraintKeywords: the constraint kinds columnConstraintSQL
 	// writes as bare keyword text (the parser stores NULL, AUTO_INCREMENT and
@@ -1084,6 +1259,7 @@ var (
 		"INVISIBLE", "VISIBLE", "DEFERRABLE", "NOT DEFERRABLE",
 		"INITIALLY DEFERRED", "INITIALLY IMMEDIATE", "NOT FOR REPLICATION",
 		"WITH SYSTEM VERSIONING", "WITHOUT SYSTEM VERSIONING",
+		"SPARSE", "COMPRESSED",
 	}
 	partitionByKeywords = []string{
 		"RANGE", "LIST", "HASH", "KEY", "LINEAR HASH", "LINEAR KEY",
@@ -1121,7 +1297,19 @@ var (
 		// CREATE INDEX options.
 		"NULLS NOT DISTINCT", "NULLS DISTINCT", "ALGORITHM", "LOCK", "LOCAL", "GLOBAL",
 		"ONLINE", "REVERSE", "VISIBLE", "INVISIBLE",
+		// MariaDB.
+		"PAGE_COMPRESSED", "PAGE_COMPRESSION_LEVEL", "IGNORED", "NOT IGNORED",
+		// Oracle physical attributes.
+		"STORAGE", "COMPRESS FOR", "COMPRESS BASIC", "ROW STORE COMPRESS", "COLUMN STORE COMPRESS",
+		"ORGANIZATION EXTERNAL", "REJECT LIMIT", "LOB", "CACHE", "ON COMMIT DROP DEFINITION",
+		"ON COMMIT PRESERVE DEFINITION", "READ ONLY", "READ WRITE",
+		// SQL Server filegroups.
+		"ON", "TEXTIMAGE_ON", "FILESTREAM_ON",
+		// Redshift.
+		"DISTSTYLE", "DISTKEY", "SORTKEY", "COMPOUND SORTKEY", "INTERLEAVED SORTKEY",
+		"SORTKEY AUTO", "BACKUP", "ENCODE AUTO",
 	}
+	viewAttributeKeywords  = []string{"SCHEMABINDING", "ENCRYPTION", "VIEW_METADATA"}
 	viewWithOptionKeywords = []string{"CHECK OPTION", "CASCADED CHECK OPTION", "LOCAL CHECK OPTION"}
 	// mergeWhenKeywords: the parser stores MATCHED, NOT_MATCHED and
 	// NOT_MATCHED_BY_SOURCE, which the renderers spell out; a hand-built AST
@@ -1193,6 +1381,10 @@ func AlterTableActionText(s string) string { return keywordOneOf(s, alterTableAc
 // CHARSET, COLLATE, COMMENT, ...; any case) and "" otherwise; an option with
 // an unknown name is dropped.
 func TableOptionNameText(s string) string { return keywordOneOf(s, tableOptionNames) }
+
+// ViewAttributeText returns s when it is a SQL Server view attribute
+// (SCHEMABINDING, ENCRYPTION, VIEW_METADATA; any case) and "" otherwise.
+func ViewAttributeText(s string) string { return keywordOneOf(s, viewAttributeKeywords) }
 
 // ViewWithOptionText returns s when it is a view WITH option (CHECK OPTION,
 // CASCADED CHECK OPTION, LOCAL CHECK OPTION; any case) and "" otherwise; an
@@ -1448,3 +1640,7 @@ func isVariableName(name string) bool {
 	}
 	return true
 }
+
+// IsQueryParameterName reports whether name is a ClickHouse query parameter
+// such as {t:Identifier}, which is written as is when used as a table name.
+func IsQueryParameterName(name string) bool { return isQueryParameterName(name) }

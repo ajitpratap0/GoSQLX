@@ -1,0 +1,4 @@
+- The shipped binaries are larger because of the new grammar, transpile rules and checks in this release (measured with `scripts/perf/size-budget.sh` on one darwin/arm64 machine with Go 1.27.4, this release against `main` before it; the release build uses Go 1.27.5, so its absolute sizes differ slightly):
+  - Playground WASM (`gosqlx.wasm`): 12.28 MB to 14.28 MB (+2.0 MB, +16%); gzip -9: 3.02 MB to 3.50 MB (+0.48 MB, +16%).
+  - C shared library behind `pygosqlx` (darwin/arm64): 7.20 MB to 8.18 MB (+14%).
+  - `gosqlx` CLI (darwin/arm64): 12.13 MB to 13.53 MB (+12%).

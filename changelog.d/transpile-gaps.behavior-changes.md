@@ -1,0 +1,21 @@
+- Transpile: constructs that a live engine reads with the source's meaning are no longer refused. Each was compared on the target engine against the source engine on the same data.
+  - `QUALIFY` to ClickHouse (from Snowflake). It stays an error for Oracle, because the supported Oracle target is 19c and `QUALIFY` needs 23ai. It also stays an error for MySQL and the other targets.
+  - `DISTINCT ON` to ClickHouse (from PostgreSQL). ClickHouse sorts first, then keeps the first row of each group, as PostgreSQL does.
+  - ClickHouse `ENGINE = Memory` to MySQL and MariaDB, when it is the only table option and no `ORDER BY`, `PARTITION BY`, `TTL` or `SETTINGS` clause follows. Example: `CREATE TEMPORARY TABLE tmp ENGINE = Memory AS SELECT 1 AS a`.
+  - MySQL and MariaDB `TINYINT`, `SMALLINT`, `INT`, `INTEGER` and `BIGINT` columns with `UNSIGNED` or `SIGNED` to ClickHouse, which maps them to integers of the same range. These stay errors: `ZEROFILL`; `MEDIUMINT UNSIGNED`, because ClickHouse widens it to 32 bits; `UNSIGNED` on `DECIMAL` or `FLOAT`; and `CAST(x AS UNSIGNED)`, because MySQL rounds 3.7 to 4 and ClickHouse truncates it to 3.
+  - MySQL and MariaDB `DATE_FORMAT(d, '...')` to ClickHouse, when the format is a string literal that uses only `%Y %y %m %d %e %H %h %i %s %S %M %W %a %b %p %j %T %w %%`. Other specifiers (`%c %k %l %D %U %u %r %f` ...) and non-literal formats stay errors.
+  - PostgreSQL `STRING_AGG(x, 'sep')` to ClickHouse, when the separator is a string literal and the call has no `ORDER BY` and no `OVER`.
+  - These stay errors for ClickHouse because the engine disagrees with the source:
+    - `GROUP_CONCAT`: the default separator is empty, not `,`.
+    - `DATE_TRUNC`: it returns `Date` for week, month, quarter and year.
+    - `ARRAY_AGG`: it drops NULLs.
+    - `STR_TO_DATE`: it always returns `DateTime`.
+    - `AGE`: it takes a different signature.
+    - `INTO OUTFILE`: ClickHouse writes the file on the client, and the server protocol rejects it.
+    - Snowflake `TIMESTAMPDIFF`: no engine was available to compare against.
+- Transpile now fails with `*transpiler.UnsupportedConstructError` in these cases, instead of emitting SQL the target rejects:
+  - A procedural unit kept as written goes to a different dialect family. This covers `CREATE [OR REPLACE] PROCEDURE`, `FUNCTION`, `PACKAGE [BODY]`, `TRIGGER` and `TYPE`, Oracle `BEGIN`/`DECLARE` blocks, T-SQL `DECLARE` and PostgreSQL `DO`. MySQL and MariaDB count as one family. The generic dialect is a family of its own.
+    - Example: a MySQL `CREATE TRIGGER ... SET NEW.x = NOW()` sent to PostgreSQL used to come out unchanged. A routine sent to Oracle also gained the `;` of the PL/SQL terminator rule. The 12 golden rows that `;` changed now refuse.
+    - Same-dialect and MySQL to MariaDB output is unchanged.
+  - `SELECT ... INTO new_table` (SQL Server, PostgreSQL) to Oracle. Oracle reports ORA-00905; use `CREATE TABLE ... AS SELECT`.
+- Transpile and formatting keep the alias of the table that `MATCH_RECOGNIZE` reads. `FROM t AS x MATCH_RECOGNIZE (...) AS mr` used to lose `x`. It now comes out as `FROM t x MATCH_RECOGNIZE (...) mr` for Oracle (without `AS`, which Oracle rejects; checked on Oracle 23ai) and as `t x MATCH_RECOGNIZE (...) AS mr` elsewhere. The parser stores the alias in the new `ast.MatchRecognizeClause.SourceAlias` field, as `PIVOT` already does.

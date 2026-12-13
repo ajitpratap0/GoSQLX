@@ -231,7 +231,7 @@ func TestHighlightCmd_InvalidFlags(t *testing.T) {
 		{"invalid format", []string{"highlight", "-f", "yaml", "SELECT 1"}, "valid formats: ansi, html, json, css"},
 		{"invalid color", []string{"highlight", "--color", "sometimes", "SELECT 1"}, "valid modes: auto, always, never"},
 		{"standalone without html", []string{"highlight", "--standalone", "SELECT 1"}, "--standalone requires --format html"},
-		{"missing file", []string{"highlight", filepath.Join(t.TempDir(), "missing.sql")}, "invalid file path"},
+		{"missing file", []string{"highlight", filepath.Join(t.TempDir(), "missing.sql")}, "file not found"},
 		{"too many args", []string{"highlight", "SELECT 1", "SELECT 2"}, "accepts at most 1 arg"},
 	}
 	for _, tt := range tests {
@@ -292,10 +292,12 @@ func TestHighlightCmd_StdinRawPreservesNewline(t *testing.T) {
 	}
 }
 
+// Zero-byte stdin is empty input: nothing to highlight, no error (#1051).
 func TestHighlightCmd_StdinEmpty(t *testing.T) {
 	withStdin(t, "")
-	if _, _, err := runHighlight(t, "highlight"); err == nil {
-		t.Fatal("expected error for empty stdin")
+	out, _, err := runHighlight(t, "highlight")
+	if err != nil || strings.TrimSpace(out) != "" {
+		t.Fatalf("highlight of empty stdin = %q, %v; want empty output", out, err)
 	}
 }
 

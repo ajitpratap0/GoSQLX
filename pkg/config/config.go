@@ -217,7 +217,7 @@ func (c *Config) Validate() error {
 	}
 
 	// Validate Validation settings
-	if c.Validation.Dialect != "" && !keywords.IsValidDialect(c.Validation.Dialect) {
+	if _, err := keywords.ResolveDialect(c.Validation.Dialect); err != nil {
 		return fmt.Errorf("validation.dialect must be one of: %s; got %q",
 			strings.Join(keywords.DialectNames(), ", "), c.Validation.Dialect)
 	}

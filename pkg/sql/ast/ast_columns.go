@@ -97,6 +97,7 @@ func releaseColumnConstraint(c *ColumnConstraint, mode releaseMode) {
 	releaseExpression(c.Default, mode)
 	releaseExpression(c.Check, mode)
 	releaseExpression(c.Expr, mode)
+	c.Tail.release(mode)
 	*c = ColumnConstraint{}
 }
 
@@ -109,6 +110,16 @@ func releaseTableConstraint(t *TableConstraint, mode releaseMode) {
 		releaseExpression(t.Exprs[i], mode)
 		t.Exprs[i] = nil
 	}
+	if t.Exclude != nil {
+		for i := range t.Exclude.Elems {
+			releaseExpression(t.Exclude.Elems[i].Expr, mode)
+		}
+		releaseExpression(t.Exclude.Where, mode)
+	}
+	if t.DefaultFor != nil {
+		releaseExpression(t.DefaultFor.Default, mode)
+	}
+	t.Tail.release(mode)
 	cols := t.Columns[:0]
 	*t = TableConstraint{Columns: cols}
 }
@@ -247,7 +258,7 @@ func qualifiedNameTextIsPlain(s string) bool {
 // keySuffixIsPlain reports whether s is a key part suffix: an optional
 // "(length)" followed by an optional ASC or DESC.
 func keySuffixIsPlain(s string) bool {
-	if s == "" {
+	if s == "" || s == "WITHOUT OVERLAPS" {
 		return true
 	}
 	rest := s
@@ -297,7 +308,7 @@ func IsColumnConstraintKind(s string) bool {
 func IsTableConstraintKind(s string) bool {
 	switch s {
 	case "PRIMARY KEY", "UNIQUE", "FOREIGN KEY", "CHECK", "ASSUME", "KEY", "INDEX",
-		"FULLTEXT", "SPATIAL", "LIKE", "PROJECTION":
+		"FULLTEXT", "SPATIAL", "LIKE", "PROJECTION", "EXCLUDE", "DEFAULT":
 		return true
 	}
 	return false

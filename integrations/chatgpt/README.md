@@ -21,7 +21,7 @@ Technical details (metadata keys, resource URI, result shapes) are in
 2. Back in **Settings → Apps & Connectors**, choose **Create**.
 3. Fill in the form:
    - **Name:** `GoSQLX`
-   - **Description:** `Parse, validate, format, lint and security-scan SQL across 8 dialects. Read-only; never runs queries.`
+   - **Description:** `Parse, validate, format, lint and security-scan SQL across 11 dialects. Read-only; never runs queries.`
    - **MCP server URL:** `https://mcp.gosqlx.dev/mcp`
    - **Authentication:** `No authentication`
 4. Tick the trust checkbox and click **Create**. The seven tools are listed.

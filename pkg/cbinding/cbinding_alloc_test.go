@@ -17,6 +17,7 @@
 package main
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -71,6 +72,12 @@ func parseResultWithoutRelease(sql string) ParseResult {
 }
 
 func TestCBindingAllocASTRelease(t *testing.T) {
+	// Drop ASTs left by earlier tests before warming the single-tree reuse
+	// path. Extra trees can also serve the unreleased run, and AllocsPerRun
+	// rounds its average down. Two collections clear both sync.Pool caches.
+	runtime.GC()
+	runtime.GC()
+
 	sql := benchQueries[1].sql
 	for range 20 {
 		allocationParseSink = parseResultFor(sql, "")

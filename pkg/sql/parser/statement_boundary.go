@@ -234,10 +234,42 @@ func (p *Parser) isTableVariableAt(i int) bool {
 // target: a possibly qualified name, or in SQL Server a table variable
 // (FROM @t, INSERT INTO @t, UPDATE @t, MERGE @t).
 func (p *Parser) parseTableNameQuoted() (string, ast.NameQuote, error) {
+	return p.parseTableNameRules(false)
+}
+
+// parseTargetTableNameQuoted is parseTableNameQuoted for the table an
+// INSERT writes (see parseQualifiedNameRules).
+func (p *Parser) parseTargetTableNameQuoted() (string, ast.NameQuote, error) {
+	return p.parseTableNameRules(true)
+}
+
+func (p *Parser) parseTableNameRules(target bool) (string, ast.NameQuote, error) {
 	if p.isType(models.TokenTypePlaceholder) && p.isTableVariableAt(p.currentPos) {
 		name := p.currentToken.Token.Value
 		p.advance()
 		return name, 0, nil
 	}
-	return p.parseQualifiedNameWithTableRules(true)
+	// ClickHouse query parameter as a table name: FROM {t:Identifier}.
+	if p.isType(models.TokenTypePlaceholder) && p.IsClickHouse() {
+		if v := p.currentToken.Token.Value; len(v) > 4 && v[0] == '{' && ast.IsQueryParameterName(v) {
+			p.advance()
+			// {db:Identifier}.{t:Identifier} and {db:Identifier}.t.
+			for p.isType(models.TokenTypePeriod) {
+				next := p.peekToken()
+				part := next.Token.Value
+				if next.Token.Type == models.TokenTypePlaceholder {
+					if len(part) < 5 || part[0] != '{' || !ast.IsQueryParameterName(part) {
+						break
+					}
+				} else if next.Token.Type != models.TokenTypeIdentifier {
+					break
+				}
+				v += "." + part
+				p.advance()
+				p.advance()
+			}
+			return v, 0, nil
+		}
+	}
+	return p.parseQualifiedNameRules(true, target)
 }

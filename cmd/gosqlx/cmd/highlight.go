@@ -17,6 +17,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -179,6 +180,10 @@ func readHighlightInput(args []string) (*InputResult, error) {
 	}
 
 	input, err := GetInputSource(args[0])
+	if errors.Is(err, ErrEmptyFile) {
+		// An empty file is empty input, as zero-byte stdin: nothing to highlight.
+		return &InputResult{Type: InputTypeFile, Content: nil, Source: args[0]}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to read input: %w", err)
 	}
@@ -187,7 +192,7 @@ func readHighlightInput(args []string) (*InputResult, error) {
 
 // renderHighlight highlights sql and renders it in cfg.format. tty reports
 // whether the output is an interactive terminal; getenv supplies NO_COLOR and
-// COLORTERM. The result always ends with a newline.
+// COLORTERM. A non-empty result always ends with a newline.
 func renderHighlight(sql string, input *InputResult, cfg highlightConfig, tty bool, getenv func(string) string) ([]byte, error) {
 	var opts []highlight.Option
 	if cfg.dialect != "" {
@@ -218,7 +223,8 @@ func renderHighlight(sql string, input *InputResult, cfg highlightConfig, tty bo
 		return nil, fmt.Errorf("invalid format %q", cfg.format)
 	}
 
-	if !bytes.HasSuffix(buf.Bytes(), []byte("\n")) {
+	// Empty input renders as nothing, not as a blank line (as format does).
+	if buf.Len() > 0 && !bytes.HasSuffix(buf.Bytes(), []byte("\n")) {
 		buf.WriteByte('\n')
 	}
 	return buf.Bytes(), nil
@@ -346,7 +352,7 @@ func init() {
 
 	highlightCmd.Flags().StringVarP(&highlightOutputFormat, "format", "f", highlightFormatANSI, "output format: ansi, html, json, css")
 	highlightCmd.Flags().StringVar(&highlightTheme, "theme", "dark", "color theme: "+strings.Join(highlight.ThemeNames(), ", "))
-	highlightCmd.Flags().StringVar(&highlightDialect, "dialect", "", "SQL dialect: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse (default: generic keyword set)")
+	highlightCmd.Flags().StringVar(&highlightDialect, "dialect", "", dialectFlagUsage("default: generic keyword set"))
 	highlightCmd.Flags().StringVar(&highlightColor, "color", highlightColorAuto, "ANSI coloring: auto, always, never (ansi format only)")
 	highlightCmd.Flags().BoolVar(&highlightStandalone, "standalone", false, "emit a complete HTML document with an inline stylesheet (html format only)")
 }

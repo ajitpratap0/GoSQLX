@@ -126,6 +126,7 @@ func (p *Parser) resetDialectState() {
 	p.capabilitiesCache = dialect.Unknown.Capabilities()
 	p.capabilitiesSet = true
 	p.rawStringLiterals = false // Unknown.StringEscape() is StringEscapeStrict.
+	p.bigQueryStrings = false
 	p.refreshPipesMode()
 }
 
@@ -159,23 +160,30 @@ func (p *Parser) Reset() {
 		p.tokenBuf = p.tokenBuf[:0]
 	}
 	p.resetScratch()
+	if p.tsqlNest != nil {
+		p.tsqlNest.reset()
+	}
 	p.currentPos = 0
 	p.implicitEnd = 0
 	p.viewEnd, p.viewEndLine = 0, 0
 	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
+	p.hasLostDelimiter = false
+	p.stableNames = false
 	p.currentToken = &p.eof
 	p.depth = 0
 	p.ctx = nil
 	p.strict = false
 	p.pipesAsConcat = false
+	p.legacyShapes = false
 	p.dialect = ""
 	// INVARIANT: p.dialectTyped must always equal dialect.Parse(p.dialect).
 	// Reset clears both fields in lockstep; see WithDialect for the active path.
 	p.resetDialectState()
 	p.dmlReturning = false
 	p.inConnectBy = false
+	p.inInsertValues = false
 }
 
 // currentLocation returns the source location of the current token.
@@ -186,6 +194,28 @@ func (p *Parser) currentLocation() models.Location {
 		return p.tokens[p.currentPos].Start
 	}
 	return models.Location{}
+}
+
+// firstTokenLocation returns the position of the first positioned token, the
+// place input without a statement (a bare terminator) is reported.
+func firstTokenLocation(tokens []models.TokenWithSpan) (models.Location, bool) {
+	for i := range tokens {
+		if tokens[i].Start.Line > 0 {
+			return tokens[i].Start, true
+		}
+	}
+	return models.Location{}, false
+}
+
+// noStatementLocation is where input that holds no statement is reported when
+// only tokens are known (ParseFromModelTokens): its first token, or 1:1. The
+// text-based entry points use sqlText.noStatementsError, which falls back to
+// the end of the input.
+func (p *Parser) noStatementLocation() models.Location {
+	if loc, ok := firstTokenLocation(p.tokens); ok {
+		return loc
+	}
+	return models.Location{Line: 1, Column: 1}
 }
 
 // MaxRecursionDepth defines the maximum allowed recursion depth for parsing operations.
@@ -272,12 +302,30 @@ func WithStrictMode() ParserOption {
 // and Parser.Capabilities() remain O(1) for the parser's lifetime.
 func WithDialect(newDialect string) ParserOption {
 	return func(p *Parser) {
-		p.dialect = newDialect
 		p.dialectTyped = dialect.Parse(newDialect)
+		// Aliases and other casings (pg, MSSQL) resolve to the canonical
+		// name, as keywords.ResolveDialect does; an unknown name is kept.
+		p.dialect = newDialect
+		if p.dialectTyped != dialect.Unknown {
+			p.dialect = p.dialectTyped.String()
+		}
 		p.capabilitiesCache = p.dialectTyped.Capabilities()
 		p.capabilitiesSet = true
 		p.rawStringLiterals = p.dialectTyped.StringEscape() == dialect.StringEscapeNone
+		p.bigQueryStrings = p.dialectTyped == dialect.BigQuery
 		p.refreshPipesMode()
+	}
+}
+
+// WithStableNameMarks makes the parser record how names were delimited with
+// the rules of the releases before the formatter learned the engines' own
+// reserved words: no delimiters kept for engine-reserved words, no bare mark
+// on keyword aliases, no quotes on a lone double-quoted value, no whole-path
+// BigQuery names. Normalize and Fingerprint use it, because stored
+// fingerprints must stay byte-identical; do not use it for formatting.
+func WithStableNameMarks() ParserOption {
+	return func(p *Parser) {
+		p.stableNames = true
 	}
 }
 
@@ -295,6 +343,20 @@ func WithPipesAsConcat() ParserOption {
 		p.pipesAsConcat = true
 		p.refreshPipesMode()
 	}
+}
+
+// WithLegacyExpressionShapes makes the parser build the expression trees that
+// releases before v1.19 built for a few inputs whose tree was wrong: a '::'
+// cast after a JSON or containment operator wraps the whole operation
+// (a @> b::t is CAST(a @> b AS t)), a '::' cast after a prefix sign wraps
+// the signed operand (-a::int is CAST(-a AS int)), and VALUES inside IN (...)
+// or a quantified comparison is read as a function call.
+//
+// It exists only so the legacy fingerprint (fingerprint.ModeLegacy), whose
+// stored values must not change, keeps its normal forms. New code should not
+// use it: the default trees match PostgreSQL's grammar.
+func WithLegacyExpressionShapes() ParserOption {
+	return func(p *Parser) { p.legacyShapes = true }
 }
 
 // Dialect returns the SQL dialect configured for this parser.
@@ -319,13 +381,7 @@ func (p *Parser) Dialect() string {
 // For dialect-aware parsing or strict mode, use NewParser with options, or call
 // ApplyOptions on a pooled instance before parsing.
 type Parser struct {
-	// pooledDraws counts the nodes this parse drew from the ast pools
-	// (ast.Get*/ast.New* other than NewAST). The parser reports it to
-	// ast.ReleaseAST through astrelease.MarkParserBuilt: a tree with no
-	// pooled draws is released in O(1). Every such draw site must call
-	// notePooledDraw (TestReleaseDrawnPolicy_ParserCountsDraws enforces it).
-	pooledDraws int
-	tokens      []models.TokenWithSpan
+	tokens []models.TokenWithSpan
 	// tokenBuf is parser-owned scratch holding the preprocessed token stream
 	// (see preprocess). It is reused across parses and never exposed to
 	// callers. INVARIANT: tokenBuf[len:cap] is always zeroed.
@@ -339,7 +395,6 @@ type Parser struct {
 	currentToken *models.TokenWithSpan
 	depth        int             // Current recursion depth
 	ctx          context.Context // Optional context for cancellation support
-	strict       bool            // Strict mode rejects empty statements
 	// dialect holds the SQL dialect for dialect-aware parsing as a raw
 	// string (default: "" which the string-returning Dialect() method
 	// reports as "postgresql" for v1.x backward compatibility).
@@ -371,11 +426,16 @@ type Parser struct {
 	// UPDATE ... FROM list, where an unquoted RETURNING starts the RETURNING
 	// clause and must not be taken as an implicit alias (#610).
 	dmlReturning bool
+	// inInsertValues is true while parsing the rows of INSERT ... VALUES,
+	// the one place ClickHouse accepts a map literal {'k': v}.
+	inInsertValues bool
 	// inConnectBy is true while parsing a CONNECT BY condition, where PRIOR
 	// is a prefix operator binding to its operand (#783).
 	inConnectBy bool
 	// pipesAsConcat is the PIPES_AS_CONCAT opt-in set by WithPipesAsConcat.
 	pipesAsConcat bool
+	// legacyShapes is the opt-in set by WithLegacyExpressionShapes.
+	legacyShapes bool
 	// pipesAsOr is true when || is logical OR: the dialect has
 	// Capabilities.PipesAsLogicalOr (MySQL, MariaDB) and pipesAsConcat is
 	// unset. Derived by refreshPipesMode; never set it directly.
@@ -383,6 +443,38 @@ type Parser struct {
 	// rawStringLiterals caches the dialect's string escape mode for each
 	// literal, avoiding repeated dialect dispatch on the expression path.
 	rawStringLiterals bool
+	// bigQueryStrings is set for the BigQuery dialect, whose string literals
+	// are written back with \' for a quote.
+	bigQueryStrings bool
+	strict          bool // Strict mode rejects empty statements
+	// freeFormType is set by parseColumnType when a SQLite type used free-form
+	// type words (a INTEGER name TEXT).
+	freeFormType bool
+	// typeNameKeyword is set by parseDataTypeHint when the type name it parsed
+	// was a built-in data type keyword.
+	typeNameKeyword  bool
+	hasLostDelimiter bool
+	// stableNames selects the name-mark rules fingerprints were stored with
+	// (see WithStableNameMarks).
+	stableNames bool
+	// The flags above are grouped after capabilitiesCache (a struct of
+	// bools) so they share its last word: Parser stays in the 352-byte size
+	// class that NewParser allocates.
+	// lostDelimiter is the first position noted by noteLostDelimiter for the
+	// tree being built; the tree takes it over when parsing ends.
+	lostDelimiter models.Location
+	// pooledDraws counts the nodes this parse drew from the ast pools
+	// (ast.Get*/ast.New* other than NewAST). The parser reports it to
+	// ast.ReleaseAST through astrelease.MarkParserBuilt: a tree with no
+	// pooled draws is released in O(1). Every such draw site must call
+	// notePooledDraw (TestReleaseDrawnPolicy_ParserCountsDraws enforces it).
+	// It is an int32 paired with openBlockWork to keep Parser small.
+	pooledDraws int32
+	// openBlockWork counts the tokens that block-tracking statement scans
+	// examined before running into the end of the input inside an unclosed
+	// block. It bounds that wasted work (see utilityStatementEnd); it
+	// saturates at math.MaxInt32.
+	openBlockWork int32
 	// implicitEnd is one more than the token index at which a T-SQL utility
 	// statement ended without a ';' because the next statement began there
 	// (0: none). See utility_implicit_end.go.
@@ -394,10 +486,11 @@ type Parser struct {
 	// tsqlUnbalanced is the last error raised for an unbalanced T-SQL block
 	// (a missing or unmatched END). Block fallback never swallows it.
 	tsqlUnbalanced error
-	// openBlockWork counts the tokens that block-tracking statement scans
-	// examined before running into the end of the input inside an unclosed
-	// block. It bounds that wasted work (see utilityStatementEnd).
-	openBlockWork int
+	// tsqlNest is scratch shared by the typed T-SQL containers of one
+	// outermost block, so nesting costs time linear in the block's length
+	// (see tsqlNestState). It is allocated on first use and kept with the
+	// pooled parser, so parsers that never meet a T-SQL block stay small.
+	tsqlNest *tsqlNestState
 	// eof is this parser's end-of-input sentinel: always the zero token. It is
 	// per parser, not a package variable, so a stray write can neither race
 	// across goroutines nor leak into other parsers. Every parse entry point,
@@ -463,6 +556,7 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
+	p.hasLostDelimiter = false
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {
@@ -509,14 +603,17 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 		if err := p.checkStrictEmpty(); err != nil {
 			return nil, err
 		}
-		return nil, goerrors.IncompleteStatementError(models.Location{}, "")
+		return nil, goerrors.IncompleteStatementError(p.noStatementLocation(), "")
 	}
 
 	if result.ExecuteSlash != nil {
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
 	}
-	astrelease.MarkParserBuilt(result, p.pooledDraws)
+	if p.hasLostDelimiter {
+		result.NoteLostNameDelimiter(p.lostDelimiter)
+	}
+	astrelease.MarkParserBuilt(result, int(p.pooledDraws))
 	return result, nil
 }
 
@@ -702,6 +799,7 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
+	p.hasLostDelimiter = false
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {
@@ -758,7 +856,10 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
 	}
-	astrelease.MarkParserBuilt(result, p.pooledDraws)
+	if p.hasLostDelimiter {
+		result.NoteLostNameDelimiter(p.lostDelimiter)
+	}
+	astrelease.MarkParserBuilt(result, int(p.pooledDraws))
 	return result, nil
 }
 
@@ -875,7 +976,9 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ss, ok := stmt.(*ast.SelectStatement); ok && ss.Pos.IsZero() {
+		if ss, ok := stmt.(*ast.SelectStatement); ok {
+			// The statement starts at "(", not at the inner SELECT that
+			// parseSelectStatement positioned.
 			ss.Pos = stmtPos
 		}
 		return stmt, nil
@@ -886,7 +989,11 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 		if err != nil {
 			return nil, err
 		}
-		return p.parseSetOperationChain(v, false)
+		stmt, err := p.parseSetOperationChain(v, false)
+		if err != nil {
+			return nil, err
+		}
+		return stmt, p.attachValuesTail(v, stmt)
 	case models.TokenTypeInsert:
 		stmtPos := p.currentLocation()
 		p.advance()
@@ -970,13 +1077,28 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 			}
 			return stmt, nil
 		}
-		return p.parseDropStatement()
+		stmt, err := p.parseDropStatement()
+		if err != nil {
+			return nil, err
+		}
+		if ds, ok := stmt.(*ast.DropStatement); ok && ds.Pos.IsZero() {
+			ds.Pos = stmtPos
+		}
+		return stmt, nil
 	case models.TokenTypeRefresh:
 		p.advance()
 		return p.parseRefreshStatement()
 	case models.TokenTypeTruncate:
+		stmtPos := p.currentLocation()
 		p.advance()
-		return p.parseTruncateStatement()
+		ts, err := p.parseTruncateStatement()
+		if err != nil {
+			return nil, err
+		}
+		if ts.Pos.IsZero() {
+			ts.Pos = stmtPos
+		}
+		return ts, nil
 	case models.TokenTypeShow:
 		return p.parseShowOrUtility()
 	case models.TokenTypeDescribe, models.TokenTypeExplain, models.TokenTypeDesc:
@@ -1154,7 +1276,8 @@ func (p *Parser) isIdentifier() bool {
 // Handles all string token subtypes (single-quoted, dollar-quoted, etc.)
 func (p *Parser) isStringLiteral() bool {
 	switch p.currentToken.Token.Type {
-	case models.TokenTypeString, models.TokenTypeSingleQuotedString, models.TokenTypeDollarQuotedString:
+	case models.TokenTypeString, models.TokenTypeSingleQuotedString, models.TokenTypeDollarQuotedString,
+		models.TokenTypeTripleSingleQuotedString, models.TokenTypeTripleDoubleQuotedString:
 		return true
 	}
 	return false
@@ -1313,6 +1436,37 @@ func (p *Parser) parseTableReference() (*ast.TableReference, error) {
 // isNonReservedKeyword checks if current token is a non-reserved keyword
 // that can be used as a table or column name
 func (p *Parser) isNonReservedKeyword() bool {
+	return p.isNonReservedWord(true)
+}
+
+// isNonReservedAliasKeyword is isNonReservedKeyword without the DDL words
+// (TABLE, INDEX, PARTITION, ROWS, DEFAULT ...): those can follow a table
+// reference as syntax (FROM t PARTITION (p0)), so only the plain-name words
+// may serve as a table alias.
+func (p *Parser) isNonReservedAliasKeyword() bool {
+	return p.isNonReservedWord(false) && !p.isUnquotedWord("FINAL")
+}
+
+// isTableAliasToken reports whether the current token can name a table alias.
+func (p *Parser) isTableAliasToken() bool {
+	return p.isIdentifier() || p.isNonReservedAliasKeyword()
+}
+
+// isDialectUnreservedWord reports whether the current ROW, CURRENT or END
+// token is not reserved in the current dialect and so may name a table or
+// column. It ignores a following '(': a table name is followed by one in
+// INSERT INTO end (a) and CREATE TABLE end (a INT).
+func (p *Parser) isDialectUnreservedWord() bool {
+	switch p.currentToken.Token.Type {
+	case models.TokenTypeRow:
+		return p.isMariaDB()
+	case models.TokenTypeCurrent, models.TokenTypeEnd:
+		return p.isMySQLFamily()
+	}
+	return false
+}
+
+func (p *Parser) isNonReservedWord(withDDL bool) bool {
 	// These keywords can be used as table/column names in most SQL dialects.
 	// Use Type where possible, with value fallback for tokens that have
 	// the generic TokenTypeKeyword.
@@ -1333,7 +1487,12 @@ func (p *Parser) isNonReservedKeyword() bool {
 		// and SQL Server (bracket) dialects, and as plain column names in ClickHouse
 		// system tables (system.parts.partition, system.replicas.table,
 		// system.tables.rows, etc).
-		return true
+		return withDDL
+	case models.TokenTypeRow, models.TokenTypeCurrent, models.TokenTypeEnd:
+		// Not reserved in MySQL and MariaDB (ROW only in MariaDB; MySQL 8
+		// reserves it). Where an operand starts, ROW( is the row
+		// constructor and END( a call, so a word before '(' is no name.
+		return p.isDialectUnreservedWord() && !p.nextIsLParen()
 	case models.TokenTypeKeyword:
 		// Token may have generic Type; check value for specific keywords
 		switch strings.ToUpper(p.currentToken.Token.Value) {

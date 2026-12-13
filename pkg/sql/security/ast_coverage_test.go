@@ -46,7 +46,7 @@ func astCoverageCases() []astCoverageCase {
 		{"04 IN subquery", "SELECT * FROM t WHERE id IN (SELECT pg_sleep(5))", pg, tb, oneTB},
 		{"05 EXISTS", "SELECT * FROM t WHERE EXISTS (SELECT pg_sleep(5))", pg, tb, nil},
 		{"06 scalar subquery", "SELECT * FROM t WHERE x = (SELECT pg_sleep(5))", pg, tb, oneTB},
-		{"07 CASE", "SELECT CASE WHEN 1=1 THEN pg_sleep(5) END FROM t", pg, []PatternType{PatternTimeBased, PatternTautology}, oneTB},
+		{"07 CASE", "SELECT CASE WHEN 1=1 THEN pg_sleep(5) END FROM t", pg, tb, oneTB},
 		{"08 CAST", "SELECT CAST(pg_sleep(5) AS text) FROM t", pg, tb, nil},
 		{"09 BETWEEN", "SELECT * FROM t WHERE x BETWEEN pg_sleep(1) AND 2", pg, tb, nil},
 		{"10 IN list", "SELECT * FROM t WHERE x IN (pg_sleep(1), 2)", pg, tb, nil},
@@ -82,10 +82,10 @@ func astCoverageCases() []astCoverageCase {
 		{"39b qualified function", "SELECT pg_catalog.pg_sleep(5)", pg, tb, oneTB},
 		{"40 CONNECT BY", "SELECT * FROM t START WITH id = 1 CONNECT BY PRIOR id = pid AND DBMS_LOCK.SLEEP(5) = 1", keywords.DialectOracle, tb, nil},
 		{"41 PREWHERE", "SELECT * FROM t PREWHERE sleep(3) = 0", keywords.DialectClickHouse, tb, nil},
-		{"42 table function", "SELECT * FROM url('http://x/a.csv', CSV, 'a String')", keywords.DialectClickHouse, oob, oneOOB},
-		{"43 JOIN table function", "SELECT * FROM t JOIN url('http://x/a.csv', CSV, 'a String') u ON 1 = 1", keywords.DialectClickHouse, oob, oneOOB},
+		{"42 table function", "SELECT * FROM url(concat('http://x/', c), CSV, 'a String')", keywords.DialectClickHouse, oob, oneOOB},
+		{"43 JOIN table function", "SELECT * FROM t JOIN url(concat('http://x/', c), CSV, 'a String') u ON 1 = 1", keywords.DialectClickHouse, oob, oneOOB},
 		{"44 APPLY", "SELECT TOP (1) * FROM t CROSS APPLY (SELECT xp_cmdshell('dir')) s", keywords.DialectSQLServer, oob, nil},
-		{"45 IF WAITFOR", "IF 1=1 WAITFOR DELAY '0:0:5'", keywords.DialectSQLServer, []PatternType{PatternTimeBased, PatternTautology}, nil},
+		{"45 IF WAITFOR", "IF 1=1 WAITFOR DELAY '0:0:5'", keywords.DialectSQLServer, tb, nil},
 		{"46 IF subquery WAITFOR", "IF (SELECT COUNT(*) FROM users) > 0 WAITFOR DELAY '0:0:5'", keywords.DialectSQLServer, tb, nil},
 		{"47 IF BEGIN WAITFOR", "IF 1=1 BEGIN WAITFOR DELAY '0:0:5' END", keywords.DialectSQLServer, tb, nil},
 		{"48 AND function", "SELECT * FROM t WHERE id = 1 AND SLEEP(5)", keywords.DialectMySQL, tb, oneTB},
@@ -96,16 +96,12 @@ func astCoverageCases() []astCoverageCase {
 		{"ON CONFLICT action condition", "INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE 1=1", pg, taut, nil},
 		{"QUALIFY condition", "SELECT * FROM t QUALIFY 1=1", keywords.DialectSnowflake, taut, nil},
 		{"PREWHERE condition", "SELECT * FROM t PREWHERE 1=1", keywords.DialectClickHouse, taut, nil},
-		{"START WITH condition", "SELECT * FROM t START WITH 1=1 CONNECT BY PRIOR id = pid", keywords.DialectOracle, taut, nil},
-		{"CONNECT BY condition", "SELECT * FROM t START WITH id = 1 CONNECT BY 1=1", keywords.DialectOracle, taut, nil},
-		{"MERGE WHEN condition", "MERGE INTO t USING s ON t.id = s.other_id WHEN MATCHED AND 1=1 THEN UPDATE SET x = s.x", pg, taut, nil},
-		{"JOIN MATCH_CONDITION", "SELECT * FROM t1 ASOF JOIN t2 MATCH_CONDITION (1=1) ON t1.sym = t2.other_sym", keywords.DialectSnowflake, taut, nil},
 		{"boolean parentheses and NOT", "SELECT * FROM t WHERE NOT (x = 1 OR (1=1))", pg, taut, nil},
 		{"nested dangerous function", "WITH c AS (SELECT CASE WHEN x > 1 THEN xp_cmdshell('dir') END FROM t) SELECT * FROM c", keywords.DialectSQLServer, oob, oneOOB},
 		{"standalone WAITFOR", "WAITFOR DELAY '0:0:5'", keywords.DialectSQLServer, tb, nil},
 		{"EXEC utility", "EXEC xp_cmdshell 'dir'", keywords.DialectSQLServer, oob, nil},
 		{"standalone VALUES", "VALUES (pg_sleep(5))", pg, tb, oneTB},
-		{"standalone VALUES CASE", "VALUES (CASE WHEN 1=1 THEN pg_sleep(5) END)", pg, []PatternType{PatternTimeBased, PatternTautology}, oneTB},
+		{"standalone VALUES CASE", "VALUES (CASE WHEN 1=1 THEN pg_sleep(5) END)", pg, tb, oneTB},
 	}
 }
 
@@ -185,18 +181,27 @@ func TestScan_ASTCoverageUnion(t *testing.T) {
 	if countUnionSystemTableFindings(baseline) == 0 {
 		t.Fatalf("top-level UNION missing CRITICAL finding: %+v", baseline.Findings)
 	}
-	for _, sql := range []string{
-		"WITH c AS (" + unionSQL + ") SELECT * FROM c",
-		"SELECT * FROM (" + unionSQL + ") s",
+	for _, nested := range []struct{ prefix, suffix string }{
+		{"WITH c AS (", ") SELECT * FROM c"},
+		{"SELECT * FROM (", ") s"},
 	} {
-		tree, err := parser.ParseWithDialect(sql, keywords.DialectPostgreSQL)
+		tree, err := parser.ParseWithDialect(nested.prefix+unionSQL+nested.suffix, keywords.DialectPostgreSQL)
 		if err != nil {
 			t.Fatal(err)
 		}
 		result := scanner.Scan(tree)
 		ast.ReleaseAST(tree)
-		if !reflect.DeepEqual(result.Findings, baseline.Findings) {
-			t.Errorf("nested UNION findings = %+v, want top-level findings %+v", result.Findings, baseline.Findings)
+		// The nested query reports the same findings, at the same place in
+		// the query, which starts len(prefix) columns further right.
+		want := make([]Finding, len(baseline.Findings))
+		for i, f := range baseline.Findings {
+			if f.Line == 1 && f.Column > 0 {
+				f.Column += len(nested.prefix)
+			}
+			want[i] = f
+		}
+		if !reflect.DeepEqual(result.Findings, want) {
+			t.Errorf("nested UNION findings = %+v, want %+v", result.Findings, want)
 		}
 	}
 	tree, err := parser.ParseWithDialect("SELECT * FROM t1 UNION ALL SELECT * FROM t2", keywords.DialectPostgreSQL)

@@ -30,13 +30,19 @@ var transpileCmd = &cobra.Command{
 	Short: "Convert SQL from one dialect to another",
 	Long: `Transpile SQL between dialects.
 
-Source and target dialects:
-  mysql, postgresql (postgres), sqlite, sqlserver (mssql), oracle,
-  snowflake, clickhouse, mariadb
+Source and target dialects (case-insensitive):
+  generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake,
+  bigquery, redshift, clickhouse
+Aliases: ansi, bq, ch, mssql, pg, pl/sql, plsql, postgres, sql-server,
+  sql_server, sqlite3, standard, tsql
 
 Any source/target combination is accepted. Dialect-specific rewrites cover a
-subset of SQL features; other syntax is parsed and reformatted. Conversion
-errors are returned for constructs known to be unsafe for the target dialect.
+subset of SQL features, so coverage is best-effort. A construct that the tool
+knows is translated correctly or the command exits 1 with an error that names
+it (for example ClickHouse FINAL, MySQL ON DUPLICATE KEY UPDATE, Oracle ROWNUM
+or (+) for another target). The output is also re-parsed with the target
+dialect's parser, and SQL it rejects is an error, never printed. A function
+that is in no table passes through unchecked, so review the output.
 
 SQL can be provided as a positional argument or piped via stdin.
 
@@ -88,35 +94,21 @@ Examples:
 }
 
 func init() {
-	// The transpile dialect list is deliberately separate from
-	// keywords.DialectNames(): it names the dialects parseDialectFlag maps for
-	// gosqlx.Transpile (and accepts the postgres/mssql aliases).
-	transpileCmd.Flags().String("from", "mysql", "Source dialect (mysql, postgres, sqlite, sqlserver, oracle, snowflake, clickhouse, mariadb)")
-	transpileCmd.Flags().String("to", "postgres", "Target dialect (mysql, postgres, sqlite, sqlserver, oracle, snowflake, clickhouse, mariadb)")
+	transpileCmd.Flags().String("from", "mysql", "Source dialect: "+validDialectsText()+"; aliases: "+dialectAliasText())
+	transpileCmd.Flags().String("to", "postgres", "Target dialect: "+validDialectsText()+"; aliases: "+dialectAliasText())
 	rootCmd.AddCommand(transpileCmd)
 }
 
-// parseDialectFlag converts a dialect name string to a keywords.SQLDialect value.
+// parseDialectFlag converts a dialect name string to a keywords.SQLDialect
+// value with keywords.ResolveDialect, so transpile accepts every dialect and
+// alias the other commands do, in any casing.
 func parseDialectFlag(s string) (keywords.SQLDialect, error) {
-	switch canonicalDialect(strings.ToLower(s)) {
-	case "mysql":
-		return keywords.DialectMySQL, nil
-	case "postgresql":
-		return keywords.DialectPostgreSQL, nil
-	case "sqlite":
-		return keywords.DialectSQLite, nil
-	case "sqlserver":
-		return keywords.DialectSQLServer, nil
-	case "oracle":
-		return keywords.DialectOracle, nil
-	case "snowflake":
-		return keywords.DialectSnowflake, nil
-	case "clickhouse":
-		return keywords.DialectClickHouse, nil
-	case "mariadb":
-		return keywords.DialectMariaDB, nil
-	default:
-		return keywords.DialectGeneric, fmt.Errorf(
-			"unknown dialect %q; valid: mysql, postgres, sqlite, sqlserver, oracle, snowflake, clickhouse, mariadb", s)
+	d, err := keywords.ResolveDialect(s)
+	if err != nil {
+		return keywords.DialectGeneric, err
 	}
+	if d == "" {
+		return keywords.DialectGeneric, &keywords.UnknownDialectError{Name: s}
+	}
+	return d, nil
 }

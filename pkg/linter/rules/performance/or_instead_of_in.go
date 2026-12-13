@@ -74,7 +74,7 @@ func (v *orInsteadOfInVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 				RuleName:   v.rule.Name(),
 				Severity:   v.rule.Severity(),
 				Message:    "Multiple OR conditions on column '" + first + "' can be replaced with IN (...)",
-				Location:   binExpr.Pos,
+				Location:   linter.FirstLocation(binExpr.Pos),
 				Suggestion: "Replace: " + first + " = a OR " + first + " = b ... with: " + first + " IN (a, b, ...)",
 			})
 		}

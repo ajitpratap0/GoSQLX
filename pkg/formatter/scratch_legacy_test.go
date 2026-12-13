@@ -40,6 +40,7 @@ func LegacyFormatForScratchTest(sql string, opts Options) (string, error) {
 
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	tkz.KeepExecutableComments(true)
 	if useDialect {
 		tkz.SetDialect(dialect)
 	}

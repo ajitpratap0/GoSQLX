@@ -166,14 +166,14 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	// Similarly, START followed by WITH is a hierarchical query seed, not an alias.
 	// Don't consume PIVOT/UNPIVOT as a table alias — they are contextual
 	// keywords in SQL Server/Oracle and must reach the pivot-clause parser below.
-	if (p.isIdentifier() || p.isType(models.TokenTypeAs)) && !p.isMariaDBClauseStart() && !p.isPivotKeyword() && !p.isUnpivotKeyword() && !p.isQualifyKeyword() && !p.isMinusSetOp() && !p.isSnowflakeTimeTravelStart() && !p.isSampleKeyword() && !p.isMatchRecognizeKeyword() && !p.isWindowClauseKeyword() && !p.isSettingsKeyword() && !p.isDMLReturningKeyword() && !p.isSelectExtClauseStart() && !p.isTableModifierAfterAliasStart() && !p.isTSQLStatementStart() {
+	if (p.isTableAliasToken() || p.isType(models.TokenTypeAs)) && !p.isMariaDBClauseStart() && !p.isPivotKeyword() && !p.isUnpivotKeyword() && !p.isQualifyKeyword() && !p.isMinusSetOp() && !p.isSnowflakeTimeTravelStart() && !p.isSampleKeyword() && !p.isMatchRecognizeKeyword() && !p.isWindowClauseKeyword() && !p.isSettingsKeyword() && !p.isDMLReturningKeyword() && !p.isSelectExtClauseStart() && !p.isTableModifierAfterAliasStart() && !p.isTSQLStatementStart() {
 		if p.isType(models.TokenTypeAs) {
 			p.advance() // Consume AS
-			if !p.isIdentifier() || p.isReservedTopName() {
+			if !p.isTableAliasToken() || p.isReservedTopName() {
 				return tableRef, p.expectedError("alias after AS")
 			}
 		}
-		if p.isIdentifier() && !p.isReservedTopName() {
+		if p.isTableAliasToken() && !p.isReservedTopName() {
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -227,6 +227,10 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			return tableRef, err
 		}
 		tableRef.MatchRecognize = mr
+		// An alias already read for the table is the clause's source alias,
+		// as for PIVOT: t x MATCH_RECOGNIZE (...) mr.
+		mr.SourceAlias, tableRef.Alias = tableRef.Alias, ""
+		mr.SourceAliasQuote, tableRef.AliasQuote = tableRef.AliasQuote, 0
 		// Optional alias after MATCH_RECOGNIZE (...)
 		if p.isType(models.TokenTypeAs) {
 			p.advance()
@@ -359,14 +363,14 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 	// Similarly, START followed by WITH is a hierarchical query seed, not an alias.
 	// Don't consume PIVOT/UNPIVOT as a table alias — they are contextual
 	// keywords in SQL Server/Oracle and must reach the pivot-clause parser below.
-	if (p.isIdentifier() || p.isType(models.TokenTypeAs)) && !p.isMariaDBClauseStart() && !p.isPivotKeyword() && !p.isUnpivotKeyword() && !p.isQualifyKeyword() && !p.isMinusSetOp() && !p.isSnowflakeTimeTravelStart() && !p.isSampleKeyword() && !p.isMatchRecognizeKeyword() && !p.isWindowClauseKeyword() && !p.isSettingsKeyword() && !p.isDMLReturningKeyword() && !p.isSelectExtClauseStart() && !p.isTableModifierAfterAliasStart() && !p.isTSQLStatementStart() {
+	if (p.isTableAliasToken() || p.isType(models.TokenTypeAs)) && !p.isMariaDBClauseStart() && !p.isPivotKeyword() && !p.isUnpivotKeyword() && !p.isQualifyKeyword() && !p.isMinusSetOp() && !p.isSnowflakeTimeTravelStart() && !p.isSampleKeyword() && !p.isMatchRecognizeKeyword() && !p.isWindowClauseKeyword() && !p.isSettingsKeyword() && !p.isDMLReturningKeyword() && !p.isSelectExtClauseStart() && !p.isTableModifierAfterAliasStart() && !p.isTSQLStatementStart() {
 		if p.isType(models.TokenTypeAs) {
 			p.advance()
-			if !p.isIdentifier() || p.isReservedTopName() {
+			if !p.isTableAliasToken() || p.isReservedTopName() {
 				return ref, p.expectedError("alias after AS")
 			}
 		}
-		if p.isIdentifier() && !p.isReservedTopName() {
+		if p.isTableAliasToken() && !p.isReservedTopName() {
 			ref.Alias = p.currentToken.Token.Value
 			ref.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -424,6 +428,9 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	}
 	call, err := p.parseFunctionCall(ref.Name)
 	if err != nil {
+		return err
+	}
+	if err := p.checkBigQueryUnnest(call); err != nil {
 		return err
 	}
 	call.NameQuote = ref.NameQuote

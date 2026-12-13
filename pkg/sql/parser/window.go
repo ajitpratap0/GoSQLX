@@ -41,16 +41,26 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	var distinctPos models.Location
 
 	// Check for DISTINCT keyword
+	var allQuantifier bool
 	if p.isType(models.TokenTypeDistinct) {
 		distinct = true
 		distinctPos = p.currentLocation()
+		p.advance()
+	} else if p.isType(models.TokenTypeAll) && p.peekToken().Token.Type != models.TokenTypeRParen &&
+		p.peekToken().Token.Type != models.TokenTypeComma && !p.IsSnowflake() && !p.IsBigQuery() && !p.IsRedshift() {
+		// COUNT(ALL x): the ALL set quantifier, the default, written out.
+		// Live PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite and
+		// ClickHouse accept it. Snowflake, BigQuery and Redshift were not
+		// checked against an engine or their documentation, so they keep
+		// rejecting it as main did.
+		allQuantifier = true
 		p.advance()
 	}
 
 	// Parse arguments if not empty
 	var separator *ast.LiteralValue
 	var funcCall *ast.FunctionCall
-	if form := specialFormOf(funcName); form != formNone && !p.isType(models.TokenTypeRParen) {
+	if form := p.specialFormFor(funcName); form != formNone && !p.isType(models.TokenTypeRParen) {
 		// Keyword-introduced arguments: SUBSTRING(s FROM 1 FOR 2), TRIM(BOTH ' ' FROM s), ...
 		args, err := p.parseSpecialFormArgs(form)
 		if err != nil {
@@ -106,6 +116,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 
 			var arg ast.Expression
 			var err error
+			pushed := false
 			if quirky && p.isBareSubqueryArg(funcName) {
 				// Oracle CURSOR(SELECT ...) / MULTISET(SELECT ...): the query is
 				// the argument, with no parentheses of its own.
@@ -122,7 +133,13 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				p.exprDrop(argBase)
 				return nil, p.expectedError(")")
 			}
-			if quirky && p.isJSONObjectFunc(funcName) {
+			if quirky && len(p.exprScratch) > argBase && equalsUpper(funcName, "JSON_TRANSFORM") && p.jsonTailAllowed(funcName) && p.isJSONTransformOp() {
+				if arg, err = p.pushJSONTransformOp(); err != nil {
+					p.exprDrop(argBase)
+					return nil, err
+				}
+				pushed = true
+			} else if quirky && p.isJSONObjectFunc(funcName) {
 				if arg, err = p.parseJSONObjectArg(); err != nil {
 					p.exprDrop(argBase)
 					return nil, err
@@ -141,8 +158,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				p.exprDrop(argBase)
 				return nil, err
 			}
-			if quirky && p.isType(models.TokenTypeAs) && isXMLNamedArgFunc(funcName) {
-				// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name)
+			if quirky && p.isType(models.TokenTypeAs) && (isXMLNamedArgFunc(funcName) || p.isBigQueryStruct(funcName)) {
+				// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name) /
+				// BigQuery STRUCT(1 AS a)
 				p.advance() // Consume AS
 				if !p.isAliasAfterAS() {
 					p.exprDrop(argBase)
@@ -151,7 +169,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				arg = &ast.AliasedExpression{Expr: arg, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote()}
 				p.advance()
 			}
-			p.exprPushOutOfLine(arg)
+			if !pushed {
+				p.exprPushOutOfLine(arg)
+			}
 
 			// Check for comma or end of arguments
 			if p.isType(models.TokenTypeComma) {
@@ -160,6 +180,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				break
 			} else if p.isWord("SEPARATOR") {
 				// MySQL GROUP_CONCAT SEPARATOR clause; parsed below.
+				break
+			} else if p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
+				// JSON_VALUE(doc, path RETURNING type ...); parsed below.
 				break
 			} else if quirky && p.isClauseArgument(funcName) {
 				// JSON_TABLE(doc, path COLUMNS (...)), XMLTABLE(xpath PASSING x
@@ -234,9 +257,24 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				break
 			} else if p.isWord("SEPARATOR") {
 				break // Let SEPARATOR be handled below
+			} else if p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
+				break // Let the JSON clauses be handled below
 			} else {
 				return nil, p.expectedError(", or )")
 			}
+		}
+	}
+
+	// JSON function clauses after the arguments: RETURNING type, WRAPPER,
+	// ON EMPTY / ON ERROR handlers, PRETTY. Ordinary calls end here at ')'.
+	// The clauses go straight into the call's extras, so no slice of them
+	// stays live in this frame (every nested call repeats it).
+	if !p.isType(models.TokenTypeRParen) && p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
+		if funcCall == nil {
+			funcCall = &ast.FunctionCall{Arguments: arguments}
+		}
+		if err := p.parseJSONTailInto(funcCall); err != nil {
+			return nil, err
 		}
 	}
 
@@ -266,6 +304,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	funcCall.OrderBy = orderByExprs
 	if separator != nil {
 		funcCall.EnsureExtras().Separator = separator
+	}
+	if allQuantifier {
+		funcCall.EnsureExtras().All = true
 	}
 
 	// ClickHouse parametric aggregates: funcName(params)(args).
@@ -784,7 +825,7 @@ func isXMLNamedArgFunc(funcName string) bool {
 func hasQuirkyArgs(funcName string) bool {
 	switch len(funcName) {
 	case 6:
-		return equalsUpper(funcName, "CURSOR")
+		return equalsUpper(funcName, "CURSOR") || equalsUpper(funcName, "STRUCT")
 	case 8:
 		return equalsUpper(funcName, "MULTISET") || equalsUpper(funcName, "XMLTABLE")
 	case 9:
@@ -796,7 +837,7 @@ func hasQuirkyArgs(funcName string) bool {
 	case 13:
 		return equalsUpper(funcName, "XMLATTRIBUTES")
 	case 14:
-		return equalsUpper(funcName, "JSON_OBJECTAGG")
+		return equalsUpper(funcName, "JSON_OBJECTAGG") || equalsUpper(funcName, "JSON_TRANSFORM")
 	}
 	return false
 }

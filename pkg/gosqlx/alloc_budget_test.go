@@ -15,6 +15,8 @@
 package gosqlx_test
 
 import (
+	"os"
+	"path/filepath"
 	"sort"
 	"testing"
 
@@ -186,5 +188,73 @@ func TestParseWithDialectAllocBudget(t *testing.T) {
 	}
 	if tested != len(dialectAllocStatement) {
 		t.Fatalf("measured %d dialects, want %d", tested, len(dialectAllocStatement))
+	}
+}
+
+// extractMetadataAllocQuery holds the statements the ExtractMetadata budget is
+// measured on. Parsing happens once, outside the measured function, so the
+// budget counts only the extraction: the result slices, the string arenas
+// that detach them from the SQL, and any AST Children slices the walk asks for.
+var extractMetadataAllocQuery = map[string]string{
+	// The query of BenchmarkExtractMetadata.
+	"join_group_having": `SELECT
+		u.name,
+		COUNT(o.id) as order_count,
+		UPPER(u.email)
+	FROM users u
+	LEFT JOIN orders o ON u.id = o.user_id
+	WHERE u.active = true
+	GROUP BY u.name, u.email
+	HAVING COUNT(o.id) > 5
+	ORDER BY order_count DESC`,
+	"cte_window": `WITH recent AS (SELECT customer_id, total FROM sales.orders WHERE created_at > CURRENT_DATE - 7)
+	SELECT r.customer_id, SUM(r.total) OVER (PARTITION BY r.customer_id ORDER BY r.total) AS running
+	FROM recent r JOIN public.customers c ON c.id = r.customer_id`,
+	"insert_select": `INSERT INTO audit_log (id, at) SELECT id, NOW() FROM users WHERE active = true`,
+}
+
+// extractMetadataAllocBudget is allocs/op of ExtractMetadata for the
+// statements above and for testdata/real_world/19_geo_location_radius_search.sql
+// ("realworld_geo", the file of BenchmarkExtractMetadataLarge).
+var extractMetadataAllocBudget = map[string]float64{
+	"join_group_having": 17,
+	"cte_window":        20,
+	"insert_select":     13,
+	"realworld_geo":     59,
+}
+
+func TestExtractMetadataAllocBudget(t *testing.T) {
+	skipAllocBudgets(t)
+	queries := make(map[string]string, len(extractMetadataAllocQuery)+1)
+	for name, sql := range extractMetadataAllocQuery {
+		queries[name] = sql
+	}
+	geo, err := os.ReadFile(filepath.Join("..", "..", "testdata", "real_world", "19_geo_location_radius_search.sql")) // #nosec G304 -- repository testdata
+	if err != nil {
+		t.Fatalf("read realworld_geo: %v", err)
+	}
+	queries["realworld_geo"] = string(geo)
+
+	names := make([]string, 0, len(queries))
+	for name := range queries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			tree, err := gosqlx.Parse(queries[name])
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			defer ast.ReleaseAST(tree)
+			got := measureAllocs(t, func() error {
+				_ = gosqlx.ExtractMetadata(tree)
+				return nil
+			})
+			checkBudget(t, name, extractMetadataAllocBudget, got)
+		})
+	}
+	if len(names) != len(extractMetadataAllocBudget) {
+		t.Fatalf("measured %d statements, budget table has %d", len(names), len(extractMetadataAllocBudget))
 	}
 }

@@ -239,6 +239,7 @@ func (w WhenClause) Children() []Node {
 // ExistsExpression represents EXISTS (subquery)
 type ExistsExpression struct {
 	Subquery Statement
+	Pos      models.Location // Source position of the EXISTS keyword (1-based line and column)
 }
 
 func (e *ExistsExpression) expressionNode()     {}
@@ -331,6 +332,11 @@ type FieldAccessExpression struct {
 	// '.', 'NVARCHAR(MAX)'). Field is the method name and Args its arguments.
 	IsCall bool
 	Args   []Expression
+	// Bare is set when Expr is the result of a call or cast written without
+	// parentheses before the dot: tuple(1, 2).1 (ClickHouse), value(p).name
+	// (Oracle), @x.value('/a', 'int') (SQL Server). SQL() then omits the
+	// parentheses it writes around other bases.
+	Bare bool
 }
 
 func (f *FieldAccessExpression) expressionNode() {}
@@ -399,7 +405,11 @@ type BetweenExpression struct {
 	Lower Expression
 	Upper Expression
 	Not   bool
-	Pos   models.Location // Source position of the BETWEEN keyword (1-based line and column)
+	// Symmetry is the optional SYMMETRIC or ASYMMETRIC keyword written after
+	// BETWEEN (a BETWEEN SYMMETRIC 2 AND 1, which sorts the bounds first);
+	// empty when neither is written (ASYMMETRIC is the default).
+	Symmetry string
+	Pos      models.Location // Source position of the BETWEEN keyword (1-based line and column)
 }
 
 func (b *BetweenExpression) expressionNode()     {}
@@ -576,8 +586,8 @@ func (b BinaryExpression) Children() []Node {
 	if b.Right != nil {
 		nodes = append(nodes, b.Right)
 	}
-	if b.DialectExtras().Escape != nil {
-		nodes = append(nodes, b.DialectExtras().Escape)
+	if b.extrasRO().Escape != nil {
+		nodes = append(nodes, b.extrasRO().Escape)
 	}
 	return nodes
 }
@@ -619,6 +629,10 @@ type ArrayConstructorExpression struct {
 	// Query is the body of ARRAY(<query>) when it is not a plain SELECT,
 	// e.g. ARRAY(SELECT 1 UNION SELECT 2); Subquery is nil then.
 	Query Statement
+	// TypeArgs is the BigQuery element type written between ARRAY and the
+	// bracket, ARRAY<STRING>['a'], from "<" to the closing ">". Empty when
+	// absent; only used with the ARRAY keyword (Bracket false).
+	TypeArgs string
 }
 
 func (a *ArrayConstructorExpression) expressionNode()     {}
@@ -715,15 +729,27 @@ type CastExpression struct {
 	Expr Expression
 	Type string
 	Try  bool
+	// Safe is set for BigQuery SAFE_CAST(expr AS type), which returns NULL on
+	// conversion failure like TRY_CAST does elsewhere. At most one of Try and
+	// Safe is set.
+	Safe bool
 	// TypeAsString reports the ClickHouse form CAST(expr, 'Type'), where the
 	// target type is a string argument; Type holds its unquoted value.
 	TypeAsString bool
+	// StaticMember reports the SQL Server static member access
+	// expr::Member(args) (geography::Point(47.6, -122.3, 4326)). It is not a
+	// cast: Type holds the member name with its arguments, written back
+	// verbatim after "::".
+	StaticMember bool
 }
 
 func (c *CastExpression) expressionNode() {}
 func (c CastExpression) TokenLiteral() string {
 	if c.Try {
 		return "TRY_CAST"
+	}
+	if c.Safe {
+		return "SAFE_CAST"
 	}
 	return "CAST"
 }

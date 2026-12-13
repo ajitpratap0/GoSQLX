@@ -16,8 +16,11 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -68,9 +71,20 @@ func (p *Parser) Parse(input string) (*ParserResult, error) {
 	// Use robust input detection with security checks
 	inputResult, err := DetectAndReadInput(input)
 	if err != nil {
+		if errors.Is(err, ErrEmptyFile) {
+			// An empty file is valid input with zero statements.
+			return p.ParseContent(nil)
+		}
 		result.Error = fmt.Errorf("input processing failed: %w", err)
 		return result, result.Error
 	}
+	return p.ParseContent(inputResult.Content)
+}
+
+// ParseContent parses SQL text that is already in memory (stdin): it is SQL by
+// definition, so no file-or-SQL detection is applied to it.
+func (p *Parser) ParseContent(content []byte) (*ParserResult, error) {
+	result := &ParserResult{}
 
 	// Acquire a tokenizer for the configured dialect (pooled for the default)
 	tkz, releaseTkz, err := tokenizerForDialect(p.Opts.Dialect)
@@ -81,7 +95,7 @@ func (p *Parser) Parse(input string) (*ParserResult, error) {
 	defer releaseTkz()
 
 	// Tokenize
-	tokens, err := tkz.Tokenize(inputResult.Content)
+	tokens, err := tkz.Tokenize(content)
 	if err != nil {
 		result.Error = fmt.Errorf("tokenization failed: %w", err)
 		return result, result.Error
@@ -94,9 +108,11 @@ func (p *Parser) Parse(input string) (*ParserResult, error) {
 		return result, nil
 	}
 
-	if !hasStatementTokens(tokens) {
-		result.Error = errNoStatements
-		return result, result.Error
+	// Empty, whitespace-only, comment-only and lone-';' input is valid and
+	// has zero statements: report an empty AST rather than an error.
+	if !hasStatementTokens(tokens, tkz.Comments) {
+		result.AST = ast.NewAST()
+		return result, nil
 	}
 
 	// Parse to AST with proper error handling for memory management
@@ -216,7 +232,7 @@ func (p *Parser) displayAST(result *ParserResult) error {
 		Statements: statements,
 		TokenCount: len(result.Tokens),
 		Metadata: map[string]any{
-			"parser_version": "2.0.0-alpha",
+			"parser_version": Version,
 			"sql_compliance": "~80-85% SQL-99",
 			"features":       []string{"CTEs", "Window Functions", "JOINs", "Set Operations"},
 		},
@@ -240,10 +256,9 @@ func (p *Parser) displayAST(result *ParserResult) error {
 		fmt.Fprintf(p.Out, "\nStatements:\n")
 		for i, stmt := range display.Statements {
 			fmt.Fprintf(p.Out, "  [%d] %s\n", i+1, stmt.Type)
-			if stmt.Details != nil {
-				for key, value := range stmt.Details {
-					fmt.Fprintf(p.Out, "      %s: %v\n", key, value)
-				}
+			// Map order is random; print the details in key order.
+			for _, key := range slices.Sorted(maps.Keys(stmt.Details)) {
+				fmt.Fprintf(p.Out, "      %s: %v\n", key, stmt.Details[key])
 			}
 		}
 		return nil

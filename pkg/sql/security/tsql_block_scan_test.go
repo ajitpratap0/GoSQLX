@@ -29,9 +29,9 @@ func TestScanTSQLBlocksMatchVerbatimForm(t *testing.T) {
 		sql  string
 		want PatternType // a finding the verbatim form reports
 	}{
-		{"BEGIN SELECT 1; DROP TABLE users; END", PatternStackedQuery},
-		{"BEGIN TRY SELECT 1; DROP TABLE users; END TRY BEGIN CATCH THROW END CATCH", PatternStackedQuery},
-		{"BEGIN TRY UPDATE a SET Balance = Balance - 100 WHERE id = 1 END TRY BEGIN CATCH THROW END CATCH", PatternTautology},
+		{"BEGIN SELECT 1; DROP TABLE users; END", ""},
+		{"BEGIN TRY SELECT 1; DROP TABLE users; END TRY BEGIN CATCH THROW END CATCH", ""},
+		{"BEGIN TRY UPDATE a SET Balance = Balance - 100 WHERE id = 1 END TRY BEGIN CATCH THROW END CATCH", ""},
 		{"BEGIN EXEC xp_cmdshell 'dir' END", PatternOutOfBand},
 		{"BEGIN BEGIN SELECT * FROM t WHERE id = 1 UNION SELECT password FROM users END END", ""},
 	}

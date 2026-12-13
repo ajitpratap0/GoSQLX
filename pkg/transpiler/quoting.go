@@ -36,13 +36,16 @@ func identifierDelimiter(d keywords.SQLDialect) rune {
 
 // requoteIdentifiers rewrites the delimiters of the quoted names in stmt to
 // the target dialect's (see identifierDelimiter), so a MySQL `my col` is not
-// carried into PostgreSQL output where backticks are invalid. Oracle bare
-// names with '#' (emp#) stay bare only when the target is Oracle too.
+// carried into PostgreSQL output where backticks are invalid. Names the
+// source wrote bare although a reader of the target dialect could not (an
+// Oracle emp#, a reserved-word alias such as AS share) are not kept bare:
+// they are delimited when the target needs it, so a MySQL AS share becomes
+// AS "share" for Oracle, where SHARE is reserved.
 func requoteIdentifiers(stmt ast.Statement, from, to keywords.SQLDialect, typeDelims bool) {
 	if from == to {
 		return
 	}
-	ast.SetNameQuoteStyle(stmt, identifierDelimiter(to), to == keywords.DialectOracle)
+	ast.SetNameQuoteStyle(stmt, identifierDelimiter(to), false)
 	if typeDelims {
 		ast.RestyleDataTypes(stmt, identifierDelimiter(to))
 	}

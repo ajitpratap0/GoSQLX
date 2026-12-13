@@ -16,7 +16,6 @@ package cmd
 
 import (
 	_ "embed"
-	"os"
 
 	"github.com/spf13/cobra"
 )
@@ -110,9 +109,10 @@ func configValidateRun(cmd *cobra.Command, args []string) error {
 	// Run validation
 	result, err := cm.Validate(configFile)
 	if err != nil {
-		// Exit with error code if validation failed
-		if result != nil && !result.Valid {
-			os.Exit(1)
+		// A failure Validate already printed only needs the exit status; any
+		// other (an unreadable or malformed file) is printed by main.
+		if result != nil && result.Reported {
+			return silentError{err}
 		}
 		return err
 	}

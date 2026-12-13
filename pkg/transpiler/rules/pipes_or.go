@@ -15,10 +15,13 @@
 package rules
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // PipesOrToKeywordOr spells a MySQL / MariaDB || logical OR as the OR keyword.
@@ -84,4 +87,115 @@ func clearPipesOr(v reflect.Value, p *reflplan.Plan, seen map[uintptr]struct{}) 
 			clearPipesOr(v.Index(i), p.Elem, seen)
 		}
 	}
+}
+
+// PipesOrForTarget returns PipesOrToKeywordOr for the target, with one extra
+// check for SQL Server. T-SQL has a boolean OR only inside a condition and its
+// operands must themselves be predicates; MySQL's || also works on values
+// (SELECT a || b, WHERE flag || other), where writing OR gives SQL that SQL
+// Server rejects. A || OR outside a condition, or with an operand that is not
+// a predicate, returns an error instead of invalid SQL.
+//
+// MySQL:      SELECT * FROM t WHERE a = 1 || b = 2
+// SQL Server: SELECT * FROM t WHERE a = 1 OR b = 2
+//
+// MySQL:      SELECT a || b FROM t   (error for SQL Server)
+func PipesOrForTarget(to keywords.SQLDialect) func(ast.Statement) error {
+	if to != keywords.DialectSQLServer {
+		return PipesOrToKeywordOr
+	}
+	return func(stmt ast.Statement) error {
+		if stmt == nil {
+			return nil
+		}
+		if err := checkPipesOrConditions(stmt, to); err != nil {
+			return err
+		}
+		return PipesOrToKeywordOr(stmt)
+	}
+}
+
+// checkPipesOrConditions reports a || OR that SQL Server cannot read as OR.
+func checkPipesOrConditions(stmt ast.Statement, to keywords.SQLDialect) error {
+	cond := make(map[ast.Expression]struct{})
+	mark := func(e ast.Expression) {
+		if e != nil {
+			cond[e] = struct{}{}
+		}
+	}
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.SelectStatement:
+			mark(x.Where)
+			mark(x.Having)
+			mark(x.Qualify)
+			for i := range x.Joins {
+				mark(x.Joins[i].Condition)
+			}
+		case *ast.UpdateStatement:
+			mark(x.Where)
+		case *ast.DeleteStatement:
+			mark(x.Where)
+		case *ast.CaseExpression:
+			if x.Value == nil {
+				for i := range x.WhenClauses {
+					mark(x.WhenClauses[i].Condition)
+				}
+			}
+		case ast.Expression:
+			// Inspect visits parents first, so the condition set is complete
+			// for e's children when e itself is reached.
+			if _, in := cond[x]; in {
+				switch y := x.(type) {
+				case *ast.ParenthesizedExpression:
+					mark(y.Expr)
+				case *ast.UnaryExpression:
+					if y.Operator == ast.Not {
+						mark(y.Expr)
+					}
+				case *ast.BinaryExpression:
+					if op := strings.ToUpper(y.Operator); op == "AND" || op == "OR" {
+						mark(y.Left)
+						mark(y.Right)
+					}
+				}
+			}
+		}
+		return true
+	})
+	return rewriteExprs(stmt, func(e ast.Expression) (ast.Expression, error) {
+		bin, ok := e.(*ast.BinaryExpression)
+		if !ok || bin == nil || !bin.PipesOr || !strings.EqualFold(bin.Operator, "OR") {
+			return e, nil
+		}
+		if _, in := cond[e]; !in {
+			return nil, fmt.Errorf("MySQL || used as a value (not in a WHERE, HAVING, ON or CASE WHEN condition) cannot be transpiled to %s", to)
+		}
+		if !isPredicate(bin.Left) || !isPredicate(bin.Right) {
+			return nil, fmt.Errorf("MySQL || on operands that are not comparisons cannot be transpiled to %s", to)
+		}
+		return e, nil
+	})
+}
+
+// isPredicate reports whether e is a boolean predicate in T-SQL terms, so it
+// can be an operand of OR there.
+func isPredicate(e ast.Expression) bool {
+	switch x := e.(type) {
+	case *ast.ParenthesizedExpression:
+		return x != nil && isPredicate(x.Expr)
+	case *ast.UnaryExpression:
+		return x != nil && x.Operator == ast.Not
+	case *ast.InExpression, *ast.BetweenExpression, *ast.ExistsExpression:
+		return true
+	case *ast.BinaryExpression:
+		if x == nil {
+			return false
+		}
+		switch strings.ToUpper(x.Operator) {
+		case "=", "!=", "<>", "<", ">", "<=", ">=", "LIKE", "NOT LIKE", "ILIKE", "IS", "IS NOT", "AND", "OR":
+			return true
+		}
+	}
+	return false
 }

@@ -167,7 +167,7 @@ func (v *functionOnColVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 		RuleName:   v.rule.Name(),
 		Severity:   v.rule.Severity(),
 		Message:    "Function " + fn.Name + "() applied to a column in WHERE prevents index use",
-		Location:   fn.Pos,
+		Location:   linter.FirstLocation(fn.Pos),
 		Suggestion: "Rewrite the condition to avoid wrapping the column in a function (e.g., use range conditions instead of YEAR(col) = N)",
 	})
 	return v, nil

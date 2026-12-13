@@ -10,7 +10,7 @@ import "strings"
 // also inspect its children. It does not allocate or modify the expression.
 func OperatorNeedsRetarget(e Expression, target string) bool {
 	switch e.(type) {
-	case *BinaryExpression, *UnaryExpression, *UnicodeEscapeExpression, *ObjectLiteral:
+	case *BinaryExpression, *UnaryExpression, *UnicodeEscapeExpression, *ObjectLiteral, *ODBCEscape:
 	default:
 		return false
 	}
@@ -65,7 +65,9 @@ func OperatorNeedsRetarget(e Expression, target string) bool {
 	case *UnicodeEscapeExpression:
 		return x != nil && target != "postgresql"
 	case *ObjectLiteral:
-		return x != nil && target != "snowflake"
+		return x != nil && target != "snowflake" && target != "clickhouse"
+	case *ODBCEscape:
+		return x != nil && target != "mysql" && target != "mariadb"
 	}
 	return false
 }

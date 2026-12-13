@@ -71,11 +71,11 @@ func TestParser_Parse(t *testing.T) {
 			errorContains: "parsing failed",
 		},
 		{
-			name:          "empty input",
-			input:         "",
-			opts:          CLIParserOptions{Format: "table"},
-			expectError:   true,
-			errorContains: "empty input",
+			// Empty input has no statements, as an empty file or stdin (#1051).
+			name:        "empty input",
+			input:       "",
+			opts:        CLIParserOptions{Format: "table"},
+			expectError: false,
 		},
 	}
 

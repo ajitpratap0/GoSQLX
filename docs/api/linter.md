@@ -81,7 +81,7 @@ type FileResult struct {
 
 ### `(r FileResult) SyntaxError() error`
 Returns `TokenizeError` when present, otherwise `ParseError`; returns nil when
-the input tokenized and parsed. Empty, whitespace-only and comment-only input
+the input tokenized and parsed. Empty, whitespace-only, comment-only and lone-`;` input
 is not a syntax error.
 
 `Error` reports a failed lint operation and may accompany partial violations.

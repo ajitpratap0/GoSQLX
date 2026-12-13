@@ -55,10 +55,18 @@ func TestParse(t *testing.T) {
 		{"mssql", SQLServer},
 		{"tsql", SQLServer},
 		{"sqlite3", SQLite},
+		{"sql-server", SQLServer},
+
+		// Aliases Parse accepted before the alias tables were unified
+		// stay accepted (the table is the union).
 		{"ch", ClickHouse},
 		{"bq", BigQuery},
 		{"ansi", Generic},
 		{"standard", Generic},
+		{"plsql", Oracle},
+		{"pl/sql", Oracle},
+		{"PL/SQL", Oracle},
+		{"sql_server", SQLServer},
 
 		// Empty / unknown
 		{"", Unknown},
@@ -184,7 +192,9 @@ func TestCapabilities_KnownFlags(t *testing.T) {
 				{"Prewhere", func(c Capabilities) bool { return c.SupportsPrewhere }, true},
 				{"Sample", func(c Capabilities) bool { return c.SupportsSample }, true},
 				{"Backtick", func(c Capabilities) bool { return c.SupportsBacktickQuoting }, true},
-				{"Qualify", func(c Capabilities) bool { return c.SupportsQualify }, false},
+				{"Qualify", func(c Capabilities) bool { return c.SupportsQualify }, true},
+				{"Top", func(c Capabilities) bool { return c.SupportsTop }, true},
+				{"ILike", func(c Capabilities) bool { return c.SupportsILike }, true},
 			},
 		},
 		{

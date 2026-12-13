@@ -19,6 +19,7 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -39,10 +40,19 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 		p.advance()
 	}
 
+	// Oracle: WITH FUNCTION / PROCEDURE declarations precede the CTE list.
+	declarations := ""
+	if p.IsOracle() && !recursive {
+		var err error
+		if declarations, err = p.parseOracleWithDeclarations(); err != nil {
+			return nil, err
+		}
+	}
+
 	// Parse Common Table Expressions
 	ctes := []*ast.CommonTableExpr{}
 
-	for {
+	for declarations == "" || !p.startsMainStatementAfterWith() {
 		cte, err := p.parseCommonTableExpr()
 		if err != nil {
 			return nil, goerrors.InvalidCTEError(
@@ -63,9 +73,10 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 
 	// Create WITH clause
 	withClause := &ast.WithClause{
-		Recursive: recursive,
-		CTEs:      ctes,
-		Pos:       withPos,
+		Recursive:    recursive,
+		CTEs:         ctes,
+		Declarations: declarations,
+		Pos:          withPos,
 	}
 
 	// A parenthesized query after the WITH clause: WITH c AS (...) (A UNION B)
@@ -144,7 +155,9 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 	// ClickHouse scalar CTE: WITH <expr> AS <name>, ...
 	// Detected when the token after WITH is not an identifier, or is an
 	// identifier not followed by AS/( (which would be a standard CTE).
-	if p.dialect == string(keywords.DialectClickHouse) && !p.isIdentifier() && !p.isCTENameStart() {
+	keywordName := p.isClickHouseKeywordCTEName()
+	if p.dialect == string(keywords.DialectClickHouse) && !keywordName &&
+		((!p.isIdentifier() && !p.isCTENameStart()) || p.isClickHouseScalarCTE()) {
 		scalarExpr, err := p.parseExpression()
 		if err != nil {
 			return nil, err
@@ -170,7 +183,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 
 	// Parse CTE name (supports double-quoted identifiers and keywords
 	// used as names: WITH source AS (...), WITH final AS (...))
-	if !p.isIdentifier() && !p.isCTENameStart() {
+	if !p.isIdentifier() && !p.isCTENameStart() && !keywordName {
 		return nil, p.expectedError("CTE name")
 	}
 	cteNamePos := p.currentLocation()
@@ -296,24 +309,123 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 	return cte, nil
 }
 
+// isClickHouseKeywordCTEName reports whether the current token is a bare
+// FINAL that names a standard ClickHouse CTE (WITH final AS (SELECT ...)):
+// FINAL is no alias there because it is a table modifier, but followed by AS
+// and the "(" of a query it can only be a CTE name. It only looks ahead.
+func (p *Parser) isClickHouseKeywordCTEName() bool {
+	return p.isClickHouseFinalName() &&
+		p.peekTypeAt(1) == models.TokenTypeAs && p.peekTypeAt(2) == models.TokenTypeLParen
+}
+
+// isClickHouseScalarCTE reports whether a WITH item that starts with a word
+// is a ClickHouse scalar CTE (WITH toDate('2024-01-01') AS start, WITH x + 1
+// AS y) rather than a standard CTE name [(columns)] AS [MATERIALIZED] (query).
+// A standard CTE has "(" after its AS, so the item is a scalar expression
+// when the word is followed by something other than AS or "(", or by an AS
+// that is not followed by "(", or when a "(" opens a call whose closing ")"
+// is followed by AS name instead of by a column list's AS (query). It only
+// looks ahead and does not change parser state.
+func (p *Parser) isClickHouseScalarCTE() bool {
+	toks := p.tokens
+	i := p.currentPos + 1
+	if i >= len(toks) {
+		return false
+	}
+	isStandardAsTail := func(as int) bool {
+		// as is the index of an AS token; a standard CTE continues with
+		// [NOT] [MATERIALIZED] "(".
+		if as >= len(toks) || toks[as].Token.Type != models.TokenTypeAs {
+			return false
+		}
+		j := as + 1
+		if j >= len(toks) {
+			return false
+		}
+		if t := toks[j].Token.Type; t == models.TokenTypeNot || t == models.TokenTypeMaterialized || t == models.TokenTypeLParen {
+			return true
+		}
+		return false
+	}
+	switch toks[i].Token.Type {
+	case models.TokenTypeAs:
+		return !isStandardAsTail(i)
+	case models.TokenTypeLParen:
+		depth := 0
+		for j := i; j < len(toks); j++ {
+			switch toks[j].Token.Type {
+			case models.TokenTypeLParen:
+				depth++
+			case models.TokenTypeRParen:
+				depth--
+				if depth == 0 {
+					return !isStandardAsTail(j + 1)
+				}
+			case models.TokenTypeEOF:
+				return false
+			}
+		}
+		return false
+	}
+	// A word followed by an operator, ".", "[" and the like starts an
+	// expression; anything that ends or restarts the item keeps the
+	// standard CTE path and its error messages.
+	switch toks[i].Token.Type {
+	case models.TokenTypeComma, models.TokenTypeRParen, models.TokenTypeSemicolon, models.TokenTypeEOF,
+		models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeInsert, models.TokenTypeUpdate,
+		models.TokenTypeDelete, models.TokenTypeIdentifier:
+		return false
+	}
+	return true
+}
+
 // parseMainStatementAfterWith parses the main statement after WITH clause.
 // It supports SELECT, INSERT, UPDATE, and DELETE statements, routing them to the appropriate
 // parsers while preserving set operation support for SELECT statements.
+//
+// The DML statement takes the position of its own keyword, as it does without
+// a WITH clause (parseStatement) and as a SELECT after WITH does.
 func (p *Parser) parseMainStatementAfterWith() (ast.Statement, error) {
 	if p.isType(models.TokenTypeSelect) {
 		p.advance() // Consume SELECT
 		return p.parseSelectWithSetOperations()
-	} else if p.isType(models.TokenTypeInsert) {
-		p.advance() // Consume INSERT
-		return p.parseInsertStatement()
-	} else if p.isType(models.TokenTypeUpdate) {
-		p.advance() // Consume UPDATE
-		return p.parseUpdateStatement()
-	} else if p.isType(models.TokenTypeDelete) {
-		p.advance() // Consume DELETE
-		return p.parseDeleteStatement()
 	}
-	return nil, p.expectedError("SELECT, INSERT, UPDATE, or DELETE after WITH")
+	pos := p.currentLocation()
+	var (
+		stmt ast.Statement
+		err  error
+	)
+	switch {
+	case p.isType(models.TokenTypeInsert):
+		p.advance() // Consume INSERT
+		stmt, err = p.parseInsertStatement()
+	case p.isType(models.TokenTypeUpdate):
+		p.advance() // Consume UPDATE
+		stmt, err = p.parseUpdateStatement()
+	case p.isType(models.TokenTypeDelete):
+		p.advance() // Consume DELETE
+		stmt, err = p.parseDeleteStatement()
+	default:
+		return nil, p.expectedError("SELECT, INSERT, UPDATE, or DELETE after WITH")
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch s := stmt.(type) {
+	case *ast.InsertStatement:
+		if s.Pos.IsZero() {
+			s.Pos = pos
+		}
+	case *ast.UpdateStatement:
+		if s.Pos.IsZero() {
+			s.Pos = pos
+		}
+	case *ast.DeleteStatement:
+		if s.Pos.IsZero() {
+			s.Pos = pos
+		}
+	}
+	return stmt, nil
 }
 
 // parseWithParenthesizedQuery parses the query expression after a WITH clause
@@ -378,4 +490,91 @@ func (p *Parser) parseWithParenthesizedQuery(with *ast.WithClause) (ast.Statemen
 		cur = op.Left
 	}
 	return stmt, nil
+}
+
+// parseOracleWithDeclarations consumes the PL/SQL function and procedure
+// declarations that may open an Oracle WITH clause (WITH FUNCTION f(x
+// NUMBER) RETURN NUMBER IS BEGIN RETURN x; END; SELECT f(1) FROM dual) and
+// returns their text as written. The bodies are not parsed. It returns ""
+// when no declaration follows.
+func (p *Parser) parseOracleWithDeclarations() (string, error) {
+	start := p.currentPos
+	for {
+		if !p.isDeclarationKeyword() {
+			break
+		}
+		end, ok := p.oracleWithDeclEnd(p.currentPos)
+		if !ok {
+			return "", p.expectedError("END; to close the WITH declaration")
+		}
+		p.seek(end)
+	}
+	if p.currentPos == start {
+		return "", nil
+	}
+	return p.renderTokenRange(start, p.currentPos), nil
+}
+
+// isDeclarationKeyword reports whether the current token is an unquoted
+// FUNCTION or PROCEDURE. It does not allocate: every Oracle WITH clause
+// reaches it, so utilityWord (which upper-cases) would cost an allocation
+// per statement.
+func (p *Parser) isDeclarationKeyword() bool {
+	if p.currentPos >= len(p.tokens) {
+		return false
+	}
+	tok := &p.tokens[p.currentPos]
+	if tok.Token.Quote != 0 || isQuotedSpan(tok) {
+		return false
+	}
+	v := tok.Token.Value
+	if !strings.EqualFold(v, "FUNCTION") && !strings.EqualFold(v, "PROCEDURE") {
+		return false
+	}
+	// FUNCTION and PROCEDURE are not reserved in Oracle, so they can name a
+	// CTE: WITH function AS (...), WITH procedure (c) AS (...). A
+	// declaration is followed by the routine name, never by AS or '('.
+	if p.currentPos+1 >= len(p.tokens) {
+		return false
+	}
+	next := &p.tokens[p.currentPos+1]
+	if next.Token.Type == models.TokenTypeLParen || strings.EqualFold(next.Token.Value, "AS") {
+		return false
+	}
+	return true
+}
+
+// startsMainStatementAfterWith reports whether the current token starts the
+// statement that follows a WITH clause that holds only declarations.
+func (p *Parser) startsMainStatementAfterWith() bool {
+	switch p.utilityWord(p.currentPos) {
+	case "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE":
+		return true
+	}
+	return p.isType(models.TokenTypeLParen)
+}
+
+// oracleWithDeclEnd returns the index after the ';' that ends the WITH
+// declaration (FUNCTION | PROCEDURE ... IS ... BEGIN ... END [name];)
+// starting at token index i.
+func (p *Parser) oracleWithDeclEnd(i int) (int, bool) {
+	blk := p.newBlockScan()
+	blk.routineHdr = true
+	depth := 0
+	for ; i < len(p.tokens); i++ {
+		switch p.tokens[i].Token.Type {
+		case models.TokenTypeEOF:
+			return 0, false
+		case models.TokenTypeLParen:
+			depth++
+		case models.TokenTypeRParen:
+			depth--
+		case models.TokenTypeSemicolon:
+			if depth == 0 && blk.depth == 0 && blk.closed {
+				return i + 1, true
+			}
+		}
+		i = blk.token(p, i)
+	}
+	return 0, false
 }

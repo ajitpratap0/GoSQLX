@@ -24,7 +24,12 @@ import (
 type WithClause struct {
 	Recursive bool
 	CTEs      []*CommonTableExpr
-	Pos       models.Location // Source position of the WITH keyword (1-based line and column)
+	// Declarations is the verbatim text of the PL/SQL function and procedure
+	// declarations that open an Oracle WITH clause (WITH FUNCTION f(...)
+	// RETURN ... IS BEGIN ... END; c AS (...) SELECT ...). Empty elsewhere.
+	// The bodies are not parsed, so AST.UncheckedStatements reports them.
+	Declarations string
+	Pos          models.Location // Source position of the WITH keyword (1-based line and column)
 }
 
 func (w *WithClause) statementNode()      {}
@@ -323,9 +328,12 @@ func (t TableReference) Children() []Node {
 		if m.PartitionFor != nil {
 			nodes = append(nodes, m.PartitionFor)
 		}
+		for _, e := range m.QueryPartition {
+			nodes = append(nodes, e)
+		}
 	}
-	if t.DialectModifiers().Values != nil {
-		nodes = append(nodes, t.DialectModifiers().Values)
+	if t.modifiersRO().Values != nil {
+		nodes = append(nodes, t.modifiersRO().Values)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		nodes = append(nodes, g.Group)
@@ -344,6 +352,10 @@ type OrderByExpression struct {
 	// UsingOperator is the PostgreSQL ORDER BY expr USING <op> sort
 	// operator (<, >, <=, >=); when set it replaces ASC / DESC.
 	UsingOperator string
+	// Collate is the ClickHouse sort collation written after the sort
+	// modifiers: ORDER BY a DESC NULLS LAST COLLATE 'en'. It is a string
+	// literal; nil when absent.
+	Collate *LiteralValue
 }
 
 // WithFillClause — ClickHouse "WITH FILL [FROM x] [TO y] [STEP z]".
@@ -553,15 +565,23 @@ type ForClause struct {
 	// LockInShareMode records MySQL's LOCK IN SHARE MODE spelling of a
 	// SHARE lock (LockType "SHARE").
 	LockInShareMode bool
+	// Next is the following locking clause when a query has several:
+	// FOR SHARE OF t1 FOR UPDATE OF t2 (MySQL, PostgreSQL). The clauses are
+	// kept as a chain in source order; nil for the last (or only) clause.
+	Next *ForClause
 }
 
 func (f *ForClause) expressionNode()     {}
 func (f ForClause) TokenLiteral() string { return "FOR" }
 func (f ForClause) Children() []Node {
+	var nodes []Node
 	if f.Wait != nil {
-		return []Node{f.Wait}
+		nodes = append(nodes, f.Wait)
 	}
-	return nil
+	if f.Next != nil {
+		nodes = append(nodes, f.Next)
+	}
+	return nodes
 }
 
 // OnConflict represents ON CONFLICT DO UPDATE/NOTHING clause
@@ -632,6 +652,10 @@ type ColumnDef struct {
 	// NameQuote records the delimiters of Name when they must be kept
 	// (see NameQuote).
 	NameQuote NameQuote
+	// FreeFormType reports a SQLite type name written as a free sequence of
+	// identifiers (a INTEGER name TEXT); Type is then rendered verbatim
+	// instead of being quoted as one name.
+	FreeFormType bool
 }
 
 func (c *ColumnDef) expressionNode()     {}
@@ -664,6 +688,10 @@ type ColumnConstraint struct {
 	Value   string
 	Expr    Expression
 	Args    string
+	// Tail holds the characteristics written after the constraint (ON
+	// CONFLICT, ENABLE / DISABLE, NO INHERIT, USING INDEX, ...); nil when
+	// there are none.
+	Tail *ConstraintTail
 }
 
 func (c *ColumnConstraint) expressionNode()     {}
@@ -682,6 +710,7 @@ func (c ColumnConstraint) Children() []Node {
 	if c.Expr != nil {
 		children = append(children, c.Expr)
 	}
+	children = append(children, c.Tail.children()...)
 	return children
 }
 
@@ -728,6 +757,16 @@ type TableConstraint struct {
 	// NameQuote.
 	NameQuote    NameQuote
 	ColumnQuotes []NameQuote
+
+	// Tail holds the characteristics written after the constraint (NOT
+	// VALID, INCLUDE, USING INDEX, MySQL index options, ON CONFLICT, ...);
+	// nil when there are none.
+	Tail *ConstraintTail
+	// Exclude holds the payload of a PostgreSQL EXCLUDE constraint (Type
+	// EXCLUDE) and DefaultFor that of a SQL Server DEFAULT ... FOR column
+	// constraint (Type DEFAULT).
+	Exclude    *ExcludeConstraint
+	DefaultFor *DefaultForConstraint
 }
 
 func (t *TableConstraint) expressionNode()     {}
@@ -745,6 +784,11 @@ func (t TableConstraint) Children() []Node {
 			children = append(children, e)
 		}
 	}
+	children = append(children, t.Exclude.children()...)
+	if t.DefaultFor != nil && t.DefaultFor.Default != nil {
+		children = append(children, t.DefaultFor.Default)
+	}
+	children = append(children, t.Tail.children()...)
 	return children
 }
 
@@ -781,6 +825,9 @@ type PartitionBy struct {
 	Interval Expression
 	// Linear is MySQL LINEAR HASH / LINEAR KEY.
 	Linear bool
+	// Sub is the SUBPARTITION BY clause (MySQL, Oracle); its Partitions is
+	// the SUBPARTITIONS count.
+	Sub *PartitionBy
 }
 
 func (p *PartitionBy) expressionNode()     {}
@@ -793,6 +840,9 @@ func (p PartitionBy) Children() []Node {
 	}
 	if p.Interval != nil {
 		nodes = append(nodes, p.Interval)
+	}
+	if p.Sub != nil {
+		nodes = append(nodes, p.Sub)
 	}
 	return nodes
 }
@@ -872,6 +922,9 @@ type PartitionDefinition struct {
 	To         Expression   // For RANGE: TO (value)
 	InValues   []Expression // For LIST: IN (values)
 	Tablespace string       // Optional tablespace
+	// SubPartitions are the SUBPARTITION definitions listed inside the
+	// partition (MySQL, Oracle).
+	SubPartitions []PartitionDefinition
 }
 
 func (p *PartitionDefinition) expressionNode()     {}
@@ -892,6 +945,9 @@ func (p PartitionDefinition) Children() []Node {
 	}
 	for _, v := range p.InValues {
 		children = append(children, v)
+	}
+	for i := range p.SubPartitions {
+		children = append(children, &p.SubPartitions[i])
 	}
 	return children
 }
@@ -920,6 +976,22 @@ type ForSystemTimeClause struct {
 	Start Expression      // used for BETWEEN, FROM
 	End   Expression      // used for BETWEEN (AND), TO
 	Pos   models.Location // Source position of the FOR keyword (1-based line and column)
+	// PointTransaction, StartTransaction and EndTransaction mark Point,
+	// Start and End as a MariaDB transaction id written with the
+	// TRANSACTION keyword (AS OF TRANSACTION 5, BETWEEN TRANSACTION 1 AND
+	// TRANSACTION 5) instead of a timestamp.
+	PointTransaction bool
+	StartTransaction bool
+	EndTransaction   bool
+}
+
+// temporalPointSQL renders a FOR SYSTEM_TIME point, with the TRANSACTION
+// keyword when txn is set.
+func temporalPointSQL(txn bool, e Expression, kw func(string) string) string {
+	if txn {
+		return kw("TRANSACTION") + " " + exprSQL(e)
+	}
+	return exprSQL(e)
 }
 
 // expressionNode satisfies the Expression interface so ForSystemTimeClause can be
@@ -1075,6 +1147,13 @@ type MatchRecognizeClause struct {
 	Pattern      string // raw pattern text: "UP+ DOWN+"
 	Definitions  []PatternDef
 	Pos          models.Location
+	// SourceAlias is the alias of the table or derived table the clause
+	// reads: t x MATCH_RECOGNIZE (...) mr. The MATCH_RECOGNIZE alias stays
+	// in TableReference.Alias.
+	SourceAlias string
+	// SourceAliasQuote records the delimiters of SourceAlias when they must
+	// be kept (see NameQuote).
+	SourceAliasQuote NameQuote
 }
 
 // MeasureDef is one MEASURES entry: expr AS alias.

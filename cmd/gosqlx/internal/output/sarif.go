@@ -18,11 +18,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// RuleUncheckedProcedural is the SARIF rule ID for procedural code that was
+// accepted but not fully checked.
+const RuleUncheckedProcedural = "sql-unchecked-procedural-code"
 
 // ValidationResult contains the results of a validation run.
 //
@@ -78,6 +84,41 @@ type FileValidationResult struct {
 	Valid bool
 	Size  int64
 	Error error
+	// Unchecked lists the statements the parser accepted but kept as verbatim
+	// text, so their syntax was not fully checked. It is set for valid files
+	// and, under --strict, for the files that fail because of it.
+	Unchecked []UncheckedStatement
+}
+
+// UncheckedStatement locates one statement that was accepted without being
+// fully checked (procedural code kept as verbatim text).
+type UncheckedStatement struct {
+	Line   int
+	Column int
+	Kind   string
+}
+
+// ErrUncheckedStrict is wrapped by the error of a file that --strict rejects
+// because it holds statements that were not fully checked.
+var ErrUncheckedStrict = errors.New("unchecked procedural code")
+
+// UncheckedNote describes unchecked statements in one human-readable phrase,
+// for example "2 statement(s) contain procedural code that was not fully
+// checked: lines 3, 7". It returns "" when there are none.
+func UncheckedNote(unchecked []UncheckedStatement) string {
+	if len(unchecked) == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(unchecked))
+	for _, u := range unchecked {
+		lines = append(lines, strconv.Itoa(u.Line))
+	}
+	label := "line"
+	if len(unchecked) > 1 {
+		label = "lines"
+	}
+	return fmt.Sprintf("%d statement(s) contain procedural code that was not fully checked: %s %s",
+		len(unchecked), label, strings.Join(lines, ", "))
 }
 
 // SARIF represents a SARIF 2.1.0 document.
@@ -350,6 +391,23 @@ func FormatSARIF(result *ValidationResult, toolVersion string) ([]byte, error) {
 									"tags":     []string{"sql", "tokenization", "validation"},
 								},
 							},
+							{
+								ID:   RuleUncheckedProcedural,
+								Name: "Procedural Code Not Fully Checked",
+								ShortDescription: SARIFMessage{
+									Text: "Procedural code was accepted but not fully checked",
+								},
+								FullDescription: SARIFMessage{
+									Text: "The statement is procedural code (a BEGIN/END block, routine, trigger or package body) that GoSQLX keeps as verbatim text. It was accepted, but syntax errors inside it are not reported.",
+								},
+								Help: SARIFMessage{
+									Text: "Check the procedural code with the database engine. Run gosqlx validate --strict to fail when such code is present.",
+								},
+								Properties: map[string]any{
+									"category": "sql-validation",
+									"tags":     []string{"sql", "procedural", "validation"},
+								},
+							},
 						},
 					},
 				},
@@ -363,6 +421,9 @@ func FormatSARIF(result *ValidationResult, toolVersion string) ([]byte, error) {
 		if fileResult.Error != nil {
 			sarifResult := createSARIFResult(fileResult)
 			sarif.Runs[0].Results = append(sarif.Runs[0].Results, sarifResult)
+		}
+		for _, u := range fileResult.Unchecked {
+			sarif.Runs[0].Results = append(sarif.Runs[0].Results, createUncheckedSARIFResult(fileResult.Path, u))
 		}
 	}
 
@@ -396,7 +457,9 @@ func createSARIFResult(fileResult FileValidationResult) SARIFResult {
 	ruleID := "sql-syntax-error"
 	errorMsg := fileResult.Error.Error()
 
-	if strings.Contains(errorMsg, "tokenization") {
+	if errors.Is(fileResult.Error, ErrUncheckedStrict) {
+		ruleID = RuleUncheckedProcedural
+	} else if strings.Contains(errorMsg, "tokenization") {
 		ruleID = "sql-tokenization-error"
 	} else if strings.Contains(errorMsg, "parsing") {
 		ruleID = "sql-parsing-error"
@@ -435,6 +498,44 @@ func createSARIFResult(fileResult FileValidationResult) SARIFResult {
 		},
 		PartialFingerprints: map[string]string{
 			"primaryLocationLineHash": fingerprint,
+		},
+	}
+}
+
+// createUncheckedSARIFResult creates the note-level result for one statement
+// that was accepted without being fully checked.
+func createUncheckedSARIFResult(path string, u UncheckedStatement) SARIFResult {
+	relPath := path
+	if filepath.IsAbs(relPath) {
+		if rel, err := filepath.Rel(".", relPath); err == nil {
+			relPath = rel
+		}
+	}
+	line := u.Line
+	if line < 1 {
+		line = 1
+	}
+	kind := u.Kind
+	if kind == "" {
+		kind = "statement"
+	}
+	msg := fmt.Sprintf("%s at line %d is procedural code kept as verbatim text; its syntax was not fully checked", kind, line)
+	region := SARIFRegion{StartLine: line}
+	if u.Column > 0 {
+		region.StartColumn = u.Column
+	}
+	return SARIFResult{
+		RuleID:  RuleUncheckedProcedural,
+		Level:   "note",
+		Message: SARIFMessage{Text: msg},
+		Locations: []SARIFLocation{{
+			PhysicalLocation: SARIFPhysicalLocation{
+				ArtifactLocation: SARIFArtifactLocation{URI: normalizeURI(relPath), URIBaseID: "%SRCROOT%"},
+				Region:           region,
+			},
+		}},
+		PartialFingerprints: map[string]string{
+			"primaryLocationLineHash": generateFingerprint(relPath, RuleUncheckedProcedural, msg),
 		},
 	}
 }

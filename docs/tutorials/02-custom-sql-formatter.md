@@ -247,16 +247,19 @@ func (f *Formatter) formatSelectStatement(stmt *ast.SelectStatement) {
     // Format columns
     if stmt.Columns != nil {
         for i, col := range stmt.Columns {
-            if i > 0 {
-                if f.config.CommaStyle == "trailing" {
-                    f.writeString(",")
-                    f.newline()
-                } else {
-                    f.newline()
-                    f.writeString(", ")
-                }
+            switch {
+            case i == 0:
+                f.writeIndent()
+            case f.config.CommaStyle == "trailing":
+                f.writeString(",")
+                f.newline()
+                f.writeIndent()
+            default:
+                // Leading commas sit inside the indent: "    , name".
+                f.newline()
+                f.writeIndent()
+                f.writeString(", ")
             }
-            f.writeIndent()
             f.formatExpression(col)
         }
     }

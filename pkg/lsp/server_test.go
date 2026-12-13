@@ -385,7 +385,7 @@ func TestPositionToOffset(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		offset := positionToOffset(lines, tt.pos)
+		offset := positionToOffset(lines, tt.pos, false)
 		if offset != tt.expected {
 			t.Errorf("positionToOffset(%v) = %d, want %d", tt.pos, offset, tt.expected)
 		}

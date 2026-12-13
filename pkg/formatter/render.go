@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // nodeFormatter holds state during a single rendering pass.
@@ -89,6 +90,7 @@ func FormatAST(a *ast.AST, opts ast.FormatOptions) string {
 // FormatStatement renders a statement. If a target-dialect conversion is
 // unsupported, it returns an empty string and discards the error. Use
 // FormatStatementChecked whenever the result can carry a target dialect.
+// An Oracle PL/SQL unit (see RequiresTerminator) always ends with ";".
 func FormatStatement(s ast.Statement, opts ast.FormatOptions) string {
 	out, _ := FormatStatementChecked(s, opts)
 	return out
@@ -105,17 +107,10 @@ func EnsureStatementTerminator(stmt ast.Statement, part string, addSemicolon boo
 }
 
 // ExecuteSlashStatement appends an Oracle execute command without adding a
-// SQL statement terminator. PL/SQL blocks retain their required END semicolon.
+// SQL statement terminator. PL/SQL units (see RequiresTerminator) retain the
+// ";" that ends them.
 func ExecuteSlashStatement(stmt ast.Statement, part string) string {
-	if utility, ok := stmt.(*ast.UtilityStatement); ok && !strings.HasSuffix(part, ";") {
-		text := strings.ToUpper(utility.Text)
-		if utility.Kind == "BEGIN" || utility.Kind == "DECLARE" ||
-			utility.Kind == "CREATE PACKAGE" || utility.Kind == "CREATE PACKAGE BODY" ||
-			(strings.HasPrefix(text, "CREATE ") && strings.Contains(text, " BEGIN ")) {
-			part += ";"
-		}
-	}
-	return part + "\n/"
+	return terminateLast(stmt, part, string(keywords.DialectOracle)) + "\n/"
 }
 
 // FormatExpression renders an expression. If a target-dialect conversion is
@@ -137,7 +132,7 @@ func formatAST(a *ast.AST, opts ast.FormatOptions) string {
 		(len(a.ExecuteSlash) == 0 || !a.ExecuteSlash[0]) {
 		stmt := a.Statements[0]
 		part := RestoreUnicodeIdentifiers(a, 0, formatStatement(stmt, opts), opts.Dialect)
-		return EnsureStatementTerminator(stmt, part, opts.AddSemicolon)
+		return terminateLast(stmt, EnsureStatementTerminator(stmt, part, opts.AddSemicolon), opts.Dialect)
 	}
 	parts := make([]string, 0, len(a.Statements))
 	hasBatch := false
@@ -157,6 +152,10 @@ func formatAST(a *ast.AST, opts ast.FormatOptions) string {
 			hasBatch = true // execute commands also separate statements without a semicolon
 		} else {
 			part = EnsureStatementTerminator(stmt, part, opts.AddSemicolon)
+			if i == len(a.Statements)-1 {
+				// The separator below terminates every other statement.
+				part = terminateLast(stmt, part, opts.Dialect)
+			}
 		}
 		parts = append(parts, part)
 	}
@@ -430,7 +429,7 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 
 	if len(s.OrderBy) > 0 {
 		sb.WriteString(f.clauseSep())
-		if s.DialectExtras().OrderSiblings {
+		if selectExtras(s).OrderSiblings {
 			sb.WriteString(f.kw("ORDER SIBLINGS BY"))
 		} else {
 			sb.WriteString(f.kw("ORDER BY"))
@@ -480,7 +479,7 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 	if i == nil {
 		return ""
 	}
-	if i.DialectExtras().MultiTable != nil {
+	if insertExtras(i).MultiTable != nil {
 		// Oracle INSERT ALL / FIRST: rendered on one line by the AST.
 		if opts.AddSemicolon {
 			return i.SQL() + ";"
@@ -508,7 +507,7 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 	}
 
 	if !setForm {
-		writeDMLOutput(sb, f, i.Output, i.DialectExtras().OutputInto)
+		writeDMLOutput(sb, f, i.Output, insertExtras(i).OutputInto)
 		writeInsertBeforeSource(sb, f, i)
 	}
 
@@ -521,6 +520,10 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 			sets[k] = ast.ColumnRefSQL(col) + " = " + f.exprSQL(i.Values[0][k])
 		}
 		sb.WriteString(strings.Join(sets, ", "))
+	} else if exec := insertExtras(i).Exec; exec != nil {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw(exec.Keyword))
+		sb.WriteString(strings.TrimPrefix(exec.SQL(), exec.Keyword))
 	} else if i.Query != nil {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(formatStatement(i.Query, nestedOpts(opts)))
@@ -528,13 +531,17 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("VALUES"))
 		sb.WriteString(" ")
+		rowOpen := "("
+		if insertExtras(i).ValuesRow {
+			rowOpen = f.kw("ROW") + "("
+		}
 		rows := make([]string, len(i.Values))
 		for idx, row := range i.Values {
 			vals := make([]string, len(row))
 			for j, v := range row {
 				vals[j] = f.exprSQL(v)
 			}
-			rows[idx] = "(" + strings.Join(vals, ", ") + ")"
+			rows[idx] = rowOpen + strings.Join(vals, ", ") + ")"
 		}
 		sb.WriteString(strings.Join(rows, ", "))
 	} else if i.DefaultValues {
@@ -579,7 +586,7 @@ func renderUpdate(u *ast.UpdateStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.clauseSep())
 	}
 
-	x := u.DialectExtras()
+	x := dmlExtras(u.Extras)
 	sb.WriteString(f.kw("UPDATE"))
 	sb.WriteString(" ")
 	writeDMLModifiers(sb, f, x.Modifiers)
@@ -639,7 +646,7 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.clauseSep())
 	}
 
-	x := d.DialectExtras()
+	x := dmlExtras(d.Extras)
 	sb.WriteString(f.kw("DELETE"))
 	sb.WriteString(" ")
 	writeDMLModifiers(sb, f, x.Modifiers)
@@ -974,7 +981,7 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 				sb.WriteString(" ")
 				sets := make([]string, len(when.Action.SetClauses))
 				for i, sc := range when.Action.SetClauses {
-					sets[i] = ast.QuoteQualifiedNameWith(sc.Column, f.nq(sc.ColumnQuote)) + " = " + f.exprSQL(sc.Value)
+					sets[i] = sc.TargetSQL(f.nq) + " = " + f.exprSQL(sc.Value)
 				}
 				sb.WriteString(strings.Join(sets, ", "))
 			case "DELETE":
@@ -1068,6 +1075,14 @@ func renderBetween(b *ast.BetweenExpression, opts ast.FormatOptions, context ...
 	}
 	sb.WriteString(f.kw("BETWEEN"))
 	sb.WriteString(" ")
+	switch strings.ToUpper(b.Symmetry) {
+	case "SYMMETRIC":
+		sb.WriteString(f.kw("SYMMETRIC"))
+		sb.WriteString(" ")
+	case "ASYMMETRIC":
+		sb.WriteString(f.kw("ASYMMETRIC"))
+		sb.WriteString(" ")
+	}
 	sb.WriteString(formatExpressionChild(b.Lower, opts, context...))
 	sb.WriteString(" ")
 	sb.WriteString(f.kw("AND"))
@@ -1144,7 +1159,7 @@ func renderSubquery(s *ast.SubqueryExpression, opts ast.FormatOptions) string {
 	if s == nil {
 		return ""
 	}
-	if opts.KeywordCase == ast.KeywordLower && s.Bare {
+	if s.Bare {
 		return formatStatement(s.Subquery, nestedOpts(opts))
 	}
 	f := newNodeFormatter(opts)
@@ -1179,6 +1194,12 @@ func renderWith(w *ast.WithClause, f *nodeFormatter) string {
 	if w.Recursive {
 		sb.WriteString(f.kw("RECURSIVE"))
 		sb.WriteString(" ")
+	}
+	if w.Declarations != "" {
+		sb.WriteString(w.Declarations)
+		if len(w.CTEs) > 0 {
+			sb.WriteString(" ")
+		}
 	}
 	ctes := make([]string, len(w.CTEs))
 	for i, cte := range w.CTEs {
@@ -1235,6 +1256,9 @@ func orderBySQL(orders []ast.OrderByExpression) string {
 			} else {
 				s += " NULLS LAST"
 			}
+		}
+		if o.Collate != nil {
+			s += " COLLATE " + exprSQL(o.Collate)
 		}
 		if w := o.WithFill; w != nil {
 			s += " WITH FILL"
@@ -1310,7 +1334,16 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	sb.WriteString(ast.TableRefPreAliasSQL(t, f.kw))
 	if t.Alias != "" && !ast.TableAliasFollowsClause(t) {
 		sb.WriteString(" ")
-		sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		switch {
+		case f.oracleTarget():
+			sb.WriteString(f.oracleTableAlias(t))
+		case !ast.TableAliasNeedsAS(t.Alias, f.nq(t.AliasQuote)):
+			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		default:
+			sb.WriteString(f.kw("AS"))
+			sb.WriteString(" ")
+			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		}
 		sb.WriteString(ast.TableColumnAliasesSQLWith(t, f.nq))
 	} else {
 		sb.WriteString(ast.TableRefSourceAliasSQLWith(t, f.nq))
@@ -1336,14 +1369,35 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	sb.WriteString(ast.MatchRecognizeSQL(t.MatchRecognize, f.kw))
 	if t.Alias != "" && ast.TableAliasFollowsClause(t) {
 		// PIVOT/UNPIVOT aliases conventionally use AS to avoid ambiguity
-		// with the closing paren of the clause.
+		// with the closing paren of the clause; Oracle rejects it.
 		sb.WriteString(" ")
-		sb.WriteString(f.kw("AS"))
-		sb.WriteString(" ")
-		sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		if f.oracleTarget() {
+			sb.WriteString(f.oracleTableAlias(t))
+		} else {
+			sb.WriteString(f.kw("AS"))
+			sb.WriteString(" ")
+			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		}
 		sb.WriteString(ast.TableColumnAliasesSQLWith(t, f.nq))
 	}
 	return sb.String()
+}
+
+// oracleTarget reports whether the output is for Oracle, which rejects AS
+// before a table alias (ORA-03048) anywhere a table alias can appear.
+func (f *nodeFormatter) oracleTarget() bool {
+	return strings.EqualFold(f.opts.Dialect, "oracle")
+}
+
+// oracleTableAlias returns t's alias for Oracle output, which never writes
+// AS before it. A bare word that would start a PIVOT, UNPIVOT or QUALIFY
+// clause (ast.TableAliasNeedsAS) is written delimited in upper case: Oracle
+// folds unquoted names to upper case, so it names the same alias.
+func (f *nodeFormatter) oracleTableAlias(t *ast.TableReference) string {
+	if ast.TableAliasNeedsAS(t.Alias, f.nq(t.AliasQuote)) {
+		return `"` + strings.ToUpper(t.Alias) + `"`
+	}
+	return ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote))
 }
 
 // joinSQL renders a JOIN clause.
@@ -1462,6 +1516,18 @@ func fetchSQL(fc *ast.FetchClause, f *nodeFormatter) string {
 
 // forSQL renders a FOR UPDATE/SHARE clause.
 func forSQL(lock *ast.ForClause, f *nodeFormatter) string {
+	if lock.Next == nil {
+		return forOneSQL(lock, f)
+	}
+	var sb strings.Builder
+	for l := lock; l != nil; l = l.Next {
+		sb.WriteString(forOneSQL(l, f))
+	}
+	return sb.String()
+}
+
+// forOneSQL renders one locking clause of a chain.
+func forOneSQL(lock *ast.ForClause, f *nodeFormatter) string {
 	var sb strings.Builder
 	if lock.LockInShareMode {
 		sb.WriteString(f.kw(" LOCK IN SHARE MODE"))

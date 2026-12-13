@@ -990,7 +990,7 @@ construct:
   Redshift are checked from their documentation; a form it does not confirm
   is refused):
   - `GROUP BY ... WITH ROLLUP` for SQLite, `WITH CUBE` for MySQL, MariaDB and
-    SQLite, either one after ClickHouse `GROUP BY ALL` for a target without
+    SQLite, either one after `GROUP BY ALL` for a target without
     the `WITH` form (there are no columns to put under `ROLLUP(...)`), and
     ClickHouse `WITH TOTALS`. Where the target has `ROLLUP(...)` /
     `CUBE(...)`, the modifier is rewritten instead (see the rewrite table
@@ -1022,9 +1022,14 @@ construct:
     a row value key `(a, b)` that cannot be written as its columns (see the
     rewrite table below): one holding an integer, which PostgreSQL reads as a
     position but Oracle and ClickHouse as a constant, unless the source is
-    PostgreSQL, and one under ClickHouse `WITH ROLLUP` / `WITH CUBE`, which
-    makes one level for the whole row. For the same reason a row key holding
-    an integer is refused for PostgreSQL from any other source.
+    PostgreSQL, and one under `WITH ROLLUP` / `WITH CUBE`, which makes one
+    level for the whole row. For the same reason a row key holding an integer
+    is refused for PostgreSQL from any other source.
+  - Every ClickHouse grouping form (`WITH ROLLUP`, `WITH CUBE`, `ROLLUP(...)`,
+    `CUBE(...)`, `GROUPING SETS`) for every other target. ClickHouse fills the
+    keys of a subtotal row with the type's default value (`0`, `''`) unless
+    the key is `Nullable` (or `group_by_use_nulls = 1`); the other engines
+    return `NULL`. The column types are not known, so the form is refused.
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -1045,17 +1050,20 @@ alone):
   target sorts `NULL` (first in ascending order for MySQL, MariaDB, SQL Server
   and SQLite; last for PostgreSQL, Oracle, Snowflake and ClickHouse), as for
   any other `ORDER BY`.
-- ClickHouse fills the subtotal rows of `ROLLUP`, `CUBE`, `GROUPING SETS` and
-  `WITH ROLLUP` / `WITH CUBE` with the type's default value (`0`, `''`)
-  instead of `NULL` for a key column that is not `Nullable`, unless the
-  setting `group_by_use_nulls = 1` is on. The other engines write `NULL`.
-  `transpile` does not know the column types, so a query moved to or from
-  ClickHouse can show `0` where the other engine shows `NULL` (or the reverse).
-- A select-list alias used as a `GROUP BY` key is copied. Oracle reads it from
-  23ai on, also inside `ROLLUP(...)` / `CUBE(...)` (a name that is also a
-  column means the column, as in MySQL and PostgreSQL); Oracle 19c has no
-  alias keys and reports an invalid identifier (ORA-00904). SQL Server has no
-  alias keys either and reports an unknown column.
+- A grouping form moved to ClickHouse keeps its spelling. ClickHouse fills
+  the subtotal rows' keys with the type's default value (`0`, `''`) instead
+  of `NULL` for a key column that is not `Nullable`, unless
+  `group_by_use_nulls = 1` is set, so the result can show `0` where the
+  source engine showed `NULL`. (From ClickHouse these forms are refused.)
+- A select-list alias used as a `GROUP BY` key is copied for targets that
+  read one. Oracle reads it from 23ai on, also inside `ROLLUP(...)` /
+  `CUBE(...)` (a name that is also a column means the column, as in MySQL and
+  PostgreSQL); Oracle 19c has no alias keys and reports an invalid
+  identifier (ORA-00904). For SQL Server, which has none (error 207), the key
+  is written as the aliased expression (see the rewrite table below), except
+  when the name is also used as a column in the same `SELECT`, the select
+  list holds `*`, or the alias names an aggregate, a window function, a
+  subquery or a constant; those keys are copied.
 
 A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
 the target dialect are the same, because writing it back as a delimited name
@@ -1090,6 +1098,8 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake, BigQuery, Redshift |
 | `GROUP BY ROLLUP(a, b)` (the whole `GROUP BY`, no `ORDER BY`) to `GROUP BY a, b WITH ROLLUP` | MariaDB |
 | `GROUP BY (a, b)` (a row value key) to `GROUP BY a, b` | MySQL, MariaDB, SQLite, SQL Server, Snowflake, BigQuery, Redshift |
+| `SELECT f(a) AS x ... GROUP BY x` (a select-list alias key, also inside `ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS`) to `GROUP BY f(a)` | SQL Server |
+| a ClickHouse alias key whose name may also be a column (`SELECT x % 2 AS x ... GROUP BY x`) to the aliased expression: ClickHouse reads the alias, the other engines the column | every target |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
 | ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |

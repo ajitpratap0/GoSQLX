@@ -48,9 +48,9 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 	}{
 		{rollup, ms, sl, "WITH ROLLUP"},
 		{rollup, my, sl, "WITH ROLLUP"},
-		{cube, ch, my, "WITH CUBE"},
+		{cube, ms, my, "WITH CUBE"},
 		{cube, ms, mar, "WITH CUBE"},
-		{cube, ch, sl, "WITH CUBE"},
+		{cube, ms, sl, "WITH CUBE"},
 		{totals, ch, pg, "WITH TOTALS"},
 		{totals, ch, ms, "WITH TOTALS"},
 		// ROLLUP is rewritten for PostgreSQL, but WITH TOTALS still has no
@@ -58,18 +58,18 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 		{`SELECT a, count(*) FROM t GROUP BY a WITH ROLLUP WITH TOTALS`, ch, pg, "WITH TOTALS"},
 		// GROUP BY ALL names no grouping columns to put under ROLLUP();
 		// Snowflake has GROUP BY ALL but no WITH ROLLUP / WITH CUBE.
-		{`SELECT a, count(*) FROM t GROUP BY ALL WITH ROLLUP`, ch, sf, "WITH ROLLUP"},
-		{`SELECT a, count(*) FROM t GROUP BY ALL WITH CUBE`, ch, sf, "WITH CUBE"},
+		{`SELECT a, count(*) FROM t GROUP BY ALL WITH ROLLUP`, bq, sf, "WITH ROLLUP"},
+		{`SELECT a, count(*) FROM t GROUP BY ALL WITH CUBE`, bq, sf, "WITH CUBE"},
 		// Oracle reads neither a position (ORA-03162 for ROLLUP(1) on Oracle
 		// 23ai, group_by_position_enabled FALSE) nor, in 19c, a select-list
 		// alias as a GROUP BY key, so those keys stay refused as before #1042
 		// instead of moving into ROLLUP() / CUBE().
 		{`SELECT a, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`, my, ora, "GROUP BY position"},
-		{`SELECT a, b, SUM(v) FROM t GROUP BY a, 2 WITH CUBE`, ch, ora, "GROUP BY position"},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY a, 2 WITH CUBE`, ms, ora, "GROUP BY position"},
 		// BigQuery and Redshift have ROLLUP() / CUBE() but neither trailing
 		// modifier (from their documentation): GROUP BY ALL leaves nothing
 		// to rewrite, and WITH TOTALS has no equivalent.
-		{`SELECT a, count(*) FROM t GROUP BY ALL WITH ROLLUP`, ch, bq, "WITH ROLLUP"},
+		{`SELECT a, count(*) FROM t GROUP BY ALL WITH ROLLUP`, sf, bq, "WITH ROLLUP"},
 		{totals, ch, bq, "WITH TOTALS"},
 		{totals, ch, rs, "WITH TOTALS"},
 	}
@@ -102,7 +102,9 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 // trailing GROUP BY modifiers (#1042). WITH ROLLUP over the whole GROUP BY
 // list is ROLLUP() over the same list, and WITH CUBE is CUBE(): checked on
 // live engines (PostgreSQL 17, Oracle 23ai, Azure SQL Edge, MySQL 8.4,
-// MariaDB 11, ClickHouse) with the same rows, NULL subtotal rows included.
+// MariaDB 11) with the same rows, NULL subtotal rows included. ClickHouse
+// fills those rows with the key type's default instead, so a ClickHouse
+// source is refused (TestClickHouseGroupingDefaults).
 // Targets that accept the WITH form keep it; PostgreSQL, Oracle, Snowflake,
 // BigQuery and Redshift (the last three from their documentation) get the
 // function form; the rest refuse.
@@ -122,13 +124,15 @@ func TestTranspileGroupByRollupCubeMatrix(t *testing.T) {
 		sources []keywords.SQLDialect
 		want    map[keywords.SQLDialect]string
 	}{
-		{rollup, []keywords.SQLDialect{my, mar, ms, ch}, map[keywords.SQLDialect]string{
+		// A ClickHouse source is refused for every other target
+		// (TestClickHouseGroupingDefaults).
+		{rollup, []keywords.SQLDialect{my, mar, ms}, map[keywords.SQLDialect]string{
 			pg: rollupFn, ora: rollupFn, sf: rollupFn,
 			my: same, mar: same, ms: same, ch: same,
 			sl: refuse,
 			bq: rollupFn, rs: rollupFn, gen: same,
 		}},
-		{cube, []keywords.SQLDialect{ms, ch}, map[keywords.SQLDialect]string{
+		{cube, []keywords.SQLDialect{ms}, map[keywords.SQLDialect]string{
 			pg: cubeFn, ora: cubeFn, sf: cubeFn,
 			ms: same, ch: same,
 			my: refuse, mar: refuse, sl: refuse,
@@ -476,7 +480,7 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		{rowConst, ora, ch, rowConst},
 		{rowConst, ch, ora, rowConst},
 		// WITH ROLLUP over a row has one level for the whole row.
-		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b) WITH ROLLUP`, ch, my, cRowWith},
+		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b) WITH ROLLUP`, ms, my, cRowWith},
 
 		// Oracle (group_by_position_enabled FALSE) reads an integer GROUP BY
 		// key as a constant, also inside ROLLUP, CUBE and GROUPING SETS; SQL

@@ -54,6 +54,7 @@ func TestDataTypes_NestedAndArray(t *testing.T) {
 		{keywords.DialectPostgreSQL, "SELECT x::numeric(10, -2)", "numeric(10,-2)"},
 		{keywords.DialectSQLite, "CREATE TABLE t (a INTEGER name TEXT)", "INTEGER name TEXT"},
 		{keywords.DialectSQLite, "CREATE TABLE t (a UNSIGNED BIG INT, b VARYING CHARACTER(255), c MY CUSTOM TYPE(10, 2) NOT NULL)", "MY CUSTOM TYPE(10, 2)"},
+		{keywords.DialectSQLite, "CREATE TABLE t (a MY TYPE(+10, -2))", "MY TYPE(+10, -2)"},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.dialect)+"/"+tc.sql, func(t *testing.T) {
@@ -109,6 +110,12 @@ func TestDataTypes_RejectedStill(t *testing.T) {
 		{keywords.DialectPostgreSQL, "SELECT CAST(x AS numeric('a'))"},
 		{keywords.DialectMySQL, "SELECT CAST(x AS Array(UInt8))"},
 		{keywords.DialectSQLite, "CREATE TABLE t (a INTEGER 'x')"},
+		// SQLite free-form type words take only numeric size arguments, so
+		// MySQL's ADD FULLTEXT INDEX is not read as a column FULLTEXT of type
+		// "INDEX ft_title (title)" (SQLite rejects it).
+		{keywords.DialectSQLite, "ALTER TABLE t ADD FULLTEXT INDEX ft_title (title)"},
+		{keywords.DialectSQLite, "CREATE TABLE t (a MY TYPE(x))"},
+		{keywords.DialectSQLite, "CREATE TABLE t (a MY TYPE(1, 2, 3))"},
 	} {
 		if tree, err := gosqlx.ParseWithDialect(tc.sql, tc.dialect); err == nil {
 			ast.ReleaseAST(tree)

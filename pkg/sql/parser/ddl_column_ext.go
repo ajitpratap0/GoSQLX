@@ -194,6 +194,12 @@ func (p *Parser) parseColumnType() (string, error) {
 	for {
 		switch {
 		case p.isType(models.TokenTypeLParen) && !argsLast:
+			if p.freeFormType && !p.sqliteSizeArgsFollow() {
+				// SQLite's free-form type takes only (n) or (n, m); anything
+				// else in parentheses is not part of a type, so the column
+				// definition ends here and the caller rejects the rest.
+				return typ, nil
+			}
 			args, err := p.parseTypeArgsString()
 			if err != nil {
 				return "", err
@@ -258,6 +264,29 @@ func (p *Parser) sqliteTypeWord() bool {
 		return false
 	}
 	return true
+}
+
+// sqliteSizeArgsFollow reports whether the tokens from the current "(" are
+// SQLite's type size arguments: "(" signed-number [, signed-number] ")".
+func (p *Parser) sqliteSizeArgsFollow() bool {
+	i := 1
+	for n := 0; n < 2; n++ {
+		if t := p.peekTypeAt(i); t == models.TokenTypePlus || t == models.TokenTypeMinus {
+			i++
+		}
+		if p.peekTypeAt(i) != models.TokenTypeNumber {
+			return false
+		}
+		i++
+		if p.peekTypeAt(i) == models.TokenTypeRParen {
+			return true
+		}
+		if p.peekTypeAt(i) != models.TokenTypeComma {
+			return false
+		}
+		i++
+	}
+	return false
 }
 
 // parseArraySuffix consumes one "[]" or "[n]" and returns it. ok is false,

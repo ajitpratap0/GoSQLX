@@ -26,6 +26,12 @@ func TestUncheckedStatements(t *testing.T) {
 	util := func(kind string, line int) *ast.UtilityStatement {
 		return &ast.UtilityStatement{Kind: kind, Text: kind + " ...", Pos: models.Location{Line: line, Column: 1}}
 	}
+	with := func(declarations string, line int) *ast.SelectStatement {
+		return &ast.SelectStatement{With: &ast.WithClause{
+			Declarations: declarations,
+			Pos:          models.Location{Line: line, Column: 1},
+		}}
+	}
 	type want struct {
 		index int
 		kind  string
@@ -36,6 +42,16 @@ func TestUncheckedStatements(t *testing.T) {
 		stmts []ast.Statement
 		want  []want
 	}{
+		{"WITH without declarations", []ast.Statement{with("", 1)}, nil},
+		{
+			"Oracle WITH reports only the first declaration per clause",
+			[]ast.Statement{
+				with("", 1),
+				with("FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;", 3),
+				with("pRoCeDuRe p IS BEGIN NULL; END; FUNCTION f RETURN NUMBER IS BEGIN RETURN 2; END;", 6),
+			},
+			[]want{{1, "WITH FUNCTION", 3}, {2, "WITH PROCEDURE", 6}},
+		},
 		{"top level GRANT is not procedural", []ast.Statement{util("GRANT", 1)}, nil},
 		{"top level SHOW", []ast.Statement{util("SHOW", 1)}, nil},
 		{"typed leaf only", []ast.Statement{&ast.PrintStatement{}}, nil},

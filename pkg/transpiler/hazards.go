@@ -185,6 +185,10 @@ var (
 	hzWithRollup = &hazard{name: "GROUP BY ... WITH ROLLUP", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer, dClickHouse}, hint: "use GROUP BY ROLLUP(...)", manual: true}
 	hzWithCube   = &hazard{name: "GROUP BY ... WITH CUBE", accepts: []keywords.SQLDialect{dSQLServer, dClickHouse}, hint: "use GROUP BY CUBE(...)", manual: true}
 	hzWithTotals = &hazard{name: "ClickHouse GROUP BY ... WITH TOTALS", accepts: []keywords.SQLDialect{dClickHouse}}
+	// GROUP BY ALL: Oracle stays refused for the same reason as QUALIFY
+	// (the supported Oracle target is 19c; GROUP BY ALL needs 23ai). The
+	// other checked engines have no such form (#1041).
+	hzGroupByAll = &hazard{name: "GROUP BY ALL", accepts: []keywords.SQLDialect{dSnowflake, dClickHouse}, hint: "list the grouping expressions", manual: true}
 )
 
 // insertModifiers maps an INSERT/UPDATE/DELETE modifier keyword to its hazard.
@@ -631,6 +635,9 @@ var (
 	createSeqType  = reflect.TypeFor[ast.CreateSequenceStatement]()
 	alterSeqType   = reflect.TypeFor[ast.AlterSequenceStatement]()
 	dropSeqType    = reflect.TypeFor[ast.DropSequenceStatement]()
+	createIndexT   = reflect.TypeFor[ast.CreateIndexStatement]()
+	alterTableOpT  = reflect.TypeFor[ast.AlterTableOperation]()
+	inExprType     = reflect.TypeFor[ast.InExpression]()
 )
 
 // visit dispatches on the node type. Source-side rewrites (w.translate) run
@@ -732,8 +739,25 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 					w.require(hzTableOptions, pos)
 				case w.from == dClickHouse && !(mysqlFamily(w.to) && memoryEngineOnly(s)):
 					w.require(hzCHTableOpts, pos)
+				case !mysqlFamily(w.from) && w.from != dClickHouse:
+					w.checkTableOptions(s.Options, pos)
 				}
 			}
+			if len(s.AsColumns) > 0 && s.AsQuery != nil {
+				w.requireChecked(hzCTASColumns, pos)
+			}
+		}
+	case createIndexT:
+		if s := addr[ast.CreateIndexStatement](v); s != nil {
+			w.checkCreateIndex(s, pos)
+		}
+	case alterTableOpT:
+		if op := addr[ast.AlterTableOperation](v); op != nil {
+			w.checkAlterTableOp(op, pos)
+		}
+	case inExprType:
+		if in := addr[ast.InExpression](v); in != nil && isValuesQuery(in.Subquery) {
+			w.requireChecked(hzInValues, pos)
 		}
 	case columnDefType:
 		if c := addr[ast.ColumnDef](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) &&
@@ -750,6 +774,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 	case createViewT:
 		if s := addr[ast.CreateViewStatement](v); s != nil {
 			w.checkObjectName(s.Name, s.NameQuote, pos)
+			w.checkView(s, pos)
 		}
 	case dropType:
 		if s := addr[ast.DropStatement](v); s != nil {
@@ -805,12 +830,28 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 	case createSeqType, alterSeqType, dropSeqType:
 		w.require(hzSequence, pos)
+		if !hzSequence.allows(w.to) {
+			break
+		}
+		switch t {
+		case createSeqType:
+			if s := addr[ast.CreateSequenceStatement](v); s != nil {
+				w.checkSequenceOptions(modelledSequenceOptions(&s.Options), pos)
+			}
+		case alterSeqType:
+			if s := addr[ast.AlterSequenceStatement](v); s != nil {
+				w.checkSequenceOptions(modelledSequenceOptions(&s.Options), pos)
+			}
+		}
 	case utilityType:
 		// Only MariaDB models sequences; elsewhere CREATE/ALTER/DROP SEQUENCE
 		// is carried as written with Kind "CREATE SEQUENCE".
 		u := addr[ast.UtilityStatement](v)
 		if u != nil && slices.Contains(strings.Fields(strings.ToUpper(u.Kind)), "SEQUENCE") {
 			w.require(hzSequence, pos)
+			if hzSequence.allows(w.to) {
+				w.checkSequenceOptions(sequenceTextOptions(u.Text), pos)
+			}
 		}
 		// ALTER SYSTEM is kept as written; its parameters and clauses
 		// (Oracle SCOPE, KILL SESSION, ClickHouse SYSTEM commands) belong
@@ -933,6 +974,9 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {
+	if x.GroupByModifiers.All {
+		w.require(hzGroupByAll, pos)
+	}
 	if x.GroupByModifiers.WithRollup {
 		w.require(hzWithRollup, pos)
 	}

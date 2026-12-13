@@ -44,12 +44,8 @@ import (
 // validateSQLInternal validates a SQL string, optionally against a specific dialect.
 // Parse/validate failures are represented as {valid: false, error: ...} with a nil
 // error return (tool-semantic failure, not a protocol error).
-// A missing/empty sql argument returns a non-nil error (protocol error).
+// Empty input is valid with zero statements, as in gosqlx.Validate.
 func validateSQLInternal(sql, dialect string) (map[string]any, error) {
-	if sql == "" {
-		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
-	}
-
 	resolved, err := resolveDialect(dialect)
 	if err != nil {
 		return nil, err
@@ -174,9 +170,6 @@ func parseForDialect(sql string, dialect sqlkeywords.SQLDialect) (*ast.AST, erro
 // Input with no statements (comments, whitespace, ';' only) is returned as
 // written.
 func formatSQLForDialect(sql string, indentSize int, uppercaseKeywords, addSemicolon bool, dialect string) (map[string]any, error) {
-	if sql == "" {
-		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
-	}
 	resolved, err := resolveDialect(dialect)
 	if err != nil {
 		return nil, err
@@ -326,10 +319,6 @@ func uppercaseSQLKeywords(sql string) string {
 
 // parseSQLInternal parses a SQL string and returns statement count and types.
 func parseSQLInternal(sql, dialect string) (map[string]any, error) {
-	if sql == "" {
-		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
-	}
-
 	resolved, err := resolveDialect(dialect)
 	if err != nil {
 		return nil, err
@@ -358,10 +347,6 @@ func parseSQLInternal(sql, dialect string) (map[string]any, error) {
 
 // extractMetadataInternal parses a SQL string and extracts tables, columns, and functions.
 func extractMetadataInternal(sql, dialect string) (map[string]any, error) {
-	if sql == "" {
-		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
-	}
-
 	resolved, err := resolveDialect(dialect)
 	if err != nil {
 		return nil, err
@@ -398,10 +383,6 @@ func extractMetadataInternal(sql, dialect string) (map[string]any, error) {
 
 // securityScanInternal scans a SQL string for injection patterns and other threats.
 func securityScanInternal(sql string) (map[string]any, error) {
-	if sql == "" {
-		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
-	}
-
 	scanner := security.NewScanner()
 	result := scanner.ScanSQL(sql)
 
@@ -431,10 +412,6 @@ func securityScanInternal(sql string) (map[string]any, error) {
 
 // lintSQLInternal runs the full linter rule set against a SQL string.
 func lintSQLInternal(sql, dialect string) (map[string]any, error) {
-	if sql == "" {
-		return nil, fmt.Errorf("parameter 'sql' is required and must not be empty")
-	}
-
 	resolved, err := resolveDialect(dialect)
 	if err != nil {
 		return nil, err
@@ -496,8 +473,9 @@ func toolResult(data map[string]any) (*mcpmcp.CallToolResult, error) {
 // formatter for multi-megabyte indentation strings.
 const maxIndentSize = 16
 
-// errSQLRequired is the tool error for a missing, null or empty sql argument.
-const errSQLRequired = "parameter 'sql' is required and must not be empty"
+// errSQLRequired is the tool error for a missing or null sql argument. An
+// empty string is accepted.
+const errSQLRequired = "parameter 'sql' is required"
 
 // jsonTypeName names the JSON type of a decoded argument value for error messages.
 func jsonTypeName(v any) string {
@@ -519,8 +497,8 @@ func jsonTypeName(v any) string {
 	}
 }
 
-// sqlArg returns the required "sql" argument. When it is missing, null,
-// empty or not a string, it returns an isError tool result instead, so the
+// sqlArg returns the required "sql" argument. When it is missing, null or
+// not a string, it returns an isError tool result instead, so the
 // model sees an actionable message rather than a JSON-RPC internal error.
 func sqlArg(req mcpmcp.CallToolRequest) (string, *mcpmcp.CallToolResult) {
 	v, ok := req.GetArguments()["sql"]
@@ -531,9 +509,8 @@ func sqlArg(req mcpmcp.CallToolRequest) (string, *mcpmcp.CallToolResult) {
 	if !ok {
 		return "", mcpmcp.NewToolResultError(fmt.Sprintf("parameter 'sql' must be a string, got %s", jsonTypeName(v)))
 	}
-	if sql == "" {
-		return "", mcpmcp.NewToolResultError(errSQLRequired)
-	}
+	// "" is input with no statements, as in the library: each tool returns
+	// its empty result (#1051).
 	return sql, nil
 }
 

@@ -310,10 +310,10 @@ Requests missing or carrying an incorrect token receive HTTP `401 Unauthorized`.
 
 ## Tools Reference
 
-All tools accept a required `sql` string parameter. Errors are reported at three levels:
+All tools accept a required `sql` string parameter. An empty string is valid input with no statements and gets the same result as whitespace-only input (for example `valid: true` with `statement_count: 0`, and `formatted_sql: ""`). Errors are reported at three levels:
 
 - **Result data**: `validate_sql` reports invalid SQL as a normal result with `valid: false` (an unknown dialect is a tool error), and valid SQL whose procedural code (BEGIN blocks, stored routines, PL/SQL) is kept as verbatim text under `unchecked_statements` (`count` and `statements[]` with `line`, `column`, `kind`; kind is `unknown` when the text does not start with a known keyword), because such bodies are not syntax-checked; empty, comment-only and lone-`;` input is valid with `statement_count: 0` in every tool; `analyze_sql` reports sub-tool failures under its `errors` key.
-- **Tool errors** (`isError: true`, message in the text content): input problems the model can fix, such as a missing, empty or non-string `sql`, SQL that `parse_sql`, `extract_metadata` or `format_sql` cannot parse, or an optional argument of the wrong type or out of range (the message names the argument).
+- **Tool errors** (`isError: true`, message in the text content): input problems the model can fix, such as a missing, null or non-string `sql`, SQL that `parse_sql`, `extract_metadata` or `format_sql` cannot parse, or an optional argument of the wrong type or out of range (the message names the argument).
 - **JSON-RPC errors**: unknown tools, malformed requests and genuine server faults.
 
 Optional arguments must match their schema type. Absent or `null` means the default. For clients that stringify scalars, `"true"`/`"false"` and decimal-integer strings are also accepted.

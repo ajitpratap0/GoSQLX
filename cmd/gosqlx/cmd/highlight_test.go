@@ -292,10 +292,12 @@ func TestHighlightCmd_StdinRawPreservesNewline(t *testing.T) {
 	}
 }
 
+// Zero-byte stdin is empty input: nothing to highlight, no error (#1051).
 func TestHighlightCmd_StdinEmpty(t *testing.T) {
 	withStdin(t, "")
-	if _, _, err := runHighlight(t, "highlight"); err == nil {
-		t.Fatal("expected error for empty stdin")
+	out, _, err := runHighlight(t, "highlight")
+	if err != nil || strings.TrimSpace(out) != "" {
+		t.Fatalf("highlight of empty stdin = %q, %v; want empty output", out, err)
 	}
 }
 

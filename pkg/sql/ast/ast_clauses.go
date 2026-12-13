@@ -27,7 +27,7 @@ type WithClause struct {
 	// Declarations is the verbatim text of the PL/SQL function and procedure
 	// declarations that open an Oracle WITH clause (WITH FUNCTION f(...)
 	// RETURN ... IS BEGIN ... END; c AS (...) SELECT ...). Empty elsewhere.
-	// The bodies are not parsed.
+	// The bodies are not parsed, so AST.UncheckedStatements reports them.
 	Declarations string
 	Pos          models.Location // Source position of the WITH keyword (1-based line and column)
 }

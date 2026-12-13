@@ -57,11 +57,6 @@ func ReadFromStdin() ([]byte, error) {
 		return nil, fmt.Errorf("stdin input too large: exceeds %d bytes limit", MaxStdinSize)
 	}
 
-	// Check if content is empty
-	if len(content) == 0 {
-		return nil, fmt.Errorf("stdin is empty")
-	}
-
 	return content, nil
 }
 
@@ -132,11 +127,7 @@ func IsBrokenPipe(err error) bool {
 // ValidateStdinInput validates stdin content for security
 // This is a wrapper around existing security validation
 func ValidateStdinInput(content []byte) error {
-	// Basic validation: check if content looks like SQL
-	if len(content) == 0 {
-		return fmt.Errorf("empty input")
-	}
-
+	// Empty input is valid: it holds no statements, like an empty file.
 	// Size check (already done in ReadFromStdin, but double-check)
 	if len(content) > MaxStdinSize {
 		return fmt.Errorf("input too large: %d bytes (max %d)", len(content), MaxStdinSize)

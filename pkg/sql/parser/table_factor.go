@@ -835,8 +835,8 @@ func (p *Parser) parseCTESearchCycle(cte *ast.CommonTableExpr) error {
 			return err
 		}
 		cycle.Columns = cols
-		if p.isTokenMatch("RESTRICT") {
-			// MariaDB: CYCLE col [, col ...] RESTRICT
+		if p.isTokenMatch("RESTRICT") && p.dialectAllows(dialect.MariaDB) {
+			// MariaDB: CYCLE col [, col ...] RESTRICT (no other engine has it)
 			p.advance() // Consume RESTRICT
 			cycle.Restrict = true
 			cte.Cycle = cycle

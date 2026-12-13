@@ -64,7 +64,15 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	first := typeNameTokenSQL(p.currentToken.Token)
 	p.typeNameKeyword = p.isDataTypeKeyword()
 	isArrayName := p.isArrayTypeName()
+	// In SQL Server "::" introduces a static member call (geography::Point(
+	// -122.3, @lat)), whose arguments are expressions, not type parameters.
+	staticMember := p.IsSQLServer() && p.currentPos > 0 && p.tokens[p.currentPos-1].Token.Type == models.TokenTypeDoubleColon
+	bigQueryArray := p.isType(models.TokenTypeArray) && p.IsBigQuery()
 	p.advance() // Consume type name
+	if bigQueryArray && !p.isType(models.TokenTypeLt) {
+		// BigQuery has no bare ARRAY or ARRAY(T) type: it is ARRAY<T>.
+		return "", p.expectedError("< after ARRAY")
+	}
 	if isArrayName && p.dialectTyped == dialect.ClickHouse && !p.isType(models.TokenTypeLParen) {
 		// ClickHouse has no bare ARRAY type: it is Array(T).
 		return "", p.expectedError("( after Array")
@@ -111,7 +119,7 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	}
 
 	// Check for type parameters (e.g., VARCHAR(100), DECIMAL(10,2))
-	if p.isType(models.TokenTypeLParen) && p.dialectTyped != dialect.Unknown && p.dialectAllows(dialect.ClickHouse, dialect.Snowflake, dialect.SQLServer) && !p.typeParamsSimple() {
+	if p.isType(models.TokenTypeLParen) && p.nestedTypeArgsAllowed(first, staticMember) && !p.typeParamsSimple() {
 		// Nested or non-numeric parameters: Array(Nullable(String)),
 		// DateTime64(3, 'UTC'), Enum8('a' = 1), Tuple(a UInt8), ARRAY(INT),
 		// and static-method arguments such as geography::Point(@lat, 1 + 2).
@@ -136,7 +144,8 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 
 			// Parse parameter (should be a number or identifier), with an
 			// optional sign: geography::Point(47.6, -122.3, 4326).
-			if (p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus)) && p.peekTypeAt(1) == models.TokenTypeNumber {
+			if (p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus)) && p.peekTypeAt(1) == models.TokenTypeNumber &&
+				(staticMember || p.signedTypeParamsAllowed()) {
 				sb.WriteString(p.currentToken.Token.Value)
 				p.advance()
 			}
@@ -188,6 +197,33 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	}
 
 	return sb.String(), nil
+}
+
+// nestedTypeArgsAllowed reports whether the type name first may take nested or
+// non-numeric parameters: ClickHouse types such as Array(Nullable(String)),
+// DateTime64(3, 'UTC') and Enum8('a' = 1); Snowflake's structured ARRAY(T),
+// OBJECT(...), MAP(K, V) and VECTOR(T, n); and the arguments of a SQL Server
+// static member call. SQL Server rejects such parameters in CAST, and
+// Snowflake rejects them on other type names.
+func (p *Parser) nestedTypeArgsAllowed(first string, staticMember bool) bool {
+	switch p.dialectTyped {
+	case dialect.ClickHouse:
+		return true
+	case dialect.SQLServer:
+		return staticMember
+	case dialect.Snowflake:
+		return equalsUpper(first, "ARRAY") || equalsUpper(first, "OBJECT") ||
+			equalsUpper(first, "MAP") || equalsUpper(first, "VECTOR")
+	}
+	return false
+}
+
+// signedTypeParamsAllowed reports whether a type parameter may carry a sign,
+// as in NUMERIC(10, -2). PostgreSQL, Oracle, SQLite and ClickHouse accept it;
+// MySQL, MariaDB and SQL Server reject it, and Snowflake, BigQuery and
+// Redshift take scales from 0 up.
+func (p *Parser) signedTypeParamsAllowed() bool {
+	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.Oracle, dialect.SQLite, dialect.ClickHouse)
 }
 
 // isArrayTypeName reports whether the current token is the unquoted word

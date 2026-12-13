@@ -896,7 +896,7 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 		)
 
 		switch {
-		case p.isType(models.TokenTypeLParen) && p.peekToken().Token.Type == models.TokenTypeRParen:
+		case p.isType(models.TokenTypeLParen) && p.peekToken().Token.Type == models.TokenTypeRParen && p.supportsEmptyGroupBy():
 			// GROUP BY (): the empty grouping set (one group of all rows).
 			p.advance() // Consume (
 			p.advance() // Consume )
@@ -927,6 +927,16 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 	p.parseGroupByWithModifiers(stmt)
 
 	return p.exprPop(base), nil
+}
+
+// supportsEmptyGroupBy reports whether GROUP BY () (the empty grouping set
+// written on its own) is accepted.
+func (p *Parser) supportsEmptyGroupBy() bool {
+	// Checked against the engines: PostgreSQL, SQL Server, Oracle and
+	// ClickHouse accept GROUP BY (); MySQL, MariaDB and SQLite reject it.
+	// Snowflake, BigQuery and Redshift were not confirmed to accept it, so
+	// they keep rejecting it, as main did in every dialect.
+	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.SQLServer, dialect.Oracle, dialect.ClickHouse)
 }
 
 // supportsGroupByAll reports whether GROUP BY ALL is accepted.
@@ -1246,8 +1256,9 @@ func (p *Parser) parseForClause() (*ast.ForClause, error) {
 			}
 			name := p.currentToken.Token.Value
 			p.advance()
-			// Qualified target: schema.table or Oracle table.column.
-			for p.isType(models.TokenTypePeriod) {
+			// Qualified target: schema.table or Oracle table.column
+			// (PostgreSQL, MySQL and Oracle parse it).
+			for p.isType(models.TokenTypePeriod) && p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.Oracle) {
 				p.advance() // Consume .
 				if !p.isIdentifier() {
 					return nil, p.expectedError("name after . in OF list")

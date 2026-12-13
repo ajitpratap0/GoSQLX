@@ -28,6 +28,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -174,8 +175,8 @@ func (p *Parser) isTypedLiteralStart() bool {
 // zoneLiteralHead reports whether the current identifier may begin
 // TIME/TIMESTAMP [(n)] WITH|WITHOUT TIME ZONE 'value'. It is the cheap screen
 // for timeZoneLiteralLen: a TIME or TIMESTAMP word followed by WITH, WITHOUT
-// or a parenthesis, in a dialect that has the syntax (MySQL, MariaDB,
-// ClickHouse, SQL Server and SQLite read the words as a column and an alias).
+// or a parenthesis, in a dialect that has the syntax (PostgreSQL and the
+// generic dialect).
 func (p *Parser) zoneLiteralHead() bool {
 	n := len(p.currentToken.Token.Value)
 	if n != 4 && n != 9 || p.currentToken.Token.Type != models.TokenTypeIdentifier {
@@ -190,12 +191,10 @@ func (p *Parser) zoneLiteralHead() bool {
 		strings.EqualFold(p.currentToken.Token.Value, "DATE") {
 		return false
 	}
-	switch p.dialect {
-	case string(keywords.DialectSQLServer), string(keywords.DialectSQLite),
-		string(keywords.DialectMySQL), string(keywords.DialectMariaDB), string(keywords.DialectClickHouse):
-		return false
-	}
-	return true
+	// Only PostgreSQL has the typed literal (checked against the engines:
+	// Oracle rejects it, and MySQL, MariaDB, ClickHouse, SQL Server and
+	// SQLite read the words as a column and an alias).
+	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL)
 }
 
 // timeZoneLiteralLen returns the number of tokens before the string literal

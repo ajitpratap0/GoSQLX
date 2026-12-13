@@ -54,7 +54,6 @@ func TestPrimaryFunctionForms(t *testing.T) {
 		{"pg timestamp without", keywords.DialectPostgreSQL, "SELECT timestamp without time zone '2024-01-01 00:00:00'"},
 		{"generic timestamptz", keywords.DialectGeneric, "SELECT TIMESTAMP WITH TIME ZONE '2024-01-01 00:00:00+00'"},
 		{"generic time without", keywords.DialectGeneric, "SELECT TIME WITHOUT TIME ZONE '10:00:00'"},
-		{"mysql-family ansi timestamptz", keywords.DialectOracle, "SELECT TIMESTAMP WITH TIME ZONE '2024-01-01 00:00:00 +00:00' FROM dual"},
 		{"timestamp precision", keywords.DialectPostgreSQL, "SELECT timestamp(3) with time zone '2024-01-01 00:00:00+00'"},
 		{"typed literal in where", keywords.DialectPostgreSQL, "SELECT a FROM t WHERE ts > TIMESTAMP WITH TIME ZONE '2024-01-01 00:00:00+00'"},
 
@@ -82,8 +81,7 @@ func TestPrimaryFunctionForms(t *testing.T) {
 
 		// ClickHouse map literal.
 		{"clickhouse map insert", keywords.DialectClickHouse, "INSERT INTO e VALUES (1, {'k': 'v'})"},
-		{"clickhouse map select", keywords.DialectClickHouse, "SELECT {'a': 1, 'b': 2}"},
-		{"clickhouse empty map", keywords.DialectClickHouse, "SELECT {}"},
+		{"clickhouse empty map insert", keywords.DialectClickHouse, "INSERT INTO e VALUES (1, {})"},
 
 		// MySQL ODBC escapes.
 		{"odbc date", keywords.DialectMySQL, "SELECT {d '2024-01-01'}"},
@@ -195,6 +193,13 @@ func TestPrimaryFunctionFormsRejected(t *testing.T) {
 		{keywords.DialectSQLServer, "SELECT $PARTITION.(x)"},
 		{keywords.DialectPostgreSQL, "SELECT f(x).a"},
 		{keywords.DialectClickHouse, "SELECT $5.00"},
+		// Oracle has no TIMESTAMP WITH TIME ZONE '...' literal (ORA-00923);
+		// only PostgreSQL does.
+		{keywords.DialectOracle, "SELECT TIMESTAMP WITH TIME ZONE '2024-01-01 00:00:00 +00:00' FROM dual"},
+		// ClickHouse reads a map literal only in INSERT ... VALUES; a query
+		// writes map('a', 1) (Code 62 SYNTAX_ERROR on the engine).
+		{keywords.DialectClickHouse, "SELECT {'a': 1, 'b': 2}"},
+		{keywords.DialectClickHouse, "SELECT {}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.sql, func(t *testing.T) {

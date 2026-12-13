@@ -24,6 +24,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -358,8 +359,14 @@ func (p *Parser) parseQueryTail(op *ast.SetOperation) error {
 // what parseSetOperationChain returned for v. A tail after a set operation
 // whose last operand is a plain VALUES (VALUES (1) UNION VALUES (2) ORDER BY
 // 1) belongs to the whole operation and becomes its Tail.
+//
+// The tail is read where the engine takes it after VALUES: PostgreSQL,
+// MySQL (VALUES ROW(...)), MariaDB and Oracle. SQLite, SQL Server and
+// ClickHouse reject it, and Snowflake, BigQuery and Redshift have no
+// stand-alone VALUES query.
 func (p *Parser) attachValuesTail(v *ast.Values, stmt ast.Statement) error {
-	if !p.isQueryTailStart() {
+	if !p.isQueryTailStart() ||
+		!p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.Oracle) {
 		return nil
 	}
 	if op, ok := stmt.(*ast.SetOperation); ok {

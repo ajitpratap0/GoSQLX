@@ -813,8 +813,12 @@ func (p *Parser) parseWordPredicate(left ast.Expression) (expr ast.Expression, o
 
 // parseDMLWhereCondition parses the condition after the WHERE of UPDATE and
 // DELETE: an expression, or the positioned form CURRENT OF [GLOBAL] cursor.
+// The positioned form is PostgreSQL's, SQL Server's and Oracle's (PL/SQL);
+// MySQL, MariaDB, SQLite, ClickHouse, Snowflake, BigQuery and Redshift have no
+// updatable cursors and reject it.
 func (p *Parser) parseDMLWhereCondition() (ast.Expression, error) {
-	if !p.isUnquotedWord("CURRENT") || !p.peekValueIs(1, "OF") {
+	if !p.isUnquotedWord("CURRENT") || !p.peekValueIs(1, "OF") ||
+		!p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.SQLServer, dialect.Oracle) {
 		return p.parseExpression()
 	}
 	node := &ast.CurrentOfExpression{Pos: p.currentLocation()}
@@ -864,7 +868,8 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 	}
 	p.advance() // Consume (
 
-	isQuery := p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || (p.isType(models.TokenTypeValues) && !p.legacyShapes)
+	isQuery := p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) ||
+		(p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInQuantified))
 	if isQuery {
 		lparenPos := quantPos
 		var subquery ast.Statement

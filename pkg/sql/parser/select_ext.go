@@ -644,10 +644,11 @@ func hasSelectInto(s *ast.SelectStatement) bool {
 	return s.Extras != nil && s.Extras.Into != nil
 }
 
-// isProcedureClauseStart reports whether the current tokens are the MySQL /
-// MariaDB PROCEDURE name(...) clause of a SELECT.
+// isProcedureClauseStart reports whether the current tokens are the MariaDB
+// PROCEDURE name(...) clause of a SELECT. MySQL 8 removed the clause
+// (PROCEDURE ANALYSE is a syntax error in MySQL 8.4).
 func (p *Parser) isProcedureClauseStart() bool {
-	return p.isMySQLFamily() && p.isUnquotedWord("PROCEDURE") && p.peekTypeAt(2) == models.TokenTypeLParen
+	return p.IsMariaDB() && p.isUnquotedWord("PROCEDURE") && p.peekTypeAt(2) == models.TokenTypeLParen
 }
 
 // parseSelectProcedure parses "PROCEDURE name(args)" into s; the current

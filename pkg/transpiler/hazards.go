@@ -163,6 +163,13 @@ var (
 	hzPipesConcat  = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
 	hzInterval     = &hazard{name: "INTERVAL expression", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSnowflake, dClickHouse}, hint: "use the target's date arithmetic functions"}
 	hzColonParam   = &hazard{name: "named :parameter placeholder", accepts: []keywords.SQLDialect{dOracle, dSQLite, dSnowflake}}
+	// Trailing GROUP BY modifiers, checked against the engines: Oracle
+	// (ORA-03048), PostgreSQL, SQLite and Snowflake reject all three; MySQL
+	// has no WITH CUBE (MariaDB parses it but refuses it as not supported);
+	// WITH TOTALS is ClickHouse's alone.
+	hzWithRollup = &hazard{name: "GROUP BY ... WITH ROLLUP", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer, dClickHouse}, hint: "use GROUP BY ROLLUP(...)"}
+	hzWithCube   = &hazard{name: "GROUP BY ... WITH CUBE", accepts: []keywords.SQLDialect{dSQLServer, dClickHouse}, hint: "use GROUP BY CUBE(...)"}
+	hzWithTotals = &hazard{name: "ClickHouse GROUP BY ... WITH TOTALS", accepts: []keywords.SQLDialect{dClickHouse}}
 )
 
 // insertModifiers maps an INSERT/UPDATE/DELETE modifier keyword to its hazard.
@@ -899,6 +906,15 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {
+	if x.GroupByModifiers.WithRollup {
+		w.require(hzWithRollup, pos)
+	}
+	if x.GroupByModifiers.WithCube {
+		w.require(hzWithCube, pos)
+	}
+	if x.GroupByModifiers.WithTotals {
+		w.require(hzWithTotals, pos)
+	}
 	if in := x.Into; in != nil && in.Kind == ast.SelectIntoTable && w.to == dOracle {
 		// Oracle has SELECT ... INTO only for PL/SQL variables; as SQL it is
 		// ORA-00905.

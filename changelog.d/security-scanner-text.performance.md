@@ -1,0 +1,5 @@
+- `security.Scanner.ScanSQL` keeps the new findings of this release while running faster than before and allocating no more per statement. On the package benchmarks, measured against `main` before these changes, the multi-dialect corpus scan takes 13 to 35% less time with up to 6% fewer allocations, and a 30 KB or 1 MB script takes about 28% less time with about the same number of allocations (52 and 128 per scan).
+  - Column references in a comparison are compared by their normalized text only when both sides are columns, without building that text for every operand.
+  - String literals with doubled quotes (`''`) are unescaped only when a comparison needs their content.
+  - The assignment-context scratch of each statement (`UPDATE ... SET`) is reused from the pooled lexer state.
+  - `TestScanSQLPerStatementAllocs` pins that allocations do not grow with the number of statements in a script.

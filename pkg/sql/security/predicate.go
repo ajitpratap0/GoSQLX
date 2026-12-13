@@ -38,6 +38,21 @@ type constVal struct {
 	kind constKind
 	num  float64
 	str  string // string literal content, or the lower-cased column path
+	// spanLo and spanHi are the token span of a column path found by the text
+	// scanner whose normalized text differs from its source (quotes, upper
+	// case, spacing); str is then empty. spanHi is 0 otherwise.
+	spanLo, spanHi int32
+	// doubled marks a string literal whose str still holds its doubled
+	// quotes ('') because no comparison has needed its content yet.
+	doubled bool
+}
+
+// unescaped returns v with a doubled-quote string literal's content resolved.
+func (v constVal) unescaped() constVal {
+	if v.doubled {
+		v.str, v.doubled = strings.ReplaceAll(v.str, "''", "'"), false
+	}
+	return v
 }
 
 // cmpConst evaluates "a op b" for constant operands. known is false when the
@@ -47,16 +62,9 @@ func cmpConst(a constVal, op string, b constVal) (result, known bool) {
 		return false, false
 	}
 	if a.kind == ckIdent || b.kind == ckIdent {
-		if a.kind == ckIdent && b.kind == ckIdent && a.str == b.str {
-			switch op {
-			case "=", "==", "<=>", ">=", "<=":
-				return true, true
-			case "<>", "!=", "<", ">":
-				return false, true
-			}
-		}
-		return false, false
+		return cmpIdent(a.kind == ckIdent && b.kind == ckIdent && a.str == b.str, op)
 	}
+	a, b = a.unescaped(), b.unescaped()
 	var c int
 	switch {
 	case a.kind == ckNum && b.kind == ckNum:
@@ -96,6 +104,20 @@ func cmpConst(a constVal, op string, b constVal) (result, known bool) {
 		return c <= 0, true
 	case ">=":
 		return c >= 0, true
+	}
+	return false, false
+}
+
+// cmpIdent evaluates "a op b" where an operand is a column reference: only a
+// column compared with itself (same) has a known outcome.
+func cmpIdent(same bool, op string) (result, known bool) {
+	if same {
+		switch op {
+		case "=", "==", "<=>", ">=", "<=":
+			return true, true
+		case "<>", "!=", "<", ">":
+			return false, true
+		}
 	}
 	return false, false
 }
@@ -232,7 +254,8 @@ func (t *textScan) primaryAt(i, hi int) (constVal, int, bool) {
 			}
 		}
 	case tkStr:
-		return constVal{kind: ckStr, str: stringContent(s[tk.start:tk.end])}, i + 1, true
+		str, doubled := stringContentRaw(s[tk.start:tk.end])
+		return constVal{kind: ckStr, str: str, doubled: doubled}, i + 1, true
 	case tkWord:
 		switch tk.kw {
 		case kwTrue:
@@ -252,47 +275,65 @@ func (t *textScan) primaryAt(i, hi int) (constVal, int, bool) {
 	return constVal{}, i, false
 }
 
-// columnPath parses a (possibly qualified) column reference at token i.
+// columnPath parses a (possibly qualified) column reference at token i. The
+// result records the token span of the path rather than building its
+// normalized text, which only a comparison of two paths needs (samePath).
 func (t *textScan) columnPath(i, hi int) (constVal, int, bool) {
 	l, s := t.l, t.sql
 	if v, j, ok := t.plainColumnPath(i, hi); ok {
 		return v, j, true
 	}
-	var path strings.Builder
-	first := ""
 	j := i
-	for n := 0; ; n++ {
+	for {
 		if j >= hi || l.toks[j].kind != tkWord && l.toks[j].kind != tkQIdent {
 			return constVal{}, i, false
 		}
-		part := lowerASCIIOrFold(strings.Trim(s[l.toks[j].start:l.toks[j].end], "\"`[]"))
-		if n == 0 {
-			first = part
-		} else {
-			path.WriteString(part)
-		}
 		j++
 		if l.punct(s, j, '.') && j+1 < hi {
-			if n == 0 {
-				path.WriteString(first)
-			}
-			path.WriteByte('.')
 			j++
 			continue
-		}
-		if n == 0 {
-			// A single-part path is the common case and needs no builder.
-			if l.punct(s, j, '(') {
-				return constVal{}, i, false
-			}
-			return constVal{kind: ckIdent, str: first}, j, true
 		}
 		break
 	}
 	if l.punct(s, j, '(') {
 		return constVal{}, i, false // function call
 	}
-	return constVal{kind: ckIdent, str: path.String()}, j, true
+	return constVal{kind: ckIdent, spanLo: int32(i), spanHi: int32(j)}, j, true
+}
+
+// cmpConst is cmpConst for operands of this text: column paths recorded as a
+// token span are compared by their normalized text.
+func (t *textScan) cmpConst(a constVal, op string, b constVal) (result, known bool) {
+	if a.spanHi == 0 && b.spanHi == 0 || a.kind != ckIdent || b.kind != ckIdent {
+		return cmpConst(a, op, b)
+	}
+	return cmpIdent(t.samePath(a, b), op)
+}
+
+// samePath reports whether two column paths have the same normalized text:
+// each part lower-cased with its quotes trimmed, the parts joined by ".".
+func (t *textScan) samePath(a, b constVal) bool {
+	l := t.l
+	l.pathA = t.appendPath(l.pathA[:0], a)
+	l.pathB = t.appendPath(l.pathB[:0], b)
+	return string(l.pathA) == string(l.pathB)
+}
+
+// appendPath appends the normalized text of the column path v to buf.
+func (t *textScan) appendPath(buf []byte, v constVal) []byte {
+	if v.spanHi == 0 {
+		return append(buf, v.str...)
+	}
+	l, s := t.l, t.sql
+	for k := int(v.spanLo); k < int(v.spanHi); k++ {
+		tk := l.toks[k]
+		if tk.kind != tkWord && tk.kind != tkQIdent {
+			buf = append(buf, '.')
+			continue
+		}
+		buf = appendLowerASCIIOrFold(buf, strings.Trim(s[tk.start:tk.end], "\"`[]"))
+	}
+	return buf
 }
 
 // plainColumnPath is the allocation-free form of columnPath for the common
@@ -350,20 +391,18 @@ func parseNumber(w string) (float64, bool) {
 	return v, true
 }
 
-// stringContent returns the text between the quotes of a string token with
-// doubled quotes collapsed. Dollar-quoted bodies and unterminated strings
-// return what is present.
-func stringContent(w string) string {
+// stringContentRaw returns the text between the quotes of a string token
+// without collapsing doubled quotes, and whether it holds any (”) for
+// constVal.unescaped to collapse. Dollar-quoted bodies and unterminated
+// strings return what is present.
+func stringContentRaw(w string) (string, bool) {
 	i := strings.IndexByte(w, '\'')
 	if i < 0 {
-		return ""
+		return "", false
 	}
 	w = w[i+1:]
 	w = strings.TrimSuffix(w, "'")
-	if strings.Contains(w, "''") {
-		w = strings.ReplaceAll(w, "''", "'")
-	}
-	return w
+	return w, strings.Contains(w, "''")
 }
 
 var comparisonOps = map[string]bool{"=": true, "==": true, "<>": true, "!=": true, "<": true, ">": true, "<=": true, ">=": true, "<=>": true}
@@ -393,7 +432,7 @@ func (t *textScan) constTrueTermAt(i, lo, hi int) (termResult, bool) {
 		if !ok {
 			return termResult{}, false
 		}
-		v, known := cmpConst(a, op, b)
+		v, known := t.cmpConst(a, op, b)
 		if !known || !v {
 			return termResult{}, false
 		}
@@ -415,6 +454,7 @@ func (t *textScan) constTrueTermAt(i, lo, hi int) (termResult, bool) {
 			if !ok || b.kind != ckStr || a.kind != ckStr && a.kind != ckNum {
 				return termResult{}, false
 			}
+			a, b = a.unescaped(), b.unescaped()
 			subject := a.str
 			if a.kind == ckNum {
 				subject = strconv.FormatFloat(a.num, 'f', -1, 64)
@@ -432,8 +472,8 @@ func (t *textScan) constTrueTermAt(i, lo, hi int) (termResult, bool) {
 			if !ok {
 				return termResult{}, false
 			}
-			ge, k1 := cmpConst(a, ">=", lo2)
-			le, k2 := cmpConst(a, "<=", hi2)
+			ge, k1 := t.cmpConst(a, ">=", lo2)
+			le, k2 := t.cmpConst(a, "<=", hi2)
 			if !k1 || !k2 || (ge && le) == neg {
 				return termResult{}, false
 			}
@@ -449,7 +489,7 @@ func (t *textScan) constTrueTermAt(i, lo, hi int) (termResult, bool) {
 				if !ok || v.kind != ckNum && v.kind != ckStr {
 					return termResult{}, false
 				}
-				if eq, known := cmpConst(a, "=", v); known && eq {
+				if eq, known := t.cmpConst(a, "=", v); known && eq {
 					found = true
 				}
 				m = e
@@ -572,14 +612,19 @@ func (t *textScan) andBelongsToBetween(i, lo int) bool {
 
 // setContext marks tokens inside assignment lists (UPDATE ... SET, ON DUPLICATE
 // KEY UPDATE, ClickHouse ALTER ... UPDATE): a comparison-shaped "a = a" there
-// is an assignment, not a predicate.
+// is an assignment, not a predicate. The result is scratch space of t.l, valid
+// until the next call.
 func (t *textScan) setContext(lo, hi int) []bool {
 	l := t.l
 	if l.kwSeen&(1<<kwSet|1<<kwUpdate) == 0 {
 		return nil
 	}
-	in := make([]bool, hi-lo)
-	var stack []bool
+	in := l.assign[:0]
+	if cap(in) < hi-lo {
+		in = make([]bool, hi-lo)
+	}
+	in = in[:hi-lo]
+	stack := l.assignStack[:0]
 	cur := false
 	sawAlter := false
 	for i := lo; i < hi; i++ {
@@ -617,6 +662,7 @@ func (t *textScan) setContext(lo, hi int) []bool {
 			}
 		}
 	}
+	l.assign, l.assignStack = in, stack[:0]
 	return in
 }
 
@@ -810,13 +856,20 @@ func clip(s string, n int) string {
 	return s[:n]
 }
 
-// lowerASCIIOrFold lower-cases w, returning w itself when it has no upper-case
-// letter so the common case does not allocate.
-func lowerASCIIOrFold(w string) string {
+// appendLowerASCIIOrFold appends strings.ToLower(w) to buf, allocating only
+// for non-ASCII text.
+func appendLowerASCIIOrFold(buf []byte, w string) []byte {
 	for i := 0; i < len(w); i++ {
-		if c := w[i]; c >= 'A' && c <= 'Z' || c >= 0x80 {
-			return strings.ToLower(w)
+		if w[i] >= 0x80 {
+			return append(buf, strings.ToLower(w)...)
 		}
 	}
-	return w
+	for i := 0; i < len(w); i++ {
+		c := w[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf = append(buf, c)
+	}
+	return buf
 }

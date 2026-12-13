@@ -183,10 +183,21 @@ type SelectStatement struct {
 	OrderBy   []OrderByExpression
 	Limit     *int
 	Offset    *int
-	Fetch     *FetchClause    // SQL-99 FETCH FIRST/NEXT clause (F861, F862)
-	For       *ForClause      // Row-level locking clause (SQL:2003, PostgreSQL, MySQL)
-	Settings  []QuerySetting  // ClickHouse trailing SETTINGS name = value, ... (query-level settings)
-	Pos       models.Location // Source position of the SELECT keyword (1-based line and column)
+	Fetch     *FetchClause   // SQL-99 FETCH FIRST/NEXT clause (F861, F862)
+	For       *ForClause     // Row-level locking clause (SQL:2003, PostgreSQL, MySQL)
+	Settings  []QuerySetting // ClickHouse trailing SETTINGS name = value, ... (query-level settings)
+	// Pos is the 1-based source position of the SELECT keyword, also when
+	// the query is parenthesised or nested (a subquery, CTE body, set
+	// operation operand, INSERT ... (SELECT ...), CREATE VIEW ... AS
+	// (SELECT ...)); where the "(" position is kept, an enclosing node such
+	// as SubqueryExpression records it. The one exception is a SELECT that
+	// is a whole top-level statement in parentheses, such as "(SELECT 1)",
+	// "(SELECT 1) ORDER BY 1" or "(WITH c AS (...) SELECT ...)", with no set
+	// operator after it: no enclosing node exists there, so Pos is the "("
+	// where the statement starts (the outermost one for "((SELECT 1))").
+	// After an unparenthesised leading WITH clause, Pos is the SELECT
+	// keyword that follows the clause, not WITH.
+	Pos models.Location
 
 	// Extras holds the rarer dialect-specific clauses (select modifiers,
 	// INTO, INTERPOLATE, LIMIT BY, FOR JSON/XML, OPTION hints, FORMAT); nil

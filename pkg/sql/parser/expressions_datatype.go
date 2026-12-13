@@ -206,25 +206,43 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 }
 
 // staticMemberReceiver reports whether the "::" at token index colon follows
-// a name that can be a SQL Server CLR type, so that the "::" may start a
-// static member call (geography::Point(47.6, -122.3, 4326)) rather than a
-// cast: one of the built-in CLR types geography, geometry and hierarchyid, a
-// bracketed name ([dbo].[MyType]::Parse('x')) or a qualified one
-// (dbo.MyType::Parse('x')). A plain column such as x in x::DECIMAL(10, 2)
-// keeps v1.18's cast reading.
+// a SQL Server CLR type name, so that the "::" may start a static member call
+// (geography::Point(47.6, -122.3, 4326)) rather than a cast. The receiver is
+// a type when it is one of the CLR system types geography, geometry and
+// hierarchyid, bare or bracketed ([geography]), or a two-part name in the dbo
+// or sys schema (sys.geography, [dbo].[MyType]::Parse('x')). Any other name
+// reads as a column, bracketed or qualified (x, [x], t.x, [t].[x]): s.T::M()
+// cannot be told from table.column::type(...), so it keeps v1.18's cast
+// reading (#1045). SQL Server allows at most one prefix on a type name, so a
+// three-part receiver (db.dbo.T) is never a type.
 func (p *Parser) staticMemberReceiver(colon int) bool {
 	if colon < 1 || colon >= len(p.tokens) || p.tokens[colon].Token.Type != models.TokenTypeDoubleColon {
 		return false
 	}
-	recv := p.tokens[colon-1].Token
-	if recv.Quote == '[' {
-		return true
+	name := p.tokens[colon-1].Token
+	if !isNameToken(name) {
+		return false
 	}
-	if colon >= 2 && p.tokens[colon-2].Token.Type == models.TokenTypePeriod {
-		return true
+	if colon < 2 || p.tokens[colon-2].Token.Type != models.TokenTypePeriod {
+		return isCLRSystemType(name.Value)
 	}
-	return equalsUpper(recv.Value, "GEOGRAPHY") || equalsUpper(recv.Value, "GEOMETRY") ||
-		equalsUpper(recv.Value, "HIERARCHYID")
+	if colon < 3 || colon >= 4 && p.tokens[colon-4].Token.Type == models.TokenTypePeriod {
+		return false
+	}
+	schema := p.tokens[colon-3].Token
+	return isNameToken(schema) && (equalsUpper(schema.Value, "DBO") || equalsUpper(schema.Value, "SYS"))
+}
+
+// isNameToken reports whether tok is an identifier, bare, bracketed or
+// double-quoted, rather than a literal or punctuation.
+func isNameToken(tok models.Token) bool {
+	return tok.Type == models.TokenTypeIdentifier || tok.Type == models.TokenTypeDoubleQuotedString
+}
+
+// isCLRSystemType reports whether name is one of SQL Server's CLR system
+// types, whose static members are called as geography::Point(...).
+func isCLRSystemType(name string) bool {
+	return equalsUpper(name, "GEOGRAPHY") || equalsUpper(name, "GEOMETRY") || equalsUpper(name, "HIERARCHYID")
 }
 
 // checkTypeArgsUnsigned rejects arithmetic in the nested type parameter group

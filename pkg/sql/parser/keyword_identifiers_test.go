@@ -202,3 +202,206 @@ func TestParser_SystemVariableNotQuoted(t *testing.T) {
 		t.Errorf("SQL() = %s, want [@@VERSION]", got)
 	}
 }
+
+// A select item may be followed by a bare alias whatever the expression is:
+// a column, a qualified column, a function or a literal.
+func TestParser_ImplicitSelectAlias(t *testing.T) {
+	tests := []struct {
+		dialect keywords.SQLDialect
+		sql     string
+		alias   string
+	}{
+		{keywords.DialectMySQL, "SELECT id name FROM users", "name"},
+		{keywords.DialectMySQL, "SELECT name n FROM users", "n"},
+		{keywords.DialectSQLite, "SELECT id x FROM t", "x"},
+		{keywords.DialectSQLite, "SELECT t.id mail FROM t", "mail"},
+		{keywords.DialectMariaDB, "SELECT b y FROM t", "y"},
+		{keywords.DialectGeneric, "SELECT c d FROM t", "d"},
+		{keywords.DialectPostgreSQL, "SELECT count(*) total FROM t", "total"},
+		{keywords.DialectPostgreSQL, "SELECT a b, c d FROM t", "b"},
+		{keywords.DialectSQLServer, "SELECT id x FROM t", "x"},
+		{keywords.DialectOracle, "SELECT id x FROM t", "x"},
+		{keywords.DialectSnowflake, "SELECT id x FROM t", "x"},
+		{keywords.DialectClickHouse, "SELECT id x FROM t", "x"},
+		// Implicit string aliases, where AS 'x' is also accepted.
+		{keywords.DialectSQLite, "SELECT id 'ident' FROM t", "ident"},
+		{keywords.DialectMySQL, "SELECT id 'ident' FROM t", "ident"},
+		{keywords.DialectMariaDB, "SELECT id 'ident' FROM t", "ident"},
+		{keywords.DialectSQLServer, "SELECT id 'ident' FROM t", "ident"},
+		{keywords.DialectSQLServer, "SELECT id AS 'c d' FROM t", "c d"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.dialect)+"/"+tt.sql, func(t *testing.T) {
+			col := utilFirstColumn(t, tt.dialect, tt.sql)
+			ae, ok := col.(*ast.AliasedExpression)
+			if !ok {
+				t.Fatalf("got %T, want *ast.AliasedExpression", col)
+			}
+			if ae.Alias != tt.alias {
+				t.Errorf("Alias = %q, want %q", ae.Alias, tt.alias)
+			}
+		})
+	}
+
+	// ROW is reserved in MySQL 8 (engine-confirmed), not in MariaDB.
+	for _, sql := range []string{"SELECT row FROM t", "SELECT 1 FROM t row"} {
+		if _, err := ParseWithDialect(sql, keywords.DialectMySQL); err == nil {
+			t.Errorf("MySQL: %q parsed, want an error", sql)
+		}
+	}
+
+	// A clause keyword, a set operator or the end of the item is not an alias.
+	for _, tc := range []struct {
+		dialect keywords.SQLDialect
+		sql     string
+	}{
+		{keywords.DialectPostgreSQL, "SELECT a FROM t"},
+		{keywords.DialectPostgreSQL, "SELECT a, b FROM t WHERE a = 1"},
+		{keywords.DialectPostgreSQL, "SELECT a INTO t2 FROM t"},
+		{keywords.DialectMySQL, "SELECT a LIMIT 1"},
+		{keywords.DialectPostgreSQL, "SELECT a ORDER BY a"},
+	} {
+		col := utilFirstColumn(t, tc.dialect, tc.sql)
+		if _, ok := col.(*ast.Identifier); !ok {
+			t.Errorf("%s %q: first column is %T, want a bare *ast.Identifier", tc.dialect, tc.sql, col)
+		}
+	}
+
+	// A string literal followed by another one is MySQL's literal
+	// concatenation, not an alias.
+	if col := utilFirstColumn(t, keywords.DialectMySQL, "SELECT 'a' 'b'"); func() bool { _, ok := col.(*ast.AliasedExpression); return ok }() {
+		t.Errorf("MySQL adjacent string literals parsed as an alias")
+	}
+}
+
+// Without semicolons, T-SQL scripts run one statement into the next; the
+// word that starts the next statement is not an alias for the select item.
+func TestParser_ImplicitAliasKeepsTSQLStatementBoundary(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT a FROM t\nSELECT b FROM u",
+		"SELECT a\nUPDATE t SET x = 1",
+		"SELECT 1\nINSERT INTO t VALUES (1)",
+		"SELECT a\nDELETE FROM t",
+		"SELECT a\nEXEC p",
+		"SELECT a\nDECLARE @x INT",
+		"SELECT a\nSET @x = 1",
+		"SELECT a\nIF 1 = 1 SELECT 2",
+		"SELECT a\nPRINT 'x'",
+		"SELECT a\nGO\nSELECT b",
+		"SELECT a\nRETURN",
+		"SELECT a\nDROP TABLE t",
+		"SELECT a\nCREATE TABLE t (x INT)",
+		"SELECT a\nTRUNCATE TABLE t",
+		"SELECT a\nWITH c AS (SELECT 1) SELECT * FROM c",
+		"SELECT a\nBEGIN TRANSACTION",
+		"SELECT a\nCOMMIT",
+		"SELECT a\nUSE db",
+		"SELECT a\nWHILE 1 = 1 SELECT 2",
+		"SELECT a\nTHROW",
+		"SELECT a\nTHROW 50000, 'x', 1",
+	} {
+		tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+		if err != nil {
+			t.Errorf("%q: %v", sql, err)
+			continue
+		}
+		if len(tree.Statements) < 2 {
+			t.Errorf("%q: got %d statements, want at least 2", sql, len(tree.Statements))
+		}
+	}
+}
+
+// Statement words the parser does not support are still refused after a
+// select item in a script without semicolons, as before: they are not read as
+// an alias, which would silently absorb the statement. RECONFIGURE and
+// SHUTDOWN are utility statements now, so they start a second statement.
+func TestParser_UnsupportedTSQLStatementWordIsNotAlias(t *testing.T) {
+	for _, sql := range []string{"SELECT a\nRECONFIGURE", "SELECT a\nSHUTDOWN"} {
+		tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+		if err != nil {
+			t.Errorf("%q: %v", sql, err)
+			continue
+		}
+		if len(tree.Statements) != 2 {
+			t.Errorf("%q: got %d statements, want 2", sql, len(tree.Statements))
+		}
+	}
+	for _, sql := range []string{
+		"SELECT a\nREVERT",
+		"SELECT a\nKILL 51", "SELECT a\nCHECKPOINT", "SELECT a\nSETUSER",
+		"SELECT a\nREADTEXT t.c @p 0 1",
+	} {
+		if _, err := ParseWithDialect(sql, keywords.DialectSQLServer); err == nil {
+			t.Errorf("%q parsed, want an error (the word starts a statement)", sql)
+		}
+	}
+}
+
+// TABLESAMPLE is a clause word, never an implicit select-list alias.
+func TestParser_TableSampleIsNotAnAlias(t *testing.T) {
+	for _, d := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectSQLServer, keywords.DialectGeneric} {
+		if _, err := ParseWithDialect("SELECT a TABLESAMPLE", d); err == nil {
+			t.Errorf("%s: SELECT a TABLESAMPLE parsed, want an error", d)
+		}
+	}
+}
+
+// MySQL 8 reserves ROW, so it is not a table name there.
+func TestParser_RowStaysReservedInMySQL(t *testing.T) {
+	for _, sql := range []string{"INSERT INTO row (a) VALUES (1)", "CREATE TABLE row (a INT)"} {
+		if _, err := ParseWithDialect(sql, keywords.DialectMySQL); err == nil {
+			t.Errorf("%q parsed in MySQL, want an error", sql)
+		}
+	}
+}
+
+// Words that are not reserved in a dialect are plain names there.
+func TestParser_NonReservedWordsAsNames(t *testing.T) {
+	tests := []struct {
+		dialect keywords.SQLDialect
+		sql     string
+	}{
+		{keywords.DialectMariaDB, "SELECT end FROM t"},
+		{keywords.DialectMariaDB, "SELECT row FROM t"},
+		{keywords.DialectMariaDB, "SELECT share, first, last, next, current FROM t"},
+		{keywords.DialectMariaDB, "SELECT a FROM t row"},
+		{keywords.DialectMariaDB, "SELECT a FROM row"},
+		{keywords.DialectMariaDB, "SELECT t.end, t.row FROM t"},
+		{keywords.DialectMySQL, "SELECT t.end, t.row FROM t"},
+		{keywords.DialectMySQL, "SELECT end, current FROM t"},
+		{keywords.DialectMySQL, "SELECT 1 FROM t end"},
+		{keywords.DialectMySQL, "INSERT INTO end (a) VALUES (1)"},
+		{keywords.DialectMySQL, "CREATE TABLE end (current INT)"},
+		{keywords.DialectMariaDB, "INSERT INTO row (a) VALUES (1)"},
+		{keywords.DialectMariaDB, "CREATE TABLE current (end INT, row INT)"},
+		{keywords.DialectMySQL, "UPDATE end SET a = 1"},
+		{keywords.DialectMySQL, "DELETE FROM end"},
+		{keywords.DialectPostgreSQL, "SELECT 1 FROM t target WHERE target.a = 1"},
+		{keywords.DialectPostgreSQL, "SELECT 1 FROM t AS target WHERE target.a = 1"},
+		{keywords.DialectPostgreSQL, "SELECT 1 FROM t source, u matched"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.dialect)+"/"+tt.sql, func(t *testing.T) {
+			utilParseOne(t, tt.dialect, tt.sql)
+		})
+	}
+}
+
+// ClickHouse takes a trailing comma in the select list and lets LIKE / ILIKE
+// be called as functions.
+func TestParser_ClickHouseSelectExtras(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT user_id, FROM events",
+		"SELECT a, b, FROM events WHERE a = 1",
+		"SELECT * FROM events WHERE ilike(url, '%x%')",
+		"SELECT like(url, '%x%') AS m FROM events",
+		"SELECT notILike(url, 'a') FROM events",
+	} {
+		utilParseOne(t, keywords.DialectClickHouse, sql)
+	}
+	for _, d := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLite} {
+		if _, err := ParseWithDialect("SELECT a, FROM t", d); err == nil {
+			t.Errorf("%s: trailing comma in the select list parsed, want an error", d)
+		}
+	}
+}

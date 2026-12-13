@@ -170,18 +170,27 @@ func TestPrimary_TypedLiterals(t *testing.T) {
 
 func TestPrimary_TypedLiteralsNotInAliasDialects(t *testing.T) {
 	// SQL Server and SQLite have no typed literals; MySQL only knows the
-	// datetime types, so an arbitrary word before a string stays an error.
+	// datetime types. A word before a string there is a column followed by
+	// an implicit string alias, never a typed literal.
 	for _, tc := range []struct {
 		dialect keywords.SQLDialect
 		sql     string
+		column  string
+		alias   string
 	}{
-		{keywords.DialectSQLServer, "SELECT DATE '2024-01-01'"},
-		{keywords.DialectSQLite, "SELECT DATE '2024-01-01'"},
-		{keywords.DialectMySQL, "SELECT inet '10.0.0.1'"},
+		{keywords.DialectSQLServer, "SELECT DATE '2024-01-01'", "DATE", "2024-01-01"},
+		{keywords.DialectSQLite, "SELECT DATE '2024-01-01'", "DATE", "2024-01-01"},
+		{keywords.DialectMySQL, "SELECT inet '10.0.0.1'", "inet", "10.0.0.1"},
 	} {
-		if tree, err := ParseWithDialect(tc.sql, tc.dialect); err == nil {
-			ast.ReleaseAST(tree)
-			t.Errorf("%s: %q parsed, want an error", tc.dialect, tc.sql)
+		col := utilFirstColumn(t, tc.dialect, tc.sql)
+		ae, ok := col.(*ast.AliasedExpression)
+		if !ok {
+			t.Errorf("%s: %q: got %T, want an aliased column", tc.dialect, tc.sql, col)
+			continue
+		}
+		id, ok := ae.Expr.(*ast.Identifier)
+		if !ok || id.Name != tc.column || ae.Alias != tc.alias {
+			t.Errorf("%s: %q: got %T alias %q, want column %q alias %q", tc.dialect, tc.sql, ae.Expr, ae.Alias, tc.column, tc.alias)
 		}
 	}
 }

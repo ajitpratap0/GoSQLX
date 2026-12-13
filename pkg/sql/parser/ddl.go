@@ -202,7 +202,7 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 	}
 
 	// Parse table name (supports schema.table qualification and double-quoted identifiers)
-	createTableName, createTableQuote, err := p.parseQualifiedNameWithTableRules(true)
+	createTableName, createTableQuote, err := p.parseQualifiedNameRules(true, true)
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}

@@ -81,6 +81,11 @@ func TestFormatSQL_AllowsHarmlessQuotes(t *testing.T) {
 		{name: "postgresql adjacent literals", dialect: "postgresql", in: "SELECT 'a' 'b' || 'c'", want: "SELECT 'ab' || 'c'"},
 		{name: "mysql string alias", dialect: "mysql", in: "SELECT a AS 'alias with space', b AS 'plain', 'lit' FROM t", want: "SELECT a AS `alias with space`, b AS plain, 'lit' FROM t"},
 		{name: "sqlite string alias", dialect: "sqlite", in: "SELECT a AS 'x y' FROM t", want: `SELECT a AS "x y" FROM t`},
+		{name: "mysql implicit string alias", dialect: "mysql", in: "SELECT id 'ident', count(*) 'c d', 1 'n' FROM t", want: "SELECT id AS ident, count(*) AS `c d`, 1 AS n FROM t"},
+		{name: "mariadb implicit string alias", dialect: "mariadb", in: "SELECT id 'ident' FROM t", want: "SELECT id AS ident FROM t"},
+		{name: "sqlite implicit string alias", dialect: "sqlite", in: "SELECT id 'ident', id 'x y' FROM t", want: `SELECT id AS ident, id AS "x y" FROM t`},
+		{name: "sqlserver implicit string alias", dialect: "sqlserver", in: "SELECT id 'ident', id 'x y' FROM t", want: "SELECT id AS ident, id AS [x y] FROM t"},
+		{name: "sqlserver AS string alias with space", dialect: "sqlserver", in: "SELECT id AS 'c d' FROM t", want: "SELECT id AS [c d] FROM t"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -229,9 +229,6 @@ func TestRejectedDialectGates(t *testing.T) {
 		{keywords.DialectBigQuery, "SELECT a FROM t WHERE b ILIKE 'x'"},
 		{keywords.DialectGeneric, "SELECT a FROM t WHERE b ILIKE 'x'"},
 		{keywords.DialectMySQL, "SELECT TOP 5 a FROM t"},
-		// A name that is no character set does not introduce a literal when
-		// whitespace separates it from the string.
-		{keywords.DialectMySQL, "SELECT _col 'x' FROM t"},
 		{keywords.DialectGeneric, "SELECT a <#> b FROM t"},
 		{keywords.DialectMySQL, "SELECT a @? b FROM t"},
 		{keywords.DialectOracle, "SELECT a !< b FROM t"},
@@ -246,5 +243,20 @@ func TestRejectedDialectGates(t *testing.T) {
 		if _, err := ParseWithDialect(c.sql, c.d); err == nil {
 			t.Errorf("%s %q: want an error", c.d, c.sql)
 		}
+	}
+	// A name that is no character set does not introduce a literal when
+	// whitespace separates it from the string: "_col 'x'" is the column _col
+	// with the string alias 'x', as in MySQL.
+	tree, err := ParseWithDialect("SELECT _col 'x' FROM t", keywords.DialectMySQL)
+	if err != nil {
+		t.Fatalf("SELECT _col 'x': %v", err)
+	}
+	sel, ok := tree.Statements[0].(*ast.SelectStatement)
+	if !ok || len(sel.Columns) != 1 {
+		t.Fatalf("SELECT _col 'x': got %#v", tree.Statements[0])
+	}
+	ae, ok := sel.Columns[0].(*ast.AliasedExpression)
+	if !ok || ae.Alias != "x" {
+		t.Fatalf("SELECT _col 'x': want column _col with alias x, got %#v", sel.Columns[0])
 	}
 }

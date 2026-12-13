@@ -46,7 +46,10 @@ import (
 // name equal to it must have been quoted in the source, and quoting it on
 // output reproduces the source exactly. TestReservedNameWordsRejectedBare
 // enforces this: if the parser starts accepting one of these words bare, the
-// word must be removed from the list.
+// word must be removed from the list. Words that only some dialects reserve
+// stay listed (CURRENT and END in MySQL/MariaDB, ROW in MariaDB are plain
+// names there): SQL() quotes them, and the quoted name reads back as the same
+// name in every dialect. TestReservedNameWordsRejectedBare lists the exceptions.
 var reservedNameWords = map[string]bool{
 	// Reserved in every name position.
 	"ADD": true, "ALL": true, "ALTER": true, "AND": true, "ARRAY": true,

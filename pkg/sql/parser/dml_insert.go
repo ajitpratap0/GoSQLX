@@ -89,7 +89,7 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.EnsureExtras().TableFunction = fn
 	} else {
 		// Parse table name (supports schema.table qualification and double-quoted identifiers)
-		tableName, tableQuote, err := p.parseTableNameQuoted()
+		tableName, tableQuote, err := p.parseTargetTableNameQuoted()
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "table name")
 		}

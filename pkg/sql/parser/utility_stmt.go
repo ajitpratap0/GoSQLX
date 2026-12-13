@@ -1172,6 +1172,10 @@ func (p *Parser) isKeywordColumnName() bool {
 			return false
 		}
 		return !p.nextIsLParen()
+	case models.TokenTypeRow, models.TokenTypeCurrent, models.TokenTypeEnd:
+		// Not reserved in MySQL and MariaDB (ROW in MariaDB only: MySQL 8
+		// reserves it). ROW(...) is the row constructor.
+		return p.isDialectUnreservedWord() && !p.nextIsLParen()
 	case models.TokenTypeKeyword:
 		v := p.currentToken.Token.Value
 		return (strings.EqualFold(v, "FINAL") || strings.EqualFold(v, "TEMPORARY")) && !p.nextIsLParen()

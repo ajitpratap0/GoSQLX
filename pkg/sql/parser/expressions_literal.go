@@ -748,6 +748,7 @@ func (p *Parser) parseMultiPartColumnRef(ident *ast.Identifier) error {
 // schema.INDEX), or - in ClickHouse - a numeric tuple element (d.1).
 func (p *Parser) isQualifiedNamePart() bool {
 	return p.isIdentifier() || p.isNonReservedKeyword() || p.isKeywordColumnName() ||
+		(p.isMySQLFamily() && p.isType(models.TokenTypeRow)) || // t.row: any word follows a dot
 		(p.dialect == string(keywords.DialectClickHouse) && p.isNumericLiteral()) ||
 		p.isSnowflakePositionalColumn()
 }

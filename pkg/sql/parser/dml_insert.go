@@ -111,7 +111,7 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		x.TableAlias = p.currentToken.Token.Value
 		x.TableAliasQuote = p.currentNameQuote()
 		p.advance()
-	} else if p.IsOracle() && stmt.TableName != "" && p.isDMLTargetAlias() &&
+	} else if p.IsOracle() && stmt.TableName != "" && p.isDMLTargetAlias() && !p.isInsertOverriding() &&
 		(tableQuoteOf(stmt) != 0 || !strings.EqualFold(stmt.TableName, "TABLE")) {
 		// Oracle: INSERT INTO t x (cols) ... - the alias takes no AS. TABLE
 		// is reserved in Oracle, so "INSERT INTO TABLE events" is not a
@@ -963,4 +963,12 @@ func tableQuoteOf(stmt *ast.InsertStatement) ast.NameQuote {
 		return 0
 	}
 	return stmt.Extras.TableNameQuote
+}
+
+// isInsertOverriding reports whether the current token starts the
+// OVERRIDING {SYSTEM | USER} VALUE clause, so the Oracle bare target alias
+// does not take OVERRIDING as the alias name (v1.18 parsed the clause in
+// every dialect).
+func (p *Parser) isInsertOverriding() bool {
+	return p.isTokenMatch("OVERRIDING") && (p.peekValueIs(1, "SYSTEM") || p.peekValueIs(1, "USER"))
 }

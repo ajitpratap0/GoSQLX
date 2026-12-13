@@ -278,12 +278,6 @@ func (h *Handler) handleInitialized() {
 	h.server.Logger().Println("Client initialized")
 }
 
-// warnClient shows msg to the user as a window/showMessage warning.
-func (h *Handler) warnClient(msg string) {
-	h.server.Logger().Printf("warning: %s", msg)
-	h.server.SendNotification("window/showMessage", ShowMessageParams{Type: MessageWarning, Message: msg})
-}
-
 // handleShutdown handles the shutdown request
 func (h *Handler) handleShutdown() (*ShutdownResult, error) {
 	h.server.Logger().Println("Shutdown requested")

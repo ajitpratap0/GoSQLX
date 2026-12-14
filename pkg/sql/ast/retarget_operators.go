@@ -48,12 +48,19 @@ import (
 //     ({'a': 1}) are refused in other dialects.
 //   - PostgreSQL U& escaped literals and identifiers are refused outside
 //     PostgreSQL because their source spelling cannot be copied safely.
+//   - Modulo takes the target's spelling: % and the MOD operator become
+//     MOD(x, n) in Oracle and BigQuery, the MOD operator becomes % outside
+//     MySQL, MariaDB and ClickHouse, MOD(x, n) becomes x % n in SQL
+//     Server, and ClickHouse modulo(x, n) becomes either (rewriteModulo,
+//     rewriteModuloCall). These need a named source ("generic" included):
+//     with an empty source (the formatter's dialect pass) modulo is kept.
 //
 // pkg/transpiler skips this pass when the source contains none of the
 // spellings its scanSource keys on (^ | & # ~ @ ? ! { $, <<, >>, -> and a few
-// conservative pairs). U& is caught by '&'. A construct whose source spelling
-// avoids all of them must be added there too; TestOpsPrefilterRequiredConstructs
-// and TestTranspileDifferential in pkg/transpiler enforce this. Add any new
+// conservative pairs), nor a modulo its retargetsModulo keys on. U& is
+// caught by '&'. A construct whose source spelling avoids all of them must
+// be added there too; TestOpsPrefilterRequiredConstructs and
+// TestTranspileDifferential in pkg/transpiler enforce this. Add any new
 // operator to the differential generator vocabulary (vbin, vun, vatoms).
 func RetargetOperators(stmt Statement, from, to string) error {
 	if (from != "" && from == to) || stmt == nil {
@@ -71,7 +78,7 @@ func RetargetOperators(stmt Statement, from, to string) error {
 			retargetScratchPool.Put(sc)
 		}
 	}()
-	r := operatorRetargeter{from: normalDialect(from), to: normalDialect(to), seen: sc.seen}
+	r := operatorRetargeter{from: normalDialect(from), to: normalDialect(to), sourceKnown: from != "", seen: sc.seen}
 	sc.stack = r.walk(reflect.ValueOf(stmt), false, sc.stack[:0])
 	completed = true
 	return r.err
@@ -111,7 +118,13 @@ func normalDialect(d string) string {
 
 type operatorRetargeter struct {
 	from, to string
-	seen     map[uintptr]struct{}
+	// sourceKnown is set when the caller named the source dialect (the
+	// transpiler; "generic" included), not for the formatter's dialect pass,
+	// which passes "". Modulo rewrites need it: they translate between
+	// engines, and a renderer must not change MOD or % depending on whether
+	// another construct of the statement started the pass.
+	sourceKnown bool
+	seen        map[uintptr]struct{}
 	// concats holds the CONCAT() calls made for || so an enclosing ||
 	// splices their arguments instead of nesting calls.
 	concats map[*FunctionCall]struct{}
@@ -344,6 +357,14 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 		if r.moduloToFunction(x) {
 			return r.rewriteModulo(x), nil
 		}
+		if r.moduloOperatorToPercent(x) {
+			out := *x
+			out.Operator = "%"
+			if g := groupTargetOperands(&out, r.to); g != nil {
+				return g, nil
+			}
+			return &out, nil
+		}
 		if x.Operator == "^" {
 			if x.BitwiseXor {
 				return r.rewriteXor(x, inOperator)
@@ -370,8 +391,18 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 			return nil, nil
 		}
 		return r.rewritePGPrefix(x)
+	case *FunctionCall:
+		if x == nil {
+			return nil, nil
+		}
+		if repl := r.rewriteModuloCall(x, inOperator); repl != nil {
+			return repl, nil
+		}
+		if r.from != r.to {
+			return nil, r.checkEngineForm(e)
+		}
 	case *TypedLiteral, *IntervalExpression, *FieldAccessExpression, *StaticMemberExpression,
-		*AtTimeZoneExpression, *NextValueForExpression, *FunctionCall:
+		*AtTimeZoneExpression, *NextValueForExpression:
 		if r.from != r.to {
 			return nil, r.checkEngineForm(e)
 		}
@@ -413,35 +444,127 @@ func (r *operatorRetargeter) rewritePower(x *BinaryExpression) (Expression, erro
 	return &FunctionCall{Name: "POWER", Arguments: []Expression{x.Left, x.Right}}, nil
 }
 
+// Modulo spellings, checked on PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL
+// Server, Oracle 23ai, ClickHouse and SQLite 3.54 and in the BigQuery
+// reference: every engine but Oracle (ORA-00911) and BigQuery has %; every
+// engine but SQL Server (error 195) has MOD(x, n); ClickHouse also spells %
+// as modulo(x, n), in lower case only. All of them give the result the sign
+// of the dividend, for integers and decimals alike (-7 % 3 = -1,
+// 7 % -3 = 1, -7.5 % 2 = -1.5), so only the spelling changes, except for
+// the zero divisor and SQLite cases rewriteModulo describes.
+
 // moduloToFunction reports whether x is a modulo operator (% or the MySQL,
-// MariaDB and ClickHouse MOD keyword) that the target spells as a function:
-// Oracle has only MOD(x, n) and rejects % (ORA-00911).
+// MariaDB and ClickHouse MOD keyword) that the target spells only as the
+// function MOD(x, n): Oracle and BigQuery.
 func (r *operatorRetargeter) moduloToFunction(x *BinaryExpression) bool {
-	return r.to == "oracle" && (x.Operator == "%" || x.Operator == "MOD")
+	return r.sourceKnown && (r.to == "oracle" || r.to == "bigquery") && (x.Operator == "%" || x.Operator == "MOD")
 }
 
-// rewriteModulo writes x % n as Oracle's MOD(x, n). Checked on the engines
-// (PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL Server, ClickHouse, SQLite 3.54,
-// Oracle 23ai): MOD and every source's % give the result the sign of the
-// dividend, for integers and decimals alike (-7 % 3 = -1, 7 % -3 = 1,
-// -7.5 % 2 = -1.5). Two cases differ and are rewritten:
+// moduloOperatorToPercent reports whether x is the MySQL, MariaDB and
+// ClickHouse MOD operator and the target lacks it: every other target but
+// Oracle and BigQuery (moduloToFunction) spells it %, at the same precedence.
+func (r *operatorRetargeter) moduloOperatorToPercent(x *BinaryExpression) bool {
+	if !r.sourceKnown || x.Operator != "MOD" {
+		return false
+	}
+	switch r.to {
+	case "mysql", "mariadb", "clickhouse":
+		return false
+	}
+	return true
+}
+
+// rewriteModulo writes x % n as MOD(x, n) for Oracle and BigQuery. Two
+// cases differ in Oracle and are rewritten there:
 //
 //   - A zero divisor: Oracle's MOD(x, 0) returns x, where MySQL, MariaDB and
 //     SQLite return NULL and PostgreSQL, SQL Server and ClickHouse fail. The
 //     divisor becomes NULLIF(n, 0), so MOD returns NULL rather than a wrong
 //     value; it is kept as written when it is a non-zero integer literal.
+//     BigQuery's MOD fails on a zero divisor, as the division does, so its
+//     divisor is kept.
 //   - SQLite converts both operands to INTEGER first (7.5 % 2 = 1.0, and
 //     7 % 0.5 is NULL). TRUNC does the same conversion in Oracle; integer
-//     literals need none.
+//     literals need none. BigQuery's TRUNC returns FLOAT64, which its MOD
+//     does not accept, so BigQuery operands are kept.
 func (r *operatorRetargeter) rewriteModulo(x *BinaryExpression) Expression {
 	left, right := x.Left, x.Right
+	if r.to != "oracle" {
+		return &FunctionCall{Name: "MOD", Arguments: []Expression{left, right}}
+	}
 	if r.from == "sqlite" {
 		left, right = truncOperand(left), truncOperand(right)
 	}
-	if !nonZeroIntegerLiteral(right) {
-		right = &FunctionCall{Name: "NULLIF", Arguments: []Expression{right, &LiteralValue{Value: "0", Type: "int"}}}
+	return &FunctionCall{Name: "MOD", Arguments: []Expression{left, oracleModDivisor(right)}}
+}
+
+// rewriteModuloCall returns the replacement for a modulo function call, or
+// nil to keep it:
+//
+//   - ClickHouse modulo(x, n) from a ClickHouse source is the % operator,
+//     which every other target spells as % or MOD (rewriteModulo).
+//   - MOD(x, n) becomes x % n for SQL Server, which has no MOD function.
+//   - MOD(x, n) from any other source gets the Oracle NULLIF divisor, since
+//     only Oracle returns x for a zero divisor.
+func (r *operatorRetargeter) rewriteModuloCall(f *FunctionCall, inOperator bool) Expression {
+	if !r.sourceKnown || r.from == r.to || !plainBinaryCall(f) {
+		return nil
 	}
-	return &FunctionCall{Name: "MOD", Arguments: []Expression{left, right}}
+	switch {
+	case f.Name == "modulo" && r.from == "clickhouse":
+		op := &BinaryExpression{Left: f.Arguments[0], Operator: "%", Right: f.Arguments[1], Pos: f.Pos}
+		if r.moduloToFunction(op) {
+			return r.rewriteModulo(op)
+		}
+		return groupModuloOperands(op, r.to, inOperator)
+	case !strings.EqualFold(f.Name, "MOD"):
+		return nil
+	case r.to == "sqlserver":
+		return groupModuloOperands(&BinaryExpression{Left: f.Arguments[0], Operator: "%", Right: f.Arguments[1], Pos: f.Pos}, r.to, inOperator)
+	case r.to == "oracle":
+		if d := oracleModDivisor(f.Arguments[1]); d != f.Arguments[1] {
+			return &FunctionCall{Name: f.Name, Arguments: []Expression{f.Arguments[0], d}, Pos: f.Pos}
+		}
+	}
+	return nil
+}
+
+// groupModuloOperands groups a % built from a call, whose arguments and
+// result were complete expressions: MOD(a + 1, b) is (a + 1) % b, and inside
+// another operator the % is parenthesized too, as groupOperator does, so
+// -MOD(a, b) is -(a % b) and 2 * MOD(a, b) is 2 * (a % b).
+func groupModuloOperands(x *BinaryExpression, target string, inOperator bool) Expression {
+	var out Expression = x
+	if g := groupTargetOperands(x, target); g != nil {
+		out = g
+	}
+	if inOperator {
+		return &ParenthesizedExpression{Expr: out, Pos: x.Pos}
+	}
+	return out
+}
+
+// plainBinaryCall reports whether f is an ordinary two-argument call: no
+// window, filter, DISTINCT, ordering, parameters or other clauses.
+func plainBinaryCall(f *FunctionCall) bool {
+	return len(f.Arguments) == 2 && f.Over == nil && f.Filter == nil && !f.Distinct &&
+		len(f.OrderBy) == 0 && len(f.WithinGroup) == 0 && len(f.Parameters) == 0 &&
+		f.NullTreatment == "" && f.Extras == nil && f.NameQuote == 0
+}
+
+// oracleModDivisor returns the divisor of an Oracle MOD that keeps a zero
+// divisor from returning the dividend: NULLIF(n, 0), unless n is a non-zero
+// integer literal or already such a NULLIF.
+func oracleModDivisor(n Expression) Expression {
+	if nonZeroIntegerLiteral(n) {
+		return n
+	}
+	if f, ok := n.(*FunctionCall); ok && f != nil && strings.EqualFold(f.Name, "NULLIF") && len(f.Arguments) == 2 {
+		if z, ok := f.Arguments[1].(*LiteralValue); ok && integerLiteral(z) && !nonZeroIntegerLiteral(z) {
+			return n
+		}
+	}
+	return &FunctionCall{Name: "NULLIF", Arguments: []Expression{n, &LiteralValue{Value: "0", Type: "int"}}}
 }
 
 // truncOperand wraps e in TRUNC unless it is an integer literal.

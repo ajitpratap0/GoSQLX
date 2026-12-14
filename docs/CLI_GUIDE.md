@@ -926,15 +926,33 @@ gosqlx transpile --from mysql --to oracle "SELECT a ^ b FROM t"
 
 gosqlx transpile --from clickhouse --to oracle "SELECT a % 3, a % b FROM t"
 # SELECT MOD(a, 3), MOD(a, NULLIF(b, 0)) FROM t
+
+gosqlx transpile --from pg --to sqlserver "SELECT MOD(a + 1, b), 2 * MOD(a, b) FROM t"
+# SELECT (a + 1) % b, 2 * (a % b) FROM t
 ```
 
-Oracle has no `%` operator, so `%` (and the MySQL, MariaDB and ClickHouse `MOD`
-operator) becomes `MOD(x, n)` for an Oracle target. The result has the sign of
-the dividend in every dialect, so no other change is needed, except in two cases:
-a divisor that is not a non-zero integer literal is written `NULLIF(n, 0)`,
-because Oracle's `MOD(x, 0)` returns `x` where the other engines return NULL or
-fail; and from SQLite both operands are wrapped in `TRUNC()`, because SQLite
-converts them to integers (`7.5 % 2` is `1.0` there).
+Modulo is spelled `%` everywhere except Oracle and BigQuery, `MOD(x, n)`
+everywhere except SQL Server, and also `modulo(x, n)` in ClickHouse. Every
+engine gives the result the sign of the dividend (`-7 % 3` is `-1`,
+`7 % -3` is `1`, `-7.5 % 2` is `-1.5`), so transpile only changes the spelling:
+
+- `%` (and the MySQL, MariaDB and ClickHouse `MOD` operator) becomes
+  `MOD(x, n)` for Oracle and BigQuery.
+- The MySQL, MariaDB and ClickHouse `MOD` operator (`a MOD b`) becomes `a % b`
+  for the other targets.
+- `MOD(x, n)` becomes `x % n` for SQL Server, with parentheses that keep its
+  operands and its place in the expression.
+- ClickHouse `modulo(x, n)` becomes `x % n`, or `MOD(x, n)` for Oracle and
+  BigQuery.
+
+Two cases also change the operands, for Oracle only. A divisor that is not a
+non-zero integer literal is written `NULLIF(n, 0)`, for `%` and for `MOD`
+alike, because Oracle's `MOD(x, 0)` returns `x` where the other engines return
+NULL or fail. From SQLite, both operands of `%` are wrapped in `TRUNC()`,
+because SQLite converts them to integers (`7.5 % 2` is `1.0` there); SQLite's
+`mod()` function does not convert them and keeps its operands. A zero divisor
+otherwise keeps each engine's behaviour, as division does: NULL on MySQL,
+MariaDB and SQLite, an error on PostgreSQL, SQL Server, ClickHouse and BigQuery.
 
 #### What translates and what fails
 

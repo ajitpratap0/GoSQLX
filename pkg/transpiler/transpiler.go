@@ -177,7 +177,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// nesting guard; see rewritesILike.
 		// src.forms flags the engine-specific expression forms (hasEngineFormWord).
 		if !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
-			retargetsModulo(sql, src, to) {
+			retargetsModulo(sql, src, from, to) {
 			if err := retargetOperators(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
@@ -241,8 +241,8 @@ func refusal(err error, to keywords.SQLDialect) error {
 // sourceFeatures records possible source constructs; ops indicates an operator,
 // literal or nesting that ast.RetargetOperators rewrites or refuses. percent
 // marks a '%' byte: the modulo operator, which ast.RetargetOperators rewrites
-// only for an Oracle target (MOD), so other targets skip the walk for the
-// LIKE patterns that '%' mostly comes from.
+// only for Oracle and BigQuery targets (MOD), so other targets skip the walk
+// for the LIKE patterns that '%' mostly comes from.
 type sourceFeatures struct{ pipe, quote, nonASCII, typeDelim, ops, forms, percent bool }
 
 const (
@@ -331,15 +331,31 @@ func rewritesILike(to keywords.SQLDialect) bool {
 	return false
 }
 
-// retargetsModulo reports whether sql may hold a modulo operator that
-// ast.RetargetOperators rewrites for target to: '%' or the MOD operator, which
-// become MOD(x, n) only for an Oracle target, since Oracle has no '%'.
-func retargetsModulo(sql string, src sourceFeatures, to keywords.SQLDialect) bool {
-	return to == keywords.DialectOracle && (src.percent || containsMOD(sql))
+// retargetsModulo reports whether sql may hold a modulo operator or call that
+// ast.RetargetOperators rewrites for the pair: '%' or the MOD operator become
+// MOD(x, n) for Oracle and BigQuery, which have no '%'; the MOD operator
+// becomes '%' outside MySQL, MariaDB and ClickHouse; MOD(x, n) becomes x % n
+// for SQL Server and takes a NULLIF divisor for Oracle; ClickHouse
+// modulo(x, n) becomes the target's modulo.
+func retargetsModulo(sql string, src sourceFeatures, from, to keywords.SQLDialect) bool {
+	if from == to {
+		return false
+	}
+	switch to {
+	case keywords.DialectOracle, keywords.DialectBigQuery:
+		return src.percent || containsMOD(sql)
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectClickHouse:
+		// These have the MOD operator; only ClickHouse modulo() changes.
+		return from == keywords.DialectClickHouse && containsMOD(sql)
+	}
+	// MOD(x, n) for SQL Server, the MOD operator and ClickHouse modulo() for
+	// every other target.
+	return containsMOD(sql)
 }
 
 // containsMOD reports whether sql contains the letters MOD in any case, a
-// superset test for the MySQL, MariaDB and ClickHouse MOD operator.
+// superset test for the MySQL, MariaDB and ClickHouse MOD operator and the
+// MOD and modulo functions.
 func containsMOD(sql string) bool {
 	for i := 0; i+3 <= len(sql); i++ {
 		if sql[i]|0x20 == 'm' && sql[i+1]|0x20 == 'o' && sql[i+2]|0x20 == 'd' {

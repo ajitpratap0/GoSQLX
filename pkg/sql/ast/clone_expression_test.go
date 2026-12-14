@@ -104,3 +104,34 @@ func TestCloneExpressionSharesNothing(t *testing.T) {
 		t.Fatal("clone of nil is not nil")
 	}
 }
+
+// A map of expressions (TimeTravelClause.Named) is copied with cloned
+// values; arrays of nodes are copied element by element.
+func TestCloneExpressionMapsAndArrays(t *testing.T) {
+	ts := &LiteralValue{Value: "2024-01-01", Type: "string"}
+	orig := &TimeTravelClause{Kind: "AT", Named: map[string]Expression{"TIMESTAMP": ts, "NONE": nil}}
+	got, ok := cloneExpression(orig).(*TimeTravelClause)
+	if !ok {
+		t.Fatalf("clone type %T", got)
+	}
+	if !reflect.DeepEqual(orig, got) {
+		t.Fatalf("clone differs:\n%#v\n%#v", orig, got)
+	}
+	if reflect.ValueOf(got.Named).Pointer() == reflect.ValueOf(orig.Named).Pointer() || got.Named["TIMESTAMP"] == Expression(ts) {
+		t.Fatal("clone shares the map or its values with the original")
+	}
+	if c, ok := cloneExpression(&TimeTravelClause{Kind: "AT"}).(*TimeTravelClause); !ok || c.Named != nil {
+		t.Fatalf("nil map not kept nil: %#v", c)
+	}
+
+	id := &Identifier{Name: "a"}
+	arr := [2]Expression{id, id}
+	c := expressionCloner{memo: map[clonedPointer]reflect.Value{}}
+	out, ok := c.clone(reflect.ValueOf(arr)).Interface().([2]Expression)
+	if !ok || !reflect.DeepEqual(arr, out) {
+		t.Fatalf("array clone = %#v", out)
+	}
+	if out[0] == Expression(id) || out[0] != out[1] {
+		t.Fatal("array clone shares nodes with the original or splits a shared pointer")
+	}
+}

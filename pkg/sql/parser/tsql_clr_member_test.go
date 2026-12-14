@@ -52,7 +52,7 @@ func TestSQLServerCLRMemberAccess(t *testing.T) {
 		{"SELECT geography::Point(1, 2, 4326).[Lat]", []string{"Lat"}, true, "static"},
 		{"SELECT geography::Point(1, 2, 4326).[STAsText]()", []string{"STAsText()"}, true, "static"},
 		{"SELECT hierarchyid::GetRoot().GetDescendant(NULL, NULL).ToString()", []string{"ToString()", "GetDescendant()"}, true, "static"},
-		{"SELECT s.MyType::Parse('x').ToString()", []string{"ToString()"}, true, "static"},
+		{"SELECT dbo.MyType::Parse('x').ToString()", []string{"ToString()"}, true, "static"},
 		{"SELECT @g.Lat", []string{"Lat"}, true, "variable"},
 		{"SELECT @g.Lat.ToString()", []string{"ToString()", "Lat"}, true, "variable"},
 		{"SELECT @g.STAsText()", []string{"STAsText()"}, true, "variable"},
@@ -131,19 +131,18 @@ func TestSQLServerCLRMemberAccess(t *testing.T) {
 	}
 }
 
-// TestSQLServerStaticMemberRoundTrip pins that static member calls on a
-// schema-qualified type, and on a member named like a built-in type with
-// arguments a cast cannot take, render back to text that parses to the same
-// tree (#1045 follow-up).
+// TestSQLServerStaticMemberRoundTrip pins that static member calls on a dbo
+// or sys type, and on a member named like a built-in type with arguments a
+// cast cannot take, render back to text that parses to the same tree (#1045
+// follow-up).
 func TestSQLServerStaticMemberRoundTrip(t *testing.T) {
 	for _, sql := range []string{
-		"SELECT s.MyType::Parse('x')",
-		"SELECT s.MyType::Parse('x').ToString()",
-		"SELECT t.x::Foo(-1) FROM t",
-		"SELECT t.x::Foo(1, 2) FROM t",
+		"SELECT dbo.MyType::Parse('x')",
+		"SELECT dbo.MyType::Parse('x').ToString()",
+		"SELECT sys.geography::Point(1, -2, 4326)",
 		"SELECT geography::varchar(-1)",
 		"SELECT dbo.x::varchar(-1) FROM t",
-		"SELECT t.x::varchar('a') FROM t",
+		"SELECT dbo.x::varchar('a') FROM t",
 	} {
 		t.Run(sql, func(t *testing.T) {
 			tree := assertRoundTrip(t, keywords.DialectSQLServer, sql)
@@ -209,6 +208,42 @@ func TestSQLServerCLRMemberAccessKeepsMeaning(t *testing.T) {
 		}
 		if got := tree.SQL(); got != tc.sql {
 			t.Errorf("SQL() = %q, want %q", got, tc.sql)
+		}
+		ast.ReleaseAST(tree)
+	}
+}
+
+// TestSQLServerMemberStarArgument pins that * and t.* are not arguments of a
+// method or static member call in SQL Server, which rejects them with error
+// 102 ("Incorrect syntax near '*'"); a bracketed [*] is a column name, and
+// COUNT(*) and a qualified function x.value(*) are unchanged.
+func TestSQLServerMemberStarArgument(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT geography::Point(*)",
+		"SELECT geography::Point(1, *)",
+		"SELECT dbo.T::M(t.*) FROM t",
+		"SELECT t.x::Foo(*) FROM t",
+		"SELECT t.x::varchar(*) FROM t",
+		"SELECT @g.STDistance(*)",
+		"SELECT @g.STDistance(t.*) FROM t",
+		"SELECT geography::Point(1, 2, 4326).STDistance(*)",
+		"SELECT (t.geo).STDistance(*) FROM t",
+	} {
+		if tree, err := gosqlx.ParseWithDialect(sql, keywords.DialectSQLServer); err == nil {
+			t.Errorf("%s: accepted as %s, want an error", sql, tree.SQL())
+			ast.ReleaseAST(tree)
+		}
+	}
+	for _, sql := range []string{
+		"SELECT dbo.T::M([*]) FROM t",
+		"SELECT geography::Point(1, 2, 4326).STDistance(a * b) FROM t",
+		"SELECT COUNT(*) FROM t",
+		"SELECT x.value(*) FROM t",
+	} {
+		tree, err := gosqlx.ParseWithDialect(sql, keywords.DialectSQLServer)
+		if err != nil {
+			t.Errorf("%s: %v", sql, err)
+			continue
 		}
 		ast.ReleaseAST(tree)
 	}

@@ -253,7 +253,7 @@ func (p *Parser) parseMethodCall(expr ast.Expression, bare bool) (*ast.FieldAcce
 	p.advance() // Consume the method name
 	p.advance() // Consume (
 	for !p.isType(models.TokenTypeRParen) {
-		arg, err := p.parseExpression()
+		arg, err := p.parseMemberArg()
 		if err != nil {
 			return nil, err
 		}
@@ -268,6 +268,32 @@ func (p *Parser) parseMethodCall(expr ast.Expression, bare bool) (*ast.FieldAcce
 	}
 	p.advance() // Consume )
 	return call, nil
+}
+
+// parseMemberArg parses one argument of a method or static member call. In
+// SQL Server the argument is a value: * and t.* are rejected, as SQL Server
+// does (error 102, "Incorrect syntax near '*'"), in @g.STDistance(*) and
+// geography::Point(*) alike. A bracketed name ([*]) is a column and stays.
+func (p *Parser) parseMemberArg() (ast.Expression, error) {
+	start := p.currentPos
+	arg, err := p.parseExpression()
+	if err != nil {
+		return nil, err
+	}
+	if p.IsSQLServer() && isStarArg(arg) && p.currentPos > start {
+		if prev := p.tokens[p.currentPos-1].Token.Type; prev == models.TokenTypeAsterisk || prev == models.TokenTypeMul {
+			return nil, goerrors.InvalidSyntaxError(
+				"* is not a method or static member argument in SQL Server", p.tokens[p.currentPos-1].Start, "")
+		}
+	}
+	return arg, nil
+}
+
+// isStarArg reports whether arg is the identifier * that a wildcard, bare or
+// qualified (t.*), parses to.
+func isStarArg(arg ast.Expression) bool {
+	id, ok := arg.(*ast.Identifier)
+	return ok && id != nil && id.Name == "*"
 }
 
 // parseCallResultAccess consumes member access written after the result of a
@@ -348,9 +374,9 @@ func (p *Parser) isOracleMethodCall(expr ast.Expression) bool {
 // static member call on the type named by left: geography::Point(1, 2, 4326).
 // SQL Server has no :: cast, so the call form is a member of a CLR type; a
 // member that is a built-in type name followed by '(' stays a cast. left must
-// name a CLR type (staticMemberReceiver): a CLR system type or any
-// schema-qualified name (s.MyType, t.x); on another one-part name (x, [x]),
-// x::Foo(1, 2) keeps v1.18's cast reading.
+// name a CLR type (staticMemberReceiver): a CLR system type or a dbo or sys
+// type; on another name (x, [x], t.x, s.MyType), x::Foo(1, 2) keeps v1.18's
+// cast reading.
 func (p *Parser) isStaticMemberCall(left ast.Expression) bool {
 	if !p.IsSQLServer() {
 		return false
@@ -415,7 +441,7 @@ func (p *Parser) parseStaticMemberCall(target ast.Expression) (ast.Expression, e
 	p.advance() // Consume the member name
 	p.advance() // Consume (
 	for !p.isType(models.TokenTypeRParen) {
-		arg, err := p.parseExpression()
+		arg, err := p.parseMemberArg()
 		if err != nil {
 			return nil, err
 		}

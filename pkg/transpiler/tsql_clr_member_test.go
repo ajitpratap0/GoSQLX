@@ -25,9 +25,11 @@ import (
 
 // TestTranspileRefusesSQLServerCLRMembers: SQL Server CLR member access
 // (properties and methods of a geography, geometry, hierarchyid or other CLR
-// value) and static member calls on a schema-qualified type exist only in SQL
-// Server, so every other target refuses them with an
-// *UnsupportedConstructError, and SQL Server keeps them unchanged.
+// value) and static member calls exist only in SQL Server, so every other
+// target refuses them with an *UnsupportedConstructError, and SQL Server keeps
+// them unchanged. SQL Server has no :: cast, so x::Foo(1) and t.x::Foo(1),
+// which parse as casts, are static member calls there too and are refused
+// rather than rewritten to CAST(x AS Foo(1)).
 func TestTranspileRefusesSQLServerCLRMembers(t *testing.T) {
 	sqls := []string{
 		"SELECT geography::Point(47.6, -122.3, 4326).Lat",
@@ -38,9 +40,11 @@ func TestTranspileRefusesSQLServerCLRMembers(t *testing.T) {
 		"SELECT CAST(x AS geography).Lat FROM t",
 		"SELECT (geography::Point(1, 2, 4326)).Lat",
 		"SELECT (t.geo).Lat FROM t",
-		"SELECT s.MyType::Parse('x')",
-		"SELECT [s].[MyType]::Parse('x').ToString()",
+		"SELECT dbo.MyType::Parse('x')",
+		"SELECT [dbo].[MyType]::Parse('x').ToString()",
+		"SELECT x::Foo(1) FROM t",
 		"SELECT t.x::Foo(1) FROM t",
+		"SELECT t.x::Foo(1,2) FROM t",
 	}
 	targets := []keywords.SQLDialect{
 		keywords.DialectGeneric, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB,
@@ -60,7 +64,7 @@ func TestTranspileRefusesSQLServerCLRMembers(t *testing.T) {
 			}
 		}
 		// SQL Server keeps the form; only delimiters a name does not need are
-		// dropped ([s].[MyType] becomes s.MyType), as for any identifier.
+		// dropped ([dbo].[MyType] becomes dbo.MyType), as for any identifier.
 		out, err := transpiler.Transpile(sql, keywords.DialectSQLServer, keywords.DialectSQLServer)
 		if err != nil || strings.NewReplacer("[", "", "]", "").Replace(sql) != out {
 			t.Errorf("sqlserver -> sqlserver: %q gave %q, %v", sql, out, err)

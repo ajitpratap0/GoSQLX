@@ -105,33 +105,48 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT geography::STGeomFromText('POINT(1 2)', -1)`, "....O......", "..........."},
 		{`SELECT [geography]::Point(1, -2, 4326)`, "....O......", "..........."},
 		{`SELECT hierarchyid::GetRoot()`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
-		// #1045: a static member call needs a type on the left of ::. SQL
-		// Server has no :: cast and binds every one- or two-part receiver as a
-		// type ("Type t.x is not a defined system type", error 243, even when
-		// t.x is a column in scope), so any schema.type prefix is a static
-		// member call: s.MyType::Parse('x'), [s].[MyType]::Parse('x'), and
-		// t.x::Foo(-1), which is the same syntax. A bracketed one-part name
-		// other than a CLR system type ([x], [MyType]) keeps the v1.18 cast
-		// reading, and three parts are never a type (error 117).
-		{`SELECT t.x::Foo(-1) FROM t`, "....O......", "..........."},
-		{`SELECT t.x::Foo('a') FROM t`, "....O...O..", "..........."},
-		{`SELECT [t].[x]::Foo(-1) FROM t`, "....O......", "..........."},
+		// #1045: only a CLR type name starts a static member call: a CLR
+		// system type, or a type in the dbo or sys schema. A column, bracketed
+		// or qualified (t.x, [t].[x], [x]), and a type in another schema
+		// (s.MyType) keep the v1.18 cast reading, so a signed or string
+		// argument is rejected again. SQL Server itself binds any schema.name
+		// before :: as a type (error 243), but widening the receivers would
+		// change what earlier releases accepted.
+		{`SELECT t.x::Foo(-1) FROM t`, "...........", "..........."},
+		{`SELECT t.x::Foo('a') FROM t`, "........O..", "..........."},
+		{`SELECT [t].[x]::Foo(-1) FROM t`, "...........", "..........."},
 		{`SELECT [x]::Foo(-1) FROM t`, "...........", "..........."},
 		{`SELECT [x]::Foo(1) FROM t`, "....O.OOOO.", "....O.OOO.."},
 		{`SELECT t.x::Foo(1) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT t.x::Foo(1, 2) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT [MyType]::Parse('x')`, "........O..", "..........."},
-		{`SELECT s.MyType::Parse('x')`, "....O...O..", "..........."},
-		{`SELECT [s].[MyType]::Parse('x')`, "....O......", "..........."},
-		{`SELECT "s"."MyType"::Parse('x')`, "....O...O..", "..........."},
-		{`SELECT s.MyType::Parse('x').ToString()`, "....O......", "..........."},
-		{`SELECT s.MyType::Parse('x').Prop`, "....O......", "..........."},
+		{`SELECT s.MyType::Parse('x')`, "........O..", "..........."},
+		{`SELECT [s].[MyType]::Parse('x')`, "...........", "..........."},
+		{`SELECT s.MyType::Parse('x').ToString()`, "...........", "..........."},
+		{`SELECT dbo.MyType::Parse('x').ToString()`, "....O......", "..........."},
+		{`SELECT dbo.MyType::Parse('x').Prop`, "....O......", "..........."},
 		{`SELECT db.dbo.MyType::Parse('x')`, "........O..", "..........."},
 		{`SELECT db.s.MyType::Parse('x')`, "........O..", "..........."},
 		{`SELECT s.MyType::Parse`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		// A member named like a built-in type stays a cast only with cast
-		// type parameters; t.x::varchar(-1) is a static member call.
-		{`SELECT t.x::varchar(-1) FROM t`, "....O......", "..........."},
+		// type parameters; on a type, geography::varchar(-1) is a static
+		// member call. On a column (t.x) it stays a cast and is rejected.
+		{`SELECT geography::varchar(-1)`, "....O......", "..........."},
+		{`SELECT dbo.x::varchar('a') FROM t`, "....O...O..", "..........."},
+		{`SELECT t.x::varchar(-1) FROM t`, "...........", "..........."},
 		{`SELECT t.x::varchar(10) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		// SQL Server rejects * and t.* as a method or static member argument
+		// (error 102, "Incorrect syntax near '*'"); a bracketed [*] is a
+		// column name.
+		{`SELECT t.x::Foo(*) FROM t`, "...........", "..........."},
+		{`SELECT t.x::Foo(t.*) FROM t`, "...........", "..........."},
+		{`SELECT t.x::varchar(*) FROM t`, "...........", "..........."},
+		{`SELECT t.x::number(*, 2) FROM t`, "...........", "..........."},
+		{`SELECT geography::Point(*)`, "...........", "..........."},
+		{`SELECT dbo.T::M(t.*) FROM t`, "...........", "..........."},
+		{`SELECT @g.STDistance(*)`, "...........", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).STDistance(t.*) FROM t`, "...........", "..........."},
+		{`SELECT dbo.T::M([*]) FROM t`, "....O.O....", "....O.O...."},
 		// CLR member access after a call result, a variable or a
 		// parenthesized value (#1045 follow-up): a property (.Lat) or a method
 		// (.STAsText()), chained. The member name is a word that is not

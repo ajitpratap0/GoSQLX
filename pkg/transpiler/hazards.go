@@ -452,21 +452,80 @@ func (w *hazardWalk) replaceSlot(e reflect.Value, konst bool, pos models.Locatio
 	if w.dqOnly {
 		return nil
 	}
-	if x, ok := e.Interface().(ast.Expression); ok && isCurrentTime(x, w.from) {
+	x, ok := e.Interface().(ast.Expression)
+	if !ok {
+		return nil
+	}
+	if w.from == dOracle {
+		if repl, today := w.oracleToday(x); today {
+			return repl
+		}
+	}
+	if isCurrentTime(x, w.from) {
+		name := currentTimeName(x, w.from)
 		if where, inArith := w.arith[x]; inArith {
 			hint := "Oracle and T-SQL add and subtract days or date parts here; use the target's interval arithmetic"
-			if where != dateArithmetic {
+			switch {
+			case where == dateArithmetic:
+			case name == "Oracle SYSDATE":
+				hint = "SYSDATE is the time in the Oracle server's operating-system time zone, which no target's current date follows; " +
+					"use the target's current date (it follows the session time zone, like Oracle CURRENT_DATE)"
+			default:
 				hint = "Oracle " + where + " of a date works to the day or to a format unit; use the target's date truncation"
 			}
 			w.found = append(w.found, &UnsupportedConstructError{
-				Construct: currentTimeName(x, w.from) + " in " + where, Pos: currentTimePos(x), Target: w.to,
+				Construct: name + " in " + where, Pos: currentTimePos(x), Target: w.to,
 				Hint: hint,
 			})
 			return nil
 		}
+		if name == "Oracle CURRENT_DATE" {
+			if hint := noSessionDate(w.to); hint != "" {
+				w.found = append(w.found, &UnsupportedConstructError{
+					Construct: name, Pos: currentTimePos(x), Target: w.to, Hint: hint,
+				})
+				return nil
+			}
+		}
 		return &ast.Identifier{Name: "CURRENT_TIMESTAMP"}
 	}
 	return nil
+}
+
+// oracleToday handles Oracle TRUNC(CURRENT_DATE) (or with a day unit), today
+// in the session time zone: written as the target's current date, or refused
+// where the target has no date in the session time zone. today is false when
+// x is not that call, or when it is an operand of date arithmetic, which is
+// refused on its CURRENT_DATE instead.
+func (w *hazardWalk) oracleToday(x ast.Expression) (repl ast.Expression, today bool) {
+	r, ok := rules.OracleToday(x, w.to)
+	if !ok {
+		return nil, false
+	}
+	f, _ := x.(*ast.FunctionCall)
+	if where, marked := w.arith[f.Arguments[0]]; marked && where == dateArithmetic {
+		return nil, false
+	}
+	if r != nil {
+		return r, true
+	}
+	w.found = append(w.found, &UnsupportedConstructError{
+		Construct: "Oracle TRUNC(CURRENT_DATE)", Pos: f.Pos, Target: w.to, Hint: noSessionDate(w.to),
+	})
+	// The call itself is kept, so its CURRENT_DATE is not reported again.
+	return x, true
+}
+
+// noSessionDate explains why a target has no current date in the session
+// time zone, which Oracle CURRENT_DATE follows, or returns "".
+func noSessionDate(to keywords.SQLDialect) string {
+	switch to {
+	case dSQLServer:
+		return "Oracle CURRENT_DATE is the date and time in the session time zone; SQL Server has none (GETDATE() is the server's local time); write CAST(GETDATE() AS DATE) or GETDATE() if the server's date or time is meant"
+	case dSQLite:
+		return "Oracle CURRENT_DATE is the date and time in the session time zone; SQLite has none ('now' is UTC); write DATE('now') or DATETIME('now') if the UTC date or time is meant"
+	}
+	return ""
 }
 
 // isCurrentTime reports whether e is the source dialect's "now" without
@@ -1057,6 +1116,14 @@ func (w *hazardWalk) checkReturning(has, hasInto bool, pos models.Location) {
 func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 	if f.Pos.Line > 0 {
 		pos = f.Pos
+	}
+	// ClickHouse has no ORDER BY inside an aggregate call (a syntax error),
+	// and its groupConcat / groupArray cannot be ordered there: the ordered
+	// form is refused whatever the function, the unordered one checked below.
+	if w.to == dClickHouse && len(f.OrderBy) > 0 {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: "ORDER BY inside " + strings.ToUpper(f.Name) + "()", Pos: pos, Target: w.to,
+			Hint: "ClickHouse aggregates take no ordering; drop the ORDER BY if the order does not matter, or aggregate a sorted subquery and check the result"})
+		return
 	}
 	refused := false
 	for _, h := range funcHazards[w.from] {

@@ -120,7 +120,7 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"sqlserver dateadd", `SELECT DATEADD(day, 1, d) FROM t`, ms, pg, "DATEADD"},
 		{"oracle sysdate arithmetic", `SELECT SYSDATE - 30 FROM t`, ora, pg, "SYSDATE in date arithmetic"},
 		{"oracle sysdate parenthesised plus", `SELECT (SYSDATE) + 1 FROM t`, ora, my, "SYSDATE in date arithmetic"},
-		{"oracle trunc current_date", `SELECT TRUNC(CURRENT_DATE) FROM dual`, ora, pg, "Oracle CURRENT_DATE in TRUNC"},
+		{"oracle trunc current_date to a month", `SELECT TRUNC(CURRENT_DATE, 'MM') FROM dual`, ora, pg, "Oracle CURRENT_DATE in TRUNC"},
 		{"oracle round sysdate", `SELECT ROUND(SYSDATE, 'MM') FROM dual`, ora, my, "Oracle SYSDATE in ROUND"},
 		{"oracle current_date arithmetic", `SELECT d - CURRENT_DATE FROM t`, ora, my, "Oracle CURRENT_DATE in date arithmetic"},
 		{"sqlserver getdate arithmetic", `SELECT GETDATE() - 1`, ms, pg, "GETDATE() in date arithmetic"},

@@ -43,6 +43,9 @@ func FuzzNormalizeV2(f *testing.F) {
 		"SELECT ALL a FROM t ORDER BY a ASC, b DESC", "SELECT 1 UNION ALL SELECT 2", "SELECT a != 1, b == 2",
 		"SELECT date '2020-01-01'", "SELECT count (x) FROM t", "SELECT - -1, a = - 1 FROM t",
 		";;SELECT 1; SELECT 2;;", "SELECT $$text$$, $1, x::varchar(10)", "", "SELECT FROM WHERE", "SELECT 'unterminated",
+		// Fuzz regressions: a SQL Server @@N'..' name with invalid UTF-8,
+		// and @@ before a word, which SQL Server reads back as one name.
+		"@@N'\xb2\xe8'", "@@ IS (A00",
 	} {
 		add(sql)
 	}
@@ -83,14 +86,21 @@ func FuzzNormalizeFolded(f *testing.F) {
 		"SELECT $1 FROM @stage WHERE x = $var", "SELECT a FROM t ORDER BY -1 LIMIT %s OFFSET :off", "SELECT - - 1, : x",
 		// Fuzz regressions: a quoted bind name after a value (Oracle and
 		// SQLite read the emitted :A as a bind), a bind after a dropped empty
-		// statement, a ClickHouse brace with an empty type, and a bind after
-		// a dropped ASC.
-		`0:"A"0`, ";:A", "{A:}", "{ A : }", "AsC:A",
+		// statement, a ClickHouse brace with an empty type, a bind after a
+		// dropped ASC, and a ClickHouse brace split by a line break.
+		`0:"A"0`, ";:A", "{A:}", "{ A : }", "AsC:A", "{A\r:0}", "{a\n:UInt8}", "{A\n:A{}",
 		// Keywords used as column names, and @names that are declared or
 		// assigned rather than read.
 		"SELECT offset - 1, limit + 1, t.where - 1 FROM t LIMIT -1 OFFSET -2", "SELECT DISTINCT -1 UNION ALL SELECT count(ALL -2)",
 		"DECLARE @a INT = @x, @b INT; EXEC @rc = p @a = 1, @b = @v; SELECT @a = 1, @b += 2", "SET @a := 1, @`b` = @`c`",
 		"SELECT ASC -1; SELECT a ASC -1", "WHILE @i < 1 PRINT @i; EXEC@a",
+		// Counts after TOP, FETCH FIRST, a frame unit and a cursor FETCH or
+		// MOVE, the same words as columns, and assigned quoted user variables.
+		"SELECT DISTINCT TOP -1 a FROM t ORDER BY a OFFSET -1 ROWS FETCH NEXT -1 ROWS ONLY",
+		"SELECT sum(a) OVER (ROWS -1 PRECEDING), sum(a) OVER (ORDER BY a ASC RANGE BETWEEN -1 PRECEDING AND +1 FOLLOWING) FROM t",
+		"FETCH -1 FROM c; MOVE RELATIVE -1 IN c; SELECT top - 1, first - 1, rows - 1, (move - 1) FROM t",
+		"SET @'a' = 1, @`b c` = @'d', @\"e\" := 2; EXEC p @a = 1 SELECT x FROM t WHERE @b = 2", "@@N'\xb2\xe8'",
+		"SET@'A'(=", "@@ IS (A00",
 	} {
 		for i := range dialects {
 			f.Add(sql, uint8(i))

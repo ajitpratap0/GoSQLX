@@ -251,6 +251,12 @@ func TestFoldedKeywordOperands(t *testing.T) {
 		{"SELECT t.limit - 1 FROM t", "SELECT t.limit + 1 FROM t"},
 		{"SELECT a FROM t WHERE where - 1 = 0", "SELECT a FROM t WHERE where + 1 = 0"},
 		{"SELECT a FROM t WHERE x = 1 AND and - 1 = 0", "SELECT a FROM t WHERE x = 1 AND and + 1 = 0"},
+		// The keyword right after another keyword that ends in an operand
+		// position is still a column (ORDER BY by - 1 in SQLite).
+		{"SELECT a FROM t ORDER BY by - 1", "SELECT a FROM t ORDER BY by + 1"},
+		{"SELECT a FROM t ORDER BY a, by - 1", "SELECT a FROM t ORDER BY a, by + 1"},
+		{"SELECT a FROM t ORDER BY a LIMIT limit - 1", "SELECT a FROM t ORDER BY a LIMIT limit + 1"},
+		{"SELECT a FROM t ORDER BY offset - 1 LIMIT 1 OFFSET -2", "SELECT a FROM t ORDER BY offset + 1 LIMIT 1 OFFSET -2"},
 	}, false)
 	for _, d := range []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectSQLite, keywords.DialectClickHouse} {
 		for _, kw := range []string{"default", "using", "by", "into"} {
@@ -284,6 +290,76 @@ func TestFoldedKeywordOperands(t *testing.T) {
 		{"SELECT DATE_ADD(d, INTERVAL -1 DAY) FROM t", "SELECT DATE_ADD(d, INTERVAL 1 DAY) FROM t"},
 		{"SELECT INTERVAL -1 DAY", "SELECT INTERVAL 1 DAY"},
 	}, true)
+}
+
+// TestFoldedCounts checks the signed counts that follow TOP, FETCH FIRST and
+// NEXT, a window frame unit and a cursor FETCH or MOVE. The sign there is
+// unary and folds; where the same word is a column name, it is binary and
+// stays. Live engines: ClickHouse runs SELECT TOP -1 and SELECT DISTINCT TOP
+// -1 and rejects SELECT top - 1 (TOP there is always the clause); SQL Server
+// rejects both top - 1 and TOP -1 (TOP is reserved); PostgreSQL 17 and
+// ClickHouse return 4, 5, 6 for SELECT first - 1, next - 1, rows - 1 over
+// columns 5, 6 and 7; PostgreSQL runs FETCH FIRST +1 ROWS ONLY, ROWS, RANGE
+// and GROUPS +1 PRECEDING, OVER (ROWS +1 PRECEDING), and FETCH -1, MOVE -1,
+// FETCH RELATIVE -1, FORWARD +1, BACKWARD -1 and MOVE ABSOLUTE -1 on a
+// cursor; SQL Server runs FETCH NEXT +1 ROWS ONLY and FETCH ABSOLUTE -1 and
+// RELATIVE -1 on a cursor.
+func TestFoldedCounts(t *testing.T) {
+	top := []keywords.SQLDialect{keywords.DialectSQLServer, keywords.DialectClickHouse, keywords.DialectRedshift}
+	foldedPairs(t, top, [][2]string{
+		{"SELECT TOP -1 a FROM t", "SELECT TOP 1 a FROM t"},
+		{"SELECT TOP +1 a FROM t", "SELECT TOP 1 a FROM t"},
+		{"select top -1 a from t", "select top 1 a from t"},
+		{"SELECT DISTINCT TOP -1 a FROM t", "SELECT DISTINCT TOP 1 a FROM t"},
+		{"SELECT a FROM t UNION ALL SELECT TOP -1 a FROM u", "SELECT a FROM t UNION ALL SELECT TOP 1 a FROM u"},
+	}, true)
+	var notTop []keywords.SQLDialect
+	for _, d := range foldedDialects {
+		if !containsDialect(top, d) {
+			notTop = append(notTop, d)
+		}
+	}
+	foldedPairs(t, notTop, [][2]string{
+		{"SELECT top - 1 FROM t", "SELECT top + 1 FROM t"},
+		{"SELECT DISTINCT top - 1 FROM t", "SELECT DISTINCT top + 1 FROM t"},
+	}, false)
+	// TOP is a count only right after SELECT, DISTINCT or ALL.
+	foldedPairs(t, foldedDialects, [][2]string{
+		{"SELECT a, top - 1 FROM t", "SELECT a, top + 1 FROM t"},
+		{"SELECT a FROM t WHERE top - 1 = 0", "SELECT a FROM t WHERE top + 1 = 0"},
+		{`SELECT "top" - 1 FROM t`, `SELECT "top" + 1 FROM t`},
+	}, false)
+	foldedPairs(t, foldedDialects, [][2]string{
+		{"SELECT a FROM t ORDER BY a OFFSET 0 ROWS FETCH NEXT -1 ROWS ONLY", "SELECT a FROM t ORDER BY a OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"},
+		{"SELECT a FROM t ORDER BY a FETCH FIRST +1 ROWS ONLY", "SELECT a FROM t ORDER BY a FETCH FIRST 1 ROWS ONLY"},
+		{"SELECT a FROM t ORDER BY a ASC FETCH FIRST -1 ROW ONLY", "SELECT a FROM t ORDER BY a FETCH FIRST 1 ROW ONLY"},
+		{"SELECT sum(a) OVER (ORDER BY a ROWS -1 PRECEDING) FROM t", "SELECT sum(a) OVER (ORDER BY a ROWS 1 PRECEDING) FROM t"},
+		{"SELECT sum(a) OVER (ORDER BY a ASC ROWS +1 PRECEDING) FROM t", "SELECT sum(a) OVER (ORDER BY a ROWS 1 PRECEDING) FROM t"},
+		{"SELECT sum(a) OVER (ORDER BY a DESC RANGE -1 PRECEDING) FROM t", "SELECT sum(a) OVER (ORDER BY a DESC RANGE 1 PRECEDING) FROM t"},
+		{"SELECT sum(a) OVER (PARTITION BY b ORDER BY a GROUPS -1 PRECEDING) FROM t", "SELECT sum(a) OVER (PARTITION BY b ORDER BY a GROUPS 1 PRECEDING) FROM t"},
+		{"SELECT sum(a) OVER (ROWS +1 PRECEDING) FROM t", "SELECT sum(a) OVER (ROWS 1 PRECEDING) FROM t"},
+		{"SELECT sum(a) OVER (ORDER BY a ROWS BETWEEN -1 PRECEDING AND +2 FOLLOWING) FROM t", "SELECT sum(a) OVER (ORDER BY a ROWS BETWEEN 1 PRECEDING AND 2 FOLLOWING) FROM t"},
+		{"FETCH -1 FROM c", "FETCH 1 FROM c"},
+		{"CLOSE d; FETCH -1 FROM c", "CLOSE d; FETCH 1 FROM c"},
+		{"MOVE -1 FROM c", "MOVE 1 FROM c"},
+		{"FETCH RELATIVE -1 FROM c", "FETCH RELATIVE 1 FROM c"},
+		{"FETCH ABSOLUTE -1 FROM c", "FETCH ABSOLUTE 1 FROM c"},
+		{"FETCH FORWARD +1 FROM c", "FETCH FORWARD 1 FROM c"},
+		{"FETCH BACKWARD -1 FROM c", "FETCH BACKWARD 1 FROM c"},
+		{"move absolute -1 from c", "move absolute 1 from c"},
+	}, true)
+	// The same words as column names: the sign is binary.
+	var distinct [][2]string
+	for _, w := range []string{"first", "next", "rows", "range", "groups", "relative", "absolute", "forward", "backward", "move"} {
+		distinct = append(distinct,
+			[2]string{"SELECT " + w + " - 1 FROM t", "SELECT " + w + " + 1 FROM t"},
+			[2]string{"SELECT a, (" + w + " - 1) FROM t", "SELECT a, (" + w + " + 1) FROM t"},
+			[2]string{"SELECT a FROM t WHERE x = " + w + " - 1", "SELECT a FROM t WHERE x = " + w + " + 1"})
+	}
+	distinct = append(distinct,
+		[2]string{"SELECT a FROM t ORDER BY a NULLS FIRST, b - 1", "SELECT a FROM t ORDER BY a NULLS FIRST, b + 1"},
+		[2]string{"SELECT a FROM t FETCH NEXT 5 ROWS ONLY", "SELECT a FROM t FETCH NEXT 5 ROWS ONLY; SELECT 1"})
+	foldedPairs(t, foldedDialects, distinct, false)
 }
 
 // TestFoldedBoundNames checks that an @name being declared or assigned
@@ -320,18 +396,148 @@ func TestFoldedBoundNames(t *testing.T) {
 		{"RETURN @rc", "RETURN @status"},
 		{"IF @i < 10 PRINT 1", "IF @j < 10 PRINT 1"},
 	}, true)
+	// A statement word ends an EXEC: in a batch without separators, the
+	// @name compared in the next statement's WHERE is a value. On SQL Server,
+	// DECLARE @a INT = 1; EXEC sp_executesql N'SELECT 1' SELECT 3 WHERE @a = 1
+	// returns 3.
+	foldedPairs(t, ss, [][2]string{
+		{"EXEC p @a = 1 SELECT x FROM t WHERE @b = 2", "EXEC p @a = 1 SELECT x FROM t WHERE @c = 2"},
+		{"EXEC p @a = 1 IF @b = 2 PRINT 1", "EXEC p @a = 1 IF @c = 2 PRINT 1"},
+	}, true)
 	my := []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectMariaDB}
 	foldedPairs(t, my, [][2]string{
 		{"SET @a = 1, @b = 2", "SET @a = 1, @c = 2"},
 		{"SET @`a` = 1", "SET @`b` = 1"},
 		{"SELECT @a := 1", "SELECT @b := 1"},
+		// A quoted user variable that is assigned keeps its name too.
+		{"SET @'a' = 1", "SET @'b' = 1"},
+		{`SET @"a" = 1`, `SET @"b" = 1`},
+		{"SET @a = 1, @'b' = 2", "SET @a = 1, @'c' = 2"},
+		{"SELECT @'a' := 1", "SELECT @'b' := 1"},
+		{"SET @`my var` = 1", "SET @`my  var` = 1"},
+		{"SET @`a` = 1", "SET @`a``` = 1"},
 	}, false)
 	foldedPairs(t, my, [][2]string{
 		{"SELECT @a = 1, @b = 2", "SELECT @c = 1, @d = 2"},
 		{"SELECT @`b`", "SELECT @c"},
 		{"SELECT @`b`", "SELECT @'x'"},
+		{`SELECT @"b"`, "SELECT @c"},
 		{"SET @a = @`b`", "SET @a = 1"},
+		// MySQL 8.4: SET @x = 5; SELECT @`x`, @x, @`x` = @x returns 5, 5, 1,
+		// and after SET @`x` = 7, @x, @'x' and @"x" all return 7: one
+		// variable, so every spelling of an assigned name matches.
+		{"SET @'a' = 1", "SET @a = 1"},
+		{"SET @`a` = 1", "SET @a = 1"},
+		{`SET @"a" = 1`, "SET @a = 1"},
+		{"SET @`my var` = 1", "SET @'my var' = 1"},
+		{"SELECT @`a` := 1, @'b' := 2", "SELECT @a := 1, @b := 2"},
 	}, true)
+}
+
+// TestFoldedClickHouseBraces checks ClickHouse query parameters: the type
+// must be a type name, and the parameter is one bind however it is spaced.
+// ClickHouse runs SELECT {a\n:UInt8} + 1 and {a:Nullable(\nUInt8)} with
+// --param_a=7 (8), and rejects {a:0} and {a:?} ("Expected one of:
+// substitution type (identifier), data type"). It also rejects a brace in
+// the type ({a:A { }}, {a:Map(String, UInt8 })}) and runs
+// {a:Enum('x{' = 1)}, with or without a line break before the colon.
+func TestFoldedClickHouseBraces(t *testing.T) {
+	ch := []keywords.SQLDialect{keywords.DialectClickHouse}
+	foldedPairs(t, ch, [][2]string{
+		{"SELECT {a\n:UInt8} + 1", "SELECT ? + 1"},
+		{"SELECT {a:Nullable(\nUInt8)} + 1", "SELECT ? + 1"},
+		{"SELECT { a\r: DateTime64(3, 'UTC') } + 1", "SELECT ? + 1"},
+		{"SELECT {a:UInt8} + 1", "SELECT ? + 1"},
+	}, true)
+	foldedPairs(t, ch, [][2]string{
+		{"SELECT {a:0} + 1", "SELECT ? + 1"},
+		{"SELECT {a\r:0} + 1", "SELECT ? + 1"},
+		{"SELECT {'a': 1} + 1", "SELECT ? + 1"},
+		// A brace in the type is not a type, in either spelling.
+		{"SELECT {a:A { }} + 1", "SELECT ? + 1"},
+		{"SELECT {a\n:A { }} + 1", "SELECT ? + 1"},
+		{"SELECT {a:Map(String, UInt8 })} + 1", "SELECT ? + 1"},
+	}, false)
+	foldedPairs(t, ch, [][2]string{
+		// A brace inside a quoted string of the type is part of the type.
+		{"SELECT {a:Enum('x{' = 1)} + 1", "SELECT ? + 1"},
+		{"SELECT {a\n:Enum('x{' = 1)} + 1", "SELECT ? + 1"},
+	}, true)
+	// Fuzz regression: v2 writes the split {A\r:0} as { A : ? }, which the
+	// tokenizer reads as one brace token; neither is a parameter.
+	// Likewise {A\n:A{} (testdata/fuzz/FuzzNormalizeFolded/c9fe26be13a0ce91)
+	// is written as { A :A { }, one brace token whose type holds a brace.
+	for _, sql := range []string{"{A\r:0}", "{ A : ? }", "{a\n:UInt8}", "{a:Map(String,\nUInt8)}", "{A\n:A{}", "{ A :A { }"} {
+		first := folded(t, sql, keywords.DialectClickHouse)
+		if again := folded(t, first, keywords.DialectClickHouse); again != first {
+			t.Errorf("folded(%q) = %q is not a fixed point: %q", sql, first, again)
+		}
+	}
+}
+
+// TestFoldedReadVariables pins the documented folding of variables that
+// are read: SQL cannot tell a bind parameter from a local variable, so a
+// declared variable used as a value and a table variable fold.
+func TestFoldedReadVariables(t *testing.T) {
+	for _, c := range []struct{ sql, want string }{
+		{"DECLARE @x INT = 1; SELECT a FROM t WHERE b = @x", "DECLARE @x INT = ?; SELECT a FROM t WHERE b = ?"},
+		{"SELECT * FROM @t WHERE a = @x", "SELECT * FROM ? WHERE a = ?"},
+		{"DECLARE @t TABLE (a INT); INSERT INTO @t VALUES (@x)", "DECLARE @t TABLE (a INT); INSERT INTO ? VALUES (?)"},
+	} {
+		if got := folded(t, c.sql, keywords.DialectSQLServer); got != c.want {
+			t.Errorf("folded(%q) = %q, want %q", c.sql, got, c.want)
+		}
+	}
+}
+
+// TestFoldedBoundNameLists checks every element of each list in which @names
+// are declared or assigned: the first element and later ones keep their
+// spelling alike, and a value in any element folds.
+func TestFoldedBoundNameLists(t *testing.T) {
+	type list struct {
+		d          keywords.SQLDialect
+		head, tail string
+		// elem renders element i binding name n to value v.
+		elem func(n, v string) string
+	}
+	lists := []list{
+		{keywords.DialectSQLServer, "DECLARE ", "", func(n, v string) string { return n + " INT = " + v }},
+		{keywords.DialectSQLServer, "DECLARE ", "", func(n, _ string) string { return n + " INT" }},
+		{keywords.DialectSQLServer, "EXEC dbo.p ", "", func(n, v string) string { return n + " = " + v }},
+		{keywords.DialectSQLServer, "EXECUTE p ", " WITH RECOMPILE", func(n, v string) string { return n + " = " + v + " OUTPUT" }},
+		{keywords.DialectSQLServer, "SELECT ", " FROM t", func(n, v string) string { return n + " = " + v }},
+		{keywords.DialectSQLServer, "UPDATE t SET ", " WHERE id = 1", func(n, v string) string { return n + " = " + v }},
+		{keywords.DialectMySQL, "SET ", "", func(n, v string) string { return n + " = " + v }},
+		{keywords.DialectMySQL, "SET ", "", func(n, v string) string { return n + " := " + v }},
+		{keywords.DialectMySQL, "SELECT ", " FROM t", func(n, v string) string { return n + " := " + v }},
+		{keywords.DialectMariaDB, "SET ", "", func(n, v string) string { return n + " = " + v }},
+	}
+	render := func(l list, names, values []string) string {
+		parts := make([]string, len(names))
+		for i := range names {
+			parts[i] = l.elem(names[i], values[i])
+		}
+		return l.head + strings.Join(parts, ", ") + l.tail
+	}
+	base := []string{"@a", "@b", "@c"}
+	for _, l := range lists {
+		values := []string{"1", "2", "3"}
+		want := folded(t, render(l, base, values), l.d)
+		for i := range base {
+			// Renaming element i changes the fingerprint.
+			names := append([]string(nil), base...)
+			names[i] = "@z"
+			if got := folded(t, render(l, names, values), l.d); got == want {
+				t.Errorf("%q: renaming element %d of %q kept the fingerprint %q", l.d, i, render(l, base, values), got)
+			}
+			// A variable read as element i's value folds like a literal.
+			vs := append([]string(nil), values...)
+			vs[i] = "@v"
+			if got := folded(t, render(l, base, vs), l.d); got != want {
+				t.Errorf("%q: %q = %q, want %q (value of element %d folds)", l.d, render(l, base, vs), got, want, i)
+			}
+		}
+	}
 }
 
 // TestFoldedLeavesOtherSyntax checks constructs that look like bind
@@ -569,5 +775,28 @@ func TestFoldedConcurrent(t *testing.T) {
 	close(errs)
 	for e := range errs {
 		t.Error(e)
+	}
+}
+
+// TestFoldedAssignedUserVariableReadsBack checks that an assigned MySQL
+// user variable written as @a or @`a b` is spaced as the tokenizer reads
+// that text back: one variable token, not a name, so a '(' after it keeps
+// its space. Fuzz regression testdata/fuzz/FuzzNormalizeFolded/26377f4ea671f67a.
+func TestFoldedAssignedUserVariableReadsBack(t *testing.T) {
+	for _, d := range []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectMariaDB} {
+		for _, c := range []struct{ sql, want string }{
+			{"SET@'A'(=", "SET @A (="},
+			{"SET @A(=", "SET @A (="},
+			{"SET @'a b' = (1)", "SET @`a b` = (?)"},
+			{"SET @a = 1, @'a b'(=", "SET @a = ?, @`a b` (="},
+		} {
+			got := folded(t, c.sql, d)
+			if got != c.want {
+				t.Errorf("%s: folded(%q) = %q, want %q", d, c.sql, got, c.want)
+			}
+			if again := folded(t, got, d); again != got {
+				t.Errorf("%s: folded(%q) = %q is not a fixed point: %q", d, c.sql, got, again)
+			}
+		}
 	}
 }

@@ -5,6 +5,8 @@ package fingerprint
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -59,6 +61,7 @@ const (
 	classQuery                // statement start, ';' and '('
 	classSetOp                // UNION, EXCEPT, INTERSECT
 	classKeyword              // an operand keyword (operandKeyword)
+	classCount                // a keyword before a count: FETCH, FIRST, NEXT, ROWS, RANGE, GROUPS
 	classMask    uint8 = 0x7f
 	// classTracked marks the token types foldState.update records.
 	classTracked uint8 = 0x80
@@ -75,6 +78,9 @@ var tokenClasses = func() (t [models.TokenRangeKeywordEnd + 32]uint8) {
 			t[i] = classSetOp
 		case p.IsKeyword() && operandKeyword(p):
 			t[i] = classKeyword
+		case p == models.TokenTypeFetch || p == models.TokenTypeFirst || p == models.TokenTypeNext ||
+			p == models.TokenTypeRows || p == models.TokenTypeRange || p == models.TokenTypeGroups:
+			t[i] = classCount
 		case !p.IsKeyword() && operandPunct(p):
 			t[i] = classOperand
 		}
@@ -111,6 +117,9 @@ const (
 	// ctxQuery: an operand or a query can follow (statement start, '(', a
 	// set operator); SELECT there is the keyword.
 	ctxQuery
+	// ctxWindow: the '(' of OVER (..): an operand can follow, and ROWS,
+	// RANGE and GROUPS there start a frame.
+	ctxWindow
 )
 
 // nextCtx returns the context after token p, given the token pp before it
@@ -128,6 +137,11 @@ const (
 // NOT, and INTERVAL in MySQL and MariaDB, where it is reserved. After '.'
 // every keyword is a name part. Missing a fold only keeps two shapes apart;
 // it never merges different shapes.
+//
+// A count follows some keywords and words, and a sign before it is unary
+// (see countCtx and wordCtx): FETCH FIRST|NEXT n, a window frame unit
+// (ROWS, RANGE, GROUPS) after a value or right after OVER (, BETWEEN after a
+// frame unit, and a cursor FETCH or MOVE at the start of a statement.
 func nextCtx(pp models.TokenType, c operandCtx, p models.TokenType, d keywords.SQLDialect) operandCtx {
 	switch tokenClass(p) & classMask {
 	case classValue:
@@ -135,12 +149,17 @@ func nextCtx(pp models.TokenType, c operandCtx, p models.TokenType, d keywords.S
 	case classOperand:
 		return ctxOperand
 	case classQuery:
+		if p == models.TokenTypeLParen && pp == models.TokenTypeOver {
+			return ctxWindow
+		}
 		return ctxQuery
 	case classSetOp:
 		if c == ctxValue && pp != models.TokenTypePeriod {
 			return ctxQuery
 		}
 		return ctxValue
+	case classCount:
+		return countCtx(pp, c, p)
 	}
 	// p is an operand keyword.
 	if pp == models.TokenTypePeriod {
@@ -150,6 +169,12 @@ func nextCtx(pp models.TokenType, c operandCtx, p models.TokenType, d keywords.S
 		return ctxOperand
 	}
 	switch p {
+	case models.TokenTypeBetween:
+		// ROWS BETWEEN -1 PRECEDING: after a frame unit BETWEEN is the
+		// keyword.
+		if pp == models.TokenTypeRows || pp == models.TokenTypeRange || pp == models.TokenTypeGroups {
+			return ctxOperand
+		}
 	case models.TokenTypeSelect:
 		if c == ctxQuery {
 			return ctxOperand
@@ -170,6 +195,129 @@ func nextCtx(pp models.TokenType, c operandCtx, p models.TokenType, d keywords.S
 		}
 	}
 	return ctxValue
+}
+
+// statementStart reports whether a token after pp, in context c, starts a
+// statement.
+func statementStart(pp models.TokenType, c operandCtx) bool {
+	return c == ctxQuery && (pp == models.TokenTypeEOF || pp == models.TokenTypeSemicolon)
+}
+
+// countCtx returns the context after a classCount keyword p (see nextCtx).
+// Each is a column name where an operand starts in some engine (PostgreSQL
+// and ClickHouse: first, next, rows, range, groups; ClickHouse and SQLite:
+// fetch), so outside the positions below it ends a value.
+//   - FIRST and NEXT right after FETCH: FETCH FIRST -1 ROWS ONLY, and the
+//     cursor FETCH NEXT.
+//   - FETCH after a value (OFFSET 1 ROWS FETCH, OPEN c FETCH) or at the
+//     start of a statement: the PostgreSQL cursor FETCH -1 FROM c.
+//   - ROWS, RANGE and GROUPS after a value (ORDER BY a ROWS -1 PRECEDING,
+//     OFFSET 5 ROWS) or right after OVER (.
+func countCtx(pp models.TokenType, c operandCtx, p models.TokenType) operandCtx {
+	if pp == models.TokenTypePeriod {
+		return ctxValue
+	}
+	switch p {
+	case models.TokenTypeFirst, models.TokenTypeNext:
+		if pp == models.TokenTypeFetch {
+			return ctxOperand
+		}
+	case models.TokenTypeFetch:
+		if c == ctxValue || statementStart(pp, c) {
+			return ctxOperand
+		}
+	default:
+		if c == ctxValue || c == ctxWindow {
+			return ctxOperand
+		}
+	}
+	return ctxValue
+}
+
+// Words the tokenizer reads as identifiers that a count follows.
+const (
+	countNone      uint8 = iota
+	countTop             // TOP
+	countMove            // MOVE (a PostgreSQL cursor statement)
+	countDirection       // RELATIVE, ABSOLUTE, FORWARD, BACKWARD (cursor FETCH and MOVE)
+)
+
+// countWord returns the count word an identifier value spells, whatever its
+// case.
+func countWord(v string) uint8 {
+	if len(v) < 3 || len(v) > 8 {
+		return countNone
+	}
+	switch v[0] | 0x20 {
+	case 't':
+		if strings.EqualFold(v, "TOP") {
+			return countTop
+		}
+	case 'm':
+		if strings.EqualFold(v, "MOVE") {
+			return countMove
+		}
+	case 'r', 'a', 'f', 'b':
+		if strings.EqualFold(v, "RELATIVE") || strings.EqualFold(v, "ABSOLUTE") ||
+			strings.EqualFold(v, "FORWARD") || strings.EqualFold(v, "BACKWARD") {
+			return countDirection
+		}
+	}
+	return countNone
+}
+
+// topDialect reports whether TOP right after SELECT, DISTINCT or ALL is
+// always the TOP clause in dialect d: TOP is reserved in SQL Server and
+// Redshift, and ClickHouse reads SELECT top - 1 as the clause (a syntax
+// error). Elsewhere top there is a column (PostgreSQL 17: SELECT top - 1).
+func topDialect(d keywords.SQLDialect) bool {
+	return d == keywords.DialectSQLServer || d == keywords.DialectRedshift || d == keywords.DialectClickHouse
+}
+
+// wordCtx returns the context after an unquoted identifier that spells count
+// word w (see countWord), given the token type pp before it and the context
+// c after pp. Elsewhere the word is a name and ends a value.
+//   - TOP right after SELECT, DISTINCT or ALL in a topDialect: SELECT TOP -1.
+//   - MOVE at the start of a statement: MOVE -1 FROM c.
+//   - A direction right after FETCH or after MOVE at the start of a
+//     statement: FETCH RELATIVE -1 FROM c.
+func wordCtx(pp models.TokenType, c operandCtx, w uint8, d keywords.SQLDialect) operandCtx {
+	switch w {
+	case countTop:
+		if topDialect(d) && c == ctxOperand &&
+			(pp == models.TokenTypeSelect || pp == models.TokenTypeDistinct || pp == models.TokenTypeAll) {
+			return ctxOperand
+		}
+	case countMove:
+		if statementStart(pp, c) {
+			return ctxOperand
+		}
+	case countDirection:
+		// After an identifier, only MOVE at a statement start leaves an
+		// operand context.
+		if pp == models.TokenTypeFetch || (pp == models.TokenTypeIdentifier && c == ctxOperand) {
+			return ctxOperand
+		}
+	}
+	return ctxValue
+}
+
+// advance returns the ModeFolded context after token t, given the type pp
+// of the token before it (a dropped ASC does not count) and the context c
+// after that token. foldBinds and appendNormalV2 both use it, so the two
+// passes agree.
+func advance(pp models.TokenType, c operandCtx, t *models.TokenWithSpan, d keywords.SQLDialect) operandCtx {
+	p := t.Token.Type
+	if p == models.TokenTypeIdentifier {
+		if w := countWord(t.Token.Value); w != countNone && !delimited(*t) {
+			return wordCtx(pp, c, w, d)
+		}
+		return ctxValue
+	}
+	if k := tokenClass(p) & classMask; k < classQuery {
+		return operandCtx(k)
+	}
+	return nextCtx(pp, c, p, d)
 }
 
 // foldSign reports whether the sign token ts[i] is dropped in ModeFolded: it
@@ -216,11 +364,12 @@ func bindPlaceholder(v string, d keywords.SQLDialect) bool {
 	case '?', ':':
 		return true
 	case '{':
-		// {name:Type}. The tokenizer also accepts a blank type when spaces
-		// surround it ({ a : }), which it rejects without them; only a
-		// parameter with a type is a bind, so both spellings stay as they are.
+		// {name:Type}. The tokenizer reads any text up to the brace as the
+		// type, including none ({ a : }), a number ({a:0}) and a brace
+		// ({a:A { }); ClickHouse accepts only a type there, so only that is
+		// a bind and the rest keep their spelling.
 		c := strings.IndexByte(v, ':')
-		return c > 0 && strings.TrimSpace(strings.TrimSuffix(v[c+1:], "}")) != ""
+		return c > 0 && braceType(strings.TrimSuffix(v[c+1:], "}"))
 	case '@':
 		return d != keywords.DialectSnowflake
 	case '$':
@@ -230,6 +379,82 @@ func bindPlaceholder(v string, d keywords.SQLDialect) bool {
 		return d == keywords.DialectSQLite && len(v) > 1
 	}
 	return false
+}
+
+// nameStart reports whether s starts like an unquoted name, which a
+// ClickHouse type name also is: with a letter or '_'.
+func nameStart(s string) bool {
+	if s == "" {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	return r == '_' || unicode.IsLetter(r)
+}
+
+// braceType reports whether s, the text after the colon of a ClickHouse
+// query parameter that the tokenizer read as one token, is a type: it starts
+// with a type name and holds no brace outside quotes. The tokenizer already
+// balanced its parentheses. braceTokens applies the same rule to the split
+// form, where a quoted string is one token.
+func braceType(s string) bool {
+	if !nameStart(strings.TrimLeft(s, " \t")) {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\'', '"', '`':
+			for i++; i < len(s) && s[i] != c; i++ {
+				if s[i] == '\\' {
+					i++
+				}
+			}
+		case '{', '}':
+			return false
+		}
+	}
+	return true
+}
+
+// braceTokens returns how many tokens starting at the '{' ts[i] spell one
+// ClickHouse query parameter {name:Type} that the tokenizer split, or 0.
+// The tokenizer reads the parameter as one token only when no line break
+// stands before the colon or in the type; ClickHouse skips line breaks like
+// any space, and the normal form joins the tokens with spaces, which then
+// read as one token. So the split form is the same bind: an unquoted name, a
+// colon, and a type that starts with a type name and runs to the '}' that
+// closes the brace, with balanced parentheses.
+func braceTokens(ts []models.TokenWithSpan, i int) int {
+	j := skipSpace(ts, i+1)
+	if j >= len(ts) || !word(ts[j]) || delimited(ts[j]) {
+		return 0
+	}
+	j = skipSpace(ts, j+1)
+	if j >= len(ts) || ts[j].Token.Type != models.TokenTypeColon {
+		return 0
+	}
+	j = skipSpace(ts, j+1)
+	if j >= len(ts) || !word(ts[j]) || delimited(ts[j]) || !nameStart(ts[j].Token.Value) {
+		return 0
+	}
+	depth := 0
+	for ; j < len(ts); j++ {
+		switch ts[j].Token.Type {
+		case models.TokenTypeLParen:
+			depth++
+		case models.TokenTypeRParen:
+			if depth--; depth < 0 {
+				return 0
+			}
+		case models.TokenTypeRBrace:
+			if depth == 0 {
+				return j - i + 1
+			}
+			return 0
+		case models.TokenTypeLBrace, models.TokenTypeSemicolon, models.TokenTypeEOF:
+			return 0
+		}
+	}
+	return 0
 }
 
 // word reports whether t is an unquoted identifier or a keyword.
@@ -454,8 +679,10 @@ func (s *foldState) update(typ models.TokenType, kind uint8, d keywords.SQLDiale
 	if s.depth != 0 {
 		return
 	}
-	if s.declare && endsDeclare(typ, kind) {
-		s.declare = false
+	// A statement word ends the DECLARE list, the EXEC arguments and the
+	// assignment list before it (a T-SQL batch needs no separators).
+	if endsDeclare(typ, kind) {
+		s.declare, s.exec, s.assign = false, false, false
 	}
 	switch {
 	case kind == wordDeclare:
@@ -556,6 +783,10 @@ func foldBinds(ts []models.TokenWithSpan, d keywords.SQLDialect) []models.TokenW
 			if prev != models.TokenTypePeriod {
 				n = bindTokens(ts, r, prev, c, afterValue, d, doubleQuotedStrings)
 			}
+		case models.TokenTypeLBrace:
+			if d == keywords.DialectClickHouse {
+				n = braceTokens(ts, r)
+			}
 		}
 		// A bind is a whole value: followed by '.', the name is a record such
 		// as the Oracle trigger correlation names :NEW and :OLD
@@ -564,11 +795,24 @@ func foldBinds(ts []models.TokenWithSpan, d keywords.SQLDialect) []models.TokenW
 			n = 0
 		}
 		// An @name being declared or assigned is a name, not a value.
-		if n > 0 && at && st.boundName(ts, r+n, prev, prevKind, d) {
-			n = 0
-		}
+		bound := n > 0 && at && st.boundName(ts, r+n, prev, prevKind, d)
 		if kind != wordOther || tokenClass(typ)&classTracked != 0 {
 			st.update(typ, kind, d)
+		}
+		if bound {
+			n = 0
+			// MySQL reads @'a', @"a", @`a` and @a as one variable: write an
+			// assigned one as @a, or @`a b` where the name needs quotes.
+			if typ == models.TokenTypeAtSign {
+				if name, ok := userVariableName(ts[r+1], doubleQuotedStrings); ok {
+					ts[w] = userVariableToken(name)
+					r++
+					w++
+					c = ctxValue
+					prev, prevKind = models.TokenTypePlaceholder, wordOther
+					continue
+				}
+			}
 		}
 		if n > 0 {
 			ts[w] = models.TokenWithSpan{
@@ -589,13 +833,58 @@ func foldBinds(ts []models.TokenWithSpan, d keywords.SQLDialect) []models.TokenW
 			(r+1 >= len(ts) || ts[r+1].Token.Type != models.TokenTypePeriod) {
 			continue
 		}
-		// Most tokens set the context on their own (see tokenClasses).
-		if k := tokenClass(typ) & classMask; k <= classQuery {
-			c = operandCtx(k)
-		} else {
-			c = nextCtx(prev, c, typ, d)
-		}
+		c = advance(prev, c, &ts[w-1], d)
 		prev, prevKind = typ, kind
 	}
 	return ts[:w]
+}
+
+// userVariableName returns the name of a MySQL user variable whose '@' is
+// followed by the quoted token t: a string, a double-quoted token or a
+// backtick name. It reports false for a name with U+FFFD or an invalid byte,
+// which keeps its default spelling.
+func userVariableName(t models.TokenWithSpan, doubleQuotedStrings bool) (string, bool) {
+	t = dialectToken(t, doubleQuotedStrings)
+	if !literalString(t.Token.Type) && t.Token.Type != models.TokenTypeDoubleQuotedString &&
+		t.Token.Type != models.TokenTypeIdentifier {
+		return "", false
+	}
+	if decoded(t.Token.Value) {
+		return "", false
+	}
+	return t.Token.Value, true
+}
+
+// userVariableToken returns the variable token that the normal form writes
+// as @name, or as @`name` (backticks doubled) when name is not a plain word.
+// Both spellings tokenize back to one such token (TokenTypePlaceholder),
+// which foldBinds writes the same way, so the token after it is spaced alike
+// in both passes. It has no span: its text is not the source text, which the
+// normal form would otherwise copy for an @ placeholder.
+func userVariableToken(name string) models.TokenWithSpan {
+	var v string
+	if plainUserVariable(name) {
+		v = "@" + name
+	} else {
+		v = "@`" + strings.ReplaceAll(name, "`", "``") + "`"
+	}
+	return models.TokenWithSpan{Token: models.Token{Type: models.TokenTypePlaceholder, Value: v}}
+}
+
+// plainUserVariable reports whether @name tokenizes as one variable: an
+// ASCII letter or '_' followed by letters, digits, '_' and '$'.
+func plainUserVariable(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c == '_' || (c|0x20 >= 'a' && c|0x20 <= 'z'):
+		case i > 0 && (c == '$' || (c >= '0' && c <= '9')):
+		default:
+			return false
+		}
+	}
+	return true
 }

@@ -1,0 +1,4 @@
+- `fingerprint.Normalize` returns text that normalizes to itself in three more cases found by fuzzing. Other inputs, and their stored fingerprints, are unchanged:
+  - SQL Server: a `@@N'...'` name holding invalid UTF-8 keeps its delimiters, like other quoted names, instead of being written bare (which the tokenizer rejects).
+  - SQL Server: after `@@` written directly before a word (`@@ IS (1)`), the next token is spaced as after the name `@@IS`, which is how the normal form reads back.
+  - A quoted function name that loses its quotes in the normal form, such as `"XMLATTRIBUTES"(... AS '')`, is normalized as that function, as it is when read back.

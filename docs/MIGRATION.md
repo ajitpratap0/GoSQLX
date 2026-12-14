@@ -377,6 +377,10 @@ Previously: exits 0 unless errors present or `--fail-on-warn` set
 Now: exits 1 whenever any violation (error, warning, or info) is found
 Impact: CI pipelines using `gosqlx lint` as a gate will now correctly fail on warnings
 
+> Superseded in the release after v1.18.2 (#1051): `lint` exits 1 only for error-severity
+> violations and syntax errors, and for warnings with `--fail-on-warn`, for files, inline SQL
+> and stdin alike. Info never fails the run.
+
 **`E1009` for unterminated block comments** (ERR-1):
 Previously: unterminated `/* ... */` emitted `E1002` (generic string error code)
 Now: emits `E1009 ErrCodeUnterminatedBlockComment`

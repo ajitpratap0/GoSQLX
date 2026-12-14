@@ -254,6 +254,9 @@ func (r *operatorRetargeter) nestsOutput(v reflect.Value) bool {
 		if x.CustomOp != nil || x.Not {
 			return false
 		}
+		if r.moduloToFunction(x) {
+			return true
+		}
 		if x.Operator == "^" {
 			if !x.BitwiseXor {
 				return r.to != "postgresql" && r.to != ""
@@ -338,6 +341,9 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 		if x == nil || x.CustomOp != nil || x.Not {
 			return nil, nil
 		}
+		if r.moduloToFunction(x) {
+			return r.rewriteModulo(x), nil
+		}
 		if x.Operator == "^" {
 			if x.BitwiseXor {
 				return r.rewriteXor(x, inOperator)
@@ -405,6 +411,73 @@ func (r *operatorRetargeter) rewritePower(x *BinaryExpression) (Expression, erro
 		return groupTargetOperands(x, r.to), nil
 	}
 	return &FunctionCall{Name: "POWER", Arguments: []Expression{x.Left, x.Right}}, nil
+}
+
+// moduloToFunction reports whether x is a modulo operator (% or the MySQL,
+// MariaDB and ClickHouse MOD keyword) that the target spells as a function:
+// Oracle has only MOD(x, n) and rejects % (ORA-00911).
+func (r *operatorRetargeter) moduloToFunction(x *BinaryExpression) bool {
+	return r.to == "oracle" && (x.Operator == "%" || x.Operator == "MOD")
+}
+
+// rewriteModulo writes x % n as Oracle's MOD(x, n). Checked on the engines
+// (PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL Server, ClickHouse, SQLite 3.54,
+// Oracle 23ai): MOD and every source's % give the result the sign of the
+// dividend, for integers and decimals alike (-7 % 3 = -1, 7 % -3 = 1,
+// -7.5 % 2 = -1.5). Two cases differ and are rewritten:
+//
+//   - A zero divisor: Oracle's MOD(x, 0) returns x, where MySQL, MariaDB and
+//     SQLite return NULL and PostgreSQL, SQL Server and ClickHouse fail. The
+//     divisor becomes NULLIF(n, 0), so MOD returns NULL rather than a wrong
+//     value; it is kept as written when it is a non-zero integer literal.
+//   - SQLite converts both operands to INTEGER first (7.5 % 2 = 1.0, and
+//     7 % 0.5 is NULL). TRUNC does the same conversion in Oracle; integer
+//     literals need none.
+func (r *operatorRetargeter) rewriteModulo(x *BinaryExpression) Expression {
+	left, right := x.Left, x.Right
+	if r.from == "sqlite" {
+		left, right = truncOperand(left), truncOperand(right)
+	}
+	if !nonZeroIntegerLiteral(right) {
+		right = &FunctionCall{Name: "NULLIF", Arguments: []Expression{right, &LiteralValue{Value: "0", Type: "int"}}}
+	}
+	return &FunctionCall{Name: "MOD", Arguments: []Expression{left, right}}
+}
+
+// truncOperand wraps e in TRUNC unless it is an integer literal.
+func truncOperand(e Expression) Expression {
+	if integerLiteral(e) {
+		return e
+	}
+	return &FunctionCall{Name: "TRUNC", Arguments: []Expression{e}}
+}
+
+// integerLiteral reports whether e is a decimal integer literal.
+func integerLiteral(e Expression) bool {
+	lit, ok := e.(*LiteralValue)
+	if !ok || lit == nil || lit.Type != "int" {
+		return false
+	}
+	v, ok := lit.Value.(string)
+	if !ok || v == "" {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// nonZeroIntegerLiteral reports whether e is a decimal integer literal other
+// than zero.
+func nonZeroIntegerLiteral(e Expression) bool {
+	if !integerLiteral(e) {
+		return false
+	}
+	v, _ := e.(*LiteralValue).Value.(string)
+	return strings.Trim(v, "0") != ""
 }
 
 // groupTargetOperands preserves a source tree when the target gives its

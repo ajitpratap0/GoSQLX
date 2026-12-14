@@ -65,6 +65,11 @@ func TestOpsSkipIsSafe(t *testing.T) {
 			ast.ReleaseAST(tree)
 			parseablePairs++
 			for _, to := range dialects {
+				if retargetsModulo(sql, scanSource(sql), to) {
+					// Not skipped: the prefilter walks this pair, since
+					// modulo becomes MOD(x, n) for an Oracle target.
+					continue
+				}
 				tree, err := parser.ParseWithDialect(sql, from)
 				if err != nil {
 					t.Fatalf("reparse %s %q: %v", from, sql, err)

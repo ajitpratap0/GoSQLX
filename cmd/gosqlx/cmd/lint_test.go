@@ -53,7 +53,7 @@ func TestLintCmd_Basic(t *testing.T) {
 				"Trailing Whitespace",
 				"line 1",
 			},
-			expectedError: true, // Any violation now causes non-zero exit (CI gate behavior)
+			expectedError: false, // L001 is a warning: it fails the run only with --fail-on-warn
 		},
 		{
 			name: "Multiple files with violations",
@@ -68,7 +68,7 @@ func TestLintCmd_Basic(t *testing.T) {
 				"Total files: 3",
 				"Total violations: 3", // L001 x2 + L010 x1 (redundant whitespace for double space)
 			},
-			expectedError: true, // Any violation now causes non-zero exit (CI gate behavior)
+			expectedError: false, // warnings and info only
 		},
 		// Skipped: L002 is SeverityError which triggers os.Exit(1) regardless of --fail-on-warn
 		// This would be tested in integration tests with subprocess
@@ -94,7 +94,7 @@ func TestLintCmd_Basic(t *testing.T) {
 				"Long Lines",
 				"exceeds maximum length",
 			},
-			expectedError: true, // Any violation (including info-level) now causes non-zero exit (CI gate behavior)
+			expectedError: false, // L005 is info, which never fails the run
 		},
 	}
 
@@ -519,7 +519,17 @@ func TestLintCmd_Flags(t *testing.T) {
 			},
 			maxLength:      50,
 			expectedOutput: []string{"L005", "exceeds maximum length"},
-			expectedError:  true, // L005 info violation triggers non-zero exit
+			expectedError:  false, // L005 is info, which never fails the run
+		},
+		{
+			name: "Info is not failed by fail-on-warn",
+			files: map[string]string{
+				"test.sql": "SELECT column1, column2, column3, column4 FROM users",
+			},
+			maxLength:      50,
+			failOnWarn:     true,
+			expectedOutput: []string{"L005"},
+			expectedError:  false,
 		},
 		{
 			name: "Max-length allows longer lines",
@@ -539,7 +549,7 @@ func TestLintCmd_Flags(t *testing.T) {
 			recursive:      true,
 			pattern:        "migration_*.sql",
 			expectedOutput: []string{"migration_001.sql", "Total files: 1"},
-			expectedError:  true, // trailing whitespace violation triggers non-zero exit
+			expectedError:  false, // L001 is a warning
 		},
 		{
 			name: "Multiple flags combined",
@@ -550,7 +560,18 @@ func TestLintCmd_Flags(t *testing.T) {
 			pattern:        "*.sql",
 			maxLength:      80,
 			expectedOutput: []string{"query.sql", "L001"},
-			expectedError:  true, // L001 warning violation triggers non-zero exit
+			expectedError:  false, // L001 is a warning
+		},
+		{
+			name: "Warning fails with fail-on-warn",
+			files: map[string]string{
+				"subdir/query.sql": "SELECT * FROM users  ",
+			},
+			recursive:      true,
+			pattern:        "*.sql",
+			failOnWarn:     true,
+			expectedOutput: []string{"query.sql", "L001"},
+			expectedError:  true,
 		},
 	}
 
@@ -894,11 +915,11 @@ func TestLintCmd_ExitCodes(t *testing.T) {
 			description: "Clean SQL should not trigger exit",
 		},
 		{
-			name:        "Warning without fail-on-warn - exit 1",
+			name:        "Warning without fail-on-warn - exit 0",
 			content:     "SELECT * FROM users  ",
 			failOnWarn:  false,
-			shouldExit:  true,
-			description: "Any violation (including warnings) triggers exit 1 for CI gate behavior",
+			shouldExit:  false,
+			description: "Warnings fail the run only with --fail-on-warn (see TestLintExitCodeSameForEveryInputMode)",
 		},
 		{
 			name:        "Warning with fail-on-warn - would exit 1",

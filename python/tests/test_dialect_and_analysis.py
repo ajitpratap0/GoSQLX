@@ -132,6 +132,16 @@ class TestResultTypes:
         assert not r.is_clean
         assert LintResult().is_clean
         assert LintResult().violation_count == 0
+        assert r.warning_count == 1 and r.error_count == 0 and r.info_count == 0
+        assert r.passed and LintResult().passed
+        assert not LintResult(parse_error="E2002").passed
+        err = LintViolation(
+            rule="L002", rule_name="n", severity="error", message="m", line=1, column=1
+        )
+        assert not LintResult(violations=[err]).passed
+        # The library's own verdict wins over the client-side rule.
+        assert not LintResult(verdict=False).passed
+        assert LintResult(violations=[err], verdict=True).passed
 
     def test_security_scan_result_properties(self):
         clean = SecurityScanResult()
@@ -342,6 +352,31 @@ class TestLint:
         with pytest.raises(UnsupportedDialectError):
             pygosqlx.lint("SELECT 1", dialect="fakesql")
 
+    @pytest.mark.parametrize(
+        "sql,passed,counts,parse_error",
+        [
+            ("SELECT id FROM users", True, (0, 0, 0), False),
+            ("SELECT id from users", True, (0, 1, 0), False),
+            ("SELECT  id FROM users", True, (0, 0, 1), False),
+            ("SELECT id\n \tFROM users", False, (1, 0, 0), False),
+            ("SELEC id FROM users", False, (0, 0, 0), True),
+            ("", True, (0, 0, 0), False),
+            ("-- c", True, (0, 0, 0), False),
+        ],
+    )
+    def test_lint_reports_the_cli_verdict(self, sql, passed, counts, parse_error):
+        # passed follows the `gosqlx lint` exit code (#1051): a parse error or
+        # an error-severity violation fails; warnings and info do not.
+        result = pygosqlx.lint(sql)
+        assert result.passed is passed
+        # The binding reports passed itself, and the client-side rule agrees.
+        assert result.verdict is passed
+        assert (not result.parse_error and result.error_count == 0) is passed
+        assert (result.error_count, result.warning_count, result.info_count) == counts
+        assert bool(result.parse_error) is parse_error
+        if parse_error:
+            assert "E2002" in result.parse_error
+
 
 @requires_lib
 class TestSecurityScan:
@@ -405,9 +440,11 @@ class TestTranspile:
         with pytest.raises(TranspileError):
             pygosqlx.transpile("SELECT * FROM", "mysql", "postgresql")
 
-    def test_empty_sql(self):
-        with pytest.raises(TranspileError):
-            pygosqlx.transpile("", "mysql", "postgresql")
+    @pytest.mark.parametrize("sql", ["", "   ", "\n\t\n", "-- c", "/* c */", ";"])
+    def test_empty_sql(self, sql):
+        # Input with no statements transpiles to "", as format does (#1051).
+        assert pygosqlx.transpile(sql, "mysql", "postgresql") == ""
+        assert pygosqlx.transpile(sql, "clickhouse", "oracle") == ""
 
 
 @requires_lib

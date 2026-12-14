@@ -205,8 +205,8 @@ for `validate`, `parse`, `analyze`, `lint` and `format`, and gets the same verdi
 (including an empty argument such as `gosqlx validate ""`), from a file or from stdin
 (including stdin with no bytes at all); `parse` prints an empty statement list, `analyze`
 an empty report, and `format` and `highlight` of empty input print nothing.
-`optimize` needs a statement and reports `no SQL statements found` for all of these inputs;
-`transpile` also needs a statement and fails on empty input.
+`optimize` needs a statement and reports `no SQL statements found` for all of these inputs.
+`transpile` of such input prints nothing and exits 0, as `gosqlx.Transpile` returns `""`.
 Inline SQL uses the dialect from `validate.dialect` in `.gosqlx.yml` unless `--dialect` is given.
 A file that fails as a whole is checked again statement by statement, so
 scripts that use the T-SQL `GO` batch separator or the MySQL `DELIMITER`
@@ -597,7 +597,7 @@ gosqlx lint [file...] [flags]
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
 | `--max-length` | int | 100 | Maximum line length for L005 rule |
-| `--fail-on-warn` | bool | false | Exit with error code on warnings |
+| `--fail-on-warn` | bool | false | Also exit 1 on warning-severity violations (info never fails the run) |
 | `--security` | bool | false | Also run the SQL security scanner |
 
 For files that parse successfully, `lint --security` merges findings from the
@@ -670,17 +670,20 @@ gosqlx lint -
 
 | Code | Meaning |
 |------|---------|
-| 0 | No violations found |
-| 1 | Any violation found (error, warning, or info), or the SQL has a syntax error - usable as CI gate |
+| 0 | No error-severity violations (warnings and info are reported but do not fail the run without `--fail-on-warn`) |
+| 1 | An error-severity violation (for example L002 mixed indentation), a warning with `--fail-on-warn`, a syntax error, a file that cannot be read, or a `--security` finding |
 
-> Since v1.9.0, `gosqlx lint` exits 1 whenever any violation is found (error, warning, or info).
-> `--fail-on-warn` is therefore redundant for exit codes.
+> The exit code is the same whether the SQL comes from a file, an inline argument or stdin.
+> Info violations (L005, L006, L008, L010) never fail the run, with or without `--fail-on-warn`.
+> From v1.9.0 until this release, files exited 1 on any violation while stdin and inline SQL
+> did not; use `--fail-on-warn` to keep failing CI on warnings.
 >
-> SQL that does not tokenize or parse is reported as a syntax error and also exits 1; the style
+> SQL that does not tokenize or parse is reported as a syntax error and exits 1; the style
 > rules that need no parse tree still report their violations. With `--auto-fix` the exit code
-> reflects what is left after the fixes. An empty or comment-only file, and comment-only stdin,
-> has no violations and exits 0. `lint` reads `.gosqlx.yml` like the other commands: a broken file
-> is an error, and `validate.dialect` is the default dialect unless `--dialect` is given.
+> reflects what is left after the fixes. Input with no statements (empty, comments or only `;`)
+> exits 0 unless a whitespace rule fires (a line of spaces is L001, a warning). `lint` reads
+> `.gosqlx.yml` like the other commands: a broken file is an error, and `validate.dialect` is the
+> default dialect unless `--dialect` is given.
 
 ```bash
 echo 'SELEC 1' | gosqlx lint
@@ -859,10 +862,14 @@ you run it.
 #### Syntax
 
 ```bash
-gosqlx transpile [SQL] [flags]
+gosqlx transpile [SQL|file] [flags]
 ```
 
-Pass the SQL as one argument or pipe it on stdin.
+Pass the SQL or a file path as one argument, or pipe it on stdin (no argument or `-`).
+An argument that names no file is SQL, even compact SQL with path characters such as
+`SELECT[a]FROM[t]`; when it does not transpile either, the error also reports the missing file.
+Input with no statements (empty, whitespace, comments or only `;`) prints nothing and exits 0
+from every source.
 
 #### Flags
 
@@ -916,7 +923,18 @@ gosqlx transpile --from pg --to mysql "SELECT @ x, |/ y FROM t"
 
 gosqlx transpile --from mysql --to oracle "SELECT a ^ b FROM t"
 # Error: transpile: rewrite: the bitwise XOR operator ^ has no equivalent in oracle
+
+gosqlx transpile --from clickhouse --to oracle "SELECT a % 3, a % b FROM t"
+# SELECT MOD(a, 3), MOD(a, NULLIF(b, 0)) FROM t
 ```
+
+Oracle has no `%` operator, so `%` (and the MySQL, MariaDB and ClickHouse `MOD`
+operator) becomes `MOD(x, n)` for an Oracle target. The result has the sign of
+the dividend in every dialect, so no other change is needed, except in two cases:
+a divisor that is not a non-zero integer literal is written `NULLIF(n, 0)`,
+because Oracle's `MOD(x, 0)` returns `x` where the other engines return NULL or
+fail; and from SQLite both operands are wrapped in `TRUNC()`, because SQLite
+converts them to integers (`7.5 % 2` is `1.0` there).
 
 #### What translates and what fails
 

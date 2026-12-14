@@ -100,9 +100,18 @@ class LintViolation:
 
 @dataclass
 class LintResult:
-    """Result of linting SQL with :func:`lint`."""
+    """Result of linting SQL with :func:`lint`.
+
+    ``parse_error`` holds the tokenizer or parser error when the SQL does not
+    parse (the text and token rules still run); it is ``""`` otherwise.
+    ``verdict`` is the ``passed`` value reported by the library, or ``None``
+    when it reported none (an older library, or a result built by hand); see
+    :attr:`passed`.
+    """
 
     violations: List[LintViolation] = field(default_factory=list)
+    parse_error: str = ""
+    verdict: Optional[bool] = None
 
     @property
     def violation_count(self) -> int:
@@ -113,6 +122,37 @@ class LintResult:
     def is_clean(self) -> bool:
         """True when no rule reported a violation."""
         return not self.violations
+
+    def _count(self, severity: str) -> int:
+        return sum(1 for v in self.violations if v.severity == severity)
+
+    @property
+    def error_count(self) -> int:
+        """Number of error-severity violations."""
+        return self._count("error")
+
+    @property
+    def warning_count(self) -> int:
+        """Number of warning-severity violations."""
+        return self._count("warning")
+
+    @property
+    def info_count(self) -> int:
+        """Number of info-severity violations."""
+        return self._count("info")
+
+    @property
+    def passed(self) -> bool:
+        """The ``gosqlx lint`` verdict: False when the SQL does not parse or
+        has an error-severity violation. Warnings and info do not fail (the
+        CLI fails warnings only with ``--fail-on-warn``).
+
+        This is the library's own verdict when it reported one, so it cannot
+        drift from ``gosqlx lint``; otherwise it is computed from
+        ``parse_error`` and the violations with the same rule."""
+        if self.verdict is not None:
+            return self.verdict
+        return not self.parse_error and self.error_count == 0
 
 
 @dataclass
@@ -663,7 +703,10 @@ def lint(
 
     The rules are L001-L010 (whitespace, indentation, line length, column
     alignment, keyword case, comma placement, aliasing). SQL that does not
-    parse is still linted by the text and token rules.
+    parse is still linted by the text and token rules, and the result's
+    ``parse_error`` is set. ``LintResult.passed`` follows the ``gosqlx lint``
+    exit code: a parse error or an error-severity violation fails; warnings
+    and info do not.
 
     Args:
         sql: The SQL string to lint.
@@ -720,7 +763,12 @@ def lint(
         for v in data.get("violations") or []
         if isinstance(v, dict)
     ]
-    return LintResult(violations=violations)
+    passed = data.get("passed")
+    return LintResult(
+        violations=violations,
+        parse_error=data.get("parse_error") or "",
+        verdict=passed if isinstance(passed, bool) else None,
+    )
 
 
 def security_scan(sql: str) -> SecurityScanResult:
@@ -783,7 +831,8 @@ def transpile(sql: str, from_dialect: str, to_dialect: str) -> str:
         to_dialect: Target dialect name (see :func:`dialects`).
 
     Returns:
-        The transpiled SQL.
+        The transpiled SQL; ``""`` for input with no statements (empty,
+        whitespace, comments or only ``;``).
 
     Raises:
         UnsupportedDialectError: If either dialect is missing or unsupported.

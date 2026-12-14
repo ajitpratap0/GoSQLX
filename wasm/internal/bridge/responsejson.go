@@ -101,6 +101,15 @@ func LintJSON(v LintResponse) string {
 	w.optionalText("error", v.Error)
 	w.key("violations")
 	w.buf = appendResponseArray(w.buf, v.Violations, appendLintViolation)
+	w.number("error_count", v.ErrorCount)
+	w.number("warning_count", v.WarningCount)
+	w.number("info_count", v.InfoCount)
+	w.key("passed")
+	if v.Passed {
+		w.buf = append(w.buf, "true"...)
+	} else {
+		w.buf = append(w.buf, "false"...)
+	}
 	return string(w.finish())
 }
 

@@ -455,7 +455,7 @@ func (w *hazardWalk) replaceSlot(e reflect.Value, konst bool, pos models.Locatio
 	if x, ok := e.Interface().(ast.Expression); ok && isCurrentTime(x, w.from) {
 		if _, inArith := w.arith[x]; inArith {
 			w.found = append(w.found, &UnsupportedConstructError{
-				Construct: currentTimeName(w.from) + " in date arithmetic", Pos: currentTimePos(x), Target: w.to,
+				Construct: currentTimeName(x, w.from) + " in date arithmetic", Pos: currentTimePos(x), Target: w.to,
 				Hint: "Oracle and T-SQL add and subtract days or date parts here; use the target's interval arithmetic",
 			})
 			return nil
@@ -466,11 +466,12 @@ func (w *hazardWalk) replaceSlot(e reflect.Value, konst bool, pos models.Locatio
 }
 
 // isCurrentTime reports whether e is the source dialect's "now" without
-// arguments: Oracle SYSDATE, T-SQL GETDATE().
+// arguments: Oracle SYSDATE and CURRENT_DATE (both a DATE with the time of
+// day), T-SQL GETDATE().
 func isCurrentTime(e ast.Expression, from keywords.SQLDialect) bool {
 	switch x := e.(type) {
 	case *ast.Identifier:
-		return from == dOracle && x != nil && strings.EqualFold(x.Name, "SYSDATE") &&
+		return from == dOracle && x != nil && (strings.EqualFold(x.Name, "SYSDATE") || strings.EqualFold(x.Name, "CURRENT_DATE")) &&
 			x.Table == "" && x.QuoteStyle == 0 && !x.Quoted
 	case *ast.FunctionCall:
 		return from == dSQLServer && x != nil && strings.EqualFold(x.Name, "GETDATE") && len(x.Arguments) == 0 &&
@@ -479,9 +480,9 @@ func isCurrentTime(e ast.Expression, from keywords.SQLDialect) bool {
 	return false
 }
 
-func currentTimeName(from keywords.SQLDialect) string {
-	if from == dOracle {
-		return "Oracle SYSDATE"
+func currentTimeName(e ast.Expression, from keywords.SQLDialect) string {
+	if id, ok := e.(*ast.Identifier); ok && id != nil && from == dOracle {
+		return "Oracle " + strings.ToUpper(id.Name)
 	}
 	return "GETDATE()"
 }

@@ -39,7 +39,7 @@ func TestTranspileNestedRowLimitsTargetDialect(t *testing.T) {
 		{"derived sqlserver", "SELECT * FROM (SELECT a FROM t LIMIT 3) s", keywords.DialectPostgreSQL, keywords.DialectSQLServer, "SELECT TOP 3 a FROM t"},
 		{"join sqlserver", "SELECT * FROM t JOIN (SELECT a FROM u LIMIT 3) s ON t.a = s.a", keywords.DialectPostgreSQL, keywords.DialectSQLServer, "SELECT TOP 3 a FROM u"},
 		{"scalar sqlserver", "SELECT (SELECT a FROM t LIMIT 3) AS a", keywords.DialectPostgreSQL, keywords.DialectSQLServer, "SELECT TOP 3 a FROM t"},
-		{"derived offset sqlserver", "SELECT * FROM (SELECT a FROM t ORDER BY a LIMIT 3 OFFSET 1) s", keywords.DialectPostgreSQL, keywords.DialectSQLServer, "ORDER BY a OFFSET 1 ROWS FETCH NEXT 3 ROWS ONLY"},
+		{"derived offset sqlserver", "SELECT * FROM (SELECT a FROM t ORDER BY a LIMIT 3 OFFSET 1) s", keywords.DialectPostgreSQL, keywords.DialectSQLServer, "ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a OFFSET 1 ROWS FETCH NEXT 3 ROWS ONLY"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

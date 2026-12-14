@@ -200,7 +200,7 @@ error: rewrite: SQL Server GO batch scopes are not supported in postgresql
 
 The same policy covers `TOP` in DML (`DELETE TOP (5) ...`), a non-integer `TOP` count such as `TOP (@n)`, and string literals holding a NUL character, which PostgreSQL cannot spell in a plain literal. A silent downgrade from `WITH TIES` to `ONLY` would return different rows, so the transpiler stops. PostgreSQL and Oracle targets do get `WITH TIES` as `FETCH FIRST ... WITH TIES`.
 
-The package does not check that your tables, functions or types exist in the target, and it does not translate function libraries wholesale. It also cannot detect semantic differences that the parser sees as the same syntax, such as collation behaviour; the CLI guide lists the ones checked on live engines under [Semantic differences transpile does not translate](/docs/cli-guide/#semantic-differences-transpile-does-not-translate). Treat output as a starting point for review, and test it against the real target database.
+The package does not check that your tables, functions or types exist in the target, and it does not translate function libraries wholesale. SQL that both dialects accept but evaluate differently is rewritten where the tree proves its meaning, such as default NULL ordering, date arithmetic and integer division ([Semantic rewrites](/docs/cli-guide/#semantic-rewrites)); differences it cannot detect, such as collation behaviour, are listed under [Semantic differences transpile does not translate](/docs/cli-guide/#semantic-differences-transpile-does-not-translate). Treat output as a starting point for review, and test it against the real target database.
 
 ## Using the CLI
 

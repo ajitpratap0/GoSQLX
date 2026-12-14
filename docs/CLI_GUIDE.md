@@ -854,8 +854,9 @@ function name means, so a function that is not in the tables passes through
 unchanged if the target parser accepts a call with that name. For example,
 `DATE_FORMAT` is checked and refused for most targets, but a vendor function
 that the tables do not list is not. Constructs that are valid in both dialects
-but return different results, such as NULL ordering or integer division, are
-copied unchanged: see
+but return different results are rewritten where the tree proves the meaning
+(see [Semantic rewrites](#semantic-rewrites)); the rest are copied unchanged:
+see
 [Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate).
 Review the output of a migration before you run it.
 
@@ -996,8 +997,9 @@ alone):
   only when the tree proves a string operand (see the table above).
 - `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
   date behaviour that differs by engine is not.
-- Constructs that both dialects accept but evaluate differently (NULL
-  ordering, `LAG`/`LEAD` on ClickHouse, integer division, collation); see
+- Constructs that both dialects accept but evaluate differently and that the
+  tree cannot pin down (`LAG`/`LEAD` on ClickHouse, division of columns,
+  collation); see
   [Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate).
 - Placeholder styles other than Oracle `:name` (`$1`, `?`, `@p`) are copied.
 
@@ -1056,14 +1058,47 @@ reaches the output unchecked: it is refused with the errors listed above.
 A SQL Server script with `GO` separators returns an error for any other target
 dialect, because batch scopes and repeat counts cannot be represented there.
 
+#### Semantic rewrites
+
+Some SQL is valid in both dialects but the engines return different results
+for it. Where the tree proves what the source means, `transpile` rewrites it so
+the target returns the same rows; where it cannot, it exits 1 with an error
+that names the construct. Each rewrite was compared row by row on PostgreSQL
+17, MySQL 8.4, MariaDB 11.8, SQL Server (Azure SQL Edge, 2019 engine), Oracle
+23ai, ClickHouse 26.11 and SQLite 3.54 with default server settings; the
+Snowflake, Redshift and BigQuery defaults follow their documentation.
+
+| Construct | Engines differ | `transpile` writes |
+|---|---|---|
+| `ORDER BY v`, `ORDER BY v DESC` (every ORDER BY: query, set operation, window, `WITHIN GROUP`, `STRING_AGG` / `GROUP_CONCAT`) | NULLs sort last ascending on PostgreSQL, Oracle and Snowflake, first on MySQL, MariaDB, SQL Server, SQLite and BigQuery; ClickHouse sorts them last both ways | The source's placement: `NULLS FIRST` / `NULLS LAST` where the target accepts it, else a leading key `CASE WHEN v IS NULL THEN 1 ELSE 0 END` (MySQL, MariaDB, SQL Server). A position or alias names the select-list expression |
+| Explicit `NULLS FIRST` / `NULLS LAST` to MySQL, MariaDB, SQL Server | Those reject the clause | Dropped where it is the target's default, else the `CASE` key |
+| `SELECT DISTINCT` or a set operation sorted with a `CASE` key | SQL Server sorts these only by select-list items (Msg 145, 104); MySQL a `SELECT DISTINCT` only by selected columns (error 3065) | `SELECT * FROM (...) ordered ORDER BY ...` |
+| `date + n`, `date - n`, `date - date` (PostgreSQL, Oracle, Snowflake, Redshift, ClickHouse, BigQuery source) when the tree proves a `DATE` and a whole number | MySQL and MariaDB return a number (`DATE '2026-12-31' + 1` is `20261232`), SQLite the year plus 1, SQL Server rejects it | SQL Server `DATEADD(day, n, d)` / `DATEDIFF(day, b, a)`; MySQL, MariaDB `DATE_ADD` / `DATE_SUB(d, INTERVAL n DAY)` / `DATEDIFF(a, b)`; SQLite `DATE(d, '+n days')` / `CAST(JULIANDAY(a) - JULIANDAY(b) AS INTEGER)`. Oracle and ClickHouse add days already |
+| `date + column` of unknown type to those targets | The column could be an interval or a decimal | Refused: cast the operand to `INTEGER` |
+| `CURRENT_DATE` to Oracle | Oracle's carries the time of day | `TRUNC(CURRENT_DATE)` |
+| MySQL, MariaDB, ClickHouse `a DIV b` | Truncating division; the others lack `DIV` | PostgreSQL, BigQuery `DIV(a, b)`; SQL Server `a / b` for whole numbers, else `CAST(a / b AS BIGINT)`; Oracle, Snowflake, Redshift `TRUNC(a / b)`; SQLite `CAST(a / b AS INTEGER)` |
+| `7 / 2` with whole-number operands (literals, integer casts) from PostgreSQL, SQL Server, SQLite | `3` there, `3.5` on MySQL, MariaDB, Oracle, ClickHouse | MySQL, MariaDB, ClickHouse `7 DIV 2`; Oracle `TRUNC(7 / 2)` |
+| `CAST(x AS type)` to MySQL, MariaDB | MySQL 8.4 rejects `INT`, `BIGINT`, `VARCHAR(n)`, `TEXT`, `NUMERIC`, `TIMESTAMP`, `BOOLEAN`; MariaDB 11.8 accepts `INT` and `VARCHAR(n)` but not the others | `SIGNED` / `UNSIGNED`, `CHAR(n)` / `CHAR`, `DECIMAL(p,s)`, `FLOAT` / `DOUBLE` by the source's width, `DATETIME(6)`. Refused: `BOOLEAN`, time-zone-aware types, `JSON` to MariaDB, and a bare `NUMERIC` / `DECIMAL` whose source default precision differs (PostgreSQL keeps every digit, MySQL rounds to `DECIMAL(10,0)`) |
+
+```bash
+gosqlx transpile --from postgres --to sqlserver "SELECT a FROM t ORDER BY a LIMIT 5"
+# SELECT TOP 5 a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a
+
+gosqlx transpile --from postgres --to mysql "SELECT CURRENT_DATE + 1, CAST(n AS INT) FROM t"
+# SELECT DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY), CAST(n AS SIGNED) FROM t
+```
+
+A sort key that cannot be resolved (a position over `*`, an unnamed or
+repeated column of a set operation that needs a `CASE` key) is refused rather
+than guessed.
+
 #### Semantic differences transpile does not translate
 
-`transpile` maps syntax, not semantics. The constructs below are copied
-unchanged, apart from the syntax rewrites noted, but the engines return
-different results for them. Write the portable form yourself before you
-transpile. Each row was run on PostgreSQL 17, MySQL 8.4, MariaDB 11.8, SQL Server (Azure SQL Edge,
-2019 engine), Oracle 23ai, ClickHouse 26.11 and SQLite 3.54 with default
-server settings.
+The constructs below are copied unchanged, apart from the syntax rewrites
+noted, because the tree cannot tell what they mean or the targets have no
+exact equivalent. The engines return different results for them. Write the
+portable form yourself before you transpile. Each row was run on the engines
+listed under [Semantic rewrites](#semantic-rewrites).
 
 **`LAG` / `LEAD` past the window edge (ClickHouse).** ClickHouse returns the
 column type's default (`0`, `''`) instead of NULL when the column is not
@@ -1085,41 +1120,27 @@ Portable form: pass the default explicitly, `LAG(v, 1, NULL)`. The other
 engines above accept the three-argument form, except MariaDB, which rejects
 the third argument.
 
-**Default NULL ordering.** Without `NULLS FIRST` / `NULLS LAST`, a NULL sorts
-in a different place on each engine:
+**`ROLLUP` subtotal rows (ClickHouse).** In a subtotal row, ClickHouse fills a
+rolled-up key with the type's default (`0`, `''`) when the column is not
+`Nullable`; the other engines return NULL. For
+`SELECT g, SUM(id) FROM t GROUP BY ROLLUP(g)` the grand-total row has `g` = NULL
+on PostgreSQL, SQL Server and Oracle (and MySQL, MariaDB with
+`GROUP BY g WITH ROLLUP`) and `g` = `0` on ClickHouse. Portable form: add
+`SETTINGS group_by_use_nulls = 1` on ClickHouse, or tell the rows apart with
+`GROUPING(g)`.
 
-| Engine | `ORDER BY v` (ASC) | `ORDER BY v DESC` | Accepts `NULLS FIRST` / `NULLS LAST` |
-|---|---|---|---|
-| PostgreSQL, Oracle | NULLs last | NULLs first | Yes |
-| MySQL, MariaDB, SQL Server | NULLs first | NULLs last | No (syntax error) |
-| SQLite | NULLs first | NULLs last | Yes |
-| ClickHouse | NULLs last | NULLs last | Yes |
-
-`ORDER BY v` and `ORDER BY v DESC` are copied as written, so the row order
-changes with the target. An explicit `NULLS FIRST` / `NULLS LAST` is also
-copied unchanged, including to MySQL, MariaDB and SQL Server, which then reject
-the statement. A sort key that puts NULLs where you want them works on all
-seven engines:
-
-```sql
--- NULLs last, descending, on every engine
-SELECT id, v FROM t ORDER BY CASE WHEN v IS NULL THEN 1 ELSE 0 END, v DESC
-```
-
-**Other differences.** `transpile` copies each example below unchanged, apart
-from the syntax rewrites noted in a row:
+**Other differences.**
 
 | Construct | Results by engine | Portable form |
 |---|---|---|
-| Integer division `7 / 2` | `3`: PostgreSQL, SQL Server, SQLite. `3.5`: MySQL, MariaDB, Oracle, ClickHouse | `7 * 1.0 / 2` gives `3.5` everywhere |
-| Division by zero `1 / 0` | NULL: MySQL, MariaDB, SQLite. Error: PostgreSQL, SQL Server, Oracle. `inf`: ClickHouse | `1 / NULLIF(d, 0)` gives NULL everywhere |
+| Division `a / b` of columns | Truncates for integer columns on PostgreSQL, SQL Server, SQLite (`3`); divides exactly on MySQL, MariaDB, Oracle, ClickHouse (`3.5`). The tree does not know a column's type, so only whole-number literals and casts are rewritten | `CAST(a AS INT) / CAST(b AS INT)` for truncation, `a * 1.0 / b` for exact division |
+| Division by zero `1 / 0`, `1 DIV 0` | NULL: MySQL, MariaDB, SQLite. Error: PostgreSQL, SQL Server, Oracle. `inf`: ClickHouse | `1 / NULLIF(d, 0)` gives NULL everywhere |
 | `CONCAT('a', NULL)` | `'a'`: PostgreSQL, SQL Server, Oracle, SQLite. NULL: MySQL, MariaDB, ClickHouse | `CONCAT(COALESCE(a, ''), COALESCE(b, ''))` |
 | `'a' \|\| NULL` (written as `CONCAT` for MySQL and MariaDB, as `+` for SQL Server) | NULL on every engine except Oracle, which returns `'a'` | `COALESCE` each operand |
 | Empty string `''` | Oracle stores and compares `''` as NULL: `'' IS NULL` is true and `'' = ''` is not true. Every other engine keeps `''` | Do not use `''` as a value distinct from NULL when Oracle is a target |
 | `'a' = 'A'` | Equal: MySQL, MariaDB, SQL Server (case-insensitive default collations). Different: PostgreSQL, Oracle, SQLite, ClickHouse | `LOWER(a) = LOWER(b)` for a case-insensitive match |
 | `'ABC' LIKE 'a%'` | Match: MySQL, MariaDB, SQL Server, SQLite. No match: PostgreSQL, Oracle, ClickHouse | `LOWER(a) LIKE LOWER(b)`, or `ILIKE`, which `transpile` rewrites to that form for targets without it |
 | `'abc' = 0` | True: MySQL, MariaDB (the string converts to `0`). False: SQLite. Error: PostgreSQL, SQL Server, Oracle, ClickHouse | Compare a string with a string (`code = '0'`) and a number with a number |
-| `CURRENT_DATE + 1` | Next day: PostgreSQL, Oracle, ClickHouse. A number such as `20261214`: MySQL, MariaDB. `2027` (the year plus 1): SQLite. SQL Server rejects the output (`CAST(GETDATE() AS DATE) + 1`, operand type clash) | Use the target's date function (`+ INTERVAL '1' DAY`, `DATE_ADD`, `DATEADD`, `date(d, '+1 day')`) |
 
 The case-sensitivity rows depend on the collation of the database or column;
 the results above are the engines' defaults.

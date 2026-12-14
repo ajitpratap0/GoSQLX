@@ -1,0 +1,313 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package transpiler_test
+
+import (
+	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+)
+
+const (
+	dBigQuery = keywords.DialectBigQuery
+	dRedshift = keywords.DialectRedshift
+)
+
+// Default NULL placement differs between engines (#1050): NULL sorts as the
+// largest value in PostgreSQL, Oracle, Snowflake and Redshift, as the smallest
+// in MySQL, MariaDB, SQL Server, SQLite and BigQuery, and last in either
+// direction in ClickHouse. Transpile writes the source's placement explicitly
+// when the target's default differs: NULLS FIRST/LAST where the target has it,
+// a leading CASE sort key where it does not. Every expected output below was
+// run on the source and target engines and returned the same rows.
+func TestTranspileNullOrdering(t *testing.T) {
+	runGapCases(t, []gapCase{
+		// Defaults agree: unchanged.
+		{name: "pg to oracle unchanged", from: dPostgres, to: dOracle,
+			sql: "SELECT a FROM t ORDER BY a, b DESC", want: "SELECT a FROM t ORDER BY a, b DESC"},
+		{name: "pg to snowflake unchanged", from: dPostgres, to: dSnowflake,
+			sql: "SELECT a FROM t ORDER BY a, b DESC", want: "SELECT a FROM t ORDER BY a, b DESC"},
+		{name: "mysql to sqlserver unchanged", from: dMySQL, to: dSQLServer,
+			sql: "SELECT a FROM t ORDER BY a, b DESC", want: "SELECT a FROM t ORDER BY a, b DESC"},
+		{name: "mysql to mariadb unchanged", from: dMySQL, to: dMariaDB,
+			sql: "SELECT a FROM t ORDER BY a, b DESC", want: "SELECT a FROM t ORDER BY a, b DESC"},
+		{name: "pg to clickhouse ASC unchanged", from: dPostgres, to: dClickHouse,
+			sql: "SELECT a FROM t ORDER BY a", want: "SELECT a FROM t ORDER BY a"},
+		{name: "generic source unchanged", from: dGeneric, to: dMySQL,
+			sql: "SELECT a FROM t ORDER BY a", want: "SELECT a FROM t ORDER BY a"},
+
+		// Targets with NULLS FIRST/LAST.
+		{name: "mysql to pg", from: dMySQL, to: dPostgres,
+			sql:  "SELECT a FROM t ORDER BY a, b DESC",
+			want: "SELECT a FROM t ORDER BY a NULLS FIRST, b DESC NULLS LAST"},
+		{name: "sqlserver to oracle", from: dSQLServer, to: dOracle,
+			sql:  "SELECT a FROM t ORDER BY a DESC",
+			want: "SELECT a FROM t ORDER BY a DESC NULLS LAST"},
+		{name: "pg to sqlite", from: dPostgres, to: dSQLite,
+			sql:  "SELECT a FROM t ORDER BY a, b DESC",
+			want: "SELECT a FROM t ORDER BY a NULLS LAST, b DESC NULLS FIRST"},
+		{name: "pg to clickhouse DESC", from: dPostgres, to: dClickHouse,
+			sql:  "SELECT a FROM t ORDER BY a DESC",
+			want: "SELECT a FROM t ORDER BY a DESC NULLS FIRST"},
+		{name: "clickhouse to pg DESC", from: dClickHouse, to: dPostgres,
+			sql:  "SELECT a FROM t ORDER BY a, b DESC",
+			want: "SELECT a FROM t ORDER BY a, b DESC NULLS LAST"},
+		{name: "clickhouse to mysql ASC", from: dClickHouse, to: dMySQL,
+			sql:  "SELECT a FROM t ORDER BY a",
+			want: "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
+		{name: "explicit NULLS kept for pg", from: dSQLite, to: dPostgres,
+			sql:  "SELECT a FROM t ORDER BY a NULLS LAST",
+			want: "SELECT a FROM t ORDER BY a NULLS LAST"},
+		{name: "mysql to bigquery unchanged", from: dMySQL, to: dBigQuery,
+			sql: "SELECT a FROM t ORDER BY a", want: "SELECT a FROM t ORDER BY a"},
+		{name: "pg to bigquery", from: dPostgres, to: dBigQuery,
+			sql: "SELECT a FROM t ORDER BY a", want: "SELECT a FROM t ORDER BY a NULLS LAST"},
+		{name: "mysql to redshift", from: dMySQL, to: dRedshift,
+			sql: "SELECT a FROM t ORDER BY a", want: "SELECT a FROM t ORDER BY a NULLS FIRST"},
+
+		// Targets without NULLS FIRST/LAST: a leading CASE key.
+		{name: "pg to mysql", from: dPostgres, to: dMySQL,
+			sql:  "SELECT a FROM t ORDER BY a, b DESC",
+			want: "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a, CASE WHEN b IS NULL THEN 0 ELSE 1 END, b DESC"},
+		{name: "pg to sqlserver", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT a FROM t ORDER BY a",
+			want: "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
+		{name: "explicit NULLS that match the target default are dropped", from: dPostgres, to: dMariaDB,
+			sql:  "SELECT a FROM t ORDER BY a NULLS FIRST, b DESC NULLS LAST",
+			want: "SELECT a FROM t ORDER BY a, b DESC"},
+		{name: "explicit NULLS that differ become a CASE key", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT a FROM t ORDER BY a DESC NULLS FIRST",
+			want: "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 0 ELSE 1 END, a DESC"},
+		{name: "explicit NULLS from sqlite to mysql", from: dSQLite, to: dMySQL,
+			sql:  "SELECT a FROM t ORDER BY a NULLS LAST",
+			want: "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
+		{name: "positional key resolves to the select expression", from: dPostgres, to: dMySQL,
+			sql:  "SELECT a, b + 1 AS c FROM t ORDER BY 2",
+			want: "SELECT a, b + 1 AS c FROM t ORDER BY CASE WHEN b + 1 IS NULL THEN 1 ELSE 0 END, 2"},
+		{name: "alias key resolves to the select expression", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT b + 1 AS c FROM t ORDER BY c DESC",
+			want: "SELECT b + 1 AS c FROM t ORDER BY CASE WHEN b + 1 IS NULL THEN 0 ELSE 1 END, c DESC"},
+		{name: "alias that shadows a column resolves to the alias", from: dPostgres, to: dMySQL,
+			sql:  "SELECT id AS v FROM t ORDER BY v",
+			want: "SELECT id AS v FROM t ORDER BY CASE WHEN id IS NULL THEN 1 ELSE 0 END, v"},
+		{name: "aggregate alias", from: dPostgres, to: dMariaDB,
+			sql:  "SELECT g, MAX(v) AS m FROM t GROUP BY g ORDER BY m",
+			want: "SELECT g, MAX(v) AS m FROM t GROUP BY g ORDER BY CASE WHEN MAX(v) IS NULL THEN 1 ELSE 0 END, m"},
+		{name: "window ORDER BY", from: dPostgres, to: dMySQL,
+			sql:  "SELECT ROW_NUMBER() OVER (PARTITION BY g ORDER BY a DESC) AS rn FROM t",
+			want: "SELECT ROW_NUMBER() OVER (PARTITION BY g ORDER BY CASE WHEN a IS NULL THEN 0 ELSE 1 END, a DESC) AS rn FROM t"},
+		{name: "named window", from: dPostgres, to: dMySQL,
+			sql:  "SELECT ROW_NUMBER() OVER w FROM t WINDOW w AS (ORDER BY a)",
+			want: "SELECT ROW_NUMBER() OVER w FROM t WINDOW w AS (ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a)"},
+		{name: "window ORDER BY to pg", from: dMySQL, to: dPostgres,
+			sql:  "SELECT ROW_NUMBER() OVER (ORDER BY a) FROM t",
+			want: "SELECT ROW_NUMBER() OVER (ORDER BY a NULLS FIRST) FROM t"},
+		{name: "aggregate ORDER BY", from: dPostgres, to: dMySQL,
+			sql:  "SELECT GROUP_CONCAT(a ORDER BY b) FROM t",
+			want: "SELECT GROUP_CONCAT(a ORDER BY CASE WHEN b IS NULL THEN 1 ELSE 0 END, b) FROM t"},
+		{name: "aggregate ORDER BY to pg", from: dMySQL, to: dPostgres,
+			sql:  "SELECT STRING_AGG(a, ',' ORDER BY b DESC) FROM t",
+			want: "SELECT STRING_AGG(a, ',' ORDER BY b DESC NULLS LAST) FROM t"},
+		{name: "WITHIN GROUP string aggregate", from: dOracle, to: dSQLServer,
+			sql:  "SELECT STRING_AGG(a, ',') WITHIN GROUP (ORDER BY b) FROM t",
+			want: "SELECT STRING_AGG(a, ',') WITHIN GROUP (ORDER BY CASE WHEN b IS NULL THEN 1 ELSE 0 END, b) FROM t"},
+		{name: "percentile ignores NULLs", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY a) OVER () FROM t",
+			want: "SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY a) OVER () FROM t"},
+		{name: "subquery ORDER BY", from: dPostgres, to: dMySQL,
+			sql:  "SELECT * FROM (SELECT a FROM t ORDER BY a LIMIT 5) AS s",
+			want: "SELECT * FROM (SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a LIMIT 5) s"},
+		{name: "union ORDER BY to mysql", from: dPostgres, to: dMySQL,
+			sql:  "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1",
+			want: "SELECT a FROM t UNION SELECT b FROM u ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, 1"},
+		{name: "union ORDER BY alias to mysql", from: dPostgres, to: dMySQL,
+			sql:  "SELECT a AS x FROM t UNION SELECT b FROM u ORDER BY x DESC",
+			want: "SELECT a AS x FROM t UNION SELECT b FROM u ORDER BY CASE WHEN x IS NULL THEN 0 ELSE 1 END, x DESC"},
+		{name: "DISTINCT column to mysql", from: dPostgres, to: dMySQL,
+			sql:  "SELECT DISTINCT a FROM t ORDER BY a",
+			want: "SELECT DISTINCT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
+		{name: "DISTINCT expression to mariadb", from: dPostgres, to: dMariaDB,
+			sql:  "SELECT DISTINCT a + 1 AS x FROM t ORDER BY x",
+			want: "SELECT DISTINCT a + 1 AS x FROM t ORDER BY CASE WHEN a + 1 IS NULL THEN 1 ELSE 0 END, x"},
+		// SQL Server sorts a set operation or SELECT DISTINCT only by
+		// select-list items (Msg 104, 145) and MySQL a SELECT DISTINCT only by
+		// selected columns (error 3065): the query is sorted as a derived table.
+		{name: "DISTINCT to sqlserver", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT DISTINCT a FROM t ORDER BY a",
+			want: "SELECT * FROM (SELECT DISTINCT a FROM t) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
+		{name: "DISTINCT with CTE and limit to sqlserver", from: dPostgres, to: dSQLServer,
+			sql:  "WITH c AS (SELECT a FROM t) SELECT DISTINCT a AS x FROM c ORDER BY 1 DESC LIMIT 3",
+			want: "WITH c AS (SELECT a FROM t) SELECT TOP 3 * FROM (SELECT DISTINCT a AS x FROM c) ordered ORDER BY CASE WHEN x IS NULL THEN 0 ELSE 1 END, 1 DESC"},
+		{name: "union to sqlserver", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT a FROM t UNION SELECT b FROM u ORDER BY a",
+			want: "SELECT * FROM (SELECT a FROM t UNION SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
+		{name: "union with limit to sqlserver", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT a FROM t UNION ALL SELECT b FROM u ORDER BY 1 LIMIT 5 OFFSET 2",
+			want: "SELECT * FROM (SELECT a FROM t UNION ALL SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, 1 OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY"},
+		{name: "union in derived table to sqlserver", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT * FROM (SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5) x",
+			want: "SELECT * FROM (SELECT TOP 5 * FROM (SELECT a FROM t UNION SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, 1) x"},
+		{name: "union whose defaults agree stays", from: dMySQL, to: dSQLServer,
+			sql:  "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1",
+			want: "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1"},
+		{name: "DISTINCT expression to mysql", from: dPostgres, to: dMySQL,
+			sql:  "SELECT DISTINCT a + 1 AS x FROM t ORDER BY x",
+			want: "SELECT * FROM (SELECT DISTINCT a + 1 AS x FROM t) ordered ORDER BY CASE WHEN x IS NULL THEN 1 ELSE 0 END, x"},
+		{name: "literal window key unchanged", from: dPostgres, to: dMySQL,
+			sql:  "SELECT ROW_NUMBER() OVER (ORDER BY 1) FROM t",
+			want: "SELECT ROW_NUMBER() OVER (ORDER BY 1) FROM t"},
+
+		// No faithful form: refused.
+		{name: "positional star", from: dPostgres, to: dMySQL,
+			sql: "SELECT * FROM t ORDER BY 1", refusal: "NULL ordering"},
+		{name: "union unnamed column to sqlserver", from: dPostgres, to: dSQLServer,
+			sql: "SELECT a + 1 FROM t UNION SELECT b FROM u ORDER BY 1", refusal: "NULL ordering"},
+		{name: "union repeated column to sqlserver", from: dPostgres, to: dSQLServer,
+			sql: "SELECT a, a FROM t UNION SELECT b, c FROM u ORDER BY 1", refusal: "NULL ordering"},
+		{name: "DISTINCT INTO to sqlserver", from: dPostgres, to: dSQLServer,
+			sql: "SELECT DISTINCT a INTO x FROM t ORDER BY a", refusal: "NULL ordering"},
+		{name: "union expression column to mysql", from: dPostgres, to: dMySQL,
+			sql: "SELECT a + 1 FROM t UNION SELECT b FROM u ORDER BY 1", refusal: "NULL ordering"},
+	})
+}
+
+// Date plus or minus a whole number of days (#1050). PostgreSQL, Oracle,
+// Snowflake, Redshift, BigQuery and ClickHouse add days; SQL Server rejects
+// date + int, and MySQL, MariaDB and SQLite do numeric arithmetic on it
+// (DATE '2026-12-31' + 1 is 20261232 in MySQL and 2027 in SQLite).
+func TestTranspileDateIntegerArithmetic(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "sqlserver CURRENT_DATE + 1", from: dPostgres, to: dSQLServer,
+			sql: "SELECT CURRENT_DATE + 1", want: "SELECT DATEADD(day, 1, CAST(GETDATE() AS DATE))"},
+		{name: "sqlserver cast - 2", from: dPostgres, to: dSQLServer,
+			sql: "SELECT CAST(x AS DATE) - 2 FROM t", want: "SELECT DATEADD(day, -2, CAST(x AS DATE)) FROM t"},
+		{name: "sqlserver int + date literal", from: dPostgres, to: dSQLServer,
+			sql: "SELECT 3 + DATE '2026-12-31'", want: "SELECT DATEADD(day, 3, CAST('2026-12-31' AS DATE))"},
+		{name: "sqlserver integer expression", from: dPostgres, to: dSQLServer,
+			sql: "SELECT CURRENT_DATE + (1 + CAST(n AS INT)) FROM t", want: "SELECT DATEADD(day, (1 + CAST(n AS INT)), CAST(GETDATE() AS DATE)) FROM t"},
+		{name: "sqlserver date - date", from: dPostgres, to: dSQLServer,
+			sql: "SELECT DATE '2027-01-01' - CAST(d AS DATE) FROM t", want: "SELECT DATEDIFF(day, CAST(d AS DATE), CAST('2027-01-01' AS DATE)) FROM t"},
+		// An operand that is itself date ± n is a date.
+		{name: "sqlserver nested date arithmetic", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT (CURRENT_DATE + 1) - CURRENT_DATE, (DATE '2026-01-01' + 1) + 2",
+			want: "SELECT DATEDIFF(day, CAST(GETDATE() AS DATE), (DATEADD(day, 1, CAST(GETDATE() AS DATE)))), DATEADD(day, 2, (DATEADD(day, 1, CAST('2026-01-01' AS DATE))))"},
+		{name: "mysql nested date arithmetic", from: dPostgres, to: dMySQL,
+			sql:  "SELECT (CURRENT_DATE + 1) - CURRENT_DATE",
+			want: "SELECT DATEDIFF((DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY)), CURRENT_DATE)"},
+		// SQLite reads CAST('2026-02-28' AS DATE) as the number 2026; its date
+		// functions take the text.
+		{name: "sqlite cast operand", from: dPostgres, to: dSQLite,
+			sql:  "SELECT CAST('2026-02-28' AS DATE) + 1, CAST(x AS DATE) - DATE '2026-01-01' FROM t",
+			want: "SELECT DATE('2026-02-28', '+1 days'), CAST(JULIANDAY(x) - JULIANDAY('2026-01-01') AS INTEGER) FROM t"},
+		{name: "sqlite nested date arithmetic", from: dPostgres, to: dSQLite,
+			sql:  "SELECT (DATE '2026-01-01' + 1) + 2",
+			want: "SELECT DATE((DATE('2026-01-01', '+1 days')), '+2 days')"},
+		{name: "sqlserver unknown operand", from: dPostgres, to: dSQLServer,
+			sql: "SELECT CURRENT_DATE + n FROM t", refusal: "date arithmetic"},
+		{name: "mysql + 1", from: dPostgres, to: dMySQL,
+			sql: "SELECT CURRENT_DATE + 1", want: "SELECT DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY)"},
+		{name: "mariadb - 2", from: dOracle, to: dMariaDB,
+			sql: "SELECT DATE '2026-12-31' - 2 FROM dual", want: "SELECT DATE_SUB(DATE '2026-12-31', INTERVAL 2 DAY) FROM dual"},
+		{name: "mysql date - date", from: dPostgres, to: dMySQL,
+			sql: "SELECT DATE '2027-01-01' - DATE '2026-12-01'", want: "SELECT DATEDIFF(DATE '2027-01-01', DATE '2026-12-01')"},
+		{name: "mysql unknown operand", from: dPostgres, to: dMySQL,
+			sql: "SELECT CURRENT_DATE - n FROM t", refusal: "date arithmetic"},
+		{name: "sqlite + 1", from: dPostgres, to: dSQLite,
+			sql: "SELECT DATE '2026-12-31' + 1", want: "SELECT DATE('2026-12-31', '+1 days')"},
+		{name: "sqlite - expression", from: dPostgres, to: dSQLite,
+			sql: "SELECT CURRENT_DATE - (1 + 2)", want: "SELECT DATE(CURRENT_DATE, (0 - ((1 + 2))) || ' days')"},
+		{name: "sqlite date - date", from: dPostgres, to: dSQLite,
+			sql: "SELECT DATE '2027-01-01' - DATE '2026-12-01'", want: "SELECT CAST(JULIANDAY('2027-01-01') - JULIANDAY('2026-12-01') AS INTEGER)"},
+		{name: "oracle unchanged", from: dPostgres, to: dOracle,
+			sql: "SELECT DATE '2026-12-31' + 1 FROM dual", want: "SELECT DATE '2026-12-31' + 1 FROM dual"},
+		{name: "oracle CURRENT_DATE is a day", from: dPostgres, to: dOracle,
+			sql: "SELECT CURRENT_DATE + 1", want: "SELECT TRUNC(CURRENT_DATE) + 1 FROM DUAL"},
+		{name: "clickhouse unchanged", from: dPostgres, to: dClickHouse,
+			sql: "SELECT DATE '2026-12-31' + 1", want: "SELECT DATE '2026-12-31' + 1"},
+		{name: "snowflake unchanged", from: dPostgres, to: dSnowflake,
+			sql: "SELECT CURRENT_DATE + 1", want: "SELECT CURRENT_DATE + 1"},
+		{name: "numeric source refused", from: dMySQL, to: dPostgres,
+			sql: "SELECT CURRENT_DATE + 1", refusal: "date arithmetic"},
+		{name: "numeric source between mysql family", from: dMySQL, to: dMariaDB,
+			sql: "SELECT CURRENT_DATE + 1", want: "SELECT CURRENT_DATE + 1"},
+		{name: "unknown column operands unchanged", from: dPostgres, to: dSQLServer,
+			sql: "SELECT d + 1 FROM t", want: "SELECT d + 1 FROM t"},
+		{name: "oracle source CURRENT_DATE has a time", from: dOracle, to: dPostgres,
+			sql: "SELECT CURRENT_DATE FROM dual", want: "SELECT CURRENT_TIMESTAMP"},
+	})
+}
+
+// CAST target types MySQL 8.4 and MariaDB 11 reject, checked on both engines
+// (#1050).
+func TestTranspileMySQLCastTypes(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "INT", from: dPostgres, to: dMySQL,
+			sql: "SELECT CAST(a AS INT), CAST(a AS BIGINT), a::smallint FROM t", want: "SELECT CAST(a AS SIGNED), CAST(a AS SIGNED), CAST(a AS SIGNED) FROM t"},
+		{name: "INT kept for mariadb", from: dPostgres, to: dMariaDB,
+			sql: "SELECT CAST(a AS INT), CAST(a AS INTEGER), CAST(a AS BIGINT) FROM t", want: "SELECT CAST(a AS INT), CAST(a AS INTEGER), CAST(a AS SIGNED) FROM t"},
+		{name: "VARCHAR(n)", from: dPostgres, to: dMySQL,
+			sql: "SELECT CAST(a AS VARCHAR(3)), CAST(a AS TEXT), CAST(a AS VARCHAR) FROM t", want: "SELECT CAST(a AS CHAR(3)), CAST(a AS CHAR), CAST(a AS CHAR) FROM t"},
+		{name: "VARCHAR(n) kept for mariadb", from: dPostgres, to: dMariaDB,
+			sql: "SELECT CAST(a AS VARCHAR(3)), CAST(a AS TEXT) FROM t", want: "SELECT CAST(a AS VARCHAR(3)), CAST(a AS CHAR) FROM t"},
+		{name: "NUMERIC(p,s)", from: dPostgres, to: dMySQL,
+			sql: "SELECT CAST(a AS NUMERIC(5,2)) FROM t", want: "SELECT CAST(a AS DECIMAL(5,2)) FROM t"},
+		{name: "NUMERIC without precision", from: dPostgres, to: dMySQL,
+			sql: "SELECT CAST(a AS NUMERIC) FROM t", refusal: "NUMERIC"},
+		{name: "DECIMAL without precision", from: dPostgres, to: dMySQL,
+			sql: "SELECT CAST(a AS DECIMAL) FROM t", refusal: "DECIMAL"},
+		{name: "sqlserver DECIMAL default precision", from: dSQLServer, to: dMySQL,
+			sql: "SELECT CAST(a AS DECIMAL) FROM t", want: "SELECT CAST(a AS DECIMAL(18,0)) FROM t"},
+		{name: "float widths", from: dPostgres, to: dMySQL,
+			sql: "SELECT CAST(a AS REAL), CAST(a AS FLOAT), CAST(a AS DOUBLE PRECISION) FROM t", want: "SELECT CAST(a AS FLOAT), CAST(a AS DOUBLE), CAST(a AS DOUBLE) FROM t"},
+		{name: "float widths mariadb", from: dPostgres, to: dMariaDB,
+			sql: "SELECT CAST(a AS REAL), CAST(a AS DOUBLE PRECISION) FROM t", want: "SELECT CAST(a AS FLOAT), CAST(a AS DOUBLE) FROM t"},
+		{name: "TIMESTAMP", from: dPostgres, to: dMySQL,
+			sql: "SELECT CAST(a AS TIMESTAMP) FROM t", want: "SELECT CAST(a AS DATETIME(6)) FROM t"},
+		{name: "BOOLEAN", from: dPostgres, to: dMySQL,
+			sql: "SELECT CAST(a AS BOOLEAN) FROM t", refusal: "BOOLEAN"},
+		{name: "accepted types unchanged", from: dPostgres, to: dMySQL,
+			sql: "SELECT CAST(a AS CHAR(3)), CAST(a AS DATE), CAST(a AS DECIMAL(5,2)) FROM t", want: "SELECT CAST(a AS CHAR(3)), CAST(a AS DATE), CAST(a AS DECIMAL(5,2)) FROM t"},
+	})
+}
+
+// MySQL DIV is integer division truncating toward zero, also for decimal
+// operands (7.5 DIV 2 = 3, -7 DIV 2 = -3); checked on every engine (#1050).
+func TestTranspileIntegerDivision(t *testing.T) {
+	runGapCases(t, []gapCase{
+		// / of two whole numbers truncates in PostgreSQL, SQL Server and
+		// SQLite (7 / 2 = 3) and divides exactly elsewhere (3.5).
+		{name: "slash integers to mysql", from: dPostgres, to: dMySQL,
+			sql:  "SELECT 7 / 2, -7 / 2, 7 / 2 / 2, 100 / (7 / 2), CAST(n AS INT) / 4 FROM t",
+			want: "SELECT 7 DIV 2, -7 DIV 2, 7 DIV 2 DIV 2, 100 DIV (7 DIV 2), CAST(n AS SIGNED) DIV 4 FROM t"},
+		{name: "slash integers to clickhouse", from: dSQLServer, to: dClickHouse,
+			sql: "SELECT (1 + 6) / 2 * 3", want: "SELECT (1 + 6) DIV 2 * 3"},
+		{name: "slash integers to oracle", from: dSQLite, to: dOracle,
+			sql:  "SELECT 7 / 2 / 2, 6 / (1 + 2)",
+			want: "SELECT TRUNC(TRUNC(7 / 2) / 2), TRUNC(6 / (1 + 2)) FROM DUAL"},
+		{name: "slash columns unchanged", from: dPostgres, to: dMySQL,
+			sql: "SELECT a / b, a / 2, 7.0 / 2 FROM t", want: "SELECT a / b, a / 2, 7.0 / 2 FROM t"},
+		{name: "slash from exact division unchanged", from: dMySQL, to: dPostgres,
+			sql: "SELECT 7 / 2", want: "SELECT 7 / 2"},
+		{name: "pg", from: dMySQL, to: dPostgres,
+			sql: "SELECT a DIV b FROM t", want: "SELECT DIV(a, b) FROM t"},
+		{name: "sqlserver integers", from: dMySQL, to: dSQLServer,
+			sql: "SELECT 7 DIV 2", want: "SELECT 7 / 2"},
+		{name: "sqlserver unknown", from: dMySQL, to: dSQLServer,
+			sql: "SELECT a DIV b FROM t", want: "SELECT CAST(a / b AS BIGINT) FROM t"},
+		{name: "oracle", from: dMySQL, to: dOracle,
+			sql: "SELECT a DIV b FROM t", want: "SELECT TRUNC(a / b) FROM t"},
+		{name: "sqlite", from: dMySQL, to: dSQLite,
+			sql: "SELECT a DIV b FROM t", want: "SELECT CAST(a / b AS INTEGER) FROM t"},
+		{name: "snowflake", from: dMySQL, to: dSnowflake,
+			sql: "SELECT a DIV b FROM t", want: "SELECT TRUNC(a / b) FROM t"},
+		{name: "clickhouse keeps DIV", from: dMySQL, to: dClickHouse,
+			sql: "SELECT a DIV b FROM t", want: "SELECT a DIV b FROM t"},
+		{name: "mariadb keeps DIV", from: dMySQL, to: dMariaDB,
+			sql: "SELECT a DIV b FROM t", want: "SELECT a DIV b FROM t"},
+		{name: "clickhouse source", from: dClickHouse, to: dPostgres,
+			sql: "SELECT a DIV b FROM t", want: "SELECT DIV(a, b) FROM t"},
+		{name: "nested", from: dMySQL, to: dPostgres,
+			sql: "SELECT c - a DIV b * 2 FROM t", want: "SELECT c - DIV(a, b) * 2 FROM t"},
+	})
+}

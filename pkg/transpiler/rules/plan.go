@@ -66,11 +66,24 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 		}
 	}
 
+	// Arithmetic both dialects accept but evaluate differently (#1050). They
+	// run before the target-keyed rewrites below respell CURRENT_DATE and DATE
+	// literals, so they see the operands as the source wrote them.
+	if s, ok := dateArithStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+	if s, ok := intDivStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+	if s, ok := intSlashStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+
 	// Target-keyed rewrites.
 	entries = append(entries, gated(portableStep(to)), plain(AutoIncrementTo(to)))
 	switch to {
 	case keywords.DialectMySQL, keywords.DialectMariaDB:
-		entries = append(entries, gated(iLikeStepFor(to)))
+		entries = append(entries, gated(iLikeStepFor(to)), gated(mysqlCastStep(from, to)))
 		if from != keywords.DialectMySQL && from != keywords.DialectMariaDB {
 			entries = append(entries, gated(valuesFunctionStep(to)))
 		}
@@ -80,7 +93,7 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 	case keywords.DialectSQLite:
 		entries = append(entries, gated(iLikeStepFor(to)), plain(StartTransactionToBegin(to)), gated(typedFuncStep))
 	case keywords.DialectOracle:
-		entries = append(entries, gated(iLikeStepFor(to)), gated(boolStep(to)))
+		entries = append(entries, gated(iLikeStepFor(to)), gated(boolStep(to)), gated(oracleCurrentDateStep))
 	case keywords.DialectSQLServer:
 		entries = append(entries,
 			gated(iLikeStepFor(to)),

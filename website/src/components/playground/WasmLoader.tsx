@@ -5,9 +5,9 @@ import { asAstDocument, astParseArgs, type AstDocument } from "./astJson";
 
 // The GoSQLX WASM build runs in a Web Worker (public/gosqlx-worker.js, which
 // documents the message protocol). The page downloads the binary itself, so
-// the <link rel="preload"> on /playground/ and the download progress bar keep
-// working, then transfers the bytes to the worker. Every call is asynchronous;
-// the worker answers calls in the order they were sent.
+// the preload Link header on /playground/ (next.config.ts) and the download
+// progress bar keep working, then transfers the bytes to the worker. Every
+// call is asynchronous; the worker answers calls in the order they were sent.
 
 const WORKER_URL = "/gosqlx-worker.js";
 const WASM_URL = "/wasm/gosqlx.wasm";

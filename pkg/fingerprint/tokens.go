@@ -233,6 +233,8 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 	pendingInto := false
 	pendingAS := 0
 	unaryColon := false
+	// ctx is the ModeFolded context after prev (see nextCtx).
+	ctx := ctxQuery
 	ddl, selected, with, main, statement, pending := false, false, false, false, false, false
 	line, lineStart := 1, 0
 	for i := range ts {
@@ -268,12 +270,13 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 			unary = false
 			pendingInto = false
 			unaryColon = false
+			ctx = ctxQuery
 			continue
 		}
 		// ModeFolded drops a sign before a numeric literal that is redacted,
 		// before any state sees it, so -1 normalizes exactly like 1. Numbers
 		// in a type modifier are kept, and so is their sign.
-		if fold && (typ == models.TokenTypeMinus || typ == models.TokenTypePlus) && foldSign(ts, i, prev.Token.Type) &&
+		if fold && (typ == models.TokenTypeMinus || typ == models.TokenTypePlus) && foldSign(ts, i, ctx) &&
 			!(depth > 0 && depth <= len(stack) && stack[depth-1].modifier) {
 			continue
 		}
@@ -609,6 +612,14 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 				t = models.TokenWithSpan{Token: models.Token{Type: models.TokenTypePlaceholder}}
 			}
 			written = t
+		}
+		// The normal form drops ASC, so it does not change the context.
+		if fold && (typ != models.TokenTypeAsc || dotted) {
+			if k := tokenClass(t.Token.Type) & classMask; k <= classQuery {
+				ctx = operandCtx(k)
+			} else {
+				ctx = nextCtx(prev.Token.Type, ctx, t.Token.Type, opts.Dialect)
+			}
 		}
 		before = prev
 		prev = t

@@ -86,6 +86,11 @@ func FuzzNormalizeFolded(f *testing.F) {
 		// statement, a ClickHouse brace with an empty type, and a bind after
 		// a dropped ASC.
 		`0:"A"0`, ";:A", "{A:}", "{ A : }", "AsC:A",
+		// Keywords used as column names, and @names that are declared or
+		// assigned rather than read.
+		"SELECT offset - 1, limit + 1, t.where - 1 FROM t LIMIT -1 OFFSET -2", "SELECT DISTINCT -1 UNION ALL SELECT count(ALL -2)",
+		"DECLARE @a INT = @x, @b INT; EXEC @rc = p @a = 1, @b = @v; SELECT @a = 1, @b += 2", "SET @a := 1, @`b` = @`c`",
+		"SELECT ASC -1; SELECT a ASC -1", "WHILE @i < 1 PRINT @i; EXEC@a",
 	} {
 		for i := range dialects {
 			f.Add(sql, uint8(i))

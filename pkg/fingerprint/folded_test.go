@@ -129,7 +129,8 @@ func TestFoldedPlaceholderStyles(t *testing.T) {
 func TestFoldedStylesShareFingerprint(t *testing.T) {
 	queries := map[keywords.SQLDialect][]string{
 		keywords.DialectPostgreSQL: {"SELECT * FROM users WHERE id = $1", "SELECT * FROM users WHERE id = %s", "SELECT * FROM users WHERE id = %(id)s", "SELECT * FROM users WHERE id = :id", "SELECT * FROM users WHERE id = : id"},
-		keywords.DialectMySQL:      {"SELECT * FROM users WHERE id = ?", "SELECT * FROM users WHERE id = %s", "SELECT * FROM users WHERE id = @id"},
+		keywords.DialectMySQL:      {"SELECT * FROM users WHERE id = ?", "SELECT * FROM users WHERE id = %s", "SELECT * FROM users WHERE id = @id", "SELECT * FROM users WHERE id = @`id`", "SELECT * FROM users WHERE id = @'id'", `SELECT * FROM users WHERE id = @"id"`},
+		keywords.DialectMariaDB:    {"SELECT * FROM users WHERE id = ?", "SELECT * FROM users WHERE id = @id", "SELECT * FROM users WHERE id = @`id`"},
 		keywords.DialectSQLServer:  {"SELECT * FROM users WHERE id = @id", "SELECT * FROM users WHERE id = ?"},
 		keywords.DialectOracle:     {"SELECT * FROM users WHERE id = :1", "SELECT * FROM users WHERE id = :id", `SELECT * FROM users WHERE id = :"Id"`},
 		keywords.DialectSQLite:     {"SELECT * FROM users WHERE id = ?", "SELECT * FROM users WHERE id = ?1", "SELECT * FROM users WHERE id = :id", "SELECT * FROM users WHERE id = @id", "SELECT * FROM users WHERE id = $1", "SELECT * FROM users WHERE id = $id"},
@@ -178,7 +179,6 @@ func TestFoldedSigns(t *testing.T) {
 		{"INSERT INTO t (a, b) VALUES (-1, 'x'), (2, 'y')", "INSERT INTO t (a, b) VALUES (1, 'z')"},
 		{"UPDATE t SET a = -1 WHERE id = -7", "UPDATE t SET a = 1 WHERE id = 7"},
 		{"SELECT a FROM t ORDER BY -1", "SELECT a FROM t ORDER BY 1"},
-		{"SELECT INTERVAL -1 DAY", "SELECT INTERVAL 1 DAY"},
 	}
 	for _, d := range foldedDialects {
 		for _, c := range same {
@@ -219,6 +219,119 @@ func TestFoldedSigns(t *testing.T) {
 	if a, b := folded(t, "SELECT x::numeric(5,-2) FROM t", keywords.DialectPostgreSQL), folded(t, "SELECT x::numeric(5,2) FROM t", keywords.DialectPostgreSQL); a == b {
 		t.Errorf("signed type modifier folded: %q", a)
 	}
+}
+
+// foldedPairs checks that each pair has equal (same) or different folded
+// fingerprints in the dialects given ("all" means foldedDialects).
+func foldedPairs(t *testing.T, ds []keywords.SQLDialect, pairs [][2]string, same bool) {
+	t.Helper()
+	for _, d := range ds {
+		for _, p := range pairs {
+			a, b := folded(t, p[0], d), folded(t, p[1], d)
+			if (a == b) != same {
+				t.Errorf("%q: folded(%q) = %q, folded(%q) = %q, want same=%v", d, p[0], a, p[1], b, same)
+			}
+		}
+	}
+}
+
+// TestFoldedKeywordOperands checks that a sign after a keyword folds only
+// where the keyword is a keyword. Engines accept most keywords as column
+// names where an operand stands, and there the sign is binary: on MySQL 8.4,
+// SQLite 3.54 and SQL Server, SELECT offset - 1, offset + 1 FROM (SELECT 5
+// AS offset) t returns 4 and 6; ClickHouse returns the same for limit,
+// where, select and most other keywords, and PostgreSQL 17 for interval.
+func TestFoldedKeywordOperands(t *testing.T) {
+	foldedPairs(t, foldedDialects, [][2]string{
+		{"SELECT offset - 1 FROM t", "SELECT offset + 1 FROM t"},
+		{"SELECT a, offset - 1 FROM t", "SELECT a, offset + 1 FROM t"},
+		{"SELECT a FROM t WHERE x = offset - 1", "SELECT a FROM t WHERE x = offset + 1"},
+		{"SELECT a FROM t ORDER BY offset - 1", "SELECT a FROM t ORDER BY offset + 1"},
+		{"SELECT limit - 1 FROM t", "SELECT limit + 1 FROM t"},
+		{"SELECT t.limit - 1 FROM t", "SELECT t.limit + 1 FROM t"},
+		{"SELECT a FROM t WHERE where - 1 = 0", "SELECT a FROM t WHERE where + 1 = 0"},
+		{"SELECT a FROM t WHERE x = 1 AND and - 1 = 0", "SELECT a FROM t WHERE x = 1 AND and + 1 = 0"},
+	}, false)
+	for _, d := range []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectSQLite, keywords.DialectClickHouse} {
+		for _, kw := range []string{"default", "using", "by", "into"} {
+			foldedPairs(t, []keywords.SQLDialect{d}, [][2]string{{"SELECT " + kw + " - 1 FROM t", "SELECT " + kw + " + 1 FROM t"}}, false)
+		}
+	}
+	// INTERVAL is reserved only in MySQL and MariaDB.
+	var notMySQL []keywords.SQLDialect
+	for _, d := range foldedDialects {
+		if d != keywords.DialectMySQL && d != keywords.DialectMariaDB {
+			notMySQL = append(notMySQL, d)
+		}
+	}
+	foldedPairs(t, notMySQL, [][2]string{{"SELECT interval - 1 FROM t", "SELECT interval + 1 FROM t"}}, false)
+	// Where the keyword can only be the keyword, the sign still folds.
+	// ClickHouse reads SELECT distinct - 1 and sum(all - 1) as modifiers.
+	foldedPairs(t, foldedDialects, [][2]string{
+		{"SELECT a FROM t LIMIT -1", "SELECT a FROM t LIMIT 1"},
+		{"SELECT a FROM t ORDER BY a LIMIT 10 OFFSET -1", "SELECT a FROM t ORDER BY a LIMIT 10 OFFSET 1"},
+		{"SELECT -1", "SELECT 1"},
+		{"SELECT (SELECT -1) FROM t", "SELECT (SELECT 1) FROM t"},
+		{"SELECT DISTINCT -1 FROM t", "SELECT DISTINCT 1 FROM t"},
+		{"SELECT 1 UNION ALL SELECT -1", "SELECT 1 UNION ALL SELECT 1"},
+		{"SELECT count(DISTINCT -1) FROM t", "SELECT count(DISTINCT 1) FROM t"},
+		{"CREATE TABLE t (a INT DEFAULT -1)", "CREATE TABLE t (a INT DEFAULT 1)"},
+		{"SELECT a FROM t WHERE x = 1 AND -1 = y", "SELECT a FROM t WHERE x = 1 AND 1 = y"},
+	}, true)
+	// INTERVAL is reserved in MySQL and MariaDB (SELECT interval - 1 is a
+	// syntax error there), so a sign after it is unary.
+	foldedPairs(t, []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectMariaDB}, [][2]string{
+		{"SELECT DATE_ADD(d, INTERVAL -1 DAY) FROM t", "SELECT DATE_ADD(d, INTERVAL 1 DAY) FROM t"},
+		{"SELECT INTERVAL -1 DAY", "SELECT INTERVAL 1 DAY"},
+	}, true)
+}
+
+// TestFoldedBoundNames checks that an @name being declared or assigned
+// keeps its spelling while an @name that is read folds. No bind parameter
+// can stand where a name is declared or assigned. On SQL Server,
+// DECLARE @a INT, @b INT; SELECT @a = 1, @b = 2; SELECT @a, @b returns 1, 2:
+// SELECT @v = .. assigns there, while MySQL reads it as a comparison.
+func TestFoldedBoundNames(t *testing.T) {
+	ss := []keywords.SQLDialect{keywords.DialectSQLServer}
+	foldedPairs(t, ss, [][2]string{
+		{"EXEC p @a = 1, @b = 2", "EXEC p @a = 1, @c = 2"},
+		{"EXEC p @a = 1, @b = 2", "EXEC p @c = 1, @b = 2"},
+		{"EXECUTE p @a = 1", "EXECUTE p @b = 1"},
+		{"EXEC @rc = p", "EXEC @status = p"},
+		{"DECLARE @a INT, @b INT", "DECLARE @a INT, @c INT"},
+		{"DECLARE @a INT = 1, @b INT", "DECLARE @a INT = 1, @c INT"},
+		{"SELECT @a = 1, @b = 2", "SELECT @a = 1, @c = 2"},
+		{"SELECT @a = col FROM t", "SELECT @b = col FROM t"},
+		{"SET @a = 1", "SET @b = 1"},
+		{"SET @i += 1", "SET @j += 1"},
+		{"UPDATE t SET @v = a, b = 1", "UPDATE t SET @w = a, b = 1"},
+	}, false)
+	foldedPairs(t, ss, [][2]string{
+		{"EXEC p @a = @x", "EXEC p @a = 1"},
+		{"EXEC p @x, @y", "EXEC p @z, 1"},
+		{"DECLARE @a INT = @x", "DECLARE @a INT = 1"},
+		{"DECLARE @a INT = dbo.f(1, @x)", "DECLARE @a INT = dbo.f(1, 2)"},
+		{"DECLARE c CURSOR FOR SELECT a, @x FROM t", "DECLARE c CURSOR FOR SELECT a, @y FROM t"},
+		{"SET @a = @x", "SET @a = 1"},
+		{"SELECT a FROM t WHERE @a = 1", "SELECT a FROM t WHERE @b = 1"},
+		{"SELECT @a = 1 FROM t WHERE x = @p", "SELECT @a = 1 FROM t WHERE x = @q"},
+		{"WHILE @i < 10 SET @i = @i + 1", "WHILE @j < 10 SET @i = @k + 1"},
+		{"PRINT @msg", "PRINT @other"},
+		{"RETURN @rc", "RETURN @status"},
+		{"IF @i < 10 PRINT 1", "IF @j < 10 PRINT 1"},
+	}, true)
+	my := []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectMariaDB}
+	foldedPairs(t, my, [][2]string{
+		{"SET @a = 1, @b = 2", "SET @a = 1, @c = 2"},
+		{"SET @`a` = 1", "SET @`b` = 1"},
+		{"SELECT @a := 1", "SELECT @b := 1"},
+	}, false)
+	foldedPairs(t, my, [][2]string{
+		{"SELECT @a = 1, @b = 2", "SELECT @c = 1, @d = 2"},
+		{"SELECT @`b`", "SELECT @c"},
+		{"SELECT @`b`", "SELECT @'x'"},
+		{"SET @a = @`b`", "SET @a = 1"},
+	}, true)
 }
 
 // TestFoldedLeavesOtherSyntax checks constructs that look like bind

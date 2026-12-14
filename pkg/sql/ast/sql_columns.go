@@ -198,6 +198,18 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 	case "CODEC":
 		buf.WriteString("CODEC")
 		writeRawArgs(buf, c.Args)
+	case "OPTIONS":
+		// BigQuery column options: OPTIONS (name = value, ...).
+		buf.WriteString("OPTIONS (")
+		if t, ok := c.Expr.(*TupleExpression); ok {
+			for i, e := range t.Expressions {
+				if i > 0 {
+					buf.WriteString(", ")
+				}
+				writeExpr(buf, e)
+			}
+		}
+		buf.WriteByte(')')
 	default:
 		if c.AutoIncrement {
 			writeAutoIncrement(buf, c)

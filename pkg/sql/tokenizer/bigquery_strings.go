@@ -80,9 +80,13 @@ func bigQueryStringPrefix(word string) rune {
 func (t *Tokenizer) readBigQueryPrefixedString(out *models.Token, kind rune) error {
 	quote := rune(t.input[t.pos.Index])
 	if kind == bigQueryBytesQuote {
-		// Escapes are decoded exactly as in a plain string.
+		// Escapes are decoded as in a plain string, except that \xhh and
+		// \ooo name a byte (any of 0x00-0xFF) rather than a character.
 		var inner models.Token
-		if err := t.readQuotedString(&inner, quote); err != nil {
+		t.bqBytes = true
+		err := t.readQuotedString(&inner, quote)
+		t.bqBytes = false
+		if err != nil {
 			return err
 		}
 		return setToken(out, models.Token{Type: models.TokenTypeSingleQuotedString, Value: inner.Value, Quote: kind})

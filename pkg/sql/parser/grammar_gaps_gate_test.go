@@ -218,6 +218,105 @@ var grammarGapRows = []struct {
 	// Introducer with adjacent strings; TIME_FORMAT stays a plain call.
 	{`SELECT _binary 'a' 'b' 'c'`, "...........", "..11......."},
 	{`SELECT TIME_FORMAT('10:00:00', '%H') AS t`, "11111111111", "11111111111"},
+
+	// #1048 round 2.
+	// BigQuery scripting (GoogleSQL procedural language): a block, a compound statement
+	// and a labelled loop are each one statement; MariaDB runs IF, WHILE, LOOP, REPEAT,
+	// FOR and CASE outside a stored program too (live MariaDB 11.8), but no label there.
+	// The text is kept as written; in BigQuery a statement in it must start with a
+	// GoogleSQL statement word, so PL/SQL and T-SQL bodies stay errors.
+	{`BEGIN SELECT 1; SELECT 2; END`, "....11.....", "...111..1.."},
+	{`BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN SELECT @@error.message; END`, "....11.....", "...111..1.."},
+	{`BEGIN DECLARE x INT64 DEFAULT 0; SET x = x + 1; END`, "....1......", "...11...1.."},
+	{`BEGIN BEGIN TRANSACTION; INSERT INTO t VALUES (1); COMMIT TRANSACTION; EXCEPTION WHEN ERROR THEN ROLLBACK TRANSACTION; RAISE; END`, "....11.....", "...111..1.."},
+	{`IF x > 1 THEN SELECT 1; ELSEIF x < 0 THEN SELECT 2; ELSE SELECT 3; END IF`, "...........", "...1....1.."},
+	{`IF x > 1 THEN SELECT CASE WHEN x > 2 THEN 'a' ELSE 'b' END; END IF`, "...........", "...1....1.."},
+	{`LOOP SELECT 1; END LOOP`, "...........", "...1....1.."},
+	{`WHILE x < 5 DO SET x = x + 1; END WHILE`, "...........", "...1....1.."},
+	{`REPEAT SET x = x + 1; UNTIL x > 5 END REPEAT`, "...........", "...1....1.."},
+	{`FOR r IN (SELECT 1 AS a) DO SELECT r.a; END FOR`, "...........", "...1....1.."},
+	{`FOR i IN 1..3 DO SELECT i; END FOR`, "...........", "...1......."},
+	{`CASE x WHEN 1 THEN SELECT 1; ELSE SELECT 2; END CASE`, "...........", "...1....1.."},
+	{`CASE WHEN x = 1 THEN SELECT 1; END CASE`, "...........", "...1....1.."},
+	{`outer_loop: LOOP IF x > 3 THEN LEAVE outer_loop; END IF; SET x = x + 1; END LOOP outer_loop`, "...........", "........1.."},
+	{`lbl: BEGIN SELECT 1; END lbl`, "....1......", "....1...1.."},
+	{`lbl: WHILE TRUE DO CONTINUE lbl; END WHILE lbl`, "...........", "........1.."},
+	{`lbl: FOR r IN (SELECT 1 AS a) DO ITERATE lbl; END FOR lbl`, "...........", "........1.."},
+	// BigQuery RETURN and RAISE USING MESSAGE at the top level; BREAK, LEAVE, CONTINUE
+	// and ITERATE only inside a loop, and a bare RAISE only in an exception handler.
+	{`RETURN`, "....1......", "....1...1.."},
+	{`RAISE USING MESSAGE = 'boom'`, "...........", "........1.."},
+	{`RAISE`, "...........", "..........."},
+	{`BREAK`, "....1......", "....1......"},
+	{`LEAVE lbl`, "...........", "..........."},
+	// Unclosed or foreign compound statements stay errors.
+	{`lbl: SELECT 1`, "....1......", "....1......"},
+	{`IF x THEN SELECT 1`, "....1......", "....1......"},
+	{`IF x THEN SELECT 1; END`, "...........", "..........."},
+	{`WHILE x DO SELECT 1`, "....1......", "....1......"},
+	{`BEGIN NULL; END`, "....11.....", "...111....."},
+	{`BEGIN FOR r IN (SELECT 1 FROM t) LOOP NULL; END LOOP; END`, ".....1.....", "...1.1....."},
+	{`BEGIN FOR r IN c DO SELECT 1; END FOR; END`, ".....1.....", "...1.1....."},
+	{`WHILE x < 3 LOOP SET x = x + 1; END LOOP`, "...........", "...1......."},
+	{`BEGIN SELECT 1; EXCEPTION WHEN OTHERS THEN SELECT 2; END`, "....11.....", "...111....."},
+	{`BEGIN SELECT :x; END`, "....11.....", "...111....."},
+	{`BEGIN IMMEDIATE`, "1...111....", "1...111...."},
+	// Oracle: labelled top-level blocks (live Oracle 23ai).
+	{`<<outer>> BEGIN NULL; END outer`, "...........", ".....1....."},
+	{`<<outer>> DECLARE x NUMBER := 1; BEGIN NULL; END outer`, "...........", ".....1....."},
+	{`<<a>> <<b>> BEGIN NULL; END`, "...........", ".....1....."},
+	{`<<outer>> BEGIN <<inner>> BEGIN NULL; END inner; END outer`, "...........", ".....1....."},
+	{`<<a>> NULL`, "...........", "..........."},
+	// MariaDB sql_mode=ORACLE routines and packages (live MariaDB 11.8 with
+	// sql_mode=ORACLE); default mode rejects these headers, so they do not overlap.
+	// Default-mode packages and routines keep their existing gates.
+	{`CREATE OR REPLACE FUNCTION f(a IN INT) RETURN INT AS BEGIN RETURN a + 1; END`, "1...11.....", "1..111....."},
+	{`CREATE FUNCTION f(a INT) RETURN INT IS v INT := 2; BEGIN RETURN a + v; END`, "....11.....", "...111....."},
+	{`CREATE FUNCTION f RETURN INT DETERMINISTIC AS BEGIN RETURN 3; END`, "....11.....", "...111....."},
+	{`CREATE FUNCTION IF NOT EXISTS d.f(a INT) RETURN INT AS BEGIN RETURN a; END`, "1...11.....", "1..111....."},
+	{`CREATE PROCEDURE p(a IN INT, b OUT INT) AS BEGIN b := a * 2; END`, "11111111111", "11111111111"},
+	{`CREATE PROCEDURE p(a IN OUT INT) IS v INT; BEGIN a := a + 1; END`, "....11.....", "...111....."},
+	{`CREATE PROCEDURE p IS BEGIN NULL; END p`, "1...11.....", "1..111....."},
+	{`CREATE PACKAGE pkg AS FUNCTION f RETURN INT; PROCEDURE p(a INT); END`, ".....1.....", "...1.1....."},
+	{`CREATE OR REPLACE PACKAGE BODY pkg AS FUNCTION f RETURN INT AS BEGIN RETURN 1; END; PROCEDURE p(a INT) AS BEGIN NULL; END; END`, ".....1.....", "...1.1....."},
+	{`CREATE PACKAGE BODY pkg IS v INT := 1; FUNCTION f RETURN INT IS BEGIN RETURN v; END; BEGIN v := 2; END pkg`, ".....1.....", "...1.1....."},
+	{`CREATE PACKAGE pkg FUNCTION f() RETURNS INT; END`, "11....1..1.", "11.1..1..1."},
+	{`CREATE PACKAGE BODY pkg FUNCTION f() RETURNS INT RETURN 1; END`, "11....1..1.", "11.1..1..1."},
+	{`CREATE FUNCTION f(a INT) RETURNS INT RETURN a IS NULL`, "11111111111", "11111111111"},
+	{`CREATE PROCEDURE p() SELECT 1 AS x`, "11111111111", "11111111111"},
+	// BigQuery DDL: OPTIONS (name = value, ...) on tables, columns, views and ALTER ... SET
+	// OPTIONS; PARTITION BY an expression; CLUSTER BY; ARRAY<> and STRUCT<> columns. The
+	// generic dialect accepts every table option.
+	{`CREATE FUNCTION f(a INT) RETURNS INT BEGIN RETURN a; END`, "11111111111", "11111111111"},
+	{`CREATE TABLE d.t (a INT64 OPTIONS(description = 'x'), ts TIMESTAMP) PARTITION BY DATE(ts) CLUSTER BY a OPTIONS(description = 'd', expiration_timestamp = TIMESTAMP '2030-01-01 00:00:00 UTC')`, "...........", "........1.."},
+	{`CREATE TABLE d.t (a INT64) PARTITION BY RANGE_BUCKET(a, GENERATE_ARRAY(0, 100, 10))`, "..........1", "........1.1"},
+	{`CREATE TABLE d.t (a INT64, b STRING) CLUSTER BY a, b`, "...........", "........1.."},
+	{`CREATE TABLE d.t (a INT64) OPTIONS()`, "...........", "1.......1.."},
+	{`CREATE TABLE d.t2 PARTITION BY a CLUSTER BY a OPTIONS(x = 1) AS SELECT 1 AS a`, "...........", "........1.."},
+	{`CREATE TABLE d.t (a ARRAY<INT64>, b STRUCT<c INT64, d STRING>)`, "...........", "........1.."},
+	{`CREATE TABLE d.t (a INT64 NOT NULL OPTIONS(description = 'x'), b STRING DEFAULT 'q' OPTIONS())`, "...........", "........1.."},
+	{`CREATE TABLE d.t (a INT64) OPTIONS(description)`, "...........", "..........."},
+	{`CREATE TABLE d.t (a INT64) OPTIONS(x = 1,)`, "...........", "..........."},
+	{`CREATE VIEW d.v OPTIONS(description = 'v') AS SELECT 1 AS a`, "...........", "........1.."},
+	{`CREATE MATERIALIZED VIEW d.mv OPTIONS(enable_refresh = true) AS SELECT 1 AS a`, "...........", "........1.."},
+	{`CREATE SCHEMA d OPTIONS(location = 'us')`, "11111111111", "11111111111"},
+	{`ALTER TABLE d.t SET OPTIONS(description = 'y')`, "11..1..1.1.", "11..1..111."},
+	{`ALTER TABLE d.t ADD COLUMN c INT64 OPTIONS(description = 'c')`, "...........", "........1.."},
+	{`ALTER TABLE d.t ALTER COLUMN a SET OPTIONS(description = 'y')`, "11111111111", "11111111111"},
+	{`ALTER VIEW d.v SET OPTIONS(description = 'y')`, "111111.1.1.", "111111.111."},
+	{`ALTER SCHEMA d SET OPTIONS(default_table_expiration_days = 3)`, "11111..1.1.", "11111..111."},
+	{`ALTER MATERIALIZED VIEW d.mv SET OPTIONS(enable_refresh = false)`, "11...1.....", "11...1..1.."},
+	{`SELECT b'\xff'`, "11111.1....", "11111.1.1.."},
+	// BigQuery bytes literals: \xhh and \ooo name bytes, raw bytes keep the backslash; in a
+	// string they name the character U+00hh.
+	{`SELECT B"\x00\xfe"`, "11111111.11", "11111111111"},
+	{`SELECT rb'\xff'`, "..111.1.1..", "..111.1.1.."},
+	{`SELECT br'a\''`, "..11....1..", "..11....1.."},
+	{`SELECT b'\377'`, "11111.1.1.1", "11111.1.1.1"},
+	{`SELECT b'\x1a\x7f'`, "11111.1....", "11111.1.1.."},
+	{`SELECT '\xe9'`, "1111111....", "1111111.1.."},
+	{`SELECT '\351'`, "1111111.1.1", "1111111.1.1"},
+	{`SELECT '\000'`, "1111111.1.1", "1111111.1.1"},
 }
 
 // GrammarGapForms lists each grammar-gap row with the dialects that accept

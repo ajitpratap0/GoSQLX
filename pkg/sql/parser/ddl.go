@@ -280,7 +280,8 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 			return nil, err
 		}
 	} else if !hasSource && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(p.tableSpecs()) == nil &&
-		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) {
+		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) &&
+		!(p.IsBigQuery() && p.wordAt(1) == "BY" && (p.isType(models.TokenTypePartition) || p.wordAt(0) == "CLUSTER")) {
 		return nil, p.expectedError("(")
 	}
 

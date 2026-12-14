@@ -313,6 +313,7 @@ const (
 	optName                          // name [( clause text )] kept as written (SQL Server ON filegroup)
 	optWords                         // words of a closed set (COMPRESS FOR QUERY HIGH)
 	optLob                           // LOB (cols) STORE AS [SECUREFILE] [name] [( params )]
+	optNamedArgs                     // ( [name = expr, ...] ) (BigQuery OPTIONS)
 )
 
 // optionSpec describes one table / index option: its words and value.
@@ -324,6 +325,7 @@ type optionSpec struct {
 // tableOptionSpecs are the CREATE TABLE options recognized after the column
 // list. Longer word sequences come before their prefixes.
 var tableOptionSpecs = []optionSpec{
+	{[]string{"OPTIONS"}, optNamedArgs},
 	{[]string{"COMPRESS", "FOR"}, optWords},
 	{[]string{"COMPRESS", "BASIC"}, optFlag},
 	{[]string{"ROW", "STORE", "COMPRESS"}, optWords},
@@ -488,6 +490,8 @@ var optionSpecDialects = map[string]alterDialects{
 	"SORTKEY":             dialectRedshift,
 	"BACKUP":              dialectRedshift,
 	"ENCODE AUTO":         dialectRedshift,
+	// BigQuery OPTIONS (name = value, ...).
+	"OPTIONS": dialectBigQuery,
 	// MariaDB ignored indexes.
 	"IGNORED":     dialectMariaDB,
 	"NOT IGNORED": dialectMariaDB,
@@ -716,6 +720,11 @@ func (p *Parser) parseOptionSpec(spec *optionSpec) (ast.TableOption, error) {
 		}
 		p.advance()
 		return opt, nil
+	case optNamedArgs:
+		opt.Form = ast.TableOptionArgs
+		args, err := p.parseNamedOptionArgs()
+		opt.Args = args
+		return opt, err
 	case optList:
 		opt.Form = ast.TableOptionList
 		sub, err := p.parseOptionList()
@@ -1485,6 +1494,37 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 			if err := p.parseEngineClauses(stmt.Engine); err != nil {
 				return err
 			}
+		case p.IsBigQuery() && p.isType(models.TokenTypePartition) && p.wordAt(1) == "BY" &&
+			stmt.PartitionExpr == nil && stmt.PartitionBy == nil && len(stmt.Options) == 0 &&
+			!partitionMethodWords[p.wordAt(2)]:
+			// BigQuery: PARTITION BY expression (a column, DATE(ts),
+			// TIMESTAMP_TRUNC(ts, DAY), RANGE_BUCKET(...), _PARTITIONDATE).
+			// The MySQL / Oracle methods (RANGE (...), HASH (...)) are still
+			// read by the case below, as before.
+			p.advance() // PARTITION
+			p.advance() // BY
+			e, err := p.parseExpression()
+			if err != nil {
+				return err
+			}
+			stmt.PartitionExpr = e
+		case p.IsBigQuery() && p.wordAt(0) == "CLUSTER" && p.wordAt(1) == "BY" &&
+			p.tokenAt(2).Token.Type != models.TokenTypeLParen && stmt.ClusterBy == nil && len(stmt.Options) == 0:
+			// BigQuery: CLUSTER BY column, ... (up to four columns). The
+			// parenthesized Snowflake form stays a table option.
+			p.advance() // CLUSTER
+			p.advance() // BY
+			for {
+				e, err := p.parseExpression()
+				if err != nil {
+					return err
+				}
+				stmt.ClusterBy = append(stmt.ClusterBy, e)
+				if !p.isType(models.TokenTypeComma) {
+					break
+				}
+				p.advance()
+			}
 		case !clickhouse && p.isType(models.TokenTypePartition) && p.wordAt(1) == "BY" &&
 			stmt.PartitionBy == nil:
 			p.advance() // PARTITION
@@ -1559,4 +1599,50 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 			}
 		}
 	}
+}
+
+// partitionMethodWords start the partitioning methods of
+// parsePartitionByMethod.
+var partitionMethodWords = map[string]bool{
+	"RANGE": true, "LIST": true, "HASH": true, "KEY": true, "LINEAR": true, "SYSTEM_TIME": true,
+}
+
+// bigQueryOptionSpecs is the BigQuery OPTIONS (name = value, ...) clause of
+// CREATE VIEW and CREATE MATERIALIZED VIEW.
+var bigQueryOptionSpecs = []optionSpec{{[]string{"OPTIONS"}, optNamedArgs}}
+
+// parseNamedOptionArgs parses the BigQuery option list ( [name = value,
+// ...] ) at the current "(" and returns each entry as a name = value
+// comparison. The list may be empty.
+func (p *Parser) parseNamedOptionArgs() ([]ast.Expression, error) {
+	if !p.isType(models.TokenTypeLParen) {
+		return nil, p.expectedError("( after OPTIONS")
+	}
+	p.advance() // (
+	var args []ast.Expression
+	for len(args) > 0 || !p.isType(models.TokenTypeRParen) {
+		if !p.isIdentifier() && !p.isNonReservedKeyword() {
+			return args, p.expectedError("option name")
+		}
+		name := p.currentToken.Token.Value
+		p.advance()
+		if !p.isType(models.TokenTypeEq) {
+			return args, p.expectedError("= after option name")
+		}
+		p.advance()
+		v, err := p.parseExpression()
+		if err != nil {
+			return args, err
+		}
+		args = append(args, &ast.BinaryExpression{Left: &ast.Identifier{Name: name}, Operator: "=", Right: v})
+		if !p.isType(models.TokenTypeComma) {
+			break
+		}
+		p.advance()
+	}
+	if !p.isType(models.TokenTypeRParen) {
+		return args, p.expectedError(")")
+	}
+	p.advance()
+	return args, nil
 }

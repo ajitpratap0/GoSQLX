@@ -153,6 +153,8 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 	buf.WriteString(l.safeStringPrefix())
 	buf.WriteByte('\'')
 	switch x := l.extrasRO(); {
+	case x.BackslashQuote && !x.RawBackslash && isBigQueryBytesPrefix(x.Prefix):
+		writeBigQueryBytesLiteral(buf, text)
 	case x.BackslashQuote && !x.RawBackslash:
 		writeBigQueryStringLiteral(buf, text)
 	case x.RawBackslash:
@@ -187,6 +189,61 @@ func writeBigQueryStringLiteral(buf *bytes.Buffer, s string) {
 		default:
 			buf.WriteRune(r)
 		}
+	}
+}
+
+// isBigQueryBytesPrefix reports whether prefix is the BigQuery bytes
+// introducer b or B (not raw).
+func isBigQueryBytesPrefix(prefix string) bool {
+	return len(prefix) == 1 && prefix[0]|0x20 == 'b'
+}
+
+// writeBigQueryBytesLiteral escapes the bytes s for a BigQuery b'..'
+// literal. Its value is bytes, not text: a byte that is not part of a valid
+// UTF-8 sequence, and every control byte, is written as \xhh so that the
+// literal reads back as the same bytes; valid UTF-8 text is written as it
+// is.
+func writeBigQueryBytesLiteral(buf *bytes.Buffer, s string) {
+	const hexDigits = "0123456789abcdef"
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch c {
+		case '\'':
+			buf.WriteString(`\'`)
+			i++
+			continue
+		case '\\':
+			buf.WriteString(`\\`)
+			i++
+			continue
+		case '\n':
+			buf.WriteString(`\n`)
+			i++
+			continue
+		case '\r':
+			buf.WriteString(`\r`)
+			i++
+			continue
+		case '\t':
+			buf.WriteString(`\t`)
+			i++
+			continue
+		}
+		if c >= utf8.RuneSelf {
+			if r, size := utf8.DecodeRuneInString(s[i:]); r != utf8.RuneError || size > 1 {
+				buf.WriteString(s[i : i+size])
+				i += size
+				continue
+			}
+		} else if c >= 0x20 && c != 0x7f {
+			buf.WriteByte(c)
+			i++
+			continue
+		}
+		buf.WriteString(`\x`)
+		buf.WriteByte(hexDigits[c>>4])
+		buf.WriteByte(hexDigits[c&0xf])
+		i++
 	}
 }
 
@@ -302,7 +359,10 @@ func writeBigQueryRawString(buf *bytes.Buffer, text string, isBytes bool) {
 		}
 	}
 	if isBytes {
-		buf.WriteByte('b')
+		buf.WriteString("b'")
+		writeBigQueryBytesLiteral(buf, text)
+		buf.WriteByte('\'')
+		return
 	}
 	buf.WriteByte('\'')
 	for _, r := range text {

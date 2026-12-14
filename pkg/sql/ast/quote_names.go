@@ -1276,6 +1276,8 @@ var (
 	// COMMENT as written.
 	tableOptionNames = []string{
 		"ENGINE", "CHARSET", "DEFAULT CHARSET", "CHARACTER SET", "DEFAULT CHARACTER SET",
+		// BigQuery OPTIONS (name = value, ...).
+		"OPTIONS",
 		"COLLATE", "DEFAULT COLLATE", "COMMENT", "AUTO_INCREMENT", "ROW_FORMAT",
 		// Further MySQL / MariaDB options.
 		"KEY_BLOCK_SIZE", "AVG_ROW_LENGTH", "MAX_ROWS", "MIN_ROWS", "PACK_KEYS",

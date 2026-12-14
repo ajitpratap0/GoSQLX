@@ -620,6 +620,7 @@ var (
 	orderByType    = reflect.TypeFor[ast.OrderByExpression]()
 	createTableT   = reflect.TypeFor[ast.CreateTableStatement]()
 	createViewT    = reflect.TypeFor[ast.CreateViewStatement]()
+	createMatViewT = reflect.TypeFor[ast.CreateMaterializedViewStatement]()
 	dropType       = reflect.TypeFor[ast.DropStatement]()
 	truncateType   = reflect.TypeFor[ast.TruncateStatement]()
 	columnDefType  = reflect.TypeFor[ast.ColumnDef]()
@@ -749,6 +750,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			if len(s.AsColumns) > 0 && s.AsQuery != nil {
 				w.requireChecked(hzCTASColumns, pos)
 			}
+			w.checkBigQueryTable(s, pos)
 		}
 	case createIndexT:
 		if s := addr[ast.CreateIndexStatement](v); s != nil {
@@ -776,6 +778,9 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			w.requireChecked(hzInValues, pos)
 		}
 	case columnDefType:
+		if c := addr[ast.ColumnDef](v); c != nil {
+			w.checkBigQueryColumn(c, pos)
+		}
 		if c := addr[ast.ColumnDef](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) &&
 			!(w.to == dClickHouse && clickHouseIntegerType(c.Type)) {
 			w.require(hzUnsigned, pos)
@@ -791,6 +796,11 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if s := addr[ast.CreateViewStatement](v); s != nil {
 			w.checkObjectName(s.Name, s.NameQuote, pos)
 			w.checkView(s, pos)
+			w.checkBigQueryOptions(s.Options, pos)
+		}
+	case createMatViewT:
+		if s := addr[ast.CreateMaterializedViewStatement](v); s != nil {
+			w.checkBigQueryOptions(s.Options, pos)
 		}
 	case dropType:
 		if s := addr[ast.DropStatement](v); s != nil {

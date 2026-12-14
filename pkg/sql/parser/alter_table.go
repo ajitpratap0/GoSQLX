@@ -136,6 +136,11 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 		if p.alterDialectStrict(dialectOracle) && p.utilityWord(p.currentPos+1) == "UNUSED" {
 			return p.parseAlterGeneric(op, "")
 		}
+		// BigQuery SET OPTIONS (name = value, ...)
+		if p.IsBigQuery() && p.utilityWord(p.currentPos+1) == "OPTIONS" &&
+			p.tokenAt(2).Token.Type == models.TokenTypeLParen {
+			return p.parseAlterGeneric(op, "")
+		}
 	case "ADD":
 		p.advance()
 		return p.parseAlterAdd(op)

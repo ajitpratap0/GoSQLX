@@ -49,6 +49,33 @@ func TestTranspileGrammarGapForms(t *testing.T) {
 		{`SELECT CAST(a AS STRING FORMAT 'YYYY') FROM t`, bq, pg, "FORMAT"},
 		{`SELECT * FROM ML.PREDICT(MODEL d.m, TABLE d.t)`, bq, pg, "MODEL / TABLE"},
 		{`SELECT * FROM t FOR SYSTEM_TIME AS OF TIMESTAMP '2024-01-01'`, bq, pg, "FOR SYSTEM_TIME"},
+		// Round 2: BigQuery scripting and DDL, MariaDB top-level compound
+		// statements and sql_mode=ORACLE routines, Oracle labelled blocks.
+		{`BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN SELECT 2; END`, bq, ms, "BEGIN"},
+		{`IF x > 1 THEN SELECT 1; END IF`, bq, mar, "IF"},
+		{`LOOP SELECT 1; END LOOP`, bq, sf, "LOOP"},
+		{`outer_loop: LOOP LEAVE outer_loop; END LOOP outer_loop`, bq, pg, "LOOP"},
+		{`WHILE x < 5 DO SET x = x + 1; END WHILE`, bq, my, "WHILE"},
+		{`REPEAT SET x = x + 1; UNTIL x > 5 END REPEAT`, bq, mar, "REPEAT"},
+		{`FOR r IN (SELECT 1 AS a) DO SELECT r.a; END FOR`, bq, ora, "FOR"},
+		{`CASE WHEN x = 1 THEN SELECT 1; END CASE`, bq, pg, "CASE"},
+		{`RAISE USING MESSAGE = 'boom'`, bq, pg, "RAISE"},
+		{`RETURN`, bq, ms, "RETURN"},
+		{`IF 1 THEN SELECT 1; END IF`, mar, my, "IF"},
+		{`FOR i IN 1..3 DO SELECT i; END FOR`, mar, my, "FOR"},
+		{`CREATE FUNCTION f(a IN INT) RETURN INT AS BEGIN RETURN a; END`, mar, ora, "CREATE FUNCTION"},
+		{`CREATE PACKAGE pkg AS FUNCTION f RETURN INT; END`, mar, ora, "CREATE PACKAGE"},
+		{`<<outer>> BEGIN NULL; END outer`, ora, pg, "BEGIN"},
+		{`<<outer>> DECLARE x NUMBER := 1; BEGIN NULL; END outer`, ora, ms, "DECLARE"},
+		{`CREATE TABLE d.t (a INT64) OPTIONS(description = 'x')`, bq, pg, "OPTIONS"},
+		{`CREATE TABLE d.t (a INT64 OPTIONS(description = 'x'))`, bq, sf, "OPTIONS"},
+		{`CREATE TABLE d.t (ts TIMESTAMP) PARTITION BY DATE(ts)`, bq, my, "PARTITION BY expression"},
+		{`CREATE TABLE d.t (a INT64) CLUSTER BY a`, bq, sf, "CLUSTER BY"},
+		{`CREATE TABLE d.t (a ARRAY<INT64>)`, bq, pg, "ARRAY<...>"},
+		{`CREATE VIEW d.v OPTIONS(description = 'v') AS SELECT 1 AS a`, bq, pg, "OPTIONS"},
+		{`CREATE MATERIALIZED VIEW d.mv OPTIONS(enable_refresh = true) AS SELECT 1 AS a`, bq, ora, "OPTIONS"},
+		{`ALTER TABLE d.t SET OPTIONS(description = 'y')`, bq, sf, "OPTIONS"},
+		{`ALTER TABLE d.t ADD COLUMN c INT64 OPTIONS(description = 'c')`, bq, pg, "OPTIONS"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.sql, func(t *testing.T) {

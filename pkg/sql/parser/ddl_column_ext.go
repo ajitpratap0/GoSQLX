@@ -195,6 +195,14 @@ func (p *Parser) parseColumnType() (string, error) {
 		p.advance()
 	}
 	first := strings.ToUpper(typ)
+	if (first == "ARRAY" || first == "STRUCT") && p.isType(models.TokenTypeLt) && p.IsBigQuery() {
+		// BigQuery ARRAY<T> and STRUCT<name T, ...> columns.
+		args, err := p.parseBigQueryTypeArgs(first == "ARRAY")
+		if err != nil {
+			return "", err
+		}
+		return typ + args, nil
+	}
 	prev := first
 	argsLast := false
 	for {
@@ -672,6 +680,16 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 		p.advance() // Consume SRID
 		c.Type, c.Value = "SRID", p.currentToken.Token.Value
 		p.advance()
+		return true, nil
+
+	case p.isUnquotedWord("OPTIONS") && p.peekTypeAt(1) == models.TokenTypeLParen && p.IsBigQuery():
+		// BigQuery: OPTIONS (name = value, ...) on a column.
+		p.advance() // Consume OPTIONS
+		args, err := p.parseNamedOptionArgs()
+		if err != nil {
+			return false, err
+		}
+		c.Type, c.Expr = "OPTIONS", &ast.TupleExpression{Expressions: args}
 		return true, nil
 
 	case p.isUnquotedWord("ENCRYPT") && p.dialectAllows(dialect.Oracle, dialect.Generic):

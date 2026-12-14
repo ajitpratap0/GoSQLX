@@ -43,6 +43,8 @@ type UncheckedStatement struct {
 // not reported.
 var uncheckedProceduralKinds = map[string]bool{
 	"BEGIN": true, "DECLARE": true, "IF": true, "WHILE": true,
+	// MariaDB and BigQuery compound statements outside a block.
+	"LOOP": true, "REPEAT": true, "FOR": true, "CASE": true,
 	"CREATE PROCEDURE": true, "CREATE FUNCTION": true, "CREATE TRIGGER": true,
 	"CREATE EVENT": true, "CREATE PACKAGE": true, "CREATE PACKAGE BODY": true,
 	"CREATE TYPE BODY": true, "CREATE PROC": true,
@@ -60,7 +62,8 @@ const UncheckedKindUnknown = "unknown"
 // so for invalid text it would be arbitrary; UncheckedStatements reports
 // such kinds as UncheckedKindUnknown, which keeps the set of kinds stable.
 var uncheckedKnownWords = map[string]bool{
-	"ALTER": true, "BACKUP": true, "BEGIN": true, "BREAK": true, "CHECKPOINT": true,
+	"ALTER": true, "BACKUP": true, "BEGIN": true, "BREAK": true, "CASE": true, "CHECKPOINT": true,
+	"FOR": true, "LOOP": true, "RAISE": true, "REPEAT": true,
 	"CLOSE": true, "COMMIT": true, "CONTINUE": true, "CREATE": true, "DBCC": true,
 	"DEALLOCATE": true, "DECLARE": true, "DELETE": true, "DENY": true,
 	"DISABLE": true, "DROP": true, "ELSE": true, "ENABLE": true, "END": true,

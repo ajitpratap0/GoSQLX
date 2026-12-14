@@ -53,7 +53,24 @@ func proceduralUnitRefused(kind string, from, to keywords.SQLDialect) bool {
 	if kind == "DO" && from != dPostgres {
 		return false
 	}
+	if isTopCompoundKind(kind) {
+		// A compound statement outside a stored program runs only where it
+		// was written: MySQL has none at the top level, unlike MariaDB.
+		return from != to
+	}
 	return isProceduralUnitKind(kind) && !sameProceduralFamily(from, to)
+}
+
+// isTopCompoundKind reports whether a verbatim statement kind is procedural
+// control flow kept at the top level of a script: MariaDB and BigQuery IF,
+// WHILE, LOOP, REPEAT, FOR and CASE statements, and BigQuery RAISE and
+// RETURN.
+func isTopCompoundKind(kind string) bool {
+	switch kind {
+	case "IF", "WHILE", "LOOP", "REPEAT", "FOR", "CASE", "RAISE", "RETURN":
+		return true
+	}
+	return false
 }
 
 // memoryEngineOnly reports whether a ClickHouse CREATE TABLE has no table

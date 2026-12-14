@@ -84,9 +84,14 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 // only MySQL reads back exactly (ClickHouse keeps \Z as two characters,
 // Snowflake reads \0 followed by digits as an octal escape and \Z as Z, and
 // a tokenizer with no dialect rejects both). An E'..' literal spells them
-// \000 and raw, which PostgreSQL reads back.
+// \000 and raw, which PostgreSQL reads back, and a BigQuery bytes literal
+// b'..' as \xhh.
 func unrepresentable(lit *ast.LiteralValue, esc dialect.StringEscape, text string) (rune, bool) {
 	if lit.DialectExtras().Prefix == "E" || lit.DialectExtras().Prefix == "e" {
+		return 0, false
+	}
+	if lit.DialectExtras().Prefix == "b" && esc == dialect.StringEscapeBigQuery {
+		// A BigQuery bytes literal spells every control byte as \xhh.
 		return 0, false
 	}
 	hasNUL := strings.IndexByte(text, 0) >= 0

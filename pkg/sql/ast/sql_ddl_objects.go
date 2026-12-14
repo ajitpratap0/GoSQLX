@@ -258,6 +258,18 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		buf.WriteByte(' ')
 		st.writeKw(buf, "AS "+k)
 	}
+	if c.PartitionExpr != nil {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "PARTITION BY")
+		buf.WriteByte(' ')
+		st.writeExpr(buf, c.PartitionExpr)
+	}
+	if len(c.ClusterBy) > 0 {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "CLUSTER BY")
+		buf.WriteByte(' ')
+		st.writeExprList(buf, c.ClusterBy)
+	}
 	split := c.OptionsBeforePartition
 	if split > len(c.Options) || c.PartitionBy == nil {
 		split = len(c.Options)

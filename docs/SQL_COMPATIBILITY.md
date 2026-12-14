@@ -604,7 +604,8 @@ procedural leaf) instead of being parsed into an AST:
 
 | Dialect | Statements kept as verbatim text |
 |---------|----------------------------------|
-| MySQL, MariaDB | `CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`, `ALTER/DROP EVENT`, `HANDLER`, `XA` |
+| MySQL, MariaDB | `CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`, `ALTER/DROP EVENT`, `HANDLER`, `XA`; MariaDB also blocks, `CREATE PACKAGE [BODY]` and top-level `IF`, `WHILE`, `LOOP`, `REPEAT`, `FOR`, `CASE` |
+| BigQuery | `BEGIN ... END` blocks, `IF`, `LOOP`, `WHILE`, `REPEAT`, `FOR`, `CASE` statements, `DECLARE`, `RAISE`, `RETURN` |
 | SQL Server | `CREATE PROCEDURE/FUNCTION/TRIGGER`, `IF`, `WHILE`, `DECLARE`, `EXEC` |
 | Oracle | anonymous and `DECLARE` PL/SQL blocks, `CREATE PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]`, `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query (the query is parsed) |
 | SQLite | `CREATE TRIGGER`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `CREATE VIRTUAL TABLE` |
@@ -864,7 +865,7 @@ gosqlx format --dialect mysql query.sql
 
 #### Oracle
 - CONNECT BY / START WITH / PRIOR parsed (PRIOR is a prefix operator, since v1.16.0)
-- PL/SQL is accepted as verbatim text: anonymous `BEGIN ... END;` and `DECLARE ... BEGIN ... END;` blocks, `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]`. `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed; `validate` reports them as not fully checked. Still unsupported: parsing or validating anything inside a block (statements, declarations, exception handlers), and keeping the `/` terminator line when formatting
+- PL/SQL is accepted as verbatim text: anonymous `BEGIN ... END;` and `DECLARE ... BEGIN ... END;` blocks, also labelled (`<<outer>> BEGIN ... END outer;`), `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]`. `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed; `validate` reports them as not fully checked. Still unsupported: parsing or validating anything inside a block (statements, declarations, exception handlers), and keeping the `/` terminator line when formatting
 - DECODE and NVL are recognized as generic functions only
 - The MODEL clause parses after WHERE / GROUP BY / HAVING / CONNECT BY and is kept as text (`ast.ModelClause`); transpiling it to another dialect is refused
 - Column options: `ENCRYPT [USING '..'] [IDENTIFIED BY ..] ['..'] [[NO] SALT]`, `DEFAULT ON NULL [FOR INSERT ONLY | FOR INSERT AND UPDATE]`, `VISIBLE` / `INVISIBLE`, and a virtual column without a data type (`b AS (a * 2) [VIRTUAL]`)
@@ -893,7 +894,8 @@ gosqlx format --dialect mysql query.sql
 - Sequences: common options parse; `ENGINE=`/`COMMENT` table options, `AS <type>`, `TEMPORARY` and `PREVIOUS VALUE FOR` do not (see [MariaDB-Specific Features](#mariadb-specific-features))
 - `FOR SYSTEM_TIME` with an arithmetic expression or `TRANSACTION n`, and `FOR PORTION OF`, do not parse
 - Blocks: `BEGIN NOT ATOMIC ... END`, and the `sql_mode=ORACLE` forms `BEGIN stmt; ... END`, `DECLARE ...; BEGIN ... END` and `CREATE TRIGGER ... FOR EACH ROW DECLARE ...; BEGIN ... END`, with `<<label>>` labels inside, are kept as one verbatim statement by the parser and the splitter. `BEGIN [WORK]` stays a transaction; `BEGIN TRANSACTION`, `BEGIN TRY` and a `DECLARE` without a block are errors, as on the server
-- Not supported: `sql_mode=ORACLE` routine headers (`CREATE FUNCTION f RETURN type AS ...`, `CREATE PACKAGE`). A label before the top-level `BEGIN` is an error, as on the server
+- `IF`, `WHILE`, `LOOP`, `REPEAT`, `FOR` and `CASE` statements outside a stored program are kept as one verbatim statement, as MariaDB runs them; a label there is an error, as on the server
+- `sql_mode=ORACLE` routines and packages (`CREATE FUNCTION f(a IN INT) RETURN INT AS|IS ...`, `CREATE PROCEDURE p(a IN OUT INT) AS|IS ...`, `CREATE PACKAGE [BODY] p AS|IS ... END`) and default-mode packages (`CREATE PACKAGE p FUNCTION f() RETURNS INT; END`) are one statement each. The `sql_mode=ORACLE` headers do not parse in default mode, so the two never overlap. A label before the top-level `BEGIN` is an error, as on the server
 - `CONNECT BY` is accepted under the mariadb dialect although MariaDB servers do not implement it
 - Spider storage engine syntax not parsed
 - ColumnStore-specific syntax not supported
@@ -926,7 +928,10 @@ gosqlx format --dialect mysql query.sql
 - `UNNEST(expr)` in FROM and joins with `[AS x] [WITH OFFSET [AS o]]`, and `x IN UNNEST(expr)` / `x NOT IN UNNEST(expr)`
 - `SAFE_CAST(x AS type)`; typed literals `DATETIME '..'`, `NUMERIC '..'`, `BIGNUMERIC '..'`, `DECIMAL '..'`, `JSON '..'`; `?` positional and `@name` named query parameters
 - `SELECT AS STRUCT` / `SELECT AS VALUE`; `IGNORE NULLS` / `RESPECT NULLS`, `HAVING MAX | MIN expr` and `LIMIT n` inside an aggregate call (`ARRAY_AGG(x IGNORE NULLS ORDER BY y LIMIT 10)`); dash-separated project and table names (`my-project.d.t`, written back as `` `my-project`.d.t ``) in FROM, DML targets and DDL object names, but not in `CALL`; `FOR SYSTEM_TIME AS OF expr`; `DELETE t WHERE ...` and `INSERT t ...` without FROM / INTO; `MERGE ... WHEN NOT MATCHED THEN INSERT ROW`; `MODEL name` and `TABLE name` arguments (`ML.PREDICT(MODEL m, TABLE t)`); `CAST(x AS type FORMAT 'fmt')`. Transpiling any of these to another dialect is refused
-- Not parsed yet: `\xHH` bytes above 0x7F in `b'..'`, pipe syntax (`|>`), and the scripting statements (`DECLARE`, `IF`, `LOOP`, `BEGIN ... EXCEPTION`)
+- Bytes literals: `\xhh`, `\Xhh` and `\ooo` in `b'..'` are bytes (`b'\xff'` is the byte 0xff, written back as `\xff`); in a string they name the character U+00hh (`'\xe9'` is `é`)
+- Scripting: `DECLARE`, `SET`, `BEGIN ... [EXCEPTION WHEN ERROR THEN ...] END`, `IF ... ELSEIF ... ELSE ... END IF`, `LOOP`, `WHILE ... DO`, `REPEAT ... UNTIL ... END REPEAT`, `FOR x IN (query) DO ... END FOR`, `CASE ... END CASE`, labels (`lbl: LOOP ... END LOOP lbl`), `RETURN`, `RAISE USING MESSAGE = ...`, `BEGIN TRANSACTION` / `COMMIT` / `ROLLBACK`, `EXECUTE IMMEDIATE` and `CALL`. A block or compound statement is one statement kept as written (`validate` reports it as not fully checked), and `SplitStatements` agrees. Each statement inside must start with a GoogleSQL statement word, so PL/SQL (`NULL;`, `x := 1`) and T-SQL bodies are errors. `BREAK`, `LEAVE`, `CONTINUE`, `ITERATE` and a bare `RAISE` are errors outside a loop or handler. Transpiling any of them is refused
+- DDL: `OPTIONS (name = value, ...)` on tables, columns, views and materialized views, `ALTER TABLE | VIEW | MATERIALIZED VIEW | SCHEMA ... SET OPTIONS (...)`, `PARTITION BY expression`, `CLUSTER BY a, b`, and `ARRAY<..>` / `STRUCT<..>` column types. Transpiling them is refused
+- Not parsed yet: pipe syntax (`|>`)
 - Transpiling to another dialect turns `"..."` and raw strings into that dialect's string literal with the same text; a `b'..'` / `rb'..'` bytes literal is refused because no other dialect has the same type
 
 Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE NULLS` and multi-column UNPIVOT; Snowflake accepts `INCLUDE`/`EXCLUDE NULLS`. SQL Server keeps the single-aggregate form without aliases or a NULLS modifier. Oracle's tuple row-value aliases (`(c1, c2) AS ('a', 'b')`) are not parsed.

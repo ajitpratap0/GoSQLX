@@ -172,6 +172,46 @@ END`
 			[]string{"BEGIN\n  NULL;\nEND", "SELECT 3 FROM dual"}},
 		{"oracle slash division", "SELECT 1\n/ 2 FROM dual; SELECT 2", "oracle", []string{"SELECT 1\n/ 2 FROM dual", " SELECT 2"}},
 		{"slash ignored for other dialects", "SELECT 1\n/\nSELECT 2", "postgresql", []string{"SELECT 1\n/\nSELECT 2"}},
+
+		// --- #1048: Oracle labelled blocks ---
+		{"oracle labelled block", "<<outer>> BEGIN NULL; END outer; SELECT 1 FROM dual", "oracle",
+			[]string{"<<outer>> BEGIN NULL; END outer", " SELECT 1 FROM dual"}},
+		{"oracle labelled declare block", "<<outer>> DECLARE x NUMBER := 1; BEGIN NULL; END outer; SELECT 1 FROM dual", "oracle",
+			[]string{"<<outer>> DECLARE x NUMBER := 1; BEGIN NULL; END outer", " SELECT 1 FROM dual"}},
+		{"oracle two labels", "<<a>> <<b>> BEGIN NULL; END; SELECT 1 FROM dual", "oracle",
+			[]string{"<<a>> <<b>> BEGIN NULL; END", " SELECT 1 FROM dual"}},
+
+		// --- #1048: MariaDB top-level compound statements and Oracle-mode routines ---
+		{"mariadb top-level if", "IF 1 > 0 THEN SELECT 1; ELSE SELECT 2; END IF; SELECT 3", "mariadb",
+			[]string{"IF 1 > 0 THEN SELECT 1; ELSE SELECT 2; END IF", " SELECT 3"}},
+		{"mariadb top-level while repeat for case", "WHILE @x < 2 DO SET @x = @x + 1; END WHILE; REPEAT SET @x = @x - 1; UNTIL @x < 0 END REPEAT; FOR i IN 1..2 DO SELECT i; END FOR; CASE WHEN 1 THEN SELECT 1; END CASE; SELECT 4", "mariadb",
+			[]string{"WHILE @x < 2 DO SET @x = @x + 1; END WHILE", " REPEAT SET @x = @x - 1; UNTIL @x < 0 END REPEAT", " FOR i IN 1..2 DO SELECT i; END FOR", " CASE WHEN 1 THEN SELECT 1; END CASE", " SELECT 4"}},
+		{"mariadb oracle-mode function", "CREATE FUNCTION f(a IN INT) RETURN INT AS v INT := 1; BEGIN RETURN a + v; END; SELECT 1", "mariadb",
+			[]string{"CREATE FUNCTION f(a IN INT) RETURN INT AS v INT := 1; BEGIN RETURN a + v; END", " SELECT 1"}},
+		{"mariadb oracle-mode procedure", "CREATE OR REPLACE PROCEDURE `d`.p(a IN OUT INT) IS BEGIN a := a + 1; END p; SELECT 1", "mariadb",
+			[]string{"CREATE OR REPLACE PROCEDURE `d`.p(a IN OUT INT) IS BEGIN a := a + 1; END p", " SELECT 1"}},
+		{"mariadb oracle-mode package body", "CREATE PACKAGE BODY pkg IS v INT := 1; FUNCTION f RETURN INT IS BEGIN RETURN v; END; BEGIN v := 2; END pkg; SELECT 1", "mariadb",
+			[]string{"CREATE PACKAGE BODY pkg IS v INT := 1; FUNCTION f RETURN INT IS BEGIN RETURN v; END; BEGIN v := 2; END pkg", " SELECT 1"}},
+		{"mariadb default-mode package", "CREATE PACKAGE pkg FUNCTION f() RETURNS INT; PROCEDURE p(); END; SELECT 1", "mariadb",
+			[]string{"CREATE PACKAGE pkg FUNCTION f() RETURNS INT; PROCEDURE p(); END", " SELECT 1"}},
+		{"mariadb default-mode function unchanged", "CREATE FUNCTION f(a INT) RETURNS INT RETURN a; SELECT 1", "mariadb",
+			[]string{"CREATE FUNCTION f(a INT) RETURNS INT RETURN a", " SELECT 1"}},
+
+		// --- #1048: BigQuery scripting ---
+		{"bigquery block with handler", "BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN SELECT @@error.message; END; SELECT 2", "bigquery",
+			[]string{"BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN SELECT @@error.message; END", " SELECT 2"}},
+		{"bigquery transaction is not a block", "BEGIN TRANSACTION; INSERT INTO t VALUES (1); COMMIT TRANSACTION", "bigquery",
+			[]string{"BEGIN TRANSACTION", " INSERT INTO t VALUES (1)", " COMMIT TRANSACTION"}},
+		{"bigquery labelled loop", "outer_loop: LOOP IF x > 3 THEN LEAVE outer_loop; END IF; SET x = x + 1; END LOOP outer_loop; SELECT x", "bigquery",
+			[]string{"outer_loop: LOOP IF x > 3 THEN LEAVE outer_loop; END IF; SET x = x + 1; END LOOP outer_loop", " SELECT x"}},
+		{"bigquery for in query", "FOR r IN (SELECT 1 AS a) DO SELECT r.a; END FOR; SELECT 2", "bigquery",
+			[]string{"FOR r IN (SELECT 1 AS a) DO SELECT r.a; END FOR", " SELECT 2"}},
+		{"bigquery hash comment and escaped quotes", "IF TRUE THEN SELECT 'a;\\'b', \"c;\\\"d\"; # x; y\nEND IF; SELECT `t;x`.a FROM `t;x`", "bigquery",
+			[]string{"IF TRUE THEN SELECT 'a;\\'b', \"c;\\\"d\"; # x; y\nEND IF", " SELECT `t;x`.a FROM `t;x`"}},
+		{"bigquery label with a space before the colon", "lbl : LOOP LEAVE lbl; END LOOP lbl; SELECT 2", "bigquery",
+			[]string{"lbl : LOOP LEAVE lbl; END LOOP lbl", " SELECT 2"}},
+		{"bigquery struct field label is not a statement label", "SELECT STRUCT(1 AS a).a; SELECT 2", "bigquery",
+			[]string{"SELECT STRUCT(1 AS a).a", " SELECT 2"}},
 	}
 }()
 

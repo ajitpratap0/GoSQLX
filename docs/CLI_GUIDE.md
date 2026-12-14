@@ -989,6 +989,17 @@ construct:
   for Redshift. PostgreSQL has no `plpythonu` (removed in PostgreSQL 15),
   Lambda UDFs (`CREATE EXTERNAL FUNCTION`) or `CREATE LIBRARY`, so those
   Redshift units are an error for PostgreSQL. `CALL` is kept both ways.
+  A PostgreSQL function or procedure kept for Redshift must also follow the
+  Redshift grammar of the command: a SQL function takes argument data types
+  only (no names), every function needs `VOLATILE`, `STABLE` or `IMMUTABLE`
+  (none is added, since it decides how Redshift caches calls), returns one
+  data type (no `SETOF` or `TABLE`), and a SQL function body is one `SELECT`
+  without `FROM`, `INTO`, `WHERE`, `GROUP BY`, `ORDER BY` or `LIMIT`; a
+  procedure takes `IN`, `OUT` or `INOUT` arguments (no `VARIADIC`), no
+  argument defaults, at most 32 input and 32 output arguments, and
+  `SET parameter TO value` (no `FROM CURRENT`). Other PostgreSQL clauses
+  (`STRICT`, `SECURITY DEFINER` on a function, `PARALLEL`, `COST`,
+  `TRANSFORM`, ...) are an error too, and the message names the reason.
 - SQL-level prepared statements for a target that writes them differently:
   MySQL and MariaDB `PREPARE s FROM '...'`, `EXECUTE s USING @v` and
   `DEALLOCATE PREPARE s`; PostgreSQL and Redshift `PREPARE s AS ...`,

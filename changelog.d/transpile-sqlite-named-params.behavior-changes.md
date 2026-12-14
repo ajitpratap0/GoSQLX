@@ -46,6 +46,16 @@
     language but `plpgsql`, `CREATE TRIGGER`, `CREATE EVENT TRIGGER` and
     `CREATE TYPE`. PL/pgSQL procedures, SQL and `plpythonu` functions and
     `CALL` are still kept.
+  - PostgreSQL functions and procedures that Redshift's grammar of the
+    command rejects, for Redshift, with the reason in the message: a SQL
+    function with named arguments, a function without `VOLATILE`, `STABLE`
+    or `IMMUTABLE` (none is added), with `RETURNS SETOF` or `RETURNS TABLE`,
+    or with a body that is not one `SELECT` without `FROM`, `INTO`, `WHERE`,
+    `GROUP BY`, `ORDER BY` or `LIMIT`; argument modes on a function and
+    `VARIADIC` on a procedure; argument defaults; more than 32 arguments
+    (32 input and 32 output for a procedure); `SET ... FROM CURRENT`; and
+    clauses Redshift does not have (`STRICT`, `PARALLEL`, `COST`,
+    `TRANSFORM`, `SECURITY` on a function, ...).
   - Redshift `plpythonu` functions, `CREATE EXTERNAL FUNCTION` and
     `CREATE LIBRARY` for PostgreSQL, which has none of them. Redshift
     procedures and SQL functions are still kept.

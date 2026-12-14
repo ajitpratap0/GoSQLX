@@ -845,9 +845,10 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		// A routine, trigger, type or anonymous block is kept as written:
 		// its body is procedural code of the source dialect, which no other
 		// dialect family runs (MySQL and MariaDB share theirs).
-		if u != nil && proceduralUnitRefused(u, w.from, w.to) {
-			w.found = append(w.found, &UnsupportedConstructError{Construct: u.Kind + " (procedural body kept as written)", Pos: pos, Target: w.to,
-				Hint: "rewrite the body in the target's procedural language"})
+		if u != nil {
+			if e := proceduralUnitError(u, w.from, w.to, pos); e != nil {
+				w.found = append(w.found, e)
+			}
 		}
 	}
 }

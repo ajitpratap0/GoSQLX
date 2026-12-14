@@ -4,6 +4,7 @@
 package transpiler
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -56,22 +57,47 @@ func sameProceduralFamily(from, to keywords.SQLDialect) bool {
 
 func pgFamily(d keywords.SQLDialect) bool { return d == dPostgres || d == keywords.DialectRedshift }
 
-// proceduralUnitRefused reports whether a verbatim procedural unit from the
-// source dialect cannot be carried to the target. MySQL DO evaluates
-// expressions; it is not a code block. Between PostgreSQL and Redshift the
-// unit must also be one the target runs (pgUnitRuns).
-func proceduralUnitRefused(u *ast.UtilityStatement, from, to keywords.SQLDialect) bool {
-	if u.Kind == "DO" && from != dPostgres || !isProceduralUnitKind(u.Kind) {
-		return false
+// proceduralUnitError returns the refusal of a verbatim procedural unit
+// from the source dialect that cannot be carried to the target, at pos, or
+// nil when the unit is kept. A unit that fails the target's grammar of the
+// command (redshiftRoutineRefusal) names the reason after the standard
+// message.
+func proceduralUnitError(u *ast.UtilityStatement, from, to keywords.SQLDialect, pos models.Location) *UnsupportedConstructError {
+	refused, reason := proceduralUnitRefusal(u, from, to)
+	if !refused {
+		return nil
 	}
-	if !sameProceduralFamily(from, to) {
-		return true
+	e := &UnsupportedConstructError{Construct: u.Kind + " (procedural body kept as written)", Pos: pos, Target: to,
+		Hint: "rewrite the body in the target's procedural language"}
+	if reason != "" {
+		e.Reason = fmt.Sprintf("%s is not supported in %s: %s", e.Construct, to, reason)
+		e.Hint = "write the routine in the target's " + u.Kind + " syntax"
 	}
-	return from != to && pgFamily(to) && !pgUnitRuns(u, from, to)
+	return e
 }
 
-// pgUnitRuns reports whether a procedural unit of PostgreSQL or Redshift
-// runs as written on the other engine of the pair.
+// proceduralUnitRefusal reports whether a verbatim procedural unit from the
+// source dialect cannot be carried to the target, and the reason when it is
+// more specific than the procedural-language family. MySQL DO evaluates
+// expressions; it is not a code block. Between PostgreSQL and Redshift the
+// unit must also be one the target runs (pgUnitRefusal).
+func proceduralUnitRefusal(u *ast.UtilityStatement, from, to keywords.SQLDialect) (bool, string) {
+	if u.Kind == "DO" && from != dPostgres || !isProceduralUnitKind(u.Kind) {
+		return false, ""
+	}
+	if !sameProceduralFamily(from, to) {
+		return true, ""
+	}
+	if from != to && pgFamily(to) {
+		return pgUnitRefusal(u, from, to)
+	}
+	return false, ""
+}
+
+// pgUnitRefusal reports whether a procedural unit of PostgreSQL or Redshift
+// does not run as written on the other engine of the pair, with the reason
+// when the language is right but the routine is outside Redshift's grammar
+// of the command (redshiftRoutineRefusal).
 //
 // Redshift runs, per its SQL reference
 // (https://docs.aws.amazon.com/redshift/latest/dg/c_SQL_commands.html):
@@ -94,31 +120,39 @@ func proceduralUnitRefused(u *ast.UtilityStatement, from, to keywords.SQLDialect
 // PostgreSQL runs Redshift procedures and SQL UDFs, but not a plpythonu
 // routine (PL/Python 2 was removed in PostgreSQL 15; PostgreSQL 17 reports
 // language "plpythonu" does not exist), a Lambda UDF or CREATE LIBRARY.
-func pgUnitRuns(u *ast.UtilityStatement, from, to keywords.SQLDialect) bool {
+func pgUnitRefusal(u *ast.UtilityStatement, from, to keywords.SQLDialect) (bool, string) {
 	switch {
 	case to == keywords.DialectRedshift:
 		switch u.Kind {
 		case "BEGIN", "DECLARE", "CREATE EXTERNAL FUNCTION", "CREATE LIBRARY":
-			return true
+			return false, ""
 		case "CREATE PROCEDURE":
 			lang, _ := routineLanguage(u.Text, from)
-			return lang == "plpgsql"
+			if lang != "plpgsql" {
+				return true, ""
+			}
+			reason := redshiftRoutineRefusal(u, from, lang)
+			return reason != "", reason
 		case "CREATE FUNCTION":
 			lang, quoted := routineLanguage(u.Text, from)
-			return quoted && (lang == "sql" || lang == "plpythonu")
+			if !quoted || lang != "sql" && lang != "plpythonu" {
+				return true, ""
+			}
+			reason := redshiftRoutineRefusal(u, from, lang)
+			return reason != "", reason
 		}
-		return false
+		return true, ""
 	case to == dPostgres:
 		switch u.Kind {
 		case "CREATE EXTERNAL FUNCTION", "CREATE LIBRARY":
-			return false
+			return true, ""
 		case "CREATE PROCEDURE", "CREATE FUNCTION":
 			lang, _ := routineLanguage(u.Text, from)
-			return lang != "plpythonu"
+			return lang == "plpythonu", ""
 		}
-		return true
+		return false, ""
 	}
-	return false
+	return true, ""
 }
 
 // routineLanguage returns the lower-cased name in a routine's LANGUAGE

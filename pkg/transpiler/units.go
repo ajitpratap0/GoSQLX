@@ -32,8 +32,9 @@ import (
 //     (checkTarget); these two have no support table, so before #1043 the
 //     unit was copied, and its placeholders (Oracle :NEW) were reported as
 //     bind parameters. A PostgreSQL unit is kept for Redshift only when
-//     Redshift runs it (pgUnitRuns: PL/pgSQL procedures, SQL and plpythonu
-//     UDFs; no DO, triggers or PL/pgSQL functions).
+//     Redshift runs it (pgUnitRefusal: PL/pgSQL procedures, SQL and
+//     plpythonu UDFs written in Redshift's grammar of the command; no DO,
+//     triggers or PL/pgSQL functions).
 func checkStatementUnit(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	u, ok := stmt.(*ast.UtilityStatement)
 	if !ok || u == nil || from == to || to == dGeneric {
@@ -42,9 +43,10 @@ func checkStatementUnit(stmt ast.Statement, from, to keywords.SQLDialect) error 
 	if e := checkPreparedStatement(u, from, to); e != nil {
 		return e
 	}
-	if !hazardKnown(to) && proceduralUnitRefused(u, from, to) {
-		return &UnsupportedConstructError{Construct: u.Kind + " (procedural body kept as written)", Pos: u.Pos, Target: to,
-			Hint: "rewrite the body in the target's procedural language"}
+	if !hazardKnown(to) {
+		if e := proceduralUnitError(u, from, to, u.Pos); e != nil {
+			return e
+		}
 	}
 	return nil
 }

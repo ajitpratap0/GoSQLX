@@ -55,7 +55,7 @@ package transpiler
 // written back as it was). A procedural unit kept as written (a routine,
 // trigger or block: Oracle :NEW.col, T-SQL @p) never reaches this stage with
 // a target of another procedural family: the procedural-body rule refuses it
-// first (proceduralUnitRefused), so its placeholders are not examined here.
+// first (proceduralUnitError), so its placeholders are not examined here.
 
 import (
 	"fmt"

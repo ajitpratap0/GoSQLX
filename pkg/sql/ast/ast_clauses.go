@@ -895,6 +895,9 @@ type TableOption struct {
 	ValueArgs []Expression
 	// Sub holds the entries of a TableOptionList option.
 	Sub []OptionParam
+	// Pos is the source position of the option's first word (zero when
+	// built by code).
+	Pos models.Location
 }
 
 func (t *TableOption) expressionNode()     {}

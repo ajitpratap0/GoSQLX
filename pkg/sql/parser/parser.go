@@ -183,7 +183,7 @@ func (p *Parser) Reset() {
 	p.resetDialectState()
 	p.dmlReturning = false
 	p.inConnectBy = false
-	p.inInsertValues = false
+	p.insertClause = insertClauseNone
 }
 
 // currentLocation returns the source location of the current token.
@@ -368,6 +368,15 @@ func (p *Parser) Dialect() string {
 	return p.dialect
 }
 
+// insertClauseKind is the INSERT clause the parser is in (Parser.insertClause).
+type insertClauseKind uint8
+
+const (
+	insertClauseNone insertClauseKind = iota
+	insertClauseValues
+	insertClauseOnDuplicate
+)
+
 // Parser is a recursive-descent SQL parser that converts a token stream into an
 // Abstract Syntax Tree (AST).
 //
@@ -426,9 +435,12 @@ type Parser struct {
 	// UPDATE ... FROM list, where an unquoted RETURNING starts the RETURNING
 	// clause and must not be taken as an implicit alias (#610).
 	dmlReturning bool
-	// inInsertValues is true while parsing the rows of INSERT ... VALUES,
-	// the one place ClickHouse accepts a map literal {'k': v}.
-	inInsertValues bool
+	// insertClause names the INSERT clause being parsed: the rows of
+	// INSERT ... VALUES, the one place ClickHouse accepts a map literal
+	// {'k': v}, or the assignments of ON DUPLICATE KEY UPDATE, where MySQL
+	// and MariaDB read (VALUES(col)) as the function naming the new row
+	// rather than as a table value constructor.
+	insertClause insertClauseKind
 	// inConnectBy is true while parsing a CONNECT BY condition, where PRIOR
 	// is a prefix operator binding to its operand (#783).
 	inConnectBy bool
@@ -1004,6 +1016,13 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 		// (SELECT 1) ORDER BY 1. Any other "(" keeps the generic error.
 		switch p.peekToken().Token.Type {
 		case models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen:
+		case models.TokenTypeValues:
+			// (VALUES (1), (2)): PostgreSQL 17, MariaDB 11 and MySQL 8.4
+			// (with ROW(...) rows) run a parenthesized table value
+			// constructor as a statement; SQLite and SQL Server reject it.
+			if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB) {
+				return nil, p.expectedError("statement")
+			}
 		default:
 			return nil, p.expectedError("statement")
 		}

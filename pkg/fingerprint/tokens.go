@@ -47,6 +47,9 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("fingerprint: tokenization failed: %w", err)
 	}
+	if opts.Mode == ModeFolded {
+		toks = foldBinds(toks, opts.Dialect)
+	}
 	b, ok := normalBuffers.Get().(*normalBuffer)
 	if !ok || b == nil {
 		b = &normalBuffer{}
@@ -61,7 +64,11 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	}
 	digest := sha256.Sum256(b.data)
 	var encoded [67]byte
-	copy(encoded[:], VersionPrefix)
+	if opts.Mode == ModeFolded {
+		copy(encoded[:], VersionFoldedPrefix)
+	} else {
+		copy(encoded[:], VersionPrefix)
+	}
 	hex.Encode(encoded[3:], digest[:])
 	return string(encoded[:]), nil
 }
@@ -209,6 +216,7 @@ func redactModifierPrefix(b []byte, start int) []byte {
 
 func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Options) []byte {
 	doubleQuotedStrings := opts.Dialect == keywords.DialectMySQL || opts.Dialect == keywords.DialectMariaDB || opts.Dialect == keywords.DialectBigQuery
+	fold := opts.Mode == ModeFolded
 	// Keep shallow queries on the stack; allocate only for deeper nesting.
 	var local [32]frame
 	stack := local[:]
@@ -260,6 +268,13 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 			unary = false
 			pendingInto = false
 			unaryColon = false
+			continue
+		}
+		// ModeFolded drops a sign before a numeric literal that is redacted,
+		// before any state sees it, so -1 normalizes exactly like 1. Numbers
+		// in a type modifier are kept, and so is their sign.
+		if fold && (typ == models.TokenTypeMinus || typ == models.TokenTypePlus) && foldSign(ts, i, prev.Token.Type) &&
+			!(depth > 0 && depth <= len(stack) && stack[depth-1].modifier) {
 			continue
 		}
 		if !statement {

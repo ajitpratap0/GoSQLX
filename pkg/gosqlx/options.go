@@ -69,6 +69,9 @@ type parseOptions struct {
 	// comments attaches the comments the tokenizer captured to the parsed
 	// AST (ast.AST.Comments), so FormatTree and FormatAST write them back.
 	comments bool
+
+	// fold selects fingerprint.ModeFolded in Normalize and Fingerprint.
+	fold bool
 }
 
 // defaultParseOptions returns the baseline configuration used when no options
@@ -219,5 +222,24 @@ func WithRecovery() Option {
 func WithComments() Option {
 	return func(o *parseOptions) {
 		o.comments = true
+	}
+}
+
+// WithFingerprintFolding makes Normalize and Fingerprint fold bind
+// parameters and signed numbers (fingerprint.ModeFolded): every parameter
+// style ($1, ?, :name, @p, %s, %(name)s, ...) becomes ?, and a sign written
+// directly before a numeric literal is dropped, so x = -1 groups with x = 1.
+// Fingerprints then carry the "v3:" prefix instead of "v2:". Other entry
+// points ignore this option. The default does not fold, so stored "v2:"
+// fingerprints stay valid.
+//
+// Example:
+//
+//	fp, err := gosqlx.Fingerprint("SELECT * FROM users WHERE id = $1",
+//	    gosqlx.WithFingerprintFolding())
+//	// fp equals the fingerprint of "SELECT * FROM users WHERE id = ?"
+func WithFingerprintFolding() Option {
+	return func(o *parseOptions) {
+		o.fold = true
 	}
 }

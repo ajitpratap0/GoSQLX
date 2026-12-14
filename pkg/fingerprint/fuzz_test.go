@@ -70,3 +70,57 @@ func FuzzNormalizeV2(f *testing.F) {
 		}
 	})
 }
+
+// FuzzNormalizeFolded checks ModeFolded: it fails exactly where the default
+// mode fails, its normal form is a fixed point, and the fingerprint is the
+// "v3:" hash of the normal form.
+func FuzzNormalizeFolded(f *testing.F) {
+	dialects := append([]keywords.SQLDialect{""}, keywords.AllDialects()...)
+	for _, sql := range []string{
+		"SELECT $1, ?, :name, @p, %s, %(name)s, ?1, :1 FROM t", "SELECT a FROM t WHERE x = -1 AND y IN (-1, +2)",
+		"SELECT a - -1, -a, a-1, x::numeric(5,-2) FROM t", "SELECT arr[:n], arr[1:2], v:field, a % s, a%s FROM t",
+		"SELECT * FROM t WHERE id = {id:UInt32}", `SELECT :"Bind" FROM dual`, "SET @'x' = - 1; CREATE USER 'a'@'b'",
+		"SELECT $1 FROM @stage WHERE x = $var", "SELECT a FROM t ORDER BY -1 LIMIT %s OFFSET :off", "SELECT - - 1, : x",
+		// Fuzz regressions: a quoted bind name after a value (Oracle and
+		// SQLite read the emitted :A as a bind), a bind after a dropped empty
+		// statement, a ClickHouse brace with an empty type, and a bind after
+		// a dropped ASC.
+		`0:"A"0`, ";:A", "{A:}", "{ A : }", "AsC:A",
+	} {
+		for i := range dialects {
+			f.Add(sql, uint8(i))
+		}
+	}
+	f.Fuzz(func(t *testing.T, sql string, dialectIndex uint8) {
+		d := dialects[int(dialectIndex)%len(dialects)]
+		opts := fingerprint.Options{Mode: fingerprint.ModeFolded, Dialect: d}
+		norm, err := fingerprint.NormalizeWithOptions(sql, opts)
+		base, baseErr := fingerprint.NormalizeWithOptions(sql, fingerprint.Options{Dialect: d})
+		if (err == nil) != (baseErr == nil) {
+			t.Fatalf("folded error %v, default error %v", err, baseErr)
+		}
+		if err != nil {
+			return
+		}
+		// Folding is checked where the default normal form is a fixed point;
+		// FuzzNormalizeV2 owns the other inputs.
+		if again, err := fingerprint.NormalizeWithOptions(base, fingerprint.Options{Dialect: d}); err != nil || again != base {
+			return
+		}
+		again, err := fingerprint.NormalizeWithOptions(norm, opts)
+		if err != nil {
+			t.Fatalf("normal form %q cannot tokenize: %v", norm, err)
+		}
+		if norm != again {
+			t.Fatalf("not idempotent: %q -> %q", norm, again)
+		}
+		got, err := fingerprint.FingerprintWithOptions(sql, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(norm))
+		if want := "v3:" + hex.EncodeToString(sum[:]); got != want {
+			t.Fatalf("fingerprint = %q, want %q", got, want)
+		}
+	})
+}

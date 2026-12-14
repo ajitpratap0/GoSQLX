@@ -37,6 +37,23 @@
 // dialects are supported in both modes, but legacy dialect-specific values have
 // no v1.17 compatibility guarantee.
 //
+// ModeFolded is an opt-in variant of ModeTokens with "v3:" fingerprints
+// (VersionFolded). It folds every bind-parameter style to ?: ?, ?N, $N,
+// :N, :name, :"name", @name, %s, %(name)s (also psycopg %b and %t) and
+// ClickHouse {name:Type}, and MySQL @'name' user variables. A sign written
+// directly before a numeric literal is dropped, so x = -1 and x = 1 match,
+// while -a, -(1), -? and a - 1 versus a + 1 stay distinct. Forms that only
+// look like binds keep their ModeTokens spelling: Snowflake @stage, $1
+// stage columns and $var session variables, $name outside SQLite, name
+// parts such as t.$1 and the Oracle trigger records :NEW.x and :OLD.x,
+// array slices such as a[:n], col:field paths, a % s, account names such as
+// 'app'@'host', database links such as t@link, and procedure argument names
+// (EXEC p @id = 1). SQL Server parameters and local variables cannot be
+// told apart, so other @name variables, including DECLARE @x, fold too. A
+// statement with none of these has the ModeTokens normal form. Repeated
+// IN-list elements and VALUES rows collapse as in ModeTokens, so
+// IN ($1, $2, $3) normalizes to IN (?).
+//
 // Grouping can split queries that legacy treats as equivalent when its formatter
 // upper-cases bare identifier tokens in contextual grammar positions. For
 // example, SHOW server_version and SHOW SERVER_VERSION have different version-2

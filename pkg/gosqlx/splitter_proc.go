@@ -57,9 +57,13 @@ const (
 // declaration sections that are still waiting for their BEGIN.
 type procState struct {
 	on, tsql, oracle bool
-	depth            int
-	declMask         uint64
-	hashComments     bool
+	// topDeclare is MariaDB: a top-level DECLARE opens the declaration
+	// section of an sql_mode=ORACLE anonymous block (see the parser's
+	// blockScan.topDeclare).
+	topDeclare   bool
+	depth        int
+	declMask     uint64
+	hashComments bool
 	// stmtStart is true while the next word begins a statement (after ';',
 	// BEGIN, THEN, ELSE, LOOP, a label, …). IF/WHILE/FOR/REPEAT only open a
 	// block there, which keeps "DROP TABLE IF EXISTS" and IF() calls out.
@@ -85,12 +89,13 @@ func (s *procState) init(p dialectProfile) {
 	s.hashComments = p.hashComments
 	s.tsql = p.tsql
 	s.oracle = p.oracle
+	s.topDeclare = p.topDeclare
 	s.stmtStart = true
 }
 
 // reset discards any open block (a batch separator ends them all).
 func (s *procState) reset() {
-	*s = procState{on: s.on, tsql: s.tsql, oracle: s.oracle, stmtStart: true, hashComments: s.hashComments}
+	*s = procState{on: s.on, tsql: s.tsql, oracle: s.oracle, topDeclare: s.topDeclare, stmtStart: true, hashComments: s.hashComments}
 }
 
 func (s *procState) semicolon() {
@@ -196,6 +201,20 @@ func (s *procState) word(src string, i, j int) int {
 		}
 		s.push(false)
 		s.stmtStart = true
+		// BEGIN [NOT] ATOMIC: the block's first statement follows ATOMIC.
+		// T-SQL (BEGIN ATOMIC WITH (...)) and PL/SQL keep their own
+		// boundaries.
+		if s.tsql || s.oracle {
+			return j
+		}
+		var b [12]byte
+		w, _, end := peekWordWithHash(src, j, s.hashComments)
+		if string(foldWord(&b, w)) == "not" {
+			w, _, end = peekWordWithHash(src, end, s.hashComments)
+		}
+		if string(foldWord(&b, w)) == "atomic" {
+			return end
+		}
 
 	case kwEnd:
 		s.pop()
@@ -250,7 +269,7 @@ func (s *procState) word(src string, i, j int) int {
 		s.stmtStart = true
 
 	case kwDeclare:
-		if s.oracle && (was || s.trigHdr) {
+		if (s.oracle || s.topDeclare) && s.trigHdr || s.oracle && was || s.topDeclare && was && s.depth == 0 {
 			s.routineHdr = false
 			s.createN = 0
 			s.trigHdr = false
@@ -259,12 +278,12 @@ func (s *procState) word(src string, i, j int) int {
 		}
 
 	case kwCreate:
-		if s.oracle && was && s.depth == 0 {
+		if (s.oracle || s.topDeclare) && was && s.depth == 0 {
 			s.createN = 1
 		}
 
 	case kwTrigger:
-		if s.oracle && s.createN > 0 {
+		if (s.oracle || s.topDeclare) && s.createN > 0 {
 			s.trigHdr = true
 		}
 		s.createN = 0

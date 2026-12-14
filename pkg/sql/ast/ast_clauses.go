@@ -752,6 +752,11 @@ type TableConstraint struct {
 	// be kept (see NameQuote).
 	LikeTableQuote NameQuote
 	LikeOptions    []string
+	// BeforeColumn places a LIKE element among the column definitions of
+	// CREATE TABLE: k > 0 writes it just before Columns[k-1], so
+	// (LIKE src, extra INT) keeps the source's columns first; 0 (or a
+	// value past the last column) writes it after the columns.
+	BeforeColumn int
 	// NameQuote records the delimiters of Name, and ColumnQuotes those of
 	// each Columns entry by index (nil when none keeps delimiters); see
 	// NameQuote.
@@ -767,6 +772,12 @@ type TableConstraint struct {
 	// constraint (Type DEFAULT).
 	Exclude    *ExcludeConstraint
 	DefaultFor *DefaultForConstraint
+}
+
+// PrecedesColumn reports whether the constraint is written before one of
+// the n column definitions of its CREATE TABLE (see BeforeColumn).
+func (t *TableConstraint) PrecedesColumn(n int) bool {
+	return t.BeforeColumn > 0 && t.BeforeColumn <= n
 }
 
 func (t *TableConstraint) expressionNode()     {}

@@ -114,6 +114,16 @@ END`
 			[]string{"CREATE PROCEDURE p() BEGIN SELECT IF(a, 1, 2) FROM t; SELECT 2; END", " SELECT 3"}},
 		{"mariadb begin not atomic", "BEGIN NOT ATOMIC SELECT 1; SELECT 2; END; SELECT 3", "mariadb",
 			[]string{"BEGIN NOT ATOMIC SELECT 1; SELECT 2; END", " SELECT 3"}},
+		{"mariadb begin not atomic with if", "BEGIN NOT ATOMIC IF 1 THEN SELECT 1; END IF; END; SELECT 3", "mariadb",
+			[]string{"BEGIN NOT ATOMIC IF 1 THEN SELECT 1; END IF; END", " SELECT 3"}},
+		{"mariadb procedure begin not atomic", "CREATE PROCEDURE p() BEGIN NOT ATOMIC IF 1 THEN SELECT 1; END IF; END; SELECT 3", "mariadb",
+			[]string{"CREATE PROCEDURE p() BEGIN NOT ATOMIC IF 1 THEN SELECT 1; END IF; END", " SELECT 3"}},
+		{"mariadb oracle-mode declare block", "DECLARE x NUMBER := 1; BEGIN x := x + 1; SELECT x FROM dual; END; SELECT 3", "mariadb",
+			[]string{"DECLARE x NUMBER := 1; BEGIN x := x + 1; SELECT x FROM dual; END", " SELECT 3"}},
+		{"mariadb oracle-mode trigger with declare", "CREATE OR REPLACE TRIGGER trg AFTER UPDATE ON o FOR EACH ROW DECLARE v VARCHAR2(30) := 'x'; BEGIN INSERT INTO a VALUES (:NEW.id, v); END; SELECT 3", "mariadb",
+			[]string{"CREATE OR REPLACE TRIGGER trg AFTER UPDATE ON o FOR EACH ROW DECLARE v VARCHAR2(30) := 'x'; BEGIN INSERT INTO a VALUES (:NEW.id, v); END", " SELECT 3"}},
+		{"mysql alter event with definer", "ALTER DEFINER = CURRENT_USER EVENT e DO BEGIN SELECT 1; SELECT 2; END; SELECT 3", "mysql",
+			[]string{"ALTER DEFINER = CURRENT_USER EVENT e DO BEGIN SELECT 1; SELECT 2; END", " SELECT 3"}},
 
 		// --- Generic PL-style bodies ---
 		{"for loop", "CREATE PROCEDURE p() BEGIN FOR r IN 1..3 LOOP INSERT INTO t VALUES (r); END LOOP; END; SELECT 1", "",
@@ -208,6 +218,19 @@ func TestCommentsOnly(t *testing.T) {
 	} {
 		if got := commentsOnly(in); got != want {
 			t.Errorf("commentsOnly(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+// TestSplitStatements_MariaDBDeclareWithoutBlock checks that a top-level
+// DECLARE section only holds the statement open until its BEGIN ... END: a
+// DECLARE with no block after it still ends at its semicolon.
+func TestSplitStatements_MariaDBDeclareWithoutBlock(t *testing.T) {
+	for _, d := range []string{"mariadb", "mysql"} {
+		got := SplitStatements("DECLARE x INT; SELECT 3", d)
+		want := []string{"DECLARE x INT", " SELECT 3"}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %q, want %q", d, got, want)
 		}
 	}
 }

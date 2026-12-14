@@ -368,6 +368,12 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 						workQueue = append(workQueue, t)
 					}
 				}
+				if e.Extras.Having != nil {
+					workQueue = append(workQueue, e.Extras.Having)
+				}
+				if e.Extras.Limit != nil {
+					workQueue = append(workQueue, e.Extras.Limit)
+				}
 			}
 			if mode == releaseAll {
 				// Keep Arguments/Parameters capacity; OrderBy, WithinGroup and
@@ -509,6 +515,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 		case *CastExpression:
 			if e.Expr != nil {
 				workQueue = append(workQueue, e.Expr)
+			}
+			if e.Format != nil {
+				workQueue = append(workQueue, e.Format)
 			}
 			if mode == releaseAll {
 				*e = CastExpression{}
@@ -731,6 +740,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			if e.Ilike != nil {
 				workQueue = append(workQueue, e.Ilike)
 			}
+			if e.ExceptPattern != nil {
+				workQueue = append(workQueue, e.ExceptPattern)
+			}
 			for _, r := range e.Replace {
 				if r != nil {
 					workQueue = append(workQueue, r)
@@ -741,7 +753,7 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 					workQueue = append(workQueue, a)
 				}
 			}
-			e.Star, e.Ilike = nil, nil
+			e.Star, e.Ilike, e.ExceptPattern = nil, nil, nil
 			clear(e.Replace)
 			e.Replace = e.Replace[:0]
 			clear(e.Apply)

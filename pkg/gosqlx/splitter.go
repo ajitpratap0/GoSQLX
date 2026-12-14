@@ -151,11 +151,14 @@ type dialectProfile struct {
 	dashNeedsSpace bool
 
 	// Procedural-script features (see splitter_proc.go).
-	tsql      bool // GO batches; IF/WHILE/LOOP are not delimited by END IF etc.
-	oracle    bool // DECLARE / IS|AS sections; "/" line terminator
-	delimiter bool // MySQL client DELIMITER directive
-	noBlocks  bool // disable BEGIN…END tracking (unbalanced-script fallback)
-	noParens  bool // ignore parentheses during the unbalanced-script fallback
+	tsql   bool // GO batches; IF/WHILE/LOOP are not delimited by END IF etc.
+	oracle bool // DECLARE / IS|AS sections; "/" line terminator
+	// topDeclare: a top-level DECLARE opens an anonymous block (MariaDB
+	// sql_mode=ORACLE).
+	topDeclare bool
+	delimiter  bool // MySQL client DELIMITER directive
+	noBlocks   bool // disable BEGIN…END tracking (unbalanced-script fallback)
+	noParens   bool // ignore parentheses during the unbalanced-script fallback
 }
 
 // profileForDialect returns the feature flags for the named dialect. The
@@ -173,8 +176,10 @@ func profileForDialect(dialect string) dialectProfile {
 		// Snowflake JavaScript/SQL procedure bodies and Redshift stored
 		// procedure bodies are delimited by $$ ... $$.
 		return dialectProfile{supportsDollarQuoting: true, bareDollarOnly: true}
-	case sqldialect.MySQL, sqldialect.MariaDB:
+	case sqldialect.MySQL:
 		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true, dashNeedsSpace: true}
+	case sqldialect.MariaDB:
+		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true, dashNeedsSpace: true, topDeclare: true}
 	case sqldialect.ClickHouse:
 		return dialectProfile{supportsBackticks: true}
 	case sqldialect.SQLServer:

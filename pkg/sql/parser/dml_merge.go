@@ -292,7 +292,11 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 		}
 
 		// Parse VALUES or DEFAULT VALUES
-		if p.isType(models.TokenTypeDefault) {
+		if p.dialectTyped == dialect.BigQuery && len(action.Columns) == 0 && p.isUnquotedWord("ROW") {
+			// BigQuery INSERT ROW: every column of the source row.
+			p.advance() // Consume ROW
+			action.InsertRow = true
+		} else if p.isType(models.TokenTypeDefault) {
 			p.advance() // Consume DEFAULT
 			if !p.isType(models.TokenTypeValues) {
 				return nil, p.expectedError("VALUES after DEFAULT")

@@ -56,10 +56,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.EnsureExtras().Top = top
 	}
 
-	// Parse INTO. SQL Server, MySQL and MariaDB make it optional.
+	// Parse INTO. SQL Server, MySQL, MariaDB and BigQuery make it optional.
 	if p.isType(models.TokenTypeInto) {
 		p.advance() // Consume INTO
-	} else if p.dialect != string(keywords.DialectSQLServer) && !p.isMySQLFamily() {
+	} else if p.dialect != string(keywords.DialectSQLServer) && !p.isMySQLFamily() && p.dialect != string(keywords.DialectBigQuery) {
 		return nil, p.expectedError("INTO")
 	}
 

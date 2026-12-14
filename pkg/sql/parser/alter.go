@@ -55,6 +55,9 @@ func (p *Parser) parseAlterStatement() (ast.Statement, error) {
 		if word, ok := p.alterObjectWord(); ok {
 			return p.parseAlterVerbatim(word)
 		}
+		if word := p.alterOptionObjectWord(); word != "" {
+			return p.parseAlterVerbatim(word)
+		}
 		return nil, p.expectedError("TABLE, ROLE, POLICY, or CONNECTOR")
 	}
 	if len(modifiers) > 0 && typ != ast.AlterTypeTable {
@@ -70,6 +73,53 @@ func (p *Parser) parseAlterStatement() (ast.Statement, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// alterOptionObjectWord looks past the MySQL / MariaDB options written
+// between ALTER and the object kind (ALTER DEFINER = user EVENT e ..., ALTER
+// ALGORITHM = MERGE SQL SECURITY INVOKER VIEW v ...) and returns VIEW or
+// EVENT, or "" when the current token starts no such options. The position
+// is unchanged.
+func (p *Parser) alterOptionObjectWord() string {
+	if !p.alterDialect(dialectMySQLFamily) {
+		return ""
+	}
+	// options: any option was written; viewOnly: ALGORITHM or SQL SECURITY
+	// was, which only ALTER VIEW takes (ALTER EVENT takes DEFINER alone).
+	options, viewOnly := false, false
+	for i := 0; i < 24; i++ {
+		switch w := p.wordAt(i); w {
+		case "DEFINER", "ALGORITHM":
+			viewOnly = viewOnly || w == "ALGORITHM"
+			// DEFINER = user / ALGORITHM = kind: skip to the next word that
+			// can follow the value.
+			j := i + 1
+			for ; j < i+8 && !isCreateOptionFollower(p.wordAt(j)); j++ {
+				if p.tokenAt(j).Token.Type == models.TokenTypeEOF {
+					return ""
+				}
+			}
+			if j == i+8 {
+				return ""
+			}
+			options = true
+			i = j - 1
+		case "SQL":
+			if p.wordAt(i+1) != "SECURITY" {
+				return ""
+			}
+			options, viewOnly = true, true
+			i += 2
+		case "VIEW", "EVENT":
+			if !options || w == "EVENT" && viewOnly {
+				return ""
+			}
+			return w
+		default:
+			return ""
+		}
+	}
+	return ""
 }
 
 // alterModifierFollows reports whether the token at index i is TABLE or

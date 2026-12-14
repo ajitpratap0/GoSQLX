@@ -22,6 +22,8 @@ package ast
 import (
 	"bytes"
 	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
 // GroupByModifiers are the GROUP BY modifiers that are not grouping
@@ -67,6 +69,48 @@ type SelectExtras struct {
 	OutputFormat    string             // ClickHouse FORMAT name
 	RowsExamined    Expression         // MariaDB LIMIT ... ROWS EXAMINED n
 	Procedure       *FunctionCall      // MySQL / MariaDB PROCEDURE ANALYSE(...)
+	Model           *ModelClause       // Oracle MODEL clause
+	// SelectAs is the BigQuery SELECT AS STRUCT / SELECT AS VALUE result
+	// shape: "STRUCT", "VALUE" or "". Other values are not written.
+	SelectAs string
+}
+
+// SelectAsText returns "AS STRUCT" or "AS VALUE" for a SelectExtras.SelectAs
+// value (any case) and "" otherwise.
+func SelectAsText(v string) string {
+	switch {
+	case strings.EqualFold(v, "STRUCT"):
+		return "AS STRUCT"
+	case strings.EqualFold(v, "VALUE"):
+		return "AS VALUE"
+	}
+	return ""
+}
+
+// ModelClause is the Oracle MODEL clause of a query, written after GROUP BY /
+// HAVING and the hierarchical clauses:
+//
+//	MODEL [IGNORE NAV | KEEP NAV] [UNIQUE DIMENSION | UNIQUE SINGLE REFERENCE]
+//	  [RETURN {UPDATED | ALL} ROWS] [REFERENCE name ON (query) ...]
+//	  [MAIN name] [PARTITION BY (...)] DIMENSION BY (...) MEASURES (...)
+//	  [RULES [UPDATE | UPSERT [ALL]] [AUTOMATIC | SEQUENTIAL ORDER]
+//	  [ITERATE (n) [UNTIL (cond)]]] (rule, ...)
+//
+// Its spreadsheet rules (cell references s[2001], FOR loops, CV()) exist in
+// Oracle only, so the clause is kept as written: Text is everything after the
+// MODEL keyword, re-rendered from the tokens. Transpiling to another dialect
+// refuses it.
+type ModelClause struct {
+	Text string
+	Pos  models.Location
+}
+
+// SQL returns "MODEL " followed by the clause text.
+func (m *ModelClause) SQL() string {
+	if m == nil || m.Text == "" {
+		return ""
+	}
+	return "MODEL " + m.Text
 }
 
 // EnsureExtras returns s.Extras, allocating it first when it is nil. Use it

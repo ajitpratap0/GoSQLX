@@ -323,6 +323,18 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 	op.ColumnDef = def
 	for p.dialect == string(keywords.DialectSQLServer) && p.isType(models.TokenTypeComma) && !p.alterActionStartsAt(p.currentPos+1) {
 		p.advance()
+		if p.isTokenMatch("PERIOD") && p.peekValueIs(1, "FOR") {
+			// SQL Server temporal table: the ADD list ends with the
+			// PERIOD FOR SYSTEM_TIME (start, end) of its period columns.
+			periodPos := p.currentLocation()
+			pd, err := p.parsePeriodDefinition()
+			if err != nil {
+				return err
+			}
+			pd.Pos = periodPos
+			op.Period = pd
+			break
+		}
 		more, err := p.parseColumnDef()
 		if err != nil {
 			return err

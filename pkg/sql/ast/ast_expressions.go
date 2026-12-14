@@ -741,6 +741,9 @@ type CastExpression struct {
 	// cast: Type holds the member name with its arguments, written back
 	// verbatim after "::".
 	StaticMember bool
+	// Format is the BigQuery format string of CAST(expr AS type FORMAT fmt),
+	// nil when absent.
+	Format Expression
 }
 
 func (c *CastExpression) expressionNode() {}
@@ -756,6 +759,9 @@ func (c CastExpression) TokenLiteral() string {
 func (c CastExpression) Children() []Node {
 	if c.Expr == nil {
 		return nil
+	}
+	if c.Format != nil {
+		return []Node{c.Expr, c.Format}
 	}
 	return []Node{c.Expr}
 }

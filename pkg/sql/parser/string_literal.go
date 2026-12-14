@@ -123,17 +123,64 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 			return nil, false
 		}
 		next := p.peekToken()
-		if next.Token.Type != models.TokenTypeSingleQuotedString || next.Start != p.currentToken.End && !isCharsetName(tok.Value[1:]) {
+		if next.Token.Type != models.TokenTypeSingleQuotedString {
+			return p.parseIntroducedHexLiteral()
+		}
+		if next.Start != p.currentToken.End && !isCharsetName(tok.Value[1:]) {
 			return nil, false
 		}
+		first := p.currentPos + 1
 		p.advance() // charset name
 		str := p.currentToken.Token.Value
 		p.advance() // string
-		lit := p.newStringLiteral(str)
+		if p.concatsAdjacentStrings() && (p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)) {
+			// _binary 'a' 'b' introduces the concatenation 'ab'.
+			var sb strings.Builder
+			sb.WriteString(str)
+			for p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString) {
+				sb.WriteString(p.currentToken.Token.Value)
+				p.advance()
+			}
+			str = sb.String()
+		}
+		lit := p.newStringLiteralFrom(str, first)
 		lit.EnsureExtras().Prefix = tok.Value
 		return lit, true
 	}
 	return nil, false
+}
+
+// parseIntroducedHexLiteral parses a MySQL / MariaDB character-set
+// introducer before a hexadecimal or bit value: _latin1 X'41', _binary 0x41,
+// _binary b'1', _binary 0b101. The current token is the introducer; ok is
+// false, with nothing consumed, when no such literal follows. The name must be
+// a character set: both engines reject any other.
+func (p *Parser) parseIntroducedHexLiteral() (expr ast.Expression, ok bool) {
+	name := p.currentToken.Token.Value
+	next := p.peekToken().Token
+	switch next.Type {
+	case models.TokenTypeHexStringLiteral, models.TokenTypeByteStringLiteral:
+	case models.TokenTypeNumber:
+		if len(next.Value) < 3 || next.Value[0] != '0' || next.Value[1]|0x20 != 'x' && next.Value[1] != 'b' {
+			return nil, false
+		}
+	default:
+		return nil, false
+	}
+	if !isCharsetName(name[1:]) {
+		return nil, false
+	}
+	p.advance() // charset name
+	var lit *ast.LiteralValue
+	if next.Type == models.TokenTypeNumber {
+		p.advance()
+		lit = &ast.LiteralValue{Value: next.Value, Type: numericLiteralType(next.Value)}
+	} else {
+		e, _ := p.parsePrefixedStringLiteral()
+		lit, _ = e.(*ast.LiteralValue)
+	}
+	lit.EnsureExtras().Charset = name
+	return lit, true
 }
 
 // charsetNames holds the lower-case names of the MySQL and MariaDB character

@@ -68,6 +68,26 @@ func (l *LiteralValue) safeStringPrefix() string {
 	return l.extrasRO().Prefix
 }
 
+// safeCharset returns the literal's character-set introducer (see
+// LiteralExtras.Charset), or "" when there is none or it is not an
+// underscore followed by letters, digits and underscores.
+func (l *LiteralValue) safeCharset() string {
+	if l.extras == nil {
+		return ""
+	}
+	cs := l.extras.Charset
+	if len(cs) < 2 || cs[0] != '_' {
+		return ""
+	}
+	for i := 1; i < len(cs); i++ {
+		c := cs[i]
+		if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+			return ""
+		}
+	}
+	return cs
+}
+
 // stringSQL renders a STRING literal.
 func (l *LiteralValue) stringSQL() string {
 	text := literalText(l.Value)

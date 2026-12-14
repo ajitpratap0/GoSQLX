@@ -89,6 +89,15 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		}
 	}
 
+	// BigQuery SELECT [DISTINCT] AS STRUCT / AS VALUE.
+	var selectAs string
+	if p.dialectTyped == dialect.BigQuery && p.isType(models.TokenTypeAs) &&
+		(p.peekValueIs(1, "STRUCT") || p.peekValueIs(1, "VALUE")) {
+		p.advance() // AS
+		selectAs = strings.ToUpper(p.currentToken.Token.Value)
+		p.advance()
+	}
+
 	// Column list
 	// The list is collected on the scratch stack and moved into the statement's
 	// own allocation at once, which also holds the single table reference of
@@ -125,8 +134,8 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	selectStmt.From = tables
 	selectStmt.Joins = joins
 	selectStmt.TableName = tableName
-	if len(selectModifiers) > 0 || into != nil {
-		selectStmt.Extras = &ast.SelectExtras{SelectModifiers: selectModifiers, Into: into}
+	if len(selectModifiers) > 0 || into != nil || selectAs != "" {
+		selectStmt.Extras = &ast.SelectExtras{SelectModifiers: selectModifiers, Into: into, SelectAs: selectAs}
 	}
 	// The SAMPLE of a lone FROM table is the statement's SAMPLE clause.
 	if len(tables) == 1 && len(joins) == 0 && tables[0].Modifiers != nil && tables[0].Modifiers.Sample != nil {
@@ -265,6 +274,15 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 				selectStmt.StartWith = startExpr
 			}
 		}
+	}
+
+	// Oracle MODEL clause.
+	if p.isModelClauseStart() {
+		model, err := p.parseModelClause()
+		if err != nil {
+			return nil, err
+		}
+		selectStmt.EnsureExtras().Model = model
 	}
 
 	// SQL:2003 WINDOW clause: WINDOW w AS (spec), w2 AS (spec2), ...

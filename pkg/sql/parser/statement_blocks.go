@@ -29,8 +29,13 @@ import "github.com/ajitpratap0/GoSQLX/pkg/models"
 // sections still waiting for their BEGIN.
 type blockScan struct {
 	tsql, oracle bool
-	depth        int
-	declMask     uint64
+	// topDeclare is MariaDB: a DECLARE that starts a top-level statement
+	// opens the declaration section of an sql_mode=ORACLE anonymous block
+	// (DECLARE ... BEGIN ... END). Inside a block DECLARE stays a local
+	// declaration.
+	topDeclare bool
+	depth      int
+	declMask   uint64
 	// stmtStart is true while the next word begins a statement (after ';',
 	// BEGIN, THEN, ELSE, LOOP, a label, ...). IF / WHILE / FOR / REPEAT only
 	// open a block there, which keeps "DROP TABLE IF EXISTS" and IF() out.
@@ -53,7 +58,7 @@ type blockScan struct {
 }
 
 func (p *Parser) newBlockScan() blockScan {
-	return blockScan{tsql: p.IsSQLServer(), oracle: p.IsOracle(), stmtStart: true}
+	return blockScan{tsql: p.IsSQLServer(), oracle: p.IsOracle(), topDeclare: p.isMariaDB(), stmtStart: true}
 }
 
 func (s *blockScan) push(decl bool) {
@@ -156,6 +161,19 @@ func (s *blockScan) token(p *Parser, i int) int {
 		}
 		s.push(false)
 		s.stmtStart = true
+		// BEGIN [NOT] ATOMIC: the block's first statement follows ATOMIC.
+		// T-SQL (BEGIN ATOMIC WITH (...)) and PL/SQL keep their own
+		// boundaries.
+		if s.tsql || s.oracle {
+			return i
+		}
+		j := i + 1
+		if p.utilityWord(j) == "NOT" {
+			j++
+		}
+		if p.utilityWord(j) == "ATOMIC" {
+			return j
+		}
 	case "END":
 		s.pop()
 		switch p.utilityWord(i + 1) {
@@ -204,7 +222,7 @@ func (s *blockScan) token(p *Parser, i int) int {
 			s.closed = false
 		}
 	case "DECLARE":
-		if s.oracle && (was || s.trigHdr) {
+		if (s.oracle || s.topDeclare) && s.trigHdr || s.oracle && was || s.topDeclare && was && s.depth == 0 {
 			s.routineHdr = false
 			s.createN = 0
 			s.trigHdr = false
@@ -212,11 +230,11 @@ func (s *blockScan) token(p *Parser, i int) int {
 			s.stmtStart = true
 		}
 	case "CREATE":
-		if s.oracle && was && s.depth == 0 {
+		if (s.oracle || s.topDeclare) && was && s.depth == 0 {
 			s.createN = 1
 		}
 	case "TRIGGER":
-		if s.oracle && s.createN > 0 {
+		if (s.oracle || s.topDeclare) && s.createN > 0 {
 			s.trigHdr = true
 		}
 		s.createN = 0

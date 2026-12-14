@@ -1,0 +1,6 @@
+- ClickHouse: `SELECT t.* LIKE 'ab%' FROM t` now reads `LIKE 'ab%'` as a column matcher on `t.*`, as ClickHouse does, instead of a comparison `t.* LIKE 'ab%'`. Other dialects are unchanged.
+- MySQL and MariaDB: an introducer followed by adjacent strings (`_binary 'a' 'b'`) is now one literal `'ab'` with the introducer, instead of the introduced `'a'` followed by `'b'`.
+- Generic dialect: a column without a type written `b AS (expr)` is now a virtual column, as in Oracle, and `DEFAULT ON NULL` is accepted.
+- MariaDB: `SplitStatements` keeps a top-level `DECLARE ...; BEGIN ... END` (and a trigger body that starts with `DECLARE`) as one statement. A `DECLARE` with no `BEGIN ... END` after it still ends at its semicolon. `BEGIN TRANSACTION` and `BEGIN TRY` are still errors, now reported at `BEGIN`.
+- BigQuery: a dashed table path is written back with the first part delimited (`my-project.d.t` formats as `` `my-project`.d.t ``), which BigQuery reads as the same name.
+- Not supported: MariaDB `sql_mode=ORACLE` routine headers (`CREATE FUNCTION f RETURN type AS ...`, `CREATE PACKAGE`) and `<<label>>` labels.

@@ -139,7 +139,7 @@ func TestDDLDialectGates(t *testing.T) {
 		{"CREATE TABLE t (a INT REFERENCES p(a) MATCH SIMPLE)", "...........", "1111..11..."},
 		{"CREATE TABLE t (a INT, FOREIGN KEY (a) REFERENCES p(a) MATCH FULL)", "...........", "1111..11..."},
 		{"CREATE TABLE t (a INT, FOREIGN KEY (a) REFERENCES p(a) MATCH PARTIAL ON DELETE CASCADE)", "...........", "1111..11..."},
-		{"CREATE TABLE t (a INT DEFAULT ON NULL 0)", "...........", ".....1....."},
+		{"CREATE TABLE t (a INT DEFAULT ON NULL 0)", "...........", "1....1....."},
 		{"CREATE TABLE t (a INT, s DATETIME2, e DATETIME2, PERIOD FOR SYSTEM_TIME (s, e))", "...1.......", "...11......"},
 		{"CREATE TABLE t (a INT, EXCLUDE USING gist (a WITH =))", "...........", ".1........."},
 		{"CREATE TABLE t (a INT PRIMARY KEY ASC)", "...........", "......1...."},

@@ -1,0 +1,2 @@
+- MariaDB: `BEGIN NOT ATOMIC IF ... END IF; END` no longer breaks at the inner `END IF`; the parser and `SplitStatements` agree on where it ends.
+- Oracle: a column without a type cannot be `PERSISTED` or `STORED`; `CREATE TABLE t (b AS (a * 2) PERSISTED)` is rejected under `oracle`, and transpiling the SQL Server form to Oracle is refused instead of emitting it.

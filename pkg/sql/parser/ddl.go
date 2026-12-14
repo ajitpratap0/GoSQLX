@@ -358,6 +358,7 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 
 	// Parse column definitions and constraints
 	likeSeen := false
+	var pendingLike []int // LIKE elements not yet followed by a column
 	for {
 		// MariaDB: PERIOD FOR name (start_col, end_col) — application-time or system-time period
 		if (p.isMariaDB() || p.dialectTyped == dialect.SQLServer) && p.isTokenMatch("PERIOD") {
@@ -374,14 +375,23 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			if err := p.parseTableConstraintInto(&constraint, true); err != nil {
 				return err
 			}
-			likeSeen = likeSeen || constraint.Type == "LIKE"
+			if constraint.Type == "LIKE" {
+				likeSeen = true
+				pendingLike = append(pendingLike, len(stmt.Constraints))
+			}
 			stmt.Constraints = append(stmt.Constraints, constraint)
 		} else {
-			// The constraint list is rendered after the columns, which
-			// would move the columns before a LIKE source's own.
-			if likeSeen {
+			// PostgreSQL and Redshift accept column definitions after a
+			// LIKE element; the element keeps its place (BeforeColumn) so
+			// the source's columns stay first. MySQL and MariaDB allow LIKE
+			// only as the sole element.
+			if likeSeen && !p.dialectAllows(dialect.PostgreSQL, dialect.Redshift, dialect.Generic) {
 				return p.expectedError("no column definition after LIKE source_table")
 			}
+			for _, j := range pendingLike {
+				stmt.Constraints[j].BeforeColumn = len(stmt.Columns) + 1
+			}
+			pendingLike = pendingLike[:0]
 			// Parse column definition into a local value (no heap
 			// object per column); the list keeps a copy.
 			var colDef ast.ColumnDef

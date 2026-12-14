@@ -578,7 +578,7 @@ named dialect.
 | **`nq'[..]'`, `:"quoted bind"`** | Oracle | ✅ Full | National alternative-quote literal and quoted bind names. A `:"x"` that touches the name before it (`src:"a b"`) is path access, not a bind |
 | **`N'..'`, `X'..'`, `B'..'`** | generic, and the dialects that already took them | ✅ Full | National, hexadecimal and bit-string literals; the generic dialect now accepts them and keeps the prefix when formatting |
 | **`#` operator** | generic, PostgreSQL | ✅ Full | Written back by format; MySQL and MariaDB read `#` as a line comment |
-| **MySQL charset introducers** | MySQL, MariaDB | ✅ Full | `_binary 'x'` and `_utf8mb4 'x' COLLATE utf8mb4_bin`, with or without a space after the introducer. The name must be a real character set (`_col 'x'` is not one) |
+| **MySQL charset introducers** | MySQL, MariaDB | ✅ Full | `_binary 'x'`, `_utf8mb4 'x' COLLATE utf8mb4_bin`, and before hex and bit literals (`_binary 0x41`, `_latin1 X'41'`, `_binary b'1'`), with or without a space after the introducer. Adjacent strings after an introducer join into one literal (`_binary 'a' 'b'`). The name must be a real character set (`_col 'x'` is not one); `N'..'` and numbers take no introducer |
 | **Quoted and dotted user variables** | MySQL, MariaDB | ✅ Full | `@`my var``, `@'name'`, `@"name"` and `@a.b`; an account name such as `'app'@'localhost'` is not a variable |
 
 #### Comments by dialect
@@ -824,7 +824,7 @@ GoSQLX provides a first-class dialect mode engine that threads the SQL dialect t
 | **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 on the project's QA corpus (project metric, not real-world coverage; was 69/83 in v1.14.0) |
 | **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, FOR PORTION OF, WITH SYSTEM VERSIONING, PERIOD FOR; Oracle-style CONNECT BY is accepted although MariaDB servers lack it | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text; see [MariaDB-Specific Features](#mariadb-specific-features) |
 | **BigQuery** | `"bigquery"` | BigQuery keywords | Composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT | ⚠️ Keywords + basic parsing |
-| **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT | ⚠️ Keywords + basic parsing |
+| **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT, column `ENCODE` / `DISTKEY` / `SORTKEY` / `IDENTITY(seed, step)` / `COLLATE CASE_INSENSITIVE`, table `DISTSTYLE` / `DISTKEY` / `[COMPOUND \| INTERLEAVED] SORTKEY` | ⚠️ Keywords + basic parsing |
 | **Generic** | `"generic"` | Standard SQL keywords | No dialect-specific syntax; table functions in FROM/JOIN (accepted by every dialect) and composite field access allowed | ✅ |
 
 ### Usage
@@ -845,16 +845,20 @@ gosqlx format --dialect mysql query.sql
 - PL/pgSQL procedural blocks not parsed
 - Some advanced array operations limited
 - Full-text search `tsvector`/`tsquery` syntax-only recognition
+- `CREATE TABLE t (LIKE src [INCLUDING ...], col type, ...)`: `LIKE` items mix with column definitions in any order and keep their place (also Redshift)
+- `xmlelement(name n, xmlattributes(...), ...)` and `xmlforest(...)`
 
 #### MySQL
 - Stored procedures, functions, triggers and `CREATE/ALTER/DROP EVENT` are accepted as verbatim text (`UtilityStatement`): they parse and round-trip, but their bodies are not parsed or checked. `validate` reports them as "not fully checked" and `validate --strict` exits 1 (see [Verbatim procedural code](#verbatim-procedural-code))
 - `HANDLER` and `XA` statements are accepted as verbatim text as well
+- `ALTER [ALGORITHM = ..] [DEFINER = ..] [SQL SECURITY ..] VIEW` and `ALTER DEFINER = .. EVENT` (MySQL and MariaDB) are kept as verbatim text; `TIME_FORMAT(...)` parses as a plain call and transpiling it to another dialect is refused
 - `DESCRIBE t col` and `EXPLAIN FOR CONNECTION n` are not parsed
 
 #### SQL Server (T-SQL)
 - PIVOT/UNPIVOT parsed (since v1.14.0)
 - `CROSS APPLY` / `OUTER APPLY` parse (derived tables, table-valued functions, `OPENJSON ... WITH`)
 - `TRY ... CATCH` parses; `OPENROWSET` and `OPENQUERY` parse as table functions
+- Temporal tables: `ALTER TABLE t ADD PERIOD FOR SYSTEM_TIME (s, e)` (alone or after the column definitions of one `ADD`) and `DROP PERIOD FOR SYSTEM_TIME`
 - Procedures, functions, triggers, `IF`/`WHILE`, `DECLARE` and `EXEC` are accepted as verbatim text and reported by `validate` as not fully checked
 - The project-corpus pass rate (277/277) is a project metric, not a statement about real-world T-SQL
 
@@ -862,6 +866,9 @@ gosqlx format --dialect mysql query.sql
 - CONNECT BY / START WITH / PRIOR parsed (PRIOR is a prefix operator, since v1.16.0)
 - PL/SQL is accepted as verbatim text: anonymous `BEGIN ... END;` and `DECLARE ... BEGIN ... END;` blocks, `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]`. `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed; `validate` reports them as not fully checked. Still unsupported: parsing or validating anything inside a block (statements, declarations, exception handlers), and keeping the `/` terminator line when formatting
 - DECODE and NVL are recognized as generic functions only
+- The MODEL clause parses after WHERE / GROUP BY / HAVING / CONNECT BY and is kept as text (`ast.ModelClause`); transpiling it to another dialect is refused
+- Column options: `ENCRYPT [USING '..'] [IDENTIFIED BY ..] ['..'] [[NO] SALT]`, `DEFAULT ON NULL [FOR INSERT ONLY | FOR INSERT AND UPDATE]`, `VISIBLE` / `INVISIBLE`, and a virtual column without a data type (`b AS (a * 2) [VIRTUAL]`)
+- `XMLELEMENT` takes a bare, quoted or `NAME` element name, `EVALNAME expr` and `[NO]ENTITYESCAPING`; `XMLATTRIBUTES` items may be aliased without `AS`
 - Table functions (`SELECT * FROM TABLE(f(1))`) parse
 
 #### SQLite
@@ -885,6 +892,8 @@ gosqlx format --dialect mysql query.sql
 - Inherits the MySQL gaps: stored procedures, functions, triggers, `CREATE EVENT`, `HANDLER` and `XA` are accepted as verbatim text and reported by `validate` as not fully checked
 - Sequences: common options parse; `ENGINE=`/`COMMENT` table options, `AS <type>`, `TEMPORARY` and `PREVIOUS VALUE FOR` do not (see [MariaDB-Specific Features](#mariadb-specific-features))
 - `FOR SYSTEM_TIME` with an arithmetic expression or `TRANSACTION n`, and `FOR PORTION OF`, do not parse
+- Blocks: `BEGIN NOT ATOMIC ... END`, and the `sql_mode=ORACLE` forms `BEGIN stmt; ... END`, `DECLARE ...; BEGIN ... END` and `CREATE TRIGGER ... FOR EACH ROW DECLARE ...; BEGIN ... END`, are kept as one verbatim statement by the parser and the splitter. `BEGIN [WORK]` stays a transaction; `BEGIN TRANSACTION`, `BEGIN TRY` and a `DECLARE` without a block are errors, as on the server
+- Not supported: `sql_mode=ORACLE` routine headers (`CREATE FUNCTION f RETURN type AS ...`, `CREATE PACKAGE`) and `<<label>>` block labels
 - `CONNECT BY` is accepted under the mariadb dialect although MariaDB servers do not implement it
 - Spider storage engine syntax not parsed
 - ColumnStore-specific syntax not supported
@@ -902,6 +911,7 @@ gosqlx format --dialect mysql query.sql
 - SETTINGS, TTL, INSERT FORMAT (JSONEachRow, CSV, etc.)
 - `table`, `partition`, `tables`, `databases` as identifiers
 - Table functions in FROM: `numbers(N)`, `remote(...)`, `file(...)`, `url(...)`, `merge(...)`, `s3(...)`, `values(...)`, etc.
+- Column matchers after `*` and `t.*`: `LIKE 'pat'`, `ILIKE 'pat'`, `EXCEPT [STRICT] (cols)`, `EXCEPT ('regexp')`, `REPLACE [STRICT] (expr AS col)` and `APPLY f` / `APPLY(f)`; transpiling them to another dialect is refused
 - 30+ ClickHouse-specific keywords: TTL, CODEC, FORMAT, SETTINGS, DISTRIBUTED, etc.
 
 #### BigQuery
@@ -915,7 +925,8 @@ gosqlx format --dialect mysql query.sql
 - `STRUCT(1 AS a, 'x' AS b)` and the typed `STRUCT<a INT64, b STRING>(1, 'x')`; `ARRAY<..>` and `STRUCT<..>` types in `CAST` and `SAFE_CAST`
 - `UNNEST(expr)` in FROM and joins with `[AS x] [WITH OFFSET [AS o]]`, and `x IN UNNEST(expr)` / `x NOT IN UNNEST(expr)`
 - `SAFE_CAST(x AS type)`; typed literals `DATETIME '..'`, `NUMERIC '..'`, `BIGNUMERIC '..'`, `DECIMAL '..'`, `JSON '..'`; `?` positional and `@name` named query parameters
-- Not parsed yet: `SELECT AS STRUCT` / `SELECT AS VALUE`, `ARRAY_AGG(x IGNORE NULLS)` and `ARRAY_AGG(x ORDER BY y LIMIT n)` (the modifiers inside the parentheses), dash-separated project names (`my-project.d.t`), `\xHH` bytes above 0x7F in `b'..'`, and the scripting statements (`DECLARE`, `IF`, `LOOP`, `BEGIN ... EXCEPTION`)
+- `SELECT AS STRUCT` / `SELECT AS VALUE`; `IGNORE NULLS` / `RESPECT NULLS`, `HAVING MAX | MIN expr` and `LIMIT n` inside an aggregate call (`ARRAY_AGG(x IGNORE NULLS ORDER BY y LIMIT 10)`); dash-separated project and table names in FROM (`my-project.d.t`, written back as `` `my-project`.d.t ``); `FOR SYSTEM_TIME AS OF expr`; `DELETE t WHERE ...` and `INSERT t ...` without FROM / INTO; `MERGE ... WHEN NOT MATCHED THEN INSERT ROW`; `MODEL name` and `TABLE name` arguments (`ML.PREDICT(MODEL m, TABLE t)`); `CAST(x AS type FORMAT 'fmt')`. Transpiling any of these to another dialect is refused
+- Not parsed yet: `\xHH` bytes above 0x7F in `b'..'`, pipe syntax (`|>`), and the scripting statements (`DECLARE`, `IF`, `LOOP`, `BEGIN ... EXCEPTION`)
 - Transpiling to another dialect turns `"..."` and raw strings into that dialect's string literal with the same text; a `b'..'` / `rb'..'` bytes literal is refused because no other dialect has the same type
 
 Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE NULLS` and multi-column UNPIVOT; Snowflake accepts `INCLUDE`/`EXCLUDE NULLS`. SQL Server keeps the single-aggregate form without aliases or a NULLS modifier. Oracle's tuple row-value aliases (`(c1, c2) AS ('a', 'b')`) are not parsed.

@@ -76,6 +76,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 	case *ast.CastExpression:
 		copy := *v
 		copy.Expr = c.expr(v.Expr)
+		copy.Format = c.expr(v.Format)
 		if !v.TypeAsString && !v.StaticMember {
 			copy.Type = c.slot(lowerDataType(v.Type))
 		}
@@ -122,6 +123,8 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 				keep.OrderBy = c.orders(keep.OrderBy)
 				x.Keep = &keep
 			}
+			x.Having = c.expr(x.Having)
+			x.Limit = c.expr(x.Limit)
 			copy.Extras = &x
 		}
 		if v.Over != nil {
@@ -351,6 +354,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy := *v
 		copy.Star = c.expr(v.Star)
 		copy.Ilike = c.expr(v.Ilike)
+		copy.ExceptPattern = c.expr(v.ExceptPattern)
 		copy.Apply = c.exprs(v.Apply)
 		copy.Exclude = make([]string, len(v.Exclude))
 		for i, name := range v.Exclude {

@@ -988,7 +988,10 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 				sb.WriteString(f.kw("DELETE"))
 			case "INSERT":
 				sb.WriteString(f.kw("INSERT"))
-				if when.Action.DefaultValues {
+				if when.Action.InsertRow {
+					sb.WriteString(" ")
+					sb.WriteString(f.kw("ROW"))
+				} else if when.Action.DefaultValues {
 					sb.WriteString(" ")
 					sb.WriteString(f.kw("DEFAULT VALUES"))
 				} else {

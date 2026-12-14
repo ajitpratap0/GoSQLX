@@ -71,6 +71,10 @@ func writeSelectPrologue(sb *strings.Builder, s *ast.SelectStatement, f *nodeFor
 			sb.WriteString(" ")
 		}
 	}
+	if t := ast.SelectAsText(selectExtras(s).SelectAs); t != "" {
+		sb.WriteString(f.kw(t))
+		sb.WriteString(" ")
+	}
 	if s.Top == nil || s.Top.Count == nil {
 		return
 	}
@@ -255,6 +259,13 @@ func writeHierarchical(sb *strings.Builder, s *ast.SelectStatement, f *nodeForma
 			sb.WriteString(" ")
 		}
 		sb.WriteString(formatExpression(s.ConnectBy.Condition, f.opts))
+	}
+	if s.Extras != nil && s.Extras.Model != nil && s.Extras.Model.Text != "" {
+		// The Oracle MODEL clause is kept as written (see ast.ModelClause).
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw("MODEL"))
+		sb.WriteString(" ")
+		sb.WriteString(s.Extras.Model.Text)
 	}
 }
 

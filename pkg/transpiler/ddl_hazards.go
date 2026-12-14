@@ -116,6 +116,9 @@ func (w *hazardWalk) requireChecked(h *hazard, pos models.Location) {
 }
 
 func (w *hazardWalk) checkAlterTableOp(op *ast.AlterTableOperation, pos models.Location) {
+	if op.Period != nil {
+		w.require(hzVersioning, pos)
+	}
 	if op.Type == ast.AlterTableOther && strings.EqualFold(op.Keyword, "SET") && firstWordIs(op.Text, "UNUSED") {
 		w.requireChecked(hzSetUnused, pos)
 	}

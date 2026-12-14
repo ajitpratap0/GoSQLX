@@ -101,6 +101,13 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 		return nil, false, nil // not a statement of this dialect
 	}
 	next := p.utilityWord(p.currentPos + 1)
+	if word == "DECLARE" && p.isMariaDB() {
+		// MariaDB has no top-level DECLARE but the sql_mode=ORACLE anonymous
+		// block DECLARE ... BEGIN ... END.
+		if err := p.mariaDBDeclareBlockClosed(); err != nil {
+			return nil, true, err
+		}
+	}
 	switch word {
 	case "BEGIN":
 		if p.beginIsBlock(next) {
@@ -109,6 +116,11 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 					return p.parseTSQLTryCatch()
 				}
 				return p.parseTSQLBlock()
+			}
+			if p.isMariaDB() {
+				if err := p.mariaDBBeginBlockClosed(); err != nil {
+					return nil, true, err
+				}
 			}
 			return p.parseVerbatimStatement("BEGIN")
 		}
@@ -328,7 +340,7 @@ var utilityDialects = map[string]alterDialects{
 	"DEALLOCATE": txnPostgres | dialectMySQLFamily | dialectSQLServer,
 	"DO":         dialectPostgres | dialectMySQLFamily,
 	"DECLARE": txnPostgres | dialectSQLServer | dialectOracle | dialectSnowflake |
-		dialectBigQuery,
+		dialectBigQuery | dialectMariaDB,
 	"LOAD": dialectMySQLFamily | dialectPostgres | // PostgreSQL: LOAD 'library'
 		dialectBigQuery, // BigQuery: LOAD DATA {INTO | OVERWRITE} t FROM FILES (...)
 	"RENAME":     dialectMySQLFamily | dialectClickHouse | dialectOracle,
@@ -413,8 +425,92 @@ func (p *Parser) beginIsBlock(next string) bool {
 		return true
 	case string(keywords.DialectSQLServer):
 		return next != "TRAN" && next != "TRANSACTION" && next != "DISTRIBUTED"
+	case string(keywords.DialectMariaDB):
+		// BEGIN NOT ATOMIC ... END, and under sql_mode=ORACLE BEGIN stmt;
+		// ... END. A transaction is BEGIN [WORK] alone, so any other word
+		// after BEGIN opens a block in either mode.
+		return next != "" && next != "WORK"
 	}
 	return false
+}
+
+// mariaDBDeclareBlockClosed returns an error unless the DECLARE at the
+// current position opens a declaration section closed by BEGIN ... END
+// before the input ends. The position is unchanged.
+func (p *Parser) mariaDBDeclareBlockClosed() error {
+	if !p.mariaDBBlockEndsWithEnd() {
+		return p.expectedError("BEGIN ... END after DECLARE")
+	}
+	return nil
+}
+
+// mariaDBBeginBlockClosed returns an error unless the BEGIN at the current
+// position opens a block that END closes: MariaDB has BEGIN NOT ATOMIC ...
+// END and, under sql_mode=ORACLE, BEGIN stmt; ... END, but no transaction
+// form other than BEGIN [WORK] (BEGIN TRANSACTION is an error). The
+// position is unchanged.
+func (p *Parser) mariaDBBeginBlockClosed() error {
+	if !p.mariaDBBlockBodyStart(p.currentPos+1) || !p.mariaDBBlockEndsWithEnd() {
+		return p.expectedError("BEGIN NOT ATOMIC ... END or BEGIN [WORK]")
+	}
+	return nil
+}
+
+// mariaDBBlockStatementWords are the words that start a statement inside a
+// MariaDB block (default-mode compound statements and sql_mode=ORACLE
+// blocks).
+var mariaDBBlockStatementWords = map[string]bool{
+	"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "REPLACE": true,
+	"MERGE": true, "WITH": true, "VALUES": true, "TABLE": true, "CALL": true, "DO": true,
+	"SET": true, "NULL": true, "IF": true, "CASE": true, "LOOP": true, "WHILE": true,
+	"REPEAT": true, "FOR": true, "BEGIN": true, "DECLARE": true, "RETURN": true,
+	"LEAVE": true, "ITERATE": true, "EXIT": true, "CONTINUE": true, "GOTO": true,
+	"OPEN": true, "FETCH": true, "CLOSE": true, "SIGNAL": true, "RESIGNAL": true,
+	"RAISE": true, "EXECUTE": true, "PREPARE": true, "DEALLOCATE": true,
+	"COMMIT": true, "ROLLBACK": true, "SAVEPOINT": true, "RELEASE": true, "START": true,
+	"CREATE": true, "ALTER": true, "DROP": true, "TRUNCATE": true, "RENAME": true,
+	"GRANT": true, "REVOKE": true, "LOCK": true, "UNLOCK": true, "SHOW": true,
+	"ANALYZE": true, "OPTIMIZE": true, "LOAD": true, "FLUSH": true, "KILL": true,
+}
+
+// mariaDBBlockBodyStart reports whether the tokens from i start the body of
+// a MariaDB block: NOT ATOMIC, a statement word, or a name assigned to or
+// called (x := 1, p(1), p;, pkg.p). BEGIN TRY / BEGIN TRANSACTION are none
+// of these.
+func (p *Parser) mariaDBBlockBodyStart(i int) bool {
+	w := p.utilityWord(i)
+	if w == "NOT" {
+		return p.utilityWord(i+1) == "ATOMIC"
+	}
+	if mariaDBBlockStatementWords[w] {
+		return true
+	}
+	if i+1 >= len(p.tokens) || p.tokens[i].Token.Type != models.TokenTypeIdentifier {
+		return false
+	}
+	switch next := p.tokens[i+1].Token; {
+	case next.Value == ":=", next.Type == models.TokenTypeLParen,
+		next.Type == models.TokenTypeSemicolon, next.Type == models.TokenTypePeriod:
+		return true
+	}
+	return false
+}
+
+// mariaDBBlockEndsWithEnd reports whether the statement at the current
+// position closes all its blocks and ends with END [label]. The position is
+// unchanged.
+func (p *Parser) mariaDBBlockEndsWithEnd() bool {
+	saved, savedTok := p.currentPos, p.currentToken
+	end, open, err := p.scanStatementEnd(true)
+	p.currentPos, p.currentToken = saved, savedTok
+	if err != nil || open {
+		return false
+	}
+	last := end - 1
+	for last > saved && p.tokens[last].Token.Type == models.TokenTypeEOF {
+		last--
+	}
+	return last > saved+1 && (p.utilityWord(last) == "END" || p.utilityWord(last-1) == "END")
 }
 
 // peekStatementAfterOptions reports whether, after the current keyword, a

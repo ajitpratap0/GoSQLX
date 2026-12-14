@@ -188,6 +188,17 @@ func TestSQLServerColonParityForms(t *testing.T) {
 		"SELECT x::bigint(1) FROM t",
 		"SELECT -x::int FROM t",
 		"SELECT x::int + 1 FROM t",
+		// Also engine-rejected (156 near IN, BETWEEN, varying and with; 102
+		// near |, "C", > and a second "::"; 117 for x.y.z) but accepted by
+		// v1.18.2.
+		"SELECT x::int IN (1, 2) FROM t",
+		"SELECT x::int BETWEEN 1 AND 2 FROM t",
+		"SELECT x::int || 'a' FROM t",
+		"SELECT x::text COLLATE \"C\" FROM t",
+		"SELECT x::jsonb ->> 'a' FROM t",
+		"SELECT x::bit varying(5) FROM t",
+		"SELECT x.y.z::int FROM t",
+		"SELECT x::timestamp(6) with time zone FROM t",
 	} {
 		t.Run(sql, func(t *testing.T) {
 			tree := assertRoundTrip(t, keywords.DialectSQLServer, sql)
@@ -198,6 +209,13 @@ func TestSQLServerColonParityForms(t *testing.T) {
 				t.Errorf("SQL() wrote a CAST: %s", tree.SQL())
 			}
 		})
+	}
+	// SQL Server reads the [] in x::text[] as an empty bracketed alias
+	// (error 1038, "Aliases defined as \"\" or [] are not allowed"); v1.18.2
+	// parsed it the same way, so it still parses, with the alias written out.
+	tree := assertRoundTrip(t, keywords.DialectSQLServer, "SELECT x::text[] FROM t")
+	if got, want := tree.SQL(), "SELECT x::text AS [] FROM t"; got != want {
+		t.Errorf("x::text[]: got %s, want %s", got, want)
 	}
 }
 
@@ -336,6 +354,11 @@ func TestSQLServerParenthesizedMember(t *testing.T) {
 		"SELECT (geography::Point(1, 2, 4326)).Lat",
 		"SELECT (SELECT geo FROM t).Lat",
 		"SELECT (SELECT geo FROM t).STAsText()",
+		// PARSEONLY accepts a member on any scalar subquery; running it
+		// fails only in binding when the value is not a CLR type (error 258
+		// "Cannot call methods on int"), as for (1).Lat.
+		"SELECT (SELECT 1).x",
+		"SELECT (SELECT TOP 1 name FROM sys.objects).Lat",
 		"SELECT (x + 1).Lat FROM t",
 		"SELECT (-x).Lat FROM t",
 		"SELECT (dbo.f(x)).Lat FROM t",

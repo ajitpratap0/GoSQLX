@@ -109,3 +109,77 @@ func TestTranspileRefusesMeaninglessValuesCall(t *testing.T) {
 		}
 	}
 }
+
+// TestTranspileRefusesValuesQueryPositions pins the VALUES query positions a
+// target rejects. Writing MySQL's ROW(...) rows plainly makes every MySQL
+// VALUES query reach the other targets, so the position is checked before
+// the rows are copied:
+//
+//   - SQL Server takes a table value constructor only as a derived table
+//     with named columns (FROM / MERGE USING) or as the INSERT rows; Oracle
+//     19c has none, and 23ai only in FROM (IN (VALUES ...) is ORA-63813).
+//   - ClickHouse 26.11 rejects a VALUES statement and a VALUES set operand
+//     (Code 62), and runs scalar, IN / ANY, CTE and derived-table VALUES.
+//     (EXISTS (VALUES ...), which it also rejects, already fails the
+//     re-parse with the ClickHouse and SQL Server parsers.)
+//   - MySQL's function VALUES(col) names the new row only in ON DUPLICATE
+//     KEY UPDATE and returns NULL elsewhere; no other engine has it.
+func TestTranspileRefusesValuesQueryPositions(t *testing.T) {
+	for _, tc := range []struct {
+		sql      string
+		from, to keywords.SQLDialect
+	}{
+		{"SELECT (VALUES ROW(1))", my, ms},
+		{"SELECT (VALUES ROW(1))", my, ora},
+		{"SELECT (VALUES (1))", mar, ms},
+		{"SELECT 1 = ANY (VALUES (1))", mar, ora},
+		{"VALUES ROW(1), ROW(2)", my, ms},
+		{"VALUES ROW(1), ROW(2)", my, ora},
+		{"VALUES ROW(1), ROW(2)", my, ch},
+		{"VALUES (1), (2)", pg, ms},
+		{"VALUES (1), (2)", pg, ora},
+		{"VALUES (1), (2)", sl, ch},
+		{"(VALUES (1), (2)) ORDER BY 1", mar, ms},
+		{"WITH c (v) AS (VALUES ROW(1)) SELECT v FROM c", my, ms},
+		{"WITH c (v) AS (VALUES (1)) SELECT v FROM c", pg, ora},
+		{"SELECT 1 UNION VALUES ROW(2)", my, ms},
+		{"SELECT 1 UNION VALUES ROW(2)", my, ora},
+		{"SELECT 1 UNION ALL VALUES (2)", pg, ch},
+		{"SELECT * FROM (VALUES (1) UNION ALL VALUES (2)) AS x (a)", pg, ch},
+		// SQL Server names every column of a derived table (Msg 8155).
+		{"SELECT * FROM (VALUES ROW(1, 2)) AS x", my, ms},
+		{"SELECT * FROM (VALUES (1, 2)) AS x", pg, ms},
+	} {
+		wantRefusal(t, tc.sql, tc.from, tc.to, "VALUES")
+	}
+	for _, tc := range []struct {
+		sql      string
+		from, to keywords.SQLDialect
+	}{
+		{"SELECT VALUES(a) FROM t", my, pg},
+		{"SELECT (VALUES(1))", my, ms},
+		{"SELECT VALUES(a) FROM t", mar, ora},
+		{"SELECT VALUES(a) FROM t", mar, ch},
+	} {
+		wantRefusal(t, tc.sql, tc.from, tc.to, "VALUES(")
+	}
+	for _, tc := range []struct {
+		sql      string
+		from, to keywords.SQLDialect
+		want     string
+	}{
+		{"SELECT * FROM (VALUES ROW(1, 2)) AS x (a, b)", my, ms, "SELECT * FROM (VALUES (1, 2)) x(a, b)"},
+		{"SELECT * FROM (VALUES ROW(1, 2)) AS x (a, b)", my, ora, "SELECT * FROM (VALUES (1, 2)) x(a, b)"},
+		{"SELECT * FROM (VALUES (1, 2)) AS x", pg, ora, "SELECT * FROM (VALUES (1, 2)) x"},
+		{"SELECT (VALUES (1))", mar, ch, "SELECT (VALUES (1))"},
+		{"SELECT 1 = ANY (VALUES (1))", mar, ch, "SELECT 1 = ANY (VALUES (1))"},
+		{"WITH c (v) AS (VALUES ROW(1)) SELECT v FROM c", my, ch, "WITH c (v) AS (VALUES (1)) SELECT v FROM c"},
+		{"SELECT * FROM (VALUES ROW(1, 2)) AS x (a, b)", my, ch, "SELECT * FROM (VALUES (1, 2)) x(a, b)"},
+		{"SELECT 1 UNION VALUES ROW(2)", my, sl, "SELECT 1 UNION VALUES (2)"},
+		{"WITH c (v) AS (VALUES ROW(1)) SELECT v FROM c", my, pg, "WITH c (v) AS (VALUES (1)) SELECT v FROM c"},
+		{"SELECT VALUES(a) FROM t", my, mar, "SELECT VALUES(a) FROM t"},
+		{"VALUES (1), (2)", pg, sf, "VALUES (1), (2)"},
+	} {
+		wantTranspiled(t, tc.sql, tc.from, tc.to, tc.want)
+	}
+}

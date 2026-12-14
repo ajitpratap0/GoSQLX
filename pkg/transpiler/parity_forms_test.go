@@ -15,8 +15,6 @@
 package transpiler
 
 import (
-	"errors"
-	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -105,16 +103,7 @@ func TestTranspileRefusesParityBoundForms(t *testing.T) {
 		{"SELECT a, COUNT(*) FROM t GROUP BY ALL", ch, ora, "GROUP BY ALL"},
 	}
 	for _, tc := range refused {
-		out, err := Transpile(tc.sql, tc.from, tc.to)
-		var uc *UnsupportedConstructError
-		if !errors.As(err, &uc) {
-			t.Errorf("%s -> %s %q: got %q, %v; want *UnsupportedConstructError", tc.from, tc.to, tc.sql, out, err)
-			continue
-		}
-		if uc.Output || !strings.Contains(uc.Construct, tc.name) || uc.Target != tc.to {
-			t.Errorf("%s -> %s %q: construct %q (output %v) target %s; want a table refusal naming %q",
-				tc.from, tc.to, tc.sql, uc.Construct, uc.Output, uc.Target, tc.name)
-		}
+		wantRefusal(t, tc.sql, tc.from, tc.to, tc.name)
 		// The parsers' verdicts are not what changed: the source dialect and
 		// the target dialect both still accept the form.
 		for _, d := range []keywords.SQLDialect{tc.from, tc.to} {
@@ -174,9 +163,6 @@ func TestTranspileKeepsEngineAcceptedForms(t *testing.T) {
 		{"ALTER TABLE t SET UNUSED COLUMN c", ora, sf, "ALTER TABLE t SET UNUSED COLUMN c"},
 	}
 	for _, tc := range kept {
-		got, err := Transpile(tc.sql, tc.from, tc.to)
-		if err != nil || got != tc.want {
-			t.Errorf("%s -> %s %q: got %q, %v; want %q", tc.from, tc.to, tc.sql, got, err, tc.want)
-		}
+		wantTranspiled(t, tc.sql, tc.from, tc.to, tc.want)
 	}
 }

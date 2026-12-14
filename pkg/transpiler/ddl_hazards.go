@@ -95,7 +95,7 @@ var sequenceOptionHazards = map[string]*hazard{
 // requireChecked is require for the rows above, which were checked against
 // live engines. Snowflake has none here (#1044), so its output is unchanged.
 func (w *hazardWalk) requireChecked(h *hazard, pos models.Location) {
-	if w.to == dSnowflake {
+	if !w.checksTarget() {
 		return
 	}
 	w.require(h, pos)

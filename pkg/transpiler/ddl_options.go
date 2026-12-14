@@ -35,9 +35,14 @@ import (
 // is the supported target), ClickHouse and SQLite 3.54.
 //
 // The tables fail closed: an option with no row is refused for every checked
-// target. The source dialect itself is never checked (from == to), and
-// Snowflake, which has no live engine here (#1044), is not refused
-// (requireChecked).
+// target (checksTarget). The source dialect itself is never checked (from ==
+// to); BigQuery, Redshift and generic get no target check at all
+// (hazardKnown); and Snowflake, which has no live engine here (#1044), is
+// walked for the other hazards but never refused by these tables.
+
+// checksTarget reports whether the option and table-kind tables apply to
+// the target: every engine with a live check here.
+func (w *hazardWalk) checksTarget() bool { return hazardKnown(w.to) && w.to != dSnowflake }
 
 // optionRule is one option's support: the targets that accept it and, when
 // only some values are accepted, the check of the value for a target.
@@ -310,7 +315,7 @@ func optionPos(o *ast.TableOption, pos models.Location) models.Location {
 // refuseOption reports option kind name (with its value when only the value
 // is refused) at pos.
 func (w *hazardWalk) refuseOption(kind, name, value string, valueRefused bool, hint string, pos models.Location) {
-	if w.to == dSnowflake {
+	if !w.checksTarget() {
 		return
 	}
 	construct := kind + " " + name
@@ -324,28 +329,39 @@ func (w *hazardWalk) refuseOption(kind, name, value string, valueRefused bool, h
 func (w *hazardWalk) checkOptions(kind string, opts []ast.TableOption, table map[string]optionRule, index bool, pos models.Location) {
 	for i := range opts {
 		o := &opts[i]
-		name := strings.ToUpper(o.Name)
 		at := optionPos(o, pos)
-		if name == "WITH" && o.Form == ast.TableOptionList {
-			for _, p := range o.Sub {
-				if !withParamAllowed(w.to, p, index) {
-					w.refuseOption(kind, "WITH ("+p.Name+")", "", false, "", at)
-				}
-			}
+		if strings.EqualFold(o.Name, "WITH") && o.Form == ast.TableOptionList {
+			w.checkWithParams(kind, o.Sub, index, at)
 			continue
 		}
-		r, ok := table[name]
-		if name == "COMMENT" && o.Form == ast.TableOptionSpaced && w.to == dClickHouse && !index {
-			// COMMENT 'text' is a ClickHouse table comment too.
-			continue
+		w.checkOption(kind, o, table, index, at)
+	}
+}
+
+// checkWithParams checks the entries of a WITH (...) option list.
+func (w *hazardWalk) checkWithParams(kind string, params []ast.OptionParam, index bool, at models.Location) {
+	for _, p := range params {
+		if !withParamAllowed(w.to, p, index) {
+			w.refuseOption(kind, "WITH ("+p.Name+")", "", false, "", at)
 		}
-		if !ok {
-			w.refuseOption(kind, o.Name, "", false, "", at)
-			continue
-		}
-		if !r.allows(w.to, o.Value) {
-			w.refuseOption(kind, o.Name, o.Value, slices.Contains(r.accepts, w.to), r.hint, at)
-		}
+	}
+}
+
+// checkOption checks one named option against its row of table: refused
+// when it has no row, when the target is not in the row, or when the row
+// rejects the value for the target.
+func (w *hazardWalk) checkOption(kind string, o *ast.TableOption, table map[string]optionRule, index bool, at models.Location) {
+	name := strings.ToUpper(o.Name)
+	if name == "COMMENT" && o.Form == ast.TableOptionSpaced && w.to == dClickHouse && !index {
+		// COMMENT 'text' is a ClickHouse table comment too.
+		return
+	}
+	r, ok := table[name]
+	switch {
+	case !ok:
+		w.refuseOption(kind, o.Name, "", false, "", at)
+	case !r.allows(w.to, o.Value):
+		w.refuseOption(kind, o.Name, o.Value, slices.Contains(r.accepts, w.to), r.hint, at)
 	}
 }
 
@@ -387,7 +403,7 @@ func (w *hazardWalk) checkCreateTableClauses(s *ast.CreateTableStatement, pos mo
 	w.checkTableKind(s, pos)
 	if (s.PartitionBy != nil || len(s.Partitions) > 0) && !(mysqlFamily(w.from) && mysqlFamily(w.to)) &&
 		!(portablePartitioningPair(w.from, w.to) && oraclePortablePartitioning(s)) {
-		if w.to == dSnowflake {
+		if !w.checksTarget() {
 			return
 		}
 		w.found = append(w.found, &UnsupportedConstructError{Construct: "table PARTITION BY", Pos: pos, Target: w.to,
@@ -414,7 +430,7 @@ func (w *hazardWalk) checkCreateTableClauses(s *ast.CreateTableStatement, pos mo
 //   - Oracle PRIVATE TEMPORARY and Snowflake TRANSIENT and VOLATILE tables
 //     belong to their engine.
 func (w *hazardWalk) checkTableKind(s *ast.CreateTableStatement, pos models.Location) {
-	if w.to == dSnowflake {
+	if !w.checksTarget() {
 		return
 	}
 	kind := strings.ToUpper(strings.Join(strings.Fields(s.Kind), " "))
@@ -506,15 +522,19 @@ func portablePartitioningPair(from, to keywords.SQLDialect) bool {
 }
 
 // oraclePortablePartitioning reports whether partitioning has the same
-// meaning in MySQL, MariaDB and Oracle: HASH (columns) PARTITIONS n, or
-// RANGE (columns) with integer VALUES LESS THAN bounds or MAXVALUE (checked
-// on MySQL 8.4, MariaDB 11.8 and Oracle 23ai; MySQL rejects a key column that
-// is not an integer). LINEAR, KEY, LIST, RANGE COLUMNS, INTERVAL,
-// expressions and subpartitions are written differently.
+// meaning in MySQL, MariaDB and Oracle and is valid in all three: HASH (col)
+// PARTITIONS n, or RANGE (col) with integer VALUES LESS THAN bounds or
+// MAXVALUE (checked on MySQL 8.4, MariaDB 11.8 and Oracle 23ai). LINEAR,
+// KEY, LIST, RANGE COLUMNS, INTERVAL, expressions and subpartitions are
+// written differently. Oracle also accepts what MySQL and MariaDB reject, so
+// the key must be one column (HASH (a, b) is ER 1064 there) of an integer
+// type (a character, date or NUMBER key is rejected) that every PRIMARY KEY
+// and UNIQUE key includes (ER 1503); a key whose column is not declared in
+// the statement cannot be checked and is refused.
 func oraclePortablePartitioning(s *ast.CreateTableStatement) bool {
 	pb := s.PartitionBy
 	if pb == nil || pb.Sub != nil || pb.Interval != nil || pb.Linear || len(pb.Expressions) > 0 ||
-		len(pb.Boundary) > 0 || len(pb.Columns) == 0 {
+		len(pb.Boundary) > 0 || len(pb.Columns) != 1 || !integerKeyInEveryUniqueKey(s, pb.Columns[0]) {
 		return false
 	}
 	switch strings.ToUpper(pb.Type) {
@@ -531,6 +551,48 @@ func oraclePortablePartitioning(s *ast.CreateTableStatement) bool {
 				return false
 			}
 		}
+		return true
+	}
+	return false
+}
+
+// integerKeyInEveryUniqueKey reports whether key is a column of s with an
+// integer type that every PRIMARY KEY and UNIQUE constraint of s includes.
+func integerKeyInEveryUniqueKey(s *ast.CreateTableStatement, key string) bool {
+	found := false
+	for i := range s.Columns {
+		c := &s.Columns[i]
+		isKey := strings.EqualFold(c.Name, key)
+		if isKey {
+			found = integerColumnType(c.Type)
+		}
+		for j := range c.Constraints {
+			if uniqueKind(c.Constraints[j].Type) && !isKey {
+				return false
+			}
+		}
+	}
+	for i := range s.Constraints {
+		tc := &s.Constraints[i]
+		if uniqueKind(tc.Type) && !slices.ContainsFunc(tc.Columns, func(c string) bool { return strings.EqualFold(c, key) }) {
+			return false
+		}
+	}
+	return found
+}
+
+func uniqueKind(t string) bool {
+	t = strings.ToUpper(t)
+	return strings.HasPrefix(t, "PRIMARY") || strings.HasPrefix(t, "UNIQUE")
+}
+
+// integerColumnType reports whether typ is an integer type in MySQL and
+// MariaDB (and, for INT, INTEGER and SMALLINT, in Oracle).
+func integerColumnType(typ string) bool {
+	word, _, _ := strings.Cut(strings.ToUpper(strings.TrimSpace(typ)), "(")
+	word, _, _ = strings.Cut(strings.TrimSpace(word), " ")
+	switch word {
+	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT":
 		return true
 	}
 	return false

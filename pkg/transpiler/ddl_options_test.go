@@ -15,8 +15,6 @@
 package transpiler
 
 import (
-	"errors"
-	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -151,6 +149,20 @@ func TestTranspileRefusesOneEngineDDLOptions(t *testing.T) {
 		{"CREATE TABLE c (id INT, d DATE) PARTITION BY RANGE COLUMNS (d) (PARTITION p0 VALUES LESS THAN ('2024-01-01'))", my, ora, "PARTITION BY", 0},
 		{"CREATE TABLE c (id INT, r VARCHAR(2)) PARTITION BY LIST (r) (PARTITION p0 VALUES ('a'))", ora, my, "PARTITION BY", 0},
 		{"CREATE TABLE c (id INT) PARTITION BY KEY (id) PARTITIONS 4", mar, ora, "PARTITION BY", 0},
+		// Oracle partitioning that MySQL and MariaDB reject: HASH and RANGE
+		// take one integer expression there (MySQL 8.4 and MariaDB 11.8:
+		// ER 1064 for HASH (a, b)), and every PRIMARY KEY and UNIQUE key
+		// must include the partition column (ER 1503). Oracle accepts all of
+		// these, so the key's type and the table's keys must be known.
+		{"CREATE TABLE c (r VARCHAR2(10)) PARTITION BY HASH (r) PARTITIONS 4", ora, my, "PARTITION BY", 0},
+		{"CREATE TABLE c (r VARCHAR(10)) PARTITION BY HASH (r) PARTITIONS 4", ora, mar, "PARTITION BY", 0},
+		{"CREATE TABLE c (n NUMBER(10)) PARTITION BY HASH (n) PARTITIONS 4", ora, my, "PARTITION BY", 0},
+		{"CREATE TABLE c (d DATE) PARTITION BY RANGE (d) (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN (MAXVALUE))", ora, my, "PARTITION BY", 0},
+		{"CREATE TABLE c (a INT, b INT) PARTITION BY HASH (a, b) PARTITIONS 4", ora, my, "PARTITION BY", 0},
+		{"CREATE TABLE c (a INT, b INT) PARTITION BY RANGE (a, b) (PARTITION p0 VALUES LESS THAN (10, 10))", ora, mar, "PARTITION BY", 0},
+		{"CREATE TABLE c (a INT) PARTITION BY HASH (b) PARTITIONS 4", ora, my, "PARTITION BY", 0},
+		{"CREATE TABLE c (a INT, b INT PRIMARY KEY) PARTITION BY HASH (a) PARTITIONS 4", ora, my, "PARTITION BY", 0},
+		{"CREATE TABLE c (a INT, b INT, CONSTRAINT u UNIQUE (b)) PARTITION BY HASH (a) PARTITIONS 4", ora, mar, "PARTITION BY", 0},
 		// SQLite table options.
 		{"CREATE TABLE c (id INT) STRICT", sl, pg, "STRICT", 25},
 		{"CREATE TABLE c (id INT PRIMARY KEY) WITHOUT ROWID", sl, my, "WITHOUT ROWID", 37},
@@ -182,15 +194,8 @@ func TestTranspileRefusesOneEngineDDLOptions(t *testing.T) {
 		{"DROP INDEX CONCURRENTLY i", pg, sl, "CONCURRENTLY", 0},
 	}
 	for _, tc := range refused {
-		out, err := Transpile(tc.sql, tc.from, tc.to)
-		var uc *UnsupportedConstructError
-		if !errors.As(err, &uc) {
-			t.Errorf("%s -> %s %q: got %q, %v; want *UnsupportedConstructError", tc.from, tc.to, tc.sql, out, err)
-			continue
-		}
-		if uc.Output || !strings.Contains(uc.Construct, tc.name) || uc.Target != tc.to {
-			t.Errorf("%s -> %s %q: construct %q (output %v) target %s; want a table refusal naming %q",
-				tc.from, tc.to, tc.sql, uc.Construct, uc.Output, uc.Target, tc.name)
+		uc := wantRefusal(t, tc.sql, tc.from, tc.to, tc.name)
+		if uc == nil {
 			continue
 		}
 		if tc.col > 0 && (uc.Pos.Line != 1 || uc.Pos.Column != tc.col) {
@@ -228,6 +233,10 @@ func TestTranspileKeepsSharedDDLOptions(t *testing.T) {
 		{"CREATE TABLE c (id INT) PARTITION BY RANGE (id) (PARTITION p0 VALUES LESS THAN (10))", ora, my,
 			"CREATE TABLE c (id INT) PARTITION BY RANGE (id) (PARTITION p0 VALUES LESS THAN (10))"},
 		{"CREATE TABLE c (id INT) PARTITION BY HASH (id) PARTITIONS 4", ora, mar, "CREATE TABLE c (id INT) PARTITION BY HASH (id) PARTITIONS 4"},
+		{"CREATE TABLE c (a INTEGER, b INT, PRIMARY KEY (a, b)) PARTITION BY HASH (a) PARTITIONS 4", ora, my,
+			"CREATE TABLE c (a INTEGER, b INT, PRIMARY KEY (a, b)) PARTITION BY HASH (a) PARTITIONS 4"},
+		{"CREATE TABLE c (id SMALLINT PRIMARY KEY) PARTITION BY HASH (id) PARTITIONS 4", ora, mar,
+			"CREATE TABLE c (id SMALLINT PRIMARY KEY) PARTITION BY HASH (id) PARTITIONS 4"},
 		// Invisible indexes: MariaDB spells them IGNORED.
 		{"CREATE INDEX i ON t (c) INVISIBLE", my, mar, "CREATE INDEX i ON t (c) IGNORED"},
 		{"CREATE INDEX i ON t (c) INVISIBLE", ora, mar, "CREATE INDEX i ON t (c) IGNORED"},
@@ -262,9 +271,36 @@ func TestTranspileKeepsSharedDDLOptions(t *testing.T) {
 		{"DROP TEMPORARY TABLE c", my, mar, "DROP TEMPORARY TABLE c"},
 	}
 	for _, tc := range kept {
-		got, err := Transpile(tc.sql, tc.from, tc.to)
-		if err != nil || got != tc.want {
-			t.Errorf("%s -> %s %q: got %q, %v; want %q", tc.from, tc.to, tc.sql, got, err, tc.want)
+		wantTranspiled(t, tc.sql, tc.from, tc.to, tc.want)
+	}
+}
+
+// TestTranspileLeavesUncheckedTargetsDDLOptions pins the targets the option
+// tables do not check: BigQuery, Redshift and generic get no target check at
+// all (hazardKnown), and Snowflake has no live engine here (#1044). Options,
+// table kinds, partitioning and the PostgreSQL clauses pass through as
+// written for all four.
+func TestTranspileLeavesUncheckedTargetsDDLOptions(t *testing.T) {
+	cases := []struct {
+		sql  string
+		from keywords.SQLDialect
+		want string
+	}{
+		{"CREATE TABLE c (id INT) WITH (fillfactor=70)", pg, "CREATE TABLE c (id INT) WITH (fillfactor = 70)"},
+		{"CREATE TABLE c (id INT) PCTFREE 10 NOLOGGING", ora, "CREATE TABLE c (id INT) PCTFREE 10 NOLOGGING"},
+		{"CREATE INDEX i ON t (c) TABLESPACE x", pg, "CREATE INDEX i ON t (c) TABLESPACE x"},
+		{"CREATE INDEX CONCURRENTLY i ON t (c)", pg, "CREATE INDEX CONCURRENTLY i ON t (c)"},
+		{"CREATE TABLE c (id INT) INHERITS (p)", pg, "CREATE TABLE c (id INT) INHERITS (p)"},
+		{"CREATE UNLOGGED TABLE c (id INT)", pg, "CREATE UNLOGGED TABLE c (id INT)"},
+		{"CREATE TEMP TABLE c (a INT)", pg, "CREATE TEMP TABLE c (a INT)"},
+		{"CREATE GLOBAL TEMPORARY TABLE c (a INT)", ora, "CREATE GLOBAL TEMPORARY TABLE c (a INT)"},
+		{"CREATE TABLE c (id INT) PARTITION BY RANGE (id)", pg, "CREATE TABLE c (id INT) PARTITION BY RANGE (id)"},
+		{"CREATE TABLE c (r VARCHAR2(10)) PARTITION BY HASH (r) PARTITIONS 4", ora,
+			"CREATE TABLE c (r VARCHAR2(10)) PARTITION BY HASH (r) PARTITIONS 4"},
+	}
+	for _, to := range []keywords.SQLDialect{keywords.DialectBigQuery, keywords.DialectRedshift, gen, sf} {
+		for _, tc := range cases {
+			wantTranspiled(t, tc.sql, tc.from, to, tc.want)
 		}
 	}
 }

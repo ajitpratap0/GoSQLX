@@ -1037,9 +1037,13 @@ a MySQL / MariaDB `||` (logical OR) to SQL Server outside a `WHERE`, `HAVING`,
 `ON` or `CASE WHEN` condition or between non-comparison operands; `||` on an
 `ARRAY[...]` or JSON-cast operand to SQL Server or MySQL / MariaDB;
 `ILIKE ANY` / `ILIKE ALL` to a target without `ILIKE`; a `VALUES` list inside
-`IN (...)` to Oracle or SQL Server; the function `VALUES(col)` to MySQL /
-MariaDB from any other source (there it names the new row of
-`ON DUPLICATE KEY UPDATE`).
+`IN (...)` to Oracle or SQL Server; a `VALUES` query outside `FROM` (a
+statement, set operand, CTE body or scalar, `ANY` or `ALL` subquery) to Oracle
+or SQL Server, a `VALUES` statement or set operand to ClickHouse, and a
+`VALUES` derived table without column names to SQL Server; the function
+`VALUES(col)` to MySQL / MariaDB from any other source (there it names the new
+row of `ON DUPLICATE KEY UPDATE`), and from MySQL / MariaDB to any other
+target.
 
 ```bash
 gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '%p%'"
@@ -1075,7 +1079,7 @@ fails for every checked target. Each row was run on the engine versions in
 | `ON COMMIT DELETE ROWS`, `ON COMMIT PRESERVE ROWS` | PostgreSQL, Oracle |
 | `STRICT`, `WITHOUT ROWID` | SQLite |
 | `TABLESPACE` | none: names belong to one server, and MariaDB ignores the clause |
-| `PARTITION BY` | MySQL, MariaDB; between them and Oracle for `HASH (cols) PARTITIONS n` and integer `RANGE (cols)` with `VALUES LESS THAN` |
+| `PARTITION BY` | MySQL, MariaDB; between them and Oracle for `HASH (col) PARTITIONS n` and `RANGE (col)` with integer `VALUES LESS THAN` bounds, when `col` is one integer column of the statement that every `PRIMARY KEY` and `UNIQUE` key includes |
 | `CREATE TEMPORARY TABLE` (also `TEMP`, `LOCAL TEMPORARY`, PostgreSQL `GLOBAL TEMPORARY`) | PostgreSQL, SQLite, MySQL, MariaDB, ClickHouse, written `TEMPORARY` where the spelling differs; not Oracle or SQL Server (`#t`) |
 | `CREATE GLOBAL TEMPORARY TABLE` (permanent definition) | Oracle |
 | `PRIVATE TEMPORARY`, `TRANSIENT`, `VOLATILE` tables | none |

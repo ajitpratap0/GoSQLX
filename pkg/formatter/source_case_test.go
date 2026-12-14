@@ -4,6 +4,7 @@
 package formatter
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
@@ -47,7 +48,7 @@ func TestRestoreSourceCase(t *testing.T) {
 
 // The short-list check must report a possible difference whenever the map
 // check does, or a spelling would be left canonical.
-func TestCaseMayDifferFewAgreesWithMap(t *testing.T) {
+func TestFewWordsAgreesWithMap(t *testing.T) {
 	cases := []struct{ src, out string }{
 		{"select Id from Users", "SELECT id FROM users"},
 		{"SELECT id FROM users", "SELECT id FROM users"},
@@ -59,14 +60,13 @@ func TestCaseMayDifferFewAgreesWithMap(t *testing.T) {
 	}
 	for _, c := range cases {
 		src := sourceTokens(t, c.src)
-		var small [smallWordSet]string
-		few, ok := fewSourceWords(src, small[:0])
-		if !ok {
+		var few fewWords
+		if !few.collect(src) {
 			t.Fatalf("%q: expected a short word list", c.src)
 		}
 		words := sourceWords(src)
-		if caseMayDiffer(c.out, words) && !caseMayDifferFew(c.out, few) {
-			t.Errorf("caseMayDifferFew(%q) from %q = false, but the map check reports a difference", c.out, c.src)
+		if caseMayDiffer(c.out, words) && !few.mayDiffer(c.out) {
+			t.Errorf("fewWords.mayDiffer(%q) from %q = false, but the map check reports a difference", c.out, c.src)
 		}
 	}
 }
@@ -81,5 +81,49 @@ func TestRestoreSourceCaseNoAllocsWhenUnchanged(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Errorf("RestoreSourceCase allocated %.0f times for unchanged output, want 0", allocs)
+	}
+}
+
+// Words that collide in the hash table or repeat in the source must still be
+// found.
+func TestFewWordsCollisionsAndRepeats(t *testing.T) {
+	var names []string
+	for i := 0; i < smallWordSet; i++ {
+		names = append(names, string(rune('a'+i%26))+string(rune('a'+i/26)))
+	}
+	src := sourceTokens(t, "SELECT "+strings.Join(names, ", ")+", aa FROM t")
+	var few fewWords
+	if few.collect(src) {
+		t.Fatal("expected the set to overflow with the table name")
+	}
+	src = sourceTokens(t, "SELECT "+strings.Join(names, ", ")+", aa")
+	few = fewWords{}
+	if !few.collect(src) || few.n != smallWordSet {
+		t.Fatalf("collect: n = %d, want %d distinct spellings", few.n, smallWordSet)
+	}
+	for _, n := range names {
+		if !few.mayDiffer("SELECT " + strings.ToUpper(n)) {
+			t.Errorf("mayDiffer missed %q", n)
+		}
+	}
+	if few.mayDiffer("SELECT aa, ba, zb FROM t") {
+		t.Error("mayDiffer reported a difference for exact spellings")
+	}
+}
+
+func BenchmarkRestoreSourceCaseUnchanged(b *testing.B) {
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	sql := "SELECT o.id, o.total, c.name, c.email FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'paid' AND o.created_at > '2024-01-01' ORDER BY o.total DESC LIMIT 10"
+	toks, err := tokscratch.String(tkz, sql)
+	if err != nil {
+		b.Fatal(err)
+	}
+	out := "SELECT o.id, o.total, c.name, c.email\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.status = 'paid' AND o.created_at > '2024-01-01'\nORDER BY o.total DESC\nLIMIT 10"
+	b.ReportAllocs()
+	for b.Loop() {
+		if RestoreSourceCase(out, toks, "postgresql") != out {
+			b.Fatal("changed")
+		}
 	}
 }

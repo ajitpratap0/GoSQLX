@@ -4,6 +4,7 @@
 package formatter
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -32,9 +33,9 @@ func RestoreSourceCase(out string, src []models.TokenWithSpan, dialect string) s
 	// Usual case: few source words, all already spelled as in out. Check
 	// that without building the word map, so formatting allocates nothing
 	// here.
-	var small [smallWordSet]string
-	if few, ok := fewSourceWords(src, small[:0]); ok {
-		if len(few) == 0 || !caseMayDifferFew(out, few) {
+	var few fewWords
+	if few.collect(src) {
+		if few.n == 0 || !few.mayDiffer(out) {
 			return out
 		}
 	}
@@ -98,36 +99,32 @@ func RestoreSourceCase(out string, src []models.TokenWithSpan, dialect string) s
 	return b.String()
 }
 
-// caseSignificant reports whether the fingerprint keeps the case of toks[i]:
-// an unquoted word that is not a keyword (a name, a function name, or a word
-// with its own token type such as SHOW), or a keyword written as part of a
-// dotted name.
-func caseSignificant(toks []models.TokenWithSpan, i int) bool {
-	t := toks[i].Token
-	if t.Quote != 0 || !hasLetter(t.Value) {
-		return false
-	}
-	if t.Type.IsKeyword() {
-		return (i > 0 && toks[i-1].Token.Type == models.TokenTypePeriod) ||
-			(i+1 < len(toks) && toks[i+1].Token.Type == models.TokenTypePeriod)
-	}
-	typ := t.Type
-	return typ != models.TokenTypeNumber &&
-		!(typ >= models.TokenRangeStringStart && typ < models.TokenRangeStringEnd)
+// nameOccurrence reports whether toks[i] is a word whose case the
+// fingerprint keeps or a delimited name (an identifier token written in double
+// quotes, backticks or brackets). The first is an unquoted word that is not a
+// keyword (a name, a function name, or a word with its own token type such as
+// SHOW), or a keyword written as part of a dotted name.
+func nameOccurrence(toks []models.TokenWithSpan, i int) bool {
+	return nameShape(toks, i) && hasLetter(toks[i].Token.Value)
 }
 
-// nameOccurrence reports whether toks[i] is a case-significant word or a
-// delimited name (an identifier token written in double quotes, backticks or
-// brackets).
-func nameOccurrence(toks []models.TokenWithSpan, i int) bool {
+// nameShape is nameOccurrence without the check that the value has a letter:
+// its token type, quotes and neighbours allow a name occurrence.
+func nameShape(toks []models.TokenWithSpan, i int) bool {
 	t := &toks[i].Token
+	typ := t.Type
 	if t.Quote == 0 {
-		return caseSignificant(toks, i)
+		if typ.IsKeyword() {
+			return (i > 0 && toks[i-1].Token.Type == models.TokenTypePeriod) ||
+				(i+1 < len(toks) && toks[i+1].Token.Type == models.TokenTypePeriod)
+		}
+		return typ != models.TokenTypeNumber &&
+			!(typ >= models.TokenRangeStringStart && typ < models.TokenRangeStringEnd)
 	}
 	// A double-quoted name lexes as a double-quoted string token.
-	return (t.Quote == '"' || t.Quote == '`' || t.Quote == '[') && hasLetter(t.Value) &&
-		(t.Type == models.TokenTypeDoubleQuotedString ||
-			!(t.Type >= models.TokenRangeStringStart && t.Type < models.TokenRangeStringEnd))
+	return (t.Quote == '"' || t.Quote == '`' || t.Quote == '[') &&
+		(typ == models.TokenTypeDoubleQuotedString ||
+			!(typ >= models.TokenRangeStringStart && typ < models.TokenRangeStringEnd))
 }
 
 // hasLetter reports whether s may hold a cased letter: an ASCII letter or any
@@ -161,48 +158,116 @@ func sourceWords(src []models.TokenWithSpan) map[string][]string {
 	return words
 }
 
-// smallWordSet is the most source words fewSourceWords collects.
+// smallWordSet is the most distinct source spellings fewWords holds.
 const smallWordSet = 64
 
-// fewSourceWords appends the case-significant source words of src to dst,
-// which has room for smallWordSet of them, and reports false when there are
-// more or one is not ASCII (case folding of other letters is left to
-// caseMayDiffer). The values are not cloned: they are only read before out
-// is tokenized.
-func fewSourceWords(src []models.TokenWithSpan, dst []string) ([]string, bool) {
-	for i := range src {
-		if !nameOccurrence(src, i) {
-			continue
-		}
-		v := src[i].Token.Value
-		if len(dst) == cap(dst) || !isASCII(v) {
-			return dst, false
-		}
-		dst = append(dst, v)
-	}
-	return dst, true
+// fewSlots is the size of the fewWords hash table: a power of two at least
+// twice smallWordSet, so probe chains stay short.
+const fewSlots = 128
+
+// fewWords is a small set of the case-significant ASCII spellings of the
+// source, hashed ignoring case, so that the common check (every word of the
+// output already has its source spelling) is linear in the output and does
+// not allocate. It holds token indexes, not strings, so that it is cheap to
+// clear; the token values are only read before the output is tokenized.
+type fewWords struct {
+	src   []models.TokenWithSpan
+	words [smallWordSet]uint16 // indexes into src
+	n     int
+	slots [fewSlots]uint8 // index+1 into words; 0 is empty
 }
 
-// caseMayDifferFew is caseMayDiffer for a short list of source words: it
-// reports whether a word of out equals one of them ignoring case but not
-// exactly. A word of out that is not ASCII counts as differing, so the full
-// check decides it.
-func caseMayDifferFew(out string, few []string) bool {
+// word returns the k-th spelling of the set.
+func (f *fewWords) word(k int) string {
+	return f.src[f.words[k]].Token.Value
+}
+
+// collect adds the case-significant source words of src and reports false
+// when there are more than smallWordSet distinct spellings or one is not
+// ASCII (case folding of other letters is left to caseMayDiffer).
+func (f *fewWords) collect(src []models.TokenWithSpan) bool {
+	if len(src) > math.MaxUint16+1 {
+		return false
+	}
+	f.src = src
+	for i := range src {
+		if !nameShape(src, i) {
+			continue
+		}
+		// One pass: the letter check of nameOccurrence, the ASCII check
+		// and the FNV-1a hash of the ASCII upper-case form.
+		v := src[i].Token.Value
+		h := uint32(fnvOffset)
+		letter := false
+		for j := 0; j < len(v); j++ {
+			c := v[j]
+			switch {
+			case c >= utf8.RuneSelf:
+				return false
+			case 'a' <= c && c <= 'z':
+				c -= 'a' - 'A'
+				letter = true
+			case 'A' <= c && c <= 'Z':
+				letter = true
+			}
+			h = (h ^ uint32(c)) * fnvPrime
+		}
+		if letter && !f.addHashed(i, h) {
+			return false
+		}
+	}
+	return true
+}
+
+// addHashed inserts the spelling of token f.src[i], whose hash is h,
+// unless it is already present, and reports false when the set is full.
+func (f *fewWords) addHashed(i int, h uint32) bool {
+	v := f.src[i].Token.Value
+	for h &= fewSlots - 1; ; h = (h + 1) & (fewSlots - 1) {
+		k := f.slots[h]
+		if k == 0 {
+			if f.n == smallWordSet {
+				return false
+			}
+			f.words[f.n] = uint16(i)
+			f.n++
+			f.slots[h] = uint8(f.n)
+			return true
+		}
+		if f.word(int(k)-1) == v {
+			return true
+		}
+	}
+}
+
+// mayDiffer reports whether a word of out equals a source spelling ignoring
+// case but not exactly. A word of out that is not ASCII counts as differing,
+// so the full check decides it. Like caseMayDiffer it scans words lexically,
+// strings and comments included, so it can only over-report.
+func (f *fewWords) mayDiffer(out string) bool {
 	for i := 0; i < len(out); {
-		if !wordByte(out[i]) {
+		if wordFold[out[i]] == 0 {
 			i++
 			continue
 		}
-		j := i
-		for j < len(out) && wordByte(out[j]) {
-			j++
+		// Hash the word as collect does while finding its end.
+		start := i
+		h := uint32(fnvOffset)
+		ascii := true
+		for ; i < len(out); i++ {
+			c := wordFold[out[i]]
+			if c == 0 {
+				break
+			}
+			ascii = ascii && c < utf8.RuneSelf
+			h = (h ^ uint32(c)) * fnvPrime
 		}
-		w := out[i:j]
-		i = j
-		if !isASCII(w) {
+		if !ascii {
 			return true
 		}
-		for _, s := range few {
+		w := out[start:i]
+		for h &= fewSlots - 1; f.slots[h] != 0; h = (h + 1) & (fewSlots - 1) {
+			s := f.word(int(f.slots[h]) - 1)
 			if len(s) == len(w) && s != w && strings.EqualFold(s, w) {
 				return true
 			}
@@ -210,6 +275,25 @@ func caseMayDifferFew(out string, few []string) bool {
 	}
 	return false
 }
+
+const (
+	fnvOffset = 2166136261
+	fnvPrime  = 16777619
+)
+
+// wordFold maps each byte that can be part of a word (see wordByte) to its
+// ASCII upper-case form, or to itself, and every other byte to 0.
+var wordFold = func() (t [256]byte) {
+	for c := 0; c < 256; c++ {
+		if wordByte(byte(c)) {
+			t[c] = byte(c)
+			if 'a' <= c && c <= 'z' {
+				t[c] = byte(c) - ('a' - 'A')
+			}
+		}
+	}
+	return t
+}()
 
 // caseMayDiffer reports whether out holds a word that equals a source word
 // ignoring case but is not its source spelling, or a word the source spells

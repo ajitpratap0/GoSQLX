@@ -1072,13 +1072,15 @@ Snowflake, Redshift and BigQuery defaults follow their documentation.
 |---|---|---|
 | `ORDER BY v`, `ORDER BY v DESC` (every ORDER BY: query, set operation, window, `WITHIN GROUP`, `STRING_AGG` / `GROUP_CONCAT`) | NULLs sort last ascending on PostgreSQL, Oracle and Snowflake, first on MySQL, MariaDB, SQL Server, SQLite and BigQuery; ClickHouse sorts them last both ways | The source's placement: `NULLS FIRST` / `NULLS LAST` where the target accepts it, else a leading key `CASE WHEN v IS NULL THEN 1 ELSE 0 END` (MySQL, MariaDB, SQL Server). A position or alias names the select-list expression |
 | Explicit `NULLS FIRST` / `NULLS LAST` to MySQL, MariaDB, SQL Server | Those reject the clause | Dropped where it is the target's default, else the `CASE` key |
-| `SELECT DISTINCT` or a set operation sorted with a `CASE` key | SQL Server sorts these only by select-list items (Msg 145, 104); MySQL a `SELECT DISTINCT` only by selected columns (error 3065) | `SELECT * FROM (...) ordered ORDER BY ...` |
+| `SELECT DISTINCT` or a set operation sorted with a `CASE` key | SQL Server sorts these only by select-list items (Msg 145, 104); MySQL a `SELECT DISTINCT` only by selected columns (error 3065) | `SELECT * FROM (...) ordered ORDER BY ...`, each key spelled as the result column it sorts (`t.a` becomes `a`, or the column's alias; a key repeating an already sorted column is dropped) |
 | `date + n`, `date - n`, `date - date` (PostgreSQL, Oracle, Snowflake, Redshift, ClickHouse, BigQuery source) when the tree proves a `DATE` and a whole number | MySQL and MariaDB return a number (`DATE '2026-12-31' + 1` is `20261232`), SQLite the year plus 1, SQL Server rejects it | SQL Server `DATEADD(day, n, d)` / `DATEDIFF(day, b, a)`; MySQL, MariaDB `DATE_ADD` / `DATE_SUB(d, INTERVAL n DAY)` / `DATEDIFF(a, b)`; SQLite `DATE(d, '+n days')` / `CAST(JULIANDAY(a) - JULIANDAY(b) AS INTEGER)`. Oracle and ClickHouse add days already |
 | `date + column` of unknown type to those targets | The column could be an interval or a decimal | Refused: cast the operand to `INTEGER` |
 | `CURRENT_DATE` to Oracle | Oracle's carries the time of day | `TRUNC(CURRENT_DATE)` |
 | MySQL, MariaDB, ClickHouse `a DIV b` | Truncating division; the others lack `DIV` | PostgreSQL, BigQuery `DIV(a, b)`; SQL Server `a / b` for whole numbers, else `CAST(a / b AS BIGINT)`; Oracle, Snowflake, Redshift `TRUNC(a / b)`; SQLite `CAST(a / b AS INTEGER)` |
 | `7 / 2` with whole-number operands (literals, integer casts) from PostgreSQL, SQL Server, SQLite | `3` there, `3.5` on MySQL, MariaDB, Oracle, ClickHouse | MySQL, MariaDB, ClickHouse `7 DIV 2`; Oracle `TRUNC(7 / 2)` |
-| `CAST(x AS type)` to MySQL, MariaDB | MySQL 8.4 rejects `INT`, `BIGINT`, `VARCHAR(n)`, `TEXT`, `NUMERIC`, `TIMESTAMP`, `BOOLEAN`; MariaDB 11.8 accepts `INT` and `VARCHAR(n)` but not the others | `SIGNED` / `UNSIGNED`, `CHAR(n)` / `CHAR`, `DECIMAL(p,s)`, `FLOAT` / `DOUBLE` by the source's width, `DATETIME(6)`. Refused: `BOOLEAN`, time-zone-aware types, `JSON` to MariaDB, and a bare `NUMERIC` / `DECIMAL` whose source default precision differs (PostgreSQL keeps every digit, MySQL rounds to `DECIMAL(10,0)`) |
+| `7 / 2` with whole-number operands from MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery | `3.5` there, `3` on PostgreSQL, SQL Server, SQLite | PostgreSQL, SQL Server, SQLite `7 * 1.0 / 2` (the result has the target's number of decimal places) |
+| `CAST(x AS type)` to MySQL, MariaDB | MySQL 8.4 rejects `INT`, `BIGINT`, `VARCHAR(n)`, `TEXT`, `NUMERIC`, `TIMESTAMP`, `BOOLEAN`; MariaDB 11.8 accepts `INT` and `VARCHAR(n)` but not the others | `SIGNED` / `UNSIGNED`, `CHAR(n)` / `CHAR`, `DECIMAL(p,s)`, `FLOAT` / `DOUBLE` by the source's width, `DATETIME(6)`. A bare `NUMERIC` / `DECIMAL` gets the source's default precision (SQL Server, Redshift `(18,0)`; Oracle, Snowflake `(38,0)`; BigQuery `(38,9)`; ClickHouse `(10,0)`). Refused: `BOOLEAN`, time-zone-aware types, `JSON` to MariaDB, a bare `NUMERIC` / `DECIMAL` / `NUMBER` that keeps every digit (PostgreSQL `NUMERIC`, Oracle `NUMBER`), and SQLite `NUMERIC` / `DECIMAL`, which ignores the precision (`CAST(1.555 AS DECIMAL(10,2))` is `1.555`) |
+| `CAST(3.7 AS INT)` from SQL Server, ClickHouse, SQLite; ClickHouse `CAST(1.555 AS Decimal(10, 2))` | These truncate (`3`, `-3` for `-3.5`, `1.55`); MySQL and MariaDB round (`4`, `-4`, `1.56`) | `CAST(TRUNCATE(x, 0) AS SIGNED)`, `CAST(TRUNCATE(x, 2) AS DECIMAL(10,2))`; an integer literal or integer cast operand is left as is |
 
 ```bash
 gosqlx transpile --from postgres --to sqlserver "SELECT a FROM t ORDER BY a LIMIT 5"
@@ -1088,9 +1090,12 @@ gosqlx transpile --from postgres --to mysql "SELECT CURRENT_DATE + 1, CAST(n AS 
 # SELECT DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY), CAST(n AS SIGNED) FROM t
 ```
 
-A sort key that cannot be resolved (a position over `*`, an unnamed or
-repeated column of a set operation that needs a `CASE` key) is refused rather
-than guessed.
+A sort key that cannot be resolved is refused rather than guessed: a position
+over `*`; an unnamed or repeated column of a set operation that needs a `CASE`
+key; a `SELECT DISTINCT` sorted as a derived table (SQL Server, or an
+expression key for MySQL) whose select list has an unnamed expression, such as
+`SELECT DISTINCT a + 1 FROM t ORDER BY a + 1` (name it: `a + 1 AS b`); and a
+key that names no column of the derived table.
 
 #### Semantic differences transpile does not translate
 
@@ -1134,6 +1139,8 @@ on PostgreSQL, SQL Server and Oracle (and MySQL, MariaDB with
 | Construct | Results by engine | Portable form |
 |---|---|---|
 | Division `a / b` of columns | Truncates for integer columns on PostgreSQL, SQL Server, SQLite (`3`); divides exactly on MySQL, MariaDB, Oracle, ClickHouse (`3.5`). The tree does not know a column's type, so only whole-number literals and casts are rewritten | `CAST(a AS INT) / CAST(b AS INT)` for truncation, `a * 1.0 / b` for exact division |
+| `d + 1`, `d - 1` where `d` is a `DATE` column | Adds days on PostgreSQL, Oracle, ClickHouse (`2026-12-31` + 1 is `2027-01-01`); numbers on MySQL, MariaDB (`20261232`) and SQLite (`2027`); an error on SQL Server. The tree does not know the column is a date, so only `CURRENT_DATE`, `DATE` literals and casts to `DATE` are rewritten | `CAST(d AS DATE) + 1`, which `transpile` rewrites, or the target's date function |
+| `CAST(x AS INT)` of a fraction between other pairs | Rounds on PostgreSQL (half away from zero for `numeric`, half to even for `float8`: `2.5` gives `2`), Oracle, MySQL, MariaDB (`3.7` gives `4`); truncates on SQL Server, ClickHouse, SQLite (`3`). Only casts to MySQL and MariaDB are rewritten, because PostgreSQL's rounding depends on the operand's type | `ROUND(x)` or `TRUNC(x)` / `FLOOR(x)` before the cast |
 | Division by zero `1 / 0`, `1 DIV 0` | NULL: MySQL, MariaDB, SQLite. Error: PostgreSQL, SQL Server, Oracle. `inf`: ClickHouse | `1 / NULLIF(d, 0)` gives NULL everywhere |
 | `CONCAT('a', NULL)` | `'a'`: PostgreSQL, SQL Server, Oracle, SQLite. NULL: MySQL, MariaDB, ClickHouse | `CONCAT(COALESCE(a, ''), COALESCE(b, ''))` |
 | `'a' \|\| NULL` (written as `CONCAT` for MySQL and MariaDB, as `+` for SQL Server) | NULL on every engine except Oracle, which returns `'a'` | `COALESCE` each operand |

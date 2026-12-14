@@ -72,6 +72,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 	if s, ok := dateArithStep(from, to); ok {
 		entries = append(entries, gated(s))
 	}
+	if s, ok := exactSlashStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
 	if s, ok := intDivStep(from, to); ok {
 		entries = append(entries, gated(s))
 	}

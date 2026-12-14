@@ -173,8 +173,8 @@ var integerTypes = map[string]bool{
 }
 
 // isIntegerTyped reports whether the tree proves e is a whole number: an
-// integer literal, a cast to an integer type, or +, -, * and unary minus of
-// those. Division is excluded: it is not integral in every dialect.
+// integer literal, a cast to an integer type, or +, -, *, % and unary minus
+// of those. Division is excluded: it is not integral in every dialect.
 func isIntegerTyped(e ast.Expression) bool {
 	switch x := unparen(e).(type) {
 	case *ast.LiteralValue:
@@ -188,7 +188,7 @@ func isIntegerTyped(e ast.Expression) bool {
 		base, _, ok := splitType(x.Type)
 		return ok && integerTypes[strings.ToUpper(base)]
 	case *ast.BinaryExpression:
-		return x != nil && x.CustomOp == nil && (x.Operator == "+" || x.Operator == "-" || x.Operator == "*") &&
+		return x != nil && x.CustomOp == nil && (x.Operator == "+" || x.Operator == "-" || x.Operator == "*" || x.Operator == "%") &&
 			isIntegerTyped(x.Left) && isIntegerTyped(x.Right)
 	}
 	return false
@@ -392,6 +392,67 @@ func intSlashStep(from, to keywords.SQLDialect) (step, bool) {
 	}), true
 }
 
+// exactSlashStep returns the rewrite of / between two whole-number operands
+// from a dialect where it divides exactly (MySQL, MariaDB, Oracle, ClickHouse,
+// Snowflake, BigQuery: 7 / 2 is 3.5) to one where it truncates (PostgreSQL,
+// SQL Server, SQLite: 3). The dividend is made a decimal (a float in SQLite)
+// first, so the target divides exactly too:
+//
+//	MySQL:      SELECT 7 / 2
+//	PostgreSQL: SELECT 7 * 1.0 / 2
+//
+// It runs before intDivStep, whose SQL Server and SQLite forms of a DIV b are
+// a / b and must keep truncating. An operand of unknown type, such as a
+// column, is left as written: the tree cannot tell an integer column from a
+// decimal one.
+func exactSlashStep(from, to keywords.SQLDialect) (step, bool) {
+	switch from {
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectOracle, keywords.DialectClickHouse,
+		keywords.DialectSnowflake, keywords.DialectBigQuery:
+	default:
+		return step{}, false
+	}
+	switch to {
+	case keywords.DialectPostgreSQL, keywords.DialectSQLServer, keywords.DialectSQLite:
+	default:
+		return step{}, false
+	}
+	whole := func(e ast.Expression) bool {
+		if isIntegerTyped(e) {
+			return true
+		}
+		// a DIV b is a whole number in MySQL, MariaDB and ClickHouse.
+		b, ok := unparen(e).(*ast.BinaryExpression)
+		return ok && hasDiv(from) && isDiv(b)
+	}
+	pred := func(n ast.Node) bool {
+		b, ok := n.(*ast.BinaryExpression)
+		return ok && b != nil && b.CustomOp == nil && !b.Not && b.Operator == "/" && whole(b.Left) && whole(b.Right)
+	}
+	return exprStep(pred, func(e ast.Expression) (ast.Expression, error) {
+		b, ok := e.(*ast.BinaryExpression)
+		if !ok || !pred(b) {
+			return e, nil
+		}
+		// A multiplicative left operand (2 * 3 / 4) associates the same way
+		// with * 1.0 appended; anything else is parenthesized.
+		left := b.Left
+		if lb, bin := left.(*ast.BinaryExpression); bin && !multiplicative(lb) {
+			left = &ast.ParenthesizedExpression{Expr: left}
+		}
+		b.Left = &ast.BinaryExpression{Left: left, Operator: "*", Right: &ast.LiteralValue{Value: "1.0", Type: "float"}}
+		return b, nil
+	}), true
+}
+
+func multiplicative(b *ast.BinaryExpression) bool {
+	switch strings.ToUpper(b.Operator) {
+	case "*", "/", "%", "DIV", "MOD":
+		return b.CustomOp == nil && !b.Not
+	}
+	return false
+}
+
 // isIntSlash reports whether n is a / whose operands are both whole numbers.
 func isIntSlash(n ast.Node) bool {
 	b, ok := n.(*ast.BinaryExpression)
@@ -438,20 +499,82 @@ func isDiv(n ast.Node) bool {
 //	TIMESTAMP[(p)] -> DATETIME(6) (or DATETIME(p)): PostgreSQL keeps microseconds
 //	BOOLEAN, TIMESTAMP WITH TIME ZONE, JSON (MariaDB) -> refused
 //
-// Other types are left as written.
+// Other types are left as written. MySQL and MariaDB round the dropped digits
+// of an integer or DECIMAL(p,s) cast (CAST(3.7 AS SIGNED) is 4); where the
+// source truncates them (integer casts in SQL Server, ClickHouse and SQLite,
+// Decimal casts in ClickHouse: 3), the operand is truncated first:
+//
+//	SQL Server: SELECT CAST(x AS INT)
+//	MySQL:      SELECT CAST(TRUNCATE(x, 0) AS SIGNED)
 func mysqlCastStep(from, to keywords.SQLDialect) step {
 	return exprStep(isCast, func(e ast.Expression) (ast.Expression, error) {
 		c, ok := e.(*ast.CastExpression)
 		if !ok || c == nil || c.TypeAsString || c.StaticMember {
 			return e, nil
 		}
-		t, err := mysqlCastType(c.Type, from, to)
+		t, scale, err := mysqlCastType(c.Type, from, to)
 		if err != nil {
 			return nil, err
 		}
 		c.Type = t
+		if scale >= 0 && !isIntegerTyped(c.Expr) && !integerText(c.Expr) {
+			c.Expr = &ast.FunctionCall{Name: "TRUNCATE", Arguments: []ast.Expression{c.Expr, intLit(scale)}}
+		}
 		return e, nil
 	})
+}
+
+// integerText reports whether e is a string literal holding a whole number,
+// which every engine casts to that number without rounding (TRUNCATE would
+// read it as a double and lose digits past 2^53).
+func integerText(e ast.Expression) bool {
+	lit, ok := unparen(e).(*ast.LiteralValue)
+	if !ok || lit == nil || !strings.EqualFold(lit.Type, "string") {
+		return false
+	}
+	v, _ := lit.Value.(string)
+	v = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(v), "-"), "+")
+	if v == "" {
+		return false
+	}
+	for _, r := range v {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// castTruncatesInteger lists the sources whose CAST to an integer type drops
+// the fraction (CAST(3.7 AS INT) is 3, CAST(-3.5 AS INT) is -3); PostgreSQL,
+// Oracle, MySQL and MariaDB round it (4, -4).
+func castTruncatesInteger(d keywords.SQLDialect) bool {
+	switch d {
+	case keywords.DialectSQLServer, keywords.DialectClickHouse, keywords.DialectSQLite:
+		return true
+	}
+	return false
+}
+
+// decimalScale returns the scale of the DECIMAL type argument "p, s" (0 for
+// "p"), or -1 when it is not a number.
+func decimalScale(arg string) int {
+	_, s, found := strings.Cut(arg, ",")
+	if !found {
+		return 0
+	}
+	s = strings.TrimSpace(s)
+	if s == "" || len(s) > 2 {
+		return -1
+	}
+	n := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return -1
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
 }
 
 // float4Real lists the sources whose REAL is a 4-byte float; elsewhere (MySQL,
@@ -467,12 +590,16 @@ func float4Real(d keywords.SQLDialect) bool {
 // decimalDefault is the precision of DECIMAL / NUMERIC written without one in
 // the source dialect, or "" when it has none MySQL can hold (PostgreSQL's
 // unconstrained numeric keeps every digit; MySQL's bare DECIMAL is (10,0)).
+// Oracle's bare DECIMAL and NUMERIC are NUMBER(38,0) (its bare NUMBER keeps
+// every digit, see mysqlCastType); ClickHouse's bare Decimal is Decimal(10,0).
 func decimalDefault(d keywords.SQLDialect) string {
 	switch d {
 	case keywords.DialectSQLServer, keywords.DialectRedshift:
 		return "(18,0)"
-	case keywords.DialectSnowflake:
+	case keywords.DialectSnowflake, keywords.DialectOracle:
 		return "(38,0)"
+	case keywords.DialectClickHouse:
+		return "(10,0)"
 	case keywords.DialectBigQuery:
 		return "(38,9)"
 	case keywords.DialectMySQL, keywords.DialectMariaDB:
@@ -481,7 +608,37 @@ func decimalDefault(d keywords.SQLDialect) string {
 	return ""
 }
 
-func mysqlCastType(typ string, from, to keywords.SQLDialect) (string, error) {
+// mysqlCastType returns the MySQL or MariaDB spelling of the CAST target type
+// typ and, when the source truncates the digits that type drops while the
+// target rounds them, the scale to truncate the operand to first (-1: none).
+func mysqlCastType(typ string, from, to keywords.SQLDialect) (string, int, error) {
+	t, err := mysqlCastTypeName(typ, from, to)
+	if err != nil {
+		return "", -1, err
+	}
+	base, _, _ := splitType(typ)
+	word := strings.Join(strings.Fields(strings.ToUpper(base)), " ")
+	switch word {
+	case "INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "MEDIUMINT", "INT2", "INT4", "INT8", "INT64",
+		"SIGNED INTEGER", "INT UNSIGNED", "INTEGER UNSIGNED", "BIGINT UNSIGNED", "SMALLINT UNSIGNED",
+		"TINYINT UNSIGNED", "MEDIUMINT UNSIGNED", "UNSIGNED INTEGER":
+		if castTruncatesInteger(from) {
+			return t, 0, nil
+		}
+	case "NUMERIC", "DECIMAL", "DEC", "NUMBER":
+		// ClickHouse truncates to the scale (CAST(1.555 AS Decimal(10, 2)) is
+		// 1.55); SQL Server, PostgreSQL and Oracle round like MySQL (1.56).
+		if from == keywords.DialectClickHouse {
+			_, arg, _ := splitType(t)
+			if sc := decimalScale(arg); sc >= 0 {
+				return t, sc, nil
+			}
+		}
+	}
+	return t, -1, nil
+}
+
+func mysqlCastTypeName(typ string, from, to keywords.SQLDialect) (string, error) {
 	base, arg, ok := splitType(typ)
 	if !ok {
 		return typ, nil
@@ -520,6 +677,12 @@ func mysqlCastType(typ string, from, to keywords.SQLDialect) (string, error) {
 	case "NUMERIC", "DECIMAL", "DEC", "NUMBER":
 		if word == "DECIMAL" && mysqlFamily(from) {
 			return typ, nil
+		}
+		if from == keywords.DialectSQLite {
+			return refuse(fmt.Sprintf("sqlite %s keeps every digit whatever precision is written (CAST(1.555 AS DECIMAL(10,2)) is 1.555), while %s DECIMAL rounds to its scale", word, to))
+		}
+		if word == "NUMBER" && arg == "" && from == keywords.DialectOracle {
+			return refuse(fmt.Sprintf("oracle NUMBER without a precision keeps every digit, while %s DECIMAL rounds to DECIMAL(10,0); give the precision and scale", to))
 		}
 		if arg != "" {
 			return "DECIMAL(" + arg + ")", nil

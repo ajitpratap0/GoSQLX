@@ -42,6 +42,7 @@
 // CAST types MySQL and MariaDB reject (rules.NewPlan); a date operand of
 // unknown type is refused. The rest is copied unchanged: ClickHouse LAG/LEAD
 // and ROLLUP returning the type default instead of NULL, division of columns,
+// a DATE column plus a number, integer casts outside MySQL and MariaDB targets,
 // CONCAT with NULL, Oracle's empty string, collation-dependent and
 // string-to-number comparisons. Both lists, checked on live engines, are in
 // https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-rewrites

@@ -352,6 +352,10 @@ type selectCtx struct {
 	// byName reports that the ORDER BY sees only the result column names: it
 	// sorts a set operation, or the derived table wrapping a query.
 	byName bool
+	// derived reports that the ORDER BY sorts the derived table a query was
+	// wrapped in, where only the result column names bind: every key is
+	// rewritten to the name of the column it sorts.
+	derived bool
 }
 
 // setOrderBy returns the ORDER BY that sorts the whole set operation s: its
@@ -441,6 +445,7 @@ func (w *nullOrderWalk) wrapSetIfNeeded(s *ast.SetOperation) *ast.SelectStatemen
 	s.LeftWithHoisted = false
 	outer.Columns = []ast.Expression{&ast.Identifier{Name: "*"}}
 	outer.From = []ast.TableReference{{SetSubquery: s, Alias: derivedAlias}}
+	ctx.derived = true
 	outer.OrderBy = w.items(tail.OrderBy, ctx)
 	w.done[outer] = struct{}{}
 	return outer
@@ -499,7 +504,7 @@ func (w *nullOrderWalk) wrapSelect(s *ast.SelectStatement) {
 	outer.Pos = s.Pos
 	outer.Columns = []ast.Expression{&ast.Identifier{Name: "*"}}
 	outer.From = []ast.TableReference{{Subquery: inner, Alias: derivedAlias}}
-	outer.OrderBy = w.items(tail.OrderBy, &selectCtx{cols: inner.Columns, byName: true})
+	outer.OrderBy = w.items(tail.OrderBy, &selectCtx{cols: inner.Columns, byName: true, derived: true})
 	*s = *outer
 	w.done[s] = struct{}{}
 }
@@ -555,12 +560,40 @@ func (w *nullOrderWalk) items(list []ast.OrderByExpression, ctx *selectCtx) []as
 		return list
 	}
 	var out []ast.OrderByExpression
+	var sorted map[string]struct{} // result columns already sorted by a derived wrapper
 	for i, it := range list {
+		orig := it
+		// Where the ORDER BY sees only result column names, a key that gets a
+		// CASE key (and every key of a derived-table wrapper) is spelled as
+		// the column name, so the key and its CASE key sort the same column.
+		if ctx != nil && ctx.byName && (ctx.derived || w.needsKey(it, ctx)) {
+			if it.Expression = w.resultColumn(it.Expression, ctx); w.err != nil {
+				return list
+			}
+		}
+		if ctx != nil && ctx.derived {
+			// A later key on a column already sorted cannot change the order,
+			// and SQL Server rejects the repeat (Msg 169) once t.a and a are
+			// both spelled a: drop it.
+			if name := derivedKeyName(it.Expression, ctx); name != "" {
+				if _, dup := sorted[name]; dup {
+					if out == nil {
+						out = make([]ast.OrderByExpression, 0, len(list)+1)
+						out = append(out, list[:i]...)
+					}
+					continue
+				}
+				if sorted == nil {
+					sorted = map[string]struct{}{}
+				}
+				sorted[name] = struct{}{}
+			}
+		}
 		repl, key := w.item(it, ctx)
 		if w.err != nil {
 			return list
 		}
-		if out == nil && key == nil && sameItem(repl, it) {
+		if out == nil && key == nil && sameItem(repl, orig) && repl.Expression == orig.Expression {
 			continue
 		}
 		if out == nil {
@@ -659,13 +692,13 @@ func (w *nullOrderWalk) sortKey(e ast.Expression, ctx *selectCtx) ast.Expression
 			return &ast.Identifier{Name: alias.Alias, Quotes: alias.AliasQuote}
 		case resolved:
 			if id, ok := target.(*ast.Identifier); ok && id != nil {
-				return &ast.Identifier{Name: id.Name, Quoted: id.Quoted, QuoteStyle: id.QuoteStyle}
+				return columnName(id)
 			}
 			w.refuse("position naming an unnamed result column")
 			return nil
 		}
 		if id, ok := e.(*ast.Identifier); ok && id != nil {
-			return &ast.Identifier{Name: id.Name, Quoted: id.Quoted, QuoteStyle: id.QuoteStyle}
+			return columnName(id)
 		}
 		w.refuse("expression that is not a result column name")
 		return nil
@@ -674,6 +707,107 @@ func (w *nullOrderWalk) sortKey(e ast.Expression, ctx *selectCtx) ast.Expression
 		target = e
 	}
 	return cloneExpr(target)
+}
+
+// resultColumn returns the ORDER BY key e of a query sorted by its result
+// column names (a set operation, or the derived table a query is wrapped in)
+// as the name of the column it sorts: the alias it names, or the name of the
+// select-list item it repeats (t.a for a select item t.a or a, an expression
+// for the same expression AS name). A position names the same column of the
+// derived table and is kept. It refuses a key that names no column.
+//
+//	SELECT DISTINCT t.a AS x FROM t ORDER BY t.a
+//	SELECT * FROM (SELECT DISTINCT t.a AS x FROM t) ordered ORDER BY ..., x
+func (w *nullOrderWalk) resultColumn(e ast.Expression, ctx *selectCtx) ast.Expression {
+	if lit, ok := e.(*ast.LiteralValue); ok && lit != nil {
+		return e // a position, or a constant
+	}
+	id, _ := e.(*ast.Identifier)
+	if id != nil && id.Table == "" {
+		for _, c := range ctx.cols {
+			if a, ok := c.(*ast.AliasedExpression); ok && a != nil && strings.EqualFold(a.Alias, id.Name) {
+				return &ast.Identifier{Name: a.Alias, Quotes: a.AliasQuote}
+			}
+		}
+	}
+	star := false
+	for _, c := range ctx.cols {
+		if isStarItem(c) {
+			star = true
+			continue
+		}
+		expr, alias, ok := unalias(c)
+		if !ok || !sameColumnRef(e, expr) {
+			continue
+		}
+		if alias != nil {
+			return &ast.Identifier{Name: alias.Alias, Quotes: alias.AliasQuote}
+		}
+		if cid, ok := expr.(*ast.Identifier); ok && cid != nil {
+			return columnName(cid)
+		}
+	}
+	if id != nil && star {
+		// The column comes through a * of the select list under its own name.
+		return columnName(id)
+	}
+	w.refuse("key " + exprText(e) + ", which names no result column the sorted derived table or set operation has")
+	return nil
+}
+
+// derivedKeyName returns the lower-case result column name a key of a
+// derived-table wrapper sorts (a name, or a position of a named item), or "".
+func derivedKeyName(e ast.Expression, ctx *selectCtx) string {
+	switch x := e.(type) {
+	case *ast.Identifier:
+		if x != nil && x.Table == "" {
+			return strings.ToLower(x.Name)
+		}
+	case *ast.LiteralValue:
+		target, alias, ok := resolveSelectItem(x, ctx.cols)
+		if !ok {
+			return ""
+		}
+		if alias != nil {
+			return strings.ToLower(alias.Alias)
+		}
+		if id, isID := target.(*ast.Identifier); isID && id != nil {
+			return strings.ToLower(id.Name)
+		}
+	}
+	return ""
+}
+
+// sameColumnRef reports whether the ORDER BY key e repeats the select-list
+// item c: the same column (a qualifier on only one side, or the same one on
+// both), or the same expression.
+func sameColumnRef(e, c ast.Expression) bool {
+	if a, ok := e.(*ast.Identifier); ok && a != nil {
+		b, ok := c.(*ast.Identifier)
+		return ok && b != nil && strings.EqualFold(a.Name, b.Name) &&
+			(a.Table == "" || b.Table == "" || strings.EqualFold(a.Table, b.Table))
+	}
+	t := exprText(e)
+	return t != "" && t == exprText(c)
+}
+
+func exprText(e ast.Expression) string {
+	if s, ok := e.(interface{ SQL() string }); ok && s != nil {
+		return s.SQL()
+	}
+	return ""
+}
+
+// columnName returns the unqualified name of the column id, keeping the
+// delimiters its name part needs.
+func columnName(id *ast.Identifier) *ast.Identifier {
+	out := &ast.Identifier{Name: id.Name, Quoted: id.Quoted, QuoteStyle: id.QuoteStyle}
+	if id.Quotes.Part(0) {
+		out.Quotes = ast.QuotedName(id.Quotes.Style())
+	} else if id.Quotes.HasStyle() {
+		out.Quotes = ast.NameQuoteOf(id.Quotes.Style())
+	}
+	return out
 }
 
 func isBareColumn(e ast.Expression) bool {

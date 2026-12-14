@@ -153,6 +153,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		if err := translateSource(stmt, from, to); err != nil {
 			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 		}
+		// ClickHouse reads a select-list alias name as the alias across the
+		// SELECT; other engines read a column (clickhouse_alias.go).
+		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse {
+			if err := resolveClickHouseAliases(stmt, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
 		for _, rule := range rules {
 			if err := rule(stmt); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))

@@ -26,25 +26,21 @@ import (
 //
 // SQL Server cannot read a select-list alias in GROUP BY (error 207,
 // "Invalid column name"), so an alias key is written as the expression it
-// names. ClickHouse reads a name that is both an alias and a column as the
-// alias (prefer_column_name_to_alias is off by default), where every other
-// engine reads the column, so a ClickHouse alias key is written as its
-// expression. Both were checked on the live engines.
+// names (checked on the live engine).
 //
-// Other sources read such a name as the column, so their key stays when the
-// name may be a column of the SELECT: it is used as one in the select list,
-// WHERE, HAVING, a join condition or another GROUP BY expression, or the
-// select list holds a *. A ClickHouse alias key is rewritten for a target
-// other than SQL Server only in that case, since the target reads a name
-// that is only an alias as the alias too. A key is also left as written
-// when the alias names an expression that cannot be a GROUP BY key (an
-// aggregate, a window function, a subquery, or no column at all): there the
-// source can only have meant a column.
+// The other sources (but ClickHouse, see clickhouse_alias.go) read such a
+// name as the column, so their key stays when the name may be a column of
+// the SELECT: it is used as one in the select list, WHERE, HAVING, a join
+// condition or another GROUP BY expression, or the select list holds a *.
+// A key is also left as written when the alias names an expression that
+// cannot be a GROUP BY key (an aggregate, a window function, a subquery, or
+// no column at all): there the source can only have meant a column.
 
 // aliasKeysRewritten reports whether alias keys are written as their
-// expressions from source from to target to.
+// expressions from source from to target to. A ClickHouse source has its
+// alias references resolved before (resolveClickHouseAliases).
 func aliasKeysRewritten(from, to keywords.SQLDialect) bool {
-	return to == dSQLServer || from == dClickHouse
+	return to == dSQLServer && from != dClickHouse
 }
 
 // substituteAliasKeys writes each GROUP BY key of s that names a select-list
@@ -60,16 +56,15 @@ func substituteAliasKeys(s *ast.SelectStatement, from, to keywords.SQLDialect) {
 			aliases = append(aliases, a)
 		}
 	}
-	if len(aliases) == 0 || !hasAliasKey(s.GroupBy, aliases, from) {
+	if len(aliases) == 0 || !hasAliasKey(s.GroupBy, aliases) {
 		return
 	}
-	sub := aliasSubstituter{aliases: aliases, from: from, to: to, columns: selectColumnNames(s)}
+	sub := aliasSubstituter{aliases: aliases, columns: selectColumnNames(s)}
 	sub.keys(s.GroupBy)
 }
 
 type aliasSubstituter struct {
-	aliases  []*ast.AliasedExpression
-	from, to keywords.SQLDialect
+	aliases []*ast.AliasedExpression
 	// columns holds the lower-cased names used as columns in the SELECT,
 	// and "*" when any name may be one.
 	columns map[string]struct{}
@@ -108,25 +103,17 @@ func (a *aliasSubstituter) keys(list []ast.Expression) {
 // replacement returns a copy of the expression the alias key id names, or
 // nil when id stays as written.
 func (a *aliasSubstituter) replacement(id *ast.Identifier) ast.Expression {
-	al := aliasFor(id, a.aliases, a.from)
+	al := aliasFor(id, a.aliases)
 	if al == nil {
 		return nil
 	}
 	if x, ok := al.Expr.(*ast.Identifier); ok && x != nil && x.Table == "" &&
-		(x.Name == id.Name || a.from != dClickHouse && strings.EqualFold(x.Name, id.Name)) {
+		strings.EqualFold(x.Name, id.Name) {
 		return nil // a AS a: the key already names the column
 	}
 	_, star := a.columns["*"]
 	_, column := a.columns[strings.ToLower(id.Name)]
-	maybeColumn := star || column
-	switch {
-	case a.from == dClickHouse:
-		// The alias wins in ClickHouse; another target reads the alias
-		// too unless the name may also be a column.
-		if a.to != dSQLServer && !maybeColumn {
-			return nil
-		}
-	case maybeColumn:
+	if star || column {
 		return nil // the source reads the column
 	}
 	if !groupableAliasExpr(al, a.aliases) {
@@ -141,31 +128,31 @@ func (a *aliasSubstituter) replacement(id *ast.Identifier) ast.Expression {
 
 // hasAliasKey reports whether a bare key of list (at any depth) names one
 // of aliases; it keeps statements without one free of the column scan.
-func hasAliasKey(list []ast.Expression, aliases []*ast.AliasedExpression, from keywords.SQLDialect) bool {
+func hasAliasKey(list []ast.Expression, aliases []*ast.AliasedExpression) bool {
 	for _, k := range list {
 		switch k := k.(type) {
 		case *ast.RollupExpression:
-			if k != nil && hasAliasKey(k.Expressions, aliases, from) {
+			if k != nil && hasAliasKey(k.Expressions, aliases) {
 				return true
 			}
 		case *ast.CubeExpression:
-			if k != nil && hasAliasKey(k.Expressions, aliases, from) {
+			if k != nil && hasAliasKey(k.Expressions, aliases) {
 				return true
 			}
 		case *ast.GroupingSetsExpression:
 			if k != nil {
 				for _, set := range k.Sets {
-					if hasAliasKey(set, aliases, from) {
+					if hasAliasKey(set, aliases) {
 						return true
 					}
 				}
 			}
 		case *ast.TupleExpression:
-			if k != nil && hasAliasKey(k.Expressions, aliases, from) {
+			if k != nil && hasAliasKey(k.Expressions, aliases) {
 				return true
 			}
 		case *ast.Identifier:
-			if aliasFor(k, aliases, from) != nil {
+			if aliasFor(k, aliases) != nil {
 				return true
 			}
 		}
@@ -175,7 +162,7 @@ func hasAliasKey(list []ast.Expression, aliases []*ast.AliasedExpression, from k
 
 // aliasFor returns the one alias the unqualified key id names, or nil (no
 // alias, or several of that name, which is ambiguous).
-func aliasFor(id *ast.Identifier, aliases []*ast.AliasedExpression, from keywords.SQLDialect) *ast.AliasedExpression {
+func aliasFor(id *ast.Identifier, aliases []*ast.AliasedExpression) *ast.AliasedExpression {
 	if id == nil || id.Table != "" || id.Name == "" || id.Name == "*" {
 		return nil
 	}
@@ -183,9 +170,8 @@ func aliasFor(id *ast.Identifier, aliases []*ast.AliasedExpression, from keyword
 	var found *ast.AliasedExpression
 	for _, al := range aliases {
 		same := id.Name == al.Alias
-		// ClickHouse names are case-sensitive; elsewhere an undelimited
-		// name matches in any letter case.
-		if !same && from != dClickHouse && !idQuoted && al.AliasQuote == 0 {
+		// An undelimited name matches in any letter case.
+		if !same && !idQuoted && al.AliasQuote == 0 {
 			same = strings.EqualFold(id.Name, al.Alias)
 		}
 		if !same {

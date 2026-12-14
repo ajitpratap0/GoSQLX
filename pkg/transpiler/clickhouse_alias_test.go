@@ -1,0 +1,160 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package transpiler
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+)
+
+// TestClickHouseAliasReferences pins the ClickHouse select-list alias
+// references (#1042). ClickHouse reads a name that is a select-list alias as
+// the alias everywhere in the SELECT (select list, WHERE, JOIN ON, GROUP BY
+// expressions, HAVING, window specs, ORDER BY expressions), except inside
+// the alias's own expression, where it is the column. PostgreSQL, MySQL,
+// MariaDB, SQLite and SQL Server read the column there (or report an unknown
+// column), so each such reference is written as the aliased expression.
+// A bare ORDER BY key is kept: every engine reads it as the alias. Each pair
+// was run on the live engines (ClickHouse source, PostgreSQL 17 and SQL
+// Server output) with the same rows.
+func TestClickHouseAliasReferences(t *testing.T) {
+	cases := []struct {
+		name string
+		sql  string
+		to   keywords.SQLDialect
+		want string
+	}{
+		{"group by expression, name also a column", `SELECT x % 3 AS x, count(*) AS c FROM t GROUP BY x, x + 1`, pg,
+			`SELECT x % 3 AS x, count(*) AS c FROM t GROUP BY x % 3, x % 3 + 1`},
+		{"group by expression, alias only", `SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY k, k * 2`, pg,
+			`SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY k, (a + 1) * 2`},
+		{"group by expression, alias only, sql server", `SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY k, k * 2`, ms,
+			`SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY a + 1, (a + 1) * 2`},
+		{"group by inside rollup", `SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY ROLLUP(k * 2)`, pg,
+			`SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY ROLLUP((a + 1) * 2)`},
+		{"having", `SELECT x % 2 AS x, count(*) AS c FROM t GROUP BY x HAVING x > 0`, pg,
+			`SELECT x % 2 AS x, count(*) AS c FROM t GROUP BY x % 2 HAVING x % 2 > 0`},
+		{"having, aggregate alias", `SELECT a, sum(v) AS x FROM t GROUP BY a HAVING x > 20`, pg,
+			`SELECT a, sum(v) AS x FROM t GROUP BY a HAVING sum(v) > 20`},
+		{"order by bare key kept", `SELECT x % 2 AS x, a FROM t ORDER BY x, a`, pg,
+			`SELECT x % 2 AS x, a FROM t ORDER BY x, a`},
+		{"order by expression", `SELECT x % 2 AS x, a FROM t ORDER BY x * -1, a`, pg,
+			`SELECT x % 2 AS x, a FROM t ORDER BY x % 2 * -1, a`},
+		{"where", `SELECT x % 2 AS x, a FROM t WHERE x = 1`, pg,
+			`SELECT x % 2 AS x, a FROM t WHERE x % 2 = 1`},
+		{"select list", `SELECT x % 2 AS x, x + 100 AS y FROM t`, pg,
+			`SELECT x % 2 AS x, x % 2 + 100 AS y FROM t`},
+		{"bare select-list reference keeps its name", `SELECT a + 1 AS k, k FROM t`, pg,
+			`SELECT a + 1 AS k, a + 1 AS k FROM t`},
+		{"alias of an alias", `SELECT a + 1 AS k, k * 2 AS m, count(*) AS c FROM t GROUP BY m`, ms,
+			`SELECT a + 1 AS k, (a + 1) * 2 AS m, count(*) AS c FROM t GROUP BY (a + 1) * 2`},
+		{"alias of an aggregate in the select list", `SELECT a, sum(v) AS s, s * 2 AS d FROM t GROUP BY a`, pg,
+			`SELECT a, sum(v) AS s, sum(v) * 2 AS d FROM t GROUP BY a`},
+		{"window spec", `SELECT x % 2 AS x, sum(v) OVER (PARTITION BY x) AS s FROM t`, pg,
+			`SELECT x % 2 AS x, sum(v) OVER (PARTITION BY x % 2) AS s FROM t`},
+		{"join condition", `SELECT t.a + 1 AS k FROM t JOIN u ON u.v = k`, pg,
+			`SELECT t.a + 1 AS k FROM t INNER JOIN u ON u.v = t.a + 1`},
+		{"every select of the statement", `WITH d AS (SELECT a + 1 AS k FROM t WHERE k > 1) SELECT k FROM d`, pg,
+			`WITH d AS (SELECT a + 1 AS k FROM t WHERE a + 1 > 1) SELECT k FROM d`},
+		{"set operation branch", `SELECT a + 1 AS k FROM t WHERE k > 1 UNION ALL SELECT b FROM u`, pg,
+			`SELECT a + 1 AS k FROM t WHERE a + 1 > 1 UNION ALL SELECT b FROM u`},
+		{"a subquery's own aliases", `SELECT (SELECT a + 1 AS k FROM u WHERE k > 1) AS n FROM t`, pg,
+			`SELECT (SELECT a + 1 AS k FROM u WHERE a + 1 > 1) AS n FROM t`},
+		{"delimited names", "SELECT a + 1 AS `k` FROM t WHERE `k` > 1", pg,
+			`SELECT a + 1 AS k FROM t WHERE a + 1 > 1`},
+		{"alias of a column", `SELECT b AS a, count() FROM t WHERE a > 1 GROUP BY a`, pg,
+			`SELECT b AS a, COUNT(*) FROM t WHERE b > 1 GROUP BY a`},
+		{"alias of a column, name shown to be a column", `SELECT b AS a, count() FROM t WHERE t.a > 1 GROUP BY a`, pg,
+			`SELECT b AS a, COUNT(*) FROM t WHERE t.a > 1 GROUP BY b`},
+		{"cube, sql server", `SELECT a + 1 AS k, count() FROM t GROUP BY CUBE(k)`, ms,
+			`SELECT a + 1 AS k, COUNT(*) FROM t GROUP BY CUBE(a + 1)`},
+		{"grouping sets, sql server", `SELECT a + 1 AS k, count() FROM t GROUP BY GROUPING SETS ((k), ())`, ms,
+			`SELECT a + 1 AS k, COUNT(*) FROM t GROUP BY GROUPING SETS((a + 1), ())`},
+		{"row key, sql server", `SELECT a + 1 AS k, b, count() FROM t GROUP BY (k, b)`, ms,
+			`SELECT a + 1 AS k, b, COUNT(*) FROM t GROUP BY a + 1, b`},
+		{"window order by", `SELECT x % 2 AS x, v, row_number() OVER (ORDER BY x, v) AS rn FROM t`, pg,
+			`SELECT x % 2 AS x, v, row_number() OVER (ORDER BY x % 2, v) AS rn FROM t`},
+		{"named window", `SELECT x % 2 AS x, count() FROM t GROUP BY x WINDOW w AS (PARTITION BY x)`, pg,
+			`SELECT x % 2 AS x, COUNT(*) FROM t GROUP BY x % 2 WINDOW w AS (PARTITION BY x % 2)`},
+		{"qualify", `SELECT x % 2 AS x, row_number() OVER (ORDER BY v) AS rn FROM t QUALIFY x = 1`, sf,
+			`SELECT x % 2 AS x, row_number() OVER (ORDER BY v) AS rn FROM t QUALIFY x % 2 = 1`},
+		{"a AS a names the column", `SELECT a AS a, count() FROM t WHERE a > 1 GROUP BY a`, ms,
+			`SELECT a AS a, COUNT(*) FROM t WHERE a > 1 GROUP BY a`},
+		{"a name given to two aliases is left alone", `SELECT a + 1 AS k, k + 1 AS k FROM t WHERE k > 1`, pg,
+			`SELECT a + 1 AS k, k + 1 AS k FROM t WHERE k > 1`},
+
+		// Not references to the alias.
+		{"qualified name is the column", `SELECT x % 2 AS x FROM t WHERE t.x = 1`, pg,
+			`SELECT x % 2 AS x FROM t WHERE t.x = 1`},
+		{"names are case-sensitive", `SELECT a + 1 AS K FROM t WHERE k > 1`, pg,
+			`SELECT a + 1 AS K FROM t WHERE k > 1`},
+		{"a subquery resolves its own names", `SELECT x % 2 AS x, (SELECT count(*) FROM u WHERE u.v > x) AS n FROM t`, pg,
+			`SELECT x % 2 AS x, (SELECT count(*) FROM u WHERE u.v > x) AS n FROM t`},
+		{"a name that is only an alias stays a GROUP BY key", `SELECT toDate(ts) AS d, count() FROM t GROUP BY d`, pg,
+			`SELECT toDate(ts) AS d, COUNT(*) FROM t GROUP BY d`},
+		{"ClickHouse to ClickHouse is unchanged", `SELECT x % 2 AS x, a FROM t WHERE x = 1`, ch,
+			`SELECT x % 2 AS x, a FROM t WHERE x = 1`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Transpile(tc.sql, ch, tc.to)
+			if err != nil || got != tc.want {
+				t.Errorf("clickhouse -> %s %q:\n got  %q, %v\n want %q", tc.to, tc.sql, got, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestClickHouseAliasReferencesRefused pins the references that cannot be
+// written as the aliased expression (#1042): an aggregate, window function
+// or subquery in GROUP BY (ClickHouse: ILLEGAL_AGGREGATION), an aggregate or
+// window function in WHERE or JOIN ON, a window function in HAVING, a
+// constant as a bare GROUP BY key where the alias cannot stay, and aliases
+// that refer to each other (ClickHouse: UNKNOWN_IDENTIFIER).
+func TestClickHouseAliasReferencesRefused(t *testing.T) {
+	cases := []struct {
+		sql       string
+		to        keywords.SQLDialect
+		construct string
+	}{
+		{`SELECT sum(v) AS x FROM t GROUP BY x`, pg, `ClickHouse alias x of an aggregate, window function or subquery in GROUP BY`},
+		{`SELECT a, sum(v) AS s FROM t GROUP BY a, s + 1`, my, `ClickHouse alias s of an aggregate, window function or subquery in GROUP BY`},
+		{`SELECT a, countIf(v > 1) AS s FROM t GROUP BY a, s`, pg, `ClickHouse alias s of an aggregate, window function or subquery in GROUP BY`},
+		{`SELECT (SELECT max(b) FROM u) AS x, count() FROM t GROUP BY x`, ms, `ClickHouse alias x of an aggregate, window function or subquery in GROUP BY`},
+		{`SELECT sum(v) AS s FROM t WHERE s > 1`, pg, `ClickHouse alias s of an aggregate or window function in WHERE`},
+		{`SELECT t.a, sum(v) AS s FROM t JOIN u ON u.v = s GROUP BY t.a`, pg, `ClickHouse alias s of an aggregate or window function in JOIN ... ON`},
+		{`SELECT a, row_number() OVER (ORDER BY a) AS r FROM t GROUP BY a HAVING r > 1`, pg, `ClickHouse alias r of a window function in HAVING`},
+		{`SELECT 'k' AS x, count() FROM t GROUP BY x`, ms, `ClickHouse alias x of a constant as a GROUP BY key`},
+		{`SELECT x + 1 AS y, y * 2 AS x FROM t`, pg, `ClickHouse aliases that refer to each other (x, y)`},
+	}
+	for _, tc := range cases {
+		got, err := Transpile(tc.sql, ch, tc.to)
+		var uc *UnsupportedConstructError
+		if !errors.As(err, &uc) {
+			t.Errorf("clickhouse -> %s %q: got %q, %v; want a refusal", tc.to, tc.sql, got, err)
+			continue
+		}
+		if uc.Construct != tc.construct || uc.Target != tc.to || uc.Pos.Line == 0 || uc.Hint == "" {
+			t.Errorf("clickhouse -> %s %q: got %q (target %s, pos %v, hint %q), want %q",
+				tc.to, tc.sql, uc.Construct, uc.Target, uc.Pos, uc.Hint, tc.construct)
+		}
+		if !strings.Contains(err.Error(), "ClickHouse reads") {
+			t.Errorf("clickhouse -> %s %q: message %q, want the reason", tc.to, tc.sql, err.Error())
+		}
+	}
+}

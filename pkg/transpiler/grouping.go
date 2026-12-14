@@ -156,19 +156,13 @@ func (w *hazardWalk) checkGrouping(s *ast.SelectStatement, pos models.Location) 
 	}
 	substituteAliasKeys(s, w.from, w.to)
 	flattenRowKeys(s, g, w.from)
-	// A ClickHouse WITH ROLLUP / WITH CUBE is refused below, not rewritten.
-	if w.from != dClickHouse {
-		rewriteGroupingModifiers(s, g)
-	}
+	rewriteGroupingModifiers(s, g)
 	e := groupingRefusal(s, g, w.from)
 	if e == nil {
 		return
 	}
 	e.Target = w.to
 	switch {
-	case e.defaults:
-		e.Reason = fmt.Sprintf("%s in %s fills the subtotal rows' keys with the type's default value (0, '') unless the key is Nullable, where %s returns NULL",
-			e.Construct, w.from, w.to)
 	case e.meaning:
 		e.Reason = fmt.Sprintf("%s in %s does not mean the same in %s, which reads it as a select-list position",
 			e.Construct, w.from, w.to)
@@ -229,9 +223,6 @@ type groupingError struct {
 	// meaning: the target runs the construct with another meaning than the
 	// source (an integer key read as a select-list position).
 	meaning bool
-	// defaults: a ClickHouse grouping form, whose subtotal rows hold the
-	// key type's default value where the target has NULL.
-	defaults bool
 }
 
 func refuseGrouping(construct, hint string, manual bool) *groupingError {
@@ -398,22 +389,6 @@ func groupingRefusal(s *ast.SelectStatement, g groupingSupport, from keywords.SQ
 	if s.Extras != nil {
 		m = s.Extras.GroupByModifiers
 	}
-	if m.WithTotals && !g.withTotals {
-		return modifierRefusal(ast.GroupByModifiers{WithTotals: true}, g)
-	}
-	// ClickHouse fills the key columns of a subtotal row with the type's
-	// default value unless the key is Nullable (group_by_use_nulls is off
-	// by default): GROUP BY a WITH ROLLUP over a = 1, 2 gives the total row
-	// as a = 0, where every other engine gives NULL. Checked on the live
-	// engine for WITH ROLLUP, WITH CUBE, ROLLUP(), CUBE() and GROUPING SETS.
-	// The key types are not known here, so the form is refused.
-	if from == dClickHouse {
-		if name := groupingFormName(s.GroupBy, m); name != "" {
-			e := refuseGrouping(name, clickHouseDefaultsHint, false)
-			e.defaults = true
-			return e
-		}
-	}
 	if e := modifierRefusal(m, g); e != nil {
 		return e
 	}
@@ -483,28 +458,6 @@ func rollupName(list []ast.Expression, m ast.GroupByModifiers) string {
 		}
 	}
 	return "GROUP BY ROLLUP(...)"
-}
-
-// clickHouseDefaultsHint is the manual translation of a ClickHouse grouping
-// form.
-const clickHouseDefaultsHint = "with Nullable keys the same form gives the same rows; " +
-	"otherwise wrap each key in the target's select list in COALESCE(key, <default>)"
-
-// groupingFormName names the first grouping form of a SELECT (a trailing
-// WITH ROLLUP / WITH CUBE, then ROLLUP(), CUBE() or GROUPING SETS), or "".
-func groupingFormName(list []ast.Expression, m ast.GroupByModifiers) string {
-	if m.WithRollup || m.WithCube {
-		return rollupName(list, m)
-	}
-	for _, k := range list {
-		switch k.(type) {
-		case *ast.RollupExpression, *ast.CubeExpression:
-			return rollupName(list, m)
-		case *ast.GroupingSetsExpression:
-			return "GROUP BY GROUPING SETS (...)"
-		}
-	}
-	return ""
 }
 
 func refuseMeaning(construct string) *groupingError {

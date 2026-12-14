@@ -1025,11 +1025,13 @@ construct:
     PostgreSQL, and one under `WITH ROLLUP` / `WITH CUBE`, which makes one
     level for the whole row. For the same reason a row key holding an integer
     is refused for PostgreSQL from any other source.
-  - Every ClickHouse grouping form (`WITH ROLLUP`, `WITH CUBE`, `ROLLUP(...)`,
-    `CUBE(...)`, `GROUPING SETS`) for every other target. ClickHouse fills the
-    keys of a subtotal row with the type's default value (`0`, `''`) unless
-    the key is `Nullable` (or `group_by_use_nulls = 1`); the other engines
-    return `NULL`. The column types are not known, so the form is refused.
+- A ClickHouse select-list alias reference that cannot be written as the
+  aliased expression (see the rewrite table below): an alias of an aggregate,
+  window function or subquery used in `GROUP BY`, of an aggregate or window
+  function used in `WHERE` or `JOIN ... ON`, of a window function used in
+  `HAVING`, aliases that refer to each other, and an alias of a constant used
+  as a bare `GROUP BY` key where the alias cannot stay (SQL Server, or a name
+  that is also a column). ClickHouse rejects all but the last itself.
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -1050,11 +1052,15 @@ alone):
   target sorts `NULL` (first in ascending order for MySQL, MariaDB, SQL Server
   and SQLite; last for PostgreSQL, Oracle, Snowflake and ClickHouse), as for
   any other `ORDER BY`.
-- A grouping form moved to ClickHouse keeps its spelling. ClickHouse fills
-  the subtotal rows' keys with the type's default value (`0`, `''`) instead
-  of `NULL` for a key column that is not `Nullable`, unless
-  `group_by_use_nulls = 1` is set, so the result can show `0` where the
-  source engine showed `NULL`. (From ClickHouse these forms are refused.)
+- `ROLLUP`, `CUBE`, `GROUPING SETS` and `WITH ROLLUP` / `WITH CUBE` are
+  translated to and from ClickHouse with the standard meaning, where a
+  subtotal row holds `NULL` in the keys it does not group by. ClickHouse
+  writes the key type's default value (`0`, `''`) there instead for a key
+  column that is not `Nullable`, so with ClickHouse as the source or the
+  target the subtotal rows can show `0` on one side and `NULL` on the other.
+  `SETTINGS group_by_use_nulls = 1` on the ClickHouse query (or `Nullable`
+  key columns) gives the same rows as the other engines. `transpile` does not
+  know the column types, so it does not add the setting.
 - A select-list alias used as a `GROUP BY` key is copied for targets that
   read one. Oracle reads it from 23ai on, also inside `ROLLUP(...)` /
   `CUBE(...)` (a name that is also a column means the column, as in MySQL and
@@ -1099,7 +1105,7 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `GROUP BY ROLLUP(a, b)` (the whole `GROUP BY`, no `ORDER BY`) to `GROUP BY a, b WITH ROLLUP` | MariaDB |
 | `GROUP BY (a, b)` (a row value key) to `GROUP BY a, b` | MySQL, MariaDB, SQLite, SQL Server, Snowflake, BigQuery, Redshift |
 | `SELECT f(a) AS x ... GROUP BY x` (a select-list alias key, also inside `ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS`) to `GROUP BY f(a)` | SQL Server |
-| a ClickHouse alias key whose name may also be a column (`SELECT x % 2 AS x ... GROUP BY x`) to the aliased expression: ClickHouse reads the alias, the other engines the column | every target |
+| a ClickHouse select-list alias used elsewhere in the `SELECT` (`SELECT x % 2 AS x ... WHERE x = 1`, `GROUP BY x + 1`, `HAVING cnt > 5`, `k * 2 AS m`) to the aliased expression: ClickHouse reads the alias, the other engines a column. A bare `ORDER BY` key and a bare `GROUP BY` key that is only an alias are kept (SQL Server gets the expression for the `GROUP BY` key) | every target |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
 | ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |

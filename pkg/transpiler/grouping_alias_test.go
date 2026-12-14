@@ -23,56 +23,40 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
-// TestClickHouseGroupingDefaults pins the refusal of every ClickHouse
-// grouping form for another target (#1042). On ClickHouse (live, default
-// settings) GROUP BY a WITH ROLLUP over a = 1, 2 returns the total row as
-// a = 0, and ROLLUP(), CUBE(), WITH CUBE and GROUPING SETS fill the keys the
-// same way (an empty string for a string key); only a Nullable key or group_by_use_nulls
-// = 1 gives NULL, which is what every other engine returns. The key types
-// are not known, so the form cannot be rewritten safely.
-func TestClickHouseGroupingDefaults(t *testing.T) {
-	forms := []struct{ sql, name string }{
-		{`SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`, "GROUP BY ... WITH ROLLUP"},
-		{`SELECT a, b, count(*) FROM t GROUP BY a, b WITH CUBE`, "GROUP BY ... WITH CUBE"},
-		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b)`, "GROUP BY ROLLUP(...)"},
-		{`SELECT a, b, count(*) FROM t GROUP BY CUBE(a, b)`, "GROUP BY CUBE(...)"},
-		{`SELECT a, b, count(*) FROM t GROUP BY GROUPING SETS ((a), (b))`, "GROUP BY GROUPING SETS (...)"},
-		// A subquery's grouping form is checked in its own SELECT.
-		{`SELECT x FROM (SELECT a AS x, count(*) AS c FROM t GROUP BY a WITH ROLLUP) s`, "GROUP BY ... WITH ROLLUP"},
+// TestClickHouseGroupingFormsTranslated pins the translation of the
+// ClickHouse grouping forms (#1042). ClickHouse fills the keys of a subtotal
+// row with the type's default value (0, an empty string) unless the key is
+// Nullable or group_by_use_nulls = 1, which transpile cannot know; the NULL
+// subtotal is the portable meaning, so the forms are translated like those
+// of any other source and the difference is documented (CLI_GUIDE, known
+// differences).
+func TestClickHouseGroupingFormsTranslated(t *testing.T) {
+	cases := []struct {
+		sql  string
+		to   keywords.SQLDialect
+		want string
+	}{
+		{`SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`, pg, `SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b)`},
+		{`SELECT a, b, count(*) FROM t GROUP BY a, b WITH CUBE`, ora, `SELECT a, b, count(*) FROM t GROUP BY CUBE(a, b)`},
+		{`SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`, my, `SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`},
+		{`SELECT a, b, count(*) FROM t GROUP BY a, b WITH CUBE`, ms, `SELECT a, b, count(*) FROM t GROUP BY a, b WITH CUBE`},
+		{`SELECT a, b, count(*) FROM t GROUP BY ROLLUP(a, b)`, mar, `SELECT a, b, count(*) FROM t GROUP BY a, b WITH ROLLUP`},
+		{`SELECT a, b, count(*) FROM t GROUP BY CUBE(a, b)`, sf, `SELECT a, b, count(*) FROM t GROUP BY CUBE(a, b)`},
+		{`SELECT a, b, count(*) FROM t GROUP BY GROUPING SETS ((a), (b))`, pg, `SELECT a, b, count(*) FROM t GROUP BY GROUPING SETS((a), (b))`},
+		{`SELECT x FROM (SELECT a AS x, count(*) AS c FROM t GROUP BY a WITH ROLLUP) s`, bq,
+			`SELECT x FROM (SELECT a AS x, count(*) AS c FROM t GROUP BY ROLLUP(a)) s`},
 	}
-	for _, f := range forms {
-		for _, to := range []keywords.SQLDialect{pg, my, mar, sl, ms, ora, sf, bq, rs} {
-			got, err := Transpile(f.sql, ch, to)
-			var uc *UnsupportedConstructError
-			if !errors.As(err, &uc) {
-				t.Errorf("clickhouse -> %s %q: got %q, %v; want a refusal", to, f.sql, got, err)
-				continue
-			}
-			if uc.Construct != f.name || uc.Target != to {
-				t.Errorf("clickhouse -> %s %q: construct %q target %s, want %q", to, f.sql, uc.Construct, uc.Target, f.name)
-			}
-			if msg := err.Error(); !strings.Contains(msg, "default value") || !strings.Contains(msg, "COALESCE") {
-				t.Errorf("clickhouse -> %s %q: message %q, want the default value explained with a hint", to, f.sql, msg)
-			}
-		}
-		// ClickHouse to ClickHouse is unchanged, and the generic target has
-		// no support table.
-		for _, to := range []keywords.SQLDialect{ch, gen} {
-			if _, err := Transpile(f.sql, ch, to); err != nil {
-				t.Errorf("clickhouse -> %s %q: %v; want it kept", to, f.sql, err)
-			}
+	for _, tc := range cases {
+		got, err := Transpile(tc.sql, ch, tc.to)
+		if err != nil || got != tc.want {
+			t.Errorf("clickhouse -> %s %q:\n got  %q, %v\n want %q", tc.to, tc.sql, got, err, tc.want)
 		}
 	}
-	// WITH TOTALS has no equivalent at all, which is named first.
+	// WITH TOTALS has no equivalent at all.
 	_, err := Transpile(`SELECT a, count(*) FROM t GROUP BY a WITH ROLLUP WITH TOTALS`, ch, pg)
 	var uc *UnsupportedConstructError
 	if !errors.As(err, &uc) || !strings.Contains(uc.Construct, "WITH TOTALS") {
 		t.Errorf("WITH ROLLUP WITH TOTALS: got %v; want the WITH TOTALS refusal", err)
-	}
-	// A plain GROUP BY from ClickHouse is not affected.
-	const plain = `SELECT a, count(*) FROM t GROUP BY a`
-	if got, err := Transpile(plain, ch, pg); err != nil || got != plain {
-		t.Errorf("clickhouse -> postgresql %q: got %q, %v", plain, got, err)
 	}
 }
 

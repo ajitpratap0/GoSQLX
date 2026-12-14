@@ -37,24 +37,33 @@ import (
 // pass: tokens[:w] is the finished prefix, which the look-back in endsOperand
 // reads, and tokens[r] the next token to place. That keeps the pass linear in
 // the number of binds (a delete per bind made IN (:1, ..., :N) quadratic).
+// Until the first merge w equals r and nothing is copied; only ? and :
+// tokens are examined, so SQL without them costs one type check per token.
 func markSnowflakeBinds(tokens []models.TokenWithSpan) []models.TokenWithSpan {
 	w := 0
-	for r := 0; r < len(tokens); r++ {
-		t := tokens[r]
-		switch t.Token.Type {
+	for r := 0; r < len(tokens); r, w = r+1, w+1 {
+		switch tokens[r].Token.Type {
 		case models.TokenTypeQuestion:
 			if w == 0 || !endsOperand(tokens, w-1) {
-				t.Token.Type = models.TokenTypePlaceholder
+				tokens[r].Token.Type = models.TokenTypePlaceholder
 			}
 		case models.TokenTypeColon:
 			if isSnowflakeNumericBind(tokens, w, r) {
-				t.Token = models.Token{Type: models.TokenTypePlaceholder, Value: ":" + tokens[r+1].Token.Value}
-				t.End = tokens[r+1].End
+				tokens[r].Token = models.Token{Type: models.TokenTypePlaceholder, Value: ":" + tokens[r+1].Token.Value}
+				tokens[r].End = tokens[r+1].End
+				if w != r {
+					tokens[w] = tokens[r]
+				}
 				r++ // the digits are part of the bind
+				continue
 			}
 		}
-		tokens[w] = t
-		w++
+		if w != r {
+			tokens[w] = tokens[r]
+		}
+	}
+	if w == len(tokens) {
+		return tokens
 	}
 	// Zero the freed slots so tokens[len:cap] stays zero.
 	clear(tokens[w:])

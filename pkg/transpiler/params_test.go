@@ -304,11 +304,31 @@ func TestParamMatrix(t *testing.T) {
 			sl: w + "a = :a AND b = :a", bq: w + "a = @a AND b = @a", gen: w + "a = :a AND b = :A",
 			sf: "!snowflake binds only positional ? and :n parameters",
 		}),
-		cells(ora, w+"a = :1", map[keywords.SQLDialect]string{
-			pg: "!postgresql binds only positional $n parameters", rs: "!redshift binds only positional $n parameters",
-			my: "!mysql binds only positional ? parameters", mar: "!mariadb binds only positional ? parameters",
-			sl: w + "a = :1", bq: "!which bigquery does not accept as a parameter name", gen: w + "a = :1",
-			sf: "!snowflake binds only positional ? and :n parameters",
+		// Oracle :1..:n, each once and in order, bind the same by name and
+		// by position: positional parameters for the positional targets.
+		cells(ora, w+"a = :1 AND b = :2", map[keywords.SQLDialect]string{
+			pg: w + "a = $1 AND b = $2", rs: w + "a = $1 AND b = $2",
+			my: w + "a = ? AND b = ?", mar: w + "a = ? AND b = ?",
+			sl: w + "a = :1 AND b = :2", bq: w + "a = ? AND b = ?", gen: w + "a = :1 AND b = :2",
+			sf: w + "a = ? AND b = ?",
+		}),
+		cells(ora, w+"a = :2 AND b = :1", map[keywords.SQLDialect]string{
+			pg: "!:2 is not bind variable 1", rs: "!:2 is not bind variable 1",
+			my: "!:2 is not bind variable 1", mar: "!:2 is not bind variable 1",
+			sl: w + "a = :2 AND b = :1", bq: "!:2 is not bind variable 1", gen: w + "a = :2 AND b = :1",
+			sf: "!:2 is not bind variable 1",
+		}),
+		cells(ora, w+"a = :1 OR b = :1", map[keywords.SQLDialect]string{
+			pg: "!:1 is used more than once", rs: "!:1 is used more than once",
+			my: "!:1 is used more than once", mar: "!:1 is used more than once",
+			sl: w + "a = :1 OR b = :1", bq: "!:1 is used more than once", gen: w + "a = :1 OR b = :1",
+			sf: "!:1 is used more than once",
+		}),
+		cells(ora, w+"a = :1 AND b = :b", map[keywords.SQLDialect]string{
+			pg: "!mixes numbered and named bind variables (:1 and :b)", rs: "!mixes numbered and named bind variables",
+			my: "!mixes numbered and named bind variables", mar: "!mixes numbered and named bind variables",
+			sl: w + "a = :1 AND b = :b", bq: "!mixes numbered and named bind variables", gen: w + "a = :1 AND b = :b",
+			sf: "!mixes numbered and named bind variables",
 		}),
 
 		// BigQuery @name and ?.
@@ -670,7 +690,16 @@ func TestParamParseAcceptanceUnchanged(t *testing.T) {
 func TestBindNameRules(t *testing.T) {
 	for name, want := range map[string]bool{
 		"name": true, "a1_b": true, "1": true, "01": true, "a$b": true, "a#b": true, "Skip": true,
-		"": false, "_x": false, "1a": false, "select": false, "To": false, "rowid": false, "é": false, "a-b": false,
+		// Unicode letters and digits, checked with DBMS_SQL.PARSE on Oracle
+		// 23ai (AL32UTF8): letters (also Nl, such as Ⅻ) start a name;
+		// digits of any script and combining marks may follow.
+		"ÄB": true, "größe": true, "é": true, "naïve": true, "nai\u0308ve": true, "日本": true,
+		"Ⅻa": true, "aⅫ": true, "a١": true, "ªb": true, "ä_$#": true,
+		"": false, "_x": false, "1a": false, "select": false, "To": false, "rowid": false, "a-b": false,
+		"a€": false, "€a": false, "a²": false, "١a": false, "١": false, "\u0308a": false,
+		// At most 128 bytes (ORA-00972 beyond), counted in UTF-8.
+		strings.Repeat("a", 128): true, strings.Repeat("a", 129): false,
+		strings.Repeat("ä", 64): true, strings.Repeat("ä", 64) + "a": false,
 	} {
 		if got := oracleBindName(name); got != want {
 			t.Errorf("oracleBindName(%q) = %v, want %v", name, got, want)
@@ -792,6 +821,96 @@ func TestParamRefusalsOnlyAcrossDialects(t *testing.T) {
 		var uc *UnsupportedConstructError
 		if _, err := Transpile(tc.sql, tc.from, tc.to); !errors.As(err, &uc) {
 			t.Errorf("Transpile(%q, %s -> %s) = %v, want an UnsupportedConstructError", tc.sql, tc.from, tc.to, err)
+		}
+	}
+}
+
+// TestParamOracleNames checks SQLite names sent to Oracle against the name
+// rules Oracle 23ai applies (AL32UTF8): non-ASCII letters are carried, as
+// v1.18.2 did, and a name over 128 bytes is refused (ORA-00972) instead of
+// written.
+func TestParamOracleNames(t *testing.T) {
+	long := strings.Repeat("a", 129)
+	cases := []struct{ sql, want string }{
+		{"SELECT * FROM t WHERE a = :ÄB AND b = :größe", "SELECT * FROM t WHERE a = :ÄB AND b = :größe"},
+		{"SELECT * FROM t WHERE a = $naïve AND b = @日本", "SELECT * FROM t WHERE a = :naïve AND b = :日本"},
+		{"SELECT :" + long[:128], "SELECT :" + long[:128] + " FROM DUAL"},
+		{"SELECT :" + long, "!does not accept it as a bind variable name longer than 128 bytes"},
+		{"SELECT @" + long, "!which oracle does not accept as a bind variable name longer than 128 bytes"},
+	}
+	for _, tc := range cases {
+		out, uc := transpileOutcome(t, tc.sql, sl, ora)
+		if refusal, isRefusal := strings.CutPrefix(tc.want, "!"); isRefusal {
+			if uc == nil || !strings.Contains(uc.Error(), refusal) || uc.Pos.Line == 0 || uc.Output {
+				t.Errorf("%q = (%q, %v), want a rewrite refusal containing %q", tc.sql, out, uc, refusal)
+			}
+			continue
+		}
+		if uc != nil || out != tc.want {
+			t.Errorf("%q = (%q, %v), want %q", tc.sql, out, uc, tc.want)
+		}
+	}
+}
+
+// TestParamOracleNumberedSource checks Oracle :1..:n sent to the targets
+// that bind only by position: the output order is still checked (OFFSET
+// before FETCH becomes MySQL LIMIT offset, count, which binds the offset
+// first), and a leading zero or :0 is refused.
+func TestParamOracleNumberedSource(t *testing.T) {
+	const page = "SELECT * FROM t ORDER BY a OFFSET :1 ROWS FETCH NEXT :2 ROWS ONLY"
+	cases := []struct {
+		to        keywords.SQLDialect
+		sql, want string
+	}{
+		{pg, page, "SELECT * FROM t ORDER BY a OFFSET $1 ROWS FETCH NEXT $2 ROWS ONLY"},
+		{my, page, "SELECT * FROM t ORDER BY a LIMIT ?, ?"},
+		{bq, page, "SELECT * FROM t ORDER BY a OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"},
+		{sf, page, "SELECT * FROM t ORDER BY a OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"},
+		{pg, "SELECT :01 FROM dual", "!:01 has a leading zero"},
+		{pg, "SELECT :0 FROM dual", "!:0 is not bind variable 1"},
+		{ms, "SELECT :1 FROM dual", "!SQL Server binds only named @parameters"},
+	}
+	for _, tc := range cases {
+		out, uc := transpileOutcome(t, tc.sql, ora, tc.to)
+		if refusal, isRefusal := strings.CutPrefix(tc.want, "!"); isRefusal {
+			if uc == nil || !strings.Contains(uc.Error(), refusal) || uc.Pos.Line == 0 {
+				t.Errorf("%s: %q = (%q, %v), want a refusal containing %q", tc.to, tc.sql, out, uc, refusal)
+			}
+			continue
+		}
+		if uc != nil || out != tc.want {
+			t.Errorf("%s: %q = (%q, %v), want %q", tc.to, tc.sql, out, uc, tc.want)
+		}
+	}
+}
+
+// TestParamPrefilter checks the byte prefilter is a superset test: every
+// parameter form passes it, and only casts (::) and := are skipped.
+func TestParamPrefilter(t *testing.T) {
+	for _, tc := range []struct {
+		sql, set string
+		want     bool
+	}{
+		{"SELECT x::int", "?:$@", false},
+		{"BEGIN x := 1; END", ":", false},
+		{"SELECT x::int, :1", "?:$@", true},
+		{"SELECT x:::a", "?:$@", true},
+		{"SELECT x:=:a", ":", true},
+		{"SELECT v:a", "?:$@", true},
+		{"SELECT $::a", "?:$@", true},
+		{"SELECT :1", ":", true},
+		{"SELECT a", "?:$@", false},
+		{"SELECT a:", ":", true},
+	} {
+		if got := mayHaveParam(tc.sql, tc.set); got != tc.want {
+			t.Errorf("mayHaveParam(%q, %q) = %v, want %v", tc.sql, tc.set, got, tc.want)
+		}
+	}
+	// The stage finds the same parameters with and without the prefilter.
+	for _, sql := range []string{"SELECT x::int FROM t WHERE a = :1", "SELECT x::int FROM t"} {
+		a, b := newParamStage(sql, sf, pg, true), newParamStage(sql, sf, pg, false)
+		if (a == nil) != (b == nil) || (a != nil && len(a.toks) != len(b.toks)) {
+			t.Errorf("%q: prefiltered stage %v differs from unfiltered %v", sql, a, b)
 		}
 	}
 }

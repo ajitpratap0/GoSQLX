@@ -1053,7 +1053,8 @@ as written.
 | PostgreSQL / Redshift `$n`, Snowflake `:N` | `$n` | `?` | `?`, or `?n` when the order changes | `:n` | `?` | `?`, or `:n` when the order changes |
 | SQLite `$1..$n` | kept when first used in the order 1..n | error | kept | `:1..:n` when first used in the order 1..n, each once | error | `?` or `:n`, when first used in the order 1..n |
 | SQLite `:name`, `$name`, `@name` | error | error | kept | `:name` | `@name` | error |
-| Oracle `:name`, `:n` | error | error | `:name`, `:n` | kept | `@name` | error |
+| Oracle `:1..:n`, each once, in order | `$1..$n` | `?` | `:n` | kept | `?` | `?` |
+| Oracle `:name`, other `:n` | error | error | `:name`, `:n` | kept | `@name` (names only) | error |
 | BigQuery `@name` | error | error | `@name` | `:name` | kept | error |
 
 Snowflake binds `?` (qmark) and `:N` (numeric binding: parameter N, which may
@@ -1068,8 +1069,13 @@ operand starts, including after `FROM`, `FOR`, `IN`, `ESCAPE`,
 is an error, and so is `:N` with a leading zero (`:01`) for other targets:
 Snowflake documents `:1..:n` only.
 
-- Oracle binds `:1` by name or by position depending on the driver, so an
-  Oracle `:n` is carried only where the target binds names the same way.
+- Oracle binds `:1` by name or by position depending on the driver
+  (`EXECUTE IMMEDIATE ... USING` binds by position, so `:1 OR :1` takes two
+  values). The two agree only when the k-th bind variable is `:k` and each is
+  used once, so only that form is carried to the targets that bind by
+  position (PostgreSQL, Redshift, MySQL, MariaDB, BigQuery, Snowflake); a
+  repeated, out-of-order or zero-padded `:n` (`:2, :1`, `:1 OR :1`, `:01`)
+  is an error for them.
 - Targets that bind by position (`?` and Oracle `:n`) need every parameter
   used once, in increasing order, in the output as well: PostgreSQL
   `a = $2 AND b = $1` or `LIMIT $1 OFFSET $2` for Oracle (which writes
@@ -1082,14 +1088,19 @@ Snowflake documents `:1..:n` only.
 - Oracle and BigQuery fold name case, so SQLite `:a` and `:A` (or `:a` and
   `$a`, two parameters in SQLite) in one statement are an error. Oracle
   rejects a reserved word (ORA-01745, such as `:from`; the list was checked
-  against Oracle 23ai) or a leading `_` as a bind name; BigQuery needs a
-  letter or `_` first.
+  against Oracle 23ai), a name that does not start with a letter (`:_x`), a
+  symbol in the name (`:a€`, ORA-00911) and a name longer than 128 bytes
+  (ORA-00972), so these are errors. Letters and digits of any script are
+  accepted (`:größe`, `:日本`). BigQuery needs a letter or `_` first.
 - Oracle `:name` is carried as a name (`:name`, `@name`) on the contract that
   the caller binds Oracle statements by name. A name used more than once is
   one parameter only when bound by name: bound by position, Oracle counts
   each occurrence of a SQL statement's bind variables. Positional targets
-  (PostgreSQL, MySQL, Snowflake) refuse Oracle binds, so the contract only
+  (PostgreSQL, MySQL, Snowflake) refuse Oracle `:name`, so the contract only
   matters for SQLite and BigQuery.
+- The SQLite dialect reads a parameter as SQLite does: `:1a`, `$1a` and `@1`
+  are one parameter, and so are the Tcl-style `$a::b`, `$::a` and `$a(1)`
+  (SQLite has no `::` cast, so `$a::b` is not a cast there).
 - SQL Server (named `@p` parameters its caller declares) and ClickHouse (typed
   `{name:Type}`) bind none of these forms: every parameter is an error for
   them.

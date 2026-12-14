@@ -3,7 +3,9 @@
   SQLite `?NNN` becomes `$NNN`; PostgreSQL `$n` becomes `?` for MySQL,
   MariaDB, SQLite and BigQuery and `:n` for Oracle when each is used once in
   order (SQLite gets `?n` otherwise); SQLite and BigQuery named parameters
-  become `:name` for Oracle and `@name` for BigQuery. Snowflake gets `?`, or
+  become `:name` for Oracle and `@name` for BigQuery; Oracle `:1..:n`, each
+  used once in order, become `$1..$n` for PostgreSQL and Redshift and `?`
+  for MySQL, MariaDB, BigQuery and Snowflake. Snowflake gets `?`, or
   `:n` when the order changes or a parameter repeats. Before, they were
   copied and the target either rejected them or bound different values.
 - The Snowflake dialect parses `?` and `:N` bind parameters (qmark and

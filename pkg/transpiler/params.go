@@ -42,6 +42,11 @@ package transpiler
 //     name or by occurrence, so the order rule of ? applies; SQLite $1..$n,
 //     :1..:n and @1..@n become :n under the same rule) and :name for named
 //     ones, if Oracle accepts the name (oracleBindName).
+//   - Oracle :1..:n as a source: Oracle binds them by name or by position
+//     depending on the driver, so the targets that bind only by position
+//     (PostgreSQL, Redshift, MySQL, MariaDB, BigQuery, Snowflake) take them
+//     as positional parameters 1..n only when the k-th is :k, each used once
+//     (planOracleNumbers). SQLite keeps them as names.
 //   - SQL Server, ClickHouse: refused. SQL Server binds only @parameters its
 //     caller declares, ClickHouse only typed {name:Type}.
 //   - Engine variables (MySQL/MariaDB @v and @@v, SQL Server @v and @@v,
@@ -62,6 +67,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -134,6 +140,26 @@ func paramPrefilter(from keywords.SQLDialect) string {
 	return ""
 }
 
+// mayHaveParam reports whether sql holds a byte of set that can start a
+// parameter or variable. A ':' that is part of "::" (a cast) or ":=" never
+// does, so SQL whose only colons are casts skips the second tokenization.
+// Bytes inside literals and comments still count; the tokenizer settles
+// those.
+func mayHaveParam(sql, set string) bool {
+	for i := 0; i < len(sql); i++ {
+		c := sql[i]
+		if strings.IndexByte(set, c) < 0 {
+			continue
+		}
+		if c == ':' && i+1 < len(sql) && (sql[i+1] == ':' || sql[i+1] == '=') {
+			i++
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // newParamStage tokenizes the source and classifies its placeholders. It
 // returns nil when there is nothing to translate: same dialect, a generic
 // source, or no parameter or variable in the source.
@@ -142,7 +168,7 @@ func newParamStage(sql string, from, to keywords.SQLDialect, prefilter bool) *pa
 		return nil
 	}
 	bytes := paramPrefilter(from)
-	if bytes == "" || (prefilter && !strings.ContainsAny(sql, bytes)) {
+	if bytes == "" || (prefilter && !mayHaveParam(sql, bytes)) {
 		return nil
 	}
 	tkz := tokenizer.GetTokenizer()
@@ -654,6 +680,26 @@ func (ps *paramStage) checkOccurrenceOrder(pos []int, used map[int]int) *Unsuppo
 // Redshift, SQLite names spelled as numbers to Oracle and Snowflake, and the
 // named forms of SQLite, Oracle and BigQuery to each other's spelling.
 func (ps *paramStage) planNamed(named []int) []*UnsupportedConstructError {
+	if ps.from == dOracle && bindsPositionally(ps.to) {
+		if allNumberNames(ps.toks, named) {
+			return ps.planOracleNumbers(named)
+		}
+		if hasNumberName(ps.toks, named) {
+			var num, other *paramTok
+			for _, i := range named {
+				t := &ps.toks[i]
+				if _, ok := digitsValue(t.text[1:]); ok {
+					if num == nil {
+						num = t
+					}
+				} else if other == nil {
+					other = t
+				}
+			}
+			return []*UnsupportedConstructError{ps.refuse(other, fmt.Sprintf("the statement mixes numbered and named bind variables (%s and %s), and %s binds only positional parameters",
+				num.text, other.text, ps.to), "use :1..:n only")}
+		}
+	}
 	switch ps.to {
 	case dPostgres, dRedshift:
 		return ps.planSQLiteDollarNumbers(named)
@@ -722,6 +768,56 @@ func (ps *paramStage) planNamed(named []int) []*UnsupportedConstructError {
 		t.setText(out)
 	}
 	return found
+}
+
+// bindsPositionally reports whether the target binds parameters by number
+// or position only ($n, ?, Snowflake :N), with no named form.
+func bindsPositionally(to keywords.SQLDialect) bool {
+	switch to {
+	case dPostgres, dRedshift, dMySQL, dMariaDB, dBigQuery, dSnowflake:
+		return true
+	}
+	return false
+}
+
+// allNumberNames reports whether every parameter in named is spelled as a
+// number (:1, and :01 too).
+func allNumberNames(toks []paramTok, named []int) bool {
+	for _, i := range named {
+		if _, ok := digitsValue(toks[i].text[1:]); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// planOracleNumbers carries Oracle :1..:n to a target that binds by number
+// or position. Oracle binds :n by name or by position depending on the
+// driver (EXECUTE IMMEDIATE ... USING binds by position: :1 OR :1 takes two
+// values), and the two agree only when the k-th bind variable is :k, each
+// used once. Then they are positional parameters 1..n; anything else is
+// refused rather than guessed.
+func (ps *paramStage) planOracleNumbers(named []int) []*UnsupportedConstructError {
+	seen := map[string]bool{}
+	for j, i := range named {
+		t := &ps.toks[i]
+		n, canonical := numberName(t.text)
+		var why string
+		switch {
+		case !canonical:
+			why = t.text + " has a leading zero"
+		case seen[t.text]:
+			why = t.text + " is used more than once"
+		case n != j+1:
+			why = fmt.Sprintf("%s is not bind variable %d", t.text, j+1)
+		}
+		if why != "" {
+			return []*UnsupportedConstructError{ps.refuse(t, fmt.Sprintf("%s cannot be carried to %s: Oracle binds :n by name or by position depending on the driver, which agree only when :1..:n are each used once, in order, and %s",
+				ps.describe(t), ps.to, why), "use :1..:n once each, in order")}
+		}
+		seen[t.text] = true
+	}
+	return ps.planPositional(named)
 }
 
 // sourceIdentity is the key under which the source engine binds a named
@@ -852,6 +948,9 @@ func (ps *paramStage) planNumberedNames(named []int) []*UnsupportedConstructErro
 func bindNameProblem(to keywords.SQLDialect, name string) string {
 	switch to {
 	case dOracle:
+		if len(name) > oracleMaxBindName {
+			return fmt.Sprintf("a bind variable name longer than %d bytes", oracleMaxBindName)
+		}
 		if !oracleBindName(name) {
 			return "a bind variable name"
 		}
@@ -1032,22 +1131,26 @@ func (ps *paramStage) finish(out string) (string, error) {
 	return b.String(), nil
 }
 
+// oracleMaxBindName is the longest bind variable name Oracle accepts, in
+// bytes of the database character set (ORA-00972 beyond it).
+const oracleMaxBindName = 128
+
 // oracleBindName reports whether Oracle accepts :name as a bind variable:
-// all digits (:1), or an ASCII letter followed by letters, digits, _, $ and
-// #, and not a reserved word. Names outside this set (_x, 1a, non-ASCII) are
-// refused rather than guessed.
+// ASCII digits only (:1), or a letter followed by letters, digits, combining
+// marks, _, $ and #, at most 128 bytes long and not a reserved word. Letters
+// and digits are Unicode ones: Oracle 23ai (AL32UTF8) parses :ÄB, :größe,
+// :aⅫ and :a١ but refuses :a€, :a² and :١a with ORA-00911.
 func oracleBindName(name string) bool {
-	if name == "" {
+	if name == "" || len(name) > oracleMaxBindName {
 		return false
 	}
 	digits := true
-	for i := 0; i < len(name); i++ {
-		c := name[i]
+	for i, r := range name {
 		switch {
-		case c >= '0' && c <= '9':
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		case r >= '0' && r <= '9':
+		case unicode.IsLetter(r), unicode.Is(unicode.Nl, r):
 			digits = false
-		case i > 0 && (c == '_' || c == '$' || c == '#'):
+		case i > 0 && (r == '_' || r == '$' || r == '#' || unicode.IsDigit(r) || unicode.IsMark(r)):
 			digits = false
 		default:
 			return false

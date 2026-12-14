@@ -14,14 +14,22 @@
   - SQLite `?`, `?NNN`, `:name`, `$name`, `@name` and `$1` for SQL Server and
     ClickHouse; named ones for PostgreSQL, Redshift, MySQL, MariaDB and
     Snowflake.
+  - SQLite `$1..$n` out of order. SQLite numbers these named parameters by
+    first use, so they are kept for PostgreSQL only when first used in the
+    order 1..n, and become Oracle `:1..:n` only when also used once each
+    (Oracle binds `:n` by position).
   - A Snowflake statement that mixes `?` and `:N`, and Snowflake `:N` with a
-    leading zero (`:01`), which Snowflake does not document. SQLite `$1..$n` are named parameters numbered by first use, so
-    they are kept for PostgreSQL only when first used in the order 1..n, and
-    become Oracle `:1..:n` only when also used once each (Oracle binds `:n` by
-    position).
+    leading zero (`:01`), which Snowflake does not document.
+  - Oracle `:n` for PostgreSQL, Redshift, MySQL, MariaDB, BigQuery and
+    Snowflake unless `:1..:n` are each used once, in order (then they become
+    `$n`, `?` or `:n`). Oracle binds `:n` by name or by position depending on
+    the driver, and only that form means the same either way. Oracle
+    `:name` is still refused for these targets.
   - Two SQLite parameters that Oracle or BigQuery would merge (`:a` and `:A`,
-    `:a` and `$a`), and a name Oracle rejects (a reserved word such as
-    `:from`, ORA-01745, or a leading `_`) or BigQuery rejects.
+    `:a` and `$a`), and a name Oracle rejects: a reserved word such as
+    `:from` (ORA-01745), a name that does not start with a letter (`:_x`),
+    or one longer than 128 bytes (ORA-00972). Names with non-ASCII letters
+    (`:größe`) are carried as before. Also a name BigQuery rejects.
   - A statement that mixes positional and named parameters, or skips a
     parameter number (`?` with `?3` and no parameter 2).
   - Engine variables outside their family: MySQL and MariaDB `@v` and `@@v`
@@ -30,41 +38,15 @@
     PostgreSQL read MySQL `@v - 1` as the absolute value of `v - 1`.
   - A parameter in a parsed part the transpiler copies as written
     (`XMLTABLE`). Text inside string literals is not examined.
-  - SQL-level prepared statements for a target that writes them differently.
-    MySQL `PREPARE s FROM '...'` for PostgreSQL (which reports a syntax error
-    at `FROM`), PostgreSQL `PREPARE s AS ...`, `EXECUTE s (1)` and
-    `DEALLOCATE s` for MySQL (error 1064), and every `PREPARE`, `EXECUTE` and
-    `DEALLOCATE` for targets without these commands (SQL Server, Oracle,
-    SQLite, Snowflake, ClickHouse, BigQuery). `EXECUTE s` and
-    `DEALLOCATE PREPARE s` are still kept between MySQL and PostgreSQL.
-  - Procedures, functions, triggers and blocks of another procedural family
-    for BigQuery and Redshift, which copied them. PostgreSQL and Redshift are
-    one family, so a Redshift PL/pgSQL procedure is now kept for PostgreSQL.
-  - PostgreSQL units that Redshift does not run, for Redshift: `DO` blocks,
-    `CREATE FUNCTION` in any language but `sql` and `plpythonu` (PL/pgSQL
-    included) or without an `AS $$...$$` body, `CREATE PROCEDURE` in any
-    language but `plpgsql`, `CREATE TRIGGER`, `CREATE EVENT TRIGGER` and
-    `CREATE TYPE`. PL/pgSQL procedures, SQL and `plpythonu` functions and
-    `CALL` are still kept.
-  - PostgreSQL functions and procedures that Redshift's grammar of the
-    command rejects, for Redshift, with the reason in the message: a SQL
-    function with named arguments, a function without `VOLATILE`, `STABLE`
-    or `IMMUTABLE` (none is added), with `RETURNS SETOF` or `RETURNS TABLE`,
-    or with a body that is not one `SELECT` without `FROM`, `INTO`, `WHERE`,
-    `GROUP BY`, `ORDER BY` or `LIMIT`; argument modes on a function and
-    `VARIADIC` on a procedure; argument defaults; more than 32 arguments
-    (32 input and 32 output for a procedure); `SET ... FROM CURRENT`; and
-    clauses Redshift does not have (`STRICT`, `PARALLEL`, `COST`,
-    `TRANSFORM`, `SECURITY` on a function, ...).
-  - Redshift `plpythonu` functions, `CREATE EXTERNAL FUNCTION` and
-    `CREATE LIBRARY` for PostgreSQL, which has none of them. Redshift
-    procedures and SQL functions are still kept.
-  - PostgreSQL `CREATE EVENT TRIGGER` and MySQL `CREATE EVENT` for targets of
-    another procedural family, which copied them (MySQL events are kept for
-    MariaDB).
   Placeholders inside a procedure, function, trigger or block kept as written
   (Oracle `:NEW.col`, SQL Server `@p`) are left to the procedural-body rule.
   Each refusal is an `UnsupportedConstructError` at the parameter, raised by
-  the rewrite stage (prepared statements and procedural units at the
-  statement). Parsing is unchanged, except that the Snowflake dialect now
-  accepts `?` and `:N` parameters.
+  the rewrite stage.
+- Parsing changes that come with this: the Snowflake dialect now accepts `?`
+  and `:N` parameters, and the SQLite dialect reads a parameter the way
+  SQLite does. `:1a`, `$1a` and `@1` are one parameter, and so are the
+  Tcl-style forms `$a::b`, `$::a` and `$a(1)` (SQLite has no `::` cast). An
+  `@name` now stops at the end of the name. `SELECT @group by x` used to be
+  read as one parameter named `group by` and is now an error, as it is in
+  SQLite. `SELECT @grouping sets` is also an error now, because `sets` is not
+  accepted as a bare column alias (`SELECT 1 sets` was already an error).

@@ -15,6 +15,8 @@
 package transpiler
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -66,6 +68,43 @@ func TestTranspileTableValueConstructors(t *testing.T) {
 	for _, tc := range cases {
 		got, err := Transpile(tc.sql, tc.from, tc.to)
 		if err != nil || got != tc.want {
+			t.Errorf("%s -> %s %q: got %q, %v; want %q", tc.from, tc.to, tc.sql, got, err, tc.want)
+		}
+	}
+}
+
+// TestTranspileRefusesMeaninglessValuesCall pins the refusal of a call named
+// VALUES from a source without that function. Oracle and SQL Server read
+// x IN (VALUES (1), (2)) as the call VALUES(1) and the value (2) because
+// their engines have no table value constructor there (Oracle 23ai:
+// ORA-63813; SQL Server: incorrect syntax near VALUES). The output used to
+// copy the call, which SQL Server rejects.
+func TestTranspileRefusesMeaninglessValuesCall(t *testing.T) {
+	for _, tc := range []struct {
+		sql      string
+		from, to keywords.SQLDialect
+	}{
+		{"SELECT a FROM t WHERE a IN (VALUES (1),(2))", ora, ms},
+		{"SELECT a FROM t WHERE a IN (VALUES (1),(2))", ora, pg},
+		{"SELECT a FROM t WHERE a IN (VALUES (1),(2))", ms, pg},
+		{"SELECT a FROM t WHERE a IN (VALUES (1),(2))", ms, ora},
+	} {
+		out, err := Transpile(tc.sql, tc.from, tc.to)
+		var uc *UnsupportedConstructError
+		if !errors.As(err, &uc) || uc.Target != tc.to || !strings.Contains(uc.Construct, "VALUES") || uc.Pos.Column != 29 {
+			t.Errorf("%s -> %s %q: got %q, %v; want a VALUES(...) refusal at column 29", tc.from, tc.to, tc.sql, out, err)
+		}
+	}
+	// MySQL and MariaDB have the function.
+	for _, tc := range []struct {
+		sql      string
+		from, to keywords.SQLDialect
+		want     string
+	}{
+		{"INSERT INTO t (a, b) VALUES (1, 5) ON DUPLICATE KEY UPDATE b = VALUES(b)", my, mar,
+			"INSERT INTO t (a, b) VALUES (1, 5) ON DUPLICATE KEY UPDATE b = VALUES(b)"},
+	} {
+		if got, err := Transpile(tc.sql, tc.from, tc.to); err != nil || got != tc.want {
 			t.Errorf("%s -> %s %q: got %q, %v; want %q", tc.from, tc.to, tc.sql, got, err, tc.want)
 		}
 	}

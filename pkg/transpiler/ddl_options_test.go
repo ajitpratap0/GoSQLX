@@ -72,7 +72,7 @@ func TestTranspileRefusesOneEngineDDLOptions(t *testing.T) {
 		{"CREATE TABLE c (id INT) ENGINE=InnoDB ENCRYPTION='N'", my, mar, "ENCRYPTION", 39},
 		{"CREATE TABLE c (id INT) TABLESPACE innodb_system", my, mar, "TABLESPACE", 25},
 		{"CREATE TABLE c (id INT) ENGINE=ARCHIVE", my, mar, "ENGINE=ARCHIVE", 25},
-		{"ALTER TABLE t COMPRESSION='zlib'", my, mar, "COMPRESSION", 0},
+		{"ALTER TABLE t COMPRESSION='zlib'", my, mar, "COMPRESSION", 15},
 		// MySQL options to engines outside the family.
 		{"CREATE TABLE c (id INT) ENGINE=InnoDB", my, pg, "MySQL table option", 25},
 		{"CREATE TABLE c (id INT) AUTO_INCREMENT=100", my, ora, "MySQL table option", 25},
@@ -83,10 +83,10 @@ func TestTranspileRefusesOneEngineDDLOptions(t *testing.T) {
 		{"CREATE INDEX i ON t (c) LOCK=NONE", my, pg, "LOCK", 25},
 		{"CREATE INDEX i ON t (c) KEY_BLOCK_SIZE=8", my, pg, "KEY_BLOCK_SIZE", 25},
 		{"CREATE INDEX i ON t (c) USING BTREE", my, pg, "USING", 25},
-		{"ALTER TABLE t ADD COLUMN c INT, ALGORITHM=INPLACE", my, pg, "ALGORITHM", 0},
-		{"ALTER TABLE t ADD COLUMN c INT, LOCK=NONE", my, ora, "LOCK", 0},
-		{"ALTER TABLE t ENGINE=InnoDB", my, pg, "ENGINE", 0},
-		{"ALTER TABLE t ENGINE=Memory", my, ch, "ENGINE", 0},
+		{"ALTER TABLE t ADD COLUMN c INT, ALGORITHM=INPLACE", my, pg, "ALGORITHM", 33},
+		{"ALTER TABLE t ADD COLUMN c INT, LOCK=NONE", my, ora, "LOCK", 33},
+		{"ALTER TABLE t ENGINE=InnoDB", my, pg, "ENGINE", 15},
+		{"ALTER TABLE t ENGINE=Memory", my, ch, "ENGINE", 15},
 		// MariaDB-only options and values to MySQL 8.4 (ER 1064 / 1286 /
 		// 1273 / 1800).
 		{"CREATE TABLE c (id INT) PAGE_COMPRESSED=1", mar, my, "PAGE_COMPRESSED", 25},
@@ -99,7 +99,7 @@ func TestTranspileRefusesOneEngineDDLOptions(t *testing.T) {
 		{"CREATE TABLE c (id INT) ROW_FORMAT=PAGE", mar, my, "ROW_FORMAT=PAGE", 25},
 		{"CREATE TABLE c (id INT) COLLATE=utf8mb4_uca1400_ai_ci", mar, my, "COLLATE", 25},
 		{"CREATE INDEX i ON t (c) ALGORITHM=NOCOPY", mar, my, "ALGORITHM=NOCOPY", 25},
-		{"ALTER TABLE t ADD COLUMN c INT, ALGORITHM=NOCOPY", mar, my, "ALGORITHM=NOCOPY", 0},
+		{"ALTER TABLE t ADD COLUMN c INT, ALGORITHM=NOCOPY", mar, my, "ALGORITHM=NOCOPY", 33},
 		{"CREATE TABLE c (id INT) WITH SYSTEM VERSIONING", mar, my, "SYSTEM VERSIONING", 0},
 		// SQL Server storage clauses.
 		{"CREATE TABLE c (id INT) WITH (DATA_COMPRESSION = PAGE)", ms, pg, "DATA_COMPRESSION", 25},
@@ -157,6 +157,29 @@ func TestTranspileRefusesOneEngineDDLOptions(t *testing.T) {
 		// Snowflake table options.
 		{"CREATE TABLE c (id INT) CLUSTER BY (id)", sf, pg, "CLUSTER BY", 25},
 		{"CREATE TABLE c (id INT) DATA_RETENTION_TIME_IN_DAYS=1", sf, my, "DATA_RETENTION_TIME_IN_DAYS", 25},
+		// Temporary tables. Oracle has no session temporary table (ORA-14459
+		// missing GLOBAL keyword) and SQL Server names one #t (Msg 343). A
+		// global temporary table keeps its definition only on Oracle;
+		// PostgreSQL ignores GLOBAL and drops the table with the session.
+		{"CREATE TEMPORARY TABLE c (a INT) ON COMMIT DELETE ROWS", pg, ora, "TEMPORARY", 0},
+		{"CREATE TEMPORARY TABLE c (a INT)", pg, ora, "TEMPORARY", 0},
+		{"CREATE TEMPORARY TABLE c (a INT)", my, ora, "TEMPORARY", 0},
+		{"CREATE TEMP TABLE c (a INT)", sl, ora, "TEMP", 0},
+		{"CREATE TEMPORARY TABLE c (a INT)", my, ms, "TEMPORARY", 0},
+		{"CREATE TEMP TABLE c (a INT)", pg, ms, "TEMP", 0},
+		{"CREATE GLOBAL TEMPORARY TABLE c (a INT)", pg, ora, "GLOBAL TEMPORARY", 0},
+		{"CREATE GLOBAL TEMPORARY TABLE c (a INT) ON COMMIT PRESERVE ROWS", ora, pg, "GLOBAL TEMPORARY", 0},
+		{"CREATE GLOBAL TEMPORARY TABLE c (a INT)", ora, my, "GLOBAL TEMPORARY", 0},
+		{"CREATE GLOBAL TEMPORARY TABLE c (a INT)", ora, ch, "GLOBAL TEMPORARY", 0},
+		{"CREATE PRIVATE TEMPORARY TABLE ora$ptt_c (a INT)", ora, pg, "PRIVATE TEMPORARY", 0},
+		{"CREATE TRANSIENT TABLE c (a INT)", sf, pg, "TRANSIENT", 0},
+		// DROP TEMPORARY TABLE is MySQL, MariaDB and ClickHouse; DROP INDEX
+		// CONCURRENTLY is PostgreSQL's.
+		{"DROP TEMPORARY TABLE c", my, pg, "DROP TEMPORARY", 0},
+		{"DROP TEMPORARY TABLE c", my, ora, "DROP TEMPORARY", 0},
+		{"DROP TEMPORARY TABLE c", mar, sl, "DROP TEMPORARY", 0},
+		{"DROP INDEX CONCURRENTLY i", pg, ms, "CONCURRENTLY", 0},
+		{"DROP INDEX CONCURRENTLY i", pg, sl, "CONCURRENTLY", 0},
 	}
 	for _, tc := range refused {
 		out, err := Transpile(tc.sql, tc.from, tc.to)
@@ -223,6 +246,20 @@ func TestTranspileKeepsSharedDDLOptions(t *testing.T) {
 		// live engine here (#1044).
 		{"CREATE TABLE c (id INT) PCTFREE 10 NOLOGGING", ora, ora, "CREATE TABLE c (id INT) PCTFREE 10 NOLOGGING"},
 		{"CREATE TABLE c (id INT) WITH (fillfactor=70)", pg, sf, "CREATE TABLE c (id INT) WITH (fillfactor = 70)"},
+		// Session temporary tables in the target's spelling: MySQL, MariaDB
+		// and ClickHouse accept only TEMPORARY, SQLite has no LOCAL, and
+		// PostgreSQL's GLOBAL is ignored. Oracle keeps a global one.
+		{"CREATE TEMP TABLE c (a INT)", pg, my, "CREATE TEMPORARY TABLE c (a INT)"},
+		{"CREATE TEMP TABLE c (a INT)", pg, sl, "CREATE TEMP TABLE c (a INT)"},
+		{"CREATE TEMP TABLE c (a INT)", sl, ch, "CREATE TEMPORARY TABLE c (a INT)"},
+		{"CREATE LOCAL TEMPORARY TABLE c (a INT)", pg, sl, "CREATE TEMPORARY TABLE c (a INT)"},
+		{"CREATE GLOBAL TEMPORARY TABLE c (a INT)", pg, mar, "CREATE TEMPORARY TABLE c (a INT)"},
+		{"CREATE TEMPORARY TABLE c (a INT)", my, pg, "CREATE TEMPORARY TABLE c (a INT)"},
+		{"CREATE TEMPORARY TABLE c (a INT)", pg, ch, "CREATE TEMPORARY TABLE c (a INT)"},
+		{"CREATE GLOBAL TEMP TABLE c (a INT)", ms, ora, "CREATE GLOBAL TEMPORARY TABLE c (a INT)"},
+		{"CREATE TEMP TABLE c (a INT)", pg, sf, "CREATE TEMP TABLE c (a INT)"},
+		{"DROP TEMPORARY TABLE c", my, ch, "DROP TEMPORARY TABLE c"},
+		{"DROP TEMPORARY TABLE c", my, mar, "DROP TEMPORARY TABLE c"},
 	}
 	for _, tc := range kept {
 		got, err := Transpile(tc.sql, tc.from, tc.to)

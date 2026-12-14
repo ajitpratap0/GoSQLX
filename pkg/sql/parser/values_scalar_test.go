@@ -41,6 +41,10 @@ func TestParenthesizedValuesIsAQuery(t *testing.T) {
 		{"SELECT (VALUES (1))", keywords.DialectPostgreSQL, false},
 		{"INSERT INTO t (a, b) VALUES (1, 5) ON DUPLICATE KEY UPDATE b = (VALUES(b))", keywords.DialectMariaDB, false},
 		{"INSERT INTO t (a, b) VALUES (1, 5) ON DUPLICATE KEY UPDATE b = (VALUES(b))", keywords.DialectMySQL, false},
+		// An empty row keeps v1.18.2's function reading, so these still parse.
+		{"SELECT (VALUES()) FROM t", keywords.DialectMariaDB, false},
+		{"SELECT (VALUES ())", keywords.DialectMariaDB, false},
+		{"SELECT (VALUES(), (1)) FROM t", keywords.DialectMariaDB, false},
 	}
 	for _, tc := range cases {
 		tree, err := gosqlx.ParseWithDialect(tc.sql, tc.dialect)

@@ -170,6 +170,8 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT (VALUES (1))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT 1 + (VALUES (1)) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`INSERT INTO t (a, b) VALUES (1, 5) ON DUPLICATE KEY UPDATE b = (VALUES(b))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT (VALUES()) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT (VALUES(), (1)) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 	}
 	for _, tc := range cases {
 		if len(tc.want) != len(gateDialects) || len(tc.main) != len(gateDialects) {

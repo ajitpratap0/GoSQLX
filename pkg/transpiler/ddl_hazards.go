@@ -40,7 +40,13 @@ var (
 	// Server; both accept the derived-table form of the hint. MariaDB 11.8
 	// runs it as written and MySQL 8.4 with ROW(...) rows, which the rules
 	// write for a MySQL target.
-	hzInValues = &hazard{name: "VALUES list inside IN (...)",
+	// DROP TEMPORARY TABLE runs on MySQL 8.4, MariaDB 11.8 and ClickHouse;
+	// PostgreSQL, SQLite, SQL Server and Oracle reject the word. DROP INDEX
+	// CONCURRENTLY is PostgreSQL's; the other engines read CONCURRENTLY as
+	// the index name.
+	hzDropTemporary    = &hazard{name: "DROP TEMPORARY TABLE", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dClickHouse}}
+	hzDropConcurrently = &hazard{name: "DROP INDEX CONCURRENTLY", accepts: []keywords.SQLDialect{dPostgres}}
+	hzInValues         = &hazard{name: "VALUES list inside IN (...)",
 		accepts: []keywords.SQLDialect{dPostgres, dSQLite, dClickHouse, dMySQL, dMariaDB},
 		hint:    "use IN (SELECT v FROM (VALUES ...) AS x (v))", manual: true}
 )

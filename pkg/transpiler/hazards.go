@@ -767,6 +767,12 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			for i, n := range s.Names {
 				w.checkObjectName(n, quoteAt(s.NameQuotes, i), pos)
 			}
+			if s.Temporary {
+				w.requireChecked(hzDropTemporary, pos)
+			}
+			if s.Concurrently {
+				w.requireChecked(hzDropConcurrently, pos)
+			}
 		}
 	case truncateType:
 		if s := addr[ast.TruncateStatement](v); s != nil {
@@ -1050,6 +1056,19 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 	if f.Pos.Line > 0 {
 		pos = f.Pos
 	}
+	if strings.EqualFold(f.Name, "VALUES") && valuesCallMeaningless(w.from) && !mysqlFamily(w.to) && w.to != dSnowflake {
+		// Only MySQL and MariaDB have a function VALUES(col). Elsewhere the
+		// parser reads x IN (VALUES (1), (2)) as a call when the source
+		// engine has no table value constructor there (Oracle 23ai:
+		// ORA-63813; SQL Server: syntax error), so the call has no meaning
+		// to translate. MySQL and MariaDB targets refuse it in the rules
+		// (valuesFunctionStep).
+		w.found = append(w.found, &UnsupportedConstructError{Construct: "VALUES(...)", Pos: pos, Target: w.to,
+			Hint: "use IN (SELECT v FROM (VALUES ...) AS x (v)), or list the values",
+			Reason: "VALUES(...) in an expression is not valid " + string(w.from) +
+				" (it has no VALUES function and no VALUES list there) and is not translated to " + string(w.to)})
+		return
+	}
 	refused := false
 	for _, h := range funcHazards[w.from] {
 		if (h.argc < 0 || h.argc == len(f.Arguments)) && funcNameMatches(f.Name, h.name) &&
@@ -1067,6 +1086,13 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(f.Name) + "() WITHIN GROUP", Pos: pos, Target: w.to,
 			Hint: "rewrite it with a ClickHouse aggregate (a quantile* function, or groupArray over a sorted subquery)"})
 	}
+}
+
+// valuesCallMeaningless reports whether a call named VALUES has no meaning in
+// dialect d: every source but MySQL and MariaDB (the function VALUES(col)),
+// ClickHouse (the table function values(...) in FROM) and generic.
+func valuesCallMeaningless(d keywords.SQLDialect) bool {
+	return !mysqlFamily(d) && d != dClickHouse && d != keywords.DialectGeneric
 }
 
 // funcNameMatches compares a call name with a table entry; a trailing * in

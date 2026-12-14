@@ -384,6 +384,7 @@ func (w *hazardWalk) checkCreateTableClauses(s *ast.CreateTableStatement, pos mo
 	if strings.EqualFold(s.Kind, "UNLOGGED") && w.to != dPostgres {
 		w.refuseOption("PostgreSQL", "UNLOGGED table", "", false, "", pos)
 	}
+	w.checkTableKind(s, pos)
 	if (s.PartitionBy != nil || len(s.Partitions) > 0) && !(mysqlFamily(w.from) && mysqlFamily(w.to)) &&
 		!(portablePartitioningPair(w.from, w.to) && oraclePortablePartitioning(s)) {
 		if w.to == dSnowflake {
@@ -392,6 +393,60 @@ func (w *hazardWalk) checkCreateTableClauses(s *ast.CreateTableStatement, pos mo
 		w.found = append(w.found, &UnsupportedConstructError{Construct: "table PARTITION BY", Pos: pos, Target: w.to,
 			Hint:   "partitioning syntax and defaults differ between engines; write it for the target",
 			Reason: "table PARTITION BY is not translated automatically to " + string(w.to)})
+	}
+}
+
+// checkTableKind writes a temporary table in the target's spelling, or
+// refuses it when the target has no table with the same lifetime. Checked
+// on PostgreSQL 17, MySQL 8.4, MariaDB 11.8, SQLite 3.54, ClickHouse, SQL
+// Server and Oracle 23ai:
+//
+//   - A session temporary table (TEMPORARY, TEMP, LOCAL TEMPORARY; PostgreSQL
+//     and Snowflake ignore GLOBAL, so their GLOBAL TEMPORARY too) is written
+//     TEMPORARY where the spelling is rejected: MySQL, MariaDB and ClickHouse
+//     accept only TEMPORARY, SQLite has no LOCAL. Oracle has no session
+//     temporary table (ORA-14459: missing GLOBAL keyword) and SQL Server
+//     names one #t (Msg 343), so both refuse it.
+//   - GLOBAL TEMPORARY from any other source is the standard global
+//     temporary table: a permanent definition whose rows belong to the
+//     session. Only Oracle has it; PostgreSQL ignores GLOBAL and drops the
+//     table at the end of the session, and the others reject the word.
+//   - Oracle PRIVATE TEMPORARY and Snowflake TRANSIENT and VOLATILE tables
+//     belong to their engine.
+func (w *hazardWalk) checkTableKind(s *ast.CreateTableStatement, pos models.Location) {
+	if w.to == dSnowflake {
+		return
+	}
+	kind := strings.ToUpper(strings.Join(strings.Fields(s.Kind), " "))
+	if kind == "" && s.Temporary {
+		kind = "TEMPORARY"
+	}
+	switch kind {
+	case "", "UNLOGGED":
+		return
+	case "TEMP", "TEMPORARY", "LOCAL TEMPORARY", "LOCAL TEMP", "GLOBAL TEMPORARY", "GLOBAL TEMP":
+	default:
+		w.refuseOption("table kind", kind, "", false, "", pos)
+		return
+	}
+	global := strings.HasPrefix(kind, "GLOBAL") && w.from != dPostgres && w.from != dSnowflake
+	switch {
+	case global && w.to == dOracle:
+		s.Kind = "GLOBAL TEMPORARY"
+	case global:
+		w.refuseOption("table kind", "GLOBAL TEMPORARY", "", false,
+			"only Oracle keeps the definition of a global temporary table; PostgreSQL ignores GLOBAL and drops the table at the end of the session", pos)
+	case w.to == dOracle:
+		w.refuseOption("table kind", kind, "", false,
+			"Oracle has no session temporary table: a GLOBAL TEMPORARY table's definition is permanent, and a PRIVATE TEMPORARY table is named ORA$PTT_...", pos)
+	case w.to == dSQLServer:
+		w.refuseOption("table kind", kind, "", false, "SQL Server names a temporary table #name", pos)
+	case kind == "TEMPORARY", kind == "TEMP" && (w.to == dPostgres || w.to == dSQLite),
+		strings.HasPrefix(kind, "LOCAL") && w.to == dPostgres:
+		// Accepted as written.
+	default:
+		s.Kind = ""
+		s.Temporary = true
 	}
 }
 

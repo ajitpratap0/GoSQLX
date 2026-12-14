@@ -1057,7 +1057,7 @@ dialect, because batch scopes and repeat counts cannot be represented there.
 
 #### DDL options
 
-`CREATE TABLE`, `CREATE INDEX` and `ALTER TABLE` options are copied only to a
+`CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE` and `DROP` options are copied only to a
 target engine that accepts them with the same meaning. Any other option fails
 at its position with an error that names it. An option the table does not list
 fails for every checked target. Each row was run on the engine versions in
@@ -1076,6 +1076,11 @@ fails for every checked target. Each row was run on the engine versions in
 | `STRICT`, `WITHOUT ROWID` | SQLite |
 | `TABLESPACE` | none: names belong to one server, and MariaDB ignores the clause |
 | `PARTITION BY` | MySQL, MariaDB; between them and Oracle for `HASH (cols) PARTITIONS n` and integer `RANGE (cols)` with `VALUES LESS THAN` |
+| `CREATE TEMPORARY TABLE` (also `TEMP`, `LOCAL TEMPORARY`, PostgreSQL `GLOBAL TEMPORARY`) | PostgreSQL, SQLite, MySQL, MariaDB, ClickHouse, written `TEMPORARY` where the spelling differs; not Oracle or SQL Server (`#t`) |
+| `CREATE GLOBAL TEMPORARY TABLE` (permanent definition) | Oracle |
+| `PRIVATE TEMPORARY`, `TRANSIENT`, `VOLATILE` tables | none |
+| `DROP TEMPORARY TABLE` | MySQL, MariaDB, ClickHouse |
+| `DROP INDEX CONCURRENTLY` | PostgreSQL |
 
 An invisible index is translated: MySQL and Oracle `INVISIBLE` is MariaDB
 `IGNORED`, and MariaDB `NOT IGNORED` is `VISIBLE`.

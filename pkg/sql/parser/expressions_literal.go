@@ -561,9 +561,12 @@ func (p *Parser) parseQuerySource() (ast.Statement, error) {
 // Both engines read it so (checked on MariaDB 11.8 and MySQL 8.4), except in
 // ON DUPLICATE KEY UPDATE, where (VALUES(col)) is the function that names
 // the new row. Other dialects keep main's reading of VALUES(...) as a
-// function call here.
+// function call here. So does an empty first row, (VALUES()) or
+// (VALUES(), (1)): no engine has an empty row (MariaDB 11.8: ERROR 4141),
+// and v1.18.2 accepted it as the function call VALUES().
 func (p *Parser) isScalarValuesSubquery() bool {
 	return p.isType(models.TokenTypeValues) && p.insertClause != insertClauseOnDuplicate && p.isMySQLFamily() &&
+		!(p.peekTypeAt(1) == models.TokenTypeLParen && p.peekTypeAt(2) == models.TokenTypeRParen) &&
 		p.valuesSubqueryAllowed(valuesInQuery) && p.valuesRowsAhead()
 }
 

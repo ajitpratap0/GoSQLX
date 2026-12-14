@@ -906,8 +906,9 @@ func Fingerprint(sql string, opts ...Option) (string, error) {
 // for its meaning, so it can pass through unchanged. SQL that both dialects
 // accept but evaluate differently is rewritten where the tree proves its
 // meaning (NULL ordering, date arithmetic, integer division, MySQL CAST
-// types) and copied unchanged otherwise (ClickHouse LAG/LEAD, division of
-// columns, collation); see
+// types, ClickHouse LAG/LEAD and ROLLUP defaults as a target) and copied
+// unchanged otherwise (a DATE column plus a number, division of columns,
+// collation); see
 // https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-rewrites
 //
 // Example:

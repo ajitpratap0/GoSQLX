@@ -300,8 +300,10 @@ const operandAlias = "operand"
 //   - SQL Server, Redshift and Oracle reject (Oracle: ORA-00907) an ORDER BY
 //     without a row limit there. It orders rows of one operand, whose place
 //     in the result no engine defines, so it is dropped.
-func fixSetOperands(stmt ast.Statement, to keywords.SQLDialect) error {
-	setQuantifiers(stmt, to)
+func fixSetOperands(stmt ast.Statement, from, to keywords.SQLDialect) error {
+	if err := setQuantifiers(stmt, from, to); err != nil {
+		return err
+	}
 	switch to {
 	case dSQLServer, dSQLite, dOracle, keywords.DialectRedshift:
 	default:
@@ -470,25 +472,57 @@ func columnNameOf(c ast.Expression) string {
 	return ""
 }
 
-// setQuantifiers writes the DISTINCT quantifier of a set operator the way the
-// target accepts it. It means the same as no quantifier, which SQL Server and
-// SQLite require (UNION DISTINCT is a syntax error there) and BigQuery
-// rejects (a bare UNION is a syntax error there).
-func setQuantifiers(stmt ast.Statement, to keywords.SQLDialect) {
-	var distinct bool
-	switch to {
-	case dSQLServer, dSQLite:
-	case keywords.DialectBigQuery:
-		distinct = true
-	default:
-		return
-	}
+// setQuantifiers writes the quantifier of each set operator the way the
+// target reads it with the source's meaning. A bare UNION, INTERSECT or
+// EXCEPT removes duplicates in every engine but ClickHouse, which rejects a
+// bare UNION and reads a bare INTERSECT or EXCEPT as INTERSECT ALL / EXCEPT
+// ALL (intersect_default_mode and except_default_mode are ALL on ClickHouse
+// 26.11: (1, 1, 2) INTERSECT (1, 1) is 2 rows there, 1 on PostgreSQL). So:
+//   - to ClickHouse, a bare operator gets DISTINCT;
+//   - from ClickHouse, a bare INTERSECT or EXCEPT gets ALL, and is refused for
+//     a target without INTERSECT ALL / EXCEPT ALL;
+//   - SQL Server and SQLite get no DISTINCT (UNION DISTINCT is a syntax error
+//     there) and BigQuery always gets it (a bare UNION is a syntax error).
+func setQuantifiers(stmt ast.Statement, from, to keywords.SQLDialect) error {
+	var err error
 	ast.Inspect(stmt, func(n ast.Node) bool {
-		if s, ok := n.(*ast.SetOperation); ok && s != nil && !s.All {
-			if _, known := ast.SetOperatorSQL(s.Operator); known {
-				s.Distinct = distinct
+		s, ok := n.(*ast.SetOperation)
+		if !ok || s == nil || err != nil {
+			return err == nil
+		}
+		op, known := ast.SetOperatorSQL(s.Operator)
+		if !known || s.All {
+			return true
+		}
+		multiset := strings.EqualFold(op, "INTERSECT") || strings.EqualFold(op, "EXCEPT")
+		switch {
+		case from == dClickHouse && to != dClickHouse && multiset && !s.Distinct:
+			if !setAllQuantifier(to) {
+				err = fmt.Errorf("ClickHouse %s without DISTINCT keeps duplicate rows (%s ALL), which %s has no form for; write %s DISTINCT if duplicates do not matter",
+					op, op, to, op)
+				return false
 			}
+			s.All = true
+			return true
+		case to == dClickHouse && from != dClickHouse:
+			s.Distinct = true
+		case to == dSQLServer || to == dSQLite:
+			s.Distinct = false
+		case to == keywords.DialectBigQuery:
+			s.Distinct = true
 		}
 		return true
 	})
+	return err
+}
+
+// setAllQuantifier reports whether d has INTERSECT ALL and EXCEPT ALL (checked
+// on PostgreSQL 17, MySQL 8.4, MariaDB 11 and Oracle 23ai; SQL Server,
+// SQLite, Snowflake, BigQuery and Redshift have neither).
+func setAllQuantifier(d keywords.SQLDialect) bool {
+	switch d {
+	case dPostgres, dMySQL, dMariaDB, dOracle, dClickHouse, keywords.DialectGeneric:
+		return true
+	}
+	return false
 }

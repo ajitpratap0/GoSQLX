@@ -1075,18 +1075,24 @@ Snowflake, Redshift and BigQuery defaults follow their documentation.
 | `SELECT DISTINCT` or a set operation sorted with a `CASE` key | SQL Server sorts these only by select-list items (Msg 145, 104); MySQL a `SELECT DISTINCT` only by selected columns (error 3065) | `SELECT * FROM (...) ordered ORDER BY ...`, each key spelled as the result column it sorts (`t.a` becomes `a`, or the column's alias; a key repeating an already sorted column is dropped) |
 | `date + n`, `date - n`, `date - date` (PostgreSQL, Oracle, Snowflake, Redshift, ClickHouse, BigQuery source) when the tree proves a `DATE` and a whole number | MySQL and MariaDB return a number (`DATE '2026-12-31' + 1` is `20261232`), SQLite the year plus 1, SQL Server rejects it | SQL Server `DATEADD(day, n, d)` / `DATEDIFF(day, b, a)`; MySQL, MariaDB `DATE_ADD` / `DATE_SUB(d, INTERVAL n DAY)` / `DATEDIFF(a, b)`; SQLite `DATE(d, '+n days')` / `CAST(JULIANDAY(a) - JULIANDAY(b) AS INTEGER)`. Oracle and ClickHouse add days already |
 | `date + column` of unknown type to those targets | The column could be an interval or a decimal | Refused: cast the operand to `INTEGER` |
-| `x + n`, `x - n`, `a - b` where an operand may be a date (a column, parameter, subquery or a call such as `MAX(d)` or `now()`) from those sources to MySQL, MariaDB, SQLite | If it is a `DATE`, the source adds days and these targets return a number. The tree does not know a column's type | Refused, unless every operand is proven not to be a date: a number or string literal, `*`, `/` and other operators, a cast to a non-date type, `COUNT`, `SUM`, `LENGTH` and other numeric or string functions, Oracle `ROWNUM` / `LEVEL`. Write `CAST(d AS DATE) + 1` (rewritten) or `CAST(n AS INTEGER) + 1` (kept). SQL Server keeps the copy: it rejects `date + n` and its `datetime + n` adds days |
-| `ORDER BY` / `LIMIT` after a set operation to ClickHouse | ClickHouse applies them to the last `SELECT` only | `SELECT * FROM (<set operation>) ordered ORDER BY ... LIMIT ...`, each key spelled as the result column it sorts |
+| `x + n`, `x - n`, `a - b` where the tree shows an operand to be a date or time it cannot rewrite (a `TIMESTAMP` or Oracle `DATE` cast, `now()`, `TO_DATE(...)`, ClickHouse `toDate(...)`, `MAX` / `COALESCE` / `CASE` of those) from those sources to MySQL, MariaDB, SQLite | The source does date arithmetic; these targets return a number | Refused. Write `CAST(d AS DATE) + 1`, which is rewritten. A column, parameter or other call of unknown type is copied (see below) |
+| `ORDER BY` / `LIMIT` after a set operation to ClickHouse | ClickHouse applies them to the last `SELECT` only | `SELECT * FROM (<set operation>) ordered ORDER BY ... LIMIT ...`, each key (positions too) spelled as the result column it sorts |
 | ClickHouse `... UNION ALL SELECT ... ORDER BY x LIMIT n` to other targets | Same: the clauses sort and limit the last `SELECT` | The last `SELECT` as an operand with its own clauses: `... UNION ALL (SELECT ... ORDER BY x LIMIT n)` |
 | A set operation with `ORDER BY` and a row limit in a derived table, CTE or subquery, to and from SQL Server | SQL Server applies them to the last `SELECT` there (at the top level and in `INSERT ... SELECT`, to the whole result) | To SQL Server: `SELECT TOP n * FROM (<set operation>) ordered ORDER BY ...`. From SQL Server: the last `SELECT` as an operand with its own clauses |
 | An operand with its own `ORDER BY` or row limit, `(SELECT ... ORDER BY x LIMIT n)`, to SQL Server, SQLite, Redshift, Oracle | SQL Server and Redshift reject the clauses there, SQLite any parenthesized operand, Oracle an `ORDER BY` without `FETCH` | `SELECT * FROM (SELECT TOP n ... ORDER BY x) operand` (SQL Server names an unnamed column of a later operand `c2`; an unnamed column of the first operand is refused); SQLite writes every parenthesized operand this way. An `ORDER BY` without a row limit orders nothing the set operation keeps and is dropped there |
-| `UNION DISTINCT` (and `INTERSECT`, `EXCEPT`) | SQL Server and SQLite reject the word `DISTINCT` there; BigQuery rejects a bare `UNION` | `UNION` for SQL Server and SQLite, `UNION DISTINCT` for BigQuery |
+| `UNION DISTINCT` (and `INTERSECT`, `EXCEPT`) | SQL Server and SQLite reject the word `DISTINCT` there; BigQuery and ClickHouse reject a bare `UNION` | `UNION` for SQL Server and SQLite, `UNION DISTINCT` for BigQuery and ClickHouse |
+| A bare `INTERSECT` / `EXCEPT` to and from ClickHouse | ClickHouse reads it as `INTERSECT ALL` / `EXCEPT ALL` (`(1, 1, 2) INTERSECT (1, 1)` is 2 rows there, 1 on PostgreSQL) | To ClickHouse `INTERSECT DISTINCT` / `EXCEPT DISTINCT`. From ClickHouse `INTERSECT ALL` / `EXCEPT ALL` for PostgreSQL, MySQL, MariaDB, Oracle; refused for SQL Server, SQLite, Snowflake, BigQuery, Redshift, which have no `ALL` form |
+| `LAG(v)`, `LAG(v, n)`, `LEAD(...)` to ClickHouse | Past the partition edge ClickHouse returns the type's default (`0`, `''`), the others NULL | `LAG(v, 1, NULL)`, `LEAD(v, n, NULL)` |
+| `ROLLUP`, `CUBE`, `GROUPING SETS`, `WITH ROLLUP` / `WITH CUBE` to ClickHouse | In a subtotal row ClickHouse fills the left-out grouping columns with the type's default (`0`, `''`), the others with NULL | `SETTINGS group_by_use_nulls = 1` on the outermost `SELECT` (on the `INSERT` of `INSERT ... SELECT`), which ClickHouse applies to the whole query |
+| `ORDER BY NULL` | Sorts nothing; MySQL, MariaDB, SQLite, Oracle, ClickHouse accept it, PostgreSQL ("non-integer constant in ORDER BY") and SQL Server (Msg 408) reject it | The `NULL` key is dropped from a query or set-operation `ORDER BY` (the `ORDER BY` too when nothing is left); in a window it is kept, without a `NULLS` clause |
+| `ORDER BY RAND()`, `NOW()` and other calls without arguments that never return NULL | NULL placement cannot change the order | Copied without a `NULLS` clause or `CASE` key |
 | A repeated sort key, `ORDER BY a, t.a DESC`, `ORDER BY x, 1` for `a AS x`, to SQL Server | SQL Server rejects it in a query `ORDER BY` (Msg 169); every engine sorts by the first occurrence only | Later repeats dropped from every `ORDER BY` (query, window, `WITHIN GROUP`). A name matches without case, except from ClickHouse |
 | `CURRENT_DATE` to Oracle | Oracle's carries the time of day | `TRUNC(CURRENT_DATE)` |
+| Oracle `CURRENT_DATE` to PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, Snowflake, ClickHouse | It carries the time of day there, like `SYSDATE` | `CURRENT_TIMESTAMP`. Refused, like `SYSDATE`, in date arithmetic and in `TRUNC` / `ROUND`. BigQuery, Redshift and generic, which have no support table, get both copied unchanged |
 | MySQL, MariaDB, ClickHouse `a DIV b` | Truncating division; the others lack `DIV` | PostgreSQL, BigQuery `DIV(a, b)`; SQL Server `a / b` for whole numbers, else `CAST(a / b AS BIGINT)`; Oracle, Snowflake, Redshift `TRUNC(a / b)`; SQLite `CAST(a / b AS INTEGER)` |
-| `7 / 2` with whole-number operands (literals, integer casts) from PostgreSQL, SQL Server, SQLite | `3` there, `3.5` on MySQL, MariaDB, Oracle, ClickHouse | MySQL, MariaDB, ClickHouse `7 DIV 2`; Oracle `TRUNC(7 / 2)` |
-| `7 / 2` with whole-number operands from MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery | `3.5` there, `3` on PostgreSQL, SQL Server, SQLite | PostgreSQL, SQL Server, SQLite `7 * 1.0 / 2` (the result has the target's number of decimal places) |
-| `CAST(x AS type)` to MySQL, MariaDB | MySQL 8.4 rejects `INT`, `BIGINT`, `VARCHAR(n)`, `TEXT`, `NUMERIC`, `TIMESTAMP`, `BOOLEAN`; MariaDB 11.8 accepts `INT` and `VARCHAR(n)` but not the others | `SIGNED` / `UNSIGNED`, `CHAR(n)` / `CHAR`, `DECIMAL(p,s)`, `FLOAT` / `DOUBLE` by the source's width, `DATETIME(6)`. A bare `NUMERIC` / `DECIMAL` gets the source's default precision (SQL Server, Redshift `(18,0)`; Oracle, Snowflake `(38,0)`; BigQuery `(38,9)`; ClickHouse `(10,0)`). Refused: `BOOLEAN`, time-zone-aware types, `JSON` to MariaDB, a bare `NUMERIC` / `DECIMAL` / `NUMBER` that keeps every digit (PostgreSQL `NUMERIC`, Oracle `NUMBER`), and SQLite `NUMERIC` / `DECIMAL`, which ignores the precision (`CAST(1.555 AS DECIMAL(10,2))` is `1.555`) |
+| `7 / 2` with whole-number operands (literals, integer casts) from PostgreSQL, SQL Server, SQLite, Redshift | `3` there, `3.5` on MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery | MySQL, MariaDB, ClickHouse `7 DIV 2`; Oracle, Snowflake `TRUNC(7 / 2)`; BigQuery `DIV(7, 2)` |
+| `7 / 2` with whole-number operands from MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery | `3.5` there, `3` on PostgreSQL, SQL Server, SQLite, Redshift | PostgreSQL, SQL Server, SQLite, Redshift `7 * 1.0 / 2` (the result has the target's number of decimal places) |
+| `CAST(x AS type)` to MySQL, MariaDB | MySQL 8.4 rejects `INT`, `BIGINT`, `VARCHAR(n)`, `TEXT`, `NUMERIC`, `TIMESTAMP`, `BOOLEAN`; MariaDB 11.8 accepts `INT` and `VARCHAR(n)` but not the others | `SIGNED` / `UNSIGNED`, `CHAR(n)` / `CHAR`, `DECIMAL(p,s)`, `FLOAT` / `DOUBLE` by the source's width, `DATETIME(6)`. A bare `NUMERIC` / `DECIMAL` gets the source's default precision (SQL Server, Redshift `(18,0)`; Oracle, Snowflake `(38,0)`; BigQuery `(38,9)`; ClickHouse `(10,0)`). Refused: `BOOLEAN`, time-zone-aware types, `JSON` to MariaDB, SQL Server `TIMESTAMP` (a row version), a bare `NUMERIC` / `DECIMAL` / `NUMBER` that keeps every digit (PostgreSQL `NUMERIC`, Oracle `NUMBER`, a generic `DECIMAL`), and SQLite `NUMERIC` / `DECIMAL` with or without a precision, which SQLite ignores (`CAST(1.555 AS DECIMAL(10,2))` is `1.555`) |
 | `CAST(3.7 AS INT)` from SQL Server, ClickHouse, SQLite; ClickHouse `CAST(1.555 AS Decimal(10, 2))` | These truncate (`3`, `-3` for `-3.5`, `1.55`); MySQL and MariaDB round (`4`, `-4`, `1.56`) | `CAST(TRUNCATE(x, 0) AS SIGNED)`, `CAST(TRUNCATE(x, 2) AS DECIMAL(10,2))`; an integer literal or integer cast operand is left as is |
 
 ```bash
@@ -1112,40 +1118,35 @@ exact equivalent. The engines return different results for them. Write the
 portable form yourself before you transpile. Each row was run on the engines
 listed under [Semantic rewrites](#semantic-rewrites).
 
-**`LAG` / `LEAD` past the window edge (ClickHouse).** ClickHouse returns the
-column type's default (`0`, `''`) instead of NULL when the column is not
-`Nullable`. Every other engine returns NULL.
+**`LAG` / `LEAD` and `ROLLUP` from ClickHouse.** ClickHouse returns the
+column type's default (`0`, `''`) where the other engines return NULL: for
+`LAG` / `LEAD` past the window edge and for the left-out grouping columns of a
+`ROLLUP`, `CUBE` or `GROUPING SETS` subtotal row (unless
+`group_by_use_nulls = 1` is set). The tree does not know a column's type, so
+the default cannot be written for another target. To ClickHouse, both are
+rewritten (see above).
 
-```bash
-gosqlx transpile --from postgres --to clickhouse \
-  "SELECT id, LAG(v) OVER (ORDER BY id) AS prev, LEAD(v) OVER (ORDER BY id) AS nxt FROM t"
-# SELECT id, LAG(v) OVER (ORDER BY id) AS prev, LEAD(v) OVER (ORDER BY id) AS nxt FROM t
-```
-
-| `t(id, v)` = (1, 10), (2, 20), (3, 30), `v INT NOT NULL` | id 1 `prev` | id 3 `nxt` |
+| `t(id, v)` = (1, 10), (2, 20), (3, 30), `v INT NOT NULL` | `LAG(v)` at id 1 | `LEAD(v)` at id 3 |
 |---|---|---|
 | PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite | NULL | NULL |
 | ClickHouse (`v Int32`) | `0` | `0` |
 | ClickHouse with `LAG(v, 1, NULL)` / `LEAD(v, 1, NULL)` or a `Nullable(Int32)` column | NULL | NULL |
 
-Portable form: pass the default explicitly, `LAG(v, 1, NULL)`. The other
-engines above accept the three-argument form, except MariaDB, which rejects
-the third argument.
+Portable form from ClickHouse: pass the default explicitly, `LAG(v, 1, 0)`.
 
-**`ROLLUP` subtotal rows (ClickHouse).** In a subtotal row, ClickHouse fills a
-rolled-up key with the type's default (`0`, `''`) when the column is not
-`Nullable`; the other engines return NULL. For
-`SELECT g, SUM(id) FROM t GROUP BY ROLLUP(g)` the grand-total row has `g` = NULL
-on PostgreSQL, SQL Server and Oracle (and MySQL, MariaDB with
-`GROUP BY g WITH ROLLUP`) and `g` = `0` on ClickHouse. Portable form: add
-`SETTINGS group_by_use_nulls = 1` on ClickHouse, or tell the rows apart with
-`GROUPING(g)`.
+**A date column plus a number.** `d + 1` adds a day on PostgreSQL, Oracle,
+Snowflake, Redshift, ClickHouse and BigQuery when `d` is a `DATE`, and gives a
+number on MySQL and MariaDB (`20261232`) and SQLite (`2027`). The tree does
+not know a column's type, so `d + 1`, `MAX(d) - 1` or `d2 - d1` over columns
+is copied as written, like any other column arithmetic. Portable form: write
+`CAST(d AS DATE) + 1`, which `transpile` rewrites to the target's date
+function.
 
 **Other differences.**
 
 | Construct | Results by engine | Portable form |
 |---|---|---|
-| Division `a / b` of columns | Truncates for integer columns on PostgreSQL, SQL Server, SQLite (`3`); divides exactly on MySQL, MariaDB, Oracle, ClickHouse (`3.5`). The tree does not know a column's type, so only whole-number literals and casts are rewritten | `CAST(a AS INT) / CAST(b AS INT)` for truncation, `a * 1.0 / b` for exact division |
+| Division `a / b` of columns | Truncates for integer columns on PostgreSQL, SQL Server, SQLite, Redshift (`3`); divides exactly on MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery (`3.5`). The tree does not know a column's type, so only whole-number literals and casts are rewritten | `CAST(a AS INT) / CAST(b AS INT)` for truncation, `a * 1.0 / b` for exact division |
 | `CAST(x AS INT)` of a fraction between other pairs | Rounds on PostgreSQL (half away from zero for `numeric`, half to even for `float8`: `2.5` gives `2`), Oracle, MySQL, MariaDB (`3.7` gives `4`); truncates on SQL Server, ClickHouse, SQLite (`3`). Only casts to MySQL and MariaDB are rewritten, because PostgreSQL's rounding depends on the operand's type | `ROUND(x)` or `TRUNC(x)` / `FLOOR(x)` before the cast |
 | Division by zero `1 / 0`, `1 DIV 0` | NULL: MySQL, MariaDB, SQLite. Error: PostgreSQL, SQL Server, Oracle. `inf`: ClickHouse | `1 / NULLIF(d, 0)` gives NULL everywhere |
 | `CONCAT('a', NULL)` | `'a'`: PostgreSQL, SQL Server, Oracle, SQLite. NULL: MySQL, MariaDB, ClickHouse | `CONCAT(COALESCE(a, ''), COALESCE(b, ''))` |

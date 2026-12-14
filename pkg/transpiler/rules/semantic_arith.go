@@ -62,7 +62,10 @@ func mysqlFamily(d keywords.SQLDialect) bool {
 // Only operands the tree proves to be a DATE (CURRENT_DATE, a DATE literal, a
 // cast to DATE) and a whole number (an integer literal, a cast to an integer
 // type, +, - and * of those) are rewritten; a DATE plus an operand of unknown
-// type is refused for these targets. A source that reads date + n as numbers
+// type is refused for these targets, and so, for MySQL, MariaDB and SQLite, is
+// + or - of another operand the tree shows to be a date or time (a TIMESTAMP
+// cast, now(), MAX(CURRENT_DATE)). A column of unknown type is copied: the
+// tree has no schema. A source that reads date + n as numbers
 // (MySQL, MariaDB, SQLite) is refused for any target outside its own family.
 func dateArithStep(from, to keywords.SQLDialect) (step, bool) {
 	switch {
@@ -88,7 +91,7 @@ func dateArithStep(from, to keywords.SQLDialect) (step, bool) {
 			proven := pred
 			pred = func(n ast.Node) bool {
 				e, ok := n.(ast.Expression)
-				return proven(n) || (ok && mayBeDateArith(e, from))
+				return proven(n) || (ok && dateEvidentArith(e, from))
 			}
 		}
 		if !dateNumeric(to) {
@@ -133,79 +136,84 @@ func lambdaNodes(stmt ast.Statement) map[ast.Expression]struct{} {
 	return in
 }
 
-// mayBeDateArith reports whether e is a + or - (no INTERVAL operand) with an
-// operand the tree cannot prove is not a date: date + n adds days in from,
-// and MySQL, MariaDB and SQLite would read it as a number.
-func mayBeDateArith(e ast.Expression, from keywords.SQLDialect) bool {
+// dateEvidentArith reports whether e is a + or - (no INTERVAL operand) with
+// an operand the tree shows to be a date, a timestamp or a time that is not a
+// DATE it can rewrite (isDateTyped): date + n adds days in from, and MySQL,
+// MariaDB and SQLite would read it as a number.
+func dateEvidentArith(e ast.Expression, from keywords.SQLDialect) bool {
 	b, ok := e.(*ast.BinaryExpression)
 	if !ok || b == nil || (b.Operator != "+" && b.Operator != "-") || b.CustomOp != nil || b.Not ||
 		isIntervalOperand(b.Left) || isIntervalOperand(b.Right) {
 		return false
 	}
-	return mayBeDate(b.Left, from) || mayBeDate(b.Right, from)
+	return dateEvident(b.Left, from) || dateEvident(b.Right, from)
 }
 
-// mayBeDate reports whether e may be a date, a timestamp or a time in from:
-// anything but a number or string literal, arithmetic other than + and -, a
-// cast to a type that is not a date or time, and a call that returns a number
-// or a string. A column, parameter or subquery may be a date.
-func mayBeDate(e ast.Expression, from keywords.SQLDialect) bool {
+// dateEvident reports whether the tree shows e to be a date, a timestamp or a
+// time in from: a typed literal or a cast of a date or time type, the current
+// date or time, a call that returns one, and MIN, MAX, COALESCE, CASE, ... of
+// those. A column, parameter or subquery proves nothing: the tree has no
+// schema, so d + 1 over a DATE column is copied (see CLI_GUIDE).
+func dateEvident(e ast.Expression, from keywords.SQLDialect) bool {
 	switch x := unparen(e).(type) {
-	case nil:
-		return false
-	case *ast.LiteralValue:
-		return false
 	case *ast.TypedLiteral:
 		return x != nil && dateTimeType(x.TypeName)
-	case *ast.UnaryExpression:
-		return false // -d, NOT d: never a date
-	case *ast.BinaryExpression:
-		// *, /, ||, comparisons, AND / OR are no date. A + or - is checked
-		// on its own (operands are rewritten first): one that may be date
-		// arithmetic is refused there, and one rewritten from a proven date
-		// is the target's date function (isAddedDate). Not recursing keeps a
-		// long a + b + c chain linear.
-		return false
 	case *ast.CastExpression:
-		if x == nil || x.StaticMember {
-			return true
+		if x == nil || x.TypeAsString || x.StaticMember {
+			return false
 		}
 		base, _, _ := splitType(x.Type)
 		return dateTimeType(base)
-	case *ast.ExtractExpression, *ast.PositionExpression, *ast.SubstringExpression:
-		return false
 	case *ast.Identifier:
-		// Oracle's hierarchical LEVEL and ROWNUM pseudocolumns are numbers.
-		return x == nil || from != keywords.DialectOracle || x.Table != "" || x.Quoted || x.QuoteStyle != 0 ||
-			!(strings.EqualFold(x.Name, "LEVEL") || strings.EqualFold(x.Name, "ROWNUM"))
+		return x != nil && x.Table == "" && !x.Quoted && x.QuoteStyle == 0 && currentTimeWords[strings.ToUpper(x.Name)]
 	case *ast.CaseExpression:
 		if x == nil {
 			return false
 		}
 		for _, w := range x.WhenClauses {
-			if mayBeDate(w.Result, from) {
+			if dateEvident(w.Result, from) || isDateTyped(w.Result, from) {
 				return true
 			}
 		}
-		return mayBeDate(x.ElseClause, from)
+		return x.ElseClause != nil && (dateEvident(x.ElseClause, from) || isDateTyped(x.ElseClause, from))
 	case *ast.FunctionCall:
 		if x == nil {
 			return false
 		}
 		name := strings.ToUpper(x.Name)
-		if notDateFunctions[name] {
-			return false
+		if dateFunctions[name] {
+			return true
 		}
 		if valueFunctions[name] {
 			for _, a := range x.Arguments {
-				if mayBeDate(a, from) {
+				if dateEvident(a, from) || isDateTyped(a, from) {
 					return true
 				}
 			}
-			return false
 		}
 	}
-	return true
+	return false
+}
+
+// currentTimeWords are the current date and time written without parentheses.
+var currentTimeWords = map[string]bool{
+	"CURRENT_DATE": true, "CURRENT_TIMESTAMP": true, "CURRENT_TIME": true, "LOCALTIMESTAMP": true,
+	"LOCALTIME": true, "SYSDATE": true, "SYSTIMESTAMP": true,
+}
+
+// dateFunctions return a date, a timestamp or a time in the source dialects
+// where date + n adds days.
+var dateFunctions = map[string]bool{
+	"NOW": true, "CURRENT_DATE": true, "CURRENT_TIMESTAMP": true, "CURRENT_TIME": true, "LOCALTIMESTAMP": true,
+	"LOCALTIME": true, "CURRENT_DATETIME": true, "SYSDATE": true, "SYSTIMESTAMP": true, "GETDATE": true,
+	"STATEMENT_TIMESTAMP": true, "TRANSACTION_TIMESTAMP": true, "CLOCK_TIMESTAMP": true,
+	"TO_DATE": true, "TO_TIMESTAMP": true, "TO_TIMESTAMP_TZ": true, "TO_TIMESTAMP_NTZ": true, "TO_TIMESTAMP_LTZ": true,
+	"MAKE_DATE": true, "MAKE_TIMESTAMP": true, "MAKE_TIMESTAMPTZ": true, "DATE_TRUNC": true,
+	"ADD_MONTHS": true, "LAST_DAY": true, "NEXT_DAY": true, "DATEADD": true, "DATE_ADD": true, "DATE_SUB": true,
+	"DATE_FROM_PARTS": true, "TIMESTAMP_FROM_PARTS": true, "PARSE_DATE": true, "PARSE_TIMESTAMP": true,
+	"TODAY": true, "YESTERDAY": true, "NOW64": true, "TODATE": true, "TODATETIME": true, "TODATETIME64": true,
+	"TOSTARTOFDAY": true, "TOSTARTOFWEEK": true, "TOMONDAY": true, "TOSTARTOFMONTH": true,
+	"TOSTARTOFQUARTER": true, "TOSTARTOFYEAR": true,
 }
 
 // dateTimeType reports whether the type name is a date, time or timestamp
@@ -220,22 +228,8 @@ func dateTimeType(name string) bool {
 	return false
 }
 
-// notDateFunctions return a number or a string in every source dialect where
-// date + n adds days.
-var notDateFunctions = map[string]bool{
-	"COUNT": true, "SUM": true, "AVG": true, "STDDEV": true, "STDDEV_POP": true, "STDDEV_SAMP": true,
-	"VARIANCE": true, "VAR_POP": true, "VAR_SAMP": true, "ROW_NUMBER": true, "RANK": true,
-	"DENSE_RANK": true, "PERCENT_RANK": true, "CUME_DIST": true, "NTILE": true,
-	"LENGTH": true, "CHAR_LENGTH": true, "CHARACTER_LENGTH": true, "OCTET_LENGTH": true, "BIT_LENGTH": true,
-	"STRPOS": true, "INSTR": true, "ABS": true, "CEIL": true, "CEILING": true, "FLOOR": true, "SIGN": true,
-	"MOD": true, "POWER": true, "POW": true, "SQRT": true, "EXP": true, "LN": true, "LOG": true,
-	"LOG10": true, "LOG2": true, "ASCII": true, "DATE_PART": true, "DATEDIFF": true, "TO_NUMBER": true,
-	"UPPER": true, "LOWER": true, "CONCAT": true, "SUBSTR": true, "SUBSTRING": true, "TRIM": true,
-	"LTRIM": true, "RTRIM": true, "REPLACE": true, "TO_CHAR": true,
-}
-
-// valueFunctions return one of their arguments: a date when an argument may
-// be one.
+// valueFunctions return one of their arguments: a date when an argument is
+// one.
 var valueFunctions = map[string]bool{
 	"MIN": true, "MAX": true, "ANY_VALUE": true, "COALESCE": true, "NULLIF": true, "NVL": true,
 	"IFNULL": true, "GREATEST": true, "LEAST": true, "FIRST_VALUE": true, "LAST_VALUE": true,
@@ -356,7 +350,7 @@ func rewriteDateArith(e ast.Expression, from, to keywords.SQLDialect) (ast.Expre
 	// already the target's day-adding call.
 	leftDate := isDateTyped(b.Left, from) || isAddedDate(b.Left, to)
 	rightDate := isDateTyped(b.Right, from) || isAddedDate(b.Right, to)
-	if !leftDate && !rightDate && (!dateNumeric(to) || !mayBeDateArith(b, from)) {
+	if !leftDate && !rightDate && (!dateNumeric(to) || !dateEvidentArith(b, from)) {
 		return e, nil
 	}
 	switch {
@@ -368,9 +362,9 @@ func rewriteDateArith(e ast.Expression, from, to keywords.SQLDialect) (ast.Expre
 		return addDays(b.Right, b.Left, false, to), nil
 	}
 	if !leftDate && !rightDate {
-		// Neither operand is proven a date, but one may be: a column of
-		// unknown type (see mayBeDateArith).
-		return nil, fmt.Errorf("%s with an operand that may be a DATE cannot be transpiled to %s: %s adds days to a date (DATE '2026-12-31' + 1 is 2027-01-01), %s reads the date as a number (%s); cast the operand to its type (CAST(d AS DATE) + 1 is rewritten, CAST(n AS INTEGER) + 1 is kept)",
+		// Neither operand is a DATE the rewrite can prove, but one is a date
+		// or time (see dateEvidentArith).
+		return nil, fmt.Errorf("%s with a date or time operand cannot be transpiled to %s: %s does date arithmetic here (DATE '2026-12-31' + 1 is 2027-01-01), %s reads the date as a number (%s); write CAST(d AS DATE) + n, which is rewritten, or use an explicit date function",
 			exprSQL(b), to, from, to, numericDateExample(to))
 	}
 	return nil, fmt.Errorf("date arithmetic %s with an operand of unknown type cannot be transpiled to %s: %s adds days to a date only for a whole number; cast the operand to INTEGER or use an explicit date function",
@@ -524,24 +518,18 @@ func intDivStep(from, to keywords.SQLDialect) (step, bool) {
 }
 
 // intSlashStep returns the rewrite of / between two whole-number operands
-// from a dialect where it truncates (PostgreSQL, SQL Server, SQLite: 7 / 2 is
-// 3, -7 / 2 is -3) to one where it divides exactly (MySQL, MariaDB, Oracle,
-// ClickHouse: 3.5):
+// from a dialect where it truncates (PostgreSQL, SQL Server, SQLite, Redshift:
+// 7 / 2 is 3, -7 / 2 is -3) to one where it divides exactly (MySQL, MariaDB,
+// Oracle, ClickHouse, Snowflake, BigQuery: 3.5):
 //
 //	MySQL, MariaDB, ClickHouse: a DIV b
-//	Oracle:                     TRUNC(a / b)
+//	Oracle, Snowflake:          TRUNC(a / b)
+//	BigQuery:                   DIV(a, b)
 //
 // An operand of unknown type, such as a column, is left as written: the tree
 // cannot tell an integer column from a decimal one.
 func intSlashStep(from, to keywords.SQLDialect) (step, bool) {
-	switch from {
-	case keywords.DialectPostgreSQL, keywords.DialectSQLServer, keywords.DialectSQLite:
-	default:
-		return step{}, false
-	}
-	switch to {
-	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectClickHouse, keywords.DialectOracle:
-	default:
+	if !slashTruncates(from) || !slashExact(to) {
 		return step{}, false
 	}
 	return exprStep(isIntSlash, func(e ast.Expression) (ast.Expression, error) {
@@ -549,19 +537,44 @@ func intSlashStep(from, to keywords.SQLDialect) (step, bool) {
 		if !ok || !isIntSlash(b) {
 			return e, nil
 		}
-		if to == keywords.DialectOracle {
+		switch to {
+		case keywords.DialectOracle, keywords.DialectSnowflake:
 			return &ast.FunctionCall{Name: "TRUNC", Arguments: []ast.Expression{b}, Pos: b.Pos}, nil
+		case keywords.DialectBigQuery:
+			return &ast.FunctionCall{Name: "DIV", Arguments: []ast.Expression{b.Left, b.Right}, Pos: b.Pos}, nil
 		}
 		b.Operator = "DIV"
 		return b, nil
 	}), true
 }
 
+// slashTruncates reports whether / of two integers truncates in d (7 / 2 is
+// 3): PostgreSQL, SQL Server and SQLite (checked on the engines) and Redshift
+// (documented).
+func slashTruncates(d keywords.SQLDialect) bool {
+	switch d {
+	case keywords.DialectPostgreSQL, keywords.DialectSQLServer, keywords.DialectSQLite, keywords.DialectRedshift:
+		return true
+	}
+	return false
+}
+
+// slashExact reports whether / of two integers divides exactly in d (7 / 2 is
+// 3.5): MySQL, MariaDB, Oracle and ClickHouse (checked on the engines),
+// Snowflake and BigQuery (documented).
+func slashExact(d keywords.SQLDialect) bool {
+	switch d {
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectOracle, keywords.DialectClickHouse,
+		keywords.DialectSnowflake, keywords.DialectBigQuery:
+		return true
+	}
+	return false
+}
+
 // exactSlashStep returns the rewrite of / between two whole-number operands
-// from a dialect where it divides exactly (MySQL, MariaDB, Oracle, ClickHouse,
-// Snowflake, BigQuery: 7 / 2 is 3.5) to one where it truncates (PostgreSQL,
-// SQL Server, SQLite: 3). The dividend is made a decimal (a float in SQLite)
-// first, so the target divides exactly too:
+// from a dialect where it divides exactly (slashExact: 7 / 2 is 3.5) to one
+// where it truncates (slashTruncates: 3). The dividend is made a decimal (a
+// float in SQLite) first, so the target divides exactly too:
 //
 //	MySQL:      SELECT 7 / 2
 //	PostgreSQL: SELECT 7 * 1.0 / 2
@@ -571,15 +584,7 @@ func intSlashStep(from, to keywords.SQLDialect) (step, bool) {
 // column, is left as written: the tree cannot tell an integer column from a
 // decimal one.
 func exactSlashStep(from, to keywords.SQLDialect) (step, bool) {
-	switch from {
-	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectOracle, keywords.DialectClickHouse,
-		keywords.DialectSnowflake, keywords.DialectBigQuery:
-	default:
-		return step{}, false
-	}
-	switch to {
-	case keywords.DialectPostgreSQL, keywords.DialectSQLServer, keywords.DialectSQLite:
-	default:
+	if !slashExact(from) || !slashTruncates(to) {
 		return step{}, false
 	}
 	whole := func(e ast.Expression) bool {
@@ -627,8 +632,8 @@ func isIntSlash(n ast.Node) bool {
 
 // isWhole reports whether e is a whole number in a dialect where / truncates:
 // an integer-typed operand or a quotient of two, either as written or as
-// intSlashStep rewrote it (a DIV b, TRUNC(a / b)), since operands are
-// rewritten first.
+// intSlashStep rewrote it (a DIV b, TRUNC(a / b), DIV(a, b)), since operands
+// are rewritten first.
 func isWhole(e ast.Expression) bool {
 	if isIntegerTyped(e) {
 		return true
@@ -638,8 +643,13 @@ func isWhole(e ast.Expression) bool {
 		return x != nil && x.CustomOp == nil && !x.Not && (x.Operator == "/" || x.Operator == "DIV") &&
 			isWhole(x.Left) && isWhole(x.Right)
 	case *ast.FunctionCall:
-		return x != nil && x.Over == nil && len(x.Arguments) == 1 && strings.EqualFold(x.Name, "TRUNC") &&
-			isIntSlash(x.Arguments[0])
+		if x == nil || x.Over != nil {
+			return false
+		}
+		if len(x.Arguments) == 2 && strings.EqualFold(x.Name, "DIV") {
+			return isWhole(x.Arguments[0]) && isWhole(x.Arguments[1])
+		}
+		return len(x.Arguments) == 1 && strings.EqualFold(x.Name, "TRUNC") && isIntSlash(x.Arguments[0])
 	}
 	return false
 }

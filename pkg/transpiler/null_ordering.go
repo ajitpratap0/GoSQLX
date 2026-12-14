@@ -711,7 +711,14 @@ func sameItem(a, b ast.OrderByExpression) bool {
 // target without NULLS FIRST/LAST whose default differs, the CASE sort key to
 // put before it.
 func (w *nullOrderWalk) item(it ast.OrderByExpression, ctx *selectCtx) (ast.OrderByExpression, ast.Expression) {
-	if it.Expression == nil || it.UsingOperator != "" || it.WithFill != nil || constantKey(it.Expression, ctx) {
+	if it.Expression == nil || it.UsingOperator != "" || it.WithFill != nil {
+		return it, nil
+	}
+	if constantKey(it.Expression, ctx) {
+		// The placement cannot matter; a target without the clause rejects it.
+		if w.caseKey {
+			it.NullsFirst = nil
+		}
 		return it, nil
 	}
 	explicit := it.NullsFirst != nil
@@ -749,16 +756,76 @@ func (w *nullOrderWalk) item(it ast.OrderByExpression, ctx *selectCtx) (ast.Orde
 	}
 }
 
-// constantKey reports whether e is a constant sort key whose placement cannot
-// matter: any non-NULL literal in a window or aggregate ORDER BY, and a
-// non-integer literal in a statement ORDER BY (an integer there is a column
-// position).
-func constantKey(e ast.Expression, ctx *selectCtx) bool {
-	lit, ok := e.(*ast.LiteralValue)
-	if !ok || lit == nil || strings.EqualFold(lit.Type, "null") {
-		return false
+// dropNullSortKeys removes ORDER BY NULL keys from the statement-level ORDER
+// BY lists of stmt (a query's, or a set operation's), and an ORDER BY left
+// empty. A NULL key sorts nothing in any engine; MySQL, MariaDB, SQLite,
+// Oracle and ClickHouse accept it (MySQL's ORDER BY NULL suppresses the sort
+// of a GROUP BY), PostgreSQL ("non-integer constant in ORDER BY") and SQL
+// Server (Msg 408) reject it. Window and aggregate ORDER BY lists, where SQL
+// Server requires a key, are left as written.
+func dropNullSortKeys(stmt ast.Statement) {
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.SelectStatement:
+			if x != nil {
+				x.OrderBy = withoutNullKeys(x.OrderBy)
+			}
+		case *ast.SetOperation:
+			if x != nil && x.Tail != nil {
+				x.Tail.OrderBy = withoutNullKeys(x.Tail.OrderBy)
+			}
+		}
+		return true
+	})
+}
+
+func withoutNullKeys(list []ast.OrderByExpression) []ast.OrderByExpression {
+	var out []ast.OrderByExpression
+	for i, it := range list {
+		lit, ok := it.Expression.(*ast.LiteralValue)
+		if ok && lit != nil && strings.EqualFold(lit.Type, "null") && it.UsingOperator == "" && it.WithFill == nil {
+			if out == nil {
+				out = make([]ast.OrderByExpression, 0, len(list)-1)
+				out = append(out, list[:i]...)
+			}
+			continue
+		}
+		if out != nil {
+			out = append(out, it)
+		}
 	}
-	return ctx == nil || !strings.EqualFold(lit.Type, "int")
+	if out == nil {
+		return list
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// constantKey reports whether e is a sort key whose NULL placement cannot
+// matter: NULL (ORDER BY NULL sorts nothing), any other literal in a window or
+// aggregate ORDER BY, a non-integer literal in a statement ORDER BY (an
+// integer there is a column position), and a call without arguments that
+// never returns NULL (RANDOM(), NOW(), NEWID(), ...).
+func constantKey(e ast.Expression, ctx *selectCtx) bool {
+	switch x := e.(type) {
+	case *ast.LiteralValue:
+		if x == nil {
+			return false
+		}
+		return strings.EqualFold(x.Type, "null") || ctx == nil || !strings.EqualFold(x.Type, "int")
+	case *ast.FunctionCall:
+		return x != nil && len(x.Arguments) == 0 && x.Over == nil && x.Filter == nil && nonNullCalls[strings.ToUpper(x.Name)]
+	}
+	return false
+}
+
+// nonNullCalls never return NULL when called without arguments.
+var nonNullCalls = map[string]bool{
+	"RANDOM": true, "RAND": true, "NEWID": true, "UUID": true, "GEN_RANDOM_UUID": true, "GENERATEUUIDV4": true,
+	"NOW": true, "CURRENT_TIMESTAMP": true, "GETDATE": true, "SYSDATE": true, "SYSTIMESTAMP": true,
+	"SYSDATETIME": true, "LOCALTIMESTAMP": true, "TODAY": true,
 }
 
 // sortKey returns the expression the CASE key tests for NULL: e itself for a
@@ -802,14 +869,25 @@ func (w *nullOrderWalk) sortKey(e ast.Expression, ctx *selectCtx) ast.Expression
 // column names (a set operation, or the derived table a query is wrapped in)
 // as the name of the column it sorts: the alias it names, or the name of the
 // select-list item it repeats (t.a for a select item t.a or a, an expression
-// for the same expression AS name). A position names the same column of the
-// derived table and is kept. It refuses a key that names no column.
+// for the same expression AS name). In a derived-table wrapper a position is
+// spelled as the name of the column it numbers too; elsewhere, and over *, it
+// is kept. It refuses a key that names no column.
 //
-//	SELECT DISTINCT t.a AS x FROM t ORDER BY t.a
+//	SELECT DISTINCT t.a AS x FROM t ORDER BY t.a, 1
 //	SELECT * FROM (SELECT DISTINCT t.a AS x FROM t) ordered ORDER BY ..., x
 func (w *nullOrderWalk) resultColumn(e ast.Expression, ctx *selectCtx) ast.Expression {
 	if lit, ok := e.(*ast.LiteralValue); ok && lit != nil {
-		return e // a position, or a constant
+		if ctx.derived {
+			if target, alias, ok := resolveSelectItem(lit, ctx.cols); ok {
+				if alias != nil {
+					return &ast.Identifier{Name: alias.Alias, Quotes: alias.AliasQuote}
+				}
+				if id, isID := target.(*ast.Identifier); isID && id != nil {
+					return columnName(id)
+				}
+			}
+		}
+		return e // a position over * or an unnamed column, or a constant
 	}
 	id, _ := e.(*ast.Identifier)
 	if id != nil && id.Table == "" {

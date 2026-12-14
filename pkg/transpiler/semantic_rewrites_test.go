@@ -37,6 +37,31 @@ func TestTranspileNullOrdering(t *testing.T) {
 		{name: "generic source unchanged", from: dGeneric, to: dMySQL,
 			sql: "SELECT a FROM t ORDER BY a", want: "SELECT a FROM t ORDER BY a"},
 
+		// ORDER BY NULL sorts nothing: PostgreSQL and SQL Server reject it
+		// and the others ignore it, so a statement-level NULL key is dropped.
+		// A window's is kept (SQL Server needs a key there), without a NULLS
+		// clause or CASE key, as is a call that never returns NULL.
+		{name: "ORDER BY NULL dropped for mysql", from: dPostgres, to: dMySQL,
+			sql: "SELECT a FROM t ORDER BY NULL", want: "SELECT a FROM t"},
+		{name: "MySQL ORDER BY NULL dropped for postgres", from: dMySQL, to: dPostgres,
+			sql: "SELECT a FROM t GROUP BY a ORDER BY NULL", want: "SELECT a FROM t GROUP BY a"},
+		{name: "ORDER BY NULL dropped for sqlserver", from: dMySQL, to: dSQLServer,
+			sql: "SELECT a FROM t ORDER BY NULL, a LIMIT 5 OFFSET 2", want: "SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY"},
+		{name: "set operation ORDER BY NULL dropped", from: dMySQL, to: dPostgres,
+			sql: "SELECT a FROM t UNION SELECT b FROM u ORDER BY NULL", want: "SELECT a FROM t UNION SELECT b FROM u"},
+		{name: "window ORDER BY NULL kept", from: dMySQL, to: dPostgres,
+			sql: "SELECT ROW_NUMBER() OVER (ORDER BY NULL) FROM t", want: "SELECT ROW_NUMBER() OVER (ORDER BY NULL) FROM t"},
+		{name: "explicit NULLS on a window NULL dropped for mysql", from: dPostgres, to: dMySQL,
+			sql: "SELECT ROW_NUMBER() OVER (ORDER BY NULL NULLS FIRST) FROM t", want: "SELECT ROW_NUMBER() OVER (ORDER BY NULL) FROM t"},
+		{name: "random() gets no CASE key", from: dPostgres, to: dSQLServer,
+			sql: "SELECT a FROM t ORDER BY random(), a", want: "SELECT a FROM t ORDER BY random(), CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
+		{name: "RAND() gets no NULLS clause", from: dMySQL, to: dPostgres,
+			sql: "SELECT a FROM t ORDER BY RAND()", want: "SELECT a FROM t ORDER BY RAND()"},
+		// A position in a derived-table wrapper is spelled as its column.
+		{name: "derived wrapper position spelled as the column", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT a, b FROM t INTERSECT SELECT c, d FROM u ORDER BY 2 DESC",
+			want: "SELECT * FROM (SELECT a, b FROM t INTERSECT SELECT c, d FROM u) ordered ORDER BY CASE WHEN b IS NULL THEN 0 ELSE 1 END, b DESC"},
+
 		// Targets with NULLS FIRST/LAST.
 		{name: "mysql to pg", from: dMySQL, to: dPostgres,
 			sql:  "SELECT a FROM t ORDER BY a, b DESC",
@@ -138,13 +163,13 @@ func TestTranspileNullOrdering(t *testing.T) {
 			want: "SELECT * FROM (SELECT DISTINCT a FROM t) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
 		{name: "DISTINCT with CTE and limit to sqlserver", from: dPostgres, to: dSQLServer,
 			sql:  "WITH c AS (SELECT a FROM t) SELECT DISTINCT a AS x FROM c ORDER BY 1 DESC LIMIT 3",
-			want: "WITH c AS (SELECT a FROM t) SELECT TOP 3 * FROM (SELECT DISTINCT a AS x FROM c) ordered ORDER BY CASE WHEN x IS NULL THEN 0 ELSE 1 END, 1 DESC"},
+			want: "WITH c AS (SELECT a FROM t) SELECT TOP 3 * FROM (SELECT DISTINCT a AS x FROM c) ordered ORDER BY CASE WHEN x IS NULL THEN 0 ELSE 1 END, x DESC"},
 		{name: "union to sqlserver", from: dPostgres, to: dSQLServer,
 			sql:  "SELECT a FROM t UNION SELECT b FROM u ORDER BY a",
 			want: "SELECT * FROM (SELECT a FROM t UNION SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
 		{name: "union with limit to sqlserver", from: dPostgres, to: dSQLServer,
 			sql:  "SELECT a FROM t UNION ALL SELECT b FROM u ORDER BY 1 LIMIT 5 OFFSET 2",
-			want: "SELECT * FROM (SELECT a FROM t UNION ALL SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, 1 OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY"},
+			want: "SELECT * FROM (SELECT a FROM t UNION ALL SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY"},
 		{name: "union in derived table to sqlserver", from: dPostgres, to: dSQLServer,
 			sql:  "SELECT * FROM (SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5) x",
 			want: "SELECT * FROM (SELECT TOP 5 * FROM (SELECT a FROM t UNION SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a) x"},
@@ -267,23 +292,32 @@ func TestTranspileDateIntegerArithmetic(t *testing.T) {
 		// a column copied there keeps its meaning or fails.
 		{name: "unknown column operands unchanged for sqlserver", from: dPostgres, to: dSQLServer,
 			sql: "SELECT d + 1 FROM t", want: "SELECT d + 1 FROM t"},
-		// A column, parameter or call of unknown type may be a DATE, which
-		// MySQL, MariaDB and SQLite would turn into a number: refused unless
-		// the tree proves it is not a date.
-		{name: "column + 1 to mysql", from: dPostgres, to: dMySQL,
-			sql: "SELECT d + 1 FROM t", refusal: "may be a DATE"},
-		{name: "column - 1 to mariadb", from: dPostgres, to: dMariaDB,
-			sql: "SELECT d - 1 FROM t", refusal: "may be a DATE"},
-		{name: "1 + column to sqlite", from: dPostgres, to: dSQLite,
-			sql: "SELECT 1 + d FROM t", refusal: "may be a DATE"},
-		{name: "column - column to mysql", from: dPostgres, to: dMySQL,
-			sql: "SELECT d2 - d1 FROM t", refusal: "may be a DATE"},
+		// The tree has no schema: a column, parameter or call of unknown type
+		// is copied as v1.18.2 did (a DATE column + 1 is a known gap, see
+		// CLI_GUIDE). An operand the tree shows to be a date or time that
+		// the rewrite cannot prove a DATE is refused for MySQL, MariaDB and
+		// SQLite, which would read it as a number.
+		{name: "column + 1 to mysql unchanged", from: dPostgres, to: dMySQL,
+			sql: "SELECT d + 1 FROM t", want: "SELECT d + 1 FROM t"},
+		{name: "everyday column arithmetic unchanged", from: dPostgres, to: dMySQL,
+			sql:  "SELECT id + 1, MAX(a) - MIN(a), COALESCE(a, 0) + 1, ROUND(a) + 1 FROM t WHERE id - 1 > 0 LIMIT 10 OFFSET 2",
+			want: "SELECT id + 1, MAX(a) - MIN(a), COALESCE(a, 0) + 1, ROUND(a) + 1 FROM t WHERE id - 1 > 0 LIMIT 10 OFFSET 2"},
+		{name: "update counter unchanged", from: dPostgres, to: dMariaDB,
+			sql: "UPDATE t SET n = n + 1", want: "UPDATE t SET n = n + 1"},
+		{name: "1 + column to sqlite unchanged", from: dPostgres, to: dSQLite,
+			sql: "SELECT 1 + d FROM t", want: "SELECT 1 + d FROM t"},
 		{name: "oracle DATE cast + 1 to mysql", from: dOracle, to: dMySQL,
-			sql: "SELECT CAST(x AS DATE) + 1 FROM t", refusal: "may be a DATE"},
+			sql: "SELECT CAST(x AS DATE) + 1 FROM t", refusal: "date or time operand"},
+		{name: "timestamp cast + 1 to sqlite", from: dPostgres, to: dSQLite,
+			sql: "SELECT CAST(x AS TIMESTAMP) - 1 FROM t", refusal: "date or time operand"},
 		{name: "clickhouse now() + 1 to mysql", from: dClickHouse, to: dMySQL,
-			sql: "SELECT now() + 1", refusal: "may be a DATE"},
-		{name: "MAX of a column + 1 to mysql", from: dPostgres, to: dMySQL,
-			sql: "SELECT MAX(d) + 1 FROM t", refusal: "may be a DATE"},
+			sql: "SELECT now() + 1", refusal: "date or time operand"},
+		{name: "MAX of a date + 1 to mysql", from: dPostgres, to: dMySQL,
+			sql: "SELECT MAX(CAST(d AS TIMESTAMP)) + 1 FROM t", refusal: "date or time operand"},
+		{name: "snowflake TO_DATE - 1 to mariadb", from: dSnowflake, to: dMariaDB,
+			sql: "SELECT TO_DATE(s) - 1 FROM t", refusal: "date or time operand"},
+		{name: "MAX of a proven date - 1 to mysql", from: dPostgres, to: dMySQL,
+			sql: "SELECT COALESCE(CURRENT_DATE, DATE '2026-01-01') - 1", refusal: "date or time operand"},
 		{name: "operands proven not dates unchanged", from: dPostgres, to: dMySQL,
 			sql:  "SELECT COUNT(*) + 1, a * 2 - 1, -a + 1, CAST(a AS INT) + 1, LENGTH(s) - 1, 1 + 2, 1.5 - 0.5, ROW_NUMBER() OVER (ORDER BY 1) - 1 FROM t",
 			want: "SELECT COUNT(*) + 1, a * 2 - 1, -a + 1, CAST(a AS SIGNED) + 1, LENGTH(s) - 1, 1 + 2, 1.5 - 0.5, ROW_NUMBER() OVER (ORDER BY 1) - 1 FROM t"},
@@ -301,6 +335,37 @@ func TestTranspileDateIntegerArithmetic(t *testing.T) {
 
 // CAST target types MySQL 8.4 and MariaDB 11 reject, checked on both engines
 // (#1050).
+// ClickHouse returns the type's default value (0, ”) where the other
+// engines return NULL: LAG / LEAD past the partition edge and the grouping
+// columns of ROLLUP, CUBE and GROUPING SETS subtotal rows (ClickHouse 26.11,
+// compared with PostgreSQL 17 and MySQL 8.4) (#1050).
+func TestTranspileClickHouseNullDefaults(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "LAG and LEAD get a NULL default", from: dPostgres, to: dClickHouse,
+			sql:  "SELECT LAG(v) OVER (ORDER BY id), lead(v, 2) OVER w, LAG(v, 1, 0) OVER (ORDER BY id) FROM t WINDOW w AS (ORDER BY id)",
+			want: "SELECT LAG(v, 1, NULL) OVER (ORDER BY id), lead(v, 2, NULL) OVER w, LAG(v, 1, 0) OVER (ORDER BY id) FROM t WINDOW w AS (ORDER BY id)"},
+		{name: "LAG from oracle", from: dOracle, to: dClickHouse,
+			sql: "SELECT LAG(v) OVER (PARTITION BY g ORDER BY id) FROM t", want: "SELECT LAG(v, 1, NULL) OVER (PARTITION BY g ORDER BY id) FROM t"},
+		{name: "clickhouse LAG unchanged between clickhouse", from: dClickHouse, to: dClickHouse,
+			sql: "SELECT LAG(v) OVER (ORDER BY id) FROM t", want: "SELECT LAG(v) OVER (ORDER BY id) FROM t"},
+		{name: "ROLLUP", from: dPostgres, to: dClickHouse,
+			sql: "SELECT g, SUM(v) FROM t GROUP BY ROLLUP (g)", want: "SELECT g, SUM(v) FROM t GROUP BY ROLLUP(g) SETTINGS group_by_use_nulls = 1"},
+		{name: "WITH ROLLUP", from: dMySQL, to: dClickHouse,
+			sql: "SELECT g, SUM(v) FROM t GROUP BY g WITH ROLLUP", want: "SELECT g, SUM(v) FROM t GROUP BY g WITH ROLLUP SETTINGS group_by_use_nulls = 1"},
+		{name: "CUBE in a subquery", from: dPostgres, to: dClickHouse,
+			sql:  "SELECT * FROM (SELECT g, a, COUNT(*) AS n FROM t GROUP BY CUBE (g, a)) x UNION ALL SELECT 1, 2, 3",
+			want: "SELECT * FROM (SELECT g, a, COUNT(*) AS n FROM t GROUP BY CUBE(g, a)) x UNION ALL SELECT 1, 2, 3 SETTINGS group_by_use_nulls = 1"},
+		{name: "GROUPING SETS in a CTE", from: dPostgres, to: dClickHouse,
+			sql:  "WITH c AS (SELECT g, SUM(v) AS s FROM t GROUP BY GROUPING SETS ((g), ())) SELECT * FROM c",
+			want: "WITH c AS (SELECT g, SUM(v) AS s FROM t GROUP BY GROUPING SETS((g), ())) SELECT * FROM c SETTINGS group_by_use_nulls = 1"},
+		{name: "INSERT ... SELECT with ROLLUP", from: dPostgres, to: dClickHouse,
+			sql:  "INSERT INTO r SELECT g, SUM(v) FROM t GROUP BY ROLLUP (g)",
+			want: "INSERT INTO r SETTINGS group_by_use_nulls = 1 SELECT g, SUM(v) FROM t GROUP BY ROLLUP(g)"},
+		{name: "plain GROUP BY unchanged", from: dPostgres, to: dClickHouse,
+			sql: "SELECT g, SUM(v) FROM t GROUP BY g", want: "SELECT g, SUM(v) FROM t GROUP BY g"},
+	})
+}
+
 func TestTranspileMySQLCastTypes(t *testing.T) {
 	runGapCases(t, []gapCase{
 		{name: "INT", from: dPostgres, to: dMySQL,
@@ -368,6 +433,22 @@ func TestTranspileIntegerDivision(t *testing.T) {
 		{name: "slash integers to oracle", from: dSQLite, to: dOracle,
 			sql:  "SELECT 7 / 2 / 2, 6 / (1 + 2)",
 			want: "SELECT TRUNC(TRUNC(7 / 2) / 2), TRUNC(6 / (1 + 2)) FROM DUAL"},
+		// Snowflake and BigQuery divide exactly, Redshift truncates like
+		// PostgreSQL (from their documentation).
+		{name: "slash integers to snowflake", from: dPostgres, to: dSnowflake,
+			sql: "SELECT 7 / 2 / 2, -7 / 2", want: "SELECT TRUNC(TRUNC(7 / 2) / 2), TRUNC(-7 / 2)"},
+		{name: "slash integers to bigquery", from: dSQLServer, to: dBigQuery,
+			sql: "SELECT 7 / 2 / 2, a / 2 FROM t", want: "SELECT DIV(DIV(7, 2), 2), a / 2 FROM t"},
+		{name: "slash integers from redshift to mysql", from: dRedshift, to: dMySQL,
+			sql: "SELECT 7 / 2", want: "SELECT 7 DIV 2"},
+		{name: "slash integers from redshift to bigquery", from: dRedshift, to: dBigQuery,
+			sql: "SELECT 7 / 2", want: "SELECT DIV(7, 2)"},
+		{name: "slash between truncating dialects unchanged", from: dRedshift, to: dPostgres,
+			sql: "SELECT 7 / 2", want: "SELECT 7 / 2"},
+		{name: "slash from exact division to redshift", from: dSnowflake, to: dRedshift,
+			sql: "SELECT 7 / 2", want: "SELECT 7 * 1.0 / 2"},
+		{name: "slash from bigquery to redshift", from: dBigQuery, to: dRedshift,
+			sql: "SELECT 7 / 2", want: "SELECT 7 * 1.0 / 2"},
 		{name: "slash columns unchanged", from: dPostgres, to: dMySQL,
 			sql: "SELECT a / b, a / 2, 7.0 / 2 FROM t", want: "SELECT a / b, a / 2, 7.0 / 2 FROM t"},
 		// The reverse: / divides exactly in MySQL, MariaDB, Oracle, ClickHouse

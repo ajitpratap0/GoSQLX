@@ -97,6 +97,10 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 		entries = append(entries, gated(iLikeStepFor(to)), plain(StartTransactionToBegin(to)), gated(typedFuncStep))
 	case keywords.DialectOracle:
 		entries = append(entries, gated(iLikeStepFor(to)), gated(boolStep(to)), gated(oracleCurrentDateStep))
+	case keywords.DialectClickHouse:
+		if from != to {
+			entries = append(entries, gated(lagLeadNullStep), plain(GroupByUseNulls))
+		}
 	case keywords.DialectSQLServer:
 		entries = append(entries,
 			gated(iLikeStepFor(to)),

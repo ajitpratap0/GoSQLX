@@ -938,7 +938,20 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 	// All tokens are normalized at parse entry so Type is always set.
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeWith:
-		return p.parseWithStatement()
+		stmt, err := p.parseWithStatement()
+		if err != nil {
+			return nil, err
+		}
+		// ClickHouse trailing SETTINGS after a query with a WITH clause.
+		if p.dialect == string(keywords.DialectClickHouse) && p.isTokenMatch("SETTINGS") {
+			switch stmt.(type) {
+			case *ast.SelectStatement, *ast.SetOperation:
+				if err := p.parseTrailingSelectSettings(stmt); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return stmt, nil
 	case models.TokenTypeSelect:
 		stmtPos := p.currentLocation()
 		p.advance()

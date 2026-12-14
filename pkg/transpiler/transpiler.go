@@ -38,14 +38,15 @@
 //
 // SQL that both dialects accept but evaluate differently is rewritten where
 // the tree proves its meaning: default NULL ordering (translateNullOrdering),
-// date plus or minus whole days, MySQL DIV and / of whole numbers, and the
-// CAST types MySQL and MariaDB reject (rules.NewPlan), and the scope of
-// ORDER BY and LIMIT after a set operation (translateSetTails); a date
-// operand of unknown type, and an operand of + or - that may be a DATE for
-// targets that read dates as numbers, are refused. The rest is copied
-// unchanged: ClickHouse LAG/LEAD and ROLLUP returning the type default
-// instead of NULL, division of columns, integer casts outside MySQL and
-// MariaDB targets,
+// date plus or minus whole days, MySQL DIV and / of whole numbers, the CAST
+// types MySQL and MariaDB reject, and ClickHouse's default values for LAG /
+// LEAD and ROLLUP (rules.NewPlan), and the scope of ORDER BY and LIMIT after
+// a set operation and the set quantifiers (translateSetTails,
+// fixSetOperands); a date operand of unknown type, and an operand of + or -
+// shown to be a date or time for targets that read dates as numbers, are
+// refused. The rest is copied unchanged: a DATE column plus a number,
+// ClickHouse LAG/LEAD and ROLLUP as a source, division of columns, integer
+// casts outside MySQL and MariaDB targets,
 // CONCAT with NULL, Oracle's empty string, collation-dependent and
 // string-to-number comparisons. Both lists, checked on live engines, are in
 // https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-rewrites
@@ -160,6 +161,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	setOps := !prefilter || containsFold(sql, "union") || containsFold(sql, "except") ||
 		containsFold(sql, "intersect") || containsFold(sql, "minus")
 	setTails := setOps && from != to && setTailsNeeded(from, to)
+	nullKeys := from != to && (!prefilter || (containsFold(sql, "order") && containsFold(sql, "null")))
 	for i, stmt := range tree.Statements {
 		if checkPredicates {
 			if err := checkEnginePredicates(stmt, from, to); err != nil {
@@ -170,6 +172,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// run before any rule re-quotes or retargets it (see hazards.go).
 		if err := translateSource(stmt, from, to); err != nil {
 			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+		}
+		// ORDER BY NULL sorts nothing; PostgreSQL and SQL Server reject it.
+		if nullKeys {
+			dropNullSortKeys(stmt)
 		}
 		// The scope of the clauses after a set operation differs between
 		// engines (set_tails.go); NULL placement then sees each ORDER BY where
@@ -211,7 +217,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// Parenthesized set-operation operands the target rejects are
 		// rewritten once the rules have settled their row limits.
 		if setOps && from != to {
-			if err := fixSetOperands(stmt, to); err != nil {
+			if err := fixSetOperands(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}

@@ -307,7 +307,7 @@ type hazardWalk struct {
 	dqOnly       bool // only the double-quoted string translation (from == to or unchecked target)
 	arithSeen    map[ast.Node]struct{}
 	concats      map[*ast.BinaryExpression]struct{}
-	arith        map[ast.Expression]struct{} // current-time operands of + or -
+	arith        map[ast.Expression]string // current-time operands of + or - ("date arithmetic") or of Oracle TRUNC / ROUND
 	seen         map[seenPtr]bool
 }
 
@@ -453,10 +453,14 @@ func (w *hazardWalk) replaceSlot(e reflect.Value, konst bool, pos models.Locatio
 		return nil
 	}
 	if x, ok := e.Interface().(ast.Expression); ok && isCurrentTime(x, w.from) {
-		if _, inArith := w.arith[x]; inArith {
+		if where, inArith := w.arith[x]; inArith {
+			hint := "Oracle and T-SQL add and subtract days or date parts here; use the target's interval arithmetic"
+			if where != dateArithmetic {
+				hint = "Oracle " + where + " of a date works to the day or to a format unit; use the target's date truncation"
+			}
 			w.found = append(w.found, &UnsupportedConstructError{
-				Construct: currentTimeName(x, w.from) + " in date arithmetic", Pos: currentTimePos(x), Target: w.to,
-				Hint: "Oracle and T-SQL add and subtract days or date parts here; use the target's interval arithmetic",
+				Construct: currentTimeName(x, w.from) + " in " + where, Pos: currentTimePos(x), Target: w.to,
+				Hint: hint,
 			})
 			return nil
 		}
@@ -506,11 +510,15 @@ func (w *hazardWalk) markArithmetic(b *ast.BinaryExpression) {
 	if b.Operator != "+" && b.Operator != "-" {
 		return
 	}
-	w.markCurrentTimeBelow(b)
+	w.markCurrentTimeBelow(b, dateArithmetic)
 }
 
-// markCurrentTimeBelow marks the current-time nodes in the subtree of root.
-func (w *hazardWalk) markCurrentTimeBelow(root ast.Node) {
+// dateArithmetic names a current-time operand of + or - in a refusal.
+const dateArithmetic = "date arithmetic"
+
+// markCurrentTimeBelow marks the current-time nodes in the subtree of root as
+// used in where (date arithmetic, TRUNC, ROUND).
+func (w *hazardWalk) markCurrentTimeBelow(root ast.Node, where string) {
 	if w.arithSeen == nil {
 		w.arithSeen = map[ast.Node]struct{}{}
 	}
@@ -534,9 +542,9 @@ func (w *hazardWalk) markCurrentTimeBelow(root ast.Node) {
 		}
 		if x, ok := n.(ast.Expression); ok && isCurrentTime(x, w.from) {
 			if w.arith == nil {
-				w.arith = map[ast.Expression]struct{}{}
+				w.arith = map[ast.Expression]string{}
 			}
-			w.arith[x] = struct{}{}
+			w.arith[x] = where
 			continue
 		}
 		stack = append(stack, n.Children()...)
@@ -1132,7 +1140,7 @@ func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value) {
 			if w.from == dOracle && (strings.EqualFold(f.Name, "TRUNC") || strings.EqualFold(f.Name, "ROUND")) {
 				// TRUNC/ROUND of a date shift to day precision in Oracle only.
 				for _, a := range f.Arguments {
-					w.markCurrentTimeBelow(a)
+					w.markCurrentTimeBelow(a, strings.ToUpper(f.Name))
 				}
 			}
 			w.translateFunction(f)

@@ -46,8 +46,8 @@ func TestPgConcat_ToMySQLConcat_Issue781(t *testing.T) {
 			"SELECT * FROM t WHERE x IN (SELECT CONCAT(a, b) FROM u)"},
 		{"update_set", "UPDATE t SET name = fname || lname WHERE id = 1",
 			"UPDATE t SET name = CONCAT(fname, lname) WHERE id = 1"},
-		{"no_concat_unchanged", "SELECT a + b FROM t WHERE a = 1 OR b = 2",
-			"SELECT a + b FROM t WHERE a = 1 OR b = 2"},
+		{"no_concat_unchanged", "SELECT a * b FROM t WHERE a = 1 OR b = 2",
+			"SELECT a * b FROM t WHERE a = 1 OR b = 2"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -146,7 +146,7 @@ func TestConcat_ParenthesisedChainFlattened_Issue781(t *testing.T) {
 		{"SELECT (a || b) || c FROM t", "SELECT CONCAT(a, b, c) FROM t"},
 		{"SELECT a || (b || c) FROM t", "SELECT CONCAT(a, b, c) FROM t"},
 		{"SELECT (a || b) FROM t", "SELECT (CONCAT(a, b)) FROM t"},
-		{"SELECT (a + 1) || b FROM t", "SELECT CONCAT((a + 1), b) FROM t"},
+		{"SELECT (a * 2) || b FROM t", "SELECT CONCAT((a * 2), b) FROM t"},
 	}
 	for _, tc := range cases {
 		out, err := transpiler.Transpile(tc.in, keywords.DialectPostgreSQL, keywords.DialectMySQL)

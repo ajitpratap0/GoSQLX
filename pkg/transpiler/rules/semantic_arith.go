@@ -83,11 +83,163 @@ func dateArithStep(from, to keywords.SQLDialect) (step, bool) {
 		default:
 			return step{}, false
 		}
-		return exprStep(isDateArith(from), func(e ast.Expression) (ast.Expression, error) {
-			return rewriteDateArith(e, from, to)
-		}), true
+		pred := isDateArith(from)
+		if dateNumeric(to) {
+			proven := pred
+			pred = func(n ast.Node) bool {
+				e, ok := n.(ast.Expression)
+				return proven(n) || (ok && mayBeDateArith(e, from))
+			}
+		}
+		if !dateNumeric(to) {
+			return exprStep(pred, func(e ast.Expression) (ast.Expression, error) {
+				return rewriteDateArith(e, from, to)
+			}), true
+		}
+		// A lambda body (ClickHouse x -> x + 1) is left to the lambda
+		// refusal: no target here has lambdas.
+		return step{pred: pred, apply: func(stmt ast.Statement) error {
+			lambdaBody := lambdaNodes(stmt)
+			return rewriteExprs(stmt, func(e ast.Expression) (ast.Expression, error) {
+				if _, ok := lambdaBody[e]; ok {
+					return e, nil
+				}
+				return rewriteDateArith(e, from, to)
+			})
+		}}, true
 	}
 	return step{}, false
+}
+
+// lambdaNodes returns the expressions inside the lambdas of stmt, or nil.
+func lambdaNodes(stmt ast.Statement) map[ast.Expression]struct{} {
+	var in map[ast.Expression]struct{}
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		b, ok := n.(*ast.BinaryExpression)
+		if !ok || b == nil || !b.Lambda {
+			return true
+		}
+		if in == nil {
+			in = map[ast.Expression]struct{}{}
+		}
+		ast.Inspect(b, func(m ast.Node) bool {
+			if e, ok := m.(ast.Expression); ok {
+				in[e] = struct{}{}
+			}
+			return true
+		})
+		return false
+	})
+	return in
+}
+
+// mayBeDateArith reports whether e is a + or - (no INTERVAL operand) with an
+// operand the tree cannot prove is not a date: date + n adds days in from,
+// and MySQL, MariaDB and SQLite would read it as a number.
+func mayBeDateArith(e ast.Expression, from keywords.SQLDialect) bool {
+	b, ok := e.(*ast.BinaryExpression)
+	if !ok || b == nil || (b.Operator != "+" && b.Operator != "-") || b.CustomOp != nil || b.Not ||
+		isIntervalOperand(b.Left) || isIntervalOperand(b.Right) {
+		return false
+	}
+	return mayBeDate(b.Left, from) || mayBeDate(b.Right, from)
+}
+
+// mayBeDate reports whether e may be a date, a timestamp or a time in from:
+// anything but a number or string literal, arithmetic other than + and -, a
+// cast to a type that is not a date or time, and a call that returns a number
+// or a string. A column, parameter or subquery may be a date.
+func mayBeDate(e ast.Expression, from keywords.SQLDialect) bool {
+	switch x := unparen(e).(type) {
+	case nil:
+		return false
+	case *ast.LiteralValue:
+		return false
+	case *ast.TypedLiteral:
+		return x != nil && dateTimeType(x.TypeName)
+	case *ast.UnaryExpression:
+		return false // -d, NOT d: never a date
+	case *ast.BinaryExpression:
+		// *, /, ||, comparisons, AND / OR are no date. A + or - is checked
+		// on its own (operands are rewritten first): one that may be date
+		// arithmetic is refused there, and one rewritten from a proven date
+		// is the target's date function (isAddedDate). Not recursing keeps a
+		// long a + b + c chain linear.
+		return false
+	case *ast.CastExpression:
+		if x == nil || x.StaticMember {
+			return true
+		}
+		base, _, _ := splitType(x.Type)
+		return dateTimeType(base)
+	case *ast.ExtractExpression, *ast.PositionExpression, *ast.SubstringExpression:
+		return false
+	case *ast.Identifier:
+		// Oracle's hierarchical LEVEL and ROWNUM pseudocolumns are numbers.
+		return x == nil || from != keywords.DialectOracle || x.Table != "" || x.Quoted || x.QuoteStyle != 0 ||
+			!(strings.EqualFold(x.Name, "LEVEL") || strings.EqualFold(x.Name, "ROWNUM"))
+	case *ast.CaseExpression:
+		if x == nil {
+			return false
+		}
+		for _, w := range x.WhenClauses {
+			if mayBeDate(w.Result, from) {
+				return true
+			}
+		}
+		return mayBeDate(x.ElseClause, from)
+	case *ast.FunctionCall:
+		if x == nil {
+			return false
+		}
+		name := strings.ToUpper(x.Name)
+		if notDateFunctions[name] {
+			return false
+		}
+		if valueFunctions[name] {
+			for _, a := range x.Arguments {
+				if mayBeDate(a, from) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return true
+}
+
+// dateTimeType reports whether the type name is a date, time or timestamp
+// type in any of the dialects.
+func dateTimeType(name string) bool {
+	n := strings.ToUpper(strings.TrimSpace(name))
+	for _, p := range []string{"DATE", "TIME", "SMALLDATETIME"} {
+		if strings.HasPrefix(n, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// notDateFunctions return a number or a string in every source dialect where
+// date + n adds days.
+var notDateFunctions = map[string]bool{
+	"COUNT": true, "SUM": true, "AVG": true, "STDDEV": true, "STDDEV_POP": true, "STDDEV_SAMP": true,
+	"VARIANCE": true, "VAR_POP": true, "VAR_SAMP": true, "ROW_NUMBER": true, "RANK": true,
+	"DENSE_RANK": true, "PERCENT_RANK": true, "CUME_DIST": true, "NTILE": true,
+	"LENGTH": true, "CHAR_LENGTH": true, "CHARACTER_LENGTH": true, "OCTET_LENGTH": true, "BIT_LENGTH": true,
+	"STRPOS": true, "INSTR": true, "ABS": true, "CEIL": true, "CEILING": true, "FLOOR": true, "SIGN": true,
+	"MOD": true, "POWER": true, "POW": true, "SQRT": true, "EXP": true, "LN": true, "LOG": true,
+	"LOG10": true, "LOG2": true, "ASCII": true, "DATE_PART": true, "DATEDIFF": true, "TO_NUMBER": true,
+	"UPPER": true, "LOWER": true, "CONCAT": true, "SUBSTR": true, "SUBSTRING": true, "TRIM": true,
+	"LTRIM": true, "RTRIM": true, "REPLACE": true, "TO_CHAR": true,
+}
+
+// valueFunctions return one of their arguments: a date when an argument may
+// be one.
+var valueFunctions = map[string]bool{
+	"MIN": true, "MAX": true, "ANY_VALUE": true, "COALESCE": true, "NULLIF": true, "NVL": true,
+	"IFNULL": true, "GREATEST": true, "LEAST": true, "FIRST_VALUE": true, "LAST_VALUE": true,
+	"NTH_VALUE": true, "LAG": true, "LEAD": true,
 }
 
 func numericDateExample(d keywords.SQLDialect) string {
@@ -204,7 +356,7 @@ func rewriteDateArith(e ast.Expression, from, to keywords.SQLDialect) (ast.Expre
 	// already the target's day-adding call.
 	leftDate := isDateTyped(b.Left, from) || isAddedDate(b.Left, to)
 	rightDate := isDateTyped(b.Right, from) || isAddedDate(b.Right, to)
-	if !leftDate && !rightDate {
+	if !leftDate && !rightDate && (!dateNumeric(to) || !mayBeDateArith(b, from)) {
 		return e, nil
 	}
 	switch {
@@ -215,8 +367,21 @@ func rewriteDateArith(e ast.Expression, from, to keywords.SQLDialect) (ast.Expre
 	case rightDate && b.Operator == "+" && isIntegerTyped(b.Left):
 		return addDays(b.Right, b.Left, false, to), nil
 	}
+	if !leftDate && !rightDate {
+		// Neither operand is proven a date, but one may be: a column of
+		// unknown type (see mayBeDateArith).
+		return nil, fmt.Errorf("%s with an operand that may be a DATE cannot be transpiled to %s: %s adds days to a date (DATE '2026-12-31' + 1 is 2027-01-01), %s reads the date as a number (%s); cast the operand to its type (CAST(d AS DATE) + 1 is rewritten, CAST(n AS INTEGER) + 1 is kept)",
+			exprSQL(b), to, from, to, numericDateExample(to))
+	}
 	return nil, fmt.Errorf("date arithmetic %s with an operand of unknown type cannot be transpiled to %s: %s adds days to a date only for a whole number; cast the operand to INTEGER or use an explicit date function",
 		b.Operator, to, from)
+}
+
+func exprSQL(e ast.Expression) string {
+	if s, ok := e.(interface{ SQL() string }); ok && s != nil {
+		return s.SQL()
+	}
+	return "this arithmetic"
 }
 
 // isAddedDate reports whether e is a date that addDays built for the target

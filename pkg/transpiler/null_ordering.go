@@ -139,6 +139,9 @@ type nullOrderWalk struct {
 	// done holds the derived-table wrappers whose ORDER BY is already final.
 	done map[*ast.SelectStatement]struct{}
 	err  error
+	// construct and hint replace the refusal text for a walk that does not
+	// place NULLs (set_tails.go).
+	construct, hint string
 }
 
 var (
@@ -204,6 +207,10 @@ func (w *nullOrderWalk) walk(v reflect.Value, p *reflplan.Plan) {
 
 func (w *nullOrderWalk) refuse(why string) {
 	if w.err != nil {
+		return
+	}
+	if w.construct != "" {
+		w.err = &UnsupportedConstructError{Construct: w.construct + why, Target: w.to, Hint: w.hint}
 		return
 	}
 	w.err = &UnsupportedConstructError{
@@ -556,6 +563,88 @@ func derivedColumnsUnnamed(cols []ast.Expression) string {
 // items returns list with the source's NULL placement made explicit for the
 // target (see translateNullOrdering).
 func (w *nullOrderWalk) items(list []ast.OrderByExpression, ctx *selectCtx) []ast.OrderByExpression {
+	if len(list) == 0 || w.err != nil {
+		return list
+	}
+	if w.to != dSQLServer {
+		return w.placeNulls(list, ctx)
+	}
+	// SQL Server rejects a repeated statement sort key (Msg 169), also spelled
+	// differently (t.a and a, a position, an alias). A repeat sorts nothing
+	// in any engine, so it is dropped from every ORDER BY: before the NULL
+	// placement, so it gets no CASE key, and after it, where a CASE key the
+	// query wrote may equal the one placeNulls added.
+	return w.dropRepeatedKeys(w.placeNulls(w.dropRepeatedKeys(list, ctx), ctx), ctx)
+}
+
+// dropRepeatedKeys returns list without the items whose sort key repeats an
+// earlier item's.
+func (w *nullOrderWalk) dropRepeatedKeys(list []ast.OrderByExpression, ctx *selectCtx) []ast.OrderByExpression {
+	if len(list) < 2 || w.err != nil {
+		return list
+	}
+	var out []ast.OrderByExpression
+	keys := make([]ast.Expression, 0, len(list))
+	for i, it := range list {
+		if it.Expression == nil || it.UsingOperator != "" || it.WithFill != nil {
+			if out != nil {
+				out = append(out, it)
+			}
+			continue
+		}
+		k := it.Expression
+		if ctx != nil {
+			if target, _, ok := resolveSelectItem(k, ctx.cols); ok {
+				k = target
+			}
+		}
+		repeat := false
+		for _, prev := range keys {
+			if w.sameSortKey(prev, k) {
+				repeat = true
+				break
+			}
+		}
+		if repeat {
+			if out == nil {
+				out = make([]ast.OrderByExpression, 0, len(list)-1)
+				out = append(out, list[:i]...)
+			}
+			continue
+		}
+		keys = append(keys, k)
+		if out != nil {
+			out = append(out, it)
+		}
+	}
+	if out == nil {
+		return list
+	}
+	return out
+}
+
+// sameSortKey reports whether the sort keys a and b are provably the same: one
+// column (an unquoted name matched without case, except from ClickHouse, whose
+// names are case-sensitive; a qualifier on one side only), a position, or the
+// same expression.
+func (w *nullOrderWalk) sameSortKey(a, b ast.Expression) bool {
+	x, okA := a.(*ast.Identifier)
+	y, okB := b.(*ast.Identifier)
+	if okA && okB && x != nil && y != nil {
+		quoted := x.Quoted || x.QuoteStyle != 0 || x.Quotes != 0 || y.Quoted || y.QuoteStyle != 0 || y.Quotes != 0
+		sameName := x.Name == y.Name || (!quoted && w.from != dClickHouse && strings.EqualFold(x.Name, y.Name))
+		return sameName && (x.Table == "" || y.Table == "" || strings.EqualFold(x.Table, y.Table))
+	}
+	if okA || okB {
+		return false
+	}
+	t := exprText(a)
+	return t != "" && t == exprText(b)
+}
+
+// placeNulls returns list with the source's NULL placement made explicit for
+// the target.
+func (w *nullOrderWalk) placeNulls(list []ast.OrderByExpression, ctx *selectCtx) []ast.OrderByExpression {
 	if len(list) == 0 || w.err != nil {
 		return list
 	}

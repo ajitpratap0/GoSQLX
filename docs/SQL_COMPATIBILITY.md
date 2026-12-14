@@ -231,7 +231,7 @@ statement-by-statement corpus totals above do not count GO directives.
 View, sequence and ALTER details:
 
 - **View options**: `WITH SCHEMABINDING | ENCRYPTION | VIEW_METADATA` (SQL Server, also after `CREATE OR ALTER`), `COMMENT = '...'` and `COPY GRANTS` (Snowflake), `[NON]EDITIONABLE` and `EDITIONING` (Oracle), `WITH READ ONLY | CHECK OPTION [CONSTRAINT name]` (Oracle), `WITH NO SCHEMA BINDING` (Redshift), and a `VALUES (...)` view body.
-- **Oracle materialized views**: `REFRESH FAST | COMPLETE | FORCE`, `ON DEMAND | COMMIT`, `START WITH expr` and `NEXT expr` are parsed; the schedule is written back after the other REFRESH words (`REFRESH FAST WITH PRIMARY KEY START WITH ... NEXT ...`), which Oracle accepts in any order. `CREATE MATERIALIZED VIEW LOG ON ...` is kept as written (`UtilityStatement`).
+- **Oracle materialized views**: `REFRESH FAST | COMPLETE | FORCE`, `ON DEMAND | COMMIT`, `START WITH expr` and `NEXT expr` are parsed; the schedule is written back after the other REFRESH words (`REFRESH FAST WITH PRIMARY KEY START WITH ... NEXT ...`), which Oracle accepts in any order. `CREATE MATERIALIZED VIEW LOG ON ...` and `DROP MATERIALIZED VIEW LOG ON ...` parse to `MaterializedViewLogStatement`.
 - **ALTER**: `ALTER SYSTEM SET | RESET` (PostgreSQL) and `ALTER PACKAGE name COMPILE [BODY]` (Oracle) are kept as written; Oracle `ALTER TABLE ... SET UNUSED`, `DROP UNUSED COLUMNS` and `MERGE PARTITIONS p1, p2 INTO PARTITION p3`, MariaDB `ALTER TABLE t WAIT n | NOWAIT`, Snowflake `ALTER TABLE t ALTER | MODIFY (c SET DATA TYPE ...)`, PostgreSQL `ALTER COLUMN c SET DATA TYPE t COLLATE c` and Redshift `ALTER TABLE ... APPEND FROM src` are parsed.
 
 ### JOIN Operations
@@ -496,7 +496,7 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **PERIOD FOR** | ✅ Full | ✅ Full | 85% | Application-time period definitions in CREATE TABLE and `ALTER TABLE ADD/DROP PERIOD FOR` |
 | **DESCRIBE / DESC** | ✅ Full | ✅ Full | 95% | `DESCRIBE t`, `DESC db.t`, the column argument (`DESC t col`, `DESC t 'c%'`) and `DESCRIBE <statement>` (parsed as `EXPLAIN`) |
 | **CONNECT BY** (Oracle-style) | ❌ Not a MariaDB feature | 🔧 Syntax | 90% | MariaDB servers have no `START WITH ... CONNECT BY` hierarchical query (recursive CTEs are the MariaDB way). GoSQLX accepts the Oracle form under `--dialect mariadb` (`START WITH`, `CONNECT BY [NOCYCLE] PRIOR`), so a script that parses here can still fail on a real MariaDB server |
-| **Stored procedures, functions, triggers, events** | ✅ Full | 🔧 Syntax | — | Accepted as verbatim text (`UtilityStatement`); the body is not parsed. `validate` reports them as not fully checked, and `validate --strict` fails. See [Verbatim procedural code](#verbatim-procedural-code) |
+| **Stored procedures, functions, triggers, events** | ✅ Full | 🔧 Syntax | — | Procedures, functions and events are accepted as verbatim text (`UtilityStatement`); the body is not parsed. `CREATE TRIGGER` parses to `CreateTriggerStatement` with a single-statement body parsed and a `BEGIN ... END` body kept as text. `validate` reports verbatim bodies as not fully checked, and `validate --strict` fails. See [Verbatim procedural code](#verbatim-procedural-code) |
 | **Dynamic-column values** | ✅ Full | ✅ Full | — | `COLUMN_CREATE('a', 1, 'b', 'x' AS CHAR)`, `COLUMN_ADD(d, 'a', 1 AS INTEGER)`, `COLUMN_GET(d, 'a' AS CHAR)`; the `AS type` is kept |
 | **PREVIOUS VALUE FOR** | ✅ Full | ✅ Full | — | `PREVIOUS VALUE FOR seq` (`NextValueForExpression.Previous`); a column named `previous` stays an identifier. Parse and format only: `transpile` refuses it for other targets |
 | **ODBC escapes** | ✅ Full | ✅ Full | — | `{d '...'}`, `{t '...'}`, `{ts '...'}`, `{fn NOW()}` (MySQL and MariaDB). Parse and format only: `transpile` refuses them for other targets |
@@ -524,7 +524,7 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **DECODE function** | ✅ Full | ⚠️ Partial | 40% | Recognized as function, no special handling |
 | **NVL/NVL2** | ✅ Full | ⚠️ Partial | 40% | Recognized as function, no special handling |
 | **PL/SQL blocks** (anonymous `BEGIN ... END;`, `DECLARE ... BEGIN ... END;`) | ✅ Full | 🔧 Syntax | — | Accepted as verbatim text; statements inside are not parsed or checked, and formatting leaves the block as written |
-| **Procedures, functions, packages, package bodies, triggers, types** | ✅ Full | 🔧 Syntax | — | `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]` is accepted as verbatim text (`UtilityStatement`). See [Verbatim procedural code](#verbatim-procedural-code) |
+| **Procedures, functions, packages, package bodies, triggers, types** | ✅ Full | 🔧 Syntax | — | `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TYPE [BODY]` is accepted as verbatim text (`UtilityStatement`). `CREATE TRIGGER` parses to `CreateTriggerStatement` (header typed, PL/SQL body kept as text), and `ALTER PACKAGE/PROCEDURE/FUNCTION/TRIGGER/TYPE ... COMPILE` to `AlterCompileStatement`. See [Verbatim procedural code](#verbatim-procedural-code) |
 | **Dual table** | ✅ Full | ✅ Full | 100% | Standard table reference |
 | **Bind variables** (`:1`, `:name`) | ✅ Full | ✅ Full | 90% | Positional and named binds tokenized as placeholders (dialect-gated). In Oracle mode `:` followed by a digit or identifier is always a bind, so array slices such as `arr[1:2]` and `arr[1:n]` do not parse (`expected ], got PLACEHOLDER`); Oracle has no array slices, and `arr[:2]` still parses |
 | **Analytic functions** | ✅ Full | ⚠️ Partial | 60% | Subset via window functions |
@@ -604,11 +604,11 @@ procedural leaf) instead of being parsed into an AST:
 
 | Dialect | Statements kept as verbatim text |
 |---------|----------------------------------|
-| MySQL, MariaDB | `CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`, `ALTER/DROP EVENT`, `HANDLER`, `XA` |
-| SQL Server | `CREATE PROCEDURE/FUNCTION/TRIGGER`, `IF`, `WHILE`, `DECLARE`, `EXEC` |
-| Oracle | anonymous and `DECLARE` PL/SQL blocks, `CREATE PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]`, `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query (the query is parsed) |
-| SQLite | `CREATE TRIGGER`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `CREATE VIRTUAL TABLE` |
-| PostgreSQL | `CREATE FUNCTION/PROCEDURE/TRIGGER` and `DO` blocks (including PL/pgSQL) |
+| MySQL, MariaDB | `CREATE PROCEDURE/FUNCTION/EVENT`, `ALTER/DROP EVENT`, `HANDLER`, `XA`, a `BEGIN ... END` trigger body |
+| SQL Server | `CREATE PROCEDURE/FUNCTION`, `IF`, `WHILE`, `DECLARE`, `EXEC`, trigger body statements the parser does not model |
+| Oracle | anonymous and `DECLARE` PL/SQL blocks, `CREATE PROCEDURE/FUNCTION/PACKAGE [BODY]/TYPE [BODY]`, a trigger's PL/SQL body, `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query (the query is parsed) |
+| SQLite | `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `CREATE VIRTUAL TABLE` |
+| PostgreSQL | `CREATE FUNCTION/PROCEDURE`, `CREATE EVENT TRIGGER` and `DO` blocks (including PL/pgSQL) |
 
 What this means in practice:
 
@@ -847,7 +847,7 @@ gosqlx format --dialect mysql query.sql
 - Full-text search `tsvector`/`tsquery` syntax-only recognition
 
 #### MySQL
-- Stored procedures, functions, triggers and `CREATE/ALTER/DROP EVENT` are accepted as verbatim text (`UtilityStatement`): they parse and round-trip, but their bodies are not parsed or checked. `validate` reports them as "not fully checked" and `validate --strict` exits 1 (see [Verbatim procedural code](#verbatim-procedural-code))
+- Stored procedures, functions and `CREATE/ALTER/DROP EVENT` are accepted as verbatim text (`UtilityStatement`): they parse and round-trip, but their bodies are not parsed or checked. `CREATE TRIGGER` parses to `CreateTriggerStatement`; a single-statement body is parsed and a `BEGIN ... END` body is kept as text. `validate` reports them as "not fully checked" and `validate --strict` exits 1 (see [Verbatim procedural code](#verbatim-procedural-code))
 - `HANDLER` and `XA` statements are accepted as verbatim text as well
 - `DESCRIBE t col` and `EXPLAIN FOR CONNECTION n` are not parsed
 
@@ -865,7 +865,7 @@ gosqlx format --dialect mysql query.sql
 - Table functions (`SELECT * FROM TABLE(f(1))`) parse
 
 #### SQLite
-- `ATTACH`/`DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `CREATE VIRTUAL TABLE ... USING fts5/rtree(...)` and `CREATE/DROP TRIGGER` are accepted as verbatim text (`UtilityStatement`); nothing inside them is analysed
+- `ATTACH`/`DETACH`, `VACUUM`, `REINDEX`, `ANALYZE` and `CREATE VIRTUAL TABLE ... USING fts5/rtree(...)` are accepted as verbatim text (`UtilityStatement`); nothing inside them is analysed. `CREATE TRIGGER` parses to `CreateTriggerStatement` with its `BEGIN ... END` statements parsed
 - `PRAGMA`, `INSERT OR REPLACE`, `REPLACE INTO`, upserts, `RETURNING`, `UPDATE ... FROM`, `STRICT` and `WITHOUT ROWID` tables, generated columns and `->`/`->>` are parsed
 
 #### Snowflake

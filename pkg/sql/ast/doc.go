@@ -23,6 +23,14 @@
 // allocations. Traverse any AST with Walk (Visitor interface) or Inspect
 // (function-based). Call SQL() on any node to serialize it back to a SQL string.
 //
+// SQL() is dialect-neutral source text: it writes a node in the spelling it
+// was parsed from, with upper-case keywords, whatever dialect that was. It is
+// not a dialect-aware writer. Rendering for a dialect (keyword case, layout,
+// name delimiters, a target's spelling) is done by the formatter package, and
+// translating between dialects by the transpiler package, which formats its
+// rewritten tree with the formatter. Nodes whose layout the formatter controls
+// expose RenderSQL(DDLStyle) for it; SQL() is RenderSQL with the zero style.
+//
 // This package implements a comprehensive AST representation for SQL with support for
 // multiple SQL dialects (PostgreSQL, MySQL, SQL Server, Oracle, SQLite). It includes
 // extensive object pooling for memory efficiency and high-performance SQL parsing.

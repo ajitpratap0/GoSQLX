@@ -95,7 +95,10 @@ func stableUncheckedKind(kind string) string {
 // covers
 //
 //   - every UtilityStatement below a typed T-SQL statement (the
-//     HasOpaqueTSQL rule), and
+//     HasOpaqueTSQL rule) or a typed CREATE TRIGGER (a verbatim trigger
+//     body is reported with its own kind and position; a trigger whose body
+//     is fully typed, such as a PostgreSQL EXECUTE FUNCTION trigger, is not
+//     reported), and
 //   - top-level verbatim procedural code in any dialect: BEGIN / DECLARE
 //     blocks, CREATE PROCEDURE (or PROC) / FUNCTION / TRIGGER / EVENT / PACKAGE [BODY],
 //     the matching ALTER PROCEDURE / FUNCTION / TRIGGER / EVENT, and IF / WHILE statements (PL/SQL, MySQL routines, T-SQL fallbacks), and
@@ -157,7 +160,7 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 			*DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement,
 			*ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement,
 			*CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement,
-			*LabelStatement, *CreateRoutineStatement:
+			*LabelStatement, *CreateRoutineStatement, *CreateTriggerStatement:
 			current.typed = true
 		}
 		for _, child := range current.node.Children() {

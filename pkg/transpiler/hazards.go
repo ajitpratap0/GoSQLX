@@ -650,6 +650,15 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			if r.Final {
 				w.require(hzFinal, pos)
 			}
+			// MySQL, MariaDB and SQL Server reject a derived table without
+			// an alias (MySQL error 1248, a syntax error in the others);
+			// Oracle, PostgreSQL 16+, SQLite, Snowflake and ClickHouse
+			// accept it.
+			if (r.Subquery != nil || r.SetSubquery != nil) && r.Alias == "" &&
+				(mysqlFamily(w.to) || w.to == dSQLServer) {
+				w.found = append(w.found, &UnsupportedConstructError{Construct: "derived table without an alias", Pos: pos, Target: w.to,
+					Hint: "give the subquery in FROM an alias"})
+			}
 			if len(r.TableHints) > 0 {
 				w.require(hzTableHints, pos)
 			}
@@ -792,7 +801,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 		if id := addr[ast.Identifier](v); id != nil && w.from == dOracle && id.QuoteStyle == 0 && !id.Quoted && id.Table == "" {
 			switch {
-			case strings.EqualFold(id.Name, "ROWNUM") || strings.EqualFold(id.Name, "ROWID"):
+			case id.Pseudo == ast.PseudoColumnRownum || strings.EqualFold(id.Name, "ROWNUM") || strings.EqualFold(id.Name, "ROWID"):
 				w.require(hzRownum, pos)
 			case strings.EqualFold(id.Name, "SYSDATE"):
 				w.require(hzSysdate, pos)
@@ -1272,6 +1281,10 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from))
 	if !full && !stringDoubleQuotes(from) {
 		return nil
+	}
+	if full && from == dOracle {
+		// WHERE ROWNUM <= n of a plain query block is a row limit (rownum.go).
+		rownumToFetch(stmt)
 	}
 	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}
 	w.run(reflect.ValueOf(stmt))

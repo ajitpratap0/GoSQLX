@@ -189,6 +189,26 @@ func (w *scanWalker) visit(node ast.Node) bool {
 			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
+	case *ast.CopyIntoStatement:
+		if w.scanTypedText(n.Text, n.Pos, at) {
+			return false
+		}
+	case *ast.CreateTriggerStatement:
+		if w.scanTypedText(n.Text, n.Pos, at) {
+			return false
+		}
+	case *ast.CreateTaskStatement:
+		if w.scanTypedText(n.Text, n.Pos, at) {
+			return false
+		}
+	case *ast.MaterializedViewLogStatement:
+		if w.scanTypedText(n.Text, n.Pos, at) {
+			return false
+		}
+	case *ast.AlterCompileStatement:
+		if w.scanTypedText(n.Text, n.Pos, at) {
+			return false
+		}
 	case *ast.SetStatement:
 		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
@@ -203,6 +223,19 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		return false
 	}
 	w.ancestors = append(w.ancestors, node)
+	return true
+}
+
+// scanTypedText scans a typed form of a formerly verbatim statement (COPY
+// INTO, CREATE TRIGGER, CREATE TASK, materialized view logs, ALTER ...
+// COMPILE) as its source text, as it was scanned when it parsed to a
+// UtilityStatement, so findings do not change. It reports false for a
+// hand-built node without text, which is walked instead.
+func (w *scanWalker) scanTypedText(text string, pos, at models.Location) bool {
+	if text == "" {
+		return false
+	}
+	w.s.scanStatementText(text, posOr(pos, at), w.result)
 	return true
 }
 

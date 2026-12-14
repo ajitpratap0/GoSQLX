@@ -89,7 +89,9 @@ func TestScan_ReviewPayloadMatrixRawStatements(t *testing.T) {
 				switch tree.Statements[0].(type) {
 				case *ast.Values, *ast.UtilityStatement, *ast.SetStatement,
 					*ast.TransactionStatement, *ast.UseStatement, *ast.UnsupportedStatement,
-					*ast.BlockStatement, *ast.TryCatchStatement:
+					*ast.BlockStatement, *ast.TryCatchStatement,
+					*ast.CopyIntoStatement, *ast.CreateTriggerStatement, *ast.CreateTaskStatement,
+					*ast.MaterializedViewLogStatement, *ast.AlterCompileStatement:
 				default:
 					return
 				}
@@ -164,6 +166,9 @@ func TestScan_RetainedStatementText(t *testing.T) {
 		&ast.UtilityStatement{Text: text}, &ast.SetStatement{Text: text},
 		&ast.TransactionStatement{Text: text}, &ast.UseStatement{Text: text},
 		&ast.UnsupportedStatement{RawSQL: text},
+		&ast.CopyIntoStatement{Text: text}, &ast.CreateTriggerStatement{Text: text},
+		&ast.CreateTaskStatement{Text: text}, &ast.MaterializedViewLogStatement{Text: text},
+		&ast.AlterCompileStatement{Text: text},
 	}
 	scanner := NewScanner()
 	for _, stmt := range statements {

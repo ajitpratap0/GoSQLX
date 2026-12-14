@@ -140,6 +140,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
 	for _, stmt := range tree.Statements {
+		if err := typedUtilityRefusal(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
 		if checkPredicates {
 			if err := checkEnginePredicates(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))

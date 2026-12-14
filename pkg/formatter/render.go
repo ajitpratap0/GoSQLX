@@ -278,6 +278,16 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderExplain(v, opts)
 	case *ast.UnsupportedStatement:
 		return renderUnsupported(v, opts)
+	case *ast.CopyIntoStatement:
+		return renderStyled(v, opts)
+	case *ast.CreateTriggerStatement:
+		return renderStyled(v, opts)
+	case *ast.CreateTaskStatement:
+		return renderStyled(v, opts)
+	case *ast.MaterializedViewLogStatement:
+		return renderStyled(v, opts)
+	case *ast.AlterCompileStatement:
+		return renderStyled(v, opts)
 	default:
 		// Fallback to SQL() for unrecognized statement types
 		return stmtSQL(s)

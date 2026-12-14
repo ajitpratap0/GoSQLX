@@ -26,11 +26,15 @@ import (
 // a routine, trigger or block without a final ";", so the formatter's usual
 // rule (no ";" after the last statement) holds for them.
 func RequiresTerminator(stmt ast.Statement, dialect string) bool {
-	u, ok := stmt.(*ast.UtilityStatement)
-	if !ok || u == nil || !isOracleDialect(dialect) {
-		return false
+	switch s := stmt.(type) {
+	case *ast.UtilityStatement:
+		return s != nil && isOracleDialect(dialect) && isPLSQLUnitKind(s.Kind)
+	case *ast.CreateTriggerStatement:
+		// A trigger is a PL/SQL unit, as it was when it parsed to a verbatim
+		// UtilityStatement of kind CREATE TRIGGER.
+		return s != nil && isOracleDialect(dialect)
 	}
-	return isPLSQLUnitKind(u.Kind)
+	return false
 }
 
 // TerminatedStatements reports, for every statement of tree, whether

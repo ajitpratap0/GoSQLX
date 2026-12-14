@@ -122,7 +122,7 @@ func TestParser_UtilityStatementDoesNotSwallowNextLine(t *testing.T) {
 		{pg, "PREPARE p AS\nSELECT 1", []string{tUtil}},
 		{pg, "DECLARE c CURSOR FOR\nSELECT 1", []string{tUtil}},
 		{my, "LOAD DATA INFILE 'f' INTO TABLE t\nSET c = 1", []string{tUtil}},
-		{keywords.DialectSnowflake, "COPY INTO t\nFROM @s\nFILE_FORMAT = (TYPE = CSV)", []string{tUtil}},
+		{keywords.DialectSnowflake, "COPY INTO t\nFROM @s\nFILE_FORMAT = (TYPE = CSV)", []string{"*ast.CopyIntoStatement"}},
 		{keywords.DialectOracle, "SET TRANSACTION USE ROLLBACK SEGMENT rbs", []string{tSet}},
 	})
 }

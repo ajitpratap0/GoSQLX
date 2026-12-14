@@ -1298,6 +1298,18 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 		for _, name := range n.Tables {
 			c.addTable(name)
 		}
+	case *ast.CopyIntoStatement:
+		// A stage location (@stage, 's3://...') is not a table.
+		if n.IntoLocation == "" {
+			c.addTable(n.Into.Name)
+		}
+		if n.FromQuery == nil && n.FromLocation == "" {
+			c.addTable(n.From.Name)
+		}
+	case *ast.CreateTriggerStatement:
+		c.addTable(n.Table.Name)
+	case *ast.MaterializedViewLogStatement:
+		c.addTable(n.Table.Name)
 	case *ast.UpdateExpression:
 		c.collectFromExpression(n.Column, c.want&^extractFunctions, nil)
 		c.collectFromExpression(n.Value, c.want, nil)

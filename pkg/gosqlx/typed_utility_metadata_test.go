@@ -26,6 +26,16 @@ func TestExtractTables_TypedFormerlyVerbatimStatements(t *testing.T) {
 		{keywords.DialectSnowflake, "COPY INTO raw FROM @stage/p/ FILE_FORMAT = (TYPE = CSV)", []string{"raw"}},
 		{keywords.DialectSnowflake, "COPY INTO @out/ FROM orders", []string{"orders"}},
 		{keywords.DialectSnowflake, "COPY INTO @out/ FROM (SELECT a FROM orders)", []string{"orders"}},
+		// A stage read by a query (here or in a plain SELECT) names files,
+		// not a table; a quoted "@s" is a table, and a SQL Server table
+		// variable stays reported as before.
+		{keywords.DialectSnowflake, "COPY INTO t1 FROM (SELECT $1 FROM @s)", []string{"t1"}},
+		{keywords.DialectSnowflake, "COPY INTO t1 FROM (SELECT x.$1, x.$2 FROM @db.sc.st/data x)", []string{"t1"}},
+		{keywords.DialectSnowflake, "SELECT $1 FROM @st/data JOIN dim ON 1 = 1", []string{"dim"}},
+		{keywords.DialectSnowflake, "SELECT $1 FROM @~/data", nil},
+		{keywords.DialectSnowflake, "SELECT t.$1 FROM @%orders t", nil},
+		{keywords.DialectSnowflake, `SELECT a FROM "@s"`, []string{"@s"}},
+		{keywords.DialectSQLServer, "SELECT * FROM @t", []string{"@t"}},
 		{keywords.DialectSnowflake, "CREATE TASK tk AS INSERT INTO summary SELECT a FROM sales", []string{"sales", "summary"}},
 		{keywords.DialectPostgreSQL, "CREATE TRIGGER trg BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION touch()", []string{"users"}},
 		{keywords.DialectSQLite, "CREATE TRIGGER trg AFTER INSERT ON tx BEGIN UPDATE accounts SET n = n + 1; END", []string{"accounts", "tx"}},

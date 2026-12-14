@@ -68,16 +68,20 @@ func rownumLimitable(s *ast.SelectStatement) bool {
 	if s.Extras != nil && !reflect.ValueOf(*s.Extras).IsZero() {
 		return false
 	}
-	// A derived table with ORDER BY is the top-N idiom: Oracle numbers its
-	// rows in that order, but other engines may ignore the order of a
-	// derived table (MySQL) or reject it (SQL Server).
+	// A derived table or CTE with ORDER BY is the top-N idiom: Oracle
+	// numbers its rows in that order, but other engines may ignore the
+	// order of a derived table or CTE (MariaDB) or reject it (SQL Server).
+	var ctes []*ast.CommonTableExpr
+	if s.With != nil {
+		ctes = s.With.CTEs
+	}
 	for i := range s.From {
-		if orderedDerivedTable(&s.From[i]) {
+		if orderedSource(&s.From[i], ctes) {
 			return false
 		}
 	}
 	for i := range s.Joins {
-		if orderedDerivedTable(&s.Joins[i].Right) {
+		if orderedSource(&s.Joins[i].Right, ctes) {
 			return false
 		}
 	}
@@ -89,18 +93,56 @@ func rownumLimitable(s *ast.SelectStatement) bool {
 	return true
 }
 
-// orderedDerivedTable reports whether a derived table has an ORDER BY of
-// its own (in any set-operation branch or nested derived table).
-func orderedDerivedTable(r *ast.TableReference) bool {
-	var q ast.Node
+// orderedSource reports whether a row source of the root query block has an
+// ORDER BY of its own: a derived table with an ORDER BY in any set-operation
+// branch, nested query or WITH clause, or a reference to one of ctes (the
+// root's WITH clause) whose query has one, directly or through the derived
+// tables and other CTEs it reads. The check is conservative: an ORDER BY
+// anywhere in such a query counts, and a CTE name is matched ignoring case.
+func orderedSource(r *ast.TableReference, ctes []*ast.CommonTableExpr) bool {
+	o := orderScan{ctes: ctes, seen: make(map[*ast.CommonTableExpr]bool)}
+	return o.ref(r)
+}
+
+// orderScan finds an ORDER BY reachable from a row source. seen guards
+// against recursive and mutually referencing CTEs.
+type orderScan struct {
+	ctes []*ast.CommonTableExpr
+	seen map[*ast.CommonTableExpr]bool
+}
+
+func (o *orderScan) ref(r *ast.TableReference) bool {
 	switch {
-	case r.Subquery != nil:
-		q = r.Subquery
-	case r.SetSubquery != nil:
-		q = r.SetSubquery
-	default:
+	case r == nil:
 		return false
+	case r.Subquery != nil:
+		return o.query(r.Subquery)
+	case r.SetSubquery != nil:
+		return o.query(r.SetSubquery)
+	case r.Name != "" && r.TableFunc == nil:
+		return o.cte(r.Name)
 	}
+	return false
+}
+
+// cte reports whether name is a CTE of the root WITH clause whose query is
+// ordered.
+func (o *orderScan) cte(name string) bool {
+	for _, c := range o.ctes {
+		if c == nil || c.Statement == nil || !strings.EqualFold(c.Name, name) {
+			continue
+		}
+		if o.seen[c] {
+			return false
+		}
+		o.seen[c] = true
+		return o.query(c.Statement)
+	}
+	return false
+}
+
+// query reports whether q has an ORDER BY anywhere, or reads an ordered CTE.
+func (o *orderScan) query(q ast.Node) bool {
 	ordered := false
 	ast.Inspect(q, func(n ast.Node) bool {
 		if ordered {
@@ -111,6 +153,10 @@ func orderedDerivedTable(r *ast.TableReference) bool {
 			ordered = x != nil && len(x.OrderBy) > 0
 		case *ast.SetOperation:
 			ordered = x != nil && x.Tail != nil && len(x.Tail.OrderBy) > 0
+		case *ast.TableReference:
+			// Its subquery, if any, is visited as a child.
+			ordered = x != nil && x.Subquery == nil && x.SetSubquery == nil &&
+				x.Name != "" && x.TableFunc == nil && o.cte(x.Name)
 		}
 		return !ordered
 	})

@@ -546,8 +546,8 @@ func (c *metadataCollector) addTableRef(t *ast.TableReference) {
 		}
 		return
 	}
-	if t.TableFunc != nil {
-		return
+	if t.TableFunc != nil || t.Stage {
+		return // a table function or a Snowflake stage location is not a table
 	}
 	c.addRelation(t.Name)
 }

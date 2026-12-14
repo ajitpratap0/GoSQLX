@@ -225,8 +225,8 @@ realworld/snowflake/01_app_crud.sql 22 95aa91b5d058a19b 9a808d31d6288bd5
 realworld/snowflake/02_reporting.sql 27 fcfe3e0ad061bb64 e2cfc5c245e71fbb
 realworld/snowflake/03_ddl_migrations.sql 37 442eb10f143169e9 39f3e12d3f671bd6
 realworld/snowflake/04_window_analytics.sql 18 5d675db4b4947093 476c790ce8051b2c
-realworld/snowflake/05_dialect_specific.sql 51 d807db76b300fb9c ba65b3e200eb34e7
-realworld/snowflake/06_etl_merge.sql 36 c2476c6c6c0dfe8c 8d2ec9dd358eeb9d
+realworld/snowflake/05_dialect_specific.sql 51 95e345130c7fdd30 ba65b3e200eb34e7
+realworld/snowflake/06_etl_merge.sql 36 012c3b6109165097 8d2ec9dd358eeb9d
 realworld/snowflake/07_admin.sql 53 6f52f1c740f15c6a =
 realworld/snowflake/08_pivot_match.sql 23 d468e0e690e2ade2 3581bb108bea3a75
 realworld/snowflake/09_dbt_models.sql 18 3d407f1de72e918a cfec801cb7b4b05b

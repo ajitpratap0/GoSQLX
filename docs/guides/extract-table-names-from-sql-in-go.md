@@ -111,7 +111,7 @@ fmt.Println(md.Tables, md.Columns, md.Functions)
 
 Some statements are parsed as utility statements whose text GoSQLX keeps without building an AST for it. Extraction returns no tables, columns or functions for them, for example PostgreSQL `COPY`, `CREATE EVENT TRIGGER` and the bodies of stored procedures and functions.
 
-Snowflake `COPY INTO` and `CREATE TASK` and `CREATE TRIGGER` (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite) parse to typed nodes, so their tables are listed: the `COPY INTO` target and source table (a stage location such as `@stage/orders.csv` is not a table), the table a trigger is defined on, and the tables used by a trigger or task body that GoSQLX parses. A PL/SQL or compound trigger body is still kept as text, and its tables are not listed.
+Snowflake `COPY INTO` and `CREATE TASK` and `CREATE TRIGGER` (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite) parse to typed nodes, so their tables are listed: the `COPY INTO` target and source table (a stage location such as `@stage/orders.csv` is not a table, also when a query reads it: `COPY INTO t FROM (SELECT $1 FROM @stage)` lists only `t`), the table a trigger is defined on, and the tables used by a trigger or task body that GoSQLX parses. A PL/SQL or compound trigger body is still kept as text, and its tables are not listed.
 
 ```go
 a, _ := gosqlx.ParseWithDialect("COPY INTO orders FROM @stage/orders.csv", keywords.DialectSnowflake)

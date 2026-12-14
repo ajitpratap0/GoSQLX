@@ -229,6 +229,36 @@ func typedCases() []typedCase {
 				t.Fatalf("Purge = %+v", m.Purge)
 			}
 		}},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t STORAGE (INITIAL 1M)", func(t *testing.T, s ast.Statement) {
+			m := typedAs[*ast.MaterializedViewLogStatement](t, s)
+			st := ast.FindOption(m.Attributes, "STORAGE")
+			if st == nil || len(st.Options) != 1 || st.Options[0].Name != "INITIAL" || st.Options[0].Value != "1M" {
+				t.Fatalf("STORAGE = %+v", st)
+			}
+		}},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t PCTFREE 5 STORAGE (INITIAL 64K NEXT 64K MINEXTENTS 1 MAXEXTENTS UNLIMITED MAXSIZE UNLIMITED PCTINCREASE 0 FREELISTS 1 FREELIST GROUPS 1 BUFFER_POOL KEEP FLASH_CACHE DEFAULT CELL_FLASH_CACHE DEFAULT) TABLESPACE users WITH PRIMARY KEY", func(t *testing.T, s ast.Statement) {
+			m := typedAs[*ast.MaterializedViewLogStatement](t, s)
+			wantEqual(t, "Attributes", len(m.Attributes), 3)
+			wantEqual(t, "STORAGE params", len(m.Attributes[1].Options), 11)
+		}},
+		// The column list may be its own WITH item, or follow an item that
+		// is not the last.
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t WITH SEQUENCE (a), PRIMARY KEY", func(t *testing.T, s ast.Statement) {
+			m := typedAs[*ast.MaterializedViewLogStatement](t, s)
+			wantEqual(t, "WithItems", strings.Join(m.WithItems, ","), "SEQUENCE,PRIMARY KEY")
+			wantEqual(t, "WithItemsAfterColumns", m.WithItemsAfterColumns, 1)
+		}},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t WITH (a), ROWID", func(t *testing.T, s ast.Statement) {
+			wantEqual(t, "WithItemsAfterColumns", typedAs[*ast.MaterializedViewLogStatement](t, s).WithItemsAfterColumns, 1)
+		}},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t FOR FAST REFRESH", func(t *testing.T, s ast.Statement) {
+			wantEqual(t, "ForRefresh", typedAs[*ast.MaterializedViewLogStatement](t, s).ForRefresh, "FAST")
+		}},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t WITH ROWID PURGE IMMEDIATE FOR SYNCHRONOUS REFRESH USING s.stg", func(t *testing.T, s ast.Statement) {
+			m := typedAs[*ast.MaterializedViewLogStatement](t, s)
+			wantEqual(t, "ForRefresh", m.ForRefresh, "SYNCHRONOUS")
+			wantEqual(t, "StagingLog", m.StagingLog.Name, "s.stg")
+		}},
 		{ora, "DROP MATERIALIZED VIEW LOG ON t", func(t *testing.T, s ast.Statement) {
 			m := typedAs[*ast.MaterializedViewLogStatement](t, s)
 			wantEqual(t, "Drop", m.Drop, true)
@@ -365,6 +395,16 @@ func TestParser_TypedFallsBackToVerbatim(t *testing.T) {
 		{ora, "ALTER PROCEDURE p EDITIONABLE", "ALTER PROCEDURE"},
 		{ora, "ALTER VIEW v COMPILE", "ALTER VIEW"},
 		{ora, "ALTER MATERIALIZED VIEW LOG ON t ADD ROWID", "ALTER MATERIALIZED"},
+		// Not valid on Oracle 23ai (ORA-12044, ORA-03049, ORA-00922,
+		// ORA-03048, ORA-00940, ORA-02143), so not typed; the verbatim scan
+		// accepts them as before.
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t NEW VALUES", "CREATE MATERIALIZED VIEW LOG"},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t WITH ROWID NEW VALUES", "CREATE MATERIALIZED VIEW LOG"},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t WITH (a), (b)", "CREATE MATERIALIZED VIEW LOG"},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t WITH ROWID (a), SEQUENCE (b)", "CREATE MATERIALIZED VIEW LOG"},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t WITH (a) ROWID", "CREATE MATERIALIZED VIEW LOG"},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t STORAGE (INITIAL 1M ENCRYPT)", "CREATE MATERIALIZED VIEW LOG"},
+		{ora, "CREATE MATERIALIZED VIEW LOG ON t STORAGE (OPTIMAL NULL)", "CREATE MATERIALIZED VIEW LOG"},
 	}
 	for _, tc := range tests {
 		tree, err := ParseWithDialect(tc.sql, tc.dialect)

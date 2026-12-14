@@ -870,7 +870,7 @@ gosqlx format --dialect mysql query.sql
 
 #### Snowflake
 - 87/87 of the project's Snowflake QA corpus pass (a project-corpus metric, not real-world coverage; the corpus was written alongside the parser)
-- MATCH_RECOGNIZE (SQL:2016 R010), @stage references, SAMPLE/TABLESAMPLE, QUALIFY
+- MATCH_RECOGNIZE (SQL:2016 R010), @stage references (`@stage/path`, `@db.schema.stage`, `@~`, `@%table`), SAMPLE/TABLESAMPLE, QUALIFY
 - VARIANT colon-path expressions (`expr:field.sub[0]`)
 - Time-travel: AT/BEFORE/CHANGES
 - MINUS as EXCEPT synonym, LATERAL FLATTEN, named arguments (`name => expr`)

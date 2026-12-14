@@ -264,17 +264,20 @@ func (c *CreateTriggerStatement) writeEvents(sb *strings.Builder, r DDLStyle) {
 
 // writeBody writes the body: AS and the statements for SQL Server (the
 // table-first form), BEGIN ... END for a block body, and the statement or
-// verbatim leaf otherwise.
+// verbatim leaf otherwise. Each body statement (and END) starts after the
+// style's clause separator, so the formatter puts each on its own line and
+// SQL() keeps one line.
 func (c *CreateTriggerStatement) writeBody(sb *strings.Builder, r DDLStyle) {
 	if len(c.Body) == 0 {
 		return
 	}
+	sep := r.sep()
 	switch {
 	case c.TableFirst:
 		sb.WriteByte(' ')
 		sb.WriteString(r.kw("AS"))
 		for i, s := range c.Body {
-			sb.WriteByte(' ')
+			sb.WriteString(sep)
 			text := strings.TrimRight(strings.TrimSpace(r.stmtText(s)), "; \t\r\n")
 			sb.WriteString(text)
 			// Between statements only: a ";" after the last one would be
@@ -290,15 +293,15 @@ func (c *CreateTriggerStatement) writeBody(sb *strings.Builder, r DDLStyle) {
 		sb.WriteByte(' ')
 		sb.WriteString(r.kw("BEGIN"))
 		for _, s := range c.Body {
-			sb.WriteByte(' ')
+			sb.WriteString(sep)
 			sb.WriteString(strings.TrimRight(strings.TrimSpace(r.stmtText(s)), "; \t\r\n"))
 			sb.WriteByte(';')
 		}
-		sb.WriteByte(' ')
+		sb.WriteString(sep)
 		sb.WriteString(r.kw("END"))
 	default:
 		for _, s := range c.Body {
-			sb.WriteByte(' ')
+			sb.WriteString(sep)
 			sb.WriteString(r.stmtText(s))
 		}
 	}

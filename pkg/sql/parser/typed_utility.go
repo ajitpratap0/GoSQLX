@@ -494,7 +494,49 @@ var (
 	mviewLogWithItems = map[string]string{
 		"PRIMARY": "KEY", "ROWID": "", "SEQUENCE": "", "OBJECT": "ID", "COMMIT": "SCN",
 	}
+	// mviewLogStorageParams are the parameters of a STORAGE (...) clause of
+	// a table, each followed by a value (FREELIST by GROUPS and a value).
+	// ENCRYPT and OPTIMAL belong to tablespace and rollback storage: Oracle
+	// 23ai rejects them here (ORA-00940, ORA-02143).
+	mviewLogStorageParams = map[string]bool{
+		"INITIAL": true, "NEXT": true, "MINEXTENTS": true, "MAXEXTENTS": true, "MAXSIZE": true,
+		"PCTINCREASE": true, "FREELISTS": true, "FREELIST": true,
+		"BUFFER_POOL": true, "FLASH_CACHE": true, "CELL_FLASH_CACHE": true,
+	}
 )
+
+// decodeStorageClause reads STORAGE (param value ...) as an option whose
+// nested Options are the parameters, each written NAME value.
+func (p *Parser) decodeStorageClause() (ast.StatementOption, bool) {
+	opt := ast.StatementOption{Name: "STORAGE", Form: ast.OptionSpaced, Options: []ast.StatementOption{}}
+	if !p.acceptWords("STORAGE") || !p.isType(models.TokenTypeLParen) {
+		return opt, false
+	}
+	p.advance() // (
+	for !p.isType(models.TokenTypeRParen) {
+		name := p.wordAt(0)
+		if !mviewLogStorageParams[name] {
+			return opt, false
+		}
+		p.advance()
+		if name == "FREELIST" {
+			if !p.acceptWords("GROUPS") {
+				return opt, false
+			}
+			name = "FREELIST GROUPS"
+		}
+		if mviewLogStorageParams[p.wordAt(0)] {
+			return opt, false
+		}
+		v, ok := p.decodeScalar()
+		if !ok {
+			return opt, false
+		}
+		opt.Options = append(opt.Options, ast.StatementOption{Name: name, Form: ast.OptionSpaced, Value: v})
+	}
+	p.advance() // )
+	return opt, len(opt.Options) > 0
+}
 
 func (p *Parser) decodeCreateMViewLog() (ast.Statement, bool) {
 	s := &ast.MaterializedViewLogStatement{}
@@ -516,6 +558,13 @@ func (p *Parser) decodeCreateMViewLog() (ast.Statement, bool) {
 			}
 			s.Attributes = append(s.Attributes, ast.StatementOption{Name: w, Form: ast.OptionSpaced, Value: v})
 			continue
+		case w == "STORAGE":
+			o, ok := p.decodeStorageClause()
+			if !ok {
+				return s, false
+			}
+			s.Attributes = append(s.Attributes, o)
+			continue
 		case mviewLogFlagAttrs[w]:
 			p.advance()
 			o := ast.StatementOption{Name: w, Form: ast.OptionFlag}
@@ -529,37 +578,50 @@ func (p *Parser) decodeCreateMViewLog() (ast.Statement, bool) {
 		break
 	}
 	if p.acceptWords("WITH") {
-		s.With = true
+		// A comma-separated list of items, with at most one column list,
+		// written as its own item or right after an item: WITH ROWID (a),
+		// WITH SEQUENCE (a), PRIMARY KEY and WITH (a), ROWID are accepted
+		// by Oracle 23ai; WITH (a) ROWID and two column lists are not.
+		colsAt := -1
 		for {
-			w := p.wordAt(0)
-			second, known := mviewLogWithItems[w]
-			if !known {
-				break
-			}
-			item := w
-			p.advance()
-			if second != "" {
-				if !p.acceptWords(second) {
+			if p.isType(models.TokenTypeLParen) {
+				if colsAt >= 0 {
 					return s, false
 				}
-				item += " " + second
+				if s.WithColumns, ok = p.decodeParenNames(); !ok {
+					return s, false
+				}
+				colsAt = len(s.WithItems)
+			} else {
+				w := p.wordAt(0)
+				second, known := mviewLogWithItems[w]
+				if !known {
+					return s, false
+				}
+				item := w
+				p.advance()
+				if second != "" {
+					if !p.acceptWords(second) {
+						return s, false
+					}
+					item += " " + second
+				}
+				s.WithItems = append(s.WithItems, item)
+				if p.isType(models.TokenTypeLParen) && colsAt < 0 {
+					if s.WithColumns, ok = p.decodeParenNames(); !ok {
+						return s, false
+					}
+					colsAt = len(s.WithItems)
+				}
 			}
-			s.WithItems = append(s.WithItems, item)
 			if !p.isType(models.TokenTypeComma) {
 				break
 			}
 			p.advance()
-			if _, known := mviewLogWithItems[p.wordAt(0)]; !known {
-				return s, false
-			}
 		}
-		if p.isType(models.TokenTypeLParen) {
-			if s.WithColumns, ok = p.decodeParenNames(); !ok {
-				return s, false
-			}
-		}
-		if len(s.WithItems) == 0 && len(s.WithColumns) == 0 {
-			return s, false
+		s.With = true
+		if colsAt >= 0 {
+			s.WithItemsAfterColumns = len(s.WithItems) - colsAt
 		}
 	}
 	for _, nv := range []string{"INCLUDING", "EXCLUDING"} {
@@ -596,6 +658,15 @@ func (p *Parser) decodeCreateMViewLog() (ast.Statement, bool) {
 			if purge.StartWith == nil && purge.Next == nil && purge.RepeatInterval == nil {
 				return s, false
 			}
+		}
+	}
+	switch {
+	case p.acceptWords("FOR", "FAST", "REFRESH"):
+		s.ForRefresh = "FAST"
+	case p.acceptWords("FOR", "SYNCHRONOUS", "REFRESH", "USING"):
+		s.ForRefresh = "SYNCHRONOUS"
+		if s.StagingLog, ok = p.decodeObjectName(); !ok {
+			return s, false
 		}
 	}
 	return s, true

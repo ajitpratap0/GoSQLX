@@ -4,6 +4,7 @@
 package formatter_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -44,6 +45,42 @@ func TestFormat_TypedFormerlyVerbatimStatements(t *testing.T) {
 			style.Dialect = string(tc.dialect)
 			if got := formatWithDialect(t, tc.in, tc.dialect, style); got != tc.want {
 				t.Fatalf("format = %q\n          want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// In the readable layout every trigger body statement starts on its own line
+// (and END of a block body too), whatever the statement's own clause count;
+// the compact layout keeps the trigger on one line.
+func TestFormat_TriggerBodyLayout(t *testing.T) {
+	tests := []struct {
+		dialect keywords.SQLDialect
+		in      string
+		want    string
+	}{
+		{keywords.DialectSQLite, "CREATE TRIGGER IF NOT EXISTS tr AFTER INSERT ON t BEGIN UPDATE x SET a=1; DELETE FROM y; END",
+			"CREATE TRIGGER IF NOT EXISTS tr AFTER INSERT ON t BEGIN\nUPDATE x\nSET a = 1;\nDELETE FROM y;\nEND"},
+		{keywords.DialectMySQL, "CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW DELETE FROM y",
+			"CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW\nDELETE FROM y"},
+		{keywords.DialectSQLServer, "CREATE TRIGGER tr ON t AFTER INSERT AS DELETE FROM y",
+			"CREATE TRIGGER tr ON t AFTER INSERT AS\nDELETE FROM y"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.in, func(t *testing.T) {
+			style := ast.ReadableStyle()
+			style.Dialect = string(tc.dialect)
+			got := formatWithDialect(t, tc.in, tc.dialect, style)
+			if got != tc.want && got != tc.want+";" {
+				t.Fatalf("format = %q\n          want %q", got, tc.want)
+			}
+			if again := formatWithDialect(t, got, tc.dialect, style); again != got {
+				t.Fatalf("format is not idempotent:\n%q\n%q", got, again)
+			}
+			compact := ast.CompactStyle()
+			compact.Dialect = string(tc.dialect)
+			if c := formatWithDialect(t, tc.in, tc.dialect, compact); strings.Contains(c, "\n") {
+				t.Fatalf("compact format = %q, want one line", c)
 			}
 		})
 	}

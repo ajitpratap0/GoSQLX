@@ -30,10 +30,18 @@ type MaterializedViewLogStatement struct {
 	With        bool
 	WithItems   []string
 	WithColumns []ObjectName
+	// WithItemsAfterColumns is how many of WithItems are written after the
+	// column list (WITH SEQUENCE (a), PRIMARY KEY has 1); 0 writes the list
+	// last (WITH ROWID, SEQUENCE (a)).
+	WithItemsAfterColumns int
 	// NewValues is INCLUDING or EXCLUDING (NEW VALUES).
 	NewValues string
 	// Purge is the PURGE clause.
 	Purge *MaterializedViewLogPurge
+	// ForRefresh is FAST (FOR FAST REFRESH) or SYNCHRONOUS (FOR SYNCHRONOUS
+	// REFRESH USING StagingLog); empty when omitted.
+	ForRefresh string
+	StagingLog ObjectName
 	// Text is the statement's source text, as the verbatim UtilityStatement
 	// held it; empty in hand-built trees. SQL() does not use it.
 	Text string
@@ -102,7 +110,11 @@ func (m *MaterializedViewLogStatement) RenderSQL(r DDLStyle) string {
 	}
 	if m.With {
 		word("WITH")
-		for i, item := range m.WithItems {
+		split := len(m.WithItems)
+		if len(m.WithColumns) > 0 && m.WithItemsAfterColumns > 0 && m.WithItemsAfterColumns <= split {
+			split -= m.WithItemsAfterColumns
+		}
+		for i, item := range m.WithItems[:split] {
 			if i > 0 {
 				sb.WriteByte(',')
 			}
@@ -112,6 +124,10 @@ func (m *MaterializedViewLogStatement) RenderSQL(r DDLStyle) string {
 			sb.WriteString(" (")
 			writeObjectNames(&sb, m.WithColumns, r)
 			sb.WriteByte(')')
+		}
+		for _, item := range m.WithItems[split:] {
+			sb.WriteByte(',')
+			word(item)
 		}
 	}
 	if m.NewValues != "" {
@@ -135,6 +151,15 @@ func (m *MaterializedViewLogStatement) RenderSQL(r DDLStyle) string {
 				sb.WriteString(r.exprText(part.e))
 			}
 		}
+	}
+	switch m.ForRefresh {
+	case "":
+	case "SYNCHRONOUS":
+		word("FOR SYNCHRONOUS REFRESH USING")
+		sb.WriteByte(' ')
+		writeObjectName(&sb, m.StagingLog, r)
+	default:
+		word("FOR " + m.ForRefresh + " REFRESH")
 	}
 	return sb.String()
 }

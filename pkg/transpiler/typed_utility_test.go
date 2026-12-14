@@ -105,6 +105,11 @@ func TestTranspileOracleRownumLimit(t *testing.T) {
 		{"join", "SELECT a.id FROM a JOIN b ON a.id = b.id WHERE ROWNUM <= 2", map[keywords.SQLDialect]string{
 			pg: "SELECT a.id FROM a INNER JOIN b ON a.id = b.id FETCH FIRST 2 ROWS ONLY",
 		}},
+		// A CTE without ORDER BY is an unordered row source like a table;
+		// an ordered CTE the root does not read does not matter.
+		{"unordered cte", "WITH c AS (SELECT id FROM t), d AS (SELECT id FROM t ORDER BY id) SELECT id FROM c WHERE ROWNUM <= 2", map[keywords.SQLDialect]string{
+			mar: "WITH c AS (SELECT id FROM t), d AS (SELECT id FROM t ORDER BY id) SELECT id FROM c LIMIT 2",
+		}},
 	}
 	for _, tc := range limit {
 		for to, want := range tc.want {
@@ -128,6 +133,13 @@ func TestTranspileOracleRownumLimit(t *testing.T) {
 		"SELECT ROW_NUMBER() OVER (ORDER BY a) FROM t WHERE ROWNUM <= 3",
 		"SELECT my_agg(a) FROM t WHERE ROWNUM <= 3",
 		"SELECT * FROM (SELECT id FROM t ORDER BY id) WHERE ROWNUM <= 3",
+		// An ordered CTE is the same top-N idiom as an ordered derived table,
+		// read directly, through a derived table or through another CTE.
+		"WITH c AS (SELECT id FROM t ORDER BY id DESC) SELECT id FROM c WHERE ROWNUM <= 2",
+		"WITH c AS (SELECT id FROM t ORDER BY id DESC) SELECT id FROM (SELECT id FROM c) x WHERE ROWNUM <= 2",
+		"WITH c AS (SELECT id FROM t ORDER BY id DESC), d AS (SELECT id FROM c) SELECT id FROM d WHERE ROWNUM <= 2",
+		"WITH c AS (SELECT id FROM t ORDER BY id DESC) SELECT u.id FROM u JOIN C ON u.id = C.id WHERE ROWNUM <= 2",
+		"WITH c AS (SELECT id FROM t UNION ALL SELECT id FROM u ORDER BY 1) SELECT id FROM c WHERE ROWNUM <= 2",
 		"SELECT id FROM t WHERE ROWNUM <= 0",
 		"SELECT id FROM t WHERE ROWNUM < 1",
 		"SELECT id FROM t WHERE ROWNUM <= 3 OR id = 1",
@@ -177,13 +189,19 @@ func TestRownumToFetchSkipsConnectBy(t *testing.T) {
 		}
 		ast.ReleaseAST(tree)
 	}
-	tree, err := parser.ParseWithDialect("SELECT id FROM t WHERE ROWNUM <= 3", ora)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ast.ReleaseAST(tree)
-	if !rownumToFetch(tree.Statements[0]) {
-		t.Fatal("rownumToFetch did not rewrite the plain form")
+	for _, sql := range []string{
+		"SELECT id FROM t WHERE ROWNUM <= 3",
+		// A recursive CTE reads itself: the ordered-source scan terminates.
+		"WITH c (id) AS (SELECT 1 FROM dual UNION ALL SELECT id + 1 FROM c WHERE id < 5) SELECT id FROM c WHERE ROWNUM <= 3",
+	} {
+		tree, err := parser.ParseWithDialect(sql, ora)
+		if err != nil {
+			t.Fatalf("parse %q: %v", sql, err)
+		}
+		if !rownumToFetch(tree.Statements[0]) {
+			t.Errorf("rownumToFetch(%q) did not rewrite the query", sql)
+		}
+		ast.ReleaseAST(tree)
 	}
 }
 

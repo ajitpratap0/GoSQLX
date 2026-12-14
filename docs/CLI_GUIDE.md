@@ -1032,7 +1032,8 @@ in SQL Server, a named parameter in SQLite and BigQuery, and the
 absolute-value operator applied to `v` in PostgreSQL. `transpile` numbers the
 parameters of each statement in source order and writes each one in the form
 the target binds the same way, or fails with an error at the parameter
-(exit code 1). Same-dialect runs keep the parameters as written.
+(exit code 1). Same-dialect runs and a generic source keep the parameters
+as written.
 
 | Source form | PostgreSQL, Redshift | MySQL, MariaDB | SQLite | Oracle | BigQuery | Snowflake |
 |---|---|---|---|---|---|---|

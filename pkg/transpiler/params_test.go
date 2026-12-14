@@ -742,3 +742,56 @@ func TestParamSnowflakeBinds(t *testing.T) {
 		}
 	}
 }
+
+// TestParamRefusalsOnlyAcrossDialects pins the scope of the parameter
+// refusals (#1043): transpiling to the same dialect, or from generic, keeps
+// the parameters as written, and a generic target refuses only parameter 0.
+func TestParamRefusalsOnlyAcrossDialects(t *testing.T) {
+	kept := []struct {
+		sql      string
+		from, to keywords.SQLDialect
+	}{
+		{"SELECT :01", sf, sf},
+		{"SELECT ?, :1", sf, sf},
+		{"SELECT :0", sf, sf},
+		{"SELECT $0", pg, pg},
+		{"SELECT $0", rs, rs},
+		{"SELECT ?0", sl, sl},
+		{"SELECT ?, ?3", sl, sl},
+		{"SELECT @v", my, my},
+		{"SELECT $0", gen, gen},
+		{"SELECT $0", gen, pg},
+		{"SELECT $1", gen, ms},
+		{"SELECT @v", gen, pg},
+		{"SELECT :01", sf, gen},
+		{"SELECT ?, :1", sf, gen},
+		{"SELECT @v", my, gen},
+	}
+	for _, tc := range kept {
+		got, err := Transpile(tc.sql, tc.from, tc.to)
+		if err != nil {
+			t.Errorf("Transpile(%q, %s -> %s) error: %v", tc.sql, tc.from, tc.to, err)
+			continue
+		}
+		if got != tc.sql {
+			t.Errorf("Transpile(%q, %s -> %s) = %q, want it kept", tc.sql, tc.from, tc.to, got)
+		}
+	}
+	refused := []struct {
+		sql      string
+		from, to keywords.SQLDialect
+	}{
+		{"SELECT :01", sf, pg},
+		{"SELECT ?, :1", sf, pg},
+		{"SELECT :0", sf, gen},
+		{"SELECT $0", pg, gen},
+		{"SELECT $0", pg, rs},
+		{"SELECT ?0", sl, gen},
+	}
+	for _, tc := range refused {
+		var uc *UnsupportedConstructError
+		if _, err := Transpile(tc.sql, tc.from, tc.to); !errors.As(err, &uc) {
+			t.Errorf("Transpile(%q, %s -> %s) = %v, want an UnsupportedConstructError", tc.sql, tc.from, tc.to, err)
+		}
+	}
+}

@@ -1,7 +1,11 @@
 - `transpile` now translates bind parameters and engine variables per target,
   or refuses them, instead of copying them (#1043). The full matrix is in
-  `docs/CLI_GUIDE.md` (Bind parameters and engine variables). Output that
-  used to be produced and is now an error:
+  `docs/CLI_GUIDE.md` (Bind parameters and engine variables). The refusals
+  below apply only when translating to another dialect: transpiling to the
+  same dialect, or from generic, is unchanged and keeps the SQL as written
+  (`snowflake` to `snowflake` keeps `SELECT :01`, `SELECT ?, :1` and
+  `SELECT :0`). For a generic target only `$0`, `?0` and `:0` are refused.
+  Output that used to be produced and is now an error:
   - PostgreSQL and Redshift `$n` for SQL Server and ClickHouse, and for
     MySQL, MariaDB, Oracle and BigQuery when a parameter is used twice or out
     of order (`a = $2 AND b = $1`): those targets bind by position.

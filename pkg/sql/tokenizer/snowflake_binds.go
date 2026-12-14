@@ -15,7 +15,6 @@
 package tokenizer
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -33,29 +32,44 @@ import (
 // semi-structured path (v:a) or object constant ({'a': 1}) colon, and after
 // [ the colon of a slice. It runs once over the finished tokens, which are
 // the only place the previous token is known.
+//
+// A :N bind merges two tokens into one, so the slice is compacted in one
+// pass: tokens[:w] is the finished prefix, which the look-back in endsOperand
+// reads, and tokens[r] the next token to place. That keeps the pass linear in
+// the number of binds (a delete per bind made IN (:1, ..., :N) quadratic).
 func markSnowflakeBinds(tokens []models.TokenWithSpan) []models.TokenWithSpan {
-	for i := 0; i < len(tokens); i++ {
-		tok := &tokens[i].Token
-		switch tok.Type {
+	w := 0
+	for r := 0; r < len(tokens); r++ {
+		t := tokens[r]
+		switch t.Token.Type {
 		case models.TokenTypeQuestion:
-			if i == 0 || !endsOperand(tokens, i-1) {
-				tok.Type = models.TokenTypePlaceholder
+			if w == 0 || !endsOperand(tokens, w-1) {
+				t.Token.Type = models.TokenTypePlaceholder
 			}
 		case models.TokenTypeColon:
-			if i+1 >= len(tokens) || tokens[i+1].Token.Type != models.TokenTypeNumber ||
-				tokens[i+1].Start != tokens[i].End || !allASCIIDigits(tokens[i+1].Token.Value) {
-				continue
+			if isSnowflakeNumericBind(tokens, w, r) {
+				t.Token = models.Token{Type: models.TokenTypePlaceholder, Value: ":" + tokens[r+1].Token.Value}
+				t.End = tokens[r+1].End
+				r++ // the digits are part of the bind
 			}
-			if i > 0 && (endsOperand(tokens, i-1) || tokens[i-1].Token.Type == models.TokenTypeLBracket) {
-				continue
-			}
-			tokens[i].Token = models.Token{Type: models.TokenTypePlaceholder, Value: ":" + tokens[i+1].Token.Value}
-			tokens[i].End = tokens[i+1].End
-			// Delete zeroes the freed slot: tokens[len:cap] stays zero.
-			tokens = slices.Delete(tokens, i+1, i+2)
 		}
+		tokens[w] = t
+		w++
 	}
-	return tokens
+	// Zero the freed slots so tokens[len:cap] stays zero.
+	clear(tokens[w:])
+	return tokens[:w]
+}
+
+// isSnowflakeNumericBind reports whether the colon at tokens[r] starts a :N
+// bind: the digits follow it with no space and it is not after an operand (a
+// path v:1) or [ (a slice). tokens[:w] is the compacted prefix before it.
+func isSnowflakeNumericBind(tokens []models.TokenWithSpan, w, r int) bool {
+	if r+1 >= len(tokens) || tokens[r+1].Token.Type != models.TokenTypeNumber ||
+		tokens[r+1].Start != tokens[r].End || !allASCIIDigits(tokens[r+1].Token.Value) {
+		return false
+	}
+	return w == 0 || !endsOperand(tokens, w-1) && tokens[w-1].Token.Type != models.TokenTypeLBracket
 }
 
 // endsOperand reports whether tokens[i] can end an operand, so that a ? or :

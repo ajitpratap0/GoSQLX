@@ -63,6 +63,8 @@ func TestSnowflakeBindTokens(t *testing.T) {
 		{"SELECT rlike ? 'a'", "kw:SELECT|id:rlike|op:?|str:a"},
 		{"SELECT TRIM(BOTH ? FROM x), TRIM(LEADING :1 FROM x)", "kw:SELECT|id:TRIM|op:(|id:BOTH|ph:?|kw:FROM|id:x|op:)|op:,|id:TRIM|op:(|id:LEADING|ph::1|kw:FROM|id:x|op:)"},
 		{"SELECT both ? 'a', f(trailing ? 'b')", "kw:SELECT|id:both|op:?|str:a|op:,|id:f|op:(|id:trailing|op:?|str:b|op:)"},
+		// The look-back after a merged :N sees the merged placeholder.
+		{"SELECT :1 ? :2, :3:4, a[:5]", "kw:SELECT|ph::1|op:?|ph::2|op:,|ph::3|op::|num:4|op:,|id:a|op:[|op::|num:5|op:]"},
 	}
 	for _, tc := range cases {
 		tkz := tokenizer.GetTokenizer()
@@ -98,6 +100,79 @@ func TestSnowflakeBindTokens(t *testing.T) {
 	}
 	if got := describeTokens(toks); got != "kw:SELECT|op:?|op:,|op::|num:1" {
 		t.Errorf("postgresql: %s", got)
+	}
+}
+
+// TestSnowflakeBindTokensMany pins a statement with many :N binds (#1043):
+// each merges with its digits in one pass, the tokens after it keep their
+// order and spans, and the slots freed at the end of the slice are zeroed.
+func TestSnowflakeBindTokensMany(t *testing.T) {
+	const n = 20000
+	var b strings.Builder
+	b.WriteString("SELECT a FROM t WHERE a IN (")
+	for i := 1; i <= n; i++ {
+		if i > 1 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, ":%d", i)
+	}
+	b.WriteString(") AND b = ?")
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	tkz.SetDialect(keywords.DialectSnowflake)
+	toks, err := tkz.Tokenize([]byte(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// SELECT a FROM t WHERE a IN ( + n binds + n-1 commas + ) AND b = ? EOF
+	if want := 8 + 2*n - 1 + 6; len(toks) != want {
+		t.Fatalf("got %d tokens, want %d", len(toks), want)
+	}
+	col := len("SELECT a FROM t WHERE a IN (") + 1
+	for i := 1; i <= n; i++ {
+		tw := toks[8+2*(i-1)]
+		v := fmt.Sprintf(":%d", i)
+		if tw.Token.Type != models.TokenTypePlaceholder || tw.Token.Value != v ||
+			tw.Start.Column != col || tw.End.Column != col+len(v) {
+			t.Fatalf("bind %d = %+v", i, tw)
+		}
+		col += len(v) + 1
+	}
+	if last := toks[len(toks)-2]; last.Token.Type != models.TokenTypePlaceholder || last.Token.Value != "?" {
+		t.Errorf("trailing ? = %+v", last)
+	}
+	for i, tw := range toks[len(toks):cap(toks)] {
+		if tw != (models.TokenWithSpan{}) {
+			t.Fatalf("slot %d after len not zeroed: %+v", i, tw)
+		}
+	}
+}
+
+// BenchmarkSnowflakeManyBinds tokenizes IN (:1, ..., :N); the cost is
+// linear in N.
+func BenchmarkSnowflakeManyBinds(b *testing.B) {
+	for _, n := range []int{1000, 10000} {
+		var sb strings.Builder
+		sb.WriteString("SELECT a FROM t WHERE a IN (")
+		for i := 1; i <= n; i++ {
+			if i > 1 {
+				sb.WriteString(",")
+			}
+			fmt.Fprintf(&sb, ":%d", i)
+		}
+		sb.WriteString(")")
+		sql := []byte(sb.String())
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				tkz := tokenizer.GetTokenizer()
+				tkz.SetDialect(keywords.DialectSnowflake)
+				if _, err := tkz.Tokenize(sql); err != nil {
+					b.Fatal(err)
+				}
+				tokenizer.PutTokenizer(tkz)
+			}
+		})
 	}
 }
 

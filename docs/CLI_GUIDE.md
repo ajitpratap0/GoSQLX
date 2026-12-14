@@ -1139,7 +1139,11 @@ copied. To ClickHouse, both are rewritten (see above).
 | ClickHouse with `LAG(v, 1, NULL)` / `LEAD(v, 1, NULL)` or a `Nullable(Int32)` column | NULL | NULL |
 
 Portable form from ClickHouse: pass the default explicitly, `LAG(v, 1, 0)` for a
-column that is not `Nullable`, `LAG(v, 1, NULL)` for one that is.
+column that is not `Nullable`, `LAG(v, 1, NULL)` for one that is. MariaDB's
+`LAG` / `LEAD` take no default argument (`LAG(expr[, offset])`), so for a
+MariaDB target write `COALESCE(LAG(v), 0)` for a column that is not
+`Nullable` (it cannot hold a NULL that `COALESCE` would also replace) and
+plain `LAG(v)` for one that is.
 
 **A date column plus a number.** `d + 1` adds a day on PostgreSQL, Oracle,
 Snowflake, Redshift, ClickHouse and BigQuery when `d` is a `DATE`, and gives a
@@ -1158,10 +1162,10 @@ function.
 | `GROUP_CONCAT` result length | MySQL cuts the result at `group_concat_max_len` bytes (1024 by default) and MariaDB at 1 MB, with a warning; SQLite, PostgreSQL `STRING_AGG` and Oracle `LISTAGG` do not cut it (SQL Server and Oracle raise an error past 8000 / 4000 bytes for non-`MAX` types) | `SET SESSION group_concat_max_len = ...` before the query on MySQL and MariaDB |
 | Division by zero `1 / 0`, `1 DIV 0` | NULL: MySQL, MariaDB, SQLite. Error: PostgreSQL, SQL Server, Oracle. `inf`: ClickHouse | `1 / NULLIF(d, 0)` gives NULL everywhere |
 | `CONCAT('a', NULL)` | `'a'`: PostgreSQL, SQL Server, Oracle, SQLite. NULL: MySQL, MariaDB, ClickHouse | `CONCAT(COALESCE(a, ''), COALESCE(b, ''))` |
-| `'a' \|\| NULL` (written as `CONCAT` for MySQL and MariaDB, as `+` for SQL Server) | NULL on every engine except Oracle, which returns `'a'` | `COALESCE` each operand |
+| `'a' \|\| NULL` (written as `CONCAT` for MySQL and MariaDB, as `+` for SQL Server) | NULL on every engine except Oracle, which returns `'a'` | `COALESCE(a, '') \|\| COALESCE(b, '')`; when every operand is NULL this is `''` elsewhere and NULL on Oracle, which stores `''` as NULL (see the next row) |
 | Empty string `''` | Oracle stores and compares `''` as NULL: `'' IS NULL` is true and `'' = ''` is not true. Every other engine keeps `''` | Do not use `''` as a value distinct from NULL when Oracle is a target |
-| `'a' = 'A'` | Equal: MySQL, MariaDB, SQL Server (case-insensitive default collations). Different: PostgreSQL, Oracle, SQLite, ClickHouse | `LOWER(a) = LOWER(b)` for a case-insensitive match |
-| `'ABC' LIKE 'a%'` | Match: MySQL, MariaDB, SQL Server, SQLite. No match: PostgreSQL, Oracle, ClickHouse | `LOWER(a) LIKE LOWER(b)`, or `ILIKE`, which `transpile` rewrites to that form for targets without it |
+| `'a' = 'A'` | Equal: MySQL, MariaDB, SQL Server (case-insensitive default collations). Different: PostgreSQL, Oracle, SQLite, ClickHouse | `LOWER(a) = LOWER(b)` for a case-insensitive match (ASCII letters only on SQLite without ICU) |
+| `'ABC' LIKE 'a%'` | Match: MySQL, MariaDB, SQL Server, SQLite. No match: PostgreSQL, Oracle, ClickHouse | `LOWER(a) LIKE LOWER(b)`, or `ILIKE`, which `transpile` rewrites to that form for targets without it. For non-ASCII text this holds only where the target folds case beyond ASCII: SQLite's built-in `LOWER` and `LIKE` fold only ASCII letters (`LOWER('É')` stays `'É'`) unless it is built with ICU, and the other engines fold by their collation or locale |
 | `'abc' = 0` | True: MySQL, MariaDB (the string converts to `0`). False: SQLite. Error: PostgreSQL, SQL Server, Oracle, ClickHouse | Compare a string with a string (`code = '0'`) and a number with a number |
 
 The case-sensitivity rows depend on the collation of the database or column;

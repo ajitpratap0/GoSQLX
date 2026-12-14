@@ -59,17 +59,13 @@ func stringAggStep(from, to keywords.SQLDialect) (step, bool) {
 	return exprStep(isStringAggregate, fn), true
 }
 
+// chain applies a, then b to a's result. Both are rewriters of this file,
+// which return their input unchanged when they do not apply.
 func chain(a, b exprRewriter) exprRewriter {
-	if a == nil {
-		return b
-	}
 	return func(e ast.Expression) (ast.Expression, error) {
 		r, err := a(e)
 		if err != nil {
 			return nil, err
-		}
-		if r == nil {
-			r = e
 		}
 		return b(r)
 	}

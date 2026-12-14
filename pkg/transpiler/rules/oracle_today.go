@@ -79,3 +79,13 @@ func oracleTodayStep(to keywords.SQLDialect) step {
 		return e, nil
 	})
 }
+
+// oracleCurrentDateStep spells another dialect's CURRENT_DATE (today, a day)
+// as TRUNC(CURRENT_DATE) for Oracle, whose CURRENT_DATE carries the time of
+// day.
+var oracleCurrentDateStep = exprStep(isCurrentDate, func(e ast.Expression) (ast.Expression, error) {
+	if !isCurrentDate(e) {
+		return e, nil
+	}
+	return &ast.FunctionCall{Name: "TRUNC", Arguments: []ast.Expression{e}}, nil
+})

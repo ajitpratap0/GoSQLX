@@ -110,7 +110,7 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 	}
 	switch word {
 	case "BEGIN":
-		if p.beginIsBlock(next) {
+		if p.beginIsBlock(next) || p.mariaDBBeginLabelAt(p.currentPos) {
 			if p.IsSQLServer() {
 				if next == "TRY" {
 					return p.parseTSQLTryCatch()
@@ -434,6 +434,13 @@ func (p *Parser) beginIsBlock(next string) bool {
 	return false
 }
 
+// mariaDBBeginLabelAt reports whether the BEGIN at index i is followed by an
+// sql_mode=ORACLE label (BEGIN <<l>> NULL; END), which opens a block.
+func (p *Parser) mariaDBBeginLabelAt(i int) bool {
+	return p.isMariaDB() && i+1 < len(p.tokens) &&
+		p.tokens[i+1].Token.Type == models.TokenTypeShiftLeft && p.mariaDBBlockBodyStart(i+1)
+}
+
 // mariaDBDeclareBlockClosed returns an error unless the DECLARE at the
 // current position opens a declaration section closed by BEGIN ... END
 // before the input ends. The position is unchanged.
@@ -474,15 +481,21 @@ var mariaDBBlockStatementWords = map[string]bool{
 }
 
 // mariaDBBlockBodyStart reports whether the tokens from i start the body of
-// a MariaDB block: NOT ATOMIC, a statement word, or a name assigned to or
-// called (x := 1, p(1), p;, pkg.p). BEGIN TRY / BEGIN TRANSACTION are none
-// of these.
+// a MariaDB block: NOT ATOMIC, a statement word, a name assigned to or
+// called (x := 1, p(1), p;, pkg.p), or an sql_mode=ORACLE label (<<l>>)
+// before the first statement. BEGIN TRY / BEGIN TRANSACTION are none of
+// these.
 func (p *Parser) mariaDBBlockBodyStart(i int) bool {
 	w := p.utilityWord(i)
 	if w == "NOT" {
 		return p.utilityWord(i+1) == "ATOMIC"
 	}
 	if mariaDBBlockStatementWords[w] {
+		return true
+	}
+	if i+2 < len(p.tokens) && p.tokens[i].Token.Type == models.TokenTypeShiftLeft &&
+		p.tokens[i+1].Token.Type == models.TokenTypeIdentifier &&
+		p.tokens[i+2].Token.Type == models.TokenTypeShiftRight {
 		return true
 	}
 	if i+1 >= len(p.tokens) || p.tokens[i].Token.Type != models.TokenTypeIdentifier {

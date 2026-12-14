@@ -161,15 +161,15 @@ var (
 	hzDMLOrder     = &hazard{name: "ORDER BY / LIMIT in UPDATE or DELETE", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzSystemTime   = &hazard{name: "FOR SYSTEM_TIME", accepts: []keywords.SQLDialect{dMariaDB, dSQLServer}}
 	hzVersioning   = &hazard{name: "WITH SYSTEM VERSIONING / PERIOD FOR", accepts: []keywords.SQLDialect{dMariaDB}}
-	// hzCharsetHex is a MySQL character-set introducer before a hex or bit
-	// value (_latin1 X'41', _binary 0x41): elsewhere the value has no
-	// character set, and X'..' / 0x.. mean other types.
 	hzSelectAs     = &hazard{name: "BigQuery SELECT AS STRUCT / AS VALUE", accepts: []keywords.SQLDialect{dBigQuery}}
 	hzBQAggClause  = &hazard{name: "BigQuery aggregate clause (IGNORE NULLS inside the call, HAVING MAX / MIN, LIMIT)", accepts: []keywords.SQLDialect{dBigQuery}}
 	hzInsertRow    = &hazard{name: "BigQuery MERGE ... INSERT ROW", accepts: []keywords.SQLDialect{dBigQuery}, hint: "list the columns: INSERT (a, b) VALUES (s.a, s.b)"}
 	hzCastFormat   = &hazard{name: "BigQuery CAST ... FORMAT", accepts: []keywords.SQLDialect{dBigQuery}}
 	hzRelationArg  = &hazard{name: "BigQuery MODEL / TABLE function argument", accepts: []keywords.SQLDialect{dBigQuery}}
 	hzModel        = &hazard{name: "Oracle MODEL clause", accepts: []keywords.SQLDialect{dOracle}}
+	// hzCharsetHex is a MySQL character-set introducer before a hex or bit
+	// value (_latin1 X'41', _binary 0x41): elsewhere the value has no
+	// character set, and X'..' / 0x.. mean other types.
 	hzCharsetHex   = &hazard{name: "MySQL character-set introducer on a hex or bit literal", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzSequence     = &hazard{name: "sequence DDL", accepts: []keywords.SQLDialect{dPostgres, dSQLServer, dOracle, dMariaDB, dSnowflake}}
 	hzArrayCtor    = &hazard{name: "ARRAY[...] constructor", accepts: []keywords.SQLDialect{dPostgres}}

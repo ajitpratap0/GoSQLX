@@ -1418,9 +1418,11 @@ func (p *Parser) qualifiedNameError(err error, expected string) error {
 // schema.table, db.schema.table, server.db.schema.table) and returns it as a
 // dotted string. The parts are collected and joined once, so the cost is
 // linear in the input, and names with more than maxQualifiedNameParts parts
-// are rejected with E2004.
+// are rejected with E2004. The name keeps no delimiter record, so a BigQuery
+// dashed path (my-project.d.t), which must be written back delimited, is not
+// taken here; callers that need it use parseQualifiedNameQuoted.
 func (p *Parser) parseQualifiedName() (string, error) {
-	name, _, err := p.parseQualifiedNameQuoted()
+	name, _, err := p.parseQualifiedNameOpts(false, false, false)
 	return name, err
 }
 

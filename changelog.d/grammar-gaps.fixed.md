@@ -1,2 +1,3 @@
 - MariaDB: `BEGIN NOT ATOMIC IF ... END IF; END` no longer breaks at the inner `END IF`; the parser and `SplitStatements` agree on where it ends.
 - Oracle: a column without a type cannot be `PERSISTED` or `STORED`; `CREATE TABLE t (b AS (a * 2) PERSISTED)` is rejected under `oracle`, and transpiling the SQL Server form to Oracle is refused instead of emitting it.
+- SQL Server and MariaDB: a column named `period` in `CREATE TABLE` (`CREATE TABLE t (a int, period int)`) parses again; only `PERIOD FOR` starts a period definition. v1.18.2 accepted it in SQL Server, and both engines accept it.

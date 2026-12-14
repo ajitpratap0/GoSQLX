@@ -98,6 +98,11 @@ var grammarGapRows = []struct {
 	{`ALTER TABLE dbo.t DROP PERIOD FOR SYSTEM_TIME`, "1..1.......", "1..11......"},
 	{`ALTER TABLE dbo.t ADD vf DATETIME2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL CONSTRAINT df_vf DEFAULT SYSUTCDATETIME(), vt DATETIME2 GENERATED ALWAYS AS ROW END HIDDEN NOT NULL CONSTRAINT df_vt DEFAULT CONVERT(DATETIME2, '9999-12-31 23:59:59.9999999'), PERIOD FOR SYSTEM_TIME (vf, vt)`, "...........", "....1......"},
 	{`ALTER TABLE dbo.t ADD a INT, PERIOD FOR SYSTEM_TIME (vf, vt)`, "...........", "....1......"},
+	// PERIOD without FOR is a column name. Live SQL Server and MariaDB accept it;
+	// v1.18.2 accepted it in SQL Server, and #1040 lost that before this change.
+	{`CREATE TABLE t (a int, period int)`, "111..111111", "11111111111"},
+	{`CREATE TABLE t (period varchar(10) NOT NULL)`, "111..111111", "11111111111"},
+	{`ALTER TABLE t ADD period int`, "11111111111", "11111111111"},
 	{`ALTER TABLE dbo.t SET (SYSTEM_VERSIONING = ON (HISTORY_TABLE = dbo.h, DATA_CONSISTENCY_CHECK = ON))`, "11..1..1.1.", "11..1..1.1."},
 	// ClickHouse column matchers.
 	{`SELECT * LIKE 'ab%' FROM t`, "...........", "..........1"},
@@ -155,6 +160,20 @@ var grammarGapRows = []struct {
 	{`SELECT * FROM my-dashed-project.d.t AS x`, "...........", "........1.."},
 	{`SELECT * FROM my-table`, "...........", "........1.."},
 	{`SELECT * FROM a - b`, "...........", "..........."},
+	// The dashed path is a BigQuery object path wherever a name keeps its
+	// delimiters: DDL and DML names, index tables and REFERENCES.
+	{`DROP TABLE my-project.d.t`, "...........", "........1.."},
+	{`DROP VIEW IF EXISTS my-project.d.v`, "...........", "........1.."},
+	{`CREATE VIEW my-project.d.v AS SELECT 1 AS a`, "...........", "........1.."},
+	{`CREATE OR REPLACE VIEW my-project.d.v AS SELECT 1 AS a`, "...........", "........1.."},
+	{`CREATE MATERIALIZED VIEW my-project.d.mv AS SELECT 1 AS a`, "...........", "........1.."},
+	{`TRUNCATE TABLE my-project.d.t`, "...........", "........1.."},
+	{`ALTER TABLE my-project.d.t ADD COLUMN x INT64`, "...........", "........1.."},
+	{`ALTER TABLE my-project.d.t RENAME TO t9`, "...........", "........1.."},
+	{`CREATE TABLE my-project.d.t3 LIKE my-project.d.t`, "...........", "........1.."},
+	{`CREATE TABLE d.t2 (a INT64 REFERENCES my-project.d.t (a))`, "...........", "........1.."},
+	{`DROP TABLE a - b`, "...........", "..........."},
+	{`TRUNCATE TABLE a -b`, "...........", "..........."},
 	{`DELETE t WHERE a = 1`, "....11.....", "....11..1.."},
 	{`DELETE d.t WHERE TRUE`, "....11.....", "....11..1.."},
 	{`INSERT t (a) VALUES (1)`, "..111......", "..111...1.."},
@@ -179,6 +198,11 @@ var grammarGapRows = []struct {
 	{`DECLARE CURSOR c IS SELECT 1 FROM dual; BEGIN FOR r IN c LOOP NULL; END LOOP; END`, ".....1.....", "...1.1....."},
 	{`DECLARE x NUMBER := 0; BEGIN WHILE x < 3 LOOP x := x + 1; END LOOP; IF x > 2 THEN SELECT 1; ELSIF x > 1 THEN NULL; END IF; EXCEPTION WHEN OTHERS THEN NULL; END`, ".....1.....", "...1.1....."},
 	{`CREATE OR REPLACE TRIGGER trg AFTER UPDATE ON o FOR EACH ROW DECLARE v VARCHAR2(30) := 'x'; BEGIN INSERT INTO a VALUES (:NEW.id, v); END`, "....11.....", "...111....."},
+	// sql_mode=ORACLE labels inside a block (live MariaDB accepts them).
+	{`BEGIN <<l>> NULL; END`, "....11.....", "...111....."},
+	{`BEGIN <<l>> LOOP EXIT l; END LOOP l; END`, ".....1.....", "...1.1....."},
+	{`DECLARE x INT := 0; BEGIN <<l>> WHILE x < 2 LOOP x := x + 1; END LOOP l; END`, ".....1.....", "...1.1....."},
+	{`BEGIN NULL; <<l>> NULL; END`, "....11.....", "...111....."},
 	{`DECLARE x INT`, "11..11.111.", "11..11.111."},           // no block: still rejected in MariaDB
 	{`BEGIN TRY SELECT 1; END`, "....11.....", "....11....."}, // MariaDB rejects BEGIN TRY (engine 1064)
 	{`BEGIN TRANSACTION`, "11..1111111", "11..1111111"},

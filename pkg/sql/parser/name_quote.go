@@ -137,6 +137,13 @@ func (p *Parser) parseQualifiedNameWithTableRules(table bool) (string, ast.NameQ
 // words END, ROW and CURRENT of MySQL and MariaDB are names all the same. In a
 // FROM item the '(' would be a table function call.
 func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQuote, error) {
+	return p.parseQualifiedNameOpts(table, target, true)
+}
+
+// parseQualifiedNameOpts is parseQualifiedNameRules; dashed allows the
+// BigQuery dashed path (my-project.d.t) in any object name whose delimiters
+// the caller keeps.
+func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast.NameQuote, error) {
 	if table && p.isReservedTopName() {
 		return "", 0, p.expectedError("table name (TOP is reserved in SQL Server; quote it as [top])")
 	}
@@ -152,10 +159,12 @@ func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQu
 		q = p.appendNamePartQuoted(0, firstQuote)
 	}
 	p.advance()
-	if table && firstQuote == 0 && p.dialectTyped == dialect.BigQuery && p.isType(models.TokenTypeMinus) {
+	if dashed && firstQuote == 0 && p.dialectTyped == dialect.BigQuery && p.isType(models.TokenTypeMinus) {
 		if dashed, ok := p.parseBigQueryDashedName(first); ok {
 			// my-project.d.t: written back delimited, `my-project`.d.t,
-			// which BigQuery reads as the same name.
+			// which BigQuery reads as the same name. BigQuery takes the
+			// dashed form wherever it reads an object path, so DDL names
+			// (DROP, TRUNCATE, ALTER TABLE, CREATE VIEW, ...) get it too.
 			first = dashed
 			q = ast.NameQuote(0).AppendPart(true).WithStyle('`')
 		}

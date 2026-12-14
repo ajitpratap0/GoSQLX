@@ -360,8 +360,10 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 	likeSeen := false
 	var pendingLike []int // LIKE elements not yet followed by a column
 	for {
-		// MariaDB: PERIOD FOR name (start_col, end_col) — application-time or system-time period
-		if (p.isMariaDB() || p.dialectTyped == dialect.SQLServer) && p.isTokenMatch("PERIOD") {
+		// MariaDB / SQL Server: PERIOD FOR name (start_col, end_col), an
+		// application-time or system-time period. Without FOR, PERIOD is a
+		// column name: CREATE TABLE t (a int, period int).
+		if (p.isMariaDB() || p.dialectTyped == dialect.SQLServer) && p.isTokenMatch("PERIOD") && p.peekValueIs(1, "FOR") {
 			periodPos := p.currentLocation() // position of PERIOD keyword
 			pd, err := p.parsePeriodDefinition()
 			if err != nil {

@@ -122,6 +122,8 @@ END`
 			[]string{"DECLARE x NUMBER := 1; BEGIN x := x + 1; SELECT x FROM dual; END", " SELECT 3"}},
 		{"mariadb oracle-mode trigger with declare", "CREATE OR REPLACE TRIGGER trg AFTER UPDATE ON o FOR EACH ROW DECLARE v VARCHAR2(30) := 'x'; BEGIN INSERT INTO a VALUES (:NEW.id, v); END; SELECT 3", "mariadb",
 			[]string{"CREATE OR REPLACE TRIGGER trg AFTER UPDATE ON o FOR EACH ROW DECLARE v VARCHAR2(30) := 'x'; BEGIN INSERT INTO a VALUES (:NEW.id, v); END", " SELECT 3"}},
+		{"mariadb oracle-mode block with label", "BEGIN <<l>> LOOP EXIT l; END LOOP l; END; SELECT 3", "mariadb",
+			[]string{"BEGIN <<l>> LOOP EXIT l; END LOOP l; END", " SELECT 3"}},
 		{"mysql alter event with definer", "ALTER DEFINER = CURRENT_USER EVENT e DO BEGIN SELECT 1; SELECT 2; END; SELECT 3", "mysql",
 			[]string{"ALTER DEFINER = CURRENT_USER EVENT e DO BEGIN SELECT 1; SELECT 2; END", " SELECT 3"}},
 

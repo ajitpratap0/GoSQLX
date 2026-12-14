@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -73,21 +74,132 @@ func resolveClickHouseAliases(stmt ast.Statement, to keywords.SQLDialect) error 
 	if stmt == nil {
 		return nil
 	}
-	var sels []*ast.SelectStatement
-	ast.Inspect(stmt, func(n ast.Node) bool {
-		if s, ok := n.(*ast.SelectStatement); ok && s != nil && hasAliasedColumn(s) {
-			sels = append(sels, s)
+	v := reflect.ValueOf(stmt)
+	r := aliasResolver{to: to}
+	return r.walk(v, reflplan.Of(v.Type()))
+}
+
+var selectPtrType = reflect.TypeFor[*ast.SelectStatement]()
+
+// aliasResolver visits every SELECT of a statement, inner SELECTs first, so
+// a copied subquery already holds its own resolved references. The walk is
+// reflective (like hazardWalk) and allocates nothing for a statement
+// without select-list aliases; done keeps a SELECT reachable twice from
+// being resolved twice.
+type aliasResolver struct {
+	to   keywords.SQLDialect
+	done []*ast.SelectStatement
+}
+
+func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
+	if !p.Reach {
+		return nil
+	}
+	switch v.Kind() {
+	case reflect.Interface:
+		if v.IsNil() {
+			return nil
 		}
-		return true
-	})
-	// Inner SELECTs first, so a copied subquery already holds its own
-	// resolved references.
-	for _, s := range slices.Backward(sels) {
-		if err := resolveSelectAliases(s, to); err != nil {
+		e := v.Elem()
+		return r.walk(e, reflplan.Of(e.Type()))
+	case reflect.Pointer:
+		if v.IsNil() {
+			return nil
+		}
+		if err := r.walk(v.Elem(), p.Elem); err != nil {
 			return err
+		}
+		if p.Type != selectPtrType {
+			return nil
+		}
+		s, ok := v.Interface().(*ast.SelectStatement)
+		if !ok || !hasAliasedColumn(s) || slices.Contains(r.done, s) {
+			return nil
+		}
+		r.done = append(r.done, s)
+		return resolveSelectAliases(s, r.to)
+	case reflect.Struct:
+		for _, f := range p.Fields {
+			if err := r.walk(v.Field(f.Index), f.Plan); err != nil {
+				return err
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			if err := r.walk(v.Index(i), p.Elem); err != nil {
+				return err
+			}
+		}
+	case reflect.Map:
+		iter := v.MapRange()
+		for iter.Next() {
+			if err := r.walk(iter.Value(), p.Elem); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// aliasReferenced reports whether s may hold a reference that
+// resolveSelectAliases rewrites: an unqualified name equal to a select-list
+// alias, at any site it visits, other than a bare ORDER BY key and the
+// alias's own expression. It visits the same slots without building the
+// alias tables, so a SELECT whose aliases are only output names (or only
+// bare ORDER BY keys) costs one walk.
+func aliasReferenced(s *ast.SelectStatement) bool {
+	found := false
+	self := ""
+	probe := func(_ reflect.Value, id *ast.Identifier) bool {
+		if !found && id != nil && id.Table == "" && id.Name != "" && id.Name != "*" && id.Name != self &&
+			isSelectAlias(s, id.Name) {
+			found = true
+		}
+		return false
+	}
+	for i, c := range s.Columns {
+		switch c := c.(type) {
+		case *ast.AliasedExpression:
+			if c != nil {
+				self = c.Alias
+				walkExpr(reflect.ValueOf(&c.Expr).Elem(), probe)
+				self = ""
+			}
+		case *ast.Identifier:
+			probe(reflect.Value{}, c)
+		default:
+			walkExpr(reflect.ValueOf(&s.Columns[i]).Elem(), probe)
+		}
+		if found {
+			return true
+		}
+	}
+	walkExpr(reflect.ValueOf(&s.Where).Elem(), probe)
+	for i := range s.Joins {
+		walkExpr(reflect.ValueOf(&s.Joins[i].Condition).Elem(), probe)
+	}
+	walkExpr(reflect.ValueOf(s.GroupBy), probe)
+	walkExpr(reflect.ValueOf(&s.Having).Elem(), probe)
+	walkExpr(reflect.ValueOf(&s.Qualify).Elem(), probe)
+	walkExpr(reflect.ValueOf(&s.Windows).Elem(), probe)
+	for i := range s.OrderBy {
+		if _, ok := s.OrderBy[i].Expression.(*ast.Identifier); ok {
+			continue // a bare ORDER BY key stays
+		}
+		walkExpr(reflect.ValueOf(&s.OrderBy[i].Expression).Elem(), probe)
+	}
+	return found
+}
+
+// isSelectAlias reports whether name is the alias of a select-list
+// expression of s.
+func isSelectAlias(s *ast.SelectStatement, name string) bool {
+	for _, c := range s.Columns {
+		if a, ok := c.(*ast.AliasedExpression); ok && a != nil && a.Alias == name && a.Expr != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func hasAliasedColumn(s *ast.SelectStatement) bool {
@@ -114,6 +226,9 @@ type chAliases struct {
 }
 
 func resolveSelectAliases(s *ast.SelectStatement, to keywords.SQLDialect) error {
+	if !aliasReferenced(s) {
+		return nil
+	}
 	r := &chAliases{s: s, to: to, byName: map[string]*ast.AliasedExpression{},
 		templates: map[string]ast.Expression{}, expanded: map[string]bool{}}
 	dup := map[string]bool{}

@@ -19,7 +19,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
 
 // TestClickHouseAliasReferences pins the ClickHouse select-list alias
@@ -166,5 +168,76 @@ func TestClickHouseAliasReferencesRefused(t *testing.T) {
 		if !strings.Contains(err.Error(), "ClickHouse reads") || strings.Contains(err.Error(), "unknown identifier") {
 			t.Errorf("clickhouse -> %s %q: message %q, want the reason", tc.to, tc.sql, err.Error())
 		}
+	}
+}
+
+// TestClickHouseAliasReferencedProbe pins aliasReferenced, the check that
+// lets resolveSelectAliases skip a SELECT whose aliases are only output
+// names: it must report every site the resolution rewrites, and nothing
+// for a bare ORDER BY key, the alias's own expression, a qualified name or
+// a subquery's names.
+func TestClickHouseAliasReferencedProbe(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want bool
+	}{
+		{`SELECT a + 1 AS x FROM t`, false},
+		{`SELECT count() AS c FROM t ORDER BY c DESC`, false},
+		{`SELECT x % 2 AS x FROM t`, false},
+		{`SELECT a + 1 AS x FROM t WHERE t.x > 1`, false},
+		{`SELECT a + 1 AS x FROM t WHERE b IN (SELECT x FROM u)`, false},
+		{`SELECT a + 1 AS x, x * 2 AS y FROM t`, true},
+		{`SELECT a + 1 AS x, x FROM t`, true},
+		{`SELECT a + 1 AS x, abs(x) FROM t`, true},
+		{`SELECT a + 1 AS x FROM t WHERE x > 1`, true},
+		{`SELECT t.a + 1 AS x FROM t JOIN u ON u.v = x`, true},
+		{`SELECT a + 1 AS x, count() FROM t GROUP BY x`, true},
+		{`SELECT a + 1 AS x, count() FROM t GROUP BY ROLLUP(x)`, true},
+		{`SELECT a + 1 AS x, count() FROM t GROUP BY x + 1`, true},
+		{`SELECT a AS x, count() AS c FROM t GROUP BY a HAVING c > 1`, true},
+		{`SELECT a AS x, row_number() OVER (PARTITION BY x) FROM t`, true},
+		{`SELECT a + 1 AS x FROM t ORDER BY x + 1`, true},
+	}
+	for _, tc := range cases {
+		tree, err := parser.ParseWithDialect(tc.sql, ch)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.sql, err)
+		}
+		s, ok := tree.Statements[0].(*ast.SelectStatement)
+		if !ok {
+			t.Fatalf("%q: got %T", tc.sql, tree.Statements[0])
+		}
+		if got := aliasReferenced(s); got != tc.want {
+			t.Errorf("aliasReferenced(%q) = %v, want %v", tc.sql, got, tc.want)
+		}
+		ast.ReleaseAST(tree)
+	}
+}
+
+// TestClickHouseAliasNestedSelects pins the order of the alias walk: every
+// SELECT is resolved, inner SELECTs before the SELECT holding them, and a
+// statement without select-list aliases is walked without allocating.
+func TestClickHouseAliasNestedSelects(t *testing.T) {
+	got, err := Transpile(`SELECT y + 1 AS z FROM (SELECT a * 2 AS y FROM t WHERE y > 1) AS s `+
+		`WHERE z IN (SELECT b - 1 AS w FROM u GROUP BY w)`, ch, pg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"WHERE a * 2 > 1", "GROUP BY b - 1", "WHERE y + 1 IN"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output %q lacks %q", got, want)
+		}
+	}
+	if raceDetector {
+		return // the race detector allocates on its own
+	}
+	tree, err := parser.ParseWithDialect(`SELECT a, b FROM t JOIN (SELECT c FROM u WHERE c IN (SELECT d FROM v)) AS s ON s.c = t.a WHERE a > 1`, ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ast.ReleaseAST(tree)
+	stmt := tree.Statements[0]
+	if n := testing.AllocsPerRun(20, func() { _ = resolveClickHouseAliases(stmt, pg) }); n != 0 {
+		t.Errorf("resolveClickHouseAliases without aliases: %v allocs, want 0", n)
 	}
 }

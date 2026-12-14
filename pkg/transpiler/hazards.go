@@ -296,10 +296,13 @@ type hazardWalk struct {
 	plusToConcat bool // a T-SQL + chain became ||
 	dqOnly       bool // only the double-quoted string translation (from == to or unchecked target)
 	groupingOnly bool // a target with no support table but a grouping row (BigQuery, Redshift)
-	arithSeen    map[ast.Node]struct{}
-	concats      map[*ast.BinaryExpression]struct{}
-	arith        map[ast.Expression]struct{} // current-time operands of + or -
-	seen         map[seenPtr]bool
+	// groupingCalls: the source may hold a GROUPING() call (its text has
+	// "grouping" in some letter case), so a SELECT is searched for one.
+	groupingCalls bool
+	arithSeen     map[ast.Node]struct{}
+	concats       map[*ast.BinaryExpression]struct{}
+	arith         map[ast.Expression]struct{} // current-time operands of + or -
+	seen          map[seenPtr]bool
 }
 
 func (w *hazardWalk) require(h *hazard, pos models.Location) {
@@ -1288,12 +1291,13 @@ func firstError(found []*UnsupportedConstructError) error {
 }
 
 // checkTarget returns an UnsupportedConstructError for the first construct
-// (by source position) the target cannot represent.
-func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect) error {
+// (by source position) the target cannot represent. groupingCalls is false
+// only when the source text cannot hold a GROUPING() call.
+func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls bool) error {
 	if from == to || stmt == nil || !(hazardKnown(to) || groupingKnown(to)) {
 		return nil
 	}
-	w := &hazardWalk{from: from, to: to, groupingOnly: !hazardKnown(to)}
+	w := &hazardWalk{from: from, to: to, groupingOnly: !hazardKnown(to), groupingCalls: groupingCalls}
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) == 0 {
 		if len(w.late) > 0 {

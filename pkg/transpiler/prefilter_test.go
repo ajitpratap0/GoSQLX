@@ -62,6 +62,10 @@ func TestPrefilterEquivalence(t *testing.T) {
 		"SELECT arrayMap(x -> x * 2, [1, 2]) FROM t",
 		"SELECT $5.00 FROM t", "SELECT $5 FROM t", "SELECT {'k': 1} FROM t",
 		`SELECT U&'d\0061t' FROM t`, `SELECT u&'d\0061t' FROM t`,
+		// #1042: the GROUPING() search keys on the word "grouping".
+		"SELECT a, GROUPING(a) FROM t GROUP BY a", "SELECT a, grouping(a) FROM t GROUP BY ROLLUP(a)",
+		"SELECT a, Grouping(a) FROM t GROUP BY a WITH ROLLUP", "SELECT GROUPING(a) FROM t",
+		"SELECT a FROM t GROUP BY a HAVING GROUPING(a) = 0", "SELECT a FROM t GROUP BY a ORDER BY GROUPING(a)",
 	}
 	for _, from := range dialects {
 		for _, to := range dialects {

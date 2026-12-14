@@ -609,7 +609,7 @@ func TestGroupingOrderByRefusalNamesForm(t *testing.T) {
 		if !ok {
 			t.Fatalf("got %T", tree.Statements[0])
 		}
-		e := groupingRefusal(s, g, keywords.DialectPostgreSQL)
+		e := groupingRefusal(s, g, keywords.DialectPostgreSQL, true)
 		ast.ReleaseAST(tree)
 		if e == nil || e.Construct != want {
 			t.Errorf("%q: got %+v, want %q", sql, e, want)
@@ -651,6 +651,34 @@ func TestGroupingWalkSkippedWithoutGroupBy(t *testing.T) {
 			if !targetCheckNeeded(sql, to) {
 				t.Errorf("%s: %q is not walked", to, sql)
 			}
+		}
+	}
+}
+
+// TestGroupingRefusalPositionWithoutLocatedKey pins where a grouping refusal
+// is reported when its GROUP BY holds no located node (an integer key, GROUP
+// BY ALL): at the SELECT that holds it, also in multi-line SQL and in a
+// subquery, never at a fixed line 1, column 1.
+func TestGroupingRefusalPositionWithoutLocatedKey(t *testing.T) {
+	cases := []struct {
+		sql       string
+		from, to  keywords.SQLDialect
+		line, col int
+	}{
+		{"SELECT 1;\n\n  SELECT a, b\n  FROM t\n  GROUP BY 1, 2 WITH ROLLUP", my, rs, 3, 3},
+		{"\n\nSELECT a, count()\nFROM t\nGROUP BY ALL WITH ROLLUP", ch, pg, 3, 1},
+		{"SELECT x FROM (\n  SELECT a, b\n  FROM t\n  GROUP BY 1, 2 WITH ROLLUP) s", my, rs, 2, 3},
+	}
+	for _, tc := range cases {
+		_, err := Transpile(tc.sql, tc.from, tc.to)
+		var uc *UnsupportedConstructError
+		if !errors.As(err, &uc) {
+			t.Errorf("%s -> %s %q: got %v, want a refusal", tc.from, tc.to, tc.sql, err)
+			continue
+		}
+		if uc.Pos.Line != tc.line || uc.Pos.Column != tc.col {
+			t.Errorf("%s -> %s %q: refused at %d:%d, want %d:%d", tc.from, tc.to, tc.sql,
+				uc.Pos.Line, uc.Pos.Column, tc.line, tc.col)
 		}
 	}
 }

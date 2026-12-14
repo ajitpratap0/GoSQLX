@@ -142,6 +142,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// BigQuery and Redshift have no hazard table, only grouping rows
 	// (grouping.go), which act on GROUP BY alone.
 	checkTargets := !prefilter || targetCheckNeeded(sql, to)
+	// No rule creates a GROUPING() call, so one can only come from the
+	// source text.
+	groupingCalls := !prefilter || containsFold(sql, "grouping")
 	for _, stmt := range tree.Statements {
 		if checkPredicates {
 			if err := checkEnginePredicates(stmt, from, to); err != nil {
@@ -183,7 +186,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// Constructs the target cannot represent fail here, after the rules had
 		// their chance to rewrite them, instead of being emitted (hazards.go).
 		if checkTargets {
-			if err := checkTarget(stmt, from, to); err != nil {
+			if err := checkTarget(stmt, from, to, groupingCalls); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}

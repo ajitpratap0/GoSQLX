@@ -156,7 +156,7 @@ func (w *hazardWalk) checkGrouping(s *ast.SelectStatement, pos models.Location) 
 	}
 	flattenRowKeys(s, g, w.from)
 	rewriteGroupingModifiers(s, g)
-	e := groupingRefusal(s, g, w.from)
+	e := groupingRefusal(s, g, w.from, w.groupingCalls)
 	if e == nil {
 		return
 	}
@@ -383,7 +383,8 @@ const (
 
 // groupingRefusal returns the first grouping form of s that target row g
 // cannot run, or would run with another meaning than source from, or nil.
-func groupingRefusal(s *ast.SelectStatement, g groupingSupport, from keywords.SQLDialect) *groupingError {
+// calls is false when the statement cannot hold a GROUPING() call.
+func groupingRefusal(s *ast.SelectStatement, g groupingSupport, from keywords.SQLDialect, calls bool) *groupingError {
 	var m ast.GroupByModifiers
 	if s.Extras != nil {
 		m = s.Extras.GroupByModifiers
@@ -426,7 +427,7 @@ func groupingRefusal(s *ast.SelectStatement, g groupingSupport, from keywords.SQ
 	}
 	// The SELECT is searched for a GROUPING() call only where the target
 	// would refuse one.
-	if g.grouping == groupingAny || (g.grouping == groupingWithRollup && hasRollup) {
+	if !calls || g.grouping == groupingAny || (g.grouping == groupingWithRollup && hasRollup) {
 		return nil
 	}
 	call := groupingCall(s)

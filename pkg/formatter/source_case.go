@@ -29,6 +29,15 @@ import (
 // of out is never changed. Words the renderer added keep their spelling. out
 // is returned unchanged when nothing differs, without tokenizing it.
 func RestoreSourceCase(out string, src []models.TokenWithSpan, dialect string) string {
+	// Usual case: few source words, all already spelled as in out. Check
+	// that without building the word map, so formatting allocates nothing
+	// here.
+	var small [smallWordSet]string
+	if few, ok := fewSourceWords(src, small[:0]); ok {
+		if len(few) == 0 || !caseMayDifferFew(out, few) {
+			return out
+		}
+	}
 	words := sourceWords(src)
 	if len(words) == 0 || !caseMayDiffer(out, words) {
 		return out
@@ -150,6 +159,56 @@ func sourceWords(src []models.TokenWithSpan) map[string][]string {
 		words[key] = append(words[key], strings.Clone(v))
 	}
 	return words
+}
+
+// smallWordSet is the most source words fewSourceWords collects.
+const smallWordSet = 64
+
+// fewSourceWords appends the case-significant source words of src to dst,
+// which has room for smallWordSet of them, and reports false when there are
+// more or one is not ASCII (case folding of other letters is left to
+// caseMayDiffer). The values are not cloned: they are only read before out
+// is tokenized.
+func fewSourceWords(src []models.TokenWithSpan, dst []string) ([]string, bool) {
+	for i := range src {
+		if !nameOccurrence(src, i) {
+			continue
+		}
+		v := src[i].Token.Value
+		if len(dst) == cap(dst) || !isASCII(v) {
+			return dst, false
+		}
+		dst = append(dst, v)
+	}
+	return dst, true
+}
+
+// caseMayDifferFew is caseMayDiffer for a short list of source words: it
+// reports whether a word of out equals one of them ignoring case but not
+// exactly. A word of out that is not ASCII counts as differing, so the full
+// check decides it.
+func caseMayDifferFew(out string, few []string) bool {
+	for i := 0; i < len(out); {
+		if !wordByte(out[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(out) && wordByte(out[j]) {
+			j++
+		}
+		w := out[i:j]
+		i = j
+		if !isASCII(w) {
+			return true
+		}
+		for _, s := range few {
+			if len(s) == len(w) && s != w && strings.EqualFold(s, w) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // caseMayDiffer reports whether out holds a word that equals a source word

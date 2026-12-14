@@ -53,3 +53,28 @@ func TestFormat_CLIKeepsFingerprint(t *testing.T) {
 		}
 	}
 }
+
+// TestBigQueryHashComment pins which statements the corpus harness exempts
+// from the fingerprint comparison: only a BigQuery '#' comment, never a '#'
+// inside a string, quoted name or other comment.
+func TestBigQueryHashComment(t *testing.T) {
+	cases := []struct {
+		dialect, sql string
+		want         bool
+	}{
+		{"bigquery", "SELECT 1 # note", true},
+		{"bigquery", "SELECT a FROM t\n# note\nWHERE b = 1", true},
+		{"bigquery", "SELECT 'Brand#23'", false},
+		{"bigquery", `SELECT "a#b", ` + "`p.d#s.t`", false},
+		{"bigquery", `SELECT '''x # y''', r'\'#'`, false},
+		{"bigquery", "SELECT 1 -- a # b\n", false},
+		{"bigquery", "SELECT /* # */ 1", false},
+		{"bigquery", "SELECT 'it\\'s' # c", true},
+		{"mysql", "SELECT 1 # note", false},
+	}
+	for _, tc := range cases {
+		if got := bigQueryHashComment(tc.sql, tc.dialect); got != tc.want {
+			t.Errorf("bigQueryHashComment(%q, %s) = %v, want %v", tc.sql, tc.dialect, got, tc.want)
+		}
+	}
+}

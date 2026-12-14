@@ -143,15 +143,63 @@ func checkFingerprintPreserved(sql, dialect string, mode fingerprintFormatMode) 
 	return "", out
 }
 
-// bigQueryHashComment reports a BigQuery statement holding '#'. BigQuery reads
+// bigQueryHashComment reports a BigQuery statement with a '#' comment: a '#'
+// outside string literals, quoted names and other comments. BigQuery reads
 // '#' as the start of a comment and so do the parser and formatter, but
-// fingerprints keep the legacy BigQuery lexing they were stored with, in
-// which '#' is an ordinary character (see internal/tokhook). The fingerprint
-// of such a statement can change when formatting moves text in or out of a
-// comment line, without the statement changing; re-parsing and idempotence
-// are still checked.
+// default fingerprints keep the legacy BigQuery lexing they were stored with,
+// in which '#' is an ordinary character and the comment text is part of the
+// statement (see internal/tokhook). Switching fingerprints to the engine's
+// lexing would change stored default fingerprints of every such statement, so
+// the fingerprint of a statement with a '#' comment is not compared: it
+// changes when formatting moves the comment, without the statement changing.
+// Re-parsing and idempotence are still checked, and a '#' inside a string
+// ('Brand#23') does not exempt the statement.
 func bigQueryHashComment(sql, dialect string) bool {
-	return dialect == "bigquery" && strings.Contains(sql, "#")
+	if dialect != "bigquery" {
+		return false
+	}
+	for i := 0; i < len(sql); i++ {
+		switch c := sql[i]; {
+		case c == '#':
+			return true
+		case c == '\'' || c == '"' || c == '`':
+			i = skipBigQueryQuoted(sql, i)
+		case c == '-' && strings.HasPrefix(sql[i:], "--"):
+			if j := strings.IndexByte(sql[i:], '\n'); j >= 0 {
+				i += j
+			} else {
+				return false
+			}
+		case c == '/' && strings.HasPrefix(sql[i:], "/*"):
+			if j := strings.Index(sql[i+2:], "*/"); j >= 0 {
+				i += j + 3
+			} else {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// skipBigQueryQuoted returns the index of the closing delimiter of the string
+// or quoted name opening at sql[i] (triple-quoted strings and backslash
+// escapes included), or len(sql) when it is unterminated.
+func skipBigQueryQuoted(sql string, i int) int {
+	q := sql[i]
+	delim := sql[i : i+1]
+	if q != '`' && strings.HasPrefix(sql[i:], strings.Repeat(delim, 3)) {
+		delim = strings.Repeat(delim, 3)
+	}
+	for j := i + len(delim); j < len(sql); j++ {
+		if sql[j] == '\\' {
+			j++
+			continue
+		}
+		if strings.HasPrefix(sql[j:], delim) {
+			return j + len(delim) - 1
+		}
+	}
+	return len(sql)
 }
 
 // TestFormat_FingerprintPreservingOverCorpus checks that formatting never

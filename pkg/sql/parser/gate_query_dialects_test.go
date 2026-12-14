@@ -98,42 +98,39 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`CREATE TABLE t (a NUMERIC(10, -2))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT geography::Point(47.6, -122.3, 4326)`, "....O......", "..........."},
 		{`SELECT geography::Point(47.6, 122.3, 4326)`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
-		{`SELECT x::NUMERIC(10, -2) FROM t`, "...........", "..........."},
-		{`SELECT x::NUMERIC(10, +2) FROM t`, "...........", "..........."},
-		{`SELECT x::DECIMAL(10,-2) FROM t`, "...........", "..........."},
+		{`SELECT x::NUMERIC(10, -2) FROM t`, "....O......", "..........."},
+		{`SELECT x::NUMERIC(10, +2) FROM t`, "....O......", "..........."},
+		{`SELECT x::DECIMAL(10,-2) FROM t`, "....O......", "..........."},
 		{`SELECT x::DECIMAL(10, 2) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT geography::STGeomFromText('POINT(1 2)', -1)`, "....O......", "..........."},
 		{`SELECT [geography]::Point(1, -2, 4326)`, "....O......", "..........."},
 		{`SELECT hierarchyid::GetRoot()`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
-		// #1045: only a CLR type name starts a static member call: a CLR
-		// system type, or a type in the dbo or sys schema. A column, bracketed
-		// or qualified (t.x, [t].[x], [x]), and a type in another schema
-		// (s.MyType) keep the v1.18 cast reading, so a signed or string
-		// argument is rejected again. SQL Server itself binds any schema.name
-		// before :: as a type (error 243), but widening the receivers would
-		// change what earlier releases accepted.
-		{`SELECT t.x::Foo(-1) FROM t`, "...........", "..........."},
-		{`SELECT t.x::Foo('a') FROM t`, "........O..", "..........."},
-		{`SELECT [t].[x]::Foo(-1) FROM t`, "...........", "..........."},
-		{`SELECT [x]::Foo(-1) FROM t`, "...........", "..........."},
+		// #1045: in SQL Server "::" always selects a static member of a type.
+		// SQL Server binds every name before "::" as a type, one-part or
+		// schema-qualified, even a column in scope (error 243), and has no
+		// "::" cast, so a signed, string or expression argument is accepted
+		// after any such name (SET PARSEONLY ON accepts each form below).
+		{`SELECT t.x::Foo(-1) FROM t`, "....O......", "..........."},
+		{`SELECT t.x::Foo('a') FROM t`, "....O...O..", "..........."},
+		{`SELECT [t].[x]::Foo(-1) FROM t`, "....O......", "..........."},
+		{`SELECT [x]::Foo(-1) FROM t`, "....O......", "..........."},
 		{`SELECT [x]::Foo(1) FROM t`, "....O.OOOO.", "....O.OOO.."},
 		{`SELECT t.x::Foo(1) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT t.x::Foo(1, 2) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
-		{`SELECT [MyType]::Parse('x')`, "........O..", "..........."},
-		{`SELECT s.MyType::Parse('x')`, "........O..", "..........."},
-		{`SELECT [s].[MyType]::Parse('x')`, "...........", "..........."},
-		{`SELECT s.MyType::Parse('x').ToString()`, "...........", "..........."},
+		{`SELECT [MyType]::Parse('x')`, "....O...O..", "..........."},
+		{`SELECT s.MyType::Parse('x')`, "....O...O..", "..........."},
+		{`SELECT [s].[MyType]::Parse('x')`, "....O......", "..........."},
+		{`SELECT s.MyType::Parse('x').ToString()`, "....O......", "..........."},
 		{`SELECT dbo.MyType::Parse('x').ToString()`, "....O......", "..........."},
 		{`SELECT dbo.MyType::Parse('x').Prop`, "....O......", "..........."},
 		{`SELECT db.dbo.MyType::Parse('x')`, "........O..", "..........."},
 		{`SELECT db.s.MyType::Parse('x')`, "........O..", "..........."},
 		{`SELECT s.MyType::Parse`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
-		// A member named like a built-in type stays a cast only with cast
-		// type parameters; on a type, geography::varchar(-1) is a static
-		// member call. On a column (t.x) it stays a cast and is rejected.
+		// A member named like a built-in type is a static member too:
+		// x::varchar(10), geography::varchar(-1), t.x::varchar(-1).
 		{`SELECT geography::varchar(-1)`, "....O......", "..........."},
 		{`SELECT dbo.x::varchar('a') FROM t`, "....O...O..", "..........."},
-		{`SELECT t.x::varchar(-1) FROM t`, "...........", "..........."},
+		{`SELECT t.x::varchar(-1) FROM t`, "....O......", "..........."},
 		{`SELECT t.x::varchar(10) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		// SQL Server rejects * and t.* as a method or static member argument
 		// (error 102, "Incorrect syntax near '*'"); a bracketed [*] is a
@@ -194,9 +191,8 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT [dbo].[MyType]::Parse('x')`, "....O......", "..........."},
 		{`SELECT [dbo].[MyType]::Parse('x').ToString()`, "....O......", "..........."},
 		{`SELECT geography::Point(1, 2, 4326).STAsText()`, "....O......", "..........."},
-		// A dbo or sys prefix is read as a schema, as SQL Server itself reads
-		// every a.b:: receiver as a type, so a table or alias named dbo or sys
-		// gives a static member call (#1045 review). Only acceptance is added.
+		// SQL Server reads every a.b:: receiver as a type, so a table or alias
+		// named dbo or sys gives a static member, as any other (#1045).
 		{`SELECT dbo.x::Foo(-1) FROM dbo`, "....O......", "..........."},
 		{`SELECT sys.x::Foo('a')`, "....O...O..", "..........."},
 		{`SELECT CAST(x AS NUMERIC(+10, 2)) FROM t`, "...........", "..........."},
@@ -214,7 +210,7 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT CAST(x AS Nullable(Decimal(10, -2))) FROM t`, "...........", "..........."},
 		{`SELECT CAST(x AS Decimal(10, -(2))) FROM t`, "...........", "..........."},
 		{`SELECT CAST(x AS Decimal(10, 1+1)) FROM t`, "...........", "..........."},
-		{`SELECT x::Decimal(10, -(2)) FROM t`, "...........", "..........."},
+		{`SELECT x::Decimal(10, -(2)) FROM t`, "....O......", "..........."},
 		{`SELECT CAST(x AS Enum8('a' = -1, 'b' = 2)) FROM t`, "........O..", "..........."},
 		{`SELECT CAST(x AS Array(String)) FROM t`, ".......OO..", "..........."},
 		{`SELECT CAST(x AS ARRAY) FROM t`, ".......O...", "..........."},

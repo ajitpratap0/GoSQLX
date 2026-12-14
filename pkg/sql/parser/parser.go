@@ -449,10 +449,7 @@ type Parser struct {
 	strict          bool // Strict mode rejects empty statements
 	// freeFormType is set by parseColumnType when a SQLite type used free-form
 	// type words (a INTEGER name TEXT).
-	freeFormType bool
-	// typeNameKeyword is set by parseDataTypeHint when the type name it parsed
-	// was a built-in data type keyword.
-	typeNameKeyword  bool
+	freeFormType     bool
 	hasLostDelimiter bool
 	// stableNames selects the name-mark rules fingerprints were stored with
 	// (see WithStableNameMarks).

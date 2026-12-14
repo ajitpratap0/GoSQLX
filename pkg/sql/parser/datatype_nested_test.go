@@ -180,11 +180,17 @@ func TestDataTypes_ClickHouseBareArrayRejected(t *testing.T) {
 	ast.ReleaseAST(tree)
 }
 
-// TestDataTypes_SQLServerStaticMemberReceiver pins which receivers start a
-// SQL Server static member call (#1045): a CLR system type (geography,
-// geometry, hierarchyid), bare, bracketed or sys-qualified, or a type in the
-// dbo or sys schema. A column, bracketed or qualified by a table (t.x,
-// [t].[x], [x]), keeps the cast reading v1.18 gave it.
+// TestDataTypes_SQLServerStaticMemberReceiver pins that every "::" receiver
+// starts a SQL Server static member, whatever the name (#1045). #1054 kept
+// v1.18's cast reading for a column receiver (x, [x], t.x, [t].[x]) and
+// narrowed static members to CLR system types and the dbo and sys schemas;
+// that is superseded. The live engine (Azure SQL Edge, see the #1045 logs)
+// binds every name before "::" as a type, even with a column of that name in
+// scope: SELECT t.x::Foo(1) FROM s.tbl AS t fails with error 243 "Type t.x is
+// not a defined system type", x::Foo(1) and dbo.x::Foo(1) the same, and
+// s.MyInt::Foo(1) on an alias type with error 258 "Cannot call methods on
+// int". T-SQL has no "::" cast, so reading these as casts gave them a meaning
+// SQL Server never gives them.
 func TestDataTypes_SQLServerStaticMemberReceiver(t *testing.T) {
 	cases := []struct {
 		sql    string
@@ -200,21 +206,18 @@ func TestDataTypes_SQLServerStaticMemberReceiver(t *testing.T) {
 		{"SELECT [dbo].[MyType]::Parse('x')", true},
 		{"SELECT [dbo].MyType::Parse('x')", true},
 		{"SELECT dbo.x::Foo(-1) FROM dbo", true},
-		{"SELECT x::Foo(1) FROM t", false},
-		{"SELECT [x]::Foo(1) FROM t", false},
-		// Only the dbo and sys schemas qualify a type: a column of a table or
-		// a type in another schema keeps the v1.18 cast reading (#1045).
-		{"SELECT t.x::Foo(1) FROM t", false},
-		{"SELECT [t].[x]::Foo(1) FROM t", false},
-		{"SELECT t.x::Foo(1, 2) FROM t", false},
-		{"SELECT t.geography::Point(1, 2, 4326) FROM t", false},
-		{"SELECT a.b.c::Foo(1) FROM t", false},
-		{"SELECT t.x::varchar(10) FROM t", false},
-		{"SELECT t.x::varchar(max) FROM t", false},
-		{"SELECT geography::varchar(10)", false},
-		// A built-in type name with arguments a cast cannot take is a static
-		// member call; as a cast it rendered CAST(x AS varchar(-1)), which
-		// does not parse.
+		{"SELECT x::Foo(1) FROM t", true},
+		{"SELECT [x]::Foo(1) FROM t", true},
+		{"SELECT t.x::Foo(1) FROM t", true},
+		{"SELECT [t].[x]::Foo(1) FROM t", true},
+		{"SELECT t.x::Foo(1, 2) FROM t", true},
+		{"SELECT t.geography::Point(1, 2, 4326) FROM t", true},
+		// Three parts are more than a type name takes (error 117); v1.18
+		// accepted it, so it still parses.
+		{"SELECT a.b.c::Foo(1) FROM t", true},
+		{"SELECT t.x::varchar(10) FROM t", true},
+		{"SELECT t.x::varchar(max) FROM t", true},
+		{"SELECT geography::varchar(10)", true},
 		{"SELECT geography::varchar(-1)", true},
 		{"SELECT dbo.x::varchar('a') FROM t", true},
 	}

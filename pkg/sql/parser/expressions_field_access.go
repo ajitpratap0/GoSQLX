@@ -252,22 +252,44 @@ func (p *Parser) parseMethodCall(expr ast.Expression, bare bool) (*ast.FieldAcce
 	p.setMemberQuote(call)
 	p.advance() // Consume the method name
 	p.advance() // Consume (
-	for !p.isType(models.TokenTypeRParen) {
-		arg, err := p.parseMemberArg()
-		if err != nil {
-			return nil, err
-		}
-		call.Args = append(call.Args, arg)
-		if !p.isType(models.TokenTypeComma) {
-			break
-		}
-		p.advance() // Consume ,
+	// v1.18 took a trailing comma in a SQL Server method call on a
+	// parenthesized value ((x).f(1,)) and in other dialects, so only the
+	// call-result form SQL Server gained since refuses it.
+	args, err := p.parseMemberArgs(!(bare && p.IsSQLServer()))
+	if err != nil {
+		return nil, err
 	}
+	call.Args = args
 	if !p.isType(models.TokenTypeRParen) {
 		return nil, p.expectedError(") after method arguments")
 	}
 	p.advance() // Consume )
 	return call, nil
+}
+
+// parseMemberArgs parses the comma-separated arguments of a method or static
+// member call, after its '(' and up to (not including) the ')'. Unless
+// trailingComma is set a comma must be followed by an argument: SQL Server
+// rejects x::Foo(1,) and @g.STDistance(1,) (error 102).
+func (p *Parser) parseMemberArgs(trailingComma bool) ([]ast.Expression, error) {
+	if p.isType(models.TokenTypeRParen) {
+		return nil, nil
+	}
+	var args []ast.Expression
+	for {
+		if trailingComma && len(args) > 0 && p.isType(models.TokenTypeRParen) {
+			return args, nil
+		}
+		arg, err := p.parseMemberArg()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, arg)
+		if !p.isType(models.TokenTypeComma) {
+			return args, nil
+		}
+		p.advance() // Consume ,
+	}
 }
 
 // parseMemberArg parses one argument of a method or static member call. In
@@ -370,92 +392,168 @@ func (p *Parser) isOracleMethodCall(expr ast.Expression) bool {
 	return p.isOracleMemberAccess(expr) && p.peekTypeAt(2) == models.TokenTypeLParen
 }
 
-// isStaticMemberCall reports whether the current '::' starts a SQL Server
-// static member call on the type named by left: geography::Point(1, 2, 4326).
-// SQL Server has no :: cast, so the call form is a member of a CLR type; a
-// member that is a built-in type name followed by '(' stays a cast. left must
-// name a CLR type (staticMemberReceiver): a CLR system type or a dbo or sys
-// type; on another name (x, [x], t.x, s.MyType), x::Foo(1, 2) keeps v1.18's
-// cast reading.
-func (p *Parser) isStaticMemberCall(left ast.Expression) bool {
-	if !p.IsSQLServer() {
-		return false
+// parseSQLServerColon parses "::" after target in SQL Server, where it
+// always selects a static member of a type (#1045): geography::Point(1, 2,
+// 4326), s.MyType::Parse('x'), x::int, t.x::varchar(10). SQL Server has no
+// "::" cast; it binds the name before "::" as a type, one-part or
+// schema-qualified, even when a column of that name is in scope (error 243,
+// "Type t.x is not a defined system type"). The current token is the "::".
+//
+// Earlier releases read "::" as a PostgreSQL cast in every dialect, so the
+// type grammar they used decides what else stays accepted:
+//
+//   - On a target that is not a type name of one or two parts ('a'::int,
+//     @v::int, (x)::int, f(x)::int, a chained x::int::text, db.s.T::M), which
+//     SQL Server rejects, the member must be one that grammar took: a name
+//     with unsigned numbers or names as arguments.
+//   - A multi-word type spelling (x::double precision, x::character
+//     varying(10), x::timestamp with time zone) stays a single member,
+//     written back verbatim (StaticMemberExpression.Verbatim).
+//
+// "::" after a CLR property ((x).Lat::Foo) is rejected, as SQL Server does.
+// With WithLegacyExpressionShapes every form that grammar accepts is the
+// CastExpression it was, so legacy fingerprints keep their v1.18 bytes.
+func (p *Parser) parseSQLServerColon(target ast.Expression) (ast.Expression, error) {
+	if fa, ok := target.(*ast.FieldAccessExpression); ok && !fa.IsCall {
+		// (x).Lat::Foo: SQL Server rejects "::" after a CLR property (error
+		// 102), and no earlier release read a property in SQL Server.
+		return nil, p.expectedError("end of expression after a CLR property, not ::")
 	}
-	if _, ok := left.(*ast.Identifier); !ok || !p.staticMemberReceiver(p.currentPos) {
-		return false
-	}
-	name := p.peekToken().Token
-	return name.Quote == 0 && isBareWord(name.Value) && p.peekTypeAt(2) == models.TokenTypeLParen &&
-		(!isTSQLBuiltinType(name.Value) || !p.castTypeParamsAt(p.currentPos+3))
-}
-
-// castTypeParamsAt reports whether the parenthesized list whose first token
-// is at index i holds what a cast type takes in v1.18's grammar: nothing, or
-// comma-separated unsigned numbers and names (varchar(10), varchar(max),
-// decimal(10, 2)). A member named like a built-in type with other arguments,
-// geography::varchar(-1), is a static member call, as SQL Server reads it;
-// a cast could not carry a signed type parameter.
-func (p *Parser) castTypeParamsAt(i int) bool {
-	tok := func(j int) models.TokenType {
-		if j < len(p.tokens) {
-			return p.tokens[j].Token.Type
-		}
-		return models.TokenTypeEOF
-	}
-	if tok(i) == models.TokenTypeRParen {
-		return true
-	}
-	for {
-		if t := tok(i); t != models.TokenTypeNumber && t != models.TokenTypeIdentifier {
-			return false
-		}
-		switch tok(i + 1) {
-		case models.TokenTypeRParen:
-			return true
-		case models.TokenTypeComma:
-			i += 2
-		default:
-			return false
-		}
-	}
-}
-
-// isTSQLBuiltinType reports whether name is a built-in SQL Server type name.
-func isTSQLBuiltinType(name string) bool {
-	switch strings.ToLower(name) {
-	case "bigint", "int", "smallint", "tinyint", "bit", "decimal", "numeric", "money", "smallmoney",
-		"float", "real", "date", "datetime", "datetime2", "datetimeoffset", "smalldatetime", "time",
-		"char", "varchar", "text", "nchar", "nvarchar", "ntext", "binary", "varbinary", "image",
-		"xml", "uniqueidentifier", "sql_variant", "timestamp", "rowversion", "json", "vector":
-		return true
-	}
-	return false
-}
-
-// parseStaticMemberCall parses ::Member(args) after the type target; the
-// current token is the '::'.
-func (p *Parser) parseStaticMemberCall(target ast.Expression) (ast.Expression, error) {
-	call := &ast.StaticMemberExpression{Target: target, Pos: p.currentLocation()}
+	colon := p.currentPos
+	pos := p.currentLocation()
+	state := p.snapshotState()
 	p.advance() // Consume ::
-	call.Member = p.currentToken.Token.Value
-	p.advance() // Consume the member name
-	p.advance() // Consume (
-	for !p.isType(models.TokenTypeRParen) {
-		arg, err := p.parseMemberArg()
-		if err != nil {
-			return nil, err
-		}
-		call.Args = append(call.Args, arg)
-		if !p.isType(models.TokenTypeComma) {
-			break
-		}
-		p.advance() // Consume ,
+	typeText, typeErr := p.parseDataType()
+	typeEnd := p.currentPos
+	p.seek(colon)
+	p.restoreState(state)
+
+	if typeErr == nil && p.legacyShapes {
+		p.seek(typeEnd)
+		return &ast.CastExpression{Expr: target, Type: typeText}, nil
 	}
+	if typeErr != nil && !p.isTypeNameReceiver(target, colon) {
+		p.advance() // Consume ::
+		_, err := p.parseDataType()
+		return nil, err
+	}
+	verbatim := &ast.StaticMemberExpression{Target: target, Member: typeText, Verbatim: true, Pos: pos}
+	if end := p.staticMemberEnd(colon + 1); typeErr == nil && typeEnd > end && !p.memberChainAt(end, typeEnd) {
+		p.seek(typeEnd)
+		return verbatim, nil
+	}
+	member, err := p.parseStaticMember(target, pos)
+	if err != nil && typeErr == nil {
+		p.seek(typeEnd)
+		p.restoreState(state)
+		return verbatim, nil
+	}
+	return member, err
+}
+
+// isTypeNameReceiver reports whether target, which ends just before the
+// "::" at token index colon, is a name SQL Server can read as a type: an
+// identifier of one or two parts, bare, bracketed or quoted (x, [MyType],
+// s.T, [s].[T]). SQL Server allows at most one prefix on a type name
+// (error 117 for db.s.T::M).
+func (p *Parser) isTypeNameReceiver(target ast.Expression, colon int) bool {
+	if _, ok := target.(*ast.Identifier); !ok || colon < 1 || !isNameToken(p.tokens[colon-1].Token) {
+		return false
+	}
+	if colon < 2 || p.tokens[colon-2].Token.Type != models.TokenTypePeriod {
+		return true
+	}
+	return colon >= 3 && isNameToken(p.tokens[colon-3].Token) &&
+		(colon < 4 || p.tokens[colon-4].Token.Type != models.TokenTypePeriod)
+}
+
+// isNameToken reports whether tok is an identifier, bare, bracketed or
+// double-quoted, rather than a literal, a variable or punctuation.
+func isNameToken(tok models.Token) bool {
+	return tok.Type == models.TokenTypeIdentifier || tok.Type == models.TokenTypeDoubleQuotedString
+}
+
+// isStaticMemberNameAt reports whether token i can name a static member: an
+// identifier, bare or delimited, a data type keyword (x::int) or a word that
+// is not reserved in T-SQL.
+func (p *Parser) isStaticMemberNameAt(i int) bool {
+	if i >= len(p.tokens) {
+		return false
+	}
+	tok := p.tokens[i].Token
+	return isNameToken(tok) || isDataTypeKeywordToken(tok) || p.isTSQLIndexNameAt(i)
+}
+
+// staticMemberEnd returns the index of the token after the static member
+// whose name is token i: after the name, or after its parenthesized
+// arguments. It returns i when token i is not a member name.
+func (p *Parser) staticMemberEnd(i int) int {
+	if !p.isStaticMemberNameAt(i) {
+		return i
+	}
+	i++
+	if i >= len(p.tokens) || p.tokens[i].Token.Type != models.TokenTypeLParen {
+		return i
+	}
+	depth := 0
+	for ; i < len(p.tokens); i++ {
+		switch p.tokens[i].Token.Type {
+		case models.TokenTypeLParen:
+			depth++
+		case models.TokenTypeRParen:
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return i
+}
+
+// memberChainAt reports whether the tokens from i up to end are CLR member
+// accesses (.Bar, .[Bar], .Bar(1)) that parseCallResultAccess reads after a
+// static member: x::Foo.Bar is the property Bar of the static member Foo,
+// which earlier releases read as the qualified type name Foo.Bar.
+func (p *Parser) memberChainAt(i, end int) bool {
+	if i >= end || p.tokens[i].Token.Type != models.TokenTypePeriod {
+		return false
+	}
+	for ; i < end; i++ {
+		if p.tokens[i].Token.Type == models.TokenTypePeriod && !p.isTSQLIndexNameAt(i+1) {
+			return false
+		}
+	}
+	return true
+}
+
+// parseStaticMember parses ::Member or ::Member(args) after target; the
+// current token is the "::". The arguments are expressions, as SQL Server
+// takes them: geography::Point(47.6, -122.3, 4326), x::Foo('a').
+func (p *Parser) parseStaticMember(target ast.Expression, pos models.Location) (*ast.StaticMemberExpression, error) {
+	p.advance() // Consume ::
+	if !p.isStaticMemberNameAt(p.currentPos) {
+		return nil, p.expectedError("static member name after ::")
+	}
+	tok := p.currentToken.Token
+	member := &ast.StaticMemberExpression{Target: target, Member: tok.Value, MemberQuote: tok.Quote, Pos: pos}
+	if member.MemberQuote == 0 && tok.Type == models.TokenTypeDoubleQuotedString {
+		member.MemberQuote = '"'
+	}
+	p.advance() // Consume the member name
+	if !p.isType(models.TokenTypeLParen) {
+		member.Property = true
+		return member, nil
+	}
+	p.advance() // Consume (
+	args, err := p.parseMemberArgs(false)
+	if err != nil {
+		return nil, err
+	}
+	member.Args = args
 	if !p.isType(models.TokenTypeRParen) {
 		return nil, p.expectedError(") after static member arguments")
 	}
 	p.advance() // Consume )
-	return call, nil
+	return member, nil
 }
 
 // isCallResult reports whether expr is a value a '.' member can follow

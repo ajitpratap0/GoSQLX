@@ -550,13 +550,13 @@ func (p *Parser) parsePrimaryWithCasts() (ast.Expression, error) {
 }
 
 // parsePostfixCasts wraps operand in the PostgreSQL-style postfix casts
-// (operand::type::type) that follow it.
+// (operand::type::type) that follow it. In SQL Server "::" is a static member
+// of a type instead (parseSQLServerColon).
 func (p *Parser) parsePostfixCasts(operand ast.Expression) (ast.Expression, error) {
 	for p.isType(models.TokenTypeDoubleColon) {
-		if p.isStaticMemberCall(operand) {
-			// SQL Server type::Member(args), e.g. geography::Point(1, 2, 4326).
+		if p.IsSQLServer() {
 			var err error
-			if operand, err = p.parseStaticMemberCall(operand); err != nil {
+			if operand, err = p.parseSQLServerColon(operand); err != nil {
 				return nil, err
 			}
 			continue
@@ -566,7 +566,7 @@ func (p *Parser) parsePostfixCasts(operand ast.Expression) (ast.Expression, erro
 		if err != nil {
 			return nil, err
 		}
-		operand = p.colonCast(operand, dataType)
+		operand = &ast.CastExpression{Expr: operand, Type: dataType}
 	}
 	return operand, nil
 }

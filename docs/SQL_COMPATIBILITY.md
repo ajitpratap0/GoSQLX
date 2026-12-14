@@ -512,7 +512,7 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **Procedures, functions, triggers, T-SQL blocks** | ✅ Full | 🔧 Syntax | — | `CREATE PROCEDURE/FUNCTION/TRIGGER`, `IF`/`WHILE`, `DECLARE` and `EXEC` are accepted as verbatim text. See [Verbatim procedural code](#verbatim-procedural-code) |
 | **HierarchyID** | ✅ Full | 🔧 Syntax | 20% | Data type recognition |
 | **T-SQL functions** | ✅ Full | ⚠️ Partial | 40% | Subset of T-SQL functions |
-| **Static and method calls** | ✅ Full | ✅ Full | — | `geography::Point(1, 2, 4326).STDistance(g)`, `dbo.MyType::Parse('x')`, CLR properties such as `geography::Point(1, 2, 4326).Lat`, `@g.Lat` and `(t.geo).Lat`, `@x.value('(/a)[1]', 'int')`, `CAST(x AS xml).value(...)` are written back as they were; `type::Member(args)` is no longer rewritten to a `CAST`. Parse and format only: `transpile` refuses it for other targets |
+| **Static and method calls** | ✅ Full | ✅ Full | — | `geography::Point(1, 2, 4326).STDistance(g)`, `dbo.MyType::Parse('x')`, CLR properties such as `geography::Point(1, 2, 4326).Lat`, `@g.Lat` and `(t.geo).Lat`, `@x.value('(/a)[1]', 'int')`, `CAST(x AS xml).value(...)` are written back as they were; `type::Member(args)` is no longer rewritten to a `CAST`. SQL Server has no `::` cast, so `x::int`, `x::varchar(10)` and `t.x::Foo(1)` are static members of the type named before `::` and are written back as written. Parse and format only: `transpile` refuses it for other targets |
 | **$PARTITION, TOP (subquery)** | ✅ Full | ✅ Full | — | `$PARTITION.pf(x)` and `TOP (SELECT ...)` |
 
 ### Oracle-Specific Features

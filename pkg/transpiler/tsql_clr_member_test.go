@@ -27,9 +27,11 @@ import (
 // (properties and methods of a geography, geometry, hierarchyid or other CLR
 // value) and static member calls exist only in SQL Server, so every other
 // target refuses them with an *UnsupportedConstructError, and SQL Server keeps
-// them unchanged. SQL Server has no :: cast, so x::Foo(1) and t.x::Foo(1),
-// which parse as casts, are static member calls there too and are refused
-// rather than rewritten to CAST(x AS Foo(1)).
+// them unchanged. SQL Server has no :: cast: it reads every name before ::
+// as a type (live engine: error 243 "Type t.x is not a defined system type"
+// for t.x::Foo(1) with a column t.x in scope, and for x::Foo(1)), so x::int,
+// x::varchar(10) and t.x::Foo(1) are static members too and are refused
+// rather than rewritten to a CAST, which has another meaning.
 func TestTranspileRefusesSQLServerCLRMembers(t *testing.T) {
 	sqls := []string{
 		"SELECT geography::Point(47.6, -122.3, 4326).Lat",
@@ -45,6 +47,16 @@ func TestTranspileRefusesSQLServerCLRMembers(t *testing.T) {
 		"SELECT x::Foo(1) FROM t",
 		"SELECT t.x::Foo(1) FROM t",
 		"SELECT t.x::Foo(1,2) FROM t",
+		"SELECT x::int FROM t",
+		"SELECT x::varchar(10) FROM t",
+		"SELECT t.x::int FROM t",
+		"SELECT x::NUMERIC(10,-2) FROM t",
+		"SELECT s.T::M",
+		"SELECT MyType::Parse('x')",
+		"SELECT 'a'::int",
+		"SELECT (x+1)::int FROM t",
+		"SELECT x::double precision FROM t",
+		"SELECT x::int::varchar(10) FROM t",
 	}
 	targets := []keywords.SQLDialect{
 		keywords.DialectGeneric, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB,
@@ -64,9 +76,11 @@ func TestTranspileRefusesSQLServerCLRMembers(t *testing.T) {
 			}
 		}
 		// SQL Server keeps the form; only delimiters a name does not need are
-		// dropped ([dbo].[MyType] becomes dbo.MyType), as for any identifier.
+		// dropped ([dbo].[MyType] becomes dbo.MyType), as for any identifier,
+		// and spacing is normalized.
 		out, err := transpiler.Transpile(sql, keywords.DialectSQLServer, keywords.DialectSQLServer)
-		if err != nil || strings.NewReplacer("[", "", "]", "").Replace(sql) != out {
+		strip := strings.NewReplacer("[", "", "]", "", " ", "")
+		if err != nil || strip.Replace(sql) != strip.Replace(out) {
 			t.Errorf("sqlserver -> sqlserver: %q gave %q, %v", sql, out, err)
 		}
 	}

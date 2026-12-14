@@ -253,9 +253,10 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 
 	// Snowflake: COPY GRANTS may precede the column list or AS query.
 	if p.wordAt(0) == "COPY" && p.wordAt(1) == "GRANTS" {
+		pos := p.currentLocation()
 		p.advance() // COPY
 		p.advance() // GRANTS
-		stmt.Options = append(stmt.Options, ast.TableOption{Name: "COPY GRANTS", Form: ast.TableOptionFlag})
+		stmt.Options = append(stmt.Options, ast.TableOption{Name: "COPY GRANTS", Form: ast.TableOptionFlag, Pos: pos})
 	}
 
 	hasSource, err := p.parseCreateTableSource(stmt)

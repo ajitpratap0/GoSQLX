@@ -65,6 +65,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 			entries = append(entries, plain(f))
 		}
 	}
+	if from == keywords.DialectMySQL && to != keywords.DialectMySQL {
+		entries = append(entries, plain(ValuesRowsPlain))
+	}
 
 	// Target-keyed rewrites.
 	entries = append(entries, gated(portableStep(to)), plain(AutoIncrementTo(to)))

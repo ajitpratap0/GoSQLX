@@ -65,8 +65,9 @@ var placeholderStyles = []placeholderStyle{
 	{name: "colon_number", render: func(i int) string { return fmt.Sprintf(":%d", i) }},
 	{name: "colon_name", render: func(i int) string { return fmt.Sprintf(":p%d", i) }},
 	{name: "at_name", render: func(i int) string { return fmt.Sprintf("@p%d", i) },
-		// Snowflake @name is a stage reference, not a bind.
-		skip: []keywords.SQLDialect{keywords.DialectSnowflake}},
+		// Snowflake @name is a stage reference, not a bind; in PostgreSQL
+		// and Redshift @ is the absolute-value operator.
+		skip: []keywords.SQLDialect{keywords.DialectSnowflake, keywords.DialectPostgreSQL, keywords.DialectRedshift}},
 	{name: "pyformat", render: func(int) string { return "%s" }},
 	{name: "pyformat_named", render: func(i int) string { return fmt.Sprintf("%%(p%d)s", i) }},
 	{name: "psycopg_binary", render: func(int) string { return "%b" }},
@@ -173,6 +174,8 @@ func TestFoldedSigns(t *testing.T) {
 		{"SELECT a * -1 FROM t", "SELECT a * 1 FROM t"},
 		{"SELECT -1, abs(-2) FROM t", "SELECT 1, abs(2) FROM t"},
 		{"SELECT a FROM t WHERE x BETWEEN -10 AND -1", "SELECT a FROM t WHERE x BETWEEN 1 AND 10"},
+		{"SELECT a FROM t WHERE x NOT BETWEEN -10 AND -1", "SELECT a FROM t WHERE x NOT BETWEEN 1 AND 10"},
+		{"SELECT a FROM t WHERE x NOT LIKE -1", "SELECT a FROM t WHERE x NOT LIKE 1"},
 		{"SELECT CASE WHEN a THEN -1 ELSE -2 END FROM t", "SELECT CASE WHEN a THEN 1 ELSE 2 END FROM t"},
 		{"SELECT a FROM t WHERE x = 1 AND y = -1 OR z = -1", "SELECT a FROM t WHERE x = 1 AND y = 1 OR z = 1"},
 		{"SELECT a FROM t WHERE NOT -1", "SELECT a FROM t WHERE NOT 1"},
@@ -284,6 +287,56 @@ func TestFoldedKeywordOperands(t *testing.T) {
 		{"CREATE TABLE t (a INT DEFAULT -1)", "CREATE TABLE t (a INT DEFAULT 1)"},
 		{"SELECT a FROM t WHERE x = 1 AND -1 = y", "SELECT a FROM t WHERE x = 1 AND 1 = y"},
 	}, true)
+	// FROM, TO and RETURNING after a value introduce an operand. PostgreSQL
+	// 17 runs each of these; ClickHouse runs IS [NOT] DISTINCT FROM -1 and
+	// SUBSTRING(s FROM -1 FOR 3).
+	foldedPairs(t, foldedDialects, [][2]string{
+		{"SELECT a IS DISTINCT FROM -1 FROM t", "SELECT a IS DISTINCT FROM 1 FROM t"},
+		{"SELECT a FROM t WHERE a IS NOT DISTINCT FROM +1", "SELECT a FROM t WHERE a IS NOT DISTINCT FROM 1"},
+		{"SELECT a FROM t WHERE a is distinct from - 1", "SELECT a FROM t WHERE a is distinct from 1"},
+		{"SELECT substring(s FROM -1 FOR 3) FROM t", "SELECT substring(s FROM 1 FOR 3) FROM t"},
+		{"SET statement_timeout TO -1", "SET statement_timeout TO 1"},
+		{"set x to -1", "set x to 1"},
+		{"DELETE FROM t WHERE a = -1 RETURNING -1", "DELETE FROM t WHERE a = 1 RETURNING 1"},
+		{"INSERT INTO t VALUES (1) RETURNING a, -1", "INSERT INTO t VALUES (1) RETURNING a, 1"},
+		{"INSERT INTO t VALUES (1) returning +1", "INSERT INTO t VALUES (1) returning 1"},
+	}, true)
+	// Where an operand starts they are column names: ClickHouse returns 4
+	// for SELECT from - 1, to - 1, returning - 1 and SELECT DISTINCT
+	// from - 1 over a column holding 5, SQL Server for returning - 1.
+	foldedPairs(t, foldedDialects, [][2]string{
+		{"SELECT from - 1 FROM t", "SELECT from + 1 FROM t"},
+		{"SELECT DISTINCT from - 1 FROM t", "SELECT DISTINCT from + 1 FROM t"},
+		{"SELECT a, from - 1 FROM t", "SELECT a, from + 1 FROM t"},
+		{"SELECT to - 1 FROM t", "SELECT to + 1 FROM t"},
+		{"SELECT a FROM t WHERE x = to - 1", "SELECT a FROM t WHERE x = to + 1"},
+		{"SELECT returning - 1 FROM t", "SELECT returning + 1 FROM t"},
+		{"DELETE FROM t RETURNING returning - 1", "DELETE FROM t RETURNING returning + 1"},
+		{"DELETE FROM t RETURNING t.returning - 1", "DELETE FROM t RETURNING t.returning + 1"},
+		{`DELETE FROM t RETURNING a, "returning" - 1`, `DELETE FROM t RETURNING a, "returning" + 1`},
+	}, false)
+	// SYMMETRIC and ASYMMETRIC are reserved in PostgreSQL, where PostgreSQL
+	// 17 returns true for 2 BETWEEN SYMMETRIC -1 AND 3 and for
+	// 2 BETWEEN symmetric - 1 AND 3 over a column symmetric = 5: the word is
+	// always the keyword there. Elsewhere it is a column (ClickHouse returns
+	// 0 for the latter, SQL Server reports an unknown column).
+	foldedPairs(t, []keywords.SQLDialect{"", keywords.DialectPostgreSQL}, [][2]string{
+		{"SELECT a FROM t WHERE a BETWEEN SYMMETRIC -1 AND 1", "SELECT a FROM t WHERE a BETWEEN SYMMETRIC 1 AND 1"},
+		{"SELECT a FROM t WHERE a NOT BETWEEN asymmetric +1 AND 1", "SELECT a FROM t WHERE a NOT BETWEEN asymmetric 1 AND 1"},
+	}, true)
+	var notPG []keywords.SQLDialect
+	for _, d := range foldedDialects {
+		if d != "" && d != keywords.DialectPostgreSQL {
+			notPG = append(notPG, d)
+		}
+	}
+	foldedPairs(t, notPG, [][2]string{
+		{"SELECT a FROM t WHERE a BETWEEN symmetric - 1 AND 1", "SELECT a FROM t WHERE a BETWEEN symmetric + 1 AND 1"},
+	}, false)
+	foldedPairs(t, foldedDialects, [][2]string{
+		{"SELECT symmetric - 1 FROM t", "SELECT symmetric + 1 FROM t"},
+		{"SELECT a FROM t WHERE x = 1 AND symmetric - 1 = 0", "SELECT a FROM t WHERE x = 1 AND symmetric + 1 = 0"},
+	}, false)
 	// INTERVAL is reserved in MySQL and MariaDB (SELECT interval - 1 is a
 	// syntax error there), so a sign after it is unary.
 	foldedPairs(t, []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectMariaDB}, [][2]string{
@@ -565,6 +618,10 @@ func TestFoldedLeavesOtherSyntax(t *testing.T) {
 		{"", "SELECT a FROM remote_table@prod_link WHERE b = 1"},
 		{keywords.DialectOracle, "SELECT a FROM remote_table@prod_link WHERE b = 1"},
 		{keywords.DialectSQLServer, "EXEC dbo.usp_archive @Before = 1"},
+		// PostgreSQL and Redshift @ is the absolute-value operator:
+		// PostgreSQL 17 returns 5 for SELECT @a over a column a = -5.
+		{keywords.DialectPostgreSQL, "SELECT @a, @ b FROM t WHERE @c > 1"},
+		{keywords.DialectRedshift, "SELECT @a FROM t WHERE @c > 1"},
 		{"", "SELECT CAST(a AS DECIMAL(10, 2)) FROM t"},
 		{"", "SELECT a FROM t"},
 	}

@@ -41,15 +41,20 @@
 // (VersionFolded). It folds every bind-parameter style to ?: ?, ?N, $N,
 // :N, :name, :"name", @name, %s, %(name)s (also psycopg %b and %t) and
 // ClickHouse {name:Type}, and the MySQL and MariaDB user variables @'name',
-// @"name" and @`name`, which name the same variable as @name. A sign
+// @"name" and @`name`, which name the same variable as @name. With the
+// postgresql or redshift dialect @name keeps its spelling: there @ is the
+// absolute-value operator, so @a is abs(a) of a column. A sign
 // written directly before a numeric literal is dropped where only an operand
 // can follow, so x = -1 and x = 1 match, while -a, -(1), -? and a - 1
 // versus a + 1 stay distinct. That includes the counts after LIMIT, OFFSET,
 // FETCH FIRST and NEXT, TOP (SQL Server, Redshift and ClickHouse, right
 // after SELECT, DISTINCT or ALL), a window frame unit (ROWS, RANGE or GROUPS
 // after ORDER BY, PARTITION BY or OVER (), and a cursor FETCH or MOVE with
-// RELATIVE, ABSOLUTE, FORWARD or BACKWARD. A keyword where an operand starts
-// may be a column name (SELECT offset - 1, first - 1, rows - 1), so a sign
+// RELATIVE, ABSOLUTE, FORWARD or BACKWARD, and the operand after IS [NOT]
+// DISTINCT FROM, NOT BETWEEN and the other NOT operators, FROM in
+// SUBSTRING(s FROM -1), SET x TO, RETURNING, and BETWEEN SYMMETRIC or
+// ASYMMETRIC (PostgreSQL). A keyword where an operand starts
+// may be a column name (SELECT offset - 1, first - 1, from - 1), so a sign
 // after it is kept; after a value (FROM t LIMIT -1) the keyword introduces
 // an operand and the sign is dropped. Forms that only look like binds keep
 // their ModeTokens spelling: Snowflake @stage, $1 stage columns and $var

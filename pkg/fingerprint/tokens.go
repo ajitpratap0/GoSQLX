@@ -48,7 +48,12 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("fingerprint: tokenization failed: %w", err)
 	}
-	markDecodedNames(toks)
+	// From ASCII input, the common case, a name can hold U+FFFD only
+	// through an escape (U&"\FFFD"), which is longer than what it decodes
+	// to, so delimited already reports the name and the pass is skipped.
+	if !asciiOnly(sql) {
+		markDecodedNames(toks)
+	}
 	if opts.Mode == ModeFolded {
 		toks = foldBinds(toks, opts.Dialect)
 	}
@@ -133,14 +138,18 @@ func decoded(name string) bool {
 	return !asciiOnly(name) && (strings.ContainsRune(name, utf8.RuneError) || !utf8.ValidString(name))
 }
 
-// asciiOnly reports whether s holds no byte above 0x7f.
+// asciiOnly reports whether s holds no byte above 0x7f. It ORs eight bytes
+// per step: normalizeTokens runs it over every input.
 func asciiOnly(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			return false
-		}
+	var m byte
+	for len(s) >= 8 {
+		m |= s[0] | s[1] | s[2] | s[3] | s[4] | s[5] | s[6] | s[7]
+		s = s[8:]
 	}
-	return true
+	for i := 0; i < len(s); i++ {
+		m |= s[i]
+	}
+	return m < utf8.RuneSelf
 }
 func nameToken(t models.TokenWithSpan) bool {
 	return t.Token.Type == models.TokenTypeIdentifier || delimited(t)
@@ -178,7 +187,11 @@ func appendUpper(b []byte, s string) []byte {
 // or a name. A delimited name counts when the normal form drops its quotes
 // (see MustStayQuoted), since it is read back as that function.
 func castName(t models.TokenWithSpan, d keywords.SQLDialect) bool {
-	return (nameToken(t) || t.Token.Type.IsKeyword()) && (!delimited(t) || !namequote.MustStayQuoted(t.Token.Value, d)) && (upperEqual(t.Token.Value, "CAST") || upperEqual(t.Token.Value, "TRY_CAST") || upperEqual(t.Token.Value, "SAFE_CAST") || upperEqual(t.Token.Value, "XMLATTRIBUTES") || upperEqual(t.Token.Value, "XMLFOREST"))
+	v := t.Token.Value
+	// The spelling test is cheapest and fails for almost every name, so it
+	// runs first.
+	return (upperEqual(v, "CAST") || upperEqual(v, "TRY_CAST") || upperEqual(v, "SAFE_CAST") || upperEqual(v, "XMLATTRIBUTES") || upperEqual(v, "XMLFOREST")) &&
+		(nameToken(t) || t.Token.Type.IsKeyword()) && (!delimited(t) || !namequote.MustStayQuoted(v, d))
 }
 
 // unaryAfter excludes value-ending punctuation and QUESTION placeholders from
@@ -258,7 +271,14 @@ func redactModifierPrefix(b []byte, start int) []byte {
 
 func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Options) []byte {
 	doubleQuotedStrings := opts.Dialect == keywords.DialectMySQL || opts.Dialect == keywords.DialectMariaDB || opts.Dialect == keywords.DialectBigQuery
-	fold := opts.Mode == ModeFolded
+	// fold is the ModeFolded sign context (see foldCursor), nil in the
+	// other modes: one pointer keeps the default loop's state small.
+	var cursor foldCursor
+	var fold *foldCursor
+	if opts.Mode == ModeFolded {
+		cursor = foldCursor{ctx: ctxQuery, prev: models.TokenTypeEOF, d: opts.Dialect}
+		fold = &cursor
+	}
 	// Keep shallow queries on the stack; allocate only for deeper nesting.
 	var local [32]frame
 	stack := local[:]
@@ -275,10 +295,6 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 	pendingInto := false
 	pendingAS := 0
 	unaryColon := false
-	// ctx is the ModeFolded context after the token before (see advance),
-	// and ctxPrev that token's type: unlike prev, it skips a dropped ASC.
-	ctx := ctxQuery
-	ctxPrev := models.TokenTypeEOF
 	ddl, selected, with, main, statement, pending := false, false, false, false, false, false
 	line, lineStart := 1, 0
 	for i := range ts {
@@ -314,14 +330,15 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 			unary = false
 			pendingInto = false
 			unaryColon = false
-			ctx = ctxQuery
-			ctxPrev = models.TokenTypeSemicolon
+			if fold != nil {
+				fold.ctx, fold.prev = ctxQuery, models.TokenTypeSemicolon
+			}
 			continue
 		}
 		// ModeFolded drops a sign before a numeric literal that is redacted,
 		// before any state sees it, so -1 normalizes exactly like 1. Numbers
 		// in a type modifier are kept, and so is their sign.
-		if fold && (typ == models.TokenTypeMinus || typ == models.TokenTypePlus) && foldSign(ts, i, ctx) &&
+		if fold != nil && (typ == models.TokenTypeMinus || typ == models.TokenTypePlus) && foldSign(ts, i, fold.ctx) &&
 			!(depth > 0 && depth <= len(stack) && stack[depth-1].modifier) {
 			continue
 		}
@@ -668,9 +685,9 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 			}
 		}
 		// The normal form drops ASC, so it does not change the context.
-		if fold && (typ != models.TokenTypeAsc || dotted) {
-			ctx = advance(ctxPrev, ctx, &t, opts.Dialect)
-			ctxPrev = t.Token.Type
+		if fold != nil && (typ != models.TokenTypeAsc || dotted) {
+			fold.ctx = advance(fold.prev, fold.ctx, &t, fold.d)
+			fold.prev = t.Token.Type
 		}
 		before = prev
 		prev = t

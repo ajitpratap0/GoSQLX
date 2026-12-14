@@ -399,6 +399,23 @@ func TestNormalizeV2DecodedNames(t *testing.T) {
 			}
 		}
 	}
+	// ASCII input skips the decoded-name pass: there a name holds U+FFFD
+	// only through an escape, which is longer than its value, so the name
+	// keeps its delimiters without the pass.
+	for _, d := range append([]keywords.SQLDialect{""}, keywords.AllDialects()...) {
+		for _, sql := range []string{`SELECT U&"\FFFD" FROM t`, `SELECT U&"a\FFFDb" FROM t`, `SELECT U&"\+00FFFD" FROM t`, `SELECT "�" FROM t`} {
+			for _, mode := range []fingerprint.Mode{fingerprint.ModeTokens, fingerprint.ModeFolded} {
+				o := fingerprint.Options{Mode: mode, Dialect: d}
+				first, err := fingerprint.NormalizeWithOptions(sql, o)
+				if err != nil {
+					continue
+				}
+				if again, err := fingerprint.NormalizeWithOptions(first, o); err != nil || again != first {
+					t.Errorf("%q mode %v: normal form %q of %q is not a fixed point: %q, %v", d, mode, first, sql, again, err)
+				}
+			}
+		}
+	}
 }
 
 // TestNormalizeV2SQLServerAtAtWord covers @@ written before a word. The

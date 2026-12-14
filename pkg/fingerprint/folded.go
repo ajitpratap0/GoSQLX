@@ -38,7 +38,8 @@ func operandPunct(p models.TokenType) bool {
 
 // operandKeyword reports whether keyword p introduces an expression when it
 // is used as a keyword. INTO and USING: SELECT .. INTO :v, EXECUTE
-// IMMEDIATE .. USING :a.
+// IMMEDIATE .. USING :a. FROM: SUBSTRING(s FROM -1) and IS DISTINCT FROM -1
+// (see nextCtx); TO: SET x TO -1; RETURNING: DELETE .. RETURNING -1.
 func operandKeyword(p models.TokenType) bool {
 	switch p {
 	case models.TokenTypeSelect, models.TokenTypeWhere, models.TokenTypeOn, models.TokenTypeAnd,
@@ -47,7 +48,8 @@ func operandKeyword(p models.TokenType) bool {
 		models.TokenTypeThen, models.TokenTypeElse, models.TokenTypeBy, models.TokenTypeOrderBy,
 		models.TokenTypeGroupBy, models.TokenTypeHaving,
 		models.TokenTypeLimit, models.TokenTypeOffset, models.TokenTypeAll, models.TokenTypeDefault,
-		models.TokenTypeDistinct, models.TokenTypeInterval, models.TokenTypeInto, models.TokenTypeUsing:
+		models.TokenTypeDistinct, models.TokenTypeInterval, models.TokenTypeInto, models.TokenTypeUsing,
+		models.TokenTypeFrom, models.TokenTypeTo, models.TokenTypeReturning:
 		return true
 	}
 	return false
@@ -120,6 +122,12 @@ const (
 	// ctxWindow: the '(' of OVER (..): an operand can follow, and ROWS,
 	// RANGE and GROUPS there start a frame.
 	ctxWindow
+	// ctxIs: after IS NOT, IS DISTINCT or IS NOT DISTINCT, where FROM can
+	// only be the keyword of IS [NOT] DISTINCT FROM.
+	ctxIs
+	// ctxNot: after NOT that follows a value (a NOT BETWEEN, a NOT IN), where
+	// the next keyword is the operator NOT negates.
+	ctxNot
 )
 
 // nextCtx returns the context after token p, given the token pp before it
@@ -134,9 +142,11 @@ const (
 // (SELECT offset - 1) is taken as a value, except where it can only be the
 // keyword: SELECT that starts a query, DISTINCT and ALL right after SELECT or
 // '(' (ClickHouse reads SELECT distinct - 1 and sum(all - 1) as modifiers),
-// NOT, and INTERVAL in MySQL and MariaDB, where it is reserved. After '.'
-// every keyword is a name part. Missing a fold only keeps two shapes apart;
-// it never merges different shapes.
+// NOT, a keyword after NOT that follows a value (a NOT BETWEEN -1 AND 1),
+// INTERVAL in MySQL and MariaDB, where it is reserved, and FROM in IS
+// [NOT] DISTINCT FROM (ClickHouse reads SELECT DISTINCT from - 1 as a column
+// named from). After '.' every keyword is a name part. Missing a fold only
+// keeps two shapes apart; it never merges different shapes.
 //
 // A count follows some keywords and words, and a sign before it is unary
 // (see countCtx and wordCtx): FETCH FIRST|NEXT n, a window frame unit
@@ -165,7 +175,20 @@ func nextCtx(pp models.TokenType, c operandCtx, p models.TokenType, d keywords.S
 	if pp == models.TokenTypePeriod {
 		return ctxValue
 	}
+	switch {
+	case p == models.TokenTypeNot && pp == models.TokenTypeIs,
+		p == models.TokenTypeDistinct && (pp == models.TokenTypeIs || (pp == models.TokenTypeNot && c == ctxIs)):
+		return ctxIs
+	case p == models.TokenTypeFrom && pp == models.TokenTypeDistinct && c == ctxIs:
+		return ctxOperand
+	}
 	if c == ctxValue {
+		if p == models.TokenTypeNot {
+			return ctxNot
+		}
+		return ctxOperand
+	}
+	if c == ctxNot {
 		return ctxOperand
 	}
 	switch p {
@@ -234,18 +257,21 @@ func countCtx(pp models.TokenType, c operandCtx, p models.TokenType) operandCtx 
 	return ctxValue
 }
 
-// Words the tokenizer reads as identifiers that a count follows.
+// Words the tokenizer reads as identifiers that a count or an operand
+// follows.
 const (
 	countNone      uint8 = iota
 	countTop             // TOP
 	countMove            // MOVE (a PostgreSQL cursor statement)
 	countDirection       // RELATIVE, ABSOLUTE, FORWARD, BACKWARD (cursor FETCH and MOVE)
+	countReturning       // RETURNING
+	countSymmetric       // SYMMETRIC, ASYMMETRIC (BETWEEN SYMMETRIC in PostgreSQL)
 )
 
 // countWord returns the count word an identifier value spells, whatever its
 // case.
 func countWord(v string) uint8 {
-	if len(v) < 3 || len(v) > 8 {
+	if len(v) < 3 || len(v) > 10 {
 		return countNone
 	}
 	switch v[0] | 0x20 {
@@ -257,10 +283,20 @@ func countWord(v string) uint8 {
 		if strings.EqualFold(v, "MOVE") {
 			return countMove
 		}
+	case 's':
+		if strings.EqualFold(v, "SYMMETRIC") {
+			return countSymmetric
+		}
 	case 'r', 'a', 'f', 'b':
 		if strings.EqualFold(v, "RELATIVE") || strings.EqualFold(v, "ABSOLUTE") ||
 			strings.EqualFold(v, "FORWARD") || strings.EqualFold(v, "BACKWARD") {
 			return countDirection
+		}
+		if strings.EqualFold(v, "RETURNING") {
+			return countReturning
+		}
+		if strings.EqualFold(v, "ASYMMETRIC") {
+			return countSymmetric
 		}
 	}
 	return countNone
@@ -281,6 +317,13 @@ func topDialect(d keywords.SQLDialect) bool {
 //   - MOVE at the start of a statement: MOVE -1 FROM c.
 //   - A direction right after FETCH or after MOVE at the start of a
 //     statement: FETCH RELATIVE -1 FROM c.
+//   - RETURNING after a value, like the operand keywords (see nextCtx):
+//     DELETE FROM t WHERE a = 1 RETURNING -1. Where an operand starts it is
+//     a column (ClickHouse, SQL Server: SELECT returning - 1).
+//   - SYMMETRIC and ASYMMETRIC right after the keyword BETWEEN in
+//     PostgreSQL, where both are reserved: a BETWEEN SYMMETRIC -1 AND 1.
+//     Elsewhere they are column names (ClickHouse: a BETWEEN symmetric - 1
+//     AND 3 subtracts).
 func wordCtx(pp models.TokenType, c operandCtx, w uint8, d keywords.SQLDialect) operandCtx {
 	switch w {
 	case countTop:
@@ -296,6 +339,14 @@ func wordCtx(pp models.TokenType, c operandCtx, w uint8, d keywords.SQLDialect) 
 		// After an identifier, only MOVE at a statement start leaves an
 		// operand context.
 		if pp == models.TokenTypeFetch || (pp == models.TokenTypeIdentifier && c == ctxOperand) {
+			return ctxOperand
+		}
+	case countReturning:
+		if c == ctxValue && pp != models.TokenTypePeriod {
+			return ctxOperand
+		}
+	case countSymmetric:
+		if pp == models.TokenTypeBetween && c == ctxOperand && (d == keywords.DialectPostgreSQL || d == "") {
 			return ctxOperand
 		}
 	}
@@ -315,9 +366,22 @@ func advance(pp models.TokenType, c operandCtx, t *models.TokenWithSpan, d keywo
 		return ctxValue
 	}
 	if k := tokenClass(p) & classMask; k < classQuery {
+		// The tokenizer reads TO as a generic keyword.
+		if p == models.TokenTypeKeyword && upperEqual(t.Token.Value, "TO") {
+			return nextCtx(pp, c, models.TokenTypeTo, d)
+		}
 		return operandCtx(k)
 	}
 	return nextCtx(pp, c, p, d)
+}
+
+// foldCursor is the ModeFolded context appendNormalV2 keeps: ctx is the
+// context after the token before (see advance), and prev that token's type;
+// unlike the loop's prev, it skips a dropped ASC.
+type foldCursor struct {
+	ctx  operandCtx
+	prev models.TokenType
+	d    keywords.SQLDialect
 }
 
 // foldSign reports whether the sign token ts[i] is dropped in ModeFolded: it
@@ -351,7 +415,9 @@ func allDigits(s string) bool {
 //   - ?, ?N (SQLite), :N and :name (Oracle, SQLite), {name:Type}
 //     (ClickHouse): always.
 //   - @name: the parameter or variable of SQL Server, BigQuery, SQLite and
-//     .NET drivers, except in Snowflake, where @name is a stage.
+//     .NET drivers, except in Snowflake, where @name is a stage, and in
+//     PostgreSQL and Redshift, where @ is the absolute-value operator
+//     (PostgreSQL 17: SELECT @a is abs(a)).
 //   - $N: PostgreSQL-style positional, except in Snowflake, where $N is a
 //     column position of a staged file.
 //   - $name: only SQLite binds it; elsewhere it is a variable or a pseudo
@@ -371,7 +437,7 @@ func bindPlaceholder(v string, d keywords.SQLDialect) bool {
 		c := strings.IndexByte(v, ':')
 		return c > 0 && braceType(strings.TrimSuffix(v[c+1:], "}"))
 	case '@':
-		return d != keywords.DialectSnowflake
+		return d != keywords.DialectSnowflake && d != keywords.DialectPostgreSQL && d != keywords.DialectRedshift
 	case '$':
 		if allDigits(v[1:]) {
 			return d != keywords.DialectSnowflake

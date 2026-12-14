@@ -105,18 +105,70 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT geography::STGeomFromText('POINT(1 2)', -1)`, "....O......", "..........."},
 		{`SELECT [geography]::Point(1, -2, 4326)`, "....O......", "..........."},
 		{`SELECT hierarchyid::GetRoot()`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
-		// #1045: only a CLR type name starts a static member call. A column,
-		// bracketed or qualified (t.x, [t].[x], [x]), keeps the v1.18 cast
-		// reading, so a signed or string argument is rejected again.
-		{`SELECT t.x::Foo(-1) FROM t`, "...........", "..........."},
-		{`SELECT t.x::Foo('a') FROM t`, "........O..", "..........."},
-		{`SELECT [t].[x]::Foo(-1) FROM t`, "...........", "..........."},
+		// #1045: a static member call needs a type on the left of ::. SQL
+		// Server has no :: cast and binds every one- or two-part receiver as a
+		// type ("Type t.x is not a defined system type", error 243, even when
+		// t.x is a column in scope), so any schema.type prefix is a static
+		// member call: s.MyType::Parse('x'), [s].[MyType]::Parse('x'), and
+		// t.x::Foo(-1), which is the same syntax. A bracketed one-part name
+		// other than a CLR system type ([x], [MyType]) keeps the v1.18 cast
+		// reading, and three parts are never a type (error 117).
+		{`SELECT t.x::Foo(-1) FROM t`, "....O......", "..........."},
+		{`SELECT t.x::Foo('a') FROM t`, "....O...O..", "..........."},
+		{`SELECT [t].[x]::Foo(-1) FROM t`, "....O......", "..........."},
 		{`SELECT [x]::Foo(-1) FROM t`, "...........", "..........."},
 		{`SELECT [x]::Foo(1) FROM t`, "....O.OOOO.", "....O.OOO.."},
 		{`SELECT t.x::Foo(1) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT [MyType]::Parse('x')`, "........O..", "..........."},
-		{`SELECT s.MyType::Parse('x')`, "........O..", "..........."},
+		{`SELECT s.MyType::Parse('x')`, "....O...O..", "..........."},
+		{`SELECT [s].[MyType]::Parse('x')`, "....O......", "..........."},
+		{`SELECT "s"."MyType"::Parse('x')`, "....O...O..", "..........."},
+		{`SELECT s.MyType::Parse('x').ToString()`, "....O......", "..........."},
+		{`SELECT s.MyType::Parse('x').Prop`, "....O......", "..........."},
 		{`SELECT db.dbo.MyType::Parse('x')`, "........O..", "..........."},
+		{`SELECT db.s.MyType::Parse('x')`, "........O..", "..........."},
+		{`SELECT s.MyType::Parse`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		// A member named like a built-in type stays a cast only with cast
+		// type parameters; t.x::varchar(-1) is a static member call.
+		{`SELECT t.x::varchar(-1) FROM t`, "....O......", "..........."},
+		{`SELECT t.x::varchar(10) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		// CLR member access after a call result, a variable or a
+		// parenthesized value (#1045 follow-up): a property (.Lat) or a method
+		// (.STAsText()), chained. The member name is a word that is not
+		// reserved, or a bracketed or quoted name.
+		{`SELECT geography::Point(47.6, -122.3, 4326).Lat`, "....O......", "..........."},
+		{`SELECT geography::Point(47.6, -122.3, 4326).Long`, "....O......", "..........."},
+		{`SELECT geography::Point(47.6, -122.3, 4326).STAsText()`, "....O......", "....O......"},
+		{`SELECT geometry::STGeomFromText('POINT(1 2)', 0).STX`, "....O......", "..........."},
+		{`SELECT geometry::STGeomFromText('POINT(1 2)', 0).STBuffer(1).STArea()`, "....O......", "....O......"},
+		{`SELECT geometry::STGeomFromText('POINT(1 2)', 0).STBuffer(1).STArea`, "....O......", "..........."},
+		{`SELECT geometry::STGeomFromText('POINT(1 2)', 0).STX.ToString()`, "....O......", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).[Lat]`, "....O......", "..........."},
+		{`SELECT geography::Point(1, 2, 4326)."Lat"`, "....O......", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).[STAsText]()`, "....O......", "..........."},
+		{`SELECT (geography::Point(1, 2, 4326)).Lat`, "OO..OO..OO.", "OO...O..OO."},
+		{`SELECT (t.geo).Lat FROM t`, "OO..OO..OO.", "OO...O..OO."},
+		{`SELECT hierarchyid::GetRoot().ToString()`, "....O......", "....O......"},
+		{`SELECT @g.STAsText()`, "....O......", "....O......"},
+		{`SELECT @g.Lat`, "..OOO......", "..OO......."},
+		{`SELECT @g.Lat.ToString()`, "....O......", "..........."},
+		{`SELECT t.geo.Lat FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT t.geo.STDistance(@p) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT t.geo.STBuffer(1).STArea() FROM t`, "....OO.....", "....OO....."},
+		{`SELECT t.geo.STAsText().Length FROM t`, "....OO.....", ".....O....."},
+		{`SELECT CAST(x AS geography).Lat FROM t`, "....O......", "..........."},
+		{`SELECT dbo.f(x).Lat`, "....OO.....", ".....O....."},
+		{`SELECT 1 WHERE geography::Point(1, 2, 4326).Lat > 0`, "....O......", "..........."},
+		{`SELECT -geography::Point(1, 2, 4326).Lat`, "....O......", "..........."},
+		// SQL Server rejects these: a reserved word, a number, *, a variable
+		// or a :: after the member.
+		{`SELECT geography::Point(1, 2, 4326).select`, "...........", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).from`, "...........", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).123`, "........O..", "........O.."},
+		{`SELECT geography::Point(1, 2, 4326).*`, "...........", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).@x`, "...........", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).Lat::Foo`, "...........", "..........."},
+		{`SELECT (geography::Point(1, 2, 4326)).*`, "OO......OO.", "OO......OO."},
 		{`SELECT 'geography'::Point(1, -2, 4326)`, "...........", "..........."},
 		{`SELECT geometry::STGeomFromText('POINT(1 1)', 0)`, "....O...O..", "..........."},
 		{`SELECT [geometry]::STGeomFromText('POINT(1 1)', 0)`, "....O...O..", "..........."},

@@ -524,13 +524,29 @@ func (p *Parser) parseCastOperand() (ast.Expression, error) {
 }
 
 // parsePrimaryWithCasts parses a primary expression and the :: casts that
-// follow it, which bind tighter than any operator, prefix signs included.
+// follow it, which bind tighter than any operator, prefix signs included. In
+// SQL Server the CLR member access on a call result binds as tightly, so it
+// is consumed here too: -geography::Point(1, 2, 4326).Lat is
+// -(geography::Point(1, 2, 4326).Lat), as parseJSONExpression reads it
+// without the sign.
 func (p *Parser) parsePrimaryWithCasts() (ast.Expression, error) {
 	operand, err := p.parsePrimaryExpression()
 	if err != nil {
 		return nil, err
 	}
-	return p.parsePostfixCasts(operand)
+	sqlServerMember := p.IsSQLServer()
+	if sqlServerMember && p.isType(models.TokenTypePeriod) {
+		if operand, err = p.parseCallResultAccess(operand); err != nil {
+			return nil, err
+		}
+	}
+	if operand, err = p.parsePostfixCasts(operand); err != nil {
+		return nil, err
+	}
+	if sqlServerMember && p.isType(models.TokenTypePeriod) {
+		return p.parseCallResultAccess(operand)
+	}
+	return operand, nil
 }
 
 // parsePostfixCasts wraps operand in the PostgreSQL-style postfix casts

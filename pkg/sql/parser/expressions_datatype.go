@@ -207,13 +207,15 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 
 // staticMemberReceiver reports whether the "::" at token index colon follows
 // a SQL Server CLR type name, so that the "::" may start a static member call
-// (geography::Point(47.6, -122.3, 4326)) rather than a cast. The receiver is
-// a type when it is one of the CLR system types geography, geometry and
-// hierarchyid, bare or bracketed ([geography]), or a two-part name in the dbo
-// or sys schema (sys.geography, [dbo].[MyType]::Parse('x')). Any other name
-// reads as a column, bracketed or qualified (x, [x], t.x, [t].[x]): s.T::M()
-// cannot be told from table.column::type(...), so it keeps v1.18's cast
-// reading (#1045). SQL Server allows at most one prefix on a type name, so a
+// (geography::Point(47.6, -122.3, 4326)) rather than a cast. SQL Server has no
+// :: cast: it binds the name before "::" as a type, [schema.]type, and
+// reports "Type t.x is not a defined system type" (error 243) even when t.x is
+// a column in scope. So any two-part name, bare, bracketed or double-quoted,
+// is a schema-qualified type (s.MyType::Parse('x'), [s].[MyType]::Parse('x'),
+// sys.geography). A one-part name is a type only when it is one of the CLR
+// system types geography, geometry and hierarchyid, bare or bracketed
+// ([geography]); other one-part names keep v1.18's cast reading (#1045). SQL
+// Server allows at most one prefix on a type name (error 117), so a
 // three-part receiver (db.dbo.T) is never a type.
 func (p *Parser) staticMemberReceiver(colon int) bool {
 	if colon < 1 || colon >= len(p.tokens) || p.tokens[colon].Token.Type != models.TokenTypeDoubleColon {
@@ -229,8 +231,7 @@ func (p *Parser) staticMemberReceiver(colon int) bool {
 	if colon < 3 || colon >= 4 && p.tokens[colon-4].Token.Type == models.TokenTypePeriod {
 		return false
 	}
-	schema := p.tokens[colon-3].Token
-	return isNameToken(schema) && (equalsUpper(schema.Value, "DBO") || equalsUpper(schema.Value, "SYS"))
+	return isNameToken(p.tokens[colon-3].Token)
 }
 
 // isNameToken reports whether tok is an identifier, bare, bracketed or

@@ -49,6 +49,9 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 				return nil, err
 			}
 			expr = call
+		case p.isType(models.TokenTypePeriod) && p.isSQLServerProperty() && !isRowValue(expr):
+			// SQL Server CLR property of a value: (geography::Point(..)).Lat
+			expr = p.parseSQLServerProperty(expr, false)
 		case p.isType(models.TokenTypePeriod):
 			if !p.compositeFieldAccessAllowed(expr) {
 				return nil, goerrors.UnsupportedFeatureError(
@@ -176,14 +179,68 @@ func (p *Parser) isTupleElementAccess() bool {
 }
 
 // isSQLServerMethodCall reports whether the current '.' starts a SQL Server
-// method call on the value before it: .name( with a bare method name.
+// method call on the value before it: .name( with a bare method name or a
+// delimited one (.[STAsText]()).
 func (p *Parser) isSQLServerMethodCall() bool {
-	if !p.IsSQLServer() {
+	if !p.IsSQLServer() || p.peekTypeAt(2) != models.TokenTypeLParen {
 		return false
 	}
 	name := p.peekToken().Token
-	return name.Quote == 0 && isBareWord(name.Value) && p.peekTypeAt(2) == models.TokenTypeLParen &&
-		p.peekTypeAt(1) != models.TokenTypeNumber
+	return name.Quote == 0 && isBareWord(name.Value) && p.peekTypeAt(1) != models.TokenTypeNumber ||
+		p.isDelimitedNameAt(p.currentPos+1)
+}
+
+// isSQLServerProperty reports whether the current '.' selects a SQL Server
+// CLR property of the value before it (.Lat, .[Lat]): a name that is not a
+// T-SQL reserved word, not followed by '('. SQL Server rejects a reserved
+// word (.select), a number, * and a variable after the dot.
+func (p *Parser) isSQLServerProperty() bool {
+	return p.IsSQLServer() && p.peekTypeAt(2) != models.TokenTypeLParen && p.isTSQLIndexNameAt(p.currentPos+1)
+}
+
+// isRowValue reports whether expr is a row value (a, b), which SQL Server
+// has no member of: (a, b).c is a syntax error there.
+func isRowValue(expr ast.Expression) bool {
+	_, ok := expr.(*ast.TupleExpression)
+	return ok
+}
+
+// isDelimitedNameAt reports whether token i is a delimited identifier:
+// [name], "name" or `name`.
+func (p *Parser) isDelimitedNameAt(i int) bool {
+	if !p.isIdentifierAt(i) {
+		return false
+	}
+	tok := &p.tokens[i]
+	return tok.Token.Quote != 0 || isQuotedSpan(tok) || tok.Token.Type == models.TokenTypeDoubleQuotedString
+}
+
+// parseSQLServerProperty parses .name after expr, a SQL Server CLR property;
+// the current token is the '.'.
+func (p *Parser) parseSQLServerProperty(expr ast.Expression, bare bool) *ast.FieldAccessExpression {
+	pos := p.currentLocation()
+	p.advance() // Consume .
+	field := &ast.FieldAccessExpression{Expr: expr, Field: p.currentToken.Token.Value, Bare: bare, Pos: pos}
+	p.setMemberQuote(field)
+	p.advance() // Consume the property name
+	return field
+}
+
+// setMemberQuote records the delimiter of the current member name on field:
+// "name" as before, and in SQL Server also [name], whose brackets SQL()
+// keeps ("name" is a string when QUOTED_IDENTIFIER is OFF).
+func (p *Parser) setMemberQuote(field *ast.FieldAccessExpression) {
+	if p.isType(models.TokenTypeDoubleQuotedString) {
+		field.Quoted = true
+		return
+	}
+	if !p.IsSQLServer() || !p.isType(models.TokenTypeIdentifier) {
+		return
+	}
+	switch q := p.currentToken.Token.Quote; q {
+	case '[', '"':
+		field.Quoted, field.QuoteStyle = true, q
+	}
 }
 
 // parseMethodCall parses .name(args) after expr; the current token is the '.'
@@ -191,11 +248,10 @@ func (p *Parser) isSQLServerMethodCall() bool {
 func (p *Parser) parseMethodCall(expr ast.Expression, bare bool) (*ast.FieldAccessExpression, error) {
 	pos := p.currentLocation()
 	p.advance() // Consume .
-	name := p.currentToken.Token.Value
-	quoted := p.isType(models.TokenTypeDoubleQuotedString)
+	call := &ast.FieldAccessExpression{Expr: expr, Field: p.currentToken.Token.Value, IsCall: true, Bare: bare, Pos: pos}
+	p.setMemberQuote(call)
 	p.advance() // Consume the method name
 	p.advance() // Consume (
-	call := &ast.FieldAccessExpression{Expr: expr, Field: name, Quoted: quoted, IsCall: true, Bare: bare, Pos: pos}
 	for !p.isType(models.TokenTypeRParen) {
 		arg, err := p.parseExpression()
 		if err != nil {
@@ -222,6 +278,7 @@ func (p *Parser) parseMethodCall(expr ast.Expression, bare bool) (*ast.FieldAcce
 //	Oracle       XMLAGG(..).getclobval()        method of an object value
 //	SQL Server   @x.value('(/a)[1]', 'int')     method of an xml / CLR value
 //	             geography::Point(1, 2, 4326).STDistance(g)
+//	             geography::Point(1, 2, 4326).Lat, @g.Lat   CLR property
 //
 // Anything else is left alone, so a '.' the grammar does not accept here still
 // reports the usual error.
@@ -241,6 +298,8 @@ func (p *Parser) parseCallResultAccess(expr ast.Expression) (ast.Expression, err
 				return nil, err
 			}
 			expr = call
+		case p.isSQLServerProperty() && isCallResult(expr, true):
+			expr = p.parseSQLServerProperty(expr, true)
 		case p.isOracleMemberAccess(expr):
 			pos := p.currentLocation()
 			p.advance() // Consume .
@@ -289,8 +348,9 @@ func (p *Parser) isOracleMethodCall(expr ast.Expression) bool {
 // static member call on the type named by left: geography::Point(1, 2, 4326).
 // SQL Server has no :: cast, so the call form is a member of a CLR type; a
 // member that is a built-in type name followed by '(' stays a cast. left must
-// name a CLR type (staticMemberReceiver): on a column, bare, bracketed or
-// qualified (x, [x], t.x), x::Foo(1, 2) keeps v1.18's cast reading.
+// name a CLR type (staticMemberReceiver): a CLR system type or any
+// schema-qualified name (s.MyType, t.x); on another one-part name (x, [x]),
+// x::Foo(1, 2) keeps v1.18's cast reading.
 func (p *Parser) isStaticMemberCall(left ast.Expression) bool {
 	if !p.IsSQLServer() {
 		return false
@@ -300,7 +360,38 @@ func (p *Parser) isStaticMemberCall(left ast.Expression) bool {
 	}
 	name := p.peekToken().Token
 	return name.Quote == 0 && isBareWord(name.Value) && p.peekTypeAt(2) == models.TokenTypeLParen &&
-		!isTSQLBuiltinType(name.Value)
+		(!isTSQLBuiltinType(name.Value) || !p.castTypeParamsAt(p.currentPos+3))
+}
+
+// castTypeParamsAt reports whether the parenthesized list whose first token
+// is at index i holds what a cast type takes in v1.18's grammar: nothing, or
+// comma-separated unsigned numbers and names (varchar(10), varchar(max),
+// decimal(10, 2)). A member named like a built-in type with other arguments,
+// geography::varchar(-1), is a static member call, as SQL Server reads it;
+// a cast could not carry a signed type parameter.
+func (p *Parser) castTypeParamsAt(i int) bool {
+	tok := func(j int) models.TokenType {
+		if j < len(p.tokens) {
+			return p.tokens[j].Token.Type
+		}
+		return models.TokenTypeEOF
+	}
+	if tok(i) == models.TokenTypeRParen {
+		return true
+	}
+	for {
+		if t := tok(i); t != models.TokenTypeNumber && t != models.TokenTypeIdentifier {
+			return false
+		}
+		switch tok(i + 1) {
+		case models.TokenTypeRParen:
+			return true
+		case models.TokenTypeComma:
+			i += 2
+		default:
+			return false
+		}
+	}
 }
 
 // isTSQLBuiltinType reports whether name is a built-in SQL Server type name.

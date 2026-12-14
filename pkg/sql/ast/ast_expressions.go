@@ -326,7 +326,10 @@ type FieldAccessExpression struct {
 	Expr   Expression
 	Field  string
 	Quoted bool
-	Pos    models.Location // Source position of the dot
+	// QuoteStyle is the delimiter of a quoted Field: 0 or '"' for "name",
+	// '[' for SQL Server's [name].
+	QuoteStyle rune
+	Pos        models.Location // Source position of the dot
 	// IsCall marks a method call on the value, (expr).name(args), as SQL
 	// Server writes on xml values: (SELECT ... FOR XML PATH(''), TYPE).value(
 	// '.', 'NVARCHAR(MAX)'). Field is the method name and Args its arguments.

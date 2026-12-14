@@ -200,12 +200,27 @@ func TestDataTypes_SQLServerStaticMemberReceiver(t *testing.T) {
 		{"SELECT [dbo].[MyType]::Parse('x')", true},
 		{"SELECT [dbo].MyType::Parse('x')", true},
 		{"SELECT dbo.x::Foo(-1) FROM dbo", true},
+		// SQL Server binds every schema.name:: receiver as a type, so any
+		// schema qualifies a static member call (#1045 follow-up).
+		{"SELECT s.MyType::Parse('x')", true},
+		{"SELECT [s].[MyType]::Parse('x')", true},
+		{`SELECT "s"."MyType"::Parse('x')`, true},
+		{"SELECT t.x::Foo(1) FROM t", true},
+		{"SELECT [t].[x]::Foo(1) FROM t", true},
+		{"SELECT t.geography::Point(1, 2, 4326) FROM t", true},
 		{"SELECT x::Foo(1) FROM t", false},
 		{"SELECT [x]::Foo(1) FROM t", false},
-		{"SELECT t.x::Foo(1) FROM t", false},
-		{"SELECT [t].[x]::Foo(1) FROM t", false},
-		{"SELECT t.geography::Point(1, 2, 4326) FROM t", false},
 		{"SELECT a.b.c::Foo(1) FROM t", false},
+		{"SELECT s.MyType::Parse FROM t", false},
+		{"SELECT t.x::varchar(10) FROM t", false},
+		{"SELECT t.x::varchar(max) FROM t", false},
+		{"SELECT geography::varchar(10)", false},
+		// A built-in type name with arguments a cast cannot take is a static
+		// member call; as a cast it rendered CAST(x AS varchar(-1)), which
+		// does not parse.
+		{"SELECT geography::varchar(-1)", true},
+		{"SELECT t.x::varchar(-1) FROM t", true},
+		{"SELECT dbo.x::varchar('a') FROM t", true},
 	}
 	for _, tc := range cases {
 		tree, err := gosqlx.ParseWithDialect(tc.sql, keywords.DialectSQLServer)

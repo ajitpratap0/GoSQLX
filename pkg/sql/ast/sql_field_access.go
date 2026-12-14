@@ -74,7 +74,7 @@ func (f *FieldAccessExpression) writeMember(buf *bytes.Buffer) {
 	// could not form a bare word; quoting a reserved word here would turn
 	// Quoted false into true on a re-parse.
 	if f.Quoted || (f.Field != "*" && !isBareNameChars(f.Field, false) && !isTupleElementNumber(f.Field)) {
-		writeQuotedIdentifier(buf, f.Field)
+		writeDelimitedIdentifier(buf, f.Field, f.QuoteStyle)
 	} else {
 		buf.WriteString(f.Field)
 	}

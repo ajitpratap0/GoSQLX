@@ -1044,10 +1044,11 @@ func (p *Parser) postfixNullTest(left ast.Expression) (ast.Expression, bool) {
 	pos := p.currentLocation()
 	p.advance()
 	return &ast.BinaryExpression{
-		Left:     left,
-		Operator: "IS NULL",
-		Right:    &ast.LiteralValue{Value: nil, Type: "null"},
-		Not:      isNot,
-		Pos:      pos,
+		Left:        left,
+		Operator:    "IS NULL",
+		Right:       &ast.LiteralValue{Value: nil, Type: "null"},
+		Not:         isNot,
+		PostfixNull: true,
+		Pos:         pos,
 	}, true
 }

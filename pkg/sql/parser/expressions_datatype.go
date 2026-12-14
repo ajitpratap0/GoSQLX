@@ -34,10 +34,12 @@ import (
 // meaning.
 func (p *Parser) colonCast(expr ast.Expression, dataType string) *ast.CastExpression {
 	_, typeName := expr.(*ast.Identifier)
+	member := typeName && p.IsSQLServer() && !p.typeNameKeyword && strings.IndexByte(dataType, '(') > 0
 	return &ast.CastExpression{
 		Expr:         expr,
 		Type:         dataType,
-		StaticMember: typeName && p.IsSQLServer() && !p.typeNameKeyword && strings.IndexByte(dataType, '(') > 0,
+		StaticMember: member,
+		DoubleColon:  !member,
 	}
 }
 

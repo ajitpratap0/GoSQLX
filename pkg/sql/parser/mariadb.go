@@ -200,10 +200,29 @@ func (p *Parser) parseAlterSequenceStatement() (*ast.AlterSequenceStatement, err
 
 // skipSequenceEquals consumes the optional "=" of a sequence option written
 // as NAME = value.
-func (p *Parser) skipSequenceEquals() {
+func (p *Parser) skipSequenceEquals() bool {
 	if p.isType(models.TokenTypeEq) {
 		p.advance()
+		return true
 	}
+	return false
+}
+
+// sequenceValueForm consumes the word (WITH, BY) or "=" before a sequence
+// option value, if any, and returns which was written (ast.SeqFormWord,
+// SeqFormEquals or SeqFormBare). word is "" for options without a word.
+func (p *Parser) sequenceValueForm(word string) uint16 {
+	if word != "" && strings.EqualFold(p.currentToken.Token.Value, word) {
+		p.advance()
+		return ast.SeqFormWord
+	}
+	if p.skipSequenceEquals() {
+		return ast.SeqFormEquals
+	}
+	if word == "" {
+		return ast.SeqFormWord
+	}
+	return ast.SeqFormBare
 }
 
 // parseSequenceOptions parses sequence option keywords into opts until no
@@ -226,11 +245,7 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 			opts.DataType = typ
 		case "START":
 			p.advance()
-			if strings.EqualFold(p.currentToken.Token.Value, "WITH") {
-				p.advance()
-			} else {
-				p.skipSequenceEquals()
-			}
+			opts.SetForm(ast.SeqStart, p.sequenceValueForm("WITH"))
 			lit, err := p.parseNumericLit()
 			if err != nil {
 				return err
@@ -238,11 +253,7 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 			opts.StartWith = lit
 		case "INCREMENT":
 			p.advance()
-			if strings.EqualFold(p.currentToken.Token.Value, "BY") {
-				p.advance()
-			} else {
-				p.skipSequenceEquals()
-			}
+			opts.SetForm(ast.SeqIncrement, p.sequenceValueForm("BY"))
 			lit, err := p.parseNumericLit()
 			if err != nil {
 				return err
@@ -250,7 +261,7 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 			opts.IncrementBy = lit
 		case "MINVALUE":
 			p.advance()
-			p.skipSequenceEquals()
+			opts.SetForm(ast.SeqMinValue, p.sequenceValueForm(""))
 			lit, err := p.parseNumericLit()
 			if err != nil {
 				return err
@@ -258,7 +269,7 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 			opts.MinValue, opts.NoMinValue = lit, false
 		case "MAXVALUE":
 			p.advance()
-			p.skipSequenceEquals()
+			opts.SetForm(ast.SeqMaxValue, p.sequenceValueForm(""))
 			lit, err := p.parseNumericLit()
 			if err != nil {
 				return err
@@ -295,7 +306,7 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 			opts.CycleMode = ast.NoCycleBehavior
 		case "CACHE":
 			p.advance()
-			p.skipSequenceEquals()
+			opts.SetForm(ast.SeqCache, p.sequenceValueForm(""))
 			lit, err := p.parseNumericLit()
 			if err != nil {
 				return err
@@ -312,9 +323,12 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 				p.advance()
 			case p.isType(models.TokenTypeEq):
 				p.advance()
+				opts.SetForm(ast.SeqRestart, ast.SeqFormEquals)
 			case !p.isSignedNumberStart():
 				opts.Restart = true
 				continue
+			default:
+				opts.SetForm(ast.SeqRestart, ast.SeqFormBare)
 			}
 			lit, err := p.parseNumericLit()
 			if err != nil {

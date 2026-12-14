@@ -287,6 +287,13 @@ WHERE id = 1; -- one user
 SELECT 2
 ```
 
+Formatting keeps the query's fingerprint: it changes layout and keyword case
+only. Names, function names and other words that are not keywords keep their
+source case, and source spellings are written back as written (`x::int`, MySQL
+`LIMIT 5, 10`, a string alias `AS 'total'`, `DISTINCTROW`, adjacent string
+literals). Statements the source separated without `;` (T-SQL scripts) stay
+without one, since a `;` there can change how SQL Server reads the script.
+
 `--no-uppercase` writes every keyword in lower case, including keyword operators
 (`AND`, `IN`, `IS NULL`, `BETWEEN`, `CASE`, `DESC`), data types and built-in
 function keywords. Identifiers, quoted names and literals keep their spelling:

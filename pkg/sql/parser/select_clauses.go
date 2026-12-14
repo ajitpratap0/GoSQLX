@@ -341,6 +341,10 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 		return ast.TableReference{}, nil, p.expectedError(") or JOIN")
 	}
 	p.advance() // Consume )
+	// The parentheses go back around the group's joins when formatted.
+	if n := len(joins); n > 0 && joins[n-1].CloseParens < 255 {
+		joins[n-1].CloseParens++
+	}
 
 	// The group is flattened into its left-most table, so a modifier written
 	// after ")" has nothing correct to attach to: FINAL would silently apply
@@ -606,8 +610,9 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 	}
 
 	// ClickHouse strictness after the kind: LEFT SEMI JOIN, LEFT ANY JOIN.
-	if explicitType {
+	if explicitType && jc.Strictness == "" {
 		p.parseJoinStrictness(jc)
+		jc.StrictnessAfter = jc.Strictness != ""
 	}
 
 	// SQL Server join hints after an explicit kind: INNER HASH JOIN,

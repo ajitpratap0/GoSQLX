@@ -57,16 +57,53 @@ type SelectExtras struct {
 	LimitAll         bool             // PostgreSQL LIMIT ALL
 	OffsetRows       bool             // OFFSET n ROW / ROWS
 	LimitWithTies    bool             // ClickHouse LIMIT n WITH TIES
+	LimitComma       bool             // MySQL / MariaDB / SQLite / ClickHouse LIMIT offset, count
+	OffsetFirst      bool             // OFFSET m LIMIT n: OFFSET written before LIMIT (PostgreSQL)
 
-	SelectModifiers []string           // MySQL/MariaDB HIGH_PRIORITY, STRAIGHT_JOIN, SQL_CALC_FOUND_ROWS, ... after SELECT [DISTINCT]
-	Into            *SelectInto        // SELECT ... INTO table / variables / OUTFILE
-	Interpolate     *InterpolateClause // ClickHouse ORDER BY ... WITH FILL INTERPOLATE (col AS expr, ...)
-	LimitBy         *LimitByClause     // ClickHouse LIMIT n [OFFSET m] BY expr, ...
-	ForOutput       *ForOutputClause   // SQL Server FOR JSON / FOR XML / FOR BROWSE
-	QueryHints      []QueryHint        // SQL Server OPTION (hint, ...)
-	OutputFormat    string             // ClickHouse FORMAT name
-	RowsExamined    Expression         // MariaDB LIMIT ... ROWS EXAMINED n
-	Procedure       *FunctionCall      // MySQL / MariaDB PROCEDURE ANALYSE(...)
+	SelectModifiers []string // MySQL/MariaDB HIGH_PRIORITY, STRAIGHT_JOIN, SQL_CALC_FOUND_ROWS, ... after SELECT [DISTINCT]
+	// DistinctWord is the synonym spelled for DISTINCT: DISTINCTROW (MySQL,
+	// MariaDB) or UNIQUE (Oracle); "" for DISTINCT.
+	DistinctWord string
+	Into         *SelectInto        // SELECT ... INTO table / variables / OUTFILE
+	Interpolate  *InterpolateClause // ClickHouse ORDER BY ... WITH FILL INTERPOLATE (col AS expr, ...)
+	LimitBy      *LimitByClause     // ClickHouse LIMIT n [OFFSET m] BY expr, ...
+	ForOutput    *ForOutputClause   // SQL Server FOR JSON / FOR XML / FOR BROWSE
+	QueryHints   []QueryHint        // SQL Server OPTION (hint, ...)
+	OutputFormat string             // ClickHouse FORMAT name
+	RowsExamined Expression         // MariaDB LIMIT ... ROWS EXAMINED n
+	Procedure    *FunctionCall      // MySQL / MariaDB PROCEDURE ANALYSE(...)
+
+	// Parens counts the parentheses written around the SELECT before its
+	// ORDER BY / LIMIT / OFFSET / FETCH, as in "(SELECT a FROM t) ORDER BY
+	// a"; OuterParens counts those written around the whole SELECT, as in
+	// "((SELECT a FROM t) ORDER BY a)". Only a query written in parentheses
+	// on its own (a statement, or "((SELECT ...))" in a derived table)
+	// records them; parentheses around a set operation operand are kept in
+	// SetOperation.LeftParenthesized / RightParenthesized. WithBeforeParens
+	// reports that the WITH clause was written before them ("WITH c AS
+	// (...) (SELECT ...)"). Renderers write them back for the source
+	// dialect; ClearSourceSpellings resets them.
+	Parens, OuterParens int
+	WithBeforeParens    bool
+}
+
+// HasClausesAfterWindow reports whether s has a clause that is written after
+// its WINDOW clause: ORDER BY, LIMIT, OFFSET, FETCH, a trailing INTO, FOR,
+// FOR JSON / XML, SETTINGS, OPTION (...), FORMAT, ROWS EXAMINED or
+// PROCEDURE.
+func (s *SelectStatement) HasClausesAfterWindow() bool {
+	if s == nil {
+		return false
+	}
+	if len(s.OrderBy) > 0 || s.HasLimit() || s.HasOffset() || s.Fetch != nil || s.For != nil || len(s.Settings) > 0 {
+		return true
+	}
+	x := s.Extras
+	if x == nil {
+		return false
+	}
+	return x.Interpolate != nil || x.LimitBy != nil || (x.Into != nil && x.Into.Trailing) || x.ForOutput != nil ||
+		len(x.QueryHints) > 0 || x.OutputFormat != "" || x.RowsExamined != nil || x.Procedure != nil
 }
 
 // EnsureExtras returns s.Extras, allocating it first when it is nil. Use it
@@ -90,6 +127,8 @@ type LimitByClause struct {
 	Count  Expression
 	Offset Expression // nil when absent
 	Exprs  []Expression
+	// Comma reports the LIMIT offset, count BY ... spelling.
+	Comma bool
 }
 
 func (l *LimitByClause) expressionNode()     {}
@@ -653,29 +692,57 @@ func writeOffsetValue(buf *bytes.Buffer, s *SelectStatement) {
 func writeLimitOffset(buf *bytes.Buffer, s *SelectStatement) {
 	if lb := s.extrasRO().LimitBy; lb != nil && lb.Count != nil && len(lb.Exprs) > 0 {
 		buf.WriteString(" LIMIT ")
-		writeExpr(buf, lb.Count)
-		if lb.Offset != nil {
+		if lb.Comma && lb.Offset != nil {
+			writeExpr(buf, lb.Offset)
+			buf.WriteString(", ")
+			writeExpr(buf, lb.Count)
+		} else {
+			writeExpr(buf, lb.Count)
+		}
+		if lb.Offset != nil && !lb.Comma {
 			buf.WriteString(" OFFSET ")
 			writeExpr(buf, lb.Offset)
 		}
 		buf.WriteString(" BY ")
 		writeExprList(buf, lb.Exprs)
 	}
+	comma := s.extrasRO().LimitComma && s.HasLimit() && s.HasOffset()
+	offsetFirst := s.extrasRO().OffsetFirst && s.HasLimit() && s.HasOffset() && !comma
+	if offsetFirst {
+		// PostgreSQL OFFSET m LIMIT n, in the order written.
+		writeOffsetClause(buf, s)
+	}
 	if s.HasLimit() {
 		buf.WriteString(" LIMIT ")
+		if comma {
+			// LIMIT offset, count, as written.
+			writeOffsetValue(buf, s)
+			buf.WriteString(", ")
+		}
 		writeLimitValue(buf, s)
 		if s.extrasRO().LimitWithTies {
 			buf.WriteString(" WITH TIES")
 		}
 	}
-	if s.HasOffset() {
-		buf.WriteString(" OFFSET ")
-		writeOffsetValue(buf, s)
-		if s.extrasRO().OffsetRows || s.Fetch != nil {
-			buf.WriteByte(' ')
-			buf.WriteString(OffsetRowsKeyword(s))
-		}
+	if s.HasOffset() && !comma && !offsetFirst {
+		writeOffsetClause(buf, s)
 	}
+	writeLimitTail(buf, s)
+}
+
+// writeOffsetClause writes " OFFSET value [ROWS]".
+func writeOffsetClause(buf *bytes.Buffer, s *SelectStatement) {
+	buf.WriteString(" OFFSET ")
+	writeOffsetValue(buf, s)
+	if s.extrasRO().OffsetRows || s.Fetch != nil {
+		buf.WriteByte(' ')
+		buf.WriteString(OffsetRowsKeyword(s))
+	}
+}
+
+// writeLimitTail writes the MariaDB ROWS EXAMINED and MySQL PROCEDURE clauses
+// that follow LIMIT.
+func writeLimitTail(buf *bytes.Buffer, s *SelectStatement) {
 	if x := s.Extras; x != nil && x.RowsExamined != nil {
 		buf.WriteString(" ROWS EXAMINED ")
 		writeExpr(buf, x.RowsExamined)
@@ -809,7 +876,14 @@ func writeJoinKeywords(buf *bytes.Buffer, j *JoinClause) {
 	if j.Global {
 		buf.WriteString("GLOBAL ")
 	}
-	if strictness := JoinStrictnessText(j.Strictness); strictness != "" {
+	if strictness := JoinStrictnessText(j.Strictness); strictness != "" && j.StrictnessAfter && t != "" {
+		// LEFT SEMI JOIN, as written.
+		buf.WriteString(t)
+		buf.WriteByte(' ')
+		writeUpperASCII(buf, strictness)
+		buf.WriteByte(' ')
+		t = ""
+	} else if strictness != "" {
 		writeUpperASCII(buf, strictness)
 		buf.WriteByte(' ')
 		// INNER is the default kind under a strictness, and Snowflake only
@@ -890,4 +964,14 @@ func writeInterpolate(buf *bytes.Buffer, c *InterpolateClause) {
 		}
 	}
 	buf.WriteByte(')')
+}
+
+// DistinctKeyword returns the keyword that marks s DISTINCT as the source
+// spelled it: DISTINCT, or its synonym DISTINCTROW (MySQL, MariaDB) or
+// UNIQUE (Oracle).
+func DistinctKeyword(s *SelectStatement) string {
+	if w := s.extrasRO().DistinctWord; w != "" {
+		return w
+	}
+	return "DISTINCT"
 }

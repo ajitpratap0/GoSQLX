@@ -562,8 +562,19 @@ type BinaryExpression struct {
 	// than JSON field access: Left holds the parameters and Right the body.
 	// A lambda binds looser than every other operator, so formatting for a
 	// dialect with lambdas never parenthesizes its body.
-	Lambda   bool
-	CustomOp *CustomBinaryOperator // For PostgreSQL custom operators
+	Lambda bool
+	// AmpAnd records that an Operator "AND" was spelled && (MySQL,
+	// MariaDB); SQL() writes && back.
+	AmpAnd bool
+	// PostfixNull records that an Operator "IS NULL" was spelled with the
+	// postfix ISNULL / NOTNULL operator (PostgreSQL, SQLite); SQL() writes
+	// it back.
+	PostfixNull bool
+	// NotInline records a negated Snowflake LIKE ANY / ILIKE ALL written
+	// x NOT LIKE ANY (...); SQL() writes it so instead of NOT (x LIKE ANY
+	// (...)).
+	NotInline bool
+	CustomOp  *CustomBinaryOperator // For PostgreSQL custom operators
 	// Extras holds the optional pattern ESCAPE clause.
 	Extras *BinaryExtras
 	Pos    models.Location // Source position of the operator (1-based line and column)
@@ -686,6 +697,10 @@ type VariantPath struct {
 type VariantPathSegment struct {
 	Name  string     // field name (`:field` or `.field`), empty when Index is set
 	Index Expression // bracket subscript (`[expr]`), nil when Name is set
+	// Colon reports a field after the first written with ':' rather than
+	// '.' (src[0]:qty); Bare a field name written without quotes. Both are
+	// written back as they were.
+	Colon, Bare bool
 }
 
 func (v *VariantPath) expressionNode()     {}
@@ -710,6 +725,11 @@ type NamedArgument struct {
 	Name  string
 	Value Expression
 	Pos   models.Location
+	// Bare reports a name written without delimiters; it is written back
+	// bare (Snowflake FLATTEN(input => x, OUTER => TRUE)).
+	Bare bool
+	// ColonEquals reports the PostgreSQL name := value spelling.
+	ColonEquals bool
 }
 
 func (n *NamedArgument) expressionNode()     {}
@@ -741,6 +761,10 @@ type CastExpression struct {
 	// cast: Type holds the member name with its arguments, written back
 	// verbatim after "::".
 	StaticMember bool
+	// DoubleColon reports the postfix form expr::type (PostgreSQL and the
+	// dialects that share it), which SQL() writes back as written. Rendering
+	// for another dialect writes CAST(expr AS type) instead.
+	DoubleColon bool
 }
 
 func (c *CastExpression) expressionNode() {}
@@ -767,6 +791,17 @@ type AliasedExpression struct {
 	// AliasQuote records the delimiters the source wrote around Alias when
 	// they must be kept (see NameQuote).
 	AliasQuote NameQuote
+	// AliasLiteral is the string literal the source wrote as the alias
+	// (AS 'name' in MySQL, MariaDB, SQLite and SQL Server), with its
+	// escaping; Alias holds its value. SQL() writes the literal back.
+	// Rendering for another dialect writes Alias as a delimited name.
+	AliasLiteral *LiteralValue
+	// AliasBare reports an alias written without AS that keeps it that way:
+	// a string alias (SELECT id 'name'), a double-quoted one where a
+	// double-quoted token may be a string (MySQL, MariaDB, SQLite,
+	// BigQuery), or a word read as a keyword (SELECT a value). SQL() writes
+	// it back without AS.
+	AliasBare bool
 }
 
 func (a *AliasedExpression) expressionNode()     {}

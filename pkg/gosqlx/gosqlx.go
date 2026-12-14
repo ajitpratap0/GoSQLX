@@ -568,8 +568,11 @@ type FormatOptions struct {
 	// Oracle and SQL Server often use uppercase. Choose based on your dialect.
 	UppercaseKeywords bool
 
-	// AddSemicolon ensures a trailing semicolon is added to SQL statements if missing.
-	// This is useful for ensuring SQL statements are properly terminated.
+	// AddSemicolon ends the last statement with a semicolon if it has none.
+	// A statement the source followed by another without ";" (T-SQL
+	// scripts, GO batches) is left without one: a ";" there can change how
+	// the engine reads the script (ROLLBACK TRANSACTION followed by THROW
+	// names a transaction THROW).
 	//
 	// Default: false (preserve original)
 	//
@@ -706,6 +709,8 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 		NewlinePerClause: options.IndentSize > 0,
 		AddSemicolon:     options.AddSemicolon,
 		Dialect:          string(dialect),
+		// The SQL was parsed in this dialect: format it as written.
+		SourceDialect: string(dialect),
 	}
 
 	if len(comments) == 0 {
@@ -713,7 +718,7 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 		if err != nil {
 			return "", fmt.Errorf("cannot format SQL: %w", err)
 		}
-		return out, nil
+		return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
 	}
 
 	// Comments go back around the statements they belonged to. A comment that
@@ -726,7 +731,7 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 	stmts := make([]string, len(parsedAST.Statements))
 	for i, stmt := range parsedAST.Statements {
 		localOpts := astOpts
-		if i < len(parsedAST.ExecuteSlash) && parsedAST.ExecuteSlash[i] {
+		if (i < len(parsedAST.ExecuteSlash) && parsedAST.ExecuteSlash[i]) || parsedAST.IsUnterminated(i) {
 			localOpts.AddSemicolon = false
 		}
 		stmts[i], err = formatter.FormatStatementChecked(stmt, localOpts)
@@ -744,7 +749,7 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 	if err != nil {
 		return "", fmt.Errorf("cannot format SQL: %w", err)
 	}
-	return out, nil
+	return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
 }
 
 // ParseWithRecovery tokenizes and parses SQL with error recovery, returning

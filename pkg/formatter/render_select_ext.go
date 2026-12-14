@@ -240,11 +240,15 @@ func writeHierarchical(sb *strings.Builder, s *ast.SelectStatement, f *nodeForma
 		sb.WriteString(" ")
 		sb.WriteString(formatExpression(s.Qualify, f.opts))
 	}
-	if s.StartWith != nil {
+	startAfter := s.ConnectBy != nil && s.ConnectBy.StartWithAfter
+	writeStart := func() {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("START WITH"))
 		sb.WriteString(" ")
 		sb.WriteString(formatExpression(s.StartWith, f.opts))
+	}
+	if s.StartWith != nil && !startAfter {
+		writeStart()
 	}
 	if s.ConnectBy != nil {
 		sb.WriteString(f.clauseSep())
@@ -256,6 +260,30 @@ func writeHierarchical(sb *strings.Builder, s *ast.SelectStatement, f *nodeForma
 		}
 		sb.WriteString(formatExpression(s.ConnectBy.Condition, f.opts))
 	}
+	if s.StartWith != nil && startAfter {
+		writeStart()
+	}
+}
+
+// writeOffsetClause writes the OFFSET clause, preceded by a clause separator.
+// It keeps ROWS when it was written or a FETCH clause follows.
+func writeOffsetClause(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatter) {
+	sb.WriteString(f.clauseSep())
+	sb.WriteString(f.kw("OFFSET"))
+	sb.WriteString(" ")
+	sb.WriteString(offsetValueSQL(s, f))
+	if selectExtras(s).OffsetRows || s.Fetch != nil {
+		sb.WriteString(" ")
+		sb.WriteString(f.kw(ast.OffsetRowsKeyword(s)))
+	}
+}
+
+// offsetValueSQL renders the OFFSET value: Offset, else OffsetExpr.
+func offsetValueSQL(s *ast.SelectStatement, f *nodeFormatter) string {
+	if s.Offset != nil {
+		return strconv.Itoa(*s.Offset)
+	}
+	return f.exprSQL(selectExtras(s).OffsetExpr)
 }
 
 // writeLimitOffsetClauses writes LIMIT BY, LIMIT and OFFSET, each preceded by
@@ -266,8 +294,12 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("LIMIT"))
 		sb.WriteString(" ")
+		if lb.Comma && lb.Offset != nil {
+			sb.WriteString(f.exprSQL(lb.Offset))
+			sb.WriteString(", ")
+		}
 		sb.WriteString(f.exprSQL(lb.Count))
-		if lb.Offset != nil {
+		if lb.Offset != nil && !lb.Comma {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("OFFSET"))
 			sb.WriteString(" ")
@@ -278,10 +310,21 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		sb.WriteString(" ")
 		sb.WriteString(f.exprListSQL(lb.Exprs))
 	}
+	comma := selectExtras(s).LimitComma && s.HasLimit() && s.HasOffset()
+	offsetFirst := selectExtras(s).OffsetFirst && s.HasLimit() && s.HasOffset() && !comma
+	if offsetFirst {
+		// PostgreSQL OFFSET m LIMIT n, in the order written.
+		writeOffsetClause(sb, s, f)
+	}
 	if s.HasLimit() {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("LIMIT"))
 		sb.WriteString(" ")
+		if comma {
+			// MySQL LIMIT offset, count, as written.
+			sb.WriteString(offsetValueSQL(s, f))
+			sb.WriteString(", ")
+		}
 		switch {
 		case s.Limit != nil:
 			sb.WriteString(strconv.Itoa(*s.Limit))
@@ -295,19 +338,8 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 			sb.WriteString(f.kw("WITH TIES"))
 		}
 	}
-	if s.HasOffset() {
-		sb.WriteString(f.clauseSep())
-		sb.WriteString(f.kw("OFFSET"))
-		sb.WriteString(" ")
-		if s.Offset != nil {
-			sb.WriteString(strconv.Itoa(*s.Offset))
-		} else {
-			sb.WriteString(f.exprSQL(selectExtras(s).OffsetExpr))
-		}
-		if selectExtras(s).OffsetRows || s.Fetch != nil {
-			sb.WriteString(" ")
-			sb.WriteString(f.kw(ast.OffsetRowsKeyword(s)))
-		}
+	if s.HasOffset() && !comma && !offsetFirst {
+		writeOffsetClause(sb, s, f)
 	}
 	if x := s.Extras; x != nil && x.RowsExamined != nil {
 		sb.WriteString(f.clauseSep())

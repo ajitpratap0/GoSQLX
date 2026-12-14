@@ -16,34 +16,44 @@ import (
 // consume its parent's END. Both are linear in the body's length.
 //
 // opener is the index of the BEGIN that opens the body.
-func (p *Parser) parseTSQLBody(terminator string, opener int) ([]ast.Statement, error) {
+//
+// open marks the body statements that no ';' follows in the source (see
+// ast.BlockStatement.Unterminated); it is nil when every one has its ';'.
+func (p *Parser) parseTSQLBody(terminator string, opener int) (body []ast.Statement, open []bool, err error) {
 	closeAt := p.tsqlBodyClose(p.currentPos, opener)
 	restore := p.limitTokenView(closeAt)
-	body, err := p.parseTSQLBodyStatements(terminator, closeAt)
+	body, open, err = p.parseTSQLBodyStatements(terminator, closeAt)
 	restore()
-	return body, err
+	return body, open, err
 }
 
-func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.Statement, error) {
+func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.Statement, []bool, error) {
 	var body []ast.Statement
+	var open []bool
+	done := func() ([]ast.Statement, []bool, error) {
+		if open != nil {
+			open = append(open, make([]bool, len(body)-len(open))...)
+		}
+		return body, open, nil
+	}
 	for {
 		if p.currentPos >= closeAt && closeAt < len(p.tokens) {
-			return body, nil // the closing END, hidden by the view
+			return done() // the closing END, hidden by the view
 		}
 		if p.isType(models.TokenTypeSemicolon) {
 			p.advance()
 			continue
 		}
 		if p.utilityWord(p.currentPos) == "END" {
-			return body, nil
+			return done()
 		}
 		if p.isType(models.TokenTypeEOF) {
 			ast.ReleaseStatements(body)
-			return nil, p.unbalancedError(p.expectedError(terminator))
+			return nil, nil, p.unbalancedError(p.expectedError(terminator))
 		}
 		if _, ok := p.batchSeparatorEnd(p.currentPos); ok {
 			ast.ReleaseStatements(body)
-			return nil, p.unbalancedError(p.expectedError(terminator))
+			return nil, nil, p.unbalancedError(p.expectedError(terminator))
 		}
 
 		start, pos := p.currentPos, p.currentLocation()
@@ -56,7 +66,7 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 			}
 			if p.tsqlHardError(err) {
 				ast.ReleaseStatements(body)
-				return nil, err
+				return nil, nil, err
 			}
 			p.restoreState(saved)
 			end := p.tsqlLeafEnd(start)
@@ -66,6 +76,11 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 			p.seek(end)
 		}
 		body = append(body, p.tsqlBodyLabel(start, stmt))
+		if !p.isType(models.TokenTypeSemicolon) && !p.requiresTerminator(stmt) {
+			// No ';' in the source: SQL() writes none either.
+			open = append(open, make([]bool, len(body)-len(open))...)
+			open[len(body)-1] = true
+		}
 	}
 }
 

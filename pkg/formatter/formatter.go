@@ -196,8 +196,16 @@ func (f *Formatter) Format(sql string) (string, error) {
 		style.KeywordCase = ast.KeywordUpper
 	}
 	style.Dialect = f.opts.Dialect
+	if useDialect {
+		// The SQL was parsed in this dialect: format it as written.
+		style.SourceDialect = f.opts.Dialect
+	}
 
-	return formatASTCheckedWithTokens(parsedAST, style, tokens)
+	out, err := formatASTCheckedWithTokens(parsedAST, style, tokens)
+	if err != nil {
+		return "", err
+	}
+	return RestoreSourceCase(out, tokens, f.opts.Dialect), nil
 }
 
 // FormatString is a convenience function that formats SQL with default options.

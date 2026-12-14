@@ -624,6 +624,9 @@ func (p *Parser) parseLimitOffsetInto(s *ast.SelectStatement) error {
 					sawLimit, sawOffset = false, false
 				}
 			}
+			if offsetBeforeLimit && s.HasLimit() && s.HasOffset() {
+				s.EnsureExtras().OffsetFirst = true
+			}
 		case !sawOffset && p.isType(models.TokenTypeOffset):
 			sawOffset = true
 			if err := p.parseOffsetValue(s); err != nil {
@@ -715,9 +718,8 @@ func (p *Parser) parseLimitValue(s *ast.SelectStatement) error {
 			return err
 		}
 		s.Offset = n
-		if e != nil || s.Extras != nil {
-			s.EnsureExtras().OffsetExpr = e
-		}
+		s.EnsureExtras().OffsetExpr = e
+		s.Extras.LimitComma = true
 		n, e = cn, ce
 	}
 	s.Limit = n
@@ -815,7 +817,9 @@ func (p *Parser) parseLimitByTail(s *ast.SelectStatement) error {
 	if lb.Count == nil {
 		return p.expectedError("row count before LIMIT ... BY")
 	}
+	lb.Comma = lb.Offset != nil && s.DialectExtras().LimitComma
 	s.Limit, s.EnsureExtras().LimitExpr, s.Offset, s.EnsureExtras().OffsetExpr, s.EnsureExtras().OffsetRows = nil, nil, nil, nil, false
+	s.Extras.LimitComma = false
 	p.advance() // BY
 	for {
 		e, err := p.parseExpression()

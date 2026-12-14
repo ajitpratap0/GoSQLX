@@ -580,6 +580,7 @@ func ReleaseAST(ast *AST) {
 	ast.StatementEnds = ast.StatementEnds[:0]
 	ast.ExecuteSlash = nil
 	ast.ExecuteSlashPositions = nil
+	ast.Unterminated = nil
 	ast.UnicodeIdentifiers = nil
 	ast.lostLine, ast.lostCol = 0, 0
 

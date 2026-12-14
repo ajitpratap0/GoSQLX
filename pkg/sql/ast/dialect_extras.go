@@ -40,6 +40,21 @@ type LiteralExtras struct {
 	// meaningful when Type is STRING and RawBackslash is false; it is not part
 	// of the JSON form.
 	RawControl bool
+	// Pieces records a run of adjacent string literals ('a' 'b', MySQL,
+	// MariaDB, PostgreSQL), which the parser merges into one literal whose
+	// value is their concatenation; nil for a single literal. SQL() writes
+	// the pieces back as written. It is a pointer so LiteralExtras stays
+	// comparable.
+	Pieces *StringPieces
+}
+
+// StringPieces holds the decoded text of each literal of a run of adjacent
+// string literals. OnLines reports that a line break separated two of them
+// in the source (PostgreSQL requires one); they are then written on
+// separate lines, otherwise separated by a space.
+type StringPieces struct {
+	Texts   []string
+	OnLines bool
 }
 
 // FunctionExtras holds dialect aggregate clauses.

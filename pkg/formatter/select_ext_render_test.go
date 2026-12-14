@@ -37,13 +37,13 @@ func TestRender_SelectBodyClauses(t *testing.T) {
 	}{
 		{"limit placeholder", keywords.DialectPostgreSQL, "SELECT 1 FROM t LIMIT $1 OFFSET $2", "SELECT 1 FROM t LIMIT $1 OFFSET $2"},
 		{"limit all offset rows", keywords.DialectPostgreSQL, "SELECT * FROM t LIMIT ALL OFFSET 5 ROWS", "SELECT * FROM t LIMIT ALL OFFSET 5 ROWS"},
-		{"offset before limit", keywords.DialectPostgreSQL, "SELECT * FROM t OFFSET 10 LIMIT 5", "SELECT * FROM t LIMIT 5 OFFSET 10"},
+		{"offset before limit", keywords.DialectPostgreSQL, "SELECT * FROM t OFFSET 10 LIMIT 5", "SELECT * FROM t OFFSET 10 LIMIT 5"},
 		{"limit expression", keywords.DialectPostgreSQL, "SELECT * FROM t LIMIT (SELECT 1)", "SELECT * FROM t LIMIT (SELECT 1)"},
 		{"fetch first row", keywords.DialectPostgreSQL, "SELECT * FROM t FETCH FIRST ROW ONLY", "SELECT * FROM t FETCH FIRST ROW ONLY"},
 		{"order by using", keywords.DialectPostgreSQL, "SELECT a FROM t ORDER BY a USING <", "SELECT a FROM t ORDER BY a USING <"},
 		{"select into postgres", keywords.DialectPostgreSQL, "SELECT * INTO TEMP TABLE n FROM o WHERE x > 1", "SELECT * INTO TEMP TABLE n FROM o WHERE x > 1"},
 		{"where without from", keywords.DialectPostgreSQL, "SELECT 1 WHERE 1 = 1", "SELECT 1 WHERE 1 = 1"},
-		{"mysql limit offset count", keywords.DialectMySQL, "SELECT * FROM t LIMIT ?, ?", "SELECT * FROM t LIMIT ? OFFSET ?"},
+		{"mysql limit offset count", keywords.DialectMySQL, "SELECT * FROM t LIMIT ?, ?", "SELECT * FROM t LIMIT ?, ?"},
 		{"mysql with rollup", keywords.DialectMySQL, "SELECT a, b FROM t GROUP BY a, b WITH ROLLUP", "SELECT a, b FROM t GROUP BY a, b WITH ROLLUP"},
 		{"mysql modifiers", keywords.DialectMySQL, "SELECT SQL_CALC_FOUND_ROWS * FROM t", "SELECT SQL_CALC_FOUND_ROWS * FROM t"},
 		{"mysql straight join", keywords.DialectMySQL, "SELECT * FROM a STRAIGHT_JOIN b ON a.id = b.id", "SELECT * FROM a STRAIGHT_JOIN b ON a.id = b.id"},
@@ -84,7 +84,7 @@ func TestRender_SelectBodyClauses(t *testing.T) {
 		{"clickhouse with totals", keywords.DialectClickHouse, "SELECT d, sum(x) FROM s GROUP BY d WITH TOTALS ORDER BY d", "SELECT d, sum(x) FROM s GROUP BY d WITH TOTALS ORDER BY d"},
 		{"clickhouse global any left join", keywords.DialectClickHouse, "SELECT * FROM a GLOBAL ANY LEFT JOIN b USING (id)", "SELECT * FROM a GLOBAL ANY LEFT JOIN b USING (id)"},
 		{"clickhouse asof join", keywords.DialectClickHouse, "SELECT a FROM t ASOF JOIN u ON t.a = u.a AND t.ts >= u.ts", "SELECT a FROM t ASOF JOIN u ON t.a = u.a AND t.ts >= u.ts"},
-		{"clickhouse left anti join", keywords.DialectClickHouse, "SELECT * FROM a LEFT ANTI JOIN b ON a.id = b.id", "SELECT * FROM a ANTI LEFT JOIN b ON a.id = b.id"},
+		{"clickhouse left anti join", keywords.DialectClickHouse, "SELECT * FROM a LEFT ANTI JOIN b ON a.id = b.id", "SELECT * FROM a LEFT ANTI JOIN b ON a.id = b.id"},
 		{"clickhouse star except", keywords.DialectClickHouse, "SELECT * EXCEPT (a) FROM t", "SELECT * EXCEPT (a) FROM t"},
 		{"clickhouse format", keywords.DialectClickHouse, "SELECT a FROM t SETTINGS max_threads = 2 FORMAT JSONEachRow", "SELECT a FROM t SETTINGS max_threads = 2 FORMAT JSONEachRow"},
 		{"clickhouse limit with ties", keywords.DialectClickHouse, "SELECT x FROM t ORDER BY x LIMIT 10 WITH TIES", "SELECT x FROM t ORDER BY x LIMIT 10 WITH TIES"},
@@ -204,6 +204,16 @@ func selectFieldSamples() map[string]func(*ast.SelectStatement) {
 		},
 		"QueryHints":   func(s *ast.SelectStatement) { s.EnsureExtras().QueryHints = []ast.QueryHint{{Name: "RECOMPILE"}} },
 		"OutputFormat": func(s *ast.SelectStatement) { s.EnsureExtras().OutputFormat = "JSONEachRow" },
+		"LimitComma":   func(s *ast.SelectStatement) { s.EnsureExtras().LimitComma = true },
+		"OffsetFirst":  func(s *ast.SelectStatement) { s.EnsureExtras().OffsetFirst = true },
+		"DistinctWord": func(s *ast.SelectStatement) { s.EnsureExtras().DistinctWord = "DISTINCTROW" },
+		"Parens":       func(s *ast.SelectStatement) { s.EnsureExtras().Parens = 1 },
+		"OuterParens":  func(s *ast.SelectStatement) { s.EnsureExtras().OuterParens = 1 },
+		"WithBeforeParens": func(s *ast.SelectStatement) {
+			s.With = &ast.WithClause{CTEs: []*ast.CommonTableExpr{{Name: "c", Statement: &ast.SelectStatement{Columns: []ast.Expression{ident("x")}}}}}
+			s.EnsureExtras().Parens = 1
+			s.EnsureExtras().WithBeforeParens = true
+		},
 	}
 }
 
@@ -237,6 +247,13 @@ func TestRender_SelectRendersEveryField(t *testing.T) {
 		"OffsetRows":    func(s *ast.SelectStatement) { v := 8; s.Offset = &v },
 		"LimitWithTies": func(s *ast.SelectStatement) { v := 7; s.Limit = &v },
 		"RowsExamined":  func(s *ast.SelectStatement) { v := 7; s.Limit = &v },
+		"LimitComma":    func(s *ast.SelectStatement) { v, w := 7, 8; s.Limit, s.Offset = &v, &w },
+		"OffsetFirst":   func(s *ast.SelectStatement) { v, w := 7, 8; s.Limit, s.Offset = &v, &w },
+		"DistinctWord":  func(s *ast.SelectStatement) { s.Distinct = true },
+		"WithBeforeParens": func(s *ast.SelectStatement) {
+			s.With = &ast.WithClause{CTEs: []*ast.CommonTableExpr{{Name: "c", Statement: &ast.SelectStatement{Columns: []ast.Expression{&ast.Identifier{Name: "x"}}}}}}
+			s.EnsureExtras().Parens = 1
+		},
 	}
 	samples := selectFieldSamples()
 	// The fields of SelectStatement.Extras are checked like the statement's

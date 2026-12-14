@@ -64,6 +64,17 @@ type SetOperation struct {
 	// operation when it cannot be stored on the last SELECT (see QueryTail);
 	// nil otherwise.
 	Tail *QueryTail
+	// Parens counts the parentheses written around the whole operation
+	// without its Tail, as in "(A UNION B) ORDER BY x"; OuterParens counts
+	// those written around the operation together with its Tail, as in
+	// "((A UNION B) ORDER BY x)". WithBeforeParens reports that the WITH
+	// clause of the first SELECT was written before them ("WITH c AS (...)
+	// (A UNION B) ORDER BY x"). Renderers write them back for the source
+	// dialect; ClearSourceSpellings resets them. Parentheses around an
+	// operand are recorded in LeftParenthesized / RightParenthesized of the
+	// enclosing operation instead.
+	Parens, OuterParens int
+	WithBeforeParens    bool
 	// Distinct reports an explicit DISTINCT quantifier (UNION DISTINCT,
 	// INTERSECT DISTINCT). It means the same as no quantifier.
 	Distinct bool
@@ -336,6 +347,9 @@ type InsertStatement struct {
 	// The assignments are stored as Columns plus a single Values row
 	// (Columns[i] = Values[0][i]); renderers emit SET when the shapes match.
 	SetSyntax bool
+	// EmptyColumnList reports an empty column list, INSERT INTO t ()
+	// VALUES () (MySQL, MariaDB), written back that way.
+	EmptyColumnList bool
 	// Extras holds the dialect-specific INSERT clauses
 	// (modifiers, OVERRIDING, row alias, OUTPUT INTO, RETURNING INTO,
 	// ClickHouse SETTINGS / FUNCTION / FORMAT, Oracle INSERT ALL/FIRST).
@@ -555,6 +569,9 @@ type DeleteStatement struct {
 	// Alias when they must be kept (see NameQuote).
 	TableNameQuote NameQuote
 	AliasQuote     NameQuote
+	// NoFrom reports DELETE t without FROM (Oracle, SQL Server), written
+	// back that way.
+	NoFrom bool
 	// Extras holds modifiers, TOP, ONLY, extra targets, joins, OUTPUT,
 	// ORDER BY, LIMIT and RETURNING INTO; nil when the statement has none
 	// of them. See DMLTargetFields.
@@ -698,6 +715,9 @@ type MergeStatement struct {
 	// TargetAlias and SourceAlias when they must be kept (see NameQuote).
 	TargetAliasQuote NameQuote
 	SourceAliasQuote NameQuote
+	// TargetAliasAS and SourceAliasAS record an AS the source wrote before
+	// an alias that keeps it (see TableReference.AliasAS).
+	TargetAliasAS, SourceAliasAS bool
 }
 
 func (m *MergeStatement) statementNode()      {}
@@ -1070,6 +1090,12 @@ type ReplaceStatement struct {
 	SetSyntax bool
 	// Returning is the MariaDB RETURNING list.
 	Returning []Expression
+	// NoInto reports REPLACE t without INTO and EmptyColumnList an empty
+	// column list, REPLACE t () VALUES (); both are written back that way.
+	NoInto, EmptyColumnList bool
+	// TableNameQuote records the delimiters of TableName when they must be
+	// kept (see NameQuote).
+	TableNameQuote NameQuote
 }
 
 func (r *ReplaceStatement) statementNode()      {}
@@ -1120,6 +1146,39 @@ type SequenceOptions struct {
 	NoCache     bool          // NOCACHE (explicit; Cache=nil alone is ambiguous)
 	Restart     bool          // bare RESTART (reset to start value)
 	RestartWith *LiteralValue // RESTART WITH n (explicit restart value)
+	// Forms records how each valued option was spelled, two bits per
+	// option (SeqStart .. SeqRestart): SeqFormWord for START WITH,
+	// INCREMENT BY, RESTART WITH and the bare MINVALUE n / MAXVALUE n /
+	// CACHE n; SeqFormEquals for START = n (MariaDB, Snowflake); SeqFormBare
+	// for START n, INCREMENT n and RESTART n. Renderers write it back.
+	Forms uint16
+}
+
+// Sequence option slots of SequenceOptions.Forms.
+const (
+	SeqStart = iota
+	SeqIncrement
+	SeqMinValue
+	SeqMaxValue
+	SeqCache
+	SeqRestart
+)
+
+// Spellings of a sequence option value (SequenceOptions.Forms).
+const (
+	SeqFormWord uint16 = iota
+	SeqFormEquals
+	SeqFormBare
+)
+
+// SetForm records the spelling of option slot.
+func (o *SequenceOptions) SetForm(slot int, form uint16) {
+	o.Forms = o.Forms&^(3<<(2*slot)) | (form&3)<<(2*slot)
+}
+
+// Form returns the spelling recorded for option slot.
+func (o *SequenceOptions) Form(slot int) uint16 {
+	return o.Forms >> (2 * slot) & 3
 }
 
 // CreateSequenceStatement represents:

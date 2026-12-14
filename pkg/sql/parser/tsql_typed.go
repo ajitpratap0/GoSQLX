@@ -56,6 +56,7 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 	}
 	saved := p.snapshotState()
 	var first, second []ast.Statement
+	var firstOpen, secondOpen []bool
 	fallback := func() (ast.Statement, bool, error) {
 		ast.ReleaseStatements(first)
 		ast.ReleaseStatements(second)
@@ -69,7 +70,7 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 		p.advance() // TRY
 		term = "END TRY"
 	}
-	first, err = p.parseTSQLBody(term, start)
+	first, firstOpen, err = p.parseTSQLBody(term, start)
 	if err != nil {
 		// The body already released its children.
 		if isRecursionDepthError(err) {
@@ -89,7 +90,7 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 		catchStart := p.currentPos
 		p.advance()
 		p.advance()
-		second, err = p.parseTSQLBody("END CATCH", catchStart)
+		second, secondOpen, err = p.parseTSQLBody("END CATCH", catchStart)
 		if err != nil {
 			if isRecursionDepthError(err) {
 				return fallback() // releases first
@@ -120,9 +121,9 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 	// equals the existing scanner's end, checked above.
 	text := p.tsqlText(start, end)
 	if tryCatch {
-		return &ast.TryCatchStatement{StmtSpan: span, Try: first, Catch: second, Text: text}, true, nil
+		return &ast.TryCatchStatement{StmtSpan: span, Try: first, Catch: second, TryUnterminated: firstOpen, CatchUnterminated: secondOpen, Text: text}, true, nil
 	}
-	return &ast.BlockStatement{StmtSpan: span, Body: first, Text: text}, true, nil
+	return &ast.BlockStatement{StmtSpan: span, Body: first, Unterminated: firstOpen, Text: text}, true, nil
 }
 
 // tsqlHardError reports whether err must escape block fallback: resource

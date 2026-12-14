@@ -172,7 +172,11 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 	case "GENERATED ALWAYS AS", "AS":
 		buf.WriteString(c.Type)
 		buf.WriteString(" ")
-		writeGeneratedExpr(buf, c.Expr)
+		if c.ExprBare {
+			writeExpr(buf, c.Expr)
+		} else {
+			writeGeneratedExpr(buf, c.Expr)
+		}
 		if kw := keywordOneOf(c.Keyword, storageKeywords); kw != "" {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
@@ -343,9 +347,14 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		writeConstraintTail(buf, tc.Tail)
 		writeDeferrable(buf, tc)
 	case "CHECK":
-		buf.WriteString("CHECK (")
-		writeExpr(buf, tc.Check)
-		buf.WriteString(")")
+		if tc.CheckBare {
+			buf.WriteString("CHECK ")
+			writeExpr(buf, tc.Check)
+		} else {
+			buf.WriteString("CHECK (")
+			writeExpr(buf, tc.Check)
+			buf.WriteString(")")
+		}
 		writeConstraintTail(buf, tc.Tail)
 		writeDeferrable(buf, tc)
 	case "EXCLUDE":

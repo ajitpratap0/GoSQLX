@@ -38,6 +38,8 @@ func renderings(tree *ast.AST, d keywords.SQLDialect) map[string]string {
 	compact, readable := ast.CompactStyle(), ast.ReadableStyle()
 	if d != keywords.DialectGeneric {
 		compact.Dialect, readable.Dialect = string(d), string(d)
+		// The tree was parsed in d: it is written as parsed.
+		compact.SourceDialect, readable.SourceDialect = string(d), string(d)
 	}
 	return map[string]string{
 		"SQL":         tree.SQL(),

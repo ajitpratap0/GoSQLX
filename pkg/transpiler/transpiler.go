@@ -51,6 +51,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -94,7 +95,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	//
 	// Executable comments (/*! .. */) stay comments: their content may be
 	// MySQL-only SQL that the target would reject, so it is not rewritten.
-	tree, err := parser.ParseWithDialectKeepingExecutableComments(sql, from)
+	parse := parser.ParseWithDialectKeepingExecutableComments
+	if from != to {
+		// The target decides which names are delimited.
+		parse = parsehook.ParseForRetarget
+	}
+	tree, err := parse(sql, from)
 	if err != nil {
 		return "", fmt.Errorf("parse: %w", err)
 	}

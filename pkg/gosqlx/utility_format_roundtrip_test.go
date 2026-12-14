@@ -60,7 +60,7 @@ func TestFormatRoundTrip_UtilityAndIdentifiers(t *testing.T) {
 		{keywords.DialectPostgreSQL, "PREPARE s (int) AS SELECT * FROM t WHERE id = $1",
 			"PREPARE s (int) AS SELECT * FROM t WHERE id = $1"},
 		{keywords.DialectPostgreSQL, "COPY t (a, b) FROM STDIN WITH (FORMAT csv)", "COPY t (a, b) FROM STDIN WITH (FORMAT csv)"},
-		{keywords.DialectPostgreSQL, "SELECT make_interval(days := 7)", "SELECT make_interval(days => 7)"},
+		{keywords.DialectPostgreSQL, "SELECT make_interval(days := 7)", "SELECT make_interval(days := 7)"},
 		{keywords.DialectMySQL, "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1",
 			"CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1"},
 		{keywords.DialectMariaDB, "DELETE `history` FROM history", "DELETE `history`\nFROM history"},

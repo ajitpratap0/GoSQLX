@@ -230,7 +230,7 @@ func TestTranspileOracleSelectIntoAndOffset(t *testing.T) {
 			want: "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 2 ROWS"},
 		{name: "bare OFFSET on a parenthesized set operation", from: dPostgres, to: dOracle,
 			sql:  "(SELECT a FROM t) UNION (SELECT b FROM u) ORDER BY 1 OFFSET 5",
-			want: "(SELECT a FROM t) UNION SELECT b FROM u ORDER BY 1 OFFSET 5 ROWS"},
+			want: "(SELECT a FROM t) UNION (SELECT b FROM u) ORDER BY 1 OFFSET 5 ROWS"},
 		{name: "bare OFFSET in a parenthesized set-operation operand", from: dPostgres, to: dOracle,
 			sql:  "SELECT a FROM t UNION ALL (SELECT b FROM u ORDER BY b OFFSET 3)",
 			want: "SELECT a FROM t UNION ALL (SELECT b FROM u ORDER BY b OFFSET 3 ROWS)"},

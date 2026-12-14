@@ -475,6 +475,21 @@ func (p *Parser) parseWithParenthesizedQuery(with *ast.WithClause) (ast.Statemen
 	}
 	sel.With = with
 
+	// The parentheses enclose the whole query: WITH c AS (...) (A UNION B)
+	// ORDER BY x, WITH c AS (...) (SELECT ...).
+	switch q := stmt.(type) {
+	case *ast.SetOperation:
+		if q.Parens > 0 || q.OuterParens > 0 {
+			q.WithBeforeParens = true
+			return stmt, nil
+		}
+	case *ast.SelectStatement:
+		if x := q.Extras; x != nil && (x.Parens > 0 || x.OuterParens > 0) {
+			x.WithBeforeParens = true
+			return stmt, nil
+		}
+	}
+
 	// The operation whose left operand is the parenthesized query is the
 	// outermost one of the left spine that was written with parentheses;
 	// levels below it are parenthesized inside that query.

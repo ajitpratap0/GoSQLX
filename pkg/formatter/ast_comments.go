@@ -34,6 +34,9 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 		if layout.Terminated == nil && len(stmts) == len(tree.Statements) {
 			layout.Terminated = TerminatedStatements(tree, layout.Dialect)
 		}
+		if layout.Unterminated == nil && len(stmts) == len(tree.Statements) {
+			layout.Unterminated = tree.Unterminated
+		}
 		return JoinWithComments(stmts, tokens, comments, layout)
 	}
 	if tree == nil || len(stmts) != len(tree.Statements) || len(tree.StatementStarts) != len(stmts) || len(tree.StatementEnds) != len(stmts) {
@@ -79,7 +82,7 @@ func formatASTComments(tree *ast.AST, opts ast.FormatOptions, tokens []models.To
 	parts := make([]string, len(tree.Statements))
 	for i, stmt := range tree.Statements {
 		local := opts
-		if i < len(tree.ExecuteSlash) && tree.ExecuteSlash[i] {
+		if (i < len(tree.ExecuteSlash) && tree.ExecuteSlash[i]) || tree.IsUnterminated(i) {
 			local.AddSemicolon = false
 		}
 		parts[i] = RestoreUnicodeIdentifiers(tree, i, formatStatement(stmt, local), local.Dialect)

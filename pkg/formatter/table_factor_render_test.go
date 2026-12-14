@@ -72,7 +72,7 @@ func TestRender_QueryExpressionsAndTableFactors(t *testing.T) {
 		{"mysql index hints", keywords.DialectMySQL, "SELECT * FROM t x FORCE INDEX FOR JOIN (ix, PRIMARY) USE KEY ()", "SELECT * FROM t x FORCE INDEX FOR JOIN (ix, PRIMARY) USE KEY ()"},
 		{"sqlite indexed by", keywords.DialectSQLite, "SELECT * FROM t AS x INDEXED BY i WHERE a = 1", "SELECT * FROM t x INDEXED BY i WHERE a = 1"},
 		{"sqlite not indexed", keywords.DialectSQLite, "SELECT * FROM t NOT INDEXED", "SELECT * FROM t NOT INDEXED"},
-		{"sqlserver bare hints", keywords.DialectSQLServer, "SELECT * FROM t x (NOLOCK)", "SELECT * FROM t x WITH (NOLOCK)"},
+		{"sqlserver bare hints", keywords.DialectSQLServer, "SELECT * FROM t x (NOLOCK)", "SELECT * FROM t x (NOLOCK)"},
 		{"sqlserver index hint", keywords.DialectSQLServer, "SELECT * FROM t WITH (NOLOCK, INDEX = ix_a)", "SELECT * FROM t WITH (NOLOCK, INDEX(ix_a))"},
 		{"values derived table", keywords.DialectPostgreSQL, "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS v(id, name)", "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) v(id, name)"},
 		{"mysql values row", keywords.DialectMySQL, "SELECT * FROM (VALUES ROW(1, 2), ROW(3, 4)) AS v(a, b)", "SELECT * FROM (VALUES ROW(1, 2), ROW(3, 4)) v(a, b)"},
@@ -89,7 +89,7 @@ func TestRender_QueryExpressionsAndTableFactors(t *testing.T) {
 		{"cte cycle using", keywords.DialectPostgreSQL, "WITH RECURSIVE r AS (SELECT 1 AS n UNION SELECT n + 1 FROM r) CYCLE n SET is_cycle USING path SELECT * FROM r", "WITH RECURSIVE r AS (SELECT 1 AS n UNION SELECT n + 1 FROM r) CYCLE n SET is_cycle USING path SELECT * FROM r"},
 		{"oracle search and cycle", keywords.DialectOracle, "WITH b (id, pid) AS (SELECT id, pid FROM p UNION ALL SELECT p.id, p.pid FROM p JOIN b ON p.pid = b.id) SEARCH DEPTH FIRST BY id SET ord CYCLE id SET is_cycle TO 'Y' DEFAULT 'N' SELECT * FROM b", "WITH b (id, pid) AS (SELECT id, pid FROM p UNION ALL SELECT p.id, p.pid FROM p INNER JOIN b ON p.pid = b.id) SEARCH DEPTH FIRST BY id SET ord CYCLE id SET is_cycle TO 'Y' DEFAULT 'N' SELECT * FROM b"},
 		// Snowflake FROM forms
-		{"snowflake bare values", keywords.DialectSnowflake, "SELECT * FROM VALUES (1, 'a'), (2, 'b') AS v (id, name)", "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) v(id, name)"},
+		{"snowflake bare values", keywords.DialectSnowflake, "SELECT * FROM VALUES (1, 'a'), (2, 'b') AS v (id, name)", "SELECT * FROM VALUES (1, 'a'), (2, 'b') v(id, name)"},
 		{"snowflake stage file", keywords.DialectSnowflake, "SELECT $1, $2 FROM @my_stage/data.csv (FILE_FORMAT => 'my_csv')", "SELECT $1, $2 FROM @my_stage/data.csv (FILE_FORMAT => 'my_csv')"},
 		{"snowflake qualified positional column", keywords.DialectSnowflake, "SELECT t.$1 AS id FROM @my_stage/users/ (FILE_FORMAT => 'my_csv') t", "SELECT t.$1 AS id FROM @my_stage/users/ (FILE_FORMAT => 'my_csv') t"},
 		{"sqlserver default schema", keywords.DialectSQLServer, "SELECT x.a FROM srv.db..t AS x", "SELECT x.a FROM srv.db..t x"},
@@ -211,8 +211,9 @@ func tableRefFieldSamples() map[string]func(*ast.TableReference) {
 	num := func(v string) *ast.LiteralValue { return &ast.LiteralValue{Value: v, Type: "int"} }
 	sub := func() *ast.SelectStatement { return &ast.SelectStatement{Columns: []ast.Expression{ident("s")}} }
 	return map[string]func(*ast.TableReference){
-		"Name":  func(r *ast.TableReference) { r.Name = "other" },
-		"Alias": func(r *ast.TableReference) { r.Alias = "y" },
+		"Name":    func(r *ast.TableReference) { r.Name = "other" },
+		"AliasAS": func(r *ast.TableReference) { r.AliasAS = true },
+		"Alias":   func(r *ast.TableReference) { r.Alias = "y" },
 		// A recorded NameQuote keeps the base name "t" / alias "x" quoted.
 		"NameQuote":  func(r *ast.TableReference) { r.NameQuote = ast.QuotedName('"') },
 		"AliasQuote": func(r *ast.TableReference) { r.AliasQuote = ast.QuotedName('"') },
@@ -353,6 +354,17 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 		"WithSchema": func(m *ast.TableModifiers) {
 			m.WithSchema = []ast.OpenJSONColumn{{Name: "id", Type: "INT", Path: "$.id"}}
 		},
+		"ValuesBare":  func(m *ast.TableModifiers) { m.ValuesBare = true },
+		"HintsNoWith": func(m *ast.TableModifiers) { m.HintsNoWith = true },
+	}
+	// Some samples need a companion field set in the baseline too, so that
+	// only the field under test differs.
+	baseFor := map[string]func(*ast.TableReference){
+		"ValuesBare": func(r *ast.TableReference) {
+			r.Name = ""
+			r.Modifiers.Values = &ast.Values{Rows: [][]ast.Expression{{num("1")}}}
+		},
+		"HintsNoWith": func(r *ast.TableReference) { r.TableHints = []string{"NOLOCK"} },
 	}
 	typ := reflect.TypeFor[ast.TableModifiers]()
 	for field := range typ.Fields() {
@@ -366,6 +378,9 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 			stmt := &ast.SelectStatement{
 				Columns: []ast.Expression{&ast.Identifier{Name: "a"}},
 				From:    []ast.TableReference{{Name: "t", Alias: "x", Modifiers: &ast.TableModifiers{}}},
+			}
+			if prep := baseFor[name]; prep != nil {
+				prep(&stmt.From[0])
 			}
 			before := formatter.FormatStatement(stmt, ast.CompactStyle())
 			beforeSQL := stmt.SQL()

@@ -91,6 +91,13 @@ func LegacyFormatForScratchTest(sql string, opts Options) (string, error) {
 		style.KeywordCase = ast.KeywordUpper
 	}
 	style.Dialect = f.opts.Dialect
+	if useDialect {
+		style.SourceDialect = f.opts.Dialect
+	}
 
-	return formatASTCheckedWithTokens(parsedAST, style, tokens)
+	out, err := formatASTCheckedWithTokens(parsedAST, style, tokens)
+	if err != nil {
+		return "", err
+	}
+	return RestoreSourceCase(out, tokens, f.opts.Dialect), nil
 }

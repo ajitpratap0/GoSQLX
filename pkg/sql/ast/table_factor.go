@@ -123,6 +123,12 @@ type TableModifiers struct {
 	// Values is a derived table whose body is a VALUES table constructor:
 	// FROM (VALUES (1, 'a'), (2, 'b')) AS v(id, name).
 	Values *Values
+	// ValuesBare reports a Snowflake FROM VALUES (...) written without the
+	// enclosing parentheses; it is rendered that way.
+	ValuesBare bool
+	// HintsNoWith reports SQL Server table hints written without WITH
+	// (dbo.t (NOLOCK)); they are rendered that way.
+	HintsNoWith bool
 	// TableSample is a row-sampling clause: TABLESAMPLE / SAMPLE.
 	TableSample *TableSampleClause
 	// Sample is the ClickHouse SAMPLE k [OFFSET m] of a table expression in
@@ -235,10 +241,35 @@ func (t *TableReference) joinGroup() *JoinGroup {
 // nil when t is an ordinary table reference.
 func TableRefJoinGroup(t *TableReference) *JoinGroup { return t.joinGroup() }
 
+// JoinOpenParens returns the number of "(" written in front of the first
+// table of a join chain: one for each ")" recorded in JoinClause.CloseParens.
+func JoinOpenParens(joins []JoinClause) int {
+	n := 0
+	for i := range joins {
+		n += int(joins[i].CloseParens)
+	}
+	return n
+}
+
+// writeOpenParens writes the "(" of the flattened join groups in joins.
+func writeOpenParens(w textWriter, joins []JoinClause) {
+	for n := JoinOpenParens(joins); n > 0; n-- {
+		w.WriteByte('(')
+	}
+}
+
+// writeCloseParens writes the ")" recorded after j.
+func writeCloseParens(w textWriter, j *JoinClause) {
+	for n := j.CloseParens; n > 0; n-- {
+		w.WriteByte(')')
+	}
+}
+
 // writeJoinGroup writes g in parentheses: its tables separated by ", ", then
 // its joins.
 func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 	buf.WriteByte('(')
+	writeOpenParens(buf, g.Joins)
 	writeTableRefList(buf, g.Tables)
 	for i := range g.Joins {
 		if !g.Joins[i].Comma {
@@ -815,7 +846,7 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 	}
 	if m := tr.Modifiers; m != nil && m.Values != nil {
 		releaseValues(m.Values, mode)
-		m.Values = nil
+		m.Values, m.ValuesBare = nil, false
 	}
 	if g := tr.joinGroup(); g != nil {
 		for i := range g.Tables {

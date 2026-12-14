@@ -97,11 +97,21 @@ type JoinClause struct {
 	Using     []Expression    // USING (col, ...) columns; when set, Condition is nil and renderers emit USING
 	Pos       models.Location // Source position of the JOIN keyword (1-based line and column)
 
-	Global         bool       // ClickHouse GLOBAL JOIN
-	Comma          bool       // MySQL ", t" after an explicit join: rendered as a comma, Type is CROSS
-	Strictness     string     // ClickHouse ANY / ALL / ASOF / SEMI / ANTI, Snowflake ASOF
-	Hint           string     // SQL Server HASH / LOOP / MERGE / REMOTE join hint, or MySQL STRAIGHT_JOIN
-	MatchCondition Expression // Snowflake ASOF JOIN ... MATCH_CONDITION (expr)
+	Global bool // ClickHouse GLOBAL JOIN
+	Comma  bool // MySQL ", t" after an explicit join: rendered as a comma, Type is CROSS
+	// CloseParens counts the ")" written after this join that close a
+	// parenthesized join group at the left-most position of a FROM clause:
+	// FROM (a JOIN b ON ...) JOIN c ON ... The parser flattens such a group
+	// into the join chain (joins associate to the left, so the meaning is
+	// the same) and records its parentheses here; the matching "(" go in
+	// front of the chain's first table (see JoinOpenParens).
+	CloseParens uint8
+	Strictness  string // ClickHouse ANY / ALL / ASOF / SEMI / ANTI, Snowflake ASOF
+	// StrictnessAfter reports a strictness written after the join kind
+	// (ClickHouse LEFT SEMI JOIN), rendered there.
+	StrictnessAfter bool
+	Hint            string     // SQL Server HASH / LOOP / MERGE / REMOTE join hint, or MySQL STRAIGHT_JOIN
+	MatchCondition  Expression // Snowflake ASOF JOIN ... MATCH_CONDITION (expr)
 }
 
 func (j *JoinClause) expressionNode()     {}
@@ -217,6 +227,11 @@ type TableReference struct {
 	// Only is the PostgreSQL ONLY modifier (FROM ONLY parent): the table's
 	// inheritance children are excluded.
 	Only bool
+	// AliasAS reports that the source wrote AS before an alias that keeps
+	// it: a double-quoted alias in a dialect where a double-quoted token may
+	// be a string (MySQL, MariaDB, SQLite, BigQuery), where AS decides what
+	// it means, or a word read as a keyword (TARGET). It is written back.
+	AliasAS bool
 	// NameQuote and AliasQuote record the parts of Name and Alias the
 	// source delimited and that must stay delimited (see NameQuote). They
 	// share the flags' word of padding.
@@ -675,6 +690,9 @@ type ColumnConstraint struct {
 	References    *ReferenceDefinition
 	Check         Expression
 	AutoIncrement bool
+	// ExprBare reports a SQL Server computed column written without
+	// parentheses (AS a * 2 PERSISTED), rendered that way.
+	ExprBare bool
 
 	// Name is the CONSTRAINT <name> written before the constraint.
 	Name string
@@ -767,6 +785,15 @@ type TableConstraint struct {
 	// constraint (Type DEFAULT).
 	Exclude    *ExcludeConstraint
 	DefaultFor *DefaultForConstraint
+	// CheckBare reports a ClickHouse CHECK written without its own
+	// parentheses (CHECK a > 0): Check is then the whole expression as
+	// written, parentheses included, and is rendered after CHECK as is.
+	CheckBare bool
+	// BeforeColumn is 1 + the index of the CREATE TABLE column the
+	// constraint was written in front of, so that it is rendered there
+	// (CREATE TABLE t (a INT, CHECK (a > 0), b INT)); 0, or an index past
+	// the last column, renders it after every column.
+	BeforeColumn int
 }
 
 func (t *TableConstraint) expressionNode()     {}
@@ -799,6 +826,9 @@ type ReferenceDefinition struct {
 	OnDelete string
 	OnUpdate string
 	Match    string
+	// UpdateFirst reports that ON UPDATE was written before ON DELETE; the
+	// actions are rendered in that order.
+	UpdateFirst bool
 	// TableQuote records the delimiters of Table, and ColumnQuotes those of
 	// each Columns entry by index (nil when none keeps delimiters); see
 	// NameQuote.
@@ -914,14 +944,17 @@ type PartitionDefinition struct {
 	Name string
 	// NameQuote records the delimiters of Name when they must be kept (see
 	// NameQuote).
-	NameQuote  NameQuote
-	Type       string       // FOR VALUES, IN, LESS THAN
-	Values     []Expression // Partition values or bounds
-	LessThan   Expression   // For RANGE: LESS THAN (value)
-	From       Expression   // For RANGE: FROM (value)
-	To         Expression   // For RANGE: TO (value)
-	InValues   []Expression // For LIST: IN (values)
-	Tablespace string       // Optional tablespace
+	NameQuote NameQuote
+	Type      string       // FOR VALUES, IN, LESS THAN
+	Values    []Expression // Partition values or bounds
+	LessThan  Expression   // For RANGE: LESS THAN (value)
+	// LessThanBare reports MySQL VALUES LESS THAN MAXVALUE, written without
+	// parentheses.
+	LessThanBare bool
+	From         Expression   // For RANGE: FROM (value)
+	To           Expression   // For RANGE: TO (value)
+	InValues     []Expression // For LIST: IN (values)
+	Tablespace   string       // Optional tablespace
 	// SubPartitions are the SUBPARTITION definitions listed inside the
 	// partition (MySQL, Oracle).
 	SubPartitions []PartitionDefinition
@@ -1216,9 +1249,12 @@ func (p PeriodDefinition) Children() []Node {
 //	  START WITH parent_id IS NULL
 //	  CONNECT BY NOCYCLE PRIOR id = parent_id;
 type ConnectByClause struct {
-	NoCycle   bool            // NOCYCLE modifier — prevents loops in cyclic graphs
-	Condition Expression      // the PRIOR expression (e.g., PRIOR id = parent_id)
-	Pos       models.Location // Source position of the CONNECT BY keyword (1-based line and column)
+	NoCycle bool // NOCYCLE modifier — prevents loops in cyclic graphs
+	// StartWithAfter reports an Oracle START WITH written after CONNECT BY;
+	// the clauses are rendered in that order.
+	StartWithAfter bool
+	Condition      Expression      // the PRIOR expression (e.g., PRIOR id = parent_id)
+	Pos            models.Location // Source position of the CONNECT BY keyword (1-based line and column)
 }
 
 // expressionNode satisfies the Expression interface so ConnectByClause can be

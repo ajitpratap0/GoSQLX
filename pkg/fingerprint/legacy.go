@@ -94,9 +94,12 @@ func normalizeLegacy(sql string, dialect keywords.SQLDialect) (string, error) {
 	}
 	defer ast.ReleaseAST(astObj)
 
-	// Walk the AST and replace all non-placeholder literals with "?".
+	// Walk the AST and replace all non-placeholder literals with "?". The
+	// source spellings formatting keeps (x::t, LIMIT a, b, ...) are rendered
+	// in the canonical forms the stored fingerprints were computed with.
 	v := &literalNormalizer{}
 	for _, stmt := range astObj.Statements {
+		ast.ClearSourceSpellings(stmt)
 		if err := ast.Walk(v, stmt); err != nil {
 			return "", fmt.Errorf("fingerprint: AST walk failed: %w", err)
 		}

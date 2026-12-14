@@ -27,6 +27,13 @@ type StmtSpan struct{ Pos, End models.Location }
 type BlockStatement struct {
 	StmtSpan
 	Body []Statement
+	// Unterminated marks the Body statements that no ';' follows in the
+	// source; SQL() writes none after them. In T-SQL a ';' can change what
+	// the next words mean (ROLLBACK TRANSACTION THROW rolls back a
+	// transaction named THROW), so formatting keeps the source's. nil (or
+	// a length other than Body's) means every statement gets its ';'. A
+	// MERGE is never marked: SQL Server requires its ';', also before END.
+	Unterminated []bool
 	// Text is the block's source text as the parser keeps verbatim
 	// statements (UtilityStatement.Text), for text-based analysis such as
 	// the security scanner. It is empty in hand-built trees; SQL() does not
@@ -38,6 +45,10 @@ type BlockStatement struct {
 type TryCatchStatement struct {
 	StmtSpan
 	Try, Catch []Statement
+	// TryUnterminated and CatchUnterminated mark the Try and Catch
+	// statements that no ';' follows in the source; see
+	// BlockStatement.Unterminated.
+	TryUnterminated, CatchUnterminated []bool
 	// Text is the statement's source text; see BlockStatement.Text.
 	Text string
 }

@@ -179,6 +179,40 @@ class TestArgumentValidation:
             pygosqlx.transpile("SELECT 1", 1, "mysql")  # type: ignore[arg-type]
 
 
+class TestLintWithoutVerdict:
+    """A library that predates the lint verdict (#1051) reports neither
+    "passed" nor "parse_error": invalid SQL must still fail."""
+
+    @pytest.fixture
+    def no_verdict(self, monkeypatch):
+        real = core._call_and_decode
+
+        def strip_verdict(func, *args):
+            data = real(func, *args)
+            if func is core._get_lib().gosqlx_lint:
+                for key in ("passed", "parse_error", "error_count", "warning_count", "info_count"):
+                    data.pop(key, None)
+            return data
+
+        monkeypatch.setattr(core, "_call_and_decode", strip_verdict)
+
+    def test_invalid_sql_fails(self, no_verdict):
+        result = pygosqlx.lint("SELEC id FROM users")
+        assert result.verdict is None
+        assert "E2002" in result.parse_error
+        assert not result.passed
+
+    def test_dialect_specific_syntax_is_checked_in_that_dialect(self, no_verdict):
+        result = pygosqlx.lint("SELECT TOP 5 id FROM users", dialect="sqlserver")
+        assert result.parse_error == "" and result.passed
+
+    @pytest.mark.parametrize("sql", ["SELECT id FROM users", "", "-- c"])
+    def test_valid_sql_passes(self, no_verdict, sql):
+        result = pygosqlx.lint(sql)
+        assert result.verdict is None and result.parse_error == ""
+        assert result.passed
+
+
 class TestOlderLibrary:
     """A library built before 1.16.0 lacks the new exports: fail cleanly."""
 

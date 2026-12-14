@@ -357,11 +357,15 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 			return nil, nil
 		}
 		if r.moduloToFunction(x) {
-			return r.rewriteModulo(x), nil
+			return r.rewriteModulo(x)
 		}
 		if r.sqliteModulo(x) {
+			left, right, err := r.integerOperands(x.Left, x.Right)
+			if err != nil {
+				return nil, err
+			}
 			out := *x
-			out.Left, out.Right = r.integerOperand(x.Left), r.integerOperand(x.Right)
+			out.Left, out.Right = left, right
 			return &out, nil
 		}
 		if r.moduloOperatorToPercent(x) {
@@ -402,8 +406,8 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 		if x == nil {
 			return nil, nil
 		}
-		if repl := r.rewriteModuloCall(x, inOperator); repl != nil {
-			return repl, nil
+		if repl, err := r.rewriteModuloCall(x, inOperator); repl != nil || err != nil {
+			return repl, err
 		}
 		if r.from != r.to {
 			return nil, r.checkEngineForm(e)
@@ -503,63 +507,202 @@ func (r *operatorRetargeter) moduloOperatorToPercent(x *BinaryExpression) bool {
 // gets the NULLIF divisor (oracleModDivisor); BigQuery's MOD fails on a zero
 // divisor, as its division does, so its divisor is kept. SQLite operands get
 // the integer conversion (integerOperand).
-func (r *operatorRetargeter) rewriteModulo(x *BinaryExpression) Expression {
+func (r *operatorRetargeter) rewriteModulo(x *BinaryExpression) (Expression, error) {
 	left, right := x.Left, x.Right
 	if r.from == "sqlite" {
-		left, right = r.integerOperand(left), r.integerOperand(right)
+		var err error
+		if left, right, err = r.integerOperands(left, right); err != nil {
+			return nil, err
+		}
 	}
 	if r.to == "oracle" {
 		right = oracleModDivisor(right)
 	}
-	return &FunctionCall{Name: "MOD", Arguments: []Expression{left, right}}
+	return &FunctionCall{Name: "MOD", Arguments: []Expression{left, right}}, nil
+}
+
+// integerOperands applies integerOperand to both operands of a SQLite %.
+func (r *operatorRetargeter) integerOperands(left, right Expression) (Expression, Expression, error) {
+	l, err := r.integerOperand(left)
+	if err != nil {
+		return nil, nil, err
+	}
+	rt, err := r.integerOperand(right)
+	if err != nil {
+		return nil, nil, err
+	}
+	return l, rt, nil
 }
 
 // integerOperand writes SQLite's conversion of a % operand to INTEGER, which
-// truncates toward zero, in the target's terms, checked on each engine with
-// -7.9 as REAL/float and DECIMAL and with 2^53 + 1 as an integer:
+// truncates toward zero, in the target's terms. SQLite's % gives an INTEGER
+// when both operands are integers and a REAL otherwise (7 % 4 / 2 = 1, but
+// 7.5 % 2 / 2 = 0.5), so the conversion keeps the operand's type: an integer
+// stays an integer and the result keeps the type the target's % gives it.
+// Checked on each engine with -7.9 as REAL/float and DECIMAL and with
+// 2^53 + 1 as an integer:
 //
-//   - PostgreSQL (and generic): TRUNC(CAST(x AS NUMERIC)); TRUNC of an
-//     integer returns double precision, which has no % operator.
+//   - PostgreSQL (and generic): x - x % 1. TRUNC(x) of an integer returns
+//     double precision and a NUMERIC cast turns an integer into NUMERIC, so
+//     neither keeps the type; x - x % 1 does (a double precision x has no %,
+//     as in the source's PostgreSQL form). It writes x twice, so x must be
+//     safe to evaluate twice (duplicableOperand).
 //   - BigQuery: TRUNC(CAST(x AS NUMERIC)); TRUNC of INT64 returns FLOAT64,
-//     which its MOD rejects.
-//   - MySQL and MariaDB: TRUNCATE(x, 0).
-//   - SQL Server: CAST(x AS BIGINT), which truncates (ROUND would keep a
-//     float, which % rejects).
+//     which its MOD rejects. BigQuery's / always returns FLOAT64, so the
+//     NUMERIC result divides as SQLite's integer would not only when SQLite
+//     divides integers; BigQuery has no integer /, so no translation keeps
+//     that.
+//   - MySQL and MariaDB: TRUNCATE(x, 0), which keeps the type.
+//   - SQL Server: ROUND(x, 0, 1), which truncates and keeps the type (a
+//     float, which % rejects, fails as it would unconverted).
 //   - ClickHouse: toInt64(x), which truncates; trunc() keeps a Decimal's
 //     scale, and ClickHouse's Decimal % Int works on the scaled value.
+//     ClickHouse's / always returns Float64, so the Int64 result divides the
+//     same way a REAL would.
 //   - Oracle, Snowflake and Redshift: TRUNC(x), which keeps the type.
 //
-// An integer literal, possibly signed or parenthesized, and a nested % need
-// no conversion.
-func (r *operatorRetargeter) integerOperand(e Expression) Expression {
+// An operand that is already an INTEGER (integralOperand) needs no
+// conversion. A string or blob literal operand is refused: SQLite
+// reads the longest numeric prefix of the text ('12abc' % 5 = 2, 'abc' % 2 =
+// 0), which every target's conversion rejects or reads differently.
+func (r *operatorRetargeter) integerOperand(e Expression) (Expression, error) {
 	if integralOperand(e) {
-		return e
+		return e, nil
+	}
+	if textOperand(e) {
+		return nil, fmt.Errorf("the SQLite %% operator converts a text operand to a number, which has no equivalent in %s", r.target())
 	}
 	switch r.to {
 	case "oracle", "snowflake", "redshift":
-		return &FunctionCall{Name: "TRUNC", Arguments: []Expression{e}}
+		return &FunctionCall{Name: "TRUNC", Arguments: []Expression{e}}, nil
 	case "mysql", "mariadb":
-		return &FunctionCall{Name: "TRUNCATE", Arguments: []Expression{e, &LiteralValue{Value: "0", Type: "int"}}}
+		return &FunctionCall{Name: "TRUNCATE", Arguments: []Expression{e, &LiteralValue{Value: "0", Type: "int"}}}, nil
 	case "sqlserver":
-		return &CastExpression{Expr: e, Type: "BIGINT"}
+		zero := func() Expression { return &LiteralValue{Value: "0", Type: "int"} }
+		return &FunctionCall{Name: "ROUND", Arguments: []Expression{e, zero(), &LiteralValue{Value: "1", Type: "int"}}}, nil
 	case "clickhouse":
-		return &FunctionCall{Name: "toInt64", Arguments: []Expression{e}}
+		return &FunctionCall{Name: "toInt64", Arguments: []Expression{e}}, nil
+	case "bigquery":
+		return &FunctionCall{Name: "TRUNC", Arguments: []Expression{&CastExpression{Expr: e, Type: "NUMERIC"}}}, nil
 	}
-	return &FunctionCall{Name: "TRUNC", Arguments: []Expression{&CastExpression{Expr: e, Type: "NUMERIC"}}}
+	if !duplicableOperand(e) {
+		return nil, fmt.Errorf("the SQLite %% operator truncates its operands, which %s can write only by evaluating the operand twice; this operand is not safe to evaluate twice", r.target())
+	}
+	frac := &BinaryExpression{Left: parenthesizeBinary(cloneExpression(e)), Operator: "%", Right: &LiteralValue{Value: "1", Type: "int"}}
+	return &ParenthesizedExpression{Expr: &BinaryExpression{Left: parenthesizeBinary(e), Operator: "-", Right: frac}}, nil
 }
 
-// integralOperand reports whether e is an integer literal, possibly signed
-// or parenthesized, or a % already converted: SQLite's % gives an integer.
+// textOperand reports whether e is a string or blob literal, possibly signed
+// or parenthesized.
+func textOperand(e Expression) bool {
+	switch x := e.(type) {
+	case *LiteralValue:
+		return x != nil && x.Type == "string"
+	case *UnaryExpression:
+		return x != nil && textOperand(x.Expr)
+	case *ParenthesizedExpression:
+		return x != nil && textOperand(x.Expr)
+	}
+	return false
+}
+
+// maxDuplicableNodes bounds an operand that a rewrite writes twice, so
+// nested rewrites cannot grow the tree exponentially.
+const maxDuplicableNodes = 32
+
+// deterministicFunctions are scalar functions that return the same result
+// for the same arguments and have no side effects in every dialect, so a
+// call to one may be written twice.
+var deterministicFunctions = map[string]struct{}{
+	"ABS": {}, "CEIL": {}, "CEILING": {}, "COALESCE": {}, "FLOOR": {}, "MOD": {},
+	"NULLIF": {}, "NVL": {}, "ROUND": {}, "SIGN": {}, "TRUNC": {}, "TRUNCATE": {},
+}
+
+// duplicableOperand reports whether e may be written twice with the same
+// meaning: identifiers, literals, parameters and operators, casts and
+// deterministic function calls over them, at most maxDuplicableNodes nodes.
+// Subqueries, CASE and other functions (RANDOM(), NEXTVAL, SYSDATE, user
+// functions) are not: their two copies could give different values, have
+// side effects twice or, for a rewrite nested in another, double the tree at
+// each level.
+func duplicableOperand(e Expression) bool {
+	n := 0
+	return duplicable(e, &n)
+}
+
+func duplicable(e Expression, n *int) bool {
+	*n++
+	if *n > maxDuplicableNodes {
+		return false
+	}
+	switch x := e.(type) {
+	case *Identifier, *LiteralValue:
+		return x != nil
+	case *UnaryExpression:
+		return x != nil && duplicable(x.Expr, n)
+	case *ParenthesizedExpression:
+		return x != nil && duplicable(x.Expr, n)
+	case *CastExpression:
+		return x != nil && duplicable(x.Expr, n)
+	case *BinaryExpression:
+		return x != nil && x.CustomOp == nil && duplicable(x.Left, n) && duplicable(x.Right, n)
+	case *FunctionCall:
+		if x == nil || x.Over != nil || x.Filter != nil || x.Distinct || len(x.OrderBy) > 0 ||
+			len(x.WithinGroup) > 0 || x.Extras != nil {
+			return false
+		}
+		if _, ok := deterministicFunctions[strings.ToUpper(x.Name)]; !ok {
+			return false
+		}
+		for _, a := range x.Arguments {
+			if !duplicable(a, n) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// integralOperand reports whether the SQLite expression e is an INTEGER (or
+// NULL), so its conversion is a no-op: an integer literal, possibly signed or
+// parenthesized, NULL, a % already converted (SQLite's % of converted
+// operands needs no second conversion), a CAST to an INTEGER-affinity type
+// (one whose name contains INT), a call to a SQLite function that returns
+// an INTEGER for every argument (sqliteIntegerFunctions), or ABS() of one of
+// these.
 func integralOperand(e Expression) bool {
 	switch x := e.(type) {
+	case *LiteralValue:
+		if x != nil && x.Type == "null" {
+			return true
+		}
 	case *BinaryExpression:
 		return x != nil && x.Operator == "%" && x.CustomOp == nil
 	case *UnaryExpression:
 		return x != nil && (x.Operator == Minus || x.Operator == Plus) && integralOperand(x.Expr)
 	case *ParenthesizedExpression:
 		return x != nil && integralOperand(x.Expr)
+	case *CastExpression:
+		return x != nil && !x.Try && !x.Safe && strings.Contains(strings.ToUpper(x.Type), "INT")
+	case *FunctionCall:
+		if x == nil || x.Over != nil || x.Filter != nil {
+			return false
+		}
+		name := strings.ToUpper(x.Name)
+		if _, ok := sqliteIntegerFunctions[name]; ok {
+			return true
+		}
+		return name == "ABS" && len(x.Arguments) == 1 && integralOperand(x.Arguments[0])
 	}
 	return integerLiteral(e)
+}
+
+// sqliteIntegerFunctions are the SQLite functions whose result is an INTEGER
+// (or NULL) whatever their arguments.
+var sqliteIntegerFunctions = map[string]struct{}{
+	"CHANGES": {}, "COUNT": {}, "INSTR": {}, "LAST_INSERT_ROWID": {}, "LENGTH": {},
+	"OCTET_LENGTH": {}, "RANDOM": {}, "TOTAL_CHANGES": {}, "UNICODE": {},
 }
 
 // rewriteModuloCall returns the replacement for a modulo function call, or
@@ -571,9 +714,9 @@ func integralOperand(e Expression) bool {
 //   - MOD(x, n) becomes x % n for SQL Server, which has no MOD function.
 //   - MOD(x, n) from any other source gets the Oracle NULLIF divisor, since
 //     only Oracle returns x for a zero divisor.
-func (r *operatorRetargeter) rewriteModuloCall(f *FunctionCall, inOperator bool) Expression {
+func (r *operatorRetargeter) rewriteModuloCall(f *FunctionCall, inOperator bool) (Expression, error) {
 	if !r.sourceKnown || r.from == r.to || !plainBinaryCall(f) {
-		return nil
+		return nil, nil
 	}
 	switch {
 	case f.Name == "modulo" && r.from == "clickhouse":
@@ -581,19 +724,19 @@ func (r *operatorRetargeter) rewriteModuloCall(f *FunctionCall, inOperator bool)
 		if r.moduloToFunction(op) {
 			return r.rewriteModulo(op)
 		}
-		return groupModuloOperands(op, r.to, inOperator)
+		return groupModuloOperands(op, r.to, inOperator), nil
 	case !strings.EqualFold(f.Name, "MOD"):
-		return nil
+		return nil, nil
 	case r.from == "oracle" && !zeroSafeDivisor(f.Arguments[1]):
 		return r.guardOracleMod(f)
 	case r.to == "sqlserver":
-		return groupModuloOperands(&BinaryExpression{Left: f.Arguments[0], Operator: "%", Right: f.Arguments[1], Pos: f.Pos}, r.to, inOperator)
+		return groupModuloOperands(&BinaryExpression{Left: f.Arguments[0], Operator: "%", Right: f.Arguments[1], Pos: f.Pos}, r.to, inOperator), nil
 	case r.to == "oracle":
 		if d := oracleModDivisor(f.Arguments[1]); d != f.Arguments[1] {
-			return &FunctionCall{Name: f.Name, Arguments: []Expression{f.Arguments[0], d}, Pos: f.Pos}
+			return &FunctionCall{Name: f.Name, Arguments: []Expression{f.Arguments[0], d}, Pos: f.Pos}, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // guardOracleMod writes Oracle's MOD(x, n), whose divisor may be zero, as
@@ -602,9 +745,17 @@ func (r *operatorRetargeter) rewriteModuloCall(f *FunctionCall, inOperator bool)
 // the other engines return NULL or fail on zero. The NULLIF keeps the ELSE
 // branch from dividing by zero where it is evaluated anyway (ClickHouse with
 // constant operands). x and n appear twice, so the second copies are deep
-// clones: a pooled tree must not reach a node twice.
-func (r *operatorRetargeter) guardOracleMod(f *FunctionCall) Expression {
+// clones: a pooled tree must not reach a node twice. Both must be safe to
+// evaluate twice (duplicableOperand); otherwise the call is refused, since
+// no single-evaluation form returns x for a zero divisor and NULL for a NULL
+// one in every engine. A guarded MOD is a CASE, which is not duplicable, so
+// a guard is never copied into another and nested calls cannot grow the
+// tree exponentially.
+func (r *operatorRetargeter) guardOracleMod(f *FunctionCall) (Expression, error) {
 	x, n := f.Arguments[0], f.Arguments[1]
+	if !duplicableOperand(x) || !duplicableOperand(n) {
+		return nil, fmt.Errorf("the Oracle MOD(x, n) with a divisor that may be zero returns x, which %s can write only by evaluating x and n twice; these operands are not safe to evaluate twice", r.target())
+	}
 	zero := func() Expression { return &LiteralValue{Value: "0", Type: "int"} }
 	dividend := cloneExpression(x)
 	divisor := &FunctionCall{Name: "NULLIF", Arguments: []Expression{cloneExpression(n), zero()}}
@@ -616,7 +767,7 @@ func (r *operatorRetargeter) guardOracleMod(f *FunctionCall) Expression {
 	if g := groupTargetOperands(cond.(*BinaryExpression), r.to); g != nil {
 		cond = g
 	}
-	return &CaseExpression{WhenClauses: []WhenClause{{Condition: cond, Result: x, Pos: f.Pos}}, ElseClause: mod, Pos: f.Pos}
+	return &CaseExpression{WhenClauses: []WhenClause{{Condition: cond, Result: x, Pos: f.Pos}}, ElseClause: mod, Pos: f.Pos}, nil
 }
 
 // groupModuloOperands groups a % built from a call, whose arguments and

@@ -15,6 +15,7 @@
 package transpiler
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -188,15 +189,17 @@ func TestTranspileModOperatorToPercent(t *testing.T) {
 
 // SQLite's % converts both operands to INTEGER, truncating toward zero
 // (-7.5 % 2 = -1.0, 7.9 % -2 = 1.0); the other engines keep the fraction
-// (-1.5). Each target gets the conversion in its own terms; integer literals
-// and a nested % (already an integer) need none. Checked against SQLite 3.54
-// on PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL Server, Oracle 23ai and
-// ClickHouse with REAL/float, DECIMAL and integer columns, 2^53 + 1 included.
+// (-1.5). The result is an INTEGER for integer operands and a REAL otherwise
+// (7 % 4 / 2 = 1, 7.5 % 2 / 2 = 0.5), so each target gets a truncation that
+// keeps the operand's type; integer literals, NULL and a nested % need none.
+// Checked against SQLite 3.54 on PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL
+// Server, Oracle 23ai and ClickHouse with REAL/float, DECIMAL and integer
+// columns, 2^53 + 1 included.
 func TestTranspileSQLiteModuloOperands(t *testing.T) {
 	sqlite := keywords.DialectSQLite
 	pg := []moduloCase{
-		{"SELECT a % b, a % 3, -7 % 2, (7) % 2 FROM t", "SELECT TRUNC(CAST(a AS NUMERIC)) % TRUNC(CAST(b AS NUMERIC)), TRUNC(CAST(a AS NUMERIC)) % 3, -7 % 2, (7) % 2 FROM t"},
-		{"SELECT (a % b) % 2, 7.5 % 2 FROM t", "SELECT (TRUNC(CAST(a AS NUMERIC)) % TRUNC(CAST(b AS NUMERIC))) % 2, TRUNC(CAST(7.5 AS NUMERIC)) % 2 FROM t"},
+		{"SELECT a % b, a % 3, -7 % 2, (7) % 2, NULL % 2 FROM t", "SELECT (a - a % 1) % (b - b % 1), (a - a % 1) % 3, -7 % 2, (7) % 2, NULL % 2 FROM t"},
+		{"SELECT (a % b) % 2, 7.5 % 2, (a + 1) % ABS(b) FROM t", "SELECT ((a - a % 1) % (b - b % 1)) % 2, (7.5 - 7.5 % 1) % 2, ((a + 1) - (a + 1) % 1) % (ABS(b) - ABS(b) % 1) FROM t"},
 	}
 	checkModulo(t, sqlite, keywords.DialectPostgreSQL, pg)
 	checkModulo(t, sqlite, keywords.DialectGeneric, pg)
@@ -206,7 +209,7 @@ func TestTranspileSQLiteModuloOperands(t *testing.T) {
 		})
 	}
 	checkModulo(t, sqlite, keywords.DialectSQLServer, []moduloCase{
-		{"SELECT a % b, (a + 1) % 2 FROM t", "SELECT CAST(a AS BIGINT) % CAST(b AS BIGINT), CAST((a + 1) AS BIGINT) % 2 FROM t"},
+		{"SELECT a % b, (a + 1) % 2 FROM t", "SELECT ROUND(a, 0, 1) % ROUND(b, 0, 1), ROUND((a + 1), 0, 1) % 2 FROM t"},
 	})
 	checkModulo(t, sqlite, keywords.DialectClickHouse, []moduloCase{
 		{"SELECT a % b FROM t", "SELECT toInt64(a) % toInt64(b) FROM t"},
@@ -220,6 +223,25 @@ func TestTranspileSQLiteModuloOperands(t *testing.T) {
 		{"SELECT a % 3, a % b FROM t", "SELECT MOD(TRUNC(CAST(a AS NUMERIC)), 3), MOD(TRUNC(CAST(a AS NUMERIC)), TRUNC(CAST(b AS NUMERIC))) FROM t"},
 		{"SELECT a % b % 4 FROM t", "SELECT MOD(TRUNC(CAST(MOD(TRUNC(CAST(a AS NUMERIC)), TRUNC(CAST(b AS NUMERIC))) AS NUMERIC)), 4) FROM t"},
 	})
+	// SQLite reads the numeric prefix of a text operand ('12abc' % 5 = 2),
+	// which no target's conversion does.
+	for _, to := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLServer, keywords.DialectOracle} {
+		for _, in := range []string{"SELECT '12abc' % 5 FROM t", "SELECT a % '2' FROM t", "SELECT -('7.5') % 2 FROM t"} {
+			if out, err := Transpile(in, sqlite, to); !isUnsupported(err) {
+				t.Errorf("sqlite -> %s %q = %q, %v; want an UnsupportedConstructError", to, in, out, err)
+			}
+		}
+	}
+	// PostgreSQL's truncation writes the operand twice, so an operand that
+	// may give a different value each time is refused.
+	for _, in := range []string{"SELECT (random() / 3.0) % 2 FROM t", "SELECT a % (SELECT MAX(b) FROM u) FROM t"} {
+		if out, err := Transpile(in, sqlite, keywords.DialectPostgreSQL); !isUnsupported(err) {
+			t.Errorf("sqlite -> postgresql %q = %q, %v; want an UnsupportedConstructError", in, out, err)
+		}
+		if _, err := Transpile(in, sqlite, keywords.DialectMySQL); err != nil {
+			t.Errorf("sqlite -> mysql %q: %v (TRUNCATE writes the operand once)", in, err)
+		}
+	}
 	// SQLite's mod() function keeps the fraction, as the others do.
 	checkModulo(t, sqlite, keywords.DialectPostgreSQL, []moduloCase{{"SELECT mod(a, b) FROM t", "SELECT mod(a, b) FROM t"}})
 	checkModulo(t, sqlite, sqlite, []moduloCase{{"SELECT a % b FROM t", "SELECT a % b FROM t"}})
@@ -260,14 +282,39 @@ func TestTranspileOracleModZeroDivisor(t *testing.T) {
 	checkModulo(t, keywords.DialectPostgreSQL, keywords.DialectMySQL, []moduloCase{{"SELECT MOD(a, b) FROM t", "SELECT MOD(a, b) FROM t"}})
 }
 
-// The guarded form copies the dividend and divisor; the copies must share no
-// node with the originals, or releasing the tree would pool a node twice.
-// Subqueries and tuples are drawn from pools.
+// The guarded form writes the dividend and divisor twice; the copies must
+// share no node with the originals, or releasing the tree would pool a node
+// twice. Operands that may give a different value each time (functions such
+// as RANDOM, subqueries) or a guard nested in another (which would double the
+// tree at each level) cannot be written twice and are refused.
 func TestTranspileOracleModGuardCopiesOperands(t *testing.T) {
-	in := "SELECT MOD((SELECT MAX(x) FROM u WHERE (p, q) IN ((1, 2))), (SELECT COUNT(*) FROM v)) FROM t"
-	want := "SELECT CASE WHEN (SELECT COUNT(*) FROM v) = 0 THEN (SELECT MAX(x) FROM u WHERE (p, q) IN ((1, 2))) " +
-		"ELSE MOD((SELECT MAX(x) FROM u WHERE (p, q) IN ((1, 2))), NULLIF((SELECT COUNT(*) FROM v), 0)) END FROM t"
+	in := "SELECT MOD(CAST(a + ABS(b) AS NUMBER), -(c * 2)) FROM t"
+	want := "SELECT CASE WHEN -(c * 2) = 0 THEN CAST(a + ABS(b) AS NUMBER) ELSE MOD(CAST(a + ABS(b) AS NUMBER), NULLIF(-(c * 2), 0)) END FROM t"
 	for i := 0; i < 50; i++ {
 		checkModulo(t, keywords.DialectOracle, keywords.DialectPostgreSQL, []moduloCase{{in, want}})
 	}
+	for _, in := range []string{
+		"SELECT MOD((SELECT MAX(x) FROM u), b) FROM t",
+		"SELECT MOD(a, (SELECT COUNT(*) FROM v)) FROM t",
+		"SELECT MOD(a, DBMS_RANDOM.VALUE(1, 3)) FROM t",
+		"SELECT MOD(MOD(a, b), c) FROM t",
+		"SELECT MOD(MOD(MOD(MOD(a, b), c), d), e) FROM t",
+	} {
+		for _, to := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectSQLServer} {
+			if out, err := Transpile(in, keywords.DialectOracle, to); !isUnsupported(err) {
+				t.Errorf("oracle -> %s %q = %q, %v; want an UnsupportedConstructError", to, in, out, err)
+			}
+		}
+	}
+	// A nested MOD whose divisor cannot be zero is a plain call, safe to copy.
+	checkModulo(t, keywords.DialectOracle, keywords.DialectPostgreSQL, []moduloCase{{
+		"SELECT MOD(MOD(a, 3), b) FROM t",
+		"SELECT CASE WHEN b = 0 THEN MOD(a, 3) ELSE MOD(MOD(a, 3), NULLIF(b, 0)) END FROM t",
+	}})
+}
+
+// isUnsupported reports whether err is an UnsupportedConstructError.
+func isUnsupported(err error) bool {
+	var uc *UnsupportedConstructError
+	return errors.As(err, &uc)
 }

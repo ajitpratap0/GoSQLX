@@ -764,11 +764,16 @@ def lint(
         if isinstance(v, dict)
     ]
     passed = data.get("passed")
-    return LintResult(
-        violations=violations,
-        parse_error=data.get("parse_error") or "",
-        verdict=passed if isinstance(passed, bool) else None,
-    )
+    parse_error = data.get("parse_error") or ""
+    if not isinstance(passed, bool):
+        # A library that predates the lint verdict (#1051) reports neither
+        # "passed" nor "parse_error", and lints invalid SQL without an error.
+        # Ask it whether the SQL parses, so invalid SQL never passes.
+        passed = None
+        check = validate_detailed(sql, dialect=dialect)
+        if not check.valid:
+            parse_error = check.error or "SQL does not parse"
+    return LintResult(violations=violations, parse_error=parse_error, verdict=passed)
 
 
 def security_scan(sql: str) -> SecurityScanResult:

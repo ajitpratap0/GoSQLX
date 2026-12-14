@@ -931,7 +931,7 @@ gosqlx transpile --from pg --to sqlserver "SELECT MOD(a + 1, b), 2 * MOD(a, b) F
 # SELECT (a + 1) % b, 2 * (a % b) FROM t
 
 gosqlx transpile --from sqlite --to postgresql "SELECT a % 3 FROM t"
-# SELECT TRUNC(CAST(a AS NUMERIC)) % 3 FROM t
+# SELECT (a - a % 1) % 3 FROM t
 
 gosqlx transpile --from oracle --to sqlserver "SELECT MOD(a, b) FROM t"
 # SELECT CASE WHEN b = 0 THEN a ELSE a % NULLIF(b, 0) END FROM t
@@ -954,17 +954,27 @@ has the sign of the dividend in every engine (`-7 % 3` is `-1`, `7 % -3` is
 Three cases change the value, so transpile also rewrites the operands:
 
 - SQLite's `%` converts both operands to integers, truncating them
-  (`-7.5 % 2` is `-1.0` there, `-1.5` elsewhere). From SQLite, each operand of
-  `%` that is not an integer literal gets the same conversion in the target:
-  `TRUNC(CAST(x AS NUMERIC))` for PostgreSQL and BigQuery, `TRUNCATE(x, 0)` for
-  MySQL and MariaDB, `CAST(x AS BIGINT)` for SQL Server, `toInt64(x)` for
-  ClickHouse and `TRUNC(x)` for Oracle, Snowflake and Redshift. SQLite's
-  `mod()` function keeps the fraction and is not converted.
+  (`-7.5 % 2` is `-1.0` there, `-1.5` elsewhere), and gives an integer for
+  integer operands and a real otherwise (`7 % 4 / 2` is `1`, `7.5 % 2 / 2` is
+  `0.5`). From SQLite, each operand of `%` that is not an integer literal or
+  NULL is truncated in the target with a form that keeps its type:
+  `x - x % 1` for PostgreSQL, `TRUNCATE(x, 0)` for MySQL and MariaDB,
+  `ROUND(x, 0, 1)` for SQL Server, `TRUNC(x)` for Oracle, Snowflake and
+  Redshift, `toInt64(x)` for ClickHouse and `TRUNC(CAST(x AS NUMERIC))` for
+  BigQuery (whose `/`, like ClickHouse's, always returns a float). A string
+  operand (`'12abc' % 5`, which SQLite reads as `12 % 5`) is refused, and so
+  is a PostgreSQL operand that is not safe to write twice (a subquery, `CASE`
+  or a function such as `random()`). SQLite's `mod()` function keeps the
+  fraction and is not converted.
 - Oracle's `MOD(x, 0)` returns `x`, where the other engines return NULL or
   fail. Sent to Oracle, a `%` or `MOD` divisor that is not a non-zero integer
   literal is written `NULLIF(n, 0)`. Sent from Oracle, such a `MOD(x, n)`
   becomes `CASE WHEN n = 0 THEN x ELSE MOD(x, NULLIF(n, 0)) END` (with
-  `x % NULLIF(n, 0)` for SQL Server).
+  `x % NULLIF(n, 0)` for SQL Server). That writes `x` and `n` twice, so it is
+  refused when either is not safe to evaluate twice: a subquery, `CASE`
+  (including a nested guarded `MOD`), a window or aggregate call, or a function
+  other than `ABS`, `CEIL`, `COALESCE`, `FLOOR`, `MOD`, `NULLIF`, `NVL`,
+  `ROUND`, `SIGN` and `TRUNC`.
 - ClickHouse computes `%` of a Decimal by an integer on the scaled value
   (`toDecimal64(7.5, 1) % 2` is `0.1`, not `1.5`). Transpile does not know the
   column types, so a ClickHouse source with Decimal columns can give a

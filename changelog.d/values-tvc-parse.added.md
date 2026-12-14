@@ -1,0 +1,3 @@
+- The parser accepts a parenthesized `VALUES` statement, `(VALUES (1), (2))`, optionally followed by `UNION`, `ORDER BY` or `LIMIT`, for PostgreSQL and MariaDB, and `(VALUES ROW(1), ROW(2))` for MySQL. All three engines run it.
+- The MariaDB parser accepts the table options `ENCRYPTED=YES|NO` and `ENCRYPTION_KEY_ID=n`.
+- `ast.TableOption` has a new `Pos` field with the position of the option's first word.

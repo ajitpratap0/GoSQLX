@@ -45,8 +45,8 @@ func TestRewriteFailClosed(t *testing.T) {
 			want: "SELECT 1 FROM t WHERE b ILIKE ANY (SELECT x FROM y)"},
 
 		// The parser reads IN (VALUES (1)) as a call of the function VALUES.
-		{name: "values in IN to mysql", from: postgres, to: mysql, in: "SELECT * FROM t WHERE a IN (VALUES (1))", wantErr: "VALUES list inside IN"},
-		{name: "values in IN to mariadb", from: postgres, to: mariadb, in: "SELECT * FROM t WHERE a IN (VALUES (1))", wantErr: "VALUES list inside IN"},
+		{name: "values in IN to oracle", from: postgres, to: oracle, in: "SELECT * FROM t WHERE a IN (VALUES (1))", wantErr: "VALUES list inside IN"},
+		{name: "values in IN to sqlserver", from: postgres, to: sqlserver, in: "SELECT * FROM t WHERE a IN (VALUES (1))", wantErr: "VALUES list inside IN"},
 		{name: "values function from mariadb kept", from: mariadb, to: mysql,
 			in:   "INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = VALUES(a)",
 			want: "INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = VALUES(a)"},

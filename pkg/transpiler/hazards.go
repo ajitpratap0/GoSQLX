@@ -720,14 +720,15 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			}
 			if len(s.Options) > 0 {
 				switch {
-				case mysqlFamily(w.from):
-					w.require(hzTableOptions, pos)
+				case mysqlFamily(w.from) && !mysqlFamily(w.to):
+					w.require(hzTableOptions, optionPos(&s.Options[0], pos))
 				case w.from == dClickHouse && !(mysqlFamily(w.to) && memoryEngineOnly(s)):
 					w.require(hzCHTableOpts, pos)
-				case !mysqlFamily(w.from) && w.from != dClickHouse:
-					w.checkTableOptions(s.Options, pos)
+				case w.from != dClickHouse:
+					w.checkOptions("table option", s.Options, tableOptionRules, false, pos)
 				}
 			}
+			w.checkCreateTableClauses(s, pos)
 			if len(s.AsColumns) > 0 && s.AsQuery != nil {
 				w.requireChecked(hzCTASColumns, pos)
 			}

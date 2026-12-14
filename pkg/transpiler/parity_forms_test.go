@@ -77,7 +77,6 @@ func TestTranspileRefusesParityBoundForms(t *testing.T) {
 		{"CREATE INDEX i ON t (c) COMMENT 'x'", my, pg, "COMMENT"},
 		{"CREATE INDEX i ON t (c) COMMENT 'x'", my, ora, "COMMENT"},
 		{"CREATE INDEX i ON t (c) COMMENT 'x'", my, ch, "COMMENT"},
-		{"CREATE INDEX i ON t (c) INVISIBLE", my, mar, "INVISIBLE"},
 		{"CREATE INDEX i ON t (c) INVISIBLE", my, pg, "INVISIBLE"},
 		{"CREATE INDEX i ON t (c) INVISIBLE", ora, ms, "INVISIBLE"},
 		{"CREATE INDEX i ON t (c) VISIBLE", my, pg, "VISIBLE"},

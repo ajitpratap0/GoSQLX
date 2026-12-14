@@ -129,3 +129,73 @@ func TestGrammarGapsRound2BeginWithoutEnd(t *testing.T) {
 		})
 	}
 }
+
+// TestGrammarGapsRound2MariaDBBodies pins the check of the statements inside
+// a MariaDB block or top-level compound statement. The parser does not know
+// the session's sql_mode, so a body is accepted when sql_mode=DEFAULT or
+// sql_mode=ORACLE accepts it, and rejected when neither does. Each case was
+// run on live MariaDB 11.8 in both modes: valid means it parsed in at least
+// one (it ran, or failed only on a missing procedure, variable or label).
+func TestGrammarGapsRound2MariaDBBodies(t *testing.T) {
+	cases := []struct {
+		sql   string
+		valid bool
+	}{
+		// Neither mode (engine 1064, or 1313/1314 for statements a stored
+		// program cannot hold).
+		{`WHILE 1 DO this is not sql; END WHILE`, false},
+		{`IF 1 THEN FOOBAR baz; END IF`, false},
+		{`LOOP SELECT 1; LEAVE; END LOOP`, false},
+		{`LOOP ITERATE; END LOOP`, false},
+		{`WHILE 0 DO FOOBAR; END WHILE`, false},     // DO loop: DEFAULT, bare call: ORACLE
+		{`FOR i IN 1..2 DO FOOBAR; END FOR`, false}, // likewise
+		{`BEGIN NOT ATOMIC this is junk; END`, false},
+		{`BEGIN NOT ATOMIC DECLARE x INT; this is junk; END`, false},
+		{`BEGIN NOT ATOMIC DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN junk junk; END; SELECT 1; END`, false},
+		{`BEGIN FOR r IN 1..2 DO SELECT 1; END FOR; END`, false},
+		{`DECLARE x INT; BEGIN junk junk; END`, false},
+		{`DECLARE x INT; junk junk; END`, false},
+		{`IF 1 THEN @a := 1; END IF`, false},
+		{`IF 1 THEN RETURN 1; END IF`, false},
+		{`IF 1 THEN GOTO; END IF`, false},
+		{`IF 1 THEN HELP 'x'; END IF`, false},
+		{`IF 1 THEN USE mysql; END IF`, false},
+		{`IF 1 THEN TABLE t; END IF`, false},
+		{`IF 1 THEN END IF`, false},
+		{`LOOP END LOOP`, false},
+		// sql_mode=DEFAULT.
+		{`BEGIN NOT ATOMIC SELECT 1; END`, true},
+		{`BEGIN NOT ATOMIC END`, true},
+		{`BEGIN NOT ATOMIC DECLARE x INT; DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END; SET x = 1; END`, true},
+		{`BEGIN NOT ATOMIC lbl: LOOP LEAVE lbl; END LOOP lbl; END`, true},
+		{`IF 1 THEN lbl : LOOP LEAVE lbl; END LOOP lbl; END IF`, true},
+		{`IF 0 THEN SELECT 1; ELSEIF 1 THEN SELECT 2; ELSE SELECT 3; END IF`, true},
+		{`CASE 1 WHEN 1 THEN SELECT 1; WHEN 2 THEN SELECT 2; ELSE SELECT 3; END CASE`, true},
+		{`WHILE 0 DO SELECT CASE WHEN 1 THEN 2 ELSE 3 END; END WHILE`, true},
+		{`REPEAT SELECT 1; UNTIL 1 END REPEAT`, true},
+		{`FOR i IN 1..2 DO SELECT i; END FOR`, true},
+		{`IF 1 THEN (SELECT 1); EXPLAIN SELECT 1; DO 1; GET DIAGNOSTICS @n = NUMBER; XA RECOVER; END IF`, true},
+		// sql_mode=ORACLE.
+		{`BEGIN NOT ATOMIC FOOBAR; END`, true},
+		{`LOOP SELECT 1; FOOBAR; END LOOP`, true},
+		{`IF 1 THEN FOOBAR(1); pk.p; x := 1; NULL; END IF`, true},
+		{`IF 1 THEN SELECT 1; ELSIF 0 THEN RETURN; END IF`, true},
+		{`LOOP EXIT WHEN 1; END LOOP`, true},
+		{`WHILE 0 LOOP SELECT 1; END LOOP`, true},
+		{`IF 1 THEN <<l>> LOOP EXIT l; END LOOP l; END IF`, true},
+		{`IF 1 THEN DECLARE x INT; BEGIN NULL; END; END IF`, true},
+		{`BEGIN SELECT 1; EXCEPTION WHEN OTHERS THEN SELECT 2; END`, true},
+		{`DECLARE CURSOR c IS SELECT 1 FROM dual; BEGIN FOR r IN c LOOP NULL; END LOOP; END`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.sql, func(t *testing.T) {
+			tree, err := gosqlx.ParseWithDialect(tc.sql, keywords.DialectMariaDB)
+			if err == nil {
+				defer ast.ReleaseAST(tree)
+			}
+			if got := err == nil; got != tc.valid {
+				t.Fatalf("valid %v, want %v (err %v)", got, tc.valid, err)
+			}
+		})
+	}
+}

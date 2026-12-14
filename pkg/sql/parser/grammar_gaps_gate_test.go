@@ -227,7 +227,10 @@ var grammarGapRows = []struct {
 	// GoogleSQL statement word, so PL/SQL and T-SQL bodies stay errors.
 	{`BEGIN SELECT 1; SELECT 2; END`, "....11.....", "...111..1.."},
 	{`BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN SELECT @@error.message; END`, "....11.....", "...111..1.."},
-	{`BEGIN DECLARE x INT64 DEFAULT 0; SET x = x + 1; END`, "....1......", "...11...1.."},
+	// MariaDB rejects this in both modes: BEGIN without NOT ATOMIC is a
+	// transaction in sql_mode=DEFAULT, and DECLARE opens a section that needs
+	// its own BEGIN in sql_mode=ORACLE (live MariaDB 11.8, error 1064).
+	{`BEGIN DECLARE x INT64 DEFAULT 0; SET x = x + 1; END`, "....1......", "....1...1.."},
 	{`BEGIN BEGIN TRANSACTION; INSERT INTO t VALUES (1); COMMIT TRANSACTION; EXCEPTION WHEN ERROR THEN ROLLBACK TRANSACTION; RAISE; END`, "....11.....", "...111..1.."},
 	{`IF x > 1 THEN SELECT 1; ELSEIF x < 0 THEN SELECT 2; ELSE SELECT 3; END IF`, "...........", "...1....1.."},
 	{`IF x > 1 THEN SELECT CASE WHEN x > 2 THEN 'a' ELSE 'b' END; END IF`, "...........", "...1....1.."},
@@ -256,7 +259,9 @@ var grammarGapRows = []struct {
 	{`WHILE x DO SELECT 1`, "....1......", "....1......"},
 	{`BEGIN NULL; END`, "....11.....", "...111....."},
 	{`BEGIN FOR r IN (SELECT 1 FROM t) LOOP NULL; END LOOP; END`, ".....1.....", "...1.1....."},
-	{`BEGIN FOR r IN c DO SELECT 1; END FOR; END`, ".....1.....", "...1.1....."},
+	// FOR ... DO is sql_mode=DEFAULT, BEGIN without NOT ATOMIC sql_mode=ORACLE:
+	// MariaDB rejects the mix in both modes (live MariaDB 11.8, error 1064).
+	{`BEGIN FOR r IN c DO SELECT 1; END FOR; END`, ".....1.....", ".....1....."},
 	{`WHILE x < 3 LOOP SET x = x + 1; END LOOP`, "...........", "...1......."},
 	{`BEGIN SELECT 1; EXCEPTION WHEN OTHERS THEN SELECT 2; END`, "....11.....", "...111....."},
 	{`BEGIN SELECT :x; END`, "....11.....", "...111....."},

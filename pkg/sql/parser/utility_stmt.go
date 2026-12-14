@@ -126,6 +126,7 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 		if err := p.mariaDBDeclareBlockClosed(); err != nil {
 			return nil, true, err
 		}
+		return p.parseMariaDBBlock(word)
 	}
 	switch word {
 	case "BEGIN":
@@ -140,6 +141,13 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 				if err := p.mariaDBBeginBlockClosed(); err != nil {
 					return p.beginTransactionOr(err)
 				}
+				savedPos, savedTok := p.currentPos, p.currentToken
+				stmt, ok, err := p.parseMariaDBBlock("BEGIN")
+				if err != nil {
+					p.currentPos, p.currentToken = savedPos, savedTok
+					return p.beginTransactionOr(err)
+				}
+				return stmt, ok, nil
 			}
 			if p.IsBigQuery() {
 				savedPos, savedTok := p.currentPos, p.currentToken
@@ -531,6 +539,9 @@ func (p *Parser) parseCompoundStatement(kind string) (ast.Statement, bool, error
 		// unclosed block): left to the caller, which reports it.
 		return nil, false, nil
 	}
+	if p.isMariaDB() {
+		return p.parseMariaDBBlock(kind)
+	}
 	start := p.currentPos
 	stmt, ok, err := p.parseVerbatimStatement(kind)
 	if err == nil && p.IsBigQuery() {
@@ -806,6 +817,244 @@ func (p *Parser) mariaDBBlockBodyStart(i int) bool {
 		return true
 	}
 	return false
+}
+
+// parseMariaDBBlock parses the MariaDB block or compound statement at the
+// current position as a UtilityStatement of the given kind kept as written,
+// and returns an error at the first token that neither sql_mode=DEFAULT nor
+// sql_mode=ORACLE accepts there (see mariaDBBlockBadToken).
+func (p *Parser) parseMariaDBBlock(kind string) (ast.Statement, bool, error) {
+	start := p.currentPos
+	stmt, ok, err := p.parseVerbatimStatement(kind)
+	if err != nil {
+		return stmt, ok, err
+	}
+	if bad := p.mariaDBBlockBadToken(start, p.currentPos); bad >= 0 {
+		p.seek(bad)
+		return nil, true, p.expectedError("MariaDB statement")
+	}
+	return stmt, ok, nil
+}
+
+// mariaDBBodyWords are the words that start a statement inside a MariaDB
+// block or compound statement in both sql_modes (live MariaDB 11.8). HELP,
+// USE, CHECK and HANDLER are not allowed in a stored program (error 1314),
+// and MariaDB has no TABLE statement. LEAVE, ITERATE, RETURN and the
+// sql_mode=ORACLE statements are checked in mariaDBBodyBadToken.
+var mariaDBBodyWords = map[string]bool{
+	"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "REPLACE": true,
+	"WITH": true, "VALUES": true, "CALL": true, "DO": true, "SET": true,
+	"IF": true, "CASE": true, "LOOP": true, "WHILE": true, "REPEAT": true, "FOR": true,
+	"BEGIN": true, "DECLARE": true, "OPEN": true, "FETCH": true, "CLOSE": true,
+	"SIGNAL": true, "RESIGNAL": true, "GET": true, "EXECUTE": true, "PREPARE": true,
+	"DEALLOCATE": true, "COMMIT": true, "ROLLBACK": true, "SAVEPOINT": true,
+	"RELEASE": true, "START": true, "STOP": true, "XA": true, "CREATE": true,
+	"ALTER": true, "DROP": true, "TRUNCATE": true, "RENAME": true, "GRANT": true,
+	"REVOKE": true, "LOCK": true, "UNLOCK": true, "SHOW": true, "EXPLAIN": true,
+	"DESC": true, "DESCRIBE": true, "ANALYZE": true, "OPTIMIZE": true, "REPAIR": true,
+	"CHECKSUM": true, "LOAD": true, "FLUSH": true, "KILL": true, "RESET": true,
+	"PURGE": true, "CHANGE": true, "INSTALL": true, "UNINSTALL": true, "BINLOG": true,
+	"CACHE": true, "SHUTDOWN": true, "BACKUP": true,
+}
+
+// mariaDBOracleBodyWords are the statement words only sql_mode=ORACLE has.
+var mariaDBOracleBodyWords = map[string]bool{
+	"NULL": true, "EXIT": true, "CONTINUE": true, "RAISE": true,
+}
+
+// mariaDBBlockBadToken returns the index of the first token in [start, end)
+// of the MariaDB block or compound statement at start that cannot appear
+// there, or -1. The parser does not know the session's sql_mode, so the
+// text is accepted when either sql_mode=DEFAULT or sql_mode=ORACLE accepts
+// it; otherwise the index is the furthest one either mode reached.
+func (p *Parser) mariaDBBlockBadToken(start, end int) int {
+	d := p.mariaDBBodyBadToken(start, end, false)
+	if d < 0 {
+		return -1
+	}
+	o := p.mariaDBBodyBadToken(start, end, true)
+	if o < 0 {
+		return -1
+	}
+	return max(d, o)
+}
+
+// mariaDBBodyBadToken is mariaDBBlockBadToken for one sql_mode. Each
+// statement in the text must start with a statement word of that mode:
+// sql_mode=DEFAULT has BEGIN NOT ATOMIC, WHILE ... DO, FOR ... DO, ELSEIF
+// and lbl: labels; sql_mode=ORACLE has BEGIN and DECLARE ... BEGIN blocks,
+// WHILE ... LOOP, FOR ... LOOP, ELSIF, EXCEPTION, <<lbl>> labels, NULL,
+// EXIT, CONTINUE, RAISE, GOTO lbl, a bare RETURN, and procedure calls and
+// assignments (p; p(1); pkg.p; x := 1). In both LEAVE and ITERATE take a
+// label, a THEN, ELSE, DO, LOOP or REPEAT body is not empty, and a top-level
+// RETURN with a value is an error (it belongs to a function).
+func (p *Parser) mariaDBBodyBadToken(start, end int, oracle bool) int {
+	if !oracle {
+		switch p.utilityWord(start) {
+		case "BEGIN":
+			// A top-level BEGIN without NOT ATOMIC starts a transaction.
+			if p.utilityWord(start+1) != "NOT" || p.utilityWord(start+2) != "ATOMIC" {
+				return start
+			}
+		case "DECLARE":
+			return start
+		}
+	}
+	var caseStack []bool // true: a CASE statement, false: a CASE expression
+	atStart, needStmt, inDeclare := true, false, false
+	for i := start; i < end; i++ {
+		tok := &p.tokens[i]
+		switch tok.Token.Type {
+		case models.TokenTypeEOF:
+			return -1
+		case models.TokenTypeSemicolon:
+			if atStart && needStmt {
+				return i
+			}
+			atStart, needStmt = true, false
+			continue
+		}
+		w := p.utilityWord(i)
+		if !atStart {
+			switch w {
+			case "CASE":
+				caseStack = append(caseStack, false)
+			case "END":
+				if n := len(caseStack); n > 0 && !caseStack[n-1] {
+					caseStack = caseStack[:n-1]
+				}
+			case "THEN", "ELSE":
+				if n := len(caseStack); n == 0 || caseStack[n-1] {
+					atStart, needStmt = true, true
+				}
+			case "DO":
+				atStart, needStmt = true, true
+			case "LOOP":
+				if p.utilityWord(i-1) != "END" {
+					atStart, needStmt = true, true
+				}
+			case "BEGIN":
+				// The block of a handler (DECLARE ... HANDLER FOR ...
+				// BEGIN ... END); XA BEGIN 'xid' is no block.
+				if p.utilityWord(i-1) != "XA" {
+					if p.utilityWord(i+1) == "NOT" && p.utilityWord(i+2) == "ATOMIC" {
+						i += 2
+					}
+					atStart = true
+				}
+			}
+			continue
+		}
+		atStart = false
+		if inDeclare {
+			// sql_mode=ORACLE declaration section: name ...; up to BEGIN.
+			if w != "BEGIN" {
+				if w == "END" || !p.isNamePartAt(i) {
+					return i
+				}
+				continue
+			}
+			inDeclare = false
+		}
+		if tok.Token.Type == models.TokenTypeLParen {
+			continue // (SELECT ...)
+		}
+		if !oracle && w != "END" && p.isNamePartAt(i) && i+1 < end && p.tokens[i+1].Token.Type == models.TokenTypeColon {
+			// lbl: BEGIN | LOOP | WHILE | REPEAT | FOR
+			switch p.utilityWord(i + 2) {
+			case "BEGIN", "LOOP", "WHILE", "REPEAT", "FOR":
+				i++
+				atStart = true
+				continue
+			}
+			return i
+		}
+		if oracle && tok.Token.Type == models.TokenTypeShiftLeft {
+			if j := p.plsqlLabelsEnd(i); j > i {
+				i = j - 1
+				atStart = true
+				continue
+			}
+			return i
+		}
+		switch w {
+		case "END", "WHEN", "UNTIL":
+			if needStmt {
+				return i
+			}
+			if w == "END" && p.utilityWord(i+1) == "CASE" {
+				if n := len(caseStack); n > 0 && caseStack[n-1] {
+					caseStack = caseStack[:n-1]
+				}
+			}
+			continue
+		case "ELSE":
+			if needStmt {
+				return i
+			}
+			atStart, needStmt = true, true
+			continue
+		case "ELSEIF", "ELSIF":
+			if needStmt || oracle != (w == "ELSIF") {
+				return i
+			}
+			continue
+		case "EXCEPTION":
+			if !oracle {
+				return i
+			}
+			continue
+		case "CASE":
+			caseStack = append(caseStack, true)
+			continue
+		case "BEGIN":
+			if p.utilityWord(i+1) == "NOT" && p.utilityWord(i+2) == "ATOMIC" {
+				i += 2
+			}
+			atStart = true
+			continue
+		case "LOOP", "REPEAT":
+			atStart, needStmt = true, true
+			continue
+		case "WHILE", "FOR":
+			// sql_mode=DEFAULT: WHILE cond DO, FOR ... DO; sql_mode=ORACLE:
+			// WHILE cond LOOP, FOR ... LOOP.
+			if p.whileHasDo(i+1, end) == oracle {
+				return i
+			}
+			continue
+		case "LEAVE", "ITERATE", "GOTO":
+			if w == "GOTO" && !oracle || !p.isNamePartAt(i+1) {
+				return i
+			}
+			continue
+		case "RETURN":
+			if !oracle || i+1 >= end || p.tokens[i+1].Token.Type != models.TokenTypeSemicolon {
+				return i
+			}
+			continue
+		case "DECLARE":
+			if oracle {
+				inDeclare = true
+				atStart = true
+			}
+			continue
+		}
+		if mariaDBBodyWords[w] || oracle && mariaDBOracleBodyWords[w] {
+			continue
+		}
+		if oracle && p.isNamePartAt(i) && !strings.HasPrefix(tok.Token.Value, "@") && i+1 < len(p.tokens) {
+			// A procedure call or an assignment: p; p(1); pkg.p; x := 1.
+			switch next := p.tokens[i+1].Token; {
+			case next.Type == models.TokenTypeSemicolon, next.Type == models.TokenTypeLParen,
+				next.Type == models.TokenTypePeriod, next.Type == models.TokenTypeAssignment,
+				next.Value == ":=", next.Type == models.TokenTypeEOF:
+				continue
+			}
+		}
+		return i
+	}
+	return -1
 }
 
 // mariaDBBlockEndsWithEnd reports whether the statement at the current

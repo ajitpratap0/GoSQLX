@@ -189,6 +189,16 @@ func (w *scanWalker) visit(node ast.Node) bool {
 			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
+	case *ast.IfStatement:
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
+			return false
+		}
+	case *ast.WhileStatement:
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
+			return false
+		}
 	case *ast.SetStatement:
 		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false

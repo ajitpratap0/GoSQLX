@@ -85,7 +85,7 @@ func TestParser_UtilityStatementEndsAtNextStatement(t *testing.T) {
 		// An IF keeps its body and its ELSE branch; GRANT keeps its
 		// permission list.
 		{"if keeps its body", keywords.DialectSQLServer,
-			"IF @x = 1 SELECT 1 ELSE SELECT 2", []string{util}},
+			"IF @x = 1 SELECT 1 ELSE SELECT 2", []string{"*ast.IfStatement"}},
 		{"grant keeps select privilege", keywords.DialectSQLServer,
 			"GRANT SELECT, INSERT ON t TO u", []string{util}},
 		// Other dialects need a semicolon (a SELECT after a SET without one

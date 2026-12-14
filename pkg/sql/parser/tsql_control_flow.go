@@ -19,8 +19,8 @@
 //	IF OBJECT_ID(N'dbo.t') IS NOT NULL DROP TABLE dbo.t
 //	CREATE TABLE dbo.t (a INT)
 //
-// The body statements are parsed to find their end; the IF / WHILE itself is
-// kept verbatim as a UtilityStatement, as before.
+// The legacy body parses find the end and are reused by the typed attempt.
+// Any incomplete condition or failed boundary parse keeps the verbatim leaf.
 
 package parser
 
@@ -45,7 +45,7 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 	start := p.currentPos
 	pos := p.currentLocation()
 	saved := p.snapshotState()
-	end, ok := p.tsqlConditionalEnd(start, kind == "IF")
+	end, ok, typed := p.tsqlConditionalEnd(start, kind == "IF")
 	if !ok {
 		p.restoreState(saved)
 		if err := p.tsqlConditionalShapeError(start, kind); err != nil {
@@ -57,6 +57,15 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 	text := p.renderTokenRange(start, end)
 	p.restoreState(saved)
 	p.seek(end)
+	if typed != nil {
+		span := ast.StmtSpan{Pos: pos, End: p.tokens[end-1].End}
+		if kind == "IF" {
+			typed.StmtSpan, typed.Text = span, text
+			return typed, true, nil
+		}
+		branch := typed.Branches[0]
+		return &ast.WhileStatement{StmtSpan: span, Condition: branch.Condition, Body: branch.Then, Text: text}, true, nil
+	}
 	return &ast.UtilityStatement{Kind: kind, Text: text, Pos: pos}, true, nil
 }
 
@@ -65,15 +74,43 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 // each ELSE IF is the last statement of the IF before it, so the chain
 // ends where its last branch ends, and parsing it branch by branch keeps a
 // chain of thousands of branches within the recursion limit and linear.
-func (p *Parser) tsqlConditionalEnd(start int, isIf bool) (int, bool) {
-	for {
-		body, ok := p.tsqlConditionEnd(start)
-		if !ok {
-			return 0, false
+func (p *Parser) tsqlConditionalEnd(start int, isIf bool) (end int, ok bool, typed *ast.IfStatement) {
+	// Reuse exactly the statements the legacy end finder parses. Parsing them
+	// again at each nesting level would take exponential time. Conditions do
+	// not participate in end finding; their failure only discards the typed tree.
+	typed = &ast.IfStatement{}
+	typeOK := true
+	defer func() {
+		if !ok || !typeOK {
+			ast.ReleaseStatements([]ast.Statement{typed})
+			typed = nil
 		}
-		end, ok := p.tsqlBodyEnd(body, isIf)
-		if !ok || !isIf {
-			return end, ok
+	}()
+	for {
+		body, found := p.tsqlConditionEnd(start)
+		if !found {
+			return 0, false, typed
+		}
+		stmt, bodyEnd, found := p.tsqlBodyEnd(body, isIf)
+		if !found {
+			return 0, false, typed
+		}
+		if typeOK {
+			condition, complete := p.tsqlTypedCondition(start+1, body)
+			if complete {
+				typed.Branches = append(typed.Branches, &ast.IfBranch{
+					Condition: condition, Then: stmt, Pos: p.tokens[start].Start,
+				})
+			} else {
+				typeOK = false
+				ast.ReleaseStatements([]ast.Statement{stmt})
+			}
+		} else {
+			ast.ReleaseStatements([]ast.Statement{stmt})
+		}
+		end = bodyEnd
+		if !isIf {
+			return end, true, typed
 		}
 		// IF cond stmt; ELSE stmt: a ';' may close the first branch.
 		j := end
@@ -82,10 +119,16 @@ func (p *Parser) tsqlConditionalEnd(start int, isIf bool) (int, bool) {
 			j++
 		}
 		if p.utilityWord(j) != "ELSE" {
-			return end, true
+			return end, true, typed
 		}
 		if p.utilityWord(j+1) != "IF" {
-			return p.tsqlBodyEnd(j+1, false)
+			stmt, end, ok = p.tsqlBodyEnd(j+1, false)
+			if typeOK && ok {
+				typed.Else = stmt
+			} else if stmt != nil {
+				ast.ReleaseStatements([]ast.Statement{stmt})
+			}
+			return end, ok, typed
 		}
 		start = j + 1 // ELSE IF: the next branch of the chain
 	}
@@ -128,26 +171,29 @@ func (p *Parser) tsqlConditionEnd(start int) (int, bool) {
 // the input, a ';', a GO line, ELSE (when elseOK) or the start of another
 // statement; anything else means the parser read the body differently from
 // SQL Server, and the caller falls back to the verbatim scan.
-func (p *Parser) tsqlBodyEnd(i int, elseOK bool) (int, bool) {
+func (p *Parser) tsqlBodyEnd(i int, elseOK bool) (ast.Statement, int, bool) {
 	if i >= len(p.tokens) {
-		return 0, false
+		return nil, 0, false
 	}
 	switch p.tokens[i].Token.Type {
 	case models.TokenTypeSemicolon, models.TokenTypeEOF:
-		return 0, false
+		return nil, 0, false
 	}
 	p.seek(i)
 	p.markImplicitEnd(i)
 	stmt, err := p.parseStatement()
-	if stmt != nil {
-		ast.ReleaseStatements([]ast.Statement{stmt})
-	}
+	accepted := false
+	defer func() {
+		if !accepted && stmt != nil {
+			ast.ReleaseStatements([]ast.Statement{stmt})
+		}
+	}()
 	if err != nil {
-		return 0, false
+		return nil, 0, false
 	}
 	end := p.currentPos
 	if end <= i {
-		return 0, false
+		return nil, 0, false
 	}
 	switch {
 	case end >= len(p.tokens),
@@ -155,9 +201,10 @@ func (p *Parser) tsqlBodyEnd(i int, elseOK bool) (int, bool) {
 		p.tokens[end].Token.Type == models.TokenTypeEOF,
 		elseOK && p.utilityWord(end) == "ELSE",
 		p.implicitStartAt(end):
-		return end, true
+		accepted = true
+		return stmt, end, true
 	}
-	return 0, false
+	return nil, 0, false
 }
 
 // parserState is the part of the parser state that a speculative parse

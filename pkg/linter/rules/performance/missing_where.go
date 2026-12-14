@@ -104,6 +104,10 @@ func (v *outermostSelects) Visit(node ast.Node) (ast.Visitor, error) {
 	case *ast.SelectStatement:
 		v.found = append(v.found, n)
 		return v, nil
+	case *ast.IfBranch:
+		// An IF branch implements Expression but contains an executable
+		// statement. Walk the body and let the condition prune itself.
+		return v, nil
 	case *ast.SetOperation, *ast.WithClause, *ast.CommonTableExpr, ast.Expression:
 		return nil, nil // nothing below is collected: do not descend
 	}

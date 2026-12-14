@@ -15,9 +15,11 @@
 package rules
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // ClickHouse fills two kinds of missing values with the type's default value
@@ -57,6 +59,55 @@ func isLagLeadWithoutDefault(n ast.Node) bool {
 		return false
 	}
 	return strings.EqualFold(f.Name, "LAG") || strings.EqualFold(f.Name, "LEAD")
+}
+
+// clickHouseLagLeadStep refuses, for every target but ClickHouse, a
+// ClickHouse LAG, LEAD, lagInFrame or leadInFrame window call whose result
+// the target would compute differently (#1050).
+//
+// Without a default argument, ClickHouse returns the column type's default
+// past the edge of the window (0 for Int32, an empty string for String) when the column is
+// not Nullable, and NULL when it is; every other engine returns NULL. The tree
+// does not know whether the column is Nullable, so neither copying the call
+// nor adding a default is right for both: the caller writes the default
+// (lag(v, 1, 0) or lag(v, 1, NULL)), which every engine reads the same way.
+// Checked on ClickHouse 26.11: lag(v) over an Int32 column is 0 on the first
+// row, over a Nullable(Int32) column NULL.
+//
+// lagInFrame and leadInFrame exist only in ClickHouse and read only rows
+// inside the window frame (leadInFrame with the default frame sees the next
+// row only when it is a peer), so they are refused whatever their arguments.
+func clickHouseLagLeadStep(to keywords.SQLDialect) step {
+	return exprStep(isClickHouseLagLead, func(e ast.Expression) (ast.Expression, error) {
+		if !isClickHouseLagLead(e) {
+			return e, nil
+		}
+		f := e.(*ast.FunctionCall)
+		name := f.Name
+		if strings.EqualFold(name, "lagInFrame") || strings.EqualFold(name, "leadInFrame") {
+			return nil, fmt.Errorf("ClickHouse %s() reads only rows inside the window frame and cannot be transpiled to %s; write LAG or LEAD with an explicit default (lag(v, 1, 0)) if the frame holds the row it reads", name, to)
+		}
+		if len(f.Arguments) < 3 {
+			return nil, fmt.Errorf("ClickHouse %s() without a default value returns the column type's default (0, '') past the window edge for a column that is not Nullable, where %s returns NULL, and cannot be transpiled to %s; write the default explicitly: %s(v, 1, 0) or %s(v, 1, NULL)", name, to, to, name, name)
+		}
+		return e, nil
+	})
+}
+
+// isClickHouseLagLead reports whether n is a LAG, LEAD, lagInFrame or
+// leadInFrame window call that clickHouseLagLeadStep refuses.
+func isClickHouseLagLead(n ast.Node) bool {
+	f, ok := n.(*ast.FunctionCall)
+	if !ok || f == nil || f.Over == nil {
+		return false
+	}
+	switch strings.ToLower(f.Name) {
+	case "laginframe", "leadinframe":
+		return true
+	case "lag", "lead":
+		return len(f.Arguments) < 3
+	}
+	return false
 }
 
 // GroupByUseNulls makes ClickHouse return NULL, as the other engines do, for

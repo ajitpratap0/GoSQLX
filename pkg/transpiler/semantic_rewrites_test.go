@@ -104,6 +104,27 @@ func TestTranspileNullOrdering(t *testing.T) {
 		{name: "explicit NULLS that differ become a CASE key", from: dPostgres, to: dSQLServer,
 			sql:  "SELECT a FROM t ORDER BY a DESC NULLS FIRST",
 			want: "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 0 ELSE 1 END, a DESC"},
+		// IS binds tighter than OR, AND, NOT (and, in MySQL/MariaDB, BETWEEN):
+		// the CASE key must test the whole sort key, so it is parenthesized.
+		// Checked live on MySQL 8.4 and MariaDB 11 against PostgreSQL.
+		{name: "OR sort key parenthesized in the NULL test", from: dPostgres, to: dMySQL,
+			sql:  "SELECT a FROM t ORDER BY a OR b",
+			want: "SELECT a FROM t ORDER BY CASE WHEN (a OR b) IS NULL THEN 1 ELSE 0 END, a OR b"},
+		{name: "AND sort key parenthesized in the NULL test", from: dPostgres, to: dMariaDB,
+			sql:  "SELECT a FROM t ORDER BY a AND b DESC",
+			want: "SELECT a FROM t ORDER BY CASE WHEN (a AND b) IS NULL THEN 0 ELSE 1 END, a AND b DESC"},
+		{name: "NOT sort key parenthesized in the NULL test", from: dPostgres, to: dMySQL,
+			sql:  "SELECT a FROM t ORDER BY NOT a",
+			want: "SELECT a FROM t ORDER BY CASE WHEN (NOT a) IS NULL THEN 1 ELSE 0 END, NOT a"},
+		{name: "BETWEEN sort key parenthesized in the NULL test", from: dPostgres, to: dMySQL,
+			sql:  "SELECT a FROM t ORDER BY a BETWEEN 1 AND 2",
+			want: "SELECT a FROM t ORDER BY CASE WHEN (a BETWEEN 1 AND 2) IS NULL THEN 1 ELSE 0 END, a BETWEEN 1 AND 2"},
+		{name: "comparison sort key parenthesized in the NULL test", from: dPostgres, to: dMySQL,
+			sql:  "SELECT a FROM t ORDER BY a = b",
+			want: "SELECT a FROM t ORDER BY CASE WHEN (a = b) IS NULL THEN 1 ELSE 0 END, a = b"},
+		{name: "arithmetic sort key left bare in the NULL test", from: dPostgres, to: dSQLServer,
+			sql:  "SELECT a FROM t ORDER BY a + b, -a",
+			want: "SELECT a FROM t ORDER BY CASE WHEN a + b IS NULL THEN 1 ELSE 0 END, a + b, CASE WHEN -a IS NULL THEN 1 ELSE 0 END, -a"},
 		{name: "explicit NULLS from sqlite to mysql", from: dSQLite, to: dMySQL,
 			sql:  "SELECT a FROM t ORDER BY a NULLS LAST",
 			want: "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
@@ -363,6 +384,27 @@ func TestTranspileClickHouseNullDefaults(t *testing.T) {
 			want: "INSERT INTO r SETTINGS group_by_use_nulls = 1 SELECT g, SUM(v) FROM t GROUP BY ROLLUP(g)"},
 		{name: "plain GROUP BY unchanged", from: dPostgres, to: dClickHouse,
 			sql: "SELECT g, SUM(v) FROM t GROUP BY g", want: "SELECT g, SUM(v) FROM t GROUP BY g"},
+
+		// From ClickHouse: without a default, lag(v) is 0 past the edge over a
+		// non-Nullable column and NULL over a Nullable one (ClickHouse 26.11);
+		// the tree cannot tell which, so the call is refused. With an explicit
+		// default every engine agrees and the call is copied. lagInFrame and
+		// leadInFrame exist only in ClickHouse.
+		{name: "clickhouse lag without default refused", from: dClickHouse, to: dPostgres,
+			sql: "SELECT lag(v) OVER (ORDER BY id) FROM t", refusal: "lag() without a default value"},
+		{name: "clickhouse lead with offset refused", from: dClickHouse, to: dMySQL,
+			sql: "SELECT lead(v, 2) OVER w FROM t WINDOW w AS (ORDER BY id)", refusal: "lead() without a default value"},
+		{name: "clickhouse LAG refused for generic", from: dClickHouse, to: dGeneric,
+			sql: "SELECT LAG(v) OVER (ORDER BY id) FROM t", refusal: "LAG() without a default value"},
+		{name: "clickhouse lagInFrame refused", from: dClickHouse, to: dPostgres,
+			sql: "SELECT lagInFrame(v, 1) OVER (ORDER BY id) FROM t", refusal: "lagInFrame() reads only rows inside the window frame"},
+		{name: "clickhouse leadInFrame with default refused", from: dClickHouse, to: dSQLServer,
+			sql: "SELECT leadInFrame(v, 1, 0) OVER (ORDER BY id) FROM t", refusal: "leadInFrame() reads only rows inside the window frame"},
+		{name: "clickhouse lag with default copied", from: dClickHouse, to: dPostgres,
+			sql:  "SELECT lag(v, 1, 0) OVER (ORDER BY id), lead(v, 1, NULL) OVER (ORDER BY id) FROM t",
+			want: "SELECT lag(v, 1, 0) OVER (ORDER BY id), lead(v, 1, NULL) OVER (ORDER BY id) FROM t"},
+		{name: "clickhouse lagInFrame unchanged between clickhouse", from: dClickHouse, to: dClickHouse,
+			sql: "SELECT lagInFrame(v) OVER (ORDER BY id) FROM t", want: "SELECT lagInFrame(v) OVER (ORDER BY id) FROM t"},
 	})
 }
 

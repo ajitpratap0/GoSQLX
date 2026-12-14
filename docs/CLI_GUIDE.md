@@ -1070,7 +1070,7 @@ Snowflake, Redshift and BigQuery defaults follow their documentation.
 
 | Construct | Engines differ | `transpile` writes |
 |---|---|---|
-| `ORDER BY v`, `ORDER BY v DESC` (every ORDER BY: query, set operation, window, `WITHIN GROUP`, `STRING_AGG` / `GROUP_CONCAT`) | NULLs sort last ascending on PostgreSQL, Oracle and Snowflake, first on MySQL, MariaDB, SQL Server, SQLite and BigQuery; ClickHouse sorts them last both ways | The source's placement: `NULLS FIRST` / `NULLS LAST` where the target accepts it, else a leading key `CASE WHEN v IS NULL THEN 1 ELSE 0 END` (MySQL, MariaDB, SQL Server). A position or alias names the select-list expression |
+| `ORDER BY v`, `ORDER BY v DESC` (every ORDER BY: query, set operation, window, `WITHIN GROUP`, `STRING_AGG` / `GROUP_CONCAT`) | NULLs sort last ascending on PostgreSQL, Oracle and Snowflake, first on MySQL, MariaDB, SQL Server, SQLite and BigQuery; ClickHouse sorts them last both ways | The source's placement: `NULLS FIRST` / `NULLS LAST` where the target accepts it, else a leading key `CASE WHEN v IS NULL THEN 1 ELSE 0 END` (MySQL, MariaDB, SQL Server), with the key parenthesized when it has `OR`, `AND`, `NOT` or a comparison (`(a OR b) IS NULL`). A position or alias names the select-list expression |
 | Explicit `NULLS FIRST` / `NULLS LAST` to MySQL, MariaDB, SQL Server | Those reject the clause | Dropped where it is the target's default, else the `CASE` key |
 | `SELECT DISTINCT` or a set operation sorted with a `CASE` key | SQL Server sorts these only by select-list items (Msg 145, 104); MySQL a `SELECT DISTINCT` only by selected columns (error 3065) | `SELECT * FROM (...) ordered ORDER BY ...`, each key spelled as the result column it sorts (`t.a` becomes `a`, or the column's alias; a key repeating an already sorted column is dropped) |
 | `date + n`, `date - n`, `date - date` (PostgreSQL, Oracle, Snowflake, Redshift, ClickHouse, BigQuery source) when the tree proves a `DATE` and a whole number | MySQL and MariaDB return a number (`DATE '2026-12-31' + 1` is `20261232`), SQLite the year plus 1, SQL Server rejects it | SQL Server `DATEADD(day, n, d)` / `DATEDIFF(day, b, a)`; MySQL, MariaDB `DATE_ADD` / `DATE_SUB(d, INTERVAL n DAY)` / `DATEDIFF(a, b)`; SQLite `DATE(d, '+n days')` / `CAST(JULIANDAY(a) - JULIANDAY(b) AS INTEGER)`. Oracle and ClickHouse add days already |
@@ -1120,13 +1120,17 @@ exact equivalent. The engines return different results for them. Write the
 portable form yourself before you transpile. Each row was run on the engines
 listed under [Semantic rewrites](#semantic-rewrites).
 
-**`LAG` / `LEAD` and `ROLLUP` from ClickHouse.** ClickHouse returns the
+**`ROLLUP` from ClickHouse, and its `LAG` / `LEAD`.** ClickHouse returns the
 column type's default (`0`, `''`) where the other engines return NULL: for
 `LAG` / `LEAD` past the window edge and for the left-out grouping columns of a
 `ROLLUP`, `CUBE` or `GROUPING SETS` subtotal row (unless
-`group_by_use_nulls = 1` is set). The tree does not know a column's type, so
-the default cannot be written for another target. To ClickHouse, both are
-rewritten (see above).
+`group_by_use_nulls = 1` is set). For a `Nullable` column the default is NULL.
+The tree does not know a column's type, so the default cannot be written for
+another target. `ROLLUP`, `CUBE` and `GROUPING SETS` are copied. `lag` /
+`lead` without a default value are refused for every other target, and so are
+`lagInFrame` / `leadInFrame`, which only ClickHouse has and which read only
+rows inside the window frame; `lag` / `lead` with an explicit default are
+copied. To ClickHouse, both are rewritten (see above).
 
 | `t(id, v)` = (1, 10), (2, 20), (3, 30), `v INT NOT NULL` | `LAG(v)` at id 1 | `LEAD(v)` at id 3 |
 |---|---|---|
@@ -1134,7 +1138,8 @@ rewritten (see above).
 | ClickHouse (`v Int32`) | `0` | `0` |
 | ClickHouse with `LAG(v, 1, NULL)` / `LEAD(v, 1, NULL)` or a `Nullable(Int32)` column | NULL | NULL |
 
-Portable form from ClickHouse: pass the default explicitly, `LAG(v, 1, 0)`.
+Portable form from ClickHouse: pass the default explicitly, `LAG(v, 1, 0)` for a
+column that is not `Nullable`, `LAG(v, 1, NULL)` for one that is.
 
 **A date column plus a number.** `d + 1` adds a day on PostgreSQL, Oracle,
 Snowflake, Redshift, ClickHouse and BigQuery when `d` is a `DATE`, and gives a

@@ -749,11 +749,41 @@ func (w *nullOrderWalk) item(it ast.OrderByExpression, ctx *selectCtx) (ast.Orde
 	}
 	return it, &ast.CaseExpression{
 		WhenClauses: []ast.WhenClause{{
-			Condition: &ast.BinaryExpression{Left: key, Operator: "IS NULL", Right: &ast.LiteralValue{Type: "null"}},
+			Condition: &ast.BinaryExpression{Left: nullTestOperand(key), Operator: "IS NULL", Right: &ast.LiteralValue{Type: "null"}},
 			Result:    &ast.LiteralValue{Value: nullRank, Type: "int"},
 		}},
 		ElseClause: &ast.LiteralValue{Value: otherRank, Type: "int"},
 	}
+}
+
+// nullTestOperand returns key as the operand of the CASE key's IS NULL test,
+// parenthesized when IS would otherwise bind to part of it. Every target binds
+// IS tighter than NOT, AND, OR and XOR, and MySQL and MariaDB bind it tighter
+// than BETWEEN, so ORDER BY a OR b, NOT a or a BETWEEN 1 AND 2 would test b,
+// a or 2 for NULL (MySQL 8.4 and MariaDB 11: NOT NULL IS NULL is 0, (NOT
+// NULL) IS NULL is 1). Arithmetic and concatenation bind tighter than IS
+// everywhere and are left bare; every other operator and predicate is
+// wrapped.
+func nullTestOperand(key ast.Expression) ast.Expression {
+	switch k := key.(type) {
+	case *ast.BinaryExpression:
+		if k == nil || (!k.Not && k.CustomOp == nil && !k.PipesOr && !k.Lambda) {
+			switch k.Operator {
+			case "+", "-", "*", "/", "%", "||":
+				return key
+			}
+		}
+	case *ast.UnaryExpression:
+		if k == nil || k.Operator != ast.Not {
+			return key
+		}
+	case *ast.BetweenExpression, *ast.InExpression, *ast.IsPredicateExpression,
+		*ast.AnyAllExpression, *ast.AnyExpression, *ast.AllExpression,
+		*ast.ExistsExpression, *ast.TernaryExpression, *ast.AssignmentExpression:
+	default:
+		return key
+	}
+	return &ast.ParenthesizedExpression{Expr: key}
 }
 
 // dropNullSortKeys removes ORDER BY NULL keys from the statement-level ORDER

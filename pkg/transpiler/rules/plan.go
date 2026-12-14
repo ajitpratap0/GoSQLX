@@ -56,6 +56,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 		entries = append(entries, plain(SQLiteInsertConflict(to)))
 	case keywords.DialectClickHouse:
 		entries = append(entries, gated(clickHouseStep))
+		if to != keywords.DialectClickHouse {
+			entries = append(entries, gated(clickHouseLagLeadStep(to)))
+		}
 	}
 	if ts, ok := columnTypeSteps(from, to); ok {
 		entries = append(entries, plain(ts.create), gated(ts.cast))

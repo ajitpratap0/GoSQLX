@@ -43,9 +43,10 @@
 // LEAD and ROLLUP (rules.NewPlan), and the scope of ORDER BY and LIMIT after
 // a set operation and the set quantifiers (translateSetTails,
 // fixSetOperands); a date operand of unknown type, and an operand of + or -
-// shown to be a date or time for targets that read dates as numbers, are
-// refused. The rest is copied unchanged: a DATE column plus a number,
-// ClickHouse LAG/LEAD and ROLLUP as a source, division of columns, integer
+// shown to be a date or time for targets that read dates as numbers, and
+// ClickHouse LAG/LEAD without a default as a source, are refused. The rest is
+// copied unchanged: a DATE column plus a number,
+// ClickHouse ROLLUP as a source, division of columns, integer
 // casts outside MySQL and MariaDB targets,
 // CONCAT with NULL, Oracle's empty string, collation-dependent and
 // string-to-number comparisons. Both lists, checked on live engines, are in

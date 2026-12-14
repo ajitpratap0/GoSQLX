@@ -16,246 +16,23 @@ package transpiler
 
 import (
 	"reflect"
-	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
-// Select-list aliases as GROUP BY keys (#1042).
+// Expression copies for the ClickHouse alias references (#1042,
+// clickhouse_alias.go).
 //
-// SQL Server cannot read a select-list alias in GROUP BY (error 207,
-// "Invalid column name"), so an alias key is written as the expression it
-// names (checked on the live engine).
-//
-// The other sources (but ClickHouse, see clickhouse_alias.go) read such a
-// name as the column, so their key stays when the name may be a column of
-// the SELECT: it is used as one in the select list, WHERE, HAVING, a join
-// condition or another GROUP BY expression, or the select list holds a *.
-// A key is also left as written when the alias names an expression that
-// cannot be a GROUP BY key (an aggregate, a window function, a subquery, or
-// no column at all): there the source can only have meant a column.
+// A bare GROUP BY key that names a select-list alias is copied as written
+// from every other source. PostgreSQL, MySQL, MariaDB, SQLite and Oracle read
+// such a name as a column of the FROM tables first (live: PostgreSQL 17,
+// MySQL 8.4), and transpile cannot see the tables, so writing the aliased
+// expression would change the grouping whenever a table has a column of that
+// name. Copied, the key means the same column in SQL Server, or fails there
+// (error 207) when the source meant the alias.
 
-// aliasKeysRewritten reports whether alias keys are written as their
-// expressions from source from to target to. A ClickHouse source has its
-// alias references resolved before (resolveClickHouseAliases).
-func aliasKeysRewritten(from, to keywords.SQLDialect) bool {
-	return to == dSQLServer && from != dClickHouse
-}
-
-// substituteAliasKeys writes each GROUP BY key of s that names a select-list
-// alias as a copy of the aliased expression, at the top level and inside
-// ROLLUP(), CUBE(), GROUPING SETS and row values.
-func substituteAliasKeys(s *ast.SelectStatement, from, to keywords.SQLDialect) {
-	if !aliasKeysRewritten(from, to) || len(s.GroupBy) == 0 {
-		return
-	}
-	var aliases []*ast.AliasedExpression
-	for _, c := range s.Columns {
-		if a, ok := c.(*ast.AliasedExpression); ok && a != nil && a.Alias != "" && a.Expr != nil {
-			aliases = append(aliases, a)
-		}
-	}
-	if len(aliases) == 0 || !hasAliasKey(s.GroupBy, aliases) {
-		return
-	}
-	sub := aliasSubstituter{aliases: aliases, columns: selectColumnNames(s)}
-	sub.keys(s.GroupBy)
-}
-
-type aliasSubstituter struct {
-	aliases []*ast.AliasedExpression
-	// columns holds the lower-cased names used as columns in the SELECT,
-	// and "*" when any name may be one.
-	columns map[string]struct{}
-}
-
-// keys substitutes the alias keys of list in place.
-func (a *aliasSubstituter) keys(list []ast.Expression) {
-	for i, k := range list {
-		switch k := k.(type) {
-		case *ast.RollupExpression:
-			if k != nil {
-				a.keys(k.Expressions)
-			}
-		case *ast.CubeExpression:
-			if k != nil {
-				a.keys(k.Expressions)
-			}
-		case *ast.GroupingSetsExpression:
-			if k != nil {
-				for _, set := range k.Sets {
-					a.keys(set)
-				}
-			}
-		case *ast.TupleExpression:
-			if k != nil {
-				a.keys(k.Expressions)
-			}
-		case *ast.Identifier:
-			if e := a.replacement(k); e != nil {
-				list[i] = e
-			}
-		}
-	}
-}
-
-// replacement returns a copy of the expression the alias key id names, or
-// nil when id stays as written.
-func (a *aliasSubstituter) replacement(id *ast.Identifier) ast.Expression {
-	al := aliasFor(id, a.aliases)
-	if al == nil {
-		return nil
-	}
-	if x, ok := al.Expr.(*ast.Identifier); ok && x != nil && x.Table == "" &&
-		strings.EqualFold(x.Name, id.Name) {
-		return nil // a AS a: the key already names the column
-	}
-	_, star := a.columns["*"]
-	_, column := a.columns[strings.ToLower(id.Name)]
-	if star || column {
-		return nil // the source reads the column
-	}
-	if !groupableAliasExpr(al, a.aliases) {
-		return nil
-	}
-	c, ok := cloneExpression(al.Expr)
-	if !ok {
-		return nil
-	}
-	return c
-}
-
-// hasAliasKey reports whether a bare key of list (at any depth) names one
-// of aliases; it keeps statements without one free of the column scan.
-func hasAliasKey(list []ast.Expression, aliases []*ast.AliasedExpression) bool {
-	for _, k := range list {
-		switch k := k.(type) {
-		case *ast.RollupExpression:
-			if k != nil && hasAliasKey(k.Expressions, aliases) {
-				return true
-			}
-		case *ast.CubeExpression:
-			if k != nil && hasAliasKey(k.Expressions, aliases) {
-				return true
-			}
-		case *ast.GroupingSetsExpression:
-			if k != nil {
-				for _, set := range k.Sets {
-					if hasAliasKey(set, aliases) {
-						return true
-					}
-				}
-			}
-		case *ast.TupleExpression:
-			if k != nil && hasAliasKey(k.Expressions, aliases) {
-				return true
-			}
-		case *ast.Identifier:
-			if aliasFor(k, aliases) != nil {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// aliasFor returns the one alias the unqualified key id names, or nil (no
-// alias, or several of that name, which is ambiguous).
-func aliasFor(id *ast.Identifier, aliases []*ast.AliasedExpression) *ast.AliasedExpression {
-	if id == nil || id.Table != "" || id.Name == "" || id.Name == "*" {
-		return nil
-	}
-	idQuoted := id.Quoted || id.QuoteStyle != 0 || id.Quotes != 0
-	var found *ast.AliasedExpression
-	for _, al := range aliases {
-		same := id.Name == al.Alias
-		// An undelimited name matches in any letter case.
-		if !same && !idQuoted && al.AliasQuote == 0 {
-			same = strings.EqualFold(id.Name, al.Alias)
-		}
-		if !same {
-			continue
-		}
-		if found != nil {
-			return nil
-		}
-		found = al
-	}
-	return found
-}
-
-// selectColumnNames returns the lower-cased names s uses as columns outside
-// its bare GROUP BY keys and ORDER BY (where an alias wins), and "*" when the
-// select list holds * or t.*. Subqueries are not entered.
-func selectColumnNames(s *ast.SelectStatement) map[string]struct{} {
-	names := map[string]struct{}{}
-	visit := func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.SelectStatement, *ast.SetOperation:
-			return false
-		case *ast.Identifier:
-			// The * of COUNT(*) names no column.
-			if n != nil && n.Name != "" && n.Name != "*" {
-				names[strings.ToLower(n.Name)] = struct{}{}
-			}
-		}
-		return true
-	}
-	inspect := func(e ast.Expression) {
-		if e != nil {
-			ast.Inspect(e, visit)
-		}
-	}
-	for _, c := range s.Columns {
-		if id, ok := c.(*ast.Identifier); ok && id != nil && id.Name == "*" {
-			names["*"] = struct{}{}
-		}
-		inspect(c)
-	}
-	inspect(s.Where)
-	inspect(s.Having)
-	for i := range s.Joins {
-		inspect(s.Joins[i].Condition)
-		for _, u := range s.Joins[i].Using {
-			inspect(u)
-		}
-	}
-	var keys func(list []ast.Expression)
-	keys = func(list []ast.Expression) {
-		for _, k := range list {
-			switch k := k.(type) {
-			case *ast.Identifier:
-				// a bare key is what is being resolved
-			case *ast.RollupExpression:
-				if k != nil {
-					keys(k.Expressions)
-				}
-			case *ast.CubeExpression:
-				if k != nil {
-					keys(k.Expressions)
-				}
-			case *ast.GroupingSetsExpression:
-				if k != nil {
-					for _, set := range k.Sets {
-						keys(set)
-					}
-				}
-			case *ast.TupleExpression:
-				if k != nil {
-					keys(k.Expressions)
-				}
-			default:
-				inspect(k)
-			}
-		}
-	}
-	keys(s.GroupBy)
-	return names
-}
-
-// aggregateNames are the standard aggregate functions; an alias of one
-// cannot be a GROUP BY key.
+// aggregateNames are the standard aggregate functions (and a few ClickHouse
+// ones); an alias of one cannot be a GROUP BY key (isAggregateName).
 var aggregateNames = map[string]struct{}{
 	"count": {}, "sum": {}, "avg": {}, "min": {}, "max": {}, "array_agg": {},
 	"string_agg": {}, "listagg": {}, "group_concat": {}, "stddev": {},
@@ -267,44 +44,6 @@ var aggregateNames = map[string]struct{}{
 	"any_value": {}, "median": {}, "mode": {}, "corr": {}, "covar_pop": {},
 	"covar_samp": {}, "uniq": {}, "uniqexact": {}, "grouparray": {},
 	"argmax": {}, "argmin": {},
-}
-
-// groupableAliasExpr reports whether al's expression can be written as a
-// GROUP BY key: it refers to a column, and holds no aggregate, window
-// function, subquery or other select-list alias.
-func groupableAliasExpr(al *ast.AliasedExpression, aliases []*ast.AliasedExpression) bool {
-	column, ok := false, true
-	ast.Inspect(al.Expr, func(n ast.Node) bool {
-		if !ok {
-			return false
-		}
-		switch n := n.(type) {
-		case *ast.SelectStatement, *ast.SetOperation:
-			ok = false
-		case *ast.FunctionCall:
-			if n == nil {
-				return true
-			}
-			if _, agg := aggregateNames[strings.ToLower(n.Name)]; agg || n.Over != nil || n.Filter != nil || len(n.WithinGroup) > 0 {
-				ok = false
-			}
-		case *ast.Identifier:
-			if n == nil || n.Name == "" {
-				return true
-			}
-			column = true
-			if n.Table != "" {
-				return true
-			}
-			for _, other := range aliases {
-				if other != al && strings.EqualFold(other.Alias, n.Name) {
-					ok = false
-				}
-			}
-		}
-		return ok
-	})
-	return ok && column
 }
 
 var literalPtrType = reflect.TypeFor[*ast.LiteralValue]()

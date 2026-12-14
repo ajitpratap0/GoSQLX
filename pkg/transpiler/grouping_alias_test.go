@@ -60,68 +60,62 @@ func TestClickHouseGroupingFormsTranslated(t *testing.T) {
 	}
 }
 
-// TestGroupByAliasKeys pins the select-list alias keys (#1042). SQL Server
-// rejects an alias in GROUP BY (error 207, live), so the key is written as
-// the aliased expression; each rewritten form below returned the source
-// engine's rows on SQL Server. A name the SELECT also uses as a column is
-// kept: PostgreSQL, MySQL and SQL Server all read it as the column. A
-// ClickHouse alias wins over a column of the same name (live), so there the
-// key is written as the expression for every target when the name may be a
-// column too.
+// TestGroupByAliasKeys pins the select-list alias GROUP BY keys (#1042).
+//
+// From PostgreSQL, MySQL, MariaDB, SQLite and Oracle a bare GROUP BY name is
+// copied: those engines read it as a column of the FROM tables first, and
+// transpile cannot see the tables. Live, with p(id INT PRIMARY KEY, name)
+// holding (1,'x'),(2,'x'),(3,'y'), SELECT name AS id, COUNT(*) FROM p
+// GROUP BY id returns three groups on PostgreSQL 17 and MySQL 8.4; written
+// as GROUP BY name it returned two on SQL Server. Copied, SQL Server reads
+// the same column, or rejects the alias (error 207) when the source meant
+// it, so the result is never a different grouping.
+//
+// ClickHouse reads the name as the alias first, so from ClickHouse the key
+// is written as the aliased expression for every target (resolved in
+// clickhouse_alias.go): live, SELECT b AS a, SUM(v) FROM t GROUP BY a
+// grouped by t.b on ClickHouse 26.11, but by t.a (or failed) on PostgreSQL,
+// MySQL, MariaDB, SQLite and Oracle when copied.
 func TestGroupByAliasKeys(t *testing.T) {
 	cases := []struct {
 		sql      string
 		from, to keywords.SQLDialect
 		want     string
 	}{
-		{`SELECT a AS x, SUM(v) AS s FROM t GROUP BY x`, my, ms,
-			`SELECT a AS x, SUM(v) AS s FROM t GROUP BY a`},
+		// Copied: the source reads a column of that name first.
+		{`SELECT name AS id, COUNT(*) AS c FROM p GROUP BY id`, pg, ms,
+			`SELECT name AS id, COUNT(*) AS c FROM p GROUP BY id`},
+		{`SELECT name AS id, COUNT(*) AS c FROM p GROUP BY id`, my, ms,
+			`SELECT name AS id, COUNT(*) AS c FROM p GROUP BY id`},
+		{`SELECT f(a) AS x, count(*) AS a FROM t GROUP BY x`, my, ms,
+			`SELECT f(a) AS x, count(*) AS a FROM t GROUP BY x`},
 		{`SELECT a AS x, SUM(v) AS s FROM t GROUP BY ROLLUP(x)`, pg, ms,
-			`SELECT a AS x, SUM(v) AS s FROM t GROUP BY ROLLUP(a)`},
+			`SELECT a AS x, SUM(v) AS s FROM t GROUP BY ROLLUP(x)`},
 		{`SELECT a AS x, SUM(v) AS s FROM t GROUP BY x WITH ROLLUP`, my, ms,
-			`SELECT a AS x, SUM(v) AS s FROM t GROUP BY a WITH ROLLUP`},
-		{`SELECT a AS x, b AS y, SUM(v) FROM t GROUP BY CUBE(x, y)`, pg, ms,
-			`SELECT a AS x, b AS y, SUM(v) FROM t GROUP BY CUBE(a, b)`},
-		{`SELECT a AS x, SUM(v) AS s FROM t GROUP BY GROUPING SETS ((x), ())`, pg, ms,
-			`SELECT a AS x, SUM(v) AS s FROM t GROUP BY GROUPING SETS((a), ())`},
-		// A row key is written as its columns, then each alias.
+			`SELECT a AS x, SUM(v) AS s FROM t GROUP BY x WITH ROLLUP`},
 		{`SELECT a AS x, b, SUM(v) FROM t GROUP BY (x, b)`, pg, ms,
-			`SELECT a AS x, b, SUM(v) FROM t GROUP BY a, b`},
-		// The copy is retargeted with the rest of the statement.
-		{`SELECT 'a''b' || c AS z, COUNT(*) FROM t GROUP BY z`, pg, ms,
-			`SELECT 'a''b' + CAST(c AS NVARCHAR(MAX)) AS z, COUNT(*) FROM t GROUP BY 'a''b' + CAST(c AS NVARCHAR(MAX))`},
-		{`SELECT CASE WHEN a > 1 THEN 'hi' ELSE 'lo' END AS k, COUNT(*) FROM t GROUP BY k`, my, ms,
-			`SELECT CASE WHEN a > 1 THEN 'hi' ELSE 'lo' END AS k, COUNT(*) FROM t GROUP BY CASE WHEN a > 1 THEN 'hi' ELSE 'lo' END`},
-		// An undelimited name matches in any letter case.
-		{`SELECT a AS X, SUM(v) FROM t GROUP BY x`, my, ms, `SELECT a AS X, SUM(v) FROM t GROUP BY a`},
-		// Every SELECT of the statement.
-		{`WITH d AS (SELECT a + 1 AS x, COUNT(*) AS c FROM t GROUP BY x) SELECT x, c FROM d`, pg, ms,
-			`WITH d AS (SELECT a + 1 AS x, COUNT(*) AS c FROM t GROUP BY a + 1) SELECT x, c FROM d`},
-
-		// Kept: the name is also a column of the SELECT.
-		{`SELECT x + 1 AS x, SUM(v) AS s FROM t GROUP BY x`, pg, ms, `SELECT x + 1 AS x, SUM(v) AS s FROM t GROUP BY x`},
-		{`SELECT a AS x, SUM(v) FROM t WHERE x > 0 GROUP BY x`, pg, ms, `SELECT a AS x, SUM(v) FROM t WHERE x > 0 GROUP BY x`},
-		{`SELECT *, a AS x FROM t GROUP BY x`, pg, ms, `SELECT *, a AS x FROM t GROUP BY x`},
-		// Kept: an alias of what cannot be a GROUP BY key names a column.
-		{`SELECT SUM(v) AS x FROM t GROUP BY x`, pg, ms, `SELECT SUM(v) AS x FROM t GROUP BY x`},
-		{`SELECT 'k' AS x, SUM(v) FROM t GROUP BY x`, pg, ms, `SELECT 'k' AS x, SUM(v) FROM t GROUP BY x`},
-		{`SELECT (SELECT MAX(b) FROM u) AS x, SUM(v) FROM t GROUP BY x`, pg, ms,
-			`SELECT (SELECT MAX(b) FROM u) AS x, SUM(v) FROM t GROUP BY x`},
-		{`SELECT ROW_NUMBER() OVER (ORDER BY a) AS x FROM t GROUP BY x`, pg, ms,
-			`SELECT ROW_NUMBER() OVER (ORDER BY a) AS x FROM t GROUP BY x`},
-		// Kept: two aliases of that name are ambiguous.
-		{`SELECT a AS x, b AS x FROM t GROUP BY x`, pg, ms, `SELECT a AS x, b AS x FROM t GROUP BY x`},
-		// Kept: targets that read an alias key.
+			`SELECT a AS x, b, SUM(v) FROM t GROUP BY x, b`},
 		{`SELECT a AS x, SUM(v) AS s FROM t GROUP BY x`, ms, pg, `SELECT a AS x, SUM(v) AS s FROM t GROUP BY x`},
 		{`SELECT a AS x, SUM(v) AS s FROM t GROUP BY x`, my, pg, `SELECT a AS x, SUM(v) AS s FROM t GROUP BY x`},
 
-		// ClickHouse: the alias wins over the column x.
+		// ClickHouse: the key is the expression, whether or not the SELECT
+		// shows a column of that name.
+		{`SELECT b AS a, SUM(v) AS s FROM t GROUP BY a`, ch, pg, `SELECT b AS a, SUM(v) AS s FROM t GROUP BY b`},
+		{`SELECT b AS a, SUM(v) AS s FROM t GROUP BY a`, ch, my, `SELECT b AS a, SUM(v) AS s FROM t GROUP BY b`},
+		{`SELECT b AS a, SUM(v) AS s FROM t GROUP BY a`, ch, mar, `SELECT b AS a, SUM(v) AS s FROM t GROUP BY b`},
+		{`SELECT b AS a, SUM(v) AS s FROM t GROUP BY a`, ch, sl, `SELECT b AS a, SUM(v) AS s FROM t GROUP BY b`},
+		{`SELECT b AS a, SUM(v) AS s FROM t GROUP BY a`, ch, ora, `SELECT b AS a, SUM(v) AS s FROM t GROUP BY b`},
+		{`SELECT b AS a, SUM(v) AS s FROM t GROUP BY a`, ch, ms, `SELECT b AS a, SUM(v) AS s FROM t GROUP BY b`},
+		{`SELECT b AS a, SUM(v) AS s FROM t GROUP BY ROLLUP(a)`, ch, pg, `SELECT b AS a, SUM(v) AS s FROM t GROUP BY ROLLUP(b)`},
+		{`SELECT b AS a, SUM(v) AS s FROM t GROUP BY a WITH ROLLUP`, ch, my, `SELECT b AS a, SUM(v) AS s FROM t GROUP BY b WITH ROLLUP`},
+		{`SELECT b AS a, SUM(v) AS s FROM t GROUP BY a WITH ROLLUP`, ch, pg, `SELECT b AS a, SUM(v) AS s FROM t GROUP BY ROLLUP(b)`},
 		{`SELECT x % 2 AS x, count() FROM t GROUP BY x`, ch, pg, `SELECT x % 2 AS x, COUNT(*) FROM t GROUP BY x % 2`},
-		{`SELECT x % 2 AS x, count() FROM t GROUP BY x`, ch, ms, `SELECT x % 2 AS x, COUNT(*) FROM t GROUP BY x % 2`},
 		{`SELECT t.*, b AS a FROM t GROUP BY a`, ch, pg, `SELECT t.*, b AS a FROM t GROUP BY b`},
-		// A name that is only an alias is read as the alias there too.
-		{`SELECT toDate(ts) AS d, count() FROM t GROUP BY d`, ch, pg, `SELECT toDate(ts) AS d, COUNT(*) FROM t GROUP BY d`},
+		{`SELECT toDate(ts) AS d, count() FROM t GROUP BY d`, ch, pg, `SELECT toDate(ts) AS d, COUNT(*) FROM t GROUP BY toDate(ts)`},
 		{`SELECT toDate(ts) AS d, count() FROM t GROUP BY d`, ch, ms, `SELECT toDate(ts) AS d, COUNT(*) FROM t GROUP BY toDate(ts)`},
+		// A constant that is not a literal groups by its value outside SQL
+		// Server.
+		{`SELECT now() AS n, count() FROM t GROUP BY n`, ch, pg, `SELECT now() AS n, COUNT(*) FROM t GROUP BY now()`},
 	}
 	for _, tc := range cases {
 		got, err := Transpile(tc.sql, tc.from, tc.to)

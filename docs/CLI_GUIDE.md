@@ -1030,8 +1030,10 @@ construct:
   window function or subquery used in `GROUP BY`, of an aggregate or window
   function used in `WHERE` or `JOIN ... ON`, of a window function used in
   `HAVING`, aliases that refer to each other, and an alias of a constant used
-  as a bare `GROUP BY` key where the alias cannot stay (SQL Server, or a name
-  that is also a column). ClickHouse rejects all but the last itself.
+  as a bare `GROUP BY` key (a literal, or for SQL Server any expression
+  without a column). ClickHouse rejects the first four itself. It resolves
+  alias cycles its own way: it rejects some (`UNKNOWN_IDENTIFIER`) and runs
+  others, so `SELECT a AS b, b AS a` returns the columns swapped.
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -1061,15 +1063,17 @@ alone):
   `SETTINGS group_by_use_nulls = 1` on the ClickHouse query (or `Nullable`
   key columns) gives the same rows as the other engines. `transpile` does not
   know the column types, so it does not add the setting.
-- A select-list alias used as a `GROUP BY` key is copied for targets that
-  read one. Oracle reads it from 23ai on, also inside `ROLLUP(...)` /
-  `CUBE(...)` (a name that is also a column means the column, as in MySQL and
-  PostgreSQL); Oracle 19c has no alias keys and reports an invalid
-  identifier (ORA-00904). For SQL Server, which has none (error 207), the key
-  is written as the aliased expression (see the rewrite table below), except
-  when the name is also used as a column in the same `SELECT`, the select
-  list holds `*`, or the alias names an aggregate, a window function, a
-  subquery or a constant; those keys are copied.
+- A select-list alias used as a bare `GROUP BY` key is copied from every
+  source but ClickHouse. PostgreSQL, MySQL, MariaDB, SQLite and Oracle read a
+  `GROUP BY` name as a table column first, and `transpile` cannot see the
+  tables, so it cannot tell an alias key from a column key. Oracle reads alias
+  keys from 23ai on, also inside `ROLLUP(...)` / `CUBE(...)`; Oracle 19c
+  reports an invalid identifier (ORA-00904). SQL Server reads only columns
+  there: a copied key means the same column, or fails with error 207 when the
+  source meant the alias. Write the expression in the source `GROUP BY` for
+  SQL Server. From ClickHouse, which reads the alias first, the key is
+  written as the aliased expression for every target (see the rewrite table
+  below).
 
 A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
 the target dialect are the same, because writing it back as a delimited name
@@ -1104,8 +1108,7 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake, BigQuery, Redshift |
 | `GROUP BY ROLLUP(a, b)` (the whole `GROUP BY`, no `ORDER BY`) to `GROUP BY a, b WITH ROLLUP` | MariaDB |
 | `GROUP BY (a, b)` (a row value key) to `GROUP BY a, b` | MySQL, MariaDB, SQLite, SQL Server, Snowflake, BigQuery, Redshift |
-| `SELECT f(a) AS x ... GROUP BY x` (a select-list alias key, also inside `ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS`) to `GROUP BY f(a)` | SQL Server |
-| a ClickHouse select-list alias used elsewhere in the `SELECT` (`SELECT x % 2 AS x ... WHERE x = 1`, `GROUP BY x + 1`, `HAVING cnt > 5`, `k * 2 AS m`) to the aliased expression: ClickHouse reads the alias, the other engines a column. A bare `ORDER BY` key and a bare `GROUP BY` key that is only an alias are kept (SQL Server gets the expression for the `GROUP BY` key) | every target |
+| a ClickHouse select-list alias used elsewhere in the `SELECT` (`SELECT abs(x - 7) AS x ... WHERE x = 1`, `GROUP BY x`, `GROUP BY x + 1`, `HAVING cnt > 5`, `k * 2 AS m`) to the aliased expression: ClickHouse reads the alias, the other engines a column. A bare `ORDER BY` key is kept | every target |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
 | ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |

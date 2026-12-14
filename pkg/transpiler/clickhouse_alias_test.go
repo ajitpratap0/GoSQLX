@@ -29,9 +29,10 @@ import (
 // the alias's own expression, where it is the column. PostgreSQL, MySQL,
 // MariaDB, SQLite and SQL Server read the column there (or report an unknown
 // column), so each such reference is written as the aliased expression.
-// A bare ORDER BY key is kept: every engine reads it as the alias. Each pair
-// was run on the live engines (ClickHouse source, PostgreSQL 17 and SQL
-// Server output) with the same rows.
+// A bare ORDER BY key is kept: every engine reads it as the alias. A bare
+// GROUP BY key is not: the other engines read a GROUP BY name as a table
+// column first. Each pair was run on the live engines (ClickHouse source,
+// PostgreSQL 17 and SQL Server output) with the same rows.
 func TestClickHouseAliasReferences(t *testing.T) {
 	cases := []struct {
 		name string
@@ -42,7 +43,7 @@ func TestClickHouseAliasReferences(t *testing.T) {
 		{"group by expression, name also a column", `SELECT x % 3 AS x, count(*) AS c FROM t GROUP BY x, x + 1`, pg,
 			`SELECT x % 3 AS x, count(*) AS c FROM t GROUP BY x % 3, x % 3 + 1`},
 		{"group by expression, alias only", `SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY k, k * 2`, pg,
-			`SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY k, (a + 1) * 2`},
+			`SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY a + 1, (a + 1) * 2`},
 		{"group by expression, alias only, sql server", `SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY k, k * 2`, ms,
 			`SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY a + 1, (a + 1) * 2`},
 		{"group by inside rollup", `SELECT a + 1 AS k, count(*) AS c FROM t GROUP BY ROLLUP(k * 2)`, pg,
@@ -78,7 +79,7 @@ func TestClickHouseAliasReferences(t *testing.T) {
 		{"delimited names", "SELECT a + 1 AS `k` FROM t WHERE `k` > 1", pg,
 			`SELECT a + 1 AS k FROM t WHERE a + 1 > 1`},
 		{"alias of a column", `SELECT b AS a, count() FROM t WHERE a > 1 GROUP BY a`, pg,
-			`SELECT b AS a, COUNT(*) FROM t WHERE b > 1 GROUP BY a`},
+			`SELECT b AS a, COUNT(*) FROM t WHERE b > 1 GROUP BY b`},
 		{"alias of a column, name shown to be a column", `SELECT b AS a, count() FROM t WHERE t.a > 1 GROUP BY a`, pg,
 			`SELECT b AS a, COUNT(*) FROM t WHERE t.a > 1 GROUP BY b`},
 		{"cube, sql server", `SELECT a + 1 AS k, count() FROM t GROUP BY CUBE(k)`, ms,
@@ -105,8 +106,8 @@ func TestClickHouseAliasReferences(t *testing.T) {
 			`SELECT a + 1 AS K FROM t WHERE k > 1`},
 		{"a subquery resolves its own names", `SELECT x % 2 AS x, (SELECT count(*) FROM u WHERE u.v > x) AS n FROM t`, pg,
 			`SELECT x % 2 AS x, (SELECT count(*) FROM u WHERE u.v > x) AS n FROM t`},
-		{"a name that is only an alias stays a GROUP BY key", `SELECT toDate(ts) AS d, count() FROM t GROUP BY d`, pg,
-			`SELECT toDate(ts) AS d, COUNT(*) FROM t GROUP BY d`},
+		{"a GROUP BY key is the expression even when no column shows", `SELECT toDate(ts) AS d, count() FROM t GROUP BY d`, pg,
+			`SELECT toDate(ts) AS d, COUNT(*) FROM t GROUP BY toDate(ts)`},
 		{"ClickHouse to ClickHouse is unchanged", `SELECT x % 2 AS x, a FROM t WHERE x = 1`, ch,
 			`SELECT x % 2 AS x, a FROM t WHERE x = 1`},
 	}
@@ -124,8 +125,12 @@ func TestClickHouseAliasReferences(t *testing.T) {
 // written as the aliased expression (#1042): an aggregate, window function
 // or subquery in GROUP BY (ClickHouse: ILLEGAL_AGGREGATION), an aggregate or
 // window function in WHERE or JOIN ON, a window function in HAVING, a
-// constant as a bare GROUP BY key where the alias cannot stay, and aliases
-// that refer to each other (ClickHouse: UNKNOWN_IDENTIFIER).
+// constant as a bare GROUP BY key (a literal is a select-list position or
+// an invalid key elsewhere; SQL Server rejects any key without a column,
+// error 164), and aliases that refer to each other. ClickHouse rejects
+// some such cycles (SELECT x + 1 AS y, y * 2 AS x: UNKNOWN_IDENTIFIER) and
+// runs others its own way (SELECT a AS b, b AS a returns t.b, t.a, live),
+// so no cycle has a faithful translation.
 func TestClickHouseAliasReferencesRefused(t *testing.T) {
 	cases := []struct {
 		sql       string
@@ -140,7 +145,12 @@ func TestClickHouseAliasReferencesRefused(t *testing.T) {
 		{`SELECT t.a, sum(v) AS s FROM t JOIN u ON u.v = s GROUP BY t.a`, pg, `ClickHouse alias s of an aggregate or window function in JOIN ... ON`},
 		{`SELECT a, row_number() OVER (ORDER BY a) AS r FROM t GROUP BY a HAVING r > 1`, pg, `ClickHouse alias r of a window function in HAVING`},
 		{`SELECT 'k' AS x, count() FROM t GROUP BY x`, ms, `ClickHouse alias x of a constant as a GROUP BY key`},
+		{`SELECT 'k' AS x, count() FROM t GROUP BY x`, pg, `ClickHouse alias x of a constant as a GROUP BY key`},
+		{`SELECT -1 AS x, count() FROM t GROUP BY ROLLUP(x)`, my, `ClickHouse alias x of a constant as a GROUP BY key`},
+		{`SELECT (2) AS x, count() FROM t GROUP BY x`, ora, `ClickHouse alias x of a constant as a GROUP BY key`},
+		{`SELECT now() AS x, count() FROM t GROUP BY x`, ms, `ClickHouse alias x of a constant as a GROUP BY key`},
 		{`SELECT x + 1 AS y, y * 2 AS x FROM t`, pg, `ClickHouse aliases that refer to each other (x, y)`},
+		{`SELECT a AS b, b AS a FROM t`, my, `ClickHouse aliases that refer to each other (a, b)`},
 	}
 	for _, tc := range cases {
 		got, err := Transpile(tc.sql, ch, tc.to)
@@ -153,7 +163,7 @@ func TestClickHouseAliasReferencesRefused(t *testing.T) {
 			t.Errorf("clickhouse -> %s %q: got %q (target %s, pos %v, hint %q), want %q",
 				tc.to, tc.sql, uc.Construct, uc.Target, uc.Pos, uc.Hint, tc.construct)
 		}
-		if !strings.Contains(err.Error(), "ClickHouse reads") {
+		if !strings.Contains(err.Error(), "ClickHouse reads") || strings.Contains(err.Error(), "unknown identifier") {
 			t.Errorf("clickhouse -> %s %q: message %q, want the reason", tc.to, tc.sql, err.Error())
 		}
 	}

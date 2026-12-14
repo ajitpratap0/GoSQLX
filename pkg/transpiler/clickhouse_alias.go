@@ -35,11 +35,13 @@ import (
 // an unknown column (all checked on the live engines), so a reference is
 // written as the aliased expression for every other target.
 //
-// Two kinds of reference stay as written, because every target reads them
-// as the alias too: a bare ORDER BY key, and a bare GROUP BY key whose name
-// is not also a column (as far as the SELECT shows), except for SQL Server,
-// which has no alias GROUP BY keys. A reference that cannot be written as
-// its expression is refused: an aggregate, window function or subquery in
+// A bare ORDER BY key stays as written: every target reads it as the alias
+// too. A bare GROUP BY key does not: the other engines read a GROUP BY name
+// as a column of the FROM tables first (SQL Server only so), and a table
+// may have a column of that name that the SELECT does not mention
+// (SELECT b AS a ... GROUP BY a groups by t.a there, live), so it is written
+// as the expression too. A reference that cannot be written as its
+// expression is refused: an aggregate, window function or subquery in
 // GROUP BY, an aggregate or window function in WHERE or JOIN ... ON, a
 // window function in HAVING, a constant as a bare GROUP BY key, and aliases
 // that refer to each other. ClickHouse rejects most of them as well.
@@ -61,7 +63,7 @@ const (
 	aliasFilterHint   = "filter on the aggregate in HAVING, or on the window function in an outer query"
 	aliasHavingHint   = "filter on the window function in an outer query"
 	aliasConstantHint = "a constant groups nothing; drop the key"
-	aliasCycleHint    = "write each alias's expression in full"
+	aliasCycleHint    = "write each alias's expression in full, over the source columns"
 )
 
 // resolveClickHouseAliases writes the ClickHouse select-list alias
@@ -109,7 +111,6 @@ type chAliases struct {
 	// aliases expanded; expanded marks those that held one.
 	templates map[string]ast.Expression
 	expanded  map[string]bool
-	columns   map[string]bool
 }
 
 func resolveSelectAliases(s *ast.SelectStatement, to keywords.SQLDialect) error {
@@ -130,7 +131,6 @@ func resolveSelectAliases(s *ast.SelectStatement, to keywords.SQLDialect) error 
 	if len(r.byName) == 0 {
 		return nil
 	}
-	r.columns = r.columnNames()
 	// Every template is built from the expressions as written, before any
 	// of them is changed in place.
 	names := make([]string, 0, len(r.byName))
@@ -226,7 +226,8 @@ func (r *chAliases) template(name string, stack []string) (ast.Expression, error
 		cycle := slices.Clone(stack[slices.Index(stack, name):])
 		slices.Sort(cycle)
 		return nil, r.refuse(fmt.Sprintf("ClickHouse aliases that refer to each other (%s)", strings.Join(cycle, ", ")),
-			"ClickHouse reports an unknown identifier for them", aliasCycleHint, al)
+			"ClickHouse resolves such a cycle its own way (it rejects some and runs SELECT a AS b, b AS a with the columns swapped), so no translation keeps its meaning",
+			aliasCycleHint, al)
 	}
 	c, ok := cloneExpression(al.Expr)
 	if !ok {
@@ -359,14 +360,12 @@ func (r *chAliases) groupBy(list []ast.Expression) error {
 			if x, ok := t.(*ast.Identifier); ok && x != nil && x.Table == "" && x.Name == name {
 				continue // a AS a: the key already names the column
 			}
-			// A name that is only an alias is read as the alias by every
-			// target but SQL Server.
-			if r.to != dSQLServer && !r.columns["*"] && !r.columns[name] {
-				continue
-			}
-			if !hasColumnRef(t) {
+			// The other engines read the name as a table column first, so
+			// the key is the expression even when the SELECT shows no such
+			// column.
+			if constantKey(t, r.to) {
 				return r.refuseAt(fmt.Sprintf("ClickHouse alias %s of a constant as a GROUP BY key", name),
-					"another engine reads the key as a column or a select-list position", aliasConstantHint, k)
+					"written as the constant it would be a select-list position or an invalid GROUP BY key", aliasConstantHint, k)
 			}
 			list[i] = r.copyOf(name)
 		default:
@@ -376,64 +375,6 @@ func (r *chAliases) groupBy(list []ast.Expression) error {
 		}
 	}
 	return nil
-}
-
-// columnNames returns the alias names the SELECT shows to be columns too:
-// used inside the alias's own expression or with a table qualifier, and
-// "*" when the select list holds * or t.*. Subqueries are not entered.
-func (r *chAliases) columnNames() map[string]bool {
-	cols := map[string]bool{}
-	for name, al := range r.byName {
-		ast.Inspect(al.Expr, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.SelectStatement, *ast.SetOperation:
-				return false
-			case *ast.Identifier:
-				if n != nil && n.Name == name {
-					cols[name] = true
-				}
-			}
-			return true
-		})
-	}
-	visit := func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.SelectStatement, *ast.SetOperation:
-			return false
-		case *ast.Identifier:
-			if n != nil && n.Table != "" && n.Name != "*" {
-				if _, ok := r.byName[n.Name]; ok {
-					cols[n.Name] = true
-				}
-			}
-		}
-		return true
-	}
-	inspect := func(e ast.Expression) {
-		if e != nil {
-			ast.Inspect(e, visit)
-		}
-	}
-	s := r.s
-	for _, c := range s.Columns {
-		if id, ok := c.(*ast.Identifier); ok && id != nil && id.Name == "*" {
-			cols["*"] = true
-		}
-		inspect(c)
-	}
-	inspect(s.Where)
-	inspect(s.Having)
-	inspect(s.Qualify)
-	for i := range s.Joins {
-		inspect(s.Joins[i].Condition)
-	}
-	for _, k := range s.GroupBy {
-		inspect(k)
-	}
-	for i := range s.OrderBy {
-		inspect(s.OrderBy[i].Expression)
-	}
-	return cols
 }
 
 // walkExpr calls fn for each *ast.Identifier held in an interface slot under
@@ -517,19 +458,42 @@ func exprKinds(e ast.Expression) (agg, win, sub bool) {
 	return
 }
 
-// hasColumnRef reports whether e names a column (any identifier).
-func hasColumnRef(e ast.Expression) bool {
-	found := false
-	if e == nil {
+// constantKey reports whether e, written as a GROUP BY key for target to,
+// would not group by its value: a literal (with sign or parentheses) is a
+// select-list position in PostgreSQL, MySQL, MariaDB and SQLite (ClickHouse
+// reads GROUP BY 1 as one too) and not a valid key in the others, and SQL
+// Server rejects any key that names no column (error 164).
+func constantKey(e ast.Expression, to keywords.SQLDialect) bool {
+unwrap:
+	for {
+		switch x := e.(type) {
+		case *ast.ParenthesizedExpression:
+			if x == nil {
+				return false
+			}
+			e = x.Expr
+		case *ast.UnaryExpression:
+			if x == nil || (x.Operator != ast.Minus && x.Operator != ast.Plus) {
+				break unwrap
+			}
+			e = x.Expr
+		case *ast.LiteralValue:
+			return x != nil
+		default:
+			break unwrap
+		}
+	}
+	if to != dSQLServer {
 		return false
 	}
+	found := false
 	ast.Inspect(e, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Identifier); ok && id != nil && id.Name != "" {
 			found = true
 		}
 		return !found
 	})
-	return found
+	return !found
 }
 
 // clickHouseCombinators are the ClickHouse aggregate function combinator

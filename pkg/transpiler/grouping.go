@@ -154,7 +154,6 @@ func (w *hazardWalk) checkGrouping(s *ast.SelectStatement, pos models.Location) 
 	if !ok {
 		return
 	}
-	substituteAliasKeys(s, w.from, w.to)
 	flattenRowKeys(s, g, w.from)
 	rewriteGroupingModifiers(s, g)
 	e := groupingRefusal(s, g, w.from)
@@ -425,20 +424,23 @@ func groupingRefusal(s *ast.SelectStatement, g groupingSupport, from keywords.SQ
 		return refuseGrouping(rollupName(s.GroupBy, m)+" with ORDER BY",
 			"sort in an enclosing SELECT: SELECT * FROM (...) AS s ORDER BY ...", true)
 	}
-	if call := groupingCall(s); call != nil {
-		var e *groupingError
-		switch {
-		case g.grouping == groupingNone:
-			e = refuseGrouping("GROUPING()", "", false)
-		case g.grouping == groupingWithRollup && !hasRollup:
-			e = refuseGrouping("GROUPING() without ROLLUP", "it is 0 on every row of a GROUP BY without ROLLUP", true)
-		}
-		if e != nil {
-			e.Pos = call.Pos
-		}
-		return e
+	// The SELECT is searched for a GROUPING() call only where the target
+	// would refuse one.
+	if g.grouping == groupingAny || (g.grouping == groupingWithRollup && hasRollup) {
+		return nil
 	}
-	return nil
+	call := groupingCall(s)
+	if call == nil {
+		return nil
+	}
+	var e *groupingError
+	if g.grouping == groupingNone {
+		e = refuseGrouping("GROUPING()", "", false)
+	} else {
+		e = refuseGrouping("GROUPING() without ROLLUP", "it is 0 on every row of a GROUP BY without ROLLUP", true)
+	}
+	e.Pos = call.Pos
+	return e
 }
 
 // rollupName names the first ROLLUP or CUBE of a SELECT, in its spelling.

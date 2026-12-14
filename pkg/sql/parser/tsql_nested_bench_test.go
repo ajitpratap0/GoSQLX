@@ -95,9 +95,20 @@ func TestTSQLNestedBlocksLinear(t *testing.T) {
 			if testing.Short() {
 				return
 			}
-			t1, t2 := nestedTime(t, gen(small)), nestedTime(t, gen(large))
-			if ratio := float64(t2) / float64(t1); ratio > 2.5 {
-				t.Errorf("time grew %.2fx for 2x nesting (%v -> %v), want linear", ratio, t1, t2)
+			// Wall-clock ratios on shared CI runners jump when the machine is
+			// busy (a Windows runner reported 2.7x for code whose benchmarks scale
+			// linearly). A quadratic regression is 4x on every attempt, so
+			// fail only when all attempts exceed the bound.
+			var ratio float64
+			var t1, t2 time.Duration
+			for attempt := 0; attempt < 3; attempt++ {
+				t1, t2 = nestedTime(t, gen(small)), nestedTime(t, gen(large))
+				if ratio = float64(t2) / float64(t1); ratio <= 2.5 {
+					break
+				}
+			}
+			if ratio > 2.5 {
+				t.Errorf("time grew %.2fx for 2x nesting (%v -> %v) on 3 attempts, want linear", ratio, t1, t2)
 			}
 		})
 	}

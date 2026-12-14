@@ -929,12 +929,18 @@ gosqlx transpile --from clickhouse --to oracle "SELECT a % 3, a % b FROM t"
 
 gosqlx transpile --from pg --to sqlserver "SELECT MOD(a + 1, b), 2 * MOD(a, b) FROM t"
 # SELECT (a + 1) % b, 2 * (a % b) FROM t
+
+gosqlx transpile --from sqlite --to postgresql "SELECT a % 3 FROM t"
+# SELECT TRUNC(CAST(a AS NUMERIC)) % 3 FROM t
+
+gosqlx transpile --from oracle --to sqlserver "SELECT MOD(a, b) FROM t"
+# SELECT CASE WHEN b = 0 THEN a ELSE a % NULLIF(b, 0) END FROM t
 ```
 
 Modulo is spelled `%` everywhere except Oracle and BigQuery, `MOD(x, n)`
-everywhere except SQL Server, and also `modulo(x, n)` in ClickHouse. Every
-engine gives the result the sign of the dividend (`-7 % 3` is `-1`,
-`7 % -3` is `1`, `-7.5 % 2` is `-1.5`), so transpile only changes the spelling:
+everywhere except SQL Server, and also `modulo(x, n)` in ClickHouse. The result
+has the sign of the dividend in every engine (`-7 % 3` is `-1`, `7 % -3` is
+`1`), so transpile changes the spelling:
 
 - `%` (and the MySQL, MariaDB and ClickHouse `MOD` operator) becomes
   `MOD(x, n)` for Oracle and BigQuery.
@@ -945,14 +951,28 @@ engine gives the result the sign of the dividend (`-7 % 3` is `-1`,
 - ClickHouse `modulo(x, n)` becomes `x % n`, or `MOD(x, n)` for Oracle and
   BigQuery.
 
-Two cases also change the operands, for Oracle only. A divisor that is not a
-non-zero integer literal is written `NULLIF(n, 0)`, for `%` and for `MOD`
-alike, because Oracle's `MOD(x, 0)` returns `x` where the other engines return
-NULL or fail. From SQLite, both operands of `%` are wrapped in `TRUNC()`,
-because SQLite converts them to integers (`7.5 % 2` is `1.0` there); SQLite's
-`mod()` function does not convert them and keeps its operands. A zero divisor
-otherwise keeps each engine's behaviour, as division does: NULL on MySQL,
-MariaDB and SQLite, an error on PostgreSQL, SQL Server, ClickHouse and BigQuery.
+Three cases change the value, so transpile also rewrites the operands:
+
+- SQLite's `%` converts both operands to integers, truncating them
+  (`-7.5 % 2` is `-1.0` there, `-1.5` elsewhere). From SQLite, each operand of
+  `%` that is not an integer literal gets the same conversion in the target:
+  `TRUNC(CAST(x AS NUMERIC))` for PostgreSQL and BigQuery, `TRUNCATE(x, 0)` for
+  MySQL and MariaDB, `CAST(x AS BIGINT)` for SQL Server, `toInt64(x)` for
+  ClickHouse and `TRUNC(x)` for Oracle, Snowflake and Redshift. SQLite's
+  `mod()` function keeps the fraction and is not converted.
+- Oracle's `MOD(x, 0)` returns `x`, where the other engines return NULL or
+  fail. Sent to Oracle, a `%` or `MOD` divisor that is not a non-zero integer
+  literal is written `NULLIF(n, 0)`. Sent from Oracle, such a `MOD(x, n)`
+  becomes `CASE WHEN n = 0 THEN x ELSE MOD(x, NULLIF(n, 0)) END` (with
+  `x % NULLIF(n, 0)` for SQL Server).
+- ClickHouse computes `%` of a Decimal by an integer on the scaled value
+  (`toDecimal64(7.5, 1) % 2` is `0.1`, not `1.5`). Transpile does not know the
+  column types, so a ClickHouse source with Decimal columns can give a
+  different result on the target; float and integer operands match.
+
+Otherwise a zero divisor keeps each engine's behaviour, as division does: NULL
+on MySQL, MariaDB and SQLite, an error on PostgreSQL, SQL Server, ClickHouse and
+BigQuery.
 
 #### What translates and what fails
 

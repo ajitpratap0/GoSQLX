@@ -336,20 +336,25 @@ func rewritesILike(to keywords.SQLDialect) bool {
 // MOD(x, n) for Oracle and BigQuery, which have no '%'; the MOD operator
 // becomes '%' outside MySQL, MariaDB and ClickHouse; MOD(x, n) becomes x % n
 // for SQL Server and takes a NULLIF divisor for Oracle; ClickHouse
-// modulo(x, n) becomes the target's modulo.
+// modulo(x, n) becomes the target's modulo; SQLite '%' operands get its
+// integer conversion; Oracle MOD(x, n) keeps MOD(x, 0) = x.
 func retargetsModulo(sql string, src sourceFeatures, from, to keywords.SQLDialect) bool {
 	if from == to {
 		return false
+	}
+	if from == keywords.DialectSQLite && src.percent {
+		return true
 	}
 	switch to {
 	case keywords.DialectOracle, keywords.DialectBigQuery:
 		return src.percent || containsMOD(sql)
 	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectClickHouse:
-		// These have the MOD operator; only ClickHouse modulo() changes.
-		return from == keywords.DialectClickHouse && containsMOD(sql)
+		// These have the MOD operator and function; only ClickHouse modulo()
+		// and Oracle MOD() change.
+		return (from == keywords.DialectClickHouse || from == keywords.DialectOracle) && containsMOD(sql)
 	}
-	// MOD(x, n) for SQL Server, the MOD operator and ClickHouse modulo() for
-	// every other target.
+	// MOD(x, n) for SQL Server, the MOD operator, ClickHouse modulo() and
+	// Oracle MOD() for every other target.
 	return containsMOD(sql)
 }
 

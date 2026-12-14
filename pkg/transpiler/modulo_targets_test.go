@@ -29,7 +29,11 @@ import (
 //	modulo     ClickHouse only, and only in lower case
 //
 // All of them give the result the sign of the dividend (-7 % 3 = -1,
-// 7 % -3 = 1, -7.5 % 2 = -1.5), so a spelling change keeps the value.
+// 7 % -3 = 1, -7.5 % 2 = -1.5), so a spelling change keeps the value, except
+// for SQLite's integer conversion of % operands and Oracle's MOD(x, 0) = x,
+// which are written out (TestTranspileSQLiteModuloOperands and
+// TestTranspileOracleModZeroDivisor), and ClickHouse Decimal % Int, which
+// works on the scaled value and needs column types to translate.
 
 var moduloSources = []keywords.SQLDialect{
 	keywords.DialectGeneric, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB,
@@ -65,8 +69,14 @@ func TestTranspileModFunctionToSQLServer(t *testing.T) {
 		{"SELECT MOD(-7, 3), MOD(7, -3) FROM t", "SELECT -7 % 3, 7 % -3 FROM t"},
 	}
 	for _, from := range moduloSources {
+		if from == keywords.DialectOracle {
+			continue // a divisor that may be zero is guarded
+		}
 		checkModulo(t, from, keywords.DialectSQLServer, cases)
 	}
+	checkModulo(t, keywords.DialectOracle, keywords.DialectSQLServer, []moduloCase{
+		{"SELECT MOD(a, 3), 2 * MOD(a + 1, -3), MOD(-7, 3), MOD(7, -3) FROM t", "SELECT a % 3, 2 * ((a + 1) % -3), -7 % 3, 7 % -3 FROM t"},
+	})
 	// Targets with a MOD function keep it; SQL Server to SQL Server is
 	// plain reformatting.
 	for _, to := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSnowflake, keywords.DialectClickHouse, keywords.DialectSQLite} {
@@ -130,7 +140,6 @@ func TestTranspileModuloToBigQuery(t *testing.T) {
 	for _, from := range []keywords.SQLDialect{
 		keywords.DialectGeneric, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB,
 		keywords.DialectSQLServer, keywords.DialectSnowflake, keywords.DialectClickHouse, keywords.DialectRedshift,
-		keywords.DialectSQLite,
 	} {
 		checkModulo(t, from, bq, cases)
 	}
@@ -174,5 +183,91 @@ func TestTranspileModOperatorToPercent(t *testing.T) {
 		for _, to := range []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectClickHouse} {
 			checkModulo(t, from, to, []moduloCase{{"SELECT a MOD b FROM t", "SELECT a MOD b FROM t"}})
 		}
+	}
+}
+
+// SQLite's % converts both operands to INTEGER, truncating toward zero
+// (-7.5 % 2 = -1.0, 7.9 % -2 = 1.0); the other engines keep the fraction
+// (-1.5). Each target gets the conversion in its own terms; integer literals
+// and a nested % (already an integer) need none. Checked against SQLite 3.54
+// on PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL Server, Oracle 23ai and
+// ClickHouse with REAL/float, DECIMAL and integer columns, 2^53 + 1 included.
+func TestTranspileSQLiteModuloOperands(t *testing.T) {
+	sqlite := keywords.DialectSQLite
+	pg := []moduloCase{
+		{"SELECT a % b, a % 3, -7 % 2, (7) % 2 FROM t", "SELECT TRUNC(CAST(a AS NUMERIC)) % TRUNC(CAST(b AS NUMERIC)), TRUNC(CAST(a AS NUMERIC)) % 3, -7 % 2, (7) % 2 FROM t"},
+		{"SELECT (a % b) % 2, 7.5 % 2 FROM t", "SELECT (TRUNC(CAST(a AS NUMERIC)) % TRUNC(CAST(b AS NUMERIC))) % 2, TRUNC(CAST(7.5 AS NUMERIC)) % 2 FROM t"},
+	}
+	checkModulo(t, sqlite, keywords.DialectPostgreSQL, pg)
+	checkModulo(t, sqlite, keywords.DialectGeneric, pg)
+	for _, to := range []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectMariaDB} {
+		checkModulo(t, sqlite, to, []moduloCase{
+			{"SELECT a % b, a % 3 * 2 FROM t", "SELECT TRUNCATE(a, 0) % TRUNCATE(b, 0), TRUNCATE(a, 0) % 3 * 2 FROM t"},
+		})
+	}
+	checkModulo(t, sqlite, keywords.DialectSQLServer, []moduloCase{
+		{"SELECT a % b, (a + 1) % 2 FROM t", "SELECT CAST(a AS BIGINT) % CAST(b AS BIGINT), CAST((a + 1) AS BIGINT) % 2 FROM t"},
+	})
+	checkModulo(t, sqlite, keywords.DialectClickHouse, []moduloCase{
+		{"SELECT a % b FROM t", "SELECT toInt64(a) % toInt64(b) FROM t"},
+	})
+	for _, to := range []keywords.SQLDialect{keywords.DialectSnowflake, keywords.DialectRedshift} {
+		checkModulo(t, sqlite, to, []moduloCase{{"SELECT a % b FROM t", "SELECT TRUNC(a) % TRUNC(b) FROM t"}})
+	}
+	// BigQuery's TRUNC of INT64 returns FLOAT64, which its MOD rejects; a
+	// NUMERIC keeps every INT64 exact.
+	checkModulo(t, sqlite, keywords.DialectBigQuery, []moduloCase{
+		{"SELECT a % 3, a % b FROM t", "SELECT MOD(TRUNC(CAST(a AS NUMERIC)), 3), MOD(TRUNC(CAST(a AS NUMERIC)), TRUNC(CAST(b AS NUMERIC))) FROM t"},
+		{"SELECT a % b % 4 FROM t", "SELECT MOD(TRUNC(CAST(MOD(TRUNC(CAST(a AS NUMERIC)), TRUNC(CAST(b AS NUMERIC))) AS NUMERIC)), 4) FROM t"},
+	})
+	// SQLite's mod() function keeps the fraction, as the others do.
+	checkModulo(t, sqlite, keywords.DialectPostgreSQL, []moduloCase{{"SELECT mod(a, b) FROM t", "SELECT mod(a, b) FROM t"}})
+	checkModulo(t, sqlite, sqlite, []moduloCase{{"SELECT a % b FROM t", "SELECT a % b FROM t"}})
+	// Other sources keep their operands.
+	checkModulo(t, keywords.DialectPostgreSQL, keywords.DialectSQLite, []moduloCase{{"SELECT a % b FROM t", "SELECT a % b FROM t"}})
+}
+
+// Oracle's MOD(x, 0) returns x and MOD(x, NULL) returns NULL; the other
+// engines return NULL or fail on a zero divisor (SQL Server error 8134). An
+// Oracle MOD whose divisor may be zero becomes CASE WHEN n = 0 THEN x ELSE
+// MOD(x, NULLIF(n, 0)) END; the NULLIF keeps ClickHouse, which evaluates the
+// ELSE branch of constant operands anyway, from failing. Checked against
+// Oracle 23ai on PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL Server,
+// ClickHouse and SQLite with zero, NULL, negative and decimal operands.
+func TestTranspileOracleModZeroDivisor(t *testing.T) {
+	ora := keywords.DialectOracle
+	guarded := []moduloCase{
+		{"SELECT MOD(a, b) FROM t", "SELECT CASE WHEN b = 0 THEN a ELSE MOD(a, NULLIF(b, 0)) END FROM t"},
+		{"SELECT 2 * MOD(a + 1, b - 1) FROM t", "SELECT 2 * CASE WHEN b - 1 = 0 THEN a + 1 ELSE MOD(a + 1, NULLIF(b - 1, 0)) END FROM t"},
+		{"SELECT MOD(a, 0) FROM t", "SELECT CASE WHEN 0 = 0 THEN a ELSE MOD(a, NULLIF(0, 0)) END FROM t"},
+		// Divisors that cannot be zero are kept.
+		{"SELECT MOD(a, 3), MOD(a, -3), MOD(a, NULLIF(b, 0)) FROM t", "SELECT MOD(a, 3), MOD(a, -3), MOD(a, NULLIF(b, 0)) FROM t"},
+	}
+	for _, to := range []keywords.SQLDialect{
+		keywords.DialectGeneric, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB,
+		keywords.DialectSQLite, keywords.DialectSnowflake, keywords.DialectClickHouse, keywords.DialectRedshift,
+		keywords.DialectBigQuery,
+	} {
+		checkModulo(t, ora, to, guarded)
+	}
+	checkModulo(t, ora, keywords.DialectSQLServer, []moduloCase{
+		{"SELECT MOD(a, b) FROM t", "SELECT CASE WHEN b = 0 THEN a ELSE a % NULLIF(b, 0) END FROM t"},
+		{"SELECT -MOD(a + 1, b * 2) FROM t", "SELECT -CASE WHEN b * 2 = 0 THEN a + 1 ELSE (a + 1) % NULLIF(b * 2, 0) END FROM t"},
+		{"SELECT MOD(a, NULLIF(b, 0)) FROM t", "SELECT a % NULLIF(b, 0) FROM t"},
+	})
+	checkModulo(t, ora, ora, []moduloCase{{"SELECT MOD(a, b) FROM t", "SELECT MOD(a, b) FROM t"}})
+	// Other sources keep their MOD.
+	checkModulo(t, keywords.DialectPostgreSQL, keywords.DialectMySQL, []moduloCase{{"SELECT MOD(a, b) FROM t", "SELECT MOD(a, b) FROM t"}})
+}
+
+// The guarded form copies the dividend and divisor; the copies must share no
+// node with the originals, or releasing the tree would pool a node twice.
+// Subqueries and tuples are drawn from pools.
+func TestTranspileOracleModGuardCopiesOperands(t *testing.T) {
+	in := "SELECT MOD((SELECT MAX(x) FROM u WHERE (p, q) IN ((1, 2))), (SELECT COUNT(*) FROM v)) FROM t"
+	want := "SELECT CASE WHEN (SELECT COUNT(*) FROM v) = 0 THEN (SELECT MAX(x) FROM u WHERE (p, q) IN ((1, 2))) " +
+		"ELSE MOD((SELECT MAX(x) FROM u WHERE (p, q) IN ((1, 2))), NULLIF((SELECT COUNT(*) FROM v), 0)) END FROM t"
+	for i := 0; i < 50; i++ {
+		checkModulo(t, keywords.DialectOracle, keywords.DialectPostgreSQL, []moduloCase{{in, want}})
 	}
 }

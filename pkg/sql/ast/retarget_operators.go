@@ -52,8 +52,10 @@ import (
 //     MOD(x, n) in Oracle and BigQuery, the MOD operator becomes % outside
 //     MySQL, MariaDB and ClickHouse, MOD(x, n) becomes x % n in SQL
 //     Server, and ClickHouse modulo(x, n) becomes either (rewriteModulo,
-//     rewriteModuloCall). These need a named source ("generic" included):
-//     with an empty source (the formatter's dialect pass) modulo is kept.
+//     rewriteModuloCall). SQLite's integer conversion of % operands and
+//     Oracle's MOD(x, 0) = x are written out for the other targets. These
+//     need a named source ("generic" included): with an empty source (the
+//     formatter's dialect pass) modulo is kept.
 //
 // pkg/transpiler skips this pass when the source contains none of the
 // spellings its scanSource keys on (^ | & # ~ @ ? ! { $, <<, >>, -> and a few
@@ -267,7 +269,7 @@ func (r *operatorRetargeter) nestsOutput(v reflect.Value) bool {
 		if x.CustomOp != nil || x.Not {
 			return false
 		}
-		if r.moduloToFunction(x) {
+		if r.moduloToFunction(x) || r.sqliteModulo(x) {
 			return true
 		}
 		if x.Operator == "^" {
@@ -356,6 +358,11 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 		}
 		if r.moduloToFunction(x) {
 			return r.rewriteModulo(x), nil
+		}
+		if r.sqliteModulo(x) {
+			out := *x
+			out.Left, out.Right = r.integerOperand(x.Left), r.integerOperand(x.Right)
+			return &out, nil
 		}
 		if r.moduloOperatorToPercent(x) {
 			out := *x
@@ -449,15 +456,33 @@ func (r *operatorRetargeter) rewritePower(x *BinaryExpression) (Expression, erro
 // reference: every engine but Oracle (ORA-00911) and BigQuery has %; every
 // engine but SQL Server (error 195) has MOD(x, n); ClickHouse also spells %
 // as modulo(x, n), in lower case only. All of them give the result the sign
-// of the dividend, for integers and decimals alike (-7 % 3 = -1,
-// 7 % -3 = 1, -7.5 % 2 = -1.5), so only the spelling changes, except for
-// the zero divisor and SQLite cases rewriteModulo describes.
+// of the dividend (-7 % 3 = -1, 7 % -3 = 1, -7.5 % 2 = -1.5), so mostly only
+// the spelling changes. Three cases differ in value:
+//
+//   - SQLite's % converts both operands to INTEGER first (-7.5 % 2 = -1.0,
+//     and 7 % 0.5 is NULL); integerOperand writes that conversion for the
+//     target.
+//   - Oracle's MOD(x, 0) returns x, where MySQL, MariaDB and SQLite return
+//     NULL and PostgreSQL, SQL Server, ClickHouse and BigQuery fail. Sent to
+//     Oracle, the divisor becomes NULLIF(n, 0) (oracleModDivisor); sent from
+//     Oracle, MOD becomes CASE WHEN n = 0 THEN x ELSE ... END
+//     (guardOracleMod). Otherwise a zero divisor keeps each engine's
+//     behaviour, as division does.
+//   - ClickHouse computes Decimal % Int on the scaled integer
+//     (toDecimal64(7.5, 1) % 2 = 0.1); the column type is not known here,
+//     so that case cannot be translated.
 
 // moduloToFunction reports whether x is a modulo operator (% or the MySQL,
 // MariaDB and ClickHouse MOD keyword) that the target spells only as the
 // function MOD(x, n): Oracle and BigQuery.
 func (r *operatorRetargeter) moduloToFunction(x *BinaryExpression) bool {
 	return r.sourceKnown && (r.to == "oracle" || r.to == "bigquery") && (x.Operator == "%" || x.Operator == "MOD")
+}
+
+// sqliteModulo reports whether x is a SQLite % sent to a target that keeps
+// the % operator and needs SQLite's integer conversion of its operands.
+func (r *operatorRetargeter) sqliteModulo(x *BinaryExpression) bool {
+	return r.sourceKnown && r.from == "sqlite" && r.to != "sqlite" && x.Operator == "%"
 }
 
 // moduloOperatorToPercent reports whether x is the MySQL, MariaDB and
@@ -474,28 +499,67 @@ func (r *operatorRetargeter) moduloOperatorToPercent(x *BinaryExpression) bool {
 	return true
 }
 
-// rewriteModulo writes x % n as MOD(x, n) for Oracle and BigQuery. Two
-// cases differ in Oracle and are rewritten there:
-//
-//   - A zero divisor: Oracle's MOD(x, 0) returns x, where MySQL, MariaDB and
-//     SQLite return NULL and PostgreSQL, SQL Server and ClickHouse fail. The
-//     divisor becomes NULLIF(n, 0), so MOD returns NULL rather than a wrong
-//     value; it is kept as written when it is a non-zero integer literal.
-//     BigQuery's MOD fails on a zero divisor, as the division does, so its
-//     divisor is kept.
-//   - SQLite converts both operands to INTEGER first (7.5 % 2 = 1.0, and
-//     7 % 0.5 is NULL). TRUNC does the same conversion in Oracle; integer
-//     literals need none. BigQuery's TRUNC returns FLOAT64, which its MOD
-//     does not accept, so BigQuery operands are kept.
+// rewriteModulo writes x % n as MOD(x, n) for Oracle and BigQuery. Oracle
+// gets the NULLIF divisor (oracleModDivisor); BigQuery's MOD fails on a zero
+// divisor, as its division does, so its divisor is kept. SQLite operands get
+// the integer conversion (integerOperand).
 func (r *operatorRetargeter) rewriteModulo(x *BinaryExpression) Expression {
 	left, right := x.Left, x.Right
-	if r.to != "oracle" {
-		return &FunctionCall{Name: "MOD", Arguments: []Expression{left, right}}
-	}
 	if r.from == "sqlite" {
-		left, right = truncOperand(left), truncOperand(right)
+		left, right = r.integerOperand(left), r.integerOperand(right)
 	}
-	return &FunctionCall{Name: "MOD", Arguments: []Expression{left, oracleModDivisor(right)}}
+	if r.to == "oracle" {
+		right = oracleModDivisor(right)
+	}
+	return &FunctionCall{Name: "MOD", Arguments: []Expression{left, right}}
+}
+
+// integerOperand writes SQLite's conversion of a % operand to INTEGER, which
+// truncates toward zero, in the target's terms, checked on each engine with
+// -7.9 as REAL/float and DECIMAL and with 2^53 + 1 as an integer:
+//
+//   - PostgreSQL (and generic): TRUNC(CAST(x AS NUMERIC)); TRUNC of an
+//     integer returns double precision, which has no % operator.
+//   - BigQuery: TRUNC(CAST(x AS NUMERIC)); TRUNC of INT64 returns FLOAT64,
+//     which its MOD rejects.
+//   - MySQL and MariaDB: TRUNCATE(x, 0).
+//   - SQL Server: CAST(x AS BIGINT), which truncates (ROUND would keep a
+//     float, which % rejects).
+//   - ClickHouse: toInt64(x), which truncates; trunc() keeps a Decimal's
+//     scale, and ClickHouse's Decimal % Int works on the scaled value.
+//   - Oracle, Snowflake and Redshift: TRUNC(x), which keeps the type.
+//
+// An integer literal, possibly signed or parenthesized, and a nested % need
+// no conversion.
+func (r *operatorRetargeter) integerOperand(e Expression) Expression {
+	if integralOperand(e) {
+		return e
+	}
+	switch r.to {
+	case "oracle", "snowflake", "redshift":
+		return &FunctionCall{Name: "TRUNC", Arguments: []Expression{e}}
+	case "mysql", "mariadb":
+		return &FunctionCall{Name: "TRUNCATE", Arguments: []Expression{e, &LiteralValue{Value: "0", Type: "int"}}}
+	case "sqlserver":
+		return &CastExpression{Expr: e, Type: "BIGINT"}
+	case "clickhouse":
+		return &FunctionCall{Name: "toInt64", Arguments: []Expression{e}}
+	}
+	return &FunctionCall{Name: "TRUNC", Arguments: []Expression{&CastExpression{Expr: e, Type: "NUMERIC"}}}
+}
+
+// integralOperand reports whether e is an integer literal, possibly signed
+// or parenthesized, or a % already converted: SQLite's % gives an integer.
+func integralOperand(e Expression) bool {
+	switch x := e.(type) {
+	case *BinaryExpression:
+		return x != nil && x.Operator == "%" && x.CustomOp == nil
+	case *UnaryExpression:
+		return x != nil && (x.Operator == Minus || x.Operator == Plus) && integralOperand(x.Expr)
+	case *ParenthesizedExpression:
+		return x != nil && integralOperand(x.Expr)
+	}
+	return integerLiteral(e)
 }
 
 // rewriteModuloCall returns the replacement for a modulo function call, or
@@ -503,6 +567,7 @@ func (r *operatorRetargeter) rewriteModulo(x *BinaryExpression) Expression {
 //
 //   - ClickHouse modulo(x, n) from a ClickHouse source is the % operator,
 //     which every other target spells as % or MOD (rewriteModulo).
+//   - Oracle MOD(x, n) sent elsewhere keeps MOD(x, 0) = x (guardOracleMod).
 //   - MOD(x, n) becomes x % n for SQL Server, which has no MOD function.
 //   - MOD(x, n) from any other source gets the Oracle NULLIF divisor, since
 //     only Oracle returns x for a zero divisor.
@@ -519,6 +584,8 @@ func (r *operatorRetargeter) rewriteModuloCall(f *FunctionCall, inOperator bool)
 		return groupModuloOperands(op, r.to, inOperator)
 	case !strings.EqualFold(f.Name, "MOD"):
 		return nil
+	case r.from == "oracle" && !zeroSafeDivisor(f.Arguments[1]):
+		return r.guardOracleMod(f)
 	case r.to == "sqlserver":
 		return groupModuloOperands(&BinaryExpression{Left: f.Arguments[0], Operator: "%", Right: f.Arguments[1], Pos: f.Pos}, r.to, inOperator)
 	case r.to == "oracle":
@@ -527,6 +594,29 @@ func (r *operatorRetargeter) rewriteModuloCall(f *FunctionCall, inOperator bool)
 		}
 	}
 	return nil
+}
+
+// guardOracleMod writes Oracle's MOD(x, n), whose divisor may be zero, as
+// CASE WHEN n = 0 THEN x ELSE MOD(x, NULLIF(n, 0)) END (x % NULLIF(n, 0) for
+// SQL Server). Oracle returns x for a zero divisor and NULL for a NULL one;
+// the other engines return NULL or fail on zero. The NULLIF keeps the ELSE
+// branch from dividing by zero where it is evaluated anyway (ClickHouse with
+// constant operands). x and n appear twice, so the second copies are deep
+// clones: a pooled tree must not reach a node twice.
+func (r *operatorRetargeter) guardOracleMod(f *FunctionCall) Expression {
+	x, n := f.Arguments[0], f.Arguments[1]
+	zero := func() Expression { return &LiteralValue{Value: "0", Type: "int"} }
+	dividend := cloneExpression(x)
+	divisor := &FunctionCall{Name: "NULLIF", Arguments: []Expression{cloneExpression(n), zero()}}
+	var mod Expression = &FunctionCall{Name: f.Name, Arguments: []Expression{dividend, divisor}, Pos: f.Pos}
+	if r.to == "sqlserver" {
+		mod = groupModuloOperands(&BinaryExpression{Left: dividend, Operator: "%", Right: divisor, Pos: f.Pos}, r.to, false)
+	}
+	var cond Expression = &BinaryExpression{Left: n, Operator: "=", Right: zero(), Pos: f.Pos}
+	if g := groupTargetOperands(cond.(*BinaryExpression), r.to); g != nil {
+		cond = g
+	}
+	return &CaseExpression{WhenClauses: []WhenClause{{Condition: cond, Result: x, Pos: f.Pos}}, ElseClause: mod, Pos: f.Pos}
 }
 
 // groupModuloOperands groups a % built from a call, whose arguments and
@@ -553,26 +643,27 @@ func plainBinaryCall(f *FunctionCall) bool {
 }
 
 // oracleModDivisor returns the divisor of an Oracle MOD that keeps a zero
-// divisor from returning the dividend: NULLIF(n, 0), unless n is a non-zero
-// integer literal or already such a NULLIF.
+// divisor from returning the dividend: NULLIF(n, 0), unless n already
+// cannot be zero (zeroSafeDivisor).
 func oracleModDivisor(n Expression) Expression {
-	if nonZeroIntegerLiteral(n) {
+	if zeroSafeDivisor(n) {
 		return n
-	}
-	if f, ok := n.(*FunctionCall); ok && f != nil && strings.EqualFold(f.Name, "NULLIF") && len(f.Arguments) == 2 {
-		if z, ok := f.Arguments[1].(*LiteralValue); ok && integerLiteral(z) && !nonZeroIntegerLiteral(z) {
-			return n
-		}
 	}
 	return &FunctionCall{Name: "NULLIF", Arguments: []Expression{n, &LiteralValue{Value: "0", Type: "int"}}}
 }
 
-// truncOperand wraps e in TRUNC unless it is an integer literal.
-func truncOperand(e Expression) Expression {
-	if integerLiteral(e) {
-		return e
+// zeroSafeDivisor reports whether n is a non-zero integer literal or
+// already NULLIF(x, 0), so a modulo by n never divides by zero.
+func zeroSafeDivisor(n Expression) bool {
+	if nonZeroIntegerLiteral(n) {
+		return true
 	}
-	return &FunctionCall{Name: "TRUNC", Arguments: []Expression{e}}
+	if f, ok := n.(*FunctionCall); ok && f != nil && strings.EqualFold(f.Name, "NULLIF") && len(f.Arguments) == 2 {
+		if z, ok := f.Arguments[1].(*LiteralValue); ok && integerLiteral(z) && !nonZeroIntegerLiteral(z) {
+			return true
+		}
+	}
+	return false
 }
 
 // integerLiteral reports whether e is a decimal integer literal.
@@ -594,8 +685,14 @@ func integerLiteral(e Expression) bool {
 }
 
 // nonZeroIntegerLiteral reports whether e is a decimal integer literal other
-// than zero.
+// than zero, possibly signed or parenthesized.
 func nonZeroIntegerLiteral(e Expression) bool {
+	switch x := e.(type) {
+	case *UnaryExpression:
+		return x != nil && (x.Operator == Minus || x.Operator == Plus) && nonZeroIntegerLiteral(x.Expr)
+	case *ParenthesizedExpression:
+		return x != nil && nonZeroIntegerLiteral(x.Expr)
+	}
 	if !integerLiteral(e) {
 		return false
 	}

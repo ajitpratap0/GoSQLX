@@ -31,7 +31,9 @@ import (
 //     Redshift. The other targets get the same rule from the hazard walk
 //     (checkTarget); these two have no support table, so before #1043 the
 //     unit was copied, and its placeholders (Oracle :NEW) were reported as
-//     bind parameters.
+//     bind parameters. A PostgreSQL unit is kept for Redshift only when
+//     Redshift runs it (pgUnitRuns: PL/pgSQL procedures, SQL and plpythonu
+//     UDFs; no DO, triggers or PL/pgSQL functions).
 func checkStatementUnit(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	u, ok := stmt.(*ast.UtilityStatement)
 	if !ok || u == nil || from == to || to == dGeneric {
@@ -40,7 +42,7 @@ func checkStatementUnit(stmt ast.Statement, from, to keywords.SQLDialect) error 
 	if e := checkPreparedStatement(u, from, to); e != nil {
 		return e
 	}
-	if !hazardKnown(to) && proceduralUnitRefused(u.Kind, from, to) {
+	if !hazardKnown(to) && proceduralUnitRefused(u, from, to) {
 		return &UnsupportedConstructError{Construct: u.Kind + " (procedural body kept as written)", Pos: u.Pos, Target: to,
 			Hint: "rewrite the body in the target's procedural language"}
 	}

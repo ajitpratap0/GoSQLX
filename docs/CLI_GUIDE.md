@@ -971,11 +971,24 @@ construct:
   uses only `%Y %y %m %d %e %H %h %i %s %S %M %W %a %b %p %j %T %w %%`, and
   PostgreSQL `STRING_AGG(x, 'sep')` without `ORDER BY` or `OVER`.
 - Procedural units kept as written (`CREATE PROCEDURE`, `FUNCTION`, `PACKAGE`,
-  `TRIGGER`, `TYPE`, Oracle `BEGIN`/`DECLARE` blocks, T-SQL `DECLARE`,
+  `TRIGGER`, `TYPE`, PostgreSQL `EVENT TRIGGER`, MySQL `EVENT`, external
+  functions and libraries, Oracle `BEGIN`/`DECLARE` blocks, T-SQL `DECLARE`,
   BigQuery scripts, PostgreSQL `DO`) for a target of another procedural family,
   BigQuery and Redshift included: their body is the source dialect's
   procedural code. MySQL and MariaDB are one family, and so are PostgreSQL and
-  Redshift (PL/pgSQL); generic keeps the unit as written.
+  Redshift (PL/pgSQL); generic keeps the unit as written. Between PostgreSQL
+  and Redshift a unit is kept only when the target runs it. Redshift takes
+  `CREATE PROCEDURE ... LANGUAGE plpgsql`
+  ([CREATE PROCEDURE](https://docs.aws.amazon.com/redshift/latest/dg/r_CREATE_PROCEDURE.html))
+  and `CREATE FUNCTION ... AS $$...$$ LANGUAGE sql | plpythonu`
+  ([CREATE FUNCTION](https://docs.aws.amazon.com/redshift/latest/dg/r_CREATE_FUNCTION.html)),
+  and has no `DO`, `CREATE TRIGGER`, `CREATE EVENT TRIGGER` or `CREATE TYPE`
+  ([SQL commands](https://docs.aws.amazon.com/redshift/latest/dg/c_SQL_commands.html),
+  [unsupported PostgreSQL features](https://docs.aws.amazon.com/redshift/latest/dg/c_unsupported-postgresql-features.html)),
+  so a PL/pgSQL, plpython3u or C function and those statements are an error
+  for Redshift. PostgreSQL has no `plpythonu` (removed in PostgreSQL 15),
+  Lambda UDFs (`CREATE EXTERNAL FUNCTION`) or `CREATE LIBRARY`, so those
+  Redshift units are an error for PostgreSQL. `CALL` is kept both ways.
 - SQL-level prepared statements for a target that writes them differently:
   MySQL and MariaDB `PREPARE s FROM '...'`, `EXECUTE s USING @v` and
   `DEALLOCATE PREPARE s`; PostgreSQL and Redshift `PREPARE s AS ...`,

@@ -36,6 +36,18 @@
   - Procedures, functions, triggers and blocks of another procedural family
     for BigQuery and Redshift, which copied them. PostgreSQL and Redshift are
     one family, so a Redshift PL/pgSQL procedure is now kept for PostgreSQL.
+  - PostgreSQL units that Redshift does not run, for Redshift: `DO` blocks,
+    `CREATE FUNCTION` in any language but `sql` and `plpythonu` (PL/pgSQL
+    included) or without an `AS $$...$$` body, `CREATE PROCEDURE` in any
+    language but `plpgsql`, `CREATE TRIGGER`, `CREATE EVENT TRIGGER` and
+    `CREATE TYPE`. PL/pgSQL procedures, SQL and `plpythonu` functions and
+    `CALL` are still kept.
+  - Redshift `plpythonu` functions, `CREATE EXTERNAL FUNCTION` and
+    `CREATE LIBRARY` for PostgreSQL, which has none of them. Redshift
+    procedures and SQL functions are still kept.
+  - PostgreSQL `CREATE EVENT TRIGGER` and MySQL `CREATE EVENT` for targets of
+    another procedural family, which copied them (MySQL events are kept for
+    MariaDB).
   Placeholders inside a procedure, function, trigger or block kept as written
   (Oracle `:NEW.col`, SQL Server `@p`) are left to the procedural-body rule.
   Each refusal is an `UnsupportedConstructError` at the parameter, raised by

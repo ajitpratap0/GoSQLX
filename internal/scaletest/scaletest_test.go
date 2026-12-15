@@ -19,6 +19,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 )
 
 // recorder captures failures so the helper can be shown to reject a bad curve.
@@ -54,7 +56,7 @@ func work(n int, quadratic bool) func() {
 
 func TestAssertLinearGrowthAcceptsLinear(t *testing.T) {
 	r := &recorder{TB: t}
-	AssertLinearGrowth(r, "linear", 10, work(100000, false), work(400000, false))
+	assertLinearGrowth(r, "linear", 10, work(100000, false), work(400000, false))
 	if r.failed {
 		t.Error("linear work was reported as super-linear")
 	}
@@ -62,9 +64,19 @@ func TestAssertLinearGrowthAcceptsLinear(t *testing.T) {
 
 func TestAssertLinearGrowthRejectsQuadratic(t *testing.T) {
 	r := &recorder{TB: t}
-	AssertLinearGrowth(r, "quadratic", 10, work(2000, true), work(16000, true))
+	assertLinearGrowth(r, "quadratic", 10, work(2000, true), work(16000, true))
 	if !r.failed {
 		t.Error("quadratic work was not reported")
+	}
+}
+
+// The exported helper measures only without the race detector: under -race
+// it reports nothing, even for quadratic work.
+func TestAssertLinearGrowthSkipsUnderRace(t *testing.T) {
+	r := &recorder{TB: t}
+	AssertLinearGrowth(r, "quadratic", 10, work(2000, true), work(16000, true))
+	if r.failed == racedetect.Enabled {
+		t.Errorf("quadratic work reported=%v with race detector=%v, want reported only without it", r.failed, racedetect.Enabled)
 	}
 }
 
@@ -78,7 +90,7 @@ func TestAssertLinearGrowthSlowQuadraticFailsWithinBudget(t *testing.T) {
 	start := time.Now()
 	// Large case takes a few hundred ms; unbounded retries would take
 	// 5 attempts x 7 samples of it (tens of seconds).
-	AssertLinearGrowth(r, "slow quadratic", 10, work(20000, true), work(160000, true))
+	assertLinearGrowth(r, "slow quadratic", 10, work(20000, true), work(160000, true))
 	if !r.failed {
 		t.Error("slow quadratic work was not reported")
 	}
@@ -103,7 +115,7 @@ func TestAssertLinearGrowthStallOnSmallDoesNotHideQuadratic(t *testing.T) {
 		quad()
 	}
 	r := &recorder{TB: t}
-	AssertLinearGrowth(r, "stalled quadratic", 10, small, work(160000, true))
+	assertLinearGrowth(r, "stalled quadratic", 10, small, work(160000, true))
 	if !r.failed {
 		t.Error("a stall on the small run hid quadratic growth")
 	}

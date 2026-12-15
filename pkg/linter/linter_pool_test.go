@@ -155,6 +155,9 @@ func TestLintPoolDifferential(t *testing.T) {
 	rules := poolRules()
 	for di, d := range poolDialects() {
 		t.Run(string(d), func(t *testing.T) {
+			// Each dialect lints with its own Linter, so the dialects run in
+			// parallel; that also drives the shared pools concurrently.
+			t.Parallel()
 			l := linter.New(rules...)
 			l.SetDialect(d)
 			for i, sql := range inputs {

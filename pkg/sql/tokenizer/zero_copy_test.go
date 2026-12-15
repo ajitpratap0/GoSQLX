@@ -24,10 +24,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -150,6 +152,10 @@ func corpusFiles(t *testing.T) map[string]string {
 	return out
 }
 
+// zeroCopyCorpusRaceStride is the corpus-file stride of
+// TestTokenizeString_MatchesTokenize under the race detector.
+const zeroCopyCorpusRaceStride = 4
+
 // TestTokenizeString_MatchesTokenize checks that TokenizeString produces
 // exactly the tokens, comments and errors of Tokenize([]byte(s)) (#546).
 func TestTokenizeString_MatchesTokenize(t *testing.T) {
@@ -157,7 +163,15 @@ func TestTokenizeString_MatchesTokenize(t *testing.T) {
 	for i, s := range zeroCopyEquivalenceInputs {
 		inputs[fmt.Sprintf("input_%02d", i)] = s
 	}
-	maps.Copy(inputs, corpusFiles(t))
+	// The corpus files dominate the cost; under -race compare every
+	// zeroCopyCorpusRaceStride-th file (all of them without it).
+	files := corpusFiles(t)
+	paths := slices.Sorted(maps.Keys(files))
+	for i, path := range paths {
+		if racedetect.Keep(i, zeroCopyCorpusRaceStride) {
+			inputs[path] = files[path]
+		}
+	}
 
 	for _, dialect := range allTokenizerDialects {
 		for name, s := range inputs {

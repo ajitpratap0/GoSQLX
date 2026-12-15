@@ -37,13 +37,13 @@ jobs:
   # packages and can cross the 120s per-package timeout, which would stop the
   # release after the tag is pushed.
   race-shard:
-    name: Race Detector (shard ${{ matrix.shard }}/4)
+    name: Race Detector (shard ${{ matrix.shard }}/6)
     needs: version-check
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -62,7 +62,7 @@ jobs:
 
     # pkg/cbinding is excluded (CGO); the release job runs it.
     - name: Run tests with race detector
-      run: task test:race:shard SHARD=${{ matrix.shard }} SHARDS=4
+      run: task test:race:shard SHARD=${{ matrix.shard }} SHARDS=6
 
   release:
     name: Release

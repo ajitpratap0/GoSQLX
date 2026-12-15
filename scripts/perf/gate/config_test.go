@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 )
 
 const repoRoot = "../../.."
@@ -429,6 +431,13 @@ func TestMatrixSuiteCoversEveryBenchmarkPackage(t *testing.T) {
 func TestProfileCachegrindTable(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the gosqlx test binary")
+	}
+	if racedetect.Enabled {
+		// The test drives profile.sh, which builds and runs a separate
+		// (uninstrumented) test binary: the race detector has nothing to
+		// check here, and the build dominates this package's race run. The
+		// CI Test (ubuntu-latest) job runs it without -race.
+		t.Skip("script integration test; runs without -race")
 	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not installed")

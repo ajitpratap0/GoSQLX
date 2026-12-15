@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -123,6 +124,10 @@ func vfixed(depths []int) []string {
 	return out
 }
 
+// differentialRaceStride is the input stride of each dialect pair in
+// TestTranspileDifferential under the race detector.
+const differentialRaceStride = 4
+
 // TestTranspileDifferential compares the prefiltered pipeline with the
 // unfiltered one over every ordered dialect pair for fixed edge cases and a
 // seeded random corpus. Prefilters must be pure optimisations: any diff in
@@ -153,7 +158,14 @@ func TestTranspileDifferential(t *testing.T) {
 	cnts := make([]int, len(dialects)*len(dialects))
 	forEachDialectPair(t, "pairs", dialects, func(t *testing.T, fi, ti int, from, to keywords.SQLDialect) {
 		requireInputs(t, parsed[fi], from)
-		for _, sql := range parsed[fi] {
+		// Under -race each pair compares every differentialRaceStride-th
+		// input, offset by pair so the pairs together cover every input
+		// (see internal/racedetect); without it every pair compares all.
+		off := fi*len(dialects) + ti
+		for i, sql := range parsed[fi] {
+			if !racedetect.Keep(i+off, differentialRaceStride) {
+				continue
+			}
 			cnts[fi*len(dialects)+ti]++
 			got, gotErr := transpile(sql, from, to, true)
 			want, wantErr := transpile(sql, from, to, false)

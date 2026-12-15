@@ -957,6 +957,9 @@ func Fingerprint(sql string, opts ...Option) (string, error) {
 // collation); see
 // https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-rewrites
 //
+// Input with no statements (empty, whitespace-only, comment-only or only
+// ";") returns "" and no error, as Format and Validate treat it.
+//
 // Example:
 //
 //	result, err := gosqlx.Transpile(

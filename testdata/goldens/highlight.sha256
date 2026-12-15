@@ -212,7 +212,7 @@ realworld/oracle/06_etl_merge.sql 38 2110a06ed557ce30 = = = = = = = = = ceffcf85
 realworld/oracle/07_admin_ops.sql 52 c1c702ddab91ff44 85220bb117b10fdc 9ca9703032028f04 = 85220bb117b10fdc 5dea83516a2412b5 2d206a8b71a5f444 d5ce4518ee8f59cb 4e635be339b9eb66 85220bb117b10fdc =
 realworld/oracle/08_complex_nested.sql 26 882954d4f0d4eac7 = = = = = = = = = =
 realworld/oracle/09_plsql_blocks.sql 16 0b7ac6349f534885 = d5296f10024f430a = 0b7ac6349f534885 = = = = = =
-realworld/postgresql/01_app_crud.sql 26 b37af1457c88ad2b = fcc5c84e0ca2ae25 = 84917bf7015e0020 b37af1457c88ad2b 84917bf7015e0020 b37af1457c88ad2b d1020d74597bfc08 b37af1457c88ad2b =
+realworld/postgresql/01_app_crud.sql 26 b37af1457c88ad2b = fcc5c84e0ca2ae25 = 84917bf7015e0020 b37af1457c88ad2b bc570e42aff2d204 b37af1457c88ad2b d1020d74597bfc08 b37af1457c88ad2b =
 realworld/postgresql/02_reporting.sql 28 ac2e2b871fc53476 = 66642a2ef9d6ccea = d061a96a32f76f84 ac2e2b871fc53476 d061a96a32f76f84 ac2e2b871fc53476 = = =
 realworld/postgresql/03_ddl_migrations.sql 66 92dc1f87fdd8b848 = 9471ea580438205c = f7df1c30936e3039 92dc1f87fdd8b848 eaa54e74f4dbd652 d09dd3b1b3cadd59 0014e3562d3f1208 92dc1f87fdd8b848 =
 realworld/postgresql/04_window_analytics.sql 22 ad7ba91490aad7bb = 77aada097a0a0b72 = ad7ba91490aad7bb = = = = = =
@@ -225,12 +225,12 @@ realworld/snowflake/01_app_crud.sql 22 18c6286f5e475f12 = e6a5bbbaed4c7f2a = 18c
 realworld/snowflake/02_reporting.sql 27 5819df734f3cc657 = 5a617d5b31c465c8 = 5819df734f3cc657 = = = = = =
 realworld/snowflake/03_ddl_migrations.sql 37 cb34c9d6fac1c673 = 048c4838831a0578 = cb34c9d6fac1c673 = 89ed0416972a1296 181b39f6b22d31d0 cb34c9d6fac1c673 = =
 realworld/snowflake/04_window_analytics.sql 18 301d70785bc5222a = b7959b07b689f039 = 301d70785bc5222a = = = = = =
-realworld/snowflake/05_dialect_specific.sql 51 1b4b1d924a4857e2 = f0eb230f67ea49e6 = d51a0a32b1083601 f6ca3d88276e80ca 4fa1a4cf6ed6cff7 fdb612b8cc1b4d1a f0eb230f67ea49e6 1b4b1d924a4857e2 =
+realworld/snowflake/05_dialect_specific.sql 51 1b4b1d924a4857e2 = f0eb230f67ea49e6 = d51a0a32b1083601 f6ca3d88276e80ca fc2536cdc32c3195 fdb612b8cc1b4d1a f0eb230f67ea49e6 1b4b1d924a4857e2 =
 realworld/snowflake/06_etl_merge.sql 36 7ad1487ff35bfa78 = 6c43518105b76ebe = 7ad1487ff35bfa78 = = a15c2285c3f5f38e 7ad1487ff35bfa78 = =
 realworld/snowflake/07_admin.sql 53 039cdb628be52335 = = = = = = 7e014a99a2ece86e 039cdb628be52335 = =
-realworld/snowflake/08_pivot_match.sql 23 53e43fc9d4bc21b8 = 5ac6fb8aa05f9a8a = 97f5516a1e2eda7f c0fab095b14073bc e6513def9cea4d11 53e43fc9d4bc21b8 5ac6fb8aa05f9a8a 53e43fc9d4bc21b8 =
+realworld/snowflake/08_pivot_match.sql 23 53e43fc9d4bc21b8 = 5ac6fb8aa05f9a8a = 97f5516a1e2eda7f c0fab095b14073bc 3d885e1380d9423a 53e43fc9d4bc21b8 5ac6fb8aa05f9a8a 53e43fc9d4bc21b8 =
 realworld/snowflake/09_dbt_models.sql 18 6fb4f92865d59313 = 2d7263c0f8888a33 = 6fb4f92865d59313 = = 23e18a30473a7439 6fb4f92865d59313 = =
-realworld/snowflake/10_complex_nested.sql 40 5660807712cac411 = 0c2a843f616a4d9a = 5660807712cac411 22b2c48802133654 = 5660807712cac411 0c2a843f616a4d9a 5660807712cac411 =
+realworld/snowflake/10_complex_nested.sql 40 5660807712cac411 = 0c2a843f616a4d9a = 5660807712cac411 22b2c48802133654 64c4e1a0fcf9b0f9 5660807712cac411 0c2a843f616a4d9a 5660807712cac411 =
 realworld/snowflake/90_review_gaps.sql 2 43c915d4e51360eb = = = = = = = = = =
 realworld/sqlite/01_app_crud.sql 23 5a94f3fbc55781eb = f28390d23578b390 = 5a94f3fbc55781eb = f1268a50ef12e7ec f28390d23578b390 = = =
 realworld/sqlite/02_upsert_replace.sql 21 94593da78a6677ff = e5b84639bbf19d61 = 94593da78a6677ff = a9bddbf86bd20cc3 94593da78a6677ff = = =

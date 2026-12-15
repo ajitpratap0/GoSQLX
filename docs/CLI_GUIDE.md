@@ -205,8 +205,8 @@ for `validate`, `parse`, `analyze`, `lint` and `format`, and gets the same verdi
 (including an empty argument such as `gosqlx validate ""`), from a file or from stdin
 (including stdin with no bytes at all); `parse` prints an empty statement list, `analyze`
 an empty report, and `format` and `highlight` of empty input print nothing.
-`optimize` needs a statement and reports `no SQL statements found` for all of these inputs;
-`transpile` also needs a statement and fails on empty input.
+`optimize` needs a statement and reports `no SQL statements found` for all of these inputs.
+`transpile` of such input prints nothing and exits 0, as `gosqlx.Transpile` returns `""`.
 Inline SQL uses the dialect from `validate.dialect` in `.gosqlx.yml` unless `--dialect` is given.
 A file that fails as a whole is checked again statement by statement, so
 scripts that use the T-SQL `GO` batch separator or the MySQL `DELIMITER`
@@ -629,7 +629,7 @@ gosqlx lint [file...] [flags]
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
 | `--max-length` | int | 100 | Maximum line length for L005 rule |
-| `--fail-on-warn` | bool | false | Exit with error code on warnings |
+| `--fail-on-warn` | bool | false | Also exit 1 on warning-severity violations (info never fails the run) |
 | `--security` | bool | false | Also run the SQL security scanner |
 
 For files that parse successfully, `lint --security` merges findings from the
@@ -702,17 +702,20 @@ gosqlx lint -
 
 | Code | Meaning |
 |------|---------|
-| 0 | No violations found |
-| 1 | Any violation found (error, warning, or info), or the SQL has a syntax error - usable as CI gate |
+| 0 | No error-severity violations (warnings and info are reported but do not fail the run without `--fail-on-warn`) |
+| 1 | An error-severity violation (for example L002 mixed indentation), a warning with `--fail-on-warn`, a syntax error, a file that cannot be read, or a `--security` finding |
 
-> Since v1.9.0, `gosqlx lint` exits 1 whenever any violation is found (error, warning, or info).
-> `--fail-on-warn` is therefore redundant for exit codes.
+> The exit code is the same whether the SQL comes from a file, an inline argument or stdin.
+> Info violations (L005, L006, L008, L010) never fail the run, with or without `--fail-on-warn`.
+> From v1.9.0 until this release, files exited 1 on any violation while stdin and inline SQL
+> did not; use `--fail-on-warn` to keep failing CI on warnings.
 >
-> SQL that does not tokenize or parse is reported as a syntax error and also exits 1; the style
+> SQL that does not tokenize or parse is reported as a syntax error and exits 1; the style
 > rules that need no parse tree still report their violations. With `--auto-fix` the exit code
-> reflects what is left after the fixes. An empty or comment-only file, and comment-only stdin,
-> has no violations and exits 0. `lint` reads `.gosqlx.yml` like the other commands: a broken file
-> is an error, and `validate.dialect` is the default dialect unless `--dialect` is given.
+> reflects what is left after the fixes. Input with no statements (empty, comments or only `;`)
+> exits 0 unless a whitespace rule fires (a line of spaces is L001, a warning). `lint` reads
+> `.gosqlx.yml` like the other commands: a broken file is an error, and `validate.dialect` is the
+> default dialect unless `--dialect` is given.
 
 ```bash
 echo 'SELEC 1' | gosqlx lint
@@ -895,10 +898,14 @@ Review the output of a migration before you run it.
 #### Syntax
 
 ```bash
-gosqlx transpile [SQL] [flags]
+gosqlx transpile [SQL|file] [flags]
 ```
 
-Pass the SQL as one argument or pipe it on stdin.
+Pass the SQL or a file path as one argument, or pipe it on stdin (no argument or `-`).
+An argument that names no file is SQL, even compact SQL with path characters such as
+`SELECT[a]FROM[t]`; when it does not transpile either, the error also reports the missing file.
+Input with no statements (empty, whitespace, comments or only `;`) prints nothing and exits 0
+from every source.
 
 #### Flags
 
@@ -952,7 +959,66 @@ gosqlx transpile --from pg --to mysql "SELECT @ x, |/ y FROM t"
 
 gosqlx transpile --from mysql --to oracle "SELECT a ^ b FROM t"
 # Error: transpile: rewrite: the bitwise XOR operator ^ has no equivalent in oracle
+
+gosqlx transpile --from clickhouse --to oracle "SELECT a % 3, a % b FROM t"
+# SELECT MOD(a, 3), MOD(a, NULLIF(b, 0)) FROM t
+
+gosqlx transpile --from pg --to sqlserver "SELECT MOD(a + 1, b), 2 * MOD(a, b) FROM t"
+# SELECT (a + 1) % b, 2 * (a % b) FROM t
+
+gosqlx transpile --from sqlite --to postgresql "SELECT a % 3 FROM t"
+# SELECT (a - a % 1) % 3 FROM t
+
+gosqlx transpile --from oracle --to sqlserver "SELECT MOD(a, b) FROM t"
+# SELECT CASE WHEN b = 0 THEN a ELSE a % NULLIF(b, 0) END FROM t
 ```
+
+Modulo is spelled `%` everywhere except Oracle and BigQuery, `MOD(x, n)`
+everywhere except SQL Server, and also `modulo(x, n)` in ClickHouse. The result
+has the sign of the dividend in every engine (`-7 % 3` is `-1`, `7 % -3` is
+`1`), so transpile changes the spelling:
+
+- `%` (and the MySQL, MariaDB and ClickHouse `MOD` operator) becomes
+  `MOD(x, n)` for Oracle and BigQuery.
+- The MySQL, MariaDB and ClickHouse `MOD` operator (`a MOD b`) becomes `a % b`
+  for the other targets.
+- `MOD(x, n)` becomes `x % n` for SQL Server, with parentheses that keep its
+  operands and its place in the expression.
+- ClickHouse `modulo(x, n)` becomes `x % n`, or `MOD(x, n)` for Oracle and
+  BigQuery.
+
+Three cases change the value, so transpile also rewrites the operands:
+
+- SQLite's `%` converts both operands to integers, truncating them
+  (`-7.5 % 2` is `-1.0` there, `-1.5` elsewhere), and gives an integer for
+  integer operands and a real otherwise (`7 % 4 / 2` is `1`, `7.5 % 2 / 2` is
+  `0.5`). From SQLite, each operand of `%` that is not an integer literal or
+  NULL is truncated in the target with a form that keeps its type:
+  `x - x % 1` for PostgreSQL, `TRUNCATE(x, 0)` for MySQL and MariaDB,
+  `ROUND(x, 0, 1)` for SQL Server, `TRUNC(x)` for Oracle, Snowflake and
+  Redshift, `toInt64(x)` for ClickHouse and `TRUNC(CAST(x AS NUMERIC))` for
+  BigQuery (whose `/`, like ClickHouse's, always returns a float). A string
+  operand (`'12abc' % 5`, which SQLite reads as `12 % 5`) is refused, and so
+  is a PostgreSQL operand that is not safe to write twice (a subquery, `CASE`
+  or a function such as `random()`). SQLite's `mod()` function keeps the
+  fraction and is not converted.
+- Oracle's `MOD(x, 0)` returns `x`, where the other engines return NULL or
+  fail. Sent to Oracle, a `%` or `MOD` divisor that is not a non-zero integer
+  literal is written `NULLIF(n, 0)`. Sent from Oracle, such a `MOD(x, n)`
+  becomes `CASE WHEN n = 0 THEN x ELSE MOD(x, NULLIF(n, 0)) END` (with
+  `x % NULLIF(n, 0)` for SQL Server). That writes `x` and `n` twice, so it is
+  refused when either is not safe to evaluate twice: a subquery, `CASE`
+  (including a nested guarded `MOD`), a window or aggregate call, or a function
+  other than `ABS`, `CEIL`, `COALESCE`, `FLOOR`, `MOD`, `NULLIF`, `NVL`,
+  `ROUND`, `SIGN` and `TRUNC`.
+- ClickHouse computes `%` of a Decimal by an integer on the scaled value
+  (`toDecimal64(7.5, 1) % 2` is `0.1`, not `1.5`). Transpile does not know the
+  column types, so a ClickHouse source with Decimal columns can give a
+  different result on the target; float and integer operands match.
+
+Otherwise a zero divisor keeps each engine's behaviour, as division does: NULL
+on MySQL, MariaDB and SQLite, an error on PostgreSQL, SQL Server, ClickHouse and
+BigQuery.
 
 #### What translates and what fails
 
@@ -993,10 +1059,11 @@ construct:
   (a lone `ENGINE = Memory` is kept for MySQL and MariaDB, which have the same
   in-memory engine).
 - Oracle `(+)`, `ROWNUM` (other than the row-limit form above), `CONNECT BY`,
-  `DECODE`, `NVL2`, `:name` bind variables, materialized view logs and
-  `ALTER ... COMPILE`.
+  `DECODE`, `NVL2`, materialized view logs and `ALTER ... COMPILE`.
 - Snowflake `COPY INTO` and `CREATE TASK`.
 - A derived table without an alias, for MySQL, MariaDB and SQL Server.
+- Bind parameters and engine variables that the target cannot bind the same
+  way (see [Bind parameters and engine variables](#bind-parameters-and-engine-variables)).
 - SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
   `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
   functions.
@@ -1012,9 +1079,41 @@ construct:
   uses only `%Y %y %m %d %e %H %h %i %s %S %M %W %a %b %p %j %T %w %%`, and
   PostgreSQL `STRING_AGG(x, 'sep')` without `ORDER BY` or `OVER`.
 - Procedural units kept as written (`CREATE PROCEDURE`, `FUNCTION`, `PACKAGE`,
-  `TRIGGER`, `TYPE`, Oracle `BEGIN`/`DECLARE` blocks, T-SQL `DECLARE`,
-  PostgreSQL `DO`) for a target of another dialect family (MySQL and MariaDB
-  are one family): their body is the source dialect's procedural code.
+  `TRIGGER`, `TYPE`, PostgreSQL `EVENT TRIGGER`, MySQL `EVENT`, external
+  functions and libraries, Oracle `BEGIN`/`DECLARE` blocks, T-SQL `DECLARE`,
+  BigQuery scripts, PostgreSQL `DO`) for a target of another procedural family,
+  BigQuery and Redshift included: their body is the source dialect's
+  procedural code. MySQL and MariaDB are one family, and so are PostgreSQL and
+  Redshift (PL/pgSQL); generic keeps the unit as written. Between PostgreSQL
+  and Redshift a unit is kept only when the target runs it. Redshift takes
+  `CREATE PROCEDURE ... LANGUAGE plpgsql`
+  ([CREATE PROCEDURE](https://docs.aws.amazon.com/redshift/latest/dg/r_CREATE_PROCEDURE.html))
+  and `CREATE FUNCTION ... AS $$...$$ LANGUAGE sql | plpythonu`
+  ([CREATE FUNCTION](https://docs.aws.amazon.com/redshift/latest/dg/r_CREATE_FUNCTION.html)),
+  and has no `DO`, `CREATE TRIGGER`, `CREATE EVENT TRIGGER` or `CREATE TYPE`
+  ([SQL commands](https://docs.aws.amazon.com/redshift/latest/dg/c_SQL_commands.html),
+  [unsupported PostgreSQL features](https://docs.aws.amazon.com/redshift/latest/dg/c_unsupported-postgresql-features.html)),
+  so a PL/pgSQL, plpython3u or C function and those statements are an error
+  for Redshift. PostgreSQL has no `plpythonu` (removed in PostgreSQL 15),
+  Lambda UDFs (`CREATE EXTERNAL FUNCTION`) or `CREATE LIBRARY`, so those
+  Redshift units are an error for PostgreSQL. `CALL` is kept both ways.
+  A PostgreSQL function or procedure kept for Redshift must also follow the
+  Redshift grammar of the command: a SQL function takes argument data types
+  only (no names), every function needs `VOLATILE`, `STABLE` or `IMMUTABLE`
+  (none is added, since it decides how Redshift caches calls), returns one
+  data type (no `SETOF` or `TABLE`), and a SQL function body is one `SELECT`
+  without `FROM`, `INTO`, `WHERE`, `GROUP BY`, `ORDER BY` or `LIMIT`; a
+  procedure takes `IN`, `OUT` or `INOUT` arguments (no `VARIADIC`), no
+  argument defaults, at most 32 input and 32 output arguments, and
+  `SET parameter TO value` (no `FROM CURRENT`). Other PostgreSQL clauses
+  (`STRICT`, `SECURITY DEFINER` on a function, `PARALLEL`, `COST`,
+  `TRANSFORM`, ...) are an error too, and the message names the reason.
+- SQL-level prepared statements for a target that writes them differently:
+  MySQL and MariaDB `PREPARE s FROM '...'`, `EXECUTE s USING @v` and
+  `DEALLOCATE PREPARE s`; PostgreSQL and Redshift `PREPARE s AS ...`,
+  `EXECUTE s (values)` and `DEALLOCATE s`. `EXECUTE s` and
+  `DEALLOCATE PREPARE s` are kept between the two families; other targets
+  have no such commands.
 - For Oracle: `SELECT ... INTO new_table` (use `CREATE TABLE ... AS SELECT`)
   and a bare `OFFSET n` without `ROWS` or a limit (Oracle requires
   `OFFSET n ROWS`).
@@ -1039,7 +1138,110 @@ alone):
   tree cannot pin down (`LAG`/`LEAD` on ClickHouse, division of columns,
   collation); see
   [Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate).
-- Placeholder styles other than Oracle `:name` (`$1`, `?`, `@p`) are copied.
+- Generic as the source or the target copies parameters as written: the
+  generic dialect does not say how a driver binds them. `?` parameters still
+  keep their source order, so MySQL, MariaDB and SQLite `LIMIT ?, ?` stays
+  `LIMIT ?, ?` for generic.
+- Text inside a string literal is not examined, such as the statement text of
+  MySQL `PREPARE s FROM '...'` kept for MariaDB or generic.
+
+#### Bind parameters and engine variables
+
+The same spelling binds differently across engines: `?` is the next
+parameter in MySQL, SQLite, BigQuery and Snowflake; `$1` is parameter 1 in PostgreSQL
+but a named parameter in SQLite (numbered by first use) and a staged-file
+column in Snowflake; `@v` is a session variable in MySQL, a declared variable
+in SQL Server, a named parameter in SQLite and BigQuery, and the
+absolute-value operator applied to `v` in PostgreSQL. `transpile` numbers the
+parameters of each statement in source order and writes each one in the form
+the target binds the same way, or fails with an error at the parameter
+(exit code 1). Same-dialect runs and a generic source keep the parameters
+as written.
+
+| Source form | PostgreSQL, Redshift | MySQL, MariaDB | SQLite | Oracle | BigQuery | Snowflake |
+|---|---|---|---|---|---|---|
+| `?` (SQLite, MySQL, MariaDB, BigQuery, Snowflake) | `$1..$n` | `?` | `?` | `:1..:n` | `?` | `?` |
+| SQLite `?NNN` | `$NNN` | `?` | kept | `:NNN` | `?` | `?`, or `:NNN` when the order changes |
+| PostgreSQL / Redshift `$n`, Snowflake `:N` | `$n` | `?` | `?`, or `?n` when the order changes | `:n` | `?` | `?`, or `:n` when the order changes |
+| SQLite `$1..$n` | kept when first used in the order 1..n | error | kept | `:1..:n` when first used in the order 1..n, each once | error | `?` or `:n`, when first used in the order 1..n |
+| SQLite `:name`, `$name`, `@name` | error | error | kept | `:name` | `@name` | error |
+| Oracle `:1..:n`, each once, in order | `$1..$n` | `?` | `:n` | kept | `?` | `?` |
+| Oracle `:name`, other `:n` | error | error | `:name`, `:n` | kept | `@name` (names only) | error |
+| BigQuery `@name` | error | error | `@name` | `:name` | kept | error |
+
+Snowflake binds `?` (qmark) and `:N` (numeric binding: parameter N, which may
+be used more than once) on the server, in its connectors and SQL API
+([Python connector, binding data](https://docs.snowflake.com/en/developer-guide/python-connector/python-connector-example#qmark-or-numeric-binding),
+[SQL API bind variables](https://docs.snowflake.com/en/developer-guide/sql-api/submitting-requests#using-bind-variables-in-a-statement)).
+The Snowflake dialect reads `?` and `:N` (colon and digits together) where an
+operand starts, including after `FROM`, `FOR`, `IN`, `ESCAPE`,
+`FETCH FIRST`/`NEXT` and `TRIM(BOTH`/`LEADING`/`TRAILING`; after an operand
+`?` stays an operator and `:` a path (`v:a`), so `first ? 'a'` still applies
+`?` to a column named `first`. A Snowflake statement that mixes `?` and `:N`
+is an error, and so is `:N` with a leading zero (`:01`) for other targets:
+Snowflake documents `:1..:n` only.
+
+- Oracle binds `:1` by name or by position depending on the driver
+  (`EXECUTE IMMEDIATE ... USING` binds by position, so `:1 OR :1` takes two
+  values). The two agree only when the k-th bind variable is `:k` and each is
+  used once, so only that form is carried to the targets that bind by
+  position (PostgreSQL, Redshift, MySQL, MariaDB, BigQuery, Snowflake); a
+  repeated, out-of-order or zero-padded `:n` (`:2, :1`, `:1 OR :1`, `:01`)
+  is an error for them.
+- Targets that bind by position (`?` and Oracle `:n`) need every parameter
+  used once, in increasing order, in the output as well: PostgreSQL
+  `a = $2 AND b = $1` or `LIMIT $1 OFFSET $2` for Oracle (which writes
+  `OFFSET .. FETCH`) is an error. The same holds for SQLite `$1..$n` (and
+  `:1..:n`) sent to Oracle: `a = $1 OR b = $1` is an error. SQLite writes
+  `?n` and Snowflake `:n` instead, which bind by number. Every number from 1
+  to n must be used. `$0`, `?0` and Snowflake `:0` are an error for every
+  other target, generic included ("PostgreSQL parameters start at $1").
+- A statement that mixes positional and named parameters is an error.
+- Oracle and BigQuery fold name case, so SQLite `:a` and `:A` (or `:a` and
+  `$a`, two parameters in SQLite) in one statement are an error. Oracle
+  rejects a reserved word (ORA-01745, such as `:from`; the list was checked
+  against Oracle 23ai), a name that does not start with a letter (`:_x`), a
+  symbol in the name (`:a€`, ORA-00911) and a name longer than 128 bytes
+  (ORA-00972), so these are errors. Letters and digits of any script are
+  accepted (`:größe`, `:日本`). BigQuery needs a letter or `_` first.
+- Oracle `:name` is carried as a name (`:name`, `@name`) on the contract that
+  the caller binds Oracle statements by name. A name used more than once is
+  one parameter only when bound by name: bound by position, Oracle counts
+  each occurrence of a SQL statement's bind variables. Positional targets
+  (PostgreSQL, MySQL, Snowflake) refuse Oracle `:name`, so the contract only
+  matters for SQLite and BigQuery.
+- The SQLite dialect reads a parameter as SQLite does: `:1a`, `$1a` and `@1`
+  are one parameter, and so are the Tcl-style `$a::b`, `$::a` and `$a(1)`
+  (SQLite has no `::` cast, so `$a::b` is not a cast there).
+- SQL Server (named `@p` parameters its caller declares) and ClickHouse (typed
+  `{name:Type}`) bind none of these forms: every parameter is an error for
+  them.
+- Engine variables carry only within MySQL and MariaDB: MySQL and MariaDB
+  `@v` and `@@v`, SQL Server `@v` and `@@ROWCOUNT`, BigQuery `@@v`, Snowflake
+  `$v`, staged-file column `$1` and `@stage`, and ClickHouse `{v:UInt8}` are
+  an error for every other target.
+- A parameter in a part of the statement the transpiler copies as text
+  (`XMLTABLE`) is an error, because it cannot be rewritten. Text inside string
+  literals is not examined.
+- Placeholders inside a procedure, function, trigger or block that is kept as
+  written (Oracle `:NEW.col`, a SQL Server procedure's `@p`) belong to its
+  procedural language: the unit as a whole follows the procedural-body rule
+  above (an error for every target of another procedural family, kept for
+  generic).
+
+```bash
+gosqlx transpile --from sqlite --to postgres "SELECT * FROM t WHERE a = ? AND b = ?"
+# SELECT * FROM t WHERE a = $1 AND b = $2
+
+gosqlx transpile --from mysql --to postgres "SELECT id FROM t ORDER BY id LIMIT ?, ?"
+# SELECT id FROM t ORDER BY id LIMIT $2 OFFSET $1
+
+gosqlx transpile --from postgres --to snowflake "SELECT * FROM t WHERE a = \$2 OR b = \$1"
+# SELECT * FROM t WHERE a = :2 OR b = :1
+
+gosqlx transpile --from mysql --to postgres "SELECT @v - 1"
+# Error: transpile: rewrite: MySQL user variable @v has no equivalent in postgresql (line 1, column 8); engine variables do not carry across engines; pass the value as a parameter
+```
 
 A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
 the target dialect are the same, because writing it back as a delimited name

@@ -483,10 +483,20 @@ type LintViolationJSON struct {
 }
 
 // LintResult is the JSON result of gosqlx_lint.
+//
+// ErrorCount, WarningCount and InfoCount count Violations by severity.
+// ParseError is set when the SQL does not tokenize or parse. Passed is the
+// verdict of `gosqlx lint` (linter.FileResult.Fails): false for a parse error
+// or an error-severity violation; warnings and info do not fail.
 type LintResult struct {
 	Success        bool                `json:"success"`
 	ViolationCount int                 `json:"violation_count"`
 	Violations     []LintViolationJSON `json:"violations"`
+	ErrorCount     int                 `json:"error_count"`
+	WarningCount   int                 `json:"warning_count"`
+	InfoCount      int                 `json:"info_count"`
+	Passed         bool                `json:"passed"`
+	ParseError     string              `json:"parse_error,omitempty"`
 	Error          string              `json:"error,omitempty"`
 	ErrorCode      string              `json:"error_code,omitempty"`
 }
@@ -613,11 +623,20 @@ func lintResultFrom(fileResult linter.FileResult) LintResult {
 			CanAutoFix: v.CanAutoFix,
 		})
 	}
-	return LintResult{
+	counts := linter.CountSeverities(fileResult.Violations)
+	res := LintResult{
 		Success:        true,
 		ViolationCount: len(violations),
 		Violations:     violations,
+		ErrorCount:     counts.Errors,
+		WarningCount:   counts.Warnings,
+		InfoCount:      counts.Infos,
+		Passed:         !fileResult.Fails(false),
 	}
+	if synErr := fileResult.SyntaxError(); synErr != nil {
+		res.ParseError = synErr.Error()
+	}
+	return res
 }
 
 // gosqlx_lint lints a SQL string with the rule set of the `gosqlx lint` CLI
@@ -629,12 +648,15 @@ func lintResultFrom(fileResult linter.FileResult) LintResult {
 //     "dialect" (a name from gosqlx_dialects) and "max_line_length" (positive
 //     integer, default 100). Unknown fields are rejected.
 //
-// The result is {"success": true, "violation_count": N, "violations": [...]}
+// The result is {"success": true, "violation_count": N, "violations": [...],
+// "error_count": E, "warning_count": W, "info_count": I, "passed": bool}
 // where each violation has rule, rule_name, severity, message, line, column,
 // suggestion and can_auto_fix. Invalid options return {"success": false,
 // "error": ..., "error_code": "INVALID_OPTIONS"}; an unknown dialect uses
 // error_code "E4002". SQL that does not parse is still linted: the text and
-// token rules run and no error is reported.
+// token rules run, "parse_error" holds the tokenizer or parser error and
+// "passed" is false. "passed" follows the `gosqlx lint` exit code: false for a
+// parse error or an error-severity violation; warnings and info do not fail.
 //
 // Returns a C string with the JSON result. The caller must free the returned
 // pointer with gosqlx_free.
@@ -714,7 +736,7 @@ func gosqlx_security_scan(sql *C.char) (result *C.char) {
 // TranspileResult is the JSON result of gosqlx_transpile.
 type TranspileResult struct {
 	Success   bool   `json:"success"`
-	SQL       string `json:"sql,omitempty"`
+	SQL       string `json:"sql"`
 	Error     string `json:"error,omitempty"`
 	ErrorCode string `json:"error_code,omitempty"`
 }
@@ -755,7 +777,9 @@ func transpileFor(sql, from, to string) TranspileResult {
 //   - to: the target dialect (a name from gosqlx_dialects; required).
 //
 // The result is {"success": true, "sql": "..."} or {"success": false,
-// "error": ...}; a missing or unknown dialect sets "error_code": "E4002".
+// "sql": "", "error": ...}; a missing or unknown dialect sets "error_code":
+// "E4002". Input with no statements (empty, whitespace, comments or only ";")
+// gives {"success": true, "sql": ""}, as gosqlx.Transpile does.
 //
 // Returns a C string with the JSON result. The caller must free the returned
 // pointer with gosqlx_free.

@@ -310,8 +310,17 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		sb.WriteString(" ")
 		sb.WriteString(f.exprListSQL(lb.Exprs))
 	}
-	comma := selectExtras(s).LimitComma && s.HasLimit() && s.HasOffset()
-	offsetFirst := selectExtras(s).OffsetFirst && s.HasLimit() && s.HasOffset() && !comma
+	// The order written wins: MySQL LIMIT offset, count (LimitComma) and
+	// PostgreSQL OFFSET m LIMIT n (OffsetFirst) are kept as written. Without
+	// either, two bind parameters written offset first are kept in that
+	// order for the dialects with LIMIT offset, count (limitCommaOperands),
+	// since parameters are bound in text order.
+	both := s.HasLimit() && s.HasOffset()
+	comma := selectExtras(s).LimitComma && both
+	offsetFirst := selectExtras(s).OffsetFirst && both && !comma
+	if !comma && !offsetFirst {
+		_, _, comma = limitCommaOperands(s, f.opts.Dialect)
+	}
 	if offsetFirst {
 		// PostgreSQL OFFSET m LIMIT n, in the order written.
 		writeOffsetClause(sb, s, f)
@@ -353,6 +362,34 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(x.Procedure))
 	}
+}
+
+// limitCommaOperands returns the OFFSET and LIMIT values of a statement that
+// must be written LIMIT offset, count: both are placeholders, the offset
+// came first in the source (MySQL, MariaDB and SQLite LIMIT ?, ?), and the
+// dialect accepts the comma form or, like generic, keeps parameters as
+// written. Placeholders bind in text order, so writing
+// LIMIT count OFFSET offset would bind them the other way round.
+func limitCommaOperands(s *ast.SelectStatement, dialect string) (offset, count ast.Expression, ok bool) {
+	switch dialect {
+	case "mysql", "mariadb", "sqlite", "generic":
+	default:
+		return nil, nil, false
+	}
+	x := s.Extras
+	if x == nil || s.Limit != nil || s.Offset != nil || x.LimitWithTies || x.OffsetRows || s.Fetch != nil {
+		return nil, nil, false
+	}
+	o, ok1 := x.OffsetExpr.(*ast.LiteralValue)
+	c, ok2 := x.LimitExpr.(*ast.LiteralValue)
+	if !ok1 || !ok2 || o == nil || c == nil || o.Type != "placeholder" || c.Type != "placeholder" {
+		return nil, nil, false
+	}
+	op, cp := o.SourcePos(), c.SourcePos()
+	if op.Line == 0 || cp.Line == 0 || cp.Line < op.Line || (cp.Line == op.Line && cp.Column <= op.Column) {
+		return nil, nil, false
+	}
+	return o, c, true
 }
 
 // forOutputSQL renders " FOR JSON|XML|BROWSE ..." (with a leading space), or

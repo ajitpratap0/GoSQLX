@@ -47,6 +47,7 @@ func contractSample() any {
 				Rule: "L016", RuleName: "Select Star", Severity: "warning", Message: "message",
 				Line: 1, Column: 1, Suggestion: "suggestion",
 			}},
+			WarningCount: 1,
 		},
 		Analyze: AnalyzeResponse{
 			ParseError:     "parse error",

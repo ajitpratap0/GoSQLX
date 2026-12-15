@@ -153,13 +153,14 @@ func TestCLI_BlankInlineArgumentIsEmptyInput(t *testing.T) {
 			t.Errorf("optimize %q: err=%v, want no SQL statements found", sql, res.err)
 		}
 	}
-	// transpile needs a statement too: empty input is an error, inline or stdin.
+	// transpile of empty input prints nothing and succeeds, inline or stdin
+	// (TestTranspileSameForEveryInputMode covers files too).
 	for _, src := range []struct {
 		stdin *string
 		args  []string
 	}{{new(""), []string{"transpile"}}, {new("  "), []string{"transpile"}}, {nil, []string{"transpile", ""}}, {nil, []string{"transpile", "  "}}} {
-		if res := runCLI(t, src.stdin, src.args...); res.err == nil {
-			t.Errorf("%v of blank input succeeded; transpile needs a statement", src.args)
+		if res := runCLI(t, src.stdin, src.args...); res.err != nil || res.stdout != "" {
+			t.Errorf("%v of blank input = %q, %v; want no output and success", src.args, res.stdout, res.err)
 		}
 	}
 }

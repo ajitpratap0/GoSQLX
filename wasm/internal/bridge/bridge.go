@@ -35,6 +35,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/advisor"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/security"
@@ -122,7 +123,8 @@ func transpileDialect(role, name string) (sqlkeywords.SQLDialect, error) {
 
 // Transpile rewrites sql from one playground dialect to another with
 // gosqlx.Transpile. SQL that does not parse in the source dialect, or that
-// uses a construct the target cannot express, yields an error.
+// uses a construct the target cannot express, yields an error. Input with no
+// statements yields an empty result.
 func Transpile(sql, from, to string) TextResponse {
 	src, err := transpileDialect("source", from)
 	if err != nil {
@@ -155,11 +157,22 @@ type LintViolation struct {
 // reported alongside it, but the SQL must never be presented as clean.
 // SQL with no statements has no ParseError, matching gosqlx.Lint. Tokenizer
 // failures use gosqlx's tokenize-error text for every dialect.
+//
+// ErrorCount, WarningCount and InfoCount count Violations by severity, and
+// Passed applies the `gosqlx lint` pass/fail rule (linter.SeverityCounts.Fails)
+// to them: false for a ParseError, an Error or an error-severity violation;
+// warnings and info do not fail. The playground runs L001-L030, not the CLI's
+// L001-L010, so an error-severity rule such as L011 (DELETE without WHERE)
+// fails here while `gosqlx lint` passes the same SQL.
 type LintResponse struct {
 	ParseError     string          `json:"parse_error,omitempty"`
 	ParseErrorSpan *ErrorSpan      `json:"parse_error_span,omitempty"`
 	Error          string          `json:"error,omitempty"`
 	Violations     []LintViolation `json:"violations"`
+	ErrorCount     int             `json:"error_count"`
+	WarningCount   int             `json:"warning_count"`
+	InfoCount      int             `json:"info_count"`
+	Passed         bool            `json:"passed"`
 }
 
 // Lint runs the full built-in rule set that gosqlx.Lint ships (L001-L030)
@@ -181,6 +194,7 @@ func Lint(sql, dialect string) LintResponse {
 		// consistent with Validate.
 		err = nil
 		if result == nil {
+			resp.Passed = true
 			return resp
 		}
 	}
@@ -204,6 +218,9 @@ func Lint(sql, dialect string) LintResponse {
 			Suggestion: v.Suggestion,
 		})
 	}
+	counts := linter.CountSeverities(result.Violations)
+	resp.ErrorCount, resp.WarningCount, resp.InfoCount = counts.Errors, counts.Warnings, counts.Infos
+	resp.Passed = resp.ParseError == "" && !counts.Fails(false)
 	return resp
 }
 

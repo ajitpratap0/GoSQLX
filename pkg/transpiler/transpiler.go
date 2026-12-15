@@ -67,6 +67,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -90,6 +91,9 @@ type RewriteRule func(stmt ast.Statement) error
 // object constants) are rewritten for the target or return an error; see
 // retargetOperators.
 //
+// Input with no statements (empty, whitespace-only, comment-only or only
+// ";") returns "" and no error.
+//
 // Dialect names are resolved with keywords.ResolveDialect (any casing, plus
 // the pg/mssql/... aliases); an unknown name is an error.
 func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
@@ -112,6 +116,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// MySQL-only SQL that the target would reject, so it is not rewritten.
 	tree, err := parser.ParseWithDialectKeepingExecutableComments(sql, from)
 	if err != nil {
+		// Input with no statements (empty, whitespace, comments or only ";")
+		// has nothing to transpile: empty output, as gosqlx.Format and
+		// gosqlx.Validate treat it. Checked only after a failed parse, so
+		// valid input pays nothing.
+		if emptyinput.HoldsNoStatements(sql, from) {
+			return "", nil
+		}
 		return "", fmt.Errorf("parse: %w", err)
 	}
 	// The tree is pooled on return: rewrite rules must not retain node
@@ -220,7 +231,8 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// ILIKE operators grows deeper than the source and can reach the 512
 		// nesting guard; see rewritesILike.
 		// src.forms flags the engine-specific expression forms (hasEngineFormWord).
-		if !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) {
+		if !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
+			retargetsModulo(sql, src, from, to) {
 			if err := retargetOperators(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
@@ -303,8 +315,11 @@ func refusal(err error, to keywords.SQLDialect) error {
 }
 
 // sourceFeatures records possible source constructs; ops indicates an operator,
-// literal or nesting that ast.RetargetOperators rewrites or refuses.
-type sourceFeatures struct{ pipe, quote, nonASCII, typeDelim, ops, forms bool }
+// literal or nesting that ast.RetargetOperators rewrites or refuses. percent
+// marks a '%' byte: the modulo operator, which ast.RetargetOperators rewrites
+// only for Oracle and BigQuery targets (MOD), so other targets skip the walk
+// for the LIKE patterns that '%' mostly comes from.
+type sourceFeatures struct{ pipe, quote, nonASCII, typeDelim, ops, forms, percent bool }
 
 const (
 	srcPipe uint8 = 1 << iota
@@ -315,6 +330,7 @@ const (
 	// srcPair marks bytes that set srcOps only when the next byte completes a
 	// retargetable two-byte spelling (<<, <-, >>, ->, =>, :=).
 	srcPair
+	srcPercent
 )
 
 // srcClass maps every byte to its scanSource flags, so the hot loop is one
@@ -325,6 +341,7 @@ var srcClass = func() (t [256]uint8) {
 	t['$'] = srcQuote | srcOps
 	t['"'] = srcQuote | srcTypeDelim
 	t['`'] = srcTypeDelim
+	t['%'] = srcPercent
 	t['['] = srcTypeDelim
 	for _, c := range []byte("^&#~@?!{") {
 		t[c] = srcOps
@@ -375,6 +392,7 @@ func scanSource(sql string) sourceFeatures {
 		typeDelim: acc&srcTypeDelim != 0,
 		ops:       acc&srcOps != 0,
 		forms:     hasEngineFormWord(sql),
+		percent:   acc&srcPercent != 0,
 	}
 }
 
@@ -385,6 +403,45 @@ func rewritesILike(to keywords.SQLDialect) bool {
 	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLServer,
 		keywords.DialectOracle, keywords.DialectSQLite:
 		return true
+	}
+	return false
+}
+
+// retargetsModulo reports whether sql may hold a modulo operator or call that
+// ast.RetargetOperators rewrites for the pair: '%' or the MOD operator become
+// MOD(x, n) for Oracle and BigQuery, which have no '%'; the MOD operator
+// becomes '%' outside MySQL, MariaDB and ClickHouse; MOD(x, n) becomes x % n
+// for SQL Server and takes a NULLIF divisor for Oracle; ClickHouse
+// modulo(x, n) becomes the target's modulo; SQLite '%' operands get its
+// integer conversion; Oracle MOD(x, n) keeps MOD(x, 0) = x.
+func retargetsModulo(sql string, src sourceFeatures, from, to keywords.SQLDialect) bool {
+	if from == to {
+		return false
+	}
+	if from == keywords.DialectSQLite && src.percent {
+		return true
+	}
+	switch to {
+	case keywords.DialectOracle, keywords.DialectBigQuery:
+		return src.percent || containsMOD(sql)
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectClickHouse:
+		// These have the MOD operator and function; only ClickHouse modulo()
+		// and Oracle MOD() change.
+		return (from == keywords.DialectClickHouse || from == keywords.DialectOracle) && containsMOD(sql)
+	}
+	// MOD(x, n) for SQL Server, the MOD operator, ClickHouse modulo() and
+	// Oracle MOD() for every other target.
+	return containsMOD(sql)
+}
+
+// containsMOD reports whether sql contains the letters MOD in any case, a
+// superset test for the MySQL, MariaDB and ClickHouse MOD operator and the
+// MOD and modulo functions.
+func containsMOD(sql string) bool {
+	for i := 0; i+3 <= len(sql); i++ {
+		if sql[i]|0x20 == 'm' && sql[i+1]|0x20 == 'o' && sql[i+2]|0x20 == 'd' {
+			return true
+		}
 	}
 	return false
 }

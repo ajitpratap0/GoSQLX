@@ -617,9 +617,6 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 		return nil, goerrors.IncompleteStatementError(p.noStatementLocation(), "")
 	}
 
-	if result.Unterminated != nil {
-		result.Unterminated = append(result.Unterminated, make([]bool, len(result.Statements)-len(result.Unterminated))...)
-	}
 	if result.ExecuteSlash != nil {
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
@@ -676,16 +673,9 @@ func (p *Parser) parseScriptItem(result *ast.AST) error {
 }
 
 // markUnterminated marks the last statement of result as not followed by
-// ";" (ast.AST.Unterminated), allocating the slice on first use.
+// ";" (ast.AST.Unterminated).
 func markUnterminated(result *ast.AST) {
-	n := len(result.Statements)
-	if n == 0 {
-		return
-	}
-	if len(result.Unterminated) < n {
-		result.Unterminated = append(result.Unterminated, make([]bool, n-len(result.Unterminated))...)
-	}
-	result.Unterminated[n-1] = true
+	result.Unterminated.Mark(len(result.Statements) - 1)
 }
 
 // requiresTerminator reports whether stmt is written with ";" even when the
@@ -901,9 +891,6 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 		return nil, goerrors.IncompleteStatementError(p.currentLocation(), "")
 	}
 
-	if result.Unterminated != nil {
-		result.Unterminated = append(result.Unterminated, make([]bool, len(result.Statements)-len(result.Unterminated))...)
-	}
 	if result.ExecuteSlash != nil {
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)

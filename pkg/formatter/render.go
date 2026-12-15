@@ -167,7 +167,7 @@ func formatAST(a *ast.AST, opts ast.FormatOptions) string {
 		sep = "\n"
 	}
 	var result string
-	if !hasBatch && a.Unterminated == nil {
+	if !hasBatch && !a.Unterminated.Any() {
 		result = strings.Join(parts, sep)
 	} else {
 		var joined strings.Builder

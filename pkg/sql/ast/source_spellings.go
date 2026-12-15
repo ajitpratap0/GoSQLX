@@ -43,10 +43,10 @@ func sourceSpelling(n Node, clear bool) bool {
 	}
 	switch x := n.(type) {
 	case *AST:
-		if x != nil && x.Unterminated != nil {
+		if x != nil && x.Unterminated.Any() {
 			found = true
 			if clear {
-				x.Unterminated = nil
+				x.Unterminated = StatementMarks{}
 			}
 		}
 	case *CastExpression:
@@ -133,7 +133,11 @@ func sourceSpelling(n Node, clear bool) bool {
 		if x != nil && x.extras != nil && x.extras.Pieces != nil {
 			found = true
 			if clear {
-				x.extras.Pieces = nil
+				// Copy on write: a tree copied for rendering shares the
+				// unexported extras with the tree it was copied from.
+				e := *x.extras
+				e.Pieces = nil
+				x.extras = &e
 			}
 		}
 	case *TypedLiteral:
@@ -209,17 +213,17 @@ func sourceSpelling(n Node, clear bool) bool {
 			}
 		}
 	case *BlockStatement:
-		if x != nil && x.Unterminated != nil {
+		if x != nil && x.Unterminated.Any() {
 			found = true
 			if clear {
-				x.Unterminated = nil
+				x.Unterminated = StatementMarks{}
 			}
 		}
 	case *TryCatchStatement:
-		if x != nil && (x.TryUnterminated != nil || x.CatchUnterminated != nil) {
+		if x != nil && (x.TryUnterminated.Any() || x.CatchUnterminated.Any()) {
 			found = true
 			if clear {
-				x.TryUnterminated, x.CatchUnterminated = nil, nil
+				x.TryUnterminated, x.CatchUnterminated = StatementMarks{}, StatementMarks{}
 			}
 		}
 	}

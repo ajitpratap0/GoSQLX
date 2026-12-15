@@ -18,8 +18,8 @@ import (
 // opener is the index of the BEGIN that opens the body.
 //
 // open marks the body statements that no ';' follows in the source (see
-// ast.BlockStatement.Unterminated); it is nil when every one has its ';'.
-func (p *Parser) parseTSQLBody(terminator string, opener int) (body []ast.Statement, open []bool, err error) {
+// ast.BlockStatement.Unterminated); it is empty when every one has its ';'.
+func (p *Parser) parseTSQLBody(terminator string, opener int) (body []ast.Statement, open ast.StatementMarks, err error) {
 	closeAt := p.tsqlBodyClose(p.currentPos, opener)
 	restore := p.limitTokenView(closeAt)
 	body, open, err = p.parseTSQLBodyStatements(terminator, closeAt)
@@ -27,13 +27,10 @@ func (p *Parser) parseTSQLBody(terminator string, opener int) (body []ast.Statem
 	return body, open, err
 }
 
-func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.Statement, []bool, error) {
+func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.Statement, ast.StatementMarks, error) {
 	var body []ast.Statement
-	var open []bool
-	done := func() ([]ast.Statement, []bool, error) {
-		if open != nil {
-			open = append(open, make([]bool, len(body)-len(open))...)
-		}
+	var open ast.StatementMarks
+	done := func() ([]ast.Statement, ast.StatementMarks, error) {
 		return body, open, nil
 	}
 	for {
@@ -49,11 +46,11 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 		}
 		if p.isType(models.TokenTypeEOF) {
 			ast.ReleaseStatements(body)
-			return nil, nil, p.unbalancedError(p.expectedError(terminator))
+			return nil, ast.StatementMarks{}, p.unbalancedError(p.expectedError(terminator))
 		}
 		if _, ok := p.batchSeparatorEnd(p.currentPos); ok {
 			ast.ReleaseStatements(body)
-			return nil, nil, p.unbalancedError(p.expectedError(terminator))
+			return nil, ast.StatementMarks{}, p.unbalancedError(p.expectedError(terminator))
 		}
 
 		start, pos := p.currentPos, p.currentLocation()
@@ -66,7 +63,7 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 			}
 			if p.tsqlHardError(err) {
 				ast.ReleaseStatements(body)
-				return nil, nil, err
+				return nil, ast.StatementMarks{}, err
 			}
 			p.restoreState(saved)
 			end := p.tsqlLeafEnd(start)
@@ -78,8 +75,7 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 		body = append(body, p.tsqlBodyLabel(start, stmt))
 		if !p.isType(models.TokenTypeSemicolon) && !p.requiresTerminator(stmt) {
 			// No ';' in the source: SQL() writes none either.
-			open = append(open, make([]bool, len(body)-len(open))...)
-			open[len(body)-1] = true
+			open.Mark(len(body) - 1)
 		}
 	}
 }

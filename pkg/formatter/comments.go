@@ -73,12 +73,11 @@ type CommentLayout struct {
 	// statement when it is marked and its text does not end with one. nil or
 	// a different length than the statements disables it.
 	Terminated []bool
-	// Unterminated marks, per rendered statement, the statements the source
-	// did not end with ";" although another statement follows
-	// (ast.AST.Unterminated). Terminator is not written after them, so the
-	// output keeps the source's statement separators. nil or a different
-	// length than the statements disables it.
-	Unterminated []bool
+	// Unterminated marks, by index of the rendered statement, the
+	// statements the source did not end with ";" although another statement
+	// follows (ast.AST.Unterminated). Terminator is not written after them,
+	// so the output keeps the source's statement separators.
+	Unterminated ast.StatementMarks
 }
 
 // JoinWithComments joins already-rendered statements and puts the comments of
@@ -378,7 +377,7 @@ func lastComment(c []string) string {
 
 // unterminated reports whether layout.Unterminated marks statement i of n.
 func (layout CommentLayout) unterminated(i, n int) bool {
-	return len(layout.Unterminated) == n && i >= 0 && i < n && layout.Unterminated[i]
+	return i < n && layout.Unterminated.Has(i)
 }
 
 // terminated reports whether layout.Terminated marks statement i of n.

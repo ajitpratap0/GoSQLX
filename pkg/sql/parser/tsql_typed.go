@@ -56,7 +56,7 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 	}
 	saved := p.snapshotState()
 	var first, second []ast.Statement
-	var firstOpen, secondOpen []bool
+	var firstOpen, secondOpen ast.StatementMarks
 	fallback := func() (ast.Statement, bool, error) {
 		ast.ReleaseStatements(first)
 		ast.ReleaseStatements(second)

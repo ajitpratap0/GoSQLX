@@ -207,14 +207,14 @@ type AST struct {
 	// ExecuteSlashPositions holds the source positions of marked execute lines,
 	// parallel to ExecuteSlash and nil for scripts without execute commands.
 	ExecuteSlashPositions []models.Location
-	// Unterminated marks the statements that the source did not end with
-	// ";" although another statement follows (T-SQL and other scripts that
-	// separate statements by their first keyword). It is parallel to
-	// Statements when present and nil when every statement but the last
-	// ends with ";". Formatters write no ";" after a marked statement, so
-	// the output keeps the source's statement separators. A SQL Server
-	// MERGE is never marked: SQL Server requires its ";".
-	Unterminated []bool
+	// Unterminated marks the indexes of the statements that the source did
+	// not end with ";" although another statement follows (T-SQL and other
+	// scripts that separate statements by their first keyword). It is empty
+	// when every statement but the last ends with ";". Formatters write no
+	// ";" after a marked statement, so the output keeps the source's
+	// statement separators. A SQL Server MERGE is never marked: SQL Server
+	// requires its ";".
+	Unterminated StatementMarks
 
 	// noPooledDraws is set by the parser (through internal/astrelease) when it
 	// built this tree and drew no node from the ast pools. ReleaseAST then
@@ -252,7 +252,7 @@ func (a *AST) LostNameDelimiter() (models.Location, bool) {
 
 // IsUnterminated reports whether Unterminated marks statement i.
 func (a *AST) IsUnterminated(i int) bool {
-	return a != nil && len(a.Unterminated) == len(a.Statements) && i >= 0 && i < len(a.Unterminated) && a.Unterminated[i]
+	return a != nil && i < len(a.Statements) && a.Unterminated.Has(i)
 }
 
 // UnicodeIdentifierSpelling pairs a decoded name with its source spelling.

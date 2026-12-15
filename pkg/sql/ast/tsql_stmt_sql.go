@@ -55,14 +55,14 @@ func isTSQLLabel(stmt Statement) bool {
 // writeTSQLBody writes the statements of a block body. open marks the
 // statements the source did not end with ';' (BlockStatement.Unterminated):
 // their ';' is left out.
-func writeTSQLBody(buf *bytes.Buffer, body []Statement, open []bool) {
+func writeTSQLBody(buf *bytes.Buffer, body []Statement, open *StatementMarks) {
 	for i, stmt := range body {
 		buf.WriteByte(' ')
 		if !writeTSQLNested(buf, stmt) {
 			buf.Truncate(buf.Len() - 1)
 			continue
 		}
-		if len(open) == len(body) && open[i] && buf.Len() > 0 && buf.Bytes()[buf.Len()-1] == ';' {
+		if open.Has(i) && buf.Len() > 0 && buf.Bytes()[buf.Len()-1] == ';' {
 			buf.Truncate(buf.Len() - 1)
 		}
 	}
@@ -101,7 +101,7 @@ func (s *BlockStatement) SQL() string {
 	buf := getBuf()
 	defer putBuf(buf)
 	buf.WriteString("BEGIN")
-	writeTSQLBody(buf, s.Body, s.Unterminated)
+	writeTSQLBody(buf, s.Body, &s.Unterminated)
 	buf.WriteString(" END")
 	return buf.String()
 }
@@ -114,9 +114,9 @@ func (s *TryCatchStatement) SQL() string {
 	buf := getBuf()
 	defer putBuf(buf)
 	buf.WriteString("BEGIN TRY")
-	writeTSQLBody(buf, s.Try, s.TryUnterminated)
+	writeTSQLBody(buf, s.Try, &s.TryUnterminated)
 	buf.WriteString(" END TRY BEGIN CATCH")
-	writeTSQLBody(buf, s.Catch, s.CatchUnterminated)
+	writeTSQLBody(buf, s.Catch, &s.CatchUnterminated)
 	buf.WriteString(" END CATCH")
 	return buf.String()
 }

@@ -30,13 +30,13 @@ func HasSourceSpelling(n Node) bool {
 }
 
 // sourceSpelling reports whether node n itself holds a source spelling and,
-// with clear set, switches it to the canonical form.
-func sourceSpelling(n Node, clear bool) bool {
+// with reset set, switches it to the canonical form.
+func sourceSpelling(n Node, reset bool) bool {
 	found := false
 	set := func(b *bool) {
 		if *b {
 			found = true
-			if clear {
+			if reset {
 				*b = false
 			}
 		}
@@ -45,7 +45,7 @@ func sourceSpelling(n Node, clear bool) bool {
 	case *AST:
 		if x.HasUnterminated() {
 			found = true
-			if clear {
+			if reset {
 				x.ClearUnterminated()
 			}
 		}
@@ -62,7 +62,7 @@ func sourceSpelling(n Node, clear bool) bool {
 			set(&e.OffsetFirst)
 			if e.DistinctWord != DistinctPlain {
 				found = true
-				if clear {
+				if reset {
 					e.DistinctWord = DistinctPlain
 				}
 			}
@@ -71,7 +71,7 @@ func sourceSpelling(n Node, clear bool) bool {
 			}
 			if e.Parens != 0 || e.OuterParens != 0 || e.WithBeforeParens {
 				found = true
-				if clear {
+				if reset {
 					e.Parens, e.OuterParens, e.WithBeforeParens = 0, 0, false
 				}
 			}
@@ -80,13 +80,13 @@ func sourceSpelling(n Node, clear bool) bool {
 			set(&x.ConnectBy.StartWithAfter)
 		}
 		for i := range x.From {
-			found = tableReferenceSpelling(&x.From[i], clear) || found
+			found = tableReferenceSpelling(&x.From[i], reset) || found
 		}
-		found = joinsSpelling(x.Joins, clear) || found
+		found = joinsSpelling(x.Joins, reset) || found
 	case *SetOperation:
 		if x != nil && (x.Parens != 0 || x.OuterParens != 0 || x.WithBeforeParens) {
 			found = true
-			if clear {
+			if reset {
 				x.Parens, x.OuterParens, x.WithBeforeParens = 0, 0, false
 			}
 		}
@@ -99,17 +99,17 @@ func sourceSpelling(n Node, clear bool) bool {
 		if x != nil {
 			if x.AliasLiteral != nil {
 				found = true
-				if clear {
+				if reset {
 					x.AliasLiteral = nil
 				}
 			}
 			set(&x.AliasBare)
 		}
 	case *TableReference:
-		found = tableReferenceSpelling(x, clear)
+		found = tableReferenceSpelling(x, reset)
 	case *JoinClause:
 		if x != nil {
-			found = joinSpelling(x, clear)
+			found = joinSpelling(x, reset)
 		}
 	case *BinaryExpression:
 		if x != nil {
@@ -132,7 +132,7 @@ func sourceSpelling(n Node, clear bool) bool {
 	case *LiteralValue:
 		if x != nil && x.extras != nil && x.extras.Pieces != nil {
 			found = true
-			if clear {
+			if reset {
 				// Copy on write: a tree copied for rendering shares the
 				// unexported extras with the tree it was copied from.
 				e := *x.extras
@@ -158,7 +158,7 @@ func sourceSpelling(n Node, clear bool) bool {
 			set(&x.EmptyColumnList)
 			if x.TableNameQuote != 0 {
 				found = true
-				if clear {
+				if reset {
 					x.TableNameQuote = 0
 				}
 			}
@@ -167,69 +167,69 @@ func sourceSpelling(n Node, clear bool) bool {
 		if x != nil {
 			set(&x.TargetAliasAS)
 			set(&x.SourceAliasAS)
-			found = tableReferenceSpelling(&x.TargetTable, clear) || found
+			found = tableReferenceSpelling(&x.TargetTable, reset) || found
 		}
 	case *CreateTableStatement:
 		if x == nil {
 			return false
 		}
 		for i := range x.Columns {
-			found = columnConstraintsSpelling(x.Columns[i].Constraints, clear) || found
+			found = columnConstraintsSpelling(x.Columns[i].Constraints, reset) || found
 		}
 		for i := range x.Constraints {
-			found = tableConstraintSpelling(&x.Constraints[i], clear) || found
+			found = tableConstraintSpelling(&x.Constraints[i], reset) || found
 		}
-		found = partitionsSpelling(x.Partitions, clear) || found
+		found = partitionsSpelling(x.Partitions, reset) || found
 	case *AlterTableOperation:
 		if x != nil {
-			found = partitionsSpelling(x.PartitionDefinitions, clear)
+			found = partitionsSpelling(x.PartitionDefinitions, reset)
 		}
 	case *CreateIndexStatement:
 		if x != nil {
-			found = partitionsSpelling(x.PartitionDefs, clear)
+			found = partitionsSpelling(x.PartitionDefs, reset)
 		}
 	case *ColumnDef:
 		if x != nil {
-			found = columnConstraintsSpelling(x.Constraints, clear)
+			found = columnConstraintsSpelling(x.Constraints, reset)
 		}
 	case *TableConstraint:
-		found = tableConstraintSpelling(x, clear)
+		found = tableConstraintSpelling(x, reset)
 	case *ColumnConstraint:
 		if x != nil {
-			found = columnConstraintSpelling(x, clear)
+			found = columnConstraintSpelling(x, reset)
 		}
 	case *CreateSequenceStatement:
 		if x != nil && x.Options.Forms != 0 {
 			found = true
-			if clear {
+			if reset {
 				x.Options.Forms = 0
 			}
 		}
 	case *AlterSequenceStatement:
 		if x != nil && x.Options.Forms != 0 {
 			found = true
-			if clear {
+			if reset {
 				x.Options.Forms = 0
 			}
 		}
 	case *BlockStatement:
 		if x != nil && x.Unterminated.Any() {
 			found = true
-			if clear {
+			if reset {
 				x.Unterminated = StatementMarks{}
 			}
 		}
 	case *TryCatchStatement:
 		if x != nil && (x.TryUnterminated.Any() || x.CatchUnterminated.Any()) {
 			found = true
-			if clear {
+			if reset {
 				x.TryUnterminated, x.CatchUnterminated = StatementMarks{}, StatementMarks{}
 			}
 		}
 	case *CreateTriggerStatement:
 		if x != nil && x.BodyUnterminated.Any() {
 			found = true
-			if clear {
+			if reset {
 				x.BodyUnterminated = StatementMarks{}
 			}
 		}
@@ -237,51 +237,51 @@ func sourceSpelling(n Node, clear bool) bool {
 	return found
 }
 
-func tableReferenceSpelling(t *TableReference, clear bool) bool {
+func tableReferenceSpelling(t *TableReference, reset bool) bool {
 	if t == nil {
 		return false
 	}
 	found := t.AliasAS
 	if m := t.Modifiers; m != nil {
 		found = found || m.ValuesBare || m.HintsNoWith
-		if clear {
+		if reset {
 			m.ValuesBare, m.HintsNoWith = false, false
 		}
 	}
-	if clear {
+	if reset {
 		t.AliasAS = false
 	}
 	return found
 }
 
-func joinsSpelling(joins []JoinClause, clear bool) bool {
+func joinsSpelling(joins []JoinClause, reset bool) bool {
 	found := false
 	for i := range joins {
-		found = joinSpelling(&joins[i], clear) || found
+		found = joinSpelling(&joins[i], reset) || found
 	}
 	return found
 }
 
-func joinSpelling(j *JoinClause, clear bool) bool {
+func joinSpelling(j *JoinClause, reset bool) bool {
 	found := j.CloseParens != 0 || j.StrictnessAfter
-	if found && clear {
+	if found && reset {
 		j.CloseParens, j.StrictnessAfter = 0, false
 	}
-	found = tableReferenceSpelling(&j.Left, clear) || found
-	return tableReferenceSpelling(&j.Right, clear) || found
+	found = tableReferenceSpelling(&j.Left, reset) || found
+	return tableReferenceSpelling(&j.Right, reset) || found
 }
 
-func columnConstraintsSpelling(cs []ColumnConstraint, clear bool) bool {
+func columnConstraintsSpelling(cs []ColumnConstraint, reset bool) bool {
 	found := false
 	for i := range cs {
-		found = columnConstraintSpelling(&cs[i], clear) || found
+		found = columnConstraintSpelling(&cs[i], reset) || found
 	}
 	return found
 }
 
-func columnConstraintSpelling(c *ColumnConstraint, clear bool) bool {
+func columnConstraintSpelling(c *ColumnConstraint, reset bool) bool {
 	found := c.ExprBare || c.References != nil && c.References.UpdateFirst
-	if found && clear {
+	if found && reset {
 		c.ExprBare = false
 		if c.References != nil {
 			c.References.UpdateFirst = false
@@ -290,12 +290,12 @@ func columnConstraintSpelling(c *ColumnConstraint, clear bool) bool {
 	return found
 }
 
-func tableConstraintSpelling(c *TableConstraint, clear bool) bool {
+func tableConstraintSpelling(c *TableConstraint, reset bool) bool {
 	if c == nil {
 		return false
 	}
 	found := c.CheckBare || c.BeforeColumn != 0 || c.References != nil && c.References.UpdateFirst
-	if !clear || !found {
+	if !reset || !found {
 		return found
 	}
 	if c.CheckBare {
@@ -311,16 +311,16 @@ func tableConstraintSpelling(c *TableConstraint, clear bool) bool {
 	return found
 }
 
-func partitionsSpelling(defs []PartitionDefinition, clear bool) bool {
+func partitionsSpelling(defs []PartitionDefinition, reset bool) bool {
 	found := false
 	for i := range defs {
 		if defs[i].LessThanBare {
 			found = true
-			if clear {
+			if reset {
 				defs[i].LessThanBare = false
 			}
 		}
-		found = partitionsSpelling(defs[i].SubPartitions, clear) || found
+		found = partitionsSpelling(defs[i].SubPartitions, reset) || found
 	}
 	return found
 }

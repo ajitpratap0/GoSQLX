@@ -4,8 +4,9 @@
 package ast
 
 import (
+	"reflect"
+	"strconv"
 	"testing"
-	"unsafe"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/internal/astrelease"
@@ -17,28 +18,28 @@ import (
 // behind AST.tail, so parsing allocates no more bytes. Sizes are for 64-bit
 // platforms.
 func TestNodeSizeClasses(t *testing.T) {
-	if unsafe.Sizeof(uintptr(0)) != 8 {
+	if strconv.IntSize != 64 {
 		t.Skip("sizes are pinned for 64-bit platforms")
 	}
 	for _, tc := range []struct {
 		name     string
 		got, max uintptr
 	}{
-		{"AST", unsafe.Sizeof(AST{}), 160},
-		{"AliasedExpression", unsafe.Sizeof(AliasedExpression{}), 48},
-		{"JoinClause", unsafe.Sizeof(JoinClause{}), 416},
-		{"SelectExtras", unsafe.Sizeof(SelectExtras{}), 176},
-		{"SetOperation", unsafe.Sizeof(SetOperation{}), 96},
-		{"TableReference", unsafe.Sizeof(TableReference{}), 144},
-		{"TableModifiers", unsafe.Sizeof(TableModifiers{}), 224},
-		{"TableConstraint", unsafe.Sizeof(TableConstraint{}), 352},
-		{"PartitionDefinition", unsafe.Sizeof(PartitionDefinition{}), 176},
-		{"ReplaceStatement", unsafe.Sizeof(ReplaceStatement{}), 112},
-		{"SequenceOptions", unsafe.Sizeof(SequenceOptions{}), 88},
-		{"StatementMarks", unsafe.Sizeof(StatementMarks{}), 16},
+		{"AST", reflect.TypeFor[AST]().Size(), 160},
+		{"AliasedExpression", reflect.TypeFor[AliasedExpression]().Size(), 48},
+		{"JoinClause", reflect.TypeFor[JoinClause]().Size(), 416},
+		{"SelectExtras", reflect.TypeFor[SelectExtras]().Size(), 176},
+		{"SetOperation", reflect.TypeFor[SetOperation]().Size(), 96},
+		{"TableReference", reflect.TypeFor[TableReference]().Size(), 144},
+		{"TableModifiers", reflect.TypeFor[TableModifiers]().Size(), 224},
+		{"TableConstraint", reflect.TypeFor[TableConstraint]().Size(), 352},
+		{"PartitionDefinition", reflect.TypeFor[PartitionDefinition]().Size(), 176},
+		{"ReplaceStatement", reflect.TypeFor[ReplaceStatement]().Size(), 112},
+		{"SequenceOptions", reflect.TypeFor[SequenceOptions]().Size(), 88},
+		{"StatementMarks", reflect.TypeFor[StatementMarks]().Size(), 16},
 	} {
 		if tc.got > tc.max {
-			t.Errorf("unsafe.Sizeof(%s{}) = %d, want <= %d", tc.name, tc.got, tc.max)
+			t.Errorf("size of %s = %d, want <= %d", tc.name, tc.got, tc.max)
 		}
 	}
 }

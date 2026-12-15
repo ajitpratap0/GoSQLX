@@ -73,13 +73,11 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		if err := p.setDerivedQuery(&tableRef, subquery); err != nil {
 			return tableRef, err
 		}
-	} else if p.dialect == string(keywords.DialectSnowflake) &&
-		p.isType(models.TokenTypePlaceholder) && strings.HasPrefix(p.currentToken.Token.Value, "@") {
-		// Snowflake stage reference: @stage_name or @db.schema.stage/path.
-		// Tokenized as PLACEHOLDER; consume as a table name.
+	} else if p.isSnowflakeStageStart() {
+		// Snowflake stage reference: @stage, @db.schema.stage, @~ (user
+		// stage) or @%table (table stage), with an optional /path.
 		// Gated to Snowflake to avoid misinterpreting @variable in other dialects.
-		stageName := p.currentToken.Token.Value
-		p.advance()
+		stageName := p.parseSnowflakeStageName()
 		// Optional /path suffix — consume tokens joined by / until a space boundary.
 		// Slash tokenizes as TokenTypeDiv.
 		for p.isType(models.TokenTypeDiv) {
@@ -90,6 +88,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		tableRef = ast.TableReference{
 			Name:    stageName,
 			Lateral: isLateral,
+			Stage:   true,
 		}
 
 		// Stage may be followed by (FILE_FORMAT => ...) args — use the same
@@ -561,4 +560,61 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	return ast.TableReference{Modifiers: &ast.TableModifiers{
 		Group: &ast.JoinGroup{Tables: tables, Joins: joins},
 	}}, nil
+}
+
+// isSnowflakeStageStart reports whether the current tokens start a Snowflake
+// stage reference in a FROM clause: @name (a PLACEHOLDER token), or @~ and
+// @%table written without spaces (AT_SIGN then TILDE or MOD).
+func (p *Parser) isSnowflakeStageStart() bool {
+	if p.dialect != string(keywords.DialectSnowflake) {
+		return false
+	}
+	cur := p.currentToken
+	switch cur.Token.Type {
+	case models.TokenTypePlaceholder:
+		return strings.HasPrefix(cur.Token.Value, "@")
+	case models.TokenTypeAtSign:
+		next := p.peekToken()
+		if !tokensAdjacent(cur, next) {
+			return false
+		}
+		switch next.Token.Type {
+		case models.TokenTypeTilde:
+			return true
+		case models.TokenTypeMod:
+			name := p.tokenAt(2)
+			return tokensAdjacent(next, &name) && name.Token.Type == models.TokenTypeIdentifier
+		}
+	}
+	return false
+}
+
+// parseSnowflakeStageName consumes the name part of a stage reference that
+// isSnowflakeStageStart accepted and returns it as written (without the
+// path): @stage, @db.schema.stage, @~ or @%table.
+func (p *Parser) parseSnowflakeStageName() string {
+	if p.isType(models.TokenTypeAtSign) {
+		p.advance() // Consume @
+		if p.isType(models.TokenTypeTilde) {
+			p.advance() // Consume ~
+			return "@~"
+		}
+		p.advance() // Consume %
+		name := "@%" + p.currentToken.Token.Value
+		p.advance()
+		return name
+	}
+	name := p.currentToken.Token.Value
+	p.advance()
+	// A qualified stage name: @db.schema.stage.
+	for p.isType(models.TokenTypePeriod) && tokensAdjacent(&p.tokens[p.currentPos-1], p.currentToken) {
+		next := p.peekToken()
+		if !tokensAdjacent(p.currentToken, next) || next.Token.Type != models.TokenTypeIdentifier {
+			break
+		}
+		p.advance() // Consume .
+		name += "." + p.currentToken.Token.Value
+		p.advance()
+	}
+	return name
 }

@@ -221,7 +221,7 @@ type TableReference struct {
 	// table function: unnest(arr) WITH ORDINALITY appends a bigint column
 	// numbering the function's output rows. Only set when TableFunc is set.
 	//
-	// The three flags are kept together so they share one word of padding;
+	// The flags are kept together so they share one word of padding;
 	// TableReference is copied by value on the parser hot path.
 	WithOrdinality bool
 	// Only is the PostgreSQL ONLY modifier (FROM ONLY parent): the table's
@@ -232,6 +232,10 @@ type TableReference struct {
 	// be a string (MySQL, MariaDB, SQLite, BigQuery), where AS decides what
 	// it means, or a word read as a keyword (TARGET). It is written back.
 	AliasAS bool
+	// Stage marks a Snowflake stage reference (FROM @stage/path, @~,
+	// @%table): Name holds the location as written, and it names files,
+	// not a table.
+	Stage bool
 	// NameQuote and AliasQuote record the parts of Name and Alias the
 	// source delimited and that must stay delimited (see NameQuote). They
 	// share the flags' word of padding.

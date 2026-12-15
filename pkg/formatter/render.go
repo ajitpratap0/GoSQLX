@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -121,10 +122,17 @@ func FormatExpression(e ast.Expression, opts ast.FormatOptions) string {
 	return out
 }
 
-// FormatAST renders a full *ast.AST with the given options.
-func formatAST(a *ast.AST, opts ast.FormatOptions) string {
+// formatASTTokens renders a full *ast.AST with the given options. In readable
+// output (clause newlines) a statement kept as written (UtilityStatement) is
+// laid out over its source lines when the tree's tokens are given; tokens may
+// be nil.
+func formatASTTokens(a *ast.AST, opts ast.FormatOptions, tokens []models.TokenWithSpan) string {
 	if a == nil {
 		return ""
+	}
+	var items []item
+	if opts.NewlinePerClause && len(tokens) > 0 && hasUtilityStatement(a) {
+		items = statementItems(a, tokens)
 	}
 	// A compact single statement needs neither the parts slice nor the join.
 	// Keep source-spelling restoration and termination on the shared path.
@@ -142,6 +150,9 @@ func formatAST(a *ast.AST, opts ast.FormatOptions) string {
 			statementOpts.AddSemicolon = false
 		}
 		part := RestoreUnicodeIdentifiers(a, i, formatStatement(stmt, statementOpts), statementOpts.Dialect)
+		if items != nil {
+			part = layoutVerbatimStatement(a, items, i, part, tokens, statementOpts.Dialect)
+		}
 		// Renderers that keep a statement as written (UtilityStatement and
 		// the stmtSQL fallback) do not add the ";" themselves; without it the
 		// next statement would be read back as part of their text.
@@ -154,9 +165,10 @@ func formatAST(a *ast.AST, opts ast.FormatOptions) string {
 			// No ";" where the source has none between two statements: in
 			// T-SQL one can change what the next words mean.
 			part = EnsureStatementTerminator(stmt, part, statementOpts.AddSemicolon)
-			if i == len(a.Statements)-1 {
-				// The separator below terminates every other statement.
-				part = terminateLast(stmt, part, opts.Dialect)
+			if i == len(a.Statements)-1 || isBatchSeparator(a.Statements[i+1]) {
+				// The separator below terminates every other statement; the
+				// last one and the one before a GO line get none from it.
+				part = terminateLastIn(stmt, part, opts.Dialect, len(a.Statements) > 1)
 			}
 		}
 		parts = append(parts, part)
@@ -282,6 +294,18 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderExplain(v, opts)
 	case *ast.UnsupportedStatement:
 		return renderUnsupported(v, opts)
+	case *ast.BlockStatement, *ast.TryCatchStatement:
+		return renderTSQLBlock(v, opts)
+	case *ast.CopyIntoStatement:
+		return renderStyled(v, opts)
+	case *ast.CreateTriggerStatement:
+		return renderStyled(v, opts)
+	case *ast.CreateTaskStatement:
+		return renderStyled(v, opts)
+	case *ast.MaterializedViewLogStatement:
+		return renderStyled(v, opts)
+	case *ast.AlterCompileStatement:
+		return renderStyled(v, opts)
 	default:
 		// Fallback to SQL() for unrecognized statement types
 		return stmtSQL(s)
@@ -994,6 +1018,11 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 	}
 	f := newNodeFormatter(opts)
 	sb := f.sb
+
+	if m.With != nil {
+		sb.WriteString(renderWith(m.With, f))
+		sb.WriteString(f.clauseSep())
+	}
 
 	sb.WriteString(f.kw("MERGE INTO"))
 	sb.WriteString(" ")

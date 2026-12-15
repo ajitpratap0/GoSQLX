@@ -78,6 +78,23 @@ type CommentLayout struct {
 	// follows (ast.AST.Unterminated). Terminator is not written after them,
 	// so the output keeps the source's statement separators.
 	Unterminated ast.StatementMarks
+	// VerbatimLines writes every Verbatim statement at its source line
+	// layout (line breaks and indentation relative to its first line), also
+	// one without comments inside it, when tokens are given. Verbatim
+	// statements are opaque text, which the formatter never re-flows: typed
+	// statements get the canonical layout, opaque text keeps its source one. Readable output
+	// sets it. Without it such a statement keeps its one-line rendering
+	// unless a comment inside it needs the source lines.
+	VerbatimLines bool
+	// Source is the text the tokens and comments were read from. When it is
+	// set and Dialect is MySQL or MariaDB, a statement that holds a MySQL/MariaDB executable comment
+	// (/*! ... */, /*!NNNNN ... */, /*M!NNNNN ... */) is written exactly as
+	// in Source instead of its rendering: from its first token, or the
+	// executable comment in front of it, to its last token or the executable
+	// comment after it, followed by the usual terminator. The other
+	// statements are formatted as usual. When it is empty such comments are
+	// placed as described in JoinWithComments.
+	Source string
 }
 
 // JoinWithComments joins already-rendered statements and puts the comments of
@@ -115,15 +132,22 @@ type CommentLayout struct {
 //     has the same number of that keyword and the hinted one can be told
 //     apart from the others by its surrounding words when the renderer
 //     writes them in another order.
-//   - An executable comment in front of a statement stays in front of it, and
-//     one after the last token of a statement (mysqldump's
-//     ") ENGINE=InnoDB /*!40101 DEFAULT CHARSET=utf8 */;") stays at its end,
-//     before the ';'. Both are written verbatim.
-//   - A hint anywhere else, and an executable comment anywhere else inside a
-//     statement, make the call fail with ErrUnplaceableComment: the renderer
-//     lays the clauses out afresh and there is no position left to put the
-//     comment back. An executable comment followed by ';' on its own is a
-//     statement of its own and is kept verbatim with its ';'.
+//   - With layout.Source set, a statement that holds a MySQL/MariaDB
+//     executable comment anywhere (/*!50001 ... */, /*! ... */, /*M! ... */)
+//     is written exactly as in the source, from its first token or comment to
+//     its last, and the other statements are formatted as usual. An
+//     executable comment followed by ';' on its own is a statement of its own
+//     and is kept verbatim with its ';'. This needs a MySQL or MariaDB
+//     layout.Dialect; in other dialects /*! ... */ is an ordinary comment.
+//   - Without layout.Source, an executable comment in front of a statement
+//     stays in front of it, and one after the last token of a statement
+//     (mysqldump's ") ENGINE=InnoDB /*!40101 DEFAULT CHARSET=utf8 */;") stays
+//     at its end, before the ';'. Both are written verbatim.
+//   - A hint anywhere else, and (without layout.Source or outside MySQL and
+//     MariaDB) an executable comment
+//     anywhere else inside a statement, make the call fail with
+//     ErrUnplaceableComment: the renderer lays the clauses out afresh and
+//     there is no position left to put the comment back.
 //
 // When the statements cannot be matched to the source (stmts and the runs of
 // tokens differ in number, or a run does not begin at its layout.Starts
@@ -135,23 +159,37 @@ type CommentLayout struct {
 // input.
 func JoinWithComments(stmts []string, tokens []models.TokenWithSpan, comments []models.Comment, layout CommentLayout) (string, error) {
 	if len(comments) == 0 {
+		if layout.VerbatimLines && len(tokens) > 0 && hasVerbatim(layout.Verbatim, len(stmts)) {
+			items := splitItems(tokens, layout)
+			if countStatements(items) == len(stmts) && batchesAgree(items, stmts, layout.Dialect) && startsAgree(items, layout.Starts) {
+				stmts = verbatimLines(stmts, items, tokens, layout)
+			}
+		}
 		return joinPlain(stmts, layout), nil
 	}
 	items := splitItems(tokens, layout)
 	return joinWithCommentItems(stmts, tokens, comments, layout, items)
 }
 
-func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comments []models.Comment, layout CommentLayout, items []item) (string, error) {
-	var nStmt int
+// countStatements returns the number of items that are statements.
+func countStatements(items []item) int {
+	n := 0
 	for _, it := range items {
 		if !it.empty {
-			nStmt++
+			n++
 		}
 	}
-	if nStmt != len(stmts) || len(stmts) == 0 || !batchesAgree(items, stmts, layout.Dialect) ||
+	return n
+}
+
+func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comments []models.Comment, layout CommentLayout, items []item) (string, error) {
+	if countStatements(items) != len(stmts) || len(stmts) == 0 || !batchesAgree(items, stmts, layout.Dialect) ||
 		!startsAgree(items, layout.Starts) {
 		return joinHoisted(stmts, comments, layout)
 	}
+	// Statements that hold an executable comment are written as in the
+	// source; the comments inside those spans are part of that text.
+	spans := executableSpans(items, tokens, comments, layout.Source, layout.Dialect)
 
 	// Attach every comment to an item.
 	type attach struct {
@@ -176,6 +214,15 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 	}
 	if len(layout.Verbatim) == len(stmts) {
 		verbIn := map[int][]models.Comment{}
+		if layout.VerbatimLines {
+			// Every verbatim statement keeps its source lines, also one
+			// without comments.
+			for idx := range items {
+				if stmtOf[idx] >= 0 && layout.Verbatim[stmtOf[idx]] {
+					verbIn[idx] = nil
+				}
+			}
+		}
 		for ci := range comments {
 			c := comments[ci]
 			c.Text = normalizeCommentText(c.Text)
@@ -184,6 +231,9 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			}
 		}
 		for idx, cs := range verbIn {
+			if spans != nil && spans[idx] != nil {
+				continue // written as in the source
+			}
 			if text, ok := verbatimLayout(stmts[stmtOf[idx]], items[idx], tokens, cs, layout.Dialect); ok {
 				att[idx].verbatim, att[idx].text = true, text
 			}
@@ -193,9 +243,24 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 	var tail []string
 	for ci := range comments {
 		c := comments[ci]
+		if spanHolding(spans, items, c) != nil {
+			continue // part of a statement written as in the source
+		}
 		c.Text = normalizeCommentText(c.Text)
 		sig := isSignificantComment(c.Text)
 		idx, role := locateComment(items, c)
+		if spans != nil && sig && isExecutable(c.Text) {
+			// Not in a span: a statement of its own after the last ';'.
+			// The comment is written as it is, where it is.
+			if role == roleTail {
+				tail = append(tail, c.Text)
+				continue
+			}
+			if role == roleTrailing {
+				att[idx].trailing = append(att[idx].trailing, c.Text)
+				continue
+			}
+		}
 		switch role {
 		case roleLeading:
 			// An executable comment in front of a statement, with no ';' of its
@@ -262,7 +327,14 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 		a := att[i]
 		var chunk strings.Builder
 		endsInLine := false
-		if it.empty {
+		if it.empty && spans != nil && spans[i] != nil {
+			// Executable comments and their ';': the statement, as written.
+			for _, l := range a.leading {
+				chunk.WriteString(l)
+				chunk.WriteString("\n")
+			}
+			chunk.WriteString(spans[i].text)
+		} else if it.empty {
 			// A bare ';' with comments before it. If one of them is an
 			// executable comment (/*!...*/;) the comment is the statement and
 			// keeps its ';'; otherwise they are plain comments and the stray
@@ -284,7 +356,9 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			}
 			stmt := stmts[si]
 			si++
-			if a.verbatim {
+			if spans != nil && spans[i] != nil {
+				stmt = spanStatement(spans[i], stmt)
+			} else if a.verbatim {
 				stmt = a.text
 			} else if len(a.inner) > 0 {
 				var rest []models.Comment
@@ -1139,6 +1213,10 @@ func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, com
 	n := len(src)
 	if len(rt) == n+1 && rt[n].tok.Token.Type == models.TokenTypeSemicolon {
 		rt = rt[:n]
+	} else if len(rt) == n-1 && n > 1 && src[n-1].Token.Type == models.TokenTypeSemicolon {
+		// The source range includes the statement's ';' (the parser's
+		// statement end), which the rendering leaves to the joiner.
+		src, n = src[:n-1], n-1
 	}
 	if len(rt) != n {
 		return "", false
@@ -1329,6 +1407,16 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 	}
 	var ins []insertion
 	isSpace := func(b byte) bool { return b == ' ' || b == '\t' }
+	// sep returns the blank a comment written in front of the rendered token
+	// at offset at needs to stand apart from the token before it, as in
+	// "SELECT 1 /* c */ ;" inside a T-SQL block. After an opening bracket the
+	// comment stays next to it.
+	sep := func(at int) string {
+		if at == 0 || isSpace(stmt[at-1]) || stmt[at-1] == '\n' || stmt[at-1] == '(' || stmt[at-1] == '[' {
+			return ""
+		}
+		return " "
+	}
 	for _, c := range work {
 		n := sort.Search(len(src), func(k int) bool { return before(c.Start, src[k].Start) })
 		prev, next := n-1, n // source tokens around the comment; next < len(src)
@@ -1381,10 +1469,10 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 					ins = append(ins, insertion{ls, 0, ind + c.Text + "\n"})
 					placed = true
 				case line:
-					ins = append(ins, insertion{at, 0, c.Text + "\n"})
+					ins = append(ins, insertion{at, 0, sep(at) + c.Text + "\n"})
 					placed = true
 				default:
-					ins = append(ins, insertion{at, 0, c.Text + " "})
+					ins = append(ins, insertion{at, 0, sep(at) + c.Text + " "})
 					placed = true
 				}
 			}

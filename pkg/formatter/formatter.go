@@ -94,6 +94,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/execmask"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -125,6 +126,12 @@ func New(opts Options) *Formatter {
 
 // Format parses and re-formats a SQL string.
 func (f *Formatter) Format(sql string) (string, error) {
+	return f.format(sql, true)
+}
+
+// format is Format; masked allows the retry of a MySQL/MariaDB script whose
+// statements parse only with their executable comments run (see execmask).
+func (f *Formatter) format(sql string, masked bool) (string, error) {
 	if strings.TrimSpace(sql) == "" {
 		return "", nil
 	}
@@ -174,6 +181,9 @@ func (f *Formatter) Format(sql string) (string, error) {
 			// written.
 			return emptyinput.FormatResult(sql), nil
 		}
+		if out, ok := f.formatMasked(sql, dialect, masked); ok {
+			return out, nil
+		}
 		return "", fmt.Errorf("parsing failed: %w", err)
 	}
 	defer ast.ReleaseAST(parsedAST)
@@ -201,11 +211,29 @@ func (f *Formatter) Format(sql string) (string, error) {
 		style.SourceDialect = f.opts.Dialect
 	}
 
-	out, err := formatASTCheckedWithTokens(parsedAST, style, tokens)
+	out, err := formatASTCheckedWithTokens(parsedAST, style, tokens, sql)
 	if err != nil {
 		return "", err
 	}
 	return RestoreSourceCase(out, tokens, f.opts.Dialect), nil
+}
+
+// formatMasked formats a MySQL/MariaDB script whose statements parse only
+// with their executable comments run: those statements are written as in the
+// source, as every statement with an executable comment is (see execmask).
+func (f *Formatter) formatMasked(sql string, dialect keywords.SQLDialect, masked bool) (string, bool) {
+	if !masked {
+		return "", false
+	}
+	m, ok := execmask.Mask(sql, dialect)
+	if !ok {
+		return "", false
+	}
+	out, err := f.format(m.SQL, false)
+	if err != nil {
+		return "", false
+	}
+	return m.Restore(out)
 }
 
 // FormatString is a convenience function that formats SQL with default options.

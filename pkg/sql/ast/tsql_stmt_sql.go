@@ -22,22 +22,36 @@ import (
 // writeTSQLNested writes a nested statement followed by its terminator,
 // including opaque leaves. It reports whether anything was written.
 func writeTSQLNested(buf *bytes.Buffer, stmt Statement) bool {
-	text := strings.TrimRight(strings.TrimSpace(stmtSQL(stmt)), "; \t\r\n")
+	text, term := TSQLNested(stmt)
 	if text == "" {
 		return false
 	}
 	buf.WriteString(text)
+	buf.WriteString(term)
+	return true
+}
+
+// TSQLNested returns the text of a statement nested in a T-SQL block (the
+// body of BEGIN ... END, TRY ... CATCH, IF or WHILE) and the terminator SQL()
+// writes after it: ";", "\n;" when the text may end in a line comment, or ""
+// after a label. text is "" for a statement that renders to nothing. The
+// formatter uses it to lay a block out over several lines with exactly the
+// tokens SQL() writes.
+func TSQLNested(stmt Statement) (text, term string) {
+	text = strings.TrimRight(strings.TrimSpace(stmtSQL(stmt)), "; \t\r\n")
+	if text == "" {
+		return "", ""
+	}
 	if isTSQLLabel(stmt) {
 		// A label (name:) is not a statement of its own; a ';' after it
 		// would be an empty statement.
-		return true
+		return text, ""
 	}
 	if i := strings.LastIndexByte(text, '\n'); strings.Contains(text[i+1:], "--") {
 		// Opaque text may end in a line comment; keep ';' out of it.
-		buf.WriteByte('\n')
+		return text, "\n;"
 	}
-	buf.WriteByte(';')
-	return true
+	return text, ";"
 }
 
 // isTSQLLabel reports whether stmt is a label: a typed LabelStatement, or the

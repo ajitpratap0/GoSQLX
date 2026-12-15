@@ -326,7 +326,10 @@ type FieldAccessExpression struct {
 	Expr   Expression
 	Field  string
 	Quoted bool
-	Pos    models.Location // Source position of the dot
+	// QuoteStyle is the delimiter of a quoted Field: 0 or '"' for "name",
+	// '[' for SQL Server's [name].
+	QuoteStyle rune
+	Pos        models.Location // Source position of the dot
 	// IsCall marks a method call on the value, (expr).name(args), as SQL
 	// Server writes on xml values: (SELECT ... FOR XML PATH(''), TYPE).value(
 	// '.', 'NVARCHAR(MAX)'). Field is the method name and Args its arguments.
@@ -756,11 +759,6 @@ type CastExpression struct {
 	// TypeAsString reports the ClickHouse form CAST(expr, 'Type'), where the
 	// target type is a string argument; Type holds its unquoted value.
 	TypeAsString bool
-	// StaticMember reports the SQL Server static member access
-	// expr::Member(args) (geography::Point(47.6, -122.3, 4326)). It is not a
-	// cast: Type holds the member name with its arguments, written back
-	// verbatim after "::".
-	StaticMember bool
 	// DoubleColon reports the postfix form expr::type (PostgreSQL and the
 	// dialects that share it), which SQL() writes back as written. Rendering
 	// for another dialect writes CAST(expr AS type) instead.

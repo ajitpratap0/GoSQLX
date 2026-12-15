@@ -678,12 +678,6 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 	if c == nil {
 		return
 	}
-	if c.StaticMember {
-		writeExpr(buf, c.Expr)
-		buf.WriteString("::")
-		buf.WriteString(c.Type)
-		return
-	}
 	if c.DoubleColon && !c.Try && !c.Safe && !c.TypeAsString {
 		if castOperandNeedsParens(c.Expr) {
 			buf.WriteByte('(')
@@ -2066,6 +2060,10 @@ func (m *MergeStatement) SQL() string {
 	}
 	sb := getBuf()
 	defer putBuf(sb)
+	if m.With != nil {
+		m.With.writeSQL(sb)
+		sb.WriteByte(' ')
+	}
 	sb.WriteString("MERGE INTO ")
 	sb.WriteString(tableRefSQL(&m.TargetTable))
 	if m.TargetAlias != "" {

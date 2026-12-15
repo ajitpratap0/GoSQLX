@@ -1120,6 +1120,13 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		return p.parseArrayAccessExpression(ident)
 	}
 
+	// Oracle ROWNUM numbers the result rows; mark it so analysis and the
+	// transpiler can tell it from a column named rownum.
+	if len(ident.Name) == len("ROWNUM") && identQuote == 0 && ident.Table == "" &&
+		strings.EqualFold(ident.Name, "ROWNUM") && p.IsOracle() {
+		ident.Pseudo = ast.PseudoColumnRownum
+	}
+
 	return ident, nil
 }
 

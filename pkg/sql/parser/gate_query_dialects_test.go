@@ -98,25 +98,89 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`CREATE TABLE t (a NUMERIC(10, -2))`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT geography::Point(47.6, -122.3, 4326)`, "....O......", "..........."},
 		{`SELECT geography::Point(47.6, 122.3, 4326)`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
-		{`SELECT x::NUMERIC(10, -2) FROM t`, "...........", "..........."},
-		{`SELECT x::NUMERIC(10, +2) FROM t`, "...........", "..........."},
-		{`SELECT x::DECIMAL(10,-2) FROM t`, "...........", "..........."},
+		{`SELECT x::NUMERIC(10, -2) FROM t`, "....O......", "..........."},
+		{`SELECT x::NUMERIC(10, +2) FROM t`, "....O......", "..........."},
+		{`SELECT x::DECIMAL(10,-2) FROM t`, "....O......", "..........."},
 		{`SELECT x::DECIMAL(10, 2) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT geography::STGeomFromText('POINT(1 2)', -1)`, "....O......", "..........."},
 		{`SELECT [geography]::Point(1, -2, 4326)`, "....O......", "..........."},
 		{`SELECT hierarchyid::GetRoot()`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
-		// #1045: only a CLR type name starts a static member call. A column,
-		// bracketed or qualified (t.x, [t].[x], [x]), keeps the v1.18 cast
-		// reading, so a signed or string argument is rejected again.
-		{`SELECT t.x::Foo(-1) FROM t`, "...........", "..........."},
-		{`SELECT t.x::Foo('a') FROM t`, "........O..", "..........."},
-		{`SELECT [t].[x]::Foo(-1) FROM t`, "...........", "..........."},
-		{`SELECT [x]::Foo(-1) FROM t`, "...........", "..........."},
+		// #1045: in SQL Server "::" always selects a static member of a type.
+		// SQL Server binds every name before "::" as a type, one-part or
+		// schema-qualified, even a column in scope (error 243), and has no
+		// "::" cast, so a signed, string or expression argument is accepted
+		// after any such name (SET PARSEONLY ON accepts each form below).
+		{`SELECT t.x::Foo(-1) FROM t`, "....O......", "..........."},
+		{`SELECT t.x::Foo('a') FROM t`, "....O...O..", "..........."},
+		{`SELECT [t].[x]::Foo(-1) FROM t`, "....O......", "..........."},
+		{`SELECT [x]::Foo(-1) FROM t`, "....O......", "..........."},
 		{`SELECT [x]::Foo(1) FROM t`, "....O.OOOO.", "....O.OOO.."},
 		{`SELECT t.x::Foo(1) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
-		{`SELECT [MyType]::Parse('x')`, "........O..", "..........."},
-		{`SELECT s.MyType::Parse('x')`, "........O..", "..........."},
+		{`SELECT t.x::Foo(1, 2) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT [MyType]::Parse('x')`, "....O...O..", "..........."},
+		{`SELECT s.MyType::Parse('x')`, "....O...O..", "..........."},
+		{`SELECT [s].[MyType]::Parse('x')`, "....O......", "..........."},
+		{`SELECT s.MyType::Parse('x').ToString()`, "....O......", "..........."},
+		{`SELECT dbo.MyType::Parse('x').ToString()`, "....O......", "..........."},
+		{`SELECT dbo.MyType::Parse('x').Prop`, "....O......", "..........."},
 		{`SELECT db.dbo.MyType::Parse('x')`, "........O..", "..........."},
+		{`SELECT db.s.MyType::Parse('x')`, "........O..", "..........."},
+		{`SELECT s.MyType::Parse`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		// A member named like a built-in type is a static member too:
+		// x::varchar(10), geography::varchar(-1), t.x::varchar(-1).
+		{`SELECT geography::varchar(-1)`, "....O......", "..........."},
+		{`SELECT dbo.x::varchar('a') FROM t`, "....O...O..", "..........."},
+		{`SELECT t.x::varchar(-1) FROM t`, "....O......", "..........."},
+		{`SELECT t.x::varchar(10) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		// SQL Server rejects * and t.* as a method or static member argument
+		// (error 102, "Incorrect syntax near '*'"); a bracketed [*] is a
+		// column name.
+		{`SELECT t.x::Foo(*) FROM t`, "...........", "..........."},
+		{`SELECT t.x::Foo(t.*) FROM t`, "...........", "..........."},
+		{`SELECT t.x::varchar(*) FROM t`, "...........", "..........."},
+		{`SELECT t.x::number(*, 2) FROM t`, "...........", "..........."},
+		{`SELECT geography::Point(*)`, "...........", "..........."},
+		{`SELECT dbo.T::M(t.*) FROM t`, "...........", "..........."},
+		{`SELECT @g.STDistance(*)`, "...........", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).STDistance(t.*) FROM t`, "...........", "..........."},
+		{`SELECT dbo.T::M([*]) FROM t`, "....O.O....", "....O.O...."},
+		// CLR member access after a call result, a variable or a
+		// parenthesized value (#1045 follow-up): a property (.Lat) or a method
+		// (.STAsText()), chained. The member name is a word that is not
+		// reserved, or a bracketed or quoted name.
+		{`SELECT geography::Point(47.6, -122.3, 4326).Lat`, "....O......", "..........."},
+		{`SELECT geography::Point(47.6, -122.3, 4326).Long`, "....O......", "..........."},
+		{`SELECT geography::Point(47.6, -122.3, 4326).STAsText()`, "....O......", "....O......"},
+		{`SELECT geometry::STGeomFromText('POINT(1 2)', 0).STX`, "....O......", "..........."},
+		{`SELECT geometry::STGeomFromText('POINT(1 2)', 0).STBuffer(1).STArea()`, "....O......", "....O......"},
+		{`SELECT geometry::STGeomFromText('POINT(1 2)', 0).STBuffer(1).STArea`, "....O......", "..........."},
+		{`SELECT geometry::STGeomFromText('POINT(1 2)', 0).STX.ToString()`, "....O......", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).[Lat]`, "....O......", "..........."},
+		{`SELECT geography::Point(1, 2, 4326)."Lat"`, "....O......", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).[STAsText]()`, "....O......", "..........."},
+		{`SELECT (geography::Point(1, 2, 4326)).Lat`, "OO..OO..OO.", "OO...O..OO."},
+		{`SELECT (t.geo).Lat FROM t`, "OO..OO..OO.", "OO...O..OO."},
+		{`SELECT hierarchyid::GetRoot().ToString()`, "....O......", "....O......"},
+		{`SELECT @g.STAsText()`, "....O......", "....O......"},
+		{`SELECT @g.Lat`, "..OOO......", "..OO......."},
+		{`SELECT @g.Lat.ToString()`, "....O......", "..........."},
+		{`SELECT t.geo.Lat FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT t.geo.STDistance(@p) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		{`SELECT t.geo.STBuffer(1).STArea() FROM t`, "....OO.....", "....OO....."},
+		{`SELECT t.geo.STAsText().Length FROM t`, "....OO.....", ".....O....."},
+		{`SELECT CAST(x AS geography).Lat FROM t`, "....O......", "..........."},
+		{`SELECT dbo.f(x).Lat`, "....OO.....", ".....O....."},
+		{`SELECT 1 WHERE geography::Point(1, 2, 4326).Lat > 0`, "....O......", "..........."},
+		{`SELECT -geography::Point(1, 2, 4326).Lat`, "....O......", "..........."},
+		// SQL Server rejects these: a reserved word, a number, *, a variable
+		// or a :: after the member.
+		{`SELECT geography::Point(1, 2, 4326).select`, "...........", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).from`, "...........", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).123`, "........O..", "........O.."},
+		{`SELECT geography::Point(1, 2, 4326).*`, "...........", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).@x`, "...........", "..........."},
+		{`SELECT geography::Point(1, 2, 4326).Lat::Foo`, "...........", "..........."},
+		{`SELECT (geography::Point(1, 2, 4326)).*`, "OO......OO.", "OO......OO."},
 		{`SELECT 'geography'::Point(1, -2, 4326)`, "...........", "..........."},
 		{`SELECT geometry::STGeomFromText('POINT(1 1)', 0)`, "....O...O..", "..........."},
 		{`SELECT [geometry]::STGeomFromText('POINT(1 1)', 0)`, "....O...O..", "..........."},
@@ -127,9 +191,8 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT [dbo].[MyType]::Parse('x')`, "....O......", "..........."},
 		{`SELECT [dbo].[MyType]::Parse('x').ToString()`, "....O......", "..........."},
 		{`SELECT geography::Point(1, 2, 4326).STAsText()`, "....O......", "..........."},
-		// A dbo or sys prefix is read as a schema, as SQL Server itself reads
-		// every a.b:: receiver as a type, so a table or alias named dbo or sys
-		// gives a static member call (#1045 review). Only acceptance is added.
+		// SQL Server reads every a.b:: receiver as a type, so a table or alias
+		// named dbo or sys gives a static member, as any other (#1045).
 		{`SELECT dbo.x::Foo(-1) FROM dbo`, "....O......", "..........."},
 		{`SELECT sys.x::Foo('a')`, "....O...O..", "..........."},
 		{`SELECT CAST(x AS NUMERIC(+10, 2)) FROM t`, "...........", "..........."},
@@ -147,7 +210,7 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT CAST(x AS Nullable(Decimal(10, -2))) FROM t`, "...........", "..........."},
 		{`SELECT CAST(x AS Decimal(10, -(2))) FROM t`, "...........", "..........."},
 		{`SELECT CAST(x AS Decimal(10, 1+1)) FROM t`, "...........", "..........."},
-		{`SELECT x::Decimal(10, -(2)) FROM t`, "...........", "..........."},
+		{`SELECT x::Decimal(10, -(2)) FROM t`, "....O......", "..........."},
 		{`SELECT CAST(x AS Enum8('a' = -1, 'b' = 2)) FROM t`, "........O..", "..........."},
 		{`SELECT CAST(x AS Array(String)) FROM t`, ".......OO..", "..........."},
 		{`SELECT CAST(x AS ARRAY) FROM t`, ".......O...", "..........."},
@@ -161,6 +224,15 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`INSERT INTO t x (a) VALUES (1)`, ".....O.....", "..........."},
 		{`WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n FROM c) CYCLE n RESTRICT SELECT * FROM c`, "...O.......", "..........."},
 		{`SELECT a FROM t GROUP BY a WITH ROLLUP`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
+		// WITH ... MERGE (#1049): PostgreSQL 15+ and SQL Server run it; Oracle
+		// 23ai rejects it (ORA-00928), MySQL, MariaDB, SQLite and ClickHouse
+		// have no MERGE, and PostgreSQL rejects WITH RECURSIVE before MERGE
+		// ("WITH RECURSIVE is not supported for MERGE statement").
+		{`WITH s AS (SELECT 1 AS id) MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET x = 1`, "OO..O......", "..........."},
+		{`WITH s AS (SELECT 1 AS id), u AS (SELECT id FROM s) MERGE t AS tgt USING u ON tgt.id = u.id WHEN MATCHED THEN DELETE`, "OO..O......", "..........."},
+		{`WITH s (id) AS (SELECT 1) MERGE INTO t USING s ON t.id = s.id WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id)`, "OO..O......", "..........."},
+		{`WITH RECURSIVE s (id) AS (SELECT 1) MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE`, "...........", "..........."},
+		{`WITH s AS (SELECT 1 AS id) MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET x = 1 RETURNING t.id`, "OO..O......", "..........."},
 		{`(VALUES (1), (2))`, "OO.O.......", "..........."},
 		{`(VALUES ROW(1), ROW(2))`, "..O........", "..........."},
 		{`(VALUES (1)) UNION (VALUES (2))`, "OO.O.......", "..........."},

@@ -140,6 +140,11 @@ type Identifier struct {
 	// precedence over QuoteStyle. It sits next to Quoted so the struct keeps
 	// its size.
 	Quotes NameQuote
+	// Pseudo marks a dialect pseudo-column: the parser sets
+	// PseudoColumnRownum on an unquoted, unqualified ROWNUM in the Oracle
+	// dialect, where it numbers the result rows instead of naming a column.
+	// It fits in the padding after Quotes, so the struct keeps its size.
+	Pseudo PseudoColumn
 	// QuoteStyle is the opening delimiter the source used for the quoted
 	// part(s) of the reference: '"', '`' (MySQL, MariaDB, ClickHouse) or
 	// '[' (SQL Server), and zero when no part was delimited. A reserved

@@ -58,8 +58,9 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 		_, batch := stmt.(*ast.BatchSeparator)
 		add(stmts[i], tree.StatementStarts[i], tree.StatementEnds[i], batch, false)
 		_, verbatim[len(verbatim)-1] = stmt.(*ast.UtilityStatement)
-		terminated[len(terminated)-1] = RequiresTerminator(stmt, layout.Dialect)
-		if i < len(tree.ExecuteSlash) && tree.ExecuteSlash[i] {
+		slash := i < len(tree.ExecuteSlash) && tree.ExecuteSlash[i]
+		terminated[len(terminated)-1] = terminatedIn(stmt, layout.Dialect, len(tree.Statements) > 1 && !slash)
+		if slash {
 			pos := models.Location{}
 			if i < len(tree.ExecuteSlashPositions) {
 				pos = tree.ExecuteSlashPositions[i]
@@ -78,7 +79,7 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 	return joinWithCommentItems(parts, tokens, comments, layout, items)
 }
 
-func formatASTComments(tree *ast.AST, opts ast.FormatOptions, tokens []models.TokenWithSpan) (string, error) {
+func formatASTComments(tree *ast.AST, opts ast.FormatOptions, tokens []models.TokenWithSpan, source string) (string, error) {
 	parts := make([]string, len(tree.Statements))
 	for i, stmt := range tree.Statements {
 		local := opts
@@ -88,7 +89,8 @@ func formatASTComments(tree *ast.AST, opts ast.FormatOptions, tokens []models.To
 		parts[i] = RestoreUnicodeIdentifiers(tree, i, formatStatement(stmt, local), local.Dialect)
 		parts[i] = EnsureStatementTerminator(stmt, parts[i], local.AddSemicolon)
 	}
-	layout := CommentLayout{Dialect: opts.Dialect, Terminator: ";", Gap: "\n", Batches: BatchPositions(tree), Starts: StatementPositions(tree)}
+	layout := CommentLayout{Dialect: opts.Dialect, Terminator: ";", Gap: "\n", Batches: BatchPositions(tree), Starts: StatementPositions(tree),
+		VerbatimLines: opts.NewlinePerClause, Source: source}
 	if opts.AddSemicolon {
 		layout.Terminator = ""
 	}

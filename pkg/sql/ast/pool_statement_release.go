@@ -629,6 +629,7 @@ func releaseTableReference(tr *TableReference, mode releaseMode) {
 	tr.AliasAS = false
 	tr.TableHints = nil
 	tr.WithOrdinality = false
+	tr.Stage = false
 	tr.ColumnAliases = nil // not pooled: a plain string list
 }
 
@@ -844,6 +845,20 @@ func PutMergeStatement(stmt *MergeStatement) {
 func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 	if stmt == nil {
 		return
+	}
+
+	if stmt.With != nil {
+		for _, cte := range stmt.With.CTEs {
+			if cte == nil {
+				continue
+			}
+			releaseStatement(cte.Statement, mode)
+			cte.Statement = nil
+			releaseExpression(cte.ScalarExpr, mode)
+			cte.ScalarExpr = nil
+		}
+		stmt.With.CTEs = nil
+		stmt.With = nil
 	}
 
 	// Release OnCondition

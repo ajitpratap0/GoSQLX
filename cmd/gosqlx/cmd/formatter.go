@@ -315,6 +315,13 @@ func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err 
 			sb.WriteString("\n")
 		}
 		if part.Terminator != ";" || !strings.HasSuffix(formatted, ";") {
+			if strings.HasSuffix(formatted, "*/") && strings.Index("*/"+part.Terminator, part.Terminator) < 2 {
+				// The mysql client looks for the delimiter inside an
+				// executable comment, so with DELIMITER // the text
+				// "*///" ends the comment at the "//" that starts inside
+				// its "*/"; a space keeps them apart (#1049).
+				sb.WriteString(" ")
+			}
 			sb.WriteString(part.Terminator)
 		}
 		sb.WriteString("\n")
@@ -325,6 +332,13 @@ func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err 
 // formatSQLUnitInfo formats one self-contained piece of SQL. The bool reports
 // whether the text holds anything besides whitespace and comments.
 func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
+	return f.formatSQLUnitMasked(sql, true)
+}
+
+// formatSQLUnitMasked is formatSQLUnitInfo; masked allows the retry of a
+// MySQL/MariaDB script whose statements parse only with their executable
+// comments run (see execmask).
+func (f *Formatter) formatSQLUnitMasked(sql string, masked bool) (string, bool, error) {
 	// Acquire a tokenizer for the configured dialect (pooled for the default)
 	tkz, releaseTkz, err := tokenizerForDialect(f.Opts.Dialect)
 	if err != nil {
@@ -347,8 +361,11 @@ func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 	if !hasStatementTokens(tokens, tkz.Comments) {
 		// Whitespace or comments only: there is nothing to format, and the
 		// text is returned untouched (blank input as "") rather than
-		// reported as a syntax error, as in gosqlx.Format.
-		return emptyinput.FormatResult(sql), false, nil
+		// reported as a syntax error, as in gosqlx.Format. An executable
+		// comment is a statement to the server, though: a DELIMITER script
+		// unit holding only one (/*!40101 SET NAMES utf8 */ before its ';')
+		// keeps its terminator (#1049).
+		return emptyinput.FormatResult(sql), hasExecutableComment(tkz.Comments), nil
 	}
 	if emptyinput.OnlyTerminators(tokens) {
 		// Executable comments (/*! SET x=1 */;) with only ";" around them:
@@ -368,6 +385,11 @@ func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 	}
 	if err != nil {
 		// Parser failed, no AST to release
+		if masked {
+			if out, ok := f.formatMaskedUnit(sql); ok {
+				return out, true, nil
+			}
+		}
 		return "", true, fmt.Errorf("parsing failed: %w", err)
 	}
 
@@ -402,11 +424,11 @@ func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 	formatter := NewSQLFormatter(formatterOpts)
 	var formatted string
 	if len(parsedAST.ExecuteSlash) > 0 || len(parsedAST.UnicodeIdentifiers) > 0 {
-		formatted, err = formatMetadataAST(formatter, parsedAST, tokens, comments)
-	} else if len(comments) == 0 {
-		formatted, err = formatter.Format(parsedAST)
+		formatted, err = formatMetadataAST(formatter, parsedAST, sql, tokens, comments)
 	} else {
-		formatted, err = formatter.FormatWithComments(parsedAST, tokens, comments)
+		// The tokens and source also matter without comments: readable
+		// output keeps the line layout of bodies kept as written.
+		formatted, err = formatter.FormatSource(parsedAST, sql, tokens, comments)
 	}
 	if err != nil {
 		return "", true, fmt.Errorf("render: %w (input left unchanged)", err)
@@ -425,7 +447,7 @@ func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 		upperOpts := formatterOpts
 		upperOpts.UppercaseKw = true
 		if len(parsedAST.ExecuteSlash) > 0 || len(parsedAST.UnicodeIdentifiers) > 0 {
-			verifyText, err = formatMetadataAST(NewSQLFormatter(upperOpts), parsedAST, tokens, comments)
+			verifyText, err = formatMetadataAST(NewSQLFormatter(upperOpts), parsedAST, sql, tokens, comments)
 		} else {
 			verifyText, err = NewSQLFormatter(upperOpts).Format(parsedAST)
 		}
@@ -444,6 +466,17 @@ func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 	}
 
 	return formatted, true, nil
+}
+
+// hasExecutableComment reports whether comments hold a MySQL/MariaDB
+// executable comment (/*! ... */, /*M! ... */), whose content the server runs.
+func hasExecutableComment(comments []models.Comment) bool {
+	for _, c := range comments {
+		if strings.HasPrefix(c.Text, "/*!") || strings.HasPrefix(c.Text, "/*M!") {
+			return true
+		}
+	}
+	return false
 }
 
 // formatSQLUnit formats one self-contained piece of SQL.
@@ -470,7 +503,7 @@ func endsInLineComment(s, dialect string) bool {
 
 // formatMetadataAST retains source spelling and client execute lines that the
 // legacy per-statement CLI renderer cannot represent on its own.
-func formatMetadataAST(f *SQLFormatter, tree *ast.AST, tokens []models.TokenWithSpan, comments []models.Comment) (string, error) {
+func formatMetadataAST(f *SQLFormatter, tree *ast.AST, source string, tokens []models.TokenWithSpan, comments []models.Comment) (string, error) {
 	parts := make([]string, len(tree.Statements))
 	for i, stmt := range tree.Statements {
 		part, err := pkgformatter.FormatStatementChecked(stmt, f.style)
@@ -480,6 +513,7 @@ func formatMetadataAST(f *SQLFormatter, tree *ast.AST, tokens []models.TokenWith
 		parts[i] = pkgformatter.RestoreUnicodeIdentifiers(tree, i, part, f.style.Dialect)
 	}
 	layout := f.layout()
+	layout.Source = source
 	if len(tree.ExecuteSlash) > 0 {
 		layout.Gap = "\n"
 	}

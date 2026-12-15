@@ -298,7 +298,7 @@ func TestDDLObjects_VerbatimObjects(t *testing.T) {
 		{keywords.DialectPostgreSQL, `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`, "CREATE EXTENSION"},
 		{keywords.DialectPostgreSQL, "CREATE TYPE mood AS ENUM ('sad', 'ok')", "CREATE TYPE"},
 		{keywords.DialectPostgreSQL, "CREATE OR REPLACE FUNCTION f() RETURNS int AS $$ SELECT 1; $$ LANGUAGE sql", "CREATE FUNCTION"},
-		{keywords.DialectPostgreSQL, "CREATE TRIGGER trg BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION f()", "CREATE TRIGGER"},
+		{keywords.DialectPostgreSQL, "CREATE EVENT TRIGGER et ON ddl_command_start EXECUTE FUNCTION f()", "CREATE EVENT TRIGGER"},
 		{keywords.DialectMySQL, "CREATE DATABASE IF NOT EXISTS app CHARACTER SET utf8mb4", "CREATE DATABASE"},
 		{keywords.DialectMySQL, "CREATE DEFINER = 'root'@'localhost' PROCEDURE p() DELETE FROM s", "CREATE PROCEDURE"},
 		{keywords.DialectMySQL, "CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW v AS SELECT 1", "CREATE VIEW"},

@@ -226,7 +226,7 @@ realworld/snowflake/02_reporting.sql 27 8343711f3842d0dd 66106628a5643b3f
 realworld/snowflake/03_ddl_migrations.sql 37 263c5918ef47715f a56340efd7ed5c27
 realworld/snowflake/04_window_analytics.sql 18 54b79481736c9fa3 cbe91b90c8dd4ae9
 realworld/snowflake/05_dialect_specific.sql 51 7c6d9815523bdf7b 3d414422207a855a
-realworld/snowflake/06_etl_merge.sql 36 ed8675b2375da4aa f8b4c9336bf974cd
+realworld/snowflake/06_etl_merge.sql 36 d27a60de0a12e6e9 f8b4c9336bf974cd
 realworld/snowflake/07_admin.sql 53 c473b153318edb16 =
 realworld/snowflake/08_pivot_match.sql 23 0b1cc7a5d1cb7e57 09d3fd4baa3da784
 realworld/snowflake/09_dbt_models.sql 18 5a1deafcf2a4edfd 3e7c146bfc7ccb76
@@ -251,7 +251,7 @@ realworld/sqlserver/04_window_analytics.sql 17 666138091bd0d7c4 =
 realworld/sqlserver/05_dialect_specific.sql 35 0f98bfb9a87d0920 eeea47beb1c0ccde
 realworld/sqlserver/06_merge_etl.sql 19 1bf15c2e853f373b 2f56c97d54e88529
 realworld/sqlserver/07_ctes_deep.sql 21 b5585590a94fe942 d242e6a400057298
-realworld/sqlserver/08_procs_batches.sql 32 8f3567115fb8e0d0 93bbac05d10454ad
+realworld/sqlserver/08_procs_batches.sql 32 085d3ff9a57da894 93bbac05d10454ad
 realworld/sqlserver/09_admin_dmv.sql 20 63a4050ad83fd4a0 13c706b6d26aa985
 realworld/sqlserver/10_etl_mixed.sql 30 00b61f7ce3f31f81 aa286036d4d9fab4
 realworld/sqlserver/11_batches_no_semicolons.sql 18 ecc47eadece0c928 f1ff5147e05fd00d

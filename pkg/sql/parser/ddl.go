@@ -24,6 +24,7 @@
 package parser
 
 import (
+	"math"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -360,7 +361,6 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 
 	// Parse column definitions and constraints
 	likeSeen := false
-	var pendingLike []int // LIKE elements not yet followed by a column
 	for {
 		// MariaDB / SQL Server: PERIOD FOR name (start_col, end_col), an
 		// application-time or system-time period. Without FOR, PERIOD is a
@@ -379,10 +379,8 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			if err := p.parseTableConstraintInto(&constraint, true); err != nil {
 				return err
 			}
-			if constraint.Type == "LIKE" {
-				likeSeen = true
-				pendingLike = append(pendingLike, len(stmt.Constraints))
-			}
+			likeSeen = likeSeen || constraint.Type == "LIKE"
+			constraint.BeforeColumn = int32(min(len(stmt.Columns)+1, math.MaxInt32))
 			stmt.Constraints = append(stmt.Constraints, constraint)
 		} else {
 			// PostgreSQL and Redshift accept column definitions after a
@@ -392,10 +390,6 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			if likeSeen && !p.dialectAllows(dialect.PostgreSQL, dialect.Redshift, dialect.Generic) {
 				return p.expectedError("no column definition after LIKE source_table")
 			}
-			for _, j := range pendingLike {
-				stmt.Constraints[j].BeforeColumn = len(stmt.Columns) + 1
-			}
-			pendingLike = pendingLike[:0]
 			// Parse column definition into a local value (no heap
 			// object per column); the list keeps a copy.
 			var colDef ast.ColumnDef
@@ -654,6 +648,7 @@ func (p *Parser) parsePartitionValues(partDef *ast.PartitionDefinition) error {
 			}
 		} else if p.isTokenMatch("MAXVALUE") {
 			partDef.LessThan = &ast.Identifier{Name: "MAXVALUE"}
+			partDef.LessThanBare = true
 			p.advance()
 		} else {
 			return p.expectedError("( or MAXVALUE")

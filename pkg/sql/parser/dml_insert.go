@@ -141,6 +141,7 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			return nil, err
 		}
 		stmt.Columns = cols
+		stmt.EmptyColumnList = len(cols) == 0
 	}
 
 	// Parse SQL Server OUTPUT clause (between column list and VALUES).
@@ -778,6 +779,7 @@ func (p *Parser) parseInsertSourceQuery() (ast.Statement, error) {
 		p.advance() // Consume (
 		open++
 	}
+	parens := open
 	prev := p.dmlReturning
 	p.dmlReturning = true
 	stmt, err := p.parseQuerySource()
@@ -791,6 +793,7 @@ func (p *Parser) parseInsertSourceQuery() (ast.Statement, error) {
 		}
 		p.advance() // Consume )
 	}
+	p.recordQueryParens(stmt, parens)
 	return stmt, nil
 }
 

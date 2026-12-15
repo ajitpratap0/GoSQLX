@@ -25,7 +25,9 @@ func TestLimitCommaPlaceholders(t *testing.T) {
 		{keywords.DialectSQLite, "SELECT a FROM t LIMIT ?, ?", "SELECT a FROM t LIMIT ?, ?"},
 		{keywords.DialectSQLite, "SELECT a FROM t LIMIT ?2, ?1", "SELECT a FROM t LIMIT ?2, ?1"},
 		{keywords.DialectMySQL, "SELECT a FROM t LIMIT ? OFFSET ?", "SELECT a FROM t LIMIT ? OFFSET ?"},
-		{keywords.DialectMySQL, "SELECT a FROM t LIMIT 5, 10", "SELECT a FROM t LIMIT 10 OFFSET 5"},
+		// Literals keep the spelling written (SelectExtras.LimitComma).
+		{keywords.DialectMySQL, "SELECT a FROM t LIMIT 5, 10", "SELECT a FROM t LIMIT 5, 10"},
+		{keywords.DialectPostgreSQL, "SELECT a FROM t OFFSET $1 LIMIT $2", "SELECT a FROM t OFFSET $1 LIMIT $2"},
 		{keywords.DialectMySQL, "SELECT a FROM t LIMIT ?", "SELECT a FROM t LIMIT ?"},
 	}
 	for _, tt := range tests {

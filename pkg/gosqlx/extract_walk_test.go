@@ -76,8 +76,8 @@ func TestFunctionCallDirectChildren(t *testing.T) {
 	if n := reflect.TypeFor[ast.FunctionCall]().NumField(); n != 12 {
 		t.Errorf("ast.FunctionCall has %d fields, the collector's direct walk was written for 12; check walkFunctionChildren", n)
 	}
-	if n := reflect.TypeFor[ast.BinaryExpression]().NumField(); n != 11 {
-		t.Errorf("ast.BinaryExpression has %d fields, the collector's direct walk was written for 11; check collectFromNode", n)
+	if n := reflect.TypeFor[ast.BinaryExpression]().NumField(); n != 14 {
+		t.Errorf("ast.BinaryExpression has %d fields, the collector's direct walk was written for 14; check collectFromNode", n)
 	}
 
 	type input struct {

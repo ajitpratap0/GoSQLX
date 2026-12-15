@@ -114,7 +114,9 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 		}
 		p.advance()
 		lit := p.newStringLiteral(tok.Value)
-		lit.EnsureExtras().Prefix = prefix
+		x := lit.EnsureExtras()
+		x.Prefix = prefix
+		x.BytesFirst = tok.Quote == 'B'
 		return lit, true
 	case models.TokenTypeIdentifier:
 		// _charset'text': an underscore word directly followed by a string.
@@ -133,18 +135,28 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 		p.advance() // charset name
 		str := p.currentToken.Token.Value
 		p.advance() // string
+		var pieces []string
+		onLines := false
 		if p.concatsAdjacentStrings() && (p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)) {
-			// _binary 'a' 'b' introduces the concatenation 'ab'.
+			// _binary 'a' 'b' introduces the concatenation 'ab'; the
+			// pieces are kept so that formatting writes them as written.
 			var sb strings.Builder
 			sb.WriteString(str)
+			pieces = append(pieces, str)
 			for p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString) {
+				onLines = onLines || p.currentToken.Start.Line > p.tokens[p.currentPos-1].End.Line
 				sb.WriteString(p.currentToken.Token.Value)
+				pieces = append(pieces, p.currentToken.Token.Value)
 				p.advance()
 			}
 			str = sb.String()
 		}
 		lit := p.newStringLiteralFrom(str, first)
-		lit.EnsureExtras().Prefix = tok.Value
+		x := lit.EnsureExtras()
+		x.Prefix = tok.Value
+		if len(pieces) > 1 {
+			x.Pieces = &ast.StringPieces{Texts: pieces, OnLines: onLines}
+		}
 		return lit, true
 	}
 	return nil, false

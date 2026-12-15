@@ -720,10 +720,16 @@ gosqlx lint --fail-on-warn query.sql
 
 ### Exit Codes
 
+The same for files, inline SQL and stdin. The MCP `lint_sql` tool and the C
+and Python bindings run the same rules (L001-L010) and report this verdict as
+`passed`. The WASM playground applies the same rule as `passed` to the rules it
+runs (L001-L030), so an error-severity rule outside L001-L010, such as L011
+(DELETE without WHERE), fails there and not in `gosqlx lint`.
+
 | Code | Meaning |
 |------|---------|
-| 0 | No violations (or info only) |
-| 1 | Violations found (errors/warnings), or the SQL has a syntax error |
+| 0 | No error-severity violations (warnings and info only, or none) |
+| 1 | An error-severity violation, a warning with `--fail-on-warn`, or a syntax error. Info never fails the run |
 
 ---
 

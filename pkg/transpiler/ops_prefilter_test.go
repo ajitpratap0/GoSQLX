@@ -66,6 +66,11 @@ func TestOpsSkipIsSafe(t *testing.T) {
 	forEachDialectPair(t, "pairs", dialects, func(t *testing.T, fi, _ int, from, to keywords.SQLDialect) {
 		requireInputs(t, parsed[fi], from)
 		for _, sql := range parsed[fi] {
+			if retargetsModulo(sql, scanSource(sql), from, to) {
+				// Not skipped: the prefilter walks this pair for its
+				// modulo rewrites.
+				continue
+			}
 			tree, err := parser.ParseWithDialect(sql, from)
 			if err != nil {
 				t.Fatalf("reparse %s %q: %v", from, sql, err)

@@ -145,6 +145,12 @@ type TableModifiers struct {
 	IndexedBy string
 	// NotIndexed is the SQLite NOT INDEXED modifier.
 	NotIndexed bool
+	// ValuesBare reports a Snowflake FROM VALUES (...) written without the
+	// enclosing parentheses; it is rendered that way.
+	ValuesBare bool `astjson:"after=Values"`
+	// HintsNoWith reports SQL Server table hints written without WITH
+	// (dbo.t (NOLOCK)); they are rendered that way.
+	HintsNoWith bool `astjson:"after=ValuesBare"`
 	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
 	WithSchema []OpenJSONColumn
 	// InheritStar is the PostgreSQL descendant marker after a table name
@@ -235,10 +241,35 @@ func (t *TableReference) joinGroup() *JoinGroup {
 // nil when t is an ordinary table reference.
 func TableRefJoinGroup(t *TableReference) *JoinGroup { return t.joinGroup() }
 
+// JoinOpenParens returns the number of "(" written in front of the first
+// table of a join chain: one for each ")" recorded in JoinClause.CloseParens.
+func JoinOpenParens(joins []JoinClause) int {
+	n := 0
+	for i := range joins {
+		n += int(joins[i].CloseParens)
+	}
+	return n
+}
+
+// writeOpenParens writes the "(" of the flattened join groups in joins.
+func writeOpenParens(w textWriter, joins []JoinClause) {
+	for n := JoinOpenParens(joins); n > 0; n-- {
+		w.WriteByte('(')
+	}
+}
+
+// writeCloseParens writes the ")" recorded after j.
+func writeCloseParens(w textWriter, j *JoinClause) {
+	for n := j.CloseParens; n > 0; n-- {
+		w.WriteByte(')')
+	}
+}
+
 // writeJoinGroup writes g in parentheses: its tables separated by ", ", then
 // its joins.
 func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 	buf.WriteByte('(')
+	writeOpenParens(buf, g.Joins)
 	writeTableRefList(buf, g.Tables)
 	for i := range g.Joins {
 		if !g.Joins[i].Comma {
@@ -345,7 +376,7 @@ func writeTableRefPreAlias(w textWriter, t *TableReference, kw func(string) stri
 		}
 		w.WriteByte(')')
 	}
-	if t.ForSystemTime != nil {
+	if t.ForSystemTime != nil && !t.ForSystemTime.AfterAlias {
 		w.WriteByte(' ')
 		writeForSystemTime(w, t.ForSystemTime, kw)
 	}
@@ -364,6 +395,17 @@ func writeTableRefPreAlias(w textWriter, t *TableReference, kw func(string) stri
 // TABLESAMPLE, ClickHouse FINAL, MySQL index hints and SQLite INDEXED BY.
 // Each is preceded by a space.
 func writeTableRefPostAlias(w textWriter, t *TableReference, kw func(string) string) {
+	writeTableRefPostAliasModifiers(w, t, kw)
+	if t.ForSystemTime != nil && t.ForSystemTime.AfterAlias {
+		w.WriteByte(' ')
+		writeForSystemTime(w, t.ForSystemTime, kw)
+	}
+}
+
+// writeTableRefPostAliasModifiers writes the modifiers of
+// writeTableRefPostAlias other than a FOR SYSTEM_TIME clause written after
+// the alias, which follows them.
+func writeTableRefPostAliasModifiers(w textWriter, t *TableReference, kw func(string) string) {
 	if t.Final {
 		w.WriteByte(' ')
 		w.WriteString(kw("FINAL"))
@@ -420,7 +462,7 @@ func writeTableRefPostAlias(w textWriter, t *TableReference, kw func(string) str
 // kw (nil keeps them upper case). It returns "" without allocating when
 // there are none.
 func TableRefPreAliasSQL(t *TableReference, kw func(string) string) string {
-	if t == nil || (t.ForSystemTime == nil && t.TimeTravel == nil && t.flashback() == nil &&
+	if t == nil || ((t.ForSystemTime == nil || t.ForSystemTime.AfterAlias) && t.TimeTravel == nil && t.flashback() == nil &&
 		(t.tableSample() == nil || t.tableSample().AfterAlias) &&
 		(t.Modifiers == nil || (len(t.Modifiers.Partitions) == 0 && t.Modifiers.PartitionFor == nil && len(t.Modifiers.WithSchema) == 0 &&
 			!t.Modifiers.InheritStar && !t.Modifiers.ForPath))) {
@@ -435,10 +477,12 @@ func TableRefPreAliasSQL(t *TableReference, kw func(string) string) string {
 }
 
 // TableRefPostAliasSQL returns the table modifiers written after a table
-// alias (TABLESAMPLE, FINAL, index hints, INDEXED BY), each preceded by a
-// space; see TableRefPreAliasSQL.
+// alias (TABLESAMPLE, FINAL, index hints, INDEXED BY, a FOR SYSTEM_TIME
+// written after the alias), each preceded by a space; see
+// TableRefPreAliasSQL.
 func TableRefPostAliasSQL(t *TableReference, kw func(string) string) string {
 	if t == nil || (!t.Final && (t.tableSample() == nil || !t.tableSample().AfterAlias) &&
+		(t.ForSystemTime == nil || !t.ForSystemTime.AfterAlias) &&
 		(t.Modifiers == nil || (t.Modifiers.Sample == nil && len(t.Modifiers.IndexHints) == 0 && t.Modifiers.IndexedBy == "" && !t.Modifiers.NotIndexed && len(t.Modifiers.QueryPartition) == 0 && t.Modifiers.WithOffset == nil))) {
 		return ""
 	}
@@ -815,7 +859,7 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 	}
 	if m := tr.Modifiers; m != nil && m.Values != nil {
 		releaseValues(m.Values, mode)
-		m.Values = nil
+		m.Values, m.ValuesBare = nil, false
 	}
 	if g := tr.joinGroup(); g != nil {
 		for i := range g.Tables {

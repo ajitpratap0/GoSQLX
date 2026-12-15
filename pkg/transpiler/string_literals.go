@@ -75,6 +75,14 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 			err = fmt.Errorf("string literal contains the control character %U, which %s cannot represent in a string literal", c, to)
 		}
 	})
+	// A typed literal (DATE '...') is written raw only for a target that
+	// reads backslashes as ordinary characters.
+	ast.Inspect(node, func(n ast.Node) bool {
+		if t, ok := n.(*ast.TypedLiteral); ok && t != nil {
+			t.RawBackslash = esc == dialect.StringEscapeNone
+		}
+		return true
+	})
 	return err
 }
 

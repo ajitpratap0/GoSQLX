@@ -44,7 +44,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	}
 
 	// DISTINCT / ALL modifier
-	isDistinct, distinctOnColumns, err := p.parseDistinctModifier()
+	isDistinct, distinctWord, distinctOnColumns, err := p.parseDistinctModifier()
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		selectModifiers = p.parseSelectModifiers()
 	}
 	if len(selectModifiers) > 0 && !isDistinct && p.isType(models.TokenTypeDistinct) {
-		if isDistinct, distinctOnColumns, err = p.parseDistinctModifier(); err != nil {
+		if isDistinct, distinctWord, distinctOnColumns, err = p.parseDistinctModifier(); err != nil {
 			return nil, err
 		}
 	}
@@ -90,11 +90,11 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	}
 
 	// BigQuery SELECT [DISTINCT] AS STRUCT / AS VALUE.
-	var selectAs string
+	var selectAs ast.SelectShape
 	if p.dialectTyped == dialect.BigQuery && p.isType(models.TokenTypeAs) &&
 		(p.peekValueIs(1, "STRUCT") || p.peekValueIs(1, "VALUE")) {
 		p.advance() // AS
-		selectAs = strings.ToUpper(p.currentToken.Token.Value)
+		selectAs = ast.SelectShapeOf(p.currentToken.Token.Value)
 		p.advance()
 	}
 
@@ -129,12 +129,15 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 
 	// Initialise the statement early so clause parsers can check dialect etc.
 	selectStmt.Distinct = isDistinct
+	if distinctWord != "" {
+		selectStmt.EnsureExtras().DistinctWord = ast.DistinctSynonymOf(distinctWord)
+	}
 	selectStmt.DistinctOnColumns = distinctOnColumns
 	selectStmt.Top = topClause
 	selectStmt.From = tables
 	selectStmt.Joins = joins
 	selectStmt.TableName = tableName
-	if len(selectModifiers) > 0 || into != nil || selectAs != "" {
+	if len(selectModifiers) > 0 || into != nil || selectAs != ast.SelectAsNone {
 		selectStmt.Extras = &ast.SelectExtras{SelectModifiers: selectModifiers, Into: into, SelectAs: selectAs}
 	}
 	// The SAMPLE of a lone FROM table is the statement's SAMPLE clause.
@@ -272,6 +275,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 					return nil, startErr
 				}
 				selectStmt.StartWith = startExpr
+				cb.StartWithAfter = true
 			}
 		}
 	}
@@ -440,18 +444,19 @@ func (p *Parser) isOrderSiblingsBy() bool {
 }
 
 // parseDistinctModifier parses the optional DISTINCT [ON (...)] or ALL keyword
-// immediately after SELECT.
-func (p *Parser) parseDistinctModifier() (isDistinct bool, distinctOnColumns []ast.Expression, err error) {
+// immediately after SELECT. word is the synonym spelled instead of DISTINCT
+// (DISTINCTROW, UNIQUE), "" otherwise.
+func (p *Parser) parseDistinctModifier() (isDistinct bool, word string, distinctOnColumns []ast.Expression, err error) {
 	// MySQL and MariaDB: DISTINCTROW is a synonym of DISTINCT.
 	if v := p.currentToken.Token.Value; len(v) == len("DISTINCTROW") && p.currentToken.Token.Quote == 0 &&
 		equalsUpper(v, "DISTINCTROW") && p.isMySQLFamily() {
 		p.advance() // Consume DISTINCTROW
-		return true, nil, nil
+		return true, "DISTINCTROW", nil, nil
 	}
 	// Oracle: UNIQUE is a synonym of DISTINCT.
 	if p.isType(models.TokenTypeUnique) && p.IsOracle() {
 		p.advance() // Consume UNIQUE
-		return true, nil, nil
+		return true, "UNIQUE", nil, nil
 	}
 	if p.isType(models.TokenTypeDistinct) {
 		isDistinct = true
@@ -462,14 +467,14 @@ func (p *Parser) parseDistinctModifier() (isDistinct bool, distinctOnColumns []a
 			p.advance() // Consume ON
 
 			if !p.isType(models.TokenTypeLParen) {
-				return false, nil, p.expectedError("( after DISTINCT ON")
+				return false, "", nil, p.expectedError("( after DISTINCT ON")
 			}
 			p.advance() // Consume (
 
 			for {
 				expr, e := p.parseExpression()
 				if e != nil {
-					return false, nil, e
+					return false, "", nil, e
 				}
 				distinctOnColumns = append(distinctOnColumns, expr)
 				if !p.isType(models.TokenTypeComma) {
@@ -479,14 +484,14 @@ func (p *Parser) parseDistinctModifier() (isDistinct bool, distinctOnColumns []a
 			}
 
 			if !p.isType(models.TokenTypeRParen) {
-				return false, nil, p.expectedError(") after DISTINCT ON expression list")
+				return false, "", nil, p.expectedError(") after DISTINCT ON expression list")
 			}
 			p.advance() // Consume )
 		}
 	} else if p.isType(models.TokenTypeAll) {
 		p.advance() // ALL is the default; just consume it
 	}
-	return isDistinct, distinctOnColumns, nil
+	return isDistinct, "", distinctOnColumns, nil
 }
 
 // isNonTopDialect reports whether the active dialect uses LIMIT/OFFSET or
@@ -654,12 +659,13 @@ func (p *Parser) pushSelectColumns() error {
 				p.advance() // Consume AS
 				var alias string
 				var aliasQuote ast.NameQuote
+				var aliasLiteral *ast.LiteralValue
 				if p.isStringAlias() {
 					// AS 'alias' (MySQL, MariaDB, SQLite, SQL Server): a string
 					// literal names the column. It is the same alias as the
-					// name written delimited, so it is recorded like one and
-					// written back without the string quotes.
-					alias, aliasQuote = p.parseStringAlias()
+					// name written delimited, so it is recorded like one; the
+					// literal is kept so formatting writes it as written.
+					alias, aliasQuote, aliasLiteral = p.parseStringAlias()
 				} else {
 					if !p.isAliasAfterAS() {
 						return p.expectedError("alias name after AS")
@@ -668,18 +674,18 @@ func (p *Parser) pushSelectColumns() error {
 					aliasQuote = p.aliasNameQuote()
 					p.advance()
 				}
-				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
+				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote, AliasLiteral: aliasLiteral}
 			case p.canBeAlias() && !p.isSelectAliasRefused():
 				// Implicit alias: SELECT expr name. canBeAlias refuses the
 				// words that end the item or start the next statement.
-				expr = &ast.AliasedExpression{Expr: expr, Alias: p.currentToken.Token.Value, AliasQuote: p.aliasNameQuote()}
+				expr = &ast.AliasedExpression{Expr: expr, Alias: p.currentToken.Token.Value, AliasQuote: p.aliasNameQuote(), AliasBare: p.aliasKeepsAS()}
 				p.advance()
 			case p.isStringAlias():
 				// Implicit string alias (SELECT id 'name'), where AS 'name'
 				// is accepted too. Adjacent literals are consumed with the
 				// expression (MySQL concatenation) before this point.
-				alias, aliasQuote := p.parseStringAlias()
-				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote}
+				alias, aliasQuote, aliasLiteral := p.parseStringAlias()
+				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote, AliasLiteral: aliasLiteral, AliasBare: true}
 			}
 		}
 
@@ -698,6 +704,20 @@ func (p *Parser) pushSelectColumns() error {
 	return nil
 }
 
+// aliasKeepsAS reports whether the current token, read as an alias, keeps
+// AS exactly as the source wrote it when formatted: a double-quoted name in
+// a dialect where a double-quoted token may be a string (MySQL without
+// ANSI_QUOTES), where AS decides what it means, or a word the tokenizer
+// reads as a keyword (TARGET, VALUE), which a fingerprint does not treat as
+// a name and so keeps the AS in front of it.
+func (p *Parser) aliasKeepsAS() bool {
+	q := p.currentIdentQuote()
+	if q == 0 {
+		return p.currentToken.Token.Type != models.TokenTypeIdentifier
+	}
+	return q == '"' && p.doubleQuoteMayBeString()
+}
+
 // isStringAlias reports whether the current token is a string literal used as
 // a column alias, which MySQL, MariaDB, SQLite and SQL Server accept.
 func (p *Parser) isStringAlias() bool {
@@ -708,8 +728,9 @@ func (p *Parser) isStringAlias() bool {
 }
 
 // parseStringAlias consumes the string literal at the current token as a
-// column alias and returns its name and delimiter.
-func (p *Parser) parseStringAlias() (string, ast.NameQuote) {
+// column alias and returns its name, the delimiter that writes it as a name,
+// and the literal as written.
+func (p *Parser) parseStringAlias() (string, ast.NameQuote, *ast.LiteralValue) {
 	alias := p.currentToken.Token.Value
 	quote := '"'
 	if p.isMySQLFamily() {
@@ -719,7 +740,7 @@ func (p *Parser) parseStringAlias() (string, ast.NameQuote) {
 	}
 	aliasQuote := p.appendNamePartQuoted(0, quote)
 	p.advance()
-	return alias, aliasQuote
+	return alias, aliasQuote, p.newStringLiteral(alias)
 }
 
 // Co-allocation blocks for SELECT statements. The sizes are chosen against Go's

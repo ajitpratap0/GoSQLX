@@ -56,6 +56,16 @@ type StarExpression struct {
 	// Apply holds the ClickHouse APPLY (function) transformers, in order. The
 	// wildcard may also be a COLUMNS('regexp') call.
 	Apply []Expression
+	// ApplyBare marks, bit i for Apply[i], a transformer written without
+	// parentheses (APPLY toString), which renderers write back that way;
+	// ClearSourceSpellings writes APPLY (f). Only the first 64 are marked.
+	ApplyBare uint64
+}
+
+// applyBareAt reports whether Apply[i] was written without parentheses (a
+// bare function name, marked in ApplyBare).
+func (s *StarExpression) applyBareAt(i int) bool {
+	return i < 64 && s.ApplyBare&(1<<uint(i)) != 0
 }
 
 // StarRename is one RENAME (old AS new) item of a StarExpression.
@@ -167,7 +177,12 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 		}
 		buf.WriteByte(')')
 	}
-	for _, a := range s.Apply {
+	for i, a := range s.Apply {
+		if s.applyBareAt(i) {
+			buf.WriteString(" APPLY ")
+			writeExpr(buf, a)
+			continue
+		}
 		buf.WriteString(" APPLY (")
 		writeExpr(buf, a)
 		buf.WriteByte(')')

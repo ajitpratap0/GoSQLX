@@ -31,6 +31,23 @@ import (
 // case, "table" quoted because it is a keyword, a MySQL `exists` alias with
 // its backticks, and an Oracle bare emp# without any.
 
+// nameRules selects how the parser marks delimited names.
+type nameRules uint8
+
+const (
+	// namesEngine marks what the dialect's engine needs to read the same
+	// name, keeping the source's quotes where a bare name could read
+	// differently.
+	namesEngine nameRules = iota
+	// namesStable is the rule set fingerprints were stored with (see
+	// WithStableNameMarks).
+	namesStable
+	// namesRetarget is namesEngine for a tree rendered for another dialect
+	// (see internal/parsehook.ParseForRetarget): the target decides the
+	// delimiters of a double-quoted name.
+	namesRetarget
+)
+
 // delimitedNameMustStayQuoted reports whether name, written delimited with
 // quote in the source, must keep delimiters to mean the same name: see
 // ast.DelimitedNameMustStayQuoted, plus any word the tokenizer reads as a
@@ -39,8 +56,15 @@ func (p *Parser) delimitedNameMustStayQuoted(name string, quote rune) bool {
 	if quote == 0 {
 		return false
 	}
-	if p.stableNames {
+	if p.names == namesStable {
 		return namequote.MustStayQuoted(name, keywords.SQLDialect(p.dialect))
+	}
+	if quote == '"' && p.names != namesRetarget && p.doubleQuoteMayBeString() {
+		// Bare, the name would be read differently where a double-quoted
+		// token may be a string (MySQL without ANSI_QUOTES): keep the
+		// quotes the source wrote. A tree rendered for another dialect
+		// takes the target's delimiters instead.
+		return true
 	}
 	return namequote.MustStayQuotedForEngine(name, keywords.SQLDialect(p.dialect))
 }
@@ -66,7 +90,7 @@ func (p *Parser) currentNameQuote() ast.NameQuote {
 // and a different, lower-case name in Snowflake).
 func (p *Parser) aliasNameQuote() ast.NameQuote {
 	q := p.currentNameQuote()
-	if !p.stableNames && q == 0 && p.currentIdentQuote() == 0 && ast.IsReservedNameWord(p.currentToken.Token.Value) {
+	if p.names != namesStable && q == 0 && p.currentIdentQuote() == 0 && ast.IsReservedNameWord(p.currentToken.Token.Value) {
 		q = q.WithBareHash(true)
 	}
 	return q
@@ -79,12 +103,21 @@ func (p *Parser) appendNamePart(q ast.NameQuote) ast.NameQuote {
 }
 
 // nameQuoteRelevant reports whether a name part with delimiter quote (0 for
-// a bare part) can record anything in a NameQuote: it is delimited, or it is
-// an Oracle name that may carry a bare '#'. Hot paths check it inline before
+// a bare part) can record anything in a NameQuote: it is delimited, it is
+// an Oracle name that may carry a bare '#', or it is a bare T-SQL variable
+// name such as @@global (see isBareVariableName). Hot paths check it before
 // calling appendNamePartQuoted, since appending an unmarked part to a zero
 // NameQuote leaves it zero.
 func (p *Parser) nameQuoteRelevant(quote rune) bool {
-	return quote != 0 || p.dialect == string(keywords.DialectOracle)
+	return quote != 0 || p.dialect == string(keywords.DialectOracle) || p.isBareVariableName()
+}
+
+// isBareVariableName reports whether the current token is a bare name part
+// starting with '@' (SQL Server @@global in @@global.x), which is written
+// bare again rather than delimited.
+func (p *Parser) isBareVariableName() bool {
+	v := p.currentToken.Token.Value
+	return len(v) > 1 && v[0] == '@' && p.currentToken.Token.Quote == 0 && p.names != namesStable
 }
 
 // appendNamePartQuoted is appendNamePart for a caller that already has the
@@ -95,7 +128,7 @@ func (p *Parser) appendNamePartQuoted(q ast.NameQuote, quote rune) ast.NameQuote
 	}
 	if quote == 0 {
 		q = q.AppendPart(false)
-		if p.isOracleBareHashName() {
+		if p.isOracleBareHashName() || p.isBareVariableName() {
 			q = q.WithBareHash(true)
 		}
 		return q
@@ -161,16 +194,24 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 	p.advance()
 	if dashed && firstQuote == 0 && p.dialectTyped == dialect.BigQuery && p.isType(models.TokenTypeMinus) {
 		if dashed, ok := p.parseBigQueryDashedName(first); ok {
-			// my-project.d.t: written back delimited, `my-project`.d.t,
-			// which BigQuery reads as the same name. BigQuery takes the
-			// dashed form wherever it reads an object path, so DDL names
-			// (DROP, TRUNCATE, ALTER TABLE, CREATE VIEW, ...) get it too.
+			// my-project.d.t: BigQuery takes the dashed form wherever it
+			// reads an object path, so DDL names (DROP, TRUNCATE, ALTER
+			// TABLE, CREATE VIEW, ...) get it too. It is written back bare
+			// as written (BareHash), so formatting keeps the statement's
+			// tokens; a tree rendered for another dialect, or with the
+			// stable rules fingerprints were stored with, writes it
+			// delimited, `my-project`.d.t, which BigQuery reads as the same
+			// name.
 			first = dashed
-			q = ast.NameQuote(0).AppendPart(true).WithStyle('`')
+			if p.names == namesEngine {
+				q = ast.NameQuote(0).AppendPart(false).WithBareHash(true)
+			} else {
+				q = ast.NameQuote(0).AppendPart(true).WithStyle('`')
+			}
 		}
 	}
 	if !p.isType(models.TokenTypePeriod) {
-		if !p.stableNames && q.Part(0) && strings.IndexByte(first, '.') >= 0 {
+		if p.names != namesStable && q.Part(0) && strings.IndexByte(first, '.') >= 0 {
 			if strings.Count(first, ".") > ast.MaxWholeDots {
 				p.noteLostDelimiterAt(start) // too many dots to mark as one token
 			} else {
@@ -361,7 +402,7 @@ func (p *Parser) recordUnicodeIdentifiers(tree *ast.AST, start, end int) {
 // ANSI_QUOTES is set), SQLite (its double-quoted string fallback) and
 // BigQuery. The formatter keeps the quotes of such a token.
 func (p *Parser) doubleQuoteMayBeString() bool {
-	if p.stableNames {
+	if p.names == namesStable {
 		return false
 	}
 	switch keywords.SQLDialect(p.dialect) {

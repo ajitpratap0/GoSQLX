@@ -40,6 +40,10 @@ const (
 // ErrEmptyFile is returned (wrapped) when an input file has no content.
 var ErrEmptyFile = errors.New("file is empty")
 
+// ErrFileNotFound is returned (wrapped) when an argument looks like a file
+// path (see looksLikePath) but names no file.
+var ErrFileNotFound = errors.New("file not found")
+
 // InputType represents the type of input detected.
 //
 // Used to distinguish between direct SQL input and file-based input
@@ -151,7 +155,7 @@ func DetectAndReadInput(input string) (*InputResult, error) {
 	// SQL can contain path separators in comments, division, or string literals.
 	// Only report a missing path when the input does not look like SQL.
 	if looksLikePath(input) {
-		return nil, fmt.Errorf("file not found: %s: %w", input, statErr)
+		return nil, fmt.Errorf("%w: %s: %w", ErrFileNotFound, input, statErr)
 	}
 
 	// Not a path: treat as direct SQL; the parser reports positioned errors.

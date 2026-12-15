@@ -33,7 +33,8 @@ import (
 //     is then empty.
 //   - WithRollup / WithCube: MySQL, MariaDB, SQL Server and ClickHouse
 //     trailing GROUP BY a, b WITH ROLLUP / WITH CUBE. These are kept as
-//     written because MySQL and MariaDB reject the ROLLUP(a, b) form.
+//     written because MariaDB has no ROLLUP(a, b) form (the transpiler
+//     converts between the two forms where the target needs it).
 //   - WithTotals: ClickHouse GROUP BY ... WITH TOTALS.
 type GroupByModifiers struct {
 	All        bool
@@ -54,11 +55,37 @@ type GroupByModifiers struct {
 type SelectExtras struct {
 	GroupByModifiers GroupByModifiers // GROUP BY ALL, WITH ROLLUP / CUBE / TOTALS
 	OrderSiblings    bool             // Oracle ORDER SIBLINGS BY
-	LimitExpr        Expression       // LIMIT value that is not a plain integer ($1, ?, -1, 1 + 1); Limit wins when both are set
-	OffsetExpr       Expression       // OFFSET value that is not a plain integer; Offset wins when both are set
-	LimitAll         bool             // PostgreSQL LIMIT ALL
-	OffsetRows       bool             // OFFSET n ROW / ROWS
-	LimitWithTies    bool             // ClickHouse LIMIT n WITH TIES
+	// Parens counts the parentheses written around the SELECT before its
+	// ORDER BY / LIMIT / OFFSET / FETCH, as in "(SELECT a FROM t) ORDER BY
+	// a"; OuterParens counts those written around the whole SELECT, as in
+	// "((SELECT a FROM t) ORDER BY a)". Only a query written in parentheses
+	// on its own (a statement, or "((SELECT ...))" in a derived table)
+	// records them; parentheses around a set operation operand are kept in
+	// SetOperation.LeftParenthesized / RightParenthesized. Renderers write
+	// them back for the source dialect; ClearSourceSpellings resets them.
+	// The parser's recursion limit (MaxRecursionDepth) keeps them far below
+	// 255, so they are bytes in the padding after OrderSiblings and
+	// SelectExtras keeps its size class with Model. JSON writes them after
+	// Procedure.
+	Parens      uint8 `astjson:"after=Procedure"`
+	OuterParens uint8 `astjson:"after=Parens"`
+
+	LimitExpr     Expression // LIMIT value that is not a plain integer ($1, ?, -1, 1 + 1); Limit wins when both are set
+	OffsetExpr    Expression // OFFSET value that is not a plain integer; Offset wins when both are set
+	LimitAll      bool       // PostgreSQL LIMIT ALL
+	OffsetRows    bool       // OFFSET n ROW / ROWS
+	LimitWithTies bool       // ClickHouse LIMIT n WITH TIES
+	LimitComma    bool       // MySQL / MariaDB / SQLite / ClickHouse LIMIT offset, count
+	OffsetFirst   bool       // OFFSET m LIMIT n: OFFSET written before LIMIT (PostgreSQL)
+	// WithBeforeParens reports that the WITH clause was written before the
+	// parentheses Parens counts ("WITH c AS (...) (SELECT ...)").
+	WithBeforeParens bool `astjson:"after=OuterParens"`
+	// DistinctWord is the synonym spelled for DISTINCT: DISTINCTROW (MySQL,
+	// MariaDB) or UNIQUE (Oracle); DistinctPlain for DISTINCT.
+	DistinctWord DistinctSynonym `astjson:"after=SelectModifiers"`
+	// SelectAs is the BigQuery SELECT AS STRUCT / SELECT AS VALUE result
+	// shape; JSON writes it after Model.
+	SelectAs SelectShape `astjson:"after=Model"`
 
 	SelectModifiers []string           // MySQL/MariaDB HIGH_PRIORITY, STRAIGHT_JOIN, SQL_CALC_FOUND_ROWS, ... after SELECT [DISTINCT]
 	Into            *SelectInto        // SELECT ... INTO table / variables / OUTFILE
@@ -69,22 +96,62 @@ type SelectExtras struct {
 	OutputFormat    string             // ClickHouse FORMAT name
 	RowsExamined    Expression         // MariaDB LIMIT ... ROWS EXAMINED n
 	Procedure       *FunctionCall      // MySQL / MariaDB PROCEDURE ANALYSE(...)
-	Model           *ModelClause       // Oracle MODEL clause
-	// SelectAs is the BigQuery SELECT AS STRUCT / SELECT AS VALUE result
-	// shape: "STRUCT", "VALUE" or "". Other values are not written.
-	SelectAs string
+	// Model is the Oracle MODEL clause, nil when absent.
+	Model *ModelClause
 }
 
-// SelectAsText returns "AS STRUCT" or "AS VALUE" for a SelectExtras.SelectAs
-// value (any case) and "" otherwise.
-func SelectAsText(v string) string {
+// SelectShape is the BigQuery SELECT AS STRUCT / SELECT AS VALUE result
+// shape of a SELECT (SelectExtras.SelectAs).
+type SelectShape uint8
+
+const (
+	// SelectAsNone is a plain SELECT.
+	SelectAsNone SelectShape = iota
+	// SelectAsStruct is SELECT AS STRUCT.
+	SelectAsStruct
+	// SelectAsValue is SELECT AS VALUE.
+	SelectAsValue
+)
+
+// SelectShapeOf returns the SelectShape of the word after SELECT AS
+// (STRUCT or VALUE, case-insensitive); SelectAsNone for any other word.
+func SelectShapeOf(word string) SelectShape {
 	switch {
-	case strings.EqualFold(v, "STRUCT"):
+	case strings.EqualFold(word, "STRUCT"):
+		return SelectAsStruct
+	case strings.EqualFold(word, "VALUE"):
+		return SelectAsValue
+	}
+	return SelectAsNone
+}
+
+// SelectAsText returns "AS STRUCT" or "AS VALUE" for v, "" for
+// SelectAsNone.
+func SelectAsText(v SelectShape) string {
+	switch v {
+	case SelectAsStruct:
 		return "AS STRUCT"
-	case strings.EqualFold(v, "VALUE"):
+	case SelectAsValue:
 		return "AS VALUE"
 	}
 	return ""
+}
+
+// MarshalText encodes v as STRUCT, VALUE or "" for SelectAsNone.
+func (v SelectShape) MarshalText() ([]byte, error) {
+	switch v {
+	case SelectAsStruct:
+		return []byte("STRUCT"), nil
+	case SelectAsValue:
+		return []byte("VALUE"), nil
+	}
+	return []byte{}, nil
+}
+
+// UnmarshalText decodes the text MarshalText writes.
+func (v *SelectShape) UnmarshalText(text []byte) error {
+	*v = SelectShapeOf(string(text))
+	return nil
 }
 
 // ModelClause is the Oracle MODEL clause of a query, written after GROUP BY /
@@ -113,6 +180,77 @@ func (m *ModelClause) SQL() string {
 	return "MODEL " + m.Text
 }
 
+// DistinctSynonym is the keyword a SELECT used for DISTINCT
+// (SelectExtras.DistinctWord).
+type DistinctSynonym uint8
+
+const (
+	// DistinctPlain is DISTINCT itself.
+	DistinctPlain DistinctSynonym = iota
+	// DistinctRow is the MySQL / MariaDB synonym DISTINCTROW.
+	DistinctRow
+	// DistinctUnique is the Oracle synonym UNIQUE.
+	DistinctUnique
+)
+
+// DistinctSynonymOf returns the DistinctSynonym spelled word
+// (case-insensitive); DistinctPlain for any other word.
+func DistinctSynonymOf(word string) DistinctSynonym {
+	switch {
+	case strings.EqualFold(word, "DISTINCTROW"):
+		return DistinctRow
+	case strings.EqualFold(word, "UNIQUE"):
+		return DistinctUnique
+	}
+	return DistinctPlain
+}
+
+// Keyword returns the keyword d stands for, upper-case.
+func (d DistinctSynonym) Keyword() string {
+	switch d {
+	case DistinctRow:
+		return "DISTINCTROW"
+	case DistinctUnique:
+		return "UNIQUE"
+	}
+	return "DISTINCT"
+}
+
+// MarshalText encodes d as the synonym it stands for (DISTINCTROW, UNIQUE),
+// or "" for DistinctPlain, the text SelectExtras.DistinctWord held before
+// it became a DistinctSynonym, so JSON renderings of a tree are unchanged.
+func (d DistinctSynonym) MarshalText() ([]byte, error) {
+	if d == DistinctPlain {
+		return []byte{}, nil
+	}
+	return []byte(d.Keyword()), nil
+}
+
+// UnmarshalText decodes the text MarshalText writes.
+func (d *DistinctSynonym) UnmarshalText(text []byte) error {
+	*d = DistinctSynonymOf(string(text))
+	return nil
+}
+
+// HasClausesAfterWindow reports whether s has a clause that is written after
+// its WINDOW clause: ORDER BY, LIMIT, OFFSET, FETCH, a trailing INTO, FOR,
+// FOR JSON / XML, SETTINGS, OPTION (...), FORMAT, ROWS EXAMINED or
+// PROCEDURE.
+func (s *SelectStatement) HasClausesAfterWindow() bool {
+	if s == nil {
+		return false
+	}
+	if len(s.OrderBy) > 0 || s.HasLimit() || s.HasOffset() || s.Fetch != nil || s.For != nil || len(s.Settings) > 0 {
+		return true
+	}
+	x := s.Extras
+	if x == nil {
+		return false
+	}
+	return x.Interpolate != nil || x.LimitBy != nil || (x.Into != nil && x.Into.Trailing) || x.ForOutput != nil ||
+		len(x.QueryHints) > 0 || x.OutputFormat != "" || x.RowsExamined != nil || x.Procedure != nil
+}
+
 // EnsureExtras returns s.Extras, allocating it first when it is nil. Use it
 // to set one of the SelectExtras clauses.
 func (s *SelectStatement) EnsureExtras() *SelectExtras {
@@ -134,6 +272,8 @@ type LimitByClause struct {
 	Count  Expression
 	Offset Expression // nil when absent
 	Exprs  []Expression
+	// Comma reports the LIMIT offset, count BY ... spelling.
+	Comma bool
 }
 
 func (l *LimitByClause) expressionNode()     {}
@@ -697,29 +837,57 @@ func writeOffsetValue(buf *bytes.Buffer, s *SelectStatement) {
 func writeLimitOffset(buf *bytes.Buffer, s *SelectStatement) {
 	if lb := s.extrasRO().LimitBy; lb != nil && lb.Count != nil && len(lb.Exprs) > 0 {
 		buf.WriteString(" LIMIT ")
-		writeExpr(buf, lb.Count)
-		if lb.Offset != nil {
+		if lb.Comma && lb.Offset != nil {
+			writeExpr(buf, lb.Offset)
+			buf.WriteString(", ")
+			writeExpr(buf, lb.Count)
+		} else {
+			writeExpr(buf, lb.Count)
+		}
+		if lb.Offset != nil && !lb.Comma {
 			buf.WriteString(" OFFSET ")
 			writeExpr(buf, lb.Offset)
 		}
 		buf.WriteString(" BY ")
 		writeExprList(buf, lb.Exprs)
 	}
+	comma := s.extrasRO().LimitComma && s.HasLimit() && s.HasOffset()
+	offsetFirst := s.extrasRO().OffsetFirst && s.HasLimit() && s.HasOffset() && !comma
+	if offsetFirst {
+		// PostgreSQL OFFSET m LIMIT n, in the order written.
+		writeOffsetClause(buf, s)
+	}
 	if s.HasLimit() {
 		buf.WriteString(" LIMIT ")
+		if comma {
+			// LIMIT offset, count, as written.
+			writeOffsetValue(buf, s)
+			buf.WriteString(", ")
+		}
 		writeLimitValue(buf, s)
 		if s.extrasRO().LimitWithTies {
 			buf.WriteString(" WITH TIES")
 		}
 	}
-	if s.HasOffset() {
-		buf.WriteString(" OFFSET ")
-		writeOffsetValue(buf, s)
-		if s.extrasRO().OffsetRows || s.Fetch != nil {
-			buf.WriteByte(' ')
-			buf.WriteString(OffsetRowsKeyword(s))
-		}
+	if s.HasOffset() && !comma && !offsetFirst {
+		writeOffsetClause(buf, s)
 	}
+	writeLimitTail(buf, s)
+}
+
+// writeOffsetClause writes " OFFSET value [ROWS]".
+func writeOffsetClause(buf *bytes.Buffer, s *SelectStatement) {
+	buf.WriteString(" OFFSET ")
+	writeOffsetValue(buf, s)
+	if s.extrasRO().OffsetRows || s.Fetch != nil {
+		buf.WriteByte(' ')
+		buf.WriteString(OffsetRowsKeyword(s))
+	}
+}
+
+// writeLimitTail writes the MariaDB ROWS EXAMINED and MySQL PROCEDURE clauses
+// that follow LIMIT.
+func writeLimitTail(buf *bytes.Buffer, s *SelectStatement) {
 	if x := s.Extras; x != nil && x.RowsExamined != nil {
 		buf.WriteString(" ROWS EXAMINED ")
 		writeExpr(buf, x.RowsExamined)
@@ -853,7 +1021,14 @@ func writeJoinKeywords(buf *bytes.Buffer, j *JoinClause) {
 	if j.Global {
 		buf.WriteString("GLOBAL ")
 	}
-	if strictness := JoinStrictnessText(j.Strictness); strictness != "" {
+	if strictness := JoinStrictnessText(j.Strictness); strictness != "" && j.StrictnessAfter && t != "" {
+		// LEFT SEMI JOIN, as written.
+		buf.WriteString(t)
+		buf.WriteByte(' ')
+		writeUpperASCII(buf, strictness)
+		buf.WriteByte(' ')
+		t = ""
+	} else if strictness != "" {
 		writeUpperASCII(buf, strictness)
 		buf.WriteByte(' ')
 		// INNER is the default kind under a strictness, and Snowflake only
@@ -934,4 +1109,11 @@ func writeInterpolate(buf *bytes.Buffer, c *InterpolateClause) {
 		}
 	}
 	buf.WriteByte(')')
+}
+
+// DistinctKeyword returns the keyword that marks s DISTINCT as the source
+// spelled it: DISTINCT, or its synonym DISTINCTROW (MySQL, MariaDB) or
+// UNIQUE (Oracle).
+func DistinctKeyword(s *SelectStatement) string {
+	return s.extrasRO().DistinctWord.Keyword()
 }

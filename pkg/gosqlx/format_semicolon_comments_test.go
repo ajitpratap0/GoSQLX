@@ -25,7 +25,7 @@ func TestFormatSemicolonComments(t *testing.T) {
 		{"between statements", keywords.DialectPostgreSQL, "DO $$ BEGIN END $$;\n-- c\nSELECT 1", "DO $$ BEGIN END $$;\n-- c\nSELECT 1", true},
 		{"trailing comment", keywords.DialectPostgreSQL, "DO $$ BEGIN END $$; -- c\nSELECT 1", "DO $$ BEGIN END $$; -- c\nSELECT 1", true},
 		{"select pair", keywords.DialectPostgreSQL, "-- c\nSELECT 1; SELECT 2", "-- c\nSELECT 1;\nSELECT 2", true},
-		{"batch separator", keywords.DialectSQLServer, "-- c\nSELECT 1\nGO\nSELECT 2", "-- c\nSELECT 1;\nGO\nSELECT 2", false},
+		{"batch separator", keywords.DialectSQLServer, "-- c\nSELECT 1\nGO\nSELECT 2", "-- c\nSELECT 1\nGO\nSELECT 2", false},
 	}
 	stripComment := func(sql string) string {
 		lines := strings.Split(sql, "\n")

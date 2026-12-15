@@ -183,17 +183,6 @@ var (
 	// Bind parameters and variables (?, $1, :name, @name, @@name, ...) are
 	// translated or refused by the parameter stage (params.go), which sees
 	// the source token order.
-	// Trailing GROUP BY modifiers. Checked against live engines: Oracle
-	// (ORA-03048), PostgreSQL and SQLite reject all three; MySQL has no WITH
-	// CUBE (MariaDB parses it but refuses it as not supported); WITH TOTALS
-	// is ClickHouse's alone. Snowflake is refused too, but it was not checked
-	// against a live engine. Like every hazard these apply only to targets
-	// with a support table (hazardKnown): BigQuery, Redshift and generic still
-	// receive the modifiers unchanged. ROLLUP and CUBE have a GROUP BY
-	// ROLLUP(...) / CUBE(...) equivalent that is not written automatically.
-	hzWithRollup = &hazard{name: "GROUP BY ... WITH ROLLUP", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer, dClickHouse}, hint: "use GROUP BY ROLLUP(...)", manual: true}
-	hzWithCube   = &hazard{name: "GROUP BY ... WITH CUBE", accepts: []keywords.SQLDialect{dSQLServer, dClickHouse}, hint: "use GROUP BY CUBE(...)", manual: true}
-	hzWithTotals = &hazard{name: "ClickHouse GROUP BY ... WITH TOTALS", accepts: []keywords.SQLDialect{dClickHouse}}
 	// GROUP BY ALL: Oracle stays refused for the same reason as QUALIFY
 	// (the supported Oracle target is 19c; GROUP BY ALL needs 23ai). The
 	// other checked engines have no such form (#1041).
@@ -294,7 +283,8 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 }
 
 // hazardKnown reports whether d has a support table. Other targets (BigQuery,
-// Redshift, generic) are not checked.
+// Redshift, generic) are not checked, except for the grouping forms of
+// BigQuery and Redshift (groupingKnown).
 func hazardKnown(d keywords.SQLDialect) bool {
 	switch d {
 	case dMySQL, dMariaDB, dPostgres, dSQLite, dSQLServer, dOracle, dSnowflake, dClickHouse:
@@ -322,11 +312,15 @@ type hazardWalk struct {
 	changed      bool
 	plusToConcat bool // a T-SQL + chain became ||
 	dqOnly       bool // only the double-quoted string translation (from == to or unchecked target)
-	arithSeen    map[ast.Node]struct{}
-	concats      map[*ast.BinaryExpression]struct{}
-	arith        map[ast.Expression]string // current-time operands of + or - ("date arithmetic") or of Oracle TRUNC / ROUND
-	seen         map[seenPtr]bool
-	valuesAt     map[*ast.Values]valuesPlace // where each VALUES query sits (values_hazards.go)
+	groupingOnly bool // a target with no support table but a grouping row (BigQuery, Redshift)
+	// groupingCalls: the source may hold a GROUPING() call (its text has
+	// "grouping" in some letter case), so a SELECT is searched for one.
+	groupingCalls bool
+	arithSeen     map[ast.Node]struct{}
+	concats       map[*ast.BinaryExpression]struct{}
+	arith         map[ast.Expression]string // current-time operands of + or - ("date arithmetic") or of Oracle TRUNC / ROUND
+	seen          map[seenPtr]bool
+	valuesAt      map[*ast.Values]valuesPlace // where each VALUES query sits (values_hazards.go)
 }
 
 func (w *hazardWalk) require(h *hazard, pos models.Location) {
@@ -722,6 +716,14 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		w.visitSource(t, v)
 		return
 	}
+	if w.groupingOnly {
+		if t == selectType {
+			if s := addr[ast.SelectStatement](v); s != nil {
+				w.checkGrouping(s, pos)
+			}
+		}
+		return
+	}
 	w.visitValues(t, v, pos)
 	switch t {
 	case selectType:
@@ -1068,6 +1070,7 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 	if w.to == dOracle {
 		addDual(s)
 	}
+	w.checkGrouping(s, pos)
 	if s.ArrayJoin != nil {
 		w.require(hzArrayJoin, pos)
 	}
@@ -1098,20 +1101,11 @@ func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location)
 	if x.Model != nil {
 		w.require(hzModel, pos)
 	}
-	if x.SelectAs != "" {
+	if x.SelectAs != ast.SelectAsNone {
 		w.require(hzSelectAs, pos)
 	}
 	if x.GroupByModifiers.All {
 		w.require(hzGroupByAll, pos)
-	}
-	if x.GroupByModifiers.WithRollup {
-		w.require(hzWithRollup, pos)
-	}
-	if x.GroupByModifiers.WithCube {
-		w.require(hzWithCube, pos)
-	}
-	if x.GroupByModifiers.WithTotals {
-		w.require(hzWithTotals, pos)
 	}
 	if in := x.Into; in != nil && in.Kind == ast.SelectIntoTable && w.to == dOracle {
 		// Oracle has SELECT ... INTO only for PL/SQL variables; as SQL it is
@@ -1444,12 +1438,13 @@ func firstError(found []*UnsupportedConstructError) error {
 }
 
 // checkTarget returns an UnsupportedConstructError for the first construct
-// (by source position) the target cannot represent.
-func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect) error {
-	if from == to || stmt == nil || !hazardKnown(to) {
+// (by source position) the target cannot represent. groupingCalls is false
+// only when the source text cannot hold a GROUPING() call.
+func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls bool) error {
+	if from == to || stmt == nil || !(hazardKnown(to) || groupingKnown(to)) {
 		return nil
 	}
-	w := &hazardWalk{from: from, to: to}
+	w := &hazardWalk{from: from, to: to, groupingOnly: !hazardKnown(to), groupingCalls: groupingCalls}
 	w.placeValues(stmt, valuesStatement)
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) == 0 {

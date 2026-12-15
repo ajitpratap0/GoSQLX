@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/internal/stackgrow"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -408,7 +409,19 @@ func ParseBytesWithDialect(input []byte, dialect keywords.SQLDialect) (*ast.AST,
 	return parseWithDialect(sqlText{b: input}, dialect, false)
 }
 
+func init() {
+	parsehook.ParseForRetarget = func(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
+		return parseWithDialectFor(sqlText{s: sql, isString: true}, dialect, true, true)
+	}
+}
+
 func parseWithDialect(in sqlText, dialect keywords.SQLDialect, keepExecComments bool) (*ast.AST, error) {
+	return parseWithDialectFor(in, dialect, keepExecComments, false)
+}
+
+// parseWithDialectFor is parseWithDialect; retarget marks a tree rendered for
+// another dialect (internal/parsehook.ParseForRetarget).
+func parseWithDialectFor(in sqlText, dialect keywords.SQLDialect, keepExecComments, retarget bool) (*ast.AST, error) {
 	resolved, rerr := keywords.ResolveDialect(string(dialect))
 	if rerr != nil {
 		return nil, goerrors.InvalidSyntaxError(
@@ -438,6 +451,9 @@ func parseWithDialect(in sqlText, dialect keywords.SQLDialect, keepExecComments 
 	p := GetParser()
 	defer PutParser(p)
 	p.ApplyOptions(WithDialect(string(dialect)))
+	if retarget {
+		p.names = namesRetarget
+	}
 
 	return p.parseWithSource(tokens, in)
 }

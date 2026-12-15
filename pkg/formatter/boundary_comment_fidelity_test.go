@@ -19,17 +19,20 @@ import (
 )
 
 func TestBoundaryCommentFidelity(t *testing.T) {
+	// A statement the source left without ";" stays so; a ";" could change
+	// how the engine reads it (ROLLBACK TRANSACTION followed by THROW names
+	// a transaction THROW) and would change the script's fingerprint.
 	cases := []struct{ name, input, want string }{
-		{"statement trailing", "SELECT 1 -- t1\nGO\nSELECT 2 -- t2\n", "SELECT 1; -- t1\nGO\nSELECT 2 -- t2"},
-		{"standalone", "SELECT 1\n-- before go\nGO\n-- after go\nSELECT 2\n", "SELECT 1;\n-- before go\nGO\n-- after go\nSELECT 2"},
-		{"block trailing", "SELECT 1 /* b */\nGO\nSELECT 2\n", "SELECT 1; /* b */\nGO\nSELECT 2"},
-		{"GO trailing", "SELECT 1\nGO -- trailing\nSELECT 2\n", "SELECT 1;\nGO -- trailing\nSELECT 2"},
-		{"last GO trailing", "SELECT 1\nGO\nSELECT 2 -- t2\nGO -- g2\n", "SELECT 1;\nGO\nSELECT 2; -- t2\nGO -- g2"},
-		{"repeat block", "SELECT 1\nGO 2 /* c */\nSELECT 2\n", "SELECT 1;\nGO 2 /* c */\nSELECT 2"},
-		{"repeat line", "SELECT 1\nGO 2 -- c\nSELECT 2\n", "SELECT 1;\nGO 2 -- c\nSELECT 2"},
-		{"repeat both", "SELECT 1\nGO 2 /* c */ -- d\nSELECT 2\n", "SELECT 1;\nGO 2 /* c */ -- d\nSELECT 2"},
-		{"without GO", "SELECT 1 -- t1\nSELECT 2 -- t2\n", "SELECT 1; -- t1\nSELECT 2 -- t2"},
-		{"internal", "SELECT /* inside */ 1\nGO\nSELECT 2", "SELECT /* inside */ 1;\nGO\nSELECT 2"},
+		{"statement trailing", "SELECT 1 -- t1\nGO\nSELECT 2 -- t2\n", "SELECT 1 -- t1\nGO\nSELECT 2 -- t2"},
+		{"standalone", "SELECT 1\n-- before go\nGO\n-- after go\nSELECT 2\n", "SELECT 1\n-- before go\nGO\n-- after go\nSELECT 2"},
+		{"block trailing", "SELECT 1 /* b */\nGO\nSELECT 2\n", "SELECT 1 /* b */\nGO\nSELECT 2"},
+		{"GO trailing", "SELECT 1\nGO -- trailing\nSELECT 2\n", "SELECT 1\nGO -- trailing\nSELECT 2"},
+		{"last GO trailing", "SELECT 1\nGO\nSELECT 2 -- t2\nGO -- g2\n", "SELECT 1\nGO\nSELECT 2 -- t2\nGO -- g2"},
+		{"repeat block", "SELECT 1\nGO 2 /* c */\nSELECT 2\n", "SELECT 1\nGO 2 /* c */\nSELECT 2"},
+		{"repeat line", "SELECT 1\nGO 2 -- c\nSELECT 2\n", "SELECT 1\nGO 2 -- c\nSELECT 2"},
+		{"repeat both", "SELECT 1\nGO 2 /* c */ -- d\nSELECT 2\n", "SELECT 1\nGO 2 /* c */ -- d\nSELECT 2"},
+		{"without GO", "SELECT 1 -- t1\nSELECT 2 -- t2\n", "SELECT 1 -- t1\nSELECT 2 -- t2"},
+		{"internal", "SELECT /* inside */ 1\nGO\nSELECT 2", "SELECT /* inside */ 1\nGO\nSELECT 2"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,7 +71,7 @@ func TestBoundaryCommentFidelity(t *testing.T) {
 			if tc.name == "internal" {
 				// FormatASTChecked has no tokens, so it cannot place a comment
 				// inside a statement and puts it in front of the statement.
-				want = "/* inside */\nSELECT 1;\nGO\nSELECT 2;"
+				want = "/* inside */\nSELECT 1\nGO\nSELECT 2;"
 			}
 			if err != nil || out != want {
 				t.Errorf("FormatAST = %q, %v; want %q", out, err, want)

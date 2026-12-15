@@ -45,7 +45,7 @@ func TestGrammarGapsRound2Rendering(t *testing.T) {
 		{bq, `CREATE TABLE t (a INT) CLUSTER BY (a)`, `CREATE TABLE t (a INT) CLUSTER BY (a)`},
 		{bq, `CREATE TABLE t (a INT) PARTITION BY HASH(a) PARTITIONS 4`, `CREATE TABLE t (a INT) PARTITION BY HASH (a) PARTITIONS 4`},
 		{bq, `SELECT b'\xff', B"\x00\xfe\X41", b'\377\101é', rb'\xff', br'a\''`,
-			`SELECT b'\xff', b'\x00\xfeA', b'\xffAé', rb'\xff', rb'a\''`},
+			`SELECT b'\xff', b'\x00\xfeA', b'\xffAé', rb'\xff', br'a\''`},
 		{bq, `SELECT '\xe9', '\351', '\000'`, `SELECT 'é', 'é', '\000'`},
 		{bq, "IF x > 1 THEN SELECT 'it\\'s'; END IF", "IF x > 1 THEN SELECT 'it\\'s'; END IF"},
 		{bq, `outer_loop: LOOP LEAVE outer_loop; END LOOP outer_loop`, `outer_loop: LOOP LEAVE outer_loop; END LOOP outer_loop`},

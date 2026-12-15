@@ -91,7 +91,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 						(p.isIdentifier() || p.isNonReservedKeyword())) {
 				namePos := p.currentLocation()
 				argName := p.currentToken.Token.Value
+				bare := p.currentToken.Token.Quote == 0
 				p.advance() // name
+				colonEq := p.isType(models.TokenTypeAssignment)
 				p.advance() // =>
 				value, err := p.parseExpression()
 				if err != nil {
@@ -99,9 +101,11 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 					return nil, err
 				}
 				p.exprPushOutOfLine(&ast.NamedArgument{
-					Name:  argName,
-					Value: value,
-					Pos:   namePos,
+					Name:        argName,
+					Value:       value,
+					Pos:         namePos,
+					Bare:        bare,
+					ColonEquals: colonEq,
 				})
 				if p.isType(models.TokenTypeComma) {
 					p.advance()
@@ -197,8 +201,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				p.advance()
 			} else if quirky && p.dialectTyped == dialect.Oracle && equalsUpper(funcName, "XMLATTRIBUTES") &&
 				(p.isIdentifier() || p.isQuotedIdentifierToken() && p.isWordToken()) {
-				// Oracle XMLATTRIBUTES(col "name"): AS is optional there.
-				arg = &ast.AliasedExpression{Expr: arg, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote()}
+				// Oracle XMLATTRIBUTES(col "name"): AS is optional there, and
+				// the alias keeps being written without it (AliasBare).
+				arg = &ast.AliasedExpression{Expr: arg, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote(), AliasBare: true}
 				p.advance()
 			}
 			if !pushed {

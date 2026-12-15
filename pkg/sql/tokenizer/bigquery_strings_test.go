@@ -56,7 +56,7 @@ func TestBigQueryStrings(t *testing.T) {
 		{"bytes", `b'abc'`, models.TokenTypeSingleQuotedString, "abc", 'b'},
 		{"bytes upper", `B"a\nb"`, models.TokenTypeSingleQuotedString, "a\nb", 'b'},
 		{"raw bytes rb", `rb'a\d'`, models.TokenTypeSingleQuotedString, `a\d`, 'R'},
-		{"raw bytes BR", `BR'a\d'`, models.TokenTypeSingleQuotedString, `a\d`, 'R'},
+		{"raw bytes BR", `BR'a\d'`, models.TokenTypeSingleQuotedString, `a\d`, 'B'},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,8 +165,8 @@ func TestBigQueryBytesEscapes(t *testing.T) {
 		{`b'\x1a\x7f'`, "\x1a\x7f", 'b'},
 		{`b'é\xe9'`, "é\xe9", 'b'},
 		{`rb'\xff'`, `\xff`, 'R'},
-		{`bR'\377'`, `\377`, 'R'},
-		{`br'a\''`, `a\'`, 'R'},
+		{`bR'\377'`, `\377`, 'B'},
+		{`br'a\''`, `a\'`, 'B'},
 		// A string after a bytes literal decodes characters again.
 		{`'\xff'`, "\u00ff", '\''},
 	}

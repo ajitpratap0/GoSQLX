@@ -302,12 +302,15 @@ func (p *Parser) parseTableConstraintInto(constraint *ast.TableConstraint, tail 
 			if err != nil {
 				return err
 			}
-			// The renderer writes CHECK (expr): drop one level of source
-			// parentheses so the output does not grow on every pass.
+			// CHECK (expr) keeps the expression without the parentheses the
+			// renderer writes back; any other expression is written bare,
+			// as in the source (CHECK a > 0, CHECK (a > 0) AND a < 9).
 			if paren, ok := expr.(*ast.ParenthesizedExpression); ok && paren.Expr != nil {
-				expr = paren.Expr
+				constraint.Check = paren.Expr
+			} else {
+				constraint.Check = expr
+				constraint.CheckBare = true
 			}
-			constraint.Check = expr
 			return nil
 		}
 

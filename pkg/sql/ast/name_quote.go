@@ -187,8 +187,9 @@ func (q NameQuote) WithDefaultStyle(style rune) NameQuote {
 }
 
 // BareHash reports whether the name was written bare in the source: an
-// Oracle name that may contain '#' after its first character, or a reserved
-// word accepted bare as an alias (see NameQuote).
+// Oracle name that may contain '#' after its first character, a T-SQL
+// variable name such as @@global, or a reserved word accepted bare as an
+// alias (see NameQuote).
 func (q NameQuote) BareHash() bool { return q&nameQuoteBareHash != 0 }
 
 // WithBareHash returns q with the BareHash mark set to on.
@@ -285,8 +286,34 @@ func partDelimited(part string, keep, need bool, q NameQuote) bool {
 		if strings.IndexByte(part, '#') > 0 && isOracleBareName(part) && !isReservedName(part, true) {
 			return false
 		}
+		if v := strings.TrimLeft(part, "@"); len(v) < len(part) && v != "" && isBareNameChars(v, false) {
+			return false // a T-SQL variable name such as @@global
+		}
+		if isDashedName(part) {
+			return false // a BigQuery dashed project or table name (my-project)
+		}
 	}
 	return need
+}
+
+// isDashedName reports whether part is plain words joined by single dashes
+// (my-project), the BigQuery dashed path part the parser reads bare.
+func isDashedName(part string) bool {
+	if strings.IndexByte(part, '-') < 0 {
+		return false
+	}
+	for i, w := range strings.Split(part, "-") {
+		if w == "" || i == 0 && !isBareNameChars(w, false) {
+			return false
+		}
+		for j := 0; j < len(w); j++ {
+			c := w[j]
+			if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // writeNamePart writes part delimited with style when delimited is true and

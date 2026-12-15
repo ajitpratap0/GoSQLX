@@ -487,6 +487,7 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 		}
 	}
 	if p.isBareTableHintListStart() && len(ref.TableHints) == 0 {
+		tableModifiers(ref).HintsNoWith = true
 		p.advance() // Consume (
 		for {
 			ref.TableHints = append(ref.TableHints, strings.ToUpper(p.currentToken.Token.Value))

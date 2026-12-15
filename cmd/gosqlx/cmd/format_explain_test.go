@@ -32,7 +32,9 @@ func TestFormatSQL_PreservesExplain(t *testing.T) {
 	}{
 		{"", "EXPLAIN VERBOSE DELETE FROM users", "EXPLAIN VERBOSE DELETE FROM users"},
 		{"postgresql", "EXPLAIN VERBOSE DELETE FROM users;\n", "EXPLAIN VERBOSE DELETE FROM users"},
-		{"", "explain verbose update accounts set balance = 0", "EXPLAIN VERBOSE UPDATE accounts SET balance = 0"},
+		// The tokenizer does not read EXPLAIN and VERBOSE as keywords, so
+		// they keep their source case like names (the fingerprint keeps it).
+		{"", "explain verbose update accounts set balance = 0", "explain verbose UPDATE accounts SET balance = 0"},
 		{"", "EXPLAIN VERBOSE INSERT INTO t (a) VALUES (1)", "EXPLAIN VERBOSE INSERT INTO t (a) VALUES (1)"},
 		{"", "EXPLAIN ANALYZE DELETE FROM users", "EXPLAIN ANALYZE DELETE FROM users"},
 		{"mysql", "EXPLAIN ANALYZE SELECT * FROM users", "EXPLAIN ANALYZE SELECT * FROM users"},

@@ -571,6 +571,9 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 |-------|------|-------------|
 | `violation_count` | integer | Number of violations found |
 | `violations` | array of object | Each violation: `rule`, `rule_name`, `severity`, `message`, `line`, `column`, `suggestion` |
+| `error_count`, `warning_count`, `info_count` | integer | Violations by severity |
+| `passed` | boolean | The `gosqlx lint` exit code as a boolean: `false` when the SQL does not parse or has an error-severity violation. Warnings and info do not fail (the CLI fails warnings only with `--fail-on-warn`) |
+| `parse_error` | string | Present when the SQL does not tokenize or parse; the text rules still report their violations |
 
 #### Lint Rules
 
@@ -608,7 +611,11 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
       "column": 1,
       "suggestion": "Use 'SELECT' instead of 'select'"
     }
-  ]
+  ],
+  "error_count": 0,
+  "warning_count": 1,
+  "info_count": 0,
+  "passed": true
 }
 ```
 

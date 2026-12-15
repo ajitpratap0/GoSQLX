@@ -104,7 +104,7 @@ func TestDDLObjects_RoundTrip(t *testing.T) {
 			"CREATE TABLE g (d Date, k UInt32, x UInt32) ENGINE = MergeTree ORDER BY k TTL d + INTERVAL 1 MONTH GROUP BY k SET x = max(x)",
 			"CREATE TABLE g (d Date, k UInt32, x UInt32) ENGINE=MergeTree ORDER BY k TTL d + INTERVAL 1 MONTH GROUP BY k SET x = max(x)"},
 		{"clickhouse keyword column", keywords.DialectClickHouse, "CREATE TABLE h (hash UInt64) ENGINE = MergeTree() ORDER BY hash",
-			`CREATE TABLE h ("hash" UInt64) ENGINE=MergeTree() ORDER BY hash`},
+			`CREATE TABLE h (hash UInt64) ENGINE=MergeTree() ORDER BY hash`},
 		// Partitioning
 		{"range partitions", keywords.DialectOracle,
 			"CREATE TABLE t (a NUMBER) PARTITION BY RANGE (a) (PARTITION p1 VALUES LESS THAN (10), PARTITION pm VALUES LESS THAN (MAXVALUE))", ""},
@@ -117,7 +117,7 @@ func TestDDLObjects_RoundTrip(t *testing.T) {
 			"CREATE TABLE t (d DATE) PARTITION BY RANGE (d) INTERVAL (NUMTOYMINTERVAL(1, 'MONTH')) (PARTITION p0 VALUES LESS THAN (TO_DATE('2020-01-01', 'YYYY-MM-DD')))", ""},
 		{"expression partitions after options", keywords.DialectMySQL,
 			"CREATE TABLE t (d DATE) ENGINE=InnoDB PARTITION BY RANGE (YEAR(d)) (PARTITION p0 VALUES LESS THAN (2025), PARTITION pm VALUES LESS THAN MAXVALUE)",
-			"CREATE TABLE t (d DATE) ENGINE=InnoDB PARTITION BY RANGE (YEAR(d)) (PARTITION p0 VALUES LESS THAN (2025), PARTITION pm VALUES LESS THAN (MAXVALUE))"},
+			"CREATE TABLE t (d DATE) ENGINE=InnoDB PARTITION BY RANGE (YEAR(d)) (PARTITION p0 VALUES LESS THAN (2025), PARTITION pm VALUES LESS THAN MAXVALUE)"},
 		{"system_time partitions", keywords.DialectMariaDB,
 			"CREATE TABLE h (id INT) WITH SYSTEM VERSIONING PARTITION BY SYSTEM_TIME INTERVAL 1 MONTH (PARTITION p0 HISTORY, PARTITION pc CURRENT)", ""},
 		// CREATE INDEX

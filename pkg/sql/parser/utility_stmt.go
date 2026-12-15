@@ -1586,7 +1586,7 @@ func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan
 	t := tok.Token
 	switch t.Type {
 	case models.TokenTypeSingleQuotedString:
-		if intro := bigQueryStringIntroducer(t.Quote); intro != "" {
+		if intro := bigQuerySourceIntroducer(t.Quote); intro != "" {
 			writeBigQueryStringToken(sb, t.Value, intro)
 			return
 		}
@@ -1664,7 +1664,9 @@ func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan
 func writeBigQueryStringToken(sb *strings.Builder, v, prefix string) {
 	lit := &ast.LiteralValue{Value: v, Type: "string"}
 	lit.SetBackslashQuote(true)
-	if prefix != "" {
+	if prefix == "br" {
+		lit.EnsureExtras().Prefix, lit.EnsureExtras().BytesFirst = "rb", true
+	} else if prefix != "" {
 		lit.EnsureExtras().Prefix = prefix
 	}
 	sb.WriteString(lit.SQL())

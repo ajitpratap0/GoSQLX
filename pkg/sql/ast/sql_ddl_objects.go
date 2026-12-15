@@ -610,7 +610,9 @@ func writePartitionDefinitionKw(buf *bytes.Buffer, d *PartitionDefinition, st DD
 	case "LESS THAN":
 		buf.WriteByte(' ')
 		st.writeKw(buf, "VALUES LESS THAN ")
-		if d.LessThan != nil {
+		if d.LessThan != nil && d.LessThanBare {
+			writeBoundValue(buf, d.LessThan, st)
+		} else if d.LessThan != nil {
 			writeBoundList(buf, []Expression{d.LessThan}, st)
 		} else {
 			writeBoundList(buf, d.Values, st)
@@ -1229,9 +1231,20 @@ func writeSequenceName(buf *bytes.Buffer, name *Identifier, st DDLStyle) {
 // writeSequenceOptions writes the options of CREATE / ALTER SEQUENCE, each
 // with a leading space. A sign stays attached to its number (START WITH -1).
 func writeSequenceOptions(buf *bytes.Buffer, opts SequenceOptions, st DDLStyle) {
-	opt := func(kw string, v *LiteralValue) {
+	opt := func(kw string, v *LiteralValue, slot int) {
 		buf.WriteByte(' ')
-		st.writeKw(buf, kw)
+		switch opts.Form(slot) {
+		case SeqFormEquals:
+			// START = n: the keyword without its WITH / BY.
+			kw, _, _ = strings.Cut(kw, " ")
+			st.writeKw(buf, kw)
+			buf.WriteString(" =")
+		case SeqFormBare:
+			kw, _, _ = strings.Cut(kw, " ")
+			st.writeKw(buf, kw)
+		default:
+			st.writeKw(buf, kw)
+		}
 		buf.WriteByte(' ')
 		buf.WriteString(v.TokenLiteral())
 	}
@@ -1243,23 +1256,23 @@ func writeSequenceOptions(buf *bytes.Buffer, opts SequenceOptions, st DDLStyle) 
 		flag("AS " + opts.DataType)
 	}
 	if opts.StartWith != nil {
-		opt("START WITH", opts.StartWith)
+		opt("START WITH", opts.StartWith, SeqStart)
 	}
 	if opts.IncrementBy != nil {
-		opt("INCREMENT BY", opts.IncrementBy)
+		opt("INCREMENT BY", opts.IncrementBy, SeqIncrement)
 	}
 	if opts.MinValue != nil {
-		opt("MINVALUE", opts.MinValue)
+		opt("MINVALUE", opts.MinValue, SeqMinValue)
 	} else if opts.NoMinValue {
 		flag("NO MINVALUE")
 	}
 	if opts.MaxValue != nil {
-		opt("MAXVALUE", opts.MaxValue)
+		opt("MAXVALUE", opts.MaxValue, SeqMaxValue)
 	} else if opts.NoMaxValue {
 		flag("NO MAXVALUE")
 	}
 	if opts.Cache != nil {
-		opt("CACHE", opts.Cache)
+		opt("CACHE", opts.Cache, SeqCache)
 	} else if opts.NoCache {
 		flag("NOCACHE")
 	}
@@ -1270,8 +1283,33 @@ func writeSequenceOptions(buf *bytes.Buffer, opts SequenceOptions, st DDLStyle) 
 		flag("NOCYCLE")
 	}
 	if opts.RestartWith != nil {
-		opt("RESTART WITH", opts.RestartWith)
+		opt("RESTART WITH", opts.RestartWith, SeqRestart)
 	} else if opts.Restart {
 		flag("RESTART")
+	}
+}
+
+// CreateTableElements calls column, period and constraint for the elements
+// of c's column list in the order they are written: each constraint in
+// front of the column it preceded in the source (TableConstraint.
+// BeforeColumn), then the columns, then the PERIOD FOR definitions and the
+// constraints that follow every column.
+func CreateTableElements(c *CreateTableStatement, column, period, constraint func(i int)) {
+	n := len(c.Columns)
+	for i := 0; i < n; i++ {
+		for j := range c.Constraints {
+			if int(c.Constraints[j].BeforeColumn) == i+1 {
+				constraint(j)
+			}
+		}
+		column(i)
+	}
+	for i := range c.PeriodDefinitions {
+		period(i)
+	}
+	for j := range c.Constraints {
+		if b := int(c.Constraints[j].BeforeColumn); b == 0 || b > n {
+			constraint(j)
+		}
 	}
 }

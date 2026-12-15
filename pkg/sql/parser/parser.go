@@ -170,7 +170,7 @@ func (p *Parser) Reset() {
 	p.openBlockWork = 0
 	p.pooledDraws = 0
 	p.hasLostDelimiter = false
-	p.stableNames = false
+	p.names = namesEngine
 	p.currentToken = &p.eof
 	p.depth = 0
 	p.ctx = nil
@@ -325,7 +325,7 @@ func WithDialect(newDialect string) ParserOption {
 // fingerprints must stay byte-identical; do not use it for formatting.
 func WithStableNameMarks() ParserOption {
 	return func(p *Parser) {
-		p.stableNames = true
+		p.names = namesStable
 	}
 }
 
@@ -463,9 +463,8 @@ type Parser struct {
 	// type words (a INTEGER name TEXT).
 	freeFormType     bool
 	hasLostDelimiter bool
-	// stableNames selects the name-mark rules fingerprints were stored with
-	// (see WithStableNameMarks).
-	stableNames bool
+	// names selects the name-mark rules (see nameRules).
+	names nameRules
 	// The flags above are grouped after capabilitiesCache (a struct of
 	// bools) so they share its last word: Parser stays in the 352-byte size
 	// class that NewParser allocates.
@@ -662,9 +661,37 @@ func (p *Parser) parseScriptItem(result *ast.AST) error {
 		p.advance()
 	} else if !p.isType(models.TokenTypeEOF) { // noteStatementEnd has nothing to do at the end
 		p.noteStatementEnd()
+		if !p.requiresTerminator(result.Statements[len(result.Statements)-1]) {
+			markUnterminated(result)
+		}
 	}
 	result.StatementEnds = append(result.StatementEnds, end)
 	return nil
+}
+
+// markUnterminated marks the last statement of result as not followed by
+// ";" (ast.AST.MarkUnterminated).
+func markUnterminated(result *ast.AST) {
+	result.MarkUnterminated(len(result.Statements) - 1)
+}
+
+// requiresTerminator reports whether stmt is written with ";" even when the
+// source left it out before the next statement, so it is never marked
+// unterminated (ast.AST.MarkUnterminated, ast.BlockStatement.Unterminated). That
+// holds for a SQL Server MERGE: SQL Server rejects a MERGE that no ";" ends
+// (error 10713), also before END, so the source was invalid there and the
+// formatted output must not keep the omission.
+func (p *Parser) requiresTerminator(stmt ast.Statement) bool {
+	if !p.IsSQLServer() {
+		return false
+	}
+	switch s := stmt.(type) {
+	case *ast.MergeStatement:
+		return true
+	case *ast.UtilityStatement:
+		return s != nil && s.Kind == "MERGE"
+	}
+	return false
 }
 
 // ParseFromModelTokens parses tokenizer output ([]models.TokenWithSpan) directly into an AST.

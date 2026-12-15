@@ -61,6 +61,12 @@ Pipeline/Stdin Examples:
   gosqlx format < query.sql                     # Input redirection
   cat query.sql | gosqlx format > formatted.sql # Full pipeline
 
+Formatting changes layout and keyword case only: the query keeps its
+fingerprint. Names, function names and other words that are not keywords
+keep their source case, source spellings such as x::int, LIMIT 5, 10 or a
+string alias are written back as written, and a statement the source left
+without ";" gets none.
+
 Performance: 100x faster than SQLFluff for equivalent operations`,
 	Args: cobra.MinimumNArgs(0), // Changed to allow stdin with no args
 	RunE: formatRun,
@@ -276,7 +282,7 @@ func init() {
 
 	formatCmd.Flags().BoolVarP(&formatInPlace, "in-place", "i", false, "edit files in place")
 	formatCmd.Flags().IntVar(&formatIndentSize, "indent", 2, "indentation size in spaces (config: format.indent)")
-	formatCmd.Flags().BoolVar(&formatUppercase, "uppercase", true, "uppercase SQL keywords (config: format.uppercase_keywords)")
+	formatCmd.Flags().BoolVar(&formatUppercase, "uppercase", true, "uppercase SQL keywords; names and other words keep their source case (config: format.uppercase_keywords)")
 	formatCmd.Flags().BoolVar(&formatCompact, "compact", false, "compact format (config: format.compact)")
 	formatCmd.Flags().BoolVar(&formatCheck, "check", false, "check if files need formatting (CI mode)")
 	formatCmd.Flags().IntVar(&formatMaxLine, "max-line", 80, "maximum line length (config: format.max_line_length)")
@@ -284,7 +290,7 @@ func init() {
 
 	// Negation flag. It has its own variable: sharing formatUppercase made
 	// --no-uppercase set uppercase to true.
-	formatCmd.Flags().BoolVar(&formatNoUppercase, "no-uppercase", false, "write keywords in lower case, including keyword operators and built-in function keywords; raw JSON_TABLE/XMLTABLE clauses retain source case (opposite of --uppercase)")
+	formatCmd.Flags().BoolVar(&formatNoUppercase, "no-uppercase", false, "write keywords in lower case, including keyword operators and built-in function keywords; names, other words and raw JSON_TABLE/XMLTABLE clauses retain source case (opposite of --uppercase)")
 }
 
 // resolveUppercaseFlags folds --no-uppercase into formatUppercase.

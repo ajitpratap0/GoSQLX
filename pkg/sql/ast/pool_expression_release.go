@@ -758,6 +758,7 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			e.Replace = e.Replace[:0]
 			clear(e.Apply)
 			e.Apply = e.Apply[:0]
+			e.ApplyBare = 0
 
 		case *ObjectLiteral:
 			for i := range e.Entries {

@@ -483,6 +483,7 @@ func (p *Parser) parseGeneratedExpression(c *ast.ColumnConstraint, needParens bo
 			return err
 		}
 		c.Expr = expr
+		c.ExprBare = true
 	}
 	for _, kw := range [...]string{"STORED", "VIRTUAL", "PERSISTENT", "PERSISTED"} {
 		if p.isUnquotedWord(kw) {

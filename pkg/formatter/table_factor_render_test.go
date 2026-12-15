@@ -260,7 +260,9 @@ func tableRefFieldSamples() map[string]func(*ast.TableReference) {
 }
 
 // tableRefFieldsNotRendered are TableReference fields that carry no SQL text.
-var tableRefFieldsNotRendered = map[string]string{}
+var tableRefFieldsNotRendered = map[string]string{
+	"Stage": "marks a Snowflake stage reference; Name holds the location as written",
+}
 
 // TestRender_TableReferenceRendersEveryField sets each exported
 // TableReference field in turn and asserts that both pkg/formatter and

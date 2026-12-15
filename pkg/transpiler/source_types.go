@@ -15,7 +15,6 @@ import (
 // in the source dialect, instead of writing them out unchanged for a target
 // that cannot read them:
 //
-//   - SQL Server static member access (geography::Point(47.6, -122.3, 4326));
 //   - Snowflake ARRAY and ClickHouse nested types (Array(T), Nullable(T),
 //     LowCardinality(T), Map(K, V), Tuple(..), DateTime64(p, 'tz'), Enum8(..));
 //   - SQLite free-form column type names (a INTEGER name TEXT).
@@ -25,7 +24,7 @@ func checkSourceTypes(tree *ast.AST, sql string, from, to keywords.SQLDialect) e
 	}
 	var cast, column bool
 	switch from {
-	case keywords.DialectSQLServer, keywords.DialectSnowflake, keywords.DialectClickHouse:
+	case keywords.DialectSnowflake, keywords.DialectClickHouse:
 		cast = strings.Contains(sql, "::") || containsFold(sql, "cast")
 	case keywords.DialectSQLite:
 		column = true
@@ -46,9 +45,7 @@ func checkSourceTypes(tree *ast.AST, sql string, from, to keywords.SQLDialect) e
 				if !cast || x.TypeAsString {
 					return true
 				}
-				if x.StaticMember {
-					err = fmt.Errorf("the SQL Server static member call ::%s has no equivalent in %s", x.Type, to)
-				} else if sourceOnlyType(x.Type) {
+				if sourceOnlyType(x.Type) {
 					err = fmt.Errorf("the %s data type %s has no equivalent in %s", from, x.Type, to)
 				}
 			case *ast.ColumnDef:

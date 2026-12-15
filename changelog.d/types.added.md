@@ -9,9 +9,9 @@
   - SQL Server: static member calls with signed or expression arguments, e.g. `SELECT geography::Point(47.6, -122.3, 4326)`.
     `Type::Member(args)` is kept as a static call (it was rewritten as `CAST(geography AS Point(...))`, which is not T-SQL;
     this also fixes the non-negative form `geography::Point(47.6, 122.3, 4326)`, so its formatted output changes).
-    A built-in type keyword before the parentheses (`x::varchar(2)`) or a non-identifier left side keeps its cast meaning.
-    A sign is read only in the arguments of a SQL Server static member call; a type parameter list in `CAST` or `::`
-    (`CAST(x AS numeric(10, -2))`) stays an error in every dialect, as in v1.18 (column definitions are unchanged).
+    SQL Server has no `::` cast, so `x::varchar(2)` is a static member too (see the SQL Server `::` entries).
+    A type parameter list in `CAST` (`CAST(x AS numeric(10, -2))`) stays an error in every dialect, as in v1.18
+    (column definitions are unchanged).
   - SQLite: a column type is any sequence of identifiers optionally followed by `(n[, m])`, per SQLite's type-affinity rules,
     e.g. `CREATE TABLE t (a UNSIGNED BIG INT, b INTEGER name TEXT)`. Such types are written back unquoted and unchanged
     (`b FOO BAR(10, 2)`). Words that start a column constraint (`GENERATED`, `DEFERRABLE`, `INITIALLY`, ...) never join the type,

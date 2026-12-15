@@ -94,11 +94,21 @@ func (f *SQLFormatter) Format(astObj *ast.AST) (string, error) {
 // comments are those of the source text, and the comments are put back around
 // the statements they belonged to (see pkgformatter.JoinWithComments).
 func (f *SQLFormatter) FormatWithComments(astObj *ast.AST, tokens []models.TokenWithSpan, comments []models.Comment) (string, error) {
+	return f.FormatSource(astObj, "", tokens, comments)
+}
+
+// FormatSource is FormatWithComments with the source text the tokens were
+// read from. With it, readable output keeps the line layout of statements
+// kept as written (procedure, trigger and PL/SQL bodies), also without
+// comments, and a statement that holds a MySQL/MariaDB executable comment is
+// written exactly as in source (see pkgformatter.CommentLayout.Source).
+func (f *SQLFormatter) FormatSource(astObj *ast.AST, source string, tokens []models.TokenWithSpan, comments []models.Comment) (string, error) {
 	stmts, err := f.formatStatements(astObj)
 	if err != nil {
 		return "", err
 	}
 	layout := f.layout()
+	layout.Source = source
 	layout.Batches = pkgformatter.BatchPositions(astObj)
 	layout.Starts = pkgformatter.StatementPositions(astObj)
 	layout.Verbatim = pkgformatter.VerbatimStatements(astObj)
@@ -125,5 +135,5 @@ func (f *SQLFormatter) layout() pkgformatter.CommentLayout {
 	if f.compact {
 		return pkgformatter.CommentLayout{Terminator: ";", Gap: " ", Dialect: f.style.Dialect}
 	}
-	return pkgformatter.CommentLayout{Terminator: ";", Gap: "\n\n", Dialect: f.style.Dialect}
+	return pkgformatter.CommentLayout{Terminator: ";", Gap: "\n\n", Dialect: f.style.Dialect, VerbatimLines: true}
 }

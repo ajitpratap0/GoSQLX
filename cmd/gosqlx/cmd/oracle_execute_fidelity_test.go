@@ -14,7 +14,8 @@ func TestCLIOracleExecuteSlashFidelity(t *testing.T) {
 		}
 		want := "SELECT 1\nFROM dual\n/\nSELECT 2\nFROM dual\n/\n"
 		if input[0] == 'B' {
-			want = "BEGIN NULL; END;\n/\nSELECT 1\nFROM dual\n/\n"
+			// The block keeps its source lines (#1049).
+			want = "BEGIN\n  NULL;\nEND;\n/\nSELECT 1\nFROM dual\n/\n"
 		}
 		if result.stdout != want {
 			t.Errorf("got %q; want %q", result.stdout, want)

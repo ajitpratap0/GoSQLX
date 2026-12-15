@@ -589,7 +589,7 @@ named dialect.
 | `#` starts a line comment | MySQL, MariaDB |
 | Block comments nest (`/* a /* b */ c */`) | PostgreSQL, SQL Server. Other dialects end the comment at the first `*/` |
 | `/*! .. */`, `/*!NNNNN .. */`, `/*M!NNNNN .. */` (MariaDB) are executable comments: their content is SQL | MySQL, MariaDB. `parse`, `validate` and `analyze` read the content; `format`, `fingerprint`, `lint`, `transform` and `highlight` keep the comment as written. A version is exactly five or six digits and is compared with fixed reference versions (MySQL 9.9, MariaDB 12.9), so `/*!99999 .. */` is skipped like an ordinary comment |
-| Where `format` can put an executable comment back | right after the statement keyword (`SELECT /*!40001 SQL_NO_CACHE */`, `INSERT /*!40000 IGNORE */`), in front of a statement, or at the end of a statement before its `;`. An executable comment between clauses makes `format` stop with an error instead of moving or dropping it |
+| How `format` keeps executable comments | a statement that holds one anywhere (`SELECT /*!40001 SQL_NO_CACHE */ ...`, `/*!50001 CREATE ALGORITHM=UNDEFINED */ ... VIEW ...`, `CREATE TABLE ... /*!50100 PARTITION BY ... */`) is written exactly as in the source; the statements around it are formatted. MySQL and MariaDB only |
 
 Related grammar checks: outside SQL Server, a utility statement
 (`SET`, `USE`, `GRANT`, `COPY`, `CALL`, ...) followed on the next line by
@@ -612,8 +612,9 @@ procedural leaf) instead of being parsed into an AST:
 
 What this means in practice:
 
-- The statement is delimited correctly and survives `format` and `SQL()` unchanged
-  (formatting does not re-layout the body), but nothing inside it is parsed.
+- The statement is delimited correctly and survives `format` and `SQL()` unchanged,
+  but nothing inside it is parsed. By design, `format` keeps such a body's source
+  layout: typed statements get the canonical layout, opaque text is never re-flowed.
 - `gosqlx validate` exits 0 and reports how many statements were accepted but not
   fully checked, with their line numbers, instead of a plain "Valid SQL".
   `validate --strict` exits 1 for such input. JSON output adds

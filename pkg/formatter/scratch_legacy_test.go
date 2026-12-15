@@ -92,5 +92,5 @@ func LegacyFormatForScratchTest(sql string, opts Options) (string, error) {
 	}
 	style.Dialect = f.opts.Dialect
 
-	return formatASTCheckedWithTokens(parsedAST, style, tokens)
+	return formatASTCheckedWithTokens(parsedAST, style, tokens, sql)
 }

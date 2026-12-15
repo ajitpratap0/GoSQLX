@@ -843,6 +843,20 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 		return
 	}
 
+	if stmt.With != nil {
+		for _, cte := range stmt.With.CTEs {
+			if cte == nil {
+				continue
+			}
+			releaseStatement(cte.Statement, mode)
+			cte.Statement = nil
+			releaseExpression(cte.ScalarExpr, mode)
+			cte.ScalarExpr = nil
+		}
+		stmt.With.CTEs = nil
+		stmt.With = nil
+	}
+
 	// Release OnCondition
 	releaseExpression(stmt.OnCondition, mode)
 	stmt.OnCondition = nil

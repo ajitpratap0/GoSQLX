@@ -51,10 +51,15 @@ func TestTranspileLimitToTopAcrossDialects(t *testing.T) {
 	for _, source := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLite, keywords.DialectSnowflake, keywords.DialectClickHouse, keywords.DialectGeneric} {
 		t.Run(string(source), func(t *testing.T) {
 			got, err := transpiler.Transpile("SELECT a FROM t ORDER BY a LIMIT 2", source, keywords.DialectSQLServer)
+			want := "SELECT TOP 2 a FROM t ORDER BY a"
+			if source == keywords.DialectPostgreSQL || source == keywords.DialectSnowflake || source == keywords.DialectClickHouse {
+				// These sort NULLs last in ascending order; SQL Server sorts them first.
+				want = "SELECT TOP 2 a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != "SELECT TOP 2 a FROM t ORDER BY a" {
+			if got != want {
 				t.Fatalf("unexpected SQL: %s", got)
 			}
 		})
@@ -91,7 +96,7 @@ func TestTranspileRowLimitEdges(t *testing.T) {
 	}{
 		{"top_zero", "SELECT TOP 0 a FROM t", "SELECT a FROM t LIMIT 0", keywords.DialectSQLServer, keywords.DialectPostgreSQL},
 		{"limit_zero", "SELECT a FROM t LIMIT 0", "SELECT TOP 0 a FROM t", keywords.DialectPostgreSQL, keywords.DialectSQLServer},
-		{"limit_offset", "SELECT a FROM t ORDER BY a LIMIT 2 OFFSET 3", "SELECT a FROM t ORDER BY a OFFSET 3 ROWS FETCH NEXT 2 ROWS ONLY", keywords.DialectPostgreSQL, keywords.DialectSQLServer},
+		{"limit_offset", "SELECT a FROM t ORDER BY a LIMIT 2 OFFSET 3", "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a OFFSET 3 ROWS FETCH NEXT 2 ROWS ONLY", keywords.DialectPostgreSQL, keywords.DialectSQLServer},
 		{"cte", "WITH q AS (SELECT TOP 2 a FROM t) SELECT a FROM q", "WITH q AS (SELECT a FROM t LIMIT 2) SELECT a FROM q", keywords.DialectSQLServer, keywords.DialectPostgreSQL},
 		{"set_operation", "SELECT TOP 2 a FROM t UNION ALL SELECT TOP 3 a FROM u", "(SELECT a FROM t LIMIT 2) UNION ALL (SELECT a FROM u LIMIT 3)", keywords.DialectSQLServer, keywords.DialectPostgreSQL},
 		{"cte_set_operation", "WITH q AS (SELECT a FROM t) SELECT TOP 2 a FROM q UNION ALL SELECT a FROM q", "WITH q AS (SELECT a FROM t) (SELECT a FROM q LIMIT 2) UNION ALL SELECT a FROM q", keywords.DialectSQLServer, keywords.DialectPostgreSQL},
@@ -155,37 +160,48 @@ func TestTranspileSetOperationRowLimits(t *testing.T) {
 		from, to        keywords.SQLDialect
 	}
 	tests := []testCase{
-		{"union", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY", pg, ms},
-		{"union_all_offset", "SELECT a FROM t UNION ALL SELECT b FROM u ORDER BY 1 LIMIT 5 OFFSET 2", "SELECT a FROM t UNION ALL SELECT b FROM u ORDER BY 1 OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY", pg, ms},
+		{"union", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5", "SELECT TOP 5 * FROM (SELECT a FROM t UNION SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a", pg, ms},
+		{"union_all_offset", "SELECT a FROM t UNION ALL SELECT b FROM u ORDER BY 1 LIMIT 5 OFFSET 2", "SELECT * FROM (SELECT a FROM t UNION ALL SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY", pg, ms},
 		{"mysql_nested", "SELECT a FROM t EXCEPT SELECT b FROM u UNION SELECT c FROM v ORDER BY 1 LIMIT 5", "SELECT a FROM t EXCEPT SELECT b FROM u UNION SELECT c FROM v ORDER BY 1 OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY", keywords.DialectMySQL, ms},
-		{"precedence_nested", "SELECT a FROM t UNION SELECT b FROM u INTERSECT SELECT c FROM v ORDER BY 1 LIMIT 5", "SELECT a FROM t UNION SELECT b FROM u INTERSECT SELECT c FROM v ORDER BY 1 OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY", pg, ms},
-		{"derived", "SELECT * FROM (SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5) x", "SELECT * FROM (SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY) x", pg, ms},
-		{"cte", "WITH c AS (SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5) SELECT * FROM c", "WITH c AS (SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY) SELECT * FROM c", pg, ms},
-		{"parenthesized_set", "(SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 2) UNION SELECT c FROM v", "(SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) UNION SELECT c FROM v", pg, ms},
-		{"tail", "SELECT a FROM t UNION ALL (SELECT b FROM u ORDER BY b LIMIT 1) ORDER BY 1 LIMIT 5", "SELECT a FROM t UNION ALL (SELECT TOP 1 b FROM u ORDER BY b) ORDER BY 1 OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY", pg, ms},
-		{"tail_offset", "SELECT a FROM t UNION ALL (SELECT b FROM u ORDER BY b LIMIT 1) ORDER BY 1 LIMIT 5 OFFSET 2", "SELECT a FROM t UNION ALL (SELECT TOP 1 b FROM u ORDER BY b) ORDER BY 1 OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY", pg, ms},
+		{"precedence_nested", "SELECT a FROM t UNION SELECT b FROM u INTERSECT SELECT c FROM v ORDER BY 1 LIMIT 5", "SELECT TOP 5 * FROM (SELECT a FROM t UNION SELECT b FROM u INTERSECT SELECT c FROM v) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a", pg, ms},
+		{"derived", "SELECT * FROM (SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5) x", "SELECT * FROM (SELECT TOP 5 * FROM (SELECT a FROM t UNION SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a) x", pg, ms},
+		{"cte", "WITH c AS (SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5) SELECT * FROM c", "WITH c AS (SELECT TOP 5 * FROM (SELECT a FROM t UNION SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a) SELECT * FROM c", pg, ms},
+		{"parenthesized_set", "(SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 2) UNION SELECT c FROM v", "SELECT * FROM (SELECT TOP 2 * FROM (SELECT a FROM t UNION SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a) operand UNION SELECT c FROM v", pg, ms},
+		{"tail", "SELECT a FROM t UNION ALL (SELECT b FROM u ORDER BY b LIMIT 1) ORDER BY 1 LIMIT 5", "SELECT TOP 5 * FROM (SELECT a FROM t UNION ALL SELECT * FROM (SELECT TOP 1 b FROM u ORDER BY CASE WHEN b IS NULL THEN 1 ELSE 0 END, b) operand) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a", pg, ms},
+		{"tail_offset", "SELECT a FROM t UNION ALL (SELECT b FROM u ORDER BY b LIMIT 1) ORDER BY 1 LIMIT 5 OFFSET 2", "SELECT * FROM (SELECT a FROM t UNION ALL SELECT * FROM (SELECT TOP 1 b FROM u ORDER BY CASE WHEN b IS NULL THEN 1 ELSE 0 END, b) operand) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY", pg, ms},
 		// PostgreSQL $n parameters are refused for SQL Server (#1043), so the
 		// dynamic values are expressions.
-		{"tail_dynamic", "SELECT a FROM t UNION ALL (SELECT b FROM u ORDER BY b LIMIT 1) ORDER BY 1 LIMIT 1 + 4 OFFSET 1 + 1", "SELECT a FROM t UNION ALL (SELECT TOP 1 b FROM u ORDER BY b) ORDER BY 1 OFFSET 1 + 1 ROWS FETCH NEXT 1 + 4 ROWS ONLY", pg, ms},
-		{"offset_only", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 2", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 2 ROWS", pg, ms},
+		{"tail_dynamic", "SELECT a FROM t UNION ALL (SELECT b FROM u ORDER BY b LIMIT 1) ORDER BY 1 LIMIT 1 + 4 OFFSET 1 + 1", "SELECT * FROM (SELECT a FROM t UNION ALL SELECT * FROM (SELECT TOP 1 b FROM u ORDER BY CASE WHEN b IS NULL THEN 1 ELSE 0 END, b) operand) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a OFFSET 1 + 1 ROWS FETCH NEXT 1 + 4 ROWS ONLY", pg, ms},
+		{"offset_only", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 2", "SELECT * FROM (SELECT a FROM t UNION SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a OFFSET 2 ROWS", pg, ms},
 		{"branch_limits", "(SELECT a FROM t LIMIT 3) UNION (SELECT b FROM u LIMIT 4)", "(SELECT TOP 3 a FROM t) UNION (SELECT TOP 4 b FROM u)", pg, ms},
-		{"plain_select", "SELECT a FROM t ORDER BY a LIMIT 5", "SELECT TOP 5 a FROM t ORDER BY a", pg, ms},
-		{"mysql_target", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5", pg, keywords.DialectMySQL},
+		{"plain_select", "SELECT a FROM t ORDER BY a LIMIT 5", "SELECT TOP 5 a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a", pg, ms},
+		{"mysql_target", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5", "SELECT a FROM t UNION SELECT b FROM u ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, 1 LIMIT 5", pg, keywords.DialectMySQL},
 		{"oracle_target", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 5", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 FETCH FIRST 5 ROWS ONLY", pg, keywords.DialectOracle},
-		{"reverse_branch_order", "SELECT a FROM t UNION (SELECT TOP 3 b FROM u ORDER BY b)", "SELECT a FROM t UNION (SELECT b FROM u ORDER BY b LIMIT 3)", ms, pg},
+		{"reverse_branch_order", "SELECT a FROM t UNION (SELECT TOP 3 b FROM u ORDER BY b)", "SELECT a FROM t UNION (SELECT b FROM u ORDER BY b NULLS FIRST LIMIT 3)", ms, pg},
 		{"reverse_left", "SELECT TOP 3 a FROM t UNION SELECT b FROM u", "(SELECT a FROM t LIMIT 3) UNION SELECT b FROM u", ms, pg},
 	}
 	for _, op := range []string{"UNION", "INTERSECT", "EXCEPT"} {
 		tests = append(tests, testCase{
-			"forward_" + op, "SELECT a FROM t " + op + " SELECT b FROM u ORDER BY 1 LIMIT 5", "SELECT a FROM t " + op + " SELECT b FROM u ORDER BY 1 OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY", pg, ms,
+			"forward_" + op, "SELECT a FROM t " + op + " SELECT b FROM u ORDER BY 1 LIMIT 5", "SELECT TOP 5 * FROM (SELECT a FROM t " + op + " SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a", pg, ms,
 		})
 		for _, target := range []keywords.SQLDialect{pg, keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectOracle, keywords.DialectSnowflake, keywords.DialectClickHouse, keywords.DialectGeneric} {
-			limit := "LIMIT 3"
+			limit, nullsFirst := "LIMIT 3", " NULLS FIRST"
+			if target == keywords.DialectMySQL || target == keywords.DialectMariaDB || target == keywords.DialectGeneric {
+				nullsFirst = ""
+			}
 			if target == keywords.DialectOracle || target == keywords.DialectGeneric {
 				limit = "FETCH FIRST 3 ROWS ONLY"
 			}
+			want := "SELECT a FROM t " + op + " (SELECT b FROM u " + limit + ") ORDER BY 1" + nullsFirst
+			if target == keywords.DialectClickHouse {
+				// ClickHouse applies an ORDER BY after a set operation to the
+				// last SELECT only: the whole result is sorted as a derived table.
+				// It also needs the DISTINCT a bare operator means elsewhere.
+				want = "SELECT * FROM (SELECT a FROM t " + op + " DISTINCT (SELECT b FROM u " + limit + ")) ordered ORDER BY a" + nullsFirst
+			}
 			tests = append(tests, testCase{
-				"reverse_" + op + "_" + string(target), "SELECT a FROM t " + op + " SELECT TOP 3 b FROM u ORDER BY 1", "SELECT a FROM t " + op + " (SELECT b FROM u " + limit + ") ORDER BY 1", ms, target,
+				// SQL Server sorts NULLs first; the targets sort them last.
+				"reverse_" + op + "_" + string(target), "SELECT a FROM t " + op + " SELECT TOP 3 b FROM u ORDER BY 1", want, ms, target,
 			})
 		}
 	}
@@ -251,14 +267,16 @@ func TestTranspileTopSetOperandConflictingTailOrder(t *testing.T) {
 }
 
 func TestTranspileSQLServerOffsetFetch(t *testing.T) {
-	cases := []struct{ sql, want string }{
-		{"SELECT a FROM t LIMIT 5 OFFSET 2", "SELECT a FROM t ORDER BY (SELECT NULL) OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY"},
-		{"SELECT a FROM t ORDER BY a LIMIT 5 OFFSET 2", "SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY"},
-		{"SELECT a FROM t LIMIT 5", "SELECT TOP 5 a FROM t"},
-		{"SELECT a FROM t ORDER BY 1 FETCH FIRST 5 ROWS ONLY", "SELECT a FROM t ORDER BY 1 OFFSET 0 ROWS FETCH FIRST 5 ROWS ONLY"},
-		{"SELECT a FROM t FETCH FIRST 5 ROWS ONLY", "SELECT a FROM t ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH FIRST 5 ROWS ONLY"},
-		{"SELECT a FROM t OFFSET 3", "SELECT a FROM t ORDER BY (SELECT NULL) OFFSET 3 ROWS"},
-		{"SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 FETCH FIRST 5 ROWS ONLY", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 0 ROWS FETCH FIRST 5 ROWS ONLY"},
+	// pgWant, when set, is the PostgreSQL form: PostgreSQL sorts NULLs last
+	// in ascending order, MySQL, SQLite and SQL Server sort them first.
+	cases := []struct{ sql, want, pgWant string }{
+		{"SELECT a FROM t LIMIT 5 OFFSET 2", "SELECT a FROM t ORDER BY (SELECT NULL) OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY", ""},
+		{"SELECT a FROM t ORDER BY a LIMIT 5 OFFSET 2", "SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY", "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY"},
+		{"SELECT a FROM t LIMIT 5", "SELECT TOP 5 a FROM t", ""},
+		{"SELECT a FROM t ORDER BY 1 FETCH FIRST 5 ROWS ONLY", "SELECT a FROM t ORDER BY 1 OFFSET 0 ROWS FETCH FIRST 5 ROWS ONLY", "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, 1 OFFSET 0 ROWS FETCH FIRST 5 ROWS ONLY"},
+		{"SELECT a FROM t FETCH FIRST 5 ROWS ONLY", "SELECT a FROM t ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH FIRST 5 ROWS ONLY", ""},
+		{"SELECT a FROM t OFFSET 3", "SELECT a FROM t ORDER BY (SELECT NULL) OFFSET 3 ROWS", ""},
+		{"SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 FETCH FIRST 5 ROWS ONLY", "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 0 ROWS FETCH FIRST 5 ROWS ONLY", "SELECT * FROM (SELECT a FROM t UNION SELECT b FROM u) ordered ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a OFFSET 0 ROWS FETCH FIRST 5 ROWS ONLY"},
 	}
 	for _, source := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLite} {
 		for _, tc := range cases {
@@ -267,8 +285,12 @@ func TestTranspileSQLServerOffsetFetch(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got != tc.want {
-					t.Fatalf("got %q, want %q", got, tc.want)
+				want := tc.want
+				if source == keywords.DialectPostgreSQL && tc.pgWant != "" {
+					want = tc.pgWant
+				}
+				if got != want {
+					t.Fatalf("got %q, want %q", got, want)
 				}
 				tree, err := parser.ParseWithDialect(got, keywords.DialectSQLServer)
 				if err != nil {

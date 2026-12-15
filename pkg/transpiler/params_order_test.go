@@ -191,8 +191,8 @@ func TestParamOracleNumberedSource(t *testing.T) {
 		sql, want string
 	}{
 		{pg, page, "SELECT * FROM t ORDER BY a OFFSET $1 ROWS FETCH NEXT $2 ROWS ONLY"},
-		{my, page, "SELECT * FROM t ORDER BY a LIMIT ?, ?"},
-		{bq, page, "SELECT * FROM t ORDER BY a OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"},
+		{my, page, "SELECT * FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a LIMIT ?, ?"},
+		{bq, page, "SELECT * FROM t ORDER BY a NULLS LAST OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"},
 		{sf, page, "SELECT * FROM t ORDER BY a OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"},
 		{pg, "SELECT :01 FROM dual", "!:01 has a leading zero"},
 		{pg, "SELECT :0 FROM dual", "!:0 is not bind variable 1"},
@@ -208,6 +208,20 @@ func TestParamOracleNumberedSource(t *testing.T) {
 		}
 		if uc != nil || out != tc.want {
 			t.Errorf("%s: %q = (%q, %v), want %q", tc.to, tc.sql, out, uc, tc.want)
+		}
+	}
+}
+
+// TestParamCopiedByRewrite checks a parameter that a rewrite writes twice:
+// MySQL has no NULLS FIRST/LAST, so the sort key a + $1 is written twice
+// (CASE WHEN a + ? IS NULL ..., a + ?) and a positional target would need
+// the value twice. The refusal names the repetition, not the order.
+func TestParamCopiedByRewrite(t *testing.T) {
+	for _, to := range []keywords.SQLDialect{my, mar} {
+		out, uc := transpileOutcome(t, "SELECT a FROM t ORDER BY a + $1", pg, to)
+		const want = "writes the parameter more than once"
+		if uc == nil || !strings.Contains(uc.Error(), want) || uc.Pos.Line == 0 {
+			t.Errorf("%s: (%q, %v), want a refusal containing %q", to, out, uc, want)
 		}
 	}
 }

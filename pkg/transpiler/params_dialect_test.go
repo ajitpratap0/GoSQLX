@@ -178,7 +178,7 @@ func TestParamSnowflakeBinds(t *testing.T) {
 		{sf, my, "SELECT * FROM t LIMIT ? OFFSET ?", "SELECT * FROM t LIMIT ? OFFSET ?"},
 		{pg, sf, "SELECT * FROM t WHERE a = $1; SELECT $2, $1", "SELECT * FROM t WHERE a = ?;\nSELECT :2, :1"},
 		{pg, sf, "SELECT * FROM t WHERE a = $1 AND b = $3", "!parameter 2 is never used"},
-		{my, sf, "SELECT * FROM t WHERE a IN (?, ?) ORDER BY a LIMIT ?", "SELECT * FROM t WHERE a IN (?, ?) ORDER BY a LIMIT ?"},
+		{my, sf, "SELECT * FROM t WHERE a IN (?, ?) ORDER BY a LIMIT ?", "SELECT * FROM t WHERE a IN (?, ?) ORDER BY a NULLS FIRST LIMIT ?"},
 		{sl, sf, "SELECT * FROM t WHERE a = ?2 OR b = ?2 OR c = ?1", "SELECT * FROM t WHERE a = :2 OR b = :2 OR c = :1"},
 		{sl, sf, "SELECT * FROM t WHERE a = $0", "!SQLite parameter $0 cannot be carried to snowflake, which numbers parameters from 1"},
 		{ora, sf, "SELECT * FROM t WHERE a = :x", "!snowflake binds only positional ? and :n parameters"},

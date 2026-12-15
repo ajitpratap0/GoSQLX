@@ -96,6 +96,17 @@ func (ps *paramStage) finish(out string) (string, error) {
 			return "", reorder(&ps.toks[ps.marks[k].tok])
 		}
 	}
+	// A rewrite that copies an expression (MySQL has no NULLS FIRST, so the
+	// sort key is written twice) writes a source parameter more than once;
+	// a positional bind would need its value twice.
+	perTok := make(map[int]int, len(hits))
+	for _, h := range hits {
+		if perTok[h.tok]++; perTok[h.tok] > 1 && !bindsByNumber(ps.to) {
+			return "", ps.refuse(&ps.toks[h.tok],
+				fmt.Sprintf("the %s output writes the parameter more than once (a rewrite for %s copies the expression that holds it)", ps.to, ps.to),
+				"move the parameter out of the expression, for example into a derived table column")
+		}
+	}
 	// Per statement, the output must list parameters 1..n once each.
 	next := map[int]int{}
 	inOrder := map[int]bool{}

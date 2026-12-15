@@ -212,14 +212,14 @@ func TestParamMatrix(t *testing.T) {
 		// the comma form; Oracle writes OFFSET first; BigQuery has only
 		// LIMIT count OFFSET offset, which would swap the two ? parameters.
 		cells(my, "SELECT * FROM t ORDER BY a LIMIT ?, ?", map[keywords.SQLDialect]string{
-			pg:  "SELECT * FROM t ORDER BY a LIMIT $2 OFFSET $1",
-			rs:  "SELECT * FROM t ORDER BY a LIMIT $2 OFFSET $1",
+			pg:  "SELECT * FROM t ORDER BY a NULLS FIRST LIMIT $2 OFFSET $1",
+			rs:  "SELECT * FROM t ORDER BY a NULLS FIRST LIMIT $2 OFFSET $1",
 			mar: "SELECT * FROM t ORDER BY a LIMIT ?, ?",
 			sl:  "SELECT * FROM t ORDER BY a LIMIT ?, ?",
-			ora: "SELECT * FROM t ORDER BY a OFFSET :1 ROWS FETCH FIRST :2 ROWS ONLY",
+			ora: "SELECT * FROM t ORDER BY a NULLS FIRST OFFSET :1 ROWS FETCH FIRST :2 ROWS ONLY",
 			bq:  "!would bind the ? parameters in a different order",
 			gen: "SELECT * FROM t ORDER BY a LIMIT ?, ?",
-			sf:  "SELECT * FROM t ORDER BY a LIMIT :2 OFFSET :1",
+			sf:  "SELECT * FROM t ORDER BY a NULLS FIRST LIMIT :2 OFFSET :1",
 		}),
 		// MySQL user variables and system variables: MariaDB shares them;
 		// elsewhere @v is an operator, a bind parameter or invalid.
@@ -266,9 +266,9 @@ func TestParamMatrix(t *testing.T) {
 		// LIMIT $1 OFFSET $2 keeps its order for the ? targets; Oracle writes
 		// OFFSET first, which would bind them the other way round.
 		cells(pg, "SELECT * FROM t ORDER BY a LIMIT $1 OFFSET $2", map[keywords.SQLDialect]string{
-			rs: "SELECT * FROM t ORDER BY a LIMIT $1 OFFSET $2", my: "SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?",
-			mar: "SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?", sl: "SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?",
-			ora: "!would bind the parameters in a different order", bq: "SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?",
+			rs: "SELECT * FROM t ORDER BY a LIMIT $1 OFFSET $2", my: "SELECT * FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a LIMIT ? OFFSET ?",
+			mar: "SELECT * FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a LIMIT ? OFFSET ?", sl: "SELECT * FROM t ORDER BY a NULLS LAST LIMIT ? OFFSET ?",
+			ora: "!would bind the parameters in a different order", bq: "SELECT * FROM t ORDER BY a NULLS LAST LIMIT ? OFFSET ?",
 			gen: "SELECT * FROM t ORDER BY a LIMIT $1 OFFSET $2",
 			sf:  "SELECT * FROM t ORDER BY a LIMIT ? OFFSET ?",
 		}),

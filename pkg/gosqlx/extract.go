@@ -1256,6 +1256,10 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 		}
 		c.collectFromExpression(n.Where, c.want, nil)
 	case *ast.MergeStatement:
+		if n.With != nil {
+			scope, scoped = c.mark(), true
+			c.enterWith(n.With)
+		}
 		c.addTableRef(&n.TargetTable)
 		c.addTableRef(&n.SourceTable)
 	case *ast.ReplaceStatement:

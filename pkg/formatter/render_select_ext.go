@@ -278,7 +278,17 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		sb.WriteString(" ")
 		sb.WriteString(f.exprListSQL(lb.Exprs))
 	}
-	if s.HasLimit() {
+	offset, count, limitComma := limitCommaOperands(s, f.opts.Dialect)
+	if limitComma {
+		// LIMIT offset, count: bind parameters are bound in text order, so
+		// LIMIT count OFFSET offset would swap them.
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw("LIMIT"))
+		sb.WriteString(" ")
+		sb.WriteString(f.exprSQL(offset))
+		sb.WriteString(", ")
+		sb.WriteString(f.exprSQL(count))
+	} else if s.HasLimit() {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("LIMIT"))
 		sb.WriteString(" ")
@@ -295,7 +305,7 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 			sb.WriteString(f.kw("WITH TIES"))
 		}
 	}
-	if s.HasOffset() {
+	if s.HasOffset() && !limitComma {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("OFFSET"))
 		sb.WriteString(" ")
@@ -321,6 +331,34 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(x.Procedure))
 	}
+}
+
+// limitCommaOperands returns the OFFSET and LIMIT values of a statement that
+// must be written LIMIT offset, count: both are placeholders, the offset
+// came first in the source (MySQL, MariaDB and SQLite LIMIT ?, ?), and the
+// dialect accepts the comma form or, like generic, keeps parameters as
+// written. Placeholders bind in text order, so writing
+// LIMIT count OFFSET offset would bind them the other way round.
+func limitCommaOperands(s *ast.SelectStatement, dialect string) (offset, count ast.Expression, ok bool) {
+	switch dialect {
+	case "mysql", "mariadb", "sqlite", "generic":
+	default:
+		return nil, nil, false
+	}
+	x := s.Extras
+	if x == nil || s.Limit != nil || s.Offset != nil || x.LimitWithTies || x.OffsetRows || s.Fetch != nil {
+		return nil, nil, false
+	}
+	o, ok1 := x.OffsetExpr.(*ast.LiteralValue)
+	c, ok2 := x.LimitExpr.(*ast.LiteralValue)
+	if !ok1 || !ok2 || o == nil || c == nil || o.Type != "placeholder" || c.Type != "placeholder" {
+		return nil, nil, false
+	}
+	op, cp := o.SourcePos(), c.SourcePos()
+	if op.Line == 0 || cp.Line == 0 || cp.Line < op.Line || (cp.Line == op.Line && cp.Column <= op.Column) {
+		return nil, nil, false
+	}
+	return o, c, true
 }
 
 // forOutputSQL renders " FOR JSON|XML|BROWSE ..." (with a leading space), or

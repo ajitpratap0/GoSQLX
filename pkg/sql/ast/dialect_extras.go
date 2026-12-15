@@ -14,7 +14,10 @@
 
 package ast
 
-// LiteralExtras records the uncommon string literal metadata.
+import "github.com/ajitpratap0/GoSQLX/pkg/models"
+
+// LiteralExtras records the uncommon literal metadata: string introducers
+// and escaping, and the source position of a placeholder.
 type LiteralExtras struct {
 	// Prefix is the introducer written before a string literal's opening
 	// quote, as it appeared in the source: N for a national string, X or B for
@@ -40,6 +43,37 @@ type LiteralExtras struct {
 	// meaningful when Type is STRING and RawBackslash is false; it is not part
 	// of the JSON form.
 	RawControl bool
+	// pos is the source position of a placeholder (?, ?1, $1, :name,
+	// @name, ...), set by NewPlaceholder; nil for every other literal. It is
+	// read with LiteralValue.SourcePos and is not part of the JSON form.
+	pos *models.Location
+}
+
+// NewPlaceholder returns a placeholder literal (Type "placeholder") that
+// records its source position, read back with SourcePos. The literal, its
+// metadata and the position share one allocation.
+func NewPlaceholder(value string, pos models.Location) *LiteralValue {
+	b := &struct {
+		lit LiteralValue
+		x   LiteralExtras
+		pos models.Location
+	}{lit: LiteralValue{Value: value, Type: "placeholder"}, pos: pos}
+	b.x.pos = &b.pos
+	b.lit.extras = &b.x
+	return &b.lit
+}
+
+// SourcePos returns the source position of a placeholder literal made by
+// NewPlaceholder (the parser makes every placeholder that way), or the zero
+// Location for any other literal.
+func (n *LiteralValue) SourcePos() models.Location {
+	if n == nil {
+		return models.Location{}
+	}
+	if p := n.extrasRO().pos; p != nil {
+		return *p
+	}
+	return models.Location{}
 }
 
 // FunctionExtras holds dialect aggregate clauses.

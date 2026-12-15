@@ -252,6 +252,8 @@ func TestTokenizer_OracleColonNonBind(t *testing.T) {
 
 // TestTokenizer_ColonBindIsOracleAndSQLiteOnly: ':name' is a bind variable in
 // Oracle and SQLite; elsewhere ':' keeps its other uses (slices, VARIANT paths).
+// Snowflake also binds ':N' where an operand starts (numeric binding, #1043;
+// see TestSnowflakeBindTokens), but never ':name'.
 func TestTokenizer_ColonBindIsOracleAndSQLiteOnly(t *testing.T) {
 	dialects := []keywords.SQLDialect{
 		keywords.DialectPostgreSQL,
@@ -264,7 +266,11 @@ func TestTokenizer_ColonBindIsOracleAndSQLiteOnly(t *testing.T) {
 	}
 	for _, d := range dialects {
 		t.Run(string(d), func(t *testing.T) {
-			tokens := tokenizeNoEOF(t, d, "WHERE a = :1 AND b = :name")
+			sql := "WHERE a = :1 AND b = :name"
+			if d == keywords.DialectSnowflake {
+				sql = "WHERE a = :name AND b[:1] = 2"
+			}
+			tokens := tokenizeNoEOF(t, d, sql)
 			colons := 0
 			for _, tok := range tokens {
 				switch tok.Token.Type {

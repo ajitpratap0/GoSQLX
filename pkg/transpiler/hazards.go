@@ -322,8 +322,9 @@ type hazardWalk struct {
 	dqOnly       bool // only the double-quoted string translation (from == to or unchecked target)
 	arithSeen    map[ast.Node]struct{}
 	concats      map[*ast.BinaryExpression]struct{}
-	arith        map[ast.Expression]struct{} // current-time operands of + or -
+	arith        map[ast.Expression]string // current-time operands of + or - ("date arithmetic") or of Oracle TRUNC / ROUND
 	seen         map[seenPtr]bool
+	valuesAt     map[*ast.Values]valuesPlace // where each VALUES query sits (values_hazards.go)
 }
 
 func (w *hazardWalk) require(h *hazard, pos models.Location) {
@@ -467,25 +468,89 @@ func (w *hazardWalk) replaceSlot(e reflect.Value, konst bool, pos models.Locatio
 	if w.dqOnly {
 		return nil
 	}
-	if x, ok := e.Interface().(ast.Expression); ok && isCurrentTime(x, w.from) {
-		if _, inArith := w.arith[x]; inArith {
+	x, ok := e.Interface().(ast.Expression)
+	if !ok {
+		return nil
+	}
+	if w.from == dOracle {
+		if repl, today := w.oracleToday(x); today {
+			return repl
+		}
+	}
+	if isCurrentTime(x, w.from) {
+		name := currentTimeName(x, w.from)
+		if where, inArith := w.arith[x]; inArith {
+			hint := "Oracle and T-SQL add and subtract days or date parts here; use the target's interval arithmetic"
+			switch {
+			case where == dateArithmetic:
+			case name == "Oracle SYSDATE":
+				hint = "SYSDATE is the time in the Oracle server's operating-system time zone, which no target's current date follows; " +
+					"use the target's current date (it follows the session time zone, like Oracle CURRENT_DATE)"
+			default:
+				hint = "Oracle " + where + " of a date works to the day or to a format unit; use the target's date truncation"
+			}
 			w.found = append(w.found, &UnsupportedConstructError{
-				Construct: currentTimeName(w.from) + " in date arithmetic", Pos: currentTimePos(x), Target: w.to,
-				Hint: "Oracle and T-SQL add and subtract days or date parts here; use the target's interval arithmetic",
+				Construct: name + " in " + where, Pos: currentTimePos(x), Target: w.to,
+				Hint: hint,
 			})
 			return nil
+		}
+		if name == "Oracle CURRENT_DATE" {
+			if hint := noSessionDate(w.to); hint != "" {
+				w.found = append(w.found, &UnsupportedConstructError{
+					Construct: name, Pos: currentTimePos(x), Target: w.to, Hint: hint,
+				})
+				return nil
+			}
 		}
 		return &ast.Identifier{Name: "CURRENT_TIMESTAMP"}
 	}
 	return nil
 }
 
+// oracleToday handles Oracle TRUNC(CURRENT_DATE) (or with a day unit), today
+// in the session time zone: written as the target's current date, or refused
+// where the target has no date in the session time zone. today is false when
+// x is not that call, or when it is an operand of date arithmetic, which is
+// refused on its CURRENT_DATE instead.
+func (w *hazardWalk) oracleToday(x ast.Expression) (repl ast.Expression, today bool) {
+	r, ok := rules.OracleToday(x, w.to)
+	if !ok {
+		return nil, false
+	}
+	f, _ := x.(*ast.FunctionCall)
+	if where, marked := w.arith[f.Arguments[0]]; marked && where == dateArithmetic {
+		return nil, false
+	}
+	if r != nil {
+		return r, true
+	}
+	w.found = append(w.found, &UnsupportedConstructError{
+		Construct: "Oracle TRUNC(CURRENT_DATE)", Pos: f.Pos, Target: w.to, Hint: noSessionDate(w.to),
+	})
+	// The call itself is kept, so its CURRENT_DATE is not reported again.
+	return x, true
+}
+
+// noSessionDate explains why a target has no current date in the session
+// time zone, which Oracle CURRENT_DATE follows, or returns "".
+func noSessionDate(to keywords.SQLDialect) string {
+	switch to {
+	case dSQLServer:
+		return "Oracle CURRENT_DATE is the date and time in the session time zone; SQL Server has none (GETDATE() is the server's local time); write CAST(GETDATE() AS DATE) or GETDATE() if the server's date or time is meant"
+	case dSQLite:
+		return "Oracle CURRENT_DATE is the date and time in the session time zone; SQLite has none ('now' is UTC); write DATE('now') or DATETIME('now') if the UTC date or time is meant"
+	}
+	return ""
+}
+
 // isCurrentTime reports whether e is the source dialect's "now" without
-// arguments: Oracle SYSDATE, T-SQL GETDATE().
+// arguments: Oracle SYSDATE and CURRENT_DATE (both a DATE with the time of
+// day), T-SQL GETDATE().
 func isCurrentTime(e ast.Expression, from keywords.SQLDialect) bool {
 	switch x := e.(type) {
 	case *ast.Identifier:
-		return from == dOracle && x != nil && strings.EqualFold(x.Name, "SYSDATE") &&
+		return from == dOracle && x != nil && (strings.EqualFold(x.Name, "SYSDATE") || strings.EqualFold(x.Name, "CURRENT_DATE")) &&
 			x.Table == "" && x.QuoteStyle == 0 && !x.Quoted
 	case *ast.FunctionCall:
 		return from == dSQLServer && x != nil && strings.EqualFold(x.Name, "GETDATE") && len(x.Arguments) == 0 &&
@@ -494,9 +559,9 @@ func isCurrentTime(e ast.Expression, from keywords.SQLDialect) bool {
 	return false
 }
 
-func currentTimeName(from keywords.SQLDialect) string {
-	if from == dOracle {
-		return "Oracle SYSDATE"
+func currentTimeName(e ast.Expression, from keywords.SQLDialect) string {
+	if id, ok := e.(*ast.Identifier); ok && id != nil && from == dOracle {
+		return "Oracle " + strings.ToUpper(id.Name)
 	}
 	return "GETDATE()"
 }
@@ -520,11 +585,15 @@ func (w *hazardWalk) markArithmetic(b *ast.BinaryExpression) {
 	if b.Operator != "+" && b.Operator != "-" {
 		return
 	}
-	w.markCurrentTimeBelow(b)
+	w.markCurrentTimeBelow(b, dateArithmetic)
 }
 
-// markCurrentTimeBelow marks the current-time nodes in the subtree of root.
-func (w *hazardWalk) markCurrentTimeBelow(root ast.Node) {
+// dateArithmetic names a current-time operand of + or - in a refusal.
+const dateArithmetic = "date arithmetic"
+
+// markCurrentTimeBelow marks the current-time nodes in the subtree of root as
+// used in where (date arithmetic, TRUNC, ROUND).
+func (w *hazardWalk) markCurrentTimeBelow(root ast.Node, where string) {
 	if w.arithSeen == nil {
 		w.arithSeen = map[ast.Node]struct{}{}
 	}
@@ -548,9 +617,9 @@ func (w *hazardWalk) markCurrentTimeBelow(root ast.Node) {
 		}
 		if x, ok := n.(ast.Expression); ok && isCurrentTime(x, w.from) {
 			if w.arith == nil {
-				w.arith = map[ast.Expression]struct{}{}
+				w.arith = map[ast.Expression]string{}
 			}
-			w.arith[x] = struct{}{}
+			w.arith[x] = where
 			continue
 		}
 		stack = append(stack, n.Children()...)
@@ -652,6 +721,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		w.visitSource(t, v)
 		return
 	}
+	w.visitValues(t, v, pos)
 	switch t {
 	case selectType:
 		if s := addr[ast.SelectStatement](v); s != nil {
@@ -668,6 +738,15 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			}
 			if r.Final {
 				w.require(hzFinal, pos)
+			}
+			// MySQL, MariaDB and SQL Server reject a derived table without
+			// an alias (MySQL error 1248, a syntax error in the others);
+			// Oracle, PostgreSQL 16+, SQLite, Snowflake and ClickHouse
+			// accept it.
+			if (r.Subquery != nil || r.SetSubquery != nil) && r.Alias == "" &&
+				(mysqlFamily(w.to) || w.to == dSQLServer) {
+				w.found = append(w.found, &UnsupportedConstructError{Construct: "derived table without an alias", Pos: pos, Target: w.to,
+					Hint: "give the subquery in FROM an alias"})
 			}
 			if len(r.TableHints) > 0 {
 				w.require(hzTableHints, pos)
@@ -739,14 +818,15 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			}
 			if len(s.Options) > 0 {
 				switch {
-				case mysqlFamily(w.from):
-					w.require(hzTableOptions, pos)
+				case mysqlFamily(w.from) && !mysqlFamily(w.to):
+					w.require(hzTableOptions, optionPos(&s.Options[0], pos))
 				case w.from == dClickHouse && !(mysqlFamily(w.to) && memoryEngineOnly(s)):
 					w.require(hzCHTableOpts, pos)
-				case !mysqlFamily(w.from) && w.from != dClickHouse:
-					w.checkTableOptions(s.Options, pos)
+				case w.from != dClickHouse:
+					w.checkOptions("table option", s.Options, tableOptionRules, false, pos)
 				}
 			}
+			w.checkCreateTableClauses(s, pos)
 			if len(s.AsColumns) > 0 && s.AsQuery != nil {
 				w.requireChecked(hzCTASColumns, pos)
 			}
@@ -807,6 +887,12 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			for i, n := range s.Names {
 				w.checkObjectName(n, quoteAt(s.NameQuotes, i), pos)
 			}
+			if s.Temporary {
+				w.requireChecked(hzDropTemporary, pos)
+			}
+			if s.Concurrently {
+				w.requireChecked(hzDropConcurrently, pos)
+			}
 		}
 	case truncateType:
 		if s := addr[ast.TruncateStatement](v); s != nil {
@@ -839,7 +925,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 		if id := addr[ast.Identifier](v); id != nil && w.from == dOracle && id.QuoteStyle == 0 && !id.Quoted && id.Table == "" {
 			switch {
-			case strings.EqualFold(id.Name, "ROWNUM") || strings.EqualFold(id.Name, "ROWID"):
+			case id.Pseudo == ast.PseudoColumnRownum || strings.EqualFold(id.Name, "ROWNUM") || strings.EqualFold(id.Name, "ROWID"):
 				w.require(hzRownum, pos)
 			case strings.EqualFold(id.Name, "SYSDATE"):
 				w.require(hzSysdate, pos)
@@ -1107,6 +1193,17 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 	if f.Pos.Line > 0 {
 		pos = f.Pos
 	}
+	// ClickHouse has no ORDER BY inside an aggregate call (a syntax error),
+	// and its groupConcat / groupArray cannot be ordered there: the ordered
+	// form is refused whatever the function, the unordered one checked below.
+	if w.to == dClickHouse && len(f.OrderBy) > 0 {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: "ORDER BY inside " + strings.ToUpper(f.Name) + "()", Pos: pos, Target: w.to,
+			Hint: "ClickHouse aggregates take no ordering; drop the ORDER BY if the order does not matter, or aggregate a sorted subquery and check the result"})
+		return
+	}
+	if w.checkValuesCall(f, pos) {
+		return
+	}
 	refused := false
 	for _, h := range funcHazards[w.from] {
 		if (h.argc < 0 || h.argc == len(f.Arguments)) && funcNameMatches(f.Name, h.name) &&
@@ -1189,7 +1286,7 @@ func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value) {
 			if w.from == dOracle && (strings.EqualFold(f.Name, "TRUNC") || strings.EqualFold(f.Name, "ROUND")) {
 				// TRUNC/ROUND of a date shift to day precision in Oracle only.
 				for _, a := range f.Arguments {
-					w.markCurrentTimeBelow(a)
+					w.markCurrentTimeBelow(a, strings.ToUpper(f.Name))
 				}
 			}
 			w.translateFunction(f)
@@ -1331,6 +1428,10 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	if !full && !stringDoubleQuotes(from) {
 		return nil
 	}
+	if full && from == dOracle {
+		// WHERE ROWNUM <= n of a plain query block is a row limit (rownum.go).
+		rownumToFetch(stmt)
+	}
 	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) > 0 {
@@ -1361,6 +1462,7 @@ func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect) error {
 		return nil
 	}
 	w := &hazardWalk{from: from, to: to}
+	w.placeValues(stmt, valuesStatement)
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) == 0 {
 		if len(w.late) > 0 {

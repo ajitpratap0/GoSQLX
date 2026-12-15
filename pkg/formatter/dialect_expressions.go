@@ -15,10 +15,25 @@ import (
 // FormatASTChecked renders an AST and reports operators that have no equivalent
 // in the requested target dialect. It never mutates the caller's tree.
 func FormatASTChecked(a *ast.AST, opts ast.FormatOptions) (string, error) {
-	return formatASTCheckedWithTokens(a, opts, nil)
+	return formatASTCheckedWithTokens(a, opts, nil, "")
 }
 
-func formatASTCheckedWithTokens(a *ast.AST, opts ast.FormatOptions, tokens []models.TokenWithSpan) (string, error) {
+// FormatASTSource is FormatASTChecked for a tree parsed from source, the text
+// tokens were read from (comments are those of a.Comments). With the source
+// at hand, readable output (opts.NewlinePerClause) lays out statements kept
+// as written (procedure, function, trigger and PL/SQL bodies) over their
+// source lines, and a statement holding a MySQL/MariaDB executable comment is
+// written exactly as in source (see CommentLayout.Source). tokens must be the
+// tokens of source, as the parser read them.
+//
+// The layout rule is by design: typed statements get the canonical layout,
+// and text the parser keeps opaque (UtilityStatement) keeps its source
+// layout, because the formatter never re-flows text it did not parse.
+func FormatASTSource(a *ast.AST, opts ast.FormatOptions, source string, tokens []models.TokenWithSpan) (string, error) {
+	return formatASTCheckedWithTokens(a, opts, tokens, source)
+}
+
+func formatASTCheckedWithTokens(a *ast.AST, opts ast.FormatOptions, tokens []models.TokenWithSpan, source string) (string, error) {
 	if a == nil {
 		return "", nil
 	}
@@ -34,9 +49,9 @@ func formatASTCheckedWithTokens(a *ast.AST, opts ast.FormatOptions, tokens []mod
 		return "", fmt.Errorf("unexpected formatted AST type %T", n)
 	}
 	if len(copy.Comments) > 0 && len(copy.StatementEnds) == len(copy.Statements) {
-		return formatASTComments(copy, opts, tokens)
+		return formatASTComments(copy, opts, tokens, source)
 	}
-	return formatAST(copy, opts), nil
+	return formatASTTokens(copy, opts, tokens), nil
 }
 
 // FormatStatementChecked is FormatStatement with target-dialect errors.
@@ -116,7 +131,7 @@ func needsDialectRewrite(n ast.Node, target string) bool {
 	}
 	switch x := n.(type) {
 	case *ast.CastExpression:
-		if !x.TypeAsString && !x.StaticMember && ast.DataTypeNeedsRestyleForDialect(x.Type, target) {
+		if !x.TypeAsString && ast.DataTypeNeedsRestyleForDialect(x.Type, target) {
 			return true
 		}
 	case *ast.ColumnDef:

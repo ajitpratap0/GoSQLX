@@ -253,9 +253,10 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 
 	// Snowflake: COPY GRANTS may precede the column list or AS query.
 	if p.wordAt(0) == "COPY" && p.wordAt(1) == "GRANTS" {
+		pos := p.currentLocation()
 		p.advance() // COPY
 		p.advance() // GRANTS
-		stmt.Options = append(stmt.Options, ast.TableOption{Name: "COPY GRANTS", Form: ast.TableOptionFlag})
+		stmt.Options = append(stmt.Options, ast.TableOption{Name: "COPY GRANTS", Form: ast.TableOptionFlag, Pos: pos})
 	}
 
 	hasSource, err := p.parseCreateTableSource(stmt)
@@ -725,6 +726,11 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 			return nil, p.expectedError("VIEW after MATERIALIZED")
 		}
 		p.advance() // Consume VIEW
+		// Oracle: DROP MATERIALIZED VIEW LOG ON table. ClickHouse names a
+		// view "log" with ON CLUSTER, so that spelling stays a view.
+		if p.wordAt(0) == "LOG" && p.wordAt(1) == "ON" && p.wordAt(2) != "CLUSTER" && p.IsOracle() {
+			return p.parseDropMViewLog(dropIdx)
+		}
 		stmt.ObjectType = "MATERIALIZED VIEW"
 	} else if p.isType(models.TokenTypeView) {
 		p.advance() // Consume VIEW

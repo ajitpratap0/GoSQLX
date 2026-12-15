@@ -1292,7 +1292,15 @@ func (p *Parser) parseVerbatimStatement(kind string) (ast.Statement, bool, error
 	if err := p.verbatimTailError(start, p.currentPos); err != nil {
 		return nil, true, err
 	}
-	return &ast.UtilityStatement{Kind: kind, Text: text, Pos: pos}, true, nil
+	u := &ast.UtilityStatement{Kind: kind, Text: text, Pos: pos}
+	typed, err := p.typedVerbatim(u, start, p.currentPos)
+	if err != nil {
+		return nil, true, err
+	}
+	if typed != nil {
+		return typed, true, nil
+	}
+	return u, true, nil
 }
 
 // parseTransactionStatement parses BEGIN / START TRANSACTION / COMMIT /

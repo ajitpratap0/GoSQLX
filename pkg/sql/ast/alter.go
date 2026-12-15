@@ -16,6 +16,8 @@ package ast
 
 import (
 	"fmt"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
 // IndexType represents the indexing method used by an index
@@ -264,6 +266,10 @@ type AlterTableOperation struct {
 	// t [WITH | WITHOUT VALIDATION]; Validation is "", "WITH" or "WITHOUT".
 	ExchangeTable ObjectName
 	Validation    string
+
+	// Pos is the source position of the action's first word (zero when
+	// built by code).
+	Pos models.Location
 }
 
 func (a *AlterTableOperation) alterOperationNode() {}

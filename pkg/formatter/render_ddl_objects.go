@@ -107,6 +107,21 @@ func renderCreateIndexStmt(c *ast.CreateIndexStatement, opts ast.FormatOptions) 
 	return f.finishDDL()
 }
 
+// styledStatement is a typed statement that renders itself in a DDLStyle:
+// COPY INTO, CREATE TRIGGER, CREATE TASK, materialized view logs and
+// ALTER ... COMPILE (#1047).
+type styledStatement interface {
+	RenderSQL(ast.DDLStyle) string
+}
+
+// renderStyled renders a styledStatement with the formatter's keyword case,
+// nested rendering and name delimiters.
+func renderStyled(s styledStatement, opts ast.FormatOptions) string {
+	f := newNodeFormatter(opts)
+	f.sb.WriteString(s.RenderSQL(f.ddlStyle()))
+	return f.finishDDL()
+}
+
 func renderCreateViewStmt(c *ast.CreateViewStatement, opts ast.FormatOptions) string {
 	if c == nil {
 		return ""

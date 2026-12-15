@@ -247,12 +247,27 @@ func TestCLI_ParseOutputIsDeterministic(t *testing.T) {
 		if first.err != nil {
 			t.Fatal(first.err)
 		}
+		want := withoutGeneratedAt(first.stdout)
 		for i := 0; i < 30; i++ {
-			if got := runCLI(t, nil, args...); got.stdout != first.stdout {
-				t.Fatalf("%v: output differs between runs:\n%s\n---\n%s", args, first.stdout, got.stdout)
+			if got := withoutGeneratedAt(runCLI(t, nil, args...).stdout); got != want {
+				t.Fatalf("%v: output differs between runs:\n%s\n---\n%s", args, want, got)
 			}
 		}
 	}
+}
+
+// withoutGeneratedAt drops the analyze report's "Generated at:" line: it
+// holds the wall-clock time, so two runs that straddle a second differ there
+// by design. Everything else in the report must be identical between runs.
+func withoutGeneratedAt(out string) string {
+	lines := strings.Split(out, "\n")
+	kept := lines[:0]
+	for _, l := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(l), "Generated at:") {
+			kept = append(kept, l)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 func TestCLI_ParseReportsTheRealVersion(t *testing.T) {

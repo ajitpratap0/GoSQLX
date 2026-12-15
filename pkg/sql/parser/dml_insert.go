@@ -207,10 +207,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.Query = qe
 	case p.isType(models.TokenTypeValues):
 		p.advance() // Consume VALUES
-		prevInValues := p.inInsertValues
-		p.inInsertValues = true
+		prevClause := p.insertClause
+		p.insertClause = insertClauseValues
 		values, rowForm, err := p.parseInsertValueRowsForm(p.IsMySQL())
-		p.inInsertValues = prevInValues
+		p.insertClause = prevClause
 		if err != nil {
 			return nil, err
 		}
@@ -908,7 +908,10 @@ func (p *Parser) parseOnConflictClause() (*ast.OnConflict, error) {
 
 // parseOnDuplicateKeyUpdateClause parses the assignments in ON DUPLICATE KEY UPDATE
 func (p *Parser) parseOnDuplicateKeyUpdateClause() (*ast.UpsertClause, error) {
+	prev := p.insertClause
+	p.insertClause = insertClauseOnDuplicate
 	updates, err := p.parseAssignments("ON DUPLICATE KEY UPDATE")
+	p.insertClause = prev
 	if err != nil {
 		return nil, err
 	}

@@ -37,11 +37,16 @@ var (
 	hzCheckLevel = &hazard{name: "view WITH LOCAL | CASCADED CHECK OPTION", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB},
 		hint: "Oracle and SQL Server have WITH CHECK OPTION only"}
 	// IN (VALUES ...) is ORA-63813 on Oracle 23ai and a syntax error in SQL
-	// Server; both accept the derived-table form of the hint. MySQL and
-	// MariaDB parse it, but rules.valuesFunctionStep refuses it for them
-	// first (the function VALUES() reads differently there). MariaDB 11.8
-	// runs the row-list form; that step still fails closed for it.
-	hzInValues = &hazard{name: "VALUES list inside IN (...)",
+	// Server; both accept the derived-table form of the hint. MariaDB 11.8
+	// runs it as written and MySQL 8.4 with ROW(...) rows, which the rules
+	// write for a MySQL target.
+	// DROP TEMPORARY TABLE runs on MySQL 8.4, MariaDB 11.8 and ClickHouse;
+	// PostgreSQL, SQLite, SQL Server and Oracle reject the word. DROP INDEX
+	// CONCURRENTLY is PostgreSQL's; the other engines read CONCURRENTLY as
+	// the index name.
+	hzDropTemporary    = &hazard{name: "DROP TEMPORARY TABLE", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dClickHouse}}
+	hzDropConcurrently = &hazard{name: "DROP INDEX CONCURRENTLY", accepts: []keywords.SQLDialect{dPostgres}}
+	hzInValues         = &hazard{name: "VALUES list inside IN (...)",
 		accepts: []keywords.SQLDialect{dPostgres, dSQLite, dClickHouse, dMySQL, dMariaDB},
 		hint:    "use IN (SELECT v FROM (VALUES ...) AS x (v))", manual: true}
 )
@@ -70,25 +75,6 @@ var indexKindHazards = map[string]*hazard{
 	"NONCLUSTERED": oneOf("CREATE", "NONCLUSTERED INDEX", "", dSQLServer),
 }
 
-// indexOptionHazards are the trailing CREATE INDEX options, by
-// TableOption.Name. Only the options named in #1041 have a row; the others
-// (Oracle ONLINE, REVERSE, ..., MySQL ALGORITHM, ...) still pass through.
-var indexOptionHazards = map[string]*hazard{
-	"COMMENT":   oneOf("index option", "COMMENT", "", dMySQL, dMariaDB),
-	"INVISIBLE": oneOf("index option", "INVISIBLE", "MariaDB writes IGNORED", dMySQL, dOracle),
-	"VISIBLE":   oneOf("index option", "VISIBLE", "", dMySQL, dMariaDB, dOracle),
-	"LOCAL":     oneOf("index option", "LOCAL", "", dOracle),
-}
-
-// tableOptionHazards are CREATE TABLE options of one engine, by
-// TableOption.Name, for sources other than MySQL, MariaDB and ClickHouse
-// (hzTableOptions and hzCHTableOpts cover those). Only the options named in
-// #1041 have a row.
-var tableOptionHazards = map[string]*hazard{
-	"COMPRESS":   oneOf("table option", "COMPRESS", "", dOracle),
-	"NOCOMPRESS": oneOf("table option", "NOCOMPRESS", "", dOracle),
-}
-
 // sequenceOptionHazards are the sequence options whose spelling differs
 // between engines (NO MINVALUE or NOMINVALUE, ...), by their spelling in
 // the output. The other spelling is not written automatically. Oracle-only
@@ -109,7 +95,7 @@ var sequenceOptionHazards = map[string]*hazard{
 // requireChecked is require for the rows above, which were checked against
 // live engines. Snowflake has none here (#1044), so its output is unchanged.
 func (w *hazardWalk) requireChecked(h *hazard, pos models.Location) {
-	if w.to == dSnowflake {
+	if !w.checksTarget() {
 		return
 	}
 	w.require(h, pos)
@@ -125,13 +111,16 @@ func (w *hazardWalk) checkAlterTableOp(op *ast.AlterTableOperation, pos models.L
 	if op.Type == ast.AlterTableOther && strings.EqualFold(op.Keyword, "SET") && firstWordIs(op.Text, "UNUSED") {
 		w.requireChecked(hzSetUnused, pos)
 	}
+	w.checkAlterTableOption(op, pos)
 }
 
 func (w *hazardWalk) checkCreateIndex(s *ast.CreateIndexStatement, pos models.Location) {
 	w.requireChecked(indexKindHazards[strings.ToUpper(s.Kind)], pos)
 	for i := range s.Options {
-		w.requireChecked(indexOptionHazards[strings.ToUpper(s.Options[i].Name)], pos)
+		translateIndexOption(&s.Options[i], w.to)
 	}
+	w.checkOptions("index option", s.Options, indexOptionRules, true, pos)
+	w.checkCreateIndexClauses(s, pos)
 }
 
 // The BigQuery DDL clauses no other engine has: OPTIONS (name = value, ...)
@@ -175,12 +164,6 @@ func (w *hazardWalk) checkBigQueryColumn(c *ast.ColumnDef, pos models.Location) 
 	}
 	if w.from == dBigQuery && strings.Contains(c.Type, "<") {
 		w.require(hzBQColType, pos)
-	}
-}
-
-func (w *hazardWalk) checkTableOptions(opts []ast.TableOption, pos models.Location) {
-	for i := range opts {
-		w.requireChecked(tableOptionHazards[strings.ToUpper(opts[i].Name)], pos)
 	}
 }
 

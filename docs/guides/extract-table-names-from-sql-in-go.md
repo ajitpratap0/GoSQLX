@@ -109,19 +109,17 @@ fmt.Println(md.Tables, md.Columns, md.Functions)
 
 ## Known limitations
 
-Some statements are parsed as utility statements whose text GoSQLX keeps without building an AST for it. Extraction returns no tables, columns or functions for them:
+Some statements are parsed as utility statements whose text GoSQLX keeps without building an AST for it. Extraction returns no tables, columns or functions for them, for example PostgreSQL `COPY`, `CREATE EVENT TRIGGER` and the bodies of stored procedures and functions.
 
-- `COPY` (PostgreSQL) and `COPY INTO` (Snowflake), so neither the target table nor the tables in a `COPY INTO @stage FROM (SELECT ...)` query are listed.
-- `CREATE TRIGGER` in every dialect, so the table the trigger is defined on (`ON orders`) and the tables its body uses are not listed.
-- `CREATE TASK` (Snowflake), so the tables its `AS` statement reads and writes are not listed.
+Snowflake `COPY INTO` and `CREATE TASK` and `CREATE TRIGGER` (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite) parse to typed nodes, so their tables are listed: the `COPY INTO` target and source table (a stage location such as `@stage/orders.csv` is not a table, also when a query reads it: `COPY INTO t FROM (SELECT $1 FROM @stage)` lists only `t`), the table a trigger is defined on, and the tables used by a trigger or task body that GoSQLX parses. A PL/SQL or compound trigger body is still kept as text, and its tables are not listed.
 
 ```go
 a, _ := gosqlx.ParseWithDialect("COPY INTO orders FROM @stage/orders.csv", keywords.DialectSnowflake)
 fmt.Println(gosqlx.ExtractTables(a))
-// []
+// [orders]
 ```
 
-If an access check depends on these statements, reject them by kind (`*ast.UtilityStatement`) instead of trusting an empty table list.
+If an access check depends on statements whose text is kept, reject them by kind (`*ast.UtilityStatement`, or `ast.UncheckedStatements` for verbatim procedural code) instead of trusting an empty table list.
 
 ## Use it as a guard
 

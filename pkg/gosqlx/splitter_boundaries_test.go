@@ -182,7 +182,7 @@ func TestOracleExecuteLineFormat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FormatWithDialect: %v", err)
 	}
-	for _, want := range []string{"BEGIN NULL; END", "SELECT 1", "CREATE OR REPLACE PROCEDURE p"} {
+	for _, want := range []string{"BEGIN\n  NULL;\nEND", "SELECT 1", "CREATE OR REPLACE PROCEDURE p"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lost %q:\n%s", want, out)
 		}

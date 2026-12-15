@@ -166,6 +166,8 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// PipesOr and ||; no rewrite rule creates either.
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
+	// Bind parameters and variables need the source token order (params.go).
+	params := newParamStage(sql, from, to, prefilter)
 	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
 	// is spelled with the word ORDER.
 	orderBy := nullOrderingNeeded(from, to) && (!prefilter || containsFold(sql, "order"))
@@ -182,6 +184,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			if err := checkEnginePredicates(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
+		}
+		// Statements kept as written whose meaning is the source engine's
+		// (prepared statements, procedural units for BigQuery and Redshift).
+		if err := checkStatementUnit(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
 		}
 		// Source-side semantic rewrites see the tree exactly as parsed, so they
 		// run before any rule re-quotes or retargets it (see hazards.go).
@@ -248,6 +255,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// SetNameQuoteStyle still runs: names can have content delimiters.
 		requoteIdentifiers(stmt, from, to, !prefilter || src.typeDelim || src.nonASCII)
 	}
+	// Parameters are numbered per statement in source order, after every
+	// rule had its chance to move or drop them.
+	if params != nil {
+		if err := params.bind(tree.Statements); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
+	}
 
 	// Re-render string literals for the target dialect (escaping and
 	// introducers); see retargetStringLiterals.
@@ -270,6 +284,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	out, err := formatter.FormatASTChecked(tree, style)
 	if err != nil {
 		return "", fmt.Errorf("format: %w", err)
+	}
+	// Targets that bind by position get their final spelling once the
+	// output order of the parameters is known.
+	if params != nil {
+		if out, err = params.finish(out); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
 	}
 	// Catch-all: whatever no table knows about, the target's own parser must
 	// accept the output. Same-dialect runs are plain reformatting.

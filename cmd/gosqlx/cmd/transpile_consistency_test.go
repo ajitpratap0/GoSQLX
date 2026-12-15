@@ -92,8 +92,9 @@ func TestTranspileCompactInlineSQL(t *testing.T) {
 			}
 		})
 	}
-	// Neither a file nor valid SQL: both errors are reported.
-	res := runCLI(t, nil, "transpile", "SELECT(a)FROM(t)WHERE(b)=?")
+	// Neither a file nor SQL that transpiles: both errors are reported. (A
+	// plain ? no longer fails: #1059 translates bind parameters.)
+	res := runCLI(t, nil, "transpile", "SELECT(a)FROM(t)WHERE(b)=?1")
 	if res.err == nil || !strings.Contains(res.err.Error(), "file not found") || !strings.Contains(res.err.Error(), "; as inline SQL: transpile: ") {
 		t.Errorf("err = %v, want file not found and the transpile error", res.err)
 	}

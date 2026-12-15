@@ -51,7 +51,11 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 			expr = call
 		case p.isType(models.TokenTypePeriod) && p.isSQLServerProperty() && !isRowValue(expr):
 			// SQL Server CLR property of a value: (geography::Point(..)).Lat
-			expr = p.parseSQLServerProperty(expr, false)
+			property, err := p.parseSQLServerProperty(expr, false, &fields)
+			if err != nil {
+				return nil, err
+			}
+			expr = property
 		case p.isType(models.TokenTypePeriod):
 			if !p.compositeFieldAccessAllowed(expr) {
 				return nil, goerrors.UnsupportedFeatureError(
@@ -59,11 +63,8 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 					p.currentLocation(), "",
 				)
 			}
-			fields++
-			if p.depth+fields > MaxRecursionDepth {
-				return nil, goerrors.RecursionDepthLimitError(
-					p.depth+fields, MaxRecursionDepth, p.currentLocation(), "",
-				)
+			if err := p.countField(&fields); err != nil {
+				return nil, err
 			}
 			pos := p.currentLocation()
 			p.advance() // Consume .
@@ -215,15 +216,32 @@ func (p *Parser) isDelimitedNameAt(i int) bool {
 	return tok.Token.Quote != 0 || isQuotedSpan(tok) || tok.Token.Type == models.TokenTypeDoubleQuotedString
 }
 
+// countField counts one more field selection in a chain, of which fields
+// holds the count so far. Each selection nests the AST one level deeper, so
+// the chain shares MaxRecursionDepth with the parser's own recursion and a
+// long one reports the recursion depth error instead of building a tree too
+// deep to walk or render.
+func (p *Parser) countField(fields *int) error {
+	*fields++
+	if p.depth+*fields > MaxRecursionDepth {
+		return goerrors.RecursionDepthLimitError(p.depth+*fields, MaxRecursionDepth, p.currentLocation(), "")
+	}
+	return nil
+}
+
 // parseSQLServerProperty parses .name after expr, a SQL Server CLR property;
-// the current token is the '.'.
-func (p *Parser) parseSQLServerProperty(expr ast.Expression, bare bool) *ast.FieldAccessExpression {
+// the current token is the '.'. The property counts toward fields (see
+// countField).
+func (p *Parser) parseSQLServerProperty(expr ast.Expression, bare bool, fields *int) (*ast.FieldAccessExpression, error) {
+	if err := p.countField(fields); err != nil {
+		return nil, err
+	}
 	pos := p.currentLocation()
 	p.advance() // Consume .
 	field := &ast.FieldAccessExpression{Expr: expr, Field: p.currentToken.Token.Value, Bare: bare, Pos: pos}
 	p.setMemberQuote(field)
 	p.advance() // Consume the property name
-	return field
+	return field, nil
 }
 
 // setMemberQuote records the delimiter of the current member name on field:
@@ -331,6 +349,7 @@ func isStarArg(arg ast.Expression) bool {
 // Anything else is left alone, so a '.' the grammar does not accept here still
 // reports the usual error.
 func (p *Parser) parseCallResultAccess(expr ast.Expression) (ast.Expression, error) {
+	properties := 0
 	for p.isType(models.TokenTypePeriod) {
 		switch {
 		case p.isTupleElementAccess() && isCallResult(expr, false):
@@ -347,7 +366,11 @@ func (p *Parser) parseCallResultAccess(expr ast.Expression) (ast.Expression, err
 			}
 			expr = call
 		case p.isSQLServerProperty() && isCallResult(expr, true):
-			expr = p.parseSQLServerProperty(expr, true)
+			property, err := p.parseSQLServerProperty(expr, true, &properties)
+			if err != nil {
+				return nil, err
+			}
+			expr = property
 		case p.isOracleMemberAccess(expr):
 			pos := p.currentLocation()
 			p.advance() // Consume .
@@ -438,9 +461,11 @@ func (p *Parser) parseSQLServerColon(target ast.Expression) (ast.Expression, err
 		return nil, err
 	}
 	verbatim := &ast.StaticMemberExpression{Target: target, Member: typeText, Verbatim: true, Pos: pos}
-	if end := p.staticMemberEnd(colon + 1); typeErr == nil && typeEnd > end && !p.memberChainAt(end, typeEnd) {
-		p.seek(typeEnd)
-		return verbatim, nil
+	if typeErr == nil {
+		if end := p.staticMemberEnd(colon+1, typeEnd); end < typeEnd && !p.memberChainAt(end, typeEnd) {
+			p.seek(typeEnd)
+			return verbatim, nil
+		}
 	}
 	member, err := p.parseStaticMember(target, pos)
 	if err != nil && typeErr == nil {
@@ -486,17 +511,21 @@ func (p *Parser) isStaticMemberNameAt(i int) bool {
 
 // staticMemberEnd returns the index of the token after the static member
 // whose name is token i: after the name, or after its parenthesized
-// arguments. It returns i when token i is not a member name.
-func (p *Parser) staticMemberEnd(i int) int {
+// arguments. It returns i when token i is not a member name, and limit when
+// the member reaches limit or beyond. The caller only asks whether the member
+// ends before limit, the end of the type the same tokens parsed as, so the
+// scan stays within tokens the type grammar already read: a nested static
+// call does not rescan the arguments of the calls inside it.
+func (p *Parser) staticMemberEnd(i, limit int) int {
 	if !p.isStaticMemberNameAt(i) {
 		return i
 	}
 	i++
-	if i >= len(p.tokens) || p.tokens[i].Token.Type != models.TokenTypeLParen {
-		return i
+	if i >= limit || p.tokens[i].Token.Type != models.TokenTypeLParen {
+		return min(i, limit)
 	}
 	depth := 0
-	for ; i < len(p.tokens); i++ {
+	for ; i < limit; i++ {
 		switch p.tokens[i].Token.Type {
 		case models.TokenTypeLParen:
 			depth++

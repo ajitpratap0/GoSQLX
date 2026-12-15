@@ -54,7 +54,9 @@ func TestOpsSkipIsSafe(t *testing.T) {
 	}
 	parseablePairs := 0
 	for _, sql := range stmts {
-		if scanSource(sql).ops {
+		// Transpile skips retargetOperators only when the source has neither
+		// an operator spelling nor an engine-specific form (src.forms).
+		if src := scanSource(sql); src.ops || src.forms {
 			continue
 		}
 		for _, from := range dialects {

@@ -655,12 +655,6 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 	if c == nil {
 		return
 	}
-	if c.StaticMember {
-		writeExpr(buf, c.Expr)
-		buf.WriteString("::")
-		buf.WriteString(c.Type)
-		return
-	}
 	if c.Try {
 		buf.WriteString("TRY_CAST(")
 	} else if c.Safe {

@@ -97,9 +97,7 @@ func collectDataTypes(v reflect.Value, seen map[uintptr]bool, out *[]string) {
 				*out = append(*out, x.Type)
 			}
 		case ast.CastExpression:
-			if !x.StaticMember {
-				*out = append(*out, x.Type)
-			}
+			*out = append(*out, x.Type)
 		}
 		for i := 0; i < v.NumField(); i++ {
 			if v.Type().Field(i).IsExported() {

@@ -76,19 +76,34 @@ func (o *ODBCEscape) writeSQL(buf *bytes.Buffer) {
 	buf.WriteByte('}')
 }
 
-// StaticMemberExpression is a SQL Server static member call on a type:
-// geography::Point(1, 2, 4326), hierarchyid::GetRoot(). Target is the type
-// name written as an identifier (possibly schema-qualified) and Member the
-// method name; Args are its arguments.
+// StaticMemberExpression is a SQL Server static member of a type, written
+// Type::Member or Type::Member(args): geography::Point(1, 2, 4326),
+// hierarchyid::GetRoot(), s.MyType::Parse('x'), [s].[T]::Prop. SQL Server
+// has no "::" cast: it reads the name before "::" as a type, one-part or
+// schema-qualified, so x::int and t.x::varchar(10) are static members too.
+// Target is the expression before "::", normally the type name as an
+// identifier; Member is the member name and Args its arguments.
 type StaticMemberExpression struct {
 	Target Expression
 	Member string
 	Args   []Expression
 	Pos    models.Location // Source position of the ::
-	// AsCast renders the call as CAST(Target AS Member(args)), the form
-	// releases before v1.19 wrote for it. Only legacy fingerprints set it, so
-	// stored fingerprints of such statements stay identical. Its arguments
-	// are then part of the type text and are not visited.
+	// MemberQuote is the delimiter of a delimited member name ('[' for
+	// x::[MyType], '"' for x::"MyType"), written back as it was; 0 for a
+	// bare name.
+	MemberQuote rune
+	// Property reports a member written without parentheses (x::int,
+	// s.T::Prop); Args is then empty. The zero value is a call.
+	Property bool
+	// Verbatim reports that Member holds, as written, a PostgreSQL type
+	// spelling that releases before v1.19 accepted after "::" and SQL Server
+	// rejects (x::double precision, x::character varying(10)). It is written
+	// back unchanged, as a property.
+	Verbatim bool
+	// AsCast renders the expression as CAST(Target AS Member(args)), the
+	// form releases before v1.19 wrote for it. Only legacy fingerprints set
+	// it, so stored fingerprints of such statements stay identical. Its
+	// arguments are then part of the type text and are not visited.
 	AsCast bool
 }
 
@@ -131,21 +146,39 @@ func (s *StaticMemberExpression) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString("CAST(")
 		writeExpr(buf, s.Target)
 		buf.WriteString(" AS ")
-		writeSafeIdentifier(buf, s.Member)
-		buf.WriteByte('(')
-		for i, a := range s.Args {
-			if i > 0 {
-				buf.WriteByte(',')
+		s.writeMember(buf)
+		if !s.Property && !s.Verbatim {
+			buf.WriteByte('(')
+			for i, a := range s.Args {
+				if i > 0 {
+					buf.WriteByte(',')
+				}
+				writeExpr(buf, a)
 			}
-			writeExpr(buf, a)
+			buf.WriteByte(')')
 		}
-		buf.WriteString("))")
+		buf.WriteByte(')')
 		return
 	}
 	writeExpr(buf, s.Target)
 	buf.WriteString("::")
-	writeSafeIdentifier(buf, s.Member)
-	buf.WriteByte('(')
-	writeExprList(buf, s.Args)
-	buf.WriteByte(')')
+	s.writeMember(buf)
+	if !s.Property && !s.Verbatim {
+		buf.WriteByte('(')
+		writeExprList(buf, s.Args)
+		buf.WriteByte(')')
+	}
+}
+
+// writeMember writes the member name as it was written: delimited when it
+// was, the verbatim type spelling, or a bare name.
+func (s *StaticMemberExpression) writeMember(buf *bytes.Buffer) {
+	switch {
+	case s.Verbatim:
+		buf.WriteString(s.Member)
+	case s.MemberQuote != 0:
+		writeDelimitedIdentifier(buf, s.Member, s.MemberQuote)
+	default:
+		writeSafeIdentifier(buf, s.Member)
+	}
 }

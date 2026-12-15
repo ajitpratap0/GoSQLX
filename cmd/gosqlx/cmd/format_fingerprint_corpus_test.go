@@ -202,9 +202,9 @@ func skipBigQueryQuoted(sql string, i int) int {
 	return len(sql)
 }
 
-// fingerprintRaceStride is the statement stride of
+// fingerprintRaceStride is the file stride of
 // TestFormat_FingerprintPreservingOverCorpus under the race detector.
-const fingerprintRaceStride = 4
+const fingerprintRaceStride = 8
 
 // TestFormat_FingerprintPreservingOverCorpus checks that formatting never
 // changes what a statement means: for every testdata/**/*.sql statement that
@@ -216,9 +216,15 @@ const fingerprintRaceStride = 4
 // test`, and the CI Test (ubuntu-latest) job's "Corpus sweeps (full, no
 // race)" step) every statement is checked. Under -race (task check, the CI
 // race shards), whose 120s package limit the full sweep exceeds, each
-// dialect checks every file's first statement and every
-// fingerprintRaceStride-th other one, offset by dialect so the dialects
-// together still cover every statement (see internal/racedetect).
+// dialect checks every fingerprintRaceStride-th file (all of its
+// statements), offset by dialect (see internal/racedetect). That run looks
+// for data races, not for formatting gaps: it does not cover every file (a
+// file that parses in one dialect only is checked there one time in
+// fingerprintRaceStride), so it fails if any dialect checks no statement,
+// and the full sweep without -race is what checks every statement. Sampling
+// whole files, not statements within them, is what shrinks the sweep: most
+// files hold only a few statements, and splitting a file costs as much as
+// checking it.
 func TestFormat_FingerprintPreservingOverCorpus(t *testing.T) {
 	if testing.Short() {
 		t.Skip("corpus x dialect x mode sweep; runs in task test and task check")
@@ -243,16 +249,16 @@ func TestFormat_FingerprintPreservingOverCorpus(t *testing.T) {
 			t.Run(dialect, func(t *testing.T) {
 				t.Parallel()
 				r := &results[di]
-				for _, name := range names {
+				for k, name := range names {
+					if !racedetect.Keep(k+di, fingerprintRaceStride) {
+						continue
+					}
 					text := files[name]
 					units := gosqlx.SplitStatements(text, dialect)
 					if len(units) > 1 && parsesIn(text, dialect) {
 						units = append(units, text)
 					}
-					for j, unit := range units {
-						if j != 0 && !racedetect.Keep(j+di, fingerprintRaceStride) {
-							continue
-						}
+					for _, unit := range units {
 						if !parsesIn(unit, dialect) {
 							continue
 						}
@@ -269,7 +275,10 @@ func TestFormat_FingerprintPreservingOverCorpus(t *testing.T) {
 	})
 	var mismatches []fingerprintMismatch
 	checked := 0
-	for _, r := range results {
+	for di, r := range results {
+		if r.checked == 0 {
+			t.Errorf("no %s statement checked; the corpus walk or the -race sample is broken", fingerprintCorpusDialects[di])
+		}
 		checked += r.checked
 		mismatches = append(mismatches, r.mismatches...)
 	}

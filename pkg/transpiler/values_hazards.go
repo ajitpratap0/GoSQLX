@@ -61,7 +61,6 @@ const valuesHint = "write it as SELECT ... FROM (VALUES ...) AS x (a, b)"
 
 var (
 	valuesType = reflect.TypeFor[ast.Values]()
-	setOpType  = reflect.TypeFor[ast.SetOperation]()
 
 	hzValuesStatement = &hazard{name: "VALUES query as a statement or set operand",
 		accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSQLite}, hint: valuesHint, manual: true}

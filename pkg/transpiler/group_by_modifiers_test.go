@@ -80,13 +80,17 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 		{rollup, ch, mar},
 		{rollup, my, ms},
 		{cube, ch, ms},
-		{cube, ms, ch},
 	}
 	for _, tc := range kept {
 		got, err := Transpile(tc.sql, tc.from, tc.to)
 		if err != nil || got != tc.sql {
 			t.Errorf("%s -> %s %q: got %q, %v; want it unchanged", tc.from, tc.to, tc.sql, got, err)
 		}
+	}
+	// To ClickHouse, the subtotal rows' grouping columns are NULL as in the
+	// source (ClickHouse otherwise returns 0 or '').
+	if got, err := Transpile(cube, ms, ch); err != nil || got != cube+" SETTINGS group_by_use_nulls = 1" {
+		t.Errorf("%s -> %s %q: got %q, %v; want group_by_use_nulls added", ms, ch, cube, got, err)
 	}
 }
 

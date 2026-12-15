@@ -40,8 +40,19 @@ func (r *operatorRetargeter) checkEngineForm(e Expression) error {
 			}
 		}
 	case *FieldAccessExpression:
-		if x != nil && x.Bare {
+		switch {
+		case x == nil:
+		case x.Bare:
 			form, targets = "member access on a call result", " "
+		case x.IsCall:
+			// (subquery).value(..) keeps its existing handling.
+		case r.from == "sqlserver":
+			// SQL Server reads (expr).name as a CLR property of the value,
+			// which no other target has.
+			form, targets = "SQL Server CLR property access (expr).name", " sqlserver "
+		case r.to == "sqlserver":
+			// ... and so a composite field selection cannot be copied there.
+			form, targets = "composite field access (expr).field", " "
 		}
 	case *StaticMemberExpression:
 		if x != nil {

@@ -79,36 +79,40 @@ func nestedTime(t *testing.T, sql string) time.Duration {
 
 // TestTSQLNestedBlocksLinear guards against nested typed blocks rescanning
 // and re-rendering their subtree at every level (quadratic in the depth).
+//
+// It compares a depth with four times that depth: a linear parse grows about
+// 4x and a quadratic one about 16x, so the bound of 8x sits far from both.
+// Comparing 2x depths put the bound (2.5x) within reach of scheduling noise
+// on shared CI runners, which reported 2.55x and 2.7x for a linear parse.
 func TestTSQLNestedBlocksLinear(t *testing.T) {
+	const depthFactor, bound = 4, 8.0
 	gens := map[string]func(int) string{"begin": nestedBlocksSQL, "try": nestedTryCatchSQL}
 	for name, gen := range gens {
 		// Stay under the recursion limit so every level is typed.
-		small, large := 50, 100
+		large := 100
 		if name == "begin" {
-			small, large = 100, 200
+			large = 200
 		}
+		small := large / depthFactor
 		t.Run(name, func(t *testing.T) {
 			a1, a2 := nestedAllocs(t, gen(small)), nestedAllocs(t, gen(large))
-			if ratio := a2 / a1; ratio > 2.5 {
-				t.Errorf("allocations grew %.2fx for 2x nesting (%v -> %v), want linear", ratio, a1, a2)
+			if ratio := a2 / a1; ratio > bound {
+				t.Errorf("allocations grew %.2fx for %dx nesting (%v -> %v), want linear", ratio, depthFactor, a1, a2)
 			}
 			if testing.Short() {
 				return
 			}
-			// Scheduling noise on shared CI runners only ever adds time, so the
-			// best observed time is the estimate closest to the real cost.
-			// Interleave the two sizes over several rounds so a busy period
-			// slows both, and compare the best time of each: a quadratic
-			// regression is still about 4x, while noise can no longer push a
-			// linear parse past the bound (a Windows runner reported 2.7x).
+			// Scheduling noise only ever adds time, so the best observed time
+			// is the estimate closest to the real cost. Interleave the two
+			// sizes over several rounds so a busy period slows both.
 			sqlSmall, sqlLarge := gen(small), gen(large)
 			t1, t2 := nestedTime(t, sqlSmall), nestedTime(t, sqlLarge)
 			for round := 1; round < 3; round++ {
 				t1 = min(t1, nestedTime(t, sqlSmall))
 				t2 = min(t2, nestedTime(t, sqlLarge))
 			}
-			if ratio := float64(t2) / float64(t1); ratio > 2.5 {
-				t.Errorf("time grew %.2fx for 2x nesting (%v -> %v), want linear", ratio, t1, t2)
+			if ratio := float64(t2) / float64(t1); ratio > bound {
+				t.Errorf("time grew %.2fx for %dx nesting (%v -> %v), want linear", ratio, depthFactor, t1, t2)
 			}
 		})
 	}

@@ -89,7 +89,9 @@ func TestScan_ReviewPayloadMatrixRawStatements(t *testing.T) {
 				switch tree.Statements[0].(type) {
 				case *ast.Values, *ast.UtilityStatement, *ast.SetStatement,
 					*ast.TransactionStatement, *ast.UseStatement, *ast.UnsupportedStatement,
-					*ast.BlockStatement, *ast.TryCatchStatement:
+					*ast.BlockStatement, *ast.TryCatchStatement,
+					*ast.CopyIntoStatement, *ast.CreateTriggerStatement, *ast.CreateTaskStatement,
+					*ast.MaterializedViewLogStatement, *ast.AlterCompileStatement:
 				default:
 					return
 				}
@@ -164,6 +166,9 @@ func TestScan_RetainedStatementText(t *testing.T) {
 		&ast.UtilityStatement{Text: text}, &ast.SetStatement{Text: text},
 		&ast.TransactionStatement{Text: text}, &ast.UseStatement{Text: text},
 		&ast.UnsupportedStatement{RawSQL: text},
+		&ast.CopyIntoStatement{Text: text}, &ast.CreateTriggerStatement{Text: text},
+		&ast.CreateTaskStatement{Text: text}, &ast.MaterializedViewLogStatement{Text: text},
+		&ast.AlterCompileStatement{Text: text},
 	}
 	scanner := NewScanner()
 	for _, stmt := range statements {
@@ -174,4 +179,54 @@ func TestScan_RetainedStatementText(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A parsed typed statement is scanned as its source text while that text
+// describes it (findings equal ScanSQL of the text, with no second set from
+// walking its fields); once its fields are changed the text is stale, and
+// the current fields and nested statements are scanned instead.
+func TestScan_TypedStatementChangedAfterParse(t *testing.T) {
+	const safe = "CREATE TASK t WAREHOUSE = w AS SELECT a FROM b WHERE c = 1"
+	const unsafe = "CREATE TASK t WAREHOUSE = w AS SELECT a FROM b WHERE c = 1 OR 1 = 1"
+	scanner := NewScanner()
+	parse := func(sql string) *ast.AST {
+		t.Helper()
+		tree, err := parser.ParseWithDialect(sql, keywords.DialectSnowflake)
+		if err != nil {
+			t.Fatalf("parse %q: %v", sql, err)
+		}
+		if _, ok := tree.Statements[0].(*ast.CreateTaskStatement); !ok {
+			t.Fatalf("%q: got %T", sql, tree.Statements[0])
+		}
+		return tree
+	}
+	unchanged := parse(unsafe)
+	defer ast.ReleaseAST(unchanged)
+	if got, want := scanner.Scan(unchanged), scanner.ScanSQL(unsafe); !reflect.DeepEqual(got, want) {
+		t.Errorf("unchanged: Scan = %+v, ScanSQL = %+v", got, want)
+	}
+
+	// The body of a safe task is replaced by an unsafe query.
+	tree := parse(safe)
+	defer ast.ReleaseAST(tree)
+	donor := parse(unsafe)
+	defer ast.ReleaseAST(donor)
+	task := tree.Statements[0].(*ast.CreateTaskStatement)
+	task.Body, donor.Statements[0].(*ast.CreateTaskStatement).Body = donor.Statements[0].(*ast.CreateTaskStatement).Body, task.Body
+	if got := findingSignatures(scanner.Scan(tree)); !containsPattern(got, PatternTautology) {
+		t.Errorf("changed body: findings %v, want a %s finding", got, PatternTautology)
+	}
+	// And the other way: the stale unsafe text is no longer reported.
+	if got := scanner.Scan(donor); len(got.Findings) != 0 {
+		t.Errorf("body made safe: findings %+v, want none", got.Findings)
+	}
+}
+
+func containsPattern(signatures []string, p PatternType) bool {
+	for _, s := range signatures {
+		if len(s) > len(p) && s[:len(p)+1] == string(p)+"/" {
+			return true
+		}
+	}
+	return false
 }

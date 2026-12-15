@@ -85,6 +85,38 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 		return p.parseWithParenthesizedQuery(withClause)
 	}
 
+	// WITH ... MERGE: PostgreSQL 15+ and SQL Server, and the generic
+	// dialect for output that may run on either. Oracle rejects it
+	// (ORA-00928), and PostgreSQL rejects WITH RECURSIVE before MERGE.
+	if p.isType(models.TokenTypeMerge) && p.withMergeAllowed() {
+		if recursive {
+			return nil, goerrors.InvalidCTEError(
+				"WITH RECURSIVE is not supported before MERGE",
+				p.currentLocation(),
+				"",
+			)
+		}
+		p.advance() // Consume MERGE
+		stmt, err := p.parseMergeStatement()
+		if err != nil {
+			return nil, goerrors.InvalidCTEError(
+				fmt.Sprintf("error parsing statement after WITH clause: %v", err),
+				p.currentLocation(),
+				"",
+			)
+		}
+		merge, ok := stmt.(*ast.MergeStatement)
+		if !ok {
+			return nil, goerrors.InvalidCTEError(
+				fmt.Sprintf("WITH clause not supported with statement type: %T", stmt),
+				p.currentLocation(),
+				"",
+			)
+		}
+		merge.With = withClause
+		return merge, nil
+	}
+
 	// Parse the main statement that follows the WITH clause
 	mainStmt, err := p.parseMainStatementAfterWith()
 	if err != nil {
@@ -132,6 +164,14 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 			"",
 		)
 	}
+}
+
+// withMergeAllowed reports whether a WITH clause may precede MERGE in the
+// parser's dialect: PostgreSQL (15+), SQL Server, and the generic and
+// unset dialects. The engines were checked live (PostgreSQL 17, SQL Server,
+// Oracle 23ai); the other dialects keep rejecting it.
+func (p *Parser) withMergeAllowed() bool {
+	return p.IsPostgreSQL() || p.IsSQLServer() || p.isGenericOrUnknownDialect()
 }
 
 // parseCommonTableExpr parses a single Common Table Expression.

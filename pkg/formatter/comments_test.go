@@ -351,6 +351,7 @@ func renderJoinDialect(t *testing.T, sql string, dialect keywords.SQLDialect, la
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	tkz.SetDialect(dialect)
+	tkz.KeepExecutableComments(true) // as the formatters tokenize
 	tokens, err := tkz.TokenizeString(sql)
 	if err != nil {
 		t.Fatalf("tokenize %q: %v", sql, err)
@@ -372,6 +373,7 @@ func renderJoinDialect(t *testing.T, sql string, dialect keywords.SQLDialect, la
 		stmts[i] = FormatStatement(s, style)
 	}
 	layout.Dialect = string(dialect)
+	layout.Source = sql
 	layout.Batches = BatchPositions(tree)
 	layout.Starts = StatementPositions(tree)
 	return JoinWithComments(stmts, tokens, tkz.Comments, layout)
@@ -468,25 +470,29 @@ func TestJoinWithComments_ScalesLinearly(t *testing.T) {
 	}
 	layout := CommentLayout{Terminator: ";", Gap: "\n"}
 	tests := []struct {
-		name string
-		gen  func(n int) string // input with n repetitions
-		n    int                // repetitions in the small input; the large one has 4n
+		name    string
+		gen     func(n int) string // input with n repetitions
+		n       int                // repetitions in the small input; the large one has 4n
+		dialect keywords.SQLDialect
 	}{
-		{"hints", func(n int) string { return strings.Repeat("SELECT /*+ H */ 1 UNION ALL ", n) + "SELECT /*+ H */ 1" }, 750},
-		{"comments", func(n int) string { return strings.Repeat("SELECT 1; -- c\n", n) }, 5000},
+		{"hints", func(n int) string { return strings.Repeat("SELECT /*+ H */ 1 UNION ALL ", n) + "SELECT /*+ H */ 1" }, 750, keywords.DialectPostgreSQL},
+		{"comments", func(n int) string { return strings.Repeat("SELECT 1; -- c\n", n) }, 5000, keywords.DialectPostgreSQL},
+		// A dump where every statement holds an executable comment: each
+		// comment is checked against its own span only (#1049).
+		{"executable", func(n int) string { return strings.Repeat("SELECT /*!50000 1 */ 2;\n", n) }, 2000, keywords.DialectMySQL},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			small, large := tc.gen(tc.n), tc.gen(4*tc.n)
-			got, err := renderJoinDialect(t, large, keywords.DialectPostgreSQL, layout)
+			got, err := renderJoinDialect(t, large, tc.dialect, layout)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if want := strings.Count(large, "/*+ H */"); strings.Count(got, "SELECT /*+ H */ 1") != want {
 				t.Errorf("%d hints in place, want %d", strings.Count(got, "SELECT /*+ H */ 1"), want)
 			}
-			runSmall := func() { _, _ = renderJoinDialect(t, small, keywords.DialectPostgreSQL, layout) }
-			runLarge := func() { _, _ = renderJoinDialect(t, large, keywords.DialectPostgreSQL, layout) }
+			runSmall := func() { _, _ = renderJoinDialect(t, small, tc.dialect, layout) }
+			runLarge := func() { _, _ = renderJoinDialect(t, large, tc.dialect, layout) }
 			scaletest.AssertLinearBytes(t, tc.name, 8, runSmall, runLarge)
 			scaletest.AssertLinearGrowth(t, tc.name, 10, runSmall, runLarge)
 		})

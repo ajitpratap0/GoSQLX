@@ -62,6 +62,12 @@ type TriggerReferencingType int
 const (
 	TriggerReferencingOldTable TriggerReferencingType = iota
 	TriggerReferencingNewTable
+	// TriggerReferencingOld, TriggerReferencingNew and
+	// TriggerReferencingParent are the Oracle row correlation names
+	// (REFERENCING OLD AS o NEW AS n PARENT AS p).
+	TriggerReferencingOld
+	TriggerReferencingNew
+	TriggerReferencingParent
 )
 
 // String returns the SQL phrase for this referencing type: "OLD TABLE" or "NEW TABLE".
@@ -71,6 +77,12 @@ func (t TriggerReferencingType) String() string {
 		return "OLD TABLE"
 	case TriggerReferencingNewTable:
 		return "NEW TABLE"
+	case TriggerReferencingOld:
+		return "OLD"
+	case TriggerReferencingNew:
+		return "NEW"
+	case TriggerReferencingParent:
+		return "PARENT"
 	default:
 		return "UNKNOWN"
 	}
@@ -98,6 +110,10 @@ func (t TriggerReferencing) String() string {
 type TriggerEvent struct {
 	Type    TriggerEventType
 	Columns []Identifier // Only used for UPDATE events
+	// Name is the event name of a TriggerEventOther event, upper-cased:
+	// a DDL or database event such as CREATE_TABLE (SQL Server) or LOGON
+	// (Oracle).
+	Name string
 }
 
 // TriggerEventType identifies which DML event fires the trigger.
@@ -112,6 +128,9 @@ const (
 	TriggerEventDelete
 	// TriggerEventTruncate fires the trigger on TRUNCATE.
 	TriggerEventTruncate
+	// TriggerEventOther is a DDL or database event named by
+	// TriggerEvent.Name.
+	TriggerEventOther
 )
 
 // String returns the SQL representation of this trigger event: "INSERT",
@@ -133,6 +152,8 @@ func (t TriggerEvent) String() string {
 		return "DELETE"
 	case TriggerEventTruncate:
 		return "TRUNCATE"
+	case TriggerEventOther:
+		return t.Name
 	default:
 		return "UNKNOWN"
 	}
@@ -145,6 +166,12 @@ const (
 	TriggerPeriodAfter TriggerPeriod = iota
 	TriggerPeriodBefore
 	TriggerPeriodInsteadOf
+	// TriggerPeriodFor is SQL Server FOR (a synonym of AFTER) and the
+	// FOR of an Oracle compound trigger.
+	TriggerPeriodFor
+	// TriggerPeriodUnspecified is a trigger written without a timing
+	// (SQLite, where it means BEFORE).
+	TriggerPeriodUnspecified
 )
 
 // String returns the SQL keyword for this trigger period: "AFTER", "BEFORE",
@@ -157,6 +184,10 @@ func (t TriggerPeriod) String() string {
 		return "BEFORE"
 	case TriggerPeriodInsteadOf:
 		return "INSTEAD OF"
+	case TriggerPeriodFor:
+		return "FOR"
+	case TriggerPeriodUnspecified:
+		return ""
 	default:
 		return "UNKNOWN"
 	}

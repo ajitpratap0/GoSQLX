@@ -4,6 +4,7 @@
 package formatter
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -22,14 +23,28 @@ import (
 //	END
 //
 // The tokens are exactly those of the block's SQL(), which compact output
-// keeps on one line; only the whitespace between them differs.
+// keeps on one line; only the whitespace between them differs. A layout that
+// would write other tokens is not used (see layoutOrCompact).
 func renderTSQLBlock(s ast.Statement, opts ast.FormatOptions) string {
+	compact := stmtSQL(s)
 	if !opts.NewlinePerClause {
-		return stmtSQL(s)
+		return compact
 	}
 	var sb strings.Builder
 	writeTSQLBlock(&sb, s, opts, 0)
-	return sb.String()
+	return layoutOrCompact(sb.String(), compact)
+}
+
+// layoutOrCompact returns layout when its text is compact's apart from the
+// whitespace between tokens, and compact otherwise. The layout writes each
+// body statement's terminator itself; it must never write a ';' SQL() does
+// not, or drop one: in SQL Server "ROLLBACK TRANSACTION THROW" without ';'
+// rolls back the transaction named THROW, and with it re-raises the error.
+func layoutOrCompact(layout, compact string) string {
+	if slices.Equal(strings.Fields(layout), strings.Fields(compact)) {
+		return layout
+	}
+	return compact
 }
 
 // writeTSQLBlock writes block s at nesting depth (its BEGIN is already

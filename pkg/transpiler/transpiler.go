@@ -166,6 +166,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// PipesOr and ||; no rewrite rule creates either.
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
+	// BigQuery and Redshift have no hazard table, only grouping rows
+	// (grouping.go), which act on GROUP BY alone.
+	checkTargets := !prefilter || targetCheckNeeded(sql, to)
+	// No rule creates a GROUPING() call, so one can only come from the
+	// source text.
+	groupingCalls := !prefilter || containsFold(sql, "grouping")
 	// Bind parameters and variables need the source token order (params.go).
 	params := newParamStage(sql, from, to, prefilter)
 	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
@@ -208,6 +214,16 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			}
 			tree.Statements[i] = stmt
 		}
+		// ClickHouse reads a select-list alias name as the alias across the
+		// SELECT; other engines read a column (clickhouse_alias.go). This runs
+		// once a trailing set-operation ORDER BY sits in the SELECT whose
+		// aliases ClickHouse reads it with, and before NULL placement re-spells
+		// the sort keys.
+		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse {
+			if err := resolveClickHouseAliases(stmt, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
 		// Default NULL placement differs between engines; it is made explicit
 		// on the tree as parsed, before rules rewrite the keys (null_ordering.go).
 		if orderBy {
@@ -246,8 +262,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 		// Constructs the target cannot represent fail here, after the rules had
 		// their chance to rewrite them, instead of being emitted (hazards.go).
-		if err := checkTarget(stmt, from, to); err != nil {
-			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+		if checkTargets {
+			if err := checkTarget(stmt, from, to, groupingCalls); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
 		}
 		// requoteDataType (ast/data_type_quotes.go) is the identity without
 		// ", ` or [. The parser inserts these only from quoted type tokens
@@ -465,6 +483,18 @@ func containsILike(sql string) bool {
 		}
 	}
 	return false
+}
+
+// targetCheckNeeded reports whether checkTarget must walk a statement of
+// sql for target to: always for a target with a support table, and for
+// BigQuery and Redshift, which have only grouping rows, when sql may hold a
+// GROUP BY (or ClickHouse WITH TOTALS), in any letter case. Other SQL keeps
+// the fast path.
+func targetCheckNeeded(sql string, to keywords.SQLDialect) bool {
+	if hazardKnown(to) {
+		return true
+	}
+	return groupingKnown(to) && (containsFold(sql, "group") || containsFold(sql, "totals"))
 }
 
 // hasWithDeclarations reports whether any WITH clause under stmt carries

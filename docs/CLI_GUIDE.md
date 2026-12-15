@@ -925,6 +925,14 @@ echo "SELECT * FROM users WHERE name ILIKE '%alice%'" | gosqlx transpile --from 
 gosqlx transpile --from mysql --to postgres -o out.sql "SELECT 1"
 ```
 
+The checks are written for these engine releases: MySQL 8.4 LTS (MySQL 8.0
+reached end of life in April 2026), MariaDB 11, PostgreSQL 17, SQL Server 2019
+and later, Oracle 19c (forms that need Oracle 23ai, such as `QUALIFY` and
+`GROUP BY ALL`, are refused), SQLite 3, and current ClickHouse.
+They were run against live PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL Server
+(Azure SQL Edge), Oracle 23ai, ClickHouse and SQLite 3.54 engines. Snowflake,
+BigQuery and Redshift entries come from their documentation.
+
 Strings and quoted identifiers
 are written with the target dialect's escape rules and delimiters, and
 dialect-specific operators are mapped. `^` is exponentiation in PostgreSQL and
@@ -1112,6 +1120,60 @@ construct:
   `OFFSET n ROWS`).
 - `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
   Oracle (except the `INTERVAL '3' MONTH` form).
+- Grouping forms the target engine does not run (Snowflake, BigQuery and
+  Redshift are checked from their documentation; a form it does not confirm
+  is refused):
+  - `GROUP BY ... WITH ROLLUP` for SQLite, `WITH CUBE` for MySQL, MariaDB and
+    SQLite, either one after `GROUP BY ALL` for a target without
+    the `WITH` form (there are no columns to put under `ROLLUP(...)`), and
+    ClickHouse `WITH TOTALS`. Where the target has `ROLLUP(...)` /
+    `CUBE(...)`, the modifier is rewritten instead (see the rewrite table
+    below).
+  - `ROLLUP(...)`, `CUBE(...)`, `GROUPING SETS` and `GROUPING()` for SQLite;
+    `CUBE(...)` and `GROUPING SETS` for MySQL and MariaDB; `ROLLUP(...)` for
+    MariaDB unless it becomes `WITH ROLLUP`.
+  - A grouping form next to another `GROUP BY` key (`GROUP BY a, ROLLUP(b)`)
+    for MySQL, MariaDB, ClickHouse and BigQuery. Redshift keeps plain keys
+    followed by one `ROLLUP(...)` or `CUBE(...)`, Snowflake plain keys
+    followed by one `ROLLUP(...)`, `CUBE(...)` or `GROUPING SETS`.
+  - A row value inside `ROLLUP(...)`, `CUBE(...)` or a grouping set
+    (`ROLLUP(a, (a, b))`) for MySQL and Snowflake; `ROLLUP(...)` / `CUBE(...)`
+    inside `GROUPING SETS` for ClickHouse and Snowflake; `GROUPING SETS`
+    inside `GROUPING SETS` for every target but PostgreSQL and Redshift.
+  - For MariaDB, `WITH ROLLUP` or `ROLLUP(...)` together with `ORDER BY` in the
+    same `SELECT` (error 1221; sort in an enclosing `SELECT`) and
+    `GROUPING()`, which MariaDB does not have. For MySQL, `GROUPING()` in a
+    `SELECT` without `ROLLUP` (error 1111).
+  - A positional key (`GROUP BY 1`, also inside `ROLLUP(...)`, `CUBE(...)` or
+    `GROUPING SETS`) for Oracle and SQL Server, which read it as a constant
+    (ORA-03162, error 164), and for Redshift inside those forms.
+  - The reverse: an integer key from an Oracle or SQL Server source for every
+    other target, which reads it as a select-list position. Oracle (with
+    `group_by_position_enabled` FALSE, the default) reads `GROUP BY 1` as a
+    constant, also inside `ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS`; SQL
+    Server rejects it (error 164).
+  - For MySQL, MariaDB, SQLite, SQL Server, Snowflake, BigQuery and Redshift,
+    a row value key `(a, b)` that cannot be written as its columns (see the
+    rewrite table below): one holding an integer, which PostgreSQL reads as a
+    position but Oracle and ClickHouse as a constant, unless the source is
+    PostgreSQL, and one under `WITH ROLLUP` / `WITH CUBE`, which makes one
+    level for the whole row. For the same reason a row key holding an integer
+    is refused for PostgreSQL from any other source.
+- A ClickHouse select-list alias reference that cannot be written as the
+  aliased expression (see the rewrite table below): an alias of an aggregate,
+  window function or subquery used in `GROUP BY`, of an aggregate or window
+  function used in `WHERE` or `JOIN ... ON`, of a window function used in
+  `HAVING`, aliases that refer to each other, and an alias of a constant used
+  as a bare `GROUP BY` key (a literal, or for SQL Server any expression
+  without a column). ClickHouse rejects the first four itself. It resolves
+  alias cycles its own way: it rejects some (`UNKNOWN_IDENTIFIER`) and runs
+  others, so `SELECT a AS b, b AS a` returns the columns swapped. Also
+  refused: an alias of a nondeterministic call (`rand()`,
+  `generateUUIDv4()`, ...) read elsewhere in the `SELECT`, which ClickHouse
+  computes once per row and each written-out copy would compute again, and
+  aliases whose references would expand past 10,000 expression nodes (each
+  alias of a chain such as `a1 + a1 AS a2` doubles it). Compute such an
+  alias in a subquery and read its column in the outer query.
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -1137,6 +1199,26 @@ alone):
   `LIMIT ?, ?` for generic.
 - Text inside a string literal is not examined, such as the statement text of
   MySQL `PREPARE s FROM '...'` kept for MariaDB or generic.
+- `ROLLUP`, `CUBE`, `GROUPING SETS` and `WITH ROLLUP` / `WITH CUBE` are
+  translated from ClickHouse with the standard meaning, where a subtotal row
+  holds `NULL` in the keys it does not group by. ClickHouse writes the key
+  type's default value (`0`, `''`) there instead for a key column that is not
+  `Nullable`, unless the query sets `group_by_use_nulls = 1`, so the subtotal
+  rows can show `0` in the source and `NULL` in the target. `transpile` does
+  not know the column types (see
+  [Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate)).
+  To ClickHouse, the setting is added (see [Semantic rewrites](#semantic-rewrites)).
+- A select-list alias used as a bare `GROUP BY` key is copied from every
+  source but ClickHouse. PostgreSQL, MySQL, MariaDB, SQLite and Oracle read a
+  `GROUP BY` name as a table column first, and `transpile` cannot see the
+  tables, so it cannot tell an alias key from a column key. Oracle reads alias
+  keys from 23ai on, also inside `ROLLUP(...)` / `CUBE(...)`; Oracle 19c
+  reports an invalid identifier (ORA-00904). SQL Server reads only columns
+  there: a copied key means the same column, or fails with error 207 when the
+  source meant the alias. Write the expression in the source `GROUP BY` for
+  SQL Server. From ClickHouse, which reads the alias first, the key is
+  written as the aliased expression for every target (see the rewrite table
+  below).
 
 #### Bind parameters and engine variables
 
@@ -1266,6 +1348,10 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
 | `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
 | bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
+| `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake, BigQuery, Redshift |
+| `GROUP BY ROLLUP(a, b)` (the whole `GROUP BY`, no `ORDER BY`) to `GROUP BY a, b WITH ROLLUP` | MariaDB |
+| `GROUP BY (a, b)` (a row value key) to `GROUP BY a, b` | MySQL, MariaDB, SQLite, SQL Server, Snowflake, BigQuery, Redshift |
+| a ClickHouse select-list alias used elsewhere in the `SELECT` (`SELECT abs(x - 7) AS x ... WHERE x = 1`, `GROUP BY x`, `GROUP BY x + 1`, `HAVING cnt > 5`, `k * 2 AS m`) to the aliased expression: ClickHouse reads the alias, the other engines a column. A bare `ORDER BY` or `DISTINCT ON` key is kept | every target |
 | `VALUES ROW(...)` to `VALUES (...)` | every target but MySQL |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
@@ -1290,6 +1376,9 @@ gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '
 
 gosqlx transpile --from postgres --to sqlserver "SELECT first || ' ' || last FROM t"
 # SELECT CAST(first AS NVARCHAR(MAX)) + ' ' + CAST(last AS NVARCHAR(MAX)) FROM t
+
+gosqlx transpile --from mysql --to postgres "SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH ROLLUP"
+# SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a, b)
 ```
 
 Coverage is best-effort, not exhaustive. Vendor syntax without a rewrite never

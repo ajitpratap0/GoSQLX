@@ -951,7 +951,7 @@ func (p *Parser) supportsGroupByAll() bool {
 
 // parseGroupByWithModifiers parses the trailing GROUP BY modifiers
 // WITH ROLLUP, WITH CUBE and (ClickHouse) WITH TOTALS. They are kept as
-// written: MySQL and MariaDB reject the equivalent ROLLUP(...) form.
+// written: MariaDB rejects the equivalent ROLLUP(...) form.
 func (p *Parser) parseGroupByWithModifiers(stmt *ast.SelectStatement) {
 	for p.isType(models.TokenTypeWith) {
 		next := p.peekToken().Token.Value

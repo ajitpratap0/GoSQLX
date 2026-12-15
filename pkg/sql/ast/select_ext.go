@@ -31,7 +31,8 @@ import (
 //     is then empty.
 //   - WithRollup / WithCube: MySQL, MariaDB, SQL Server and ClickHouse
 //     trailing GROUP BY a, b WITH ROLLUP / WITH CUBE. These are kept as
-//     written because MySQL and MariaDB reject the ROLLUP(a, b) form.
+//     written because MariaDB has no ROLLUP(a, b) form (the transpiler
+//     converts between the two forms where the target needs it).
 //   - WithTotals: ClickHouse GROUP BY ... WITH TOTALS.
 type GroupByModifiers struct {
 	All        bool

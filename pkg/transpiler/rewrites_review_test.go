@@ -36,7 +36,7 @@ func TestRewriteFailClosed(t *testing.T) {
 		{name: "array concat to mysql", from: postgres, to: mysql, in: "SELECT ARRAY[1] || ARRAY[2]", wantErr: "array or JSON"},
 		{name: "jsonb concat to mysql", from: postgres, to: mysql, in: `SELECT j || '{"a":1}'::jsonb FROM t`, wantErr: "array or JSON"},
 		{name: "jsonb concat to sqlserver", from: postgres, to: sqlserver, in: `SELECT j || '{"a":1}'::jsonb FROM t`, wantErr: "array or JSON"},
-		{name: "text concat still works", from: postgres, to: mysql, in: "SELECT a || 'x'::text FROM t", want: "SELECT CONCAT(a, CAST('x' AS text)) FROM t"},
+		{name: "text concat still works", from: postgres, to: mysql, in: "SELECT a || 'x'::text FROM t", want: "SELECT CONCAT(a, CAST('x' AS CHAR)) FROM t"},
 
 		// Quantified ILIKE has no LIKE counterpart.
 		{name: "ilike any to mysql", from: postgres, to: mysql, in: "SELECT 1 FROM t WHERE b ILIKE ANY (SELECT x FROM y)", wantErr: "ILIKE ANY"},
@@ -45,8 +45,8 @@ func TestRewriteFailClosed(t *testing.T) {
 			want: "SELECT 1 FROM t WHERE b ILIKE ANY (SELECT x FROM y)"},
 
 		// The parser reads IN (VALUES (1)) as a call of the function VALUES.
-		{name: "values in IN to mysql", from: postgres, to: mysql, in: "SELECT * FROM t WHERE a IN (VALUES (1))", wantErr: "VALUES list inside IN"},
-		{name: "values in IN to mariadb", from: postgres, to: mariadb, in: "SELECT * FROM t WHERE a IN (VALUES (1))", wantErr: "VALUES list inside IN"},
+		{name: "values in IN to oracle", from: postgres, to: oracle, in: "SELECT * FROM t WHERE a IN (VALUES (1))", wantErr: "VALUES list inside IN"},
+		{name: "values in IN to sqlserver", from: postgres, to: sqlserver, in: "SELECT * FROM t WHERE a IN (VALUES (1))", wantErr: "VALUES list inside IN"},
 		{name: "values function from mariadb kept", from: mariadb, to: mysql,
 			in:   "INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = VALUES(a)",
 			want: "INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = VALUES(a)"},

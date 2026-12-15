@@ -332,6 +332,13 @@ func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err 
 // formatSQLUnitInfo formats one self-contained piece of SQL. The bool reports
 // whether the text holds anything besides whitespace and comments.
 func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
+	return f.formatSQLUnitMasked(sql, true)
+}
+
+// formatSQLUnitMasked is formatSQLUnitInfo; masked allows the retry of a
+// MySQL/MariaDB script whose statements parse only with their executable
+// comments run (see execmask).
+func (f *Formatter) formatSQLUnitMasked(sql string, masked bool) (string, bool, error) {
 	// Acquire a tokenizer for the configured dialect (pooled for the default)
 	tkz, releaseTkz, err := tokenizerForDialect(f.Opts.Dialect)
 	if err != nil {
@@ -378,6 +385,11 @@ func (f *Formatter) formatSQLUnitInfo(sql string) (string, bool, error) {
 	}
 	if err != nil {
 		// Parser failed, no AST to release
+		if masked {
+			if out, ok := f.formatMaskedUnit(sql); ok {
+				return out, true, nil
+			}
+		}
 		return "", true, fmt.Errorf("parsing failed: %w", err)
 	}
 

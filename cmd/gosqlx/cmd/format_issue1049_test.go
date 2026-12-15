@@ -334,3 +334,32 @@ func TestCLIFormat_Issue1049DelimiterBeforeCommentOpener(t *testing.T) {
 		}
 	}
 }
+
+// TestCLIFormat_Issue1049SyntaxInExecutableComment: a statement whose
+// required syntax is inside an executable comment parses only as the server
+// runs it; format writes it as in the source and formats the others.
+func TestCLIFormat_Issue1049SyntaxInExecutableComment(t *testing.T) {
+	const script = "INSERT INTO t /*!VALUES (1)*/;\n" +
+		"select   a,b from t;\n" +
+		"CREATE /*!50001 ALGORITHM=UNDEFINED */ /*!50001 VIEW v AS SELECT 1 */;\n"
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		for _, m := range modes1049 {
+			t.Run(dialect+"/"+m.name, func(t *testing.T) {
+				out := check1049(t, script, dialect, m.opts)
+				for _, v := range []string{"INSERT INTO t /*!VALUES (1)*/;", "CREATE /*!50001 ALGORITHM=UNDEFINED */ /*!50001 VIEW v AS SELECT 1 */;"} {
+					if !strings.Contains(out, v) {
+						t.Errorf("statement not kept verbatim: %q\noutput:\n%s", v, out)
+					}
+				}
+				if strings.Contains(out, "select   a,b from t") || strings.Contains(out, "GOSQLX_EXEC") {
+					t.Errorf("not formatted or placeholder left:\n%s", out)
+				}
+			})
+		}
+	}
+	opts := modes1049[0].opts
+	opts.Dialect = "postgresql"
+	if out, err := formatWith("INSERT INTO t /*!VALUES (1)*/;", opts); err == nil {
+		t.Errorf("postgresql: got %q, want a parse error", out)
+	}
+}

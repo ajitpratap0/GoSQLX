@@ -134,3 +134,62 @@ func TestIssue1049_ExecutableCommentStatementVerbatim(t *testing.T) {
 		}
 	}
 }
+
+// TestIssue1049_SyntaxInExecutableComment: a statement whose required syntax
+// is inside an executable comment parses only as the server runs it, with the
+// comment's content as SQL. It is written exactly as in the source like any
+// statement with an executable comment, and the statements around it are
+// still formatted.
+func TestIssue1049_SyntaxInExecutableComment(t *testing.T) {
+	cases := []struct {
+		name, dialect string
+		verbatim      []string
+		sql           string
+	}{
+		{"values", "mysql", []string{"INSERT INTO t /*!VALUES (1)*/"},
+			"INSERT INTO t /*!VALUES (1)*/;\nselect  b from u;\n"},
+		{"view", "mysql", []string{"CREATE /*!50001 VIEW v AS SELECT 1 */"},
+			"select  b from u;\nCREATE /*!50001 VIEW v AS SELECT 1 */;\nselect  b from u;"},
+		{"where and keep-mode statement", "mysql", []string{"SELECT a FROM t /*!WHERE a > 1*/ ORDER BY a", "INSERT INTO t /*!VALUES (1)*/ -- c\n"},
+			"SELECT a FROM t /*!WHERE a > 1*/ ORDER BY a;\nINSERT INTO t /*!VALUES (1)*/ -- c\n;\nselect  b from u"},
+		{"mariadb", "mariadb", []string{"INSERT INTO t /*M!100100 VALUES (1)*/"},
+			"select  b from u; INSERT INTO t /*M!100100 VALUES (1)*/;"},
+	}
+	for _, tc := range cases {
+		for _, p := range formatPaths1049() {
+			t.Run(tc.name+"/"+p.name, func(t *testing.T) {
+				out, err := p.format(tc.sql, tc.dialect)
+				if err != nil {
+					t.Fatalf("format: %v", err)
+				}
+				for _, v := range tc.verbatim {
+					if !strings.Contains(out, v) {
+						t.Errorf("statement not kept verbatim: %q\noutput:\n%s", v, out)
+					}
+				}
+				if strings.Contains(out, "select  b from u") || strings.Contains(out, "GOSQLX_EXEC") {
+					t.Errorf("not formatted or placeholder left:\n%s", out)
+				}
+				if _, err := gosqlx.ParseWithDialect(out, keywords.SQLDialect(tc.dialect)); err != nil {
+					t.Errorf("output does not parse: %v\n%s", err, out)
+				}
+				if again, err := p.format(out, tc.dialect); err != nil || again != out {
+					t.Errorf("not idempotent (%v):\n%s\n---\n%s", err, out, again)
+				}
+			})
+		}
+	}
+	// Statements that do not parse even with the executable comments run as
+	// SQL, and other dialects, are refused as before.
+	for _, tc := range []struct{ sql, dialect string }{
+		{"INSERT INTO t /*!VALUES (1*/;", "mysql"},
+		{"INSERT INTO t /*!VALUES (1)*/;", "postgresql"},
+		{"INSERT INTO t /*M!100100 VALUES (1)*/;", "mysql"},
+	} {
+		for _, p := range formatPaths1049() {
+			if out, err := p.format(tc.sql, tc.dialect); err == nil {
+				t.Errorf("%s %s %q: got %q, want an error", p.name, tc.dialect, tc.sql, out)
+			}
+		}
+	}
+}

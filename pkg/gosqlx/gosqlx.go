@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/execmask"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -663,6 +664,31 @@ func FormatWithDialect(sql string, options FormatOptions, dialect keywords.SQLDi
 }
 
 func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (string, error) {
+	return formatSQLMasked(sql, options, dialect, true)
+}
+
+// formatMasked formats a MySQL/MariaDB script whose statements parse only
+// with their executable comments run: those statements are written as in the
+// source, as every statement with an executable comment is (see execmask).
+func formatMasked(sql string, options FormatOptions, dialect keywords.SQLDialect, masked bool) (string, bool) {
+	if !masked {
+		return "", false
+	}
+	m, ok := execmask.Mask(sql, dialect)
+	if !ok {
+		return "", false
+	}
+	out, err := formatSQLMasked(m.SQL, options, dialect, false)
+	if err != nil {
+		return "", false
+	}
+	return m.Restore(out)
+}
+
+// formatSQLMasked is formatSQL; masked allows the retry of a MySQL/MariaDB
+// script whose statements parse only with their executable comments run
+// (see execmask).
+func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDialect, masked bool) (string, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	// Executable comments (/*! .. */) stay comments: this code reproduces or
@@ -697,6 +723,9 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 			// returned verbatim, executable comments (/*! SET x=1 */;)
 			// included.
 			return emptyinput.FormatResult(sql), nil
+		}
+		if out, ok := formatMasked(sql, options, dialect, masked); ok {
+			return out, nil
 		}
 		return "", fmt.Errorf("cannot format invalid SQL: %w: %w", ErrSyntax, err)
 	}

@@ -159,7 +159,7 @@ func dateEvident(e ast.Expression, from keywords.SQLDialect) bool {
 	case *ast.TypedLiteral:
 		return x != nil && dateTimeType(x.TypeName)
 	case *ast.CastExpression:
-		if x == nil || x.TypeAsString || x.StaticMember {
+		if x == nil || x.TypeAsString {
 			return false
 		}
 		base, _, _ := splitType(x.Type)
@@ -296,7 +296,7 @@ func isDateTyped(e ast.Expression, from keywords.SQLDialect) bool {
 	case *ast.TypedLiteral:
 		return x != nil && strings.EqualFold(x.TypeName, "DATE")
 	case *ast.CastExpression:
-		return x != nil && !x.TypeAsString && !x.StaticMember && strings.EqualFold(strings.TrimSpace(x.Type), "DATE") &&
+		return x != nil && !x.TypeAsString && strings.EqualFold(strings.TrimSpace(x.Type), "DATE") &&
 			from != keywords.DialectOracle // Oracle DATE carries a time of day
 	case *ast.FunctionCall:
 		if x == nil || len(x.Arguments) != 0 || x.Over != nil {
@@ -328,7 +328,7 @@ func isIntegerTyped(e ast.Expression) bool {
 	case *ast.UnaryExpression:
 		return x != nil && (x.Operator == ast.Minus || x.Operator == ast.Plus) && isIntegerTyped(x.Expr)
 	case *ast.CastExpression:
-		if x == nil || x.TypeAsString || x.StaticMember {
+		if x == nil || x.TypeAsString {
 			return false
 		}
 		base, _, ok := splitType(x.Type)

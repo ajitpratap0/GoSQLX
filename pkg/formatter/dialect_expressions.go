@@ -131,7 +131,7 @@ func needsDialectRewrite(n ast.Node, target string) bool {
 	}
 	switch x := n.(type) {
 	case *ast.CastExpression:
-		if !x.TypeAsString && !x.StaticMember && ast.DataTypeNeedsRestyleForDialect(x.Type, target) {
+		if !x.TypeAsString && ast.DataTypeNeedsRestyleForDialect(x.Type, target) {
 			return true
 		}
 	case *ast.ColumnDef:

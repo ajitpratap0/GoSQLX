@@ -74,8 +74,7 @@ func TestRenderInsertForms(t *testing.T) {
 		{
 			name: "parenthesized source", dialect: keywords.DialectGeneric,
 			sql:         "INSERT INTO t (SELECT * FROM s)",
-			contains:    []string{"INSERT INTO t SELECT * FROM s"},
-			excludes:    []string{"(SELECT"},
+			contains:    []string{"INSERT INTO t (SELECT * FROM s)"},
 			compactOnly: true,
 		},
 		{

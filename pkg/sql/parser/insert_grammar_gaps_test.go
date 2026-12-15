@@ -337,7 +337,7 @@ func TestInsertGrammarGaps_ParenthesizedSource(t *testing.T) {
 		cases = append(cases, grammarGapCase{
 			name: "paren select", dialect: d,
 			sql:     "INSERT INTO t (SELECT * FROM s)",
-			wantSQL: "INSERT INTO t SELECT * FROM s",
+			wantSQL: "INSERT INTO t (SELECT * FROM s)",
 			check:   parenSource(0),
 		})
 	}
@@ -345,31 +345,31 @@ func TestInsertGrammarGaps_ParenthesizedSource(t *testing.T) {
 		grammarGapCase{
 			name: "column list then paren select", dialect: "postgresql",
 			sql:     "INSERT INTO t (a, b) (SELECT x, y FROM s)",
-			wantSQL: "INSERT INTO t (a, b) SELECT x, y FROM s",
+			wantSQL: "INSERT INTO t (a, b) (SELECT x, y FROM s)",
 			check:   parenSource(2),
 		},
 		grammarGapCase{
 			name: "double paren select", dialect: "",
 			sql:     "INSERT INTO t ((SELECT * FROM s))",
-			wantSQL: "INSERT INTO t SELECT * FROM s",
+			wantSQL: "INSERT INTO t ((SELECT * FROM s))",
 			check:   parenSource(0),
 		},
 		grammarGapCase{
 			name: "paren union", dialect: "",
 			sql:     "INSERT INTO t (SELECT a FROM s UNION SELECT b FROM u)",
-			wantSQL: "INSERT INTO t SELECT a FROM s UNION SELECT b FROM u",
+			wantSQL: "INSERT INTO t (SELECT a FROM s UNION SELECT b FROM u)",
 			check:   parenSource(0),
 		},
 		grammarGapCase{
 			name: "paren with", dialect: "",
 			sql:     "INSERT INTO t (WITH c AS (SELECT 1) SELECT * FROM c)",
-			wantSQL: "INSERT INTO t WITH c AS (SELECT 1) SELECT * FROM c",
+			wantSQL: "INSERT INTO t (WITH c AS (SELECT 1) SELECT * FROM c)",
 			check:   parenSource(0),
 		},
 		grammarGapCase{
 			name: "paren select returning", dialect: "postgresql",
 			sql:     "INSERT INTO t (SELECT * FROM s) RETURNING id",
-			wantSQL: "INSERT INTO t SELECT * FROM s RETURNING id",
+			wantSQL: "INSERT INTO t (SELECT * FROM s) RETURNING id",
 			check: func(t *testing.T, stmt ast.Statement) {
 				parenSource(0)(t, stmt)
 				fromUnaliasedReturning(t, stmt)

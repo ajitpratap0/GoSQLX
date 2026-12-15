@@ -248,6 +248,7 @@ func (p *Parser) parseZoneTypedLiteral(n int) ast.Expression {
 	}
 	lit.TypeName = sb.String()
 	lit.Value = p.currentToken.Token.Value
+	lit.RawBackslash = p.rawStringLiterals
 	p.advance() // Consume the string
 	return lit
 }
@@ -257,6 +258,7 @@ func (p *Parser) parseTypedLiteral() ast.Expression {
 	lit := &ast.TypedLiteral{TypeName: p.currentToken.Token.Value, Pos: p.currentLocation()}
 	p.advance() // Consume the type name
 	lit.Value = p.currentToken.Token.Value
+	lit.RawBackslash = p.rawStringLiterals
 	p.advance() // Consume the string
 	return lit
 }
@@ -268,17 +270,27 @@ func (p *Parser) parseStringLiteralExpr() ast.Expression {
 	value := p.currentToken.Token.Value
 	first := p.currentPos
 	p.advance()
+	var pieces []string
+	onLines := false
 	if (p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)) &&
 		p.concatsAdjacentStrings() {
 		var sb strings.Builder
 		sb.WriteString(value)
+		pieces = append(pieces, value)
 		for p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString) {
+			onLines = onLines || p.currentToken.Start.Line > p.tokens[p.currentPos-1].End.Line
 			sb.WriteString(p.currentToken.Token.Value)
+			pieces = append(pieces, p.currentToken.Token.Value)
 			p.advance()
 		}
 		value = sb.String()
 	}
-	return p.newStringLiteralFrom(value, first)
+	lit := p.newStringLiteralFrom(value, first)
+	if len(pieces) > 1 {
+		// Formatting writes the literals back as written.
+		lit.EnsureExtras().Pieces = &ast.StringPieces{Texts: pieces, OnLines: onLines}
+	}
+	return lit
 }
 
 // concatsAdjacentStrings reports whether the dialect reads adjacent string

@@ -46,17 +46,17 @@ func TestPredicateRoundTrip(t *testing.T) {
 	}{
 		// "::" binds tighter than any binary operator.
 		{"cast jsonb contains", keywords.DialectPostgreSQL, `SELECT * FROM p WHERE metadata @> '{}'::jsonb`,
-			`SELECT * FROM p WHERE metadata @> CAST('{}' AS jsonb)`},
+			`SELECT * FROM p WHERE metadata @> '{}'::jsonb`},
 		{"cast chain jsonb contains", keywords.DialectPostgreSQL, `SELECT * FROM p WHERE metadata @> '{}'::text::jsonb`,
-			`SELECT * FROM p WHERE metadata @> CAST(CAST('{}' AS text) AS jsonb)`},
+			`SELECT * FROM p WHERE metadata @> '{}'::text::jsonb`},
 		{"cast json arrow", keywords.DialectPostgreSQL, `SELECT a -> 'x'::text, a ->> b::int`,
-			`SELECT a -> CAST('x' AS text), a ->> CAST(b AS int)`},
-		{"cast under unary minus", keywords.DialectPostgreSQL, `SELECT -z::int`, `SELECT -CAST(z AS int)`},
-		{"cast generic json arrow", keywords.DialectGeneric, `SELECT a -> b::int`, `SELECT a -> CAST(b AS int)`},
+			`SELECT a -> 'x'::text, a ->> b::int`},
+		{"cast under unary minus", keywords.DialectPostgreSQL, `SELECT -z::int`, `SELECT -z::int`},
+		{"cast generic json arrow", keywords.DialectGeneric, `SELECT a -> b::int`, `SELECT a -> b::int`},
 		{"cast arithmetic", keywords.DialectPostgreSQL, `SELECT a::int + b::int * c::int`,
-			`SELECT CAST(a AS int) + CAST(b AS int) * CAST(c AS int)`},
+			`SELECT a::int + b::int * c::int`},
 		{"cast array operator", keywords.DialectPostgreSQL, `SELECT * FROM t WHERE tags && ARRAY['a']::text[]`,
-			`SELECT * FROM t WHERE tags && CAST(ARRAY['a'] AS text[])`},
+			`SELECT * FROM t WHERE tags && ARRAY['a']::text[]`},
 
 		// BETWEEN SYMMETRIC / ASYMMETRIC.
 		{"between symmetric", keywords.DialectPostgreSQL, `SELECT 1 WHERE 3 BETWEEN SYMMETRIC 5 AND 1`, ""},

@@ -44,7 +44,9 @@ func (p *Parser) parseColumnName() *ast.Identifier {
 		return nil
 	}
 	pos := p.currentLocation()
-	ident := &ast.Identifier{Name: val, Pos: pos, Quotes: p.currentNameQuote()}
+	// A reserved word accepted bare stays bare (ast.NameQuote BareHash):
+	// delimiting it would make it case-sensitive.
+	ident := &ast.Identifier{Name: val, Pos: pos, Quotes: p.aliasNameQuote()}
 	p.advance()
 	return ident
 }
@@ -376,6 +378,7 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeUpdate:
 			p.advance() // Consume ON
 			p.advance() // Consume UPDATE
+			r.UpdateFirst = r.OnDelete == ""
 			r.OnUpdate = p.parseReferentialAction()
 		case p.isUnquotedWord("MATCH") && p.peekAt(1).Token.Quote == 0 && isBareWordValue(p.peekAt(1).Token.Value) &&
 			p.alterDialect(dialectPostgres, dialectMySQLFamily, dialectSQLite, dialectSnowflake):

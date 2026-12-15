@@ -60,6 +60,12 @@ type FormatOptions struct {
 	// Valid values match keywords.SQLDialect constants: "postgresql", "mysql",
 	// "sqlserver", "oracle", "sqlite", "snowflake", "clickhouse", "mariadb".
 	Dialect string
+	// SourceDialect is the dialect the AST was parsed in, when known. When it
+	// equals Dialect, the tree is written as parsed: operators, data type
+	// delimiters and LIMIT/TOP/FETCH forms are not rewritten for Dialect, so
+	// formatting SQL in its own dialect never changes what it means. Empty
+	// means unknown, and the renderer rewrites for Dialect as before.
+	SourceDialect string
 }
 
 // CompactStyle returns formatting options for minimal whitespace output.

@@ -206,8 +206,16 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 		style.KeywordCase = ast.KeywordUpper
 	}
 	style.Dialect = f.opts.Dialect
+	if useDialect {
+		// The SQL was parsed in this dialect: format it as written.
+		style.SourceDialect = f.opts.Dialect
+	}
 
-	return formatASTCheckedWithTokens(parsedAST, style, tokens, sql)
+	out, err := formatASTCheckedWithTokens(parsedAST, style, tokens, sql)
+	if err != nil {
+		return "", err
+	}
+	return RestoreSourceCase(out, tokens, f.opts.Dialect), nil
 }
 
 // formatMasked formats a MySQL/MariaDB script whose statements parse only

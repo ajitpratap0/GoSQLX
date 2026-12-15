@@ -74,6 +74,7 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 		if !multiFrom && p.dialect != string(keywords.DialectOracle) {
 			return nil, p.expectedError("FROM")
 		}
+		stmt.NoFrom = true
 		// MariaDB: DELETE `history` FROM history deletes the rows of the
 		// table history; only the bare word is the HISTORY modifier.
 		historyQuote := p.historyTableQuote()

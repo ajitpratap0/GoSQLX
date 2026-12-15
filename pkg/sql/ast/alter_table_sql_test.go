@@ -64,6 +64,7 @@ func checkAlterSQL(t *testing.T, stmt ast.Statement, dialect keywords.SQLDialect
 	sql := tree.SQL()
 	style := ast.CompactStyle()
 	style.Dialect = string(dialect)
+	style.SourceDialect = string(dialect)
 	if got := formatter.FormatAST(tree, style); got != sql {
 		t.Errorf("SQL/visitor mismatch:\n SQL: %s\nvisitor: %s", sql, got)
 	}

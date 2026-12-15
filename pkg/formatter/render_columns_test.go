@@ -65,7 +65,7 @@ func TestFormat_ColumnDefinitionsKeepTheirMeaning(t *testing.T) {
 			[]string{"a,", "b NOT NULL", "c COLLATE NOCASE"}, nil},
 		{"clickhouse clauses", keywords.DialectClickHouse,
 			"CREATE TABLE t (a UInt8, b UInt8 MATERIALIZED a + 1, c UInt8 DEFAULT 1 CODEC(ZSTD), INDEX i a TYPE minmax GRANULARITY 1, CONSTRAINT k CHECK a > 0) ENGINE = MergeTree ORDER BY a",
-			[]string{"b UInt8 MATERIALIZED a + 1", "c UInt8 DEFAULT 1 CODEC(ZSTD)", "INDEX i a TYPE minmax GRANULARITY 1", "CONSTRAINT k CHECK (a > 0)"}, nil},
+			[]string{"b UInt8 MATERIALIZED a + 1", "c UInt8 DEFAULT 1 CODEC(ZSTD)", "INDEX i a TYPE minmax GRANULARITY 1", "CONSTRAINT k CHECK a > 0"}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

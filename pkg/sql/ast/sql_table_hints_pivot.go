@@ -54,14 +54,18 @@ func QuoteTableHint(h string) string {
 	return buf.String()
 }
 
-// writeTableHints writes SQL Server table hints as " WITH (h1, h2)". Bare-word
-// hints (the parser upper-cases them) are written verbatim; any other hint is
-// double-quoted (see QuoteTableHint).
-func writeTableHints(buf *bytes.Buffer, hints []string) {
+// writeTableHints writes SQL Server table hints as " WITH (h1, h2)", or
+// " (h1, h2)" when noWith. Bare-word hints (the parser upper-cases them) are
+// written verbatim; any other hint is double-quoted (see QuoteTableHint).
+func writeTableHints(buf *bytes.Buffer, hints []string, noWith bool) {
 	if len(hints) == 0 {
 		return
 	}
-	buf.WriteString(" WITH (")
+	if noWith {
+		buf.WriteString(" (")
+	} else {
+		buf.WriteString(" WITH (")
+	}
 	for i, h := range hints {
 		if i > 0 {
 			buf.WriteString(", ")

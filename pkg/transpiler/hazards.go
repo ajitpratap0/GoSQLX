@@ -309,6 +309,7 @@ type hazardWalk struct {
 	concats      map[*ast.BinaryExpression]struct{}
 	arith        map[ast.Expression]string // current-time operands of + or - ("date arithmetic") or of Oracle TRUNC / ROUND
 	seen         map[seenPtr]bool
+	valuesAt     map[*ast.Values]valuesPlace // where each VALUES query sits (values_hazards.go)
 }
 
 func (w *hazardWalk) require(h *hazard, pos models.Location) {
@@ -701,6 +702,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		w.visitSource(t, v)
 		return
 	}
+	w.visitValues(t, v, pos)
 	switch t {
 	case selectType:
 		if s := addr[ast.SelectStatement](v); s != nil {
@@ -788,14 +790,15 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			}
 			if len(s.Options) > 0 {
 				switch {
-				case mysqlFamily(w.from):
-					w.require(hzTableOptions, pos)
+				case mysqlFamily(w.from) && !mysqlFamily(w.to):
+					w.require(hzTableOptions, optionPos(&s.Options[0], pos))
 				case w.from == dClickHouse && !(mysqlFamily(w.to) && memoryEngineOnly(s)):
 					w.require(hzCHTableOpts, pos)
-				case !mysqlFamily(w.from) && w.from != dClickHouse:
-					w.checkTableOptions(s.Options, pos)
+				case w.from != dClickHouse:
+					w.checkOptions("table option", s.Options, tableOptionRules, false, pos)
 				}
 			}
+			w.checkCreateTableClauses(s, pos)
 			if len(s.AsColumns) > 0 && s.AsQuery != nil {
 				w.requireChecked(hzCTASColumns, pos)
 			}
@@ -833,6 +836,12 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if s := addr[ast.DropStatement](v); s != nil {
 			for i, n := range s.Names {
 				w.checkObjectName(n, quoteAt(s.NameQuotes, i), pos)
+			}
+			if s.Temporary {
+				w.requireChecked(hzDropTemporary, pos)
+			}
+			if s.Concurrently {
+				w.requireChecked(hzDropConcurrently, pos)
 			}
 		}
 	case truncateType:
@@ -1125,6 +1134,9 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 			Hint: "ClickHouse aggregates take no ordering; drop the ORDER BY if the order does not matter, or aggregate a sorted subquery and check the result"})
 		return
 	}
+	if w.checkValuesCall(f, pos) {
+		return
+	}
 	refused := false
 	for _, h := range funcHazards[w.from] {
 		if (h.argc < 0 || h.argc == len(f.Arguments)) && funcNameMatches(f.Name, h.name) &&
@@ -1379,6 +1391,7 @@ func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect) error {
 		return nil
 	}
 	w := &hazardWalk{from: from, to: to}
+	w.placeValues(stmt, valuesStatement)
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) == 0 {
 		if len(w.late) > 0 {

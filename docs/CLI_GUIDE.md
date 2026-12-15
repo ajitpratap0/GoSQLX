@@ -944,8 +944,10 @@ construct:
 - ClickHouse `FINAL`, `PREWHERE`, `SAMPLE`, `LIMIT .. BY`, `ARRAY JOIN`,
   `SETTINGS`, `FORMAT`, `WITH FILL`.
 - MySQL and MariaDB `ON DUPLICATE KEY UPDATE`, `REPLACE`, `INSERT IGNORE`,
-  `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `ENGINE=`/`CHARSET=` table
-  options, `UNSIGNED`, `FOR SYSTEM_TIME`, sequences. For ClickHouse, integer
+  `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `UNSIGNED`, `FOR SYSTEM_TIME`,
+  sequences.
+- Table, index and `ALTER TABLE` options and storage clauses that the target
+  engine rejects or reads differently; see [DDL options](#ddl-options). For ClickHouse, integer
   columns with `UNSIGNED` or `SIGNED` (`TINYINT` to `BIGINT`, not `MEDIUMINT`
   or `ZEROFILL`) are kept, because ClickHouse maps them to integers of the
   same range.
@@ -1033,6 +1035,7 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
 | `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
 | bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
+| `VALUES ROW(...)` to `VALUES (...)` | every target but MySQL |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
 | ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |
@@ -1042,7 +1045,13 @@ a MySQL / MariaDB `||` (logical OR) to SQL Server outside a `WHERE`, `HAVING`,
 `ON` or `CASE WHEN` condition or between non-comparison operands; `||` on an
 `ARRAY[...]` or JSON-cast operand to SQL Server or MySQL / MariaDB;
 `ILIKE ANY` / `ILIKE ALL` to a target without `ILIKE`; a `VALUES` list inside
-`IN (...)` to MySQL / MariaDB from any other source.
+`IN (...)` to Oracle or SQL Server; a `VALUES` query outside `FROM` (a
+statement, set operand, CTE body or scalar, `ANY` or `ALL` subquery) to Oracle
+or SQL Server, a `VALUES` statement or set operand to ClickHouse, and a
+`VALUES` derived table without column names to SQL Server; the function
+`VALUES(col)` to MySQL / MariaDB from any other source (there it names the new
+row of `ON DUPLICATE KEY UPDATE`), and from MySQL / MariaDB to any other
+target.
 
 ```bash
 gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '%p%'"
@@ -1170,6 +1179,45 @@ function.
 
 The case-sensitivity rows depend on the collation of the database or column;
 the results above are the engines' defaults.
+
+#### DDL options
+
+`CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE` and `DROP` options are copied only to a
+target engine that accepts them with the same meaning. Any other option fails
+at its position with an error that names it. An option the table does not list
+fails for every checked target. Each row was run on the engine versions in
+[Target versions](#target-versions).
+
+| Options | Kept for |
+|---------|----------|
+| `ENGINE=`, `CHARSET=`, `COLLATE=`, `AUTO_INCREMENT=`, `COMMENT=`, `ROW_FORMAT=`, `KEY_BLOCK_SIZE=`, `STATS_*`, index and `ALTER` `ALGORITHM=` / `LOCK=`, index `USING BTREE` | MySQL, MariaDB (MySQL: not `ENGINE=Aria`, `ROW_FORMAT=PAGE`, `ALGORITHM=NOCOPY` or `uca1400` / `nopad` collations; MariaDB: not `ENGINE=ARCHIVE` / `BLACKHOLE`) |
+| `COMPRESSION=`, `ENCRYPTION=` | MySQL (MariaDB writes `PAGE_COMPRESSED`, `ENCRYPTED`) |
+| `PAGE_COMPRESSED`, `PAGE_COMPRESSION_LEVEL`, `PAGE_CHECKSUM`, `TRANSACTIONAL`, `ENCRYPTED`, `ENCRYPTION_KEY_ID`, `WITH SYSTEM VERSIONING` | MariaDB |
+| `PCTFREE`, `PCTUSED`, `INITRANS`, `STORAGE (...)`, `LOGGING`, `NOLOGGING`, `PARALLEL`, `COMPRESS ...`, `CACHE`, index `ONLINE`, `REVERSE`, `LOCAL`, `GLOBAL` | Oracle |
+| `WITH (fillfactor = ...)` and other storage parameters, `USING heap`, `WITHOUT OIDS`, `ON COMMIT DROP`, `INHERITS`, `PARTITION OF`, `UNLOGGED`, `NULLS [NOT] DISTINCT`, `CREATE INDEX CONCURRENTLY`, index `USING gin` | PostgreSQL (index `WITH (fillfactor = n)` also SQL Server) |
+| `WITH (DATA_COMPRESSION = ...)` and other `WITH` options, `ON [filegroup]`, `TEXTIMAGE_ON`, `FILESTREAM_ON` | SQL Server (index `WITH (FILLFACTOR = n)` also PostgreSQL) |
+| `INCLUDE (...)` | PostgreSQL, SQL Server |
+| `ON COMMIT DELETE ROWS`, `ON COMMIT PRESERVE ROWS` | PostgreSQL, Oracle |
+| `STRICT`, `WITHOUT ROWID` | SQLite |
+| `TABLESPACE` | none: names belong to one server, and MariaDB ignores the clause |
+| `PARTITION BY` | MySQL, MariaDB; between them and Oracle for `HASH (col) PARTITIONS n` and `RANGE (col)` with integer `VALUES LESS THAN` bounds, when `col` is one integer column of the statement that every `PRIMARY KEY` and `UNIQUE` key includes |
+| `CREATE TEMPORARY TABLE` (also `TEMP`, `LOCAL TEMPORARY`, PostgreSQL `GLOBAL TEMPORARY`) | PostgreSQL, SQLite, MySQL, MariaDB, ClickHouse, written `TEMPORARY` where the spelling differs; not Oracle or SQL Server (`#t`) |
+| `CREATE GLOBAL TEMPORARY TABLE` (permanent definition) | Oracle |
+| `PRIVATE TEMPORARY`, `TRANSIENT`, `VOLATILE` tables | none |
+| `DROP TEMPORARY TABLE` | MySQL, MariaDB, ClickHouse |
+| `DROP INDEX CONCURRENTLY` | PostgreSQL |
+
+An invisible index is translated: MySQL and Oracle `INVISIBLE` is MariaDB
+`IGNORED`, and MariaDB `NOT IGNORED` is `VISIBLE`.
+
+#### Target versions
+
+The checks assume these engine versions: Oracle 19c, MySQL 8.4 LTS,
+MariaDB 11, PostgreSQL 17, SQL Server 2019 or later, SQLite 3 and current
+ClickHouse. A construct that only a newer release accepts stays an error, for
+example `GROUP BY ALL` and `QUALIFY` for Oracle (both need 23ai). Snowflake,
+BigQuery, Redshift and the generic dialect have no engine to check against, so
+their output is not checked.
 
 ---
 

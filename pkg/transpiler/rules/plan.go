@@ -68,6 +68,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 			entries = append(entries, plain(f))
 		}
 	}
+	if from == keywords.DialectMySQL && to != keywords.DialectMySQL {
+		entries = append(entries, plain(ValuesRowsPlain))
+	}
 
 	// Arithmetic both dialects accept but evaluate differently (#1050). They
 	// run before the target-keyed rewrites below respell CURRENT_DATE and DATE

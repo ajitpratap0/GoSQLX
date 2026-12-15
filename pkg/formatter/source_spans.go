@@ -176,16 +176,16 @@ func executableSpans(items []item, tokens []models.TokenWithSpan, comments []mod
 			sp.text += "\n"
 		}
 	}
-	// Every executable comment of a span must be in it at its place.
+	// Every executable comment of a span must be in it at its place. Only the
+	// span of the comment's own item or the next one can hold it (see
+	// spanHolding), so this is linear in the comments.
 	for _, c := range comments {
 		if !isExecutable(c.Text) {
 			continue
 		}
-		for idx, sp := range spans {
-			if sp != nil && sp.contains(c.Start) {
-				if off := src.offset(c.Start); off < 0 || !strings.HasPrefix(source[off:], c.Text) {
-					spans[idx] = nil
-				}
+		if k := spanIndex(spans, items, c); k >= 0 {
+			if off := src.offset(c.Start); off < 0 || !strings.HasPrefix(source[off:], c.Text) {
+				spans[k] = nil
 			}
 		}
 	}
@@ -201,16 +201,24 @@ func executableSpans(items []item, tokens []models.TokenWithSpan, comments []mod
 // back only over the comments in front of its own statement, so only the
 // item c is located at and the next one can hold it.
 func spanHolding(spans []*execSpan, items []item, c models.Comment) *execSpan {
+	if k := spanIndex(spans, items, c); k >= 0 {
+		return spans[k]
+	}
+	return nil
+}
+
+// spanIndex returns the index of the span that contains comment c, or -1.
+func spanIndex(spans []*execSpan, items []item, c models.Comment) int {
 	if spans == nil {
-		return nil
+		return -1
 	}
 	idx, _ := locateComment(items, c)
 	for k := idx; k <= idx+1 && k < len(spans); k++ {
 		if spans[k].contains(c.Start) {
-			return spans[k]
+			return k
 		}
 	}
-	return nil
+	return -1
 }
 
 // spanStatement returns the text written for a non-empty item kept as its

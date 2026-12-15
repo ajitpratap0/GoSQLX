@@ -180,7 +180,9 @@ var (
 	hzUnsigned     = &hazard{name: "MySQL UNSIGNED / ZEROFILL / SIGNED type", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzPipesConcat  = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
 	hzInterval     = &hazard{name: "INTERVAL expression", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSnowflake, dClickHouse}, hint: "use the target's date arithmetic functions"}
-	hzColonParam   = &hazard{name: "named :parameter placeholder", accepts: []keywords.SQLDialect{dOracle, dSQLite, dSnowflake}}
+	// Bind parameters and variables (?, $1, :name, @name, @@name, ...) are
+	// translated or refused by the parameter stage (params.go), which sees
+	// the source token order.
 	// Trailing GROUP BY modifiers. Checked against live engines: Oracle
 	// (ORA-03048), PostgreSQL and SQLite reject all three; MySQL has no WITH
 	// CUBE (MariaDB parses it but refuses it as not supported); WITH TOTALS
@@ -697,7 +699,6 @@ var (
 	binaryType     = reflect.TypeFor[ast.BinaryExpression]()
 	funcCallType   = reflect.TypeFor[ast.FunctionCall]()
 	identType      = reflect.TypeFor[ast.Identifier]()
-	literalValueT  = reflect.TypeFor[ast.LiteralValue]()
 	intervalType   = reflect.TypeFor[ast.IntervalExpression]()
 	outerJoinType  = reflect.TypeFor[ast.OuterJoinMarker]()
 	arrayCtorType  = reflect.TypeFor[ast.ArrayConstructorExpression]()
@@ -931,14 +932,10 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 				w.require(hzSysdate, pos)
 			}
 		}
-	case literalValueT:
-		if l := addr[ast.LiteralValue](v); l != nil {
-			if strings.EqualFold(l.Type, "placeholder") {
-				w.checkPlaceholder(l, pos)
-			}
-			if l.DialectExtras().Charset != "" {
-				w.require(hzCharsetHex, pos)
-			}
+	case literalType:
+		// Placeholders are classified by the parameter stage (params.go).
+		if l := addr[ast.LiteralValue](v); l != nil && l.DialectExtras().Charset != "" {
+			w.require(hzCharsetHex, pos)
 		}
 	case outerJoinType:
 		w.require(hzOuterJoin, pos)
@@ -986,9 +983,10 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		// A routine, trigger, type or anonymous block is kept as written:
 		// its body is procedural code of the source dialect, which no other
 		// dialect family runs (MySQL and MariaDB share theirs).
-		if u != nil && proceduralUnitRefused(u.Kind, w.from, w.to) {
-			w.found = append(w.found, &UnsupportedConstructError{Construct: u.Kind + " (procedural body kept as written)", Pos: pos, Target: w.to,
-				Hint: "rewrite the body in the target's procedural language"})
+		if u != nil {
+			if e := proceduralUnitError(u, w.from, w.to, pos); e != nil {
+				w.found = append(w.found, e)
+			}
 		}
 	}
 }
@@ -1230,16 +1228,6 @@ func funcNameMatches(name, entry string) bool {
 		return len(name) >= len(prefix) && strings.EqualFold(name[:len(prefix)], prefix)
 	}
 	return strings.EqualFold(name, entry)
-}
-
-func (w *hazardWalk) checkPlaceholder(l *ast.LiteralValue, pos models.Location) {
-	s, ok := l.Value.(string)
-	if !ok || s == "" {
-		return
-	}
-	if s[0] == ':' {
-		w.require(hzColonParam, pos)
-	}
 }
 
 // checkArray refuses ARRAY[...] outside PostgreSQL. ClickHouse and Snowflake

@@ -66,8 +66,9 @@ func Error(err error) string {
 }
 
 var (
-	locationType = reflect.TypeFor[models.Location]()
-	modulePrefix = reflect.TypeFor[ast.AST]().PkgPath()[:len("github.com/ajitpratap0/GoSQLX")]
+	locationType      = reflect.TypeFor[models.Location]()
+	literalExtrasType = reflect.TypeFor[ast.LiteralExtras]()
+	modulePrefix      = reflect.TypeFor[ast.AST]().PkgPath()[:len("github.com/ajitpratap0/GoSQLX")]
 )
 
 // Positions renders every models.Location reachable from tree, in field
@@ -131,7 +132,10 @@ func (w *posWalker) walk(v reflect.Value, seg string) {
 		if v.IsNil() || !inModule(t.Elem()) {
 			return
 		}
-		if t.Elem().Kind() == reflect.Struct {
+		// String literals share immutable metadata values; the only
+		// Location in literal metadata is a placeholder's own position, so
+		// it is walked without the shared-pointer note.
+		if t.Elem().Kind() == reflect.Struct && t.Elem() != literalExtrasType {
 			key := ptrKey{v.Pointer(), t}
 			if first, ok := w.seen[key]; ok {
 				fmt.Fprintf(&w.b, "%s%s = %s\n", w.flush(), seg, first)

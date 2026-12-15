@@ -1620,8 +1620,7 @@ ERR E1001 1:10
 0 "" q=0 1:22-1:22
 === sqlite "SELECT @1"
 201 "SELECT" q=0 1:1-1:7
-86 "@" q=0 1:8-1:9
-11 "1" q=0 1:9-1:10
+15 "@1" q=0 1:8-1:10
 0 "" q=0 1:10-1:10
 === sqlite "SELECT @_x$y#z"
 201 "SELECT" q=0 1:1-1:7
@@ -1637,9 +1636,7 @@ ERR E1001 1:10
 0 "" q=0 1:12-1:12
 === sqlite "SELECT @x::int"
 201 "SELECT" q=0 1:1-1:7
-15 "@x" q=0 1:8-1:10
-71 "::" q=0 1:10-1:12
-14 "int" q=0 1:12-1:15
+15 "@x::int" q=0 1:8-1:15
 0 "" q=0 1:15-1:15
 === sqlite "SELECT @é, @@ü, @日本"
 201 "SELECT" q=0 1:1-1:7
@@ -1666,7 +1663,8 @@ ERR E1001 1:10
 15 "@n" q=0 1:8-1:10
 31 "x" q=39 1:10-1:13
 51 "," q=0 1:13-1:14
-15 "@ab" q=0 1:15-1:21
+15 "@X" q=0 1:15-1:17
+31 "ab" q=39 1:17-1:21
 51 "," q=0 1:21-1:22
 15 "@B" q=0 1:23-1:25
 31 "1" q=39 1:25-1:28
@@ -1703,31 +1701,38 @@ ERR E1001 1:10
 0 "" q=0 1:15-1:15
 === sqlite "SELECT @group by x"
 201 "SELECT" q=0 1:1-1:7
-15 "@group by" q=0 1:8-1:17
+15 "@group" q=0 1:8-1:14
+227 "by" q=0 1:15-1:17
 14 "x" q=0 1:18-1:19
 0 "" q=0 1:19-1:19
 === sqlite "SELECT @GROUP   BY x"
 201 "SELECT" q=0 1:1-1:7
-15 "@GROUP BY" q=0 1:8-1:19
+15 "@GROUP" q=0 1:8-1:14
+227 "BY" q=0 1:17-1:19
 14 "x" q=0 1:20-1:21
 0 "" q=0 1:21-1:21
 === sqlite "SELECT @group\nby x"
 201 "SELECT" q=0 1:1-1:7
-15 "@group by" q=0 1:8-2:3
+15 "@group" q=0 1:8-1:14
+227 "by" q=0 2:1-2:3
 14 "x" q=0 2:4-2:5
 0 "" q=0 2:5-2:5
 === sqlite "SELECT @order by, @left join, @right outer, @inner join, @cross join"
 201 "SELECT" q=0 1:1-1:7
-15 "@order by" q=0 1:8-1:17
+15 "@order" q=0 1:8-1:14
+227 "by" q=0 1:15-1:17
 51 "," q=0 1:17-1:18
-15 "@left join" q=0 1:19-1:29
+15 "@left" q=0 1:19-1:24
+204 "join" q=0 1:25-1:29
 51 "," q=0 1:29-1:30
 15 "@right" q=0 1:31-1:37
 208 "outer" q=0 1:38-1:43
 51 "," q=0 1:43-1:44
-15 "@inner join" q=0 1:45-1:56
+15 "@inner" q=0 1:45-1:51
+204 "join" q=0 1:52-1:56
 51 "," q=0 1:56-1:57
-15 "@cross join" q=0 1:58-1:69
+15 "@cross" q=0 1:58-1:64
+204 "join" q=0 1:65-1:69
 0 "" q=0 1:69-1:69
 === sqlite "SELECT @natural join, @full outer join, @grouping sets, @outer apply"
 201 "SELECT" q=0 1:1-1:7
@@ -1737,24 +1742,28 @@ ERR E1001 1:10
 15 "@full" q=0 1:23-1:28
 275 "outer join" q=0 1:29-1:39
 51 "," q=0 1:39-1:40
-15 "@grouping sets" q=0 1:41-1:55
+15 "@grouping" q=0 1:41-1:50
+394 "sets" q=0 1:51-1:55
 51 "," q=0 1:55-1:56
 15 "@outer" q=0 1:57-1:63
 14 "apply" q=0 1:64-1:69
 0 "" q=0 1:69-1:69
 === sqlite "SELECT @rıght join x"
 201 "SELECT" q=0 1:1-1:7
-15 "@rıght join" q=0 1:8-1:20
+15 "@rıght" q=0 1:8-1:15
+204 "join" q=0 1:16-1:20
 14 "x" q=0 1:21-1:22
 0 "" q=0 1:22-1:22
 === sqlite "SELECT @ınner join x"
 201 "SELECT" q=0 1:1-1:7
-15 "@ınner join" q=0 1:8-1:20
+15 "@ınner" q=0 1:8-1:15
+204 "join" q=0 1:16-1:20
 14 "x" q=0 1:21-1:22
 0 "" q=0 1:22-1:22
 === sqlite "SELECT @groupıng sets"
 201 "SELECT" q=0 1:1-1:7
-15 "@groupıng sets" q=0 1:8-1:23
+15 "@groupıng" q=0 1:8-1:18
+394 "sets" q=0 1:19-1:23
 0 "" q=0 1:23-1:23
 === sqlite "SELECT @@rıght join x"
 201 "SELECT" q=0 1:1-1:7

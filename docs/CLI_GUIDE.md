@@ -1039,7 +1039,13 @@ construct:
   as a bare `GROUP BY` key (a literal, or for SQL Server any expression
   without a column). ClickHouse rejects the first four itself. It resolves
   alias cycles its own way: it rejects some (`UNKNOWN_IDENTIFIER`) and runs
-  others, so `SELECT a AS b, b AS a` returns the columns swapped.
+  others, so `SELECT a AS b, b AS a` returns the columns swapped. Also
+  refused: an alias of a nondeterministic call (`rand()`,
+  `generateUUIDv4()`, ...) read elsewhere in the `SELECT`, which ClickHouse
+  computes once per row and each written-out copy would compute again, and
+  aliases whose references would expand past 10,000 expression nodes (each
+  alias of a chain such as `a1 + a1 AS a2` doubles it). Compute such an
+  alias in a subquery and read its column in the outer query.
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -1114,7 +1120,7 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake, BigQuery, Redshift |
 | `GROUP BY ROLLUP(a, b)` (the whole `GROUP BY`, no `ORDER BY`) to `GROUP BY a, b WITH ROLLUP` | MariaDB |
 | `GROUP BY (a, b)` (a row value key) to `GROUP BY a, b` | MySQL, MariaDB, SQLite, SQL Server, Snowflake, BigQuery, Redshift |
-| a ClickHouse select-list alias used elsewhere in the `SELECT` (`SELECT abs(x - 7) AS x ... WHERE x = 1`, `GROUP BY x`, `GROUP BY x + 1`, `HAVING cnt > 5`, `k * 2 AS m`) to the aliased expression: ClickHouse reads the alias, the other engines a column. A bare `ORDER BY` key is kept | every target |
+| a ClickHouse select-list alias used elsewhere in the `SELECT` (`SELECT abs(x - 7) AS x ... WHERE x = 1`, `GROUP BY x`, `GROUP BY x + 1`, `HAVING cnt > 5`, `k * 2 AS m`) to the aliased expression: ClickHouse reads the alias, the other engines a column. A bare `ORDER BY` or `DISTINCT ON` key is kept | every target |
 | `VALUES ROW(...)` to `VALUES (...)` | every target but MySQL |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |

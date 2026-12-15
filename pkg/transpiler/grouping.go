@@ -56,7 +56,12 @@ const (
 
 // groupingSupport is one target's row of the grouping support table.
 type groupingSupport struct {
-	withRollup, withCube, withTotals bool // trailing modifiers run as written
+	// withRollup, withCube, withTotals: the target runs the trailing
+	// modifier as written, so it is copied unchanged (MySQL, MariaDB and
+	// SQL Server run WITH ROLLUP, SQL Server WITH CUBE, ClickHouse all
+	// three; checked live, TestTranspileGroupByRollupCubeMatrix). A target
+	// without it gets the function form (rewriteWith) or a refusal.
+	withRollup, withCube, withTotals bool
 	// rewriteWith: WITH ROLLUP / WITH CUBE over a plain key list is written
 	// as ROLLUP(...) / CUBE(...).
 	rewriteWith bool

@@ -65,6 +65,7 @@ const (
 	aliasHavingHint   = "filter on the window function in an outer query"
 	aliasConstantHint = "a constant groups nothing; drop the key"
 	aliasCycleHint    = "write each alias's expression in full, over the source columns"
+	aliasSubqueryHint = "compute the alias in a subquery and read its column in the outer query"
 )
 
 // resolveClickHouseAliases writes the ClickHouse select-list alias
@@ -188,6 +189,12 @@ func aliasReferenced(s *ast.SelectStatement) bool {
 		}
 		walkExpr(reflect.ValueOf(&s.OrderBy[i].Expression).Elem(), probe)
 	}
+	for i := range s.DistinctOnColumns {
+		if _, ok := s.DistinctOnColumns[i].(*ast.Identifier); ok {
+			continue // a bare DISTINCT ON key stays, as in ORDER BY
+		}
+		walkExpr(reflect.ValueOf(&s.DistinctOnColumns[i]).Elem(), probe)
+	}
 	return found
 }
 
@@ -215,14 +222,20 @@ func hasAliasedColumn(s *ast.SelectStatement) bool {
 type chAliases struct {
 	s  *ast.SelectStatement
 	to keywords.SQLDialect
-	// byName holds the aliases that name one select-list expression; a name
-	// given to two is left alone (ClickHouse rejects it unless both are
-	// the same expression).
+	// byName holds the aliases that name one select-list expression (or
+	// the same expression twice); a name given to two different ones is
+	// left alone (ClickHouse rejects it, Code 179).
 	byName map[string]*ast.AliasedExpression
 	// templates holds each alias's expression with the references to other
 	// aliases expanded; expanded marks those that held one.
 	templates map[string]ast.Expression
 	expanded  map[string]bool
+	// sizes holds the node count of each template, volatile the templates
+	// with a nondeterministic call, and copied the nodes the SELECT's
+	// references have copied so far (clickhouse_alias_guard.go).
+	sizes    map[string]int
+	volatile map[string]bool
+	copied   int
 }
 
 func resolveSelectAliases(s *ast.SelectStatement, to keywords.SQLDialect) error {
@@ -230,19 +243,9 @@ func resolveSelectAliases(s *ast.SelectStatement, to keywords.SQLDialect) error 
 		return nil
 	}
 	r := &chAliases{s: s, to: to, byName: map[string]*ast.AliasedExpression{},
-		templates: map[string]ast.Expression{}, expanded: map[string]bool{}}
-	dup := map[string]bool{}
-	for _, c := range s.Columns {
-		if a, ok := c.(*ast.AliasedExpression); ok && a != nil && a.Alias != "" && a.Expr != nil {
-			if _, seen := r.byName[a.Alias]; seen {
-				dup[a.Alias] = true
-			}
-			r.byName[a.Alias] = a
-		}
-	}
-	for name := range dup {
-		delete(r.byName, name)
-	}
+		templates: map[string]ast.Expression{}, expanded: map[string]bool{},
+		sizes: map[string]int{}, volatile: map[string]bool{}}
+	r.collect()
 	if len(r.byName) == 0 {
 		return nil
 	}
@@ -266,6 +269,9 @@ func resolveSelectAliases(s *ast.SelectStatement, to keywords.SQLDialect) error 
 			}
 			if r.byName[c.Alias] == c {
 				if r.expanded[c.Alias] {
+					if err := r.spend(c.Alias, nil); err != nil {
+						return err
+					}
 					c.Expr = r.copyOf(c.Alias)
 				}
 				continue
@@ -276,6 +282,9 @@ func resolveSelectAliases(s *ast.SelectStatement, to keywords.SQLDialect) error 
 		case *ast.Identifier:
 			// A bare reference keeps its output name.
 			if name, ok := r.ref(c, ""); ok {
+				if err := r.allowed(name, c, clauseAny); err != nil {
+					return err
+				}
 				s.Columns[i] = &ast.AliasedExpression{Expr: r.copyOf(name), Alias: name}
 			}
 		default:
@@ -315,7 +324,7 @@ func resolveSelectAliases(s *ast.SelectStatement, to keywords.SQLDialect) error 
 			return err
 		}
 	}
-	return nil
+	return r.distinctOn(s.DistinctOnColumns)
 }
 
 // ref reports the alias an unqualified name refers to, outside the
@@ -351,6 +360,7 @@ func (r *chAliases) template(name string, stack []string) (ast.Expression, error
 	}
 	stack = append(stack, name)
 	changed := false
+	size := countNodes(c)
 	var walkErr error
 	walkExpr(reflect.ValueOf(&c).Elem(), func(slot reflect.Value, id *ast.Identifier) bool {
 		other, ok := r.ref(id, name)
@@ -358,10 +368,14 @@ func (r *chAliases) template(name string, stack []string) (ast.Expression, error
 			return false
 		}
 		t, err := r.template(other, stack)
+		if err == nil {
+			err = r.expandable(name, other, size, al)
+		}
 		if err != nil {
 			walkErr = err
 			return false
 		}
+		size += r.sizes[other] - 1
 		cp, ok := cloneExpression(t)
 		if !ok || !setSlot(slot, cp) {
 			return false
@@ -374,6 +388,8 @@ func (r *chAliases) template(name string, stack []string) (ast.Expression, error
 	}
 	r.templates[name] = c
 	r.expanded[name] = changed
+	r.sizes[name] = size
+	r.volatile[name] = hasVolatileCall(c)
 	return c, nil
 }
 
@@ -406,6 +422,9 @@ func (r *chAliases) replaceIn(v reflect.Value, self string, clause aliasClause) 
 
 // allowed returns the refusal of a reference to alias name in clause, or nil.
 func (r *chAliases) allowed(name string, id *ast.Identifier, clause aliasClause) error {
+	if err := r.spend(name, id); err != nil {
+		return err
+	}
 	agg, win, sub := exprKinds(r.templates[name])
 	switch clause {
 	case clauseGroupBy:

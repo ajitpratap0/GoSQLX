@@ -16,6 +16,8 @@ package transpiler
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -98,8 +100,26 @@ func TestClickHouseAliasReferences(t *testing.T) {
 			`SELECT x % 2 AS x, row_number() OVER (ORDER BY v) AS rn FROM t QUALIFY x % 2 = 1`},
 		{"a AS a names the column", `SELECT a AS a, count() FROM t WHERE a > 1 GROUP BY a`, ms,
 			`SELECT a AS a, COUNT(*) FROM t WHERE a > 1 GROUP BY a`},
+		// ClickHouse rejects one name for two different expressions (Code
+		// 179, MULTIPLE_EXPRESSIONS_FOR_ALIAS) and reads one name given twice
+		// to the same expression as that alias (live, ClickHouse 26.11).
 		{"a name given to two aliases is left alone", `SELECT a + 1 AS k, k + 1 AS k FROM t WHERE k > 1`, pg,
 			`SELECT a + 1 AS k, k + 1 AS k FROM t WHERE k > 1`},
+		{"a name given twice to the same expression", `SELECT n + 1 AS x, n + 1 AS x FROM t WHERE x > 1`, pg,
+			`SELECT n + 1 AS x, n + 1 AS x FROM t WHERE n + 1 > 1`},
+		// PostgreSQL reads a bare DISTINCT ON key as the output column, as in
+		// ORDER BY, and a name inside an expression as the input column
+		// (live, PostgreSQL 17).
+		{"distinct on expression", `SELECT DISTINCT ON (x + 0) abs(n) AS x, n FROM t ORDER BY x + 0, n`, pg,
+			`SELECT DISTINCT ON (abs(n) + 0) abs(n) AS x, n FROM t ORDER BY abs(n) + 0, n`},
+		{"distinct on bare key kept", `SELECT DISTINCT ON (x) abs(n) AS x, n FROM t ORDER BY x, n`, pg,
+			`SELECT DISTINCT ON (x) abs(n) AS x, n FROM t ORDER BY x, n`},
+		{"distinct on column key", `SELECT DISTINCT ON (n, x * 2) abs(n) AS x, n FROM t ORDER BY n`, pg,
+			`SELECT DISTINCT ON (n, abs(n) * 2) abs(n) AS x, n FROM t ORDER BY n`},
+		// A nondeterministic call is evaluated once per row in ClickHouse
+		// however often its alias is read; a bare ORDER BY key copies no call.
+		{"nondeterministic alias read only as an ORDER BY key", `SELECT rand() AS r, a FROM t ORDER BY r`, pg,
+			`SELECT rand() AS r, a FROM t ORDER BY r`},
 
 		// Not references to the alias.
 		{"qualified name is the column", `SELECT x % 2 AS x FROM t WHERE t.x = 1`, pg,
@@ -153,6 +173,15 @@ func TestClickHouseAliasReferencesRefused(t *testing.T) {
 		{`SELECT now() AS x, count() FROM t GROUP BY x`, ms, `ClickHouse alias x of a constant as a GROUP BY key`},
 		{`SELECT x + 1 AS y, y * 2 AS x FROM t`, pg, `ClickHouse aliases that refer to each other (x, y)`},
 		{`SELECT a AS b, b AS a FROM t`, my, `ClickHouse aliases that refer to each other (a, b)`},
+		// ClickHouse computes rand() AS r once per row, so WHERE r < 5 and
+		// r + 0 read the value the row shows (live, ClickHouse 26.11); each
+		// copy of the call would draw a new one.
+		{`SELECT rand() % 10 AS r, r + 0 AS s FROM t WHERE r < 5`, pg, `ClickHouse alias r of a nondeterministic function read elsewhere in the SELECT`},
+		{`SELECT generateUUIDv4() AS u, count() FROM t GROUP BY u`, ms, `ClickHouse alias u of a nondeterministic function read elsewhere in the SELECT`},
+		{`SELECT a, randCanonical() AS r FROM t WHERE r > 0.5`, my, `ClickHouse alias r of a nondeterministic function read elsewhere in the SELECT`},
+		{`SELECT a + 1 AS k, now() + rand() AS r, k + r AS s FROM t`, pg, `ClickHouse alias r of a nondeterministic function read elsewhere in the SELECT`},
+		{`SELECT rand() AS r, r FROM t`, pg, `ClickHouse alias r of a nondeterministic function read elsewhere in the SELECT`},
+		{`SELECT DISTINCT ON (r + 1) rand() AS r FROM t`, pg, `ClickHouse alias r of a nondeterministic function read elsewhere in the SELECT`},
 	}
 	for _, tc := range cases {
 		got, err := Transpile(tc.sql, ch, tc.to)
@@ -197,6 +226,8 @@ func TestClickHouseAliasReferencedProbe(t *testing.T) {
 		{`SELECT a AS x, count() AS c FROM t GROUP BY a HAVING c > 1`, true},
 		{`SELECT a AS x, row_number() OVER (PARTITION BY x) FROM t`, true},
 		{`SELECT a + 1 AS x FROM t ORDER BY x + 1`, true},
+		{`SELECT DISTINCT ON (x) a + 1 AS x FROM t`, false},
+		{`SELECT DISTINCT ON (x + 1) a + 1 AS x FROM t`, true},
 	}
 	for _, tc := range cases {
 		tree, err := parser.ParseWithDialect(tc.sql, ch)
@@ -239,5 +270,89 @@ func TestClickHouseAliasNestedSelects(t *testing.T) {
 	stmt := tree.Statements[0]
 	if n := testing.AllocsPerRun(20, func() { _ = resolveClickHouseAliases(stmt, pg) }); n != 0 {
 		t.Errorf("resolveClickHouseAliases without aliases: %v allocs, want 0", n)
+	}
+}
+
+// TestClickHouseAliasExpansionBounded pins the bound on alias expansion: each
+// alias in a chain that reads the previous one twice doubles the expression,
+// so a chain of a few dozen aliases would expand to billions of nodes. Past
+// maxAliasNodes the SELECT is refused before the copy is made.
+func TestClickHouseAliasExpansionBounded(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("SELECT a AS a0")
+	const depth = 40
+	for i := 1; i <= depth; i++ {
+		fmt.Fprintf(&b, ", a%d + a%d AS a%d", i-1, i-1, i)
+	}
+	fmt.Fprintf(&b, " FROM t WHERE a%d > 0", depth)
+	got, err := Transpile(b.String(), ch, pg)
+	var uc *UnsupportedConstructError
+	if !errors.As(err, &uc) {
+		t.Fatalf("got %q, %v; want a refusal", got, err)
+	}
+	if !strings.Contains(uc.Construct, "expands to more than") || uc.Pos.Line == 0 || uc.Hint == "" {
+		t.Errorf("got construct %q (pos %v, hint %q)", uc.Construct, uc.Pos, uc.Hint)
+	}
+	// A short chain still expands.
+	got, err = Transpile(`SELECT a AS a0, a0 + a0 AS a1, a1 + a1 AS a2 FROM t WHERE a2 > 0`, ch, pg)
+	if want := `SELECT a AS a0, a + a AS a1, a + a + (a + a) AS a2 FROM t WHERE a + a + (a + a) > 0`; err != nil || got != want {
+		t.Errorf("got %q, %v; want %q", got, err, want)
+	}
+}
+
+// TestClickHouseAliasCopyBudget pins the bound on the nodes the references
+// of one SELECT copy: each reference to a large alias copies it, so many
+// references are refused like one oversized alias, both for references
+// (WHERE) and for the expanded select-list expressions of other aliases.
+func TestClickHouseAliasCopyBudget(t *testing.T) {
+	big := "a" + strings.Repeat(" + a", 1500) // about 3,000 nodes
+	cases := []string{
+		"SELECT " + big + " AS k FROM t WHERE k > 1 AND k < 9 AND k <> 5 AND k <> 6",
+		"SELECT " + big + " AS k, k + 1 AS m, k + 2 AS n, k + 3 AS o, k + 4 AS p FROM t",
+	}
+	for _, sql := range cases {
+		got, err := Transpile(sql, ch, pg)
+		var uc *UnsupportedConstructError
+		if !errors.As(err, &uc) || !strings.Contains(uc.Construct, "expands to more than") || uc.Pos.Line == 0 {
+			t.Errorf("%.60s...: got %.60q, %v; want a size refusal", sql, got, err)
+		}
+	}
+}
+
+// TestCloneValueUnsafeFields pins what the expression copy refuses to share:
+// a reference in an unexported field, a function or a channel. A map is
+// copied.
+func TestCloneValueUnsafeFields(t *testing.T) {
+	type inner struct{ N int }
+	type node struct {
+		M      map[string]*inner
+		F      func()
+		hidden *inner
+		plain  int
+	}
+	src := &node{M: map[string]*inner{"a": {N: 1}}, plain: 2}
+	c, ok := cloneValue(reflect.ValueOf(src), map[uintptr]reflect.Value{})
+	if !ok {
+		t.Fatal("a node without unsafe fields was refused")
+	}
+	cp, _ := c.Interface().(*node)
+	if cp == nil || cp.M["a"] == src.M["a"] || cp.M["a"].N != 1 || cp.plain != 2 {
+		t.Fatalf("map not copied deeply: %+v", cp)
+	}
+	for _, n := range []*node{{hidden: &inner{}}, {F: func() {}}} {
+		if _, ok := cloneValue(reflect.ValueOf(n), map[uintptr]reflect.Value{}); ok {
+			t.Errorf("%+v: copy reported safe", n)
+		}
+	}
+	type withChan struct{ C chan int }
+	if _, ok := cloneValue(reflect.ValueOf(withChan{C: make(chan int)}), map[uintptr]reflect.Value{}); ok {
+		t.Error("channel: copy reported safe")
+	}
+	type withArray struct{ a [1]int }
+	if _, ok := cloneValue(reflect.ValueOf(withArray{}), map[uintptr]reflect.Value{}); ok {
+		t.Error("unexported array: copy reported safe")
+	}
+	if _, ok := cloneExpression(nil); ok {
+		t.Error("nil expression: copy reported")
 	}
 }

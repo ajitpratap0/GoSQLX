@@ -476,6 +476,14 @@ func (b *BinaryExpression) writeSQL(buf *bytes.Buffer) {
 	// disambiguate `IS NOT NULL`, so honour it here to avoid dropping NOT.
 	if strings.EqualFold(op, "IS NULL") {
 		writeBinaryOperand(buf, b, b.Left, false)
+		if b.PostfixNull {
+			if b.Not {
+				buf.WriteString(" NOTNULL")
+			} else {
+				buf.WriteString(" ISNULL")
+			}
+			return
+		}
 		if b.Not {
 			buf.WriteString(" IS NOT NULL")
 		} else {
@@ -486,7 +494,12 @@ func (b *BinaryExpression) writeSQL(buf *bytes.Buffer) {
 
 	// Handle special operators like LIKE, ILIKE, SIMILAR TO
 	if b.Not {
-		if canon, ok := notQualifiedOperator(op); ok {
+		canon, ok := notQualifiedOperator(op)
+		if !ok && b.NotInline {
+			// Snowflake x NOT LIKE ANY (...), as written.
+			canon, ok = strings.ToUpper(op), true
+		}
+		if ok {
 			writeBinaryOperand(buf, b, b.Left, false)
 			buf.WriteString(" NOT ")
 			buf.WriteString(canon)
@@ -510,6 +523,8 @@ func (b *BinaryExpression) writeSQL(buf *bytes.Buffer) {
 	if b.PipesOr && b.CustomOp == nil && strings.EqualFold(op, "OR") {
 		// Keep the source spelling of a MySQL / MariaDB || OR (#781).
 		buf.WriteString("||")
+	} else if b.AmpAnd && b.CustomOp == nil && strings.EqualFold(op, "AND") {
+		buf.WriteString("&&")
 	} else {
 		writeOp()
 	}
@@ -635,7 +650,15 @@ func (a *AliasedExpression) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	writeExpr(buf, a.Expr)
-	buf.WriteString(" AS ")
+	if a.AliasBare {
+		buf.WriteByte(' ')
+	} else {
+		buf.WriteString(" AS ")
+	}
+	if a.AliasLiteral != nil {
+		a.AliasLiteral.writeSQL(buf)
+		return
+	}
 	writeNameQ(buf, a.Alias, a.AliasQuote)
 }
 
@@ -655,6 +678,18 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 	if c == nil {
 		return
 	}
+	if c.DoubleColon && !c.Try && !c.Safe && !c.TypeAsString {
+		if castOperandNeedsParens(c.Expr) {
+			buf.WriteByte('(')
+			writeExpr(buf, c.Expr)
+			buf.WriteByte(')')
+		} else {
+			writeExpr(buf, c.Expr)
+		}
+		buf.WriteString("::")
+		writeDataType(buf, c.Type)
+		return
+	}
 	if c.Try {
 		buf.WriteString("TRY_CAST(")
 	} else if c.Safe {
@@ -671,6 +706,19 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 		writeDataType(buf, c.Type)
 	}
 	buf.WriteByte(')')
+}
+
+// castOperandNeedsParens reports whether e binds less tightly than a postfix
+// "::" cast and must be parenthesized in front of it. The parser keeps the
+// source parentheses of such operands, so this only matters for built trees.
+func castOperandNeedsParens(e Expression) bool {
+	switch e.(type) {
+	case *BinaryExpression, *UnaryExpression, *BetweenExpression, *InExpression,
+		*AnyExpression, *AllExpression, *ExistsExpression, *AliasedExpression,
+		*IntervalExpression:
+		return true
+	}
+	return false
 }
 
 // SQL returns the SQL representation of this CASE expression including all
@@ -1010,8 +1058,16 @@ func (n *NamedArgument) writeSQL(buf *bytes.Buffer) {
 	if n == nil {
 		return
 	}
-	writeSafeIdentifier(buf, n.Name)
-	buf.WriteString(" => ")
+	if n.Bare && n.Name != "" {
+		buf.WriteString(n.Name)
+	} else {
+		writeSafeIdentifier(buf, n.Name)
+	}
+	if n.ColonEquals {
+		buf.WriteString(" := ")
+	} else {
+		buf.WriteString(" => ")
+	}
 	writeExpr(buf, n.Value)
 }
 
@@ -1360,7 +1416,15 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 
-	if s.With != nil {
+	x := s.extrasRO()
+	withFirst := x.WithBeforeParens && s.With != nil
+	if withFirst {
+		// WITH c AS (...) (SELECT ...)
+		s.With.writeSQL(buf)
+		buf.WriteByte(' ')
+	}
+	writeRepeated(buf, '(', x.OuterParens+x.Parens)
+	if s.With != nil && !withFirst {
 		s.With.writeSQL(buf)
 		buf.WriteByte(' ')
 	}
@@ -1372,9 +1436,9 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		writeExprList(buf, s.DistinctOnColumns)
 		buf.WriteString(") ")
 	} else if s.Distinct {
-		buf.WriteString("DISTINCT ")
+		buf.WriteString(DistinctKeyword(s))
+		buf.WriteByte(' ')
 	}
-	x := s.extrasRO()
 	writeSelectModifiers(buf, x.SelectModifiers)
 	writeTop(buf, s.Top)
 
@@ -1386,6 +1450,7 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 
 	if len(s.From) > 0 {
 		buf.WriteString(" FROM ")
+		writeOpenParens(buf, s.Joins)
 		writeTableRefList(buf, s.From)
 	}
 
@@ -1444,13 +1509,18 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 
 	// MariaDB hierarchical query clauses (10.2+): START WITH ... CONNECT BY ...
 	// These must appear after HAVING and before ORDER BY per MariaDB grammar.
-	if s.StartWith != nil {
+	startAfter := s.ConnectBy != nil && s.ConnectBy.StartWithAfter
+	if s.StartWith != nil && !startAfter {
 		buf.WriteString(" START WITH ")
 		writeExpr(buf, s.StartWith)
 	}
 	if s.ConnectBy != nil {
 		buf.WriteByte(' ')
 		buf.WriteString(s.ConnectBy.ToSQL())
+	}
+	if s.StartWith != nil && startAfter {
+		buf.WriteString(" START WITH ")
+		writeExpr(buf, s.StartWith)
 	}
 
 	if len(s.Windows) > 0 {
@@ -1465,6 +1535,9 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 			buf.WriteByte(')')
 		}
 	}
+
+	// (SELECT ...) ORDER BY x: the clauses below follow the parentheses.
+	writeRepeated(buf, ')', x.Parens)
 
 	if len(s.OrderBy) > 0 {
 		if s.extrasRO().OrderSiblings {
@@ -1499,6 +1572,7 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 
 	writeQueryHints(buf, x.QueryHints)
 	writeFormat(buf, x.OutputFormat)
+	writeRepeated(buf, ')', x.OuterParens)
 }
 
 // SQL returns the full SQL string for this INSERT statement, including the
@@ -1549,7 +1623,7 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 			writeExpr(buf, i.Values[0][idx])
 		}
 	} else {
-		if len(i.Columns) > 0 {
+		if len(i.Columns) > 0 || i.EmptyColumnList {
 			buf.WriteString(" (")
 			writeColumnRefList(buf, i.Columns)
 			buf.WriteByte(')')
@@ -1667,7 +1741,7 @@ func (d *DeleteStatement) writeSQL(buf *bytes.Buffer) {
 	buf.WriteString("DELETE ")
 	writeDMLModifiers(buf, x.Modifiers)
 	writeDMLTop(buf, x.Top)
-	if len(d.From) == 0 {
+	if len(d.From) == 0 && !d.NoFrom {
 		buf.WriteString("FROM ")
 	}
 	x.writeDMLTargets(buf, d.TableName, d.TableNameQuote, d.Alias, d.AliasQuote)
@@ -1725,15 +1799,10 @@ func (c *CreateTableStatement) SQL() string {
 	if c.HasColumnList() {
 		sb.WriteString(" (")
 		parts := make([]string, 0, len(c.Columns)+len(c.PeriodDefinitions)+len(c.Constraints))
-		for _, col := range c.Columns {
-			parts = append(parts, columnDefSQL(&col))
-		}
-		for _, pd := range c.PeriodDefinitions {
-			parts = append(parts, pd.SQL())
-		}
-		for _, con := range c.Constraints {
-			parts = append(parts, tableConstraintSQL(&con))
-		}
+		CreateTableElements(c,
+			func(i int) { parts = append(parts, columnDefSQL(&c.Columns[i])) },
+			func(i int) { parts = append(parts, c.PeriodDefinitions[i].SQL()) },
+			func(i int) { parts = append(parts, tableConstraintSQL(&c.Constraints[i])) })
 		sb.WriteString(strings.Join(parts, ", "))
 		sb.WriteString(")")
 	}
@@ -1848,6 +1917,34 @@ func (s *SetOperation) writeSQL(buf *bytes.Buffer) {
 	if s == nil {
 		return
 	}
+	if s.Parens > 0 || s.OuterParens > 0 {
+		// (A UNION B) ORDER BY x, as written.
+		if with, body := HoistParensWith(s); with != nil {
+			with.writeSQL(buf)
+			buf.WriteByte(' ')
+			s = body
+		}
+		writeRepeated(buf, '(', s.OuterParens+s.Parens)
+		s.writeChain(buf)
+		writeRepeated(buf, ')', s.Parens)
+		writeQueryTail(buf, s.Tail)
+		writeRepeated(buf, ')', s.OuterParens)
+		return
+	}
+	s.writeChain(buf)
+	writeQueryTail(buf, s.Tail)
+}
+
+// writeRepeated writes c n times.
+func writeRepeated[N int | int32](buf *bytes.Buffer, c byte, n N) {
+	for ; n > 0; n-- {
+		buf.WriteByte(c)
+	}
+}
+
+// writeChain writes the operation without its Tail and without the
+// parentheses recorded in Parens and OuterParens.
+func (s *SetOperation) writeChain(buf *bytes.Buffer) {
 	if with, body := HoistLeadingWith(s, ""); with != nil {
 		with.writeSQL(buf)
 		buf.WriteByte(' ')
@@ -1857,16 +1954,17 @@ func (s *SetOperation) writeSQL(buf *bytes.Buffer) {
 	s.writeBody(buf)
 }
 
-// writeBody writes the operation without looking for a WITH clause to hoist;
-// a left operand that is a set operation is a link of the same chain, not a
-// new one, unless it is parenthesized.
+// writeBody writes the operation without its Tail and without looking for
+// a WITH clause to hoist; a left operand that is a set operation is a link
+// of the same chain, not a new one, unless it is parenthesized.
 func (s *SetOperation) writeBody(buf *bytes.Buffer) {
 	if SetOperandNeedsParens(s, false, "") {
 		buf.WriteByte('(')
 		writeStmt(buf, s.Left)
 		buf.WriteByte(')')
-	} else if left, ok := s.Left.(*SetOperation); ok && left != nil {
+	} else if left, ok := s.Left.(*SetOperation); ok && left != nil && left.Parens == 0 && left.OuterParens == 0 {
 		left.writeBody(buf)
+		writeQueryTail(buf, left.Tail)
 	} else {
 		writeStmt(buf, s.Left)
 	}
@@ -1881,7 +1979,6 @@ func (s *SetOperation) writeBody(buf *bytes.Buffer) {
 	} else {
 		writeStmt(buf, s.Right)
 	}
-	writeQueryTail(buf, s.Tail)
 }
 
 // SQL returns the SQL representation of this VALUES clause as
@@ -1971,12 +2068,18 @@ func (m *MergeStatement) SQL() string {
 	sb.WriteString(tableRefSQL(&m.TargetTable))
 	if m.TargetAlias != "" {
 		sb.WriteString(" ")
+		if m.TargetAliasAS {
+			sb.WriteString("AS ")
+		}
 		writeTableAliasQ(sb, m.TargetAlias, m.TargetAliasQuote)
 	}
 	sb.WriteString(" USING ")
 	sb.WriteString(tableRefSQL(&m.SourceTable))
 	if m.SourceAlias != "" {
 		sb.WriteString(" ")
+		if m.SourceAliasAS {
+			sb.WriteString("AS ")
+		}
 		writeTableAliasQ(sb, m.SourceAlias, m.SourceAliasQuote)
 		// The alias moved off SourceTable, so its column list renders here.
 		sb.WriteString(TableColumnAliasesSQL(&m.SourceTable))
@@ -2348,10 +2451,14 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		buf.WriteByte('(')
 		t.SetSubquery.writeSQL(buf)
 		buf.WriteByte(')')
-	} else if t.modifiersRO().Values != nil {
-		buf.WriteByte('(')
-		t.modifiersRO().Values.writeSQL(buf)
-		buf.WriteByte(')')
+	} else if m := t.modifiersRO(); m.Values != nil {
+		if m.ValuesBare {
+			m.Values.writeSQL(buf)
+		} else {
+			buf.WriteByte('(')
+			m.Values.writeSQL(buf)
+			buf.WriteByte(')')
+		}
 	} else {
 		if t.Only {
 			buf.WriteString("ONLY ")
@@ -2362,7 +2469,7 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	writeTableRefPreAlias(buf, t, identityKeyword)
 	if t.Alias != "" && !tableAliasFollowsClause(t) {
 		buf.WriteByte(' ')
-		if TableAliasNeedsAS(t.Alias, t.AliasQuote) {
+		if t.AliasAS || TableAliasNeedsAS(t.Alias, t.AliasQuote) {
 			buf.WriteString("AS ")
 		}
 		writeTableAliasQ(buf, t.Alias, t.AliasQuote)
@@ -2373,7 +2480,7 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	}
 	writeTableRefPostAlias(buf, t, identityKeyword)
 	// Parser order: table hints, then PIVOT/UNPIVOT, then its AS alias (#604).
-	writeTableHints(buf, t.TableHints)
+	writeTableHints(buf, t.TableHints, t.modifiersRO().HintsNoWith)
 	writePivotClause(buf, t.Pivot)
 	writeUnpivotClause(buf, t.Unpivot)
 	if t.MatchRecognize != nil {
@@ -2409,6 +2516,7 @@ func writeTableRefList(buf *bytes.Buffer, refs []TableReference) {
 }
 
 func writeJoin(buf *bytes.Buffer, j *JoinClause) {
+	defer writeCloseParens(buf, j)
 	if j.Comma {
 		buf.WriteString(", ")
 		writeTableRef(buf, &j.Right)
@@ -2653,13 +2761,21 @@ func referenceSQL(r *ReferenceDefinition) string {
 		sb.WriteString(" MATCH ")
 		sb.WriteString(m)
 	}
+	update := func() {
+		if a := ReferentialActionText(r.OnUpdate); a != "" {
+			sb.WriteString(" ON UPDATE ")
+			sb.WriteString(a)
+		}
+	}
+	if r.UpdateFirst {
+		update()
+	}
 	if a := ReferentialActionText(r.OnDelete); a != "" {
 		sb.WriteString(" ON DELETE ")
 		sb.WriteString(a)
 	}
-	if a := ReferentialActionText(r.OnUpdate); a != "" {
-		sb.WriteString(" ON UPDATE ")
-		sb.WriteString(a)
+	if !r.UpdateFirst {
+		update()
 	}
 	return sb.String()
 }

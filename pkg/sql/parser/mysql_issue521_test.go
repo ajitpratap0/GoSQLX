@@ -249,6 +249,11 @@ func TestIssue521_ParenthesizedJoinEquivalentToFlat(t *testing.T) {
 				if err != nil {
 					t.Fatalf("parse flat %q: %v", pr.flat, err)
 				}
+				// The trees differ only in the recorded parentheses, which
+				// SQL() writes back.
+				for _, s := range pt.Statements {
+					ast.ClearSourceSpellings(s)
+				}
 				if got, want := pt.SQL(), ft.SQL(); got != want {
 					t.Errorf("SQL() mismatch\n paren: %s\n  flat: %s", got, want)
 				}
@@ -256,10 +261,13 @@ func TestIssue521_ParenthesizedJoinEquivalentToFlat(t *testing.T) {
 		}
 	}
 
-	t.Run("issue FROM renders flat", func(t *testing.T) {
+	t.Run("issue FROM renders flat without its parentheses", func(t *testing.T) {
 		tree, err := gosqlx.ParseWithDialect(issue521RoundTrip, keywords.DialectMySQL)
 		if err != nil {
 			t.Fatalf("parse: %v", err)
+		}
+		for _, s := range tree.Statements {
+			ast.ClearSourceSpellings(s)
 		}
 		got := tree.SQL()
 		if !strings.Contains(got, issue521FlatFrom) {
@@ -277,8 +285,8 @@ func TestIssue521_RoundTrip(t *testing.T) {
 	if !strings.Contains(s1, "sakila.city.city AS city") {
 		t.Errorf("SQL() lost the three-part column: %s", s1)
 	}
-	if strings.Contains(s1, "((") {
-		t.Errorf("SQL() should render the join group flat, got: %s", s1)
+	if !strings.Contains(s1, "FROM (((sakila.customer cu") {
+		t.Errorf("SQL() should keep the join group's parentheses, got: %s", s1)
 	}
 	tree2, err := gosqlx.ParseWithDialect(s1, keywords.DialectMySQL)
 	if err != nil {

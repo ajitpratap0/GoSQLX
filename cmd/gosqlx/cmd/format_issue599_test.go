@@ -103,7 +103,7 @@ func TestFormatSQL_Issue599(t *testing.T) {
 		contains  bool
 		blockedOn string
 	}{
-		{name: "cast and double colon", in: "SELECT CAST(a AS INT), b::text FROM t", want: "SELECT CAST(a AS INT), CAST(b AS text) FROM t"},
+		{name: "cast and double colon", in: "SELECT CAST(a AS INT), b::text FROM t", want: "SELECT CAST(a AS INT), b::text FROM t"},
 		{name: "extract", in: "SELECT EXTRACT(YEAR FROM d) FROM t", want: "SELECT EXTRACT(YEAR FROM d) FROM t"},
 		{name: "interval", in: "SELECT d + INTERVAL '1 day' FROM t", want: "SELECT d + INTERVAL '1 day' FROM t"},
 		{name: "interval frame bound", in: "SELECT SUM(x) OVER (ORDER BY d RANGE BETWEEN INTERVAL '1 day' PRECEDING AND CURRENT ROW) FROM t", want: "SELECT SUM(x) OVER (ORDER BY d RANGE BETWEEN INTERVAL '1 day' PRECEDING AND CURRENT ROW) FROM t"},

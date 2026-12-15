@@ -35,7 +35,8 @@ func TestSetOpWithHoist(t *testing.T) {
 		in      string
 		render  string // target dialect
 		want    string
-		reparse bool // the output parses back with the target dialect to the same text
+		wantSQL string // tree.SQL() when it differs from want: SQL() keeps source spellings
+		reparse bool   // the output parses back with the target dialect to the same text
 	}{
 		{
 			name:  "equal precedence tree written for standard precedence",
@@ -75,8 +76,9 @@ func TestSetOpWithHoist(t *testing.T) {
 		{
 			name:  "WITH before a parenthesized query without set operation",
 			parse: keywords.DialectPostgreSQL, render: "postgresql",
-			in:   with + "(SELECT a FROM c)",
-			want: with + "SELECT a FROM c",
+			in:      with + "(SELECT a FROM c)",
+			want:    with + "SELECT a FROM c",
+			wantSQL: with + "(SELECT a FROM c)",
 		},
 		{
 			name:  "WITH inside the parentheses stays inside",
@@ -107,8 +109,12 @@ func TestSetOpWithHoist(t *testing.T) {
 			}
 			if tc.render == "postgresql" {
 				// SQL() writes with standard precedence.
-				if got := tree.SQL(); got != tc.want {
-					t.Errorf("tree.SQL(%q)\n got: %s\nwant: %s", tc.in, got, tc.want)
+				want := tc.want
+				if tc.wantSQL != "" {
+					want = tc.wantSQL
+				}
+				if got := tree.SQL(); got != want {
+					t.Errorf("tree.SQL(%q)\n got: %s\nwant: %s", tc.in, got, want)
 				}
 			}
 			if !tc.reparse {

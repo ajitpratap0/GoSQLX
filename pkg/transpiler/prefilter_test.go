@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -54,6 +55,11 @@ func checkPrefilterEquivalent(t *testing.T, sql string, from, to keywords.SQLDia
 	}
 }
 
+// prefilterRaceStride is the realworld chunk stride of
+// TestPrefilterEquivalence under the race detector, which keeps the package
+// within its 120s race limit.
+const prefilterRaceStride = 4
+
 func TestPrefilterEquivalence(t *testing.T) {
 	dialects := prefilterDialects()
 	if testing.Short() {
@@ -91,7 +97,12 @@ func TestPrefilterEquivalence(t *testing.T) {
 		}
 	})
 	files := 0
-	var statements []string
+	// fileChunk is a corpus chunk and its index within its file.
+	type fileChunk struct {
+		sql string
+		k   int
+	}
+	var statements []fileChunk
 	err := filepath.WalkDir("../../testdata/realworld", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -110,9 +121,11 @@ func TestPrefilterEquivalence(t *testing.T) {
 		if testing.Short() && len(chunks) > 2 {
 			chunks = chunks[:2]
 		}
+		k := 0
 		for _, sql := range chunks {
 			if strings.TrimSpace(sql) != "" {
-				statements = append(statements, sql)
+				statements = append(statements, fileChunk{sql, k})
+				k++
 			}
 		}
 		return nil
@@ -126,9 +139,15 @@ func TestPrefilterEquivalence(t *testing.T) {
 	// The corpus × dialect² sweep dominates this package's race-test time, so
 	// each ordered dialect pair runs as its own parallel subtest; coverage is
 	// unchanged.
-	forEachDialectPair(t, "realworld", dialects, func(t *testing.T, _, _ int, from, to keywords.SQLDialect) {
-		for _, sql := range statements {
-			checkPrefilterEquivalent(t, sql, from, to)
+	// Under -race each pair checks each file's first chunk and every
+	// prefilterRaceStride-th other one, offset by pair so the pairs together
+	// cover every chunk (see internal/racedetect).
+	forEachDialectPair(t, "realworld", dialects, func(t *testing.T, fi, ti int, from, to keywords.SQLDialect) {
+		off := fi*len(dialects) + ti
+		for _, c := range statements {
+			if c.k == 0 || racedetect.Keep(c.k+off, prefilterRaceStride) {
+				checkPrefilterEquivalent(t, c.sql, from, to)
+			}
 		}
 	})
 }

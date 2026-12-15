@@ -235,7 +235,7 @@ func (s *CreateRoutineStatement) SQL() string {
 		buf.WriteString(" EXTERNAL NAME ")
 		buf.WriteString(s.External)
 	} else {
-		writeTSQLBody(buf, s.Body)
+		writeTSQLBody(buf, s.Body, nil)
 	}
 	return buf.String()
 }

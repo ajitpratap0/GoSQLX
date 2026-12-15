@@ -19,6 +19,7 @@ package parser
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -70,6 +71,10 @@ func (p *Parser) parseSetOperationChain(left ast.Statement, leftParens bool) (as
 		if err != nil {
 			return nil, err
 		}
+	} else if leftParens {
+		// The parentheses enclose the whole query, as in "(A UNION B) ORDER
+		// BY x" or "(SELECT a FROM t) ORDER BY a".
+		p.recordQueryParens(left, 1)
 	}
 	if lastParen && p.isQueryTailStart() {
 		if err := p.attachParenthesizedQueryTail(stmt); err != nil {
@@ -77,6 +82,34 @@ func (p *Parser) parseSetOperationChain(left ast.Statement, leftParens bool) (as
 		}
 	}
 	return stmt, nil
+}
+
+// recordQueryParens records that n pairs of parentheses enclose the whole
+// query q, so that renderers write them back: Parens when nothing follows
+// the query's body yet (a clause parsed after them goes outside), otherwise
+// OuterParens. Other statements and the legacy tree shapes
+// (WithLegacyExpressionShapes) record nothing.
+func (p *Parser) recordQueryParens(q ast.Statement, n int) {
+	if n <= 0 || p.legacyShapes {
+		return
+	}
+	// n counts "(" tokens the recursion depth limit already bounds, far
+	// below the int32 the counters hold.
+	m := int32(min(n, math.MaxInt32))
+	switch q := q.(type) {
+	case *ast.SetOperation:
+		if q.Tail != nil || q.OuterParens > 0 {
+			q.OuterParens += m
+		} else {
+			q.Parens += m
+		}
+	case *ast.SelectStatement:
+		if q.HasClausesAfterWindow() || q.Extras != nil && q.Extras.OuterParens > 0 {
+			q.EnsureExtras().OuterParens += m
+		} else {
+			q.EnsureExtras().Parens += m
+		}
+	}
 }
 
 // setOperatorPrecedence returns the precedence of the set operator at the
@@ -273,11 +306,15 @@ func (p *Parser) isQueryTailStart() bool {
 // written after a parenthesized query, as in "(SELECT 1) ORDER BY 1" or
 // "SELECT a FROM t UNION (SELECT a FROM u) ORDER BY a".
 //
-// The AST has no query-level node for these clauses. For a set operation the
-// parser already stores a trailing ORDER BY / LIMIT on its last SELECT
-// operand (A UNION B ORDER BY x), so the clauses are merged into that operand
-// and its parentheses dropped, which gives the same tree as the unparenthesized
-// form. That is only meaning-preserving when the operand is a plain SELECT
+// When the last operand of a set operation or the whole operation was
+// parenthesized, as in "(A) UNION (B) ORDER BY x" or "(A UNION B) ORDER BY
+// x", the clauses become the operation's tail (SetOperation.Tail), so
+// formatting writes the parentheses back. Otherwise
+// they are merged into the last SELECT, which is where the parser stores a
+// trailing ORDER BY / LIMIT of an unparenthesized operation (A UNION B ORDER
+// BY x); a single parenthesized SELECT takes them itself, which gives the
+// same tree as the unparenthesized form. That is only meaning-preserving when
+// the operand is a plain SELECT
 // without its own ORDER BY / LIMIT / OFFSET / FETCH / FOR clause (and, for a
 // right operand, without WITH); anything else returns E4001.
 func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
@@ -305,8 +342,25 @@ func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 			target = right
 		}
 	}
-	if target == nil || target.OrderBy != nil || target.HasLimit() ||
-		target.HasOffset() || (target.Extras != nil && target.Extras.LimitBy != nil) || target.Fetch != nil || target.For != nil {
+	if op, ok := stmt.(*ast.SetOperation); ok && op.Tail != nil {
+		// "((A) UNION (B) ORDER BY x) LIMIT n": the operation already has a
+		// tail inside the parentheses; a second one has no node to go to.
+		return goerrors.UnsupportedFeatureError(
+			"ORDER BY/LIMIT/OFFSET/FETCH after a parenthesized query that has its own ORDER BY/LIMIT/OFFSET/FETCH",
+			p.currentLocation(),
+			"",
+		)
+	}
+	targetBusy := target == nil || target.OrderBy != nil || target.HasLimit() ||
+		target.HasOffset() || (target.Extras != nil && target.Extras.LimitBy != nil) || target.Fetch != nil || target.For != nil
+	if op, ok := stmt.(*ast.SetOperation); ok && owner != nil && !p.legacyShapes &&
+		(owner.RightParenthesized || (op.Parens > 0 && !targetBusy)) {
+		// (A) UNION (B) ORDER BY x and (A UNION B) ORDER BY x: the clauses
+		// are kept as the tail of the operation, so the parentheses are
+		// written back.
+		return p.parseQueryTail(op)
+	}
+	if targetBusy {
 		// The clauses cannot move into the last operand without changing
 		// which rows they apply to. A set operation keeps them as the tail of
 		// the whole operation; a single parenthesized query has no node for

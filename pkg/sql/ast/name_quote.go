@@ -187,8 +187,9 @@ func (q NameQuote) WithDefaultStyle(style rune) NameQuote {
 }
 
 // BareHash reports whether the name was written bare in the source: an
-// Oracle name that may contain '#' after its first character, or a reserved
-// word accepted bare as an alias (see NameQuote).
+// Oracle name that may contain '#' after its first character, a T-SQL
+// variable name such as @@global, or a reserved word accepted bare as an
+// alias (see NameQuote).
 func (q NameQuote) BareHash() bool { return q&nameQuoteBareHash != 0 }
 
 // WithBareHash returns q with the BareHash mark set to on.
@@ -284,6 +285,9 @@ func partDelimited(part string, keep, need bool, q NameQuote) bool {
 		}
 		if strings.IndexByte(part, '#') > 0 && isOracleBareName(part) && !isReservedName(part, true) {
 			return false
+		}
+		if v := strings.TrimLeft(part, "@"); len(v) < len(part) && v != "" && isBareNameChars(v, false) {
+			return false // a T-SQL variable name such as @@global
 		}
 	}
 	return need

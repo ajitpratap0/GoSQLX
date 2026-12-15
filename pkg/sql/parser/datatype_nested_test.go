@@ -34,7 +34,7 @@ func TestDataTypes_NestedAndArray(t *testing.T) {
 		sql     string
 		want    string
 	}{
-		{keywords.DialectSnowflake, "SELECT x::ARRAY", "AS ARRAY)"},
+		{keywords.DialectSnowflake, "SELECT x::ARRAY", "x::ARRAY"},
 		{keywords.DialectSnowflake, "SELECT CAST(x AS ARRAY)", "AS ARRAY)"},
 		{keywords.DialectSnowflake, "SELECT CAST(x AS ARRAY(INT))", "ARRAY(INT)"},
 		{keywords.DialectPostgreSQL, "SELECT CAST(x AS int ARRAY)", "int ARRAY"},

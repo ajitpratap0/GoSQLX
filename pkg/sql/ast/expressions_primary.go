@@ -200,6 +200,10 @@ type TypedLiteral struct {
 	// Value is the unquoted string value.
 	Value string
 	Pos   models.Location
+	// RawBackslash is set when the literal came from a dialect in which a
+	// backslash is an ordinary character (see LiteralExtras.RawBackslash);
+	// the value is then written without backslash escapes.
+	RawBackslash bool
 }
 
 func (t *TypedLiteral) expressionNode()     {}
@@ -223,6 +227,12 @@ func (t *TypedLiteral) writeSQL(buf *bytes.Buffer) {
 	}
 	writeDataType(buf, t.TypeName)
 	buf.WriteByte(' ')
+	if t.RawBackslash {
+		buf.WriteByte('\'')
+		writeRawStringLiteral(buf, t.Value)
+		buf.WriteByte('\'')
+		return
+	}
 	writeStringLiteral(buf, t.Value)
 }
 

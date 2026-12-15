@@ -79,7 +79,7 @@ func TestTranspileCompactInlineSQL(t *testing.T) {
 	cases := []struct{ from, to, sql, want string }{
 		{"sqlserver", "postgres", "SELECT[a]FROM[t]", "SELECT a FROM t\n"},
 		{"sqlserver", "postgres", "SELECT*FROM[t]", "SELECT * FROM t\n"},
-		{"mysql", "postgres", "SELECT(1)/2", "SELECT (1) / 2\n"},
+		{"mysql", "postgres", "SELECT(1)/2", "SELECT (1) * 1.0 / 2\n"}, // MySQL / is decimal division
 		{"mysql", "postgres", "SELECT(1)*2", "SELECT (1) * 2\n"},
 		{"mysql", "postgres", "SELECT'a/b'", "SELECT 'a/b'\n"},
 		{"mysql", "postgres", "SELECT*FROM(SELECT(1))x", "SELECT * FROM (SELECT (1)) x\n"},

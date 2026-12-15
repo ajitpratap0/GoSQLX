@@ -38,10 +38,8 @@ export default function PlaygroundPage() {
   return (
     <>
       <JsonLd data={jsonLd} />
-      {/* The WASM binary is preloaded by a Link header (next.config.ts), not a
-          <link rel="preload"> here: React would send that as a hint in this
-          route's RSC payload, and every page that prefetches /playground/
-          would download the binary. */}
+      {/* Let useWasm start the download on mount. A preload here also runs
+          when another page prefetches this route. */}
       <ServiceWorkerRegister />
       <div className="border-b border-border bg-bg-raised">
        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-3">

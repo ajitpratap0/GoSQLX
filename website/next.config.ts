@@ -28,22 +28,6 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // Start the playground WASM download with the /playground/ document, before
-        // JS hydration. An HTTP Link header, not a <link rel="preload"> in the page:
-        // React sends a rendered preload as a hint in the route's RSC payload, so
-        // every page that prefetches /playground/ (the header nav link) would download
-        // the 3.6 MB binary too. RSC requests (prefetch and client navigation) carry
-        // the RSC header and get no Link header; WasmLoader fetches the binary on mount.
-        source: '/playground/',
-        missing: [{ type: 'header', key: 'rsc' }],
-        headers: [
-          {
-            key: 'Link',
-            value: '</wasm/gosqlx.wasm>; rel=preload; as=fetch; crossorigin=anonymous',
-          },
-        ],
-      },
-      {
         source: '/(.*)',
         headers: [
           {

@@ -48,6 +48,14 @@ func TestUncheckedStatementsFromParser(t *testing.T) {
 		{"Oracle WITH PROCEDURE", "oracle", "WITH PROCEDURE p IS BEGIN NULL; END; SELECT 1 FROM dual", []string{"WITH PROCEDURE"}},
 		{"Oracle WITH PROCEDURE then FUNCTION is one clause", "oracle", "WITH PROCEDURE p IS BEGIN NULL; END; FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; c AS (SELECT f() v FROM dual) SELECT v FROM c", []string{"WITH PROCEDURE"}},
 		{"Oracle CTE named function is not procedural", "oracle", "WITH function AS (SELECT 1 a FROM dual) SELECT a FROM function", nil},
+		// A typed trigger (#1047) reports its verbatim body with the body's
+		// own kind; a fully typed body is checked and not reported.
+		{"Oracle trigger body", "oracle", "CREATE OR REPLACE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW BEGIN :NEW.id := 1; END;", []string{"BEGIN"}},
+		{"MySQL trigger SET body", "mysql", "CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1", []string{"SET"}},
+		{"PostgreSQL trigger is typed", "postgresql", "CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f()", nil},
+		{"SQLite trigger is typed", "sqlite", "CREATE TRIGGER trg AFTER INSERT ON t BEGIN UPDATE u SET n = n + 1; END", nil},
+		{"Oracle ALTER ... COMPILE is typed", "oracle", "ALTER PROCEDURE p COMPILE", nil},
+		{"Oracle ALTER PROCEDURE other forms stay verbatim", "oracle", "ALTER PROCEDURE p EDITIONABLE", []string{"ALTER PROCEDURE"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

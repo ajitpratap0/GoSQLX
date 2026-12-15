@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -52,5 +53,47 @@ func TestStageRefsNotInOtherDialects(t *testing.T) {
 				// parse succeeded somehow — acceptable as long as @var isn't a table name
 			}
 		})
+	}
+}
+
+// TestSnowflakeStageRefNames covers the qualified, user and table stage forms
+// in FROM (#1047): the name is kept as written, the reference is marked as a
+// stage, and a space inside the name is not accepted.
+func TestSnowflakeStageRefNames(t *testing.T) {
+	for _, tc := range []struct{ sql, name string }{
+		{`SELECT $1 FROM @mystage`, "@mystage"},
+		{`SELECT x.$1 FROM @db.sc.st/data x`, "@db.sc.st/data"},
+		{`SELECT $1 FROM @~/data`, "@~/data"},
+		{`SELECT $1 FROM @~`, "@~"},
+		{`SELECT t.$1 FROM @%orders t`, "@%orders"},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			tree, err := gosqlx.ParseWithDialect(tc.sql, keywords.DialectSnowflake)
+			if err != nil {
+				t.Fatalf("parse failed: %v", err)
+			}
+			defer ast.ReleaseAST(tree)
+			s, ok := tree.Statements[0].(*ast.SelectStatement)
+			if !ok || len(s.From) != 1 {
+				t.Fatalf("got %T, want a SELECT with one FROM item", tree.Statements[0])
+			}
+			if got := s.From[0]; got.Name != tc.name || !got.Stage {
+				t.Fatalf("FROM item = %q (Stage %v), want stage %q", got.Name, got.Stage, tc.name)
+			}
+		})
+	}
+	for _, sql := range []string{`SELECT $1 FROM @ ~`, `SELECT $1 FROM @% orders`, `SELECT $1 FROM @db. sc`} {
+		if _, err := gosqlx.ParseWithDialect(sql, keywords.DialectSnowflake); err == nil {
+			t.Errorf("ParseWithDialect(%q) succeeded, want an error", sql)
+		}
+	}
+	// A quoted name is a table, not a stage.
+	tree, err := gosqlx.ParseWithDialect(`SELECT a FROM "@s"`, keywords.DialectSnowflake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ast.ReleaseAST(tree)
+	if s, ok := tree.Statements[0].(*ast.SelectStatement); !ok || s.From[0].Stage {
+		t.Fatal(`"@s" was marked as a stage`)
 	}
 }

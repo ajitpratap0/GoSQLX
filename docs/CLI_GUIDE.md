@@ -962,6 +962,7 @@ Translated, because the target has an exact equivalent:
 | SQL Server | `GETDATE()` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`) |
 | Oracle | `FROM DUAL` | dropped for targets that allow `SELECT` without `FROM`; kept for MySQL and MariaDB; an error with an alias or a join |
 | Any but Oracle | `SELECT` without `FROM` (top level, set-operation branches, CTEs and subqueries) | `SELECT ... FROM DUAL` for Oracle |
+| Oracle | `WHERE ROWNUM <= n` or `ROWNUM < n` as an `AND` term of a query with no `ORDER BY`, `GROUP BY`, `HAVING`, `DISTINCT`, aggregate or window function, row limit, `FOR UPDATE` or ordered derived table | `LIMIT n` (MySQL, MariaDB, SQLite), `FETCH FIRST n ROWS ONLY` (PostgreSQL, Snowflake, ClickHouse), `ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH FIRST n ROWS ONLY` (SQL Server) |
 
 Refused with an error (exit code 1), unless the target dialect has the
 construct:
@@ -984,8 +985,11 @@ construct:
 - Oracle `seq.NEXTVAL` / `seq.CURRVAL` and ClickHouse `ENGINE=` clauses
   (a lone `ENGINE = Memory` is kept for MySQL and MariaDB, which have the same
   in-memory engine).
-- Oracle `(+)`, `ROWNUM`, `CONNECT BY`, `DECODE`, `NVL2`, `:name` bind
-  variables.
+- Oracle `(+)`, `ROWNUM` (other than the row-limit form above), `CONNECT BY`,
+  `DECODE`, `NVL2`, `:name` bind variables, materialized view logs and
+  `ALTER ... COMPILE`.
+- Snowflake `COPY INTO` and `CREATE TASK`.
+- A derived table without an alias, for MySQL, MariaDB and SQL Server.
 - SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
   `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
   functions.

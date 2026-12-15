@@ -54,6 +54,19 @@ func RequiresTerminator(stmt ast.Statement, dialect string) bool {
 		return isOracleDialect(dialect) && isPLSQLUnitKind(s.Kind)
 	case *ast.MergeStatement:
 		return s != nil && isSQLServerTerminatorDialect(dialect)
+	case *ast.CreateTriggerStatement:
+		if s == nil {
+			return false
+		}
+		// A SQL Server trigger whose body ends with MERGE needs the ";", as
+		// it did when it parsed to a verbatim UtilityStatement; the check
+		// reads the trigger as it is rendered.
+		if isSQLServerTerminatorDialect(dialect) {
+			return endsWithMerge(s.SQL(), dialect)
+		}
+		// A trigger is a PL/SQL unit, as it was when it parsed to a verbatim
+		// UtilityStatement of kind CREATE TRIGGER.
+		return isOracleDialect(dialect)
 	}
 	return false
 }

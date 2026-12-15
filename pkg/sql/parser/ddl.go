@@ -713,6 +713,11 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 			return nil, p.expectedError("VIEW after MATERIALIZED")
 		}
 		p.advance() // Consume VIEW
+		// Oracle: DROP MATERIALIZED VIEW LOG ON table. ClickHouse names a
+		// view "log" with ON CLUSTER, so that spelling stays a view.
+		if p.wordAt(0) == "LOG" && p.wordAt(1) == "ON" && p.wordAt(2) != "CLUSTER" && p.IsOracle() {
+			return p.parseDropMViewLog(dropIdx)
+		}
 		stmt.ObjectType = "MATERIALIZED VIEW"
 	} else if p.isType(models.TokenTypeView) {
 		p.advance() // Consume VIEW

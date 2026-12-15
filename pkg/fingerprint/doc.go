@@ -66,7 +66,8 @@
 //
 // An @name that is declared or assigned is a name, not a value, and keeps
 // its spelling in every position of its list: DECLARE @a INT, @b INT,
-// EXEC p @a = 1, @b = 2, EXEC @rc = p, SET @a = 1, @b = 2, @a := 1, and in
+// EXEC p @a = 1, @b = 2, EXEC @rc = p, an output argument (EXEC p @a OUTPUT,
+// EXEC p @x = @a OUT), SET @a = 1, @b = 2, @a := 1, and in
 // SQL Server SELECT @a = 1, @b = 2. A MySQL or MariaDB user variable being
 // assigned is written as @name whatever its quotes (@`my var` when the name
 // needs them), so SET @'a' = 1 and SET @a = 1 match. Every other @name

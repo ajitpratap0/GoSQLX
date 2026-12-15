@@ -101,6 +101,10 @@ func FuzzNormalizeFolded(f *testing.F) {
 		"FETCH -1 FROM c; MOVE RELATIVE -1 IN c; SELECT top - 1, first - 1, rows - 1, (move - 1) FROM t",
 		"SET @'a' = 1, @`b c` = @'d', @\"e\" := 2; EXEC p @a = 1 SELECT x FROM t WHERE @b = 2", "@@N'\xb2\xe8'",
 		"SET@'A'(=", "@@ IS (A00",
+		// A signed function argument in DDL, output arguments and the
+		// PostgreSQL key-exists operator.
+		"CREATE TABLE t (a INT DEFAULT abs(-1), b NUMERIC(5,-2), c Nullable(Decimal(10,2)))",
+		"EXEC p @a OUTPUT, @x = @b OUT", "SELECT * FROM t WHERE data ? %s AND ? % s",
 	} {
 		for i := range dialects {
 			f.Add(sql, uint8(i))

@@ -230,8 +230,9 @@ func WithComments() Option {
 // style ($1, ?, :name, @p, %s, %(name)s, ...) becomes ?, and a sign written
 // directly before a numeric literal is dropped, so x = -1 groups with x = 1.
 // Fingerprints then carry the "v3:" prefix instead of "v2:". Other entry
-// points ignore this option. The default does not fold, so stored "v2:"
-// fingerprints stay valid.
+// points ignore this option. The default does not fold and keeps the "v2:"
+// values it computed before the option existed, apart from the round-trip
+// fixes listed in the changelog.
 //
 // Example:
 //

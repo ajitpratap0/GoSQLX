@@ -180,7 +180,7 @@ Pass `WithDialect` to tokenize with a dialect's quoting and escape rules (backti
 
 ### `Fingerprint(sql string, opts ...Option) (string, error)`
 Accepts `WithDialect` and `WithFingerprintFolding`, as `Normalize` does.
-Returns a stable fingerprint of the normalized query: `"v2:"` followed by 64 lowercase hex characters (67 bytes). Queries that differ only in literal values share a fingerprint. For v1.17-compatible values, use `fingerprint.FingerprintWithOptions(sql, fingerprint.Options{Mode: fingerprint.ModeLegacy})`; `fingerprint.VersionOf` reports which version a stored value is. With `WithFingerprintFolding` the value starts with `"v3:"` instead (`fingerprint.VersionFolded`); the default stays `"v2:"`, so stored fingerprints keep their values.
+Returns a stable fingerprint of the normalized query: `"v2:"` followed by 64 lowercase hex characters (67 bytes). Queries that differ only in literal values share a fingerprint. For v1.17-compatible values, use `fingerprint.FingerprintWithOptions(sql, fingerprint.Options{Mode: fingerprint.ModeLegacy})`; `fingerprint.VersionOf` reports which version a stored value is. With `WithFingerprintFolding` the value starts with `"v3:"` instead (`fingerprint.VersionFolded`); the default stays `"v2:"` and does not fold (see the changelog for the three round-trip fixes that change `v2:` values of rare inputs).
 
 ## Script Splitting
 

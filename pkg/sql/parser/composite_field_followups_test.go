@@ -153,7 +153,7 @@ func TestCompositeFieldAccessLabelInvalid(t *testing.T) {
 // other uses of a parenthesized expression keep parsing.
 func TestCompositeFieldAccessDialectGate(t *testing.T) {
 	gated := []keywords.SQLDialect{
-		keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLServer,
+		keywords.DialectMySQL, keywords.DialectMariaDB,
 		keywords.DialectSQLite, keywords.DialectSnowflake, keywords.DialectRedshift,
 	}
 	rejected := []string{
@@ -210,6 +210,19 @@ func TestCompositeFieldAccessDialectGate(t *testing.T) {
 		wantOK := i == 0 || i == 4 // (a).b
 		if (err == nil) != wantOK {
 			t.Errorf("oracle %q: accepted=%v, want %v (%v)", query, err == nil, wantOK, err)
+		}
+		if err == nil {
+			ast.ReleaseAST(tree)
+		}
+	}
+	// SQL Server reads (expr).name as a CLR property of the value (checked
+	// with SET PARSEONLY ON): a parenthesized value or a subquery takes one,
+	// a row value (a, b) and .* do not.
+	for i, query := range rejected {
+		tree, err := gosqlx.ParseWithDialect(query, keywords.DialectSQLServer)
+		wantOK := i == 0 || i == 2 || i == 4
+		if (err == nil) != wantOK {
+			t.Errorf("sqlserver %q: accepted=%v, want %v (%v)", query, err == nil, wantOK, err)
 		}
 		if err == nil {
 			ast.ReleaseAST(tree)

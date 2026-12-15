@@ -61,16 +61,17 @@ func setOpShape(t *testing.T, s ast.Statement) string {
 
 // TestSetOperationTailAfterNestedParenOperand checks that a query-level
 // ORDER BY / LIMIT after a parenthesized last operand is accepted when that
-// operand sits in a right-nested operation that bound tighter.
+// operand sits in a right-nested operation that bound tighter. The clauses
+// apply to the whole operation and the operand keeps its parentheses.
 func TestSetOperationTailAfterNestedParenOperand(t *testing.T) {
 	cases := []struct {
 		sql  string
 		want string
 	}{
 		{"SELECT a FROM t UNION SELECT a FROM u INTERSECT (SELECT a FROM v) ORDER BY a",
-			"SELECT a FROM t UNION SELECT a FROM u INTERSECT SELECT a FROM v ORDER BY a"},
+			"SELECT a FROM t UNION SELECT a FROM u INTERSECT (SELECT a FROM v) ORDER BY a"},
 		{"SELECT 1 UNION ALL SELECT 2 INTERSECT (SELECT 3) LIMIT 1",
-			"SELECT 1 UNION ALL SELECT 2 INTERSECT SELECT 3 LIMIT 1"},
+			"SELECT 1 UNION ALL SELECT 2 INTERSECT (SELECT 3) LIMIT 1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.sql, func(t *testing.T) {

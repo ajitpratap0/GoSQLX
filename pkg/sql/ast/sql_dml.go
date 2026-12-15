@@ -293,8 +293,12 @@ func MergeActionWhereSQL(a *MergeAction) string {
 
 // writeReplaceSQL writes a REPLACE statement in the form it was parsed.
 func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer) {
-	buf.WriteString("REPLACE INTO ")
-	writeQualifiedName(buf, r.TableName)
+	if r.NoInto {
+		buf.WriteString("REPLACE ")
+	} else {
+		buf.WriteString("REPLACE INTO ")
+	}
+	writeQualifiedNameQ(buf, r.TableName, r.TableNameQuote)
 	if r.SetSyntax && r.Query == nil && len(r.Values) == 1 && len(r.Values[0]) == len(r.Columns) && len(r.Columns) > 0 {
 		buf.WriteString(" SET ")
 		for idx, col := range r.Columns {
@@ -306,7 +310,7 @@ func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer) {
 			writeExpr(buf, r.Values[0][idx])
 		}
 	} else {
-		if len(r.Columns) > 0 {
+		if len(r.Columns) > 0 || r.EmptyColumnList {
 			buf.WriteString(" (")
 			writeColumnRefList(buf, r.Columns)
 			buf.WriteByte(')')

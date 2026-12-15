@@ -234,11 +234,13 @@ func TestPooledDraws_ResetPerParse(t *testing.T) {
 }
 
 // TestPooledDraws_ParseMarksTree checks that real parses on both token entry
-// points mark the returned tree (AST.noPooledDraws) so ReleaseAST can take the
+// points mark the returned tree (AST.noPooledDraws, held in its tail) so ReleaseAST can take the
 // O(1) path: true for draw-free queries, false when a tuple was drawn.
 func TestPooledDraws_ParseMarksTree(t *testing.T) {
 	marked := func(tree *ast.AST) bool {
-		return reflect.ValueOf(tree).Elem().FieldByName("noPooledDraws").Bool()
+		// The flag lives in the tree's tail (ast.astTail.noPooledDraws).
+		tail := reflect.ValueOf(tree).Elem().FieldByName("tail")
+		return !tail.IsNil() && tail.Elem().FieldByName("noPooledDraws").Bool()
 	}
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)

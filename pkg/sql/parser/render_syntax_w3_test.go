@@ -129,7 +129,7 @@ func TestParsePostgresPrefixOperators(t *testing.T) {
 		{"abs of an escape string", keywords.DialectPostgreSQL, "SELECT @ E'x'", "SELECT @ E'x'"},
 		{"abs of a qualified name", keywords.DialectPostgreSQL, "SELECT @ t.a FROM t", "SELECT @ t.a FROM t"},
 		{"abs of a call", keywords.DialectPostgreSQL, "SELECT @ abs(a) FROM t", "SELECT @ abs(a) FROM t"},
-		{"abs of a cast", keywords.DialectPostgreSQL, "SELECT @ a::int FROM t", "SELECT @ CAST(a AS int) FROM t"},
+		{"abs of a cast", keywords.DialectPostgreSQL, "SELECT @ a::int FROM t", "SELECT @ a::int FROM t"},
 		{"nested abs", keywords.DialectPostgreSQL, "SELECT @ @ a FROM t", "SELECT @ @ a FROM t"},
 	})
 }
@@ -201,8 +201,8 @@ func TestParseMySQLBinaryOperator(t *testing.T) {
 
 func TestParseDistinctrow(t *testing.T) {
 	runSyntaxCases(t, []syntaxCase{
-		{"mysql", keywords.DialectMySQL, "SELECT DISTINCTROW a FROM t1", "SELECT DISTINCT a FROM t1"},
-		{"mariadb", keywords.DialectMariaDB, "SELECT DISTINCTROW a FROM t1", "SELECT DISTINCT a FROM t1"},
+		{"mysql", keywords.DialectMySQL, "SELECT DISTINCTROW a FROM t1", "SELECT DISTINCTROW a FROM t1"},
+		{"mariadb", keywords.DialectMariaDB, "SELECT DISTINCTROW a FROM t1", "SELECT DISTINCTROW a FROM t1"},
 	})
 }
 
@@ -238,10 +238,10 @@ func TestParseOrderByAll(t *testing.T) {
 
 func TestParseStringAlias(t *testing.T) {
 	runSyntaxCases(t, []syntaxCase{
-		{"mysql with space", keywords.DialectMySQL, "SELECT a AS 'alias with space' FROM t", "SELECT a AS `alias with space` FROM t"},
-		{"mysql plain", keywords.DialectMySQL, "SELECT a AS 'plain' FROM t", "SELECT a AS plain FROM t"},
-		{"mariadb", keywords.DialectMariaDB, "SELECT a AS 'x y' FROM t", "SELECT a AS `x y` FROM t"},
-		{"sqlite with space", keywords.DialectSQLite, "SELECT a AS 'alias with space' FROM t", `SELECT a AS "alias with space" FROM t`},
+		{"mysql with space", keywords.DialectMySQL, "SELECT a AS 'alias with space' FROM t", "SELECT a AS 'alias with space' FROM t"},
+		{"mysql plain", keywords.DialectMySQL, "SELECT a AS 'plain' FROM t", "SELECT a AS 'plain' FROM t"},
+		{"mariadb", keywords.DialectMariaDB, "SELECT a AS 'x y' FROM t", "SELECT a AS 'x y' FROM t"},
+		{"sqlite with space", keywords.DialectSQLite, "SELECT a AS 'alias with space' FROM t", "SELECT a AS 'alias with space' FROM t"},
 	})
 	if tree, err := ParseWithDialect("SELECT a AS 'x' FROM t", keywords.DialectPostgreSQL); err == nil {
 		ast.ReleaseAST(tree)
@@ -525,14 +525,15 @@ func TestParseSetOperationQueryTail(t *testing.T) {
 		t.Errorf("the parenthesized operand lost its own ORDER BY / LIMIT: %#v", op.Right)
 	}
 
-	// The merge into the last SELECT still happens when nothing conflicts.
+	// Without a conflict the clause is still the operation's tail, so the
+	// operand's parentheses are written back.
 	merged, err := ParseWithDialect("SELECT 1 UNION (SELECT 2) ORDER BY 1", keywords.DialectPostgreSQL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ast.ReleaseAST(merged)
-	if mop, ok := merged.Statements[0].(*ast.SetOperation); !ok || mop.Tail != nil {
-		t.Errorf("a clause without conflict was kept as a tail: %#v", merged.Statements[0])
+	if mop, ok := merged.Statements[0].(*ast.SetOperation); !ok || mop.Tail == nil || !mop.RightParenthesized {
+		t.Errorf("the clause was merged into the parenthesized operand: %#v", merged.Statements[0])
 	}
 
 	// A LIMIT already applying to the whole operation cannot take a second one.
@@ -549,7 +550,7 @@ func TestParseSetOperationQueryTail(t *testing.T) {
 
 func TestParseOracleSyntaxW3(t *testing.T) {
 	runSyntaxCases(t, []syntaxCase{
-		{"select unique", keywords.DialectOracle, "SELECT UNIQUE job_id FROM employees", "SELECT DISTINCT job_id FROM employees"},
+		{"select unique", keywords.DialectOracle, "SELECT UNIQUE job_id FROM employees", "SELECT UNIQUE job_id FROM employees"},
 		{"cursor and multiset subqueries", keywords.DialectOracle,
 			"SELECT CURSOR(SELECT 1 FROM dual), CAST(MULTISET(SELECT order_id FROM orders WHERE customer_id = c.customer_id) AS id_list_t) FROM customers c",
 			"SELECT CURSOR(SELECT 1 FROM dual), CAST(MULTISET(SELECT order_id FROM orders WHERE customer_id = c.customer_id) AS id_list_t) FROM customers c"},

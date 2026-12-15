@@ -878,12 +878,16 @@ var formatDifferenceCounts = map[string]int{
 	// cast 31 -> 38: PR #971 widens the default-pipeline parser (table
 	// functions in FROM, <-> with no dialect), so more corpus statements
 	// fingerprint instead of erroring, and more cast mismatches surface.
-	"cast": 38, "reorder": 6, "paren": 4, "reorder+paren": 1,
+	// cast 38 -> 1, reorder 6 -> 0, paren 4 -> 0, reorder+paren 1 -> 0,
+	// legacy-lossy 1 -> 0: #1049 keeps the source spellings (x::t,
+	// OFFSET before LIMIT, ON UPDATE before ON DELETE, a constraint before
+	// its column, parenthesized joins and set operands, ...) when formatting.
+	"cast": 1, "reorder": 0, "paren": 0, "reorder+paren": 0,
 	// keyword-name 7 -> 0: a keyword written bare as an alias (AS next,
 	// AS share) is now formatted bare instead of quoted, so formatting no
 	// longer changes the normal form of those statements. Normalize of the
 	// original SQL is unchanged (see the fingerprint golden).
-	"keyword-name": 0, "legacy-lossy": 1, "split": 4,
+	"keyword-name": 0, "legacy-lossy": 0, "split": 4,
 	"ident-case": formatIdentCaseCount, "unclassified": 0,
 }
 

@@ -413,6 +413,9 @@ func (f *Formatter) formatSQLUnitMasked(sql string, masked bool) (string, bool, 
 		UppercaseKw:  f.Opts.Uppercase,
 		AlignColumns: !f.Opts.Compact, // Align columns unless in compact mode
 		Dialect:      f.Opts.Dialect,
+		// The SQL was parsed in the dialect it is rendered for, so it is
+		// formatted as written rather than rewritten for the dialect.
+		SourceDialect: f.Opts.Dialect,
 	}
 
 	// Create formatter and format the AST. Comments are put back around the
@@ -430,6 +433,8 @@ func (f *Formatter) formatSQLUnitMasked(sql string, masked bool) (string, bool, 
 	if err != nil {
 		return "", true, fmt.Errorf("render: %w (input left unchanged)", err)
 	}
+	// Keyword case applies to keywords; names keep their source spelling.
+	formatted = pkgformatter.RestoreSourceCase(formatted, tokens, f.Opts.Dialect)
 
 	// Refuse output that fails verifyFormattedSQL, so format, format -i and
 	// format -o do not emit or write SQL the renderer got wrong (#599). The
@@ -600,7 +605,7 @@ func verifyFormattedSQL(original *ast.AST, inputTokens []models.TokenWithSpan, f
 	if !strings.EqualFold(original.SQL(), reparsed.SQL()) {
 		return errors.New("formatted output changes the query (formatter bug; input left unchanged)")
 	}
-	canonical := NewSQLFormatter(FormatterOptions{Compact: true, UppercaseKw: true, Dialect: dialect}).style
+	canonical := NewSQLFormatter(FormatterOptions{Compact: true, UppercaseKw: true, Dialect: dialect, SourceDialect: dialect}).style
 	for i, stmt := range original.Statements {
 		want, err := pkgformatter.FormatStatementChecked(stmt, canonical)
 		if err != nil {

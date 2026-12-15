@@ -404,8 +404,8 @@ func TestParser_AssignmentOperatorPlaces(t *testing.T) {
 	}{
 		{"SELECT @rownum := @rownum + 1 AS rn FROM t, (SELECT @rownum := 0) r", my,
 			"SELECT @rownum := @rownum + 1 AS rn FROM t, (SELECT @rownum := 0) r"},
-		// := is written back as the equivalent =>.
-		{"SELECT make_interval(days := 7)", keywords.DialectPostgreSQL, "SELECT make_interval(days => 7)"},
+		// := is written back as written.
+		{"SELECT make_interval(days := 7)", keywords.DialectPostgreSQL, "SELECT make_interval(days := 7)"},
 	} {
 		if out := reparseSQL(t, tc.sql, tc.dialect); out != tc.want {
 			t.Errorf("SQL() = %q, want %q", out, tc.want)

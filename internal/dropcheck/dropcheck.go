@@ -19,7 +19,8 @@ import (
 // input order after canonicalizing synonyms and ignoring optional noise words.
 // The optional dialect is passed to Words.
 func DroppedWords(in, out string, dialect ...string) []string {
-	in = CanonicalSynonyms(in)
+	// Both sides: the formatter writes a synonym back as written.
+	in, out = CanonicalSynonyms(in), CanonicalSynonyms(out)
 	have := map[string]int{}
 	for _, w := range Words(out, dialect...) {
 		have[w]++
@@ -35,16 +36,16 @@ func DroppedWords(in, out string, dialect ...string) []string {
 	return lost
 }
 
-// synonyms matches spellings the formatter writes in their canonical
-// form because the dialects define them as exact synonyms: SELECT ALL (ALL is
+// synonyms matches spellings that the dialects define as exact synonyms,
+// so a word check treats them as their canonical form: SELECT ALL (ALL is
 // the default quantifier), DISTINCTROW (MySQL) and SELECT UNIQUE (Oracle) for
 // DISTINCT, and the postfix
 // ISNULL / NOTNULL (PostgreSQL, SQLite) for IS NULL / IS NOT NULL. UNION ALL
 // and the function ISNULL(...) are not touched.
 var synonyms = regexp.MustCompile(`(?i)\b(SELECT\s+ALL|SELECT\s+UNIQUE|DISTINCTROW|ISNULL|NOTNULL)\b`)
 
-// CanonicalSynonyms rewrites SQL synonyms in s
-// to the canonical spelling the formatter writes.
+// CanonicalSynonyms rewrites SQL synonyms in s to their canonical
+// spelling.
 func CanonicalSynonyms(s string) string {
 	var sb strings.Builder
 	last := 0

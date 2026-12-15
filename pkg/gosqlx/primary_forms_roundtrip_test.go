@@ -43,7 +43,7 @@ func TestPrimaryForms_RoundTrip(t *testing.T) {
 		{keywords.DialectPostgreSQL, "SELECT DATE '2024-01-01', inet '10.0.0.1'", "DATE '2024-01-01', inet '10.0.0.1'"},
 		{keywords.DialectOracle, "SELECT a FROM t WHERE d >= DATE '2024-01-01'", "d >= DATE '2024-01-01'"},
 		{keywords.DialectSQLServer, "SELECT a FROM t WHERE b = N'x''y' AND c IN (N'a', N'b')", "b = N'x''y' AND c IN (N'a', N'b')"},
-		{keywords.DialectMySQL, "SELECT 'a' 'b'", "'ab'"},
+		{keywords.DialectMySQL, "SELECT 'a' 'b'", "'a' 'b'"},
 		// Special forms keep their keywords.
 		{keywords.DialectPostgreSQL, "SELECT substring(name FROM 2 FOR 3), position('a' IN b) FROM t", "substring(name FROM 2 FOR 3), position('a' IN b)"},
 		{keywords.DialectPostgreSQL, "SELECT trim(BOTH ' ' FROM x), trim(LEADING FROM y) FROM t", "trim(BOTH ' ' FROM x), trim(LEADING FROM y)"},

@@ -193,11 +193,12 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 				return nil, suffixNone, err
 			}
 			return &ast.BinaryExpression{
-				Left:     left,
-				Operator: operator,
-				Right:    tuple,
-				Not:      notPrefix,
-				Pos:      opPos,
+				Left:      left,
+				Operator:  operator,
+				Right:     tuple,
+				Not:       notPrefix,
+				NotInline: notPrefix,
+				Pos:       opPos,
 			}, suffixPredicate, nil
 		}
 

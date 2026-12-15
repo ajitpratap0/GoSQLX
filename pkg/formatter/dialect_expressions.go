@@ -40,7 +40,7 @@ func formatASTCheckedWithTokens(a *ast.AST, opts ast.FormatOptions, tokens []mod
 	if err := CheckNameDelimiters(a); err != nil {
 		return "", err
 	}
-	n, err := prepareDialectNode(a, opts.Dialect)
+	n, err := prepareDialectNode(a, retargetDialect(opts))
 	if err != nil {
 		return "", err
 	}
@@ -62,7 +62,7 @@ func FormatStatementChecked(s ast.Statement, opts ast.FormatOptions) (string, er
 	if s == nil {
 		return "", nil
 	}
-	n, err := prepareDialectNode(s, opts.Dialect)
+	n, err := prepareDialectNode(s, retargetDialect(opts))
 	if err != nil {
 		return "", err
 	}
@@ -78,13 +78,13 @@ func FormatExpressionChecked(e ast.Expression, opts ast.FormatOptions) (string, 
 	if e == nil {
 		return "", nil
 	}
-	if opts.Dialect == "" {
+	if !retargets(opts) {
 		return formatExpression(e, opts), nil
 	}
 	// An expression occupies an ordinary statement slot during the shared
 	// rewrite, so nested expressions receive exactly the same semantic checks.
 	s := &ast.SelectStatement{Columns: []ast.Expression{e}}
-	n, err := prepareDialectNode(s, opts.Dialect)
+	n, err := prepareDialectNode(s, retargetDialect(opts))
 	if err != nil {
 		return "", err
 	}
@@ -93,6 +93,21 @@ func FormatExpressionChecked(e ast.Expression, opts ast.FormatOptions) (string, 
 		return "", fmt.Errorf("unexpected formatted expression container %T", n)
 	}
 	return formatExpression(copy.Columns[0], opts), nil
+}
+
+// retargets reports whether opts asks for SQL to be rewritten for its target
+// dialect: a target is set and the tree was not parsed in that dialect.
+func retargets(opts ast.FormatOptions) bool {
+	return opts.Dialect != "" && !strings.EqualFold(opts.SourceDialect, opts.Dialect)
+}
+
+// retargetDialect is the dialect to rewrite the tree for, or "" when the tree
+// is written as parsed.
+func retargetDialect(opts ast.FormatOptions) string {
+	if retargets(opts) {
+		return opts.Dialect
+	}
+	return ""
 }
 
 func prepareDialectNode(n ast.Node, dialect string) (ast.Node, error) {
@@ -119,6 +134,9 @@ func prepareDialectNode(n ast.Node, dialect string) (ast.Node, error) {
 		}
 	}
 	ast.RestyleDataTypesForDialect(copy, dialect)
+	// Spellings kept from the source dialect (x::t, DISTINCTROW, a
+	// statement left without ";") are written in the standard form.
+	ast.ClearSourceSpellings(copy)
 	return copy, nil
 }
 
@@ -129,9 +147,12 @@ func needsDialectRewrite(n ast.Node, target string) bool {
 	if e, ok := n.(ast.Expression); ok && ast.OperatorNeedsRetarget(e, target) {
 		return true
 	}
+	if ast.HasSourceSpelling(n) {
+		return true
+	}
 	switch x := n.(type) {
 	case *ast.CastExpression:
-		if !x.TypeAsString && ast.DataTypeNeedsRestyleForDialect(x.Type, target) {
+		if x.DoubleColon || !x.TypeAsString && ast.DataTypeNeedsRestyleForDialect(x.Type, target) {
 			return true
 		}
 	case *ast.ColumnDef:

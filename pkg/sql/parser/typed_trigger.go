@@ -222,7 +222,7 @@ func (p *Parser) decodeSQLServerTrigger(s *ast.CreateTriggerStatement) bool {
 		return false
 	}
 	start := p.currentPos
-	body, err := p.parseTSQLBodyStatements("END", end)
+	body, open, err := p.parseTSQLBodyStatements("END", end)
 	if err != nil || p.currentPos != end || len(body) == 0 {
 		ast.ReleaseStatements(body)
 		p.seek(start)
@@ -230,6 +230,7 @@ func (p *Parser) decodeSQLServerTrigger(s *ast.CreateTriggerStatement) bool {
 		return true
 	}
 	s.Body = body
+	s.BodyUnterminated = open
 	return true
 }
 

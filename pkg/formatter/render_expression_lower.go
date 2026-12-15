@@ -47,7 +47,7 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 		if v == nil {
 			return
 		}
-		if v.Not || v.CustomOp != nil || !directBinaryOperator(v.Operator) {
+		if v.Not || v.CustomOp != nil || v.AmpAnd || v.PostfixNull || !directBinaryOperator(v.Operator) {
 			f.writeLowerFallback(out, e)
 			return
 		}
@@ -106,8 +106,16 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 			return
 		}
 		f.writeLowerChild(out, v.Expr)
-		out.WriteString(" as ")
-		out.WriteString(ast.QuoteNameWith(v.Alias, v.AliasQuote))
+		if v.AliasBare {
+			out.WriteByte(' ')
+		} else {
+			out.WriteString(" as ")
+		}
+		if v.AliasLiteral != nil {
+			out.WriteString(v.AliasLiteral.SQL())
+		} else {
+			out.WriteString(ast.QuoteNameWith(v.Alias, v.AliasQuote))
+		}
 	case *ast.CaseExpression:
 		if v == nil {
 			return

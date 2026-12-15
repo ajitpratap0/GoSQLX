@@ -60,7 +60,7 @@ var dmlRoundTripCases = []struct {
 	{"mysql delete targets from", keywords.DialectMySQL, "DELETE o FROM o JOIN c ON c.id = o.cid", "DELETE o FROM o INNER JOIN c ON c.id = o.cid"},
 	{"mysql delete two targets", keywords.DialectMySQL, "DELETE a, b FROM p a LEFT JOIN m b ON b.pid = a.id WHERE a.k = 'r'", ""},
 	{"sqlserver delete target from", keywords.DialectSQLServer, "DELETE o FROM dbo.Orders o LEFT JOIN dbo.Customers c ON c.Id = o.CustomerId WHERE c.Id IS NULL", ""},
-	{"oracle delete without from", keywords.DialectOracle, "DELETE employees WHERE employee_id = 999", "DELETE FROM employees WHERE employee_id = 999"},
+	{"oracle delete without from", keywords.DialectOracle, "DELETE employees WHERE employee_id = 999", "DELETE employees WHERE employee_id = 999"},
 	{"oracle delete derived", keywords.DialectOracle, "DELETE FROM (SELECT * FROM e WHERE d = 10) WHERE s < 1000", ""},
 
 	// Multi-table UPDATE.
@@ -92,7 +92,7 @@ var dmlRoundTripCases = []struct {
 	{"set default", keywords.DialectPostgreSQL, "UPDATE t SET a = DEFAULT, b = 2", ""},
 	{"set keyword column", keywords.DialectSQLite, "UPDATE OR REPLACE s SET key = 'k2' WHERE id = 1", ""},
 	{"values default", keywords.DialectPostgreSQL, "INSERT INTO t (a, b) VALUES (DEFAULT, 1), (2, DEFAULT)", ""},
-	{"values empty mysql", keywords.DialectMySQL, "INSERT INTO t () VALUES ()", "INSERT INTO t VALUES ()"},
+	{"values empty mysql", keywords.DialectMySQL, "INSERT INTO t () VALUES ()", "INSERT INTO t () VALUES ()"},
 	{"keyword insert columns", keywords.DialectSQLite, "INSERT INTO settings (key, value) VALUES ('a', '1')", ""},
 
 	// INSERT variants.
@@ -119,7 +119,7 @@ var dmlRoundTripCases = []struct {
 
 	// REPLACE.
 	{"replace select", keywords.DialectMySQL, "REPLACE INTO t (a) SELECT a FROM u", ""},
-	{"replace set", keywords.DialectMySQL, "REPLACE t SET a = 1, b = 'x'", "REPLACE INTO t SET a = 1, b = 'x'"},
+	{"replace set", keywords.DialectMySQL, "REPLACE t SET a = 1, b = 'x'", "REPLACE t SET a = 1, b = 'x'"},
 	{"replace returning", keywords.DialectMariaDB, "REPLACE INTO s (k, v) VALUES ('a', '1') RETURNING k, v", ""},
 	{"replace keyword columns", keywords.DialectSQLite, "REPLACE INTO settings (key, value) VALUES ('lang', 'en')", ""},
 

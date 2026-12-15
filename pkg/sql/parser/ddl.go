@@ -24,6 +24,7 @@
 package parser
 
 import (
+	"math"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -376,6 +377,7 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 				return err
 			}
 			likeSeen = likeSeen || constraint.Type == "LIKE"
+			constraint.BeforeColumn = int32(min(len(stmt.Columns)+1, math.MaxInt32))
 			stmt.Constraints = append(stmt.Constraints, constraint)
 		} else {
 			// The constraint list is rendered after the columns, which
@@ -641,6 +643,7 @@ func (p *Parser) parsePartitionValues(partDef *ast.PartitionDefinition) error {
 			}
 		} else if p.isTokenMatch("MAXVALUE") {
 			partDef.LessThan = &ast.Identifier{Name: "MAXVALUE"}
+			partDef.LessThanBare = true
 			p.advance()
 		} else {
 			return p.expectedError("( or MAXVALUE")

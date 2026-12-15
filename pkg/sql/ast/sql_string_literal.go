@@ -71,7 +71,7 @@ func (l *LiteralValue) safeStringPrefix() string {
 // stringSQL renders a STRING literal.
 func (l *LiteralValue) stringSQL() string {
 	text := literalText(l.Value)
-	if l.extrasRO().Prefix == "" {
+	if l.extrasRO().Prefix == "" && l.extrasRO().Pieces == nil {
 		if l.extrasRO().BackslashQuote {
 			if !stringLiteralNeedsEscape(text) {
 				return "'" + text + "'"
@@ -93,6 +93,22 @@ func (l *LiteralValue) stringSQL() string {
 // quote, the text escaped with the literal's own rules, and the closing quote.
 func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 	text := literalText(l.Value)
+	if x := l.extrasRO(); x.Pieces != nil && len(x.Pieces.Texts) > 1 && x.Prefix == "" && strings.Join(x.Pieces.Texts, "") == text {
+		piece := LiteralValue{Type: l.Type}
+		piece.setFlags(l.escapeFlags())
+		for i, s := range x.Pieces.Texts {
+			if i > 0 {
+				if x.Pieces.OnLines {
+					buf.WriteByte('\n')
+				} else {
+					buf.WriteByte(' ')
+				}
+			}
+			piece.Value = s
+			piece.writeStringSQL(buf)
+		}
+		return
+	}
 	switch l.extrasRO().Prefix {
 	case "E", "e":
 		// PostgreSQL escape string: backslash sequences are decoded, so the

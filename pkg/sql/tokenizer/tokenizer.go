@@ -819,6 +819,11 @@ func (t *Tokenizer) tokenize(ctx context.Context, input []byte, src string, have
 	} else {
 		tokens = append(tokens, eof)
 	}
+	// Snowflake ? and :N bind variables (markSnowflakeBinds); the legacy
+	// shapes that fingerprints depend on keep the ? and : tokens.
+	if t.dialect == keywords.DialectSnowflake && !t.legacyLexing {
+		tokens = markSnowflakeBinds(tokens)
+	}
 	if scratch {
 		t.tokBuf = tokens
 		t.noteWordSlabUse()
@@ -2717,11 +2722,13 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 						}
 						t.pos.AdvanceRune(rune(c), 1)
 					}
+					t.sqliteVariableTail(true)
 					return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[bindStart:t.pos.Index]})
 				}
 				if isIdentifierStart(nxtR) {
 					t.pos.AdvanceRune(nxtR, nxtSize)
 					t.scanIdentifierTail()
+					t.sqliteVariableTail(false)
 					return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[bindStart:t.pos.Index]})
 				}
 				// Oracle quoted bind name :"My Bind".
@@ -2826,6 +2833,15 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				!t.atFollowsNameChar(atStart)
 			if mysqlFamily && (nextR == '`' || nextR == '\'' || nextR == '"') {
 				return t.readQuotedUserVariable(out, atStart, nextR)
+			}
+
+			// SQLite reads @ and the name characters after it as one
+			// parameter, a name of digits (@1) and a Tcl-style suffix
+			// (@a::b, @a(1)) included.
+			if t.dialect == keywords.DialectSQLite && !t.legacyLexing && (isIdentifierStart(nextR) || nextR >= '0' && nextR <= '9' || t.sqliteScopedName()) {
+				t.scanIdentifierTail()
+				t.sqliteVariableTail(false)
+				return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[atStart:t.pos.Index]})
 			}
 
 			// Check for parameter syntax (@variable)
@@ -2972,9 +2988,17 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 					}
 					t.pos.AdvanceRune(digitR, digitSize)
 				}
+				t.sqliteVariableTail(true)
 				// The '$' is the single byte just before start.
 				return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[start-1 : t.pos.Index]})
 			}
+		}
+		// SQLite Tcl-style $::name (a name in the global namespace) is one
+		// parameter.
+		if t.sqliteScopedName() {
+			dollar := t.pos.Index - 1
+			t.sqliteVariableTail(false)
+			return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[dollar:t.pos.Index]})
 		}
 		// PostgreSQL dollar-quoted strings: $$...$$ or $tag$...$tag$
 		// Check if this starts a dollar-quoted string
@@ -3000,6 +3024,9 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				// variables, SQL Server $action). Emit it as one placeholder
 				// token that keeps the name, like @name and Oracle :name.
 				if t.pos.Index >= len(t.input) || t.input[t.pos.Index] != '$' {
+					if t.pos.Index > tagStart {
+						t.sqliteVariableTail(false)
+					}
 					return setToken(out, models.Token{Type: models.TokenTypePlaceholder, Value: t.src[tagStart-1 : t.pos.Index]})
 				}
 				// The opening tag "$tag$" runs from the '$' just before
@@ -3173,6 +3200,68 @@ func locationAt(input []byte, pos int) models.Location {
 
 func isIdentifierChar(r rune) bool {
 	return isUnicodeIdentifierPart(r)
+}
+
+// sqliteVariableTail extends a SQLite parameter ($name, :name, @name, $1,
+// :1) the way SQLite's tokenizer reads it, under the SQLite dialect only:
+//   - after digits (digits is true), further name characters, so :1a is one
+//     parameter;
+//   - the Tcl-style suffix: any number of "::" followed by name characters
+//     ($ns::name is one parameter; SQLite has no :: cast) and a final
+//     "(...)" holding no white space ($a(1)).
+//
+// A "(" without a ")" before white space is left to the caller, as before:
+// SQLite rejects that token.
+func (t *Tokenizer) sqliteVariableTail(digits bool) {
+	if t.dialect != keywords.DialectSQLite || t.legacyLexing {
+		return
+	}
+	if digits {
+		t.scanIdentifierTail()
+	}
+	in := t.input
+	for t.pos.Index < len(in) {
+		switch c := in[t.pos.Index]; {
+		case c == ':' && t.pos.Index+1 < len(in) && in[t.pos.Index+1] == ':':
+			t.pos.Index += 2
+			t.pos.Column += 2
+			t.scanIdentifierTail()
+		case c == '(':
+			j := t.pos.Index + 1
+			for j < len(in) && in[j] != ')' && !isSQLiteSpace(in[j]) {
+				j++
+			}
+			if j < len(in) && in[j] == ')' {
+				for t.pos.Index <= j {
+					r, size := utf8.DecodeRune(in[t.pos.Index:])
+					t.pos.AdvanceRune(r, size)
+				}
+			}
+			return
+		default:
+			return
+		}
+	}
+}
+
+// sqliteScopedName reports whether the input at the cursor is "::" and a
+// name character, under the SQLite dialect: SQLite reads $::name and
+// @::name as one parameter (a Tcl name in the global namespace).
+func (t *Tokenizer) sqliteScopedName() bool {
+	if t.dialect != keywords.DialectSQLite || t.legacyLexing {
+		return false
+	}
+	in, i := t.input, t.pos.Index
+	if i+2 >= len(in) || in[i] != ':' || in[i+1] != ':' {
+		return false
+	}
+	r, _ := utf8.DecodeRune(in[i+2:])
+	return isIdentifierChar(r)
+}
+
+// isSQLiteSpace reports SQLite's white space bytes (sqlite3Isspace).
+func isSQLiteSpace(c byte) bool {
+	return c == ' ' || c >= '\t' && c <= '\r'
 }
 
 // scanIdentifierTail advances the cursor over identifier-part characters.

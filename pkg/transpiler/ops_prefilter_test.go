@@ -61,34 +61,29 @@ func TestOpsSkipIsSafe(t *testing.T) {
 		}
 	}
 	// Source dialects parse in parallel, then every ordered dialect pair runs
-	// as its own parallel subtest; the totals are checked after both groups.
-	parsed := parseOKByDialect(t, skipped, dialects)
-	t.Run("pairs", func(t *testing.T) {
-		for fi, from := range dialects {
-			for _, to := range dialects {
-				t.Run(string(from)+"_"+string(to), func(t *testing.T) {
-					t.Parallel()
-					for _, sql := range parsed[fi] {
-						tree, err := parser.ParseWithDialect(sql, from)
-						if err != nil {
-							t.Fatalf("reparse %s %q: %v", from, sql, err)
-						}
-						before := fmtTree(t, tree, to)
-						for _, stmt := range tree.Statements {
-							if err := retargetOperators(stmt, from, to); err != nil {
-								ast.ReleaseAST(tree)
-								t.Fatalf("%s -> %s %q: %v", from, to, sql, err)
-							}
-						}
-						after := fmtTree(t, tree, to)
-						ast.ReleaseAST(tree)
-						if after != before {
-							t.Fatalf("%s -> %s %q: %q -> %q", from, to, sql, before, after)
-						}
-					}
-				})
+	// as its own parallel subtest; the totals are checked after the group.
+	parsed := parseOKByDialect(skipped, dialects)
+	forEachDialectPair(t, "pairs", dialects, func(t *testing.T, fi, _ int, from, to keywords.SQLDialect) {
+		requireInputs(t, parsed[fi], from)
+		for _, sql := range parsed[fi] {
+			tree, err := parser.ParseWithDialect(sql, from)
+			if err != nil {
+				t.Fatalf("reparse %s %q: %v", from, sql, err)
+			}
+			before := fmtTree(t, tree, to)
+			for _, stmt := range tree.Statements {
+				if err := retargetOperators(stmt, from, to); err != nil {
+					ast.ReleaseAST(tree)
+					t.Fatalf("%s -> %s %q: %v", from, to, sql, err)
+				}
+			}
+			after := fmtTree(t, tree, to)
+			ast.ReleaseAST(tree)
+			if after != before {
+				t.Fatalf("%s -> %s %q: %q -> %q", from, to, sql, before, after)
 			}
 		}
+		t.Logf("checked %d inputs", len(parsed[fi]))
 	})
 	parseablePairs := 0
 	for _, p := range parsed {

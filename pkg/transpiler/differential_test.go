@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -148,32 +149,27 @@ func TestTranspileDifferential(t *testing.T) {
 	// Counters are per source dialect or per pair; bad is shared atomically
 	// so the 15-message cap still bounds the whole test's output.
 	var bad atomic.Int64
-	parsed := parseOKByDialect(t, sqls, dialects)
+	parsed := parseOKByDialect(sqls, dialects)
 	cnts := make([]int, len(dialects)*len(dialects))
-	t.Run("pairs", func(t *testing.T) {
-		for fi, from := range dialects {
-			for ti, to := range dialects {
-				t.Run(string(from)+"_"+string(to), func(t *testing.T) {
-					t.Parallel()
-					for _, sql := range parsed[fi] {
-						cnts[fi*len(dialects)+ti]++
-						got, gotErr := transpile(sql, from, to, true)
-						want, wantErr := transpile(sql, from, to, false)
-						if got != want || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
-							if bad.Add(1) <= 15 {
-								sh := sql
-								if len(sh) > 160 {
-									sh = sh[:160] + "..."
-								}
-								t.Errorf("DIFF %s->%s %q\n  filtered=(%q, %v)\n  unfilter=(%q, %v)", from, to, sh, truncForLog(got), gotErr, truncForLog(want), wantErr)
-							} else {
-								t.Fail()
-							}
-						}
+	forEachDialectPair(t, "pairs", dialects, func(t *testing.T, fi, ti int, from, to keywords.SQLDialect) {
+		requireInputs(t, parsed[fi], from)
+		for _, sql := range parsed[fi] {
+			cnts[fi*len(dialects)+ti]++
+			got, gotErr := transpile(sql, from, to, true)
+			want, wantErr := transpile(sql, from, to, false)
+			if got != want || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
+				if bad.Add(1) <= 15 {
+					sh := sql
+					if len(sh) > 160 {
+						sh = sh[:160] + "..."
 					}
-				})
+					t.Errorf("DIFF %s->%s %q\n  filtered=(%q, %v)\n  unfilter=(%q, %v)", from, to, sh, truncForLog(got), gotErr, truncForLog(want), wantErr)
+				} else {
+					t.Fail()
+				}
 			}
 		}
+		t.Logf("compared %d inputs", cnts[fi*len(dialects)+ti])
 	})
 	cnt, valid := 0, 0
 	for _, c := range cnts {
@@ -189,26 +185,34 @@ func TestTranspileDifferential(t *testing.T) {
 }
 
 // parseOKByDialect returns, per dialect index, the sqls that parse in that
-// dialect, in input order. Source dialects are parsed in parallel subtests.
-func parseOKByDialect(t *testing.T, sqls []string, dialects []keywords.SQLDialect) [][]string {
-	t.Helper()
+// dialect, in input order. Dialects parse on parallel goroutines rather than
+// subtests, so a -run filter selecting one pair subtest cannot skip parsing
+// and leave that pair without inputs.
+func parseOKByDialect(sqls []string, dialects []keywords.SQLDialect) [][]string {
 	parsed := make([][]string, len(dialects))
-	t.Run("parse", func(t *testing.T) {
-		for fi, from := range dialects {
-			t.Run(string(from), func(t *testing.T) {
-				t.Parallel()
-				for _, sql := range sqls {
-					tree, err := parser.ParseWithDialect(sql, from)
-					if err != nil {
-						continue
-					}
-					ast.ReleaseAST(tree)
-					parsed[fi] = append(parsed[fi], sql)
+	var wg sync.WaitGroup
+	for fi, from := range dialects {
+		wg.Go(func() {
+			for _, sql := range sqls {
+				tree, err := parser.ParseWithDialect(sql, from)
+				if err != nil {
+					continue
 				}
-			})
-		}
-	})
+				ast.ReleaseAST(tree)
+				parsed[fi] = append(parsed[fi], sql)
+			}
+		})
+	}
+	wg.Wait()
 	return parsed
+}
+
+// requireInputs fails a pair subtest that would otherwise pass vacuously.
+func requireInputs(t *testing.T, inputs []string, from keywords.SQLDialect) {
+	t.Helper()
+	if len(inputs) == 0 {
+		t.Fatalf("no inputs parse as %s: the pair would check nothing", from)
+	}
 }
 
 func truncForLog(s string) string {

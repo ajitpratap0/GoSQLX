@@ -19,6 +19,7 @@ package parser
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -92,18 +93,21 @@ func (p *Parser) recordQueryParens(q ast.Statement, n int) {
 	if n <= 0 || p.legacyShapes {
 		return
 	}
+	// n counts "(" tokens the recursion depth limit already bounds, far
+	// below the int32 the counters hold.
+	m := int32(min(n, math.MaxInt32))
 	switch q := q.(type) {
 	case *ast.SetOperation:
 		if q.Tail != nil || q.OuterParens > 0 {
-			q.OuterParens += n
+			q.OuterParens += m
 		} else {
-			q.Parens += n
+			q.Parens += m
 		}
 	case *ast.SelectStatement:
 		if q.HasClausesAfterWindow() || q.Extras != nil && q.Extras.OuterParens > 0 {
-			q.EnsureExtras().OuterParens += n
+			q.EnsureExtras().OuterParens += m
 		} else {
-			q.EnsureExtras().Parens += n
+			q.EnsureExtras().Parens += m
 		}
 	}
 }

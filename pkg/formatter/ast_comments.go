@@ -35,7 +35,7 @@ func JoinASTWithComments(tree *ast.AST, stmts []string, tokens []models.TokenWit
 			layout.Terminated = TerminatedStatements(tree, layout.Dialect)
 		}
 		if !layout.Unterminated.Any() && len(stmts) == len(tree.Statements) {
-			layout.Unterminated = tree.Unterminated
+			layout.Unterminated = tree.UnterminatedMarks()
 		}
 		return JoinWithComments(stmts, tokens, comments, layout)
 	}

@@ -123,12 +123,6 @@ type TableModifiers struct {
 	// Values is a derived table whose body is a VALUES table constructor:
 	// FROM (VALUES (1, 'a'), (2, 'b')) AS v(id, name).
 	Values *Values
-	// ValuesBare reports a Snowflake FROM VALUES (...) written without the
-	// enclosing parentheses; it is rendered that way.
-	ValuesBare bool
-	// HintsNoWith reports SQL Server table hints written without WITH
-	// (dbo.t (NOLOCK)); they are rendered that way.
-	HintsNoWith bool
 	// TableSample is a row-sampling clause: TABLESAMPLE / SAMPLE.
 	TableSample *TableSampleClause
 	// Sample is the ClickHouse SAMPLE k [OFFSET m] of a table expression in
@@ -151,6 +145,12 @@ type TableModifiers struct {
 	IndexedBy string
 	// NotIndexed is the SQLite NOT INDEXED modifier.
 	NotIndexed bool
+	// ValuesBare reports a Snowflake FROM VALUES (...) written without the
+	// enclosing parentheses; it is rendered that way.
+	ValuesBare bool `astjson:"after=Values"`
+	// HintsNoWith reports SQL Server table hints written without WITH
+	// (dbo.t (NOLOCK)); they are rendered that way.
+	HintsNoWith bool `astjson:"after=ValuesBare"`
 	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
 	WithSchema []OpenJSONColumn
 	// InheritStar is the PostgreSQL descendant marker after a table name

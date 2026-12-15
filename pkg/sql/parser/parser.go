@@ -670,14 +670,14 @@ func (p *Parser) parseScriptItem(result *ast.AST) error {
 }
 
 // markUnterminated marks the last statement of result as not followed by
-// ";" (ast.AST.Unterminated).
+// ";" (ast.AST.MarkUnterminated).
 func markUnterminated(result *ast.AST) {
-	result.Unterminated.Mark(len(result.Statements) - 1)
+	result.MarkUnterminated(len(result.Statements) - 1)
 }
 
 // requiresTerminator reports whether stmt is written with ";" even when the
 // source left it out before the next statement, so it is never marked
-// unterminated (ast.AST.Unterminated, ast.BlockStatement.Unterminated). That
+// unterminated (ast.AST.MarkUnterminated, ast.BlockStatement.Unterminated). That
 // holds for a SQL Server MERGE: SQL Server rejects a MERGE that no ";" ends
 // (error 10713), also before END, so the source was invalid there and the
 // formatted output must not keep the omission.

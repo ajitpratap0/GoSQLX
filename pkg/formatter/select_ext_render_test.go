@@ -206,7 +206,7 @@ func selectFieldSamples() map[string]func(*ast.SelectStatement) {
 		"OutputFormat": func(s *ast.SelectStatement) { s.EnsureExtras().OutputFormat = "JSONEachRow" },
 		"LimitComma":   func(s *ast.SelectStatement) { s.EnsureExtras().LimitComma = true },
 		"OffsetFirst":  func(s *ast.SelectStatement) { s.EnsureExtras().OffsetFirst = true },
-		"DistinctWord": func(s *ast.SelectStatement) { s.EnsureExtras().DistinctWord = "DISTINCTROW" },
+		"DistinctWord": func(s *ast.SelectStatement) { s.EnsureExtras().DistinctWord = ast.DistinctRow },
 		"Parens":       func(s *ast.SelectStatement) { s.EnsureExtras().Parens = 1 },
 		"OuterParens":  func(s *ast.SelectStatement) { s.EnsureExtras().OuterParens = 1 },
 		"WithBeforeParens": func(s *ast.SelectStatement) {

@@ -789,17 +789,17 @@ type AliasedExpression struct {
 	// AliasQuote records the delimiters the source wrote around Alias when
 	// they must be kept (see NameQuote).
 	AliasQuote NameQuote
+	// AliasBare reports an alias written without AS that keeps it that way:
+	// a string alias (SELECT id 'name'), a double-quoted one where a
+	// double-quoted token may be a string (MySQL, MariaDB, SQLite,
+	// BigQuery), or a word read as a keyword (SELECT a value). SQL() writes
+	// it back without AS. It follows AliasQuote so that both share a word.
+	AliasBare bool `astjson:"after=AliasLiteral"`
 	// AliasLiteral is the string literal the source wrote as the alias
 	// (AS 'name' in MySQL, MariaDB, SQLite and SQL Server), with its
 	// escaping; Alias holds its value. SQL() writes the literal back.
 	// Rendering for another dialect writes Alias as a delimited name.
 	AliasLiteral *LiteralValue
-	// AliasBare reports an alias written without AS that keeps it that way:
-	// a string alias (SELECT id 'name'), a double-quoted one where a
-	// double-quoted token may be a string (MySQL, MariaDB, SQLite,
-	// BigQuery), or a word read as a keyword (SELECT a value). SQL() writes
-	// it back without AS.
-	AliasBare bool
 }
 
 func (a *AliasedExpression) expressionNode()     {}

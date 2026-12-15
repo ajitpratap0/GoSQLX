@@ -147,3 +147,39 @@ func TestAppend_LegacyChainDepth(t *testing.T) {
 		}
 	}
 }
+
+// TestAppend_SourceSpellingsKeepTheirJSON pins the JSON of the spelling
+// fields whose Go representation was chosen for memory layout: the AST
+// unterminated marks (behind an unexported pointer), the DISTINCT synonym
+// (a uint8) and the fields moved into padding (astjson:"after=" tags).
+func TestAppend_SourceSpellingsKeepTheirJSON(t *testing.T) {
+	for _, q := range []struct{ sql, dialect, want string }{
+		{"SELECT 1 SELECT 2", "sqlserver", `,"Unterminated":{}}`},
+		{"SELECT DISTINCTROW a FROM t", "mysql", `"DistinctWord":"DISTINCTROW"`},
+		{"SELECT UNIQUE a FROM t", "oracle", `"DistinctWord":"UNIQUE"`},
+		{"REPLACE t () VALUES () RETURNING a", "mariadb", `"SetSyntax":false`},
+		{"SELECT * FROM a LEFT SEMI JOIN b ON a.x = b.x", "clickhouse", `"Strictness":"SEMI","StrictnessAfter":true`},
+	} {
+		tree, err := parseTest(q.sql, q.dialect)
+		if err != nil {
+			t.Fatalf("%s: %v", q.sql, err)
+		}
+		got, err := Marshal(tree)
+		ast.ReleaseAST(tree)
+		if err != nil {
+			t.Fatalf("%s: %v", q.sql, err)
+		}
+		if q.want == `"SetSyntax":false` {
+			// SetSyntax is omitted when false: Returning must still come
+			// where it was declared, before the REPLACE spelling flags.
+			s := string(got)
+			if r, n := strings.Index(s, `"Returning"`), strings.Index(s, `"NoInto"`); r < 0 || n < 0 || r > n {
+				t.Errorf("%s: want Returning before NoInto: %s", q.sql, got)
+			}
+			continue
+		}
+		if !strings.Contains(string(got), q.want) {
+			t.Errorf("%s: want %s in %s", q.sql, q.want, got)
+		}
+	}
+}

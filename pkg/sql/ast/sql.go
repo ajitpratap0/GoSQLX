@@ -1936,7 +1936,7 @@ func (s *SetOperation) writeSQL(buf *bytes.Buffer) {
 }
 
 // writeRepeated writes c n times.
-func writeRepeated(buf *bytes.Buffer, c byte, n int) {
+func writeRepeated[N int | int32](buf *bytes.Buffer, c byte, n N) {
 	for ; n > 0; n-- {
 		buf.WriteByte(c)
 	}

@@ -59,19 +59,22 @@ type SelectExtras struct {
 	LimitWithTies    bool             // ClickHouse LIMIT n WITH TIES
 	LimitComma       bool             // MySQL / MariaDB / SQLite / ClickHouse LIMIT offset, count
 	OffsetFirst      bool             // OFFSET m LIMIT n: OFFSET written before LIMIT (PostgreSQL)
-
-	SelectModifiers []string // MySQL/MariaDB HIGH_PRIORITY, STRAIGHT_JOIN, SQL_CALC_FOUND_ROWS, ... after SELECT [DISTINCT]
+	// WithBeforeParens reports that the WITH clause was written before the
+	// parentheses Parens counts ("WITH c AS (...) (SELECT ...)").
+	WithBeforeParens bool `astjson:"after=OuterParens"`
 	// DistinctWord is the synonym spelled for DISTINCT: DISTINCTROW (MySQL,
-	// MariaDB) or UNIQUE (Oracle); "" for DISTINCT.
-	DistinctWord string
-	Into         *SelectInto        // SELECT ... INTO table / variables / OUTFILE
-	Interpolate  *InterpolateClause // ClickHouse ORDER BY ... WITH FILL INTERPOLATE (col AS expr, ...)
-	LimitBy      *LimitByClause     // ClickHouse LIMIT n [OFFSET m] BY expr, ...
-	ForOutput    *ForOutputClause   // SQL Server FOR JSON / FOR XML / FOR BROWSE
-	QueryHints   []QueryHint        // SQL Server OPTION (hint, ...)
-	OutputFormat string             // ClickHouse FORMAT name
-	RowsExamined Expression         // MariaDB LIMIT ... ROWS EXAMINED n
-	Procedure    *FunctionCall      // MySQL / MariaDB PROCEDURE ANALYSE(...)
+	// MariaDB) or UNIQUE (Oracle); DistinctPlain for DISTINCT.
+	DistinctWord DistinctSynonym `astjson:"after=SelectModifiers"`
+
+	SelectModifiers []string           // MySQL/MariaDB HIGH_PRIORITY, STRAIGHT_JOIN, SQL_CALC_FOUND_ROWS, ... after SELECT [DISTINCT]
+	Into            *SelectInto        // SELECT ... INTO table / variables / OUTFILE
+	Interpolate     *InterpolateClause // ClickHouse ORDER BY ... WITH FILL INTERPOLATE (col AS expr, ...)
+	LimitBy         *LimitByClause     // ClickHouse LIMIT n [OFFSET m] BY expr, ...
+	ForOutput       *ForOutputClause   // SQL Server FOR JSON / FOR XML / FOR BROWSE
+	QueryHints      []QueryHint        // SQL Server OPTION (hint, ...)
+	OutputFormat    string             // ClickHouse FORMAT name
+	RowsExamined    Expression         // MariaDB LIMIT ... ROWS EXAMINED n
+	Procedure       *FunctionCall      // MySQL / MariaDB PROCEDURE ANALYSE(...)
 
 	// Parens counts the parentheses written around the SELECT before its
 	// ORDER BY / LIMIT / OFFSET / FETCH, as in "(SELECT a FROM t) ORDER BY
@@ -79,12 +82,63 @@ type SelectExtras struct {
 	// "((SELECT a FROM t) ORDER BY a)". Only a query written in parentheses
 	// on its own (a statement, or "((SELECT ...))" in a derived table)
 	// records them; parentheses around a set operation operand are kept in
-	// SetOperation.LeftParenthesized / RightParenthesized. WithBeforeParens
-	// reports that the WITH clause was written before them ("WITH c AS
-	// (...) (SELECT ...)"). Renderers write them back for the source
-	// dialect; ClearSourceSpellings resets them.
-	Parens, OuterParens int
-	WithBeforeParens    bool
+	// SetOperation.LeftParenthesized / RightParenthesized. Renderers write
+	// them back for the source dialect; ClearSourceSpellings resets them.
+	// They are int32 and the flags above share a word, so that SelectExtras
+	// keeps its size class.
+	Parens, OuterParens int32
+}
+
+// DistinctSynonym is the keyword a SELECT used for DISTINCT
+// (SelectExtras.DistinctWord).
+type DistinctSynonym uint8
+
+const (
+	// DistinctPlain is DISTINCT itself.
+	DistinctPlain DistinctSynonym = iota
+	// DistinctRow is the MySQL / MariaDB synonym DISTINCTROW.
+	DistinctRow
+	// DistinctUnique is the Oracle synonym UNIQUE.
+	DistinctUnique
+)
+
+// DistinctSynonymOf returns the DistinctSynonym spelled word
+// (case-insensitive); DistinctPlain for any other word.
+func DistinctSynonymOf(word string) DistinctSynonym {
+	switch {
+	case strings.EqualFold(word, "DISTINCTROW"):
+		return DistinctRow
+	case strings.EqualFold(word, "UNIQUE"):
+		return DistinctUnique
+	}
+	return DistinctPlain
+}
+
+// Keyword returns the keyword d stands for, upper-case.
+func (d DistinctSynonym) Keyword() string {
+	switch d {
+	case DistinctRow:
+		return "DISTINCTROW"
+	case DistinctUnique:
+		return "UNIQUE"
+	}
+	return "DISTINCT"
+}
+
+// MarshalText encodes d as the synonym it stands for (DISTINCTROW, UNIQUE),
+// or "" for DistinctPlain, the text SelectExtras.DistinctWord held before
+// it became a DistinctSynonym, so JSON renderings of a tree are unchanged.
+func (d DistinctSynonym) MarshalText() ([]byte, error) {
+	if d == DistinctPlain {
+		return []byte{}, nil
+	}
+	return []byte(d.Keyword()), nil
+}
+
+// UnmarshalText decodes the text MarshalText writes.
+func (d *DistinctSynonym) UnmarshalText(text []byte) error {
+	*d = DistinctSynonymOf(string(text))
+	return nil
 }
 
 // HasClausesAfterWindow reports whether s has a clause that is written after
@@ -970,8 +1024,5 @@ func writeInterpolate(buf *bytes.Buffer, c *InterpolateClause) {
 // spelled it: DISTINCT, or its synonym DISTINCTROW (MySQL, MariaDB) or
 // UNIQUE (Oracle).
 func DistinctKeyword(s *SelectStatement) string {
-	if w := s.extrasRO().DistinctWord; w != "" {
-		return w
-	}
-	return "DISTINCT"
+	return s.extrasRO().DistinctWord.Keyword()
 }

@@ -43,10 +43,10 @@ func sourceSpelling(n Node, clear bool) bool {
 	}
 	switch x := n.(type) {
 	case *AST:
-		if x != nil && x.Unterminated.Any() {
+		if x.HasUnterminated() {
 			found = true
 			if clear {
-				x.Unterminated = StatementMarks{}
+				x.ClearUnterminated()
 			}
 		}
 	case *CastExpression:
@@ -60,10 +60,10 @@ func sourceSpelling(n Node, clear bool) bool {
 		if e := x.Extras; e != nil {
 			set(&e.LimitComma)
 			set(&e.OffsetFirst)
-			if e.DistinctWord != "" {
+			if e.DistinctWord != DistinctPlain {
 				found = true
 				if clear {
-					e.DistinctWord = ""
+					e.DistinctWord = DistinctPlain
 				}
 			}
 			if e.LimitBy != nil {
@@ -224,6 +224,13 @@ func sourceSpelling(n Node, clear bool) bool {
 			found = true
 			if clear {
 				x.TryUnterminated, x.CatchUnterminated = StatementMarks{}, StatementMarks{}
+			}
+		}
+	case *CreateTriggerStatement:
+		if x != nil && x.BodyUnterminated.Any() {
+			found = true
+			if clear {
+				x.BodyUnterminated = StatementMarks{}
 			}
 		}
 	}

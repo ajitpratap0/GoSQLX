@@ -75,7 +75,7 @@ type CommentLayout struct {
 	Terminated []bool
 	// Unterminated marks, by index of the rendered statement, the
 	// statements the source did not end with ";" although another statement
-	// follows (ast.AST.Unterminated). Terminator is not written after them,
+	// follows (ast.AST.IsUnterminated). Terminator is not written after them,
 	// so the output keeps the source's statement separators.
 	Unterminated ast.StatementMarks
 	// VerbatimLines writes every Verbatim statement at its source line

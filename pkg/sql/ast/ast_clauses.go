@@ -106,10 +106,11 @@ type JoinClause struct {
 	// the same) and records its parentheses here; the matching "(" go in
 	// front of the chain's first table (see JoinOpenParens).
 	CloseParens uint8
-	Strictness  string // ClickHouse ANY / ALL / ASOF / SEMI / ANTI, Snowflake ASOF
 	// StrictnessAfter reports a strictness written after the join kind
-	// (ClickHouse LEFT SEMI JOIN), rendered there.
-	StrictnessAfter bool
+	// (ClickHouse LEFT SEMI JOIN), rendered there. It sits with the flags
+	// above so that JoinClause keeps its size class.
+	StrictnessAfter bool       `astjson:"after=Strictness"`
+	Strictness      string     // ClickHouse ANY / ALL / ASOF / SEMI / ANTI, Snowflake ASOF
 	Hint            string     // SQL Server HASH / LOOP / MERGE / REMOTE join hint, or MySQL STRAIGHT_JOIN
 	MatchCondition  Expression // Snowflake ASOF JOIN ... MATCH_CONDITION (expr)
 }
@@ -763,13 +764,23 @@ type TableConstraint struct {
 	// IndexNameQuote records the delimiters of IndexName when they must be
 	// kept (see NameQuote).
 	IndexNameQuote NameQuote
-	Using          string
-	Cluster        string
-	Deferrable     string
-	Exprs          []Expression
-	Text           string
-	Granularity    string
-	LikeTable      string
+	// CheckBare reports a ClickHouse CHECK written without its own
+	// parentheses (CHECK a > 0): Check is then the whole expression as
+	// written, parentheses included, and is rendered after CHECK as is.
+	CheckBare bool `astjson:"after=DefaultFor"`
+	// BeforeColumn is 1 + the index of the CREATE TABLE column the
+	// constraint was written in front of, so that it is rendered there
+	// (CREATE TABLE t (a INT, CHECK (a > 0), b INT)); 0, or an index past
+	// the last column, renders it after every column. It and CheckBare sit
+	// in the padding after IndexNameQuote, so TableConstraint keeps its size.
+	BeforeColumn int32 `astjson:"after=CheckBare"`
+	Using        string
+	Cluster      string
+	Deferrable   string
+	Exprs        []Expression
+	Text         string
+	Granularity  string
+	LikeTable    string
 	// LikeTableQuote records the delimiters of LikeTable when they must
 	// be kept (see NameQuote).
 	LikeTableQuote NameQuote
@@ -789,15 +800,6 @@ type TableConstraint struct {
 	// constraint (Type DEFAULT).
 	Exclude    *ExcludeConstraint
 	DefaultFor *DefaultForConstraint
-	// CheckBare reports a ClickHouse CHECK written without its own
-	// parentheses (CHECK a > 0): Check is then the whole expression as
-	// written, parentheses included, and is rendered after CHECK as is.
-	CheckBare bool
-	// BeforeColumn is 1 + the index of the CREATE TABLE column the
-	// constraint was written in front of, so that it is rendered there
-	// (CREATE TABLE t (a INT, CHECK (a > 0), b INT)); 0, or an index past
-	// the last column, renders it after every column.
-	BeforeColumn int
 }
 
 func (t *TableConstraint) expressionNode()     {}
@@ -952,12 +954,12 @@ type PartitionDefinition struct {
 	// NameQuote records the delimiters of Name when they must be kept (see
 	// NameQuote).
 	NameQuote NameQuote
-	Type      string       // FOR VALUES, IN, LESS THAN
-	Values    []Expression // Partition values or bounds
-	LessThan  Expression   // For RANGE: LESS THAN (value)
 	// LessThanBare reports MySQL VALUES LESS THAN MAXVALUE, written without
-	// parentheses.
-	LessThanBare bool
+	// parentheses. It shares NameQuote's word.
+	LessThanBare bool         `astjson:"after=LessThan"`
+	Type         string       // FOR VALUES, IN, LESS THAN
+	Values       []Expression // Partition values or bounds
+	LessThan     Expression   // For RANGE: LESS THAN (value)
 	From         Expression   // For RANGE: FROM (value)
 	To           Expression   // For RANGE: TO (value)
 	InValues     []Expression // For LIST: IN (values)

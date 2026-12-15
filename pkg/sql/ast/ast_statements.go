@@ -72,8 +72,9 @@ type SetOperation struct {
 	// (A UNION B) ORDER BY x"). Renderers write them back for the source
 	// dialect; ClearSourceSpellings resets them. Parentheses around an
 	// operand are recorded in LeftParenthesized / RightParenthesized of the
-	// enclosing operation instead.
-	Parens, OuterParens int
+	// enclosing operation instead. The counts are int32 so that they share
+	// a word and SetOperation keeps its size class.
+	Parens, OuterParens int32
 	WithBeforeParens    bool
 	// Distinct reports an explicit DISTINCT quantifier (UNION DISTINCT,
 	// INTERSECT DISTINCT). It means the same as no quantifier.
@@ -1097,14 +1098,14 @@ type ReplaceStatement struct {
 	Query QueryExpression
 	// SetSyntax marks REPLACE t SET col = expr, ... (Columns plus one Values row).
 	SetSyntax bool
-	// Returning is the MariaDB RETURNING list.
-	Returning []Expression
 	// NoInto reports REPLACE t without INTO and EmptyColumnList an empty
 	// column list, REPLACE t () VALUES (); both are written back that way.
 	NoInto, EmptyColumnList bool
 	// TableNameQuote records the delimiters of TableName when they must be
 	// kept (see NameQuote).
 	TableNameQuote NameQuote
+	// Returning is the MariaDB RETURNING list.
+	Returning []Expression `astjson:"after=SetSyntax"`
 }
 
 func (r *ReplaceStatement) statementNode()      {}
@@ -1148,19 +1149,20 @@ type SequenceOptions struct {
 	// NoMinValue and NoMaxValue are an explicit NO MINVALUE / NOMINVALUE and
 	// NO MAXVALUE / NOMAXVALUE; they matter in ALTER SEQUENCE, where they
 	// reset the bound to its default.
-	NoMinValue  bool
-	NoMaxValue  bool
-	Cache       *LiteralValue // CACHE n or nil when NO CACHE / NOCACHE
-	CycleMode   CycleOption   // CYCLE / NOCYCLE / NO CYCLE (CycleUnspecified if not specified)
-	NoCache     bool          // NOCACHE (explicit; Cache=nil alone is ambiguous)
-	Restart     bool          // bare RESTART (reset to start value)
-	RestartWith *LiteralValue // RESTART WITH n (explicit restart value)
+	NoMinValue bool
+	NoMaxValue bool
+	Cache      *LiteralValue // CACHE n or nil when NO CACHE / NOCACHE
+	CycleMode  CycleOption   // CYCLE / NOCYCLE / NO CYCLE (CycleUnspecified if not specified)
+	NoCache    bool          // NOCACHE (explicit; Cache=nil alone is ambiguous)
+	Restart    bool          // bare RESTART (reset to start value)
 	// Forms records how each valued option was spelled, two bits per
 	// option (SeqStart .. SeqRestart): SeqFormWord for START WITH,
 	// INCREMENT BY, RESTART WITH and the bare MINVALUE n / MAXVALUE n /
 	// CACHE n; SeqFormEquals for START = n (MariaDB, Snowflake); SeqFormBare
-	// for START n, INCREMENT n and RESTART n. Renderers write it back.
-	Forms uint16
+	// for START n, INCREMENT n and RESTART n. Renderers write it back. It
+	// shares the flags' word.
+	Forms       uint16        `astjson:"after=RestartWith"`
+	RestartWith *LiteralValue // RESTART WITH n (explicit restart value)
 }
 
 // Sequence option slots of SequenceOptions.Forms.

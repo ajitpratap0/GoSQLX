@@ -84,7 +84,7 @@ func NewSQLFormatter(opts FormatterOptions) *SQLFormatter {
 
 // Format renders every statement of astObj, separated by "; " in compact mode
 // and ";\n\n" otherwise; a statement the source did not end with ";" gets
-// none (ast.AST.Unterminated). No trailing semicolon is added, except after an
+// none (ast.AST.IsUnterminated). No trailing semicolon is added, except after an
 // Oracle PL/SQL unit, which needs it (see pkgformatter.RequiresTerminator).
 func (f *SQLFormatter) Format(astObj *ast.AST) (string, error) {
 	stmts, err := f.formatStatements(astObj)
@@ -93,7 +93,7 @@ func (f *SQLFormatter) Format(astObj *ast.AST) (string, error) {
 	}
 	layout := f.layout()
 	layout.Terminated = pkgformatter.TerminatedStatements(astObj, f.style.Dialect)
-	layout.Unterminated = astObj.Unterminated
+	layout.Unterminated = astObj.UnterminatedMarks()
 	return pkgformatter.JoinWithComments(stmts, nil, nil, layout)
 }
 
@@ -120,7 +120,7 @@ func (f *SQLFormatter) FormatSource(astObj *ast.AST, source string, tokens []mod
 	layout.Starts = pkgformatter.StatementPositions(astObj)
 	layout.Verbatim = pkgformatter.VerbatimStatements(astObj)
 	layout.Terminated = pkgformatter.TerminatedStatements(astObj, f.style.Dialect)
-	layout.Unterminated = astObj.Unterminated
+	layout.Unterminated = astObj.UnterminatedMarks()
 	return pkgformatter.JoinWithComments(stmts, tokens, comments, layout)
 }
 

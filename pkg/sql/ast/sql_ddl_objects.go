@@ -1286,7 +1286,7 @@ func CreateTableElements(c *CreateTableStatement, column, period, constraint fun
 	n := len(c.Columns)
 	for i := 0; i < n; i++ {
 		for j := range c.Constraints {
-			if c.Constraints[j].BeforeColumn == i+1 {
+			if int(c.Constraints[j].BeforeColumn) == i+1 {
 				constraint(j)
 			}
 		}
@@ -1296,7 +1296,7 @@ func CreateTableElements(c *CreateTableStatement, column, period, constraint fun
 		period(i)
 	}
 	for j := range c.Constraints {
-		if b := c.Constraints[j].BeforeColumn; b == 0 || b > n {
+		if b := int(c.Constraints[j].BeforeColumn); b == 0 || b > n {
 			constraint(j)
 		}
 	}

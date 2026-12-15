@@ -121,7 +121,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// Initialise the statement early so clause parsers can check dialect etc.
 	selectStmt.Distinct = isDistinct
 	if distinctWord != "" {
-		selectStmt.EnsureExtras().DistinctWord = distinctWord
+		selectStmt.EnsureExtras().DistinctWord = ast.DistinctSynonymOf(distinctWord)
 	}
 	selectStmt.DistinctOnColumns = distinctOnColumns
 	selectStmt.Top = topClause

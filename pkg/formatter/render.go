@@ -179,7 +179,7 @@ func formatASTTokens(a *ast.AST, opts ast.FormatOptions, tokens []models.TokenWi
 		sep = "\n"
 	}
 	var result string
-	if !hasBatch && !a.Unterminated.Any() {
+	if !hasBatch && !a.HasUnterminated() {
 		result = strings.Join(parts, sep)
 	} else {
 		var joined strings.Builder

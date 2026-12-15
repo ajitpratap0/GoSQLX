@@ -205,8 +205,8 @@ for `validate`, `parse`, `analyze`, `lint` and `format`, and gets the same verdi
 (including an empty argument such as `gosqlx validate ""`), from a file or from stdin
 (including stdin with no bytes at all); `parse` prints an empty statement list, `analyze`
 an empty report, and `format` and `highlight` of empty input print nothing.
-`optimize` needs a statement and reports `no SQL statements found` for all of these inputs;
-`transpile` also needs a statement and fails on empty input.
+`optimize` needs a statement and reports `no SQL statements found` for all of these inputs.
+`transpile` of such input prints nothing and exits 0, as `gosqlx.Transpile` returns `""`.
 Inline SQL uses the dialect from `validate.dialect` in `.gosqlx.yml` unless `--dialect` is given.
 A file that fails as a whole is checked again statement by statement, so
 scripts that use the T-SQL `GO` batch separator or the MySQL `DELIMITER`
@@ -622,7 +622,7 @@ gosqlx lint [file...] [flags]
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
 | `--max-length` | int | 100 | Maximum line length for L005 rule |
-| `--fail-on-warn` | bool | false | Exit with error code on warnings |
+| `--fail-on-warn` | bool | false | Also exit 1 on warning-severity violations (info never fails the run) |
 | `--security` | bool | false | Also run the SQL security scanner |
 
 For files that parse successfully, `lint --security` merges findings from the
@@ -695,17 +695,20 @@ gosqlx lint -
 
 | Code | Meaning |
 |------|---------|
-| 0 | No violations found |
-| 1 | Any violation found (error, warning, or info), or the SQL has a syntax error - usable as CI gate |
+| 0 | No error-severity violations (warnings and info are reported but do not fail the run without `--fail-on-warn`) |
+| 1 | An error-severity violation (for example L002 mixed indentation), a warning with `--fail-on-warn`, a syntax error, a file that cannot be read, or a `--security` finding |
 
-> Since v1.9.0, `gosqlx lint` exits 1 whenever any violation is found (error, warning, or info).
-> `--fail-on-warn` is therefore redundant for exit codes.
+> The exit code is the same whether the SQL comes from a file, an inline argument or stdin.
+> Info violations (L005, L006, L008, L010) never fail the run, with or without `--fail-on-warn`.
+> From v1.9.0 until this release, files exited 1 on any violation while stdin and inline SQL
+> did not; use `--fail-on-warn` to keep failing CI on warnings.
 >
-> SQL that does not tokenize or parse is reported as a syntax error and also exits 1; the style
+> SQL that does not tokenize or parse is reported as a syntax error and exits 1; the style
 > rules that need no parse tree still report their violations. With `--auto-fix` the exit code
-> reflects what is left after the fixes. An empty or comment-only file, and comment-only stdin,
-> has no violations and exits 0. `lint` reads `.gosqlx.yml` like the other commands: a broken file
-> is an error, and `validate.dialect` is the default dialect unless `--dialect` is given.
+> reflects what is left after the fixes. Input with no statements (empty, comments or only `;`)
+> exits 0 unless a whitespace rule fires (a line of spaces is L001, a warning). `lint` reads
+> `.gosqlx.yml` like the other commands: a broken file is an error, and `validate.dialect` is the
+> default dialect unless `--dialect` is given.
 
 ```bash
 echo 'SELEC 1' | gosqlx lint
@@ -888,10 +891,14 @@ Review the output of a migration before you run it.
 #### Syntax
 
 ```bash
-gosqlx transpile [SQL] [flags]
+gosqlx transpile [SQL|file] [flags]
 ```
 
-Pass the SQL as one argument or pipe it on stdin.
+Pass the SQL or a file path as one argument, or pipe it on stdin (no argument or `-`).
+An argument that names no file is SQL, even compact SQL with path characters such as
+`SELECT[a]FROM[t]`; when it does not transpile either, the error also reports the missing file.
+Input with no statements (empty, whitespace, comments or only `;`) prints nothing and exits 0
+from every source.
 
 #### Flags
 
@@ -953,7 +960,66 @@ gosqlx transpile --from pg --to mysql "SELECT @ x, |/ y FROM t"
 
 gosqlx transpile --from mysql --to oracle "SELECT a ^ b FROM t"
 # Error: transpile: rewrite: the bitwise XOR operator ^ has no equivalent in oracle
+
+gosqlx transpile --from clickhouse --to oracle "SELECT a % 3, a % b FROM t"
+# SELECT MOD(a, 3), MOD(a, NULLIF(b, 0)) FROM t
+
+gosqlx transpile --from pg --to sqlserver "SELECT MOD(a + 1, b), 2 * MOD(a, b) FROM t"
+# SELECT (a + 1) % b, 2 * (a % b) FROM t
+
+gosqlx transpile --from sqlite --to postgresql "SELECT a % 3 FROM t"
+# SELECT (a - a % 1) % 3 FROM t
+
+gosqlx transpile --from oracle --to sqlserver "SELECT MOD(a, b) FROM t"
+# SELECT CASE WHEN b = 0 THEN a ELSE a % NULLIF(b, 0) END FROM t
 ```
+
+Modulo is spelled `%` everywhere except Oracle and BigQuery, `MOD(x, n)`
+everywhere except SQL Server, and also `modulo(x, n)` in ClickHouse. The result
+has the sign of the dividend in every engine (`-7 % 3` is `-1`, `7 % -3` is
+`1`), so transpile changes the spelling:
+
+- `%` (and the MySQL, MariaDB and ClickHouse `MOD` operator) becomes
+  `MOD(x, n)` for Oracle and BigQuery.
+- The MySQL, MariaDB and ClickHouse `MOD` operator (`a MOD b`) becomes `a % b`
+  for the other targets.
+- `MOD(x, n)` becomes `x % n` for SQL Server, with parentheses that keep its
+  operands and its place in the expression.
+- ClickHouse `modulo(x, n)` becomes `x % n`, or `MOD(x, n)` for Oracle and
+  BigQuery.
+
+Three cases change the value, so transpile also rewrites the operands:
+
+- SQLite's `%` converts both operands to integers, truncating them
+  (`-7.5 % 2` is `-1.0` there, `-1.5` elsewhere), and gives an integer for
+  integer operands and a real otherwise (`7 % 4 / 2` is `1`, `7.5 % 2 / 2` is
+  `0.5`). From SQLite, each operand of `%` that is not an integer literal or
+  NULL is truncated in the target with a form that keeps its type:
+  `x - x % 1` for PostgreSQL, `TRUNCATE(x, 0)` for MySQL and MariaDB,
+  `ROUND(x, 0, 1)` for SQL Server, `TRUNC(x)` for Oracle, Snowflake and
+  Redshift, `toInt64(x)` for ClickHouse and `TRUNC(CAST(x AS NUMERIC))` for
+  BigQuery (whose `/`, like ClickHouse's, always returns a float). A string
+  operand (`'12abc' % 5`, which SQLite reads as `12 % 5`) is refused, and so
+  is a PostgreSQL operand that is not safe to write twice (a subquery, `CASE`
+  or a function such as `random()`). SQLite's `mod()` function keeps the
+  fraction and is not converted.
+- Oracle's `MOD(x, 0)` returns `x`, where the other engines return NULL or
+  fail. Sent to Oracle, a `%` or `MOD` divisor that is not a non-zero integer
+  literal is written `NULLIF(n, 0)`. Sent from Oracle, such a `MOD(x, n)`
+  becomes `CASE WHEN n = 0 THEN x ELSE MOD(x, NULLIF(n, 0)) END` (with
+  `x % NULLIF(n, 0)` for SQL Server). That writes `x` and `n` twice, so it is
+  refused when either is not safe to evaluate twice: a subquery, `CASE`
+  (including a nested guarded `MOD`), a window or aggregate call, or a function
+  other than `ABS`, `CEIL`, `COALESCE`, `FLOOR`, `MOD`, `NULLIF`, `NVL`,
+  `ROUND`, `SIGN` and `TRUNC`.
+- ClickHouse computes `%` of a Decimal by an integer on the scaled value
+  (`toDecimal64(7.5, 1) % 2` is `0.1`, not `1.5`). Transpile does not know the
+  column types, so a ClickHouse source with Decimal columns can give a
+  different result on the target; float and integer operands match.
+
+Otherwise a zero divisor keeps each engine's behaviour, as division does: NULL
+on MySQL, MariaDB and SQLite, an error on PostgreSQL, SQL Server, ClickHouse and
+BigQuery.
 
 #### What translates and what fails
 

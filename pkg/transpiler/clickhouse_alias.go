@@ -478,7 +478,7 @@ func (r *chAliases) groupBy(list []ast.Expression) error {
 			// The other engines read the name as a table column first, so
 			// the key is the expression even when the SELECT shows no such
 			// column.
-			if constantKey(t, r.to) {
+			if constantGroupKey(t, r.to) {
 				return r.refuseAt(fmt.Sprintf("ClickHouse alias %s of a constant as a GROUP BY key", name),
 					"written as the constant it would be a select-list position or an invalid GROUP BY key", aliasConstantHint, k)
 			}

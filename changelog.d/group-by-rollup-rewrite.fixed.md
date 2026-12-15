@@ -2,5 +2,5 @@
   - Both forms return the same rows, `NULL` subtotal rows included. Checked on PostgreSQL 17, Oracle 23ai, SQL Server, MySQL 8.4, MariaDB 11 and ClickHouse; Snowflake, BigQuery and Redshift from their documentation.
   - SQL Server, MySQL, MariaDB and ClickHouse run the `WITH` form, so it is copied unchanged for them (`WITH CUBE` is refused for MySQL and MariaDB, which have no cube).
   - The rewrite applies in every `SELECT` of the statement: subqueries, CTEs and set-operation branches. For Oracle a select-list alias key is rewritten too (`GROUP BY ROLLUP(x)`).
-  - ClickHouse grouping forms are translated as well. In subtotal rows ClickHouse writes the key type's default value instead of `NULL` for non-`Nullable` keys unless `group_by_use_nulls = 1` (CLI guide, known differences).
+  - ClickHouse grouping forms are translated as well. From ClickHouse, subtotal rows can differ: ClickHouse writes the key type's default value instead of `NULL` for non-`Nullable` keys unless `group_by_use_nulls = 1` (CLI guide, known differences). To ClickHouse, the query gets `SETTINGS group_by_use_nulls = 1`.
   - For MariaDB, which has no `ROLLUP(...)`, a `GROUP BY` that is one `ROLLUP(a, b)` over single values, without `ORDER BY`, becomes `GROUP BY a, b WITH ROLLUP`. v1.18.2 copied `ROLLUP(...)`, which MariaDB rejects.

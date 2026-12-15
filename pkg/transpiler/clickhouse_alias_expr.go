@@ -103,12 +103,12 @@ func exprKinds(e ast.Expression) (agg, win, sub bool) {
 	return
 }
 
-// constantKey reports whether e, written as a GROUP BY key for target to,
+// constantGroupKey reports whether e, written as a GROUP BY key for target to,
 // would not group by its value: a literal (with sign or parentheses) is a
 // select-list position in PostgreSQL, MySQL, MariaDB and SQLite (ClickHouse
 // reads GROUP BY 1 as one too) and not a valid key in the others, and SQL
 // Server rejects any key that names no column (error 164).
-func constantKey(e ast.Expression, to keywords.SQLDialect) bool {
+func constantGroupKey(e ast.Expression, to keywords.SQLDialect) bool {
 unwrap:
 	for {
 		switch x := e.(type) {

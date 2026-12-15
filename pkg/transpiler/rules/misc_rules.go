@@ -125,44 +125,44 @@ var valuesStep = step{pred: isValues, apply: func(stmt ast.Statement) error {
 	return nil
 }}
 
-// valuesFunctionStep refuses a VALUES list inside IN (...) for MySQL and
-// MariaDB targets. A parser reading of it as a call of the function
-// VALUES(...) would be read by MySQL and MariaDB as that function (it names
-// the new row in ON DUPLICATE KEY UPDATE) returning NULL, not as a row list;
-// a row-constructor query in an IN subquery is not checked against the
-// engines, so it fails closed as well. A MySQL or MariaDB source writes the
-// function on purpose and is not affected.
+// ValuesRowsPlain writes MySQL's VALUES ROW(1, 2), ROW(3, 4) rows, of a
+// VALUES query and of INSERT ... VALUES, as (1, 2), (3, 4): the spelling of
+// every other engine, MariaDB included, which rejects ROW(...) there. The
+// rows are the same (checked on MySQL 8.4 and MariaDB 11.8).
+func ValuesRowsPlain(stmt ast.Statement) error {
+	if stmt == nil {
+		return nil
+	}
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.Values:
+			if x != nil {
+				x.RowConstructor = false
+			}
+		case *ast.InsertStatement:
+			if x != nil && x.Extras != nil {
+				x.Extras.ValuesRow = false
+			}
+		}
+		return true
+	})
+	return nil
+}
+
+// valuesFunctionStep refuses the function VALUES(...) for MySQL and MariaDB
+// targets when another dialect wrote it: there it names the new row in ON
+// DUPLICATE KEY UPDATE, and elsewhere returns NULL. A MySQL or MariaDB source
+// writes the function on purpose and is not affected. A VALUES list inside
+// IN (...) is a query, not this function: MariaDB 11.8 runs it as written and
+// MySQL 8.4 with ROW(...) rows (valuesStep), so it is kept.
 func valuesFunctionStep(to keywords.SQLDialect) step {
 	return step{
 		pred: func(n ast.Node) bool {
-			switch x := n.(type) {
-			case *ast.FunctionCall:
-				return x != nil && strings.EqualFold(x.Name, "VALUES")
-			case *ast.InExpression:
-				return x != nil && isValuesQuery(x.Subquery)
-			}
-			return false
+			x, ok := n.(*ast.FunctionCall)
+			return ok && x != nil && strings.EqualFold(x.Name, "VALUES")
 		},
 		apply: func(stmt ast.Statement) error {
-			return fmt.Errorf("a VALUES list inside IN (...) cannot be transpiled to %s: use IN (SELECT ...) or a value list", to)
+			return fmt.Errorf("the function VALUES(...) cannot be transpiled to %s: it names the new row of ON DUPLICATE KEY UPDATE there", to)
 		},
-	}
-}
-
-// isValuesQuery reports whether q is a VALUES query, alone or as the first
-// operand of a set operation.
-func isValuesQuery(q ast.Statement) bool {
-	for {
-		switch x := q.(type) {
-		case *ast.Values:
-			return x != nil
-		case *ast.SetOperation:
-			if x == nil {
-				return false
-			}
-			q = x.Left
-		default:
-			return false
-		}
 	}
 }

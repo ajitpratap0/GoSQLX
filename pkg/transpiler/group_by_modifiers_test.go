@@ -158,6 +158,12 @@ func TestTranspileGroupByRollupCubeMatrix(t *testing.T) {
 					continue
 				case same:
 					want = f.sql
+					// To ClickHouse, the subtotal rows' grouping columns are
+					// NULL as in the source (ClickHouse otherwise returns 0
+					// or '').
+					if to == ch && from != ch {
+						want += " SETTINGS group_by_use_nulls = 1"
+					}
 				}
 				if err != nil || got != want {
 					t.Errorf("%s -> %s %q:\n got  %q, %v\n want %q", from, to, f.sql, got, err, want)
@@ -178,13 +184,13 @@ func TestTranspileGroupByRollupRewriteShapes(t *testing.T) {
 		want     string
 	}{
 		{`SELECT a, SUM(v) FROM t GROUP BY a WITH ROLLUP HAVING SUM(v) > 20 ORDER BY a`, my, pg,
-			`SELECT a, SUM(v) FROM t GROUP BY ROLLUP(a) HAVING SUM(v) > 20 ORDER BY a`},
+			`SELECT a, SUM(v) FROM t GROUP BY ROLLUP(a) HAVING SUM(v) > 20 ORDER BY a NULLS FIRST`},
 		{`SELECT a, b, SUM(v), GROUPING(a) FROM t GROUP BY a, b WITH ROLLUP`, my, ora,
 			`SELECT a, b, SUM(v), GROUPING(a) FROM t GROUP BY ROLLUP(a, b)`},
 		{`SELECT a + 1, SUM(v) FROM t GROUP BY a + 1 WITH ROLLUP`, mar, pg,
 			`SELECT a + 1, SUM(v) FROM t GROUP BY ROLLUP(a + 1)`},
 		{`SELECT x.a, SUM(x.v) FROM (SELECT a, v FROM t) x GROUP BY x.a WITH ROLLUP ORDER BY x.a LIMIT 5`, my, pg,
-			`SELECT x.a, SUM(x.v) FROM (SELECT a, v FROM t) x GROUP BY ROLLUP(x.a) ORDER BY x.a LIMIT 5`},
+			`SELECT x.a, SUM(x.v) FROM (SELECT a, v FROM t) x GROUP BY ROLLUP(x.a) ORDER BY x.a NULLS FIRST LIMIT 5`},
 		{`SELECT * FROM (SELECT a, count(*) AS n FROM t GROUP BY a WITH ROLLUP) AS s`, my, pg,
 			`SELECT * FROM (SELECT a, count(*) AS n FROM t GROUP BY ROLLUP(a)) s`},
 		{`WITH c AS (SELECT a, count(*) AS n FROM t GROUP BY a WITH CUBE) SELECT * FROM c`, ms, pg,
@@ -292,6 +298,7 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		nested   = `SELECT a, b, SUM(v) FROM t GROUP BY GROUPING SETS(ROLLUP(a), (b))`
 		rowItem  = `SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a, (a, b))`
 		rollupOB = `SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a, b) ORDER BY a, b`
+		useNulls = ` SETTINGS group_by_use_nulls = 1`
 		withOB   = `SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH ROLLUP ORDER BY a, b`
 		grpRoll  = `SELECT a, b, SUM(v), GROUPING(a) FROM t GROUP BY ROLLUP(a, b)`
 		grpWith  = `SELECT a, b, SUM(v), GROUPING(a) FROM t GROUP BY a, b WITH ROLLUP`
@@ -341,7 +348,8 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		// positions; no CUBE() (HeatWave only, error 3889), no GROUPING SETS,
 		// no other key beside ROLLUP(); GROUPING() only with ROLLUP (1111).
 		{rollupFn, pg, my, rollupFn},
-		{rollupOB, pg, my, rollupOB},
+		// The ORDER BY keys get PostgreSQL's NULL placement (null_ordering.go).
+		{rollupOB, pg, my, `SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a, b) ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a, CASE WHEN b IS NULL THEN 1 ELSE 0 END, b`},
 		{posFn, pg, my, posFn},
 		{grpRoll, pg, my, grpRoll},
 		{cubeFn, pg, my, cCube},
@@ -372,12 +380,13 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		{`SELECT * FROM (SELECT a, SUM(v) AS s FROM t GROUP BY a WITH ROLLUP) AS x ORDER BY a`, my, mar,
 			`SELECT * FROM (SELECT a, SUM(v) AS s FROM t GROUP BY a WITH ROLLUP) x ORDER BY a`},
 
-		// ClickHouse: each form alone, never beside another key or nested.
-		{rollupFn, pg, ch, rollupFn},
-		{cubeFn, pg, ch, cubeFn},
-		{sets, pg, ch, sets},
-		{rowItem, pg, ch, rowItem},
-		{rollupOB, pg, ch, rollupOB},
+		// ClickHouse: each form alone, never beside another key or nested,
+		// with group_by_use_nulls so subtotal rows hold NULL as in the source.
+		{rollupFn, pg, ch, rollupFn + useNulls},
+		{cubeFn, pg, ch, cubeFn + useNulls},
+		{sets, pg, ch, sets + useNulls},
+		{rowItem, pg, ch, rowItem + useNulls},
+		{rollupOB, pg, ch, rollupOB + useNulls},
 		{grpPlain, pg, ch, grpPlain},
 		{mixed, pg, ch, cMixed},
 		{mixedSet, pg, ch, cMixed},
@@ -460,7 +469,7 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		{rowConst, ch, rs, cRowConst},
 		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b), ROLLUP(v)`, pg, bq, cMixed},
 		{`SELECT a, b, SUM(v) FROM t GROUP BY ((a, b), v) ORDER BY a`, pg, my,
-			`SELECT a, b, SUM(v) FROM t GROUP BY a, b, v ORDER BY a`},
+			`SELECT a, b, SUM(v) FROM t GROUP BY a, b, v ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a`},
 		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b), ROLLUP(v)`, pg, ms,
 			`SELECT a, b, SUM(v) FROM t GROUP BY a, b, ROLLUP(v)`},
 		{`SELECT a, b, SUM(v) FROM t GROUP BY (a, b), ROLLUP(v)`, pg, my, cMixed},

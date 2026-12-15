@@ -284,6 +284,17 @@ func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 	var target *ast.SelectStatement
 	var owner *ast.SetOperation
 	switch s := stmt.(type) {
+	case *ast.Values:
+		// (VALUES (1), (2)) ORDER BY 1: the clauses apply to the rows of
+		// the constructor, as they do written without the parentheses.
+		if s.Tail != nil {
+			return goerrors.UnsupportedFeatureError(
+				"ORDER BY/LIMIT/OFFSET/FETCH after a parenthesized query that has its own ORDER BY/LIMIT/OFFSET/FETCH",
+				p.currentLocation(),
+				"",
+			)
+		}
+		return p.attachValuesTail(s, s)
 	case *ast.SelectStatement:
 		target = s
 	case *ast.SetOperation:

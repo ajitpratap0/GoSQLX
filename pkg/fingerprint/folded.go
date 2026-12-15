@@ -12,8 +12,8 @@ import (
 
 // ModeFolded (version 3) is the version-2 normal form computed from a token
 // stream in which every bind parameter is one placeholder token "?", plus
-// one rule in appendNormalV2: a sign directly before a numeric literal that
-// is redacted is dropped (see foldSign). A statement with no bind parameter
+// one rule: a sign directly before a numeric literal that is redacted is
+// dropped (see foldSign and foldSigns). A statement with no bind parameter
 // and no signed literal therefore has the same normal form in both modes.
 
 // operandPunct reports whether a token of type p that is not a keyword is
@@ -353,7 +353,7 @@ func wordCtx(pp models.TokenType, c operandCtx, w uint8, d keywords.SQLDialect) 
 
 // advance returns the ModeFolded context after token t, given the type pp
 // of the token before it (a dropped ASC does not count) and the context c
-// after that token. foldBinds and appendNormalV2 both use it, so the two
+// after that token. foldBinds and foldSigns both use it, so the two
 // passes agree.
 func advance(pp models.TokenType, c operandCtx, t *models.TokenWithSpan, d keywords.SQLDialect) operandCtx {
 	p := t.Token.Type
@@ -371,36 +371,6 @@ func advance(pp models.TokenType, c operandCtx, t *models.TokenWithSpan, d keywo
 		return operandCtx(k)
 	}
 	return nextCtx(pp, c, p, d)
-}
-
-// foldCursor is the ModeFolded context appendNormalV2 keeps: ctx is the
-// context after the token before (see advance), and prev that token's type;
-// unlike the loop's prev, it skips a dropped ASC. operand reports whether
-// only an operand could follow the token before prev, other than '(' and ','.
-type foldCursor struct {
-	ctx     operandCtx
-	prev    models.TokenType
-	operand bool
-	d       keywords.SQLDialect
-}
-
-// step advances the cursor over token t.
-func (f *foldCursor) step(t *models.TokenWithSpan) {
-	f.operand = f.ctx == ctxOperand && f.prev != models.TokenTypeComma
-	f.ctx = advance(f.prev, f.ctx, t, f.d)
-	f.prev = t.Token.Type
-}
-
-// call reports, for the '(' after a name, whether the name follows an
-// operator or an operand keyword, so the parentheses hold function
-// arguments, as in DEFAULT abs(-1) in DDL. A type name follows a value (a
-// column name, AS, '::'), and its parentheses hold a type modifier such as
-// NUMERIC(5,-2). After '(' and ',' a name can be a nested type
-// (Nullable(Decimal(10,2)), Map(String, Decimal(10,2))), so there the
-// parentheses stay a possible modifier. It reports false outside ModeFolded
-// (f is nil), where DDL treats both alike.
-func (f *foldCursor) call() bool {
-	return f != nil && f.operand
 }
 
 // foldSign reports whether the sign token ts[i] is dropped in ModeFolded: it

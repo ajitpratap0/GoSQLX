@@ -54,15 +54,16 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	if !asciiOnly(sql) {
 		markDecodedNames(toks)
 	}
-	if opts.Mode == ModeFolded {
-		toks = foldBinds(toks, opts.Dialect)
+	folded := opts.Mode == ModeFolded
+	if folded {
+		toks = foldSigns(foldBinds(toks, opts.Dialect), opts.Dialect)
 	}
 	b, ok := normalBuffers.Get().(*normalBuffer)
 	if !ok || b == nil {
 		b = &normalBuffer{}
 	}
 	defer putNormalBuffer(b)
-	b.data = appendNormalV2(b.data[:0], toks, sql, opts)
+	b.data = appendNormal(b.data[:0], toks, sql, opts)
 	if len(b.data) == 0 {
 		return "", ErrEmpty
 	}
@@ -71,7 +72,7 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	}
 	digest := sha256.Sum256(b.data)
 	var encoded [67]byte
-	if opts.Mode == ModeFolded {
+	if folded {
 		copy(encoded[:], VersionFoldedPrefix)
 	} else {
 		copy(encoded[:], VersionPrefix)
@@ -82,7 +83,6 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 
 type frame struct {
 	cast, modifier, in, row                      bool
-	call                                         bool // ModeFolded: a tentative modifier that holds function arguments (see foldCursor.call)
 	start, element, comma, previous, previousEnd int
 	rowPrevious, rowEnd, rowComma                int
 }
@@ -270,16 +270,11 @@ func redactModifierPrefix(b []byte, start int) []byte {
 	return b[:w]
 }
 
-func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Options) []byte {
+// appendNormal appends the version-2 normal form of ts to b. Every mode
+// shares it; ModeFolded prepares ts beforehand (foldBinds, foldSigns), so
+// this loop does no folding work.
+func appendNormal(b []byte, ts []models.TokenWithSpan, sql string, opts Options) []byte {
 	doubleQuotedStrings := opts.Dialect == keywords.DialectMySQL || opts.Dialect == keywords.DialectMariaDB || opts.Dialect == keywords.DialectBigQuery
-	// fold is the ModeFolded sign context (see foldCursor), nil in the
-	// other modes: one pointer keeps the default loop's state small.
-	var cursor foldCursor
-	var fold *foldCursor
-	if opts.Mode == ModeFolded {
-		cursor = foldCursor{ctx: ctxQuery, prev: models.TokenTypeEOF, d: opts.Dialect}
-		fold = &cursor
-	}
 	// Keep shallow queries on the stack; allocate only for deeper nesting.
 	var local [32]frame
 	stack := local[:]
@@ -331,26 +326,7 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 			unary = false
 			pendingInto = false
 			unaryColon = false
-			if fold != nil {
-				fold.ctx, fold.prev, fold.operand = ctxQuery, models.TokenTypeSemicolon, false
-			}
 			continue
-		}
-		// ModeFolded drops a sign before a numeric literal that is redacted,
-		// before any state sees it, so -1 normalizes exactly like 1. Numbers
-		// in a type modifier are kept, and so is their sign.
-		if fold != nil && (typ == models.TokenTypeMinus || typ == models.TokenTypePlus) && foldSign(ts, i, fold.ctx) {
-			if depth == 0 || depth > len(stack) || !stack[depth-1].modifier {
-				continue
-			}
-			// In function arguments (DEFAULT abs(-1)) the sign ends the
-			// tentative modifier, as it does in the default mode, so the
-			// literal is redacted and the sign dropped.
-			if f := &stack[depth-1]; f.call {
-				b = redactModifierPrefix(b, f.start)
-				f.modifier = false
-				continue
-			}
 		}
 		if !statement {
 			if pending {
@@ -628,7 +604,7 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 				if depth <= len(stack) {
 					m := (nameToken(prev) || prev.Token.Type.IsDataType()) && (ddl || before.Token.Type == models.TokenTypeDoubleColon || (before.Token.Type == models.TokenTypeAs && f != nil && f.cast))
 					in := prev.Token.Type == models.TokenTypeIn && next.Token.Type != models.TokenTypeSelect && next.Token.Type != models.TokenTypeWith && next.Token.Type != models.TokenTypeValues && next.Token.Type != models.TokenTypeTable
-					stack[depth-1] = frame{cast: castName(prev, opts.Dialect), modifier: m, call: m && fold.call(), in: in, row: isRow, start: len(b), element: len(b), previous: -1, rowPrevious: -1, comma: start}
+					stack[depth-1] = frame{cast: castName(prev, opts.Dialect), modifier: m, in: in, row: isRow, start: len(b), element: len(b), previous: -1, rowPrevious: -1, comma: start}
 				}
 			} else if typ == models.TokenTypeRParen && depth > 0 {
 				row := f != nil && f.row
@@ -693,10 +669,6 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 			if p == models.TokenTypeAtAt && noSpace && quote == 0 && opts.Dialect == keywords.DialectSQLServer && nameStart(value) {
 				written = models.TokenWithSpan{Token: models.Token{Type: models.TokenTypeIdentifier, Value: "@@" + value}}
 			}
-		}
-		// The normal form drops ASC, so it does not change the context.
-		if fold != nil && (typ != models.TokenTypeAsc || dotted) {
-			fold.step(&t)
 		}
 		before = prev
 		prev = t

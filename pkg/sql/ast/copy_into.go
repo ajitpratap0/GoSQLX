@@ -37,6 +37,9 @@ type CopyIntoStatement struct {
 	// Text is the statement's source text, as the verbatim UtilityStatement
 	// held it; empty in hand-built trees. SQL() does not use it.
 	Text string
+	// sourceSQL is SQL() when SetSourceText recorded Text (see
+	// CurrentSourceText).
+	sourceSQL string
 }
 
 func (c *CopyIntoStatement) statementNode()      {}

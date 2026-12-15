@@ -292,7 +292,11 @@ func (p *Parser) parseAlterVerbatim(word string) (ast.Statement, error) {
 	pos := p.tokens[start].Start
 	p.seek(end)
 	u := &ast.UtilityStatement{Kind: "ALTER " + word, Text: text, Pos: pos}
-	if typed := p.typedVerbatim(u, start, end); typed != nil {
+	typed, err := p.typedVerbatim(u, start, end)
+	if err != nil {
+		return nil, err
+	}
+	if typed != nil {
 		return typed, nil
 	}
 	return u, nil

@@ -636,7 +636,11 @@ func (p *Parser) parseVerbatimStatement(kind string) (ast.Statement, bool, error
 		return nil, true, err
 	}
 	u := &ast.UtilityStatement{Kind: kind, Text: text, Pos: pos}
-	if typed := p.typedVerbatim(u, start, p.currentPos); typed != nil {
+	typed, err := p.typedVerbatim(u, start, p.currentPos)
+	if err != nil {
+		return nil, true, err
+	}
+	if typed != nil {
 		return typed, true, nil
 	}
 	return u, true, nil

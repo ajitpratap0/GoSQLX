@@ -22,17 +22,19 @@ import (
 
 // typedVerbatim returns the typed form of the verbatim statement u, which
 // spans tokens [start, end), or nil to keep u. The parser is left at end
-// either way.
-func (p *Parser) typedVerbatim(u *ast.UtilityStatement, start, end int) ast.Statement {
+// either way. A decode that does not complete only keeps u, but a context
+// cancellation observed while decoding is returned: the fallbacks inside
+// the decoders (a body kept as a verbatim leaf) must not hide it.
+func (p *Parser) typedVerbatim(u *ast.UtilityStatement, start, end int) (ast.Statement, error) {
 	decode := p.typedVerbatimDecoder(u.Kind)
 	if decode == nil || end <= start {
-		return nil
+		return nil, nil
 	}
-	if err := p.enterRecursion(); err != nil {
-		p.leaveRecursion()
-		return nil
-	}
+	err := p.enterRecursion()
 	defer p.leaveRecursion()
+	if err != nil {
+		return nil, nil
+	}
 	saved := p.snapshotState()
 	restore := p.limitTokenView(end)
 	p.seek(start)
@@ -41,26 +43,35 @@ func (p *Parser) typedVerbatim(u *ast.UtilityStatement, start, end int) ast.Stat
 	restore()
 	p.restoreState(saved)
 	p.seek(end)
-	if !ok {
+	if cerr := p.contextErr(); cerr != nil || !ok {
 		if stmt != nil {
 			ast.ReleaseStatements([]ast.Statement{stmt})
 		}
-		return nil
+		return nil, cerr
 	}
 	span := ast.StmtSpan{Pos: u.Pos, End: p.tokens[end-1].End}
 	switch s := stmt.(type) {
 	case *ast.CopyIntoStatement:
-		s.StmtSpan, s.Text = span, u.Text
+		s.StmtSpan = span
 	case *ast.CreateTriggerStatement:
-		s.StmtSpan, s.Text = span, u.Text
+		s.StmtSpan = span
 	case *ast.CreateTaskStatement:
-		s.StmtSpan, s.Text = span, u.Text
+		s.StmtSpan = span
 	case *ast.MaterializedViewLogStatement:
-		s.StmtSpan, s.Text = span, u.Text
+		s.StmtSpan = span
 	case *ast.AlterCompileStatement:
-		s.StmtSpan, s.Text = span, u.Text
+		s.StmtSpan = span
 	}
-	return stmt
+	ast.SetSourceText(stmt, u.Text)
+	return stmt, nil
+}
+
+// contextErr returns the parse context's error, or nil without a context.
+func (p *Parser) contextErr() error {
+	if p.ctx == nil {
+		return nil
+	}
+	return p.ctx.Err()
 }
 
 // typedVerbatimDecoder returns the decoder for a verbatim statement kind in
@@ -213,8 +224,16 @@ func (p *Parser) isOptionStart() bool {
 
 // decodeOption reads NAME = value, where value is a scalar, a
 // parenthesized value list or a parenthesized nested option list.
+//
+// Each nesting level counts against the parser's recursion limit; an option
+// nested past it is not decoded, so the statement keeps its verbatim form.
 func (p *Parser) decodeOption() (ast.StatementOption, bool) {
 	if !p.isOptionStart() {
+		return ast.StatementOption{}, false
+	}
+	err := p.enterRecursion()
+	defer p.leaveRecursion()
+	if err != nil {
 		return ast.StatementOption{}, false
 	}
 	opt := ast.StatementOption{Name: p.wordAt(0), Form: ast.OptionEquals}

@@ -126,9 +126,9 @@ func TestRewrites_FetchFirstToLimit(t *testing.T) {
 	}
 	cases = append(cases,
 		rewriteCase{name: "offset only mysql", from: postgres, to: mysql,
-			in: "SELECT a FROM t ORDER BY a OFFSET 5", want: "SELECT a FROM t ORDER BY a LIMIT 18446744073709551615 OFFSET 5"},
+			in: "SELECT a FROM t ORDER BY a OFFSET 5", want: "SELECT a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a LIMIT 18446744073709551615 OFFSET 5"},
 		rewriteCase{name: "offset only sqlite", from: postgres, to: sqlite,
-			in: "SELECT a FROM t ORDER BY a OFFSET 5", want: "SELECT a FROM t ORDER BY a LIMIT -1 OFFSET 5"},
+			in: "SELECT a FROM t ORDER BY a OFFSET 5", want: "SELECT a FROM t ORDER BY a NULLS LAST LIMIT -1 OFFSET 5"},
 		rewriteCase{name: "fetch kept for postgres", from: oracle, to: postgres,
 			in: "SELECT a FROM t ORDER BY a FETCH FIRST 5 ROWS ONLY", want: "SELECT a FROM t ORDER BY a FETCH FIRST 5 ROWS ONLY"},
 	)

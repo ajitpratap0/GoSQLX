@@ -38,13 +38,8 @@ export default function PlaygroundPage() {
   return (
     <>
       <JsonLd data={jsonLd} />
-      {/* Preload WASM binary to start download before JS hydration */}
-      <link
-        rel="preload"
-        href="/wasm/gosqlx.wasm"
-        as="fetch"
-        crossOrigin="anonymous"
-      />
+      {/* Let useWasm start the download on mount. A preload here also runs
+          when another page prefetches this route. */}
       <ServiceWorkerRegister />
       <div className="border-b border-border bg-bg-raised">
        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-3">

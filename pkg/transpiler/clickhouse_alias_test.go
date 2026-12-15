@@ -349,7 +349,8 @@ func TestCloneValueUnsafeFields(t *testing.T) {
 		t.Error("channel: copy reported safe")
 	}
 	type withArray struct{ a [1]int }
-	if _, ok := cloneValue(reflect.ValueOf(withArray{}), map[uintptr]reflect.Value{}); ok {
+	arr := withArray{a: [1]int{1}}
+	if _, ok := cloneValue(reflect.ValueOf(arr), map[uintptr]reflect.Value{}); ok || arr.a[0] != 1 {
 		t.Error("unexported array: copy reported safe")
 	}
 	if _, ok := cloneExpression(nil); ok {

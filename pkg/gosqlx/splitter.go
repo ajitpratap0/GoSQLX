@@ -351,7 +351,13 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 		// ─── Top-level: look for openers and semicolons ───────────────────
 		if delim != "" && strings.HasPrefix(src[i:], delim) {
 			// MySQL client DELIMITER in force: only the custom delimiter
-			// terminates a statement; ';' is ordinary text.
+			// terminates a statement; ';' is ordinary text. A copy of the
+			// delimiter inside a string, a quoted identifier or an open
+			// comment is text. At top level the delimiter is matched before
+			// any comment opener, as the mysql and mariadb clients do: with
+			// DELIMITER / the "/" of "/*" ends the statement, and with
+			// DELIMITER - so does the "-" of "-- " (checked on MySQL 8.4 and
+			// MariaDB 11.8, #1049).
 			out = append(out, src[start:i])
 			i += len(delim)
 			start = i

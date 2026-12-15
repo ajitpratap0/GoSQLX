@@ -73,10 +73,12 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 	}
 
 	for {
+		opPos := p.currentLocation()
 		op, err := p.parseAlterTableAction()
 		if err != nil {
 			return nil, err
 		}
+		op.Pos = opPos
 		stmt.Operations = append(stmt.Operations, op)
 		if !p.isType(models.TokenTypeComma) {
 			break

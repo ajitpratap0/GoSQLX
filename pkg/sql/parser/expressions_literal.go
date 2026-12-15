@@ -171,7 +171,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 	// in a query it is written map('k', v).
 	if p.isType(models.TokenTypeLBrace) {
 		switch {
-		case p.dialect == string(keywords.DialectSnowflake) || (p.dialect == string(keywords.DialectClickHouse) && p.inInsertValues):
+		case p.dialect == string(keywords.DialectSnowflake) || (p.dialect == string(keywords.DialectClickHouse) && p.insertClause == insertClauseValues):
 			return p.parseObjectLiteral()
 		case p.isMySQLFamily():
 			return p.parseODBCEscape()
@@ -312,8 +312,9 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		parenPos := p.currentLocation()
 		p.advance() // Consume (
 
-		// Check if this is a subquery (starts with SELECT or WITH)
-		if p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) {
+		// Check if this is a subquery (starts with SELECT or WITH, or a
+		// MySQL / MariaDB table value constructor)
+		if p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || p.isScalarValuesSubquery() {
 			// Parse subquery
 			subquery, err := p.parseSubquery()
 			if err != nil {
@@ -519,7 +520,11 @@ func (p *Parser) parseSubquery() (ast.Statement, error) {
 	// PRIOR is not valid inside a subquery of a CONNECT BY condition.
 	prevConnectBy := p.inConnectBy
 	p.inConnectBy = false
-	defer func() { p.dmlReturning = prev; p.inConnectBy = prevConnectBy }()
+	prevClause := p.insertClause
+	if prevClause == insertClauseOnDuplicate {
+		p.insertClause = insertClauseNone
+	}
+	defer func() { p.dmlReturning = prev; p.inConnectBy = prevConnectBy; p.insertClause = prevClause }()
 	return p.parseQuerySource()
 }
 
@@ -548,6 +553,21 @@ func (p *Parser) parseQuerySource() (ast.Statement, error) {
 		p.currentLocation(),
 		"",
 	)
+}
+
+// isScalarValuesSubquery reports whether the VALUES at the current token,
+// right after "(", starts a table value constructor used as a scalar or row
+// subquery: SELECT (VALUES (1)) on MariaDB, SELECT (VALUES ROW(1)) on MySQL.
+// Both engines read it so (checked on MariaDB 11.8 and MySQL 8.4), except in
+// ON DUPLICATE KEY UPDATE, where (VALUES(col)) is the function that names
+// the new row. Other dialects keep main's reading of VALUES(...) as a
+// function call here. So does an empty first row, (VALUES()) or
+// (VALUES(), (1)): no engine has an empty row (MariaDB 11.8: ERROR 4141),
+// and v1.18.2 accepted it as the function call VALUES().
+func (p *Parser) isScalarValuesSubquery() bool {
+	return p.isType(models.TokenTypeValues) && p.insertClause != insertClauseOnDuplicate && p.isMySQLFamily() &&
+		!(p.peekTypeAt(1) == models.TokenTypeLParen && p.peekTypeAt(2) == models.TokenTypeRParen) &&
+		p.valuesSubqueryAllowed(valuesInQuery) && p.valuesRowsAhead()
 }
 
 // valuesContext names where a VALUES table constructor is read as a
@@ -662,7 +682,11 @@ func (p *Parser) parseValuesSubquery() (ast.Statement, error) {
 	p.dmlReturning = false
 	prevConnectBy := p.inConnectBy
 	p.inConnectBy = false
-	defer func() { p.dmlReturning = prev; p.inConnectBy = prevConnectBy }()
+	prevClause := p.insertClause
+	if prevClause == insertClauseOnDuplicate {
+		p.insertClause = insertClauseNone
+	}
+	defer func() { p.dmlReturning = prev; p.inConnectBy = prevConnectBy; p.insertClause = prevClause }()
 	v, err := p.parseValuesQuery()
 	if err != nil {
 		return nil, err
@@ -1094,6 +1118,13 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 	// This handles: arr[1], arr[1][2], arr[1:3], arr[2:], arr[:5]
 	if p.isType(models.TokenTypeLBracket) {
 		return p.parseArrayAccessExpression(ident)
+	}
+
+	// Oracle ROWNUM numbers the result rows; mark it so analysis and the
+	// transpiler can tell it from a column named rownum.
+	if len(ident.Name) == len("ROWNUM") && identQuote == 0 && ident.Table == "" &&
+		strings.EqualFold(ident.Name, "ROWNUM") && p.IsOracle() {
+		ident.Pseudo = ast.PseudoColumnRownum
 	}
 
 	return ident, nil

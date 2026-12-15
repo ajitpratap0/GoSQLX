@@ -685,6 +685,9 @@ func (c CreateIndexStatement) Children() []Node {
 //	WHEN NOT MATCHED THEN INSERT
 //	WHEN NOT MATCHED BY SOURCE THEN UPDATE/DELETE
 type MergeStatement struct {
+	// With is the WITH clause in front of the MERGE (PostgreSQL 15+, SQL
+	// Server); nil when there is none.
+	With        *WithClause
 	TargetTable TableReference     // The table being merged into
 	TargetAlias string             // Optional alias for target
 	SourceTable TableReference     // The source table or subquery
@@ -703,8 +706,8 @@ type MergeStatement struct {
 func (m *MergeStatement) statementNode()      {}
 func (m MergeStatement) TokenLiteral() string { return "MERGE" }
 
-// Children returns TargetTable, SourceTable, OnCondition, the WHEN clauses and
-// the OUTPUT columns, in that order.
+// Children returns the WITH clause, TargetTable, SourceTable, OnCondition, the
+// WHEN clauses and the OUTPUT columns, in that order.
 //
 // The value receiver is kept for API compatibility. Called on a value it
 // returns addresses into the receiver copy (one heap copy per call), while
@@ -719,7 +722,13 @@ func (m *MergeStatement) childrenInPlace() []Node {
 	if m.OnCondition != nil {
 		n++
 	}
+	if m.With != nil {
+		n++
+	}
 	children := make([]Node, 0, n)
+	if m.With != nil {
+		children = append(children, m.With)
+	}
 	children = append(children, &m.TargetTable, &m.SourceTable)
 	if m.OnCondition != nil {
 		children = append(children, m.OnCondition)

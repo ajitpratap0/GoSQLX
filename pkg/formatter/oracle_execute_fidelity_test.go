@@ -13,11 +13,17 @@ import (
 )
 
 func TestOracleExecuteSlashFidelity(t *testing.T) {
-	for _, tc := range []struct{ name, input, want string }{
-		{"block", "BEGIN\n  NULL;\nEND;\n/\nSELECT 1 FROM dual;\n/", "BEGIN NULL; END;\n/\nSELECT 1\nFROM dual\n/"},
-		{"queries", "SELECT 1 FROM dual\n/\nSELECT 2 FROM dual\n/\n", "SELECT 1\nFROM dual\n/\nSELECT 2\nFROM dual\n/"},
-		{"package", "CREATE OR REPLACE PACKAGE p AS PROCEDURE q; END p;\n/\nSELECT 1 FROM dual\n/", "CREATE OR REPLACE PACKAGE p AS PROCEDURE q; END p;\n/\nSELECT 1\nFROM dual\n/"},
+	// want is the FormatAST rendering, which has no source; wantText, when
+	// set, is that of the text formatters, which keep the source line layout
+	// of a PL/SQL block (#1049).
+	for _, tc := range []struct{ name, input, want, wantText string }{
+		{"block", "BEGIN\n  NULL;\nEND;\n/\nSELECT 1 FROM dual;\n/", "BEGIN NULL; END;\n/\nSELECT 1\nFROM dual\n/", "BEGIN\n  NULL;\nEND;\n/\nSELECT 1\nFROM dual\n/"},
+		{"queries", "SELECT 1 FROM dual\n/\nSELECT 2 FROM dual\n/\n", "SELECT 1\nFROM dual\n/\nSELECT 2\nFROM dual\n/", ""},
+		{"package", "CREATE OR REPLACE PACKAGE p AS PROCEDURE q; END p;\n/\nSELECT 1 FROM dual\n/", "CREATE OR REPLACE PACKAGE p AS PROCEDURE q; END p;\n/\nSELECT 1\nFROM dual\n/", ""},
 	} {
+		if tc.wantText == "" {
+			tc.wantText = tc.want
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			tree, err := gosqlx.ParseWithDialect(tc.input, keywords.DialectOracle)
 			if err != nil {
@@ -49,8 +55,8 @@ func TestOracleExecuteSlashFidelity(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
-				if got != tc.want {
-					t.Errorf("%s:\ngot %q\nwant %q", name, got, tc.want)
+				if got != tc.wantText {
+					t.Errorf("%s:\ngot %q\nwant %q", name, got, tc.wantText)
 				}
 				again, err := format(got)
 				if err != nil || again != got {

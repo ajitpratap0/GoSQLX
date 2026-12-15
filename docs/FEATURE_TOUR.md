@@ -348,7 +348,7 @@ true v3: 3
 
 ### Transpilation
 
-`gosqlx.Transpile` parses SQL in one dialect and writes it for another. Strings and quoted identifiers use the target's escape rules and delimiters, and operators are mapped by meaning: `^` is exponentiation in PostgreSQL but bitwise XOR in MySQL, MariaDB and SQL Server, and PostgreSQL `@` and `|/` become `ABS()` and `SQRT()`. The same engine runs behind `gosqlx transpile` in the [CLI](CLI_GUIDE.md#gosqlx-transpile---convert-sql-between-dialects).
+`gosqlx.Transpile` parses SQL in one dialect and writes it for another. Strings and quoted identifiers use the target's escape rules and delimiters, and operators are mapped by meaning: `^` is exponentiation in PostgreSQL but bitwise XOR in MySQL, MariaDB and SQL Server, and PostgreSQL `@` and `|/` become `ABS()` and `SQRT()`. The same engine runs behind `gosqlx transpile` in the [CLI](CLI_GUIDE.md#gosqlx-transpile---convert-sql-between-dialects). SQL that both dialects accept but evaluate differently, such as default NULL ordering, date arithmetic and integer division, is rewritten where the tree proves its meaning (see [Semantic rewrites](CLI_GUIDE.md#semantic-rewrites)); the rest is copied unchanged (see [Semantic differences transpile does not translate](CLI_GUIDE.md#semantic-differences-transpile-does-not-translate)).
 
 ```go
 package main

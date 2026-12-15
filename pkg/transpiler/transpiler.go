@@ -36,6 +36,22 @@
 //     ON DUPLICATE KEY, Oracle ROWNUM, sequences, ...).
 //   - verifyTarget re-parses the rendered SQL with the target dialect's parser.
 //
+// SQL that both dialects accept but evaluate differently is rewritten where
+// the tree proves its meaning: default NULL ordering (translateNullOrdering),
+// date plus or minus whole days, MySQL DIV and / of whole numbers, the CAST
+// types MySQL and MariaDB reject, and ClickHouse's default values for LAG /
+// LEAD and ROLLUP (rules.NewPlan), and the scope of ORDER BY and LIMIT after
+// a set operation and the set quantifiers (translateSetTails,
+// fixSetOperands); a date operand of unknown type, and an operand of + or -
+// shown to be a date or time for targets that read dates as numbers, and
+// ClickHouse LAG/LEAD without a default as a source, are refused. The rest is
+// copied unchanged: a DATE column plus a number,
+// ClickHouse ROLLUP as a source, division of columns, integer
+// casts outside MySQL and MariaDB targets,
+// CONCAT with NULL, Oracle's empty string, collation-dependent and
+// string-to-number comparisons. Both lists, checked on live engines, are in
+// https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-rewrites
+//
 // Example:
 //
 //	result, err := transpiler.Transpile(
@@ -139,7 +155,18 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// PipesOr and ||; no rewrite rule creates either.
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
-	for _, stmt := range tree.Statements {
+	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
+	// is spelled with the word ORDER.
+	orderBy := nullOrderingNeeded(from, to) && (!prefilter || containsFold(sql, "order"))
+	// Every set operation is spelled with one of these words.
+	setOps := !prefilter || containsFold(sql, "union") || containsFold(sql, "except") ||
+		containsFold(sql, "intersect") || containsFold(sql, "minus")
+	setTails := setOps && from != to && setTailsNeeded(from, to)
+	nullKeys := from != to && (!prefilter || (containsFold(sql, "order") && containsFold(sql, "null")))
+	for i, stmt := range tree.Statements {
+		if err := typedUtilityRefusal(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
 		if checkPredicates {
 			if err := checkEnginePredicates(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
@@ -149,6 +176,27 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// run before any rule re-quotes or retargets it (see hazards.go).
 		if err := translateSource(stmt, from, to); err != nil {
 			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+		}
+		// ORDER BY NULL sorts nothing; PostgreSQL and SQL Server reject it.
+		if nullKeys {
+			dropNullSortKeys(stmt)
+		}
+		// The scope of the clauses after a set operation differs between
+		// engines (set_tails.go); NULL placement then sees each ORDER BY where
+		// it sorts.
+		if setTails {
+			if stmt, err = translateSetTails(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+			tree.Statements[i] = stmt
+		}
+		// Default NULL placement differs between engines; it is made explicit
+		// on the tree as parsed, before rules rewrite the keys (null_ordering.go).
+		if orderBy {
+			if stmt, err = translateNullOrdering(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+			tree.Statements[i] = stmt
 		}
 		for _, rule := range rules {
 			if err := rule(stmt); err != nil {
@@ -167,6 +215,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// src.forms flags the engine-specific expression forms (hasEngineFormWord).
 		if !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) {
 			if err := retargetOperators(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
+		// Parenthesized set-operation operands the target rejects are
+		// rewritten once the rules have settled their row limits.
+		if setOps && from != to {
+			if err := fixSetOperands(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}

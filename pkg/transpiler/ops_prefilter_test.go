@@ -52,39 +52,47 @@ func TestOpsSkipIsSafe(t *testing.T) {
 	for i := 0; i < n; i++ {
 		stmts = append(stmts, vstmt(r))
 	}
-	parseablePairs := 0
+	// Transpile skips retargetOperators only when the source has neither
+	// an operator spelling nor an engine-specific form (src.forms).
+	var skipped []string
 	for _, sql := range stmts {
-		// Transpile skips retargetOperators only when the source has neither
-		// an operator spelling nor an engine-specific form (src.forms).
-		if src := scanSource(sql); src.ops || src.forms {
-			continue
+		if src := scanSource(sql); !src.ops && !src.forms {
+			skipped = append(skipped, sql)
 		}
-		for _, from := range dialects {
-			tree, err := parser.ParseWithDialect(sql, from)
-			if err != nil {
-				continue
-			}
-			ast.ReleaseAST(tree)
-			parseablePairs++
+	}
+	// Source dialects parse in parallel, then every ordered dialect pair runs
+	// as its own parallel subtest; the totals are checked after both groups.
+	parsed := parseOKByDialect(t, skipped, dialects)
+	t.Run("pairs", func(t *testing.T) {
+		for fi, from := range dialects {
 			for _, to := range dialects {
-				tree, err := parser.ParseWithDialect(sql, from)
-				if err != nil {
-					t.Fatalf("reparse %s %q: %v", from, sql, err)
-				}
-				before := fmtTree(t, tree, to)
-				for _, stmt := range tree.Statements {
-					if err := retargetOperators(stmt, from, to); err != nil {
+				t.Run(string(from)+"_"+string(to), func(t *testing.T) {
+					t.Parallel()
+					for _, sql := range parsed[fi] {
+						tree, err := parser.ParseWithDialect(sql, from)
+						if err != nil {
+							t.Fatalf("reparse %s %q: %v", from, sql, err)
+						}
+						before := fmtTree(t, tree, to)
+						for _, stmt := range tree.Statements {
+							if err := retargetOperators(stmt, from, to); err != nil {
+								ast.ReleaseAST(tree)
+								t.Fatalf("%s -> %s %q: %v", from, to, sql, err)
+							}
+						}
+						after := fmtTree(t, tree, to)
 						ast.ReleaseAST(tree)
-						t.Fatalf("%s -> %s %q: %v", from, to, sql, err)
+						if after != before {
+							t.Fatalf("%s -> %s %q: %q -> %q", from, to, sql, before, after)
+						}
 					}
-				}
-				after := fmtTree(t, tree, to)
-				ast.ReleaseAST(tree)
-				if after != before {
-					t.Fatalf("%s -> %s %q: %q -> %q", from, to, sql, before, after)
-				}
+				})
 			}
 		}
+	})
+	parseablePairs := 0
+	for _, p := range parsed {
+		parseablePairs += len(p)
 	}
 	if parseablePairs < 50 {
 		t.Fatalf("only %d parseable statement/source-dialect pairs exercised", parseablePairs)

@@ -63,15 +63,20 @@ func TestPrefilterEquivalence(t *testing.T) {
 		"SELECT $5.00 FROM t", "SELECT $5 FROM t", "SELECT {'k': 1} FROM t",
 		`SELECT U&'d\0061t' FROM t`, `SELECT u&'d\0061t' FROM t`,
 	}
-	for _, from := range dialects {
-		for _, to := range dialects {
-			t.Run(string(from)+"_"+string(to), func(t *testing.T) {
-				for _, sql := range fixed {
-					checkPrefilterEquivalent(t, sql, from, to)
-				}
-			})
+	// Every ordered dialect pair is an independent parallel subtest; the
+	// group returns only after all of them finish.
+	t.Run("fixed", func(t *testing.T) {
+		for _, from := range dialects {
+			for _, to := range dialects {
+				t.Run(string(from)+"_"+string(to), func(t *testing.T) {
+					t.Parallel()
+					for _, sql := range fixed {
+						checkPrefilterEquivalent(t, sql, from, to)
+					}
+				})
+			}
 		}
-	}
+	})
 	files := 0
 	var statements []string
 	err := filepath.WalkDir("../../testdata/realworld", func(path string, d fs.DirEntry, err error) error {
@@ -106,17 +111,18 @@ func TestPrefilterEquivalence(t *testing.T) {
 		t.Fatal("realworld corpus contained no SQL files")
 	}
 	// The corpus × dialect² sweep dominates this package's race-test time, so
-	// each source dialect runs as its own parallel subtest; coverage is unchanged.
+	// each ordered dialect pair runs as its own parallel subtest; coverage is
+	// unchanged.
 	t.Run("realworld", func(t *testing.T) {
 		for _, from := range dialects {
-			t.Run(string(from), func(t *testing.T) {
-				t.Parallel()
-				for _, sql := range statements {
-					for _, to := range dialects {
+			for _, to := range dialects {
+				t.Run(string(from)+"_"+string(to), func(t *testing.T) {
+					t.Parallel()
+					for _, sql := range statements {
 						checkPrefilterEquivalent(t, sql, from, to)
 					}
-				}
-			})
+				})
+			}
 		}
 	})
 }

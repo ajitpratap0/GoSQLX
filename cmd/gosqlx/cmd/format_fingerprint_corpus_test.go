@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -202,14 +202,26 @@ func skipBigQueryQuoted(sql string, i int) int {
 	return len(sql)
 }
 
+// fingerprintRaceStride is the statement stride of
+// TestFormat_FingerprintPreservingOverCorpus under the race detector.
+const fingerprintRaceStride = 4
+
 // TestFormat_FingerprintPreservingOverCorpus checks that formatting never
 // changes what a statement means: for every testdata/**/*.sql statement that
 // parses in a dialect, fingerprint(format(q)) == fingerprint(q) in that
 // dialect for every formatter option combination, the output re-parses, and
 // formatting it again is a no-op. Whole files are checked the same way.
+//
+// Each dialect is a parallel subtest. Without the race detector (`task
+// test`, and the CI Test (ubuntu-latest) job's "Corpus sweeps (full, no
+// race)" step) every statement is checked. Under -race (task check, the CI
+// race shards), whose 120s package limit the full sweep exceeds, each
+// dialect checks every file's first statement and every
+// fingerprintRaceStride-th other one, offset by dialect so the dialects
+// together still cover every statement (see internal/racedetect).
 func TestFormat_FingerprintPreservingOverCorpus(t *testing.T) {
 	if testing.Short() {
-		t.Skip("corpus x dialect x mode sweep; runs in task check")
+		t.Skip("corpus x dialect x mode sweep; runs in task test and task check")
 	}
 	files := corpusSQLFiles(t)
 	names := make([]string, 0, len(files))
@@ -219,42 +231,42 @@ func TestFormat_FingerprintPreservingOverCorpus(t *testing.T) {
 	sort.Strings(names)
 	modes := fingerprintFormatModes()
 
-	// One goroutine per dialect: the sweep is CPU-bound and runs under the
-	// race detector in task check, whose 120s package timeout a sequential
-	// sweep exceeds. Results are merged in dialect order, so the report does
-	// not depend on scheduling.
+	// Results are merged in dialect order after every subtest has finished,
+	// so the report does not depend on scheduling.
 	type dialectResult struct {
 		checked    int
 		mismatches []fingerprintMismatch
 	}
 	results := make([]dialectResult, len(fingerprintCorpusDialects))
-	var wg sync.WaitGroup
-	for di, dialect := range fingerprintCorpusDialects {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			r := &results[di]
-			for _, name := range names {
-				text := files[name]
-				units := gosqlx.SplitStatements(text, dialect)
-				if len(units) > 1 && parsesIn(text, dialect) {
-					units = append(units, text)
-				}
-				for _, unit := range units {
-					if !parsesIn(unit, dialect) {
-						continue
+	t.Run("dialects", func(t *testing.T) {
+		for di, dialect := range fingerprintCorpusDialects {
+			t.Run(dialect, func(t *testing.T) {
+				t.Parallel()
+				r := &results[di]
+				for _, name := range names {
+					text := files[name]
+					units := gosqlx.SplitStatements(text, dialect)
+					if len(units) > 1 && parsesIn(text, dialect) {
+						units = append(units, text)
 					}
-					r.checked++
-					for _, mode := range modes {
-						if kind, out := checkFingerprintPreserved(unit, dialect, mode); kind != "" {
-							r.mismatches = append(r.mismatches, fingerprintMismatch{name, dialect, mode.name, kind, unit, out})
+					for j, unit := range units {
+						if j != 0 && !racedetect.Keep(j+di, fingerprintRaceStride) {
+							continue
+						}
+						if !parsesIn(unit, dialect) {
+							continue
+						}
+						r.checked++
+						for _, mode := range modes {
+							if kind, out := checkFingerprintPreserved(unit, dialect, mode); kind != "" {
+								r.mismatches = append(r.mismatches, fingerprintMismatch{name, dialect, mode.name, kind, unit, out})
+							}
 						}
 					}
 				}
-			}
-		}()
-	}
-	wg.Wait()
+			})
+		}
+	})
 	var mismatches []fingerprintMismatch
 	checked := 0
 	for _, r := range results {

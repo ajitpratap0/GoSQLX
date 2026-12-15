@@ -19,7 +19,7 @@ func TestCaretTargetDialect(t *testing.T) {
 		in, contains   string
 		wantError      bool
 	}{
-		{"postgresql", "mysql", "SELECT a ^ (b + c) * d", "POWER(a, (b + c)) * d", false},
+		{"postgresql", "mysql", "SELECT a ^ (b * c) * d", "POWER(a, (b * c)) * d", false},
 		{"postgresql", "sqlserver", "SELECT a ^ b", "POWER(a, b)", false},
 		{"postgresql", "oracle", "SELECT a ^ b", "POWER(a, b)", false},
 		{"postgresql", "sqlite", "SELECT a ^ b", "POWER(a, b)", false},

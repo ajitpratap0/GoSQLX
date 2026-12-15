@@ -38,7 +38,7 @@ func TestEveryRefusalIsUnsupportedConstructError(t *testing.T) {
 		{"|| on arrays", keywords.DialectPostgreSQL, keywords.DialectSQLServer, "SELECT ARRAY[1] || ARRAY[2]"},
 		{"|| on JSON to mariadb", keywords.DialectPostgreSQL, keywords.DialectMariaDB, "SELECT a FROM t WHERE (data || '{}'::jsonb) IS NOT NULL"},
 		{"ILIKE ANY", keywords.DialectPostgreSQL, keywords.DialectMariaDB, "SELECT a FROM t WHERE a ILIKE ANY (ARRAY['x'])"},
-		{"IN (VALUES)", keywords.DialectPostgreSQL, keywords.DialectMariaDB, "SELECT a FROM t WHERE a IN (VALUES (1), (2))"},
+		{"IN (VALUES)", keywords.DialectPostgreSQL, keywords.DialectOracle, "SELECT a FROM t WHERE a IN (VALUES (1), (2))"},
 		{"INTO OUTFILE", keywords.DialectMySQL, keywords.DialectClickHouse, "SELECT a FROM t INTO OUTFILE '/tmp/x'"},
 		{"FROM t *", keywords.DialectPostgreSQL, keywords.DialectMariaDB, "SELECT a FROM t *"},
 		{"FOR PATH", keywords.DialectSQLServer, keywords.DialectPostgreSQL, "SELECT a FROM Person FOR PATH"},

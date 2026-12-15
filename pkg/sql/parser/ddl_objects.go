@@ -337,6 +337,8 @@ var tableOptionSpecs = []optionSpec{
 	{[]string{"READ", "WRITE"}, optFlag},
 	{[]string{"PAGE_COMPRESSED"}, optEqValue},
 	{[]string{"PAGE_COMPRESSION_LEVEL"}, optEqValue},
+	{[]string{"ENCRYPTED"}, optEqValue},
+	{[]string{"ENCRYPTION_KEY_ID"}, optEqValue},
 	{[]string{"DISTSTYLE"}, optSpaced},
 	{[]string{"DISTKEY"}, optParen},
 	{[]string{"COMPOUND", "SORTKEY"}, optParen},
@@ -479,6 +481,9 @@ var optionSpecDialects = map[string]alterDialects{
 	// MariaDB InnoDB page compression.
 	"PAGE_COMPRESSED":        dialectMariaDB,
 	"PAGE_COMPRESSION_LEVEL": dialectMariaDB,
+	// MariaDB InnoDB data-at-rest encryption (MySQL writes ENCRYPTION='Y').
+	"ENCRYPTED":         dialectMariaDB,
+	"ENCRYPTION_KEY_ID": dialectMariaDB,
 	// Redshift distribution, sort key and backup attributes.
 	"DISTSTYLE":           dialectRedshift,
 	"DISTKEY":             dialectRedshift,
@@ -665,7 +670,7 @@ func (p *Parser) speculativeCallArgs() []ast.Expression {
 
 // parseOptionSpec parses the option described by spec at the current token.
 func (p *Parser) parseOptionSpec(spec *optionSpec) (ast.TableOption, error) {
-	opt := ast.TableOption{Name: strings.Join(spec.words, " ")}
+	opt := ast.TableOption{Name: strings.Join(spec.words, " "), Pos: p.currentLocation()}
 	for range spec.words {
 		p.advance()
 	}

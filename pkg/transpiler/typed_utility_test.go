@@ -106,9 +106,10 @@ func TestTranspileOracleRownumLimit(t *testing.T) {
 			pg: "SELECT a.id FROM a INNER JOIN b ON a.id = b.id FETCH FIRST 2 ROWS ONLY",
 		}},
 		// A CTE without ORDER BY is an unordered row source like a table;
-		// an ordered CTE the root does not read does not matter.
+		// an ordered CTE the root does not read does not matter (its ORDER BY
+		// still gets the NULL placement rewrite, null_ordering.go).
 		{"unordered cte", "WITH c AS (SELECT id FROM t), d AS (SELECT id FROM t ORDER BY id) SELECT id FROM c WHERE ROWNUM <= 2", map[keywords.SQLDialect]string{
-			mar: "WITH c AS (SELECT id FROM t), d AS (SELECT id FROM t ORDER BY id) SELECT id FROM c LIMIT 2",
+			mar: "WITH c AS (SELECT id FROM t), d AS (SELECT id FROM t ORDER BY CASE WHEN id IS NULL THEN 1 ELSE 0 END, id) SELECT id FROM c LIMIT 2",
 		}},
 	}
 	for _, tc := range limit {

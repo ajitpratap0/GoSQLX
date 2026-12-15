@@ -43,7 +43,7 @@ import (
 func mysqlCastStep(from, to keywords.SQLDialect) step {
 	return exprStep(isCast, func(e ast.Expression) (ast.Expression, error) {
 		c, ok := e.(*ast.CastExpression)
-		if !ok || c == nil || c.TypeAsString || c.StaticMember {
+		if !ok || c == nil || c.TypeAsString {
 			return e, nil
 		}
 		t, scale, err := mysqlCastType(c.Type, from, to)

@@ -112,7 +112,7 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"sequence to sqlite", `CREATE SEQUENCE s`, pg, sl, "sequence"},
 		{"generic sequence to mysql", `CREATE SEQUENCE s`, gen, my, "sequence"},
 		{"oracle decode", `SELECT DECODE(a, 1, 'x', 'y') FROM t`, ora, pg, "DECODE"},
-		{"oracle rownum", `SELECT * FROM t WHERE ROWNUM <= 5`, ora, pg, "ROWNUM"},
+		{"oracle rownum", `SELECT * FROM t WHERE ROWNUM <= 5 ORDER BY id`, ora, pg, "ROWNUM"},
 		{"oracle outer join", `SELECT * FROM a, b WHERE a.x = b.x(+)`, ora, pg, "(+)"},
 		{"oracle connect by", `SELECT id FROM t CONNECT BY PRIOR id = pid`, ora, pg, "CONNECT BY"},
 		{"oracle bind", `SELECT * FROM t WHERE id = :id`, ora, pg, "bind variable :id"},

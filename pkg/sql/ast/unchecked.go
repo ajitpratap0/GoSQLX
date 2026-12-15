@@ -45,7 +45,7 @@ var uncheckedProceduralKinds = map[string]bool{
 	"BEGIN": true, "DECLARE": true, "IF": true, "WHILE": true,
 	"CREATE PROCEDURE": true, "CREATE FUNCTION": true, "CREATE TRIGGER": true,
 	"CREATE EVENT": true, "CREATE PACKAGE": true, "CREATE PACKAGE BODY": true,
-	"CREATE TYPE BODY": true, "CREATE PROC": true,
+	"CREATE TYPE BODY": true, "CREATE PROC": true, "CREATE TASK": true,
 	"ALTER PROCEDURE": true, "ALTER FUNCTION": true, "ALTER TRIGGER": true,
 	"ALTER EVENT": true,
 }
@@ -60,7 +60,7 @@ const UncheckedKindUnknown = "unknown"
 // so for invalid text it would be arbitrary; UncheckedStatements reports
 // such kinds as UncheckedKindUnknown, which keeps the set of kinds stable.
 var uncheckedKnownWords = map[string]bool{
-	"ALTER": true, "BACKUP": true, "BEGIN": true, "BREAK": true, "CHECKPOINT": true,
+	"ALTER": true, "BACKUP": true, "BEGIN": true, "BREAK": true, "CALL": true, "CHECKPOINT": true,
 	"CLOSE": true, "COMMIT": true, "CONTINUE": true, "CREATE": true, "DBCC": true,
 	"DEALLOCATE": true, "DECLARE": true, "DELETE": true, "DENY": true,
 	"DISABLE": true, "DROP": true, "ELSE": true, "ENABLE": true, "END": true,
@@ -95,9 +95,14 @@ func stableUncheckedKind(kind string) string {
 // covers
 //
 //   - every UtilityStatement below a typed T-SQL statement (the
-//     HasOpaqueTSQL rule), and
+//     HasOpaqueTSQL rule), a typed CREATE TRIGGER or a typed Snowflake
+//     CREATE TASK (a verbatim trigger or task body, such as a PL/SQL or
+//     Snowflake Scripting block or a CALL, is reported with its own kind and
+//     position; a trigger or task whose body is fully typed, such as a
+//     PostgreSQL EXECUTE FUNCTION trigger or a task running a query, is not
+//     reported), and
 //   - top-level verbatim procedural code in any dialect: BEGIN / DECLARE
-//     blocks, CREATE PROCEDURE (or PROC) / FUNCTION / TRIGGER / EVENT / PACKAGE [BODY],
+//     blocks, CREATE PROCEDURE (or PROC) / FUNCTION / TRIGGER / EVENT / TASK / PACKAGE [BODY],
 //     the matching ALTER PROCEDURE / FUNCTION / TRIGGER / EVENT, and IF / WHILE statements (PL/SQL, MySQL routines, T-SQL fallbacks), and
 //   - Oracle WITH FUNCTION / WITH PROCEDURE declarations (WithClause.Declarations),
 //     reported once per WITH clause, at its WITH keyword, with kind
@@ -157,7 +162,7 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 			*DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement,
 			*ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement,
 			*CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement,
-			*LabelStatement, *CreateRoutineStatement:
+			*LabelStatement, *CreateRoutineStatement, *CreateTriggerStatement, *CreateTaskStatement:
 			current.typed = true
 		}
 		for _, child := range current.node.Children() {

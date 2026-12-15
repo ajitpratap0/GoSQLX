@@ -166,6 +166,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	setTails := setOps && from != to && setTailsNeeded(from, to)
 	nullKeys := from != to && (!prefilter || (containsFold(sql, "order") && containsFold(sql, "null")))
 	for i, stmt := range tree.Statements {
+		if err := typedUtilityRefusal(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
 		if checkPredicates {
 			if err := checkEnginePredicates(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))

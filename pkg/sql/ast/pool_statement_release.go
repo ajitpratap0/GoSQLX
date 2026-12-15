@@ -626,6 +626,7 @@ func releaseTableReference(tr *TableReference, mode releaseMode) {
 	tr.Final = false
 	tr.TableHints = nil
 	tr.WithOrdinality = false
+	tr.Stage = false
 	tr.ColumnAliases = nil // not pooled: a plain string list
 }
 

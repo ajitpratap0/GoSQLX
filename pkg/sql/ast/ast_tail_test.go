@@ -105,3 +105,61 @@ func TestAST_ClearUnterminatedLeavesCopies(t *testing.T) {
 		t.Fatal("clearing a copy removed the original's marks")
 	}
 }
+
+// TestStatementMarks_BeyondInline covers indexes past the 64 held inline.
+func TestStatementMarks_BeyondInline(t *testing.T) {
+	var m StatementMarks
+	if m.Any() || (*StatementMarks)(nil).Has(0) || (*StatementMarks)(nil).Any() {
+		t.Fatal("the empty and nil sets hold no index")
+	}
+	m.Mark(-1)
+	m.Mark(70)
+	m.Mark(200)
+	if !m.Any() {
+		t.Fatal("Any() = false with indexes 70 and 200")
+	}
+	for i, want := range map[int]bool{-1: false, 0: false, 63: false, 70: true, 71: false, 200: true, 500: false} {
+		if got := m.Has(i); got != want {
+			t.Errorf("Has(%d) = %v, want %v", i, got, want)
+		}
+	}
+	m.Mark(5)
+	if !m.Has(5) || !m.Has(70) {
+		t.Error("inline and overflow indexes must coexist")
+	}
+}
+
+// TestAST_ClearUnterminatedRestoresTail checks that clearing the marks of
+// a tree returns its tail to what it held without them: nothing for a tree
+// built by hand, the shared parser-built tail for a parser-built one, and
+// a tail that keeps a lost name delimiter.
+func TestAST_ClearUnterminatedRestoresTail(t *testing.T) {
+	plain := &AST{}
+	plain.MarkUnterminated(0)
+	plain.ClearUnterminated()
+	if plain.tail != nil {
+		t.Errorf("hand-built tree: tail = %+v, want nil", plain.tail)
+	}
+
+	built := &AST{}
+	astrelease.MarkParserBuilt(built, 0)
+	built.MarkUnterminated(0)
+	built.ClearUnterminated()
+	if built.tail != parserBuiltTail {
+		t.Errorf("parser-built tree: tail = %+v, want the shared parser-built tail", built.tail)
+	}
+
+	lost := &AST{}
+	lost.MarkUnterminated(3)
+	lost.NoteLostNameDelimiter(models.Location{Line: 2, Column: 4})
+	lost.ClearUnterminated()
+	if lost.HasUnterminated() {
+		t.Error("marks left after ClearUnterminated")
+	}
+	if loc, ok := lost.LostNameDelimiter(); !ok || loc.Line != 2 || loc.Column != 4 {
+		t.Errorf("LostNameDelimiter() = %v, %v; want 2:4, true", loc, ok)
+	}
+
+	var none *AST
+	none.ClearUnterminated() // a nil tree is left alone
+}

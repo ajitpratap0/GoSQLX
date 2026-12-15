@@ -298,12 +298,8 @@ func tableConstraintSpelling(c *TableConstraint, reset bool) bool {
 	if !reset || !found {
 		return found
 	}
-	if c.CheckBare {
-		// The bare ClickHouse CHECK kept its own parentheses in Check.
-		if p, ok := c.Check.(*ParenthesizedExpression); ok && p.Expr != nil {
-			c.Check = p.Expr
-		}
-	}
+	// A bare ClickHouse CHECK never holds a ParenthesizedExpression (the
+	// parser unwraps CHECK (expr)), so its expression is rendered as is.
 	c.CheckBare, c.BeforeColumn = false, 0
 	if c.References != nil {
 		c.References.UpdateFirst = false

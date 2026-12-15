@@ -26,6 +26,24 @@ func prefilterDialects() []keywords.SQLDialect {
 		keywords.DialectClickHouse}
 }
 
+// forEachDialectPair runs fn for every ordered (from, to) pair of dialects as
+// a parallel subtest of a group named name, and returns only after every pair
+// has finished, so callers can check totals gathered by the pairs. fi and ti
+// index dialects, for per-pair or per-source result slots.
+func forEachDialectPair(t *testing.T, name string, dialects []keywords.SQLDialect, fn func(t *testing.T, fi, ti int, from, to keywords.SQLDialect)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		for fi, from := range dialects {
+			for ti, to := range dialects {
+				t.Run(string(from)+"_"+string(to), func(t *testing.T) {
+					t.Parallel()
+					fn(t, fi, ti, from, to)
+				})
+			}
+		}
+	})
+}
+
 // Compare the exact error text as well as output, including parse failures.
 func checkPrefilterEquivalent(t *testing.T, sql string, from, to keywords.SQLDialect) {
 	t.Helper()
@@ -67,15 +85,11 @@ func TestPrefilterEquivalence(t *testing.T) {
 		"SELECT a, Grouping(a) FROM t GROUP BY a WITH ROLLUP", "SELECT GROUPING(a) FROM t",
 		"SELECT a FROM t GROUP BY a HAVING GROUPING(a) = 0", "SELECT a FROM t GROUP BY a ORDER BY GROUPING(a)",
 	}
-	for _, from := range dialects {
-		for _, to := range dialects {
-			t.Run(string(from)+"_"+string(to), func(t *testing.T) {
-				for _, sql := range fixed {
-					checkPrefilterEquivalent(t, sql, from, to)
-				}
-			})
+	forEachDialectPair(t, "fixed", dialects, func(t *testing.T, _, _ int, from, to keywords.SQLDialect) {
+		for _, sql := range fixed {
+			checkPrefilterEquivalent(t, sql, from, to)
 		}
-	}
+	})
 	files := 0
 	var statements []string
 	err := filepath.WalkDir("../../testdata/realworld", func(path string, d fs.DirEntry, err error) error {
@@ -110,17 +124,11 @@ func TestPrefilterEquivalence(t *testing.T) {
 		t.Fatal("realworld corpus contained no SQL files")
 	}
 	// The corpus × dialect² sweep dominates this package's race-test time, so
-	// each source dialect runs as its own parallel subtest; coverage is unchanged.
-	t.Run("realworld", func(t *testing.T) {
-		for _, from := range dialects {
-			t.Run(string(from), func(t *testing.T) {
-				t.Parallel()
-				for _, sql := range statements {
-					for _, to := range dialects {
-						checkPrefilterEquivalent(t, sql, from, to)
-					}
-				}
-			})
+	// each ordered dialect pair runs as its own parallel subtest; coverage is
+	// unchanged.
+	forEachDialectPair(t, "realworld", dialects, func(t *testing.T, _, _ int, from, to keywords.SQLDialect) {
+		for _, sql := range statements {
+			checkPrefilterEquivalent(t, sql, from, to)
 		}
 	})
 }

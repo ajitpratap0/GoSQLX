@@ -15,11 +15,12 @@ import (
 // ALTER ... COMPILE, so they never cross dialects. A trigger is procedural
 // code of its dialect family and is refused as it was when it parsed to a
 // verbatim CREATE TRIGGER statement. The check runs before any rewrite, so
-// the refusal names the statement, not something inside it. Like the other
-// target checks (checkTarget), it applies to the targets the hazard tables
-// know; a generic target is written unchecked.
+// the refusal names the statement, not something inside it, or a bind
+// parameter inside it. Like the verbatim procedural units
+// (checkStatementUnit), it applies to every target but generic, which is
+// written unchecked: Redshift and BigQuery have none of these statements.
 func typedUtilityRefusal(stmt ast.Statement, from, to keywords.SQLDialect) error {
-	if from == to || !hazardKnown(to) {
+	if from == to || to == dGeneric {
 		return nil
 	}
 	var construct, hint string
@@ -34,10 +35,12 @@ func typedUtilityRefusal(stmt ast.Statement, from, to keywords.SQLDialect) error
 	case *ast.AlterCompileStatement:
 		construct, hint, pos = "Oracle "+s.TokenLiteral()+" ... COMPILE", "recompiling a stored unit is Oracle-specific", s.Pos
 	case *ast.CreateTriggerStatement:
-		if !proceduralUnitRefused("CREATE TRIGGER", from, to) {
-			return nil
+		// The same rule as the verbatim unit (proceduralUnitError), so a
+		// PostgreSQL trigger stays refused for Redshift, which has none.
+		if e := proceduralUnitError(&ast.UtilityStatement{Kind: "CREATE TRIGGER", Text: s.Text}, from, to, s.Pos); e != nil {
+			return e
 		}
-		construct, hint, pos = "CREATE TRIGGER (procedural body kept as written)", "rewrite the body in the target's procedural language", s.Pos
+		return nil
 	default:
 		return nil
 	}

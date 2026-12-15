@@ -47,6 +47,28 @@ func TestTranspileTypedUtilityStatements(t *testing.T) {
 		{"tsql trigger to postgres", "CREATE TRIGGER dbo.trg ON t AFTER INSERT AS UPDATE t SET a = 1", ms, pg, "CREATE TRIGGER"},
 		// A generic target is written unchecked, as on main.
 		{"task to generic", "CREATE TASK tk AS SELECT 1", sf, gen, ""},
+		// Redshift and BigQuery have none of these statements; the verbatim
+		// forms were refused for them as procedural units (checkStatementUnit),
+		// and the typed forms are too. Redshift has no triggers.
+		{"task to bigquery", "CREATE TASK tk WAREHOUSE = wh SCHEDULE = '5 MINUTE' AS INSERT INTO t SELECT 1", sf, bq, "Snowflake CREATE TASK"},
+		{"compile to redshift", "ALTER PROCEDURE p COMPILE", ora, rs, "Oracle ALTER PROCEDURE ... COMPILE"},
+		{"mview log to bigquery", "CREATE MATERIALIZED VIEW LOG ON t WITH ROWID", ora, bq, "Oracle CREATE MATERIALIZED VIEW LOG"},
+		{"pg trigger to redshift", "CREATE TRIGGER trg BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION touch()", pg, rs, "CREATE TRIGGER"},
+		{"sqlite trigger to bigquery", "CREATE TRIGGER trg AFTER INSERT ON t BEGIN UPDATE u SET n = n + 1; END", sl, bq, "CREATE TRIGGER"},
+		// Bind parameters inside a typed statement (#1043): kept as written
+		// where the statement is kept (the same dialect, the same binding
+		// family, a generic target), and the statement, not the parameter,
+		// is refused elsewhere.
+		{"copy bind same dialect", "COPY INTO t FROM (SELECT $1 FROM @s WHERE a = ?)", sf, sf, ""},
+		{"copy numeric bind same dialect", "COPY INTO t FROM (SELECT $1 FROM @s WHERE a = :1)", sf, sf, ""},
+		{"copy bind to generic", "COPY INTO t FROM (SELECT $1 FROM @s WHERE a = ?)", sf, gen, ""},
+		{"copy bind to postgres", "COPY INTO t FROM (SELECT $1 FROM @s WHERE a = ?)", sf, pg, "Snowflake COPY INTO"},
+		{"copy bind to redshift", "COPY INTO t FROM (SELECT $1 FROM @s WHERE a = ?)", sf, rs, "Snowflake COPY INTO"},
+		{"task bind same dialect", "CREATE TASK tk AS INSERT INTO t VALUES (?)", sf, sf, ""},
+		{"task bind to bigquery", "CREATE TASK tk AS INSERT INTO t VALUES (?)", sf, bq, "Snowflake CREATE TASK"},
+		{"mysql trigger bind to mariadb", "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET NEW.a = ?", my, mar, ""},
+		{"sqlite trigger bind to oracle", "CREATE TRIGGER trg AFTER INSERT ON t BEGIN UPDATE u SET n = ? WHERE id = :id; END", sl, ora, "CREATE TRIGGER"},
+		{"oracle trigger bind same dialect", "CREATE OR REPLACE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW BEGIN :NEW.id := :1; END;", ora, ora, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

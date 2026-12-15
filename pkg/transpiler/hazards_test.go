@@ -115,7 +115,7 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"oracle rownum", `SELECT * FROM t WHERE ROWNUM <= 5 ORDER BY id`, ora, pg, "ROWNUM"},
 		{"oracle outer join", `SELECT * FROM a, b WHERE a.x = b.x(+)`, ora, pg, "(+)"},
 		{"oracle connect by", `SELECT id FROM t CONNECT BY PRIOR id = pid`, ora, pg, "CONNECT BY"},
-		{"oracle bind", `SELECT * FROM t WHERE id = :id`, ora, pg, "placeholder"},
+		{"oracle bind", `SELECT * FROM t WHERE id = :id`, ora, pg, "bind variable :id"},
 		{"sqlserver table hint", `SELECT a FROM t WITH (NOLOCK)`, ms, my, "table hint"},
 		{"sqlserver dateadd", `SELECT DATEADD(day, 1, d) FROM t`, ms, pg, "DATEADD"},
 		{"oracle sysdate arithmetic", `SELECT SYSDATE - 30 FROM t`, ora, pg, "SYSDATE in date arithmetic"},

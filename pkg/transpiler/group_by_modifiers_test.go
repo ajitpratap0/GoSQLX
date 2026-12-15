@@ -24,11 +24,6 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
 
-const (
-	bq = keywords.DialectBigQuery
-	rs = keywords.DialectRedshift
-)
-
 // TestTranspileGroupByModifiersFailClosed pins the trailing GROUP BY
 // modifiers that have no equivalent in the target: every parser reads
 // GROUP BY a WITH ROLLUP (main did too), so only the hazard table keeps

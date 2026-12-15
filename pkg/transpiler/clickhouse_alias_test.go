@@ -357,3 +357,25 @@ func TestCloneValueUnsafeFields(t *testing.T) {
 		t.Error("nil expression: copy reported")
 	}
 }
+
+// TestClickHouseAliasParameterCopies pins a bind parameter inside an alias
+// that the alias rewrite copies. ClickHouse binds only typed {name:Type}
+// parameters (a $1 is an unknown identifier there, live ClickHouse 26.11),
+// and the parameter stage refuses them for every checked target, so a copy
+// never reaches a positional bind; the refusal names the parameter. The
+// generic target keeps parameters as written, and {name:Type} binds by name,
+// so the copy binds the same value.
+func TestClickHouseAliasParameterCopies(t *testing.T) {
+	const sql = `SELECT a + {p:UInt8} AS k FROM t WHERE k > 1 GROUP BY k`
+	for _, to := range []keywords.SQLDialect{pg, rs, my, mar, sl, ms, ora, sf, bq} {
+		got, err := Transpile(sql, ch, to)
+		var uc *UnsupportedConstructError
+		if !errors.As(err, &uc) || !strings.Contains(err.Error(), "{p:UInt8}") {
+			t.Errorf("clickhouse -> %s: got %q, %v; want the parameter refused", to, got, err)
+		}
+	}
+	got, err := Transpile(sql, ch, gen)
+	if want := `SELECT a + {p:UInt8} AS k FROM t WHERE a + {p:UInt8} > 1 GROUP BY a + {p:UInt8}`; err != nil || got != want {
+		t.Errorf("clickhouse -> generic: got %q, %v; want %q", got, err, want)
+	}
+}

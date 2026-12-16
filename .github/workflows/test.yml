@@ -84,11 +84,13 @@ jobs:
     # timing-ratio scaling checks (scaletest.AssertLinearGrowth) and script
     # integration tests are skipped, to stay inside the race runs' 120s
     # package limit. Run those packages without -race here so every input,
-    # ratio and script is still checked in CI.
+    # ratio and script is still checked in CI. TestPerformanceRegression
+    # compares absolute ns/op with baselines, which only holds on an idle
+    # runner: the Performance Regression job runs it alone.
     - name: Race-sampled tests (full, no race)
       if: matrix.os == 'ubuntu-latest'
       run: >-
-        go test -count=1 -timeout 20m
+        go test -count=1 -timeout 20m -skip '^TestPerformanceRegression$'
         ./cmd/gosqlx/cmd ./pkg/transpiler ./pkg/formatter ./pkg/linter
         ./pkg/sql/tokenizer ./pkg/sql/parser ./pkg/sql/security ./pkg/gosqlx
         ./scripts/perf/gate ./internal/scaletest

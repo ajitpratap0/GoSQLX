@@ -27,6 +27,8 @@ import (
 // (generic keeps them as written):
 //
 //   - SQL-level prepared statements (checkPreparedStatement).
+//   - Oracle ALTER VIEW and ALTER MATERIALIZED VIEW actions that only Oracle
+//     has (checkOracleAlterView).
 //   - Procedural units (routines, triggers, blocks) for BigQuery and
 //     Redshift. The other targets get the same rule from the hazard walk
 //     (checkTarget); these two have no support table, so before #1043 the
@@ -41,6 +43,9 @@ func checkStatementUnit(stmt ast.Statement, from, to keywords.SQLDialect) error 
 		return nil
 	}
 	if e := checkPreparedStatement(u, from, to); e != nil {
+		return e
+	}
+	if e := checkOracleAlterView(u, from, to); e != nil {
 		return e
 	}
 	if !hazardKnown(to) {
@@ -97,4 +102,86 @@ func checkPreparedStatement(u *ast.UtilityStatement, from, to keywords.SQLDialec
 	return &UnsupportedConstructError{Construct: construct, Pos: u.Pos, Target: to,
 		Reason: fmt.Sprintf("%s is not supported in %s: %s", construct, to, reason),
 		Hint:   "prepare and run the statement through the target's driver, or in its own syntax"}
+}
+
+// checkOracleAlterView refuses an Oracle ALTER VIEW whose action only Oracle
+// has, for every other target: COMPILE, READ ONLY, READ WRITE, EDITIONABLE,
+// NONEDITIONABLE, and the view constraint actions ADD constraint, MODIFY
+// CONSTRAINT and DROP {CONSTRAINT | PRIMARY KEY | UNIQUE}; and Oracle ALTER
+// MATERIALIZED VIEW ... COMPILE. The statement is kept as written, and the
+// target parsers of PostgreSQL, MySQL, MariaDB, SQL Server, Snowflake,
+// BigQuery and Redshift accepted it, so before this check it was copied:
+// MariaDB 11.8 rejects ALTER VIEW v COMPILE with ER 1064 (syntax error), and
+// none of these engines has the actions. Recompiling, editioning and view
+// constraints are Oracle's, so dropping the statement is not a translation.
+// Other ALTER VIEW forms are left as before.
+func checkOracleAlterView(u *ast.UtilityStatement, from, to keywords.SQLDialect) *UnsupportedConstructError {
+	if from != dOracle || to == dOracle {
+		return nil
+	}
+	switch u.Kind {
+	case "ALTER VIEW":
+	case "ALTER MATERIALIZED":
+		if w := sqlWords(u.Text); len(w) > 4 && w[2] == "VIEW" && w[4] == "COMPILE" {
+			return &UnsupportedConstructError{Construct: "Oracle ALTER MATERIALIZED VIEW ... COMPILE", Pos: u.Pos, Target: to,
+				Hint: "recompiling a materialized view is Oracle-specific"}
+		}
+		return nil
+	default:
+		return nil
+	}
+	action := oracleAlterViewAction(sqlWords(u.Text), 3)
+	if action == "" {
+		return nil
+	}
+	hint := "this ALTER VIEW action is Oracle-specific"
+	switch action {
+	case "COMPILE":
+		hint = "recompiling a view is Oracle-specific; the target revalidates views itself"
+	case "READ ONLY", "READ WRITE":
+		hint = "read-only views are Oracle-specific; use the target's privileges instead"
+	case "EDITIONABLE", "NONEDITIONABLE":
+		hint = "edition-based redefinition is Oracle-specific"
+	}
+	return &UnsupportedConstructError{Construct: "Oracle ALTER VIEW ... " + action, Pos: u.Pos, Target: to, Hint: hint}
+}
+
+// oracleAlterViewAction returns the Oracle-only action of an ALTER VIEW
+// whose words (sqlWords) hold the action at index i, after ALTER VIEW and
+// the view name, or "" for any other action.
+func oracleAlterViewAction(words []string, i int) string {
+	if i >= len(words) {
+		return ""
+	}
+	next := ""
+	if i+1 < len(words) {
+		next = words[i+1]
+	}
+	switch w := words[i]; w {
+	case "COMPILE", "EDITIONABLE", "NONEDITIONABLE":
+		return w
+	case "READ":
+		if next == "ONLY" || next == "WRITE" {
+			return "READ " + next
+		}
+	case "ADD":
+		switch next {
+		case "CONSTRAINT", "PRIMARY", "UNIQUE", "FOREIGN":
+			return "ADD constraint"
+		}
+	case "MODIFY":
+		if next == "CONSTRAINT" {
+			return "MODIFY CONSTRAINT"
+		}
+	case "DROP":
+		switch next {
+		case "CONSTRAINT":
+			return "DROP CONSTRAINT"
+		case "PRIMARY":
+			return "DROP PRIMARY KEY"
+		case "UNIQUE":
+			return "DROP UNIQUE"
+		}
+	}
+	return ""
 }

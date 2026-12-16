@@ -100,6 +100,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 
 	// Target-keyed rewrites.
 	entries = append(entries, gated(portableStep(to)), plain(AutoIncrementTo(to)))
+	if from != to && lagLeadDefaultTarget(to) {
+		entries = append(entries, gated(lagLeadDefaultStep(to)))
+	}
 	switch to {
 	case keywords.DialectMySQL, keywords.DialectMariaDB:
 		entries = append(entries, gated(iLikeStepFor(to)), gated(mysqlCastStep(from, to)))

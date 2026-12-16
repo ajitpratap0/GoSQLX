@@ -114,7 +114,11 @@ func checkPreparedStatement(u *ast.UtilityStatement, from, to keywords.SQLDialec
 // MariaDB 11.8 rejects ALTER VIEW v COMPILE with ER 1064 (syntax error), and
 // none of these engines has the actions. Recompiling, editioning and view
 // constraints are Oracle's, so dropping the statement is not a translation.
-// Other ALTER VIEW forms are left as before.
+// Other ALTER VIEW forms are left as before, and so are the other ALTER
+// MATERIALIZED VIEW forms: PostgreSQL and Snowflake have the statement, and
+// its Oracle-only clauses (REFRESH, ENABLE QUERY REWRITE, CONSIDER FRESH)
+// are outside this check. sqlWords reads a dotted or delimited name as one
+// word, so the action is the fourth word (the fifth after MATERIALIZED).
 func checkOracleAlterView(u *ast.UtilityStatement, from, to keywords.SQLDialect) *UnsupportedConstructError {
 	if from != dOracle || to == dOracle {
 		return nil

@@ -45,7 +45,7 @@ func lagLeadDefaultTarget(to keywords.SQLDialect) bool {
 //	PostgreSQL: SELECT LEAD(v, 2, NULL) OVER (ORDER BY id) FROM t
 //	MariaDB:    SELECT LEAD(v, 2) OVER (ORDER BY id) FROM t
 //
-// Any other default is refused. COALESCE(LAG(v, 1), d) is not the same call:
+// Any other default, CAST(NULL AS INT) included, is refused. COALESCE(LAG(v, 1), d) is not the same call:
 // it also replaces a NULL that the row it reads holds, where LAG(v, 1, d)
 // returns that NULL.
 func lagLeadDefaultStep(to keywords.SQLDialect) step {
@@ -64,10 +64,12 @@ func lagLeadDefaultStep(to keywords.SQLDialect) step {
 }
 
 // isLagLeadWithDefault reports whether n is a LAG or LEAD window call with
-// three arguments (expr, offset, default).
+// three arguments (expr, offset, default). A delimited name ("LAG"(...)) is
+// left alone: it may name a user-defined function, which is copied as on
+// main.
 func isLagLeadWithDefault(n ast.Node) bool {
 	f, ok := n.(*ast.FunctionCall)
-	if !ok || f == nil || f.Over == nil || len(f.Arguments) != 3 {
+	if !ok || f == nil || f.Over == nil || len(f.Arguments) != 3 || f.NameQuote != 0 {
 		return false
 	}
 	return strings.EqualFold(f.Name, "LAG") || strings.EqualFold(f.Name, "LEAD")

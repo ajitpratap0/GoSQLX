@@ -29,6 +29,10 @@ func TestTranspileLagLeadDefault(t *testing.T) {
 		{"lag column default to mariadb", "SELECT LAG(a, 1, b) OVER (ORDER BY b) FROM t", my, mar, "", "LAG() with a default value"},
 		{"lag in subquery to mariadb", "SELECT * FROM (SELECT LAG(a, 1, 0) OVER (ORDER BY b) AS p FROM t) s", my, mar, "", "LAG() with a default value"},
 		{"lag in order by to mariadb", "SELECT a FROM t ORDER BY LAG(a, 1, -1) OVER (ORDER BY b)", my, mar, "", "LAG() with a default value"},
+		{"lag in arithmetic to mariadb", "SELECT LAG(a, 1, 0) OVER (ORDER BY b) + 1 FROM t", my, mar, "", "LAG() with a default value"},
+		{"lead in case to mariadb", "SELECT CASE WHEN a > 0 THEN LEAD(a, 1, 0) OVER (ORDER BY b) END FROM t", my, mar, "", "LEAD() with a default value"},
+		// Only a NULL literal is dropped; a typed NULL is refused.
+		{"cast null default to mariadb", "SELECT LAG(a, 1, CAST(NULL AS INT)) OVER (ORDER BY b) FROM t", pg, mar, "", "LAG() with a default value"},
 		{"oracle lag to redshift", "SELECT LAG(a, 1, 0) OVER (ORDER BY b) FROM t", ora, rs, "", "LAG() with a default value"},
 		{"pg lead to redshift", "SELECT LEAD(a, 1, 0) OVER (ORDER BY b) FROM t", pg, rs, "", "LEAD() with a default value"},
 		{"null default dropped for mariadb", "SELECT LEAD(a, 2, NULL) OVER (ORDER BY b), LAG(a) OVER (ORDER BY b) FROM t", my, mar,
@@ -47,6 +51,9 @@ func TestTranspileLagLeadDefault(t *testing.T) {
 		{"mariadb to mysql", "SELECT LAG(a, 1, 0) OVER (ORDER BY b) FROM t", mar, my, "SELECT LAG(a, 1, 0) OVER (ORDER BY b) FROM t", ""},
 		{"pg to snowflake", "SELECT LAG(a, 1, 0) OVER (ORDER BY b) FROM t", pg, sf, "SELECT LAG(a, 1, 0) OVER (ORDER BY b) FROM t", ""},
 		{"pg to clickhouse", "SELECT LAG(a, 1, 0) OVER (ORDER BY b) FROM t", pg, ch, "SELECT LAG(a, 1, 0) OVER (ORDER BY b) FROM t", ""},
+		// A delimited name may be a user-defined function and is copied.
+		{"quoted lag name to mariadb", `SELECT "LAG"(a, 1, NULL) OVER (ORDER BY b) FROM t`, pg, mar,
+			"SELECT `LAG`(a, 1, NULL) OVER (ORDER BY CASE WHEN b IS NULL THEN 1 ELSE 0 END, b) FROM t", ""},
 		{"pg to generic", "SELECT LAG(a, 1, 0) OVER (ORDER BY b) FROM t", pg, gen, "SELECT LAG(a, 1, 0) OVER (ORDER BY b) FROM t", ""},
 	}
 	for _, tt := range tests {
@@ -75,6 +82,8 @@ func TestTranspileOracleAlterView(t *testing.T) {
 		{"ALTER VIEW v COMPILE", "Oracle ALTER VIEW ... COMPILE"},
 		{"ALTER VIEW s.v COMPILE", "Oracle ALTER VIEW ... COMPILE"},
 		{`ALTER VIEW "S"."V" COMPILE`, "Oracle ALTER VIEW ... COMPILE"},
+		{`ALTER VIEW "my view" COMPILE`, "Oracle ALTER VIEW ... COMPILE"},
+		{`ALTER VIEW hr."my view" READ ONLY`, "Oracle ALTER VIEW ... READ ONLY"},
 		{"alter view v compile", "Oracle ALTER VIEW ... COMPILE"},
 		{"ALTER VIEW v READ ONLY", "Oracle ALTER VIEW ... READ ONLY"},
 		{"ALTER VIEW v READ WRITE", "Oracle ALTER VIEW ... READ WRITE"},
@@ -87,6 +96,7 @@ func TestTranspileOracleAlterView(t *testing.T) {
 		{"ALTER VIEW v DROP PRIMARY KEY", "Oracle ALTER VIEW ... DROP PRIMARY KEY"},
 		{"ALTER VIEW v DROP UNIQUE (a)", "Oracle ALTER VIEW ... DROP UNIQUE"},
 		{"ALTER MATERIALIZED VIEW mv COMPILE", "Oracle ALTER MATERIALIZED VIEW ... COMPILE"},
+		{"ALTER MATERIALIZED VIEW s.mv COMPILE", "Oracle ALTER MATERIALIZED VIEW ... COMPILE"},
 	}
 	targets := []keywords.SQLDialect{pg, my, mar, ms, sl, sf, bq, rs, ch}
 	for _, tt := range refused {

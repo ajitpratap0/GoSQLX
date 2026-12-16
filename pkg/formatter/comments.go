@@ -1092,9 +1092,7 @@ func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}
-	// The tokens are borrowed from tkz (tokscratch); out keeps only their
-	// types, texts (substrings of stmt or heap strings) and offsets.
-	tokens, err := tokscratch.String(tkz, stmt)
+	tokens, err := tkz.TokenizeString(stmt)
 	if err != nil {
 		return nil, err
 	}

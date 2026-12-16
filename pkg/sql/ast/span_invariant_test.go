@@ -24,6 +24,8 @@ const astImportPath = "github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 // concurrent use, and it would make node spans visible to GetSpan that the
 // behaviour goldens (testdata/goldens) do not cover. Only tests may write it.
 func TestSpanInfoNeverWrittenByLibrary(t *testing.T) {
+	// Static scan of the module source; no shared state.
+	t.Parallel()
 	root := spanTestModuleRoot(t)
 	fset := token.NewFileSet()
 	var calls []string

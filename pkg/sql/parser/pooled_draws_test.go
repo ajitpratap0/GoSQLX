@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
@@ -154,6 +155,10 @@ func TestPooledDraws_CountMatchesTree(t *testing.T) {
 	}
 }
 
+// pooledDrawsRaceStride is the statement stride of
+// TestPooledDraws_CorpusEquivalence under the race detector.
+const pooledDrawsRaceStride = 4
+
 // TestPooledDraws_CorpusEquivalence is the differential check over the
 // repository's SQL corpora: wherever the parser reports zero pooled draws, the
 // tree must hold no pooled node (so skipping the release walk is equivalent),
@@ -174,7 +179,7 @@ func TestPooledDraws_CorpusEquivalence(t *testing.T) {
 	}
 	sort.Strings(files)
 	dialects := []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLServer, keywords.DialectOracle}
-	var parsed, zero, nonZero int
+	var parsed, zero, nonZero, stmts int
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
@@ -182,6 +187,12 @@ func TestPooledDraws_CorpusEquivalence(t *testing.T) {
 		}
 		for stmt := range strings.SplitSeq(string(raw), ";") {
 			if strings.TrimSpace(stmt) == "" {
+				continue
+			}
+			// Under -race check every pooledDrawsRaceStride-th statement
+			// (see internal/racedetect); all of them without it.
+			stmts++
+			if !racedetect.Keep(stmts-1, pooledDrawsRaceStride) {
 				continue
 			}
 			for _, d := range dialects {

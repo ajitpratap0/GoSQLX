@@ -138,9 +138,14 @@ func TestMemoryStabilityOverTime(t *testing.T) {
 		t.Skip("Skipping extended memory stability test in short mode")
 	}
 
-	// Test for 10 seconds of continuous operation
+	// Test for 10 seconds of continuous operation. The loop is one goroutine
+	// that sleeps between operations, so under -race (where the full soak runs
+	// in the non-race test jobs) 2 seconds exercise the same paths.
 	testDuration := 10 * time.Second
 	reportInterval := 2 * time.Second
+	if raceEnabled {
+		testDuration, reportInterval = 2*time.Second, time.Second
+	}
 
 	t.Logf("Running memory stability test for %v...", testDuration)
 

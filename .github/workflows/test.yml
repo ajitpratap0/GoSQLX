@@ -79,13 +79,11 @@ jobs:
     - name: Run tests
       run: go test -v -race -coverprofile coverage.txt -covermode atomic ./pkg/...
 
-    # Corpus correctness sweeps check a strided subset of their inputs under
-    # -race (internal/racedetect), to stay inside the race runs' 120s package
-    # limit. Run their packages without -race here so every input is still
-    # checked in CI.
-    - name: Corpus sweeps (full, no race)
+    # Packages whose race runs sample or skip work, run in full without -race
+    # (list and rationale in the script; release.yml runs it too).
+    - name: Race-sampled tests (full, no race)
       if: matrix.os == 'ubuntu-latest'
-      run: go test -count=1 -timeout 20m ./cmd/gosqlx/cmd ./pkg/transpiler ./pkg/formatter ./pkg/linter
+      run: bash scripts/race-sampled-full.sh
 
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -95,16 +93,20 @@ jobs:
         name: codecov-${{ matrix.os }}
       continue-on-error: true
 
-  # `task test:race` split across runners (scripts/race-shard.sh): the heavy
-  # race packages starve each other on one 4-vCPU runner and cross the
-  # 120s per-package timeout. Same packages, flags and timeout as the task.
+  # `task test:race` split across runners (scripts/race-shard.sh, which deals
+  # packages by measured cost): the heavy race packages starve each other on
+  # one 4-vCPU runner and cross the 120s per-package timeout. Same packages,
+  # flags and timeout as the task. Six shards keep each runner's race work
+  # (and so each package's wall time) well inside that limit; four left the
+  # busiest shards near it. The required check is the "Race Detector" job
+  # below, so the shard count can change freely (keep SHARDS in step).
   race-shard:
-    name: Race Detector (shard ${{ matrix.shard }}/4)
+    name: Race Detector (shard ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -128,7 +130,7 @@ jobs:
     # pkg/cbinding is excluded - it requires CGO and is exercised separately
     # in the cbinding-race job.
     - name: Run tests with race detector
-      run: task test:race:shard SHARD=${{ matrix.shard }} SHARDS=4
+      run: task test:race:shard SHARD=${{ matrix.shard }} SHARDS=6
 
   # Required status check name; passes only if every shard passed.
   race-check:

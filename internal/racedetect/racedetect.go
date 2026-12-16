@@ -11,8 +11,9 @@
 // detector looks for data races, which a sample of the inputs exercises as
 // well as all of them; the correctness of every input is checked by the full
 // sweeps, which run without -race in `task test` and in the CI Test
-// (ubuntu-latest) job's "Race-sampled tests (full, no race)" step. A package
-// that samples or skips work under -race must be listed in that step.
+// (ubuntu-latest) job's "Race-sampled tests (full, no race)" step (also run
+// by the Release workflow). A package that samples or skips work under -race
+// must be listed in scripts/race-sampled-full.sh, which that step runs.
 package racedetect
 
 // Keep reports whether input i of a corpus sweep is checked: every input

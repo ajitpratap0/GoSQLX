@@ -64,8 +64,9 @@ var budget = 15 * time.Second
 // maxRatio between the linear expectation (factor) and the quadratic one
 // (factor squared), for example factor 4 and maxRatio 10.
 //
-// Under the race detector it only logs and returns: instrumentation changes
-// the cost of every operation, so a timing ratio says nothing there, and the
+// Under the race detector it runs small and large once each (so their code
+// paths keep race coverage) and measures nothing: instrumentation changes the
+// cost of every operation, so a timing ratio says nothing there, and the
 // up-to-15s measurements crowd the race runs' 120s package limit. The
 // non-race runs (task test, the CI Test (ubuntu-latest) job's "Race-sampled
 // tests (full, no race)" step) measure it. AssertLinearBytes is deterministic
@@ -84,6 +85,10 @@ var budget = 15 * time.Second
 func AssertLinearGrowth(t testing.TB, name string, maxRatio float64, small, large func()) {
 	t.Helper()
 	if racedetect.Enabled {
+		// Run each size once so the race detector still sees the code
+		// paths the timing test drives; only the ratio is skipped.
+		small()
+		large()
 		t.Logf("%s: timing ratio not measured under -race", name)
 		return
 	}

@@ -202,52 +202,21 @@ func (srv *sharedServer) start(t *testing.T, image string, env map[string]string
 	srv.err = createFixture(db)
 }
 
-// createFixture creates the tables the tests read.
+// createFixture creates the tables the tests read. Every statement is a
+// fixed string literal: the fixture takes no input.
 func createFixture(db *sql.DB) error {
-	_, err := db.Exec(`
-		CREATE TABLE products (
-			id   INT AUTO_INCREMENT PRIMARY KEY,
-			sku  VARCHAR(100) NOT NULL UNIQUE,
-			price DECIMAL(10,2)
-		)
-	`)
-	if err != nil {
+	if _, err := db.Exec("CREATE TABLE products (id INT AUTO_INCREMENT PRIMARY KEY, sku VARCHAR(100) NOT NULL UNIQUE, price DECIMAL(10,2))"); err != nil {
 		return fmt.Errorf("create products table: %w", err)
 	}
-	_, err = db.Exec(`
-		CREATE TABLE line_items (
-			id         INT AUTO_INCREMENT PRIMARY KEY,
-			product_id INT NOT NULL,
-			qty        INT DEFAULT 1,
-			FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
-		)
-	`)
-	if err != nil {
+	if _, err := db.Exec("CREATE TABLE line_items (id INT AUTO_INCREMENT PRIMARY KEY, product_id INT NOT NULL, qty INT DEFAULT 1, FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT)"); err != nil {
 		return fmt.Errorf("create line_items table: %w", err)
 	}
 	// Composite FK: the referenced columns must lead an index in the same
 	// order (InnoDB), hence the extra UNIQUE KEY (code, region).
-	_, err = db.Exec(`
-		CREATE TABLE warehouses (
-			region VARCHAR(10) NOT NULL,
-			code   INT NOT NULL,
-			PRIMARY KEY (region, code),
-			UNIQUE KEY uq_wh_code_region (code, region)
-		)
-	`)
-	if err != nil {
+	if _, err := db.Exec("CREATE TABLE warehouses (region VARCHAR(10) NOT NULL, code INT NOT NULL, PRIMARY KEY (region, code), UNIQUE KEY uq_wh_code_region (code, region))"); err != nil {
 		return fmt.Errorf("create warehouses table: %w", err)
 	}
-	_, err = db.Exec(`
-		CREATE TABLE bins (
-			id         INT AUTO_INCREMENT PRIMARY KEY,
-			wh_code    INT NOT NULL,
-			wh_region  VARCHAR(10) NOT NULL,
-			CONSTRAINT fk_bins_wh FOREIGN KEY (wh_code, wh_region)
-				REFERENCES warehouses (code, region) ON DELETE CASCADE ON UPDATE CASCADE
-		)
-	`)
-	if err != nil {
+	if _, err := db.Exec("CREATE TABLE bins (id INT AUTO_INCREMENT PRIMARY KEY, wh_code INT NOT NULL, wh_region VARCHAR(10) NOT NULL, CONSTRAINT fk_bins_wh FOREIGN KEY (wh_code, wh_region) REFERENCES warehouses (code, region) ON DELETE CASCADE ON UPDATE CASCADE)"); err != nil {
 		return fmt.Errorf("create bins table: %w", err)
 	}
 	return nil

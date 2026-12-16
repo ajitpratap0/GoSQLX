@@ -71,12 +71,23 @@ func TestAssertLinearGrowthRejectsQuadratic(t *testing.T) {
 }
 
 // The exported helper measures only without the race detector: under -race
-// it reports nothing, even for quadratic work.
+// it reports nothing, even for quadratic work, but still runs each size once
+// so the race detector sees the code under test.
 func TestAssertLinearGrowthSkipsUnderRace(t *testing.T) {
 	r := &recorder{TB: t}
-	AssertLinearGrowth(r, "quadratic", 10, work(2000, true), work(16000, true))
+	var smallRuns, largeRuns int
+	small, large := work(2000, true), work(16000, true)
+	AssertLinearGrowth(r, "quadratic", 10,
+		func() { smallRuns++; small() },
+		func() { largeRuns++; large() })
 	if r.failed == racedetect.Enabled {
 		t.Errorf("quadratic work reported=%v with race detector=%v, want reported only without it", r.failed, racedetect.Enabled)
+	}
+	if smallRuns == 0 || largeRuns == 0 {
+		t.Errorf("small ran %d times, large %d times; want both at least once", smallRuns, largeRuns)
+	}
+	if racedetect.Enabled && (smallRuns != 1 || largeRuns != 1) {
+		t.Errorf("under -race small ran %d times, large %d times; want once each", smallRuns, largeRuns)
 	}
 }
 

@@ -64,9 +64,32 @@ jobs:
     - name: Run tests with race detector
       run: task test:race:shard SHARD=${{ matrix.shard }} SHARDS=6
 
+  # The race shards sample corpus sweeps and skip timing-ratio and script
+  # tests under -race; run those packages in full without it, as the Tests
+  # workflow does, so a release is validated by the same checks.
+  race-sampled-full:
+    name: Race-sampled tests (full, no race)
+    needs: version-check
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: '1.27'
+        check-latest: true
+
+    - name: Get dependencies
+      shell: bash
+      run: for i in 1 2 3; do go mod download && exit 0; echo "go mod download failed (attempt $i), retrying"; sleep $((i * 15)); done; exit 1
+
+    - name: Run race-sampled packages without the race detector
+      run: bash scripts/race-sampled-full.sh
+
   release:
     name: Release
-    needs: race-shard
+    needs: [race-shard, race-sampled-full]
     runs-on: ubuntu-latest
     permissions:
       contents: write # GoReleaser creates the GitHub release and uploads assets

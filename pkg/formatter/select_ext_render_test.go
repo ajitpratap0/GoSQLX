@@ -181,6 +181,10 @@ func selectFieldSamples() map[string]func(*ast.SelectStatement) {
 		"LimitExpr":  func(s *ast.SelectStatement) { s.EnsureExtras().LimitExpr = &ast.Identifier{Name: "$1"} },
 		"OffsetExpr": func(s *ast.SelectStatement) { s.EnsureExtras().OffsetExpr = &ast.Identifier{Name: "$2"} },
 		"LimitAll":   func(s *ast.SelectStatement) { s.EnsureExtras().LimitAll = true },
+		"Model": func(s *ast.SelectStatement) {
+			s.EnsureExtras().Model = &ast.ModelClause{Text: "DIMENSION BY (y) MEASURES (m) RULES (m[1] = 0)"}
+		},
+		"SelectAs": func(s *ast.SelectStatement) { s.EnsureExtras().SelectAs = ast.SelectAsStruct },
 		"OffsetRows": func(s *ast.SelectStatement) {
 			s.Offset = n(8)
 			s.EnsureExtras().OffsetRows = true

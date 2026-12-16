@@ -1025,6 +1025,10 @@ type ForSystemTimeClause struct {
 	PointTransaction bool
 	StartTransaction bool
 	EndTransaction   bool
+	// AfterAlias reports the clause written after the table alias
+	// (t AS x FOR SYSTEM_TIME AS OF ..., BigQuery's order), which renderers
+	// write back there; ClearSourceSpellings moves it before the alias.
+	AfterAlias bool
 }
 
 // temporalPointSQL renders a FOR SYSTEM_TIME point, with the TRANSACTION

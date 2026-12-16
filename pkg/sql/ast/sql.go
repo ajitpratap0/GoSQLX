@@ -385,6 +385,12 @@ func (l *LiteralValue) SQL() string {
 	if l.Value == nil || strings.EqualFold(l.Type, "NULL") {
 		return "NULL"
 	}
+	if l.extras != nil && l.extras.Charset != "" {
+		buf := getBuf()
+		defer putBuf(buf)
+		l.writeSQL(buf)
+		return buf.String()
+	}
 	switch {
 	case strings.EqualFold(l.Type, "STRING"):
 		return l.stringSQL()
@@ -402,6 +408,10 @@ func (l *LiteralValue) writeSQL(buf *bytes.Buffer) {
 	if l.Value == nil || strings.EqualFold(l.Type, "NULL") {
 		buf.WriteString("NULL")
 		return
+	}
+	if cs := l.safeCharset(); cs != "" {
+		buf.WriteString(cs)
+		buf.WriteByte(' ')
 	}
 	switch {
 	case strings.EqualFold(l.Type, "STRING"):
@@ -704,6 +714,10 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 	} else {
 		buf.WriteString(" AS ")
 		writeDataType(buf, c.Type)
+		if c.Format != nil {
+			buf.WriteString(" FORMAT ")
+			writeExpr(buf, c.Format)
+		}
 	}
 	buf.WriteByte(')')
 }
@@ -992,9 +1006,25 @@ func (f *FunctionCall) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString("ALL ")
 	}
 	writeFunctionArgs(buf, f.Arguments)
+	if f.Extras != nil {
+		if t := NullTreatmentText(f.Extras.NullsInside); t != "" {
+			buf.WriteByte(' ')
+			buf.WriteString(t)
+		}
+		if f.Extras.Having != nil && (f.Extras.HavingKind == "MAX" || f.Extras.HavingKind == "MIN") {
+			buf.WriteString(" HAVING ")
+			buf.WriteString(f.Extras.HavingKind)
+			buf.WriteByte(' ')
+			writeExpr(buf, f.Extras.Having)
+		}
+	}
 	if len(f.OrderBy) > 0 {
 		buf.WriteString(" ORDER BY ")
 		writeOrderBy(buf, f.OrderBy)
+	}
+	if f.Extras != nil && f.Extras.Limit != nil {
+		buf.WriteString(" LIMIT ")
+		writeExpr(buf, f.Extras.Limit)
 	}
 	if f.Extras != nil {
 		for _, t := range f.Extras.Tail {
@@ -1440,6 +1470,10 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(' ')
 	}
 	writeSelectModifiers(buf, x.SelectModifiers)
+	if t := SelectAsText(x.SelectAs); t != "" {
+		buf.WriteString(t)
+		buf.WriteByte(' ')
+	}
 	writeTop(buf, s.Top)
 
 	writeExprList(buf, s.Columns)
@@ -1521,6 +1555,10 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 	if s.StartWith != nil && startAfter {
 		buf.WriteString(" START WITH ")
 		writeExpr(buf, s.StartWith)
+	}
+	if s.Extras != nil && s.Extras.Model != nil && s.Extras.Model.Text != "" {
+		buf.WriteByte(' ')
+		buf.WriteString(s.Extras.Model.SQL())
 	}
 
 	if len(s.Windows) > 0 {
@@ -1936,7 +1974,7 @@ func (s *SetOperation) writeSQL(buf *bytes.Buffer) {
 }
 
 // writeRepeated writes c n times.
-func writeRepeated[N int | int32](buf *bytes.Buffer, c byte, n N) {
+func writeRepeated[N int | int32 | uint8](buf *bytes.Buffer, c byte, n N) {
 	for ; n > 0; n-- {
 		buf.WriteByte(c)
 	}
@@ -2812,7 +2850,9 @@ func mergeActionSQL(a *MergeAction) string {
 	case "INSERT":
 		var sb strings.Builder
 		sb.WriteString("INSERT")
-		if a.DefaultValues {
+		if a.InsertRow {
+			sb.WriteString(" ROW")
+		} else if a.DefaultValues {
 			sb.WriteString(" DEFAULT VALUES")
 		} else {
 			if len(a.Columns) > 0 {

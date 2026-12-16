@@ -759,6 +759,9 @@ type CastExpression struct {
 	// TypeAsString reports the ClickHouse form CAST(expr, 'Type'), where the
 	// target type is a string argument; Type holds its unquoted value.
 	TypeAsString bool
+	// Format is the BigQuery format string of CAST(expr AS type FORMAT fmt),
+	// nil when absent.
+	Format Expression
 	// DoubleColon reports the postfix form expr::type (PostgreSQL and the
 	// dialects that share it), which SQL() writes back as written. Rendering
 	// for another dialect writes CAST(expr AS type) instead.
@@ -778,6 +781,9 @@ func (c CastExpression) TokenLiteral() string {
 func (c CastExpression) Children() []Node {
 	if c.Expr == nil {
 		return nil
+	}
+	if c.Format != nil {
+		return []Node{c.Expr, c.Format}
 	}
 	return []Node{c.Expr}
 }

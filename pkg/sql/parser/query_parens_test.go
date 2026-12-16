@@ -44,7 +44,7 @@ func TestParse_QueryParensRecorded(t *testing.T) {
 				if x == nil {
 					t.Fatal("no parentheses recorded")
 				}
-				parens, outer, withBefore = x.Parens, x.OuterParens, x.WithBeforeParens
+				parens, outer, withBefore = int32(x.Parens), int32(x.OuterParens), x.WithBeforeParens
 			default:
 				t.Fatalf("got %T", tree.Statements[0])
 			}

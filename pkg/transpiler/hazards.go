@@ -105,6 +105,7 @@ const (
 	dOracle     = keywords.DialectOracle
 	dSnowflake  = keywords.DialectSnowflake
 	dClickHouse = keywords.DialectClickHouse
+	dBigQuery   = keywords.DialectBigQuery
 )
 
 // hazard describes a construct and the dialects that accept it. Every target
@@ -123,20 +124,23 @@ type hazard struct {
 func (h *hazard) allows(to keywords.SQLDialect) bool { return slices.Contains(h.accepts, to) }
 
 var (
-	hzFinal       = &hazard{name: "ClickHouse FINAL", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzPrewhere    = &hazard{name: "ClickHouse PREWHERE", accepts: []keywords.SQLDialect{dClickHouse}, hint: "use WHERE"}
-	hzSample      = &hazard{name: "ClickHouse SAMPLE", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzArrayJoin   = &hazard{name: "ClickHouse ARRAY JOIN", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzLimitBy     = &hazard{name: "ClickHouse LIMIT .. BY", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzSettings    = &hazard{name: "ClickHouse SETTINGS", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzFormat      = &hazard{name: "ClickHouse FORMAT", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzWithFill    = &hazard{name: "ClickHouse ORDER BY .. WITH FILL", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzInterpolate = &hazard{name: "ClickHouse INTERPOLATE", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzInsertFunc  = &hazard{name: "ClickHouse INSERT INTO FUNCTION", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzTableHints  = &hazard{name: "SQL Server table hint (WITH (...))", accepts: []keywords.SQLDialect{dSQLServer}}
-	hzQueryHints  = &hazard{name: "SQL Server OPTION (...) query hint", accepts: []keywords.SQLDialect{dSQLServer}}
-	hzForOutput   = &hazard{name: "SQL Server FOR JSON / FOR XML", accepts: []keywords.SQLDialect{dSQLServer}}
-	hzOutput      = &hazard{name: "SQL Server OUTPUT clause", accepts: []keywords.SQLDialect{dSQLServer}, hint: "use RETURNING where the target supports it"}
+	hzFinal     = &hazard{name: "ClickHouse FINAL", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzPrewhere  = &hazard{name: "ClickHouse PREWHERE", accepts: []keywords.SQLDialect{dClickHouse}, hint: "use WHERE"}
+	hzSample    = &hazard{name: "ClickHouse SAMPLE", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzArrayJoin = &hazard{name: "ClickHouse ARRAY JOIN", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzLimitBy   = &hazard{name: "ClickHouse LIMIT .. BY", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzSettings  = &hazard{name: "ClickHouse SETTINGS", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzFormat    = &hazard{name: "ClickHouse FORMAT", accepts: []keywords.SQLDialect{dClickHouse}}
+	// hzCHColumnMatcher covers the ClickHouse-only wildcard modifiers:
+	// * LIKE, EXCEPT STRICT, EXCEPT ('regexp'), REPLACE STRICT and APPLY.
+	hzCHColumnMatcher = &hazard{name: "ClickHouse column matcher (* LIKE, EXCEPT STRICT, EXCEPT (regexp), REPLACE STRICT, APPLY)", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzWithFill        = &hazard{name: "ClickHouse ORDER BY .. WITH FILL", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzInterpolate     = &hazard{name: "ClickHouse INTERPOLATE", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzInsertFunc      = &hazard{name: "ClickHouse INSERT INTO FUNCTION", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzTableHints      = &hazard{name: "SQL Server table hint (WITH (...))", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzQueryHints      = &hazard{name: "SQL Server OPTION (...) query hint", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzForOutput       = &hazard{name: "SQL Server FOR JSON / FOR XML", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzOutput          = &hazard{name: "SQL Server OUTPUT clause", accepts: []keywords.SQLDialect{dSQLServer}, hint: "use RETURNING where the target supports it"}
 	// QUALIFY: ClickHouse filters after the window functions as Snowflake
 	// does (checked on a live server). Oracle stays refused: the supported
 	// Oracle target is 19c, and QUALIFY needs 23ai.
@@ -157,6 +161,16 @@ var (
 	hzDMLOrder     = &hazard{name: "ORDER BY / LIMIT in UPDATE or DELETE", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzSystemTime   = &hazard{name: "FOR SYSTEM_TIME", accepts: []keywords.SQLDialect{dMariaDB, dSQLServer}}
 	hzVersioning   = &hazard{name: "WITH SYSTEM VERSIONING / PERIOD FOR", accepts: []keywords.SQLDialect{dMariaDB}}
+	hzSelectAs     = &hazard{name: "BigQuery SELECT AS STRUCT / AS VALUE", accepts: []keywords.SQLDialect{dBigQuery}}
+	hzBQAggClause  = &hazard{name: "BigQuery aggregate clause (IGNORE NULLS inside the call, HAVING MAX / MIN, LIMIT)", accepts: []keywords.SQLDialect{dBigQuery}}
+	hzInsertRow    = &hazard{name: "BigQuery MERGE ... INSERT ROW", accepts: []keywords.SQLDialect{dBigQuery}, hint: "list the columns: INSERT (a, b) VALUES (s.a, s.b)"}
+	hzCastFormat   = &hazard{name: "BigQuery CAST ... FORMAT", accepts: []keywords.SQLDialect{dBigQuery}}
+	hzRelationArg  = &hazard{name: "BigQuery MODEL / TABLE function argument", accepts: []keywords.SQLDialect{dBigQuery}}
+	hzModel        = &hazard{name: "Oracle MODEL clause", accepts: []keywords.SQLDialect{dOracle}}
+	// hzCharsetHex is a MySQL character-set introducer before a hex or bit
+	// value (_latin1 X'41', _binary 0x41): elsewhere the value has no
+	// character set, and X'..' / 0x.. mean other types.
+	hzCharsetHex   = &hazard{name: "MySQL character-set introducer on a hex or bit literal", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzSequence     = &hazard{name: "sequence DDL", accepts: []keywords.SQLDialect{dPostgres, dSQLServer, dOracle, dMariaDB, dSnowflake}}
 	hzArrayCtor    = &hazard{name: "ARRAY[...] constructor", accepts: []keywords.SQLDialect{dPostgres}}
 	hzLocking      = &hazard{name: "FOR UPDATE / FOR SHARE locking clause", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dOracle}}
@@ -193,6 +207,7 @@ func modifierHazard(m string) *hazard {
 // same-meaning function in other dialects.
 var mysqlFuncHazards = []funcHazard{
 	{"DATE_FORMAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"TIME_FORMAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"STR_TO_DATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"GROUP_CONCAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB, dSQLite}},
 	{"UNIX_TIMESTAMP", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
@@ -670,6 +685,7 @@ var (
 	orderByType    = reflect.TypeFor[ast.OrderByExpression]()
 	createTableT   = reflect.TypeFor[ast.CreateTableStatement]()
 	createViewT    = reflect.TypeFor[ast.CreateViewStatement]()
+	createMatViewT = reflect.TypeFor[ast.CreateMaterializedViewStatement]()
 	dropType       = reflect.TypeFor[ast.DropStatement]()
 	truncateType   = reflect.TypeFor[ast.TruncateStatement]()
 	columnDefType  = reflect.TypeFor[ast.ColumnDef]()
@@ -687,6 +703,9 @@ var (
 	createIndexT   = reflect.TypeFor[ast.CreateIndexStatement]()
 	alterTableOpT  = reflect.TypeFor[ast.AlterTableOperation]()
 	inExprType     = reflect.TypeFor[ast.InExpression]()
+	starExprType   = reflect.TypeFor[ast.StarExpression]()
+	mergeActionT   = reflect.TypeFor[ast.MergeAction]()
+	keywordArgT    = reflect.TypeFor[ast.KeywordArgument]()
 )
 
 // visit dispatches on the node type. Source-side rewrites (w.translate) run
@@ -814,6 +833,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			if len(s.AsColumns) > 0 && s.AsQuery != nil {
 				w.requireChecked(hzCTASColumns, pos)
 			}
+			w.checkBigQueryTable(s, pos)
 		}
 	case createIndexT:
 		if s := addr[ast.CreateIndexStatement](v); s != nil {
@@ -823,11 +843,27 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if op := addr[ast.AlterTableOperation](v); op != nil {
 			w.checkAlterTableOp(op, pos)
 		}
+	case keywordArgT:
+		if k := addr[ast.KeywordArgument](v); k != nil && (k.Keyword == "MODEL" || k.Keyword == "TABLE") {
+			w.require(hzRelationArg, pos)
+		}
+	case mergeActionT:
+		if a := addr[ast.MergeAction](v); a != nil && a.InsertRow {
+			w.require(hzInsertRow, pos)
+		}
+	case starExprType:
+		if s := addr[ast.StarExpression](v); s != nil &&
+			(s.Like || s.ExcludeStrict || s.ExceptPattern != nil || s.ReplaceStrict || len(s.Apply) > 0) {
+			w.require(hzCHColumnMatcher, pos)
+		}
 	case inExprType:
 		if in := addr[ast.InExpression](v); in != nil && isValuesQuery(in.Subquery) {
 			w.requireChecked(hzInValues, pos)
 		}
 	case columnDefType:
+		if c := addr[ast.ColumnDef](v); c != nil {
+			w.checkBigQueryColumn(c, pos)
+		}
 		if c := addr[ast.ColumnDef](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) &&
 			!(w.to == dClickHouse && clickHouseIntegerType(c.Type)) {
 			w.require(hzUnsigned, pos)
@@ -843,6 +879,11 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if s := addr[ast.CreateViewStatement](v); s != nil {
 			w.checkObjectName(s.Name, s.NameQuote, pos)
 			w.checkView(s, pos)
+			w.checkBigQueryOptions(s.Options, pos)
+		}
+	case createMatViewT:
+		if s := addr[ast.CreateMaterializedViewStatement](v); s != nil {
+			w.checkBigQueryOptions(s.Options, pos)
 		}
 	case dropType:
 		if s := addr[ast.DropStatement](v); s != nil {
@@ -866,6 +907,9 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if c := addr[ast.CastExpression](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) {
 			w.require(hzUnsigned, pos)
 		}
+		if c := addr[ast.CastExpression](v); c != nil && c.Format != nil {
+			w.require(hzCastFormat, pos)
+		}
 	case binaryType:
 		if b := addr[ast.BinaryExpression](v); b != nil && b.Operator == "||" && !b.PipesOr && b.CustomOp == nil {
 			w.require(hzPipesConcat, pos)
@@ -873,6 +917,9 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 	case funcCallType:
 		if f := addr[ast.FunctionCall](v); f != nil {
 			w.checkFunction(f, pos)
+			if x := f.Extras; x != nil && (x.NullsInside != "" || x.Having != nil || x.Limit != nil) {
+				w.require(hzBQAggClause, pos)
+			}
 		}
 	case identType:
 		if id := addr[ast.Identifier](v); id != nil && id.Table != "" &&
@@ -886,6 +933,11 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			case strings.EqualFold(id.Name, "SYSDATE"):
 				w.require(hzSysdate, pos)
 			}
+		}
+	case literalType:
+		// Placeholders are classified by the parameter stage (params.go).
+		if l := addr[ast.LiteralValue](v); l != nil && l.DialectExtras().Charset != "" {
+			w.require(hzCharsetHex, pos)
 		}
 	case outerJoinType:
 		w.require(hzOuterJoin, pos)
@@ -1046,6 +1098,12 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {
+	if x.Model != nil {
+		w.require(hzModel, pos)
+	}
+	if x.SelectAs != ast.SelectAsNone {
+		w.require(hzSelectAs, pos)
+	}
 	if x.GroupByModifiers.All {
 		w.require(hzGroupByAll, pos)
 	}

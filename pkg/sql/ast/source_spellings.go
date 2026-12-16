@@ -105,6 +105,13 @@ func sourceSpelling(n Node, reset bool) bool {
 			}
 			set(&x.AliasBare)
 		}
+	case *StarExpression:
+		if x != nil && x.ApplyBare != 0 {
+			found = true
+			if reset {
+				x.ApplyBare = 0
+			}
+		}
 	case *TableReference:
 		found = tableReferenceSpelling(x, reset)
 	case *JoinClause:
@@ -130,13 +137,13 @@ func sourceSpelling(n Node, reset bool) bool {
 			set(&x.ColonEquals)
 		}
 	case *LiteralValue:
-		if x != nil && x.extras != nil && x.extras.Pieces != nil {
+		if x != nil && x.extras != nil && (x.extras.Pieces != nil || x.extras.BytesFirst) {
 			found = true
 			if reset {
 				// Copy on write: a tree copied for rendering shares the
 				// unexported extras with the tree it was copied from.
 				e := *x.extras
-				e.Pieces = nil
+				e.Pieces, e.BytesFirst = nil, false
 				x.extras = &e
 			}
 		}
@@ -242,6 +249,12 @@ func tableReferenceSpelling(t *TableReference, reset bool) bool {
 		return false
 	}
 	found := t.AliasAS
+	if st := t.ForSystemTime; st != nil && st.AfterAlias {
+		found = true
+		if reset {
+			st.AfterAlias = false
+		}
+	}
 	if m := t.Modifiers; m != nil {
 		found = found || m.ValuesBare || m.HintsNoWith
 		if reset {

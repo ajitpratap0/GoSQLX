@@ -62,3 +62,32 @@ func TestLiteralJSONPartialUpdate(t *testing.T) {
 		t.Fatal("partial JSON update cleared fields absent from the input")
 	}
 }
+
+// TestLiteralJSONCharset checks that a character-set introducer on a hex or
+// bit literal (_binary 0x41) survives the JSON round trip, and that an
+// unsafe charset is not written back as SQL.
+func TestLiteralJSONCharset(t *testing.T) {
+	lit := LiteralValue{Value: "0x41", Type: "hex"}
+	lit.EnsureExtras().Charset = "_binary"
+	want := lit.SQL()
+	if want != "_binary 0x41" {
+		t.Fatalf("SQL() = %q, want %q", want, "_binary 0x41")
+	}
+	data, err := json.Marshal(lit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded LiteralValue
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.DialectExtras().Charset != "_binary" || decoded.SQL() != want {
+		t.Fatalf("JSON round trip lost the charset: %s -> %q", data, decoded.SQL())
+	}
+
+	bad := LiteralValue{Value: "0x41", Type: "hex"}
+	bad.EnsureExtras().Charset = "_x; DROP TABLE t"
+	if got := bad.SQL(); got != "0x41" {
+		t.Fatalf("unsafe charset rendered: %q", got)
+	}
+}

@@ -33,7 +33,8 @@ import (
 // A triple-quoted string keeps its TokenTypeTripleSingleQuotedString and
 // TokenTypeTripleDoubleQuotedString types with the escapes decoded. The
 // prefixed forms are TokenTypeSingleQuotedString tokens whose Quote is the
-// introducer: 'r' (raw), 'b' (bytes) or 'R' (raw bytes). A raw string's Value
+// introducer: 'r' (raw), 'b' (bytes), 'R' (raw bytes written rb) or 'B'
+// (raw bytes written br). A raw string's Value
 // is the text between the quotes exactly as written, which is also the value
 // of the string, so the parser can write it with or without the introducer.
 
@@ -42,6 +43,10 @@ const (
 	bigQueryRawQuote      = 'r'
 	bigQueryBytesQuote    = 'b'
 	bigQueryRawBytesQuote = 'R'
+	// bigQueryBytesRawQuote is a raw bytes string written br'..', kept
+	// apart from rb'..' so that formatting writes the introducer back as
+	// written.
+	bigQueryBytesRawQuote = 'B'
 )
 
 // quotedStringTokenType is quotedStringType for the active dialect: a
@@ -55,7 +60,7 @@ func (t *Tokenizer) quotedStringTokenType(originalQuote rune) models.TokenType {
 }
 
 // bigQueryStringPrefix classifies a one- or two-letter word written directly
-// before a quote: it returns the Quote marker for r, b and rb/br (any case),
+// before a quote: it returns the Quote marker for r, b, rb and br (any case),
 // or 0 when the word is not a string introducer.
 func bigQueryStringPrefix(word string) rune {
 	switch len(word) {
@@ -68,8 +73,11 @@ func bigQueryStringPrefix(word string) rune {
 		}
 	case 2:
 		a, b := word[0]|0x20, word[1]|0x20
-		if (a == 'r' && b == 'b') || (a == 'b' && b == 'r') {
+		switch {
+		case a == 'r' && b == 'b':
 			return bigQueryRawBytesQuote
+		case a == 'b' && b == 'r':
+			return bigQueryBytesRawQuote
 		}
 	}
 	return 0
@@ -80,9 +88,13 @@ func bigQueryStringPrefix(word string) rune {
 func (t *Tokenizer) readBigQueryPrefixedString(out *models.Token, kind rune) error {
 	quote := rune(t.input[t.pos.Index])
 	if kind == bigQueryBytesQuote {
-		// Escapes are decoded exactly as in a plain string.
+		// Escapes are decoded as in a plain string, except that \xhh and
+		// \ooo name a byte (any of 0x00-0xFF) rather than a character.
 		var inner models.Token
-		if err := t.readQuotedString(&inner, quote); err != nil {
+		t.bqBytes = true
+		err := t.readQuotedString(&inner, quote)
+		t.bqBytes = false
+		if err != nil {
 			return err
 		}
 		return setToken(out, models.Token{Type: models.TokenTypeSingleQuotedString, Value: inner.Value, Quote: kind})

@@ -102,6 +102,12 @@ func (w *hazardWalk) requireChecked(h *hazard, pos models.Location) {
 }
 
 func (w *hazardWalk) checkAlterTableOp(op *ast.AlterTableOperation, pos models.Location) {
+	if op.Period != nil {
+		w.require(hzVersioning, pos)
+	}
+	if op.Type == ast.AlterTableOther && strings.EqualFold(op.Keyword, "SET") && firstWordIs(op.Text, "OPTIONS") {
+		w.require(hzBQOptions, pos)
+	}
 	if op.Type == ast.AlterTableOther && strings.EqualFold(op.Keyword, "SET") && firstWordIs(op.Text, "UNUSED") {
 		w.requireChecked(hzSetUnused, pos)
 	}
@@ -115,6 +121,50 @@ func (w *hazardWalk) checkCreateIndex(s *ast.CreateIndexStatement, pos models.Lo
 	}
 	w.checkOptions("index option", s.Options, indexOptionRules, true, pos)
 	w.checkCreateIndexClauses(s, pos)
+}
+
+// The BigQuery DDL clauses no other engine has: OPTIONS (name = value, ...)
+// on tables, columns, views and ALTER ... SET OPTIONS; PARTITION BY an
+// expression and CLUSTER BY without parentheses; ARRAY<T> and STRUCT<...>
+// column types.
+var (
+	hzBQOptions   = oneOf("BigQuery", "OPTIONS (...)", "set the object's properties with the target's own DDL", dBigQuery)
+	hzBQPartition = oneOf("BigQuery", "PARTITION BY expression", "declare the target's own partitioning", dBigQuery)
+	hzBQCluster   = oneOf("BigQuery", "CLUSTER BY", "declare the target's own clustering or sort key", dBigQuery)
+	hzBQColType   = oneOf("BigQuery", "ARRAY<...> / STRUCT<...> column type", "", dBigQuery)
+)
+
+// checkBigQueryOptions refuses a BigQuery OPTIONS clause among opts.
+func (w *hazardWalk) checkBigQueryOptions(opts []ast.TableOption, pos models.Location) {
+	for i := range opts {
+		if strings.EqualFold(opts[i].Name, "OPTIONS") {
+			w.require(hzBQOptions, pos)
+		}
+	}
+}
+
+// checkBigQueryTable refuses the BigQuery-only clauses of CREATE TABLE.
+func (w *hazardWalk) checkBigQueryTable(s *ast.CreateTableStatement, pos models.Location) {
+	if s.PartitionExpr != nil {
+		w.require(hzBQPartition, pos)
+	}
+	if len(s.ClusterBy) > 0 {
+		w.require(hzBQCluster, pos)
+	}
+	w.checkBigQueryOptions(s.Options, pos)
+}
+
+// checkBigQueryColumn refuses BigQuery column OPTIONS and ARRAY<> /
+// STRUCT<> column types.
+func (w *hazardWalk) checkBigQueryColumn(c *ast.ColumnDef, pos models.Location) {
+	for i := range c.Constraints {
+		if strings.EqualFold(c.Constraints[i].Type, "OPTIONS") {
+			w.require(hzBQOptions, pos)
+		}
+	}
+	if w.from == dBigQuery && strings.Contains(c.Type, "<") {
+		w.require(hzBQColType, pos)
+	}
 }
 
 func (w *hazardWalk) checkView(s *ast.CreateViewStatement, pos models.Location) {

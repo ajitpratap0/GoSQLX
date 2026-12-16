@@ -91,6 +91,12 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 			return nil, err
 		}
 	}
+	// BigQuery: OPTIONS (name = value, ...)
+	if p.IsBigQuery() {
+		if stmt.Options, err = p.parseTableOptions(bigQueryOptionSpecs, stmt.Options); err != nil {
+			return nil, err
+		}
+	}
 
 	// Expect AS
 	if !p.isType(models.TokenTypeAs) {
@@ -325,6 +331,11 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 	// Snowflake: COMMENT = '...', COPY GRANTS, CLUSTER BY (...)
 	if !clickhouse && p.alterDialect(dialectSnowflake) {
 		if stmt.Options, err = p.parseTableOptions(mvOptionSpecs, stmt.Options); err != nil {
+			return nil, err
+		}
+	}
+	if p.IsBigQuery() {
+		if stmt.Options, err = p.parseTableOptions(bigQueryOptionSpecs, stmt.Options); err != nil {
 			return nil, err
 		}
 	}

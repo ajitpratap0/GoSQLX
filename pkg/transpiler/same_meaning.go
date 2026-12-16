@@ -82,7 +82,15 @@ func proceduralUnitError(u *ast.UtilityStatement, from, to keywords.SQLDialect, 
 // expressions; it is not a code block. Between PostgreSQL and Redshift the
 // unit must also be one the target runs (pgUnitRefusal).
 func proceduralUnitRefusal(u *ast.UtilityStatement, from, to keywords.SQLDialect) (bool, string) {
-	if u.Kind == "DO" && from != dPostgres || !isProceduralUnitKind(u.Kind) {
+	if u.Kind == "DO" && from != dPostgres {
+		return false, ""
+	}
+	if isTopCompoundKind(u.Kind) {
+		// A compound statement outside a stored program runs only where it
+		// was written: MySQL has none at the top level, unlike MariaDB.
+		return from != to, ""
+	}
+	if !isProceduralUnitKind(u.Kind) {
 		return false, ""
 	}
 	if !sameProceduralFamily(from, to) {
@@ -183,6 +191,18 @@ func isStringToken(t models.TokenType) bool {
 	switch t {
 	case models.TokenTypeString, models.TokenTypeSingleQuotedString, models.TokenTypeDollarQuotedString,
 		models.TokenTypeEscapedStringLiteral:
+		return true
+	}
+	return false
+}
+
+// isTopCompoundKind reports whether a verbatim statement kind is procedural
+// control flow kept at the top level of a script: MariaDB and BigQuery IF,
+// WHILE, LOOP, REPEAT, FOR and CASE statements, and BigQuery RAISE and
+// RETURN.
+func isTopCompoundKind(kind string) bool {
+	switch kind {
+	case "IF", "WHILE", "LOOP", "REPEAT", "FOR", "CASE", "RAISE", "RETURN":
 		return true
 	}
 	return false

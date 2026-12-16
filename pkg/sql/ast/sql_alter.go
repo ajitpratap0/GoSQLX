@@ -184,6 +184,12 @@ func (w alterWriter) writeColumnDefs(op *AlterTableOperation) {
 	if op.Parenthesized {
 		w.str(")")
 	}
+	if op.Period != nil {
+		if len(defs) > 0 {
+			w.str(", ")
+		}
+		w.str(op.Period.SQL())
+	}
 }
 
 // writeColumnPosition renders FIRST / AFTER column.

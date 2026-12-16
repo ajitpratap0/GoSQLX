@@ -1394,7 +1394,11 @@ func (c *metadataCollector) collectFromExpression(expr ast.Expression, want extr
 		// Unwrap the aliased expression and collect from inner expression
 		c.collectFromExpression(e.Expr, want, aliases)
 	case *ast.KeywordArgument:
-		c.collectFromExpression(e.Value, want, aliases)
+		// BigQuery MODEL m / TABLE t arguments name a model or table, not
+		// a column.
+		if e.Keyword != "MODEL" && e.Keyword != "TABLE" {
+			c.collectFromExpression(e.Value, want, aliases)
+		}
 	case *ast.MatchAgainstExpression:
 		if want&extractFunctions != 0 {
 			c.addFunction("MATCH")

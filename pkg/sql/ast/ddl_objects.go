@@ -123,6 +123,11 @@ type CreateTableExtras struct {
 	// PARTITION BY (MySQL and Oracle write table options first,
 	// PostgreSQL writes them after).
 	OptionsBeforePartition int
+	// PartitionExpr is the BigQuery PARTITION BY expression and ClusterBy
+	// its CLUSTER BY columns; both are written after the column list,
+	// before the options.
+	PartitionExpr Expression
+	ClusterBy     []Expression
 }
 
 // TableClone is the Snowflake CLONE source of CREATE TABLE t CLONE src
@@ -419,6 +424,8 @@ func resetCreateTableExtras(x *CreateTableExtras, mode releaseMode) {
 		releaseExpression(b.Remainder, mode)
 	}
 	releaseEngineClauses(x.Engine, mode)
+	releaseExpression(x.PartitionExpr, mode)
+	putExpressions(x.ClusterBy, mode)
 	*x = CreateTableExtras{}
 }
 
@@ -517,8 +524,11 @@ func appendEngineChildren(children []Node, e *TableEngineClauses) []Node {
 }
 
 // appendChildren appends the expressions held by the extras: the CLONE
-// time-travel point, the partition bound and the ENGINE clauses.
+// time-travel point, the partition bound, the BigQuery PARTITION BY and
+// CLUSTER BY expressions and the ENGINE clauses.
 func (x *CreateTableExtras) appendChildren(children []Node) []Node {
+	children = appendExprChild(children, x.PartitionExpr)
+	children = appendExprChildren(children, x.ClusterBy)
 	if x.Clone != nil {
 		children = appendExprChild(children, x.Clone.Point)
 	}

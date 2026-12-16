@@ -890,6 +890,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 			stmt.WhenClauses[i].Action.ColumnQuotes = nil
 			stmt.WhenClauses[i].Action.ActionType = ""
 			stmt.WhenClauses[i].Action.DefaultValues = false
+			stmt.WhenClauses[i].Action.InsertRow = false
 			releaseExpression(stmt.WhenClauses[i].Action.Where, mode)
 			stmt.WhenClauses[i].Action.Where = nil
 			releaseExpression(stmt.WhenClauses[i].Action.DeleteWhere, mode)

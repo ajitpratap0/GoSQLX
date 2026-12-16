@@ -22,6 +22,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -169,6 +170,13 @@ func (p *Parser) parseQualifiedNameWithTableRules(table bool) (string, ast.NameQ
 // words END, ROW and CURRENT of MySQL and MariaDB are names all the same. In a
 // FROM item the '(' would be a table function call.
 func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQuote, error) {
+	return p.parseQualifiedNameOpts(table, target, true)
+}
+
+// parseQualifiedNameOpts is parseQualifiedNameRules; dashed allows the
+// BigQuery dashed path (my-project.d.t) in any object name whose delimiters
+// the caller keeps.
+func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast.NameQuote, error) {
 	if table && p.isReservedTopName() {
 		return "", 0, p.expectedError("table name (TOP is reserved in SQL Server; quote it as [top])")
 	}
@@ -184,6 +192,24 @@ func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQu
 		q = p.appendNamePartQuoted(0, firstQuote)
 	}
 	p.advance()
+	if dashed && firstQuote == 0 && p.dialectTyped == dialect.BigQuery && p.isType(models.TokenTypeMinus) {
+		if dashed, ok := p.parseBigQueryDashedName(first); ok {
+			// my-project.d.t: BigQuery takes the dashed form wherever it
+			// reads an object path, so DDL names (DROP, TRUNCATE, ALTER
+			// TABLE, CREATE VIEW, ...) get it too. It is written back bare
+			// as written (BareHash), so formatting keeps the statement's
+			// tokens; a tree rendered for another dialect, or with the
+			// stable rules fingerprints were stored with, writes it
+			// delimited, `my-project`.d.t, which BigQuery reads as the same
+			// name.
+			first = dashed
+			if p.names == namesEngine {
+				q = ast.NameQuote(0).AppendPart(false).WithBareHash(true)
+			} else {
+				q = ast.NameQuote(0).AppendPart(true).WithStyle('`')
+			}
+		}
+	}
 	if !p.isType(models.TokenTypePeriod) {
 		if p.names != namesStable && q.Part(0) && strings.IndexByte(first, '.') >= 0 {
 			if strings.Count(first, ".") > ast.MaxWholeDots {
@@ -239,6 +265,48 @@ func (p *Parser) parseQualifiedNameRules(table, target bool) (string, ast.NameQu
 		return parts[0], q, nil
 	}
 	return strings.Join(parts[:n], "."), q, nil
+}
+
+// parseBigQueryDashedName extends first, the bare first part of a BigQuery
+// table path just consumed, with the dashed words that follow it without
+// spaces: my-project.d.t, my-table. BigQuery reads such a path as one name
+// (a project or table name with dashes); with spaces around the dash it is a
+// subtraction, which no FROM item can be. ok is false, with nothing
+// consumed, when no dash touches the name.
+func (p *Parser) parseBigQueryDashedName(first string) (string, bool) {
+	var sb strings.Builder
+	for p.isType(models.TokenTypeMinus) && p.tokens[p.currentPos-1].End == p.currentToken.Start {
+		next := p.peekToken()
+		if next.Start != p.currentToken.End || next.Token.Quote != 0 || !isPlainWord(next.Token.Value) {
+			break
+		}
+		if sb.Len() == 0 {
+			sb.WriteString(first)
+		}
+		sb.WriteByte('-')
+		sb.WriteString(next.Token.Value)
+		p.advance() // -
+		p.advance() // word
+	}
+	if sb.Len() == 0 {
+		return first, false
+	}
+	return sb.String(), true
+}
+
+// isPlainWord reports whether s is a non-empty run of ASCII letters, digits
+// and underscores.
+func isPlainWord(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // appendBarePart is q.AppendPart(false) for a part that is not delimited (an

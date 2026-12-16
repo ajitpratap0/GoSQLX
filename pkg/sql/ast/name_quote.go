@@ -289,8 +289,31 @@ func partDelimited(part string, keep, need bool, q NameQuote) bool {
 		if v := strings.TrimLeft(part, "@"); len(v) < len(part) && v != "" && isBareNameChars(v, false) {
 			return false // a T-SQL variable name such as @@global
 		}
+		if isDashedName(part) {
+			return false // a BigQuery dashed project or table name (my-project)
+		}
 	}
 	return need
+}
+
+// isDashedName reports whether part is plain words joined by single dashes
+// (my-project), the BigQuery dashed path part the parser reads bare.
+func isDashedName(part string) bool {
+	if strings.IndexByte(part, '-') < 0 {
+		return false
+	}
+	for i, w := range strings.Split(part, "-") {
+		if w == "" || i == 0 && !isBareNameChars(w, false) {
+			return false
+		}
+		for j := 0; j < len(w); j++ {
+			c := w[j]
+			if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // writeNamePart writes part delimited with style when delimited is true and

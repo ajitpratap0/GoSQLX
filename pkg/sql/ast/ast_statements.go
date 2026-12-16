@@ -795,6 +795,9 @@ type MergeAction struct {
 	Columns       []string     // For INSERT: column list
 	Values        []Expression // For INSERT: value list
 	DefaultValues bool         // For INSERT: use DEFAULT VALUES
+	// InsertRow is the BigQuery INSERT ROW, which inserts every column of
+	// the source row (no Columns or Values).
+	InsertRow bool
 	// Where is the Oracle action predicate: UPDATE SET ... WHERE cond or
 	// INSERT ... VALUES (...) WHERE cond.
 	Where Expression

@@ -271,6 +271,7 @@ func TestTableConstraints_AndIndexElements(t *testing.T) {
 		{"sqlserver nonclustered pk with order", keywords.DialectSQLServer, "CREATE TABLE t (id INT, PRIMARY KEY NONCLUSTERED (id ASC))", []string{"PRIMARY KEY"}, []string{"PRIMARY KEY NONCLUSTERED (id ASC)"}},
 		{"sqlserver unique nonclustered", keywords.DialectSQLServer, "CREATE TABLE t (id INT, UNIQUE NONCLUSTERED (id DESC))", []string{"UNIQUE"}, []string{"UNIQUE NONCLUSTERED (id DESC)"}},
 		{"pg like including all", keywords.DialectPostgreSQL, "CREATE TABLE t (LIKE u INCLUDING ALL)", []string{"LIKE"}, []string{"LIKE u INCLUDING ALL"}},
+		{"pg column after like keeps its place", keywords.DialectPostgreSQL, "CREATE TABLE t (LIKE u, x int)", []string{"LIKE"}, []string{"LIKE u"}},
 		{"pg like options", keywords.DialectPostgreSQL, "CREATE TABLE t (a int, LIKE s.u INCLUDING DEFAULTS EXCLUDING INDEXES)", []string{"LIKE"}, []string{"LIKE s.u INCLUDING DEFAULTS EXCLUDING INDEXES"}},
 		{"pg deferrable unique", keywords.DialectPostgreSQL, "CREATE TABLE t (a int, UNIQUE (a) DEFERRABLE INITIALLY DEFERRED)", []string{"UNIQUE"}, []string{"UNIQUE (a) DEFERRABLE INITIALLY DEFERRED"}},
 		{"pg deferrable foreign key", keywords.DialectPostgreSQL, "CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES u (id) NOT DEFERRABLE)", []string{"FOREIGN KEY"}, []string{"FOREIGN KEY (a) REFERENCES u (id) NOT DEFERRABLE"}},
@@ -324,7 +325,6 @@ func TestTableConstraints_Rejected(t *testing.T) {
 		wantErr string
 	}{
 		{"sqlserver has no FULLTEXT element", keywords.DialectSQLServer, "CREATE TABLE t (a int, FULLTEXT KEY k (a))", ""},
-		{"column after LIKE would be reordered", keywords.DialectPostgreSQL, "CREATE TABLE t (LIKE u, x int)", "LIKE"},
 		{"clickhouse index needs TYPE", keywords.DialectClickHouse, "CREATE TABLE t (a UInt8, INDEX i a GRANULARITY 1) ENGINE = MergeTree ORDER BY a", ""},
 		{"functional key part with a prefix length", keywords.DialectMySQL, "CREATE TABLE t (a INT, KEY k (a(5), (a + 1)))", ""},
 		{"empty key part list", keywords.DialectMySQL, "CREATE TABLE t (a INT, KEY k ())", ""},

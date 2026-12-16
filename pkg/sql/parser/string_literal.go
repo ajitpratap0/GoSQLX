@@ -114,7 +114,9 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 		}
 		p.advance()
 		lit := p.newStringLiteral(tok.Value)
-		lit.EnsureExtras().Prefix = prefix
+		x := lit.EnsureExtras()
+		x.Prefix = prefix
+		x.BytesFirst = tok.Quote == 'B'
 		return lit, true
 	case models.TokenTypeIdentifier:
 		// _charset'text': an underscore word directly followed by a string.
@@ -123,17 +125,74 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 			return nil, false
 		}
 		next := p.peekToken()
-		if next.Token.Type != models.TokenTypeSingleQuotedString || next.Start != p.currentToken.End && !isCharsetName(tok.Value[1:]) {
+		if next.Token.Type != models.TokenTypeSingleQuotedString {
+			return p.parseIntroducedHexLiteral()
+		}
+		if next.Start != p.currentToken.End && !isCharsetName(tok.Value[1:]) {
 			return nil, false
 		}
+		first := p.currentPos + 1
 		p.advance() // charset name
 		str := p.currentToken.Token.Value
 		p.advance() // string
-		lit := p.newStringLiteral(str)
-		lit.EnsureExtras().Prefix = tok.Value
+		var pieces []string
+		onLines := false
+		if p.concatsAdjacentStrings() && (p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)) {
+			// _binary 'a' 'b' introduces the concatenation 'ab'; the
+			// pieces are kept so that formatting writes them as written.
+			var sb strings.Builder
+			sb.WriteString(str)
+			pieces = append(pieces, str)
+			for p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString) {
+				onLines = onLines || p.currentToken.Start.Line > p.tokens[p.currentPos-1].End.Line
+				sb.WriteString(p.currentToken.Token.Value)
+				pieces = append(pieces, p.currentToken.Token.Value)
+				p.advance()
+			}
+			str = sb.String()
+		}
+		lit := p.newStringLiteralFrom(str, first)
+		x := lit.EnsureExtras()
+		x.Prefix = tok.Value
+		if len(pieces) > 1 {
+			x.Pieces = &ast.StringPieces{Texts: pieces, OnLines: onLines}
+		}
 		return lit, true
 	}
 	return nil, false
+}
+
+// parseIntroducedHexLiteral parses a MySQL / MariaDB character-set
+// introducer before a hexadecimal or bit value: _latin1 X'41', _binary 0x41,
+// _binary b'1', _binary 0b101. The current token is the introducer; ok is
+// false, with nothing consumed, when no such literal follows. The name must be
+// a character set: both engines reject any other.
+func (p *Parser) parseIntroducedHexLiteral() (expr ast.Expression, ok bool) {
+	name := p.currentToken.Token.Value
+	next := p.peekToken().Token
+	switch next.Type {
+	case models.TokenTypeHexStringLiteral, models.TokenTypeByteStringLiteral:
+	case models.TokenTypeNumber:
+		if len(next.Value) < 3 || next.Value[0] != '0' || next.Value[1]|0x20 != 'x' && next.Value[1] != 'b' {
+			return nil, false
+		}
+	default:
+		return nil, false
+	}
+	if !isCharsetName(name[1:]) {
+		return nil, false
+	}
+	p.advance() // charset name
+	var lit *ast.LiteralValue
+	if next.Type == models.TokenTypeNumber {
+		p.advance()
+		lit = &ast.LiteralValue{Value: next.Value, Type: numericLiteralType(next.Value)}
+	} else {
+		e, _ := p.parsePrefixedStringLiteral()
+		lit, _ = e.(*ast.LiteralValue)
+	}
+	lit.EnsureExtras().Charset = name
+	return lit, true
 }
 
 // charsetNames holds the lower-case names of the MySQL and MariaDB character

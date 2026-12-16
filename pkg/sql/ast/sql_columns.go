@@ -111,10 +111,19 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		}
 	case "DEFAULT":
 		buf.WriteString("DEFAULT ")
-		if strings.EqualFold(c.Keyword, "ON NULL") {
-			buf.WriteString("ON NULL ")
+		if kw := keywordOneOf(c.Keyword, defaultOnNullKeywords); kw != "" {
+			buf.WriteString(kw)
+			buf.WriteString(" ")
 		}
 		writeExpr(buf, c.Default)
+	case "ENCRYPT":
+		buf.WriteString("ENCRYPT")
+		writeSpacedArgs(buf, c.Args)
+	case "ENCODE":
+		buf.WriteString("ENCODE ")
+		if isShowWord(c.Value) {
+			buf.WriteString(c.Value)
+		}
 	case "GENERATED ALWAYS AS ROW START", "GENERATED ALWAYS AS ROW END":
 		buf.WriteString(c.Type)
 		if strings.EqualFold(c.Keyword, "HIDDEN") {
@@ -193,6 +202,18 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 	case "CODEC":
 		buf.WriteString("CODEC")
 		writeRawArgs(buf, c.Args)
+	case "OPTIONS":
+		// BigQuery column options: OPTIONS (name = value, ...).
+		buf.WriteString("OPTIONS (")
+		if t, ok := c.Expr.(*TupleExpression); ok {
+			for i, e := range t.Expressions {
+				if i > 0 {
+					buf.WriteString(", ")
+				}
+				writeExpr(buf, e)
+			}
+		}
+		buf.WriteByte(')')
 	default:
 		if c.AutoIncrement {
 			writeAutoIncrement(buf, c)

@@ -6,3 +6,8 @@
   `||` operands, VALUES rows) before the prefix-operator, cast and keyword
   probes that cannot match it, so each such literal costs about 75 fewer
   instructions. Trees are unchanged.
+- Formatting a statement kept as written (a utility statement laid out from
+  its source tokens) re-tokenizes the rendering into the pooled tokenizer's
+  scratch buffer and keeps only each token's type, text and offsets, which
+  cuts `FormatWithDialect` B/op on the real-world corpus by 4-14% per
+  dialect. Output is unchanged.

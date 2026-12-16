@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/internal/batch"
+	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -1091,7 +1092,9 @@ func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}
-	tokens, err := tkz.TokenizeString(stmt)
+	// The tokens are borrowed from tkz (tokscratch); out keeps only their
+	// types, texts (substrings of stmt or heap strings) and offsets.
+	tokens, err := tokscratch.String(tkz, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -1154,9 +1157,11 @@ func StatementPositions(tree *ast.AST) []models.Location {
 	return tree.StatementStarts
 }
 
-// renderedToken is a token of a rendered statement with its byte offsets.
+// renderedToken is a token of a rendered statement (its type and text) with
+// its byte offsets.
 type renderedToken struct {
-	tok        models.TokenWithSpan
+	typ        models.TokenType
+	value      string
 	start, end int
 }
 
@@ -1168,7 +1173,9 @@ func tokenizeRendered(stmt, dialect string) ([]renderedToken, error) {
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}
-	tokens, err := tkz.TokenizeString(stmt)
+	// The tokens are borrowed from tkz (tokscratch); out keeps only their
+	// types, texts (substrings of stmt or heap strings) and offsets.
+	tokens, err := tokscratch.String(tkz, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -1191,7 +1198,7 @@ func tokenizeRendered(stmt, dialect string) ([]renderedToken, error) {
 		if start < 0 || end > len(stmt) || start > end {
 			return nil, fmt.Errorf("token %q is outside the statement", tok.Token.Value)
 		}
-		out = append(out, renderedToken{tok: tok, start: start, end: end})
+		out = append(out, renderedToken{typ: tok.Token.Type, value: tok.Token.Value, start: start, end: end})
 	}
 	return out, nil
 }
@@ -1211,7 +1218,7 @@ func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, com
 		return "", false
 	}
 	n := len(src)
-	if len(rt) == n+1 && rt[n].tok.Token.Type == models.TokenTypeSemicolon {
+	if len(rt) == n+1 && rt[n].typ == models.TokenTypeSemicolon {
 		rt = rt[:n]
 	} else if len(rt) == n-1 && n > 1 && src[n-1].Token.Type == models.TokenTypeSemicolon {
 		// The source range includes the statement's ';' (the parser's
@@ -1222,7 +1229,7 @@ func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, com
 		return "", false
 	}
 	for i := range src {
-		if !strings.EqualFold(src[i].Token.Value, rt[i].tok.Token.Value) {
+		if !strings.EqualFold(src[i].Token.Value, rt[i].value) {
 			return "", false
 		}
 	}
@@ -1386,7 +1393,7 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 		return stmt, work, newTrailing
 	}
 	srcKeys := pairKeys(src, func(t models.TokenWithSpan) string { return tokenKey(t.Token) })
-	rKeys := pairKeys(rt, func(t renderedToken) string { return tokenKey(t.tok.Token) })
+	rKeys := pairKeys(rt, func(t renderedToken) string { return tokenKey(models.Token{Type: t.typ, Value: t.value}) })
 	srcOrd, srcTotal := ordinals(srcKeys)
 	byKey := make(map[string][]int, len(rKeys))
 	for i, k := range rKeys {

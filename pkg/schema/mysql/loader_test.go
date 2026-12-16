@@ -18,6 +18,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"reflect"
@@ -26,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -180,7 +181,10 @@ func (srv *sharedServer) start(t *testing.T, image string, env map[string]string
 
 	host, _ := c.Host(ctx)
 	port, _ := c.MappedPort(ctx, "3306")
-	srv.dsn = fmt.Sprintf("root:root@tcp(%s:%s)/testdb", host, port.Port())
+	cfg := mysql.NewConfig()
+	cfg.User, cfg.Passwd, cfg.DBName = "root", "root", "testdb"
+	cfg.Net, cfg.Addr = "tcp", net.JoinHostPort(host, port.Port())
+	srv.dsn = cfg.FormatDSN()
 	db, err := sql.Open("mysql", srv.dsn)
 	if err != nil {
 		srv.err = fmt.Errorf("open db: %w", err)

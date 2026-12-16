@@ -112,6 +112,8 @@ func collectDataTypes(v reflect.Value, seen map[uintptr]bool, out *[]string) {
 // type unquoted unless the source wrote it quoted: a legitimate type such as
 // ClickHouse's UInt64 CODEC(ZSTD(3)) must not become a quoted custom type.
 func TestCorpusDataTypesRenderBare_PR632(t *testing.T) {
+	// Reads the corpus and renders fresh nodes; no shared mutable state.
+	t.Parallel()
 	dialects := []keywords.SQLDialect{
 		keywords.DialectGeneric, keywords.DialectPostgreSQL, keywords.DialectMySQL,
 		keywords.DialectSQLServer, keywords.DialectOracle, keywords.DialectSnowflake,

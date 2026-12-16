@@ -34,6 +34,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	gerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -208,6 +209,11 @@ type literalGoldenFile struct {
 	Entries  []literalGoldenEntry `json:"entries"`
 }
 
+// literalGoldenRaceStride is the corpus-file stride of TestLiteralGolden
+// under the race detector (see internal/racedetect); the literal and edge
+// entries are always all checked.
+const literalGoldenRaceStride = 4
+
 // TestLiteralGolden is a differential test of quoted-literal scanning against
 // the reference tree that generated the golden file. Each input is tokenized
 // under every dialect through Tokenize and TokenizeString, and a digest of
@@ -239,13 +245,19 @@ func TestLiteralGolden(t *testing.T) {
 		}
 	}
 	tkzs := literalGoldenTokenizers(t)
-	checked := 0
+	checked, files := 0, 0
 	for _, e := range golden.Entries {
 		input := e.Input
 		if e.InputBytes != nil {
 			input = string(e.InputBytes)
 		}
 		if after, ok := strings.CutPrefix(e.ID, "file:"); ok {
+			// Whole corpus files dominate this test's cost; under -race check
+			// every literalGoldenRaceStride-th one (all of them without it).
+			files++
+			if !racedetect.Keep(files-1, literalGoldenRaceStride) {
+				continue
+			}
 			data, err := readCorpusFile(filepath.FromSlash(after))
 			if err != nil {
 				t.Errorf("%s: cannot read corpus file: %v; regenerate the golden on the reference tree with -args -update-literal-golden", e.ID, err)

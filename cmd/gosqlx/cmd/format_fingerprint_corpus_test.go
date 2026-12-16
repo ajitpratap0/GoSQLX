@@ -213,8 +213,8 @@ const fingerprintRaceStride = 8
 // formatting it again is a no-op. Whole files are checked the same way.
 //
 // Each dialect is a parallel subtest. Without the race detector (`task
-// test`, and the CI Test (ubuntu-latest) job's "Corpus sweeps (full, no
-// race)" step) every statement is checked. Under -race (task check, the CI
+// test`, and the CI Test (ubuntu-latest) job's "Race-sampled tests (full,
+// no race)" step) every statement is checked. Under -race (task check, the CI
 // race shards), whose 120s package limit the full sweep exceeds, each
 // dialect checks every fingerprintRaceStride-th file (all of its
 // statements), offset by dialect (see internal/racedetect). That run looks

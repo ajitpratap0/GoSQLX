@@ -47,15 +47,32 @@ func (r *MissingWhereRule) Check(ctx *linter.Context) ([]linter.Violation, error
 	// The node list is shared by every rule of a lint run. Most statements
 	// have no unbounded SELECT at all, and then the walk that tells which
 	// SELECTs are outermost is not needed.
-	any := false
+	unboundedNodes := 0
 	for _, n := range ctx.Nodes() {
 		if sel, ok := n.(*ast.SelectStatement); ok && unbounded(sel) {
-			any = true
-			break
+			unboundedNodes++
 		}
 	}
-	if !any {
+	if unboundedNodes == 0 {
 		return nil, nil
+	}
+	// A top-level SELECT is always outermost. When every unbounded SELECT of
+	// the node list is a statement itself, the walk below would report
+	// exactly those, in statement order, so it is skipped.
+	topLevel := 0
+	for _, stmt := range ctx.AST.Statements {
+		if sel, ok := stmt.(*ast.SelectStatement); ok && unbounded(sel) {
+			topLevel++
+		}
+	}
+	if topLevel == unboundedNodes {
+		violations := make([]linter.Violation, 0, topLevel)
+		for _, stmt := range ctx.AST.Statements {
+			if sel, ok := stmt.(*ast.SelectStatement); ok && unbounded(sel) {
+				violations = append(violations, r.violation(sel))
+			}
+		}
+		return violations, nil
 	}
 	var violations []linter.Violation
 	collect := &outermostSelects{}
@@ -68,16 +85,21 @@ func (r *MissingWhereRule) Check(ctx *linter.Context) ([]linter.Violation, error
 		if !unbounded(sel) {
 			continue
 		}
-		violations = append(violations, linter.Violation{
-			Rule:       r.ID(),
-			RuleName:   r.Name(),
-			Severity:   r.Severity(),
-			Message:    "SELECT has no WHERE clause and no LIMIT — may cause a full table scan",
-			Location:   linter.FirstLocation(sel.Pos),
-			Suggestion: "Add a WHERE clause to filter rows, or add LIMIT to bound the result set",
-		})
+		violations = append(violations, r.violation(sel))
 	}
 	return violations, nil
+}
+
+// violation reports sel as a full table scan.
+func (r *MissingWhereRule) violation(sel *ast.SelectStatement) linter.Violation {
+	return linter.Violation{
+		Rule:       r.ID(),
+		RuleName:   r.Name(),
+		Severity:   r.Severity(),
+		Message:    "SELECT has no WHERE clause and no LIMIT — may cause a full table scan",
+		Location:   linter.FirstLocation(sel.Pos),
+		Suggestion: "Add a WHERE clause to filter rows, or add LIMIT to bound the result set",
+	}
 }
 
 // unbounded reports whether sel reads at least one table reference with no

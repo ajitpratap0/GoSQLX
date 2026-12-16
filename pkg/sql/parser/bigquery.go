@@ -51,10 +51,19 @@ func bigQueryStringIntroducer(marker rune) string {
 		return "r"
 	case 'b':
 		return "b"
-	case 'R':
+	case 'R', 'B':
 		return "rb"
 	}
 	return ""
+}
+
+// bigQuerySourceIntroducer is bigQueryStringIntroducer with the order of a
+// raw bytes introducer as written (br for marker 'B').
+func bigQuerySourceIntroducer(marker rune) string {
+	if marker == 'B' {
+		return "br"
+	}
+	return bigQueryStringIntroducer(marker)
 }
 
 // isBigQueryStruct reports whether name is STRUCT in the BigQuery dialect.

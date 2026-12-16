@@ -22,6 +22,8 @@ package ast
 import (
 	"bytes"
 	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
 // GroupByModifiers are the GROUP BY modifiers that are not grouping
@@ -53,19 +55,37 @@ type GroupByModifiers struct {
 type SelectExtras struct {
 	GroupByModifiers GroupByModifiers // GROUP BY ALL, WITH ROLLUP / CUBE / TOTALS
 	OrderSiblings    bool             // Oracle ORDER SIBLINGS BY
-	LimitExpr        Expression       // LIMIT value that is not a plain integer ($1, ?, -1, 1 + 1); Limit wins when both are set
-	OffsetExpr       Expression       // OFFSET value that is not a plain integer; Offset wins when both are set
-	LimitAll         bool             // PostgreSQL LIMIT ALL
-	OffsetRows       bool             // OFFSET n ROW / ROWS
-	LimitWithTies    bool             // ClickHouse LIMIT n WITH TIES
-	LimitComma       bool             // MySQL / MariaDB / SQLite / ClickHouse LIMIT offset, count
-	OffsetFirst      bool             // OFFSET m LIMIT n: OFFSET written before LIMIT (PostgreSQL)
+	// Parens counts the parentheses written around the SELECT before its
+	// ORDER BY / LIMIT / OFFSET / FETCH, as in "(SELECT a FROM t) ORDER BY
+	// a"; OuterParens counts those written around the whole SELECT, as in
+	// "((SELECT a FROM t) ORDER BY a)". Only a query written in parentheses
+	// on its own (a statement, or "((SELECT ...))" in a derived table)
+	// records them; parentheses around a set operation operand are kept in
+	// SetOperation.LeftParenthesized / RightParenthesized. Renderers write
+	// them back for the source dialect; ClearSourceSpellings resets them.
+	// The parser's recursion limit (MaxRecursionDepth) keeps them far below
+	// 255, so they are bytes in the padding after OrderSiblings and
+	// SelectExtras keeps its size class with Model. JSON writes them after
+	// Procedure.
+	Parens      uint8 `astjson:"after=Procedure"`
+	OuterParens uint8 `astjson:"after=Parens"`
+
+	LimitExpr     Expression // LIMIT value that is not a plain integer ($1, ?, -1, 1 + 1); Limit wins when both are set
+	OffsetExpr    Expression // OFFSET value that is not a plain integer; Offset wins when both are set
+	LimitAll      bool       // PostgreSQL LIMIT ALL
+	OffsetRows    bool       // OFFSET n ROW / ROWS
+	LimitWithTies bool       // ClickHouse LIMIT n WITH TIES
+	LimitComma    bool       // MySQL / MariaDB / SQLite / ClickHouse LIMIT offset, count
+	OffsetFirst   bool       // OFFSET m LIMIT n: OFFSET written before LIMIT (PostgreSQL)
 	// WithBeforeParens reports that the WITH clause was written before the
 	// parentheses Parens counts ("WITH c AS (...) (SELECT ...)").
 	WithBeforeParens bool `astjson:"after=OuterParens"`
 	// DistinctWord is the synonym spelled for DISTINCT: DISTINCTROW (MySQL,
 	// MariaDB) or UNIQUE (Oracle); DistinctPlain for DISTINCT.
 	DistinctWord DistinctSynonym `astjson:"after=SelectModifiers"`
+	// SelectAs is the BigQuery SELECT AS STRUCT / SELECT AS VALUE result
+	// shape; JSON writes it after Model.
+	SelectAs SelectShape `astjson:"after=Model"`
 
 	SelectModifiers []string           // MySQL/MariaDB HIGH_PRIORITY, STRAIGHT_JOIN, SQL_CALC_FOUND_ROWS, ... after SELECT [DISTINCT]
 	Into            *SelectInto        // SELECT ... INTO table / variables / OUTFILE
@@ -76,18 +96,88 @@ type SelectExtras struct {
 	OutputFormat    string             // ClickHouse FORMAT name
 	RowsExamined    Expression         // MariaDB LIMIT ... ROWS EXAMINED n
 	Procedure       *FunctionCall      // MySQL / MariaDB PROCEDURE ANALYSE(...)
+	// Model is the Oracle MODEL clause, nil when absent.
+	Model *ModelClause
+}
 
-	// Parens counts the parentheses written around the SELECT before its
-	// ORDER BY / LIMIT / OFFSET / FETCH, as in "(SELECT a FROM t) ORDER BY
-	// a"; OuterParens counts those written around the whole SELECT, as in
-	// "((SELECT a FROM t) ORDER BY a)". Only a query written in parentheses
-	// on its own (a statement, or "((SELECT ...))" in a derived table)
-	// records them; parentheses around a set operation operand are kept in
-	// SetOperation.LeftParenthesized / RightParenthesized. Renderers write
-	// them back for the source dialect; ClearSourceSpellings resets them.
-	// They are int32 and the flags above share a word, so that SelectExtras
-	// keeps its size class.
-	Parens, OuterParens int32
+// SelectShape is the BigQuery SELECT AS STRUCT / SELECT AS VALUE result
+// shape of a SELECT (SelectExtras.SelectAs).
+type SelectShape uint8
+
+const (
+	// SelectAsNone is a plain SELECT.
+	SelectAsNone SelectShape = iota
+	// SelectAsStruct is SELECT AS STRUCT.
+	SelectAsStruct
+	// SelectAsValue is SELECT AS VALUE.
+	SelectAsValue
+)
+
+// SelectShapeOf returns the SelectShape of the word after SELECT AS
+// (STRUCT or VALUE, case-insensitive); SelectAsNone for any other word.
+func SelectShapeOf(word string) SelectShape {
+	switch {
+	case strings.EqualFold(word, "STRUCT"):
+		return SelectAsStruct
+	case strings.EqualFold(word, "VALUE"):
+		return SelectAsValue
+	}
+	return SelectAsNone
+}
+
+// SelectAsText returns "AS STRUCT" or "AS VALUE" for v, "" for
+// SelectAsNone.
+func SelectAsText(v SelectShape) string {
+	switch v {
+	case SelectAsStruct:
+		return "AS STRUCT"
+	case SelectAsValue:
+		return "AS VALUE"
+	}
+	return ""
+}
+
+// MarshalText encodes v as STRUCT, VALUE or "" for SelectAsNone.
+func (v SelectShape) MarshalText() ([]byte, error) {
+	switch v {
+	case SelectAsStruct:
+		return []byte("STRUCT"), nil
+	case SelectAsValue:
+		return []byte("VALUE"), nil
+	}
+	return []byte{}, nil
+}
+
+// UnmarshalText decodes the text MarshalText writes.
+func (v *SelectShape) UnmarshalText(text []byte) error {
+	*v = SelectShapeOf(string(text))
+	return nil
+}
+
+// ModelClause is the Oracle MODEL clause of a query, written after GROUP BY /
+// HAVING and the hierarchical clauses:
+//
+//	MODEL [IGNORE NAV | KEEP NAV] [UNIQUE DIMENSION | UNIQUE SINGLE REFERENCE]
+//	  [RETURN {UPDATED | ALL} ROWS] [REFERENCE name ON (query) ...]
+//	  [MAIN name] [PARTITION BY (...)] DIMENSION BY (...) MEASURES (...)
+//	  [RULES [UPDATE | UPSERT [ALL]] [AUTOMATIC | SEQUENTIAL ORDER]
+//	  [ITERATE (n) [UNTIL (cond)]]] (rule, ...)
+//
+// Its spreadsheet rules (cell references s[2001], FOR loops, CV()) exist in
+// Oracle only, so the clause is kept as written: Text is everything after the
+// MODEL keyword, re-rendered from the tokens. Transpiling to another dialect
+// refuses it.
+type ModelClause struct {
+	Text string
+	Pos  models.Location
+}
+
+// SQL returns "MODEL " followed by the clause text.
+func (m *ModelClause) SQL() string {
+	if m == nil || m.Text == "" {
+		return ""
+	}
+	return "MODEL " + m.Text
 }
 
 // DistinctSynonym is the keyword a SELECT used for DISTINCT

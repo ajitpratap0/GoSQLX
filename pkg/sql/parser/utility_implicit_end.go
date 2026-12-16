@@ -411,7 +411,7 @@ func (p *Parser) isTransactionStartAt(i int) bool {
 	case "START":
 		return m&txnStartTxn != 0 && p.utilityWord(i+1) == "TRANSACTION"
 	case "BEGIN":
-		return !p.beginIsBlock(p.utilityWord(i + 1))
+		return !p.beginIsBlock(p.utilityWord(i+1)) && !p.mariaDBBeginLabelAt(i)
 	}
 	return false
 }

@@ -86,6 +86,11 @@ func TestSourceSpellings_KeptThenCleared(t *testing.T) {
 		{"select nested outer parens", "postgresql", "(((SELECT a FROM t) ORDER BY 1))", "SELECT a FROM t ORDER BY 1"},
 		{"block unterminated", "sqlserver", "BEGIN SELECT 1 SELECT 2 END", "BEGIN SELECT 1; SELECT 2; END"},
 		{"try catch unterminated", "sqlserver", "BEGIN TRY SELECT 1 SELECT 2 END TRY BEGIN CATCH SELECT 3 SELECT 4 END CATCH", "BEGIN TRY SELECT 1; SELECT 2; END TRY BEGIN CATCH SELECT 3; SELECT 4; END CATCH"},
+		{"star apply bare", "clickhouse", "SELECT * APPLY toString APPLY (length) FROM t", "SELECT * APPLY (toString) APPLY (length) FROM t"},
+		{"for system_time after alias", "bigquery", "SELECT * FROM t x FOR SYSTEM_TIME AS OF TIMESTAMP '2024-01-01'", "SELECT * FROM t FOR SYSTEM_TIME AS OF TIMESTAMP '2024-01-01' x"},
+		{"raw bytes br", "bigquery", `SELECT br'a\d' FROM t`, `SELECT rb'a\d' FROM t`},
+		{"introduced adjacent strings", "mysql", "SELECT _binary'a' 'b' FROM t", "SELECT _binary'ab' FROM t"},
+		{"xmlattributes bare alias", "oracle", "SELECT XMLELEMENT(foo, XMLATTRIBUTES(a b)) FROM dual", "SELECT XMLELEMENT(foo, XMLATTRIBUTES(a AS b)) FROM dual"},
 		{"trigger body unterminated", "sqlserver", "CREATE TRIGGER tr ON t AFTER INSERT AS BEGIN SELECT 1 SELECT 2 END", "CREATE TRIGGER tr ON t AFTER INSERT AS BEGIN SELECT 1; SELECT 2; END"},
 	}
 	for _, tt := range tests {

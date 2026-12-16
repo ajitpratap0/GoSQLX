@@ -202,6 +202,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		if err != nil {
 			return tableRef, err
 		}
+		sysTime.AfterAlias = true
 		tableRef.ForSystemTime = sysTime
 	}
 
@@ -401,6 +402,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		if err != nil {
 			return ref, err
 		}
+		sysTime.AfterAlias = true
 		ref.ForSystemTime = sysTime
 	}
 

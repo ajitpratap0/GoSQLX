@@ -8,4 +8,4 @@
 - New AST fields carry the new forms: `ast.CastExpression.Safe`, `ast.ArrayConstructorExpression.TypeArgs`, `ast.FunctionExtras.TypeArgs` and `BareName`, `ast.TableModifiers.WithOffset` (`ast.WithOffsetClause`), and the literal prefixes `r`, `b` and `rb` in `ast.LiteralExtras.Prefix`. The rendering of every other dialect is unchanged.
 - Transpiling a BigQuery `b'..'` or `rb'..'` literal to another dialect fails with an error, because no other dialect has an equivalent type. Raw strings transpile to an ordinary string with the same text.
 - BigQuery rejects `UNNEST()` with no argument, `STRUCT<>(..)`, and an `ARRAY<..>` type with more than one element or a field name; they are syntax errors here too.
-- Not covered yet: `SELECT AS STRUCT` / `SELECT AS VALUE`, `ARRAY_AGG(x IGNORE NULLS)` and `ARRAY_AGG(x ORDER BY y LIMIT n)`, dash-separated project names, and the scripting statements.
+- Not covered yet: the scripting statements.

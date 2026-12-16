@@ -56,7 +56,7 @@ func TestBigQueryStrings(t *testing.T) {
 		{"bytes", `b'abc'`, models.TokenTypeSingleQuotedString, "abc", 'b'},
 		{"bytes upper", `B"a\nb"`, models.TokenTypeSingleQuotedString, "a\nb", 'b'},
 		{"raw bytes rb", `rb'a\d'`, models.TokenTypeSingleQuotedString, `a\d`, 'R'},
-		{"raw bytes BR", `BR'a\d'`, models.TokenTypeSingleQuotedString, `a\d`, 'R'},
+		{"raw bytes BR", `BR'a\d'`, models.TokenTypeSingleQuotedString, `a\d`, 'B'},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -145,5 +145,46 @@ func TestBigQueryRawStringPositions(t *testing.T) {
 	}
 	if as := toks[2].Start; as.Line != 2 {
 		t.Errorf("AS starts on line %d, want 2", as.Line)
+	}
+}
+
+// TestBigQueryBytesEscapes pins the value of BigQuery bytes literals: in
+// b'..' an \xhh or \ooo escape names one byte, not a character, so b'\xff'
+// is the single byte 0xff (GoogleSQL lexical structure: "Decodes to a single
+// Unicode character (in string literals) or byte (in bytes literals)"). Raw
+// bytes (rb, br, any case) keep the backslash.
+func TestBigQueryBytesEscapes(t *testing.T) {
+	tests := []struct {
+		input, want string
+		quote       rune
+	}{
+		{`b'\xff'`, "\xff", 'b'},
+		{`B"\x00\xfe\X41"`, "\x00\xfeA", 'b'},
+		{`b'\377\101'`, "\xffA", 'b'},
+		{`b'\000'`, "\x00", 'b'},
+		{`b'\x1a\x7f'`, "\x1a\x7f", 'b'},
+		{`b'é\xe9'`, "é\xe9", 'b'},
+		{`rb'\xff'`, `\xff`, 'R'},
+		{`bR'\377'`, `\377`, 'B'},
+		{`br'a\''`, `a\'`, 'B'},
+		// A string after a bytes literal decodes characters again.
+		{`'\xff'`, "\u00ff", '\''},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			toks := bigQueryTokens(t, "SELECT "+tt.input)
+			if len(toks) < 2 {
+				t.Fatalf("got %d tokens", len(toks))
+			}
+			got := toks[1].Token
+			if got.Value != tt.want || got.Quote != tt.quote {
+				t.Errorf("value %q quote %q, want %q quote %q", got.Value, got.Quote, tt.want, tt.quote)
+			}
+		})
+	}
+	// The bytes flag does not leak into the next literal.
+	toks := bigQueryTokens(t, `SELECT b'\xff', '\xff'`)
+	if len(toks) < 4 || toks[3].Token.Value != "\u00ff" {
+		t.Fatalf("string after bytes literal: %+v", toks)
 	}
 }

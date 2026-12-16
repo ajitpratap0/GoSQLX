@@ -119,6 +119,11 @@ func (p *Parser) lineBodyPolicy(start int) bool {
 		// line); only a view holds a plain query.
 		return p.utilityWord(obj) == "VIEW"
 	}
+	if p.isMariaDB() && p.utilityWord(start) == "CREATE" && p.mariaDBRoutineForm(obj) == mariaDBRoutineOracle {
+		// An sql_mode=ORACLE routine: its PL/SQL body ends with its block,
+		// which blockScan follows.
+		return false
+	}
 	return true
 }
 

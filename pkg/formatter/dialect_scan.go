@@ -23,7 +23,7 @@ func childrenNeedDialectRewrite(n ast.Node, target string) bool {
 	case *ast.UnaryExpression:
 		return needsDialectRewrite(x.Expr, target)
 	case *ast.CastExpression:
-		return needsDialectRewrite(x.Expr, target)
+		return needsDialectRewrite(x.Expr, target) || x.Format != nil && needsDialectRewrite(x.Format, target)
 	case *ast.AliasedExpression:
 		return needsDialectRewrite(x.Expr, target)
 	case *ast.ParenthesizedExpression:

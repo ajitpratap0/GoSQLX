@@ -105,11 +105,18 @@ func (p *Parser) recordQueryParens(q ast.Statement, n int) {
 		}
 	case *ast.SelectStatement:
 		if q.HasClausesAfterWindow() || q.Extras != nil && q.Extras.OuterParens > 0 {
-			q.EnsureExtras().OuterParens += m
+			addParens(&q.EnsureExtras().OuterParens, n)
 		} else {
-			q.EnsureExtras().Parens += m
+			addParens(&q.EnsureExtras().Parens, n)
 		}
 	}
+}
+
+// addParens adds n to a SELECT's byte-sized parenthesis count. The
+// recursion depth limit keeps the sum far below 255; it saturates rather
+// than wrap should that ever change.
+func addParens(c *uint8, n int) {
+	*c = uint8(min(int(*c)+n, math.MaxUint8))
 }
 
 // setOperatorPrecedence returns the precedence of the set operator at the

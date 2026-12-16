@@ -74,7 +74,6 @@ import (
 )
 
 const (
-	dBigQuery = keywords.DialectBigQuery
 	dRedshift = keywords.DialectRedshift
 	dGeneric  = keywords.DialectGeneric
 )

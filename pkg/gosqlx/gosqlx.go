@@ -569,8 +569,11 @@ type FormatOptions struct {
 	// Oracle and SQL Server often use uppercase. Choose based on your dialect.
 	UppercaseKeywords bool
 
-	// AddSemicolon ensures a trailing semicolon is added to SQL statements if missing.
-	// This is useful for ensuring SQL statements are properly terminated.
+	// AddSemicolon ends the last statement with a semicolon if it has none.
+	// A statement the source followed by another without ";" (T-SQL
+	// scripts, GO batches) is left without one: a ";" there can change how
+	// the engine reads the script (ROLLBACK TRANSACTION followed by THROW
+	// names a transaction THROW).
 	//
 	// Default: false (preserve original)
 	//
@@ -744,6 +747,8 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		NewlinePerClause: options.IndentSize > 0,
 		AddSemicolon:     options.AddSemicolon,
 		Dialect:          string(dialect),
+		// The SQL was parsed in this dialect: format it as written.
+		SourceDialect: string(dialect),
 	}
 
 	if len(comments) == 0 {
@@ -753,7 +758,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		if err != nil {
 			return "", fmt.Errorf("cannot format SQL: %w", err)
 		}
-		return out, nil
+		return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
 	}
 
 	// Comments go back around the statements they belonged to. A comment that
@@ -766,7 +771,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	stmts := make([]string, len(parsedAST.Statements))
 	for i, stmt := range parsedAST.Statements {
 		localOpts := astOpts
-		if i < len(parsedAST.ExecuteSlash) && parsedAST.ExecuteSlash[i] {
+		if (i < len(parsedAST.ExecuteSlash) && parsedAST.ExecuteSlash[i]) || parsedAST.IsUnterminated(i) {
 			localOpts.AddSemicolon = false
 		}
 		stmts[i], err = formatter.FormatStatementChecked(stmt, localOpts)
@@ -785,7 +790,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	if err != nil {
 		return "", fmt.Errorf("cannot format SQL: %w", err)
 	}
-	return out, nil
+	return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
 }
 
 // ParseWithRecovery tokenizes and parses SQL with error recovery, returning
@@ -960,6 +965,9 @@ func Fingerprint(sql string, opts ...Option) (string, error) {
 // unchanged otherwise (a DATE column plus a number, division of columns,
 // collation); see
 // https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-rewrites
+//
+// Input with no statements (empty, whitespace-only, comment-only or only
+// ";") returns "" and no error, as Format and Validate treat it.
 //
 // Example:
 //

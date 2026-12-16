@@ -167,15 +167,40 @@ func (p *Parser) isStarModifierStart() bool {
 		return p.dialect != string(keywords.DialectSnowflake) &&
 			(next == models.TokenTypeLParen || next == models.TokenTypeIdentifier)
 	case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
-		return next == models.TokenTypeLParen
+		return next == models.TokenTypeLParen ||
+			p.dialect == string(keywords.DialectClickHouse) && p.peekValueIs(1, "STRICT") && p.peekTypeAt(2) == models.TokenTypeLParen
 	case p.isUnquotedWord("RENAME"):
 		return p.dialect == string(keywords.DialectSnowflake) &&
 			(next == models.TokenTypeLParen || next == models.TokenTypeIdentifier)
 	case p.isUnquotedWord("ILIKE"):
 		// Snowflake * ILIKE 'pat'; ClickHouse reads it as COLUMNS('(?i)pat').
 		return p.dialect == string(keywords.DialectSnowflake) || p.dialect == string(keywords.DialectClickHouse)
+	case p.isType(models.TokenTypeLike):
+		// ClickHouse * LIKE 'pat': the columns whose names match.
+		return p.dialect == string(keywords.DialectClickHouse) && p.isStringLiteralAt(1)
 	case p.isUnquotedWord("APPLY"):
-		return p.dialect == string(keywords.DialectClickHouse) && next == models.TokenTypeLParen
+		return p.dialect == string(keywords.DialectClickHouse) &&
+			(next == models.TokenTypeLParen || next == models.TokenTypeIdentifier)
+	}
+	return false
+}
+
+// isStringLiteralAt reports whether the token n places ahead is a string
+// literal.
+func (p *Parser) isStringLiteralAt(n int) bool {
+	switch p.peekTypeAt(n) {
+	case models.TokenTypeString, models.TokenTypeSingleQuotedString:
+		return true
+	}
+	return false
+}
+
+// parseStrictWord consumes the ClickHouse STRICT of EXCEPT STRICT / REPLACE
+// STRICT and reports whether it was there.
+func (p *Parser) parseStrictWord() bool {
+	if p.dialect == string(keywords.DialectClickHouse) && p.isUnquotedWord("STRICT") && p.peekTypeAt(1) == models.TokenTypeLParen {
+		p.advance()
+		return true
 	}
 	return false
 }
@@ -189,8 +214,9 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 	se := &ast.StarExpression{Star: star}
 	for p.isStarModifierStart() {
 		switch {
-		case p.isUnquotedWord("ILIKE"):
-			p.advance() // ILIKE
+		case p.isUnquotedWord("ILIKE") || p.isType(models.TokenTypeLike):
+			se.Like = p.isType(models.TokenTypeLike)
+			p.advance() // ILIKE / LIKE
 			if !p.isStringLiteral() {
 				return nil, p.expectedError("pattern string after ILIKE")
 			}
@@ -202,6 +228,22 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 		case p.isType(models.TokenTypeExclude) || p.isUnquotedWord("EXCLUDE") || p.isType(models.TokenTypeExcept):
 			se.ExcludeKeyword = strings.ToUpper(p.currentToken.Token.Value)
 			p.advance() // EXCLUDE / EXCEPT
+			if se.ExcludeKeyword == "EXCEPT" {
+				se.ExcludeStrict = p.parseStrictWord() || se.ExcludeStrict
+				if p.dialect == string(keywords.DialectClickHouse) && p.isType(models.TokenTypeLParen) &&
+					p.isStringLiteralAt(1) && p.peekTypeAt(2) == models.TokenTypeRParen {
+					// ClickHouse EXCEPT ('regexp'): the columns whose names
+					// match are left out.
+					p.advance() // (
+					pat, err := p.parsePrimaryExpression()
+					if err != nil {
+						return nil, err
+					}
+					p.advance() // )
+					se.ExceptPattern = pat
+					continue
+				}
+			}
 			cols, err := p.parseStarColumnList()
 			if err != nil {
 				return nil, err
@@ -209,6 +251,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 			se.Exclude = append(se.Exclude, cols...)
 		case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
 			p.advance() // REPLACE
+			se.ReplaceStrict = p.parseStrictWord() || se.ReplaceStrict
 			p.advance() // (
 			for {
 				e, err := p.parseExpression()
@@ -235,6 +278,17 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 			p.advance() // )
 		case p.isUnquotedWord("APPLY"):
 			p.advance() // APPLY
+			if !p.isType(models.TokenTypeLParen) {
+				// APPLY f: a bare function name, the same as APPLY (f),
+				// written back bare (ApplyBare).
+				pos := p.currentLocation()
+				if i := len(se.Apply); i < 64 {
+					se.ApplyBare |= 1 << uint(i)
+				}
+				se.Apply = append(se.Apply, &ast.Identifier{Name: p.currentToken.Token.Value, Pos: pos})
+				p.advance()
+				continue
+			}
 			p.advance() // (
 			fn, err := p.parseExpression()
 			if err != nil {
@@ -624,6 +678,9 @@ func (p *Parser) parseLimitOffsetInto(s *ast.SelectStatement) error {
 					sawLimit, sawOffset = false, false
 				}
 			}
+			if offsetBeforeLimit && s.HasLimit() && s.HasOffset() {
+				s.EnsureExtras().OffsetFirst = true
+			}
 		case !sawOffset && p.isType(models.TokenTypeOffset):
 			sawOffset = true
 			if err := p.parseOffsetValue(s); err != nil {
@@ -715,9 +772,8 @@ func (p *Parser) parseLimitValue(s *ast.SelectStatement) error {
 			return err
 		}
 		s.Offset = n
-		if e != nil || s.Extras != nil {
-			s.EnsureExtras().OffsetExpr = e
-		}
+		s.EnsureExtras().OffsetExpr = e
+		s.Extras.LimitComma = true
 		n, e = cn, ce
 	}
 	s.Limit = n
@@ -815,7 +871,9 @@ func (p *Parser) parseLimitByTail(s *ast.SelectStatement) error {
 	if lb.Count == nil {
 		return p.expectedError("row count before LIMIT ... BY")
 	}
+	lb.Comma = lb.Offset != nil && s.DialectExtras().LimitComma
 	s.Limit, s.EnsureExtras().LimitExpr, s.Offset, s.EnsureExtras().OffsetExpr, s.EnsureExtras().OffsetRows = nil, nil, nil, nil, false
+	s.Extras.LimitComma = false
 	p.advance() // BY
 	for {
 		e, err := p.parseExpression()

@@ -128,6 +128,7 @@ func typeFields(t reflect.Type) ([]field, error) {
 						tag:   tagged,
 						index: index,
 						typ:   sf.Type,
+						after: afterTag(sf.Tag),
 					}
 					field.key = append(appendString(nil, name), 58)
 
@@ -203,7 +204,7 @@ func typeFields(t reflect.Type) ([]field, error) {
 		return slices.Compare(fields[i].index, fields[j].index) < 0
 	})
 
-	return fields, nil
+	return placeAfterTagged(fields, t)
 }
 
 // dominantField looks through the fields, all of which are known to

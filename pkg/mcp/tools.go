@@ -410,7 +410,8 @@ func securityScanInternal(sql string) (map[string]any, error) {
 	}, nil
 }
 
-// lintSQLInternal runs the full linter rule set against a SQL string.
+// lintSQLInternal runs the `gosqlx lint` rule set (L001-L010) against a SQL
+// string and reports the verdict with the CLI's rule (linter.FileResult.Fails).
 func lintSQLInternal(sql, dialect string) (map[string]any, error) {
 	resolved, err := resolveDialect(dialect)
 	if err != nil {
@@ -435,10 +436,21 @@ func lintSQLInternal(sql, dialect string) (map[string]any, error) {
 		})
 	}
 
-	return map[string]any{
+	counts := linter.CountSeverities(result.Violations)
+	out := map[string]any{
 		"violation_count": len(result.Violations),
 		"violations":      violations,
-	}, nil
+		"error_count":     counts.Errors,
+		"warning_count":   counts.Warnings,
+		"info_count":      counts.Infos,
+		// passed follows `gosqlx lint`: invalid SQL and error-severity
+		// violations fail; warnings fail the CLI only with --fail-on-warn.
+		"passed": !result.Fails(false),
+	}
+	if synErr := result.SyntaxError(); synErr != nil {
+		out["parse_error"] = synErr.Error()
+	}
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------

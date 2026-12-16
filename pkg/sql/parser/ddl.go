@@ -24,6 +24,7 @@
 package parser
 
 import (
+	"math"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -281,7 +282,8 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 			return nil, err
 		}
 	} else if !hasSource && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(p.tableSpecs()) == nil &&
-		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) {
+		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) &&
+		!(p.IsBigQuery() && p.wordAt(1) == "BY" && (p.isType(models.TokenTypePartition) || p.wordAt(0) == "CLUSTER")) {
 		return nil, p.expectedError("(")
 	}
 
@@ -360,8 +362,10 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 	// Parse column definitions and constraints
 	likeSeen := false
 	for {
-		// MariaDB: PERIOD FOR name (start_col, end_col) — application-time or system-time period
-		if (p.isMariaDB() || p.dialectTyped == dialect.SQLServer) && p.isTokenMatch("PERIOD") {
+		// MariaDB / SQL Server: PERIOD FOR name (start_col, end_col), an
+		// application-time or system-time period. Without FOR, PERIOD is a
+		// column name: CREATE TABLE t (a int, period int).
+		if (p.isMariaDB() || p.dialectTyped == dialect.SQLServer) && p.isTokenMatch("PERIOD") && p.peekValueIs(1, "FOR") {
 			periodPos := p.currentLocation() // position of PERIOD keyword
 			pd, err := p.parsePeriodDefinition()
 			if err != nil {
@@ -376,11 +380,14 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 				return err
 			}
 			likeSeen = likeSeen || constraint.Type == "LIKE"
+			constraint.BeforeColumn = int32(min(len(stmt.Columns)+1, math.MaxInt32))
 			stmt.Constraints = append(stmt.Constraints, constraint)
 		} else {
-			// The constraint list is rendered after the columns, which
-			// would move the columns before a LIKE source's own.
-			if likeSeen {
+			// PostgreSQL and Redshift accept column definitions after a
+			// LIKE element; the element keeps its place (BeforeColumn) so
+			// the source's columns stay first. MySQL and MariaDB allow LIKE
+			// only as the sole element.
+			if likeSeen && !p.dialectAllows(dialect.PostgreSQL, dialect.Redshift, dialect.Generic) {
 				return p.expectedError("no column definition after LIKE source_table")
 			}
 			// Parse column definition into a local value (no heap
@@ -641,6 +648,7 @@ func (p *Parser) parsePartitionValues(partDef *ast.PartitionDefinition) error {
 			}
 		} else if p.isTokenMatch("MAXVALUE") {
 			partDef.LessThan = &ast.Identifier{Name: "MAXVALUE"}
+			partDef.LessThanBare = true
 			p.advance()
 		} else {
 			return p.expectedError("( or MAXVALUE")

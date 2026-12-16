@@ -53,3 +53,14 @@ func TestGoSQLX_Transpile_AutoIncrementToSerial(t *testing.T) {
 		t.Errorf("expected SERIAL in output, got: %s", result)
 	}
 }
+
+// Input with no statements transpiles to "" without an error, as Format and
+// Validate treat it (#1051).
+func TestTranspile_NoStatementsIsEmptyOutput(t *testing.T) {
+	for _, sql := range []string{"", "  \n", "-- c", "/* c */", ";"} {
+		out, err := gosqlx.Transpile(sql, keywords.DialectClickHouse, keywords.DialectOracle)
+		if err != nil || out != "" {
+			t.Errorf("Transpile(%q) = %q, %v; want \"\", nil", sql, out, err)
+		}
+	}
+}

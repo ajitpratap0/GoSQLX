@@ -131,7 +131,7 @@ func (p *Parser) isForSystemTimeStart() bool {
 
 // isForSystemTimeStartAt is isForSystemTimeStart past its inline screen (it starts with FOR).
 func (p *Parser) isForSystemTimeStartAt() bool {
-	return (p.IsMariaDB() || p.IsSQLServer()) && p.isType(models.TokenTypeFor) &&
+	return (p.IsMariaDB() || p.IsSQLServer() || p.IsBigQuery()) && p.isType(models.TokenTypeFor) &&
 		strings.EqualFold(p.peekToken().Token.Value, "SYSTEM_TIME")
 }
 
@@ -487,6 +487,7 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 		}
 	}
 	if p.isBareTableHintListStart() && len(ref.TableHints) == 0 {
+		tableModifiers(ref).HintsNoWith = true
 		p.advance() // Consume (
 		for {
 			ref.TableHints = append(ref.TableHints, strings.ToUpper(p.currentToken.Token.Value))

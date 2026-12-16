@@ -58,7 +58,7 @@ func TestFormatStatement_AlterTableDialects(t *testing.T) {
 		{"pg set default", keywords.DialectPostgreSQL, "ALTER TABLE t ALTER COLUMN a SET DEFAULT 5", "ALTER TABLE t ALTER COLUMN a SET DEFAULT 5"},
 		{"pg drop default", keywords.DialectPostgreSQL, "ALTER TABLE t ALTER COLUMN a DROP DEFAULT", "ALTER TABLE t ALTER COLUMN a DROP DEFAULT"},
 		{"pg alter without column keyword", keywords.DialectPostgreSQL, "ALTER TABLE t ALTER a SET NOT NULL", "ALTER TABLE t ALTER a SET NOT NULL"},
-		{"pg type using", keywords.DialectPostgreSQL, "ALTER TABLE t ALTER COLUMN a TYPE numeric(10,2) USING a::numeric", "ALTER TABLE t ALTER COLUMN a TYPE numeric(10,2) USING CAST(a AS numeric)"},
+		{"pg type using", keywords.DialectPostgreSQL, "ALTER TABLE t ALTER COLUMN a TYPE numeric(10,2) USING a::numeric", "ALTER TABLE t ALTER COLUMN a TYPE numeric(10,2) USING a::numeric"},
 		{"pg rls", keywords.DialectPostgreSQL, "ALTER TABLE t ENABLE ROW LEVEL SECURITY", "ALTER TABLE t ENABLE ROW LEVEL SECURITY"},
 		{"pg owner", keywords.DialectPostgreSQL, "ALTER TABLE t OWNER TO bob", "ALTER TABLE t OWNER TO bob"},
 		{"pg bare primary key", keywords.DialectPostgreSQL, "ALTER TABLE t ADD PRIMARY KEY (a)", "ALTER TABLE t ADD PRIMARY KEY (a)"},

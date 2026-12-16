@@ -437,7 +437,9 @@ func (s *Server) registerTools() {
 				"L001 trailing whitespace, L002 mixed indentation, L003 consecutive blank lines, "+
 				"L004 indentation depth, L005 line length (>100), L006 column alignment, L007 keyword case (upper), "+
 				"L008 comma placement (trailing), L009 aliasing consistency, L010 redundant whitespace. "+
-				"Returns {violation_count, violations}.",
+				"Returns {violation_count, violations, error_count, warning_count, info_count, passed} and parse_error when the SQL does not parse. "+
+				"passed follows the `gosqlx lint` exit code: false for a parse error or an error-severity violation; warnings and info do not fail "+
+				"(the CLI fails warnings only with --fail-on-warn).",
 			toolMeta(cfg, "Linting SQL…", "Linted SQL", false),
 			mcp.WithString("sql",
 				mcp.Required(),

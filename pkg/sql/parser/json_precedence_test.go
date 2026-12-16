@@ -174,9 +174,9 @@ func TestXorPrecedenceMetadataRoundTrip(t *testing.T) {
 func TestPostgreSQLJSONCastBindsToOperand(t *testing.T) {
 	for _, tc := range []struct{ sql, want string }{
 		{`SELECT * FROM events WHERE data @> '{"type": "click"}'::jsonb`,
-			`SELECT * FROM events WHERE data @> CAST('{"type": "click"}' AS jsonb)`},
+			`SELECT * FROM events WHERE data @> '{"type": "click"}'::jsonb`},
 		{`SELECT * FROM events WHERE data @> '{"type": "click"}'::text::jsonb`,
-			`SELECT * FROM events WHERE data @> CAST(CAST('{"type": "click"}' AS text) AS jsonb)`},
+			`SELECT * FROM events WHERE data @> '{"type": "click"}'::text::jsonb`},
 	} {
 		tree, err := parser.ParseWithDialect(tc.sql, keywords.DialectPostgreSQL)
 		if err != nil {
@@ -223,8 +223,8 @@ func TestPostgreSQLJSONCastBindsToOperand(t *testing.T) {
 func TestPostgreSQLJSONExplicitCastAssociation(t *testing.T) {
 	for _, tc := range []struct{ sql, want string }{
 		{`SELECT data @> CAST('x' AS jsonb)`, `SELECT data @> CAST('x' AS jsonb)`},
-		{`SELECT data @> CAST('x' AS text)::jsonb`, `SELECT data @> CAST(CAST('x' AS text) AS jsonb)`},
-		{`SELECT data @> ('x'::jsonb)`, `SELECT data @> (CAST('x' AS jsonb))`},
+		{`SELECT data @> CAST('x' AS text)::jsonb`, `SELECT data @> CAST('x' AS text)::jsonb`},
+		{`SELECT data @> ('x'::jsonb)`, `SELECT data @> ('x'::jsonb)`},
 	} {
 		tree, err := parser.ParseWithDialect(tc.sql, keywords.DialectPostgreSQL)
 		if err != nil {

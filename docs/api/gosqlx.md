@@ -226,7 +226,14 @@ gosqlx.Transpile("SELECT 2 ^ 3", keywords.DialectPostgreSQL, keywords.DialectMyS
 
 gosqlx.Transpile("SELECT a ^ b FROM t", keywords.DialectMySQL, keywords.DialectOracle)
 // error: rewrite: the bitwise XOR operator ^ has no equivalent in oracle
+
+gosqlx.Transpile("SELECT a % 3, a % b FROM t", keywords.DialectClickHouse, keywords.DialectOracle)
+// SELECT MOD(a, 3), MOD(a, NULLIF(b, 0)) FROM t
 ```
+
+Oracle has no `%`: the modulo operator becomes `MOD(x, n)`, with `NULLIF(n, 0)` around a divisor that is not a non-zero integer literal (Oracle's `MOD(x, 0)` is `x`, where other engines return NULL or fail) and, from SQLite, `TRUNC()` around both operands (SQLite converts them to integers).
+
+Input with no statements (empty, whitespace-only, comment-only or only `;`) returns `""` and no error, as `Format` and `Validate` treat it.
 
 ## Metadata Extraction
 

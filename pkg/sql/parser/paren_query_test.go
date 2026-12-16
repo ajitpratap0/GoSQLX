@@ -223,7 +223,6 @@ var parenIssueCases = []parenCase{
 	{
 		name: "doubly parenthesized derived table",
 		sql:  "SELECT * FROM ((SELECT 1)) t",
-		want: "SELECT * FROM (SELECT 1) t",
 		check: func(t *testing.T, s ast.Statement) {
 			ref := parenSelect(t, s).From[0]
 			if ref.Subquery == nil || ref.SetSubquery != nil || ref.Alias != "t" {
@@ -254,7 +253,6 @@ var parenIssueCases = []parenCase{
 	{
 		name: "parenthesized statement",
 		sql:  "(SELECT 1)",
-		want: "SELECT 1",
 		check: func(t *testing.T, s ast.Statement) {
 			parenSelect(t, s)
 		},
@@ -262,7 +260,6 @@ var parenIssueCases = []parenCase{
 	{
 		name: "parenthesized statement with ORDER BY",
 		sql:  "(SELECT 1) ORDER BY 1",
-		want: "SELECT 1 ORDER BY 1",
 		check: func(t *testing.T, s ast.Statement) {
 			if sel := parenSelect(t, s); len(sel.OrderBy) != 1 {
 				t.Fatalf("want one ORDER BY item, got %d", len(sel.OrderBy))
@@ -298,16 +295,16 @@ var parenExtraCases = []parenCase{
 		},
 	},
 	{
-		name: "trailing ORDER BY merged into parenthesized right operand",
+		name: "trailing ORDER BY kept as the tail after a parenthesized right operand",
 		sql:  "SELECT a FROM t UNION (SELECT a FROM u) ORDER BY a",
-		want: "SELECT a FROM t UNION SELECT a FROM u ORDER BY a",
+		want: "SELECT a FROM t UNION (SELECT a FROM u) ORDER BY a",
 		check: func(t *testing.T, s ast.Statement) {
 			so := parenSetOp(t, s)
-			if so.RightParenthesized {
-				t.Errorf("RightParenthesized should be cleared after merging the ORDER BY")
+			if !so.RightParenthesized {
+				t.Errorf("RightParenthesized should be kept so the parentheses are written back")
 			}
-			if sel := parenSelect(t, so.Right); len(sel.OrderBy) != 1 {
-				t.Errorf("want ORDER BY on the right operand, got %d items", len(sel.OrderBy))
+			if so.Tail == nil || len(so.Tail.OrderBy) != 1 {
+				t.Errorf("want the ORDER BY as the operation's tail, got %+v", so.Tail)
 			}
 		},
 	},
@@ -403,7 +400,7 @@ var parenExtraCases = []parenCase{
 	{
 		name: "nested parenthesized derived table inside a join group",
 		sql:  "SELECT * FROM (((SELECT 1)) t JOIN u ON t.a = u.a)",
-		want: "SELECT * FROM (SELECT 1) t INNER JOIN u ON t.a = u.a",
+		want: "SELECT * FROM (((SELECT 1)) t INNER JOIN u ON t.a = u.a)",
 	},
 	{
 		name: "doubly parenthesized derived table in a comma list",
@@ -475,8 +472,8 @@ func TestParenQuery_Controls(t *testing.T) {
 		{"SELECT * FROM t WHERE a IN (SELECT 1 UNION SELECT 2)", "SELECT * FROM t WHERE a IN (SELECT 1 UNION SELECT 2)"},
 		{"SELECT (SELECT 1 UNION SELECT 2)", "SELECT (SELECT 1 UNION SELECT 2)"},
 		{"WITH c AS (SELECT 1 UNION SELECT 2) SELECT * FROM c", "WITH c AS (SELECT 1 UNION SELECT 2) SELECT * FROM c"},
-		{"SELECT * FROM ((SELECT a FROM x) t JOIN y ON t.a = y.a)", "SELECT * FROM (SELECT a FROM x) t INNER JOIN y ON t.a = y.a"},
-		{"SELECT * FROM ((a JOIN b ON a.id = b.id))", "SELECT * FROM a INNER JOIN b ON a.id = b.id"},
+		{"SELECT * FROM ((SELECT a FROM x) t JOIN y ON t.a = y.a)", "SELECT * FROM ((SELECT a FROM x) t INNER JOIN y ON t.a = y.a)"},
+		{"SELECT * FROM ((a JOIN b ON a.id = b.id))", "SELECT * FROM ((a INNER JOIN b ON a.id = b.id))"},
 		{"SELECT a FROM t ORDER BY a LIMIT 1 UNION SELECT b FROM u", "SELECT a FROM t ORDER BY a LIMIT 1 UNION SELECT b FROM u"},
 		{"SELECT 1 UNION SELECT 2 UNION SELECT 3", "SELECT 1 UNION SELECT 2 UNION SELECT 3"},
 	}

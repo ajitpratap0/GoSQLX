@@ -47,7 +47,7 @@ func TestTargetParserGaps(t *testing.T) {
 		{`SELECT 10 DIV 3, 10 MOD 3, 10 % 3`, []string{"mysql", "mariadb", "clickhouse"}, []string{"clickhouse"}},
 		{`SELECT * FROM t WHERE d DIV 3 = 1 AND e MOD 2 = 0`, []string{"mysql", "mariadb", "clickhouse"}, []string{"clickhouse"}},
 		{`SELECT * ILIKE '%name%' FROM customers`, []string{"clickhouse", "snowflake"}, []string{"clickhouse"}},
-		{`SELECT * LIKE '%name%' FROM customers`, []string{}, []string{}},
+		{`SELECT * LIKE '%name%' FROM customers`, []string{"clickhouse"}, []string{"clickhouse"}}, // column matcher (#1048)
 		{`UNDROP TABLE users`, []string{"generic", "clickhouse", "snowflake"}, []string{"clickhouse"}},
 		{`UNDROP TABLE db.users ON CLUSTER c`, []string{"clickhouse", "snowflake"}, []string{"clickhouse"}},
 		{`SELECT a FROM t WHERE a IN ()`, []string{"clickhouse", "sqlite"}, []string{"clickhouse"}},

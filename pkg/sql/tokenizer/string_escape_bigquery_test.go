@@ -21,7 +21,8 @@ import (
 )
 
 // TestStringEscapeBigQuery pins the escapes BigQuery decodes beyond the
-// ClickHouse-style set: \uhhhh, \Uhhhhhhhh and three-digit octal. Decoding
+// ClickHouse-style set: \uhhhh, \Uhhhhhhhh, three-digit octal and \xhh /
+// \Xhh up to 0xff. Decoding
 // them keeps the value, so the formatter writes the character instead of
 // doubling the backslash. ClickHouse does not know them and keeps the
 // backslash.
@@ -42,7 +43,12 @@ func TestStringEscapeBigQuery(t *testing.T) {
 		// rejected: they read as they did before \u and \ooo were decoded.
 		{"bigquery surrogate kept", keywords.DialectBigQuery, `SELECT '\ud800'`, `\ud800`, false},
 		{"bigquery nul unicode kept", keywords.DialectBigQuery, `SELECT '\u0000'`, `\u0000`, false},
-		{"bigquery high octal kept", keywords.DialectBigQuery, `SELECT '\377'`, `\377`, false},
+		// \ooo and \xhh name one character U+0000..U+00FF in a string
+		// (GoogleSQL lexical structure), NUL included.
+		{"bigquery high octal decoded", keywords.DialectBigQuery, `SELECT '\377'`, "\u00ff", false},
+		{"bigquery octal nul", keywords.DialectBigQuery, `SELECT '\000'`, "\x00", false},
+		{"bigquery high hex decoded", keywords.DialectBigQuery, `SELECT '\xe9'`, "é", false},
+		{"bigquery upper hex", keywords.DialectBigQuery, `SELECT '\X41'`, "A", false},
 		{"bigquery octal above 0xff kept", keywords.DialectBigQuery, `SELECT '\777'`, `\777`, false},
 		{"bigquery keeps escaped backslash", keywords.DialectBigQuery, `SELECT 'a\\u00e9'`, "a\\u00e9", false},
 		{"bigquery unknown escape kept", keywords.DialectBigQuery, `SELECT 'a\.b'`, `a\.b`, false},

@@ -24,6 +24,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -190,6 +191,15 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		return nil, err
 	}
 
+	// BigQuery CAST(expr AS type FORMAT fmt).
+	var format ast.Expression
+	if p.dialectTyped == dialect.BigQuery && p.isUnquotedWord("FORMAT") {
+		p.advance() // FORMAT
+		if format, err = p.parseExpression(); err != nil {
+			return nil, err
+		}
+	}
+
 	// Expect closing parenthesis of CAST
 	if !p.isType(models.TokenTypeRParen) {
 		return nil, p.expectedError(")")
@@ -197,9 +207,10 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 	p.advance() // Consume )
 
 	return &ast.CastExpression{
-		Expr: expr,
-		Type: dataType,
-		Try:  try,
+		Expr:   expr,
+		Type:   dataType,
+		Try:    try,
+		Format: format,
 	}, nil
 }
 

@@ -79,10 +79,18 @@ jobs:
     - name: Run tests
       run: go test -v -race -coverprofile coverage.txt -covermode atomic ./pkg/...
 
+    # Corpus correctness sweeps check a strided subset of their inputs under
+    # -race (internal/racedetect), to stay inside the race runs' 120s package
+    # limit. Run their packages without -race here so every input is still
+    # checked in CI.
+    - name: Corpus sweeps (full, no race)
+      if: matrix.os == 'ubuntu-latest'
+      run: go test -count=1 -timeout 20m ./cmd/gosqlx/cmd ./pkg/transpiler ./pkg/formatter ./pkg/linter
+
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
+      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
-        file: ./coverage.txt
+        files: ./coverage.txt
         flags: unittests
         name: codecov-${{ matrix.os }}
       continue-on-error: true

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -20,6 +21,10 @@ import (
 // oracle. Whole files exercise batches; chunks recover statements from files
 // containing unsupported syntax. Parse failures are counted rather than treated
 // as formatter failures, since this corpus also contains intentionally invalid SQL.
+// compactRaceStride is the chunk stride of TestCompactFastDifferential under
+// the race detector, which keeps the package within its 120s race limit.
+const compactRaceStride = 8
+
 func TestCompactFastDifferential(t *testing.T) {
 	root := filepath.Join("..", "..", "testdata")
 	var files []string
@@ -57,7 +62,7 @@ func TestCompactFastDifferential(t *testing.T) {
 	}
 	parsed, skipped, statements, comparisons, mismatches, fastEligible := 0, 0, 0, 0, 0, 0
 	statementTypes := make(map[string]int)
-	for _, file := range files {
+	for fileIndex, file := range files {
 		contents, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -65,6 +70,12 @@ func TestCompactFastDifferential(t *testing.T) {
 		chunks := append([]string{string(contents)}, strings.Split(string(contents), ";\n")...)
 		for chunkIndex, chunk := range chunks {
 			if strings.TrimSpace(chunk) == "" {
+				continue
+			}
+			// Under -race every compactRaceStride-th chunk (chunk 0 is the
+			// whole file), rotated by file, and always each file's first
+			// statement (see internal/racedetect).
+			if chunkIndex != 1 && !racedetect.Keep(chunkIndex+fileIndex, compactRaceStride) {
 				continue
 			}
 			for _, dialect := range dialects {

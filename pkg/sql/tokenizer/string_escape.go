@@ -144,12 +144,15 @@ func (t *Tokenizer) handleEscapeSequence(buf *bytes.Buffer) error {
 }
 
 // decodeBigQueryEscape decodes the escapes BigQuery adds to the Lenient set:
-// \uhhhh, \Uhhhhhhhh and three-digit octal \ooo. done is false when r starts
-// none of them (or the digits do not follow), leaving it to the Lenient
-// rules. A code point the formatter cannot write back (NUL, a surrogate, a
-// value above U+10FFFF, Ctrl-Z, a byte above 0x7F) is not decoded and is
-// left to the Lenient rules, exactly as before these escapes were decoded, so
-// input that was accepted is never rejected.
+// \uhhhh, \Uhhhhhhhh, three-digit octal \ooo and \xhh / \Xhh. done is false
+// when r starts none of them (or the digits do not follow), leaving it to
+// the Lenient rules. In a string literal an octal or hex escape names the
+// character U+0000-U+00FF ('\xe9' is 'é'); in a bytes literal (b'..') it
+// names one byte, which may be any value. A code point the formatter cannot
+// write back (a surrogate, a value above U+10FFFF, a NUL from \u, Ctrl-Z in
+// a string) is not decoded and is left to the Lenient rules, exactly as
+// before these escapes were decoded, so input that was accepted is never
+// rejected.
 func (t *Tokenizer) decodeBigQueryEscape(buf *bytes.Buffer, r rune, size int) (done bool, err error) {
 	switch {
 	case r == 'u' || r == 'U':
@@ -168,6 +171,12 @@ func (t *Tokenizer) decodeBigQueryEscape(buf *bytes.Buffer, r rune, size int) (d
 		t.pos.Index += 1 + n
 		t.pos.Column += 1 + n
 		return true, nil
+	case r == 'x' || r == 'X':
+		v, ok := t.escapeHexDigits(2)
+		if !ok {
+			return false, nil
+		}
+		return t.writeBigQueryCodeEscape(buf, v), nil
 	case r >= '0' && r <= '7':
 		in := t.input
 		i := t.pos.Index
@@ -175,15 +184,33 @@ func (t *Tokenizer) decodeBigQueryEscape(buf *bytes.Buffer, r rune, size int) (d
 			return false, nil
 		}
 		v := rune(in[i]-'0')<<6 | rune(in[i+1]-'0')<<3 | rune(in[i+2]-'0')
-		if v == 0 || v > 0x7f || t.controlUnrepresentable(v) {
-			return false, nil // keep what the Lenient rules do with it
+		if v > 0xff {
+			return false, nil // \4xx and above: not a BigQuery escape
 		}
-		buf.WriteByte(byte(v))
-		t.pos.Index += 3
-		t.pos.Column += 3
-		return true, nil
+		return t.writeBigQueryCodeEscape(buf, v), nil
 	}
 	return false, nil
+}
+
+// writeBigQueryCodeEscape writes the value v (0x00-0xFF) of a three-character
+// \xhh or \ooo escape whose letter or first digit is at t.pos: a byte in a
+// bytes literal, the character U+00hh in a string. It reports false, writing
+// nothing, for a Ctrl-Z in a string (see controlUnrepresentable).
+func (t *Tokenizer) writeBigQueryCodeEscape(buf *bytes.Buffer, v rune) bool {
+	switch {
+	case t.bqBytes:
+		buf.WriteByte(byte(v))
+	case t.controlUnrepresentable(v) && !t.legacyBigQuery:
+		// A Ctrl-Z in a string cannot be written back. The legacy token
+		// view of fingerprints, which reads b'\x1a' as b and a string and
+		// normalizes the value away, still decodes it.
+		return false
+	default:
+		buf.WriteRune(v)
+	}
+	t.pos.Index += 3
+	t.pos.Column += 3
+	return true
 }
 
 // decodeDropUnknownEscape decodes the escape after a backslash in the

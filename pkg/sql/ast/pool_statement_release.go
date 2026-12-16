@@ -134,6 +134,7 @@ func releaseInsertStatement(stmt *InsertStatement, mode releaseMode) {
 	stmt.Pos = models.Location{}
 	stmt.DefaultValues = false
 	stmt.SetSyntax = false
+	stmt.EmptyColumnList = false
 	if stmt.Extras != nil {
 		releaseInsertDialectFields(stmt.Extras, mode)
 		stmt.Extras = nil
@@ -296,6 +297,7 @@ func releaseDeleteStatement(stmt *DeleteStatement, mode releaseMode) {
 	}
 	stmt.From = nil
 	stmt.TableNameQuote, stmt.AliasQuote = 0, 0
+	stmt.NoFrom = false
 	if stmt.Extras != nil {
 		releaseDMLTargetFields(stmt.Extras, mode)
 		stmt.Extras = nil
@@ -624,6 +626,7 @@ func releaseTableReference(tr *TableReference, mode releaseMode) {
 	tr.AliasQuote = 0
 	tr.Lateral = false
 	tr.Final = false
+	tr.AliasAS = false
 	tr.TableHints = nil
 	tr.WithOrdinality = false
 	tr.Stage = false
@@ -887,6 +890,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 			stmt.WhenClauses[i].Action.ColumnQuotes = nil
 			stmt.WhenClauses[i].Action.ActionType = ""
 			stmt.WhenClauses[i].Action.DefaultValues = false
+			stmt.WhenClauses[i].Action.InsertRow = false
 			releaseExpression(stmt.WhenClauses[i].Action.Where, mode)
 			stmt.WhenClauses[i].Action.Where = nil
 			releaseExpression(stmt.WhenClauses[i].Action.DeleteWhere, mode)
@@ -926,6 +930,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 	stmt.SourceAlias = ""
 	stmt.TargetAliasQuote = 0
 	stmt.SourceAliasQuote = 0
+	stmt.TargetAliasAS, stmt.SourceAliasAS = false, false
 
 	if mode == releaseAll {
 		mergeStmtPool.Put(stmt)
@@ -981,6 +986,8 @@ func releaseReplaceStatement(stmt *ReplaceStatement, mode releaseMode) {
 	}
 	stmt.Returning = stmt.Returning[:0]
 	stmt.SetSyntax = false
+	stmt.NoInto, stmt.EmptyColumnList = false, false
+	stmt.TableNameQuote = 0
 	stmt.TableName = ""
 
 	replaceStmtPool.Put(stmt)

@@ -68,10 +68,30 @@ func (l *LiteralValue) safeStringPrefix() string {
 	return l.extrasRO().Prefix
 }
 
+// safeCharset returns the literal's character-set introducer (see
+// LiteralExtras.Charset), or "" when there is none or it is not an
+// underscore followed by letters, digits and underscores.
+func (l *LiteralValue) safeCharset() string {
+	if l.extras == nil {
+		return ""
+	}
+	cs := l.extras.Charset
+	if len(cs) < 2 || cs[0] != '_' {
+		return ""
+	}
+	for i := 1; i < len(cs); i++ {
+		c := cs[i]
+		if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+			return ""
+		}
+	}
+	return cs
+}
+
 // stringSQL renders a STRING literal.
 func (l *LiteralValue) stringSQL() string {
 	text := literalText(l.Value)
-	if l.extrasRO().Prefix == "" {
+	if l.extrasRO().Prefix == "" && l.extrasRO().Pieces == nil {
 		if l.extrasRO().BackslashQuote {
 			if !stringLiteralNeedsEscape(text) {
 				return "'" + text + "'"
@@ -93,6 +113,26 @@ func (l *LiteralValue) stringSQL() string {
 // quote, the text escaped with the literal's own rules, and the closing quote.
 func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 	text := literalText(l.Value)
+	if x := l.extrasRO(); x.Pieces != nil && len(x.Pieces.Texts) > 1 && (x.Prefix == "" || isCharsetIntroducer(x.Prefix)) &&
+		strings.Join(x.Pieces.Texts, "") == text {
+		// A MySQL charset introducer (_binary 'a' 'b') applies to the
+		// whole run and is written once, before the first piece.
+		buf.WriteString(x.Prefix)
+		piece := LiteralValue{Type: l.Type}
+		piece.setFlags(l.escapeFlags())
+		for i, s := range x.Pieces.Texts {
+			if i > 0 {
+				if x.Pieces.OnLines {
+					buf.WriteByte('\n')
+				} else {
+					buf.WriteByte(' ')
+				}
+			}
+			piece.Value = s
+			piece.writeStringSQL(buf)
+		}
+		return
+	}
 	switch l.extrasRO().Prefix {
 	case "E", "e":
 		// PostgreSQL escape string: backslash sequences are decoded, so the
@@ -127,12 +167,14 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 		return
 	}
 	if raw, isBytes := bigQueryRawPrefix(l.extrasRO().Prefix); raw {
-		writeBigQueryRawString(buf, text, isBytes)
+		writeBigQueryRawString(buf, text, isBytes, isBytes && l.extrasRO().BytesFirst)
 		return
 	}
 	buf.WriteString(l.safeStringPrefix())
 	buf.WriteByte('\'')
 	switch x := l.extrasRO(); {
+	case x.BackslashQuote && !x.RawBackslash && isBigQueryBytesPrefix(x.Prefix):
+		writeBigQueryBytesLiteral(buf, text)
 	case x.BackslashQuote && !x.RawBackslash:
 		writeBigQueryStringLiteral(buf, text)
 	case x.RawBackslash:
@@ -167,6 +209,67 @@ func writeBigQueryStringLiteral(buf *bytes.Buffer, s string) {
 		default:
 			buf.WriteRune(r)
 		}
+	}
+}
+
+// isCharsetIntroducer reports whether prefix is a MySQL character-set
+// introducer such as _binary or _utf8mb4.
+func isCharsetIntroducer(prefix string) bool {
+	return len(prefix) > 1 && prefix[0] == '_'
+}
+
+// isBigQueryBytesPrefix reports whether prefix is the BigQuery bytes
+// introducer b or B (not raw).
+func isBigQueryBytesPrefix(prefix string) bool {
+	return len(prefix) == 1 && prefix[0]|0x20 == 'b'
+}
+
+// writeBigQueryBytesLiteral escapes the bytes s for a BigQuery b'..'
+// literal. Its value is bytes, not text: a byte that is not part of a valid
+// UTF-8 sequence, and every control byte, is written as \xhh so that the
+// literal reads back as the same bytes; valid UTF-8 text is written as it
+// is.
+func writeBigQueryBytesLiteral(buf *bytes.Buffer, s string) {
+	const hexDigits = "0123456789abcdef"
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch c {
+		case '\'':
+			buf.WriteString(`\'`)
+			i++
+			continue
+		case '\\':
+			buf.WriteString(`\\`)
+			i++
+			continue
+		case '\n':
+			buf.WriteString(`\n`)
+			i++
+			continue
+		case '\r':
+			buf.WriteString(`\r`)
+			i++
+			continue
+		case '\t':
+			buf.WriteString(`\t`)
+			i++
+			continue
+		}
+		if c >= utf8.RuneSelf {
+			if r, size := utf8.DecodeRuneInString(s[i:]); r != utf8.RuneError || size > 1 {
+				buf.WriteString(s[i : i+size])
+				i += size
+				continue
+			}
+		} else if c >= 0x20 && c != 0x7f {
+			buf.WriteByte(c)
+			i++
+			continue
+		}
+		buf.WriteString(`\x`)
+		buf.WriteByte(hexDigits[c>>4])
+		buf.WriteByte(hexDigits[c&0xf])
+		i++
 	}
 }
 
@@ -250,11 +353,11 @@ func bigQueryRawFits(text string, quote byte, triple bool) bool {
 }
 
 // writeBigQueryRawString writes text as a BigQuery raw string (r'..', or
-// rb'..' when isBytes), picking the first delimiter among ' " \'\'\' and """
+// rb'..' when isBytes, br'..' when bytesFirst too), picking the first delimiter among ' " \'\'\' and """
 // that holds the text unchanged. A text no raw form can hold (it ends in a
 // backslash, or has a NUL or invalid UTF-8) is written as an ordinary string
 // or bytes literal with the same value instead.
-func writeBigQueryRawString(buf *bytes.Buffer, text string, isBytes bool) {
+func writeBigQueryRawString(buf *bytes.Buffer, text string, isBytes, bytesFirst bool) {
 	if utf8.ValidString(text) {
 		for _, d := range [...]struct {
 			quote  byte
@@ -263,9 +366,13 @@ func writeBigQueryRawString(buf *bytes.Buffer, text string, isBytes bool) {
 			if !bigQueryRawFits(text, d.quote, d.triple) {
 				continue
 			}
-			buf.WriteByte('r')
-			if isBytes {
-				buf.WriteByte('b')
+			switch {
+			case bytesFirst:
+				buf.WriteString("br")
+			case isBytes:
+				buf.WriteString("rb")
+			default:
+				buf.WriteByte('r')
 			}
 			n := 1
 			if d.triple {
@@ -282,7 +389,10 @@ func writeBigQueryRawString(buf *bytes.Buffer, text string, isBytes bool) {
 		}
 	}
 	if isBytes {
-		buf.WriteByte('b')
+		buf.WriteString("b'")
+		writeBigQueryBytesLiteral(buf, text)
+		buf.WriteByte('\'')
+		return
 	}
 	buf.WriteByte('\'')
 	for _, r := range text {

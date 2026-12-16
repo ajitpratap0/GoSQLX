@@ -75,6 +75,14 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 			err = fmt.Errorf("string literal contains the control character %U, which %s cannot represent in a string literal", c, to)
 		}
 	})
+	// A typed literal (DATE '...') is written raw only for a target that
+	// reads backslashes as ordinary characters.
+	ast.Inspect(node, func(n ast.Node) bool {
+		if t, ok := n.(*ast.TypedLiteral); ok && t != nil {
+			t.RawBackslash = esc == dialect.StringEscapeNone
+		}
+		return true
+	})
 	return err
 }
 
@@ -84,9 +92,14 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 // only MySQL reads back exactly (ClickHouse keeps \Z as two characters,
 // Snowflake reads \0 followed by digits as an octal escape and \Z as Z, and
 // a tokenizer with no dialect rejects both). An E'..' literal spells them
-// \000 and raw, which PostgreSQL reads back.
+// \000 and raw, which PostgreSQL reads back, and a BigQuery bytes literal
+// b'..' as \xhh.
 func unrepresentable(lit *ast.LiteralValue, esc dialect.StringEscape, text string) (rune, bool) {
 	if lit.DialectExtras().Prefix == "E" || lit.DialectExtras().Prefix == "e" {
+		return 0, false
+	}
+	if lit.DialectExtras().Prefix == "b" && esc == dialect.StringEscapeBigQuery {
+		// A BigQuery bytes literal spells every control byte as \xhh.
 		return 0, false
 	}
 	hasNUL := strings.IndexByte(text, 0) >= 0

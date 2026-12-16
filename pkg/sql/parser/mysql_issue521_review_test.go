@@ -214,7 +214,7 @@ func TestIssue521_QuotedNameAfterParen(t *testing.T) {
 		{"sqlserver brackets", keywords.DialectSQLServer,
 			"SELECT * FROM ([a] JOIN [b] ON [a].[id] = [b].[id]) JOIN [c] ON [c].[id] = [a].[id]"},
 	}
-	const want = "SELECT * FROM a INNER JOIN b ON a.id = b.id INNER JOIN c ON c.id = a.id"
+	const want = "SELECT * FROM (a INNER JOIN b ON a.id = b.id) INNER JOIN c ON c.id = a.id"
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tree, err := gosqlx.ParseWithDialect(tt.sql, tt.dialect)
@@ -257,11 +257,11 @@ func TestIssue521_QualifierErrorHasNoBogusSnippet(t *testing.T) {
 func TestIssue521_DoubleParenFromShapes(t *testing.T) {
 	parses := []struct{ sql, want string }{
 		{"SELECT * FROM ((a JOIN b ON a.id = b.id))",
-			"SELECT * FROM a INNER JOIN b ON a.id = b.id"},
+			"SELECT * FROM ((a INNER JOIN b ON a.id = b.id))"},
 		{"SELECT * FROM ((SELECT a FROM x) t)",
 			"SELECT * FROM (SELECT a FROM x) t"},
 		{"SELECT * FROM ((SELECT a FROM x) t JOIN y ON t.a = y.a)",
-			"SELECT * FROM (SELECT a FROM x) t INNER JOIN y ON t.a = y.a"},
+			"SELECT * FROM ((SELECT a FROM x) t INNER JOIN y ON t.a = y.a)"},
 		{"SELECT * FROM ((SELECT 1) UNION (SELECT 2)) t",
 			"SELECT * FROM ((SELECT 1) UNION (SELECT 2)) t"},
 		{"SELECT * FROM ((SELECT 1 AS a) UNION ALL (SELECT 2)) AS t",
@@ -269,7 +269,7 @@ func TestIssue521_DoubleParenFromShapes(t *testing.T) {
 		{"SELECT * FROM ((SELECT 1) INTERSECT (SELECT 1)) q",
 			"SELECT * FROM ((SELECT 1) INTERSECT (SELECT 1)) q"},
 		{"SELECT * FROM ((SELECT a FROM x)) t",
-			"SELECT * FROM (SELECT a FROM x) t"},
+			"SELECT * FROM ((SELECT a FROM x)) t"},
 	}
 	for _, d := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL} {
 		for _, tc := range parses {

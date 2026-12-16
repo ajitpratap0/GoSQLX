@@ -45,6 +45,10 @@ type FormatterOptions struct {
 	// layout now comes from pkg/formatter.
 	AlignColumns bool
 	Dialect      string // SQL dialect passed to pkg/formatter (empty for the default)
+	// SourceDialect is the dialect the formatted tree was parsed in. When
+	// it is Dialect, the SQL is formatted as written; otherwise it is
+	// rewritten for Dialect.
+	SourceDialect string
 }
 
 // NewSQLFormatter creates a formatter that renders through pkg/formatter with
@@ -74,11 +78,13 @@ func NewSQLFormatter(opts FormatterOptions) *SQLFormatter {
 	// semicolons would also be emitted inside subqueries.
 	style.AddSemicolon = false
 	style.Dialect = opts.Dialect
+	style.SourceDialect = opts.SourceDialect
 	return &SQLFormatter{style: style, compact: opts.Compact}
 }
 
 // Format renders every statement of astObj, separated by "; " in compact mode
-// and ";\n\n" otherwise. No trailing semicolon is added, except after an
+// and ";\n\n" otherwise; a statement the source did not end with ";" gets
+// none (ast.AST.IsUnterminated). No trailing semicolon is added, except after an
 // Oracle PL/SQL unit, which needs it (see pkgformatter.RequiresTerminator).
 func (f *SQLFormatter) Format(astObj *ast.AST) (string, error) {
 	stmts, err := f.formatStatements(astObj)
@@ -87,6 +93,7 @@ func (f *SQLFormatter) Format(astObj *ast.AST) (string, error) {
 	}
 	layout := f.layout()
 	layout.Terminated = pkgformatter.TerminatedStatements(astObj, f.style.Dialect)
+	layout.Unterminated = astObj.UnterminatedMarks()
 	return pkgformatter.JoinWithComments(stmts, nil, nil, layout)
 }
 
@@ -113,6 +120,7 @@ func (f *SQLFormatter) FormatSource(astObj *ast.AST, source string, tokens []mod
 	layout.Starts = pkgformatter.StatementPositions(astObj)
 	layout.Verbatim = pkgformatter.VerbatimStatements(astObj)
 	layout.Terminated = pkgformatter.TerminatedStatements(astObj, f.style.Dialect)
+	layout.Unterminated = astObj.UnterminatedMarks()
 	return pkgformatter.JoinWithComments(stmts, tokens, comments, layout)
 }
 

@@ -176,6 +176,7 @@ func (p *Parser) parseAndExpression() (ast.Expression, error) {
 	// canonical upper-case keyword whatever the source spelling.
 	for p.isLogicalAnd() {
 		opPos := p.currentLocation()
+		amp := p.currentToken.Token.Type == models.TokenTypeOverlap
 		p.advance() // Consume AND
 
 		right, err := p.parseComparisonExpression()
@@ -187,6 +188,7 @@ func (p *Parser) parseAndExpression() (ast.Expression, error) {
 			Left:     left,
 			Operator: "AND",
 			Right:    right,
+			AmpAnd:   amp,
 			Pos:      opPos,
 		}
 	}
@@ -567,29 +569,25 @@ func (p *Parser) parseSnowflakeVariantPath(root ast.Expression) (*ast.VariantPat
 	vp := &ast.VariantPath{Root: root, Pos: pos}
 
 	// First segment must be a field name (identifier or string literal).
+	bare := p.currentToken.Token.Quote == 0
 	name, err := p.parseVariantFieldName()
 	if err != nil {
 		return nil, err
 	}
-	vp.Segments = append(vp.Segments, ast.VariantPathSegment{Name: name})
+	vp.Segments = append(vp.Segments, ast.VariantPathSegment{Name: name, Bare: bare})
 
 	// Subsequent segments: `.field` | `[expr]` | `:field` (rare).
 	for {
 		switch {
-		case p.isType(models.TokenTypePeriod):
+		case p.isType(models.TokenTypePeriod), p.isType(models.TokenTypeColon):
+			colon := p.isType(models.TokenTypeColon)
 			p.advance()
+			bare := p.currentToken.Token.Quote == 0
 			n, err := p.parseVariantFieldName()
 			if err != nil {
 				return nil, err
 			}
-			vp.Segments = append(vp.Segments, ast.VariantPathSegment{Name: n})
-		case p.isType(models.TokenTypeColon):
-			p.advance()
-			n, err := p.parseVariantFieldName()
-			if err != nil {
-				return nil, err
-			}
-			vp.Segments = append(vp.Segments, ast.VariantPathSegment{Name: n})
+			vp.Segments = append(vp.Segments, ast.VariantPathSegment{Name: n, Colon: colon, Bare: bare})
 		case p.isType(models.TokenTypeLBracket):
 			p.advance() // Consume [
 			idx, err := p.parseExpression()

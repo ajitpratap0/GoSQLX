@@ -70,12 +70,19 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 	case *ast.AliasedExpression:
 		copy := *v
 		copy.Expr = c.expr(v.Expr)
-		copy.Alias = c.slot(ast.QuoteNameWith(v.Alias, v.AliasQuote))
+		if v.AliasLiteral != nil {
+			// The slot keeps the literal as written; it stands for a name.
+			copy.Alias = c.slot(v.AliasLiteral.SQL())
+		} else {
+			copy.Alias = c.slot(ast.QuoteNameWith(v.Alias, v.AliasQuote))
+		}
 		copy.AliasQuote = 0
+		copy.AliasLiteral = nil
 		return c.result(&copy)
 	case *ast.CastExpression:
 		copy := *v
 		copy.Expr = c.expr(v.Expr)
+		copy.Format = c.expr(v.Format)
 		if !v.TypeAsString {
 			copy.Type = c.slot(lowerDataType(v.Type))
 		}
@@ -122,6 +129,8 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 				keep.OrderBy = c.orders(keep.OrderBy)
 				x.Keep = &keep
 			}
+			x.Having = c.expr(x.Having)
+			x.Limit = c.expr(x.Limit)
 			copy.Extras = &x
 		}
 		if v.Over != nil {
@@ -138,7 +147,11 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		return c.result(&copy)
 	case *ast.NamedArgument:
 		copy := *v
-		copy.Name = c.slot(ast.QuoteName(v.Name))
+		if v.Bare && v.Name != "" {
+			copy.Name = c.slot(v.Name)
+		} else {
+			copy.Name = c.slot(ast.QuoteName(v.Name))
+		}
 		copy.Value = c.expr(v.Value)
 		return c.result(&copy)
 	case *ast.KeywordArgument:
@@ -351,6 +364,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy := *v
 		copy.Star = c.expr(v.Star)
 		copy.Ilike = c.expr(v.Ilike)
+		copy.ExceptPattern = c.expr(v.ExceptPattern)
 		copy.Apply = c.exprs(v.Apply)
 		copy.Exclude = make([]string, len(v.Exclude))
 		for i, name := range v.Exclude {

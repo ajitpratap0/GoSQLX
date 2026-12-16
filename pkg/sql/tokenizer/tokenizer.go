@@ -339,7 +339,10 @@ type Tokenizer struct {
 	// inExec is true while the content of an executable comment is being
 	// lexed; its closing "*/" then ends the comment instead of lexing as * and
 	// /. execStart is the byte offset of the opening "/*".
-	inExec     bool
+	inExec bool
+	// bqBytes is set while the body of a BigQuery bytes literal (b'..') is
+	// read: its \x and octal escapes then name bytes, not characters.
+	bqBytes    bool
 	execStart  int
 	traceToken func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
 	Comments   []models.Comment            // Comments captured during tokenization

@@ -33,18 +33,39 @@ type StarExpression struct {
 	// Star is the wildcard itself: an *Identifier with Name "*" and an
 	// optional Table qualifier.
 	Star Expression
-	// Ilike is the Snowflake ILIKE pattern (a string literal), or nil.
+	// Ilike is the Snowflake / ClickHouse ILIKE pattern (a string literal),
+	// or nil. With Like set it is a ClickHouse LIKE pattern instead, matched
+	// case-sensitively.
 	Ilike Expression
+	Like  bool
 	// ExcludeKeyword is EXCLUDE or EXCEPT; Exclude lists the excluded columns.
 	ExcludeKeyword string
 	Exclude        []string
-	// Replace holds REPLACE (expr AS col, ...) items.
-	Replace []*AliasedExpression
+	// ExcludeStrict is the ClickHouse EXCEPT STRICT, which fails when an
+	// excluded column does not exist.
+	ExcludeStrict bool
+	// ExceptPattern is the ClickHouse EXCEPT ('regexp') pattern (a string
+	// literal): the columns whose names match are left out. nil when absent.
+	ExceptPattern Expression
+	// Replace holds REPLACE (expr AS col, ...) items; ReplaceStrict is the
+	// ClickHouse REPLACE STRICT.
+	Replace       []*AliasedExpression
+	ReplaceStrict bool
 	// Rename holds RENAME (col AS new_name, ...) items.
 	Rename []StarRename
 	// Apply holds the ClickHouse APPLY (function) transformers, in order. The
 	// wildcard may also be a COLUMNS('regexp') call.
 	Apply []Expression
+	// ApplyBare marks, bit i for Apply[i], a transformer written without
+	// parentheses (APPLY toString), which renderers write back that way;
+	// ClearSourceSpellings writes APPLY (f). Only the first 64 are marked.
+	ApplyBare uint64
+}
+
+// applyBareAt reports whether Apply[i] was written without parentheses (a
+// bare function name, marked in ApplyBare).
+func (s *StarExpression) applyBareAt(i int) bool {
+	return i < 64 && s.ApplyBare&(1<<uint(i)) != 0
 }
 
 // StarRename is one RENAME (old AS new) item of a StarExpression.
@@ -64,6 +85,9 @@ func (s StarExpression) Children() []Node {
 	}
 	if s.Ilike != nil {
 		nodes = append(nodes, s.Ilike)
+	}
+	if s.ExceptPattern != nil {
+		nodes = append(nodes, s.ExceptPattern)
 	}
 	for _, r := range s.Replace {
 		if r != nil {
@@ -99,8 +123,21 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte('*')
 	}
 	if s.Ilike != nil {
-		buf.WriteString(" ILIKE ")
+		if s.Like {
+			buf.WriteString(" LIKE ")
+		} else {
+			buf.WriteString(" ILIKE ")
+		}
 		writeExpr(buf, s.Ilike)
+	}
+	if s.ExceptPattern != nil {
+		buf.WriteString(" EXCEPT ")
+		if s.ExcludeStrict && len(s.Exclude) == 0 {
+			buf.WriteString("STRICT ")
+		}
+		buf.WriteByte('(')
+		writeExpr(buf, s.ExceptPattern)
+		buf.WriteByte(')')
 	}
 	if len(s.Exclude) > 0 {
 		kw := "EXCLUDE"
@@ -109,6 +146,9 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 		}
 		buf.WriteByte(' ')
 		buf.WriteString(kw)
+		if s.ExcludeStrict && kw == "EXCEPT" {
+			buf.WriteString(" STRICT")
+		}
 		buf.WriteString(" (")
 		for i, n := range s.Exclude {
 			if i > 0 {
@@ -119,7 +159,11 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(')')
 	}
 	if len(s.Replace) > 0 {
-		buf.WriteString(" REPLACE (")
+		buf.WriteString(" REPLACE ")
+		if s.ReplaceStrict {
+			buf.WriteString("STRICT ")
+		}
+		buf.WriteByte('(')
 		for i, r := range s.Replace {
 			if i > 0 {
 				buf.WriteString(", ")
@@ -133,7 +177,12 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 		}
 		buf.WriteByte(')')
 	}
-	for _, a := range s.Apply {
+	for i, a := range s.Apply {
+		if s.applyBareAt(i) {
+			buf.WriteString(" APPLY ")
+			writeExpr(buf, a)
+			continue
+		}
 		buf.WriteString(" APPLY (")
 		writeExpr(buf, a)
 		buf.WriteByte(')')

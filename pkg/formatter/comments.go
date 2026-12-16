@@ -73,6 +73,11 @@ type CommentLayout struct {
 	// statement when it is marked and its text does not end with one. nil or
 	// a different length than the statements disables it.
 	Terminated []bool
+	// Unterminated marks, by index of the rendered statement, the
+	// statements the source did not end with ";" although another statement
+	// follows (ast.AST.IsUnterminated). Terminator is not written after them,
+	// so the output keeps the source's statement separators.
+	Unterminated ast.StatementMarks
 	// VerbatimLines writes every Verbatim statement at its source line
 	// layout (line breaks and indentation relative to its first line), also
 	// one without comments inside it, when tokens are given. Verbatim
@@ -379,7 +384,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 				// A PL/SQL unit may already carry its own ";" (see
 				// FormatStatementChecked); a second one would add an empty
 				// statement.
-				if !layout.terminated(si-1, len(stmts)) || !strings.HasSuffix(stmt, ";") {
+				if (!layout.terminated(si-1, len(stmts)) || !strings.HasSuffix(stmt, ";")) && !layout.unterminated(si-1, len(stmts)) {
 					chunk.WriteString(layout.Terminator)
 				}
 			} else if i == len(items)-1 && layout.terminated(si-1, len(stmts)) && !strings.HasSuffix(stmt, ";") {
@@ -444,6 +449,11 @@ func lastComment(c []string) string {
 	return c[len(c)-1]
 }
 
+// unterminated reports whether layout.Unterminated marks statement i of n.
+func (layout CommentLayout) unterminated(i, n int) bool {
+	return i < n && layout.Unterminated.Has(i)
+}
+
 // terminated reports whether layout.Terminated marks statement i of n.
 func (layout CommentLayout) terminated(i, n int) bool {
 	return len(layout.Terminated) == n && i >= 0 && i < n && layout.Terminated[i]
@@ -454,7 +464,7 @@ func joinPlain(stmts []string, layout CommentLayout) string {
 	var sb strings.Builder
 	for i, s := range stmts {
 		if i > 0 {
-			if !isBatchText(stmts[i-1], layout.Dialect) &&
+			if !isBatchText(stmts[i-1], layout.Dialect) && !layout.unterminated(i-1, len(stmts)) &&
 				(!layout.terminated(i-1, len(stmts)) || !strings.HasSuffix(stmts[i-1], ";")) {
 				sb.WriteString(layout.Terminator)
 			}

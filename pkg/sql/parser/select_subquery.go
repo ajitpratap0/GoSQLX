@@ -107,7 +107,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		if err != nil {
 			return tableRef, err
 		}
-		tableRef = ast.TableReference{Lateral: isLateral, Modifiers: &ast.TableModifiers{Values: values}}
+		tableRef = ast.TableReference{Lateral: isLateral, Modifiers: &ast.TableModifiers{Values: values, ValuesBare: true}}
 	} else if p.isClickHouseKeywordTableFunction() {
 		// ClickHouse table function named by a keyword token: url(...),
 		// merge(...), values(...), null(...).
@@ -166,13 +166,15 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	// Don't consume PIVOT/UNPIVOT as a table alias — they are contextual
 	// keywords in SQL Server/Oracle and must reach the pivot-clause parser below.
 	if (p.isTableAliasToken() || p.isType(models.TokenTypeAs)) && !p.isMariaDBClauseStart() && !p.isPivotKeyword() && !p.isUnpivotKeyword() && !p.isQualifyKeyword() && !p.isMinusSetOp() && !p.isSnowflakeTimeTravelStart() && !p.isSampleKeyword() && !p.isMatchRecognizeKeyword() && !p.isWindowClauseKeyword() && !p.isSettingsKeyword() && !p.isDMLReturningKeyword() && !p.isSelectExtClauseStart() && !p.isTableModifierAfterAliasStart() && !p.isTSQLStatementStart() {
-		if p.isType(models.TokenTypeAs) {
+		as := p.isType(models.TokenTypeAs)
+		if as {
 			p.advance() // Consume AS
 			if !p.isTableAliasToken() || p.isReservedTopName() {
 				return tableRef, p.expectedError("alias after AS")
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
+			tableRef.AliasAS = as && p.aliasKeepsAS()
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -200,6 +202,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		if err != nil {
 			return tableRef, err
 		}
+		sysTime.AfterAlias = true
 		tableRef.ForSystemTime = sysTime
 	}
 
@@ -363,13 +366,15 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 	// Don't consume PIVOT/UNPIVOT as a table alias — they are contextual
 	// keywords in SQL Server/Oracle and must reach the pivot-clause parser below.
 	if (p.isTableAliasToken() || p.isType(models.TokenTypeAs)) && !p.isMariaDBClauseStart() && !p.isPivotKeyword() && !p.isUnpivotKeyword() && !p.isQualifyKeyword() && !p.isMinusSetOp() && !p.isSnowflakeTimeTravelStart() && !p.isSampleKeyword() && !p.isMatchRecognizeKeyword() && !p.isWindowClauseKeyword() && !p.isSettingsKeyword() && !p.isDMLReturningKeyword() && !p.isSelectExtClauseStart() && !p.isTableModifierAfterAliasStart() && !p.isTSQLStatementStart() {
-		if p.isType(models.TokenTypeAs) {
+		as := p.isType(models.TokenTypeAs)
+		if as {
 			p.advance()
 			if !p.isTableAliasToken() || p.isReservedTopName() {
 				return ref, p.expectedError("alias after AS")
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
+			ref.AliasAS = as && p.aliasKeepsAS()
 			ref.Alias = p.currentToken.Token.Value
 			ref.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -397,6 +402,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		if err != nil {
 			return ref, err
 		}
+		sysTime.AfterAlias = true
 		ref.ForSystemTime = sysTime
 	}
 

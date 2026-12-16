@@ -21,6 +21,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -50,7 +51,80 @@ func (p *Parser) isMariaDBClauseStartAt() bool {
 		next := p.peekToken()
 		return strings.EqualFold(next.Token.Value, "WITH")
 	}
+	if equalsUpper(val, "MODEL") {
+		return p.isModelClauseStart()
+	}
 	return false
+}
+
+// isModelClauseStart reports whether the current MODEL word starts an Oracle
+// MODEL clause rather than naming a table or column alias: the word after it
+// is one that only the clause takes there.
+func (p *Parser) isModelClauseStart() bool {
+	if p.dialectTyped != dialect.Oracle || !p.isUnquotedWord("MODEL") {
+		return false
+	}
+	switch strings.ToUpper(p.peekToken().Token.Value) {
+	case "DIMENSION", "PARTITION", "RETURN", "IGNORE", "KEEP", "UNIQUE", "REFERENCE", "MAIN":
+		return p.peekToken().Token.Quote == 0
+	}
+	return false
+}
+
+// parseModelClause parses an Oracle MODEL clause, kept as written (see
+// ast.ModelClause). The current token is MODEL. The clause runs to the first
+// token outside parentheses that ends the query block: ORDER BY, FETCH,
+// OFFSET, a set operator, FOR UPDATE, WINDOW, ')', ';' or the end.
+func (p *Parser) parseModelClause() (*ast.ModelClause, error) {
+	pos := p.currentLocation()
+	p.advance() // MODEL
+	start := p.currentPos
+	depth := 0
+	i := start
+scan:
+	for ; i < len(p.tokens); i++ {
+		t := p.tokens[i].Token
+		switch t.Type {
+		case models.TokenTypeLParen, models.TokenTypeLBracket:
+			depth++
+			continue
+		case models.TokenTypeRParen, models.TokenTypeRBracket:
+			if depth == 0 {
+				break scan
+			}
+			depth--
+			continue
+		case models.TokenTypeSemicolon, models.TokenTypeEOF:
+			break scan
+		}
+		if depth > 0 || t.Quote != 0 {
+			continue
+		}
+		switch strings.ToUpper(t.Value) {
+		case "ORDER":
+			// ORDER BY / ORDER SIBLINGS BY; the rule options AUTOMATIC ORDER
+			// and SEQUENTIAL ORDER are part of the clause.
+			if w := strings.ToUpper(p.tokenAt(i - p.currentPos + 1).Token.Value); w == "BY" || w == "SIBLINGS" {
+				break scan
+			}
+		case "FOR":
+			if strings.EqualFold(p.tokenAt(i-p.currentPos+1).Token.Value, "UPDATE") {
+				break scan
+			}
+		case "FETCH", "OFFSET", "UNION", "INTERSECT", "MINUS", "EXCEPT", "WINDOW":
+			break scan
+		}
+	}
+	if depth != 0 {
+		p.seek(i)
+		return nil, p.expectedError(")")
+	}
+	if i == start {
+		return nil, p.expectedError("MODEL clause")
+	}
+	text := p.renderTokenRange(start, i)
+	p.seek(i)
+	return &ast.ModelClause{Text: text, Pos: pos}, nil
 }
 
 // sequenceTableOptionSpecs are the table options MariaDB accepts after the
@@ -200,10 +274,29 @@ func (p *Parser) parseAlterSequenceStatement() (*ast.AlterSequenceStatement, err
 
 // skipSequenceEquals consumes the optional "=" of a sequence option written
 // as NAME = value.
-func (p *Parser) skipSequenceEquals() {
+func (p *Parser) skipSequenceEquals() bool {
 	if p.isType(models.TokenTypeEq) {
 		p.advance()
+		return true
 	}
+	return false
+}
+
+// sequenceValueForm consumes the word (WITH, BY) or "=" before a sequence
+// option value, if any, and returns which was written (ast.SeqFormWord,
+// SeqFormEquals or SeqFormBare). word is "" for options without a word.
+func (p *Parser) sequenceValueForm(word string) uint16 {
+	if word != "" && strings.EqualFold(p.currentToken.Token.Value, word) {
+		p.advance()
+		return ast.SeqFormWord
+	}
+	if p.skipSequenceEquals() {
+		return ast.SeqFormEquals
+	}
+	if word == "" {
+		return ast.SeqFormWord
+	}
+	return ast.SeqFormBare
 }
 
 // parseSequenceOptions parses sequence option keywords into opts until no
@@ -226,11 +319,7 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 			opts.DataType = typ
 		case "START":
 			p.advance()
-			if strings.EqualFold(p.currentToken.Token.Value, "WITH") {
-				p.advance()
-			} else {
-				p.skipSequenceEquals()
-			}
+			opts.SetForm(ast.SeqStart, p.sequenceValueForm("WITH"))
 			lit, err := p.parseNumericLit()
 			if err != nil {
 				return err
@@ -238,11 +327,7 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 			opts.StartWith = lit
 		case "INCREMENT":
 			p.advance()
-			if strings.EqualFold(p.currentToken.Token.Value, "BY") {
-				p.advance()
-			} else {
-				p.skipSequenceEquals()
-			}
+			opts.SetForm(ast.SeqIncrement, p.sequenceValueForm("BY"))
 			lit, err := p.parseNumericLit()
 			if err != nil {
 				return err
@@ -250,7 +335,7 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 			opts.IncrementBy = lit
 		case "MINVALUE":
 			p.advance()
-			p.skipSequenceEquals()
+			opts.SetForm(ast.SeqMinValue, p.sequenceValueForm(""))
 			lit, err := p.parseNumericLit()
 			if err != nil {
 				return err
@@ -258,7 +343,7 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 			opts.MinValue, opts.NoMinValue = lit, false
 		case "MAXVALUE":
 			p.advance()
-			p.skipSequenceEquals()
+			opts.SetForm(ast.SeqMaxValue, p.sequenceValueForm(""))
 			lit, err := p.parseNumericLit()
 			if err != nil {
 				return err
@@ -295,7 +380,7 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 			opts.CycleMode = ast.NoCycleBehavior
 		case "CACHE":
 			p.advance()
-			p.skipSequenceEquals()
+			opts.SetForm(ast.SeqCache, p.sequenceValueForm(""))
 			lit, err := p.parseNumericLit()
 			if err != nil {
 				return err
@@ -312,9 +397,12 @@ func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 				p.advance()
 			case p.isType(models.TokenTypeEq):
 				p.advance()
+				opts.SetForm(ast.SeqRestart, ast.SeqFormEquals)
 			case !p.isSignedNumberStart():
 				opts.Restart = true
 				continue
+			default:
+				opts.SetForm(ast.SeqRestart, ast.SeqFormBare)
 			}
 			lit, err := p.parseNumericLit()
 			if err != nil {
@@ -406,6 +494,10 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 	clause := &ast.ForSystemTimeClause{}
 	clause.Pos = sysTimePos
 	word := strings.ToUpper(p.currentToken.Token.Value)
+	if word != "AS" && p.dialectTyped == dialect.BigQuery {
+		// BigQuery time travel has FOR SYSTEM_TIME AS OF only.
+		return nil, p.expectedError("AS OF after FOR SYSTEM_TIME")
+	}
 
 	switch word {
 	case "AS":

@@ -92,6 +92,10 @@ type CreateTriggerStatement struct {
 	Exec *TriggerExecBody
 	// Body holds the trigger body statements (see the type comment).
 	Body []Statement
+	// BodyUnterminated marks, for the SQL Server table-first form (AS
+	// stmt ...), the Body statements that no ';' follows in the source,
+	// as BlockStatement.Unterminated does; SQL() writes none after them.
+	BodyUnterminated StatementMarks
 	// BodyBlock reports that Body is written as BEGIN stmt; ... END
 	// (SQLite).
 	BodyBlock bool
@@ -285,7 +289,7 @@ func (c *CreateTriggerStatement) writeBody(sb *strings.Builder, r DDLStyle) {
 			sb.WriteString(text)
 			// Between statements only: a ";" after the last one would be
 			// an empty statement after the formatter's terminator.
-			if i < len(c.Body)-1 {
+			if i < len(c.Body)-1 && !c.BodyUnterminated.Has(i) {
 				if j := strings.LastIndexByte(text, '\n'); strings.Contains(text[j+1:], "--") {
 					sb.WriteByte('\n')
 				}

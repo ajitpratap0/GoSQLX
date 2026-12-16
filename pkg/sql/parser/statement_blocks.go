@@ -29,8 +29,23 @@ import "github.com/ajitpratap0/GoSQLX/pkg/models"
 // sections still waiting for their BEGIN.
 type blockScan struct {
 	tsql, oracle bool
-	depth        int
-	declMask     uint64
+	// topDeclare is MariaDB: a DECLARE that starts a top-level statement
+	// opens the declaration section of an sql_mode=ORACLE anonymous block
+	// (DECLARE ... BEGIN ... END). Inside a block DECLARE stays a local
+	// declaration.
+	topDeclare bool
+	// topCompound is MariaDB and BigQuery: IF, WHILE, LOOP, REPEAT, FOR
+	// and CASE at the start of a top-level statement open a compound
+	// statement, as they do inside a block. topLabels is BigQuery: a label
+	// (lbl: LOOP) may also start a top-level statement; lblCand is set
+	// while the last token was the first word of a top-level statement.
+	topCompound, topLabels, lblCand bool
+	// baseOracle is the dialect's own PL/SQL rule set. oracle is also
+	// switched on for one MariaDB sql_mode=ORACLE routine or package
+	// (CREATE FUNCTION f RETURN INT AS ...) and back off at its end.
+	baseOracle bool
+	depth      int
+	declMask   uint64
 	// stmtStart is true while the next word begins a statement (after ';',
 	// BEGIN, THEN, ELSE, LOOP, a label, ...). IF / WHILE / FOR / REPEAT only
 	// open a block there, which keeps "DROP TABLE IF EXISTS" and IF() out.
@@ -53,7 +68,9 @@ type blockScan struct {
 }
 
 func (p *Parser) newBlockScan() blockScan {
-	return blockScan{tsql: p.IsSQLServer(), oracle: p.IsOracle(), stmtStart: true}
+	oracle := p.IsOracle()
+	return blockScan{tsql: p.IsSQLServer(), oracle: oracle, baseOracle: oracle, topDeclare: p.isMariaDB(),
+		topCompound: p.isMariaDB() || p.IsBigQuery(), topLabels: p.IsBigQuery(), stmtStart: true}
 }
 
 func (s *blockScan) push(decl bool) {
@@ -100,26 +117,38 @@ func (s *blockScan) semicolon() {
 		s.createN = 0
 		s.trigHdr = false
 		s.typeBodyHdr = false
+		s.oracle = s.baseOracle
 	}
+}
+
+// opensTop reports whether a compound statement word (IF, LOOP, ...) for
+// which was says whether it begins a statement opens a block: inside a
+// block, or at the start of a top-level statement in MariaDB and BigQuery.
+func (s *blockScan) opensTop(was bool) bool {
+	return was && (s.depth > 0 || s.topCompound) && !s.tsql
 }
 
 // token processes the token at index i and returns the index of the last
 // token it consumed (i, or i+1 when END took its trailing keyword).
 func (s *blockScan) token(p *Parser, i int) int {
 	tok := &p.tokens[i]
+	lbl := s.lblCand
+	s.lblCand = false
 	switch tok.Token.Type {
 	case models.TokenTypeSemicolon:
 		s.semicolon()
 		return i
 	case models.TokenTypeColon:
-		// A label (lbl: LOOP) starts a statement inside a block.
-		if s.depth > 0 {
+		// A label (lbl: LOOP) starts a statement inside a block, and in
+		// BigQuery also at the top level.
+		if s.depth > 0 || s.topLabels && lbl {
 			s.stmtStart = true
 		}
 		return i
 	case models.TokenTypeShiftRight:
-		// The closing >> of a <<label>>.
-		if s.depth > 0 {
+		// The closing >> of a <<label>>; in Oracle a label may also come
+		// before a top-level block (<<outer>> DECLARE ...).
+		if s.depth > 0 || s.oracle {
 			s.stmtStart = true
 		}
 		return i
@@ -136,6 +165,7 @@ func (s *blockScan) token(p *Parser, i int) int {
 	}
 	was := s.stmtStart
 	s.stmtStart = false
+	s.lblCand = was && s.depth == 0
 	if s.createN > 0 && w != "CREATE" {
 		s.createN++
 		if s.createN > 6 {
@@ -156,6 +186,19 @@ func (s *blockScan) token(p *Parser, i int) int {
 		}
 		s.push(false)
 		s.stmtStart = true
+		// BEGIN [NOT] ATOMIC: the block's first statement follows ATOMIC.
+		// T-SQL (BEGIN ATOMIC WITH (...)) and PL/SQL keep their own
+		// boundaries.
+		if s.tsql || s.oracle {
+			return i
+		}
+		j := i + 1
+		if p.utilityWord(j) == "NOT" {
+			j++
+		}
+		if p.utilityWord(j) == "ATOMIC" {
+			return j
+		}
 	case "END":
 		s.pop()
 		switch p.utilityWord(i + 1) {
@@ -167,25 +210,25 @@ func (s *blockScan) token(p *Parser, i int) int {
 			}
 		}
 	case "CASE":
-		if s.depth > 0 {
+		if s.depth > 0 || s.opensTop(was) {
 			s.push(false)
 		}
 	case "IF":
-		if was && s.depth > 0 && !s.tsql {
+		if s.opensTop(was) {
 			s.push(false)
 		}
 	case "WHILE", "FOR":
-		if was && s.depth > 0 && !s.tsql {
+		if s.opensTop(was) {
 			s.push(false)
 			s.loopHeader = true
 		}
 	case "REPEAT":
-		if was && s.depth > 0 && !s.tsql {
+		if s.opensTop(was) {
 			s.push(false)
 			s.stmtStart = true
 		}
 	case "LOOP":
-		if s.depth > 0 && !s.tsql {
+		if (s.depth > 0 || s.opensTop(was)) && !s.tsql {
 			if s.loopHeader {
 				s.loopHeader = false
 			} else {
@@ -204,7 +247,7 @@ func (s *blockScan) token(p *Parser, i int) int {
 			s.closed = false
 		}
 	case "DECLARE":
-		if s.oracle && (was || s.trigHdr) {
+		if (s.oracle || s.topDeclare) && s.trigHdr || s.oracle && was || s.topDeclare && was && s.depth == 0 {
 			s.routineHdr = false
 			s.createN = 0
 			s.trigHdr = false
@@ -212,11 +255,11 @@ func (s *blockScan) token(p *Parser, i int) int {
 			s.stmtStart = true
 		}
 	case "CREATE":
-		if s.oracle && was && s.depth == 0 {
+		if (s.oracle || s.topDeclare) && was && s.depth == 0 {
 			s.createN = 1
 		}
 	case "TRIGGER":
-		if s.oracle && s.createN > 0 {
+		if (s.oracle || s.topDeclare) && s.createN > 0 {
 			s.trigHdr = true
 		}
 		s.createN = 0
@@ -240,6 +283,19 @@ func (s *blockScan) token(p *Parser, i int) int {
 			s.typeBodyHdr = true
 		}
 	case "PROCEDURE", "FUNCTION", "PACKAGE":
+		if !s.oracle && s.topDeclare && s.createN > 0 && s.depth == 0 {
+			// MariaDB: an sql_mode=ORACLE routine or package takes the
+			// PL/SQL rules below; a default-mode package (CREATE PACKAGE
+			// p FUNCTION f() ...; END) is one block up to its END.
+			switch p.mariaDBRoutineForm(i) {
+			case mariaDBRoutineOracle:
+				s.oracle = true
+			case mariaDBPackage:
+				s.createN = 0
+				s.push(false)
+				return i
+			}
+		}
 		if s.oracle {
 			switch {
 			case s.createN > 0:
@@ -381,4 +437,64 @@ func (p *Parser) timingPointHeader(i int) bool {
 		return p.utilityWord(j+1) == "ROW"
 	}
 	return false
+}
+
+// mariaDBRoutineKind classifies a MariaDB CREATE FUNCTION / PROCEDURE /
+// PACKAGE header (see mariaDBRoutineForm).
+type mariaDBRoutineKind uint8
+
+const (
+	// mariaDBRoutineDefault: a default-mode routine (RETURNS type, a body
+	// statement or BEGIN ... END after the parameters).
+	mariaDBRoutineDefault mariaDBRoutineKind = iota
+	// mariaDBRoutineOracle: an sql_mode=ORACLE routine or package: FUNCTION
+	// f [(...)] RETURN type ... {AS | IS}, PROCEDURE p [(...)] {AS | IS},
+	// PACKAGE [BODY] name {AS | IS}.
+	mariaDBRoutineOracle
+	// mariaDBPackage: a default-mode package, PACKAGE [BODY] name followed
+	// by its routines and END.
+	mariaDBPackage
+)
+
+// mariaDBRoutineForm classifies the MariaDB routine header whose FUNCTION,
+// PROCEDURE or PACKAGE word is at token index i. The two modes do not
+// overlap: in default mode a function has RETURNS and a procedure's body
+// follows its parameters directly, so RETURN, AS or IS there is the
+// sql_mode=ORACLE form. It mirrors mariaDBRoutineForm in
+// pkg/gosqlx/splitter_proc.go.
+func (p *Parser) mariaDBRoutineForm(i int) mariaDBRoutineKind {
+	if w := p.utilityWord(i - 1); w == "EDITIONABLE" || w == "NONEDITIONABLE" {
+		// Oracle edition-based redefinition, which MariaDB does not have.
+		return mariaDBRoutineDefault
+	}
+	pkg := p.utilityWord(i) == "PACKAGE"
+	j := i + 1
+	if pkg && p.utilityWord(j) == "BODY" {
+		j++
+	}
+	if p.utilityWord(j) == "IF" && p.utilityWord(j+1) == "NOT" && p.utilityWord(j+2) == "EXISTS" {
+		j += 3
+	}
+	e := p.nameEnd(j)
+	if e == j {
+		return mariaDBRoutineDefault
+	}
+	j = e
+	if !pkg {
+		if g := p.groupEnd(j); g > 0 {
+			j = g
+		}
+	}
+	switch p.utilityWord(j) {
+	case "AS", "IS":
+		return mariaDBRoutineOracle
+	case "RETURN":
+		if !pkg {
+			return mariaDBRoutineOracle
+		}
+	}
+	if pkg {
+		return mariaDBPackage
+	}
+	return mariaDBRoutineDefault
 }

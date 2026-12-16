@@ -1,0 +1,6 @@
+- MariaDB: `BEGIN NOT ATOMIC IF ... END IF; END` no longer breaks at the inner `END IF`; the parser and `SplitStatements` agree on where it ends.
+- Oracle: a column without a type cannot be `PERSISTED` or `STORED`; `CREATE TABLE t (b AS (a * 2) PERSISTED)` is rejected under `oracle`, and transpiling the SQL Server form to Oracle is refused instead of emitting it.
+- SQL Server and MariaDB: a column named `period` in `CREATE TABLE` (`CREATE TABLE t (a int, period int)`) parses again; only `PERIOD FOR` starts a period definition. v1.18.2 accepted it in SQL Server, and both engines accept it.
+- BigQuery strings: `'\377'` and other octal escapes up to `\377` now read as the character U+00hh, and `'\000'` as one NUL character, as BigQuery reads them. `'\xe9'` parses too. Before, `'\377'` kept the backslash and `'\000'` read as NUL followed by `00`.
+- BigQuery: a quote in a string kept inside a procedural statement is written back as `\'`. It used to be written `''`, which BigQuery does not read as a quote.
+- MariaDB and BigQuery: `BEGIN` followed on the next line by a single statement with no `END` (a transaction start the previous lines did not close) parses again as `BEGIN` and that statement, as it did in v1.18.2; only an unclosed block that is not a transaction start is reported as one.

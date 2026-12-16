@@ -53,26 +53,31 @@ func writeTSQLBlock(sb *strings.Builder, s ast.Statement, opts ast.FormatOptions
 	switch b := s.(type) {
 	case *ast.BlockStatement:
 		sb.WriteString("BEGIN")
-		writeTSQLBlockBody(sb, b.Body, opts, depth+1)
+		writeTSQLBlockBody(sb, b.Body, &b.Unterminated, opts, depth+1)
 		writeTSQLBlockLine(sb, opts, depth, "END")
 	case *ast.TryCatchStatement:
 		sb.WriteString("BEGIN TRY")
-		writeTSQLBlockBody(sb, b.Try, opts, depth+1)
+		writeTSQLBlockBody(sb, b.Try, &b.TryUnterminated, opts, depth+1)
 		writeTSQLBlockLine(sb, opts, depth, "END TRY")
 		writeTSQLBlockLine(sb, opts, depth, "BEGIN CATCH")
-		writeTSQLBlockBody(sb, b.Catch, opts, depth+1)
+		writeTSQLBlockBody(sb, b.Catch, &b.CatchUnterminated, opts, depth+1)
 		writeTSQLBlockLine(sb, opts, depth, "END CATCH")
 	}
 }
 
 // writeTSQLBlockBody writes the statements of a block body, one per line at
-// depth, each followed by the terminator SQL() writes after it.
-func writeTSQLBlockBody(sb *strings.Builder, body []ast.Statement, opts ast.FormatOptions, depth int) {
-	for _, stmt := range body {
+// depth, each followed by the terminator SQL() writes after it. open marks
+// the statements the source did not end with ';': SQL() leaves their ';'
+// out, and so does the layout.
+func writeTSQLBlockBody(sb *strings.Builder, body []ast.Statement, open *ast.StatementMarks, opts ast.FormatOptions, depth int) {
+	for i, stmt := range body {
+		isOpen := open.Has(i)
 		if isTSQLBlock(stmt) {
 			writeTSQLBlockLine(sb, opts, depth, "")
 			writeTSQLBlock(sb, stmt, opts, depth)
-			sb.WriteByte(';')
+			if !isOpen {
+				sb.WriteByte(';')
+			}
 			continue
 		}
 		text, term := ast.TSQLNested(stmt)
@@ -80,7 +85,9 @@ func writeTSQLBlockBody(sb *strings.Builder, body []ast.Statement, opts ast.Form
 			continue
 		}
 		writeTSQLBlockLine(sb, opts, depth, text)
-		sb.WriteString(term)
+		if !isOpen {
+			sb.WriteString(term)
+		}
 	}
 }
 

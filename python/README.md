@@ -140,7 +140,9 @@ pygosqlx.parse("SELECT 1", dialect="postgres")  # use "postgresql"
 `lint()` runs the same rule set as the `gosqlx lint` CLI command (L001-L010:
 whitespace, indentation, line length, column alignment, keyword case, comma
 placement, aliasing). SQL that does not parse is still linted by the text and
-token rules.
+token rules, and `parse_error` is set. `result.passed` is the CLI's exit code as
+a boolean: false for a parse error or an error-severity violation; warnings and
+info do not fail.
 
 ```python
 result = pygosqlx.lint("select id from users  ", max_line_length=100)
@@ -150,6 +152,9 @@ for v in result.violations:
 # L007 warning 1 1 Keyword 'select' should be uppercase: 'SELECT'
 # ...
 print(result.is_clean, result.violation_count)
+# False 4
+print(result.passed, result.warning_count, result.info_count)
+# True 3 1
 ```
 
 ### Security scanning
@@ -231,7 +236,7 @@ except GoSQLXError as e:
 | `extract_metadata(sql, *, dialect=None)` | `Metadata` | Extract tables, columns, functions, and qualified names |
 | `lint(sql, *, dialect=None, max_line_length=None)` | `LintResult` | Lint with the `gosqlx lint` rule set (L001-L010); `max_line_length` defaults to 100 |
 | `security_scan(sql)` | `SecurityScanResult` | Scan for SQL injection patterns |
-| `transpile(sql, from_dialect, to_dialect)` | `str` | Convert SQL between dialects; raises `TranspileError` on failure |
+| `transpile(sql, from_dialect, to_dialect)` | `str` | Convert SQL between dialects (`""` for input with no statements); raises `TranspileError` on failure |
 | `dialects()` | `list[str]` | Names accepted by every `dialect` argument |
 | `version()` | `str` | Get the GoSQLX library version |
 
@@ -246,7 +251,7 @@ raises `UnsupportedDialectError`.
 | `ValidationResult` | `valid: bool`, `error: str?`, `error_line: int?`, `error_column: int?` |
 | `Metadata` | `tables`, `columns`, `functions`, `tables_qualified`, `columns_qualified` |
 | `QualifiedName` | `name: str`, `schema: str`, `table: str` |
-| `LintResult` | `violations: list[LintViolation]`; properties `violation_count`, `is_clean` |
+| `LintResult` | `violations: list[LintViolation]`, `parse_error: str`, `verdict: Optional[bool]` (the library's `passed`); properties `violation_count`, `is_clean`, `error_count`, `warning_count`, `info_count`, `passed` (the `gosqlx lint` exit code: false for a parse error or an error-severity violation) |
 | `LintViolation` | `rule`, `rule_name`, `severity`, `message`, `line`, `column`, `suggestion`, `can_auto_fix` |
 | `SecurityScanResult` | `findings: list[SecurityFinding]`, `total_count`, `critical_count`, `high_count`, `medium_count`, `low_count`; properties `is_clean`, `has_critical`, `has_high` |
 | `SecurityFinding` | `severity`, `pattern`, `description`, `risk`, `line: int?`, `column: int?`, `sql`, `suggestion` |

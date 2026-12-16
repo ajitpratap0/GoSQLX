@@ -1,0 +1,3 @@
+go test fuzz v1
+string("0)0:A0000")
+byte('\x02')

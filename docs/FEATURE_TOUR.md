@@ -302,6 +302,50 @@ v2: 67 2
 64 1
 ```
 
+Queries that reach the database through different drivers often differ only in their parameter style (`$1`, `?`, `:id`, `%(id)s`) or in the sign of a number. `fingerprint.ModeFolded` is an opt-in mode that groups them: every bind-parameter style becomes `?`, and a sign written directly before a number is dropped, so `score > -5` and `score > 10` match. A minus on a column (`-a`) and binary subtraction (`a - 1` against `a + 1`) stay distinct, also when the column has a keyword's name (`SELECT offset - 1`). Names that are declared or assigned, such as `DECLARE @a INT`, `SET @a = 1` and the argument names and output arguments in `EXEC p @a = 1, @b = @r OUTPUT`, keep their spelling; only values fold. A variable that is read, including a declared one (`WHERE b = @x`) and a table variable (`FROM @t`), folds like a parameter, since SQL cannot tell the two apart. Its fingerprints carry a `v3:` prefix, so they never collide with stored `v2:` values; the default mode does not fold (its only change in this release is three normal-form round-trip fixes listed in the changelog). Pass a dialect to fold that dialect's spellings: for example, with `snowflake` the stage reference `@my_stage` and the staged-file column `$1` are not parameters and stay as written, and with `postgresql` or `redshift` `@a` is the absolute value of column `a` and stays as written. `gosqlx.Normalize` and `gosqlx.Fingerprint` accept `gosqlx.WithFingerprintFolding()` for the same mode.
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
+)
+
+func main() {
+	opts := fingerprint.Options{Mode: fingerprint.ModeFolded}
+	var fps []string
+	for _, q := range []string{
+		"SELECT * FROM users WHERE id = $1 AND score > -5",
+		"SELECT * FROM users WHERE id = %(id)s AND score > 10",
+		"SELECT * FROM users WHERE id = :id AND score > +2.5",
+	} {
+		normalized, err := fingerprint.NormalizeWithOptions(q, opts)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fp, err := fingerprint.FingerprintWithOptions(q, opts)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(normalized)
+		fps = append(fps, fp)
+	}
+	fmt.Println(fps[0] == fps[1] && fps[1] == fps[2], fps[0][:3], fingerprint.VersionOf(fps[0]))
+}
+```
+
+Output:
+
+```text
+SELECT * FROM users WHERE id = ? AND score > ?
+SELECT * FROM users WHERE id = ? AND score > ?
+SELECT * FROM users WHERE id = ? AND score > ?
+true v3: 3
+```
+
 ### Transpilation
 
 `gosqlx.Transpile` parses SQL in one dialect and writes it for another. Strings and quoted identifiers use the target's escape rules and delimiters, and operators are mapped by meaning: `^` is exponentiation in PostgreSQL but bitwise XOR in MySQL, MariaDB and SQL Server, and PostgreSQL `@` and `|/` become `ABS()` and `SQRT()`. The same engine runs behind `gosqlx transpile` in the [CLI](CLI_GUIDE.md#gosqlx-transpile---convert-sql-between-dialects). SQL that both dialects accept but evaluate differently, such as default NULL ordering, date arithmetic and integer division, is rewritten where the tree proves its meaning (see [Semantic rewrites](CLI_GUIDE.md#semantic-rewrites)); the rest is copied unchanged (see [Semantic differences transpile does not translate](CLI_GUIDE.md#semantic-differences-transpile-does-not-translate)).

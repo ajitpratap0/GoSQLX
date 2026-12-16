@@ -875,11 +875,13 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 // repeated normalized IN-list elements and VALUES rows. Type modifiers,
 // string aliases and predicate constants such as IS TRUE are preserved.
 // Keyword name parts adjacent to a dot retain their case, including ASC.
-// Existing parameter placeholders ($1, ?, :name) are preserved.
+// Existing parameter placeholders ($1, ?, :name) are preserved unless
+// WithFingerprintFolding is passed.
 //
 // Pass WithDialect to tokenize with a dialect's quoting and escape rules
 // (MySQL backticks and double-quoted strings, SQL Server brackets, Snowflake
-// backslash escapes). Other options are ignored.
+// backslash escapes), and WithFingerprintFolding to fold bind parameters and
+// signed numbers. Other options are ignored.
 //
 // Normalize reports tokenization errors and empty input, but does not validate
 // SQL syntax. Call Validate first when syntax validation is required. For the
@@ -891,23 +893,28 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 //	norm, err := gosqlx.Normalize("SELECT * FROM users WHERE id = 42")
 //	// norm == "SELECT * FROM users WHERE id = ?"
 func Normalize(sql string, opts ...Option) (string, error) {
-	d := fingerprintDialect(opts)
-	if d == "" {
+	fo := fingerprintOptions(opts)
+	if fo == (fingerprint.Options{}) {
 		return fingerprint.Normalize(sql)
 	}
-	return fingerprint.NormalizeWithOptions(sql, fingerprint.Options{Dialect: d})
+	return fingerprint.NormalizeWithOptions(sql, fo)
 }
 
-// fingerprintDialect extracts the dialect that WithDialect selected. Other
-// options do not affect normalization.
-func fingerprintDialect(opts []Option) keywords.SQLDialect {
+// fingerprintOptions extracts the dialect that WithDialect selected and the
+// mode that WithFingerprintFolding selected. Other options do not affect
+// normalization.
+func fingerprintOptions(opts []Option) fingerprint.Options {
 	var o parseOptions
 	for _, apply := range opts {
 		if apply != nil {
 			apply(&o)
 		}
 	}
-	return keywords.SQLDialect(o.dialect)
+	fo := fingerprint.Options{Dialect: keywords.SQLDialect(o.dialect)}
+	if o.fold {
+		fo.Mode = fingerprint.ModeFolded
+	}
+	return fo
 }
 
 // Fingerprint returns "v2:" followed by the 64-character lowercase SHA-256 hex
@@ -927,13 +934,15 @@ func fingerprintDialect(opts []Option) keywords.SQLDialect {
 //	fp2, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 999")
 //	// fp1 == fp2
 //
-// Pass WithDialect to select the dialect, as for Normalize.
+// Pass WithDialect to select the dialect, as for Normalize. With
+// WithFingerprintFolding the result is a "v3:" fingerprint of the folded
+// normal form (fingerprint.ModeFolded).
 func Fingerprint(sql string, opts ...Option) (string, error) {
-	d := fingerprintDialect(opts)
-	if d == "" {
+	fo := fingerprintOptions(opts)
+	if fo == (fingerprint.Options{}) {
 		return fingerprint.Fingerprint(sql)
 	}
-	return fingerprint.FingerprintWithOptions(sql, fingerprint.Options{Dialect: d})
+	return fingerprint.FingerprintWithOptions(sql, fo)
 }
 
 // Transpile converts SQL from one dialect to another.

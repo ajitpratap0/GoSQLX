@@ -176,11 +176,11 @@ The lower-level `linter.FileResult` (package `pkg/linter`) gains the fields `Tok
 ## Normalization and Fingerprints
 
 ### `Normalize(sql string, opts ...Option) (string, error)`
-Pass `WithDialect` to tokenize with a dialect's quoting and escape rules (backticks, brackets, backslash strings); without it the result is unchanged. Returns the normalized form of a query, with literals replaced by `?`. Since v1.18.0 this is the token-stream normal form (version 2) from `pkg/fingerprint`.
+Pass `WithDialect` to tokenize with a dialect's quoting and escape rules (backticks, brackets, backslash strings); without it the result is unchanged. Returns the normalized form of a query, with literals replaced by `?`. Since v1.18.0 this is the token-stream normal form (version 2) from `pkg/fingerprint`. Pass `WithFingerprintFolding` to also fold every bind-parameter style (`$1`, `?`, `:name`, `@p`, `%s`, `%(name)s`, ...) to `?` and drop a sign written directly before a number, so `x = -1` and `x = $1` normalize like `x = 1` (`fingerprint.ModeFolded`).
 
 ### `Fingerprint(sql string, opts ...Option) (string, error)`
-Accepts `WithDialect`, as `Normalize` does.
-Returns a stable fingerprint of the normalized query: `"v2:"` followed by 64 lowercase hex characters (67 bytes). Queries that differ only in literal values share a fingerprint. For v1.17-compatible values, use `fingerprint.FingerprintWithOptions(sql, fingerprint.Options{Mode: fingerprint.ModeLegacy})`; `fingerprint.VersionOf` reports which version a stored value is.
+Accepts `WithDialect` and `WithFingerprintFolding`, as `Normalize` does.
+Returns a stable fingerprint of the normalized query: `"v2:"` followed by 64 lowercase hex characters (67 bytes). Queries that differ only in literal values share a fingerprint. For v1.17-compatible values, use `fingerprint.FingerprintWithOptions(sql, fingerprint.Options{Mode: fingerprint.ModeLegacy})`; `fingerprint.VersionOf` reports which version a stored value is. With `WithFingerprintFolding` the value starts with `"v3:"` instead (`fingerprint.VersionFolded`); the default stays `"v2:"` and does not fold (see the changelog for the three round-trip fixes that change `v2:` values of rare inputs).
 
 ## Script Splitting
 

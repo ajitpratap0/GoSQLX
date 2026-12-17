@@ -861,7 +861,7 @@ gosqlx format --dialect mysql query.sql
 #### SQL Server (T-SQL)
 - PIVOT/UNPIVOT parsed (since v1.14.0)
 - IF/WHILE and other procedural statements inside blocks (DECLARE, SET @v, PRINT, EXEC, ...) are kept verbatim as `UtilityStatement` leaves; typed IF/WHILE are planned for a later release
-- A statement inside a BEGIN ... END or TRY/CATCH block that cannot be parsed is kept as a `UtilityStatement` leaf, and a block that cannot be completed falls back to the verbatim `UtilityStatement`; `AST.HasOpaqueTSQL` reports both
+- A statement inside a BEGIN ... END or TRY/CATCH block that cannot be parsed is kept as a `UtilityStatement` leaf, and a block that cannot be completed falls back to a top-level verbatim `UtilityStatement` (`Kind` `BEGIN`). `AST.HasOpaqueTSQL` reports only the leaves below a typed block; it does not report a top-level fallback, so check for a top-level `*ast.UtilityStatement` (or use `ast.UncheckedStatements`) to detect one
 - Blocks nested to the parser's depth limit (100): blocks within the limit are typed, and the innermost block that reaches it (or holds a statement that reaches it) is kept verbatim and reported by `HasOpaqueTSQL`; nothing that parsed before is rejected
 - `CROSS APPLY` / `OUTER APPLY` parse (derived tables, table-valued functions, `OPENJSON ... WITH`)
 - `TRY ... CATCH` parses; `OPENROWSET` and `OPENQUERY` parse as table functions

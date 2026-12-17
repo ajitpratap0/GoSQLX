@@ -552,9 +552,13 @@ type InsertDialectFields struct {
 ### Example
 
 ```go
-tree, _ := gosqlx.ParseWithDialect(
+tree, err := gosqlx.ParseWithDialect(
     "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH",
     keywords.DialectSQLServer)
+if err != nil {
+    log.Fatal(err)
+}
+defer ast.ReleaseAST(tree)
 for _, stmt := range tree.Statements {
     switch s := stmt.(type) {
     case *ast.TryCatchStatement:
@@ -568,10 +572,15 @@ for _, stmt := range tree.Statements {
 fmt.Println(tree.HasOpaqueTSQL()) // false
 
 // IF is not typed in v1.19.0, so it stays a verbatim leaf inside the block.
-tree, _ = gosqlx.ParseWithDialect(
+tree2, err := gosqlx.ParseWithDialect(
     "BEGIN SELECT 1; IF 1=1 SELECT 2; END", keywords.DialectSQLServer)
-block, _ := tree.Statements[0].(*ast.BlockStatement)
-fmt.Println(ast.StatementKind(block), len(block.Body), tree.HasOpaqueTSQL()) // BEGIN 2 true
+if err != nil {
+    log.Fatal(err)
+}
+defer ast.ReleaseAST(tree2)
+if block, ok := tree2.Statements[0].(*ast.BlockStatement); ok {
+    fmt.Println(ast.StatementKind(block), len(block.Body), tree2.HasOpaqueTSQL()) // BEGIN 2 true
+}
 ```
 
 ## Typed raw statements

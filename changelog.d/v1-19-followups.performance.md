@@ -11,3 +11,13 @@
   scratch buffer and keeps only each token's type, text and offsets, which
   cuts `FormatWithDialect` B/op on the real-world corpus by 4-14% per
   dialect. Output is unchanged.
+- Oracle formatting (`gosqlx.FormatWithDialect` and `formatter.Format` with
+  the Oracle dialect) parses the tokens it already holds, with the source
+  text for the SQL*Plus execute-line check, instead of tokenizing the input a
+  second time: about 21% fewer instructions per statement on the Oracle
+  real-world corpus. Output is unchanged.
+- Restoring source spellings after formatting, when a word may differ,
+  builds its word classes from the set it already holds instead of a map of
+  upper-cased, cloned strings (52 allocations down to 1 on the SQL Server
+  corpus), and a statement kept as written whose source is on one line is
+  not re-tokenized for a line layout it cannot have. Output is unchanged.

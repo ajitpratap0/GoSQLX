@@ -267,7 +267,7 @@ transpilation coverage increases its size; measured sizes are listed below.
 - The lint rules that became more precise in this release no longer cost more than before. Measured against `main` with randomized code layouts, `gosqlx lint` / `LintWithDialect` over the multi-dialect corpus takes about the same time with 0.4% to 2.9% fewer allocations, and the playground's WASM lint call is no slower with fewer allocations.
   - L006 (column alignment) asks the AST only about SELECT lists that span two or more column lines: about 80% faster than on `main`, 6 allocations instead of 4,498 on the corpus.
   - L007 (keyword case) folds case and finds line offsets without allocating: 1,194 allocations to 450.
-  - L017 (missing WHERE) walks the tree for outermost SELECTs only when the shared node list holds an unbounded SELECT. Run alone on a context it also builds that node list: over the corpus, 17% more allocations than on `main` (19,122 to 22,404) and 1.1% more bytes, with time within noise (+5%, not significant). For one unbounded query such as `SELECT a FROM t`, the outermost-SELECT walk adds one allocation to `gosqlx.Lint` (21 to 22), and that call takes about 5% more time than on `main`.
+  - L017 (missing WHERE) walks the tree for outermost SELECTs only when the shared node list holds an unbounded SELECT that is not itself a top-level statement (see the L017 fast-path entry below). `gosqlx.Lint` on a plain `SELECT a FROM t` makes 19 allocations, against 21 in v1.18.2; L017 run alone over the corpus makes 19,904 allocations per operation against 19,122 in v1.18.2.
   - L013 and L029 allocate as they did on `main`, apart from L013's new findings for verbatim `DROP SCHEMA/SEQUENCE/DOMAIN/FUNCTION`.
 - Metadata extraction (`ExtractTables`, `ExtractColumns`, `ExtractFunctions`, `ExtractMetadata`) allocates less and runs faster while keeping the accuracy fixes of this release. On the package benchmarks, measured against `main` before these changes, `ExtractFunctions` is about 20% faster with 3 allocations per call instead of 10, `ExtractColumns` about 10% faster with 6 instead of 10, `ExtractMetadata` about 25% faster with 17 instead of 24, and the large real-world query falls from 99 to 59 allocations.
   - Function calls are classified once per call rather than once per argument, and only when columns are collected, so the date-part and `CONVERT` keyword checks cost nothing for ordinary functions.
@@ -277,7 +277,7 @@ transpilation coverage increases its size; measured sizes are listed below.
   - `ParseWithDialect` over the medium real-world statements of each of the 8 dialects: time from 3.6% faster to 3.0% slower, with no change significant at the suite's false discovery rate; 2% to 18% fewer bytes and 2% to 20% fewer allocations per operation (PostgreSQL: 583 to 491 allocations, 64.4 KiB to 54.2 KiB).
   - `gosqlx.Parse` on the 11 portable benchmark queries: time from 3.0% faster to 2.5% slower, none significant; the same allocations, and the same bytes except `cte` (+0.75%) and `complex` (+0.3%). Instructions per operation (`cmd/perfdriver`): 0.7% fewer to 2.2% more (`complex`), and 1.7% fewer over the PostgreSQL medium statements.
   - `parser.ValidateWithDialect`: medium statements from 3.5% faster to 0.9% slower with 2% to 18% fewer bytes; one-line statements from 0.5% faster to 3.4% slower (SQLite).
-  - Still slower than `main`: `FormatWithDialect` takes 0.9% to 4.7% more time (MySQL +4.2%, significant) with 0.3% to 3.9% fewer bytes, although for the four dialects counted (MySQL, MariaDB, SQL Server, ClickHouse) it executes within 0.5% of `main`'s instructions; a simple `MERGE` parses 6.8% slower at the same instruction count; `data -> 'name'` parses 6.2% slower and executes 2.6% more instructions, from the new cast and call-result handling on JSON operator operands.
+  - Still slower: `FormatWithDialect` (see the formatting entry below for the cost against v1.18.2); a simple `MERGE` parses 6.8% slower at the same instruction count; `data -> 'name'` parses 6.2% slower and executes 2.6% more instructions, from the new cast and call-result handling on JSON operator operands.
 - How:
   - CREATE TABLE parses each column definition, column constraint and table constraint into a local value that is copied into the statement's list, instead of allocating each on the heap first. Every column also used to allocate an empty constraint only to find that no further constraint follows.
   - The characteristics after a constraint (`NOT VALID`, `USING INDEX`, `DEFERRABLE`, ...) are not looked for when a `,`, `)` or `;` follows it.
@@ -311,6 +311,33 @@ transpilation coverage increases its size; measured sizes are listed below.
   - `BenchmarkTranspile_WideExpression` (a 200-term expression): `OR` and `AND` 59 us to 182 us (3.1x), `||` 88 us to 171 us (1.9x).
   - Parsing, formatting and validation are not affected; only `Transpile` pays for the checks.
 - Deeply nested SQL Server `BEGIN...END` and `BEGIN TRY...END CATCH` blocks parse in time linear in their length again. The typed block parser rescanned and re-rendered the whole subtree at every nesting level, so 500 nested `BEGIN` took 79 ms and 99 nested TRY blocks 38 ms (10-40x slower than v1.18.2). The outermost block is now scanned and rendered once and nested blocks reuse the result.
+- Lint rule L017 (missing WHERE) skips the outermost-SELECT walk when every
+  unbounded SELECT is a top-level statement, which removes three allocations
+  from `gosqlx.Lint` on a plain `SELECT ... FROM t` and most of the extra
+  allocations L017 gained in v1.19. Findings are unchanged.
+- The parser reads a quoted string literal operand (`=` / `LIKE` / `->` /
+  `||` operands, VALUES rows) before the prefix-operator, cast and keyword
+  probes that cannot match it, so each such literal costs about 75 fewer
+  instructions. Trees are unchanged.
+- Formatting a statement kept as written (a utility statement laid out from
+  its source tokens) re-tokenizes the rendering into the pooled tokenizer's
+  scratch buffer and keeps only each token's type, text and offsets, which
+  cuts `FormatWithDialect` B/op on the real-world corpus by 4-14% per
+  dialect. Output is unchanged.
+- Oracle formatting (`gosqlx.FormatWithDialect` and `formatter.Format` with
+  the Oracle dialect) parses the tokens it already holds, with the source
+  text for the SQL*Plus execute-line check, instead of tokenizing the input a
+  second time: about 21% fewer instructions per statement on the Oracle
+  real-world corpus. Output is unchanged.
+- Restoring source spellings after formatting, when a word may differ,
+  builds its word classes from the set it already holds instead of a map of
+  upper-cased, cloned strings (52 allocations down to 1 on the SQL Server
+  corpus), and a statement kept as written whose source is on one line is
+  not re-tokenized for a line layout it cannot have. Output is unchanged.
+- Formatting is slower than in v1.18.2, because it now keeps source spellings and case (so formatting keeps the fingerprint) and lays out procedural and verbatim statements from their source. `FormatWithDialect` on the real-world statements of each dialect, v1.18.2 against this release, interleaved A/B on an Apple M4 (`scripts/perf/ab.sh`, 20 rounds over 10 randomized code layouts, benchstat medians):
+  - Time: SQL Server +18.2%, Snowflake +12.9%, MySQL +11.6%, MariaDB +10.9%, ClickHouse +10.5%, SQLite +9.9%, PostgreSQL +8.7%, Oracle -7.1% (Oracle no longer tokenizes its input twice); +9.2% geometric mean, every change significant (p < 0.001).
+  - Memory is back to about v1.18.2: bytes per operation from -3.6% (ClickHouse) to +6.0% (Oracle), -0.4% geometric mean, and the same or 1-2 fewer allocations per operation (SQL Server 29 to 28).
+  - The two costs are restoring source spellings (about 6,250 instructions per SQL Server statement for the check that runs on every statement) and laying out statements kept as written from their source tokens. Parsing, validation and linting are not affected.
 
 ### Behavior changes
 - `gosqlx format`, the LSP formatter and transpile print SQL Server blocks from the typed nodes, which ends each statement inside a block with `;`: `BEGIN TRY UPDATE a SET x = 1 UPDATE b SET y = 2 END TRY ...` becomes `BEGIN TRY UPDATE a SET x = 1; UPDATE b SET y = 2; END TRY ...`. The output is valid T-SQL with the same meaning.

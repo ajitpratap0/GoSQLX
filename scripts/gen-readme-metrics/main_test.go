@@ -29,6 +29,20 @@ func TestSyncBanners(t *testing.T) {
 	}
 }
 
+func TestSyncSiteVersion(t *testing.T) {
+	in := "export const PROJECT = {\n  /** Latest released tag. */\n  version: 'v1.18.1',\n  minGo: 'Go 1.27+',\n};\n"
+	got := syncSiteVersion(in, "1.19.0")
+	if !strings.Contains(got, "  version: 'v1.19.0',\n") {
+		t.Fatalf("PROJECT.version not updated:\n%s", got)
+	}
+	if again := syncSiteVersion(got, "1.19.0"); again != got {
+		t.Fatalf("second sync changed the file:\n%s", again)
+	}
+	if strings.Contains(got, "1.18.1") || !strings.Contains(got, "minGo: 'Go 1.27+'") {
+		t.Fatalf("unexpected rewrite:\n%s", got)
+	}
+}
+
 func TestReplaceBlock(t *testing.T) {
 	src := "a\n<!-- x:start -->\nold\n<!-- x:end -->\nb <!-- y:start -->old<!-- y:end -->"
 	got, err := replaceBlock(src, "x", "new")

@@ -33,6 +33,8 @@ const DIALECTS: DialectOption[] = [
   { value: "sqlserver", label: "SQL Server" },
   { value: "oracle", label: "Oracle" },
   { value: "snowflake", label: "Snowflake" },
+  { value: "bigquery", label: "BigQuery" },
+  { value: "redshift", label: "Redshift" },
   { value: "clickhouse", label: "ClickHouse" },
 ];
 

@@ -9,10 +9,10 @@ Ultra-fast SQL validation, linting, and formatting for your CI/CD pipelines. **1
 ## Features
 
 - **Ultra-Fast Performance**: 1.5M+ operations/second, validate 100+ files in milliseconds
-- **Multi-Dialect Support**: PostgreSQL, MySQL, SQL Server, Oracle, SQLite
+- **Multi-Dialect Support**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
 - **Comprehensive Validation**: Syntax checking with detailed error reporting
 - **Format Checking**: Ensure consistent SQL formatting across your codebase
-- **Security Analysis**: Basic SQL injection pattern detection (Phase 4)
+- **Linting**: `gosqlx lint` rules L001-L010, failing the build at the `severity` you choose
 - **Zero Configuration**: Works out of the box with intelligent defaults
 - **Production Ready**: Race-free, memory-efficient with object pooling
 
@@ -103,7 +103,9 @@ jobs:
 |-------|-------------|----------|---------|
 | `files` | Glob pattern for SQL files | Yes | `**/*.sql` |
 | `validate` | Enable SQL validation | No | `true` |
-| `lint` | Enable SQL linting (Phase 4) | No | `false` |
+| `lint` | Run `gosqlx lint` (rules L001-L010) on each file | No | `false` |
+| `severity` | Lint severity that fails the build: `error` (error-severity violations and syntax errors) or `warning` (also warnings, via `--fail-on-warn`). `info` behaves like `warning`, because info rules never fail `gosqlx lint` | No | `warning` |
+| `rules` | Not used: `gosqlx lint` always runs L001-L010. Kept for compatibility; a non-empty value logs a warning | No | `` |
 | `format-check` | Check SQL formatting | No | `false` |
 | `fail-on-error` | Fail build on errors | No | `true` |
 | `config` | Path to config file | No | `` |
@@ -121,6 +123,7 @@ jobs:
 | `invalid-files` | Number of invalid files |
 | `formatted-files` | Number of files needing formatting |
 | `validation-time` | Total validation time (ms) |
+| `lint-failed-files` | Number of files that failed lint at the `severity` input |
 
 ### File Patterns
 

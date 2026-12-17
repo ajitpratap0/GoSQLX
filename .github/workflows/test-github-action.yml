@@ -265,6 +265,46 @@ jobs:
           strict: true
           validate: true
 
+  test-lint-severity:
+    name: Test Lint Severity
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Create warning-only SQL
+        run: |
+          mkdir -p test-action/lint
+          # Lower-case keywords: L007 (keyword case) is a warning, no errors.
+          printf 'select id from users\n' > test-action/lint/warn.sql
+
+      - name: Lint with severity error (should pass)
+        uses: ./
+        with:
+          files: 'test-action/lint/**/*.sql'
+          validate: false
+          lint: true
+          severity: error
+
+      - name: Lint with severity warning (should fail)
+        uses: ./
+        id: lint-warning
+        continue-on-error: true
+        with:
+          files: 'test-action/lint/**/*.sql'
+          validate: false
+          lint: true
+          severity: warning
+
+      - name: Verify the warning threshold failed
+        run: |
+          if [ "${{ steps.lint-warning.outcome }}" != "failure" ]; then
+            echo "ERROR: Expected severity=warning to fail on a warning-only file"
+            exit 1
+          fi
+          echo "✅ Lint severity test passed"
+
   summary:
     name: Test Summary
     needs:
@@ -275,6 +315,7 @@ jobs:
       - test-no-files
       - test-performance
       - test-strict-mode
+      - test-lint-severity
     runs-on: ubuntu-latest
     if: always()
 
@@ -292,6 +333,7 @@ jobs:
           echo "| No Files | ${{ needs.test-no-files.result == 'success' && '✅' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Performance | ${{ needs.test-performance.result == 'success' && '✅' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Strict Mode | ${{ needs.test-strict-mode.result == 'success' && '✅' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Lint Severity | ${{ needs.test-lint-severity.result == 'success' && '✅' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
 
           # Check if any test failed
           if [[ "${{ needs.test-valid-sql.result }}" == "failure" ]] || \
@@ -300,7 +342,8 @@ jobs:
              [[ "${{ needs.test-dialects.result }}" == "failure" ]] || \
              [[ "${{ needs.test-no-files.result }}" == "failure" ]] || \
              [[ "${{ needs.test-performance.result }}" == "failure" ]] || \
-             [[ "${{ needs.test-strict-mode.result }}" == "failure" ]]; then
+             [[ "${{ needs.test-strict-mode.result }}" == "failure" ]] || \
+             [[ "${{ needs.test-lint-severity.result }}" == "failure" ]]; then
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "❌ **Some tests failed**" >> $GITHUB_STEP_SUMMARY
             exit 1

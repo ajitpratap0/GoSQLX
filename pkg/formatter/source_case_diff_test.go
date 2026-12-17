@@ -4,7 +4,6 @@
 package formatter_test
 
 import (
-	"math/rand"
 	"strings"
 	"testing"
 
@@ -28,22 +27,36 @@ func sourceTokens(sql, dialect string) ([]models.TokenWithSpan, bool) {
 	return toks, err == nil
 }
 
+// xorshift is a deterministic generator for the case mutations below, so a
+// failure reproduces exactly.
+type xorshift uint64
+
+// float returns the next value in [0, 1).
+func (x *xorshift) float() float64 {
+	v := uint64(*x)
+	v ^= v << 13
+	v ^= v >> 7
+	v ^= v << 17
+	*x = xorshift(v)
+	return float64(v>>11) / (1 << 53)
+}
+
 // mutateCase flips the case of letters of s with probability p, and with
 // probability q replaces an ASCII letter with a non-ASCII rune whose
 // upper-case form is ASCII or that folds to an ASCII letter.
-func mutateCase(r *rand.Rand, s string, p, q float64) string {
+func mutateCase(r *xorshift, s string, p, q float64) string {
 	var b strings.Builder
 	for _, c := range s {
 		switch {
-		case c == 's' && r.Float64() < q:
+		case c == 's' && r.float() < q:
 			b.WriteRune('ſ') // upper-cases to 'S'
-		case c == 'i' && r.Float64() < q:
+		case c == 'i' && r.float() < q:
 			b.WriteRune('ı') // upper-cases to 'I'
-		case c == 'k' && r.Float64() < q:
+		case c == 'k' && r.float() < q:
 			b.WriteRune('\u212a') // Kelvin sign, folds to 'k'
-		case 'a' <= c && c <= 'z' && r.Float64() < p:
+		case 'a' <= c && c <= 'z' && r.float() < p:
 			b.WriteRune(c - 'a' + 'A')
-		case 'A' <= c && c <= 'Z' && r.Float64() < p:
+		case 'A' <= c && c <= 'Z' && r.float() < p:
 			b.WriteRune(c - 'A' + 'a')
 		default:
 			b.WriteRune(c)
@@ -54,7 +67,7 @@ func mutateCase(r *rand.Rand, s string, p, q float64) string {
 
 // restoreOutputs returns rendered texts to restore for sql: the formatter's
 // output, the source itself, and case-mutated forms of both.
-func restoreOutputs(r *rand.Rand, sql, dialect string) []string {
+func restoreOutputs(r *xorshift, sql, dialect string) []string {
 	outs := []string{sql, mutateCase(r, sql, 0.1, 0), mutateCase(r, sql, 0.5, 0.05)}
 	if f, err := formatter.New(formatter.Options{Dialect: dialect}).Format(sql); err == nil {
 		outs = append(outs, f, strings.ToUpper(f), mutateCase(r, f, 0.5, 0.05))
@@ -70,7 +83,7 @@ func TestRestoreSourceCaseMatchesReference(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load corpus: %v", err)
 	}
-	r := rand.New(rand.NewSource(1052))
+	r := xorshift(1052)
 	// Every statement normally; every 8th under the race detector or -short,
 	// which keep the package inside the race-suite time limit.
 	stride := 1
@@ -86,7 +99,7 @@ func TestRestoreSourceCaseMatchesReference(t *testing.T) {
 			if !ok {
 				continue
 			}
-			for _, out := range restoreOutputs(r, st.SQL, dialect) {
+			for _, out := range restoreOutputs(&r, st.SQL, dialect) {
 				want := formatter.RefRestoreSourceCase(out, src, dialect)
 				got := formatter.RestoreSourceCase(out, src, dialect)
 				checked++

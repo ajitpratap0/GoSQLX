@@ -1,6 +1,6 @@
 module github.com/ajitpratap0/GoSQLX/examples/tutorials/01-sql-validator
 
-go 1.27.0
+go 1.27.5
 
 replace github.com/ajitpratap0/GoSQLX => ../../../
 

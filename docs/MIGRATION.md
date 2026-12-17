@@ -88,6 +88,16 @@
   gosqlx lint --fail-on-warn -r ./sql
   ```
 
+- [ ] **GitHub Action `lint: true` fails the build**: the lint step now runs `gosqlx lint` on each file and fails at the `severity` input, which it used to ignore (it ran an advisory analysis with `gosqlx analyze` that never failed the build). With the default `severity: warning` the step passes `--fail-on-warn`, so workflows with `lint: true` now fail on warnings as well as errors. To keep failing only on error-severity violations and syntax errors, set `severity: error`; to report lint failures without failing the build, set `fail-on-error: false`. The `rules` input is ignored (`gosqlx lint` always runs L001-L010) and a non-empty value logs a warning. If you pin `gosqlx-version` to v1.18.2 or earlier, that CLI's `gosqlx lint` exits 1 on any violation in a file, so `severity: error` still fails on warnings. See [ACTION_README.md](../ACTION_README.md).
+
+  ```yaml
+  - uses: ajitpratap0/GoSQLX@v1
+    with:
+      files: '**/*.sql'
+      lint: true
+      severity: error   # fail on errors only; the default, warning, also fails on warnings
+  ```
+
 - [ ] **WASM `gosqlxParse`**: with no version argument it now returns AST JSON v1, and any version other than 1 is rejected with an error. The legacy indented output is removed. Callers that read the legacy shape must read v1: compact, with a `node_type` on each node and zero-valued fields omitted. An omitted field means the zero value. Change the call and the reader together:
 
   ```js

@@ -125,6 +125,20 @@ jobs:
 | `validation-time` | Total validation time (ms) |
 | `lint-failed-files` | Number of files that failed lint at the `severity` input |
 
+### Lint severity
+
+With `lint: true` the action runs `gosqlx lint` on each file and fails the build (when `fail-on-error` is `true`) at the `severity` input:
+
+| `severity` | Fails on |
+|------------|----------|
+| `error` | Error-severity violations (such as L002) and syntax errors |
+| `warning` (default) | Errors and warnings (passes `--fail-on-warn`) |
+| `info` | Same as `warning`: info rules never fail `gosqlx lint` |
+
+This is a behavior change in v1.19.0: the lint step used to be advisory and never failed the build. Workflows with `lint: true` and the default `severity: warning` now fail on warnings; set `severity: error` to fail only on errors, or `fail-on-error: false` to report without failing.
+
+Pinning `gosqlx-version` to v1.18.2 or earlier changes the result: those CLIs' `gosqlx lint` exits 1 on any violation in a file (warnings and info included), so `severity: error` still fails on warnings. Use v1.19.0 or later for `severity: error` to take effect.
+
 ### File Patterns
 
 The `files` input supports glob patterns:

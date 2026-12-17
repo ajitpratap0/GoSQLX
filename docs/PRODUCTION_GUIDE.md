@@ -13,7 +13,7 @@ GoSQLX is **production-ready** for enterprise deployment with validated performa
 - **Go Version**: 1.27+ (latest stable recommended)
 - **Memory**: Minimum 512MB, recommended 2GB+ for high-load
 - **CPU**: Any modern architecture (x86_64, ARM64)  
-- **OS**: Linux, macOS, Windows (cross-platform)
+- **OS**: Linux, macOS (prebuilt binaries need macOS 13 Ventura or later), Windows
 
 ### Dependencies
 - **Core Library**: Zero external dependencies

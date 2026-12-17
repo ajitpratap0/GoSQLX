@@ -66,15 +66,19 @@ A failing run prints annotations such as:
 
 followed by a summary and a non-zero exit status.
 
-The GoSQLX repository also publishes a composite action, `ajitpratap0/GoSQLX@v1`, that installs the CLI for you. Its `validate` and `format-check` inputs cover syntax and formatting:
+The GoSQLX repository also publishes a composite action, `ajitpratap0/GoSQLX@v1`, that installs the CLI for you. Its `validate`, `lint` and `format-check` inputs cover syntax, style rules and formatting:
 
 ```yaml
       - uses: ajitpratap0/GoSQLX@v1
         with:
           files: '**/*.sql'
           validate: true
+          lint: true
+          severity: error   # the default, warning, also fails on warnings
           format-check: true
 ```
+
+`lint: true` runs `gosqlx lint` on each file and fails the build at the `severity` input. Before v1.19.0 the lint step was advisory and never failed; with the default `severity: warning` it now fails on warnings too. With `gosqlx-version` pinned to v1.18.2 or earlier, `gosqlx lint` fails a file on any violation, so `severity: error` still fails on warnings. See [ACTION_README.md](../../ACTION_README.md#lint-severity).
 
 ## Any CI system
 

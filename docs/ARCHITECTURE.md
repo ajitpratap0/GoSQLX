@@ -27,7 +27,7 @@ GoSQLX is a production-ready, high-performance SQL parsing library with comprehe
 3. **Immutable Tokens**: Tokens are immutable once created - safe for concurrent access
 4. **Stateless Parsing**: Parser maintains no global state - enables horizontal scaling
 5. **Unicode-First**: Full UTF-8 support throughout (8 languages validated)
-6. **Multi-Dialect**: Support for PostgreSQL, MySQL, SQL Server, Oracle, SQLite
+6. **Multi-Dialect**: Support for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
 7. **Type-Safe Dispatch**: O(1) integer-based token type comparisons (14x faster)
 8. **Lock-Free Metrics**: Atomic counters for production observability
 
@@ -112,7 +112,7 @@ The codebase is organized into focused packages with clear responsibilities and 
 
 - **pkg/sql/tokenizer** (75.3% coverage): Zero-copy SQL lexer
   - 120+ token types with range-based categorization
-  - Multi-dialect keyword recognition (PostgreSQL, MySQL, SQL Server, Oracle, SQLite)
+  - Multi-dialect keyword recognition (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL)
   - Unicode-aware identifier processing
   - Position tracking (line, column, byte offset)
   - Object pooling for performance
@@ -137,7 +137,7 @@ The codebase is organized into focused packages with clear responsibilities and 
   - Token conversion layer (models.Token → token.Token)
 
 - **pkg/sql/keywords** (100% coverage): SQL keyword categorization
-  - 5 SQL dialect support
+  - 11 SQL dialects (`keywords.AllDialects()`), with aliases resolved by `keywords.ResolveDialect`
   - 120+ keywords organized by category
   - O(1) keyword lookup via maps
   - Reserved/non-reserved classification
@@ -786,7 +786,7 @@ The codebase employs several design patterns for maintainability:
 ### 4. Multi-Dialect Strategy
 - **Purpose**: Support multiple SQL dialects
 - **Location**: `pkg/sql/keywords/`
-- **Dialects**: PostgreSQL, MySQL, SQL Server, Oracle, SQLite
+- **Dialects**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
 
 ## Performance Architecture
 
@@ -1486,11 +1486,11 @@ cmd/gosqlx-mcp/main.go
             └─ StreamableHTTPServer (mark3labs/mcp-go)
                  └─ 7 registered tool handlers
                       ├─ validate_sql    → pkg/gosqlx.Validate / ParseWithDialect
-                      ├─ format_sql      → pkg/gosqlx.Format
-                      ├─ parse_sql       → pkg/gosqlx.Parse
-                      ├─ extract_metadata→ pkg/gosqlx.Parse + ExtractMetadata
+                      ├─ format_sql      → pkg/gosqlx.Format / FormatWithDialect
+                      ├─ parse_sql       → pkg/gosqlx.Parse / ParseWithDialect
+                      ├─ extract_metadata→ pkg/gosqlx.Parse / ParseWithDialect + ExtractMetadata
                       ├─ security_scan   → pkg/sql/security.NewScanner().ScanSQL
-                      ├─ lint_sql        → pkg/linter.New(L001-L010).LintString
+                      ├─ lint_sql        → pkg/linter.New(L001-L010) [+ SetDialect].LintString
                       └─ analyze_sql     → concurrent fan-out of all 6 above
 ```
 
@@ -1499,12 +1499,14 @@ cmd/gosqlx-mcp/main.go
 | MCP Tool | Package | Key Functions |
 |----------|---------|--------------|
 | `validate_sql` | `pkg/gosqlx` | `Validate()`, `ParseWithDialect()` |
-| `format_sql` | `pkg/gosqlx` | `Format()`, `FormatOptions{}` |
-| `parse_sql` | `pkg/gosqlx` | `Parse()` |
-| `extract_metadata` | `pkg/gosqlx` | `Parse()`, `ExtractMetadata()` |
+| `format_sql` | `pkg/gosqlx` | `Format()`, `FormatWithDialect()`, `FormatOptions{}` |
+| `parse_sql` | `pkg/gosqlx` | `Parse()`, `ParseWithDialect()` |
+| `extract_metadata` | `pkg/gosqlx` | `Parse()`, `ParseWithDialect()`, `ExtractMetadata()` |
 | `security_scan` | `pkg/sql/security` | `NewScanner()`, `ScanSQL()` |
-| `lint_sql` | `pkg/linter` | `New(rules...)`, `LintString()` |
+| `lint_sql` | `pkg/linter` | `New(rules...)`, `SetDialect()`, `LintString()` |
 | `analyze_sql` | all above | `sync.WaitGroup` concurrent fan-out |
+
+Every tool except `security_scan` takes an optional `dialect` argument, resolved by `keywords.ResolveDialect` (case-insensitive, aliases such as `mssql`, `tsql` and `pg` accepted); without it the generic pipeline runs.
 
 ### Concurrency
 

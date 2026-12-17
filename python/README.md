@@ -131,9 +131,17 @@ pygosqlx.validate(sql, dialect="sqlserver")  # True
 pygosqlx.extract_tables(sql, dialect="sqlserver")  # ['dbo.users']
 pygosqlx.format("SELECT `id` FROM `users`", dialect="mysql")
 
+# Names are case-insensitive and common aliases are accepted
+pygosqlx.validate("SELECT 1", dialect="Postgres")  # same as "postgresql"
+
 # An unknown dialect raises UnsupportedDialectError (also a ValueError)
-pygosqlx.parse("SELECT 1", dialect="postgres")  # use "postgresql"
+pygosqlx.parse("SELECT 1", dialect="mysq")
 ```
+
+The accepted aliases are `postgres` and `pg` (PostgreSQL), `mssql`, `tsql`,
+`sql-server` and `sql_server` (SQL Server), `plsql` and `pl/sql` (Oracle),
+`sqlite3`, `ch` (ClickHouse), `bq` (BigQuery), and `ansi` and `standard`
+(generic).
 
 ### Linting
 
@@ -240,14 +248,15 @@ except GoSQLXError as e:
 | `dialects()` | `list[str]` | Names accepted by every `dialect` argument |
 | `version()` | `str` | Get the GoSQLX library version |
 
-`dialect` must be one of the names returned by `dialects()`; an unknown name
-raises `UnsupportedDialectError`.
+`dialect` is one of the names returned by `dialects()` or one of their
+aliases (see [Dialects](#dialects)), in any letter case; an unknown name raises
+`UnsupportedDialectError`.
 
 ### Data Types
 
 | Type | Fields |
 |---|---|
-| `ParseResult` | `statement_count: int`, `statement_types: list[str]` |
+| `ParseResult` | `statement_count: int`, `statement_types: list[str]` (statement kinds such as `SELECT`, `UNION`, `VALUES`, `ALTER`, `CREATE_SEQUENCE`, `BEGIN_TRY`; `OTHER` only for a statement with no kind) |
 | `ValidationResult` | `valid: bool`, `error: str?`, `error_line: int?`, `error_column: int?` |
 | `Metadata` | `tables`, `columns`, `functions`, `tables_qualified`, `columns_qualified` |
 | `QualifiedName` | `name: str`, `schema: str`, `table: str` |
@@ -268,6 +277,25 @@ raises `UnsupportedDialectError`.
 | `UnsupportedDialectError` | `GoSQLXError`, `ValueError` | A `dialect` argument is not a supported dialect (`code` is `E4002`) |
 
 All exceptions have `message`, `code`, `line`, and `column` attributes.
+
+Invalid SQL arguments are rejected before they reach the library: a value that
+is not a `str` raises `TypeError`, and a string with an embedded NUL character
+or a lone surrogate raises `ValueError`.
+
+### Changes in 1.19.0
+
+- `statement_types` names statement kinds (`UNION`, `VALUES`, `ALTER`,
+  `CREATE_SEQUENCE`, `BEGIN_TRY`, ...) where it used to say `OTHER`.
+- `dialect` arguments are case-insensitive and accept aliases such as
+  `postgres`, `pg`, `mssql` and `tsql`.
+- Non-`str` SQL raises `TypeError`; an embedded NUL or a lone surrogate raises
+  `ValueError`.
+- `extract_*` and `lint` see the statements inside SQL Server `BEGIN ... END`
+  and `BEGIN TRY ... END CATCH` blocks (with `dialect="sqlserver"`).
+- `lint` results carry `error_count`, `warning_count`, `info_count`, `passed`
+  and `parse_error`; empty, comment-only and `;` input is valid with zero
+  statements.
+- Building from source needs Go 1.27 or later.
 
 ## Platform Support
 

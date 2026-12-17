@@ -526,7 +526,7 @@ type RoutineParam struct {
 func StatementKind(s Statement) string
 ```
 
-Returns a statement's leading kind for both the verbatim `*ast.UtilityStatement` and the typed nodes. It returns `BEGIN` for a `BlockStatement` and `BEGIN TRY` for a `TryCatchStatement`, so the result is the same for a typed node and for a verbatim block, except that a verbatim TRY/CATCH block reported `BEGIN`. `*ast.ExecStatement` returns `EXEC` for both `EXEC` and `EXECUTE`, and `*ast.LabelStatement` returns `LABEL`. Routine kinds keep `PROC` versus `PROCEDURE`, and `CREATE OR ALTER` returns the `CREATE` kind. Other statements return the upper-cased `TokenLiteral()`. A nil statement returns an empty string.
+Returns a statement's leading kind for both the verbatim `*ast.UtilityStatement` and the typed nodes. It returns `BEGIN` for a `BlockStatement` and `BEGIN TRY` for a `TryCatchStatement`, so the result is the same for a typed node and for a verbatim block, except that a verbatim TRY/CATCH block reported `BEGIN`. `*ast.ExecStatement` returns `EXEC` for both `EXEC` and `EXECUTE`, and `*ast.LabelStatement` returns `LABEL`. Routine kinds keep `PROC` versus `PROCEDURE`, and `CREATE OR ALTER` returns the `CREATE` kind. The typed raw statements (since v1.19.0) return the kinds their verbatim form reported: `COPY` for `CopyIntoStatement`, `CREATE TRIGGER`, `CREATE TASK`, `CREATE MATERIALIZED VIEW LOG` or `DROP MATERIALIZED VIEW LOG`, and `ALTER PACKAGE`, `ALTER PROCEDURE`, ... for `AlterCompileStatement` (see [Typed raw statements](#typed-raw-statements)). Other statements return the upper-cased `TokenLiteral()`. A nil statement returns an empty string.
 
 ### `(*AST).HasOpaqueTSQL`
 ```go
@@ -573,6 +573,51 @@ tree, _ = gosqlx.ParseWithDialect(
 block, _ := tree.Statements[0].(*ast.BlockStatement)
 fmt.Println(ast.StatementKind(block), len(block.Body), tree.HasOpaqueTSQL()) // BEGIN 2 true
 ```
+
+## Typed raw statements
+
+Since v1.19.0, statements that earlier releases kept as a verbatim `*ast.UtilityStatement` parse to typed nodes. The verbatim scan still decides where each statement starts and ends and whether it is accepted; the typed node is built from the same tokens, and a statement outside the typed grammar stays a `UtilityStatement`. `ast.StatementKind` returns the same kind for both forms, and AST JSON names the new type (`"type": "CopyIntoStatement"`).
+
+Each node keeps the source text in `Text`, has `SQL()` and `RenderSQL(ast.DDLStyle)`, exposes nested expressions and statements through `Children()` (so `ast.Walk`, `ast.Inspect` and visitors reach trigger and task bodies), and is released with the tree. `SQL()` writes dialect-neutral source text in the statement's own spelling.
+
+| Type | Statement | `StatementKind` | Main fields |
+|------|-----------|-----------------|-------------|
+| `CopyIntoStatement` | Snowflake `COPY INTO` | `COPY` | `Into`, `IntoLocation`, `Columns`, `From`, `FromLocation`, `FromQuery`, `Options []StatementOption` (`Option(name)` looks one up) |
+| `CreateTriggerStatement` | `CREATE TRIGGER` (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite) | `CREATE TRIGGER` | `Name`, `Period`, `Events []TriggerEvent`, `Table`, `Scope`, `Referencing`, `ForEach`, `When`, `Exec *TriggerExecBody`, `Body []Statement`, `BodyUnterminated` |
+| `CreateTaskStatement` | Snowflake `CREATE TASK` | `CREATE TASK` | `Name`, `Options []StatementOption` (`Warehouse()`, `Schedule()`), `After`, `When`, `Body` |
+| `MaterializedViewLogStatement` | Oracle `CREATE` / `DROP MATERIALIZED VIEW LOG` | `CREATE MATERIALIZED VIEW LOG`, `DROP MATERIALIZED VIEW LOG` | `Drop`, `Table`, `Attributes`, `WithItems`, `WithColumns`, `NewValues`, `Purge *MaterializedViewLogPurge`, `ForRefresh` |
+| `AlterCompileStatement` | Oracle `ALTER PACKAGE \| PROCEDURE \| FUNCTION \| TRIGGER \| TYPE ... COMPILE` | `ALTER PACKAGE`, `ALTER PROCEDURE`, ... | `ObjectType`, `Name`, `Debug`, `Unit`, `Parameters []StatementOption`, `ReuseSettings` |
+
+`CreateTriggerStatement` reuses `TriggerEvent`, `TriggerPeriod`, `TriggerReferencing` and `TriggerExecBody`, which gained `TriggerEventOther` with `TriggerEvent.Name`, `TriggerPeriodFor`, `TriggerPeriodUnspecified` and the `OLD | NEW | PARENT` referencing kinds. A PL/SQL or compound trigger body stays a verbatim leaf inside `Body`.
+
+### `StatementOption`
+```go
+type StatementOption struct {
+    Name   string              // FILE_FORMAT, PARTITION BY, PCTFREE
+    Form   StatementOptionForm // OptionEquals, OptionSpaced or OptionFlag
+    Value  string              // a single value as written
+    Values []string            // a parenthesized value list
+    // ...
+}
+```
+
+One option of a typed raw statement: a Snowflake `COPY INTO` or `CREATE TASK` option, an Oracle physical attribute or compiler parameter.
+
+### `SetSourceText` and `CurrentSourceText`
+```go
+func SetSourceText(s Statement, text string)
+func CurrentSourceText(s Statement) string
+```
+
+`SetSourceText` records a node's `Text` together with how the node renders. `CurrentSourceText` returns that text only while the node still renders the same (and `""` once it is stale or for other statements), so text-based analysis (the security scanner, for one) can tell when a parsed node was changed afterwards and fall back to its current fields.
+
+### Other new fields
+
+- `Identifier.Pseudo`: `PseudoColumnRownum` marks an unquoted, unqualified Oracle `ROWNUM` under the Oracle dialect.
+- `TableReference.Stage`: a Snowflake stage reference (`@stage/path`, `@db.schema.stage`, `@~`, `@%table`); `Name` holds the location as written. Metadata extraction does not report stages as tables.
+- `FieldAccessExpression.QuoteStyle`: the delimiter of a quoted field, `"` or SQL Server `[`.
+- `TableOption.Pos` and `AlterTableOperation.Pos`: the position of the option's or action's first word. Unkeyed composite literals of these structs no longer compile; use keyed fields.
+- `SelectExtras.Model` (`*ModelClause`): the Oracle `MODEL` clause of a query, kept as the text after the `MODEL` keyword; transpiling it to another dialect is refused.
 
 ## CTE and Set Operations
 

@@ -2,7 +2,7 @@
 
 All notable changes to the "GoSQLX" extension will be documented in this file.
 
-## [1.19.0] - 2026-12-11
+## [1.19.0] - 2026-12-17
 
 Bundles the GoSQLX v1.19.0 language server. See the
 [main CHANGELOG](https://github.com/ajitpratap0/GoSQLX/blob/main/CHANGELOG.md)
@@ -20,6 +20,24 @@ for the full list.
   as the raw character U+FFFD instead of the escape `\ufffd`. The decoded
   strings are identical. The server still accepts messages with invalid UTF-8
   (replaced with U+FFFD) or duplicate keys (the last one wins), as before.
+- **Outline detail for SQL Server blocks**: the document outline shows the
+  statement kind in a symbol's detail instead of a Go type name, for example
+  `BEGIN TRY` (was `*ast.TryCatchStatement`), `BEGIN` and `IF`.
+- **UTF-16 columns**: diagnostic, symbol and code-action ranges count UTF-16
+  code units, as the protocol requires, so ranges on lines with non-ASCII text
+  move to where the editor expects them.
+- **Bundled server built with Go 1.27**: the bundled `gosqlx` binaries are
+  built with Go 1.27. On macOS they need macOS 13 (Ventura) or later.
+
+### Fixed
+- **Language server protocol**: the server negotiates `positionEncoding`
+  (LSP 3.17), matches the `Content-Length` header case-insensitively, answers a
+  request over the rate limit with `RequestCancelled`, and returns an empty
+  result instead of an internal error for a negative hover, completion or
+  signature-help position.
+- **Unknown dialect setting**: an unknown `gosqlx.dialect` value shows a
+  warning that lists the valid dialects, and the server falls back to
+  `generic`, instead of the value being ignored without notice.
 
 ## [1.18.2] - 2026-12-09
 

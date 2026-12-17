@@ -29,7 +29,7 @@ Linting SQL in CI is really three separate checks, and it helps to keep them apa
 | Check | Command | Fails when |
 |---|---|---|
 | Syntax | `gosqlx validate` | A file does not parse in the chosen dialect |
-| Style | `gosqlx lint` | A rule reports a violation, such as lowercase keywords or trailing whitespace |
+| Style | `gosqlx lint --fail-on-warn` | A rule reports an error or a warning, such as lowercase keywords or trailing whitespace |
 | Formatting | `gosqlx format --check` | A file differs from the formatter's output |
 
 Each exits with a non-zero status on failure, so they work in any CI system:
@@ -38,9 +38,11 @@ Each exits with a non-zero status on failure, so they work in any CI system:
 go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@v1.18.2
 
 gosqlx validate -r --dialect postgresql ./sql
-gosqlx lint -r ./sql
+gosqlx lint --fail-on-warn -r ./sql
 gosqlx format --check $(git ls-files '*.sql')
 ```
+
+Without `--fail-on-warn`, `gosqlx lint` fails only on error-severity violations and syntax errors; info rules never fail it. Since v1.19.0 files follow that rule too, where earlier releases failed a file on any violation, so keep the flag when warnings should block a merge.
 
 A syntax error points at the exact position and links to the error code reference:
 

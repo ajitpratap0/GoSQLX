@@ -82,13 +82,14 @@ The same checks are three commands that exit with a non-zero status on failure:
 
 ```bash
 gosqlx validate -r --dialect postgresql ./sql      # syntax
-gosqlx lint -r ./sql                               # style rules L001 to L010
+gosqlx lint --fail-on-warn -r ./sql                # style rules L001 to L010
 gosqlx format --check $(git ls-files '*.sql')      # formatting
 ```
 
 Useful flags:
 
-- `validate --dialect` and `lint --dialect` select the SQL dialect: `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake` or `clickhouse`.
+- `validate --dialect` and `lint --dialect` select the SQL dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift` or `clickhouse`.
+- `lint` exits 1 on an error-severity violation or a syntax error. Warnings, such as L007 keyword case, fail the run only with `--fail-on-warn`, and info rules (L005, L006, L008, L010) never do. From v1.19.0 this holds for files too; earlier releases failed a file on any violation.
 - `lint --security` also runs the SQL injection scanner; see [Detect SQL injection in Go](detect-sql-injection-in-go.md).
 - `lint --max-length 120` sets the line length for rule L005.
 - `validate --output-format sarif --output-file results.sarif` writes SARIF for code scanning dashboards.
@@ -100,7 +101,7 @@ The same commands work as a pre-commit hook, which catches problems before they 
 # .git/hooks/pre-commit
 files=$(git diff --cached --name-only --diff-filter=ACM -- '*.sql')
 [ -z "$files" ] && exit 0
-gosqlx validate $files && gosqlx lint $files
+gosqlx validate $files && gosqlx lint --fail-on-warn $files
 ```
 
 ## A Go test with all 30 rules

@@ -1,14 +1,14 @@
 # Migration Guide
 
-## v1.18.2 → v1.19.0 (2026-12-11)
+## v1.18.2 → v1.19.0 (2026-12-17)
 
-**Go 1.27 required, and a typed AST for SQL Server blocks**: v1.19.0 needs Go 1.27 or later. Exported signatures are unchanged apart from additions, except that `ast.InsertDialectFields` gains a first field, so unkeyed composite literals of it no longer compile. SQL Server `BEGIN ... END` and `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` now parse to new node types instead of `*ast.UtilityStatement`, and metadata extraction now reaches into them. WASM `gosqlxParse`, JSON escaping, `format` output for blocks and the MCP HTTP header limit also change. Work through the checklist below; the [CHANGELOG](../CHANGELOG.md) has the full list.
+**Go 1.27 required, and typed AST nodes for SQL Server blocks and raw statements**: v1.19.0 needs Go 1.27 or later. Exported function signatures are unchanged apart from additions. Struct fields were added to `ast.InsertDialectFields` (a new first field), `ast.TableOption` and `ast.AlterTableOperation` (a `Pos` field), so unkeyed composite literals of those structs no longer compile. SQL Server `BEGIN ... END` and `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH`, Snowflake `COPY INTO` and `CREATE TASK`, `CREATE TRIGGER`, Oracle materialized view logs and `ALTER ... COMPILE` now parse to new node types instead of `*ast.UtilityStatement`, and metadata extraction and lint now reach into them. `gosqlx lint` exit codes, WASM `gosqlxParse`, JSON escaping, `format` output and the MCP HTTP header limit also change, and `transpile` refuses more constructs that the target engine rejects. Work through the checklist below; the [CHANGELOG](../CHANGELOG.md) has the full list.
 
 ### Why upgrade
 
 - **Typed T-SQL blocks**: the statements inside a SQL Server block are parsed as ordinary statements, so visitors, `ast.Inspect` and metadata extraction see them. `IF`, `WHILE`, `DECLARE`, `SET @v`, `PRINT` and `EXEC` inside a block stay verbatim `*ast.UtilityStatement` leaves in this release. Top-level statement boundaries do not change.
 - **New procedural AST types**: `BlockStatement`, `TryCatchStatement` and the other nodes listed below, with traversal, SQL rendering and pool release support. Typed `IF` and `WHILE` statements are planned for a later release; in v1.19.0 they stay verbatim.
-- **Playground WASM size**: removing the JSON engine saves 11% in isolation. New grammar and checks increase the complete release to 3,517,062 bytes gzipped, 4.6% above v1.18.2 with the same Go 1.27.4 toolchain. See the changelog for the measured breakdown.
+- **Playground WASM size**: removing the JSON engine saves 11% in isolation, but new grammar, transpile rules and checks increase the complete release to 4,001,447 bytes gzipped, 19% above v1.18.2 with the same Go 1.27.4 toolchain. See the changelog for the measured breakdown.
 - **Go 1.27.5 builds**: the `gosqlx-mcp` image, release binaries, Python wheels and the WASM playground are built with Go 1.27.5, which carries upstream security fixes in `net/http`, `mime`, `mime/multipart` and `encoding/json`. Images up to v1.18.1 were built with Go 1.26.9, and v1.18.2 with Go 1.26.12.
 - **Fixes**: `Tokenizer.SetLogger` now logs. The tutorial example modules build again against the current API.
 
@@ -17,6 +17,10 @@
 - T-SQL procedural nodes in `pkg/sql/ast`: `StmtSpan`, `BlockStatement`, `TryCatchStatement`, `IfStatement`, `IfBranch`, `WhileStatement`, `DeclareStatement`, `VariableDecl`, `CursorDecl`, `SetVariableStatement`, `PrintStatement`, `ReturnStatement`, `ThrowStatement`, `RaiserrorStatement`, `WaitForStatement`, `ExecStatement`, `ExecArg`, `CursorOpStatement`, `BreakStatement`, `ContinueStatement`, `GotoStatement`, `LabelStatement`, `CreateRoutineStatement` and `RoutineParam`.
 - `ast.StatementKind(stmt)`, which returns the leading kind for both the old and the new node types.
 - `(*ast.AST).HasOpaqueTSQL()`, which reports whether part of a block could not be typed.
+- Typed raw-statement nodes: `ast.CopyIntoStatement` (with `ast.StatementOption`), `ast.CreateTriggerStatement`, `ast.CreateTaskStatement`, `ast.MaterializedViewLogStatement` and `ast.AlterCompileStatement`; `ast.SetSourceText` and `ast.CurrentSourceText`; `ast.Identifier.Pseudo` (`ast.PseudoColumnRownum` for Oracle `ROWNUM`) and `ast.TableReference.Stage` (Snowflake stages). See [the AST reference](api/ast.md#typed-raw-statements).
+- Opt-in fingerprint folding: `fingerprint.ModeFolded`, or `gosqlx.WithFingerprintFolding()` for `gosqlx.Normalize` and `gosqlx.Fingerprint`, folds every bind-parameter style to `?` and drops a sign written before a number. Folded fingerprints start with `v3:` (`fingerprint.VersionFolded`); default `v2:` fingerprints do not fold.
+- Lint verdict: `linter.CountSeverities`, `SeverityCounts.Fails` and `FileResult.Fails`, and the `error_count`, `warning_count`, `info_count`, `passed` and `parse_error` fields in MCP `lint_sql`, WASM `gosqlxLint`, the C binding's `gosqlx_lint` and `pygosqlx.lint`.
+- `formatter.FormatASTSource`, `formatter.RequiresTerminator`, `formatter.TerminatedStatements`, and `ast.ClearSourceSpellings` with `ast.FormatOptions.SourceDialect`.
 - `ast.InsertDialectFields.Exec`, the SQL Server `INSERT ... EXEC` source. `Exec` is the first field of the struct, so every field moved one position and an unkeyed composite literal no longer compiles. Switch to keyed fields:
 
   ```go
@@ -25,6 +29,8 @@
 
   f := ast.InsertDialectFields{Modifiers: []string{"IGNORE"}}
   ```
+
+- `ast.TableOption.Pos` and `ast.AlterTableOperation.Pos`, the position of the option's or action's first word. Unkeyed composite literals (`ast.TableOption{"ENGINE", ...}`) no longer compile; name the fields (`ast.TableOption{Name: "ENGINE", ...}`), which `go vet` already asks for.
 
 ### Breaking changes to act on
 
@@ -64,6 +70,24 @@
   - **Opaque parts**: a statement inside a block that cannot be parsed is kept as a `*ast.UtilityStatement` leaf. A block that cannot be completed falls back to the verbatim form. `tree.HasOpaqueTSQL()` reports whether a `UtilityStatement` occurs below a typed T-SQL statement. Top-level utility statements alone do not count.
   - **Unchanged**: top-level statement boundaries, other dialects and `BEGIN TRAN[SACTION]`. The security scanner scans `Text` as before, so its findings are unchanged. Nothing that parsed in v1.18.x is rejected.
   - **Depth fallback**: blocks nested past the parser's depth limit (100), or holding a statement that reaches it, still parse. The blocks within the limit are typed, and the innermost block that reaches it is kept verbatim, which `HasOpaqueTSQL` reports. Nothing that parsed before is rejected.
+- [ ] **Raw statements are typed**: Snowflake `COPY INTO` and `CREATE TASK`, `CREATE TRIGGER` (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite), Oracle `CREATE`/`DROP MATERIALIZED VIEW LOG` and `ALTER PACKAGE | PROCEDURE | FUNCTION | TRIGGER | TYPE ... COMPILE` now parse to `*ast.CopyIntoStatement`, `*ast.CreateTaskStatement`, `*ast.CreateTriggerStatement`, `*ast.MaterializedViewLogStatement` and `*ast.AlterCompileStatement` instead of `*ast.UtilityStatement`. Acceptance and statement boundaries are unchanged, and a statement outside the typed grammar is still a `UtilityStatement`.
+  - **Match on kind**: `ast.StatementKind(stmt)` returns the same kinds as before (`COPY`, `CREATE TASK`, `CREATE TRIGGER`, `CREATE MATERIALIZED VIEW LOG`, `ALTER PACKAGE`, ...) for both forms, so a switch on the kind needs no change:
+
+    ```go
+    switch ast.StatementKind(stmt) {
+    case "COPY", "CREATE TRIGGER", "CREATE TASK":
+        // matches the typed node and the verbatim fallback alike
+    }
+    ```
+
+  - **`Text`**: the source text that `UtilityStatement.Text` held is in the new nodes' `Text`; `SQL()` renders their fields.
+  - **JSON**: `gosqlx parse -f json` and other AST JSON name the new types (`"type": "CopyIntoStatement"`, `"CreateTriggerStatement"`, ...) instead of `"UtilityStatement"`, with the new nodes' fields. Consumers that key on `"UtilityStatement"` for these statements should key on the new type names or the statement kind.
+- [ ] **`gosqlx lint` exit codes** are the same for files, inline SQL and stdin: error-severity violations (such as L002) and syntax errors exit 1, warnings exit 1 only with `--fail-on-warn`, and info violations (L005, L006, L008, L010) never fail. A file with only warnings or info used to exit 1 and now exits 0. CI jobs that relied on warnings failing `gosqlx lint <file>` must add `--fail-on-warn`:
+
+  ```sh
+  gosqlx lint --fail-on-warn -r ./sql
+  ```
+
 - [ ] **WASM `gosqlxParse`**: with no version argument it now returns AST JSON v1, and any version other than 1 is rejected with an error. The legacy indented output is removed. Callers that read the legacy shape must read v1: compact, with a `node_type` on each node and zero-valued fields omitted. An omitted field means the zero value. Change the call and the reader together:
 
   ```js
@@ -80,6 +104,13 @@
 
 ### Behavior changes to check
 
+- [ ] **Lint verdict**: lint results from MCP `lint_sql`, WASM `gosqlxLint`, the C binding and `pygosqlx.lint` carry `error_count`, `warning_count`, `info_count` and `passed` (the `gosqlx lint` exit rule as a boolean), and `lint_sql`, `gosqlx_lint` and `LintResult` report `parse_error` for SQL that does not parse instead of an empty violation list. The playground runs L001-L030, so its `passed` can be false where the CLI passes (for example L011).
+- [ ] **Formatting keeps source spellings**: `format` and `SQL()` write SQL as it was written instead of a canonical spelling, so formatting keeps the fingerprint. `x::int` stays `x::int` (was `CAST(x AS int)`), MySQL `LIMIT 5, 10` and `OFFSET ... LIMIT` keep their order, string aliases keep their quotes, and parentheses around a whole query stay. Rendering for another dialect (`transpile`) still writes standard forms. Regenerate golden files; `ast.ClearSourceSpellings` switches a tree back to the standard forms.
+- [ ] **Formatter layout and `MERGE` terminator**: opaque procedure, function, trigger and block bodies keep their source line breaks, and typed T-SQL blocks print one statement per line. With the SQL Server dialect a `MERGE` always ends with `;`; in other dialects a `MERGE` that ends output holding more than one statement keeps its `;`. MySQL/MariaDB statements that hold an executable comment are returned exactly as written. Formatting now applies to the typed raw statements (trigger and task bodies, `COPY INTO` queries) too.
+- [ ] **Transpile refuses more constructs** with `*transpiler.UnsupportedConstructError` instead of copying SQL the target rejects: grouping forms the target does not run (`ROLLUP`, `CUBE`, `GROUPING SETS`, `GROUPING()` per target; `WITH ROLLUP`/`WITH CUBE` are rewritten to `ROLLUP(...)`/`CUBE(...)` where that is valid), `LAG`/`LEAD` with a non-NULL default to MariaDB and Redshift, Oracle-only `ALTER VIEW` actions, Snowflake `COPY INTO` and `CREATE TASK`, Oracle materialized view logs and `ALTER ... COMPILE` for other targets, a derived table without an alias for MySQL, MariaDB and SQL Server, one-engine DDL options, prepared statements, procedural units and bind parameters the target cannot bind, `VALUES` in positions the target rejects, and every SQL Server `::` for other targets. `transpile` also rewrites SQL both dialects accept but evaluate differently (NULL ordering, date arithmetic, `CAST`, division, string aggregates); the rest is listed in "Semantic differences transpile does not translate" in [CLI_GUIDE.md](CLI_GUIDE.md). Check transpile pipelines for new errors.
+- [ ] **Empty transpile input**: input with no statements (empty, whitespace, comments or only `;`) transpiles to empty output and succeeds in `gosqlx.Transpile`, `transpiler.Transpile`, `gosqlx transpile`, WASM, the C binding and `pygosqlx.transpile`; it used to fail with E2005 or `no SQL provided`.
+- [ ] **Metadata and lint for typed raw statements**: `ExtractTables`, `ExtractColumns`, `ExtractMetadata` and `gosqlx analyze` report the table of a trigger or materialized view log, the tables of `COPY INTO`, and the tables and columns inside trigger and task bodies; lint rules see the queries inside them. A Snowflake stage (`@stage`) is no longer reported as a table.
+
 - [ ] **Metadata extraction** (`gosqlx.ExtractMetadata`, `ExtractTables`, `ExtractColumns`, `ExtractFunctions`, and so `gosqlx analyze`, the MCP `analyze` and `extract` tools and the C binding) now includes the tables, columns and functions used inside SQL Server `BEGIN ... END` and `TRY ... CATCH` blocks. They were returned empty before. `BEGIN SELECT a FROM t1 JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1; END` now reports tables `t1`, `t2` and `t3`. Update tests and dashboards that expected empty results for such batches. Security findings are unchanged.
 - [ ] **Linter**: the AST rules check the statements inside SQL Server blocks as they do at top level, so blocks can report findings they did not before. `BEGIN UPDATE t SET a = 1 END` now reports L012 (UPDATE without WHERE), and L011, L013, L016 and L017 apply to DELETE, DROP and SELECT inside blocks. Update lint baselines for SQL Server procedure code.
 - [ ] **`gosqlx format`, the LSP formatter and transpile** print SQL Server blocks from the typed nodes, and end each statement inside a block with `;`. `BEGIN TRY UPDATE a SET x = 1 UPDATE b SET y = 2 END TRY ...` becomes `BEGIN TRY UPDATE a SET x = 1; UPDATE b SET y = 2; END TRY ...`. The output is valid T-SQL with the same meaning. Regenerate golden files that contain SQL Server blocks.
@@ -92,11 +123,16 @@
 
 | Component | v1.18.2 | v1.19.0 |
 |-----------|---------|---------|
+| Minimum Go | 1.26 | **1.27** (`go 1.27.0`) |
 | Library (`github.com/ajitpratap0/GoSQLX`) | 1.18.2 | **1.19.0** |
 | CLI | 1.18.2 | **1.19.0** |
 | MCP server (`server.json`) | 1.18.2 | **1.19.0** |
+| LSP and MCP `serverInfo.version` (follows `gosqlx.Version`) | 1.18.2 | **1.19.0** |
 | VS Code extension and Claude Code plugin | 1.18.2 | **1.19.0** |
+| C binding (`libgosqlx`, version from `gosqlx.Version`) | 1.18.2 | **1.19.0**: same exports |
 | Python bindings (`pygosqlx`, `python/pyproject.toml`) | 1.18.2 | **1.19.0** |
+| WASM playground (`gosqlxParse` default output) | legacy AST JSON | **AST JSON v1** |
+| Integrations (`integrations/gorm`, `integrations/opentelemetry`) | require 1.18.2, `go 1.27.0` | updated to **1.19.0** after the tag; need Go 1.27 |
 
 ## v1.17.0 → v1.18.0 (2026-11-28)
 

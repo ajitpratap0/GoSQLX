@@ -37,6 +37,9 @@ import (
 //   - SQL Server BEGIN...END and BEGIN TRY...END CATCH parse to typed BlockStatement and TryCatchStatement
 //   - T-SQL procedural AST types, ast.StatementKind and AST.HasOpaqueTSQL
 //   - Playground AST JSON v1 as the default; MCP HTTP header-value limit (64)
+//   - Typed COPY INTO, CREATE TASK, CREATE TRIGGER, materialized view log and ALTER ... COMPILE nodes
+//   - One lint verdict on every surface; lint exits alike for files, inline SQL and stdin
+//   - Opt-in fingerprint folding of bind parameters and signed numbers (v3)
 //
 // Version 1.18.2 includes:
 //   - SQL Server cursor OPEN/FETCH/CLOSE/DEALLOCATE, BREAK/CONTINUE, GOTO and labels parse

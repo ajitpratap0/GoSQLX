@@ -508,12 +508,11 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **MERGE** | ✅ Full | ✅ Full | 95% | MERGE statements with WHEN clauses |
 | **PIVOT/UNPIVOT** | ✅ Full | ✅ Full | — | Parsed and rendered since v1.14.0 (`FROM s PIVOT (...) AS p`). Also parsed for Oracle, Snowflake, BigQuery and Redshift: PIVOT/UNPIVOT is gated on the dialect capability `SupportsPivotUnpivot`. A bare table alias spelled `pivot`, `unpivot` or `qualify` is read as the clause in those dialects; write `AS pivot` (format does) |
 | **CROSS/OUTER APPLY** | ✅ Full | ✅ Full | — | `CROSS APPLY f(t.id) x`, `OUTER APPLY (SELECT ...) y` and `CROSS APPLY OPENJSON(...) WITH (...)` parse and format back as written |
-| **TRY/CATCH** | ✅ Full | ✅ Full | — | `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` parses to a `TryCatchStatement` |
-| **Procedures, functions, triggers, T-SQL blocks** | ✅ Full | 🔧 Syntax | — | `CREATE PROCEDURE/FUNCTION/TRIGGER`, `IF`/`WHILE`, `DECLARE` and `EXEC` are accepted as verbatim text. See [Verbatim procedural code](#verbatim-procedural-code) |
+| **TRY/CATCH** | ✅ Full | ✅ Full | — | `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` parses to `ast.TryCatchStatement` since v1.19.0. `gosqlx format`, the LSP formatter and transpile print the typed node and end each statement inside it with `;` |
+| **Procedures, functions, triggers** | ✅ Full | 🔧 Syntax | — | `CREATE PROCEDURE/FUNCTION`, `IF`/`WHILE`, `DECLARE` and `EXEC` are accepted as verbatim text. `CREATE TRIGGER` parses to `ast.CreateTriggerStatement` since v1.19.0, with the body statements the parser models typed. See [Verbatim procedural code](#verbatim-procedural-code) |
 | **HierarchyID** | ✅ Full | 🔧 Syntax | 20% | Data type recognition |
 | **T-SQL functions** | ✅ Full | ⚠️ Partial | 40% | Subset of T-SQL functions |
 | **BEGIN ... END blocks** | ⚠️ Partial | ⚠️ Partial | — | Parsed to `ast.BlockStatement` since v1.19.0, with the statements inside parsed as ordinary statements. `BEGIN TRAN[SACTION]` is unchanged |
-| **TRY ... CATCH** | ⚠️ Partial | ⚠️ Partial | — | `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` parsed to `ast.TryCatchStatement` since v1.19.0. `gosqlx format`, the LSP formatter and transpile print the typed nodes and end each statement inside a block with `;` |
 | **Static and method calls** | ✅ Full | ✅ Full | — | `geography::Point(1, 2, 4326).STDistance(g)`, `dbo.MyType::Parse('x')`, CLR properties such as `geography::Point(1, 2, 4326).Lat`, `@g.Lat` and `(t.geo).Lat`, `@x.value('(/a)[1]', 'int')`, `CAST(x AS xml).value(...)` are written back as they were; `type::Member(args)` is no longer rewritten to a `CAST`. SQL Server has no `::` cast, so `x::int`, `x::varchar(10)` and `t.x::Foo(1)` are static members of the type named before `::` and are written back as written. Parse and format only: `transpile` refuses it for other targets |
 | **$PARTITION, TOP (subquery)** | ✅ Full | ✅ Full | — | `$PARTITION.pf(x)` and `TOP (SELECT ...)` |
 
@@ -541,7 +540,7 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **ATTACH/DETACH** | ✅ Full | 🔧 Syntax | 10% | Parsed as verbatim text (`UtilityStatement`); no semantic analysis |
 | **VACUUM / REINDEX / ANALYZE** | ✅ Full | 🔧 Syntax | — | Parsed as verbatim text (`UtilityStatement`) |
 | **CREATE VIRTUAL TABLE** (FTS5, rtree) | ✅ Full | 🔧 Syntax | — | `CREATE VIRTUAL TABLE t USING fts5(...)` is accepted as verbatim text; the module arguments are not analysed |
-| **Triggers** | ✅ Full | 🔧 Syntax | — | `CREATE TRIGGER ... BEGIN ... END` is accepted as verbatim text; `DROP TRIGGER` likewise |
+| **Triggers** | ✅ Full | ✅ Full | — | `CREATE TRIGGER ... BEGIN ... END` parses to `ast.CreateTriggerStatement` since v1.19.0, with the statements of its body parsed; `DROP TRIGGER` is accepted as verbatim text |
 | **RETURNING, UPSERT, `UPDATE ... FROM`, `->`/`->>`, STRICT, generated columns** | ✅ Full | ✅ Full | — | Parse under `--dialect sqlite` |
 | **Type affinity** | ✅ Full | ⚠️ Partial | 30% | Flexible typing |
 | **WITHOUT ROWID** | ✅ Full | ✅ Full | 85% | CREATE TABLE option fully supported |
@@ -822,13 +821,13 @@ GoSQLX provides a first-class dialect mode engine that threads the SQL dialect t
 |---------|---------------|-------------|--------------------------|--------|
 | **PostgreSQL** | `"postgresql"` | Full PG keywords | `::`, `ON CONFLICT`, `$$`, JSONB ops, LATERAL, DISTINCT ON | ✅ Default dialect |
 | **MySQL** | `"mysql"` | MySQL keywords | SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE KEY, LIMIT n,m, GROUP_CONCAT, MATCH AGAINST, REGEXP, `\|\|` as logical OR; routines, triggers, events, HANDLER and XA are verbatim text | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text |
-| **SQL Server** | `"sqlserver"` | T-SQL keywords | MERGE, bracket identifiers `[col]`, PIVOT/UNPIVOT | ✅ PIVOT/UNPIVOT (since v1.14.0); CROSS/OUTER APPLY and TRY/CATCH parse; procedures and T-SQL blocks are verbatim text |
+| **SQL Server** | `"sqlserver"` | T-SQL keywords | MERGE, bracket identifiers `[col]`, PIVOT/UNPIVOT | ✅ PIVOT/UNPIVOT (since v1.14.0); CROSS/OUTER APPLY and TRY/CATCH parse; `BEGIN ... END` and TRY/CATCH blocks and `CREATE TRIGGER` are typed; procedures, functions and `IF`/`WHILE` stay verbatim text |
 | **Oracle** | `"oracle"` | Oracle keywords | DUAL table, basic PL/SQL keywords, MINUS as EXCEPT, `:1`/`:name` binds, CONNECT BY / START WITH / PRIOR | ⚠️ Queries and DDL parse; PL/SQL is verbatim text |
-| **SQLite** | `"sqlite"` | SQLite keywords | Flexible typing, PRAGMA, upsert, RETURNING, WITHOUT ROWID/STRICT; ATTACH, VACUUM, virtual tables and triggers are verbatim text | ⚠️ Core syntax parses; utility statements are verbatim text |
-| **Snowflake** | `"snowflake"` | Snowflake keywords | MATCH_RECOGNIZE, @stage, SAMPLE, QUALIFY, VARIANT paths, time-travel, MINUS, LATERAL FLATTEN, TRY_CAST, IGNORE/RESPECT NULLS, LIKE ANY/ALL, CREATE STAGE/STREAM/TASK/PIPE stubs | ✅ 87/87 on the project's QA corpus (project metric, not real-world coverage) |
+| **SQLite** | `"sqlite"` | SQLite keywords | Flexible typing, PRAGMA, upsert, RETURNING, WITHOUT ROWID/STRICT; triggers are typed (`CreateTriggerStatement`); ATTACH, VACUUM and virtual tables are verbatim text | ⚠️ Core syntax parses; utility statements are verbatim text |
+| **Snowflake** | `"snowflake"` | Snowflake keywords | MATCH_RECOGNIZE, @stage, SAMPLE, QUALIFY, VARIANT paths, time-travel, MINUS, LATERAL FLATTEN, TRY_CAST, IGNORE/RESPECT NULLS, LIKE ANY/ALL, typed `COPY INTO` and `CREATE TASK`, CREATE STAGE/STREAM/PIPE stubs | ✅ 87/87 on the project's QA corpus (project metric, not real-world coverage) |
 | **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 on the project's QA corpus (project metric, not real-world coverage; was 69/83 in v1.14.0) |
 | **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, FOR PORTION OF, WITH SYSTEM VERSIONING, PERIOD FOR; Oracle-style CONNECT BY is accepted although MariaDB servers lack it | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text; see [MariaDB-Specific Features](#mariadb-specific-features) |
-| **BigQuery** | `"bigquery"` | BigQuery keywords | Composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT | ⚠️ Keywords + basic parsing |
+| **BigQuery** | `"bigquery"` | Generic keywords + BigQuery grammar | Arrays and subscripts, `STRUCT`, `UNNEST ... WITH OFFSET`, `SAFE_CAST`, BigQuery string/comment/parameter lexing, composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT | ⚠️ Common Standard SQL forms parse; scripting statements are verbatim text |
 | **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT, column `ENCODE` / `DISTKEY` / `SORTKEY` / `IDENTITY(seed, step)` / `COLLATE CASE_INSENSITIVE`, table `DISTSTYLE` / `DISTKEY` / `[COMPOUND \| INTERLEAVED] SORTKEY` | ⚠️ Keywords + basic parsing |
 | **Generic** | `"generic"` | Standard SQL keywords | No dialect-specific syntax; table functions in FROM/JOIN (accepted by every dialect) and composite field access allowed | ✅ |
 
@@ -867,7 +866,7 @@ gosqlx format --dialect mysql query.sql
 - `CROSS APPLY` / `OUTER APPLY` parse (derived tables, table-valued functions, `OPENJSON ... WITH`)
 - `TRY ... CATCH` parses; `OPENROWSET` and `OPENQUERY` parse as table functions
 - Temporal tables: `ALTER TABLE t ADD PERIOD FOR SYSTEM_TIME (s, e)` (alone or after the column definitions of one `ADD`) and `DROP PERIOD FOR SYSTEM_TIME`
-- Procedures, functions, triggers, `IF`/`WHILE`, `DECLARE` and `EXEC` are accepted as verbatim text and reported by `validate` as not fully checked
+- Procedures, functions, `IF`/`WHILE`, `DECLARE` and `EXEC` are accepted as verbatim text and reported by `validate` as not fully checked; `CREATE TRIGGER` parses to `ast.CreateTriggerStatement` (since v1.19.0)
 - The project-corpus pass rate (277/277) is a project metric, not a statement about real-world T-SQL
 
 #### Oracle
@@ -891,7 +890,7 @@ gosqlx format --dialect mysql query.sql
 - MINUS as EXCEPT synonym, LATERAL FLATTEN, named arguments (`name => expr`)
 - TRY_CAST, IGNORE NULLS / RESPECT NULLS
 - LIKE ANY/ALL and ILIKE ANY/ALL
-- CREATE STAGE/STREAM/TASK/PIPE stubs (parsed but not semantically validated)
+- `COPY INTO` parses to `ast.CopyIntoStatement` and `CREATE TASK` to `ast.CreateTaskStatement` (since v1.19.0); CREATE STAGE/STREAM/PIPE are stubs (parsed but not semantically validated)
 - USE [WAREHOUSE|DATABASE|SCHEMA|ROLE]
 - DESCRIBE parses for `TABLE`, `VIEW`, `STAGE`, `WAREHOUSE`, `TASK`, `STREAM`, `PIPE` and `SCHEMA`. These are not parsed: `DESCRIBE DATABASE`, `FUNCTION`, `INTEGRATION`, `SEQUENCE`, `USER`, `SHARE`, `FILE FORMAT`, `DYNAMIC TABLE`, `MATERIALIZED VIEW`, `RESULT`, and `DESCRIBE TABLE ... TYPE = ...`
 - COPY INTO / PUT / GET / LIST / REMOVE stubs
@@ -980,7 +979,7 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 |----------|---------------|------------|----------------|-------|
 | **PostgreSQL** | 95% | 85% | ⭐⭐⭐⭐⭐ Excellent | Default dialect, best supported |
 | **MySQL** | 95% | 85% | ⭐⭐⭐⭐⭐ Excellent | Full dialect parsing (since v1.8.0) |
-| **SQL Server** | 85% | 65% | ⭐⭐⭐⭐ Very Good | Queries, MERGE, APPLY, PIVOT; procedural code is verbatim text |
+| **SQL Server** | 85% | 65% | ⭐⭐⭐⭐ Very Good | Queries, MERGE, APPLY, PIVOT, typed blocks and TRY/CATCH; procedures and `IF`/`WHILE` are verbatim text |
 | **Oracle** | 80% | 60% | ⭐⭐⭐⭐ Good | Queries, CONNECT BY, MERGE; PL/SQL is verbatim text |
 | **SQLite** | 85% | 50% | ⭐⭐⭐⭐ Good | Core syntax; utility statements are verbatim text |
 | **MariaDB** | 95% | n/a | ⭐⭐⭐⭐ Very Good | The extension share is not measured; MySQL superset + SEQUENCE DDL and temporal tables (partial); CONNECT BY is accepted but not a MariaDB feature |
@@ -1084,7 +1083,7 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 
 ### Suitable with Considerations
 
-- **Advanced dialect-specific features** (verbatim text only: stored routines, triggers, events, PL/SQL and T-SQL blocks, ATTACH/DETACH, virtual tables)
+- **Advanced dialect-specific features** (verbatim text only: stored routines, events, PL/SQL blocks, T-SQL `IF`/`WHILE` and procedure bodies, ATTACH/DETACH, virtual tables)
 - **Complex XML operations** (syntax recognition only)
 - **Dialect-specific functions** (DECODE, NVL, recognized as generic functions)
 - **Newest SQL standard features (SQL-2011+)**

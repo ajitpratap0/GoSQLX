@@ -53,18 +53,23 @@ type Server struct {
 }
 
 // serverInstructions is returned in the initialize result so the client
-// model knows when to reach for each tool.
-const serverInstructions = `GoSQLX parses, validates, formats, lints, and security-scans SQL locally. ` +
+// model knows when to reach for each tool. The dialect sentence is built from
+// keywords.DialectNames and DialectAliases, so it cannot drift from the enum.
+var serverInstructions = `GoSQLX parses, validates, formats, lints, and security-scans SQL locally. ` +
 	`All tools are read-only, deterministic, and never connect to a database or execute SQL.
 
 Pick the narrowest tool for the request:
-- analyze_sql: one-shot review of a query (validity, statement types, tables/columns/functions, security findings, lint violations, formatted SQL). Prefer it when the user asks to "review", "check", or "analyze" SQL; hosts that support MCP Apps render it as an interactive report.
-- validate_sql: is the SQL syntactically valid, optionally for a specific dialect (postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, clickhouse).
+- analyze_sql: one-shot review of a query (validity, statement types, tables/columns/functions, security findings, lint verdict and violations, formatted SQL). Prefer it when the user asks to "review", "check", or "analyze" SQL; hosts that support MCP Apps render it as an interactive report.
+- validate_sql: is the SQL syntactically valid; unchecked_statements lists procedural code accepted as text without a full syntax check.
 - format_sql: pretty-print SQL, one clause per line. Options: uppercase_keywords=true upper-cases all keywords, but not data type names (default false: clause keywords upper-case, other keywords such as like may keep their input case); indent_size=0 puts each statement on one line, larger values only indent nested blocks such as CREATE TABLE columns; add_semicolon appends ";".
 - parse_sql: statement count and AST statement types.
 - extract_metadata: tables, columns, and functions referenced.
 - security_scan: SQL-injection pattern detection (tautologies, UNION-based, stacked queries, comment bypass, ...), with severities.
-- lint_sql: style rules L001-L010 (whitespace, indentation, line length, alignment, keyword case, comma placement, aliasing).
+- lint_sql: style rules L001-L010 (whitespace, indentation, line length, alignment, keyword case, comma placement, aliasing); passed is the gosqlx lint verdict, and parse_error is set when the SQL does not parse.
+
+Every tool except security_scan takes an optional dialect: ` + strings.Join(sqlkeywords.DialectNames(), ", ") +
+	`. Names are case-insensitive, and aliases are accepted (` + strings.Join(sqlkeywords.DialectAliases(), ", ") +
+	`). Pass the dialect when the target database is known; SQL Server T-SQL (TOP, BEGIN TRY ... END CATCH) needs sqlserver. Without it the generic parser is used.
 
 Pass the SQL text exactly as the user wrote it. Results are JSON; summarise them for the user rather than repeating them verbatim.`
 

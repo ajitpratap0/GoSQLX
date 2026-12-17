@@ -105,6 +105,7 @@ const (
 	dOracle     = keywords.DialectOracle
 	dSnowflake  = keywords.DialectSnowflake
 	dClickHouse = keywords.DialectClickHouse
+	dBigQuery   = keywords.DialectBigQuery
 )
 
 // hazard describes a construct and the dialects that accept it. Every target
@@ -123,20 +124,23 @@ type hazard struct {
 func (h *hazard) allows(to keywords.SQLDialect) bool { return slices.Contains(h.accepts, to) }
 
 var (
-	hzFinal       = &hazard{name: "ClickHouse FINAL", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzPrewhere    = &hazard{name: "ClickHouse PREWHERE", accepts: []keywords.SQLDialect{dClickHouse}, hint: "use WHERE"}
-	hzSample      = &hazard{name: "ClickHouse SAMPLE", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzArrayJoin   = &hazard{name: "ClickHouse ARRAY JOIN", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzLimitBy     = &hazard{name: "ClickHouse LIMIT .. BY", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzSettings    = &hazard{name: "ClickHouse SETTINGS", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzFormat      = &hazard{name: "ClickHouse FORMAT", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzWithFill    = &hazard{name: "ClickHouse ORDER BY .. WITH FILL", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzInterpolate = &hazard{name: "ClickHouse INTERPOLATE", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzInsertFunc  = &hazard{name: "ClickHouse INSERT INTO FUNCTION", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzTableHints  = &hazard{name: "SQL Server table hint (WITH (...))", accepts: []keywords.SQLDialect{dSQLServer}}
-	hzQueryHints  = &hazard{name: "SQL Server OPTION (...) query hint", accepts: []keywords.SQLDialect{dSQLServer}}
-	hzForOutput   = &hazard{name: "SQL Server FOR JSON / FOR XML", accepts: []keywords.SQLDialect{dSQLServer}}
-	hzOutput      = &hazard{name: "SQL Server OUTPUT clause", accepts: []keywords.SQLDialect{dSQLServer}, hint: "use RETURNING where the target supports it"}
+	hzFinal     = &hazard{name: "ClickHouse FINAL", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzPrewhere  = &hazard{name: "ClickHouse PREWHERE", accepts: []keywords.SQLDialect{dClickHouse}, hint: "use WHERE"}
+	hzSample    = &hazard{name: "ClickHouse SAMPLE", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzArrayJoin = &hazard{name: "ClickHouse ARRAY JOIN", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzLimitBy   = &hazard{name: "ClickHouse LIMIT .. BY", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzSettings  = &hazard{name: "ClickHouse SETTINGS", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzFormat    = &hazard{name: "ClickHouse FORMAT", accepts: []keywords.SQLDialect{dClickHouse}}
+	// hzCHColumnMatcher covers the ClickHouse-only wildcard modifiers:
+	// * LIKE, EXCEPT STRICT, EXCEPT ('regexp'), REPLACE STRICT and APPLY.
+	hzCHColumnMatcher = &hazard{name: "ClickHouse column matcher (* LIKE, EXCEPT STRICT, EXCEPT (regexp), REPLACE STRICT, APPLY)", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzWithFill        = &hazard{name: "ClickHouse ORDER BY .. WITH FILL", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzInterpolate     = &hazard{name: "ClickHouse INTERPOLATE", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzInsertFunc      = &hazard{name: "ClickHouse INSERT INTO FUNCTION", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzTableHints      = &hazard{name: "SQL Server table hint (WITH (...))", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzQueryHints      = &hazard{name: "SQL Server OPTION (...) query hint", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzForOutput       = &hazard{name: "SQL Server FOR JSON / FOR XML", accepts: []keywords.SQLDialect{dSQLServer}}
+	hzOutput          = &hazard{name: "SQL Server OUTPUT clause", accepts: []keywords.SQLDialect{dSQLServer}, hint: "use RETURNING where the target supports it"}
 	// QUALIFY: ClickHouse filters after the window functions as Snowflake
 	// does (checked on a live server). Oracle stays refused: the supported
 	// Oracle target is 19c, and QUALIFY needs 23ai.
@@ -157,6 +161,16 @@ var (
 	hzDMLOrder     = &hazard{name: "ORDER BY / LIMIT in UPDATE or DELETE", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzSystemTime   = &hazard{name: "FOR SYSTEM_TIME", accepts: []keywords.SQLDialect{dMariaDB, dSQLServer}}
 	hzVersioning   = &hazard{name: "WITH SYSTEM VERSIONING / PERIOD FOR", accepts: []keywords.SQLDialect{dMariaDB}}
+	hzSelectAs     = &hazard{name: "BigQuery SELECT AS STRUCT / AS VALUE", accepts: []keywords.SQLDialect{dBigQuery}}
+	hzBQAggClause  = &hazard{name: "BigQuery aggregate clause (IGNORE NULLS inside the call, HAVING MAX / MIN, LIMIT)", accepts: []keywords.SQLDialect{dBigQuery}}
+	hzInsertRow    = &hazard{name: "BigQuery MERGE ... INSERT ROW", accepts: []keywords.SQLDialect{dBigQuery}, hint: "list the columns: INSERT (a, b) VALUES (s.a, s.b)"}
+	hzCastFormat   = &hazard{name: "BigQuery CAST ... FORMAT", accepts: []keywords.SQLDialect{dBigQuery}}
+	hzRelationArg  = &hazard{name: "BigQuery MODEL / TABLE function argument", accepts: []keywords.SQLDialect{dBigQuery}}
+	hzModel        = &hazard{name: "Oracle MODEL clause", accepts: []keywords.SQLDialect{dOracle}}
+	// hzCharsetHex is a MySQL character-set introducer before a hex or bit
+	// value (_latin1 X'41', _binary 0x41): elsewhere the value has no
+	// character set, and X'..' / 0x.. mean other types.
+	hzCharsetHex   = &hazard{name: "MySQL character-set introducer on a hex or bit literal", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzSequence     = &hazard{name: "sequence DDL", accepts: []keywords.SQLDialect{dPostgres, dSQLServer, dOracle, dMariaDB, dSnowflake}}
 	hzArrayCtor    = &hazard{name: "ARRAY[...] constructor", accepts: []keywords.SQLDialect{dPostgres}}
 	hzLocking      = &hazard{name: "FOR UPDATE / FOR SHARE locking clause", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dOracle}}
@@ -166,18 +180,9 @@ var (
 	hzUnsigned     = &hazard{name: "MySQL UNSIGNED / ZEROFILL / SIGNED type", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzPipesConcat  = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
 	hzInterval     = &hazard{name: "INTERVAL expression", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSnowflake, dClickHouse}, hint: "use the target's date arithmetic functions"}
-	hzColonParam   = &hazard{name: "named :parameter placeholder", accepts: []keywords.SQLDialect{dOracle, dSQLite, dSnowflake}}
-	// Trailing GROUP BY modifiers. Checked against live engines: Oracle
-	// (ORA-03048), PostgreSQL and SQLite reject all three; MySQL has no WITH
-	// CUBE (MariaDB parses it but refuses it as not supported); WITH TOTALS
-	// is ClickHouse's alone. Snowflake is refused too, but it was not checked
-	// against a live engine. Like every hazard these apply only to targets
-	// with a support table (hazardKnown): BigQuery, Redshift and generic still
-	// receive the modifiers unchanged. ROLLUP and CUBE have a GROUP BY
-	// ROLLUP(...) / CUBE(...) equivalent that is not written automatically.
-	hzWithRollup = &hazard{name: "GROUP BY ... WITH ROLLUP", accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer, dClickHouse}, hint: "use GROUP BY ROLLUP(...)", manual: true}
-	hzWithCube   = &hazard{name: "GROUP BY ... WITH CUBE", accepts: []keywords.SQLDialect{dSQLServer, dClickHouse}, hint: "use GROUP BY CUBE(...)", manual: true}
-	hzWithTotals = &hazard{name: "ClickHouse GROUP BY ... WITH TOTALS", accepts: []keywords.SQLDialect{dClickHouse}}
+	// Bind parameters and variables (?, $1, :name, @name, @@name, ...) are
+	// translated or refused by the parameter stage (params.go), which sees
+	// the source token order.
 	// GROUP BY ALL: Oracle stays refused for the same reason as QUALIFY
 	// (the supported Oracle target is 19c; GROUP BY ALL needs 23ai). The
 	// other checked engines have no such form (#1041).
@@ -202,6 +207,7 @@ func modifierHazard(m string) *hazard {
 // same-meaning function in other dialects.
 var mysqlFuncHazards = []funcHazard{
 	{"DATE_FORMAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"TIME_FORMAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"STR_TO_DATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"GROUP_CONCAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB, dSQLite}},
 	{"UNIX_TIMESTAMP", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
@@ -277,7 +283,8 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 }
 
 // hazardKnown reports whether d has a support table. Other targets (BigQuery,
-// Redshift, generic) are not checked.
+// Redshift, generic) are not checked, except for the grouping forms of
+// BigQuery and Redshift (groupingKnown).
 func hazardKnown(d keywords.SQLDialect) bool {
 	switch d {
 	case dMySQL, dMariaDB, dPostgres, dSQLite, dSQLServer, dOracle, dSnowflake, dClickHouse:
@@ -305,10 +312,15 @@ type hazardWalk struct {
 	changed      bool
 	plusToConcat bool // a T-SQL + chain became ||
 	dqOnly       bool // only the double-quoted string translation (from == to or unchecked target)
-	arithSeen    map[ast.Node]struct{}
-	concats      map[*ast.BinaryExpression]struct{}
-	arith        map[ast.Expression]struct{} // current-time operands of + or -
-	seen         map[seenPtr]bool
+	groupingOnly bool // a target with no support table but a grouping row (BigQuery, Redshift)
+	// groupingCalls: the source may hold a GROUPING() call (its text has
+	// "grouping" in some letter case), so a SELECT is searched for one.
+	groupingCalls bool
+	arithSeen     map[ast.Node]struct{}
+	concats       map[*ast.BinaryExpression]struct{}
+	arith         map[ast.Expression]string // current-time operands of + or - ("date arithmetic") or of Oracle TRUNC / ROUND
+	seen          map[seenPtr]bool
+	valuesAt      map[*ast.Values]valuesPlace // where each VALUES query sits (values_hazards.go)
 }
 
 func (w *hazardWalk) require(h *hazard, pos models.Location) {
@@ -452,25 +464,89 @@ func (w *hazardWalk) replaceSlot(e reflect.Value, konst bool, pos models.Locatio
 	if w.dqOnly {
 		return nil
 	}
-	if x, ok := e.Interface().(ast.Expression); ok && isCurrentTime(x, w.from) {
-		if _, inArith := w.arith[x]; inArith {
+	x, ok := e.Interface().(ast.Expression)
+	if !ok {
+		return nil
+	}
+	if w.from == dOracle {
+		if repl, today := w.oracleToday(x); today {
+			return repl
+		}
+	}
+	if isCurrentTime(x, w.from) {
+		name := currentTimeName(x, w.from)
+		if where, inArith := w.arith[x]; inArith {
+			hint := "Oracle and T-SQL add and subtract days or date parts here; use the target's interval arithmetic"
+			switch {
+			case where == dateArithmetic:
+			case name == "Oracle SYSDATE":
+				hint = "SYSDATE is the time in the Oracle server's operating-system time zone, which no target's current date follows; " +
+					"use the target's current date (it follows the session time zone, like Oracle CURRENT_DATE)"
+			default:
+				hint = "Oracle " + where + " of a date works to the day or to a format unit; use the target's date truncation"
+			}
 			w.found = append(w.found, &UnsupportedConstructError{
-				Construct: currentTimeName(w.from) + " in date arithmetic", Pos: currentTimePos(x), Target: w.to,
-				Hint: "Oracle and T-SQL add and subtract days or date parts here; use the target's interval arithmetic",
+				Construct: name + " in " + where, Pos: currentTimePos(x), Target: w.to,
+				Hint: hint,
 			})
 			return nil
+		}
+		if name == "Oracle CURRENT_DATE" {
+			if hint := noSessionDate(w.to); hint != "" {
+				w.found = append(w.found, &UnsupportedConstructError{
+					Construct: name, Pos: currentTimePos(x), Target: w.to, Hint: hint,
+				})
+				return nil
+			}
 		}
 		return &ast.Identifier{Name: "CURRENT_TIMESTAMP"}
 	}
 	return nil
 }
 
+// oracleToday handles Oracle TRUNC(CURRENT_DATE) (or with a day unit), today
+// in the session time zone: written as the target's current date, or refused
+// where the target has no date in the session time zone. today is false when
+// x is not that call, or when it is an operand of date arithmetic, which is
+// refused on its CURRENT_DATE instead.
+func (w *hazardWalk) oracleToday(x ast.Expression) (repl ast.Expression, today bool) {
+	r, ok := rules.OracleToday(x, w.to)
+	if !ok {
+		return nil, false
+	}
+	f, _ := x.(*ast.FunctionCall)
+	if where, marked := w.arith[f.Arguments[0]]; marked && where == dateArithmetic {
+		return nil, false
+	}
+	if r != nil {
+		return r, true
+	}
+	w.found = append(w.found, &UnsupportedConstructError{
+		Construct: "Oracle TRUNC(CURRENT_DATE)", Pos: f.Pos, Target: w.to, Hint: noSessionDate(w.to),
+	})
+	// The call itself is kept, so its CURRENT_DATE is not reported again.
+	return x, true
+}
+
+// noSessionDate explains why a target has no current date in the session
+// time zone, which Oracle CURRENT_DATE follows, or returns "".
+func noSessionDate(to keywords.SQLDialect) string {
+	switch to {
+	case dSQLServer:
+		return "Oracle CURRENT_DATE is the date and time in the session time zone; SQL Server has none (GETDATE() is the server's local time); write CAST(GETDATE() AS DATE) or GETDATE() if the server's date or time is meant"
+	case dSQLite:
+		return "Oracle CURRENT_DATE is the date and time in the session time zone; SQLite has none ('now' is UTC); write DATE('now') or DATETIME('now') if the UTC date or time is meant"
+	}
+	return ""
+}
+
 // isCurrentTime reports whether e is the source dialect's "now" without
-// arguments: Oracle SYSDATE, T-SQL GETDATE().
+// arguments: Oracle SYSDATE and CURRENT_DATE (both a DATE with the time of
+// day), T-SQL GETDATE().
 func isCurrentTime(e ast.Expression, from keywords.SQLDialect) bool {
 	switch x := e.(type) {
 	case *ast.Identifier:
-		return from == dOracle && x != nil && strings.EqualFold(x.Name, "SYSDATE") &&
+		return from == dOracle && x != nil && (strings.EqualFold(x.Name, "SYSDATE") || strings.EqualFold(x.Name, "CURRENT_DATE")) &&
 			x.Table == "" && x.QuoteStyle == 0 && !x.Quoted
 	case *ast.FunctionCall:
 		return from == dSQLServer && x != nil && strings.EqualFold(x.Name, "GETDATE") && len(x.Arguments) == 0 &&
@@ -479,9 +555,9 @@ func isCurrentTime(e ast.Expression, from keywords.SQLDialect) bool {
 	return false
 }
 
-func currentTimeName(from keywords.SQLDialect) string {
-	if from == dOracle {
-		return "Oracle SYSDATE"
+func currentTimeName(e ast.Expression, from keywords.SQLDialect) string {
+	if id, ok := e.(*ast.Identifier); ok && id != nil && from == dOracle {
+		return "Oracle " + strings.ToUpper(id.Name)
 	}
 	return "GETDATE()"
 }
@@ -505,11 +581,15 @@ func (w *hazardWalk) markArithmetic(b *ast.BinaryExpression) {
 	if b.Operator != "+" && b.Operator != "-" {
 		return
 	}
-	w.markCurrentTimeBelow(b)
+	w.markCurrentTimeBelow(b, dateArithmetic)
 }
 
-// markCurrentTimeBelow marks the current-time nodes in the subtree of root.
-func (w *hazardWalk) markCurrentTimeBelow(root ast.Node) {
+// dateArithmetic names a current-time operand of + or - in a refusal.
+const dateArithmetic = "date arithmetic"
+
+// markCurrentTimeBelow marks the current-time nodes in the subtree of root as
+// used in where (date arithmetic, TRUNC, ROUND).
+func (w *hazardWalk) markCurrentTimeBelow(root ast.Node, where string) {
 	if w.arithSeen == nil {
 		w.arithSeen = map[ast.Node]struct{}{}
 	}
@@ -533,9 +613,9 @@ func (w *hazardWalk) markCurrentTimeBelow(root ast.Node) {
 		}
 		if x, ok := n.(ast.Expression); ok && isCurrentTime(x, w.from) {
 			if w.arith == nil {
-				w.arith = map[ast.Expression]struct{}{}
+				w.arith = map[ast.Expression]string{}
 			}
-			w.arith[x] = struct{}{}
+			w.arith[x] = where
 			continue
 		}
 		stack = append(stack, n.Children()...)
@@ -605,6 +685,7 @@ var (
 	orderByType    = reflect.TypeFor[ast.OrderByExpression]()
 	createTableT   = reflect.TypeFor[ast.CreateTableStatement]()
 	createViewT    = reflect.TypeFor[ast.CreateViewStatement]()
+	createMatViewT = reflect.TypeFor[ast.CreateMaterializedViewStatement]()
 	dropType       = reflect.TypeFor[ast.DropStatement]()
 	truncateType   = reflect.TypeFor[ast.TruncateStatement]()
 	columnDefType  = reflect.TypeFor[ast.ColumnDef]()
@@ -612,7 +693,6 @@ var (
 	binaryType     = reflect.TypeFor[ast.BinaryExpression]()
 	funcCallType   = reflect.TypeFor[ast.FunctionCall]()
 	identType      = reflect.TypeFor[ast.Identifier]()
-	literalValueT  = reflect.TypeFor[ast.LiteralValue]()
 	intervalType   = reflect.TypeFor[ast.IntervalExpression]()
 	outerJoinType  = reflect.TypeFor[ast.OuterJoinMarker]()
 	arrayCtorType  = reflect.TypeFor[ast.ArrayConstructorExpression]()
@@ -623,6 +703,9 @@ var (
 	createIndexT   = reflect.TypeFor[ast.CreateIndexStatement]()
 	alterTableOpT  = reflect.TypeFor[ast.AlterTableOperation]()
 	inExprType     = reflect.TypeFor[ast.InExpression]()
+	starExprType   = reflect.TypeFor[ast.StarExpression]()
+	mergeActionT   = reflect.TypeFor[ast.MergeAction]()
+	keywordArgT    = reflect.TypeFor[ast.KeywordArgument]()
 )
 
 // visit dispatches on the node type. Source-side rewrites (w.translate) run
@@ -633,6 +716,15 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		w.visitSource(t, v)
 		return
 	}
+	if w.groupingOnly {
+		if t == selectType {
+			if s := addr[ast.SelectStatement](v); s != nil {
+				w.checkGrouping(s, pos)
+			}
+		}
+		return
+	}
+	w.visitValues(t, v, pos)
 	switch t {
 	case selectType:
 		if s := addr[ast.SelectStatement](v); s != nil {
@@ -649,6 +741,15 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			}
 			if r.Final {
 				w.require(hzFinal, pos)
+			}
+			// MySQL, MariaDB and SQL Server reject a derived table without
+			// an alias (MySQL error 1248, a syntax error in the others);
+			// Oracle, PostgreSQL 16+, SQLite, Snowflake and ClickHouse
+			// accept it.
+			if (r.Subquery != nil || r.SetSubquery != nil) && r.Alias == "" &&
+				(mysqlFamily(w.to) || w.to == dSQLServer) {
+				w.found = append(w.found, &UnsupportedConstructError{Construct: "derived table without an alias", Pos: pos, Target: w.to,
+					Hint: "give the subquery in FROM an alias"})
 			}
 			if len(r.TableHints) > 0 {
 				w.require(hzTableHints, pos)
@@ -720,17 +821,19 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			}
 			if len(s.Options) > 0 {
 				switch {
-				case mysqlFamily(w.from):
-					w.require(hzTableOptions, pos)
+				case mysqlFamily(w.from) && !mysqlFamily(w.to):
+					w.require(hzTableOptions, optionPos(&s.Options[0], pos))
 				case w.from == dClickHouse && !(mysqlFamily(w.to) && memoryEngineOnly(s)):
 					w.require(hzCHTableOpts, pos)
-				case !mysqlFamily(w.from) && w.from != dClickHouse:
-					w.checkTableOptions(s.Options, pos)
+				case w.from != dClickHouse:
+					w.checkOptions("table option", s.Options, tableOptionRules, false, pos)
 				}
 			}
+			w.checkCreateTableClauses(s, pos)
 			if len(s.AsColumns) > 0 && s.AsQuery != nil {
 				w.requireChecked(hzCTASColumns, pos)
 			}
+			w.checkBigQueryTable(s, pos)
 		}
 	case createIndexT:
 		if s := addr[ast.CreateIndexStatement](v); s != nil {
@@ -740,11 +843,27 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if op := addr[ast.AlterTableOperation](v); op != nil {
 			w.checkAlterTableOp(op, pos)
 		}
+	case keywordArgT:
+		if k := addr[ast.KeywordArgument](v); k != nil && (k.Keyword == "MODEL" || k.Keyword == "TABLE") {
+			w.require(hzRelationArg, pos)
+		}
+	case mergeActionT:
+		if a := addr[ast.MergeAction](v); a != nil && a.InsertRow {
+			w.require(hzInsertRow, pos)
+		}
+	case starExprType:
+		if s := addr[ast.StarExpression](v); s != nil &&
+			(s.Like || s.ExcludeStrict || s.ExceptPattern != nil || s.ReplaceStrict || len(s.Apply) > 0) {
+			w.require(hzCHColumnMatcher, pos)
+		}
 	case inExprType:
 		if in := addr[ast.InExpression](v); in != nil && isValuesQuery(in.Subquery) {
 			w.requireChecked(hzInValues, pos)
 		}
 	case columnDefType:
+		if c := addr[ast.ColumnDef](v); c != nil {
+			w.checkBigQueryColumn(c, pos)
+		}
 		if c := addr[ast.ColumnDef](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) &&
 			!(w.to == dClickHouse && clickHouseIntegerType(c.Type)) {
 			w.require(hzUnsigned, pos)
@@ -760,11 +879,22 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if s := addr[ast.CreateViewStatement](v); s != nil {
 			w.checkObjectName(s.Name, s.NameQuote, pos)
 			w.checkView(s, pos)
+			w.checkBigQueryOptions(s.Options, pos)
+		}
+	case createMatViewT:
+		if s := addr[ast.CreateMaterializedViewStatement](v); s != nil {
+			w.checkBigQueryOptions(s.Options, pos)
 		}
 	case dropType:
 		if s := addr[ast.DropStatement](v); s != nil {
 			for i, n := range s.Names {
 				w.checkObjectName(n, quoteAt(s.NameQuotes, i), pos)
+			}
+			if s.Temporary {
+				w.requireChecked(hzDropTemporary, pos)
+			}
+			if s.Concurrently {
+				w.requireChecked(hzDropConcurrently, pos)
 			}
 		}
 	case truncateType:
@@ -777,6 +907,9 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if c := addr[ast.CastExpression](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) {
 			w.require(hzUnsigned, pos)
 		}
+		if c := addr[ast.CastExpression](v); c != nil && c.Format != nil {
+			w.require(hzCastFormat, pos)
+		}
 	case binaryType:
 		if b := addr[ast.BinaryExpression](v); b != nil && b.Operator == "||" && !b.PipesOr && b.CustomOp == nil {
 			w.require(hzPipesConcat, pos)
@@ -784,6 +917,9 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 	case funcCallType:
 		if f := addr[ast.FunctionCall](v); f != nil {
 			w.checkFunction(f, pos)
+			if x := f.Extras; x != nil && (x.NullsInside != "" || x.Having != nil || x.Limit != nil) {
+				w.require(hzBQAggClause, pos)
+			}
 		}
 	case identType:
 		if id := addr[ast.Identifier](v); id != nil && id.Table != "" &&
@@ -792,15 +928,16 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 		if id := addr[ast.Identifier](v); id != nil && w.from == dOracle && id.QuoteStyle == 0 && !id.Quoted && id.Table == "" {
 			switch {
-			case strings.EqualFold(id.Name, "ROWNUM") || strings.EqualFold(id.Name, "ROWID"):
+			case id.Pseudo == ast.PseudoColumnRownum || strings.EqualFold(id.Name, "ROWNUM") || strings.EqualFold(id.Name, "ROWID"):
 				w.require(hzRownum, pos)
 			case strings.EqualFold(id.Name, "SYSDATE"):
 				w.require(hzSysdate, pos)
 			}
 		}
-	case literalValueT:
-		if l := addr[ast.LiteralValue](v); l != nil && strings.EqualFold(l.Type, "placeholder") {
-			w.checkPlaceholder(l, pos)
+	case literalType:
+		// Placeholders are classified by the parameter stage (params.go).
+		if l := addr[ast.LiteralValue](v); l != nil && l.DialectExtras().Charset != "" {
+			w.require(hzCharsetHex, pos)
 		}
 	case outerJoinType:
 		w.require(hzOuterJoin, pos)
@@ -848,9 +985,10 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		// A routine, trigger, type or anonymous block is kept as written:
 		// its body is procedural code of the source dialect, which no other
 		// dialect family runs (MySQL and MariaDB share theirs).
-		if u != nil && proceduralUnitRefused(u.Kind, w.from, w.to) {
-			w.found = append(w.found, &UnsupportedConstructError{Construct: u.Kind + " (procedural body kept as written)", Pos: pos, Target: w.to,
-				Hint: "rewrite the body in the target's procedural language"})
+		if u != nil {
+			if e := proceduralUnitError(u, w.from, w.to, pos); e != nil {
+				w.found = append(w.found, e)
+			}
 		}
 	}
 }
@@ -932,6 +1070,7 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 	if w.to == dOracle {
 		addDual(s)
 	}
+	w.checkGrouping(s, pos)
 	if s.ArrayJoin != nil {
 		w.require(hzArrayJoin, pos)
 	}
@@ -959,17 +1098,14 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {
+	if x.Model != nil {
+		w.require(hzModel, pos)
+	}
+	if x.SelectAs != ast.SelectAsNone {
+		w.require(hzSelectAs, pos)
+	}
 	if x.GroupByModifiers.All {
 		w.require(hzGroupByAll, pos)
-	}
-	if x.GroupByModifiers.WithRollup {
-		w.require(hzWithRollup, pos)
-	}
-	if x.GroupByModifiers.WithCube {
-		w.require(hzWithCube, pos)
-	}
-	if x.GroupByModifiers.WithTotals {
-		w.require(hzWithTotals, pos)
 	}
 	if in := x.Into; in != nil && in.Kind == ast.SelectIntoTable && w.to == dOracle {
 		// Oracle has SELECT ... INTO only for PL/SQL variables; as SQL it is
@@ -1049,6 +1185,17 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 	if f.Pos.Line > 0 {
 		pos = f.Pos
 	}
+	// ClickHouse has no ORDER BY inside an aggregate call (a syntax error),
+	// and its groupConcat / groupArray cannot be ordered there: the ordered
+	// form is refused whatever the function, the unordered one checked below.
+	if w.to == dClickHouse && len(f.OrderBy) > 0 {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: "ORDER BY inside " + strings.ToUpper(f.Name) + "()", Pos: pos, Target: w.to,
+			Hint: "ClickHouse aggregates take no ordering; drop the ORDER BY if the order does not matter, or aggregate a sorted subquery and check the result"})
+		return
+	}
+	if w.checkValuesCall(f, pos) {
+		return
+	}
 	refused := false
 	for _, h := range funcHazards[w.from] {
 		if (h.argc < 0 || h.argc == len(f.Arguments)) && funcNameMatches(f.Name, h.name) &&
@@ -1075,16 +1222,6 @@ func funcNameMatches(name, entry string) bool {
 		return len(name) >= len(prefix) && strings.EqualFold(name[:len(prefix)], prefix)
 	}
 	return strings.EqualFold(name, entry)
-}
-
-func (w *hazardWalk) checkPlaceholder(l *ast.LiteralValue, pos models.Location) {
-	s, ok := l.Value.(string)
-	if !ok || s == "" {
-		return
-	}
-	if s[0] == ':' {
-		w.require(hzColonParam, pos)
-	}
 }
 
 // checkArray refuses ARRAY[...] outside PostgreSQL. ClickHouse and Snowflake
@@ -1131,7 +1268,7 @@ func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value) {
 			if w.from == dOracle && (strings.EqualFold(f.Name, "TRUNC") || strings.EqualFold(f.Name, "ROUND")) {
 				// TRUNC/ROUND of a date shift to day precision in Oracle only.
 				for _, a := range f.Arguments {
-					w.markCurrentTimeBelow(a)
+					w.markCurrentTimeBelow(a, strings.ToUpper(f.Name))
 				}
 			}
 			w.translateFunction(f)
@@ -1273,6 +1410,10 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	if !full && !stringDoubleQuotes(from) {
 		return nil
 	}
+	if full && from == dOracle {
+		// WHERE ROWNUM <= n of a plain query block is a row limit (rownum.go).
+		rownumToFetch(stmt)
+	}
 	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) > 0 {
@@ -1297,12 +1438,14 @@ func firstError(found []*UnsupportedConstructError) error {
 }
 
 // checkTarget returns an UnsupportedConstructError for the first construct
-// (by source position) the target cannot represent.
-func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect) error {
-	if from == to || stmt == nil || !hazardKnown(to) {
+// (by source position) the target cannot represent. groupingCalls is false
+// only when the source text cannot hold a GROUPING() call.
+func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls bool) error {
+	if from == to || stmt == nil || !(hazardKnown(to) || groupingKnown(to)) {
 		return nil
 	}
-	w := &hazardWalk{from: from, to: to}
+	w := &hazardWalk{from: from, to: to, groupingOnly: !hazardKnown(to), groupingCalls: groupingCalls}
+	w.placeValues(stmt, valuesStatement)
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) == 0 {
 		if len(w.late) > 0 {

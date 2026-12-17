@@ -170,7 +170,7 @@ func (p *Parser) Reset() {
 	p.openBlockWork = 0
 	p.pooledDraws = 0
 	p.hasLostDelimiter = false
-	p.stableNames = false
+	p.names = namesEngine
 	p.currentToken = &p.eof
 	p.depth = 0
 	p.ctx = nil
@@ -183,7 +183,7 @@ func (p *Parser) Reset() {
 	p.resetDialectState()
 	p.dmlReturning = false
 	p.inConnectBy = false
-	p.inInsertValues = false
+	p.insertClause = insertClauseNone
 }
 
 // currentLocation returns the source location of the current token.
@@ -325,7 +325,7 @@ func WithDialect(newDialect string) ParserOption {
 // fingerprints must stay byte-identical; do not use it for formatting.
 func WithStableNameMarks() ParserOption {
 	return func(p *Parser) {
-		p.stableNames = true
+		p.names = namesStable
 	}
 }
 
@@ -367,6 +367,15 @@ func (p *Parser) Dialect() string {
 	}
 	return p.dialect
 }
+
+// insertClauseKind is the INSERT clause the parser is in (Parser.insertClause).
+type insertClauseKind uint8
+
+const (
+	insertClauseNone insertClauseKind = iota
+	insertClauseValues
+	insertClauseOnDuplicate
+)
 
 // Parser is a recursive-descent SQL parser that converts a token stream into an
 // Abstract Syntax Tree (AST).
@@ -426,9 +435,12 @@ type Parser struct {
 	// UPDATE ... FROM list, where an unquoted RETURNING starts the RETURNING
 	// clause and must not be taken as an implicit alias (#610).
 	dmlReturning bool
-	// inInsertValues is true while parsing the rows of INSERT ... VALUES,
-	// the one place ClickHouse accepts a map literal {'k': v}.
-	inInsertValues bool
+	// insertClause names the INSERT clause being parsed: the rows of
+	// INSERT ... VALUES, the one place ClickHouse accepts a map literal
+	// {'k': v}, or the assignments of ON DUPLICATE KEY UPDATE, where MySQL
+	// and MariaDB read (VALUES(col)) as the function naming the new row
+	// rather than as a table value constructor.
+	insertClause insertClauseKind
 	// inConnectBy is true while parsing a CONNECT BY condition, where PRIOR
 	// is a prefix operator binding to its operand (#783).
 	inConnectBy bool
@@ -449,14 +461,10 @@ type Parser struct {
 	strict          bool // Strict mode rejects empty statements
 	// freeFormType is set by parseColumnType when a SQLite type used free-form
 	// type words (a INTEGER name TEXT).
-	freeFormType bool
-	// typeNameKeyword is set by parseDataTypeHint when the type name it parsed
-	// was a built-in data type keyword.
-	typeNameKeyword  bool
+	freeFormType     bool
 	hasLostDelimiter bool
-	// stableNames selects the name-mark rules fingerprints were stored with
-	// (see WithStableNameMarks).
-	stableNames bool
+	// names selects the name-mark rules (see nameRules).
+	names nameRules
 	// The flags above are grouped after capabilitiesCache (a struct of
 	// bools) so they share its last word: Parser stays in the 352-byte size
 	// class that NewParser allocates.
@@ -653,9 +661,37 @@ func (p *Parser) parseScriptItem(result *ast.AST) error {
 		p.advance()
 	} else if !p.isType(models.TokenTypeEOF) { // noteStatementEnd has nothing to do at the end
 		p.noteStatementEnd()
+		if !p.requiresTerminator(result.Statements[len(result.Statements)-1]) {
+			markUnterminated(result)
+		}
 	}
 	result.StatementEnds = append(result.StatementEnds, end)
 	return nil
+}
+
+// markUnterminated marks the last statement of result as not followed by
+// ";" (ast.AST.MarkUnterminated).
+func markUnterminated(result *ast.AST) {
+	result.MarkUnterminated(len(result.Statements) - 1)
+}
+
+// requiresTerminator reports whether stmt is written with ";" even when the
+// source left it out before the next statement, so it is never marked
+// unterminated (ast.AST.MarkUnterminated, ast.BlockStatement.Unterminated). That
+// holds for a SQL Server MERGE: SQL Server rejects a MERGE that no ";" ends
+// (error 10713), also before END, so the source was invalid there and the
+// formatted output must not keep the omission.
+func (p *Parser) requiresTerminator(stmt ast.Statement) bool {
+	if !p.IsSQLServer() {
+		return false
+	}
+	switch s := stmt.(type) {
+	case *ast.MergeStatement:
+		return true
+	case *ast.UtilityStatement:
+		return s != nil && s.Kind == "MERGE"
+	}
+	return false
 }
 
 // ParseFromModelTokens parses tokenizer output ([]models.TokenWithSpan) directly into an AST.
@@ -938,7 +974,20 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 	// All tokens are normalized at parse entry so Type is always set.
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeWith:
-		return p.parseWithStatement()
+		stmt, err := p.parseWithStatement()
+		if err != nil {
+			return nil, err
+		}
+		// ClickHouse trailing SETTINGS after a query with a WITH clause.
+		if p.dialect == string(keywords.DialectClickHouse) && p.isTokenMatch("SETTINGS") {
+			switch stmt.(type) {
+			case *ast.SelectStatement, *ast.SetOperation:
+				if err := p.parseTrailingSelectSettings(stmt); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return stmt, nil
 	case models.TokenTypeSelect:
 		stmtPos := p.currentLocation()
 		p.advance()
@@ -964,6 +1013,13 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 		// (SELECT 1) ORDER BY 1. Any other "(" keeps the generic error.
 		switch p.peekToken().Token.Type {
 		case models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen:
+		case models.TokenTypeValues:
+			// (VALUES (1), (2)): PostgreSQL 17, MariaDB 11 and MySQL 8.4
+			// (with ROW(...) rows) run a parenthesized table value
+			// constructor as a statement; SQLite and SQL Server reject it.
+			if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB) {
+				return nil, p.expectedError("statement")
+			}
 		default:
 			return nil, p.expectedError("statement")
 		}
@@ -1418,9 +1474,11 @@ func (p *Parser) qualifiedNameError(err error, expected string) error {
 // schema.table, db.schema.table, server.db.schema.table) and returns it as a
 // dotted string. The parts are collected and joined once, so the cost is
 // linear in the input, and names with more than maxQualifiedNameParts parts
-// are rejected with E2004.
+// are rejected with E2004. The name keeps no delimiter record, so a BigQuery
+// dashed path (my-project.d.t), which must be written back delimited, is not
+// taken here; callers that need it use parseQualifiedNameQuoted.
 func (p *Parser) parseQualifiedName() (string, error) {
-	name, _, err := p.parseQualifiedNameQuoted()
+	name, _, err := p.parseQualifiedNameOpts(false, false, false)
 	return name, err
 }
 

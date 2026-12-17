@@ -53,7 +53,7 @@ func TestViewsSequencesAlter_RoundTrip(t *testing.T) {
 		{"seq qualified", keywords.DialectMariaDB, "CREATE SEQUENCE db.s START WITH 1", ""},
 		{"seq temporary", keywords.DialectMariaDB, "CREATE OR REPLACE TEMPORARY SEQUENCE s", ""},
 		{"seq equals", keywords.DialectMariaDB, "CREATE SEQUENCE s START = 5 INCREMENT = 2 MINVALUE = 1 MAXVALUE = 9 CACHE = 5",
-			"CREATE SEQUENCE s START WITH 5 INCREMENT BY 2 MINVALUE 1 MAXVALUE 9 CACHE 5"},
+			""},
 		{"seq nominvalue", keywords.DialectMariaDB, "CREATE SEQUENCE s NOMINVALUE NOMAXVALUE NOCACHE NOCYCLE",
 			"CREATE SEQUENCE s NO MINVALUE NO MAXVALUE NOCACHE NOCYCLE"},
 		{"seq no minvalue", keywords.DialectMariaDB, "ALTER SEQUENCE s NO MINVALUE NO MAXVALUE", ""},
@@ -63,8 +63,8 @@ func TestViewsSequencesAlter_RoundTrip(t *testing.T) {
 		{"seq drop list", keywords.DialectMariaDB, "DROP SEQUENCE a, b", ""},
 		{"seq drop list qualified", keywords.DialectMariaDB, "DROP SEQUENCE IF EXISTS a, db.b, c", ""},
 		{"seq alter restart negative", keywords.DialectMariaDB, "ALTER SEQUENCE s RESTART WITH -5", ""},
-		{"seq alter restart equals", keywords.DialectMariaDB, "ALTER SEQUENCE s RESTART = 7", "ALTER SEQUENCE s RESTART WITH 7"},
-		{"seq alter restart bare number", keywords.DialectMariaDB, "ALTER SEQUENCE s RESTART 7", "ALTER SEQUENCE s RESTART WITH 7"},
+		{"seq alter restart equals", keywords.DialectMariaDB, "ALTER SEQUENCE s RESTART = 7", ""},
+		{"seq alter restart bare number", keywords.DialectMariaDB, "ALTER SEQUENCE s RESTART 7", ""},
 		{"seq alter restart bare", keywords.DialectMariaDB, "ALTER SEQUENCE s RESTART INCREMENT BY 2", "ALTER SEQUENCE s INCREMENT BY 2 RESTART"},
 
 		// Views

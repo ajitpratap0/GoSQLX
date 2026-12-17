@@ -25,6 +25,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 )
 
 const (
@@ -62,8 +64,15 @@ var budget = 15 * time.Second
 // maxRatio between the linear expectation (factor) and the quadratic one
 // (factor squared), for example factor 4 and maxRatio 10.
 //
-// The measurement is robust against a loaded machine and the race detector:
-// runs of the two sizes are interleaved so both see the same load, the
+// Under the race detector it runs small and large once each (so their code
+// paths keep race coverage) and measures nothing: instrumentation changes the
+// cost of every operation, so a timing ratio says nothing there, and the
+// up-to-15s measurements crowd the race runs' 120s package limit. The
+// non-race runs (task test, the CI Test (ubuntu-latest) job's "Race-sampled
+// tests (full, no race)" step) measure it. AssertLinearBytes is deterministic
+// and still runs under -race.
+//
+// The measurement is robust against a loaded machine: runs of the two sizes are interleaved so both see the same load, the
 // fastest of several runs of each is kept, short functions are repeated until
 // a sample spans minSample, and the whole comparison may be repeated, passing
 // if any attempt is within bound. A time budget (see budget) makes a slow,
@@ -74,6 +83,21 @@ var budget = 15 * time.Second
 // as well, which is deterministic. If the small case is still below the clock
 // resolution the result is inconclusive and the test is skipped.
 func AssertLinearGrowth(t testing.TB, name string, maxRatio float64, small, large func()) {
+	t.Helper()
+	if racedetect.Enabled {
+		// Run each size once so the race detector still sees the code
+		// paths the timing test drives; only the ratio is skipped.
+		small()
+		large()
+		t.Logf("%s: timing ratio not measured under -race", name)
+		return
+	}
+	assertLinearGrowth(t, name, maxRatio, small, large)
+}
+
+// assertLinearGrowth is AssertLinearGrowth without the race-detector gate,
+// so the helper's own tests exercise it in every run.
+func assertLinearGrowth(t testing.TB, name string, maxRatio float64, small, large func()) {
 	t.Helper()
 	smallReps, largeReps := calibrate(small), calibrate(large) // also warms caches and pools
 	start := time.Now()

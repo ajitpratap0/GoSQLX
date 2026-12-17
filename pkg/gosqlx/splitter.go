@@ -138,12 +138,15 @@ func SplitScript(sql, dialect string) []ScriptPart {
 // Profiles are immutable and shared; one is resolved per call and passed to
 // the state machine by value-ish (read-only) pointer.
 type dialectProfile struct {
-	supportsDollarQuoting       bool
-	bareDollarOnly              bool // only $$ ... $$ (no $tag$); $ may appear inside identifiers
-	supportsBackticks           bool
-	supportsBrackets            bool
-	supportsEStrings            bool
-	supportsBackslash           bool
+	supportsDollarQuoting bool
+	bareDollarOnly        bool // only $$ ... $$ (no $tag$); $ may appear inside identifiers
+	supportsBackticks     bool
+	supportsBrackets      bool
+	supportsEStrings      bool
+	supportsBackslash     bool
+	// backslashDouble: a backslash escapes the next byte inside "..." too
+	// (BigQuery, whose double-quoted text is a string literal).
+	backslashDouble             bool
 	supportsNestedBlockComments bool
 	hashComments                bool
 	// dashNeedsSpace is MySQL and MariaDB: "--" starts a comment only when
@@ -151,11 +154,19 @@ type dialectProfile struct {
 	dashNeedsSpace bool
 
 	// Procedural-script features (see splitter_proc.go).
-	tsql      bool // GO batches; IF/WHILE/LOOP are not delimited by END IF etc.
-	oracle    bool // DECLARE / IS|AS sections; "/" line terminator
-	delimiter bool // MySQL client DELIMITER directive
-	noBlocks  bool // disable BEGIN…END tracking (unbalanced-script fallback)
-	noParens  bool // ignore parentheses during the unbalanced-script fallback
+	tsql   bool // GO batches; IF/WHILE/LOOP are not delimited by END IF etc.
+	oracle bool // DECLARE / IS|AS sections; "/" line terminator
+	// topDeclare: a top-level DECLARE opens an anonymous block (MariaDB
+	// sql_mode=ORACLE).
+	topDeclare bool
+	// topCompound: IF / WHILE / LOOP / REPEAT / FOR / CASE may start a
+	// top-level compound statement (MariaDB, BigQuery); topLabels: so may a
+	// label (BigQuery lbl: LOOP).
+	topCompound bool
+	topLabels   bool
+	delimiter   bool // MySQL client DELIMITER directive
+	noBlocks    bool // disable BEGIN…END tracking (unbalanced-script fallback)
+	noParens    bool // ignore parentheses during the unbalanced-script fallback
 }
 
 // profileForDialect returns the feature flags for the named dialect. The
@@ -173,8 +184,17 @@ func profileForDialect(dialect string) dialectProfile {
 		// Snowflake JavaScript/SQL procedure bodies and Redshift stored
 		// procedure bodies are delimited by $$ ... $$.
 		return dialectProfile{supportsDollarQuoting: true, bareDollarOnly: true}
-	case sqldialect.MySQL, sqldialect.MariaDB:
+	case sqldialect.MySQL:
 		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true, dashNeedsSpace: true}
+	case sqldialect.MariaDB:
+		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true, dashNeedsSpace: true, topDeclare: true,
+			topCompound: true}
+	case sqldialect.BigQuery:
+		// Backtick names, '#' comments and backslash escapes in both quote
+		// styles, as the parser reads BigQuery; script blocks and compound
+		// statements are one statement each.
+		return dialectProfile{supportsBackticks: true, hashComments: true, backslashDouble: true,
+			topCompound: true, topLabels: true}
 	case sqldialect.ClickHouse:
 		return dialectProfile{supportsBackticks: true}
 	case sqldialect.SQLServer:
@@ -327,6 +347,10 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 			continue
 
 		case inDouble:
+			if p.backslashDouble && c == '\\' && i+1 < len(src) {
+				i += 2
+				continue
+			}
 			if c == '"' {
 				inDouble = false
 			}
@@ -351,7 +375,13 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 		// ─── Top-level: look for openers and semicolons ───────────────────
 		if delim != "" && strings.HasPrefix(src[i:], delim) {
 			// MySQL client DELIMITER in force: only the custom delimiter
-			// terminates a statement; ';' is ordinary text.
+			// terminates a statement; ';' is ordinary text. A copy of the
+			// delimiter inside a string, a quoted identifier or an open
+			// comment is text. At top level the delimiter is matched before
+			// any comment opener, as the mysql and mariadb clients do: with
+			// DELIMITER / the "/" of "/*" ends the statement, and with
+			// DELIMITER - so does the "-" of "-- " (checked on MySQL 8.4 and
+			// MariaDB 11.8, #1049).
 			out = append(out, src[start:i])
 			i += len(delim)
 			start = i

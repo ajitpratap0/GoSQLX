@@ -37,6 +37,47 @@
 // dialects are supported in both modes, but legacy dialect-specific values have
 // no v1.17 compatibility guarantee.
 //
+// ModeFolded is an opt-in variant of ModeTokens with "v3:" fingerprints
+// (VersionFolded). It folds every bind-parameter style to ?: ?, ?N, $N,
+// :N, :name, :"name", @name, %s, %(name)s (also psycopg %b and %t) and
+// ClickHouse {name:Type}, and the MySQL and MariaDB user variables @'name',
+// @"name" and @`name`, which name the same variable as @name. With the
+// postgresql or redshift dialect @name keeps its spelling: there @ is the
+// absolute-value operator, so @a is abs(a) of a column. A sign
+// written directly before a numeric literal is dropped where only an operand
+// can follow, so x = -1 and x = 1 match, while -a, -(1), -? and a - 1
+// versus a + 1 stay distinct. That includes the counts after LIMIT, OFFSET,
+// FETCH FIRST and NEXT, TOP (SQL Server, Redshift and ClickHouse, right
+// after SELECT, DISTINCT or ALL), a window frame unit (ROWS, RANGE or GROUPS
+// after ORDER BY, PARTITION BY or OVER (), and a cursor FETCH or MOVE with
+// RELATIVE, ABSOLUTE, FORWARD or BACKWARD, and the operand after IS [NOT]
+// DISTINCT FROM, NOT BETWEEN and the other NOT operators, FROM in
+// SUBSTRING(s FROM -1), SET x TO, RETURNING, and BETWEEN SYMMETRIC or
+// ASYMMETRIC (PostgreSQL). A keyword where an operand starts
+// may be a column name (SELECT offset - 1, first - 1, from - 1), so a sign
+// after it is kept; after a value (FROM t LIMIT -1) the keyword introduces
+// an operand and the sign is dropped. Forms that only look like binds keep
+// their ModeTokens spelling: Snowflake @stage, $1 stage columns and $var
+// session variables, $name outside SQLite, name parts such as t.$1 and the
+// Oracle trigger records :NEW.x and :OLD.x, array slices such as a[:n],
+// col:field paths, a % s, account names such as 'app'@'host', database
+// links such as t@link, and a ClickHouse brace whose type is not a type
+// name ({a:0}, {a:A { }}).
+//
+// An @name that is declared or assigned is a name, not a value, and keeps
+// its spelling in every position of its list: DECLARE @a INT, @b INT,
+// EXEC p @a = 1, @b = 2, EXEC @rc = p, an output argument (EXEC p @a OUTPUT,
+// EXEC p @x = @a OUT), SET @a = 1, @b = 2, @a := 1, and in
+// SQL Server SELECT @a = 1, @b = 2. A MySQL or MariaDB user variable being
+// assigned is written as @name whatever its quotes (@`my var` when the name
+// needs them), so SET @'a' = 1 and SET @a = 1 match. Every other @name
+// folds: SQL cannot tell a bind parameter from a local variable that is
+// read, so DECLARE @x INT = 1; SELECT a FROM t WHERE b = @x folds @x in the
+// SELECT, and a SQL Server table variable folds too (SELECT * FROM @t
+// normalizes to SELECT * FROM ?). A statement with none of these has the
+// ModeTokens normal form. Repeated IN-list elements and VALUES rows collapse
+// as in ModeTokens, so IN ($1, $2, $3) normalizes to IN (?).
+//
 // Grouping can split queries that legacy treats as equivalent when its formatter
 // upper-cases bare identifier tokens in contextual grammar positions. For
 // example, SHOW server_version and SHOW SERVER_VERSION have different version-2

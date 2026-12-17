@@ -147,17 +147,18 @@ func TestExecutableCommentsParseButFormatKeepsThem(t *testing.T) {
 	}
 }
 
-// TestExecutableCommentsStayWhereWritten: format keeps a MySQL executable
-// comment verbatim where it can be put back (after the statement keyword, in
-// front of the statement, or at its end) and refuses the others rather than
-// move or drop it.
+// TestExecutableCommentsStayWhereWritten: format never moves, drops or
+// unwraps a MySQL executable comment: a statement that holds one is written
+// exactly as in the source (#1049), wherever the comment is.
 func TestExecutableCommentsStayWhereWritten(t *testing.T) {
 	for _, c := range []struct{ sql, want string }{
 		{"SELECT /*!40001 SQL_NO_CACHE */ * FROM t", "SELECT /*!40001 SQL_NO_CACHE */ * FROM t"},
 		{"INSERT /*!40000 IGNORE */ INTO t VALUES (1);", "INSERT /*!40000 IGNORE */ INTO t VALUES (1)"},
-		{"CREATE TABLE t (a int) ENGINE=InnoDB /*!40100 DEFAULT CHARSET=utf8 */;", "CREATE TABLE t ( a int ) ENGINE=InnoDB /*!40100 DEFAULT CHARSET=utf8 */"},
+		{"CREATE TABLE t (a int) ENGINE=InnoDB /*!40100 DEFAULT CHARSET=utf8 */;", "CREATE TABLE t (a int) ENGINE=InnoDB /*!40100 DEFAULT CHARSET=utf8 */"},
 		{"SELECT a FROM t /*!40100 WHERE a = 1 */", "SELECT a FROM t /*!40100 WHERE a = 1 */"},
 		{"/*!40101 SET x = 1 */ SELECT 1", "/*!40101 SET x = 1 */ SELECT 1"},
+		{"SELECT a /*!40100 , b */ FROM t", "SELECT a /*!40100 , b */ FROM t"},
+		{"select  1; SELECT a /*!40100 , b */  FROM t; select  2", "SELECT 1; SELECT a /*!40100 , b */ FROM t; SELECT 2"},
 	} {
 		out, err := FormatWithDialect(c.sql, DefaultFormatOptions(), keywords.DialectMySQL)
 		if err != nil {
@@ -167,9 +168,6 @@ func TestExecutableCommentsStayWhereWritten(t *testing.T) {
 		if flat(out) != c.want {
 			t.Errorf("format %q\n got %q\nwant %q", c.sql, flat(out), c.want)
 		}
-	}
-	if _, err := FormatWithDialect("SELECT a /*!40100 , b */ FROM t", DefaultFormatOptions(), keywords.DialectMySQL); err == nil {
-		t.Error("an executable comment between clauses cannot be put back: want an error")
 	}
 }
 

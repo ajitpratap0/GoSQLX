@@ -73,13 +73,11 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		if err := p.setDerivedQuery(&tableRef, subquery); err != nil {
 			return tableRef, err
 		}
-	} else if p.dialect == string(keywords.DialectSnowflake) &&
-		p.isType(models.TokenTypePlaceholder) && strings.HasPrefix(p.currentToken.Token.Value, "@") {
-		// Snowflake stage reference: @stage_name or @db.schema.stage/path.
-		// Tokenized as PLACEHOLDER; consume as a table name.
+	} else if p.isSnowflakeStageStart() {
+		// Snowflake stage reference: @stage, @db.schema.stage, @~ (user
+		// stage) or @%table (table stage), with an optional /path.
 		// Gated to Snowflake to avoid misinterpreting @variable in other dialects.
-		stageName := p.currentToken.Token.Value
-		p.advance()
+		stageName := p.parseSnowflakeStageName()
 		// Optional /path suffix — consume tokens joined by / until a space boundary.
 		// Slash tokenizes as TokenTypeDiv.
 		for p.isType(models.TokenTypeDiv) {
@@ -90,6 +88,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		tableRef = ast.TableReference{
 			Name:    stageName,
 			Lateral: isLateral,
+			Stage:   true,
 		}
 
 		// Stage may be followed by (FILE_FORMAT => ...) args — use the same
@@ -108,7 +107,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		if err != nil {
 			return tableRef, err
 		}
-		tableRef = ast.TableReference{Lateral: isLateral, Modifiers: &ast.TableModifiers{Values: values}}
+		tableRef = ast.TableReference{Lateral: isLateral, Modifiers: &ast.TableModifiers{Values: values, ValuesBare: true}}
 	} else if p.isClickHouseKeywordTableFunction() {
 		// ClickHouse table function named by a keyword token: url(...),
 		// merge(...), values(...), null(...).
@@ -167,13 +166,15 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	// Don't consume PIVOT/UNPIVOT as a table alias — they are contextual
 	// keywords in SQL Server/Oracle and must reach the pivot-clause parser below.
 	if (p.isTableAliasToken() || p.isType(models.TokenTypeAs)) && !p.isMariaDBClauseStart() && !p.isPivotKeyword() && !p.isUnpivotKeyword() && !p.isQualifyKeyword() && !p.isMinusSetOp() && !p.isSnowflakeTimeTravelStart() && !p.isSampleKeyword() && !p.isMatchRecognizeKeyword() && !p.isWindowClauseKeyword() && !p.isSettingsKeyword() && !p.isDMLReturningKeyword() && !p.isSelectExtClauseStart() && !p.isTableModifierAfterAliasStart() && !p.isTSQLStatementStart() {
-		if p.isType(models.TokenTypeAs) {
+		as := p.isType(models.TokenTypeAs)
+		if as {
 			p.advance() // Consume AS
 			if !p.isTableAliasToken() || p.isReservedTopName() {
 				return tableRef, p.expectedError("alias after AS")
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
+			tableRef.AliasAS = as && p.aliasKeepsAS()
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -201,6 +202,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		if err != nil {
 			return tableRef, err
 		}
+		sysTime.AfterAlias = true
 		tableRef.ForSystemTime = sysTime
 	}
 
@@ -364,13 +366,15 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 	// Don't consume PIVOT/UNPIVOT as a table alias — they are contextual
 	// keywords in SQL Server/Oracle and must reach the pivot-clause parser below.
 	if (p.isTableAliasToken() || p.isType(models.TokenTypeAs)) && !p.isMariaDBClauseStart() && !p.isPivotKeyword() && !p.isUnpivotKeyword() && !p.isQualifyKeyword() && !p.isMinusSetOp() && !p.isSnowflakeTimeTravelStart() && !p.isSampleKeyword() && !p.isMatchRecognizeKeyword() && !p.isWindowClauseKeyword() && !p.isSettingsKeyword() && !p.isDMLReturningKeyword() && !p.isSelectExtClauseStart() && !p.isTableModifierAfterAliasStart() && !p.isTSQLStatementStart() {
-		if p.isType(models.TokenTypeAs) {
+		as := p.isType(models.TokenTypeAs)
+		if as {
 			p.advance()
 			if !p.isTableAliasToken() || p.isReservedTopName() {
 				return ref, p.expectedError("alias after AS")
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
+			ref.AliasAS = as && p.aliasKeepsAS()
 			ref.Alias = p.currentToken.Token.Value
 			ref.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -398,6 +402,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		if err != nil {
 			return ref, err
 		}
+		sysTime.AfterAlias = true
 		ref.ForSystemTime = sysTime
 	}
 
@@ -557,4 +562,61 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	return ast.TableReference{Modifiers: &ast.TableModifiers{
 		Group: &ast.JoinGroup{Tables: tables, Joins: joins},
 	}}, nil
+}
+
+// isSnowflakeStageStart reports whether the current tokens start a Snowflake
+// stage reference in a FROM clause: @name (a PLACEHOLDER token), or @~ and
+// @%table written without spaces (AT_SIGN then TILDE or MOD).
+func (p *Parser) isSnowflakeStageStart() bool {
+	if p.dialect != string(keywords.DialectSnowflake) {
+		return false
+	}
+	cur := p.currentToken
+	switch cur.Token.Type {
+	case models.TokenTypePlaceholder:
+		return strings.HasPrefix(cur.Token.Value, "@")
+	case models.TokenTypeAtSign:
+		next := p.peekToken()
+		if !tokensAdjacent(cur, next) {
+			return false
+		}
+		switch next.Token.Type {
+		case models.TokenTypeTilde:
+			return true
+		case models.TokenTypeMod:
+			name := p.tokenAt(2)
+			return tokensAdjacent(next, &name) && name.Token.Type == models.TokenTypeIdentifier
+		}
+	}
+	return false
+}
+
+// parseSnowflakeStageName consumes the name part of a stage reference that
+// isSnowflakeStageStart accepted and returns it as written (without the
+// path): @stage, @db.schema.stage, @~ or @%table.
+func (p *Parser) parseSnowflakeStageName() string {
+	if p.isType(models.TokenTypeAtSign) {
+		p.advance() // Consume @
+		if p.isType(models.TokenTypeTilde) {
+			p.advance() // Consume ~
+			return "@~"
+		}
+		p.advance() // Consume %
+		name := "@%" + p.currentToken.Token.Value
+		p.advance()
+		return name
+	}
+	name := p.currentToken.Token.Value
+	p.advance()
+	// A qualified stage name: @db.schema.stage.
+	for p.isType(models.TokenTypePeriod) && tokensAdjacent(&p.tokens[p.currentPos-1], p.currentToken) {
+		next := p.peekToken()
+		if !tokensAdjacent(p.currentToken, next) || next.Token.Type != models.TokenTypeIdentifier {
+			break
+		}
+		p.advance() // Consume .
+		name += "." + p.currentToken.Token.Value
+		p.advance()
+	}
+	return name
 }

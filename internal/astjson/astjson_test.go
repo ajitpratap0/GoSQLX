@@ -32,7 +32,7 @@ var goldenQueries = []struct{ name, sql, dialect, want string }{
 	{"cte_window", "WITH x AS (SELECT id FROM t) SELECT id, ROW_NUMBER() OVER (ORDER BY id) FROM x", "", `{"version":1,"node_type":"AST","Statements":[{"node_type":"SelectStatement","With":{"node_type":"WithClause","CTEs":[{"node_type":"CommonTableExpr","Name":"x","Statement":{"node_type":"SelectStatement","Columns":[{"node_type":"Identifier","Name":"id","Pos":{"Line":1,"Column":19}}],"From":[{"node_type":"TableReference","Name":"t"}],"TableName":"t","Pos":{"Line":1,"Column":12}},"Pos":{"Line":1,"Column":6}}],"Pos":{"Line":1,"Column":1}},"Columns":[{"node_type":"Identifier","Name":"id","Pos":{"Line":1,"Column":37}},{"node_type":"FunctionCall","Name":"ROW_NUMBER","Over":{"node_type":"WindowSpec","OrderBy":[{"node_type":"OrderByExpression","Expression":{"node_type":"Identifier","Name":"id","Pos":{"Line":1,"Column":69}},"Ascending":true}]},"Pos":{"Line":1,"Column":41}}],"From":[{"node_type":"TableReference","Name":"x"}],"TableName":"x","Pos":{"Line":1,"Column":30}}],"StatementStarts":[{"Line":1,"Column":1}],"StatementEnds":[{"Line":1,"Column":79}]}`},
 	{"literals", "INSERT INTO t VALUES (NULL, TRUE, FALSE, '')", "", `{"version":1,"node_type":"AST","Statements":[{"node_type":"InsertStatement","TableName":"t","Values":[[{"node_type":"LiteralValue","Type":"null"},{"node_type":"LiteralValue","Value":"TRUE","Type":"bool"},{"node_type":"LiteralValue","Value":"FALSE","Type":"bool"},{"node_type":"LiteralValue","Value":"","Type":"string"}]],"Pos":{"Line":1,"Column":1}}],"StatementStarts":[{"Line":1,"Column":1}],"StatementEnds":[{"Line":1,"Column":45}]}`},
 	{"mysql", "SELECT `a` FROM `t`", "mysql", `{"version":1,"node_type":"AST","Statements":[{"node_type":"SelectStatement","Columns":[{"node_type":"Identifier","Name":"a","Pos":{"Line":1,"Column":8},"QuoteStyle":96}],"From":[{"node_type":"TableReference","Name":"t"}],"TableName":"t","Pos":{"Line":1,"Column":1}}],"StatementStarts":[{"Line":1,"Column":1}],"StatementEnds":[{"Line":1,"Column":20}]}`},
-	{"cast", "SELECT a::int FROM t", "postgresql", `{"version":1,"node_type":"AST","Statements":[{"node_type":"SelectStatement","Columns":[{"node_type":"CastExpression","Expr":{"node_type":"Identifier","Name":"a","Pos":{"Line":1,"Column":8}},"Type":"int"}],"From":[{"node_type":"TableReference","Name":"t"}],"TableName":"t","Pos":{"Line":1,"Column":1}}],"StatementStarts":[{"Line":1,"Column":1}],"StatementEnds":[{"Line":1,"Column":21}]}`},
+	{"cast", "SELECT a::int FROM t", "postgresql", `{"version":1,"node_type":"AST","Statements":[{"node_type":"SelectStatement","Columns":[{"node_type":"CastExpression","Expr":{"node_type":"Identifier","Name":"a","Pos":{"Line":1,"Column":8}},"Type":"int","DoubleColon":true}],"From":[{"node_type":"TableReference","Name":"t"}],"TableName":"t","Pos":{"Line":1,"Column":1}}],"StatementStarts":[{"Line":1,"Column":1}],"StatementEnds":[{"Line":1,"Column":21}]}`},
 	{"create", "CREATE TEMP TABLE t (id INT PRIMARY KEY, name VARCHAR(20))", "postgresql", `{"version":1,"node_type":"AST","Statements":[{"node_type":"CreateTableStatement","Temporary":true,"Name":"t","Columns":[{"node_type":"ColumnDef","Name":"id","Type":"INT","Constraints":[{"node_type":"ColumnConstraint","Type":"PRIMARY KEY"}]},{"node_type":"ColumnDef","Name":"name","Type":"VARCHAR(20)"}],"Kind":"TEMP"}],"StatementStarts":[{"Line":1,"Column":1}],"StatementEnds":[{"Line":1,"Column":59}]}`},
 	{"escaping", "SELECT '\"\\\\\n<>&\u2028\xff'", "", `{"version":1,"node_type":"AST","Statements":[{"node_type":"SelectStatement","Columns":[{"node_type":"LiteralValue","Value":"\"\\\n<>&\u2028�","Type":"string"}],"Pos":{"Line":1,"Column":1}}],"StatementStarts":[{"Line":1,"Column":1}],"StatementEnds":[{"Line":2,"Column":9}]}`},
 }
@@ -120,6 +120,9 @@ func TestAppend_LegacyChainDepth(t *testing.T) {
 	} {
 		for _, terms := range []int{1000, 3500, 5000, 20000} {
 			t.Run(fmt.Sprintf("%s/%d", chain.name, terms), func(t *testing.T) {
+				// Each chain parses and marshals its own tree; the deep
+				// legacy marshals dominate, so run them side by side.
+				t.Parallel()
 				sql := chain.prefix + strings.Repeat(chain.term+chain.separator, terms-1) + chain.term
 				tree, err := parseTest(sql, "")
 				if err != nil {
@@ -144,6 +147,42 @@ func TestAppend_LegacyChainDepth(t *testing.T) {
 					t.Fatal("v1 returned invalid JSON")
 				}
 			})
+		}
+	}
+}
+
+// TestAppend_SourceSpellingsKeepTheirJSON pins the JSON of the spelling
+// fields whose Go representation was chosen for memory layout: the AST
+// unterminated marks (behind an unexported pointer), the DISTINCT synonym
+// (a uint8) and the fields moved into padding (astjson:"after=" tags).
+func TestAppend_SourceSpellingsKeepTheirJSON(t *testing.T) {
+	for _, q := range []struct{ sql, dialect, want string }{
+		{"SELECT 1 SELECT 2", "sqlserver", `,"Unterminated":{}}`},
+		{"SELECT DISTINCTROW a FROM t", "mysql", `"DistinctWord":"DISTINCTROW"`},
+		{"SELECT UNIQUE a FROM t", "oracle", `"DistinctWord":"UNIQUE"`},
+		{"REPLACE t () VALUES () RETURNING a", "mariadb", `"SetSyntax":false`},
+		{"SELECT * FROM a LEFT SEMI JOIN b ON a.x = b.x", "clickhouse", `"Strictness":"SEMI","StrictnessAfter":true`},
+	} {
+		tree, err := parseTest(q.sql, q.dialect)
+		if err != nil {
+			t.Fatalf("%s: %v", q.sql, err)
+		}
+		got, err := Marshal(tree)
+		ast.ReleaseAST(tree)
+		if err != nil {
+			t.Fatalf("%s: %v", q.sql, err)
+		}
+		if q.want == `"SetSyntax":false` {
+			// SetSyntax is omitted when false: Returning must still come
+			// where it was declared, before the REPLACE spelling flags.
+			s := string(got)
+			if r, n := strings.Index(s, `"Returning"`), strings.Index(s, `"NoInto"`); r < 0 || n < 0 || r > n {
+				t.Errorf("%s: want Returning before NoInto: %s", q.sql, got)
+			}
+			continue
+		}
+		if !strings.Contains(string(got), q.want) {
+			t.Errorf("%s: want %s in %s", q.sql, q.want, got)
 		}
 	}
 }

@@ -56,6 +56,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 		entries = append(entries, plain(SQLiteInsertConflict(to)))
 	case keywords.DialectClickHouse:
 		entries = append(entries, gated(clickHouseStep))
+		if to != keywords.DialectClickHouse {
+			entries = append(entries, gated(clickHouseLagLeadStep(to)))
+		}
 	}
 	if ts, ok := columnTypeSteps(from, to); ok {
 		entries = append(entries, plain(ts.create), gated(ts.cast))
@@ -65,12 +68,44 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 			entries = append(entries, plain(f))
 		}
 	}
+	if from == keywords.DialectMySQL && to != keywords.DialectMySQL {
+		entries = append(entries, plain(ValuesRowsPlain))
+	}
+
+	// Arithmetic both dialects accept but evaluate differently (#1050). They
+	// run before the target-keyed rewrites below respell CURRENT_DATE and DATE
+	// literals, so they see the operands as the source wrote them.
+	if s, ok := dateArithStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+	if s, ok := exactSlashStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+	if s, ok := intDivStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+	if s, ok := intSlashStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+
+	// String aggregate ordering and separator spelling (string_agg.go), and
+	// Oracle TRUNC(CURRENT_DATE) for targets without a support table (the
+	// hazard walk rewrites it for the others).
+	if s, ok := stringAggStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+	if from == keywords.DialectOracle && (to == keywords.DialectRedshift || to == keywords.DialectBigQuery) {
+		entries = append(entries, gated(oracleTodayStep(to)))
+	}
 
 	// Target-keyed rewrites.
 	entries = append(entries, gated(portableStep(to)), plain(AutoIncrementTo(to)))
+	if from != to && lagLeadDefaultTarget(to) {
+		entries = append(entries, gated(lagLeadDefaultStep(to)))
+	}
 	switch to {
 	case keywords.DialectMySQL, keywords.DialectMariaDB:
-		entries = append(entries, gated(iLikeStepFor(to)))
+		entries = append(entries, gated(iLikeStepFor(to)), gated(mysqlCastStep(from, to)))
 		if from != keywords.DialectMySQL && from != keywords.DialectMariaDB {
 			entries = append(entries, gated(valuesFunctionStep(to)))
 		}
@@ -80,7 +115,11 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 	case keywords.DialectSQLite:
 		entries = append(entries, gated(iLikeStepFor(to)), plain(StartTransactionToBegin(to)), gated(typedFuncStep))
 	case keywords.DialectOracle:
-		entries = append(entries, gated(iLikeStepFor(to)), gated(boolStep(to)))
+		entries = append(entries, gated(iLikeStepFor(to)), gated(boolStep(to)), gated(oracleCurrentDateStep))
+	case keywords.DialectClickHouse:
+		if from != to {
+			entries = append(entries, gated(lagLeadNullStep), plain(GroupByUseNulls))
+		}
 	case keywords.DialectSQLServer:
 		entries = append(entries,
 			gated(iLikeStepFor(to)),

@@ -20,7 +20,7 @@ import (
 // result matches its single-goroutine baseline. Under -race this catches a
 // consumer that reads scratch memory after the tokenizer went back to the pool.
 func TestCrossConsumerSharedTokenizerPool(t *testing.T) {
-	for _, mode := range []fingerprint.Mode{fingerprint.ModeTokens, fingerprint.ModeLegacy} {
+	for _, mode := range []fingerprint.Mode{fingerprint.ModeTokens, fingerprint.ModeLegacy, fingerprint.ModeFolded} {
 		t.Run(fmt.Sprint(mode), func(t *testing.T) {
 			queries := []string{
 				"SELECT id, name FROM users WHERE id = 42 AND status IN ('a','b')",

@@ -497,8 +497,8 @@ func TestTranspile_ErrorPaths(t *testing.T) {
 		{"unknown from", new("SELECT 1"), new("fakesql"), new("mysql"), "E4002"},
 		{"unknown to", new("SELECT 1"), new("mysql"), new("fakesql"), "E4002"},
 		{"invalid sql", new("SELECT * FROM"), new("mysql"), new("postgresql"), ""},
-		{"empty sql", new(""), new("mysql"), new("postgresql"), ""},
-		{"null sql", nil, new("mysql"), new("postgresql"), ""},
+		// Empty and NULL sql are input with no statements: see
+		// TestTranspile_EmptyInputIsEmptyOutput.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

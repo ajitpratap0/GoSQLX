@@ -31,6 +31,10 @@ type field struct {
 	index []int
 	typ   reflect.Type
 	tag   bool
+	// after is the name of the field this one is written after (the
+	// astjson:"after=Name" tag): a node that orders its fields for memory
+	// layout keeps the JSON field order it was published with.
+	after string
 	child *plan
 }
 

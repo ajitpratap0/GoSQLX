@@ -17,7 +17,9 @@ package astjson
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/goldens"
@@ -130,6 +132,12 @@ func expectedTypeGuided(legacy any, v reflect.Value) (any, error) {
 			}
 			expected = append(expected, referenceMember{member.key, child})
 		}
+		expected = referencePlaceAfterTagged(expected, typ)
+		if tree, ok := referenceAST(v); ok && tree.HasUnterminated() {
+			// The marks live behind an unexported pointer that encoding/json
+			// does not see; astjson writes them last, as the field held them.
+			expected = append(expected, referenceMember{"Unterminated", referenceObject{}})
+		}
 		return expected, nil
 	case []any:
 		if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
@@ -229,4 +237,54 @@ func TestTypeGuidedReference_PresencePrecisionAndOrder(t *testing.T) {
 	if referenceOrderDifference(expected, reordered, "$oracle") == "" {
 		t.Fatal("token-stream oracle accepted reordered object keys")
 	}
+}
+
+// referencePlaceAfterTagged applies the astjson:"after=Name" field tags of
+// typ to members, which follow encoding/json's declaration order: the full
+// field list is reordered (each tagged field just after field Name) and the
+// members present are sorted by it.
+func referencePlaceAfterTagged(members referenceObject, typ reflect.Type) referenceObject {
+	tagged := false
+	order := make([]string, 0, typ.NumField())
+	for i := 0; i < typ.NumField(); i++ {
+		sf := typ.Field(i)
+		if sf.Anonymous {
+			return members // promoted fields: no tagged type embeds
+		}
+		tagged = tagged || sf.Tag.Get("astjson") != ""
+		order = append(order, sf.Name)
+	}
+	if !tagged {
+		return members
+	}
+	for i := 0; i < typ.NumField(); i++ {
+		sf := typ.Field(i)
+		after, ok := strings.CutPrefix(sf.Tag.Get("astjson"), "after=")
+		if !ok {
+			continue
+		}
+		order = slices.DeleteFunc(order, func(name string) bool { return name == sf.Name })
+		at := slices.Index(order, after)
+		order = slices.Insert(order, at+1, sf.Name)
+	}
+	rank := func(key string) int {
+		if i := slices.Index(order, key); i >= 0 {
+			return i
+		}
+		return -1 // version, node_type: before every field
+	}
+	slices.SortStableFunc(members, func(a, b referenceMember) int { return rank(a.key) - rank(b.key) })
+	return members
+}
+
+// referenceAST returns v as an *ast.AST when it holds one.
+func referenceAST(v reflect.Value) (*ast.AST, bool) {
+	if v.Type() != reflect.TypeFor[ast.AST]() {
+		return nil, false
+	}
+	if v.CanAddr() {
+		return v.Addr().Interface().(*ast.AST), true
+	}
+	tree := v.Interface().(ast.AST) //nolint:govet // a read-only copy for HasUnterminated
+	return &tree, true
 }

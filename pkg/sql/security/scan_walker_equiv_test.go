@@ -96,6 +96,31 @@ func scanInspectReference(s *Scanner, tree *ast.AST) *ScanResult {
 		case *ast.UtilityStatement:
 			s.scanStatementText(n.Text, models.Location{}, result)
 			return false
+		case *ast.CopyIntoStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.CreateTriggerStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.CreateTaskStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.MaterializedViewLogStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.AlterCompileStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
 		case *ast.BlockStatement:
 			if n.Text != "" {
 				s.scanStatementText(n.Text, models.Location{}, result)

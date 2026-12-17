@@ -292,6 +292,9 @@ func adaptiveTrial(t *testing.T, trial int, slow bool) (Result, Result, int) {
 	return initial, res, stages
 }
 func TestAdaptiveLayoutsCatchAFivePercentSlowdown(t *testing.T) {
+	// Seeded simulations with no shared mutable state: run them alongside
+	// the other slow trials.
+	t.Parallel()
 	fixed, adaptive := 0, 0
 	under := 0
 	maxStages, maxK := 0, 0
@@ -324,6 +327,9 @@ func TestAdaptiveLayoutsCatchAFivePercentSlowdown(t *testing.T) {
 	t.Logf("fixed %d/60 adaptive %d/60; minimum caught power %.4f, max stages %d, max K %d", fixed, adaptive, minCaughtPower, maxStages, maxK)
 }
 func TestAdaptiveNoOpFalseAlarmRate(t *testing.T) {
+	// Seeded simulations with no shared mutable state: run them alongside
+	// the other slow trials.
+	t.Parallel()
 	alarms := 0
 	for trial := range 150 {
 		_, res, _ := adaptiveTrial(t, 1000+trial, false)

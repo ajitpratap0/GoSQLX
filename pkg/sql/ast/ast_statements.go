@@ -64,6 +64,18 @@ type SetOperation struct {
 	// operation when it cannot be stored on the last SELECT (see QueryTail);
 	// nil otherwise.
 	Tail *QueryTail
+	// Parens counts the parentheses written around the whole operation
+	// without its Tail, as in "(A UNION B) ORDER BY x"; OuterParens counts
+	// those written around the operation together with its Tail, as in
+	// "((A UNION B) ORDER BY x)". WithBeforeParens reports that the WITH
+	// clause of the first SELECT was written before them ("WITH c AS (...)
+	// (A UNION B) ORDER BY x"). Renderers write them back for the source
+	// dialect; ClearSourceSpellings resets them. Parentheses around an
+	// operand are recorded in LeftParenthesized / RightParenthesized of the
+	// enclosing operation instead. The counts are int32 so that they share
+	// a word and SetOperation keeps its size class.
+	Parens, OuterParens int32
+	WithBeforeParens    bool
 	// Distinct reports an explicit DISTINCT quantifier (UNION DISTINCT,
 	// INTERSECT DISTINCT). It means the same as no quantifier.
 	Distinct bool
@@ -336,6 +348,9 @@ type InsertStatement struct {
 	// The assignments are stored as Columns plus a single Values row
 	// (Columns[i] = Values[0][i]); renderers emit SET when the shapes match.
 	SetSyntax bool
+	// EmptyColumnList reports an empty column list, INSERT INTO t ()
+	// VALUES () (MySQL, MariaDB), written back that way.
+	EmptyColumnList bool
 	// Extras holds the dialect-specific INSERT clauses
 	// (modifiers, OVERRIDING, row alias, OUTPUT INTO, RETURNING INTO,
 	// ClickHouse SETTINGS / FUNCTION / FORMAT, Oracle INSERT ALL/FIRST).
@@ -555,6 +570,9 @@ type DeleteStatement struct {
 	// Alias when they must be kept (see NameQuote).
 	TableNameQuote NameQuote
 	AliasQuote     NameQuote
+	// NoFrom reports DELETE t without FROM (Oracle, SQL Server), written
+	// back that way.
+	NoFrom bool
 	// Extras holds modifiers, TOP, ONLY, extra targets, joins, OUTPUT,
 	// ORDER BY, LIMIT and RETURNING INTO; nil when the statement has none
 	// of them. See DMLTargetFields.
@@ -685,6 +703,9 @@ func (c CreateIndexStatement) Children() []Node {
 //	WHEN NOT MATCHED THEN INSERT
 //	WHEN NOT MATCHED BY SOURCE THEN UPDATE/DELETE
 type MergeStatement struct {
+	// With is the WITH clause in front of the MERGE (PostgreSQL 15+, SQL
+	// Server); nil when there is none.
+	With        *WithClause
 	TargetTable TableReference     // The table being merged into
 	TargetAlias string             // Optional alias for target
 	SourceTable TableReference     // The source table or subquery
@@ -698,13 +719,16 @@ type MergeStatement struct {
 	// TargetAlias and SourceAlias when they must be kept (see NameQuote).
 	TargetAliasQuote NameQuote
 	SourceAliasQuote NameQuote
+	// TargetAliasAS and SourceAliasAS record an AS the source wrote before
+	// an alias that keeps it (see TableReference.AliasAS).
+	TargetAliasAS, SourceAliasAS bool
 }
 
 func (m *MergeStatement) statementNode()      {}
 func (m MergeStatement) TokenLiteral() string { return "MERGE" }
 
-// Children returns TargetTable, SourceTable, OnCondition, the WHEN clauses and
-// the OUTPUT columns, in that order.
+// Children returns the WITH clause, TargetTable, SourceTable, OnCondition, the
+// WHEN clauses and the OUTPUT columns, in that order.
 //
 // The value receiver is kept for API compatibility. Called on a value it
 // returns addresses into the receiver copy (one heap copy per call), while
@@ -719,7 +743,13 @@ func (m *MergeStatement) childrenInPlace() []Node {
 	if m.OnCondition != nil {
 		n++
 	}
+	if m.With != nil {
+		n++
+	}
 	children := make([]Node, 0, n)
+	if m.With != nil {
+		children = append(children, m.With)
+	}
 	children = append(children, &m.TargetTable, &m.SourceTable)
 	if m.OnCondition != nil {
 		children = append(children, m.OnCondition)
@@ -765,6 +795,9 @@ type MergeAction struct {
 	Columns       []string     // For INSERT: column list
 	Values        []Expression // For INSERT: value list
 	DefaultValues bool         // For INSERT: use DEFAULT VALUES
+	// InsertRow is the BigQuery INSERT ROW, which inserts every column of
+	// the source row (no Columns or Values).
+	InsertRow bool
 	// Where is the Oracle action predicate: UPDATE SET ... WHERE cond or
 	// INSERT ... VALUES (...) WHERE cond.
 	Where Expression
@@ -1068,8 +1101,14 @@ type ReplaceStatement struct {
 	Query QueryExpression
 	// SetSyntax marks REPLACE t SET col = expr, ... (Columns plus one Values row).
 	SetSyntax bool
+	// NoInto reports REPLACE t without INTO and EmptyColumnList an empty
+	// column list, REPLACE t () VALUES (); both are written back that way.
+	NoInto, EmptyColumnList bool
+	// TableNameQuote records the delimiters of TableName when they must be
+	// kept (see NameQuote).
+	TableNameQuote NameQuote
 	// Returning is the MariaDB RETURNING list.
-	Returning []Expression
+	Returning []Expression `astjson:"after=SetSyntax"`
 }
 
 func (r *ReplaceStatement) statementNode()      {}
@@ -1113,13 +1152,47 @@ type SequenceOptions struct {
 	// NoMinValue and NoMaxValue are an explicit NO MINVALUE / NOMINVALUE and
 	// NO MAXVALUE / NOMAXVALUE; they matter in ALTER SEQUENCE, where they
 	// reset the bound to its default.
-	NoMinValue  bool
-	NoMaxValue  bool
-	Cache       *LiteralValue // CACHE n or nil when NO CACHE / NOCACHE
-	CycleMode   CycleOption   // CYCLE / NOCYCLE / NO CYCLE (CycleUnspecified if not specified)
-	NoCache     bool          // NOCACHE (explicit; Cache=nil alone is ambiguous)
-	Restart     bool          // bare RESTART (reset to start value)
+	NoMinValue bool
+	NoMaxValue bool
+	Cache      *LiteralValue // CACHE n or nil when NO CACHE / NOCACHE
+	CycleMode  CycleOption   // CYCLE / NOCYCLE / NO CYCLE (CycleUnspecified if not specified)
+	NoCache    bool          // NOCACHE (explicit; Cache=nil alone is ambiguous)
+	Restart    bool          // bare RESTART (reset to start value)
+	// Forms records how each valued option was spelled, two bits per
+	// option (SeqStart .. SeqRestart): SeqFormWord for START WITH,
+	// INCREMENT BY, RESTART WITH and the bare MINVALUE n / MAXVALUE n /
+	// CACHE n; SeqFormEquals for START = n (MariaDB, Snowflake); SeqFormBare
+	// for START n, INCREMENT n and RESTART n. Renderers write it back. It
+	// shares the flags' word.
+	Forms       uint16        `astjson:"after=RestartWith"`
 	RestartWith *LiteralValue // RESTART WITH n (explicit restart value)
+}
+
+// Sequence option slots of SequenceOptions.Forms.
+const (
+	SeqStart = iota
+	SeqIncrement
+	SeqMinValue
+	SeqMaxValue
+	SeqCache
+	SeqRestart
+)
+
+// Spellings of a sequence option value (SequenceOptions.Forms).
+const (
+	SeqFormWord uint16 = iota
+	SeqFormEquals
+	SeqFormBare
+)
+
+// SetForm records the spelling of option slot.
+func (o *SequenceOptions) SetForm(slot int, form uint16) {
+	o.Forms = o.Forms&^(3<<(2*slot)) | (form&3)<<(2*slot)
+}
+
+// Form returns the spelling recorded for option slot.
+func (o *SequenceOptions) Form(slot int) uint16 {
+	return o.Forms >> (2 * slot) & 3
 }
 
 // CreateSequenceStatement represents:

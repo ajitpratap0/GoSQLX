@@ -27,7 +27,7 @@ func TestReleaseAST_ParserBuiltWithoutDrawsSkipsWalk(t *testing.T) {
 	tree.Comments = append(tree.Comments, models.Comment{Text: "c"})
 
 	astrelease.MarkParserBuilt(tree, 0)
-	if !tree.noPooledDraws {
+	if !tree.noPooledDraws() {
 		t.Fatal("zero-draw parser tree must be marked")
 	}
 	ReleaseAST(tree)
@@ -38,7 +38,7 @@ func TestReleaseAST_ParserBuiltWithoutDrawsSkipsWalk(t *testing.T) {
 	if len(tree.Statements) != 0 || len(tree.Comments) != 0 {
 		t.Errorf("container not emptied: %d statements, %d comments", len(tree.Statements), len(tree.Comments))
 	}
-	if tree.noPooledDraws {
+	if tree.noPooledDraws() {
 		t.Error("flag must be cleared before the container returns to the pool")
 	}
 }
@@ -46,7 +46,7 @@ func TestReleaseAST_ParserBuiltWithoutDrawsSkipsWalk(t *testing.T) {
 func TestReleaseAST_ParserBuiltWithDrawsKeepsWalk(t *testing.T) {
 	tree, tup := buildTupleSelect()
 	astrelease.MarkParserBuilt(tree, 1)
-	if tree.noPooledDraws {
+	if tree.noPooledDraws() {
 		t.Fatal("a tree with pooled draws must not be marked")
 	}
 	ReleaseAST(tree)
@@ -57,7 +57,7 @@ func TestReleaseAST_ParserBuiltWithDrawsKeepsWalk(t *testing.T) {
 
 func TestReleaseAST_HandBuiltTreeKeepsWalk(t *testing.T) {
 	tree, tup := buildTupleSelect()
-	if tree.noPooledDraws {
+	if tree.noPooledDraws() {
 		t.Fatal("hand-built trees are never marked")
 	}
 	ReleaseAST(tree)
@@ -69,7 +69,7 @@ func TestReleaseAST_HandBuiltTreeKeepsWalk(t *testing.T) {
 func TestReleaseAST_FlagDoesNotSurvivePooling(t *testing.T) {
 	for range 50 {
 		tree := NewAST()
-		if tree.noPooledDraws {
+		if tree.noPooledDraws() {
 			t.Fatal("NewAST returned a container still marked as draw-free")
 		}
 		astrelease.MarkParserBuilt(tree, 0)

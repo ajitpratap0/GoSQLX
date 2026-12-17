@@ -63,6 +63,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 		if p.isReservedTopName() || (!p.isIdentifier() && !p.isNonReservedKeyword()) {
 			return nil, p.expectedError("target alias after AS")
 		}
+		stmt.TargetAliasAS = p.aliasKeepsAS()
 		stmt.TargetAlias = p.currentToken.Token.Value
 		stmt.TargetAliasQuote = p.currentNameQuote()
 		p.advance()
@@ -87,6 +88,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 		// The renderers write the alias from SourceAlias.
 		stmt.SourceAlias, sourceRef.Alias = sourceRef.Alias, ""
 		stmt.SourceAliasQuote, sourceRef.AliasQuote = sourceRef.AliasQuote, 0
+		stmt.SourceAliasAS, sourceRef.AliasAS = sourceRef.AliasAS, false
 		stmt.SourceTable = sourceRef
 	} else {
 		sourceRef, err := p.parseTableReference()
@@ -102,6 +104,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 		if p.isReservedTopName() || (!p.isIdentifier() && !p.isNonReservedKeyword()) {
 			return nil, p.expectedError("source alias after AS")
 		}
+		stmt.SourceAliasAS = p.aliasKeepsAS()
 		stmt.SourceAlias = p.currentToken.Token.Value
 		stmt.SourceAliasQuote = p.currentNameQuote()
 		p.advance()
@@ -292,7 +295,11 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 		}
 
 		// Parse VALUES or DEFAULT VALUES
-		if p.isType(models.TokenTypeDefault) {
+		if p.dialectTyped == dialect.BigQuery && len(action.Columns) == 0 && p.isUnquotedWord("ROW") {
+			// BigQuery INSERT ROW: every column of the source row.
+			p.advance() // Consume ROW
+			action.InsertRow = true
+		} else if p.isType(models.TokenTypeDefault) {
 			p.advance() // Consume DEFAULT
 			if !p.isType(models.TokenTypeValues) {
 				return nil, p.expectedError("VALUES after DEFAULT")

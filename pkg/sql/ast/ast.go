@@ -140,6 +140,11 @@ type Identifier struct {
 	// precedence over QuoteStyle. It sits next to Quoted so the struct keeps
 	// its size.
 	Quotes NameQuote
+	// Pseudo marks a dialect pseudo-column: the parser sets
+	// PseudoColumnRownum on an unquoted, unqualified ROWNUM in the Oracle
+	// dialect, where it numbers the result rows instead of naming a column.
+	// It fits in the padding after Quotes, so the struct keeps its size.
+	Pseudo PseudoColumn
 	// QuoteStyle is the opening delimiter the source used for the quoted
 	// part(s) of the reference: '"', '`' (MySQL, MariaDB, ClickHouse) or
 	// '[' (SQL Server), and zero when no part was delimited. A reserved
@@ -208,16 +213,80 @@ type AST struct {
 	// parallel to ExecuteSlash and nil for scripts without execute commands.
 	ExecuteSlashPositions []models.Location
 
-	// noPooledDraws is set by the parser (through internal/astrelease) when it
-	// built this tree and drew no node from the ast pools. ReleaseAST then
-	// skips the release walk. It is never set on hand-built trees, which keep
-	// the full walk, and ReleaseAST clears it before the container is pooled.
-	noPooledDraws bool
+	// tail holds the per-tree data that ordinary parses leave unset: the
+	// unterminated-statement marks, the lost-delimiter position and the
+	// parser-built flag (see astTail). One pointer keeps AST in the 160-byte
+	// size class.
+	tail *astTail
+}
+
+// astTail is the rarely-set part of an AST. A parser-built tree without
+// pooled nodes, marks or lost delimiter points at the shared, read-only
+// parserBuiltTail; any write first gives the tree its own (writableTail).
+// ReleaseAST resets an own tail in place, so a pooled AST allocates it at
+// most once.
+type astTail struct {
+	// unterminated marks the indexes of the statements that the source did
+	// not end with ";" although another statement follows (see
+	// AST.IsUnterminated).
+	unterminated StatementMarks
 	// lostLine and lostCol hold the first position noted by
-	// NoteLostNameDelimiter (zero line: none). They sit in the padding after
-	// noPooledDraws, so the tree does not grow.
-	lostCol  uint16
+	// NoteLostNameDelimiter (zero line: none).
 	lostLine uint32
+	lostCol  uint16
+	// noPooledDraws is set by the parser (through internal/astrelease) when
+	// it built this tree and drew no node from the ast pools. ReleaseAST
+	// then skips the release walk. It is never set on hand-built trees,
+	// which keep the full walk, and ReleaseAST clears it before the
+	// container is pooled.
+	noPooledDraws bool
+}
+
+// parserBuiltTail is the tail of a parser-built tree that drew no pooled
+// node and has nothing else in its tail. It is shared and never written.
+var parserBuiltTail = &astTail{noPooledDraws: true}
+
+// writableTail returns the tree's own tail, allocating it (and copying the
+// shared parser-built flag) on first use.
+func (a *AST) writableTail() *astTail {
+	switch a.tail {
+	case nil:
+		a.tail = &astTail{}
+	case parserBuiltTail:
+		a.tail = &astTail{noPooledDraws: true}
+	}
+	return a.tail
+}
+
+// noPooledDraws reports the parser-built flag (astTail.noPooledDraws).
+func (a *AST) noPooledDraws() bool {
+	return a.tail != nil && a.tail.noPooledDraws
+}
+
+// setNoPooledDraws sets the parser-built flag without allocating: a tree
+// without its own tail points at parserBuiltTail or at nothing.
+func (a *AST) setNoPooledDraws(v bool) {
+	if a.tail == nil || a.tail == parserBuiltTail {
+		if v {
+			a.tail = parserBuiltTail
+		} else {
+			a.tail = nil
+		}
+		return
+	}
+	a.tail.noPooledDraws = v
+}
+
+// resetTail clears the tail for reuse from the pool, keeping an own tail
+// allocated.
+func (a *AST) resetTail() {
+	if a.tail == parserBuiltTail {
+		a.tail = nil
+		return
+	}
+	if a.tail != nil {
+		*a.tail = astTail{}
+	}
 }
 
 // NoteLostNameDelimiter records that the tree holds a name whose delimiters
@@ -226,20 +295,73 @@ type AST struct {
 // MaxWholeDots dots). Only the first position is kept. Formatters refuse such
 // input (see LostNameDelimiter) instead of writing the name without them.
 func (a *AST) NoteLostNameDelimiter(loc models.Location) {
-	if a.lostLine != 0 {
+	if a.tail != nil && a.tail.lostLine != 0 {
 		return
 	}
-	a.lostLine = uint32(min(max(loc.Line, 1), 1<<31)) // line 1 when the position is unknown
-	a.lostCol = uint16(min(max(loc.Column, 0), 1<<16-1))
+	t := a.writableTail()
+	t.lostLine = uint32(min(max(loc.Line, 1), 1<<31)) // line 1 when the position is unknown
+	t.lostCol = uint16(min(max(loc.Column, 0), 1<<16-1))
 }
 
 // LostNameDelimiter returns the first position noted by NoteLostNameDelimiter
 // and true, or false when no such name occurs (every ordinary input).
 func (a *AST) LostNameDelimiter() (models.Location, bool) {
-	if a == nil || a.lostLine == 0 {
+	if a == nil || a.tail == nil || a.tail.lostLine == 0 {
 		return models.Location{}, false
 	}
-	return models.Location{Line: int(a.lostLine), Column: int(a.lostCol)}, true
+	return models.Location{Line: int(a.tail.lostLine), Column: int(a.tail.lostCol)}, true
+}
+
+// MarkUnterminated marks statement i as one the source did not end with
+// ";" although another statement follows (T-SQL and other scripts that
+// separate statements by their first keyword). Formatters write no ";"
+// after a marked statement, so the output keeps the source's statement
+// separators. The parser never marks a SQL Server MERGE: SQL Server
+// requires its ";". A negative index is ignored.
+func (a *AST) MarkUnterminated(i int) {
+	if i >= 0 {
+		a.writableTail().unterminated.Mark(i)
+	}
+}
+
+// IsUnterminated reports whether statement i is marked (MarkUnterminated).
+func (a *AST) IsUnterminated(i int) bool {
+	return a != nil && a.tail != nil && i < len(a.Statements) && a.tail.unterminated.Has(i)
+}
+
+// UnterminatedMarks returns the marks MarkUnterminated set; the empty set
+// when every statement but the last ends with ";". The result shares
+// storage with the tree: do not mark it.
+func (a *AST) UnterminatedMarks() StatementMarks {
+	if a == nil || a.tail == nil {
+		return StatementMarks{}
+	}
+	return a.tail.unterminated
+}
+
+// HasUnterminated reports whether any statement is marked
+// (MarkUnterminated).
+func (a *AST) HasUnterminated() bool {
+	return a != nil && a.tail != nil && a.tail.unterminated.Any()
+}
+
+// ClearUnterminated removes every mark MarkUnterminated set. It does not
+// write the tail in place: a shallow copy of the tree (the formatter's
+// render copy) shares it with the original, whose marks must stay.
+func (a *AST) ClearUnterminated() {
+	if a == nil || a.tail == nil || !a.tail.unterminated.Any() {
+		return
+	}
+	t := *a.tail
+	t.unterminated = StatementMarks{}
+	switch t {
+	case astTail{}:
+		a.tail = nil
+	case *parserBuiltTail:
+		a.tail = parserBuiltTail
+	default:
+		a.tail = &t
+	}
 }
 
 // UnicodeIdentifierSpelling pairs a decoded name with its source spelling.

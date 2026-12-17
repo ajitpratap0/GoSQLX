@@ -560,12 +560,11 @@ func ReleaseAST(ast *AST) {
 		return
 	}
 
-	if ast.noPooledDraws {
+	if ast.noPooledDraws() {
 		// The parser built this tree and drew no pooled node into it, so the
 		// release walk would Put only heap-built nodes into pools the parser
 		// never draws from (e.g. DROP/CREATE VIEW). Drop the references only.
 		clear(ast.Statements)
-		ast.noPooledDraws = false
 	} else {
 		// Clean up all statements
 		for i := range ast.Statements {
@@ -581,7 +580,7 @@ func ReleaseAST(ast *AST) {
 	ast.ExecuteSlash = nil
 	ast.ExecuteSlashPositions = nil
 	ast.UnicodeIdentifiers = nil
-	ast.lostLine, ast.lostCol = 0, 0
+	ast.resetTail()
 
 	// Reset comments but keep capacity; clear drops the Text strings so the
 	// pooled AST does not retain them (clear on nil is a no-op). A slice
@@ -630,6 +629,9 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 	switch s := stmt.(type) {
 	case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement, *DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement, *ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement, *CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement, *LabelStatement, *CreateRoutineStatement:
 		releaseTSQLNode(s, mode)
+	case *CopyIntoStatement, *CreateTriggerStatement, *CreateTaskStatement,
+		*MaterializedViewLogStatement, *AlterCompileStatement:
+		releaseTypedUtility(s, mode)
 	case *SelectStatement:
 		releaseSelectStatement(s, mode)
 	case *InsertStatement:
@@ -985,7 +987,7 @@ func ReleaseAlterSequenceStatement(s *AlterSequenceStatement) {
 func init() {
 	astrelease.MarkParserBuilt = func(tree any, pooledDraws int) {
 		if a, ok := tree.(*AST); ok && a != nil {
-			a.noPooledDraws = pooledDraws == 0
+			a.setNoPooledDraws(pooledDraws == 0)
 		}
 	}
 }

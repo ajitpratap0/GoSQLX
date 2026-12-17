@@ -14,7 +14,10 @@
 
 package ast
 
-// LiteralExtras records the uncommon string literal metadata.
+import "github.com/ajitpratap0/GoSQLX/pkg/models"
+
+// LiteralExtras records the uncommon literal metadata: string introducers
+// and escaping, and the source position of a placeholder.
 type LiteralExtras struct {
 	// Prefix is the introducer written before a string literal's opening
 	// quote, as it appeared in the source: N for a national string, X or B for
@@ -22,6 +25,11 @@ type LiteralExtras struct {
 	// _utf8mb4, or a BigQuery r (raw string), b (bytes) or rb (raw bytes).
 	// Empty for a plain string. Only meaningful when Type is STRING.
 	Prefix string
+	// Charset is a MySQL / MariaDB character-set introducer written, with a
+	// space, before a hexadecimal or bit value: _latin1 X'41', _binary 0x41.
+	// A string literal keeps its introducer in Prefix instead. Empty when
+	// absent; any literal type may carry it.
+	Charset string
 	// RawBackslash is set when the literal came from a dialect in which a
 	// backslash inside a string is an ordinary character (PostgreSQL standard
 	// strings, Oracle, SQLite, SQL Server). Such a literal is written back
@@ -40,6 +48,56 @@ type LiteralExtras struct {
 	// meaningful when Type is STRING and RawBackslash is false; it is not part
 	// of the JSON form.
 	RawControl bool
+	// BytesFirst marks a BigQuery raw bytes literal written br'..' (bytes
+	// introducer first); Prefix is rb for both orders. SQL() writes the
+	// order back; ClearSourceSpellings writes rb.
+	BytesFirst bool
+	// Pieces records a run of adjacent string literals ('a' 'b', MySQL,
+	// MariaDB, PostgreSQL), which the parser merges into one literal whose
+	// value is their concatenation; nil for a single literal. SQL() writes
+	// the pieces back as written. It is a pointer so LiteralExtras stays
+	// comparable.
+	Pieces *StringPieces
+	// pos is the source position of a placeholder (?, ?1, $1, :name,
+	// @name, ...), set by NewPlaceholder; nil for every other literal. It is
+	// read with LiteralValue.SourcePos and is not part of the JSON form.
+	pos *models.Location
+}
+
+// NewPlaceholder returns a placeholder literal (Type "placeholder") that
+// records its source position, read back with SourcePos. The literal, its
+// metadata and the position share one allocation.
+func NewPlaceholder(value string, pos models.Location) *LiteralValue {
+	b := &struct {
+		lit LiteralValue
+		x   LiteralExtras
+		pos models.Location
+	}{lit: LiteralValue{Value: value, Type: "placeholder"}, pos: pos}
+	b.x.pos = &b.pos
+	b.lit.extras = &b.x
+	return &b.lit
+}
+
+// SourcePos returns the source position of a placeholder literal made by
+// NewPlaceholder (the parser makes every placeholder that way), or the zero
+// Location for any other literal.
+func (n *LiteralValue) SourcePos() models.Location {
+	if n == nil {
+		return models.Location{}
+	}
+	if p := n.extrasRO().pos; p != nil {
+		return *p
+	}
+	return models.Location{}
+}
+
+// StringPieces holds the decoded text of each literal of a run of adjacent
+// string literals. OnLines reports that a line break separated two of them
+// in the source (PostgreSQL requires one); they are then written on
+// separate lines, otherwise separated by a space.
+type StringPieces struct {
+	Texts   []string
+	OnLines bool
 }
 
 // FunctionExtras holds dialect aggregate clauses.
@@ -63,6 +121,17 @@ type FunctionExtras struct {
 	// word: the BigQuery subscript index arr[OFFSET(i)] names OFFSET, which
 	// no other position accepts unquoted.
 	BareName bool
+	// NullsInside is the BigQuery IGNORE NULLS / RESPECT NULLS written inside
+	// an aggregate's parentheses, after the arguments:
+	// ARRAY_AGG(x IGNORE NULLS). Other values are not written.
+	NullsInside string
+	// HavingKind (MAX or MIN) and Having are the BigQuery
+	// ANY_VALUE(x HAVING MAX y) clause; Having is nil when absent.
+	HavingKind string
+	Having     Expression
+	// Limit is the BigQuery LIMIT n after an aggregate's ORDER BY:
+	// ARRAY_AGG(x ORDER BY y LIMIT 10). nil when absent.
+	Limit Expression
 }
 
 // BinaryExtras holds dialect pattern-matching metadata.

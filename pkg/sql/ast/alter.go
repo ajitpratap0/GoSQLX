@@ -16,6 +16,8 @@ package ast
 
 import (
 	"fmt"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
 // IndexType represents the indexing method used by an index
@@ -197,6 +199,10 @@ type AlterTableOperation struct {
 	// MODIFY (SQL Server ADD a INT, b INT; Oracle ADD (a INT, b INT)); it is
 	// nil for a single column. ColumnDef is its first element.
 	ColumnDefs []*ColumnDef
+	// Period is the PERIOD FOR SYSTEM_TIME (start, end) that ends a SQL
+	// Server ADD list (ADD vf ..., vt ..., PERIOD FOR SYSTEM_TIME (vf, vt));
+	// nil when absent.
+	Period *PeriodDefinition
 	// Parenthesized is true when the column definitions are wrapped in
 	// parentheses (Oracle / MySQL ADD (...), MODIFY (...)).
 	Parenthesized bool
@@ -260,6 +266,10 @@ type AlterTableOperation struct {
 	// t [WITH | WITHOUT VALIDATION]; Validation is "", "WITH" or "WITHOUT".
 	ExchangeTable ObjectName
 	Validation    string
+
+	// Pos is the source position of the action's first word (zero when
+	// built by code).
+	Pos models.Location
 }
 
 func (a *AlterTableOperation) alterOperationNode() {}
@@ -282,6 +292,9 @@ func (a AlterTableOperation) Children() []Node {
 	}
 	if a.Constraint != nil {
 		children = append(children, a.Constraint)
+	}
+	if a.Period != nil {
+		children = append(children, a.Period)
 	}
 	if a.ProjectionSelect != nil {
 		children = append(children, a.ProjectionSelect)

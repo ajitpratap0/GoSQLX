@@ -56,10 +56,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.EnsureExtras().Top = top
 	}
 
-	// Parse INTO. SQL Server, MySQL and MariaDB make it optional.
+	// Parse INTO. SQL Server, MySQL, MariaDB and BigQuery make it optional.
 	if p.isType(models.TokenTypeInto) {
 		p.advance() // Consume INTO
-	} else if p.dialect != string(keywords.DialectSQLServer) && !p.isMySQLFamily() {
+	} else if p.dialect != string(keywords.DialectSQLServer) && !p.isMySQLFamily() && p.dialect != string(keywords.DialectBigQuery) {
 		return nil, p.expectedError("INTO")
 	}
 
@@ -141,6 +141,7 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			return nil, err
 		}
 		stmt.Columns = cols
+		stmt.EmptyColumnList = len(cols) == 0
 	}
 
 	// Parse SQL Server OUTPUT clause (between column list and VALUES).
@@ -207,10 +208,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.Query = qe
 	case p.isType(models.TokenTypeValues):
 		p.advance() // Consume VALUES
-		prevInValues := p.inInsertValues
-		p.inInsertValues = true
+		prevClause := p.insertClause
+		p.insertClause = insertClauseValues
 		values, rowForm, err := p.parseInsertValueRowsForm(p.IsMySQL())
-		p.inInsertValues = prevInValues
+		p.insertClause = prevClause
 		if err != nil {
 			return nil, err
 		}
@@ -778,6 +779,7 @@ func (p *Parser) parseInsertSourceQuery() (ast.Statement, error) {
 		p.advance() // Consume (
 		open++
 	}
+	parens := open
 	prev := p.dmlReturning
 	p.dmlReturning = true
 	stmt, err := p.parseQuerySource()
@@ -791,6 +793,7 @@ func (p *Parser) parseInsertSourceQuery() (ast.Statement, error) {
 		}
 		p.advance() // Consume )
 	}
+	p.recordQueryParens(stmt, parens)
 	return stmt, nil
 }
 
@@ -908,7 +911,10 @@ func (p *Parser) parseOnConflictClause() (*ast.OnConflict, error) {
 
 // parseOnDuplicateKeyUpdateClause parses the assignments in ON DUPLICATE KEY UPDATE
 func (p *Parser) parseOnDuplicateKeyUpdateClause() (*ast.UpsertClause, error) {
+	prev := p.insertClause
+	p.insertClause = insertClauseOnDuplicate
 	updates, err := p.parseAssignments("ON DUPLICATE KEY UPDATE")
+	p.insertClause = prev
 	if err != nil {
 		return nil, err
 	}

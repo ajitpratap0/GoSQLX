@@ -71,6 +71,10 @@ func writeSelectPrologue(sb *strings.Builder, s *ast.SelectStatement, f *nodeFor
 			sb.WriteString(" ")
 		}
 	}
+	if t := ast.SelectAsText(selectExtras(s).SelectAs); t != "" {
+		sb.WriteString(f.kw(t))
+		sb.WriteString(" ")
+	}
 	if s.Top == nil || s.Top.Count == nil {
 		return
 	}
@@ -240,11 +244,15 @@ func writeHierarchical(sb *strings.Builder, s *ast.SelectStatement, f *nodeForma
 		sb.WriteString(" ")
 		sb.WriteString(formatExpression(s.Qualify, f.opts))
 	}
-	if s.StartWith != nil {
+	startAfter := s.ConnectBy != nil && s.ConnectBy.StartWithAfter
+	writeStart := func() {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("START WITH"))
 		sb.WriteString(" ")
 		sb.WriteString(formatExpression(s.StartWith, f.opts))
+	}
+	if s.StartWith != nil && !startAfter {
+		writeStart()
 	}
 	if s.ConnectBy != nil {
 		sb.WriteString(f.clauseSep())
@@ -256,6 +264,37 @@ func writeHierarchical(sb *strings.Builder, s *ast.SelectStatement, f *nodeForma
 		}
 		sb.WriteString(formatExpression(s.ConnectBy.Condition, f.opts))
 	}
+	if s.StartWith != nil && startAfter {
+		writeStart()
+	}
+	if s.Extras != nil && s.Extras.Model != nil && s.Extras.Model.Text != "" {
+		// The Oracle MODEL clause is kept as written (see ast.ModelClause).
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw("MODEL"))
+		sb.WriteString(" ")
+		sb.WriteString(s.Extras.Model.Text)
+	}
+}
+
+// writeOffsetClause writes the OFFSET clause, preceded by a clause separator.
+// It keeps ROWS when it was written or a FETCH clause follows.
+func writeOffsetClause(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatter) {
+	sb.WriteString(f.clauseSep())
+	sb.WriteString(f.kw("OFFSET"))
+	sb.WriteString(" ")
+	sb.WriteString(offsetValueSQL(s, f))
+	if selectExtras(s).OffsetRows || s.Fetch != nil {
+		sb.WriteString(" ")
+		sb.WriteString(f.kw(ast.OffsetRowsKeyword(s)))
+	}
+}
+
+// offsetValueSQL renders the OFFSET value: Offset, else OffsetExpr.
+func offsetValueSQL(s *ast.SelectStatement, f *nodeFormatter) string {
+	if s.Offset != nil {
+		return strconv.Itoa(*s.Offset)
+	}
+	return f.exprSQL(selectExtras(s).OffsetExpr)
 }
 
 // writeLimitOffsetClauses writes LIMIT BY, LIMIT and OFFSET, each preceded by
@@ -266,8 +305,12 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("LIMIT"))
 		sb.WriteString(" ")
+		if lb.Comma && lb.Offset != nil {
+			sb.WriteString(f.exprSQL(lb.Offset))
+			sb.WriteString(", ")
+		}
 		sb.WriteString(f.exprSQL(lb.Count))
-		if lb.Offset != nil {
+		if lb.Offset != nil && !lb.Comma {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("OFFSET"))
 			sb.WriteString(" ")
@@ -278,10 +321,30 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		sb.WriteString(" ")
 		sb.WriteString(f.exprListSQL(lb.Exprs))
 	}
+	// The order written wins: MySQL LIMIT offset, count (LimitComma) and
+	// PostgreSQL OFFSET m LIMIT n (OffsetFirst) are kept as written. Without
+	// either, two bind parameters written offset first are kept in that
+	// order for the dialects with LIMIT offset, count (limitCommaOperands),
+	// since parameters are bound in text order.
+	both := s.HasLimit() && s.HasOffset()
+	comma := selectExtras(s).LimitComma && both
+	offsetFirst := selectExtras(s).OffsetFirst && both && !comma
+	if !comma && !offsetFirst {
+		_, _, comma = limitCommaOperands(s, f.opts.Dialect)
+	}
+	if offsetFirst {
+		// PostgreSQL OFFSET m LIMIT n, in the order written.
+		writeOffsetClause(sb, s, f)
+	}
 	if s.HasLimit() {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("LIMIT"))
 		sb.WriteString(" ")
+		if comma {
+			// MySQL LIMIT offset, count, as written.
+			sb.WriteString(offsetValueSQL(s, f))
+			sb.WriteString(", ")
+		}
 		switch {
 		case s.Limit != nil:
 			sb.WriteString(strconv.Itoa(*s.Limit))
@@ -295,19 +358,8 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 			sb.WriteString(f.kw("WITH TIES"))
 		}
 	}
-	if s.HasOffset() {
-		sb.WriteString(f.clauseSep())
-		sb.WriteString(f.kw("OFFSET"))
-		sb.WriteString(" ")
-		if s.Offset != nil {
-			sb.WriteString(strconv.Itoa(*s.Offset))
-		} else {
-			sb.WriteString(f.exprSQL(selectExtras(s).OffsetExpr))
-		}
-		if selectExtras(s).OffsetRows || s.Fetch != nil {
-			sb.WriteString(" ")
-			sb.WriteString(f.kw(ast.OffsetRowsKeyword(s)))
-		}
+	if s.HasOffset() && !comma && !offsetFirst {
+		writeOffsetClause(sb, s, f)
 	}
 	if x := s.Extras; x != nil && x.RowsExamined != nil {
 		sb.WriteString(f.clauseSep())
@@ -321,6 +373,34 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(x.Procedure))
 	}
+}
+
+// limitCommaOperands returns the OFFSET and LIMIT values of a statement that
+// must be written LIMIT offset, count: both are placeholders, the offset
+// came first in the source (MySQL, MariaDB and SQLite LIMIT ?, ?), and the
+// dialect accepts the comma form or, like generic, keeps parameters as
+// written. Placeholders bind in text order, so writing
+// LIMIT count OFFSET offset would bind them the other way round.
+func limitCommaOperands(s *ast.SelectStatement, dialect string) (offset, count ast.Expression, ok bool) {
+	switch dialect {
+	case "mysql", "mariadb", "sqlite", "generic":
+	default:
+		return nil, nil, false
+	}
+	x := s.Extras
+	if x == nil || s.Limit != nil || s.Offset != nil || x.LimitWithTies || x.OffsetRows || s.Fetch != nil {
+		return nil, nil, false
+	}
+	o, ok1 := x.OffsetExpr.(*ast.LiteralValue)
+	c, ok2 := x.LimitExpr.(*ast.LiteralValue)
+	if !ok1 || !ok2 || o == nil || c == nil || o.Type != "placeholder" || c.Type != "placeholder" {
+		return nil, nil, false
+	}
+	op, cp := o.SourcePos(), c.SourcePos()
+	if op.Line == 0 || cp.Line == 0 || cp.Line < op.Line || (cp.Line == op.Line && cp.Column <= op.Column) {
+		return nil, nil, false
+	}
+	return o, c, true
 }
 
 // forOutputSQL renders " FOR JSON|XML|BROWSE ..." (with a leading space), or

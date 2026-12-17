@@ -75,7 +75,10 @@ func TestVersionOf(t *testing.T) {
 		{"short_v2", "v2:" + lower[:63], 0},
 		{"long_legacy", lower + "0", 0},
 		{"long_v2", "v2:" + lower + "0", 0},
-		{"unknown_version", "v3:" + lower, 0},
+		{"v3", "v3:" + lower, 3},
+		{"unknown_version", "v4:" + lower, 0},
+		{"uppercase_v3", "v3:" + strings.ToUpper(lower), 0},
+		{"short_v3", "v3:" + lower[:63], 0},
 		{"bad_prefix", "V2:" + lower, 0},
 		{"bad_hex", "v2:" + lower[:63] + "g", 0},
 	} {

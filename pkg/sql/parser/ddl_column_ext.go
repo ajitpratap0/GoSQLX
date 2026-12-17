@@ -70,6 +70,12 @@ func (p *Parser) columnTypeOmitted() bool {
 			(p.isUnquotedWord("CODEC") && p.peekToken().Token.Type == models.TokenTypeLParen)
 	case dialect.SQLServer:
 		return p.isType(models.TokenTypeAs)
+	case dialect.Oracle, dialect.Generic:
+		// Oracle virtual column without a data type: name AS (expr) or
+		// name GENERATED ALWAYS AS (expr).
+		return p.isType(models.TokenTypeAs) && p.peekToken().Token.Type == models.TokenTypeLParen ||
+			p.isUnquotedWord("GENERATED") && p.peekValueIs(1, "ALWAYS") &&
+				p.peekTypeAt(2) == models.TokenTypeAs && p.peekTypeAt(3) == models.TokenTypeLParen
 	}
 	return false
 }
@@ -189,6 +195,14 @@ func (p *Parser) parseColumnType() (string, error) {
 		p.advance()
 	}
 	first := strings.ToUpper(typ)
+	if (first == "ARRAY" || first == "STRUCT") && p.isType(models.TokenTypeLt) && p.IsBigQuery() {
+		// BigQuery ARRAY<T> and STRUCT<name T, ...> columns.
+		args, err := p.parseBigQueryTypeArgs(first == "ARRAY")
+		if err != nil {
+			return "", err
+		}
+		return typ + args, nil
+	}
 	prev := first
 	argsLast := false
 	for {
@@ -362,6 +376,50 @@ func (p *Parser) parseIdentityOptions() (string, error) {
 	}
 }
 
+// parseEncryptOptions parses the options after an Oracle ENCRYPT column
+// attribute and returns them as text ("" when there are none):
+// USING 'algorithm', IDENTIFIED BY password, an 'integrity algorithm'
+// string and SALT / NO SALT, in the order Oracle requires.
+func (p *Parser) parseEncryptOptions() (string, error) {
+	var parts []string
+	if p.isUnquotedWord("USING") {
+		p.advance() // Consume USING
+		if !p.isStringLiteral() {
+			return "", p.expectedError("encryption algorithm string after USING")
+		}
+		parts = append(parts, "USING "+sqlQuote(p.currentToken.Token.Value))
+		p.advance()
+	}
+	if p.isUnquotedWord("IDENTIFIED") && p.peekValueIs(1, "BY") {
+		p.advance() // Consume IDENTIFIED
+		p.advance() // Consume BY
+		if !p.isWordToken() || p.isQuotedIdentifierToken() {
+			return "", p.expectedError("password after IDENTIFIED BY")
+		}
+		parts = append(parts, "IDENTIFIED BY "+p.currentToken.Token.Value)
+		p.advance()
+	}
+	if p.isStringLiteral() {
+		parts = append(parts, sqlQuote(p.currentToken.Token.Value))
+		p.advance()
+	}
+	switch {
+	case p.isUnquotedWord("SALT"):
+		parts = append(parts, "SALT")
+		p.advance()
+	case p.isUnquotedWord("NO") && p.peekValueIs(1, "SALT"):
+		parts = append(parts, "NO SALT")
+		p.advance() // Consume NO
+		p.advance() // Consume SALT
+	}
+	return strings.Join(parts, " "), nil
+}
+
+// sqlQuote writes v as a single-quoted string literal, doubling quotes.
+func sqlQuote(v string) string {
+	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
+}
+
 // parseNameText parses a possibly qualified name and returns it as source
 // text: quoted parts keep their quotes so the name is written back with the
 // same meaning (COLLATE "C", CHARACTER SET utf8mb4, COLLATE pg_catalog."default").
@@ -425,6 +483,7 @@ func (p *Parser) parseGeneratedExpression(c *ast.ColumnConstraint, needParens bo
 			return err
 		}
 		c.Expr = expr
+		c.ExprBare = true
 	}
 	for _, kw := range [...]string{"STORED", "VIRTUAL", "PERSISTENT", "PERSISTED"} {
 		if p.isUnquotedWord(kw) {
@@ -592,7 +651,7 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 		return true, nil
 
 	case (p.isUnquotedWord("INVISIBLE") || p.isUnquotedWord("VISIBLE")) &&
-		p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle):
+		p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.Generic):
 		c.Type = strings.ToUpper(t.Value)
 		p.advance()
 		return true, nil
@@ -624,8 +683,49 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 		p.advance()
 		return true, nil
 
-	case p.isUnquotedWord("IDENTITY") && p.dialectAllows(dialect.SQLServer, dialect.Snowflake):
+	case p.isUnquotedWord("OPTIONS") && p.peekTypeAt(1) == models.TokenTypeLParen && p.IsBigQuery():
+		// BigQuery: OPTIONS (name = value, ...) on a column.
+		p.advance() // Consume OPTIONS
+		args, err := p.parseNamedOptionArgs()
+		if err != nil {
+			return false, err
+		}
+		c.Type, c.Expr = "OPTIONS", &ast.TupleExpression{Expressions: args}
+		return true, nil
+
+	case p.isUnquotedWord("ENCRYPT") && p.dialectAllows(dialect.Oracle, dialect.Generic):
+		// Oracle Transparent Data Encryption: ENCRYPT [USING 'alg']
+		// [IDENTIFIED BY password] ['integrity alg'] [[NO] SALT].
+		p.advance() // Consume ENCRYPT
+		args, err := p.parseEncryptOptions()
+		if err != nil {
+			return false, err
+		}
+		c.Type, c.Args = "ENCRYPT", args
+		return true, nil
+
+	case p.isUnquotedWord("ENCODE") && p.dialectAllows(dialect.Redshift, dialect.Generic):
+		// Redshift: ENCODE compression_encoding.
+		p.advance() // Consume ENCODE
+		if !p.isWordToken() || p.isQuotedIdentifierToken() {
+			return false, p.expectedError("compression encoding after ENCODE")
+		}
+		c.Type, c.Value = "ENCODE", strings.ToUpper(p.currentToken.Token.Value)
+		p.advance()
+		return true, nil
+
+	case (p.isUnquotedWord("DISTKEY") || p.isUnquotedWord("SORTKEY")) && p.dialectAllows(dialect.Redshift, dialect.Generic):
+		// Redshift: the column is the table's distribution or sort key.
+		c.Type = strings.ToUpper(t.Value)
+		p.advance()
+		return true, nil
+
+	case p.isUnquotedWord("IDENTITY") && p.dialectAllows(dialect.SQLServer, dialect.Snowflake, dialect.Redshift, dialect.Generic):
 		p.advance() // Consume IDENTITY
+		if p.dialectTyped == dialect.Redshift && !p.isType(models.TokenTypeLParen) {
+			// Redshift writes IDENTITY(seed, step); the arguments are required.
+			return false, p.expectedError("(seed, step) after IDENTITY")
+		}
 		args, err := p.parseIdentityOptions()
 		if err != nil {
 			return false, err

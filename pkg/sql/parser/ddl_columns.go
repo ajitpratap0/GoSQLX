@@ -44,7 +44,9 @@ func (p *Parser) parseColumnName() *ast.Identifier {
 		return nil
 	}
 	pos := p.currentLocation()
-	ident := &ast.Identifier{Name: val, Pos: pos, Quotes: p.currentNameQuote()}
+	// A reserved word accepted bare stays bare (ast.NameQuote BareHash):
+	// delimiting it would make it case-sensitive.
+	ident := &ast.Identifier{Name: val, Pos: pos, Quotes: p.aliasNameQuote()}
 	p.advance()
 	return ident
 }
@@ -135,6 +137,12 @@ func (p *Parser) parseColumnDefInto(colDef *ast.ColumnDef) error {
 		default:
 			generated = generated || isGen
 			hasDefault = hasDefault || isDefault
+		}
+		if dataTypeStr == "" && p.dialectTyped == dialect.Oracle && (constraint.Type == "AS" || isGeneratedColumnConstraint(constraint.Type)) &&
+			constraint.Keyword != "" && constraint.Keyword != "VIRTUAL" {
+			// An Oracle column without a type is a virtual column: name AS
+			// (expr) [VIRTUAL], never STORED or PERSISTED.
+			return goerrors.InvalidSyntaxError("Oracle virtual column cannot be "+constraint.Keyword, pos, "")
 		}
 		colDef.Constraints = append(colDef.Constraints, constraint)
 	}
@@ -253,11 +261,26 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 	if p.isType(models.TokenTypeDefault) {
 		p.advance() // Consume DEFAULT
 		constraint.Type = "DEFAULT"
-		if p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeNull && p.dialectAllows(dialect.Oracle) {
-			// Oracle: DEFAULT ON NULL expr
+		if p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeNull && p.dialectAllows(dialect.Oracle, dialect.Generic) {
+			// Oracle: DEFAULT ON NULL [FOR INSERT ONLY | FOR INSERT AND
+			// UPDATE] expr (the FOR clause is Oracle 23ai).
 			p.advance() // Consume ON
 			p.advance() // Consume NULL
 			constraint.Keyword = "ON NULL"
+			if p.isType(models.TokenTypeFor) && p.peekToken().Token.Type == models.TokenTypeInsert {
+				switch {
+				case p.peekValueIs(2, "ONLY"):
+					constraint.Keyword = "ON NULL FOR INSERT ONLY"
+				case p.peekValueIs(2, "AND") && p.peekValueIs(3, "UPDATE"):
+					constraint.Keyword = "ON NULL FOR INSERT AND UPDATE"
+					p.advance() // Consume AND
+				default:
+					return false, p.expectedError("ONLY or AND UPDATE after DEFAULT ON NULL FOR INSERT")
+				}
+				p.advance() // Consume FOR
+				p.advance() // Consume INSERT
+				p.advance() // Consume ONLY / UPDATE
+			}
 		}
 
 		// Parse default value - can be a literal, function call, or expression in parentheses
@@ -376,6 +399,7 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeUpdate:
 			p.advance() // Consume ON
 			p.advance() // Consume UPDATE
+			r.UpdateFirst = r.OnDelete == ""
 			r.OnUpdate = p.parseReferentialAction()
 		case p.isUnquotedWord("MATCH") && p.peekAt(1).Token.Quote == 0 && isBareWordValue(p.peekAt(1).Token.Value) &&
 			p.alterDialect(dialectPostgres, dialectMySQLFamily, dialectSQLite, dialectSnowflake):

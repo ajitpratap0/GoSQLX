@@ -52,7 +52,7 @@ func TestOperatorsC1_RenderRoundTrip(t *testing.T) {
 		{keywords.DialectSQLite, "SELECT a IN (1, 2) = 1 FROM t WHERE a NOT IN () AND b IN u", "a IN (1, 2) = 1"},
 		{keywords.DialectClickHouse, "SELECT a FROM t WHERE a GLOBAL IN (SELECT 1) AND b GLOBAL NOT IN (SELECT 2)", "a GLOBAL IN (SELECT 1) AND b GLOBAL NOT IN (SELECT 2)"},
 		{keywords.DialectClickHouse, "SELECT a ? 1 : 2", "a ? 1 : 2"},
-		{keywords.DialectPostgreSQL, "SELECT x::int[], CAST(a AS text[]), x::double precision FROM t", "CAST(x AS int[]), CAST(a AS text[]), CAST(x AS double precision)"},
+		{keywords.DialectPostgreSQL, "SELECT x::int[], CAST(a AS text[]), x::double precision FROM t", "x::int[], CAST(a AS text[]), x::double precision"},
 		{keywords.DialectMySQL, "SELECT CAST(x AS SIGNED INTEGER), CAST(y AS CHAR CHARACTER SET utf8mb4) FROM t", "CAST(x AS SIGNED INTEGER), CAST(y AS CHAR CHARACTER SET utf8mb4)"},
 	}
 	for _, tc := range tests {

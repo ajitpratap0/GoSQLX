@@ -96,6 +96,13 @@ var keywordArgumentKeywords = []string{
 	"IGNORE ON MISSING", "ERROR ON MISSING", "CREATE ON MISSING",
 	"IGNORE ON EXISTING", "ERROR ON EXISTING", "REPLACE ON EXISTING",
 	"IGNORE ON NULL", "ERROR ON NULL", "NULL ON NULL", "REMOVE ON NULL",
+	// SQL/XML XMLELEMENT element name: NAME name, Oracle EVALNAME expr and
+	// the [NO]ENTITYESCAPING prefix.
+	"NAME", "EVALNAME", "ENTITYESCAPING NAME", "NOENTITYESCAPING NAME",
+	"ENTITYESCAPING EVALNAME", "NOENTITYESCAPING EVALNAME",
+	"ENTITYESCAPING", "NOENTITYESCAPING",
+	// BigQuery relation arguments: ML.PREDICT(MODEL m, TABLE t).
+	"MODEL", "TABLE",
 }
 
 // KeywordArgumentText returns s when it is a keyword the parser produces for
@@ -200,6 +207,10 @@ type TypedLiteral struct {
 	// Value is the unquoted string value.
 	Value string
 	Pos   models.Location
+	// RawBackslash is set when the literal came from a dialect in which a
+	// backslash is an ordinary character (see LiteralExtras.RawBackslash);
+	// the value is then written without backslash escapes.
+	RawBackslash bool
 }
 
 func (t *TypedLiteral) expressionNode()     {}
@@ -223,6 +234,12 @@ func (t *TypedLiteral) writeSQL(buf *bytes.Buffer) {
 	}
 	writeDataType(buf, t.TypeName)
 	buf.WriteByte(' ')
+	if t.RawBackslash {
+		buf.WriteByte('\'')
+		writeRawStringLiteral(buf, t.Value)
+		buf.WriteByte('\'')
+		return
+	}
 	writeStringLiteral(buf, t.Value)
 }
 
@@ -518,6 +535,12 @@ func (f *FunctionCall) appendClauseChildren(children []Node) []Node {
 			if t != nil {
 				children = append(children, t)
 			}
+		}
+		if f.Extras.Having != nil {
+			children = append(children, f.Extras.Having)
+		}
+		if f.Extras.Limit != nil {
+			children = append(children, f.Extras.Limit)
 		}
 	}
 	return children

@@ -144,6 +144,40 @@ func HoistLeadingWith(s *SetOperation, dialect string) (*WithClause, *SetOperati
 	if !needs {
 		return nil, s
 	}
+	return sel.With, withoutLeadingWith(spine, sel)
+}
+
+// HoistParensWith returns the WITH clause of the first SELECT of s together
+// with a copy of s whose first SELECT has no WITH clause, when the clause was
+// written before the parentheses that enclose the whole operation
+// (SetOperation.WithBeforeParens): "WITH c AS (...) (A UNION B) ORDER BY x".
+// Otherwise it returns (nil, s). s is not modified.
+func HoistParensWith(s *SetOperation) (*WithClause, *SetOperation) {
+	if s == nil || !s.WithBeforeParens || (s.Parens == 0 && s.OuterParens == 0) {
+		return nil, s
+	}
+	var spine []*SetOperation
+	var first Statement = s
+	for {
+		op, ok := first.(*SetOperation)
+		if !ok || op == nil {
+			break
+		}
+		spine = append(spine, op)
+		first = op.Left
+	}
+	sel, ok := first.(*SelectStatement)
+	if !ok || sel == nil || sel.With == nil {
+		return nil, s
+	}
+	return sel.With, withoutLeadingWith(spine, sel)
+}
+
+// withoutLeadingWith copies the levels of the left spine of a set operation
+// (outermost first) and sel, its first SELECT, and returns the copy of the
+// outermost level with sel's WITH clause removed. The copies share all other
+// nodes.
+func withoutLeadingWith(spine []*SetOperation, sel *SelectStatement) *SetOperation {
 	copies := make([]SetOperation, len(spine))
 	for i, level := range spine {
 		copies[i] = *level
@@ -154,7 +188,7 @@ func HoistLeadingWith(s *SetOperation, dialect string) (*WithClause, *SetOperati
 	bare := *sel
 	bare.With = nil
 	copies[len(copies)-1].Left = &bare
-	return sel.With, &copies[0]
+	return &copies[0]
 }
 
 // SetOperationKeyword returns the operator of s as written by the renderers,

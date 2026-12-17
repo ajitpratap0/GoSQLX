@@ -111,6 +111,21 @@ func BenchmarkNormalizeLegacy(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkFingerprintFolded measures ModeFolded (bind parameters and signed
+// numbers folded) over the portable queries.
+func BenchmarkFingerprintFolded(b *testing.B) {
+	for _, q := range portableQueries(b) {
+		b.Run(q.ID, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := fingerprint.FingerprintWithOptions(q.SQL, fingerprint.Options{Mode: fingerprint.ModeFolded}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
 func BenchmarkFingerprintLegacy(b *testing.B) {
 	for _, q := range portableQueries(b) {
 		b.Run(q.ID, func(b *testing.B) {

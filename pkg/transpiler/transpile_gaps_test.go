@@ -70,7 +70,7 @@ func TestTranspileSameMeaningAllowances(t *testing.T) {
 	runGapCases(t, []gapCase{
 		{name: "QUALIFY to ClickHouse", from: dSnowflake, to: dClickHouse,
 			sql:  "SELECT * FROM orders QUALIFY ROW_NUMBER() OVER (PARTITION BY c ORDER BY d DESC) = 1",
-			want: "SELECT * FROM orders QUALIFY ROW_NUMBER() OVER (PARTITION BY c ORDER BY d DESC) = 1"},
+			want: "SELECT * FROM orders QUALIFY ROW_NUMBER() OVER (PARTITION BY c ORDER BY d DESC NULLS FIRST) = 1"},
 		{name: "QUALIFY to Oracle (19c target)", from: dSnowflake, to: dOracle,
 			sql: "SELECT * FROM orders QUALIFY ROW_NUMBER() OVER (ORDER BY d) = 1", refusal: "QUALIFY"},
 		{name: "GROUP BY ALL to Oracle (19c target)", from: dSnowflake, to: dOracle,
@@ -83,7 +83,7 @@ func TestTranspileSameMeaningAllowances(t *testing.T) {
 			sql: "SELECT * FROM orders QUALIFY ROW_NUMBER() OVER (ORDER BY d) = 1", refusal: "QUALIFY"},
 		{name: "DISTINCT ON to ClickHouse", from: dPostgres, to: dClickHouse,
 			sql:  "SELECT DISTINCT ON (user_id) user_id, id FROM orders ORDER BY user_id, created_at DESC",
-			want: "SELECT DISTINCT ON (user_id) user_id, id FROM orders ORDER BY user_id, created_at DESC"},
+			want: "SELECT DISTINCT ON (user_id) user_id, id FROM orders ORDER BY user_id, created_at DESC NULLS FIRST"},
 		{name: "DISTINCT ON to MySQL", from: dPostgres, to: dMySQL,
 			sql: "SELECT DISTINCT ON (a) a, b FROM t ORDER BY a", refusal: "DISTINCT ON"},
 
@@ -230,7 +230,7 @@ func TestTranspileOracleSelectIntoAndOffset(t *testing.T) {
 			want: "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 2 ROWS"},
 		{name: "bare OFFSET on a parenthesized set operation", from: dPostgres, to: dOracle,
 			sql:  "(SELECT a FROM t) UNION (SELECT b FROM u) ORDER BY 1 OFFSET 5",
-			want: "(SELECT a FROM t) UNION SELECT b FROM u ORDER BY 1 OFFSET 5 ROWS"},
+			want: "(SELECT a FROM t) UNION (SELECT b FROM u) ORDER BY 1 OFFSET 5 ROWS"},
 		{name: "bare OFFSET in a parenthesized set-operation operand", from: dPostgres, to: dOracle,
 			sql:  "SELECT a FROM t UNION ALL (SELECT b FROM u ORDER BY b OFFSET 3)",
 			want: "SELECT a FROM t UNION ALL (SELECT b FROM u ORDER BY b OFFSET 3 ROWS)"},
@@ -248,7 +248,7 @@ func TestTranspileOracleSelectIntoAndOffset(t *testing.T) {
 			want: "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 OFFSET 2 ROWS FETCH FIRST 3 ROWS ONLY"},
 		{name: "bare OFFSET to SQL Server is rewritten", from: dPostgres, to: dSQLServer,
 			sql:  "SELECT * FROM t ORDER BY id OFFSET 10",
-			want: "SELECT * FROM t ORDER BY id OFFSET 10 ROWS"},
+			want: "SELECT * FROM t ORDER BY CASE WHEN id IS NULL THEN 1 ELSE 0 END, id OFFSET 10 ROWS"},
 	})
 }
 

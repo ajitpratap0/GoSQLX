@@ -128,7 +128,7 @@ func TestBigQueryExpressionGrammar(t *testing.T) {
 		{"bytes", `SELECT b'abc'`, ""},
 		{"bytes double", `SELECT B"abc"`, `SELECT b'abc'`},
 		{"raw bytes", `SELECT rb'a\d'`, ""},
-		{"raw bytes br", `SELECT BR'a\d'`, `SELECT rb'a\d'`},
+		{"raw bytes br", `SELECT BR'a\d'`, `SELECT br'a\d'`},
 		{"hash comment", "SELECT 1 # trailing\n, 2", `SELECT 1, 2`},
 
 		// Existing forms keep working.

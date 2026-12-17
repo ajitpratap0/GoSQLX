@@ -73,10 +73,12 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 	}
 
 	for {
+		opPos := p.currentLocation()
 		op, err := p.parseAlterTableAction()
 		if err != nil {
 			return nil, err
 		}
+		op.Pos = opPos
 		stmt.Operations = append(stmt.Operations, op)
 		if !p.isType(models.TokenTypeComma) {
 			break
@@ -134,6 +136,11 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	case "SET":
 		// Oracle SET UNUSED (c, ...) | COLUMN c
 		if p.alterDialectStrict(dialectOracle) && p.utilityWord(p.currentPos+1) == "UNUSED" {
+			return p.parseAlterGeneric(op, "")
+		}
+		// BigQuery SET OPTIONS (name = value, ...)
+		if p.IsBigQuery() && p.utilityWord(p.currentPos+1) == "OPTIONS" &&
+			p.tokenAt(2).Token.Type == models.TokenTypeLParen {
 			return p.parseAlterGeneric(op, "")
 		}
 	case "ADD":
@@ -323,6 +330,18 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 	op.ColumnDef = def
 	for p.dialect == string(keywords.DialectSQLServer) && p.isType(models.TokenTypeComma) && !p.alterActionStartsAt(p.currentPos+1) {
 		p.advance()
+		if p.isTokenMatch("PERIOD") && p.peekValueIs(1, "FOR") {
+			// SQL Server temporal table: the ADD list ends with the
+			// PERIOD FOR SYSTEM_TIME (start, end) of its period columns.
+			periodPos := p.currentLocation()
+			pd, err := p.parsePeriodDefinition()
+			if err != nil {
+				return err
+			}
+			pd.Pos = periodPos
+			op.Period = pd
+			break
+		}
 		more, err := p.parseColumnDef()
 		if err != nil {
 			return err

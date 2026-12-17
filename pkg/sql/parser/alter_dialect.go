@@ -167,14 +167,14 @@ var alterGenericRules = map[string]alterDialects{
 
 	"ADD PARTITION":     dialectMySQLFamily | dialectOracle,
 	"ADD SYSTEM":        dialectMariaDB,
-	"ADD PERIOD":        dialectMariaDB,
+	"ADD PERIOD":        dialectMariaDB | dialectSQLServer,
 	"ADD ROW":           dialectSnowflake,
 	"ADD SEARCH":        dialectSnowflake,
 	"ADD PROJECTION":    dialectClickHouse,
 	"ADD SUPPLEMENTAL":  dialectOracle,
 	"DROP PARTITION":    dialectMySQLFamily | dialectOracle | dialectClickHouse,
 	"DROP SYSTEM":       dialectMariaDB,
-	"DROP PERIOD":       dialectMariaDB,
+	"DROP PERIOD":       dialectMariaDB | dialectSQLServer,
 	"DROP PROJECTION":   dialectClickHouse,
 	"DROP DETACHED":     dialectClickHouse,
 	"DROP ROW":          dialectSnowflake,
@@ -221,9 +221,9 @@ var alterObjectKinds = map[string]alterDialects{
 	"PACKAGE":      dialectOracle,
 	"USER":         dialectOracle | dialectMySQLFamily | dialectPostgres | dialectSnowflake | dialectSQLServer | dialectRedshift | dialectClickHouse,
 	"DATABASE":     dialectPostgres | dialectMySQLFamily | dialectSQLServer | dialectOracle | dialectSnowflake | dialectClickHouse | dialectRedshift,
-	"SCHEMA":       dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectRedshift,
-	"VIEW":         dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectOracle | dialectRedshift,
-	"MATERIALIZED": dialectPostgres | dialectOracle,
+	"SCHEMA":       dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectRedshift | dialectBigQuery,
+	"VIEW":         dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectOracle | dialectRedshift | dialectBigQuery,
+	"MATERIALIZED": dialectPostgres | dialectOracle | dialectBigQuery,
 	"SEQUENCE":     dialectPostgres | dialectOracle | dialectSQLServer | dialectSnowflake,
 	"TABLESPACE":   dialectPostgres | dialectOracle | dialectMySQLFamily,
 	"FUNCTION":     dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake,
@@ -291,5 +291,13 @@ func (p *Parser) parseAlterVerbatim(word string) (ast.Statement, error) {
 	text := p.renderTokenRange(start, end)
 	pos := p.tokens[start].Start
 	p.seek(end)
-	return &ast.UtilityStatement{Kind: "ALTER " + word, Text: text, Pos: pos}, nil
+	u := &ast.UtilityStatement{Kind: "ALTER " + word, Text: text, Pos: pos}
+	typed, err := p.typedVerbatim(u, start, end)
+	if err != nil {
+		return nil, err
+	}
+	if typed != nil {
+		return typed, nil
+	}
+	return u, nil
 }

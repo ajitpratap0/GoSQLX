@@ -524,23 +524,39 @@ func (p *Parser) parseCastOperand() (ast.Expression, error) {
 }
 
 // parsePrimaryWithCasts parses a primary expression and the :: casts that
-// follow it, which bind tighter than any operator, prefix signs included.
+// follow it, which bind tighter than any operator, prefix signs included. In
+// SQL Server the CLR member access on a call result binds as tightly, so it
+// is consumed here too: -geography::Point(1, 2, 4326).Lat is
+// -(geography::Point(1, 2, 4326).Lat), as parseJSONExpression reads it
+// without the sign.
 func (p *Parser) parsePrimaryWithCasts() (ast.Expression, error) {
 	operand, err := p.parsePrimaryExpression()
 	if err != nil {
 		return nil, err
 	}
-	return p.parsePostfixCasts(operand)
+	sqlServerMember := p.IsSQLServer()
+	if sqlServerMember && p.isType(models.TokenTypePeriod) {
+		if operand, err = p.parseCallResultAccess(operand); err != nil {
+			return nil, err
+		}
+	}
+	if operand, err = p.parsePostfixCasts(operand); err != nil {
+		return nil, err
+	}
+	if sqlServerMember && p.isType(models.TokenTypePeriod) {
+		return p.parseCallResultAccess(operand)
+	}
+	return operand, nil
 }
 
 // parsePostfixCasts wraps operand in the PostgreSQL-style postfix casts
-// (operand::type::type) that follow it.
+// (operand::type::type) that follow it. In SQL Server "::" is a static member
+// of a type instead (parseSQLServerColon).
 func (p *Parser) parsePostfixCasts(operand ast.Expression) (ast.Expression, error) {
 	for p.isType(models.TokenTypeDoubleColon) {
-		if p.isStaticMemberCall(operand) {
-			// SQL Server type::Member(args), e.g. geography::Point(1, 2, 4326).
+		if p.IsSQLServer() {
 			var err error
-			if operand, err = p.parseStaticMemberCall(operand); err != nil {
+			if operand, err = p.parseSQLServerColon(operand); err != nil {
 				return nil, err
 			}
 			continue
@@ -550,7 +566,7 @@ func (p *Parser) parsePostfixCasts(operand ast.Expression) (ast.Expression, erro
 		if err != nil {
 			return nil, err
 		}
-		operand = p.colonCast(operand, dataType)
+		operand = &ast.CastExpression{Expr: operand, Type: dataType, DoubleColon: true}
 	}
 	return operand, nil
 }
@@ -1044,10 +1060,11 @@ func (p *Parser) postfixNullTest(left ast.Expression) (ast.Expression, bool) {
 	pos := p.currentLocation()
 	p.advance()
 	return &ast.BinaryExpression{
-		Left:     left,
-		Operator: "IS NULL",
-		Right:    &ast.LiteralValue{Value: nil, Type: "null"},
-		Not:      isNot,
-		Pos:      pos,
+		Left:        left,
+		Operator:    "IS NULL",
+		Right:       &ast.LiteralValue{Value: nil, Type: "null"},
+		Not:         isNot,
+		PostfixNull: true,
+		Pos:         pos,
 	}, true
 }

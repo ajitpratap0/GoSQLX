@@ -133,6 +133,22 @@ func TestClickHouseSelectSettings_Stored(t *testing.T) {
 		}
 	})
 
+	// A query with a WITH clause takes the same trailing SETTINGS (#1050).
+	t.Run("with_clause", func(t *testing.T) {
+		for _, sql := range []string{
+			"WITH c AS (SELECT 1 AS x) SELECT x FROM c SETTINGS max_threads = 4",
+			"WITH c AS (SELECT 1 AS x) SELECT x FROM c UNION ALL SELECT 2 SETTINGS max_threads = 4 FORMAT JSON",
+		} {
+			tree := parseClickHouseSelect(t, sql)
+			if got := tree.SQL(); got != sql {
+				t.Errorf("SQL() = %q, want %q", got, sql)
+			}
+		}
+		if _, err := gosqlx.ParseWithDialect("WITH c AS (SELECT 1) SELECT * FROM c SETTINGS max_threads = 4", keywords.DialectPostgreSQL); err == nil {
+			t.Error("PostgreSQL accepted a ClickHouse SETTINGS clause")
+		}
+	})
+
 	t.Run("followed_by_statement", func(t *testing.T) {
 		tree := parseClickHouseSelect(t, "SELECT a FROM t SETTINGS max_threads = 4; SELECT 1")
 		if len(tree.Statements) != 2 {

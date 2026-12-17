@@ -205,8 +205,8 @@ for `validate`, `parse`, `analyze`, `lint` and `format`, and gets the same verdi
 (including an empty argument such as `gosqlx validate ""`), from a file or from stdin
 (including stdin with no bytes at all); `parse` prints an empty statement list, `analyze`
 an empty report, and `format` and `highlight` of empty input print nothing.
-`optimize` needs a statement and reports `no SQL statements found` for all of these inputs;
-`transpile` also needs a statement and fails on empty input.
+`optimize` needs a statement and reports `no SQL statements found` for all of these inputs.
+`transpile` of such input prints nothing and exits 0, as `gosqlx.Transpile` returns `""`.
 Inline SQL uses the dialect from `validate.dialect` in `.gosqlx.yml` unless `--dialect` is given.
 A file that fails as a whole is checked again statement by statement, so
 scripts that use the T-SQL `GO` batch separator or the MySQL `DELIMITER`
@@ -256,20 +256,45 @@ its statement, and a comment inside a statement stays next to the token it was
 written against (a line comment that ends a line stays after the token before it,
 any other comment goes in front of the token after it). If the renderer changed
 that part of the statement so the comment cannot be matched, it goes on the line
-above the statement. Procedure, trigger and PL/SQL bodies that are kept as written
-keep their line breaks and every comment where it was. The last statement gets no
-`;`, except an Oracle PL/SQL unit (an anonymous `BEGIN`/`DECLARE` block, or `CREATE`
-`PROCEDURE`, `FUNCTION`, `PACKAGE [BODY]`, `TRIGGER` or `TYPE [BODY]`) with
-`--dialect oracle`: Oracle does not compile one without the `;` after its final
-`END`, so format keeps it. Other dialects accept a routine or block without it and
-keep the usual rule. An
-optimizer hint (`/*+ ... */`) directly after a statement's first keyword stays in
-place. A MySQL/MariaDB executable comment that is a statement of its own
-(`/*!40101 SET NAMES utf8 */;`) is written back as it was, also when it is the
-only statement of the input. Input whose hints or MySQL `/*! ... */` comments cannot be placed faithfully
-is refused with an error and left unchanged, and before `-i` rewrites a file the
-command checks that the output holds exactly the input's comments. A leading byte
-order mark is kept.
+above the statement. The layout rule is: what GoSQLX parses into typed statements
+gets the canonical layout, and what it keeps as opaque text keeps its source layout.
+Procedure, function, trigger and PL/SQL bodies that are kept as written are opaque
+text, so they keep their source line breaks, indentation and every comment where it
+was; the formatter never re-flows text it did not parse. SQL Server `BEGIN ... END`
+and `BEGIN TRY ... END CATCH` blocks are typed, so they are written one statement
+per line, indented. `--compact` keeps everything on one line. The last statement
+gets no `;`, except:
+
+- an Oracle PL/SQL unit (an anonymous `BEGIN`/`DECLARE` block, or `CREATE`
+  `PROCEDURE`, `FUNCTION`, `PACKAGE [BODY]`, `TRIGGER` or `TYPE [BODY]`) with
+  `--dialect oracle`: Oracle does not compile one without the `;` after its final
+  `END`;
+- a `MERGE` with `--dialect sqlserver`: SQL Server requires its `;` (error 10713).
+  That includes an `IF`, `ELSE`, `WHILE` or procedure body that ends with a
+  `MERGE` without `BEGIN ... END`;
+- a `MERGE` that ends output holding more than one statement, in every dialect,
+  `generic` included: such output is a script, scripts may run on SQL Server, and
+  every engine with `MERGE` accepts the `;`. A single `MERGE` keeps the usual rule
+  outside SQL Server, since Oracle drivers reject a `;` after a plain statement.
+
+Both also keep their `;` before a `GO` line, and a PL/SQL unit before a `/` line.
+A `MERGE` before an Oracle `/` line gets no `;`, which SQL*Plus would run twice.
+Other dialects accept a routine or block without it and keep the usual rule. An optimizer hint
+(`/*+ ... */`) directly after a statement's first keyword stays in place. A
+statement that holds a MySQL/MariaDB executable comment (`/*!50001 ... */`,
+`/*! ... */`, `/*M! ... */`) anywhere is written back exactly as in the source; the
+other statements are formatted. Comments between such a statement and its `;`
+stay with it, where they are. In a `DELIMITER` script, a delimiter inside a string,
+quoted name or open comment is text. As in the `mysql` and `mariadb` clients, the
+delimiter is matched before a comment opener that starts with it: with `DELIMITER /`
+the `/` of `/*` ends the statement, so such input is refused. An executable comment that is a
+statement of its own (`/*!40101 SET NAMES utf8 */;`) keeps its `;`, also in a `DELIMITER` script,
+where a delimiter that starts with `/` is written after a space (`*/ //`) so the
+`mysql` client does not read it inside the comment. This applies to `--dialect
+mysql` and `mariadb` only; other dialects treat `/*! ... */` as an ordinary comment.
+Input whose hints cannot be placed faithfully is refused with an error and left
+unchanged, and before `-i` rewrites a file the command checks that the output holds
+exactly the input's comments. A leading byte order mark is kept.
 
 ```bash
 printf -- '-- top users\nselect id, /* pk */ email from users where id = 1; -- one user\nselect 2\n' | gosqlx format
@@ -286,6 +311,13 @@ WHERE id = 1; -- one user
 
 SELECT 2
 ```
+
+Formatting keeps the query's fingerprint: it changes layout and keyword case
+only. Names, function names and other words that are not keywords keep their
+source case, and source spellings are written back as written (`x::int`, MySQL
+`LIMIT 5, 10`, a string alias `AS 'total'`, `DISTINCTROW`, adjacent string
+literals). Statements the source separated without `;` (T-SQL scripts) stay
+without one, since a `;` there can change how SQL Server reads the script.
 
 `--no-uppercase` writes every keyword in lower case, including keyword operators
 (`AND`, `IN`, `IS NULL`, `BETWEEN`, `CASE`, `DESC`), data types and built-in
@@ -597,7 +629,7 @@ gosqlx lint [file...] [flags]
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
 | `--max-length` | int | 100 | Maximum line length for L005 rule |
-| `--fail-on-warn` | bool | false | Exit with error code on warnings |
+| `--fail-on-warn` | bool | false | Also exit 1 on warning-severity violations (info never fails the run) |
 | `--security` | bool | false | Also run the SQL security scanner |
 
 For files that parse successfully, `lint --security` merges findings from the
@@ -670,17 +702,20 @@ gosqlx lint -
 
 | Code | Meaning |
 |------|---------|
-| 0 | No violations found |
-| 1 | Any violation found (error, warning, or info), or the SQL has a syntax error - usable as CI gate |
+| 0 | No error-severity violations (warnings and info are reported but do not fail the run without `--fail-on-warn`) |
+| 1 | An error-severity violation (for example L002 mixed indentation), a warning with `--fail-on-warn`, a syntax error, a file that cannot be read, or a `--security` finding |
 
-> Since v1.9.0, `gosqlx lint` exits 1 whenever any violation is found (error, warning, or info).
-> `--fail-on-warn` is therefore redundant for exit codes.
+> The exit code is the same whether the SQL comes from a file, an inline argument or stdin.
+> Info violations (L005, L006, L008, L010) never fail the run, with or without `--fail-on-warn`.
+> From v1.9.0 until this release, files exited 1 on any violation while stdin and inline SQL
+> did not; use `--fail-on-warn` to keep failing CI on warnings.
 >
-> SQL that does not tokenize or parse is reported as a syntax error and also exits 1; the style
+> SQL that does not tokenize or parse is reported as a syntax error and exits 1; the style
 > rules that need no parse tree still report their violations. With `--auto-fix` the exit code
-> reflects what is left after the fixes. An empty or comment-only file, and comment-only stdin,
-> has no violations and exits 0. `lint` reads `.gosqlx.yml` like the other commands: a broken file
-> is an error, and `validate.dialect` is the default dialect unless `--dialect` is given.
+> reflects what is left after the fixes. Input with no statements (empty, comments or only `;`)
+> exits 0 unless a whitespace rule fires (a line of spaces is L001, a warning). `lint` reads
+> `.gosqlx.yml` like the other commands: a broken file is an error, and `validate.dialect` is the
+> default dialect unless `--dialect` is given.
 
 ```bash
 echo 'SELEC 1' | gosqlx lint
@@ -853,16 +888,24 @@ output that the target dialect's parser rejects. It cannot know what a
 function name means, so a function that is not in the tables passes through
 unchanged if the target parser accepts a call with that name. For example,
 `DATE_FORMAT` is checked and refused for most targets, but a vendor function
-that the tables do not list is not. Review the output of a migration before
-you run it.
+that the tables do not list is not. Constructs that are valid in both dialects
+but return different results are rewritten where the tree proves the meaning
+(see [Semantic rewrites](#semantic-rewrites)); the rest are copied unchanged:
+see
+[Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate).
+Review the output of a migration before you run it.
 
 #### Syntax
 
 ```bash
-gosqlx transpile [SQL] [flags]
+gosqlx transpile [SQL|file] [flags]
 ```
 
-Pass the SQL as one argument or pipe it on stdin.
+Pass the SQL or a file path as one argument, or pipe it on stdin (no argument or `-`).
+An argument that names no file is SQL, even compact SQL with path characters such as
+`SELECT[a]FROM[t]`; when it does not transpile either, the error also reports the missing file.
+Input with no statements (empty, whitespace, comments or only `;`) prints nothing and exits 0
+from every source.
 
 #### Flags
 
@@ -888,6 +931,14 @@ echo "SELECT * FROM users WHERE name ILIKE '%alice%'" | gosqlx transpile --from 
 # Write to a file
 gosqlx transpile --from mysql --to postgres -o out.sql "SELECT 1"
 ```
+
+The checks are written for these engine releases: MySQL 8.4 LTS (MySQL 8.0
+reached end of life in April 2026), MariaDB 11, PostgreSQL 17, SQL Server 2019
+and later, Oracle 19c (forms that need Oracle 23ai, such as `QUALIFY` and
+`GROUP BY ALL`, are refused), SQLite 3, and current ClickHouse.
+They were run against live PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL Server
+(Azure SQL Edge), Oracle 23ai, ClickHouse and SQLite 3.54 engines. Snowflake,
+BigQuery and Redshift entries come from their documentation.
 
 Strings and quoted identifiers
 are written with the target dialect's escape rules and delimiters, and
@@ -916,7 +967,66 @@ gosqlx transpile --from pg --to mysql "SELECT @ x, |/ y FROM t"
 
 gosqlx transpile --from mysql --to oracle "SELECT a ^ b FROM t"
 # Error: transpile: rewrite: the bitwise XOR operator ^ has no equivalent in oracle
+
+gosqlx transpile --from clickhouse --to oracle "SELECT a % 3, a % b FROM t"
+# SELECT MOD(a, 3), MOD(a, NULLIF(b, 0)) FROM t
+
+gosqlx transpile --from pg --to sqlserver "SELECT MOD(a + 1, b), 2 * MOD(a, b) FROM t"
+# SELECT (a + 1) % b, 2 * (a % b) FROM t
+
+gosqlx transpile --from sqlite --to postgresql "SELECT a % 3 FROM t"
+# SELECT (a - a % 1) % 3 FROM t
+
+gosqlx transpile --from oracle --to sqlserver "SELECT MOD(a, b) FROM t"
+# SELECT CASE WHEN b = 0 THEN a ELSE a % NULLIF(b, 0) END FROM t
 ```
+
+Modulo is spelled `%` everywhere except Oracle and BigQuery, `MOD(x, n)`
+everywhere except SQL Server, and also `modulo(x, n)` in ClickHouse. The result
+has the sign of the dividend in every engine (`-7 % 3` is `-1`, `7 % -3` is
+`1`), so transpile changes the spelling:
+
+- `%` (and the MySQL, MariaDB and ClickHouse `MOD` operator) becomes
+  `MOD(x, n)` for Oracle and BigQuery.
+- The MySQL, MariaDB and ClickHouse `MOD` operator (`a MOD b`) becomes `a % b`
+  for the other targets.
+- `MOD(x, n)` becomes `x % n` for SQL Server, with parentheses that keep its
+  operands and its place in the expression.
+- ClickHouse `modulo(x, n)` becomes `x % n`, or `MOD(x, n)` for Oracle and
+  BigQuery.
+
+Three cases change the value, so transpile also rewrites the operands:
+
+- SQLite's `%` converts both operands to integers, truncating them
+  (`-7.5 % 2` is `-1.0` there, `-1.5` elsewhere), and gives an integer for
+  integer operands and a real otherwise (`7 % 4 / 2` is `1`, `7.5 % 2 / 2` is
+  `0.5`). From SQLite, each operand of `%` that is not an integer literal or
+  NULL is truncated in the target with a form that keeps its type:
+  `x - x % 1` for PostgreSQL, `TRUNCATE(x, 0)` for MySQL and MariaDB,
+  `ROUND(x, 0, 1)` for SQL Server, `TRUNC(x)` for Oracle, Snowflake and
+  Redshift, `toInt64(x)` for ClickHouse and `TRUNC(CAST(x AS NUMERIC))` for
+  BigQuery (whose `/`, like ClickHouse's, always returns a float). A string
+  operand (`'12abc' % 5`, which SQLite reads as `12 % 5`) is refused, and so
+  is a PostgreSQL operand that is not safe to write twice (a subquery, `CASE`
+  or a function such as `random()`). SQLite's `mod()` function keeps the
+  fraction and is not converted.
+- Oracle's `MOD(x, 0)` returns `x`, where the other engines return NULL or
+  fail. Sent to Oracle, a `%` or `MOD` divisor that is not a non-zero integer
+  literal is written `NULLIF(n, 0)`. Sent from Oracle, such a `MOD(x, n)`
+  becomes `CASE WHEN n = 0 THEN x ELSE MOD(x, NULLIF(n, 0)) END` (with
+  `x % NULLIF(n, 0)` for SQL Server). That writes `x` and `n` twice, so it is
+  refused when either is not safe to evaluate twice: a subquery, `CASE`
+  (including a nested guarded `MOD`), a window or aggregate call, or a function
+  other than `ABS`, `CEIL`, `COALESCE`, `FLOOR`, `MOD`, `NULLIF`, `NVL`,
+  `ROUND`, `SIGN` and `TRUNC`.
+- ClickHouse computes `%` of a Decimal by an integer on the scaled value
+  (`toDecimal64(7.5, 1) % 2` is `0.1`, not `1.5`). Transpile does not know the
+  column types, so a ClickHouse source with Decimal columns can give a
+  different result on the target; float and integer operands match.
+
+Otherwise a zero divisor keeps each engine's behaviour, as division does: NULL
+on MySQL, MariaDB and SQLite, an error on PostgreSQL, SQL Server, ClickHouse and
+BigQuery.
 
 #### What translates and what fails
 
@@ -933,6 +1043,7 @@ Translated, because the target has an exact equivalent:
 | SQL Server | `GETDATE()` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`) |
 | Oracle | `FROM DUAL` | dropped for targets that allow `SELECT` without `FROM`; kept for MySQL and MariaDB; an error with an alias or a join |
 | Any but Oracle | `SELECT` without `FROM` (top level, set-operation branches, CTEs and subqueries) | `SELECT ... FROM DUAL` for Oracle |
+| Oracle | `WHERE ROWNUM <= n` or `ROWNUM < n` as an `AND` term of a query with no `ORDER BY`, `GROUP BY`, `HAVING`, `DISTINCT`, aggregate or window function, row limit, `FOR UPDATE` or ordered derived table | `LIMIT n` (MySQL, MariaDB, SQLite), `FETCH FIRST n ROWS ONLY` (PostgreSQL, Snowflake, ClickHouse), `ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH FIRST n ROWS ONLY` (SQL Server) |
 
 Refused with an error (exit code 1), unless the target dialect has the
 construct:
@@ -940,8 +1051,10 @@ construct:
 - ClickHouse `FINAL`, `PREWHERE`, `SAMPLE`, `LIMIT .. BY`, `ARRAY JOIN`,
   `SETTINGS`, `FORMAT`, `WITH FILL`.
 - MySQL and MariaDB `ON DUPLICATE KEY UPDATE`, `REPLACE`, `INSERT IGNORE`,
-  `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `ENGINE=`/`CHARSET=` table
-  options, `UNSIGNED`, `FOR SYSTEM_TIME`, sequences. For ClickHouse, integer
+  `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `UNSIGNED`, `FOR SYSTEM_TIME`,
+  sequences.
+- Table, index and `ALTER TABLE` options and storage clauses that the target
+  engine rejects or reads differently; see [DDL options](#ddl-options). For ClickHouse, integer
   columns with `UNSIGNED` or `SIGNED` (`TINYINT` to `BIGINT`, not `MEDIUMINT`
   or `ZEROFILL`) are kept, because ClickHouse maps them to integers of the
   same range.
@@ -953,8 +1066,15 @@ construct:
 - Oracle `seq.NEXTVAL` / `seq.CURRVAL` and ClickHouse `ENGINE=` clauses
   (a lone `ENGINE = Memory` is kept for MySQL and MariaDB, which have the same
   in-memory engine).
-- Oracle `(+)`, `ROWNUM`, `CONNECT BY`, `DECODE`, `NVL2`, `:name` bind
-  variables.
+- Oracle `(+)`, `ROWNUM` (other than the row-limit form above), `CONNECT BY`,
+  `DECODE`, `NVL2`, materialized view logs, `ALTER ... COMPILE` (views and
+  materialized views included) and the other Oracle-only `ALTER VIEW` actions
+  (`READ ONLY`, `READ WRITE`, `EDITIONABLE`, `NONEDITIONABLE` and view
+  constraints).
+- Snowflake `COPY INTO` and `CREATE TASK`.
+- A derived table without an alias, for MySQL, MariaDB and SQL Server.
+- Bind parameters and engine variables that the target cannot bind the same
+  way (see [Bind parameters and engine variables](#bind-parameters-and-engine-variables)).
 - SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
   `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
   functions.
@@ -970,14 +1090,100 @@ construct:
   uses only `%Y %y %m %d %e %H %h %i %s %S %M %W %a %b %p %j %T %w %%`, and
   PostgreSQL `STRING_AGG(x, 'sep')` without `ORDER BY` or `OVER`.
 - Procedural units kept as written (`CREATE PROCEDURE`, `FUNCTION`, `PACKAGE`,
-  `TRIGGER`, `TYPE`, Oracle `BEGIN`/`DECLARE` blocks, T-SQL `DECLARE`,
-  PostgreSQL `DO`) for a target of another dialect family (MySQL and MariaDB
-  are one family): their body is the source dialect's procedural code.
+  `TRIGGER`, `TYPE`, PostgreSQL `EVENT TRIGGER`, MySQL `EVENT`, external
+  functions and libraries, Oracle `BEGIN`/`DECLARE` blocks, T-SQL `DECLARE`,
+  BigQuery scripts, PostgreSQL `DO`) for a target of another procedural family,
+  BigQuery and Redshift included: their body is the source dialect's
+  procedural code. MySQL and MariaDB are one family, and so are PostgreSQL and
+  Redshift (PL/pgSQL); generic keeps the unit as written. Between PostgreSQL
+  and Redshift a unit is kept only when the target runs it. Redshift takes
+  `CREATE PROCEDURE ... LANGUAGE plpgsql`
+  ([CREATE PROCEDURE](https://docs.aws.amazon.com/redshift/latest/dg/r_CREATE_PROCEDURE.html))
+  and `CREATE FUNCTION ... AS $$...$$ LANGUAGE sql | plpythonu`
+  ([CREATE FUNCTION](https://docs.aws.amazon.com/redshift/latest/dg/r_CREATE_FUNCTION.html)),
+  and has no `DO`, `CREATE TRIGGER`, `CREATE EVENT TRIGGER` or `CREATE TYPE`
+  ([SQL commands](https://docs.aws.amazon.com/redshift/latest/dg/c_SQL_commands.html),
+  [unsupported PostgreSQL features](https://docs.aws.amazon.com/redshift/latest/dg/c_unsupported-postgresql-features.html)),
+  so a PL/pgSQL, plpython3u or C function and those statements are an error
+  for Redshift. PostgreSQL has no `plpythonu` (removed in PostgreSQL 15),
+  Lambda UDFs (`CREATE EXTERNAL FUNCTION`) or `CREATE LIBRARY`, so those
+  Redshift units are an error for PostgreSQL. `CALL` is kept both ways.
+  A PostgreSQL function or procedure kept for Redshift must also follow the
+  Redshift grammar of the command: a SQL function takes argument data types
+  only (no names), every function needs `VOLATILE`, `STABLE` or `IMMUTABLE`
+  (none is added, since it decides how Redshift caches calls), returns one
+  data type (no `SETOF` or `TABLE`), and a SQL function body is one `SELECT`
+  without `FROM`, `INTO`, `WHERE`, `GROUP BY`, `ORDER BY` or `LIMIT`; a
+  procedure takes `IN`, `OUT` or `INOUT` arguments (no `VARIADIC`), no
+  argument defaults, at most 32 input and 32 output arguments, and
+  `SET parameter TO value` (no `FROM CURRENT`). Other PostgreSQL clauses
+  (`STRICT`, `SECURITY DEFINER` on a function, `PARALLEL`, `COST`,
+  `TRANSFORM`, ...) are an error too, and the message names the reason.
+- SQL-level prepared statements for a target that writes them differently:
+  MySQL and MariaDB `PREPARE s FROM '...'`, `EXECUTE s USING @v` and
+  `DEALLOCATE PREPARE s`; PostgreSQL and Redshift `PREPARE s AS ...`,
+  `EXECUTE s (values)` and `DEALLOCATE s`. `EXECUTE s` and
+  `DEALLOCATE PREPARE s` are kept between the two families; other targets
+  have no such commands.
 - For Oracle: `SELECT ... INTO new_table` (use `CREATE TABLE ... AS SELECT`)
   and a bare `OFFSET n` without `ROWS` or a limit (Oracle requires
   `OFFSET n ROWS`).
 - `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
   Oracle (except the `INTERVAL '3' MONTH` form).
+- Grouping forms the target engine does not run (Snowflake, BigQuery and
+  Redshift are checked from their documentation; a form it does not confirm
+  is refused):
+  - `GROUP BY ... WITH ROLLUP` for SQLite, `WITH CUBE` for MySQL, MariaDB and
+    SQLite, either one after `GROUP BY ALL` for a target without
+    the `WITH` form (there are no columns to put under `ROLLUP(...)`), and
+    ClickHouse `WITH TOTALS`. Where the target has `ROLLUP(...)` /
+    `CUBE(...)`, the modifier is rewritten instead (see the rewrite table
+    below).
+  - `ROLLUP(...)`, `CUBE(...)`, `GROUPING SETS` and `GROUPING()` for SQLite;
+    `CUBE(...)` and `GROUPING SETS` for MySQL and MariaDB; `ROLLUP(...)` for
+    MariaDB unless it becomes `WITH ROLLUP`.
+  - A grouping form next to another `GROUP BY` key (`GROUP BY a, ROLLUP(b)`)
+    for MySQL, MariaDB, ClickHouse and BigQuery. Redshift keeps plain keys
+    followed by one `ROLLUP(...)` or `CUBE(...)`, Snowflake plain keys
+    followed by one `ROLLUP(...)`, `CUBE(...)` or `GROUPING SETS`.
+  - A row value inside `ROLLUP(...)`, `CUBE(...)` or a grouping set
+    (`ROLLUP(a, (a, b))`) for MySQL and Snowflake; `ROLLUP(...)` / `CUBE(...)`
+    inside `GROUPING SETS` for ClickHouse and Snowflake; `GROUPING SETS`
+    inside `GROUPING SETS` for every target but PostgreSQL and Redshift.
+  - For MariaDB, `WITH ROLLUP` or `ROLLUP(...)` together with `ORDER BY` in the
+    same `SELECT` (error 1221; sort in an enclosing `SELECT`) and
+    `GROUPING()`, which MariaDB does not have. For MySQL, `GROUPING()` in a
+    `SELECT` without `ROLLUP` (error 1111).
+  - A positional key (`GROUP BY 1`, also inside `ROLLUP(...)`, `CUBE(...)` or
+    `GROUPING SETS`) for Oracle and SQL Server, which read it as a constant
+    (ORA-03162, error 164), and for Redshift inside those forms.
+  - The reverse: an integer key from an Oracle or SQL Server source for every
+    other target, which reads it as a select-list position. Oracle (with
+    `group_by_position_enabled` FALSE, the default) reads `GROUP BY 1` as a
+    constant, also inside `ROLLUP(...)`, `CUBE(...)` and `GROUPING SETS`; SQL
+    Server rejects it (error 164).
+  - For MySQL, MariaDB, SQLite, SQL Server, Snowflake, BigQuery and Redshift,
+    a row value key `(a, b)` that cannot be written as its columns (see the
+    rewrite table below): one holding an integer, which PostgreSQL reads as a
+    position but Oracle and ClickHouse as a constant, unless the source is
+    PostgreSQL, and one under `WITH ROLLUP` / `WITH CUBE`, which makes one
+    level for the whole row. For the same reason a row key holding an integer
+    is refused for PostgreSQL from any other source.
+- A ClickHouse select-list alias reference that cannot be written as the
+  aliased expression (see the rewrite table below): an alias of an aggregate,
+  window function or subquery used in `GROUP BY`, of an aggregate or window
+  function used in `WHERE` or `JOIN ... ON`, of a window function used in
+  `HAVING`, aliases that refer to each other, and an alias of a constant used
+  as a bare `GROUP BY` key (a literal, or for SQL Server any expression
+  without a column). ClickHouse rejects the first four itself. It resolves
+  alias cycles its own way: it rejects some (`UNKNOWN_IDENTIFIER`) and runs
+  others, so `SELECT a AS b, b AS a` returns the columns swapped. Also
+  refused: an alias of a nondeterministic call (`rand()`,
+  `generateUUIDv4()`, ...) read elsewhere in the `SELECT`, which ClickHouse
+  computes once per row and each written-out copy would compute again, and
+  aliases whose references would expand past 10,000 expression nodes (each
+  alias of a chain such as `a1 + a1 AS a2` doubles it). Compute such an
+  alias in a subquery and read its column in the outer query.
 - A MySQL, MariaDB or BigQuery `"text"` used as a bare `ORDER BY` or `GROUP BY`
   key: those dialects read it as a constant, other targets would read a column.
   Write the column name with backticks.
@@ -993,7 +1199,134 @@ alone):
   only when the tree proves a string operand (see the table above).
 - `SYSDATE`, `GETDATE()` and the date functions are checked as listed; other
   date behaviour that differs by engine is not.
-- Placeholder styles other than Oracle `:name` (`$1`, `?`, `@p`) are copied.
+- Constructs that both dialects accept but evaluate differently and that the
+  tree cannot pin down (`LAG`/`LEAD` on ClickHouse, division of columns,
+  collation); see
+  [Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate).
+- Generic as the source or the target copies parameters as written: the
+  generic dialect does not say how a driver binds them. `?` parameters still
+  keep their source order, so MySQL, MariaDB and SQLite `LIMIT ?, ?` stays
+  `LIMIT ?, ?` for generic.
+- Text inside a string literal is not examined, such as the statement text of
+  MySQL `PREPARE s FROM '...'` kept for MariaDB or generic.
+- `ROLLUP`, `CUBE`, `GROUPING SETS` and `WITH ROLLUP` / `WITH CUBE` are
+  translated from ClickHouse with the standard meaning, where a subtotal row
+  holds `NULL` in the keys it does not group by. ClickHouse writes the key
+  type's default value (`0`, `''`) there instead for a key column that is not
+  `Nullable`, unless the query sets `group_by_use_nulls = 1`, so the subtotal
+  rows can show `0` in the source and `NULL` in the target. `transpile` does
+  not know the column types (see
+  [Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate)).
+  To ClickHouse, the setting is added (see [Semantic rewrites](#semantic-rewrites)).
+- A select-list alias used as a bare `GROUP BY` key is copied from every
+  source but ClickHouse. PostgreSQL, MySQL, MariaDB, SQLite and Oracle read a
+  `GROUP BY` name as a table column first, and `transpile` cannot see the
+  tables, so it cannot tell an alias key from a column key. Oracle reads alias
+  keys from 23ai on, also inside `ROLLUP(...)` / `CUBE(...)`; Oracle 19c
+  reports an invalid identifier (ORA-00904). SQL Server reads only columns
+  there: a copied key means the same column, or fails with error 207 when the
+  source meant the alias. Write the expression in the source `GROUP BY` for
+  SQL Server. From ClickHouse, which reads the alias first, the key is
+  written as the aliased expression for every target (see the rewrite table
+  below).
+
+#### Bind parameters and engine variables
+
+The same spelling binds differently across engines: `?` is the next
+parameter in MySQL, SQLite, BigQuery and Snowflake; `$1` is parameter 1 in PostgreSQL
+but a named parameter in SQLite (numbered by first use) and a staged-file
+column in Snowflake; `@v` is a session variable in MySQL, a declared variable
+in SQL Server, a named parameter in SQLite and BigQuery, and the
+absolute-value operator applied to `v` in PostgreSQL. `transpile` numbers the
+parameters of each statement in source order and writes each one in the form
+the target binds the same way, or fails with an error at the parameter
+(exit code 1). Same-dialect runs and a generic source keep the parameters
+as written.
+
+| Source form | PostgreSQL, Redshift | MySQL, MariaDB | SQLite | Oracle | BigQuery | Snowflake |
+|---|---|---|---|---|---|---|
+| `?` (SQLite, MySQL, MariaDB, BigQuery, Snowflake) | `$1..$n` | `?` | `?` | `:1..:n` | `?` | `?` |
+| SQLite `?NNN` | `$NNN` | `?` | kept | `:NNN` | `?` | `?`, or `:NNN` when the order changes |
+| PostgreSQL / Redshift `$n`, Snowflake `:N` | `$n` | `?` | `?`, or `?n` when the order changes | `:n` | `?` | `?`, or `:n` when the order changes |
+| SQLite `$1..$n` | kept when first used in the order 1..n | error | kept | `:1..:n` when first used in the order 1..n, each once | error | `?` or `:n`, when first used in the order 1..n |
+| SQLite `:name`, `$name`, `@name` | error | error | kept | `:name` | `@name` | error |
+| Oracle `:1..:n`, each once, in order | `$1..$n` | `?` | `:n` | kept | `?` | `?` |
+| Oracle `:name`, other `:n` | error | error | `:name`, `:n` | kept | `@name` (names only) | error |
+| BigQuery `@name` | error | error | `@name` | `:name` | kept | error |
+
+Snowflake binds `?` (qmark) and `:N` (numeric binding: parameter N, which may
+be used more than once) on the server, in its connectors and SQL API
+([Python connector, binding data](https://docs.snowflake.com/en/developer-guide/python-connector/python-connector-example#qmark-or-numeric-binding),
+[SQL API bind variables](https://docs.snowflake.com/en/developer-guide/sql-api/submitting-requests#using-bind-variables-in-a-statement)).
+The Snowflake dialect reads `?` and `:N` (colon and digits together) where an
+operand starts, including after `FROM`, `FOR`, `IN`, `ESCAPE`,
+`FETCH FIRST`/`NEXT` and `TRIM(BOTH`/`LEADING`/`TRAILING`; after an operand
+`?` stays an operator and `:` a path (`v:a`), so `first ? 'a'` still applies
+`?` to a column named `first`. A Snowflake statement that mixes `?` and `:N`
+is an error, and so is `:N` with a leading zero (`:01`) for other targets:
+Snowflake documents `:1..:n` only.
+
+- Oracle binds `:1` by name or by position depending on the driver
+  (`EXECUTE IMMEDIATE ... USING` binds by position, so `:1 OR :1` takes two
+  values). The two agree only when the k-th bind variable is `:k` and each is
+  used once, so only that form is carried to the targets that bind by
+  position (PostgreSQL, Redshift, MySQL, MariaDB, BigQuery, Snowflake); a
+  repeated, out-of-order or zero-padded `:n` (`:2, :1`, `:1 OR :1`, `:01`)
+  is an error for them.
+- Targets that bind by position (`?` and Oracle `:n`) need every parameter
+  used once, in increasing order, in the output as well: PostgreSQL
+  `a = $2 AND b = $1` or `LIMIT $1 OFFSET $2` for Oracle (which writes
+  `OFFSET .. FETCH`) is an error. The same holds for SQLite `$1..$n` (and
+  `:1..:n`) sent to Oracle: `a = $1 OR b = $1` is an error. SQLite writes
+  `?n` and Snowflake `:n` instead, which bind by number. Every number from 1
+  to n must be used. `$0`, `?0` and Snowflake `:0` are an error for every
+  other target, generic included ("PostgreSQL parameters start at $1").
+- A statement that mixes positional and named parameters is an error.
+- Oracle and BigQuery fold name case, so SQLite `:a` and `:A` (or `:a` and
+  `$a`, two parameters in SQLite) in one statement are an error. Oracle
+  rejects a reserved word (ORA-01745, such as `:from`; the list was checked
+  against Oracle 23ai), a name that does not start with a letter (`:_x`), a
+  symbol in the name (`:a€`, ORA-00911) and a name longer than 128 bytes
+  (ORA-00972), so these are errors. Letters and digits of any script are
+  accepted (`:größe`, `:日本`). BigQuery needs a letter or `_` first.
+- Oracle `:name` is carried as a name (`:name`, `@name`) on the contract that
+  the caller binds Oracle statements by name. A name used more than once is
+  one parameter only when bound by name: bound by position, Oracle counts
+  each occurrence of a SQL statement's bind variables. Positional targets
+  (PostgreSQL, MySQL, Snowflake) refuse Oracle `:name`, so the contract only
+  matters for SQLite and BigQuery.
+- The SQLite dialect reads a parameter as SQLite does: `:1a`, `$1a` and `@1`
+  are one parameter, and so are the Tcl-style `$a::b`, `$::a` and `$a(1)`
+  (SQLite has no `::` cast, so `$a::b` is not a cast there).
+- SQL Server (named `@p` parameters its caller declares) and ClickHouse (typed
+  `{name:Type}`) bind none of these forms: every parameter is an error for
+  them.
+- Engine variables carry only within MySQL and MariaDB: MySQL and MariaDB
+  `@v` and `@@v`, SQL Server `@v` and `@@ROWCOUNT`, BigQuery `@@v`, Snowflake
+  `$v`, staged-file column `$1` and `@stage`, and ClickHouse `{v:UInt8}` are
+  an error for every other target.
+- A parameter in a part of the statement the transpiler copies as text
+  (`XMLTABLE`) is an error, because it cannot be rewritten. Text inside string
+  literals is not examined.
+- Placeholders inside a procedure, function, trigger or block that is kept as
+  written (Oracle `:NEW.col`, a SQL Server procedure's `@p`) belong to its
+  procedural language: the unit as a whole follows the procedural-body rule
+  above (an error for every target of another procedural family, kept for
+  generic).
+
+```bash
+gosqlx transpile --from sqlite --to postgres "SELECT * FROM t WHERE a = ? AND b = ?"
+# SELECT * FROM t WHERE a = $1 AND b = $2
+
+gosqlx transpile --from mysql --to postgres "SELECT id FROM t ORDER BY id LIMIT ?, ?"
+# SELECT id FROM t ORDER BY id LIMIT $2 OFFSET $1
+
+gosqlx transpile --from postgres --to snowflake "SELECT * FROM t WHERE a = \$2 OR b = \$1"
+# SELECT * FROM t WHERE a = :2 OR b = :1
+
+gosqlx transpile --from mysql --to postgres "SELECT @v - 1"
+# Error: transpile: rewrite: MySQL user variable @v has no equivalent in postgresql (line 1, column 8); engine variables do not carry across engines; pass the value as a parameter
+```
 
 A MySQL, MariaDB or BigQuery `"text"` also becomes `'text'` when the source and
 the target dialect are the same, because writing it back as a delimited name
@@ -1025,6 +1358,11 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
 | `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
 | bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
+| `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake, BigQuery, Redshift |
+| `GROUP BY ROLLUP(a, b)` (the whole `GROUP BY`, no `ORDER BY`) to `GROUP BY a, b WITH ROLLUP` | MariaDB |
+| `GROUP BY (a, b)` (a row value key) to `GROUP BY a, b` | MySQL, MariaDB, SQLite, SQL Server, Snowflake, BigQuery, Redshift |
+| a ClickHouse select-list alias used elsewhere in the `SELECT` (`SELECT abs(x - 7) AS x ... WHERE x = 1`, `GROUP BY x`, `GROUP BY x + 1`, `HAVING cnt > 5`, `k * 2 AS m`) to the aliased expression: ClickHouse reads the alias, the other engines a column. A bare `ORDER BY` or `DISTINCT ON` key is kept | every target |
+| `VALUES ROW(...)` to `VALUES (...)` | every target but MySQL |
 | `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1,1)` | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle |
 | `IFF`, `IIF`, `ISNULL`, `IFNULL`, `NVL`, `ZEROIFNULL`, `NULLIFZERO`, `NOW` | targets without the name |
 | ClickHouse `==`, `count()`, column types; SQL Server `NVARCHAR`, `BIT`, `DATETIME2`, ... types | other targets |
@@ -1034,7 +1372,13 @@ a MySQL / MariaDB `||` (logical OR) to SQL Server outside a `WHERE`, `HAVING`,
 `ON` or `CASE WHEN` condition or between non-comparison operands; `||` on an
 `ARRAY[...]` or JSON-cast operand to SQL Server or MySQL / MariaDB;
 `ILIKE ANY` / `ILIKE ALL` to a target without `ILIKE`; a `VALUES` list inside
-`IN (...)` to MySQL / MariaDB from any other source.
+`IN (...)` to Oracle or SQL Server; a `VALUES` query outside `FROM` (a
+statement, set operand, CTE body or scalar, `ANY` or `ALL` subquery) to Oracle
+or SQL Server, a `VALUES` statement or set operand to ClickHouse, and a
+`VALUES` derived table without column names to SQL Server; the function
+`VALUES(col)` to MySQL / MariaDB from any other source (there it names the new
+row of `ON DUPLICATE KEY UPDATE`), and from MySQL / MariaDB to any other
+target.
 
 ```bash
 gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '%p%'"
@@ -1042,6 +1386,9 @@ gosqlx transpile --from clickhouse --to mysql "SELECT * FROM t WHERE url ILIKE '
 
 gosqlx transpile --from postgres --to sqlserver "SELECT first || ' ' || last FROM t"
 # SELECT CAST(first AS NVARCHAR(MAX)) + ' ' + CAST(last AS NVARCHAR(MAX)) FROM t
+
+gosqlx transpile --from mysql --to postgres "SELECT a, b, SUM(v) FROM t GROUP BY a, b WITH ROLLUP"
+# SELECT a, b, SUM(v) FROM t GROUP BY ROLLUP(a, b)
 ```
 
 Coverage is best-effort, not exhaustive. Vendor syntax without a rewrite never
@@ -1049,6 +1396,159 @@ reaches the output unchecked: it is refused with the errors listed above.
 
 A SQL Server script with `GO` separators returns an error for any other target
 dialect, because batch scopes and repeat counts cannot be represented there.
+
+#### Semantic rewrites
+
+Some SQL is valid in both dialects but the engines return different results
+for it. Where the tree proves what the source means, `transpile` rewrites it so
+the target returns the same rows; where it cannot, it exits 1 with an error
+that names the construct. Each rewrite was compared row by row on PostgreSQL
+17, MySQL 8.4, MariaDB 11.8, SQL Server (Azure SQL Edge, 2019 engine), Oracle
+23ai, ClickHouse 26.11 and SQLite 3.54 with default server settings; the
+Snowflake, Redshift and BigQuery defaults follow their documentation.
+
+| Construct | Engines differ | `transpile` writes |
+|---|---|---|
+| `ORDER BY v`, `ORDER BY v DESC` (every ORDER BY: query, set operation, window, `WITHIN GROUP`, `STRING_AGG` / `GROUP_CONCAT`) | NULLs sort last ascending on PostgreSQL, Oracle and Snowflake, first on MySQL, MariaDB, SQL Server, SQLite and BigQuery; ClickHouse sorts them last both ways | The source's placement: `NULLS FIRST` / `NULLS LAST` where the target accepts it, else a leading key `CASE WHEN v IS NULL THEN 1 ELSE 0 END` (MySQL, MariaDB, SQL Server), with the key parenthesized when it has `OR`, `AND`, `NOT` or a comparison (`(a OR b) IS NULL`). A position or alias names the select-list expression |
+| Explicit `NULLS FIRST` / `NULLS LAST` to MySQL, MariaDB, SQL Server | Those reject the clause | Dropped where it is the target's default, else the `CASE` key |
+| `SELECT DISTINCT` or a set operation sorted with a `CASE` key | SQL Server sorts these only by select-list items (Msg 145, 104); MySQL a `SELECT DISTINCT` only by selected columns (error 3065) | `SELECT * FROM (...) ordered ORDER BY ...`, each key spelled as the result column it sorts (`t.a` becomes `a`, or the column's alias; a key repeating an already sorted column is dropped) |
+| `date + n`, `date - n`, `date - date` (PostgreSQL, Oracle, Snowflake, Redshift, ClickHouse, BigQuery source) when the tree proves a `DATE` and a whole number | MySQL and MariaDB return a number (`DATE '2026-12-31' + 1` is `20261232`), SQLite the year plus 1, SQL Server rejects it | SQL Server `DATEADD(day, n, d)` / `DATEDIFF(day, b, a)`; MySQL, MariaDB `DATE_ADD` / `DATE_SUB(d, INTERVAL n DAY)` / `DATEDIFF(a, b)`; SQLite `DATE(d, '+n days')` / `CAST(JULIANDAY(a) - JULIANDAY(b) AS INTEGER)`. Oracle and ClickHouse add days already |
+| `date + column` of unknown type to those targets | The column could be an interval or a decimal | Refused: cast the operand to `INTEGER` |
+| `x + n`, `x - n`, `a - b` where the tree shows an operand to be a date or time it cannot rewrite (a `TIMESTAMP` or Oracle `DATE` cast, `now()`, `TO_DATE(...)`, ClickHouse `toDate(...)`, `MAX` / `COALESCE` / `CASE` of those) from those sources to MySQL, MariaDB, SQLite | The source does date arithmetic; these targets return a number | Refused. Write `CAST(d AS DATE) + 1`, which is rewritten. A column, parameter or other call of unknown type is copied (see below) |
+| `ORDER BY` / `LIMIT` after a set operation to ClickHouse | ClickHouse applies them to the last `SELECT` only | `SELECT * FROM (<set operation>) ordered ORDER BY ... LIMIT ...`, each key (positions too) spelled as the result column it sorts |
+| ClickHouse `... UNION ALL SELECT ... ORDER BY x LIMIT n` to other targets | Same: the clauses sort and limit the last `SELECT` | The last `SELECT` as an operand with its own clauses: `... UNION ALL (SELECT ... ORDER BY x LIMIT n)` |
+| A set operation with `ORDER BY` and a row limit in a derived table, CTE or subquery, to and from SQL Server | SQL Server applies them to the last `SELECT` there (at the top level and in `INSERT ... SELECT`, to the whole result) | To SQL Server: `SELECT TOP n * FROM (<set operation>) ordered ORDER BY ...`. From SQL Server: the last `SELECT` as an operand with its own clauses |
+| An operand with its own `ORDER BY` or row limit, `(SELECT ... ORDER BY x LIMIT n)`, to SQL Server, SQLite, Redshift, Oracle | SQL Server and Redshift reject the clauses there, SQLite any parenthesized operand, Oracle an `ORDER BY` without `FETCH` | `SELECT * FROM (SELECT TOP n ... ORDER BY x) operand` (SQL Server names an unnamed column of a later operand `c2`; an unnamed column of the first operand is refused); SQLite writes every parenthesized operand this way. An `ORDER BY` without a row limit orders nothing the set operation keeps and is dropped there |
+| `UNION DISTINCT` (and `INTERSECT`, `EXCEPT`) | SQL Server and SQLite reject the word `DISTINCT` there; BigQuery and ClickHouse reject a bare `UNION` | `UNION` for SQL Server and SQLite, `UNION DISTINCT` for BigQuery and ClickHouse |
+| A bare `INTERSECT` / `EXCEPT` to and from ClickHouse | ClickHouse reads it as `INTERSECT ALL` / `EXCEPT ALL` (`(1, 1, 2) INTERSECT (1, 1)` is 2 rows there, 1 on PostgreSQL) | To ClickHouse `INTERSECT DISTINCT` / `EXCEPT DISTINCT`. From ClickHouse `INTERSECT ALL` / `EXCEPT ALL` for PostgreSQL, MySQL, MariaDB, Oracle; refused for SQL Server, SQLite, Snowflake, BigQuery, Redshift, which have no `ALL` form |
+| `LAG(v)`, `LAG(v, n)`, `LEAD(...)` to ClickHouse | Past the partition edge ClickHouse returns the type's default (`0`, `''`), the others NULL | `LAG(v, 1, NULL)`, `LEAD(v, n, NULL)` |
+| `LAG(v, n, d)`, `LEAD(v, n, d)` to MariaDB, Redshift | Their `LAG` / `LEAD` take no default argument (MariaDB 11.8: ER 1064) | A `NULL` default, the value past the window edge anyway, is dropped: `LAG(v, n)`. Any other default is refused: `COALESCE(LAG(v, n), d)` also replaces a NULL that the row read holds |
+| `ROLLUP`, `CUBE`, `GROUPING SETS`, `WITH ROLLUP` / `WITH CUBE` to ClickHouse | In a subtotal row ClickHouse fills the left-out grouping columns with the type's default (`0`, `''`), the others with NULL | `SETTINGS group_by_use_nulls = 1` on the outermost `SELECT` (on the `INSERT` of `INSERT ... SELECT`), which ClickHouse applies to the whole query |
+| `ORDER BY NULL` | Sorts nothing; MySQL, MariaDB, SQLite, Oracle, ClickHouse accept it, PostgreSQL ("non-integer constant in ORDER BY") and SQL Server (Msg 408) reject it | The `NULL` key is dropped from a query or set-operation `ORDER BY` (the `ORDER BY` too when nothing is left); in a window it is kept, without a `NULLS` clause |
+| `ORDER BY RAND()`, `NOW()` and other calls without arguments that never return NULL | NULL placement cannot change the order | Copied without a `NULLS` clause or `CASE` key |
+| A repeated sort key, `ORDER BY a, t.a DESC`, `ORDER BY x, 1` for `a AS x`, to SQL Server | SQL Server rejects it in a query `ORDER BY` (Msg 169); every engine sorts by the first occurrence only | Later repeats dropped from every `ORDER BY` (query, window, `WITHIN GROUP`). A name matches without case, except from ClickHouse |
+| `CURRENT_DATE` to Oracle | Oracle's carries the time of day | `TRUNC(CURRENT_DATE)` |
+| Oracle `CURRENT_DATE` to PostgreSQL, MySQL, MariaDB, Snowflake, ClickHouse | It is the date and time in the session time zone | `CURRENT_TIMESTAMP`. Refused, like `SYSDATE`, in date arithmetic, in `ROUND` and in `TRUNC` to a unit other than the day. BigQuery, Redshift and generic, which have no support table, get it copied unchanged |
+| Oracle `TRUNC(CURRENT_DATE)`, `TRUNC(CURRENT_DATE, 'DD')` (`'DDD'`, `'J'`) | Today in the session time zone | `CURRENT_DATE` (PostgreSQL, Snowflake, ClickHouse, Redshift, BigQuery), `CURDATE()` (MySQL, MariaDB), which follow the session time zone too. Refused for SQL Server, which has no session time zone (`GETDATE()` is the server's local time), and SQLite, whose `'now'` is UTC; Oracle `CURRENT_DATE` itself is refused there too. `TRUNC(SYSDATE)` is refused everywhere: `SYSDATE` is in the Oracle server's operating-system time zone |
+| `STRING_AGG(x, s ORDER BY k)`, `STRING_AGG(x, s) WITHIN GROUP (ORDER BY k)`, `GROUP_CONCAT(x ORDER BY k SEPARATOR 's')`, SQLite `group_concat(x, 's' ORDER BY k)` | PostgreSQL, BigQuery and SQLite 3.44+ order inside the arguments, SQL Server in `WITHIN GROUP`, MySQL and MariaDB before `SEPARATOR`; MySQL reads `GROUP_CONCAT(x, 's')` as the concatenation of `x` and `'s'` | The target's form, NULL-ordering keys included: `WITHIN GROUP` for SQL Server, in the arguments for PostgreSQL, BigQuery and SQLite, `SEPARATOR 's'` for MySQL and MariaDB. Refused: `STRING_AGG(DISTINCT ...)` to SQL Server; `ORDER BY` inside any aggregate call to ClickHouse; MySQL `GROUP_CONCAT` of several expressions, or `DISTINCT` with a separator other than `','`, to SQLite; a SQLite separator that is not a string literal to MySQL and MariaDB |
+| MySQL, MariaDB, ClickHouse `a DIV b` | Truncating division; the others lack `DIV` | PostgreSQL, BigQuery `DIV(a, b)`; SQL Server `a / b` for whole numbers, else `CAST(a / b AS BIGINT)`; Oracle, Snowflake, Redshift `TRUNC(a / b)`; SQLite `CAST(a / b AS INTEGER)` |
+| `7 / 2` with whole-number operands (literals, integer casts) from PostgreSQL, SQL Server, SQLite, Redshift | `3` there, `3.5` on MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery | MySQL, MariaDB, ClickHouse `7 DIV 2`; Oracle, Snowflake `TRUNC(7 / 2)`; BigQuery `DIV(7, 2)` |
+| `7 / 2` with whole-number operands from MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery | `3.5` there, `3` on PostgreSQL, SQL Server, SQLite, Redshift | PostgreSQL, SQL Server, SQLite, Redshift `7 * 1.0 / 2` (the result has the target's number of decimal places) |
+| `CAST(x AS type)` to MySQL, MariaDB | MySQL 8.4 rejects `INT`, `BIGINT`, `VARCHAR(n)`, `TEXT`, `NUMERIC`, `TIMESTAMP`, `BOOLEAN`; MariaDB 11.8 accepts `INT` and `VARCHAR(n)` but not the others | `SIGNED` / `UNSIGNED`, `CHAR(n)` / `CHAR`, `DECIMAL(p,s)`, `FLOAT` / `DOUBLE` by the source's width, `DATETIME(6)`. A bare `NUMERIC` / `DECIMAL` gets the source's default precision (SQL Server, Redshift `(18,0)`; Oracle, Snowflake `(38,0)`; BigQuery `(38,9)`; ClickHouse `(10,0)`). Refused: `BOOLEAN`, time-zone-aware types, `JSON` to MariaDB, SQL Server `TIMESTAMP` (a row version), a bare `NUMERIC` / `DECIMAL` / `NUMBER` that keeps every digit (PostgreSQL `NUMERIC`, Oracle `NUMBER`, a generic `DECIMAL`), and SQLite `NUMERIC` / `DECIMAL` with or without a precision, which SQLite ignores (`CAST(1.555 AS DECIMAL(10,2))` is `1.555`) |
+| `CAST(3.7 AS INT)` from SQL Server, ClickHouse, SQLite; ClickHouse `CAST(1.555 AS Decimal(10, 2))` | These truncate (`3`, `-3` for `-3.5`, `1.55`); MySQL and MariaDB round (`4`, `-4`, `1.56`) | `CAST(TRUNCATE(x, 0) AS SIGNED)`, `CAST(TRUNCATE(x, 2) AS DECIMAL(10,2))`; an integer literal or integer cast operand is left as is |
+
+```bash
+gosqlx transpile --from postgres --to sqlserver "SELECT a FROM t ORDER BY a LIMIT 5"
+# SELECT TOP 5 a FROM t ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a
+
+gosqlx transpile --from postgres --to mysql "SELECT CURRENT_DATE + 1, CAST(n AS INT) FROM t"
+# SELECT DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY), CAST(n AS SIGNED) FROM t
+```
+
+A sort key that cannot be resolved is refused rather than guessed: a position
+over `*`; an unnamed or repeated column of a set operation that needs a `CASE`
+key; a `SELECT DISTINCT` sorted as a derived table (SQL Server, or an
+expression key for MySQL) whose select list has an unnamed expression, such as
+`SELECT DISTINCT a + 1 FROM t ORDER BY a + 1` (name it: `a + 1 AS b`); and a
+key that names no column of the derived table.
+
+#### Semantic differences transpile does not translate
+
+The constructs below are copied unchanged, apart from the syntax rewrites
+noted, because the tree cannot tell what they mean or the targets have no
+exact equivalent. The engines return different results for them. Write the
+portable form yourself before you transpile. Each row was run on the engines
+listed under [Semantic rewrites](#semantic-rewrites).
+
+**`ROLLUP` from ClickHouse, and its `LAG` / `LEAD`.** ClickHouse returns the
+column type's default (`0`, `''`) where the other engines return NULL: for
+`LAG` / `LEAD` past the window edge and for the left-out grouping columns of a
+`ROLLUP`, `CUBE` or `GROUPING SETS` subtotal row (unless
+`group_by_use_nulls = 1` is set). For a `Nullable` column the default is NULL.
+The tree does not know a column's type, so the default cannot be written for
+another target. `ROLLUP`, `CUBE` and `GROUPING SETS` are copied. `lag` /
+`lead` without a default value are refused for every other target, and so are
+`lagInFrame` / `leadInFrame`, which only ClickHouse has and which read only
+rows inside the window frame; `lag` / `lead` with an explicit default are
+copied. To ClickHouse, both are rewritten (see above).
+
+| `t(id, v)` = (1, 10), (2, 20), (3, 30), `v INT NOT NULL` | `LAG(v)` at id 1 | `LEAD(v)` at id 3 |
+|---|---|---|
+| PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite | NULL | NULL |
+| ClickHouse (`v Int32`) | `0` | `0` |
+| ClickHouse with `LAG(v, 1, NULL)` / `LEAD(v, 1, NULL)` or a `Nullable(Int32)` column | NULL | NULL |
+
+Portable form from ClickHouse: pass the default explicitly, `LAG(v, 1, 0)` for a
+column that is not `Nullable`, `LAG(v, 1, NULL)` for one that is. MariaDB's
+`LAG` / `LEAD` take no default argument (`LAG(expr[, offset])`), so for a
+MariaDB target write `COALESCE(LAG(v), 0)` for a column that is not
+`Nullable` (it cannot hold a NULL that `COALESCE` would also replace) and
+plain `LAG(v)` for one that is.
+
+**A date column plus a number.** `d + 1` adds a day on PostgreSQL, Oracle,
+Snowflake, Redshift, ClickHouse and BigQuery when `d` is a `DATE`, and gives a
+number on MySQL and MariaDB (`20261232`) and SQLite (`2027`). The tree does
+not know a column's type, so `d + 1`, `MAX(d) - 1` or `d2 - d1` over columns
+is copied as written, like any other column arithmetic. Portable form: write
+`CAST(d AS DATE) + 1`, which `transpile` rewrites to the target's date
+function.
+
+**Other differences.**
+
+| Construct | Results by engine | Portable form |
+|---|---|---|
+| Division `a / b` of columns | Truncates for integer columns on PostgreSQL, SQL Server, SQLite, Redshift (`3`); divides exactly on MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery (`3.5`). The tree does not know a column's type, so only whole-number literals and casts are rewritten | `CAST(a AS INT) / CAST(b AS INT)` for truncation, `a * 1.0 / b` for exact division |
+| `CAST(x AS INT)` of a fraction between other pairs | Rounds on PostgreSQL (half away from zero for `numeric`, half to even for `float8`: `2.5` gives `2`), Oracle, MySQL, MariaDB (`3.7` gives `4`); truncates on SQL Server, ClickHouse, SQLite (`3`). Only casts to MySQL and MariaDB are rewritten, because PostgreSQL's rounding depends on the operand's type | `ROUND(x)` or `TRUNC(x)` / `FLOOR(x)` before the cast |
+| `GROUP_CONCAT` result length | MySQL cuts the result at `group_concat_max_len` bytes (1024 by default) and MariaDB at 1 MB, with a warning; SQLite, PostgreSQL `STRING_AGG` and Oracle `LISTAGG` do not cut it (SQL Server and Oracle raise an error past 8000 / 4000 bytes for non-`MAX` types) | `SET SESSION group_concat_max_len = ...` before the query on MySQL and MariaDB |
+| Division by zero `1 / 0`, `1 DIV 0` | NULL: MySQL, MariaDB, SQLite. Error: PostgreSQL, SQL Server, Oracle. `inf`: ClickHouse | `1 / NULLIF(d, 0)` gives NULL everywhere |
+| `CONCAT('a', NULL)` | `'a'`: PostgreSQL, SQL Server, Oracle, SQLite. NULL: MySQL, MariaDB, ClickHouse | `CONCAT(COALESCE(a, ''), COALESCE(b, ''))` |
+| `'a' \|\| NULL` (written as `CONCAT` for MySQL and MariaDB, as `+` for SQL Server) | NULL on every engine except Oracle, which returns `'a'` | `COALESCE(a, '') \|\| COALESCE(b, '')`; when every operand is NULL this is `''` elsewhere and NULL on Oracle, which stores `''` as NULL (see the next row) |
+| Empty string `''` | Oracle stores and compares `''` as NULL: `'' IS NULL` is true and `'' = ''` is not true. Every other engine keeps `''` | Do not use `''` as a value distinct from NULL when Oracle is a target |
+| `'a' = 'A'` | Equal: MySQL, MariaDB, SQL Server (case-insensitive default collations). Different: PostgreSQL, Oracle, SQLite, ClickHouse | `LOWER(a) = LOWER(b)` for a case-insensitive match (ASCII letters only on SQLite without ICU) |
+| `'ABC' LIKE 'a%'` | Match: MySQL, MariaDB, SQL Server, SQLite. No match: PostgreSQL, Oracle, ClickHouse | `LOWER(a) LIKE LOWER(b)`, or `ILIKE`, which `transpile` rewrites to that form for targets without it. For non-ASCII text this holds only where the target folds case beyond ASCII: SQLite's built-in `LOWER` and `LIKE` fold only ASCII letters (`LOWER('É')` stays `'É'`) unless it is built with ICU, and the other engines fold by their collation or locale |
+| `'abc' = 0` | True: MySQL, MariaDB (the string converts to `0`). False: SQLite. Error: PostgreSQL, SQL Server, Oracle, ClickHouse | Compare a string with a string (`code = '0'`) and a number with a number |
+
+The case-sensitivity rows depend on the collation of the database or column;
+the results above are the engines' defaults.
+
+#### DDL options
+
+`CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE` and `DROP` options are copied only to a
+target engine that accepts them with the same meaning. Any other option fails
+at its position with an error that names it. An option the table does not list
+fails for every checked target. Each row was run on the engine versions in
+[Target versions](#target-versions).
+
+| Options | Kept for |
+|---------|----------|
+| `ENGINE=`, `CHARSET=`, `COLLATE=`, `AUTO_INCREMENT=`, `COMMENT=`, `ROW_FORMAT=`, `KEY_BLOCK_SIZE=`, `STATS_*`, index and `ALTER` `ALGORITHM=` / `LOCK=`, index `USING BTREE` | MySQL, MariaDB (MySQL: not `ENGINE=Aria`, `ROW_FORMAT=PAGE`, `ALGORITHM=NOCOPY` or `uca1400` / `nopad` collations; MariaDB: not `ENGINE=ARCHIVE` / `BLACKHOLE`) |
+| `COMPRESSION=`, `ENCRYPTION=` | MySQL (MariaDB writes `PAGE_COMPRESSED`, `ENCRYPTED`) |
+| `PAGE_COMPRESSED`, `PAGE_COMPRESSION_LEVEL`, `PAGE_CHECKSUM`, `TRANSACTIONAL`, `ENCRYPTED`, `ENCRYPTION_KEY_ID`, `WITH SYSTEM VERSIONING` | MariaDB |
+| `PCTFREE`, `PCTUSED`, `INITRANS`, `STORAGE (...)`, `LOGGING`, `NOLOGGING`, `PARALLEL`, `COMPRESS ...`, `CACHE`, index `ONLINE`, `REVERSE`, `LOCAL`, `GLOBAL` | Oracle |
+| `WITH (fillfactor = ...)` and other storage parameters, `USING heap`, `WITHOUT OIDS`, `ON COMMIT DROP`, `INHERITS`, `PARTITION OF`, `UNLOGGED`, `NULLS [NOT] DISTINCT`, `CREATE INDEX CONCURRENTLY`, index `USING gin` | PostgreSQL (index `WITH (fillfactor = n)` also SQL Server) |
+| `WITH (DATA_COMPRESSION = ...)` and other `WITH` options, `ON [filegroup]`, `TEXTIMAGE_ON`, `FILESTREAM_ON` | SQL Server (index `WITH (FILLFACTOR = n)` also PostgreSQL) |
+| `INCLUDE (...)` | PostgreSQL, SQL Server |
+| `ON COMMIT DELETE ROWS`, `ON COMMIT PRESERVE ROWS` | PostgreSQL, Oracle |
+| `STRICT`, `WITHOUT ROWID` | SQLite |
+| `TABLESPACE` | none: names belong to one server, and MariaDB ignores the clause |
+| `PARTITION BY` | MySQL, MariaDB; between them and Oracle for `HASH (col) PARTITIONS n` and `RANGE (col)` with integer `VALUES LESS THAN` bounds, when `col` is one integer column of the statement that every `PRIMARY KEY` and `UNIQUE` key includes |
+| `CREATE TEMPORARY TABLE` (also `TEMP`, `LOCAL TEMPORARY`, PostgreSQL `GLOBAL TEMPORARY`) | PostgreSQL, SQLite, MySQL, MariaDB, ClickHouse, written `TEMPORARY` where the spelling differs; not Oracle or SQL Server (`#t`) |
+| `CREATE GLOBAL TEMPORARY TABLE` (permanent definition) | Oracle |
+| `PRIVATE TEMPORARY`, `TRANSIENT`, `VOLATILE` tables | none |
+| `DROP TEMPORARY TABLE` | MySQL, MariaDB, ClickHouse |
+| `DROP INDEX CONCURRENTLY` | PostgreSQL |
+
+An invisible index is translated: MySQL and Oracle `INVISIBLE` is MariaDB
+`IGNORED`, and MariaDB `NOT IGNORED` is `VISIBLE`.
+
+#### Target versions
+
+The checks assume these engine versions: Oracle 19c, MySQL 8.4 LTS,
+MariaDB 11, PostgreSQL 17, SQL Server 2019 or later, SQLite 3 and current
+ClickHouse. A construct that only a newer release accepts stays an error, for
+example `GROUP BY ALL` and `QUALIFY` for Oracle (both need 23ai). Snowflake,
+BigQuery, Redshift and the generic dialect have no engine to check against, so
+their output is not checked.
 
 ---
 

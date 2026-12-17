@@ -203,34 +203,13 @@ func TestNewMux_HTTPChain(t *testing.T) {
 	}
 
 	t.Run("rate limit", func(t *testing.T) {
-		// X-Forwarded-For is ignored by default, so the limit keys on the
-		// loopback peer; the header only proves spoofing does not help.
-		const xff = "198.51.100.7"
-		resp, _ := mcpPost(t, client, base+"/mcp", token, "", xff, initializeRequest)
-		sid := resp.Header.Get("Mcp-Session-Id")
-		call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"validate_sql","arguments":{"sql":"SELECT 1"}}}`
-		limited := false
-		for i := 0; i < 30 && !limited; i++ {
-			resp, body := mcpPost(t, client, base+"/mcp", token, sid, xff, call)
-			if strings.Contains(body, "Rate limit exceeded") {
-				limited = true
-				if resp.StatusCode != http.StatusTooManyRequests {
-					t.Errorf("rate-limit status = %d, want 429", resp.StatusCode)
-				}
-				if !strings.Contains(body, `"code":-32000`) || !strings.Contains(body, `"id":2`) {
-					t.Errorf("rate-limit response is not a JSON-RPC -32000 error for id 2: %s", body)
-				}
-				if resp.Header.Get("Retry-After") == "" {
-					t.Error("rate-limit response has no Retry-After header")
-				}
-				if resp.Header.Get("X-RateLimit-Remaining") == "" {
-					t.Error("rate-limit response has no X-RateLimit-Remaining header")
-				}
-			}
-		}
-		if !limited {
-			t.Error("30 rapid tools/call requests from one IP were never rate limited")
-		}
+		// Build the mux outside the bubble: its rate limiter runs a cleanup
+		// goroutine for the life of the process.
+		h := newMux(cfg, newTestServer(t, cfg))
+		// The burst bucket refills in real time, so on a slow runner a
+		// wall-clock loop can refill tokens as fast as it spends them. The
+		// bubble's clock stands still while requests are served.
+		synctest.Test(t, func(t *testing.T) { testHTTPChainRateLimit(t, h, token) })
 	})
 
 	t.Run("unknown paths", func(t *testing.T) {
@@ -245,6 +224,41 @@ func TestNewMux_HTTPChain(t *testing.T) {
 			}
 		}
 	})
+}
+
+// testHTTPChainRateLimit checks that rapid tools/call requests through the
+// newMux chain are rate limited with a JSON-RPC error. It runs in a synctest
+// bubble so the burst bucket does not refill during the loop.
+func testHTTPChainRateLimit(t *testing.T, h http.Handler, token string) {
+	client, base := startTestServer(t, h)
+	// X-Forwarded-For is ignored by default, so the limit keys on the
+	// peer address; the header only proves spoofing does not help.
+	const xff = "198.51.100.7"
+	resp, _ := mcpPost(t, client, base+"/mcp", token, "", xff, initializeRequest)
+	sid := resp.Header.Get("Mcp-Session-Id")
+	call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"validate_sql","arguments":{"sql":"SELECT 1"}}}`
+	limited := false
+	for i := 0; i < 30 && !limited; i++ {
+		resp, body := mcpPost(t, client, base+"/mcp", token, sid, xff, call)
+		if strings.Contains(body, "Rate limit exceeded") {
+			limited = true
+			if resp.StatusCode != http.StatusTooManyRequests {
+				t.Errorf("rate-limit status = %d, want 429", resp.StatusCode)
+			}
+			if !strings.Contains(body, `"code":-32000`) || !strings.Contains(body, `"id":2`) {
+				t.Errorf("rate-limit response is not a JSON-RPC -32000 error for id 2: %s", body)
+			}
+			if resp.Header.Get("Retry-After") == "" {
+				t.Error("rate-limit response has no Retry-After header")
+			}
+			if resp.Header.Get("X-RateLimit-Remaining") == "" {
+				t.Error("rate-limit response has no X-RateLimit-Remaining header")
+			}
+		}
+	}
+	if !limited {
+		t.Error("30 rapid tools/call requests from one IP were never rate limited")
+	}
 }
 
 func TestNewHTTPServer_Limits(t *testing.T) {
@@ -273,8 +287,17 @@ func TestNewHTTPServer_Limits(t *testing.T) {
 }
 
 func TestNewMux_RateLimitIgnoresSpoofedXFF(t *testing.T) {
+	// Build the mux outside the bubble: its rate limiter runs a cleanup
+	// goroutine for the life of the process. The bubble's clock stands still
+	// while requests are served, so the burst bucket cannot refill mid-loop
+	// on a slow runner.
 	cfg := gosqlxmcp.DefaultConfig()
-	client, base := startTestServer(t, newMux(cfg, newTestServer(t, cfg)))
+	h := newMux(cfg, newTestServer(t, cfg))
+	synctest.Test(t, func(t *testing.T) { testRateLimitIgnoresSpoofedXFF(t, h) })
+}
+
+func testRateLimitIgnoresSpoofedXFF(t *testing.T, h http.Handler) {
+	client, base := startTestServer(t, h)
 
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 	var last int

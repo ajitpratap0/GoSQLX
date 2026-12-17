@@ -1,1 +1,0 @@
-- The tokenizer no longer emits two EOF tokens for input that ends in a comment (`SELECT 1 -- done`, `SELECT 1 /* c */`, MySQL `# c`, or a MySQL/MariaDB executable comment such as `/*! SET x=1 */`). The token stream now always ends with exactly one EOF token, at the end of the input. Code that counted tokens or looked for the first EOF sees one fewer token for such input.

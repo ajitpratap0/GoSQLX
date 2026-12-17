@@ -138,6 +138,14 @@ var snapshotDocs = map[string]bool{"sql99-compliance-analysis.md": true}
 
 var docGoLatest = regexp.MustCompile(`(?m)^// v(\d+\.\d+\.\d+):`)
 
+// siteProjectVersion matches PROJECT.version in website/src/data/metrics.ts.
+var siteProjectVersion = regexp.MustCompile(`(?m)^(\s*version: ')v\d+\.\d+\.\d+(',)`)
+
+// syncSiteVersion sets PROJECT.version in the website metrics module to vversion.
+func syncSiteVersion(s, version string) string {
+	return siteProjectVersion.ReplaceAllString(s, "${1}v"+version+"${2}")
+}
+
 func latestTag() (string, error) {
 	out, err := exec.Command("git", "tag", "--list", "v[0-9]*.[0-9]*.[0-9]*", "--sort=-v:refname").Output()
 	if err != nil {
@@ -345,6 +353,18 @@ func runWithArgs(args []string) error {
 				return fmt.Errorf("pkg/gosqlx/doc.go: version banner %s does not match latest tag %s (edit by hand)", mm[1], version)
 			}
 		}
+	}
+
+	// The website's PROJECT.version feeds /llms.txt, the hero badge and the
+	// JSON-LD softwareVersion; keep it on the latest tag like the banners.
+	if _, err := os.Stat(siteMetricsPath); err == nil {
+		if err := update(siteMetricsPath, func(s string) (string, error) {
+			return syncSiteVersion(s, version), nil
+		}); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 
 	if len(drift) > 0 {

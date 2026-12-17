@@ -49,6 +49,8 @@ GoSQLX is a **production-ready SQL parsing SDK** for Go. It tokenizes, parses, a
 
 ## Install
 
+GoSQLX v1.19.0 and later need Go 1.27 or later (Go 1.26 users can stay on v1.18.x). Prebuilt macOS binaries need macOS 13 (Ventura) or later.
+
 ### Go library
 
 ```bash
@@ -170,7 +172,7 @@ Formatting turns one-line SQL into a readable query:
 - **[Tooling](https://gosqlx.dev/docs/cli-guide/)** - AST-based formatter, query transforms API, VS Code extension and GitHub Action.
 - **[Syntax highlighting](docs/HIGHLIGHTING.md)** - dialect-aware highlighting for terminals (ANSI), HTML/CSS, JSON spans, LSP semantic tokens and WASM; `gosqlx highlight query.sql` or `gosqlx.HighlightANSI(sql)`.
 - **[Multi-dialect](https://gosqlx.dev/docs/reference/sql-compatibility/)** - 8 dialects with dedicated grammar support: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse. The `--dialect` flag and `WithDialect` accept 11 names: those 8 (`postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `clickhouse`) plus `generic`, `bigquery` and `redshift`. BigQuery and Redshift have no dialect-specific keyword set (they use the generic keywords). Redshift has only capability-gated grammar (`ILIKE`, `SELECT TOP n`, `PIVOT`/`UNPIVOT`); BigQuery has that kind of grammar (`QUALIFY`, `PIVOT`/`UNPIVOT`, `UNNEST` in `FROM`, `(struct).field` access) plus its own string, comment and parameter lexing and common Standard SQL forms such as array literals and subscripts, `STRUCT`, `UNNEST ... WITH OFFSET` and `SAFE_CAST` (see the [compatibility matrix](docs/SQL_COMPATIBILITY.md)).
-- **[AI-ready](https://gosqlx.dev/docs/integrations/mcp/)** - MCP server with 7 tools, public remote endpoint, Streamable HTTP.
+- **[AI-ready](https://gosqlx.dev/docs/integrations/mcp/)** - MCP server with 7 tools (all but `security_scan` take an optional `dialect`), public remote endpoint, Streamable HTTP.
 - **[Tested](https://gosqlx.dev/docs/reference/sql-compatibility/)** - race-detector clean in CI, ~80-85% SQL-99 (estimated).
 
 <br/>

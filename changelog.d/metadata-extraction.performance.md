@@ -1,4 +1,0 @@
-- Metadata extraction (`ExtractTables`, `ExtractColumns`, `ExtractFunctions`, `ExtractMetadata`) allocates less and runs faster while keeping the accuracy fixes of this release. On the package benchmarks, measured against `main` before these changes, `ExtractFunctions` is about 20% faster with 3 allocations per call instead of 10, `ExtractColumns` about 10% faster with 6 instead of 10, `ExtractMetadata` about 25% faster with 17 instead of 24, and the large real-world query falls from 99 to 59 allocations.
-  - Function calls are classified once per call rather than once per argument, and only when columns are collected, so the date-part and `CONVERT` keyword checks cost nothing for ordinary functions.
-  - Function call and binary expression children are walked without the slice `Children()` allocates, and small result sets are kept in an inline array instead of a map.
-  - `TestExtractMetadataAllocBudget` pins the allocation count of `ExtractMetadata`.

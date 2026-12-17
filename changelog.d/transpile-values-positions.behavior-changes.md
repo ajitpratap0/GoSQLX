@@ -1,6 +1,0 @@
-- Transpile refuses a `VALUES` query in a position the target engine rejects, with a `*transpiler.UnsupportedConstructError`, instead of copying it. MySQL's `VALUES ROW(...)` rows are now written plainly for other targets, so these positions are checked first:
-  - SQL Server and Oracle: a `VALUES` statement, set operand, CTE body, or scalar, `ANY` or `ALL` subquery (SQL Server takes a table value constructor only as a derived table or `INSERT` rows; Oracle 19c has none, and 23ai one only in `FROM`). A derived table `FROM (VALUES ...) AS x (a, b)` is kept.
-  - SQL Server: a `VALUES` derived table without column names (Msg 8155).
-  - ClickHouse: a `VALUES` statement or set operand (Code 62 on ClickHouse 26.11, which runs the other positions).
-  - The MySQL / MariaDB function `VALUES(col)` to any other target. It names the new row only in `ON DUPLICATE KEY UPDATE` and returns NULL elsewhere; no other engine has it. Before, `SELECT VALUES(a) FROM t` was copied.
-  - Of the golden transpile cells, 16 change: `VALUES` statements, `VALUES` CTE bodies and set operands now fail for SQL Server, Oracle and ClickHouse, and an unnamed `VALUES` derived table fails for SQL Server, instead of printing SQL those engines reject.

@@ -1,4 +1,0 @@
-- Transpile no longer prints two DDL forms that the parsers accept only for parity with v1.18 and that the target engine rejects; it fails with `*transpiler.UnsupportedConstructError` instead (#1041). v1.18.2 could not parse them, so it failed too.
-  - Oracle `ALTER TABLE t SET UNUSED COLUMN c` and `SET UNUSED (c1, c2)` to PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and ClickHouse. PostgreSQL and SQL Server reject it with a syntax error.
-  - `CREATE TABLE c (id, v) AS SELECT ...` (a column list with `AS query`) to SQLite, which rejects it (SQLite 3.54). PostgreSQL and Oracle still get it.
-  - Snowflake, BigQuery, Redshift and generic targets are not checked and still get both forms (#1044).

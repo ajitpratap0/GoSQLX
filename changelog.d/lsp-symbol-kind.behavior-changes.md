@@ -1,3 +1,0 @@
-- LSP `textDocument/documentSymbol` shows the statement kind in `detail` for statements without a dedicated label, instead of a Go type name.
-  - For example, SQL Server `BEGIN TRY ... END CATCH` now reports `BEGIN TRY` (previously `*ast.TryCatchStatement`), and `BEGIN ... END` reports `BEGIN`. `IF`, `WHILE`, `DECLARE` and other typed T-SQL statements report their leading keyword.
-  - Symbol and diagnostic columns are now UTF-16 code units, as the protocol requires, so ranges on lines containing non-ASCII text move to match what editors count.

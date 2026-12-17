@@ -1,1 +1,0 @@
-- T-SQL `COMMIT | ROLLBACK | BEGIN TRAN[SACTION]` followed by a `GO` line no longer takes `GO` as the transaction name, which failed with E2004 "GO batch separator inside a statement" in `gosqlx parse`, `ParseWithDialect`, the C binding and Python while `validate` accepted it. `testdata/realworld/sqlserver/11_batches_no_semicolons.sql` now parses everywhere.

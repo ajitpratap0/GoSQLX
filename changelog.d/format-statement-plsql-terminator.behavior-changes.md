@@ -1,4 +1,0 @@
-- `formatter.FormatStatement` and `formatter.FormatStatementChecked` with `Dialect: "oracle"` now end an Oracle PL/SQL unit with `;` even when `AddSemicolon` is off, the same `formatter.RequiresTerminator` rule `formatter.FormatAST`, `gosqlx.Format`, the CLI, LSP, MCP, WASM and the C binding already apply. A per-statement render of `BEGIN NULL; END;` used to come out as `BEGIN NULL; END`, which Oracle compiles with PLS-00103.
-  - `transform.FormatSQLWithDialect(stmt, keywords.DialectOracle)` follows, since it renders through `FormatStatementChecked`.
-  - `formatter.JoinWithComments` and `formatter.JoinASTWithComments` write no second `;` after a statement that `CommentLayout.Terminated` marks and that already ends with one, so joining such parts never produces `END;;`.
-  - Other statements and dialects are unchanged.

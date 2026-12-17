@@ -413,6 +413,13 @@ func init() {
 	parsehook.ParseForRetarget = func(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
 		return parseWithDialectFor(sqlText{s: sql, isString: true}, dialect, true, true)
 	}
+	parsehook.ParseTokensWithSource = func(tokens []models.TokenWithSpan, sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
+		resolved, err := keywords.ResolveDialect(string(dialect))
+		if err != nil {
+			return ParseWithDialect(sql, dialect)
+		}
+		return parseTokensWithSource(tokens, sqlText{s: sql, isString: true}, resolved, false)
+	}
 }
 
 func parseWithDialect(in sqlText, dialect keywords.SQLDialect, keepExecComments bool) (*ast.AST, error) {
@@ -442,6 +449,13 @@ func parseWithDialectFor(in sqlText, dialect keywords.SQLDialect, keepExecCommen
 		return nil, validateTokenizeError(in, tkz, err, func(p *Parser) { p.ApplyOptions(WithDialect(string(dialect))) })
 	}
 
+	return parseTokensWithSource(tokens, in, dialect, retarget)
+}
+
+// parseTokensWithSource parses tokens, the tokenization of in by a tokenizer
+// set to dialect (already resolved), with the source text in available to the
+// Oracle execute-line check. tokens must stay valid until it returns.
+func parseTokensWithSource(tokens []models.TokenWithSpan, in sqlText, dialect keywords.SQLDialect, retarget bool) (*ast.AST, error) {
 	if len(tokens) == 0 {
 		return nil, in.noStatementsError(tokens)
 	}

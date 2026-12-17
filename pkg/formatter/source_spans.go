@@ -258,7 +258,7 @@ func verbatimLines(stmts []string, items []item, tokens []models.TokenWithSpan, 
 		if si >= len(stmts) {
 			return stmts
 		}
-		if layout.Verbatim[si] {
+		if layout.Verbatim[si] && !sourceOnOneLine(it, tokens) {
 			if text, ok := verbatimLayout(stmts[si], it, tokens, nil, layout.Dialect); ok && text != stmts[si] {
 				if out == nil {
 					out = append([]string(nil), stmts...)
@@ -301,10 +301,30 @@ func layoutVerbatimStatement(tree *ast.AST, items []item, i int, part string, to
 	if _, ok := tree.Statements[i].(*ast.UtilityStatement); !ok {
 		return part
 	}
+	if sourceOnOneLine(items[i], tokens) {
+		return part
+	}
 	if text, ok := verbatimLayout(part, items[i], tokens, nil, dialect); ok {
 		return text
 	}
 	return part
+}
+
+// sourceOnOneLine reports whether each source token of it starts on the line
+// the previous one ends on. Without comments, verbatimLayout then keeps every
+// gap of the rendering, so it returns the rendering itself (or fails, and the
+// caller keeps the rendering): there is no line layout to restore, and the
+// rendering need not be tokenized to find that out.
+func sourceOnOneLine(it item, tokens []models.TokenWithSpan) bool {
+	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
+		return false
+	}
+	for k := it.first + 1; k <= it.last; k++ {
+		if tokens[k].Start.Line != tokens[k-1].End.Line {
+			return false
+		}
+	}
+	return true
 }
 
 // hasUtilityStatement reports whether tree has a statement kept as written.

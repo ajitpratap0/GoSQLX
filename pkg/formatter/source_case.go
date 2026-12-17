@@ -38,11 +38,30 @@ func RestoreSourceCase(out string, src []models.TokenWithSpan, dialect string) s
 		if few.n == 0 || !few.mayDiffer(out) {
 			return out
 		}
+		return few.restore(out, src, dialect)
 	}
 	words := sourceWords(src)
 	if len(words) == 0 || !caseMayDiffer(out, words) {
 		return out
 	}
+	next := make(map[string]int, len(words))
+	return restoreSpellings(out, dialect, func(v string) (string, bool) {
+		key := strings.ToUpper(v)
+		spellings := words[key]
+		n := next[key]
+		if n >= len(spellings) {
+			return "", false
+		}
+		next[key] = n + 1
+		return spellings[n], true
+	})
+}
+
+// restoreSpellings tokenizes out and gives each name occurrence of out the
+// spelling spelling returns for it, in order: the n-th call for a word
+// equal to it ignoring case returns the n-th source spelling of that word,
+// and false once there is none.
+func restoreSpellings(out, dialect string, spelling func(v string) (string, bool)) string {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	tkz.KeepExecutableComments(true)
@@ -53,7 +72,6 @@ func RestoreSourceCase(out string, src []models.TokenWithSpan, dialect string) s
 	if err != nil {
 		return out
 	}
-	next := make(map[string]int, len(words))
 	var b strings.Builder
 	last := 0
 	lineStart, line := 0, 1
@@ -62,15 +80,8 @@ func RestoreSourceCase(out string, src []models.TokenWithSpan, dialect string) s
 			continue
 		}
 		t := toks[i]
-		key := strings.ToUpper(t.Token.Value)
-		spellings := words[key]
-		n := next[key]
-		if n >= len(spellings) {
-			continue
-		}
-		next[key] = n + 1
-		want := spellings[n]
-		if want == t.Token.Value || t.Token.Quote != 0 {
+		want, ok := spelling(t.Token.Value)
+		if !ok || want == t.Token.Value || t.Token.Quote != 0 {
 			continue
 		}
 		for line < t.Start.Line && lineStart < len(out) {
@@ -177,6 +188,44 @@ type fewWords struct {
 	slots [fewSlots]uint8 // index+1 into words; 0 is empty
 }
 
+// wordClasses is what the map of sourceWords holds, built from a fewWords
+// when a word may differ: the spellings grouped by their upper-case form
+// (classes) and, per class, the source order of its occurrences.
+type wordClasses struct {
+	f       fewWords
+	spell   [smallWordSet]string // the words, read before src may change
+	hashes  [smallWordSet]uint32 // foldHash of each word
+	class   [smallWordSet]uint8  // class of each word
+	first   [smallWordSet]uint8  // a word of each class
+	multi   [smallWordSet]bool   // the class has more than one spelling
+	classes int
+
+	// Set by order: occ lists the source occurrences in order and cur is
+	// the next one of each class to hand out (-1 when none is left).
+	occ []occurrence
+	cur [smallWordSet]int32
+}
+
+// occurrence is a source occurrence of a word of a wordClasses: the word
+// and the next occurrence of its class (-1 for none).
+type occurrence struct {
+	word uint8
+	next int32
+}
+
+// restore is RestoreSourceCase once mayDiffer has found a word that may
+// differ: the decisions of the map path, from the set already built.
+func (f *fewWords) restore(out string, src []models.TokenWithSpan, dialect string) string {
+	var wc wordClasses
+	wc.f = *f
+	wc.classify()
+	if !wc.caseMayDiffer(out) {
+		return out
+	}
+	wc.order(src)
+	return restoreSpellings(out, dialect, wc.next)
+}
+
 // word returns the k-th spelling of the set.
 func (f *fewWords) word(k int) string {
 	return f.src[f.words[k]].Token.Value
@@ -223,18 +272,18 @@ func (f *fewWords) collect(src []models.TokenWithSpan) bool {
 // unless it is already present, and reports false when the set is full.
 func (f *fewWords) addHashed(i int, h uint32) bool {
 	v := f.src[i].Token.Value
-	for h &= fewSlots - 1; ; h = (h + 1) & (fewSlots - 1) {
-		k := f.slots[h]
-		if k == 0 {
+	for s := h & (fewSlots - 1); ; s = (s + 1) & (fewSlots - 1) {
+		k := int(f.slots[s]) - 1
+		if k < 0 {
 			if f.n == smallWordSet {
 				return false
 			}
 			f.words[f.n] = uint16(i)
 			f.n++
-			f.slots[h] = uint8(f.n)
+			f.slots[s] = uint8(f.n)
 			return true
 		}
-		if f.word(int(k)-1) == v {
+		if f.word(k) == v {
 			return true
 		}
 	}
@@ -252,28 +301,167 @@ func (f *fewWords) mayDiffer(out string) bool {
 		}
 		// Hash the word as collect does while finding its end.
 		start := i
-		h := uint32(fnvOffset)
-		ascii := true
+		h, prime := uint32(fnvOffset), uint32(fnvPrime)
+		var high byte // OR of the bytes: >= utf8.RuneSelf when not ASCII
 		for ; i < len(out); i++ {
 			c := wordFold[out[i]]
 			if c == 0 {
 				break
 			}
-			ascii = ascii && c < utf8.RuneSelf
-			h = (h ^ uint32(c)) * fnvPrime
+			high |= c
+			h = (h ^ uint32(c)) * prime
 		}
-		if !ascii {
+		if high >= utf8.RuneSelf {
 			return true
 		}
 		w := out[start:i]
 		for h &= fewSlots - 1; f.slots[h] != 0; h = (h + 1) & (fewSlots - 1) {
-			s := f.word(int(f.slots[h]) - 1)
-			if len(s) == len(w) && s != w && strings.EqualFold(s, w) {
+			if v := f.word(int(f.slots[h]) - 1); len(v) == len(w) && v != w && strings.EqualFold(v, w) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// foldHash is the hash collect gives an ASCII word: FNV-1a of its ASCII
+// upper-case form.
+func foldHash(v string) uint32 {
+	h := uint32(fnvOffset)
+	for j := 0; j < len(v); j++ {
+		c := v[j]
+		if 'a' <= c && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		h = (h ^ uint32(c)) * fnvPrime
+	}
+	return h
+}
+
+// classify copies the spellings out of src and groups them by upper-case
+// form: spellings equal ignoring ASCII case share a class (they share a
+// hash too, which is checked first).
+func (wc *wordClasses) classify() {
+	f := &wc.f
+	for k := 0; k < f.n; k++ {
+		wc.spell[k] = f.word(k)
+		wc.hashes[k] = foldHash(wc.spell[k])
+		c := wc.classes
+		for j := 0; j < k; j++ {
+			if wc.hashes[j] == wc.hashes[k] && strings.EqualFold(wc.spell[j], wc.spell[k]) {
+				c = int(wc.class[j])
+				break
+			}
+		}
+		if c == wc.classes {
+			wc.first[c] = uint8(k)
+			wc.classes++
+		} else {
+			wc.multi[c] = true
+		}
+		wc.class[k] = uint8(c)
+	}
+}
+
+// classOf returns the class whose upper-case form is strings.ToUpper(v), or
+// -1. The classes are ASCII, so a word that is not ASCII matches one only
+// through its Unicode upper-case form (as "ſ" upper-cases to "S").
+func (wc *wordClasses) classOf(v string) int {
+	if !isASCII(v) {
+		v = strings.ToUpper(v)
+		if !isASCII(v) {
+			return -1
+		}
+	}
+	f := &wc.f
+	h := foldHash(v)
+	for s := h & (fewSlots - 1); f.slots[s] != 0; s = (s + 1) & (fewSlots - 1) {
+		k := int(f.slots[s]) - 1
+		if wc.hashes[k] == h && len(wc.spell[k]) == len(v) && strings.EqualFold(wc.spell[k], v) {
+			return int(wc.class[k])
+		}
+	}
+	return -1
+}
+
+// caseMayDiffer is the package caseMayDiffer for the classes: whether a word
+// of out has a class with a spelling other than the word itself.
+func (wc *wordClasses) caseMayDiffer(out string) bool {
+	for i := 0; i < len(out); {
+		if !wordByte(out[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(out) && wordByte(out[j]) {
+			j++
+		}
+		w := out[i:j]
+		i = j
+		if c := wc.classOf(w); c >= 0 && (wc.multi[c] || wc.spell[wc.first[c]] != w) {
+			return true
+		}
+	}
+	return false
+}
+
+// order records the source occurrences of each class in order, as the
+// spelling lists of sourceWords do.
+func (wc *wordClasses) order(src []models.TokenWithSpan) {
+	var tail [smallWordSet]int32
+	for c := 0; c < wc.classes; c++ {
+		wc.cur[c], tail[c] = -1, -1
+	}
+	for i := range src {
+		if !nameOccurrence(src, i) {
+			continue
+		}
+		k := wc.find(src[i].Token.Value)
+		if k < 0 {
+			continue
+		}
+		if wc.occ == nil {
+			wc.occ = make([]occurrence, 0, len(src)-i)
+		}
+		j := int32(len(wc.occ))
+		wc.occ = append(wc.occ, occurrence{word: uint8(k), next: -1})
+		c := wc.class[k]
+		if tail[c] < 0 {
+			wc.cur[c] = j
+		} else {
+			wc.occ[tail[c]].next = j
+		}
+		tail[c] = j
+	}
+}
+
+// find returns the index of spelling v, or -1.
+func (wc *wordClasses) find(v string) int {
+	f := &wc.f
+	h := foldHash(v)
+	for s := h & (fewSlots - 1); f.slots[s] != 0; s = (s + 1) & (fewSlots - 1) {
+		k := int(f.slots[s]) - 1
+		if wc.hashes[k] == h && wc.spell[k] == v {
+			return k
+		}
+	}
+	return -1
+}
+
+// next returns the source spelling for the next occurrence of v in the
+// output: the next source occurrence of its class, or false when the
+// class has none left or v has no class.
+func (wc *wordClasses) next(v string) (string, bool) {
+	c := wc.classOf(v)
+	if c < 0 {
+		return "", false
+	}
+	j := wc.cur[c]
+	if j < 0 {
+		return "", false
+	}
+	wc.cur[c] = wc.occ[j].next
+	return wc.spell[wc.occ[j].word], true
 }
 
 const (

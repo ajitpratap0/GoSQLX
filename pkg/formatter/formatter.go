@@ -95,6 +95,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/execmask"
+	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -163,15 +164,19 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 	// Capture comments from tokenizer before parsing
 	comments := tkz.Comments
 
-	p := parser.GetParser()
-	defer parser.PutParser(p)
-	if useDialect {
-		p.ApplyOptions(parser.WithDialect(string(dialect)))
-	}
 	var parsedAST *ast.AST
 	if useDialect && dialect == keywords.DialectOracle {
-		parsedAST, err = parser.ParseWithDialect(sql, dialect)
+		// The Oracle execute-line check needs the source text. Executable
+		// comments are MySQL/MariaDB only, so tokens are what
+		// ParseWithDialect would produce: parse them rather than tokenize
+		// again.
+		parsedAST, err = parsehook.ParseTokensWithSource(tokens, sql, dialect)
 	} else {
+		p := parser.GetParser()
+		defer parser.PutParser(p)
+		if useDialect {
+			p.ApplyOptions(parser.WithDialect(string(dialect)))
+		}
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {

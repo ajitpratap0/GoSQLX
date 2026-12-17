@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/execmask"
+	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -707,17 +708,19 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	}
 	comments := tkz.Comments
 
-	p := parser.GetParser()
-	defer parser.PutParser(p)
-	if dialect != "" {
-		p.ApplyOptions(parser.WithDialect(string(dialect)))
-	}
 	var parsedAST *ast.AST
 	if dialect == keywords.DialectOracle {
 		// Only the source-aware parser can distinguish an execute line from
-		// a slash whose line also contains a SQL comment.
-		parsedAST, err = parser.ParseWithDialect(sql, dialect)
+		// a slash whose line also contains a SQL comment. Executable comments
+		// are MySQL/MariaDB only, so tokens are what ParseWithDialect would
+		// produce: parse them with the source rather than tokenize again.
+		parsedAST, err = parsehook.ParseTokensWithSource(tokens, sql, dialect)
 	} else {
+		p := parser.GetParser()
+		defer parser.PutParser(p)
+		if dialect != "" {
+			p.ApplyOptions(parser.WithDialect(string(dialect)))
+		}
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {

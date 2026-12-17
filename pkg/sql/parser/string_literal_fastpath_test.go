@@ -32,6 +32,9 @@ func TestStringLiteralOperandShapes(t *testing.T) {
 		{"postgresql", `SELECT E'a\nb', U&'d\0061t'`, `[*ast.LiteralValue E'a\nb'][*ast.UnicodeEscapeExpression U&'d\0061t']`},
 		{"postgresql", "SELECT $$abc$$", "[*ast.LiteralValue 'abc']"},
 		{"clickhouse", "SELECT 'a' || 'b'", "[*ast.BinaryExpression 'a' || 'b']"},
+		{"postgresql", "SELECT '1'::int, 'a' COLLATE \"C\"", "[*ast.CastExpression '1'::int][*ast.CollateExpression 'a' COLLATE \"C\"]"},
+		{"postgresql", "SELECT DATE '2024-01-01', INTERVAL '1 day'", "[*ast.TypedLiteral DATE '2024-01-01'][*ast.IntervalExpression INTERVAL '1 day']"},
+		{"mysql", "SELECT 'x' = 'y', 'a' LIKE 'b%'", "[*ast.BinaryExpression 'x' = 'y'][*ast.BinaryExpression 'a' LIKE 'b%']"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.dialect+"/"+tc.sql, func(t *testing.T) {

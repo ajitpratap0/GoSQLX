@@ -58,6 +58,8 @@ func TestMissingWhereFastPathMatchesWalk(t *testing.T) {
 		"SELECT a FROM t UNION SELECT b FROM u",
 		"SELECT a FROM t WHERE a IN (SELECT b FROM u)",
 		"SELECT a, (SELECT max(b) FROM u) FROM t",
+		"SELECT a FROM t; SELECT b, (SELECT max(c) FROM u) FROM v",
+		"SELECT a FROM t; SELECT * FROM (SELECT * FROM u) x; SELECT d FROM w",
 		"SELECT a FROM t WHERE EXISTS (SELECT 1 FROM u)",
 		"INSERT INTO t SELECT a FROM u",
 		"INSERT INTO t SELECT a FROM u; SELECT a FROM t",

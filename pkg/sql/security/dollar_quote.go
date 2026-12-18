@@ -16,6 +16,12 @@ package security
 
 import "strings"
 
+// dollarLane is one dialect interpretation simulated by stripDollarQuotedStrings.
+type dollarLane struct {
+	lex                             sqlLexState
+	escapes, nested, hash, brackets bool
+}
+
 // stripDollarQuotedStrings blanks (replaces with spaces, keeping line breaks and
 // length) the bodies of PostgreSQL ($$ and $tag$) and
 // Snowflake ($$) quotes outside strings, identifiers and comments. Ambiguous
@@ -23,22 +29,42 @@ import "strings"
 // interpretation before text
 // is hidden. ScanSQL has no dialect: MySQL can use $x$ as an identifier, so a
 // MySQL-only payload of that shape is still stripped.
+//
+// The interpretations are the cross product of escapes, nesting, bracket
+// identifiers, hash comments and PostgreSQL E-string-only escapes. Only the
+// distinct ones are simulated (see lexModes): a dimension the input cannot
+// trigger leaves every state equal to the state without it, so the AND over
+// code() is the same as over the full product.
 func stripDollarQuotedStrings(sql string) string {
-	if strings.IndexByte(sql, '$') < 0 || !hasDollarOpener(sql) {
+	last := lastDollarOpener(sql)
+	if last < 0 {
 		return sql
 	}
-	// Cross product of escapes, nesting, bracket identifiers, hash comments and
-	// PostgreSQL E-string-only escapes.
-	var states [32]sqlLexState
-	resetDollarStates(&states)
+	var lanes [32]dollarLane
+	n := 0
+	for mode := range lexModes(lexDimensions(sql, dimEscapes|dimBrackets|dimHash|dimEOnly|dimNested)) {
+		lanes[n] = dollarLane{
+			lex:      sqlLexState{eOnly: mode&dimEOnly != 0},
+			escapes:  mode&dimEscapes != 0,
+			nested:   mode&dimNested != 0,
+			hash:     mode&dimHash != 0,
+			brackets: mode&dimBrackets != 0,
+		}
+		n++
+	}
+	active := lanes[:n]
 	var out strings.Builder
 	start := 0
-	for i := 0; i < len(sql); i++ {
-		code := true
-		for j := range states {
-			code = code && states[j].code()
+	// pending is set while some lane still has to consume the second byte of a
+	// pair (skip); otherwise a byte outside lexSensitive changes no lane.
+	pending := false
+	// No byte after the last possible opener can start a strip.
+	for i := 0; i <= last; i++ {
+		c := sql[i]
+		if !pending && !lexSensitive[c] {
+			continue
 		}
-		if code && sql[i] == '$' && (i == 0 || !identifierByte(sql[i-1])) {
+		if c == '$' && (i == 0 || !identifierByte(sql[i-1])) && allCode(active) {
 			if end := dollarTagEnd(sql, i); end != 0 {
 				tag := sql[i:end]
 				closeAt := strings.Index(sql[end:], tag)
@@ -53,12 +79,18 @@ func stripDollarQuotedStrings(sql string) string {
 				out.WriteString(tag)
 				i = end + closeAt + len(tag) - 1
 				start = i + 1
-				resetDollarStates(&states)
+				for j := range active {
+					active[j].lex = sqlLexState{eOnly: active[j].lex.eOnly}
+				}
+				pending = false
 				continue
 			}
 		}
-		for j := range states {
-			states[j].step(sql, i, j&1 != 0, j&2 != 0, j&8 != 0, j&4 != 0)
+		pending = false
+		for j := range active {
+			l := &active[j]
+			l.lex.step(sql, i, l.escapes, l.nested, l.hash, l.brackets)
+			pending = pending || l.lex.skip
 		}
 	}
 	if start == 0 {
@@ -68,25 +100,30 @@ func stripDollarQuotedStrings(sql string) string {
 	return out.String()
 }
 
-func resetDollarStates(states *[32]sqlLexState) {
-	for j := range states {
-		states[j] = sqlLexState{eOnly: j&16 != 0}
+func allCode(lanes []dollarLane) bool {
+	for j := range lanes {
+		if !lanes[j].lex.code() {
+			return false
+		}
 	}
+	return true
 }
 
-// hasDollarOpener reports whether any '$' could open a dollar quote (the same
-// opener condition the lexer loop below uses); when none can, the 32-state
-// lexer can never strip anything, so it is skipped.
-func hasDollarOpener(sql string) bool {
+// lastDollarOpener returns the offset of the last '$' that could open a dollar
+// quote (the opener condition stripDollarQuotedStrings uses), or -1. With none,
+// the lexer can never strip anything and is skipped. It walks forward with
+// IndexByte, which is vectorized; LastIndexByte is a byte loop.
+func lastDollarOpener(sql string) int {
+	last := -1
 	for i := strings.IndexByte(sql, '$'); i >= 0; {
 		if (i == 0 || !identifierByte(sql[i-1])) && dollarTagEnd(sql, i) != 0 {
-			return true
+			last = i
 		}
 		j := strings.IndexByte(sql[i+1:], '$')
 		if j < 0 {
-			return false
+			break
 		}
 		i += 1 + j
 	}
-	return false
+	return last
 }

@@ -30,14 +30,6 @@ func lineRange(sql string, first, last int) []string {
 	return appendLines(make([]string, 0, capHint), sql, first, last)
 }
 
-// caretPad returns the whitespace between the gutter and the caret line (see
-// writeCaretPad for the rules).
-func caretPad(line string, col, off int, display string, start, prefixLen int, verbatim bool) string {
-	var sb strings.Builder
-	writeCaretPad(&sb, line, col, off, len(display), start, prefixLen, verbatim)
-	return sb.String()
-}
-
 // mirrorWhitespace returns a string as long as s with each tab kept and every
 // other byte replaced by a space.
 func mirrorWhitespace(s string) string {

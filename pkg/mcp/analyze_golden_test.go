@@ -163,7 +163,7 @@ func TestAnalyzeSQLGolden(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.FromSlash(analyzeGoldenFile), append(b, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(filepath.FromSlash(analyzeGoldenFile), append(b, '\n'), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("wrote %d cases", len(got))

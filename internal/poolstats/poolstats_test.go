@@ -15,9 +15,9 @@
 package poolstats
 
 import (
+	"reflect"
 	"sync"
 	"testing"
-	"unsafe"
 
 	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
 	"github.com/ajitpratap0/GoSQLX/internal/metricsgate"
@@ -29,16 +29,18 @@ import (
 // places it.
 func TestCounterPaddedToCacheLine(t *testing.T) {
 	const line = alignedpool.LineSize
-	var c Counter
-	gets, puts := unsafe.Offsetof(c.gets), unsafe.Offsetof(c.puts)
-	size := unsafe.Sizeof(c)
+	ct := reflect.TypeFor[Counter]()
+	getsField, _ := ct.FieldByName("gets")
+	putsField, _ := ct.FieldByName("puts")
+	gets, puts := getsField.Offset, putsField.Offset
+	size := ct.Size()
 	if gets < line {
 		t.Errorf("gets offset = %d, want at least %d bytes of leading padding", gets, line)
 	}
 	if puts-gets < line {
 		t.Errorf("puts - gets = %d bytes, want at least %d (separate lines)", puts-gets, line)
 	}
-	if trailing := size - puts - unsafe.Sizeof(c.puts); trailing < line-8 {
+	if trailing := size - puts - putsField.Type.Size(); trailing < line-8 {
 		t.Errorf("trailing padding = %d, want at least %d", trailing, line-8)
 	}
 }

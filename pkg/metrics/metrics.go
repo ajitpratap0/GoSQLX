@@ -222,7 +222,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unsafe"
 
 	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
 	"github.com/ajitpratap0/GoSQLX/internal/metricsgate"
@@ -368,22 +367,15 @@ func (c *errorCodeCounters) reset() {
 const lineSize = alignedpool.LineSize
 
 // opStripeBits sets the number of opStripes (1<<opStripeBits). Sixty-four
-// stripes keep concurrently running goroutines on distinct lines with high
-// probability at the core counts GoSQLX targets, for 8 KiB of counters.
+// stripes give each P its own line up to 64 Ps, for 8 KiB of counters.
 const (
 	opStripeBits = 6
 	opStripes    = 1 << opStripeBits
 )
 
-// stackRegionShift is log2 of the smallest goroutine stack (8 KiB): distinct
-// live stacks never share a region, so concurrently running goroutines hash
-// independently. With opStripes buckets two of them can still collide; that
-// only means they share a line, as every goroutine did before striping.
-const stackRegionShift = 13
-
 // opStripe holds one stripe of the counters that every tokenize, parse and
-// tokenizer-pool operation updates. Each operation adds to the stripe of the
-// calling goroutine (see opCounters.stripe), so concurrent goroutines update
+// tokenizer-pool operation updates. Each operation leases a stripe for the
+// duration of its updates (see leaseStripe), so concurrent goroutines update
 // different cache lines instead of all contending for one shared line. Readers
 // sum the stripes (and take the latest timestamp), so every total is exact.
 //
@@ -394,19 +386,21 @@ type opStripe struct {
 	tokenizeDuration   atomic.Int64 // tokenization time in nanoseconds
 	totalQueryBytes    atomic.Int64 // bytes of SQL tokenized
 	lastTokenizeTime   atomic.Int64 // latest tokenization timestamp (Unix ns)
+	lastTokenizeMono   atomic.Int64 // its monotonic reading, which orders timestamps across stripes
 	parseOperations    atomic.Int64 // parse operations
 	parseDuration      atomic.Int64 // parse time in nanoseconds
 	statementsCreated  atomic.Int64 // statements parsed
 	lastParseTime      atomic.Int64 // latest parse timestamp (Unix ns)
+	lastParseMono      atomic.Int64 // its monotonic reading, which orders timestamps across stripes
 	poolGets           atomic.Int64 // tokenizer pool retrievals
 	poolPuts           atomic.Int64 // tokenizer pool returns
-	_                  [lineSize - 10*8]byte
+	_                  [lineSize - 12*8]byte
 }
 
-// opTotals is the sum of all stripes (the maximum for the timestamps). The
-// maximum equals the last stored timestamp unless the wall clock stepped
-// backwards (for example an NTP correction): then a timestamp from before the
-// step stays the reported latest until it is overtaken or Reset is called.
+// opTotals is the sum of all stripes. For the timestamps it is the wall-clock
+// value of the most recently recorded operation, ordered by the monotonic
+// clock, so a wall-clock step backwards (for example an NTP correction) does not
+// leave an earlier operation reported as the latest.
 type opTotals struct {
 	tokenizeOperations, tokenizeDuration, totalQueryBytes, lastTokenizeTime int64
 	parseOperations, parseDuration, statementsCreated, lastParseTime        int64
@@ -416,32 +410,65 @@ type opTotals struct {
 // opCounters is the striped set of per-operation counters.
 type opCounters [opStripes]opStripe
 
-// stripe returns the calling goroutine's stripe. It hashes the address of a
-// local variable, which lies on the goroutine's own stack: goroutines running
-// at the same time get independent stripes, and one goroutine keeps returning
-// to the same stripe, whose line then stays in its core's cache. The address
-// is only hashed, never dereferenced or kept, so a stack move merely selects
-// another stripe; which stripe an add lands in never changes a total.
-func (c *opCounters) stripe() *opStripe {
-	var anchor byte
-	region := uint64(uintptr(unsafe.Pointer(&anchor))) >> stackRegionShift
-	return &c[(region*0x9E3779B97F4A7C15)>>(64-opStripeBits)]
+// clockEpoch anchors the monotonic readings that order operation timestamps.
+var clockEpoch = time.Now()
+
+// stripeLeases hands stripes of globalMetrics.ops to goroutines. A sync.Pool
+// keeps a per-P cache, so a goroutine running on a given P keeps getting the
+// stripe that P last used, whose line stays in that core's cache, while
+// goroutines on different Ps lease different stripes. New assigns stripes
+// round-robin. Which stripe an operation lands in never changes a total, so a
+// pool flush by the garbage collector, or two goroutines sharing a stripe once
+// there are more Ps than stripes, only affects contention.
+var (
+	stripeLeases sync.Pool
+	stripeNext   atomic.Uint64
+)
+
+func init() {
+	stripeLeases.New = func() any {
+		return &globalMetrics.ops[stripeNext.Add(1)%opStripes]
+	}
+}
+
+// leaseStripe returns a stripe for the caller's updates. Pair it with
+// releaseStripe once the updates are done.
+func leaseStripe() *opStripe {
+	s, _ := stripeLeases.Get().(*opStripe)
+	return s
+}
+
+// releaseStripe returns a leased stripe for reuse.
+func releaseStripe(s *opStripe) {
+	stripeLeases.Put(s)
+}
+
+// stamp returns the current wall-clock time in Unix nanoseconds and its
+// monotonic reading (always positive, so zero means "never recorded").
+func stamp() (wall, mono int64) {
+	now := time.Now()
+	return now.UnixNano(), int64(now.Sub(clockEpoch)) + 1
 }
 
 // load sums the stripes. Like the single counters it replaces, it reads each
 // value atomically but not the whole set as one snapshot.
 func (c *opCounters) load() opTotals {
 	var t opTotals
+	var tokenizeMono, parseMono int64
 	for i := range c {
 		s := &c[i]
 		t.tokenizeOperations += s.tokenizeOperations.Load()
 		t.tokenizeDuration += s.tokenizeDuration.Load()
 		t.totalQueryBytes += s.totalQueryBytes.Load()
-		t.lastTokenizeTime = max(t.lastTokenizeTime, s.lastTokenizeTime.Load())
+		if m := s.lastTokenizeMono.Load(); m > tokenizeMono {
+			tokenizeMono, t.lastTokenizeTime = m, s.lastTokenizeTime.Load()
+		}
 		t.parseOperations += s.parseOperations.Load()
 		t.parseDuration += s.parseDuration.Load()
 		t.statementsCreated += s.statementsCreated.Load()
-		t.lastParseTime = max(t.lastParseTime, s.lastParseTime.Load())
+		if m := s.lastParseMono.Load(); m > parseMono {
+			parseMono, t.lastParseTime = m, s.lastParseTime.Load()
+		}
 		t.poolGets += s.poolGets.Load()
 		t.poolPuts += s.poolPuts.Load()
 	}
@@ -456,10 +483,12 @@ func (c *opCounters) reset() {
 		s.tokenizeDuration.Store(0)
 		s.totalQueryBytes.Store(0)
 		s.lastTokenizeTime.Store(0)
+		s.lastTokenizeMono.Store(0)
 		s.parseOperations.Store(0)
 		s.parseDuration.Store(0)
 		s.statementsCreated.Store(0)
 		s.lastParseTime.Store(0)
+		s.lastParseMono.Store(0)
 		s.poolGets.Store(0)
 		s.poolPuts.Store(0)
 	}
@@ -596,11 +625,14 @@ func RecordTokenization(duration time.Duration, querySize int, err error) {
 	}
 
 	// Record operation and query size in the caller's stripe
-	st := globalMetrics.ops.stripe()
+	st := leaseStripe()
 	st.tokenizeOperations.Add(1)
 	st.tokenizeDuration.Add(int64(duration))
-	st.lastTokenizeTime.Store(time.Now().UnixNano())
+	wall, mono := stamp()
+	st.lastTokenizeTime.Store(wall)
+	st.lastTokenizeMono.Store(mono)
 	st.totalQueryBytes.Add(int64(querySize))
+	releaseStripe(st)
 
 	// Update min/max query sizes. Each update is a compare-and-swap loop, so
 	// a new extreme recorded by a concurrent goroutine is never overwritten by
@@ -644,7 +676,9 @@ func RecordPoolGet(fromPool bool) {
 		return
 	}
 
-	globalMetrics.ops.stripe().poolGets.Add(1)
+	st := leaseStripe()
+	st.poolGets.Add(1)
+	releaseStripe(st)
 	if !fromPool {
 		globalMetrics.poolMisses.Add(1)
 	}
@@ -666,7 +700,9 @@ func RecordPoolPut() {
 		return
 	}
 
-	globalMetrics.ops.stripe().poolPuts.Add(1)
+	st := leaseStripe()
+	st.poolPuts.Add(1)
+	releaseStripe(st)
 }
 
 // RecordParse records a parse operation with duration, statement count, and error.
@@ -692,11 +728,14 @@ func RecordParse(duration time.Duration, statementCount int, err error) {
 	}
 
 	// Record operation in the caller's stripe
-	st := globalMetrics.ops.stripe()
+	st := leaseStripe()
 	st.parseOperations.Add(1)
 	st.parseDuration.Add(int64(duration))
-	st.lastParseTime.Store(time.Now().UnixNano())
+	wall, mono := stamp()
+	st.lastParseTime.Store(wall)
+	st.lastParseMono.Store(mono)
 	st.statementsCreated.Add(int64(statementCount))
+	releaseStripe(st)
 
 	// Record errors — bucket by structured ErrorCode to bound memory.
 	// See RecordTokenization for the DoS rationale.

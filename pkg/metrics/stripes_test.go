@@ -16,62 +16,111 @@ package metrics
 
 import (
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
-	"unsafe"
 )
 
 // TestOpStripeLayout guards the layout the striping relies on: one stripe per
 // cache line, the stripe array starting on a line boundary, and the read-mostly
-// fields of Metrics kept off the lines of the rarely written counters.
+// fields of Metrics kept off the lines of the rarely written counters. It uses
+// reflect, which reports sizes and offsets without the unsafe package.
 func TestOpStripeLayout(t *testing.T) {
-	if got := unsafe.Sizeof(opStripe{}); got != lineSize {
-		t.Fatalf("opStripe size = %d, want %d (one line)", got, lineSize)
+	const line = uintptr(lineSize)
+	if got := reflect.TypeFor[opStripe]().Size(); got != line {
+		t.Fatalf("opStripe size = %d, want %d (one line)", got, line)
 	}
-	if addr := uintptr(unsafe.Pointer(globalMetrics.ops)); addr%lineSize != 0 {
-		t.Fatalf("stripe array at %#x is not %d-byte aligned", addr, lineSize)
+	if addr := reflect.ValueOf(globalMetrics.ops).Pointer(); addr%line != 0 {
+		t.Fatalf("stripe array at %#x is not %d-byte aligned", addr, line)
 	}
-	var m Metrics
-	if off := unsafe.Offsetof(m.ops); off < lineSize {
-		t.Errorf("ops offset = %d, want at least %d bytes of leading padding", off, lineSize)
+	mt := reflect.TypeFor[Metrics]()
+	offset := func(name string) uintptr {
+		f, ok := mt.FieldByName(name)
+		if !ok {
+			t.Fatalf("Metrics has no field %q", name)
+		}
+		return f.Offset
 	}
-	hotEnd := unsafe.Offsetof(m.maxQuerySize) + 8
-	if gap := unsafe.Offsetof(m.tokenizeErrors) - hotEnd; gap < lineSize-8 {
-		t.Errorf("hot group to cold group gap = %d, want at least %d", gap, lineSize-8)
+	if off := offset("ops"); off < line {
+		t.Errorf("ops offset = %d, want at least %d bytes of leading padding", off, line)
 	}
-	if trailing := unsafe.Sizeof(m) - (unsafe.Offsetof(m.startTime) + unsafe.Sizeof(m.startTime)); trailing < lineSize {
-		t.Errorf("trailing padding = %d, want at least %d", trailing, lineSize)
+	hotEnd := offset("maxQuerySize") + 8
+	if gap := offset("tokenizeErrors") - hotEnd; gap < line-8 {
+		t.Errorf("hot group to cold group gap = %d, want at least %d", gap, line-8)
+	}
+	st, _ := mt.FieldByName("startTime")
+	if trailing := mt.Size() - (st.Offset + st.Type.Size()); trailing < line {
+		t.Errorf("trailing padding = %d, want at least %d", trailing, line)
 	}
 }
 
-// TestStripeStableAndInRange checks that a goroutine keeps returning to the
-// same stripe from the same frame and that every stripe is inside the array.
-// The stability check assumes the stack does not move during the short loop
-// (a GC stack shrink could move it; that would only change the stripe, never a
-// total), so the loop is kept short and allocation-free.
-func TestStripeStableAndInRange(t *testing.T) {
+// TestLeaseStripeInRange checks that leased stripes always belong to the
+// global stripe array, however many goroutines lease at once.
+func TestLeaseStripeInRange(t *testing.T) {
 	c := globalMetrics.ops
-	var first *opStripe
-	for i := range 16 {
-		got := c.stripe()
-		if i == 0 {
-			first = got
-		} else if got != first {
-			t.Fatal("stripe changed between calls from the same frame")
-		}
-	}
+	base := reflect.ValueOf(c).Pointer()
 	var wg sync.WaitGroup
 	for range 32 {
 		wg.Go(func() {
-			s := uintptr(unsafe.Pointer(c.stripe()))
-			base := uintptr(unsafe.Pointer(&c[0]))
-			if s < base || s >= base+uintptr(opStripes)*lineSize || (s-base)%lineSize != 0 {
+			st := leaseStripe()
+			defer releaseStripe(st)
+			s := reflect.ValueOf(st).Pointer()
+			if s < base || s >= base+uintptr(opStripes)*uintptr(lineSize) || (s-base)%uintptr(lineSize) != 0 {
 				t.Errorf("stripe %#x outside the array at %#x", s, base)
 			}
 		})
 	}
 	wg.Wait()
+}
+
+// TestLeaseStripeSpreadsConcurrentHolders holds many leases at once, as
+// goroutines running in parallel do, and requires that they get distinct
+// stripes (the pool's New assigns them round-robin), so concurrent goroutines
+// do not pile onto one line.
+func TestLeaseStripeSpreadsConcurrentHolders(t *testing.T) {
+	const holders = opStripes
+	leased := make([]*opStripe, holders)
+	seen := make(map[*opStripe]bool, holders)
+	for i := range leased {
+		leased[i] = leaseStripe()
+		seen[leased[i]] = true
+	}
+	for _, st := range leased {
+		releaseStripe(st)
+	}
+	// Held simultaneously, no lease can come from another holder's slot, so
+	// each is either freshly assigned (distinct) or a stripe cached by an
+	// earlier test; allow for the latter but require real spread.
+	if len(seen) < holders/2 {
+		t.Errorf("%d simultaneous leases landed on only %d stripes", holders, len(seen))
+	}
+}
+
+// TestLastOperationTimeFollowsMonotonicOrder simulates a wall-clock step
+// backwards: the stripe holding the later operation (greater monotonic reading)
+// has the earlier wall time. The reported latest operation must be that later
+// one, not the numerically greatest wall-clock value.
+func TestLastOperationTimeFollowsMonotonicOrder(t *testing.T) {
+	var c opCounters
+	const stale, stepped = int64(2_000_000_000), int64(1_000_000_000)
+	c[3].lastTokenizeTime.Store(stale)
+	c[3].lastTokenizeMono.Store(10)
+	c[40].lastTokenizeTime.Store(stepped) // later operation, clock stepped back
+	c[40].lastTokenizeMono.Store(20)
+	c[7].lastParseTime.Store(stale)
+	c[7].lastParseMono.Store(5)
+	c[9].lastParseTime.Store(stepped)
+	c[9].lastParseMono.Store(6)
+
+	got := c.load()
+	if got.lastTokenizeTime != stepped || got.lastParseTime != stepped {
+		t.Errorf("latest = tokenize %d, parse %d, want both %d", got.lastTokenizeTime, got.lastParseTime, stepped)
+	}
+	c.reset()
+	if got := c.load(); got.lastTokenizeTime != 0 || got.lastParseTime != 0 {
+		t.Errorf("after reset latest = %+v, want zero", got)
+	}
 }
 
 // TestStripedRecordExactTotals records from many goroutines with distinct
@@ -119,9 +168,7 @@ func TestStripedRecordExactTotals(t *testing.T) {
 	s := GetStats()
 	check := func(name string, got, want int64) {
 		t.Helper()
-		if got != want {
-			t.Errorf("%s = %d, want %d", name, got, want)
-		}
+		CheckInt64(t, name, got, want)
 	}
 	check("TokenizeOperations", s.TokenizeOperations, ops)
 	check("TokenizeErrors", s.TokenizeErrors, ops/10)
@@ -142,11 +189,7 @@ func TestStripedRecordExactTotals(t *testing.T) {
 	if s.ErrorsByType[string(errorBucketUnknown)] != ops/10 || s.ErrorsByType["parse:"+string(errorBucketUnknown)] != ops/10 {
 		t.Errorf("ErrorsByType = %v, want %d in each unknown bucket", s.ErrorsByType, ops/10)
 	}
-	// The wall clock has no monotonic reading to compare with, so allow for
-	// its resolution at the edges.
-	if last := s.LastOperationTime; last.Before(before.Add(-time.Millisecond)) || last.After(after.Add(time.Millisecond)) {
-		t.Errorf("LastOperationTime = %v, want within [%v, %v]", last, before, after)
-	}
+	CheckLastOperation(t, s.LastOperationTime, before, after)
 
 	Reset()
 	s = GetStats()

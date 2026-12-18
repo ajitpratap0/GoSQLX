@@ -94,9 +94,7 @@ func TestSnapshotParity_ConcurrentParses(t *testing.T) {
 	s := metrics.GetStats()
 	check := func(name string, got, want int64) {
 		t.Helper()
-		if got != want {
-			t.Errorf("%s = %d, want %d", name, got, want)
-		}
+		metrics.CheckInt64(t, name, got, want)
 	}
 	check("TokenizeOperations", s.TokenizeOperations, ops)
 	check("TokenizeErrors", s.TokenizeErrors, tokenErrs)
@@ -117,9 +115,7 @@ func TestSnapshotParity_ConcurrentParses(t *testing.T) {
 	if s.AverageTokenizeDuration <= 0 {
 		t.Errorf("AverageTokenizeDuration = %v, want > 0", s.AverageTokenizeDuration)
 	}
-	if last := s.LastOperationTime; last.Before(before.Add(-time.Millisecond)) || last.After(after.Add(time.Millisecond)) {
-		t.Errorf("LastOperationTime = %v, want within [%v, %v]", last, before, after)
-	}
+	metrics.CheckLastOperation(t, s.LastOperationTime, before, after)
 
 	ps := metrics.GetPoolStats()
 	want := map[string]metrics.PoolStat{

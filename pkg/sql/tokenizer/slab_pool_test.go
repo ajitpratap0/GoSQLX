@@ -39,33 +39,37 @@ func largeScript(n int) string {
 // them is empty and zero up to its capacity.
 func drainSharedSlabs(t *testing.T) (toks, words int) {
 	t.Helper()
-	for {
-		p, ok := sharedTokBufs.Get().(*[]models.TokenWithSpan)
-		if !ok {
-			break
-		}
-		toks++
-		if len(*p) != 0 {
-			t.Fatalf("shared token slab has length %d, want 0", len(*p))
-		}
-		for i, tk := range (*p)[:cap(*p)] {
-			if tk != (models.TokenWithSpan{}) {
-				t.Fatalf("shared token slab[%d] = %v, want zero", i, tk)
+	for cl := range sharedClasses {
+		for {
+			p, ok := sharedTokBufs[cl].Get().(*[]models.TokenWithSpan)
+			if !ok {
+				break
+			}
+			toks++
+			if len(*p) != 0 {
+				t.Fatalf("shared token slab has length %d, want 0", len(*p))
+			}
+			for i, tk := range (*p)[:cap(*p)] {
+				if tk != (models.TokenWithSpan{}) {
+					t.Fatalf("shared token slab[%d] = %v, want zero", i, tk)
+				}
 			}
 		}
 	}
-	for {
-		p, ok := sharedWordSlabs.Get().(*[]models.Word)
-		if !ok {
-			break
-		}
-		words++
-		if len(*p) != 0 {
-			t.Fatalf("shared Word slab has length %d, want 0", len(*p))
-		}
-		for i, w := range (*p)[:cap(*p)] {
-			if w != (models.Word{}) {
-				t.Fatalf("shared Word slab[%d] = %v, want zero", i, w)
+	for cl := range sharedClasses {
+		for {
+			p, ok := sharedWordSlabs[cl].Get().(*[]models.Word)
+			if !ok {
+				break
+			}
+			words++
+			if len(*p) != 0 {
+				t.Fatalf("shared Word slab has length %d, want 0", len(*p))
+			}
+			for i, w := range (*p)[:cap(*p)] {
+				if w != (models.Word{}) {
+					t.Fatalf("shared Word slab[%d] = %v, want zero", i, w)
+				}
 			}
 		}
 	}
@@ -126,8 +130,9 @@ func TestSharedSlab_ResetZeroesAndShares(t *testing.T) {
 }
 
 // TestSharedSlab_Reused checks that consecutive large scratch calls on
-// different tokenizers reuse one shared token slice and Word slab, and that
-// the results match the public path.
+// different tokenizers match the public path and stop allocating the large
+// token slice and Word slab (measured by allocations, not pointer identity,
+// because sync.Pool may drop or swap any pooled entry).
 func TestSharedSlab_Reused(t *testing.T) {
 	if raceEnabled {
 		t.Skip("sync.Pool drops Puts at random under the race detector")
@@ -142,8 +147,6 @@ func TestSharedSlab_Reused(t *testing.T) {
 	}
 	want = projectAll(want)
 
-	var firstTok *models.TokenWithSpan
-	var firstWord *models.Word
 	for i := range 3 {
 		tkz := GetTokenizer()
 		got, err := tokscratch.String(tkz, sql)
@@ -153,24 +156,7 @@ func TestSharedSlab_Reused(t *testing.T) {
 		if !reflect.DeepEqual(projectAll(got), want) {
 			t.Fatalf("call %d: scratch tokens differ from TokenizeString", i)
 		}
-		if i == 0 {
-			firstTok, firstWord = &got[0], &tkz.wordSlab[:1][0]
-		} else if &got[0] != firstTok || &tkz.wordSlab[:1][0] != firstWord {
-			t.Errorf("call %d did not reuse the shared slabs", i)
-		}
 		PutTokenizer(tkz)
-	}
-
-	// A smaller large script takes the same slab; a tokenizer's own small
-	// buffers are unaffected.
-	tkz := GetTokenizer()
-	defer PutTokenizer(tkz)
-	got, err := tokscratch.String(tkz, largeScript(400))
-	if err != nil {
-		t.Fatalf("scratch: %v", err)
-	}
-	if &got[0] != firstTok {
-		t.Errorf("smaller large script did not reuse the shared token slab")
 	}
 
 	allocs := testing.AllocsPerRun(20, func() {
@@ -248,4 +234,43 @@ func TestSharedSlab_Concurrent(t *testing.T) {
 		t.Error(err)
 	}
 	drainSharedSlabs(t)
+}
+
+// TestSharedSlab_AlternatingSizes checks that scripts of two different large
+// sizes, used alternately, are both served from the shared pools: neither size
+// re-allocates its slabs on every call (each size has its own class).
+func TestSharedSlab_AlternatingSizes(t *testing.T) {
+	if raceEnabled {
+		t.Skip("sync.Pool drops Puts at random under the race detector")
+	}
+	small, large := largeScript(400), largeScript(2500)
+	run := func(sql string) {
+		tk := GetTokenizer()
+		if _, err := tokscratch.String(tk, sql); err != nil {
+			t.Fatalf("scratch: %v", err)
+		}
+		PutTokenizer(tk)
+	}
+	run(small)
+	run(large)
+	allocs := testing.AllocsPerRun(20, func() { run(small); run(large) })
+	// Each call keeps allocating its lineStarts (above the per-tokenizer
+	// retention cap) but not the multi-megabyte slabs.
+	if perCall := allocs / 2; perCall > 3 {
+		t.Errorf("alternating large scripts: %.1f allocs per call, want slabs reused", perCall)
+	}
+}
+
+func TestSharedClasses(t *testing.T) {
+	for _, n := range []int{1, 2, 3, 4, 5, 1000, 1024, 1025, 65536} {
+		if c := takeClass(n); 1<<c < n {
+			t.Errorf("takeClass(%d) = %d: class minimum %d below n", n, c, 1<<c)
+		}
+		if c := putClass(n); 1<<c > n {
+			t.Errorf("putClass(%d) = %d: class minimum %d above capacity", n, c, 1<<c)
+		}
+	}
+	if takeClass(maxSharedTokBuf) >= sharedClasses || takeClass(maxSharedWordSlab) >= sharedClasses {
+		t.Error("largest shared capacity falls outside the class table")
+	}
 }

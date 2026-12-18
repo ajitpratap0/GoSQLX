@@ -16,6 +16,7 @@ package tokenizer
 
 import (
 	"bytes"
+	"math/bits"
 	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
@@ -291,51 +292,74 @@ const maxSharedTokBuf = 64 << 10
 // platforms, so 2 MiB) shared through sharedWordSlabs.
 const maxSharedWordSlab = 64 << 10
 
+// sharedClasses is the number of power-of-two size classes of the shared
+// pools: class c holds slabs whose capacity is at least 1<<c and below 2<<c,
+// and the largest shared capacity is 64<<10 (class 16).
+const sharedClasses = 17
+
 // sharedTokBufs and sharedWordSlabs hold the large scratch buffers that
 // outgrew the per-tokenizer retention caps, as *[]T with length 0 and every
 // element zero (the tokBuf and wordSlab invariants), so a slab taken from
-// them never keeps a previous caller's SQL alive. Being sync.Pools, they are
-// emptied by the garbage collector when idle and need no size bound of their
-// own.
+// them never keeps a previous caller's SQL alive. They are sync.Pools, one per
+// size class, so a request never pops a slab that is too small only to put it
+// back (which would make alternating script sizes allocate on every call). The
+// garbage collector empties them when idle, so they need no size bound.
 var (
-	sharedTokBufs   sync.Pool
-	sharedWordSlabs sync.Pool
+	sharedTokBufs   [sharedClasses]sync.Pool
+	sharedWordSlabs [sharedClasses]sync.Pool
 )
+
+// putClass is the class a slab of capacity c is filed under: the largest class
+// whose minimum capacity c still meets.
+func putClass(c int) int { return bits.Len(uint(c)) - 1 }
+
+// takeClass is the smallest class whose every slab has capacity of at least n.
+func takeClass(n int) int { return bits.Len(uint(n - 1)) }
 
 // putSharedTokBuf adds buf, which must have length 0, be all zero up to its
 // capacity and fit maxSharedTokBuf, to sharedTokBufs.
 func putSharedTokBuf(buf []models.TokenWithSpan) {
-	sharedTokBufs.Put(&buf)
+	if cap(buf) == 0 {
+		return
+	}
+	sharedTokBufs[putClass(cap(buf))].Put(&buf)
 }
 
 // takeSharedTokBuf returns an empty, all-zero token slice with capacity of at
-// least n for a scratch call, borrowed from sharedTokBufs when one is large
-// enough and freshly allocated otherwise. n must exceed maxRetainedTokBuf.
+// least n for a scratch call, borrowed from sharedTokBufs when one of a large
+// enough class is pooled and freshly allocated otherwise. n must exceed
+// maxRetainedTokBuf.
 func takeSharedTokBuf(n int) []models.TokenWithSpan {
-	if p, ok := sharedTokBufs.Get().(*[]models.TokenWithSpan); ok {
-		if cap(*p) >= n {
-			return (*p)[:0]
-		}
-		// Too small for this call: keep it for a smaller script.
-		sharedTokBufs.Put(p)
+	cl := takeClass(n)
+	if cl >= sharedClasses {
+		return make([]models.TokenWithSpan, 0, n)
 	}
-	return make([]models.TokenWithSpan, 0, n)
+	if p, ok := sharedTokBufs[cl].Get().(*[]models.TokenWithSpan); ok {
+		return (*p)[:0]
+	}
+	// Round up to the class size so the slab is reusable by every request of
+	// its class.
+	return make([]models.TokenWithSpan, 0, 1<<cl)
 }
 
 // putSharedWordSlab adds slab, which must have length 0, be all zero up to
 // its capacity and fit maxSharedWordSlab, to sharedWordSlabs.
 func putSharedWordSlab(slab []models.Word) {
-	sharedWordSlabs.Put(&slab)
+	if cap(slab) == 0 {
+		return
+	}
+	sharedWordSlabs[putClass(cap(slab))].Put(&slab)
 }
 
 // takeSharedWordSlab is takeSharedTokBuf for Word slabs. n must exceed
-// maxRetainedWordSlab and be at most maxSharedWordSlab.
+// maxRetainedWordSlab.
 func takeSharedWordSlab(n int) []models.Word {
-	if p, ok := sharedWordSlabs.Get().(*[]models.Word); ok {
-		if cap(*p) >= n {
-			return (*p)[:0]
-		}
-		sharedWordSlabs.Put(p)
+	cl := takeClass(n)
+	if cl >= sharedClasses {
+		return make([]models.Word, 0, n)
 	}
-	return make([]models.Word, 0, n)
+	if p, ok := sharedWordSlabs[cl].Get().(*[]models.Word); ok {
+		return (*p)[:0]
+	}
+	return make([]models.Word, 0, 1<<cl)
 }

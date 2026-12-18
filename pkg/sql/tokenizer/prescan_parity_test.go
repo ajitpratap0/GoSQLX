@@ -16,7 +16,6 @@ package tokenizer
 
 import (
 	"io/fs"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"slices"
@@ -112,7 +111,7 @@ func TestPrescanParity(t *testing.T) {
 		t.Fatal("no .sql files found under testdata")
 	}
 
-	r := rand.New(rand.NewSource(1))
+	r := newTestRand(1)
 	alpha := []byte("abcXYZ_09 \t\r\n\v\f\x00\x1b,()[];.=<>+-*/%|&!^~:?'\"`$#@\\{}\xc3\xa9\xe2\x82\xac\x80\xbf\xff")
 	for i := range 20000 {
 		n := r.Intn(120)

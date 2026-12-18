@@ -15,7 +15,6 @@
 package tokenizer
 
 import (
-	"math/rand"
 	"strings"
 	"testing"
 )
@@ -122,7 +121,7 @@ func TestKwFastParity(t *testing.T) {
 		}
 	}
 
-	r := rand.New(rand.NewSource(7))
+	r := newTestRand(7)
 	alpha := []byte("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789$#@[`{\xc3\xa9\x80\xff/:")
 	upper := []byte("ABCDEFGHIJKLMNOPRSTUVWY_")
 	n := 1_900_000

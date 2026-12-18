@@ -15,7 +15,6 @@
 package tokenizer
 
 import (
-	"math/rand"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -112,7 +111,7 @@ func TestNonASCIIKeywordPrefilterParity(t *testing.T) {
 			strings.ReplaceAll(lower, "e", "é"),
 			k+"é", "é"+k, k+"ı", k+"ſ")
 	}
-	r := rand.New(rand.NewSource(3))
+	r := newTestRand(3)
 	alpha := []rune("abcdefsiSIı ſéßÄжΣ漢_0")
 	for range 20000 {
 		n := 1 + r.Intn(10)

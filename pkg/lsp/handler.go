@@ -573,54 +573,6 @@ func createDiagnosticFromError(content string, lines []string, err error, defaul
 	}
 }
 
-// wrappedErrorPosition returns the 0-based position of the *parser.ParseError
-// or *errors.Error inside an error that gosqlx wrapped with ErrSyntax or
-// ErrTokenize (as ParseWithRecovery and parseWithRecoveryForDialect do), so
-// diagnostics need not run the position regexes over the message.
-//
-// errMsg must be err.Error(). ok is true only when the message is
-// "<sentinel>: <structured error text>" and that text opens with the
-// position the struct holds ("parse error at line L, column C ..." or
-// "Error CODE at line L, column C: ..."): the first match of lineColPattern
-// is then exactly that L and C, so the result equals what
-// extractPositionFromError would return. Any other shape reports false and
-// the caller falls back to the regexes.
-func wrappedErrorPosition(err error, errMsg string) (line, char int, ok bool) {
-	text, wrapped := "", false
-	for _, prefix := range wrappedErrorPrefixes {
-		if text, wrapped = strings.CutPrefix(errMsg, prefix); wrapped {
-			break
-		}
-	}
-	if !wrapped {
-		return 0, 0, false
-	}
-
-	var pe *parser.ParseError
-	if stderrors.As(err, &pe) {
-		// ParseError formats its position only when Line > 0.
-		if pe.Line <= 0 || !strings.HasPrefix(text, "parse error at line ") {
-			return 0, 0, false
-		}
-		return pe.Line - 1, max(pe.Column-1, 0), true
-	}
-	var se *errors.Error
-	if stderrors.As(err, &se) {
-		// A negative line or column formats as "-N", which lineColPattern
-		// does not read; leave those to the regexes.
-		loc := se.Location
-		if loc.Line < 0 || loc.Column < 0 || !strings.HasPrefix(text, "Error "+string(se.Code)+" at line ") {
-			return 0, 0, false
-		}
-		return max(loc.Line-1, 0), max(loc.Column-1, 0), true
-	}
-	return 0, 0, false
-}
-
-// wrappedErrorPrefixes are the message prefixes of errors gosqlx wraps with
-// its ErrSyntax and ErrTokenize sentinels ("%w: %w").
-var wrappedErrorPrefixes = [...]string{gosqlx.ErrSyntax.Error() + ": ", gosqlx.ErrTokenize.Error() + ": "}
-
 // extractPositionFromError attempts to extract line and column from error message
 func extractPositionFromError(errMsg, content string, defaultLine int) (line, char int) {
 	line = defaultLine
@@ -793,13 +745,21 @@ func (h *Handler) handleCompletion(params json.RawMessage) (*CompletionList, err
 	// stops at maxCompletionItems: later matches would be cut anyway, so the
 	// list is the first maxCompletionItems matches in that order and it is
 	// incomplete exactly when that many matched.
-	items := make([]CompletionItem, 0, maxCompletionItems)
+	// The slice is allocated on the first match, so a request that matches
+	// nothing (or few items) does not pay for maxCompletionItems entries.
+	var items []CompletionItem
+	add := func(item CompletionItem) {
+		if items == nil {
+			items = make([]CompletionItem, 0, completionInitialCap)
+		}
+		items = append(items, item)
+	}
 	for i := range sqlKeywords {
 		if len(items) == maxCompletionItems {
 			break
 		}
 		if prefix == "" || strings.HasPrefix(sqlKeywordLabelsUpper[i], prefix) {
-			items = append(items, sqlKeywords[i])
+			add(sqlKeywords[i])
 		}
 	}
 	for _, kw := range dialectKeywordCompletions[h.currentDialect()] {
@@ -807,7 +767,7 @@ func (h *Handler) handleCompletion(params json.RawMessage) (*CompletionList, err
 			break
 		}
 		if prefix == "" || strings.HasPrefix(kw.Label, prefix) {
-			items = append(items, kw)
+			add(kw)
 		}
 	}
 	for i := range sqlSnippets {
@@ -815,10 +775,13 @@ func (h *Handler) handleCompletion(params json.RawMessage) (*CompletionList, err
 			break
 		}
 		if lowerPrefix == "" || strings.HasPrefix(sqlSnippetLabelsLower[i], lowerPrefix) {
-			items = append(items, sqlSnippets[i])
+			add(sqlSnippets[i])
 		}
 	}
 
+	if items == nil {
+		items = []CompletionItem{}
+	}
 	return &CompletionList{
 		IsIncomplete: len(items) >= maxCompletionItems,
 		Items:        items,
@@ -828,6 +791,10 @@ func (h *Handler) handleCompletion(params json.RawMessage) (*CompletionList, err
 // maxCompletionItems caps a completion list; a list cut there is reported
 // as incomplete.
 const maxCompletionItems = 100
+
+// completionInitialCap is the first allocation for a non-empty completion
+// list; append grows it up to maxCompletionItems when more items match.
+const completionInitialCap = 32
 
 // sqlKeywordLabelsUpper and sqlSnippetLabelsLower hold, index for index, the
 // upper-case keyword labels and lower-case snippet labels completion matches

@@ -523,6 +523,11 @@ func createDiagnosticFromError(content string, lines []string, err error, defaul
 		code = string(e.Code)
 		// Use the cleaner message without context
 		errMsg = e.Message
+	} else if l, c, ok := wrappedErrorPosition(err, errMsg); ok {
+		// A gosqlx-wrapped structured error: read the position from the
+		// struct rather than parsing it back out of the message, which is
+		// kept as is.
+		line, char = l, c
 	} else {
 		// Fallback to regex extraction for non-structured errors
 		line, char = extractPositionFromError(errMsg, content, defaultLine)
@@ -567,6 +572,54 @@ func createDiagnosticFromError(content string, lines []string, err error, defaul
 		Message:  errMsg,
 	}
 }
+
+// wrappedErrorPosition returns the 0-based position of the *parser.ParseError
+// or *errors.Error inside an error that gosqlx wrapped with ErrSyntax or
+// ErrTokenize (as ParseWithRecovery and parseWithRecoveryForDialect do), so
+// diagnostics need not run the position regexes over the message.
+//
+// errMsg must be err.Error(). ok is true only when the message is
+// "<sentinel>: <structured error text>" and that text opens with the
+// position the struct holds ("parse error at line L, column C ..." or
+// "Error CODE at line L, column C: ..."): the first match of lineColPattern
+// is then exactly that L and C, so the result equals what
+// extractPositionFromError would return. Any other shape reports false and
+// the caller falls back to the regexes.
+func wrappedErrorPosition(err error, errMsg string) (line, char int, ok bool) {
+	text, wrapped := "", false
+	for _, prefix := range wrappedErrorPrefixes {
+		if text, wrapped = strings.CutPrefix(errMsg, prefix); wrapped {
+			break
+		}
+	}
+	if !wrapped {
+		return 0, 0, false
+	}
+
+	var pe *parser.ParseError
+	if stderrors.As(err, &pe) {
+		// ParseError formats its position only when Line > 0.
+		if pe.Line <= 0 || !strings.HasPrefix(text, "parse error at line ") {
+			return 0, 0, false
+		}
+		return pe.Line - 1, max(pe.Column-1, 0), true
+	}
+	var se *errors.Error
+	if stderrors.As(err, &se) {
+		// A negative line or column formats as "-N", which lineColPattern
+		// does not read; leave those to the regexes.
+		loc := se.Location
+		if loc.Line < 0 || loc.Column < 0 || !strings.HasPrefix(text, "Error "+string(se.Code)+" at line ") {
+			return 0, 0, false
+		}
+		return max(loc.Line-1, 0), max(loc.Column-1, 0), true
+	}
+	return 0, 0, false
+}
+
+// wrappedErrorPrefixes are the message prefixes of errors gosqlx wraps with
+// its ErrSyntax and ErrTokenize sentinels ("%w: %w").
+var wrappedErrorPrefixes = [...]string{gosqlx.ErrSyntax.Error() + ": ", gosqlx.ErrTokenize.Error() + ": "}
 
 // extractPositionFromError attempts to extract line and column from error message
 func extractPositionFromError(errMsg, content string, defaultLine int) (line, char int) {
@@ -735,37 +788,63 @@ func (h *Handler) handleCompletion(params json.RawMessage) (*CompletionList, err
 	prefix := strings.ToUpper(word)
 	lowerPrefix := strings.ToLower(word)
 
-	// Build completion items - keywords first
-	items := []CompletionItem{}
-	for _, kw := range sqlKeywords {
-		if prefix == "" || strings.HasPrefix(strings.ToUpper(kw.Label), prefix) {
-			items = append(items, kw)
+	// Keywords first, then the configured dialect's own keywords (none for
+	// generic), then snippets (matched on the lowercase prefix). Collection
+	// stops at maxCompletionItems: later matches would be cut anyway, so the
+	// list is the first maxCompletionItems matches in that order and it is
+	// incomplete exactly when that many matched.
+	items := make([]CompletionItem, 0, maxCompletionItems)
+	for i := range sqlKeywords {
+		if len(items) == maxCompletionItems {
+			break
+		}
+		if prefix == "" || strings.HasPrefix(sqlKeywordLabelsUpper[i], prefix) {
+			items = append(items, sqlKeywords[i])
 		}
 	}
-
-	// Then the configured dialect's own keywords (none for generic).
 	for _, kw := range dialectKeywordCompletions[h.currentDialect()] {
+		if len(items) == maxCompletionItems {
+			break
+		}
 		if prefix == "" || strings.HasPrefix(kw.Label, prefix) {
 			items = append(items, kw)
 		}
 	}
-
-	// Add snippets (match on lowercase prefix for snippet shortcuts)
-	for _, snippet := range sqlSnippets {
-		if lowerPrefix == "" || strings.HasPrefix(strings.ToLower(snippet.Label), lowerPrefix) {
-			items = append(items, snippet)
+	for i := range sqlSnippets {
+		if len(items) == maxCompletionItems {
+			break
+		}
+		if lowerPrefix == "" || strings.HasPrefix(sqlSnippetLabelsLower[i], lowerPrefix) {
+			items = append(items, sqlSnippets[i])
 		}
 	}
 
-	// Limit results
-	if len(items) > 100 {
-		items = items[:100]
-	}
-
 	return &CompletionList{
-		IsIncomplete: len(items) >= 100,
+		IsIncomplete: len(items) >= maxCompletionItems,
 		Items:        items,
 	}, nil
+}
+
+// maxCompletionItems caps a completion list; a list cut there is reported
+// as incomplete.
+const maxCompletionItems = 100
+
+// sqlKeywordLabelsUpper and sqlSnippetLabelsLower hold, index for index, the
+// upper-case keyword labels and lower-case snippet labels completion matches
+// prefixes against, so a request does not re-case every label. Built once;
+// read-only afterwards.
+var (
+	sqlKeywordLabelsUpper = completionLabels(sqlKeywords, strings.ToUpper)
+	sqlSnippetLabelsLower = completionLabels(sqlSnippets, strings.ToLower)
+)
+
+// completionLabels returns fold(item.Label) for each item, in order.
+func completionLabels(items []CompletionItem, fold func(string) string) []string {
+	labels := make([]string, len(items))
+	for i, item := range items {
+		labels[i] = fold(item.Label)
+	}
+	return labels
 }
 
 // handleFormatting formats the SQL document with intelligent indentation.

@@ -96,12 +96,27 @@ func clipLine(line string, off int) (display string, start, prefixLen int) {
 	if len(line) <= contextMaxLine {
 		return line, 0, 0
 	}
+	start, end := clipBounds(line, off)
+	var sb strings.Builder
+	sb.Grow(end - start + 2*len(contextEllipsis))
+	prefixLen = writeClipped(&sb, line, start, end)
+	return sb.String(), start, prefixLen
+}
+
+// clipBounds returns the byte range [start, end) of line that clipLine shows.
+// It never allocates: lines of at most contextMaxLine bytes yield the whole
+// line, and longer ones a window of about contextRadius bytes on either side of
+// off, snapped to UTF-8 boundaries.
+func clipBounds(line string, off int) (start, end int) {
+	if len(line) <= contextMaxLine {
+		return 0, len(line)
+	}
 	center := max(off, 0)
 	if center > len(line) {
 		center = len(line)
 	}
 	start = max(center-contextRadius, 0)
-	end := center + contextRadius
+	end = center + contextRadius
 	if end > len(line) {
 		end = len(line)
 	}
@@ -116,9 +131,13 @@ func clipLine(line string, off int) (display string, start, prefixLen int) {
 	for i := 0; i < utf8.UTFMax-1 && end > start && end < len(line) && !utf8.RuneStart(line[end]); i++ {
 		end--
 	}
+	return start, end
+}
 
-	var sb strings.Builder
-	sb.Grow(end - start + 2*len(contextEllipsis))
+// writeClipped writes line[start:end] to sb, wrapped in contextEllipsis on each
+// side that was cut off, and returns the length of the leading ellipsis (0 or
+// len(contextEllipsis)). Nothing is allocated beyond sb's own growth.
+func writeClipped(sb *strings.Builder, line string, start, end int) (prefixLen int) {
 	if start > 0 {
 		sb.WriteString(contextEllipsis)
 		prefixLen = len(contextEllipsis)
@@ -127,7 +146,7 @@ func clipLine(line string, off int) (display string, start, prefixLen int) {
 	if end < len(line) {
 		sb.WriteString(contextEllipsis)
 	}
-	return sb.String(), start, prefixLen
+	return prefixLen
 }
 
 // writeCaretPad writes the whitespace that goes between the gutter and the
@@ -279,18 +298,20 @@ func renderContextOpt(sb *strings.Builder, sql string, loc models.Location, high
 	for i, line := range lines {
 		num := first + i
 		b := columnToByte(line, off)
-		display, start, prefixLen := clipLine(line, b)
+		start, end := clipBounds(line, b)
 		sb.WriteString("  ")
 		writeLineNumber(sb, num, width)
 		sb.WriteString(" | ")
-		sb.WriteString(display)
+		before := sb.Len()
+		prefixLen := writeClipped(sb, line, start, end)
+		displayLen := sb.Len() - before
 		if !(trim && i == len(lines)-1) {
 			sb.WriteByte('\n')
 		}
 
 		if i == errIdx && loc.Column > 0 {
 			writeRepeated(sb, spaces, len("  ")+width+len(" | "))
-			writeCaretPad(sb, line, off, b, len(display), start, prefixLen, len(line) <= contextMaxLine)
+			writeCaretPad(sb, line, off, b, displayLen, start, prefixLen, len(line) <= contextMaxLine)
 			writeRepeated(sb, carets, clampHighlight(highlightLen))
 			sb.WriteByte('\n')
 		}

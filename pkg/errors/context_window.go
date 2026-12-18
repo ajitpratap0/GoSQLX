@@ -15,7 +15,6 @@
 package errors
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -41,12 +40,11 @@ const (
 	contextEllipsis = "..."
 )
 
-// lineRange returns the '\n'-separated lines first..last (1-based, inclusive) of
-// sql. It is equivalent to strings.Split(sql, "\n")[first-1 : min(last, n)] where
-// n is the number of lines, but it stops scanning after the last requested line
-// and never allocates proportionally to the size of sql. It returns nil when
-// first is past the last line.
-func lineRange(sql string, first, last int) []string {
+// appendLines appends the lines first..last of sql to dst, exactly as lineRange
+// returns them, and returns the extended slice. It returns nil when first is
+// past the last line or last < first. Callers that pass a stack-backed dst
+// render the context block without a heap-allocated line slice.
+func appendLines(dst []string, sql string, first, last int) []string {
 	if first < 1 {
 		first = 1
 	}
@@ -61,21 +59,16 @@ func lineRange(sql string, first, last int) []string {
 		}
 		rest = rest[idx+1:]
 	}
-	capHint := last - first + 1
-	if capHint > 8 || capHint < 1 { // callers may pass a huge last; do not trust it for sizing
-		capHint = 8
-	}
-	out := make([]string, 0, capHint)
 	for n := first; n <= last; n++ {
 		idx := strings.IndexByte(rest, '\n')
 		if idx < 0 {
-			out = append(out, rest)
+			dst = append(dst, rest)
 			break
 		}
-		out = append(out, rest[:idx])
+		dst = append(dst, rest[:idx])
 		rest = rest[idx+1:]
 	}
-	return out
+	return dst
 }
 
 // columnToByte maps the 0-based column col (Column-1) to a byte offset in line.
@@ -137,9 +130,10 @@ func clipLine(line string, off int) (display string, start, prefixLen int) {
 	return sb.String(), start, prefixLen
 }
 
-// caretPad returns the whitespace to put between the gutter and the caret line.
-// col is the 0-based column (Column-1) and off the byte offset it maps to in
-// line (see columnToByte); display, start and prefixLen come from clipLine.
+// writeCaretPad writes the whitespace that goes between the gutter and the
+// caret line straight into sb. col is the 0-based column (Column-1) and off the
+// byte offset it maps to in line (see columnToByte); displayLen is the length of
+// the displayed text, and start and prefixLen come from clipLine.
 //
 // The padding mirrors the text before the error: a tab stays a tab and every
 // other byte becomes a space, so the caret lines up under the error byte
@@ -149,7 +143,7 @@ func clipLine(line string, off int) (display string, start, prefixLen int) {
 // For clipped lines the padding covers the shown text before off, plus the
 // leading ellipsis, and is bounded by the length of the shown text, so the caret
 // line is bounded too.
-func caretPad(line string, col, off int, display string, start, prefixLen int, verbatim bool) string {
+func writeCaretPad(sb *strings.Builder, line string, col, off, displayLen, start, prefixLen int, verbatim bool) {
 	if col < 0 {
 		col = 0
 	}
@@ -161,7 +155,9 @@ func caretPad(line string, col, off int, display string, start, prefixLen int, v
 		if n > len(line) {
 			n = len(line)
 		}
-		return mirrorWhitespace(line[:n]) + strings.Repeat(" ", col-n)
+		writeMirrorWhitespace(sb, line[:n])
+		writeRepeated(sb, spaces, col-n)
+		return
 	}
 	if off < start {
 		off = start
@@ -169,26 +165,59 @@ func caretPad(line string, col, off int, display string, start, prefixLen int, v
 	if off > len(line) {
 		off = len(line)
 	}
-	pad := strings.Repeat(" ", prefixLen) + mirrorWhitespace(line[start:off])
-	if len(pad) > len(display) {
-		pad = pad[:len(display)]
+	// The padding is prefixLen spaces followed by the mirrored text before off,
+	// truncated to the length of the shown text.
+	limit := displayLen
+	pre := minInt(prefixLen, limit)
+	writeRepeated(sb, spaces, pre)
+	if rest := limit - pre; rest > 0 {
+		seg := line[start:off]
+		if len(seg) > rest {
+			seg = seg[:rest]
+		}
+		writeMirrorWhitespace(sb, seg)
 	}
-	return pad
 }
 
-// mirrorWhitespace returns a string as long as s with each tab kept and every
-// other byte replaced by a space.
-func mirrorWhitespace(s string) string {
-	if strings.IndexByte(s, '\t') < 0 {
-		return strings.Repeat(" ", len(s))
+// Fixed runs that writeRepeated slices from, so padding and caret runs (which
+// are bounded by contextMaxLine) are written without allocating.
+const (
+	spaces = "                                                                                                                                " // 128
+	carets = "^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^" // 128
+)
+
+// writeRepeated writes n copies of the single byte repeated throughout run
+// (spaces or carets) to sb.
+func writeRepeated(sb *strings.Builder, run string, n int) {
+	for n > 0 {
+		k := minInt(n, len(run))
+		sb.WriteString(run[:k])
+		n -= k
 	}
-	b := []byte(s)
-	for i, c := range b {
-		if c != '\t' {
-			b[i] = ' '
+}
+
+// writeMirrorWhitespace writes s with each tab kept and every other byte
+// replaced by a space.
+func writeMirrorWhitespace(sb *strings.Builder, s string) {
+	for len(s) > 0 {
+		i := strings.IndexByte(s, '\t')
+		if i < 0 {
+			writeRepeated(sb, spaces, len(s))
+			return
 		}
+		writeRepeated(sb, spaces, i)
+		sb.WriteByte('\t')
+		s = s[i+1:]
 	}
-	return string(b)
+}
+
+// minInt returns the smaller of a and b. The package's three-argument min in
+// hints.go shadows the builtin, so the two-argument form is spelled out here.
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // clampHighlight bounds the caret run length to [1, contextMaxLine].
@@ -211,6 +240,14 @@ func clampHighlight(n int) int {
 // It returns the number of lines written after the error line, and ok=false (with
 // nothing written) when sql is empty or loc does not address a line of sql.
 func renderContext(sb *strings.Builder, sql string, loc models.Location, highlightLen, linesBefore, linesAfter int) (afterPrinted int, ok bool) {
+	return renderContextOpt(sb, sql, loc, highlightLen, linesBefore, linesAfter, false)
+}
+
+// renderContextOpt is renderContext with one extra option: when trimFinalNewline
+// is set and lines after the error line were written, the newline that ends the
+// last of them is left out. (*Error).Error uses it to get the same text as
+// trimming the suffix, without a second pass over the output.
+func renderContextOpt(sb *strings.Builder, sql string, loc models.Location, highlightLen, linesBefore, linesAfter int, trimFinalNewline bool) (afterPrinted int, ok bool) {
 	if sql == "" || loc.Line <= 0 || loc.Line > len(sql)+1 {
 		return 0, false
 	}
@@ -225,31 +262,53 @@ func renderContext(sb *strings.Builder, sql string, loc models.Location, highlig
 	}
 
 	first := max(loc.Line-linesBefore, 1)
-	lines := lineRange(sql, first, loc.Line+linesAfter)
+	var lineBuf [8]string // enough for the usual 1+1+1 window; append grows it otherwise
+	lines := appendLines(lineBuf[:0], sql, first, loc.Line+linesAfter)
 	errIdx := loc.Line - first
 	if errIdx >= len(lines) {
 		return 0, false
 	}
 
 	endLine := first + len(lines) - 1
-	width := max(len(strconv.Itoa(endLine)), 2)
+	width := max(decimalWidth(endLine), 2)
 	off := loc.Column - 1
+	afterPrinted = len(lines) - errIdx - 1
+	trim := trimFinalNewline && afterPrinted > 0
 
 	sb.WriteString("\n")
 	for i, line := range lines {
 		num := first + i
 		b := columnToByte(line, off)
 		display, start, prefixLen := clipLine(line, b)
-		fmt.Fprintf(sb, "  %*d | %s\n", width, num, display)
+		sb.WriteString("  ")
+		writeLineNumber(sb, num, width)
+		sb.WriteString(" | ")
+		sb.WriteString(display)
+		if !(trim && i == len(lines)-1) {
+			sb.WriteByte('\n')
+		}
 
 		if i == errIdx && loc.Column > 0 {
-			gutter := len("  ") + width + len(" | ")
-			pad := caretPad(line, off, b, display, start, prefixLen, len(line) <= contextMaxLine)
-			sb.WriteString(strings.Repeat(" ", gutter))
-			sb.WriteString(pad)
-			sb.WriteString(strings.Repeat("^", clampHighlight(highlightLen)))
-			sb.WriteString("\n")
+			writeRepeated(sb, spaces, len("  ")+width+len(" | "))
+			writeCaretPad(sb, line, off, b, len(display), start, prefixLen, len(line) <= contextMaxLine)
+			writeRepeated(sb, carets, clampHighlight(highlightLen))
+			sb.WriteByte('\n')
 		}
 	}
-	return len(lines) - errIdx - 1, true
+	return afterPrinted, true
+}
+
+// decimalWidth returns the number of bytes strconv.Itoa(n) produces.
+func decimalWidth(n int) int {
+	var buf [20]byte
+	return len(strconv.AppendInt(buf[:0], int64(n), 10))
+}
+
+// writeLineNumber writes n right-aligned in a field of the given width, as
+// fmt's "%*d" does.
+func writeLineNumber(sb *strings.Builder, n, width int) {
+	var buf [20]byte
+	digits := strconv.AppendInt(buf[:0], int64(n), 10)
+	writeRepeated(sb, spaces, width-len(digits))
+	sb.Write(digits)
 }

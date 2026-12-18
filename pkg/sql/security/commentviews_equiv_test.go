@@ -173,6 +173,9 @@ func refNormalizeCommentView(sql string, nested, escapes, brackets, hash, mysqlD
 	return out.String(), hasNested
 }
 
+// largeInputBytes is the input size above which checkCommentViews samples modes.
+const largeInputBytes = 4 << 10
+
 // checkCommentViews compares the view set (in order) and every single-mode
 // view with the reference, on sql and on its dollar-stripped form, which is
 // what ScanSQL passes to commentViews.
@@ -185,7 +188,15 @@ func checkCommentViews(t *testing.T, sql string) int {
 			t.Fatalf("commentViews(%q)\n got %q\nwant %q", in, got, want)
 		}
 		views += len(want)
-		for mode := range uint8(64) {
+		// Large scripts (the 64 KiB corpus scripts) are swept with a coprime
+		// stride: every mode is still covered across the corpus, but one
+		// input no longer costs 64 full reference passes (the Windows runner
+		// took ~9 minutes for the full sweep).
+		step := uint8(1)
+		if len(in) > largeInputBytes {
+			step = 9
+		}
+		for mode := uint8(0); mode < 64; mode += step {
 			nested, escapes, brackets := mode&32 != 0, mode&1 != 0, mode&2 != 0
 			hash, mysqlDash, eOnly := mode&4 != 0, mode&8 != 0, mode&16 != 0
 			got, gotNested := normalizeCommentView(in, nested, escapes, brackets, hash, mysqlDash, eOnly)

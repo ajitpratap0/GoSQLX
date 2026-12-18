@@ -16,7 +16,6 @@ package keywords
 
 import (
 	"math/bits"
-	"math/rand/v2"
 	"strings"
 	"sync"
 	"testing"
@@ -243,11 +242,25 @@ func equivalenceWords() []string {
 	)
 }
 
+// splitMix is a tiny deterministic splitmix64 generator. The equivalence tests
+// need reproducible pseudo-random input, not randomness, so a fixed-seed
+// generator keeps failures replayable.
+type splitMix struct{ state uint64 }
+
+func (s *splitMix) IntN(n int) int {
+	s.state += 0x9e3779b97f4a7c15
+	z := s.state
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	z ^= z >> 31
+	return int(z % uint64(n)) // #nosec G115 -- n is a small positive constant
+}
+
 func TestDetectScoresEquivalence(t *testing.T) {
 	const iterations = 300_000
 	words := equivalenceWords()
 	separators := " ,.;()[]"
-	r := rand.New(rand.NewPCG(3, 0x6465746563743232))
+	r := &splitMix{state: 0x6465746563743232}
 	var sb strings.Builder
 	for i := 0; i < iterations; i++ {
 		sb.Reset()

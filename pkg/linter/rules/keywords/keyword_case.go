@@ -15,6 +15,9 @@
 package keywords
 
 import (
+	"encoding/binary"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
@@ -207,74 +210,181 @@ func (r *KeywordCaseRule) tokenize(sql string) ([]models.TokenWithSpan, bool) {
 	return toks, true
 }
 
-// maxKeywordLen bounds the length of ASCII entries in sqlKeywords.
+// maxKeywordLen bounds the length of the ASCII entries of every word table
+// (sqlKeywords, termEnd, termStart, ...); wordTable keys are this wide.
 const maxKeywordLen = 16
 
 // isSQLKeyword reports whether word, compared case-insensitively, is in
-// sqlKeywords. ASCII words are upper-cased into a stack buffer so the map
-// lookup does not allocate; words containing non-ASCII bytes are never keywords
-// (Unicode case folding would map e.g. U+017F to S).
+// sqlKeywords. Words containing non-ASCII bytes are never keywords (Unicode
+// case folding would map e.g. U+017F to S).
 func isSQLKeyword(word string) bool {
-	_, ok := keywordUpper(word)
+	_, ok := keywordEntry(word)
 	return ok
 }
 
-// sqlKeywordNames maps each keyword of sqlKeywords to itself, so a lookup
-// returns the upper-case spelling without allocating it.
-var sqlKeywordNames = func() map[string]string {
-	m := make(map[string]string, len(sqlKeywords))
-	for k := range sqlKeywords {
-		m[k] = k
+// keywordEntry returns the wordTable entry of word when word, compared
+// case-insensitively, is an ASCII word of sqlKeywords. Every key of sqlKeywords
+// is at least two bytes long and starts with a letter (pinned by
+// TestKeywordTableInvariant), so other tokens are rejected before folding.
+func keywordEntry(word string) (*wordEntry, bool) {
+	if len(word) < 2 || len(word) > maxKeywordLen {
+		return nil, false
 	}
-	return m
-}()
+	if f := word[0] | 0x20; f < 'a' || f > 'z' {
+		return nil, false
+	}
+	k, ok := foldASCIIKey(word)
+	if !ok {
+		return nil, false
+	}
+	e := lookupWordKey(k, len(word))
+	if e == nil || e.flags&inKeywords == 0 {
+		return nil, false
+	}
+	return e, true
+}
 
-// keywordUpper returns the upper-case spelling of word when word, compared
-// case-insensitively, is in sqlKeywords (see isSQLKeyword). It does not
-// allocate.
-func keywordUpper(word string) (string, bool) {
+// wordFlags records which word tables an upper-case spelling belongs to.
+type wordFlags uint8
+
+const (
+	inKeywords                 wordFlags = 1 << iota // sqlKeywords
+	inTermEnd                                        // termEnd
+	inTermStart                                      // termStart
+	inAmbiguous                                      // ambiguousWords
+	inClickhouseFunc                                 // clickhouseFuncWords
+	inClickhouseStructural                           // clickhouseStructural
+	inClickhouseTermStartPunct                       // clickhouseTermStartPunct
+)
+
+// wordKey is an upper-case ASCII word of at most maxKeywordLen bytes,
+// zero-padded and packed little-endian.
+type wordKey [2]uint64
+
+// wordEntry is one slot of wordTable. An empty slot has an empty name.
+type wordEntry struct {
+	key   wordKey
+	name  string // upper-case spelling, the key of the source tables
+	flags wordFlags
+}
+
+// wordTableBits sizes wordTable; TestKeywordTableInvariant keeps its load
+// factor at or below one half so probe sequences stay short.
+const wordTableBits = 8
+
+// wordTable is an open-addressing hash table, built once from the word tables
+// above, that maps every upper-case word of those tables to its flags. Lookups
+// fold the token to upper case into a fixed-width key on the stack and probe
+// with an integer hash, so the per-token checks of L007 hash no strings and do
+// not allocate. The maps stay the source of truth; the table is read-only after
+// package initialization.
+var wordTable = buildWordTable()
+
+func buildWordTable() *[1 << wordTableBits]wordEntry {
+	sources := []struct {
+		words map[string]bool
+		flag  wordFlags
+	}{
+		{sqlKeywords, inKeywords},
+		{termEnd, inTermEnd},
+		{termStart, inTermStart},
+		{ambiguousWords, inAmbiguous},
+		{clickhouseFuncWords, inClickhouseFunc},
+		{clickhouseStructural, inClickhouseStructural},
+		{clickhouseTermStartPunct, inClickhouseTermStartPunct},
+	}
+	var t [1 << wordTableBits]wordEntry
+	for _, src := range sources {
+		// Sorted, so the layout (and the probe lengths) are the same every run.
+		for _, w := range slices.Sorted(maps.Keys(src.words)) {
+			if !src.words[w] {
+				continue
+			}
+			k, ok := foldASCIIKey(w)
+			if !ok || len(w) == 0 || len(w) > maxKeywordLen || w != strings.ToUpper(w) {
+				// Unreachable for the literal tables above (TestKeywordTableInvariant).
+				continue
+			}
+			for i := wordHash(k, len(w)); ; i = (i + 1) & (len(t) - 1) {
+				e := &t[i]
+				if e.name == "" {
+					*e = wordEntry{key: k, name: w}
+				}
+				if e.name == w {
+					e.flags |= src.flag
+					break
+				}
+			}
+		}
+	}
+	return &t
+}
+
+// foldASCIIKey packs word, upper-cased, into a wordKey. ok is false when word
+// is longer than maxKeywordLen or contains a non-ASCII byte.
+func foldASCIIKey(word string) (wordKey, bool) {
 	var buf [maxKeywordLen]byte
 	if len(word) > maxKeywordLen {
-		return "", false
+		return wordKey{}, false
 	}
 	for i := 0; i < len(word); i++ {
 		c := word[i]
 		if c >= 0x80 {
-			return "", false
+			return wordKey{}, false
 		}
 		if c >= 'a' && c <= 'z' {
 			c -= 'a' - 'A'
 		}
 		buf[i] = c
 	}
-	up, ok := sqlKeywordNames[string(buf[:len(word)])]
-	return up, ok
+	return wordKey{binary.LittleEndian.Uint64(buf[:8]), binary.LittleEndian.Uint64(buf[8:])}, true
 }
 
-// maxLookupLen bounds the ASCII words upperLookup folds on the stack; it is
-// longer than every key of the word tables it is used with.
-const maxLookupLen = 24
-
-// upperLookup returns m[strings.ToUpper(s)] without allocating for ASCII s.
-func upperLookup(m map[string]bool, s string) bool {
-	var buf [maxLookupLen]byte
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return m[strings.ToUpper(s)]
-		}
-	}
-	if len(s) > maxLookupLen {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'a' && c <= 'z' {
-			c -= 'a' - 'A'
-		}
-		buf[i] = c
-	}
-	return m[string(buf[:len(s)])]
+// wordHash returns the home slot of a key of length n.
+func wordHash(k wordKey, n int) int {
+	h := (k[0] ^ k[1]*0x9E3779B97F4A7C15 ^ uint64(n)) * 0xBF58476D1CE4E5B9
+	return int(h >> (64 - wordTableBits))
 }
+
+// lookupWordKey returns the entry of the n-byte word packed in k, or nil. The
+// length check keeps words that differ only by trailing NUL bytes apart.
+func lookupWordKey(k wordKey, n int) *wordEntry {
+	for i := wordHash(k, n); ; i = (i + 1) & (len(wordTable) - 1) {
+		e := &wordTable[i]
+		if e.name == "" {
+			return nil
+		}
+		if e.key == k && len(e.name) == n {
+			return e
+		}
+	}
+}
+
+// wordFlagsOf returns the flags of strings.ToUpper(s) in wordTable (zero when
+// it is in no table), without allocating for ASCII s. Like a lookup of the
+// upper-cased word in the source maps, it folds non-ASCII s with Unicode rules,
+// so U+0131 (dotless i) in "lıke" matches LIKE.
+func wordFlagsOf(s string) wordFlags {
+	k, ok := foldASCIIKey(s)
+	if !ok {
+		if isASCIIWord(s) {
+			return 0 // longer than every table word
+		}
+		u := strings.ToUpper(s)
+		if k, ok = foldASCIIKey(u); !ok {
+			return 0 // still non-ASCII or too long: no table word matches
+		}
+		s = u
+	}
+	if e := lookupWordKey(k, len(s)); e != nil {
+		return e.flags
+	}
+	return 0
+}
+
+// wordIn reports whether strings.ToUpper(s) is a word of a table marked in
+// flag (see wordFlagsOf).
+func wordIn(s string, flag wordFlags) bool { return wordFlagsOf(s)&flag != 0 }
 
 // hasSuffixFoldBY reports strings.HasSuffix(strings.ToUpper(s), "BY") without
 // allocating for ASCII s.
@@ -311,7 +421,7 @@ func (r *KeywordCaseRule) keywordHits(src string, toks []models.TokenWithSpan, e
 			compoundHits(src, &lines, &toks[i], emit)
 			continue
 		}
-		upper, ok := keywordUpper(word)
+		kw, ok := keywordEntry(word)
 		if !ok {
 			continue
 		}
@@ -328,7 +438,7 @@ func (r *KeywordCaseRule) keywordHits(src string, toks []models.TokenWithSpan, e
 		if off+len(word) > len(src) || src[off:off+len(word)] != word {
 			continue
 		}
-		if !r.isKeywordRole(toks, i, upper) {
+		if !r.isKeywordRole(toks, i, kw) {
 			continue
 		}
 		emit(keywordHit{start: off, end: off + len(word), line: start.Line, col: start.Column})
@@ -530,14 +640,22 @@ var clickhouseFuncWords = map[string]bool{
 	"RANGE": true, "ROW": true, "ROLLUP": true, "CUBE": true, "GROUPING": true,
 }
 
-// bindSigils are the characters that make the word right after them a bind or
-// variable name (:offset, @rows, @@rows, $name, #temp).
-var bindSigils = map[string]bool{":": true, "@": true, "@@": true, "$": true, "#": true}
+// isBindSigil reports whether s is one of the characters that make the word
+// right after them a bind or variable name (:offset, @rows, @@rows, $name,
+// #temp).
+func isBindSigil(s string) bool {
+	switch s {
+	case ":", "@", "@@", "$", "#":
+		return true
+	}
+	return false
+}
 
-// isKeywordRole reports whether toks[i], an unquoted word of sqlKeywords with
-// upper-case spelling upper, is used as a keyword and not as an identifier,
+// isKeywordRole reports whether toks[i], an unquoted word of sqlKeywords whose
+// wordTable entry is kw, is used as a keyword and not as an identifier,
 // function name or bind name.
-func (r *KeywordCaseRule) isKeywordRole(toks []models.TokenWithSpan, i int, upper string) bool {
+func (r *KeywordCaseRule) isKeywordRole(toks []models.TokenWithSpan, i int, kw *wordEntry) bool {
+	upper := kw.name
 	var prev, next *models.TokenWithSpan
 	if i > 0 {
 		prev = &toks[i-1]
@@ -549,7 +667,7 @@ func (r *KeywordCaseRule) isKeywordRole(toks []models.TokenWithSpan, i int, uppe
 	if prev != nil {
 		pv := prev.Token.Value
 		// Bind and variable names: the sigil touches the word.
-		if bindSigils[pv] && prev.End == toks[i].Start {
+		if isBindSigil(pv) && prev.End == toks[i].Start {
 			return false
 		}
 		// Part of a qualified name: t.rows.
@@ -563,7 +681,7 @@ func (r *KeywordCaseRule) isKeywordRole(toks []models.TokenWithSpan, i int, uppe
 			case "SELECT", "WITH", "VALUES", "NOT", "MATERIALIZED", "RECURSIVE":
 			case "TABLE":
 				// CREATE TABLE t AS TABLE src; but "AS table," is an alias.
-				if next == nil || upperLookup(termEnd, next.Token.Value) {
+				if next == nil || wordIn(next.Token.Value, inTermEnd) {
 					return false
 				}
 			default:
@@ -576,16 +694,16 @@ func (r *KeywordCaseRule) isKeywordRole(toks []models.TokenWithSpan, i int, uppe
 		return false
 	}
 
-	if r.dialect == sqlkeywords.DialectClickHouse && clickhouseFuncWords[upper] &&
+	if r.dialect == sqlkeywords.DialectClickHouse && kw.flags&inClickhouseFunc != 0 &&
 		next != nil && next.Token.Value == "(" {
 		return false
 	}
 
-	if r.dialect == sqlkeywords.DialectClickHouse && r.clickhouseName(toks, i, upper, prev, next) {
+	if r.dialect == sqlkeywords.DialectClickHouse && r.clickhouseName(toks, i, kw, prev, next) {
 		return false
 	}
 
-	if ambiguousWords[upper] {
+	if kw.flags&inAmbiguous != 0 {
 		return !isOperandPosition(prev, next)
 	}
 	return true
@@ -615,7 +733,7 @@ var clickhouseTermStartPunct = map[string]bool{
 // ClickHouse, a case-sensitive name: a column used as an operand (SELECT
 // offset, end FROM t ORDER BY offset), the engine or index type that follows
 // ENGINE = or TYPE (Join, Set, set(100)).
-func (r *KeywordCaseRule) clickhouseName(toks []models.TokenWithSpan, i int, upper string, prev, next *models.TokenWithSpan) bool {
+func (r *KeywordCaseRule) clickhouseName(toks []models.TokenWithSpan, i int, kw *wordEntry, prev, next *models.TokenWithSpan) bool {
 	if prev != nil {
 		pv := prev.Token.Value
 		if strings.EqualFold(pv, "TYPE") {
@@ -625,23 +743,23 @@ func (r *KeywordCaseRule) clickhouseName(toks []models.TokenWithSpan, i int, upp
 			return true
 		}
 	}
-	if clickhouseStructural[upper] {
+	if kw.flags&inClickhouseStructural != 0 {
 		return false
 	}
-	if next != nil && !upperLookup(termEnd, next.Token.Value) {
+	if next != nil && !wordIn(next.Token.Value, inTermEnd) {
 		return false
 	}
 	if prev == nil {
 		return false
 	}
 	pv := prev.Token.Value
-	return upperLookup(clickhouseTermStartPunct, pv) || upperLookup(termStart, pv) || hasSuffixFoldBY(pv)
+	return wordFlagsOf(pv)&(inClickhouseTermStartPunct|inTermStart) != 0 || hasSuffixFoldBY(pv)
 }
 
 // isOperandPosition reports whether an ambiguous word between prev and next
 // is a column or table name rather than a keyword.
 func isOperandPosition(prev, next *models.TokenWithSpan) bool {
-	nextEnds := next == nil || upperLookup(termEnd, next.Token.Value)
+	nextEnds := next == nil || wordIn(next.Token.Value, inTermEnd)
 	if !nextEnds {
 		return false
 	}
@@ -652,7 +770,7 @@ func isOperandPosition(prev, next *models.TokenWithSpan) bool {
 		return false // 5 ROWS, 1 PRECEDING
 	}
 	pv := prev.Token.Value
-	if upperLookup(sqlKeywords, pv) && !upperLookup(termStart, pv) {
+	if f := wordFlagsOf(pv); f&inKeywords != 0 && f&inTermStart == 0 {
 		return false // PRIMARY KEY, CURRENT ROW, CREATE TABLE, ADD COLUMN
 	}
 	return true

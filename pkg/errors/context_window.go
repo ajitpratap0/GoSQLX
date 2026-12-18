@@ -85,24 +85,6 @@ func columnToByte(line string, col int) int {
 	return col
 }
 
-// clipLine returns the text to display for line, given the byte offset off of the
-// error within it (see columnToByte). Lines of at most contextMaxLine bytes are
-// returned verbatim. Longer lines are cut to about contextRadius bytes on either
-// side of off, on UTF-8 boundaries, with contextEllipsis marking each cut side;
-// the byte at off is always kept. start is the byte index in line where the
-// displayed text begins and prefixLen is the length of the leading ellipsis (0 or
-// len(contextEllipsis)).
-func clipLine(line string, off int) (display string, start, prefixLen int) {
-	if len(line) <= contextMaxLine {
-		return line, 0, 0
-	}
-	start, end := clipBounds(line, off)
-	var sb strings.Builder
-	sb.Grow(end - start + 2*len(contextEllipsis))
-	prefixLen = writeClipped(&sb, line, start, end)
-	return sb.String(), start, prefixLen
-}
-
 // clipBounds returns the byte range [start, end) of line that clipLine shows.
 // It never allocates: lines of at most contextMaxLine bytes yield the whole
 // line, and longer ones a window of about contextRadius bytes on either side of

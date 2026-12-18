@@ -228,6 +228,18 @@ func scratchTokens(sql string, d keywords.SQLDialect) ([]models.TokenWithSpan, [
 	}
 	out := make([]models.TokenWithSpan, len(toks), cap(toks))
 	copy(out, toks)
+	// Deep-copy the Word metadata so nothing the tokenizer may recycle on
+	// PutTokenizer is referenced by the returned tokens.
+	for i := range out {
+		if w := out[i].Token.Word; w != nil {
+			wc := *w
+			if w.Keyword != nil {
+				kc := *w.Keyword
+				wc.Keyword = &kc
+			}
+			out[i].Token.Word = &wc
+		}
+	}
 	return out, append([]models.Comment(nil), tkz.Comments...), true
 }
 

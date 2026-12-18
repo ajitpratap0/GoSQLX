@@ -19,12 +19,27 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
 	"github.com/ajitpratap0/GoSQLX/internal/metricsgate"
 )
 
+// TestCounterPaddedToCacheLine guards the layout: gets and puts each have
+// LineSize bytes of padding on both sides, so no line holding one of them can
+// hold the other count or anything outside the Counter, wherever the linker
+// places it.
 func TestCounterPaddedToCacheLine(t *testing.T) {
-	if got := unsafe.Sizeof(Counter{}); got != 64 {
-		t.Fatalf("Counter size = %d, want 64 (one cache line)", got)
+	const line = alignedpool.LineSize
+	var c Counter
+	gets, puts := unsafe.Offsetof(c.gets), unsafe.Offsetof(c.puts)
+	size := unsafe.Sizeof(c)
+	if gets < line {
+		t.Errorf("gets offset = %d, want at least %d bytes of leading padding", gets, line)
+	}
+	if puts-gets < line {
+		t.Errorf("puts - gets = %d bytes, want at least %d (separate lines)", puts-gets, line)
+	}
+	if trailing := size - puts - unsafe.Sizeof(c.puts); trailing < line-8 {
+		t.Errorf("trailing padding = %d, want at least %d", trailing, line-8)
 	}
 }
 

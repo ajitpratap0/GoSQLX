@@ -55,7 +55,7 @@ func TestGCSplitTable(t *testing.T) {
 	out := bashLib(t, nil, "perf_gc_split_table "+strings.Join(args, " "))
 	for _, want := range []string{
 		"| pkg/sql/parser BenchmarkPerformanceBaseline/SimpleSelect | 400.0 | 375.0 | -6.2% | 260.0 | 261.0 | +0.4% | 140.0 | 114.0 |",
-		"| pkg/sql/parser BenchmarkPerformanceBaseline/CTE | 1000.0 | - | - | - | - | - | - | - |",
+		"| pkg/sql/parser BenchmarkPerformanceBaseline/CTE-4 | 1000.0 | - | - | - | - | - | - | - |",
 	} {
 		if !strings.Contains(out, want+"\n") {
 			t.Errorf("table lacks row\n%s\ngot:\n%s", want, out)

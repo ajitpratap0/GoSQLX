@@ -693,6 +693,7 @@ log "gate exited $gate_rc"
 if [ $gate_rc -le 1 ] && [ $gate -eq 1 ] && [ "$(cat "$out/status")" = noisy ]; then
 	mkdir -p "$out/raw/attempt1"
 	mv "$out"/raw/gcoff-*.txt "$out/raw/attempt1/"
+	[ "$gcsplit" -eq 1 ] && cp "$out"/raw/gcon-*.txt "$out/raw/attempt1/"
 	cp "$out/report.md" "$out/status" "$out/benchstat.txt" "$out/raw/attempt1/"
 	if [ "$layouts" -gt 0 ]; then
 		# Measuring the same binaries again would repeat whatever made the
@@ -707,6 +708,9 @@ if [ $gate_rc -le 1 ] && [ $gate -eq 1 ] && [ "$(cat "$out/status")" = noisy ]; 
 		log "A/A control noisy; measuring the primary metric once more"
 	fi
 	measure gcoff "$rounds" "${primary_arms[@]}"
+	# Keep the GC split's default-GC arms on the same layouts as the GC-off
+	# arms it is subtracted from.
+	[ "$gcsplit" -eq 1 ] && measure gcon "$sec_rounds" base head
 	gate_rc=0
 	final_flags=(-final)
 	judge ${final_flags[@]+"${final_flags[@]}"} || gate_rc=$?
@@ -735,7 +739,7 @@ if [ "${gcsplit:-0}" -eq 1 ] && [ -f "$out/report.md" ]; then
 		echo
 		echo "### GC split: default GC vs GC off (GOMEMLIMIT $memlimit)"
 		echo
-		echo "Medians over $sec_rounds rounds per arm, ns/op, -cpu 1. GC ns/op is the default-GC median minus the GC-off median: growth there without growth in GC-off time points at heap kept live across GC cycles (for example tables built at package init), not at slower code."
+		echo "Medians over $sec_rounds rounds per arm, ns/op, -cpu 1. GC ns/op is the net difference between the default-GC and GC-off medians (it also absorbs any difference in page reuse and fresh-page cost between the two modes, so read it as a net figure, not pure collector time): growth there without growth in GC-off time points at heap kept live across GC cycles (for example tables built at package init), not at slower code."
 		echo
 		perf_gc_split_table "$out/raw/gcon-base.txt" "$out/raw/gcon-head.txt" "$out/raw/gcoff-base.txt" "$out/raw/gcoff-head.txt"
 	} >>"$out/report.md"

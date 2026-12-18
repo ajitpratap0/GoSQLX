@@ -29,7 +29,8 @@ PERF_GOMEMLIMIT_DEFAULT=64MiB
 #   limit high enough (default below) that no collection runs during a
 #   benchmark, and reports the difference as GC cost per op: a GC-root change
 #   moves only the GC cost, a code change moves the GOGC=off time. The higher
-#   limit gives up page reuse (see above), which both arms pay alike.
+#   limit gives up page reuse (see above), so the difference is a net figure that also
+#   contains any page-reuse asymmetry between the modes.
 PERF_GCSPLIT_GOMEMLIMIT_DEFAULT=1GiB
 
 # perf_gomemlimit prints the GOMEMLIMIT that GOGC=off runs use, or "off".
@@ -159,8 +160,9 @@ perf_gc_split_table() {
 		FNR == 1 { arm++ }
 		/^pkg:/ { pkg = $2; sub(/^github\.com\/ajitpratap0\/GoSQLX\//, "", pkg) }
 		/^Benchmark/ {
+			# -cpu 1 means Go appends no GOMAXPROCS suffix, so a trailing
+			# -N is part of the sub-benchmark name and must be kept.
 			name = $1
-			sub(/-[0-9]+$/, "", name)
 			for (i = 2; i < NF; i++) if ($(i + 1) == "ns/op") {
 				b = pkg " " name
 				if (!(b in seen)) { seen[b] = 1; order[++nb] = b }

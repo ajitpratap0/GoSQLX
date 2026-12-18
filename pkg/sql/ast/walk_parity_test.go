@@ -18,11 +18,14 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
+	"runtime/debug"
 	"sync"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/benchcorpus"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -496,5 +499,36 @@ func TestUncheckedStatements_SharedAndCyclicNodes(t *testing.T) {
 	}
 	if len(want) == 0 {
 		t.Fatal("fixture reports nothing")
+	}
+}
+
+// transientStmt is a statement whose Children allocate fresh child nodes on
+// every call, so those children are reachable only through the traversal.
+type transientStmt struct {
+	ast.UtilityStatement
+	n int
+}
+
+func (s *transientStmt) Children() []ast.Node {
+	kids := make([]ast.Node, 0, s.n)
+	for i := 0; i < s.n; i++ {
+		kids = append(kids, &ast.UtilityStatement{Kind: "SET", Pos: models.Location{Line: i + 1, Column: 1}})
+	}
+	return kids
+}
+
+// TestUncheckedStatements_TransientChildrenSurviveGC checks that a child freed
+// while the traversal runs cannot have its address reused by a later node and
+// be mistaken for an already-visited one.
+func TestUncheckedStatements_TransientChildrenSurviveGC(t *testing.T) {
+	const kids = 4000
+	defer debug.SetGCPercent(debug.SetGCPercent(1))
+	for round := 0; round < 5; round++ {
+		block := &ast.BlockStatement{Body: []ast.Statement{&transientStmt{n: kids}}}
+		tree := &ast.AST{Statements: []ast.Statement{block}}
+		runtime.GC()
+		if got := tree.UncheckedStatements(); len(got) != kids {
+			t.Fatalf("round %d: reported %d unchecked statements, want %d", round, len(got), kids)
+		}
 	}
 }

@@ -140,10 +140,13 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 		value := reflect.ValueOf(current.node)
 		if value.Kind() == reflect.Pointer {
 			key := uncheckedIdentity{value.Type(), value.Pointer(), current.typed}
-			if seen[key] {
+			if _, dup := seen[key]; dup {
 				continue
 			}
-			seen[key] = true
+			// The node itself is the value so that the visited set keeps it
+			// reachable: a transient child freed mid-traversal could otherwise
+			// have its address reused by a later node, which would be skipped.
+			seen[key] = current.node
 		}
 		if u, ok := current.node.(*UtilityStatement); ok {
 			topLevel := a.Statements[current.index] == Statement(u)
@@ -219,7 +222,7 @@ type uncheckedIdentity struct {
 // empty with every consumed slot already zeroed. peak is the largest number
 // of entries seen has held, which bounds its capacity.
 type uncheckedScratch struct {
-	seen  map[uncheckedIdentity]bool
+	seen  map[uncheckedIdentity]Node
 	stack []uncheckedEntry
 	kids  []Node
 	done  bool
@@ -241,7 +244,7 @@ var uncheckedPool = sync.Pool{
 }
 
 func newUncheckedScratch() *uncheckedScratch {
-	return &uncheckedScratch{seen: make(map[uncheckedIdentity]bool)}
+	return &uncheckedScratch{seen: make(map[uncheckedIdentity]Node)}
 }
 
 func getUncheckedScratch() *uncheckedScratch {
@@ -264,7 +267,7 @@ func putUncheckedScratch(sc *uncheckedScratch) {
 	}
 	sc.peak = max(sc.peak, n)
 	if sc.peak > uncheckedShrinkMin && n*4 < sc.peak {
-		sc.seen, sc.peak = make(map[uncheckedIdentity]bool, n), n
+		sc.seen, sc.peak = make(map[uncheckedIdentity]Node, n), n
 	} else {
 		clear(sc.seen)
 	}

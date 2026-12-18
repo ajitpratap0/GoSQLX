@@ -351,6 +351,7 @@ func parseSQLInternal(sql, dialect string) (map[string]any, error) {
 	if empty {
 		return map[string]any{"statement_count": 0, "statement_types": []string{}}, nil
 	}
+	defer ast.ReleaseAST(tree) // the result holds copies, never tree nodes
 
 	return parseTreeResult(tree), nil
 }
@@ -384,6 +385,7 @@ func extractMetadataInternal(sql, dialect string) (map[string]any, error) {
 	if empty {
 		return map[string]any{"tables": []string{}, "columns": []string{}, "functions": []string{}}, nil
 	}
+	defer ast.ReleaseAST(tree) // ExtractMetadata returns independent copies
 
 	return metadataTreeResult(tree), nil
 }

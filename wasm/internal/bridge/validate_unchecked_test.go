@@ -5,6 +5,7 @@ package bridge
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -68,7 +69,7 @@ func TestValidateWithUncheckedMatchesLegacy(t *testing.T) {
 // followed by small ones that overwrite the same buffer.
 func TestPooledResponseStringsSurviveBufferReuse(t *testing.T) {
 	big := HighlightJSON(Highlight(wasmBenchQueries[2].sql, ""))
-	want := big
+	want := strings.Clone(big) // independent of the pooled buffer
 	for range 50 {
 		_ = ValidateJSON(nil)
 		_ = TextJSON(TextResponse{Result: "x"})

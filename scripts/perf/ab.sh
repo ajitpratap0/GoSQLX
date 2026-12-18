@@ -29,6 +29,12 @@
 #   - Optional secondary metric (-g): default GC, GOMAXPROCS=1, one round on
 #     each of the first min(K, 10) layouts (with -k 0: -r rounds). It is
 #     informational, so it gets a smaller share of the time budget.
+#   - Optional GC split (-M): the secondary default-GC metric over every
+#     round, and the GOGC=off arms with GOMEMLIMIT 1GiB (PERF_GCSPLIT_GOMEMLIMIT;
+#     PERF_GOMEMLIMIT still wins) so no collection runs inside a benchmark.
+#     The report gains a table of both medians per arm and their difference,
+#     the GC cost per op: heap kept live at package init (GC roots) moves only
+#     the GC cost, a code change moves the GOGC=off time.
 #   - Optional instruction counts (-i): cmd/perfdriver under `perf stat`,
 #     else cachegrind, else macOS `/usr/bin/time -l`, at two iteration counts;
 #     the difference divided by the extra iterations is instructions/op.
@@ -60,6 +66,8 @@
 #   -a          add the A/A' control arm
 #   -g          add the secondary (default GC) metric
 #   -i          measure instructions/op with cmd/perfdriver
+#   -M          GC split: report default-GC and GOGC=off (GOMEMLIMIT 1GiB) medians
+#               and the GC cost per op of every benchmark (implies -g, every round)
 #   -G          gate mode: -a -g -i, and when the A/A' is noisy re-link every arm
 #               with fresh layout seeds and re-measure once
 #   -e          enforce: exit 1 on a regression (default: report only)
@@ -71,8 +79,9 @@
 #   PIN_CPU     CPU for taskset (default: the last online CPU; "none" disables pinning)
 #   BENCHSTAT   benchstat command (default: benchstat on PATH, else the pinned version via go run)
 #   IR_SAMPLES  samples per perfdriver case, median taken (default 3, every backend)
-#   PERF_GOMEMLIMIT  GOMEMLIMIT of the GOGC=off runs (default 64MiB; "off" unsets
-#               it; otherwise digits with an optional B/KiB/MiB/GiB/TiB suffix)
+#   PERF_GOMEMLIMIT  GOMEMLIMIT of the GOGC=off runs (default 64MiB, with -M 1GiB;
+#               "off" unsets it; otherwise digits with an optional B/KiB/MiB/GiB/TiB suffix)
+#   PERF_GCSPLIT_GOMEMLIMIT  the -M default (1GiB) when PERF_GOMEMLIMIT is unset
 #
 # Output: DIR/report.md (also printed), DIR/status (pass, regression,
 # inconclusive), DIR/raw/*.txt (raw benchmark output, each binary's results
@@ -94,12 +103,12 @@ usage() { sed -n '2,/^set -euo/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; }
 die() { echo "ab.sh: $1" >&2; exit "${2:-3}"; }
 log() { echo "ab.sh: $*" >&2; }
 
-out="" rounds=20 benchtime=100ms layouts=20 seed0="" suite="" aa=0 sec=0 ir=0 gate=0 enforce=0 accepted=0 title=""
+out="" rounds=20 benchtime=100ms layouts=20 seed0="" suite="" aa=0 sec=0 ir=0 gate=0 enforce=0 accepted=0 title="" gcsplit=0
 budget=0 budget_given=0 ext_deadline=0 kmax=200
 ext_status=off ext_stages=0 ext_seconds=0 ext_j=0 ext_count=0 ext_k=0 ext_warmups=0
 ext_clause="" final_flags=() ext_dirs=()
 adhoc=()
-while getopts ":o:r:t:k:B:E:K:S:s:b:T:agiGeAh" opt; do
+while getopts ":o:r:t:k:B:E:K:S:s:b:T:agiMGeAh" opt; do
 	case $opt in
 		o) out=$OPTARG ;;
 		r) rounds=$OPTARG ;;
@@ -114,6 +123,7 @@ while getopts ":o:r:t:k:B:E:K:S:s:b:T:agiGeAh" opt; do
 		a) aa=1 ;;
 		g) sec=1 ;;
 		i) ir=1 ;;
+		M) gcsplit=1 sec=1 ;;
 		G) gate=1 aa=1 sec=1 ir=1 ;;
 		e) enforce=1 ;;
 		A) accepted=1 ;;
@@ -164,6 +174,12 @@ set_seeds "$seed0"
 nbin=$layouts # binaries per arm and package
 [ "$nbin" -gt 0 ] || nbin=1
 [ -z "$title" ] || [ $enforce -eq 0 ] || die "-T (report only) and -e are exclusive" 2
+if [ $gcsplit -eq 1 ]; then
+	PERF_GOMEMLIMIT=$(perf_gcsplit_gomemlimit)
+	gcoff_env=()
+	while IFS= read -r kv; do gcoff_env+=("$kv"); done < <(perf_gcoff_env)
+	memlimit=$(perf_gomemlimit)
+fi
 perf_check_gomemlimit || exit 2
 
 root=$(git rev-parse --show-toplevel)
@@ -450,7 +466,7 @@ primary_arms=(base head)
 [ $aa -eq 1 ] && primary_arms+=(base2)
 
 sec_rounds=$rounds
-if [ "$layouts" -gt 0 ]; then
+if [ "$layouts" -gt 0 ] && [ $gcsplit -eq 0 ]; then
 	sec_rounds=$layouts
 	[ "$sec_rounds" -le 10 ] || sec_rounds=10
 fi
@@ -713,6 +729,16 @@ if [ "$ext_status" != off ]; then
 	judge ${final_flags[@]+"${final_flags[@]}"} || gate_rc=$?
 else
 	echo "extension:   off (budget ${budget}s, cap $kmax)" >>"$out/env.txt"
+fi
+if [ "${gcsplit:-0}" -eq 1 ] && [ -f "$out/report.md" ]; then
+	{
+		echo
+		echo "### GC split: default GC vs GC off (GOMEMLIMIT $memlimit)"
+		echo
+		echo "Medians over $sec_rounds rounds per arm, ns/op, -cpu 1. GC ns/op is the default-GC median minus the GC-off median: growth there without growth in GC-off time points at heap kept live across GC cycles (for example tables built at package init), not at slower code."
+		echo
+		perf_gc_split_table "$out/raw/gcon-base.txt" "$out/raw/gcon-head.txt" "$out/raw/gcoff-base.txt" "$out/raw/gcoff-head.txt"
+	} >>"$out/report.md"
 fi
 log "measured in $(($(date +%s) - started))s; verdict $(cat "$out/status" 2>/dev/null || echo unknown)"
 [ -f "$out/report.md" ] && cat "$out/report.md"

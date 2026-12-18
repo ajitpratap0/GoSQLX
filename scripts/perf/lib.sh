@@ -20,9 +20,28 @@
 #   equal).
 PERF_GOMEMLIMIT_DEFAULT=64MiB
 
+# GC split (ab.sh -M)
+#   Heap that stays live in every process (tables built at package init) is
+#   invisible to B/op and allocs/op but is marked again by every GC cycle, so
+#   it shows up as a slower parse at default GOGC only. v1.19.0 lost 4-6% on
+#   the parse benchmarks that way with no change in GC-free time. The split
+#   mode measures every benchmark both at default GC and at GOGC=off with a
+#   limit high enough (default below) that no collection runs during a
+#   benchmark, and reports the difference as GC cost per op: a GC-root change
+#   moves only the GC cost, a code change moves the GOGC=off time. The higher
+#   limit gives up page reuse (see above), which both arms pay alike.
+PERF_GCSPLIT_GOMEMLIMIT_DEFAULT=1GiB
+
 # perf_gomemlimit prints the GOMEMLIMIT that GOGC=off runs use, or "off".
 perf_gomemlimit() {
 	printf '%s\n' "${PERF_GOMEMLIMIT:-$PERF_GOMEMLIMIT_DEFAULT}"
+}
+
+# perf_gcsplit_gomemlimit prints the GOMEMLIMIT of the GOGC=off arms of the
+# GC split mode: PERF_GOMEMLIMIT when set, else PERF_GCSPLIT_GOMEMLIMIT
+# (default PERF_GCSPLIT_GOMEMLIMIT_DEFAULT).
+perf_gcsplit_gomemlimit() {
+	printf '%s\n' "${PERF_GOMEMLIMIT:-${PERF_GCSPLIT_GOMEMLIMIT:-$PERF_GCSPLIT_GOMEMLIMIT_DEFAULT}}"
 }
 
 # perf_check_gomemlimit fails with a message on stderr unless the limit is
@@ -114,4 +133,50 @@ perf_plan_regex() {
 			for (i=1; i<=n; i++) out=out (out == "" ? "" : "|") regex[i]
 			print out
 		}' "$1"
+}
+
+# perf_gc_split_table BASE_GCON HEAD_GCON BASE_GCOFF HEAD_GCOFF prints a
+# Markdown table with, per benchmark, the median ns/op of each raw benchmark
+# file (default GC and GOGC=off, base and head) and the GC cost per op, the
+# default-GC median minus the GOGC=off median. Benchmarks are keyed by their
+# pkg: line and name; one missing from a file shows as "-".
+perf_gc_split_table() {
+	awk '
+		function median(key, n, i, j, t, a) {
+			n = cnt[key]
+			if (!n) return ""
+			for (i = 1; i <= n; i++) a[i] = val[key, i]
+			for (i = 2; i <= n; i++) {
+				t = a[i]
+				for (j = i - 1; j >= 1 && a[j] > t; j--) a[j + 1] = a[j]
+				a[j + 1] = t
+			}
+			return n % 2 ? a[(n + 1) / 2] : (a[n / 2] + a[n / 2 + 1]) / 2
+		}
+		function pct(a, b) { return (a == "" || b == "" || a == 0) ? "-" : sprintf("%+.1f%%", (b - a) / a * 100) }
+		function ns(v) { return v == "" ? "-" : sprintf("%.1f", v) }
+		function gc(on, off) { return (on == "" || off == "") ? "" : on - off }
+		FNR == 1 { arm++ }
+		/^pkg:/ { pkg = $2; sub(/^github\.com\/ajitpratap0\/GoSQLX\//, "", pkg) }
+		/^Benchmark/ {
+			name = $1
+			sub(/-[0-9]+$/, "", name)
+			for (i = 2; i < NF; i++) if ($(i + 1) == "ns/op") {
+				b = pkg " " name
+				if (!(b in seen)) { seen[b] = 1; order[++nb] = b }
+				k = arm SUBSEP b
+				val[k, ++cnt[k]] = $i
+			}
+		}
+		END {
+			print "| Benchmark | default GC base | default GC head | Δ | GC off base | GC off head | Δ | GC ns/op base | GC ns/op head |"
+			print "|---|---:|---:|---:|---:|---:|---:|---:|---:|"
+			for (i = 1; i <= nb; i++) {
+				b = order[i]
+				onb = median(1 SUBSEP b); onh = median(2 SUBSEP b)
+				offb = median(3 SUBSEP b); offh = median(4 SUBSEP b)
+				printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", b, ns(onb), ns(onh), pct(onb, onh),
+					ns(offb), ns(offh), pct(offb, offh), ns(gc(onb, offb)), ns(gc(onh, offh))
+			}
+		}' "$@"
 }

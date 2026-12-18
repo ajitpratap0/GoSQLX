@@ -5,7 +5,9 @@ package formatter_test
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -125,11 +127,22 @@ func TestFormatOutputDump(t *testing.T) {
 			dialects[c.Dialect] = true
 		}
 	}
-	files, err := filepath.Glob(filepath.Join("..", "..", "testdata", "realworld", "*", "*.sql"))
+	corpus, err := os.OpenRoot(filepath.Join("..", "..", "testdata", "realworld"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := os.Getenv("GOSQLX_FORMAT_DUMP_BASE")
+	defer corpus.Close()
+	files, err := fs.Glob(corpus.FS(), "*/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var baseRoot *os.Root
+	if base := os.Getenv("GOSQLX_FORMAT_DUMP_BASE"); base != "" {
+		if baseRoot, err = os.OpenRoot(base); err != nil {
+			t.Fatal(err)
+		}
+		defer baseRoot.Close()
+	}
 	for _, dialect := range benchcorpus.Dialects() {
 		if !dialects[dialect] {
 			continue
@@ -140,28 +153,28 @@ func TestFormatOutputDump(t *testing.T) {
 			format(&sb, st.Key(), st.SQL, d)
 		}
 		for _, f := range files {
-			if filepath.Base(filepath.Dir(f)) != dialect {
+			if path.Dir(f) != dialect {
 				continue
 			}
-			raw, err := os.ReadFile(f)
+			raw, err := corpus.ReadFile(f)
 			if err != nil {
 				t.Fatal(err)
 			}
-			format(&sb, filepath.ToSlash(f), string(raw), d)
+			format(&sb, "../../testdata/realworld/"+f, string(raw), d)
 		}
 		name := filepath.Join(dir, dialect+".out")
 		if err := os.WriteFile(name, []byte(sb.String()), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if base == "" {
+		if baseRoot == nil {
 			continue
 		}
-		want, err := os.ReadFile(filepath.Join(base, dialect+".out"))
+		want, err := baseRoot.ReadFile(dialect + ".out")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if string(want) != sb.String() {
-			t.Errorf("%s: output differs from %s", name, base)
+			t.Errorf("%s: output differs from the base dump", name)
 		}
 	}
 }

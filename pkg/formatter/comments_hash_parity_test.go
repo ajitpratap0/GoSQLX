@@ -87,21 +87,34 @@ func innerMatchDiff(src []models.TokenWithSpan, rt []renderedToken) (int, error)
 		order = append(order, i)
 	}
 	for _, group := range []bool{false, true} {
-		scratch := getInnerScratch()
-		var m innerMatcher
-		m.init(src, rt, scratch, group)
-		for _, i := range order {
-			wr, wok := ref(i)
-			gr, gok := m.find(i)
-			if gok != wok || (wok && gr != wr) {
-				putInnerScratch(scratch)
-				return matched, fmt.Errorf("grouped=%v token %d (%q): find = %d, %v; want %d, %v", group, i, src[i].Token.Value, gr, gok, wr, wok)
-			}
-			if !group && wok {
-				matched++
-			}
+		n, err := innerMatchDiffMode(src, rt, ref, order, group)
+		if err != nil {
+			return matched, err
 		}
-		putInnerScratch(scratch)
+		if !group {
+			matched = n
+		}
+	}
+	return matched, nil
+}
+
+// innerMatchDiffMode runs one mode of innerMatchDiff, returning how many
+// tokens matched.
+func innerMatchDiffMode(src []models.TokenWithSpan, rt []renderedToken, ref func(int) (int, bool), order []int, group bool) (int, error) {
+	scratch := getInnerScratch()
+	defer putInnerScratch(scratch)
+	var m innerMatcher
+	m.init(src, rt, scratch, group)
+	matched := 0
+	for _, i := range order {
+		wr, wok := ref(i)
+		gr, gok := m.find(i)
+		if gok != wok || (wok && gr != wr) {
+			return matched, fmt.Errorf("grouped=%v token %d (%q): find = %d, %v; want %d, %v", group, i, src[i].Token.Value, gr, gok, wr, wok)
+		}
+		if wok {
+			matched++
+		}
 	}
 	return matched, nil
 }
@@ -275,5 +288,40 @@ func TestPlaceInnerManyComments(t *testing.T) {
 	}
 	if !strings.Contains(out, "t -- last\n") {
 		t.Errorf("line comment not kept after FROM t:\n%s", out)
+	}
+}
+
+// TestInnerMatcherRepeatedPair matches statements made of one pair repeated
+// many times (every token of them asked about, as when each carries a
+// comment) against the reference, with equal and unequal counts on both
+// sides, so the grouped matcher resolves a large group.
+func TestInnerMatcherRepeatedPair(t *testing.T) {
+	tok := func(v string) models.TokenWithSpan {
+		return models.TokenWithSpan{Token: models.Token{Type: models.TokenTypeIdentifier, Value: v}}
+	}
+	build := func(n int, upper bool) ([]models.TokenWithSpan, []renderedToken) {
+		var src []models.TokenWithSpan
+		var rt []renderedToken
+		for i := 0; i < n; i++ {
+			src = append(src, tok("a"), tok("b"))
+			v1, v2 := "a", "b"
+			if upper {
+				v1, v2 = "A", "B"
+			}
+			rt = append(rt, renderedToken{typ: models.TokenTypeIdentifier, value: v1}, renderedToken{typ: models.TokenTypeIdentifier, value: v2})
+		}
+		return src, rt
+	}
+	for _, n := range []int{1, 40, 500} {
+		src, rt := build(n, true)
+		if matched, err := innerMatchDiff(src, rt); err != nil || matched != 2*len(src) {
+			t.Errorf("n=%d equal counts: matched %d of %d lookups, err %v", n, matched, 2*len(src), err)
+		}
+		if _, err := innerMatchDiff(src, rt[:len(rt)-2]); err != nil {
+			t.Errorf("n=%d fewer rendered: %v", n, err)
+		}
+		if _, err := innerMatchDiff(src[:len(src)-2], rt); err != nil {
+			t.Errorf("n=%d fewer source: %v", n, err)
+		}
 	}
 }

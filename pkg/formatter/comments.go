@@ -1562,6 +1562,10 @@ type innerMatcher struct {
 	// keys themselves are compared.
 	srcKeys, rtKeys []string
 
+	// resolved holds the result of every source token whose group has been
+	// resolved; allocated on first use.
+	resolved []innerFound
+
 	memo  [innerMemo]innerFound
 	found int // results stored in memo so far, the oldest overwritten first
 }
@@ -1570,6 +1574,7 @@ type innerMatcher struct {
 type innerFound struct {
 	src, rt int32
 	ok      bool
+	done    bool // resolved only: the group of this token is resolved
 }
 
 // innerScratch holds the pair hash slices of an innerMatcher between calls.
@@ -1682,51 +1687,89 @@ func (m *innerMatcher) find(i int) (int, bool) {
 
 // match is find without the memo.
 func (m *innerMatcher) match(i int) (int, bool) {
+	if m.groups != nil {
+		if m.resolved == nil {
+			m.resolved = make([]innerFound, len(m.src))
+		}
+		if !m.resolved[i].done {
+			m.resolveGroup(m.srcPair[i])
+		}
+		f := m.resolved[i]
+		return int(f.rt), f.ok
+	}
 	h := m.srcPair[i]
 	ord, total := 0, 0
 	at, count := 0, 0
-	visitSrc := func(k int) {
-		if k == i || m.srcPairEqual(k, i) {
+	for k, x := range m.srcPair {
+		if x == h && (k == i || m.srcPairEqual(k, i)) {
 			if k < i {
 				ord++
 			}
 			total++
 		}
 	}
-	visitRT := func(j int) {
-		if m.crossPairEqual(i, j) {
+	for j, x := range m.rtPair {
+		if x == h && m.crossPairEqual(i, j) {
 			if count == ord {
 				at = j
 			}
 			count++
 		}
 	}
-	if m.groups != nil {
-		// Source indexes come first in a group, so ord is complete before
-		// the first rendered index.
-		for _, x := range m.groups[h] {
-			if k := int(x); k < len(m.src) {
-				visitSrc(k)
-			} else {
-				visitRT(k - len(m.src))
-			}
-		}
-	} else {
-		for k, x := range m.srcPair {
-			if x == h {
-				visitSrc(k)
-			}
-		}
-		for j, x := range m.rtPair {
-			if x == h {
-				visitRT(j)
-			}
-		}
-	}
 	if count != total || ord >= count {
 		return 0, false
 	}
 	return at, true
+}
+
+// resolveGroup resolves every source token whose pair hash is h in one pass
+// over the group, so that a pair repeated many times costs one scan however
+// many of its tokens carry a comment. A hash collision may put tokens with
+// different pair keys in one group; the exact comparisons tell them apart
+// and they are tracked as separate classes.
+func (m *innerMatcher) resolveGroup(h uint64) {
+	type class struct {
+		rep, total int
+		rts        []int
+	}
+	type member struct{ k, class, ord int }
+	var classes []class
+	var srcs []member
+	members := m.groups[h]
+	// Source indexes come first in a group, so every class is complete
+	// before the first rendered index.
+	for _, x := range members {
+		k := int(x)
+		if k >= len(m.src) {
+			break
+		}
+		c := 0
+		for c < len(classes) && !m.srcPairEqual(classes[c].rep, k) {
+			c++
+		}
+		if c == len(classes) {
+			classes = append(classes, class{rep: k})
+		}
+		srcs = append(srcs, member{k: k, class: c, ord: classes[c].total})
+		classes[c].total++
+	}
+	for _, x := range members[len(srcs):] {
+		j := int(x) - len(m.src)
+		for c := range classes {
+			if m.crossPairEqual(classes[c].rep, j) {
+				classes[c].rts = append(classes[c].rts, j)
+				break
+			}
+		}
+	}
+	for _, s := range srcs {
+		c := classes[s.class]
+		f := innerFound{src: int32(s.k), done: true}
+		if len(c.rts) == c.total && s.ord < len(c.rts) {
+			f.rt, f.ok = int32(c.rts[s.ord]), true
+		}
+		m.resolved[s.k] = f
+	}
 }
 
 // srcPairEqual reports whether the pair keys of source tokens a and b are

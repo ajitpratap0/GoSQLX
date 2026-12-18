@@ -4,7 +4,9 @@
 package formatter
 
 import (
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -39,7 +41,12 @@ func collectAgrees(t *testing.T, name string, src []models.TokenWithSpan) {
 // on its own and with the statements around it (which overflows the set),
 // and over shapes the corpus may lack.
 func TestCollectMatchesReference(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "..", "testdata", "realworld", "*", "*.sql"))
+	root, err := os.OpenRoot(filepath.Join("..", "..", "testdata", "realworld"))
+	if err != nil {
+		t.Fatalf("open corpus: %v", err)
+	}
+	defer root.Close()
+	files, err := fs.Glob(root.FS(), "*/*.sql")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no corpus: %v", err)
 	}
@@ -47,13 +54,13 @@ func TestCollectMatchesReference(t *testing.T) {
 	defer tokenizer.PutTokenizer(tkz)
 	statements, sets := 0, 0
 	for _, f := range files {
-		raw, err := os.ReadFile(f)
+		raw, err := root.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
 		tkz.Reset()
 		tkz.KeepExecutableComments(true)
-		if d, err := keywords.ResolveDialect(filepath.Base(filepath.Dir(f))); err == nil && d != "" {
+		if d, err := keywords.ResolveDialect(path.Dir(f)); err == nil && d != "" {
 			tkz.SetDialect(d)
 		}
 		toks, err := tokscratch.String(tkz, string(raw))

@@ -20,6 +20,7 @@ import (
 	"fmt"
 
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -362,7 +363,7 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 		return recovered, nil
 	}
 
-	astNode, err := p.ParseContextFromModelTokens(ctx, tokens)
+	astNode, err := scratchparse.ParseContext(ctx, p, tokens)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, wrapContextErr(ctxErr)

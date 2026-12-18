@@ -16,6 +16,7 @@ package tokenizer
 
 import (
 	"bytes"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
 	"github.com/ajitpratap0/GoSQLX/internal/poolstats"
@@ -255,14 +256,86 @@ func (t *Tokenizer) Reset() {
 
 	// Zero the scratch tokens and the Words handed out from the scratch slab
 	// (their strings belong to the previous input) and keep the backing
-	// arrays unless the token slice has grown large. useWordSlab never grows
-	// wordSlab past maxRetainedWordSlab.
-	if cap(t.tokBuf) > maxRetainedTokBuf {
-		t.tokBuf = nil
-	} else {
+	// arrays unless they have grown large. A large one that fits the shared
+	// caps goes, zeroed, to the shared pool for the next large script on any
+	// tokenizer; a larger one is dropped.
+	switch c := cap(t.tokBuf); {
+	case c <= maxRetainedTokBuf:
 		clear(t.tokBuf)
 		t.tokBuf = t.tokBuf[:0]
+	case c <= maxSharedTokBuf:
+		clear(t.tokBuf)
+		putSharedTokBuf(t.tokBuf[:0])
+		t.tokBuf = nil
+	default:
+		t.tokBuf = nil
 	}
 	clear(t.wordSlab[:t.wordSlabUsed])
 	t.wordSlabUsed = 0
+	if cap(t.wordSlab) > maxRetainedWordSlab {
+		// useWordSlab only borrows slabs this large from sharedWordSlabs, and
+		// never above maxSharedWordSlab.
+		putSharedWordSlab(t.wordSlab[:0])
+		t.wordSlab = nil
+	}
+}
+
+// maxSharedTokBuf is the largest scratch token slice capacity (in tokens,
+// about 4.5 MiB at 72 B per token) that Reset hands to sharedTokBufs instead
+// of dropping. Scratch calls whose estimate exceeds maxRetainedTokBuf borrow
+// from it, so a stream of scripts larger than about 25 KB reuses one buffer
+// instead of allocating and zeroing a new multi-megabyte slice per call.
+const maxSharedTokBuf = 64 << 10
+
+// maxSharedWordSlab is the largest Word slab (in Words, 32 B each on 64-bit
+// platforms, so 2 MiB) shared through sharedWordSlabs.
+const maxSharedWordSlab = 64 << 10
+
+// sharedTokBufs and sharedWordSlabs hold the large scratch buffers that
+// outgrew the per-tokenizer retention caps, as *[]T with length 0 and every
+// element zero (the tokBuf and wordSlab invariants), so a slab taken from
+// them never keeps a previous caller's SQL alive. Being sync.Pools, they are
+// emptied by the garbage collector when idle and need no size bound of their
+// own.
+var (
+	sharedTokBufs   sync.Pool
+	sharedWordSlabs sync.Pool
+)
+
+// putSharedTokBuf adds buf, which must have length 0, be all zero up to its
+// capacity and fit maxSharedTokBuf, to sharedTokBufs.
+func putSharedTokBuf(buf []models.TokenWithSpan) {
+	sharedTokBufs.Put(&buf)
+}
+
+// takeSharedTokBuf returns an empty, all-zero token slice with capacity of at
+// least n for a scratch call, borrowed from sharedTokBufs when one is large
+// enough and freshly allocated otherwise. n must exceed maxRetainedTokBuf.
+func takeSharedTokBuf(n int) []models.TokenWithSpan {
+	if p, ok := sharedTokBufs.Get().(*[]models.TokenWithSpan); ok {
+		if cap(*p) >= n {
+			return (*p)[:0]
+		}
+		// Too small for this call: keep it for a smaller script.
+		sharedTokBufs.Put(p)
+	}
+	return make([]models.TokenWithSpan, 0, n)
+}
+
+// putSharedWordSlab adds slab, which must have length 0, be all zero up to
+// its capacity and fit maxSharedWordSlab, to sharedWordSlabs.
+func putSharedWordSlab(slab []models.Word) {
+	sharedWordSlabs.Put(&slab)
+}
+
+// takeSharedWordSlab is takeSharedTokBuf for Word slabs. n must exceed
+// maxRetainedWordSlab and be at most maxSharedWordSlab.
+func takeSharedWordSlab(n int) []models.Word {
+	if p, ok := sharedWordSlabs.Get().(*[]models.Word); ok {
+		if cap(*p) >= n {
+			return (*p)[:0]
+		}
+		sharedWordSlabs.Put(p)
+	}
+	return make([]models.Word, 0, n)
 }

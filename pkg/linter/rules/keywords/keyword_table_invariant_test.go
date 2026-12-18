@@ -16,7 +16,6 @@ package keywords
 
 import (
 	"io/fs"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -255,7 +254,7 @@ func TestKeywordLookupRandomDifferential(t *testing.T) {
 	for w := range sqlKeywords {
 		pieces = append(pieces, w, strings.ToLower(w))
 	}
-	rng := rand.New(rand.NewPCG(1, 2))
+	rng := &splitMix{state: 1}
 	n := 200000
 	if testing.Short() {
 		n = 20000
@@ -283,4 +282,18 @@ func FuzzKeywordLookupDifferential(f *testing.F) {
 	f.Fuzz(func(t *testing.T, word string) {
 		checkLookupDifferential(t, word)
 	})
+}
+
+// splitMix is a tiny deterministic SplitMix64 generator. The differential test
+// needs a fixed, reproducible sequence, not randomness of any quality.
+type splitMix struct{ state uint64 }
+
+// IntN returns a value in [0, n).
+func (s *splitMix) IntN(n int) int {
+	s.state += 0x9e3779b97f4a7c15
+	z := s.state
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	z ^= z >> 31
+	return int(z % uint64(n))
 }

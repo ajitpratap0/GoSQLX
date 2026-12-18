@@ -18,7 +18,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unsafe"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -91,11 +90,12 @@ type Context struct {
 
 	// nodesCache holds an immutable *nodeCollector snapshot for Nodes(), read and
 	// published with atomic pointer operations (no shared lock). A snapshot whose
-	// root differs from c.AST is stale. It is an unsafe.Pointer rather than
+	// root differs from c.AST is stale. It is an atomic.Value holding a
+	// *nodeCollector (a typed nil means empty) rather than
 	// atomic.Pointer[nodeCollector] because atomic.Pointer embeds noCopy, and
 	// Context is a public struct that callers copy by value (go vet copylocks
 	// would then flag every such copy).
-	nodesCache unsafe.Pointer
+	nodesCache atomic.Value
 }
 
 // NewContext creates a new linting context from SQL content and filename.
@@ -144,7 +144,7 @@ func (c *Context) WithTokens(tokens []models.TokenWithSpan) *Context {
 func (c *Context) WithAST(astObj *ast.AST, err error) *Context {
 	c.AST = astObj
 	c.ParseErr = err
-	atomic.StorePointer(&c.nodesCache, nil)
+	c.nodesCache.Store((*nodeCollector)(nil))
 	return c
 }
 
@@ -223,13 +223,13 @@ func (c *nodeCollector) Visit(n ast.Node) (ast.Visitor, error) {
 // independent values or deep copies for later use: LintString clears and
 // reuses the list's backing array once the last rule has returned.
 func (c *Context) Nodes() []ast.Node {
-	if p := (*nodeCollector)(atomic.LoadPointer(&c.nodesCache)); p != nil && p.root == c.AST {
+	if p, _ := c.nodesCache.Load().(*nodeCollector); p != nil && p.root == c.AST {
 		return p.nodes
 	}
 
 	root := c.AST
 	if root == nil {
-		atomic.StorePointer(&c.nodesCache, unsafe.Pointer(&nodeCollector{}))
+		c.nodesCache.Store(&nodeCollector{})
 		return nil
 	}
 	// A Visitor instead of an ast.Inspect closure per statement: the walk order
@@ -244,7 +244,7 @@ func (c *Context) Nodes() []ast.Node {
 	// Last writer wins; concurrent snapshots have identical contents. The
 	// collector is never mutated after this point until releaseNodes takes it
 	// out of the cache. A collector that loses the race is left to the GC.
-	atomic.StorePointer(&c.nodesCache, unsafe.Pointer(col))
+	c.nodesCache.Store(col)
 	return col.nodes
 }
 
@@ -274,7 +274,7 @@ func getNodeCollector() *nodeCollector {
 // Check, so no rule may still hold it. The buffer is cleared first so the pool
 // does not keep pooled AST nodes reachable.
 func (c *Context) releaseNodes() {
-	col := (*nodeCollector)(atomic.SwapPointer(&c.nodesCache, nil))
+	col, _ := c.nodesCache.Swap((*nodeCollector)(nil)).(*nodeCollector)
 	if col == nil || cap(col.nodes) == 0 || cap(col.nodes) > nodeBufMaxPooled {
 		return
 	}

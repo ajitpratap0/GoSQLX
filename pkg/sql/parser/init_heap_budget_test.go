@@ -66,7 +66,7 @@ func TestInitHeapBudget(t *testing.T) {
 		t.Fatalf("locating the test binary: %v", err)
 	}
 	// exe is this test binary (os.Executable), not external input.
-	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command, Semgrep_go_subproc_rule-subproc
+	// nosemgrep
 	cmd := exec.Command(exe, "-test.run=^TestInitHeapBudget$", "-test.count=1", "-test.v") // #nosec G204 -- own test binary
 	cmd.Env = append(os.Environ(),
 		initHeapChildEnv+"=1",

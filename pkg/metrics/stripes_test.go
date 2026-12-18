@@ -35,13 +35,16 @@ func TestOpStripeLayout(t *testing.T) {
 		t.Fatalf("stripe array at %#x is not %d-byte aligned", addr, line)
 	}
 	mt := reflect.TypeFor[Metrics]()
-	offset := func(name string) uintptr {
-		f, ok := mt.FieldByName(name)
-		if !ok {
-			t.Fatalf("Metrics has no field %q", name)
+	field := func(name string) reflect.StructField {
+		for f := range mt.Fields() {
+			if f.Name == name {
+				return f
+			}
 		}
-		return f.Offset
+		t.Fatalf("Metrics has no field %q", name)
+		return reflect.StructField{}
 	}
+	offset := func(name string) uintptr { return field(name).Offset }
 	if off := offset("ops"); off < line {
 		t.Errorf("ops offset = %d, want at least %d bytes of leading padding", off, line)
 	}
@@ -49,7 +52,7 @@ func TestOpStripeLayout(t *testing.T) {
 	if gap := offset("tokenizeErrors") - hotEnd; gap < line-8 {
 		t.Errorf("hot group to cold group gap = %d, want at least %d", gap, line-8)
 	}
-	st, _ := mt.FieldByName("startTime")
+	st := field("startTime")
 	if trailing := mt.Size() - (st.Offset + st.Type.Size()); trailing < line {
 		t.Errorf("trailing padding = %d, want at least %d", trailing, line)
 	}

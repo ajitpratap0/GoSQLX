@@ -30,8 +30,15 @@ import (
 func TestCounterPaddedToCacheLine(t *testing.T) {
 	const line = alignedpool.LineSize
 	ct := reflect.TypeFor[Counter]()
-	getsField, _ := ct.FieldByName("gets")
-	putsField, _ := ct.FieldByName("puts")
+	var getsField, putsField reflect.StructField
+	for f := range ct.Fields() {
+		switch f.Name {
+		case "gets":
+			getsField = f
+		case "puts":
+			putsField = f
+		}
+	}
 	gets, puts := getsField.Offset, putsField.Offset
 	size := ct.Size()
 	if gets < line {

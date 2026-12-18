@@ -194,7 +194,7 @@ func TestUpperEqualMatchesToUpper(t *testing.T) {
 		"inner join", "INNER JOIN", "ınner joın", "join", "JOIN", "\x01", "a\x01", "σ", "Σ", "ς"}
 	for _, a := range words {
 		for _, b := range words {
-			want := strings.ToUpper(a) == strings.ToUpper(b)
+			want := strings.ToUpper(a) == strings.ToUpper(b) //nolint:staticcheck // SA6005: the reference is ToUpper equality, which EqualFold's simple folding differs from
 			if got := upperEqual(a, b); got != want {
 				t.Errorf("upperEqual(%q, %q) = %v, want %v", a, b, got, want)
 			}
@@ -219,7 +219,7 @@ func FuzzUpperEqual(f *testing.F) {
 		if !utf8.ValidString(a) && !utf8.ValidString(b) && len(a)+len(b) > 64 {
 			return
 		}
-		if got, want := upperEqual(a, b), strings.ToUpper(a) == strings.ToUpper(b); got != want {
+		if got, want := upperEqual(a, b), strings.ToUpper(a) == strings.ToUpper(b); got != want { //nolint:staticcheck // SA6005: the reference is ToUpper equality
 			t.Fatalf("upperEqual(%q, %q) = %v, want %v", a, b, got, want)
 		}
 		typ := models.TokenTypeIdentifier

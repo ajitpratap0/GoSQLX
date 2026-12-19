@@ -6,6 +6,7 @@ package formatter
 import (
 	"math"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
@@ -191,8 +192,13 @@ type fewWords struct {
 // wordClasses is what the map of sourceWords holds, built from a fewWords
 // when a word may differ: the spellings grouped by their upper-case form
 // (classes) and, per class, the source order of its occurrences.
+//
+// A wordClasses comes from wordClassesPool, so that its arrays (about 2 KB)
+// are not zeroed for every call; only the entries below the set size and
+// classes are read, and release clears those. The set itself is passed to
+// the methods that need it rather than kept, so it does not escape.
 type wordClasses struct {
-	f       fewWords
+	n       int                  // the size of the set classified
 	spell   [smallWordSet]string // the words, read before src may change
 	hashes  [smallWordSet]uint32 // foldHash of each word
 	class   [smallWordSet]uint8  // class of each word
@@ -216,14 +222,42 @@ type occurrence struct {
 // restore is RestoreSourceCase once mayDiffer has found a word that may
 // differ: the decisions of the map path, from the set already built.
 func (f *fewWords) restore(out string, src []models.TokenWithSpan, dialect string) string {
-	var wc wordClasses
-	wc.f = *f
-	wc.classify()
-	if !wc.caseMayDiffer(out) {
+	wc := getWordClasses()
+	defer wc.release()
+	wc.classify(f)
+	if !wc.caseMayDiffer(f, out) {
 		return out
 	}
-	wc.order(src)
-	return restoreSpellings(out, dialect, wc.next)
+	wc.order(f, src)
+	return restoreSpellings(out, dialect, func(v string) (string, bool) { return wc.next(f, v) })
+}
+
+// maxPooledOccurrences is the largest occ capacity a wordClasses keeps when
+// it goes back to the pool.
+const maxPooledOccurrences = 1 << 12
+
+var wordClassesPool = sync.Pool{New: func() any { return new(wordClasses) }}
+
+// getWordClasses returns an empty wordClasses.
+func getWordClasses() *wordClasses {
+	wc, ok := wordClassesPool.Get().(*wordClasses)
+	if !ok {
+		wc = new(wordClasses)
+	}
+	return wc
+}
+
+// release resets the entries wc used, dropping its references to the
+// source, and puts it back in the pool.
+func (wc *wordClasses) release() {
+	clear(wc.spell[:wc.n])
+	clear(wc.multi[:wc.classes])
+	wc.n, wc.classes = 0, 0
+	if cap(wc.occ) > maxPooledOccurrences {
+		wc.occ = nil
+	}
+	wc.occ = wc.occ[:0]
+	wordClassesPool.Put(wc)
 }
 
 // word returns the k-th spelling of the set.
@@ -239,29 +273,43 @@ func (f *fewWords) collect(src []models.TokenWithSpan) bool {
 		return false
 	}
 	f.src = src
+	prevPeriod := false
 	for i := range src {
-		if !nameShape(src, i) {
+		t := &src[i].Token
+		typ := t.Type
+		isPeriod := typ == models.TokenTypePeriod
+		afterPeriod := prevPeriod
+		prevPeriod = isPeriod
+		// nameShape, with the common rejections first and the neighbour
+		// before tracked while walking. A '.' passes nameShape but has no
+		// letter, so it is rejected here too.
+		if t.Quote == 0 {
+			if typ.IsKeyword() {
+				if !afterPeriod && (i+1 >= len(src) || src[i+1].Token.Type != models.TokenTypePeriod) {
+					continue
+				}
+			} else if typ == models.TokenTypeNumber || isPeriod ||
+				(typ >= models.TokenRangeStringStart && typ < models.TokenRangeStringEnd) {
+				continue
+			}
+		} else if !nameShape(src, i) {
 			continue
 		}
 		// One pass: the letter check of nameOccurrence, the ASCII check
 		// and the FNV-1a hash of the ASCII upper-case form.
-		v := src[i].Token.Value
+		v := t.Value
 		h := uint32(fnvOffset)
-		letter := false
+		var high, letter byte
 		for j := 0; j < len(v); j++ {
 			c := v[j]
-			switch {
-			case c >= utf8.RuneSelf:
-				return false
-			case 'a' <= c && c <= 'z':
-				c -= 'a' - 'A'
-				letter = true
-			case 'A' <= c && c <= 'Z':
-				letter = true
-			}
-			h = (h ^ uint32(c)) * fnvPrime
+			high |= c
+			letter |= asciiLetter[c]
+			h = (h ^ uint32(asciiUpper[c])) * fnvPrime
 		}
-		if letter && !f.addHashed(i, h) {
+		if high >= utf8.RuneSelf {
+			return false
+		}
+		if letter != 0 && !f.addHashed(i, h) {
 			return false
 		}
 	}
@@ -329,11 +377,7 @@ func (f *fewWords) mayDiffer(out string) bool {
 func foldHash(v string) uint32 {
 	h := uint32(fnvOffset)
 	for j := 0; j < len(v); j++ {
-		c := v[j]
-		if 'a' <= c && c <= 'z' {
-			c -= 'a' - 'A'
-		}
-		h = (h ^ uint32(c)) * fnvPrime
+		h = (h ^ uint32(asciiUpper[v[j]])) * fnvPrime
 	}
 	return h
 }
@@ -341,8 +385,8 @@ func foldHash(v string) uint32 {
 // classify copies the spellings out of src and groups them by upper-case
 // form: spellings equal ignoring ASCII case share a class (they share a
 // hash too, which is checked first).
-func (wc *wordClasses) classify() {
-	f := &wc.f
+func (wc *wordClasses) classify(f *fewWords) {
+	wc.n = f.n
 	for k := 0; k < f.n; k++ {
 		wc.spell[k] = f.word(k)
 		wc.hashes[k] = foldHash(wc.spell[k])
@@ -366,14 +410,13 @@ func (wc *wordClasses) classify() {
 // classOf returns the class whose upper-case form is strings.ToUpper(v), or
 // -1. The classes are ASCII, so a word that is not ASCII matches one only
 // through its Unicode upper-case form (as "ſ" upper-cases to "S").
-func (wc *wordClasses) classOf(v string) int {
+func (wc *wordClasses) classOf(f *fewWords, v string) int {
 	if !isASCII(v) {
 		v = strings.ToUpper(v)
 		if !isASCII(v) {
 			return -1
 		}
 	}
-	f := &wc.f
 	h := foldHash(v)
 	for s := h & (fewSlots - 1); f.slots[s] != 0; s = (s + 1) & (fewSlots - 1) {
 		k := int(f.slots[s]) - 1
@@ -386,7 +429,7 @@ func (wc *wordClasses) classOf(v string) int {
 
 // caseMayDiffer is the package caseMayDiffer for the classes: whether a word
 // of out has a class with a spelling other than the word itself.
-func (wc *wordClasses) caseMayDiffer(out string) bool {
+func (wc *wordClasses) caseMayDiffer(f *fewWords, out string) bool {
 	for i := 0; i < len(out); {
 		if !wordByte(out[i]) {
 			i++
@@ -398,7 +441,7 @@ func (wc *wordClasses) caseMayDiffer(out string) bool {
 		}
 		w := out[i:j]
 		i = j
-		if c := wc.classOf(w); c >= 0 && (wc.multi[c] || wc.spell[wc.first[c]] != w) {
+		if c := wc.classOf(f, w); c >= 0 && (wc.multi[c] || wc.spell[wc.first[c]] != w) {
 			return true
 		}
 	}
@@ -407,7 +450,7 @@ func (wc *wordClasses) caseMayDiffer(out string) bool {
 
 // order records the source occurrences of each class in order, as the
 // spelling lists of sourceWords do.
-func (wc *wordClasses) order(src []models.TokenWithSpan) {
+func (wc *wordClasses) order(f *fewWords, src []models.TokenWithSpan) {
 	var tail [smallWordSet]int32
 	for c := 0; c < wc.classes; c++ {
 		wc.cur[c], tail[c] = -1, -1
@@ -416,11 +459,11 @@ func (wc *wordClasses) order(src []models.TokenWithSpan) {
 		if !nameOccurrence(src, i) {
 			continue
 		}
-		k := wc.find(src[i].Token.Value)
+		k := wc.find(f, src[i].Token.Value)
 		if k < 0 {
 			continue
 		}
-		if wc.occ == nil {
+		if cap(wc.occ) == 0 {
 			wc.occ = make([]occurrence, 0, len(src)-i)
 		}
 		j := int32(len(wc.occ))
@@ -436,8 +479,7 @@ func (wc *wordClasses) order(src []models.TokenWithSpan) {
 }
 
 // find returns the index of spelling v, or -1.
-func (wc *wordClasses) find(v string) int {
-	f := &wc.f
+func (wc *wordClasses) find(f *fewWords, v string) int {
 	h := foldHash(v)
 	for s := h & (fewSlots - 1); f.slots[s] != 0; s = (s + 1) & (fewSlots - 1) {
 		k := int(f.slots[s]) - 1
@@ -451,8 +493,8 @@ func (wc *wordClasses) find(v string) int {
 // next returns the source spelling for the next occurrence of v in the
 // output: the next source occurrence of its class, or false when the
 // class has none left or v has no class.
-func (wc *wordClasses) next(v string) (string, bool) {
-	c := wc.classOf(v)
+func (wc *wordClasses) next(f *fewWords, v string) (string, bool) {
+	c := wc.classOf(f, v)
 	if c < 0 {
 		return "", false
 	}
@@ -468,6 +510,22 @@ const (
 	fnvOffset = 2166136261
 	fnvPrime  = 16777619
 )
+
+// asciiUpper maps each byte to its ASCII upper-case form (other bytes to
+// themselves); asciiLetter is 1 for the ASCII letters and 0 for every other
+// byte.
+var asciiUpper, asciiLetter = func() (u, l [256]byte) {
+	for c := 0; c < 256; c++ {
+		u[c] = byte(c)
+		if 'a' <= c && c <= 'z' {
+			u[c] = byte(c) - ('a' - 'A')
+		}
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' {
+			l[c] = 1
+		}
+	}
+	return u, l
+}()
 
 // wordFold maps each byte that can be part of a word (see wordByte) to its
 // ASCII upper-case form, or to itself, and every other byte to 0.

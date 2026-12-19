@@ -51,6 +51,11 @@ func BenchmarkWASMBridge(b *testing.B) {
 			err := Validate(s, "")
 			return len(ValidateJSON(err)), err
 		}},
+		{"validate_full", func(s string) (int, error) {
+			// The playground's validate call: verdict plus unchecked statements.
+			unchecked, err := ValidateWithUnchecked(s, "")
+			return len(ValidateResultJSON(err, unchecked)), err
+		}},
 		{"lint", func(s string) (int, error) {
 			r := Lint(s, "")
 			if r.ParseError != "" || r.Error != "" {

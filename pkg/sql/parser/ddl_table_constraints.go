@@ -30,11 +30,15 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
+// tableConstraintStartTypes holds the token types that start a table
+// constraint in every dialect.
+var tableConstraintStartTypes = newTokenTypeSet(models.TokenTypePrimary, models.TokenTypeForeign,
+	models.TokenTypeUnique, models.TokenTypeCheck, models.TokenTypeConstraint)
+
 // isTableConstraintStart reports whether the current token starts a table
 // constraint or index element rather than a column definition.
 func (p *Parser) isTableConstraintStart() bool {
-	if p.isAnyType(models.TokenTypePrimary, models.TokenTypeForeign,
-		models.TokenTypeUnique, models.TokenTypeCheck, models.TokenTypeConstraint) {
+	if tableConstraintStartTypes.has(p.currentToken.Token.Type) {
 		return true
 	}
 	return p.excludeAhead() || p.isTableElementStart()

@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -50,11 +49,10 @@ func readRatchetList(t *testing.T, path string) []string {
 	return lines
 }
 
+// writeRatchetList rewrites a ratchet file, owner-only. Its directory,
+// testdata/source_case, is part of the repository.
 func writeRatchetList(t *testing.T, path, header string, lines []string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	body := header
 	for _, line := range lines {
 		body += line + "\n"

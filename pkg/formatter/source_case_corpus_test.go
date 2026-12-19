@@ -60,24 +60,21 @@ func TestReadSQLCorpusStaysInRoot(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("select secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(root, "sub"), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "a.sql"), []byte("select 1\r\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "sub", "a.sql"), []byte("select 1\r\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join("sub", "a.sql"), filepath.Join(root, "in.sql")); err != nil {
+	if err := os.Symlink("a.sql", filepath.Join(root, "in.sql")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	files, err := readSQLCorpus(root)
 	if err != nil {
 		t.Fatalf("corpus with an in-root symlink: %v", err)
 	}
-	if len(files) != 2 || files["sub/a.sql"] != "select 1\n" || files["in.sql"] != "select 1\n" {
+	if len(files) != 2 || files["a.sql"] != "select 1\n" || files["in.sql"] != "select 1\n" {
 		t.Fatalf("got %q", files)
 	}
 	for _, target := range []string{outside, filepath.Join("..", filepath.Base(filepath.Dir(outside)), "secret.sql")} {
-		link := filepath.Join(root, "sub", "out.sql")
+		link := filepath.Join(root, "out.sql")
 		_ = os.Remove(link)
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)

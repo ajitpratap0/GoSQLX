@@ -23,7 +23,6 @@ import (
 	"syscall/js"
 
 	"github.com/ajitpratap0/GoSQLX/internal/astjson"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/wasm/internal/bridge"
 )
 
@@ -133,12 +132,7 @@ func validate(_ js.Value, args []js.Value) any {
 	if !ok {
 		return errResult
 	}
-	dialect := dialectArg(args)
-	err := bridge.Validate(sql, dialect)
-	var unchecked []ast.UncheckedStatement
-	if err == nil {
-		unchecked = bridge.UncheckedStatements(sql, dialect)
-	}
+	unchecked, err := bridge.ValidateWithUnchecked(sql, dialectArg(args))
 	return bridge.ValidateResultJSON(err, unchecked)
 }
 

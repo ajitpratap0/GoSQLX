@@ -95,6 +95,10 @@ jobs:
           # Stamp the tag version so `gosqlx --version` matches the release.
           go build -ldflags="-s -w -X github.com/ajitpratap0/GoSQLX/cmd/gosqlx/cmd.Version=${VERSION}" \
             -o "vscode-extension/bin/${{ matrix.binary }}" ./cmd/gosqlx
+          # go build applies cmd/gosqlx/default.pgo (-pgo=auto); fail if the
+          # profile went missing and the release would ship without PGO.
+          go version -m "vscode-extension/bin/${{ matrix.binary }}" | grep -E '^[[:space:]]+build[[:space:]]+-pgo=' ||
+            { echo "::error::${{ matrix.binary }} was built without the PGO profile (cmd/gosqlx/default.pgo)"; exit 1; }
 
       - name: Generate binary checksum
         run: |

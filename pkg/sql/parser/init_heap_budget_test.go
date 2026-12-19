@@ -46,11 +46,15 @@ import (
 // same with -race, -cover and -short.
 const (
 	// initHeapScanBudget bounds /gc/scan/heap:bytes, the heap the GC must
-	// scan, after start-up and a few parses. Measured on darwin/arm64 with
-	// Go 1.27.5: v1.19.0 486 KB; after the init tables were made lazy and
-	// pointer-free 264 KB. A program that imports only the parser scans
-	// about 154 KB (v1.18.2: 130 KB).
-	initHeapScanBudget = 288 << 10
+	// scan, after start-up and a few parses. It is a tripwire for regressions
+	// of the v1.19.0 kind (+210 KB), not a target, and it must hold on every
+	// CI platform: the figure includes runtime and environment allocations
+	// that differ by OS (on the same code, Go 1.27.5: darwin/arm64 266 KB,
+	// linux/amd64 about 290 KB, windows/amd64 296 KB). v1.19.0 measured
+	// 486 KB on darwin/arm64. A program that imports only the parser scans
+	// about 154 KB there (v1.18.2: 130 KB). Lower the budget when init heap
+	// is removed; raise it only as a reviewed decision.
+	initHeapScanBudget = 320 << 10
 
 	initHeapChildEnv = "GOSQLX_INIT_HEAP_CHILD"
 	initHeapMarker   = "init-heap:"

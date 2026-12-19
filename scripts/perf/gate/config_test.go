@@ -83,7 +83,7 @@ func TestPerfWorkflowsPinOneGoToolchain(t *testing.T) {
 // turns the collector off also bounds the heap, so first-touch page faults do
 // not pollute timings and profiles (C0 methodology finding 2).
 func TestGCOffMeasurementsSetGOMEMLIMIT(t *testing.T) {
-	files := []string{"scripts/perf/ab.sh", "scripts/perf/profile.sh", "Taskfile.yml", "scripts/perf/baseline/main.go"}
+	files := []string{"scripts/perf/ab.sh", "scripts/perf/profile.sh", "scripts/perf/profile-regressed.sh", "Taskfile.yml", "scripts/perf/baseline/main.go"}
 	files = append(files, perfWorkflows...)
 	// The baseline recorder gates absolute allocs/op and B/op only and runs
 	// without a limit on purpose (no GC, so no pool drains): see gcOffEnv in
@@ -553,12 +553,78 @@ func TestPerfGateBudgetFitsTheJob(t *testing.T) {
 		t.Fatalf("gate job/step timeout expressions missing: %v", limits)
 	}
 	job, step := limits[0][1], limits[1][1]
-	bashLib(t, []string{"B=" + def[1], "JOB=" + job, "STEP=" + step}, `[ "$STEP" -ge "$((22+(B+59)/60+1))" ]; [ "$STEP" -le "$((JOB-3))" ]; [ "$JOB" -le 45 ]`)
+	// After a regression the profile step runs too (scripts/perf/profile-regressed.sh).
+	prof := regexp.MustCompile(`(?s)- name: Profile the regressed benchmarks.*?\n\s+timeout-minutes:\s*([0-9]+)\n`).FindStringSubmatch(wf)
+	if prof == nil {
+		t.Fatal("profile step timeout missing")
+	}
+	bashLib(t, []string{"B=" + def[1], "JOB=" + job, "STEP=" + step, "PROF=" + prof[1]}, `[ "$STEP" -ge "$((22+(B+59)/60+1))" ]; [ "$((STEP+PROF))" -le "$((JOB-3))" ]; [ "$PROF" -le 5 ]; [ "$JOB" -le 50 ]`)
 	if !strings.Contains(wf, `-B "${POWER_BUDGET:-600}" -E 2100`) {
 		t.Error("gate flags must pass power budget and absolute deadline")
 	}
 	bashLib(t, []string{"STEP=" + step}, `[ 2100 -lt "$((STEP*60))" ]`)
 	if !regexp.MustCompile(`(?m)\b(?:power_budget|budget|ext_budget)=` + def[1] + `\b`).MatchString(ab) {
 		t.Errorf("ab.sh -G default does not match workflow %s", def[1])
+	}
+}
+
+// TestProfileRegressedUsesTheHeadBinaries runs scripts/perf/profile-regressed.sh
+// over a fake ab.sh output directory whose "test binary" is a stub: it must
+// profile only after a regression verdict, run the binary of the benchmark's
+// suite line from its package directory with the exact regex and the GOGC=off
+// environment, and list the profile in summary.md.
+func TestProfileRegressedUsesTheHeadBinaries(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not installed")
+	}
+	dir := t.TempDir()
+	write := func(rel, content string, mode os.FileMode) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("suite.tsv", "0\t./pkg/gosqlx\t^BenchmarkParseE2E$\n1\t./pkg/sql/tokenizer\t^BenchmarkTokenize$\n", 0o644)
+	write("regressed.tsv", "BenchmarkTokenize/scratch/join\t1\t^BenchmarkTokenize$/^scratch$/^join$\n", 0o644)
+	write("src/head/pkg/sql/tokenizer/.keep", "", 0o644)
+	write("bin/head/L1/pkg_sql_tokenizer.test", `#!/usr/bin/env bash
+for a in "$@"; do case $prev in -test.cpuprofile) : >"$a" ;; esac; prev=$a; done
+echo "cwd=$(basename "$PWD") gogc=$GOGC limit=${GOMEMLIMIT:-unset} procs=$GOMAXPROCS args=$*"
+`, 0o755)
+	run := func() string {
+		cmd := exec.Command("bash", filepath.Join(repoRoot, "scripts", "perf", "profile-regressed.sh"), "-t", "1x", dir)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("profile-regressed.sh: %v\n%s", err, out)
+		}
+		return string(out)
+	}
+	write("status", "pass\n", 0o644)
+	if out := run(); !strings.Contains(out, "nothing to profile") {
+		t.Errorf("pass verdict: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "profile")); err == nil {
+		t.Error("a pass verdict must not profile")
+	}
+	write("status", "regression\n", 0o644)
+	run()
+	bench, err := os.ReadFile(filepath.Join(dir, "profile", "Tokenize_scratch_join.bench.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"cwd=tokenizer", "gogc=off", "limit=64MiB", "procs=1", "-test.bench ^BenchmarkTokenize$/^scratch$/^join$", "-test.cpu 1"} {
+		if !strings.Contains(string(bench), want) {
+			t.Errorf("stub run lacks %q: %s", want, bench)
+		}
+	}
+	summary, err := os.ReadFile(filepath.Join(dir, "profile", "summary.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(summary), "`profile/Tokenize_scratch_join.pprof`") {
+		t.Errorf("summary.md: %s", summary)
 	}
 }

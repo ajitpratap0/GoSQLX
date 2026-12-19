@@ -78,14 +78,15 @@
 # Environment:
 #   PIN_CPU     CPU for taskset (default: the last online CPU; "none" disables pinning)
 #   BENCHSTAT   benchstat command (default: benchstat on PATH, else the pinned version via go run)
-#   IR_SAMPLES  samples per perfdriver case, median taken (default 3, every backend)
+#   IR_SAMPLES  samples per perfdriver case, the gate takes the minimum (default 5, every backend)
 #   PERF_GOMEMLIMIT  GOMEMLIMIT of the GOGC=off runs (default 64MiB, with -M 1GiB;
 #               "off" unsets it; otherwise digits with an optional B/KiB/MiB/GiB/TiB suffix)
 #   PERF_GCSPLIT_GOMEMLIMIT  the -M default (1GiB) when PERF_GOMEMLIMIT is unset
 #
 # Output: DIR/report.md (also printed), DIR/status (pass, regression,
 # inconclusive), DIR/raw/*.txt (raw benchmark output, each binary's results
-# preceded by a "layout: <seed>" line), DIR/env.txt.
+# preceded by a "layout: <seed>" line), DIR/env.txt, DIR/suite.tsv (suite line,
+# package, regex) and DIR/regressed.tsv (the regressed benchmarks).
 # Exit codes: 0 done (any verdict unless -e), 1 regression with -e,
 #             2 usage, 3 build or measurement failure.
 set -euo pipefail
@@ -242,9 +243,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-rm -rf "$out/src" "$out/bin" "$out/raw" "$out"/build-*.log
+rm -rf "$out/src" "$out/bin" "$out/raw" "$out"/build-*.log "$out/regressed.tsv" "$out/profile"
 mkdir -p "$out/src/base" "$out/bin/base" "$out/bin/head" "$out/bin/base2" "$out/raw"
 log "output in $out"
+# Suite line index -> package and regex, the "suite-line:" labels of the raw
+# files (scripts/perf/profile-regressed.sh maps regressed.tsv through it).
+for i in "${!pkgs[@]}"; do printf '%s\t%s\t%s\n' "$i" "${pkgs[$i]}" "${regexes[$i]}"; done >"$out/suite.tsv"
 
 git -C "$root" archive --format=tar "$base_sha" | tar -x -C "$out/src/base"
 base_tree=$out/src/base
@@ -499,7 +503,7 @@ count_instructions() { # arm case n -> prints the count
 # when a count fails, so the timing verdict is still produced.
 measure_ir() {
 	local samples cases c s arm n1 n2 i1 i2
-	samples=${IR_SAMPLES:-3}
+	samples=${IR_SAMPLES:-5}
 	cases=$(cd "$head_tree" && "$out/bin/head/perfdriver" -list)
 	: >"$out/raw/ir-base.txt"
 	: >"$out/raw/ir-head.txt"
@@ -507,7 +511,12 @@ measure_ir() {
 	for c in $cases; do
 		# Iteration counts: no counter is fully deterministic for Go (map
 		# hash seeds change per process, so start-up and keyword lookups vary
-		# a little), so every backend takes the median of several samples
+		# a little) and interference only adds instructions, so every
+		# backend takes several samples and the gate judges their minimum
+		# (compareIr in scripts/perf/gate). Five samples cost about a
+		# minute more than three on the hosted runners (about 3.4e10 extra
+		# instructions over both arms plus process start-ups), which the
+		# -E 2100 extension deadline absorbs.
 		# and runs enough operations to bury the start-up jitter. Cachegrind
 		# is slow, so it runs fewer. Real-world operations parse up to 64
 		# statements each.
@@ -572,6 +581,9 @@ judge() { # extra gate flags...
 	[ $enforce -eq 1 ] && args+=(-enforce)
 	[ $accepted -eq 1 ] && args+=(-accepted)
 	[ -n "$title" ] && args+=(-report-only -title "$title")
+	# The regressed list feeds the workflow's profile-on-failure step; a
+	# gate from an older head tree has no -regressed flag.
+	grep -q '"regressed"' "$gate_src/scripts/perf/gate/main.go" && args+=(-regressed "$out/regressed.tsv")
 	(cd "$gate_src" && go run ./scripts/perf/gate "${args[@]}" "$@")
 }
 

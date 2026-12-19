@@ -6,7 +6,6 @@ package formatter_test
 import (
 	"bytes"
 	"fmt"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"slices"
@@ -253,7 +252,7 @@ var tsqlParityLeaves = []string{
 }
 
 // genTSQLBlock writes a random T-SQL block of at most depth levels.
-func genTSQLBlock(r *rand.Rand, sb *strings.Builder, depth int) {
+func genTSQLBlock(r *detRandExt, sb *strings.Builder, depth int) {
 	try := r.Intn(3) == 0
 	body := func() {
 		for n := r.Intn(5); n >= 0; n-- {
@@ -304,13 +303,13 @@ func tsqlParityInputs(t *testing.T) []string {
 	}
 	files, _ := filepath.Glob(filepath.Join(root, "testdata", "realworld", "sqlserver", "*.sql"))
 	for _, f := range files {
-		b, err := os.ReadFile(f)
+		b, err := os.ReadFile(f) // nosemgrep: test reads repo corpus files found via Glob
 		if err != nil {
 			t.Fatal(err)
 		}
 		inputs = append(inputs, strings.Split(string(b), "\nGO\n")...)
 	}
-	r := rand.New(rand.NewSource(1047))
+	r := newDetRandExt(1047)
 	for range 3000 {
 		var sb strings.Builder
 		genTSQLBlock(r, &sb, 3)

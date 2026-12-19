@@ -5,7 +5,6 @@ package parser
 
 import (
 	"io/fs"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,7 +82,7 @@ func corpusTokenStreams(t *testing.T) [][]models.TokenWithSpan {
 		"set", "where", "x_y", "_", "group_replication", "abcdefghijklmnopqrstuvwxyz", "if", "else",
 		"print", "commit", "Transaction", "rollback", "THROW", "[Quoted]", "`q`", "'str'", "N'nat'",
 		"@v", "1", ";", "(", ")", ".", ",", "--c\n", "/*c*/"}
-	r := rand.New(rand.NewSource(1047))
+	r := newDetRand(1047)
 	for range 400 {
 		var sb strings.Builder
 		for n := r.Intn(60); n >= 0; n-- {

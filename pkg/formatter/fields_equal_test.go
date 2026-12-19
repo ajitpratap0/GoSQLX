@@ -4,7 +4,6 @@
 package formatter
 
 import (
-	"math/rand"
 	"slices"
 	"strings"
 	"testing"
@@ -75,7 +74,7 @@ func TestFieldsEqualRandom(t *testing.T) {
 		"\u00a0", "\u0085", "\u1680", "\u2000", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000",
 		"\u200b", "\ufeff", "\xff", "\xe2\x80", "\xc2",
 	}
-	r := rand.New(rand.NewSource(7))
+	r := newDetRand(7)
 	gen := func() string {
 		var sb strings.Builder
 		for n := r.Intn(8); n >= 0; n-- {

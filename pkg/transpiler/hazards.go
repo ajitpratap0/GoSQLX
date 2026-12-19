@@ -344,7 +344,8 @@ type hazardFrame struct {
 
 var (
 	locationType = reflect.TypeFor[models.Location]()
-	posIndexMu   sync.Map // reflect.Type -> int (field index of Pos, or -1)
+	// structFlagCache maps a struct *reflplan.Plan to its *structFlags.
+	structFlagCache sync.Map
 	// nameFields lists the expression-typed fields whose Identifier children
 	// are names (columns, assignment targets), never values. Everything else
 	// is a value position, where a MySQL "text" is a string.
@@ -362,22 +363,64 @@ var (
 	constFields = map[string]bool{"OrderByExpression.Expression": true, "SelectStatement.GroupBy": true}
 )
 
-func posIndex(t reflect.Type) int {
-	if i, ok := posIndexMu.Load(t); ok {
-		if n, ok := i.(int); ok {
-			return n
+// locLine and locColumn are the field indices of models.Location
+// {Line, Column int}, so a position is read with Field(i).Int() instead of
+// boxing the struct through Interface() on every node.
+// TestReadLocationMatchesInterface pins them to the struct's layout.
+const (
+	locLine   = 0
+	locColumn = 1
+)
+
+// readLocation reads a models.Location field value without boxing it.
+func readLocation(v reflect.Value) models.Location {
+	return models.Location{Line: int(v.Field(locLine).Int()), Column: int(v.Field(locColumn).Int())}
+}
+
+// fieldFlags are the per-field walk flags of one struct field in
+// reflplan.Plan.Fields: slotOK is !nameFields[key] and konst is
+// constFields[key], for key "Type.Field".
+type fieldFlags struct{ slotOK, konst bool }
+
+// structFlags is the walk table of one struct plan, computed once from
+// nameFields and constFields (which stay the source of truth).
+type structFlags struct {
+	pos    int          // field index of a models.Location Pos field, or -1
+	fields []fieldFlags // parallel to Plan.Fields
+}
+
+// structFlagsOf returns the walk table of the struct plan p, building it on
+// first use. Tables are immutable once published.
+func structFlagsOf(p *reflplan.Plan) *structFlags {
+	if v, ok := structFlagCache.Load(p); ok {
+		if sf, ok := v.(*structFlags); ok {
+			return sf
 		}
 	}
-	idx := -1
+	t := p.Type
+	sf := &structFlags{pos: -1, fields: make([]fieldFlags, len(p.Fields))}
 	if f, ok := t.FieldByName("Pos"); ok && f.Type == locationType && len(f.Index) == 1 {
-		idx = f.Index[0]
+		sf.pos = f.Index[0]
 	}
-	posIndexMu.Store(t, idx)
-	return idx
+	name := t.Name()
+	for i, fp := range p.Fields {
+		key := name + "." + t.Field(fp.Index).Name
+		sf.fields[i] = fieldFlags{slotOK: !nameFields[key], konst: constFields[key]}
+	}
+	if v, loaded := structFlagCache.LoadOrStore(p, sf); loaded {
+		if prev, ok := v.(*structFlags); ok {
+			return prev
+		}
+	}
+	return sf
 }
 
 func (w *hazardWalk) run(root reflect.Value) {
-	w.seen = make(map[seenPtr]bool)
+	w.seen = getSeen()
+	defer func() {
+		putSeen(w.seen)
+		w.seen = nil
+	}()
 	var small [64]hazardFrame
 	stack := append(small[:0], hazardFrame{v: root, p: reflplan.Of(root.Type())})
 	for len(stack) > 0 {
@@ -411,17 +454,17 @@ func (w *hazardWalk) run(root reflect.Value) {
 			w.seen[key] = true
 			stack = append(stack, hazardFrame{v: v.Elem(), p: f.p.Elem, pos: f.pos})
 		case reflect.Struct:
-			if i := posIndex(f.p.Type); i >= 0 {
-				if loc, ok := v.Field(i).Interface().(models.Location); ok && loc.Line > 0 {
+			sf := structFlagsOf(f.p)
+			if sf.pos >= 0 {
+				if loc := readLocation(v.Field(sf.pos)); loc.Line > 0 {
 					f.pos = loc
 				}
 			}
 			w.visit(f.p.Type, v, f.pos)
-			name := f.p.Type.Name()
-			for _, fp := range slices.Backward(f.p.Fields) {
-				key := name + "." + f.p.Type.Field(fp.Index).Name
+			for i := len(f.p.Fields) - 1; i >= 0; i-- {
+				fp, ff := f.p.Fields[i], sf.fields[i]
 				stack = append(stack, hazardFrame{v: v.Field(fp.Index), p: fp.Plan, pos: f.pos,
-					slotOK: !nameFields[key], konst: constFields[key]})
+					slotOK: ff.slotOK, konst: ff.konst})
 			}
 		case reflect.Slice, reflect.Array:
 			if !f.p.Elem.Reach {

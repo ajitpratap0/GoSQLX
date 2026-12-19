@@ -233,14 +233,10 @@ tasks:
       - go run ./scripts/perf/baseline -update {{.CLI_ARGS}}
 
   pgo:refresh:
-    desc: "Regenerate cmd/gosqlx/default.pgo from a CPU profile of the parse benchmarks (Go applies it automatically to the CLI build). Vars: BENCHTIME (default 10s)"
+    desc: "Regenerate the PGO profile (cmd/gosqlx/default.pgo and its identical copy cmd/gosqlx-mcp/default.pgo) from -cpu 1 GOGC=off CPU profiles of the gated suite. Run it on Linux; the pgo-refresh workflow does and opens a PR. Args after -- go to scripts/perf/pgo-refresh.sh (-o DIR keeps the raw profiles, -p FILE writes elsewhere)"
     cmds:
-      - go test -run '^$' -bench '^BenchmarkParseE2E$' -benchtime {{.BENCHTIME}} -cpu 4 -cpuprofile cmd/gosqlx/default.pgo -o {{.TMP_BIN}} ./pkg/gosqlx
-      - /bin/rm -f {{.TMP_BIN}}
-      - echo "Wrote cmd/gosqlx/default.pgo. Verify with task bench:ab before committing it."
-    vars:
-      BENCHTIME: '{{default "10s" .BENCHTIME}}'
-      TMP_BIN: '{{.TMPDIR | default "/tmp"}}/gosqlx-pgo.test'
+      - scripts/perf/pgo-refresh.sh {{.CLI_ARGS}}
+      - go test -count=1 -run '^TestPGOProfile' ./cmd/gosqlx-mcp
 
   bench:profile:
     desc: "CPU profiles (-cpu 1, GOGC=off with GOMEMLIMIT, -cpu 4) of the gap queries plus perf stat counters when available (Vars: BENCHTIME, default 3s)"

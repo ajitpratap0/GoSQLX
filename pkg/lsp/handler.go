@@ -523,6 +523,11 @@ func createDiagnosticFromError(content string, lines []string, err error, defaul
 		code = string(e.Code)
 		// Use the cleaner message without context
 		errMsg = e.Message
+	} else if l, c, ok := wrappedErrorPosition(err, errMsg); ok {
+		// A gosqlx-wrapped structured error: read the position from the
+		// struct rather than parsing it back out of the message, which is
+		// kept as is.
+		line, char = l, c
 	} else {
 		// Fallback to regex extraction for non-structured errors
 		line, char = extractPositionFromError(errMsg, content, defaultLine)
@@ -735,37 +740,78 @@ func (h *Handler) handleCompletion(params json.RawMessage) (*CompletionList, err
 	prefix := strings.ToUpper(word)
 	lowerPrefix := strings.ToLower(word)
 
-	// Build completion items - keywords first
-	items := []CompletionItem{}
-	for _, kw := range sqlKeywords {
-		if prefix == "" || strings.HasPrefix(strings.ToUpper(kw.Label), prefix) {
-			items = append(items, kw)
+	// Keywords first, then the configured dialect's own keywords (none for
+	// generic), then snippets (matched on the lowercase prefix). Collection
+	// stops at maxCompletionItems: later matches would be cut anyway, so the
+	// list is the first maxCompletionItems matches in that order and it is
+	// incomplete exactly when that many matched.
+	// The slice is allocated on the first match, so a request that matches
+	// nothing (or few items) does not pay for maxCompletionItems entries.
+	var items []CompletionItem
+	add := func(item CompletionItem) {
+		if items == nil {
+			items = make([]CompletionItem, 0, completionInitialCap)
+		}
+		items = append(items, item)
+	}
+	for i := range sqlKeywords {
+		if len(items) == maxCompletionItems {
+			break
+		}
+		if prefix == "" || strings.HasPrefix(sqlKeywordLabelsUpper[i], prefix) {
+			add(sqlKeywords[i])
 		}
 	}
-
-	// Then the configured dialect's own keywords (none for generic).
 	for _, kw := range dialectKeywordCompletions[h.currentDialect()] {
+		if len(items) == maxCompletionItems {
+			break
+		}
 		if prefix == "" || strings.HasPrefix(kw.Label, prefix) {
-			items = append(items, kw)
+			add(kw)
+		}
+	}
+	for i := range sqlSnippets {
+		if len(items) == maxCompletionItems {
+			break
+		}
+		if lowerPrefix == "" || strings.HasPrefix(sqlSnippetLabelsLower[i], lowerPrefix) {
+			add(sqlSnippets[i])
 		}
 	}
 
-	// Add snippets (match on lowercase prefix for snippet shortcuts)
-	for _, snippet := range sqlSnippets {
-		if lowerPrefix == "" || strings.HasPrefix(strings.ToLower(snippet.Label), lowerPrefix) {
-			items = append(items, snippet)
-		}
+	if items == nil {
+		items = []CompletionItem{}
 	}
-
-	// Limit results
-	if len(items) > 100 {
-		items = items[:100]
-	}
-
 	return &CompletionList{
-		IsIncomplete: len(items) >= 100,
+		IsIncomplete: len(items) >= maxCompletionItems,
 		Items:        items,
 	}, nil
+}
+
+// maxCompletionItems caps a completion list; a list cut there is reported
+// as incomplete.
+const maxCompletionItems = 100
+
+// completionInitialCap is the first allocation for a non-empty completion
+// list; append grows it up to maxCompletionItems when more items match.
+const completionInitialCap = 32
+
+// sqlKeywordLabelsUpper and sqlSnippetLabelsLower hold, index for index, the
+// upper-case keyword labels and lower-case snippet labels completion matches
+// prefixes against, so a request does not re-case every label. Built once;
+// read-only afterwards.
+var (
+	sqlKeywordLabelsUpper = completionLabels(sqlKeywords, strings.ToUpper)
+	sqlSnippetLabelsLower = completionLabels(sqlSnippets, strings.ToLower)
+)
+
+// completionLabels returns fold(item.Label) for each item, in order.
+func completionLabels(items []CompletionItem, fold func(string) string) []string {
+	labels := make([]string, len(items))
+	for i, item := range items {
+		labels[i] = fold(item.Label)
+	}
+	return labels
 }
 
 // handleFormatting formats the SQL document with intelligent indentation.

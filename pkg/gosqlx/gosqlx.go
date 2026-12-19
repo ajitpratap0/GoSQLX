@@ -22,6 +22,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/execmask"
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
+	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -114,8 +115,8 @@ func Parse(sql string) (*ast.AST, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 
-	// Step 2: Tokenize SQL into the tokenizer's scratch buffer: the parser
-	// copies the tokens while preprocessing and they are not used after.
+	// Step 2: Tokenize SQL into the tokenizer's scratch buffer, which is lent
+	// to the parser below: it normalises the tokens in place.
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
 		return nil, newWrap(ErrTokenize, err)
@@ -125,7 +126,7 @@ func Parse(sql string) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseFromModelTokens(tokens)
+	astNode, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
 			return ast.NewAST(), nil
@@ -218,7 +219,7 @@ func ParseWithContext(ctx context.Context, sql string) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseContextFromModelTokens(ctx, tokens)
+	astNode, err := scratchparse.ParseContext(ctx, p, tokens)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, newWrap(ErrTimeout, ctxErr)
@@ -322,7 +323,7 @@ func ParseBytes(sql []byte) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseFromModelTokens(tokens)
+	astNode, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
 			return ast.NewAST(), nil
@@ -448,7 +449,7 @@ func ParseMultiple(queries []string) ([]*ast.AST, error) {
 		}
 
 		// Parse directly from model tokens
-		astNode, err := p.ParseFromModelTokens(tokens)
+		astNode, err := scratchparse.Parse(p, tokens)
 		if err != nil {
 			releaseASTs(results)
 			return nil, fmt.Errorf("query %d: %w: %w", i, ErrSyntax, err)
@@ -493,7 +494,7 @@ func ValidateMultiple(queries []string) error {
 
 		// Parse directly from model tokens. The AST is only needed for
 		// validation, so it is returned to the pool immediately.
-		tree, err := p.ParseFromModelTokens(tokens)
+		tree, err := scratchparse.Parse(p, tokens)
 		if err != nil {
 			return fmt.Errorf("query %d: %w: %w", i, ErrSyntax, err)
 		}

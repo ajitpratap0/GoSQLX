@@ -5,6 +5,7 @@ package namequote
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -96,20 +97,25 @@ LATERAL LEFT LIKE LIMIT LOOKUP MERGE NATURAL NEW NO NOT NULL NULLS OF ON OR ORDE
 PROTO QUALIFY RANGE RECURSIVE RESPECT RIGHT ROLLUP ROWS SELECT SET SOME STRUCT TABLESAMPLE THEN TO TREAT TRUE
 UNBOUNDED UNION UNNEST USING WHEN WHERE WINDOW WITH WITHIN`
 
-// maxEngineReservedLen is the length of the longest word in the lists above,
-// rounded up; longer names are never reserved.
-const maxEngineReservedLen = 32
+// maxEngineReservedLen is the length of the longest word in the lists above
+// (SEMANTICSIMILARITYDETAILSTABLE); longer names are never reserved.
+const maxEngineReservedLen = 30
 
 // wordFilterBits is the size in bits of a wordSet's prefilter.
 const wordFilterBits = 4096
 
-// wordSet is one engine's reserved words, upper case. filter is a two-probe
-// Bloom filter over the same words: a name whose probes are not
-// both set is not in words, so most names (which are not reserved) skip the
-// map lookup. With about 250 words in 4096 bits about 1% of other names still
-// reach the map. It never rejects a listed word (see wordHashStep).
+// wordKey is a reserved word, upper case, padded with zero bytes. Keys hold
+// no pointers, so a built set adds nothing for the garbage collector to scan.
+type wordKey [maxEngineReservedLen]byte
+
+// wordSet is one engine's reserved words. filter is a two-probe Bloom filter
+// over the same words: a name whose probes are not both set is not in words,
+// so most names (which are not reserved) skip the map lookup. With about 250
+// words in 4096 bits about 1% of other names still reach the map, which
+// decides membership exactly. It never rejects a listed word (see
+// wordHashStep).
 type wordSet struct {
-	words  map[string]struct{}
+	words  map[wordKey]struct{}
 	filter [wordFilterBits / 64]uint64
 }
 
@@ -126,10 +132,16 @@ func (s *wordSet) mayContain(h uint32) bool {
 }
 
 func newWordSet(lists ...string) *wordSet {
-	s := &wordSet{words: make(map[string]struct{}, 256)}
+	n := 0
+	for _, list := range lists {
+		n += len(strings.Fields(list))
+	}
+	s := &wordSet{words: make(map[wordKey]struct{}, n)}
 	for _, list := range lists {
 		for _, w := range strings.Fields(list) {
-			s.words[w] = struct{}{}
+			var k wordKey
+			copy(k[:], w)
+			s.words[k] = struct{}{}
 			h := wordHashInit
 			for i := 0; i < len(w); i++ {
 				h = wordHashStep(h, w[i])
@@ -142,17 +154,50 @@ func newWordSet(lists ...string) *wordSet {
 	return s
 }
 
-var (
-	pgWords        = newWordSet(pgReservedWords)
-	redshiftWords  = newWordSet(pgReservedWords, redshiftExtraReservedWords)
-	mysqlWords     = newWordSet(mysqlReservedWords)
-	mariadbWords   = newWordSet(mysqlReservedWords, mariadbExtraReservedWords)
-	sqlServerWords = newWordSet(sqlServerReservedWords)
-	oracleWords    = newWordSet(oracleReservedWords)
-	sqliteWords    = newWordSet(sqliteReservedWords)
-	snowflakeWords = newWordSet(snowflakeReservedWords)
-	bigQueryWords  = newWordSet(bigQueryReservedWords)
+// engineSet names one engine's reserved-word set.
+type engineSet uint8
+
+const (
+	pgSet engineSet = iota
+	redshiftSet
+	mysqlSet
+	mariadbSet
+	sqlServerSet
+	oracleSet
+	sqliteSet
+	snowflakeSet
+	bigQuerySet
+	numEngineSets
 )
+
+// engineSetLists are the word lists each set is built from.
+var engineSetLists = [numEngineSets][]string{
+	pgSet:        {pgReservedWords},
+	redshiftSet:  {pgReservedWords, redshiftExtraReservedWords},
+	mysqlSet:     {mysqlReservedWords},
+	mariadbSet:   {mysqlReservedWords, mariadbExtraReservedWords},
+	sqlServerSet: {sqlServerReservedWords},
+	oracleSet:    {oracleReservedWords},
+	sqliteSet:    {sqliteReservedWords},
+	snowflakeSet: {snowflakeReservedWords},
+	bigQuerySet:  {bigQueryReservedWords},
+}
+
+// engineSets holds each engine's set, built on first use: most programs
+// never ask whether a name is reserved, and a set built at package
+// initialisation would stay live (and be marked by every GC cycle) in every
+// program that imports the formatter or the parser.
+var engineSets [numEngineSets]struct {
+	once sync.Once
+	set  *wordSet
+}
+
+// engineWords returns the set e, building it on first use.
+func engineWords(e engineSet) *wordSet {
+	s := &engineSets[e]
+	s.once.Do(func() { s.set = newWordSet(engineSetLists[e]...) })
+	return s.set
+}
 
 // engineReservedSet returns the reserved words of the dialect's engine.
 // Generic and unknown dialects use PostgreSQL's list, the strictest standard
@@ -161,25 +206,25 @@ var (
 func engineReservedSet(d keywords.SQLDialect) *wordSet {
 	switch d {
 	case keywords.DialectMySQL:
-		return mysqlWords
+		return engineWords(mysqlSet)
 	case keywords.DialectMariaDB:
-		return mariadbWords
+		return engineWords(mariadbSet)
 	case keywords.DialectSQLServer:
-		return sqlServerWords
+		return engineWords(sqlServerSet)
 	case keywords.DialectOracle:
-		return oracleWords
+		return engineWords(oracleSet)
 	case keywords.DialectSQLite:
-		return sqliteWords
+		return engineWords(sqliteSet)
 	case keywords.DialectSnowflake:
-		return snowflakeWords
+		return engineWords(snowflakeSet)
 	case keywords.DialectBigQuery:
-		return bigQueryWords
+		return engineWords(bigQuerySet)
 	case keywords.DialectRedshift:
-		return redshiftWords
+		return engineWords(redshiftSet)
 	case keywords.DialectClickHouse:
 		return nil
 	}
-	return pgWords
+	return engineWords(pgSet)
 }
 
 // IsEngineReserved reports whether name, ignoring ASCII case, is a word the
@@ -192,7 +237,7 @@ func IsEngineReserved(name string, d keywords.SQLDialect) bool {
 	if set == nil {
 		return false
 	}
-	var up [maxEngineReservedLen]byte
+	var up wordKey
 	h := wordHashInit
 	for i := 0; i < len(name); i++ {
 		c := name[i]
@@ -209,6 +254,8 @@ func IsEngineReserved(name string, d keywords.SQLDialect) bool {
 	if !set.mayContain(h) {
 		return false
 	}
-	_, ok := set.words[string(up[:len(name)])]
+	// up is zero past the name, as the keys are past their words, and a name
+	// holds no zero byte, so the lookup is exact.
+	_, ok := set.words[up]
 	return ok
 }

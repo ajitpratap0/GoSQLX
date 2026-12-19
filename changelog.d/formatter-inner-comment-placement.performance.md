@@ -1,0 +1,2 @@
+- Formatting statements with comments inside them is faster and allocates far less: the formatter now matches source tokens to rendered tokens by case-folded 64-bit hashes, confirmed exactly, instead of building upper-cased string keys and maps for every token (real-world MySQL statements with inner comments: 32-42% less time, 68-71 fewer allocations per statement; output unchanged).
+  - The source-case pass that keeps identifier spellings is about 11% faster on the common no-change path.

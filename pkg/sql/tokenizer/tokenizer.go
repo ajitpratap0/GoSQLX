@@ -392,14 +392,16 @@ type Tokenizer struct {
 	// It is reused across scratch calls, so its tokens are valid only until
 	// the next tokenize call, Reset or PutTokenizer. The public Tokenize
 	// methods never use it. INVARIANT: tokBuf[len:cap] is zero; Reset zeroes
-	// [0:len) and truncates it, or drops it when it has grown past
-	// maxRetainedTokBuf.
+	// [0:len) and truncates it when it fits maxRetainedTokBuf; a larger one
+	// is zeroed and handed to sharedTokBufs (up to maxSharedTokBuf) or
+	// dropped, so after Reset another tokenizer may reuse its memory.
 	tokBuf []models.TokenWithSpan
 	// wordSlab is the Word chunk of the scratch path: scratch calls hand out
 	// Words from it first instead of allocating a fresh chunk, so it carries
 	// the same validity rule as tokBuf. wordSlabUsed is how many of its
-	// leading elements the last scratch call handed out; Reset zeroes them.
-	// INVARIANT: wordSlab[wordSlabUsed:cap] is zero.
+	// leading elements the last scratch call handed out; Reset zeroes them,
+	// and hands a slab larger than maxRetainedWordSlab back to
+	// sharedWordSlabs. INVARIANT: wordSlab[wordSlabUsed:cap] is zero.
 	wordSlab     []models.Word
 	wordSlabUsed int
 }
@@ -706,9 +708,14 @@ func (t *Tokenizer) tokenize(ctx context.Context, input []byte, src string, have
 	var tokens []models.TokenWithSpan
 	if scratch {
 		// load ran Reset, so tokBuf and wordSlab are empty and all zero.
-		if cap(t.tokBuf) >= estimatedTokens {
+		switch {
+		case cap(t.tokBuf) >= estimatedTokens:
 			tokens = t.tokBuf[:0]
-		} else {
+		case estimatedTokens > maxRetainedTokBuf && estimatedTokens <= maxSharedTokBuf:
+			// Too large to keep on this tokenizer: borrow from the shared
+			// pool; Reset zeroes the slice and returns it there.
+			tokens = takeSharedTokBuf(estimatedTokens)
+		default:
 			tokens = make([]models.TokenWithSpan, 0, estimatedTokens)
 		}
 		t.useWordSlab()
@@ -840,18 +847,83 @@ func (t *Tokenizer) tokenize(ctx context.Context, input []byte, src string, have
 	return tokens, nil
 }
 
-// tokenBoundary marks ASCII bytes that always end the lexeme before them and
-// (except whitespace) form a token of their own or start a punctuation/operator
-// token. It is used only by prescan to estimate the token count.
-var tokenBoundary = func() (tbl [256]bool) {
-	for _, c := range []byte(" \t\n\r,()[];.=<>+-*/%|&!^~:?") {
-		tbl[c] = true
+// minTokenCapacity is the floor for the token slice capacity estimate.
+const minTokenCapacity = 16
+
+// Byte classes of prescan. Every ASCII byte that always ends the lexeme
+// before it is a boundary: blank (space, tab, CR), newline, or punctuation,
+// which (unlike whitespace) also forms or starts a token of its own. Any
+// other byte is a word byte; one that starts an identifier (an ASCII letter,
+// '_' or a non-ASCII byte) is a word-start byte.
+const (
+	pcWordCont  = iota // word byte that does not start an identifier (digits, quotes, ...)
+	pcWordStart        // ASCII letter, '_' or any byte >= 0x80
+	pcBlank            // ' ', '\t', '\r'
+	pcNewline          // '\n'
+	pcPunct            // ,()[];.=<>+-*/%|&!^~:?
+)
+
+var prescanClass = func() (tbl [256]uint8) {
+	for c := range 256 {
+		b := byte(c)
+		switch {
+		case b == ' ' || b == '\t' || b == '\r':
+			tbl[c] = pcBlank
+		case b == '\n':
+			tbl[c] = pcNewline
+		case strings.IndexByte(",()[];.=<>+-*/%|&!^~:?", b) >= 0:
+			tbl[c] = pcPunct
+		case b >= utf8.RuneSelf || b == '_' || (b|0x20 >= 'a' && b|0x20 <= 'z'):
+			tbl[c] = pcWordStart
+		default:
+			tbl[c] = pcWordCont
+		}
 	}
 	return tbl
 }()
 
-// minTokenCapacity is the floor for the token slice capacity estimate.
-const minTokenCapacity = 16
+// Lanes of the prescan accumulator: prescanPair values are added into one
+// uint64 holding three 16-bit counters.
+const (
+	prescanEstLane  = 0  // token estimate increment
+	prescanWordLane = 16 // identifier-start words
+	prescanNLLane   = 32 // newlines
+	prescanLaneMask = 0xffff
+	// prescanBlock is the number of bytes summed into the accumulator before
+	// it is flushed. No lane can overflow within a block: a byte adds at
+	// most 2 to the estimate lane (a punctuation byte that also ends a
+	// word), and only after a word byte, which adds 0, so a block adds at
+	// most prescanBlock+1 to any lane.
+	prescanBlock = 32 << 10
+)
+
+// prescanPair[prev<<3|cur] is the packed contribution of byte class cur
+// following byte class prev: one to the estimate for a word end (a word byte
+// followed by a boundary) and one for every punctuation byte, one to the word
+// lane when cur starts a word with an identifier-start byte, and one to the
+// newline lane for a newline.
+var prescanPair = func() (tbl [64]uint64) {
+	isWord := func(c int) bool { return c == pcWordCont || c == pcWordStart }
+	for p := range pcPunct + 1 {
+		for c := range pcPunct + 1 {
+			var v uint64
+			if isWord(p) && !isWord(c) {
+				v += 1 << prescanEstLane
+			}
+			if c == pcPunct {
+				v += 1 << prescanEstLane
+			}
+			if !isWord(p) && c == pcWordStart {
+				v += 1 << prescanWordLane
+			}
+			if c == pcNewline {
+				v += 1 << prescanNLLane
+			}
+			tbl[p<<3|c] = v
+		}
+	}
+	return tbl
+}()
 
 // prescan walks t.input once, recording the byte offset after every newline in
 // t.lineStarts (which must already hold the initial 0) and returning a capacity
@@ -873,33 +945,38 @@ const minTokenCapacity = 16
 // '_' or a non-ASCII byte) into t.wordHint, which sizes the Word chunks (see
 // nextWordChunk). Words inside comments and string literals are counted too,
 // so the hint can run high; nextWordChunk caps how much of it is trusted.
+//
+// Each byte is classified once (prescanClass) and the pair (previous class,
+// class) indexes prescanPair, whose packed counts are summed without a
+// data-dependent branch. The newline offsets are then collected with
+// bytes.IndexByte, only when there are any.
 func (t *Tokenizer) prescan() int {
-	est := 1 // EOF token
-	words := 0
-	inWord := false
-	for i := 0; i < len(t.input); i++ {
-		b := t.input[i]
-		if !tokenBoundary[b] {
-			if !inWord && (b >= utf8.RuneSelf || b == '_' || (b|0x20 >= 'a' && b|0x20 <= 'z')) {
-				words++
-			}
-			inWord = true
-			continue
+	in := t.input
+	est, words, newlines := 1, 0, 0 // est starts at 1 for the EOF token
+	prev := uint8(pcBlank)          // the start of input behaves like a boundary
+	for off := 0; off < len(in); off += prescanBlock {
+		var acc uint64
+		for _, b := range in[off:min(off+prescanBlock, len(in))] {
+			c := prescanClass[b]
+			acc += prescanPair[(prev<<3|c)&63]
+			prev = c
 		}
-		if inWord {
-			est++
-			inWord = false
-		}
-		switch b {
-		case '\n':
-			t.lineStarts = append(t.lineStarts, i+1)
-		case ' ', '\t', '\r':
-		default:
-			est++
-		}
+		est += int(acc >> prescanEstLane & prescanLaneMask)
+		words += int(acc >> prescanWordLane & prescanLaneMask)
+		newlines += int(acc >> prescanNLLane & prescanLaneMask)
 	}
-	if inWord {
-		est++
+	if prev <= pcWordStart {
+		est++ // a word ends at the end of the input
+	}
+	if newlines > 0 {
+		for i := 0; ; {
+			j := bytes.IndexByte(in[i:], '\n')
+			if j < 0 {
+				break
+			}
+			i += j + 1
+			t.lineStarts = append(t.lineStarts, i)
+		}
 	}
 	t.wordHint = words
 	if est < minTokenCapacity {
@@ -959,11 +1036,18 @@ const maxRetainedWordSlab = 4096
 
 // useWordSlab makes the retained wordSlab the first Word chunk of a scratch
 // call, first growing it to prescan's word hint when that fits under
-// maxRetainedWordSlab. Words beyond the slab come from nextWordChunk as usual.
-// It must run after prescan and before the first newWord.
+// maxRetainedWordSlab, or borrowing a slab from sharedWordSlabs when the hint
+// is larger but fits maxSharedWordSlab (Reset returns it there). Words beyond
+// the slab come from nextWordChunk as usual. It must run after prescan and
+// before the first newWord.
 func (t *Tokenizer) useWordSlab() {
-	if need := t.wordHint; cap(t.wordSlab) < need && need <= maxRetainedWordSlab {
-		t.wordSlab = make([]models.Word, 0, need)
+	if need := t.wordHint; cap(t.wordSlab) < need {
+		switch {
+		case need <= maxRetainedWordSlab:
+			t.wordSlab = make([]models.Word, 0, need)
+		case need <= maxSharedWordSlab:
+			t.wordSlab = takeSharedWordSlab(need)
+		}
 	}
 	if c := cap(t.wordSlab); c > 0 {
 		t.wordChunk = t.wordSlab[:0]
@@ -987,35 +1071,39 @@ func (t *Tokenizer) noteWordSlabUse() {
 	}
 }
 
-// skipWhitespace advances past any whitespace
-// Optimized with ASCII fast-path since >99% of SQL whitespace is ASCII
+// skipWhitespace advances past any ASCII whitespace (space, tab, CR, LF).
+//
+// The cursor is kept in a local and Index, Line and Column are stored once
+// per run. Line and Column move exactly as one step per byte would: a
+// newline adds a line and sets Column to 0, and every other blank adds one
+// to Column, so Column ends as the number of blanks after the last newline
+// of the run. Any byte >= 0x80 ends the run: it starts a multi-byte rune or
+// is invalid UTF-8 (decoded as U+FFFD), and neither is ASCII whitespace.
 func (t *Tokenizer) skipWhitespace() {
-	for t.pos.Index < len(t.input) {
-		b := t.input[t.pos.Index]
-		// Fast path: ASCII whitespace (covers >99% of cases)
-		if b < 128 {
-			switch b {
-			case ' ', '\t', '\r':
-				t.pos.Index++
-				t.pos.Column++
-				continue
-			case '\n':
-				t.pos.Index++
-				t.pos.Line++
-				t.pos.Column = 0
-				continue
-			}
-			// Not whitespace, exit
-			break
-		}
-		// Slow path: UTF-8 encoded character (rare in SQL)
-		r, size := utf8.DecodeRune(t.input[t.pos.Index:])
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
-			t.pos.AdvanceRune(r, size)
+	in := t.input
+	i := t.pos.Index
+	start := i
+	lines, afterNL := 0, 0
+	for i < len(in) {
+		c := in[i]
+		if c == ' ' || c == '\t' || c == '\r' {
+			i++
 			continue
 		}
-		break
+		if c != '\n' {
+			break
+		}
+		i++
+		lines++
+		afterNL = i
 	}
+	if lines == 0 {
+		t.pos.Column += i - start
+	} else {
+		t.pos.Line += lines
+		t.pos.Column = i - afterNL
+	}
+	t.pos.Index = i
 }
 
 // nextToken picks out the next token from the input and writes it to *out
@@ -1386,31 +1474,27 @@ func (t *Tokenizer) readIdentifier(out *models.Token) error {
 	word := t.newWord(ident)
 
 	// Determine token type based on whether it's a keyword. Pure-ASCII words
-	// are upper-cased into a stack buffer and the maps are indexed with
-	// m[string(b)], which the compiler performs without allocating. The
-	// string(kbuf[:n]) conversions below must stay inline in the index
-	// expressions; assigning them to a variable would force an allocation.
-	var kbuf [keywordKeyBufLen]byte
+	// are looked up word-at-a-time without allocating (kwFind).
 	var tokenType models.TokenType
 	isKeyword, compoundStart := false, false
-	kh, kok := uint32(0), false
-	if len(ident) <= keywordKeyBufLen {
-		kh, kok = asciiUpperHash(kbuf[:len(ident)], ident)
-	}
+	e, ascii := kwFind(t.input, start, len(ident))
 	switch {
-	case kok:
-		if e := kwLookup(kh, kbuf[:len(ident)]); e != nil {
-			tokenType, isKeyword, compoundStart = e.typ, e.isKeyword, e.compoundStart
-		}
-	case isASCII(ident):
-		// Pure-ASCII word longer than any keyword: cannot match.
+	case e != nil:
+		tokenType, isKeyword, compoundStart = e.typ, e.isKeyword, e.compoundStart
+	case ascii:
+		// Pure-ASCII word that is no keyword.
 	default:
 		// Non-ASCII word: keep Unicode case mapping so that, for example,
 		// U+017F (long s) folds to 'S' and U+0131 (dotless i) folds to 'I'
-		// exactly as strings.ToUpper does.
-		upper := strings.ToUpper(ident)
-		tokenType, isKeyword = keywordTokenTypes[upper]
-		compoundStart = compoundKeywordStarts[upper]
+		// exactly as strings.ToUpper does. Every keyword is ASCII and those
+		// two are the only runes that upper-case to ASCII (foldsToASCII), so
+		// any other non-ASCII word is an identifier without the allocation
+		// of strings.ToUpper or the map lookups.
+		if foldsToASCII(ident) {
+			upper := strings.ToUpper(ident)
+			tokenType, isKeyword = keywordTokenTypes[upper]
+			compoundStart = compoundKeywordStarts[upper]
+		}
 	}
 	if !isKeyword {
 		tokenType = models.TokenTypeIdentifier
@@ -1437,8 +1521,12 @@ func (t *Tokenizer) readIdentifier(out *models.Token) error {
 				nextIdent := t.src[nextStart:t.pos.Index]
 
 				// Check if it's a valid compound keyword. The key is built in
-				// the stack buffer; the joined Value string is only allocated
-				// on a hit.
+				// a stack buffer and the map is indexed with m[string(b)],
+				// which the compiler performs without allocating; the
+				// string(kbuf[:n]) conversion must stay inline in the index
+				// expression. The joined Value string is only allocated on a
+				// hit.
+				var kbuf [keywordKeyBufLen]byte
 				var compoundType models.TokenType
 				matched := false
 				n := len(ident) + 1 + len(nextIdent)
@@ -1447,10 +1535,12 @@ func (t *Tokenizer) readIdentifier(out *models.Token) error {
 					asciiUpper(kbuf[len(ident)+1:n], nextIdent) {
 					kbuf[len(ident)] = ' '
 					compoundType, matched = compoundKeywordTypes[string(kbuf[:n])]
-				} else if !isASCII(ident) || !isASCII(nextIdent) {
+				} else if foldsToASCII(ident) || foldsToASCII(nextIdent) {
 					compoundType, matched = compoundKeywordTypes[strings.ToUpper(ident+" "+nextIdent)]
 				}
-				// Otherwise: pure-ASCII pair longer than any compound key, no match.
+				// Otherwise no match: a pure-ASCII pair longer than any
+				// compound key, or a non-ASCII word with no rune that
+				// upper-cases to ASCII (every compound key is ASCII).
 
 				if matched {
 					// Exactly one ASCII space between the words: the joined
@@ -3269,36 +3359,45 @@ func isSQLiteSpace(c byte) bool {
 
 // scanIdentifierTail advances the cursor over identifier-part characters.
 //
-// ASCII bytes are classified directly from the input without decoding. For
-// them, Index++/Column++ is exactly equivalent to Position.AdvanceRune because
-// no ASCII identifier byte is '\n' (so Line and LastNL never change). Multi-byte
-// runes fall back to utf8.DecodeRune. Do not reuse this for any character class
-// that can contain a newline.
+// ASCII bytes are classified directly from the input without decoding, with
+// the cursor in a local; Index and Column are stored once per ASCII run.
+// Moving Column with Index is exactly equivalent to Position.AdvanceRune for
+// them because no ASCII identifier byte is '\n' (so Line and LastNL never
+// change). Multi-byte runes fall back to utf8.DecodeRune and AdvanceRune. Do
+// not reuse this for any character class that can contain a newline.
 func (t *Tokenizer) scanIdentifierTail() {
-	for t.pos.Index < len(t.input) {
-		if c := t.input[t.pos.Index]; c < utf8.RuneSelf {
+	in := t.input
+	i := t.pos.Index
+	for {
+		start := i
+		for i < len(in) {
+			c := in[i]
+			if c >= utf8.RuneSelf {
+				break
+			}
 			if !asciiIdentPart[c] {
 				// '$' continues a name (Oracle v$session, Snowflake
 				// SYSTEM$TYPEOF, PostgreSQL a$b) and so does '#' in Oracle (a#).
 				// Neither can start one; scanIdentifierTail is only called
 				// after the first character, or on a first character the
 				// caller has already checked with isIdentifierStart.
-				if c == '$' || (c == '#' && t.dialect == keywords.DialectOracle) {
-					t.pos.Index++
-					t.pos.Column++
-					continue
+				if c != '$' && (c != '#' || t.dialect != keywords.DialectOracle) {
+					break
 				}
-				return
 			}
-			t.pos.Index++
-			t.pos.Column++
-			continue
+			i++
 		}
-		r, size := utf8.DecodeRune(t.input[t.pos.Index:])
+		t.pos.Index = i
+		t.pos.Column += i - start
+		if i >= len(in) || in[i] < utf8.RuneSelf {
+			return
+		}
+		r, size := utf8.DecodeRune(in[i:])
 		if !isIdentifierChar(r) {
 			return
 		}
 		t.pos.AdvanceRune(r, size)
+		i = t.pos.Index
 	}
 }
 

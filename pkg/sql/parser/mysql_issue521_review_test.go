@@ -129,10 +129,14 @@ func TestIssue521_ColumnRefPartLimit(t *testing.T) {
 	// buffer. A timing ratio across that cap was flaky on loaded CI runners:
 	// the larger chain paid for allocation and GC that the smaller one did not.
 	chain := func(parts int) string { return "SELECT " + strings.Repeat("a.", parts) + "a FROM t" }
-	if _, err := gosqlx.Parse(chain(50000)); err == nil || !strings.Contains(err.Error(), "more than 5 parts") {
-		t.Errorf("50k-part reference: err = %v, want a 'more than 5 parts' error", err)
-	}
 	small, large := chain(7500), chain(30000)
+	// Every size, including the two measured below, must be rejected at the
+	// part limit, so the byte ratio measures that rejection path.
+	for _, n := range []int{7500, 30000, 50000} {
+		if _, err := gosqlx.Parse(chain(n)); err == nil || !strings.Contains(err.Error(), "more than 5 parts") {
+			t.Fatalf("%d-part reference: err = %v, want a 'more than 5 parts' error", n, err)
+		}
+	}
 	parseSmall, parseLarge := func() { _, _ = gosqlx.Parse(small) }, func() { _, _ = gosqlx.Parse(large) }
 	if racedetect.Enabled {
 		// The race detector makes sync.Pool drop items at random, so whether

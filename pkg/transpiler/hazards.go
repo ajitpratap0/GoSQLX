@@ -344,11 +344,6 @@ type hazardFrame struct {
 
 var (
 	locationType = reflect.TypeFor[models.Location]()
-	// locLine and locColumn are the field indices of models.Location, so a
-	// position is read with Field(i).Int() instead of boxing the struct
-	// through Interface() on every node.
-	locLine   = locationFieldIndex("Line")
-	locColumn = locationFieldIndex("Column")
 	// structFlagCache maps a struct *reflplan.Plan to its *structFlags.
 	structFlagCache sync.Map
 	// nameFields lists the expression-typed fields whose Identifier children
@@ -368,15 +363,14 @@ var (
 	constFields = map[string]bool{"OrderByExpression.Expression": true, "SelectStatement.GroupBy": true}
 )
 
-// locationFieldIndex returns the index of the int field name of
-// models.Location, or -1 (TestReadLocationMatchesInterface fails then).
-func locationFieldIndex(name string) int {
-	f, ok := locationType.FieldByName(name)
-	if !ok || f.Type.Kind() != reflect.Int || len(f.Index) != 1 {
-		return -1
-	}
-	return f.Index[0]
-}
+// locLine and locColumn are the field indices of models.Location
+// {Line, Column int}, so a position is read with Field(i).Int() instead of
+// boxing the struct through Interface() on every node.
+// TestReadLocationMatchesInterface pins them to the struct's layout.
+const (
+	locLine   = 0
+	locColumn = 1
+)
 
 // readLocation reads a models.Location field value without boxing it.
 func readLocation(v reflect.Value) models.Location {
@@ -405,7 +399,7 @@ func structFlagsOf(p *reflplan.Plan) *structFlags {
 	}
 	t := p.Type
 	sf := &structFlags{pos: -1, fields: make([]fieldFlags, len(p.Fields))}
-	if f, ok := t.FieldByName("Pos"); ok && f.Type == locationType && len(f.Index) == 1 && locLine >= 0 && locColumn >= 0 {
+	if f, ok := t.FieldByName("Pos"); ok && f.Type == locationType && len(f.Index) == 1 {
 		sf.pos = f.Index[0]
 	}
 	name := t.Name()

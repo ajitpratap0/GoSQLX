@@ -125,8 +125,16 @@ const benchMediumBodyGate = "SELECT u.id, u.name || 'x', COUNT(*) AS c, %sCASE W
 // equal the boxed value, and models.Location must still be exactly
 // {Line, Column int} (a new field would be silently dropped).
 func TestReadLocationMatchesInterface(t *testing.T) {
-	if n := locationType.NumField(); n != 2 || locLine < 0 || locColumn < 0 {
-		t.Fatalf("models.Location has %d fields (Line %d, Column %d); update readLocation", n, locLine, locColumn)
+	if n := locationType.NumField(); n != 2 {
+		t.Fatalf("models.Location has %d fields, want 2 (Line, Column); update readLocation", n)
+	}
+	for _, f := range []struct {
+		idx  int
+		name string
+	}{{locLine, "Line"}, {locColumn, "Column"}} {
+		if sf := locationType.Field(f.idx); sf.Name != f.name || sf.Type.Kind() != reflect.Int {
+			t.Fatalf("models.Location field %d is %s %v, want %s int; update locLine/locColumn", f.idx, sf.Name, sf.Type, f.name)
+		}
 	}
 	type holder struct{ Pos models.Location }
 	for _, loc := range []models.Location{{}, {Line: 1, Column: 1}, {Line: 7, Column: 42}, {Line: 1 << 20, Column: 3}} {

@@ -208,9 +208,8 @@ package security
 
 import (
 	"fmt"
-	"regexp"
+	"math/bits"
 	"sync"
-	"unsafe"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -249,7 +248,7 @@ type patternGroup struct {
 	suggestion string
 }
 
-// Pattern tables and the literal matcher are initialized together and read-only
+// Pattern tables and the literal matchers are initialized together and read-only
 // afterwards, so concurrent scans share no mutable state. Tautologies, UNION,
 // comments and stacked statements are not regex patterns: they are decided on
 // tokens by textscan.go.
@@ -257,21 +256,61 @@ var (
 	patternsOnce   sync.Once
 	literalMatcher *litMatcher
 	regexGroups    map[PatternType]*patternGroup
+
+	// wordPatterns lists every group's patterns in report order. wordMatcher
+	// finds their leading words, and wordUsers maps a word's literal id to
+	// the bit set of patterns (indices into wordPatterns) that start with it.
+	wordPatterns []groupPattern
+	wordMatcher  *litMatcher
+	wordUsers    []patternMask
 )
+
+// groupPattern is one pattern of a group with the PatternType it reports.
+type groupPattern struct {
+	*compiledPattern
+	group       *patternGroup
+	patternType PatternType
+}
+
+// patternMask is a set of indices into wordPatterns.
+type patternMask uint32
+
+const maxWordPatterns = 32
+
+// patternGroupOrder is the order in which pattern findings are reported.
+var patternGroupOrder = [...]PatternType{PatternTimeBased, PatternOutOfBand, PatternDangerousFunc}
 
 func initPatterns() {
 	initCompiledPatterns()
 	var patterns []*compiledPattern
-	for _, pt := range []PatternType{PatternTimeBased, PatternOutOfBand, PatternDangerousFunc} {
+	for _, pt := range patternGroupOrder {
 		group := regexGroups[pt]
 		for i := range group.patterns {
 			patterns = append(patterns, &group.patterns[i])
+			wordPatterns = append(wordPatterns, groupPattern{&group.patterns[i], group, pt})
 		}
 	}
 	// The token-analysis gate literals share the matcher, so finding them
 	// costs nothing beyond the scan ScanSQL already does.
 	patterns = append(patterns, gatePatterns()...)
 	literalMatcher = buildLiteralMatcher(patterns)
+
+	if len(wordPatterns) > maxWordPatterns {
+		panic("security: more word patterns than patternMask holds")
+	}
+	var words []string
+	ids := make(map[string]int)
+	for i, p := range wordPatterns {
+		id, ok := ids[p.word.word]
+		if !ok {
+			id = len(words)
+			ids[p.word.word] = id
+			words = append(words, p.word.word)
+			wordUsers = append(wordUsers, 0)
+		}
+		wordUsers[id] |= 1 << i
+	}
+	wordMatcher = newLitMatcher(words)
 }
 
 // initCompiledPatterns initializes all regex patterns once at package level.
@@ -280,11 +319,11 @@ func initCompiledPatterns() {
 		// Time-based blind injection functions
 		PatternTimeBased: {
 			patterns: []compiledPattern{
-				compilePattern(`(?i)\bSLEEP[\s\v]*\(`),
-				compilePattern(`(?i)\bWAITFOR[\s\v]+DELAY\b`),
-				compilePattern(`(?i)\bpg_sleep[\s\v]*\(`),
-				compilePattern(`(?i)\bBENCHMARK[\s\v]*\(`),
-				compilePattern(`(?i)\bDBMS_LOCK\.SLEEP[\s\v]*\(`),
+				wordPattern(tailParen, "SLEEP", ""),
+				wordPattern(tailWord, "WAITFOR", "DELAY"),
+				wordPattern(tailParen, "pg_sleep", ""),
+				wordPattern(tailParen, "BENCHMARK", ""),
+				wordPattern(tailParen, "DBMS_LOCK.SLEEP", ""),
 			},
 			severity:   SeverityHigh,
 			risk:       "Time-based blind SQL injection",
@@ -296,14 +335,14 @@ func initCompiledPatterns() {
 		// are decided on tokens: only a non-literal location is a finding.
 		PatternOutOfBand: {
 			patterns: []compiledPattern{
-				compilePattern(`(?i)\bxp_cmdshell\b`),
-				compilePattern(`(?i)\bLOAD_FILE[\s\v]*\(`),
-				compilePattern(`(?i)\bINTO[\s\v]+OUTFILE\b`),
-				compilePattern(`(?i)\bINTO[\s\v]+DUMPFILE\b`),
-				compilePattern(`(?i)\bUTL_HTTP\b`),
-				compilePattern(`(?i)\bDBMS_LDAP\b`),
-				compilePattern(`(?i)\bEXEC[\s\v]+master\b`),
-				compilePattern(`(?i)\bsp_oacreate\b`),
+				wordPattern(tailBoundary, "xp_cmdshell", ""),
+				wordPattern(tailParen, "LOAD_FILE", ""),
+				wordPattern(tailWord, "INTO", "OUTFILE"),
+				wordPattern(tailWord, "INTO", "DUMPFILE"),
+				wordPattern(tailBoundary, "UTL_HTTP", ""),
+				wordPattern(tailBoundary, "DBMS_LDAP", ""),
+				wordPattern(tailWord, "EXEC", "master"),
+				wordPattern(tailBoundary, "sp_oacreate", ""),
 			},
 			severity:   SeverityCritical,
 			risk:       "Out-of-band data exfiltration or command execution",
@@ -313,10 +352,10 @@ func initCompiledPatterns() {
 		// Dangerous functions that might indicate injection
 		PatternDangerousFunc: {
 			patterns: []compiledPattern{
-				compilePattern(`(?i)\bEXEC[\s\v]*\(`),
-				compilePattern(`(?i)\bEXECUTE[\s\v]+IMMEDIATE\b`),
-				compilePattern(`(?i)\bsp_executesql\b`),
-				compilePattern(`(?i)\bPREPARE[\s\v]+\w+[\s\v]+FROM\b`),
+				wordPattern(tailParen, "EXEC", ""),
+				wordPattern(tailWord, "EXECUTE", "IMMEDIATE"),
+				wordPattern(tailBoundary, "sp_executesql", ""),
+				wordPattern(tailNamedWord, "PREPARE", "FROM"),
 			},
 			severity:   SeverityMedium,
 			risk:       "Dynamic SQL execution vulnerability",
@@ -591,10 +630,11 @@ func (s *Scanner) ScanSQL(sql string) *ScanResult {
 	return s.scanSQL(sql, true)
 }
 
-// scanSQL implements ScanSQL. With prefilter set, each regex is skipped when the
-// case-folded input lacks one of the literals every match must contain. With
-// prefilter unset every regex runs; tests use that path as the reference
-// implementation to prove the prefilters never change findings.
+// scanSQL implements ScanSQL. With prefilter set, each pattern is skipped when
+// the case-folded input lacks one of the literals every match must contain, and
+// the rest are matched by their hand-written verifiers. With prefilter unset
+// every regex runs; tests use that path as the reference implementation to
+// prove the prefilters and verifiers never change findings.
 func (s *Scanner) scanSQL(sql string, prefilter bool) *ScanResult {
 	result := &ScanResult{
 		Findings: make([]Finding, 0),
@@ -647,9 +687,13 @@ func (s *Scanner) scanSQL(sql string, prefilter bool) *ScanResult {
 		putSink(sink)
 	}
 
-	s.detectRegexPatterns(orig, views, pf, PatternTimeBased, result)
-	s.detectRegexPatterns(orig, views, pf, PatternOutOfBand, result)
-	s.detectRegexPatterns(orig, views, pf, PatternDangerousFunc, result)
+	if pf.on {
+		s.detectWordPatterns(orig, views, pf.present, result)
+	} else {
+		for _, pt := range patternGroupOrder {
+			s.detectRegexPatterns(orig, views, pt, result)
+		}
+	}
 
 	s.updateCounts(result)
 
@@ -674,10 +718,77 @@ func (s *Scanner) scanStatementText(text string, at models.Location, result *Sca
 	}
 }
 
-// detectRegexPatterns checks SQL against the compiled regex group for patternType.
-// pf carries the literal presence set; its zero value disables prefiltering.
-func (s *Scanner) detectRegexPatterns(sql string, views []string, pf scanPrefilter, patternType PatternType, result *ScanResult) {
-	// Ensure patterns are initialized
+// detectWordPatterns reports, for each pattern whose literal filter passes
+// present and whose severity s includes, its leftmost match in the first view
+// that has one, as the regex reference does. Each view is scanned once for the
+// leading words of the pending patterns; every occurrence is verified in place
+// by the pattern's wordVerifier. Findings follow wordPatterns order.
+func (s *Scanner) detectWordPatterns(sql string, views []string, present litSet, result *ScanResult) {
+	var pending patternMask
+	for i := range wordPatterns {
+		p := &wordPatterns[i]
+		if p.filter.pass(present) && s.shouldInclude(p.group.severity) {
+			pending |= 1 << i
+		}
+	}
+	if pending == 0 {
+		return
+	}
+	type match struct {
+		view        string
+		start, stop int
+	}
+	var matches [maxWordPatterns]match
+	var matched patternMask
+	for _, view := range views {
+		var inView patternMask
+		for end, ids := range wordMatcher.hits(view) {
+			for cand := wordPatternsOf(ids) & pending &^ inView; cand != 0; cand &= cand - 1 {
+				i := bits.TrailingZeros32(uint32(cand))
+				if start, stop, ok := wordPatterns[i].word.verifyAt(view, end); ok {
+					matches[i] = match{view, start, stop}
+					inView |= 1 << i
+				}
+			}
+			if inView == pending {
+				break
+			}
+		}
+		matched |= inView
+		if pending &^= inView; pending == 0 {
+			break
+		}
+	}
+	for ; matched != 0; matched &= matched - 1 {
+		i := bits.TrailingZeros32(uint32(matched))
+		p, m := &wordPatterns[i], &matches[i]
+		line, col := lineCol(sql, m.start)
+		result.Findings = append(result.Findings, Finding{
+			Severity:    p.group.severity,
+			Pattern:     p.patternType,
+			Description: "Pattern detected: " + m.view[m.start:m.stop],
+			Risk:        p.group.risk,
+			Suggestion:  p.group.suggestion,
+			Line:        line,
+			Column:      col,
+		})
+	}
+}
+
+// wordPatternsOf returns the patterns whose leading word is in ids. There are
+// at most maxWordPatterns words, so every id is in ids[0].
+func wordPatternsOf(ids litSet) patternMask {
+	var m patternMask
+	for w := ids[0]; w != 0; w &= w - 1 {
+		m |= wordUsers[bits.TrailingZeros64(w)]
+	}
+	return m
+}
+
+// detectRegexPatterns is the reference implementation of detectWordPatterns:
+// it runs every regex of the patternType group over the views, unfiltered.
+// Only the unfiltered scan path (scanSQL with prefilter unset) uses it.
+func (s *Scanner) detectRegexPatterns(sql string, views []string, patternType PatternType, result *ScanResult) {
 	patternsOnce.Do(initPatterns)
 
 	group, ok := regexGroups[patternType]
@@ -686,20 +797,13 @@ func (s *Scanner) detectRegexPatterns(sql string, views []string, pf scanPrefilt
 	}
 
 	for _, p := range group.patterns {
-		if pf.on && !p.filter.pass(pf.present) {
-			continue
-		}
-		// Every pattern requires a non-empty literal (asserted by
-		// TestCompiledPatterns_AllHaveLiterals), so FindString returning "" means
-		// no match, and a non-empty result is the same leftmost-first match that
-		// FindStringSubmatch(sql)[0] would return.
 		for _, view := range views {
-			if m := p.re.FindString(view); m != "" {
-				line, col := lineCol(sql, matchOffset(view, m, p.re))
+			if loc := p.re.FindStringIndex(view); loc != nil {
+				line, col := lineCol(sql, loc[0])
 				finding := Finding{
 					Severity:    group.severity,
 					Pattern:     patternType,
-					Description: "Pattern detected: " + m,
+					Description: "Pattern detected: " + view[loc[0]:loc[1]],
 					Risk:        group.risk,
 					Suggestion:  group.suggestion,
 					Line:        line,
@@ -712,21 +816,6 @@ func (s *Scanner) detectRegexPatterns(sql string, views []string, pf scanPrefilt
 			}
 		}
 	}
-}
-
-// matchOffset returns the byte offset in view of m, the leftmost match that
-// re.FindString returned. FindString returns a substring of its input, so the
-// offset is the distance between the two string pointers; this avoids the
-// allocation of FindStringIndex on the common path.
-func matchOffset(view, m string, re *regexp.Regexp) int {
-	off := int(uintptr(unsafe.Pointer(unsafe.StringData(m))) - uintptr(unsafe.Pointer(unsafe.StringData(view))))
-	if off >= 0 && off+len(m) <= len(view) && view[off:off+len(m)] == m {
-		return off
-	}
-	if loc := re.FindStringIndex(view); loc != nil {
-		return loc[0]
-	}
-	return 0
 }
 
 // shouldInclude checks if a finding meets the minimum severity threshold.

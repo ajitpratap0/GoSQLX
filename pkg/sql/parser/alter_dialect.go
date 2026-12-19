@@ -88,112 +88,102 @@ func (p *Parser) alterDialectStrict(set ...alterDialects) bool {
 	return p.alterMask() != dialectAll && p.alterDialect(set...)
 }
 
-// alterKeywordWords are the words that continue the keyword phrase of an
-// AlterTableOther action after its first word.
-var alterKeywordWords = map[string]bool{
-	"ENABLE": true, "DISABLE": true, "VALIDATE": true, "NOVALIDATE": true,
-	"NOCHECK": true, "CHECK": true, "CONSTRAINT": true, "ROW": true, "LEVEL": true,
-	"SECURITY": true, "FORCE": true, "NO": true, "TO": true, "WITH": true, "BY": true,
-	"DROP": true, "ADD": true, "PARTITION": true, "PARTITIONING": true, "TABLESPACE": true,
-	"TRIGGER": true, "KEYS": true, "CHARACTER": true, "SET": true, "DEFAULT": true,
-	"TTL": true, "SETTING": true, "SETTINGS": true, "INDEX": true, "KEY": true,
-	"COLUMN": true, "PROJECTION": true, "SYSTEM": true, "VERSIONING": true, "TAG": true,
-	"ACCESS": true, "POLICY": true, "SEARCH": true, "OPTIMIZATION": true,
-	"SUPPLEMENTAL": true, "LOG": true, "WITHOUT": true, "VALIDATION": true, "READ": true,
-	"ONLY": true, "WRITE": true, "MOVEMENT": true, "DETACHED": true, "ID": true,
-	"IDENTITY": true, "REPLICA": true, "ORDER": true, "DATA": true, "FROM": true,
-	"POLICIES": true, "ALL": true, "PERIOD": true,
+// isAlterKeywordWord reports whether w continues the keyword phrase of an
+// AlterTableOther action after its first word. The word tables of this file
+// are switches rather than maps so that they add no heap the garbage
+// collector must mark.
+func isAlterKeywordWord(w string) bool {
+	switch w {
+	case "ENABLE", "DISABLE", "VALIDATE", "NOVALIDATE", "NOCHECK", "CHECK", "CONSTRAINT", "ROW",
+		"LEVEL", "SECURITY", "FORCE", "NO", "TO", "WITH", "BY", "DROP", "ADD", "PARTITION",
+		"PARTITIONING", "TABLESPACE", "TRIGGER", "KEYS", "CHARACTER", "SET", "DEFAULT", "TTL",
+		"SETTING", "SETTINGS", "INDEX", "KEY", "COLUMN", "PROJECTION", "SYSTEM", "VERSIONING",
+		"TAG", "ACCESS", "POLICY", "SEARCH", "OPTIMIZATION", "SUPPLEMENTAL", "LOG", "WITHOUT",
+		"VALIDATION", "READ", "ONLY", "WRITE", "MOVEMENT", "DETACHED", "ID", "IDENTITY", "REPLICA",
+		"ORDER", "DATA", "FROM", "POLICIES", "ALL", "PERIOD":
+		return true
+	}
+	return false
 }
 
-// alterGenericRules lists, per leading phrase, the dialects that accept the
-// action as an AlterTableOther. A phrase is the first word of the action or,
-// for actions after ADD / DROP / RENAME / ALTER / MODIFY, "PREFIX WORD".
-var alterGenericRules = map[string]alterDialects{
-	"ENABLE":     dialectPostgres | dialectOracle | dialectSQLServer | dialectMySQLFamily | dialectRedshift,
-	"DISABLE":    dialectPostgres | dialectOracle | dialectSQLServer | dialectMySQLFamily | dialectRedshift,
-	"VALIDATE":   dialectPostgres,
-	"NOCHECK":    dialectSQLServer,
-	"CHECK":      dialectSQLServer | dialectMySQLFamily,
-	"FORCE":      dialectPostgres | dialectMySQLFamily,
-	"NO":         dialectPostgres,
-	"OWNER":      dialectPostgres | dialectRedshift,
-	"SWAP":       dialectSnowflake,
-	"CLUSTER":    dialectSnowflake | dialectPostgres,
-	"SET":        dialectPostgres | dialectRedshift | dialectSnowflake | dialectSQLServer,
-	"UNSET":      dialectSnowflake,
-	"RESET":      dialectPostgres,
-	"INHERIT":    dialectPostgres,
-	"REPLICA":    dialectPostgres,
-	"ATTACH":     dialectPostgres | dialectClickHouse,
-	"DETACH":     dialectPostgres | dialectClickHouse,
-	"MOVE":       dialectOracle | dialectClickHouse,
-	"APPEND":     dialectRedshift,
-	"TRUNCATE":   dialectOracle | dialectMySQLFamily,
-	"SWITCH":     dialectSQLServer,
-	"REBUILD":    dialectMySQLFamily | dialectOracle | dialectSQLServer,
-	"REORGANIZE": dialectMySQLFamily | dialectOracle | dialectSQLServer,
-	"EXCHANGE":   dialectMySQLFamily | dialectOracle,
-	"COALESCE":   dialectMySQLFamily | dialectOracle,
-	"SPLIT":      dialectOracle,
-	"MERGE":      dialectOracle,
-	"SHRINK":     dialectOracle,
-	"READ":       dialectOracle,
-	"PARALLEL":   dialectOracle, "NOPARALLEL": dialectOracle,
-	"LOGGING": dialectOracle, "NOLOGGING": dialectOracle,
-	"COMPRESS": dialectOracle, "NOCOMPRESS": dialectOracle,
-	"UPGRADE": dialectOracle,
-	"ROW":     dialectOracle,
+// alterGenericRule returns the dialects that accept the action with the
+// leading phrase key as an AlterTableOther; ok is false for a phrase that no
+// dialect accepts so. A phrase is the first word of the action or, for
+// actions after ADD / DROP / RENAME / ALTER / MODIFY, "PREFIX WORD".
+func alterGenericRule(key string) (m alterDialects, ok bool) {
+	switch key {
+	case "ENABLE", "DISABLE":
+		return dialectPostgres | dialectOracle | dialectSQLServer | dialectMySQLFamily | dialectRedshift, true
+	case "VALIDATE", "NO", "RESET", "INHERIT", "REPLICA":
+		return dialectPostgres, true
+	case "NOCHECK", "SWITCH":
+		return dialectSQLServer, true
+	case "CHECK":
+		return dialectSQLServer | dialectMySQLFamily, true
+	case "FORCE":
+		return dialectPostgres | dialectMySQLFamily, true
+	case "OWNER":
+		return dialectPostgres | dialectRedshift, true
+	case "SWAP", "UNSET":
+		return dialectSnowflake, true
+	case "CLUSTER":
+		return dialectSnowflake | dialectPostgres, true
+	case "SET":
+		return dialectPostgres | dialectRedshift | dialectSnowflake | dialectSQLServer, true
+	case "ATTACH", "DETACH":
+		return dialectPostgres | dialectClickHouse, true
+	case "MOVE":
+		return dialectOracle | dialectClickHouse, true
+	case "APPEND":
+		return dialectRedshift, true
+	case "TRUNCATE", "EXCHANGE", "COALESCE":
+		return dialectMySQLFamily | dialectOracle, true
+	case "REBUILD", "REORGANIZE":
+		return dialectMySQLFamily | dialectOracle | dialectSQLServer, true
+	case "SPLIT", "MERGE", "SHRINK", "READ", "PARALLEL", "NOPARALLEL", "LOGGING", "NOLOGGING",
+		"COMPRESS", "NOCOMPRESS", "UPGRADE", "ROW":
+		return dialectOracle, true
 
 	// MySQL / MariaDB table options and maintenance actions.
-	"OPTIMIZE": dialectMySQLFamily, "REPAIR": dialectMySQLFamily, "ANALYZE": dialectMySQLFamily,
-	"REMOVE": dialectMySQLFamily | dialectClickHouse, "DISCARD": dialectMySQLFamily, "IMPORT": dialectMySQLFamily,
-	"CONVERT": dialectMySQLFamily, "ENGINE": dialectMySQLFamily, "AUTO_INCREMENT": dialectMySQLFamily,
-	"CHARSET": dialectMySQLFamily, "CHARACTER": dialectMySQLFamily, "COLLATE": dialectMySQLFamily,
-	"ROW_FORMAT": dialectMySQLFamily, "ALGORITHM": dialectMySQLFamily, "LOCK": dialectMySQLFamily,
-	"DEFAULT": dialectMySQLFamily, "INSERT_METHOD": dialectMySQLFamily, "MAX_ROWS": dialectMySQLFamily,
-	"MIN_ROWS": dialectMySQLFamily, "PACK_KEYS": dialectMySQLFamily, "UNION": dialectMySQLFamily,
-	"DELAY_KEY_WRITE": dialectMySQLFamily, "CHECKSUM": dialectMySQLFamily,
-	"AVG_ROW_LENGTH": dialectMySQLFamily, "TABLESPACE": dialectMySQLFamily,
-	"KEY_BLOCK_SIZE": dialectMySQLFamily, "ENCRYPTION": dialectMySQLFamily,
-	"COMPRESSION": dialectMySQLFamily, "STATS_PERSISTENT": dialectMySQLFamily,
-	"STATS_AUTO_RECALC": dialectMySQLFamily, "STATS_SAMPLE_PAGES": dialectMySQLFamily,
-	"ORDER": dialectMySQLFamily, "WITH": dialectMySQLFamily, "WITHOUT": dialectMySQLFamily,
-	"PASSWORD": dialectMySQLFamily, "CONNECTION": dialectMySQLFamily,
-	"COMMENT": dialectMySQLFamily | dialectClickHouse,
+	case "OPTIMIZE", "REPAIR", "ANALYZE", "DISCARD", "IMPORT", "CONVERT", "ENGINE",
+		"AUTO_INCREMENT", "CHARSET", "CHARACTER", "COLLATE", "ROW_FORMAT", "ALGORITHM", "LOCK",
+		"DEFAULT", "INSERT_METHOD", "MAX_ROWS", "MIN_ROWS", "PACK_KEYS", "UNION", "DELAY_KEY_WRITE",
+		"CHECKSUM", "AVG_ROW_LENGTH", "TABLESPACE", "KEY_BLOCK_SIZE", "ENCRYPTION", "COMPRESSION",
+		"STATS_PERSISTENT", "STATS_AUTO_RECALC", "STATS_SAMPLE_PAGES", "ORDER", "WITH", "WITHOUT",
+		"PASSWORD", "CONNECTION":
+		return dialectMySQLFamily, true
+	case "REMOVE", "COMMENT":
+		return dialectMySQLFamily | dialectClickHouse, true
 
 	// ClickHouse.
-	"MATERIALIZE": dialectClickHouse, "CLEAR": dialectClickHouse, "FREEZE": dialectClickHouse,
-	"UNFREEZE": dialectClickHouse, "REPLACE": dialectClickHouse, "FETCH": dialectClickHouse,
+	case "MATERIALIZE", "CLEAR", "FREEZE", "UNFREEZE", "REPLACE", "FETCH":
+		return dialectClickHouse, true
 
-	"ADD PARTITION":     dialectMySQLFamily | dialectOracle,
-	"ADD SYSTEM":        dialectMariaDB,
-	"ADD PERIOD":        dialectMariaDB | dialectSQLServer,
-	"ADD ROW":           dialectSnowflake,
-	"ADD SEARCH":        dialectSnowflake,
-	"ADD PROJECTION":    dialectClickHouse,
-	"ADD SUPPLEMENTAL":  dialectOracle,
-	"DROP PARTITION":    dialectMySQLFamily | dialectOracle | dialectClickHouse,
-	"DROP SYSTEM":       dialectMariaDB,
-	"DROP PERIOD":       dialectMariaDB | dialectSQLServer,
-	"DROP PROJECTION":   dialectClickHouse,
-	"DROP DETACHED":     dialectClickHouse,
-	"DROP ROW":          dialectSnowflake,
-	"DROP ALL":          dialectSnowflake,
-	"DROP SEARCH":       dialectSnowflake,
-	"DROP SUPPLEMENTAL": dialectOracle,
-	"RENAME INDEX":      dialectMySQLFamily,
-	"RENAME KEY":        dialectMySQLFamily,
-	"ALTER INDEX":       dialectMySQLFamily,
-	"ALTER CHECK":       dialectMySQLFamily,
-	"ALTER CONSTRAINT":  dialectPostgres | dialectMySQLFamily | dialectRedshift,
-	"MODIFY TTL":        dialectClickHouse,
-	"MODIFY SETTING":    dialectClickHouse,
-	"MODIFY ORDER":      dialectClickHouse,
-	"MODIFY QUERY":      dialectClickHouse,
-	"MODIFY COMMENT":    dialectClickHouse,
-	"MODIFY SAMPLE":     dialectClickHouse,
-	"MODIFY PARTITION":  dialectOracle,
-	"MODIFY CONSTRAINT": dialectOracle,
+	case "ADD PARTITION":
+		return dialectMySQLFamily | dialectOracle, true
+	case "ADD SYSTEM", "DROP SYSTEM":
+		return dialectMariaDB, true
+	case "ADD PERIOD", "DROP PERIOD":
+		return dialectMariaDB | dialectSQLServer, true
+	case "ADD ROW", "ADD SEARCH", "DROP ROW", "DROP ALL", "DROP SEARCH":
+		return dialectSnowflake, true
+	case "ADD PROJECTION", "DROP PROJECTION", "DROP DETACHED":
+		return dialectClickHouse, true
+	case "ADD SUPPLEMENTAL", "DROP SUPPLEMENTAL":
+		return dialectOracle, true
+	case "DROP PARTITION":
+		return dialectMySQLFamily | dialectOracle | dialectClickHouse, true
+	case "RENAME INDEX", "RENAME KEY", "ALTER INDEX", "ALTER CHECK":
+		return dialectMySQLFamily, true
+	case "ALTER CONSTRAINT":
+		return dialectPostgres | dialectMySQLFamily | dialectRedshift, true
+	case "MODIFY TTL", "MODIFY SETTING", "MODIFY ORDER", "MODIFY QUERY", "MODIFY COMMENT",
+		"MODIFY SAMPLE":
+		return dialectClickHouse, true
+	case "MODIFY PARTITION", "MODIFY CONSTRAINT":
+		return dialectOracle, true
+	}
+	return 0, false
 }
 
 // alterGenericAllowed reports whether the action beginning with word w (after
@@ -207,51 +197,64 @@ func (p *Parser) alterGenericAllowed(prefix, w string) bool {
 	if prefix != "" {
 		key = prefix + " " + w
 	}
-	m, ok := alterGenericRules[key]
+	m, ok := alterGenericRule(key)
 	return ok && p.alterMask()&m != 0
 }
 
-// alterObjectKinds lists, per object word that may follow ALTER, the dialects
-// that accept the statement; such statements are kept as written.
-var alterObjectKinds = map[string]alterDialects{
-	"ROLE":         dialectPostgres | dialectOracle | dialectSQLServer | dialectMySQLFamily | dialectSnowflake | dialectRedshift,
-	"INDEX":        dialectPostgres | dialectOracle | dialectSQLServer | dialectMySQLFamily | dialectRedshift,
-	"SESSION":      dialectOracle | dialectSnowflake,
-	"SYSTEM":       dialectOracle | dialectClickHouse | dialectPostgres,
-	"PACKAGE":      dialectOracle,
-	"USER":         dialectOracle | dialectMySQLFamily | dialectPostgres | dialectSnowflake | dialectSQLServer | dialectRedshift | dialectClickHouse,
-	"DATABASE":     dialectPostgres | dialectMySQLFamily | dialectSQLServer | dialectOracle | dialectSnowflake | dialectClickHouse | dialectRedshift,
-	"SCHEMA":       dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectRedshift | dialectBigQuery,
-	"VIEW":         dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectOracle | dialectRedshift | dialectBigQuery,
-	"MATERIALIZED": dialectPostgres | dialectOracle | dialectBigQuery,
-	"SEQUENCE":     dialectPostgres | dialectOracle | dialectSQLServer | dialectSnowflake,
-	"TABLESPACE":   dialectPostgres | dialectOracle | dialectMySQLFamily,
-	"FUNCTION":     dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake,
-	"PROCEDURE":    dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake,
-	"TRIGGER":      dialectPostgres | dialectOracle | dialectSQLServer,
-	"EVENT":        dialectMySQLFamily,
-	"SERVER":       dialectPostgres | dialectMySQLFamily,
-	"TYPE":         dialectPostgres | dialectOracle,
-	"DOMAIN":       dialectPostgres,
-	"EXTENSION":    dialectPostgres,
-	"WAREHOUSE":    dialectSnowflake,
-	"TASK":         dialectSnowflake,
-	"ACCOUNT":      dialectSnowflake,
-	"PIPE":         dialectSnowflake,
-	"STREAM":       dialectSnowflake,
-	"STAGE":        dialectSnowflake,
-	"INTEGRATION":  dialectSnowflake,
-	"SHARE":        dialectSnowflake,
-	"DYNAMIC":      dialectSnowflake,
-	"EXTERNAL":     dialectSnowflake,
-	"NETWORK":      dialectSnowflake,
-	"RESOURCE":     dialectSnowflake | dialectOracle,
-	"LOGIN":        dialectSQLServer,
-	"PROFILE":      dialectOracle | dialectClickHouse,
-	"PLUGGABLE":    dialectOracle,
-	"QUOTA":        dialectClickHouse,
-	"ROW":          dialectClickHouse,
-	"SETTINGS":     dialectClickHouse,
+// alterObjectKind returns, for an object word that may follow ALTER, the
+// dialects that accept the statement (ok is false for any other word); such
+// statements are kept as written.
+func alterObjectKind(w string) (m alterDialects, ok bool) {
+	switch w {
+	case "ROLE":
+		return dialectPostgres | dialectOracle | dialectSQLServer | dialectMySQLFamily | dialectSnowflake | dialectRedshift, true
+	case "INDEX":
+		return dialectPostgres | dialectOracle | dialectSQLServer | dialectMySQLFamily | dialectRedshift, true
+	case "SESSION":
+		return dialectOracle | dialectSnowflake, true
+	case "SYSTEM":
+		return dialectOracle | dialectClickHouse | dialectPostgres, true
+	case "PACKAGE", "PLUGGABLE":
+		return dialectOracle, true
+	case "USER":
+		return dialectOracle | dialectMySQLFamily | dialectPostgres | dialectSnowflake | dialectSQLServer | dialectRedshift | dialectClickHouse, true
+	case "DATABASE":
+		return dialectPostgres | dialectMySQLFamily | dialectSQLServer | dialectOracle | dialectSnowflake | dialectClickHouse | dialectRedshift, true
+	case "SCHEMA":
+		return dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectRedshift | dialectBigQuery, true
+	case "VIEW":
+		return dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectOracle | dialectRedshift | dialectBigQuery, true
+	case "MATERIALIZED":
+		return dialectPostgres | dialectOracle | dialectBigQuery, true
+	case "SEQUENCE":
+		return dialectPostgres | dialectOracle | dialectSQLServer | dialectSnowflake, true
+	case "TABLESPACE":
+		return dialectPostgres | dialectOracle | dialectMySQLFamily, true
+	case "FUNCTION", "PROCEDURE":
+		return dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake, true
+	case "TRIGGER":
+		return dialectPostgres | dialectOracle | dialectSQLServer, true
+	case "EVENT":
+		return dialectMySQLFamily, true
+	case "SERVER":
+		return dialectPostgres | dialectMySQLFamily, true
+	case "TYPE":
+		return dialectPostgres | dialectOracle, true
+	case "DOMAIN", "EXTENSION":
+		return dialectPostgres, true
+	case "WAREHOUSE", "TASK", "ACCOUNT", "PIPE", "STREAM", "STAGE", "INTEGRATION", "SHARE",
+		"DYNAMIC", "EXTERNAL", "NETWORK":
+		return dialectSnowflake, true
+	case "RESOURCE":
+		return dialectSnowflake | dialectOracle, true
+	case "LOGIN":
+		return dialectSQLServer, true
+	case "PROFILE":
+		return dialectOracle | dialectClickHouse, true
+	case "QUOTA", "ROW", "SETTINGS":
+		return dialectClickHouse, true
+	}
+	return 0, false
 }
 
 // alterObjectWord returns the upper-cased word of an ALTER <object> statement
@@ -261,7 +264,7 @@ func (p *Parser) alterObjectWord() (string, bool) {
 	if w == "" {
 		return "", false
 	}
-	m, ok := alterObjectKinds[w]
+	m, ok := alterObjectKind(w)
 	if !ok || p.alterMask()&m == 0 {
 		return "", false
 	}

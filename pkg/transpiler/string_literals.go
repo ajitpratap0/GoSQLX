@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -45,7 +46,9 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 	target := dialect.Parse(string(to))
 	esc := target.StringEscape()
 	var err error
-	forEachLiteral(reflect.ValueOf(node), make(map[seenPtr]bool), func(lit *ast.LiteralValue) {
+	seen := getSeen()
+	defer putSeen(seen)
+	forEachLiteral(reflect.ValueOf(node), seen, func(lit *ast.LiteralValue) {
 		if err != nil || !strings.EqualFold(lit.Type, "string") {
 			return
 		}
@@ -158,6 +161,34 @@ var literalType = reflect.TypeFor[ast.LiteralValue]()
 type seenPtr struct {
 	t reflect.Type
 	p uintptr
+}
+
+// maxPooledSeen caps the visited sets kept in seenPool: a set that grew past
+// it on an unusually large tree is left to the GC rather than pinned.
+const maxPooledSeen = 8192
+
+// seenPool recycles the visited sets of the reflective walks (hazardWalk.run,
+// retargetStringLiterals, paramStage.bind): each pass used to allocate one
+// and grow it to an entry per pointer node of the tree.
+var seenPool = sync.Pool{New: func() any { return make(map[seenPtr]bool, 64) }}
+
+// getSeen returns an empty visited set. Return it with putSeen (deferred), and
+// do not keep a reference after that.
+func getSeen() map[seenPtr]bool {
+	if m, ok := seenPool.Get().(map[seenPtr]bool); ok {
+		return m
+	}
+	return make(map[seenPtr]bool, 64)
+}
+
+// putSeen empties m and returns it to the pool, unless it is nil or larger
+// than maxPooledSeen.
+func putSeen(m map[seenPtr]bool) {
+	if m == nil || len(m) > maxPooledSeen {
+		return
+	}
+	clear(m)
+	seenPool.Put(m)
 }
 
 // forEachLiteral calls f for every *ast.LiteralValue reachable from v through

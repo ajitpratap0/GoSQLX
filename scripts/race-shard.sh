@@ -36,7 +36,7 @@ fi
 # packages share 4 cores; wall counts for container- and sleep-bound
 # packages. Re-measure when a package's race time changes materially.
 costs='
-pkg/sql/parser       41
+pkg/sql/parser       32
 pkg/transpiler       39
 pkg/sql/tokenizer    33
 cmd/gosqlx/cmd       31

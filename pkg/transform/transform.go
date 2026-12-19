@@ -17,6 +17,7 @@ package transform
 import (
 	"fmt"
 
+	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -127,7 +128,7 @@ func parseSQL(sql string) (ast.Statement, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	tree, err := p.ParseFromModelTokens(tokens)
+	tree, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
@@ -225,7 +226,7 @@ func ParseSQL(sql string) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	tree, err := p.ParseFromModelTokens(tokens)
+	tree, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
@@ -313,7 +314,7 @@ func ParseSQLWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, err
 	defer parser.PutParser(p)
 	p.ApplyOptions(parser.WithDialect(string(dialect)))
 
-	tree, err := p.ParseFromModelTokens(tokens)
+	tree, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}

@@ -16,8 +16,8 @@ package linter
 
 import (
 	"strings"
+	"sync"
 	"sync/atomic"
-	"unsafe"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -90,11 +90,12 @@ type Context struct {
 
 	// nodesCache holds an immutable *nodeCollector snapshot for Nodes(), read and
 	// published with atomic pointer operations (no shared lock). A snapshot whose
-	// root differs from c.AST is stale. It is an unsafe.Pointer rather than
+	// root differs from c.AST is stale. It is an atomic.Value holding a
+	// *nodeCollector (a typed nil means empty) rather than
 	// atomic.Pointer[nodeCollector] because atomic.Pointer embeds noCopy, and
 	// Context is a public struct that callers copy by value (go vet copylocks
 	// would then flag every such copy).
-	nodesCache unsafe.Pointer
+	nodesCache atomic.Value
 }
 
 // NewContext creates a new linting context from SQL content and filename.
@@ -143,7 +144,7 @@ func (c *Context) WithTokens(tokens []models.TokenWithSpan) *Context {
 func (c *Context) WithAST(astObj *ast.AST, err error) *Context {
 	c.AST = astObj
 	c.ParseErr = err
-	atomic.StorePointer(&c.nodesCache, nil)
+	c.nodesCache.Store((*nodeCollector)(nil))
 	return c
 }
 
@@ -219,24 +220,66 @@ func (c *nodeCollector) Visit(n ast.Node) (ast.Visitor, error) {
 // until the calling Rule.Check returns. Do not save the slice or node aliases,
 // including in a visitor or closure; copying the slice does not copy the nodes.
 // Join any goroutines using the result before Check returns, and materialize
-// independent values or deep copies for later use.
+// independent values or deep copies for later use: LintString clears and
+// reuses the list's backing array once the last rule has returned.
 func (c *Context) Nodes() []ast.Node {
-	if p := (*nodeCollector)(atomic.LoadPointer(&c.nodesCache)); p != nil && p.root == c.AST {
+	if p, _ := c.nodesCache.Load().(*nodeCollector); p != nil && p.root == c.AST {
 		return p.nodes
 	}
 
 	root := c.AST
-	// A Visitor (one allocation) instead of an ast.Inspect closure per statement:
-	// the walk order is identical and no state is captured by reference.
-	col := &nodeCollector{root: root}
-	if root != nil {
-		col.nodes = make([]ast.Node, 0, 64)
-		for _, stmt := range root.Statements {
-			_ = ast.Walk(col, stmt)
-		}
+	if root == nil {
+		c.nodesCache.Store(&nodeCollector{})
+		return nil
+	}
+	// A Visitor instead of an ast.Inspect closure per statement: the walk order
+	// is identical and no state is captured by reference. The collector and its
+	// buffer come from a pool that LintString refills (see releaseNodes); a
+	// Context built by the caller gets a fresh collector, as before pooling.
+	col := getNodeCollector()
+	col.root = root
+	for _, stmt := range root.Statements {
+		_ = ast.Walk(col, stmt)
 	}
 	// Last writer wins; concurrent snapshots have identical contents. The
-	// collector is never mutated after this point.
-	atomic.StorePointer(&c.nodesCache, unsafe.Pointer(col))
+	// collector is never mutated after this point until releaseNodes takes it
+	// out of the cache. A collector that loses the race is left to the GC.
+	c.nodesCache.Store(col)
 	return col.nodes
+}
+
+// Initial capacity of a fresh collector buffer, and the largest buffer
+// releaseNodes keeps (a pooled buffer that grew for one huge script is not
+// worth holding on to).
+const (
+	nodeBufInitialCap = 64
+	nodeBufMaxPooled  = 1 << 14
+)
+
+// nodeCollectorPool recycles Nodes() snapshots between LintString calls. It has
+// no New function: an empty pool yields a fresh collector, so a Context that is
+// never released allocates exactly what it did before pooling.
+var nodeCollectorPool sync.Pool
+
+func getNodeCollector() *nodeCollector {
+	if col, ok := nodeCollectorPool.Get().(*nodeCollector); ok {
+		return col
+	}
+	return &nodeCollector{nodes: make([]ast.Node, 0, nodeBufInitialCap)}
+}
+
+// releaseNodes returns the cached Nodes() snapshot to the pool and empties the
+// cache. LintString calls it after every rule has finished and the AST has
+// been released: the node list is borrowed only for the duration of each
+// Check, so no rule may still hold it. The buffer is cleared first so the pool
+// does not keep pooled AST nodes reachable.
+func (c *Context) releaseNodes() {
+	col, _ := c.nodesCache.Swap((*nodeCollector)(nil)).(*nodeCollector)
+	if col == nil || cap(col.nodes) == 0 || cap(col.nodes) > nodeBufMaxPooled {
+		return
+	}
+	clear(col.nodes)
+	col.nodes = col.nodes[:0]
+	col.root = nil
+	nodeCollectorPool.Put(col)
 }

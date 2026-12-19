@@ -180,22 +180,32 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		}
 	}
 
-	// WHERE
-	if selectStmt.Where, err = p.parseWhereClause(); err != nil {
-		return nil, err
+	// WHERE. Each standard clause parser returns nothing when its keyword is
+	// absent; the keyword is tested here first to save the call.
+	if p.isType(models.TokenTypeWhere) {
+		if selectStmt.Where, err = p.parseWhereClause(); err != nil {
+			return nil, err
+		}
 	}
 	if p.atSelectEnd() {
 		return selectStmt, nil
 	}
 
 	// GROUP BY
-	if selectStmt.GroupBy, err = p.parseGroupByClause(selectStmt); err != nil {
-		return nil, err
+	if p.isType(models.TokenTypeGroup) {
+		if selectStmt.GroupBy, err = p.parseGroupByClause(selectStmt); err != nil {
+			return nil, err
+		}
 	}
 
 	// HAVING
-	if selectStmt.Having, err = p.parseHavingClause(); err != nil {
-		return nil, err
+	if p.isType(models.TokenTypeHaving) {
+		if selectStmt.Having, err = p.parseHavingClause(); err != nil {
+			return nil, err
+		}
+	}
+	if p.atSelectEnd() {
+		return selectStmt, nil
 	}
 
 	// Snowflake / BigQuery QUALIFY: filters rows after window functions.
@@ -214,112 +224,20 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		selectStmt.Qualify = qexpr
 	}
 
-	// Oracle/MariaDB: START WITH ... CONNECT BY hierarchical queries
-	if p.isMariaDB() || p.dialect == string(keywords.DialectOracle) {
-		if strings.EqualFold(p.currentToken.Token.Value, "START") {
-			p.advance() // Consume START
-			if !strings.EqualFold(p.currentToken.Token.Value, "WITH") {
-				return nil, goerrors.ExpectedTokenError(
-					"WITH after START",
-					p.currentToken.Token.Value,
-					p.currentLocation(),
-					"",
-				)
-			}
-			p.advance() // Consume WITH
-			startExpr, startErr := p.parseExpression()
-			if startErr != nil {
-				return nil, startErr
-			}
-			selectStmt.StartWith = startExpr
-		}
-		if strings.EqualFold(p.currentToken.Token.Value, "CONNECT") {
-			connectPos := p.currentLocation() // position of CONNECT keyword
-			p.advance()                       // Consume CONNECT
-			if !strings.EqualFold(p.currentToken.Token.Value, "BY") {
-				return nil, goerrors.ExpectedTokenError(
-					"BY after CONNECT",
-					p.currentToken.Token.Value,
-					p.currentLocation(),
-					"",
-				)
-			}
-			p.advance() // Consume BY
-			cb := &ast.ConnectByClause{}
-			cb.Pos = connectPos
-			if strings.EqualFold(p.currentToken.Token.Value, "NOCYCLE") {
-				cb.NoCycle = true
-				p.advance() // Consume NOCYCLE
-			}
-			cond, condErr := p.parseConnectByCondition()
-			if condErr != nil {
-				return nil, condErr
-			}
-			if cond == nil {
-				return nil, goerrors.InvalidSyntaxError(
-					"expected condition after CONNECT BY",
-					p.currentLocation(),
-					"",
-				)
-			}
-			cb.Condition = cond
-			selectStmt.ConnectBy = cb
-
-			// Oracle also accepts START WITH after CONNECT BY.
-			if selectStmt.StartWith == nil && p.isMariaDBClauseStart() &&
-				equalsUpper(p.currentToken.Token.Value, "START") {
-				p.advance() // START
-				p.advance() // WITH
-				startExpr, startErr := p.parseExpression()
-				if startErr != nil {
-					return nil, startErr
-				}
-				selectStmt.StartWith = startExpr
-				cb.StartWithAfter = true
-			}
-		}
-	}
-
-	// Oracle MODEL clause.
-	if p.isModelClauseStart() {
-		model, err := p.parseModelClause()
-		if err != nil {
+	// Oracle/MariaDB: START WITH ... CONNECT BY hierarchical queries, and
+	// the Oracle MODEL clause.
+	if p.isMariaDB() || p.IsOracle() {
+		if err = p.parseHierarchicalClauses(selectStmt); err != nil {
 			return nil, err
 		}
-		selectStmt.EnsureExtras().Model = model
 	}
 
 	// SQL:2003 WINDOW clause: WINDOW w AS (spec), w2 AS (spec2), ...
-	// Named window definitions that can be referenced by OVER w.
-	if strings.EqualFold(p.currentToken.Token.Value, "WINDOW") {
-		p.advance() // Consume WINDOW
-		for {
-			if !p.isIdentifier() {
-				return nil, p.expectedError("window name after WINDOW")
-			}
-			winName := p.currentToken.Token.Value
-			winQuote := p.currentNameQuote()
-			p.advance()
-			if !p.isType(models.TokenTypeAs) {
-				return nil, p.expectedError("AS after window name")
-			}
-			p.advance() // Consume AS
-			winSpec, winErr := p.parseWindowSpec()
-			if winErr != nil {
-				return nil, winErr
-			}
-			// The non-standard bare form WINDOW w AS w2 yields a spec whose Name
-			// is w2; keep it as the base window instead of dropping it, so it
-			// renders as the standard w AS (w2).
-			if winSpec.Name != "" {
-				winSpec.BaseWindow, winSpec.BaseWindowQuote = winSpec.Name, winSpec.NameQuote
-			}
-			winSpec.Name, winSpec.NameQuote = winName, winQuote
-			selectStmt.Windows = append(selectStmt.Windows, *winSpec)
-			if !p.isType(models.TokenTypeComma) {
-				break
-			}
-			p.advance() // Consume comma
+	// Only the ASCII letters fold to those of WINDOW, so a word of another
+	// length cannot match and skips the EqualFold call.
+	if v := p.currentToken.Token.Value; len(v) == len("WINDOW") && strings.EqualFold(v, "WINDOW") {
+		if err = p.parseWindowClause(selectStmt); err != nil {
+			return nil, err
 		}
 	}
 
@@ -331,8 +249,10 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		if selectStmt.OrderBy, err = p.parseOrderByList(); err != nil {
 			return nil, err
 		}
-	} else if selectStmt.OrderBy, err = p.parseOrderByClause(); err != nil {
-		return nil, err
+	} else if p.isType(models.TokenTypeOrder) {
+		if selectStmt.OrderBy, err = p.parseOrderByClause(); err != nil {
+			return nil, err
+		}
 	}
 	// ClickHouse ORDER BY ... WITH FILL INTERPOLATE [(col AS expr, ...)]
 	if len(selectStmt.OrderBy) > 0 && p.dialect == string(keywords.DialectClickHouse) &&
@@ -349,6 +269,11 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		if err = p.parseLimitOffsetInto(selectStmt); err != nil {
 			return nil, err
 		}
+	}
+	// None of the trailing clauses below (FETCH, PROCEDURE, INTO, the
+	// locking clauses, FOR JSON / OPTION / FORMAT) starts at the end.
+	if p.atSelectEnd() {
+		return selectStmt, nil
 	}
 
 	// FETCH FIRST / NEXT
@@ -427,6 +352,121 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	return selectStmt, nil
 }
 
+// parseHierarchicalClauses parses the Oracle / MariaDB START WITH ...
+// CONNECT BY hierarchical query clauses and the Oracle MODEL clause into
+// selectStmt. It is kept out of parseSelectStatement so the clauses the
+// other dialects never reach do not grow its frame.
+func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error {
+	if strings.EqualFold(p.currentToken.Token.Value, "START") {
+		p.advance() // Consume START
+		if !strings.EqualFold(p.currentToken.Token.Value, "WITH") {
+			return goerrors.ExpectedTokenError(
+				"WITH after START",
+				p.currentToken.Token.Value,
+				p.currentLocation(),
+				"",
+			)
+		}
+		p.advance() // Consume WITH
+		startExpr, startErr := p.parseExpression()
+		if startErr != nil {
+			return startErr
+		}
+		selectStmt.StartWith = startExpr
+	}
+	if strings.EqualFold(p.currentToken.Token.Value, "CONNECT") {
+		connectPos := p.currentLocation() // position of CONNECT keyword
+		p.advance()                       // Consume CONNECT
+		if !strings.EqualFold(p.currentToken.Token.Value, "BY") {
+			return goerrors.ExpectedTokenError(
+				"BY after CONNECT",
+				p.currentToken.Token.Value,
+				p.currentLocation(),
+				"",
+			)
+		}
+		p.advance() // Consume BY
+		cb := &ast.ConnectByClause{}
+		cb.Pos = connectPos
+		if strings.EqualFold(p.currentToken.Token.Value, "NOCYCLE") {
+			cb.NoCycle = true
+			p.advance() // Consume NOCYCLE
+		}
+		cond, condErr := p.parseConnectByCondition()
+		if condErr != nil {
+			return condErr
+		}
+		if cond == nil {
+			return goerrors.InvalidSyntaxError(
+				"expected condition after CONNECT BY",
+				p.currentLocation(),
+				"",
+			)
+		}
+		cb.Condition = cond
+		selectStmt.ConnectBy = cb
+
+		// Oracle also accepts START WITH after CONNECT BY.
+		if selectStmt.StartWith == nil && p.isMariaDBClauseStart() &&
+			equalsUpper(p.currentToken.Token.Value, "START") {
+			p.advance() // START
+			p.advance() // WITH
+			startExpr, startErr := p.parseExpression()
+			if startErr != nil {
+				return startErr
+			}
+			selectStmt.StartWith = startExpr
+			cb.StartWithAfter = true
+		}
+	}
+
+	// Oracle MODEL clause.
+	if p.isModelClauseStart() {
+		model, err := p.parseModelClause()
+		if err != nil {
+			return err
+		}
+		selectStmt.EnsureExtras().Model = model
+	}
+	return nil
+}
+
+// parseWindowClause parses the SQL:2003 WINDOW clause into selectStmt:
+// WINDOW w AS (spec), w2 AS (spec2), ... Named window definitions that can
+// be referenced by OVER w. The current token is WINDOW.
+func (p *Parser) parseWindowClause(selectStmt *ast.SelectStatement) error {
+	p.advance() // Consume WINDOW
+	for {
+		if !p.isIdentifier() {
+			return p.expectedError("window name after WINDOW")
+		}
+		winName := p.currentToken.Token.Value
+		winQuote := p.currentNameQuote()
+		p.advance()
+		if !p.isType(models.TokenTypeAs) {
+			return p.expectedError("AS after window name")
+		}
+		p.advance() // Consume AS
+		winSpec, winErr := p.parseWindowSpec()
+		if winErr != nil {
+			return winErr
+		}
+		// The non-standard bare form WINDOW w AS w2 yields a spec whose Name
+		// is w2; keep it as the base window instead of dropping it, so it
+		// renders as the standard w AS (w2).
+		if winSpec.Name != "" {
+			winSpec.BaseWindow, winSpec.BaseWindowQuote = winSpec.Name, winSpec.NameQuote
+		}
+		winSpec.Name, winSpec.NameQuote = winName, winQuote
+		selectStmt.Windows = append(selectStmt.Windows, *winSpec)
+		if !p.isType(models.TokenTypeComma) {
+			break
+		}
+		p.advance() // Consume comma
+	}
+	return nil
+}
+
 // atSelectEnd reports whether the current token ends the SELECT statement:
 // end of input, ";" or the ")" of an enclosing subquery. None of the clauses
 // that follow FROM starts with one, so parseSelectStatement stops probing for
@@ -439,8 +479,13 @@ func (p *Parser) atSelectEnd() bool {
 // isOrderSiblingsBy reports whether the current tokens are Oracle
 // ORDER SIBLINGS BY.
 func (p *Parser) isOrderSiblingsBy() bool {
-	return p.isType(models.TokenTypeOrder) && p.dialect == string(keywords.DialectOracle) &&
-		equalsUpper(p.peekToken().Token.Value, "SIBLINGS")
+	return p.currentToken.Token.Type == models.TokenTypeOrder && p.dialectTyped == dialect.Oracle &&
+		p.isSiblingsNext()
+}
+
+// isSiblingsNext reports whether the token after the current one is SIBLINGS.
+func (p *Parser) isSiblingsNext() bool {
+	return equalsUpper(p.peekToken().Token.Value, "SIBLINGS")
 }
 
 // parseDistinctModifier parses the optional DISTINCT [ON (...)] or ALL keyword

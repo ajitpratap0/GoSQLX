@@ -145,12 +145,14 @@ jobs:
           # PGO: -pgo=auto only looks for default.pgo in the main package's
           # directory, and pkg/cbinding has none, so pass the CLI's profile
           # explicitly; it covers the parse, lint and scan paths the bindings
-          # call. scripts/perf/size-budget.sh builds the library the same way.
-          CIBW_BEFORE_BUILD_LINUX: cd {project}/pkg/cbinding && GOFLAGS="$GOFLAGS -pgo={project}/cmd/gosqlx/default.pgo" bash build.sh
-          CIBW_BEFORE_BUILD_MACOS: cd {project}/pkg/cbinding && GOFLAGS="$GOFLAGS -pgo={project}/cmd/gosqlx/default.pgo" bash build.sh
+          # call. The path is relative to pkg/cbinding because {project} is
+          # "." on macOS/Windows, which the cd would otherwise invalidate.
+          # scripts/perf/size-budget.sh builds the library the same way.
+          CIBW_BEFORE_BUILD_LINUX: cd {project}/pkg/cbinding && GOFLAGS="$GOFLAGS -pgo=../../cmd/gosqlx/default.pgo" bash build.sh
+          CIBW_BEFORE_BUILD_MACOS: cd {project}/pkg/cbinding && GOFLAGS="$GOFLAGS -pgo=../../cmd/gosqlx/default.pgo" bash build.sh
           CIBW_BEFORE_BUILD_WINDOWS: >-
             cd /d "{project}\pkg\cbinding" &&
-            go build -pgo="{project}\cmd\gosqlx\default.pgo" -buildmode=c-shared -o ..\..\python\pygosqlx\lib\libgosqlx.dll .
+            go build -pgo="..\..\cmd\gosqlx\default.pgo" -buildmode=c-shared -o ..\..\python\pygosqlx\lib\libgosqlx.dll .
 
           # GOFLAGS -trimpath (all platforms): keep absolute build and module
           # cache paths out of the published binaries.

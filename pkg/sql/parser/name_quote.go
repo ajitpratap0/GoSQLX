@@ -72,8 +72,7 @@ func (p *Parser) delimitedNameMustStayQuoted(name string, quote rune) bool {
 // isOracleBareHashName reports whether the current token is a bare Oracle
 // identifier containing '#' after its first character (emp#, s.serial#).
 func (p *Parser) isOracleBareHashName() bool {
-	return p.dialect == string(keywords.DialectOracle) &&
-		strings.IndexByte(p.currentToken.Token.Value, '#') > 0
+	return p.oracleNames && strings.IndexByte(p.currentToken.Token.Value, '#') > 0
 }
 
 // currentNameQuote returns the NameQuote of the current token read as a
@@ -107,9 +106,15 @@ func (p *Parser) appendNamePart(q ast.NameQuote) ast.NameQuote {
 // an Oracle name that may carry a bare '#', or it is a bare T-SQL variable
 // name such as @@global (see isBareVariableName). Hot paths check it before
 // calling appendNamePartQuoted, since appending an unmarked part to a zero
-// NameQuote leaves it zero.
+// NameQuote leaves it zero. It runs for every name part, so it stays small
+// enough to inline: the delimiter, then the precomputed Oracle flag, then
+// the first byte of the name before the rest of isBareVariableName.
 func (p *Parser) nameQuoteRelevant(quote rune) bool {
-	return quote != 0 || p.dialect == string(keywords.DialectOracle) || p.isBareVariableName()
+	if quote != 0 || p.oracleNames {
+		return true
+	}
+	v := p.currentToken.Token.Value
+	return len(v) > 1 && v[0] == '@' && p.currentToken.Token.Quote == 0 && p.names != namesStable
 }
 
 // isBareVariableName reports whether the current token is a bare name part

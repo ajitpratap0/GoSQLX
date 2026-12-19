@@ -24,6 +24,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -566,11 +567,15 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 
 // isSnowflakeStageStart reports whether the current tokens start a Snowflake
 // stage reference in a FROM clause: @name (a PLACEHOLDER token), or @~ and
-// @%table written without spaces (AT_SIGN then TILDE or MOD).
+// @%table written without spaces (AT_SIGN then TILDE or MOD). It runs for
+// every FROM item, so the dialect test stays inline and only Snowflake pays
+// for the call to isSnowflakeStageStartAt.
 func (p *Parser) isSnowflakeStageStart() bool {
-	if p.dialect != string(keywords.DialectSnowflake) {
-		return false
-	}
+	return p.dialectTyped == dialect.Snowflake && p.isSnowflakeStageStartAt()
+}
+
+// isSnowflakeStageStartAt is isSnowflakeStageStart past its dialect test.
+func (p *Parser) isSnowflakeStageStartAt() bool {
 	cur := p.currentToken
 	switch cur.Token.Type {
 	case models.TokenTypePlaceholder:

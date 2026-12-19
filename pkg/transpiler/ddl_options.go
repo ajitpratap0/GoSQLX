@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -80,37 +81,76 @@ func ruleHint(accepts []keywords.SQLDialect, hint string) optionRule {
 	return optionRule{accepts: accepts, hint: hint}
 }
 
-// valuesFor builds a value check from the values each target accepts.
-func valuesFor(m map[keywords.SQLDialect][]string) func(keywords.SQLDialect, string) bool {
-	return func(to keywords.SQLDialect, v string) bool { return slices.Contains(m[to], v) }
+// The value checks below are switches rather than tables so that they add
+// no heap the garbage collector must mark.
+
+// engineValues reports whether target accepts storage engine v. The engines
+// are those a default server loads: MySQL 8.4 has no Aria, MariaDB 11.8
+// loads no ARCHIVE or BLACKHOLE. ClickHouse takes the engines that need no
+// further clause (a generic source; MySQL and MariaDB sources are refused by
+// hzTableOptions and ClickHouse sources by hzCHTableOpts).
+func engineValues(to keywords.SQLDialect, v string) bool {
+	switch to {
+	case dMySQL:
+		switch v {
+		case "INNODB", "MYISAM", "MEMORY", "HEAP", "ARCHIVE", "BLACKHOLE", "MRG_MYISAM", "MERGE", "CSV":
+			return true
+		}
+	case dMariaDB:
+		switch v {
+		case "INNODB", "MYISAM", "MEMORY", "HEAP", "MRG_MYISAM", "MERGE", "CSV", "ARIA":
+			return true
+		}
+	case dClickHouse:
+		switch v {
+		case "MEMORY", "LOG", "TINYLOG", "STRIPELOG":
+			return true
+		}
+	}
+	return false
 }
 
-// Storage engines a default server loads: MySQL 8.4 has no Aria, MariaDB
-// 11.8 loads no ARCHIVE or BLACKHOLE. ClickHouse takes the engines that need
-// no further clause (a generic source; MySQL and MariaDB sources are refused
-// by hzTableOptions and ClickHouse sources by hzCHTableOpts).
-var engineValues = valuesFor(map[keywords.SQLDialect][]string{
-	dMySQL:      {"INNODB", "MYISAM", "MEMORY", "HEAP", "ARCHIVE", "BLACKHOLE", "MRG_MYISAM", "MERGE", "CSV"},
-	dMariaDB:    {"INNODB", "MYISAM", "MEMORY", "HEAP", "MRG_MYISAM", "MERGE", "CSV", "ARIA"},
-	dClickHouse: {"MEMORY", "LOG", "TINYLOG", "STRIPELOG"},
-})
-
+// rowFormatValues reports whether target accepts ROW_FORMAT=v.
 // ROW_FORMAT=PAGE is Aria's (MariaDB); MySQL 8.4 has no such format.
-var rowFormatValues = valuesFor(map[keywords.SQLDialect][]string{
-	dMySQL:   {"DEFAULT", "DYNAMIC", "FIXED", "COMPRESSED", "REDUNDANT", "COMPACT"},
-	dMariaDB: {"DEFAULT", "DYNAMIC", "FIXED", "COMPRESSED", "REDUNDANT", "COMPACT", "PAGE"},
-})
+func rowFormatValues(to keywords.SQLDialect, v string) bool {
+	switch to {
+	case dMySQL, dMariaDB:
+		switch v {
+		case "DEFAULT", "DYNAMIC", "FIXED", "COMPRESSED", "REDUNDANT", "COMPACT":
+			return true
+		case "PAGE":
+			return to == dMariaDB
+		}
+	}
+	return false
+}
 
+// algorithmValues reports whether target accepts ALGORITHM=v.
 // ALGORITHM=NOCOPY is MariaDB's (MySQL 8.4: ER 1800 unknown algorithm).
-var algorithmValues = valuesFor(map[keywords.SQLDialect][]string{
-	dMySQL:   {"DEFAULT", "INPLACE", "COPY", "INSTANT"},
-	dMariaDB: {"DEFAULT", "INPLACE", "COPY", "INSTANT", "NOCOPY"},
-})
+func algorithmValues(to keywords.SQLDialect, v string) bool {
+	switch to {
+	case dMySQL, dMariaDB:
+		switch v {
+		case "DEFAULT", "INPLACE", "COPY", "INSTANT":
+			return true
+		case "NOCOPY":
+			return to == dMariaDB
+		}
+	}
+	return false
+}
 
-var lockValues = valuesFor(map[keywords.SQLDialect][]string{
-	dMySQL:   {"DEFAULT", "NONE", "SHARED", "EXCLUSIVE"},
-	dMariaDB: {"DEFAULT", "NONE", "SHARED", "EXCLUSIVE"},
-})
+// lockValues reports whether target accepts LOCK=v.
+func lockValues(to keywords.SQLDialect, v string) bool {
+	switch to {
+	case dMySQL, dMariaDB:
+		switch v {
+		case "DEFAULT", "NONE", "SHARED", "EXCLUSIVE":
+			return true
+		}
+	}
+	return false
+}
 
 // MariaDB's UCA 14.0 and NOPAD collations are unknown to MySQL 8.4 (ER
 // 1273); MariaDB 11.8 accepts MySQL's 0900 collations.
@@ -118,133 +158,146 @@ func collationValue(to keywords.SQLDialect, v string) bool {
 	return to != dMySQL || !strings.Contains(v, "UCA1400") && !strings.Contains(v, "NOPAD")
 }
 
+// optionRules returns a table of option rules by TableOption.Name. The
+// tables are built on first use: most programs never check a CREATE TABLE,
+// CREATE INDEX or ALTER TABLE option, and tables built at package
+// initialisation would stay live, and be marked by every garbage collection
+// cycle, in every program that imports the transpiler.
+type optionRules func() map[string]optionRule
+
 // tableOptionRules are the CREATE TABLE options by TableOption.Name.
-var tableOptionRules = map[string]optionRule{
-	// MySQL and MariaDB.
-	"ENGINE":                {accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dClickHouse}, value: engineValues},
-	"DEFAULT CHARACTER SET": onlyIn(onlyMySQLFamily),
-	"DEFAULT CHARSET":       onlyIn(onlyMySQLFamily),
-	"CHARACTER SET":         onlyIn(onlyMySQLFamily),
-	"CHARSET":               onlyIn(onlyMySQLFamily),
-	"DEFAULT COLLATE":       {accepts: onlyMySQLFamily, value: collationValue},
-	"COLLATE":               {accepts: onlyMySQLFamily, value: collationValue},
-	"AUTO_INCREMENT":        onlyIn(onlyMySQLFamily),
-	"COMMENT":               onlyIn(onlyMySQLFamily),
-	"ROW_FORMAT":            {accepts: onlyMySQLFamily, value: rowFormatValues},
-	"KEY_BLOCK_SIZE":        onlyIn(onlyMySQLFamily),
-	"AVG_ROW_LENGTH":        onlyIn(onlyMySQLFamily),
-	"MAX_ROWS":              onlyIn(onlyMySQLFamily),
-	"MIN_ROWS":              onlyIn(onlyMySQLFamily),
-	"PACK_KEYS":             onlyIn(onlyMySQLFamily),
-	"CHECKSUM":              onlyIn(onlyMySQLFamily),
-	"DELAY_KEY_WRITE":       onlyIn(onlyMySQLFamily),
-	"STATS_PERSISTENT":      onlyIn(onlyMySQLFamily),
-	"STATS_AUTO_RECALC":     onlyIn(onlyMySQLFamily),
-	"STATS_SAMPLE_PAGES":    onlyIn(onlyMySQLFamily),
-	"INSERT_METHOD":         onlyIn(onlyMySQLFamily),
-	"DATA DIRECTORY":        onlyIn(onlyMySQLFamily),
-	"INDEX DIRECTORY":       onlyIn(onlyMySQLFamily),
-	// MySQL InnoDB page compression and encryption: MariaDB rejects both
-	// (ER 1911) and writes PAGE_COMPRESSED / ENCRYPTED instead.
-	"COMPRESSION": ruleHint(onlyMySQL, "MariaDB writes PAGE_COMPRESSED=1"),
-	"ENCRYPTION":  ruleHint(onlyMySQL, "MariaDB writes ENCRYPTED=YES"),
-	// MariaDB-only options: MySQL 8.4 rejects them as syntax errors.
-	"PAGE_COMPRESSED":        onlyIn(onlyMariaDB),
-	"PAGE_COMPRESSION_LEVEL": onlyIn(onlyMariaDB),
-	"PAGE_CHECKSUM":          onlyIn(onlyMariaDB),
-	"TRANSACTIONAL":          onlyIn(onlyMariaDB),
-	"ENCRYPTED":              onlyIn(onlyMariaDB),
-	"ENCRYPTION_KEY_ID":      onlyIn(onlyMariaDB),
-	// A tablespace names a storage area of one server: PostgreSQL and
-	// Oracle reject a name they do not have, MySQL needs an existing InnoDB
-	// tablespace and MariaDB accepts and ignores any name.
-	"TABLESPACE": ruleHint(nowhereChecked, "tablespace names belong to one server; MariaDB ignores TABLESPACE"),
-	// PostgreSQL.
-	"USING":          onlyIn(onlyPostgres), // table access method
-	"WITHOUT OIDS":   onlyIn(onlyPostgres),
-	"ON COMMIT DROP": onlyIn(onlyPostgres),
-	// Temporary tables of PostgreSQL and Oracle.
-	"ON COMMIT DELETE ROWS":   onlyIn([]keywords.SQLDialect{dPostgres, dOracle}),
-	"ON COMMIT PRESERVE ROWS": onlyIn([]keywords.SQLDialect{dPostgres, dOracle}),
-	// SQLite.
-	"STRICT":        onlyIn(onlySQLite),
-	"WITHOUT ROWID": onlyIn(onlySQLite),
-	// SQL Server filegroups.
-	"ON":            onlyIn(onlySQLServer),
-	"TEXTIMAGE_ON":  onlyIn(onlySQLServer),
-	"FILESTREAM_ON": onlyIn(onlySQLServer),
-	// Oracle physical attributes and table properties.
-	"PCTFREE":                       onlyIn(onlyOracle),
-	"PCTUSED":                       onlyIn(onlyOracle),
-	"INITRANS":                      onlyIn(onlyOracle),
-	"MAXTRANS":                      onlyIn(onlyOracle),
-	"PARALLEL":                      onlyIn(onlyOracle),
-	"NOPARALLEL":                    onlyIn(onlyOracle),
-	"LOGGING":                       onlyIn(onlyOracle),
-	"NOLOGGING":                     onlyIn(onlyOracle),
-	"COMPRESS":                      onlyIn(onlyOracle),
-	"NOCOMPRESS":                    onlyIn(onlyOracle),
-	"COMPRESS FOR":                  onlyIn(onlyOracle),
-	"COMPRESS BASIC":                onlyIn(onlyOracle),
-	"ROW STORE COMPRESS":            onlyIn(onlyOracle),
-	"COLUMN STORE COMPRESS":         onlyIn(onlyOracle),
-	"STORAGE":                       onlyIn(onlyOracle),
-	"CACHE":                         onlyIn(onlyOracle),
-	"NOCACHE":                       onlyIn(onlyOracle),
-	"ROWDEPENDENCIES":               onlyIn(onlyOracle),
-	"NOROWDEPENDENCIES":             onlyIn(onlyOracle),
-	"MONITORING":                    onlyIn(onlyOracle),
-	"NOMONITORING":                  onlyIn(onlyOracle),
-	"ENABLE ROW MOVEMENT":           onlyIn(onlyOracle),
-	"DISABLE ROW MOVEMENT":          onlyIn(onlyOracle),
-	"SEGMENT CREATION IMMEDIATE":    onlyIn(onlyOracle),
-	"SEGMENT CREATION DEFERRED":     onlyIn(onlyOracle),
-	"ORGANIZATION HEAP":             onlyIn(onlyOracle),
-	"ORGANIZATION INDEX":            onlyIn(onlyOracle),
-	"ORGANIZATION EXTERNAL":         onlyIn(onlyOracle),
-	"REJECT LIMIT":                  onlyIn(onlyOracle),
-	"LOB":                           onlyIn(onlyOracle),
-	"READ ONLY":                     onlyIn(onlyOracle),
-	"READ WRITE":                    onlyIn(onlyOracle),
-	"ON COMMIT DROP DEFINITION":     onlyIn(onlyOracle),
-	"ON COMMIT PRESERVE DEFINITION": onlyIn(onlyOracle),
-}
+var tableOptionRules optionRules = sync.OnceValue(func() map[string]optionRule {
+	return map[string]optionRule{
+		// MySQL and MariaDB.
+		"ENGINE":                {accepts: []keywords.SQLDialect{dMySQL, dMariaDB, dClickHouse}, value: engineValues},
+		"DEFAULT CHARACTER SET": onlyIn(onlyMySQLFamily),
+		"DEFAULT CHARSET":       onlyIn(onlyMySQLFamily),
+		"CHARACTER SET":         onlyIn(onlyMySQLFamily),
+		"CHARSET":               onlyIn(onlyMySQLFamily),
+		"DEFAULT COLLATE":       {accepts: onlyMySQLFamily, value: collationValue},
+		"COLLATE":               {accepts: onlyMySQLFamily, value: collationValue},
+		"AUTO_INCREMENT":        onlyIn(onlyMySQLFamily),
+		"COMMENT":               onlyIn(onlyMySQLFamily),
+		"ROW_FORMAT":            {accepts: onlyMySQLFamily, value: rowFormatValues},
+		"KEY_BLOCK_SIZE":        onlyIn(onlyMySQLFamily),
+		"AVG_ROW_LENGTH":        onlyIn(onlyMySQLFamily),
+		"MAX_ROWS":              onlyIn(onlyMySQLFamily),
+		"MIN_ROWS":              onlyIn(onlyMySQLFamily),
+		"PACK_KEYS":             onlyIn(onlyMySQLFamily),
+		"CHECKSUM":              onlyIn(onlyMySQLFamily),
+		"DELAY_KEY_WRITE":       onlyIn(onlyMySQLFamily),
+		"STATS_PERSISTENT":      onlyIn(onlyMySQLFamily),
+		"STATS_AUTO_RECALC":     onlyIn(onlyMySQLFamily),
+		"STATS_SAMPLE_PAGES":    onlyIn(onlyMySQLFamily),
+		"INSERT_METHOD":         onlyIn(onlyMySQLFamily),
+		"DATA DIRECTORY":        onlyIn(onlyMySQLFamily),
+		"INDEX DIRECTORY":       onlyIn(onlyMySQLFamily),
+		// MySQL InnoDB page compression and encryption: MariaDB rejects both
+		// (ER 1911) and writes PAGE_COMPRESSED / ENCRYPTED instead.
+		"COMPRESSION": ruleHint(onlyMySQL, "MariaDB writes PAGE_COMPRESSED=1"),
+		"ENCRYPTION":  ruleHint(onlyMySQL, "MariaDB writes ENCRYPTED=YES"),
+		// MariaDB-only options: MySQL 8.4 rejects them as syntax errors.
+		"PAGE_COMPRESSED":        onlyIn(onlyMariaDB),
+		"PAGE_COMPRESSION_LEVEL": onlyIn(onlyMariaDB),
+		"PAGE_CHECKSUM":          onlyIn(onlyMariaDB),
+		"TRANSACTIONAL":          onlyIn(onlyMariaDB),
+		"ENCRYPTED":              onlyIn(onlyMariaDB),
+		"ENCRYPTION_KEY_ID":      onlyIn(onlyMariaDB),
+		// A tablespace names a storage area of one server: PostgreSQL and
+		// Oracle reject a name they do not have, MySQL needs an existing InnoDB
+		// tablespace and MariaDB accepts and ignores any name.
+		"TABLESPACE": ruleHint(nowhereChecked, "tablespace names belong to one server; MariaDB ignores TABLESPACE"),
+		// PostgreSQL.
+		"USING":          onlyIn(onlyPostgres), // table access method
+		"WITHOUT OIDS":   onlyIn(onlyPostgres),
+		"ON COMMIT DROP": onlyIn(onlyPostgres),
+		// Temporary tables of PostgreSQL and Oracle.
+		"ON COMMIT DELETE ROWS":   onlyIn([]keywords.SQLDialect{dPostgres, dOracle}),
+		"ON COMMIT PRESERVE ROWS": onlyIn([]keywords.SQLDialect{dPostgres, dOracle}),
+		// SQLite.
+		"STRICT":        onlyIn(onlySQLite),
+		"WITHOUT ROWID": onlyIn(onlySQLite),
+		// SQL Server filegroups.
+		"ON":            onlyIn(onlySQLServer),
+		"TEXTIMAGE_ON":  onlyIn(onlySQLServer),
+		"FILESTREAM_ON": onlyIn(onlySQLServer),
+		// Oracle physical attributes and table properties.
+		"PCTFREE":                       onlyIn(onlyOracle),
+		"PCTUSED":                       onlyIn(onlyOracle),
+		"INITRANS":                      onlyIn(onlyOracle),
+		"MAXTRANS":                      onlyIn(onlyOracle),
+		"PARALLEL":                      onlyIn(onlyOracle),
+		"NOPARALLEL":                    onlyIn(onlyOracle),
+		"LOGGING":                       onlyIn(onlyOracle),
+		"NOLOGGING":                     onlyIn(onlyOracle),
+		"COMPRESS":                      onlyIn(onlyOracle),
+		"NOCOMPRESS":                    onlyIn(onlyOracle),
+		"COMPRESS FOR":                  onlyIn(onlyOracle),
+		"COMPRESS BASIC":                onlyIn(onlyOracle),
+		"ROW STORE COMPRESS":            onlyIn(onlyOracle),
+		"COLUMN STORE COMPRESS":         onlyIn(onlyOracle),
+		"STORAGE":                       onlyIn(onlyOracle),
+		"CACHE":                         onlyIn(onlyOracle),
+		"NOCACHE":                       onlyIn(onlyOracle),
+		"ROWDEPENDENCIES":               onlyIn(onlyOracle),
+		"NOROWDEPENDENCIES":             onlyIn(onlyOracle),
+		"MONITORING":                    onlyIn(onlyOracle),
+		"NOMONITORING":                  onlyIn(onlyOracle),
+		"ENABLE ROW MOVEMENT":           onlyIn(onlyOracle),
+		"DISABLE ROW MOVEMENT":          onlyIn(onlyOracle),
+		"SEGMENT CREATION IMMEDIATE":    onlyIn(onlyOracle),
+		"SEGMENT CREATION DEFERRED":     onlyIn(onlyOracle),
+		"ORGANIZATION HEAP":             onlyIn(onlyOracle),
+		"ORGANIZATION INDEX":            onlyIn(onlyOracle),
+		"ORGANIZATION EXTERNAL":         onlyIn(onlyOracle),
+		"REJECT LIMIT":                  onlyIn(onlyOracle),
+		"LOB":                           onlyIn(onlyOracle),
+		"READ ONLY":                     onlyIn(onlyOracle),
+		"READ WRITE":                    onlyIn(onlyOracle),
+		"ON COMMIT DROP DEFINITION":     onlyIn(onlyOracle),
+		"ON COMMIT PRESERVE DEFINITION": onlyIn(onlyOracle),
+	}
+})
 
 // indexOptionRules are the trailing CREATE INDEX options by TableOption.Name.
 // INVISIBLE, IGNORED and NOT IGNORED are translated first (translateIndexOption).
-var indexOptionRules = map[string]optionRule{
-	"COMMENT":            onlyIn(onlyMySQLFamily),
-	"USING":              onlyIn(onlyMySQLFamily), // USING BTREE | HASH after the columns
-	"ALGORITHM":          {accepts: onlyMySQLFamily, value: algorithmValues},
-	"LOCK":               {accepts: onlyMySQLFamily, value: lockValues},
-	"KEY_BLOCK_SIZE":     onlyIn(onlyMySQLFamily),
-	"VISIBLE":            onlyIn([]keywords.SQLDialect{dMySQL, dMariaDB, dOracle}),
-	"INVISIBLE":          ruleHint([]keywords.SQLDialect{dMySQL, dOracle}, "MariaDB writes IGNORED"),
-	"IGNORED":            onlyIn(onlyMariaDB),
-	"NOT IGNORED":        onlyIn(onlyMariaDB),
-	"NULLS DISTINCT":     onlyIn(onlyPostgres),
-	"NULLS NOT DISTINCT": onlyIn(onlyPostgres),
-	"TABLESPACE":         ruleHint(nowhereChecked, "tablespace names belong to one server"),
-	"ON":                 onlyIn(onlySQLServer),
-	"FILESTREAM_ON":      onlyIn(onlySQLServer),
-	"PARALLEL":           onlyIn(onlyOracle),
-	"NOPARALLEL":         onlyIn(onlyOracle),
-	"LOCAL":              onlyIn(onlyOracle),
-	"GLOBAL":             onlyIn(onlyOracle),
-	"ONLINE":             onlyIn(onlyOracle),
-	"REVERSE":            onlyIn(onlyOracle),
-	"LOGGING":            onlyIn(onlyOracle),
-	"NOLOGGING":          onlyIn(onlyOracle),
-	"COMPRESS":           onlyIn(onlyOracle),
-	"NOCOMPRESS":         onlyIn(onlyOracle),
-}
+var indexOptionRules optionRules = sync.OnceValue(func() map[string]optionRule {
+	return map[string]optionRule{
+		"COMMENT":            onlyIn(onlyMySQLFamily),
+		"USING":              onlyIn(onlyMySQLFamily), // USING BTREE | HASH after the columns
+		"ALGORITHM":          {accepts: onlyMySQLFamily, value: algorithmValues},
+		"LOCK":               {accepts: onlyMySQLFamily, value: lockValues},
+		"KEY_BLOCK_SIZE":     onlyIn(onlyMySQLFamily),
+		"VISIBLE":            onlyIn([]keywords.SQLDialect{dMySQL, dMariaDB, dOracle}),
+		"INVISIBLE":          ruleHint([]keywords.SQLDialect{dMySQL, dOracle}, "MariaDB writes IGNORED"),
+		"IGNORED":            onlyIn(onlyMariaDB),
+		"NOT IGNORED":        onlyIn(onlyMariaDB),
+		"NULLS DISTINCT":     onlyIn(onlyPostgres),
+		"NULLS NOT DISTINCT": onlyIn(onlyPostgres),
+		"TABLESPACE":         ruleHint(nowhereChecked, "tablespace names belong to one server"),
+		"ON":                 onlyIn(onlySQLServer),
+		"FILESTREAM_ON":      onlyIn(onlySQLServer),
+		"PARALLEL":           onlyIn(onlyOracle),
+		"NOPARALLEL":         onlyIn(onlyOracle),
+		"LOCAL":              onlyIn(onlyOracle),
+		"GLOBAL":             onlyIn(onlyOracle),
+		"ONLINE":             onlyIn(onlyOracle),
+		"REVERSE":            onlyIn(onlyOracle),
+		"LOGGING":            onlyIn(onlyOracle),
+		"NOLOGGING":          onlyIn(onlyOracle),
+		"COMPRESS":           onlyIn(onlyOracle),
+		"NOCOMPRESS":         onlyIn(onlyOracle),
+	}
+})
 
 // alterOptionRules are the MySQL-family ALTER TABLE options that are not
 // table options.
-var alterOptionRules = map[string]optionRule{
-	"ALGORITHM": {accepts: onlyMySQLFamily, value: algorithmValues},
-	"LOCK":      {accepts: onlyMySQLFamily, value: lockValues},
-}
+var alterOptionRules optionRules = sync.OnceValue(func() map[string]optionRule {
+	return map[string]optionRule{
+		"ALGORITHM": {accepts: onlyMySQLFamily, value: algorithmValues},
+		"LOCK":      {accepts: onlyMySQLFamily, value: lockValues},
+	}
+})
 
 // PostgreSQL storage parameters of WITH (...). PostgreSQL folds the names
 // to lower case.
@@ -326,7 +379,7 @@ func (w *hazardWalk) refuseOption(kind, name, value string, valueRefused bool, h
 }
 
 // checkOptions checks table or index options against rules.
-func (w *hazardWalk) checkOptions(kind string, opts []ast.TableOption, table map[string]optionRule, index bool, pos models.Location) {
+func (w *hazardWalk) checkOptions(kind string, opts []ast.TableOption, table optionRules, index bool, pos models.Location) {
 	for i := range opts {
 		o := &opts[i]
 		at := optionPos(o, pos)
@@ -350,13 +403,13 @@ func (w *hazardWalk) checkWithParams(kind string, params []ast.OptionParam, inde
 // checkOption checks one named option against its row of table: refused
 // when it has no row, when the target is not in the row, or when the row
 // rejects the value for the target.
-func (w *hazardWalk) checkOption(kind string, o *ast.TableOption, table map[string]optionRule, index bool, at models.Location) {
+func (w *hazardWalk) checkOption(kind string, o *ast.TableOption, table optionRules, index bool, at models.Location) {
 	name := strings.ToUpper(o.Name)
 	if name == "COMMENT" && o.Form == ast.TableOptionSpaced && w.to == dClickHouse && !index {
 		// COMMENT 'text' is a ClickHouse table comment too.
 		return
 	}
-	r, ok := table[name]
+	r, ok := table()[name]
 	switch {
 	case !ok:
 		w.refuseOption(kind, o.Name, "", false, "", at)
@@ -495,9 +548,9 @@ func (w *hazardWalk) checkAlterTableOption(op *ast.AlterTableOperation, pos mode
 	words := sqlWords(op.Keyword + " " + op.Text)
 	for n := min(3, len(words)); n > 0; n-- {
 		name := strings.Join(words[:n], " ")
-		r, ok := alterOptionRules[name]
+		r, ok := alterOptionRules()[name]
 		if !ok {
-			r, ok = tableOptionRules[name]
+			r, ok = tableOptionRules()[name]
 		}
 		if !ok || name == "ON" || name == "USING" {
 			continue

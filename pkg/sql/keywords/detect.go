@@ -124,17 +124,39 @@ var dialectPriority = [dialectCount]SQLDialect{
 
 // The automaton is built lazily from the hint table. Each output bit identifies
 // one weighted hint, including duplicate patterns with different dialects.
+//
+// States are stored premultiplied: a state value is node*detectorStride, so the
+// transition lookup is trans[state+class] with no multiply on the dependent
+// load chain, and the outputs of a state are detectorOutputs[state>>detectorShift].
 const matcherClasses = 30
 
-// nonASCIIFold is the byte a folded non-ASCII rune is mapped to. It must stay
-// >= utf8.RuneSelf, so it is a word separator that classifies as classOther.
-const nonASCIIFold = 128
+const (
+	detectorShift  = 5
+	detectorStride = 1 << detectorShift
+)
+
+// Compile-time guard: a class count above the stride would alias transitions
+// into the next node's row.
+const _ = uint(detectorStride - matcherClasses)
 
 const (
 	classOther      = 0
 	classDigit      = 27
 	classUnderscore = 28
 	classSpace      = 29
+)
+
+// Per-byte flag bits. detFlagWord drives the word-boundary logic; the others
+// are OR-accumulated over the input into the quoting-style scores.
+// detFlagColonPair is never stored in the table: it is derived from two
+// consecutive colon bytes.
+const (
+	detFlagWord = 1 << iota
+	detFlagTick
+	detFlagLeft
+	detFlagRight
+	detFlagColon
+	detFlagColonPair = 1 << 7
 )
 
 type matcherHint struct {
@@ -144,28 +166,51 @@ type matcherHint struct {
 }
 
 var detectorOnce sync.Once
-var detectorClasses [256]uint8
+
+// detectorByteClass maps a byte to its matcher class and detectorByteFlags to
+// its flag bits. Both fold ASCII case. Entries 128-255 are never read (bytes
+// >= 0x80 take the rune-decoding path and look up the folded ASCII rune); the
+// 256-entry size lets the compiler drop bounds checks on a byte index.
+var (
+	detectorByteClass [256]uint8
+	detectorByteFlags [256]uint8
+)
 var detectorTransitions []uint16
 var detectorOutputs []uint64
 var detectorHints []matcherHint
 
 func buildDetector() {
-	for c := byte('A'); c <= 'Z'; c++ {
-		detectorClasses[c] = c - 'A' + 1
+	for c := 0; c < utf8.RuneSelf; c++ {
+		upper := byte(c)
+		if upper >= 'a' && upper <= 'z' {
+			upper -= 'a' - 'A'
+		}
+		switch {
+		case upper >= 'A' && upper <= 'Z':
+			detectorByteClass[c] = upper - 'A' + 1
+		case upper >= '0' && upper <= '9':
+			detectorByteClass[c] = classDigit
+		case upper == '_':
+			detectorByteClass[c] = classUnderscore
+		case upper == ' ':
+			detectorByteClass[c] = classSpace
+		}
+		if isWordChar(byte(c)) {
+			detectorByteFlags[c] |= detFlagWord
+		}
 	}
-	for c := byte('0'); c <= '9'; c++ {
-		detectorClasses[c] = classDigit
-	}
-	detectorClasses['_'] = classUnderscore
-	detectorClasses[' '] = classSpace
+	detectorByteFlags['`'] |= detFlagTick
+	detectorByteFlags['['] |= detFlagLeft
+	detectorByteFlags[']'] |= detFlagRight
+	detectorByteFlags[':'] |= detFlagColon
 
 	// An upper bound on trie nodes allows building without growing the scratch table.
 	maxNodes := 1 + 2*len("NVL")
 	for _, h := range dialectHints {
 		maxNodes += len(h.pattern)
 	}
-	if maxNodes > 1<<16 {
-		panic("dialect detector exceeds uint16 node capacity")
+	if maxNodes*detectorStride > 1<<16 {
+		panic("dialect detector exceeds uint16 state capacity")
 	}
 	transitions := make([]uint16, maxNodes*matcherClasses)
 	outputs := make([]uint64, maxNodes)
@@ -180,7 +225,7 @@ func buildDetector() {
 		detectorHints = append(detectorHints, matcherHint{len(pattern), dialect, weight})
 		node := 0
 		for i := 0; i < len(pattern); i++ {
-			class := detectorClasses[pattern[i]]
+			class := detectorByteClass[pattern[i]]
 			if class == classOther || class == classDigit {
 				panic("unsupported dialect hint byte")
 			}
@@ -226,8 +271,12 @@ func buildDetector() {
 			}
 		}
 	}
-	detectorTransitions = make([]uint16, nodes*matcherClasses)
-	copy(detectorTransitions, transitions)
+	detectorTransitions = make([]uint16, nodes*detectorStride)
+	for n := range nodes {
+		for c := range matcherClasses {
+			detectorTransitions[n*detectorStride+c] = transitions[n*matcherClasses+c] << detectorShift
+		}
+	}
 	detectorOutputs = make([]uint64, nodes)
 	copy(detectorOutputs, outputs)
 }
@@ -287,47 +336,41 @@ func DetectDialect(sql string) SQLDialect {
 }
 
 // dialectScores streams uppercase characters through the matcher. Non-ASCII
-// uppercase runes cannot occur in an ASCII hint and all their UTF-8 bytes are
-// non-word bytes, so one sentinel preserves both matching and byte boundaries.
+// uppercase runes cannot occur in an ASCII hint; non-ASCII runes that do not
+// fold to ASCII get class 0 and flags 0, which preserves both matching and
+// byte boundaries.
+// ASCII bytes take a table-driven fast path; only non-ASCII bytes decode a rune
+// (a few fold to ASCII under unicode.ToUpper, e.g. U+017F to 'S').
 func dialectScores(sql string) (scores [dialectCount]int) {
 	detectorOnce.Do(buildDetector)
 	var seen, pending, history uint64
-	node := 0
-	backtick, left, right, colon, previousColon := false, false, false, false, false
+	var flagAcc, prevFlags uint8
+	state := 0
+	trans := detectorTransitions
 	// A match remains pending until the following byte establishes its end boundary.
 	for i := 0; i <= len(sql); {
-		var c byte
+		var cls, fl uint8
 		if i < len(sql) {
-			c = sql[i]
+			c := sql[i]
 			i++
-			if c >= utf8.RuneSelf {
+			if c < utf8.RuneSelf {
+				cls, fl = detectorByteClass[c], detectorByteFlags[c]
+			} else {
 				r, n := utf8.DecodeRuneInString(sql[i-1:])
 				i += n - 1
-				r = unicode.ToUpper(r)
-				if r < utf8.RuneSelf {
-					c = byte(r)
-				} else {
-					c = nonASCIIFold
+				if r = unicode.ToUpper(r); r < utf8.RuneSelf {
+					cls, fl = detectorByteClass[r], detectorByteFlags[r]
 				}
-			} else if c >= 'a' && c <= 'z' {
-				c -= 'a' - 'A'
 			}
-			switch c {
-			case '`':
-				backtick = true
-			case '[':
-				left = true
-			case ']':
-				right = true
+			flagAcc |= fl &^ detFlagWord
+			if fl&prevFlags&detFlagColon != 0 {
+				flagAcc |= detFlagColonPair
 			}
-			if c == ':' && previousColon {
-				colon = true
-			}
-			previousColon = c == ':'
+			prevFlags = fl
 		} else {
 			i++ // Feed a non-word sentinel to flush the final pending match.
 		}
-		word := isWordChar(c)
+		word := fl&detFlagWord != 0
 		if !word {
 			for pending != 0 {
 				id := bits.TrailingZeros64(pending)
@@ -342,8 +385,8 @@ func dialectScores(sql string) (scores [dialectCount]int) {
 		} else {
 			pending = 0
 		}
-		node = int(detectorTransitions[node*matcherClasses+int(detectorClasses[c])])
-		out := detectorOutputs[node] &^ seen
+		state = int(trans[state+int(cls)])
+		out := detectorOutputs[state>>detectorShift] &^ seen
 		for out != 0 {
 			id := bits.TrailingZeros64(out)
 			bit := uint64(1) << id
@@ -357,13 +400,13 @@ func dialectScores(sql string) (scores [dialectCount]int) {
 			history |= 1
 		}
 	}
-	if backtick {
+	if flagAcc&detFlagTick != 0 {
 		scores[dialectMySQLIndex] += 3
 	}
-	if left && right {
+	if flagAcc&detFlagLeft != 0 && flagAcc&detFlagRight != 0 {
 		scores[dialectSQLServerIndex] += 3
 	}
-	if colon {
+	if flagAcc&detFlagColonPair != 0 {
 		scores[dialectPostgreSQLIndex] += 3
 	}
 	return

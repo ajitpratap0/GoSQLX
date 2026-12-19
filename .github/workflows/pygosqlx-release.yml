@@ -142,11 +142,15 @@ jobs:
           # this Linux-only command is unused).
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: auditwheel repair --plat manylinux_2_17_${{ matrix.arch }} -w {dest_dir} {wheel}
           CIBW_BEFORE_ALL_LINUX: bash {project}/python/scripts/install-go-linux.sh
-          CIBW_BEFORE_BUILD_LINUX: cd {project}/pkg/cbinding && bash build.sh
-          CIBW_BEFORE_BUILD_MACOS: cd {project}/pkg/cbinding && bash build.sh
+          # PGO: -pgo=auto only looks for default.pgo in the main package's
+          # directory, and pkg/cbinding has none, so pass the CLI's profile
+          # explicitly; it covers the parse, lint and scan paths the bindings
+          # call. scripts/perf/size-budget.sh builds the library the same way.
+          CIBW_BEFORE_BUILD_LINUX: cd {project}/pkg/cbinding && GOFLAGS="$GOFLAGS -pgo={project}/cmd/gosqlx/default.pgo" bash build.sh
+          CIBW_BEFORE_BUILD_MACOS: cd {project}/pkg/cbinding && GOFLAGS="$GOFLAGS -pgo={project}/cmd/gosqlx/default.pgo" bash build.sh
           CIBW_BEFORE_BUILD_WINDOWS: >-
             cd /d "{project}\pkg\cbinding" &&
-            go build -buildmode=c-shared -o ..\..\python\pygosqlx\lib\libgosqlx.dll .
+            go build -pgo="{project}\cmd\gosqlx\default.pgo" -buildmode=c-shared -o ..\..\python\pygosqlx\lib\libgosqlx.dll .
 
           # GOFLAGS -trimpath (all platforms): keep absolute build and module
           # cache paths out of the published binaries.

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/internal/scaletest"
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -119,16 +120,30 @@ func TestIssue521_ColumnRefPartLimit(t *testing.T) {
 	}
 
 	// A long dotted chain used to take quadratic time (a 1 MB chain ran for
-	// ~10 s). It must now fail fast at the sixth part, so 4x the parts costs
-	// about 4x, not 16x.
+	// ~10 s): every part was appended to the qualifier with a fresh string
+	// concatenation. It must now fail fast at the sixth part, so 4x the parts
+	// costs about 4x, not 16x. The cost was copying, so allocated bytes are
+	// the measure, which is deterministic; restoring the per-part join makes
+	// this ratio 16x. Both chains stay under the tokenizer's pooled buffer
+	// cap (maxSharedTokBuf tokens), so neither size allocates a fresh token
+	// buffer. A timing ratio across that cap was flaky on loaded CI runners:
+	// the larger chain paid for allocation and GC that the smaller one did not.
 	chain := func(parts int) string { return "SELECT " + strings.Repeat("a.", parts) + "a FROM t" }
 	if _, err := gosqlx.Parse(chain(50000)); err == nil || !strings.Contains(err.Error(), "more than 5 parts") {
 		t.Errorf("50k-part reference: err = %v, want a 'more than 5 parts' error", err)
 	}
-	small, large := chain(12500), chain(50000)
-	scaletest.AssertLinearGrowth(t, "dotted chain 12.5k -> 50k parts", 10,
-		func() { _, _ = gosqlx.Parse(small) },
-		func() { _, _ = gosqlx.Parse(large) })
+	small, large := chain(7500), chain(30000)
+	parseSmall, parseLarge := func() { _, _ = gosqlx.Parse(small) }, func() { _, _ = gosqlx.Parse(large) }
+	if racedetect.Enabled {
+		// The race detector makes sync.Pool drop items at random, so whether
+		// a parse reuses a pooled buffer, and with it the byte count, is
+		// random too. Run both sizes for race coverage; the non-race runs
+		// measure the ratio.
+		parseSmall()
+		parseLarge()
+		return
+	}
+	scaletest.AssertLinearBytes(t, "dotted chain 7.5k -> 30k parts", 10, parseSmall, parseLarge)
 }
 
 // ExtractColumnsQualified must describe db.t.col with the same Schema/Table

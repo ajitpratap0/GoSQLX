@@ -23,6 +23,7 @@ package parser
 import (
 	"math"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -61,14 +62,147 @@ func (p *Parser) utilityWordMax(i, limit int) string {
 		models.TokenTypeNumber, models.TokenTypePlaceholder:
 		return ""
 	}
+	lower := false
 	for j := 0; j < len(v); j++ {
 		c := v[j]
 		if c != '_' && (c|0x20 < 'a' || c|0x20 > 'z') {
 			return ""
 		}
+		lower = lower || c >= 'a'
 	}
-	return strings.ToUpper(v)
+	if !lower {
+		return v // already upper case, as strings.ToUpper would return it
+	}
+	if !p.IsSQLServer() {
+		return upperASCIIWord(v)
+	}
+	// The memo lives in tsqlNestState, allocated here on the first
+	// lower-case word of a SQL Server parse even when it has no blocks; it
+	// stays on the pooled parser like the rest of that state.
+	if p.tsqlNest == nil {
+		p.tsqlNest = &tsqlNestState{}
+	}
+	// A token view shortens p.tokens to a prefix of tokenBuf, which then
+	// holds the whole parse.
+	return p.tsqlNest.upperWord(i, max(len(p.tokens), len(p.tokenBuf)), v)
 }
+
+// maxUpperWordLen bounds the words upperASCIIWord upper-cases on the stack:
+// the largest utilityWordMax limit.
+const maxUpperWordLen = maxReplicationWordLen
+
+// upperWord is upperASCIIWord(v) for the value v of token i of a SQL Server
+// parse of about the given number of tokens. SQL Server statements end
+// implicitly, so the statement and block scanners classify each token
+// several times; the result is kept per token index for the whole parse, so
+// each of the first maxTSQLWords tokens is upper-cased once.
+func (n *tsqlNestState) upperWord(i, tokens int, v string) string {
+	if i >= len(n.words) {
+		if i >= maxTSQLWords {
+			return upperASCIIWord(v)
+		}
+		n.growWords(i+1, tokens)
+	}
+	// The entry is checked against the value, so a token view that
+	// replaced the token, or a previous parse, cannot leave a stale word.
+	if w := n.words[i]; upperOf(w, v) {
+		return w
+	}
+	w := upperASCIIWord(v)
+	n.words[i] = w
+	return w
+}
+
+// upperOf reports whether upper is the ASCII upper-case form of v.
+func upperOf(upper, v string) bool {
+	if len(upper) != len(v) || upper == "" {
+		return false
+	}
+	for j := 0; j < len(v); j++ {
+		c := v[j]
+		if 'a' <= c && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if upper[j] != c {
+			return false
+		}
+	}
+	return true
+}
+
+// upperASCIIWord is strings.ToUpper for a word of ASCII letters and '_'. The
+// word is upper-cased into a stack buffer and looked up in
+// utilityWordIntern, which does not allocate; only words that are not
+// keywords allocate their upper-case copy.
+func upperASCIIWord(v string) string {
+	var buf [maxUpperWordLen]byte
+	if len(v) > len(buf) {
+		return strings.ToUpper(v)
+	}
+	b := buf[:len(v)]
+	for j := 0; j < len(v); j++ {
+		c := v[j]
+		if 'a' <= c && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		b[j] = c
+	}
+	if w, ok := utilityWordIntern()[string(b)]; ok {
+		return w
+	}
+	return string(b)
+}
+
+// utilityWordIntern returns a map from the upper-case keywords utilityWord
+// results are compared with to themselves, so a lower-case keyword is
+// upper-cased without allocating. It holds the keyword tables of package
+// keywords, the statement-start tables of this package and the procedural
+// block words; any other word is upper-cased by allocating, as
+// strings.ToUpper does. The map is built on first use, so programs that
+// never upper-case a lower-case utility word do not pay for it.
+var utilityWordIntern = sync.OnceValue(func() map[string]string {
+	m := make(map[string]string, 1024)
+	add := func(w string) {
+		if w == "" || len(w) > maxUpperWordLen {
+			return
+		}
+		for j := 0; j < len(w); j++ {
+			if c := w[j]; c != '_' && (c < 'A' || c > 'Z') {
+				return // never a utilityWord result
+			}
+		}
+		m[w] = w
+	}
+	addKeywords := func(kws []keywords.Keyword) {
+		for _, kw := range kws {
+			add(kw.Word)
+		}
+	}
+	addKeywords(keywords.RESERVED_FOR_TABLE_ALIAS)
+	addKeywords(keywords.ADDITIONAL_KEYWORDS)
+	for _, d := range keywords.AllDialects() {
+		addKeywords(keywords.DialectKeywords(d))
+	}
+	for _, table := range []map[string]bool{
+		tsqlStatementWords, implicitStartWords, implicitEndLeaders,
+		tsqlCursorFlowWords, standaloneUtility,
+	} {
+		for w := range table {
+			add(w)
+		}
+	}
+	for _, w := range []string{
+		"BEGIN", "END", "TRY", "CATCH", "TRAN", "TRANSACTION", "WORK", "ATOMIC",
+		"IF", "ELSE", "ELSEIF", "THEN", "CASE", "WHEN", "WHILE", "LOOP", "REPEAT",
+		"FOR", "DO", "NOT", "NULL", "AND", "OR", "IS", "IN", "AS", "ON", "TO",
+		"FROM", "INTO", "WHERE", "VALUES", "TABLE", "VIEW", "PROCEDURE", "PROC",
+		"FUNCTION", "TRIGGER", "INDEX", "SCHEMA", "DATABASE", "CURSOR", "NEXT",
+		"COMMIT", "ROLLBACK", "SAVE", "SAVEPOINT", "RELEASE", "START", "GO",
+	} {
+		add(w)
+	}
+	return m
+})
 
 // isQuotedSpan reports whether a token's source span is wider than its value
 // on a single line, which is how a delimited identifier (`x`, [x]) whose
@@ -1547,8 +1681,15 @@ func tokensAdjacent(a, b *models.TokenWithSpan) bool {
 // token is written in source form (quotes and escapes restored for the
 // current dialect) and tokens that were separated in the source are
 // separated by one space.
+//
+// Inside an outermost T-SQL block the text is a substring of the block's
+// rendering (see tsqlNestState), which renders every token the same way.
 func (p *Parser) renderTokenRange(start, end int) string {
+	if text, ok := p.tsqlViewText(start, end); ok {
+		return text
+	}
 	var sb strings.Builder
+	sb.Grow(p.tokenSourceLenHint(start, end))
 	for i := start; i < end && i < len(p.tokens); i++ {
 		tok := &p.tokens[i]
 		if tok.Token.Type == models.TokenTypeEOF {
@@ -1560,6 +1701,19 @@ func (p *Parser) renderTokenRange(start, end int) string {
 		p.writeTokenSource(&sb, tok)
 	}
 	return sb.String()
+}
+
+// tokenSourceLenHint returns an upper bound of the length
+// renderTokenRange(start, end) has when no token needs its quotes or
+// escapes restored: the token values plus one byte per token for the
+// separating spaces. It sizes the builders that render token ranges, so
+// that they usually allocate once.
+func (p *Parser) tokenSourceLenHint(start, end int) int {
+	n := 0
+	for i := start; i < end && i < len(p.tokens); i++ {
+		n += len(p.tokens[i].Token.Value) + 1
+	}
+	return n
 }
 
 // needsSpaceBefore decides whether to separate b from the preceding token a.

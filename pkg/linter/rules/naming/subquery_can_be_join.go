@@ -39,11 +39,20 @@ func NewSubqueryCanBeJoinRule() *SubqueryCanBeJoinRule {
 	}
 }
 
+// subqueryJoinWalk is the state of one Check: the violations found so far and
+// the two visitors every SELECT hands its children to. The visitors carry no
+// per-SELECT state, so they are built once per Check rather than per SELECT.
+type subqueryJoinWalk struct {
+	rule       *SubqueryCanBeJoinRule
+	violations []linter.Violation
+	where      subqueryJoinVisitor // inside WHERE
+	nonWhere   subqueryJoinVisitor // everywhere else
+}
+
 // subqueryJoinVisitor checks WHERE clauses for EXISTS or IN subqueries.
 type subqueryJoinVisitor struct {
-	rule       *SubqueryCanBeJoinRule
-	violations *[]linter.Violation
-	inWhere    bool
+	w       *subqueryJoinWalk
+	inWhere bool
 }
 
 // violationAt returns the location of a violation raised at pos. When the
@@ -67,18 +76,17 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	// default child traversal; we walk every child ourselves to preserve
 	// full nested coverage across CTEs, FROM subqueries, JOINs, etc.
 	if sel, ok := node.(*ast.SelectStatement); ok {
-		whereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: true}
-		nonWhereV := &subqueryJoinVisitor{rule: v.rule, violations: v.violations, inWhere: false}
+		whereV, nonWhereV := &v.w.where, &v.w.nonWhere
 
 		if sel.Where != nil {
-			first := len(*v.violations)
+			first := len(v.w.violations)
 			if err := ast.Walk(whereV, sel.Where); err != nil {
 				return nil, err
 			}
 			// Violations of nested SELECTs already have a location; the
 			// unset ones belong to this SELECT.
-			for i := first; i < len(*v.violations); i++ {
-				if loc := &(*v.violations)[i].Location; loc.Line == 0 {
+			for i := first; i < len(v.w.violations); i++ {
+				if loc := &v.w.violations[i].Location; loc.Line == 0 {
 					*loc = linter.FirstLocation(sel.Pos)
 				}
 			}
@@ -118,11 +126,12 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	}
 
 	// Check for EXISTS (subquery) in WHERE
+	rule := v.w.rule
 	if exists, ok := node.(*ast.ExistsExpression); ok {
-		*v.violations = append(*v.violations, linter.Violation{
-			Rule:       v.rule.ID(),
-			RuleName:   v.rule.Name(),
-			Severity:   v.rule.Severity(),
+		v.w.violations = append(v.w.violations, linter.Violation{
+			Rule:       rule.ID(),
+			RuleName:   rule.Name(),
+			Severity:   rule.Severity(),
 			Message:    "EXISTS subquery in WHERE may be rewritable as an INNER JOIN",
 			Location:   violationAt(exists.Pos),
 			Suggestion: "Consider rewriting EXISTS (...) as an INNER JOIN or LEFT JOIN ... IS NULL for better readability",
@@ -132,10 +141,10 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	// Check for IN (subquery) in WHERE
 	if inExpr, ok := node.(*ast.InExpression); ok {
 		if inExpr.Subquery != nil && !inExpr.Not {
-			*v.violations = append(*v.violations, linter.Violation{
-				Rule:       v.rule.ID(),
-				RuleName:   v.rule.Name(),
-				Severity:   v.rule.Severity(),
+			v.w.violations = append(v.w.violations, linter.Violation{
+				Rule:       rule.ID(),
+				RuleName:   rule.Name(),
+				Severity:   rule.Severity(),
 				Message:    "IN (subquery) in WHERE may be rewritable as an INNER JOIN",
 				Location:   violationAt(inExpr.Pos),
 				Suggestion: "Consider rewriting col IN (SELECT ...) as an INNER JOIN for better performance",
@@ -150,14 +159,15 @@ func (r *SubqueryCanBeJoinRule) Check(ctx *linter.Context) ([]linter.Violation, 
 	if ctx.AST == nil {
 		return nil, nil
 	}
-	var violations []linter.Violation
-	v := &subqueryJoinVisitor{rule: r, violations: &violations, inWhere: false}
+	w := &subqueryJoinWalk{rule: r}
+	w.where = subqueryJoinVisitor{w: w, inWhere: true}
+	w.nonWhere = subqueryJoinVisitor{w: w}
 	for _, stmt := range ctx.AST.Statements {
-		if err := ast.Walk(v, stmt); err != nil {
+		if err := ast.Walk(&w.nonWhere, stmt); err != nil {
 			return nil, err
 		}
 	}
-	return violations, nil
+	return w.violations, nil
 }
 
 // Fix is a no-op: rewriting subqueries as JOINs requires semantic understanding.

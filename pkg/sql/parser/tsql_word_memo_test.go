@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -231,6 +232,10 @@ func checkTokenRanges(t *testing.T, p *Parser, ctx string) int {
 	return n
 }
 
+// renderRangeRaceStride is the stream stride of TestRenderTokenRangeNestParity
+// under the race detector.
+const renderRangeRaceStride = 4
+
 // TestRenderTokenRangeNestParity checks that renderTokenRange, which reads
 // the outermost T-SQL block's rendering while one is active, returns what
 // rendering the tokens does: with the whole stream as the block, inside
@@ -241,6 +246,11 @@ func TestRenderTokenRangeNestParity(t *testing.T) {
 	defer p.Release()
 	checked := 0
 	for k, toks := range streams {
+		// Under -race every renderRangeRaceStride-th stream (see
+		// internal/racedetect) keeps the package inside its 120s limit.
+		if !racedetect.Keep(k, renderRangeRaceStride) {
+			continue
+		}
 		if len(toks) > 3000 {
 			toks = toks[:3000]
 		}

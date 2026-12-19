@@ -72,13 +72,13 @@ func TestKeywordTableInvariant(t *testing.T) {
 	}
 	got := map[string]wordFlags{}
 	for i := range wordTable {
-		if e := &wordTable[i]; e.name != "" {
-			if _, dup := got[e.name]; dup {
-				t.Errorf("wordTable holds %q twice", e.name)
+		if e := &wordTable[i]; e.n != 0 {
+			if _, dup := got[e.name()]; dup {
+				t.Errorf("wordTable holds %q twice", e.name())
 			}
-			got[e.name] = e.flags
-			if k, ok := foldASCIIKey(e.name); !ok || k != e.key {
-				t.Errorf("wordTable[%q] key does not match its name", e.name)
+			got[e.name()] = e.flags
+			if k, ok := foldASCIIKey(e.name()); !ok || k != e.key {
+				t.Errorf("wordTable[%q] key does not match its name", e.name())
 			}
 		}
 	}
@@ -152,7 +152,7 @@ func oldUpperLookup(m map[string]bool, s string) bool {
 func checkLookupDifferential(t *testing.T, word string) {
 	t.Helper()
 	oldUp, oldOK := oldKeywordUpper(word)
-	if e, ok := keywordEntry(word); ok != oldOK || (ok && e.name != oldUp) {
+	if e, ok := keywordEntry(word); ok != oldOK || (ok && e.name() != oldUp) {
 		t.Fatalf("keywordEntry(%q) = %v, %v; old keywordUpper %q, %v", word, e, ok, oldUp, oldOK)
 	}
 	if isSQLKeyword(word) != oldOK || IsKeywordWord(word) != oldOK {

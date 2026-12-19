@@ -17,6 +17,7 @@ package keywords
 import (
 	"encoding/binary"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -261,12 +262,19 @@ const (
 // zero-padded and packed little-endian.
 type wordKey [2]uint64
 
-// wordEntry is one slot of wordTable. An empty slot has an empty name.
+// wordEntry is one slot of wordTable. An empty slot has n == 0. The entry
+// holds no pointers: its upper-case spelling is wordNames[off:off+n], so the
+// table adds nothing to the heap the GC scans (pkg/sql/parser
+// TestInitHeapBudget).
 type wordEntry struct {
 	key   wordKey
-	name  string // upper-case spelling, the key of the source tables
+	off   uint16 // offset of the spelling in wordNames
+	n     uint8  // length of the spelling; 0 marks an empty slot
 	flags wordFlags
 }
+
+// name returns the upper-case spelling of e, the key of the source tables.
+func (e *wordEntry) name() string { return wordNames[e.off : int(e.off)+int(e.n)] }
 
 // wordTableBits sizes wordTable; TestKeywordTableInvariant keeps its load
 // factor at or below one half so probe sequences stay short.
@@ -278,9 +286,10 @@ const wordTableBits = 8
 // with an integer hash, so the per-token checks of L007 hash no strings and do
 // not allocate. The maps stay the source of truth; the table is read-only after
 // package initialization.
-var wordTable = buildWordTable()
+// wordNames holds the spellings of every wordTable entry back to back.
+var wordTable, wordNames = buildWordTable()
 
-func buildWordTable() *[1 << wordTableBits]wordEntry {
+func buildWordTable() (*[1 << wordTableBits]wordEntry, string) {
 	sources := []struct {
 		words map[string]bool
 		flag  wordFlags
@@ -294,6 +303,7 @@ func buildWordTable() *[1 << wordTableBits]wordEntry {
 		{clickhouseTermStartPunct, inClickhouseTermStartPunct},
 	}
 	var t [1 << wordTableBits]wordEntry
+	var names strings.Builder
 	for _, src := range sources {
 		// Sorted, so the layout (and the probe lengths) are the same every run.
 		for _, w := range slices.Sorted(maps.Keys(src.words)) {
@@ -301,23 +311,24 @@ func buildWordTable() *[1 << wordTableBits]wordEntry {
 				continue
 			}
 			k, ok := foldASCIIKey(w)
-			if !ok || len(w) == 0 || len(w) > maxKeywordLen || w != strings.ToUpper(w) {
+			if !ok || len(w) == 0 || len(w) > maxKeywordLen || w != strings.ToUpper(w) || names.Len()+len(w) > math.MaxUint16 {
 				// Unreachable for the literal tables above (TestKeywordTableInvariant).
 				continue
 			}
 			for i := wordHash(k, len(w)); ; i = (i + 1) & (len(t) - 1) {
 				e := &t[i]
-				if e.name == "" {
-					*e = wordEntry{key: k, name: w}
+				if e.n == 0 {
+					*e = wordEntry{key: k, off: uint16(names.Len()), n: uint8(len(w))}
+					names.WriteString(w)
 				}
-				if e.name == w {
+				if e.key == k && int(e.n) == len(w) {
 					e.flags |= src.flag
 					break
 				}
 			}
 		}
 	}
-	return &t
+	return &t, names.String()
 }
 
 // foldASCIIKey packs word, upper-cased, into a wordKey. ok is false when word
@@ -351,10 +362,10 @@ func wordHash(k wordKey, n int) int {
 func lookupWordKey(k wordKey, n int) *wordEntry {
 	for i := wordHash(k, n); ; i = (i + 1) & (len(wordTable) - 1) {
 		e := &wordTable[i]
-		if e.name == "" {
+		if e.n == 0 {
 			return nil
 		}
-		if e.key == k && len(e.name) == n {
+		if e.key == k && int(e.n) == n {
 			return e
 		}
 	}
@@ -655,7 +666,7 @@ func isBindSigil(s string) bool {
 // wordTable entry is kw, is used as a keyword and not as an identifier,
 // function name or bind name.
 func (r *KeywordCaseRule) isKeywordRole(toks []models.TokenWithSpan, i int, kw *wordEntry) bool {
-	upper := kw.name
+	upper := kw.name()
 	var prev, next *models.TokenWithSpan
 	if i > 0 {
 		prev = &toks[i-1]

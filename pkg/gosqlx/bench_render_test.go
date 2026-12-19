@@ -18,6 +18,8 @@ import (
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/benchcorpus"
+	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
+	"github.com/ajitpratap0/GoSQLX/internal/spellgate/recase"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/highlight"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -67,14 +69,56 @@ func rwValid(tb testing.TB, dialect string) []benchcorpus.Statement {
 // parse, render in the dialect) on one real-world statement per operation,
 // cycling through the dialect's corpus.
 func BenchmarkFormatWithDialectRW(b *testing.B) {
+	benchmarkFormatRW(b, nil)
+}
+
+// BenchmarkFormatWithDialectRWLower is BenchmarkFormatWithDialectRW with
+// every word of the statements (outside literals, quoted names and
+// comments) in lower case: every word the renderer writes in a canonical
+// case then differs from the source, so RestoreSourceCase rewrites it.
+func BenchmarkFormatWithDialectRWLower(b *testing.B) {
+	benchmarkFormatRW(b, rwLower)
+}
+
+// BenchmarkFormatWithDialectRWSkipRestore and
+// BenchmarkFormatWithDialectRWLowerSkipRestore are the RW benchmarks with
+// the source-case post-pass switched off (spellgate.SkipRestore, a
+// test-only mode whose output can differ from FormatWithDialect's): the
+// ceiling of what skipping RestoreSourceCase saves. Compare them with
+// BenchmarkFormatWithDialectRW and BenchmarkFormatWithDialectRWLower.
+func BenchmarkFormatWithDialectRWSkipRestore(b *testing.B) {
+	defer spellgate.Set(spellgate.SkipRestore)()
+	benchmarkFormatRW(b, nil)
+}
+
+func BenchmarkFormatWithDialectRWLowerSkipRestore(b *testing.B) {
+	defer spellgate.Set(spellgate.SkipRestore)()
+	benchmarkFormatRW(b, rwLower)
+}
+
+// rwLower is the fold of recase.Variants that lower-cases every word.
+var rwLower = func() recase.Fold {
+	for _, v := range recase.Variants {
+		if v.Name == "lower" {
+			return v.Fold
+		}
+	}
+	panic("recase: no lower variant")
+}()
+
+// benchmarkFormatRW times gosqlx.FormatWithDialect over the real-world
+// statements of each dialect that it formats, re-cased by fold (nil: as
+// written).
+func benchmarkFormatRW(b *testing.B, fold recase.Fold) {
 	opts := gosqlx.DefaultFormatOptions()
 	for _, dialect := range rwDialects() {
 		d := keywords.SQLDialect(dialect)
 		var sqls []string
 		for _, st := range rwValid(b, dialect) {
+			sql := recase.Words(st.SQL, fold)
 			// Comments that cannot be placed make Format refuse by design.
-			if _, err := gosqlx.FormatWithDialect(st.SQL, opts, d); err == nil {
-				sqls = append(sqls, st.SQL)
+			if _, err := gosqlx.FormatWithDialect(sql, opts, d); err == nil {
+				sqls = append(sqls, sql)
 			}
 		}
 		if len(sqls) == 0 {

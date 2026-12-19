@@ -16,8 +16,10 @@ package ast
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
@@ -118,40 +120,40 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 	if a == nil {
 		return nil
 	}
-	type entry struct {
-		node  Node
-		index int
-		typed bool
-	}
-	type identity struct {
-		typ   reflect.Type
-		ptr   uintptr
-		typed bool
-	}
-	seen := make(map[identity]bool)
-	reported := make(map[*UtilityStatement]bool)
+	sc := getUncheckedScratch()
+	defer putUncheckedScratch(sc)
+	seen := sc.seen
+	var reported map[*UtilityStatement]bool
 	var out []UncheckedStatement
-	stack := make([]entry, 0, len(a.Statements))
+	stack := slices.Grow(sc.stack[:0], len(a.Statements))
 	for i := len(a.Statements) - 1; i >= 0; i-- {
-		stack = append(stack, entry{node: a.Statements[i], index: i})
+		stack = append(stack, uncheckedEntry{node: a.Statements[i], index: i})
 	}
+	kids := sc.kids[:0]
 	for len(stack) > 0 {
 		current := stack[len(stack)-1]
+		stack[len(stack)-1] = uncheckedEntry{}
 		stack = stack[:len(stack)-1]
 		if tsqlNilNode(current.node) {
 			continue
 		}
 		value := reflect.ValueOf(current.node)
 		if value.Kind() == reflect.Pointer {
-			key := identity{value.Type(), value.Pointer(), current.typed}
-			if seen[key] {
+			key := uncheckedIdentity{value.Type(), value.Pointer(), current.typed}
+			if _, dup := seen[key]; dup {
 				continue
 			}
-			seen[key] = true
+			// The node itself is the value so that the visited set keeps it
+			// reachable: a transient child freed mid-traversal could otherwise
+			// have its address reused by a later node, which would be skipped.
+			seen[key] = current.node
 		}
 		if u, ok := current.node.(*UtilityStatement); ok {
 			topLevel := a.Statements[current.index] == Statement(u)
 			if (current.typed || (topLevel && uncheckedProceduralKinds[u.Kind])) && !reported[u] {
+				if reported == nil {
+					reported = make(map[*UtilityStatement]bool)
+				}
 				reported[u] = true
 				out = append(out, UncheckedStatement{Index: current.index, Kind: stableUncheckedKind(u.Kind), Pos: u.Pos})
 			}
@@ -168,10 +170,13 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 			*LabelStatement, *CreateRoutineStatement, *CreateTriggerStatement, *CreateTaskStatement:
 			current.typed = true
 		}
-		for _, child := range current.node.Children() {
-			stack = append(stack, entry{child, current.index, current.typed})
+		kids = appendChildren(kids[:0], current.node)
+		for _, child := range kids {
+			stack = append(stack, uncheckedEntry{child, current.index, current.typed})
 		}
+		clear(kids)
 	}
+	sc.stack, sc.kids, sc.done = stack, kids, true
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Index != out[j].Index {
 			return out[i].Index < out[j].Index
@@ -193,4 +198,79 @@ func withDeclarationsKind(declarations string) string {
 		return "WITH PROCEDURE"
 	}
 	return "WITH FUNCTION"
+}
+
+// uncheckedEntry is one pending node of the UncheckedStatements traversal:
+// the node, the index of its top-level statement, and whether it is below a
+// typed procedural statement.
+type uncheckedEntry struct {
+	node  Node
+	index int
+	typed bool
+}
+
+// uncheckedIdentity keys the visited set of UncheckedStatements: a pointer
+// node is expanded once per (type, address, typed context).
+type uncheckedIdentity struct {
+	typ   reflect.Type
+	ptr   uintptr
+	typed bool
+}
+
+// uncheckedScratch is the reusable state of one UncheckedStatements call.
+// done reports that the traversal completed, which leaves stack and kids
+// empty with every consumed slot already zeroed. peak is the largest number
+// of entries seen has held, which bounds its capacity.
+type uncheckedScratch struct {
+	seen  map[uncheckedIdentity]Node
+	stack []uncheckedEntry
+	kids  []Node
+	done  bool
+	peak  int
+}
+
+// maxPooledUnchecked caps the visited-set entries and buffer capacity kept in
+// uncheckedPool, so that one very large tree does not pin its memory.
+const maxPooledUnchecked = 8192
+
+// uncheckedShrinkMin is the visited-set peak above which a scratch whose
+// last call used under a quarter of that peak gets a fresh, small map:
+// clearing a map costs time in proportion to its capacity, so a map grown by
+// one large tree would otherwise slow every later small call.
+const uncheckedShrinkMin = 512
+
+var uncheckedPool = sync.Pool{
+	New: func() any { return newUncheckedScratch() },
+}
+
+func newUncheckedScratch() *uncheckedScratch {
+	return &uncheckedScratch{seen: make(map[uncheckedIdentity]Node)}
+}
+
+func getUncheckedScratch() *uncheckedScratch {
+	sc, ok := uncheckedPool.Get().(*uncheckedScratch)
+	if !ok {
+		sc = newUncheckedScratch()
+	}
+	return sc
+}
+
+// putUncheckedScratch clears sc and returns it to the pool. The traversal
+// zeroes stack and child-buffer slots as it consumes them, so only the visited
+// set needs clearing. A scratch whose traversal did not complete (a Children
+// method panicked) may still reference the AST and is dropped, as is one
+// that grew past maxPooledUnchecked.
+func putUncheckedScratch(sc *uncheckedScratch) {
+	n := len(sc.seen)
+	if !sc.done || n > maxPooledUnchecked || cap(sc.stack) > maxPooledUnchecked || cap(sc.kids) > maxPooledUnchecked {
+		return
+	}
+	sc.peak = max(sc.peak, n)
+	if sc.peak > uncheckedShrinkMin && n*4 < sc.peak {
+		sc.seen, sc.peak = make(map[uncheckedIdentity]Node, n), n
+	} else {
+		clear(sc.seen)
+	}
+	sc.stack, sc.kids, sc.done = sc.stack[:0], sc.kids[:0], false
+	uncheckedPool.Put(sc)
 }

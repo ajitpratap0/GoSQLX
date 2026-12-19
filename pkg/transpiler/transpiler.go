@@ -188,6 +188,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		containsFold(sql, "intersect") || containsFold(sql, "minus")
 	setTails := setOps && from != to && setTailsNeeded(from, to)
 	nullKeys := from != to && (!prefilter || (containsFold(sql, "order") && containsFold(sql, "null")))
+	translate := !prefilter || translateSourceNeeded(sql, src, from)
 	for i, stmt := range tree.Statements {
 		if err := typedUtilityRefusal(stmt, from, to); err != nil {
 			return "", fmt.Errorf("rewrite: %w", err)
@@ -204,8 +205,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 		// Source-side semantic rewrites see the tree exactly as parsed, so they
 		// run before any rule re-quotes or retargets it (see hazards.go).
-		if err := translateSource(stmt, from, to); err != nil {
-			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+		if translate {
+			if err := translateSource(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
 		}
 		// ORDER BY NULL sorts nothing; PostgreSQL and SQL Server reject it.
 		if nullKeys {
@@ -418,6 +421,21 @@ func scanSource(sql string) sourceFeatures {
 		forms:     hasEngineFormWord(sql),
 		percent:   acc&srcPercent != 0,
 	}
+}
+
+// translateSourceNeeded is the source-byte prefilter of translateSource. For
+// a MySQL, MariaDB or BigQuery source (stringDoubleQuotes) the walk can only
+// act on an Identifier with QuoteStyle '"' (replaceSlot): rownumToFetch,
+// dropDual, retargetPlus, translateFunction and the current-time rewrites are
+// Oracle or SQL Server only, and markArithmetic only feeds those. Such an
+// identifier comes from a '"' byte or from a Unicode quote delimiter the
+// tokenizer reads as '"', which src.nonASCII covers. No earlier stage of
+// transpile sets QuoteStyle. Every other source keeps the walk.
+func translateSourceNeeded(sql string, src sourceFeatures, from keywords.SQLDialect) bool {
+	if from == keywords.DialectOracle || from == keywords.DialectSQLServer || !stringDoubleQuotes(from) {
+		return true
+	}
+	return src.nonASCII || strings.IndexByte(sql, '"') >= 0
 }
 
 // rewritesILike reports whether the target lacks ILIKE, so the ILIKE rule

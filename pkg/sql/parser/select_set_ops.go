@@ -119,6 +119,10 @@ func addParens(c *uint8, n int) {
 	*c = uint8(min(int(*c)+n, math.MaxUint8))
 }
 
+// unionExceptTypes holds the set operators of precedence 1 that have their
+// own token type (MINUS is a word, see isMinusSetOp).
+var unionExceptTypes = newTokenTypeSet(models.TokenTypeUnion, models.TokenTypeExcept)
+
 // setOperatorPrecedence returns the precedence of the set operator at the
 // current token (2 for INTERSECT, 1 for UNION / EXCEPT / MINUS), or 0 when
 // the current token is not a set operator.
@@ -129,7 +133,7 @@ func (p *Parser) setOperatorPrecedence() int {
 			return 1
 		}
 		return 2
-	case p.isAnyType(models.TokenTypeUnion, models.TokenTypeExcept), p.isMinusSetOp():
+	case unionExceptTypes.has(p.currentToken.Token.Type), p.isMinusSetOp():
 		return 1
 	}
 	return 0
@@ -486,7 +490,10 @@ func lastSetOperation(s *ast.SetOperation) *ast.SetOperation {
 // as an identifier; gate by dialect so that MINUS as a legitimate column
 // alias in other dialects is not hijacked.
 func (p *Parser) isMinusSetOp() bool {
-	return p.isMinusSetOpToken(p.currentToken.Token)
+	// MINUS is a set operator only in Snowflake and Oracle; the inline
+	// dialect test spares every other dialect the call.
+	return (p.dialectTyped == dialect.Snowflake || p.dialectTyped == dialect.Oracle) &&
+		p.isMinusSetOpToken(p.currentToken.Token)
 }
 
 // isMinusSetOpToken is isMinusSetOp for an arbitrary token, used by

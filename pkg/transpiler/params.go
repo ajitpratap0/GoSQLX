@@ -405,7 +405,8 @@ func (ps *paramStage) bind(stmts []ast.Statement) error {
 	for i := range ps.toks {
 		byPos[ps.toks[i].pos] = i
 	}
-	seen := make(map[seenPtr]bool)
+	seen := getSeen()
+	defer putSeen(seen)
 	for si, stmt := range stmts {
 		if stmt == nil {
 			continue

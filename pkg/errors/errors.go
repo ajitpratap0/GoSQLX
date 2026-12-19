@@ -28,7 +28,7 @@
 package errors
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -205,15 +205,27 @@ type ErrorContext struct {
 // This method is called automatically when the error is printed or logged.
 func (e *Error) Error() string {
 	var sb strings.Builder
+	sb.Grow(e.renderSizeHint())
 
 	// Error code and location
-	sb.WriteString(fmt.Sprintf("Error %s at line %d, column %d: %s",
-		e.Code, e.Location.Line, e.Location.Column, e.Message))
+	var num [20]byte
+	sb.WriteString("Error ")
+	sb.WriteString(string(e.Code))
+	sb.WriteString(" at line ")
+	sb.Write(strconv.AppendInt(num[:0], int64(e.Location.Line), 10))
+	sb.WriteString(", column ")
+	sb.Write(strconv.AppendInt(num[:0], int64(e.Location.Column), 10))
+	sb.WriteString(": ")
+	sb.WriteString(e.Message)
 
-	// Add context if available
+	// Add context if available. The context block is rendered straight into sb;
+	// when lines after the error line are shown, the block carries no trailing
+	// newline, exactly as formatContext returns it.
 	if e.Context != nil {
 		sb.WriteString("\n")
-		sb.WriteString(e.formatContext())
+		if e.Context.SQL != "" {
+			renderContextOpt(&sb, e.Context.SQL, e.Location, e.Context.HighlightLen, 1, 1, true)
+		}
 	}
 
 	// Add hint if available
@@ -231,27 +243,37 @@ func (e *Error) Error() string {
 	return sb.String()
 }
 
-// formatContext formats the SQL context with position indicator
-// Shows up to 3 lines: 1 line before, the error line, and 1 line after.
-// Lines longer than 120 bytes are clipped to a window of about 60 bytes either
-// side of the error column, marked with "...", so the output size is bounded
-// regardless of input size.
-func (e *Error) formatContext() string {
-	if e.Context == nil || e.Context.SQL == "" {
-		return ""
+// renderSizeHint returns the capacity Error() reserves up front so the text is
+// built in a single allocation. It is an upper bound for the header, hint and
+// help lines and a close estimate for the context block (at most three lines,
+// each clipped to contextMaxLine plus ellipses, and a caret row); an estimate
+// that is slightly off only costs a regrow, never correctness.
+func (e *Error) renderSizeHint() int {
+	// "Error " + code + " at line " + line + ", column " + col + ": " + message
+	n := len("Error  at line , column : ") + len(e.Code) + decimalWidth(e.Location.Line) + decimalWidth(e.Location.Column) + len(e.Message)
+	if e.Hint != "" {
+		n += len("\n\nHint: ") + len(e.Hint)
 	}
+	if e.HelpURL != "" {
+		n += len("\nHelp: ") + len(e.HelpURL)
+	}
+	if e.Context != nil {
+		n += len("\n") + contextSizeHint(e.Context.SQL, e.Location.Column, e.Context.HighlightLen)
+	}
+	return n
+}
 
-	var sb strings.Builder
-	after, ok := renderContext(&sb, e.Context.SQL, e.Location, e.Context.HighlightLen, 1, 1)
-	if !ok {
-		return ""
+// contextSizeHint estimates the size of the three-line context block that
+// renderContext writes for sql: the source lines (bounded by the input length
+// and by the clipping window), their gutters and the caret row.
+func contextSizeHint(sql string, column, highlightLen int) int {
+	if sql == "" {
+		return 0
 	}
-	s := sb.String()
-	if after > 0 {
-		// The trailing line is not newline-terminated in the Error() output.
-		s = strings.TrimSuffix(s, "\n")
-	}
-	return s
+	const gutter = len("  ") + 2 + len(" | ") + len("\n") // "  NN | " plus newline
+	src := minInt(len(sql), 3*(contextMaxLine+2*len(contextEllipsis)))
+	caret := gutter + minInt(max(column-1, 0), contextMaxLine) + clampHighlight(highlightLen)
+	return len("\n") + src + 3*gutter + caret
 }
 
 // Unwrap returns the underlying error.
@@ -299,7 +321,7 @@ func NewError(code ErrorCode, message string, location models.Location) *Error {
 		Code:     code,
 		Message:  message,
 		Location: location,
-		HelpURL:  fmt.Sprintf("https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#%s", code),
+		HelpURL:  helpURL(code),
 	}
 }
 

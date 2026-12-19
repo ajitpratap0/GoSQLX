@@ -39,11 +39,37 @@ func IsKeyword(word string) bool {
 			return e != nil && e.isKeyword
 		}
 	}
-	if isASCII(word) {
-		return false // longer than any keyword
+	if !foldsToASCII(word) {
+		// Longer than any keyword, or non-ASCII without a rune that
+		// upper-cases to ASCII: every keyword is ASCII, so no match.
+		return false
 	}
 	_, ok := keywordTokenTypes[strings.ToUpper(word)]
 	return ok
+}
+
+// foldsToASCII reports whether s contains U+0131 (dotless i, C4 B1) or U+017F
+// (long s, C5 BF). They are the only non-ASCII runes whose strings.ToUpper
+// form is ASCII (I and S), which TestFoldsToASCIIExhaustive checks over every
+// rune. Every keyword is ASCII, so a non-ASCII word for which foldsToASCII is
+// false cannot upper-case to a keyword, and the allocating strings.ToUpper and
+// the map lookups after it can be skipped. A pure-ASCII s reports false.
+// Matching bytes inside invalid UTF-8 only cause a needless (and still
+// correct) slow-path lookup.
+func foldsToASCII(s string) bool {
+	for i := 0; i+1 < len(s); i++ {
+		switch s[i] {
+		case 0xC4:
+			if s[i+1] == 0xB1 {
+				return true
+			}
+		case 0xC5:
+			if s[i+1] == 0xBF {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // kwTableSize is the number of slots in the fused keyword table. It must be a
@@ -138,6 +164,7 @@ func init() {
 	for _, k := range rest {
 		insert(k)
 	}
+	buildKwWTable()
 }
 
 // asciiUpperHash upper-cases s into dst (len(dst) >= len(s)) and returns the

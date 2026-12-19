@@ -31,6 +31,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/internal/astjson"
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
 	"github.com/ajitpratap0/GoSQLX/internal/tokclass"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
@@ -86,6 +87,11 @@ func diffLent(t *testing.T, name string, in []models.TokenWithSpan, spare int) b
 // exercise each normalisation rule and every compound, alone (a compound then
 // has no spare capacity and takes the fallback) and with spare capacity, and
 // between two other tokens so the in-place shift moves a tail.
+// lentRaceStride thins the lent-path sweeps under -race, where the full
+// sweeps took about 32 of the package's 56 race seconds locally and pushed
+// the CI race shard against the 120s per-package timeout.
+const lentRaceStride = 5
+
 func TestPrepareLent_EveryTokenType(t *testing.T) {
 	values := []string{
 		"", "x", "select", "INSERT", "insert", "Update", "DELETE", "count", "SUM",
@@ -104,9 +110,17 @@ func TestPrepareLent_EveryTokenType(t *testing.T) {
 	after := models.TokenWithSpan{Token: models.Token{Type: models.TokenTypeIdentifier, Value: "select"},
 		Start: models.Location{Line: 3, Column: 1}, End: models.Location{Line: 3, Column: 7}}
 	eof := models.TokenWithSpan{Token: models.Token{Type: models.TokenTypeEOF}}
-	inPlace, fallback := 0, 0
+	inPlace, fallback, n := 0, 0, 0
 	for typ := range models.TokenType(600) {
 		for _, v := range values {
+			// Under -race, check every lentRaceStride-th (type, value) pair:
+			// the stride is coprime with len(values), so every token type is
+			// still covered, with a rotating value. The full sweep runs
+			// without -race (scripts/race-sampled-full.sh).
+			n++
+			if !racedetect.Keep(n-1, lentRaceStride) {
+				continue
+			}
 			for _, q := range []rune{0, '"', '`'} {
 				for _, sp := range spans {
 					tok := models.TokenWithSpan{
@@ -284,8 +298,14 @@ func sameTree(a, b *ast.AST) bool {
 func TestParseLent_CorpusParity(t *testing.T) {
 	inputs := corpusSQL(t)
 	compared, expanded, fallbacks, overLimit := 0, 0, 0, 0
-	for _, d := range corpusDialects() {
-		for _, sql := range inputs {
+	for di, d := range corpusDialects() {
+		for i, sql := range inputs {
+			// Under -race, a strided sample per dialect, offset by dialect so
+			// every input is checked in some dialect; all of them run without
+			// -race (scripts/race-sampled-full.sh).
+			if !racedetect.Keep(i+di, lentRaceStride) {
+				continue
+			}
 			toks, comments, ok := scratchTokens(sql, d)
 			if !ok {
 				continue

@@ -14,12 +14,34 @@ import (
 // They preserve encoding/json field order, HTML escaping, omitted fields and
 // nil-versus-empty arrays. All numeric response fields are integers.
 
+// encodeResponse runs fill against a writer backed by a pooled buffer and
+// returns the finished JSON as a string. Growing every response from nil made
+// append reallocate and copy repeatedly, which is costly on the single-threaded
+// wasm GC; the pooled buffer keeps its grown capacity between calls instead.
+//
+// The string is copied before the deferred put returns the buffer to the pool,
+// so the result survives reuse of the buffer (the order ParseJSON documents).
+func encodeResponse(fill func(w *responseJSONWriter)) string {
+	// The pool's New always returns *[]byte, so the fallback only guards a
+	// foreign value; unlike ParseJSON this string API has no error to return.
+	buf, ok := parseJSONBuffers.Get().(*[]byte)
+	if !ok {
+		buf = new([]byte)
+	}
+	defer putParseJSONBuffer(buf)
+	w := responseObject((*buf)[:0])
+	fill(&w)
+	out := w.finish()
+	*buf = out // keep the grown capacity for the next call
+	return string(out)
+}
+
 // TextJSON encodes a format or transpile response.
 func TextJSON(v TextResponse) string {
-	w := responseObject(nil)
-	w.text("result", v.Result)
-	w.optionalText("error", v.Error)
-	return string(w.finish())
+	return encodeResponse(func(w *responseJSONWriter) {
+		w.text("result", v.Result)
+		w.optionalText("error", v.Error)
+	})
 }
 
 // ErrorJSON encodes an export argument or parse error.
@@ -31,39 +53,42 @@ func ErrorJSON(message string) string {
 
 // ValidateJSON encodes validation with the original sorted map-key order.
 func ValidateJSON(err error) string {
-	w := responseObject(nil)
-	if err != nil {
-		w.text("error", err.Error())
-		w.key("valid")
-		w.buf = append(w.buf, "false"...)
-	} else {
-		w.key("valid")
-		w.buf = append(w.buf, "true"...)
-	}
-	return string(w.finish())
+	return encodeResponse(func(w *responseJSONWriter) {
+		if err != nil {
+			w.text("error", err.Error())
+			w.key("valid")
+			w.buf = append(w.buf, "false"...)
+		} else {
+			w.key("valid")
+			w.buf = append(w.buf, "true"...)
+		}
+	})
 }
 
 // ValidateResultJSON is ValidateJSON plus the unchecked_statements object
 // (count and positions) for valid SQL whose procedural code was kept as
 // verbatim text. The keys stay in sorted order.
 func ValidateResultJSON(err error, unchecked []ast.UncheckedStatement) string {
-	w := responseObject(nil)
-	if err != nil {
-		w.text("error", err.Error())
+	if unchecked == nil {
+		unchecked = []ast.UncheckedStatement{} // encode "[]", never "null"
 	}
-	w.key("unchecked_statements")
-	u := responseObject(nil)
-	u.number("count", len(unchecked))
-	u.key("statements")
-	u.buf = appendResponseArray(u.buf, append([]ast.UncheckedStatement{}, unchecked...), appendUnchecked)
-	w.buf = append(w.buf, u.finish()...)
-	w.key("valid")
-	if err != nil {
-		w.buf = append(w.buf, "false"...)
-	} else {
-		w.buf = append(w.buf, "true"...)
-	}
-	return string(w.finish())
+	return encodeResponse(func(w *responseJSONWriter) {
+		if err != nil {
+			w.text("error", err.Error())
+		}
+		w.key("unchecked_statements")
+		u := responseObject(w.buf)
+		u.number("count", len(unchecked))
+		u.key("statements")
+		u.buf = appendResponseArray(u.buf, unchecked, appendUnchecked)
+		w.buf = u.finish()
+		w.key("valid")
+		if err != nil {
+			w.buf = append(w.buf, "false"...)
+		} else {
+			w.buf = append(w.buf, "true"...)
+		}
+	})
 }
 
 func appendUnchecked(dst []byte, v ast.UncheckedStatement) []byte {
@@ -76,10 +101,10 @@ func appendUnchecked(dst []byte, v ast.UncheckedStatement) []byte {
 
 // HighlightJSON encodes syntax spans in compact JSON.
 func HighlightJSON(v HighlightResponse) string {
-	w := responseObject(nil)
-	w.key("spans")
-	w.buf = appendResponseArray(w.buf, v.Spans, appendHighlightSpan)
-	return string(w.finish())
+	return encodeResponse(func(w *responseJSONWriter) {
+		w.key("spans")
+		w.buf = appendResponseArray(w.buf, v.Spans, appendHighlightSpan)
+	})
 }
 
 func appendHighlightSpan(dst []byte, v HighlightSpan) []byte {
@@ -92,7 +117,12 @@ func appendHighlightSpan(dst []byte, v HighlightSpan) []byte {
 
 // LintJSON encodes lint findings and optional parse errors.
 func LintJSON(v LintResponse) string {
-	w := responseObject(nil)
+	return encodeResponse(func(w *responseJSONWriter) {
+		encodeLint(w, v)
+	})
+}
+
+func encodeLint(w *responseJSONWriter, v LintResponse) {
 	w.optionalText("parse_error", v.ParseError)
 	if v.ParseErrorSpan != nil {
 		w.key("parse_error_span")
@@ -110,7 +140,6 @@ func LintJSON(v LintResponse) string {
 	} else {
 		w.buf = append(w.buf, "false"...)
 	}
-	return string(w.finish())
 }
 
 func appendErrorSpan(dst []byte, v ErrorSpan) []byte {
@@ -138,7 +167,12 @@ func appendLintViolation(dst []byte, v LintViolation) []byte {
 
 // AnalyzeJSON encodes reports or a parse error.
 func AnalyzeJSON(v AnalyzeResponse) string {
-	w := responseObject(nil)
+	return encodeResponse(func(w *responseJSONWriter) {
+		encodeAnalyze(w, v)
+	})
+}
+
+func encodeAnalyze(w *responseJSONWriter, v AnalyzeResponse) {
 	w.optionalText("parse_error", v.ParseError)
 	if v.ParseErrorSpan != nil {
 		w.key("parse_error_span")
@@ -152,7 +186,6 @@ func AnalyzeJSON(v AnalyzeResponse) string {
 		w.key("optimization")
 		w.buf = appendOptimizationReport(w.buf, *v.Optimization)
 	}
-	return string(w.finish())
 }
 
 func appendSecurityReport(dst []byte, v SecurityReport) []byte {

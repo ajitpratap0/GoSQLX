@@ -98,6 +98,6 @@ func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
 	replStmt.Query = query
 	replStmt.SetSyntax = setSyntax
 	replStmt.NoInto, replStmt.EmptyColumnList = noInto, emptyColumns
-	replStmt.Returning = append(replStmt.Returning, returning...)
+	replStmt.Returning = returning
 	return replStmt, nil
 }

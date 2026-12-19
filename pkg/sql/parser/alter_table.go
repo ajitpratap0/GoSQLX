@@ -591,58 +591,43 @@ func (p *Parser) isTSQLIndexNameAt(i int) bool {
 	if tok.Token.Quote != 0 || isQuotedSpan(tok) || tok.Token.Type == models.TokenTypeDoubleQuotedString {
 		return true
 	}
-	return !tsqlReservedWords[strings.ToUpper(tok.Token.Value)]
+	return !isTSQLReservedWord(strings.ToUpper(tok.Token.Value))
 }
 
-// tsqlReservedWords are the SQL Server reserved keywords that the engine
-// refuses as a bare identifier. The documented list was checked against a
-// live engine (ALTER TABLE t DROP INDEX <word>): DISK, DUMP, LOAD,
-// PRECISION, SECURITYAUDIT and WITHIN are documented but accepted there,
-// so they are not included.
-var tsqlReservedWords = map[string]bool{
-	"ADD": true, "ALL": true, "ALTER": true, "AND": true, "ANY": true, "AS": true,
-	"ASC": true, "AUTHORIZATION": true, "BACKUP": true, "BEGIN": true,
-	"BETWEEN": true, "BREAK": true, "BROWSE": true, "BULK": true, "BY": true,
-	"CASCADE": true, "CASE": true, "CHECK": true, "CHECKPOINT": true,
-	"CLOSE": true, "CLUSTERED": true, "COALESCE": true, "COLLATE": true,
-	"COLUMN": true, "COMMIT": true, "COMPUTE": true, "CONSTRAINT": true,
-	"CONTAINS": true, "CONTAINSTABLE": true, "CONTINUE": true, "CONVERT": true,
-	"CREATE": true, "CROSS": true, "CURRENT": true, "CURRENT_DATE": true,
-	"CURRENT_TIME": true, "CURRENT_TIMESTAMP": true, "CURRENT_USER": true,
-	"CURSOR": true, "DATABASE": true, "DBCC": true, "DEALLOCATE": true,
-	"DECLARE": true, "DEFAULT": true, "DELETE": true, "DENY": true, "DESC": true,
-	"DISTINCT": true, "DISTRIBUTED": true, "DOUBLE": true, "DROP": true,
-	"ELSE": true, "END": true, "ERRLVL": true, "ESCAPE": true, "EXCEPT": true,
-	"EXEC": true, "EXECUTE": true, "EXISTS": true, "EXIT": true,
-	"EXTERNAL": true, "FETCH": true, "FILE": true, "FILLFACTOR": true,
-	"FOR": true, "FOREIGN": true, "FREETEXT": true, "FREETEXTTABLE": true,
-	"FROM": true, "FULL": true, "FUNCTION": true, "GOTO": true, "GRANT": true,
-	"GROUP": true, "HAVING": true, "HOLDLOCK": true, "IDENTITY": true,
-	"IDENTITY_INSERT": true, "IDENTITYCOL": true, "IF": true, "IN": true,
-	"INDEX": true, "INNER": true, "INSERT": true, "INTERSECT": true, "INTO": true,
-	"IS": true, "JOIN": true, "KEY": true, "KILL": true, "LEFT": true,
-	"LIKE": true, "LINENO": true, "MERGE": true, "NATIONAL": true,
-	"NOCHECK": true, "NONCLUSTERED": true, "NOT": true, "NULL": true,
-	"NULLIF": true, "OF": true, "OFF": true, "OFFSETS": true, "ON": true,
-	"OPEN": true, "OPENDATASOURCE": true, "OPENQUERY": true, "OPENROWSET": true,
-	"OPENXML": true, "OPTION": true, "OR": true, "ORDER": true, "OUTER": true,
-	"OVER": true, "PERCENT": true, "PIVOT": true, "PLAN": true, "PRIMARY": true,
-	"PRINT": true, "PROC": true, "PROCEDURE": true, "PUBLIC": true,
-	"RAISERROR": true, "READ": true, "READTEXT": true, "RECONFIGURE": true,
-	"REFERENCES": true, "REPLICATION": true, "RESTORE": true, "RESTRICT": true,
-	"RETURN": true, "REVERT": true, "REVOKE": true, "RIGHT": true,
-	"ROLLBACK": true, "ROWCOUNT": true, "ROWGUIDCOL": true, "RULE": true,
-	"SAVE": true, "SCHEMA": true, "SELECT": true,
-	"SEMANTICKEYPHRASETABLE": true, "SEMANTICSIMILARITYDETAILSTABLE": true,
-	"SEMANTICSIMILARITYTABLE": true, "SESSION_USER": true, "SET": true,
-	"SETUSER": true, "SHUTDOWN": true, "SOME": true, "STATISTICS": true,
-	"SYSTEM_USER": true, "TABLE": true, "TABLESAMPLE": true, "TEXTSIZE": true,
-	"THEN": true, "TO": true, "TOP": true, "TRAN": true, "TRANSACTION": true,
-	"TRIGGER": true, "TRUNCATE": true, "TRY_CONVERT": true, "TSEQUAL": true,
-	"UNION": true, "UNIQUE": true, "UNPIVOT": true, "UPDATE": true,
-	"UPDATETEXT": true, "USE": true, "USER": true, "VALUES": true,
-	"VARYING": true, "VIEW": true, "WAITFOR": true, "WHEN": true, "WHERE": true,
-	"WHILE": true, "WITH": true, "WRITETEXT": true,
+// isTSQLReservedWord reports whether w is one of the SQL Server reserved
+// keywords that the engine refuses as a bare identifier. The documented list
+// was checked against a live engine (ALTER TABLE t DROP INDEX <word>): DISK,
+// DUMP, LOAD, PRECISION, SECURITYAUDIT and WITHIN are documented but accepted
+// there, so they are not included. It is a switch rather than a map so that
+// it adds no heap the garbage collector must mark.
+func isTSQLReservedWord(w string) bool {
+	switch w {
+	case "ADD", "ALL", "ALTER", "AND", "ANY", "AS", "ASC", "AUTHORIZATION", "BACKUP", "BEGIN",
+		"BETWEEN", "BREAK", "BROWSE", "BULK", "BY", "CASCADE", "CASE", "CHECK", "CHECKPOINT",
+		"CLOSE", "CLUSTERED", "COALESCE", "COLLATE", "COLUMN", "COMMIT", "COMPUTE", "CONSTRAINT",
+		"CONTAINS", "CONTAINSTABLE", "CONTINUE", "CONVERT", "CREATE", "CROSS", "CURRENT",
+		"CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER", "CURSOR", "DATABASE",
+		"DBCC", "DEALLOCATE", "DECLARE", "DEFAULT", "DELETE", "DENY", "DESC", "DISTINCT",
+		"DISTRIBUTED", "DOUBLE", "DROP", "ELSE", "END", "ERRLVL", "ESCAPE", "EXCEPT", "EXEC",
+		"EXECUTE", "EXISTS", "EXIT", "EXTERNAL", "FETCH", "FILE", "FILLFACTOR", "FOR", "FOREIGN",
+		"FREETEXT", "FREETEXTTABLE", "FROM", "FULL", "FUNCTION", "GOTO", "GRANT", "GROUP", "HAVING",
+		"HOLDLOCK", "IDENTITY", "IDENTITY_INSERT", "IDENTITYCOL", "IF", "IN", "INDEX", "INNER",
+		"INSERT", "INTERSECT", "INTO", "IS", "JOIN", "KEY", "KILL", "LEFT", "LIKE", "LINENO",
+		"MERGE", "NATIONAL", "NOCHECK", "NONCLUSTERED", "NOT", "NULL", "NULLIF", "OF", "OFF",
+		"OFFSETS", "ON", "OPEN", "OPENDATASOURCE", "OPENQUERY", "OPENROWSET", "OPENXML", "OPTION",
+		"OR", "ORDER", "OUTER", "OVER", "PERCENT", "PIVOT", "PLAN", "PRIMARY", "PRINT", "PROC",
+		"PROCEDURE", "PUBLIC", "RAISERROR", "READ", "READTEXT", "RECONFIGURE", "REFERENCES",
+		"REPLICATION", "RESTORE", "RESTRICT", "RETURN", "REVERT", "REVOKE", "RIGHT", "ROLLBACK",
+		"ROWCOUNT", "ROWGUIDCOL", "RULE", "SAVE", "SCHEMA", "SELECT", "SEMANTICKEYPHRASETABLE",
+		"SEMANTICSIMILARITYDETAILSTABLE", "SEMANTICSIMILARITYTABLE", "SESSION_USER", "SET",
+		"SETUSER", "SHUTDOWN", "SOME", "STATISTICS", "SYSTEM_USER", "TABLE", "TABLESAMPLE",
+		"TEXTSIZE", "THEN", "TO", "TOP", "TRAN", "TRANSACTION", "TRIGGER", "TRUNCATE",
+		"TRY_CONVERT", "TSEQUAL", "UNION", "UNIQUE", "UNPIVOT", "UPDATE", "UPDATETEXT", "USE",
+		"USER", "VALUES", "VARYING", "VIEW", "WAITFOR", "WHEN", "WHERE", "WHILE", "WITH",
+		"WRITETEXT":
+		return true
+	}
+	return false
 }
 
 // parseAlterDropColumn parses [IF EXISTS] name [, name ...] [CASCADE | RESTRICT]
@@ -865,7 +850,7 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 	case w1 == "SET", w1 == "DROP", w1 == "ADD", w1 == "RESTART", w1 == "RESET", w1 == "UNSET", w1 == "COMMENT":
 		sub = ast.AlterColumnOther
 		var kw []string
-		for len(kw) == 0 || alterKeywordWords[p.utilityWord(p.currentPos)] {
+		for len(kw) == 0 || isAlterKeywordWord(p.utilityWord(p.currentPos)) {
 			w := p.utilityWord(p.currentPos)
 			if w == "" || p.tokenIsEq(p.currentPos+1) {
 				break
@@ -967,7 +952,7 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 		if w == "" || p.tokenIsEq(p.currentPos+1) {
 			break
 		}
-		if len(kw) > 0 && !alterKeywordWords[w] {
+		if len(kw) > 0 && !isAlterKeywordWord(w) {
 			break
 		}
 		kw = append(kw, w)

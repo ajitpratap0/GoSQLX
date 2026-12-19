@@ -15,11 +15,15 @@
 package formatter
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ajitpratap0/GoSQLX/internal/batch"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
@@ -1096,7 +1100,7 @@ func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
 	if err != nil {
 		return nil, err
 	}
-	lineStart := []int{0}
+	lineStart := make([]int, 1, strings.Count(stmt, "\n")+1)
 	for i := range stmt {
 		if stmt[i] == '\n' {
 			lineStart = append(lineStart, i+1)
@@ -1177,7 +1181,7 @@ func tokenizeRendered(stmt, dialect string) ([]renderedToken, error) {
 	if err != nil {
 		return nil, err
 	}
-	lineStart := []int{0}
+	lineStart := make([]int, 1, strings.Count(stmt, "\n")+1)
 	for i := range stmt {
 		if stmt[i] == '\n' {
 			lineStart = append(lineStart, i+1)
@@ -1347,18 +1351,6 @@ func pairKeys[T any](toks []T, key func(T) string) []string {
 	return out
 }
 
-// ordinals returns, per index, how many earlier entries equal it, and the
-// total count of each value.
-func ordinals(keys []string) (ord []int, total map[string]int) {
-	ord = make([]int, len(keys))
-	total = make(map[string]int, len(keys))
-	for i, k := range keys {
-		ord[i] = total[k]
-		total[k]++
-	}
-	return ord, total
-}
-
 // placeInner writes the comments written inside a rendered statement back next
 // to the tokens they were written against (see JoinWithComments). comments
 // are in source order. It returns the statement with the comments that could
@@ -1370,15 +1362,7 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 		return stmt, comments, trailing
 	}
 	src := tokens[it.first : it.last+1]
-	var atEnd []string
-	var work []models.Comment
-	for _, c := range comments {
-		if !before(c.Start, src[len(src)-1].End) {
-			atEnd = append(atEnd, c.Text)
-		} else {
-			work = append(work, c)
-		}
-	}
+	work, atEnd := innerComments(comments, src[len(src)-1].End)
 	newTrailing = trailing
 	if len(atEnd) > 0 {
 		newTrailing = slices.Concat(atEnd, trailing)
@@ -1390,27 +1374,18 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 	if err != nil || len(rt) == 0 {
 		return stmt, work, newTrailing
 	}
-	srcKeys := pairKeys(src, func(t models.TokenWithSpan) string { return tokenKey(t.Token) })
-	rKeys := pairKeys(rt, func(t renderedToken) string { return tokenKey(models.Token{Type: t.typ, Value: t.value}) })
-	srcOrd, srcTotal := ordinals(srcKeys)
-	byKey := make(map[string][]int, len(rKeys))
-	for i, k := range rKeys {
-		byKey[k] = append(byKey[k], i)
-	}
-	// find returns the rendered token that corresponds to source token i.
-	find := func(i int) (int, bool) {
-		k := srcKeys[i]
-		occ := byKey[k]
-		if len(occ) != srcTotal[k] || srcOrd[i] >= len(occ) {
-			return 0, false
-		}
-		return occ[srcOrd[i]], true
-	}
+	scratch := getInnerScratch()
+	defer putInnerScratch(scratch)
+	var m innerMatcher
+	m.init(src, rt, scratch, len(work) > innerGroupComments)
+	// An insertion writes pre, text and post at offset at of stmt and
+	// skips the skip bytes after it.
 	type insertion struct {
-		at, skip int
-		text     string
+		at, skip        int
+		pre, text, post string
 	}
-	var ins []insertion
+	var insBuf [8]insertion
+	ins := insBuf[:0]
 	isSpace := func(b byte) bool { return b == ' ' || b == '\t' }
 	// sep returns the blank a comment written in front of the rendered token
 	// at offset at needs to stand apart from the token before it, as in
@@ -1431,7 +1406,7 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 		if !trails && prev >= 0 && c.Start.Line == src[prev].End.Line {
 			// A block comment between two tokens of a line stays after the
 			// first when the renderer starts a new line at the second.
-			if r, ok := find(next); ok {
+			if r, ok := m.find(next); ok {
 				ls := rt[r].start
 				for ls > 0 && isSpace(stmt[ls-1]) {
 					ls--
@@ -1441,26 +1416,26 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 		}
 		placed := false
 		if trails {
-			if r, ok := find(prev); ok {
+			if r, ok := m.find(prev); ok {
 				at := rt[r].end
 				skip := 0
-				text := " " + c.Text
+				post := ""
 				if line {
 					j := at
 					for j < len(stmt) && isSpace(stmt[j]) {
 						j++
 					}
 					if j < len(stmt) && stmt[j] != '\n' && stmt[j] != '\r' {
-						text += "\n"
+						post = "\n"
 						skip = j - at
 					}
 				}
-				ins = append(ins, insertion{at, skip, text})
+				ins = append(ins, insertion{at, skip, " ", c.Text, post})
 				placed = true
 			}
 		}
 		if !placed {
-			if r, ok := find(next); ok {
+			if r, ok := m.find(next); ok {
 				at := rt[r].start
 				ls := at
 				for ls > 0 && isSpace(stmt[ls-1]) {
@@ -1471,13 +1446,13 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 					// The token starts a line: the comment gets a line of
 					// its own with the same indentation.
 					ind := stmt[ls:at]
-					ins = append(ins, insertion{ls, 0, ind + c.Text + "\n"})
+					ins = append(ins, insertion{ls, 0, ind, c.Text, "\n"})
 					placed = true
 				case line:
-					ins = append(ins, insertion{at, 0, sep(at) + c.Text + "\n"})
+					ins = append(ins, insertion{at, 0, sep(at), c.Text, "\n"})
 					placed = true
 				default:
-					ins = append(ins, insertion{at, 0, sep(at) + c.Text + " "})
+					ins = append(ins, insertion{at, 0, sep(at), c.Text, " "})
 					placed = true
 				}
 			}
@@ -1489,21 +1464,479 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 	if len(ins) == 0 {
 		return stmt, rest, newTrailing
 	}
-	sort.SliceStable(ins, func(a, b int) bool { return ins[a].at < ins[b].at })
+	slices.SortStableFunc(ins, func(a, b insertion) int { return cmp.Compare(a.at, b.at) })
+	n := len(stmt)
+	for _, in := range ins {
+		n += len(in.pre) + len(in.text) + len(in.post)
+	}
 	var sb strings.Builder
-	sb.Grow(len(stmt) + 32*len(ins))
+	sb.Grow(n)
 	prev := 0
 	for _, in := range ins {
 		if in.at < prev {
 			// Inside whitespace an earlier insertion replaced: write the
 			// comment here rather than lose it.
+			sb.WriteString(in.pre)
 			sb.WriteString(in.text)
+			sb.WriteString(in.post)
 			continue
 		}
 		sb.WriteString(stmt[prev:in.at])
+		sb.WriteString(in.pre)
 		sb.WriteString(in.text)
+		sb.WriteString(in.post)
 		prev = in.at + in.skip
 	}
 	sb.WriteString(stmt[prev:])
 	return sb.String(), rest, newTrailing
+}
+
+// innerComments is splitInner without copying work when, as in source
+// order, the comments that start before end come first.
+func innerComments(comments []models.Comment, end models.Location) (work []models.Comment, atEnd []string) {
+	k := 0
+	for k < len(comments) && before(comments[k].Start, end) {
+		k++
+	}
+	for i := k; i < len(comments); i++ {
+		if before(comments[i].Start, end) {
+			return splitInner(comments, end)
+		}
+	}
+	if k == 0 {
+		work = nil
+	} else {
+		work = comments[:k:k]
+	}
+	for _, c := range comments[k:] {
+		atEnd = append(atEnd, c.Text)
+	}
+	return work, atEnd
+}
+
+// splitInner returns the comments that start before end (work) and the
+// texts of the others (atEnd), each in the order of comments.
+func splitInner(comments []models.Comment, end models.Location) (work []models.Comment, atEnd []string) {
+	for _, c := range comments {
+		if !before(c.Start, end) {
+			atEnd = append(atEnd, c.Text)
+		} else {
+			work = append(work, c)
+		}
+	}
+	return work, atEnd
+}
+
+// innerGroupComments is the number of comments in a statement above which
+// innerMatcher groups the pair hashes in a map once instead of scanning them
+// for every lookup.
+const innerGroupComments = 16
+
+// innerMemo is the number of find results innerMatcher remembers: a comment
+// looks up the tokens on either side of it, and neighbouring comments share
+// them.
+const innerMemo = 8
+
+// innerMatcher matches source tokens of a statement to its rendered tokens
+// by the pair keys of pairKeys: source token i corresponds
+// to the n-th rendered token whose pair key (its tokenKey and the tokenKey of
+// the token after it) equals that of i, where n is the number of source
+// tokens before i with that pair key, provided both sides hold the pair key
+// equally often. Instead of building the keys it hashes them (pairHash) and
+// confirms every hash match with tokenKeyEqual, which allocates nothing, and
+// it only does so for the tokens find is asked about.
+type innerMatcher struct {
+	src     []models.TokenWithSpan
+	rt      []renderedToken
+	srcPair []uint64 // pair hash of each source token
+	rtPair  []uint64 // pair hash of each rendered token
+
+	// groups holds the source indexes and, offset by len(src), the rendered
+	// indexes of each pair hash, in order. It is nil unless init was asked
+	// to group.
+	groups map[uint64][]int32
+
+	// srcKeys and rtKeys are the pair keys of pairKeys, set only when a
+	// token value holds the separator byte of the pair keys: then a pair
+	// key equality need not be the equality of both token keys, so the
+	// keys themselves are compared.
+	srcKeys, rtKeys []string
+
+	// resolved holds the result of every source token whose group has been
+	// resolved; allocated on first use.
+	resolved []innerFound
+
+	memo  [innerMemo]innerFound
+	found int // results stored in memo so far, the oldest overwritten first
+}
+
+// innerFound is a remembered result of innerMatcher.find.
+type innerFound struct {
+	src, rt int32
+	ok      bool
+	done    bool // resolved only: the group of this token is resolved
+}
+
+// innerScratch holds the pair hash slices of an innerMatcher between calls.
+type innerScratch struct {
+	src, rt []uint64
+}
+
+// maxInnerScratch is the largest slice capacity innerScratch keeps when it
+// goes back to the pool, so one huge statement does not pin its memory.
+const maxInnerScratch = 1 << 14
+
+var innerScratchPool = sync.Pool{New: func() any { return new(innerScratch) }}
+
+func getInnerScratch() *innerScratch {
+	s, ok := innerScratchPool.Get().(*innerScratch)
+	if !ok {
+		s = new(innerScratch)
+	}
+	return s
+}
+
+func putInnerScratch(s *innerScratch) {
+	if cap(s.src) > maxInnerScratch {
+		s.src = nil
+	}
+	if cap(s.rt) > maxInnerScratch {
+		s.rt = nil
+	}
+	s.src, s.rt = s.src[:0], s.rt[:0]
+	innerScratchPool.Put(s)
+}
+
+// init hashes the pair keys of src and rt into the slices of scratch, and
+// groups them by hash when group is set.
+func (m *innerMatcher) init(src []models.TokenWithSpan, rt []renderedToken, scratch *innerScratch, group bool) {
+	m.src, m.rt = src, rt
+	m.srcPair = slices.Grow(scratch.src[:0], len(src))[:len(src)]
+	m.rtPair = slices.Grow(scratch.rt[:0], len(rt))[:len(rt)]
+	scratch.src, scratch.rt = m.srcPair, m.rtPair
+	sep := false
+	// Hash every token into the pair slice first, then mix each with the
+	// next one in place.
+	for i := range src {
+		h, s := tokenKeyHash(src[i].Token.Type, src[i].Token.Value)
+		m.srcPair[i] = h
+		sep = sep || s
+	}
+	for i := range rt {
+		h, s := tokenKeyHash(rt[i].typ, rt[i].value)
+		m.rtPair[i] = h
+		sep = sep || s
+	}
+	if sep {
+		m.srcKeys = pairKeys(src, func(t models.TokenWithSpan) string { return tokenKey(t.Token) })
+		m.rtKeys = pairKeys(rt, func(t renderedToken) string { return tokenKey(models.Token{Type: t.typ, Value: t.value}) })
+		for i, k := range m.srcKeys {
+			m.srcPair[i] = stringHash(k)
+		}
+		for i, k := range m.rtKeys {
+			m.rtPair[i] = stringHash(k)
+		}
+	} else {
+		mixPairs(m.srcPair)
+		mixPairs(m.rtPair)
+	}
+	if group {
+		m.groups = make(map[uint64][]int32, len(src))
+		for i, h := range m.srcPair {
+			m.groups[h] = append(m.groups[h], int32(i))
+		}
+		for j, h := range m.rtPair {
+			m.groups[h] = append(m.groups[h], int32(len(src)+j))
+		}
+	}
+}
+
+// mixPairs turns the token hashes h into pair hashes: h[i] mixed with
+// h[i+1], and with the hash of the empty key for the last token (whose next
+// key pairKeys leaves empty).
+func mixPairs(h []uint64) {
+	for i := range h {
+		next := uint64(keyHashOffset)
+		if i+1 < len(h) {
+			next = h[i+1]
+		}
+		h[i] = pairHash(h[i], next)
+	}
+}
+
+// pairHash mixes the key hashes of a token and the token after it.
+func pairHash(a, b uint64) uint64 {
+	h := a ^ (b * 0x9e3779b97f4a7c15)
+	h ^= h >> 32
+	return h * 0xd6e8feb86659fd93
+}
+
+// find returns the rendered token that corresponds to source token i, as
+// described for innerMatcher.
+func (m *innerMatcher) find(i int) (int, bool) {
+	for k := range min(m.found, innerMemo) {
+		if f := m.memo[k]; int(f.src) == i {
+			return int(f.rt), f.ok
+		}
+	}
+	r, ok := m.match(i)
+	m.memo[m.found%innerMemo] = innerFound{src: int32(i), rt: int32(r), ok: ok}
+	m.found++
+	return r, ok
+}
+
+// match is find without the memo.
+func (m *innerMatcher) match(i int) (int, bool) {
+	if m.groups != nil {
+		if m.resolved == nil {
+			m.resolved = make([]innerFound, len(m.src))
+		}
+		if !m.resolved[i].done {
+			m.resolveGroup(m.srcPair[i])
+		}
+		f := m.resolved[i]
+		return int(f.rt), f.ok
+	}
+	h := m.srcPair[i]
+	ord, total := 0, 0
+	at, count := 0, 0
+	for k, x := range m.srcPair {
+		if x == h && (k == i || m.srcPairEqual(k, i)) {
+			if k < i {
+				ord++
+			}
+			total++
+		}
+	}
+	for j, x := range m.rtPair {
+		if x == h && m.crossPairEqual(i, j) {
+			if count == ord {
+				at = j
+			}
+			count++
+		}
+	}
+	if count != total || ord >= count {
+		return 0, false
+	}
+	return at, true
+}
+
+// resolveGroup resolves every source token whose pair hash is h in one pass
+// over the group, so that a pair repeated many times costs one scan however
+// many of its tokens carry a comment. A hash collision may put tokens with
+// different pair keys in one group; the exact comparisons tell them apart
+// and they are tracked as separate classes.
+func (m *innerMatcher) resolveGroup(h uint64) {
+	type class struct {
+		rep, total int
+		rts        []int
+	}
+	type member struct{ k, class, ord int }
+	var classes []class
+	var srcs []member
+	members := m.groups[h]
+	// Source indexes come first in a group, so every class is complete
+	// before the first rendered index.
+	for _, x := range members {
+		k := int(x)
+		if k >= len(m.src) {
+			break
+		}
+		c := 0
+		for c < len(classes) && !m.srcPairEqual(classes[c].rep, k) {
+			c++
+		}
+		if c == len(classes) {
+			classes = append(classes, class{rep: k})
+		}
+		srcs = append(srcs, member{k: k, class: c, ord: classes[c].total})
+		classes[c].total++
+	}
+	for _, x := range members[len(srcs):] {
+		j := int(x) - len(m.src)
+		for c := range classes {
+			if m.crossPairEqual(classes[c].rep, j) {
+				classes[c].rts = append(classes[c].rts, j)
+				break
+			}
+		}
+	}
+	for _, s := range srcs {
+		c := classes[s.class]
+		f := innerFound{src: int32(s.k), done: true}
+		if len(c.rts) == c.total && s.ord < len(c.rts) {
+			f.rt, f.ok = int32(c.rts[s.ord]), true
+		}
+		m.resolved[s.k] = f
+	}
+}
+
+// srcPairEqual reports whether the pair keys of source tokens a and b are
+// equal.
+func (m *innerMatcher) srcPairEqual(a, b int) bool {
+	if m.srcKeys != nil {
+		return m.srcKeys[a] == m.srcKeys[b]
+	}
+	ta, va := m.srcAt(a)
+	tb, vb := m.srcAt(b)
+	if !tokenKeyEqual(ta, va, tb, vb) {
+		return false
+	}
+	ta, va = m.srcAt(a + 1)
+	tb, vb = m.srcAt(b + 1)
+	return tokenKeyEqual(ta, va, tb, vb)
+}
+
+// crossPairEqual reports whether the pair keys of source token i and
+// rendered token j are equal.
+func (m *innerMatcher) crossPairEqual(i, j int) bool {
+	if m.srcKeys != nil {
+		return m.srcKeys[i] == m.rtKeys[j]
+	}
+	ta, va := m.srcAt(i)
+	tb, vb := m.rtAt(j)
+	if !tokenKeyEqual(ta, va, tb, vb) {
+		return false
+	}
+	ta, va = m.srcAt(i + 1)
+	tb, vb = m.rtAt(j + 1)
+	return tokenKeyEqual(ta, va, tb, vb)
+}
+
+// srcAt returns the type and value of source token i; past the end it is
+// the end of input, whose key is the empty key pairKeys uses there.
+func (m *innerMatcher) srcAt(i int) (models.TokenType, string) {
+	if i >= len(m.src) {
+		return models.TokenTypeEOF, ""
+	}
+	return m.src[i].Token.Type, m.src[i].Token.Value
+}
+
+// rtAt is srcAt for the rendered tokens.
+func (m *innerMatcher) rtAt(j int) (models.TokenType, string) {
+	if j >= len(m.rt) {
+		return models.TokenTypeEOF, ""
+	}
+	return m.rt[j].typ, m.rt[j].value
+}
+
+// keyClass is the kind of a tokenKey: an upper-cased value, or the key all
+// string literals share.
+type keyClass uint8
+
+const (
+	keyValue keyClass = iota
+	keyString
+)
+
+// tokenKeyClass returns what tokenKey compares for a token: its class and,
+// for a value, the text whose upper-case form is the key ("" for ';' and
+// the end of input, "JOIN" for INNER JOIN).
+func tokenKeyClass(typ models.TokenType, v string) (keyClass, string) {
+	switch typ {
+	case models.TokenTypeEOF, models.TokenTypeSemicolon:
+		return keyValue, ""
+	case models.TokenTypeString, models.TokenTypeSingleQuotedString,
+		models.TokenTypeTripleSingleQuotedString, models.TokenTypeTripleDoubleQuotedString,
+		models.TokenTypeDollarQuotedString, models.TokenTypeByteStringLiteral,
+		models.TokenTypeNationalStringLiteral, models.TokenTypeEscapedStringLiteral,
+		models.TokenTypeUnicodeStringLiteral, models.TokenTypeHexStringLiteral:
+		return keyString, ""
+	}
+	// Every rune of the upper-case form takes one to four bytes of v.
+	if n := len("INNER JOIN"); len(v) >= n && len(v) <= utf8.UTFMax*n &&
+		(v[0]|0x20 == 'i' || v[0] >= utf8.RuneSelf) && upperEqual(v, "INNER JOIN") {
+		return keyValue, "JOIN"
+	}
+	return keyValue, v
+}
+
+// tokenKeyEqual reports whether tokenKey of the two tokens is the same,
+// without building the keys.
+func tokenKeyEqual(ta models.TokenType, va string, tb models.TokenType, vb string) bool {
+	ca, ka := tokenKeyClass(ta, va)
+	cb, kb := tokenKeyClass(tb, vb)
+	return ca == cb && (ca == keyString || upperEqual(ka, kb))
+}
+
+// keyHashOffset and keyHashPrime are the 64-bit FNV-1a parameters of
+// tokenKeyHash; keyHashOffset is the hash of the empty key.
+const (
+	keyHashOffset = 14695981039346656037
+	keyHashPrime  = 1099511628211
+)
+
+// keyHashString is the hash of the key of every string literal.
+const keyHashString = 0x5bd1e9955bd1e995
+
+// tokenKeyHash returns a hash of tokenKey of the token: equal keys have
+// equal hashes. sep reports that the value holds the byte pairKeys puts
+// between two keys.
+func tokenKeyHash(typ models.TokenType, v string) (h uint64, sep bool) {
+	c, k := tokenKeyClass(typ, v)
+	if c == keyString {
+		return keyHashString, false
+	}
+	return upperHashSep(k)
+}
+
+// upperHashSep returns the FNV-1a hash of the runes of strings.ToUpper(v),
+// one step per rune, computed without building the string, and reports
+// whether v holds the pair key separator byte.
+func upperHashSep(v string) (h uint64, sep bool) {
+	h = keyHashOffset
+	for i := 0; i < len(v); {
+		c := v[i]
+		if c < utf8.RuneSelf {
+			sep = sep || c == pairKeySep
+			h = (h ^ uint64(asciiUpper[c])) * keyHashPrime
+			i++
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(v[i:])
+		h = (h ^ uint64(unicode.ToUpper(r))) * keyHashPrime
+		i += n
+	}
+	return h, sep
+}
+
+// pairKeySep is the byte pairKeys writes between the two keys of a pair.
+const pairKeySep = '\x01'
+
+// stringHash is the FNV-1a hash of the bytes of s.
+func stringHash(s string) uint64 {
+	h := uint64(keyHashOffset)
+	for i := 0; i < len(s); i++ {
+		h = (h ^ uint64(s[i])) * keyHashPrime
+	}
+	return h
+}
+
+// upperEqual reports whether strings.ToUpper(a) == strings.ToUpper(b)
+// without building either. strings.ToUpper maps every rune (an invalid byte
+// reads as utf8.RuneError) with unicode.ToUpper, so the upper-case forms are
+// equal exactly when the mapped rune sequences are. Unlike strings.EqualFold
+// this does not equate the Kelvin sign with K.
+func upperEqual(a, b string) bool {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		ca, cb := a[i], b[j]
+		if ca < utf8.RuneSelf && cb < utf8.RuneSelf {
+			if asciiUpper[ca] != asciiUpper[cb] {
+				return false
+			}
+			i++
+			j++
+			continue
+		}
+		ra, na := utf8.DecodeRuneInString(a[i:])
+		rb, nb := utf8.DecodeRuneInString(b[j:])
+		if unicode.ToUpper(ra) != unicode.ToUpper(rb) {
+			return false
+		}
+		i += na
+		j += nb
+	}
+	return i == len(a) && j == len(b)
 }

@@ -50,7 +50,11 @@ fi
 
 echo "build-wasm: building with $(go version)"
 mkdir -p "$OUT_DIR"
-(cd "$REPO_ROOT" && GOOS=js GOARCH=wasm go build -trimpath -o "$OUT_DIR/gosqlx.wasm" ./wasm/)
+# -pgo=off: the CLI's PGO profile (cmd/gosqlx/default.pgo) speeds up the
+# native WASM-bridge benchmarks by about 9-11%, but grows the gzipped download
+# by 5.6%, which the playground does not accept. scripts/perf/size-budget.sh
+# --check enforces it (no wasm/default.pgo may exist either).
+(cd "$REPO_ROOT" && GOOS=js GOARCH=wasm go build -trimpath -pgo=off -o "$OUT_DIR/gosqlx.wasm" ./wasm/)
 
 # wasm_exec.js must come from the same toolchain that compiled the binary.
 goroot="$(go env GOROOT)"

@@ -25,6 +25,7 @@ import (
 	"math/bits"
 	"slices"
 	"strings"
+	"sync"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -66,54 +67,56 @@ func (p *Parser) wordAt(n int) string {
 	return strings.ToUpper(v)
 }
 
-// verbatimCreateKinds are the object kinds after CREATE that are kept
-// verbatim as a UtilityStatement: their bodies (routines, triggers, user
-// and role options, ...) are reproduced as written rather than modelled.
-var verbatimCreateKinds = map[string]bool{
-	"SCHEMA": true, "DATABASE": true, "EXTENSION": true, "TYPE": true, "DOMAIN": true,
-	"ROLE": true, "USER": true, "SEQUENCE": true, "SYNONYM": true, "POLICY": true,
-	"STAGE": true, "STREAM": true, "TASK": true, "PIPE": true, "FILE": true,
-	"WAREHOUSE": true, "TAG": true, "DICTIONARY": true, "FUNCTION": true,
-	"PROCEDURE": true, "PROC": true, "TRIGGER": true, "EVENT": true, "TABLESPACE": true,
-	"PACKAGE": true, "AGGREGATE": true, "CAST": true, "COLLATION": true,
-	"CONVERSION": true, "LANGUAGE": true, "OPERATOR": true, "PUBLICATION": true,
-	"SUBSCRIPTION": true, "SERVER": true, "RULE": true, "STATISTICS": true,
-	"TEXT": true, "ACCESS": true, "PROFILE": true, "QUOTA": true, "SETTINGS": true,
-	"ROW": true, "MASKING": true, "NETWORK": true, "INTEGRATION": true, "SHARE": true,
-	"SECRET": true, "ALERT": true, "LOGIN": true, "DIRECTORY": true, "CONTEXT": true,
-	"LIBRARY": true, "NAMED": true, "FOREIGN": true, "ASSEMBLY": true,
-	"CERTIFICATE": true, "CREDENTIAL": true, "VIRTUAL": true, "EXTERNAL": true,
-	"DYNAMIC": true, "HYBRID": true, "ICEBERG": true, "LIVE": true, "WINDOW": true,
-	"MACRO": true, "CATALOG": true, "SNAPSHOT": true, "RESOURCE": true,
-	"PARTITION": true, "QUEUE": true, "SERVICE": true, "ENDPOINT": true,
-	"CONTRACT": true, "MESSAGE": true, "XML": true, "SECURITY": true,
-	"ROUTINE": true, "TRANSFORM": true, "OUTLINE": true, "DIMENSION": true,
-	"CLUSTER": true, "JAVA": true, "EDITION": true, "LOCKDOWN": true,
-	"PLUGGABLE": true, "CONTROLFILE": true, "PFILE": true, "SPFILE": true,
-	"RESTORE": true, "AUDIT": true, "APPLICATION": true, "NOTEBOOK": true,
-	"COMPUTE": true, "DATA": true, "MODEL": true,
-	// Snowflake CREATE {STORAGE | NOTIFICATION | API} INTEGRATION.
-	"STORAGE": true, "NOTIFICATION": true, "API": true,
+// isVerbatimCreateKind reports whether w is one of the object kinds after
+// CREATE that are kept verbatim as a UtilityStatement: their bodies
+// (routines, triggers, user and role options, ...) are reproduced as written
+// rather than modelled. The small fixed sets of this file are switches rather
+// than maps so that they add no heap the garbage collector must mark.
+func isVerbatimCreateKind(w string) bool {
+	switch w {
+	case "SCHEMA", "DATABASE", "EXTENSION", "TYPE", "DOMAIN", "ROLE", "USER", "SEQUENCE", "SYNONYM",
+		"POLICY", "STAGE", "STREAM", "TASK", "PIPE", "FILE", "WAREHOUSE", "TAG", "DICTIONARY",
+		"FUNCTION", "PROCEDURE", "PROC", "TRIGGER", "EVENT", "TABLESPACE", "PACKAGE", "AGGREGATE",
+		"CAST", "COLLATION", "CONVERSION", "LANGUAGE", "OPERATOR", "PUBLICATION", "SUBSCRIPTION",
+		"SERVER", "RULE", "STATISTICS", "TEXT", "ACCESS", "PROFILE", "QUOTA", "SETTINGS", "ROW",
+		"MASKING", "NETWORK", "INTEGRATION", "SHARE", "SECRET", "ALERT", "LOGIN", "DIRECTORY",
+		"CONTEXT", "LIBRARY", "NAMED", "FOREIGN", "ASSEMBLY", "CERTIFICATE", "CREDENTIAL", "VIRTUAL",
+		"EXTERNAL", "DYNAMIC", "HYBRID", "ICEBERG", "LIVE", "WINDOW", "MACRO", "CATALOG", "SNAPSHOT",
+		"RESOURCE", "PARTITION", "QUEUE", "SERVICE", "ENDPOINT", "CONTRACT", "MESSAGE", "XML",
+		"SECURITY", "ROUTINE", "TRANSFORM", "OUTLINE", "DIMENSION", "CLUSTER", "JAVA", "EDITION",
+		"LOCKDOWN", "PLUGGABLE", "CONTROLFILE", "PFILE", "SPFILE", "RESTORE", "AUDIT", "APPLICATION",
+		"NOTEBOOK", "COMPUTE", "DATA", "MODEL":
+		return true
+	case "STORAGE", "NOTIFICATION", "API":
+		// Snowflake CREATE {STORAGE | NOTIFICATION | API} INTEGRATION.
+		return true
+	}
+	return false
 }
 
-// createModifierWords may precede the object kind after CREATE.
-var createModifierWords = map[string]bool{
-	"REPLACE": true, "ALTER": true, "TEMP": true, "TEMPORARY": true, "GLOBAL": true,
-	"LOCAL": true, "UNLOGGED": true, "TRANSIENT": true, "VOLATILE": true,
-	"SECURE": true, "FORCE": true, "NO": true, "PUBLIC": true, "EDITIONABLE": true,
-	"NONEDITIONABLE": true, "TRUSTED": true, "PROCEDURAL": true, "RECURSIVE": true,
-	"CONSTRAINT": true, "UNIQUE": true, "OR": true, "SHARED": true, "BIGFILE": true,
-	"SMALLFILE": true, "UNDO": true,
+// isCreateModifierWord reports whether w may precede the object kind after
+// CREATE.
+func isCreateModifierWord(w string) bool {
+	switch w {
+	case "REPLACE", "ALTER", "TEMP", "TEMPORARY", "GLOBAL", "LOCAL", "UNLOGGED", "TRANSIENT",
+		"VOLATILE", "SECURE", "FORCE", "NO", "PUBLIC", "EDITIONABLE", "NONEDITIONABLE", "TRUSTED",
+		"PROCEDURAL", "RECURSIVE", "CONSTRAINT", "UNIQUE", "OR", "SHARED", "BIGFILE", "SMALLFILE",
+		"UNDO":
+		return true
+	}
+	return false
 }
 
-// verbatimKindSuffixes extend an object kind with the following word for
-// the UtilityStatement kind (FILE FORMAT, MASKING POLICY, DATABASE LINK).
-var verbatimKindSuffixes = map[string]bool{
-	"TABLE": true, "VIEW": true, "POLICY": true, "FORMAT": true, "LINK": true,
-	"PROFILE": true, "BODY": true, "TRIGGER": true, "SYNONYM": true, "FUNCTION": true,
-	"PROCEDURE": true, "TABLESPACE": true, "SEARCH": true, "METHOD": true,
-	"COLLECTION": true, "WRAPPER": true, "SCHEME": true, "MONITOR": true,
-	"INTEGRATION": true,
+// isVerbatimKindSuffix reports whether w extends the object kind before it
+// in the UtilityStatement kind (FILE FORMAT, MASKING POLICY, DATABASE LINK).
+func isVerbatimKindSuffix(w string) bool {
+	switch w {
+	case "TABLE", "VIEW", "POLICY", "FORMAT", "LINK", "PROFILE", "BODY", "TRIGGER", "SYNONYM",
+		"FUNCTION", "PROCEDURE", "TABLESPACE", "SEARCH", "METHOD", "COLLECTION", "WRAPPER", "SCHEME",
+		"MONITOR", "INTEGRATION":
+		return true
+	}
+	return false
 }
 
 // createVerbatimKind looks past the modifiers that follow CREATE (the
@@ -173,14 +176,14 @@ func (p *Parser) createVerbatimKind() string {
 				return ""
 			}
 		}
-		if createModifierWords[w] {
+		if isCreateModifierWord(w) {
 			continue
 		}
-		if !verbatimCreateKinds[w] || !p.verbatimKindAllowed(i) {
+		if !isVerbatimCreateKind(w) || !p.verbatimKindAllowed(i) {
 			return ""
 		}
 		kind := w
-		if next := p.wordAt(i + 1); verbatimKindSuffixes[next] {
+		if next := p.wordAt(i + 1); isVerbatimKindSuffix(next) {
 			kind += " " + next
 		}
 		return "CREATE " + kind
@@ -257,9 +260,14 @@ func (p *Parser) checkNamePartLimit() error {
 	return nil
 }
 
-// structuredDropKinds are the DROP object kinds with a dedicated AST node.
-var structuredDropKinds = map[string]bool{
-	"TABLE": true, "VIEW": true, "MATERIALIZED": true, "INDEX": true, "TEMPORARY": true,
+// isStructuredDropKind reports whether w is a DROP object kind with a
+// dedicated AST node.
+func isStructuredDropKind(w string) bool {
+	switch w {
+	case "TABLE", "VIEW", "MATERIALIZED", "INDEX", "TEMPORARY":
+		return true
+	}
+	return false
 }
 
 // dropVerbatimKind returns the statement kind ("DROP FUNCTION", ...) when
@@ -267,16 +275,16 @@ var structuredDropKinds = map[string]bool{
 // "" when it is parsed structurally.
 func (p *Parser) dropVerbatimKind() string {
 	w := p.wordAt(0)
-	if w == "" || structuredDropKinds[w] {
+	if w == "" || isStructuredDropKind(w) {
 		return ""
 	}
 	if w == "SEQUENCE" && (p.isMariaDB() || p.dialect == string(keywords.DialectMySQL)) {
 		return ""
 	}
-	if verbatimCreateKinds[w] && !p.verbatimKindAllowed(0) {
+	if isVerbatimCreateKind(w) && !p.verbatimKindAllowed(0) {
 		return ""
 	}
-	if !verbatimCreateKinds[w] {
+	if !isVerbatimCreateKind(w) {
 		// Of the CREATE modifiers only PUBLIC / GLOBAL / UNIQUE may lead a
 		// DROP, and only before an object kind (DROP PUBLIC SYNONYM); DROP
 		// REPLACE x or DROP OR x is not a statement.
@@ -284,12 +292,12 @@ func (p *Parser) dropVerbatimKind() string {
 			return ""
 		}
 		next := p.wordAt(1)
-		if !verbatimCreateKinds[next] {
+		if !isVerbatimCreateKind(next) {
 			return ""
 		}
 		return "DROP " + w + " " + next
 	}
-	if next := p.wordAt(1); verbatimKindSuffixes[next] {
+	if next := p.wordAt(1); isVerbatimKindSuffix(next) {
 		w += " " + next
 	}
 	return "DROP " + w
@@ -455,51 +463,38 @@ var tsqlStorageSpecs = []optionSpec{
 	{[]string{"FILESTREAM_ON"}, optName},
 }
 
-var (
-	tsqlTableOptionSpecs = append(slices.Clone(tableOptionSpecs), tsqlStorageSpecs...)
-	tsqlIndexOptionSpecs = append(slices.Clone(indexOptionSpecs),
-		optionSpec{[]string{"FILESTREAM_ON"}, optName}, optionSpec{[]string{"ON"}, optName})
-)
+// tsqlIndexStorageSpecs are the SQL Server storage clauses of CREATE INDEX,
+// tried after the shared index options.
+var tsqlIndexStorageSpecs = []optionSpec{
+	{[]string{"FILESTREAM_ON"}, optName},
+	{[]string{"ON"}, optName},
+}
 
-// optionSpecDialects lists the table and index options that only some
-// dialects accept, keyed by their words. An option missing here is accepted
-// in every dialect. A parser without a dialect (or with "generic") accepts
-// all of them.
-var optionSpecDialects = map[string]alterDialects{
+// optionSpecDialects returns the dialects that accept the table or index
+// option spelled by key (its words separated by single spaces). Most options
+// are accepted in every dialect (dialectAll); a parser without a dialect (or
+// with "generic") accepts all of them.
+func optionSpecDialects(key string) alterDialects {
+	switch key {
 	// Oracle physical attributes and table properties.
-	"COMPRESS FOR":                  dialectOracle,
-	"COMPRESS BASIC":                dialectOracle,
-	"ROW STORE COMPRESS":            dialectOracle,
-	"COLUMN STORE COMPRESS":         dialectOracle,
-	"STORAGE":                       dialectOracle,
-	"ORGANIZATION EXTERNAL":         dialectOracle,
-	"REJECT LIMIT":                  dialectOracle,
-	"LOB":                           dialectOracle,
-	"CACHE":                         dialectOracle,
-	"READ ONLY":                     dialectOracle,
-	"READ WRITE":                    dialectOracle,
-	"ON COMMIT DROP DEFINITION":     dialectOracle,
-	"ON COMMIT PRESERVE DEFINITION": dialectOracle,
-	// MariaDB InnoDB page compression.
-	"PAGE_COMPRESSED":        dialectMariaDB,
-	"PAGE_COMPRESSION_LEVEL": dialectMariaDB,
-	// MariaDB InnoDB data-at-rest encryption (MySQL writes ENCRYPTION='Y').
-	"ENCRYPTED":         dialectMariaDB,
-	"ENCRYPTION_KEY_ID": dialectMariaDB,
+	case "COMPRESS FOR", "COMPRESS BASIC", "ROW STORE COMPRESS", "COLUMN STORE COMPRESS",
+		"STORAGE", "ORGANIZATION EXTERNAL", "REJECT LIMIT", "LOB", "CACHE", "READ ONLY",
+		"READ WRITE", "ON COMMIT DROP DEFINITION", "ON COMMIT PRESERVE DEFINITION":
+		return dialectOracle
+	// MariaDB InnoDB page compression and data-at-rest encryption (MySQL
+	// writes ENCRYPTION='Y'), and ignored indexes.
+	case "PAGE_COMPRESSED", "PAGE_COMPRESSION_LEVEL", "ENCRYPTED", "ENCRYPTION_KEY_ID",
+		"IGNORED", "NOT IGNORED":
+		return dialectMariaDB
 	// Redshift distribution, sort key and backup attributes.
-	"DISTSTYLE":           dialectRedshift,
-	"DISTKEY":             dialectRedshift,
-	"COMPOUND SORTKEY":    dialectRedshift,
-	"INTERLEAVED SORTKEY": dialectRedshift,
-	"SORTKEY AUTO":        dialectRedshift,
-	"SORTKEY":             dialectRedshift,
-	"BACKUP":              dialectRedshift,
-	"ENCODE AUTO":         dialectRedshift,
+	case "DISTSTYLE", "DISTKEY", "COMPOUND SORTKEY", "INTERLEAVED SORTKEY", "SORTKEY AUTO",
+		"SORTKEY", "BACKUP", "ENCODE AUTO":
+		return dialectRedshift
 	// BigQuery OPTIONS (name = value, ...).
-	"OPTIONS": dialectBigQuery,
-	// MariaDB ignored indexes.
-	"IGNORED":     dialectMariaDB,
-	"NOT IGNORED": dialectMariaDB,
+	case "OPTIONS":
+		return dialectBigQuery
+	}
+	return dialectAll
 }
 
 // specDialectSlots is the number of dialect slots of the per-dialect option
@@ -515,34 +510,63 @@ func specSlot(mask alterDialects) int {
 	return bits.TrailingZeros16(uint16(mask))
 }
 
-// filterOptionSpecs returns the specs of all that the dialect set mask
-// accepts, in their order.
-func filterOptionSpecs(all []optionSpec, mask alterDialects) []optionSpec {
-	out := make([]optionSpec, 0, len(all))
-	for _, s := range all {
-		if d, ok := optionSpecDialects[strings.Join(s.words, " ")]; ok && d&mask == 0 {
-			continue
-		}
-		out = append(out, s)
+// slotMask returns the dialect set of a slot of the option spec tables.
+func slotMask(slot int) alterDialects {
+	if slot == specDialectSlots-1 {
+		return dialectAll
 	}
-	return out
+	return alterDialects(1) << slot
 }
 
-// The option specs for each dialect slot, built once: [slot][0] without and
-// [slot][1] with the SQL Server storage clauses.
-var tableSpecsBySlot, indexSpecsBySlot = func() (t, i [specDialectSlots][2][]optionSpec) {
-	for slot := range specDialectSlots {
-		mask := dialectAll
-		if slot < specDialectSlots-1 {
-			mask = alterDialects(1) << slot
+// appendOptionSpecs appends to dst the specs of all that the dialect set mask
+// accepts, in their order.
+func appendOptionSpecs(dst, all []optionSpec, mask alterDialects) []optionSpec {
+	for _, s := range all {
+		if optionSpecDialects(strings.Join(s.words, " "))&mask != 0 {
+			dst = append(dst, s)
 		}
-		t[slot][0] = filterOptionSpecs(tableOptionSpecs, mask)
-		t[slot][1] = filterOptionSpecs(tsqlTableOptionSpecs, mask)
-		i[slot][0] = filterOptionSpecs(indexOptionSpecs, mask)
-		i[slot][1] = filterOptionSpecs(tsqlIndexOptionSpecs, mask)
 	}
-	return t, i
-}()
+	return dst
+}
+
+// slotSpecs are the table and index option specs of one dialect slot.
+// tsqlTable and tsqlIndex add the SQL Server storage clauses; table and
+// index are their prefixes.
+type slotSpecs struct {
+	table, tsqlTable, index, tsqlIndex []optionSpec
+}
+
+// newSlotSpecs filters the option specs for the dialect slot.
+func newSlotSpecs(slot int) slotSpecs {
+	mask := slotMask(slot)
+	var s slotSpecs
+	t := appendOptionSpecs(make([]optionSpec, 0, len(tableOptionSpecs)+len(tsqlStorageSpecs)),
+		tableOptionSpecs, mask)
+	s.table = t[:len(t):len(t)]
+	s.tsqlTable = appendOptionSpecs(t, tsqlStorageSpecs, mask)
+	i := appendOptionSpecs(make([]optionSpec, 0, len(indexOptionSpecs)+len(tsqlIndexStorageSpecs)),
+		indexOptionSpecs, mask)
+	s.index = i[:len(i):len(i)]
+	s.tsqlIndex = appendOptionSpecs(i, tsqlIndexStorageSpecs, mask)
+	return s
+}
+
+// specsBySlot holds the option specs of each dialect slot, filtered on first
+// use: most programs never parse CREATE TABLE or CREATE INDEX, and tables
+// built at package initialisation would stay live (and be marked by every GC
+// cycle) in every program that imports the parser.
+var specsBySlot [specDialectSlots]struct {
+	once  sync.Once
+	specs slotSpecs
+}
+
+// optionSpecsFor returns the option specs of the parser's dialect.
+func (p *Parser) optionSpecsFor() *slotSpecs {
+	slot := specSlot(p.alterMask())
+	e := &specsBySlot[slot]
+	e.once.Do(func() { e.specs = newSlotSpecs(slot) })
+	return &e.specs
+}
 
 // tsqlSpecs returns 1 when the SQL Server storage clauses (ON filegroup,
 // TEXTIMAGE_ON, FILESTREAM_ON) apply to the parser's dialect, else 0.
@@ -555,12 +579,20 @@ func (p *Parser) tsqlSpecs() int {
 
 // tableSpecs returns the CREATE TABLE option specs for the parser's dialect.
 func (p *Parser) tableSpecs() []optionSpec {
-	return tableSpecsBySlot[specSlot(p.alterMask())][p.tsqlSpecs()]
+	s := p.optionSpecsFor()
+	if p.tsqlSpecs() == 1 {
+		return s.tsqlTable
+	}
+	return s.table
 }
 
 // indexSpecs returns the CREATE INDEX option specs for the parser's dialect.
 func (p *Parser) indexSpecs() []optionSpec {
-	return indexSpecsBySlot[specSlot(p.alterMask())][p.tsqlSpecs()]
+	s := p.optionSpecsFor()
+	if p.tsqlSpecs() == 1 {
+		return s.tsqlIndex
+	}
+	return s.index
 }
 
 // matchOptionSpec returns the spec whose words start at the current token.
@@ -751,18 +783,23 @@ func (p *Parser) parseOptionSpec(spec *optionSpec) (ast.TableOption, error) {
 	return opt, p.parseOptionValue(&opt)
 }
 
-// clauseWords are the words that may follow COMPRESS FOR and ROW | COLUMN
+// isClauseWordValue reports whether w may follow COMPRESS FOR and ROW | COLUMN
 // STORE COMPRESS: COMPRESS FOR OLTP, COMPRESS FOR QUERY HIGH, COMPRESS FOR
 // ALL OPERATIONS, ROW STORE COMPRESS ADVANCED.
-var clauseWords = map[string]bool{
-	"BASIC": true, "ADVANCED": true, "OLTP": true, "QUERY": true, "ARCHIVE": true,
-	"LOW": true, "HIGH": true, "ALL": true, "DIRECT_LOAD": true, "OPERATIONS": true,
+func isClauseWordValue(w string) bool {
+	switch w {
+	case "BASIC", "ADVANCED", "OLTP", "QUERY", "ARCHIVE", "LOW", "HIGH", "ALL", "DIRECT_LOAD",
+		"OPERATIONS":
+		return true
+	}
+	return false
 }
 
-// isClauseWord reports whether the token n ahead is one of clauseWords.
-func (p *Parser) isClauseWord(n int) bool { return clauseWords[p.wordAt(n)] }
+// isClauseWord reports whether the token n ahead is a clause word (see
+// isClauseWordValue).
+func (p *Parser) isClauseWord(n int) bool { return isClauseWordValue(p.wordAt(n)) }
 
-// captureClauseWords consumes the clauseWords at the current token and
+// captureClauseWords consumes the clause words at the current token and
 // returns them separated by single spaces.
 func (p *Parser) captureClauseWords() string {
 	var words []string
@@ -1501,7 +1538,7 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 			}
 		case p.IsBigQuery() && p.isType(models.TokenTypePartition) && p.wordAt(1) == "BY" &&
 			stmt.PartitionExpr == nil && stmt.PartitionBy == nil && len(stmt.Options) == 0 &&
-			!partitionMethodWords[p.wordAt(2)]:
+			!isPartitionMethodWord(p.wordAt(2)):
 			// BigQuery: PARTITION BY expression (a column, DATE(ts),
 			// TIMESTAMP_TRUNC(ts, DAY), RANGE_BUCKET(...), _PARTITIONDATE).
 			// The MySQL / Oracle methods (RANGE (...), HASH (...)) are still
@@ -1606,10 +1643,14 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 	}
 }
 
-// partitionMethodWords start the partitioning methods of
-// parsePartitionByMethod.
-var partitionMethodWords = map[string]bool{
-	"RANGE": true, "LIST": true, "HASH": true, "KEY": true, "LINEAR": true, "SYSTEM_TIME": true,
+// isPartitionMethodWord reports whether w starts one of the partitioning
+// methods of parsePartitionByMethod.
+func isPartitionMethodWord(w string) bool {
+	switch w {
+	case "RANGE", "LIST", "HASH", "KEY", "LINEAR", "SYSTEM_TIME":
+		return true
+	}
+	return false
 }
 
 // bigQueryOptionSpecs is the BigQuery OPTIONS (name = value, ...) clause of

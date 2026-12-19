@@ -22,7 +22,9 @@ package parser
 
 import (
 	"math"
+	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -61,14 +63,151 @@ func (p *Parser) utilityWordMax(i, limit int) string {
 		models.TokenTypeNumber, models.TokenTypePlaceholder:
 		return ""
 	}
+	lower := false
 	for j := 0; j < len(v); j++ {
 		c := v[j]
 		if c != '_' && (c|0x20 < 'a' || c|0x20 > 'z') {
 			return ""
 		}
+		lower = lower || c >= 'a'
 	}
-	return strings.ToUpper(v)
+	if !lower {
+		return v // already upper case, as strings.ToUpper would return it
+	}
+	if !p.IsSQLServer() {
+		return upperASCIIWord(v)
+	}
+	// The memo lives in tsqlNestState, allocated here on the first
+	// lower-case word of a SQL Server parse even when it has no blocks; it
+	// stays on the pooled parser like the rest of that state.
+	if p.tsqlNest == nil {
+		p.tsqlNest = &tsqlNestState{}
+	}
+	// A token view shortens p.tokens to a prefix of tokenBuf, which then
+	// holds the whole parse.
+	return p.tsqlNest.upperWord(i, max(len(p.tokens), len(p.tokenBuf)), v)
 }
+
+// maxUpperWordLen bounds the words upperASCIIWord upper-cases on the stack:
+// the largest utilityWordMax limit.
+const maxUpperWordLen = maxReplicationWordLen
+
+// upperWord is upperASCIIWord(v) for the value v of token i of a SQL Server
+// parse of about the given number of tokens. SQL Server statements end
+// implicitly, so the statement and block scanners classify each token
+// several times; the result is kept per token index for the whole parse, so
+// each of the first maxTSQLWords tokens is upper-cased once.
+func (n *tsqlNestState) upperWord(i, tokens int, v string) string {
+	if i >= len(n.words) {
+		if i >= maxTSQLWords {
+			return upperASCIIWord(v)
+		}
+		n.growWords(i+1, tokens)
+	}
+	// The entry is checked against the value, so a token view that
+	// replaced the token, or a previous parse, cannot leave a stale word.
+	if w := n.words[i]; upperOf(w, v) {
+		return w
+	}
+	w := upperASCIIWord(v)
+	n.words[i] = w
+	return w
+}
+
+// upperOf reports whether upper is the ASCII upper-case form of v.
+func upperOf(upper, v string) bool {
+	if len(upper) != len(v) || upper == "" {
+		return false
+	}
+	for j := 0; j < len(v); j++ {
+		c := v[j]
+		if 'a' <= c && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if upper[j] != c {
+			return false
+		}
+	}
+	return true
+}
+
+// upperASCIIWord is strings.ToUpper for a word of ASCII letters and '_'. The
+// word is upper-cased into a stack buffer and looked up in
+// utilityWordIntern, which does not allocate; only words that are not
+// keywords allocate their upper-case copy.
+func upperASCIIWord(v string) string {
+	var buf [maxUpperWordLen]byte
+	if len(v) > len(buf) {
+		return strings.ToUpper(v)
+	}
+	b := buf[:len(v)]
+	for j := 0; j < len(v); j++ {
+		c := v[j]
+		if 'a' <= c && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		b[j] = c
+	}
+	if w, ok := utilityWordIntern()[string(b)]; ok {
+		return w
+	}
+	return string(b)
+}
+
+// utilityWordIntern returns a map from the upper-case keywords utilityWord
+// results are compared with to themselves, so a lower-case keyword is
+// upper-cased without allocating. It holds the keyword tables of package
+// keywords, the statement-start tables of this package and the procedural
+// block words; any other word is upper-cased by allocating, as
+// strings.ToUpper does. The map is built on first use, so programs that
+// never upper-case a lower-case utility word do not pay for it.
+var utilityWordIntern = sync.OnceValue(func() map[string]string {
+	m := make(map[string]string, 1024)
+	add := func(w string) {
+		if w == "" || len(w) > maxUpperWordLen {
+			return
+		}
+		for j := 0; j < len(w); j++ {
+			if c := w[j]; c != '_' && (c < 'A' || c > 'Z') {
+				return // never a utilityWord result
+			}
+		}
+		m[w] = w
+	}
+	addKeywords := func(kws []keywords.Keyword) {
+		for _, kw := range kws {
+			add(kw.Word)
+		}
+	}
+	addKeywords(keywords.RESERVED_FOR_TABLE_ALIAS)
+	addKeywords(keywords.ADDITIONAL_KEYWORDS)
+	for _, d := range keywords.AllDialects() {
+		addKeywords(keywords.DialectKeywords(d))
+	}
+	for _, table := range []map[string]bool{tsqlStatementWords, implicitStartWords} {
+		for w := range table {
+			add(w)
+		}
+	}
+	// The implicit-end leaders are implicitStartWords and
+	// tsqlCursorFlowWords (see isImplicitEndLeader).
+	for _, table := range [][]string{tsqlCursorFlowWords[:], standaloneUtility[:]} {
+		for _, w := range table {
+			add(w)
+		}
+	}
+	for _, w := range []string{
+		"BEGIN", "END", "TRY", "CATCH", "TRAN", "TRANSACTION", "WORK", "ATOMIC",
+		"IF", "ELSE", "ELSEIF", "THEN", "CASE", "WHEN", "WHILE", "LOOP", "REPEAT",
+		"FOR", "DO", "NOT", "NULL", "AND", "OR", "IS", "IN", "AS", "ON", "TO",
+		"FROM", "INTO", "WHERE", "VALUES", "TABLE", "VIEW", "PROCEDURE", "PROC",
+		"FUNCTION", "TRIGGER", "INDEX", "SCHEMA", "DATABASE", "CURSOR", "NEXT",
+		"COMMIT", "ROLLBACK", "SAVE", "SAVEPOINT", "RELEASE", "START", "GO",
+	} {
+		add(w)
+	}
+	return m
+})
 
 // isQuotedSpan reports whether a token's source span is wider than its value
 // on a single line, which is how a delimited identifier (`x`, [x]) whose
@@ -116,7 +255,7 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 	if word == "" {
 		return nil, false, nil
 	}
-	if m, gated := utilityDialects[word]; gated && m&p.alterMask() == 0 {
+	if m, gated := utilityDialects(word); gated && m&p.alterMask() == 0 {
 		return nil, false, nil // not a statement of this dialect
 	}
 	next := p.utilityWord(p.currentPos + 1)
@@ -268,7 +407,7 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 	case "REASSIGN", "SECURITY", "IMPORT", "CACHE", "CHANGE", "ENABLE", "DISABLE", "EXPORT":
 		// A bare MOVE, SECURITY, CHANGE, ... is a name, not a statement:
 		// the second word of the statement is required.
-		if !utilitySecondWords[word][next] {
+		if !isUtilitySecondWord(word, next) {
 			return nil, false, nil
 		}
 		return p.parseVerbatimArgs(word)
@@ -356,80 +495,120 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 	return nil, false, nil
 }
 
-// utilitySecondWords lists, for the utility statements that start with a
-// word that is also an ordinary name (CHANGE, MOVE, SECURITY), the words
-// that must follow it.
-var utilitySecondWords = map[string]map[string]bool{
-	"REASSIGN": {"OWNED": true}, "SECURITY": {"LABEL": true},
-	"IMPORT": {"FOREIGN": true}, "CACHE": {"INDEX": true},
-	"CHANGE":  {"MASTER": true, "REPLICATION": true},
-	"ENABLE":  {"TRIGGER": true},
-	"DISABLE": {"TRIGGER": true},
-	"EXPORT":  {"DATA": true},
+// isUtilitySecondWord reports whether next may follow word in one of the
+// utility statements that start with a word that is also an ordinary name
+// (CHANGE, MOVE, SECURITY): those require their second word.
+func isUtilitySecondWord(word, next string) bool {
+	switch word {
+	case "REASSIGN":
+		return next == "OWNED"
+	case "SECURITY":
+		return next == "LABEL"
+	case "IMPORT":
+		return next == "FOREIGN"
+	case "CACHE":
+		return next == "INDEX"
+	case "CHANGE":
+		return next == "MASTER" || next == "REPLICATION"
+	case "ENABLE", "DISABLE":
+		return next == "TRIGGER"
+	case "EXPORT":
+		return next == "DATA"
+	}
+	return false
 }
 
-// utilityDialects lists, for the utility statements that only some
-// dialects have, the dialects that accept them; a parser without a dialect
-// accepts all of them. Elsewhere the word is not a statement, so the input
+// utilityDialects returns, for the utility statements that only some
+// dialects have, the dialects that accept them (gated is false for any other
+// word); a parser without a dialect accepts all of them. Elsewhere the word is not a statement, so the input
 // is reported as "expected statement" instead of being kept verbatim
 // (VACUUM in Oracle, LISTEN in MySQL, DO $$ ... $$ outside PostgreSQL).
 // The transaction statements (see transactionEnd) and the T-SQL statements
 // (gated in parseUtilityStatement) are not listed.
-var utilityDialects = map[string]alterDialects{
-	"GRANT":  dialectAll &^ dialectSQLite,
-	"REVOKE": dialectAll &^ dialectSQLite,
-	"VACUUM": txnPostgres | dialectSQLite,
-	"LOCK":   txnPostgres | dialectMySQLFamily | dialectOracle,
-	"UNLOCK": dialectMySQLFamily,
-	"KILL":   dialectMySQLFamily | dialectClickHouse | dialectSQLServer,
-	"FLUSH":  dialectMySQLFamily, "REPAIR": dialectMySQLFamily,
-	"CHECKSUM": dialectMySQLFamily, "HANDLER": dialectMySQLFamily,
-	"XA": dialectMySQLFamily, "INSTALL": dialectMySQLFamily,
-	"UNINSTALL": dialectMySQLFamily,
-	"OPTIMIZE":  dialectMySQLFamily | dialectClickHouse,
-	"CHECK":     dialectMySQLFamily | dialectClickHouse,
-	"LISTEN":    dialectPostgres, "NOTIFY": dialectPostgres,
-	"UNLISTEN": dialectPostgres, "DISCARD": dialectPostgres,
-	"CLUSTER": dialectPostgres,
-	"PREPARE": txnPostgres | dialectMySQLFamily,
-	"EXECUTE": txnPostgres | dialectMySQLFamily | dialectSnowflake | dialectOracle |
-		dialectBigQuery | dialectSQLServer,
-	"DEALLOCATE": txnPostgres | dialectMySQLFamily | dialectSQLServer,
-	"DO":         dialectPostgres | dialectMySQLFamily,
-	"DECLARE": txnPostgres | dialectSQLServer | dialectOracle | dialectSnowflake |
-		dialectBigQuery | dialectMariaDB,
-	"LOAD": dialectMySQLFamily | dialectPostgres | // PostgreSQL: LOAD 'library'
-		dialectBigQuery, // BigQuery: LOAD DATA {INTO | OVERWRITE} t FROM FILES (...)
-	"RENAME":     dialectMySQLFamily | dialectClickHouse | dialectOracle,
-	"REINDEX":    dialectPostgres | dialectSQLite,
-	"CHECKPOINT": dialectPostgres | dialectSQLServer,
-	"RESET":      txnPostgres | dialectMySQLFamily,
-	"BACKUP":     dialectSQLServer | dialectClickHouse | dialectMariaDB,
-	"FLASHBACK":  dialectOracle,
-	"PURGE":      dialectOracle | dialectMySQLFamily,
-	"UNDROP":     dialectSnowflake | dialectClickHouse,
-	"EXCHANGE":   dialectClickHouse, "SYSTEM": dialectClickHouse,
-	"ATTACH": dialectSQLite | dialectClickHouse, "DETACH": dialectSQLite | dialectClickHouse,
-	"COPY":    txnPostgres | dialectSnowflake,
-	"TABLE":   txnPostgres | dialectMySQLFamily,
-	"COMMENT": txnPostgres | dialectOracle | dialectSnowflake,
-	"CALL": txnPostgres | dialectMySQLFamily | dialectOracle | dialectSnowflake |
-		dialectBigQuery,
-	"USE":     dialectMySQLFamily | dialectSnowflake | dialectClickHouse | dialectSQLServer,
-	"ANALYZE": txnPostgres | dialectMySQLFamily | dialectOracle | dialectSQLite,
-	"SET":     dialectAll &^ dialectSQLite,
+func utilityDialects(word string) (m alterDialects, gated bool) {
+	switch word {
+	case "GRANT", "REVOKE", "SET":
+		return dialectAll &^ dialectSQLite, true
+	case "VACUUM":
+		return txnPostgres | dialectSQLite, true
+	case "LOCK":
+		return txnPostgres | dialectMySQLFamily | dialectOracle, true
+	case "UNLOCK", "FLUSH", "REPAIR", "CHECKSUM", "HANDLER", "XA", "INSTALL", "UNINSTALL":
+		return dialectMySQLFamily, true
+	case "KILL":
+		return dialectMySQLFamily | dialectClickHouse | dialectSQLServer, true
+	case "OPTIMIZE", "CHECK":
+		return dialectMySQLFamily | dialectClickHouse, true
+	case "LISTEN", "NOTIFY", "UNLISTEN", "DISCARD", "CLUSTER":
+		return dialectPostgres, true
+	case "PREPARE", "RESET":
+		return txnPostgres | dialectMySQLFamily, true
+	case "EXECUTE":
+		return txnPostgres | dialectMySQLFamily | dialectSnowflake | dialectOracle |
+			dialectBigQuery | dialectSQLServer, true
+	case "DEALLOCATE":
+		return txnPostgres | dialectMySQLFamily | dialectSQLServer, true
+	case "DO":
+		return dialectPostgres | dialectMySQLFamily, true
+	case "DECLARE":
+		return txnPostgres | dialectSQLServer | dialectOracle | dialectSnowflake |
+			dialectBigQuery | dialectMariaDB, true
+	case "LOAD":
+		return dialectMySQLFamily | dialectPostgres | // PostgreSQL: LOAD 'library'
+			dialectBigQuery, true // BigQuery: LOAD DATA {INTO | OVERWRITE} t FROM FILES (...)
+	case "RENAME":
+		return dialectMySQLFamily | dialectClickHouse | dialectOracle, true
+	case "REINDEX":
+		return dialectPostgres | dialectSQLite, true
+	case "CHECKPOINT":
+		return dialectPostgres | dialectSQLServer, true
+	case "BACKUP":
+		return dialectSQLServer | dialectClickHouse | dialectMariaDB, true
+	case "FLASHBACK", "AUDIT", "NOAUDIT":
+		return dialectOracle, true
+	case "PURGE":
+		return dialectOracle | dialectMySQLFamily, true
+	case "UNDROP":
+		return dialectSnowflake | dialectClickHouse, true
+	case "EXCHANGE", "SYSTEM":
+		return dialectClickHouse, true
+	case "ATTACH", "DETACH":
+		return dialectSQLite | dialectClickHouse, true
+	case "COPY":
+		return txnPostgres | dialectSnowflake, true
+	case "TABLE":
+		return txnPostgres | dialectMySQLFamily, true
+	case "COMMENT":
+		return txnPostgres | dialectOracle | dialectSnowflake, true
+	case "CALL":
+		return txnPostgres | dialectMySQLFamily | dialectOracle | dialectSnowflake |
+			dialectBigQuery, true
+	case "USE":
+		return dialectMySQLFamily | dialectSnowflake | dialectClickHouse | dialectSQLServer, true
+	case "ANALYZE":
+		return txnPostgres | dialectMySQLFamily | dialectOracle | dialectSQLite, true
 
 	// Cursor, replication, backup and administration statements.
-	"MOVE": txnPostgres, "REASSIGN": txnPostgres, "SECURITY": dialectPostgres,
-	"IMPORT": dialectPostgres, "CACHE": dialectMySQLFamily,
-	"CHANGE": dialectMySQLFamily, "STOP": dialectMySQLFamily,
-	"BINLOG":   dialectMySQLFamily,
-	"SHUTDOWN": dialectMySQLFamily | dialectSQLServer,
-	"ENABLE":   dialectSQLServer, "DISABLE": dialectSQLServer, "RECONFIGURE": dialectSQLServer,
-	"RESTORE": dialectSQLServer | dialectClickHouse,
-	"AUDIT":   dialectOracle, "NOAUDIT": dialectOracle,
-	"UNLOAD": dialectRedshift, "EXPORT": dialectBigQuery, "ASSERT": dialectBigQuery,
-	"UNSET": dialectSnowflake,
+	case "MOVE", "REASSIGN":
+		return txnPostgres, true
+	case "SECURITY", "IMPORT":
+		return dialectPostgres, true
+	case "CACHE", "CHANGE", "STOP", "BINLOG":
+		return dialectMySQLFamily, true
+	case "SHUTDOWN":
+		return dialectMySQLFamily | dialectSQLServer, true
+	case "ENABLE", "DISABLE", "RECONFIGURE":
+		return dialectSQLServer, true
+	case "RESTORE":
+		return dialectSQLServer | dialectClickHouse, true
+	case "UNLOAD":
+		return dialectRedshift, true
+	case "EXPORT", "ASSERT":
+		return dialectBigQuery, true
+	case "UNSET":
+		return dialectSnowflake, true
+	}
+	return 0, false
 }
 
 // parseReplicationControl parses START | STOP {REPLICA | SLAVE | GROUP_REPLICATION}
@@ -492,7 +671,7 @@ func (p *Parser) beginIsBlock(next string) bool {
 		// statement opens a block (BEGIN ... [EXCEPTION WHEN ERROR THEN
 		// ...] END). Any other word (BEGIN IMMEDIATE) is left to the
 		// transaction statement, which rejects it.
-		return bigQueryScriptWords[next] || next == "" && p.peekToken().Token.Type == models.TokenTypeLParen
+		return isBigQueryScriptWord(next) || next == "" && p.peekToken().Token.Type == models.TokenTypeLParen
 	}
 	return false
 }
@@ -578,22 +757,24 @@ func (p *Parser) whileHasDo(i, end int) bool {
 	return false
 }
 
-// bigQueryScriptWords are the words a statement inside a BigQuery script
-// block may start with, and the words that continue a compound statement at
-// a statement start (ELSEIF, END, UNTIL, EXCEPTION, WHEN).
-var bigQueryScriptWords = map[string]bool{
-	"SELECT": true, "WITH": true, "INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true,
-	"CREATE": true, "DROP": true, "ALTER": true, "TRUNCATE": true, "GRANT": true, "REVOKE": true,
-	"EXPORT": true, "LOAD": true, "ASSERT": true, "DECLARE": true, "SET": true, "BEGIN": true,
-	"COMMIT": true, "ROLLBACK": true, "CALL": true, "EXECUTE": true, "IF": true, "ELSEIF": true,
-	"ELSE": true, "END": true, "CASE": true, "WHEN": true, "LOOP": true, "WHILE": true,
-	"REPEAT": true, "UNTIL": true, "FOR": true, "BREAK": true, "LEAVE": true, "CONTINUE": true,
-	"ITERATE": true, "RETURN": true, "RAISE": true, "EXCEPTION": true,
+// isBigQueryScriptWord reports whether w is a word a statement inside a
+// BigQuery script block may start with, or a word that continues a compound
+// statement at a statement start (ELSEIF, END, UNTIL, EXCEPTION, WHEN).
+func isBigQueryScriptWord(w string) bool {
+	switch w {
+	case "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "DROP", "ALTER",
+		"TRUNCATE", "GRANT", "REVOKE", "EXPORT", "LOAD", "ASSERT", "DECLARE", "SET", "BEGIN",
+		"COMMIT", "ROLLBACK", "CALL", "EXECUTE", "IF", "ELSEIF", "ELSE", "END", "CASE", "WHEN",
+		"LOOP", "WHILE", "REPEAT", "UNTIL", "FOR", "BREAK", "LEAVE", "CONTINUE", "ITERATE",
+		"RETURN", "RAISE", "EXCEPTION":
+		return true
+	}
+	return false
 }
 
 // bigQueryScriptBadToken returns the index of the first token in [start,
 // end) that cannot appear in a GoogleSQL script, or -1: a statement that
-// starts with a word other than bigQueryScriptWords (NULL;, BEGIN TRY,
+// starts with a word isBigQueryScriptWord rejects (NULL;, BEGIN TRY,
 // BEGIN NOT ATOMIC), a PL/SQL := assignment or :name bind variable, or a
 // FOR loop that is not FOR name IN (query). The text of a block is kept as
 // written, so this check is what rejects the procedural code of the other
@@ -633,7 +814,7 @@ func (p *Parser) bigQueryScriptBadToken(start, end int) int {
 				i++
 				atStart = true
 				continue
-			case !bigQueryScriptWords[w]:
+			case !isBigQueryScriptWord(w):
 				return i
 			case w == "FOR":
 				// FOR name IN (query) DO
@@ -773,21 +954,21 @@ func (p *Parser) mariaDBBeginBlockClosed() error {
 	return nil
 }
 
-// mariaDBBlockStatementWords are the words that start a statement inside a
+// isMariaDBBlockStatementWord reports whether w starts a statement inside a
 // MariaDB block (default-mode compound statements and sql_mode=ORACLE
 // blocks).
-var mariaDBBlockStatementWords = map[string]bool{
-	"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "REPLACE": true,
-	"MERGE": true, "WITH": true, "VALUES": true, "TABLE": true, "CALL": true, "DO": true,
-	"SET": true, "NULL": true, "IF": true, "CASE": true, "LOOP": true, "WHILE": true,
-	"REPEAT": true, "FOR": true, "BEGIN": true, "DECLARE": true, "RETURN": true,
-	"LEAVE": true, "ITERATE": true, "EXIT": true, "CONTINUE": true, "GOTO": true,
-	"OPEN": true, "FETCH": true, "CLOSE": true, "SIGNAL": true, "RESIGNAL": true,
-	"RAISE": true, "EXECUTE": true, "PREPARE": true, "DEALLOCATE": true,
-	"COMMIT": true, "ROLLBACK": true, "SAVEPOINT": true, "RELEASE": true, "START": true,
-	"CREATE": true, "ALTER": true, "DROP": true, "TRUNCATE": true, "RENAME": true,
-	"GRANT": true, "REVOKE": true, "LOCK": true, "UNLOCK": true, "SHOW": true,
-	"ANALYZE": true, "OPTIMIZE": true, "LOAD": true, "FLUSH": true, "KILL": true,
+func isMariaDBBlockStatementWord(w string) bool {
+	switch w {
+	case "SELECT", "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE", "WITH", "VALUES", "TABLE",
+		"CALL", "DO", "SET", "NULL", "IF", "CASE", "LOOP", "WHILE", "REPEAT", "FOR", "BEGIN",
+		"DECLARE", "RETURN", "LEAVE", "ITERATE", "EXIT", "CONTINUE", "GOTO", "OPEN", "FETCH",
+		"CLOSE", "SIGNAL", "RESIGNAL", "RAISE", "EXECUTE", "PREPARE", "DEALLOCATE", "COMMIT",
+		"ROLLBACK", "SAVEPOINT", "RELEASE", "START", "CREATE", "ALTER", "DROP", "TRUNCATE",
+		"RENAME", "GRANT", "REVOKE", "LOCK", "UNLOCK", "SHOW", "ANALYZE", "OPTIMIZE", "LOAD",
+		"FLUSH", "KILL":
+		return true
+	}
+	return false
 }
 
 // mariaDBBlockBodyStart reports whether the tokens from i start the body of
@@ -800,7 +981,7 @@ func (p *Parser) mariaDBBlockBodyStart(i int) bool {
 	if w == "NOT" {
 		return p.utilityWord(i+1) == "ATOMIC"
 	}
-	if mariaDBBlockStatementWords[w] {
+	if isMariaDBBlockStatementWord(w) {
 		return true
 	}
 	if i+2 < len(p.tokens) && p.tokens[i].Token.Type == models.TokenTypeShiftLeft &&
@@ -836,30 +1017,33 @@ func (p *Parser) parseMariaDBBlock(kind string) (ast.Statement, bool, error) {
 	return stmt, ok, nil
 }
 
-// mariaDBBodyWords are the words that start a statement inside a MariaDB
+// isMariaDBBodyWord reports whether w starts a statement inside a MariaDB
 // block or compound statement in both sql_modes (live MariaDB 11.8). HELP,
 // USE, CHECK and HANDLER are not allowed in a stored program (error 1314),
 // and MariaDB has no TABLE statement. LEAVE, ITERATE, RETURN and the
 // sql_mode=ORACLE statements are checked in mariaDBBodyBadToken.
-var mariaDBBodyWords = map[string]bool{
-	"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "REPLACE": true,
-	"WITH": true, "VALUES": true, "CALL": true, "DO": true, "SET": true,
-	"IF": true, "CASE": true, "LOOP": true, "WHILE": true, "REPEAT": true, "FOR": true,
-	"BEGIN": true, "DECLARE": true, "OPEN": true, "FETCH": true, "CLOSE": true,
-	"SIGNAL": true, "RESIGNAL": true, "GET": true, "EXECUTE": true, "PREPARE": true,
-	"DEALLOCATE": true, "COMMIT": true, "ROLLBACK": true, "SAVEPOINT": true,
-	"RELEASE": true, "START": true, "STOP": true, "XA": true, "CREATE": true,
-	"ALTER": true, "DROP": true, "TRUNCATE": true, "RENAME": true, "GRANT": true,
-	"REVOKE": true, "LOCK": true, "UNLOCK": true, "SHOW": true, "EXPLAIN": true,
-	"DESC": true, "DESCRIBE": true, "ANALYZE": true, "OPTIMIZE": true, "REPAIR": true,
-	"CHECKSUM": true, "LOAD": true, "FLUSH": true, "KILL": true, "RESET": true,
-	"PURGE": true, "CHANGE": true, "INSTALL": true, "UNINSTALL": true, "BINLOG": true,
-	"CACHE": true, "SHUTDOWN": true, "BACKUP": true,
+func isMariaDBBodyWord(w string) bool {
+	switch w {
+	case "SELECT", "INSERT", "UPDATE", "DELETE", "REPLACE", "WITH", "VALUES", "CALL", "DO", "SET",
+		"IF", "CASE", "LOOP", "WHILE", "REPEAT", "FOR", "BEGIN", "DECLARE", "OPEN", "FETCH",
+		"CLOSE", "SIGNAL", "RESIGNAL", "GET", "EXECUTE", "PREPARE", "DEALLOCATE", "COMMIT",
+		"ROLLBACK", "SAVEPOINT", "RELEASE", "START", "STOP", "XA", "CREATE", "ALTER", "DROP",
+		"TRUNCATE", "RENAME", "GRANT", "REVOKE", "LOCK", "UNLOCK", "SHOW", "EXPLAIN", "DESC",
+		"DESCRIBE", "ANALYZE", "OPTIMIZE", "REPAIR", "CHECKSUM", "LOAD", "FLUSH", "KILL", "RESET",
+		"PURGE", "CHANGE", "INSTALL", "UNINSTALL", "BINLOG", "CACHE", "SHUTDOWN", "BACKUP":
+		return true
+	}
+	return false
 }
 
-// mariaDBOracleBodyWords are the statement words only sql_mode=ORACLE has.
-var mariaDBOracleBodyWords = map[string]bool{
-	"NULL": true, "EXIT": true, "CONTINUE": true, "RAISE": true,
+// isMariaDBOracleBodyWord reports whether w is a statement word only
+// sql_mode=ORACLE has.
+func isMariaDBOracleBodyWord(w string) bool {
+	switch w {
+	case "NULL", "EXIT", "CONTINUE", "RAISE":
+		return true
+	}
+	return false
 }
 
 // mariaDBBlockBadToken returns the index of the first token in [start, end)
@@ -1040,7 +1224,7 @@ func (p *Parser) mariaDBBodyBadToken(start, end int, oracle bool) int {
 			}
 			continue
 		}
-		if mariaDBBodyWords[w] || oracle && mariaDBOracleBodyWords[w] {
+		if isMariaDBBodyWord(w) || oracle && isMariaDBOracleBodyWord(w) {
 			continue
 		}
 		if oracle && p.isNamePartAt(i) && !strings.HasPrefix(tok.Token.Value, "@") && i+1 < len(p.tokens) {
@@ -1260,17 +1444,18 @@ func (p *Parser) seek(i int) {
 
 // standaloneUtility lists the utility keywords that form a complete
 // statement on their own (VACUUM, CHECKPOINT, T-SQL THROW in a CATCH block).
-var standaloneUtility = map[string]bool{
-	"VACUUM": true, "ANALYZE": true, "REINDEX": true, "CLUSTER": true,
-	"CHECKPOINT": true, "THROW": true, "RETURN": true, "REVERT": true,
-	"BREAK": true, "CONTINUE": true, "SHUTDOWN": true, "RECONFIGURE": true,
+// It is an array rather than a map so that it adds no heap the garbage
+// collector must mark, and a list because utilityWordIntern holds it.
+var standaloneUtility = [...]string{
+	"VACUUM", "ANALYZE", "REINDEX", "CLUSTER", "CHECKPOINT", "THROW", "RETURN", "REVERT",
+	"BREAK", "CONTINUE", "SHUTDOWN", "RECONFIGURE",
 }
 
 // parseVerbatimArgs is parseVerbatimStatement for a keyword that needs
 // arguments unless it is listed in standaloneUtility: GRANT alone is an
 // error, not a statement.
 func (p *Parser) parseVerbatimArgs(kind string) (ast.Statement, bool, error) {
-	if !standaloneUtility[kind] {
+	if !slices.Contains(standaloneUtility[:], kind) {
 		switch p.peekToken().Token.Type {
 		case models.TokenTypeSemicolon, models.TokenTypeEOF:
 			p.advance()
@@ -1547,8 +1732,15 @@ func tokensAdjacent(a, b *models.TokenWithSpan) bool {
 // token is written in source form (quotes and escapes restored for the
 // current dialect) and tokens that were separated in the source are
 // separated by one space.
+//
+// Inside an outermost T-SQL block the text is a substring of the block's
+// rendering (see tsqlNestState), which renders every token the same way.
 func (p *Parser) renderTokenRange(start, end int) string {
+	if text, ok := p.tsqlViewText(start, end); ok {
+		return text
+	}
 	var sb strings.Builder
+	sb.Grow(p.tokenSourceLenHint(start, end))
 	for i := start; i < end && i < len(p.tokens); i++ {
 		tok := &p.tokens[i]
 		if tok.Token.Type == models.TokenTypeEOF {
@@ -1560,6 +1752,19 @@ func (p *Parser) renderTokenRange(start, end int) string {
 		p.writeTokenSource(&sb, tok)
 	}
 	return sb.String()
+}
+
+// tokenSourceLenHint returns an upper bound of the length
+// renderTokenRange(start, end) has when no token needs its quotes or
+// escapes restored: the token values plus one byte per token for the
+// separating spaces. It sizes the builders that render token ranges, so
+// that they usually allocate once.
+func (p *Parser) tokenSourceLenHint(start, end int) int {
+	n := 0
+	for i := start; i < end && i < len(p.tokens); i++ {
+		n += len(p.tokens[i].Token.Value) + 1
+	}
+	return n
 }
 
 // needsSpaceBefore decides whether to separate b from the preceding token a.

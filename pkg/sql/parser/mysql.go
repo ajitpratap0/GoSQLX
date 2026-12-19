@@ -201,50 +201,56 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 	return desc, nil
 }
 
-// describeObjectKinds are the words that name the kind of object a
-// DESCRIBE statement describes, as DESCRIBE kind name. Multi-word kinds are
-// listed by their first word and the words that may follow it.
-var describeObjectKinds = map[string][]string{
-	"TABLE": nil, "VIEW": nil, "DATABASE": nil, "SCHEMA": nil, "STAGE": nil,
-	"STREAM": nil, "TASK": nil, "PIPE": nil, "FUNCTION": nil, "PROCEDURE": nil,
-	"WAREHOUSE": nil,
+// isDescribeObjectKind reports whether w names the kind of object a
+// DESCRIBE statement describes, as DESCRIBE kind name. The kind tables of
+// this file are switches rather than maps so that they add no heap the
+// garbage collector must mark.
+func isDescribeObjectKind(w string) bool {
+	switch w {
+	case "TABLE", "VIEW", "DATABASE", "SCHEMA", "STAGE", "STREAM", "TASK", "PIPE", "FUNCTION",
+		"PROCEDURE", "WAREHOUSE":
+		return true
+	}
+	return false
 }
 
-// describeSnowflakeKinds are further object kinds of Snowflake DESCRIBE (and
-// the first words of two-word ones), accepted in Snowflake and without a
-// dialect. MySQL, MariaDB and the others describe tables, so there
-// DESC user is a table name.
-var describeSnowflakeKinds = map[string][]string{
-	"USER": nil, "ROLE": nil, "SHARE": nil, "SEQUENCE": nil, "ALERT": nil,
-	"SECRET": nil, "STREAMLIT": nil, "NOTEBOOK": nil, "SERVICE": nil, "TAG": nil,
-	"CONNECTION": nil, "DATASET": nil, "INTEGRATION": nil, "ACCOUNT": nil,
-	"FILE":         {"FORMAT"},
-	"STORAGE":      {"INTEGRATION"},
-	"API":          {"INTEGRATION"},
-	"NOTIFICATION": {"INTEGRATION"},
-	"SECURITY":     {"INTEGRATION"},
-	"CATALOG":      {"INTEGRATION"},
-	"EXTERNAL":     {"TABLE", "VOLUME", "FUNCTION"},
-	"DYNAMIC":      {"TABLE"},
-	"EVENT":        {"TABLE"},
-	"HYBRID":       {"TABLE"},
-	"ICEBERG":      {"TABLE"},
-	"MATERIALIZED": {"VIEW"},
-	"SEMANTIC":     {"VIEW"},
-	"NETWORK":      {"POLICY", "RULE"},
-	"PASSWORD":     {"POLICY"},
-	"SESSION":      {"POLICY"},
-	"MASKING":      {"POLICY"},
-	"ROW":          {"ACCESS POLICY"},
-	"AGGREGATION":  {"POLICY"},
-	"PROJECTION":   {"POLICY"},
-	"COMPUTE":      {"POOL"},
-	"IMAGE":        {"REPOSITORY"},
-	"GIT":          {"REPOSITORY"},
-	"REPLICATION":  {"GROUP"},
-	"FAILOVER":     {"GROUP"},
-	"CORTEX":       {"SEARCH SERVICE"},
-	"RESULT":       nil,
+// describeSnowflakeKind reports whether w is a further object kind of
+// Snowflake DESCRIBE (or the first word of a two-word one), accepted in
+// Snowflake and without a dialect. MySQL, MariaDB and the others describe
+// tables, so there DESC user is a table name. For a two-word kind, follow
+// lists the words that may come next, separated by '|'; a follow-up may
+// itself be several words (ROW ACCESS POLICY).
+func describeSnowflakeKind(w string) (follow string, ok bool) {
+	switch w {
+	case "USER", "ROLE", "SHARE", "SEQUENCE", "ALERT", "SECRET", "STREAMLIT", "NOTEBOOK",
+		"SERVICE", "TAG", "CONNECTION", "DATASET", "INTEGRATION", "ACCOUNT", "RESULT":
+		return "", true
+	case "FILE":
+		return "FORMAT", true
+	case "STORAGE", "API", "NOTIFICATION", "SECURITY", "CATALOG":
+		return "INTEGRATION", true
+	case "EXTERNAL":
+		return "TABLE|VOLUME|FUNCTION", true
+	case "DYNAMIC", "EVENT", "HYBRID", "ICEBERG":
+		return "TABLE", true
+	case "MATERIALIZED", "SEMANTIC":
+		return "VIEW", true
+	case "NETWORK":
+		return "POLICY|RULE", true
+	case "PASSWORD", "SESSION", "MASKING", "AGGREGATION", "PROJECTION":
+		return "POLICY", true
+	case "ROW":
+		return "ACCESS POLICY", true
+	case "COMPUTE":
+		return "POOL", true
+	case "IMAGE", "GIT":
+		return "REPOSITORY", true
+	case "REPLICATION", "FAILOVER":
+		return "GROUP", true
+	case "CORTEX":
+		return "SEARCH SERVICE", true
+	}
+	return "", false
 }
 
 // describeObjectKind consumes the object-kind words before the name of a
@@ -257,19 +263,19 @@ func (p *Parser) describeObjectKind() string {
 		return ""
 	}
 	words := 1
-	if _, ok := describeObjectKinds[first]; !ok {
+	if !isDescribeObjectKind(first) {
 		if p.alterMask()&dialectSnowflake == 0 {
 			return ""
 		}
-		follow, ok := describeSnowflakeKinds[first]
+		follow, ok := describeSnowflakeKind(first)
 		if !ok {
 			return ""
 		}
 		// A two-word kind: the word after it must be one of the follow-up
 		// words; a bare first word is itself the kind (DESC USER u).
-		if len(follow) > 0 {
+		if follow != "" {
 			matched := false
-			for _, f := range follow {
+			for f := range strings.SplitSeq(follow, "|") {
 				if p.describeWordsAt(p.currentPos+1, f) {
 					words += 1 + strings.Count(f, " ")
 					matched = true

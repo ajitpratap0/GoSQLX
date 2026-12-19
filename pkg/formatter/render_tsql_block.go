@@ -4,8 +4,9 @@
 package formatter
 
 import (
-	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
@@ -26,12 +27,35 @@ import (
 // keeps on one line; only the whitespace between them differs. A layout that
 // would write other tokens is not used (see layoutOrCompact).
 func renderTSQLBlock(s ast.Statement, opts ast.FormatOptions) string {
-	compact := stmtSQL(s)
 	if !opts.NewlinePerClause {
+		return stmtSQL(s)
+	}
+	// One rendering gives both the compact form, which is SQL() itself,
+	// and the lines of the layout, which are pieces of it.
+	compact, lines, ok := ast.TSQLBlockLayout(s)
+	if !ok {
 		return compact
 	}
+	unit := byte(' ')
+	if opts.IndentStyle == ast.IndentTabs {
+		unit = '\t'
+	}
+	width := opts.IndentWidth
+	if width <= 0 {
+		width = 2
+	}
 	var sb strings.Builder
-	writeTSQLBlock(&sb, s, opts, 0)
+	sb.Grow(len(compact) + 16*len(lines))
+	for i, line := range lines {
+		if i > 0 {
+			sb.WriteByte('\n')
+			for range width * line.Depth {
+				sb.WriteByte(unit)
+			}
+		}
+		sb.WriteString(line.Text)
+		sb.WriteString(line.Term)
+	}
 	return layoutOrCompact(sb.String(), compact)
 }
 
@@ -41,79 +65,62 @@ func renderTSQLBlock(s ast.Statement, opts ast.FormatOptions) string {
 // not, or drop one: in SQL Server "ROLLBACK TRANSACTION THROW" without ';'
 // rolls back the transaction named THROW, and with it re-raises the error.
 func layoutOrCompact(layout, compact string) string {
-	if slices.Equal(strings.Fields(layout), strings.Fields(compact)) {
+	if fieldsEqual(layout, compact) {
 		return layout
 	}
 	return compact
 }
 
-// writeTSQLBlock writes block s at nesting depth (its BEGIN is already
-// indented by the caller).
-func writeTSQLBlock(sb *strings.Builder, s ast.Statement, opts ast.FormatOptions, depth int) {
-	switch b := s.(type) {
-	case *ast.BlockStatement:
-		sb.WriteString("BEGIN")
-		writeTSQLBlockBody(sb, b.Body, &b.Unterminated, opts, depth+1)
-		writeTSQLBlockLine(sb, opts, depth, "END")
-	case *ast.TryCatchStatement:
-		sb.WriteString("BEGIN TRY")
-		writeTSQLBlockBody(sb, b.Try, &b.TryUnterminated, opts, depth+1)
-		writeTSQLBlockLine(sb, opts, depth, "END TRY")
-		writeTSQLBlockLine(sb, opts, depth, "BEGIN CATCH")
-		writeTSQLBlockBody(sb, b.Catch, &b.CatchUnterminated, opts, depth+1)
-		writeTSQLBlockLine(sb, opts, depth, "END CATCH")
+// fieldsEqual reports whether a and b have the same fields, the runs of
+// non-space characters strings.Fields splits them into: it is
+// slices.Equal(strings.Fields(a), strings.Fields(b)) without allocating.
+func fieldsEqual(a, b string) bool {
+	i, j := 0, 0
+	for {
+		as, ae := nextField(a, i)
+		bs, be := nextField(b, j)
+		if as == ae || bs == be {
+			return as == ae && bs == be // both out of fields
+		}
+		if a[as:ae] != b[bs:be] {
+			return false
+		}
+		i, j = ae, be
 	}
 }
 
-// writeTSQLBlockBody writes the statements of a block body, one per line at
-// depth, each followed by the terminator SQL() writes after it. open marks
-// the statements the source did not end with ';': SQL() leaves their ';'
-// out, and so does the layout.
-func writeTSQLBlockBody(sb *strings.Builder, body []ast.Statement, open *ast.StatementMarks, opts ast.FormatOptions, depth int) {
-	for i, stmt := range body {
-		isOpen := open.Has(i)
-		if isTSQLBlock(stmt) {
-			writeTSQLBlockLine(sb, opts, depth, "")
-			writeTSQLBlock(sb, stmt, opts, depth)
-			if !isOpen {
-				sb.WriteByte(';')
-			}
-			continue
+// nextField returns the bounds of the first field of s at or after i, with
+// strings.Fields' definition of space: the ASCII white space characters and,
+// beyond ASCII, unicode.IsSpace on the decoded rune (an invalid byte is a
+// one-byte non-space rune). start == end when there is no field left.
+func nextField(s string, i int) (start, end int) {
+	for i < len(s) {
+		w, space := spaceAt(s, i)
+		if !space {
+			break
 		}
-		text, term := ast.TSQLNested(stmt)
-		if text == "" {
-			continue
-		}
-		writeTSQLBlockLine(sb, opts, depth, text)
-		if !isOpen {
-			sb.WriteString(term)
-		}
+		i += w
 	}
+	start = i
+	for i < len(s) {
+		w, space := spaceAt(s, i)
+		if space {
+			break
+		}
+		i += w
+	}
+	return start, i
 }
 
-// writeTSQLBlockLine starts a new line indented to depth and writes text.
-func writeTSQLBlockLine(sb *strings.Builder, opts ast.FormatOptions, depth int, text string) {
-	sb.WriteByte('\n')
-	unit := " "
-	if opts.IndentStyle == ast.IndentTabs {
-		unit = "\t"
+// spaceAt returns the width of the character at s[i] and whether it is a
+// space for strings.Fields.
+func spaceAt(s string, i int) (width int, space bool) {
+	if c := s[i]; c < utf8.RuneSelf {
+		return 1, asciiSpace[c]
 	}
-	width := opts.IndentWidth
-	if width <= 0 {
-		width = 2
-	}
-	sb.WriteString(strings.Repeat(unit, width*depth))
-	sb.WriteString(text)
+	r, w := utf8.DecodeRuneInString(s[i:])
+	return w, unicode.IsSpace(r)
 }
 
-// isTSQLBlock reports whether stmt is a typed T-SQL block that
-// renderTSQLBlock lays out.
-func isTSQLBlock(stmt ast.Statement) bool {
-	switch b := stmt.(type) {
-	case *ast.BlockStatement:
-		return b != nil
-	case *ast.TryCatchStatement:
-		return b != nil
-	}
-	return false
-}
+// asciiSpace marks the ASCII characters strings.Fields splits on.
+var asciiSpace = [utf8.RuneSelf]bool{'\t': true, '\n': true, '\v': true, '\f': true, '\r': true, ' ': true}

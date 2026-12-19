@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
 // tsqlNestState lets the typed T-SQL containers of one outermost block share
@@ -30,6 +31,20 @@ type tsqlNestState struct {
 	// 0 when none was recorded.
 	closes []int32
 	stack  []tsqlOpenBlock
+
+	// words[i] memoizes utilityWord's upper-casing of token i of a SQL
+	// Server parse (see upperWord), inside and outside blocks; "" means not
+	// yet computed. The words are keywords or upper-case copies, never
+	// substrings of the input. Each entry is checked against the token's
+	// value before it is used, so the memo lives for the whole parse: the
+	// end of an outermost block keeps it, and only the per-parse reset
+	// clears it (see reset).
+	words []string
+
+	// bodies stacks the statements of the block bodies being parsed, so
+	// that each body allocates its slice once, at its final length (see
+	// parseTSQLBodyStatements).
+	bodies []ast.Statement
 }
 
 // tsqlOpenBlock is a block opened inside the body being scanned.
@@ -41,12 +56,46 @@ type tsqlOpenBlock struct {
 // maxPooledTSQLNest is the largest scratch capacity, in tokens, Reset keeps.
 const maxPooledTSQLNest = 4 * maxPooledTokenBuf
 
+// maxTSQLWords is the number of leading tokens of a parse whose words
+// upperWord memoizes; words beyond it are upper-cased every time.
+const maxTSQLWords = maxPooledTSQLNest
+
+// maxPooledTSQLWords is the largest words capacity reset keeps for the
+// next parse.
+const maxPooledTSQLWords = maxPooledTokenBuf
+
+// reset is called in two places, told apart by active:
+//   - deferred by parseTSQLContainer when the outermost block it began ends
+//     (active is set): the block's state is cleared, and the per-parse words
+//     memo is kept for the rest of the parse, so that ending a block costs
+//     nothing proportional to the parse.
+//   - by Parser.Reset, when no block is active: the words memo is cleared
+//     too, so a pooled parser keeps no words of its last parse.
+//
+// The deferred call runs before Parser.Reset even when the parse fails or
+// panics, so Parser.Reset finds no block active. Were it to, the memo would
+// be kept: its entries are checked against the token values, so they are
+// never used wrongly, and it never grows beyond maxTSQLWords.
 func (n *tsqlNestState) reset() {
+	endingBlock := n.active
 	n.active = false
 	n.text = ""
 	n.stack = n.stack[:0]
+	if !endingBlock {
+		clear(n.words) // keeps words[len:cap] zero for growWords
+		n.words = n.words[:0]
+	}
 	if cap(n.offs) > 2*maxPooledTSQLNest || cap(n.closes) > maxPooledTSQLNest {
 		n.offs, n.closes, n.stack = nil, nil, nil
+	}
+	if len(n.words) == 0 && cap(n.words) > maxPooledTSQLWords {
+		n.words = nil
+	}
+	// bodies is empty unless a body is still being parsed (an outermost
+	// block inside a trigger body ends here); each body pops and clears
+	// its own statements.
+	if len(n.bodies) == 0 && cap(n.bodies) > maxPooledTSQLNest {
+		n.bodies = nil
 	}
 }
 
@@ -67,6 +116,7 @@ func (p *Parser) tsqlNestBegin(start, end int) {
 	n.base = start
 	n.offs = n.offs[:0]
 	var sb strings.Builder
+	sb.Grow(p.tokenSourceLenHint(start, end))
 	for i := start; i < end && i < len(p.tokens); i++ {
 		tok := &p.tokens[i]
 		if tok.Token.Type == models.TokenTypeEOF {
@@ -89,15 +139,59 @@ func (p *Parser) tsqlNestBegin(start, end int) {
 	n.stack = n.stack[:0]
 }
 
+// growWords extends words to cover token index need-1. hint is the number
+// of tokens of the parse; words grows to it at once, or at least doubles,
+// so that a parse grows it a bounded number of times, and never beyond
+// maxTSQLWords.
+func (n *tsqlNestState) growWords(need, hint int) {
+	size := min(max(need, hint, 2*len(n.words)), maxTSQLWords)
+	if cap(n.words) >= size {
+		n.words = n.words[:size] // words[len:cap] is always zero
+		return
+	}
+	words := make([]string, size)
+	copy(words, n.words)
+	n.words = words
+}
+
 // text returns the source text of tokens [start, end), the same as
 // renderTokenRange, taken from the outermost block's rendering when it
 // covers them.
 func (p *Parser) tsqlText(start, end int) string {
-	n := p.tsqlNest
-	if n != nil && n.active && start >= n.base && end > start && 2*(end-n.base) <= len(n.offs) {
-		return n.text[n.offs[2*(start-n.base)]:n.offs[2*(end-1-n.base)+1]]
+	if text, ok := p.tsqlNestText(start, end); ok {
+		return text
 	}
 	return p.renderTokenRange(start, end)
+}
+
+// tsqlNestText returns the source text of tokens [start, end) from the
+// outermost block's rendering, when it covers them.
+func (p *Parser) tsqlNestText(start, end int) (string, bool) {
+	n := p.tsqlNest
+	if n == nil || !n.active || start < n.base || end <= start || 2*(end-n.base) > len(n.offs) {
+		return "", false
+	}
+	return n.text[n.offs[2*(start-n.base)]:n.offs[2*(end-1-n.base)+1]], true
+}
+
+// tsqlViewText is tsqlNestText for a range renderTokenRange renders in the
+// current token view. The rendering holds the tokens as they were when the
+// outermost block began, so it is used only for ranges that lie inside the
+// view and stop before its boundary token, which the view replaced with an
+// EOF.
+//
+// This relies on token views and the outermost block's state being strictly
+// nested: parseTSQLContainer begins and resets the state within one call,
+// and every view is entered and left within one call, so a view entered
+// inside the block is left before the block ends, and a view entered
+// before it (whose boundary may lie inside the block's range) is still the
+// current one, checked through viewEnd. Only the tokens of views change, by
+// replacing their boundary with an EOF.
+func (p *Parser) tsqlViewText(start, end int) (string, bool) {
+	if end > len(p.tokens) || p.viewEnd > 0 && end >= p.viewEnd {
+		return "", false
+	}
+	return p.tsqlNestText(start, end)
 }
 
 // closeOf returns the index of the END matching the BEGIN at opener, if the

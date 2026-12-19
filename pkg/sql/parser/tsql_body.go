@@ -21,36 +21,43 @@ import (
 // ast.BlockStatement.Unterminated); it is empty when every one has its ';'.
 func (p *Parser) parseTSQLBody(terminator string, opener int) (body []ast.Statement, open ast.StatementMarks, err error) {
 	closeAt := p.tsqlBodyClose(p.currentPos, opener)
-	restore := p.limitTokenView(closeAt)
+	view := p.enterTokenView(closeAt)
 	body, open, err = p.parseTSQLBodyStatements(terminator, closeAt)
-	restore()
+	p.leaveTokenView(&view)
 	return body, open, err
 }
 
 func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.Statement, ast.StatementMarks, error) {
-	var body []ast.Statement
+	// The statements are collected on the stack shared by the bodies being
+	// parsed (a nested body's statements are pushed above and popped before
+	// this body's next one), then copied out once at their final length.
+	if p.tsqlNest == nil {
+		p.tsqlNest = &tsqlNestState{}
+	}
+	n := p.tsqlNest
+	mark := len(n.bodies)
+	defer n.popBodies(mark)
 	var open ast.StatementMarks
-	done := func() ([]ast.Statement, ast.StatementMarks, error) {
-		return body, open, nil
+	fail := func(err error) ([]ast.Statement, ast.StatementMarks, error) {
+		ast.ReleaseStatements(n.bodies[mark:])
+		return nil, ast.StatementMarks{}, err
 	}
 	for {
 		if p.currentPos >= closeAt && closeAt < len(p.tokens) {
-			return done() // the closing END, hidden by the view
+			return n.bodyFrom(mark), open, nil // the closing END, hidden by the view
 		}
 		if p.isType(models.TokenTypeSemicolon) {
 			p.advance()
 			continue
 		}
 		if p.utilityWord(p.currentPos) == "END" {
-			return done()
+			return n.bodyFrom(mark), open, nil
 		}
 		if p.isType(models.TokenTypeEOF) {
-			ast.ReleaseStatements(body)
-			return nil, ast.StatementMarks{}, p.unbalancedError(p.expectedError(terminator))
+			return fail(p.unbalancedError(p.expectedError(terminator)))
 		}
 		if _, ok := p.batchSeparatorEnd(p.currentPos); ok {
-			ast.ReleaseStatements(body)
-			return nil, ast.StatementMarks{}, p.unbalancedError(p.expectedError(terminator))
+			return fail(p.unbalancedError(p.expectedError(terminator)))
 		}
 
 		start, pos := p.currentPos, p.currentLocation()
@@ -62,8 +69,7 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 				ast.ReleaseStatements([]ast.Statement{stmt})
 			}
 			if p.tsqlHardError(err) {
-				ast.ReleaseStatements(body)
-				return nil, ast.StatementMarks{}, err
+				return fail(err)
 			}
 			p.restoreState(saved)
 			end := p.tsqlLeafEnd(start)
@@ -72,12 +78,27 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 			}
 			p.seek(end)
 		}
-		body = append(body, p.tsqlBodyLabel(start, stmt))
+		n.bodies = append(n.bodies, p.tsqlBodyLabel(start, stmt))
 		if !p.isType(models.TokenTypeSemicolon) && !p.requiresTerminator(stmt) {
 			// No ';' in the source: SQL() writes none either.
-			open.Mark(len(body) - 1)
+			open.Mark(len(n.bodies) - 1 - mark)
 		}
 	}
+}
+
+// bodyFrom returns a copy of the body statements stacked from mark on, nil
+// when there are none.
+func (n *tsqlNestState) bodyFrom(mark int) []ast.Statement {
+	if len(n.bodies) == mark {
+		return nil
+	}
+	return append([]ast.Statement(nil), n.bodies[mark:]...)
+}
+
+// popBodies drops the body statements stacked from mark on.
+func (n *tsqlNestState) popBodies(mark int) {
+	clear(n.bodies[mark:])
+	n.bodies = n.bodies[:mark]
 }
 
 // tsqlBodyLabel types a label (name:) read inside a block as a
@@ -102,27 +123,48 @@ func (p *Parser) tsqlBodyLabel(start int, stmt ast.Statement) ast.Statement {
 // writes parser-owned storage: a caller's token slice is first copied into
 // tokenBuf, once per parse, and the parser keeps using that copy.
 func (p *Parser) limitTokenView(limit int) (restore func()) {
+	view := p.enterTokenView(limit)
+	return func() { p.leaveTokenView(&view) }
+}
+
+// tokenView is a token view entered by enterTokenView: what leaveTokenView
+// needs to restore the view it replaced.
+type tokenView struct {
+	tokens            []models.TokenWithSpan // the full view, nil when no view was entered
+	limit             int
+	boundary          models.TokenWithSpan
+	prevEnd, prevLine int
+}
+
+// enterTokenView is limitTokenView without the closure: the caller passes
+// the result to leaveTokenView.
+func (p *Parser) enterTokenView(limit int) tokenView {
 	tokens := p.tokens
 	if limit >= len(tokens) {
-		return func() {}
+		return tokenView{}
 	}
 	if len(p.tokenBuf) == 0 || &tokens[0] != &p.tokenBuf[0] {
 		clear(p.tokenBuf) // keeps tokenBuf[len:cap] zeroed
 		p.tokenBuf = append(p.tokenBuf[:0], tokens...)
 		tokens = p.tokenBuf
 	}
-	boundary := tokens[limit]
-	prevEnd, prevLine := p.viewEnd, p.viewEndLine
-	tokens[limit] = models.TokenWithSpan{Start: boundary.Start, End: boundary.Start}
+	view := tokenView{tokens: tokens, limit: limit, boundary: tokens[limit], prevEnd: p.viewEnd, prevLine: p.viewEndLine}
+	tokens[limit] = models.TokenWithSpan{Start: view.boundary.Start, End: view.boundary.Start}
 	p.tokens = tokens[:limit+1]
-	p.viewEnd, p.viewEndLine = limit+1, boundary.Start.Line
+	p.viewEnd, p.viewEndLine = limit+1, view.boundary.Start.Line
 	p.seek(p.currentPos)
-	return func() {
-		tokens[limit] = boundary
-		p.tokens = tokens
-		p.viewEnd, p.viewEndLine = prevEnd, prevLine
-		p.seek(p.currentPos)
+	return view
+}
+
+// leaveTokenView restores the token view enterTokenView replaced.
+func (p *Parser) leaveTokenView(view *tokenView) {
+	if view.tokens == nil {
+		return
 	}
+	view.tokens[view.limit] = view.boundary
+	p.tokens = view.tokens
+	p.viewEnd, p.viewEndLine = view.prevEnd, view.prevLine
+	p.seek(p.currentPos)
 }
 
 // tsqlBodyClose returns the index of the END that closes the body starting

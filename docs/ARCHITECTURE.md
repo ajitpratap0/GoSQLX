@@ -875,8 +875,9 @@ cycle starts every few thousand parses. Each cycle costs mutator wall time
 CPU it accounts for. The library cannot tune the collector for its callers,
 and the CLI's runs are too short to gain, but the long-lived MCP server can:
 when `GOGC` is unset it runs at `GOGC=400` (`debug.SetGCPercent`), and when
-`GOMEMLIMIT` is unset and `/sys/fs/cgroup/memory.max` holds a number it sets a
-soft memory limit of 85% of it (`debug.SetMemoryLimit`), so the larger heap
+`GOMEMLIMIT` is unset and a cgroup v2 `memory.max` on the path from the
+process's own cgroup (`/proc/self/cgroup`) up to the root holds a number it
+sets a soft memory limit of 85% of the smallest one (`debug.SetMemoryLimit`), so the larger heap
 goal cannot push a container into the OOM killer. The Dockerfile and
 `render.yaml` state `GOGC=400` too. Operators override either variable; any
 non-empty value is left to the Go runtime. Library packages and the CLI never

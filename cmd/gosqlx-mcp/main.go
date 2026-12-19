@@ -40,8 +40,9 @@
 // operator sets them, the server therefore uses:
 //
 //	GOGC        400 (debug.SetGCPercent)
-//	GOMEMLIMIT  85% of the cgroup v2 limit in /sys/fs/cgroup/memory.max, when
-//	            that file holds a number (debug.SetMemoryLimit); otherwise none
+//	GOMEMLIMIT  85% of the tightest cgroup v2 memory.max, from the process's
+//	            own cgroup (/proc/self/cgroup) up to the root, when one is a
+//	            number (debug.SetMemoryLimit); otherwise none
 //
 // GOGC=400 cut CPU per stdio tool call by 10-13% at GOMAXPROCS=4 (3-6% at
 // 1) for about 13 MB more RSS; the memory limit keeps a larger heap goal from
@@ -65,6 +66,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -115,9 +117,11 @@ func run() error {
 const (
 	// serverGCPercent is the GOGC the server runs with when GOGC is unset.
 	serverGCPercent = 400
-	// cgroupMemoryMax holds the cgroup v2 memory limit of the process's
-	// cgroup: a byte count, or "max" when there is none.
-	cgroupMemoryMax = "/sys/fs/cgroup/memory.max"
+	// cgroupRoot is where cgroup v2 is mounted; each cgroup directory holds a
+	// memory.max file with a byte count, or "max" when there is no limit.
+	cgroupRoot = "/sys/fs/cgroup"
+	// procSelfCgroup names the process's cgroup ("0::<path>" under cgroup v2).
+	procSelfCgroup = "/proc/self/cgroup"
 	// memoryLimitPercent of the cgroup limit becomes the soft memory limit
 	// when GOMEMLIMIT is unset. The rest is headroom for memory the limit
 	// does not govern well (goroutine stacks, cgo, the OS page cache).
@@ -156,16 +160,52 @@ func envSet(lookupEnv func(string) (string, bool), key string) bool {
 	return ok && strings.TrimSpace(v) != ""
 }
 
-// cgroupMemoryLimit returns the cgroup v2 memory limit in bytes. ok is false
-// when the file cannot be read, says "max" (no limit), or does not hold an
-// integer of at least 100 bytes (smaller limits would round the soft limit
-// to zero), as on hosts without cgroup v2 (macOS, Windows, cgroup v1).
+// cgroupMemoryLimit returns the effective cgroup v2 memory limit in bytes:
+// the smallest finite memory.max on the path from the process's own cgroup up
+// to the cgroup root. The process's cgroup comes from /proc/self/cgroup, so a
+// host without a cgroup namespace (where /sys/fs/cgroup is the root, not the
+// process's cgroup) is handled, and so is a limit set on an ancestor of the
+// process's cgroup. ok is false when no level has a finite limit of at least
+// 100 bytes (smaller limits would round the soft limit to zero), as on hosts
+// without cgroup v2 (macOS, Windows, cgroup v1).
 func cgroupMemoryLimit(readFile func(string) ([]byte, error)) (limit int64, ok bool) {
-	b, err := readFile(cgroupMemoryMax)
+	dir := processCgroupDir(readFile)
+	for {
+		if n, found := readCgroupMax(readFile, path.Join(cgroupRoot, dir, "memory.max")); found && (!ok || n < limit) {
+			limit, ok = n, true
+		}
+		if dir == "/" {
+			return limit, ok
+		}
+		dir = path.Dir(dir)
+	}
+}
+
+// processCgroupDir returns the process's cgroup v2 path relative to the
+// cgroup root ("/" inside a cgroup namespace), or "/" when it is unknown.
+func processCgroupDir(readFile func(string) ([]byte, error)) string {
+	b, err := readFile(procSelfCgroup)
+	if err != nil {
+		return "/"
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		// cgroup v2 has a single "0::<path>" entry.
+		if p, found := strings.CutPrefix(line, "0::"); found {
+			p = path.Clean("/" + strings.TrimSpace(strings.TrimSuffix(p, " (deleted)")))
+			return p
+		}
+	}
+	return "/"
+}
+
+// readCgroupMax parses one memory.max file; found is false when it is
+// unreadable, "max", or not an integer of at least 100.
+func readCgroupMax(readFile func(string) ([]byte, error), file string) (n int64, found bool) {
+	b, err := readFile(file)
 	if err != nil {
 		return 0, false
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	n, err = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
 	if err != nil || n < 100 {
 		return 0, false
 	}

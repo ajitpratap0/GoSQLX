@@ -32,19 +32,24 @@ func fakeEnv(vars map[string]string) func(string) (string, bool) {
 	}
 }
 
-// fakeCgroup is a readFile that serves content for cgroupMemoryMax and
+// fakeCgroup is a readFile that serves content for the root memory.max and
 // fs.ErrNotExist for every other path. content nil means the file is absent.
 func fakeCgroup(t *testing.T, content *string) func(string) ([]byte, error) {
 	t.Helper()
-	return func(path string) ([]byte, error) {
-		if path != cgroupMemoryMax {
-			t.Errorf("read %q, want only %q", path, cgroupMemoryMax)
-			return nil, fs.ErrNotExist
+	files := map[string]string{}
+	if content != nil {
+		files[cgroupRoot+"/memory.max"] = *content
+	}
+	return fakeFiles(files)
+}
+
+// fakeFiles is a readFile over a fixed path-to-content map.
+func fakeFiles(files map[string]string) func(string) ([]byte, error) {
+	return func(p string) ([]byte, error) {
+		if c, ok := files[p]; ok {
+			return []byte(c), nil
 		}
-		if content == nil {
-			return nil, fs.ErrNotExist
-		}
-		return []byte(*content), nil
+		return nil, fs.ErrNotExist
 	}
 }
 
@@ -168,6 +173,76 @@ func TestPlanGCTuning_SkipsCgroupWhenLimitSet(t *testing.T) {
 		return nil, fs.ErrNotExist
 	}
 	planGCTuning(fakeEnv(map[string]string{"GOMEMLIMIT": "1GiB"}), read)
+}
+
+// TestCgroupMemoryLimit_Nested checks that the limit comes from the process's
+// own cgroup (not the root) and that a tighter ancestor limit wins.
+func TestCgroupMemoryLimit_Nested(t *testing.T) {
+	const mib = 1 << 20
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  int64
+		ok    bool
+	}{
+		{
+			name: "own cgroup limit, host without cgroup namespace",
+			files: map[string]string{
+				procSelfCgroup: "0::/system.slice/mcp.service\n",
+				cgroupRoot + "/system.slice/mcp.service/memory.max": "536870912\n",
+				cgroupRoot + "/system.slice/memory.max":             "max\n",
+			},
+			want: 512 * mib, ok: true,
+		},
+		{
+			name: "tighter ancestor limit wins",
+			files: map[string]string{
+				procSelfCgroup:                   "0::/a/b/c\n",
+				cgroupRoot + "/a/b/c/memory.max": "max\n",
+				cgroupRoot + "/a/b/memory.max":   "268435456\n",
+				cgroupRoot + "/a/memory.max":     "1073741824\n",
+			},
+			want: 256 * mib, ok: true,
+		},
+		{
+			name: "own limit tighter than ancestor",
+			files: map[string]string{
+				procSelfCgroup:                 "0::/a/b\n",
+				cgroupRoot + "/a/b/memory.max": "134217728\n",
+				cgroupRoot + "/a/memory.max":   "1073741824\n",
+			},
+			want: 128 * mib, ok: true,
+		},
+		{
+			name: "no limit anywhere",
+			files: map[string]string{
+				procSelfCgroup:                 "0::/a/b\n",
+				cgroupRoot + "/a/b/memory.max": "max\n",
+			},
+		},
+		{
+			name: "container with a cgroup namespace reads its own root",
+			files: map[string]string{
+				procSelfCgroup:             "0::/\n",
+				cgroupRoot + "/memory.max": "1073741824\n",
+			},
+			want: 1024 * mib, ok: true,
+		},
+		{
+			name: "cgroup v1 listing is ignored",
+			files: map[string]string{
+				procSelfCgroup: "4:memory:/a\n3:cpu:/a\n",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := cgroupMemoryLimit(fakeFiles(tt.files))
+			if got != tt.want || ok != tt.ok {
+				t.Errorf("cgroupMemoryLimit = %d, %v; want %d, %v", got, ok, tt.want, tt.ok)
+			}
+		})
+	}
 }
 
 // gcSettings reads the live GOGC and memory limit through runtime/metrics,

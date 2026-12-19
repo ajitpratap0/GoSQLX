@@ -160,7 +160,7 @@ jobs:
             echo "- [x] CLI and MCP builds report a \`-pgo\` build setting"
             echo "- [x] Golden suites pass with \`-pgo\`"
             echo "- [ ] Close and reopen this PR so CI runs (PRs opened by GITHUB_TOKEN start no workflows)"
-            echo "- [ ] Optional: A/B of the gated suite built with and without \`-pgo\`"
+            echo "- [ ] A/B perf gate (amd64, built with and without \`-pgo\`) is green on this PR; do not merge a refresh that regresses it"
             echo
             echo "## Breaking Changes"
             echo

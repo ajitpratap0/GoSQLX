@@ -6,6 +6,7 @@ package formatter_test
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -301,9 +302,10 @@ func tsqlParityInputs(t *testing.T) []string {
 	if err != nil {
 		t.Fatalf("find root: %v", err)
 	}
-	files, _ := filepath.Glob(filepath.Join(root, "testdata", "realworld", "sqlserver", "*.sql"))
+	corpusFS := os.DirFS(filepath.Join(root, "testdata", "realworld", "sqlserver"))
+	files, _ := fs.Glob(corpusFS, "*.sql")
 	for _, f := range files {
-		b, err := os.ReadFile(f) // nosemgrep: test reads repo corpus files found via Glob
+		b, err := fs.ReadFile(corpusFS, f)
 		if err != nil {
 			t.Fatal(err)
 		}

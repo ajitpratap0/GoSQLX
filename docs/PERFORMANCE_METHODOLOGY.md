@@ -107,10 +107,10 @@ Deviation from PLAN 2.7: the baseline files do not store instructions/op (Ir). I
 
 ```bash
 task bench:profile                     # pprof at -cpu 1 / GOGC=off (with GOMEMLIMIT) / -cpu 4 for the gap queries
-task pgo:refresh                       # regenerate cmd/gosqlx/default.pgo from the parse benchmarks
+task pgo:refresh                       # regenerate cmd/gosqlx/default.pgo (and its copy in cmd/gosqlx-mcp) from the gated suite
 ```
 
-A refreshed PGO profile is committed only after `task bench:ab` shows a gain and no gated regression.
+`go test` never applies `default.pgo`, so `task bench:ab` and the perf gate cannot see a PGO change. Judge a refreshed profile with an A/B of PGO builds (`go test -c -pgo=<profile>` for both arms), and refresh it on Linux through the `pgo-refresh` workflow at each minor release. The recipe, the WASM exclusion and the stack cost of PGO inlining are described in `docs/ARCHITECTURE.md` (Profile-Guided Optimisation).
 
 ## Claims policy
 

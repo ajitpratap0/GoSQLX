@@ -14,6 +14,8 @@
 
 package security
 
+import "iter"
+
 // litMatcher is an immutable byte-class Aho-Corasick DFA. Class zero resets
 // unmatched bytes; ASCII uppercase shares the lowercase class. Outputs include
 // every suffix match reached through the failure chain.
@@ -140,6 +142,36 @@ func (a *litMatcher) scan(s string) litSet {
 		}
 	}
 	return pres
+}
+
+// hits yields every position in s where a literal ends: the byte offset just
+// past its last byte and the set of literals ending there. It folds exactly as
+// scan does, so a literal written with U+017F or U+212A spans more bytes than
+// its length. Positions come in increasing order.
+func (a *litMatcher) hits(s string) iter.Seq2[int, litSet] {
+	return func(yield func(int, litSet) bool) {
+		st := uint32(0) // current state times nclass
+		n := uint32(a.nclass)
+		trans := a.trans
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			k := a.class[c]
+			if c >= 0xC5 {
+				if c == 0xC5 && i+1 < len(s) && s[i+1] == 0xBF {
+					k = a.class['s']
+					i++
+				} else if c == 0xE2 && i+2 < len(s) && s[i+1] == 0x84 && s[i+2] == 0xAA {
+					k = a.class['k']
+					i += 2
+				}
+			}
+			v := trans[st+uint32(k)]
+			st = v &^ transOut
+			if v&transOut != 0 && !yield(i+1, a.out[st/n]) {
+				return
+			}
+		}
+	}
 }
 
 // buildLiteralMatcher interns literals in the supplied deterministic pattern

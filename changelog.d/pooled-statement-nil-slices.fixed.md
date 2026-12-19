@@ -1,0 +1,1 @@
+- A parsed statement no longer depends on pool reuse: statements taken from the AST pools used to carry empty, non-nil slices (`Returning`, `Output`, `From`, `Using`, `Joins`, `GroupBy`, `Windows`, `Settings`, `DistinctOnColumns`) where a fresh one had nil, so the same SQL could serialize as `[]` or `null` from one call to the next.

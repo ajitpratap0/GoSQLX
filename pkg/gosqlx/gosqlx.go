@@ -22,6 +22,8 @@ import (
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/execmask"
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
+	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
+	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -114,8 +116,8 @@ func Parse(sql string) (*ast.AST, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 
-	// Step 2: Tokenize SQL into the tokenizer's scratch buffer: the parser
-	// copies the tokens while preprocessing and they are not used after.
+	// Step 2: Tokenize SQL into the tokenizer's scratch buffer, which is lent
+	// to the parser below: it normalises the tokens in place.
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
 		return nil, newWrap(ErrTokenize, err)
@@ -125,7 +127,7 @@ func Parse(sql string) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseFromModelTokens(tokens)
+	astNode, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
 			return ast.NewAST(), nil
@@ -218,7 +220,7 @@ func ParseWithContext(ctx context.Context, sql string) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseContextFromModelTokens(ctx, tokens)
+	astNode, err := scratchparse.ParseContext(ctx, p, tokens)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, newWrap(ErrTimeout, ctxErr)
@@ -322,7 +324,7 @@ func ParseBytes(sql []byte) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseFromModelTokens(tokens)
+	astNode, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
 			return ast.NewAST(), nil
@@ -448,7 +450,7 @@ func ParseMultiple(queries []string) ([]*ast.AST, error) {
 		}
 
 		// Parse directly from model tokens
-		astNode, err := p.ParseFromModelTokens(tokens)
+		astNode, err := scratchparse.Parse(p, tokens)
 		if err != nil {
 			releaseASTs(results)
 			return nil, fmt.Errorf("query %d: %w: %w", i, ErrSyntax, err)
@@ -493,7 +495,7 @@ func ValidateMultiple(queries []string) error {
 
 		// Parse directly from model tokens. The AST is only needed for
 		// validation, so it is returned to the pool immediately.
-		tree, err := p.ParseFromModelTokens(tokens)
+		tree, err := scratchparse.Parse(p, tokens)
 		if err != nil {
 			return fmt.Errorf("query %d: %w: %w", i, ErrSyntax, err)
 		}
@@ -754,6 +756,13 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		SourceDialect: string(dialect),
 	}
 
+	// No parse certifies yet that the renderer wrote every source spelling
+	// itself, so the source spellings are always put back (see spellgate).
+	const certified = false
+	restore := func(out string) string {
+		return formatter.RestoreSourceCase(out, tokens, string(dialect))
+	}
+
 	if len(comments) == 0 {
 		// The source lets readable output keep the line layout of bodies
 		// the parser keeps as written (procedures, PL/SQL blocks).
@@ -761,7 +770,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		if err != nil {
 			return "", fmt.Errorf("cannot format SQL: %w", err)
 		}
-		return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
+		return spellgate.Finish(out, certified, restore), nil
 	}
 
 	// Comments go back around the statements they belonged to. A comment that
@@ -793,7 +802,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	if err != nil {
 		return "", fmt.Errorf("cannot format SQL: %w", err)
 	}
-	return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
+	return spellgate.Finish(out, certified, restore), nil
 }
 
 // ParseWithRecovery tokenizes and parses SQL with error recovery, returning

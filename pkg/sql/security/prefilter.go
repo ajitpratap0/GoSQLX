@@ -26,14 +26,207 @@ import (
 // compiledPattern pairs a regex with its necessary-condition CNF literal filter.
 // Each clause requires at least one lowercase ASCII substring. The matcher fills
 // filter once at initialization; cnf is retained for diagnostics and tests.
+// Scanner patterns also carry word, the hand-written matcher ScanSQL runs; re
+// stays the reference that the unfiltered test path and the equivalence tests
+// compare it with.
 type compiledPattern struct {
 	re     *regexp.Regexp
 	cnf    [][]string
 	filter litFilter
+	word   wordVerifier
 }
 
 func compilePattern(expr string) compiledPattern {
 	return compiledPattern{re: regexp.MustCompile(expr), cnf: requiredLiterals(expr)}
+}
+
+// wordTail is the shape that follows the leading word of a scanner pattern.
+type wordTail uint8
+
+const (
+	tailBoundary  wordTail = iota // (?i)\bW\b
+	tailParen                     // (?i)\bW[\s\v]*\(
+	tailWord                      // (?i)\bW[\s\v]+W2\b
+	tailNamedWord                 // (?i)\bW[\s\v]+\w+[\s\v]+W2\b
+)
+
+// wordVerifier matches (?i)\bword<tail> exactly as Go's regexp does: \b and
+// \w are ASCII, (?i) also folds U+017F with s and U+212A with k, and [\s\v]
+// is isSpaceByte. word and word2 are lowercase ASCII.
+type wordVerifier struct {
+	word, word2 string
+	tail        wordTail
+}
+
+// wordPattern compiles (?i)\bword<tail> and its verifier from one description,
+// so the reference regex and the hand-written matcher cannot drift apart. word
+// and word2 keep their spelling in the expression.
+func wordPattern(tail wordTail, word, word2 string) compiledPattern {
+	expr := `(?i)\b` + regexp.QuoteMeta(word)
+	switch tail {
+	case tailBoundary:
+		expr += `\b`
+	case tailParen:
+		expr += `[\s\v]*\(`
+	case tailWord:
+		expr += `[\s\v]+` + regexp.QuoteMeta(word2) + `\b`
+	case tailNamedWord:
+		expr += `[\s\v]+\w+[\s\v]+` + regexp.QuoteMeta(word2) + `\b`
+	}
+	p := compilePattern(expr)
+	p.word = wordVerifier{word: strings.ToLower(word), word2: strings.ToLower(word2), tail: tail}
+	if !p.word.valid() {
+		panic("security: invalid word pattern " + expr)
+	}
+	return p
+}
+
+// valid reports whether the verifier's words fit its matcher: nonempty words
+// of lowercase ASCII letters, digits, '_' and '.', with word2 only where the
+// tail uses it. Words start with a word character to keep the regex and
+// verifier spellings in lockstep.
+func (v wordVerifier) valid() bool {
+	ok := func(w string) bool {
+		if w == "" || !isWordByte(w[0]) {
+			return false
+		}
+		for i := 0; i < len(w); i++ {
+			c := w[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.') {
+				return false
+			}
+		}
+		return true
+	}
+	if v.tail == tailWord || v.tail == tailNamedWord {
+		return ok(v.word) && ok(v.word2)
+	}
+	return ok(v.word) && v.word2 == ""
+}
+
+// Non-ASCII runes in the simple-fold orbit of an ASCII letter; (?i) matches
+// them for the letter and \w (under (?i)) matches them as word characters.
+const (
+	foldLongS  = "\u017f" // s
+	foldKelvin = "\u212a" // k
+)
+
+// isWordByte reports whether c is an ASCII word character, the class that \b
+// and \w test. A non-ASCII byte belongs to a non-ASCII rune or to an invalid
+// sequence, and neither is a word character, so one byte decides \b.
+func isWordByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+}
+
+// atWordBoundary reports whether \b holds at byte offset i of s.
+func atWordBoundary(s string, i int) bool {
+	before := i > 0 && isWordByte(s[i-1])
+	after := i < len(s) && isWordByte(s[i])
+	return before != after
+}
+
+// foldedWordStart returns where w starts in s when it ends at end, matching each
+// letter as (?i) does.
+func foldedWordStart(s string, end int, w string) (int, bool) {
+	for k := len(w) - 1; k >= 0; k-- {
+		c := w[k]
+		switch {
+		case end > 0 && lowerASCII(s[end-1]) == c:
+			end--
+		case c == 's' && strings.HasSuffix(s[:end], foldLongS):
+			end -= len(foldLongS)
+		case c == 'k' && strings.HasSuffix(s[:end], foldKelvin):
+			end -= len(foldKelvin)
+		default:
+			return 0, false
+		}
+	}
+	return end, true
+}
+
+// foldedWordEnd returns where w ends in s when it starts at i, matching each
+// letter as (?i) does.
+func foldedWordEnd(s string, i int, w string) (int, bool) {
+	for k := 0; k < len(w); k++ {
+		c := w[k]
+		switch {
+		case i < len(s) && lowerASCII(s[i]) == c:
+			i++
+		case c == 's' && strings.HasPrefix(s[i:], foldLongS):
+			i += len(foldLongS)
+		case c == 'k' && strings.HasPrefix(s[i:], foldKelvin):
+			i += len(foldKelvin)
+		default:
+			return 0, false
+		}
+	}
+	return i, true
+}
+
+// skipSpace returns the offset of the first byte at or after i outside [\s\v].
+func skipSpace(s string, i int) int {
+	for i < len(s) && isSpaceByte(s[i]) {
+		i++
+	}
+	return i
+}
+
+// skipFoldedWordChars returns the end of the run of (?i)\w runes at i.
+func skipFoldedWordChars(s string, i int) int {
+	for i < len(s) {
+		switch {
+		case isWordByte(s[i]):
+			i++
+		case strings.HasPrefix(s[i:], foldLongS):
+			i += len(foldLongS)
+		case strings.HasPrefix(s[i:], foldKelvin):
+			i += len(foldKelvin)
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// verifyAt reports the pattern match whose leading word ends at end, as the
+// byte range [start, stop) of s. Once the word's start is fixed the match is
+// unique: every repetition in the tail is followed by a byte it cannot
+// consume, so backtracking never shortens one. Hence, for occurrences of the
+// word taken left to right, the first that verifies is the leftmost match
+// FindString returns.
+func (v *wordVerifier) verifyAt(s string, end int) (start, stop int, ok bool) {
+	start, ok = foldedWordStart(s, end, v.word)
+	if !ok || !atWordBoundary(s, start) {
+		return 0, 0, false
+	}
+	switch v.tail {
+	case tailBoundary:
+		if atWordBoundary(s, end) {
+			return start, end, true
+		}
+	case tailParen:
+		if i := skipSpace(s, end); i < len(s) && s[i] == '(' {
+			return start, i + 1, true
+		}
+	case tailWord, tailNamedWord:
+		i := skipSpace(s, end)
+		if i == end {
+			return 0, 0, false
+		}
+		if v.tail == tailNamedWord {
+			name := skipFoldedWordChars(s, i)
+			if name == i {
+				return 0, 0, false
+			}
+			if i = skipSpace(s, name); i == name {
+				return 0, 0, false
+			}
+		}
+		if stop, ok := foldedWordEnd(s, i, v.word2); ok && atWordBoundary(s, stop) {
+			return start, stop, true
+		}
+	}
+	return 0, 0, false
 }
 
 const maxExact = 16

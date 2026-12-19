@@ -10,6 +10,13 @@ services:
         value: "0.0.0.0"
       - key: GOSQLX_MCP_PORT
         value: "8080"
+      # Garbage-collector default of the long-lived server (the binary applies
+      # the same value when GOGC is unset; see cmd/gosqlx-mcp/main.go). With
+      # GOMEMLIMIT unset the server also caps its heap at 85% of the
+      # container's cgroup memory limit, so the larger heap goal cannot push
+      # the instance into the OOM killer.
+      - key: GOGC
+        value: "400"
       # Rate-limit key. Render's edge (and the mcp.gosqlx.dev zone) is
       # Cloudflare, which overwrites CF-Connecting-IP with the visitor IP on
       # every request, so clients cannot spoof it. X-Forwarded-For is NOT used:

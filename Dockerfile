@@ -30,6 +30,11 @@ EXPOSE 8080
 # through a published port; which host interface that port is exposed on is
 # decided by `docker run -p` (use -p 127.0.0.1:8080:8080 to keep it local).
 ENV GOSQLX_MCP_HOST=0.0.0.0
+# The server's garbage-collector default, stated here so `docker inspect` shows
+# it (gosqlx-mcp applies the same value itself when GOGC is unset). Override it
+# with -e GOGC=... ; set GOMEMLIMIT to cap the heap, or leave it unset and the
+# server uses 85% of the cgroup v2 memory limit (see cmd/gosqlx-mcp/main.go).
+ENV GOGC=400
 # The MCP Registry verifies that an OCI package belongs to the server it is
 # listed under by this label; it must equal "name" in server.json.
 LABEL io.modelcontextprotocol.server.name="io.github.ajitpratap0/gosqlx"

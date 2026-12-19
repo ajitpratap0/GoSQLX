@@ -21,7 +21,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"sync"
 
 	mcpmcp "github.com/mark3labs/mcp-go/mcp"
 
@@ -51,9 +50,11 @@ func validateSQLInternal(sql, dialect string) (map[string]any, error) {
 		return nil, err
 	}
 
-	// Validity is decided by gosqlx.Validate (dialect-aware or not), as
-	// before; the tree is built to count statements and list unchecked
-	// procedural code.
+	// The input is parsed once. A successful parse is a successful
+	// validation (gosqlx.Validate runs the same tokenize and parse pipeline),
+	// so the tree also serves the statement count and the unchecked list. Only
+	// on failure is gosqlx.Validate consulted, because its error text, not the
+	// parser's, is the one reported for the default pipeline.
 	var (
 		tree  *ast.AST
 		empty bool
@@ -61,33 +62,53 @@ func validateSQLInternal(sql, dialect string) (map[string]any, error) {
 	if resolved != "" {
 		tree, empty, err = parseOrEmpty(sql, resolved)
 	} else {
-		if err = gosqlx.Validate(sql); err == nil {
-			tree, err = gosqlx.Parse(sql)
+		if tree, err = gosqlx.Parse(sql); err != nil {
+			if verr := gosqlx.Validate(sql); verr != nil {
+				err = verr
+			}
+			if !hasStatementTokens(sql, "") {
+				tree, empty, err = nil, true, nil
+			}
 		}
-		if err != nil && !hasStatementTokens(sql, "") {
-			tree, empty, err = nil, true, nil
-		}
-	}
-	out := map[string]any{}
-	if resolved != "" {
-		out["dialect"] = string(resolved)
 	}
 	if empty {
-		out["valid"] = true
-		out["statement_count"] = 0
-		out["unchecked_statements"] = map[string]any{"count": 0, "statements": []map[string]any{}}
-		return out, nil
+		return validEmptyResult(resolved), nil
 	}
 	if err != nil {
+		out := map[string]any{}
+		if resolved != "" {
+			out["dialect"] = string(resolved)
+		}
 		out["valid"] = false
 		out["error"] = err.Error()
 		return out, nil
 	}
 	defer ast.ReleaseAST(tree)
+	return validTreeResult(resolved, tree), nil
+}
+
+// validEmptyResult is the validate result for input with no statements.
+func validEmptyResult(resolved sqlkeywords.SQLDialect) map[string]any {
+	out := map[string]any{}
+	if resolved != "" {
+		out["dialect"] = string(resolved)
+	}
+	out["valid"] = true
+	out["statement_count"] = 0
+	out["unchecked_statements"] = map[string]any{"count": 0, "statements": []map[string]any{}}
+	return out
+}
+
+// validTreeResult is the validate result for a successfully parsed tree.
+func validTreeResult(resolved sqlkeywords.SQLDialect, tree *ast.AST) map[string]any {
+	out := map[string]any{}
+	if resolved != "" {
+		out["dialect"] = string(resolved)
+	}
 	out["valid"] = true
 	out["statement_count"] = countStatements(tree)
 	out["unchecked_statements"] = uncheckedResult(tree)
-	return out, nil
+	return out
 }
 
 // uncheckedResult reports the statements of a valid tree whose procedural
@@ -330,7 +351,13 @@ func parseSQLInternal(sql, dialect string) (map[string]any, error) {
 	if empty {
 		return map[string]any{"statement_count": 0, "statement_types": []string{}}, nil
 	}
+	defer ast.ReleaseAST(tree) // the result holds copies, never tree nodes
 
+	return parseTreeResult(tree), nil
+}
+
+// parseTreeResult is the parse_sql result for a successfully parsed tree.
+func parseTreeResult(tree *ast.AST) map[string]any {
 	stmtTypes := make([]string, 0, len(tree.Statements))
 	for _, stmt := range tree.Statements {
 		if _, ok := stmt.(*ast.BatchSeparator); ok {
@@ -342,7 +369,7 @@ func parseSQLInternal(sql, dialect string) (map[string]any, error) {
 	return map[string]any{
 		"statement_count": len(stmtTypes),
 		"statement_types": stmtTypes,
-	}, nil
+	}
 }
 
 // extractMetadataInternal parses a SQL string and extracts tables, columns, and functions.
@@ -358,7 +385,14 @@ func extractMetadataInternal(sql, dialect string) (map[string]any, error) {
 	if empty {
 		return map[string]any{"tables": []string{}, "columns": []string{}, "functions": []string{}}, nil
 	}
+	defer ast.ReleaseAST(tree) // ExtractMetadata returns independent copies
 
+	return metadataTreeResult(tree), nil
+}
+
+// metadataTreeResult is the extract_metadata result for a successfully
+// parsed tree.
+func metadataTreeResult(tree *ast.AST) map[string]any {
 	meta := gosqlx.ExtractMetadata(tree)
 
 	tables := meta.Tables
@@ -378,7 +412,7 @@ func extractMetadataInternal(sql, dialect string) (map[string]any, error) {
 		"tables":    tables,
 		"columns":   columns,
 		"functions": functions,
-	}, nil
+	}
 }
 
 // securityScanInternal scans a SQL string for injection patterns and other threats.
@@ -705,7 +739,11 @@ func handleLintSQL(ctx context.Context, req mcpmcp.CallToolRequest) (*mcpmcp.Cal
 }
 
 // handleAnalyzeSQL is the MCP tool handler for "analyze_sql".
-// It fans out all six analysis tools concurrently and merges the results.
+// It runs all six analysis tools and merges the results. The input is parsed
+// once for validate, parse and metadata; lint, format and security work on the
+// text through their own functions. The steps run in sequence: each is short
+// and CPU-bound, so goroutines only added scheduling cost, and concurrent
+// requests already keep the cores busy.
 func handleAnalyzeSQL(ctx context.Context, req mcpmcp.CallToolRequest) (*mcpmcp.CallToolResult, error) {
 	sql, errRes := sqlArg(req)
 	if errRes != nil {
@@ -715,52 +753,54 @@ func handleAnalyzeSQL(ctx context.Context, req mcpmcp.CallToolRequest) (*mcpmcp.
 	if err != nil {
 		return mcpmcp.NewToolResultError(err.Error()), nil
 	}
-	if _, err := resolveDialect(dialect); err != nil {
+	resolved, err := resolveDialect(dialect)
+	if err != nil {
 		return mcpmcp.NewToolResultError(err.Error()), nil
 	}
 
-	type namedResult struct {
-		name string
-		data map[string]any
-		err  error
+	// A successful, non-empty parse feeds validate, parse and metadata. Input
+	// with no statements or a parse error takes each tool's own path instead,
+	// which owns the empty-input handling and the error text; both are rare
+	// and cheap, so they do not need the shared tree.
+	tree, empty, perr := parseOrEmpty(sql, resolved)
+	shared := perr == nil && !empty
+	if shared {
+		defer ast.ReleaseAST(tree)
 	}
 
-	tasks := []struct {
-		name string
-		fn   func() (map[string]any, error)
-	}{
-		{"validate", func() (map[string]any, error) { return validateSQLInternal(sql, dialect) }},
-		{"parse", func() (map[string]any, error) { return parseSQLInternal(sql, dialect) }},
-		{"metadata", func() (map[string]any, error) { return extractMetadataInternal(sql, dialect) }},
-		{"security", func() (map[string]any, error) { return securityScanInternal(sql) }},
-		{"lint", func() (map[string]any, error) { return lintSQLInternal(sql, dialect) }},
-		{"format", func() (map[string]any, error) { return formatSQLForDialect(sql, 2, false, false, dialect) }},
+	type step struct {
+		name   string
+		shared func() map[string]any
+		own    func() (map[string]any, error)
+	}
+	steps := [...]step{
+		{"validate", func() map[string]any { return validTreeResult(resolved, tree) },
+			func() (map[string]any, error) { return validateSQLInternal(sql, dialect) }},
+		{"parse", func() map[string]any { return parseTreeResult(tree) },
+			func() (map[string]any, error) { return parseSQLInternal(sql, dialect) }},
+		{"metadata", func() map[string]any { return metadataTreeResult(tree) },
+			func() (map[string]any, error) { return extractMetadataInternal(sql, dialect) }},
+		{"security", nil, func() (map[string]any, error) { return securityScanInternal(sql) }},
+		{"lint", nil, func() (map[string]any, error) { return lintSQLInternal(sql, dialect) }},
+		{"format", nil, func() (map[string]any, error) { return formatSQLForDialect(sql, 2, false, false, dialect) }},
 	}
 
-	results := make(chan namedResult, len(tasks))
-	var wg sync.WaitGroup
-	for _, t := range tasks {
-		wg.Add(1)
-		go func(t struct {
-			name string
-			fn   func() (map[string]any, error)
-		}) {
-			defer wg.Done()
-			data, err := t.fn()
-			results <- namedResult{name: t.name, data: data, err: err}
-		}(t)
-	}
-	wg.Wait()
-	close(results)
-
-	combined := make(map[string]any, len(tasks)+1)
-	errs := make(map[string]string)
-	for r := range results {
-		if r.err != nil {
-			errs[r.name] = r.err.Error()
-		} else {
-			combined[r.name] = r.data
+	combined := make(map[string]any, len(steps)+1)
+	var errs map[string]string
+	for _, st := range steps {
+		if shared && st.shared != nil {
+			combined[st.name] = st.shared()
+			continue
 		}
+		data, err := st.own()
+		if err != nil {
+			if errs == nil {
+				errs = make(map[string]string)
+			}
+			errs[st.name] = err.Error()
+			continue
+		}
+		combined[st.name] = data
 	}
 	if len(errs) > 0 {
 		combined["errors"] = errs

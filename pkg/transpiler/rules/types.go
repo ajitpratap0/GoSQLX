@@ -53,35 +53,59 @@ func familyOf(d keywords.SQLDialect) (typeFamily, bool) {
 	return 0, false
 }
 
-// typeEmit holds, for each canonical type, its spelling per target dialect in
+// typeEmit returns, for a canonical type, its spelling per target dialect in
 // typeFamily order: PostgreSQL, MySQL/MariaDB, SQLite, SQL Server, Oracle,
 // Snowflake. "%s" is replaced by the length argument of the source type.
 // Only types with one faithful spelling per target are listed; a type missing
-// here (or an empty cell) is left as written.
+// here (no spellings) or an empty cell is left as written. The type tables
+// of this file are switches rather than maps so that they add no heap the
+// garbage collector must mark.
 //
 // SQLite stores every integer in 8 signed bytes, so all integer widths map to
 // INTEGER; UInt64 values above 2^63-1 are not representable there.
-var typeEmit = map[string][numTypeFamilies]string{
-	//             postgres           mysql                sqlite     sqlserver         oracle           snowflake
-	"int1":     {"SMALLINT", "TINYINT", "INTEGER", "SMALLINT", "NUMBER(3)", "SMALLINT"},
-	"int2":     {"SMALLINT", "SMALLINT", "INTEGER", "SMALLINT", "NUMBER(5)", "SMALLINT"},
-	"int4":     {"INTEGER", "INT", "INTEGER", "INT", "NUMBER(10)", "INTEGER"},
-	"int8":     {"BIGINT", "BIGINT", "INTEGER", "BIGINT", "NUMBER(19)", "BIGINT"},
-	"uint1":    {"SMALLINT", "TINYINT UNSIGNED", "INTEGER", "TINYINT", "NUMBER(3)", "SMALLINT"},
-	"uint2":    {"INTEGER", "SMALLINT UNSIGNED", "INTEGER", "INT", "NUMBER(5)", "INTEGER"},
-	"uint4":    {"BIGINT", "INT UNSIGNED", "INTEGER", "BIGINT", "NUMBER(10)", "BIGINT"},
-	"uint8":    {"NUMERIC(20,0)", "BIGINT UNSIGNED", "INTEGER", "DECIMAL(20,0)", "NUMBER(20)", "NUMBER(20,0)"},
-	"float4":   {"REAL", "FLOAT", "REAL", "REAL", "BINARY_FLOAT", "FLOAT"},
-	"float8":   {"DOUBLE PRECISION", "DOUBLE", "REAL", "FLOAT", "BINARY_DOUBLE", "DOUBLE"},
-	"text":     {"TEXT", "LONGTEXT", "TEXT", "NVARCHAR(MAX)", "CLOB", "VARCHAR"},
-	"varchar":  {"VARCHAR(%s)", "VARCHAR(%s)", "VARCHAR(%s)", "", "VARCHAR2(%s)", "VARCHAR(%s)"},
-	"nvarchar": {"VARCHAR(%s)", "VARCHAR(%s)", "VARCHAR(%s)", "", "NVARCHAR2(%s)", "VARCHAR(%s)"},
-	"char":     {"CHAR(%s)", "CHAR(%s)", "CHAR(%s)", "", "CHAR(%s)", "CHAR(%s)"},
-	"nchar":    {"CHAR(%s)", "CHAR(%s)", "CHAR(%s)", "", "NCHAR(%s)", "CHAR(%s)"},
-	"datetime": {"TIMESTAMP", "DATETIME", "DATETIME", "DATETIME2", "TIMESTAMP", "TIMESTAMP_NTZ"},
-	"date":     {"DATE", "DATE", "DATE", "DATE", "DATE", "DATE"},
-	"uuid":     {"UUID", "CHAR(36)", "TEXT", "UNIQUEIDENTIFIER", "CHAR(36)", "VARCHAR(36)"},
-	"bool":     {"BOOLEAN", "BOOLEAN", "INTEGER", "BIT", "NUMBER(1)", "BOOLEAN"},
+func typeEmit(canon string) [numTypeFamilies]string {
+	// Each row: PostgreSQL, MySQL, SQLite, SQL Server, Oracle, Snowflake.
+	switch canon {
+	case "int1":
+		return [numTypeFamilies]string{"SMALLINT", "TINYINT", "INTEGER", "SMALLINT", "NUMBER(3)", "SMALLINT"}
+	case "int2":
+		return [numTypeFamilies]string{"SMALLINT", "SMALLINT", "INTEGER", "SMALLINT", "NUMBER(5)", "SMALLINT"}
+	case "int4":
+		return [numTypeFamilies]string{"INTEGER", "INT", "INTEGER", "INT", "NUMBER(10)", "INTEGER"}
+	case "int8":
+		return [numTypeFamilies]string{"BIGINT", "BIGINT", "INTEGER", "BIGINT", "NUMBER(19)", "BIGINT"}
+	case "uint1":
+		return [numTypeFamilies]string{"SMALLINT", "TINYINT UNSIGNED", "INTEGER", "TINYINT", "NUMBER(3)", "SMALLINT"}
+	case "uint2":
+		return [numTypeFamilies]string{"INTEGER", "SMALLINT UNSIGNED", "INTEGER", "INT", "NUMBER(5)", "INTEGER"}
+	case "uint4":
+		return [numTypeFamilies]string{"BIGINT", "INT UNSIGNED", "INTEGER", "BIGINT", "NUMBER(10)", "BIGINT"}
+	case "uint8":
+		return [numTypeFamilies]string{"NUMERIC(20,0)", "BIGINT UNSIGNED", "INTEGER", "DECIMAL(20,0)", "NUMBER(20)", "NUMBER(20,0)"}
+	case "float4":
+		return [numTypeFamilies]string{"REAL", "FLOAT", "REAL", "REAL", "BINARY_FLOAT", "FLOAT"}
+	case "float8":
+		return [numTypeFamilies]string{"DOUBLE PRECISION", "DOUBLE", "REAL", "FLOAT", "BINARY_DOUBLE", "DOUBLE"}
+	case "text":
+		return [numTypeFamilies]string{"TEXT", "LONGTEXT", "TEXT", "NVARCHAR(MAX)", "CLOB", "VARCHAR"}
+	case "varchar":
+		return [numTypeFamilies]string{"VARCHAR(%s)", "VARCHAR(%s)", "VARCHAR(%s)", "", "VARCHAR2(%s)", "VARCHAR(%s)"}
+	case "nvarchar":
+		return [numTypeFamilies]string{"VARCHAR(%s)", "VARCHAR(%s)", "VARCHAR(%s)", "", "NVARCHAR2(%s)", "VARCHAR(%s)"}
+	case "char":
+		return [numTypeFamilies]string{"CHAR(%s)", "CHAR(%s)", "CHAR(%s)", "", "CHAR(%s)", "CHAR(%s)"}
+	case "nchar":
+		return [numTypeFamilies]string{"CHAR(%s)", "CHAR(%s)", "CHAR(%s)", "", "NCHAR(%s)", "CHAR(%s)"}
+	case "datetime":
+		return [numTypeFamilies]string{"TIMESTAMP", "DATETIME", "DATETIME", "DATETIME2", "TIMESTAMP", "TIMESTAMP_NTZ"}
+	case "date":
+		return [numTypeFamilies]string{"DATE", "DATE", "DATE", "DATE", "DATE", "DATE"}
+	case "uuid":
+		return [numTypeFamilies]string{"UUID", "CHAR(36)", "TEXT", "UNIQUEIDENTIFIER", "CHAR(36)", "VARCHAR(36)"}
+	case "bool":
+		return [numTypeFamilies]string{"BOOLEAN", "BOOLEAN", "INTEGER", "BIT", "NUMBER(1)", "BOOLEAN"}
+	}
+	return [numTypeFamilies]string{}
 }
 
 // sourceType maps a source type to its canonical name; arg is the text inside
@@ -186,7 +210,7 @@ func mapType(src sourceType, unwrap bool, fam typeFamily, t string) (string, boo
 	if !ok {
 		return "", false
 	}
-	emit := typeEmit[canon][fam]
+	emit := typeEmit(canon)[fam]
 	if emit == "" {
 		return "", false
 	}
@@ -265,11 +289,16 @@ func isCast(n ast.Node) bool {
 	return ok && c != nil
 }
 
-// mysqlIntegerWidths lists the MySQL integer types that carry a display width
-// (INT(11), TINYINT(1)). PostgreSQL, SQL Server and Oracle reject the width;
-// it has no effect on the stored value in MySQL either.
-var mysqlIntegerWidths = map[string]struct{}{
-	"TINYINT": {}, "SMALLINT": {}, "MEDIUMINT": {}, "INT": {}, "INTEGER": {}, "BIGINT": {},
+// isMySQLIntegerWidthType reports whether upper is one of the MySQL integer
+// types that carry a display width (INT(11), TINYINT(1)). PostgreSQL, SQL
+// Server and Oracle reject the width; it has no effect on the stored value in
+// MySQL either.
+func isMySQLIntegerWidthType(upper string) bool {
+	switch upper {
+	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT":
+		return true
+	}
+	return false
 }
 
 // StripMySQLDisplayWidth removes the display width from MySQL / MariaDB integer
@@ -297,7 +326,7 @@ func StripMySQLDisplayWidth(to keywords.SQLDialect) func(ast.Statement) error {
 				continue
 			}
 			upper := strings.ToUpper(base)
-			if _, isInt := mysqlIntegerWidths[upper]; !isInt {
+			if !isMySQLIntegerWidthType(upper) {
 				continue
 			}
 			if _, err := strconv.Atoi(arg); err != nil {

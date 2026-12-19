@@ -1,7 +1,8 @@
 .PHONY: build serve clean
 
+# No PGO: the profile grows the gzipped WASM by 5.6% (see website/scripts/build-wasm.sh).
 build:
-	GOOS=js GOARCH=wasm go build -o playground/gosqlx.wasm ../wasm/
+	GOOS=js GOARCH=wasm go build -pgo=off -o playground/gosqlx.wasm ../wasm/
 
 serve: build
 	@echo "Serving at http://localhost:8080"

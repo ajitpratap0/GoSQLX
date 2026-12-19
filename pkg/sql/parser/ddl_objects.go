@@ -94,14 +94,17 @@ func isVerbatimCreateKind(w string) bool {
 	return false
 }
 
-// createModifierWords may precede the object kind after CREATE.
-var createModifierWords = map[string]bool{
-	"REPLACE": true, "ALTER": true, "TEMP": true, "TEMPORARY": true, "GLOBAL": true,
-	"LOCAL": true, "UNLOGGED": true, "TRANSIENT": true, "VOLATILE": true,
-	"SECURE": true, "FORCE": true, "NO": true, "PUBLIC": true, "EDITIONABLE": true,
-	"NONEDITIONABLE": true, "TRUSTED": true, "PROCEDURAL": true, "RECURSIVE": true,
-	"CONSTRAINT": true, "UNIQUE": true, "OR": true, "SHARED": true, "BIGFILE": true,
-	"SMALLFILE": true, "UNDO": true,
+// isCreateModifierWord reports whether w may precede the object kind after
+// CREATE.
+func isCreateModifierWord(w string) bool {
+	switch w {
+	case "REPLACE", "ALTER", "TEMP", "TEMPORARY", "GLOBAL", "LOCAL", "UNLOGGED", "TRANSIENT",
+		"VOLATILE", "SECURE", "FORCE", "NO", "PUBLIC", "EDITIONABLE", "NONEDITIONABLE", "TRUSTED",
+		"PROCEDURAL", "RECURSIVE", "CONSTRAINT", "UNIQUE", "OR", "SHARED", "BIGFILE", "SMALLFILE",
+		"UNDO":
+		return true
+	}
+	return false
 }
 
 // isVerbatimKindSuffix reports whether w extends the object kind before it
@@ -173,7 +176,7 @@ func (p *Parser) createVerbatimKind() string {
 				return ""
 			}
 		}
-		if createModifierWords[w] {
+		if isCreateModifierWord(w) {
 			continue
 		}
 		if !isVerbatimCreateKind(w) || !p.verbatimKindAllowed(i) {
@@ -1535,7 +1538,7 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 			}
 		case p.IsBigQuery() && p.isType(models.TokenTypePartition) && p.wordAt(1) == "BY" &&
 			stmt.PartitionExpr == nil && stmt.PartitionBy == nil && len(stmt.Options) == 0 &&
-			!partitionMethodWords[p.wordAt(2)]:
+			!isPartitionMethodWord(p.wordAt(2)):
 			// BigQuery: PARTITION BY expression (a column, DATE(ts),
 			// TIMESTAMP_TRUNC(ts, DAY), RANGE_BUCKET(...), _PARTITIONDATE).
 			// The MySQL / Oracle methods (RANGE (...), HASH (...)) are still
@@ -1640,10 +1643,14 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 	}
 }
 
-// partitionMethodWords start the partitioning methods of
-// parsePartitionByMethod.
-var partitionMethodWords = map[string]bool{
-	"RANGE": true, "LIST": true, "HASH": true, "KEY": true, "LINEAR": true, "SYSTEM_TIME": true,
+// isPartitionMethodWord reports whether w starts one of the partitioning
+// methods of parsePartitionByMethod.
+func isPartitionMethodWord(w string) bool {
+	switch w {
+	case "RANGE", "LIST", "HASH", "KEY", "LINEAR", "SYSTEM_TIME":
+		return true
+	}
+	return false
 }
 
 // bigQueryOptionSpecs is the BigQuery OPTIONS (name = value, ...) clause of

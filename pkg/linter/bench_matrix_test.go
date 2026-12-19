@@ -118,8 +118,15 @@ func reportPerStmt(b *testing.B, n int) {
 // setup, because rules take it through an interface) and clears any lazily
 // cached state a rule or Context accessor filled in (for example
 // Context.Nodes()), so that cost stays inside the timed region.
+//
+// warm is proto with Context.Nodes() already built during setup. resetWarm
+// copies it instead, so the per-rule rows of BenchmarkLintRule measure the
+// rule alone: in LintString one node list is shared by all rules of a
+// statement, so charging its construction to every Nodes() rule misattributes
+// it. The phase and parallel benchmarks keep the cold reset.
 type lintInput struct {
 	proto   *linter.Context
+	warm    *linter.Context
 	scratch *linter.Context
 }
 
@@ -127,6 +134,14 @@ type lintInput struct {
 // by earlier Check calls, and returns it. It does not allocate.
 func (in lintInput) reset() *linter.Context {
 	*in.scratch = *in.proto
+	return in.scratch
+}
+
+// resetWarm restores the scratch Context to the prepared one whose node list
+// is already cached, and returns it. It does not allocate. The cached list is
+// shared read-only with warm, as rules must not mutate it.
+func (in lintInput) resetWarm() *linter.Context {
+	*in.scratch = *in.warm
 	return in.scratch
 }
 
@@ -149,7 +164,9 @@ func buildInputs(tb testing.TB, stmts []string, dialect string) []lintInput {
 			tree, perr := p.ParseFromModelTokens(toks)
 			ctx.WithAST(tree, perr)
 		}
-		out = append(out, lintInput{proto: ctx, scratch: new(linter.Context)})
+		warm := *ctx
+		_ = warm.Nodes()
+		out = append(out, lintInput{proto: ctx, warm: &warm, scratch: new(linter.Context)})
 	}
 	return out
 }
@@ -289,7 +306,9 @@ func BenchmarkLintPhase(b *testing.B) {
 
 // BenchmarkLintRule times each rule alone over the contexts of every dialect
 // (built with that dialect), so a regression in one rule is not hidden in the
-// 30-rule total.
+// 30-rule total. The Context.Nodes() list is prebuilt (see lintInput), so the
+// rows of rules that use it do not each include its construction; that cost
+// is in BenchmarkLintPhase/rules and BenchmarkLintNodes.
 func BenchmarkLintRule(b *testing.B) {
 	var inputs []lintInput
 	for _, d := range rwDialects(b) {
@@ -302,12 +321,30 @@ func BenchmarkLintRule(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				for _, in := range inputs {
-					_, _ = r.Check(in.reset())
+					_, _ = r.Check(in.resetWarm())
 				}
 			}
 			reportPerStmt(b, len(inputs))
 		})
 	}
+}
+
+// BenchmarkLintNodes times building the Context.Nodes() list of every
+// statement, the cost BenchmarkLintRule leaves out of its per-rule rows. The
+// list is built on a Context that LintString does not release, so it is not
+// pooled here.
+func BenchmarkLintNodes(b *testing.B) {
+	var inputs []lintInput
+	for _, d := range rwDialects(b) {
+		inputs = append(inputs, buildInputs(b, rwSQL(b, d), d)...)
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		for _, in := range inputs {
+			_ = in.reset().Nodes()
+		}
+	}
+	reportPerStmt(b, len(inputs))
 }
 
 // TestLintContextHasNoCachedState pins the Context field set. The benchmarks
@@ -316,8 +353,9 @@ func BenchmarkLintRule(b *testing.B) {
 // (PLAN W6-05) this fails: update lintInput.reset to clear it, then this list.
 func TestLintContextHasNoCachedState(t *testing.T) {
 	// nodesCache is the Context.Nodes() cache (W6-05a). lintInput.reset
-	// clears them: it overwrites scratch by value from proto, and proto never
-	// reaches a rule, so its cache is always empty.
+	// clears it: it overwrites scratch by value from proto, and proto never
+	// reaches a rule, so its cache is always empty. resetWarm copies the cache
+	// of warm, which is filled once during setup and never released.
 	want := []string{"SQL", "Lines", "Tokens", "AST", "ParseErr", "Filename", "nodesCache"}
 	typ := reflect.TypeFor[linter.Context]()
 	var got []string
@@ -433,6 +471,9 @@ func TestBenchContextResetIsAllocFree(t *testing.T) {
 	in := inputs[0]
 	if n := testing.AllocsPerRun(100, func() { _ = in.reset() }); n != 0 {
 		t.Errorf("reset allocs/op = %v, want 0", n)
+	}
+	if n := testing.AllocsPerRun(100, func() { _ = in.resetWarm().Nodes() }); n != 0 {
+		t.Errorf("resetWarm+Nodes allocs/op = %v, want 0", n)
 	}
 	for _, r := range benchRules() {
 		if r.ID() != "L001" && r.ID() != "L015" {

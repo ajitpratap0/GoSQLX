@@ -75,11 +75,20 @@ func NewFunctionOnColumnRule() *FunctionOnColumnRule {
 	}
 }
 
+// functionOnColWalk is the state of one Check: the violations found so far and
+// the two visitors every SELECT hands its children to. The visitors carry no
+// per-SELECT state, so they are built once per Check rather than per SELECT.
+type functionOnColWalk struct {
+	rule       *FunctionOnColumnRule
+	violations []linter.Violation
+	child      functionOnColVisitor // outside WHERE/HAVING
+	filter     functionOnColVisitor // inside WHERE/HAVING
+}
+
 // functionOnColVisitor walks the AST looking for function(column) = value in WHERE.
 type functionOnColVisitor struct {
-	rule       *FunctionOnColumnRule
-	violations *[]linter.Violation
-	inWhere    bool
+	w       *functionOnColWalk
+	inWhere bool
 }
 
 func (v *functionOnColVisitor) Visit(node ast.Node) (ast.Visitor, error) {
@@ -88,8 +97,7 @@ func (v *functionOnColVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	}
 	// Track that we're inside a WHERE or HAVING clause
 	if sel, ok := node.(*ast.SelectStatement); ok {
-		child := &functionOnColVisitor{rule: v.rule, violations: v.violations, inWhere: false}
-		filterVisitor := &functionOnColVisitor{rule: v.rule, violations: v.violations, inWhere: true}
+		child, filterVisitor := &v.w.child, &v.w.filter
 
 		// Walk WHERE with inWhere=true
 		if sel.Where != nil {
@@ -150,7 +158,7 @@ func (v *functionOnColVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	}
 
 	// Check if the function is in our known list
-	if !knownIndexBreakingFunctions[strings.ToUpper(fn.Name)] {
+	if !isIndexBreakingFunction(fn.Name) {
 		return v, nil
 	}
 
@@ -162,10 +170,11 @@ func (v *functionOnColVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 		return v, nil
 	}
 
-	*v.violations = append(*v.violations, linter.Violation{
-		Rule:       v.rule.ID(),
-		RuleName:   v.rule.Name(),
-		Severity:   v.rule.Severity(),
+	rule := v.w.rule
+	v.w.violations = append(v.w.violations, linter.Violation{
+		Rule:       rule.ID(),
+		RuleName:   rule.Name(),
+		Severity:   rule.Severity(),
 		Message:    "Function " + fn.Name + "() applied to a column in WHERE prevents index use",
 		Location:   linter.FirstLocation(fn.Pos),
 		Suggestion: "Rewrite the condition to avoid wrapping the column in a function (e.g., use range conditions instead of YEAR(col) = N)",
@@ -178,14 +187,41 @@ func (r *FunctionOnColumnRule) Check(ctx *linter.Context) ([]linter.Violation, e
 	if ctx.AST == nil {
 		return nil, nil
 	}
-	var violations []linter.Violation
-	v := &functionOnColVisitor{rule: r, violations: &violations, inWhere: false}
+	w := &functionOnColWalk{rule: r}
+	w.child = functionOnColVisitor{w: w}
+	w.filter = functionOnColVisitor{w: w, inWhere: true}
 	for _, stmt := range ctx.AST.Statements {
-		if err := ast.Walk(v, stmt); err != nil {
+		if err := ast.Walk(&w.child, stmt); err != nil {
 			return nil, err
 		}
 	}
-	return violations, nil
+	return w.violations, nil
+}
+
+// maxIndexBreakingNameLen is longer than every key of knownIndexBreakingFunctions.
+const maxIndexBreakingNameLen = 16
+
+// isIndexBreakingFunction returns knownIndexBreakingFunctions[strings.ToUpper(name)]
+// without allocating for ASCII names: they are upper-cased into a stack buffer.
+// Names with non-ASCII bytes keep Unicode folding (U+017F folds to S).
+func isIndexBreakingFunction(name string) bool {
+	var buf [maxIndexBreakingNameLen]byte
+	for i := 0; i < len(name); i++ {
+		if name[i] >= 0x80 {
+			return knownIndexBreakingFunctions[strings.ToUpper(name)]
+		}
+	}
+	if len(name) > len(buf) {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	return knownIndexBreakingFunctions[string(buf[:len(name)])]
 }
 
 // Fix is a no-op: rewriting function-on-column requires domain knowledge.

@@ -24,7 +24,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 // WITH summary(region, total) AS (SELECT region, SUM(amount) FROM sales GROUP BY region) SELECT * FROM summary
@@ -196,7 +196,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 	// Detected when the token after WITH is not an identifier, or is an
 	// identifier not followed by AS/( (which would be a standard CTE).
 	keywordName := p.isClickHouseKeywordCTEName()
-	if p.dialect == string(keywords.DialectClickHouse) && !keywordName &&
+	if p.dialectTyped == dialect.ClickHouse && !keywordName &&
 		((!p.isIdentifier() && !p.isCTENameStart()) || p.isClickHouseScalarCTE()) {
 		scalarExpr, err := p.parseExpression()
 		if err != nil {
@@ -353,7 +353,14 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 // FINAL that names a standard ClickHouse CTE (WITH final AS (SELECT ...)):
 // FINAL is no alias there because it is a table modifier, but followed by AS
 // and the "(" of a query it can only be a CTE name. It only looks ahead.
+// The dialect test stays inline, so other dialects make no call.
 func (p *Parser) isClickHouseKeywordCTEName() bool {
+	return p.dialectTyped == dialect.ClickHouse && p.isClickHouseKeywordCTENameAt()
+}
+
+// isClickHouseKeywordCTENameAt is isClickHouseKeywordCTEName past its
+// dialect test.
+func (p *Parser) isClickHouseKeywordCTENameAt() bool {
 	return p.isClickHouseFinalName() &&
 		p.peekTypeAt(1) == models.TokenTypeAs && p.peekTypeAt(2) == models.TokenTypeLParen
 }

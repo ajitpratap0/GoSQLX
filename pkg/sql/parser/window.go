@@ -556,6 +556,10 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	return funcCall, nil
 }
 
+// windowFrameUnitTypes holds the frame units that start a window frame
+// clause: ROWS, RANGE and GROUPS.
+var windowFrameUnitTypes = newTokenTypeSet(models.TokenTypeRows, models.TokenTypeRange, models.TokenTypeGroups)
+
 // parseWindowSpec parses a window specification (PARTITION BY, ORDER BY, frame clause).
 // Supports both inline specs OVER (...) and named window references OVER w (SQL:2003 §7.11).
 func (p *Parser) parseWindowSpec() (*ast.WindowSpec, error) {
@@ -658,7 +662,7 @@ func (p *Parser) parseWindowSpec() (*ast.WindowSpec, error) {
 	}
 
 	// Parse frame clause (ROWS/RANGE/GROUPS with bounds)
-	if p.isAnyType(models.TokenTypeRows, models.TokenTypeRange, models.TokenTypeGroups) {
+	if windowFrameUnitTypes.has(p.currentToken.Token.Type) {
 		frameType := p.currentToken.Token.Value
 		p.advance() // Consume ROWS/RANGE/GROUPS
 

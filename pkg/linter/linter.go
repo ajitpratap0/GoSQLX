@@ -266,6 +266,9 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 
 	// Create linting context
 	ctx := NewContext(sql, filename)
+	// Deferred before ReleaseAST below, so it runs after it: the node list is
+	// recycled once every rule has returned and the tree is gone.
+	defer ctx.releaseNodes()
 
 	// Attempt tokenization (best effort - some rules don't need it).
 	tokens, tokenErr := tokscratch.String(tkz, sql)

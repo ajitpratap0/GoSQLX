@@ -91,13 +91,16 @@ func WordByte(c byte) bool {
 }
 
 // Words applies fold to every ASCII letter of the words of sql outside
-// string literals, quoted names, comments and dollar-quoted bodies.
-func Words(sql string, fold Fold) string {
+// string literals, quoted names, comments and dollar-quoted bodies. dialect
+// is the keywords.SQLDialect string the SQL is tokenized in ("" for the
+// tokenizer's default, PostgreSQL): it decides how '[' is read (see
+// bracketsOf).
+func Words(sql, dialect string, fold Fold) string {
 	if fold == nil {
 		return sql
 	}
 	seen := map[string]int{}
-	return rewrite(sql, func(_ int, word []byte) {
+	return rewrite(sql, bracketsOf(dialect), func(_ int, word []byte) {
 		key := strings.ToUpper(string(word))
 		k := seen[key]
 		seen[key] = k + 1
@@ -109,30 +112,65 @@ func Words(sql string, fold Fold) string {
 
 // Numbered applies fold to every ASCII letter of the words of sql, as
 // Words does; n is the index of the word in sql (from 0).
-func Numbered(sql string, fold func(n, i int, c byte) byte) string {
-	return rewrite(sql, func(n int, word []byte) {
+func Numbered(sql, dialect string, fold func(n, i int, c byte) byte) string {
+	return rewrite(sql, bracketsOf(dialect), func(n int, word []byte) {
 		for i, c := range word {
 			word[i] = fold(n, i, c)
 		}
 	})
 }
 
+// brackets says how '[' is read: as punctuation, so the subscript or array
+// constructor it opens is recased like any other text (bracketsNone); as the
+// start of a quoted name ending at the first ']' (bracketsName); or as the
+// start of a quoted name ending at the first ']' not doubled, "]]" being an
+// escaped ']' (bracketsEscaped).
+type brackets uint8
+
+const (
+	bracketsNone brackets = iota
+	bracketsName
+	bracketsEscaped
+)
+
+// bracketsOf returns how the tokenizer (pkg/sql/tokenizer) reads '[' in
+// dialect: as a quoted name in SQL Server, with "]]" escaping ']', and in
+// SQLite, ending at the first ']'; as a bracket token in every other
+// dialect, including the default ("").
+func bracketsOf(dialect string) brackets {
+	switch dialect {
+	case "sqlserver":
+		return bracketsEscaped
+	case "sqlite":
+		return bracketsName
+	}
+	return bracketsNone
+}
+
 // rewrite calls edit with each word of sql (outside literals, quoted
 // names, comments and dollar-quoted bodies) and its index, letting it
 // change the word's bytes in place, and returns the result.
-func rewrite(sql string, edit func(n int, word []byte)) string {
+func rewrite(sql string, br brackets, edit func(n int, word []byte)) string {
 	b := []byte(sql)
 	n := 0
 	for i := 0; i < len(b); {
 		c := b[i]
 		switch {
-		case c == '\'' || c == '"' || c == '`' || c == '[':
+		case c == '\'' || c == '"' || c == '`' || c == '[' && br != bracketsNone:
 			end := c
 			if c == '[' {
 				end = ']'
 			}
 			i++
-			for i < len(b) && b[i] != end {
+			for i < len(b) {
+				if b[i] == end {
+					// "]]" stays inside a SQL Server name.
+					if c == '[' && br == bracketsEscaped && i+1 < len(b) && b[i+1] == ']' {
+						i += 2
+						continue
+					}
+					break
+				}
 				if b[i] == '\\' && c == '\'' {
 					i++
 				}

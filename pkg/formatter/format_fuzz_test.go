@@ -80,7 +80,7 @@ func FuzzFormatSourceCase(f *testing.F) {
 			return
 		}
 		d := sourceCaseDialects[int(dialect)%len(sourceCaseDialects)]
-		sql = recase.Numbered(sql, recase.MaskFold(mask))
+		sql = recase.Numbered(sql, string(d), recase.MaskFold(mask))
 		for _, mode := range modes {
 			want, wantErr := formatIn(spellgate.ForceRestore, mode, sql, d)
 			got, err := formatIn(spellgate.Normal, mode, sql, d)

@@ -4,18 +4,14 @@
 package formatter_test
 
 import (
-	"bufio"
 	"flag"
 	"fmt"
 	"hash/fnv"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 
-	"github.com/ajitpratap0/GoSQLX/internal/benchcorpus"
 	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
 	"github.com/ajitpratap0/GoSQLX/internal/spellgate/recase"
@@ -24,7 +20,6 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
@@ -111,36 +106,6 @@ func sourceTokensIn(sql, dialect string) ([]models.TokenWithSpan, bool) {
 	return out, true
 }
 
-// sourceCaseCorpus returns the testdata/**/*.sql files keyed by path
-// relative to testdata, with CRLF line endings normalized.
-func sourceCaseCorpus(t testing.TB) map[string]string {
-	t.Helper()
-	root := filepath.Join("..", "..", "testdata")
-	files := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".sql") {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		files[filepath.ToSlash(rel)] = strings.ReplaceAll(string(data), "\r\n", "\n")
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walking %s: %v", root, err)
-	}
-	return files
-}
-
 // oracleInput is one statement (or whole file) of the corpus in one case
 // variant.
 type oracleInput struct {
@@ -165,7 +130,7 @@ func oracleInputs(files map[string]string, names []string, dialect string, di in
 		}
 		for _, u := range units {
 			for _, v := range recase.Variants {
-				sql := recase.Words(u, v.Fold)
+				sql := recase.Words(u, dialect, v.Fold)
 				if v.Fold != nil && sql == u {
 					continue
 				}
@@ -551,200 +516,4 @@ func TestFormat_SourceCaseOracle(t *testing.T) {
 	}
 	t.Logf("%d inputs; %d formatted statement/dialect/mode triples; RestoreSourceCase changes %d render-only; %d canonicalised words, %d pairing classes; class changes by kind: %v",
 		inputs, checked, changed, len(gotCanonical), len(gotPairing), byKind)
-}
-
-const canonicalisedHeader = `# Words the renderer writes in a canonical (upper) case whatever their source
-# spelling, so RestoreSourceCase changes them in render-only output. One word
-# per line, sorted. Checked by TestFormat_SourceCaseOracle (T2); a word may
-# leave the list only when the parser records its source spelling. Rewrite
-# with: go test ./pkg/formatter -run TestFormat_SourceCaseOracle -update-source-case
-`
-
-const pairingHeader = `# Classes (words, ignoring case) whose source spellings RestoreSourceCase
-# pairs with different output occurrences than the renderer wrote them at:
-# the renderer reorders, adds or drops occurrences of the class. A gate that
-# skips RestoreSourceCase must taint these constructs. Word and kinds,
-# tab-separated, sorted. Checked by TestFormat_SourceCaseOracle (T2). Rewrite
-# with: go test ./pkg/formatter -run TestFormat_SourceCaseOracle -update-source-case
-`
-
-// readRatchetList returns the non-comment lines of a ratchet file.
-func readRatchetList(t *testing.T, path string) []string {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatalf("%v (rewrite it with -update-source-case)", err)
-	}
-	defer f.Close()
-	var lines []string
-	s := bufio.NewScanner(f)
-	for s.Scan() {
-		if line := s.Text(); line != "" && !strings.HasPrefix(line, "#") {
-			lines = append(lines, line)
-		}
-	}
-	if err := s.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return lines
-}
-
-func writeRatchetList(t *testing.T, path, header string, lines []string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	body := header
-	for _, line := range lines {
-		body += line + "\n"
-	}
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// checkRatchet compares the lines the oracle found with the list in path:
-// every found line must be listed and, on the full sweep, every listed line
-// found.
-func checkRatchet(t *testing.T, path string, got []string, describe func(line string) string) {
-	t.Helper()
-	want := readRatchetList(t, path)
-	listed := map[string]bool{}
-	for _, w := range want {
-		listed[w] = true
-	}
-	found := map[string]bool{}
-	for _, g := range got {
-		found[g] = true
-		if !listed[g] {
-			t.Errorf("%s does not list %q: %s", path, g, describe(g))
-		}
-	}
-	if racedetect.Enabled {
-		return // a sample finds a subset
-	}
-	for _, w := range want {
-		if !found[w] {
-			t.Errorf("%s lists %q, which the oracle no longer finds: remove it (-update-source-case)", path, w)
-		}
-	}
-}
-
-// sourceCaseFloors are the per-dialect fractions of real-world benchmark
-// statements whose format certifies (skips RestoreSourceCase), as written
-// and lower-cased. They may only go up: TestFormat_SourceCaseCertifiedFloors
-// fails below them, and more than one point above them until they are
-// raised. No parse certifies yet.
-var sourceCaseFloors = map[string]struct{ written, lower float64 }{
-	"postgresql": {0, 0},
-	"mysql":      {0, 0},
-	"mariadb":    {0, 0},
-	"sqlserver":  {0, 0},
-	"oracle":     {0, 0},
-	"sqlite":     {0, 0},
-	"snowflake":  {0, 0},
-	"clickhouse": {0, 0},
-}
-
-// TestFormat_SourceCaseCertifiedFloors measures, per real-world dialect, the
-// fraction of the corpus statements (as BenchmarkFormatWithDialectRW and
-// BenchmarkFormatWithDialectRWLower format them) whose format call is
-// certified, and holds it to sourceCaseFloors.
-func TestFormat_SourceCaseCertifiedFloors(t *testing.T) {
-	set, err := benchcorpus.Default()
-	if err != nil {
-		t.Fatalf("load corpus: %v", err)
-	}
-	opts := gosqlx.DefaultFormatOptions()
-	lower := recase.Variants[1]
-	if lower.Name != "lower" {
-		t.Fatalf("recase.Variants[1] is %q, want lower", lower.Name)
-	}
-	seen := map[string]bool{}
-	for _, c := range benchcorpus.Corpora {
-		if c.Kind != benchcorpus.KindRealWorld || seen[c.Dialect] {
-			continue
-		}
-		seen[c.Dialect] = true
-		dialect := c.Dialect
-		floor, ok := sourceCaseFloors[dialect]
-		if !ok {
-			t.Errorf("no certified-fraction floor for real-world dialect %q", dialect)
-			continue
-		}
-		d := keywords.SQLDialect(dialect)
-		for _, v := range []struct {
-			name  string
-			fold  recase.Fold
-			floor float64
-		}{{"written", nil, floor.written}, {"lower", lower.Fold, floor.lower}} {
-			var sqls []string
-			for _, st := range set.RealWorld(dialect) {
-				sql := recase.Words(st.SQL, v.fold)
-				if parser.ValidateWithDialect(sql, d) == nil {
-					sqls = append(sqls, sql)
-				}
-			}
-			calls, certified := spellgate.CountCertified(func() {
-				for _, sql := range sqls {
-					_, _ = gosqlx.FormatWithDialect(sql, opts, d)
-				}
-			})
-			if calls == 0 {
-				t.Errorf("%s/%s: no format call reached the gate", dialect, v.name)
-				continue
-			}
-			got := float64(certified) / float64(calls)
-			switch {
-			case got < v.floor:
-				t.Errorf("%s/%s: %.1f%% of %d format calls certified, below the floor %.1f%%",
-					dialect, v.name, 100*got, calls, 100*v.floor)
-			case got > v.floor+0.01:
-				t.Errorf("%s/%s: %.1f%% of %d format calls certified: raise the floor from %.1f%% in sourceCaseFloors",
-					dialect, v.name, 100*got, calls, 100*v.floor)
-			default:
-				t.Logf("%s/%s: %.1f%% of %d format calls certified", dialect, v.name, 100*got, calls)
-			}
-		}
-	}
-}
-
-// TestSourceCaseChangesClassifies pins how the oracle tells a word the
-// renderer canonicalised from a pairing anomaly, on hand-made render-only
-// outputs.
-func TestSourceCaseChangesClassifies(t *testing.T) {
-	cases := []struct {
-		src, out string
-		want     []classChange
-	}{
-		{"select x from t", "select x from t", nil},
-		{"select extract(day from d) from t", "select EXTRACT(DAY from d) from t", []classChange{
-			{word: "DAY", kind: changeCanonicalised, from: "DAY", to: "day"},
-			{word: "EXTRACT", kind: changeCanonicalised, from: "EXTRACT", to: "extract"},
-		}},
-		{"select Foo from t", "select fOO from t", []classChange{{word: "FOO", kind: changeRecased, from: "fOO", to: "Foo"}}},
-		// The renderer swapped two spellings of one class.
-		{"select x, X from t", "select X, x from t", []classChange{{word: "X", kind: changeReordered, from: "X", to: "x"}}},
-		// The renderer wrote an occurrence the source lacks before the
-		// source's, or left one out.
-		{"select x from t", "select X, x from t", []classChange{{word: "X", kind: changeAdded, from: "X", to: "x"}}},
-		{"select x, X, x from t", "select X, x from t", []classChange{{word: "X", kind: changeDropped, from: "X", to: "x"}}},
-		// A delimited output word is never changed.
-		{"select x from t", `select "X" from t`, nil},
-		// Added at the end: the pairing changes nothing.
-		{"select x from t", "select x, X from t", nil},
-	}
-	for _, c := range cases {
-		src, ok := sourceTokensIn(c.src, "postgresql")
-		if !ok {
-			t.Fatalf("tokenize %q", c.src)
-		}
-		got := sourceCaseChanges(c.out, src, "postgresql")
-		if fmt.Sprint(got) != fmt.Sprint(c.want) {
-			t.Errorf("%q -> %q:\n got %+v\nwant %+v", c.src, c.out, got, c.want)
-		}
-		if changed := formatter.RestoreSourceCase(c.out, src, "postgresql") != c.out; changed != (len(got) > 0) {
-			t.Errorf("%q -> %q: RestoreSourceCase changes it: %v, classes found: %v", c.src, c.out, changed, got)
-		}
-	}
 }

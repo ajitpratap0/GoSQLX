@@ -115,7 +115,7 @@ func benchmarkFormatRW(b *testing.B, fold recase.Fold) {
 		d := keywords.SQLDialect(dialect)
 		var sqls []string
 		for _, st := range rwValid(b, dialect) {
-			sql := recase.Words(st.SQL, fold)
+			sql := recase.Words(st.SQL, dialect, fold)
 			// Comments that cannot be placed make Format refuse by design.
 			if _, err := gosqlx.FormatWithDialect(sql, opts, d); err == nil {
 				sqls = append(sqls, sql)

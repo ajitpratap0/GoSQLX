@@ -22,36 +22,232 @@ import (
 // writeTSQLNested writes a nested statement followed by its terminator,
 // including opaque leaves. It reports whether anything was written.
 func writeTSQLNested(buf *bytes.Buffer, stmt Statement) bool {
-	text, term := TSQLNested(stmt)
-	if text == "" {
-		return false
-	}
-	buf.WriteString(text)
-	buf.WriteString(term)
-	return true
+	_, _, ok := writeTSQLNestedIn(buf, stmt, nil, 0)
+	return ok
 }
 
 // TSQLNested returns the text of a statement nested in a T-SQL block (the
 // body of BEGIN ... END, TRY ... CATCH, IF or WHILE) and the terminator SQL()
 // writes after it: ";", "\n;" when the text may end in a line comment, or ""
-// after a label. text is "" for a statement that renders to nothing. The
-// formatter uses it to lay a block out over several lines with exactly the
-// tokens SQL() writes.
+// after a label. text is "" for a statement that renders to nothing.
+// TSQLBlockLayout lays a whole block out with exactly these texts.
 func TSQLNested(stmt Statement) (text, term string) {
-	text = strings.TrimRight(strings.TrimSpace(stmtSQL(stmt)), "; \t\r\n")
-	if text == "" {
+	buf := getBuf()
+	defer putBuf(buf)
+	if !writeTSQLNestedText(buf, stmt, nil, 0) {
 		return "", ""
 	}
+	text = buf.String()
+	return text, tsqlNestedTerm(stmt, buf.Bytes())
+}
+
+// writeTSQLNestedIn writes stmt as a statement nested in a block body at
+// depth: its text (see TSQLNested) followed by its terminator. term is the
+// terminator; ok is false when the text is empty, and then nothing is
+// written. With lay, the lines of a typed block are recorded at depth.
+func writeTSQLNestedIn(buf *bytes.Buffer, stmt Statement, lay *tsqlLayout, depth int) (start int, term string, ok bool) {
+	start = buf.Len()
+	if !writeTSQLNestedText(buf, stmt, lay, depth) {
+		return start, "", false
+	}
+	term = tsqlNestedTerm(stmt, buf.Bytes()[start:])
+	buf.WriteString(term)
+	return start, term, true
+}
+
+// writeTSQLNestedText writes the text TSQLNested returns for stmt: its SQL()
+// without the surrounding whitespace and trailing terminators. It reports
+// whether the text is non-empty; nothing is written when it is empty. With
+// lay, the lines of a typed block are recorded at depth.
+func writeTSQLNestedText(buf *bytes.Buffer, stmt Statement, lay *tsqlLayout, depth int) bool {
+	start := buf.Len()
+	mark := lay.mark()
+	block := lay != nil && isTSQLBlock(stmt)
+	if block {
+		writeTSQLBlock(buf, stmt, lay, depth)
+	} else {
+		writeStmt(buf, stmt)
+	}
+	out := buf.Bytes()[start:]
+	text := bytes.TrimRight(bytes.TrimSpace(out), "; \t\r\n")
+	if len(text) == 0 {
+		buf.Truncate(start)
+		lay.truncate(mark)
+		return false
+	}
+	if len(text) != len(out) {
+		if block {
+			// A block's SQL() starts with BEGIN and ends with END, so
+			// this does not happen; if it did, its recorded lines would
+			// no longer be the text.
+			lay.broken = true
+		}
+		copy(out, text) // text starts at out[cap(out)-cap(text)]
+		buf.Truncate(start + len(text))
+	}
+	return true
+}
+
+// tsqlNestedTerm returns the terminator SQL() writes after text, the text
+// of the nested statement stmt.
+func tsqlNestedTerm(stmt Statement, text []byte) string {
 	if isTSQLLabel(stmt) {
 		// A label (name:) is not a statement of its own; a ';' after it
 		// would be an empty statement.
-		return text, ""
+		return ""
 	}
-	if i := strings.LastIndexByte(text, '\n'); strings.Contains(text[i+1:], "--") {
+	if i := bytes.LastIndexByte(text, '\n'); bytes.Contains(text[i+1:], lineCommentStart) {
 		// Opaque text may end in a line comment; keep ';' out of it.
-		return text, "\n;"
+		return "\n;"
 	}
-	return text, ";"
+	return ";"
+}
+
+var lineCommentStart = []byte("--")
+
+// isTSQLBlock reports whether stmt is a typed T-SQL BEGIN ... END block or
+// TRY ... CATCH pair, the statements TSQLBlockLayout lays out line by line.
+func isTSQLBlock(stmt Statement) bool {
+	switch b := stmt.(type) {
+	case *BlockStatement:
+		return b != nil
+	case *TryCatchStatement:
+		return b != nil
+	}
+	return false
+}
+
+// TSQLBlockLine is one line of the layout of a typed T-SQL block (see
+// TSQLBlockLayout).
+type TSQLBlockLine struct {
+	// Depth is the nesting depth: 0 for the block's own BEGIN and END,
+	// one more for each block the line is in.
+	Depth int
+	// Text is BEGIN, END, BEGIN TRY, END TRY, BEGIN CATCH, END CATCH or
+	// the text of a body statement (see TSQLNested).
+	Text string
+	// Term is the terminator written after Text: the body statement's
+	// terminator, or ";" after the END of a nested block, unless the
+	// source did not end the statement with ';'.
+	Term string
+
+	from, to int // Text is the block's SQL()[from:to] when to > 0
+}
+
+// tsqlLayout collects the lines of a block's layout while its SQL() is
+// written; a nil *tsqlLayout writes SQL() only.
+type tsqlLayout struct {
+	lines  []TSQLBlockLine
+	broken bool
+}
+
+func (l *tsqlLayout) mark() int {
+	if l == nil {
+		return 0
+	}
+	return len(l.lines)
+}
+
+func (l *tsqlLayout) truncate(mark int) {
+	if l != nil {
+		l.lines = l.lines[:mark]
+	}
+}
+
+func (l *tsqlLayout) keyword(depth int, text string) {
+	if l != nil {
+		l.lines = append(l.lines, TSQLBlockLine{Depth: depth, Text: text})
+	}
+}
+
+// TSQLBlockLayout returns the SQL() text of a typed T-SQL BEGIN ... END
+// block or BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH pair, rendering
+// it once, and the lines of a layout that puts each keyword and body
+// statement on its own line, nested ones deeper:
+//
+//	BEGIN                    depth 0
+//	UPDATE t SET a = 1  ;    depth 1, term ";"
+//	BEGIN                    depth 1
+//	SELECT 2  ;              depth 2
+//	END  ;                   depth 1
+//	END                      depth 0
+//
+// The texts are those SQL() writes, in the same order; only the whitespace
+// between them and the terminator after a nested END may differ. ok is false
+// when s is not such a block; the lines are then nil.
+func TSQLBlockLayout(s Statement) (sql string, lines []TSQLBlockLine, ok bool) {
+	if !isTSQLBlock(s) {
+		return stmtSQL(s), nil, false
+	}
+	lay := tsqlLayout{lines: make([]TSQLBlockLine, 0, tsqlBlockLines(s))}
+	buf := getBuf()
+	defer putBuf(buf)
+	writeTSQLBlock(buf, s, &lay, 0)
+	sql = buf.String()
+	if lay.broken {
+		return sql, nil, false
+	}
+	for i := range lay.lines {
+		if l := &lay.lines[i]; l.to > 0 {
+			l.Text = sql[l.from:l.to]
+		}
+	}
+	return sql, lay.lines, true
+}
+
+// tsqlBlockLines returns at most the number of lines TSQLBlockLayout lays
+// block s out in.
+func tsqlBlockLines(s Statement) int {
+	n := 0
+	body := func(stmts []Statement) {
+		for _, stmt := range stmts {
+			if isTSQLBlock(stmt) {
+				n += tsqlBlockLines(stmt)
+			} else {
+				n++
+			}
+		}
+	}
+	switch b := s.(type) {
+	case *BlockStatement:
+		n += 2
+		body(b.Body)
+	case *TryCatchStatement:
+		n += 4
+		body(b.Try)
+		body(b.Catch)
+	}
+	return n
+}
+
+// writeTSQLBlock writes the SQL() of a typed block, recording its lines at
+// depth in lay unless lay is nil. The END that closes it is recorded as the
+// last line.
+func writeTSQLBlock(buf *bytes.Buffer, s Statement, lay *tsqlLayout, depth int) {
+	switch b := s.(type) {
+	case *BlockStatement:
+		if b == nil {
+			return
+		}
+		buf.WriteString("BEGIN")
+		lay.keyword(depth, "BEGIN")
+		writeTSQLBodyIn(buf, b.Body, &b.Unterminated, lay, depth+1)
+		buf.WriteString(" END")
+		lay.keyword(depth, "END")
+	case *TryCatchStatement:
+		if b == nil {
+			return
+		}
+		buf.WriteString("BEGIN TRY")
+		lay.keyword(depth, "BEGIN TRY")
+		writeTSQLBodyIn(buf, b.Try, &b.TryUnterminated, lay, depth+1)
+		buf.WriteString(" END TRY BEGIN CATCH")
+		lay.keyword(depth, "END TRY")
+		lay.keyword(depth, "BEGIN CATCH")
+		writeTSQLBodyIn(buf, b.Catch, &b.CatchUnterminated, lay, depth+1)
+		buf.WriteString(" END CATCH")
+		lay.keyword(depth, "END CATCH")
+	}
 }
 
 // isTSQLLabel reports whether stmt is a label: a typed LabelStatement, or the
@@ -70,14 +266,36 @@ func isTSQLLabel(stmt Statement) bool {
 // statements the source did not end with ';' (BlockStatement.Unterminated):
 // their ';' is left out.
 func writeTSQLBody(buf *bytes.Buffer, body []Statement, open *StatementMarks) {
+	writeTSQLBodyIn(buf, body, open, nil, 0)
+}
+
+// writeTSQLBodyIn is writeTSQLBody recording the lines of the statements at
+// depth in lay unless lay is nil.
+func writeTSQLBodyIn(buf *bytes.Buffer, body []Statement, open *StatementMarks, lay *tsqlLayout, depth int) {
 	for i, stmt := range body {
 		buf.WriteByte(' ')
-		if !writeTSQLNested(buf, stmt) {
+		start, term, ok := writeTSQLNestedIn(buf, stmt, lay, depth)
+		if !ok {
 			buf.Truncate(buf.Len() - 1)
 			continue
 		}
-		if open.Has(i) && buf.Len() > 0 && buf.Bytes()[buf.Len()-1] == ';' {
+		textEnd := buf.Len() - len(term)
+		isOpen := open.Has(i)
+		if isOpen && buf.Len() > 0 && buf.Bytes()[buf.Len()-1] == ';' {
 			buf.Truncate(buf.Len() - 1)
+		}
+		switch {
+		case lay == nil:
+		case isTSQLBlock(stmt):
+			// Its lines end with its END.
+			if !isOpen {
+				lay.lines[len(lay.lines)-1].Term = ";"
+			}
+		default:
+			if isOpen {
+				term = ""
+			}
+			lay.lines = append(lay.lines, TSQLBlockLine{Depth: depth, Term: term, from: start, to: textEnd})
 		}
 	}
 }
@@ -114,10 +332,12 @@ func (s *BlockStatement) SQL() string {
 	}
 	buf := getBuf()
 	defer putBuf(buf)
-	buf.WriteString("BEGIN")
-	writeTSQLBody(buf, s.Body, &s.Unterminated)
-	buf.WriteString(" END")
+	s.writeSQL(buf)
 	return buf.String()
+}
+
+func (s *BlockStatement) writeSQL(buf *bytes.Buffer) {
+	writeTSQLBlock(buf, s, nil, 0)
 }
 
 // SQL returns the TRY/CATCH pair.
@@ -127,12 +347,12 @@ func (s *TryCatchStatement) SQL() string {
 	}
 	buf := getBuf()
 	defer putBuf(buf)
-	buf.WriteString("BEGIN TRY")
-	writeTSQLBody(buf, s.Try, &s.TryUnterminated)
-	buf.WriteString(" END TRY BEGIN CATCH")
-	writeTSQLBody(buf, s.Catch, &s.CatchUnterminated)
-	buf.WriteString(" END CATCH")
+	s.writeSQL(buf)
 	return buf.String()
+}
+
+func (s *TryCatchStatement) writeSQL(buf *bytes.Buffer) {
+	writeTSQLBlock(buf, s, nil, 0)
 }
 
 func writeTSQLIfBranch(buf *bytes.Buffer, branch *IfBranch, followed bool) {

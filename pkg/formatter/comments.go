@@ -1399,11 +1399,16 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 	}
 	for _, c := range work {
 		n := sort.Search(len(src), func(k int) bool { return before(c.Start, src[k].Start) })
-		prev, next := n-1, n // source tokens around the comment; next < len(src)
+		prev, next := n-1, n // source tokens around the comment; next may be len(src)
 		line := isLineText(c.Text)
-		trails := prev >= 0 && c.Start.Line == src[prev].End.Line &&
-			(line || src[next].Start.Line > c.End.Line)
-		if !trails && prev >= 0 && c.Start.Line == src[prev].End.Line {
+		// A comment can sit inside one token: the tokenizer folds
+		// U&'x' /* c */ UESCAPE '!' into a single literal and records the
+		// comment separately. The renderer writes that token as one piece, so
+		// the comment cannot go back inside it; it follows the token.
+		inside := prev >= 0 && before(c.Start, src[prev].End)
+		trails := inside || (prev >= 0 && next < len(src) && c.Start.Line == src[prev].End.Line &&
+			(line || src[next].Start.Line > c.End.Line))
+		if !trails && prev >= 0 && next < len(src) && c.Start.Line == src[prev].End.Line {
 			// A block comment between two tokens of a line stays after the
 			// first when the renderer starts a new line at the second.
 			if r, ok := m.find(next); ok {
@@ -1434,7 +1439,7 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 				placed = true
 			}
 		}
-		if !placed {
+		if !placed && next < len(src) {
 			if r, ok := m.find(next); ok {
 				at := rt[r].start
 				ls := at

@@ -15,6 +15,7 @@
 package tokenizer
 
 import (
+	"runtime/debug"
 	"testing"
 )
 
@@ -36,14 +37,19 @@ func TestDelimitedNamesDoNotCostExtraAllocations(t *testing.T) {
 			"SELECT a, b, c, d, e FROM t WHERE a = 1 AND b = 2",
 		},
 	}
+	// Measure Tokenize alone on one held tokenizer with the collector off: a
+	// GC during the run empties the tokenizer pool, and the replacement
+	// tokenizer's allocations then land on whichever case was running
+	// (seen on loaded Windows runners).
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	tkz := GetTokenizer()
+	defer PutTokenizer(tkz)
 	allocs := func(sql string) float64 {
 		in := []byte(sql)
 		return testing.AllocsPerRun(50, func() {
-			tkz := GetTokenizer()
 			if _, err := tkz.Tokenize(in); err != nil {
 				t.Fatal(err)
 			}
-			PutTokenizer(tkz)
 		})
 	}
 	for _, tc := range cases {

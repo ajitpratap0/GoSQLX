@@ -578,22 +578,14 @@ func TestProfileRegressedUsesTheHeadBinaries(t *testing.T) {
 		t.Skip("bash not installed")
 	}
 	dir := t.TempDir()
-	write := func(rel, content string, mode os.FileMode) {
-		p := filepath.Join(dir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(content), mode); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("suite.tsv", "0\t./pkg/gosqlx\t^BenchmarkParseE2E$\n1\t./pkg/sql/tokenizer\t^BenchmarkTokenize$\n", 0o600)
-	write("regressed.tsv", "BenchmarkTokenize/scratch/join\t1\t^BenchmarkTokenize$/^scratch$/^join$\n", 0o600)
-	write("src/head/pkg/sql/tokenizer/.keep", "", 0o600)
+	write := func(rel, content string, executable bool) { putFile(t, dir, rel, content, executable) }
+	write("suite.tsv", "0\t./pkg/gosqlx\t^BenchmarkParseE2E$\n1\t./pkg/sql/tokenizer\t^BenchmarkTokenize$\n", false)
+	write("regressed.tsv", "BenchmarkTokenize/scratch/join\t1\t^BenchmarkTokenize$/^scratch$/^join$\n", false)
+	write("src/head/pkg/sql/tokenizer/.keep", "", false)
 	write("bin/head/L1/pkg_sql_tokenizer.test", `#!/usr/bin/env bash
 for a in "$@"; do case $prev in -test.cpuprofile) : >"$a" ;; esac; prev=$a; done
 echo "cwd=$(basename "$PWD") gogc=$GOGC limit=${GOMEMLIMIT:-unset} procs=$GOMAXPROCS args=$*"
-`, 0o700)
+`, true)
 	run := func() string {
 		cmd := exec.Command("bash", filepath.Join(repoRoot, "scripts", "perf", "profile-regressed.sh"), "-t", "1x", dir)
 		out, err := cmd.CombinedOutput()
@@ -602,14 +594,14 @@ echo "cwd=$(basename "$PWD") gogc=$GOGC limit=${GOMEMLIMIT:-unset} procs=$GOMAXP
 		}
 		return string(out)
 	}
-	write("status", "pass\n", 0o600)
+	write("status", "pass\n", false)
 	if out := run(); !strings.Contains(out, "nothing to profile") {
 		t.Errorf("pass verdict: %s", out)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "profile")); err == nil {
 		t.Error("a pass verdict must not profile")
 	}
-	write("status", "regression\n", 0o600)
+	write("status", "regression\n", false)
 	run()
 	bench, err := readUnderErr(dir, "profile/Tokenize_scratch_join.bench.txt")
 	if err != nil {

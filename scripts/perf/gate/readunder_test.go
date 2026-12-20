@@ -17,6 +17,7 @@ package main
 import (
 	"os"
 	"testing"
+	"testing/fstest"
 )
 
 // readUnderErr reads name (slash-separated, relative) inside dir through an
@@ -38,4 +39,25 @@ func readUnder(t *testing.T, dir, name string) []byte {
 		t.Fatalf("read %s: %v", name, err)
 	}
 	return b
+}
+
+// putFile writes content at rel (slash-separated) under dir, creating the
+// parent directories, by copying a one-file in-memory tree with os.CopyFS.
+// CopyFS creates directories and files with the default modes (0777/0666,
+// less the umask) and keeps only the executable bit of mode, so fixtures get
+// no hand-picked permission bits; executable marks a stub script runnable. An
+// existing file at rel is replaced.
+func putFile(t *testing.T, dir, rel, content string, executable bool) {
+	t.Helper()
+	if root, err := os.OpenRoot(dir); err == nil {
+		_ = root.Remove(rel) // CopyFS refuses to overwrite
+		root.Close()
+	}
+	f := &fstest.MapFile{Data: []byte(content)}
+	if executable {
+		f.Mode = 0o100
+	}
+	if err := os.CopyFS(dir, fstest.MapFS{rel: f}); err != nil {
+		t.Fatalf("write %s: %v", rel, err)
+	}
 }

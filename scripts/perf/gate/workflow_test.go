@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"gopkg.in/yaml.v3"
 )
@@ -242,16 +243,15 @@ func TestPerfGateChangesJobDiffsRenamesAndOddNames(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			repo := filepath.Join(dir, "repo")
-			hooks := filepath.Join(dir, "no-hooks")
-			if err := os.Mkdir(hooks, 0o700); err != nil {
+			repo, err := os.MkdirTemp(dir, "repo")
+			if err != nil {
 				t.Fatal(err)
 			}
 			env := isolatedGitEnv()
 			git := func(args ...string) {
 				t.Helper()
 				cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@e",
-					"-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + hooks, "-c", "rerere.enabled=false"}, args...)...)
+					"-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.DevNull, "-c", "rerere.enabled=false"}, args...)...)
 				cmd.Env = env
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -259,16 +259,13 @@ func TestPerfGateChangesJobDiffsRenamesAndOddNames(t *testing.T) {
 			}
 			write := func(name, content string) {
 				t.Helper()
-				p := filepath.Join(repo, name)
-				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-					t.Fatal(err)
+				if root, err := os.OpenRoot(repo); err == nil {
+					_ = root.Remove(name) // CopyFS refuses to overwrite
+					root.Close()
 				}
-				if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+				if err := os.CopyFS(repo, fstest.MapFS{name: {Data: []byte(content)}}); err != nil {
 					t.Skipf("filesystem refuses %q: %v", name, err)
 				}
-			}
-			if err := os.Mkdir(repo, 0o700); err != nil {
-				t.Fatal(err)
 			}
 			git("init", "-q", "-b", "main")
 			write("README.md", "base\n")
@@ -342,21 +339,15 @@ func TestPerfGateOverrideNeedsAJustification(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			bin := filepath.Join(dir, "bin")
-			if err := os.Mkdir(bin, 0o700); err != nil {
-				t.Fatal(err)
-			}
 			if err := os.WriteFile(filepath.Join(dir, "pr.fixture"), []byte(tc.pr), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			stub := "#!/usr/bin/env bash\n[ \"$1 $2\" = \"api repos/o/r/pulls/7\" ] || exit 9\ncat \"$FIXTURE\"\n"
-			if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(stub), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.Command("bash", "-e", "-c", script)
+			// gh is a shell function in front of the step, so no stub
+			// executable is written.
+			stub := "gh() { [ \"$1 $2\" = \"api repos/o/r/pulls/7\" ] || exit 9; cat \"$FIXTURE\"; }\n"
+			cmd := exec.Command("bash", "-e", "-c", stub+script)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"FIXTURE="+filepath.Join(dir, "pr.fixture"), "GH_REPO=o/r", "PR_NUMBER=7", "RUNNER_TEMP="+dir,
+			cmd.Env = append(os.Environ(), "FIXTURE="+filepath.Join(dir, "pr.fixture"), "GH_REPO=o/r", "PR_NUMBER=7", "RUNNER_TEMP="+dir,
 				"GITHUB_OUTPUT="+filepath.Join(dir, "output"), "GITHUB_STEP_SUMMARY="+filepath.Join(dir, "summary"))
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.ok {

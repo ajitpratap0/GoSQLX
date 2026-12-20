@@ -572,7 +572,14 @@ func (p *Parser) parseExtractExpression() (ast.Expression, error) {
 	if field == "" {
 		return nil, p.expectedError("date/time field (YEAR, MONTH, DAY, etc.)")
 	}
-	p.noteWord()
+	if t := &p.currentToken.Token; t.Quote != 0 || t.Type >= models.TokenRangeStringStart && t.Type < models.TokenRangeStringEnd {
+		// EXTRACT('day' FROM x), EXTRACT("day" FROM x): the renderer
+		// writes the field as a bare upper-case word the source does not
+		// spell bare, a word RestoreSourceCase pairs with a name.
+		p.taintSpelling()
+	} else {
+		p.noteWord()
+	}
 	p.advance() // Consume field
 
 	// FROM keyword

@@ -671,6 +671,10 @@ func (p *Parser) parseJSONTail() ([]ast.Expression, error) {
 				kw += " UNIQUE"
 				if p.isWord("KEYS") {
 					p.advance()
+				} else {
+					// The renderer writes WITH UNIQUE KEYS: KEYS is a
+					// word the source does not have.
+					p.taintSpelling()
 				}
 				kw += " KEYS"
 			}

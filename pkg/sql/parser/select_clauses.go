@@ -967,14 +967,20 @@ func (p *Parser) supportsGroupByAll() bool {
 // WITH ROLLUP, WITH CUBE and (ClickHouse) WITH TOTALS. They are kept as
 // written: MariaDB rejects the equivalent ROLLUP(...) form.
 func (p *Parser) parseGroupByWithModifiers(stmt *ast.SelectStatement) {
+	// The renderer writes WITH ROLLUP or WITH CUBE, then WITH TOTALS, each
+	// once (noteClauseOrder).
+	var last uint8
 	for p.isType(models.TokenTypeWith) {
 		next := p.peekToken().Token.Value
 		switch {
 		case equalsUpper(next, "ROLLUP") && !stmt.DialectExtras().GroupByModifiers.WithCube:
+			p.noteClauseOrder(&last, 1, false)
 			stmt.EnsureExtras().GroupByModifiers.WithRollup = true
 		case equalsUpper(next, "CUBE") && !stmt.DialectExtras().GroupByModifiers.WithRollup:
+			p.noteClauseOrder(&last, 1, false)
 			stmt.EnsureExtras().GroupByModifiers.WithCube = true
 		case equalsUpper(next, "TOTALS"):
+			p.noteClauseOrder(&last, 2, false)
 			stmt.EnsureExtras().GroupByModifiers.WithTotals = true
 		default:
 			return
@@ -1112,10 +1118,13 @@ func (p *Parser) parseClickHouseWithFill() (*ast.WithFillClause, error) {
 	p.noteWord()
 	p.advance() // FILL
 	fill := &ast.WithFillClause{Pos: pos}
+	// The renderer writes FROM, TO, STEP in that order, each once.
+	var last uint8
 	for {
 		v := p.currentToken.Token.Value
 		switch {
 		case equalsUpper(v, "FROM"):
+			p.noteClauseOrder(&last, 1, false)
 			p.noteWord()
 			p.advance()
 			e, err := p.parseExpression()
@@ -1124,6 +1133,7 @@ func (p *Parser) parseClickHouseWithFill() (*ast.WithFillClause, error) {
 			}
 			fill.From = e
 		case equalsUpper(v, "TO"):
+			p.noteClauseOrder(&last, 2, false)
 			p.noteWord()
 			p.advance()
 			e, err := p.parseExpression()
@@ -1132,6 +1142,7 @@ func (p *Parser) parseClickHouseWithFill() (*ast.WithFillClause, error) {
 			}
 			fill.To = e
 		case equalsUpper(v, "STEP"):
+			p.noteClauseOrder(&last, 3, false)
 			p.noteWord()
 			p.advance()
 			e, err := p.parseExpression()

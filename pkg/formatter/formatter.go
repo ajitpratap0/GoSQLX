@@ -170,7 +170,7 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 	if !useDialect {
 		parseDialect = ""
 	}
-	parsedAST, certified, release, err := parsehook.ParseTokensForFormat(tokens, sql, parseDialect)
+	parsedAST, cert, release, err := parsehook.ParseTokensForFormat(tokens, sql, parseDialect)
 	defer release.Release()
 	if err != nil {
 		if emptyinput.OnlyTerminators(tokens) {
@@ -217,7 +217,7 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 	// spelling itself: RestoreSourceCase is then skipped (see spellgate).
 	// The parser does not read comments: they must also come out as the
 	// comments they are in the source (spellgate.CommentsStable).
-	return spellgate.Finish(out, certified && spellgate.CommentsStable(comments), func(out string) string {
+	return spellgate.Finish(out, cert.OK && spellgate.CommentsStable(comments) && sourceQuotesKept(out, tokens, f.opts.Dialect, cert), func(out string) string {
 		return RestoreSourceCase(out, tokens, f.opts.Dialect)
 	}), nil
 }

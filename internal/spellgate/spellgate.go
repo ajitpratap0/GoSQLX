@@ -11,7 +11,8 @@
 // of queries (SELECT and set operations) whose syntax words are all spelled
 // in upper case in the source (parsehook.ParseTokensForFormat), and the
 // format entry points keep that only when the source comments come back
-// unchanged (CommentsStable); every other call restores, so formatting
+// unchanged (CommentsStable) and the quoting of the source comes back
+// (QuotesKept); every other call restores, so formatting
 // output is what it was.
 //
 // The mode switch is for tests and benchmarks only: ForceRestore restores
@@ -161,4 +162,28 @@ func CommentsStable(comments []models.Comment) bool {
 		}
 	}
 	return true
+}
+
+// Certificate is what a format parse vouches for (see
+// internal/parsehook.ParseTokensForFormat): OK reports that the renderer
+// writes every case-significant source word as the source spells it, and
+// Literals and Delimited count the string literals and the delimited tokens
+// ('"', '`' or brackets, or backquotes the tokenizer dropped) of the source
+// tokens, which the format entry points check against the formatted SQL
+// (Quoted).
+type Certificate struct {
+	OK                  bool
+	Literals, Delimited int
+}
+
+// QuotesKept reports whether out, the SQL rendered in dialect from the
+// source tokens src that c counts, writes back the quoting of the source,
+// so a certified parse still holds (see pkg/formatter's sourceQuotesKept,
+// which sets it). It is nil until pkg/formatter is linked.
+var QuotesKept func(out string, src []models.TokenWithSpan, dialect string, c Certificate) bool
+
+// Quoted reports whether c certifies out: c.OK and QuotesKept(out, src,
+// dialect, c). A nil QuotesKept certifies nothing.
+func Quoted(c Certificate, out string, src []models.TokenWithSpan, dialect string) bool {
+	return c.OK && QuotesKept != nil && QuotesKept(out, src, dialect, c)
 }

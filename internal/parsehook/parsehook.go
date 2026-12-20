@@ -6,6 +6,7 @@
 package parsehook
 
 import (
+	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -36,14 +37,15 @@ var ParseTokensWithSource func(tokens []models.TokenWithSpan, sql string, dialec
 // parser.ParseWithDialect's for Oracle, whose execute-line check reads sql,
 // and a pooled parser's ParseFromModelTokens otherwise.
 //
-// certified reports that the renderer writes every case-significant word of
+// cert.OK reports that the renderer writes every case-significant word of
 // sql as sql spells it, so formatter.RestoreSourceCase would not change the
-// formatted SQL and internal/spellgate may skip it (see
+// formatted SQL and internal/spellgate may skip it once the formatted SQL
+// keeps the quoting cert counts (spellgate.Quoted; see
 // pkg/sql/parser/source_spelling.go). release, never nil, holds the pooled
 // parser until the caller is done formatting, as the format entry points
 // did before: call its Release once, on every path (defer it). The caller
 // also releases tree with ast.ReleaseAST. It is installed by pkg/sql/parser.
-var ParseTokensForFormat func(tokens []models.TokenWithSpan, sql string, dialect keywords.SQLDialect) (tree *ast.AST, certified bool, release Releaser, err error)
+var ParseTokensForFormat func(tokens []models.TokenWithSpan, sql string, dialect keywords.SQLDialect) (tree *ast.AST, cert spellgate.Certificate, release Releaser, err error)
 
 // Releaser returns what a parse borrowed from the pools.
 type Releaser interface {

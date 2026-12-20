@@ -395,6 +395,12 @@ func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 	if owner != nil {
 		owner.RightParenthesized = false
 	}
+	if p.spell&spellFormat != 0 && selectTailFollowsOrderBy(target) {
+		// (SELECT ... FORMAT JSON) ORDER BY json: the merged clauses are
+		// written before the operand's FORMAT, INTO, FOR JSON, OPTION,
+		// PROCEDURE or SETTINGS (noteClauseOrder).
+		p.taintSpelling()
+	}
 
 	var err error
 	if target.OrderBy, err = p.parseOrderByClause(); err != nil {
@@ -409,6 +415,18 @@ func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 		}
 	}
 	return nil
+}
+
+// selectTailFollowsOrderBy reports whether s has a clause the renderer writes
+// after ORDER BY / LIMIT: a trailing INTO, FOR JSON / XML, OPTION (...),
+// FORMAT, PROCEDURE or SETTINGS.
+func selectTailFollowsOrderBy(s *ast.SelectStatement) bool {
+	if len(s.Settings) > 0 {
+		return true
+	}
+	x := s.Extras
+	return x != nil && (x.Into != nil && x.Into.Trailing || x.ForOutput != nil || len(x.QueryHints) > 0 ||
+		x.OutputFormat != "" || x.Procedure != nil)
 }
 
 // parseQueryTail parses an ORDER BY / LIMIT / OFFSET / FETCH into the Tail of

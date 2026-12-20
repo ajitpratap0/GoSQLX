@@ -332,18 +332,56 @@ func (p *Parser) atTableRefEnd() bool {
 	return tableRefEndTypes.has(p.currentToken.Token.Type)
 }
 
+// Ranks of the parts of a table reference after its name, in the order the
+// renderer writes them (formatter tableRefSQL, ast writeTableRefPreAlias and
+// writeTableRefPostAlias), for noteClauseOrder: the parser accepts some of
+// them before or after the alias (FOR PATH, TABLESAMPLE) and the ones after
+// the alias in another order.
+const (
+	tableRankInheritStar uint8 = iota + 1
+	tableRankForPath
+	tableRankWithSchema
+	tableRankPartitions
+	tableRankPartitionFor
+	tableRankSystemTimeBefore
+	tableRankTimeTravel
+	tableRankSampleBefore
+	tableRankFlashback
+	tableRankAlias
+	tableRankFinal
+	tableRankSampleAfter
+	tableRankClickHouseSample
+	tableRankIndexHints
+	tableRankIndexed
+	tableRankQueryPartition
+	tableRankWithOffset
+	tableRankSystemTimeAfter
+	tableRankHints
+)
+
+// tableSampleRank is the rank of TABLESAMPLE clause s (see tableRankAlias):
+// the renderer writes it before the alias in Oracle, after it elsewhere.
+func tableSampleRank(s *ast.TableSampleClause) uint8 {
+	if s.AfterAlias {
+		return tableRankSampleAfter
+	}
+	return tableRankSampleBefore
+}
+
 // parseTableModifiersBeforeAlias parses the table modifiers that come
 // between a table name and its alias: MySQL PARTITION (...), FOR
 // SYSTEM_TIME, Snowflake time travel, SAMPLE / TABLESAMPLE and Oracle
-// flashback.
-func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
+// flashback. last is the noteClauseOrder rank of the part parsed last.
+func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference, last *uint8) error {
 	// PostgreSQL descendant marker: FROM parent * (the table and its
 	// inheritance children).
 	if p.isType(models.TokenTypeMul) && ref.Name != "" && ref.TableFunc == nil && p.dialectAllows(dialect.PostgreSQL) {
 		p.advance() // Consume *
 		tableModifiers(ref).InheritStar = true
+		*last = tableRankInheritStar
 	}
 	if p.isForPathStart() {
+		p.noteClauseOrder(last, tableRankForPath, false)
 		p.advance() // Consume FOR
 		p.advance() // Consume PATH
 		tableModifiers(ref).ForPath = true
@@ -354,9 +392,11 @@ func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
 			return err
 		}
 		tableModifiers(ref).WithSchema = cols
+		*last = tableRankWithSchema
 	}
 	if (p.isMySQLFamily() || p.IsOracle()) && p.isType(models.TokenTypePartition) &&
 		p.peekToken().Token.Type == models.TokenTypeLParen {
+		*last = tableRankPartitions
 		p.advance() // Consume PARTITION
 		names, err := p.parseParenthesizedWordList("partition name")
 		if err != nil {
@@ -366,6 +406,7 @@ func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
 	}
 	if p.IsOracle() && p.isType(models.TokenTypePartition) && p.peekToken().Token.Type == models.TokenTypeFor {
 		// Oracle PARTITION FOR (partition key value, ...)
+		*last = tableRankPartitionFor
 		p.advance() // Consume PARTITION
 		p.advance() // Consume FOR
 		if !p.isType(models.TokenTypeLParen) {
@@ -399,6 +440,7 @@ func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
 			return err
 		}
 		ref.ForSystemTime = clause
+		*last = tableRankSystemTimeBefore
 	}
 	if ref.TimeTravel == nil && p.isSnowflakeTimeTravelStart() {
 		tt, err := p.parseSnowflakeTimeTravel()
@@ -406,6 +448,7 @@ func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
 			return err
 		}
 		ref.TimeTravel = tt
+		*last = tableRankTimeTravel
 	}
 	if !hasTableSample(ref) && p.isTableSampleStart() {
 		sample, err := p.parseTableSample()
@@ -413,6 +456,7 @@ func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
 			return err
 		}
 		tableModifiers(ref).TableSample = sample
+		p.noteClauseOrder(last, tableSampleRank(sample), false)
 	}
 	if (ref.Modifiers == nil || ref.Modifiers.Flashback == nil) && p.isOracleFlashbackStart() {
 		fb, err := p.parseOracleFlashback()
@@ -420,6 +464,7 @@ func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
 			return err
 		}
 		tableModifiers(ref).Flashback = fb
+		p.noteClauseOrder(last, tableRankFlashback, false)
 	}
 	return nil
 }
@@ -434,22 +479,29 @@ func (p *Parser) isTableModifierAfterAliasStart() bool {
 
 // parseTableModifiersAfterAlias parses the table modifiers that follow the
 // alias: TABLESAMPLE, ClickHouse FINAL, MySQL index hints, SQLite INDEXED BY
-// / NOT INDEXED and SQL Server bare table hints t (NOLOCK).
-func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
+// / NOT INDEXED and SQL Server bare table hints t (NOLOCK). last is the
+// noteClauseOrder rank of the part parsed last.
+func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference, last *uint8) error {
 	if err := p.parseQueryPartition(ref); err != nil {
 		return err
 	}
+	if ref.Modifiers != nil && ref.Modifiers.QueryPartition != nil {
+		p.noteClauseOrder(last, tableRankQueryPartition, false)
+	}
 	if p.isForPathStart() {
+		p.noteClauseOrder(last, tableRankForPath, false)
 		p.advance() // Consume FOR
 		p.advance() // Consume PATH
 		tableModifiers(ref).ForPath = true
 	}
 	if p.isBigQueryWithOffset(ref) {
+		p.noteClauseOrder(last, tableRankWithOffset, false)
 		if err := p.parseBigQueryWithOffset(ref); err != nil {
 			return err
 		}
 	}
 	if p.IsClickHouse() && p.isUnquotedWord("FINAL") {
+		p.noteClauseOrder(last, tableRankFinal, false)
 		ref.Final = true
 		p.advance()
 		if p.isUnquotedWord("FINAL") {
@@ -458,6 +510,7 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 	}
 	// ClickHouse SAMPLE k [OFFSET m] of this table expression.
 	if p.IsClickHouse() && p.isUnquotedWord("SAMPLE") && p.peekToken().Token.Type == models.TokenTypeNumber {
+		p.noteClauseOrder(last, tableRankClickHouseSample, false)
 		sample, err := p.parseSampleClause()
 		if err != nil {
 			return err
@@ -470,8 +523,10 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 			return err
 		}
 		tableModifiers(ref).TableSample = sample
+		p.noteClauseOrder(last, tableSampleRank(sample), false)
 	}
 	for p.isIndexHintStart() {
+		p.noteClauseOrder(last, tableRankIndexHints, true)
 		hint, err := p.parseIndexHint()
 		if err != nil {
 			return err
@@ -483,6 +538,7 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 		}
 	}
 	if p.isSQLiteIndexedStart() {
+		p.noteClauseOrder(last, tableRankIndexed, false)
 		m := tableModifiers(ref)
 		if p.isType(models.TokenTypeNot) {
 			p.advance() // Consume NOT
@@ -501,6 +557,7 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 		}
 	}
 	if p.isBareTableHintListStart() && len(ref.TableHints) == 0 {
+		p.noteClauseOrder(last, tableRankHints, false)
 		tableModifiers(ref).HintsNoWith = true
 		p.advance() // Consume (
 		for {

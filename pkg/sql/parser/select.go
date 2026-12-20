@@ -338,6 +338,9 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 
 	// MySQL 8: INTO after the locking clause
 	if !hasSelectInto(selectStmt) && selectStmt.For != nil && p.isMySQLFamily() && p.isType(models.TokenTypeInto) {
+		// The renderer writes INTO before the locking clause
+		// (noteClauseOrder).
+		p.taintSpelling()
 		if err = p.parseTrailingSelectInto(selectStmt); err != nil {
 			return nil, err
 		}

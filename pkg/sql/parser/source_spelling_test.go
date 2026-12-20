@@ -84,15 +84,15 @@ func TestParseTokensForFormat_Certification(t *testing.T) {
 	}
 	for _, c := range cases {
 		toks := formatTokens(t, c.sql, c.dialect)
-		tree, certified, release, err := parsehook.ParseTokensForFormat(toks, c.sql, c.dialect)
+		tree, cert, release, err := parsehook.ParseTokensForFormat(toks, c.sql, c.dialect)
 		release.Release()
 		if err != nil {
 			t.Errorf("%s %q: %v", c.dialect, c.sql, err)
 			continue
 		}
 		ast.ReleaseAST(tree)
-		if certified != c.want {
-			t.Errorf("%s %q: certified = %v, want %v", c.dialect, c.sql, certified, c.want)
+		if cert.OK != c.want {
+			t.Errorf("%s %q: certified = %v, want %v", c.dialect, c.sql, cert.OK, c.want)
 		}
 	}
 }

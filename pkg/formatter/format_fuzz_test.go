@@ -4,6 +4,8 @@
 package formatter_test
 
 import (
+	"hash/fnv"
+	"math/bits"
 	"sort"
 	"strings"
 	"testing"
@@ -38,6 +40,27 @@ func corpusDialect(path string) uint8 {
 	return 0
 }
 
+// mixedCaseMask returns a mask for sql with about three words in four upper
+// case, fixed by the text: mostly upper-case input keeps the parse
+// certified (a lower-case syntax word fails it), while the lower-case names
+// it leaves pair with upper-case ones (FuzzFormatSourceCase).
+func mixedCaseMask(sql string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(sql))
+	m := h.Sum64()
+	return m | bits.RotateLeft64(m, 29)
+}
+
+// sourceCaseDialectIndex returns the index of d in sourceCaseDialects.
+func sourceCaseDialectIndex(d string) uint8 {
+	for i, x := range sourceCaseDialects {
+		if x == d {
+			return uint8(i)
+		}
+	}
+	return 0
+}
+
 // FuzzFormatSourceCase checks the source-case gate of the format entry
 // points (internal/spellgate) on SQL whose words are re-cased by a mask
 // (word n upper-case when bit n%64 is set, lower-case otherwise): in every
@@ -45,7 +68,8 @@ func corpusDialect(path string) uint8 {
 // ForceRestore. A certified call skips RestoreSourceCase, so this fails
 // when the post-pass would have changed a certified output (T1 of
 // TestFormat_SourceCaseOracle). The seeds are the testdata/**/*.sql
-// statements in their dialect, lower- and upper-cased.
+// statements in their dialect, lower-, upper- and mixed-case
+// (mixedCaseMask), and the TestFormat_SourceCaseOrder inputs.
 //
 //	go test -run '^$' -fuzz FuzzFormatSourceCase ./pkg/formatter
 func FuzzFormatSourceCase(f *testing.F) {
@@ -69,11 +93,18 @@ func FuzzFormatSourceCase(f *testing.F) {
 			if seeds%stride == 0 {
 				f.Add(unit, uint64(0), d)
 				f.Add(unit, ^uint64(0), d)
+				f.Add(unit, mixedCaseMask(unit), d)
 			}
 			seeds++
 		}
 	}
 	f.Add("SELECT EXTRACT(DAY FROM d), day FROM t WHERE x > INTERVAL '1' DAY", uint64(0b0101_0101), uint8(1))
+	for _, c := range sourceCaseOrderCases {
+		for _, d := range c.dialects {
+			f.Add(c.sql, ^uint64(0), sourceCaseDialectIndex(d))
+			f.Add(c.sql, mixedCaseMask(c.sql), sourceCaseDialectIndex(d))
+		}
+	}
 	modes := sourceCaseModes()
 	f.Fuzz(func(t *testing.T, sql string, mask uint64, dialect uint8) {
 		if len(sql) > fuzzSourceCaseMaxLen {

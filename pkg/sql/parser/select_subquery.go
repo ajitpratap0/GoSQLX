@@ -161,7 +161,8 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	// Modifiers between the table and its alias: PARTITION (...), FOR
 	// SYSTEM_TIME, Snowflake AT / BEFORE / CHANGES, SAMPLE / TABLESAMPLE,
 	// Oracle flashback.
-	if err := p.parseTableModifiersBeforeAlias(&tableRef); err != nil {
+	var last uint8 // noteClauseOrder rank of the part parsed last
+	if err := p.parseTableModifiersBeforeAlias(&tableRef, &last); err != nil {
 		return tableRef, err
 	}
 
@@ -182,6 +183,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			tableRef.AliasAS = as && p.aliasKeepsAS()
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
+			p.noteClauseOrder(&last, tableRankAlias, false)
 			p.advance()
 			if err := p.parseTableColumnAliases(&tableRef); err != nil {
 				return tableRef, err
@@ -195,7 +197,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 
 	// Modifiers after the alias: TABLESAMPLE, FINAL, index hints, INDEXED
 	// BY, SQL Server (NOLOCK).
-	if err := p.parseTableModifiersAfterAlias(&tableRef); err != nil {
+	if err := p.parseTableModifiersAfterAlias(&tableRef, &last); err != nil {
 		return tableRef, err
 	}
 
@@ -209,11 +211,13 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		}
 		sysTime.AfterAlias = true
 		tableRef.ForSystemTime = sysTime
+		p.noteClauseOrder(&last, tableRankSystemTimeAfter, false)
 	}
 
 	// SQL Server table hints: WITH (NOLOCK), WITH (ROWLOCK, UPDLOCK), etc.
 	if p.dialect == string(keywords.DialectSQLServer) && p.isType(models.TokenTypeWith) {
 		if p.peekToken().Token.Type == models.TokenTypeLParen {
+			p.noteClauseOrder(&last, tableRankHints, false)
 			hints, err := p.parseTableHints()
 			if err != nil {
 				return tableRef, err
@@ -365,7 +369,8 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		return ref, nil
 	}
 
-	if err := p.parseTableModifiersBeforeAlias(&ref); err != nil {
+	var last uint8 // noteClauseOrder rank of the part parsed last
+	if err := p.parseTableModifiersBeforeAlias(&ref, &last); err != nil {
 		return ref, err
 	}
 
@@ -386,6 +391,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			ref.AliasAS = as && p.aliasKeepsAS()
 			ref.Alias = p.currentToken.Token.Value
 			ref.AliasQuote = p.currentNameQuote()
+			p.noteClauseOrder(&last, tableRankAlias, false)
 			p.advance()
 			if err := p.parseTableColumnAliases(&ref); err != nil {
 				return ref, err
@@ -399,7 +405,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 
 	// Modifiers after the alias: TABLESAMPLE, FINAL, index hints, INDEXED
 	// BY, SQL Server (NOLOCK).
-	if err := p.parseTableModifiersAfterAlias(&ref); err != nil {
+	if err := p.parseTableModifiersAfterAlias(&ref, &last); err != nil {
 		return ref, err
 	}
 
@@ -413,11 +419,13 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		}
 		sysTime.AfterAlias = true
 		ref.ForSystemTime = sysTime
+		p.noteClauseOrder(&last, tableRankSystemTimeAfter, false)
 	}
 
 	// SQL Server table hints
 	if p.dialect == string(keywords.DialectSQLServer) && p.isType(models.TokenTypeWith) {
 		if p.peekToken().Token.Type == models.TokenTypeLParen {
+			p.noteClauseOrder(&last, tableRankHints, false)
 			hints, err := p.parseTableHints()
 			if err != nil {
 				return ref, err
@@ -439,6 +447,11 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if !p.isType(models.TokenTypeLParen) || !p.acceptsTableFunctionCall() || p.isBareTableHintListStart() {
 		return nil
+	}
+	if ref.TableFunc != nil {
+		// OUTER APPLY f (a)(b): the second argument list replaces the
+		// first, whose words are dropped (noteClauseOrder).
+		p.taintSpelling()
 	}
 	call, err := p.parseFunctionCall(ref.Name)
 	if err != nil {

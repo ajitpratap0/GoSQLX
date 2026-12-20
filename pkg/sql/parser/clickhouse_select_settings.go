@@ -42,6 +42,11 @@ func (p *Parser) parseTrailingSelectSettings(stmt ast.Statement) error {
 	if target == nil {
 		return goerrors.InvalidSyntaxError("SETTINGS must follow a SELECT", loc, "")
 	}
+	if target.Extras != nil && target.Extras.OutputFormat != "" {
+		// FORMAT written before SETTINGS: the renderer writes SETTINGS
+		// first (see noteClauseOrder).
+		p.taintSpelling()
+	}
 	target.Settings = settings
 	// Trailing output-format hint: SETTINGS ... FORMAT <name>. Format names
 	// may tokenize as keywords or literals (Values, Null), so any word token

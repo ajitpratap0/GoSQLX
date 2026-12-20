@@ -225,9 +225,21 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 		return star, nil
 	}
 	se := &ast.StarExpression{Star: star}
+	// The renderer writes the modifiers in one order (StarExpression.SQL):
+	// ILIKE / LIKE, EXCEPT / EXCLUDE (pattern or columns, written once),
+	// REPLACE, APPLY (repeatable), RENAME.
+	const (
+		rankIlike uint8 = iota + 1
+		rankExclude
+		rankReplace
+		rankApply
+		rankRename
+	)
+	var last uint8
 	for p.isStarModifierStart() {
 		switch {
 		case p.isUnquotedWord("ILIKE") || p.isType(models.TokenTypeLike):
+			p.noteClauseOrder(&last, rankIlike, false)
 			se.Like = p.isType(models.TokenTypeLike)
 			p.advance() // ILIKE / LIKE
 			if !p.isStringLiteral() {
@@ -239,6 +251,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 			}
 			se.Ilike = pat
 		case p.isType(models.TokenTypeExclude) || p.isUnquotedWord("EXCLUDE") || p.isType(models.TokenTypeExcept):
+			p.noteClauseOrder(&last, rankExclude, false)
 			se.ExcludeKeyword = strings.ToUpper(p.currentToken.Token.Value)
 			p.advance() // EXCLUDE / EXCEPT
 			if se.ExcludeKeyword == "EXCEPT" {
@@ -263,6 +276,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 			}
 			se.Exclude = append(se.Exclude, cols...)
 		case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
+			p.noteClauseOrder(&last, rankReplace, false)
 			p.advance() // REPLACE
 			se.ReplaceStrict = p.parseStrictWord() || se.ReplaceStrict
 			p.advance() // (
@@ -290,6 +304,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 			}
 			p.advance() // )
 		case p.isUnquotedWord("APPLY"):
+			p.noteClauseOrder(&last, rankApply, true)
 			p.advance() // APPLY
 			if !p.isType(models.TokenTypeLParen) {
 				// APPLY f: a bare function name, the same as APPLY (f),
@@ -313,6 +328,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 			p.advance() // )
 			se.Apply = append(se.Apply, fn)
 		default: // RENAME
+			p.noteClauseOrder(&last, rankRename, false)
 			p.advance() // RENAME
 			paren := p.isType(models.TokenTypeLParen)
 			if paren {
@@ -706,6 +722,11 @@ func (p *Parser) parseLimitOffsetInto(s *ast.SelectStatement) error {
 			}
 		case !sawOffset && p.isType(models.TokenTypeOffset):
 			sawOffset = true
+			if s.Extras != nil && s.Extras.RowsExamined != nil {
+				// The renderer writes ROWS EXAMINED after OFFSET
+				// (noteClauseOrder).
+				p.taintSpelling()
+			}
 			if err := p.parseOffsetValue(s); err != nil {
 				return err
 			}
@@ -847,19 +868,24 @@ func (p *Parser) parseOffsetValue(s *ast.SelectStatement) error {
 // or forbidden token is left unconsumed: the statement boundary rejects it,
 // the same way a duplicate LIMIT before the locking clause fails.
 func (p *Parser) parseLimitClausesAfterLocking(s *ast.SelectStatement) error {
+	// The renderer writes the limit clause before the locking clause, so
+	// any clause parsed here moves (noteClauseOrder).
 	for {
 		switch {
 		case p.isType(models.TokenTypeLimit) && s.Limit == nil && s.Fetch == nil &&
 			(s.Extras == nil || !s.Extras.LimitAll):
+			p.taintSpelling()
 			if err := p.parseLimitValue(s); err != nil {
 				return err
 			}
 		case p.isType(models.TokenTypeOffset) && s.Offset == nil:
+			p.taintSpelling()
 			if err := p.parseOffsetValue(s); err != nil {
 				return err
 			}
 		case p.isFetchClauseStart() && s.Fetch == nil && s.Limit == nil &&
 			(s.Extras == nil || !s.Extras.LimitAll):
+			p.taintSpelling()
 			f, err := p.parseFetchClause()
 			if err != nil {
 				return err

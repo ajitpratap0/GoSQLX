@@ -137,24 +137,10 @@ func (p *Parser) parseMatchRecognize() (*ast.MatchRecognizeClause, error) {
 	// ONE ROW PER MATCH / ALL ROWS PER MATCH
 	if strings.EqualFold(p.currentToken.Token.Value, "ONE") {
 		clause.RowsPerMatch = "ONE ROW PER MATCH"
-		p.noteWord()
-		p.advance() // ONE
-		p.noteWord()
-		p.advance() // ROW
-		p.noteWord()
-		p.advance() // PER
-		p.noteWord()
-		p.advance() // MATCH
+		p.noteRowsPerMatch("ROW")
 	} else if p.isType(models.TokenTypeAll) {
 		clause.RowsPerMatch = "ALL ROWS PER MATCH"
-		p.noteWord()
-		p.advance() // ALL
-		p.noteWord()
-		p.advance() // ROWS
-		p.noteWord()
-		p.advance() // PER
-		p.noteWord()
-		p.advance() // MATCH
+		p.noteRowsPerMatch("ROWS")
 	}
 
 	// AFTER MATCH SKIP ... — consume as raw text until PATTERN or DEFINE
@@ -246,7 +232,29 @@ func (p *Parser) parseMatchRecognize() (*ast.MatchRecognizeClause, error) {
 	}
 	p.advance() // Consume )
 
+	if p.spell&spellFormat != 0 && (clause.AfterMatch != "" || clause.Pattern != "") {
+		// The renderer leaves out AFTER MATCH or PATTERN text it does not
+		// take for raw text it can write back, dropping its words.
+		out := ast.MatchRecognizeSQL(clause, nil)
+		if !strings.Contains(out, clause.AfterMatch) || !strings.Contains(out, clause.Pattern) {
+			p.taintSpelling()
+		}
+	}
 	return clause, nil
+}
+
+// noteRowsPerMatch consumes the four words of ONE ROW PER MATCH (rows is
+// "ROW") or ALL ROWS PER MATCH (rows is "ROWS"), noting each as a word read
+// as syntax. The words are not checked, and the renderer writes the phrase
+// as above: a format parse of other words is tainted, as they move or drop.
+func (p *Parser) noteRowsPerMatch(rows string) {
+	for i, w := range [...]string{"", rows, "PER", "MATCH"} {
+		if i > 0 && !p.isUnquotedWord(w) {
+			p.taintSpelling()
+		}
+		p.noteWord()
+		p.advance()
+	}
 }
 
 // isPatternQuantifier reports whether v is a row-pattern quantifier token

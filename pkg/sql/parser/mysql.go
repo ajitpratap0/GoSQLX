@@ -27,6 +27,12 @@ import (
 // into an *ast.MatchAgainstExpression. matchFunc holds the already parsed
 // MATCH(col, ...) column list; the current token is AGAINST.
 func (p *Parser) parseMatchAgainst(matchFunc *ast.FunctionCall) (ast.Expression, error) {
+	if f := matchFunc; len(f.Parameters) > 0 || f.Over != nil || f.Distinct || f.Filter != nil ||
+		len(f.OrderBy) > 0 || len(f.WithinGroup) > 0 || f.NullTreatment != "" || f.Extras != nil {
+		// Only the column list of MATCH is kept: the words of anything
+		// else read with it (MATCH (a)(b) in ClickHouse) are dropped.
+		p.taintSpelling()
+	}
 	p.noteWord()
 	p.advance() // Consume AGAINST
 	if !p.isType(models.TokenTypeLParen) {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
+	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
 	"github.com/ajitpratap0/GoSQLX/internal/tokclass"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -93,6 +94,24 @@ func (p *Parser) taintSpelling() {
 	}
 }
 
+// noteClauseOrder taints a format parse that wrote a clause out of the
+// order the renderer writes it in. A parser that accepts optional clauses
+// in any order but stores them in fixed fields calls it with the clause's
+// rank in the renderer's order (counting from 1) and *last, the rank of the
+// clause before it (0 at the start). A clause that does not follow every
+// earlier one in that order (rank < *last), or that repeats when the
+// renderer writes it once (rank == *last and not repeatable: a repeat
+// overwrites or merges, and its words are dropped), moves or drops source
+// words, which shifts RestoreSourceCase's pairing of words equal ignoring
+// case ("* REPLACE (x AS y) EXCEPT (X)", written "* EXCEPT (X) REPLACE (x AS
+// y)"). The canonical order keeps certification.
+func (p *Parser) noteClauseOrder(last *uint8, rank uint8, repeatable bool) {
+	if rank < *last || rank == *last && !repeatable {
+		p.taintSpelling()
+	}
+	*last = rank
+}
+
 // noteSyntaxWord records that t, a word the parser read as syntax, has a
 // lower-case letter, unless t cannot be a case-significant source word:
 // it is delimited, a literal, or a keyword the tokenizer typed as one (the
@@ -151,38 +170,44 @@ func identifierBornKeyword(typ models.TokenType) bool {
 	return typ >= 0 && typ < models.TokenRangeKeywordEnd && identifierBorn[typ]
 }
 
-// sourceCaseCertified reports whether the format parse that built tree from
-// sql certifies its source spellings: no word read as syntax had a lower-case
+// sourceCaseCertified returns the certificate of the format parse that built
+// tree from sql: it is OK when the parse certifies its source spellings: no word read as syntax had a lower-case
 // letter, nothing tainted the parse, every statement is of a kind whose
 // grammar notes its syntax words, sql is ASCII (case folding beyond
 // ASCII, such as "ſ" to "S", is left to RestoreSourceCase) and every quoted
-// name of tokens, the source tokens, comes out unchanged (quotedNamesKept).
-func (p *Parser) sourceCaseCertified(tree *ast.AST, tokens []models.TokenWithSpan, sql string) bool {
+// name of tokens, the source tokens, comes out unchanged (sourceQuoting).
+func (p *Parser) sourceCaseCertified(tree *ast.AST, tokens []models.TokenWithSpan, sql string) spellgate.Certificate {
 	if p.spell != spellFormat || tree == nil {
-		return false
+		return spellgate.Certificate{}
 	}
 	for _, stmt := range tree.Statements {
 		switch stmt.(type) {
 		case *ast.SelectStatement, *ast.SetOperation:
 		default:
-			return false
+			return spellgate.Certificate{}
 		}
 	}
-	return isASCIIText(sql) && quotedNamesKept(tokens)
+	if !isASCIIText(sql) {
+		return spellgate.Certificate{}
+	}
+	return sourceQuoting(tokens)
 }
 
-// quotedNamesKept reports whether the renderer writes every quoted name
-// (or double-quoted string) of tokens back with its value unchanged, as
-// RestoreSourceCase, which pairs these as words by their unquoted value,
-// needs. It does not for a value with a '.', as the AST keeps a qualified
-// name as one dotted string and the renderer splits it at every dot ("a."
-// comes out as a.""), nor for one starting with '@' or '{', which it writes
-// bare as a stage reference, variable or query parameter (and MySQL then
-// reads "@a"."b", written @a.b, as one variable).
+// sourceQuoting returns the certificate of tokens, the source tokens of a
+// parse that certifies its spellings otherwise: it counts their string
+// literals and delimited tokens (for spellgate.Quoted) and is OK when the
+// renderer writes every quoted name (or double-quoted string) of tokens
+// back with its value unchanged, as RestoreSourceCase, which pairs these as
+// words by their unquoted value, needs. It does not for a value with a '.',
+// as the AST keeps a qualified name as one dotted string and the renderer
+// splits it at every dot ("a." comes out as a.""), nor for one starting with
+// '@' or '{', which it writes bare as a stage reference, variable or query
+// parameter (and MySQL then reads "@a"."b", written @a.b, as one variable).
 //
 // The MySQL tokenizer drops the backquotes of `name` without recording a
 // quote; such a token spans more of the (ASCII) source than its value.
-func quotedNamesKept(tokens []models.TokenWithSpan) bool {
+func sourceQuoting(tokens []models.TokenWithSpan) spellgate.Certificate {
+	c := spellgate.Certificate{OK: true}
 	for i := range tokens {
 		tw := &tokens[i]
 		t := &tw.Token
@@ -191,17 +216,24 @@ func quotedNamesKept(tokens []models.TokenWithSpan) bool {
 		case 0:
 			if t.Type != models.TokenTypeIdentifier ||
 				tw.Start.Line == tw.End.Line && tw.End.Column-tw.Start.Column == len(t.Value) {
+				if t.Type >= models.TokenRangeStringStart && t.Type < models.TokenRangeStringEnd {
+					c.Literals++
+				}
 				continue
 			}
 		default:
+			if t.Type >= models.TokenRangeStringStart && t.Type < models.TokenRangeStringEnd {
+				c.Literals++
+			}
 			continue
 		}
+		c.Delimited++
 		v := t.Value
 		if v != "" && (v[0] == '@' || v[0] == '{') || strings.IndexByte(v, '.') >= 0 {
-			return false
+			return spellgate.Certificate{}
 		}
 	}
-	return true
+	return c
 }
 
 // isASCIIText reports whether s has no byte outside ASCII.
@@ -222,7 +254,7 @@ type formatParse struct{ p *Parser }
 func (f formatParse) Release() { PutParser(f.p) }
 
 // parseTokensForFormat is internal/parsehook.ParseTokensForFormat.
-func parseTokensForFormat(tokens []models.TokenWithSpan, sql string, d keywords.SQLDialect) (*ast.AST, bool, parsehook.Releaser, error) {
+func parseTokensForFormat(tokens []models.TokenWithSpan, sql string, d keywords.SQLDialect) (*ast.AST, spellgate.Certificate, parsehook.Releaser, error) {
 	p := GetParser()
 	release := formatParse{p}
 	var (
@@ -234,7 +266,7 @@ func parseTokensForFormat(tokens []models.TokenWithSpan, sql string, d keywords.
 		// (parseWithSource), as parser.ParseWithDialect does.
 		in := sqlText{s: sql, isString: true}
 		if len(tokens) == 0 {
-			return nil, false, release, in.noStatementsError(tokens)
+			return nil, spellgate.Certificate{}, release, in.noStatementsError(tokens)
 		}
 		p.ApplyOptions(WithDialect(string(d)))
 		p.spell = spellFormat
@@ -247,7 +279,7 @@ func parseTokensForFormat(tokens []models.TokenWithSpan, sql string, d keywords.
 		tree, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {
-		return nil, false, release, err
+		return nil, spellgate.Certificate{}, release, err
 	}
 	return tree, p.sourceCaseCertified(tree, tokens, sql), release, nil
 }

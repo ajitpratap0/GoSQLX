@@ -16,6 +16,8 @@
 // packages of this module and are not part of the public tokenizer API.
 package tokhook
 
+import "github.com/ajitpratap0/GoSQLX/pkg/models"
+
 // SetLegacyBigQueryLexing makes a *tokenizer.Tokenizer (passed as tkz) with
 // the BigQuery dialect lex "..." as a quoted name, treat # as an ordinary
 // character, read r'..' and b'..' as a word followed by a string, and take ?
@@ -25,3 +27,11 @@ package tokhook
 // the setting has no effect on other dialects and is cleared when the
 // tokenizer returns to the pool.
 var SetLegacyBigQueryLexing func(tkz any, on bool)
+
+// WordType returns the type of the token an ASCII word of letters, digits
+// and '_' that starts with a letter or '_' lexes as when read alone:
+// its keyword type, or models.TokenTypeIdentifier (case is ignored).
+// pkg/formatter uses it to check, without tokenizing, that a delimited name
+// the renderer writes bare is still a name. It is installed by
+// pkg/sql/tokenizer and does not allocate.
+var WordType func(word string) models.TokenType

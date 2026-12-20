@@ -480,6 +480,15 @@ func init() {
 			t.legacyBigQuery = on
 		}
 	}
+	tokhook.WordType = func(word string) models.TokenType {
+		if word != "" {
+			e, _ := kwFind(unsafe.Slice(unsafe.StringData(word), len(word)), 0, len(word))
+			if e != nil && e.isKeyword {
+				return e.typ
+			}
+		}
+		return models.TokenTypeIdentifier
+	}
 }
 
 // bigQueryLexing reports whether BigQuery's own string, comment and

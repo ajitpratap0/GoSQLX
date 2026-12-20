@@ -321,11 +321,19 @@ func (p *Parser) writeBigQueryType(sb *strings.Builder) (shared bool, err error)
 	case p.isType(models.TokenTypeLParen):
 		sb.WriteByte('(')
 		p.advance()
+		value := false // the last token written was a parameter
 		for !p.isType(models.TokenTypeRParen) {
 			switch {
 			case p.isType(models.TokenTypeComma):
 				sb.WriteString(", ")
+				value = false
 			case p.isType(models.TokenTypeNumber), p.isWordToken():
+				if value {
+					// STRING(2 AS y) is written STRING(2ASy): the
+					// words run together (noteClauseOrder).
+					p.taintSpelling()
+				}
+				value = true
 				sb.WriteString(p.currentToken.Token.Value)
 			default:
 				return false, p.expectedError("numeric type parameter")

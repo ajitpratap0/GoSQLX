@@ -712,7 +712,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 
 	// Oracle parses with the source text, so the execute-line check can tell
 	// an execute line from a slash whose line also holds a SQL comment.
-	parsedAST, certified, release, err := parsehook.ParseTokensForFormat(tokens, sql, dialect)
+	parsedAST, cert, release, err := parsehook.ParseTokensForFormat(tokens, sql, dialect)
 	defer release.Release()
 	if err != nil {
 		if emptyinput.OnlyTerminators(tokens) {
@@ -758,7 +758,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		if err != nil {
 			return "", fmt.Errorf("cannot format SQL: %w", err)
 		}
-		return spellgate.Finish(out, certified, restore), nil
+		return spellgate.Finish(out, spellgate.Quoted(cert, out, tokens, string(dialect)), restore), nil
 	}
 
 	// Comments go back around the statements they belonged to. A comment that
@@ -792,7 +792,8 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	}
 	// The parser does not read comments: they must also come out as the
 	// comments they are in the source (spellgate.CommentsStable).
-	return spellgate.Finish(out, certified && spellgate.CommentsStable(comments), restore), nil
+	return spellgate.Finish(out, cert.OK && spellgate.CommentsStable(comments) &&
+		spellgate.Quoted(cert, out, tokens, string(dialect)), restore), nil
 }
 
 // ParseWithRecovery tokenizes and parses SQL with error recovery, returning

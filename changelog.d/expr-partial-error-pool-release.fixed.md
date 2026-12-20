@@ -1,0 +1,1 @@
+- A pooled tuple, array constructor, array subscript or array slice that the parser drew for an expression that then failed to parse (for example `SELECT (7, 8) +`) is now returned to its pool instead of being left to the garbage collector. Parse results, errors and allocations are unchanged.

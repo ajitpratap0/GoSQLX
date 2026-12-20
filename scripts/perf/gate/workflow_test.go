@@ -5,13 +5,17 @@ package main
 
 // Tests of .github/workflows/perf-gate.yml as an enforcing, requirable check:
 // the trigger, the changes/gate job split, the label override with its
-// justification, profiling after a regression and the nightly issue.
+// justification, profiling after a regression and the nightly issue; of
+// perf-dispatch.yml, which must never report the required check's name and
+// mirrors the gate's steps; and of perf-gate-label.yml, which re-runs the
+// gate when perf-regression-accepted changes.
 
 import (
 	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -26,6 +30,7 @@ type wfStep struct {
 	If              string            `yaml:"if"`
 	Uses            string            `yaml:"uses"`
 	Run             string            `yaml:"run"`
+	With            map[string]string `yaml:"with"`
 	Env             map[string]string `yaml:"env"`
 	ContinueOnError any               `yaml:"continue-on-error"`
 	TimeoutMinutes  any               `yaml:"timeout-minutes"`
@@ -46,14 +51,22 @@ type workflow struct {
 	Jobs map[string]wfJob     `yaml:"jobs"`
 }
 
-func perfGateWorkflow(t *testing.T) (workflow, string) {
+// requiredCheck is the job name branch protection requires.
+const requiredCheck = "A/B perf gate"
+
+func loadWorkflow(t *testing.T, rel string) (workflow, string) {
 	t.Helper()
-	src := readRepoFile(t, ".github/workflows/perf-gate.yml")
+	src := readRepoFile(t, rel)
 	var wf workflow
 	if err := yaml.Unmarshal([]byte(src), &wf); err != nil {
-		t.Fatalf("perf-gate.yml: %v", err)
+		t.Fatalf("%s: %v", rel, err)
 	}
 	return wf, src
+}
+
+func perfGateWorkflow(t *testing.T) (workflow, string) {
+	t.Helper()
+	return loadWorkflow(t, ".github/workflows/perf-gate.yml")
 }
 
 func (j wfJob) step(t *testing.T, name string) wfStep {
@@ -91,7 +104,7 @@ func TestPerfGateWorkflowIsEnforcingAndRequirable(t *testing.T) {
 	if len(trig.Paths) > 0 {
 		t.Error("pull_request must not have a paths filter: a required check would never report on other PRs (use the changes job)")
 	}
-	if got := strings.Join(trig.Types, ","); got != "opened,synchronize,reopened,labeled,unlabeled" {
+	if got := strings.Join(trig.Types, ","); got != "opened,synchronize,reopened" {
 		t.Errorf("pull_request types = %s", got)
 	}
 
@@ -111,33 +124,36 @@ func TestPerfGateWorkflowIsEnforcingAndRequirable(t *testing.T) {
 	if changes.Outputs["gated"] == "" {
 		t.Error("changes job has no gated output")
 	}
-	// The required check's name, and a different one whenever the job is
-	// skipped for an unrelated label (a skipped "A/B perf gate" would pass).
-	if !strings.HasSuffix(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(gate.Name), "}}")), "'A/B perf gate'") {
-		t.Errorf("gate job name must default to 'A/B perf gate': %q", gate.Name)
+	// The required check's name must be a literal: GitHub does not evaluate
+	// the name expression of a skipped job, so the skipped check reports under
+	// the raw expression and the required "A/B perf gate" never arrives.
+	if gate.Name != "A/B perf gate" {
+		t.Errorf("gate job name = %q, want the literal 'A/B perf gate'", gate.Name)
 	}
-	unrelated := "((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'perf-regression-accepted')"
-	if !strings.Contains(gate.Name, unrelated+" && 'A/B perf gate (not run: unrelated label change)'") || !strings.Contains(gate.If, "!"+unrelated) {
-		t.Errorf("gate job must skip unrelated label events under another name:\nname %q\nif %q", gate.Name, gate.If)
+	// Only pull_request and the nightly schedule may report the required
+	// check. A dispatch (any job of a run reports a check on its commit, a
+	// skipped one included, and skipped passes) could put a passing
+	// "A/B perf gate" on any commit, e.g. a PR head, with arbitrary base/head
+	// inputs. Dispatch modes live in perf-dispatch.yml.
+	for ev := range wf.On {
+		if ev != "pull_request" && ev != "schedule" {
+			t.Errorf("perf-gate.yml must trigger on pull_request and schedule only, has %s", ev)
+		}
 	}
-	if !strings.Contains(src, "github.event.label.name != 'perf-regression-accepted' && format('-label-{0}', github.run_id)") {
-		t.Error("unrelated label events must get their own concurrency group, or they cancel a running gate")
+	if !strings.Contains(gate.If, "(github.event_name == 'pull_request' || github.event_name == 'schedule')") {
+		t.Errorf("gate job if %q must exclude every other event (workflow_dispatch above all)", gate.If)
+	}
+	if regexp.MustCompile(`\$\{\{[^}]*\binputs\.`).MatchString(src) {
+		t.Error("perf-gate.yml has no inputs; dispatch inputs belong in perf-dispatch.yml")
+	}
+	if strings.Contains(src, "github.event.label") {
+		t.Error("label events must not reach the workflow: a skipped run cannot report the required check's name")
 	}
 	if c := wf.Jobs["comment"]; !strings.Contains(c.If, "needs.gate.result != 'skipped'") {
 		t.Errorf("comment job must not run when the gate was skipped: %q", c.If)
 	}
 	if gate.Permissions["pull-requests"] != "read" || gate.Permissions["contents"] != "read" || len(gate.Permissions) != 2 {
 		t.Errorf("gate job permissions = %v, want contents and pull-requests read only", gate.Permissions)
-	}
-
-	// No ${{ }} inside any script: untrusted text (PR body, refs, inputs)
-	// reaches scripts through env only.
-	for name, job := range wf.Jobs {
-		for _, s := range job.Steps {
-			if strings.Contains(s.Run, "${{") {
-				t.Errorf("job %s, step %q: ${{ }} in a run script (pass it through env)", name, s.Name)
-			}
-		}
 	}
 
 	run := gate.step(t, "Run perf gate")
@@ -370,6 +386,224 @@ func TestPerfGateOverrideNeedsAJustification(t *testing.T) {
 				if !regexp.MustCompile(`(?m)^> \S`).Match(summary) {
 					t.Errorf("summary does not quote the reason:\n%s", summary)
 				}
+			}
+		})
+	}
+}
+
+// workflowFiles lists every workflow of the repository.
+func workflowFiles(t *testing.T) []string {
+	t.Helper()
+	var files []string
+	for _, pat := range []string{"*.yml", "*.yaml"} {
+		m, err := filepath.Glob(filepath.Join(repoRoot, ".github", "workflows", pat))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range m {
+			files = append(files, filepath.ToSlash(strings.TrimPrefix(f, repoRoot+string(filepath.Separator))))
+		}
+	}
+	if len(files) < 3 {
+		t.Fatalf("found only %v", files)
+	}
+	return files
+}
+
+// TestOnlyThePerfGateReportsTheRequiredCheck: a required check is matched by
+// name, and every job of every run reports a check on the run's commit, a
+// skipped job a passing one. So exactly one job in the repository, the gate
+// job of perf-gate.yml, may carry the name, and its workflow must have no
+// trigger other than pull_request and schedule (checked above).
+func TestOnlyThePerfGateReportsTheRequiredCheck(t *testing.T) {
+	var owners []string
+	for _, f := range workflowFiles(t) {
+		var wf struct {
+			Jobs map[string]struct {
+				Name string `yaml:"name"`
+			} `yaml:"jobs"`
+		}
+		if err := yaml.Unmarshal([]byte(readRepoFile(t, f)), &wf); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		for id, j := range wf.Jobs {
+			// A job without a name reports under its id.
+			name := j.Name
+			if name == "" {
+				name = id
+			}
+			if strings.Contains(strings.ToLower(name), strings.ToLower(requiredCheck)) {
+				owners = append(owners, f+":"+id+" ("+name+")")
+			}
+		}
+	}
+	if want := ".github/workflows/perf-gate.yml:gate (" + requiredCheck + ")"; len(owners) != 1 || owners[0] != want {
+		t.Errorf("jobs named like the required check: %v, want only %s", owners, want)
+	}
+}
+
+// TestPerfWorkflowsKeepExpressionsOutOfScripts: untrusted text (PR body,
+// refs, inputs, labels) reaches scripts through env only.
+func TestPerfWorkflowsKeepExpressionsOutOfScripts(t *testing.T) {
+	for _, f := range []string{".github/workflows/perf-gate.yml", ".github/workflows/perf-dispatch.yml", ".github/workflows/perf-gate-label.yml"} {
+		wf, _ := loadWorkflow(t, f)
+		for name, job := range wf.Jobs {
+			if strings.Contains(job.Name, "${{") {
+				t.Errorf("%s job %s: expression in the job name (a skipped job reports it raw)", f, name)
+			}
+			for _, s := range job.Steps {
+				if strings.Contains(s.Run, "${{") {
+					t.Errorf("%s job %s, step %q: ${{ }} in a run script (pass it through env)", f, name, s.Name)
+				}
+			}
+		}
+	}
+}
+
+// TestPerfDispatchMirrorsTheGate: perf-dispatch.yml holds the manual modes
+// under another job name, dispatch only, and repeats the gate's measurement
+// steps; those must not drift from perf-gate.yml.
+func TestPerfDispatchMirrorsTheGate(t *testing.T) {
+	gwf, _ := perfGateWorkflow(t)
+	dwf, dsrc := loadWorkflow(t, ".github/workflows/perf-dispatch.yml")
+	if len(dwf.On) != 1 {
+		t.Errorf("perf-dispatch.yml triggers = %d, want workflow_dispatch only", len(dwf.On))
+	}
+	if _, ok := dwf.On["workflow_dispatch"]; !ok {
+		t.Error("perf-dispatch.yml has no workflow_dispatch trigger")
+	}
+	var inputs struct {
+		Inputs map[string]any `yaml:"inputs"`
+	}
+	if n := dwf.On["workflow_dispatch"]; n.Decode(&inputs) != nil || len(inputs.Inputs) == 0 {
+		t.Error("perf-dispatch.yml lost its inputs")
+	}
+	for _, k := range []string{"mode", "base", "rounds", "layouts", "power_budget", "benchtime", "gomemlimit"} {
+		if _, ok := inputs.Inputs[k]; !ok {
+			t.Errorf("perf-dispatch.yml: no %s input", k)
+		}
+	}
+	// Head is the dispatched ref. An input-named checkout in the default
+	// branch context is CodeQL's actions/cache-poisoning pattern.
+	if _, ok := inputs.Inputs["head"]; ok || strings.Contains(dsrc, "inputs.head") {
+		t.Error("perf-dispatch.yml must not check out an input-named head revision; dispatch on the ref to measure instead")
+	}
+	if !strings.Contains(dsrc, "options: [gate, matrix, profile]") {
+		t.Error("perf-dispatch.yml must offer the gate, matrix and profile modes")
+	}
+	ab, prof := dwf.Jobs["ab"], dwf.Jobs["profile"]
+	if ab.Name == "" || strings.Contains(ab.Name, requiredCheck) || ab.If != "inputs.mode != 'profile'" || prof.If != "inputs.mode == 'profile'" {
+		t.Errorf("dispatch jobs: ab %q if %q, profile if %q", ab.Name, ab.If, prof.If)
+	}
+	gate := gwf.Jobs["gate"]
+	for _, name := range []string{"Set up Go", "Install instruction counters (best effort)", "Install benchstat", "Profile the regressed benchmarks (best effort)", "Upload results"} {
+		g, d := gate.step(t, name), ab.step(t, name)
+		if g.Uses != d.Uses || g.Run != d.Run || !reflect.DeepEqual(g.With, d.With) ||
+			!reflect.DeepEqual(g.ContinueOnError, d.ContinueOnError) || !reflect.DeepEqual(g.TimeoutMinutes, d.TimeoutMinutes) {
+			t.Errorf("step %q differs between perf-gate.yml and perf-dispatch.yml:\n%+v\n%+v", name, g, d)
+		}
+	}
+	flagsLine := func(run string) string {
+		for _, l := range strings.Split(run, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "flags=(-G ") {
+				return strings.TrimSpace(l)
+			}
+		}
+		return ""
+	}
+	g, d := flagsLine(gate.step(t, "Run perf gate").Run), flagsLine(ab.step(t, "Run perf gate").Run)
+	if g == "" || g != d {
+		t.Errorf("gate flags differ:\nperf-gate.yml:     %s\nperf-dispatch.yml: %s", g, d)
+	}
+	if ab.step(t, "Run perf gate").Env["ACCEPTED"] != "" || strings.Contains(ab.step(t, "Run perf gate").Run, "-A") {
+		t.Error("a dispatch has no PR, so no perf-regression-accepted override")
+	}
+}
+
+// TestPerfGateLabelWorkflow: perf-regression-accepted changes re-run the
+// gate (so removing the label invalidates an accepted pass) without the
+// label events ever reaching perf-gate.yml.
+func TestPerfGateLabelWorkflow(t *testing.T) {
+	wf, src := loadWorkflow(t, ".github/workflows/perf-gate-label.yml")
+	var trig struct {
+		Types []string `yaml:"types"`
+	}
+	if n, ok := wf.On["pull_request"]; !ok || len(wf.On) != 1 || n.Decode(&trig) != nil || strings.Join(trig.Types, ",") != "labeled,unlabeled" {
+		t.Errorf("perf-gate-label.yml must trigger on pull_request labeled/unlabeled only: %v %v", wf.On, trig.Types)
+	}
+	if !regexp.MustCompile(`(?m)^permissions: \{\}$`).MatchString(src) {
+		t.Error("perf-gate-label.yml: workflow permissions must be empty (the job grants its own)")
+	}
+	if len(wf.Jobs) != 1 {
+		t.Fatalf("perf-gate-label.yml jobs = %d, want 1", len(wf.Jobs))
+	}
+	for id, job := range wf.Jobs {
+		if job.Name == "" || strings.Contains(job.Name, requiredCheck) {
+			t.Errorf("job %s name %q: must be literal and not the required check", id, job.Name)
+		}
+		if job.If != "github.event.label.name == 'perf-regression-accepted'" {
+			t.Errorf("job %s if %q: must act on perf-regression-accepted only", id, job.If)
+		}
+		if len(job.Permissions) != 1 || job.Permissions["actions"] != "write" {
+			t.Errorf("job %s permissions %v, want actions: write only", id, job.Permissions)
+		}
+		if len(job.Steps) != 1 {
+			t.Fatalf("job %s steps = %d, want 1", id, len(job.Steps))
+		}
+	}
+}
+
+// TestPerfGateLabelRerunScript runs the label workflow's script with a stub
+// gh (a shell function) and checks what it asks GitHub to do.
+func TestPerfGateLabelRerunScript(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not installed")
+	}
+	wf, _ := loadWorkflow(t, ".github/workflows/perf-gate-label.yml")
+	var step wfStep
+	for _, j := range wf.Jobs {
+		step = j.Steps[0]
+	}
+	for _, tc := range []struct {
+		name, fork, list string // list: what `gh run list` prints
+		ok               bool
+		calls, out       string
+	}{
+		{"completed run", "false", "42 completed", true, "list;rerun 42;", "re-running Perf Gate run 42"},
+		{"no run yet", "false", "", true, "list;", "No Perf Gate run for abc123 yet"},
+		{"running run", "false", "42 in_progress", true, "list;cancel 42;view 42;rerun 42;", "cancelling it"},
+		{"fork", "true", "42 completed", true, "", "fork PR"},
+		{"rerun refused", "false", "42 failure-to-rerun", false, "list;cancel 42;view 42;rerun 42;", "Re-run its 'A/B perf gate' job by hand"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			calls := filepath.Join(dir, "calls")
+			stub := `gh() {
+  case "$1 $2" in
+    "run list") [ "$4" = perf-gate.yml ] && [ "$6" = pull_request ] && [ "$8" = abc123 ] || exit 9
+      printf 'list;' >> "$CALLS"; [ -n "$LIST" ] && echo "$LIST"; return 0 ;;
+    "run cancel") printf 'cancel %s;' "$3" >> "$CALLS" ;;
+    "run view") printf 'view %s;' "$3" >> "$CALLS"; echo completed ;;
+    "run rerun") printf 'rerun %s;' "$3" >> "$CALLS"; [ "$LIST" != "42 failure-to-rerun" ] ;;
+    *) exit 8 ;;
+  esac
+}
+sleep() { :; }
+`
+			cmd := exec.Command("bash", "-e", "-c", stub+step.Run)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "CALLS="+calls, "LIST="+tc.list, "FORK="+tc.fork, "HEAD_SHA=abc123",
+				"ACTION=unlabeled", "GH_REPO=o/r", "SERVER_URL=https://github.com")
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.ok {
+				t.Fatalf("exit %v, want ok=%v:\n%s", err, tc.ok, out)
+			}
+			got, _ := readUnderErr(dir, "calls")
+			if string(got) != tc.calls {
+				t.Errorf("gh calls %q, want %q", got, tc.calls)
+			}
+			if !strings.Contains(string(out), tc.out) {
+				t.Errorf("output lacks %q:\n%s", tc.out, out)
 			}
 		})
 	}

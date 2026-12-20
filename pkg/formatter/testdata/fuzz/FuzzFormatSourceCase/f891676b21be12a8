@@ -1,0 +1,4 @@
+go test fuzz v1
+string("--\r DUAL \nSELECT 0 duAl")
+uint64(35)
+byte('\x17')

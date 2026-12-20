@@ -182,6 +182,7 @@ func (p *Parser) isUnpivotKeywordAt() bool {
 // The current token must be the PIVOT keyword.
 func (p *Parser) parsePivotClause() (*ast.PivotClause, error) {
 	pos := p.currentLocation()
+	p.noteWord()
 	p.advance() // consume PIVOT
 	clause := &ast.PivotClause{Pos: pos}
 	if p.IsOracle() && p.isTokenMatch("XML") && p.peekToken().Token.Type == models.TokenTypeLParen {
@@ -312,6 +313,7 @@ func (p *Parser) parsePivotAggregateAlias() (string, error) {
 // UNPIVOT keyword.
 func (p *Parser) parseUnpivotClause() (*ast.UnpivotClause, error) {
 	pos := p.currentLocation()
+	p.noteWord()
 	p.advance() // consume UNPIVOT
 
 	var nullHandling string
@@ -320,7 +322,9 @@ func (p *Parser) parseUnpivotClause() (*ast.UnpivotClause, error) {
 		if (strings.EqualFold(v, "INCLUDE") || strings.EqualFold(v, "EXCLUDE")) &&
 			strings.EqualFold(p.peekToken().Token.Value, "NULLS") {
 			nullHandling = strings.ToUpper(v) + " NULLS"
+			p.noteWord()
 			p.advance() // consume INCLUDE / EXCLUDE
+			p.noteWord()
 			p.advance() // consume NULLS
 		}
 	}
@@ -524,6 +528,7 @@ func (p *Parser) parseSnowflakeTimeTravel() (*ast.TimeTravelClause, error) {
 func (p *Parser) parseOneTimeTravelClause() (*ast.TimeTravelClause, error) {
 	pos := p.currentLocation()
 	kind := strings.ToUpper(p.currentToken.Token.Value)
+	p.noteWord()
 	p.advance() // Consume AT / BEFORE / CHANGES
 	if !p.isType(models.TokenTypeLParen) {
 		return nil, p.expectedError("( after " + kind)
@@ -546,6 +551,7 @@ func (p *Parser) parseOneTimeTravelClause() (*ast.TimeTravelClause, error) {
 			p.isType(models.TokenTypeComma) || p.isType(models.TokenTypeLParen) {
 			return nil, p.expectedError("argument name in " + kind)
 		}
+		p.noteWord()
 		p.advance()
 		if p.currentToken.Token.Type != models.TokenTypeRArrow {
 			return nil, p.expectedError("=> after " + argName)

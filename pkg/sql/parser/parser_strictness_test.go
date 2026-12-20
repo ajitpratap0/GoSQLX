@@ -322,7 +322,7 @@ func TestMalformedSQL_WhereFollowedByFor(t *testing.T) {
 
 func TestNewParser_WithStrictMode(t *testing.T) {
 	p := NewParser(WithStrictMode())
-	if !p.strict {
+	if p.opts&optStrict == 0 {
 		t.Fatal("NewParser(WithStrictMode()) should set strict=true")
 	}
 }

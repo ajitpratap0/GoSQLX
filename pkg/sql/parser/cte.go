@@ -316,6 +316,13 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 	} else {
 		// For other statement types (INSERT, UPDATE, DELETE, WITH), use parseStatement
 		stmt, err = p.parseStatement()
+		switch stmt.(type) {
+		case *ast.SelectStatement, *ast.SetOperation, *ast.Values:
+		default:
+			// A data-modifying CTE body: the format gate vouches only for
+			// the spellings of query grammar.
+			p.taintSpelling()
+		}
 	}
 
 	if err != nil {

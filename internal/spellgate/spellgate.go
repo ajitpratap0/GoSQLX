@@ -7,8 +7,12 @@
 // RestoreSourceCase puts back the source spelling of every case-significant
 // word the renderer wrote in a canonical case. A parse may certify that the
 // renderer already wrote every such word as in the source; the post-pass is
-// then an identity and Finish skips it. Nothing certifies yet, so Finish
-// always restores in Normal mode and formatting output is what it was.
+// then an identity and Finish skips it. The parser certifies format parses
+// of queries (SELECT and set operations) whose syntax words are all spelled
+// in upper case in the source (parsehook.ParseTokensForFormat), and the
+// format entry points keep that only when the source comments come back
+// unchanged (CommentsStable); every other call restores, so formatting
+// output is what it was.
 //
 // The mode switch is for tests and benchmarks only: ForceRestore restores
 // whether or not the parse certified (the reference behaviour), and
@@ -21,7 +25,12 @@
 // anything, so a test suite run with the tag checks the certification.
 package spellgate
 
-import "sync/atomic"
+import (
+	"strings"
+	"sync/atomic"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
+)
 
 // Mode selects what Finish does with the rendered SQL.
 type Mode uint32
@@ -31,7 +40,7 @@ const (
 	// mode outside tests.
 	Normal Mode = iota
 	// ForceRestore always restores: formatting as it was before any parse
-	// could certify.
+	// could certify (the reference the oracle compares against).
 	ForceRestore
 	// SkipRestore never restores: the renderer's output as is.
 	SkipRestore
@@ -133,4 +142,23 @@ func finishChecked(out string, isCertified bool, restore func(string) string) st
 		checkShadow(out, restore(out))
 	}
 	return out
+}
+
+// CommentsStable reports whether the formatter writes every comment of
+// comments back as one comment, so that its words stay out of
+// RestoreSourceCase's pairing as they are in the source. The formatter only
+// rewrites a comment's CR line endings to LF; a CR inside a -- or # comment
+// (one not ending it) then ends the comment early and moves the rest of its
+// text into the SQL. A certified parse holds only when this is true.
+func CommentsStable(comments []models.Comment) bool {
+	for i := range comments {
+		text := comments[i].Text
+		if strings.HasPrefix(text, "/*") {
+			continue
+		}
+		if j := strings.IndexByte(text, '\r'); j >= 0 && j != len(text)-1 {
+			return false
+		}
+	}
+	return true
 }

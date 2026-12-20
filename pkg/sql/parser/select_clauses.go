@@ -494,7 +494,10 @@ func (p *Parser) isExtJoinStart() bool {
 	case string(keywords.DialectMySQL), string(keywords.DialectMariaDB):
 		return p.isUnquotedWord("STRAIGHT_JOIN")
 	case string(keywords.DialectOracle):
-		return p.isType(models.TokenTypeOuter) && equalsUpper(p.peekToken().Token.Value, "APPLY")
+		if p.isType(models.TokenTypeOuter) && equalsUpper(p.peekToken().Token.Value, "APPLY") {
+			p.noteWordAt(1)
+			return true
+		}
 	}
 	return false
 }
@@ -513,6 +516,7 @@ func (p *Parser) parseJoinStrictnessAt(jc *ast.JoinClause) {
 	switch p.dialect {
 	case string(keywords.DialectClickHouse):
 		if p.isType(models.TokenTypeAny) || p.isType(models.TokenTypeAll) {
+			p.noteWord() // ANY is an identifier in the source tokens
 			jc.Strictness = strings.ToUpper(p.currentToken.Token.Value)
 			p.advance()
 			return
@@ -520,12 +524,14 @@ func (p *Parser) parseJoinStrictnessAt(jc *ast.JoinClause) {
 		if p.currentToken.Token.Type == models.TokenTypeIdentifier && !p.isQuotedIdentifierToken() {
 			v := p.currentToken.Token.Value
 			if equalsUpper(v, "ASOF") || equalsUpper(v, "SEMI") || equalsUpper(v, "ANTI") {
+				p.noteWord()
 				jc.Strictness = strings.ToUpper(v)
 				p.advance()
 			}
 		}
 	case string(keywords.DialectSnowflake):
 		if p.isJoinStrictnessStart() {
+			p.noteWord()
 			jc.Strictness = "ASOF"
 			p.advance()
 		}
@@ -595,6 +601,7 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 		if p.isApplyDialect() &&
 			p.currentToken.Token.Type == models.TokenTypeIdentifier &&
 			strings.ToUpper(p.currentToken.Token.Value) == "APPLY" {
+			p.noteWord()
 			joinType = "CROSS APPLY"
 			p.advance()
 		}
@@ -602,6 +609,7 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 		p.advance()
 		if p.currentToken.Token.Type == models.TokenTypeIdentifier &&
 			strings.ToUpper(p.currentToken.Token.Value) == "APPLY" {
+			p.noteWord()
 			joinType = "OUTER APPLY"
 			p.advance()
 		} else {
@@ -620,6 +628,7 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 	if explicitType && p.dialect == string(keywords.DialectSQLServer) &&
 		p.peekToken().Token.Type == models.TokenTypeJoin {
 		if h := ast.JoinHintText(p.currentToken.Token.Value); h != "" {
+			p.noteWord()
 			jc.Hint = strings.ToUpper(h)
 			p.advance()
 		}
@@ -971,6 +980,7 @@ func (p *Parser) parseGroupByWithModifiers(stmt *ast.SelectStatement) {
 			return
 		}
 		p.advance() // Consume WITH
+		p.noteWord()
 		p.advance() // Consume ROLLUP / CUBE / TOTALS
 	}
 }
@@ -1099,12 +1109,14 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 func (p *Parser) parseClickHouseWithFill() (*ast.WithFillClause, error) {
 	pos := p.currentLocation()
 	p.advance() // WITH
+	p.noteWord()
 	p.advance() // FILL
 	fill := &ast.WithFillClause{Pos: pos}
 	for {
 		v := p.currentToken.Token.Value
 		switch {
 		case equalsUpper(v, "FROM"):
+			p.noteWord()
 			p.advance()
 			e, err := p.parseExpression()
 			if err != nil {
@@ -1112,6 +1124,7 @@ func (p *Parser) parseClickHouseWithFill() (*ast.WithFillClause, error) {
 			}
 			fill.From = e
 		case equalsUpper(v, "TO"):
+			p.noteWord()
 			p.advance()
 			e, err := p.parseExpression()
 			if err != nil {
@@ -1119,6 +1132,7 @@ func (p *Parser) parseClickHouseWithFill() (*ast.WithFillClause, error) {
 			}
 			fill.To = e
 		case equalsUpper(v, "STEP"):
+			p.noteWord()
 			p.advance()
 			e, err := p.parseExpression()
 			if err != nil {

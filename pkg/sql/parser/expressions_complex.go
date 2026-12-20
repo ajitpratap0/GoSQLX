@@ -150,6 +150,7 @@ func (p *Parser) parseTryCastExpression() (*ast.CastExpression, error) {
 // caller is responsible for ensuring the current token is the leading keyword.
 func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 	// Consume CAST / TRY_CAST keyword
+	p.noteWord()
 	p.advance()
 
 	// Expect opening parenthesis
@@ -208,7 +209,7 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 
 	return &ast.CastExpression{
 		Expr:   expr,
-		Type:   dataType,
+		Type:   p.noteDataType(dataType),
 		Try:    try,
 		Format: format,
 	}, nil
@@ -269,6 +270,7 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 		return nil, err
 	}
 	if unit := p.intervalUnit(); unit != "" {
+		p.noteWord()
 		p.advance() // Consume the unit
 		legacy := unit
 		if lit, ok := value.(*ast.LiteralValue); ok && lit.Type != "string" {
@@ -354,6 +356,7 @@ func (p *Parser) parseIntervalQualifier() string {
 	if !intervalLeadingField(q) {
 		return ""
 	}
+	p.noteWord()
 	p.advance() // Consume the leading field
 
 	if p.isType(models.TokenTypeTo) ||
@@ -362,7 +365,9 @@ func (p *Parser) parseIntervalQualifier() string {
 		if next.Token.Type == models.TokenTypeIdentifier {
 			end := strings.ToUpper(next.Token.Value)
 			if intervalTrailingField(end) {
+				p.noteWord()
 				p.advance() // Consume TO
+				p.noteWord()
 				p.advance() // Consume the trailing field
 				q += " TO " + end
 			}
@@ -551,6 +556,7 @@ func (p *Parser) parseBracketArrayLiteral() (*ast.ArrayConstructorExpression, er
 func (p *Parser) parseExtractExpression() (ast.Expression, error) {
 	// ClickHouse extract(haystack, pattern) is the regular-expression
 	// function, not EXTRACT(field FROM source).
+	p.noteWord()
 	if p.dialect == string(keywords.DialectClickHouse) && p.tokenAt(3).Token.Type != models.TokenTypeFrom {
 		return p.parseKeywordFunctionCall()
 	}
@@ -566,6 +572,7 @@ func (p *Parser) parseExtractExpression() (ast.Expression, error) {
 	if field == "" {
 		return nil, p.expectedError("date/time field (YEAR, MONTH, DAY, etc.)")
 	}
+	p.noteWord()
 	p.advance() // Consume field
 
 	// FROM keyword

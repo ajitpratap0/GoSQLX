@@ -158,6 +158,7 @@ func (p *Parser) parseSetOperationsFrom(left ast.Statement, leftParens bool, min
 		if p.isMinusSetOp() {
 			setOp.Operator = "EXCEPT" // canonical name; the spelling is kept in Minus
 			setOp.Minus = true
+			p.noteWord()
 		}
 		p.advance()
 

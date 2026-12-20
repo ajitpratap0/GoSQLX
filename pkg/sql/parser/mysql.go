@@ -27,6 +27,7 @@ import (
 // into an *ast.MatchAgainstExpression. matchFunc holds the already parsed
 // MATCH(col, ...) column list; the current token is AGAINST.
 func (p *Parser) parseMatchAgainst(matchFunc *ast.FunctionCall) (ast.Expression, error) {
+	p.noteWord()
 	p.advance() // Consume AGAINST
 	if !p.isType(models.TokenTypeLParen) {
 		return nil, p.expectedError("(")
@@ -50,6 +51,7 @@ func (p *Parser) parseMatchAgainst(matchFunc *ast.FunctionCall) (ast.Expression,
 		if p.currentToken.Token.Quote != 0 || !isBareWord(p.currentToken.Token.Value) {
 			return nil, p.expectedError("search modifier or )")
 		}
+		p.noteWord()
 		words = append(words, strings.ToUpper(p.currentToken.Token.Value))
 		p.advance()
 	}

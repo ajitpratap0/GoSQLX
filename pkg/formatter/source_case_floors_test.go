@@ -18,16 +18,17 @@ import (
 // statements whose format certifies (skips RestoreSourceCase), as written
 // and lower-cased. They may only go up: TestFormat_SourceCaseCertifiedFloors
 // fails below them, and more than one point above them until they are
-// raised. No parse certifies yet.
+// raised. Only queries (SELECT, set operations) certify, so the statements
+// of other kinds in the corpus bound these fractions.
 var sourceCaseFloors = map[string]struct{ written, lower float64 }{
-	"postgresql": {0, 0},
-	"mysql":      {0, 0},
-	"mariadb":    {0, 0},
-	"sqlserver":  {0, 0},
-	"oracle":     {0, 0},
-	"sqlite":     {0, 0},
-	"snowflake":  {0, 0},
-	"clickhouse": {0, 0},
+	"postgresql": {0.54, 0.46},
+	"mysql":      {0.50, 0.40},
+	"mariadb":    {0.53, 0.40},
+	"sqlserver":  {0.57, 0.42},
+	"oracle":     {0.58, 0.45},
+	"sqlite":     {0.56, 0.52},
+	"snowflake":  {0.58, 0.44},
+	"clickhouse": {0.62, 0.50},
 }
 
 // TestFormat_SourceCaseCertifiedFloors measures, per real-world dialect, the

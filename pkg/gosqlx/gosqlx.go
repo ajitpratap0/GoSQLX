@@ -710,21 +710,10 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	}
 	comments := tkz.Comments
 
-	var parsedAST *ast.AST
-	if dialect == keywords.DialectOracle {
-		// Only the source-aware parser can distinguish an execute line from
-		// a slash whose line also contains a SQL comment. Executable comments
-		// are MySQL/MariaDB only, so tokens are what ParseWithDialect would
-		// produce: parse them with the source rather than tokenize again.
-		parsedAST, err = parsehook.ParseTokensWithSource(tokens, sql, dialect)
-	} else {
-		p := parser.GetParser()
-		defer parser.PutParser(p)
-		if dialect != "" {
-			p.ApplyOptions(parser.WithDialect(string(dialect)))
-		}
-		parsedAST, err = p.ParseFromModelTokens(tokens)
-	}
+	// Oracle parses with the source text, so the execute-line check can tell
+	// an execute line from a slash whose line also holds a SQL comment.
+	parsedAST, certified, release, err := parsehook.ParseTokensForFormat(tokens, sql, dialect)
+	defer release.Release()
 	if err != nil {
 		if emptyinput.OnlyTerminators(tokens) {
 			// Nothing to format: blank input formats to "", comments are
@@ -756,9 +745,8 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		SourceDialect: string(dialect),
 	}
 
-	// No parse certifies yet that the renderer wrote every source spelling
-	// itself, so the source spellings are always put back (see spellgate).
-	const certified = false
+	// A certified parse vouches that the renderer wrote every source
+	// spelling itself: RestoreSourceCase is then skipped (see spellgate).
 	restore := func(out string) string {
 		return formatter.RestoreSourceCase(out, tokens, string(dialect))
 	}
@@ -802,7 +790,9 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	if err != nil {
 		return "", fmt.Errorf("cannot format SQL: %w", err)
 	}
-	return spellgate.Finish(out, certified, restore), nil
+	// The parser does not read comments: they must also come out as the
+	// comments they are in the source (spellgate.CommentsStable).
+	return spellgate.Finish(out, certified && spellgate.CommentsStable(comments), restore), nil
 }
 
 // ParseWithRecovery tokenizes and parses SQL with error recovery, returning

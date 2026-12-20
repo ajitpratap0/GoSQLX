@@ -204,6 +204,12 @@ func (p *Parser) parseGroupingSets() (*ast.GroupingSetsExpression, error) {
 // isGroupingSetsStart reports whether the current token starts GROUPING SETS,
 // written as one compound token or as GROUPING followed by SETS.
 func (p *Parser) isGroupingSetsStart() bool {
-	return p.currentToken.Token.Value == "GROUPING SETS" ||
-		(p.isType(models.TokenTypeGrouping) && strings.EqualFold(p.peekToken().Token.Value, "SETS"))
+	if p.currentToken.Token.Value == "GROUPING SETS" {
+		return true
+	}
+	if p.isType(models.TokenTypeGrouping) && strings.EqualFold(p.peekToken().Token.Value, "SETS") {
+		p.noteWordAt(1)
+		return true
+	}
+	return false
 }

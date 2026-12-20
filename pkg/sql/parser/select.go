@@ -216,6 +216,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// dialect.Capabilities, preserving the exact previous behaviour.
 	if capabilities.SupportsQualify &&
 		strings.EqualFold(p.currentToken.Token.Value, "QUALIFY") {
+		p.noteWord()
 		p.advance() // Consume QUALIFY
 		qexpr, qerr := p.parseExpression()
 		if qerr != nil {
@@ -236,6 +237,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// Only the ASCII letters fold to those of WINDOW, so a word of another
 	// length cannot match and skips the EqualFold call.
 	if v := p.currentToken.Token.Value; len(v) == len("WINDOW") && strings.EqualFold(v, "WINDOW") {
+		p.noteWord()
 		if err = p.parseWindowClause(selectStmt); err != nil {
 			return nil, err
 		}
@@ -358,6 +360,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 // other dialects never reach do not grow its frame.
 func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error {
 	if strings.EqualFold(p.currentToken.Token.Value, "START") {
+		p.noteWord()
 		p.advance() // Consume START
 		if !strings.EqualFold(p.currentToken.Token.Value, "WITH") {
 			return goerrors.ExpectedTokenError(
@@ -367,6 +370,7 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 				"",
 			)
 		}
+		p.noteWord()
 		p.advance() // Consume WITH
 		startExpr, startErr := p.parseExpression()
 		if startErr != nil {
@@ -375,6 +379,7 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 		selectStmt.StartWith = startExpr
 	}
 	if strings.EqualFold(p.currentToken.Token.Value, "CONNECT") {
+		p.noteWord()
 		connectPos := p.currentLocation() // position of CONNECT keyword
 		p.advance()                       // Consume CONNECT
 		if !strings.EqualFold(p.currentToken.Token.Value, "BY") {
@@ -385,10 +390,12 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 				"",
 			)
 		}
+		p.noteWord()
 		p.advance() // Consume BY
 		cb := &ast.ConnectByClause{}
 		cb.Pos = connectPos
 		if strings.EqualFold(p.currentToken.Token.Value, "NOCYCLE") {
+			p.noteWord()
 			cb.NoCycle = true
 			p.advance() // Consume NOCYCLE
 		}
@@ -409,7 +416,9 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 		// Oracle also accepts START WITH after CONNECT BY.
 		if selectStmt.StartWith == nil && p.isMariaDBClauseStart() &&
 			equalsUpper(p.currentToken.Token.Value, "START") {
+			p.noteWord()
 			p.advance() // START
+			p.noteWord()
 			p.advance() // WITH
 			startExpr, startErr := p.parseExpression()
 			if startErr != nil {
@@ -485,7 +494,11 @@ func (p *Parser) isOrderSiblingsBy() bool {
 
 // isSiblingsNext reports whether the token after the current one is SIBLINGS.
 func (p *Parser) isSiblingsNext() bool {
-	return equalsUpper(p.peekToken().Token.Value, "SIBLINGS")
+	if equalsUpper(p.peekToken().Token.Value, "SIBLINGS") {
+		p.noteWordAt(1)
+		return true
+	}
+	return false
 }
 
 // parseDistinctModifier parses the optional DISTINCT [ON (...)] or ALL keyword
@@ -495,6 +508,7 @@ func (p *Parser) parseDistinctModifier() (isDistinct bool, word string, distinct
 	// MySQL and MariaDB: DISTINCTROW is a synonym of DISTINCT.
 	if v := p.currentToken.Token.Value; len(v) == len("DISTINCTROW") && p.currentToken.Token.Quote == 0 &&
 		equalsUpper(v, "DISTINCTROW") && p.isMySQLFamily() {
+		p.noteWord()
 		p.advance() // Consume DISTINCTROW
 		return true, "DISTINCTROW", nil, nil
 	}
@@ -621,6 +635,7 @@ func (p *Parser) parseTopClause() (*ast.TopClause, error) {
 	// Optional PERCENT
 	if takesPercent && (p.isType(models.TokenTypePercent) ||
 		(p.currentToken.Token.Type == models.TokenTypeKeyword && equalsUpper(p.currentToken.Token.Value, "PERCENT"))) {
+		p.noteWord()
 		topClause.IsPercent = true
 		p.advance()
 	}

@@ -69,7 +69,7 @@ func checkPoolsDefault() error {
 	if got := p.Capabilities(); got != defaultParserCapabilities {
 		return fmt.Errorf("pooled parser Capabilities() = %+v, want default (Unknown) capabilities", got)
 	}
-	if p.strict {
+	if p.opts&optStrict != 0 {
 		return fmt.Errorf("pooled parser strict = true, want false")
 	}
 	return nil

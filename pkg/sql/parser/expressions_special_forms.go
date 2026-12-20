@@ -125,10 +125,15 @@ func (p *Parser) isWord(w string) bool {
 	return len(p.currentToken.Token.Value) == len(w) && p.isWordAt(w)
 }
 
-// isWordAt is isWord past its inline screen (the word must have the same length).
+// isWordAt is isWord past its inline screen (the word must have the same
+// length). A match is noted as a word read as syntax (see noteSyntaxWord).
 func (p *Parser) isWordAt(w string) bool {
-	return p.currentToken.Token.Quote == 0 && !p.isStringLiteral() &&
-		len(p.currentToken.Token.Value) == len(w) && strings.EqualFold(p.currentToken.Token.Value, w)
+	if p.currentToken.Token.Quote == 0 && !p.isStringLiteral() &&
+		len(p.currentToken.Token.Value) == len(w) && strings.EqualFold(p.currentToken.Token.Value, w) {
+		p.noteWord()
+		return true
+	}
+	return false
 }
 
 // tokenAt returns the token n positions ahead of the current one (0 is the
@@ -285,6 +290,7 @@ func (p *Parser) parseListaggOverflow(args *[]ast.Expression) (bool, error) {
 	}
 	pos := p.currentLocation()
 	p.advance() // Consume ON
+	p.noteWord()
 	p.advance() // Consume OVERFLOW
 	switch {
 	case p.isWord("ERROR"):
@@ -324,8 +330,10 @@ func (p *Parser) parseListaggOverflow(args *[]ast.Expression) (bool, error) {
 // parseKeepClause parses the Oracle aggregate modifier
 // KEEP (DENSE_RANK FIRST|LAST ORDER BY ...). The current token is KEEP.
 func (p *Parser) parseKeepClause() (*ast.KeepClause, error) {
+	p.noteWord()
 	p.advance() // Consume KEEP
 	p.advance() // Consume (
+	p.noteWord()
 	p.advance() // Consume DENSE_RANK
 	keep := &ast.KeepClause{}
 	switch {
@@ -643,6 +651,7 @@ func (p *Parser) parseJSONTail() ([]ast.Expression, error) {
 			out = append(out, &ast.KeywordArgument{Keyword: "RETURNING", TypeName: typ, Pos: pos})
 		case p.isWord("FORMAT"):
 			p.advance()
+			p.noteWord()
 			p.advance()
 			out = append(out, &ast.KeywordArgument{Keyword: "FORMAT JSON", Pos: pos})
 		case p.isWord("WITH") || p.isWord("WITHOUT"):
@@ -652,10 +661,12 @@ func (p *Parser) parseJSONTail() ([]ast.Expression, error) {
 					kw += " " + strings.ToUpper(p.tokenAt(i).Token.Value)
 				}
 				for i := 0; i < n; i++ {
+					p.noteWord()
 					p.advance()
 				}
 			} else {
 				p.advance() // WITH / WITHOUT
+				p.noteWord()
 				p.advance() // UNIQUE
 				kw += " UNIQUE"
 				if p.isWord("KEYS") {
@@ -781,6 +792,7 @@ func (p *Parser) parseJSONTransformOp() (ast.Expression, []ast.Expression, error
 			p.advance() // action
 			p.advance() // ON
 			h += " ON " + strings.ToUpper(p.currentToken.Token.Value)
+			p.noteWord()
 			p.advance() // MISSING / EXISTING / NULL
 			rest = append(rest, &ast.KeywordArgument{Keyword: h, Pos: cpos})
 		default:

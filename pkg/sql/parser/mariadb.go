@@ -489,6 +489,7 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 		)
 	}
 	sysTimePos := p.currentLocation() // position of SYSTEM_TIME token
+	p.noteWord()
 	p.advance()
 
 	clause := &ast.ForSystemTimeClause{}
@@ -499,6 +500,7 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 		return nil, p.expectedError("AS OF after FOR SYSTEM_TIME")
 	}
 
+	p.noteWord() // AS, BETWEEN, FROM, ALL or CONTAINED
 	switch word {
 	case "AS":
 		p.advance()
@@ -510,6 +512,7 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 				"",
 			)
 		}
+		p.noteWord()
 		p.advance()
 		expr, txn, err := p.parseTemporalPoint()
 		if err != nil {
@@ -532,6 +535,7 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 				"",
 			)
 		}
+		p.noteWord()
 		p.advance()
 		end, endTxn, err := p.parseTemporalPoint()
 		if err != nil {
@@ -554,6 +558,7 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 				"",
 			)
 		}
+		p.noteWord()
 		p.advance()
 		end, endTxn, err := p.parseTemporalPoint()
 		if err != nil {
@@ -571,6 +576,7 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 			return nil, p.expectedError("AS OF, BETWEEN, FROM, or ALL after FOR SYSTEM_TIME")
 		}
 		p.advance() // Consume CONTAINED
+		p.noteWord()
 		p.advance() // Consume IN
 		if !p.isType(models.TokenTypeLParen) {
 			return nil, p.expectedError("( after CONTAINED IN")

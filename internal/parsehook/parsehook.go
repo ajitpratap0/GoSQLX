@@ -27,3 +27,25 @@ var ParseForRetarget func(sql string, dialect keywords.SQLDialect) (*ast.AST, er
 // Oracle execute-line check reads. pkg/gosqlx uses it for formatting. It is
 // installed by pkg/sql/parser.
 var ParseTokensWithSource func(tokens []models.TokenWithSpan, sql string, dialect keywords.SQLDialect) (*ast.AST, error)
+
+// ParseTokensForFormat parses tokens for a format entry point. tokens are
+// what a tokenizer set to dialect (already resolved; "" for none, which
+// parses without a dialect) returns for sql with executable comments kept,
+// and they must stay valid until the formatted SQL is built: the tree holds
+// their values. The parse is the one the format entry points made before:
+// parser.ParseWithDialect's for Oracle, whose execute-line check reads sql,
+// and a pooled parser's ParseFromModelTokens otherwise.
+//
+// certified reports that the renderer writes every case-significant word of
+// sql as sql spells it, so formatter.RestoreSourceCase would not change the
+// formatted SQL and internal/spellgate may skip it (see
+// pkg/sql/parser/source_spelling.go). release, never nil, holds the pooled
+// parser until the caller is done formatting, as the format entry points
+// did before: call its Release once, on every path (defer it). The caller
+// also releases tree with ast.ReleaseAST. It is installed by pkg/sql/parser.
+var ParseTokensForFormat func(tokens []models.TokenWithSpan, sql string, dialect keywords.SQLDialect) (tree *ast.AST, certified bool, release Releaser, err error)
+
+// Releaser returns what a parse borrowed from the pools.
+type Releaser interface {
+	Release()
+}

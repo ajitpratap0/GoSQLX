@@ -52,6 +52,7 @@ func (p *Parser) isMatchRecognizeKeywordAt() bool {
 //	)
 func (p *Parser) parseMatchRecognize() (*ast.MatchRecognizeClause, error) {
 	pos := p.currentLocation()
+	p.noteWord()
 	p.advance() // Consume MATCH_RECOGNIZE
 
 	if !p.isType(models.TokenTypeLParen) {
@@ -109,6 +110,7 @@ func (p *Parser) parseMatchRecognize() (*ast.MatchRecognizeClause, error) {
 
 	// MEASURES
 	if strings.EqualFold(p.currentToken.Token.Value, "MEASURES") {
+		p.noteWord()
 		p.advance() // MEASURES
 		for {
 			expr, err := p.parseExpression()
@@ -135,15 +137,23 @@ func (p *Parser) parseMatchRecognize() (*ast.MatchRecognizeClause, error) {
 	// ONE ROW PER MATCH / ALL ROWS PER MATCH
 	if strings.EqualFold(p.currentToken.Token.Value, "ONE") {
 		clause.RowsPerMatch = "ONE ROW PER MATCH"
+		p.noteWord()
 		p.advance() // ONE
+		p.noteWord()
 		p.advance() // ROW
+		p.noteWord()
 		p.advance() // PER
+		p.noteWord()
 		p.advance() // MATCH
 	} else if p.isType(models.TokenTypeAll) {
 		clause.RowsPerMatch = "ALL ROWS PER MATCH"
+		p.noteWord()
 		p.advance() // ALL
+		p.noteWord()
 		p.advance() // ROWS
+		p.noteWord()
 		p.advance() // PER
+		p.noteWord()
 		p.advance() // MATCH
 	}
 
@@ -166,6 +176,7 @@ func (p *Parser) parseMatchRecognize() (*ast.MatchRecognizeClause, error) {
 
 	// PATTERN ( regex )
 	if strings.EqualFold(p.currentToken.Token.Value, "PATTERN") {
+		p.noteWord()
 		p.advance() // PATTERN
 		if !p.isType(models.TokenTypeLParen) {
 			return nil, p.expectedError("( after PATTERN")
@@ -200,6 +211,7 @@ func (p *Parser) parseMatchRecognize() (*ast.MatchRecognizeClause, error) {
 
 	// DEFINE var AS condition, ...
 	if strings.EqualFold(p.currentToken.Token.Value, "DEFINE") {
+		p.noteWord()
 		p.advance() // DEFINE
 		for {
 			if p.isType(models.TokenTypeRParen) || p.isType(models.TokenTypeEOF) {

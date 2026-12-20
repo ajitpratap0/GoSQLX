@@ -40,7 +40,11 @@ func (p *Parser) isUnquotedWord(upper string) bool {
 		models.TokenTypeSingleQuotedString, models.TokenTypeDollarQuotedString:
 		return false
 	}
-	return equalsUpper(t.Value, upper) && !p.isQuotedIdentifierToken()
+	if equalsUpper(t.Value, upper) && !p.isQuotedIdentifierToken() {
+		p.noteWord()
+		return true
+	}
+	return false
 }
 
 // isSelectExtClauseStart reports whether the current identifier starts one
@@ -87,8 +91,11 @@ func (p *Parser) peekStartsJoin() bool {
 		return true
 	case models.TokenTypeIdentifier:
 		v := next.Value
-		return equalsUpper(v, "ASOF") || equalsUpper(v, "SEMI") || equalsUpper(v, "ANTI") ||
-			equalsUpper(v, "PASTE")
+		if equalsUpper(v, "ASOF") || equalsUpper(v, "SEMI") || equalsUpper(v, "ANTI") ||
+			equalsUpper(v, "PASTE") {
+			p.noteWordAt(1)
+			return true
+		}
 	}
 	return false
 }
@@ -107,9 +114,13 @@ func (p *Parser) isJoinStrictnessStart() bool {
 		if !equalsUpper(v, "ASOF") && !equalsUpper(v, "SEMI") && !equalsUpper(v, "ANTI") {
 			return false
 		}
+		p.noteWord()
 		return p.peekStartsJoin()
 	case string(keywords.DialectSnowflake):
-		return equalsUpper(v, "ASOF") && p.peekToken().Token.Type == models.TokenTypeJoin
+		if equalsUpper(v, "ASOF") && p.peekToken().Token.Type == models.TokenTypeJoin {
+			p.noteWord()
+			return true
+		}
 	}
 	return false
 }
@@ -135,6 +146,7 @@ func (p *Parser) parseSelectModifiers() []string {
 			models.TokenTypeLParen, models.TokenTypeRParen:
 			return mods
 		}
+		p.noteWord()
 		mods = append(mods, strings.ToUpper(m))
 		p.advance()
 	}
@@ -414,6 +426,7 @@ func (p *Parser) parseSelectInto(trailing bool) (*ast.SelectInto, error) {
 		if !p.isMySQLFamily() && !chOutfile {
 			return nil, p.expectedError("INTO target")
 		}
+		p.noteWord()
 		in.Kind = strings.ToUpper(p.currentToken.Token.Value)
 		p.advance()
 		if !p.isStringLiteral() {
@@ -458,6 +471,7 @@ func (p *Parser) parseSelectInto(trailing bool) (*ast.SelectInto, error) {
 	if p.dialect != string(keywords.DialectSQLServer) {
 		if t := ast.SelectIntoTemporaryText(p.currentToken.Token.Value); t != "" && !p.isQuotedIdentifierToken() &&
 			p.peekToken().Token.Type != models.TokenTypeFrom && p.peekToken().Token.Type != models.TokenTypeEOF {
+			p.noteWord()
 			in.Temporary = strings.ToUpper(t)
 			p.advance()
 		}
@@ -482,6 +496,7 @@ func (p *Parser) parseSelectInto(trailing bool) (*ast.SelectInto, error) {
 func (p *Parser) parseClickHouseOutfileOptions(in *ast.SelectInto) error {
 	if p.isType(models.TokenTypeAnd) && equalsUpper(p.peekToken().Token.Value, "STDOUT") {
 		p.advance() // AND
+		p.noteWord()
 		p.advance() // STDOUT
 		in.AndStdout = true
 	}
@@ -522,6 +537,7 @@ func (p *Parser) parseClickHouseOutfileOptions(in *ast.SelectInto) error {
 func (p *Parser) parseOutfileOptions(in *ast.SelectInto) error {
 	if p.isUnquotedWord("CHARACTER") && strings.EqualFold(p.peekToken().Token.Value, "SET") {
 		p.advance() // CHARACTER
+		p.noteWord()
 		p.advance() // SET
 		if !p.isIdentifier() && !p.isNonReservedKeyword() {
 			return p.expectedError("character set name")
@@ -965,13 +981,18 @@ func (p *Parser) isForOutputStart() bool {
 		return false
 	}
 	v := p.peekToken().Token.Value
-	return equalsUpper(v, "JSON") || equalsUpper(v, "XML") || equalsUpper(v, "BROWSE")
+	if equalsUpper(v, "JSON") || equalsUpper(v, "XML") || equalsUpper(v, "BROWSE") {
+		p.noteWordAt(1)
+		return true
+	}
+	return false
 }
 
 // parseForOutputClause parses FOR JSON / FOR XML / FOR BROWSE; the current
 // token is FOR.
 func (p *Parser) parseForOutputClause() (*ast.ForOutputClause, error) {
 	p.advance() // FOR
+	p.noteWord()
 	fo := &ast.ForOutputClause{Kind: strings.ToUpper(p.currentToken.Token.Value)}
 	p.advance()
 	if fo.Kind == "BROWSE" {
@@ -981,6 +1002,7 @@ func (p *Parser) parseForOutputClause() (*ast.ForOutputClause, error) {
 	if mode == "" {
 		return nil, p.expectedError("PATH, AUTO, RAW or EXPLICIT after FOR " + fo.Kind)
 	}
+	p.noteWord()
 	fo.Mode = strings.ToUpper(mode)
 	p.advance()
 	if p.isType(models.TokenTypeLParen) {
@@ -992,6 +1014,7 @@ func (p *Parser) parseForOutputClause() (*ast.ForOutputClause, error) {
 	}
 	for p.isType(models.TokenTypeComma) {
 		p.advance() // ,
+		p.noteWord()
 		word := strings.ToUpper(p.currentToken.Token.Value)
 		switch word {
 		case "ELEMENTS":
@@ -1094,6 +1117,7 @@ func (p *Parser) parseQueryHint() (ast.QueryHint, error) {
 	var h ast.QueryHint
 	var words []string
 	for p.isHintWordToken() {
+		p.noteWord()
 		words = append(words, strings.ToUpper(p.currentToken.Token.Value))
 		p.advance()
 	}

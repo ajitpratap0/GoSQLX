@@ -1,0 +1,4 @@
+go test fuzz v1
+string("SELECT@@ A A")
+uint64(18446744073709551613)
+byte('\x05')

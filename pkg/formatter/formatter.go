@@ -101,7 +101,8 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+	// The parser installs parsehook.ParseTokensForFormat.
+	_ "github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
@@ -165,21 +166,12 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 	// Capture comments from tokenizer before parsing
 	comments := tkz.Comments
 
-	var parsedAST *ast.AST
-	if useDialect && dialect == keywords.DialectOracle {
-		// The Oracle execute-line check needs the source text. Executable
-		// comments are MySQL/MariaDB only, so tokens are what
-		// ParseWithDialect would produce: parse them rather than tokenize
-		// again.
-		parsedAST, err = parsehook.ParseTokensWithSource(tokens, sql, dialect)
-	} else {
-		p := parser.GetParser()
-		defer parser.PutParser(p)
-		if useDialect {
-			p.ApplyOptions(parser.WithDialect(string(dialect)))
-		}
-		parsedAST, err = p.ParseFromModelTokens(tokens)
+	parseDialect := dialect
+	if !useDialect {
+		parseDialect = ""
 	}
+	parsedAST, certified, release, err := parsehook.ParseTokensForFormat(tokens, sql, parseDialect)
+	defer release.Release()
 	if err != nil {
 		if emptyinput.OnlyTerminators(tokens) {
 			// No statement to render: comments and ";" only (executable
@@ -221,10 +213,11 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// No parse certifies yet that the renderer wrote every source spelling
-	// itself, so the source spellings are always put back (see spellgate).
-	const certified = false
-	return spellgate.Finish(out, certified, func(out string) string {
+	// A certified parse vouches that the renderer wrote every source
+	// spelling itself: RestoreSourceCase is then skipped (see spellgate).
+	// The parser does not read comments: they must also come out as the
+	// comments they are in the source (spellgate.CommentsStable).
+	return spellgate.Finish(out, certified && spellgate.CommentsStable(comments), func(out string) string {
 		return RestoreSourceCase(out, tokens, f.opts.Dialect)
 	}), nil
 }

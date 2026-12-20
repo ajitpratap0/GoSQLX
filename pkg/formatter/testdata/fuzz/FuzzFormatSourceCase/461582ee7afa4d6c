@@ -1,0 +1,4 @@
+go test fuzz v1
+string("SELECT 0::A(!0 0)A")
+uint64(29)
+byte('L')

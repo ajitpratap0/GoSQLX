@@ -119,8 +119,12 @@ func (p *Parser) parseQueryPartition(ref *ast.TableReference) error {
 // isForPathStart reports whether the current tokens are the SQL Server graph
 // FOR PATH table modifier.
 func (p *Parser) isForPathStart() bool {
-	return p.isType(models.TokenTypeFor) && p.dialectAllows(dialect.SQLServer) &&
-		equalsUpper(p.peekToken().Token.Value, "PATH")
+	if p.isType(models.TokenTypeFor) && p.dialectAllows(dialect.SQLServer) &&
+		equalsUpper(p.peekToken().Token.Value, "PATH") {
+		p.noteWordAt(1)
+		return true
+	}
+	return false
 }
 
 // isForSystemTimeStart reports whether the current token starts a
@@ -131,8 +135,12 @@ func (p *Parser) isForSystemTimeStart() bool {
 
 // isForSystemTimeStartAt is isForSystemTimeStart past its inline screen (it starts with FOR).
 func (p *Parser) isForSystemTimeStartAt() bool {
-	return (p.IsMariaDB() || p.IsSQLServer() || p.IsBigQuery()) && p.isType(models.TokenTypeFor) &&
-		strings.EqualFold(p.peekToken().Token.Value, "SYSTEM_TIME")
+	if (p.IsMariaDB() || p.IsSQLServer() || p.IsBigQuery()) && p.isType(models.TokenTypeFor) &&
+		strings.EqualFold(p.peekToken().Token.Value, "SYSTEM_TIME") {
+		p.noteWordAt(1)
+		return true
+	}
+	return false
 }
 
 // isOracleFlashbackStart reports whether the current token starts an Oracle
@@ -158,6 +166,7 @@ func (p *Parser) parseOracleFlashback() (*ast.FlashbackClause, error) {
 	clause := &ast.FlashbackClause{Pos: p.currentLocation()}
 	if p.isType(models.TokenTypeAs) {
 		p.advance() // Consume AS
+		p.noteWord()
 		p.advance() // Consume OF
 	} else {
 		clause.Versions = true
@@ -169,6 +178,7 @@ func (p *Parser) parseOracleFlashback() (*ast.FlashbackClause, error) {
 		return nil, p.expectedError("SCN or TIMESTAMP")
 	}
 	clause.Kind = kind
+	p.noteWord()
 	p.advance()
 	if !clause.Versions {
 		point, err := p.parseExpression()
@@ -249,12 +259,14 @@ func (p *Parser) parseTableSample() (*ast.TableSampleClause, error) {
 		AfterAlias: !p.IsOracle(),
 		Pos:        p.currentLocation(),
 	}
+	p.noteWord()
 	p.advance() // Consume SAMPLE / TABLESAMPLE
 
 	// Optional sampling method: BERNOULLI, SYSTEM, BLOCK, ROW or a
 	// PostgreSQL extension method name, followed by "(".
 	if !p.isType(models.TokenTypeLParen) && p.isWordToken() &&
 		p.peekToken().Token.Type == models.TokenTypeLParen {
+		p.noteWord()
 		clause.Method = strings.ToUpper(p.currentToken.Token.Value)
 		p.advance()
 	}
@@ -474,9 +486,11 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 		m := tableModifiers(ref)
 		if p.isType(models.TokenTypeNot) {
 			p.advance() // Consume NOT
+			p.noteWord()
 			p.advance() // Consume INDEXED
 			m.NotIndexed = true
 		} else {
+			p.noteWord()
 			p.advance() // Consume INDEXED
 			p.advance() // Consume BY
 			if !p.isWordToken() {
@@ -490,6 +504,7 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 		tableModifiers(ref).HintsNoWith = true
 		p.advance() // Consume (
 		for {
+			p.noteWord()
 			ref.TableHints = append(ref.TableHints, strings.ToUpper(p.currentToken.Token.Value))
 			p.advance()
 			if !p.isType(models.TokenTypeComma) {
@@ -542,8 +557,10 @@ func (p *Parser) peekIsIndexHintStart() bool {
 //	{USE | FORCE | IGNORE} {INDEX | KEY} [FOR {JOIN | ORDER BY | GROUP BY}] ([index_name, ...])
 func (p *Parser) parseIndexHint() (ast.IndexHint, error) {
 	hint := ast.IndexHint{Action: strings.ToUpper(p.currentToken.Token.Value)}
+	p.noteWord()
 	p.advance() // Consume USE / FORCE / IGNORE
 	hint.Keyword = strings.ToUpper(p.currentToken.Token.Value)
+	p.noteWord()
 	p.advance() // Consume INDEX / KEY
 	if p.isType(models.TokenTypeFor) {
 		p.advance() // Consume FOR
@@ -807,6 +824,7 @@ func (p *Parser) parseCTESearchCycle(cte *ast.CommonTableExpr) error {
 		search := &ast.CTESearchClause{Pos: p.currentLocation()}
 		p.advance() // Consume SEARCH
 		search.Breadth = equalsUpper(p.currentToken.Token.Value, "BREADTH")
+		p.noteWord()
 		p.advance() // Consume DEPTH / BREADTH
 		if !p.isTokenMatch("FIRST") {
 			return p.expectedError("FIRST after SEARCH DEPTH / BREADTH")
@@ -971,6 +989,7 @@ func (p *Parser) parsePivotInSpecial(clause *ast.PivotClause) (bool, error) {
 	switch {
 	case p.isType(models.TokenTypeAny):
 		clause.InAny = true
+		p.noteWord()
 		p.advance() // consume ANY
 		if p.isType(models.TokenTypeOrder) {
 			order, err := p.parseOrderByClause()
@@ -1097,6 +1116,7 @@ func (p *Parser) parseOpenJSONSchema() ([]ast.OpenJSONColumn, error) {
 		}
 		if p.isType(models.TokenTypeAs) && equalsUpper(p.peekToken().Token.Value, "JSON") {
 			p.advance() // Consume AS
+			p.noteWord()
 			p.advance() // Consume JSON
 			col.AsJSON = true
 		}

@@ -134,7 +134,7 @@ func (p *Parser) resetDialectState() {
 // PIPES_AS_CONCAT opt-in. It must run after any change to either input, so
 // the expression parser reads a single precomputed bool on its hot path.
 func (p *Parser) refreshPipesMode() {
-	p.pipesAsOr = p.capabilitiesCache.PipesAsLogicalOr && !p.pipesAsConcat
+	p.pipesAsOr = p.capabilitiesCache.PipesAsLogicalOr && p.opts&optPipesAsConcat == 0
 }
 
 // maxPooledTokenBuf is the largest Parser.tokenBuf capacity (in tokens, about
@@ -170,12 +170,11 @@ func (p *Parser) Reset() {
 	p.openBlockWork = 0
 	p.pooledDraws = 0
 	p.hasLostDelimiter = false
-	p.names = namesEngine
+	p.names, p.spell = namesEngine, 0
 	p.currentToken = &p.eof
 	p.depth = 0
 	p.ctx = nil
-	p.strict = false
-	p.pipesAsConcat = false
+	p.opts = 0
 	p.legacyShapes = false
 	p.dialect = ""
 	// INVARIANT: p.dialectTyped must always equal dialect.Parse(p.dialect).
@@ -288,7 +287,7 @@ type ParserOption func(*Parser)
 // silently ignored for backward compatibility.
 func WithStrictMode() ParserOption {
 	return func(p *Parser) {
-		p.strict = true
+		p.opts |= optStrict
 	}
 }
 
@@ -341,7 +340,7 @@ func WithStableNameMarks() ParserOption {
 // has no effect there. It may be passed before or after WithDialect.
 func WithPipesAsConcat() ParserOption {
 	return func(p *Parser) {
-		p.pipesAsConcat = true
+		p.opts |= optPipesAsConcat
 		p.refreshPipesMode()
 	}
 }
@@ -368,6 +367,17 @@ func (p *Parser) Dialect() string {
 	}
 	return p.dialect
 }
+
+// parserOpts are the opt-in parse modes of Parser.opts.
+type parserOpts uint8
+
+const (
+	// optStrict rejects empty statements (WithStrictMode).
+	optStrict parserOpts = 1 << iota
+	// optPipesAsConcat parses || as concatenation in MySQL and MariaDB
+	// (WithPipesAsConcat).
+	optPipesAsConcat
+)
 
 // insertClauseKind is the INSERT clause the parser is in (Parser.insertClause).
 type insertClauseKind uint8
@@ -445,12 +455,13 @@ type Parser struct {
 	// inConnectBy is true while parsing a CONNECT BY condition, where PRIOR
 	// is a prefix operator binding to its operand (#783).
 	inConnectBy bool
-	// pipesAsConcat is the PIPES_AS_CONCAT opt-in set by WithPipesAsConcat.
-	pipesAsConcat bool
+	// opts holds the opt-in modes set by options: optStrict (WithStrictMode)
+	// and optPipesAsConcat (WithPipesAsConcat).
+	opts parserOpts
 	// legacyShapes is the opt-in set by WithLegacyExpressionShapes.
 	legacyShapes bool
 	// pipesAsOr is true when || is logical OR: the dialect has
-	// Capabilities.PipesAsLogicalOr (MySQL, MariaDB) and pipesAsConcat is
+	// Capabilities.PipesAsLogicalOr (MySQL, MariaDB) and optPipesAsConcat is
 	// unset. Derived by refreshPipesMode; never set it directly.
 	pipesAsOr bool
 	// rawStringLiterals caches the dialect's string escape mode for each
@@ -463,13 +474,16 @@ type Parser struct {
 	// a '#' that NameQuote records (see nameQuoteRelevant). It mirrors
 	// dialectTyped == dialect.Oracle as a single bool for the name paths.
 	oracleNames bool
-	strict      bool // Strict mode rejects empty statements
 	// freeFormType is set by parseColumnType when a SQLite type used free-form
 	// type words (a INTEGER name TEXT).
 	freeFormType     bool
 	hasLostDelimiter bool
 	// names selects the name-mark rules (see nameRules).
 	names nameRules
+	// spell holds the source-spelling bits of a format parse (spellFormat,
+	// spellNonUpper, spellTaint; see source_spelling.go). It is zero outside
+	// ParseTokensForFormat, so plain parsing only ever tests one bit of it.
+	spell uint8
 	// The flags above are grouped after capabilitiesCache (a struct of
 	// bools) so they share its last word: Parser stays in the 352-byte size
 	// class that NewParser allocates.
@@ -1252,7 +1266,7 @@ func (p *Parser) ApplyOptions(opts ...ParserOption) {
 // checkStrictEmpty returns an error if strict mode is enabled and no statements were parsed.
 // This consolidates the repeated strict empty-statement check pattern.
 func (p *Parser) checkStrictEmpty() error {
-	if p.strict {
+	if p.opts&optStrict != 0 {
 		return goerrors.InvalidSyntaxError(
 			"empty statement not allowed in strict mode",
 			p.currentLocation(),
@@ -1264,7 +1278,7 @@ func (p *Parser) checkStrictEmpty() error {
 
 // checkStrictEmptySemicolon returns an error if strict mode is enabled and a bare semicolon is encountered.
 func (p *Parser) checkStrictEmptySemicolon() error {
-	if p.strict {
+	if p.opts&optStrict != 0 {
 		return goerrors.InvalidSyntaxError(
 			"empty statement not allowed in strict mode",
 			p.currentLocation(),

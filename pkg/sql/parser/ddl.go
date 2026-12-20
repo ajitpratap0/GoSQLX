@@ -37,8 +37,20 @@ import (
 // This handles both keyword tokens and identifier tokens with matching literal values
 // (needed because some keywords like DATA, NO may be tokenized as identifiers)
 func (p *Parser) isTokenMatch(keyword string) bool {
-	// Check if token literal matches the keyword (case-insensitive)
-	return strings.EqualFold(p.currentToken.Token.Value, keyword)
+	// Check if token literal matches the keyword (case-insensitive). One
+	// call keeps isTokenMatch inlinable; the match is noted there.
+	return p.tokenMatchFold(keyword)
+}
+
+// tokenMatchFold is isTokenMatch: strings.EqualFold of the current token's
+// value and keyword, with a match noted as a word read as syntax (see
+// noteSyntaxWord).
+func (p *Parser) tokenMatchFold(keyword string) bool {
+	if !strings.EqualFold(p.currentToken.Token.Value, keyword) {
+		return false
+	}
+	p.noteWord()
+	return true
 }
 
 // parseCreateStatement parses CREATE statements. TABLE, VIEW, MATERIALIZED

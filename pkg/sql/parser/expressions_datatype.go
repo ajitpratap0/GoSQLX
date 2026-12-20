@@ -66,7 +66,7 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return first + typeArgs, nil
+		return p.noteDataType(first + typeArgs), nil
 	}
 
 	// Fast path: a single plain word, as in x::int or CAST(x AS text).
@@ -74,7 +74,7 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	case models.TokenTypeLParen, models.TokenTypeLBracket, models.TokenTypePeriod:
 	default:
 		if p.dataTypeWordClass(first) == typeWordNone && (isArrayName || !p.atPostfixArray()) {
-			return first, nil
+			return p.noteDataType(first), nil
 		}
 	}
 
@@ -175,7 +175,7 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 		sb.WriteByte(']')
 	}
 
-	return sb.String(), nil
+	return p.noteDataType(sb.String()), nil
 }
 
 // checkTypeArgsUnsigned rejects arithmetic in the nested type parameter group

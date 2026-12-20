@@ -325,7 +325,9 @@ func (p *Parser) isPreviousValueFor() bool {
 func (p *Parser) parseNextValueFor() (ast.Expression, error) {
 	pos := p.currentLocation()
 	previous := !p.isType(models.TokenTypeNext)
+	p.noteWord()
 	p.advance() // Consume NEXT / PREVIOUS
+	p.noteWord()
 	p.advance() // Consume VALUE
 	p.advance() // Consume FOR
 	if !p.isIdentifier() && !p.isNonReservedKeyword() {
@@ -359,6 +361,12 @@ func (p *Parser) isSystemVariable() bool {
 // parseSystemVariable parses @@name or @@scope.name.
 func (p *Parser) parseSystemVariable() ast.Expression {
 	sv := &ast.SystemVariable{Pos: p.currentLocation()}
+	if !p.nextAdjacent(1) {
+		// "@@ name" renders as "@@name", which the SQL Server tokenizer
+		// reads as one word: the output then has one word fewer than the
+		// source and RestoreSourceCase pairs the words after it differently.
+		p.taintSpelling()
+	}
 	p.advance() // Consume @@
 	name := p.currentToken.Token.Value
 	p.advance()
@@ -451,6 +459,7 @@ func (p *Parser) isHierarchicalOperatorAt() bool {
 func (p *Parser) parseHierarchicalOperator() (ast.Expression, error) {
 	pos := p.currentLocation()
 	root := len(p.currentToken.Token.Value) == len("CONNECT_BY_ROOT")
+	p.noteWord()
 	p.advance() // Consume the operator
 	operand, err := p.parseUnaryOperand()
 	if err != nil {

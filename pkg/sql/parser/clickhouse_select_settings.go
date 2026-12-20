@@ -47,6 +47,7 @@ func (p *Parser) parseTrailingSelectSettings(stmt ast.Statement) error {
 	// may tokenize as keywords or literals (Values, Null), so any word token
 	// is accepted, using the same rule as setting names. A name is required.
 	if !p.isStringLiteral() && strings.EqualFold(p.currentToken.Token.Value, "FORMAT") {
+		p.noteWord()
 		p.advance() // FORMAT
 		if !p.isQuerySettingName() || ast.FormatNameText(p.currentToken.Token.Value) == "" {
 			return p.expectedError("format name after FORMAT")
@@ -62,6 +63,7 @@ func (p *Parser) parseTrailingSelectSettings(stmt ast.Statement) error {
 // (limit, final), so any non-string token starting with a letter or '_' is
 // accepted as a name.
 func (p *Parser) parseQuerySettingsList() ([]ast.QuerySetting, error) {
+	p.noteWord()
 	p.advance() // SETTINGS
 
 	var settings []ast.QuerySetting

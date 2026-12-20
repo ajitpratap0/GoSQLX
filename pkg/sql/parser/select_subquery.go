@@ -37,6 +37,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	isLateral := false
 	if p.isType(models.TokenTypeLateral) {
 		isLateral = true
+		p.noteWord()
 		p.advance() // Consume LATERAL
 	}
 
@@ -45,6 +46,9 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		ref, err := p.parseRowsFrom()
 		if err != nil {
 			return tableRef, err
+		}
+		if ref.WithOrdinality {
+			p.noteWordAt(-1) // ORDINALITY
 		}
 		tableRef = ref
 		tableRef.Lateral = isLateral
@@ -290,6 +294,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 	isLateral := false
 	if p.isType(models.TokenTypeLateral) {
 		isLateral = true
+		p.noteWord()
 		p.advance()
 	}
 
@@ -303,6 +308,9 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		rows, err := p.parseRowsFrom()
 		if err != nil {
 			return ref, err
+		}
+		if rows.WithOrdinality {
+			p.noteWordAt(-1) // ORDINALITY
 		}
 		ref = rows
 		ref.Lateral = isLateral
@@ -447,6 +455,7 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if p.IsPostgreSQL() && p.isType(models.TokenTypeWith) &&
 		strings.EqualFold(p.peekToken().Token.Value, "ORDINALITY") {
 		p.advance() // Consume WITH
+		p.noteWord()
 		p.advance() // Consume ORDINALITY
 		ref.WithOrdinality = true
 	}
@@ -473,6 +482,7 @@ func (p *Parser) parseTableHints() ([]string, error) {
 			return nil, p.expectedError("table hint inside WITH (...)")
 		}
 		hint := strings.ToUpper(p.currentToken.Token.Value)
+		p.noteWord()
 		p.advance()
 		if p.isAnyType(models.TokenTypeLParen, models.TokenTypeEq) {
 			// INDEX(ix [, ix]), INDEX = ix, FORCESEEK(ix): stored as "INDEX(ix)".

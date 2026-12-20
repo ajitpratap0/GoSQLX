@@ -253,6 +253,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		bq = &ast.FunctionExtras{}
 		if w := strings.ToUpper(p.currentToken.Token.Value); (w == "IGNORE" || w == "RESPECT") && p.peekTypeAt(1) == models.TokenTypeNulls {
 			bq.NullsInside = w + " NULLS"
+			p.noteWord()
 			p.advance() // IGNORE / RESPECT
 			p.advance() // NULLS
 		}
@@ -263,6 +264,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				return nil, p.expectedError("MAX or MIN after HAVING")
 			}
 			p.advance() // HAVING
+			p.noteWord()
 			p.advance() // MAX / MIN
 			having, err := p.parseExpression()
 			if err != nil {
@@ -425,6 +427,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		if (upper == "IGNORE" || upper == "RESPECT") &&
 			p.peekToken().Token.Type == models.TokenTypeNulls {
 			funcCall.NullTreatment = upper + " NULLS"
+			p.noteWord()
 			p.advance() // IGNORE / RESPECT
 			p.advance() // NULLS
 		}
@@ -757,10 +760,12 @@ func (p *Parser) parseFrameExclusion() (string, error) {
 		p.advance() // Consume TIES
 		return "TIES", nil
 	case p.isType(models.TokenTypeIdentifier) && equalsUpper(p.currentToken.Token.Value, "NO"):
+		p.noteWord()
 		p.advance() // Consume NO
 		if !p.isType(models.TokenTypeIdentifier) || !equalsUpper(p.currentToken.Token.Value, "OTHERS") {
 			return "", p.expectedError("OTHERS after EXCLUDE NO")
 		}
+		p.noteWord()
 		p.advance() // Consume OTHERS
 		return "NO OTHERS", nil
 	default:

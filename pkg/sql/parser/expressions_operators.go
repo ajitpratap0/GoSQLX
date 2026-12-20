@@ -148,6 +148,7 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 
 	// Check for LIKE/ILIKE operator
 	if p.isType(models.TokenTypeLike) || strings.EqualFold(p.currentToken.Token.Value, "ILIKE") {
+		p.noteWord()
 		operator := p.currentToken.Token.Value
 		// The tokenizer matches keywords after Unicode upper-casing, so LIKE
 		// also arrives as e.g. "lıke" (dotless ı). Store the canonical ASCII
@@ -181,6 +182,7 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		//   expr [NOT] ILIKE ALL ('%a%', '%b%')
 		// The ANY/ALL quantifier is followed by a parenthesised tuple.
 		if p.isType(models.TokenTypeAny) || p.isType(models.TokenTypeAll) {
+			p.noteWord() // ANY is an identifier in the source tokens
 			quantifier := strings.ToUpper(p.currentToken.Token.Value)
 			operator = strings.ToUpper(operator) + " " + quantifier
 			p.advance() // Consume ANY/ALL
@@ -215,6 +217,7 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		if strings.EqualFold(p.currentToken.Token.Value, "RLIKE") {
 			operator = "RLIKE"
 		}
+		p.noteWord()
 		opPos := p.currentLocation()
 		p.advance()
 		return p.parsePatternMatch(left, operator, notPrefix, false, opPos)
@@ -223,6 +226,7 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 	// SIMILAR TO (PostgreSQL, Redshift): the TO keyword makes it unambiguous.
 	if p.currentToken.Token.Type == models.TokenTypeIdentifier && equalsUpper(p.currentToken.Token.Value, "SIMILAR") && p.peekValueIs(1, "TO") {
 		opPos := p.currentLocation()
+		p.noteWord()
 		p.advance() // Consume SIMILAR
 		p.advance() // Consume TO
 		return p.parsePatternMatch(left, "SIMILAR TO", notPrefix, true, opPos)
@@ -233,9 +237,11 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		opPos := p.currentLocation()
 		switch {
 		case equalsUpper(p.currentToken.Token.Value, "GLOB"):
+			p.noteWord()
 			p.advance()
 			return p.parsePatternMatch(left, "GLOB", notPrefix, false, opPos)
 		case equalsUpper(p.currentToken.Token.Value, "MATCH"):
+			p.noteWord()
 			p.advance()
 			return p.parsePatternMatch(left, "MATCH", notPrefix, false, opPos)
 		}
@@ -245,6 +251,7 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 	if p.currentToken.Token.Type == models.TokenTypeIdentifier && p.isMySQLFamily() &&
 		equalsUpper(p.currentToken.Token.Value, "SOUNDS") && p.peekTypeAt(1) == models.TokenTypeLike {
 		opPos := p.currentLocation()
+		p.noteWord()
 		p.advance() // Consume SOUNDS
 		p.advance() // Consume LIKE
 		return p.parsePatternMatch(left, "SOUNDS LIKE", notPrefix, false, opPos)

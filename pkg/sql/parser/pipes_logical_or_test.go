@@ -157,9 +157,9 @@ func TestParser_PipesAsConcat_OptIn_Issue781(t *testing.T) {
 
 				// Option order must not matter.
 				p := NewParser(WithPipesAsConcat(), WithDialect(string(d)))
-				if !p.pipesAsConcat || p.pipesAsOr {
+				if p.opts&optPipesAsConcat == 0 || p.pipesAsOr {
 					t.Fatalf("WithPipesAsConcat before WithDialect: pipesAsConcat=%v pipesAsOr=%v",
-						p.pipesAsConcat, p.pipesAsOr)
+						p.opts&optPipesAsConcat != 0, p.pipesAsOr)
 				}
 			})
 		}
@@ -245,12 +245,12 @@ func TestParser_PipesLogicalOr_SelectList_Issue781(t *testing.T) {
 func TestParser_PipesMode_PoolReset_Issue781(t *testing.T) {
 	p := GetParser()
 	p.ApplyOptions(WithDialect("mysql"), WithPipesAsConcat())
-	if p.pipesAsOr || !p.pipesAsConcat {
-		t.Fatalf("mysql + PIPES_AS_CONCAT: pipesAsOr=%v pipesAsConcat=%v", p.pipesAsOr, p.pipesAsConcat)
+	if p.pipesAsOr || p.opts&optPipesAsConcat == 0 {
+		t.Fatalf("mysql + PIPES_AS_CONCAT: pipesAsOr=%v pipesAsConcat=%v", p.pipesAsOr, p.opts&optPipesAsConcat != 0)
 	}
 	p.Reset()
-	if p.pipesAsOr || p.pipesAsConcat {
-		t.Fatalf("after Reset: pipesAsOr=%v pipesAsConcat=%v", p.pipesAsOr, p.pipesAsConcat)
+	if p.pipesAsOr || p.opts&optPipesAsConcat != 0 {
+		t.Fatalf("after Reset: pipesAsOr=%v pipesAsConcat=%v", p.pipesAsOr, p.opts&optPipesAsConcat != 0)
 	}
 	p.ApplyOptions(WithDialect("mysql"))
 	if !p.pipesAsOr {

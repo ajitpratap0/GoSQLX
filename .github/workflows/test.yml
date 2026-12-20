@@ -235,6 +235,29 @@ jobs:
       continue-on-error: true
       run: go test -run TestPerformanceRegression -timeout=5m ./pkg/sql/parser/
 
+  # The format entry points skip RestoreSourceCase when the parse certifies
+  # that the renderer wrote every source spelling (internal/spellgate). Built
+  # with gosqlx_spellcheck, every skipped restore runs anyway and panics if
+  # it would have changed the output, so this run checks the certification
+  # against the formatter and gosqlx suites.
+  spellcheck:
+    name: Source-case shadow check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: '1.27'
+        check-latest: true
+        cache: true
+
+    - name: Run the suites with the shadow check
+      run: go test -count=1 -tags gosqlx_spellcheck -short ./pkg/formatter/... ./pkg/gosqlx/... ./internal/spellgate/...
+
   fuzz-regression:
     name: Fuzz Regression
     runs-on: ubuntu-latest

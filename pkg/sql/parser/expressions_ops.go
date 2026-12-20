@@ -61,7 +61,11 @@ func (p *Parser) nextAdjacent(offset int) bool {
 // peekValueIs reports whether the token offset positions ahead has the given
 // upper-case text (matched case-insensitively, whatever its token type).
 func (p *Parser) peekValueIs(offset int, upper string) bool {
-	return equalsUpper(p.peekAt(offset).Token.Value, upper)
+	if equalsUpper(p.peekAt(offset).Token.Value, upper) {
+		p.noteWordAt(offset)
+		return true
+	}
+	return false
 }
 
 // bitwiseOperator reports the bitwise or "other" binary operator that starts
@@ -141,6 +145,7 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		if p.peekTypeAt(1) == models.TokenTypeLParen && equalsUpper(p.currentToken.Token.Value, "OPERATOR") &&
 			(p.IsPostgreSQL() || p.isGenericOrUnknownDialect()) {
 			if text, n := p.qualifiedOperator(); n > 0 {
+				p.noteWord() // OPERATOR
 				return text, 2, n
 			}
 		}
@@ -427,10 +432,8 @@ func (p *Parser) wordMulOperator() (string, bool) {
 	default:
 		return "", false
 	}
-	if p.isMySQLFamily() {
-		return op, true
-	}
-	if p.IsClickHouse() && !operandEndTypes.has(p.peekToken().Token.Type) {
+	if p.isMySQLFamily() || p.IsClickHouse() && !operandEndTypes.has(p.peekToken().Token.Type) {
+		p.noteWord()
 		return op, true
 	}
 	return "", false
@@ -453,6 +456,7 @@ func (p *Parser) parseXorExpression() (ast.Expression, error) {
 	}
 	for p.currentToken.Token.Type == models.TokenTypeIdentifier && p.isMySQLFamily() && equalsUpper(p.currentToken.Token.Value, "XOR") {
 		opPos := p.currentLocation()
+		p.noteWord()
 		p.advance() // Consume XOR
 		right, err := p.parseAndExpression()
 		if err != nil {
@@ -506,7 +510,11 @@ func (p *Parser) isAtLocal() bool {
 	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !equalsUpper(p.currentToken.Token.Value, "AT") {
 		return false
 	}
-	return p.peekValueIs(1, "LOCAL") && p.dialectAllows(dialect.Oracle)
+	if p.peekValueIs(1, "LOCAL") && p.dialectAllows(dialect.Oracle) {
+		p.noteWord()
+		return true
+	}
+	return false
 }
 
 // isAtTimeZone reports whether the current tokens spell AT TIME ZONE.
@@ -514,7 +522,11 @@ func (p *Parser) isAtTimeZone() bool {
 	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !equalsUpper(p.currentToken.Token.Value, "AT") {
 		return false
 	}
-	return p.peekValueIs(1, "TIME") && p.peekValueIs(2, "ZONE")
+	if p.peekValueIs(1, "TIME") && p.peekValueIs(2, "ZONE") {
+		p.noteWord()
+		return true
+	}
+	return false
 }
 
 // parseCastOperand parses a primary expression with any trailing :: casts,
@@ -641,6 +653,7 @@ func (p *Parser) parseIsSuffix(left ast.Expression, isPos models.Location, isNot
 		return &ast.BinaryExpression{Left: left, Operator: isOp, Right: right, Pos: isPos}, nil
 
 	case p.currentToken.Token.Type == models.TokenTypeIdentifier && equalsUpper(p.currentToken.Token.Value, "UNKNOWN"):
+		p.noteWord()
 		p.advance() // Consume UNKNOWN
 		return &ast.BinaryExpression{
 			Left:     left,
@@ -877,7 +890,8 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 	default:
 		quantifier = "SOME"
 	}
-	p.advance() // Consume ANY/ALL/SOME
+	p.noteWord() // ANY and SOME are identifiers in the source tokens
+	p.advance()  // Consume ANY/ALL/SOME
 
 	if !p.isType(models.TokenTypeLParen) {
 		return nil, p.expectedError("(")
@@ -991,6 +1005,7 @@ func (p *Parser) parseEscapeClause() (ast.Expression, error) {
 	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !equalsUpper(p.currentToken.Token.Value, "ESCAPE") {
 		return nil, nil
 	}
+	p.noteWord()
 	p.advance() // Consume ESCAPE
 	esc, err := p.parseBitwiseExpression(1)
 	if err != nil {
@@ -1058,6 +1073,7 @@ func (p *Parser) postfixNullTest(left ast.Expression) (ast.Expression, bool) {
 		return nil, false
 	}
 	pos := p.currentLocation()
+	p.noteWord()
 	p.advance()
 	return &ast.BinaryExpression{
 		Left:        left,

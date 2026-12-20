@@ -939,6 +939,7 @@ func (p *Parser) digitLeadingQuote(name string, quote rune) rune {
 // token is BINARY (see isMySQLBinaryOperator).
 func (p *Parser) parseMySQLBinaryOperator() (ast.Expression, error) {
 	unaryPos := p.currentLocation()
+	p.noteWord()
 	p.advance() // Consume BINARY
 	expr, err := p.parseUnaryOperand()
 	if err != nil {
@@ -951,6 +952,7 @@ func (p *Parser) parseMySQLBinaryOperator() (ast.Expression, error) {
 // its operand, so "PRIOR a + 1" is "(PRIOR a) + 1" (#783).
 func (p *Parser) parseConnectByPrior() (ast.Expression, error) {
 	priorPos := p.currentLocation()
+	p.noteWord()
 	p.advance() // Consume PRIOR
 	operand, err := p.parseUnaryOperand()
 	if err != nil {
@@ -999,6 +1001,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 	}
 
 	identPos := p.currentLocation()
+	identIdx := p.currentPos
 	identName := p.currentToken.Token.Value
 	identQuote := p.digitLeadingQuote(identName, p.currentIdentQuote())
 	var identQuotes ast.NameQuote
@@ -1044,6 +1047,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 
 		// MySQL MATCH(...) AGAINST(...) full-text search
 		if strings.EqualFold(identName, "MATCH") && strings.EqualFold(p.currentToken.Token.Value, "AGAINST") {
+			p.noteWordAt(identIdx - p.currentPos) // MATCH
 			return p.parseMatchAgainst(funcCall)
 		}
 

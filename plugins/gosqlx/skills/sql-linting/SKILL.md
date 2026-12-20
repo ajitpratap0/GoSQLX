@@ -16,6 +16,7 @@ Input: `$ARGUMENTS` - SQL, a `.sql` file, or a rule ID to explain.
 | MCP `lint_sql` (`mcp__plugin_gosqlx_gosqlx__lint_sql`) | L001-L010 (style). Keyword case expected UPPER, trailing commas, max line 100 |
 | `gosqlx lint` CLI | L001-L010; `--auto-fix` fixes L001, L002, L003, L007, L010 |
 | `gosqlx.Lint()` Go library | All 30 rules, L001-L030 |
+| WASM playground (gosqlx.dev/playground) | All 30 rules, L001-L030, so its `passed` can differ from the CLI (for example L011 fails there) |
 
 L011-L030 are not returned by `lint_sql` or the CLI. When you spot one of those patterns yourself, cite the rule ID as guidance and say it comes from the Go library's rule set.
 
@@ -58,9 +59,13 @@ Full reference with examples: https://github.com/ajitpratap0/GoSQLX/blob/main/do
 
 ## Steps
 
-1. Call `lint_sql` with `{"sql": "..."}`. Each violation has `rule`, `rule_name`, `severity`, `message`, `line`, `column` and `suggestion`.
+1. Call `lint_sql` with `{"sql": "..."}`, adding `dialect` when the database is known (same names and aliases as `validate_sql`). The result has `passed`, `error_count`, `warning_count`, `info_count`, `violation_count` and `violations`; each violation has `rule`, `rule_name`, `severity`, `message`, `line`, `column` and `suggestion`. If `parse_error` is set, the SQL does not parse: report that syntax error, not "no violations".
 2. Group violations by rule, show the offending line, and give the fix. For auto-fixable rules, mention `gosqlx lint --auto-fix`.
 3. For a rule-ID question, explain the rule from the table above and show a before/after example.
+
+## Exit codes and CI
+
+`gosqlx lint` exits 1 on an error-severity violation (such as L002) or a syntax error. Warnings fail the run only with `--fail-on-warn`. Info rules (L005, L006, L008, L010) never fail it. The codes are the same for files, inline SQL and stdin, and `passed` in `lint_sql` mirrors them. Before v1.19.0 a file exited 1 on any violation, so CI jobs that should fail on warnings need `--fail-on-warn`. `gosqlx lint` also reads `validate.dialect` from `.gosqlx.yml`.
 
 ## Fallback when the MCP tools are unavailable
 
@@ -70,4 +75,5 @@ gosqlx lint -r ./queries/            # recurse into a directory
 gosqlx lint --auto-fix query.sql     # rewrites the file - only when asked
 gosqlx lint --fail-on-warn query.sql # non-zero exit on warnings (CI)
 gosqlx lint --max-length 120 query.sql
+gosqlx lint --dialect sqlserver query.sql
 ```

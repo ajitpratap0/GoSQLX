@@ -11,7 +11,9 @@ Input: `$ARGUMENTS` - a SQL string, a `.sql` file, or source code that construct
 
 ## 1. Scan SQL text
 
-Call `security_scan` (`mcp__plugin_gosqlx_gosqlx__security_scan`) with `{"sql": "..."}`. It returns `is_clean`, per-severity counts (`critical_count`, `high_count`, `medium_count`, `low_count`) and `findings[]`, each with `severity`, `pattern`, `description`, `risk` and `suggestion`. Pattern types: `TAUTOLOGY`, `COMMENT_BYPASS`, `STACKED_QUERY`, `UNION_BASED`, `UNION_INJECTION`, `UNION_GENERIC`, `TIME_BASED`, `BOOLEAN_BASED`, `OUT_OF_BAND`, `DANGEROUS_FUNCTION`.
+Call `security_scan` (`mcp__plugin_gosqlx_gosqlx__security_scan`) with `{"sql": "..."}`. It returns `is_clean`, per-severity counts (`critical_count`, `high_count`, `medium_count`, `low_count`) and `findings[]`, each with `severity`, `pattern`, `description`, `risk` and `suggestion`. Pattern types: `TAUTOLOGY`, `COMMENT_BYPASS`, `STACKED_QUERY`, `UNION_BASED`, `UNION_INJECTION`, `UNION_GENERIC`, `TIME_BASED`, `BOOLEAN_BASED`, `OUT_OF_BAND`, `DANGEROUS_FUNCTION`, and `INPUT_TOO_LARGE`: the input was over the size limit and was not scanned, so never treat it as clean.
+
+Since v1.19.0 the scanner reports fewer false positives on ordinary queries: a bare `WHERE 1=1` on a SELECT (the ORM idiom) is not reported, a plain `UNION SELECT` is reported only with an injection fingerprint, statements inside `BEGIN ... END` or procedure bodies are not `STACKED_QUERY`, and a trailing `--` comment after a complete statement is not `COMMENT_BYPASS`. A missing finding for these on a benign query is expected.
 
 The scanner inspects a finished SQL string. It catches injected payloads, not the vulnerable code path that lets them in.
 

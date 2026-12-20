@@ -60,15 +60,12 @@ func renderCreateTableStmt(c *ast.CreateTableStatement, opts ast.FormatOptions) 
 
 	if c.HasColumnList() {
 		parts := make([]string, 0, len(c.Columns)+len(c.PeriodDefinitions)+len(c.Constraints))
-		for i := range c.Columns {
-			parts = append(parts, columnDefSQL(&c.Columns[i]))
-		}
-		for _, pd := range c.PeriodDefinitions {
-			parts = append(parts, f.kw("PERIOD FOR")+strings.TrimPrefix(pd.SQL(), "PERIOD FOR"))
-		}
-		for i := range c.Constraints {
-			parts = append(parts, tableConstraintSQL(&c.Constraints[i]))
-		}
+		ast.CreateTableElements(c,
+			func(i int) { parts = append(parts, columnDefSQL(&c.Columns[i])) },
+			func(i int) {
+				parts = append(parts, f.kw("PERIOD FOR")+strings.TrimPrefix(c.PeriodDefinitions[i].SQL(), "PERIOD FOR"))
+			},
+			func(i int) { parts = append(parts, tableConstraintSQL(&c.Constraints[i])) })
 		if opts.NewlinePerClause {
 			sb.WriteString(" (\n")
 			f.depth++
@@ -97,6 +94,21 @@ func renderCreateIndexStmt(c *ast.CreateIndexStatement, opts ast.FormatOptions) 
 	}
 	f := newNodeFormatter(opts)
 	f.sb.WriteString(ast.CreateIndexSQL(c, f.ddlStyle()))
+	return f.finishDDL()
+}
+
+// styledStatement is a typed statement that renders itself in a DDLStyle:
+// COPY INTO, CREATE TRIGGER, CREATE TASK, materialized view logs and
+// ALTER ... COMPILE (#1047).
+type styledStatement interface {
+	RenderSQL(ast.DDLStyle) string
+}
+
+// renderStyled renders a styledStatement with the formatter's keyword case,
+// nested rendering and name delimiters.
+func renderStyled(s styledStatement, opts ast.FormatOptions) string {
+	f := newNodeFormatter(opts)
+	f.sb.WriteString(s.RenderSQL(f.ddlStyle()))
 	return f.finishDDL()
 }
 

@@ -9,10 +9,10 @@ Ultra-fast SQL validation, linting, and formatting for your CI/CD pipelines. **1
 ## Features
 
 - **Ultra-Fast Performance**: 1.5M+ operations/second, validate 100+ files in milliseconds
-- **Multi-Dialect Support**: PostgreSQL, MySQL, SQL Server, Oracle, SQLite
+- **Multi-Dialect Support**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
 - **Comprehensive Validation**: Syntax checking with detailed error reporting
 - **Format Checking**: Ensure consistent SQL formatting across your codebase
-- **Security Analysis**: Basic SQL injection pattern detection (Phase 4)
+- **Linting**: `gosqlx lint` rules L001-L010, failing the build at the `severity` you choose
 - **Zero Configuration**: Works out of the box with intelligent defaults
 - **Production Ready**: Race-free, memory-efficient with object pooling
 
@@ -103,7 +103,9 @@ jobs:
 |-------|-------------|----------|---------|
 | `files` | Glob pattern for SQL files | Yes | `**/*.sql` |
 | `validate` | Enable SQL validation | No | `true` |
-| `lint` | Enable SQL linting (Phase 4) | No | `false` |
+| `lint` | Run `gosqlx lint` (rules L001-L010) on each file | No | `false` |
+| `severity` | Lint severity that fails the build: `error` (error-severity violations and syntax errors) or `warning` (also warnings, via `--fail-on-warn`). `info` behaves like `warning`, because info rules never fail `gosqlx lint` | No | `warning` |
+| `rules` | Not used: `gosqlx lint` always runs L001-L010. Kept for compatibility; a non-empty value logs a warning | No | `` |
 | `format-check` | Check SQL formatting | No | `false` |
 | `fail-on-error` | Fail build on errors | No | `true` |
 | `config` | Path to config file | No | `` |
@@ -121,6 +123,21 @@ jobs:
 | `invalid-files` | Number of invalid files |
 | `formatted-files` | Number of files needing formatting |
 | `validation-time` | Total validation time (ms) |
+| `lint-failed-files` | Number of files that failed lint at the `severity` input |
+
+### Lint severity
+
+With `lint: true` the action runs `gosqlx lint` on each file and fails the build (when `fail-on-error` is `true`) at the `severity` input:
+
+| `severity` | Fails on |
+|------------|----------|
+| `error` | Error-severity violations (such as L002) and syntax errors |
+| `warning` (default) | Errors and warnings (passes `--fail-on-warn`) |
+| `info` | Same as `warning`: info rules never fail `gosqlx lint` |
+
+This is a behavior change in v1.19.0: the lint step used to be advisory and never failed the build. Workflows with `lint: true` and the default `severity: warning` now fail on warnings; set `severity: error` to fail only on errors, or `fail-on-error: false` to report without failing.
+
+Pinning `gosqlx-version` to v1.18.2 or earlier changes the result: those CLIs' `gosqlx lint` exits 1 on any violation in a file (warnings and info included), so `severity: error` still fails on warnings. Use v1.19.0 or later for `severity: error` to take effect.
 
 ### File Patterns
 

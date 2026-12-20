@@ -60,7 +60,7 @@ func TestFormatStringLiteralFollowups(t *testing.T) {
 		want    string
 	}{
 		{keywords.DialectMySQL, `SELECT 'a\0b'`, `SELECT 'a\0b'`},
-		{keywords.DialectMariaDB, `SELECT 'a\0' 'b'`, `SELECT 'a\0b'`},
+		{keywords.DialectMariaDB, `SELECT 'a\0' 'b'`, `SELECT 'a\0' 'b'`},
 		{keywords.DialectClickHouse, `SELECT 'a\0b'`, `SELECT 'a\0b'`},
 		{keywords.DialectClickHouse, `SELECT 'a\Zb'`, `SELECT 'a\\Zb'`},
 		{keywords.DialectSnowflake, `SELECT 'x\.y'`, `SELECT 'x.y'`},

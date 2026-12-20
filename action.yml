@@ -13,12 +13,12 @@ inputs:
     default: '**/*.sql'
 
   rules:
-    description: 'Comma-separated list of lint rule codes to enable (e.g., "L007,L006"). See docs/LINTING_RULES.md for the full list.'
+    description: 'Not used: `gosqlx lint` always runs rules L001-L010. Kept so existing workflows that set it keep working; a non-empty value logs a warning.'
     required: false
     default: ''
 
   severity:
-    description: 'Severity threshold for failure: error, warning, or info'
+    description: 'Lint severity that fails the build when lint is enabled: error (error-severity violations and syntax errors only) or warning (also warnings, via --fail-on-warn). info behaves like warning, because info rules never fail gosqlx lint.'
     required: false
     default: 'warning'
 
@@ -28,7 +28,7 @@ inputs:
     default: 'true'
 
   lint:
-    description: 'Enable SQL linting (best practices checking) - Advanced feature'
+    description: 'Enable SQL linting with gosqlx lint (rules L001-L010); fails per the severity input when fail-on-error is true'
     required: false
     default: 'false'
 
@@ -109,6 +109,10 @@ outputs:
     description: 'Total validation time in milliseconds'
     value: ${{ steps.validate.outputs.validation-time }}
 
+  lint-failed-files:
+    description: 'Number of files that failed gosqlx lint at the severity input (if lint enabled)'
+    value: ${{ steps.lint.outputs.lint-failed-files }}
+
 runs:
   using: 'composite'
   steps:
@@ -116,6 +120,7 @@ runs:
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
       with:
         go-version: '1.27'
+        check-latest: true
 
     # Disable cache when testing in repository to always build from latest source
     # - name: Cache GoSQLX binary
@@ -380,15 +385,27 @@ runs:
       if: inputs.format-check == 'true' && steps.find-files.outputs.file-count != '0'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_DIALECT: ${{ inputs.dialect }}
       run: |
         echo "::group::SQL Format Check"
 
         NEEDS_FORMATTING=0
 
+        # Pass the dialect input like the validate step does (same allow-list)
+        DIALECT_ARGS=()
+        if [ -n "$INPUT_DIALECT" ]; then
+          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
+            DIALECT_ARGS=(--dialect "$INPUT_DIALECT")
+          else
+            echo "::warning::Invalid dialect '$INPUT_DIALECT', skipping dialect flag"
+          fi
+        fi
+
         while IFS= read -r file; do
           echo "Checking format: $file"
 
-          if ! "$HOME/go/bin/gosqlx" format --check "$file" 2>&1; then
+          if ! "$HOME/go/bin/gosqlx" format "${DIALECT_ARGS[@]}" --check "$file" 2>&1; then
             echo "✗ Needs formatting: $file"
             echo "::warning file=$file::File needs formatting"
             NEEDS_FORMATTING=$((NEEDS_FORMATTING + 1))
@@ -418,35 +435,71 @@ runs:
       if: inputs.lint == 'true' && steps.find-files.outputs.file-count != '0'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_DIALECT: ${{ inputs.dialect }}
+        INPUT_SEVERITY: ${{ inputs.severity }}
+        INPUT_RULES: ${{ inputs.rules }}
+        INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
       run: |
         echo "::group::SQL Linting"
-        echo "::notice::Advanced linting features are in development (Phase 4)"
-        echo "::notice::Currently performing basic analysis..."
 
-        LINT_ISSUES=0
+        if [ -n "$INPUT_RULES" ]; then
+          echo "::warning::The rules input is not used: gosqlx lint runs rules L001-L010"
+        fi
 
-        while IFS= read -r file; do
-          echo "Analyzing: $file"
+        # gosqlx lint exits 1 on error-severity violations and syntax errors;
+        # warnings fail only with --fail-on-warn, and info never fails.
+        LINT_ARGS=()
+        case "$INPUT_SEVERITY" in
+          error) ;;
+          warning|"") LINT_ARGS=(--fail-on-warn) ;;
+          info)
+            echo "::notice::Info-severity lint rules never fail gosqlx lint; failing on warnings and errors"
+            LINT_ARGS=(--fail-on-warn)
+            ;;
+          *)
+            echo "::error::Invalid severity '$INPUT_SEVERITY': use error, warning or info"
+            exit 1
+            ;;
+        esac
 
-          # Use analyze command for basic linting
-          if "$HOME/go/bin/gosqlx" analyze --all "$file" 2>&1; then
-            echo "✓ No issues: $file"
+        # Pass the dialect input like the validate step does (same allow-list)
+        DIALECT_ARGS=()
+        if [ -n "$INPUT_DIALECT" ]; then
+          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
+            DIALECT_ARGS=(--dialect "$INPUT_DIALECT")
           else
-            echo "⚠ Issues found: $file"
-            LINT_ISSUES=$((LINT_ISSUES + 1))
+            echo "::warning::Invalid dialect '$INPUT_DIALECT', skipping dialect flag"
+          fi
+        fi
+
+        LINT_FAILED=0
+        while IFS= read -r file; do
+          echo "Linting: $file"
+          if "$HOME/go/bin/gosqlx" lint "${DIALECT_ARGS[@]}" "${LINT_ARGS[@]}" "$file" 2>&1; then
+            echo "✓ Passed: $file"
+          else
+            echo "✗ Failed: $file"
+            echo "::warning file=$file::Lint failed at severity ${INPUT_SEVERITY:-warning}"
+            LINT_FAILED=$((LINT_FAILED + 1))
           fi
         done < "$RUNNER_TEMP/gosqlx-files.txt"
 
         echo "::endgroup::"
 
+        echo "lint-failed-files=$LINT_FAILED" >> $GITHUB_OUTPUT
+
         # Add to summary
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "### Linting Results" >> $GITHUB_STEP_SUMMARY
-        echo "Files with lint issues: $LINT_ISSUES" >> $GITHUB_STEP_SUMMARY
+        echo "Files failing lint (severity ${INPUT_SEVERITY:-warning}): $LINT_FAILED" >> $GITHUB_STEP_SUMMARY
 
-        # Note: Linting is advisory, doesn't fail build
-        if [ $LINT_ISSUES -gt 0 ]; then
-          echo "::warning::$LINT_ISSUES file(s) have linting suggestions"
+        if [ $LINT_FAILED -gt 0 ]; then
+          if [ "$INPUT_FAIL_ON_ERROR" = "true" ]; then
+            echo "::error::$LINT_FAILED file(s) failed lint"
+            exit 1
+          fi
+          echo "::warning::$LINT_FAILED file(s) failed lint"
         fi
 
     - name: Cleanup

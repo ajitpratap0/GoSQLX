@@ -255,11 +255,11 @@ SELECT * FORM users
 -- Right: Correct spelling
 SELECT * FROM users
 
--- Wrong: Missing comma
-SELECT id name FROM users
+-- Wrong: Missing comma ("SELECT id name" alone is valid: name is an alias)
+SELECT id name email FROM users
 
--- Right: Add comma
-SELECT id, name FROM users
+-- Right: Add commas
+SELECT id, name, email FROM users
 ```
 
 ---
@@ -303,7 +303,9 @@ UPDATE users SET name = 'John'
 
 ### E2004 - Invalid Syntax
 
-General SQL syntax error.
+General SQL syntax error. This code also wraps a lexical (E1xxx) failure found while
+parsing or validating; the wrapper carries the line and column the tokenizer reported,
+and the E1xxx error stays available through `errors.Unwrap`.
 
 ```sql
 -- Wrong: Duplicate WHERE
@@ -317,7 +319,13 @@ SELECT * FROM users WHERE age > 18
 
 ### E2005 - Incomplete Statement
 
-SQL statement started but not completed.
+SQL statement started but not completed. Input that holds no statement at all (empty
+input, whitespace, comments only, or a lone `;`) reports E2005 only from the low-level
+`parser.Validate` / `parser.ValidateWithDialect` and `gosqlx.ParseMultiple` /
+`ValidateMultiple`, positioned at the `;` or the end of the input. Since v1.19.0
+`gosqlx.Validate`, `Parse`, `Format`, `Analyze` and `Transpile`, the CLI, MCP, WASM and
+the C and Python bindings treat that input as valid with 0 statements (`transpile` returns
+empty output).
 
 ```sql
 -- Wrong: Incomplete WHERE

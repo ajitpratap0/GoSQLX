@@ -21,6 +21,77 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
+// helpURLPrefix is the documentation anchor base every Error.HelpURL starts with.
+const helpURLPrefix = "https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#"
+
+// helpURLs holds the precomputed help link of every defined error code, so
+// building an error for a known code does not allocate the link. Codes outside
+// the table (callers may define their own) fall back to concatenation, so an
+// entry missing here only costs an allocation, never a wrong link.
+var helpURLs = func() map[ErrorCode]string {
+	codes := []ErrorCode{
+		ErrCodeUnexpectedChar, ErrCodeUnterminatedString, ErrCodeInvalidNumber, ErrCodeInvalidOperator,
+		ErrCodeInvalidIdentifier, ErrCodeInputTooLarge, ErrCodeTokenLimitReached, ErrCodeTokenizerPanic,
+		ErrCodeUnterminatedBlockComment, ErrCodeUnexpectedToken, ErrCodeExpectedToken, ErrCodeMissingClause,
+		ErrCodeInvalidSyntax, ErrCodeIncompleteStatement, ErrCodeInvalidExpression, ErrCodeRecursionDepthLimit,
+		ErrCodeUnsupportedDataType, ErrCodeUnsupportedConstraint, ErrCodeUnsupportedJoin, ErrCodeInvalidCTE,
+		ErrCodeInvalidSetOperation, ErrCodeUndefinedTable, ErrCodeUndefinedColumn, ErrCodeTypeMismatch,
+		ErrCodeAmbiguousColumn, ErrCodeUnsupportedFeature, ErrCodeUnsupportedDialect,
+	}
+	m := make(map[ErrorCode]string, len(codes))
+	for _, c := range codes {
+		m[c] = helpURLPrefix + string(c)
+	}
+	return m
+}()
+
+// helpURL returns the documentation link for code: helpURLPrefix followed by
+// the code, as fmt.Sprintf("%s%s", helpURLPrefix, code) would build it.
+func helpURL(code ErrorCode) string {
+	if u, ok := helpURLs[code]; ok {
+		return u
+	}
+	return helpURLPrefix + string(code)
+}
+
+// errWithContext co-allocates an Error with its ErrorContext, so building an
+// error that carries source context costs one allocation instead of the
+// NewError / WithContext / WithHint copy chain (an Error and an ErrorContext
+// per step). Error.Context points into the same allocation.
+type errWithContext struct {
+	err Error
+	ctx ErrorContext
+}
+
+// newContextError builds exactly what
+//
+//	NewError(code, message, location).WithContext(sql, highlightLen).WithHint(hint).WithCause(cause)
+//
+// builds, in a single allocation. An empty hint and a nil cause leave Hint and
+// Cause unset, as skipping WithHint/WithCause does. Context is non-nil even when
+// sql is empty, as WithContext leaves it.
+func newContextError(code ErrorCode, message string, location models.Location, sql string, highlightLen int, hint string, cause error) *Error {
+	b := &errWithContext{
+		ctx: ErrorContext{
+			SQL:          sql,
+			StartLine:    location.Line,
+			EndLine:      location.Line,
+			HighlightCol: location.Column,
+			HighlightLen: highlightLen,
+		},
+	}
+	b.err = Error{
+		Code:     code,
+		Message:  message,
+		Location: location,
+		Context:  &b.ctx,
+		Hint:     hint,
+		HelpURL:  helpURL(code),
+		Cause:    cause,
+	}
+	return &b.err
+}
+
 // Builder functions for common error scenarios
 
 // UnexpectedCharError creates an E1001 error for an unexpected character encountered
@@ -31,11 +102,13 @@ import (
 //   - location: Line/column where the character appears
 //   - sql: Full SQL source used to generate visual context
 func UnexpectedCharError(char rune, location models.Location, sql string) *Error {
-	return NewError(
+	c := string(char)
+	return newContextError(
 		ErrCodeUnexpectedChar,
-		fmt.Sprintf("unexpected character '%c'", char),
-		location,
-	).WithContext(sql, 1).WithHint(fmt.Sprintf("Remove or escape the character '%c'", char))
+		"unexpected character '"+c+"'",
+		location, sql, 1,
+		"Remove or escape the character '"+c+"'", nil,
+	)
 }
 
 // UnterminatedStringError creates an E1002 error for an unterminated string literal.
@@ -46,11 +119,28 @@ func UnexpectedCharError(char rune, location models.Location, sql string) *Error
 //   - location: Line/column where the opening quote was found
 //   - sql: Full SQL source used to generate visual context
 func UnterminatedStringError(location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeUnterminatedString,
 		"unterminated string literal",
-		location,
-	).WithContext(sql, 1).WithHint(GenerateHint(ErrCodeUnterminatedString, "", ""))
+		location, sql, 1,
+		GenerateHint(ErrCodeUnterminatedString, "", ""), nil,
+	)
+}
+
+// UnterminatedBacktickError creates an E1002 error for a backtick-quoted
+// identifier that is never closed. It names the backtick so the message does
+// not describe the identifier as a string literal.
+//
+// Parameters:
+//   - location: Line/column of the opening backtick
+//   - sql: Full SQL source used to generate visual context
+func UnterminatedBacktickError(location models.Location, sql string) *Error {
+	return newContextError(
+		ErrCodeUnterminatedString,
+		"unterminated backtick-quoted identifier (missing closing `)",
+		location, sql, 1,
+		"Close the identifier with a matching backtick (`)", nil,
+	)
 }
 
 // UnterminatedBlockCommentError creates an E1009 error for a block comment that
@@ -61,11 +151,12 @@ func UnterminatedStringError(location models.Location, sql string) *Error {
 //   - location: Line/column where the /* opening was found
 //   - sql: Full SQL source used to generate visual context
 func UnterminatedBlockCommentError(location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeUnterminatedBlockComment,
 		"unterminated block comment (missing */)",
-		location,
-	).WithContext(sql, 2).WithHint("Close the comment with */ or check for unmatched /*")
+		location, sql, 2,
+		"Close the comment with */ or check for unmatched /*", nil,
+	)
 }
 
 // InvalidNumberError creates an E1003 error for a malformed numeric literal, such as
@@ -76,11 +167,12 @@ func UnterminatedBlockCommentError(location models.Location, sql string) *Error 
 //   - location: Line/column where the literal starts
 //   - sql: Full SQL source used to generate visual context
 func InvalidNumberError(value string, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeInvalidNumber,
-		fmt.Sprintf("invalid numeric literal: '%s'", value),
-		location,
-	).WithContext(sql, len(value)).WithHint("Check the numeric format (e.g., 123, 123.45, 1.23e10)")
+		"invalid numeric literal: '"+value+"'",
+		location, sql, len(value),
+		"Check the numeric format (e.g., 123, 123.45, 1.23e10)", nil,
+	)
 }
 
 // UnexpectedTokenError creates an E2001 error for a token that does not fit the
@@ -94,20 +186,15 @@ func InvalidNumberError(value string, location models.Location, sql string) *Err
 //   - location: Line/column where the token was found
 //   - sql: Full SQL source used to generate visual context
 func UnexpectedTokenError(tokenType, tokenValue string, location models.Location, sql string) *Error {
-	message := fmt.Sprintf("unexpected token: %s", tokenType)
+	message := "unexpected token: " + tokenType
 	if tokenValue != "" {
-		message = fmt.Sprintf("unexpected token: %s ('%s')", tokenType, tokenValue)
+		message = "unexpected token: " + tokenType + " ('" + tokenValue + "')"
 	}
 
-	err := NewError(ErrCodeUnexpectedToken, message, location).WithContext(sql, len(tokenValue))
-
-	// Generate intelligent hint
+	// Generate intelligent hint (empty when there is none, which leaves Hint unset)
 	hint := GenerateHint(ErrCodeUnexpectedToken, "", tokenValue)
-	if hint != "" {
-		err = err.WithHint(hint)
-	}
 
-	return err
+	return newContextError(ErrCodeUnexpectedToken, message, location, sql, len(tokenValue), hint, nil)
 }
 
 // ExpectedTokenError creates an E2002 error when a required token is absent or a
@@ -121,17 +208,13 @@ func UnexpectedTokenError(tokenType, tokenValue string, location models.Location
 //   - location: Line/column where the mismatch occurred
 //   - sql: Full SQL source used to generate visual context
 func ExpectedTokenError(expected, got string, location models.Location, sql string) *Error {
-	message := fmt.Sprintf("expected %s, got %s", expected, got)
+	message := "expected " + expected + ", got " + got
 
-	err := NewError(ErrCodeExpectedToken, message, location).WithContext(sql, len(got))
-
-	// Generate intelligent hint with typo detection
+	// Generate intelligent hint with typo detection (empty when there is none,
+	// which leaves Hint unset)
 	hint := GenerateHint(ErrCodeExpectedToken, expected, got)
-	if hint != "" {
-		err = err.WithHint(hint)
-	}
 
-	return err
+	return newContextError(ErrCodeExpectedToken, message, location, sql, len(got), hint, nil)
 }
 
 // MissingClauseError creates an E2003 error when a required SQL clause is absent.
@@ -143,20 +226,18 @@ func ExpectedTokenError(expected, got string, location models.Location, sql stri
 //   - location: Line/column where the clause should have appeared
 //   - sql: Full SQL source used to generate visual context
 func MissingClauseError(clause string, location models.Location, sql string) *Error {
-	err := NewError(
-		ErrCodeMissingClause,
-		fmt.Sprintf("missing required %s clause", clause),
-		location,
-	).WithContext(sql, 1)
-
+	// Prefer the generated hint, falling back to the common-hint table.
 	hint := GenerateHint(ErrCodeMissingClause, clause, "")
-	if hint != "" {
-		err = err.WithHint(hint)
-	} else if commonHint := GetCommonHint("missing_" + clause); commonHint != "" {
-		err = err.WithHint(commonHint)
+	if hint == "" {
+		hint = GetCommonHint("missing_" + clause)
 	}
 
-	return err
+	return newContextError(
+		ErrCodeMissingClause,
+		"missing required "+clause+" clause",
+		location, sql, 1,
+		hint, nil,
+	)
 }
 
 // InvalidSyntaxError creates an E2004 general syntax error for violations that do
@@ -168,11 +249,12 @@ func MissingClauseError(clause string, location models.Location, sql string) *Er
 //   - location: Line/column where the violation was detected
 //   - sql: Full SQL source used to generate visual context
 func InvalidSyntaxError(description string, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeInvalidSyntax,
-		fmt.Sprintf("invalid syntax: %s", description),
-		location,
-	).WithContext(sql, 1).WithHint(GenerateHint(ErrCodeInvalidSyntax, "", ""))
+		"invalid syntax: "+description,
+		location, sql, 1,
+		GenerateHint(ErrCodeInvalidSyntax, "", ""), nil,
+	)
 }
 
 // UnsupportedFeatureError creates an E4001 error when the parser encounters a valid
@@ -184,11 +266,12 @@ func InvalidSyntaxError(description string, location models.Location, sql string
 //   - location: Line/column where the feature was encountered
 //   - sql: Full SQL source used to generate visual context
 func UnsupportedFeatureError(feature string, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeUnsupportedFeature,
-		fmt.Sprintf("unsupported feature: %s", feature),
-		location,
-	).WithContext(sql, len(feature)).WithHint(GenerateHint(ErrCodeUnsupportedFeature, "", ""))
+		"unsupported feature: "+feature,
+		location, sql, len(feature),
+		GenerateHint(ErrCodeUnsupportedFeature, "", ""), nil,
+	)
 }
 
 // IncompleteStatementError creates an E2005 error when the parser reaches the end
@@ -199,11 +282,12 @@ func UnsupportedFeatureError(feature string, location models.Location, sql strin
 //   - location: Line/column at end-of-input where parsing stopped
 //   - sql: Full SQL source used to generate visual context
 func IncompleteStatementError(location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeIncompleteStatement,
 		"incomplete SQL statement",
-		location,
-	).WithContext(sql, 1).WithHint("Complete the SQL statement or check for missing clauses")
+		location, sql, 1,
+		"Complete the SQL statement or check for missing clauses", nil,
+	)
 }
 
 // WrapError creates a structured error that wraps an existing cause error.
@@ -218,7 +302,7 @@ func IncompleteStatementError(location models.Location, sql string) *Error {
 //   - sql: Full SQL source used to generate visual context
 //   - cause: Underlying error being wrapped (accessible via errors.Is / errors.As)
 func WrapError(code ErrorCode, message string, location models.Location, sql string, cause error) *Error {
-	return NewError(code, message, location).WithContext(sql, 1).WithCause(cause)
+	return newContextError(code, message, location, sql, 1, "", cause)
 }
 
 // Tokenizer DoS Protection Errors (E1006-E1008)
@@ -251,11 +335,12 @@ func InputTooLargeError(size, maxSize int64, location models.Location) *Error {
 //   - location: Position in SQL where the limit was hit
 //   - sql: Full SQL source used to generate visual context
 func TokenLimitReachedError(count, maxTokens int, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeTokenLimitReached,
 		fmt.Sprintf("token count %d exceeds limit of %d tokens", count, maxTokens),
-		location,
-	).WithContext(sql, 1).WithHint(fmt.Sprintf("Split the input into smaller statements; the limit is fixed at %d tokens per input", maxTokens))
+		location, sql, 1,
+		fmt.Sprintf("Split the input into smaller statements; the limit is fixed at %d tokens per input", maxTokens), nil,
+	)
 }
 
 // TokenizerPanicError creates an E1008 error for a panic that was recovered inside
@@ -286,11 +371,12 @@ func TokenizerPanicError(panicValue any, location models.Location) *Error {
 //   - location: Position in SQL where the depth limit was triggered
 //   - sql: Full SQL source used to generate visual context
 func RecursionDepthLimitError(depth, maxDepth int, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeRecursionDepthLimit,
 		fmt.Sprintf("recursion depth %d exceeds limit of %d", depth, maxDepth),
-		location,
-	).WithContext(sql, 1).WithHint(fmt.Sprintf("Simplify nested expressions or subqueries (current limit: %d levels)", maxDepth))
+		location, sql, 1,
+		fmt.Sprintf("Simplify nested expressions or subqueries (current limit: %d levels)", maxDepth), nil,
+	)
 }
 
 // UnsupportedDataTypeError creates an E2008 error when the parser encounters a
@@ -302,11 +388,12 @@ func RecursionDepthLimitError(depth, maxDepth int, location models.Location, sql
 //   - location: Line/column where the type token was found
 //   - sql: Full SQL source used to generate visual context
 func UnsupportedDataTypeError(dataType string, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeUnsupportedDataType,
-		fmt.Sprintf("data type '%s' is not yet supported", dataType),
-		location,
-	).WithContext(sql, len(dataType)).WithHint("Use a supported data type (e.g., INTEGER, VARCHAR, TEXT, TIMESTAMP)")
+		"data type '"+dataType+"' is not yet supported",
+		location, sql, len(dataType),
+		"Use a supported data type (e.g., INTEGER, VARCHAR, TEXT, TIMESTAMP)", nil,
+	)
 }
 
 // UnsupportedConstraintError creates an E2009 error when a table constraint type
@@ -318,11 +405,12 @@ func UnsupportedDataTypeError(dataType string, location models.Location, sql str
 //   - location: Line/column where the constraint was found
 //   - sql: Full SQL source used to generate visual context
 func UnsupportedConstraintError(constraint string, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeUnsupportedConstraint,
-		fmt.Sprintf("constraint '%s' is not yet supported", constraint),
-		location,
-	).WithContext(sql, len(constraint)).WithHint("Supported constraints: PRIMARY KEY, FOREIGN KEY, UNIQUE, NOT NULL, CHECK")
+		"constraint '"+constraint+"' is not yet supported",
+		location, sql, len(constraint),
+		"Supported constraints: PRIMARY KEY, FOREIGN KEY, UNIQUE, NOT NULL, CHECK", nil,
+	)
 }
 
 // UnsupportedJoinError creates an E2010 error for a JOIN type that the parser
@@ -334,11 +422,12 @@ func UnsupportedConstraintError(constraint string, location models.Location, sql
 //   - location: Line/column where the join type token was found
 //   - sql: Full SQL source used to generate visual context
 func UnsupportedJoinError(joinType string, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeUnsupportedJoin,
-		fmt.Sprintf("JOIN type '%s' is not yet supported", joinType),
-		location,
-	).WithContext(sql, len(joinType)).WithHint("Supported JOINs: INNER JOIN, LEFT JOIN, RIGHT JOIN, FULL JOIN, CROSS JOIN, NATURAL JOIN")
+		"JOIN type '"+joinType+"' is not yet supported",
+		location, sql, len(joinType),
+		"Supported JOINs: INNER JOIN, LEFT JOIN, RIGHT JOIN, FULL JOIN, CROSS JOIN, NATURAL JOIN", nil,
+	)
 }
 
 // InvalidCTEError creates an E2011 error for malformed Common Table Expression
@@ -350,11 +439,12 @@ func UnsupportedJoinError(joinType string, location models.Location, sql string)
 //   - location: Line/column where the CTE syntax error was detected
 //   - sql: Full SQL source used to generate visual context
 func InvalidCTEError(description string, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeInvalidCTE,
-		fmt.Sprintf("invalid CTE syntax: %s", description),
-		location,
-	).WithContext(sql, 1).WithHint("Check WITH clause syntax: WITH cte_name AS (SELECT ...) SELECT * FROM cte_name")
+		"invalid CTE syntax: "+description,
+		location, sql, 1,
+		"Check WITH clause syntax: WITH cte_name AS (SELECT ...) SELECT * FROM cte_name", nil,
+	)
 }
 
 // InvalidSetOperationError creates an E2012 error for an invalid UNION, INTERSECT,
@@ -367,11 +457,12 @@ func InvalidCTEError(description string, location models.Location, sql string) *
 //   - location: Line/column where the set operation was found
 //   - sql: Full SQL source used to generate visual context
 func InvalidSetOperationError(operation, description string, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeInvalidSetOperation,
-		fmt.Sprintf("invalid %s operation: %s", operation, description),
-		location,
-	).WithContext(sql, len(operation)).WithHint("Ensure both queries have the same number and compatible types of columns")
+		"invalid "+operation+" operation: "+description,
+		location, sql, len(operation),
+		"Ensure both queries have the same number and compatible types of columns", nil,
+	)
 }
 
 // Semantic Errors (E3001-E3004)
@@ -385,11 +476,12 @@ func InvalidSetOperationError(operation, description string, location models.Loc
 //   - location: Line/column where the table reference was found
 //   - sql: Full SQL source used to generate visual context
 func UndefinedTableError(tableName string, location models.Location, sql string) *Error {
-	return NewError(
+	return newContextError(
 		ErrCodeUndefinedTable,
-		fmt.Sprintf("table '%s' does not exist", tableName),
-		location,
-	).WithContext(sql, len(tableName)).WithHint(fmt.Sprintf("Check the table name '%s' for typos or ensure it exists in the schema", tableName))
+		"table '"+tableName+"' does not exist",
+		location, sql, len(tableName),
+		fmt.Sprintf("Check the table name '%s' for typos or ensure it exists in the schema", tableName), nil,
+	)
 }
 
 // UndefinedColumnError creates an E3002 error when a column name cannot be found
@@ -408,11 +500,12 @@ func UndefinedColumnError(columnName, tableName string, location models.Location
 		message = fmt.Sprintf("column '%s' does not exist in table '%s'", columnName, tableName)
 		hint = fmt.Sprintf("Check that column '%s' exists in table '%s'", columnName, tableName)
 	}
-	return NewError(
+	return newContextError(
 		ErrCodeUndefinedColumn,
 		message,
-		location,
-	).WithContext(sql, len(columnName)).WithHint(hint)
+		location, sql, len(columnName),
+		hint, nil,
+	)
 }
 
 // TypeMismatchError creates an E3003 error when two sides of an expression have
@@ -430,11 +523,12 @@ func TypeMismatchError(leftType, rightType, context string, location models.Loca
 	if context != "" {
 		message = fmt.Sprintf("type mismatch in %s: cannot compare %s with %s", context, leftType, rightType)
 	}
-	return NewError(
+	return newContextError(
 		ErrCodeTypeMismatch,
 		message,
-		location,
-	).WithContext(sql, 1).WithHint(fmt.Sprintf("Ensure compatible types or use explicit CAST to convert %s to %s", leftType, rightType))
+		location, sql, 1,
+		fmt.Sprintf("Ensure compatible types or use explicit CAST to convert %s to %s", leftType, rightType), nil,
+	)
 }
 
 // AmbiguousColumnError creates an E3004 error when a column name appears in more
@@ -451,11 +545,12 @@ func AmbiguousColumnError(columnName string, tables []string, location models.Lo
 	if len(tables) > 0 {
 		tableList = fmt.Sprintf("tables: %s", joinStrings(tables, ", "))
 	}
-	return NewError(
+	return newContextError(
 		ErrCodeAmbiguousColumn,
 		fmt.Sprintf("column '%s' is ambiguous (appears in %s)", columnName, tableList),
-		location,
-	).WithContext(sql, len(columnName)).WithHint(fmt.Sprintf("Qualify the column with a table name or alias, e.g., 'table_name.%s'", columnName))
+		location, sql, len(columnName),
+		fmt.Sprintf("Qualify the column with a table name or alias, e.g., 'table_name.%s'", columnName), nil,
+	)
 }
 
 // joinStrings is a helper to join strings with a separator

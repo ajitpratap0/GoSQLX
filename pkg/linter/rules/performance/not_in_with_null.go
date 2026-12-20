@@ -57,7 +57,7 @@ func (v *notInVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 			RuleName:   v.rule.Name(),
 			Severity:   v.rule.Severity(),
 			Message:    "NOT IN (subquery) returns empty result if the subquery contains any NULL value",
-			Location:   inExpr.Pos,
+			Location:   linter.FirstLocation(inExpr.Pos),
 			Suggestion: "Use NOT EXISTS (...) instead, which handles NULLs correctly",
 		})
 	}

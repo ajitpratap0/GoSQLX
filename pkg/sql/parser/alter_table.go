@@ -59,11 +59,26 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		p.advance()
 	}
 
+	// MariaDB: ALTER TABLE tbl WAIT n | NOWAIT action ...
+	if p.alterDialect(dialectMariaDB) {
+		switch w := p.utilityWord(p.currentPos); {
+		case w == "WAIT" && p.tokenAt(1).Token.Type == models.TokenTypeNumber && isDecimalDigitString(p.tokenAt(1).Token.Value):
+			stmt.Wait = "WAIT " + p.tokenAt(1).Token.Value
+			p.advance()
+			p.advance()
+		case w == "NOWAIT":
+			stmt.Wait = "NOWAIT"
+			p.advance()
+		}
+	}
+
 	for {
+		opPos := p.currentLocation()
 		op, err := p.parseAlterTableAction()
 		if err != nil {
 			return nil, err
 		}
+		op.Pos = opPos
 		stmt.Operations = append(stmt.Operations, op)
 		if !p.isType(models.TokenTypeComma) {
 			break
@@ -118,6 +133,16 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	}
 
 	switch word {
+	case "SET":
+		// Oracle SET UNUSED (c, ...) | COLUMN c
+		if p.alterDialectStrict(dialectOracle) && p.utilityWord(p.currentPos+1) == "UNUSED" {
+			return p.parseAlterGeneric(op, "")
+		}
+		// BigQuery SET OPTIONS (name = value, ...)
+		if p.IsBigQuery() && p.utilityWord(p.currentPos+1) == "OPTIONS" &&
+			p.tokenAt(2).Token.Type == models.TokenTypeLParen {
+			return p.parseAlterGeneric(op, "")
+		}
 	case "ADD":
 		p.advance()
 		return p.parseAlterAdd(op)
@@ -128,10 +153,13 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 		if !p.alterColumnFollows(1) {
 			return p.parseAlterGeneric(op, "")
 		}
+		if p.snowflakeColumnActionList() {
+			return p.parseAlterGeneric(op, "")
+		}
 		p.advance()
 		return p.parseAlterColumn(op, ast.AlterColumn)
 	case "MODIFY":
-		if p.alterGenericAllowed("MODIFY", p.utilityWord(p.currentPos+1)) {
+		if p.alterGenericAllowed("MODIFY", p.utilityWord(p.currentPos+1)) || p.snowflakeColumnActionList() {
 			return p.parseAlterGeneric(op, "")
 		}
 		if !p.alterDialect(dialectMySQLFamily, dialectOracle, dialectClickHouse, dialectSnowflake) {
@@ -165,6 +193,41 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	return nil, p.expectedError("ADD, DROP, RENAME, or ALTER")
 }
 
+// isDecimalDigitString reports whether s is one or more ASCII digits.
+func isDecimalDigitString(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// snowflakeColumnActionList reports whether the ALTER / MODIFY at the current
+// token starts Snowflake's parenthesized list of column actions:
+//
+//	ALTER ( [COLUMN] c SET DATA TYPE t, [COLUMN] d DROP DEFAULT )
+func (p *Parser) snowflakeColumnActionList() bool {
+	if !p.alterDialect(dialectSnowflake) || p.tokenAt(1).Token.Type != models.TokenTypeLParen {
+		return false
+	}
+	i := 2
+	if p.utilityWord(p.currentPos+i) == "COLUMN" {
+		i++
+	}
+	if pos := p.currentPos + i; !p.isIdentifierAt(pos) && p.utilityWord(pos) == "" {
+		return false
+	}
+	switch p.utilityWord(p.currentPos + i + 1) {
+	case "SET", "DROP", "UNSET", "COMMENT":
+		return true
+	}
+	return false
+}
+
 // alterColumnFollows reports whether the token at offset n from the current
 // one is the COLUMN keyword or, for PostgreSQL / SQL Server, a column name
 // rather than ALTER INDEX / CHECK / CONSTRAINT.
@@ -191,6 +254,14 @@ func (p *Parser) parseAlterAdd(op *ast.AlterTableOperation) (*ast.AlterTableOper
 		}
 	case "CONSTRAINT", "PRIMARY", "FOREIGN", "CHECK":
 		return p.parseAlterAddConstraint(op)
+	case "DEFAULT":
+		if p.alterDialect(dialectSQLServer) {
+			return p.parseAlterAddConstraint(op)
+		}
+	case "EXCLUDE":
+		if p.excludeAhead() {
+			return p.parseAlterAddConstraint(op)
+		}
 	case "UNIQUE":
 		if p.alterDialectStrict(dialectMySQLFamily, dialectClickHouse) {
 			return p.parseAlterAddIndex(op)
@@ -259,6 +330,18 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 	op.ColumnDef = def
 	for p.dialect == string(keywords.DialectSQLServer) && p.isType(models.TokenTypeComma) && !p.alterActionStartsAt(p.currentPos+1) {
 		p.advance()
+		if p.isTokenMatch("PERIOD") && p.peekValueIs(1, "FOR") {
+			// SQL Server temporal table: the ADD list ends with the
+			// PERIOD FOR SYSTEM_TIME (start, end) of its period columns.
+			periodPos := p.currentLocation()
+			pd, err := p.parsePeriodDefinition()
+			if err != nil {
+				return err
+			}
+			pd.Pos = periodPos
+			op.Period = pd
+			break
+		}
 		more, err := p.parseColumnDef()
 		if err != nil {
 			return err
@@ -328,7 +411,11 @@ func (p *Parser) parseAlterAddConstraint(op *ast.AlterTableOperation) (*ast.Alte
 		c.ColumnQuotes = colQuotes
 	} else {
 		var err error
-		c, err = p.parseTableConstraint()
+		if p.isType(models.TokenTypeDefault) && p.alterDialect(dialectSQLServer) {
+			c, err = p.parseDefaultForConstraint()
+		} else {
+			c, err = p.parseTableConstraintMode(false)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -375,6 +462,9 @@ func (p *Parser) alterConstraintSuffixStarts() bool {
 	case "NOT", "DEFERRABLE", "INITIALLY", "ENFORCED", "NOENFORCED", "ENABLE", "DISABLE", "VALIDATE",
 		"NOVALIDATE", "RELY", "NORELY", "USING", "WITH", "ON", "INVISIBLE", "VISIBLE", "COMMENT":
 		return true
+	case "NO", "INCLUDE":
+		// PostgreSQL: CHECK (...) NO INHERIT, PRIMARY KEY (...) INCLUDE (...).
+		return p.alterDialect(dialectPostgres)
 	}
 	return p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing) || p.isType(models.TokenTypeNot)
 }
@@ -452,8 +542,19 @@ func (p *Parser) parseAlterDrop(op *ast.AlterTableOperation) (*ast.AlterTableOpe
 			op.ConstraintKind = "CHECK"
 			return p.parseAlterDropNames(op, "constraint name", func(i *ast.Ident) { op.ConstraintName = i })
 		}
+	case "UNUSED":
+		// Oracle DROP UNUSED COLUMNS
+		if p.alterDialect(dialectOracle) && p.utilityWord(p.currentPos+1) == "COLUMNS" {
+			return p.parseAlterGeneric(op, "DROP")
+		}
 	case "INDEX", "KEY":
-		if p.alterDialect(dialectMySQLFamily, dialectClickHouse) {
+		// SQL Server: DROP INDEX name (no IF EXISTS). The name is a regular
+		// or delimited identifier, never a reserved word; a bare DROP INDEX
+		// and DROP INDEX CASCADE | RESTRICT keep the column-drop reading they
+		// had before.
+		tsqlIndex := word == "INDEX" && p.alterDialect(dialectSQLServer) &&
+			p.isTSQLIndexNameAt(p.currentPos+1)
+		if tsqlIndex || p.alterDialect(dialectMySQLFamily, dialectClickHouse) {
 			p.advance()
 			op.Type = ast.DropIndex
 			op.IndexKeyword = word
@@ -476,6 +577,57 @@ func (p *Parser) parseAlterDrop(op *ast.AlterTableOperation) (*ast.AlterTableOpe
 	// DROP name / DROP IF EXISTS name: a column without the COLUMN keyword.
 	op.NoColumnKeyword = true
 	return p.parseAlterDropColumn(op)
+}
+
+// isTSQLIndexNameAt reports whether token i can be the index name of a SQL
+// Server ALTER TABLE ... DROP INDEX name: a delimited identifier, or a bare
+// word that is not a T-SQL reserved keyword (SQL Server rejects DROP INDEX
+// KEY, DROP INDEX COLUMN and DROP INDEX IF EXISTS ix).
+func (p *Parser) isTSQLIndexNameAt(i int) bool {
+	if !p.isNamePartAt(i) {
+		return false
+	}
+	tok := &p.tokens[i]
+	if tok.Token.Quote != 0 || isQuotedSpan(tok) || tok.Token.Type == models.TokenTypeDoubleQuotedString {
+		return true
+	}
+	return !isTSQLReservedWord(strings.ToUpper(tok.Token.Value))
+}
+
+// isTSQLReservedWord reports whether w is one of the SQL Server reserved
+// keywords that the engine refuses as a bare identifier. The documented list
+// was checked against a live engine (ALTER TABLE t DROP INDEX <word>): DISK,
+// DUMP, LOAD, PRECISION, SECURITYAUDIT and WITHIN are documented but accepted
+// there, so they are not included. It is a switch rather than a map so that
+// it adds no heap the garbage collector must mark.
+func isTSQLReservedWord(w string) bool {
+	switch w {
+	case "ADD", "ALL", "ALTER", "AND", "ANY", "AS", "ASC", "AUTHORIZATION", "BACKUP", "BEGIN",
+		"BETWEEN", "BREAK", "BROWSE", "BULK", "BY", "CASCADE", "CASE", "CHECK", "CHECKPOINT",
+		"CLOSE", "CLUSTERED", "COALESCE", "COLLATE", "COLUMN", "COMMIT", "COMPUTE", "CONSTRAINT",
+		"CONTAINS", "CONTAINSTABLE", "CONTINUE", "CONVERT", "CREATE", "CROSS", "CURRENT",
+		"CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER", "CURSOR", "DATABASE",
+		"DBCC", "DEALLOCATE", "DECLARE", "DEFAULT", "DELETE", "DENY", "DESC", "DISTINCT",
+		"DISTRIBUTED", "DOUBLE", "DROP", "ELSE", "END", "ERRLVL", "ESCAPE", "EXCEPT", "EXEC",
+		"EXECUTE", "EXISTS", "EXIT", "EXTERNAL", "FETCH", "FILE", "FILLFACTOR", "FOR", "FOREIGN",
+		"FREETEXT", "FREETEXTTABLE", "FROM", "FULL", "FUNCTION", "GOTO", "GRANT", "GROUP", "HAVING",
+		"HOLDLOCK", "IDENTITY", "IDENTITY_INSERT", "IDENTITYCOL", "IF", "IN", "INDEX", "INNER",
+		"INSERT", "INTERSECT", "INTO", "IS", "JOIN", "KEY", "KILL", "LEFT", "LIKE", "LINENO",
+		"MERGE", "NATIONAL", "NOCHECK", "NONCLUSTERED", "NOT", "NULL", "NULLIF", "OF", "OFF",
+		"OFFSETS", "ON", "OPEN", "OPENDATASOURCE", "OPENQUERY", "OPENROWSET", "OPENXML", "OPTION",
+		"OR", "ORDER", "OUTER", "OVER", "PERCENT", "PIVOT", "PLAN", "PRIMARY", "PRINT", "PROC",
+		"PROCEDURE", "PUBLIC", "RAISERROR", "READ", "READTEXT", "RECONFIGURE", "REFERENCES",
+		"REPLICATION", "RESTORE", "RESTRICT", "RETURN", "REVERT", "REVOKE", "RIGHT", "ROLLBACK",
+		"ROWCOUNT", "ROWGUIDCOL", "RULE", "SAVE", "SCHEMA", "SELECT", "SEMANTICKEYPHRASETABLE",
+		"SEMANTICSIMILARITYDETAILSTABLE", "SEMANTICSIMILARITYTABLE", "SESSION_USER", "SET",
+		"SETUSER", "SHUTDOWN", "SOME", "STATISTICS", "SYSTEM_USER", "TABLE", "TABLESAMPLE",
+		"TEXTSIZE", "THEN", "TO", "TOP", "TRAN", "TRANSACTION", "TRIGGER", "TRUNCATE",
+		"TRY_CONVERT", "TSEQUAL", "UNION", "UNIQUE", "UNPIVOT", "UPDATE", "UPDATETEXT", "USE",
+		"USER", "VALUES", "VARYING", "VIEW", "WAITFOR", "WHEN", "WHERE", "WHILE", "WITH",
+		"WRITETEXT":
+		return true
+	}
+	return false
 }
 
 // parseAlterDropColumn parses [IF EXISTS] name [, name ...] [CASCADE | RESTRICT]
@@ -678,6 +830,15 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 			return false, err
 		}
 		op.DataType = typeName
+		// PostgreSQL: ALTER COLUMN c TYPE t COLLATE name.
+		if p.isType(models.TokenTypeCollate) && p.alterDialect(dialectPostgres) {
+			p.advance()
+			collate, quote, err := p.parseQualifiedNameQuoted()
+			if err != nil {
+				return false, p.qualifiedNameError(err, "collation name")
+			}
+			op.Collate, op.CollateQuote = collate, quote
+		}
 		if p.isType(models.TokenTypeUsing) {
 			p.advance()
 			expr, err := p.parseExpression()
@@ -689,7 +850,7 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 	case w1 == "SET", w1 == "DROP", w1 == "ADD", w1 == "RESTART", w1 == "RESET", w1 == "UNSET", w1 == "COMMENT":
 		sub = ast.AlterColumnOther
 		var kw []string
-		for len(kw) == 0 || alterKeywordWords[p.utilityWord(p.currentPos)] {
+		for len(kw) == 0 || isAlterKeywordWord(p.utilityWord(p.currentPos)) {
 			w := p.utilityWord(p.currentPos)
 			if w == "" || p.tokenIsEq(p.currentPos+1) {
 				break
@@ -791,7 +952,7 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 		if w == "" || p.tokenIsEq(p.currentPos+1) {
 			break
 		}
-		if len(kw) > 0 && !alterKeywordWords[w] {
+		if len(kw) > 0 && !isAlterKeywordWord(w) {
 			break
 		}
 		kw = append(kw, w)
@@ -802,6 +963,10 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 	case len(kw) > 0 && p.dialect == string(keywords.DialectSnowflake) && (kw[0] == "SET" || kw[0] == "UNSET"):
 		commaInside = true
 	case p.dialect == string(keywords.DialectClickHouse) && len(kw) > 1 && (kw[1] == "SETTING" || kw[1] == "SETTINGS"):
+		commaInside = true
+	case len(kw) > 0 && kw[0] == "MERGE":
+		// Oracle MERGE PARTITIONS p1, p2 INTO PARTITION p3: the comma lists
+		// partitions.
 		commaInside = true
 	case p.alterDialectStrict(dialectMySQLFamily) && alterKeywordHas(kw, "PARTITION"):
 		// DROP PARTITION p1, p2: the comma lists partitions; MySQL does not
@@ -951,4 +1116,26 @@ func (p *Parser) parseMutationAssignments(op *ast.AlterTableOperation) error {
 		}
 		p.advance()
 	}
+}
+
+// parseDefaultForConstraint parses SQL Server's "DEFAULT expression FOR
+// column" constraint of ALTER TABLE ... ADD [CONSTRAINT name]; the current
+// token is DEFAULT.
+func (p *Parser) parseDefaultForConstraint() (*ast.TableConstraint, error) {
+	p.advance() // Consume DEFAULT
+	expr, err := p.parseExpression()
+	if err != nil {
+		return nil, err
+	}
+	if !p.isType(models.TokenTypeFor) {
+		return nil, p.expectedError("FOR column after DEFAULT expression")
+	}
+	p.advance() // Consume FOR
+	if !p.isIdentifier() && !p.isWordToken() {
+		return nil, p.expectedError("column name after FOR")
+	}
+	c := &ast.TableConstraint{Type: "DEFAULT", DefaultFor: &ast.DefaultForConstraint{Default: expr}}
+	c.DefaultFor.Column, c.DefaultFor.ColumnQuote = p.currentToken.Token.Value, p.currentNameQuote()
+	p.advance()
+	return c, nil
 }

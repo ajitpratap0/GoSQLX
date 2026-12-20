@@ -168,12 +168,17 @@ func TestXorPrecedenceMetadataRoundTrip(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLJSONLegacyCastAssociation(t *testing.T) {
-	for _, sql := range []string{
-		`SELECT * FROM events WHERE data @> '{"type": "click"}'::jsonb`,
-		`SELECT * FROM events WHERE data @> '{"type": "click"}'::text::jsonb`,
+// TestPostgreSQLJSONCastBindsToOperand pins that :: binds tighter than the JSON
+// and containment operators, as in PostgreSQL: data @> x::jsonb is
+// data @> (x::jsonb), never (data @> x)::jsonb.
+func TestPostgreSQLJSONCastBindsToOperand(t *testing.T) {
+	for _, tc := range []struct{ sql, want string }{
+		{`SELECT * FROM events WHERE data @> '{"type": "click"}'::jsonb`,
+			`SELECT * FROM events WHERE data @> '{"type": "click"}'::jsonb`},
+		{`SELECT * FROM events WHERE data @> '{"type": "click"}'::text::jsonb`,
+			`SELECT * FROM events WHERE data @> '{"type": "click"}'::text::jsonb`},
 	} {
-		tree, err := parser.ParseWithDialect(sql, keywords.DialectPostgreSQL)
+		tree, err := parser.ParseWithDialect(tc.sql, keywords.DialectPostgreSQL)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -182,26 +187,15 @@ func TestPostgreSQLJSONLegacyCastAssociation(t *testing.T) {
 		if !ok {
 			t.Fatalf("expected SELECT, got %T", tree.Statements[0])
 		}
-		cast, ok := stmt.Where.(*ast.CastExpression)
-		if !ok {
-			t.Fatalf("expected legacy cast of JSON expression, got %T", stmt.Where)
-		}
-		for {
-			nested, ok := cast.Expr.(*ast.CastExpression)
-			if !ok {
-				break
-			}
-			cast = nested
-		}
-		expr, ok := cast.Expr.(*ast.BinaryExpression)
+		expr, ok := stmt.Where.(*ast.BinaryExpression)
 		if !ok || expr.Operator != "@>" {
-			t.Fatalf("expected JSON expression inside cast, got %#v", cast.Expr)
+			t.Fatalf("expected the JSON operator at the root, got %#v", stmt.Where)
 		}
-		if sql == `SELECT * FROM events WHERE data @> '{"type": "click"}'::jsonb` {
-			want := `SELECT * FROM events WHERE CAST(data @> '{"type": "click"}' AS jsonb)`
-			if got := tree.SQL(); got != want {
-				t.Errorf("SQL = %s, want %s", got, want)
-			}
+		if _, ok := expr.Right.(*ast.CastExpression); !ok {
+			t.Fatalf("expected a cast on the right operand, got %T", expr.Right)
+		}
+		if got := tree.SQL(); got != tc.want {
+			t.Errorf("SQL = %s, want %s", got, tc.want)
 		}
 	}
 	tree, err := parser.ParseWithDialect("SELECT a -> b::int ^ 2", keywords.DialectPostgreSQL)
@@ -229,8 +223,8 @@ func TestPostgreSQLJSONLegacyCastAssociation(t *testing.T) {
 func TestPostgreSQLJSONExplicitCastAssociation(t *testing.T) {
 	for _, tc := range []struct{ sql, want string }{
 		{`SELECT data @> CAST('x' AS jsonb)`, `SELECT data @> CAST('x' AS jsonb)`},
-		{`SELECT data @> CAST('x' AS text)::jsonb`, `SELECT CAST(data @> CAST('x' AS text) AS jsonb)`},
-		{`SELECT data @> ('x'::jsonb)`, `SELECT data @> (CAST('x' AS jsonb))`},
+		{`SELECT data @> CAST('x' AS text)::jsonb`, `SELECT data @> CAST('x' AS text)::jsonb`},
+		{`SELECT data @> ('x'::jsonb)`, `SELECT data @> ('x'::jsonb)`},
 	} {
 		tree, err := parser.ParseWithDialect(tc.sql, keywords.DialectPostgreSQL)
 		if err != nil {

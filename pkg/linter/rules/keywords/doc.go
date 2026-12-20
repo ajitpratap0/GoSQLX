@@ -97,10 +97,19 @@
 //   - Lowercase mode: Converts all keywords to lowercase
 //   - Preserves identifiers (table names, column names) in original case
 //
-// String Literal Handling:
-//   - Keywords inside single quotes ('SELECT') are NOT converted
-//   - Keywords inside double quotes ("SELECT") are NOT converted
+// Token-aware handling (the rule reads the tokenizer's tokens, not raw text):
+//   - Keywords inside string literals ('SELECT') and dollar-quoted bodies are NOT converted
+//   - Quoted identifiers ("select", `select`, [select]) are NOT converted
+//   - Comments are NOT converted
+//   - Bind names (:offset, @rows, $1), qualified names (t.rows), aliases after AS
+//     and non-reserved words used as columns (SELECT table, partition, rows) are NOT converted
+//   - In ClickHouse, whose function and column names are case-sensitive,
+//     range(), nullIf(), left(), ... are NOT converted
 //   - Only keywords in actual SQL code are affected
+//
+// Linter.SetDialect binds the rule to the dialect (it implements
+// linter.DialectAware), so Fix tokenizes with the same dialect as Check. Text
+// the tokenizer rejects produces no findings and is left unchanged by Fix.
 //
 // Example transformations:
 //
@@ -195,7 +204,7 @@
 // Auto-fix performance:
 //   - Speed: 40,000+ lines/sec (includes string building)
 //   - Preserves all whitespace and formatting
-//   - Single-pass conversion with string literal tracking
+//   - Single-pass conversion over the token stream
 //
 // # Thread Safety
 //

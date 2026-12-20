@@ -54,7 +54,19 @@ func TestRateLimitAllowsNormalTraffic(t *testing.T) {
 	}
 }
 
+// Tests that send burstLimit+1 requests and expect the last one to be
+// burst-limited run inside a synctest bubble. The burst bucket refills at
+// burstLimit tokens per second of wall-clock time, so on a slow runner a
+// real-time loop that takes over 1/burstLimit s refills a token and the
+// extra request is allowed. Inside the bubble time.Now does not advance
+// while the test goroutine is running, which makes the outcome
+// deterministic without changing the limiter.
+
 func TestRateLimitBlocksBurst(t *testing.T) {
+	synctest.Test(t, testRateLimitBlocksBurst)
+}
+
+func testRateLimitBlocksBurst(t *testing.T) {
 	rl := NewRateLimiter()
 	defer rl.Close()
 
@@ -75,6 +87,10 @@ func TestRateLimitBlocksBurst(t *testing.T) {
 }
 
 func TestRateLimitToolWeighting(t *testing.T) {
+	synctest.Test(t, testRateLimitToolWeighting)
+}
+
+func testRateLimitToolWeighting(t *testing.T) {
 	rl := NewRateLimiter()
 	defer rl.Close()
 
@@ -171,11 +187,18 @@ func TestRateLimitAdaptive(t *testing.T) {
 }
 
 func TestRateLimitResponse(t *testing.T) {
-	// Build a middleware that will be rate-limited.
-	handler := RateLimitMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	synctest.Test(t, testRateLimitResponse)
+}
+
+func testRateLimitResponse(t *testing.T) {
+	// Build a middleware that will be rate-limited. The limiter is closed so
+	// its cleanup goroutine exits before the synctest bubble ends.
+	handler, rl := newRateLimitHandler(nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{}}`))
-	}))
+	}), bodyReadTimeout)
+	defer rl.Close()
+	discardLogs(rl)
 
 	ip := "10.0.0.5"
 
@@ -301,7 +324,15 @@ func toolCallBody(id, tool string) string {
 }
 
 func TestRateLimitMiddleware_SpoofedXFFStillLimited(t *testing.T) {
-	handler := RateLimitMiddleware(okHandler)
+	synctest.Test(t, testSpoofedXFFStillLimited)
+}
+
+// testSpoofedXFFStillLimited checks that rotating X-Forwarded-For does not
+// give a client fresh burst budgets when no trusted proxy is configured.
+func testSpoofedXFFStillLimited(t *testing.T) {
+	handler, rl := newRateLimitHandler(nil, okHandler, bodyReadTimeout)
+	defer rl.Close()
+	discardLogs(rl)
 	var last int
 	for i := 0; i <= burstLimit; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(toolCallBody("1", "validate_sql")))
@@ -403,85 +434,104 @@ func TestRateLimitMiddleware_Denials(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			handler := RateLimitMiddleware(okHandler)
-			var rec *httptest.ResponseRecorder
-			for i := 0; i <= burstLimit; i++ {
-				req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(tt.body))
-				req.RemoteAddr = "10.9.9.9:1"
-				rec = httptest.NewRecorder()
-				handler.ServeHTTP(rec, req)
-			}
-			if rec.Code != tt.wantStatus {
-				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
-			}
-			if rec.Header().Get("Retry-After") == "" {
-				t.Fatal("missing Retry-After header")
-			}
-			var resp struct {
-				ID    json.RawMessage `json:"id"`
-				Error struct {
-					Code int `json:"code"`
-				} `json:"error"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-				t.Fatalf("decode %q: %v", rec.Body.String(), err)
-			}
-			if string(resp.ID) != tt.wantID {
-				t.Errorf("id = %s, want %s", resp.ID, tt.wantID)
-			}
-			if resp.Error.Code != -32000 {
-				t.Errorf("error code = %d, want -32000", resp.Error.Code)
-			}
+			synctest.Test(t, func(t *testing.T) { testDenial(t, tt.body, tt.wantStatus, tt.wantID) })
 		})
+	}
+}
+
+// testDenial sends burstLimit+1 requests with body from one client and
+// checks the status and JSON-RPC error of the denied last one.
+func testDenial(t *testing.T, body string, wantStatus int, wantID string) {
+	handler, rl := newRateLimitHandler(nil, okHandler, bodyReadTimeout)
+	defer rl.Close()
+	discardLogs(rl)
+	var rec *httptest.ResponseRecorder
+	for i := 0; i <= burstLimit; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		req.RemoteAddr = "10.9.9.9:1"
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+	}
+	if rec.Code != wantStatus {
+		t.Fatalf("status = %d, want %d", rec.Code, wantStatus)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("missing Retry-After header")
+	}
+	var resp struct {
+		ID    json.RawMessage `json:"id"`
+		Error struct {
+			Code int `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if string(resp.ID) != wantID {
+		t.Errorf("id = %s, want %s", resp.ID, wantID)
+	}
+	if resp.Error.Code != -32000 {
+		t.Errorf("error code = %d, want -32000", resp.Error.Code)
 	}
 }
 
 func TestRateLimitMiddleware_HeadersOnDenial(t *testing.T) {
 	t.Run("burst denial reports sustained remaining", func(t *testing.T) {
-		handler := RateLimitMiddleware(okHandler)
-		var rec *httptest.ResponseRecorder
-		for i := 0; i <= burstLimit; i++ {
-			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(toolCallBody("1", "validate_sql")))
-			req.RemoteAddr = "10.8.0.1:1"
-			rec = httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-		}
-		if rec.Code != http.StatusTooManyRequests {
-			t.Fatalf("status = %d, want 429", rec.Code)
-		}
-		want := strconv.Itoa(sustainedLimit - burstLimit)
-		if got := rec.Header().Get("X-RateLimit-Remaining"); got != want {
-			t.Errorf("X-RateLimit-Remaining = %s, want %s", got, want)
-		}
-		if got := rec.Header().Get("Retry-After"); got != "1" {
-			t.Errorf("Retry-After = %s, want 1", got)
-		}
+		synctest.Test(t, testBurstDenialHeaders)
 	})
 	t.Run("sustained denial waits for window reset", func(t *testing.T) {
-		rl := NewRateLimiter()
-		defer rl.Close()
-		key := "10.8.0.2"
-		// Exhaust the sustained budget without tripping the burst limiter.
-		sh := &rl.shards[shardFor(key)]
-		rl.allow(key, 1)
-		sh.mu.Lock()
-		b, _ := sh.buckets[key].Value.(*bucket)
-		sh.mu.Unlock()
-		b.mu.Lock()
-		b.weightedCount = sustainedLimit
-		b.mu.Unlock()
-
-		d := rl.allow(key, 1)
-		if d.allowed {
-			t.Fatal("expected sustained denial")
-		}
-		if d.remaining != 0 {
-			t.Errorf("remaining = %d, want 0", d.remaining)
-		}
-		if secs := retryAfterSeconds(d.retryAfter); secs < 50 || secs > 60 {
-			t.Errorf("Retry-After = %ds, want ~60s", secs)
-		}
+		synctest.Test(t, testSustainedDenialHeaders)
 	})
+}
+
+func testBurstDenialHeaders(t *testing.T) {
+	handler, rl := newRateLimitHandler(nil, okHandler, bodyReadTimeout)
+	defer rl.Close()
+	discardLogs(rl)
+	var rec *httptest.ResponseRecorder
+	for i := 0; i <= burstLimit; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(toolCallBody("1", "validate_sql")))
+		req.RemoteAddr = "10.8.0.1:1"
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+	}
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", rec.Code)
+	}
+	want := strconv.Itoa(sustainedLimit - burstLimit)
+	if got := rec.Header().Get("X-RateLimit-Remaining"); got != want {
+		t.Errorf("X-RateLimit-Remaining = %s, want %s", got, want)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "1" {
+		t.Errorf("Retry-After = %s, want 1", got)
+	}
+}
+
+func testSustainedDenialHeaders(t *testing.T) {
+	rl := NewRateLimiter()
+	defer rl.Close()
+	key := "10.8.0.2"
+	// Exhaust the sustained budget without tripping the burst limiter.
+	sh := &rl.shards[shardFor(key)]
+	rl.allow(key, 1)
+	sh.mu.Lock()
+	b, _ := sh.buckets[key].Value.(*bucket)
+	sh.mu.Unlock()
+	b.mu.Lock()
+	b.weightedCount = sustainedLimit
+	b.mu.Unlock()
+
+	d := rl.allow(key, 1)
+	if d.allowed {
+		t.Fatal("expected sustained denial")
+	}
+	if d.remaining != 0 {
+		t.Errorf("remaining = %d, want 0", d.remaining)
+	}
+	// The bubble clock has not moved since the window opened.
+	if secs := retryAfterSeconds(d.retryAfter); secs != 60 {
+		t.Errorf("Retry-After = %ds, want 60s", secs)
+	}
 }
 
 func TestRateLimitMiddleware_BodyLimits(t *testing.T) {
@@ -1022,6 +1072,10 @@ func TestClientKey_ProxySecret(t *testing.T) {
 }
 
 func TestRateLimitMiddleware_ProxySecret(t *testing.T) {
+	synctest.Test(t, testRateLimitProxySecret)
+}
+
+func testRateLimitProxySecret(t *testing.T) {
 	cfg := &Config{TrustedProxyHeader: "Cf-Connecting-Ip", TrustedProxySecretHeader: "X-Origin-Secret", TrustedProxySecret: testProxySecret}
 	var seen []string
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1,2 +1,3 @@
 SELECT id, name, email
-WHERE active = true;
+FROM users
+WHERE active = true AND;

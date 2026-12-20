@@ -174,28 +174,13 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 		return explain, nil
 	}
 
-	kind := ""
-	// Snowflake: DESCRIBE TABLE <name>, DESCRIBE VIEW <name>, DESCRIBE STAGE
-	// <name>, etc. Also MySQL's DESCRIBE <db>.<table>. Accept and consume a
-	// leading object-kind keyword (TABLE, VIEW, DATABASE, SCHEMA) before the
-	// name so we don't fail on "DESCRIBE TABLE users".
-	if p.isType(models.TokenTypeTable) || p.isType(models.TokenTypeView) ||
-		p.isType(models.TokenTypeDatabase) ||
-		strings.EqualFold(p.currentToken.Token.Value, "SCHEMA") ||
-		strings.EqualFold(p.currentToken.Token.Value, "STAGE") ||
-		strings.EqualFold(p.currentToken.Token.Value, "STREAM") ||
-		strings.EqualFold(p.currentToken.Token.Value, "TASK") ||
-		strings.EqualFold(p.currentToken.Token.Value, "PIPE") ||
-		strings.EqualFold(p.currentToken.Token.Value, "FUNCTION") ||
-		strings.EqualFold(p.currentToken.Token.Value, "PROCEDURE") ||
-		strings.EqualFold(p.currentToken.Token.Value, "WAREHOUSE") {
-		// A name follows the kind; DESCRIBE table (a table named "table")
-		// has nothing after it.
-		if next := p.peekToken().Token.Type; next != models.TokenTypeEOF && next != models.TokenTypeSemicolon {
-			kind = strings.ToUpper(p.currentToken.Token.Value)
-			p.advance()
-		}
+	if keyword != "ANALYZE" && p.utilityWord(p.currentPos) == "FOR" && p.utilityWord(p.currentPos+1) == "CONNECTION" &&
+		p.alterDialect(dialectMySQLFamily) {
+		// MySQL: EXPLAIN [FORMAT = fmt] FOR CONNECTION connection_id.
+		return p.parseExplainForConnection()
 	}
+
+	kind := p.describeObjectKind()
 
 	name, err := p.parseQualifiedName()
 	if err != nil {
@@ -206,7 +191,140 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 	desc.TableName = name
 	desc.Keyword = keyword
 	desc.ObjectKind = kind
+	if kind == "" && p.alterMask()&dialectMySQLFamily != 0 {
+		// MySQL: DESCRIBE tbl [col_name | 'wild'].
+		if i := p.currentPos; i < len(p.tokens) && (p.isStringAt(i) || p.isIdentifierAt(i)) {
+			desc.Filter = p.renderTokenRange(i, i+1)
+			p.advance()
+		}
+	}
 	return desc, nil
+}
+
+// isDescribeObjectKind reports whether w names the kind of object a
+// DESCRIBE statement describes, as DESCRIBE kind name. The kind tables of
+// this file are switches rather than maps so that they add no heap the
+// garbage collector must mark.
+func isDescribeObjectKind(w string) bool {
+	switch w {
+	case "TABLE", "VIEW", "DATABASE", "SCHEMA", "STAGE", "STREAM", "TASK", "PIPE", "FUNCTION",
+		"PROCEDURE", "WAREHOUSE":
+		return true
+	}
+	return false
+}
+
+// describeSnowflakeKind reports whether w is a further object kind of
+// Snowflake DESCRIBE (or the first word of a two-word one), accepted in
+// Snowflake and without a dialect. MySQL, MariaDB and the others describe
+// tables, so there DESC user is a table name. For a two-word kind, follow
+// lists the words that may come next, separated by '|'; a follow-up may
+// itself be several words (ROW ACCESS POLICY).
+func describeSnowflakeKind(w string) (follow string, ok bool) {
+	switch w {
+	case "USER", "ROLE", "SHARE", "SEQUENCE", "ALERT", "SECRET", "STREAMLIT", "NOTEBOOK",
+		"SERVICE", "TAG", "CONNECTION", "DATASET", "INTEGRATION", "ACCOUNT", "RESULT":
+		return "", true
+	case "FILE":
+		return "FORMAT", true
+	case "STORAGE", "API", "NOTIFICATION", "SECURITY", "CATALOG":
+		return "INTEGRATION", true
+	case "EXTERNAL":
+		return "TABLE|VOLUME|FUNCTION", true
+	case "DYNAMIC", "EVENT", "HYBRID", "ICEBERG":
+		return "TABLE", true
+	case "MATERIALIZED", "SEMANTIC":
+		return "VIEW", true
+	case "NETWORK":
+		return "POLICY|RULE", true
+	case "PASSWORD", "SESSION", "MASKING", "AGGREGATION", "PROJECTION":
+		return "POLICY", true
+	case "ROW":
+		return "ACCESS POLICY", true
+	case "COMPUTE":
+		return "POOL", true
+	case "IMAGE", "GIT":
+		return "REPOSITORY", true
+	case "REPLICATION", "FAILOVER":
+		return "GROUP", true
+	case "CORTEX":
+		return "SEARCH SERVICE", true
+	}
+	return "", false
+}
+
+// describeObjectKind consumes the object-kind words before the name of a
+// DESCRIBE statement (DESCRIBE TABLE t, DESCRIBE FILE FORMAT f, DESC USER u)
+// and returns them upper-cased, or "" when the statement has none: a name
+// must follow, so DESCRIBE table (a table named "table") has no kind.
+func (p *Parser) describeObjectKind() string {
+	first := p.utilityWord(p.currentPos)
+	if first == "" {
+		return ""
+	}
+	words := 1
+	if !isDescribeObjectKind(first) {
+		if p.alterMask()&dialectSnowflake == 0 {
+			return ""
+		}
+		follow, ok := describeSnowflakeKind(first)
+		if !ok {
+			return ""
+		}
+		// A two-word kind: the word after it must be one of the follow-up
+		// words; a bare first word is itself the kind (DESC USER u).
+		if follow != "" {
+			matched := false
+			for f := range strings.SplitSeq(follow, "|") {
+				if p.describeWordsAt(p.currentPos+1, f) {
+					words += 1 + strings.Count(f, " ")
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return ""
+			}
+		}
+	}
+	// A name follows the kind.
+	if next := p.tokenAt(words).Token.Type; next == models.TokenTypeEOF || next == models.TokenTypeSemicolon {
+		return ""
+	}
+	parts := make([]string, 0, words)
+	for range words {
+		parts = append(parts, strings.ToUpper(p.currentToken.Token.Value))
+		p.advance()
+	}
+	return strings.Join(parts, " ")
+}
+
+// describeWordsAt reports whether the space-separated words match the bare
+// words starting at token index i.
+func (p *Parser) describeWordsAt(i int, words string) bool {
+	for _, w := range strings.Fields(words) {
+		if p.utilityWord(i) != w {
+			return false
+		}
+		i++
+	}
+	return true
+}
+
+// parseExplainForConnection parses FOR CONNECTION connection_id after
+// EXPLAIN (MySQL). The keyword token before the current one is included in
+// the statement text.
+func (p *Parser) parseExplainForConnection() (ast.Statement, error) {
+	start := p.currentPos - 1
+	pos := p.tokens[start].Start
+	if p.tokenAt(2).Token.Type != models.TokenTypeNumber {
+		p.seek(p.currentPos + 2)
+		return nil, p.expectedError("connection id")
+	}
+	end := p.currentPos + 3
+	text := p.renderTokenRange(start, end)
+	p.seek(end)
+	return &ast.UtilityStatement{Kind: "EXPLAIN", Text: text, Pos: pos}, nil
 }
 
 // maxExplainOptionTokens bounds the lookahead for an explained statement.

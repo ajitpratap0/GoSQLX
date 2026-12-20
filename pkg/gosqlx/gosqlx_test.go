@@ -81,11 +81,6 @@ func TestParse(t *testing.T) {
 			sql:     "SELECT * FROM users WHERE name = 'unclosed",
 			wantErr: true,
 		},
-		{
-			name:    "empty string",
-			sql:     "",
-			wantErr: true,
-		},
 	}
 
 	for _, tt := range tests {
@@ -171,9 +166,9 @@ func TestValidateBlankInputErrorContract(t *testing.T) {
 		wantCode  goerrors.ErrorCode
 		wantCause string
 	}{
-		{name: "empty", sql: "", wantCode: goerrors.ErrCodeIncompleteStatement},
-		{name: "ASCII spaces", sql: " \t\r\n", wantCode: goerrors.ErrCodeIncompleteStatement},
-		{name: "byte order mark", sql: "\uFEFF", wantCode: goerrors.ErrCodeIncompleteStatement},
+		// Empty, ASCII-space and BOM-only input holds no statements and is
+		// valid (TestNoStatementInputIsValidEverywhere); whitespace the
+		// tokenizer rejects is still an error.
 		{name: "vertical tab", sql: "\v", wantCode: goerrors.ErrCodeInvalidSyntax, wantCause: "E1001"},
 		{name: "form feed", sql: "\f", wantCode: goerrors.ErrCodeInvalidSyntax, wantCause: "E1001"},
 		{name: "no-break space", sql: "\u00a0", wantCode: goerrors.ErrCodeInvalidSyntax, wantCause: "E1001"},
@@ -199,12 +194,11 @@ func TestValidateBlankInputErrorContract(t *testing.T) {
 	}
 }
 
-func TestValidateCommentOnlyInputIsIncomplete(t *testing.T) {
+func TestValidateCommentOnlyInputIsValid(t *testing.T) {
 	for _, sql := range []string{"-- c", "/* x */"} {
 		t.Run(sql, func(t *testing.T) {
-			err := Validate(sql)
-			if !errors.Is(err, ErrSyntax) || !hasStructuredCode(err, goerrors.ErrCodeIncompleteStatement) {
-				t.Errorf("Validate(%q) = %v, want ErrSyntax wrapping E2005", sql, err)
+			if err := Validate(sql); err != nil {
+				t.Errorf("Validate(%q) = %v, want nil (no statements)", sql, err)
 			}
 		})
 	}
@@ -626,12 +620,6 @@ func TestFormat(t *testing.T) {
 			options: DefaultFormatOptions(),
 			wantErr: true,
 		},
-		{
-			name:    "empty SQL",
-			sql:     "",
-			options: DefaultFormatOptions(),
-			wantErr: true,
-		},
 	}
 
 	for _, tt := range tests {
@@ -786,5 +774,43 @@ func TestGosqlx_Normalize_V2SyntaxAndTokenErrors(t *testing.T) {
 				t.Fatalf("Normalize() error = %v, want error %v", err, tc.wantError)
 			}
 		})
+	}
+}
+
+func TestGosqlx_NormalizeFingerprint_Dialect(t *testing.T) {
+	got, err := Normalize("SELECT `a` FROM t WHERE x = \"s\"", WithDialect("mysql"))
+	if err != nil || got != "SELECT a FROM t WHERE x = ?" {
+		t.Fatalf("Normalize(mysql) = %q, %v", got, err)
+	}
+	a, err1 := Fingerprint(`SELECT 'it\'s' FROM t`, WithDialect("snowflake"))
+	b, err2 := Fingerprint(`SELECT 'x' FROM t`, WithDialect("snowflake"))
+	if err1 != nil || err2 != nil || a != b {
+		t.Errorf("snowflake fingerprints differ: %q %q %v %v", a, b, err1, err2)
+	}
+	n, err := Normalize("SELECT [a b] FROM t WHERE x = 1", WithDialect("sqlserver"))
+	if err != nil || n != "SELECT [a b] FROM t WHERE x = ?" {
+		t.Errorf("Normalize(sqlserver) = %q, %v", n, err)
+	}
+}
+
+func TestGosqlx_NormalizeFingerprint_Folding(t *testing.T) {
+	n, err := Normalize("SELECT a FROM t WHERE x = $1 AND y = -1", WithFingerprintFolding())
+	if err != nil || n != "SELECT a FROM t WHERE x = ? AND y = ?" {
+		t.Fatalf("Normalize(folding) = %q, %v", n, err)
+	}
+	if n, err := Normalize("SELECT a FROM t WHERE x = $1 AND y = -1"); err != nil || n != "SELECT a FROM t WHERE x = $1 AND y = -?" {
+		t.Fatalf("Normalize() = %q, %v; the default must not fold", n, err)
+	}
+	a, err1 := Fingerprint("SELECT * FROM users WHERE id = :1", WithDialect("oracle"), WithFingerprintFolding())
+	b, err2 := Fingerprint("SELECT * FROM users WHERE id = ?", WithFingerprintFolding(), WithDialect("oracle"))
+	if err1 != nil || err2 != nil || a != b || fingerprint.VersionOf(a) != fingerprint.VersionFolded {
+		t.Fatalf("folded fingerprints = %q %q (%v %v), want one v3 value", a, b, err1, err2)
+	}
+	want, err := fingerprint.FingerprintWithOptions("SELECT * FROM users WHERE id = :1", fingerprint.Options{Mode: fingerprint.ModeFolded, Dialect: keywords.DialectOracle})
+	if err != nil || a != want {
+		t.Fatalf("Fingerprint = %q, want fingerprint package value %q (%v)", a, want, err)
+	}
+	if d, _ := Fingerprint("SELECT * FROM users WHERE id = :1", WithDialect("oracle")); d == a || fingerprint.VersionOf(d) != fingerprint.Version {
+		t.Fatalf("default Fingerprint = %q, want an unfolded v2 value", d)
 	}
 }

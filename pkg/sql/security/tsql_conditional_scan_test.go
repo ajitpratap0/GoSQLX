@@ -20,10 +20,12 @@ func TestScanTSQLConditionalsMatchVerbatimForm(t *testing.T) {
 		kind string
 		want PatternType
 	}{
-		{"if stacked", "IF @x = 1 BEGIN SELECT 1; DROP TABLE users; END", "IF", PatternStackedQuery},
+		// Main reports no STACKED_QUERY inside a BEGIN ... END body, verbatim
+		// or typed; a block body is still scanned for other patterns.
+		{"if block", "IF @x = 1 BEGIN SELECT 1; EXEC xp_cmdshell 'dir'; END", "IF", PatternOutOfBand},
 		{"if else", "IF @x = 1 SELECT 1 ELSE SELECT * FROM users WHERE 1 = 1", "IF", PatternTautology},
 		{"else if", "IF @x = 1 SELECT 1 ELSE IF @x = 2 EXEC xp_cmdshell 'dir' ELSE SELECT 2", "IF", PatternOutOfBand},
-		{"while stacked", "WHILE @x = 1 BEGIN SELECT 1; DROP TABLE users; END", "WHILE", PatternStackedQuery},
+		{"while block", "WHILE @x = 1 BEGIN SELECT 1; EXEC xp_cmdshell 'dir'; END", "WHILE", PatternOutOfBand},
 		{"while external", "WHILE @x = 1 EXEC xp_cmdshell 'dir'", "WHILE", PatternOutOfBand},
 		{"nested", "IF @x = 1 WHILE @y = 1 BEGIN SELECT * FROM users WHERE 1 = 1; END ELSE SELECT 2", "IF", PatternTautology},
 	}

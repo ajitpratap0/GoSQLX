@@ -16,13 +16,41 @@
 // input SQL, applying a chain of rewrite rules that mutate dialect-specific
 // AST constructs in place, and then reformatting the result.
 //
-// Additional dialect-specific rewrite sets:
-//   - MySQL → PostgreSQL
-//   - PostgreSQL → MySQL
-//   - PostgreSQL → SQLite
+// Rewrites are keyed by the construct and the target dialect, whatever the
+// source is: ILIKE for targets without it, FETCH FIRST for LIMIT-only targets,
+// || for SQL Server, auto-increment columns, typed literals, common vendor
+// functions and column types. A few pair rule sets remain (MySQL → PostgreSQL,
+// PostgreSQL → MySQL, PostgreSQL → SQLite); MariaDB uses the MySQL ones.
 //
 // All cross-dialect pairs apply common row-limit, operator, identifier and
 // string-literal rewrites. Constructs without a safe equivalent return an error.
+//
+// Coverage is best-effort. Transpile translates every construct in its tables
+// correctly or returns an *UnsupportedConstructError, and the output must parse
+// with the target dialect's parser. It cannot check what an unlisted function
+// means, so such a function passes through unchanged. Three stages apply:
+//   - translateSource rewrites source constructs that have an exact
+//     equivalent (MySQL "text" strings, T-SQL string +, ISNULL, NVL, ...).
+//   - checkTarget walks the rewritten tree against the support tables in
+//     hazards.go and refuses constructs the target lacks (ClickHouse FINAL,
+//     ON DUPLICATE KEY, Oracle ROWNUM, sequences, ...).
+//   - verifyTarget re-parses the rendered SQL with the target dialect's parser.
+//
+// SQL that both dialects accept but evaluate differently is rewritten where
+// the tree proves its meaning: default NULL ordering (translateNullOrdering),
+// date plus or minus whole days, MySQL DIV and / of whole numbers, the CAST
+// types MySQL and MariaDB reject, and ClickHouse's default values for LAG /
+// LEAD and ROLLUP (rules.NewPlan), and the scope of ORDER BY and LIMIT after
+// a set operation and the set quantifiers (translateSetTails,
+// fixSetOperands); a date operand of unknown type, and an operand of + or -
+// shown to be a date or time for targets that read dates as numbers, and
+// ClickHouse LAG/LEAD without a default as a source, are refused. The rest is
+// copied unchanged: a DATE column plus a number,
+// ClickHouse ROLLUP as a source, division of columns, integer
+// casts outside MySQL and MariaDB targets,
+// CONCAT with NULL, Oracle's empty string, collation-dependent and
+// string-to-number comparisons. Both lists, checked on live engines, are in
+// https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-rewrites
 //
 // Example:
 //
@@ -35,8 +63,12 @@
 package transpiler
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -59,15 +91,44 @@ type RewriteRule func(stmt ast.Statement) error
 // XOR, PostgreSQL prefix operators, SQL Server money literals, Snowflake
 // object constants) are rewritten for the target or return an error; see
 // retargetOperators.
+//
+// Input with no statements (empty, whitespace-only, comment-only or only
+// ";") returns "" and no error.
+//
+// Dialect names are resolved with keywords.ResolveDialect (any casing, plus
+// the pg/mssql/... aliases); an unknown name is an error.
 func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
-	return transpile(sql, from, to, true)
+	f, err := keywords.ResolveDialect(string(from))
+	if err != nil {
+		return "", fmt.Errorf("transpile: source dialect: %w", err)
+	}
+	t, err := keywords.ResolveDialect(string(to))
+	if err != nil {
+		return "", fmt.Errorf("transpile: target dialect: %w", err)
+	}
+	return transpile(sql, f, t, true)
 }
 
 func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string, error) {
 	// Use ParseWithDialect so the tokenizer and parser understand dialect-
 	// specific syntax (e.g. MySQL backtick identifiers, PG ILIKE, etc.).
-	tree, err := parser.ParseWithDialect(sql, from)
+	//
+	// Executable comments (/*! .. */) stay comments: their content may be
+	// MySQL-only SQL that the target would reject, so it is not rewritten.
+	parse := parser.ParseWithDialectKeepingExecutableComments
+	if from != to {
+		// The target decides which names are delimited.
+		parse = parsehook.ParseForRetarget
+	}
+	tree, err := parse(sql, from)
 	if err != nil {
+		// Input with no statements (empty, whitespace, comments or only ";")
+		// has nothing to transpile: empty output, as gosqlx.Format and
+		// gosqlx.Validate treat it. Checked only after a failed parse, so
+		// valid input pays nothing.
+		if emptyinput.HoldsNoStatements(sql, from) {
+			return "", nil
+		}
 		return "", fmt.Errorf("parse: %w", err)
 	}
 	// The tree is pooled on return: rewrite rules must not retain node
@@ -76,7 +137,29 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if to != keywords.DialectSQLServer {
 		for _, stmt := range tree.Statements {
 			if _, ok := stmt.(*ast.BatchSeparator); ok {
-				return "", fmt.Errorf("rewrite: SQL Server GO batch scopes are not supported in %s", to)
+				return "", fmt.Errorf("rewrite: %w", &UnsupportedConstructError{
+					Construct: "SQL Server GO batch separator",
+					Target:    to,
+					Reason:    fmt.Sprintf("SQL Server GO batch scopes are not supported in %s", to),
+				})
+			}
+		}
+	}
+
+	if err := checkSourceTypes(tree, sql, from, to); err != nil {
+		return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+	}
+
+	// Oracle WITH FUNCTION / PROCEDURE declarations are PL/SQL text kept
+	// verbatim; no other target can run them, so fail closed instead of
+	// emitting them unchanged.
+	if from == keywords.DialectOracle && to != keywords.DialectOracle {
+		for _, stmt := range tree.Statements {
+			if hasWithDeclarations(stmt) {
+				return "", fmt.Errorf("rewrite: %w", &UnsupportedConstructError{
+					Construct: "Oracle WITH FUNCTION/PROCEDURE declarations",
+					Target:    to,
+				})
 			}
 		}
 	}
@@ -88,10 +171,79 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// the parser's OR and concatenation parsing are the only producers of
 	// PipesOr and ||; no rewrite rule creates either.
 	rules := rulesForSource(from, to, !prefilter || src.pipe)
-	for _, stmt := range tree.Statements {
+	checkPredicates := predicateCheckNeeded(sql, from, to)
+	// BigQuery and Redshift have no hazard table, only grouping rows
+	// (grouping.go), which act on GROUP BY alone.
+	checkTargets := !prefilter || targetCheckNeeded(sql, to)
+	// No rule creates a GROUPING() call, so one can only come from the
+	// source text.
+	groupingCalls := !prefilter || containsFold(sql, "grouping")
+	// Bind parameters and variables need the source token order (params.go).
+	params := newParamStage(sql, from, to, prefilter)
+	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
+	// is spelled with the word ORDER.
+	orderBy := nullOrderingNeeded(from, to) && (!prefilter || containsFold(sql, "order"))
+	// Every set operation is spelled with one of these words.
+	setOps := !prefilter || containsFold(sql, "union") || containsFold(sql, "except") ||
+		containsFold(sql, "intersect") || containsFold(sql, "minus")
+	setTails := setOps && from != to && setTailsNeeded(from, to)
+	nullKeys := from != to && (!prefilter || (containsFold(sql, "order") && containsFold(sql, "null")))
+	translate := !prefilter || translateSourceNeeded(sql, src, from)
+	for i, stmt := range tree.Statements {
+		if err := typedUtilityRefusal(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
+		if checkPredicates {
+			if err := checkEnginePredicates(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
+		// Statements kept as written whose meaning is the source engine's
+		// (prepared statements, procedural units for BigQuery and Redshift).
+		if err := checkStatementUnit(stmt, from, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
+		// Source-side semantic rewrites see the tree exactly as parsed, so they
+		// run before any rule re-quotes or retargets it (see hazards.go).
+		if translate {
+			if err := translateSource(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
+		// ORDER BY NULL sorts nothing; PostgreSQL and SQL Server reject it.
+		if nullKeys {
+			dropNullSortKeys(stmt)
+		}
+		// The scope of the clauses after a set operation differs between
+		// engines (set_tails.go); NULL placement then sees each ORDER BY where
+		// it sorts.
+		if setTails {
+			if stmt, err = translateSetTails(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+			tree.Statements[i] = stmt
+		}
+		// ClickHouse reads a select-list alias name as the alias across the
+		// SELECT; other engines read a column (clickhouse_alias.go). This runs
+		// once a trailing set-operation ORDER BY sits in the SELECT whose
+		// aliases ClickHouse reads it with, and before NULL placement re-spells
+		// the sort keys.
+		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse {
+			if err := resolveClickHouseAliases(stmt, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
+		// Default NULL placement differs between engines; it is made explicit
+		// on the tree as parsed, before rules rewrite the keys (null_ordering.go).
+		if orderBy {
+			if stmt, err = translateNullOrdering(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+			tree.Statements[i] = stmt
+		}
 		for _, rule := range rules {
 			if err := rule(stmt); err != nil {
-				return "", fmt.Errorf("rewrite: %w", err)
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}
 		// RetargetOperators acts on ops spellings, $ money, { objects and U& escapes.
@@ -100,9 +252,28 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// bytes: parser.MaxRecursionDepth is 100. U& is caught by '&'; <-, =>,
 		// and := are conservative pairs; W7-05 owns pruning. This list mirrors
 		// pkg/sql/ast/retarget_operators.go and retarget_bitwise.go.
-		if !prefilter || src.ops {
+		// The ILIKE rewrite wraps both operands in LOWER, so a long chain of
+		// ILIKE operators grows deeper than the source and can reach the 512
+		// nesting guard; see rewritesILike.
+		// src.forms flags the engine-specific expression forms (hasEngineFormWord).
+		if !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
+			retargetsModulo(sql, src, from, to) {
 			if err := retargetOperators(stmt, from, to); err != nil {
-				return "", fmt.Errorf("rewrite: %w", err)
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
+		// Parenthesized set-operation operands the target rejects are
+		// rewritten once the rules have settled their row limits.
+		if setOps && from != to {
+			if err := fixSetOperands(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
+		// Constructs the target cannot represent fail here, after the rules had
+		// their chance to rewrite them, instead of being emitted (hazards.go).
+		if checkTargets {
+			if err := checkTarget(stmt, from, to, groupingCalls); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}
 		// requoteDataType (ast/data_type_quotes.go) is the identity without
@@ -110,6 +281,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// (typeNameTokenSQL) or [ tokens; rules only assign bare type names.
 		// SetNameQuoteStyle still runs: names can have content delimiters.
 		requoteIdentifiers(stmt, from, to, !prefilter || src.typeDelim || src.nonASCII)
+	}
+	// Parameters are numbered per statement in source order, after every
+	// rule had its chance to move or drop them.
+	if params != nil {
+		if err := params.bind(tree.Statements); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
 	}
 
 	// Re-render string literals for the target dialect (escaping and
@@ -120,7 +298,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if !prefilter || src.quote || src.nonASCII {
 		for _, stmt := range tree.Statements {
 			if err := retargetStringLiterals(stmt, to); err != nil {
-				return "", fmt.Errorf("rewrite: %w", err)
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}
 	}
@@ -134,12 +312,41 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if err != nil {
 		return "", fmt.Errorf("format: %w", err)
 	}
+	// Targets that bind by position get their final spelling once the
+	// output order of the parameters is known.
+	if params != nil {
+		if out, err = params.finish(out); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
+	}
+	// Catch-all: whatever no table knows about, the target's own parser must
+	// accept the output. Same-dialect runs are plain reformatting.
+	if from != to && hazardKnown(to) {
+		if err := verifyTarget(out, to); err != nil {
+			return "", fmt.Errorf("verify: %w", err)
+		}
+	}
 	return out, nil
 }
 
+// refusal returns err as an *UnsupportedConstructError for target to, the one
+// error type of every transpile refusal. An error that already is one (or
+// wraps one) is returned unchanged; any other rewrite error keeps its text as
+// the Reason and stays reachable through Unwrap.
+func refusal(err error, to keywords.SQLDialect) error {
+	var uc *UnsupportedConstructError
+	if errors.As(err, &uc) {
+		return err
+	}
+	return &UnsupportedConstructError{Construct: err.Error(), Target: to, Reason: err.Error(), Cause: err}
+}
+
 // sourceFeatures records possible source constructs; ops indicates an operator,
-// literal or nesting that ast.RetargetOperators rewrites or refuses.
-type sourceFeatures struct{ pipe, quote, nonASCII, typeDelim, ops bool }
+// literal or nesting that ast.RetargetOperators rewrites or refuses. percent
+// marks a '%' byte: the modulo operator, which ast.RetargetOperators rewrites
+// only for Oracle and BigQuery targets (MOD), so other targets skip the walk
+// for the LIKE patterns that '%' mostly comes from.
+type sourceFeatures struct{ pipe, quote, nonASCII, typeDelim, ops, forms, percent bool }
 
 const (
 	srcPipe uint8 = 1 << iota
@@ -150,6 +357,7 @@ const (
 	// srcPair marks bytes that set srcOps only when the next byte completes a
 	// retargetable two-byte spelling (<<, <-, >>, ->, =>, :=).
 	srcPair
+	srcPercent
 )
 
 // srcClass maps every byte to its scanSource flags, so the hot loop is one
@@ -160,6 +368,7 @@ var srcClass = func() (t [256]uint8) {
 	t['$'] = srcQuote | srcOps
 	t['"'] = srcQuote | srcTypeDelim
 	t['`'] = srcTypeDelim
+	t['%'] = srcPercent
 	t['['] = srcTypeDelim
 	for _, c := range []byte("^&#~@?!{") {
 		t[c] = srcOps
@@ -209,5 +418,182 @@ func scanSource(sql string) sourceFeatures {
 		nonASCII:  acc&srcNonASCII != 0,
 		typeDelim: acc&srcTypeDelim != 0,
 		ops:       acc&srcOps != 0,
+		forms:     hasEngineFormWord(sql),
+		percent:   acc&srcPercent != 0,
 	}
+}
+
+// translateSourceNeeded is the source-byte prefilter of translateSource. For
+// a MySQL, MariaDB or BigQuery source (stringDoubleQuotes) the walk can only
+// act on an Identifier with QuoteStyle '"' (replaceSlot): rownumToFetch,
+// dropDual, retargetPlus, translateFunction and the current-time rewrites are
+// Oracle or SQL Server only, and markArithmetic only feeds those. Such an
+// identifier comes from a '"' byte or from a Unicode quote delimiter the
+// tokenizer reads as '"', which src.nonASCII covers. No earlier stage of
+// transpile sets QuoteStyle. Every other source keeps the walk.
+func translateSourceNeeded(sql string, src sourceFeatures, from keywords.SQLDialect) bool {
+	if from == keywords.DialectOracle || from == keywords.DialectSQLServer || !stringDoubleQuotes(from) {
+		return true
+	}
+	return src.nonASCII || strings.IndexByte(sql, '"') >= 0
+}
+
+// rewritesILike reports whether the target lacks ILIKE, so the ILIKE rule
+// replaces each operator with LOWER(a) LIKE LOWER(b).
+func rewritesILike(to keywords.SQLDialect) bool {
+	switch to {
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLServer,
+		keywords.DialectOracle, keywords.DialectSQLite:
+		return true
+	}
+	return false
+}
+
+// retargetsModulo reports whether sql may hold a modulo operator or call that
+// ast.RetargetOperators rewrites for the pair: '%' or the MOD operator become
+// MOD(x, n) for Oracle and BigQuery, which have no '%'; the MOD operator
+// becomes '%' outside MySQL, MariaDB and ClickHouse; MOD(x, n) becomes x % n
+// for SQL Server and takes a NULLIF divisor for Oracle; ClickHouse
+// modulo(x, n) becomes the target's modulo; SQLite '%' operands get its
+// integer conversion; Oracle MOD(x, n) keeps MOD(x, 0) = x.
+func retargetsModulo(sql string, src sourceFeatures, from, to keywords.SQLDialect) bool {
+	if from == to {
+		return false
+	}
+	if from == keywords.DialectSQLite && src.percent {
+		return true
+	}
+	switch to {
+	case keywords.DialectOracle, keywords.DialectBigQuery:
+		return src.percent || containsMOD(sql)
+	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectClickHouse:
+		// These have the MOD operator and function; only ClickHouse modulo()
+		// and Oracle MOD() change.
+		return (from == keywords.DialectClickHouse || from == keywords.DialectOracle) && containsMOD(sql)
+	}
+	// MOD(x, n) for SQL Server, the MOD operator, ClickHouse modulo() and
+	// Oracle MOD() for every other target.
+	return containsMOD(sql)
+}
+
+// containsMOD reports whether sql contains the letters MOD in any case, a
+// superset test for the MySQL, MariaDB and ClickHouse MOD operator and the
+// MOD and modulo functions.
+func containsMOD(sql string) bool {
+	for i := 0; i+3 <= len(sql); i++ {
+		if sql[i]|0x20 == 'm' && sql[i+1]|0x20 == 'o' && sql[i+2]|0x20 == 'd' {
+			return true
+		}
+	}
+	return false
+}
+
+// containsILike reports whether sql contains the letters ILIKE in any case. It
+// is a superset test: a match inside a string or comment only costs a walk.
+func containsILike(sql string) bool {
+	const word = "ilike"
+	for i := 0; i+len(word) <= len(sql); i++ {
+		if sql[i]|0x20 != 'i' {
+			continue
+		}
+		j := 1
+		for ; j < len(word); j++ {
+			if sql[i+j]|0x20 != word[j] {
+				break
+			}
+		}
+		if j == len(word) {
+			return true
+		}
+	}
+	return false
+}
+
+// targetCheckNeeded reports whether checkTarget must walk a statement of
+// sql for target to: always for a target with a support table, and for
+// BigQuery and Redshift, which have only grouping rows, when sql may hold a
+// GROUP BY (or ClickHouse WITH TOTALS), in any letter case. Other SQL keeps
+// the fast path.
+func targetCheckNeeded(sql string, to keywords.SQLDialect) bool {
+	if hazardKnown(to) {
+		return true
+	}
+	return groupingKnown(to) && (containsFold(sql, "group") || containsFold(sql, "totals"))
+}
+
+// hasWithDeclarations reports whether any WITH clause under stmt carries
+// verbatim PL/SQL declarations (Oracle WITH FUNCTION / PROCEDURE).
+func hasWithDeclarations(stmt ast.Statement) bool {
+	found := false
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		switch w := n.(type) {
+		case *ast.WithClause:
+			if w != nil && w.Declarations != "" {
+				found = true
+			}
+		case ast.WithClause:
+			if w.Declarations != "" {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// hasEngineFormWord reports whether sql may contain an engine-specific
+// expression form that ast.RetargetOperators refuses for targets without it
+// (ast/retarget_forms.go): a keyword of those forms, or a ')' followed by '.'
+// (member access on a call result), or '::' (SQL Server static member). False
+// positives only cost a walk.
+func hasEngineFormWord(sql string) bool {
+	start := -1
+	for i := 0; i <= len(sql); i++ {
+		var c byte
+		if i < len(sql) {
+			c = sql[i]
+		}
+		word := c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if word {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			if isEngineFormWord(sql[start:i]) {
+				return true
+			}
+			start = -1
+		}
+		if i+1 < len(sql) && (c == ')' && sql[i+1] == '.' || c == ':' && sql[i+1] == ':') {
+			return true
+		}
+	}
+	return false
+}
+
+func isEngineFormWord(w string) bool {
+	switch len(w) {
+	case 4:
+		return strings.EqualFold(w, "ZONE") || strings.EqualFold(w, "JSON")
+	case 5:
+		return strings.EqualFold(w, "LOCAL") || strings.EqualFold(w, "TREAT") || strings.EqualFold(w, "EMPTY")
+	case 6:
+		return strings.EqualFold(w, "PRETTY")
+	case 7:
+		return strings.EqualFold(w, "WRAPPER")
+	case 8:
+		return strings.EqualFold(w, "INTERVAL") || strings.EqualFold(w, "PREVIOUS") || strings.EqualFold(w, "SIMILAR")
+	case 9:
+		return strings.EqualFold(w, "RETURNING")
+	case 10:
+		return strings.EqualFold(w, "JSON_VALUE") || strings.EqualFold(w, "JSON_QUERY")
+	case 13:
+		return strings.EqualFold(w, "JSON_ARRAYAGG")
+	case 14:
+		return strings.EqualFold(w, "JSON_OBJECTAGG") || strings.EqualFold(w, "JSON_SERIALIZE") ||
+			strings.EqualFold(w, "JSON_TRANSFORM")
+	}
+	return false
 }

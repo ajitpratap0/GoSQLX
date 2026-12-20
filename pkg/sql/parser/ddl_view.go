@@ -81,37 +81,75 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 		p.advance() // Consume )
 	}
 
+	// SQL Server: WITH SCHEMABINDING, ENCRYPTION, VIEW_METADATA
+	if stmt.Attributes, err = p.parseViewAttributes(); err != nil {
+		return nil, err
+	}
+	// Snowflake: COMMENT = '...', COPY GRANTS, CHANGE_TRACKING = ...
+	if p.alterDialect(dialectSnowflake) {
+		if stmt.Options, err = p.parseTableOptions(viewOptionSpecs, stmt.Options); err != nil {
+			return nil, err
+		}
+	}
+	// BigQuery: OPTIONS (name = value, ...)
+	if p.IsBigQuery() {
+		if stmt.Options, err = p.parseTableOptions(bigQueryOptionSpecs, stmt.Options); err != nil {
+			return nil, err
+		}
+	}
+
 	// Expect AS
 	if !p.isType(models.TokenTypeAs) {
 		return nil, p.expectedError("AS")
 	}
 	p.advance() // Consume AS
 
-	// Parse the query (SELECT, WITH ... SELECT or a parenthesized query)
-	if !p.isQueryStart() {
+	// Parse the query (SELECT, WITH ... SELECT, a parenthesized query or,
+	// in PostgreSQL, MariaDB and SQLite, VALUES)
+	isValues := p.isType(models.TokenTypeValues) &&
+		p.alterDialect(dialectPostgres, dialectMariaDB, dialectSQLite)
+	if !p.isQueryStart() && !isValues {
 		return nil, p.expectedError("SELECT")
 	}
 	query, err := p.parseQueryExpression("SELECT")
 	if err != nil {
+		if isValues {
+			// The VALUES error carries its own position; wrapping it
+			// would replace the position with line 0, column 0.
+			return nil, err
+		}
 		return nil, goerrors.WrapError(
 			goerrors.ErrCodeInvalidSyntax,
 			"error parsing view query",
-			models.Location{}, // Location not available in current parser implementation
-			"",                // SQL not available in current parser implementation
+			locationOf(err, p.currentLocation()),
+			"", // SQL not available in current parser implementation
 			err,
 		)
 	}
 	stmt.Query = query
 
-	// Oracle: WITH READ ONLY
+	// Oracle: WITH READ ONLY [CONSTRAINT name]
 	if p.isType(models.TokenTypeWith) && p.wordAt(1) == "READ" && p.wordAt(2) == "ONLY" {
 		p.advance()
 		p.advance()
 		p.advance()
 		stmt.ReadOnly = true
+		if err := p.parseViewConstraintName(stmt); err != nil {
+			return nil, err
+		}
 	}
 
-	// Parse optional WITH CHECK OPTION
+	// Redshift: WITH NO SCHEMA BINDING
+	if p.isType(models.TokenTypeWith) && p.wordAt(1) == "NO" && p.wordAt(2) == "SCHEMA" && p.wordAt(3) == "BINDING" &&
+		p.alterDialect(dialectRedshift) {
+		for range 4 {
+			p.advance()
+		}
+		stmt.NoSchemaBinding = true
+		return stmt, nil
+	}
+
+	// Parse optional WITH CHECK OPTION [CONSTRAINT name]
 	if p.isType(models.TokenTypeWith) {
 		p.advance() // Consume WITH
 		if p.isType(models.TokenTypeCheck) {
@@ -119,6 +157,9 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 			if p.isTokenMatch("OPTION") {
 				p.advance() // Consume OPTION
 				stmt.WithOption = "CHECK OPTION"
+				if err := p.parseViewConstraintName(stmt); err != nil {
+					return nil, err
+				}
 			}
 		} else if p.isTokenMatch("CASCADED") {
 			p.advance() // Consume CASCADED
@@ -142,6 +183,59 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 	}
 
 	return stmt, nil
+}
+
+// viewOptionSpecs are the view properties written before AS (Snowflake).
+var viewOptionSpecs = []optionSpec{
+	{[]string{"COMMENT"}, optEqRequired},
+	{[]string{"COPY", "GRANTS"}, optFlag},
+	{[]string{"CHANGE_TRACKING"}, optEqRequired},
+}
+
+// mvOptionSpecs are the materialized-view properties written before AS
+// (Snowflake); a materialized view also takes CLUSTER BY.
+var mvOptionSpecs = append([]optionSpec{
+	{[]string{"CLUSTER", "BY"}, optArgs},
+}, viewOptionSpecs...)
+
+// parseViewAttributes parses the SQL Server view attributes after the column
+// list: WITH SCHEMABINDING | ENCRYPTION | VIEW_METADATA [, ...]. It returns
+// nil without consuming anything when WITH does not start such a list.
+func (p *Parser) parseViewAttributes() ([]string, error) {
+	if !p.isType(models.TokenTypeWith) || ast.ViewAttributeText(p.wordAt(1)) == "" ||
+		!p.alterDialect(dialectSQLServer) {
+		return nil, nil
+	}
+	p.advance() // WITH
+	var attrs []string
+	for {
+		w := ast.ViewAttributeText(p.wordAt(0))
+		if w == "" {
+			return nil, p.expectedError("SCHEMABINDING, ENCRYPTION or VIEW_METADATA")
+		}
+		attrs = append(attrs, w)
+		p.advance()
+		if !p.isType(models.TokenTypeComma) {
+			return attrs, nil
+		}
+		p.advance()
+	}
+}
+
+// parseViewConstraintName parses the optional CONSTRAINT name that follows
+// WITH READ ONLY and WITH CHECK OPTION (Oracle).
+func (p *Parser) parseViewConstraintName(stmt *ast.CreateViewStatement) error {
+	if !p.isType(models.TokenTypeConstraint) || !p.alterDialect(dialectOracle) {
+		return nil
+	}
+	p.advance() // CONSTRAINT
+	if !p.isIdentifier() && p.wordAt(0) == "" {
+		return p.expectedError("constraint name")
+	}
+	stmt.ConstraintName = p.currentToken.Token.Value
+	stmt.ConstraintQuote = p.currentNameQuote()
+	p.advance()
+	return nil
 }
 
 // parseCreateMaterializedView parses CREATE MATERIALIZED VIEW statement
@@ -234,6 +328,18 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		p.advance()
 	}
 
+	// Snowflake: COMMENT = '...', COPY GRANTS, CLUSTER BY (...)
+	if !clickhouse && p.alterDialect(dialectSnowflake) {
+		if stmt.Options, err = p.parseTableOptions(mvOptionSpecs, stmt.Options); err != nil {
+			return nil, err
+		}
+	}
+	if p.IsBigQuery() {
+		if stmt.Options, err = p.parseTableOptions(bigQueryOptionSpecs, stmt.Options); err != nil {
+			return nil, err
+		}
+	}
+
 	// ClickHouse: ENGINE = ... with its trailing clauses, and POPULATE
 	if clickhouse {
 		if stmt.EngineOptions, err = p.parseTableOptions(mvEngineOptionSpecs, stmt.EngineOptions); err != nil {
@@ -260,6 +366,25 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 			if w == "" {
 				return nil, p.expectedError("AS")
 			}
+			// REFRESH ... START WITH expr NEXT expr
+			if p.alterDialect(dialectOracle) &&
+				((w == "START" && p.wordAt(1) == "WITH" && stmt.RefreshStart == nil) ||
+					(w == "NEXT" && stmt.RefreshNext == nil)) {
+				p.advance()
+				if w == "START" {
+					p.advance()
+				}
+				e, err := p.parseExpression()
+				if err != nil {
+					return nil, err
+				}
+				if w == "START" {
+					stmt.RefreshStart = e
+				} else {
+					stmt.RefreshNext = e
+				}
+				continue
+			}
 			words = append(words, w)
 			p.advance()
 		}
@@ -281,8 +406,8 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		return nil, goerrors.WrapError(
 			goerrors.ErrCodeInvalidSyntax,
 			"error parsing materialized view query",
-			models.Location{}, // Location not available in current parser implementation
-			"",                // SQL not available in current parser implementation
+			locationOf(err, p.currentLocation()),
+			"", // SQL not available in current parser implementation
 			err,
 		)
 	}

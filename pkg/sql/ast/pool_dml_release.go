@@ -52,6 +52,10 @@ func releaseDMLTargetFields(d *DMLTargetFields, mode releaseMode) {
 			releaseExpression(partition, mode)
 		}
 	}
+	if d.PortionOf != nil {
+		releaseExpression(d.PortionOf.From, mode)
+		releaseExpression(d.PortionOf.To, mode)
+	}
 	*d = DMLTargetFields{}
 }
 
@@ -94,6 +98,9 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 	}
 	if d.LogErrors != nil {
 		releaseExpression(d.LogErrors.Tag, mode)
+	}
+	for _, partition := range d.Partitions {
+		releaseExpression(partition, mode)
 	}
 	*d = InsertDialectFields{}
 }

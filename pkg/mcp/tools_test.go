@@ -114,12 +114,6 @@ func TestHandleValidateSQL(t *testing.T) {
 		}
 	})
 
-	t.Run("empty sql returns tool error", func(t *testing.T) {
-		req := makeReq(map[string]any{"sql": ""})
-		res, err := handleValidateSQL(ctx, req)
-		requireToolError(t, res, err, "required")
-	})
-
 	t.Run("missing sql param returns tool error", func(t *testing.T) {
 		req := makeReq(map[string]any{})
 		res, err := handleValidateSQL(ctx, req)
@@ -195,12 +189,6 @@ func TestHandleFormatSQL(t *testing.T) {
 		}
 	})
 
-	t.Run("empty sql returns tool error", func(t *testing.T) {
-		req := makeReq(map[string]any{"sql": ""})
-		res, err := handleFormatSQL(ctx, req)
-		requireToolError(t, res, err, "required")
-	})
-
 	t.Run("missing sql param returns tool error", func(t *testing.T) {
 		req := makeReq(map[string]any{})
 		res, err := handleFormatSQL(ctx, req)
@@ -234,12 +222,6 @@ func TestHandleParseSQL(t *testing.T) {
 		}
 	})
 
-	t.Run("empty sql returns tool error", func(t *testing.T) {
-		req := makeReq(map[string]any{"sql": ""})
-		res, err := handleParseSQL(ctx, req)
-		requireToolError(t, res, err, "required")
-	})
-
 	t.Run("missing sql param returns tool error", func(t *testing.T) {
 		req := makeReq(map[string]any{})
 		res, err := handleParseSQL(ctx, req)
@@ -266,12 +248,6 @@ func TestHandleExtractMetadata(t *testing.T) {
 				t.Errorf("expected key %q in result", key)
 			}
 		}
-	})
-
-	t.Run("empty sql returns tool error", func(t *testing.T) {
-		req := makeReq(map[string]any{"sql": ""})
-		res, err := handleExtractMetadata(ctx, req)
-		requireToolError(t, res, err, "required")
 	})
 
 	t.Run("missing sql param returns tool error", func(t *testing.T) {
@@ -303,12 +279,6 @@ func TestHandleSecurityScan(t *testing.T) {
 		}
 	})
 
-	t.Run("empty sql returns tool error", func(t *testing.T) {
-		req := makeReq(map[string]any{"sql": ""})
-		res, err := handleSecurityScan(ctx, req)
-		requireToolError(t, res, err, "required")
-	})
-
 	t.Run("missing sql param returns tool error", func(t *testing.T) {
 		req := makeReq(map[string]any{})
 		res, err := handleSecurityScan(ctx, req)
@@ -336,12 +306,6 @@ func TestHandleLintSQL(t *testing.T) {
 		if _, ok := data["violations"]; !ok {
 			t.Error("expected 'violations' key in result")
 		}
-	})
-
-	t.Run("empty sql returns tool error", func(t *testing.T) {
-		req := makeReq(map[string]any{"sql": ""})
-		res, err := handleLintSQL(ctx, req)
-		requireToolError(t, res, err, "required")
 	})
 
 	t.Run("missing sql param returns tool error", func(t *testing.T) {
@@ -404,12 +368,6 @@ func TestHandleAnalyzeSQL(t *testing.T) {
 		if _, ok := formatData["formatted_sql"]; !ok {
 			t.Error("expected 'formatted_sql' field in format sub-result")
 		}
-	})
-
-	t.Run("empty sql returns tool error", func(t *testing.T) {
-		req := makeReq(map[string]any{"sql": ""})
-		res, err := handleAnalyzeSQL(ctx, req)
-		requireToolError(t, res, err, "required")
 	})
 
 	t.Run("missing sql param returns tool error", func(t *testing.T) {
@@ -574,7 +532,7 @@ func TestHandleExtractMetadata_AggregateFunctions(t *testing.T) {
 func TestHandleSecurityScan_TautologyAttack(t *testing.T) {
 	ctx := context.Background()
 	req := makeReq(map[string]any{
-		"sql": "SELECT * FROM users WHERE 1=1",
+		"sql": "SELECT * FROM users WHERE id = 1 OR 1=1",
 	})
 	res, err := handleSecurityScan(ctx, req)
 	if err != nil {
@@ -755,7 +713,7 @@ func TestHandlers_InputProblemsAreToolErrors(t *testing.T) {
 	}{
 		{name: "missing sql", tool: "validate_sql", args: map[string]any{}, want: "parameter 'sql' is required"},
 		{name: "null sql", tool: "lint_sql", args: map[string]any{"sql": nil}, want: "parameter 'sql' is required"},
-		{name: "empty sql", tool: "analyze_sql", args: map[string]any{"sql": ""}, want: "parameter 'sql' is required"},
+		{name: "missing sql analyze", tool: "analyze_sql", args: map[string]any{}, want: "parameter 'sql' is required"},
 		{name: "numeric sql", tool: "validate_sql", args: map[string]any{"sql": 123.0}, want: "parameter 'sql' must be a string, got number"},
 		{name: "object sql", tool: "security_scan", args: map[string]any{"sql": map[string]any{}}, want: "must be a string, got object"},
 		{name: "parse failure", tool: "parse_sql", args: map[string]any{"sql": "SELEC"}, want: "parse failed"},

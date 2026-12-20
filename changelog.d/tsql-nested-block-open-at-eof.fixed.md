@@ -1,0 +1,1 @@
+- SQL Server: a `BEGIN ... END` block nested in another and left open at the end of input (for example `BEGIN 0 BEGIN !BEGIN`) no longer panics with an index out of range; the script parses as before typed blocks, keeping the block verbatim.

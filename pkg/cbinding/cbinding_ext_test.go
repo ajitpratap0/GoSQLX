@@ -151,7 +151,7 @@ func TestFormatDialect_GenericMatchesLegacy(t *testing.T) {
 
 func TestDialectVariants_UnknownDialect(t *testing.T) {
 	for _, e := range allExports {
-		for _, d := range []string{"fakesql", "MySQL", " postgresql"} {
+		for _, d := range []string{"fakesql", "my-sql", "postgresql;", "my sql"} {
 			t.Run(e.String()+"/"+d, func(t *testing.T) {
 				m := decodeMap(t, callDialectRaw(e, new("SELECT 1"), new(d)))
 				if succeeded(e, m) {
@@ -173,6 +173,14 @@ func TestDialectVariants_EmptyAndInvalidInput(t *testing.T) {
 	for _, e := range allExports {
 		for _, in := range []*string{nil, new(""), new("SELECT * FROM")} {
 			m := decodeMap(t, callDialectRaw(e, in, new("postgresql")))
+			if in == nil || *in == "" {
+				// Input with no statements is valid with zero statements on
+				// every export, as in `gosqlx validate`.
+				if !succeeded(e, m) {
+					t.Errorf("%s rejected empty input: %v", e, m)
+				}
+				continue
+			}
 			if succeeded(e, m) {
 				t.Errorf("%s accepted empty/invalid input %v: %v", e, in, m)
 			}
@@ -186,13 +194,48 @@ func TestDialectVariants_EmptyAndInvalidInput(t *testing.T) {
 	}
 }
 
+// Input with no statements is valid, exactly as `gosqlx validate` reports it.
+func TestValidateNoStatementsIsValid(t *testing.T) {
+	inputs := []string{"", " \t\r\n", "\uFEFF", "-- c", "/* c */", "-- a\n/* b */\n", "  -- c\n", ";", " ; ;"}
+	for _, sql := range inputs {
+		for _, dialect := range []string{"", "postgresql", "sqlserver", "mysql"} {
+			m := decodeMap(t, callDialectRaw(exportValidate, new(sql), new(dialect)))
+			if ok, _ := m["valid"].(bool); !ok {
+				t.Errorf("validate(%q, %q) = %v, want valid", sql, dialect, m)
+			}
+		}
+		if v := validateSQL(sql); !v.Valid {
+			t.Errorf("gosqlx_validate(%q) = %+v, want valid", sql, v)
+		}
+	}
+}
+
+// Parse reports input with no statements as a success with zero statements.
+func TestParseNoStatementsIsSuccess(t *testing.T) {
+	for _, sql := range []string{"", "-- c", ";", " \n"} {
+		r := parseSQL(sql)
+		if !r.Success || r.StmtCount != 0 || len(r.StmtTypes) != 0 {
+			t.Errorf("gosqlx_parse(%q) = %+v, want success with 0 statements", sql, r)
+		}
+	}
+}
+
+// Dialect names are matched case-insensitively; unknown names are an error.
+func TestDialectNamesAreCaseInsensitive(t *testing.T) {
+	for _, name := range []string{"SQLServer", "PostgreSQL"} {
+		if err := dialectError(name); err != nil {
+			t.Errorf("dialectError(%q) = %v", name, err)
+		}
+	}
+	if err := dialectError("nosuchdb"); err == nil {
+		t.Error("unknown dialect accepted")
+	}
+}
+
 func TestValidateDialectBlankInputStructuredErrors(t *testing.T) {
 	cases := []struct {
 		name, sql, code, cause string
 	}{
-		{name: "empty", sql: "", code: "E2005"},
-		{name: "ASCII whitespace", sql: " \t\r\n", code: "E2005"},
-		{name: "byte order mark", sql: "\uFEFF", code: "E2005"},
 		{name: "vertical tab", sql: "\v", code: "E2004", cause: "E1001"},
 		{name: "form feed", sql: "\f", code: "E2004", cause: "E1001"},
 		{name: "no-break space", sql: "\u00a0", code: "E2004", cause: "E1001"},
@@ -452,10 +495,10 @@ func TestTranspile_ErrorPaths(t *testing.T) {
 		{"null from", new("SELECT 1"), nil, new("mysql"), "E4002"},
 		{"empty to", new("SELECT 1"), new("mysql"), new(""), "E4002"},
 		{"unknown from", new("SELECT 1"), new("fakesql"), new("mysql"), "E4002"},
-		{"unknown to", new("SELECT 1"), new("mysql"), new("postgres"), "E4002"},
+		{"unknown to", new("SELECT 1"), new("mysql"), new("fakesql"), "E4002"},
 		{"invalid sql", new("SELECT * FROM"), new("mysql"), new("postgresql"), ""},
-		{"empty sql", new(""), new("mysql"), new("postgresql"), ""},
-		{"null sql", nil, new("mysql"), new("postgresql"), ""},
+		// Empty and NULL sql are input with no statements: see
+		// TestTranspile_EmptyInputIsEmptyOutput.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -530,5 +573,18 @@ func TestNewExports_Concurrent(t *testing.T) {
 	close(errs)
 	for e := range errs {
 		t.Error(e)
+	}
+}
+
+// Formatting input with no statements returns it untouched, so comments and
+// MySQL executable comments are never dropped.
+func TestFormatNoStatementsKeepsInput(t *testing.T) {
+	for _, sql := range []string{"-- keep me", "/* a */", "/*! SET x=1 */", "/*+ hint */", ""} {
+		for _, dialect := range []string{"", "mysql"} {
+			r := formatResultFor(sql, dialect)
+			if !r.Success || r.Formatted != sql {
+				t.Errorf("format(%q, %q) = %+v, want input unchanged", sql, dialect, r)
+			}
+		}
 	}
 }

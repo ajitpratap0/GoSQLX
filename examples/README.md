@@ -1,6 +1,6 @@
 # GoSQLX Examples
 
-**Version**: v1.18.2
+**Version**: v1.19.0
 
 This directory contains various examples demonstrating how to use the GoSQLX SQL parsing SDK.
 

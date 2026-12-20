@@ -32,7 +32,7 @@ import (
 //	       [RETURNING ... [INTO ...]]
 //	DELETE [modifiers] target [, target] [OUTPUT ...] FROM sources [JOIN ...] ...
 //	                                     (MySQL/MariaDB/SQL Server multi-table)
-//	DELETE target [alias] WHERE ...      (Oracle / SQL Server: FROM is optional)
+//	DELETE target [alias] WHERE ...      (Oracle / SQL Server / BigQuery: FROM is optional)
 func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 	// We've already consumed the DELETE token in matchType
 	stmt := &ast.DeleteStatement{}
@@ -71,9 +71,10 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 		}
 	} else {
 		multiFrom := p.isMySQLFamily() || sqlServer
-		if !multiFrom && p.dialect != string(keywords.DialectOracle) {
+		if !multiFrom && p.dialect != string(keywords.DialectOracle) && p.dialect != string(keywords.DialectBigQuery) {
 			return nil, p.expectedError("FROM")
 		}
+		stmt.NoFrom = true
 		// MariaDB: DELETE `history` FROM history deletes the rows of the
 		// table history; only the bare word is the HISTORY modifier.
 		historyQuote := p.historyTableQuote()
@@ -98,7 +99,7 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 		} else if p.isMySQLFamily() || (len(x.Tables) > 0 && stmt.TableName != "") {
 			// DELETE t1, t2 needs a FROM clause naming the source tables,
 			// and MySQL has no FROM-less DELETE t WHERE ... at all (only
-			// Oracle and SQL Server do).
+			// Oracle, SQL Server and BigQuery do).
 			return nil, p.expectedError("FROM")
 		}
 	}
@@ -126,7 +127,7 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 	// Parse WHERE clause if present
 	if p.isType(models.TokenTypeWhere) {
 		p.advance() // Consume WHERE
-		stmt.Where, err = p.parseExpression()
+		stmt.Where, err = p.parseDMLWhereCondition()
 		if err != nil {
 			return nil, err
 		}

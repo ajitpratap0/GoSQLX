@@ -104,6 +104,10 @@ func (w alterWriter) writeTable(a *AlterStatement) {
 		w.str(" ")
 		w.str(cluster)
 	}
+	if wait := alterWaitText(a.Wait); wait != "" {
+		w.str(" ")
+		w.kwStr(wait)
+	}
 	ops := a.Operations
 	if len(ops) == 0 && a.Operation != nil {
 		ops = []AlterOperation{a.Operation}
@@ -180,6 +184,12 @@ func (w alterWriter) writeColumnDefs(op *AlterTableOperation) {
 	if op.Parenthesized {
 		w.str(")")
 	}
+	if op.Period != nil {
+		if len(defs) > 0 {
+			w.str(", ")
+		}
+		w.str(op.Period.SQL())
+	}
 }
 
 // writeColumnPosition renders FIRST / AFTER column.
@@ -247,6 +257,12 @@ func (w alterWriter) writeColumnSub(op *AlterTableOperation) {
 		w.kwStr(kw)
 		w.str(" ")
 		w.str(QuoteDataType(op.DataType))
+		if op.Collate != "" {
+			w.str(" ")
+			w.kwStr("COLLATE")
+			w.str(" ")
+			w.str(QuoteQualifiedNameWith(op.Collate, w.st.nq(op.CollateQuote)))
+		}
 		if op.Using != nil {
 			w.str(" ")
 			w.kwStr("USING")
@@ -686,6 +702,18 @@ func alterWordsText(s string) string {
 		}
 	}
 	return s
+}
+
+// alterWaitText returns w when it is a MariaDB lock-wait clause the parser
+// stores (NOWAIT, WAIT n; any case) and "" otherwise.
+func alterWaitText(w string) string {
+	if strings.EqualFold(w, "NOWAIT") {
+		return w
+	}
+	if n, ok := strings.CutPrefix(strings.ToUpper(w), "WAIT "); ok && isDecimalDigits(n) {
+		return w
+	}
+	return ""
 }
 
 // alterClusterText returns the ClickHouse ON CLUSTER target c as the parser

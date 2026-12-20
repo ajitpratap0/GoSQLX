@@ -60,13 +60,17 @@ func (v *VariantPath) writeSQL(buf *bytes.Buffer) {
 			buf.WriteByte(']')
 			continue
 		}
-		if colon {
+		if colon && !seg.Colon {
 			buf.WriteByte('.')
 		} else {
 			buf.WriteByte(':')
 			colon = true
 		}
-		writeVariantFieldName(buf, seg.Name)
+		if seg.Bare && seg.Name != "" {
+			buf.WriteString(seg.Name)
+		} else {
+			writeVariantFieldName(buf, seg.Name)
+		}
 	}
 }
 

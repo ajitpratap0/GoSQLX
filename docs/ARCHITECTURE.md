@@ -27,7 +27,7 @@ GoSQLX is a production-ready, high-performance SQL parsing library with comprehe
 3. **Immutable Tokens**: Tokens are immutable once created - safe for concurrent access
 4. **Stateless Parsing**: Parser maintains no global state - enables horizontal scaling
 5. **Unicode-First**: Full UTF-8 support throughout (8 languages validated)
-6. **Multi-Dialect**: Support for PostgreSQL, MySQL, SQL Server, Oracle, SQLite
+6. **Multi-Dialect**: Support for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
 7. **Type-Safe Dispatch**: O(1) integer-based token type comparisons (14x faster)
 8. **Lock-Free Metrics**: Atomic counters for production observability
 
@@ -112,7 +112,7 @@ The codebase is organized into focused packages with clear responsibilities and 
 
 - **pkg/sql/tokenizer** (75.3% coverage): Zero-copy SQL lexer
   - 120+ token types with range-based categorization
-  - Multi-dialect keyword recognition (PostgreSQL, MySQL, SQL Server, Oracle, SQLite)
+  - Multi-dialect keyword recognition (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL)
   - Unicode-aware identifier processing
   - Position tracking (line, column, byte offset)
   - Object pooling for performance
@@ -137,7 +137,7 @@ The codebase is organized into focused packages with clear responsibilities and 
   - Token conversion layer (models.Token → token.Token)
 
 - **pkg/sql/keywords** (100% coverage): SQL keyword categorization
-  - 5 SQL dialect support
+  - 11 SQL dialects (`keywords.AllDialects()`), with aliases resolved by `keywords.ResolveDialect`
   - 120+ keywords organized by category
   - O(1) keyword lookup via maps
   - Reserved/non-reserved classification
@@ -786,7 +786,7 @@ The codebase employs several design patterns for maintainability:
 ### 4. Multi-Dialect Strategy
 - **Purpose**: Support multiple SQL dialects
 - **Location**: `pkg/sql/keywords/`
-- **Dialects**: PostgreSQL, MySQL, SQL Server, Oracle, SQLite
+- **Dialects**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
 
 ## Performance Architecture
 
@@ -821,6 +821,93 @@ GoSQLX includes comprehensive benchmarks (6 benchmark files):
 - Concurrency: Race detection with `-race` flag
 
 Run with: `go test -bench=. -benchmem ./pkg/...`
+
+### Profile-Guided Optimisation (PGO)
+
+The parser and tokenizer hot paths are many mid-size helpers (inlining cost
+88-275, against the inliner's budget of 80) that only PGO's hot-call-site
+budget inlines. The repository commits one merged CPU profile as two
+identical real files, `cmd/gosqlx/default.pgo` and `cmd/gosqlx-mcp/default.pgo`
+(module zips drop symlinks), so `go build`, the Dockerfile, the VS Code
+extension build and `go install ...@version` apply it through `-pgo=auto`.
+
+- **Where it applies:** the CLI and the MCP server (automatically), and the
+  C-shared library behind the Python wheel (`pygosqlx-release.yml` passes
+  `-pgo=$ROOT/cmd/gosqlx/default.pgo` explicitly). The playground WASM is
+  built with `-pgo=off`: PGO adds 5.6% to its gzipped download.
+  `scripts/perf/size-budget.sh --check` enforces both.
+- **What it measures:** `go test` never applies `default.pgo`, so the perf
+  gate and the library benchmarks are unaffected; an A/B of PGO builds the
+  test binaries with `go test -c -pgo=<profile>`.
+- **Refreshing:** `task pgo:refresh` (`scripts/perf/pgo-refresh.sh`) profiles
+  the gated suite (ParseRW, LintRW, ScanSQLRW, ParseE2E, ParseFresh,
+  TransformParse, Normalize, WASMBridge, ParseError) at `-cpu 1` with
+  `GOGC=off` and the `scripts/perf/lib.sh` `GOMEMLIMIT`, from test binaries
+  built with `-trimpath` (no developer or toolchain paths in the profile),
+  and merges the profiles with
+  `go tool pprof -proto -ignore='runtime.kevent|runtime.madvise'`. Run it on
+  Linux through the `pgo-refresh` workflow, which opens a PR; refresh at each
+  minor release. A narrow profile does not generalise (ParseE2E alone sped up
+  ParseE2E but not the real-world buckets), and a stale one only loses speed:
+  PGO changes inlining and devirtualisation, never behaviour.
+  `cmd/gosqlx-mcp/pgo_profile_test.go` keeps the two copies identical and
+  path-free.
+- **Measured effect** (darwin/arm64, gated suite at `-cpu 1` with `GOGC=off`,
+  10 interleaved runs): -6.0% geomean ns/op over 82 benchmarks (ParseE2E -3
+  to -11%, ParseFresh -10 to -16%, Tokenize -11 to -13%, ParseRW -3 to -7%,
+  LintRW -1 to -4%, ScanSQLRW -3 to -7%), and up to 14% fewer allocations on
+  ParseRW and 5% fewer on LintRW, because inlined callees let more values stay
+  on the stack. `cmd/perfdriver` e2e/join -10%. CLI and MCP binaries grow
+  about 3%.
+- **Stack cost:** PGO inlines hot callees into the recursive-descent
+  functions, so their frames grow (`parseSelectStatement` 440 to 2392 bytes,
+  `parseFromClause` 568 to 1688). In a PGO build about 96% of the real-world
+  corpus, instead of 99.9%, parses inside the 16 KiB stack that
+  `internal/stackgrow` reserves; the rest grows the stack once more on a
+  fresh goroutine. `go test` never applies the profile, so the stack-budget
+  tests keep checking the non-PGO layout.
+
+### Garbage Collector Tuning (gosqlx-mcp)
+
+A pooled parse allocates 0.4-5 KB against Go's 4 MB minimum heap, so a GC
+cycle starts every few thousand parses. Each cycle costs mutator wall time
+(write barriers, assists, sweeping, thread wake-ups) about ten times the GC
+CPU it accounts for. The library cannot tune the collector for its callers,
+and the CLI's runs are too short to gain, but the long-lived MCP server can:
+when `GOGC` is unset it runs at `GOGC=400` (`debug.SetGCPercent`), and when
+`GOMEMLIMIT` is unset and a cgroup v2 `memory.max` on the path from the
+process's own cgroup (`/proc/self/cgroup`) up to the root holds a number it
+sets a soft memory limit of 85% of the smallest one (`debug.SetMemoryLimit`), so the larger heap
+goal cannot push a container into the OOM killer. The Dockerfile and
+`render.yaml` state `GOGC=400` too. Operators override either variable; any
+non-empty value is left to the Go runtime. Library packages and the CLI never
+tune the collector.
+
+**Calibration.** On a single vCPU every allocated byte costs about 0.4 ns of
+wall time in GC work (`-cpu 1`, default GC: join 0.39 ns/B, complex 0.38,
+ParseRW/postgresql 0.46, LintRW/postgresql 0.40). At `-cpu 4` it is about
+0.05 ns/B, because a single-goroutine benchmark leaves the GC work to idle Ps.
+So on single-vCPU deployments a B/op removed from the parser or the AST is
+worth about 0.4 ns/op.
+
+### Profiling on macOS
+
+macOS delivers the profiling signal (`SIGPROF`) to arbitrary threads,
+including threads parked in `kevent` or `madvise`. A default-GC CPU profile of
+`BenchmarkParseE2E/join` at `-cpu 1` on darwin lists `runtime.kevent` at 75%
+and `runtime.madvise` at 14% while `/usr/bin/time` reports 0.02 s of system
+time in a 3.6 s run: those samples are not work, and GoSQLX frames are
+underweighted. Therefore:
+
+- Use darwin profiles for call-tree shape only. `scripts/perf/profile.sh`
+  builds with `-trimpath` and on darwin drops those frames
+  (`-ignore='runtime.kevent|runtime.madvise'`).
+- Take GC and scheduler shares from `runtime/metrics` (`/cpu/classes/*`),
+  `GODEBUG=gctrace=1` or `go tool trace`, not from a darwin profile.
+- Treat Linux CI profiles (`perf-dispatch.yml` profile mode, `pgo-refresh.yml`)
+  as the reference.
+- Do not combine a CPU profile with a sub-KiB `-memprofilerate`: stack
+  unwinding for the memory profile then dominates the CPU profile.
 
 ## Performance Monitoring
 
@@ -1418,8 +1505,8 @@ func initCompiledPatterns() {
 ```bash
 # CLI usage
 $ gosqlx analyze query.sql
-$ gosqlx analyze --security-only query.sql
-$ gosqlx analyze --min-severity HIGH query.sql
+$ gosqlx analyze --security query.sql     # focus on security findings
+$ gosqlx lint --security query.sql        # style rules plus the security scanner
 
 # Programmatic usage
 scanner := security.NewScanner()
@@ -1435,17 +1522,18 @@ for _, finding := range results.Findings {
 
 The security scanner integrates with the `analyze` command:
 ```bash
-$ gosqlx analyze suspicious.sql
+$ gosqlx analyze --security "SELECT * FROM users WHERE id = 1 OR 1=1"
 
-Security Findings:
-  [CRITICAL] Tautology at line 3: Always-true condition '1=1'
-  [HIGH] Comment Bypass at line 5: Trailing comment may indicate injection
-
-Suggestions:
-  - Use parameterized queries instead of string concatenation
-  - Validate and sanitize all user inputs
-  - Implement prepared statements
+Security Analysis:
+   Score: 10/100
+   Issues found:
+   • [CRITICAL]
+     OR condition with tautology detected (e.g., OR 1=1)
+     → Review and sanitize input parameters
+   ...
 ```
+
+The CLI has no severity filter; use `scanner.SetMinSeverity` in Go code to filter by severity.
 
 ## Scalability Characteristics
 
@@ -1485,11 +1573,11 @@ cmd/gosqlx-mcp/main.go
             └─ StreamableHTTPServer (mark3labs/mcp-go)
                  └─ 7 registered tool handlers
                       ├─ validate_sql    → pkg/gosqlx.Validate / ParseWithDialect
-                      ├─ format_sql      → pkg/gosqlx.Format
-                      ├─ parse_sql       → pkg/gosqlx.Parse
-                      ├─ extract_metadata→ pkg/gosqlx.Parse + ExtractMetadata
+                      ├─ format_sql      → pkg/gosqlx.Format / FormatWithDialect
+                      ├─ parse_sql       → pkg/gosqlx.Parse / ParseWithDialect
+                      ├─ extract_metadata→ pkg/gosqlx.Parse / ParseWithDialect + ExtractMetadata
                       ├─ security_scan   → pkg/sql/security.NewScanner().ScanSQL
-                      ├─ lint_sql        → pkg/linter.New(L001-L010).LintString
+                      ├─ lint_sql        → pkg/linter.New(L001-L010) [+ SetDialect].LintString
                       └─ analyze_sql     → concurrent fan-out of all 6 above
 ```
 
@@ -1498,12 +1586,14 @@ cmd/gosqlx-mcp/main.go
 | MCP Tool | Package | Key Functions |
 |----------|---------|--------------|
 | `validate_sql` | `pkg/gosqlx` | `Validate()`, `ParseWithDialect()` |
-| `format_sql` | `pkg/gosqlx` | `Format()`, `FormatOptions{}` |
-| `parse_sql` | `pkg/gosqlx` | `Parse()` |
-| `extract_metadata` | `pkg/gosqlx` | `Parse()`, `ExtractMetadata()` |
+| `format_sql` | `pkg/gosqlx` | `Format()`, `FormatWithDialect()`, `FormatOptions{}` |
+| `parse_sql` | `pkg/gosqlx` | `Parse()`, `ParseWithDialect()` |
+| `extract_metadata` | `pkg/gosqlx` | `Parse()`, `ParseWithDialect()`, `ExtractMetadata()` |
 | `security_scan` | `pkg/sql/security` | `NewScanner()`, `ScanSQL()` |
-| `lint_sql` | `pkg/linter` | `New(rules...)`, `LintString()` |
+| `lint_sql` | `pkg/linter` | `New(rules...)`, `SetDialect()`, `LintString()` |
 | `analyze_sql` | all above | `sync.WaitGroup` concurrent fan-out |
+
+Every tool except `security_scan` takes an optional `dialect` argument, resolved by `keywords.ResolveDialect` (case-insensitive, aliases such as `mssql`, `tsql` and `pg` accepted); without it the generic pipeline runs.
 
 ### Concurrency
 

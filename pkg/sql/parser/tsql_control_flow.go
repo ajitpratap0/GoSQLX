@@ -57,6 +57,13 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 	text := p.renderTokenRange(start, end)
 	p.restoreState(saved)
 	p.seek(end)
+	if typed != nil && end > len(p.tokens) {
+		// A body read past the last token (a block open at the end of
+		// input): there is no last token to end the span on. Keep the
+		// verbatim form, as main does.
+		ast.ReleaseStatements([]ast.Statement{typed})
+		typed = nil
+	}
 	if typed != nil {
 		span := ast.StmtSpan{Pos: pos, End: p.tokens[end-1].End}
 		if kind == "IF" {
@@ -64,7 +71,7 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 			return typed, true, nil
 		}
 		branch := typed.Branches[0]
-		return &ast.WhileStatement{StmtSpan: span, Condition: branch.Condition, Body: branch.Then, Text: text}, true, nil
+		return &ast.WhileStatement{StmtSpan: span, Condition: branch.Condition, Body: branch.Then, BodyUnterminated: true, Text: text}, true, nil
 	}
 	return &ast.UtilityStatement{Kind: kind, Text: text, Pos: pos}, true, nil
 }
@@ -118,6 +125,11 @@ func (p *Parser) tsqlConditionalEnd(start int, isIf bool) (end int, ok bool, typ
 			p.utilityWord(j+1) == "ELSE" {
 			j++
 		}
+		if typeOK && j == end {
+			// No ';' before ELSE, or the body ends the statement: its
+			// terminator, if any, is the statement's.
+			typed.Unterminated.Mark(len(typed.Branches) - 1)
+		}
 		if p.utilityWord(j) != "ELSE" {
 			return end, true, typed
 		}
@@ -125,6 +137,7 @@ func (p *Parser) tsqlConditionalEnd(start int, isIf bool) (end int, ok bool, typ
 			stmt, end, ok = p.tsqlBodyEnd(j+1, false)
 			if typeOK && ok {
 				typed.Else = stmt
+				typed.Unterminated.Mark(len(typed.Branches))
 			} else if stmt != nil {
 				ast.ReleaseStatements([]ast.Statement{stmt})
 			}

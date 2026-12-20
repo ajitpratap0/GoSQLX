@@ -45,6 +45,11 @@ const (
 	kwRoutine // PROCEDURE, FUNCTION, PACKAGE
 	kwTrigger
 	kwIsAs
+	kwCompound
+	kwTiming // BEFORE, AFTER, INSTEAD
+	kwType
+	kwBody
+	kwWith
 )
 
 // procState tracks BEGIN/CASE/IF/LOOP nesting for one split. depth is the
@@ -52,9 +57,21 @@ const (
 // declaration sections that are still waiting for their BEGIN.
 type procState struct {
 	on, tsql, oracle bool
-	depth            int
-	declMask         uint64
-	hashComments     bool
+	// topDeclare is MariaDB: a top-level DECLARE opens the declaration
+	// section of an sql_mode=ORACLE anonymous block (see the parser's
+	// blockScan.topDeclare).
+	topDeclare bool
+	// topCompound (MariaDB, BigQuery): IF, WHILE, LOOP, REPEAT, FOR and
+	// CASE at the start of a top-level statement open a block; topLabels
+	// (BigQuery): a label may start one; lblCand: the last word began a
+	// top-level statement. baseOracle is the profile's PL/SQL flag; oracle
+	// is also switched on for one MariaDB sql_mode=ORACLE routine. They
+	// mirror the parser's blockScan.
+	topCompound, topLabels, lblCand bool
+	baseOracle                      bool
+	depth                           int
+	declMask                        uint64
+	hashComments                    bool
 	// stmtStart is true while the next word begins a statement (after ';',
 	// BEGIN, THEN, ELSE, LOOP, a label, …). IF/WHILE/FOR/REPEAT only open a
 	// block there, which keeps "DROP TABLE IF EXISTS" and IF() calls out.
@@ -63,6 +80,16 @@ type procState struct {
 	createN    int  // >0 while within the first words of an Oracle CREATE
 	routineHdr bool // Oracle PROCEDURE/FUNCTION/PACKAGE header awaiting IS/AS
 	trigHdr    bool // inside an Oracle CREATE TRIGGER header (DECLARE may follow)
+	// compound marks the level (1) holding an Oracle compound trigger,
+	// typeBody the level (1) holding a CREATE TYPE BODY (typeBodyHdr between
+	// BODY and its AS/IS), withDecl the level (1) holding the PL/SQL
+	// declarations of a WITH FUNCTION/PROCEDURE query. They mirror the
+	// parser's blockScan so both agree on statement ends.
+	compound    bool
+	typeBody    bool
+	typeBodyHdr bool
+	withDecl    bool
+	prevType    bool // the previous word was TYPE
 }
 
 func (s *procState) init(p dialectProfile) {
@@ -70,12 +97,17 @@ func (s *procState) init(p dialectProfile) {
 	s.hashComments = p.hashComments
 	s.tsql = p.tsql
 	s.oracle = p.oracle
+	s.baseOracle = p.oracle
+	s.topDeclare = p.topDeclare
+	s.topCompound = p.topCompound
+	s.topLabels = p.topLabels
 	s.stmtStart = true
 }
 
 // reset discards any open block (a batch separator ends them all).
 func (s *procState) reset() {
-	*s = procState{on: s.on, tsql: s.tsql, oracle: s.oracle, stmtStart: true, hashComments: s.hashComments}
+	*s = procState{on: s.on, tsql: s.tsql, oracle: s.baseOracle, baseOracle: s.baseOracle, topDeclare: s.topDeclare,
+		topCompound: s.topCompound, topLabels: s.topLabels, stmtStart: true, hashComments: s.hashComments}
 }
 
 func (s *procState) semicolon() {
@@ -85,7 +117,16 @@ func (s *procState) semicolon() {
 	if s.depth == 0 {
 		s.createN = 0
 		s.trigHdr = false
+		s.typeBodyHdr = false
+		s.oracle = s.baseOracle
 	}
+}
+
+// opensTop reports whether a compound statement word (IF, LOOP, ...) for
+// which was says whether it begins a statement opens a block: inside a
+// block, or at the start of a top-level statement in MariaDB and BigQuery.
+func (s *procState) opensTop(was bool) bool {
+	return was && (s.depth > 0 || s.topCompound) && !s.tsql
 }
 
 func (s *procState) push(decl bool) {
@@ -103,6 +144,11 @@ func (s *procState) pop() {
 		s.declMask &^= 1 << uint(s.depth-1)
 	}
 	s.depth--
+	if s.depth == 0 {
+		s.compound = false
+		s.typeBody = false
+		s.withDecl = false
+	}
 }
 
 // absorbBegin consumes the BEGIN that follows an Oracle declaration section:
@@ -122,8 +168,25 @@ func (s *procState) absorbBegin() bool {
 // punct handles the few non-word tokens that start a statement: a label's
 // ':' (MySQL) and the closing '>>' of a <<label>> (PL/SQL, PL/pgSQL).
 func (s *procState) punct(src string, i int) {
-	if s.depth == 0 {
+	lbl := s.lblCand
+	switch src[i] {
+	case ' ', '\t', '\n', '\r', '\f', '\v':
 		return
+	}
+	s.lblCand = false
+	if s.depth == 0 {
+		switch {
+		case s.oracle && src[i] == '>':
+			// A PL/SQL label (<<outer>> DECLARE ...) may come before a
+			// top-level block.
+		case s.topLabels && lbl && src[i] == ':' &&
+			(i+1 >= len(src) || src[i+1] != ':' && src[i+1] != '='):
+			// BigQuery: lbl: LOOP ... at the top level.
+			s.stmtStart = true
+			return
+		default:
+			return
+		}
 	}
 	switch src[i] {
 	case ':':
@@ -148,6 +211,14 @@ func (s *procState) word(src string, i, j int) int {
 	k := procKind(src[i:j])
 	was := s.stmtStart
 	s.stmtStart = false
+	s.lblCand = was && s.depth == 0
+	prevType := s.prevType
+	s.prevType = k == kwType
+	if s.withDecl && was && s.depth == 1 && k != kwRoutine {
+		// The statement after the WITH declarations: the declaration level
+		// ends here and the query is an ordinary statement.
+		s.pop()
+	}
 	if s.createN > 0 && k != kwCreate {
 		s.createN++
 		if s.createN > 6 {
@@ -168,6 +239,20 @@ func (s *procState) word(src string, i, j int) int {
 		}
 		s.push(false)
 		s.stmtStart = true
+		// BEGIN [NOT] ATOMIC: the block's first statement follows ATOMIC.
+		// T-SQL (BEGIN ATOMIC WITH (...)) and PL/SQL keep their own
+		// boundaries.
+		if s.tsql || s.oracle {
+			return j
+		}
+		var b [12]byte
+		w, _, end := peekWordWithHash(src, j, s.hashComments)
+		if string(foldWord(&b, w)) == "not" {
+			w, _, end = peekWordWithHash(src, end, s.hashComments)
+		}
+		if string(foldWord(&b, w)) == "atomic" {
+			return end
+		}
 
 	case kwEnd:
 		s.pop()
@@ -183,29 +268,29 @@ func (s *procState) word(src string, i, j int) int {
 		}
 
 	case kwCase:
-		if s.depth > 0 {
+		if s.depth > 0 || s.opensTop(was) {
 			s.push(false)
 		}
 
 	case kwIf:
-		if was && s.depth > 0 && !s.tsql {
+		if s.opensTop(was) {
 			s.push(false)
 		}
 
 	case kwWhile, kwFor:
-		if was && s.depth > 0 && !s.tsql {
+		if s.opensTop(was) {
 			s.push(false)
 			s.loopHeader = true
 		}
 
 	case kwRepeat:
-		if was && s.depth > 0 && !s.tsql {
+		if s.opensTop(was) {
 			s.push(false)
 			s.stmtStart = true
 		}
 
 	case kwLoop:
-		if s.depth > 0 && !s.tsql {
+		if (s.depth > 0 || s.opensTop(was)) && !s.tsql {
 			if s.loopHeader {
 				s.loopHeader = false
 			} else {
@@ -222,7 +307,7 @@ func (s *procState) word(src string, i, j int) int {
 		s.stmtStart = true
 
 	case kwDeclare:
-		if s.oracle && (was || s.trigHdr) {
+		if (s.oracle || s.topDeclare) && s.trigHdr || s.oracle && was || s.topDeclare && was && s.depth == 0 {
 			s.routineHdr = false
 			s.createN = 0
 			s.trigHdr = false
@@ -231,28 +316,92 @@ func (s *procState) word(src string, i, j int) int {
 		}
 
 	case kwCreate:
-		if s.oracle && was && s.depth == 0 {
+		if (s.oracle || s.topDeclare) && was && s.depth == 0 {
 			s.createN = 1
 		}
 
 	case kwTrigger:
-		if s.oracle && s.createN > 0 {
+		if (s.oracle || s.topDeclare) && s.createN > 0 {
 			s.trigHdr = true
 		}
 		s.createN = 0
 
 	case kwRoutine:
+		if !s.oracle && s.topDeclare && s.createN > 0 && s.depth == 0 {
+			// MariaDB: an sql_mode=ORACLE routine or package takes the
+			// PL/SQL rules below; a default-mode package is one block up
+			// to its END.
+			switch mariaDBRoutineForm(src, i, j, s.hashComments) {
+			case mariaDBRoutineOracle:
+				s.oracle = true
+			case mariaDBPackage:
+				s.createN = 0
+				s.push(false)
+				return j
+			}
+		}
 		if s.oracle {
-			if s.createN > 0 {
+			switch {
+			case s.createN > 0:
 				s.routineHdr = true
 				s.createN = 0
-			} else if s.depth > 0 && was {
+			case s.depth > 0 && was:
+				s.routineHdr = true
+			case s.withDecl && s.depth == 1:
+				s.routineHdr = true
+			case s.typeBody && s.depth == 1 && !equalFoldASCII(src[i:j], "package"):
+				// MEMBER / STATIC / MAP MEMBER / CONSTRUCTOR FUNCTION: the
+				// keyword before it is not a statement start.
 				s.routineHdr = true
 			}
 		}
 
+	case kwWith:
+		if s.oracle && was && s.depth == 0 {
+			w, _, end := peekWordWithHash(src, j, s.hashComments)
+			if equalFoldASCII(w, "function") || equalFoldASCII(w, "procedure") {
+				// WITH function AS (...) names a CTE; a declaration is
+				// followed by the routine name.
+				w2, c2, _ := peekWordWithHash(src, end, s.hashComments)
+				if c2 != '(' && !equalFoldASCII(w2, "as") {
+					s.push(false)
+					s.withDecl = true
+				}
+			}
+		}
+
+	case kwCompound:
+		if s.oracle && s.trigHdr && s.depth == 0 {
+			if w, _, end := peekWordWithHash(src, j, s.hashComments); equalFoldASCII(w, "trigger") {
+				s.trigHdr = false
+				s.push(false)
+				s.compound = true
+				s.stmtStart = true
+				return end
+			}
+		}
+
+	case kwTiming:
+		if s.oracle && s.compound && s.depth == 1 && was && timingPointHeader(src, i, j, s.hashComments) {
+			s.routineHdr = true
+		}
+
+	case kwBody:
+		if s.oracle && s.createN > 0 && s.depth == 0 && prevType {
+			s.typeBodyHdr = true
+		}
+
 	case kwIsAs:
-		if s.oracle && s.routineHdr {
+		if s.oracle && s.typeBodyHdr {
+			// CREATE TYPE BODY name AS: members follow, closed by END.
+			s.typeBodyHdr = false
+			s.createN = 0
+			s.push(false)
+			s.typeBody = true
+			s.stmtStart = true
+		} else if s.oracle && s.routineHdr && equalFoldASCII(src[i:j], "as") && nextWordIs(src, j, s.hashComments, "result") {
+			// CONSTRUCTOR FUNCTION ... RETURN SELF AS RESULT: not the body.
+		} else if s.oracle && s.routineHdr {
 			s.routineHdr = false
 			w, _, _ := peekWordWithHash(src, j, s.hashComments)
 			var b [12]byte
@@ -307,6 +456,16 @@ func procKind(w string) uint8 {
 		return kwTrigger
 	case "is", "as":
 		return kwIsAs
+	case "compound":
+		return kwCompound
+	case "before", "after", "instead":
+		return kwTiming
+	case "type":
+		return kwType
+	case "body":
+		return kwBody
+	case "with":
+		return kwWith
 	}
 	return kwOther
 }
@@ -602,4 +761,176 @@ func appendNonBlank(out []string, seg string) []string {
 		return append(out, seg)
 	}
 	return out
+}
+
+// nextWordIs reports whether the word after src[:j] is the lower-case word.
+func nextWordIs(src string, j int, hashComments bool, lower string) bool {
+	w, _, _ := peekWordWithHash(src, j, hashComments)
+	return equalFoldASCII(w, lower)
+}
+
+// timingPointHeader reports whether the word at src[i:j] opens an Oracle
+// compound trigger timing-point header: BEFORE|AFTER STATEMENT,
+// BEFORE|AFTER EACH ROW, INSTEAD OF EACH ROW.
+func timingPointHeader(src string, i, j int, hashComments bool) bool {
+	w, _, end := peekWordWithHash(src, j, hashComments)
+	if equalFoldASCII(src[i:j], "instead") {
+		if !equalFoldASCII(w, "of") {
+			return false
+		}
+		w, _, end = peekWordWithHash(src, end, hashComments)
+	}
+	switch {
+	case equalFoldASCII(w, "statement"):
+		return true
+	case equalFoldASCII(w, "each"):
+		return nextWordIs(src, end, hashComments, "row")
+	}
+	return false
+}
+
+// MariaDB routine header forms (see mariaDBRoutineForm).
+const (
+	mariaDBRoutineDefault uint8 = iota
+	mariaDBRoutineOracle
+	mariaDBPackage
+)
+
+// mariaDBRoutineForm classifies the MariaDB routine header whose FUNCTION,
+// PROCEDURE or PACKAGE word is src[i:j]: an sql_mode=ORACLE routine or
+// package (FUNCTION f [(...)] RETURN ..., PROCEDURE p [(...)] {AS | IS},
+// PACKAGE [BODY] name {AS | IS}), a default-mode package (PACKAGE [BODY]
+// name followed by its routines) or a default-mode routine. It mirrors the
+// parser's mariaDBRoutineForm.
+func mariaDBRoutineForm(src string, i, j int, hash bool) uint8 {
+	if w := prevWord(src, i); equalFoldASCII(w, "editionable") || equalFoldASCII(w, "noneditionable") {
+		// Oracle edition-based redefinition, which MariaDB does not have.
+		return mariaDBRoutineDefault
+	}
+	pkg := equalFoldASCII(src[i:j], "package")
+	w, _, end := peekWordWithHash(src, j, hash)
+	if pkg && equalFoldASCII(w, "body") {
+		j = end
+		w, _, end = peekWordWithHash(src, j, hash)
+	}
+	if equalFoldASCII(w, "if") {
+		w2, _, e2 := peekWordWithHash(src, end, hash)
+		w3, _, e3 := peekWordWithHash(src, e2, hash)
+		if equalFoldASCII(w2, "not") && equalFoldASCII(w3, "exists") {
+			j = e3
+		}
+	}
+	j, ok := skipObjectName(src, j, hash)
+	if !ok {
+		return mariaDBRoutineDefault
+	}
+	if !pkg {
+		if _, c, at := peekWordWithHash(src, j, hash); c == '(' {
+			if j, ok = skipGroup(src, at, hash); !ok {
+				return mariaDBRoutineDefault
+			}
+		}
+	}
+	w, _, _ = peekWordWithHash(src, j, hash)
+	switch {
+	case equalFoldASCII(w, "as"), equalFoldASCII(w, "is"):
+		return mariaDBRoutineOracle
+	case !pkg && equalFoldASCII(w, "return"):
+		return mariaDBRoutineOracle
+	case pkg:
+		return mariaDBPackage
+	}
+	return mariaDBRoutineDefault
+}
+
+// prevWord returns the word that ends right before src[i] after optional
+// whitespace, or "".
+func prevWord(src string, i int) string {
+	for i > 0 && (src[i-1] == ' ' || src[i-1] == '\t' || src[i-1] == '\n' || src[i-1] == '\r') {
+		i--
+	}
+	j := i
+	for j > 0 && isWordByte(src[j-1]) {
+		j--
+	}
+	return src[j:i]
+}
+
+// skipObjectName skips the possibly qualified object name (words and
+// backtick-delimited parts joined by '.') that starts at or after j, and
+// returns the index after it; ok is false when no name starts there.
+func skipObjectName(src string, j int, hash bool) (int, bool) {
+	for part := 0; ; part++ {
+		w, c, end := peekWordWithHash(src, j, hash)
+		switch {
+		case w != "":
+			j = end
+		case c == '`':
+			k := end + 1
+			for {
+				q := strings.IndexByte(src[k:], '`')
+				if q < 0 {
+					return 0, false
+				}
+				k += q + 1
+				if k < len(src) && src[k] == '`' {
+					k++ // a doubled backtick inside the name
+					continue
+				}
+				break
+			}
+			j = k
+		default:
+			return 0, part > 0
+		}
+		if j >= len(src) || src[j] != '.' {
+			return j, true
+		}
+		j++
+	}
+}
+
+// skipGroup returns the index after the parenthesized group that opens at
+// src[j], skipping quoted text and comments inside it; ok is false when the
+// group does not close.
+func skipGroup(src string, j int, hash bool) (int, bool) {
+	depth := 0
+	for j < len(src) {
+		c := src[j]
+		switch {
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+			if depth == 0 {
+				return j + 1, true
+			}
+		case c == '\'' || c == '"' || c == '`':
+			k := j + 1
+			for k < len(src) && src[k] != c {
+				if src[k] == '\\' && c != '`' {
+					k++
+				}
+				k++
+			}
+			if k >= len(src) {
+				return 0, false
+			}
+			j = k
+		case c == '-' && j+1 < len(src) && src[j+1] == '-', c == '#' && hash:
+			for j < len(src) && src[j] != '\n' {
+				j++
+			}
+			continue
+		case c == '/' && j+1 < len(src) && src[j+1] == '*':
+			e := strings.Index(src[j+2:], "*/")
+			if e < 0 {
+				return 0, false
+			}
+			j += e + 4
+			continue
+		}
+		j++
+	}
+	return 0, false
 }

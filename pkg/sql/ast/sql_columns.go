@@ -35,7 +35,11 @@ func columnDefSQL(c *ColumnDef) string {
 	if c.Type != "" {
 		// A SQLite or ClickHouse column may have no type.
 		sb.WriteString(" ")
-		writeDataType(sb, c.Type)
+		if c.FreeFormType {
+			sb.WriteString(c.Type)
+		} else {
+			writeDataType(sb, c.Type)
+		}
 	}
 	for i := range c.Constraints {
 		sb.WriteString(" ")
@@ -88,6 +92,11 @@ func writeGeneratedExpr(buf *bytes.Buffer, e Expression) {
 }
 
 func writeColumnConstraint(buf *bytes.Buffer, c *ColumnConstraint) {
+	writeColumnConstraintBody(buf, c)
+	writeConstraintTail(buf, c.Tail)
+}
+
+func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 	if c.Name != "" {
 		buf.WriteString("CONSTRAINT ")
 		writeConstraintName(buf, c.Name)
@@ -102,7 +111,29 @@ func writeColumnConstraint(buf *bytes.Buffer, c *ColumnConstraint) {
 		}
 	case "DEFAULT":
 		buf.WriteString("DEFAULT ")
+		if kw := keywordOneOf(c.Keyword, defaultOnNullKeywords); kw != "" {
+			buf.WriteString(kw)
+			buf.WriteString(" ")
+		}
 		writeExpr(buf, c.Default)
+	case "ENCRYPT":
+		buf.WriteString("ENCRYPT")
+		writeSpacedArgs(buf, c.Args)
+	case "ENCODE":
+		buf.WriteString("ENCODE ")
+		if isShowWord(c.Value) {
+			buf.WriteString(c.Value)
+		}
+	case "GENERATED ALWAYS AS ROW START", "GENERATED ALWAYS AS ROW END":
+		buf.WriteString(c.Type)
+		if strings.EqualFold(c.Keyword, "HIDDEN") {
+			buf.WriteString(" HIDDEN")
+		}
+	case "COMPRESSED":
+		buf.WriteString(c.Type)
+		if isShowWord(c.Value) {
+			buf.WriteString("=" + c.Value)
+		}
 	case "REFERENCES":
 		if c.References != nil {
 			buf.WriteString(referenceSQL(c.References))
@@ -150,7 +181,11 @@ func writeColumnConstraint(buf *bytes.Buffer, c *ColumnConstraint) {
 	case "GENERATED ALWAYS AS", "AS":
 		buf.WriteString(c.Type)
 		buf.WriteString(" ")
-		writeGeneratedExpr(buf, c.Expr)
+		if c.ExprBare {
+			writeExpr(buf, c.Expr)
+		} else {
+			writeGeneratedExpr(buf, c.Expr)
+		}
 		if kw := keywordOneOf(c.Keyword, storageKeywords); kw != "" {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
@@ -167,6 +202,18 @@ func writeColumnConstraint(buf *bytes.Buffer, c *ColumnConstraint) {
 	case "CODEC":
 		buf.WriteString("CODEC")
 		writeRawArgs(buf, c.Args)
+	case "OPTIONS":
+		// BigQuery column options: OPTIONS (name = value, ...).
+		buf.WriteString("OPTIONS (")
+		if t, ok := c.Expr.(*TupleExpression); ok {
+			for i, e := range t.Expressions {
+				if i > 0 {
+					buf.WriteString(", ")
+				}
+				writeExpr(buf, e)
+			}
+		}
+		buf.WriteByte(')')
 	default:
 		if c.AutoIncrement {
 			writeAutoIncrement(buf, c)
@@ -263,6 +310,17 @@ func writeIndexHead(buf *bytes.Buffer, tc *TableConstraint) {
 	}
 }
 
+// writeKeyPartsOrIndex writes the key parts of a PRIMARY KEY or UNIQUE
+// constraint, or nothing for PostgreSQL's "USING INDEX name" form, which has
+// none.
+func writeKeyPartsOrIndex(buf *bytes.Buffer, tc *TableConstraint) {
+	if len(tc.Columns) == 0 && len(tc.Exprs) == 0 && tc.Tail != nil && tc.Tail.UsingIndex != nil {
+		return
+	}
+	buf.WriteString(" ")
+	writeKeyParts(buf, tc)
+}
+
 func writeDeferrable(buf *bytes.Buffer, tc *TableConstraint) {
 	if d := keywordOneOf(tc.Deferrable, deferrableKeywords); d != "" {
 		buf.WriteString(" ")
@@ -283,8 +341,12 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
 		}
-		buf.WriteString(" ")
-		writeKeyParts(buf, tc)
+		if m := keywordOneOf(tc.Using, indexMethodKeywords); m != "" {
+			buf.WriteString(" USING ")
+			buf.WriteString(m)
+		}
+		writeKeyPartsOrIndex(buf, tc)
+		writeConstraintTail(buf, tc.Tail)
 		writeDeferrable(buf, tc)
 	case "UNIQUE":
 		buf.WriteString("UNIQUE")
@@ -293,8 +355,8 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
 		}
-		buf.WriteString(" ")
-		writeKeyParts(buf, tc)
+		writeKeyPartsOrIndex(buf, tc)
+		writeConstraintTail(buf, tc.Tail)
 		writeDeferrable(buf, tc)
 	case "FOREIGN KEY":
 		buf.WriteString("FOREIGN KEY (")
@@ -303,12 +365,42 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		if tc.References != nil {
 			buf.WriteString(referenceSQL(tc.References))
 		}
+		writeConstraintTail(buf, tc.Tail)
 		writeDeferrable(buf, tc)
 	case "CHECK":
-		buf.WriteString("CHECK (")
-		writeExpr(buf, tc.Check)
-		buf.WriteString(")")
+		if tc.CheckBare {
+			buf.WriteString("CHECK ")
+			writeExpr(buf, tc.Check)
+		} else {
+			buf.WriteString("CHECK (")
+			writeExpr(buf, tc.Check)
+			buf.WriteString(")")
+		}
+		writeConstraintTail(buf, tc.Tail)
 		writeDeferrable(buf, tc)
+	case "EXCLUDE":
+		buf.WriteString("EXCLUDE")
+		if ex := tc.Exclude; ex != nil {
+			if isShowWord(ex.AccessMethod) {
+				buf.WriteString(" USING " + ex.AccessMethod)
+			}
+			buf.WriteString(" ")
+			writeExcludeElements(buf, ex.Elems)
+		}
+		writeConstraintTail(buf, tc.Tail)
+		if tc.Exclude != nil && tc.Exclude.Where != nil {
+			buf.WriteString(" WHERE (")
+			writeExpr(buf, tc.Exclude.Where)
+			buf.WriteString(")")
+		}
+		writeDeferrable(buf, tc)
+	case "DEFAULT":
+		buf.WriteString("DEFAULT ")
+		if d := tc.DefaultFor; d != nil {
+			writeExpr(buf, d.Default)
+			buf.WriteString(" FOR ")
+			writeTableAliasQ(buf, d.Column, d.ColumnQuote)
+		}
 	case "ASSUME":
 		buf.WriteString("ASSUME ")
 		writeExpr(buf, tc.Check)
@@ -328,11 +420,13 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		}
 		buf.WriteString(" ")
 		writeKeyParts(buf, tc)
+		writeConstraintTail(buf, tc.Tail)
 	case "FULLTEXT", "SPATIAL":
 		buf.WriteString(tc.Type)
 		writeIndexHead(buf, tc)
 		buf.WriteString(" ")
 		writeKeyParts(buf, tc)
+		writeConstraintTail(buf, tc.Tail)
 	case "LIKE":
 		buf.WriteString("LIKE ")
 		writeQualifiedNameQ(buf, tc.LikeTable, tc.LikeTableQuote)

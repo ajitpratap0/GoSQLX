@@ -560,12 +560,11 @@ func ReleaseAST(ast *AST) {
 		return
 	}
 
-	if ast.noPooledDraws {
+	if ast.noPooledDraws() {
 		// The parser built this tree and drew no pooled node into it, so the
 		// release walk would Put only heap-built nodes into pools the parser
 		// never draws from (e.g. DROP/CREATE VIEW). Drop the references only.
 		clear(ast.Statements)
-		ast.noPooledDraws = false
 	} else {
 		// Clean up all statements
 		for i := range ast.Statements {
@@ -581,6 +580,7 @@ func ReleaseAST(ast *AST) {
 	ast.ExecuteSlash = nil
 	ast.ExecuteSlashPositions = nil
 	ast.UnicodeIdentifiers = nil
+	ast.resetTail()
 
 	// Reset comments but keep capacity; clear drops the Text strings so the
 	// pooled AST does not retain them (clear on nil is a no-op). A slice
@@ -629,6 +629,9 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 	switch s := stmt.(type) {
 	case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement, *DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement, *ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement, *CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement, *LabelStatement, *CreateRoutineStatement:
 		releaseTSQLNode(s, mode)
+	case *CopyIntoStatement, *CreateTriggerStatement, *CreateTaskStatement,
+		*MaterializedViewLogStatement, *AlterCompileStatement:
+		releaseTypedUtility(s, mode)
 	case *SelectStatement:
 		releaseSelectStatement(s, mode)
 	case *InsertStatement:
@@ -816,6 +819,7 @@ func PutDropStatement(stmt *DropStatement) {
 		return
 	}
 
+	stmt.Pos = models.Location{}
 	stmt.ObjectType = ""
 	stmt.IfExists = false
 	stmt.Names = stmt.Names[:0]
@@ -839,6 +843,7 @@ func PutTruncateStatement(stmt *TruncateStatement) {
 		return
 	}
 
+	stmt.Pos = models.Location{}
 	stmt.Tables = stmt.Tables[:0]
 	stmt.RestartIdentity = false
 	stmt.ContinueIdentity = false
@@ -881,6 +886,7 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 	stmt.TableName = ""
 	stmt.Keyword = ""
 	stmt.ObjectKind = ""
+	stmt.Filter = ""
 
 	describeStmtPool.Put(stmt)
 }
@@ -934,6 +940,7 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	stmt.Only = false
 	stmt.Modifiers = nil
 	stmt.OnCluster = ""
+	stmt.Wait = ""
 	for i := range stmt.Operations {
 		stmt.Operations[i] = nil
 	}
@@ -980,7 +987,7 @@ func ReleaseAlterSequenceStatement(s *AlterSequenceStatement) {
 func init() {
 	astrelease.MarkParserBuilt = func(tree any, pooledDraws int) {
 		if a, ok := tree.(*AST); ok && a != nil {
-			a.noPooledDraws = pooledDraws == 0
+			a.setNoPooledDraws(pooledDraws == 0)
 		}
 	}
 }

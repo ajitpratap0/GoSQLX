@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	sqlerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -53,6 +54,7 @@ func freshLint(t *testing.T, sql, filename string, d keywords.SQLDialect, rules 
 	if err != nil {
 		t.Fatal(err)
 	}
+	tkz.KeepExecutableComments(true)
 	var opts []parser.ParserOption
 	if d != "" && d != keywords.DialectUnknown {
 		opts = append(opts, parser.WithDialect(string(d)))
@@ -75,6 +77,9 @@ func freshLint(t *testing.T, sql, filename string, d keywords.SQLDialect, rules 
 		}
 	}
 	for _, rule := range rules {
+		if da, ok := rule.(linter.DialectAware); ok {
+			rule = da.WithDialect(d) // what Linter.SetDialect does
+		}
 		v, err := rule.Check(ctx)
 		if err != nil {
 			r.Error = fmt.Errorf("rule %s failed: %w", rule.ID(), err)
@@ -137,17 +142,31 @@ func poolDialects() []keywords.SQLDialect {
 	return append(keywords.AllDialects(), "", keywords.DialectUnknown, "nosuchdialect")
 }
 
+// lintPoolRaceStride is the corpus stride of TestLintPoolDifferential under
+// the race detector, which keeps the package within its 120s race limit.
+const lintPoolRaceStride = 4
+
 func TestLintPoolDifferential(t *testing.T) {
 	inputs := poolEdges()
+	edges := len(inputs)
 	for _, d := range rwDialects(t) {
 		inputs = append(inputs, rwSQL(t, d)...)
 	}
 	rules := poolRules()
-	for _, d := range poolDialects() {
+	for di, d := range poolDialects() {
 		t.Run(string(d), func(t *testing.T) {
+			// Each dialect lints with its own Linter, so the dialects run in
+			// parallel; that also drives the shared pools concurrently.
+			t.Parallel()
 			l := linter.New(rules...)
 			l.SetDialect(d)
 			for i, sql := range inputs {
+				// Under -race every lintPoolRaceStride-th corpus input, offset
+				// by dialect so the dialects together cover every input; the
+				// edge cases always (see internal/racedetect).
+				if i >= edges && !racedetect.Keep(i+di, lintPoolRaceStride) {
+					continue
+				}
 				t.Run(fmt.Sprint(i), func(t *testing.T) {
 					equalPoolResult(t, l.LintString(sql, "pool.sql"), freshLint(t, sql, "pool.sql", d, rules))
 				})

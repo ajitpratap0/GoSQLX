@@ -20,7 +20,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
-// Only regenerate with the production files overlaid from untouched e5ac7282.
+// Only regenerate with the production files overlaid from untouched 81454df6 (origin/main at the v1.19.0 merge).
 // The ordinary test compares against that independent legacy-parser oracle.
 var updateTSQLS3Parity = flag.Bool("update-tsql-s3-parity", false, "record untouched origin/main T-SQL conditional parity")
 
@@ -198,7 +198,7 @@ func (c *tsqlS3CancelAfter) Err() error { c.checks++; return c.cancelAfter.Err()
 
 func tsqlS3Snapshot(t *testing.T) tsqlS3Golden {
 	t.Helper()
-	snapshot := tsqlS3Golden{Base: "e5ac72825145fea4f12a46517af43dfef00a494e"}
+	snapshot := tsqlS3Golden{Base: "81454df6ccefc7c0db069721279910a63baf2aa6"}
 	for _, input := range tsqlS3Inputs(t) {
 		tree, err := ParseWithDialect(input.sql, keywords.DialectSQLServer)
 		snapshot.Records = append(snapshot.Records, tsqlS3Result(input.name, tree, err))

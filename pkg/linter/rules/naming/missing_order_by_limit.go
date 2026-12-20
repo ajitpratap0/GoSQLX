@@ -66,7 +66,7 @@ func (r *MissingOrderByLimitRule) Check(ctx *linter.Context) ([]linter.Violation
 				RuleName:   r.Name(),
 				Severity:   r.Severity(),
 				Message:    msg,
-				Location:   sel.Pos,
+				Location:   linter.FirstLocation(sel.Pos),
 				Suggestion: "Add ORDER BY to ensure deterministic row selection with LIMIT",
 			})
 		}

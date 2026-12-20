@@ -55,7 +55,7 @@ func (r *ImplicitColumnListRule) Check(ctx *linter.Context) ([]linter.Violation,
 				RuleName:   r.Name(),
 				Severity:   r.Severity(),
 				Message:    "INSERT INTO " + ins.TableName + " has no explicit column list",
-				Location:   ins.Pos,
+				Location:   linter.FirstLocation(ins.Pos),
 				Suggestion: "Specify columns explicitly: INSERT INTO " + ins.TableName + " (col1, col2, ...) VALUES (...)",
 			})
 		}

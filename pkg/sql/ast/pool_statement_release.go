@@ -71,7 +71,7 @@ func releaseInsertStatement(stmt *InsertStatement, mode releaseMode) {
 		releaseExpression(stmt.Output[i], mode)
 		stmt.Output[i] = nil
 	}
-	stmt.Output = stmt.Output[:0]
+	stmt.Output = nil // nil, as from the pool's New
 
 	// ── VALUES (multi-row) ────────────────────────────────────────────
 	for i := range stmt.Values {
@@ -95,7 +95,7 @@ func releaseInsertStatement(stmt *InsertStatement, mode releaseMode) {
 		releaseExpression(stmt.Returning[i], mode)
 		stmt.Returning[i] = nil
 	}
-	stmt.Returning = stmt.Returning[:0]
+	stmt.Returning = nil // nil, as from the pool's New: callers see a fresh statement
 
 	// ── ON CONFLICT (PostgreSQL) ──────────────────────────────────────
 	if stmt.OnConflict != nil {
@@ -134,6 +134,7 @@ func releaseInsertStatement(stmt *InsertStatement, mode releaseMode) {
 	stmt.Pos = models.Location{}
 	stmt.DefaultValues = false
 	stmt.SetSyntax = false
+	stmt.EmptyColumnList = false
 	if stmt.Extras != nil {
 		releaseInsertDialectFields(stmt.Extras, mode)
 		stmt.Extras = nil
@@ -198,7 +199,7 @@ func releaseUpdateStatement(stmt *UpdateStatement, mode releaseMode) {
 	for i := range stmt.From {
 		releaseTableReference(&stmt.From[i], mode)
 	}
-	stmt.From = stmt.From[:0]
+	stmt.From = nil // nil, as from the pool's New
 
 	// ── WHERE ──────────────────────────────────────────────────────────
 	releaseExpression(stmt.Where, mode)
@@ -209,7 +210,7 @@ func releaseUpdateStatement(stmt *UpdateStatement, mode releaseMode) {
 		releaseExpression(stmt.Returning[i], mode)
 		stmt.Returning[i] = nil
 	}
-	stmt.Returning = stmt.Returning[:0]
+	stmt.Returning = nil // nil, as from the pool's New: callers see a fresh statement
 
 	// ── Scalars ────────────────────────────────────────────────────────
 	stmt.TableName = ""
@@ -270,7 +271,7 @@ func releaseDeleteStatement(stmt *DeleteStatement, mode releaseMode) {
 	for i := range stmt.Using {
 		releaseTableReference(&stmt.Using[i], mode)
 	}
-	stmt.Using = stmt.Using[:0]
+	stmt.Using = nil // nil, as from the pool's New
 
 	// ── BEFORE SYSTEM_TIME (MariaDB DELETE HISTORY) ───────────────────
 	releaseExpression(stmt.BeforeSystemTime, mode)
@@ -285,7 +286,7 @@ func releaseDeleteStatement(stmt *DeleteStatement, mode releaseMode) {
 		releaseExpression(stmt.Returning[i], mode)
 		stmt.Returning[i] = nil
 	}
-	stmt.Returning = stmt.Returning[:0]
+	stmt.Returning = nil // nil, as from the pool's New: callers see a fresh statement
 
 	// ── Scalars ────────────────────────────────────────────────────────
 	stmt.TableName = ""
@@ -296,6 +297,7 @@ func releaseDeleteStatement(stmt *DeleteStatement, mode releaseMode) {
 	}
 	stmt.From = nil
 	stmt.TableNameQuote, stmt.AliasQuote = 0, 0
+	stmt.NoFrom = false
 	if stmt.Extras != nil {
 		releaseDMLTargetFields(stmt.Extras, mode)
 		stmt.Extras = nil
@@ -381,7 +383,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 		releaseExpression(stmt.DistinctOnColumns[i], mode)
 		stmt.DistinctOnColumns[i] = nil
 	}
-	stmt.DistinctOnColumns = stmt.DistinctOnColumns[:0]
+	stmt.DistinctOnColumns = nil // nil, as from the pool's New
 
 	// ── SELECT list columns ────────────────────────────────────────────
 	for i := range stmt.Columns {
@@ -394,7 +396,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 	for i := range stmt.From {
 		releaseTableReference(&stmt.From[i], mode)
 	}
-	stmt.From = stmt.From[:0]
+	stmt.From = nil // nil, as from the pool's New
 
 	// ── JOINs ──────────────────────────────────────────────────────────
 	// Left is never released: the parser builds Joins[0].Left as a value
@@ -413,7 +415,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 		}
 		stmt.Joins[i] = JoinClause{}
 	}
-	stmt.Joins = stmt.Joins[:0]
+	stmt.Joins = nil // nil, as from the pool's New
 
 	// ── ARRAY JOIN (ClickHouse) ────────────────────────────────────────
 	if stmt.ArrayJoin != nil {
@@ -454,7 +456,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 		releaseExpression(stmt.GroupBy[i], mode)
 		stmt.GroupBy[i] = nil
 	}
-	stmt.GroupBy = stmt.GroupBy[:0]
+	stmt.GroupBy = nil // nil, as from the pool's New
 
 	// ── WINDOWS (PartitionBy, OrderBy, FrameClause bounds) ─────────────
 	for i := range stmt.Windows {
@@ -484,12 +486,16 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 		w.NameQuote = 0
 		w.BaseWindowQuote = 0
 	}
-	stmt.Windows = stmt.Windows[:0]
+	stmt.Windows = nil // nil, as from the pool's New
 
 	// ── ORDER BY ───────────────────────────────────────────────────────
 	for i := range stmt.OrderBy {
 		releaseExpression(stmt.OrderBy[i].Expression, mode)
 		stmt.OrderBy[i].Expression = nil
+		if c := stmt.OrderBy[i].Collate; c != nil {
+			releaseExpression(c, mode)
+			stmt.OrderBy[i].Collate = nil
+		}
 		if wf := stmt.OrderBy[i].WithFill; wf != nil {
 			releaseExpression(wf.From, mode)
 			releaseExpression(wf.To, mode)
@@ -508,8 +514,8 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 		releaseExpression(stmt.Fetch.FetchExpr, mode)
 	}
 	stmt.Fetch = nil
-	if stmt.For != nil {
-		releaseExpression(stmt.For.Wait, mode)
+	for f := stmt.For; f != nil; f = f.Next {
+		releaseExpression(f.Wait, mode)
 	}
 	stmt.For = nil
 
@@ -521,7 +527,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 		releaseExpression(stmt.Settings[i].Value, mode)
 		stmt.Settings[i] = QuerySetting{}
 	}
-	stmt.Settings = stmt.Settings[:0]
+	stmt.Settings = nil // nil, as from the pool's New
 
 	// ── Scalars ────────────────────────────────────────────────────────
 	stmt.TableName = ""
@@ -620,8 +626,10 @@ func releaseTableReference(tr *TableReference, mode releaseMode) {
 	tr.AliasQuote = 0
 	tr.Lateral = false
 	tr.Final = false
+	tr.AliasAS = false
 	tr.TableHints = nil
 	tr.WithOrdinality = false
+	tr.Stage = false
 	tr.ColumnAliases = nil // not pooled: a plain string list
 }
 
@@ -667,6 +675,10 @@ func releaseValues(v *Values, mode releaseMode) {
 		}
 	}
 	v.Rows = nil
+	if v.Tail != nil {
+		v.Tail.release(mode)
+		v.Tail = nil
+	}
 }
 
 // ============================================================
@@ -835,6 +847,20 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 		return
 	}
 
+	if stmt.With != nil {
+		for _, cte := range stmt.With.CTEs {
+			if cte == nil {
+				continue
+			}
+			releaseStatement(cte.Statement, mode)
+			cte.Statement = nil
+			releaseExpression(cte.ScalarExpr, mode)
+			cte.ScalarExpr = nil
+		}
+		stmt.With.CTEs = nil
+		stmt.With = nil
+	}
+
 	// Release OnCondition
 	releaseExpression(stmt.OnCondition, mode)
 	stmt.OnCondition = nil
@@ -852,6 +878,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 				stmt.WhenClauses[i].Action.SetClauses[j].Value = nil
 				stmt.WhenClauses[i].Action.SetClauses[j].Column = ""
 				stmt.WhenClauses[i].Action.SetClauses[j].ColumnQuote = 0
+				stmt.WhenClauses[i].Action.SetClauses[j].Tuple = nil
 			}
 			stmt.WhenClauses[i].Action.SetClauses = stmt.WhenClauses[i].Action.SetClauses[:0]
 			for j, expr := range stmt.WhenClauses[i].Action.Values {
@@ -863,6 +890,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 			stmt.WhenClauses[i].Action.ColumnQuotes = nil
 			stmt.WhenClauses[i].Action.ActionType = ""
 			stmt.WhenClauses[i].Action.DefaultValues = false
+			stmt.WhenClauses[i].Action.InsertRow = false
 			releaseExpression(stmt.WhenClauses[i].Action.Where, mode)
 			stmt.WhenClauses[i].Action.Where = nil
 			releaseExpression(stmt.WhenClauses[i].Action.DeleteWhere, mode)
@@ -890,7 +918,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 		releaseExpression(expr, mode)
 		stmt.Returning[i] = nil
 	}
-	stmt.Returning = stmt.Returning[:0]
+	stmt.Returning = nil // nil, as from the pool's New: callers see a fresh statement
 
 	// Release and reset TargetTable / SourceTable. A derived-table source
 	// (USING (SELECT ...) AS s) owns a subquery statement.
@@ -902,6 +930,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 	stmt.SourceAlias = ""
 	stmt.TargetAliasQuote = 0
 	stmt.SourceAliasQuote = 0
+	stmt.TargetAliasAS, stmt.SourceAliasAS = false, false
 
 	if mode == releaseAll {
 		mergeStmtPool.Put(stmt)
@@ -955,8 +984,10 @@ func releaseReplaceStatement(stmt *ReplaceStatement, mode releaseMode) {
 		releaseExpression(stmt.Returning[i], mode)
 		stmt.Returning[i] = nil
 	}
-	stmt.Returning = stmt.Returning[:0]
+	stmt.Returning = nil // nil, as from the pool's New: callers see a fresh statement
 	stmt.SetSyntax = false
+	stmt.NoInto, stmt.EmptyColumnList = false, false
+	stmt.TableNameQuote = 0
 	stmt.TableName = ""
 
 	replaceStmtPool.Put(stmt)

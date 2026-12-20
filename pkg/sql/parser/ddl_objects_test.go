@@ -104,7 +104,7 @@ func TestDDLObjects_RoundTrip(t *testing.T) {
 			"CREATE TABLE g (d Date, k UInt32, x UInt32) ENGINE = MergeTree ORDER BY k TTL d + INTERVAL 1 MONTH GROUP BY k SET x = max(x)",
 			"CREATE TABLE g (d Date, k UInt32, x UInt32) ENGINE=MergeTree ORDER BY k TTL d + INTERVAL 1 MONTH GROUP BY k SET x = max(x)"},
 		{"clickhouse keyword column", keywords.DialectClickHouse, "CREATE TABLE h (hash UInt64) ENGINE = MergeTree() ORDER BY hash",
-			`CREATE TABLE h ("hash" UInt64) ENGINE=MergeTree() ORDER BY hash`},
+			`CREATE TABLE h (hash UInt64) ENGINE=MergeTree() ORDER BY hash`},
 		// Partitioning
 		{"range partitions", keywords.DialectOracle,
 			"CREATE TABLE t (a NUMBER) PARTITION BY RANGE (a) (PARTITION p1 VALUES LESS THAN (10), PARTITION pm VALUES LESS THAN (MAXVALUE))", ""},
@@ -117,7 +117,7 @@ func TestDDLObjects_RoundTrip(t *testing.T) {
 			"CREATE TABLE t (d DATE) PARTITION BY RANGE (d) INTERVAL (NUMTOYMINTERVAL(1, 'MONTH')) (PARTITION p0 VALUES LESS THAN (TO_DATE('2020-01-01', 'YYYY-MM-DD')))", ""},
 		{"expression partitions after options", keywords.DialectMySQL,
 			"CREATE TABLE t (d DATE) ENGINE=InnoDB PARTITION BY RANGE (YEAR(d)) (PARTITION p0 VALUES LESS THAN (2025), PARTITION pm VALUES LESS THAN MAXVALUE)",
-			"CREATE TABLE t (d DATE) ENGINE=InnoDB PARTITION BY RANGE (YEAR(d)) (PARTITION p0 VALUES LESS THAN (2025), PARTITION pm VALUES LESS THAN (MAXVALUE))"},
+			"CREATE TABLE t (d DATE) ENGINE=InnoDB PARTITION BY RANGE (YEAR(d)) (PARTITION p0 VALUES LESS THAN (2025), PARTITION pm VALUES LESS THAN MAXVALUE)"},
 		{"system_time partitions", keywords.DialectMariaDB,
 			"CREATE TABLE h (id INT) WITH SYSTEM VERSIONING PARTITION BY SYSTEM_TIME INTERVAL 1 MONTH (PARTITION p0 HISTORY, PARTITION pc CURRENT)", ""},
 		// CREATE INDEX
@@ -298,7 +298,7 @@ func TestDDLObjects_VerbatimObjects(t *testing.T) {
 		{keywords.DialectPostgreSQL, `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`, "CREATE EXTENSION"},
 		{keywords.DialectPostgreSQL, "CREATE TYPE mood AS ENUM ('sad', 'ok')", "CREATE TYPE"},
 		{keywords.DialectPostgreSQL, "CREATE OR REPLACE FUNCTION f() RETURNS int AS $$ SELECT 1; $$ LANGUAGE sql", "CREATE FUNCTION"},
-		{keywords.DialectPostgreSQL, "CREATE TRIGGER trg BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION f()", "CREATE TRIGGER"},
+		{keywords.DialectPostgreSQL, "CREATE EVENT TRIGGER et ON ddl_command_start EXECUTE FUNCTION f()", "CREATE EVENT TRIGGER"},
 		{keywords.DialectMySQL, "CREATE DATABASE IF NOT EXISTS app CHARACTER SET utf8mb4", "CREATE DATABASE"},
 		{keywords.DialectMySQL, "CREATE DEFINER = 'root'@'localhost' PROCEDURE p() DELETE FROM s", "CREATE PROCEDURE"},
 		{keywords.DialectMySQL, "CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW v AS SELECT 1", "CREATE VIEW"},

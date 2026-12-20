@@ -21,7 +21,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 )
 
 var (
@@ -70,6 +70,9 @@ func analyzeRun(cmd *cobra.Command, args []string) error {
 	if err := normalizeDialectFlag(&analyzeDialect); err != nil {
 		return err
 	}
+	if err := cmdutil.CheckOutputFormat("analyze", format, "json", "yaml", "text", "table"); err != nil {
+		return err
+	}
 
 	// Handle stdin input
 	if len(args) == 0 || (len(args) == 1 && args[0] == "-") {
@@ -80,10 +83,9 @@ func analyzeRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Load configuration with CLI flag overrides
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		// If config load fails, use defaults
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -150,9 +152,9 @@ func analyzeFromStdin(cmd *cobra.Command) error {
 	}
 
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -187,8 +189,9 @@ func analyzeFromStdin(cmd *cobra.Command) error {
 	// Create analyzer
 	analyzer := NewAnalyzer(outWriter, cmd.ErrOrStderr(), opts)
 
-	// Analyze the stdin content (Analyze accepts string input directly)
-	result, err := analyzer.Analyze(string(content))
+	// Analyze the stdin content as written (always SQL, never a file path),
+	// so error positions are those of the input, as in parse and validate.
+	result, err := analyzer.AnalyzeContent(content)
 	if err != nil {
 		return err
 	}
@@ -212,5 +215,5 @@ func init() {
 	analyzeCmd.Flags().BoolVar(&analyzePerformance, "performance", false, "focus on performance optimization analysis (config: analyze.performance)")
 	analyzeCmd.Flags().BoolVar(&analyzeComplexity, "complexity", false, "focus on complexity metrics (config: analyze.complexity)")
 	analyzeCmd.Flags().BoolVar(&analyzeAll, "all", false, "comprehensive analysis (config: analyze.all)")
-	analyzeCmd.Flags().StringVar(&analyzeDialect, "dialect", "", dialectFlagUsage("default: postgresql"))
+	analyzeCmd.Flags().StringVar(&analyzeDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
 }

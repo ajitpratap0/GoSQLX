@@ -100,9 +100,18 @@ class LintViolation:
 
 @dataclass
 class LintResult:
-    """Result of linting SQL with :func:`lint`."""
+    """Result of linting SQL with :func:`lint`.
+
+    ``parse_error`` holds the tokenizer or parser error when the SQL does not
+    parse (the text and token rules still run); it is ``""`` otherwise.
+    ``verdict`` is the ``passed`` value reported by the library, or ``None``
+    when it reported none (an older library, or a result built by hand); see
+    :attr:`passed`.
+    """
 
     violations: List[LintViolation] = field(default_factory=list)
+    parse_error: str = ""
+    verdict: Optional[bool] = None
 
     @property
     def violation_count(self) -> int:
@@ -113,6 +122,37 @@ class LintResult:
     def is_clean(self) -> bool:
         """True when no rule reported a violation."""
         return not self.violations
+
+    def _count(self, severity: str) -> int:
+        return sum(1 for v in self.violations if v.severity == severity)
+
+    @property
+    def error_count(self) -> int:
+        """Number of error-severity violations."""
+        return self._count("error")
+
+    @property
+    def warning_count(self) -> int:
+        """Number of warning-severity violations."""
+        return self._count("warning")
+
+    @property
+    def info_count(self) -> int:
+        """Number of info-severity violations."""
+        return self._count("info")
+
+    @property
+    def passed(self) -> bool:
+        """The ``gosqlx lint`` verdict: False when the SQL does not parse or
+        has an error-severity violation. Warnings and info do not fail (the
+        CLI fails warnings only with ``--fail-on-warn``).
+
+        This is the library's own verdict when it reported one, so it cannot
+        drift from ``gosqlx lint``; otherwise it is computed from
+        ``parse_error`` and the violations with the same rule."""
+        if self.verdict is not None:
+            return self.verdict
+        return not self.parse_error and self.error_count == 0
 
 
 @dataclass
@@ -354,6 +394,26 @@ def _require_func(name: str) -> None:
         )
 
 
+def _encode_text(value: Any, arg: str = "sql") -> bytes:
+    """Encode a str argument for the C library.
+
+    The C API takes NUL-terminated strings, so an embedded NUL would silently
+    truncate the SQL; reject it. Non-str values raise TypeError and lone
+    surrogates (not encodable as UTF-8) raise ValueError.
+    """
+    if not isinstance(value, str):
+        raise TypeError(f"{arg} must be a str, not {type(value).__name__}")
+    if "\x00" in value:
+        raise ValueError(f"{arg} must not contain an embedded NUL character")
+    try:
+        return value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(
+            f"{arg} contains a character that cannot be encoded as UTF-8 "
+            f"(lone surrogate at position {exc.start})"
+        ) from exc
+
+
 def _check_dialect_arg(dialect: Optional[str], arg: str = "dialect") -> None:
     if dialect is not None and not isinstance(dialect, str):
         raise TypeError(f"{arg} must be a str or None, not {type(dialect).__name__}")
@@ -379,13 +439,13 @@ def _call_sql(name: str, sql: str, dialect: Optional[str]) -> Dict[str, Any]:
     _check_dialect_arg(dialect)
     if dialect is None:
         _require_func(name)
-        return _call_and_decode(getattr(_get_lib(), name), sql.encode("utf-8"))
+        return _call_and_decode(getattr(_get_lib(), name), _encode_text(sql))
     dialect_name = _DIALECT_EXPORTS[name]
     _require_func(dialect_name)
     data = _call_and_decode(
         getattr(_get_lib(), dialect_name),
-        sql.encode("utf-8"),
-        dialect.encode("utf-8"),
+        _encode_text(sql),
+        _encode_text(dialect, "dialect"),
     )
     _check_dialect_error(data)
     return data
@@ -528,7 +588,9 @@ def format(sql: str, *, dialect: Optional[str] = None) -> str:
     if data.get("error"):
         raise FormatError(message=data["error"])
 
-    return data.get("formatted", data.get("result", sql))
+    # Blank input formats to "" (as gosqlx.Format, WASM and MCP do); never
+    # fall back to echoing the input.
+    return data.get("formatted", data.get("result", ""))
 
 
 def extract_tables(sql: str, *, dialect: Optional[str] = None) -> List[str]:
@@ -641,7 +703,10 @@ def lint(
 
     The rules are L001-L010 (whitespace, indentation, line length, column
     alignment, keyword case, comma placement, aliasing). SQL that does not
-    parse is still linted by the text and token rules.
+    parse is still linted by the text and token rules, and the result's
+    ``parse_error`` is set. ``LintResult.passed`` follows the ``gosqlx lint``
+    exit code: a parse error or an error-severity violation fails; warnings
+    and info do not.
 
     Args:
         sql: The SQL string to lint.
@@ -675,7 +740,7 @@ def lint(
     _require_func("gosqlx_lint")
     lib = _get_lib()
     data = _call_and_decode(
-        lib.gosqlx_lint, sql.encode("utf-8"), json.dumps(options).encode("utf-8")
+        lib.gosqlx_lint, _encode_text(sql), json.dumps(options).encode("utf-8")
     )
     _check_dialect_error(data)
     if not data.get("success", False):
@@ -698,7 +763,17 @@ def lint(
         for v in data.get("violations") or []
         if isinstance(v, dict)
     ]
-    return LintResult(violations=violations)
+    passed = data.get("passed")
+    parse_error = data.get("parse_error") or ""
+    if not isinstance(passed, bool):
+        # A library that predates the lint verdict (#1051) reports neither
+        # "passed" nor "parse_error", and lints invalid SQL without an error.
+        # Ask it whether the SQL parses, so invalid SQL never passes.
+        passed = None
+        check = validate_detailed(sql, dialect=dialect)
+        if not check.valid:
+            parse_error = check.error or "SQL does not parse"
+    return LintResult(violations=violations, parse_error=parse_error, verdict=passed)
 
 
 def security_scan(sql: str) -> SecurityScanResult:
@@ -720,7 +795,7 @@ def security_scan(sql: str) -> SecurityScanResult:
     """
     _require_func("gosqlx_security_scan")
     lib = _get_lib()
-    data = _call_and_decode(lib.gosqlx_security_scan, sql.encode("utf-8"))
+    data = _call_and_decode(lib.gosqlx_security_scan, _encode_text(sql))
     if data.get("error"):
         raise GoSQLXError(message=data["error"])
 
@@ -761,7 +836,8 @@ def transpile(sql: str, from_dialect: str, to_dialect: str) -> str:
         to_dialect: Target dialect name (see :func:`dialects`).
 
     Returns:
-        The transpiled SQL.
+        The transpiled SQL; ``""`` for input with no statements (empty,
+        whitespace, comments or only ``;``).
 
     Raises:
         UnsupportedDialectError: If either dialect is missing or unsupported.
@@ -779,9 +855,9 @@ def transpile(sql: str, from_dialect: str, to_dialect: str) -> str:
     lib = _get_lib()
     data = _call_and_decode(
         lib.gosqlx_transpile,
-        sql.encode("utf-8"),
-        (from_dialect or "").encode("utf-8"),
-        (to_dialect or "").encode("utf-8"),
+        _encode_text(sql),
+        _encode_text(from_dialect or "", "from_dialect"),
+        _encode_text(to_dialect or "", "to_dialect"),
     )
     _check_dialect_error(data)
     if not data.get("success", False):

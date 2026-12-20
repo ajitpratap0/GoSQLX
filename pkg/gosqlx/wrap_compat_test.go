@@ -172,7 +172,8 @@ func assertLegacyError(t *testing.T, got, want error) {
 }
 
 func TestWrapErrLegacyCompatibilityCorpus(t *testing.T) {
-	invalid := []string{"", " \t\n"}
+	// Blank input is not in the corpus: it holds no statements and is valid.
+	var invalid []string
 	templates := []string{
 		"SELECT * FROM", "SELECT (", "SELECT 1 FROM t WHERE", "INSERT INTO t VALUES (",
 		"UPDATE t SET", "DELETE FROM", "SELECT 'unterminated", "SELECT \x00", "SELECT * FROM t WHERE x =", "SELECT 1 +",

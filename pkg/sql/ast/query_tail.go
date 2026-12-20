@@ -34,6 +34,8 @@ type QueryTail struct {
 	Offset        *int
 	OffsetExpr    Expression
 	OffsetRows    bool
+	LimitComma    bool
+	OffsetFirst   bool
 	Fetch         *FetchClause
 }
 
@@ -44,8 +46,8 @@ func (t *QueryTail) Select() *SelectStatement {
 		return nil
 	}
 	s := &SelectStatement{OrderBy: t.OrderBy, Limit: t.Limit, Offset: t.Offset, Fetch: t.Fetch}
-	if t.LimitExpr != nil || t.LimitAll || t.LimitWithTies || t.OffsetExpr != nil || t.OffsetRows {
-		s.Extras = &SelectExtras{LimitExpr: t.LimitExpr, LimitAll: t.LimitAll, LimitWithTies: t.LimitWithTies, OffsetExpr: t.OffsetExpr, OffsetRows: t.OffsetRows}
+	if t.LimitExpr != nil || t.LimitAll || t.LimitWithTies || t.OffsetExpr != nil || t.OffsetRows || t.LimitComma || t.OffsetFirst {
+		s.Extras = &SelectExtras{LimitExpr: t.LimitExpr, LimitAll: t.LimitAll, LimitWithTies: t.LimitWithTies, OffsetExpr: t.OffsetExpr, OffsetRows: t.OffsetRows, LimitComma: t.LimitComma, OffsetFirst: t.OffsetFirst}
 	}
 	return s
 }
@@ -56,12 +58,14 @@ func QueryTailFrom(s *SelectStatement) *QueryTail {
 	return &QueryTail{
 		OrderBy:       s.OrderBy,
 		Limit:         s.Limit,
-		LimitExpr:     s.DialectExtras().LimitExpr,
-		LimitAll:      s.DialectExtras().LimitAll,
-		LimitWithTies: s.DialectExtras().LimitWithTies,
+		LimitExpr:     s.extrasRO().LimitExpr,
+		LimitAll:      s.extrasRO().LimitAll,
+		LimitWithTies: s.extrasRO().LimitWithTies,
 		Offset:        s.Offset,
-		OffsetExpr:    s.DialectExtras().OffsetExpr,
-		OffsetRows:    s.DialectExtras().OffsetRows,
+		OffsetExpr:    s.extrasRO().OffsetExpr,
+		OffsetRows:    s.extrasRO().OffsetRows,
+		LimitComma:    s.extrasRO().LimitComma,
+		OffsetFirst:   s.extrasRO().OffsetFirst,
 		Fetch:         s.Fetch,
 	}
 }

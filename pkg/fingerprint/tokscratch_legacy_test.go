@@ -17,6 +17,8 @@ import (
 func LegacyNormalizeForScratchTest(sql string) (string, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	tkz.KeepExecutableComments(true)
+	tkz.LegacyLexing(true)
 
 	tokens, err := tkz.TokenizeString(sql)
 	if err != nil {
@@ -25,7 +27,9 @@ func LegacyNormalizeForScratchTest(sql string) (string, error) {
 
 	p := parser.GetParser()
 	defer parser.PutParser(p)
+	p.ApplyOptions(parser.WithLegacyExpressionShapes())
 
+	p.ApplyOptions(parser.WithStableNameMarks())
 	astObj, err := p.ParseFromModelTokens(tokens)
 	if err != nil {
 		return "", fmt.Errorf("fingerprint: parsing failed: %w", err)
@@ -35,6 +39,7 @@ func LegacyNormalizeForScratchTest(sql string) (string, error) {
 	// Walk the AST and replace all non-placeholder literals with "?".
 	v := &literalNormalizer{}
 	for _, stmt := range astObj.Statements {
+		ast.ClearSourceSpellings(stmt)
 		if err := ast.Walk(v, stmt); err != nil {
 			return "", fmt.Errorf("fingerprint: AST walk failed: %w", err)
 		}

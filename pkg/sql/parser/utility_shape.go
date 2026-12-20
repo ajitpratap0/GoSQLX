@@ -45,7 +45,8 @@ func (p *Parser) verbatimTailError(start, end int) error {
 	case models.TokenTypeComma, models.TokenTypeEq, models.TokenTypeAssignment:
 		dangling = true
 	default:
-		dangling = danglingWords[p.utilityWord(end-1)]
+		// END FOR closes a loop: FOR there needs no operand.
+		dangling = danglingWords[p.utilityWord(end-1)] && p.utilityWord(end-2) != "END"
 	}
 	if !dangling {
 		return nil

@@ -67,16 +67,21 @@ type lineBody struct {
 	fallback implicitPolicy
 }
 
-// lineBodyObjects are the objects of CREATE / ALTER whose definition may
-// hold a statement outside SQL Server.
-var lineBodyObjects = map[string]bool{
-	"FUNCTION": true, "PROCEDURE": true, "TRIGGER": true, "EVENT": true,
-	"RULE": true, "TASK": true, "VIEW": true, "PIPE": true, "ALERT": true,
+// isLineBodyObject reports whether w is an object of CREATE / ALTER whose
+// definition may hold a statement outside SQL Server. The word sets of this
+// file are switches rather than maps so that they add no heap the garbage
+// collector must mark.
+func isLineBodyObject(w string) bool {
+	switch w {
+	case "FUNCTION", "PROCEDURE", "TRIGGER", "EVENT", "RULE", "TASK", "VIEW", "PIPE", "ALERT":
+		return true
+	}
+	return false
 }
 
 // createObjectAt returns the index of the object word of the CREATE or
 // ALTER statement starting at token index start, past OR REPLACE, the
-// modifiers of createModifierWords and MySQL's DEFINER = user, ALGORITHM =
+// modifiers of isCreateModifierWord and MySQL's DEFINER = user, ALGORITHM =
 // x and SQL SECURITY x options; -1 when there is none.
 func (p *Parser) createObjectAt(start int) int {
 	i := start + 1
@@ -95,7 +100,7 @@ func (p *Parser) createObjectAt(start int) int {
 			i = j
 		case w == "SQL" && p.utilityWord(i+1) == "SECURITY":
 			i += 3
-		case createModifierWords[w] || w == "MATERIALIZED" || w == "CONSTRAINT":
+		case isCreateModifierWord(w) || w == "MATERIALIZED" || w == "CONSTRAINT":
 			i++
 		case w == "":
 			return -1
@@ -111,13 +116,18 @@ func (p *Parser) createObjectAt(start int) int {
 // may hold a statement.
 func (p *Parser) lineBodyPolicy(start int) bool {
 	obj := p.createObjectAt(start)
-	if obj < 0 || !lineBodyObjects[p.utilityWord(obj)] {
+	if obj < 0 || !isLineBodyObject(p.utilityWord(obj)) {
 		return false
 	}
 	if p.IsOracle() {
 		// PL/SQL routines and triggers end with their block (and a '/'
 		// line); only a view holds a plain query.
 		return p.utilityWord(obj) == "VIEW"
+	}
+	if p.isMariaDB() && p.utilityWord(start) == "CREATE" && p.mariaDBRoutineForm(obj) == mariaDBRoutineOracle {
+		// An sql_mode=ORACLE routine: its PL/SQL body ends with its block,
+		// which blockScan follows.
+		return false
 	}
 	return true
 }
@@ -311,7 +321,7 @@ func (p *Parser) bodyAt(i int, query bool) lineBody {
 	if !query && p.opensBlockAt(i) {
 		return lineBody{at: i, kind: bodyBlock}
 	}
-	if compoundStatementWords[p.utilityWord(i)] {
+	if isCompoundStatementWord(p.utilityWord(i)) {
 		// A procedural statement (IF ... END IF, a loop, SIGNAL) that the
 		// parser does not model: run to the next ';' as before.
 		return lineBody{fallback: implicitNone}
@@ -319,13 +329,15 @@ func (p *Parser) bodyAt(i int, query bool) lineBody {
 	return lineBody{at: i, kind: bodyStatement}
 }
 
-// compoundStatementWords start the procedural statements of a routine body
-// that only blockScan follows.
-var compoundStatementWords = map[string]bool{
-	"IF": true, "CASE": true, "LOOP": true, "WHILE": true, "REPEAT": true,
-	"LEAVE": true, "ITERATE": true, "SIGNAL": true, "RESIGNAL": true,
-	"OPEN": true, "CLOSE": true, "FETCH": true, "DECLARE": true, "FOR": true,
-	"GET": true,
+// isCompoundStatementWord reports whether w starts one of the procedural
+// statements of a routine body that only blockScan follows.
+func isCompoundStatementWord(w string) bool {
+	switch w {
+	case "IF", "CASE", "LOOP", "WHILE", "REPEAT", "LEAVE", "ITERATE", "SIGNAL", "RESIGNAL", "OPEN",
+		"CLOSE", "FETCH", "DECLARE", "FOR", "GET":
+		return true
+	}
+	return false
 }
 
 // opensBlockAt reports whether a BEGIN ... END block starts at token index
@@ -463,7 +475,7 @@ func (p *Parser) routineBodyStart(from int) lineBody {
 		case "SELECT", "INSERT", "UPDATE", "DELETE", "REPLACE", "CALL", "VALUES":
 			return p.bodyAt(i, false)
 		default:
-			if compoundStatementWords[w] && w != "DECLARE" && w != "FOR" {
+			if isCompoundStatementWord(w) && w != "DECLARE" && w != "FOR" {
 				return lineBody{fallback: implicitNone}
 			}
 		}

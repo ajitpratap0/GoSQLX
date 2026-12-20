@@ -247,3 +247,38 @@ func (p *Parser) listenEnd(start int) (int, error) {
 	}
 	return c.i, nil
 }
+
+// clickHouseUndropEnd returns the index after the ClickHouse statement
+//
+//	UNDROP TABLE [db.]name [UUID 'uuid'] [ON CLUSTER cluster]
+//
+// starting at token index start. ClickHouse has no IF EXISTS and no UNDROP
+// DATABASE, so those stay errors.
+func (p *Parser) clickHouseUndropEnd(start int) (int, error) {
+	c := txnCursor{p: p, i: start + 1, mask: p.alterMask()}
+	if err := c.expect("TABLE"); err != nil {
+		return 0, err
+	}
+	if c.word() == "IF" {
+		return 0, c.fail("table name")
+	}
+	if err := c.maintenanceTable(false); err != nil {
+		return 0, err
+	}
+	if c.accept("UUID") && !c.acceptString() {
+		return 0, c.fail("UUID string")
+	}
+	if c.accept("ON") {
+		if err := c.expect("CLUSTER"); err != nil {
+			return 0, err
+		}
+		switch {
+		case c.acceptString():
+		case c.maintenanceNameAt():
+			c.i = p.nameEnd(c.i)
+		default:
+			return 0, c.fail("cluster name")
+		}
+	}
+	return c.i, nil
+}

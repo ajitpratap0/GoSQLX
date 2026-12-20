@@ -20,9 +20,11 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-
-	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 )
+
+// maxIndentSize is the widest indentation format accepts; it matches the
+// range of format.indent in the configuration file.
+const maxIndentSize = 8
 
 var (
 	formatInPlace    bool
@@ -59,6 +61,12 @@ Pipeline/Stdin Examples:
   gosqlx format < query.sql                     # Input redirection
   cat query.sql | gosqlx format > formatted.sql # Full pipeline
 
+Formatting changes layout and keyword case only: the query keeps its
+fingerprint. Names, function names and other words that are not keywords
+keep their source case, source spellings such as x::int, LIMIT 5, 10 or a
+string alias are written back as written, and a statement the source left
+without ";" gets none.
+
 Performance: 100x faster than SQLFluff for equivalent operations`,
 	Args: cobra.MinimumNArgs(0), // Changed to allow stdin with no args
 	RunE: formatRun,
@@ -75,6 +83,14 @@ func formatRun(cmd *cobra.Command, args []string) error {
 	}
 	if err := resolveUppercaseFlags(cmd); err != nil {
 		return err
+	}
+	if formatInPlace && outputFile != "" {
+		return fmt.Errorf("-i/--in-place and -o/--output cannot be used together: -i rewrites each input file, -o writes one new file")
+	}
+	if flagSet(cmd, "indent") {
+		if err := checkIndentSize(formatIndentSize); err != nil {
+			return err
+		}
 	}
 	if outputFile != "" && len(args) > 1 {
 		return fmt.Errorf("-o/--output writes one file but %d inputs were given; format them one at a time or use -i", len(args))
@@ -98,10 +114,9 @@ func formatRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Load configuration with CLI flag overrides
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		// If config load fails, use defaults
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -142,6 +157,15 @@ func formatRun(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// checkIndentSize rejects indentation widths outside the range the
+// configuration file accepts (format.indent: 0 to 8).
+func checkIndentSize(n int) error {
+	if n < 0 || n > maxIndentSize {
+		return fmt.Errorf("indent must be between 0 and %d, got %d", maxIndentSize, n)
+	}
+	return nil
+}
+
 // formatFromStdin handles formatting from stdin input
 func formatFromStdin(cmd *cobra.Command) error {
 	// Read from stdin
@@ -161,9 +185,9 @@ func formatFromStdin(cmd *cobra.Command) error {
 	}
 
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -204,8 +228,9 @@ func formatFromStdin(cmd *cobra.Command) error {
 		return nil
 	}
 
-	// Write formatted output with trailing newline
-	if !strings.HasSuffix(formattedSQL, "\n") {
+	// Write formatted output with a trailing newline; blank input formats to
+	// nothing, as in gosqlx.Format, MCP, WASM and the bindings.
+	if formattedSQL != "" && !strings.HasSuffix(formattedSQL, "\n") {
 		formattedSQL += "\n"
 	}
 	if err := WriteOutput([]byte(formattedSQL), outputFile, cmd.OutOrStdout()); err != nil {
@@ -218,9 +243,9 @@ func formatFromStdin(cmd *cobra.Command) error {
 // formatInlineSQL formats inline SQL passed as a command argument
 func formatInlineSQL(cmd *cobra.Command, sql string) error {
 	// Load configuration
-	cfg, err := config.LoadDefault()
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
 
 	// Track which flags were explicitly set
@@ -245,7 +270,7 @@ func formatInlineSQL(cmd *cobra.Command, sql string) error {
 	}
 
 	// Ensure trailing newline
-	if !strings.HasSuffix(formattedSQL, "\n") {
+	if formattedSQL != "" && !strings.HasSuffix(formattedSQL, "\n") {
 		formattedSQL += "\n"
 	}
 
@@ -257,15 +282,15 @@ func init() {
 
 	formatCmd.Flags().BoolVarP(&formatInPlace, "in-place", "i", false, "edit files in place")
 	formatCmd.Flags().IntVar(&formatIndentSize, "indent", 2, "indentation size in spaces (config: format.indent)")
-	formatCmd.Flags().BoolVar(&formatUppercase, "uppercase", true, "uppercase SQL keywords (config: format.uppercase_keywords)")
+	formatCmd.Flags().BoolVar(&formatUppercase, "uppercase", true, "uppercase SQL keywords; names and other words keep their source case (config: format.uppercase_keywords)")
 	formatCmd.Flags().BoolVar(&formatCompact, "compact", false, "compact format (config: format.compact)")
 	formatCmd.Flags().BoolVar(&formatCheck, "check", false, "check if files need formatting (CI mode)")
 	formatCmd.Flags().IntVar(&formatMaxLine, "max-line", 80, "maximum line length (config: format.max_line_length)")
-	formatCmd.Flags().StringVar(&formatDialect, "dialect", "", dialectFlagUsage("default: postgresql"))
+	formatCmd.Flags().StringVar(&formatDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
 
 	// Negation flag. It has its own variable: sharing formatUppercase made
 	// --no-uppercase set uppercase to true.
-	formatCmd.Flags().BoolVar(&formatNoUppercase, "no-uppercase", false, "write keywords in lower case, including keyword operators and built-in function keywords; raw JSON_TABLE/XMLTABLE clauses retain source case (opposite of --uppercase)")
+	formatCmd.Flags().BoolVar(&formatNoUppercase, "no-uppercase", false, "write keywords in lower case, including keyword operators and built-in function keywords; names, other words and raw JSON_TABLE/XMLTABLE clauses retain source case (opposite of --uppercase)")
 }
 
 // resolveUppercaseFlags folds --no-uppercase into formatUppercase.

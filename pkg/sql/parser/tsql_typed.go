@@ -37,8 +37,26 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 		}
 		return nil, true, err
 	}
+	// The existing block scanner stays authoritative for where the
+	// outermost block ends, so top-level statement boundaries do not move.
+	// It runs once, here: the blocks nested in it end where the typed parse
+	// finds their END, and share the text and matching ENDs found below.
+	outermost := !p.tsqlNestActive()
+	var legacyEnd int
+	var scanErr error
+	if outermost {
+		legacyEnd, scanErr = p.utilityStatementEnd()
+		// The scan moves the parser when it fails; the typed parse (and its
+		// errors) start from the BEGIN either way.
+		p.seek(start)
+		if scanErr == nil {
+			p.tsqlNestBegin(start, legacyEnd)
+			defer p.tsqlNest.reset()
+		}
+	}
 	saved := p.snapshotState()
 	var first, second []ast.Statement
+	var firstOpen, secondOpen ast.StatementMarks
 	fallback := func() (ast.Statement, bool, error) {
 		ast.ReleaseStatements(first)
 		ast.ReleaseStatements(second)
@@ -52,7 +70,7 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 		p.advance() // TRY
 		term = "END TRY"
 	}
-	first, err = p.parseTSQLBody(term)
+	first, firstOpen, err = p.parseTSQLBody(term, start)
 	if err != nil {
 		// The body already released its children.
 		if isRecursionDepthError(err) {
@@ -69,9 +87,10 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 		if p.utilityWord(p.currentPos) != "BEGIN" || p.utilityWord(p.currentPos+1) != "CATCH" {
 			return fallback()
 		}
+		catchStart := p.currentPos
 		p.advance()
 		p.advance()
-		second, err = p.parseTSQLBody("END CATCH")
+		second, secondOpen, err = p.parseTSQLBody("END CATCH", catchStart)
 		if err != nil {
 			if isRecursionDepthError(err) {
 				return fallback() // releases first
@@ -86,30 +105,30 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 		p.advance()
 	}
 	end := p.currentPos
-	// The existing block scanner stays authoritative for where the block
-	// ends, so top-level statement boundaries do not move.
-	typedState := p.snapshotState()
-	p.restoreState(saved)
-	p.seek(start)
-	legacyEnd, scanErr := p.utilityStatementEnd()
-	if scanErr != nil {
-		ast.ReleaseStatements(first)
-		ast.ReleaseStatements(second)
-		return nil, true, scanErr
+	if outermost {
+		if scanErr != nil {
+			ast.ReleaseStatements(first)
+			ast.ReleaseStatements(second)
+			return nil, true, scanErr
+		}
+		if legacyEnd != end {
+			return fallback()
+		}
 	}
-	if legacyEnd != end {
+	if end > len(p.tokens) {
+		// A nested block left open at the end of input: its END was read
+		// past the last token. The verbatim form keeps it as written.
 		return fallback()
 	}
-	p.restoreState(typedState)
 	p.seek(end)
 	span := ast.StmtSpan{Pos: pos, End: p.tokens[end-1].End}
-	// The same text the verbatim form kept: end equals the existing
-	// scanner's end, checked above.
-	text := p.renderTokenRange(start, end)
+	// The same text the verbatim form kept: for the outermost block, end
+	// equals the existing scanner's end, checked above.
+	text := p.tsqlText(start, end)
 	if tryCatch {
-		return &ast.TryCatchStatement{StmtSpan: span, Try: first, Catch: second, Text: text}, true, nil
+		return &ast.TryCatchStatement{StmtSpan: span, Try: first, Catch: second, TryUnterminated: firstOpen, CatchUnterminated: secondOpen, Text: text}, true, nil
 	}
-	return &ast.BlockStatement{StmtSpan: span, Body: first, Text: text}, true, nil
+	return &ast.BlockStatement{StmtSpan: span, Body: first, Unterminated: firstOpen, Text: text}, true, nil
 }
 
 // tsqlHardError reports whether err must escape block fallback: resource

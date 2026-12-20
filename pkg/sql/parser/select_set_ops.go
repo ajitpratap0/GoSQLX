@@ -19,11 +19,13 @@ package parser
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -69,6 +71,10 @@ func (p *Parser) parseSetOperationChain(left ast.Statement, leftParens bool) (as
 		if err != nil {
 			return nil, err
 		}
+	} else if leftParens {
+		// The parentheses enclose the whole query, as in "(A UNION B) ORDER
+		// BY x" or "(SELECT a FROM t) ORDER BY a".
+		p.recordQueryParens(left, 1)
 	}
 	if lastParen && p.isQueryTailStart() {
 		if err := p.attachParenthesizedQueryTail(stmt); err != nil {
@@ -77,6 +83,45 @@ func (p *Parser) parseSetOperationChain(left ast.Statement, leftParens bool) (as
 	}
 	return stmt, nil
 }
+
+// recordQueryParens records that n pairs of parentheses enclose the whole
+// query q, so that renderers write them back: Parens when nothing follows
+// the query's body yet (a clause parsed after them goes outside), otherwise
+// OuterParens. Other statements and the legacy tree shapes
+// (WithLegacyExpressionShapes) record nothing.
+func (p *Parser) recordQueryParens(q ast.Statement, n int) {
+	if n <= 0 || p.legacyShapes {
+		return
+	}
+	// n counts "(" tokens the recursion depth limit already bounds, far
+	// below the int32 the counters hold.
+	m := int32(min(n, math.MaxInt32))
+	switch q := q.(type) {
+	case *ast.SetOperation:
+		if q.Tail != nil || q.OuterParens > 0 {
+			q.OuterParens += m
+		} else {
+			q.Parens += m
+		}
+	case *ast.SelectStatement:
+		if q.HasClausesAfterWindow() || q.Extras != nil && q.Extras.OuterParens > 0 {
+			addParens(&q.EnsureExtras().OuterParens, n)
+		} else {
+			addParens(&q.EnsureExtras().Parens, n)
+		}
+	}
+}
+
+// addParens adds n to a SELECT's byte-sized parenthesis count. The
+// recursion depth limit keeps the sum far below 255; it saturates rather
+// than wrap should that ever change.
+func addParens(c *uint8, n int) {
+	*c = uint8(min(int(*c)+n, math.MaxUint8))
+}
+
+// unionExceptTypes holds the set operators of precedence 1 that have their
+// own token type (MINUS is a word, see isMinusSetOp).
+var unionExceptTypes = newTokenTypeSet(models.TokenTypeUnion, models.TokenTypeExcept)
 
 // setOperatorPrecedence returns the precedence of the set operator at the
 // current token (2 for INTERSECT, 1 for UNION / EXCEPT / MINUS), or 0 when
@@ -88,7 +133,7 @@ func (p *Parser) setOperatorPrecedence() int {
 			return 1
 		}
 		return 2
-	case p.isAnyType(models.TokenTypeUnion, models.TokenTypeExcept), p.isMinusSetOp():
+	case unionExceptTypes.has(p.currentToken.Token.Type), p.isMinusSetOp():
 		return 1
 	}
 	return 0
@@ -108,6 +153,7 @@ func (p *Parser) parseSetOperationsFrom(left ast.Statement, leftParens bool, min
 		setOp := &ast.SetOperation{
 			Operator:          p.currentToken.Token.Value,
 			LeftParenthesized: leftParens,
+			Pos:               p.currentLocation(),
 		}
 		if p.isMinusSetOp() {
 			setOp.Operator = "EXCEPT" // canonical name; the spelling is kept in Minus
@@ -221,7 +267,11 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 		if err != nil {
 			return nil, err
 		}
-		return p.parseSetOperationChain(v, false)
+		stmt, err := p.parseSetOperationChain(v, false)
+		if err != nil {
+			return nil, err
+		}
+		return stmt, p.attachValuesTail(v, stmt)
 	}
 	return nil, p.expectedError(ctx)
 }
@@ -267,17 +317,32 @@ func (p *Parser) isQueryTailStart() bool {
 // written after a parenthesized query, as in "(SELECT 1) ORDER BY 1" or
 // "SELECT a FROM t UNION (SELECT a FROM u) ORDER BY a".
 //
-// The AST has no query-level node for these clauses. For a set operation the
-// parser already stores a trailing ORDER BY / LIMIT on its last SELECT
-// operand (A UNION B ORDER BY x), so the clauses are merged into that operand
-// and its parentheses dropped, which gives the same tree as the unparenthesized
-// form. That is only meaning-preserving when the operand is a plain SELECT
+// When the last operand of a set operation or the whole operation was
+// parenthesized, as in "(A) UNION (B) ORDER BY x" or "(A UNION B) ORDER BY
+// x", the clauses become the operation's tail (SetOperation.Tail), so
+// formatting writes the parentheses back. Otherwise
+// they are merged into the last SELECT, which is where the parser stores a
+// trailing ORDER BY / LIMIT of an unparenthesized operation (A UNION B ORDER
+// BY x); a single parenthesized SELECT takes them itself, which gives the
+// same tree as the unparenthesized form. That is only meaning-preserving when
+// the operand is a plain SELECT
 // without its own ORDER BY / LIMIT / OFFSET / FETCH / FOR clause (and, for a
 // right operand, without WITH); anything else returns E4001.
 func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 	var target *ast.SelectStatement
 	var owner *ast.SetOperation
 	switch s := stmt.(type) {
+	case *ast.Values:
+		// (VALUES (1), (2)) ORDER BY 1: the clauses apply to the rows of
+		// the constructor, as they do written without the parentheses.
+		if s.Tail != nil {
+			return goerrors.UnsupportedFeatureError(
+				"ORDER BY/LIMIT/OFFSET/FETCH after a parenthesized query that has its own ORDER BY/LIMIT/OFFSET/FETCH",
+				p.currentLocation(),
+				"",
+			)
+		}
+		return p.attachValuesTail(s, s)
 	case *ast.SelectStatement:
 		target = s
 	case *ast.SetOperation:
@@ -288,8 +353,25 @@ func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 			target = right
 		}
 	}
-	if target == nil || target.OrderBy != nil || target.HasLimit() ||
-		target.HasOffset() || (target.Extras != nil && target.Extras.LimitBy != nil) || target.Fetch != nil || target.For != nil {
+	if op, ok := stmt.(*ast.SetOperation); ok && op.Tail != nil {
+		// "((A) UNION (B) ORDER BY x) LIMIT n": the operation already has a
+		// tail inside the parentheses; a second one has no node to go to.
+		return goerrors.UnsupportedFeatureError(
+			"ORDER BY/LIMIT/OFFSET/FETCH after a parenthesized query that has its own ORDER BY/LIMIT/OFFSET/FETCH",
+			p.currentLocation(),
+			"",
+		)
+	}
+	targetBusy := target == nil || target.OrderBy != nil || target.HasLimit() ||
+		target.HasOffset() || (target.Extras != nil && target.Extras.LimitBy != nil) || target.Fetch != nil || target.For != nil
+	if op, ok := stmt.(*ast.SetOperation); ok && owner != nil && !p.legacyShapes &&
+		(owner.RightParenthesized || (op.Parens > 0 && !targetBusy)) {
+		// (A) UNION (B) ORDER BY x and (A UNION B) ORDER BY x: the clauses
+		// are kept as the tail of the operation, so the parentheses are
+		// written back.
+		return p.parseQueryTail(op)
+	}
+	if targetBusy {
 		// The clauses cannot move into the last operand without changing
 		// which rows they apply to. A set operation keeps them as the tail of
 		// the whole operation; a single parenthesized query has no node for
@@ -348,6 +430,47 @@ func (p *Parser) parseQueryTail(op *ast.SetOperation) error {
 	return nil
 }
 
+// attachValuesTail parses an ORDER BY / LIMIT / OFFSET / FETCH that follows a
+// VALUES query written on its own (VALUES (1), (2) ORDER BY 1 DESC). stmt is
+// what parseSetOperationChain returned for v. A tail after a set operation
+// whose last operand is a plain VALUES (VALUES (1) UNION VALUES (2) ORDER BY
+// 1) belongs to the whole operation and becomes its Tail.
+//
+// The tail is read where the engine takes it after VALUES: PostgreSQL,
+// MySQL (VALUES ROW(...)), MariaDB and Oracle. SQLite, SQL Server and
+// ClickHouse reject it, and Snowflake, BigQuery and Redshift have no
+// stand-alone VALUES query.
+func (p *Parser) attachValuesTail(v *ast.Values, stmt ast.Statement) error {
+	if !p.isQueryTailStart() ||
+		!p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.Oracle) {
+		return nil
+	}
+	if op, ok := stmt.(*ast.SetOperation); ok {
+		if _, last := lastSetOperation(op).Right.(*ast.Values); last && op.Tail == nil {
+			return p.parseQueryTail(op)
+		}
+		return nil
+	}
+	if sv, ok := stmt.(*ast.Values); !ok || sv != v {
+		return nil
+	}
+	tmp := &ast.SelectStatement{}
+	var err error
+	if tmp.OrderBy, err = p.parseOrderByClause(); err != nil {
+		return err
+	}
+	if err = p.parseLimitOffsetInto(tmp); err != nil {
+		return err
+	}
+	if p.isFetchClauseStart() {
+		if tmp.Fetch, err = p.parseFetchClause(); err != nil {
+			return err
+		}
+	}
+	v.Tail = ast.QueryTailFrom(tmp)
+	return nil
+}
+
 // lastSetOperation returns the set operation that holds the last operand of
 // s: s itself, or the innermost unparenthesized set operation on its right
 // spine.
@@ -367,7 +490,10 @@ func lastSetOperation(s *ast.SetOperation) *ast.SetOperation {
 // as an identifier; gate by dialect so that MINUS as a legitimate column
 // alias in other dialects is not hijacked.
 func (p *Parser) isMinusSetOp() bool {
-	return p.isMinusSetOpToken(p.currentToken.Token)
+	// MINUS is a set operator only in Snowflake and Oracle; the inline
+	// dialect test spares every other dialect the call.
+	return (p.dialectTyped == dialect.Snowflake || p.dialectTyped == dialect.Oracle) &&
+		p.isMinusSetOpToken(p.currentToken.Token)
 }
 
 // isMinusSetOpToken is isMinusSetOp for an arbitrary token, used by

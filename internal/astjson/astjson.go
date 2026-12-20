@@ -178,6 +178,17 @@ func (p *plan) append(dst []byte, v reflect.Value, depth int) ([]byte, error) {
 				return dst, err
 			}
 		}
+		if p.root && v.CanAddr() {
+			// The unterminated-statement marks live behind AST.tail; they
+			// are written where the AST field that held them was, last,
+			// as the empty object a set of unexported words encodes to.
+			if tree, ok := v.Addr().Interface().(*ast.AST); ok && tree.HasUnterminated() {
+				if wrote {
+					dst = append(dst, ',')
+				}
+				dst = append(dst, `"Unterminated":{}`...)
+			}
+		}
 		return append(dst, '}'), nil
 	case reflect.Array, reflect.Slice:
 		if p.bytes {

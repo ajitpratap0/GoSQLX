@@ -28,6 +28,10 @@ import (
 const goldenErrMsg = "parsing failed: unexpected <EOF> & \"quote\" after '\xff\xfe' near \u2028"
 
 func TestJSONGolden(t *testing.T) {
+	// The golden must not change with every release.
+	prev := ParserVersion
+	ParserVersion = "0.0.0-test"
+	t.Cleanup(func() { ParserVersion = prev })
 	validation := &ValidationResult{
 		TotalFiles:   3,
 		ValidFiles:   1,

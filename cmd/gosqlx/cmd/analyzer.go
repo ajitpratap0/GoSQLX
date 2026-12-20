@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -66,9 +67,21 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 	// Use robust input detection with security checks
 	inputResult, err := DetectAndReadInput(input)
 	if err != nil {
+		if errors.Is(err, ErrEmptyFile) {
+			// An empty file holds no statements: an empty report, as for
+			// every other input without statements.
+			return a.AnalyzeContent(nil)
+		}
 		result.Error = fmt.Errorf("input processing failed: %w", err)
 		return result, result.Error
 	}
+	return a.AnalyzeContent(inputResult.Content)
+}
+
+// AnalyzeContent analyzes SQL text that is already in memory (stdin): it is
+// SQL by definition, so no file-or-SQL detection is applied to it.
+func (a *Analyzer) AnalyzeContent(content []byte) (*AnalyzerResult, error) {
+	result := &AnalyzerResult{}
 
 	// Acquire a tokenizer for the configured dialect (pooled for the default)
 	tkz, releaseTkz, err := tokenizerForDialect(a.Opts.Dialect)
@@ -79,24 +92,25 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 	defer releaseTkz()
 
 	// Tokenize
-	tokens, err := tkz.Tokenize(inputResult.Content)
+	tokens, err := tkz.Tokenize(content)
 	if err != nil {
 		result.Error = fmt.Errorf("tokenization failed: %w", err)
 		return result, result.Error
 	}
 
-	if !hasStatementTokens(tokens) {
-		result.Error = errNoStatements
-		return result, result.Error
-	}
-
-	// Parse with proper error handling for memory management
-	p := parserForDialect(a.Opts.Dialect)
-	astObj, err := p.ParseFromModelTokens(tokens)
-	if err != nil {
-		// Parser failed, no AST to release
-		result.Error = fmt.Errorf("parsing failed: %w", err)
-		return result, result.Error
+	// Input with no statements gets an empty report (gosqlx.Analyze's rule).
+	var astObj *ast.AST
+	if !hasStatementTokens(tokens, tkz.Comments) {
+		astObj = ast.NewAST()
+	} else {
+		// Parse with proper error handling for memory management
+		p := parserForDialect(a.Opts.Dialect)
+		astObj, err = p.ParseFromModelTokens(tokens)
+		if err != nil {
+			// Parser failed, no AST to release
+			result.Error = fmt.Errorf("parsing failed: %w", err)
+			return result, result.Error
+		}
 	}
 
 	// CRITICAL: Always release AST, even on analysis errors
@@ -106,7 +120,7 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 
 	// Use AST-based analyzer for deep analysis
 	analyzer := NewSQLAnalyzer()
-	report, err := analyzer.Analyze(astObj, string(inputResult.Content))
+	report, err := analyzer.Analyze(astObj, string(content))
 	if err != nil {
 		// AST will be released by defer above
 		result.Error = fmt.Errorf("analysis failed: %w", err)

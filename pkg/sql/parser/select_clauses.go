@@ -27,6 +27,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -302,12 +303,35 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 	if err != nil {
 		return ast.TableReference{}, nil, err
 	}
+	// A comma list inside the parentheses, (t1, t2) (MySQL, MariaDB), is a
+	// unit that a following JOIN applies to as a whole, so it is kept as a
+	// join group rather than flattened into the enclosing chain.
 	if p.isType(models.TokenTypeComma) {
-		return ast.TableReference{}, nil, goerrors.UnsupportedFeatureError(
-			"comma-separated table list inside a parenthesized join",
-			p.currentLocation(),
-			"",
-		)
+		if !p.IsMySQL() && !p.IsMariaDB() {
+			return ast.TableReference{}, nil, goerrors.UnsupportedFeatureError(
+				"comma-separated table list inside a parenthesized join",
+				p.currentLocation(),
+				"",
+			)
+		}
+		tables, groupJoins, err := p.parseTableListAndJoins(&first, joins, nil)
+		if err != nil {
+			return ast.TableReference{}, nil, err
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return ast.TableReference{}, nil, p.expectedError(") or JOIN")
+		}
+		p.advance() // Consume )
+		if p.isType(models.TokenTypeAs) || p.isIdentifier() && !p.isJoinKeyword() {
+			return ast.TableReference{}, nil, goerrors.UnsupportedFeatureError(
+				"alias after a parenthesized join group",
+				p.currentLocation(),
+				"",
+			)
+		}
+		return ast.TableReference{Modifiers: &ast.TableModifiers{
+			Group: &ast.JoinGroup{Tables: tables, Joins: groupJoins},
+		}}, nil, nil
 	}
 	joins, err = p.parseJoinClauses(first, joins)
 	if err != nil {
@@ -317,6 +341,10 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 		return ast.TableReference{}, nil, p.expectedError(") or JOIN")
 	}
 	p.advance() // Consume )
+	// The parentheses go back around the group's joins when formatted.
+	if n := len(joins); n > 0 && joins[n-1].CloseParens < 255 {
+		joins[n-1].CloseParens++
+	}
 
 	// The group is flattened into its left-most table, so a modifier written
 	// after ")" has nothing correct to attach to: FINAL would silently apply
@@ -582,8 +610,9 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 	}
 
 	// ClickHouse strictness after the kind: LEFT SEMI JOIN, LEFT ANY JOIN.
-	if explicitType {
+	if explicitType && jc.Strictness == "" {
 		p.parseJoinStrictness(jc)
+		jc.StrictnessAfter = jc.Strictness != ""
 	}
 
 	// SQL Server join hints after an explicit kind: INNER HASH JOIN,
@@ -634,6 +663,11 @@ func (p *Parser) parseJoinCondition(joinType string, isNatural, isApply bool) (a
 	if p.isType(models.TokenTypeUsing) {
 		p.advance() // Consume USING
 		if !p.isType(models.TokenTypeLParen) {
+			// ClickHouse accepts the column list without parentheses:
+			// JOIN b USING id, name. It is the one engine that does.
+			if p.dialect == string(keywords.DialectClickHouse) {
+				return p.parseBareUsingColumns()
+			}
 			return nil, nil, p.expectedError("( after USING")
 		}
 		p.advance()
@@ -660,6 +694,23 @@ func (p *Parser) parseJoinCondition(joinType string, isNatural, isApply bool) (a
 	}
 
 	return nil, nil, p.expectedError("ON or USING")
+}
+
+// parseBareUsingColumns parses the ClickHouse column list of a JOIN ... USING
+// written without parentheses: USING id, name.
+func (p *Parser) parseBareUsingColumns() (ast.Expression, []ast.Expression, error) {
+	var usingColumns []ast.Expression
+	for {
+		if !p.isIdentifier() {
+			return nil, nil, p.expectedError("column name in USING")
+		}
+		usingColumns = append(usingColumns, p.currentColumnIdent())
+		p.advance()
+		if !p.isType(models.TokenTypeComma) {
+			return nil, usingColumns, nil
+		}
+		p.advance()
+	}
 }
 
 // parseSampleClause parses the ClickHouse SAMPLE clause that specifies data sampling.
@@ -824,13 +875,22 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 	}
 	p.advance() // Consume BY
 
-	// Snowflake / ClickHouse / BigQuery GROUP BY ALL: group by every
-	// non-aggregate select item.
+	// Snowflake / ClickHouse / BigQuery / Oracle 23ai GROUP BY ALL: group by
+	// every non-aggregate select item.
 	if p.isType(models.TokenTypeAll) && p.supportsGroupByAll() {
 		p.advance() // Consume ALL
 		stmt.EnsureExtras().GroupByModifiers.All = true
-		p.parseGroupByWithModifiers(stmt)
+		// Oracle has no WITH ROLLUP / CUBE / TOTALS after GROUP BY ALL.
+		if !p.IsOracle() {
+			p.parseGroupByWithModifiers(stmt)
+		}
 		return nil, nil
+	}
+
+	// GROUP BY DISTINCT removes duplicate grouping sets (SQL:2016).
+	if p.isType(models.TokenTypeDistinct) && p.dialectAllows(dialect.PostgreSQL) {
+		p.advance() // Consume DISTINCT
+		stmt.EnsureExtras().GroupByModifiers.Distinct = true
 	}
 
 	base := p.exprMark()
@@ -841,6 +901,11 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 		)
 
 		switch {
+		case p.isType(models.TokenTypeLParen) && p.peekToken().Token.Type == models.TokenTypeRParen && p.supportsEmptyGroupBy():
+			// GROUP BY (): the empty grouping set (one group of all rows).
+			p.advance() // Consume (
+			p.advance() // Consume )
+			expr = &ast.TupleExpression{}
 		case p.isType(models.TokenTypeRollup):
 			expr, err = p.parseRollup()
 		case p.isType(models.TokenTypeCube):
@@ -869,11 +934,21 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 	return p.exprPop(base), nil
 }
 
+// supportsEmptyGroupBy reports whether GROUP BY () (the empty grouping set
+// written on its own) is accepted.
+func (p *Parser) supportsEmptyGroupBy() bool {
+	// Checked against the engines: PostgreSQL, SQL Server, Oracle and
+	// ClickHouse accept GROUP BY (); MySQL, MariaDB and SQLite reject it.
+	// Snowflake, BigQuery and Redshift were not confirmed to accept it, so
+	// they keep rejecting it, as main did in every dialect.
+	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.SQLServer, dialect.Oracle, dialect.ClickHouse)
+}
+
 // supportsGroupByAll reports whether GROUP BY ALL is accepted.
 func (p *Parser) supportsGroupByAll() bool {
 	switch p.dialect {
 	case string(keywords.DialectSnowflake), string(keywords.DialectClickHouse),
-		string(keywords.DialectBigQuery):
+		string(keywords.DialectBigQuery), string(keywords.DialectOracle):
 		return true
 	}
 	return false
@@ -881,7 +956,7 @@ func (p *Parser) supportsGroupByAll() bool {
 
 // parseGroupByWithModifiers parses the trailing GROUP BY modifiers
 // WITH ROLLUP, WITH CUBE and (ClickHouse) WITH TOTALS. They are kept as
-// written: MySQL and MariaDB reject the equivalent ROLLUP(...) form.
+// written: MariaDB rejects the equivalent ROLLUP(...) form.
 func (p *Parser) parseGroupByWithModifiers(stmt *ast.SelectStatement) {
 	for p.isType(models.TokenTypeWith) {
 		next := p.peekToken().Token.Value
@@ -974,6 +1049,27 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 			return nil, err
 		}
 		entry.NullsFirst = nullsFirst
+
+		// ClickHouse sort collation after the modifiers:
+		//   ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST] COLLATE 'locale'
+		if p.isType(models.TokenTypeCollate) && p.dialect == string(keywords.DialectClickHouse) {
+			p.advance() // COLLATE
+			if !p.isStringLiteral() {
+				p.orderDrop(base)
+				return nil, p.expectedError("collation name string after COLLATE")
+			}
+			collation, err := p.parsePrimaryExpression()
+			if err != nil {
+				p.orderDrop(base)
+				return nil, err
+			}
+			lit, ok := collation.(*ast.LiteralValue)
+			if !ok {
+				p.orderDrop(base)
+				return nil, p.expectedError("collation name string after COLLATE")
+			}
+			entry.Collate = lit
+		}
 
 		// ClickHouse WITH FILL per-entry tail:
 		//   ORDER BY expr [ASC|DESC] WITH FILL [FROM x] [TO y] [STEP z]
@@ -1163,8 +1259,19 @@ func (p *Parser) parseForClause() (*ast.ForClause, error) {
 			if !p.isIdentifier() {
 				return nil, p.expectedError("table name after OF")
 			}
-			forClause.Tables = append(forClause.Tables, p.currentToken.Token.Value)
+			name := p.currentToken.Token.Value
 			p.advance()
+			// Qualified target: schema.table or Oracle table.column
+			// (PostgreSQL, MySQL and Oracle parse it).
+			for p.isType(models.TokenTypePeriod) && p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.Oracle) {
+				p.advance() // Consume .
+				if !p.isIdentifier() {
+					return nil, p.expectedError("name after . in OF list")
+				}
+				name += "." + p.currentToken.Token.Value
+				p.advance()
+			}
+			forClause.Tables = append(forClause.Tables, name)
 
 			// Check for comma to continue, otherwise break
 			if p.isType(models.TokenTypeComma) {
@@ -1252,16 +1359,18 @@ func (p *Parser) parseArrayJoinClause() (*ast.ArrayJoinClause, error) {
 }
 
 // isOrderByAll reports whether the current token is the ALL of ClickHouse's
-// ORDER BY ALL (sort by all selected columns), as opposed to the start of an
+// and Snowflake's ORDER BY ALL (sort by all selected columns), as opposed to the start of an
 // expression: it is followed by ASC, DESC, NULLS, a comma or the end of the
 // clause.
 func (p *Parser) isOrderByAll() bool {
-	if !p.isType(models.TokenTypeAll) || p.dialect != string(keywords.DialectClickHouse) {
+	if !p.isType(models.TokenTypeAll) ||
+		(p.dialect != string(keywords.DialectClickHouse) && p.dialect != string(keywords.DialectSnowflake)) {
 		return false
 	}
 	switch p.peekToken().Token.Type {
 	case models.TokenTypeAsc, models.TokenTypeDesc, models.TokenTypeComma, models.TokenTypeSemicolon,
-		models.TokenTypeEOF, models.TokenTypeRParen, models.TokenTypeLimit, models.TokenTypeOffset:
+		models.TokenTypeEOF, models.TokenTypeRParen, models.TokenTypeLimit, models.TokenTypeOffset,
+		models.TokenTypeUnion, models.TokenTypeExcept, models.TokenTypeIntersect:
 		return true
 	}
 	return equalsUpper(p.peekToken().Token.Value, "NULLS")

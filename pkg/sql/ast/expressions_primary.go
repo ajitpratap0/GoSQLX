@@ -55,7 +55,11 @@ type KeywordArgument struct {
 	// TypeName is a data type or character set name written after the
 	// keyword (AS INT, USING utf8mb4) instead of an expression.
 	TypeName string
-	Pos      models.Location
+	// Comma is set when the argument is a comma-separated argument of its own
+	// that starts with the keyword (JSON_TRANSFORM(doc, SET '$.a' = 1,
+	// REMOVE '$.b')) rather than a clause of the previous argument.
+	Comma bool
+	Pos   models.Location
 }
 
 func (k *KeywordArgument) expressionNode()     {}
@@ -70,9 +74,35 @@ func (k KeywordArgument) Children() []Node {
 // keywordArgumentKeywords lists the keywords a KeywordArgument may carry.
 var keywordArgumentKeywords = []string{
 	"FROM", "FOR", "IN", "PLACING", "USING", "AS",
+	"AS REF",
 	"BOTH", "LEADING", "TRAILING",
 	"ON OVERFLOW ERROR", "ON OVERFLOW TRUNCATE", "WITH COUNT", "WITHOUT COUNT",
 	"BULK",
+	// Clauses of a conversion or construction function.
+	"SIMILAR", "ESCAPE",
+	// JSON function clauses (JSON_VALUE, JSON_QUERY, JSON_ARRAYAGG,
+	// JSON_SERIALIZE, JSON_TRANSFORM).
+	"RETURNING", "PRETTY", "ASCII", "TRUNCATE", "STRICT", "FORMAT JSON",
+	"WITH UNIQUE KEYS", "WITHOUT UNIQUE KEYS",
+	"ERROR", "NULL", "ABSENT", "EMPTY", "EMPTY ARRAY", "EMPTY OBJECT", "TRUE", "FALSE", "DEFAULT",
+	"ON EMPTY", "ON ERROR", "ON NULL",
+	"SET", "REMOVE", "INSERT", "REPLACE", "APPEND", "PREPEND", "RENAME", "KEEP", "INTERSECT", "UNION", "WITH",
+	"WITH WRAPPER", "WITHOUT WRAPPER",
+	"WITH ARRAY WRAPPER", "WITHOUT ARRAY WRAPPER",
+	"WITH CONDITIONAL WRAPPER", "WITHOUT CONDITIONAL WRAPPER",
+	"WITH UNCONDITIONAL WRAPPER", "WITHOUT UNCONDITIONAL WRAPPER",
+	"WITH CONDITIONAL ARRAY WRAPPER", "WITHOUT CONDITIONAL ARRAY WRAPPER",
+	"WITH UNCONDITIONAL ARRAY WRAPPER", "WITHOUT UNCONDITIONAL ARRAY WRAPPER",
+	"IGNORE ON MISSING", "ERROR ON MISSING", "CREATE ON MISSING",
+	"IGNORE ON EXISTING", "ERROR ON EXISTING", "REPLACE ON EXISTING",
+	"IGNORE ON NULL", "ERROR ON NULL", "NULL ON NULL", "REMOVE ON NULL",
+	// SQL/XML XMLELEMENT element name: NAME name, Oracle EVALNAME expr and
+	// the [NO]ENTITYESCAPING prefix.
+	"NAME", "EVALNAME", "ENTITYESCAPING NAME", "NOENTITYESCAPING NAME",
+	"ENTITYESCAPING EVALNAME", "NOENTITYESCAPING EVALNAME",
+	"ENTITYESCAPING", "NOENTITYESCAPING",
+	// BigQuery relation arguments: ML.PREDICT(MODEL m, TABLE t).
+	"MODEL", "TABLE",
 }
 
 // KeywordArgumentText returns s when it is a keyword the parser produces for
@@ -119,7 +149,7 @@ func (k *KeywordArgument) writeSQL(buf *bytes.Buffer) {
 func writeFunctionArgs(buf *bytes.Buffer, args []Expression) {
 	for i, e := range args {
 		if i > 0 {
-			if _, ok := e.(*KeywordArgument); ok {
+			if k, ok := e.(*KeywordArgument); ok && !k.Comma {
 				buf.WriteByte(' ')
 			} else {
 				buf.WriteString(", ")
@@ -177,6 +207,10 @@ type TypedLiteral struct {
 	// Value is the unquoted string value.
 	Value string
 	Pos   models.Location
+	// RawBackslash is set when the literal came from a dialect in which a
+	// backslash is an ordinary character (see LiteralExtras.RawBackslash);
+	// the value is then written without backslash escapes.
+	RawBackslash bool
 }
 
 func (t *TypedLiteral) expressionNode()     {}
@@ -200,6 +234,12 @@ func (t *TypedLiteral) writeSQL(buf *bytes.Buffer) {
 	}
 	writeDataType(buf, t.TypeName)
 	buf.WriteByte(' ')
+	if t.RawBackslash {
+		buf.WriteByte('\'')
+		writeRawStringLiteral(buf, t.Value)
+		buf.WriteByte('\'')
+		return
+	}
 	writeStringLiteral(buf, t.Value)
 }
 
@@ -302,10 +342,13 @@ func (m *MatchAgainstExpression) writeSQL(buf *bytes.Buffer) {
 }
 
 // NextValueForExpression is the sequence expression NEXT VALUE FOR seq
-// (SQL Server, MariaDB, SQL standard).
+// (SQL Server, MariaDB, SQL standard) or MariaDB's PREVIOUS VALUE FOR seq.
 type NextValueForExpression struct {
 	// Sequence is the possibly qualified sequence name (dbo.seq).
 	Sequence string
+	// Previous is set for MariaDB's PREVIOUS VALUE FOR seq, which returns the
+	// value most recently generated in the session.
+	Previous bool
 	Pos      models.Location
 }
 
@@ -328,7 +371,11 @@ func (n *NextValueForExpression) writeSQL(buf *bytes.Buffer) {
 	if n == nil {
 		return
 	}
-	buf.WriteString("NEXT VALUE FOR ")
+	if n.Previous {
+		buf.WriteString("PREVIOUS VALUE FOR ")
+	} else {
+		buf.WriteString("NEXT VALUE FOR ")
+	}
 	writeQualifiedName(buf, n.Sequence)
 }
 
@@ -477,11 +524,24 @@ func writeIntervalUnit(buf *bytes.Buffer, unit string) {
 // appendClauseChildren appends the SEPARATOR expression and the KEEP ORDER BY
 // items of f to children.
 func (f *FunctionCall) appendClauseChildren(children []Node) []Node {
-	if f.DialectExtras().Separator != nil {
-		children = append(children, f.DialectExtras().Separator)
+	if f.extrasRO().Separator != nil {
+		children = append(children, f.extrasRO().Separator)
 	}
-	if f.DialectExtras().Keep != nil {
-		children = append(children, f.DialectExtras().Keep)
+	if f.extrasRO().Keep != nil {
+		children = append(children, f.extrasRO().Keep)
+	}
+	if f.Extras != nil {
+		for _, t := range f.Extras.Tail {
+			if t != nil {
+				children = append(children, t)
+			}
+		}
+		if f.Extras.Having != nil {
+			children = append(children, f.Extras.Having)
+		}
+		if f.Extras.Limit != nil {
+			children = append(children, f.Extras.Limit)
+		}
 	}
 	return children
 }

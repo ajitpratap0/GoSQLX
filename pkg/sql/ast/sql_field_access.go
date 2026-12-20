@@ -32,6 +32,28 @@ func (f *FieldAccessExpression) writeSQL(buf *bytes.Buffer) {
 	if f == nil {
 		return
 	}
+	if f.Bare && bareAccessBase(f.Expr) {
+		writeExpr(buf, f.Expr)
+	} else {
+		f.writeBase(buf)
+	}
+	f.writeMember(buf)
+}
+
+// bareAccessBase reports whether e may be written without parentheses before
+// the '.' of a call-result member access: a call, a cast call or a static
+// member call.
+func bareAccessBase(e Expression) bool {
+	switch x := e.(type) {
+	case *FunctionCall, *CastExpression, *StaticMemberExpression, *FieldAccessExpression:
+		return true
+	case *LiteralValue:
+		return x != nil && x.Type == "placeholder"
+	}
+	return false
+}
+
+func (f *FieldAccessExpression) writeBase(buf *bytes.Buffer) {
 	switch f.Expr.(type) {
 	case *ParenthesizedExpression, *SubqueryExpression, *TupleExpression,
 		*FieldAccessExpression, *ArraySubscriptExpression, *ArraySliceExpression:
@@ -43,13 +65,16 @@ func (f *FieldAccessExpression) writeSQL(buf *bytes.Buffer) {
 		writeExpr(buf, f.Expr)
 		buf.WriteByte(')')
 	}
+}
+
+func (f *FieldAccessExpression) writeMember(buf *bytes.Buffer) {
 	buf.WriteByte('.')
 	// Any keyword, reserved or not, is a valid field label after the dot
 	// ((a).order), so an unquoted field is quoted only when its characters
 	// could not form a bare word; quoting a reserved word here would turn
 	// Quoted false into true on a re-parse.
 	if f.Quoted || (f.Field != "*" && !isBareNameChars(f.Field, false) && !isTupleElementNumber(f.Field)) {
-		writeQuotedIdentifier(buf, f.Field)
+		writeDelimitedIdentifier(buf, f.Field, f.QuoteStyle)
 	} else {
 		buf.WriteString(f.Field)
 	}

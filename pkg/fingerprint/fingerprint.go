@@ -22,10 +22,12 @@ func Fingerprint(sql string) (string, error) {
 }
 
 // NormalizeWithOptions normalizes sql using the selected algorithm and dialect.
-// ModeLegacy with an empty dialect reproduces the v1.17 output byte for byte.
+// ModeLegacy with an empty dialect reproduces the v1.17 output byte for byte;
+// ModeFolded also folds bind parameters and signed numbers (see ModeFolded).
 // Explicit dialects have no corresponding v1.17 compatibility guarantee.
 func NormalizeWithOptions(sql string, opts Options) (string, error) {
-	if err := opts.validate(); err != nil {
+	opts, err := opts.normalize()
+	if err != nil {
 		return "", err
 	}
 	if opts.Mode == ModeLegacy {
@@ -35,14 +37,16 @@ func NormalizeWithOptions(sql string, opts Options) (string, error) {
 }
 
 // FingerprintWithOptions fingerprints sql using the selected algorithm and
-// dialect. ModeTokens produces a version-2 fingerprint with VersionPrefix;
-// ModeLegacy produces an unprefixed 64-character lowercase SHA-256 digest.
+// dialect. ModeTokens produces a version-2 fingerprint with VersionPrefix,
+// ModeFolded a version-3 fingerprint with VersionFoldedPrefix, and
+// ModeLegacy an unprefixed 64-character lowercase SHA-256 digest.
 // Only ModeLegacy with an empty dialect reproduces v1.17 values byte for byte.
 func FingerprintWithOptions(sql string, opts Options) (string, error) {
-	if err := opts.validate(); err != nil {
+	opts, err := opts.normalize()
+	if err != nil {
 		return "", err
 	}
-	if opts.Mode == ModeTokens {
+	if opts.Mode != ModeLegacy {
 		return normalizeTokens(sql, opts, true)
 	}
 	normalized, err := normalizeLegacy(sql, opts.Dialect)

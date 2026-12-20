@@ -81,7 +81,7 @@ type FileResult struct {
 
 ### `(r FileResult) SyntaxError() error`
 Returns `TokenizeError` when present, otherwise `ParseError`; returns nil when
-the input tokenized and parsed. Empty, whitespace-only and comment-only input
+the input tokenized and parsed. Empty, whitespace-only, comment-only and lone-`;` input
 is not a syntax error.
 
 `Error` reports a failed lint operation and may accompany partial violations.
@@ -96,6 +96,26 @@ if result.Error != nil {
 }
 if err := result.SyntaxError(); err != nil {
     log.Fatal(err)
+}
+```
+
+### `(r FileResult) Fails(failOnWarn bool) bool`
+The pass/fail rule of `gosqlx lint`, shared by the MCP `lint_sql` tool, the
+WASM playground and the C and Python bindings (their `passed` field is
+`!Fails(false)` over the rules each one runs: L001-L010 for the CLI, MCP, C
+and Python; L001-L030 for the playground and `gosqlx.Lint`, where an
+error-severity rule such as L011 can fail SQL that `gosqlx lint` passes). It is true when `Error` or `SyntaxError()` is set, when a
+violation has `SeverityError`, or, with `failOnWarn`, when one has
+`SeverityWarning`. `SeverityInfo` never fails.
+
+### `CountSeverities(violations []Violation) SeverityCounts`
+Counts violations by severity (`Errors`, `Warnings`, `Infos`).
+`SeverityCounts.Fails(failOnWarn)` applies the same rule to counts alone.
+
+```go
+result := l.LintString(sql, "query.sql")
+if result.Fails(false) {
+    os.Exit(1) // what `gosqlx lint` does
 }
 ```
 

@@ -70,6 +70,12 @@ func (p *Parser) columnTypeOmitted() bool {
 			(p.isUnquotedWord("CODEC") && p.peekToken().Token.Type == models.TokenTypeLParen)
 	case dialect.SQLServer:
 		return p.isType(models.TokenTypeAs)
+	case dialect.Oracle, dialect.Generic:
+		// Oracle virtual column without a data type: name AS (expr) or
+		// name GENERATED ALWAYS AS (expr).
+		return p.isType(models.TokenTypeAs) && p.peekToken().Token.Type == models.TokenTypeLParen ||
+			p.isUnquotedWord("GENERATED") && p.peekValueIs(1, "ALWAYS") &&
+				p.peekTypeAt(2) == models.TokenTypeAs && p.peekTypeAt(3) == models.TokenTypeLParen
 	}
 	return false
 }
@@ -168,6 +174,7 @@ func (p *Parser) typeWordFollows(prev, first string) bool {
 // '{replica}') are collected by a depth-tracking token collector that
 // round-trips the type string.
 func (p *Parser) parseColumnType() (string, error) {
+	p.freeFormType = false
 	// Use parseColumnName to accept keyword-based type names such as
 	// INTEGER, TEXT, REAL.
 	typeName := typeNameTokenSQL(p.currentToken.Token)
@@ -188,11 +195,25 @@ func (p *Parser) parseColumnType() (string, error) {
 		p.advance()
 	}
 	first := strings.ToUpper(typ)
+	if (first == "ARRAY" || first == "STRUCT") && p.isType(models.TokenTypeLt) && p.IsBigQuery() {
+		// BigQuery ARRAY<T> and STRUCT<name T, ...> columns.
+		args, err := p.parseBigQueryTypeArgs(first == "ARRAY")
+		if err != nil {
+			return "", err
+		}
+		return typ + args, nil
+	}
 	prev := first
 	argsLast := false
 	for {
 		switch {
 		case p.isType(models.TokenTypeLParen) && !argsLast:
+			if p.freeFormType && !p.sqliteSizeArgsFollow() {
+				// SQLite's free-form type takes only (n) or (n, m); anything
+				// else in parentheses is not part of a type, so the column
+				// definition ends here and the caller rejects the rest.
+				return typ, nil
+			}
 			args, err := p.parseTypeArgsString()
 			if err != nil {
 				return "", err
@@ -227,9 +248,59 @@ func (p *Parser) parseColumnType() (string, error) {
 			argsLast = false
 			p.advance()
 			continue
+		case !argsLast && p.sqliteTypeWord():
+			p.freeFormType = true
+			typ += " " + p.currentToken.Token.Value
+			prev = strings.ToUpper(p.currentToken.Token.Value)
+			argsLast = false
+			p.advance()
+			continue
 		}
 		return typ, nil
 	}
+}
+
+// sqliteTypeWord reports whether the current token is one more word of a
+// SQLite type name. SQLite's type-affinity grammar accepts any sequence of
+// identifiers as the type ("name" in a column definition), optionally
+// followed by (n[, m]); this also covers names such as UNSIGNED BIG INT,
+// VARYING CHARACTER and NATIVE CHARACTER that no fixed list can complete.
+// Words that start a column
+// constraint (GENERATED, DEFERRABLE, INITIALLY, ...) are never type words.
+func (p *Parser) sqliteTypeWord() bool {
+	if p.dialectTyped != dialect.SQLite || !p.isType(models.TokenTypeIdentifier) || p.isQuotedIdentifierToken() {
+		return false
+	}
+	switch strings.ToUpper(p.currentToken.Token.Value) {
+	case "GENERATED", "DEFERRABLE", "INITIALLY", "AUTOINCREMENT", "VISIBLE", "INVISIBLE",
+		"SRID", "COMMENT", "CHARSET", "CODEC", "TTL", "MATERIALIZED", "ALIAS", "EPHEMERAL",
+		"IDENTITY", "WITHOUT", "ENFORCED", "NOENFORCED", "STORED", "VIRTUAL":
+		return false
+	}
+	return true
+}
+
+// sqliteSizeArgsFollow reports whether the tokens from the current "(" are
+// SQLite's type size arguments: "(" signed-number [, signed-number] ")".
+func (p *Parser) sqliteSizeArgsFollow() bool {
+	i := 1
+	for n := 0; n < 2; n++ {
+		if t := p.peekTypeAt(i); t == models.TokenTypePlus || t == models.TokenTypeMinus {
+			i++
+		}
+		if p.peekTypeAt(i) != models.TokenTypeNumber {
+			return false
+		}
+		i++
+		if p.peekTypeAt(i) == models.TokenTypeRParen {
+			return true
+		}
+		if p.peekTypeAt(i) != models.TokenTypeComma {
+			return false
+		}
+		i++
+	}
+	return false
 }
 
 // parseArraySuffix consumes one "[]" or "[n]" and returns it. ok is false,
@@ -305,6 +376,50 @@ func (p *Parser) parseIdentityOptions() (string, error) {
 	}
 }
 
+// parseEncryptOptions parses the options after an Oracle ENCRYPT column
+// attribute and returns them as text ("" when there are none):
+// USING 'algorithm', IDENTIFIED BY password, an 'integrity algorithm'
+// string and SALT / NO SALT, in the order Oracle requires.
+func (p *Parser) parseEncryptOptions() (string, error) {
+	var parts []string
+	if p.isUnquotedWord("USING") {
+		p.advance() // Consume USING
+		if !p.isStringLiteral() {
+			return "", p.expectedError("encryption algorithm string after USING")
+		}
+		parts = append(parts, "USING "+sqlQuote(p.currentToken.Token.Value))
+		p.advance()
+	}
+	if p.isUnquotedWord("IDENTIFIED") && p.peekValueIs(1, "BY") {
+		p.advance() // Consume IDENTIFIED
+		p.advance() // Consume BY
+		if !p.isWordToken() || p.isQuotedIdentifierToken() {
+			return "", p.expectedError("password after IDENTIFIED BY")
+		}
+		parts = append(parts, "IDENTIFIED BY "+p.currentToken.Token.Value)
+		p.advance()
+	}
+	if p.isStringLiteral() {
+		parts = append(parts, sqlQuote(p.currentToken.Token.Value))
+		p.advance()
+	}
+	switch {
+	case p.isUnquotedWord("SALT"):
+		parts = append(parts, "SALT")
+		p.advance()
+	case p.isUnquotedWord("NO") && p.peekValueIs(1, "SALT"):
+		parts = append(parts, "NO SALT")
+		p.advance() // Consume NO
+		p.advance() // Consume SALT
+	}
+	return strings.Join(parts, " "), nil
+}
+
+// sqlQuote writes v as a single-quoted string literal, doubling quotes.
+func sqlQuote(v string) string {
+	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
+}
+
 // parseNameText parses a possibly qualified name and returns it as source
 // text: quoted parts keep their quotes so the name is written back with the
 // same meaning (COLLATE "C", CHARACTER SET utf8mb4, COLLATE pg_catalog."default").
@@ -368,6 +483,7 @@ func (p *Parser) parseGeneratedExpression(c *ast.ColumnConstraint, needParens bo
 			return err
 		}
 		c.Expr = expr
+		c.ExprBare = true
 	}
 	for _, kw := range [...]string{"STORED", "VIRTUAL", "PERSISTENT", "PERSISTED"} {
 		if p.isUnquotedWord(kw) {
@@ -434,6 +550,11 @@ func (p *Parser) parseGeneratedConstraint(c *ast.ColumnConstraint) error {
 		}
 		p.advance() // Consume START or END
 		c.Type = "GENERATED ALWAYS AS ROW " + rowRole
+		if p.isUnquotedWord("HIDDEN") && p.dialectAllows(dialect.SQLServer) {
+			// SQL Server temporal period columns: ... ROW START HIDDEN.
+			c.Keyword = "HIDDEN"
+			p.advance()
+		}
 		return nil
 	case p.isType(models.TokenTypeLParen) && (always || byDefault):
 		c.Type = "GENERATED ALWAYS AS"
@@ -445,20 +566,20 @@ func (p *Parser) parseGeneratedConstraint(c *ast.ColumnConstraint) error {
 // parseColumnConstraintExt parses the constraints beyond the SQL-standard
 // ones: COLLATE, ON UPDATE, generated and identity columns, COMMENT,
 // CHARACTER SET, INVISIBLE, SRID, DEFERRABLE / INITIALLY, and the ClickHouse
-// MATERIALIZED / ALIAS / EPHEMERAL / CODEC / TTL clauses. c is the empty
-// constraint to fill. Returns (nil, false, nil) when the current token starts
-// none of them.
-func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (*ast.ColumnConstraint, bool, error) {
+// MATERIALIZED / ALIAS / EPHEMERAL / CODEC / TTL clauses into c, the empty
+// constraint to fill. It reports false, with no error, when the current token
+// starts none of them.
+func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error) {
 	t := p.currentToken.Token
 	switch {
 	case t.Type == models.TokenTypeCollate:
 		p.advance() // Consume COLLATE
 		name, err := p.parseNameText("collation name after COLLATE")
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		c.Type, c.Value = "COLLATE", name
-		return c, true, nil
+		return true, nil
 
 	case t.Type == models.TokenTypeOn && p.peekValueIs(1, "UPDATE") &&
 		p.dialectAllows(dialect.MySQL, dialect.MariaDB):
@@ -466,10 +587,10 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (*ast.ColumnC
 		p.advance() // Consume UPDATE
 		expr, err := p.parseExpression()
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		c.Type, c.Expr = "ON UPDATE", expr
-		return c, true, nil
+		return true, nil
 
 	case (t.Type == models.TokenTypeWith || p.isUnquotedWord("WITHOUT")) &&
 		p.peekValueIs(1, "SYSTEM") && p.peekValueIs(2, "VERSIONING") && p.dialectAllows(dialect.MariaDB):
@@ -478,7 +599,7 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (*ast.ColumnC
 		p.advance() // Consume WITH / WITHOUT
 		p.advance() // Consume SYSTEM
 		p.advance() // Consume VERSIONING
-		return c, true, nil
+		return true, nil
 
 	case t.Type == models.TokenTypeAs:
 		// MySQL, MariaDB, SQLite, Oracle: AS (expr) [STORED | VIRTUAL];
@@ -486,29 +607,30 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (*ast.ColumnC
 		p.advance() // Consume AS
 		c.Type = "AS"
 		if err := p.parseGeneratedExpression(c, p.dialectTyped != dialect.SQLServer); err != nil {
-			return nil, false, err
+			return false, err
 		}
-		return c, true, nil
+		return true, nil
 	}
 
 	if !p.isWordToken() || p.isQuotedIdentifierToken() {
-		return nil, false, nil
+		return false, nil
 	}
 	switch {
 	case p.isUnquotedWord("GENERATED"):
 		if err := p.parseGeneratedConstraint(c); err != nil {
-			return nil, false, err
+			return false, err
 		}
-		return c, true, nil
+		return true, nil
 
 	case p.isUnquotedWord("COMMENT") && p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.ClickHouse, dialect.Snowflake):
 		p.advance() // Consume COMMENT
 		if !p.isStringLiteral() {
-			return nil, false, p.expectedError("string after COMMENT")
+			return false, p.expectedError("string after COMMENT")
 		}
-		c.Type, c.Expr = "COMMENT", p.newStringLiteral(p.currentToken.Token.Value)
+		text := p.currentToken.Token.Value
 		p.advance()
-		return c, true, nil
+		c.Type, c.Expr = "COMMENT", p.newStringLiteral(text)
+		return true, nil
 
 	case (p.isUnquotedWord("CHARACTER") && p.peekValueIs(1, "SET") || p.isUnquotedWord("CHARSET")) &&
 		p.dialectAllows(dialect.MySQL, dialect.MariaDB):
@@ -523,67 +645,128 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (*ast.ColumnC
 		}
 		name, err := p.parseNameText("character set name")
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		c.Type, c.Value = "CHARACTER SET", name
-		return c, true, nil
+		return true, nil
 
 	case (p.isUnquotedWord("INVISIBLE") || p.isUnquotedWord("VISIBLE")) &&
-		p.dialectAllows(dialect.MySQL, dialect.MariaDB):
+		p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.Generic):
 		c.Type = strings.ToUpper(t.Value)
 		p.advance()
-		return c, true, nil
+		return true, nil
+
+	case p.isUnquotedWord("SPARSE") && p.dialectAllows(dialect.SQLServer):
+		// SQL Server: SPARSE column attribute.
+		c.Type = "SPARSE"
+		p.advance()
+		return true, nil
+
+	case p.isUnquotedWord("COMPRESSED") && p.dialectAllows(dialect.MariaDB):
+		// MariaDB: COMPRESSED[=algorithm] column attribute.
+		c.Type = "COMPRESSED"
+		p.advance()
+		if p.isType(models.TokenTypeEq) {
+			p.advance()
+			if !p.isWordToken() || p.isQuotedIdentifierToken() {
+				return false, p.expectedError("compression method after COMPRESSED=")
+			}
+			c.Value = p.currentToken.Token.Value
+			p.advance()
+		}
+		return true, nil
 
 	case p.isUnquotedWord("SRID") && p.peekTypeAt(1) == models.TokenTypeNumber &&
 		p.dialectAllows(dialect.MySQL, dialect.MariaDB):
 		p.advance() // Consume SRID
 		c.Type, c.Value = "SRID", p.currentToken.Token.Value
 		p.advance()
-		return c, true, nil
+		return true, nil
 
-	case p.isUnquotedWord("IDENTITY") && p.dialectAllows(dialect.SQLServer, dialect.Snowflake):
+	case p.isUnquotedWord("OPTIONS") && p.peekTypeAt(1) == models.TokenTypeLParen && p.IsBigQuery():
+		// BigQuery: OPTIONS (name = value, ...) on a column.
+		p.advance() // Consume OPTIONS
+		args, err := p.parseNamedOptionArgs()
+		if err != nil {
+			return false, err
+		}
+		c.Type, c.Expr = "OPTIONS", &ast.TupleExpression{Expressions: args}
+		return true, nil
+
+	case p.isUnquotedWord("ENCRYPT") && p.dialectAllows(dialect.Oracle, dialect.Generic):
+		// Oracle Transparent Data Encryption: ENCRYPT [USING 'alg']
+		// [IDENTIFIED BY password] ['integrity alg'] [[NO] SALT].
+		p.advance() // Consume ENCRYPT
+		args, err := p.parseEncryptOptions()
+		if err != nil {
+			return false, err
+		}
+		c.Type, c.Args = "ENCRYPT", args
+		return true, nil
+
+	case p.isUnquotedWord("ENCODE") && p.dialectAllows(dialect.Redshift, dialect.Generic):
+		// Redshift: ENCODE compression_encoding.
+		p.advance() // Consume ENCODE
+		if !p.isWordToken() || p.isQuotedIdentifierToken() {
+			return false, p.expectedError("compression encoding after ENCODE")
+		}
+		c.Type, c.Value = "ENCODE", strings.ToUpper(p.currentToken.Token.Value)
+		p.advance()
+		return true, nil
+
+	case (p.isUnquotedWord("DISTKEY") || p.isUnquotedWord("SORTKEY")) && p.dialectAllows(dialect.Redshift, dialect.Generic):
+		// Redshift: the column is the table's distribution or sort key.
+		c.Type = strings.ToUpper(t.Value)
+		p.advance()
+		return true, nil
+
+	case p.isUnquotedWord("IDENTITY") && p.dialectAllows(dialect.SQLServer, dialect.Snowflake, dialect.Redshift, dialect.Generic):
 		p.advance() // Consume IDENTITY
+		if p.dialectTyped == dialect.Redshift && !p.isType(models.TokenTypeLParen) {
+			// Redshift writes IDENTITY(seed, step); the arguments are required.
+			return false, p.expectedError("(seed, step) after IDENTITY")
+		}
 		args, err := p.parseIdentityOptions()
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		c.Type, c.Args = "IDENTITY", args
-		return c, true, nil
+		return true, nil
 
-	case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift):
+	case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic):
 		p.advance()
 		c.Type = "DEFERRABLE"
-		return c, true, nil
+		return true, nil
 
 	case p.isUnquotedWord("INITIALLY") && (p.peekValueIs(1, "DEFERRED") || p.peekValueIs(1, "IMMEDIATE")) &&
-		p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift):
+		p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic):
 		p.advance() // Consume INITIALLY
 		c.Type = "INITIALLY " + strings.ToUpper(p.currentToken.Token.Value)
 		p.advance()
-		return c, true, nil
+		return true, nil
 	}
 
 	if p.dialectTyped == dialect.ClickHouse {
 		return p.parseClickHouseColumnClause(c)
 	}
-	return nil, false, nil
+	return false, nil
 }
 
 // parseClickHouseColumnClause parses the ClickHouse column clauses that
 // follow the type: MATERIALIZED expr, ALIAS expr, EPHEMERAL [expr],
 // CODEC(...) and TTL expr. DEFAULT and COMMENT are shared with other dialects
 // and handled elsewhere.
-func (p *Parser) parseClickHouseColumnClause(c *ast.ColumnConstraint) (*ast.ColumnConstraint, bool, error) {
+func (p *Parser) parseClickHouseColumnClause(c *ast.ColumnConstraint) (bool, error) {
 	switch {
 	case p.isUnquotedWord("MATERIALIZED") || p.isUnquotedWord("ALIAS") || p.isUnquotedWord("TTL"):
 		c.Type = strings.ToUpper(p.currentToken.Token.Value)
 		p.advance()
 		expr, err := p.parseExpression()
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		c.Expr = expr
-		return c, true, nil
+		return true, nil
 	case p.isUnquotedWord("EPHEMERAL"):
 		c.Type = "EPHEMERAL"
 		p.advance()
@@ -591,28 +774,28 @@ func (p *Parser) parseClickHouseColumnClause(c *ast.ColumnConstraint) (*ast.Colu
 			!p.isUnquotedWord("CODEC") && !p.isUnquotedWord("COMMENT") && !p.isUnquotedWord("TTL") {
 			expr, err := p.parseExpression()
 			if err != nil {
-				return nil, false, err
+				return false, err
 			}
 			c.Expr = expr
 		}
-		return c, true, nil
+		return true, nil
 	case p.isUnquotedWord("CODEC") && p.peekToken().Token.Type == models.TokenTypeLParen:
 		p.advance() // Consume CODEC
 		args, err := p.parseTypeArgsString()
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		c.Type, c.Args = "CODEC", args
-		return c, true, nil
+		return true, nil
 	}
-	return nil, false, nil
+	return false, nil
 }
 
 // parseDeferrableClause parses the optional [NOT] DEFERRABLE and INITIALLY
 // {DEFERRED | IMMEDIATE} clauses that end a table constraint and returns them
 // normalised to upper case, or "".
 func (p *Parser) parseDeferrableClause() string {
-	if !p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift) {
+	if !p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic) {
 		return ""
 	}
 	var parts []string

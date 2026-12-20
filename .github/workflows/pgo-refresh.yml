@@ -1,0 +1,170 @@
+name: PGO Refresh
+
+# Regenerates the profile-guided optimisation (PGO) profile that `go build`
+# applies to the gosqlx CLI and the gosqlx-mcp server (cmd/gosqlx/default.pgo
+# and its identical copy cmd/gosqlx-mcp/default.pgo), and opens a PR with it.
+#
+# The profile is recorded here, on the Linux runner, and not on a laptop:
+# macOS charges SIGPROF samples to threads parked in kevent/madvise, so
+# darwin profiles misweight the runtime against GoSQLX code
+# (docs/ARCHITECTURE.md, "Profiling on macOS").
+#
+# Dispatch it at each minor release (release checklist) and after large
+# hot-path changes. A stale profile only loses speed, never correctness: PGO
+# changes inlining and devirtualisation, not behaviour.
+#
+# Two jobs keep the write token away from repository code: "profile" builds
+# and runs the benchmarks with a read-only token and uploads the profile;
+# "pr" runs no repository code, only validates the file and opens the PR.
+# PRs opened with GITHUB_TOKEN start no workflows, so close and reopen the PR
+# (or push to it) to run CI. The repository setting "Allow GitHub Actions to
+# create and approve pull requests" must be on.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pgo-refresh
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+  # The Go release of the perf measurements (perf-gate.yml, bench-compare.yml).
+  PERF_GO_VERSION: '1.27.5'
+
+jobs:
+  profile:
+    name: Profile the gated suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.PERF_GO_VERSION }}
+          check-latest: false
+          # No cache: a cache saved by a dispatch on an arbitrary branch would
+          # land in the default branch's scope (CodeQL actions/cache-poisoning).
+          cache: false
+
+      - name: Generate the profile
+        # The script works in a mktemp directory under /tmp: its path ends up
+        # in the profile's mappings, and the script rejects /home/ paths.
+        run: scripts/perf/pgo-refresh.sh
+
+      - name: Check the profile copies
+        run: go test -count=1 -run '^TestPGOProfile' ./cmd/gosqlx-mcp
+
+      - name: Build with the profile
+        run: |
+          set -euo pipefail
+          {
+            echo "## PGO profile"
+            echo
+            echo "Revision \`$(git rev-parse --short=12 HEAD)\`, $(go version), profile $(wc -c < cmd/gosqlx/default.pgo | tr -d ' ') bytes."
+            echo
+            echo "| binary | -pgo=off bytes | PGO bytes | growth |"
+            echo "|---|---:|---:|---:|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for b in gosqlx gosqlx-mcp; do
+            CGO_ENABLED=0 go build -trimpath -pgo=off -o "$RUNNER_TEMP/$b.off" "./cmd/$b"
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/$b" "./cmd/$b"
+            go version -m "$RUNNER_TEMP/$b" | grep -E '^[[:space:]]+build[[:space:]]+-pgo=' ||
+              { echo "::error::$b was built without the profile"; exit 1; }
+            off=$(wc -c < "$RUNNER_TEMP/$b.off" | tr -d ' ')
+            on=$(wc -c < "$RUNNER_TEMP/$b" | tr -d ' ')
+            awk -v b="$b" -v off="$off" -v on="$on" 'BEGIN { printf "| %s | %d | %d | %+.1f%% |\n", b, off, on, (on - off) * 100 / off }' >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Golden suites under PGO
+        # PGO changes only inlining and devirtualisation; the goldens prove
+        # that parse acceptance, errors, output and findings did not move.
+        run: |
+          go test -count=1 -pgo="$GITHUB_WORKSPACE/cmd/gosqlx/default.pgo" -run '^TestGolden' \
+            ./pkg/gosqlx ./pkg/sql/tokenizer ./pkg/sql/parser ./pkg/formatter ./pkg/fingerprint \
+            ./pkg/linter ./pkg/sql/security ./pkg/transpiler ./pkg/lsp ./pkg/highlight ./internal/goldens/...
+
+      - name: Upload the profile
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pgo-profile-${{ github.run_id }}
+          path: cmd/gosqlx/default.pgo
+          retention-days: 14
+          if-no-files-found: error
+
+  pr:
+    name: Open the PR
+    needs: profile
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the refresh branch
+      pull-requests: write # open the PR
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The push below needs the token; this job runs no repository code.
+          persist-credentials: true
+
+      - name: Download the profile
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pgo-profile-${{ github.run_id }}
+          path: ${{ runner.temp }}/pgo
+
+      - name: Validate the profile
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/pgo/default.pgo"
+          size=$(wc -c < "$f" | tr -d ' ')
+          [ "$size" -gt 0 ] && [ "$size" -le 2097152 ] || { echo "::error::profile is $size bytes"; exit 1; }
+          gzip -t "$f"
+          if gzip -dc "$f" | LC_ALL=C grep -a -q -F -e /Users/ -e /home/; then
+            echo "::error::profile contains absolute paths"; exit 1
+          fi
+
+      - name: Commit and open the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BRANCH: chore/pgo-refresh-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/pgo/default.pgo" cmd/gosqlx/default.pgo
+          cp "$RUNNER_TEMP/pgo/default.pgo" cmd/gosqlx-mcp/default.pgo
+          git add cmd/gosqlx/default.pgo cmd/gosqlx-mcp/default.pgo
+          if git diff --staged --quiet; then
+            echo "The profile is unchanged; no PR."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -m "perf(build): refresh the PGO profile" -m "Generated by $RUN_URL with scripts/perf/pgo-refresh.sh."
+          git push origin "HEAD:refs/heads/$BRANCH"
+          {
+            echo "## Summary"
+            echo
+            echo "Refreshes the PGO profile that \`go build\` applies to the gosqlx CLI and the gosqlx-mcp server (\`cmd/gosqlx/default.pgo\` and its identical copy \`cmd/gosqlx-mcp/default.pgo\`). Generated on the Linux runner by $RUN_URL with \`scripts/perf/pgo-refresh.sh\`; the run summary lists the binary growth."
+            echo
+            echo "## Test Plan"
+            echo
+            echo "- [x] Copies identical, no absolute paths (\`TestPGOProfile*\`)"
+            echo "- [x] CLI and MCP builds report a \`-pgo\` build setting"
+            echo "- [x] Golden suites pass with \`-pgo\`"
+            echo "- [ ] Close and reopen this PR so CI runs (PRs opened by GITHUB_TOKEN start no workflows)"
+            echo "- [ ] A/B perf gate (amd64, built with and without \`-pgo\`) is green on this PR; do not merge a refresh that regresses it"
+            echo
+            echo "## Breaking Changes"
+            echo
+            echo "None: PGO changes inlining and devirtualisation only."
+          } > "$RUNNER_TEMP/pr-body.md"
+          gh pr create --base "$GITHUB_REF_NAME" --head "$BRANCH" \
+            --title "perf(build): refresh the PGO profile" --body-file "$RUNNER_TEMP/pr-body.md"

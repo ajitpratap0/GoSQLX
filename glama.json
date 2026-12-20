@@ -5,10 +5,10 @@
   ],
   "name": "gosqlx-mcp",
   "display_name": "GoSQLX — SQL Intelligence MCP Server",
-  "description": "SQL parsing, formatting, linting, security scanning and metadata extraction, built on the GoSQLX Go SDK. 7 MCP tools: validate_sql, format_sql, parse_sql, extract_metadata, security_scan, lint_sql and analyze_sql. Dialect-aware validation for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift and ClickHouse. Zero-copy tokenizer, race-free, with object pooling.",
+  "description": "SQL parsing, formatting, linting, security scanning and metadata extraction, built on the GoSQLX Go SDK. 7 MCP tools: validate_sql, format_sql, parse_sql, extract_metadata, security_scan, lint_sql and analyze_sql. Every tool except security_scan is dialect-aware (validate, parse, format, lint, metadata, analyze) for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift and ClickHouse. Zero-copy tokenizer, race-free, with object pooling.",
   "repository": "https://github.com/ajitpratap0/GoSQLX",
   "homepage": "https://gosqlx.dev",
-  "version": "1.18.2",
+  "version": "1.19.0",
   "license": "Apache-2.0",
   "author": {
     "name": "Ajit Pratap Singh",
@@ -49,19 +49,19 @@
   "tools": [
     {
       "name": "validate_sql",
-      "description": "Check whether SQL is syntactically valid, optionally for a specific dialect (dialect parameter: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse). Returns {valid: bool, error?: string, dialect?: string}."
+      "description": "Check whether SQL is syntactically valid, optionally for a specific dialect (dialect parameter: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse; case-insensitive, aliases such as mssql, tsql and postgres are accepted). Returns {valid: bool, error?: string, dialect?: string, statement_count?: number, unchecked_statements?: {count, statements}}."
     },
     {
       "name": "format_sql",
-      "description": "Pretty-print SQL: one clause per line, configurable indent size, optional upper-case keywords and trailing semicolon. Comments are not kept. Returns {formatted_sql, options}."
+      "description": "Pretty-print SQL: one clause per line, configurable indent size, optional upper-case keywords and trailing semicolon, optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted); use sqlserver to format T-SQL blocks. Comments are preserved; unplaceable optimizer hints are refused. Returns {formatted_sql, options}; empty or blank input returns formatted_sql \"\"."
     },
     {
       "name": "parse_sql",
-      "description": "Parse SQL and return an AST summary: the statement count and the type of each statement."
+      "description": "Parse SQL, with an optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted), and return an AST summary: the statement count and the type of each statement. Empty, comment-only and ';' input returns statement_count 0."
     },
     {
       "name": "extract_metadata",
-      "description": "Extract all tables, columns, and functions referenced in a SQL query. Useful for schema dependency analysis, query auditing, and impact analysis."
+      "description": "Extract all tables, columns, and functions referenced in a SQL query, with an optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted). Useful for schema dependency analysis, query auditing, and impact analysis."
     },
     {
       "name": "security_scan",
@@ -69,11 +69,11 @@
     },
     {
       "name": "lint_sql",
-      "description": "Lint SQL with the same 10 rules as `gosqlx lint` (L001–L010): trailing whitespace, mixed indentation, consecutive blank lines, indentation depth, line length (>100), column alignment, keyword case (upper), comma placement (trailing), aliasing consistency and redundant whitespace. Returns {violation_count, violations} with line/column positions."
+      "description": "Lint SQL with the same 10 rules as `gosqlx lint` (L001–L010), with an optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted): trailing whitespace, mixed indentation, consecutive blank lines, indentation depth, line length (>100), column alignment, keyword case (upper), comma placement (trailing), aliasing consistency and redundant whitespace. Returns {violation_count, violations, error_count, warning_count, info_count, passed} with line/column positions, plus parse_error when the SQL does not parse; passed follows the `gosqlx lint` exit code."
     },
     {
       "name": "analyze_sql",
-      "description": "Run validate, parse, metadata, security, lint and format concurrently and return one composite report. The most efficient way to get a full review of a query in one call."
+      "description": "Run validate, parse, metadata, security, lint and format concurrently, with an optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted), and return one composite report. The most efficient way to get a full review of a query in one call."
     }
   ],
   "capabilities": {

@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -45,11 +46,24 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 	target := dialect.Parse(string(to))
 	esc := target.StringEscape()
 	var err error
-	forEachLiteral(reflect.ValueOf(node), make(map[seenPtr]bool), func(lit *ast.LiteralValue) {
+	seen := getSeen()
+	defer putSeen(seen)
+	forEachLiteral(reflect.ValueOf(node), seen, func(lit *ast.LiteralValue) {
 		if err != nil || !strings.EqualFold(lit.Type, "string") {
 			return
 		}
+		if p := lit.DialectExtras().Prefix; (p == "b" || p == "rb") && target != dialect.BigQuery {
+			// A BigQuery bytes literal (the parser writes its prefix in lower
+			// case; a MySQL bit string is B'..') is a BYTES value, not text;
+			// no other dialect's string or bit-string literal means the same.
+			err = fmt.Errorf("BigQuery bytes literal %s'...' has no equivalent in %s", lit.DialectExtras().Prefix, to)
+			return
+		}
 		retargetPrefix(lit, target)
+		if target != dialect.MySQL && target != dialect.MariaDB {
+			lit.SetRawControl(false)
+		}
+		lit.SetBackslashQuote(target == dialect.BigQuery)
 		if lit.DialectExtras().Prefix == "E" || lit.DialectExtras().Prefix == "e" {
 			// A kept E'..' is always written with escapes.
 			lit.SetRawBackslash(false)
@@ -64,6 +78,14 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 			err = fmt.Errorf("string literal contains the control character %U, which %s cannot represent in a string literal", c, to)
 		}
 	})
+	// A typed literal (DATE '...') is written raw only for a target that
+	// reads backslashes as ordinary characters.
+	ast.Inspect(node, func(n ast.Node) bool {
+		if t, ok := n.(*ast.TypedLiteral); ok && t != nil {
+			t.RawBackslash = esc == dialect.StringEscapeNone
+		}
+		return true
+	})
 	return err
 }
 
@@ -73,9 +95,14 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 // only MySQL reads back exactly (ClickHouse keeps \Z as two characters,
 // Snowflake reads \0 followed by digits as an octal escape and \Z as Z, and
 // a tokenizer with no dialect rejects both). An E'..' literal spells them
-// \000 and raw, which PostgreSQL reads back.
+// \000 and raw, which PostgreSQL reads back, and a BigQuery bytes literal
+// b'..' as \xhh.
 func unrepresentable(lit *ast.LiteralValue, esc dialect.StringEscape, text string) (rune, bool) {
 	if lit.DialectExtras().Prefix == "E" || lit.DialectExtras().Prefix == "e" {
+		return 0, false
+	}
+	if lit.DialectExtras().Prefix == "b" && esc == dialect.StringEscapeBigQuery {
+		// A BigQuery bytes literal spells every control byte as \xhh.
 		return 0, false
 	}
 	hasNUL := strings.IndexByte(text, 0) >= 0
@@ -85,7 +112,7 @@ func unrepresentable(lit *ast.LiteralValue, esc dialect.StringEscape, text strin
 		return 0, hasNUL
 	case esc == dialect.StringEscapeMySQL:
 		return 0, false
-	case esc == dialect.StringEscapeLenient:
+	case esc == dialect.StringEscapeLenient, esc == dialect.StringEscapeBigQuery:
 		return 0x1a, hasSUB
 	case hasNUL:
 		return 0, true
@@ -110,6 +137,16 @@ func retargetPrefix(lit *ast.LiteralValue, target dialect.Dialect) {
 		if target != dialect.Oracle {
 			lit.EnsureExtras().Prefix = ""
 		}
+	case strings.EqualFold(p, "nq"):
+		// Oracle nq'[..]' is a national string: N'..' elsewhere.
+		if target != dialect.Oracle {
+			lit.EnsureExtras().Prefix = "N"
+		}
+	case p == "r" || p == "R":
+		// BigQuery raw string: the value is the text between the quotes.
+		if target != dialect.BigQuery {
+			lit.EnsureExtras().Prefix = ""
+		}
 	case p[0] == '_':
 		if target != dialect.MySQL && target != dialect.MariaDB {
 			lit.EnsureExtras().Prefix = ""
@@ -124,6 +161,34 @@ var literalType = reflect.TypeFor[ast.LiteralValue]()
 type seenPtr struct {
 	t reflect.Type
 	p uintptr
+}
+
+// maxPooledSeen caps the visited sets kept in seenPool: a set that grew past
+// it on an unusually large tree is left to the GC rather than pinned.
+const maxPooledSeen = 8192
+
+// seenPool recycles the visited sets of the reflective walks (hazardWalk.run,
+// retargetStringLiterals, paramStage.bind): each pass used to allocate one
+// and grow it to an entry per pointer node of the tree.
+var seenPool = sync.Pool{New: func() any { return make(map[seenPtr]bool, 64) }}
+
+// getSeen returns an empty visited set. Return it with putSeen (deferred), and
+// do not keep a reference after that.
+func getSeen() map[seenPtr]bool {
+	if m, ok := seenPool.Get().(map[seenPtr]bool); ok {
+		return m
+	}
+	return make(map[seenPtr]bool, 64)
+}
+
+// putSeen empties m and returns it to the pool, unless it is nil or larger
+// than maxPooledSeen.
+func putSeen(m map[seenPtr]bool) {
+	if m == nil || len(m) > maxPooledSeen {
+		return
+	}
+	clear(m)
+	seenPool.Put(m)
 }
 
 // forEachLiteral calls f for every *ast.LiteralValue reachable from v through

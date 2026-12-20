@@ -15,13 +15,18 @@
 package formatter
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ajitpratap0/GoSQLX/internal/batch"
+	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -31,7 +36,7 @@ import (
 // ErrUnplaceableComment is returned by JoinWithComments for a comment that
 // carries meaning to the database (an optimizer hint such as /*+ FULL(t) */ or
 // a MySQL executable comment such as /*!40101 ... */) and cannot be put back
-// where it was. Writing such a comment elsewhere, or dropping it, would change
+// where it was (see JoinWithComments for the positions that are kept). Writing such a comment elsewhere, or dropping it, would change
 // what the statement does, so the caller must leave the input unformatted.
 var ErrUnplaceableComment = errors.New("formatter: cannot preserve comment")
 
@@ -60,6 +65,41 @@ type CommentLayout struct {
 	// and statements without a ';' between them (T-SQL) are told apart. When
 	// it is nil, statements are found by splitting the tokens at ';'.
 	Starts []models.Location
+	// Verbatim marks, per rendered statement, the statements the renderer
+	// writes as their source tokens joined by single spaces (UtilityStatement:
+	// procedure and function bodies, PL/SQL blocks, DECLARE, ...), as
+	// VerbatimStatements returns them. Their inner comments, hints included,
+	// are written back at the source line layout instead of being moved. nil
+	// or a different length than the statements disables it.
+	Verbatim []bool
+	// Terminated marks, per rendered statement, the statements that end with
+	// ";" even when they are the last one (Oracle PL/SQL units), as
+	// TerminatedStatements returns them. The ";" is written after the last
+	// statement when it is marked and its text does not end with one. nil or
+	// a different length than the statements disables it.
+	Terminated []bool
+	// Unterminated marks, by index of the rendered statement, the
+	// statements the source did not end with ";" although another statement
+	// follows (ast.AST.IsUnterminated). Terminator is not written after them,
+	// so the output keeps the source's statement separators.
+	Unterminated ast.StatementMarks
+	// VerbatimLines writes every Verbatim statement at its source line
+	// layout (line breaks and indentation relative to its first line), also
+	// one without comments inside it, when tokens are given. Verbatim
+	// statements are opaque text, which the formatter never re-flows: typed
+	// statements get the canonical layout, opaque text keeps its source one. Readable output
+	// sets it. Without it such a statement keeps its one-line rendering
+	// unless a comment inside it needs the source lines.
+	VerbatimLines bool
+	// Source is the text the tokens and comments were read from. When it is
+	// set and Dialect is MySQL or MariaDB, a statement that holds a MySQL/MariaDB executable comment
+	// (/*! ... */, /*!NNNNN ... */, /*M!NNNNN ... */) is written exactly as
+	// in Source instead of its rendering: from its first token, or the
+	// executable comment in front of it, to its last token or the executable
+	// comment after it, followed by the usual terminator. The other
+	// statements are formatted as usual. When it is empty such comments are
+	// placed as described in JoinWithComments.
+	Source string
 }
 
 // JoinWithComments joins already-rendered statements and puts the comments of
@@ -76,19 +116,43 @@ type CommentLayout struct {
 //   - A comment between two statements goes in front of the next statement,
 //     except one that follows the previous statement on the same line, which
 //     stays after it (SELECT 1; -- done).
-//   - A comment inside a statement is moved in front of that statement, in
-//     source order. The renderer lays statements out afresh, so there is no
-//     position inside them to return to.
+//   - A comment inside a statement stays next to the token it was written
+//     against: a line comment that ends a source line stays after the token
+//     before it, any other comment goes in front of the token after it.
+//     The rendered statement is matched to the source by the token and the
+//     token that follows it, counted in order; when the renderer changed
+//     that part of the statement so it cannot be matched (or the comment
+//     follows the statement's last token), the comment goes in front of the
+//     statement (after its last token for the latter, in source order).
+//     A comment never leaves its statement.
+//   - Statements the renderer keeps as written (layout.Verbatim, such as
+//     procedure bodies) are written with the source line breaks, relative
+//     indentation and every comment, hints and executable comments
+//     included, at their place.
 //   - A comment after the last statement stays after it.
-//   - An optimizer hint directly after a SELECT, INSERT, UPDATE, DELETE,
-//     MERGE or REPLACE keyword (SELECT /*+ ... */, also one inside a CTE,
+//   - An optimizer hint (/*+ ... */) or MySQL executable comment (/*! ... */)
+//     directly after a SELECT, INSERT, UPDATE, DELETE, MERGE or REPLACE keyword
+//     (SELECT /*+ ... */, INSERT /*!40000 IGNORE */, also one inside a CTE,
 //     subquery or union branch) stays there, provided the rendered statement
 //     has the same number of that keyword and the hinted one can be told
 //     apart from the others by its surrounding words when the renderer
-//     writes them in another order. A hint anywhere else, and a MySQL
-//     executable comment (/*! ... */) inside a statement, make the call fail
-//     with ErrUnplaceableComment. An executable comment followed by ';' on its
-//     own is a statement of its own and is kept verbatim with its ';'.
+//     writes them in another order.
+//   - With layout.Source set, a statement that holds a MySQL/MariaDB
+//     executable comment anywhere (/*!50001 ... */, /*! ... */, /*M! ... */)
+//     is written exactly as in the source, from its first token or comment to
+//     its last, and the other statements are formatted as usual. An
+//     executable comment followed by ';' on its own is a statement of its own
+//     and is kept verbatim with its ';'. This needs a MySQL or MariaDB
+//     layout.Dialect; in other dialects /*! ... */ is an ordinary comment.
+//   - Without layout.Source, an executable comment in front of a statement
+//     stays in front of it, and one after the last token of a statement
+//     (mysqldump's ") ENGINE=InnoDB /*!40101 DEFAULT CHARSET=utf8 */;") stays
+//     at its end, before the ';'. Both are written verbatim.
+//   - A hint anywhere else, and (without layout.Source or outside MySQL and
+//     MariaDB) an executable comment
+//     anywhere else inside a statement, make the call fail with
+//     ErrUnplaceableComment: the renderer lays the clauses out afresh and
+//     there is no position left to put the comment back.
 //
 // When the statements cannot be matched to the source (stmts and the runs of
 // tokens differ in number, or a run does not begin at its layout.Starts
@@ -100,55 +164,137 @@ type CommentLayout struct {
 // input.
 func JoinWithComments(stmts []string, tokens []models.TokenWithSpan, comments []models.Comment, layout CommentLayout) (string, error) {
 	if len(comments) == 0 {
+		if layout.VerbatimLines && len(tokens) > 0 && hasVerbatim(layout.Verbatim, len(stmts)) {
+			items := splitItems(tokens, layout)
+			if countStatements(items) == len(stmts) && batchesAgree(items, stmts, layout.Dialect) && startsAgree(items, layout.Starts) {
+				stmts = verbatimLines(stmts, items, tokens, layout)
+			}
+		}
 		return joinPlain(stmts, layout), nil
 	}
 	items := splitItems(tokens, layout)
 	return joinWithCommentItems(stmts, tokens, comments, layout, items)
 }
 
-func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comments []models.Comment, layout CommentLayout, items []item) (string, error) {
-	var nStmt int
+// countStatements returns the number of items that are statements.
+func countStatements(items []item) int {
+	n := 0
 	for _, it := range items {
 		if !it.empty {
-			nStmt++
+			n++
 		}
 	}
-	if nStmt != len(stmts) || len(stmts) == 0 || !batchesAgree(items, stmts, layout.Dialect) ||
+	return n
+}
+
+func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comments []models.Comment, layout CommentLayout, items []item) (string, error) {
+	if countStatements(items) != len(stmts) || len(stmts) == 0 || !batchesAgree(items, stmts, layout.Dialect) ||
 		!startsAgree(items, layout.Starts) {
 		return joinHoisted(stmts, comments, layout)
 	}
+	// Statements that hold an executable comment are written as in the
+	// source; the comments inside those spans are part of that text.
+	spans := executableSpans(items, tokens, comments, layout.Source, layout.Dialect)
 
 	// Attach every comment to an item.
 	type attach struct {
 		leading  []string
 		trailing []string
 		hints    []placedHint
+		// endExec holds executable comments written after the last token of
+		// the statement, before its ';'.
+		endExec  []string
+		inner    []models.Comment // non-significant comments inside the statement
+		verbatim bool             // text holds the statement with its comments
+		text     string
 	}
 	att := make([]attach, len(items))
+	stmtOf := make([]int, len(items)) // rendered statement of each non-empty item
+	for i, si := 0, 0; i < len(items); i++ {
+		stmtOf[i] = -1
+		if !items[i].empty {
+			stmtOf[i] = si
+			si++
+		}
+	}
+	if len(layout.Verbatim) == len(stmts) {
+		verbIn := map[int][]models.Comment{}
+		if layout.VerbatimLines {
+			// Every verbatim statement keeps its source lines, also one
+			// without comments.
+			for idx := range items {
+				if stmtOf[idx] >= 0 && layout.Verbatim[stmtOf[idx]] {
+					verbIn[idx] = nil
+				}
+			}
+		}
+		for ci := range comments {
+			c := comments[ci]
+			c.Text = normalizeCommentText(c.Text)
+			if idx, role := locateComment(items, c); role == roleInner && stmtOf[idx] >= 0 && layout.Verbatim[stmtOf[idx]] {
+				verbIn[idx] = append(verbIn[idx], c)
+			}
+		}
+		for idx, cs := range verbIn {
+			if spans != nil && spans[idx] != nil {
+				continue // written as in the source
+			}
+			if text, ok := verbatimLayout(stmts[stmtOf[idx]], items[idx], tokens, cs, layout.Dialect); ok {
+				att[idx].verbatim, att[idx].text = true, text
+			}
+		}
+	}
 	occs := make([]map[string]*hintOccs, len(items)) // per item, built on demand
 	var tail []string
 	for ci := range comments {
 		c := comments[ci]
+		if spanHolding(spans, items, c) != nil {
+			continue // part of a statement written as in the source
+		}
 		c.Text = normalizeCommentText(c.Text)
 		sig := isSignificantComment(c.Text)
 		idx, role := locateComment(items, c)
+		if spans != nil && sig && isExecutable(c.Text) {
+			// Not in a span: a statement of its own after the last ';'.
+			// The comment is written as it is, where it is.
+			if role == roleTail {
+				tail = append(tail, c.Text)
+				continue
+			}
+			if role == roleTrailing {
+				att[idx].trailing = append(att[idx].trailing, c.Text)
+				continue
+			}
+		}
 		switch role {
 		case roleLeading:
-			if sig && !items[idx].empty && isExecutable(c.Text) {
-				// An executable comment in front of a statement, with no ';'
-				// of its own, runs together with it.
-				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
-			}
+			// An executable comment in front of a statement, with no ';' of its
+			// own, runs together with it. It stays in front of it, on its own
+			// line, which is only whitespace to the server.
 			att[idx].leading = append(att[idx].leading, c.Text)
 		case roleTrailing:
+			if sig && isExecutable(c.Text) && items[idx].unterminated(tokens, c, idx, len(items)) {
+				att[idx].endExec = append(att[idx].endExec, c.Text)
+				continue
+			}
 			if sig && isExecutable(c.Text) {
 				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
 			}
 			att[idx].trailing = append(att[idx].trailing, c.Text)
 		case roleInner:
 			it := items[idx]
+			if att[idx].verbatim {
+				continue // written with the statement
+			}
+			if !sig && stmtOf[idx] >= 0 {
+				att[idx].inner = append(att[idx].inner, c)
+				continue
+			}
 			if sig {
-				if isHint(c.Text) {
+				if isHint(c.Text) || isExecutable(c.Text) {
+					// An optimizer hint or an executable comment directly
+					// after a statement keyword (SELECT /*+ H */,
+					// INSERT /*!40000 IGNORE */) stays there.
 					if occs[idx] == nil {
 						occs[idx] = map[string]*hintOccs{}
 					}
@@ -157,10 +303,20 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 						continue
 					}
 				}
+				if isExecutable(c.Text) && it.endsBefore(tokens, c) {
+					// After the last token of the statement, as mysqldump
+					// writes table options: ") ENGINE=InnoDB /*!40100 .. */;".
+					att[idx].endExec = append(att[idx].endExec, c.Text)
+					continue
+				}
 				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
 			}
 			att[idx].leading = append(att[idx].leading, c.Text)
 		case roleTail:
+			if sig && isExecutable(c.Text) && items[idx].unterminated(tokens, c, idx, len(items)) {
+				att[idx].endExec = append(att[idx].endExec, c.Text)
+				continue
+			}
 			if sig && isExecutable(c.Text) {
 				return "", fmt.Errorf("%w: %s", ErrUnplaceableComment, abbreviate(c.Text))
 			}
@@ -176,7 +332,14 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 		a := att[i]
 		var chunk strings.Builder
 		endsInLine := false
-		if it.empty {
+		if it.empty && spans != nil && spans[i] != nil {
+			// Executable comments and their ';': the statement, as written.
+			for _, l := range a.leading {
+				chunk.WriteString(l)
+				chunk.WriteString("\n")
+			}
+			chunk.WriteString(spans[i].text)
+		} else if it.empty {
 			// A bare ';' with comments before it. If one of them is an
 			// executable comment (/*!...*/;) the comment is the statement and
 			// keeps its ';'; otherwise they are plain comments and the stray
@@ -184,12 +347,12 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			text := strings.Join(a.leading, "\n")
 			chunk.WriteString(text)
 			if hasExecutable(a.leading) {
-				if strings.HasPrefix(lastComment(a.leading), "--") {
+				if isLineText(lastComment(a.leading)) {
 					chunk.WriteString("\n")
 				}
 				chunk.WriteString(";")
 			} else {
-				endsInLine = strings.HasPrefix(lastComment(a.leading), "--")
+				endsInLine = isLineText(lastComment(a.leading))
 			}
 		} else {
 			for _, l := range a.leading {
@@ -198,19 +361,47 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			}
 			stmt := stmts[si]
 			si++
+			if spans != nil && spans[i] != nil {
+				stmt = spanStatement(spans[i], stmt)
+			} else if a.verbatim {
+				stmt = a.text
+			} else if len(a.inner) > 0 {
+				var rest []models.Comment
+				stmt, rest, a.trailing = placeInner(stmt, it, tokens, a.inner, layout.Dialect, a.trailing)
+				// Comments that have no place in the rendered statement
+				// go in front of it, in source order.
+				for _, c := range rest {
+					chunk.WriteString(c.Text)
+					chunk.WriteString("\n")
+				}
+			}
 			if len(a.hints) > 0 {
 				var err error
 				if stmt, err = insertHints(stmt, a.hints, layout.Dialect); err != nil {
 					return "", err
 				}
 			}
+			if len(a.endExec) > 0 {
+				stmt = appendExecutable(stmt, a.endExec)
+			}
 			chunk.WriteString(stmt)
 			if i < len(items)-1 && !it.batch && !items[i+1].execute {
-				chunk.WriteString(layout.Terminator)
+				// A PL/SQL unit may already carry its own ";" (see
+				// FormatStatementChecked); a second one would add an empty
+				// statement.
+				if (!layout.terminated(si-1, len(stmts)) || !strings.HasSuffix(stmt, ";")) && !layout.unterminated(si-1, len(stmts)) {
+					chunk.WriteString(layout.Terminator)
+				}
+			} else if i == len(items)-1 && layout.terminated(si-1, len(stmts)) && !strings.HasSuffix(stmt, ";") {
+				chunk.WriteString(";")
 			}
 		}
-		for _, t := range a.trailing {
-			chunk.WriteString(" ")
+		for i, t := range a.trailing {
+			if i > 0 && isLineText(a.trailing[i-1]) {
+				chunk.WriteString("\n") // a line comment runs to the end of its line
+			} else {
+				chunk.WriteString(" ")
+			}
 			chunk.WriteString(t)
 		}
 		if chunk.Len() == 0 {
@@ -227,7 +418,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 		}
 		sb.WriteString(chunk.String())
 		if len(a.trailing) > 0 {
-			endsInLine = strings.HasPrefix(lastComment(a.trailing), "--")
+			endsInLine = isLineText(lastComment(a.trailing))
 		}
 		prevEndsInLine = endsInLine
 		prevBatch = it.batch
@@ -238,6 +429,10 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 	}
 	return sb.String(), nil
 }
+
+// isLineText reports whether a comment runs to the end of its line: -- and
+// MySQL # comments, as opposed to /* */.
+func isLineText(text string) bool { return text != "" && !strings.HasPrefix(text, "/*") }
 
 // normalizeCommentText uses LF endings, including the CR a line comment can
 // retain from a source CRLF terminator.
@@ -259,12 +454,23 @@ func lastComment(c []string) string {
 	return c[len(c)-1]
 }
 
+// unterminated reports whether layout.Unterminated marks statement i of n.
+func (layout CommentLayout) unterminated(i, n int) bool {
+	return i < n && layout.Unterminated.Has(i)
+}
+
+// terminated reports whether layout.Terminated marks statement i of n.
+func (layout CommentLayout) terminated(i, n int) bool {
+	return len(layout.Terminated) == n && i >= 0 && i < n && layout.Terminated[i]
+}
+
 // joinPlain joins statements without comments.
 func joinPlain(stmts []string, layout CommentLayout) string {
 	var sb strings.Builder
 	for i, s := range stmts {
 		if i > 0 {
-			if !isBatchText(stmts[i-1], layout.Dialect) {
+			if !isBatchText(stmts[i-1], layout.Dialect) && !layout.unterminated(i-1, len(stmts)) &&
+				(!layout.terminated(i-1, len(stmts)) || !strings.HasSuffix(stmts[i-1], ";")) {
 				sb.WriteString(layout.Terminator)
 			}
 			if isBatchText(s, layout.Dialect) || isBatchText(stmts[i-1], layout.Dialect) {
@@ -274,6 +480,9 @@ func joinPlain(stmts []string, layout CommentLayout) string {
 			}
 		}
 		sb.WriteString(s)
+	}
+	if last := len(stmts) - 1; layout.terminated(last, len(stmts)) && stmts[last] != "" && !strings.HasSuffix(stmts[last], ";") {
+		sb.WriteByte(';')
 	}
 	return sb.String()
 }
@@ -437,6 +646,44 @@ func splitItems(tokens []models.TokenWithSpan, layout CommentLayout) []item {
 	}
 	flush()
 	return items
+}
+
+// unterminated reports whether the item is the last statement of the source
+// and no token, ';' included, lies between its last token and the comment, so
+// that the comment still belongs to the statement.
+func (it item) unterminated(tokens []models.TokenWithSpan, c models.Comment, idx, n int) bool {
+	if it.empty || idx != n-1 || !it.endsBefore(tokens, c) {
+		return false
+	}
+	if j := it.last + 1; j < len(tokens) && tokens[j].Token.Type != models.TokenTypeEOF && !before(c.Start, tokens[j].Start) {
+		return false
+	}
+	return true
+}
+
+// endsBefore reports whether c lies after the last token of the statement.
+func (it item) endsBefore(tokens []models.TokenWithSpan, c models.Comment) bool {
+	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
+		return false
+	}
+	return !before(c.Start, tokens[it.last].End)
+}
+
+// appendExecutable writes executable comments after the rendered statement,
+// before its terminating ';' when it has one.
+func appendExecutable(stmt string, comments []string) string {
+	body, term := stmt, ""
+	if trimmed := strings.TrimRight(stmt, " \t\r\n"); strings.HasSuffix(trimmed, ";") {
+		body, term = strings.TrimSuffix(trimmed, ";"), ";"
+	}
+	var sb strings.Builder
+	sb.WriteString(body)
+	for _, c := range comments {
+		sb.WriteByte(' ')
+		sb.WriteString(c)
+	}
+	sb.WriteString(term)
+	return sb.String()
 }
 
 // placedHint is an optimizer hint written right after a statement keyword:
@@ -843,6 +1090,9 @@ func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
 	out := map[string][]wordOcc{}
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}
@@ -850,7 +1100,7 @@ func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
 	if err != nil {
 		return nil, err
 	}
-	lineStart := []int{0}
+	lineStart := make([]int, 1, strings.Count(stmt, "\n")+1)
 	for i := range stmt {
 		if stmt[i] == '\n' {
 			lineStart = append(lineStart, i+1)
@@ -907,4 +1157,791 @@ func StatementPositions(tree *ast.AST) []models.Location {
 		return nil
 	}
 	return tree.StatementStarts
+}
+
+// renderedToken is a token of a rendered statement (its type and text) with
+// its byte offsets.
+type renderedToken struct {
+	typ        models.TokenType
+	value      string
+	start, end int
+}
+
+// tokenizeRendered tokenizes a rendered statement with the dialect's lexer and
+// returns its tokens (without EOF) with their byte offsets in stmt.
+func tokenizeRendered(stmt, dialect string) ([]renderedToken, error) {
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	if dialect != "" {
+		tkz.SetDialect(keywords.SQLDialect(dialect))
+	}
+	// The tokens are borrowed from tkz (tokscratch); out keeps only their
+	// types, texts (substrings of stmt or heap strings) and offsets.
+	tokens, err := tokscratch.String(tkz, stmt)
+	if err != nil {
+		return nil, err
+	}
+	lineStart := make([]int, 1, strings.Count(stmt, "\n")+1)
+	for i := range stmt {
+		if stmt[i] == '\n' {
+			lineStart = append(lineStart, i+1)
+		}
+	}
+	out := make([]renderedToken, 0, len(tokens))
+	for _, tok := range tokens {
+		if tok.Token.Type == models.TokenTypeEOF {
+			continue
+		}
+		if tok.Start.Line < 1 || tok.Start.Line > len(lineStart) || tok.End.Line < 1 || tok.End.Line > len(lineStart) {
+			return nil, fmt.Errorf("token %q has no position", tok.Token.Value)
+		}
+		start := lineStart[tok.Start.Line-1] + tok.Start.Column - 1
+		end := lineStart[tok.End.Line-1] + tok.End.Column - 1
+		if start < 0 || end > len(stmt) || start > end {
+			return nil, fmt.Errorf("token %q is outside the statement", tok.Token.Value)
+		}
+		out = append(out, renderedToken{typ: tok.Token.Type, value: tok.Token.Value, start: start, end: end})
+	}
+	return out, nil
+}
+
+// verbatimLayout writes a statement the renderer keeps as its source tokens
+// (rendered) the way it was written: the source line breaks, the indentation
+// relative to the statement's first token and every comment inside it. The
+// rendered statement must consist of exactly the source tokens of it (plus a
+// terminating ';' the renderer may add); otherwise ok is false.
+func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string) (string, bool) {
+	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
+		return "", false
+	}
+	src := tokens[it.first : it.last+1]
+	rt, err := tokenizeRendered(rendered, dialect)
+	if err != nil {
+		return "", false
+	}
+	n := len(src)
+	if len(rt) == n+1 && rt[n].typ == models.TokenTypeSemicolon {
+		rt = rt[:n]
+	} else if len(rt) == n-1 && n > 1 && src[n-1].Token.Type == models.TokenTypeSemicolon {
+		// The source range includes the statement's ';' (the parser's
+		// statement end), which the rendering leaves to the joiner.
+		src, n = src[:n-1], n-1
+	}
+	if len(rt) != n {
+		return "", false
+	}
+	for i := range src {
+		if !strings.EqualFold(src[i].Token.Value, rt[i].value) {
+			return "", false
+		}
+	}
+	// Indentation is relative to the first token of the line the statement
+	// starts on, which is not the statement's own when it follows another
+	// statement on the same line.
+	firstCol := src[0].Start.Column
+	for j := it.first; j > 0 && tokens[j-1].Start.Line == src[0].Start.Line; j-- {
+		firstCol = tokens[j-1].Start.Column
+	}
+	var sb strings.Builder
+	sb.Grow(len(rendered) + 32)
+	sb.WriteString(rendered[:rt[0].start])
+	// Elements are the tokens and the comments between them, in source order.
+	type elem struct {
+		start, end models.Location
+		text       string
+		tok        int // index into src, -1 for a comment
+		line       bool
+	}
+	elems := make([]elem, 0, n+len(comments))
+	ci := 0
+	for k := range src {
+		for ci < len(comments) && before(comments[ci].Start, src[k].Start) {
+			c := comments[ci]
+			elems = append(elems, elem{start: c.Start, end: c.End, text: c.Text, tok: -1, line: isLineText(c.Text)})
+			ci++
+		}
+		elems = append(elems, elem{start: src[k].Start, end: src[k].End, text: rendered[rt[k].start:rt[k].end], tok: k})
+	}
+	for ; ci < len(comments); ci++ {
+		c := comments[ci]
+		elems = append(elems, elem{start: c.Start, end: c.End, text: c.Text, tok: -1, line: isLineText(c.Text)})
+	}
+	for i, e := range elems {
+		if i > 0 {
+			p := elems[i-1]
+			prevLine := p.end.Line
+			if p.line {
+				prevLine = p.start.Line // the line comment's end is the next line's start
+			}
+			switch d := e.start.Line - prevLine; {
+			case d > 0:
+				sb.WriteString(strings.Repeat("\n", d))
+				sb.WriteString(strings.Repeat(" ", max(0, e.start.Column-firstCol)))
+			case p.tok >= 0 && e.tok >= 0:
+				sb.WriteString(rendered[rt[p.tok].end:rt[e.tok].start])
+			default:
+				sb.WriteByte(' ')
+			}
+		}
+		sb.WriteString(e.text)
+	}
+	if last := elems[len(elems)-1]; last.line {
+		sb.WriteByte('\n')
+	}
+	sb.WriteString(rendered[rt[n-1].end:])
+	return sb.String(), true
+}
+
+// VerbatimStatements reports, for every statement of tree, whether the
+// renderer keeps it as its source tokens joined by single spaces
+// (CommentLayout.Verbatim). It returns nil for a nil tree and when no
+// statement is verbatim, which avoids an allocation on the common path.
+func VerbatimStatements(tree *ast.AST) []bool {
+	if tree == nil {
+		return nil
+	}
+	var out []bool
+	for i, stmt := range tree.Statements {
+		if _, ok := stmt.(*ast.UtilityStatement); !ok {
+			continue
+		}
+		if out == nil {
+			out = make([]bool, len(tree.Statements))
+		}
+		out[i] = true
+	}
+	return out
+}
+
+// tokenKey is the identity of a token for matching a source statement to its
+// rendering: upper-cased text, so that keyword case and identifier quoting do
+// not matter. String literals match any string literal (the renderer may
+// re-escape them); ';' and the end of input match each other.
+func tokenKey(tok models.Token) string {
+	switch tok.Type {
+	case models.TokenTypeEOF, models.TokenTypeSemicolon:
+		return ""
+	case models.TokenTypeString, models.TokenTypeSingleQuotedString,
+		models.TokenTypeTripleSingleQuotedString, models.TokenTypeTripleDoubleQuotedString,
+		models.TokenTypeDollarQuotedString, models.TokenTypeByteStringLiteral,
+		models.TokenTypeNationalStringLiteral, models.TokenTypeEscapedStringLiteral,
+		models.TokenTypeUnicodeStringLiteral, models.TokenTypeHexStringLiteral:
+		return "\x00s"
+	}
+	// The renderer writes a bare JOIN as INNER JOIN, which the lexer reads as
+	// one token: both spellings are the same token.
+	if v := strings.ToUpper(tok.Value); v != "INNER JOIN" {
+		return v
+	}
+	return "JOIN"
+}
+
+// pairKeys returns, for every token of toks, its key joined with the key of
+// the token after it. The pair identifies the token by its surroundings:
+// "WHERE b", "FROM t".
+func pairKeys[T any](toks []T, key func(T) string) []string {
+	out := make([]string, len(toks))
+	for i := range toks {
+		next := ""
+		if i+1 < len(toks) {
+			next = key(toks[i+1])
+		}
+		out[i] = key(toks[i]) + "\x01" + next
+	}
+	return out
+}
+
+// placeInner writes the comments written inside a rendered statement back next
+// to the tokens they were written against (see JoinWithComments). comments
+// are in source order. It returns the statement with the comments that could
+// be placed, those that could not (rest, in source order), and the trailing
+// comments of the statement with the ones that sat after its last token put
+// in front of trailing.
+func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string, trailing []string) (out string, rest []models.Comment, newTrailing []string) {
+	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
+		return stmt, comments, trailing
+	}
+	src := tokens[it.first : it.last+1]
+	work, atEnd := innerComments(comments, src[len(src)-1].End)
+	newTrailing = trailing
+	if len(atEnd) > 0 {
+		newTrailing = slices.Concat(atEnd, trailing)
+	}
+	if len(work) == 0 {
+		return stmt, nil, newTrailing
+	}
+	rt, err := tokenizeRendered(stmt, dialect)
+	if err != nil || len(rt) == 0 {
+		return stmt, work, newTrailing
+	}
+	scratch := getInnerScratch()
+	defer putInnerScratch(scratch)
+	var m innerMatcher
+	m.init(src, rt, scratch, len(work) > innerGroupComments)
+	// An insertion writes pre, text and post at offset at of stmt and
+	// skips the skip bytes after it.
+	type insertion struct {
+		at, skip        int
+		pre, text, post string
+	}
+	var insBuf [8]insertion
+	ins := insBuf[:0]
+	isSpace := func(b byte) bool { return b == ' ' || b == '\t' }
+	// sep returns the blank a comment written in front of the rendered token
+	// at offset at needs to stand apart from the token before it, as in
+	// "SELECT 1 /* c */ ;" inside a T-SQL block. After an opening bracket the
+	// comment stays next to it.
+	sep := func(at int) string {
+		if at == 0 || isSpace(stmt[at-1]) || stmt[at-1] == '\n' || stmt[at-1] == '(' || stmt[at-1] == '[' {
+			return ""
+		}
+		return " "
+	}
+	for _, c := range work {
+		n := sort.Search(len(src), func(k int) bool { return before(c.Start, src[k].Start) })
+		prev, next := n-1, n // source tokens around the comment; next may be len(src)
+		line := isLineText(c.Text)
+		// A comment can sit inside one token: the tokenizer folds
+		// U&'x' /* c */ UESCAPE '!' into a single literal and records the
+		// comment separately. The renderer writes that token as one piece, so
+		// the comment cannot go back inside it; it follows the token.
+		inside := prev >= 0 && before(c.Start, src[prev].End)
+		trails := inside || (prev >= 0 && next < len(src) && c.Start.Line == src[prev].End.Line &&
+			(line || src[next].Start.Line > c.End.Line))
+		if !trails && prev >= 0 && next < len(src) && c.Start.Line == src[prev].End.Line {
+			// A block comment between two tokens of a line stays after the
+			// first when the renderer starts a new line at the second.
+			if r, ok := m.find(next); ok {
+				ls := rt[r].start
+				for ls > 0 && isSpace(stmt[ls-1]) {
+					ls--
+				}
+				trails = ls > 0 && stmt[ls-1] == '\n'
+			}
+		}
+		placed := false
+		if trails {
+			if r, ok := m.find(prev); ok {
+				at := rt[r].end
+				skip := 0
+				post := ""
+				if line {
+					j := at
+					for j < len(stmt) && isSpace(stmt[j]) {
+						j++
+					}
+					if j < len(stmt) && stmt[j] != '\n' && stmt[j] != '\r' {
+						post = "\n"
+						skip = j - at
+					}
+				}
+				ins = append(ins, insertion{at, skip, " ", c.Text, post})
+				placed = true
+			}
+		}
+		if !placed && next < len(src) {
+			if r, ok := m.find(next); ok {
+				at := rt[r].start
+				ls := at
+				for ls > 0 && isSpace(stmt[ls-1]) {
+					ls--
+				}
+				switch {
+				case ls == 0 || stmt[ls-1] == '\n':
+					// The token starts a line: the comment gets a line of
+					// its own with the same indentation.
+					ind := stmt[ls:at]
+					ins = append(ins, insertion{ls, 0, ind, c.Text, "\n"})
+					placed = true
+				case line:
+					ins = append(ins, insertion{at, 0, sep(at), c.Text, "\n"})
+					placed = true
+				default:
+					ins = append(ins, insertion{at, 0, sep(at), c.Text, " "})
+					placed = true
+				}
+			}
+		}
+		if !placed {
+			rest = append(rest, c)
+		}
+	}
+	if len(ins) == 0 {
+		return stmt, rest, newTrailing
+	}
+	slices.SortStableFunc(ins, func(a, b insertion) int { return cmp.Compare(a.at, b.at) })
+	n := len(stmt)
+	for _, in := range ins {
+		n += len(in.pre) + len(in.text) + len(in.post)
+	}
+	var sb strings.Builder
+	sb.Grow(n)
+	prev := 0
+	for _, in := range ins {
+		if in.at < prev {
+			// Inside whitespace an earlier insertion replaced: write the
+			// comment here rather than lose it.
+			sb.WriteString(in.pre)
+			sb.WriteString(in.text)
+			sb.WriteString(in.post)
+			continue
+		}
+		sb.WriteString(stmt[prev:in.at])
+		sb.WriteString(in.pre)
+		sb.WriteString(in.text)
+		sb.WriteString(in.post)
+		prev = in.at + in.skip
+	}
+	sb.WriteString(stmt[prev:])
+	return sb.String(), rest, newTrailing
+}
+
+// innerComments is splitInner without copying work when, as in source
+// order, the comments that start before end come first.
+func innerComments(comments []models.Comment, end models.Location) (work []models.Comment, atEnd []string) {
+	k := 0
+	for k < len(comments) && before(comments[k].Start, end) {
+		k++
+	}
+	for i := k; i < len(comments); i++ {
+		if before(comments[i].Start, end) {
+			return splitInner(comments, end)
+		}
+	}
+	if k == 0 {
+		work = nil
+	} else {
+		work = comments[:k:k]
+	}
+	for _, c := range comments[k:] {
+		atEnd = append(atEnd, c.Text)
+	}
+	return work, atEnd
+}
+
+// splitInner returns the comments that start before end (work) and the
+// texts of the others (atEnd), each in the order of comments.
+func splitInner(comments []models.Comment, end models.Location) (work []models.Comment, atEnd []string) {
+	for _, c := range comments {
+		if !before(c.Start, end) {
+			atEnd = append(atEnd, c.Text)
+		} else {
+			work = append(work, c)
+		}
+	}
+	return work, atEnd
+}
+
+// innerGroupComments is the number of comments in a statement above which
+// innerMatcher groups the pair hashes in a map once instead of scanning them
+// for every lookup.
+const innerGroupComments = 16
+
+// innerMemo is the number of find results innerMatcher remembers: a comment
+// looks up the tokens on either side of it, and neighbouring comments share
+// them.
+const innerMemo = 8
+
+// innerMatcher matches source tokens of a statement to its rendered tokens
+// by the pair keys of pairKeys: source token i corresponds
+// to the n-th rendered token whose pair key (its tokenKey and the tokenKey of
+// the token after it) equals that of i, where n is the number of source
+// tokens before i with that pair key, provided both sides hold the pair key
+// equally often. Instead of building the keys it hashes them (pairHash) and
+// confirms every hash match with tokenKeyEqual, which allocates nothing, and
+// it only does so for the tokens find is asked about.
+type innerMatcher struct {
+	src     []models.TokenWithSpan
+	rt      []renderedToken
+	srcPair []uint64 // pair hash of each source token
+	rtPair  []uint64 // pair hash of each rendered token
+
+	// groups holds the source indexes and, offset by len(src), the rendered
+	// indexes of each pair hash, in order. It is nil unless init was asked
+	// to group.
+	groups map[uint64][]int32
+
+	// srcKeys and rtKeys are the pair keys of pairKeys, set only when a
+	// token value holds the separator byte of the pair keys: then a pair
+	// key equality need not be the equality of both token keys, so the
+	// keys themselves are compared.
+	srcKeys, rtKeys []string
+
+	// resolved holds the result of every source token whose group has been
+	// resolved; allocated on first use.
+	resolved []innerFound
+
+	memo  [innerMemo]innerFound
+	found int // results stored in memo so far, the oldest overwritten first
+}
+
+// innerFound is a remembered result of innerMatcher.find.
+type innerFound struct {
+	src, rt int32
+	ok      bool
+	done    bool // resolved only: the group of this token is resolved
+}
+
+// innerScratch holds the pair hash slices of an innerMatcher between calls.
+type innerScratch struct {
+	src, rt []uint64
+}
+
+// maxInnerScratch is the largest slice capacity innerScratch keeps when it
+// goes back to the pool, so one huge statement does not pin its memory.
+const maxInnerScratch = 1 << 14
+
+var innerScratchPool = sync.Pool{New: func() any { return new(innerScratch) }}
+
+func getInnerScratch() *innerScratch {
+	s, ok := innerScratchPool.Get().(*innerScratch)
+	if !ok {
+		s = new(innerScratch)
+	}
+	return s
+}
+
+func putInnerScratch(s *innerScratch) {
+	if cap(s.src) > maxInnerScratch {
+		s.src = nil
+	}
+	if cap(s.rt) > maxInnerScratch {
+		s.rt = nil
+	}
+	s.src, s.rt = s.src[:0], s.rt[:0]
+	innerScratchPool.Put(s)
+}
+
+// init hashes the pair keys of src and rt into the slices of scratch, and
+// groups them by hash when group is set.
+func (m *innerMatcher) init(src []models.TokenWithSpan, rt []renderedToken, scratch *innerScratch, group bool) {
+	m.src, m.rt = src, rt
+	m.srcPair = slices.Grow(scratch.src[:0], len(src))[:len(src)]
+	m.rtPair = slices.Grow(scratch.rt[:0], len(rt))[:len(rt)]
+	scratch.src, scratch.rt = m.srcPair, m.rtPair
+	sep := false
+	// Hash every token into the pair slice first, then mix each with the
+	// next one in place.
+	for i := range src {
+		h, s := tokenKeyHash(src[i].Token.Type, src[i].Token.Value)
+		m.srcPair[i] = h
+		sep = sep || s
+	}
+	for i := range rt {
+		h, s := tokenKeyHash(rt[i].typ, rt[i].value)
+		m.rtPair[i] = h
+		sep = sep || s
+	}
+	if sep {
+		m.srcKeys = pairKeys(src, func(t models.TokenWithSpan) string { return tokenKey(t.Token) })
+		m.rtKeys = pairKeys(rt, func(t renderedToken) string { return tokenKey(models.Token{Type: t.typ, Value: t.value}) })
+		for i, k := range m.srcKeys {
+			m.srcPair[i] = stringHash(k)
+		}
+		for i, k := range m.rtKeys {
+			m.rtPair[i] = stringHash(k)
+		}
+	} else {
+		mixPairs(m.srcPair)
+		mixPairs(m.rtPair)
+	}
+	if group {
+		m.groups = make(map[uint64][]int32, len(src))
+		for i, h := range m.srcPair {
+			m.groups[h] = append(m.groups[h], int32(i))
+		}
+		for j, h := range m.rtPair {
+			m.groups[h] = append(m.groups[h], int32(len(src)+j))
+		}
+	}
+}
+
+// mixPairs turns the token hashes h into pair hashes: h[i] mixed with
+// h[i+1], and with the hash of the empty key for the last token (whose next
+// key pairKeys leaves empty).
+func mixPairs(h []uint64) {
+	for i := range h {
+		next := uint64(keyHashOffset)
+		if i+1 < len(h) {
+			next = h[i+1]
+		}
+		h[i] = pairHash(h[i], next)
+	}
+}
+
+// pairHash mixes the key hashes of a token and the token after it.
+func pairHash(a, b uint64) uint64 {
+	h := a ^ (b * 0x9e3779b97f4a7c15)
+	h ^= h >> 32
+	return h * 0xd6e8feb86659fd93
+}
+
+// find returns the rendered token that corresponds to source token i, as
+// described for innerMatcher.
+func (m *innerMatcher) find(i int) (int, bool) {
+	for k := range min(m.found, innerMemo) {
+		if f := m.memo[k]; int(f.src) == i {
+			return int(f.rt), f.ok
+		}
+	}
+	r, ok := m.match(i)
+	m.memo[m.found%innerMemo] = innerFound{src: int32(i), rt: int32(r), ok: ok}
+	m.found++
+	return r, ok
+}
+
+// match is find without the memo.
+func (m *innerMatcher) match(i int) (int, bool) {
+	if m.groups != nil {
+		if m.resolved == nil {
+			m.resolved = make([]innerFound, len(m.src))
+		}
+		if !m.resolved[i].done {
+			m.resolveGroup(m.srcPair[i])
+		}
+		f := m.resolved[i]
+		return int(f.rt), f.ok
+	}
+	h := m.srcPair[i]
+	ord, total := 0, 0
+	at, count := 0, 0
+	for k, x := range m.srcPair {
+		if x == h && (k == i || m.srcPairEqual(k, i)) {
+			if k < i {
+				ord++
+			}
+			total++
+		}
+	}
+	for j, x := range m.rtPair {
+		if x == h && m.crossPairEqual(i, j) {
+			if count == ord {
+				at = j
+			}
+			count++
+		}
+	}
+	if count != total || ord >= count {
+		return 0, false
+	}
+	return at, true
+}
+
+// resolveGroup resolves every source token whose pair hash is h in one pass
+// over the group, so that a pair repeated many times costs one scan however
+// many of its tokens carry a comment. A hash collision may put tokens with
+// different pair keys in one group; the exact comparisons tell them apart
+// and they are tracked as separate classes.
+func (m *innerMatcher) resolveGroup(h uint64) {
+	type class struct {
+		rep, total int
+		rts        []int
+	}
+	type member struct{ k, class, ord int }
+	var classes []class
+	var srcs []member
+	members := m.groups[h]
+	// Source indexes come first in a group, so every class is complete
+	// before the first rendered index.
+	for _, x := range members {
+		k := int(x)
+		if k >= len(m.src) {
+			break
+		}
+		c := 0
+		for c < len(classes) && !m.srcPairEqual(classes[c].rep, k) {
+			c++
+		}
+		if c == len(classes) {
+			classes = append(classes, class{rep: k})
+		}
+		srcs = append(srcs, member{k: k, class: c, ord: classes[c].total})
+		classes[c].total++
+	}
+	for _, x := range members[len(srcs):] {
+		j := int(x) - len(m.src)
+		for c := range classes {
+			if m.crossPairEqual(classes[c].rep, j) {
+				classes[c].rts = append(classes[c].rts, j)
+				break
+			}
+		}
+	}
+	for _, s := range srcs {
+		c := classes[s.class]
+		f := innerFound{src: int32(s.k), done: true}
+		if len(c.rts) == c.total && s.ord < len(c.rts) {
+			f.rt, f.ok = int32(c.rts[s.ord]), true
+		}
+		m.resolved[s.k] = f
+	}
+}
+
+// srcPairEqual reports whether the pair keys of source tokens a and b are
+// equal.
+func (m *innerMatcher) srcPairEqual(a, b int) bool {
+	if m.srcKeys != nil {
+		return m.srcKeys[a] == m.srcKeys[b]
+	}
+	ta, va := m.srcAt(a)
+	tb, vb := m.srcAt(b)
+	if !tokenKeyEqual(ta, va, tb, vb) {
+		return false
+	}
+	ta, va = m.srcAt(a + 1)
+	tb, vb = m.srcAt(b + 1)
+	return tokenKeyEqual(ta, va, tb, vb)
+}
+
+// crossPairEqual reports whether the pair keys of source token i and
+// rendered token j are equal.
+func (m *innerMatcher) crossPairEqual(i, j int) bool {
+	if m.srcKeys != nil {
+		return m.srcKeys[i] == m.rtKeys[j]
+	}
+	ta, va := m.srcAt(i)
+	tb, vb := m.rtAt(j)
+	if !tokenKeyEqual(ta, va, tb, vb) {
+		return false
+	}
+	ta, va = m.srcAt(i + 1)
+	tb, vb = m.rtAt(j + 1)
+	return tokenKeyEqual(ta, va, tb, vb)
+}
+
+// srcAt returns the type and value of source token i; past the end it is
+// the end of input, whose key is the empty key pairKeys uses there.
+func (m *innerMatcher) srcAt(i int) (models.TokenType, string) {
+	if i >= len(m.src) {
+		return models.TokenTypeEOF, ""
+	}
+	return m.src[i].Token.Type, m.src[i].Token.Value
+}
+
+// rtAt is srcAt for the rendered tokens.
+func (m *innerMatcher) rtAt(j int) (models.TokenType, string) {
+	if j >= len(m.rt) {
+		return models.TokenTypeEOF, ""
+	}
+	return m.rt[j].typ, m.rt[j].value
+}
+
+// keyClass is the kind of a tokenKey: an upper-cased value, or the key all
+// string literals share.
+type keyClass uint8
+
+const (
+	keyValue keyClass = iota
+	keyString
+)
+
+// tokenKeyClass returns what tokenKey compares for a token: its class and,
+// for a value, the text whose upper-case form is the key ("" for ';' and
+// the end of input, "JOIN" for INNER JOIN).
+func tokenKeyClass(typ models.TokenType, v string) (keyClass, string) {
+	switch typ {
+	case models.TokenTypeEOF, models.TokenTypeSemicolon:
+		return keyValue, ""
+	case models.TokenTypeString, models.TokenTypeSingleQuotedString,
+		models.TokenTypeTripleSingleQuotedString, models.TokenTypeTripleDoubleQuotedString,
+		models.TokenTypeDollarQuotedString, models.TokenTypeByteStringLiteral,
+		models.TokenTypeNationalStringLiteral, models.TokenTypeEscapedStringLiteral,
+		models.TokenTypeUnicodeStringLiteral, models.TokenTypeHexStringLiteral:
+		return keyString, ""
+	}
+	// Every rune of the upper-case form takes one to four bytes of v.
+	if n := len("INNER JOIN"); len(v) >= n && len(v) <= utf8.UTFMax*n &&
+		(v[0]|0x20 == 'i' || v[0] >= utf8.RuneSelf) && upperEqual(v, "INNER JOIN") {
+		return keyValue, "JOIN"
+	}
+	return keyValue, v
+}
+
+// tokenKeyEqual reports whether tokenKey of the two tokens is the same,
+// without building the keys.
+func tokenKeyEqual(ta models.TokenType, va string, tb models.TokenType, vb string) bool {
+	ca, ka := tokenKeyClass(ta, va)
+	cb, kb := tokenKeyClass(tb, vb)
+	return ca == cb && (ca == keyString || upperEqual(ka, kb))
+}
+
+// keyHashOffset and keyHashPrime are the 64-bit FNV-1a parameters of
+// tokenKeyHash; keyHashOffset is the hash of the empty key.
+const (
+	keyHashOffset = 14695981039346656037
+	keyHashPrime  = 1099511628211
+)
+
+// keyHashString is the hash of the key of every string literal.
+const keyHashString = 0x5bd1e9955bd1e995
+
+// tokenKeyHash returns a hash of tokenKey of the token: equal keys have
+// equal hashes. sep reports that the value holds the byte pairKeys puts
+// between two keys.
+func tokenKeyHash(typ models.TokenType, v string) (h uint64, sep bool) {
+	c, k := tokenKeyClass(typ, v)
+	if c == keyString {
+		return keyHashString, false
+	}
+	return upperHashSep(k)
+}
+
+// upperHashSep returns the FNV-1a hash of the runes of strings.ToUpper(v),
+// one step per rune, computed without building the string, and reports
+// whether v holds the pair key separator byte.
+func upperHashSep(v string) (h uint64, sep bool) {
+	h = keyHashOffset
+	for i := 0; i < len(v); {
+		c := v[i]
+		if c < utf8.RuneSelf {
+			sep = sep || c == pairKeySep
+			h = (h ^ uint64(asciiUpper[c])) * keyHashPrime
+			i++
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(v[i:])
+		h = (h ^ uint64(unicode.ToUpper(r))) * keyHashPrime
+		i += n
+	}
+	return h, sep
+}
+
+// pairKeySep is the byte pairKeys writes between the two keys of a pair.
+const pairKeySep = '\x01'
+
+// stringHash is the FNV-1a hash of the bytes of s.
+func stringHash(s string) uint64 {
+	h := uint64(keyHashOffset)
+	for i := 0; i < len(s); i++ {
+		h = (h ^ uint64(s[i])) * keyHashPrime
+	}
+	return h
+}
+
+// upperEqual reports whether strings.ToUpper(a) == strings.ToUpper(b)
+// without building either. strings.ToUpper maps every rune (an invalid byte
+// reads as utf8.RuneError) with unicode.ToUpper, so the upper-case forms are
+// equal exactly when the mapped rune sequences are. Unlike strings.EqualFold
+// this does not equate the Kelvin sign with K.
+func upperEqual(a, b string) bool {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		ca, cb := a[i], b[j]
+		if ca < utf8.RuneSelf && cb < utf8.RuneSelf {
+			if asciiUpper[ca] != asciiUpper[cb] {
+				return false
+			}
+			i++
+			j++
+			continue
+		}
+		ra, na := utf8.DecodeRuneInString(a[i:])
+		rb, nb := utf8.DecodeRuneInString(b[j:])
+		if unicode.ToUpper(ra) != unicode.ToUpper(rb) {
+			return false
+		}
+		i += na
+		j += nb
+	}
+	return i == len(a) && j == len(b)
 }

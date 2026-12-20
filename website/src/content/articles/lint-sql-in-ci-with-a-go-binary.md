@@ -16,7 +16,7 @@ SQL linters exist in several ecosystems. The most popular, SQLFluff, is a Python
 A Go binary removes most of that:
 
 - **One file.** `go install` produces a single executable with no runtime dependencies. In CI it is one cached download.
-- **Exact pinning.** `@v1.18.2` in the install command pins every rule and every parser decision. A new release cannot change your build overnight.
+- **Exact pinning.** `@v1.19.0` in the install command pins every rule and every parser decision. A new release cannot change your build overnight.
 - **Same binary everywhere.** Developers run the same version in a pre-commit hook that CI runs on the pull request, so "passes locally, fails in CI" stops happening.
 - **Fast start-up.** There is no interpreter to boot, which matters when a hook runs on every commit.
 
@@ -29,18 +29,20 @@ Linting SQL in CI is really three separate checks, and it helps to keep them apa
 | Check | Command | Fails when |
 |---|---|---|
 | Syntax | `gosqlx validate` | A file does not parse in the chosen dialect |
-| Style | `gosqlx lint` | A rule reports a violation, such as lowercase keywords or trailing whitespace |
+| Style | `gosqlx lint --fail-on-warn` | A rule reports an error or a warning, such as lowercase keywords or trailing whitespace |
 | Formatting | `gosqlx format --check` | A file differs from the formatter's output |
 
 Each exits with a non-zero status on failure, so they work in any CI system:
 
 ```bash
-go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@v1.18.2
+go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@v1.19.0
 
 gosqlx validate -r --dialect postgresql ./sql
-gosqlx lint -r ./sql
+gosqlx lint --fail-on-warn -r ./sql
 gosqlx format --check $(git ls-files '*.sql')
 ```
+
+Without `--fail-on-warn`, `gosqlx lint` fails only on error-severity violations and syntax errors; info rules never fail it. Since v1.19.0 files follow that rule too, where earlier releases failed a file on any violation, so keep the flag when warnings should block a merge.
 
 A syntax error points at the exact position and links to the error code reference:
 
@@ -84,7 +86,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27'
-      - run: go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@v1.18.2
+      - run: go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@v1.19.0
       - run: gosqlx action --files '**/*.sql' --severity warning
       - run: gosqlx format --check $(git ls-files '*.sql')
 ```

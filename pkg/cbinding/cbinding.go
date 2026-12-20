@@ -71,6 +71,7 @@ import "C"
 import (
 	"regexp"
 	"strconv"
+	"strings"
 	"unsafe"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -108,8 +109,10 @@ type ValidationResult struct {
 
 // FormatResult represents the result of formatting SQL.
 type FormatResult struct {
-	Success   bool   `json:"success"`
-	Formatted string `json:"formatted,omitempty"`
+	Success bool `json:"success"`
+	// Formatted is always present, so blank input that formats to ""
+	// is told apart from a missing result (#1051); it is "" on failure.
+	Formatted string `json:"formatted"`
 	Error     string `json:"error,omitempty"`
 	// ErrorCode is set only by the *_dialect exports for an unknown dialect.
 	ErrorCode string `json:"error_code,omitempty"`
@@ -182,8 +185,20 @@ func statementTypeName(stmt ast.Statement) string {
 	case *ast.TruncateStatement:
 		return "TRUNCATE"
 	default:
+		return otherStatementName(stmt)
+	}
+}
+
+// otherStatementName names statements without a dedicated C-binding constant
+// (T-SQL blocks, control flow, DECLARE, EXEC and other typed procedural nodes)
+// by their ast.StatementKind in upper-snake style, so BEGIN TRY is "BEGIN_TRY"
+// rather than "OTHER". "OTHER" remains only for statements with no kind.
+func otherStatementName(stmt ast.Statement) string {
+	kind := strings.Join(strings.Fields(ast.StatementKind(stmt)), "_")
+	if kind == "" {
 		return "OTHER"
 	}
+	return kind
 }
 
 // gosqlx_parse parses a SQL string and returns a JSON-encoded ParseResult.

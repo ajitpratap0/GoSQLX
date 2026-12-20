@@ -129,8 +129,8 @@ func TestTokenizer_CommentsBetweenTokens(t *testing.T) {
 	for _, tok := range tokens {
 		vals = append(vals, tok.Token.Value)
 	}
-	// A trailing comment yields an empty EOF-typed token before the final EOF.
-	if got, want := strings.Join(vals, "|"), "SELECT|1||"; got != want {
+	// A trailing comment yields no token: only the final EOF follows "1".
+	if got, want := strings.Join(vals, "|"), "SELECT|1|"; got != want {
 		t.Fatalf("token values = %q, want %q", got, want)
 	}
 

@@ -131,16 +131,26 @@ pygosqlx.validate(sql, dialect="sqlserver")  # True
 pygosqlx.extract_tables(sql, dialect="sqlserver")  # ['dbo.users']
 pygosqlx.format("SELECT `id` FROM `users`", dialect="mysql")
 
+# Names are case-insensitive and common aliases are accepted
+pygosqlx.validate("SELECT 1", dialect="Postgres")  # same as "postgresql"
+
 # An unknown dialect raises UnsupportedDialectError (also a ValueError)
-pygosqlx.parse("SELECT 1", dialect="postgres")  # use "postgresql"
+pygosqlx.parse("SELECT 1", dialect="mysq")
 ```
+
+The accepted aliases are `postgres` and `pg` (PostgreSQL), `mssql`, `tsql`,
+`sql-server` and `sql_server` (SQL Server), `plsql` and `pl/sql` (Oracle),
+`sqlite3`, `ch` (ClickHouse), `bq` (BigQuery), and `ansi` and `standard`
+(generic).
 
 ### Linting
 
 `lint()` runs the same rule set as the `gosqlx lint` CLI command (L001-L010:
 whitespace, indentation, line length, column alignment, keyword case, comma
 placement, aliasing). SQL that does not parse is still linted by the text and
-token rules.
+token rules, and `parse_error` is set. `result.passed` is the CLI's exit code as
+a boolean: false for a parse error or an error-severity violation; warnings and
+info do not fail.
 
 ```python
 result = pygosqlx.lint("select id from users  ", max_line_length=100)
@@ -150,6 +160,9 @@ for v in result.violations:
 # L007 warning 1 1 Keyword 'select' should be uppercase: 'SELECT'
 # ...
 print(result.is_clean, result.violation_count)
+# False 4
+print(result.passed, result.warning_count, result.info_count)
+# True 3 1
 ```
 
 ### Security scanning
@@ -224,29 +237,30 @@ except GoSQLXError as e:
 | `parse(sql, *, dialect=None)` | `ParseResult` | Parse SQL; raises `ParseError` on failure |
 | `validate(sql, *, dialect=None)` | `bool` | Check if SQL is syntactically valid |
 | `validate_detailed(sql, *, dialect=None)` | `ValidationResult` | Validate with error line/column details |
-| `format(sql, *, dialect=None)` | `str` | Format/pretty-print a SQL statement |
+| `format(sql, *, dialect=None)` | `str` | Format/pretty-print a SQL statement; blank input returns `""` and comment-only input is returned unchanged |
 | `extract_tables(sql, *, dialect=None)` | `list[str]` | Extract all table names |
 | `extract_columns(sql, *, dialect=None)` | `list[str]` | Extract all column names |
 | `extract_functions(sql, *, dialect=None)` | `list[str]` | Extract all function calls |
 | `extract_metadata(sql, *, dialect=None)` | `Metadata` | Extract tables, columns, functions, and qualified names |
 | `lint(sql, *, dialect=None, max_line_length=None)` | `LintResult` | Lint with the `gosqlx lint` rule set (L001-L010); `max_line_length` defaults to 100 |
 | `security_scan(sql)` | `SecurityScanResult` | Scan for SQL injection patterns |
-| `transpile(sql, from_dialect, to_dialect)` | `str` | Convert SQL between dialects; raises `TranspileError` on failure |
+| `transpile(sql, from_dialect, to_dialect)` | `str` | Convert SQL between dialects (`""` for input with no statements); raises `TranspileError` on failure |
 | `dialects()` | `list[str]` | Names accepted by every `dialect` argument |
 | `version()` | `str` | Get the GoSQLX library version |
 
-`dialect` must be one of the names returned by `dialects()`; an unknown name
-raises `UnsupportedDialectError`.
+`dialect` is one of the names returned by `dialects()` or one of their
+aliases (see [Dialects](#dialects)), in any letter case; an unknown name raises
+`UnsupportedDialectError`.
 
 ### Data Types
 
 | Type | Fields |
 |---|---|
-| `ParseResult` | `statement_count: int`, `statement_types: list[str]` |
+| `ParseResult` | `statement_count: int`, `statement_types: list[str]` (statement kinds such as `SELECT`, `UNION`, `VALUES`, `ALTER`, `CREATE_SEQUENCE`, `BEGIN_TRY`; `OTHER` only for a statement with no kind) |
 | `ValidationResult` | `valid: bool`, `error: str?`, `error_line: int?`, `error_column: int?` |
 | `Metadata` | `tables`, `columns`, `functions`, `tables_qualified`, `columns_qualified` |
 | `QualifiedName` | `name: str`, `schema: str`, `table: str` |
-| `LintResult` | `violations: list[LintViolation]`; properties `violation_count`, `is_clean` |
+| `LintResult` | `violations: list[LintViolation]`, `parse_error: str`, `verdict: Optional[bool]` (the library's `passed`); properties `violation_count`, `is_clean`, `error_count`, `warning_count`, `info_count`, `passed` (the `gosqlx lint` exit code: false for a parse error or an error-severity violation) |
 | `LintViolation` | `rule`, `rule_name`, `severity`, `message`, `line`, `column`, `suggestion`, `can_auto_fix` |
 | `SecurityScanResult` | `findings: list[SecurityFinding]`, `total_count`, `critical_count`, `high_count`, `medium_count`, `low_count`; properties `is_clean`, `has_critical`, `has_high` |
 | `SecurityFinding` | `severity`, `pattern`, `description`, `risk`, `line: int?`, `column: int?`, `sql`, `suggestion` |
@@ -263,6 +277,25 @@ raises `UnsupportedDialectError`.
 | `UnsupportedDialectError` | `GoSQLXError`, `ValueError` | A `dialect` argument is not a supported dialect (`code` is `E4002`) |
 
 All exceptions have `message`, `code`, `line`, and `column` attributes.
+
+Invalid SQL arguments are rejected before they reach the library: a value that
+is not a `str` raises `TypeError`, and a string with an embedded NUL character
+or a lone surrogate raises `ValueError`.
+
+### Changes in 1.19.0
+
+- `statement_types` names statement kinds (`UNION`, `VALUES`, `ALTER`,
+  `CREATE_SEQUENCE`, `BEGIN_TRY`, ...) where it used to say `OTHER`.
+- `dialect` arguments are case-insensitive and accept aliases such as
+  `postgres`, `pg`, `mssql` and `tsql`.
+- Non-`str` SQL raises `TypeError`; an embedded NUL or a lone surrogate raises
+  `ValueError`.
+- `extract_*` and `lint` see the statements inside SQL Server `BEGIN ... END`
+  and `BEGIN TRY ... END CATCH` blocks (with `dialect="sqlserver"`).
+- `lint` results carry `error_count`, `warning_count`, `info_count`, `passed`
+  and `parse_error`; empty, comment-only and `;` input is valid with zero
+  statements.
+- Building from source needs Go 1.27 or later.
 
 ## Platform Support
 

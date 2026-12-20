@@ -31,23 +31,26 @@ import (
 //
 // INTO is optional in MySQL and MariaDB; RETURNING is MariaDB 10.5+.
 func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
-	if p.isType(models.TokenTypeInto) {
+	noInto := !p.isType(models.TokenTypeInto)
+	if !noInto {
 		p.advance() // Consume INTO
 	} else if !p.isMySQLFamily() {
 		return nil, p.expectedError("INTO")
 	}
 
-	tableName, err := p.parseQualifiedName()
+	tableName, tableQuote, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}
 
 	var columns []ast.Expression
+	emptyColumns := false
 	if p.isType(models.TokenTypeLParen) && !p.isInsertQueryParenStart() {
 		columns, err = p.parseInsertColumnList()
 		if err != nil {
 			return nil, err
 		}
+		emptyColumns = len(columns) == 0
 	}
 
 	var (
@@ -89,11 +92,12 @@ func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
 	replStmt := ast.GetReplaceStatement()
 	p.notePooledDraw()
 
-	replStmt.TableName = tableName
+	replStmt.TableName, replStmt.TableNameQuote = tableName, tableQuote
 	replStmt.Columns = append(replStmt.Columns, columns...)
 	replStmt.Values = append(replStmt.Values, values...)
 	replStmt.Query = query
 	replStmt.SetSyntax = setSyntax
-	replStmt.Returning = append(replStmt.Returning, returning...)
+	replStmt.NoInto, replStmt.EmptyColumnList = noInto, emptyColumns
+	replStmt.Returning = returning
 	return replStmt, nil
 }

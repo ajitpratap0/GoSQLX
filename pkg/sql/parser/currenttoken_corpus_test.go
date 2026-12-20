@@ -7,12 +7,17 @@ import (
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/goldens"
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
+
+// currentTokenRaceStride is the corpus stride of
+// TestCurrentTokenSentinelUnmodifiedOverCorpus under the race detector.
+const currentTokenRaceStride = 4
 
 // TestCurrentTokenSentinelUnmodifiedOverCorpus drives all three token entry
 // points over the whole W0-02 benchmark corpus under every dialect and
@@ -22,14 +27,20 @@ import (
 // parser is reset and must hold no pointer into the token slice.
 func TestCurrentTokenSentinelUnmodifiedOverCorpus(t *testing.T) {
 	stmts := goldens.Corpus(t)
-	for _, dn := range goldens.Dialects() {
+	for di, dn := range goldens.Dialects() {
 		d := keywords.SQLDialect(dn)
 		tkz, err := tokenizer.NewWithDialect(d)
 		if err != nil {
 			t.Fatalf("%s: tokenizer: %v", dn, err)
 		}
 		p := parser.NewParser(parser.WithDialect(dn))
-		for _, st := range stmts {
+		for i, st := range stmts {
+			// Under -race each dialect checks every currentTokenRaceStride-th
+			// statement, offset by dialect so the dialects together cover the
+			// corpus (see internal/racedetect).
+			if !racedetect.Keep(i+di, currentTokenRaceStride) {
+				continue
+			}
 			toks, terr := tkz.Tokenize([]byte(st.SQL))
 			if terr != nil {
 				tkz.Reset()

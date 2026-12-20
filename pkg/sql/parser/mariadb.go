@@ -21,6 +21,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -50,12 +51,102 @@ func (p *Parser) isMariaDBClauseStartAt() bool {
 		next := p.peekToken()
 		return strings.EqualFold(next.Token.Value, "WITH")
 	}
+	if equalsUpper(val, "MODEL") {
+		return p.isModelClauseStart()
+	}
 	return false
+}
+
+// isModelClauseStart reports whether the current MODEL word starts an Oracle
+// MODEL clause rather than naming a table or column alias: the word after it
+// is one that only the clause takes there.
+func (p *Parser) isModelClauseStart() bool {
+	if p.dialectTyped != dialect.Oracle || !p.isUnquotedWord("MODEL") {
+		return false
+	}
+	switch strings.ToUpper(p.peekToken().Token.Value) {
+	case "DIMENSION", "PARTITION", "RETURN", "IGNORE", "KEEP", "UNIQUE", "REFERENCE", "MAIN":
+		return p.peekToken().Token.Quote == 0
+	}
+	return false
+}
+
+// parseModelClause parses an Oracle MODEL clause, kept as written (see
+// ast.ModelClause). The current token is MODEL. The clause runs to the first
+// token outside parentheses that ends the query block: ORDER BY, FETCH,
+// OFFSET, a set operator, FOR UPDATE, WINDOW, ')', ';' or the end.
+func (p *Parser) parseModelClause() (*ast.ModelClause, error) {
+	pos := p.currentLocation()
+	p.advance() // MODEL
+	start := p.currentPos
+	depth := 0
+	i := start
+scan:
+	for ; i < len(p.tokens); i++ {
+		t := p.tokens[i].Token
+		switch t.Type {
+		case models.TokenTypeLParen, models.TokenTypeLBracket:
+			depth++
+			continue
+		case models.TokenTypeRParen, models.TokenTypeRBracket:
+			if depth == 0 {
+				break scan
+			}
+			depth--
+			continue
+		case models.TokenTypeSemicolon, models.TokenTypeEOF:
+			break scan
+		}
+		if depth > 0 || t.Quote != 0 {
+			continue
+		}
+		switch strings.ToUpper(t.Value) {
+		case "ORDER":
+			// ORDER BY / ORDER SIBLINGS BY; the rule options AUTOMATIC ORDER
+			// and SEQUENTIAL ORDER are part of the clause.
+			if w := strings.ToUpper(p.tokenAt(i - p.currentPos + 1).Token.Value); w == "BY" || w == "SIBLINGS" {
+				break scan
+			}
+		case "FOR":
+			if strings.EqualFold(p.tokenAt(i-p.currentPos+1).Token.Value, "UPDATE") {
+				break scan
+			}
+		case "FETCH", "OFFSET", "UNION", "INTERSECT", "MINUS", "EXCEPT", "WINDOW":
+			break scan
+		}
+	}
+	if depth != 0 {
+		p.seek(i)
+		return nil, p.expectedError(")")
+	}
+	if i == start {
+		return nil, p.expectedError("MODEL clause")
+	}
+	text := p.renderTokenRange(start, i)
+	p.seek(i)
+	return &ast.ModelClause{Text: text, Pos: pos}, nil
+}
+
+// sequenceTableOptionSpecs are the table options MariaDB accepts after the
+// options of CREATE SEQUENCE (they describe its backing table).
+var sequenceTableOptionSpecs = []optionSpec{
+	{[]string{"DEFAULT", "CHARACTER", "SET"}, optEqValue},
+	{[]string{"DEFAULT", "CHARSET"}, optEqValue},
+	{[]string{"DEFAULT", "COLLATE"}, optEqValue},
+	{[]string{"CHARACTER", "SET"}, optEqValue},
+	{[]string{"CHARSET"}, optEqValue},
+	{[]string{"COLLATE"}, optEqValue},
+	{[]string{"ENGINE"}, optEqValue},
+	{[]string{"COMMENT"}, optEqValue},
+	{[]string{"ROW_FORMAT"}, optEqValue},
+	{[]string{"KEY_BLOCK_SIZE"}, optEqValue},
+	{[]string{"PAGE_CHECKSUM"}, optEqValue},
+	{[]string{"TRANSACTIONAL"}, optEqValue},
 }
 
 // parseCreateSequenceStatement parses:
 //
-//	CREATE [OR REPLACE] SEQUENCE [IF NOT EXISTS] name [options...]
+//	CREATE [OR REPLACE] [TEMPORARY] SEQUENCE [IF NOT EXISTS] name [options...] [table options...]
 //
 // The caller has already consumed CREATE and SEQUENCE.
 func (p *Parser) parseCreateSequenceStatement(orReplace bool) (*ast.CreateSequenceStatement, error) {
@@ -77,21 +168,42 @@ func (p *Parser) parseCreateSequenceStatement(orReplace bool) (*ast.CreateSequen
 		stmt.IfNotExists = true
 	}
 
-	name := p.parseIdent()
-	if name == nil || name.Name == "" {
-		return nil, p.expectedError("sequence name")
-	}
-	stmt.Name = name
-
-	opts, err := p.parseSequenceOptions()
+	name, err := p.parseSequenceName()
 	if err != nil {
 		return nil, err
 	}
-	stmt.Options = opts
+	stmt.Name = name
+
+	// Sequence options and table options may be mixed in any order.
+	for {
+		before := p.currentPos
+		if err := p.parseSequenceOptions(&stmt.Options); err != nil {
+			return nil, err
+		}
+		if stmt.TableOptions, err = p.parseTableOptions(sequenceTableOptionSpecs, stmt.TableOptions); err != nil {
+			return nil, err
+		}
+		if p.currentPos == before {
+			break
+		}
+	}
 	return stmt, nil
 }
 
-// parseDropSequenceStatement parses: DROP SEQUENCE [IF EXISTS | IF NOT EXISTS] name
+// parseSequenceName parses a possibly qualified sequence name.
+func (p *Parser) parseSequenceName() (*ast.Identifier, error) {
+	pos := p.currentLocation()
+	name, quotes, err := p.parseQualifiedNameQuoted()
+	if err != nil {
+		return nil, p.qualifiedNameError(err, "sequence name")
+	}
+	return &ast.Identifier{Name: name, Pos: pos, Quotes: quotes}, nil
+}
+
+// parseDropSequenceStatement parses:
+//
+//	DROP SEQUENCE [IF EXISTS | IF NOT EXISTS] name [, name ...]
+//
 // The caller has already consumed DROP and SEQUENCE.
 func (p *Parser) parseDropSequenceStatement() (*ast.DropSequenceStatement, error) {
 	stmt := ast.NewDropSequenceStatement()
@@ -117,11 +229,19 @@ func (p *Parser) parseDropSequenceStatement() (*ast.DropSequenceStatement, error
 		}
 	}
 
-	name := p.parseIdent()
-	if name == nil || name.Name == "" {
-		return nil, p.expectedError("sequence name")
+	name, err := p.parseSequenceName()
+	if err != nil {
+		return nil, err
 	}
 	stmt.Name = name
+	for p.isType(models.TokenTypeComma) {
+		p.advance()
+		more, err := p.parseSequenceName()
+		if err != nil {
+			return nil, err
+		}
+		stmt.MoreNames = append(stmt.MoreNames, more)
+	}
 	return stmt, nil
 }
 
@@ -140,23 +260,49 @@ func (p *Parser) parseAlterSequenceStatement() (*ast.AlterSequenceStatement, err
 		stmt.IfExists = true
 	}
 
-	name := p.parseIdent()
-	if name == nil || name.Name == "" {
-		return nil, p.expectedError("sequence name")
-	}
-	stmt.Name = name
-
-	opts, err := p.parseSequenceOptions()
+	name, err := p.parseSequenceName()
 	if err != nil {
 		return nil, err
 	}
-	stmt.Options = opts
+	stmt.Name = name
+
+	if err := p.parseSequenceOptions(&stmt.Options); err != nil {
+		return nil, err
+	}
 	return stmt, nil
 }
 
-// parseSequenceOptions parses sequence option keywords until no more are found.
-func (p *Parser) parseSequenceOptions() (ast.SequenceOptions, error) {
-	var opts ast.SequenceOptions
+// skipSequenceEquals consumes the optional "=" of a sequence option written
+// as NAME = value.
+func (p *Parser) skipSequenceEquals() bool {
+	if p.isType(models.TokenTypeEq) {
+		p.advance()
+		return true
+	}
+	return false
+}
+
+// sequenceValueForm consumes the word (WITH, BY) or "=" before a sequence
+// option value, if any, and returns which was written (ast.SeqFormWord,
+// SeqFormEquals or SeqFormBare). word is "" for options without a word.
+func (p *Parser) sequenceValueForm(word string) uint16 {
+	if word != "" && strings.EqualFold(p.currentToken.Token.Value, word) {
+		p.advance()
+		return ast.SeqFormWord
+	}
+	if p.skipSequenceEquals() {
+		return ast.SeqFormEquals
+	}
+	if word == "" {
+		return ast.SeqFormWord
+	}
+	return ast.SeqFormBare
+}
+
+// parseSequenceOptions parses sequence option keywords into opts until no
+// more are found. Values may be signed (START WITH -1) and, in MariaDB, may
+// be written with "=" instead of a word (START = 5, CACHE = 5).
+func (p *Parser) parseSequenceOptions(opts *ast.SequenceOptions) error {
 	for {
 		if p.isType(models.TokenTypeSemicolon) || p.isType(models.TokenTypeEOF) {
 			break
@@ -164,56 +310,67 @@ func (p *Parser) parseSequenceOptions() (ast.SequenceOptions, error) {
 
 		word := strings.ToUpper(p.currentToken.Token.Value)
 		switch word {
+		case "AS":
+			p.advance()
+			typ, err := p.parseSequenceIntType()
+			if err != nil {
+				return err
+			}
+			opts.DataType = typ
 		case "START":
 			p.advance()
-			if strings.EqualFold(p.currentToken.Token.Value, "WITH") {
-				p.advance()
-			}
+			opts.SetForm(ast.SeqStart, p.sequenceValueForm("WITH"))
 			lit, err := p.parseNumericLit()
 			if err != nil {
-				return opts, err
+				return err
 			}
 			opts.StartWith = lit
 		case "INCREMENT":
 			p.advance()
-			if strings.EqualFold(p.currentToken.Token.Value, "BY") {
-				p.advance()
-			}
+			opts.SetForm(ast.SeqIncrement, p.sequenceValueForm("BY"))
 			lit, err := p.parseNumericLit()
 			if err != nil {
-				return opts, err
+				return err
 			}
 			opts.IncrementBy = lit
 		case "MINVALUE":
 			p.advance()
+			opts.SetForm(ast.SeqMinValue, p.sequenceValueForm(""))
 			lit, err := p.parseNumericLit()
 			if err != nil {
-				return opts, err
+				return err
 			}
-			opts.MinValue = lit
+			opts.MinValue, opts.NoMinValue = lit, false
 		case "MAXVALUE":
 			p.advance()
+			opts.SetForm(ast.SeqMaxValue, p.sequenceValueForm(""))
 			lit, err := p.parseNumericLit()
 			if err != nil {
-				return opts, err
+				return err
 			}
-			opts.MaxValue = lit
+			opts.MaxValue, opts.NoMaxValue = lit, false
+		case "NOMINVALUE":
+			p.advance()
+			opts.MinValue, opts.NoMinValue = nil, true
+		case "NOMAXVALUE":
+			p.advance()
+			opts.MaxValue, opts.NoMaxValue = nil, true
 		case "NO":
 			p.advance()
 			sub := strings.ToUpper(p.currentToken.Token.Value)
 			p.advance()
 			switch sub {
 			case "MINVALUE":
-				opts.MinValue = nil
+				opts.MinValue, opts.NoMinValue = nil, true
 			case "MAXVALUE":
-				opts.MaxValue = nil
+				opts.MaxValue, opts.NoMaxValue = nil, true
 			case "CYCLE":
 				opts.CycleMode = ast.NoCycleBehavior
 			case "CACHE":
 				opts.Cache = nil
 				opts.NoCache = true
 			default:
-				return opts, p.expectedError("MINVALUE, MAXVALUE, CYCLE, or CACHE after NO")
+				return p.expectedError("MINVALUE, MAXVALUE, CYCLE, or CACHE after NO")
 			}
 		case "CYCLE":
 			p.advance()
@@ -223,9 +380,10 @@ func (p *Parser) parseSequenceOptions() (ast.SequenceOptions, error) {
 			opts.CycleMode = ast.NoCycleBehavior
 		case "CACHE":
 			p.advance()
+			opts.SetForm(ast.SeqCache, p.sequenceValueForm(""))
 			lit, err := p.parseNumericLit()
 			if err != nil {
-				return opts, err
+				return err
 			}
 			opts.Cache = lit
 		case "NOCACHE":
@@ -233,37 +391,88 @@ func (p *Parser) parseSequenceOptions() (ast.SequenceOptions, error) {
 			opts.NoCache = true
 		case "RESTART":
 			p.advance()
-			if strings.EqualFold(p.currentToken.Token.Value, "WITH") {
+			// RESTART [[WITH | =] n]
+			switch {
+			case strings.EqualFold(p.currentToken.Token.Value, "WITH"):
 				p.advance()
-				lit, err := p.parseNumericLit()
-				if err != nil {
-					return opts, err
-				}
-				opts.RestartWith = lit
-			} else {
+			case p.isType(models.TokenTypeEq):
+				p.advance()
+				opts.SetForm(ast.SeqRestart, ast.SeqFormEquals)
+			case !p.isSignedNumberStart():
 				opts.Restart = true
+				continue
+			default:
+				opts.SetForm(ast.SeqRestart, ast.SeqFormBare)
 			}
+			lit, err := p.parseNumericLit()
+			if err != nil {
+				return err
+			}
+			opts.RestartWith = lit
 		default:
-			return opts, nil
+			return p.checkSequenceCacheConflict(opts)
 		}
 	}
-	// Validate: CACHE n and NOCACHE are mutually exclusive.
+	return p.checkSequenceCacheConflict(opts)
+}
+
+// parseSequenceIntType parses the integer type of a MariaDB sequence's
+// AS int_type option, TINYINT through BIGINT with an optional SIGNED or
+// UNSIGNED, and returns it upper-cased.
+func (p *Parser) parseSequenceIntType() (string, error) {
+	if p.currentToken.Token.Quote != 0 {
+		return "", p.expectedError("integer type after AS")
+	}
+	typ := strings.ToUpper(p.currentToken.Token.Value)
+	switch typ {
+	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT":
+	default:
+		return "", p.expectedError("integer type after AS")
+	}
+	p.advance()
+	if sign := strings.ToUpper(p.currentToken.Token.Value); (sign == "SIGNED" || sign == "UNSIGNED") &&
+		p.currentToken.Token.Quote == 0 {
+		typ += " " + sign
+		p.advance()
+	}
+	return typ, nil
+}
+
+// checkSequenceCacheConflict reports the contradictory options CACHE n and
+// NOCACHE.
+func (p *Parser) checkSequenceCacheConflict(opts *ast.SequenceOptions) error {
 	if opts.Cache != nil && opts.NoCache {
-		return opts, goerrors.InvalidSyntaxError(
+		return goerrors.InvalidSyntaxError(
 			"contradictory sequence options: CACHE and NOCACHE cannot both be specified",
 			p.currentLocation(),
 			"",
 		)
 	}
-	return opts, nil
+	return nil
 }
 
-// parseNumericLit reads a numeric literal token and returns a LiteralValue.
+// isSignedNumberStart reports whether the current token starts a numeric
+// literal, possibly preceded by a sign.
+func (p *Parser) isSignedNumberStart() bool {
+	if p.isNumericLiteral() {
+		return true
+	}
+	return p.isAnyType(models.TokenTypeMinus, models.TokenTypePlus) &&
+		p.peekToken().Token.Type == models.TokenTypeNumber
+}
+
+// parseNumericLit reads an optionally signed numeric literal token and
+// returns a LiteralValue; a sign stays part of its value (-1).
 func (p *Parser) parseNumericLit() (*ast.LiteralValue, error) {
+	sign := ""
+	if p.isAnyType(models.TokenTypeMinus, models.TokenTypePlus) && p.peekToken().Token.Type == models.TokenTypeNumber {
+		sign = p.currentToken.Token.Value
+		p.advance()
+	}
 	if !p.isNumericLiteral() {
 		return nil, p.expectedError("numeric literal")
 	}
-	value := p.currentToken.Token.Value
+	value := sign + p.currentToken.Token.Value
 	p.advance()
 	return &ast.LiteralValue{Value: value, Type: numericLiteralType(value)}, nil
 }
@@ -285,6 +494,10 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 	clause := &ast.ForSystemTimeClause{}
 	clause.Pos = sysTimePos
 	word := strings.ToUpper(p.currentToken.Token.Value)
+	if word != "AS" && p.dialectTyped == dialect.BigQuery {
+		// BigQuery time travel has FOR SYSTEM_TIME AS OF only.
+		return nil, p.expectedError("AS OF after FOR SYSTEM_TIME")
+	}
 
 	switch word {
 	case "AS":
@@ -298,16 +511,16 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 			)
 		}
 		p.advance()
-		expr, err := p.parseTemporalPointExpression()
+		expr, txn, err := p.parseTemporalPoint()
 		if err != nil {
 			return nil, err
 		}
 		clause.Type = ast.SystemTimeAsOf
-		clause.Point = expr
+		clause.Point, clause.PointTransaction = expr, txn
 	case "BETWEEN":
 		p.advance()
 		// Use parsePrimaryExpression to avoid consuming AND as a binary logical operator.
-		start, err := p.parseTemporalPointExpression()
+		start, startTxn, err := p.parseTemporalPoint()
 		if err != nil {
 			return nil, err
 		}
@@ -320,16 +533,16 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 			)
 		}
 		p.advance()
-		end, err := p.parseTemporalPointExpression()
+		end, endTxn, err := p.parseTemporalPoint()
 		if err != nil {
 			return nil, err
 		}
 		clause.Type = ast.SystemTimeBetween
-		clause.Start = start
-		clause.End = end
+		clause.Start, clause.StartTransaction = start, startTxn
+		clause.End, clause.EndTransaction = end, endTxn
 	case "FROM":
 		p.advance()
-		start, err := p.parseTemporalPointExpression()
+		start, startTxn, err := p.parseTemporalPoint()
 		if err != nil {
 			return nil, err
 		}
@@ -342,13 +555,13 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 			)
 		}
 		p.advance()
-		end, err := p.parseTemporalPointExpression()
+		end, endTxn, err := p.parseTemporalPoint()
 		if err != nil {
 			return nil, err
 		}
 		clause.Type = ast.SystemTimeFromTo
-		clause.Start = start
-		clause.End = end
+		clause.Start, clause.StartTransaction = start, startTxn
+		clause.End, clause.EndTransaction = end, endTxn
 	case "ALL":
 		p.advance()
 		clause.Type = ast.SystemTimeAll
@@ -393,6 +606,28 @@ func (p *Parser) parseForSystemTimeClause() (*ast.ForSystemTimeClause, error) {
 	return clause, nil
 }
 
+// parseTemporalPoint parses one FOR SYSTEM_TIME point: [TRANSACTION] expr.
+// The expression is a full arithmetic expression (NOW() - INTERVAL 1 DAY)
+// that stops before AND / TO, so BETWEEN a AND b and FROM a TO b keep their
+// separators. txn reports MariaDB's TRANSACTION keyword (a transaction id
+// instead of a timestamp).
+func (p *Parser) parseTemporalPoint() (ast.Expression, bool, error) {
+	txn := false
+	if p.isUnquotedWord("TRANSACTION") && p.isMariaDB() {
+		txn = true
+		p.advance() // TRANSACTION
+	}
+	point, err := p.parseTemporalPointExpression()
+	if err != nil {
+		return nil, false, err
+	}
+	if txn {
+		// A transaction id is a plain number or expression, not a typed literal.
+		return point, true, nil
+	}
+	return point, false, nil
+}
+
 // parseTemporalPointExpression parses a temporal point expression for FOR SYSTEM_TIME clauses.
 // Handles typed string literals like TIMESTAMP '2024-01-01' and DATE '2024-01-01',
 // as well as plain string literals and other primary expressions.
@@ -415,10 +650,11 @@ func (p *Parser) parseTemporalPointExpression() (ast.Expression, error) {
 		// We reconstruct the canonical form: TYPE 'value'.
 		value := typeKeyword + " '" + p.currentToken.Token.Value + "'"
 		p.advance()
-		return &ast.LiteralValue{Value: value, Type: "timestamp"}, nil
+		return p.parseAdditiveTail(&ast.LiteralValue{Value: value, Type: "timestamp"})
 	}
-	// Fall back to primary expression (handles plain string literals, numbers, identifiers).
-	return p.parsePrimaryExpression()
+	// Fall back to an arithmetic expression (plain string literals, numbers,
+	// identifiers, NOW() - INTERVAL 1 DAY).
+	return p.parseAdditiveExpression()
 }
 
 // parseConnectByCondition parses the condition expression for CONNECT BY with

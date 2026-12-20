@@ -121,7 +121,7 @@ jobs:
           cache: false
 
       - name: Build and test wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         with:
           package-dir: python
           output-dir: wheelhouse
@@ -142,11 +142,17 @@ jobs:
           # this Linux-only command is unused).
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: auditwheel repair --plat manylinux_2_17_${{ matrix.arch }} -w {dest_dir} {wheel}
           CIBW_BEFORE_ALL_LINUX: bash {project}/python/scripts/install-go-linux.sh
-          CIBW_BEFORE_BUILD_LINUX: cd {project}/pkg/cbinding && bash build.sh
-          CIBW_BEFORE_BUILD_MACOS: cd {project}/pkg/cbinding && bash build.sh
+          # PGO: -pgo=auto only looks for default.pgo in the main package's
+          # directory, and pkg/cbinding has none, so pass the CLI's profile
+          # explicitly; it covers the parse, lint and scan paths the bindings
+          # call. The path is relative to pkg/cbinding because {project} is
+          # "." on macOS/Windows, which the cd would otherwise invalidate.
+          # scripts/perf/size-budget.sh builds the library the same way.
+          CIBW_BEFORE_BUILD_LINUX: cd {project}/pkg/cbinding && GOFLAGS="$GOFLAGS -pgo=../../cmd/gosqlx/default.pgo" bash build.sh
+          CIBW_BEFORE_BUILD_MACOS: cd {project}/pkg/cbinding && GOFLAGS="$GOFLAGS -pgo=../../cmd/gosqlx/default.pgo" bash build.sh
           CIBW_BEFORE_BUILD_WINDOWS: >-
             cd /d "{project}\pkg\cbinding" &&
-            go build -buildmode=c-shared -o ..\..\python\pygosqlx\lib\libgosqlx.dll .
+            go build -pgo="..\..\cmd\gosqlx\default.pgo" -buildmode=c-shared -o ..\..\python\pygosqlx\lib\libgosqlx.dll .
 
           # GOFLAGS -trimpath (all platforms): keep absolute build and module
           # cache paths out of the published binaries.
@@ -274,7 +280,7 @@ jobs:
       id-token: write  # PyPI Trusted Publishing (OIDC)
     steps:
       - name: Download distributions
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pygosqlx-*
           path: dist
@@ -299,7 +305,7 @@ jobs:
       id-token: write  # TestPyPI Trusted Publishing (OIDC)
     steps:
       - name: Download distributions
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pygosqlx-*
           path: dist

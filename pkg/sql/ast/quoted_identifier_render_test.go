@@ -144,6 +144,13 @@ func TestQuotedIdentifierRender_Issue611(t *testing.T) {
 					want = tc.upperWant
 				}
 			case keywords.DialectGeneric, keywords.DialectPostgreSQL:
+			case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLite:
+				// A double-quoted token may be a string here, so every
+				// double-quoted name keeps its quotes (see parser
+				// doubleQuoteMayBeString).
+				if strings.HasPrefix(tc.name, "qualified_") {
+					want = tc.sql
+				}
 			default:
 				if tc.noneWant != "" {
 					want = tc.noneWant

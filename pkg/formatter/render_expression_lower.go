@@ -47,7 +47,7 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 		if v == nil {
 			return
 		}
-		if v.Not || v.CustomOp != nil || !directBinaryOperator(v.Operator) {
+		if v.Not || v.CustomOp != nil || v.AmpAnd || v.PostfixNull || !directBinaryOperator(v.Operator) {
 			f.writeLowerFallback(out, e)
 			return
 		}
@@ -106,8 +106,16 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 			return
 		}
 		f.writeLowerChild(out, v.Expr)
-		out.WriteString(" as ")
-		out.WriteString(ast.QuoteNameWith(v.Alias, v.AliasQuote))
+		if v.AliasBare {
+			out.WriteByte(' ')
+		} else {
+			out.WriteString(" as ")
+		}
+		if v.AliasLiteral != nil {
+			out.WriteString(v.AliasLiteral.SQL())
+		} else {
+			out.WriteString(ast.QuoteNameWith(v.Alias, v.AliasQuote))
+		}
 	case *ast.CaseExpression:
 		if v == nil {
 			return
@@ -137,6 +145,12 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 			out.WriteString(" not")
 		}
 		out.WriteString(" between ")
+		switch strings.ToUpper(v.Symmetry) {
+		case "SYMMETRIC":
+			out.WriteString("symmetric ")
+		case "ASYMMETRIC":
+			out.WriteString("asymmetric ")
+		}
 		f.writeLowerExpression(out, v.Lower)
 		out.WriteString(" and ")
 		f.writeLowerExpression(out, v.Upper)
@@ -309,6 +323,10 @@ func (f *nodeFormatter) writeLowerOrders(out *strings.Builder, orders []ast.Orde
 			} else {
 				out.WriteString(" nulls last")
 			}
+		}
+		if o.Collate != nil {
+			out.WriteString(" collate ")
+			f.writeLowerExpression(out, o.Collate)
 		}
 		if w := o.WithFill; w != nil {
 			out.WriteString(" with fill")

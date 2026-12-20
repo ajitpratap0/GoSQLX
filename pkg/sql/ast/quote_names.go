@@ -34,11 +34,12 @@ import (
 	"unicode/utf8"
 )
 
-// reservedNameWords lists the words the parser rejects as a bare name, keyed
-// in upper case. A true value means the word is rejected bare in every name
-// position, including FROM/JOIN table names and CTE names (which take the
-// same words as a table alias); false means it is rejected only in CTE/view
-// column lists.
+// reservedEverywhereNames and reservedColumnListNames list, in upper case
+// and separated by white space, the words the parser rejects as a bare name.
+// The first are rejected bare in every name position, including FROM/JOIN
+// table names and CTE names (which take the same words as a table alias); the
+// second only in CTE/view column lists. Together they are the reserved name
+// words.
 //
 // The lists were derived by parsing every keyword bare in each of these
 // positions across all nine supported dialects. A word belongs here only if
@@ -46,46 +47,35 @@ import (
 // name equal to it must have been quoted in the source, and quoting it on
 // output reproduces the source exactly. TestReservedNameWordsRejectedBare
 // enforces this: if the parser starts accepting one of these words bare, the
-// word must be removed from the list.
-var reservedNameWords = map[string]bool{
-	// Reserved in every name position.
-	"ADD": true, "ALL": true, "ALTER": true, "AND": true, "ARRAY": true,
-	"AS": true, "ASC": true, "AUTOINCREMENT": true, "BETWEEN": true, "BY": true,
-	"CASCADE": true, "CASE": true, "CAST": true, "CHECK": true, "COLLATE": true,
-	"CONCURRENTLY": true, "CONSTRAINT": true, "CREATE": true, "CROSS": true, "CUBE": true,
-	"CURRENT": true, "DELETE": true, "DESC": true, "DESCRIBE": true, "DISTINCT": true,
-	"DROP": true, "ELSE": true, "END": true, "EXCEPT": true, "EXCLUDE": true,
-	"EXISTS": true, "EXPLAIN": true, "FALSE": true, "FETCH": true, "FILTER": true,
-	"FIRST": true, "FOLLOWING": true, "FOR": true, "FOREIGN": true,
-	"FROM": true, "FULL": true, "GROUP": true, "GROUPING": true, "GROUPS": true,
-	"HASH": true, "HAVING": true, "IF": true, "ILIKE": true, "IN": true,
-	"INNER": true, "INSERT": true, "INTERSECT": true, "INTERVAL": true, "INTO": true,
-	"IS": true, "JOIN": true, "LAST": true, "LATERAL": true, "LEFT": true,
-	"LESS": true, "LIKE": true, "LIMIT": true, "LIST": true, "LOCKED": true,
-	"MATERIALIZED": true, "MAXVALUE": true, "MERGE": true, "NATURAL": true, "NEXT": true,
-	"NOT": true, "NOWAIT": true, "NULL": true, "NULLS": true, "OF": true,
-	"OFFSET": true, "ON": true, "ONLY": true, "OR": true, "ORDER": true,
-	"OUTER": true, "OVER": true, "PERCENT": true, "PRECEDING": true, "PREWHERE": true,
-	"PRIMARY": true, "RANGE": true, "RECURSIVE": true, "REFERENCES": true, "REFRESH": true,
-	"RENAME": true, "REPLACE": true, "RESTRICT": true, "RIGHT": true, "ROLLUP": true,
-	"ROW": true, "SELECT": true, "SET": true, "SETS": true, "SHARE": true,
-	"SHOW": true, "SKIP": true, "TABLESPACE": true, "TEMPORARY": true, "THAN": true,
-	"THEN": true, "TIES": true, "TO": true, "TRUE": true, "TRUNCATE": true,
-	"UNBOUNDED": true, "UNION": true, "UNIQUE": true, "UPDATE": true, "USING": true,
-	"VALUES": true, "WHEN": true, "WHERE": true, "WITH": true, "WITHIN": true,
+// word must be removed from the list. Words that only some dialects reserve
+// stay listed (CURRENT and END in MySQL/MariaDB, ROW in MariaDB are plain
+// names there): SQL() quotes them, and the quoted name reads back as the same
+// name in every dialect. TestReservedNameWordsRejectedBare lists the exceptions.
+//
+// They are constants rather than a map, and the index built from them holds
+// no pointers, so they add no heap the garbage collector must mark.
+const (
+	reservedEverywhereNames = `ADD ALL ALTER AND ARRAY AS ASC AUTOINCREMENT BETWEEN BY
+CASCADE CASE CAST CHECK COLLATE CONCURRENTLY CONSTRAINT CREATE CROSS CUBE CURRENT
+DELETE DESC DESCRIBE DISTINCT DROP ELSE END EXCEPT EXCLUDE EXISTS EXPLAIN FALSE FETCH
+FILTER FIRST FOLLOWING FOR FOREIGN FROM FULL GROUP GROUPING GROUPS HASH HAVING IF ILIKE
+IN INNER INSERT INTERSECT INTERVAL INTO IS JOIN LAST LATERAL LEFT LESS LIKE LIMIT LIST
+LOCKED MATERIALIZED MAXVALUE MERGE NATURAL NEXT NOT NOWAIT NULL NULLS OF OFFSET ON ONLY
+OR ORDER OUTER OVER PERCENT PRECEDING PREWHERE PRIMARY RANGE RECURSIVE REFERENCES
+REFRESH RENAME REPLACE RESTRICT RIGHT ROLLUP ROW SELECT SET SETS SHARE SHOW SKIP
+TABLESPACE TEMPORARY THAN THEN TIES TO TRUE TRUNCATE UNBOUNDED UNION UNIQUE UPDATE
+USING VALUES WHEN WHERE WITH WITHIN`
 
-	// Reserved only in CTE/view column lists.
-	"COLUMN": false, "DATABASES": false, "DEFAULT": false, "INDEX": false, "KEY": false,
-	"MATCHED": false, "PARTITION": false, "ROWS": false, "SOURCE": false, "TABLE": false,
-	"TABLES": false, "TARGET": false, "VIEW": false,
-}
+	reservedColumnListNames = `COLUMN DATABASES DEFAULT INDEX KEY MATCHED PARTITION ROWS
+SOURCE TABLE TABLES TARGET VIEW`
+)
 
 // maxReservedNameLen bounds the uppercase buffer and index entry width; it
-// is at least the length of the longest word in reservedNameWords.
+// is at least the length of the longest reserved name word.
 const maxReservedNameLen = 16
 
-// reservedNameEntry is one word of reservedNameWords in fixed-width form.
-// everyPosition mirrors the map value (true: reserved everywhere).
+// reservedNameEntry is one reserved name word in fixed-width form.
+// everyPosition is true for the words of reservedEverywhereNames.
 type reservedNameEntry struct {
 	word          [maxReservedNameLen]byte
 	everyPosition bool
@@ -102,8 +92,11 @@ type reservedNameBucket struct {
 // entries slice is sorted by (first letter, length, word) to match.
 var reservedNameEntries, reservedNameIndex = func() ([]reservedNameEntry, [26][maxReservedNameLen + 1]reservedNameBucket) {
 	var index [26][maxReservedNameLen + 1]reservedNameBucket
-	words := make([]string, 0, len(reservedNameWords))
-	for w := range reservedNameWords {
+	words := strings.Fields(reservedEverywhereNames)
+	nEverywhere := len(words)
+	words = append(words, strings.Fields(reservedColumnListNames)...)
+	isEverywhere := make(map[string]bool, len(words))
+	for n, w := range words {
 		valid := len(w) >= 2 && len(w) <= maxReservedNameLen
 		if valid {
 			valid = w[0] >= 'A' && w[0] <= 'Z'
@@ -111,10 +104,10 @@ var reservedNameEntries, reservedNameIndex = func() ([]reservedNameEntry, [26][m
 		for i := 0; valid && i < len(w); i++ {
 			valid = w[i] >= 'A' && w[i] <= 'Z' || w[i] == '_'
 		}
-		if !valid {
-			panic(fmt.Sprintf("invalid reserved name %q", w))
+		if _, dup := isEverywhere[w]; dup || !valid {
+			panic(fmt.Sprintf("invalid or repeated reserved name %q", w))
 		}
-		words = append(words, w)
+		isEverywhere[w] = n < nEverywhere
 	}
 	sort.Slice(words, func(i, j int) bool {
 		if words[i][0] != words[j][0] {
@@ -134,13 +127,13 @@ var reservedNameEntries, reservedNameIndex = func() ([]reservedNameEntry, [26][m
 		bucket.n++
 		var entry reservedNameEntry
 		copy(entry.word[:], w)
-		entry.everyPosition = reservedNameWords[w]
+		entry.everyPosition = isEverywhere[w]
 		entries = append(entries, entry)
 	}
 	return entries, index
 }()
 
-// isReservedName reports whether name is in reservedNameWords for the given
+// isReservedName reports whether name is a reserved name word for the given
 // position: table is true for a FROM/JOIN table or view name part and false
 // for a CTE name or column-list entry. The lookup does not allocate.
 func isReservedName(name string, table bool) bool {
@@ -174,6 +167,13 @@ func isReservedName(name string, table bool) bool {
 	}
 	return false
 }
+
+// IsReservedNameWord reports whether name is one of the words the renderer
+// quotes when a name carries no record of how the source wrote it (see
+// reservedEverywhereNames). A parser uses it to note that a name the source wrote
+// bare is such a word, so the renderer writes it bare again. It does not
+// allocate.
+func IsReservedNameWord(name string) bool { return isReservedName(name, false) }
 
 // nameNeedsQuoting reports whether a single name part must be double-quoted
 // to re-parse as the same name: it contains a character other than a letter,
@@ -242,6 +242,86 @@ func isBareNameChars(name string, leadingHash bool) bool {
 			continue
 		}
 		return false
+	}
+	return true
+}
+
+// isBareTableName reports whether a table name is written verbatim: a
+// Snowflake stage reference or a ClickHouse query parameter.
+func isBareTableName(name string) bool {
+	return isStageReference(name) || isQueryParameterName(name)
+}
+
+// isQueryParameterName reports whether name is a ClickHouse table name made
+// of dot-separated parts that include at least one query parameter:
+// {t:Identifier}, {db:Identifier}.{t:Identifier} or db.{t:Identifier}. The
+// other parts are plain word identifiers.
+func isQueryParameterName(name string) bool {
+	if len(name) < 5 || strings.IndexByte(name, '{') < 0 {
+		return false
+	}
+	params := 0
+	for {
+		dot := strings.IndexByte(name, '.')
+		part := name
+		if dot >= 0 {
+			part = name[:dot]
+		}
+		switch {
+		case isSingleQueryParameter(part):
+			params++
+		case isWordIdentifier(part):
+		default:
+			return false
+		}
+		if dot < 0 {
+			return params > 0
+		}
+		name = name[dot+1:]
+	}
+}
+
+// isWordIdentifier reports whether s is a non-empty run of ASCII letters,
+// digits and underscores that does not start with a digit.
+func isWordIdentifier(s string) bool {
+	if s == "" || s[0] >= '0' && s[0] <= '9' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
+// isSingleQueryParameter reports whether name is one ClickHouse query
+// parameter, {table:Identifier}: braces around a parameter name, a colon and
+// a type made of word characters, parentheses, commas and spaces.
+func isSingleQueryParameter(name string) bool {
+	if len(name) < 5 || name[0] != '{' || name[len(name)-1] != '}' {
+		return false
+	}
+	colon := strings.IndexByte(name, ':')
+	if colon < 2 {
+		return false
+	}
+	for i := 1; i < len(name)-1; i++ {
+		c := name[i]
+		if i < colon {
+			if c != '_' && (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+				return false
+			}
+			continue
+		}
+		if i == colon {
+			continue
+		}
+		if c != '_' && c != '(' && c != ')' && c != ',' && c != ' ' && c != '\'' &&
+			(c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+			return false
+		}
 	}
 	return true
 }
@@ -323,7 +403,7 @@ func writeQualifiedName(buf *bytes.Buffer, name string) {
 	if name == "" {
 		return
 	}
-	if isStageReference(name) {
+	if isBareTableName(name) {
 		buf.WriteString(name)
 		return
 	}
@@ -361,7 +441,7 @@ func isEmptyMiddlePart(rest string, dot int) bool {
 // qualifiedNameNeedsQuoting reports whether writeQualifiedName would quote
 // some part of the non-empty name.
 func qualifiedNameNeedsQuoting(name string) bool {
-	if isStageReference(name) {
+	if isBareTableName(name) {
 		return false
 	}
 	for first := true; ; first = false {
@@ -471,15 +551,18 @@ func QuoteColumnName(name string) string {
 	return QuoteTableAlias(name)
 }
 
-// constraintNameWords lists, in upper case, the words besides
-// reservedNameWords that the parser does not accept bare as a table
-// constraint name (it takes only an identifier or a double-quoted name
+// isConstraintNameWord reports whether w, in upper case, is one of the words
+// besides the reserved name words that the parser does not accept bare as a
+// table constraint name (it takes only an identifier or a double-quoted name
 // there). TestConstraintNameWords keeps the list in step with the parser.
-var constraintNameWords = map[string]bool{
-	"ANY": true, "AUTO_INCREMENT": true, "CONNECTOR": true, "DCPROPERTIES": true,
-	"FINAL": true, "MEMBER": true, "NOCREATEDB": true, "NOCREATEROLE": true, "NOLOGIN": true,
-	"NOSUPERUSER": true, "OWNER": true, "POLICY": true, "RESET": true,
-	"SOME": true, "UNTIL": true, "URL": true, "VALID": true,
+func isConstraintNameWord(w string) bool {
+	switch w {
+	case "ANY", "AUTO_INCREMENT", "CONNECTOR", "DCPROPERTIES", "FINAL", "MEMBER", "NOCREATEDB",
+		"NOCREATEROLE", "NOLOGIN", "NOSUPERUSER", "OWNER", "POLICY", "RESET", "SOME", "UNTIL",
+		"URL", "VALID":
+		return true
+	}
+	return false
 }
 
 // constraintNameNeedsQuoting reports whether a table constraint name must be
@@ -499,7 +582,7 @@ func constraintNameNeedsQuoting(name string) bool {
 			return true
 		}
 	}
-	return isReservedName(name, false) || constraintNameWords[strings.ToUpper(name)]
+	return isReservedName(name, false) || isConstraintNameWord(strings.ToUpper(name))
 }
 
 // writeConstraintName writes a table constraint name, double-quoting it when
@@ -531,26 +614,33 @@ func QuoteConstraintName(name string) string {
 // true) that is a word the parser rejects bare in every name position and
 // does not accept as a function name, such as "select"(x).
 func functionNamePartNeedsQuoting(part string, single bool) bool {
+	if len(part) == len("$PARTITION") && part[0] == '$' && strings.EqualFold(part, "$PARTITION") {
+		return false // SQL Server $PARTITION.function(expr)
+	}
 	if part == "" || !isBareNameChars(part, false) {
 		return true
 	}
-	return single && isReservedName(part, true) && !keywordFunctionNames[strings.ToUpper(part)]
+	return single && isReservedName(part, true) && !isKeywordFunctionName(strings.ToUpper(part))
 }
 
-// keywordFunctionNames lists the words in reservedNameWords that the parser
-// still accepts bare as a function name (IF(a, b, c), REPLACE(s, x, y), LEFT(s, 2),
-// VALUES(col) in ON DUPLICATE KEY UPDATE, FIRST/LAST, and the ClickHouse
-// table functions merge(...) and null(...)). Any other reserved word written
-// as a function name must have been quoted in the source.
-// TestKeywordFunctionNames enforces the list against the parser.
-var keywordFunctionNames = map[string]bool{
-	"FIRST": true, "IF": true, "LAST": true, "MERGE": true, "NULL": true,
-	"REPLACE": true, "VALUES": true,
+// isKeywordFunctionName reports whether w, in upper case, is one of the
+// reserved name words that the parser still accepts bare as a function name
+// (IF(a, b, c), REPLACE(s, x, y), LEFT(s, 2), VALUES(col) in ON DUPLICATE KEY
+// UPDATE, FIRST/LAST, and the ClickHouse table functions merge(...) and
+// null(...)). Any other reserved word written as a function name must have
+// been quoted in the source. TestKeywordFunctionNames enforces the list
+// against the parser.
+func isKeywordFunctionName(w string) bool {
+	switch w {
+	case "FIRST", "IF", "LAST", "MERGE", "NULL", "REPLACE", "VALUES":
+		return true
 	// Keyword-named functions: LEFT(s, 2), RIGHT(s, 2), GROUPING(a),
 	// ROW(1, 2), TRUNCATE(x, 1), INSERT(s, 1, 2, 'x'), ClickHouse range(n)
 	// and Snowflake HASH(a), and MySQL INTERVAL(n, n1, n2).
-	"GROUPING": true, "HASH": true, "INSERT": true, "INTERVAL": true, "LEFT": true, "RANGE": true,
-	"RIGHT": true, "ROW": true, "TRUNCATE": true,
+	case "GROUPING", "HASH", "INSERT", "INTERVAL", "LEFT", "RANGE", "RIGHT", "ROW", "TRUNCATE":
+		return true
+	}
+	return false
 }
 
 // writeFunctionName writes a possibly schema-qualified function name, quoting
@@ -599,14 +689,23 @@ func writeFunctionName(buf *bytes.Buffer, name string) {
 // start a comment. A space outside parentheses must start one of the words
 // of a known multi-word type (DOUBLE PRECISION, CHARACTER VARYING(n),
 // TIMESTAMP WITH TIME ZONE, INT UNSIGNED, and the ClickHouse column codec the
-// parser appends to the type, UInt64 CODEC(ZSTD(3)); see typeModifierWords): any other
+// parser appends to the type, UInt64 CODEC(ZSTD(3)); see typeModifierWord): any other
 // spaced text, such as the quoted custom type "a b", would re-parse as a
 // different type, so it is quoted instead.
 func dataTypeIsPlain(typ string) bool {
 	depth := 0
+	// angle counts the open "<" of a BigQuery ARRAY<..> / STRUCT<name type,
+	// ..>: the spaces inside it separate a field name from its type.
+	angle := 0
 	for i := 0; i < len(typ); i++ {
 		c := typ[i]
 		switch {
+		case c == '<':
+			angle++
+		case c == '>' && angle > 0:
+			angle--
+		case c == ' ' && depth == 0 && angle > 0:
+			// A field name or type word inside <..>.
 		case c == ' ' && depth == 0:
 			if i == 0 {
 				return false // a modifier word cannot start a type
@@ -698,17 +797,20 @@ func dataTypeIsPlain(typ string) bool {
 	return depth == 0
 }
 
-// typeModifierWords lists, in upper case, the words that may follow a space
-// outside parentheses in a plain data type: the later words of the standard
-// and common multi-word types, and CODEC, which the ClickHouse parser appends
-// to a column type with its argument list (dataTypeIsPlain requires the "(").
-var typeModifierWords = map[string]bool{
-	"PRECISION": true, "VARYING": true, "CHARACTER": true, "CHAR": true, "VARCHAR": true,
-	"WITH": true, "WITHOUT": true, "LOCAL": true, "TIME": true, "ZONE": true,
-	"UNSIGNED": true, "SIGNED": true, "ZEROFILL": true, "LARGE": true, "OBJECT": true,
-	"RAW": true, "BINARY": true, "CODEC": true, "INTEGER": true, "INT": true,
-	"BIG": true, "VARBINARY": true, "ARRAY": true, "TO": true,
-	"YEAR": true, "MONTH": true, "DAY": true, "HOUR": true, "MINUTE": true, "SECOND": true,
+// typeModifierWord reports whether w, in upper case, is one of the words
+// that may follow a space outside parentheses in a plain data type: the
+// later words of the standard and common multi-word types, and CODEC, which
+// the ClickHouse parser appends to a column type with its argument list
+// (dataTypeIsPlain requires the "(").
+func typeModifierWord(w string) bool {
+	switch w {
+	case "PRECISION", "VARYING", "CHARACTER", "CHAR", "VARCHAR", "WITH", "WITHOUT", "LOCAL",
+		"TIME", "ZONE", "UNSIGNED", "SIGNED", "ZEROFILL", "LARGE", "OBJECT", "RAW", "BINARY",
+		"CODEC", "INTEGER", "INT", "BIG", "VARBINARY", "ARRAY", "TO", "YEAR", "MONTH", "DAY",
+		"HOUR", "MINUTE", "SECOND":
+		return true
+	}
+	return false
 }
 
 // isSignednessInt reports whether w is INT or INTEGER, the optional word that
@@ -729,11 +831,11 @@ func prevWordIsSignedness(typ string, end int) bool {
 }
 
 // maxTypeModifierLen bounds the stack buffer isTypeModifierWord upper-cases
-// into; it is the length of the longest word in typeModifierWords.
+// into; it is the length of the longest word typeModifierWord accepts.
 const maxTypeModifierLen = 9
 
-// isTypeModifierWord reports whether w (ASCII letters) is in
-// typeModifierWords, without allocating.
+// isTypeModifierWord reports whether w (ASCII letters), upper-cased, is a
+// typeModifierWord, without allocating.
 func isTypeModifierWord(w string) bool {
 	if w == "" || len(w) > maxTypeModifierLen {
 		return false
@@ -742,7 +844,7 @@ func isTypeModifierWord(w string) bool {
 	for i := 0; i < len(w); i++ {
 		up[i] = w[i] &^ 0x20
 	}
-	return typeModifierWords[string(up[:len(w)])]
+	return typeModifierWord(string(up[:len(w)]))
 }
 
 // writeDataType writes a column data type verbatim when it is plainly shaped
@@ -817,22 +919,64 @@ func QuoteTableOptionValue(v string) string {
 // writePragmaValue writes a PRAGMA argument or assigned value: a bare word or
 // an unsigned decimal number is written verbatim, anything else as a string
 // literal (SQLite accepts either form).
-func writePragmaValue(buf *bytes.Buffer, v string) {
-	plain := v != "" && isBareNameChars(v, false)
-	if !plain && v != "" {
-		plain = true
-		for i := 0; i < len(v); i++ {
-			if (v[i] < '0' || v[i] > '9') && v[i] != '.' {
-				plain = false
-				break
-			}
-		}
-	}
-	if plain {
+func writePragmaValue(buf *bytes.Buffer, v string, quoted bool) {
+	if !quoted && v != "" && (isBareNameChars(v, false) || isPragmaNumber(v)) {
 		buf.WriteString(v)
 		return
 	}
 	writeStringLiteral(buf, v)
+}
+
+// isPragmaNumber reports whether v is a numeric literal as a PRAGMA value
+// may be written: an optional sign, then digits with an optional fraction
+// and exponent, or a hexadecimal integer (-64000, +5, 1.5, 1e3, 0x10).
+func isPragmaNumber(v string) bool {
+	if v != "" && (v[0] == '+' || v[0] == '-') {
+		v = v[1:]
+	}
+	if len(v) > 2 && v[0] == '0' && (v[1] == 'x' || v[1] == 'X') {
+		for i := 2; i < len(v); i++ {
+			c := v[i] | 0x20
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+		return true
+	}
+	digits, dots := 0, 0
+	i := 0
+	for ; i < len(v); i++ {
+		c := v[i]
+		if c >= '0' && c <= '9' {
+			digits++
+		} else if c == '.' && dots == 0 {
+			dots++
+		} else {
+			break
+		}
+	}
+	if digits == 0 {
+		return false
+	}
+	if i == len(v) {
+		return true
+	}
+	if v[i]|0x20 != 'e' {
+		return false
+	}
+	i++
+	if i < len(v) && (v[i] == '+' || v[i] == '-') {
+		i++
+	}
+	if i == len(v) {
+		return false
+	}
+	for ; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // customOperatorIsSafe reports whether a PostgreSQL OPERATOR(schema.op)
@@ -863,7 +1007,7 @@ func IsOperatorText(op string) bool {
 		return false
 	}
 	if c := op[0]; c|0x20 >= 'a' && c|0x20 <= 'z' {
-		return keywordOneOf(op, binaryWordOperators) != ""
+		return keywordOneOf(op, binaryWordOperators) != "" || isQualifiedOperator(op)
 	}
 	for i := 0; i < len(op); i++ {
 		switch op[i] {
@@ -884,6 +1028,37 @@ func IsOperatorText(op string) bool {
 		}
 	}
 	return true
+}
+
+// isQualifiedOperator reports whether op is PostgreSQL's schema-qualified
+// operator syntax OPERATOR(schema.op), with an optional dotted qualifier of
+// names made of letters, digits and underscores followed by operator
+// punctuation (see IsOperatorText). The keyword is matched in any case.
+func isQualifiedOperator(op string) bool {
+	const kw = "OPERATOR("
+	if len(op) <= len(kw)+1 || !strings.EqualFold(op[:len(kw)], kw) || op[len(op)-1] != ')' {
+		return false
+	}
+	inner := op[len(kw) : len(op)-1]
+	// Qualifier parts end at a dot; what follows the last one is the operator.
+	for {
+		i := 0
+		for i < len(inner) && (inner[i] == '_' || inner[i] >= '0' && inner[i] <= '9' || inner[i]|0x20 >= 'a' && inner[i]|0x20 <= 'z') {
+			i++
+		}
+		if i == 0 || i >= len(inner) || inner[i] != '.' {
+			break
+		}
+		inner = inner[i+1:]
+	}
+	if inner == "" {
+		return false
+	}
+	// The operator proper is punctuation only: never a word or a dotted name.
+	if c := inner[0]; c == '_' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' {
+		return false
+	}
+	return IsOperatorText(inner)
 }
 
 // writeOperator writes a binary, set or quantified-comparison operator:
@@ -1073,7 +1248,7 @@ var (
 		"IS NULL", "IS NOT NULL", "IS", "IS NOT",
 		"IS DISTINCT FROM", "IS NOT DISTINCT FROM",
 		"IN", "NOT IN", "AGAINST", "DIV", "MOD", "OVERLAPS", "GLOB",
-		"NOT GLOB", "MATCH", "NOT MATCH", "SOUNDS LIKE",
+		"NOT GLOB", "MATCH", "NOT MATCH", "SOUNDS LIKE", "MEMBER OF",
 	}
 	// columnConstraintKeywords: the constraint kinds columnConstraintSQL
 	// writes as bare keyword text (the parser stores NULL, AUTO_INCREMENT and
@@ -1084,6 +1259,7 @@ var (
 		"INVISIBLE", "VISIBLE", "DEFERRABLE", "NOT DEFERRABLE",
 		"INITIALLY DEFERRED", "INITIALLY IMMEDIATE", "NOT FOR REPLICATION",
 		"WITH SYSTEM VERSIONING", "WITHOUT SYSTEM VERSIONING",
+		"SPARSE", "COMPRESSED", "DISTKEY", "SORTKEY",
 	}
 	partitionByKeywords = []string{
 		"RANGE", "LIST", "HASH", "KEY", "LINEAR HASH", "LINEAR KEY",
@@ -1100,6 +1276,8 @@ var (
 	// COMMENT as written.
 	tableOptionNames = []string{
 		"ENGINE", "CHARSET", "DEFAULT CHARSET", "CHARACTER SET", "DEFAULT CHARACTER SET",
+		// BigQuery OPTIONS (name = value, ...).
+		"OPTIONS",
 		"COLLATE", "DEFAULT COLLATE", "COMMENT", "AUTO_INCREMENT", "ROW_FORMAT",
 		// Further MySQL / MariaDB options.
 		"KEY_BLOCK_SIZE", "AVG_ROW_LENGTH", "MAX_ROWS", "MIN_ROWS", "PACK_KEYS",
@@ -1121,7 +1299,19 @@ var (
 		// CREATE INDEX options.
 		"NULLS NOT DISTINCT", "NULLS DISTINCT", "ALGORITHM", "LOCK", "LOCAL", "GLOBAL",
 		"ONLINE", "REVERSE", "VISIBLE", "INVISIBLE",
+		// MariaDB.
+		"PAGE_COMPRESSED", "PAGE_COMPRESSION_LEVEL", "ENCRYPTED", "ENCRYPTION_KEY_ID", "IGNORED", "NOT IGNORED",
+		// Oracle physical attributes.
+		"STORAGE", "COMPRESS FOR", "COMPRESS BASIC", "ROW STORE COMPRESS", "COLUMN STORE COMPRESS",
+		"ORGANIZATION EXTERNAL", "REJECT LIMIT", "LOB", "CACHE", "ON COMMIT DROP DEFINITION",
+		"ON COMMIT PRESERVE DEFINITION", "READ ONLY", "READ WRITE",
+		// SQL Server filegroups.
+		"ON", "TEXTIMAGE_ON", "FILESTREAM_ON",
+		// Redshift.
+		"DISTSTYLE", "DISTKEY", "SORTKEY", "COMPOUND SORTKEY", "INTERLEAVED SORTKEY",
+		"SORTKEY AUTO", "BACKUP", "ENCODE AUTO",
 	}
+	viewAttributeKeywords  = []string{"SCHEMABINDING", "ENCRYPTION", "VIEW_METADATA"}
 	viewWithOptionKeywords = []string{"CHECK OPTION", "CASCADED CHECK OPTION", "LOCAL CHECK OPTION"}
 	// mergeWhenKeywords: the parser stores MATCHED, NOT_MATCHED and
 	// NOT_MATCHED_BY_SOURCE, which the renderers spell out; a hand-built AST
@@ -1193,6 +1383,10 @@ func AlterTableActionText(s string) string { return keywordOneOf(s, alterTableAc
 // CHARSET, COLLATE, COMMENT, ...; any case) and "" otherwise; an option with
 // an unknown name is dropped.
 func TableOptionNameText(s string) string { return keywordOneOf(s, tableOptionNames) }
+
+// ViewAttributeText returns s when it is a SQL Server view attribute
+// (SCHEMABINDING, ENCRYPTION, VIEW_METADATA; any case) and "" otherwise.
+func ViewAttributeText(s string) string { return keywordOneOf(s, viewAttributeKeywords) }
 
 // ViewWithOptionText returns s when it is a view WITH option (CHECK OPTION,
 // CASCADED CHECK OPTION, LOCAL CHECK OPTION; any case) and "" otherwise; an
@@ -1448,3 +1642,7 @@ func isVariableName(name string) bool {
 	}
 	return true
 }
+
+// IsQueryParameterName reports whether name is a ClickHouse query parameter
+// such as {t:Identifier}, which is written as is when used as a table name.
+func IsQueryParameterName(name string) bool { return isQueryParameterName(name) }

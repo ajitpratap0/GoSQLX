@@ -98,7 +98,24 @@ func bannedLink(to string) bool {
 	}
 	_, name, _ := strings.Cut(rest, ".")
 	return !strings.HasPrefix(name, ".") && // compiler-generated symbols such as encoding/json..inittask
+		!isFuncData(name) &&
 		!strings.Contains(name, "Error") &&
 		!strings.HasPrefix(name, "init") &&
 		!strings.HasPrefix(name, "transform")
+}
+
+// isFuncData reports whether name is a function's metadata blob (stack
+// objects, open-coded defers, argument info) rather than code. The linker
+// deduplicates these read-only blobs by content, so an unrelated function
+// whose metadata is byte-identical points at a symbol named after an
+// encoding/json function without linking that function.
+func isFuncData(name string) bool {
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		switch suffix := name[i+1:]; {
+		case suffix == "stkobj", suffix == "opendefer", suffix == "argliveinfo", suffix == "wrapinfo",
+			strings.HasPrefix(suffix, "arginfo"):
+			return true
+		}
+	}
+	return false
 }

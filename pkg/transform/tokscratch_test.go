@@ -25,6 +25,7 @@ import (
 func legacyScratchParse(sql string, dialect keywords.SQLDialect, withDialect bool) (*ast.AST, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	tkz.KeepExecutableComments(true)
 	if withDialect && dialect != "" {
 		tkz.SetDialect(dialect)
 	}

@@ -1,7 +1,7 @@
 ---
 title: "Running a Go SQL parser in the browser with WebAssembly"
 metaTitle: "Go SQL Parser in the Browser with WebAssembly"
-description: "How the gosqlx.dev playground runs the Go SQL parser as js/wasm: the exported functions, a Web Worker, a 13 MB binary and a revalidating cache."
+description: "How the gosqlx.dev playground runs the Go SQL parser as js/wasm: the exported functions, a Web Worker, a 16 MB binary and a revalidating cache."
 date: 2026-12-06
 tags: [go, webassembly, playground, sql]
 ---
@@ -60,9 +60,9 @@ Vercel's build image has no Go toolchain. The script handles that by downloading
 
 ## How big is it
 
-Measured with Go 1.27.4 on arm64 macOS, the playground binary from the command above is about 13.64 million bytes (13,641,480 on a re-run, so the last digits move with build metadata). `scripts/perf/size-budget.sh` builds the same target without `-trimpath` and reports 13,663,108 bytes, and 3,359,560 bytes after `gzip -9`. The same script reports the CLI at 12,073,330 bytes and the C-shared library at 7,147,922. These are measurements from one machine and toolchain; your numbers will differ by a few percent.
+Measured with Go 1.27.4 on arm64 macOS at v1.19.0, the playground binary from the command above is about 16.40 million bytes (16,403,917; the last digits move with build metadata). `scripts/perf/size-budget.sh` builds the same target without `-trimpath` and reports 16,429,461 bytes, and 4,001,447 bytes after `gzip -9`. The same script reports the CLI at 14,904,690 bytes and the C-shared library at 9,187,442. v1.18.2 measured 13,682,626 bytes (3,362,214 gzipped) with the same script and toolchain. These are measurements from one machine and toolchain; your numbers will differ by a few percent.
 
-Thirteen megabytes is large for a web page, and the parser is not the only cause. The Go runtime and `encoding/json` come along, and the bridge also pulls in the formatter, linter, transpiler and security scanner. Stripping DWARF and the symbol table with `-ldflags="-s -w"` brought the same build to about 13.34 million bytes, so most of the size is code and data, not debug information. The website does not use that flag.
+Sixteen megabytes is large for a web page, and the parser is not the only cause. The Go runtime comes along, and the bridge also pulls in the formatter, linter, transpiler and security scanner; since v1.19.0 the bridge writes its responses with typed encoders, so the `encoding/json` engine is left out (CI checks that). Stripping DWARF and the symbol table with `-ldflags="-s -w"` brought the same build to about 16.04 million bytes, so most of the size is code and data, not debug information. The website does not use that flag.
 
 The size script has a `--check` mode with `WASM_MAX_BYTES`, `DYLIB_MAX_BYTES` and `CLI_MAX_BYTES` environment variables. A budget that is unset is skipped, and nothing in the repository sets one yet, so today the script reports sizes and `task bench:interop` prints them, but nothing fails a build for growing. If you want a hard limit, the hook exists.
 
@@ -72,7 +72,7 @@ The repository has no TinyGo build, documentation or benchmark. TinyGo is known 
 
 Loading the module on the main thread would block the page. `public/gosqlx-worker.js` exists to avoid that. Its header comment says Go's runtime start-up and each call can take tens to hundreds of milliseconds on slow devices, and the worker keeps that work off the thread that handles typing and scrolling.
 
-The division of labour is specific. `WasmLoader.tsx` downloads the binary on the main thread, so the `<link rel="preload">` on `/playground/` and the progress bar keep working. It then transfers the `ArrayBuffer` to the worker, which calls `importScripts("/wasm/wasm_exec.js")`, instantiates the module and runs it. Because `main` never returns, the worker polls until `gosqlxParse` appears on `self`, with a 15 second timeout, and replies with the list of registered functions.
+When the playground mounts, `WasmLoader.tsx` downloads the binary on the main thread and updates the progress bar. This keeps the browser from downloading the binary when it prefetches a link to the playground. It then transfers the `ArrayBuffer` to the worker, which calls `importScripts("/wasm/wasm_exec.js")`, instantiates the module and runs it. Because `main` never returns, the worker polls until `gosqlxParse` appears on `self`, with a 15 second timeout, and replies with the list of registered functions.
 
 Every call after that is a message `{type: "call", id, fn, args}` and a reply carrying the result string and the call's duration in microseconds. The loader keeps a map of pending ids and exposes each export as an async method, `api.parse(sql, dialect)` and so on. Two consequences follow. A call to a function the binary does not export rejects with a clear message instead of throwing a `TypeError`. And since the worker is single threaded, replies come back in the order requested. `Playground.tsx` builds on that: it computes only the active tab plus lint, and drops results for input that has changed in the meantime.
 

@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,7 +74,7 @@ func (a *SQLAnalyzer) Analyze(astObj *ast.AST, sqlArgs ...string) (*AnalysisRepo
 
 	// Run security scanner for injection patterns (tautologies, UNION-based, time-based, etc.)
 	securityScanner := security.NewScanner()
-	securityResult := mergeSecurityFindings(securityScanner.Scan(astObj), securityScanner.ScanSQL(sql))
+	securityResult := mergeSecurityFindings(securityScanner.ScanSQL(sql), securityScanner.Scan(astObj))
 	a.convertSecurityFindings(securityResult)
 
 	// Calculate final metrics and scores
@@ -164,8 +165,10 @@ func (a *SQLAnalyzer) analyzeSelectStatement(stmt *ast.SelectStatement) {
 		}
 	}
 
-	// Analyze FROM clause
-	if len(stmt.From) > 1 {
+	// Analyze FROM clause. A comma-separated table function (UNNEST, JSON_TABLE,
+	// json_each, FLATTEN) or LATERAL subquery is evaluated once per row of the
+	// tables before it, so it does not form a cartesian product.
+	if countCartesianSources(stmt.From) > 1 {
 		// Multiple tables in FROM without explicit JOIN
 		a.hasCartesian = true
 		a.addPerformanceIssue("CARTESIAN_PRODUCT", "HIGH",
@@ -184,6 +187,20 @@ func (a *SQLAnalyzer) analyzeSelectStatement(stmt *ast.SelectStatement) {
 	if len(stmt.From) > 0 {
 		a.subqueryCount++
 	}
+}
+
+// countCartesianSources counts the FROM entries that are joined by a comma
+// without a correlation: everything except table functions and LATERAL
+// subqueries, which read the entries before them.
+func countCartesianSources(from []ast.TableReference) int {
+	n := 0
+	for i := range from {
+		if from[i].TableFunc != nil || from[i].Lateral {
+			continue
+		}
+		n++
+	}
+	return n
 }
 
 // analyzeInsertStatement analyzes INSERT statements
@@ -215,6 +232,12 @@ func (a *SQLAnalyzer) analyzeUpdateStatement(stmt *ast.UpdateStatement) {
 
 // analyzeDeleteStatement analyzes DELETE statements
 func (a *SQLAnalyzer) analyzeDeleteStatement(stmt *ast.DeleteStatement) {
+	// DELETE HISTORY removes system-versioned history rows, selected by
+	// BEFORE SYSTEM_TIME or all of them by design; a WHERE clause does not
+	// exist for it.
+	if isDeleteHistory(stmt) {
+		return
+	}
 	// Check for DELETE without WHERE clause
 	if stmt.Where == nil {
 		a.addSecurityIssue("DELETE_WITHOUT_WHERE", "CRITICAL",
@@ -223,12 +246,35 @@ func (a *SQLAnalyzer) analyzeDeleteStatement(stmt *ast.DeleteStatement) {
 	}
 }
 
+// isDeleteHistory reports MariaDB's DELETE HISTORY FROM t [BEFORE SYSTEM_TIME ...].
+func isDeleteHistory(stmt *ast.DeleteStatement) bool {
+	if stmt.BeforeSystemTime != nil {
+		return true
+	}
+	x := stmt.Extras
+	return x != nil && (x.History != nil || slices.Contains(x.Modifiers, "HISTORY"))
+}
+
+// joinNeedsCondition reports whether a join without ON or USING is a mistake:
+// NATURAL joins match columns by name, APPLY and joins to a table function or
+// LATERAL subquery are correlated, and none of them has a join condition.
+func joinNeedsCondition(join *ast.JoinClause) bool {
+	if join.Condition != nil || len(join.Using) != 0 {
+		return false
+	}
+	if strings.HasPrefix(join.Type, "NATURAL") || strings.Contains(join.Type, "APPLY") {
+		return false
+	}
+	return join.Right.TableFunc == nil && !join.Right.Lateral
+}
+
 // analyzeJoinClause analyzes JOIN operations
 func (a *SQLAnalyzer) analyzeJoinClause(join *ast.JoinClause) {
 	a.joinCount++
 
-	// Check for JOIN without ON condition (USING counts as a condition)
-	if join.Condition == nil && len(join.Using) == 0 {
+	// Check for JOIN without a condition (ON or USING; NATURAL, APPLY and
+	// correlated table-function joins have none by definition)
+	if joinNeedsCondition(join) {
 		a.hasCartesian = true
 		a.addPerformanceIssue("JOIN_WITHOUT_CONDITION", "HIGH",
 			"JOIN without ON condition creates cartesian product",
@@ -574,10 +620,13 @@ func (a *SQLAnalyzer) convertSecurityFindings(result *security.ScanResult) {
 		}
 
 		// Create issue from security finding
-		issue := NewIssue(string(finding.Pattern), IssueCategorySecurity, sev).
+		builder := NewIssue(string(finding.Pattern), IssueCategorySecurity, sev).
 			WithDescription(finding.Description).
-			WithSuggestion(finding.Suggestion).
-			Build()
+			WithSuggestion(finding.Suggestion)
+		if finding.Line > 0 {
+			builder = builder.WithPosition(finding.Line, finding.Column)
+		}
+		issue := builder.Build()
 
 		// Add risk as impact if available
 		if finding.Risk != "" {
@@ -589,8 +638,12 @@ func (a *SQLAnalyzer) convertSecurityFindings(result *security.ScanResult) {
 	}
 }
 
-// mergeSecurityFindings combines AST and raw SQL scans, preserving distinct
-// descriptions while avoiding duplicate reports from the two scan paths.
+// mergeSecurityFindings combines scan results, preserving distinct descriptions
+// while avoiding duplicate reports from the scan paths. Pass the raw-text scan
+// first: its positions point at the offending token, the AST scan's at the
+// enclosing node. A finding is dropped only when an earlier result already
+// reported the same finding as many times, so two identical findings at
+// different locations in one statement both survive.
 func mergeSecurityFindings(results ...*security.ScanResult) *security.ScanResult {
 	merged := &security.ScanResult{}
 	type findingKey struct {
@@ -598,14 +651,20 @@ func mergeSecurityFindings(results ...*security.ScanResult) *security.ScanResult
 		severity    security.Severity
 		description string
 	}
-	seen := make(map[findingKey]bool)
+	seen := make(map[findingKey]int)
 	for _, result := range results {
+		local := make(map[findingKey]int)
 		for _, finding := range result.Findings {
 			key := findingKey{finding.Pattern, finding.Severity, finding.Description}
-			if seen[key] {
+			if finding.Pattern == security.PatternStackedQuery {
+				// Each scan path reports at most one stacked statement per
+				// input, with its own wording; the two describe one finding.
+				key.description = ""
+			}
+			local[key]++
+			if local[key] <= seen[key] {
 				continue
 			}
-			seen[key] = true
 			merged.Findings = append(merged.Findings, finding)
 			merged.TotalCount++
 			switch finding.Severity {
@@ -617,6 +676,11 @@ func mergeSecurityFindings(results ...*security.ScanResult) *security.ScanResult
 				merged.MediumCount++
 			case security.SeverityLow:
 				merged.LowCount++
+			}
+		}
+		for k, n := range local {
+			if n > seen[k] {
+				seen[k] = n
 			}
 		}
 	}

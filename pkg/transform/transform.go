@@ -17,6 +17,7 @@ package transform
 import (
 	"fmt"
 
+	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -115,6 +116,9 @@ func (e *ErrUnsupportedStatement) Error() string {
 func parseSQL(sql string) (ast.Statement, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
@@ -124,7 +128,7 @@ func parseSQL(sql string) (ast.Statement, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	tree, err := p.ParseFromModelTokens(tokens)
+	tree, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
@@ -210,6 +214,9 @@ func stmtTypeName(stmt ast.Statement) string {
 func ParseSQL(sql string) (*ast.AST, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
@@ -219,7 +226,7 @@ func ParseSQL(sql string) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	tree, err := p.ParseFromModelTokens(tokens)
+	tree, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
@@ -290,6 +297,9 @@ func FormatSQLWithDialectChecked(stmt ast.Statement, dialect keywords.SQLDialect
 func ParseSQLWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 
 	if dialect != "" {
 		tkz.SetDialect(dialect)
@@ -304,7 +314,7 @@ func ParseSQLWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, err
 	defer parser.PutParser(p)
 	p.ApplyOptions(parser.WithDialect(string(dialect)))
 
-	tree, err := p.ParseFromModelTokens(tokens)
+	tree, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}

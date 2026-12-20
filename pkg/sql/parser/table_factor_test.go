@@ -61,16 +61,17 @@ func setOpShape(t *testing.T, s ast.Statement) string {
 
 // TestSetOperationTailAfterNestedParenOperand checks that a query-level
 // ORDER BY / LIMIT after a parenthesized last operand is accepted when that
-// operand sits in a right-nested operation that bound tighter.
+// operand sits in a right-nested operation that bound tighter. The clauses
+// apply to the whole operation and the operand keeps its parentheses.
 func TestSetOperationTailAfterNestedParenOperand(t *testing.T) {
 	cases := []struct {
 		sql  string
 		want string
 	}{
 		{"SELECT a FROM t UNION SELECT a FROM u INTERSECT (SELECT a FROM v) ORDER BY a",
-			"SELECT a FROM t UNION SELECT a FROM u INTERSECT SELECT a FROM v ORDER BY a"},
+			"SELECT a FROM t UNION SELECT a FROM u INTERSECT (SELECT a FROM v) ORDER BY a"},
 		{"SELECT 1 UNION ALL SELECT 2 INTERSECT (SELECT 3) LIMIT 1",
-			"SELECT 1 UNION ALL SELECT 2 INTERSECT SELECT 3 LIMIT 1"},
+			"SELECT 1 UNION ALL SELECT 2 INTERSECT (SELECT 3) LIMIT 1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.sql, func(t *testing.T) {
@@ -412,10 +413,16 @@ func TestCTEKeywordNamesAndSearchCycle(t *testing.T) {
 		ast.ReleaseAST(tree)
 		t.Error("WITH select AS (...) parsed")
 	}
-	// FINAL stays a table modifier in ClickHouse.
-	if tree, err := gosqlx.ParseWithDialect("SELECT * FROM final", keywords.DialectClickHouse); err == nil {
-		ast.ReleaseAST(tree)
-		t.Error("ClickHouse FROM final parsed as a table name")
+	// FINAL stays a table modifier after a ClickHouse table, and names the
+	// table where a name is required (ClickHouse accepts FROM final, as in
+	// dbt's WITH final AS (...) SELECT * FROM final).
+	sel, ok = parseOne(t, keywords.DialectClickHouse, "SELECT * FROM t FINAL").(*ast.SelectStatement)
+	if !ok || len(sel.From) != 1 || sel.From[0].Name != "t" || !sel.From[0].Final || sel.From[0].Alias != "" {
+		t.Errorf("ClickHouse FROM t FINAL: want table t with the FINAL modifier, got %+v", sel)
+	}
+	sel, ok = parseOne(t, keywords.DialectClickHouse, "SELECT * FROM final FINAL").(*ast.SelectStatement)
+	if !ok || len(sel.From) != 1 || sel.From[0].Name != "final" || !sel.From[0].Final {
+		t.Errorf("ClickHouse FROM final FINAL: want table final with the FINAL modifier, got %+v", sel)
 	}
 }
 

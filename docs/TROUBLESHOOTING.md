@@ -509,7 +509,7 @@ func TestRuleDetection(sql string, rule linter.Rule) {
 
 **Diagnosis:**
 
-The `gosqlx lint` command does not read `.gosqlx.yml`; it always runs the style rules L001-L010 with its own flags (`--max-length`, `--auto-fix`, `--fail-on-warn`, `--dialect`, `--security`). `.gosqlx.yml` is read by the Go package `pkg/linter/config`.
+`gosqlx lint` loads `.gosqlx.yml` like the other commands (a broken file is an error, and `validate.dialect` is the default dialect), then runs the style rules L001-L010 with its own flags (`--max-length`, `--auto-fix`, `--fail-on-warn`, `--dialect`, `--security`). Rule-level settings under `linter:` are read by the Go package `pkg/linter/config`, not by the CLI.
 
 ```bash
 # Validate YAML syntax

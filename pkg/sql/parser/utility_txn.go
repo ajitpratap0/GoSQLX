@@ -30,7 +30,7 @@ import (
 // (or "generic") accepts the forms of every dialect.
 const (
 	txnPostgres  = dialectPostgres | dialectRedshift
-	txnStartTxn  = txnPostgres | dialectMySQLFamily | dialectSnowflake
+	txnStartTxn  = txnPostgres | dialectMySQLFamily | dialectSnowflake | dialectClickHouse
 	txnEndAbort  = txnPostgres // END and ABORT; SQLite adds END
 	txnSavepoint = txnPostgres | dialectMySQLFamily | dialectOracle | dialectSQLite
 )
@@ -118,6 +118,12 @@ func (c *txnCursor) name() (string, bool) {
 		return "", false
 	}
 	tok := &c.p.tokens[c.i]
+	if c.in(dialectSQLServer) {
+		// A GO line ends the batch; it is not the transaction's name.
+		if _, sep := c.p.batchSeparatorEnd(c.i); sep {
+			return "", false
+		}
+	}
 	w := c.word() // "" for a quoted name
 	ok := false
 	switch tok.Token.Type {

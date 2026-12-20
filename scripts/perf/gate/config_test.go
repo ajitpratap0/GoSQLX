@@ -16,8 +16,12 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
+	"gopkg.in/yaml.v3"
 )
 
 const repoRoot = "../../.."
@@ -31,7 +35,7 @@ func readRepoFile(t *testing.T, rel string) string {
 	return string(b)
 }
 
-var perfWorkflows = []string{".github/workflows/perf-gate.yml", ".github/workflows/bench-compare.yml"}
+var perfWorkflows = []string{".github/workflows/perf-gate.yml", ".github/workflows/perf-dispatch.yml", ".github/workflows/bench-compare.yml"}
 
 // TestPerfWorkflowsPinOneGoToolchain: perf numbers from the gate and from the
 // competitor harness are only comparable when both are built by the same Go
@@ -72,8 +76,10 @@ func TestPerfWorkflowsPinOneGoToolchain(t *testing.T) {
 			}
 		}
 	}
-	if a, b := pins[perfWorkflows[0]], pins[perfWorkflows[1]]; a != b {
-		t.Errorf("perf workflows pin different toolchains: %s=%s, %s=%s", perfWorkflows[0], a, perfWorkflows[1], b)
+	for _, wf := range perfWorkflows[1:] {
+		if a, b := pins[perfWorkflows[0]], pins[wf]; a != b {
+			t.Errorf("perf workflows pin different toolchains: %s=%s, %s=%s", perfWorkflows[0], a, wf, b)
+		}
 	}
 }
 
@@ -81,7 +87,7 @@ func TestPerfWorkflowsPinOneGoToolchain(t *testing.T) {
 // turns the collector off also bounds the heap, so first-touch page faults do
 // not pollute timings and profiles (C0 methodology finding 2).
 func TestGCOffMeasurementsSetGOMEMLIMIT(t *testing.T) {
-	files := []string{"scripts/perf/ab.sh", "scripts/perf/profile.sh", "Taskfile.yml", "scripts/perf/baseline/main.go"}
+	files := []string{"scripts/perf/ab.sh", "scripts/perf/profile.sh", "scripts/perf/profile-regressed.sh", "Taskfile.yml", "scripts/perf/baseline/main.go"}
 	files = append(files, perfWorkflows...)
 	// The baseline recorder gates absolute allocs/op and B/op only and runs
 	// without a limit on purpose (no GC, so no pool drains): see gcOffEnv in
@@ -248,14 +254,14 @@ func TestGOMEMLIMITIsValidated(t *testing.T) {
 	}
 }
 
-// TestWorkflowGOMEMLIMITCheckMatchesLib: perf-gate.yml validates the
+// TestWorkflowGOMEMLIMITCheckMatchesLib: perf-dispatch.yml validates the
 // gomemlimit input inline, before checkout; it must accept exactly what
 // perf_check_gomemlimit accepts.
 func TestWorkflowGOMEMLIMITCheckMatchesLib(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not installed")
 	}
-	lines := strings.Split(readRepoFile(t, ".github/workflows/perf-gate.yml"), "\n")
+	lines := strings.Split(readRepoFile(t, ".github/workflows/perf-dispatch.yml"), "\n")
 	var script []string
 	for i, l := range lines {
 		if strings.TrimSpace(l) != "- name: Validate inputs" {
@@ -270,7 +276,7 @@ func TestWorkflowGOMEMLIMITCheckMatchesLib(t *testing.T) {
 		break
 	}
 	if len(script) == 0 {
-		t.Fatal("perf-gate.yml: no \"Validate inputs\" run block")
+		t.Fatal("perf-dispatch.yml: no \"Validate inputs\" run block")
 	}
 	lib := filepath.Join(repoRoot, "scripts", "perf", "lib.sh")
 	for _, v := range []string{"", "off", "64MiB", "1GiB", "100B", "67108864", "64Mi", "64MB", "6.4MiB", "-1", "abc", "64 MiB", "MiB", "B", "4TiB", "1PiB", "1EiB"} {
@@ -321,7 +327,7 @@ func TestCachegrindCountsParseTheSummary(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, s string) string {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -430,6 +436,13 @@ func TestProfileCachegrindTable(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the gosqlx test binary")
 	}
+	if racedetect.Enabled {
+		// The test drives profile.sh, which builds and runs a separate
+		// (uninstrumented) test binary: the race detector has nothing to
+		// check here, and the build dominates this package's race run. The
+		// CI Test (ubuntu-latest) job runs it without -race.
+		t.Skip("script integration test; runs without -race")
+	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not installed")
 	}
@@ -529,9 +542,10 @@ func TestPlanHelpersInLib(t *testing.T) {
 }
 
 func TestPerfGateBudgetFitsTheJob(t *testing.T) {
-	wf := readRepoFile(t, ".github/workflows/perf-gate.yml")
+	gateSrc := readRepoFile(t, ".github/workflows/perf-gate.yml")
+	dispatch := readRepoFile(t, ".github/workflows/perf-dispatch.yml")
 	ab := readRepoFile(t, "scripts/perf/ab.sh")
-	input := regexp.MustCompile(`(?s)\n      power_budget:\n(.*?)(?:\n      [a-z_]+:|\n\S)`).FindStringSubmatch(wf)
+	input := regexp.MustCompile(`(?s)\n      power_budget:\n(.*?)(?:\n      [a-z_]+:|\n\S)`).FindStringSubmatch(dispatch)
 	if input == nil {
 		t.Fatal("power_budget dispatch input missing")
 	}
@@ -539,17 +553,100 @@ func TestPerfGateBudgetFitsTheJob(t *testing.T) {
 	if def == nil {
 		t.Fatal("power_budget numeric default missing")
 	}
-	limits := regexp.MustCompile(`timeout-minutes:\s*\$\{\{[^\n]*\|\|\s*([0-9]+)\s*\}\}`).FindAllStringSubmatch(wf, -1)
-	if len(limits) < 2 {
-		t.Fatalf("gate job/step timeout expressions missing: %v", limits)
+	for _, src := range []string{gateSrc, dispatch} {
+		if !strings.Contains(src, `-B "${POWER_BUDGET:-`+def[1]+`}" -E 2100`) {
+			t.Errorf("gate flags must pass power budget %s and absolute deadline", def[1])
+		}
 	}
-	job, step := limits[0][1], limits[1][1]
-	bashLib(t, []string{"B=" + def[1], "JOB=" + job, "STEP=" + step}, `[ "$STEP" -ge "$((22+(B+59)/60+1))" ]; [ "$STEP" -le "$((JOB-3))" ]; [ "$JOB" -le 45 ]`)
-	if !strings.Contains(wf, `-B "${POWER_BUDGET:-600}" -E 2100`) {
-		t.Error("gate flags must pass power budget and absolute deadline")
+	// The PR gate: literal job and step timeouts.
+	gate := struct {
+		Jobs map[string]struct {
+			TimeoutMinutes int `yaml:"timeout-minutes"`
+			Steps          []struct {
+				Name           string `yaml:"name"`
+				TimeoutMinutes int    `yaml:"timeout-minutes"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}{}
+	if err := yaml.Unmarshal([]byte(gateSrc), &gate); err != nil {
+		t.Fatal(err)
 	}
-	bashLib(t, []string{"STEP=" + step}, `[ 2100 -lt "$((STEP*60))" ]`)
+	limits := [][2]string{{strconv.Itoa(gate.Jobs["gate"].TimeoutMinutes), ""}}
+	for _, st := range gate.Jobs["gate"].Steps {
+		if st.Name == "Run perf gate" {
+			limits[0][1] = strconv.Itoa(st.TimeoutMinutes)
+		}
+	}
+	// The dispatch: gate-mode branch of the timeout expressions.
+	expr := regexp.MustCompile(`timeout-minutes:\s*\$\{\{[^\n]*\|\|\s*([0-9]+)\s*\}\}`).FindAllStringSubmatch(dispatch, -1)
+	if len(expr) < 2 {
+		t.Fatalf("dispatch job/step timeout expressions missing: %v", expr)
+	}
+	limits = append(limits, [2]string{expr[0][1], expr[1][1]})
+	for i, src := range []string{gateSrc, dispatch} {
+		job, step := limits[i][0], limits[i][1]
+		// After a regression the profile step runs too (scripts/perf/profile-regressed.sh).
+		prof := regexp.MustCompile(`(?s)- name: Profile the regressed benchmarks.*?\n\s+timeout-minutes:\s*([0-9]+)\n`).FindStringSubmatch(src)
+		if prof == nil || job == "0" || step == "" || step == "0" {
+			t.Fatalf("workflow %d: gate job %q, step %q or profile step timeout missing", i, job, step)
+		}
+		bashLib(t, []string{"B=" + def[1], "JOB=" + job, "STEP=" + step, "PROF=" + prof[1]}, `[ "$STEP" -ge "$((22+(B+59)/60+1))" ]; [ "$((STEP+PROF))" -le "$((JOB-3))" ]; [ "$PROF" -le 5 ]; [ "$JOB" -le 50 ]`)
+		bashLib(t, []string{"STEP=" + step}, `[ 2100 -lt "$((STEP*60))" ]`)
+	}
 	if !regexp.MustCompile(`(?m)\b(?:power_budget|budget|ext_budget)=` + def[1] + `\b`).MatchString(ab) {
 		t.Errorf("ab.sh -G default does not match workflow %s", def[1])
+	}
+}
+
+// TestProfileRegressedUsesTheHeadBinaries runs scripts/perf/profile-regressed.sh
+// over a fake ab.sh output directory whose "test binary" is a stub: it must
+// profile only after a regression verdict, run the binary of the benchmark's
+// suite line from its package directory with the exact regex and the GOGC=off
+// environment, and list the profile in summary.md.
+func TestProfileRegressedUsesTheHeadBinaries(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not installed")
+	}
+	dir := t.TempDir()
+	write := func(rel, content string, executable bool) { putFile(t, dir, rel, content, executable) }
+	write("suite.tsv", "0\t./pkg/gosqlx\t^BenchmarkParseE2E$\n1\t./pkg/sql/tokenizer\t^BenchmarkTokenize$\n", false)
+	write("regressed.tsv", "BenchmarkTokenize/scratch/join\t1\t^BenchmarkTokenize$/^scratch$/^join$\n", false)
+	write("src/head/pkg/sql/tokenizer/.keep", "", false)
+	write("bin/head/L1/pkg_sql_tokenizer.test", `#!/usr/bin/env bash
+for a in "$@"; do case $prev in -test.cpuprofile) : >"$a" ;; esac; prev=$a; done
+echo "cwd=$(basename "$PWD") gogc=$GOGC limit=${GOMEMLIMIT:-unset} procs=$GOMAXPROCS args=$*"
+`, true)
+	run := func() string {
+		cmd := exec.Command("bash", filepath.Join(repoRoot, "scripts", "perf", "profile-regressed.sh"), "-t", "1x", dir)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("profile-regressed.sh: %v\n%s", err, out)
+		}
+		return string(out)
+	}
+	write("status", "pass\n", false)
+	if out := run(); !strings.Contains(out, "nothing to profile") {
+		t.Errorf("pass verdict: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "profile")); err == nil {
+		t.Error("a pass verdict must not profile")
+	}
+	write("status", "regression\n", false)
+	run()
+	bench, err := readUnderErr(dir, "profile/Tokenize_scratch_join.bench.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"cwd=tokenizer", "gogc=off", "limit=64MiB", "procs=1", "-test.bench ^BenchmarkTokenize$/^scratch$/^join$", "-test.cpu 1"} {
+		if !strings.Contains(string(bench), want) {
+			t.Errorf("stub run lacks %q: %s", want, bench)
+		}
+	}
+	summary, err := readUnderErr(dir, "profile/summary.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(summary), "`profile/Tokenize_scratch_join.pprof`") {
+		t.Errorf("summary.md: %s", summary)
 	}
 }

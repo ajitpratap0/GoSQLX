@@ -35,9 +35,9 @@ func TestValidateStdinInput(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:    "empty content",
+			name:    "empty content is valid (no statements, #1051)",
 			content: []byte(""),
-			wantErr: true,
+			wantErr: false,
 		},
 		{
 			name:    "content exceeds max size",
@@ -280,9 +280,10 @@ func TestGetInputSource(t *testing.T) {
 			wantSrc: "direct input",
 		},
 		{
+			// Empty input has no statements, as an empty file or stdin (#1051).
 			name:    "empty input",
 			arg:     "",
-			wantErr: true,
+			wantSrc: "direct input",
 		},
 	}
 

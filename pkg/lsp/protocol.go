@@ -174,7 +174,23 @@ type InitializeParams struct {
 type ClientCapabilities struct {
 	TextDocument TextDocumentClientCapabilities `json:"textDocument,omitempty"`
 	Workspace    *WorkspaceClientCapabilities   `json:"workspace,omitempty"`
+	General      GeneralClientCapabilities      `json:"general,omitempty"`
 }
+
+// GeneralClientCapabilities holds client capabilities that apply to the whole
+// protocol (LSP 3.17).
+type GeneralClientCapabilities struct {
+	// PositionEncodings lists the position encodings the client supports, in
+	// order of preference ("utf-8", "utf-16", "utf-32").
+	PositionEncodings []string `json:"positionEncodings,omitempty"`
+}
+
+// PositionEncodingKind names how Position.Character is counted.
+type PositionEncodingKind string
+
+// PositionEncodingUTF8 counts Position.Character in UTF-8 bytes. UTF-16 code
+// units, the LSP default, is selected by omitting the capability.
+const PositionEncodingUTF8 PositionEncodingKind = "utf-8"
 
 // WorkspaceClientCapabilities describes workspace-level client capabilities
 type WorkspaceClientCapabilities struct {
@@ -236,6 +252,9 @@ type ServerInfo struct {
 
 // ServerCapabilities describes what the server can do
 type ServerCapabilities struct {
+	// PositionEncoding is the negotiated encoding of Position.Character. It is
+	// omitted for the default, UTF-16.
+	PositionEncoding           PositionEncodingKind     `json:"positionEncoding,omitempty"`
 	TextDocumentSync           *TextDocumentSyncOptions `json:"textDocumentSync,omitempty"`
 	CompletionProvider         *CompletionOptions       `json:"completionProvider,omitempty"`
 	HoverProvider              bool                     `json:"hoverProvider,omitempty"`

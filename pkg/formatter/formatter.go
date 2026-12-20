@@ -93,6 +93,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/execmask"
+	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
+	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -124,6 +128,12 @@ func New(opts Options) *Formatter {
 
 // Format parses and re-formats a SQL string.
 func (f *Formatter) Format(sql string) (string, error) {
+	return f.format(sql, true)
+}
+
+// format is Format; masked allows the retry of a MySQL/MariaDB script whose
+// statements parse only with their executable comments run (see execmask).
+func (f *Formatter) format(sql string, masked bool) (string, error) {
 	if strings.TrimSpace(sql) == "" {
 		return "", nil
 	}
@@ -131,11 +141,14 @@ func (f *Formatter) Format(sql string) (string, error) {
 	// The dialect selects the tokenizer and parser rules (string escapes,
 	// quoting, dialect-only syntax) as well as the rendering. An unknown
 	// dialect name is ignored for tokenizing and parsing, as before.
-	dialect := keywords.SQLDialect(strings.ToLower(f.opts.Dialect))
-	useDialect := dialect != "" && keywords.IsValidDialect(string(dialect))
+	dialect, derr := keywords.ResolveDialect(f.opts.Dialect)
+	useDialect := derr == nil && dialect != ""
 
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if useDialect {
 		tkz.SetDialect(dialect)
 	}
@@ -152,18 +165,31 @@ func (f *Formatter) Format(sql string) (string, error) {
 	// Capture comments from tokenizer before parsing
 	comments := tkz.Comments
 
-	p := parser.GetParser()
-	defer parser.PutParser(p)
-	if useDialect {
-		p.ApplyOptions(parser.WithDialect(string(dialect)))
-	}
 	var parsedAST *ast.AST
 	if useDialect && dialect == keywords.DialectOracle {
-		parsedAST, err = parser.ParseWithDialect(sql, dialect)
+		// The Oracle execute-line check needs the source text. Executable
+		// comments are MySQL/MariaDB only, so tokens are what
+		// ParseWithDialect would produce: parse them rather than tokenize
+		// again.
+		parsedAST, err = parsehook.ParseTokensWithSource(tokens, sql, dialect)
 	} else {
+		p := parser.GetParser()
+		defer parser.PutParser(p)
+		if useDialect {
+			p.ApplyOptions(parser.WithDialect(string(dialect)))
+		}
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {
+		if emptyinput.OnlyTerminators(tokens) {
+			// No statement to render: comments and ";" only (executable
+			// comments such as /*! SET x=1 */; included) are kept as
+			// written.
+			return emptyinput.FormatResult(sql), nil
+		}
+		if out, ok := f.formatMasked(sql, dialect, masked); ok {
+			return out, nil
+		}
 		return "", fmt.Errorf("parsing failed: %w", err)
 	}
 	defer ast.ReleaseAST(parsedAST)
@@ -186,8 +212,39 @@ func (f *Formatter) Format(sql string) (string, error) {
 		style.KeywordCase = ast.KeywordUpper
 	}
 	style.Dialect = f.opts.Dialect
+	if useDialect {
+		// The SQL was parsed in this dialect: format it as written.
+		style.SourceDialect = f.opts.Dialect
+	}
 
-	return formatASTCheckedWithTokens(parsedAST, style, tokens)
+	out, err := formatASTCheckedWithTokens(parsedAST, style, tokens, sql)
+	if err != nil {
+		return "", err
+	}
+	// No parse certifies yet that the renderer wrote every source spelling
+	// itself, so the source spellings are always put back (see spellgate).
+	const certified = false
+	return spellgate.Finish(out, certified, func(out string) string {
+		return RestoreSourceCase(out, tokens, f.opts.Dialect)
+	}), nil
+}
+
+// formatMasked formats a MySQL/MariaDB script whose statements parse only
+// with their executable comments run: those statements are written as in the
+// source, as every statement with an executable comment is (see execmask).
+func (f *Formatter) formatMasked(sql string, dialect keywords.SQLDialect, masked bool) (string, bool) {
+	if !masked {
+		return "", false
+	}
+	m, ok := execmask.Mask(sql, dialect)
+	if !ok {
+		return "", false
+	}
+	out, err := f.format(m.SQL, false)
+	if err != nil {
+		return "", false
+	}
+	return m.Restore(out)
 }
 
 // FormatString is a convenience function that formats SQL with default options.

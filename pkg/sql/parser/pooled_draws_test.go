@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
@@ -89,7 +90,7 @@ func parseCounting(sql string, d keywords.SQLDialect) (*ast.AST, int, error) {
 	p := NewParser(WithDialect(string(d)))
 	defer p.Release()
 	tree, err := p.ParseFromModelTokens(tokens)
-	return tree, p.pooledDraws, err
+	return tree, int(p.pooledDraws), err
 }
 
 type drawCase struct {
@@ -154,6 +155,10 @@ func TestPooledDraws_CountMatchesTree(t *testing.T) {
 	}
 }
 
+// pooledDrawsRaceStride is the statement stride of
+// TestPooledDraws_CorpusEquivalence under the race detector.
+const pooledDrawsRaceStride = 4
+
 // TestPooledDraws_CorpusEquivalence is the differential check over the
 // repository's SQL corpora: wherever the parser reports zero pooled draws, the
 // tree must hold no pooled node (so skipping the release walk is equivalent),
@@ -174,7 +179,7 @@ func TestPooledDraws_CorpusEquivalence(t *testing.T) {
 	}
 	sort.Strings(files)
 	dialects := []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLServer, keywords.DialectOracle}
-	var parsed, zero, nonZero int
+	var parsed, zero, nonZero, stmts int
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
@@ -182,6 +187,12 @@ func TestPooledDraws_CorpusEquivalence(t *testing.T) {
 		}
 		for stmt := range strings.SplitSeq(string(raw), ";") {
 			if strings.TrimSpace(stmt) == "" {
+				continue
+			}
+			// Under -race check every pooledDrawsRaceStride-th statement
+			// (see internal/racedetect); all of them without it.
+			stmts++
+			if !racedetect.Keep(stmts-1, pooledDrawsRaceStride) {
 				continue
 			}
 			for _, d := range dialects {
@@ -234,11 +245,13 @@ func TestPooledDraws_ResetPerParse(t *testing.T) {
 }
 
 // TestPooledDraws_ParseMarksTree checks that real parses on both token entry
-// points mark the returned tree (AST.noPooledDraws) so ReleaseAST can take the
+// points mark the returned tree (AST.noPooledDraws, held in its tail) so ReleaseAST can take the
 // O(1) path: true for draw-free queries, false when a tuple was drawn.
 func TestPooledDraws_ParseMarksTree(t *testing.T) {
 	marked := func(tree *ast.AST) bool {
-		return reflect.ValueOf(tree).Elem().FieldByName("noPooledDraws").Bool()
+		// The flag lives in the tree's tail (ast.astTail.noPooledDraws).
+		tail := reflect.ValueOf(tree).Elem().FieldByName("tail")
+		return !tail.IsNil() && tail.Elem().FieldByName("noPooledDraws").Bool()
 	}
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)

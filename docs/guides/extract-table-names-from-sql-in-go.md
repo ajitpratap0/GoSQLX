@@ -48,7 +48,7 @@ func main() {
 Output:
 
 ```text
-tables:    [public.customers recent regions sales.orders]
+tables:    [public.customers regions sales.orders]
 columns:   [active created_at customer_id id name region_id total]
 functions: []
 ```
@@ -59,38 +59,7 @@ A few things to notice:
 - Schema-qualified names keep their schema (`sales.orders`, `public.customers`).
 - The table in the `IN (SELECT ...)` subquery is found.
 - Aliases (`c`, `r`) are not reported as tables.
-- The CTE name `recent` is reported, because the query reads from it. The next section shows how to drop it.
-
-## Exclude CTE names
-
-For lineage or permission checks you usually want only physical tables. Collect the CTE names with `WalkCTEs` and filter them out:
-
-```go
-import (
-	"strings"
-
-	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
-)
-
-// physicalTables returns the tables a query reads or writes, without CTE names.
-func physicalTables(tree *gosqlx.Tree) []string {
-	ctes := map[string]bool{}
-	tree.WalkCTEs(func(c *ast.CommonTableExpr) bool {
-		ctes[strings.ToLower(c.Name)] = true
-		return true
-	})
-	var out []string
-	for _, t := range tree.Tables() {
-		if !ctes[strings.ToLower(t)] {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-```
-
-For the query above this returns `[public.customers regions sales.orders]`.
+- The CTE name `recent` is not reported: it is a name inside the query, not a table. Table functions such as `generate_series` or `UNNEST` are reported by `ExtractFunctions`, not here.
 
 ## Get schema and table separately
 
@@ -105,7 +74,6 @@ for _, t := range gosqlx.ExtractTablesQualified(tree.Raw()) {
 Output:
 
 ```text
-schema="" table="recent"
 schema="" table="regions"
 schema="public" table="customers"
 schema="sales" table="orders"
@@ -128,7 +96,7 @@ fmt.Println(gosqlx.ExtractTables(a))
 
 To tell reads from writes, walk the statements by kind: `tree.WalkInserts`, `tree.WalkUpdates` and `tree.WalkDeletes` hand you the statement node, whose `TableName` field is the target table.
 
-DDL statements such as `CREATE TABLE` are not part of table extraction; inspect them with `tree.WalkCreateTables`.
+Extraction also covers REPLACE, MERGE, Oracle `INSERT ALL`/`INSERT FIRST`, ClickHouse `ALTER ... UPDATE`/`DELETE`, and the targets of `CREATE INDEX`, `ALTER`, `DROP` and `TRUNCATE`. Inspect `CREATE TABLE` definitions with `tree.WalkCreateTables`.
 
 ## Everything at once
 
@@ -138,6 +106,20 @@ DDL statements such as `CREATE TABLE` are not part of table extraction; inspect 
 md := gosqlx.ExtractMetadata(tree.Raw())
 fmt.Println(md.Tables, md.Columns, md.Functions)
 ```
+
+## Known limitations
+
+Some statements are parsed as utility statements whose text GoSQLX keeps without building an AST for it. Extraction returns no tables, columns or functions for them, for example PostgreSQL `COPY`, `CREATE EVENT TRIGGER` and the bodies of stored procedures and functions.
+
+Snowflake `COPY INTO` and `CREATE TASK` and `CREATE TRIGGER` (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite) parse to typed nodes, so their tables are listed: the `COPY INTO` target and source table (a stage location such as `@stage/orders.csv` is not a table, also when a query reads it: `COPY INTO t FROM (SELECT $1 FROM @stage)` lists only `t`), the table a trigger is defined on, and the tables used by a trigger or task body that GoSQLX parses. A PL/SQL or compound trigger body is still kept as text, and its tables are not listed.
+
+```go
+a, _ := gosqlx.ParseWithDialect("COPY INTO orders FROM @stage/orders.csv", keywords.DialectSnowflake)
+fmt.Println(gosqlx.ExtractTables(a))
+// [orders]
+```
+
+If an access check depends on statements whose text is kept, reject them by kind (`*ast.UtilityStatement`, or `ast.UncheckedStatements` for verbatim procedural code) instead of trusting an empty table list.
 
 ## Use it as a guard
 
@@ -151,7 +133,7 @@ func checkAccess(ctx context.Context, sql string, allowed map[string]bool) error
 	}
 	defer tree.Release()
 
-	for _, t := range physicalTables(tree) {
+	for _, t := range tree.Tables() {
 		if !allowed[t] {
 			return fmt.Errorf("access to table %q is not allowed", t)
 		}

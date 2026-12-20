@@ -311,3 +311,192 @@ func TestNormalizeV2PooledDialectReset(t *testing.T) {
 		}
 	}
 }
+
+// TestBigQueryFingerprintKeepsLegacyTokenView pins v2 fingerprints of BigQuery
+// input byte for byte: the tokenizer reads BigQuery's own strings and
+// comments, but stored fingerprints were computed from the older token view
+// (r and b are words before a string, # is not a comment), and must not move.
+func TestBigQueryFingerprintKeepsLegacyTokenView(t *testing.T) {
+	for _, tt := range []struct{ sql, want string }{
+		{`SELECT r'a\d', b'x' FROM t -- c`, `SELECT R ?, B ? FROM t`},
+		{"SELECT 1 # hi\nFROM t", `SELECT ? # hi FROM t`},
+		{`SELECT "x" FROM t WHERE a = ?`, `SELECT ? FROM t WHERE a = ?`},
+		{"SELECT '''a\\nb''' FROM t", `SELECT ? FROM t`},
+	} {
+		got, err := fingerprint.NormalizeWithOptions(tt.sql, fingerprint.Options{Dialect: keywords.DialectBigQuery})
+		if err != nil {
+			t.Errorf("%q: %v", tt.sql, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("Normalize(%q) = %q, want %q", tt.sql, got, tt.want)
+		}
+	}
+	// The flag must not leak out of the pool into the next tokenizer.
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	tkz.SetDialect(keywords.DialectBigQuery)
+	toks, err := tkz.Tokenize([]byte("SELECT 1 # c\n, 2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tok := range toks {
+		if tok.Token.Value == "#" {
+			t.Fatalf("a pooled tokenizer kept the legacy BigQuery lexing: %v", toks)
+		}
+	}
+}
+
+// TestNormalizeV2DecodedNames covers names whose token value is not their
+// source text and grew while decoding. The SQL Server tokenizer reads
+// @@N'...' as one name whose value is the decoded string, and decoding turns
+// each invalid UTF-8 byte into U+FFFD (three bytes). Such a value cannot be
+// written bare: the tokenizer rejects U+FFFD outside quotes. Like every other
+// delimited name with invalid bytes ("\xb2" in PostgreSQL, `\xb2` in SQL
+// Server), it keeps delimiters, so the normal form is a fixed point. Values
+// that did not grow kept their delimiters already and must not change.
+func TestNormalizeV2DecodedNames(t *testing.T) {
+	// The rule relies on this: no dialect reads U+FFFD or an invalid byte
+	// as part of a bare name.
+	for _, d := range append([]keywords.SQLDialect{""}, keywords.AllDialects()...) {
+		for _, sql := range []string{"SELECT a\uFFFD FROM t", "SELECT \uFFFDa FROM t", "SELECT a\xb2 FROM t", "SELECT @@a\uFFFD"} {
+			if n, err := fingerprint.NormalizeWithOptions(sql, fingerprint.Options{Dialect: d}); err == nil {
+				t.Errorf("%q: %q normalized to %q, want a tokenizer error", d, sql, n)
+			}
+		}
+	}
+	opts := fingerprint.Options{Dialect: keywords.DialectSQLServer}
+	for _, tt := range []struct{ sql, want string }{
+		// Fuzz regression (testdata/fuzz/FuzzNormalizeV2/e3ed274211377eb2).
+		{"@@N'\xb2\xe8'", "`@@��`"},
+		// The value is exactly as long as its source text.
+		{"@@N'''\xb2\xb2'", "`@@'��`"},
+		{"@@N'\xb2\xb2\xb2'", "`@@���`"},
+		{"SELECT @@N'\xb2\xe8' FROM t", "SELECT `@@��` FROM t"},
+		// Unchanged: these kept their delimiters before.
+		{"@@N'\xb2'", "`@@�`"},
+		{"@@N'ab'", "`@@ab`"},
+		{"SELECT @@version, `\xb2` FROM t", "SELECT @@version, `\xb2` FROM t"},
+	} {
+		got, err := fingerprint.NormalizeWithOptions(tt.sql, opts)
+		if err != nil {
+			t.Errorf("Normalize(%q): %v", tt.sql, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("Normalize(%q) = %q, want %q", tt.sql, got, tt.want)
+		}
+		for _, mode := range []fingerprint.Mode{fingerprint.ModeTokens, fingerprint.ModeFolded} {
+			o := opts
+			o.Mode = mode
+			first, err := fingerprint.NormalizeWithOptions(tt.sql, o)
+			if err != nil {
+				t.Errorf("mode %v Normalize(%q): %v", mode, tt.sql, err)
+				continue
+			}
+			if again, err := fingerprint.NormalizeWithOptions(first, o); err != nil || again != first {
+				t.Errorf("mode %v: normal form %q of %q is not a fixed point: %q, %v", mode, first, tt.sql, again, err)
+			}
+		}
+	}
+	// ASCII input skips the decoded-name pass: there a name holds U+FFFD
+	// only through an escape, which is longer than its value, so the name
+	// keeps its delimiters without the pass.
+	for _, d := range append([]keywords.SQLDialect{""}, keywords.AllDialects()...) {
+		for _, sql := range []string{`SELECT U&"\FFFD" FROM t`, `SELECT U&"a\FFFDb" FROM t`, `SELECT U&"\+00FFFD" FROM t`, `SELECT "�" FROM t`} {
+			for _, mode := range []fingerprint.Mode{fingerprint.ModeTokens, fingerprint.ModeFolded} {
+				o := fingerprint.Options{Mode: mode, Dialect: d}
+				first, err := fingerprint.NormalizeWithOptions(sql, o)
+				if err != nil {
+					continue
+				}
+				if again, err := fingerprint.NormalizeWithOptions(first, o); err != nil || again != first {
+					t.Errorf("%q mode %v: normal form %q of %q is not a fixed point: %q, %v", d, mode, first, sql, again, err)
+				}
+			}
+		}
+	}
+}
+
+// TestNormalizeV2SQLServerAtAtWord covers @@ written before a word. The
+// normal form joins @@ to the next token, and SQL Server reads @@ joined to
+// a word as one name (@@IS is a global variable name like @@VERSION), so
+// the token after it is spaced as after that name: SELECT @@ IS (1) is
+// written SELECT @@IS(1), which reads back as the same normal form. Fuzz
+// regression testdata/fuzz/FuzzNormalizeV2/879d6b4c45fb1890. Forms that
+// were fixed points keep their normal form.
+func TestNormalizeV2SQLServerAtAtWord(t *testing.T) {
+	for _, tt := range []struct {
+		d         keywords.SQLDialect
+		sql, want string
+	}{
+		{keywords.DialectSQLServer, "@@ IS (A00", "@@IS(A00"},
+		{keywords.DialectSQLServer, "SELECT @@ is (1)", "SELECT @@IS(?)"},
+		{keywords.DialectSQLServer, "SELECT @@ FROM (1)", "SELECT @@FROM(?)"},
+		// Unchanged: already fixed points.
+		{keywords.DialectSQLServer, "SELECT @@ version", "SELECT @@version"},
+		{keywords.DialectSQLServer, "SELECT @@version, @@ROWCOUNT FROM t", "SELECT @@version, @@ROWCOUNT FROM t"},
+		{keywords.DialectSQLServer, "SELECT @@ 1 (2)", "SELECT @@? (?)"},
+		{keywords.DialectSQLServer, "SELECT @@ [x] (2)", "SELECT @@x(?)"},
+		// Elsewhere @@ is an operator and the word stays a keyword.
+		{keywords.DialectPostgreSQL, "SELECT a @@ IS (1)", "SELECT a @@IS (?)"},
+	} {
+		opts := fingerprint.Options{Dialect: tt.d}
+		got, err := fingerprint.NormalizeWithOptions(tt.sql, opts)
+		if err != nil {
+			t.Errorf("%s Normalize(%q): %v", tt.d, tt.sql, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("%s Normalize(%q) = %q, want %q", tt.d, tt.sql, got, tt.want)
+		}
+		for _, mode := range []fingerprint.Mode{fingerprint.ModeTokens, fingerprint.ModeFolded} {
+			o := opts
+			o.Mode = mode
+			first, err := fingerprint.NormalizeWithOptions(tt.sql, o)
+			if err != nil {
+				t.Errorf("mode %v Normalize(%q): %v", mode, tt.sql, err)
+				continue
+			}
+			if again, err := fingerprint.NormalizeWithOptions(first, o); err != nil || again != first {
+				t.Errorf("%s mode %v: normal form %q of %q is not a fixed point: %q, %v", tt.d, mode, first, tt.sql, again, err)
+			}
+		}
+	}
+}
+
+// TestNormalizeV2QuotedCastNames covers a delimited name that spells a
+// function whose AS operand is a type or a name (CAST, XMLATTRIBUTES, ...).
+// Where the normal form drops its quotes, it is read back as that function,
+// so it is normalized as one: "XMLATTRIBUTES"(AS 'x') is written
+// XMLATTRIBUTES(AS ?), a fixed point. Fuzz regression
+// testdata/fuzz/FuzzNormalizeV2/b39dcc897b664448. A name that keeps its
+// quotes is not the function, and inputs whose normal form was a fixed point
+// keep it.
+func TestNormalizeV2QuotedCastNames(t *testing.T) {
+	for _, tt := range []struct {
+		d         keywords.SQLDialect
+		sql, want string
+	}{
+		{keywords.DialectSQLServer, `"XMLATTRIBUTES"(AS''`, "XMLATTRIBUTES(AS ?"},
+		{keywords.DialectSQLite, `SELECT "xmlforest"(a AS 'b') FROM t`, "SELECT xmlforest(a AS ?) FROM t"},
+		{keywords.DialectSQLite, `SELECT xmlforest(a AS 'b') FROM t`, "SELECT xmlforest(a AS ?) FROM t"},
+		// Unchanged: already fixed points.
+		{keywords.DialectPostgreSQL, `SELECT "XMLFOREST"(a AS 'b') FROM t`, `SELECT "XMLFOREST"(a AS 'b') FROM t`},
+		{keywords.DialectSQLite, `SELECT "CAST"(a AS 'b') FROM t`, `SELECT "CAST"(a AS 'b') FROM t`},
+		{keywords.DialectSQLite, `SELECT "xmlforest"(a) FROM t`, "SELECT xmlforest(a) FROM t"},
+	} {
+		opts := fingerprint.Options{Dialect: tt.d}
+		got, err := fingerprint.NormalizeWithOptions(tt.sql, opts)
+		if err != nil {
+			t.Errorf("%s Normalize(%q): %v", tt.d, tt.sql, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("%s Normalize(%q) = %q, want %q", tt.d, tt.sql, got, tt.want)
+		}
+		if again, err := fingerprint.NormalizeWithOptions(got, opts); err != nil || again != got {
+			t.Errorf("%s: normal form %q of %q is not a fixed point: %q, %v", tt.d, got, tt.sql, again, err)
+		}
+	}
+}

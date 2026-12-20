@@ -19,6 +19,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/execmask"
+	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
+	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
+	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -30,7 +35,7 @@ import (
 )
 
 // Version is the current GoSQLX library version.
-const Version = "1.18.2"
+const Version = "1.19.0"
 
 // Parse tokenizes and parses SQL in one call, returning an Abstract Syntax Tree (AST).
 //
@@ -111,8 +116,8 @@ func Parse(sql string) (*ast.AST, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 
-	// Step 2: Tokenize SQL into the tokenizer's scratch buffer: the parser
-	// copies the tokens while preprocessing and they are not used after.
+	// Step 2: Tokenize SQL into the tokenizer's scratch buffer, which is lent
+	// to the parser below: it normalises the tokens in place.
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
 		return nil, newWrap(ErrTokenize, err)
@@ -122,8 +127,11 @@ func Parse(sql string) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseFromModelTokens(tokens)
+	astNode, err := scratchparse.Parse(p, tokens)
 	if err != nil {
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 
@@ -212,10 +220,13 @@ func ParseWithContext(ctx context.Context, sql string) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseContextFromModelTokens(ctx, tokens)
+	astNode, err := scratchparse.ParseContext(ctx, p, tokens)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, newWrap(ErrTimeout, ctxErr)
+		}
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			return ast.NewAST(), nil
 		}
 		return nil, newWrap(ErrSyntax, err)
 	}
@@ -270,10 +281,17 @@ func ParseWithTimeout(sql string, timeout time.Duration) (*ast.AST, error) {
 //	    fmt.Printf("Invalid SQL: %v\n", err)
 //	}
 //
+// Input with no statements (empty, whitespace-only, comment-only or
+// ";"-only) is valid: Validate returns nil, and Parse returns an AST with
+// zero statements.
+//
 // Returns nil if SQL is valid, or an error describing the problem.
 func Validate(sql string) error {
 	err := parser.Validate(sql)
 	if err != nil {
+		if emptyinput.HoldsNoStatements(sql, "") {
+			return nil
+		}
 		return newWrap(ErrSyntax, err)
 	}
 
@@ -306,8 +324,11 @@ func ParseBytes(sql []byte) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseFromModelTokens(tokens)
+	astNode, err := scratchparse.Parse(p, tokens)
 	if err != nil {
+		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 
@@ -429,7 +450,7 @@ func ParseMultiple(queries []string) ([]*ast.AST, error) {
 		}
 
 		// Parse directly from model tokens
-		astNode, err := p.ParseFromModelTokens(tokens)
+		astNode, err := scratchparse.Parse(p, tokens)
 		if err != nil {
 			releaseASTs(results)
 			return nil, fmt.Errorf("query %d: %w: %w", i, ErrSyntax, err)
@@ -474,7 +495,7 @@ func ValidateMultiple(queries []string) error {
 
 		// Parse directly from model tokens. The AST is only needed for
 		// validation, so it is returned to the pool immediately.
-		tree, err := p.ParseFromModelTokens(tokens)
+		tree, err := scratchparse.Parse(p, tokens)
 		if err != nil {
 			return fmt.Errorf("query %d: %w: %w", i, ErrSyntax, err)
 		}
@@ -551,8 +572,11 @@ type FormatOptions struct {
 	// Oracle and SQL Server often use uppercase. Choose based on your dialect.
 	UppercaseKeywords bool
 
-	// AddSemicolon ensures a trailing semicolon is added to SQL statements if missing.
-	// This is useful for ensuring SQL statements are properly terminated.
+	// AddSemicolon ends the last statement with a semicolon if it has none.
+	// A statement the source followed by another without ";" (T-SQL
+	// scripts, GO batches) is left without one: a ";" there can change how
+	// the engine reads the script (ROLLBACK TRANSACTION followed by THROW
+	// names a transaction THROW).
 	//
 	// Default: false (preserve original)
 	//
@@ -605,11 +629,25 @@ func DefaultFormatOptions() FormatOptions {
 //
 // Comments are preserved: a comment between statements stays between them, a
 // trailing comment stays after its statement, and a comment inside a statement
-// moves to the line above that statement. An optimizer hint (/*+ ... */)
-// directly after the first keyword of a statement is kept there. SQL whose
-// comments cannot be kept faithfully, such as a hint inside a subquery, is
-// rejected with an error wrapping formatter.ErrUnplaceableComment instead of
-// being rewritten without them.
+// stays next to the token it was written against. An optimizer hint
+// (/*+ ... */) directly after the first keyword of a statement is kept there.
+// With the MySQL and MariaDB dialects (FormatWithDialect), a statement that
+// holds an executable comment (/*!50001 ... */, /*M! ... */) is written
+// exactly as in the source; the other statements are formatted. SQL whose comments cannot be kept faithfully, such as a hint
+// inside a subquery, is rejected with an error wrapping
+// formatter.ErrUnplaceableComment instead of being rewritten without them.
+//
+// Procedure, trigger and block bodies kept as written keep their source line
+// layout, and typed SQL Server BEGIN ... END and TRY/CATCH blocks are laid out
+// one statement per line, unless options ask for compact output. With the
+// SQL Server dialect a MERGE keeps its ';' even as the last statement or
+// before GO, also as the end of an IF, WHILE or procedure body kept as
+// written, since SQL Server requires it (error 10713).
+//
+// Input with no statements formats to "" when blank and is returned
+// verbatim when it holds only comments or ";". That includes a MySQL/MariaDB
+// executable comment with only ";" around it (/*! SET x=1 */;), which is
+// kept exactly as written.
 //
 // Returns the formatted SQL string or an error if SQL is invalid.
 func Format(sql string, options FormatOptions) (string, error) {
@@ -624,15 +662,44 @@ func Format(sql string, options FormatOptions) (string, error) {
 // An empty dialect behaves like Format. An unknown dialect returns an error
 // wrapping ErrUnsupportedDialect.
 func FormatWithDialect(sql string, options FormatOptions, dialect keywords.SQLDialect) (string, error) {
-	if dialect != "" && !keywords.IsValidDialect(string(dialect)) {
+	d, err := keywords.ResolveDialect(string(dialect))
+	if err != nil {
 		return "", fmt.Errorf("%w: %q", ErrUnsupportedDialect, dialect)
 	}
-	return formatSQL(sql, options, dialect)
+	return formatSQL(sql, options, d)
 }
 
 func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (string, error) {
+	return formatSQLMasked(sql, options, dialect, true)
+}
+
+// formatMasked formats a MySQL/MariaDB script whose statements parse only
+// with their executable comments run: those statements are written as in the
+// source, as every statement with an executable comment is (see execmask).
+func formatMasked(sql string, options FormatOptions, dialect keywords.SQLDialect, masked bool) (string, bool) {
+	if !masked {
+		return "", false
+	}
+	m, ok := execmask.Mask(sql, dialect)
+	if !ok {
+		return "", false
+	}
+	out, err := formatSQLMasked(m.SQL, options, dialect, false)
+	if err != nil {
+		return "", false
+	}
+	return m.Restore(out)
+}
+
+// formatSQLMasked is formatSQL; masked allows the retry of a MySQL/MariaDB
+// script whose statements parse only with their executable comments run
+// (see execmask).
+func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDialect, masked bool) (string, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	// Executable comments (/*! .. */) stay comments: this code reproduces or
+	// classifies the source text and must not unwrap them.
+	tkz.KeepExecutableComments(true)
 	if dialect != "" {
 		tkz.SetDialect(dialect)
 	}
@@ -643,20 +710,31 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 	}
 	comments := tkz.Comments
 
-	p := parser.GetParser()
-	defer parser.PutParser(p)
-	if dialect != "" {
-		p.ApplyOptions(parser.WithDialect(string(dialect)))
-	}
 	var parsedAST *ast.AST
 	if dialect == keywords.DialectOracle {
 		// Only the source-aware parser can distinguish an execute line from
-		// a slash whose line also contains a SQL comment.
-		parsedAST, err = parser.ParseWithDialect(sql, dialect)
+		// a slash whose line also contains a SQL comment. Executable comments
+		// are MySQL/MariaDB only, so tokens are what ParseWithDialect would
+		// produce: parse them with the source rather than tokenize again.
+		parsedAST, err = parsehook.ParseTokensWithSource(tokens, sql, dialect)
 	} else {
+		p := parser.GetParser()
+		defer parser.PutParser(p)
+		if dialect != "" {
+			p.ApplyOptions(parser.WithDialect(string(dialect)))
+		}
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {
+		if emptyinput.OnlyTerminators(tokens) {
+			// Nothing to format: blank input formats to "", comments are
+			// returned verbatim, executable comments (/*! SET x=1 */;)
+			// included.
+			return emptyinput.FormatResult(sql), nil
+		}
+		if out, ok := formatMasked(sql, options, dialect, masked); ok {
+			return out, nil
+		}
 		return "", fmt.Errorf("cannot format invalid SQL: %w: %w", ErrSyntax, err)
 	}
 	defer ast.ReleaseAST(parsedAST)
@@ -674,24 +752,38 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 		NewlinePerClause: options.IndentSize > 0,
 		AddSemicolon:     options.AddSemicolon,
 		Dialect:          string(dialect),
+		// The SQL was parsed in this dialect: format it as written.
+		SourceDialect: string(dialect),
+	}
+
+	// No parse certifies yet that the renderer wrote every source spelling
+	// itself, so the source spellings are always put back (see spellgate).
+	const certified = false
+	restore := func(out string) string {
+		return formatter.RestoreSourceCase(out, tokens, string(dialect))
 	}
 
 	if len(comments) == 0 {
-		out, err := formatter.FormatASTChecked(parsedAST, astOpts)
+		// The source lets readable output keep the line layout of bodies
+		// the parser keeps as written (procedures, PL/SQL blocks).
+		out, err := formatter.FormatASTSource(parsedAST, astOpts, sql, tokens)
 		if err != nil {
 			return "", fmt.Errorf("cannot format SQL: %w", err)
 		}
-		return out, nil
+		return spellgate.Finish(out, certified, restore), nil
 	}
 
 	// Comments go back around the statements they belonged to. A comment that
 	// cannot be put back faithfully (an optimizer hint that is not directly
 	// after its statement's first keyword) is an error rather than silently
 	// dropped or moved: either would change what the statement does.
+	if err := formatter.CheckNameDelimiters(parsedAST); err != nil {
+		return "", fmt.Errorf("cannot format SQL: %w", err)
+	}
 	stmts := make([]string, len(parsedAST.Statements))
 	for i, stmt := range parsedAST.Statements {
 		localOpts := astOpts
-		if i < len(parsedAST.ExecuteSlash) && parsedAST.ExecuteSlash[i] {
+		if (i < len(parsedAST.ExecuteSlash) && parsedAST.ExecuteSlash[i]) || parsedAST.IsUnterminated(i) {
 			localOpts.AddSemicolon = false
 		}
 		stmts[i], err = formatter.FormatStatementChecked(stmt, localOpts)
@@ -701,7 +793,8 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 		stmts[i] = formatter.RestoreUnicodeIdentifiers(parsedAST, i, stmts[i], localOpts.Dialect)
 		stmts[i] = formatter.EnsureStatementTerminator(stmt, stmts[i], localOpts.AddSemicolon)
 	}
-	layout := formatter.CommentLayout{Terminator: ";", Gap: "\n", Dialect: string(dialect), Batches: formatter.BatchPositions(parsedAST), Starts: formatter.StatementPositions(parsedAST)}
+	layout := formatter.CommentLayout{Terminator: ";", Gap: "\n", Dialect: string(dialect), Batches: formatter.BatchPositions(parsedAST), Starts: formatter.StatementPositions(parsedAST),
+		VerbatimLines: astOpts.NewlinePerClause, Source: sql}
 	if options.AddSemicolon {
 		layout.Terminator = "" // non-batch statements already end with ';'
 	}
@@ -709,7 +802,7 @@ func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (
 	if err != nil {
 		return "", fmt.Errorf("cannot format SQL: %w", err)
 	}
-	return out, nil
+	return spellgate.Finish(out, certified, restore), nil
 }
 
 // ParseWithRecovery tokenizes and parses SQL with error recovery, returning
@@ -775,11 +868,15 @@ func ParseWithRecovery(sql string) ([]ast.Statement, []error) {
 // Errors are wrapped with gosqlx sentinel errors (ErrUnsupportedDialect, ErrSyntax,
 // ErrTokenize) so callers can match via errors.Is.
 func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
-	if !keywords.IsValidDialect(string(dialect)) {
+	d, rerr := keywords.ResolveDialect(string(dialect))
+	if rerr != nil {
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, dialect)
 	}
-	astNode, err := parser.ParseWithDialect(sql, dialect)
+	astNode, err := parser.ParseWithDialect(sql, d)
 	if err != nil {
+		if emptyinput.HoldsNoStatements(sql, d) {
+			return ast.NewAST(), nil
+		}
 		return nil, newWrap(ErrSyntax, err)
 	}
 	return astNode, nil
@@ -790,7 +887,13 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 // repeated normalized IN-list elements and VALUES rows. Type modifiers,
 // string aliases and predicate constants such as IS TRUE are preserved.
 // Keyword name parts adjacent to a dot retain their case, including ASC.
-// Existing parameter placeholders ($1, ?, :name) are preserved.
+// Existing parameter placeholders ($1, ?, :name) are preserved unless
+// WithFingerprintFolding is passed.
+//
+// Pass WithDialect to tokenize with a dialect's quoting and escape rules
+// (MySQL backticks and double-quoted strings, SQL Server brackets, Snowflake
+// backslash escapes), and WithFingerprintFolding to fold bind parameters and
+// signed numbers. Other options are ignored.
 //
 // Normalize reports tokenization errors and empty input, but does not validate
 // SQL syntax. Call Validate first when syntax validation is required. For the
@@ -801,8 +904,29 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 //
 //	norm, err := gosqlx.Normalize("SELECT * FROM users WHERE id = 42")
 //	// norm == "SELECT * FROM users WHERE id = ?"
-func Normalize(sql string) (string, error) {
-	return fingerprint.Normalize(sql)
+func Normalize(sql string, opts ...Option) (string, error) {
+	fo := fingerprintOptions(opts)
+	if fo == (fingerprint.Options{}) {
+		return fingerprint.Normalize(sql)
+	}
+	return fingerprint.NormalizeWithOptions(sql, fo)
+}
+
+// fingerprintOptions extracts the dialect that WithDialect selected and the
+// mode that WithFingerprintFolding selected. Other options do not affect
+// normalization.
+func fingerprintOptions(opts []Option) fingerprint.Options {
+	var o parseOptions
+	for _, apply := range opts {
+		if apply != nil {
+			apply(&o)
+		}
+	}
+	fo := fingerprint.Options{Dialect: keywords.SQLDialect(o.dialect)}
+	if o.fold {
+		fo.Mode = fingerprint.ModeFolded
+	}
+	return fo
 }
 
 // Fingerprint returns "v2:" followed by the 64-character lowercase SHA-256 hex
@@ -821,8 +945,16 @@ func Normalize(sql string) (string, error) {
 //	fp1, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 1")
 //	fp2, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 999")
 //	// fp1 == fp2
-func Fingerprint(sql string) (string, error) {
-	return fingerprint.Fingerprint(sql)
+//
+// Pass WithDialect to select the dialect, as for Normalize. With
+// WithFingerprintFolding the result is a "v3:" fingerprint of the folded
+// normal form (fingerprint.ModeFolded).
+func Fingerprint(sql string, opts ...Option) (string, error) {
+	fo := fingerprintOptions(opts)
+	if fo == (fingerprint.Options{}) {
+		return fingerprint.Fingerprint(sql)
+	}
+	return fingerprint.FingerprintWithOptions(sql, fo)
 }
 
 // Transpile converts SQL from one dialect to another.
@@ -832,8 +964,22 @@ func Fingerprint(sql string) (string, error) {
 //   - PostgreSQL → MySQL  (SERIAL→AUTO_INCREMENT, ILIKE→LOWER() LIKE LOWER())
 //   - PostgreSQL → SQLite (SERIAL→INTEGER, array types→TEXT)
 //
-// For unsupported dialect pairs the SQL is parsed and reformatted without any
-// dialect-specific rewrites (passthrough with normalisation).
+// Other pairs get the common rewrites (row limits, operators, quoting, string
+// literals, and the semantic translations described in package transpiler).
+// Coverage is best-effort. A construct listed in the package transpiler
+// tables that the target cannot represent returns a
+// *transpiler.UnsupportedConstructError, and the rendered SQL must parse with
+// the target dialect's parser. A function that no table lists is not checked
+// for its meaning, so it can pass through unchanged. SQL that both dialects
+// accept but evaluate differently is rewritten where the tree proves its
+// meaning (NULL ordering, date arithmetic, integer division, MySQL CAST
+// types, ClickHouse LAG/LEAD and ROLLUP defaults as a target) and copied
+// unchanged otherwise (a DATE column plus a number, division of columns,
+// collation); see
+// https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-rewrites
+//
+// Input with no statements (empty, whitespace-only, comment-only or only
+// ";") returns "" and no error, as Format and Validate treat it.
 //
 // Example:
 //

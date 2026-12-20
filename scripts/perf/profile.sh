@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # profile.sh - CPU profiles of the parse gap queries, the input for the amd64
-# profiling task (PLAN W0-14). The perf-gate workflow runs it in "profile"
+# profiling task (PLAN W0-14). The perf-dispatch workflow runs it in "profile"
 # mode on a chosen revision; `task bench:profile` runs it locally.
 #
 # For each query it records a pprof CPU profile of BenchmarkParseE2E/<q> in
@@ -24,6 +24,18 @@
 # *.pprof, top-*.txt, perfstat-*.txt, cachegrind-*.out, cg-top-*.txt,
 # gosqlx.test, perfdriver, summary.md}. env.txt and summary.md name the CPU
 # model: absolute timings hold for that CPU only.
+#
+# The binaries are built with -trimpath, so profiles carry module paths
+# instead of developer or toolchain paths.
+#
+# On macOS the -top listings drop runtime.kevent and runtime.madvise
+# (-ignore): darwin delivers SIGPROF to threads parked in those calls, so a
+# default-GC profile there charges most samples to them while the process
+# spends almost no system time. Use darwin profiles for call-tree shape only;
+# take GC and scheduler shares from runtime/metrics (/cpu/classes/*),
+# GODEBUG=gctrace=1 or `go tool trace`, with Linux CI profiles as the
+# reference (docs/ARCHITECTURE.md, "Profiling on macOS").
+#
 # Environment: PERF_GOMEMLIMIT (GOMEMLIMIT of the GOGC=off runs; "off" unsets it),
 # CG_ITERS ("N1 N2", perfdriver iterations of the two cachegrind runs, default "200 2200").
 set -euo pipefail
@@ -52,8 +64,12 @@ out=$(cd "$out" && pwd)
 echo "profile.sh: output in $out" >&2
 
 export CGO_ENABLED=0
-(cd "$root" && go test -c -o "$out/gosqlx.test" ./pkg/gosqlx)
-(cd "$root" && go build -o "$out/perfdriver" ./cmd/perfdriver)
+(cd "$root" && go test -c -trimpath -o "$out/gosqlx.test" ./pkg/gosqlx)
+(cd "$root" && go build -trimpath -o "$out/perfdriver" ./cmd/perfdriver)
+
+# darwin SIGPROF artefact: see the header.
+pprof_filter=()
+if [ "$(uname -s)" = Darwin ]; then pprof_filter=(-ignore='runtime.kevent|runtime.madvise'); fi
 
 pin=()
 if command -v taskset >/dev/null 2>&1; then pin=(taskset -c "$(($(getconf _NPROCESSORS_ONLN) - 1))"); fi
@@ -90,6 +106,10 @@ cg_sim=(--cache-sim=yes --I1=32768,8,64 --D1=32768,8,64 --LL=33554432,16,64)
 	echo
 	echo "Runner CPU: \`$cpu_model\`. Absolute ns/op and profile shares hold for this CPU only; compare runs by ratio or by in-job A/B, never by absolute time across jobs."
 	echo
+	if [ ${#pprof_filter[@]} -gt 0 ]; then
+		echo "macOS: the -top listings exclude runtime.kevent and runtime.madvise (SIGPROF delivered to parked threads); use them for call-tree shape only."
+		echo
+	fi
 } >"$out/summary.md"
 
 for q in $queries; do
@@ -104,7 +124,7 @@ for q in $queries; do
 			-test.run '^$' -test.bench "^BenchmarkParseE2E\$/^$q\$" -test.benchmem \
 			-test.benchtime "$benchtime" -test.cpu "$cpu" \
 			-test.cpuprofile "$out/cpu-$cfg-$q.pprof") >"$out/bench-$cfg-$q.txt"
-		go tool pprof -top -nodecount=40 "$out/gosqlx.test" "$out/cpu-$cfg-$q.pprof" >"$out/top-$cfg-$q.txt" 2>/dev/null
+		go tool pprof -top -nodecount=40 ${pprof_filter[@]+"${pprof_filter[@]}"} "$out/gosqlx.test" "$out/cpu-$cfg-$q.pprof" >"$out/top-$cfg-$q.txt" 2>/dev/null
 	done
 	if [ $perf_ok -eq 1 ]; then
 		(cd "$root" && perf stat -x, -o "$out/perfstat-$q.txt" \

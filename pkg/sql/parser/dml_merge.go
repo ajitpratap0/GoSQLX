@@ -23,6 +23,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -43,9 +44,18 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 	// Parse target table
 	tableRef, err := p.parseTableReference()
 	if err != nil {
-		return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE target table", models.Location{}, "", err)
+		return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE target table", locationOf(err, p.currentLocation()), "", err)
 	}
 	stmt.TargetTable = *tableRef
+
+	// SQL Server target table hints: MERGE t WITH (HOLDLOCK) AS x ...
+	if p.IsSQLServer() && p.isType(models.TokenTypeWith) && p.peekToken().Token.Type == models.TokenTypeLParen {
+		hints, err := p.parseTableHints()
+		if err != nil {
+			return nil, err
+		}
+		stmt.TargetTable.TableHints = hints
+	}
 
 	// Parse optional target alias (AS alias or just alias)
 	if p.isType(models.TokenTypeAs) {
@@ -53,6 +63,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 		if p.isReservedTopName() || (!p.isIdentifier() && !p.isNonReservedKeyword()) {
 			return nil, p.expectedError("target alias after AS")
 		}
+		stmt.TargetAliasAS = p.aliasKeepsAS()
 		stmt.TargetAlias = p.currentToken.Token.Value
 		stmt.TargetAliasQuote = p.currentNameQuote()
 		p.advance()
@@ -72,16 +83,17 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 	if p.isType(models.TokenTypeLParen) {
 		sourceRef, err := p.parseFromTableReference()
 		if err != nil {
-			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE source", models.Location{}, "", err)
+			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE source", locationOf(err, p.currentLocation()), "", err)
 		}
 		// The renderers write the alias from SourceAlias.
 		stmt.SourceAlias, sourceRef.Alias = sourceRef.Alias, ""
 		stmt.SourceAliasQuote, sourceRef.AliasQuote = sourceRef.AliasQuote, 0
+		stmt.SourceAliasAS, sourceRef.AliasAS = sourceRef.AliasAS, false
 		stmt.SourceTable = sourceRef
 	} else {
 		sourceRef, err := p.parseTableReference()
 		if err != nil {
-			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE source", models.Location{}, "", err)
+			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE source", locationOf(err, p.currentLocation()), "", err)
 		}
 		stmt.SourceTable = *sourceRef
 	}
@@ -92,6 +104,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 		if p.isReservedTopName() || (!p.isIdentifier() && !p.isNonReservedKeyword()) {
 			return nil, p.expectedError("source alias after AS")
 		}
+		stmt.SourceAliasAS = p.aliasKeepsAS()
 		stmt.SourceAlias = p.currentToken.Token.Value
 		stmt.SourceAliasQuote = p.currentNameQuote()
 		p.advance()
@@ -109,7 +122,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 
 	onCondition, err := p.parseExpression()
 	if err != nil {
-		return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE ON condition", models.Location{}, "", err)
+		return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE ON condition", locationOf(err, p.currentLocation()), "", err)
 	}
 	stmt.OnCondition = onCondition
 
@@ -123,7 +136,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 	}
 
 	if len(stmt.WhenClauses) == 0 {
-		return nil, goerrors.MissingClauseError("WHEN", models.Location{}, "")
+		return nil, goerrors.MissingClauseError("WHEN", p.currentLocation(), "")
 	}
 
 	// Parse optional OUTPUT clause (SQL Server)
@@ -190,7 +203,7 @@ func (p *Parser) parseMergeWhenClause() (*ast.MergeWhenClause, error) {
 		p.advance() // Consume AND
 		condition, err := p.parseExpression()
 		if err != nil {
-			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing WHEN condition", models.Location{}, "", err)
+			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing WHEN condition", locationOf(err, p.currentLocation()), "", err)
 		}
 		clause.Condition = condition
 	}
@@ -227,26 +240,10 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 
 		// Parse SET clauses
 		for {
-			if !p.isIdentifier() && !p.canBeAlias() && !p.isWordToken() {
-				return nil, p.expectedError("column name")
+			setClause, err := p.parseMergeSetTarget()
+			if err != nil {
+				return nil, err
 			}
-			// Handle qualified column names (e.g., t.name)
-			columnName := p.currentToken.Token.Value
-			columnQuote := p.currentNameQuote()
-			p.advance()
-
-			// Check for qualified name (table.column)
-			if p.isType(models.TokenTypePeriod) {
-				p.advance() // Consume .
-				if !p.isIdentifier() && !p.canBeAlias() {
-					return nil, p.expectedError("column name after .")
-				}
-				columnName = fmt.Sprintf("%s.%s", columnName, p.currentToken.Token.Value)
-				columnQuote = p.appendNamePart(columnQuote)
-				p.advance()
-			}
-
-			setClause := ast.SetClause{Column: columnName, ColumnQuote: columnQuote}
 
 			if !p.isType(models.TokenTypeEq) {
 				return nil, p.expectedError("=")
@@ -255,7 +252,7 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 
 			value, err := p.parseDMLValue()
 			if err != nil {
-				return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing SET value", models.Location{}, "", err)
+				return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing SET value", locationOf(err, p.currentLocation()), "", err)
 			}
 			setClause.Value = value
 			action.SetClauses = append(action.SetClauses, setClause)
@@ -270,7 +267,7 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 		}
 	} else if p.isType(models.TokenTypeInsert) {
 		if clauseType == "MATCHED" || clauseType == "NOT_MATCHED_BY_SOURCE" {
-			return nil, goerrors.InvalidSyntaxError(fmt.Sprintf("INSERT not allowed in WHEN %s clause", clauseType), models.Location{}, "")
+			return nil, goerrors.InvalidSyntaxError(fmt.Sprintf("INSERT not allowed in WHEN %s clause", clauseType), p.currentLocation(), "")
 		}
 		action.ActionType = "INSERT"
 		p.advance() // Consume INSERT
@@ -298,7 +295,11 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 		}
 
 		// Parse VALUES or DEFAULT VALUES
-		if p.isType(models.TokenTypeDefault) {
+		if p.dialectTyped == dialect.BigQuery && len(action.Columns) == 0 && p.isUnquotedWord("ROW") {
+			// BigQuery INSERT ROW: every column of the source row.
+			p.advance() // Consume ROW
+			action.InsertRow = true
+		} else if p.isType(models.TokenTypeDefault) {
 			p.advance() // Consume DEFAULT
 			if !p.isType(models.TokenTypeValues) {
 				return nil, p.expectedError("VALUES after DEFAULT")
@@ -315,7 +316,7 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 			for {
 				value, err := p.parseDMLValue()
 				if err != nil {
-					return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing INSERT value", models.Location{}, "", err)
+					return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing INSERT value", locationOf(err, p.currentLocation()), "", err)
 				}
 				action.Values = append(action.Values, value)
 
@@ -337,7 +338,7 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 		}
 	} else if p.isType(models.TokenTypeDelete) {
 		if clauseType == "NOT_MATCHED" {
-			return nil, goerrors.InvalidSyntaxError("DELETE not allowed in WHEN NOT MATCHED clause", models.Location{}, "")
+			return nil, goerrors.InvalidSyntaxError("DELETE not allowed in WHEN NOT MATCHED clause", p.currentLocation(), "")
 		}
 		action.ActionType = "DELETE"
 		p.advance() // Consume DELETE
@@ -351,6 +352,60 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 	}
 
 	return action, nil
+}
+
+// parseMergeSetTarget parses the left side of a MERGE UPDATE SET assignment:
+// a possibly qualified column (t.name) or a parenthesized column tuple
+// ((a, b) = (s.a, s.b)). The tuple form is PostgreSQL's; Oracle, SQL Server
+// and the other engines with MERGE reject it.
+func (p *Parser) parseMergeSetTarget() (ast.SetClause, error) {
+	if !p.isType(models.TokenTypeLParen) || !p.dialectAllows(dialect.Generic, dialect.PostgreSQL) {
+		name, quote, err := p.parseMergeSetColumn()
+		return ast.SetClause{Column: name, ColumnQuote: quote}, err
+	}
+	p.advance() // Consume (
+	tuple := &ast.SetTuple{}
+	clause := ast.SetClause{Tuple: tuple}
+	for {
+		name, quote, err := p.parseMergeSetColumn()
+		if err != nil {
+			return clause, err
+		}
+		tuple.Quotes = nameQuoteList(tuple.Quotes, len(tuple.Columns), quote)
+		tuple.Columns = append(tuple.Columns, name)
+		if !p.isType(models.TokenTypeComma) {
+			break
+		}
+		p.advance() // Consume ,
+	}
+	if !p.isType(models.TokenTypeRParen) {
+		return clause, p.expectedError(")")
+	}
+	p.advance() // Consume )
+	return clause, nil
+}
+
+// parseMergeSetColumn parses one possibly qualified SET column name.
+func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, error) {
+	if !p.isIdentifier() && !p.canBeAlias() && !p.isWordToken() {
+		return "", 0, p.expectedError("column name")
+	}
+	// Handle qualified column names (e.g., t.name)
+	columnName := p.currentToken.Token.Value
+	columnQuote := p.currentNameQuote()
+	p.advance()
+
+	// Check for qualified name (table.column)
+	if p.isType(models.TokenTypePeriod) {
+		p.advance() // Consume .
+		if !p.isIdentifier() && !p.canBeAlias() {
+			return "", 0, p.expectedError("column name after .")
+		}
+		columnName = fmt.Sprintf("%s.%s", columnName, p.currentToken.Token.Value)
+		columnQuote = p.appendNamePart(columnQuote)
+		p.advance()
+	}
+	return columnName, columnQuote, nil
 }
 
 // parseMergeActionWhere parses the Oracle action predicates that follow a

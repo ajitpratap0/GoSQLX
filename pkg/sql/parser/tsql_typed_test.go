@@ -4,12 +4,14 @@
 package parser
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 
+	sqlerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -179,6 +181,31 @@ func TestTSQLTypedS2MalformedContainer(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "E2002") || !strings.Contains(err.Error(), "expected END") || !strings.Contains(err.Error(), "got EOF") {
 				t.Fatalf("missing END error = %v", err)
+			}
+		})
+	}
+}
+
+// A block nested in another and left open at the end of input, whose END is
+// read past the last token, falls back to the verbatim form instead of
+// indexing past the tokens (found by FuzzFormatSourceCase).
+func TestTSQLTypedS2NestedBlockOpenAtEOF(t *testing.T) {
+	for _, sql := range []string{"BEGIN 0 BEGIN !BEGIN", "begin 0 begin !begin"} {
+		t.Run(sql, func(t *testing.T) {
+			tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			defer ast.ReleaseAST(tree)
+			if len(tree.Statements) != 1 {
+				t.Fatalf("got %d statements, want 1", len(tree.Statements))
+			}
+			u, ok := tree.Statements[0].(*ast.UtilityStatement)
+			if !ok {
+				t.Fatalf("got %T, want the verbatim *ast.UtilityStatement", tree.Statements[0])
+			}
+			if u.Kind != "BEGIN" || u.Text != sql {
+				t.Errorf("verbatim form: kind %q text %q, want BEGIN and the input as written", u.Kind, u.Text)
 			}
 		})
 	}
@@ -473,5 +500,86 @@ func TestTSQLTypedS2Compatibility(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A label read inside a typed block is a *ast.LabelStatement and renders as
+// "name:" with no terminator.
+func TestTSQLTypedBlockLabel(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"BEGIN lbl: SELECT 1; GOTO lbl; END", "BEGIN lbl: SELECT 1; GOTO lbl; END"},
+		{"BEGIN TRY a: SELECT 1; END TRY BEGIN CATCH SELECT 2; END CATCH", "BEGIN TRY a: SELECT 1; END TRY BEGIN CATCH SELECT 2; END CATCH"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			tree := parseS2(t, tt.in)
+			defer ast.ReleaseAST(tree)
+			var body []ast.Statement
+			switch s := tree.Statements[0].(type) {
+			case *ast.BlockStatement:
+				body = s.Body
+			case *ast.TryCatchStatement:
+				body = s.Try
+			default:
+				t.Fatalf("got %T", s)
+			}
+			if _, ok := body[0].(*ast.LabelStatement); !ok {
+				t.Fatalf("label got %T, want *ast.LabelStatement", body[0])
+			}
+			if got := tree.Statements[0].(interface{ SQL() string }).SQL(); got != tt.want {
+				t.Errorf("SQL() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// "name :=" is not a T-SQL label: inside a block it stays the verbatim
+// statement the parser produced before labels were typed.
+func TestTSQLBlockAssignmentIsNotTypedLabel(t *testing.T) {
+	for _, sql := range []string{"BEGIN v := v + 1; END", "BEGIN v:=1; END"} {
+		tree := parseS2(t, sql)
+		blk, ok := tree.Statements[0].(*ast.BlockStatement)
+		if !ok || len(blk.Body) != 1 {
+			t.Fatalf("%q: got %T", sql, tree.Statements[0])
+		}
+		util, ok := blk.Body[0].(*ast.UtilityStatement)
+		if !ok || util.Kind != "V" {
+			t.Errorf("%q: body is %T, want the verbatim utility statement", sql, blk.Body[0])
+		}
+		ast.ReleaseAST(tree)
+	}
+}
+
+// An unbalanced block reports the position of the end of the input, as it did
+// before nested blocks shared one boundary scan.
+func TestTSQLUnbalancedBlockErrorPosition(t *testing.T) {
+	sql := "BEGIN a(42); CASE WHEN 1 THEN b; ELSE c; END CASE; END"
+	_, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+	var se *sqlerrors.Error
+	if !errors.As(err, &se) {
+		t.Fatalf("want a structured error, got %v", err)
+	}
+	if se.Location.Line == 0 || se.Location.Column == 0 {
+		t.Errorf("error location %+v, want the position of the end of input", se.Location)
+	}
+}
+
+// A verbatim LABEL utility statement (older ASTs) renders without ';' too.
+func TestTSQLBlockLegacyLabelRenders(t *testing.T) {
+	blk := &ast.BlockStatement{Body: []ast.Statement{&ast.UtilityStatement{Kind: "LABEL", Text: "lbl:"}}}
+	if got, want := blk.SQL(), "BEGIN lbl: END"; got != want {
+		t.Errorf("SQL() = %q, want %q", got, want)
+	}
+}
+
+// Statements inside blocks render like top-level statements, so a bare JOIN
+// is written INNER JOIN (documented behaviour, see changelog.d).
+func TestTSQLTypedBlockRendersInnerJoin(t *testing.T) {
+	tree := parseS2(t, "BEGIN SELECT a FROM t1 JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1; END")
+	defer ast.ReleaseAST(tree)
+	got := tree.Statements[0].(interface{ SQL() string }).SQL()
+	want := "BEGIN SELECT a FROM t1 INNER JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1; END"
+	if got != want {
+		t.Errorf("SQL() = %q, want %q", got, want)
 	}
 }

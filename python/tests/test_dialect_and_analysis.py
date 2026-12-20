@@ -132,6 +132,16 @@ class TestResultTypes:
         assert not r.is_clean
         assert LintResult().is_clean
         assert LintResult().violation_count == 0
+        assert r.warning_count == 1 and r.error_count == 0 and r.info_count == 0
+        assert r.passed and LintResult().passed
+        assert not LintResult(parse_error="E2002").passed
+        err = LintViolation(
+            rule="L002", rule_name="n", severity="error", message="m", line=1, column=1
+        )
+        assert not LintResult(violations=[err]).passed
+        # The library's own verdict wins over the client-side rule.
+        assert not LintResult(verdict=False).passed
+        assert LintResult(violations=[err], verdict=True).passed
 
     def test_security_scan_result_properties(self):
         clean = SecurityScanResult()
@@ -167,6 +177,40 @@ class TestArgumentValidation:
     def test_transpile_non_string_dialect_rejected(self):
         with pytest.raises(TypeError):
             pygosqlx.transpile("SELECT 1", 1, "mysql")  # type: ignore[arg-type]
+
+
+class TestLintWithoutVerdict:
+    """A library that predates the lint verdict (#1051) reports neither
+    "passed" nor "parse_error": invalid SQL must still fail."""
+
+    @pytest.fixture
+    def no_verdict(self, monkeypatch):
+        real = core._call_and_decode
+
+        def strip_verdict(func, *args):
+            data = real(func, *args)
+            if func is core._get_lib().gosqlx_lint:
+                for key in ("passed", "parse_error", "error_count", "warning_count", "info_count"):
+                    data.pop(key, None)
+            return data
+
+        monkeypatch.setattr(core, "_call_and_decode", strip_verdict)
+
+    def test_invalid_sql_fails(self, no_verdict):
+        result = pygosqlx.lint("SELEC id FROM users")
+        assert result.verdict is None
+        assert "E2002" in result.parse_error
+        assert not result.passed
+
+    def test_dialect_specific_syntax_is_checked_in_that_dialect(self, no_verdict):
+        result = pygosqlx.lint("SELECT TOP 5 id FROM users", dialect="sqlserver")
+        assert result.parse_error == "" and result.passed
+
+    @pytest.mark.parametrize("sql", ["SELECT id FROM users", "", "-- c"])
+    def test_valid_sql_passes(self, no_verdict, sql):
+        result = pygosqlx.lint(sql)
+        assert result.verdict is None and result.parse_error == ""
+        assert result.passed
 
 
 class TestOlderLibrary:
@@ -262,7 +306,7 @@ class TestDialectArgument:
         assert "TOP" in pygosqlx.format(SQLSERVER_SQL, dialect="sqlserver").upper()
 
     @pytest.mark.parametrize("name,call", DIALECT_CALLS)
-    @pytest.mark.parametrize("dialect", ["fakesql", "MySQL", "postgres"])
+    @pytest.mark.parametrize("dialect", ["fakesql", "oracle11", "postgresql;", "my sql"])
     def test_unknown_dialect_raises(self, name, call, dialect):
         with pytest.raises(UnsupportedDialectError) as exc_info:
             call("SELECT 1", dialect)
@@ -294,11 +338,10 @@ class TestDialectArgument:
                 fn("SELECT * FROM", dialect="mysql")
 
     def test_empty_sql_with_dialect(self):
-        with pytest.raises(ParseError):
-            pygosqlx.parse("", dialect="mysql")
-        assert not pygosqlx.validate("", dialect="mysql")
-        with pytest.raises(FormatError):
-            pygosqlx.format("", dialect="mysql")
+        # No statements is valid with zero statements, as in `gosqlx validate`.
+        assert pygosqlx.parse("", dialect="mysql").statement_count == 0
+        assert pygosqlx.validate("", dialect="mysql")
+        assert pygosqlx.format("", dialect="mysql") == ""
 
 
 @requires_lib
@@ -342,6 +385,31 @@ class TestLint:
     def test_lint_unknown_dialect(self):
         with pytest.raises(UnsupportedDialectError):
             pygosqlx.lint("SELECT 1", dialect="fakesql")
+
+    @pytest.mark.parametrize(
+        "sql,passed,counts,parse_error",
+        [
+            ("SELECT id FROM users", True, (0, 0, 0), False),
+            ("SELECT id from users", True, (0, 1, 0), False),
+            ("SELECT  id FROM users", True, (0, 0, 1), False),
+            ("SELECT id\n \tFROM users", False, (1, 0, 0), False),
+            ("SELEC id FROM users", False, (0, 0, 0), True),
+            ("", True, (0, 0, 0), False),
+            ("-- c", True, (0, 0, 0), False),
+        ],
+    )
+    def test_lint_reports_the_cli_verdict(self, sql, passed, counts, parse_error):
+        # passed follows the `gosqlx lint` exit code (#1051): a parse error or
+        # an error-severity violation fails; warnings and info do not.
+        result = pygosqlx.lint(sql)
+        assert result.passed is passed
+        # The binding reports passed itself, and the client-side rule agrees.
+        assert result.verdict is passed
+        assert (not result.parse_error and result.error_count == 0) is passed
+        assert (result.error_count, result.warning_count, result.info_count) == counts
+        assert bool(result.parse_error) is parse_error
+        if parse_error:
+            assert "E2002" in result.parse_error
 
 
 @requires_lib
@@ -392,7 +460,7 @@ class TestTranspile:
         assert out.upper().startswith("SELECT")
 
     @pytest.mark.parametrize(
-        "src,dst", [("fakesql", "mysql"), ("mysql", "postgres"), ("", "mysql")]
+        "src,dst", [("fakesql", "mysql"), ("mysql", "postgres15"), ("", "mysql")]
     )
     def test_bad_dialects(self, src, dst):
         with pytest.raises(UnsupportedDialectError):
@@ -406,9 +474,11 @@ class TestTranspile:
         with pytest.raises(TranspileError):
             pygosqlx.transpile("SELECT * FROM", "mysql", "postgresql")
 
-    def test_empty_sql(self):
-        with pytest.raises(TranspileError):
-            pygosqlx.transpile("", "mysql", "postgresql")
+    @pytest.mark.parametrize("sql", ["", "   ", "\n\t\n", "-- c", "/* c */", ";"])
+    def test_empty_sql(self, sql):
+        # Input with no statements transpiles to "", as format does (#1051).
+        assert pygosqlx.transpile(sql, "mysql", "postgresql") == ""
+        assert pygosqlx.transpile(sql, "clickhouse", "oracle") == ""
 
 
 @requires_lib
@@ -435,3 +505,56 @@ class TestNewFunctionsThreadSafety:
         for t in threads:
             t.join()
         assert errors == []
+
+
+@requires_lib
+class TestDialectAliases:
+    """The C binding resolves names like the CLI: any casing, plus aliases."""
+
+    @pytest.mark.parametrize(
+        "name",
+        ["mssql", "MSSQL", "tsql", "sql-server", "pg", "postgres", "PostgreSQL", "sqlite3", " mysql "],
+    )
+    def test_alias_accepted(self, name):
+        assert pygosqlx.validate("SELECT 1", dialect=name)
+
+    def test_unknown_dialect_still_rejected(self):
+        with pytest.raises(UnsupportedDialectError):
+            pygosqlx.validate("SELECT 1", dialect="nosuchdb")
+
+
+def test_tsql_blocks_have_named_statement_types():
+    import pygosqlx
+
+    r = pygosqlx.parse(
+        "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", dialect="sqlserver"
+    )
+    assert r.statement_types == ["BEGIN_TRY"]
+
+
+def test_comment_only_sql_is_valid():
+    import pygosqlx
+
+    for sql in ("", "  ", "-- c", "/* c */"):
+        assert pygosqlx.validate_detailed(sql).valid, sql
+
+
+def test_non_str_sql_raises_type_error():
+    import pygosqlx
+    import pytest
+
+    for bad in (None, 5, b"SELECT 1"):
+        with pytest.raises(TypeError):
+            pygosqlx.parse(bad)
+        with pytest.raises(TypeError):
+            pygosqlx.validate(bad)
+
+
+def test_embedded_nul_and_lone_surrogate_raise_value_error():
+    import pygosqlx
+    import pytest
+
+    with pytest.raises(ValueError, match="NUL"):
+        pygosqlx.parse("SELECT 1\x00 FROM t")
+    with pytest.raises(ValueError, match="UTF-8"):
+        pygosqlx.parse("SELECT '\ud800'")

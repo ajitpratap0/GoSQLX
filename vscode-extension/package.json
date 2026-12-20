@@ -2,7 +2,7 @@
   "name": "gosqlx",
   "displayName": "GoSQLX",
   "description": "High-performance SQL parsing, validation, formatting, and analysis powered by GoSQLX",
-  "version": "1.18.2",
+  "version": "1.19.0",
   "publisher": "ajitpratap0",
   "license": "Apache-2.0",
   "repository": {
@@ -278,7 +278,7 @@
     "@types/node": "^20.10.0",
     "@types/vscode": "^1.85.0",
     "@vscode/test-electron": "^3.1.0",
-    "@vscode/vsce": "^3.7.1",
+    "@vscode/vsce": "^4.1.1",
     "eslint": "^10.16.0",
     "glob": "^14.0.6",
     "typescript": "^5.3.2",

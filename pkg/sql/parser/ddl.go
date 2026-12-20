@@ -24,10 +24,12 @@
 package parser
 
 import (
+	"math"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -72,6 +74,21 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 			mods = append(mods, w)
 			p.advance()
 			continue
+		case "EDITIONABLE", "NONEDITIONABLE", "EDITIONING":
+			// Oracle edition-based redefinition: CREATE EDITIONABLE VIEW.
+			if p.alterDialect(dialectOracle) {
+				mods = append(mods, w)
+				p.advance()
+				continue
+			}
+		case "PRIVATE":
+			// Oracle: CREATE PRIVATE TEMPORARY TABLE.
+			if nw := p.wordAt(1); nw == "TEMPORARY" && p.alterDialect(dialectOracle) {
+				mods = append(mods, w, nw)
+				p.advance()
+				p.advance()
+				continue
+			}
 		case "NO":
 			if p.wordAt(1) == "FORCE" {
 				mods = append(mods, "NO", "FORCE")
@@ -98,6 +115,20 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 			return nil, p.expectedError("VIEW after MATERIALIZED")
 		}
 		p.advance() // Consume VIEW
+		// Oracle: CREATE MATERIALIZED VIEW LOG ON table ... is kept as written.
+		// ClickHouse names a view "log" with ON CLUSTER, so that spelling and
+		// every dialect without the statement keep the structured parse.
+		if p.wordAt(0) == "LOG" && p.wordAt(1) == "ON" && p.wordAt(2) != "CLUSTER" &&
+			p.alterDialect(dialectOracle) && modText == "" && !orAlter && !orReplace {
+			saved := p.currentPos
+			p.advance() // LOG
+			p.advance() // ON
+			if _, err := p.parseQualifiedName(); err != nil {
+				return nil, p.qualifiedNameError(err, "table name after ON")
+			}
+			p.seek(saved)
+			return p.parseVerbatimFrom(createIdx, "CREATE MATERIALIZED VIEW LOG")
+		}
 		if modText != "" || orAlter {
 			return nil, p.expectedError("MATERIALIZED VIEW without " + modText)
 		}
@@ -133,6 +164,20 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		}
 		return stmt, nil
 	}
+	// MariaDB: CREATE [OR REPLACE] [TEMPORARY] SEQUENCE
+	if p.isMariaDB() && p.isTokenMatch("SEQUENCE") && !orAlter && (modText == "" || modText == "TEMPORARY") {
+		seqPos := p.currentLocation() // position of SEQUENCE token
+		p.advance()                   // Consume SEQUENCE
+		stmt, err := p.parseCreateSequenceStatement(orReplace)
+		if err != nil {
+			return nil, err
+		}
+		stmt.Temporary = temporary
+		if stmt.Pos.IsZero() {
+			stmt.Pos = seqPos
+		}
+		return stmt, nil
+	}
 	if modText != "" || orAlter {
 		return nil, p.expectedError("TABLE or VIEW after " + modText)
 	}
@@ -144,13 +189,20 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		unique = true
 	}
 	indexKind := ""
-	if k := ast.IndexKindText(p.wordAt(0)); k != "" && p.wordAt(1) == "INDEX" {
+	if k := ast.IndexKindText(p.wordAt(0)); k != "" && p.wordAt(1) == "INDEX" &&
+		(k != "COLUMNSTORE" || p.alterDialect(dialectSQLServer)) {
 		indexKind = k
+		p.advance()
+	} else if k != "" && p.wordAt(1) == "COLUMNSTORE" && p.wordAt(2) == "INDEX" &&
+		(k == "CLUSTERED" || k == "NONCLUSTERED") && p.alterDialect(dialectSQLServer) {
+		// SQL Server columnstore indexes.
+		indexKind = k + " COLUMNSTORE"
+		p.advance()
 		p.advance()
 	}
 	if p.isType(models.TokenTypeIndex) {
 		p.advance() // Consume INDEX
-		stmt, err := p.parseCreateIndex(unique)
+		stmt, err := p.parseCreateIndex(unique, indexKind)
 		if err != nil {
 			return nil, err
 		}
@@ -160,19 +212,6 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	}
 	if unique {
 		return nil, p.expectedError("INDEX after UNIQUE")
-	}
-
-	if p.isMariaDB() && p.isTokenMatch("SEQUENCE") {
-		seqPos := p.currentLocation() // position of SEQUENCE token
-		p.advance()                   // Consume SEQUENCE
-		stmt, err := p.parseCreateSequenceStatement(orReplace)
-		if err != nil {
-			return nil, err
-		}
-		if stmt.Pos.IsZero() {
-			stmt.Pos = seqPos
-		}
-		return stmt, nil
 	}
 
 	return nil, p.expectedError("TABLE, VIEW, MATERIALIZED VIEW, or INDEX after CREATE")
@@ -202,7 +241,7 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 	}
 
 	// Parse table name (supports schema.table qualification and double-quoted identifiers)
-	createTableName, createTableQuote, err := p.parseQualifiedNameWithTableRules(true)
+	createTableName, createTableQuote, err := p.parseQualifiedNameRules(true, true)
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}
@@ -215,9 +254,10 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 
 	// Snowflake: COPY GRANTS may precede the column list or AS query.
 	if p.wordAt(0) == "COPY" && p.wordAt(1) == "GRANTS" {
+		pos := p.currentLocation()
 		p.advance() // COPY
 		p.advance() // GRANTS
-		stmt.Options = append(stmt.Options, ast.TableOption{Name: "COPY GRANTS", Form: ast.TableOptionFlag})
+		stmt.Options = append(stmt.Options, ast.TableOption{Name: "COPY GRANTS", Form: ast.TableOptionFlag, Pos: pos})
 	}
 
 	hasSource, err := p.parseCreateTableSource(stmt)
@@ -225,11 +265,25 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		return nil, err
 	}
 	if !hasSource && p.isType(models.TokenTypeLParen) && !p.isInsertQueryParenStart() {
-		if err := p.parseCreateTableElements(stmt); err != nil {
+		// CREATE TABLE t (a, b) AS query: PostgreSQL, Oracle, Snowflake
+		// and Redshift name the columns without types; MySQL, MariaDB,
+		// SQL Server, BigQuery and ClickHouse reject the form. SQLite
+		// rejects it too (live SQLite 3.54), but origin/main accepted it
+		// under sqlite, so it stays accepted there for parity only.
+		var cols []string
+		var quotes []ast.NameQuote
+		ok := false
+		if p.alterDialect(dialectPostgres, dialectOracle, dialectSQLite, dialectSnowflake, dialectRedshift) {
+			cols, quotes, ok = p.parseCTASColumnList()
+		}
+		if ok {
+			stmt.AsColumns, stmt.AsColumnQuotes = cols, quotes
+		} else if err := p.parseCreateTableElements(stmt); err != nil {
 			return nil, err
 		}
-	} else if !hasSource && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(tableOptionSpecs) == nil &&
-		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) {
+	} else if !hasSource && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(p.tableSpecs()) == nil &&
+		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) &&
+		!(p.IsBigQuery() && p.wordAt(1) == "BY" && (p.isType(models.TokenTypePartition) || p.wordAt(0) == "CLUSTER")) {
 		return nil, p.expectedError("(")
 	}
 
@@ -238,11 +292,66 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 	}
 	// Without a column list, a source or a query there is nothing to
 	// create: CREATE TABLE t ENGINE = x.
-	if !hasSource && stmt.AsQuery == nil &&
+	if !hasSource && stmt.AsQuery == nil && !stmt.AsTableKeyword &&
 		len(stmt.Columns)+len(stmt.Constraints)+len(stmt.PeriodDefinitions) == 0 {
 		return nil, p.expectedError("( or AS")
 	}
 	return stmt, nil
+}
+
+// parseCTASColumnList parses the column-name list of CREATE TABLE t (a, b)
+// AS query when the parenthesized list holds only names and is followed by
+// AS and a query; it reports false and leaves the position unchanged
+// otherwise (the list then holds column definitions).
+func (p *Parser) parseCTASColumnList() ([]string, []ast.NameQuote, bool) {
+	start := p.currentPos
+	saved := p.snapshotState()
+	// First pass without allocating: is this a name list followed by AS
+	// and a query? Column definitions (the common case) fail at once.
+	ok := p.skipCTASColumnNames(nil, nil)
+	p.restoreState(saved)
+	p.seek(start)
+	if !ok {
+		return nil, nil, false
+	}
+	var cols []string
+	var quotes []ast.NameQuote
+	p.skipCTASColumnNames(&cols, &quotes)
+	return cols, quotes, true
+}
+
+// skipCTASColumnNames consumes "(name, ...) AS" when a query follows it,
+// collecting the names into cols and quotes when they are not nil. It
+// reports whether the pattern matched; the position is then after the ")".
+func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bool {
+	p.advance() // (
+	n := 0
+	for p.isIdentifier() || p.isNonReservedKeyword() {
+		if cols != nil {
+			*quotes = nameQuoteList(*quotes, n, p.currentNameQuote())
+			*cols = append(*cols, p.currentToken.Token.Value)
+		}
+		n++
+		p.advance()
+		if p.isType(models.TokenTypeComma) {
+			p.advance()
+			continue
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return false
+		}
+		p.advance()
+		if !p.isType(models.TokenTypeAs) {
+			return false
+		}
+		switch p.tokenAt(1).Token.Type {
+		case models.TokenTypeTable, models.TokenTypeSelect, models.TokenTypeWith,
+			models.TokenTypeValues, models.TokenTypeLParen:
+			return true
+		}
+		return false
+	}
+	return false
 }
 
 // parseCreateTableElements parses the parenthesized column definitions,
@@ -253,8 +362,10 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 	// Parse column definitions and constraints
 	likeSeen := false
 	for {
-		// MariaDB: PERIOD FOR name (start_col, end_col) — application-time or system-time period
-		if p.isMariaDB() && p.isTokenMatch("PERIOD") {
+		// MariaDB / SQL Server: PERIOD FOR name (start_col, end_col), an
+		// application-time or system-time period. Without FOR, PERIOD is a
+		// column name: CREATE TABLE t (a int, period int).
+		if (p.isMariaDB() || p.dialectTyped == dialect.SQLServer) && p.isTokenMatch("PERIOD") && p.peekValueIs(1, "FOR") {
 			periodPos := p.currentLocation() // position of PERIOD keyword
 			pd, err := p.parsePeriodDefinition()
 			if err != nil {
@@ -264,24 +375,28 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			stmt.PeriodDefinitions = append(stmt.PeriodDefinitions, pd)
 		} else if p.isTableConstraintStart() {
 			// Check for table-level constraints and index elements
-			constraint, err := p.parseTableConstraint()
-			if err != nil {
+			var constraint ast.TableConstraint
+			if err := p.parseTableConstraintInto(&constraint, true); err != nil {
 				return err
 			}
 			likeSeen = likeSeen || constraint.Type == "LIKE"
-			stmt.Constraints = append(stmt.Constraints, *constraint)
+			constraint.BeforeColumn = int32(min(len(stmt.Columns)+1, math.MaxInt32))
+			stmt.Constraints = append(stmt.Constraints, constraint)
 		} else {
-			// The constraint list is rendered after the columns, which
-			// would move the columns before a LIKE source's own.
-			if likeSeen {
+			// PostgreSQL and Redshift accept column definitions after a
+			// LIKE element; the element keeps its place (BeforeColumn) so
+			// the source's columns stay first. MySQL and MariaDB allow LIKE
+			// only as the sole element.
+			if likeSeen && !p.dialectAllows(dialect.PostgreSQL, dialect.Redshift, dialect.Generic) {
 				return p.expectedError("no column definition after LIKE source_table")
 			}
-			// Parse column definition
-			colDef, err := p.parseColumnDef()
-			if err != nil {
+			// Parse column definition into a local value (no heap
+			// object per column); the list keeps a copy.
+			var colDef ast.ColumnDef
+			if err := p.parseColumnDefInto(&colDef); err != nil {
 				return err
 			}
-			stmt.Columns = append(stmt.Columns, *colDef)
+			stmt.Columns = append(stmt.Columns, colDef)
 		}
 
 		// Check for more definitions
@@ -305,6 +420,13 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 // [PARTITIONS n], Oracle INTERVAL (expr), and MariaDB SYSTEM_TIME
 // [INTERVAL n unit].
 func (p *Parser) parsePartitionByClause() (*ast.PartitionBy, error) {
+	return p.parsePartitionByMethod(false)
+}
+
+// parsePartitionByMethod parses a partitioning method and key. With sub it
+// parses the SUBPARTITION BY form: the count keyword is SUBPARTITIONS and a
+// further SUBPARTITION BY is not allowed.
+func (p *Parser) parsePartitionByMethod(sub bool) (*ast.PartitionBy, error) {
 	partitionBy := &ast.PartitionBy{}
 
 	if p.wordAt(0) == "LINEAR" {
@@ -396,14 +518,30 @@ func (p *Parser) parsePartitionByClause() (*ast.PartitionBy, error) {
 		p.advance()
 		partitionBy.Interval = e
 	}
-	// MySQL / Oracle partition count: PARTITIONS n
-	if p.wordAt(0) == "PARTITIONS" && p.peekToken().Token.Type == models.TokenTypeNumber {
+	// MySQL / Oracle partition count: PARTITIONS n (SUBPARTITIONS n)
+	countWord := "PARTITIONS"
+	if sub {
+		countWord = "SUBPARTITIONS"
+	}
+	if p.wordAt(0) == countWord && p.peekToken().Token.Type == models.TokenTypeNumber {
 		p.advance()
 		e, err := p.parseExpression()
 		if err != nil {
 			return nil, err
 		}
 		partitionBy.Partitions = e
+	}
+	// MySQL / Oracle composite partitioning: SUBPARTITION BY method (key)
+	// [SUBPARTITIONS n]
+	if !sub && p.wordAt(0) == "SUBPARTITION" && p.wordAt(1) == "BY" &&
+		p.alterDialect(dialectMySQLFamily, dialectOracle) {
+		p.advance() // SUBPARTITION
+		p.advance() // BY
+		s, err := p.parsePartitionByMethod(true)
+		if err != nil {
+			return nil, err
+		}
+		partitionBy.Sub = s
 	}
 
 	return partitionBy, nil
@@ -413,10 +551,20 @@ func (p *Parser) parsePartitionByClause() (*ast.PartitionBy, error) {
 // PARTITION name [VALUES LESS THAN (...) | VALUES IN (...) | VALUES (...) |
 // VALUES FROM (...) TO (...) | HISTORY | CURRENT] [TABLESPACE ts].
 func (p *Parser) parsePartitionDefinition() (*ast.PartitionDefinition, error) {
+	return p.parsePartitionDef(false)
+}
+
+// parsePartitionDef parses a partition definition, or with sub a
+// SUBPARTITION definition (MySQL, Oracle), which has the same form.
+func (p *Parser) parsePartitionDef(sub bool) (*ast.PartitionDefinition, error) {
 	partDef := &ast.PartitionDefinition{}
 
-	// Expect PARTITION keyword
-	if !p.isType(models.TokenTypePartition) {
+	// Expect PARTITION (or SUBPARTITION) keyword
+	if sub {
+		if p.wordAt(0) != "SUBPARTITION" {
+			return nil, p.expectedError("SUBPARTITION")
+		}
+	} else if !p.isType(models.TokenTypePartition) {
 		return nil, p.expectedError("PARTITION")
 	}
 	p.advance() // Consume PARTITION
@@ -451,6 +599,27 @@ func (p *Parser) parsePartitionDefinition() (*ast.PartitionDefinition, error) {
 		p.advance()
 	}
 
+	// Subpartitions: (SUBPARTITION s0, SUBPARTITION s1)
+	if !sub && p.isType(models.TokenTypeLParen) && p.wordAt(1) == "SUBPARTITION" &&
+		p.alterDialect(dialectMySQLFamily, dialectOracle) {
+		p.advance() // (
+		for {
+			s, err := p.parsePartitionDef(true)
+			if err != nil {
+				return nil, err
+			}
+			partDef.SubPartitions = append(partDef.SubPartitions, *s)
+			if !p.isType(models.TokenTypeComma) {
+				break
+			}
+			p.advance()
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return nil, p.expectedError(")")
+		}
+		p.advance()
+	}
+
 	return partDef, nil
 }
 
@@ -479,6 +648,7 @@ func (p *Parser) parsePartitionValues(partDef *ast.PartitionDefinition) error {
 			}
 		} else if p.isTokenMatch("MAXVALUE") {
 			partDef.LessThan = &ast.Identifier{Name: "MAXVALUE"}
+			partDef.LessThanBare = true
 			p.advance()
 		} else {
 			return p.expectedError("( or MAXVALUE")
@@ -551,6 +721,11 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 			return nil, p.expectedError("VIEW after MATERIALIZED")
 		}
 		p.advance() // Consume VIEW
+		// Oracle: DROP MATERIALIZED VIEW LOG ON table. ClickHouse names a
+		// view "log" with ON CLUSTER, so that spelling stays a view.
+		if p.wordAt(0) == "LOG" && p.wordAt(1) == "ON" && p.wordAt(2) != "CLUSTER" && p.IsOracle() {
+			return p.parseDropMViewLog(dropIdx)
+		}
 		stmt.ObjectType = "MATERIALIZED VIEW"
 	} else if p.isType(models.TokenTypeView) {
 		p.advance() // Consume VIEW
@@ -634,6 +809,17 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	return stmt, nil
 }
 
+// nextIsTruncateName reports whether the token after the current ONLY starts
+// a table name, which makes ONLY the PostgreSQL modifier rather than a table
+// named only.
+func (p *Parser) nextIsTruncateName() bool {
+	switch p.peekToken().Token.Type {
+	case models.TokenTypeComma, models.TokenTypeSemicolon, models.TokenTypeEOF, models.TokenTypePeriod:
+		return false
+	}
+	return true
+}
+
 // parseTruncateStatement parses TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
 func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
@@ -644,8 +830,24 @@ func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
 		p.advance() // Consume TABLE
 	}
 
+	// ClickHouse, Snowflake: TRUNCATE [TABLE] IF EXISTS name
+	if p.isType(models.TokenTypeIf) && p.peekValueIs(1, "EXISTS") &&
+		p.alterDialect(dialectClickHouse, dialectSnowflake) {
+		p.advance() // Consume IF
+		p.advance() // Consume EXISTS
+		stmt.IfExists = true
+	}
+
 	// Parse table names (can be comma-separated, supports schema.table qualification)
 	for {
+		// PostgreSQL: TRUNCATE ONLY name excludes the inheritance children.
+		if p.isUnquotedWord("ONLY") && p.alterDialect(dialectPostgres) && p.nextIsTruncateName() {
+			p.advance() // Consume ONLY
+			for len(stmt.Only) < len(stmt.Tables) {
+				stmt.Only = append(stmt.Only, false)
+			}
+			stmt.Only = append(stmt.Only, true)
+		}
 		truncTableName, truncQuote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "table name")

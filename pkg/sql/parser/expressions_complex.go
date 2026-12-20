@@ -24,6 +24,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -190,6 +191,15 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		return nil, err
 	}
 
+	// BigQuery CAST(expr AS type FORMAT fmt).
+	var format ast.Expression
+	if p.dialectTyped == dialect.BigQuery && p.isUnquotedWord("FORMAT") {
+		p.advance() // FORMAT
+		if format, err = p.parseExpression(); err != nil {
+			return nil, err
+		}
+	}
+
 	// Expect closing parenthesis of CAST
 	if !p.isType(models.TokenTypeRParen) {
 		return nil, p.expectedError(")")
@@ -197,9 +207,10 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 	p.advance() // Consume )
 
 	return &ast.CastExpression{
-		Expr: expr,
-		Type: dataType,
-		Try:  try,
+		Expr:   expr,
+		Type:   dataType,
+		Try:    try,
+		Format: format,
 	}, nil
 }
 
@@ -244,8 +255,16 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 	isCall := p.isType(models.TokenTypeLParen) &&
 		(p.dialect == string(keywords.DialectMySQL) || p.dialect == string(keywords.DialectMariaDB))
 
-	// Unquoted value: INTERVAL <expr> <unit>
-	value, err := p.parseUnaryOperand()
+	// Unquoted value: INTERVAL <expr> <unit>. MySQL, MariaDB and ClickHouse
+	// accept an arithmetic expression (INTERVAL 1 + 1 HOUR); the operand is
+	// parsed exactly once so nested INTERVALs stay linear.
+	var value ast.Expression
+	var err error
+	if !isCall && p.intervalAcceptsExpression() {
+		value, err = p.parseAdditiveExpression()
+	} else {
+		value, err = p.parseUnaryOperand()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -276,6 +295,16 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 		p.currentLocation(),
 		"",
 	).WithHint("Use INTERVAL '1 day' or INTERVAL 1 DAY syntax")
+}
+
+// intervalAcceptsExpression reports whether the dialect allows an arbitrary
+// arithmetic expression as the value of INTERVAL <expr> <unit>.
+func (p *Parser) intervalAcceptsExpression() bool {
+	switch p.dialect {
+	case string(keywords.DialectMySQL), string(keywords.DialectMariaDB), string(keywords.DialectClickHouse):
+		return true
+	}
+	return false
 }
 
 // canStartIntervalValue reports whether the current token can begin the
@@ -381,6 +410,18 @@ func (p *Parser) parseArrayConstructor() (*ast.ArrayConstructorExpression, error
 
 	arrayExpr := ast.GetArrayConstructor()
 	p.notePooledDraw()
+
+	// BigQuery typed constructor: ARRAY<STRING>['a'].
+	if p.isType(models.TokenTypeLt) && p.IsBigQuery() {
+		typeArgs, err := p.parseBigQueryTypeArgs(true)
+		if err != nil {
+			return nil, err
+		}
+		arrayExpr.TypeArgs = typeArgs
+		if !p.isType(models.TokenTypeLBracket) {
+			return nil, p.expectedError("[ after ARRAY type")
+		}
+	}
 
 	// Check for square bracket syntax: ARRAY[...]
 	if p.isType(models.TokenTypeLBracket) {

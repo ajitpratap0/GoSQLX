@@ -25,10 +25,21 @@ func Fold(d keywords.SQLDialect) ast.IdentifierCaseFolding {
 	return ast.FoldLower
 }
 
+// MustStayQuotedForEngine reports whether a delimited name must retain its
+// delimiters to stay valid and keep its meaning in the engine of dialect d:
+// MustStayQuoted, plus the words the engine itself reserves (IsEngineReserved).
+// Formatters use it. Fingerprints must not (see MustStayQuoted).
+func MustStayQuotedForEngine(name string, d keywords.SQLDialect) bool {
+	return MustStayQuoted(name, d) || IsEngineReserved(name, d)
+}
+
 // MustStayQuoted reports whether a delimited name must retain its delimiters.
+// This is the rule fingerprints were stored with: it does not change between
+// releases, so it must not learn about new words (use MustStayQuotedForEngine
+// for formatting).
 func MustStayQuoted(name string, d keywords.SQLDialect) bool {
 	// TOP is a dialect keyword, absent from the tokenizer's global keyword map.
-	return (dialect.Parse(string(d)) == dialect.SQLServer && isTOP(name)) ||
+	return (isTOP(name) && dialect.Parse(string(d)) == dialect.SQLServer) ||
 		ast.DelimitedNameMustStayQuoted(name, Fold(d)) || tokenizer.IsKeyword(name) ||
 		isContextualKeywordName(name)
 }

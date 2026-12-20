@@ -113,13 +113,24 @@ func (p *Parser) noteClauseOrder(last *uint8, rank uint8, repeatable bool) {
 }
 
 // noteSyntaxWord records that t, a word the parser read as syntax, has a
-// lower-case letter, unless t cannot be a case-significant source word:
-// it is delimited, a literal, or a keyword the tokenizer typed as one (the
-// renderer's keyword case applies to those, never RestoreSourceCase).
+// lower-case letter, unless t cannot be a case-significant source word (a
+// keyword the tokenizer typed as one: the renderer's keyword case applies to
+// those, never RestoreSourceCase). A string literal or delimited name read
+// as syntax (UNPIVOT 'INCLUDE' NULLS, WITH "ORDINALITY") taints the parse:
+// the renderer writes it as a bare word, which adds a name occurrence or
+// drops a delimited one and shifts RestoreSourceCase's pairing.
 //
 //go:noinline
 func (p *Parser) noteSyntaxWord(t *models.TokenWithSpan) {
-	if t.Token.Quote != 0 || !maySpellSourceWord(t.Token.Type) {
+	typ := t.Token.Type
+	if t.Token.Quote != 0 || typ >= models.TokenRangeStringStart && typ < models.TokenRangeStringEnd ||
+		typ == models.TokenTypeIdentifier && (t.Start.Line != t.End.Line || t.End.Column-t.Start.Column != len(t.Token.Value)) {
+		// The last case is a name whose backquotes the tokenizer dropped
+		// (sourceQuoting).
+		p.spell |= spellTaint
+		return
+	}
+	if !maySpellSourceWord(typ) {
 		return
 	}
 	v := t.Token.Value
@@ -218,6 +229,13 @@ func sourceQuoting(tokens []models.TokenWithSpan) spellgate.Certificate {
 				tw.Start.Line == tw.End.Line && tw.End.Column-tw.Start.Column == len(t.Value) {
 				if t.Type >= models.TokenRangeStringStart && t.Type < models.TokenRangeStringEnd {
 					c.Literals++
+				} else if t.Type >= models.TokenTypeWord && t.Type <= models.TokenTypePlaceholder &&
+					(tw.Start.Line != tw.End.Line || tw.End.Column-tw.Start.Column != len(t.Value)) {
+					// A bare token whose value is not its source text (the
+					// placeholder @N'!s' valued "@!s"): the renderer writes
+					// the value, which lexes as other tokens, a name among
+					// them.
+					return spellgate.Certificate{}
 				}
 				continue
 			}

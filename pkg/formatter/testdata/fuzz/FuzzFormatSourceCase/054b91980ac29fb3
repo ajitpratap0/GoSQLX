@@ -1,0 +1,4 @@
+go test fuzz v1
+string("SELECT@N' s's")
+uint64(8020417255315199999)
+byte('\x06')

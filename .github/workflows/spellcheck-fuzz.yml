@@ -1,0 +1,81 @@
+name: Source-case gate fuzz (nightly)
+
+# Fuzzes the source-case gate (FuzzFormatSourceCase, built with the
+# gosqlx_spellcheck shadow check): every format call it certifies must give
+# the output RestoreSourceCase would. Go fuzzing is not deterministic, so it
+# runs nightly instead of on pull requests; the pull-request job in test.yml
+# runs the seed corpus. A failure opens an issue, or comments on the open one,
+# with the run link; the failing input is attached to the run as an artifact.
+# Add it to pkg/formatter/testdata/fuzz/FuzzFormatSourceCase with the fix.
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: 'Fuzz time (Go duration)'
+        required: false
+        default: '20m'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz the source-case gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          check-latest: true
+          cache: true
+
+      - name: Fuzz
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '20m' }}
+        run: |
+          go test -tags gosqlx_spellcheck -run '^$' -fuzz=FuzzFormatSourceCase \
+            -fuzztime="$FUZZTIME" -timeout=40m ./pkg/formatter/
+
+      - name: Keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-failure-${{ github.run_id }}
+          path: pkg/formatter/testdata/fuzz/FuzzFormatSourceCase/
+          if-no-files-found: ignore
+
+  report:
+    name: Report a failure
+    needs: fuzz
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      TRACKING_TITLE: 'Nightly source-case gate fuzz failure'
+    steps:
+      - name: Open or comment on the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY}"
+          run_url="${GITHUB_SERVER_URL}/${repo}/actions/runs/${GITHUB_RUN_ID}"
+          body="FuzzFormatSourceCase failed on $(date -u +%F) at ${GITHUB_SHA}: ${run_url}
+
+          The failing input is in the run's fuzz-failure artifact."
+          number="$(gh issue list --repo "$repo" --state open --search "\"${TRACKING_TITLE}\" in:title" \
+            --json number,title --jq "[.[] | select(.title == \"${TRACKING_TITLE}\")][0].number // empty")"
+          if [ -z "$number" ]; then
+            gh issue create --repo "$repo" --title "$TRACKING_TITLE" --body "$body"
+          else
+            gh issue comment "$number" --repo "$repo" --body "$body"
+          fi

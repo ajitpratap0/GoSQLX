@@ -137,6 +137,9 @@ var sourceCaseOrderCases = []struct {
 		`SELECT * FROM t UNPIVOT "INCLUDE" NULLS (v FOR k IN (a, b)) u WHERE include = 1 AND INCLUDE = 2`,
 		"SELECT * FROM t UNPIVOT INCLUDE NULLS (v FOR k IN (a, b)) u WHERE include = 1 AND INCLUDE = 2"},
 	{"type-parameters-run-together", []string{"bigquery"},
+		"SELECT ARRAY<STRING(x y)>['a'], X, Y FROM t",
+		"SELECT ARRAY<STRING(2)>['a'], X, Y FROM t"},
+	{"type-parameters-run-together-as", []string{"bigquery"},
 		"SELECT ARRAY<STRING(2 AS y)>['a'], Y FROM t",
 		"SELECT ARRAY<STRING(2)>['a'], Y FROM t"},
 	{"parametric-separator", []string{"clickhouse"},
@@ -145,6 +148,55 @@ var sourceCaseOrderCases = []struct {
 	{"match-recognize-rows-per-match", []string{"oracle"},
 		"SELECT * FROM t MATCH_RECOGNIZE (ORDER BY b ALL MATCH ROWS PER PATTERN (x+) DEFINE x AS b > 0)",
 		"SELECT * FROM t MATCH_RECOGNIZE (ORDER BY b ALL ROWS PER MATCH PATTERN (x+) DEFINE x AS b > 0)"},
+	// A string or delimited token read as a syntax word, behind a literal,
+	// comment or escape that a hand-written output scanner misreads in the
+	// dialect (backslash escapes outside MySQL, BigQuery # comments, nested
+	// block comments), and with dialect aliases.
+	{"unpivot-string-include-backslash", []string{"bigquery", "BigQuery"},
+		`SELECT 'a\'\'' FROM T UNPIVOT 'INCLUDE' NULLS (V FOR K IN (A, B)) U WHERE include = 1`,
+		`SELECT 'a\'\'' FROM T UNPIVOT INCLUDE NULLS (V FOR K IN (A, B)) U WHERE include = 1`},
+	{"unpivot-string-include-two-escapes", []string{"bigquery"},
+		`SELECT 'a\'b', 'c\'d', include FROM T UNPIVOT 'INCLUDE' NULLS (V FOR K IN (A, B)) U WHERE INCLUDE = 1`,
+		`SELECT 'a\'b', 'c\'d', include FROM T UNPIVOT INCLUDE NULLS (V FOR K IN (A, B)) U WHERE INCLUDE = 1`},
+	{"unpivot-string-include-hash-comment", []string{"bigquery"},
+		"SELECT 1 # 'x'\nFROM T UNPIVOT 'INCLUDE' NULLS (V FOR K IN (A, B)) U WHERE include = 1",
+		""},
+	{"unpivot-string-include-trailing-hash-comment", []string{"bigquery"},
+		"SELECT 1 FROM T UNPIVOT 'INCLUDE' NULLS (V FOR K IN (A, B)) U WHERE include = 1 # 'x'",
+		""},
+	{"ordinality-string-nested-comment", []string{"postgresql", "postgres"},
+		"SELECT 1 /* /* */ 'x' */ FROM F() WITH 'ORDINALITY' AS X(A, ordinality)",
+		""},
+	{"ordinality-string", []string{"postgresql"},
+		"SELECT 1 FROM F() WITH 'ORDINALITY' AS X(A, ordinality)",
+		"SELECT 1 FROM F() WITH ORDINALITY AS X(A, ordinality)"},
+	// MySQL/MariaDB ODBC escapes: the renderer writes the kind in lower case.
+	{"odbc-escape-date", []string{"mysql", "mariadb", "MySQL"},
+		"SELECT {D '2020-01-01'}, d FROM T",
+		"SELECT {d '2020-01-01'}, D FROM T"},
+	{"odbc-escape-time", []string{"mysql", "mariadb"},
+		"SELECT {T '10:00:00'} FROM t",
+		"SELECT {t '10:00:00'} FROM T"},
+	{"odbc-escape-timestamp", []string{"mysql", "mariadb"},
+		"SELECT {TS '2020-01-01 10:00:00'} FROM T",
+		"SELECT {ts '2020-01-01 10:00:00'} FROM T"},
+	{"odbc-escape-function", []string{"mysql", "mariadb"},
+		"SELECT {FN UCASE(A)} FROM T",
+		"SELECT {fn UCASE(A)} FROM T"},
+	{"odbc-escape-now", []string{"mysql", "mariadb"},
+		"SELECT {FN NOW()}",
+		"SELECT {fn NOW()}"},
+	// Placeholders the tokenizer builds from quoted text, valued "@ s" and
+	// "@!s": written back as their value they lex as other tokens.
+	{"placeholder-from-quoted-text", []string{"oracle", "postgresql"},
+		"SELECT @N' s'S",
+		""},
+	{"placeholder-from-quoted-text-bang", []string{"oracle", "postgresql", "mysql"},
+		"SELECT @N'!s'S",
+		""},
+	{"table-function-dblink", []string{"oracle"},
+		"SELECT * FROM A@A() CROSS JOIN b@a",
+		"SELECT * FROM A() CROSS JOIN b@a"},
 	{"match-recognize-dropped-text", []string{"oracle"},
 		"SELECT * FROM t MATCH_RECOGNIZE (ORDER BY b AFTER MATCH SKIP TO FIRST x x AS b > 0 PATTERN (x+) DEFINE) WHERE X = 1",
 		""},
@@ -154,8 +206,8 @@ var sourceCaseOrderCases = []struct {
 // whose output moves, adds or drops a word relative to the source: in every
 // format mode, the output with the gate (spellgate.Normal) equals the output
 // with RestoreSourceCase always run (spellgate.ForceRestore). Each input
-// must parse, and its canonical form must certify in the library default
-// mode. It is fast and runs under -short and -race.
+// must parse and must not certify in any mode, and its canonical form must
+// certify in the library default mode. It is fast and runs under -short and -race.
 func TestFormat_SourceCaseOrder(t *testing.T) {
 	modes := sourceCaseModes()
 	for _, c := range sourceCaseOrderCases {
@@ -178,8 +230,14 @@ func TestFormat_SourceCaseOrder(t *testing.T) {
 						}
 					}
 				}
-				if _, _, err := formatCertified(modes[0], c.sql, d); err != nil {
-					t.Fatalf("input does not format: %v\n%s", err, c.sql)
+				for _, mode := range modes {
+					_, ok, err := formatCertified(mode, c.sql, d)
+					if err != nil {
+						t.Fatalf("input does not format: %v\n%s", err, c.sql)
+					}
+					if ok {
+						t.Errorf("%s: input certifies: the parse must be tainted\n%s", mode.name, c.sql)
+					}
 				}
 				if c.canonical == "" {
 					return

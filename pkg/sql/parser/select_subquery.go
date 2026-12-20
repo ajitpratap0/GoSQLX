@@ -448,9 +448,10 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if !p.isType(models.TokenTypeLParen) || !p.acceptsTableFunctionCall() || p.isBareTableHintListStart() {
 		return nil
 	}
-	if ref.TableFunc != nil {
+	if ref.TableFunc != nil || ref.Modifiers != nil && ref.Modifiers.DBLink != "" {
 		// OUTER APPLY f (a)(b): the second argument list replaces the
-		// first, whose words are dropped (noteClauseOrder).
+		// first, whose words are dropped (noteClauseOrder). Oracle
+		// f@lnk(...): the renderer writes the call without the link.
 		p.taintSpelling()
 	}
 	call, err := p.parseFunctionCall(ref.Name)

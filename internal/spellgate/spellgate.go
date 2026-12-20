@@ -176,9 +176,10 @@ type Certificate struct {
 	Literals, Delimited int
 }
 
-// QuotesKept reports whether out, the SQL rendered in dialect from the
-// source tokens src that c counts, writes back the quoting of the source,
-// so a certified parse still holds (see pkg/formatter's sourceQuotesKept,
+// QuotesKept reports whether out, the SQL rendered in dialect (resolved, not
+// an alias) from the source tokens src that c counts, writes back the
+// quoting of the source, read with the dialect's tokenizer, so a certified
+// parse still holds (see pkg/formatter's sourceQuotesKept,
 // which sets it). It is nil until pkg/formatter is linked.
 var QuotesKept func(out string, src []models.TokenWithSpan, dialect string, c Certificate) bool
 

@@ -1,0 +1,4 @@
+go test fuzz v1
+string("SELECT*FROM A@A()SELECT('')FROM A@A")
+uint64(18407891728883226738)
+byte('\x11')

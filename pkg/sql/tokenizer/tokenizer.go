@@ -865,11 +865,12 @@ const minTokenCapacity = 16
 // other byte is a word byte; one that starts an identifier (an ASCII letter,
 // '_' or a non-ASCII byte) is a word-start byte.
 const (
-	pcWordCont  = iota // word byte that does not start an identifier (digits, quotes, ...)
+	pcWordCont  = iota // word byte that does not start an identifier (digits, ', ...)
 	pcWordStart        // ASCII letter, '_' or any byte >= 0x80
 	pcBlank            // ' ', '\t', '\r'
 	pcNewline          // '\n'
 	pcPunct            // ,()[];.=<>+-*/%|&!^~:?
+	pcQuote            // '"' or '`': a word byte after which a letter starts a (delimited) word
 )
 
 var prescanClass = func() (tbl [256]uint8) {
@@ -884,6 +885,8 @@ var prescanClass = func() (tbl [256]uint8) {
 			tbl[c] = pcPunct
 		case b >= utf8.RuneSelf || b == '_' || (b|0x20 >= 'a' && b|0x20 <= 'z'):
 			tbl[c] = pcWordStart
+		case b == '"' || b == '`':
+			tbl[c] = pcQuote
 		default:
 			tbl[c] = pcWordCont
 		}
@@ -909,12 +912,13 @@ const (
 // prescanPair[prev<<3|cur] is the packed contribution of byte class cur
 // following byte class prev: one to the estimate for a word end (a word byte
 // followed by a boundary) and one for every punctuation byte, one to the word
-// lane when cur starts a word with an identifier-start byte, and one to the
+// lane when cur starts a word with an identifier-start byte (after a boundary,
+// or after '"' or '`': a delimited name is a Word too), and one to the
 // newline lane for a newline.
 var prescanPair = func() (tbl [64]uint64) {
-	isWord := func(c int) bool { return c == pcWordCont || c == pcWordStart }
-	for p := range pcPunct + 1 {
-		for c := range pcPunct + 1 {
+	isWord := func(c int) bool { return c == pcWordCont || c == pcWordStart || c == pcQuote }
+	for p := range pcQuote + 1 {
+		for c := range pcQuote + 1 {
 			var v uint64
 			if isWord(p) && !isWord(c) {
 				v += 1 << prescanEstLane
@@ -922,7 +926,7 @@ var prescanPair = func() (tbl [64]uint64) {
 			if c == pcPunct {
 				v += 1 << prescanEstLane
 			}
-			if !isWord(p) && c == pcWordStart {
+			if (!isWord(p) || p == pcQuote) && c == pcWordStart {
 				v += 1 << prescanWordLane
 			}
 			if c == pcNewline {
@@ -974,7 +978,7 @@ func (t *Tokenizer) prescan() int {
 		words += int(acc >> prescanWordLane & prescanLaneMask)
 		newlines += int(acc >> prescanNLLane & prescanLaneMask)
 	}
-	if prev <= pcWordStart {
+	if prev <= pcWordStart || prev == pcQuote {
 		est++ // a word ends at the end of the input
 	}
 	if newlines > 0 {

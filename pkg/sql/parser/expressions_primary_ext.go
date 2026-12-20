@@ -531,6 +531,12 @@ func (p *Parser) parseODBCEscape() (ast.Expression, error) {
 		return nil, p.expectedError("d, t, ts or fn after { (ODBC escape)")
 	}
 	esc.Kind = kind
+	if p.spell&spellFormat != 0 && p.currentToken.Token.Value != kind {
+		// The renderer writes the kind in lower case ({d '...'}): a kind
+		// spelled otherwise ({D '...'}) is a word it re-spells, outside
+		// RestoreSourceCase's pairing of keyword-typed words.
+		p.taintSpelling()
+	}
 	p.advance() // Consume the kind
 	if kind == "fn" {
 		fn, err := p.parseExpression()

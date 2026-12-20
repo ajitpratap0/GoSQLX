@@ -241,12 +241,13 @@ jobs:
   # it would have changed the output, so this run checks the certification
   # against the formatter and gosqlx suites. The formatter suite runs without
   # -short: the oracle, the single-word and order sweeps and the full
-  # FuzzFormatSourceCase seed corpus skip or thin out under it. A bounded
-  # fuzz run then looks for inputs the seeds miss.
+  # FuzzFormatSourceCase seed corpus skip or thin out under it. The run is
+  # deterministic; the open-ended fuzz run of the gate is nightly
+  # (spellcheck-fuzz.yml), so its finds cannot fail unrelated pull requests.
   spellcheck:
     name: Source-case shadow check
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
 
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -262,9 +263,6 @@ jobs:
       run: |
         go test -count=1 -tags gosqlx_spellcheck -timeout=8m ./pkg/formatter/ ./internal/spellgate/...
         go test -count=1 -tags gosqlx_spellcheck -short ./pkg/gosqlx/...
-
-    - name: Fuzz the source-case gate
-      run: go test -tags gosqlx_spellcheck -run '^$' -fuzz=FuzzFormatSourceCase -fuzztime=2m -timeout=5m ./pkg/formatter/
 
   fuzz-regression:
     name: Fuzz Regression

@@ -12,7 +12,14 @@
 //     run over the per-layout medians, so a regression must hold across code
 //     layouts;
 //   - allocs/op must not increase; B/op must not rise more than 2%;
-//   - instructions/op (cmd/perfdriver) must not rise more than 1.5%;
+//   - instructions/op (cmd/perfdriver at a short and a long operation count;
+//     per arm (minimum long count - minimum short count) / extra operations,
+//     since the counter's noise only adds instructions to a run) must not
+//     rise more than 1.5%, unless
+//     the gated benchmark timing the same workload (e2e/<q> is
+//     ParseE2E/<q>, rw/<d>/<b> is ParseRW/<d>/<b>) is significantly faster
+//     and the A/A' control is quiet: such a rise is reported as
+//     "+instructions (faster)" and is not a regression;
 //   - an A/A' control (the base revision under a disjoint set of layout
 //     seeds, interleaved) where more than 10% of benchmarks move over 3% is
 //     noisy: the caller re-runs once (exit status "noisy"), and a second noisy
@@ -24,14 +31,16 @@
 // With -plan PATH it writes an adaptive-layout TSV and exits without a report.
 //
 // It writes a Markdown report and a one-word status file (pass, regression,
-// noisy or inconclusive). It exits 1 only with -enforce, on a regression,
-// without -accepted; in shadow mode (the default) it exits 0 for any verdict.
+// noisy or inconclusive), and with -regressed the regressed benchmarks (one
+// "name<TAB>suite-line<TAB>regex" line each) for profiling. It exits 1 only
+// with -enforce, on a regression, without -accepted; in shadow mode (the
+// default, for local runs) it exits 0 for any verdict.
 //
 // Usage:
 //
 //	go run ./scripts/perf/gate -base base.txt -head head.txt [-aa base2.txt] \
 //	    [-sec-base gc-base.txt -sec-head gc-head.txt] [-ir-base ir-base.txt -ir-head ir-head.txt] \
-//	    [-md report.md] [-status status.txt] [-final] [-enforce] [-accepted]
+//	    [-md report.md] [-status status.txt] [-regressed regressed.tsv] [-final] [-enforce] [-accepted]
 package main
 
 import (
@@ -79,6 +88,7 @@ func realMain(args []string, stdout io.Writer) (int, error) {
 		irHeadPath  = fs.String("ir-head", "", "instructions/op of the head arm")
 		mdPath      = fs.String("md", "", "write the Markdown report here (default: stdout)")
 		statusPath  = fs.String("status", "", "write the one-word verdict here")
+		regPath     = fs.String("regressed", "", "write the regressed benchmarks here (name, suite line, regex; tab-separated)")
 		enforce     = fs.Bool("enforce", false, "exit 1 on a regression (default: shadow mode)")
 		accepted    = fs.Bool("accepted", false, "the perf-regression-accepted label is present")
 		baseRef     = fs.String("base-ref", "", "base commit, for the report")
@@ -190,6 +200,15 @@ func realMain(args []string, stdout io.Writer) (int, error) {
 	}
 	if *statusPath != "" {
 		if err := os.WriteFile(*statusPath, []byte(string(res.Verdict)+"\n"), 0o644); err != nil { // #nosec G306 -- CI artifact (verdict) consumed by later workflow steps, not a secret
+			return 0, err
+		}
+	}
+	if *regPath != "" {
+		var reg bytes.Buffer
+		if err := WriteRegressed(&reg, res); err != nil {
+			return 0, err
+		}
+		if err := os.WriteFile(*regPath, reg.Bytes(), 0o600); err != nil {
 			return 0, err
 		}
 	}

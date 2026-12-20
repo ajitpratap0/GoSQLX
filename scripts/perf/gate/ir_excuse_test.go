@@ -184,7 +184,7 @@ func TestRegressedListNamesBenchmarksAndLines(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -201,7 +201,7 @@ func TestRegressedListNamesBenchmarksAndLines(t *testing.T) {
 	if err != nil || code != 1 {
 		t.Fatalf("code %d, err %v; want 1", code, err)
 	}
-	got, err := os.ReadFile(reg)
+	got, err := readUnderErr(dir, "regressed.tsv")
 	if err != nil {
 		t.Fatal(err)
 	}

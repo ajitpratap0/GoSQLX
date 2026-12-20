@@ -244,7 +244,7 @@ func TestPerfGateChangesJobDiffsRenamesAndOddNames(t *testing.T) {
 			dir := t.TempDir()
 			repo := filepath.Join(dir, "repo")
 			hooks := filepath.Join(dir, "no-hooks")
-			if err := os.Mkdir(hooks, 0o755); err != nil {
+			if err := os.Mkdir(hooks, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			env := isolatedGitEnv()
@@ -260,14 +260,14 @@ func TestPerfGateChangesJobDiffsRenamesAndOddNames(t *testing.T) {
 			write := func(name, content string) {
 				t.Helper()
 				p := filepath.Join(repo, name)
-				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 					t.Skipf("filesystem refuses %q: %v", name, err)
 				}
 			}
-			if err := os.Mkdir(repo, 0o755); err != nil {
+			if err := os.Mkdir(repo, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			git("init", "-q", "-b", "main")
@@ -309,7 +309,7 @@ func TestPerfGateChangesJobDiffsRenamesAndOddNames(t *testing.T) {
 			} else if bytes.Contains(b, []byte("::warning::")) {
 				t.Errorf("diff step fell back to gating:\n%s", b)
 			}
-			got, _ := os.ReadFile(out)
+			got := readUnder(t, dir, "output")
 			if want := "gated=" + tc.want + "\n"; string(got) != want {
 				t.Errorf("GITHUB_OUTPUT = %q, want %q", got, want)
 			}
@@ -343,14 +343,14 @@ func TestPerfGateOverrideNeedsAJustification(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "bin")
-			if err := os.Mkdir(bin, 0o755); err != nil {
+			if err := os.Mkdir(bin, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, "pr.fixture"), []byte(tc.pr), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "pr.fixture"), []byte(tc.pr), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			stub := "#!/usr/bin/env bash\n[ \"$1 $2\" = \"api repos/o/r/pulls/7\" ] || exit 9\ncat \"$FIXTURE\"\n"
-			if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(stub), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(stub), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("bash", "-e", "-c", script)
@@ -365,7 +365,7 @@ func TestPerfGateOverrideNeedsAJustification(t *testing.T) {
 			if !tc.ok && !strings.Contains(string(out), "::error::The perf-regression-accepted label needs a justification") {
 				t.Errorf("no clear error:\n%s", out)
 			}
-			got, _ := os.ReadFile(filepath.Join(dir, "output"))
+			got, _ := readUnderErr(dir, "output")
 			if tc.ok {
 				if want := map[bool]string{true: "accepted=true\n", false: "accepted=false\n"}[tc.accepted]; string(got) != want {
 					t.Errorf("GITHUB_OUTPUT = %q, want %q", got, want)
@@ -375,7 +375,7 @@ func TestPerfGateOverrideNeedsAJustification(t *testing.T) {
 				t.Error("the PR description was executed")
 			}
 			if tc.accepted {
-				summary, _ := os.ReadFile(filepath.Join(dir, "summary"))
+				summary, _ := readUnderErr(dir, "summary")
 				if !regexp.MustCompile(`(?m)^> \S`).Match(summary) {
 					t.Errorf("summary does not quote the reason:\n%s", summary)
 				}

@@ -208,7 +208,7 @@ func realMain(args []string, stdout io.Writer) (int, error) {
 		if err := WriteRegressed(&reg, res); err != nil {
 			return 0, err
 		}
-		if err := os.WriteFile(*regPath, reg.Bytes(), 0o644); err != nil { // #nosec G306 -- CI artifact consumed by the profiling step, not a secret
+		if err := os.WriteFile(*regPath, reg.Bytes(), 0o600); err != nil {
 			return 0, err
 		}
 	}

@@ -323,7 +323,7 @@ func TestCachegrindCountsParseTheSummary(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, s string) string {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -580,20 +580,20 @@ func TestProfileRegressedUsesTheHeadBinaries(t *testing.T) {
 	dir := t.TempDir()
 	write := func(rel, content string, mode os.FileMode) {
 		p := filepath.Join(dir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(p, []byte(content), mode); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("suite.tsv", "0\t./pkg/gosqlx\t^BenchmarkParseE2E$\n1\t./pkg/sql/tokenizer\t^BenchmarkTokenize$\n", 0o644)
-	write("regressed.tsv", "BenchmarkTokenize/scratch/join\t1\t^BenchmarkTokenize$/^scratch$/^join$\n", 0o644)
-	write("src/head/pkg/sql/tokenizer/.keep", "", 0o644)
+	write("suite.tsv", "0\t./pkg/gosqlx\t^BenchmarkParseE2E$\n1\t./pkg/sql/tokenizer\t^BenchmarkTokenize$\n", 0o600)
+	write("regressed.tsv", "BenchmarkTokenize/scratch/join\t1\t^BenchmarkTokenize$/^scratch$/^join$\n", 0o600)
+	write("src/head/pkg/sql/tokenizer/.keep", "", 0o600)
 	write("bin/head/L1/pkg_sql_tokenizer.test", `#!/usr/bin/env bash
 for a in "$@"; do case $prev in -test.cpuprofile) : >"$a" ;; esac; prev=$a; done
 echo "cwd=$(basename "$PWD") gogc=$GOGC limit=${GOMEMLIMIT:-unset} procs=$GOMAXPROCS args=$*"
-`, 0o755)
+`, 0o700)
 	run := func() string {
 		cmd := exec.Command("bash", filepath.Join(repoRoot, "scripts", "perf", "profile-regressed.sh"), "-t", "1x", dir)
 		out, err := cmd.CombinedOutput()
@@ -602,16 +602,16 @@ echo "cwd=$(basename "$PWD") gogc=$GOGC limit=${GOMEMLIMIT:-unset} procs=$GOMAXP
 		}
 		return string(out)
 	}
-	write("status", "pass\n", 0o644)
+	write("status", "pass\n", 0o600)
 	if out := run(); !strings.Contains(out, "nothing to profile") {
 		t.Errorf("pass verdict: %s", out)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "profile")); err == nil {
 		t.Error("a pass verdict must not profile")
 	}
-	write("status", "regression\n", 0o644)
+	write("status", "regression\n", 0o600)
 	run()
-	bench, err := os.ReadFile(filepath.Join(dir, "profile", "Tokenize_scratch_join.bench.txt"))
+	bench, err := readUnderErr(dir, "profile/Tokenize_scratch_join.bench.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,7 +620,7 @@ echo "cwd=$(basename "$PWD") gogc=$GOGC limit=${GOMEMLIMIT:-unset} procs=$GOMAXP
 			t.Errorf("stub run lacks %q: %s", want, bench)
 		}
 	}
-	summary, err := os.ReadFile(filepath.Join(dir, "profile", "summary.md"))
+	summary, err := readUnderErr(dir, "profile/summary.md")
 	if err != nil {
 		t.Fatal(err)
 	}

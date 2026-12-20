@@ -1,0 +1,5 @@
+- The CI A/B perf gate is now enforced: a regression fails the `A/B perf gate` check, which reports on every pull request (skipped when no measured path changed) so it can be made required.
+  - Instructions/op compares the minimum of each arm's samples (now five per case) instead of the median: counter noise only adds instructions, and a noisy median of three made PR #1104 look like a 6.7% instruction regression.
+  - An instructions/op rise is not a regression when the benchmark timing the same workload is significantly faster (table lookups or branchless code can retire more instructions and still run faster); the report shows it as `+instructions (faster)`.
+  - Accepting a regression takes the `perf-regression-accepted` label plus a `Perf-regression-accepted: <reason>` line in the PR description.
+  - A regression adds CPU profiles of the regressed benchmarks to the artifact, and a nightly regression on main opens or updates a tracking issue.

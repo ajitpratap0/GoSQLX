@@ -990,4 +990,5 @@ func init() {
 			a.setNoPooledDraws(pooledDraws == 0)
 		}
 	}
+	astrelease.ReleaseDropped = releaseDroppedExpression
 }

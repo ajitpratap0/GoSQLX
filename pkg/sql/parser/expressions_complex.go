@@ -409,7 +409,7 @@ func (p *Parser) parseArrayConstructor() (*ast.ArrayConstructorExpression, error
 	p.advance() // Consume ARRAY
 
 	arrayExpr := ast.GetArrayConstructor()
-	p.notePooledDraw()
+	p.noteExprDraw(arrayExpr)
 
 	// BigQuery typed constructor: ARRAY<STRING>['a'].
 	if p.isType(models.TokenTypeLt) && p.IsBigQuery() {
@@ -501,7 +501,7 @@ func (p *Parser) parseBracketArrayLiteral() (*ast.ArrayConstructorExpression, er
 	p.advance() // Consume [
 
 	arrayExpr := ast.GetArrayConstructor()
-	p.notePooledDraw()
+	p.noteExprDraw(arrayExpr)
 
 	arrayExpr.Bracket = true
 

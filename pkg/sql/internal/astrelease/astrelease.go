@@ -3,7 +3,8 @@
 
 // Package astrelease is the internal hook through which pkg/sql/parser tells
 // pkg/sql/ast that a tree it just built contains no pooled nodes, so
-// ast.ReleaseAST can return the container in O(1) instead of walking the tree.
+// ast.ReleaseAST can return the container in O(1) instead of walking the tree,
+// and returns the pooled expressions a failed parse dropped.
 //
 // It exists because the parser and ast packages must not widen the public API
 // of ast. The hook is importable only from packages under pkg/sql.
@@ -17,3 +18,13 @@ package astrelease
 //
 // ast assigns this variable from its init function.
 var MarkParserBuilt = func(tree any, pooledDraws int) {}
+
+// ReleaseDropped returns node, an expression the parser drew from an ast
+// pool and then dropped when the parse of the expression holding it failed,
+// to its pool. Only node itself is released, not its children: the parser
+// releases every pooled node it drew and dropped on its own, and the others
+// are left to the garbage collector. It is a no-op for any other value, and
+// until package ast has been initialised.
+//
+// ast assigns this variable from its init function.
+var ReleaseDropped = func(node any) {}

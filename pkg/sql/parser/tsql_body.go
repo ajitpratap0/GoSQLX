@@ -133,7 +133,7 @@ type tokenView struct {
 	tokens            []models.TokenWithSpan // the full view, nil when no view was entered
 	limit             int
 	boundary          models.TokenWithSpan
-	prevEnd, prevLine int
+	prevEnd, prevLine int32
 }
 
 // enterTokenView is limitTokenView without the closure: the caller passes
@@ -151,7 +151,7 @@ func (p *Parser) enterTokenView(limit int) tokenView {
 	view := tokenView{tokens: tokens, limit: limit, boundary: tokens[limit], prevEnd: p.viewEnd, prevLine: p.viewEndLine}
 	tokens[limit] = models.TokenWithSpan{Start: view.boundary.Start, End: view.boundary.Start}
 	p.tokens = tokens[:limit+1]
-	p.viewEnd, p.viewEndLine = limit+1, view.boundary.Start.Line
+	p.viewEnd, p.viewEndLine = int32(limit+1), int32(view.boundary.Start.Line)
 	p.seek(p.currentPos)
 	return view
 }

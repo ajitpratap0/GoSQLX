@@ -30,11 +30,11 @@ func TestPoolRecordersInline(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the package with -gcflags=-m")
 	}
-	goBin, err := exec.LookPath("go")
-	if err != nil {
+	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go command not found")
 	}
-	cmd := exec.Command(goBin, "build", "-gcflags=-m", ".", "../../internal/poolstats")
+	// A constant command and constant arguments: nothing here comes from input.
+	cmd := exec.Command("go", "build", "-gcflags=-m", ".", "../../internal/poolstats")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go build -gcflags=-m: %v\n%s", err, out)

@@ -192,9 +192,20 @@ func TestTSQLTypedS2MalformedContainer(t *testing.T) {
 func TestTSQLTypedS2NestedBlockOpenAtEOF(t *testing.T) {
 	for _, sql := range []string{"BEGIN 0 BEGIN !BEGIN", "begin 0 begin !begin"} {
 		t.Run(sql, func(t *testing.T) {
-			tree, _ := ParseWithDialect(sql, keywords.DialectSQLServer)
-			if tree != nil {
-				ast.ReleaseAST(tree)
+			tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			defer ast.ReleaseAST(tree)
+			if len(tree.Statements) != 1 {
+				t.Fatalf("got %d statements, want 1", len(tree.Statements))
+			}
+			u, ok := tree.Statements[0].(*ast.UtilityStatement)
+			if !ok {
+				t.Fatalf("got %T, want the verbatim *ast.UtilityStatement", tree.Statements[0])
+			}
+			if u.Kind != "BEGIN" || u.Text != sql {
+				t.Errorf("verbatim form: kind %q text %q, want BEGIN and the input as written", u.Kind, u.Text)
 			}
 		})
 	}

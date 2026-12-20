@@ -130,6 +130,73 @@ func finish(c Cmp, base, head []float64) Cmp {
 	return c
 }
 
+// Raw instruction counts ab.sh records with every perfdriver sample, next to
+// the derived instructions/op: the operation counts of the short (n1) and
+// long (n2) run and the instructions each counted.
+const (
+	unitIrN1Ops   = "n1-ops"
+	unitIrN1Count = "n1-instructions"
+	unitIrN2Ops   = "n2-ops"
+	unitIrN2Count = "n2-instructions"
+)
+
+// irEstimates returns one arm's instructions/op samples and its estimate of
+// the true count.
+//
+// The counter's noise is one-sided: interrupts, page faults and other process
+// activity can only add user-space instructions to a run, never remove real
+// work. ab.sh counts each case at two operation counts, n1 and n2, and a
+// sample is (count(n2) - count(n1)) / (n2 - n1). Interference in the n2 run
+// raises that sample, interference in the n1 run lowers it, so the minimum of
+// the samples is biased low by a disturbed short run and could hide a real
+// regression. Each count is instead estimated on its own by the minimum over
+// the samples (the least disturbed run of that length), and the estimate is
+// (min count(n2) - min count(n1)) / (n2 - n1): one undisturbed run of each
+// length is enough, and no disturbance can lower it.
+//
+// Input without the raw counts (an older ab.sh), or with inconsistent ones,
+// falls back to the minimum of the derived samples.
+func irEstimates(r *Run, name string) (samples []float64, est float64) {
+	samples = r.Get(name, unitIr)
+	if len(samples) == 0 {
+		return nil, 0
+	}
+	est, _ = minMax(samples)
+	n1, n2 := r.Get(name, unitIrN1Ops), r.Get(name, unitIrN2Ops)
+	c1, c2 := r.Get(name, unitIrN1Count), r.Get(name, unitIrN2Count)
+	if len(c1) == 0 || len(c1) != len(samples) || len(c2) != len(c1) || len(n1) != len(c1) || len(n2) != len(c1) {
+		return samples, est
+	}
+	lo1, hi1 := minMax(n1)
+	lo2, hi2 := minMax(n2)
+	if lo1 != hi1 || lo2 != hi2 || lo2 <= lo1 {
+		return samples, est
+	}
+	m1, _ := minMax(c1)
+	m2, _ := minMax(c2)
+	if m2 <= m1 {
+		return samples, est
+	}
+	return samples, (m2 - m1) / (lo2 - lo1)
+}
+
+// compareIr compares instructions/op of one perfdriver case by each arm's
+// irEstimates, not the median of its samples. The median of few samples is
+// not robust to the counter's one-sided noise: in PR #1104 (a change off the
+// parse path) two of the three head samples of e2e/complex picked up about 8%
+// extra instructions (base 109767, 109527, 108974; head 116883, 109199,
+// 118434), the median rose 6.7% and the gate reported a regression; the
+// minima differ by 0.2%. P and Separated still come from all derived samples;
+// the rule reads DeltaPct only.
+func compareIr(base, head *Run, name string) Cmp {
+	bs, be := irEstimates(base, name)
+	hs, he := irEstimates(head, name)
+	if len(bs) == 0 || len(hs) == 0 {
+		return Cmp{}
+	}
+	return finish(Cmp{OK: true, Base: be, Head: he, NBase: len(bs), NHead: len(hs), SpreadPct: math.NaN()}, bs, hs)
+}
+
 // compareLayouts compares two arms whose samples come from several code
 // layouts each (test binaries linked with -ldflags=-randlayout=<seed>).
 //
@@ -218,9 +285,36 @@ type Row struct {
 
 // IrRow is the instruction-count result of one perfdriver case.
 type IrRow struct {
-	Name    string
-	Cmp     Cmp
+	Name string
+	Cmp  Cmp
+	// Bench is the gated-suite benchmark that times the same workload
+	// (irBenchmark), or "" when the suite has none.
+	Bench   string
+	Time    Cmp // that benchmark's primary time comparison, when Bench != ""
 	Regress bool
+	// Excused: instructions/op rose past IrPct, but the matching benchmark
+	// is significantly faster, so the rise is reported and not a regression.
+	Excused bool
+}
+
+// irBenchmark names the gated-suite benchmark that times the workload of a
+// cmd/perfdriver case: e2e/<query> is gosqlx.Parse + ReleaseAST of one
+// portable query (BenchmarkParseE2E/<query>) and rw/<dialect>/<bucket> is
+// ParseWithDialect over the bucket's first statements (BenchmarkParseRW,
+// same cap); see workloads in cmd/perfdriver. Other cases have no timed
+// counterpart and return "".
+func irBenchmark(irName string) string {
+	c, ok := strings.CutPrefix(irName, "BenchmarkPerfdriver/")
+	if !ok {
+		return ""
+	}
+	if q, ok := strings.CutPrefix(c, "e2e/"); ok && q != "" {
+		return "BenchmarkParseE2E/" + q
+	}
+	if q, ok := strings.CutPrefix(c, "rw/"); ok && q != "" {
+		return "BenchmarkParseRW/" + q
+	}
+	return ""
 }
 
 // Result is the full gate outcome.
@@ -251,6 +345,7 @@ type Result struct {
 	GeomeanNote    string
 	TimeRegressed  int
 	HardRegressed  int
+	IrExcused      int // instruction rises excused by a significantly faster benchmark
 	MissingInHead  []string
 	NewInHead      []string
 	HasAA, HasSec  bool
@@ -264,6 +359,16 @@ type Result struct {
 // control is noisy, because GC-free allocation counts and instruction counts
 // do not depend on machine noise. Timing regressions count only when the A/A
 // control is quiet.
+//
+// Instructions/op is a proxy for time, not the goal: table lookups or
+// branchless code can retire more instructions and still run faster by
+// taking fewer branch mispredictions. So a rise past IrPct is excused when
+// the benchmark timing the same
+// workload (irBenchmark) is significantly faster: its time p-value survives
+// the suite-wide false-discovery control (TimeSig, the test the time rule
+// uses, here in the other direction). The measured time then contradicts
+// the proxy. Without a matching benchmark, or when it is neutral or slower,
+// the rise stays a hard regression.
 func Evaluate(in Inputs, cfg Config) Result {
 	res := Result{
 		Geomean:    math.NaN(),
@@ -411,14 +516,35 @@ func Evaluate(in Inputs, cfg Config) Result {
 
 	var moreIr int
 	if res.HasIr {
+		timedRows := make(map[string]Row, len(res.Rows))
+		for _, r := range res.Rows {
+			timedRows[r.Name] = r
+		}
 		for _, name := range in.IrBase.Names {
-			c := compare(in.IrBase.Get(name, unitIr), in.IrHead.Get(name, unitIr))
+			c := compareIr(in.IrBase, in.IrHead, name)
 			if !c.OK {
 				continue
 			}
-			row := IrRow{Name: name, Cmp: c, Regress: exceeds(c.DeltaPct, cfg.IrPct)}
-			if row.Regress {
+			row := IrRow{Name: name, Cmp: c, Bench: irBenchmark(name)}
+			if b, ok := timedRows[row.Bench]; ok {
+				row.Time = b.Time
+			} else {
+				row.Bench = ""
+			}
+			if exceeds(c.DeltaPct, cfg.IrPct) {
+				// A noisy A/A' means the timings are not trusted (the time
+				// rule stands down), so they cannot vouch for an
+				// instruction rise either: the rise stays a regression,
+				// as allocs/op and B/op do under noise.
+				b, ok := timedRows[row.Bench]
+				row.Excused = ok && !aaNoisy && b.TimeSig && b.Time.OK && b.Time.DeltaPct < 0
+				row.Regress = !row.Excused
+			}
+			switch {
+			case row.Regress:
 				moreIr++
+			case row.Excused:
+				res.IrExcused++
 			}
 			res.IrRows = append(res.IrRows, row)
 		}
@@ -439,6 +565,9 @@ func Evaluate(in Inputs, cfg Config) Result {
 	}
 	if moreIr > 0 {
 		res.Reasons = append(res.Reasons, fmt.Sprintf("instructions/op rose more than %.3g%% in %d case(s)", cfg.IrPct, moreIr))
+	}
+	if res.IrExcused > 0 {
+		res.Reasons = append(res.Reasons, fmt.Sprintf("instructions/op rose more than %.3g%% in %d case(s) whose matching benchmark is significantly faster: reported, not a regression", cfg.IrPct, res.IrExcused))
 	}
 	if aaNoisy {
 		what := "two runs of the same binary"
@@ -504,6 +633,38 @@ func timeSignificance(rows []Row, cfg Config, pick func(*Row) (*Cmp, *bool)) (m,
 		*sig = rejected
 	}
 	return m, minUnits
+}
+
+// WriteRegressed writes one "name<TAB>suite-line<TAB>regex" line per
+// regressed benchmark: rows the time, allocs/op or B/op rule failed, and the
+// matching benchmark of every instruction-count regression that has one. The
+// perf-gate workflow CPU-profiles these on the head binaries after a failed
+// gate (scripts/perf/profile-regressed.sh). Rows without a suite-line label
+// cannot be mapped to a binary and are left out.
+func WriteRegressed(w io.Writer, res Result) error {
+	var b strings.Builder
+	seen := make(map[string]bool)
+	add := func(r Row) {
+		if !r.hasLine || seen[r.Name] {
+			return
+		}
+		seen[r.Name] = true
+		fmt.Fprintf(&b, "%s\t%d\t%s\n", r.Name, r.line, exactBenchRegex(r.Name))
+	}
+	byName := make(map[string]Row, len(res.Rows))
+	for _, r := range res.Rows {
+		byName[r.Name] = r
+		if r.Regress {
+			add(r)
+		}
+	}
+	for _, ir := range res.IrRows {
+		if r, ok := byName[ir.Bench]; ok && ir.Regress {
+			add(r)
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // LowPowerRow is a benchmark the time rule cannot reliably guard on its own.
@@ -850,7 +1011,7 @@ func Markdown(res Result, cfg Config, meta Meta) string {
 		fmt.Fprintf(&b, "Rules: each arm runs %d randomized code layouts (`-ldflags=-randlayout`); time regresses at >= +%.3g%% when significant at a false discovery rate of %.3g "+
 			"over the suite (Benjamini-Hochberg on exact Mann-Whitney U p-values of the per-layout medians, so a regression must hold across layouts, not within one binary), "+
 			"or a suite geomean >= +%.3g%% (per-layout suite geomeans, same test); "+
-			"allocs/op must not increase; B/op must not rise more than %.3g%%; instructions/op must not rise more than %.3g%%. "+
+			"allocs/op must not increase; B/op must not rise more than %.3g%%; instructions/op ((minimum long-run count - minimum short-run count) / extra operations, per arm) must not rise more than %.3g%% unless the benchmark timing the same workload is significantly faster. "+
 			"The A/A' control runs the base revision under a disjoint set of layout seeds; when more than %.3g%% of benchmarks move over %.3g%% in it, "+
 			"the run is noisy: re-run once, then inconclusive (neutral). Benchmarks under %.0f%% estimated power for a lone +%.3g%% slowdown at alpha/m get extra layouts (adaptive, budget-limited); plans size to %.0f%% estimated power, and time is judged over all of each benchmark's layouts.\n\n",
 			res.Layouts, cfg.TimePct, cfg.Alpha, cfg.GeomeanPct, cfg.BytesPct, cfg.IrPct, cfg.AANoisyFraction, cfg.AADeltaPct, cfg.LowPowerTarget*100, cfg.LowPowerShiftPct, powerSizingTarget(cfg)*100)
@@ -861,7 +1022,7 @@ func Markdown(res Result, cfg Config, meta Meta) string {
 	} else {
 		fmt.Fprintf(&b, "Rules: time regresses at >= +%.3g%% when significant at a false discovery rate of %.3g over the suite (Benjamini-Hochberg on Mann-Whitney U p-values), "+
 			"or a suite geomean >= +%.3g%% (per-round geomeans, Mann-Whitney U); "+
-			"allocs/op must not increase; B/op must not rise more than %.3g%%; instructions/op must not rise more than %.3g%%. "+
+			"allocs/op must not increase; B/op must not rise more than %.3g%%; instructions/op ((minimum long-run count - minimum short-run count) / extra operations, per arm) must not rise more than %.3g%% unless the benchmark timing the same workload is significantly faster. "+
 			"An A/A control with more than %.3g%% of benchmarks moving over %.3g%% is noisy: re-run once, then inconclusive (neutral). "+
 			"Code layouts were not randomized, so a change that only moves code can look like a regression.\n\n",
 			cfg.TimePct, cfg.Alpha, cfg.GeomeanPct, cfg.BytesPct, cfg.IrPct, cfg.AANoisyFraction, cfg.AADeltaPct)
@@ -946,13 +1107,21 @@ func Markdown(res Result, cfg Config, meta Meta) string {
 
 	b.WriteString("### Instructions per operation (cmd/perfdriver)\n\n")
 	if res.HasIr && len(res.IrRows) > 0 {
-		b.WriteString("| case | instructions/op | status |\n|---|---:|---|\n")
+		b.WriteString("| case | instructions/op | matching benchmark | time | p | status |\n|---|---:|---|---:|---:|---|\n")
 		for _, r := range res.IrRows {
 			st := "ok"
-			if r.Regress {
+			switch {
+			case r.Regress:
 				st = "**+instructions**"
+			case r.Excused:
+				st = "+instructions (faster)"
 			}
-			fmt.Fprintf(&b, "| `%s` | %s | %s |\n", strings.TrimPrefix(r.Name, "BenchmarkPerfdriver/"), pct(r.Cmp.DeltaPct), st)
+			bench, t, p := "", "", ""
+			if r.Bench != "" {
+				bench = "`" + strings.TrimPrefix(r.Bench, "Benchmark") + "`"
+				t, p = pct(r.Time.DeltaPct), pval(r.Time)
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s | %s |\n", strings.TrimPrefix(r.Name, "BenchmarkPerfdriver/"), pct(r.Cmp.DeltaPct), bench, t, p, st)
 		}
 		b.WriteString("\n")
 	} else {

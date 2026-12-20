@@ -44,8 +44,8 @@ name: Perf Gate
 # a maintainer applies the perf-regression-accepted label AND the PR
 # description carries a line "Perf-regression-accepted: <reason>"; the label
 # without a reason fails the job. Label and description are read live from the
-# API, so re-running the job picks up an edit; adding or removing that label
-# re-runs the workflow by itself.
+# API: after adding the label or editing the reason, re-run the job (label
+# events do not trigger the workflow; see the pull_request types).
 #
 # Required-check friendliness: pull_request has no paths filter, so the check
 # always reports. The cheap "changes" job diffs the PR against its base and
@@ -60,9 +60,10 @@ name: Perf Gate
 
 on:
   pull_request:
-    # labeled/unlabeled re-run the gate when perf-regression-accepted changes;
-    # other labels skip it (see the gate job's name and if).
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # No labeled/unlabeled: a label event for any other label would have to
+    # skip the gate, and a skipped job can't carry the required check's name
+    # (below). After adding perf-regression-accepted, re-run the job.
+    types: [opened, synchronize, reopened]
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
@@ -105,9 +106,7 @@ permissions:
   contents: read
 
 concurrency:
-  # A label event for another label gets a group of its own (the run id), so
-  # it cannot cancel the gate running for the same PR.
-  group: perf-gate-${{ github.event.pull_request.number || github.ref }}-${{ inputs.mode || 'gate' }}-${{ inputs.gomemlimit }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'perf-regression-accepted' && format('-label-{0}', github.run_id) || '' }}
+  group: perf-gate-${{ github.event.pull_request.number || github.ref }}-${{ inputs.mode || 'gate' }}-${{ inputs.gomemlimit }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -171,13 +170,12 @@ jobs:
           echo "Perf-gated paths changed: $gated"
 
   gate:
-    # A matrix dispatch is a report, not a gate verdict: name it so. A label
-    # event for another label skips the gate under another name: a skipped
-    # "A/B perf gate" would count as passing and replace a real verdict.
-    name: >-
-      ${{ inputs.mode == 'matrix' && 'Matrix A/B (report only)' ||
-      ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'perf-regression-accepted') && 'A/B perf gate (not run: unrelated label change)' ||
-      'A/B perf gate' }}
+    # A literal name, never an expression: GitHub does not evaluate the name
+    # of a skipped job, so an expression name reports the skipped check under
+    # the raw expression and the required "A/B perf gate" never arrives (every
+    # PR without a gated change was blocked). A matrix dispatch reuses the
+    # name; its report heading says it is a report only.
+    name: A/B perf gate
     needs: changes
     # Skipped (a passing required check) only when the changes job succeeded
     # and found no gated path. If it failed (checkout, diff) the gate runs:
@@ -185,8 +183,7 @@ jobs:
     if: >-
       always() && !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.gated != 'false') &&
-      (github.event_name != 'workflow_dispatch' || inputs.mode != 'profile') &&
-      !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'perf-regression-accepted')
+      (github.event_name != 'workflow_dispatch' || inputs.mode != 'profile')
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -91,7 +91,7 @@ func TestPerfGateWorkflowIsEnforcingAndRequirable(t *testing.T) {
 	if len(trig.Paths) > 0 {
 		t.Error("pull_request must not have a paths filter: a required check would never report on other PRs (use the changes job)")
 	}
-	if got := strings.Join(trig.Types, ","); got != "opened,synchronize,reopened,labeled,unlabeled" {
+	if got := strings.Join(trig.Types, ","); got != "opened,synchronize,reopened" {
 		t.Errorf("pull_request types = %s", got)
 	}
 
@@ -111,17 +111,14 @@ func TestPerfGateWorkflowIsEnforcingAndRequirable(t *testing.T) {
 	if changes.Outputs["gated"] == "" {
 		t.Error("changes job has no gated output")
 	}
-	// The required check's name, and a different one whenever the job is
-	// skipped for an unrelated label (a skipped "A/B perf gate" would pass).
-	if !strings.HasSuffix(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(gate.Name), "}}")), "'A/B perf gate'") {
-		t.Errorf("gate job name must default to 'A/B perf gate': %q", gate.Name)
+	// The required check's name must be a literal: GitHub does not evaluate
+	// the name expression of a skipped job, so the skipped check reports under
+	// the raw expression and the required "A/B perf gate" never arrives.
+	if gate.Name != "A/B perf gate" {
+		t.Errorf("gate job name = %q, want the literal 'A/B perf gate'", gate.Name)
 	}
-	unrelated := "((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'perf-regression-accepted')"
-	if !strings.Contains(gate.Name, unrelated+" && 'A/B perf gate (not run: unrelated label change)'") || !strings.Contains(gate.If, "!"+unrelated) {
-		t.Errorf("gate job must skip unrelated label events under another name:\nname %q\nif %q", gate.Name, gate.If)
-	}
-	if !strings.Contains(src, "github.event.label.name != 'perf-regression-accepted' && format('-label-{0}', github.run_id)") {
-		t.Error("unrelated label events must get their own concurrency group, or they cancel a running gate")
+	if strings.Contains(src, "github.event.label") {
+		t.Error("label events must not reach the workflow: a skipped run cannot report the required check's name")
 	}
 	if c := wf.Jobs["comment"]; !strings.Contains(c.If, "needs.gate.result != 'skipped'") {
 		t.Errorf("comment job must not run when the gate was skipped: %q", c.If)

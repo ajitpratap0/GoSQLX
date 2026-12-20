@@ -217,11 +217,11 @@ jobs:
         with:
           go-version: ${{ env.PERF_GO_VERSION }}
           check-latest: false
-          # No Go cache: perf-dispatch.yml can check out an arbitrary
-          # revision (inputs.head), and a cache saved from it would land in
-          # the default branch's scope and be restored by later trusted runs
-          # (CodeQL actions/cache-poisoning). The cost is a module
-          # download and a cold build, small next to the timed runs.
+          # No Go cache: the gate builds pull request code, and nothing a
+          # measurement run builds should be saved into a cache that later
+          # trusted runs restore (CodeQL actions/cache-poisoning). The cost
+          # is a module download and a cold build, small next to the timed
+          # runs.
           cache: false
 
       - name: Install instruction counters (best effort)

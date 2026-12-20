@@ -478,10 +478,15 @@ func TestPerfDispatchMirrorsTheGate(t *testing.T) {
 	if n := dwf.On["workflow_dispatch"]; n.Decode(&inputs) != nil || len(inputs.Inputs) == 0 {
 		t.Error("perf-dispatch.yml lost its inputs")
 	}
-	for _, k := range []string{"mode", "base", "head", "rounds", "layouts", "power_budget", "benchtime", "gomemlimit"} {
+	for _, k := range []string{"mode", "base", "rounds", "layouts", "power_budget", "benchtime", "gomemlimit"} {
 		if _, ok := inputs.Inputs[k]; !ok {
 			t.Errorf("perf-dispatch.yml: no %s input", k)
 		}
+	}
+	// Head is the dispatched ref. An input-named checkout in the default
+	// branch context is CodeQL's actions/cache-poisoning pattern.
+	if _, ok := inputs.Inputs["head"]; ok || strings.Contains(dsrc, "inputs.head") {
+		t.Error("perf-dispatch.yml must not check out an input-named head revision; dispatch on the ref to measure instead")
 	}
 	if !strings.Contains(dsrc, "options: [gate, matrix, profile]") {
 		t.Error("perf-dispatch.yml must offer the gate, matrix and profile modes")

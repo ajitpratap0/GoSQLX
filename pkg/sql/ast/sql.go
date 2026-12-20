@@ -981,6 +981,13 @@ func (f *FunctionCall) SQL() string {
 }
 
 func (f *FunctionCall) writeSQL(buf *bytes.Buffer) {
+	f.writeSQLWithLink(buf, nil)
+}
+
+// writeSQLWithLink is writeSQL for a table function that carries an Oracle
+// database link (FROM pkg.f@remote_db(1)): the "@link" of t, when it has one,
+// is written between the name and the argument list.
+func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 	if f == nil {
 		return
 	}
@@ -988,6 +995,9 @@ func (f *FunctionCall) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString(f.Name)
 	} else {
 		writeFunctionNameQ(buf, f.Name, f.NameQuote)
+	}
+	if t != nil {
+		writeTableRefNameSuffix(buf, t)
 	}
 	if f.Extras != nil && f.Extras.TypeArgs != "" {
 		buf.WriteString(f.Extras.TypeArgs)
@@ -2481,7 +2491,7 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	} else if rows := RowsFromSQL(t, nil); rows != "" {
 		buf.WriteString(rows)
 	} else if t.TableFunc != nil {
-		t.TableFunc.writeSQL(buf)
+		t.TableFunc.writeSQLWithLink(buf, t)
 		if t.WithOrdinality {
 			buf.WriteString(" WITH ORDINALITY")
 		}

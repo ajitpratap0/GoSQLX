@@ -1,6 +1,0 @@
-# Classes (words, ignoring case) whose source spellings RestoreSourceCase
-# pairs with different output occurrences than the renderer wrote them at:
-# the renderer reorders, adds or drops occurrences of the class. A gate that
-# skips RestoreSourceCase must taint these constructs. Word and kinds,
-# tab-separated, sorted. Checked by TestFormat_SourceCaseOracle (T2). Rewrite
-# with: go test ./pkg/formatter -run TestFormat_SourceCaseOracle -update-source-case

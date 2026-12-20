@@ -3,7 +3,7 @@
 
 // Package recase rewrites the letter case of the words of SQL text, for the
 // source-case oracle, fuzz test and benchmarks of the format entry points
-// (see internal/spellgate). Only words are changed: string literals, quoted
+// (pkg/formatter and pkg/gosqlx). Only words are changed: string literals, quoted
 // names, comments and dollar-quoted bodies are left as written, so a
 // rewritten statement means what the original did wherever the dialect
 // folds the case of unquoted words.

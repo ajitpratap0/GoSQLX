@@ -9,8 +9,7 @@ import (
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
-	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
-	"github.com/ajitpratap0/GoSQLX/internal/spellgate/recase"
+	"github.com/ajitpratap0/GoSQLX/internal/recase"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 )
 
@@ -38,14 +37,14 @@ func corpusDialect(path string) uint8 {
 	return 0
 }
 
-// FuzzFormatSourceCase checks the source-case gate of the format entry
-// points (internal/spellgate) on SQL whose words are re-cased by a mask
-// (word n upper-case when bit n%64 is set, lower-case otherwise): in every
-// format mode, the output in Normal mode equals the output with
-// ForceRestore. A certified call skips RestoreSourceCase, so this fails
-// when the post-pass would have changed a certified output (T1 of
-// TestFormat_SourceCaseOracle). The seeds are the testdata/**/*.sql
-// statements in their dialect, lower- and upper-cased.
+// FuzzFormatSourceCase formats SQL whose words are re-cased by a mask (word
+// n upper-case when bit n%64 is set, lower-case otherwise) in every format
+// mode and checks, for each output: that formatting did not panic; that every
+// case-significant word has the spelling of the source occurrence it pairs
+// with (sourceSpellingMismatch, as TestFormat_SourceCaseOracle checks the
+// corpus); and that the output formats again, in the same mode and dialect,
+// to itself. The seeds are the testdata/**/*.sql statements in their
+// dialect, lower- and upper-cased.
 //
 //	go test -run '^$' -fuzz FuzzFormatSourceCase ./pkg/formatter
 func FuzzFormatSourceCase(f *testing.F) {
@@ -81,26 +80,22 @@ func FuzzFormatSourceCase(f *testing.F) {
 		}
 		d := sourceCaseDialects[int(dialect)%len(sourceCaseDialects)]
 		sql = recase.Numbered(sql, string(d), recase.MaskFold(mask))
+		src, srcOK := sourceTokensIn(sql, d)
 		for _, mode := range modes {
-			want, wantErr := formatIn(spellgate.ForceRestore, mode, sql, d)
-			got, err := formatIn(spellgate.Normal, mode, sql, d)
-			if errString(err) != errString(wantErr) || got != want {
-				t.Fatalf("%s [%s]: Normal and ForceRestore differ\ninput:\n%s\nnormal (err %v):\n%s\nforce-restore (err %v):\n%s",
-					mode.name, d, sql, err, got, wantErr, want)
+			out, err := mode.format(sql, d)
+			if err != nil {
+				continue
+			}
+			if srcOK {
+				if m, found, _ := sourceSpellingMismatch(out, src, d); found {
+					t.Fatalf("%s [%s]: source spelling not restored: %s\ninput:\n%s\noutput:\n%s", mode.name, d, m, sql, out)
+				}
+			}
+			again, err := mode.format(out, d)
+			if err != nil || again != out {
+				t.Fatalf("%s [%s]: formatting the output again gives another result\ninput:\n%s\noutput:\n%s\nagain (err %v):\n%s",
+					mode.name, d, sql, out, err, again)
 			}
 		}
 	})
-}
-
-// formatIn formats sql with mode while spellgate is in gate.
-func formatIn(gate spellgate.Mode, mode sourceCaseMode, sql, dialect string) (string, error) {
-	defer spellgate.Set(gate)()
-	return mode.format(sql, dialect)
-}
-
-func errString(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }

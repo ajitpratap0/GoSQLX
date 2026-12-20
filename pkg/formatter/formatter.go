@@ -96,7 +96,6 @@ import (
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/execmask"
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
-	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -221,12 +220,7 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// No parse certifies yet that the renderer wrote every source spelling
-	// itself, so the source spellings are always put back (see spellgate).
-	const certified = false
-	return spellgate.Finish(out, certified, func(out string) string {
-		return RestoreSourceCase(out, tokens, f.opts.Dialect)
-	}), nil
+	return RestoreSourceCase(out, tokens, f.opts.Dialect), nil
 }
 
 // formatMasked formats a MySQL/MariaDB script whose statements parse only

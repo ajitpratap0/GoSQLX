@@ -18,8 +18,7 @@ import (
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/benchcorpus"
-	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
-	"github.com/ajitpratap0/GoSQLX/internal/spellgate/recase"
+	"github.com/ajitpratap0/GoSQLX/internal/recase"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/highlight"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -77,22 +76,6 @@ func BenchmarkFormatWithDialectRW(b *testing.B) {
 // comments) in lower case: every word the renderer writes in a canonical
 // case then differs from the source, so RestoreSourceCase rewrites it.
 func BenchmarkFormatWithDialectRWLower(b *testing.B) {
-	benchmarkFormatRW(b, rwLower)
-}
-
-// BenchmarkFormatWithDialectRWSkipRestore and
-// BenchmarkFormatWithDialectRWLowerSkipRestore are the RW benchmarks with
-// the source-case post-pass switched off (spellgate.SkipRestore, a
-// test-only mode whose output can differ from FormatWithDialect's): the
-// ceiling of what skipping RestoreSourceCase saves. Compare them with
-// BenchmarkFormatWithDialectRW and BenchmarkFormatWithDialectRWLower.
-func BenchmarkFormatWithDialectRWSkipRestore(b *testing.B) {
-	defer spellgate.Set(spellgate.SkipRestore)()
-	benchmarkFormatRW(b, nil)
-}
-
-func BenchmarkFormatWithDialectRWLowerSkipRestore(b *testing.B) {
-	defer spellgate.Set(spellgate.SkipRestore)()
 	benchmarkFormatRW(b, rwLower)
 }
 

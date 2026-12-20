@@ -62,7 +62,8 @@ func TestIsEngineReservedFindsEveryListedWord(t *testing.T) {
 		if set == nil || len(set.words) == 0 {
 			t.Fatalf("%s: empty reserved word set", d)
 		}
-		for w := range set.words {
+		for k := range set.words {
+			w := strings.TrimRight(string(k[:]), "\x00")
 			if !IsEngineReserved(w, d) || !IsEngineReserved(strings.ToLower(w), d) {
 				t.Errorf("IsEngineReserved(%q, %s) = false for a listed word", w, d)
 			}

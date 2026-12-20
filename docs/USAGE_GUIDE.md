@@ -1588,7 +1588,7 @@ echo "Validating SQL files..."
 gosqlx validate sql/*.sql || exit 1
 
 echo "Running linter..."
-gosqlx lint sql/*.sql || exit 1
+gosqlx lint --fail-on-warn sql/*.sql || exit 1
 
 echo "Security scan..."
 gosqlx lint --security sql/*.sql || exit 1

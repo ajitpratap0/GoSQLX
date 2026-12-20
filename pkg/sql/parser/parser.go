@@ -17,7 +17,6 @@ package parser
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
@@ -127,6 +126,7 @@ func (p *Parser) resetDialectState() {
 	p.capabilitiesSet = true
 	p.rawStringLiterals = false // Unknown.StringEscape() is StringEscapeStrict.
 	p.bigQueryStrings = false
+	p.oracleNames = false
 	p.refreshPipesMode()
 }
 
@@ -313,6 +313,7 @@ func WithDialect(newDialect string) ParserOption {
 		p.capabilitiesSet = true
 		p.rawStringLiterals = p.dialectTyped.StringEscape() == dialect.StringEscapeNone
 		p.bigQueryStrings = p.dialectTyped == dialect.BigQuery
+		p.oracleNames = p.dialectTyped == dialect.Oracle
 		p.refreshPipesMode()
 	}
 }
@@ -458,7 +459,11 @@ type Parser struct {
 	// bigQueryStrings is set for the BigQuery dialect, whose string literals
 	// are written back with \' for a quote.
 	bigQueryStrings bool
-	strict          bool // Strict mode rejects empty statements
+	// oracleNames is set for the Oracle dialect, whose bare names may carry
+	// a '#' that NameQuote records (see nameQuoteRelevant). It mirrors
+	// dialectTyped == dialect.Oracle as a single bool for the name paths.
+	oracleNames bool
+	strict      bool // Strict mode rejects empty statements
 	// freeFormType is set by parseColumnType when a SQLite type used free-form
 	// type words (a INTEGER name TEXT).
 	freeFormType     bool
@@ -1317,8 +1322,16 @@ func (p *Parser) matchType(expected models.TokenType) bool {
 
 // isAnyType checks if the current token's Type matches any of the given types.
 // More efficient than multiple isType calls when checking many alternatives.
+// The explicit loop keeps it cheap enough to inline into large callers
+// (slices.Contains is not); fixed sets on hot paths use a tokenTypeSet.
 func (p *Parser) isAnyType(types ...models.TokenType) bool {
-	return slices.Contains(types, p.currentToken.Token.Type)
+	t := p.currentToken.Token.Type
+	for _, typ := range types {
+		if typ == t {
+			return true
+		}
+	}
+	return false
 }
 
 // isIdentifier checks if the current token is an identifier.
@@ -1714,36 +1727,49 @@ func (p *Parser) parseAlterTableStmt() (ast.Statement, error) {
 	return p.parseAlterStatement()
 }
 
-// isJoinKeyword checks if current token is a JOIN-related keyword
+// joinKeywordTypes holds the token types that start a JOIN in every dialect.
+var joinKeywordTypes = newTokenTypeSet(
+	models.TokenTypeJoin, models.TokenTypeInner, models.TokenTypeLeft,
+	models.TokenTypeRight, models.TokenTypeFull, models.TokenTypeCross,
+	models.TokenTypeNatural,
+)
+
+// isJoinKeyword checks if current token is a JOIN-related keyword. It runs
+// after every FROM item; without a dialect only the standard JOIN keywords
+// apply, so that case is one set lookup.
 func (p *Parser) isJoinKeyword() bool {
-	// ClickHouse: LEFT ARRAY JOIN is not a regular JOIN — exclude it so
-	// the ARRAY JOIN parser handles it separately.
-	if p.dialect == string(keywords.DialectClickHouse) &&
-		p.isType(models.TokenTypeLeft) &&
-		p.peekToken().Token.Type == models.TokenTypeArray {
-		return false
+	if p.dialectTyped == dialect.Unknown {
+		return joinKeywordTypes.has(p.currentToken.Token.Type)
 	}
-	if p.isAnyType(
-		models.TokenTypeJoin, models.TokenTypeInner, models.TokenTypeLeft,
-		models.TokenTypeRight, models.TokenTypeFull, models.TokenTypeCross,
-		models.TokenTypeNatural,
-	) {
-		return true
+	return p.isDialectJoinKeyword()
+}
+
+// isDialectJoinKeyword is isJoinKeyword for a parser with a dialect.
+func (p *Parser) isDialectJoinKeyword() bool {
+	t := p.currentToken.Token.Type
+	if joinKeywordTypes.has(t) {
+		// ClickHouse: LEFT ARRAY JOIN is not a regular JOIN — exclude it so
+		// the ARRAY JOIN parser handles it separately.
+		return t != models.TokenTypeLeft || p.dialectTyped != dialect.ClickHouse ||
+			p.peekToken().Token.Type != models.TokenTypeArray
 	}
-	// SQL Server: OUTER APPLY starts with OUTER
-	if p.dialect == string(keywords.DialectSQLServer) && p.isType(models.TokenTypeOuter) {
-		return true
+	switch p.dialectTyped {
+	case dialect.SQLServer:
+		// SQL Server: OUTER APPLY starts with OUTER
+		return t == models.TokenTypeOuter
+	case dialect.ClickHouse:
+		// ClickHouse: ANY / ALL as join strictness prefix (ANY LEFT JOIN,
+		// ALL INNER JOIN), and GLOBAL JOIN — GLOBAL is TokenTypeKeyword,
+		// not a dedicated join token.
+		if t == models.TokenTypeAny || t == models.TokenTypeAll || p.isTokenMatch("GLOBAL") {
+			return true
+		}
+		return p.isExtJoinStart()
+	case dialect.Snowflake, dialect.MySQL, dialect.MariaDB, dialect.Oracle:
+		// ASOF, STRAIGHT_JOIN, Oracle OUTER APPLY (see isExtJoinStart).
+		return p.isExtJoinStart()
 	}
-	// ClickHouse: GLOBAL JOIN — GLOBAL is TokenTypeKeyword, not a dedicated join token
-	if p.dialect == string(keywords.DialectClickHouse) && p.isTokenMatch("GLOBAL") {
-		return true
-	}
-	// ClickHouse: ANY / ALL as join strictness prefix (ANY LEFT JOIN, ALL INNER JOIN)
-	if p.dialect == string(keywords.DialectClickHouse) &&
-		(p.isType(models.TokenTypeAny) || p.isType(models.TokenTypeAll)) {
-		return true
-	}
-	return p.isExtJoinStart()
+	return false
 }
 
 // parseWithStatement parses a WITH statement (Common Table Expression).

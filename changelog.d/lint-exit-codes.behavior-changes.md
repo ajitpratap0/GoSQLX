@@ -1,2 +1,0 @@
-- `gosqlx lint` exits with the same code for the same SQL whether it is a file, an inline argument or stdin (#1051). Error-severity violations (such as L002 mixed indentation) and syntax errors exit 1; warnings exit 1 only with `--fail-on-warn`; info violations (L005, L006, L008, L010) never fail the run.
-  - Files used to exit 1 on any violation, including warnings and info, while inline SQL and stdin already followed the rule above. A file with only warnings or info now exits 0. CI jobs that should fail on warnings need `--fail-on-warn`.

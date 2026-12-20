@@ -1,0 +1,74 @@
+name: Perf Gate label
+
+# Keeps the perf gate's verdict current when the perf-regression-accepted
+# label changes. perf-gate.yml is not triggered by label events (a label
+# event for any other label would have to skip its required "A/B perf gate"
+# job, and a skipped job passes), but the gate reads the label live, so an
+# accepted regression stays green after the label is removed unless the gate
+# runs again. This workflow re-runs the latest perf-gate.yml run for the PR
+# head when that label is added or removed; the re-run reads label and reason
+# afresh, so removing the label turns the accepted regression back into a
+# failure and adding it (with a reason) accepts it.
+#
+# Other labels skip the job below, under its own name: it is never named
+# "A/B perf gate", so a skipped run here cannot stand in for the required
+# check (scripts/perf/gate/workflow_test.go).
+#
+# Fork PRs get a read-only GITHUB_TOKEN, which cannot re-run workflows; the
+# job then says so and a maintainer re-runs the gate by hand.
+
+on:
+  pull_request:
+    types: [labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  # One re-run per PR at a time; a newer label event waits for the older.
+  group: perf-gate-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Re-run the perf gate (perf-regression-accepted)
+    if: github.event.label.name == 'perf-regression-accepted'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write # re-run (and cancel) the perf-gate.yml run
+    steps:
+      - name: Re-run the latest perf gate run for the PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ACTION: ${{ github.event.action }}
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          if [ "$FORK" = true ]; then
+            echo "::notice::perf-regression-accepted was $ACTION on a fork PR, whose GITHUB_TOKEN is read-only and cannot re-run workflows. A maintainer must re-run the 'A/B perf gate' job of the latest Perf Gate run for $HEAD_SHA by hand."
+            exit 0
+          fi
+          run=$(gh run list --workflow perf-gate.yml --event pull_request --commit "$HEAD_SHA" \
+            --limit 1 --json databaseId,status --jq '.[0] | select(.) | "\(.databaseId) \(.status)"')
+          if [ -z "$run" ]; then
+            echo "::notice::No Perf Gate run for $HEAD_SHA yet; the run that starts for it reads the label itself."
+            exit 0
+          fi
+          id=${run%% *} status=${run#* }
+          url="$SERVER_URL/$GH_REPO/actions/runs/$id"
+          if [ "$status" != completed ]; then
+            # It may already have read the label: cancel it and start over.
+            echo "Perf Gate run $id is $status; cancelling it to re-run with the current label."
+            gh run cancel "$id" || true
+            for _ in $(seq 60); do
+              [ "$(gh run view "$id" --json status --jq .status)" = completed ] && break
+              sleep 5
+            done
+          fi
+          if ! gh run rerun "$id"; then
+            echo "::error::Could not re-run Perf Gate run $id ($url). Re-run its 'A/B perf gate' job by hand so the verdict reflects the perf-regression-accepted label."
+            exit 1
+          fi
+          echo "::notice::perf-regression-accepted was $ACTION; re-running Perf Gate run $id ($url)."

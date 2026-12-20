@@ -21,6 +21,9 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/execmask"
+	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
+	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
+	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -32,7 +35,7 @@ import (
 )
 
 // Version is the current GoSQLX library version.
-const Version = "1.18.2"
+const Version = "1.19.0"
 
 // Parse tokenizes and parses SQL in one call, returning an Abstract Syntax Tree (AST).
 //
@@ -113,8 +116,8 @@ func Parse(sql string) (*ast.AST, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 
-	// Step 2: Tokenize SQL into the tokenizer's scratch buffer: the parser
-	// copies the tokens while preprocessing and they are not used after.
+	// Step 2: Tokenize SQL into the tokenizer's scratch buffer, which is lent
+	// to the parser below: it normalises the tokens in place.
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
 		return nil, newWrap(ErrTokenize, err)
@@ -124,7 +127,7 @@ func Parse(sql string) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseFromModelTokens(tokens)
+	astNode, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
 			return ast.NewAST(), nil
@@ -217,7 +220,7 @@ func ParseWithContext(ctx context.Context, sql string) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseContextFromModelTokens(ctx, tokens)
+	astNode, err := scratchparse.ParseContext(ctx, p, tokens)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, newWrap(ErrTimeout, ctxErr)
@@ -321,7 +324,7 @@ func ParseBytes(sql []byte) (*ast.AST, error) {
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 
-	astNode, err := p.ParseFromModelTokens(tokens)
+	astNode, err := scratchparse.Parse(p, tokens)
 	if err != nil {
 		if !emptyinput.HasStatementTokens(tokens, tkz.Comments) {
 			return ast.NewAST(), nil
@@ -447,7 +450,7 @@ func ParseMultiple(queries []string) ([]*ast.AST, error) {
 		}
 
 		// Parse directly from model tokens
-		astNode, err := p.ParseFromModelTokens(tokens)
+		astNode, err := scratchparse.Parse(p, tokens)
 		if err != nil {
 			releaseASTs(results)
 			return nil, fmt.Errorf("query %d: %w: %w", i, ErrSyntax, err)
@@ -492,7 +495,7 @@ func ValidateMultiple(queries []string) error {
 
 		// Parse directly from model tokens. The AST is only needed for
 		// validation, so it is returned to the pool immediately.
-		tree, err := p.ParseFromModelTokens(tokens)
+		tree, err := scratchparse.Parse(p, tokens)
 		if err != nil {
 			return fmt.Errorf("query %d: %w: %w", i, ErrSyntax, err)
 		}
@@ -707,17 +710,19 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	}
 	comments := tkz.Comments
 
-	p := parser.GetParser()
-	defer parser.PutParser(p)
-	if dialect != "" {
-		p.ApplyOptions(parser.WithDialect(string(dialect)))
-	}
 	var parsedAST *ast.AST
 	if dialect == keywords.DialectOracle {
 		// Only the source-aware parser can distinguish an execute line from
-		// a slash whose line also contains a SQL comment.
-		parsedAST, err = parser.ParseWithDialect(sql, dialect)
+		// a slash whose line also contains a SQL comment. Executable comments
+		// are MySQL/MariaDB only, so tokens are what ParseWithDialect would
+		// produce: parse them with the source rather than tokenize again.
+		parsedAST, err = parsehook.ParseTokensWithSource(tokens, sql, dialect)
 	} else {
+		p := parser.GetParser()
+		defer parser.PutParser(p)
+		if dialect != "" {
+			p.ApplyOptions(parser.WithDialect(string(dialect)))
+		}
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
 	if err != nil {
@@ -751,6 +756,13 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		SourceDialect: string(dialect),
 	}
 
+	// No parse certifies yet that the renderer wrote every source spelling
+	// itself, so the source spellings are always put back (see spellgate).
+	const certified = false
+	restore := func(out string) string {
+		return formatter.RestoreSourceCase(out, tokens, string(dialect))
+	}
+
 	if len(comments) == 0 {
 		// The source lets readable output keep the line layout of bodies
 		// the parser keeps as written (procedures, PL/SQL blocks).
@@ -758,7 +770,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		if err != nil {
 			return "", fmt.Errorf("cannot format SQL: %w", err)
 		}
-		return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
+		return spellgate.Finish(out, certified, restore), nil
 	}
 
 	// Comments go back around the statements they belonged to. A comment that
@@ -790,7 +802,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	if err != nil {
 		return "", fmt.Errorf("cannot format SQL: %w", err)
 	}
-	return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
+	return spellgate.Finish(out, certified, restore), nil
 }
 
 // ParseWithRecovery tokenizes and parses SQL with error recovery, returning
@@ -875,11 +887,13 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 // repeated normalized IN-list elements and VALUES rows. Type modifiers,
 // string aliases and predicate constants such as IS TRUE are preserved.
 // Keyword name parts adjacent to a dot retain their case, including ASC.
-// Existing parameter placeholders ($1, ?, :name) are preserved.
+// Existing parameter placeholders ($1, ?, :name) are preserved unless
+// WithFingerprintFolding is passed.
 //
 // Pass WithDialect to tokenize with a dialect's quoting and escape rules
 // (MySQL backticks and double-quoted strings, SQL Server brackets, Snowflake
-// backslash escapes). Other options are ignored.
+// backslash escapes), and WithFingerprintFolding to fold bind parameters and
+// signed numbers. Other options are ignored.
 //
 // Normalize reports tokenization errors and empty input, but does not validate
 // SQL syntax. Call Validate first when syntax validation is required. For the
@@ -891,23 +905,28 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 //	norm, err := gosqlx.Normalize("SELECT * FROM users WHERE id = 42")
 //	// norm == "SELECT * FROM users WHERE id = ?"
 func Normalize(sql string, opts ...Option) (string, error) {
-	d := fingerprintDialect(opts)
-	if d == "" {
+	fo := fingerprintOptions(opts)
+	if fo == (fingerprint.Options{}) {
 		return fingerprint.Normalize(sql)
 	}
-	return fingerprint.NormalizeWithOptions(sql, fingerprint.Options{Dialect: d})
+	return fingerprint.NormalizeWithOptions(sql, fo)
 }
 
-// fingerprintDialect extracts the dialect that WithDialect selected. Other
-// options do not affect normalization.
-func fingerprintDialect(opts []Option) keywords.SQLDialect {
+// fingerprintOptions extracts the dialect that WithDialect selected and the
+// mode that WithFingerprintFolding selected. Other options do not affect
+// normalization.
+func fingerprintOptions(opts []Option) fingerprint.Options {
 	var o parseOptions
 	for _, apply := range opts {
 		if apply != nil {
 			apply(&o)
 		}
 	}
-	return keywords.SQLDialect(o.dialect)
+	fo := fingerprint.Options{Dialect: keywords.SQLDialect(o.dialect)}
+	if o.fold {
+		fo.Mode = fingerprint.ModeFolded
+	}
+	return fo
 }
 
 // Fingerprint returns "v2:" followed by the 64-character lowercase SHA-256 hex
@@ -927,13 +946,15 @@ func fingerprintDialect(opts []Option) keywords.SQLDialect {
 //	fp2, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 999")
 //	// fp1 == fp2
 //
-// Pass WithDialect to select the dialect, as for Normalize.
+// Pass WithDialect to select the dialect, as for Normalize. With
+// WithFingerprintFolding the result is a "v3:" fingerprint of the folded
+// normal form (fingerprint.ModeFolded).
 func Fingerprint(sql string, opts ...Option) (string, error) {
-	d := fingerprintDialect(opts)
-	if d == "" {
+	fo := fingerprintOptions(opts)
+	if fo == (fingerprint.Options{}) {
 		return fingerprint.Fingerprint(sql)
 	}
-	return fingerprint.FingerprintWithOptions(sql, fingerprint.Options{Dialect: d})
+	return fingerprint.FingerprintWithOptions(sql, fo)
 }
 
 // Transpile converts SQL from one dialect to another.

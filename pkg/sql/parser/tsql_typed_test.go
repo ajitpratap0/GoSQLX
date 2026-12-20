@@ -186,6 +186,31 @@ func TestTSQLTypedS2MalformedContainer(t *testing.T) {
 	}
 }
 
+// A block nested in another and left open at the end of input, whose END is
+// read past the last token, falls back to the verbatim form instead of
+// indexing past the tokens (found by FuzzFormatSourceCase).
+func TestTSQLTypedS2NestedBlockOpenAtEOF(t *testing.T) {
+	for _, sql := range []string{"BEGIN 0 BEGIN !BEGIN", "begin 0 begin !begin"} {
+		t.Run(sql, func(t *testing.T) {
+			tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			defer ast.ReleaseAST(tree)
+			if len(tree.Statements) != 1 {
+				t.Fatalf("got %d statements, want 1", len(tree.Statements))
+			}
+			u, ok := tree.Statements[0].(*ast.UtilityStatement)
+			if !ok {
+				t.Fatalf("got %T, want the verbatim *ast.UtilityStatement", tree.Statements[0])
+			}
+			if u.Kind != "BEGIN" || u.Text != sql {
+				t.Errorf("verbatim form: kind %q text %q, want BEGIN and the input as written", u.Kind, u.Text)
+			}
+		})
+	}
+}
+
 // Blocks nested past the parser's depth limit, which parsed before blocks
 // were typed, still parse: the blocks within the limit are typed and the
 // innermost one that reaches the limit is kept verbatim.

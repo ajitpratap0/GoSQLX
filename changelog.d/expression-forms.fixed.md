@@ -1,1 +1,0 @@
-- Fix SQL Server `type::Member(args)` static calls being formatted as casts, which changed their meaning: `SELECT geography::Point(1, 2, 4326)` now formats as itself instead of `CAST(geography AS Point(1,2,4326))`. SQL Server has no `::` cast, so `x::varchar(10)` and `x::int` are written back as they are too.

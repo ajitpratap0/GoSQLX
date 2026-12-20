@@ -44,6 +44,16 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 	if p.currentToken.Token.Type == models.TokenTypeIdentifier {
 		return p.parseIdentifierPrimary()
 	}
+	// So is a quoted string literal (an operand of =, LIKE, ->, ||, a VALUES
+	// row). Of the probes below only the introducer one (q'..', n'..', r'..'
+	// ...) can match a quoted string token: the others want another token
+	// type or an unquoted word (MySQL's BINARY reads any token with that
+	// text and no quote, which a dollar-quoted string has). The literal case
+	// further down takes the rest.
+	if t := p.currentToken.Token.Type; (t == models.TokenTypeSingleQuotedString || t == models.TokenTypeString) &&
+		p.currentToken.Token.Quote != 0 && !p.mayStartPrefixedString() {
+		return p.parseStringLiteralExpr(), nil
+	}
 	// Handle unary minus/plus (-6, -3.14, +x)
 	if p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus) {
 		unaryPos := p.currentLocation()

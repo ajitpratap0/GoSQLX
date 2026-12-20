@@ -179,8 +179,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		}
 	}
 
-	// PostgreSQL: OVERRIDING {SYSTEM | USER} VALUE
-	if p.isTokenMatch("OVERRIDING") {
+	// PostgreSQL: OVERRIDING {SYSTEM | USER} VALUE. Only the ASCII letters
+	// fold to those of OVERRIDING, so the length test skips the EqualFold
+	// call for every other word.
+	if v := p.currentToken.Token.Value; len(v) == len("OVERRIDING") && p.isTokenMatch("OVERRIDING") {
 		p.advance() // Consume OVERRIDING
 		switch {
 		case p.isTokenMatch("SYSTEM"):

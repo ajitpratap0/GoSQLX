@@ -27,6 +27,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -390,10 +391,16 @@ func (p *Parser) supportsSelectInto() bool {
 }
 
 // isClickHouseIntoOutfile reports whether the current tokens are the
-// ClickHouse INTO OUTFILE clause.
+// ClickHouse INTO OUTFILE clause. The dialect and INTO tests stay inline,
+// so other dialects make no call.
 func (p *Parser) isClickHouseIntoOutfile() bool {
-	return p.dialect == string(keywords.DialectClickHouse) && p.isType(models.TokenTypeInto) &&
-		equalsUpper(p.peekToken().Token.Value, "OUTFILE")
+	return p.dialectTyped == dialect.ClickHouse && p.currentToken.Token.Type == models.TokenTypeInto &&
+		p.isOutfileNext()
+}
+
+// isOutfileNext reports whether the token after the current one is OUTFILE.
+func (p *Parser) isOutfileNext() bool {
+	return equalsUpper(p.peekToken().Token.Value, "OUTFILE")
 }
 
 // parseSelectInto parses an INTO clause; the current token is INTO.
@@ -705,7 +712,12 @@ func hasSelectInto(s *ast.SelectStatement) bool {
 // PROCEDURE name(...) clause of a SELECT. MySQL 8 removed the clause
 // (PROCEDURE ANALYSE is a syntax error in MySQL 8.4).
 func (p *Parser) isProcedureClauseStart() bool {
-	return p.IsMariaDB() && p.isUnquotedWord("PROCEDURE") && p.peekTypeAt(2) == models.TokenTypeLParen
+	return p.dialectTyped == dialect.MariaDB && p.isProcedureClauseStartAt()
+}
+
+// isProcedureClauseStartAt is isProcedureClauseStart past its dialect test.
+func (p *Parser) isProcedureClauseStartAt() bool {
+	return p.isUnquotedWord("PROCEDURE") && p.peekTypeAt(2) == models.TokenTypeLParen
 }
 
 // parseSelectProcedure parses "PROCEDURE name(args)" into s; the current
@@ -901,7 +913,12 @@ func rowCountExpr(n *int, e ast.Expression) ast.Expression {
 // isLockInShareMode reports whether the current tokens are MySQL / MariaDB
 // LOCK IN SHARE MODE.
 func (p *Parser) isLockInShareMode() bool {
-	return p.isMySQLFamily() && p.isUnquotedWord("LOCK") && p.peekToken().Token.Type == models.TokenTypeIn
+	return p.isMySQLFamily() && p.isLockInShareModeAt()
+}
+
+// isLockInShareModeAt is isLockInShareMode past its dialect test.
+func (p *Parser) isLockInShareModeAt() bool {
+	return p.isUnquotedWord("LOCK") && p.peekToken().Token.Type == models.TokenTypeIn
 }
 
 // parseLockInShareMode parses "LOCK IN SHARE MODE [WAIT n | NOWAIT]".

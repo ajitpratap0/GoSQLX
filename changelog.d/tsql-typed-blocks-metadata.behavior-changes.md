@@ -1,4 +1,0 @@
-- Tools that read the AST now see the statements inside SQL Server `BEGIN...END` and TRY...CATCH blocks, which were opaque before (#861):
-  - Metadata extraction (`ExtractMetadata`, `ExtractTables`, `ExtractColumns`, `ExtractFunctions`, and so `gosqlx analyze`, the MCP analyze and extract tools, and the C binding) includes the tables, columns and functions used inside blocks, which were returned empty before. For example, `BEGIN SELECT a FROM t1 JOIN t2 ON t1.id = t2.id; UPDATE t3 SET x = 1; END` now returns tables `[t1 t2 t3]` and columns `[a id x]`.
-  - The linter checks the statements inside blocks as it does at top level, so blocks can now report findings they did not before: for example `BEGIN UPDATE t SET a = 1 END` reports L012 (UPDATE without WHERE), and L011, L013, L016 and L017 apply to DELETE, DROP and SELECT inside blocks.
-  - Security scanner findings are unchanged.

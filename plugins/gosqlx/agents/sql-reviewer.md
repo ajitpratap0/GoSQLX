@@ -13,9 +13,8 @@ Work on the files or diff you are given. If none were named, use `git diff --nam
 
 ## For each SQL statement
 
-1. `analyze_sql` for the combined report (validity, statement types, tables/columns, security, lint L001-L010).
-2. `validate_sql` with `dialect` when the target database is known (`generic`, `mysql`, `postgresql`, `sqlite`, `sqlserver`, `oracle`, `snowflake`, plus `mariadb` and `clickhouse` when the tool schema lists them; otherwise use `gosqlx validate --dialect` for those two). Infer it from drivers, connection strings, or migration tooling.
-3. Your own checks GoSQLX does not run over MCP: `DELETE`/`UPDATE` without `WHERE` (L011/L012), `DROP` without `IF EXISTS` (L013), `NOT IN` against a nullable subquery (L019), `LIMIT` without `ORDER BY` (L028), `SELECT *` (L016), implicit cross joins (L023), missing indexes implied by new predicates, and destructive or locking DDL in migrations.
+1. `analyze_sql` with `dialect` for the combined report (validity, statement types, tables/columns, security, lint L001-L010). Infer the dialect from drivers, connection strings, or migration tooling: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift` or `clickhouse`; names are case-insensitive and aliases such as `postgres`, `mssql`, `tsql` and `plsql` are accepted. Flag `validate.unchecked_statements` (procedural code accepted but not fully checked), and `lint.passed = false` or a lint `parse_error`.
+2. Your own checks GoSQLX does not run over MCP: `DELETE`/`UPDATE` without `WHERE` (L011/L012), `DROP` without `IF EXISTS` (L013), `NOT IN` against a nullable subquery (L019), `LIMIT` without `ORDER BY` (L028), `SELECT *` (L016), implicit cross joins (L023), missing indexes implied by new predicates, and destructive or locking DDL in migrations.
 
 ## For code that builds SQL
 
@@ -23,7 +22,7 @@ Trace user-controlled values into query text. Flag concatenation, interpolation 
 
 ## Without the MCP tools
 
-If the `gosqlx` MCP tools are unavailable, use the CLI through Bash, read-only commands only: `gosqlx validate [--dialect d] <file>`, `gosqlx lint <file>`, `gosqlx analyze --all <file>`, `gosqlx format <file>` (stdout). Never pass `-i`, `--in-place` or `--auto-fix`. If neither is available, review manually and say so.
+If the `gosqlx` MCP tools are unavailable, use the CLI through Bash, read-only commands only: `gosqlx validate [--dialect d] <file>`, `gosqlx lint [--dialect d] <file>`, `gosqlx analyze [--dialect d] --all <file>`, `gosqlx format <file>` (stdout). Never pass `-i`, `--in-place` or `--auto-fix`. If neither is available, review manually and say so.
 
 ## Output
 

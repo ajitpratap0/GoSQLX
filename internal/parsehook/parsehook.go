@@ -6,6 +6,7 @@
 package parsehook
 
 import (
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -17,3 +18,12 @@ import (
 // only when the name needs them, since the target decides the delimiters.
 // pkg/transpiler uses it. It is installed by pkg/sql/parser.
 var ParseForRetarget func(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
+
+// ParseTokensWithSource is parser.ParseWithDialect(sql, dialect) for a caller
+// that has already tokenized sql: tokens must be what a tokenizer set to
+// dialect returns for sql (executable comments kept or not makes no
+// difference outside MySQL and MariaDB), and they must stay valid until it
+// returns. It saves the second tokenization while keeping the source text the
+// Oracle execute-line check reads. pkg/gosqlx uses it for formatting. It is
+// installed by pkg/sql/parser.
+var ParseTokensWithSource func(tokens []models.TokenWithSpan, sql string, dialect keywords.SQLDialect) (*ast.AST, error)

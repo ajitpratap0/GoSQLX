@@ -64,7 +64,7 @@ func validateSQL(in sqlText) error {
 	p := GetParser()
 	defer PutParser(p)
 
-	astResult, parseErr := p.ParseFromModelTokens(tokens)
+	astResult, parseErr := p.parseLent(tokens)
 	if parseErr != nil {
 		return parseErr
 	}
@@ -100,8 +100,8 @@ func (in sqlText) source() string {
 
 // tokenize tokenizes the SQL into tkz's scratch buffer. The tokens are valid
 // only until tkz is reused or returned to the pool, so callers must hand
-// them straight to a parse method that preprocesses (copies) them and must
-// never return them.
+// them straight to a parse method (usually parseLent, which normalises them
+// in place) and must never return them.
 func (in sqlText) tokenize(tkz *tokenizer.Tokenizer) ([]models.TokenWithSpan, error) {
 	if in.isString {
 		return tokscratch.String(tkz, in.s)
@@ -117,7 +117,7 @@ func (in sqlText) tokenize(tkz *tokenizer.Tokenizer) ([]models.TokenWithSpan, er
 func wrapTokenizeError(in sqlText, err error, loc models.Location) error {
 	return goerrors.WrapError(
 		goerrors.ErrCodeInvalidSyntax,
-		fmt.Sprintf("tokenization error: %v", err),
+		"tokenization error: "+err.Error(),
 		loc,
 		in.source(),
 		err,
@@ -247,7 +247,7 @@ func validateTokenizeError(in sqlText, tkz *tokenizer.Tokenizer, tokErr error, c
 	p := GetParser()
 	defer PutParser(p)
 	configure(p)
-	astResult, parseErr := p.ParseFromModelTokens(tokens[:last+1])
+	astResult, parseErr := p.parseLent(tokens[:last+1])
 	if parseErr == nil {
 		ast.ReleaseAST(astResult)
 		return lexErr
@@ -300,7 +300,7 @@ func ParseBytes(input []byte) (*ast.AST, error) {
 	p := GetParser()
 	defer PutParser(p)
 
-	return p.ParseFromModelTokens(tokens)
+	return p.parseLent(tokens)
 }
 
 // ParseBytesWithTokens is like ParseBytes but also returns the preprocessed
@@ -380,7 +380,7 @@ func validateWithDialect(in sqlText, dialect keywords.SQLDialect) error {
 	defer PutParser(p)
 	p.ApplyOptions(WithDialect(string(dialect)))
 
-	astResult, parseErr := p.ParseFromModelTokens(tokens)
+	astResult, parseErr := p.parseLent(tokens)
 	if parseErr != nil {
 		return parseErr
 	}
@@ -413,6 +413,13 @@ func init() {
 	parsehook.ParseForRetarget = func(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
 		return parseWithDialectFor(sqlText{s: sql, isString: true}, dialect, true, true)
 	}
+	parsehook.ParseTokensWithSource = func(tokens []models.TokenWithSpan, sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
+		resolved, err := keywords.ResolveDialect(string(dialect))
+		if err != nil {
+			return ParseWithDialect(sql, dialect)
+		}
+		return parseTokensWithSource(tokens, sqlText{s: sql, isString: true}, resolved, false, false)
+	}
 }
 
 func parseWithDialect(in sqlText, dialect keywords.SQLDialect, keepExecComments bool) (*ast.AST, error) {
@@ -442,6 +449,15 @@ func parseWithDialectFor(in sqlText, dialect keywords.SQLDialect, keepExecCommen
 		return nil, validateTokenizeError(in, tkz, err, func(p *Parser) { p.ApplyOptions(WithDialect(string(dialect))) })
 	}
 
+	return parseTokensWithSource(tokens, in, dialect, retarget, true)
+}
+
+// parseTokensWithSource parses tokens, the tokenization of in by a tokenizer
+// set to dialect (already resolved), with the source text in available to the
+// Oracle execute-line check. tokens must stay valid until it returns. When
+// lent is true the caller lends tokens to the parser (see parseLent) and must
+// not read them afterwards.
+func parseTokensWithSource(tokens []models.TokenWithSpan, in sqlText, dialect keywords.SQLDialect, retarget, lent bool) (*ast.AST, error) {
 	if len(tokens) == 0 {
 		return nil, in.noStatementsError(tokens)
 	}
@@ -455,5 +471,8 @@ func parseWithDialectFor(in sqlText, dialect keywords.SQLDialect, keepExecCommen
 		p.names = namesRetarget
 	}
 
+	if lent {
+		return p.parseLentWithSource(tokens, in)
+	}
 	return p.parseWithSource(tokens, in)
 }

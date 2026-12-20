@@ -50,8 +50,11 @@ no separate CLI installation is needed. It picks the binary in this order:
 2. the bundled binary (`bin/gosqlx` inside the extension, checksum verified);
 3. `gosqlx` found on your `PATH`.
 
+On macOS the bundled binaries need macOS 13 (Ventura) or later, the minimum of
+the Go 1.27 toolchain they are built with.
+
 Install the CLI yourself only to use a different version or on a platform without a
-bundled binary:
+bundled binary. Building it needs Go 1.27 or later:
 
 ```bash
 # Install via Go
@@ -358,37 +361,4 @@ Apache License 2.0 - see [LICENSE](https://github.com/ajitpratap0/GoSQLX/blob/ma
 
 ## Release Notes
 
-### 1.12.0
-
-- Homepage updated to [gosqlx.dev](https://gosqlx.dev)
-
-### 1.10.4
-
-- SQL formatting now uses the full AST-based formatter (matches CLI output)
-
-### 1.10.3
-
-- LSP server accepts `--stdio` flag for vscode-languageclient compatibility
-- Empty `executablePath` no longer triggers validation warning
-
-### 1.10.2
-
-- Fixed: vscode-languageclient now bundled in VSIX (extension failed to activate)
-
-### 1.10.1
-
-- **Bundled binary** - GoSQLX binary included in the extension; no separate installation needed
-- **Platform-specific packages** - optimized downloads for linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64
-- **Smart binary resolution** - uses bundled binary, falls back to user setting or PATH
-- **Automated publishing** via GitHub Actions on every GoSQLX release tag
-
-### 0.1.0
-
-Initial release:
-- Real-time SQL validation via Language Server Protocol
-- SQL formatting with customizable options
-- Syntax highlighting with multi-dialect support
-- Intelligent autocomplete for SQL keywords and functions
-- Hover documentation
-- SQL analysis command
-- Multi-dialect support (PostgreSQL, MySQL, SQL Server, Oracle, SQLite)
+See [CHANGELOG.md](https://github.com/ajitpratap0/GoSQLX/blob/main/vscode-extension/CHANGELOG.md) for the notes of every release, and the [main CHANGELOG](https://github.com/ajitpratap0/GoSQLX/blob/main/CHANGELOG.md) for the language server changes each one bundles.

@@ -320,9 +320,12 @@ SELECT * FROM users WHERE age > 18
 ### E2005 - Incomplete Statement
 
 SQL statement started but not completed. Input that holds no statement at all (empty
-input, comments only, or a lone `;`) also reports E2005, positioned at the `;` or the end
-of the input. The CLI, MCP and binding validate surfaces treat that input as valid with 0
-statements.
+input, whitespace, comments only, or a lone `;`) reports E2005 only from the low-level
+`parser.Validate` / `parser.ValidateWithDialect` and `gosqlx.ParseMultiple` /
+`ValidateMultiple`, positioned at the `;` or the end of the input. Since v1.19.0
+`gosqlx.Validate`, `Parse`, `Format`, `Analyze` and `Transpile`, the CLI, MCP, WASM and
+the C and Python bindings treat that input as valid with 0 statements (`transpile` returns
+empty output).
 
 ```sql
 -- Wrong: Incomplete WHERE

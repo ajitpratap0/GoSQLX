@@ -18,13 +18,16 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
+	"os"
 	"os/exec"
 	"reflect"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -62,8 +65,41 @@ func startMariaDB(t *testing.T) *sql.DB {
 	}, wait.ForLog("port: 3306  mariadb.org binary distribution"))
 }
 
-// startMySQLImage starts a MySQL-protocol container from image and loads the
-// shared fixture into its testdb database.
+// sharedServer is one started container, shared by every test of the
+// package that asks for its image. The tests only read the fixture schema,
+// so one server serves them all; each test still opens its own *sql.DB, so
+// pool settings such as SetMaxOpenConns stay per test. A server per test
+// cost CI one MySQL start (~10s, far more on a loaded runner) per test.
+type sharedServer struct {
+	once      sync.Once
+	dsn       string
+	skip      string // non-empty: every test of the image skips with it
+	err       error  // non-nil: every test of the image fails with it
+	container testcontainers.Container
+}
+
+var (
+	serversMu sync.Mutex
+	servers   = map[string]*sharedServer{}
+)
+
+// TestMain terminates the shared containers once every test has run.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	serversMu.Lock()
+	for _, srv := range servers {
+		if srv.container != nil {
+			_ = srv.container.Terminate(context.Background())
+		}
+	}
+	serversMu.Unlock()
+	os.Exit(code)
+}
+
+// startMySQLImage returns a connection to a MySQL-protocol server from image
+// holding the shared fixture in its testdb database. The first caller per
+// image starts the container and loads the fixture; later callers reuse it,
+// and a start that skipped or failed skips or fails them the same way.
 func startMySQLImage(t *testing.T, image string, env map[string]string, waitFor wait.Strategy) *sql.DB {
 	t.Helper()
 	if testing.Short() {
@@ -72,8 +108,36 @@ func startMySQLImage(t *testing.T, image string, env map[string]string, waitFor 
 	if runtime.GOOS == "windows" {
 		t.Skip("Testcontainers not supported on Windows CI")
 	}
+	serversMu.Lock()
+	srv, ok := servers[image]
+	if !ok {
+		srv = &sharedServer{}
+		servers[image] = srv
+	}
+	serversMu.Unlock()
+	srv.once.Do(func() { srv.start(t, image, env, waitFor) })
+	if srv.skip != "" {
+		t.Skip(srv.skip)
+	}
+	if srv.err != nil {
+		t.Fatalf("%s: %v", image, srv.err)
+	}
+	db, err := sql.Open("mysql", srv.dsn)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// start starts the container and loads the fixture. It records a skip reason
+// or an error rather than ending the calling test, so every test sharing the
+// server reports the same outcome.
+func (srv *sharedServer) start(t *testing.T, image string, env map[string]string, waitFor wait.Strategy) {
+	t.Helper()
 	if !isDockerAvailable() {
-		t.Skip("Docker not available, skipping integration test")
+		srv.skip = "Docker not available, skipping integration test"
+		return
 	}
 	ctx := context.Background()
 	// Bound the container start by the test binary's deadline. A slow image
@@ -94,7 +158,7 @@ func startMySQLImage(t *testing.T, image string, env map[string]string, waitFor 
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				t.Skipf("testcontainers panicked: %v", r)
+				srv.skip = fmt.Sprintf("testcontainers panicked: %v", r)
 			}
 		}()
 		c, err = testcontainers.GenericContainer(startCtx, testcontainers.GenericContainerRequest{
@@ -102,22 +166,31 @@ func startMySQLImage(t *testing.T, image string, env map[string]string, waitFor 
 			Started:          true,
 		})
 	}()
+	if srv.skip != "" {
+		return
+	}
 	if err != nil {
 		if startCtx.Err() != nil {
-			t.Skipf("container start exceeded its time budget (%v): %v", startCtx.Err(), err)
+			srv.skip = fmt.Sprintf("container start exceeded its time budget (%v): %v", startCtx.Err(), err)
+		} else {
+			srv.skip = fmt.Sprintf("testcontainers unavailable: %v", err)
 		}
-		t.Skipf("testcontainers unavailable: %v", err)
+		return
 	}
-	t.Cleanup(func() { _ = c.Terminate(ctx) })
+	srv.container = c
 
 	host, _ := c.Host(ctx)
 	port, _ := c.MappedPort(ctx, "3306")
-	dsn := fmt.Sprintf("root:root@tcp(%s:%s)/testdb", host, port.Port())
-	db, err := sql.Open("mysql", dsn)
+	cfg := mysql.NewConfig()
+	cfg.User, cfg.Passwd, cfg.DBName = "root", "root", "testdb"
+	cfg.Net, cfg.Addr = "tcp", net.JoinHostPort(host, port.Port())
+	srv.dsn = cfg.FormatDSN()
+	db, err := sql.Open("mysql", srv.dsn)
 	if err != nil {
-		t.Fatalf("open db: %v", err)
+		srv.err = fmt.Errorf("open db: %w", err)
+		return
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	defer func() { _ = db.Close() }()
 
 	// Wait for MySQL to be fully ready to accept queries.
 	for range 30 {
@@ -127,56 +200,30 @@ func startMySQLImage(t *testing.T, image string, env map[string]string, waitFor 
 		time.Sleep(500 * time.Millisecond)
 	}
 	if err := db.PingContext(ctx); err != nil {
-		t.Fatalf("ping db after retries: %v", err)
+		srv.err = fmt.Errorf("ping db after retries: %w", err)
+		return
 	}
+	srv.err = createFixture(db)
+}
 
-	_, err = db.Exec(`
-		CREATE TABLE products (
-			id   INT AUTO_INCREMENT PRIMARY KEY,
-			sku  VARCHAR(100) NOT NULL UNIQUE,
-			price DECIMAL(10,2)
-		)
-	`)
-	if err != nil {
-		t.Fatalf("create products table: %v", err)
+// createFixture creates the tables the tests read. Every statement is a
+// fixed string literal: the fixture takes no input.
+func createFixture(db *sql.DB) error {
+	if _, err := db.Exec("CREATE TABLE products (id INT AUTO_INCREMENT PRIMARY KEY, sku VARCHAR(100) NOT NULL UNIQUE, price DECIMAL(10,2))"); err != nil {
+		return fmt.Errorf("create products table: %w", err)
 	}
-	_, err = db.Exec(`
-		CREATE TABLE line_items (
-			id         INT AUTO_INCREMENT PRIMARY KEY,
-			product_id INT NOT NULL,
-			qty        INT DEFAULT 1,
-			FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
-		)
-	`)
-	if err != nil {
-		t.Fatalf("create line_items table: %v", err)
+	if _, err := db.Exec("CREATE TABLE line_items (id INT AUTO_INCREMENT PRIMARY KEY, product_id INT NOT NULL, qty INT DEFAULT 1, FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT)"); err != nil {
+		return fmt.Errorf("create line_items table: %w", err)
 	}
 	// Composite FK: the referenced columns must lead an index in the same
 	// order (InnoDB), hence the extra UNIQUE KEY (code, region).
-	_, err = db.Exec(`
-		CREATE TABLE warehouses (
-			region VARCHAR(10) NOT NULL,
-			code   INT NOT NULL,
-			PRIMARY KEY (region, code),
-			UNIQUE KEY uq_wh_code_region (code, region)
-		)
-	`)
-	if err != nil {
-		t.Fatalf("create warehouses table: %v", err)
+	if _, err := db.Exec("CREATE TABLE warehouses (region VARCHAR(10) NOT NULL, code INT NOT NULL, PRIMARY KEY (region, code), UNIQUE KEY uq_wh_code_region (code, region))"); err != nil {
+		return fmt.Errorf("create warehouses table: %w", err)
 	}
-	_, err = db.Exec(`
-		CREATE TABLE bins (
-			id         INT AUTO_INCREMENT PRIMARY KEY,
-			wh_code    INT NOT NULL,
-			wh_region  VARCHAR(10) NOT NULL,
-			CONSTRAINT fk_bins_wh FOREIGN KEY (wh_code, wh_region)
-				REFERENCES warehouses (code, region) ON DELETE CASCADE ON UPDATE CASCADE
-		)
-	`)
-	if err != nil {
-		t.Fatalf("create bins table: %v", err)
+	if _, err := db.Exec("CREATE TABLE bins (id INT AUTO_INCREMENT PRIMARY KEY, wh_code INT NOT NULL, wh_region VARCHAR(10) NOT NULL, CONSTRAINT fk_bins_wh FOREIGN KEY (wh_code, wh_region) REFERENCES warehouses (code, region) ON DELETE CASCADE ON UPDATE CASCADE)"); err != nil {
+		return fmt.Errorf("create bins table: %w", err)
 	}
-	return db
+	return nil
 }
 
 func TestMySQLLoader_Load(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/ajitpratap0/GoSQLX/internal/namequote"
 	"github.com/ajitpratap0/GoSQLX/internal/tokhook"
@@ -47,12 +48,22 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("fingerprint: tokenization failed: %w", err)
 	}
+	// From ASCII input, the common case, a name can hold U+FFFD only
+	// through an escape (U&"\FFFD"), which is longer than what it decodes
+	// to, so delimited already reports the name and the pass is skipped.
+	if !asciiOnly(sql) {
+		markDecodedNames(toks)
+	}
+	folded := opts.Mode == ModeFolded
+	if folded {
+		toks = foldSigns(foldBinds(toks, opts.Dialect), opts.Dialect)
+	}
 	b, ok := normalBuffers.Get().(*normalBuffer)
 	if !ok || b == nil {
 		b = &normalBuffer{}
 	}
 	defer putNormalBuffer(b)
-	b.data = appendNormalV2(b.data[:0], toks, sql, opts)
+	b.data = appendNormal(b.data[:0], toks, sql, opts)
 	if len(b.data) == 0 {
 		return "", ErrEmpty
 	}
@@ -61,7 +72,11 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	}
 	digest := sha256.Sum256(b.data)
 	var encoded [67]byte
-	copy(encoded[:], VersionPrefix)
+	if folded {
+		copy(encoded[:], VersionFoldedPrefix)
+	} else {
+		copy(encoded[:], VersionPrefix)
+	}
 	hex.Encode(encoded[3:], digest[:])
 	return string(encoded[:]), nil
 }
@@ -87,6 +102,9 @@ func dialectToken(t models.TokenWithSpan, doubleQuotedStrings bool) models.Token
 // predicate requires Start.Line == End.Line (the legacy output renders the
 // multiline case as a\nb); v2 is deliberately stricter so the name keeps its
 // quotes and re-tokenizes as the same name.
+//
+// The width test finds a value that is shorter than its source text; a
+// value that grew while it was decoded is marked by markDecodedNames.
 func delimited(t models.TokenWithSpan) bool {
 	if t.Token.Type == models.TokenTypeDoubleQuotedString {
 		return true
@@ -96,6 +114,43 @@ func delimited(t models.TokenWithSpan) bool {
 	}
 	q := t.Token.Quote
 	return q == '"' || q == '[' || q == '`' || (q == 0 && (t.Start.Line != t.End.Line || (t.Start.Line != 0 && t.End.Column-t.Start.Column > len(t.Token.Value))))
+}
+
+// markDecodedNames gives a bare name (Quote 0) that the tokenizer decoded
+// from a quoted source the backtick quote, so that delimited reports it and
+// the normal form writes it quoted. Such a value can be as long as its
+// source text or longer, which the width test in delimited cannot see: each
+// invalid UTF-8 byte becomes U+FFFD, three bytes (SQL Server reads
+// @@N'\xb2\xe8' as one name). No bare name contains U+FFFD or an invalid
+// byte, since the tokenizer rejects both outside quotes. It runs once on the
+// tokenizer's scratch, which the caller owns, so delimited stays cheap.
+func markDecodedNames(ts []models.TokenWithSpan) {
+	for i := range ts {
+		t := &ts[i].Token
+		if t.Type == models.TokenTypeIdentifier && t.Quote == 0 && decoded(t.Value) {
+			t.Quote = '`'
+		}
+	}
+}
+
+// decoded reports whether name contains U+FFFD or an invalid UTF-8 byte.
+func decoded(name string) bool {
+	// Most names are ASCII: asciiOnly is cheap and inlined.
+	return !asciiOnly(name) && (strings.ContainsRune(name, utf8.RuneError) || !utf8.ValidString(name))
+}
+
+// asciiOnly reports whether s holds no byte above 0x7f. It ORs eight bytes
+// per step: normalizeTokens runs it over every input.
+func asciiOnly(s string) bool {
+	var m byte
+	for len(s) >= 8 {
+		m |= s[0] | s[1] | s[2] | s[3] | s[4] | s[5] | s[6] | s[7]
+		s = s[8:]
+	}
+	for i := 0; i < len(s); i++ {
+		m |= s[i]
+	}
+	return m < utf8.RuneSelf
 }
 func nameToken(t models.TokenWithSpan) bool {
 	return t.Token.Type == models.TokenTypeIdentifier || delimited(t)
@@ -128,8 +183,16 @@ func appendUpper(b []byte, s string) []byte {
 	}
 	return b
 }
-func castName(t models.TokenWithSpan) bool {
-	return (t.Token.Type == models.TokenTypeIdentifier || t.Token.Type.IsKeyword()) && !delimited(t) && (upperEqual(t.Token.Value, "CAST") || upperEqual(t.Token.Value, "TRY_CAST") || upperEqual(t.Token.Value, "SAFE_CAST") || upperEqual(t.Token.Value, "XMLATTRIBUTES") || upperEqual(t.Token.Value, "XMLFOREST"))
+
+// castName reports whether t names a function whose AS operand is a type
+// or a name. A delimited name counts when the normal form drops its quotes
+// (see MustStayQuoted), since it is read back as that function.
+func castName(t models.TokenWithSpan, d keywords.SQLDialect) bool {
+	v := t.Token.Value
+	// The spelling test is cheapest and fails for almost every name, so it
+	// runs first.
+	return (upperEqual(v, "CAST") || upperEqual(v, "TRY_CAST") || upperEqual(v, "SAFE_CAST") || upperEqual(v, "XMLATTRIBUTES") || upperEqual(v, "XMLFOREST")) &&
+		(nameToken(t) || t.Token.Type.IsKeyword()) && (!delimited(t) || !namequote.MustStayQuoted(v, d))
 }
 
 // unaryAfter excludes value-ending punctuation and QUESTION placeholders from
@@ -207,7 +270,10 @@ func redactModifierPrefix(b []byte, start int) []byte {
 	return b[:w]
 }
 
-func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Options) []byte {
+// appendNormal appends the version-2 normal form of ts to b. Every mode
+// shares it; ModeFolded prepares ts beforehand (foldBinds, foldSigns), so
+// this loop does no folding work.
+func appendNormal(b []byte, ts []models.TokenWithSpan, sql string, opts Options) []byte {
 	doubleQuotedStrings := opts.Dialect == keywords.DialectMySQL || opts.Dialect == keywords.DialectMariaDB || opts.Dialect == keywords.DialectBigQuery
 	// Keep shallow queries on the stack; allocate only for deeper nesting.
 	var local [32]frame
@@ -369,6 +435,9 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 					if typ == models.TokenTypePlaceholder || (prev.Token.Type == models.TokenTypeAs && !(f != nil && f.cast)) {
 						// Kept aliases and @ placeholders need source spelling:
 						// the tokenizer can decode a prefixed literal after '@'.
+						// A token without a span has no source text and keeps
+						// its value (an assigned user variable that ModeFolded
+						// respelled).
 						for line < t.Start.Line && lineStart < len(sql) {
 							if sql[lineStart] == '\n' {
 								line++
@@ -384,7 +453,7 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 							endStart++
 						}
 						end := endStart + t.End.Column - 1
-						if start >= 0 && end >= start && end <= len(sql) {
+						if t.Start.Line != 0 && start >= 0 && end >= start && end <= len(sql) {
 							value = sql[start:end]
 						}
 					} else {
@@ -535,7 +604,7 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 				if depth <= len(stack) {
 					m := (nameToken(prev) || prev.Token.Type.IsDataType()) && (ddl || before.Token.Type == models.TokenTypeDoubleColon || (before.Token.Type == models.TokenTypeAs && f != nil && f.cast))
 					in := prev.Token.Type == models.TokenTypeIn && next.Token.Type != models.TokenTypeSelect && next.Token.Type != models.TokenTypeWith && next.Token.Type != models.TokenTypeValues && next.Token.Type != models.TokenTypeTable
-					stack[depth-1] = frame{cast: castName(prev), modifier: m, in: in, row: isRow, start: len(b), element: len(b), previous: -1, rowPrevious: -1, comma: start}
+					stack[depth-1] = frame{cast: castName(prev, opts.Dialect), modifier: m, in: in, row: isRow, start: len(b), element: len(b), previous: -1, rowPrevious: -1, comma: start}
 				}
 			} else if typ == models.TokenTypeRParen && depth > 0 {
 				row := f != nil && f.row
@@ -594,6 +663,12 @@ func appendNormalV2(b []byte, ts []models.TokenWithSpan, sql string, opts Option
 				t = models.TokenWithSpan{Token: models.Token{Type: models.TokenTypePlaceholder}}
 			}
 			written = t
+			// SQL Server reads @@ joined to a word as one name (@@IS, like
+			// @@VERSION), so what follows is spaced as after a name, as it
+			// is when the normal form is read back.
+			if p == models.TokenTypeAtAt && noSpace && quote == 0 && opts.Dialect == keywords.DialectSQLServer && nameStart(value) {
+				written = models.TokenWithSpan{Token: models.Token{Type: models.TokenTypeIdentifier, Value: "@@" + value}}
+			}
 		}
 		before = prev
 		prev = t

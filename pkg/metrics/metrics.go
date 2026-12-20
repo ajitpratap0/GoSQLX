@@ -223,6 +223,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
 	"github.com/ajitpratap0/GoSQLX/internal/metricsgate"
 	sqlerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 )
@@ -360,43 +361,174 @@ func (c *errorCodeCounters) reset() {
 	}
 }
 
+// lineSize is the padding unit that keeps independently written counters off
+// each other's cache lines: 128 bytes covers the 128-byte lines of Apple
+// M-series cores and the adjacent-line prefetcher pairs on amd64.
+const lineSize = alignedpool.LineSize
+
+// opStripeBits sets the number of opStripes (1<<opStripeBits). Sixty-four
+// stripes give each P its own line up to 64 Ps, for 8 KiB of counters.
+const (
+	opStripeBits = 6
+	opStripes    = 1 << opStripeBits
+)
+
+// opStripe holds one stripe of the counters that every tokenize, parse and
+// tokenizer-pool operation updates. Each operation leases a stripe for the
+// duration of its updates (see leaseStripe), so concurrent goroutines update
+// different cache lines instead of all contending for one shared line. Readers
+// sum the stripes (and take the latest timestamp), so every total is exact.
+//
+// The struct is exactly lineSize bytes, and opCounters is heap allocated in a
+// size class that is a multiple of lineSize, so each stripe owns one line.
+type opStripe struct {
+	tokenizeOperations atomic.Int64 // tokenization operations
+	tokenizeDuration   atomic.Int64 // tokenization time in nanoseconds
+	totalQueryBytes    atomic.Int64 // bytes of SQL tokenized
+	lastTokenizeTime   atomic.Int64 // latest tokenization timestamp (Unix ns)
+	lastTokenizeMono   atomic.Int64 // its monotonic reading, which orders timestamps across stripes
+	parseOperations    atomic.Int64 // parse operations
+	parseDuration      atomic.Int64 // parse time in nanoseconds
+	statementsCreated  atomic.Int64 // statements parsed
+	lastParseTime      atomic.Int64 // latest parse timestamp (Unix ns)
+	lastParseMono      atomic.Int64 // its monotonic reading, which orders timestamps across stripes
+	poolGets           atomic.Int64 // tokenizer pool retrievals
+	poolPuts           atomic.Int64 // tokenizer pool returns
+	_                  [lineSize - 12*8]byte
+}
+
+// opTotals is the sum of all stripes. For the timestamps it is the wall-clock
+// value of the most recently recorded operation, ordered by the monotonic
+// clock, so a wall-clock step backwards (for example an NTP correction) does not
+// leave an earlier operation reported as the latest.
+type opTotals struct {
+	tokenizeOperations, tokenizeDuration, totalQueryBytes, lastTokenizeTime int64
+	parseOperations, parseDuration, statementsCreated, lastParseTime        int64
+	poolGets, poolPuts                                                      int64
+}
+
+// opCounters is the striped set of per-operation counters.
+type opCounters [opStripes]opStripe
+
+// clockEpoch anchors the monotonic readings that order operation timestamps.
+var clockEpoch = time.Now()
+
+// stripeLeases hands stripes of globalMetrics.ops to goroutines. A sync.Pool
+// keeps a per-P cache, so a goroutine running on a given P keeps getting the
+// stripe that P last used, whose line stays in that core's cache, while
+// goroutines on different Ps lease different stripes. New assigns stripes
+// round-robin. Which stripe an operation lands in never changes a total, so a
+// pool flush by the garbage collector, or two goroutines sharing a stripe once
+// there are more Ps than stripes, only affects contention.
+var (
+	stripeLeases sync.Pool
+	stripeNext   atomic.Uint64
+)
+
+func init() {
+	stripeLeases.New = func() any {
+		return &globalMetrics.ops[stripeNext.Add(1)%opStripes]
+	}
+}
+
+// leaseStripe returns a stripe for the caller's updates. Pair it with
+// releaseStripe once the updates are done.
+func leaseStripe() *opStripe {
+	s, _ := stripeLeases.Get().(*opStripe)
+	return s
+}
+
+// releaseStripe returns a leased stripe for reuse.
+func releaseStripe(s *opStripe) {
+	stripeLeases.Put(s)
+}
+
+// stamp returns the current wall-clock time in Unix nanoseconds and its
+// monotonic reading (always positive, so zero means "never recorded").
+func stamp() (wall, mono int64) {
+	now := time.Now()
+	return now.UnixNano(), int64(now.Sub(clockEpoch)) + 1
+}
+
+// load sums the stripes. Like the single counters it replaces, it reads each
+// value atomically but not the whole set as one snapshot.
+func (c *opCounters) load() opTotals {
+	var t opTotals
+	var tokenizeMono, parseMono int64
+	for i := range c {
+		s := &c[i]
+		t.tokenizeOperations += s.tokenizeOperations.Load()
+		t.tokenizeDuration += s.tokenizeDuration.Load()
+		t.totalQueryBytes += s.totalQueryBytes.Load()
+		if m := s.lastTokenizeMono.Load(); m > tokenizeMono {
+			tokenizeMono, t.lastTokenizeTime = m, s.lastTokenizeTime.Load()
+		}
+		t.parseOperations += s.parseOperations.Load()
+		t.parseDuration += s.parseDuration.Load()
+		t.statementsCreated += s.statementsCreated.Load()
+		if m := s.lastParseMono.Load(); m > parseMono {
+			parseMono, t.lastParseTime = m, s.lastParseTime.Load()
+		}
+		t.poolGets += s.poolGets.Load()
+		t.poolPuts += s.poolPuts.Load()
+	}
+	return t
+}
+
+// reset zeroes every stripe in place.
+func (c *opCounters) reset() {
+	for i := range c {
+		s := &c[i]
+		s.tokenizeOperations.Store(0)
+		s.tokenizeDuration.Store(0)
+		s.totalQueryBytes.Store(0)
+		s.lastTokenizeTime.Store(0)
+		s.lastTokenizeMono.Store(0)
+		s.parseOperations.Store(0)
+		s.parseDuration.Store(0)
+		s.statementsCreated.Store(0)
+		s.lastParseTime.Store(0)
+		s.lastParseMono.Store(0)
+		s.poolGets.Store(0)
+		s.poolPuts.Store(0)
+	}
+}
+
 // Metrics collects runtime performance data for GoSQLX operations.
 // It uses atomic operations for all counters to ensure thread-safe,
 // race-free metric collection in high-concurrency environments.
 //
+// The counters that every operation updates live in per-goroutine stripes
+// (ops). The others are grouped by how often they change and padded, so a
+// rare write never invalidates a line that the hot path reads.
+//
 // This is the internal metrics structure. Use the global functions
 // (Enable, Disable, RecordTokenization, etc.) to interact with metrics.
 type Metrics struct {
-	// Tokenization metrics
-	tokenizeOperations atomic.Int64 // Total tokenization operations
-	tokenizeErrors     atomic.Int64 // Total tokenization errors
-	tokenizeDuration   atomic.Int64 // Total tokenization time in nanoseconds
-	lastTokenizeTime   atomic.Int64 // Last tokenization timestamp
+	_ [lineSize]byte
 
-	// Parser metrics
-	parseOperations   atomic.Int64 // Total parse operations
-	parseErrors       atomic.Int64 // Total parse errors
-	parseDuration     atomic.Int64 // Total parse time in nanoseconds
-	lastParseTime     atomic.Int64 // Last parse timestamp
-	statementsCreated atomic.Int64 // Total statements parsed
+	// Read on every operation; set once at package initialization.
+	ops *opCounters
 
-	// AST pool metrics
+	// Query size extremes: read on every tokenization, written only when a
+	// new extreme appears.
+	minQuerySize atomic.Int64 // Minimum query size processed (-1 means not set yet)
+	maxQuerySize atomic.Int64 // Maximum query size processed
+	_            [lineSize - 8]byte
+
+	// Error and pool-miss counters, written only on failures and misses.
+	tokenizeErrors atomic.Int64 // Total tokenization errors
+	parseErrors    atomic.Int64 // Total parse errors
+	poolMisses     atomic.Int64 // Pool misses (had to create new)
+
+	// AST, statement and expression pool metrics, written only by callers of
+	// the corresponding Record*Pool* functions.
 	astPoolGets  atomic.Int64 // AST pool retrievals
 	astPoolPuts  atomic.Int64 // AST pool returns
 	stmtPoolGets atomic.Int64 // Statement pool retrievals
 	stmtPoolPuts atomic.Int64 // Statement pool returns
 	exprPoolGets atomic.Int64 // Expression pool retrievals
 	exprPoolPuts atomic.Int64 // Expression pool returns
-
-	// Memory metrics (tokenizer pool)
-	poolGets   atomic.Int64 // Total pool retrievals
-	poolPuts   atomic.Int64 // Total pool returns
-	poolMisses atomic.Int64 // Pool misses (had to create new)
-
-	// Query size metrics
-	minQuerySize    atomic.Int64 // Minimum query size processed (-1 means not set yet)
-	maxQuerySize    atomic.Int64 // Maximum query size processed
-	totalQueryBytes atomic.Int64 // Total bytes of SQL processed
 
 	// Error tracking — buckets are keyed by ErrorCode (bounded cardinality)
 	// to eliminate the memory-DoS vector present in prior map[string]int64
@@ -410,6 +542,8 @@ type Metrics struct {
 
 	// Configuration - use atomic for thread safety
 	startTime atomic.Value // time.Time stored atomically
+
+	_ [lineSize]byte
 }
 
 // Global metrics instance
@@ -418,6 +552,10 @@ var globalMetrics = &Metrics{
 }
 
 func init() {
+	// Allocated here rather than in the initializer above so it is a heap
+	// object: its 8 KiB size class places it on a line boundary, which a
+	// statically laid out variable does not guarantee.
+	globalMetrics.ops = new(opCounters)
 	globalMetrics.minQuerySize.Store(-1) // -1 means not set yet
 	globalMetrics.startTime.Store(time.Now())
 }
@@ -486,23 +624,26 @@ func RecordTokenization(duration time.Duration, querySize int, err error) {
 		return
 	}
 
-	// Record operation
-	globalMetrics.tokenizeOperations.Add(1)
-	globalMetrics.tokenizeDuration.Add(int64(duration))
-	globalMetrics.lastTokenizeTime.Store(time.Now().UnixNano())
+	// Record operation and query size in the caller's stripe
+	st := leaseStripe()
+	st.tokenizeOperations.Add(1)
+	st.tokenizeDuration.Add(int64(duration))
+	wall, mono := stamp()
+	st.lastTokenizeTime.Store(wall)
+	st.lastTokenizeMono.Store(mono)
+	st.totalQueryBytes.Add(int64(querySize))
+	releaseStripe(st)
 
-	// Record query size
-	globalMetrics.totalQueryBytes.Add(int64(querySize))
-
-	// Update min/max query sizes
-	currentMin := globalMetrics.minQuerySize.Load()
-	if currentMin == -1 || int64(querySize) < currentMin {
-		globalMetrics.minQuerySize.Store(int64(querySize))
+	// Update min/max query sizes. Each update is a compare-and-swap loop, so
+	// a new extreme recorded by a concurrent goroutine is never overwritten by
+	// a less extreme one. The CAS runs only when querySize is a new extreme,
+	// so the common case stays a single Load per bound.
+	size := int64(querySize)
+	for cur := globalMetrics.minQuerySize.Load(); (cur == -1 || size < cur) &&
+		!globalMetrics.minQuerySize.CompareAndSwap(cur, size); cur = globalMetrics.minQuerySize.Load() {
 	}
-
-	currentMax := globalMetrics.maxQuerySize.Load()
-	if int64(querySize) > currentMax {
-		globalMetrics.maxQuerySize.Store(int64(querySize))
+	for cur := globalMetrics.maxQuerySize.Load(); size > cur &&
+		!globalMetrics.maxQuerySize.CompareAndSwap(cur, size); cur = globalMetrics.maxQuerySize.Load() {
 	}
 
 	// Record errors — bucket by structured ErrorCode to bound memory.
@@ -530,12 +671,24 @@ func RecordTokenization(duration time.Duration, querySize int, err error) {
 //	    tokenizer.PutTokenizer(tkz)
 //	    metrics.RecordPoolPut()
 //	}()
+//
+// The enabled check inlines at every call site, so with metrics disabled a
+// tokenizer pool Get costs one load and no call; only the enabled path calls
+// recordPoolGet to lease a stripe.
 func RecordPoolGet(fromPool bool) {
 	if !metricsgate.Enabled() {
 		return
 	}
+	recordPoolGet(fromPool)
+}
 
-	globalMetrics.poolGets.Add(1)
+// recordPoolGet is RecordPoolGet's enabled path. The stripe lease puts it far
+// over the compiler's inlining budget, so it stays a separate call and
+// RecordPoolGet itself stays inlinable (TestPoolRecordersInline guards this).
+func recordPoolGet(fromPool bool) {
+	st := leaseStripe()
+	st.poolGets.Add(1)
+	releaseStripe(st)
 	if !fromPool {
 		globalMetrics.poolMisses.Add(1)
 	}
@@ -552,12 +705,22 @@ func RecordPoolGet(fromPool bool) {
 //	    tokenizer.PutTokenizer(tkz)
 //	    metrics.RecordPoolPut()
 //	}()
+//
+// Like RecordPoolGet, the enabled check inlines and the stripe lease is out
+// of line in recordPoolPut.
 func RecordPoolPut() {
 	if !metricsgate.Enabled() {
 		return
 	}
+	recordPoolPut()
+}
 
-	globalMetrics.poolPuts.Add(1)
+// recordPoolPut is RecordPoolPut's enabled path, out of line for the same
+// reason as recordPoolGet.
+func recordPoolPut() {
+	st := leaseStripe()
+	st.poolPuts.Add(1)
+	releaseStripe(st)
 }
 
 // RecordParse records a parse operation with duration, statement count, and error.
@@ -582,11 +745,15 @@ func RecordParse(duration time.Duration, statementCount int, err error) {
 		return
 	}
 
-	// Record operation
-	globalMetrics.parseOperations.Add(1)
-	globalMetrics.parseDuration.Add(int64(duration))
-	globalMetrics.lastParseTime.Store(time.Now().UnixNano())
-	globalMetrics.statementsCreated.Add(int64(statementCount))
+	// Record operation in the caller's stripe
+	st := leaseStripe()
+	st.parseOperations.Add(1)
+	st.parseDuration.Add(int64(duration))
+	wall, mono := stamp()
+	st.lastParseTime.Store(wall)
+	st.lastParseMono.Store(mono)
+	st.statementsCreated.Add(int64(statementCount))
+	releaseStripe(st)
 
 	// Record errors — bucket by structured ErrorCode to bound memory.
 	// See RecordTokenization for the DoS rationale.
@@ -755,22 +922,25 @@ func GetStats() Stats {
 		return Stats{}
 	}
 
+	// Striped per-operation counters
+	ops := globalMetrics.ops.load()
+
 	// Tokenization metrics
-	tokenizeOps := globalMetrics.tokenizeOperations.Load()
+	tokenizeOps := ops.tokenizeOperations
 	tokenizeErrs := globalMetrics.tokenizeErrors.Load()
-	tokenizeDur := globalMetrics.tokenizeDuration.Load()
-	lastTokenizeTime := globalMetrics.lastTokenizeTime.Load()
+	tokenizeDur := ops.tokenizeDuration
+	lastTokenizeTime := ops.lastTokenizeTime
 
 	// Parser metrics
-	parseOps := globalMetrics.parseOperations.Load()
+	parseOps := ops.parseOperations
 	parseErrs := globalMetrics.parseErrors.Load()
-	parseDur := globalMetrics.parseDuration.Load()
-	lastParseTime := globalMetrics.lastParseTime.Load()
-	stmtsCreated := globalMetrics.statementsCreated.Load()
+	parseDur := ops.parseDuration
+	lastParseTime := ops.lastParseTime
+	stmtsCreated := ops.statementsCreated
 
 	// Pool metrics
-	poolGets := globalMetrics.poolGets.Load()
-	poolPuts := globalMetrics.poolPuts.Load()
+	poolGets := ops.poolGets
+	poolPuts := ops.poolPuts
 	poolMisses := globalMetrics.poolMisses.Load()
 
 	// AST pool metrics
@@ -784,7 +954,7 @@ func GetStats() Stats {
 	// Query size metrics
 	minSize := globalMetrics.minQuerySize.Load()
 	maxSize := globalMetrics.maxQuerySize.Load()
-	totalBytes := globalMetrics.totalQueryBytes.Load()
+	totalBytes := ops.totalQueryBytes
 
 	// Load start time atomically
 	startTime := globalMetrics.startTime.Load().(time.Time)
@@ -900,22 +1070,13 @@ func GetStats() Stats {
 //	stats := metrics.GetStats()
 //	fmt.Printf("Operations: %d\n", stats.TokenizeOperations)
 func Reset() {
-	// Tokenization metrics
-	globalMetrics.tokenizeOperations.Store(0)
+	// Striped per-operation counters: tokenize and parse operations,
+	// durations, timestamps, statements, bytes and tokenizer pool gets/puts
+	globalMetrics.ops.reset()
+
+	// Error and pool-miss counters
 	globalMetrics.tokenizeErrors.Store(0)
-	globalMetrics.tokenizeDuration.Store(0)
-	globalMetrics.lastTokenizeTime.Store(0)
-
-	// Parser metrics
-	globalMetrics.parseOperations.Store(0)
 	globalMetrics.parseErrors.Store(0)
-	globalMetrics.parseDuration.Store(0)
-	globalMetrics.lastParseTime.Store(0)
-	globalMetrics.statementsCreated.Store(0)
-
-	// Tokenizer pool metrics
-	globalMetrics.poolGets.Store(0)
-	globalMetrics.poolPuts.Store(0)
 	globalMetrics.poolMisses.Store(0)
 
 	// AST pool metrics
@@ -929,7 +1090,6 @@ func Reset() {
 	// Query size metrics
 	globalMetrics.minQuerySize.Store(-1)
 	globalMetrics.maxQuerySize.Store(0)
-	globalMetrics.totalQueryBytes.Store(0)
 
 	// Error tracking — zero the bucketed counters in place. The bucket
 	// table itself is not reallocated; it was sized once at init.

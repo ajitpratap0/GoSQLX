@@ -1,0 +1,4 @@
+- Tokenizing is faster, with token output unchanged. Measured against `main` (interleaved, 10 runs each):
+  - Scripts larger than about 25 KB, as parsed by `gosqlx.Parse` and the other parse entry points, reuse a shared, zeroed token buffer instead of allocating one per call: 46-54% faster on the real-world script benchmarks, with memory per call down from about 1.4 MB to under 1 KB.
+  - Keywords are looked up eight bytes at a time, and the pre-scan and the identifier and whitespace loops do less work per byte: about 10% faster on single statements and on the small and medium real-world inputs, still with no allocations.
+  - Non-ASCII identifiers (accented, Cyrillic, CJK, ...) no longer allocate an upper-cased copy for the keyword check (only U+0131 and U+017F can upper-case to a keyword letter): 35-45% faster, and from 150 allocations to none on the mixed-script benchmark query.

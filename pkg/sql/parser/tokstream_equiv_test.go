@@ -42,6 +42,7 @@ import (
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/goldens"
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/internal/tokclass"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -705,11 +706,28 @@ func (c *countingCtx) Err() error {
 	return nil
 }
 
+// tokclassRaceStride is the input stride of TestTokclassMatchesLegacy under
+// the race detector.
+const tokclassRaceStride = 4
+
 // TestTokclassMatchesLegacy preserves exact equality with the frozen pass
 // except for D11 inner boundaries, independently anchored to the original
 // source bytes, on every harness input under every dialect.
 func TestTokclassMatchesLegacy(t *testing.T) {
 	inputs := equivInputs(t)
+	// Under -race compare every tokclassRaceStride-th (input, dialect) pair,
+	// rotating the dialect per input so every input and every dialect stays
+	// covered (see internal/racedetect); all of them without it.
+	if racedetect.Enabled {
+		nd := len(equivDialects())
+		sampled := inputs[:0:0]
+		for i, in := range inputs {
+			if racedetect.Keep(i/nd+i%nd, tokclassRaceStride) {
+				sampled = append(sampled, in)
+			}
+		}
+		inputs = sampled
+	}
 	st := runEquivalence(t, inputs, legacyProducer, shippedProducer)
 	t.Logf("streams=%d (errors %d) parser-ready tokens=%d", st.streams.Load(), st.errors.Load(), st.tokens.Load())
 	if st.streams.Load() != int64(len(inputs)) {

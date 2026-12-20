@@ -1,6 +1,6 @@
 ---
 name: sql-dialects
-description: Check whether SQL parses under a specific database dialect with GoSQLX (PostgreSQL, MySQL, SQL Server, Oracle, SQLite, Snowflake, generic; MariaDB and ClickHouse via the CLI) and explain dialect-specific syntax problems. Use when the user asks if SQL is valid for a particular database, is porting SQL between databases, or gets a syntax error that may be dialect-related.
+description: Check whether SQL parses under a specific database dialect with GoSQLX (generic, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse) and explain dialect-specific syntax problems. Use when the user asks if SQL is valid for a particular database, is porting SQL between databases, or gets a syntax error that may be dialect-related.
 argument-hint: "[dialect] [SQL string or .sql file]"
 allowed-tools: mcp__plugin_gosqlx_gosqlx__validate_sql Read Bash(gosqlx validate:*) Bash(gosqlx transpile:*)
 ---
@@ -11,20 +11,19 @@ Input: `$ARGUMENTS` - usually a dialect name and SQL (string or `.sql` path). If
 
 ## MCP tool
 
-Call `validate_sql` (`mcp__plugin_gosqlx_gosqlx__validate_sql`) with `sql` and `dialect`. Use only values listed in the tool's `dialect` enum. Every server version accepts:
+Call `validate_sql` (`mcp__plugin_gosqlx_gosqlx__validate_sql`) with `sql` and `dialect`. Every MCP tool except `security_scan` takes the same optional `dialect` argument. The 11 dialects are:
 
-`generic`, `mysql`, `postgresql`, `sqlite`, `sqlserver`, `oracle`, `snowflake`
+`generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`
 
-Map user wording onto them: Postgres/PG -> `postgresql`; MSSQL/T-SQL/Azure SQL -> `sqlserver`; PL/SQL -> `oracle`. The result is `{valid, error?, dialect?}`.
+Names are case-insensitive, and these aliases are accepted: `postgres`, `pg` -> `postgresql`; `mssql`, `tsql`, `sql-server`, `sql_server` -> `sqlserver`; `plsql`, `pl/sql` -> `oracle`; `sqlite3` -> `sqlite`; `ch` -> `clickhouse`; `bq` -> `bigquery`; `ansi`, `standard` -> `generic`. Azure SQL is `sqlserver`. An unknown dialect comes back as a tool error (`isError`), not as `valid: false`.
 
-## CLI-only dialects
+The result is `{valid, error?, dialect?, statement_count, unchecked_statements{count, statements[]}}`. `unchecked_statements` lists procedural code (procedure bodies, `IF`/`WHILE`, PL/SQL blocks, ...) that GoSQLX accepted as verbatim text without checking its syntax fully. When it is non-zero, say that those parts were not checked. Empty, comment-only and `;` input is valid with `statement_count` 0.
 
-Newer server builds also list `mariadb` and `clickhouse`. If the connected server's enum does not include them, use the local CLI:
+On the CLI, `gosqlx validate --list-dialects` prints every dialect name and alias:
 
 ```sh
 gosqlx validate --dialect mariadb query.sql
-gosqlx validate --dialect clickhouse query.sql
-gosqlx validate --list-dialects        # prints every name the CLI accepts
+gosqlx validate --list-dialects
 ```
 
 ## Steps
@@ -34,4 +33,4 @@ gosqlx validate --list-dialects        # prints every name the CLI accepts
 3. Suggest an equivalent for the target dialect. Separate GoSQLX's verdict from your own knowledge of the database.
 4. A pass means GoSQLX parses it; it does not prove the target database accepts every function or type. Say so when it matters.
 
-For conversion, the CLI has `gosqlx transpile --from <d> --to <d>`; it currently supports mysql -> postgres, postgres -> mysql and postgres -> sqlite.
+For conversion, the CLI has `gosqlx transpile --from <d> --to <d>`, which accepts all 11 dialects and the aliases above. Constructs it has no rewrite rule for fail closed with an error that names the construct, instead of being copied into SQL the target would reject; report that error rather than hand-translating silently.

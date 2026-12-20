@@ -56,7 +56,7 @@ The skills also trigger from plain requests, for example "is this query valid on
 ### Things to know
 
 - `lint_sql` and `gosqlx lint` apply the style rules **L001-L010**. Rules L011-L030 (safety, performance, naming) run only through the Go library (`gosqlx.Lint`). See [LINTING_RULES.md](https://github.com/ajitpratap0/GoSQLX/blob/main/docs/LINTING_RULES.md).
-- `validate_sql` accepts these dialects: `generic`, `mysql`, `postgresql`, `sqlite`, `sqlserver`, `oracle`, `snowflake`. Newer server builds also accept `mariadb` and `clickhouse`; if the connected server's tool schema does not list them, use the CLI: `gosqlx validate --dialect clickhouse file.sql`.
+- Every tool except `security_scan` takes an optional `dialect`: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift` or `clickhouse`. Names are case-insensitive and aliases such as `postgres`, `pg`, `mssql`, `tsql`, `plsql`, `sqlite3`, `ch` and `bq` are accepted. An unknown name is a tool error.
 - The public server is rate limited: a burst of 10 requests per second and 120 weighted requests per minute per IP. `analyze_sql` costs more than the other tools.
 
 ## The validation hook
@@ -74,7 +74,15 @@ Install the CLI to enable it:
 go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
 ```
 
-The CLI validates with its default dialect. Dialect-specific files can produce false positives.
+The CLI validates with the dialect from the project's `.gosqlx.yml`, or its default dialect when there is none, so dialect-specific files can produce false positives. Set the dialect (and optionally strict mode) in `.gosqlx.yml` in the directory Claude Code runs in:
+
+```yaml
+validate:
+  dialect: sqlserver
+  strict_mode: false
+```
+
+An invalid `.gosqlx.yml` (for example an unknown `validate.dialect`) is reported as a validation failure on every `.sql` edit until it is fixed; older CLI versions ignored the bad value.
 
 ## Privacy and data flow
 

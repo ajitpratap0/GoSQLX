@@ -32,6 +32,15 @@ import (
 // This version tracks feature releases and compatibility.
 // Format: MAJOR.MINOR.PATCH (Semantic Versioning 2.0.0)
 //
+// Version 1.19.0 includes:
+//   - Go 1.27 minimum; release binaries, MCP image, wheels and WASM playground built with Go 1.27.5
+//   - SQL Server BEGIN...END and BEGIN TRY...END CATCH parse to typed BlockStatement and TryCatchStatement
+//   - T-SQL procedural AST types, ast.StatementKind and AST.HasOpaqueTSQL
+//   - Playground AST JSON v1 as the default; MCP HTTP header-value limit (64)
+//   - Typed COPY INTO, CREATE TASK, CREATE TRIGGER, materialized view log and ALTER ... COMPILE nodes
+//   - One lint verdict on every surface; lint exits alike for files, inline SQL and stdin
+//   - Opt-in fingerprint folding of bind parameters and signed numbers (v3)
+//
 // Version 1.18.2 includes:
 //   - SQL Server cursor OPEN/FETCH/CLOSE/DEALLOCATE, BREAK/CONTINUE, GOTO and labels parse
 //   - MCP container image and pygosqlx wheels built with Go 1.26.12 security fixes

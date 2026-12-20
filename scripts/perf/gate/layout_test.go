@@ -160,6 +160,9 @@ func TestLayoutShiftIsNotARegression(t *testing.T) {
 // rate stays near the nominal level; pooling the samples of one binary per
 // arm flags most of them.
 func TestLayoutNoiseFalseAlarmRate(t *testing.T) {
+	// Seeded simulations with no shared mutable state: run them alongside
+	// the other slow trials.
+	t.Parallel()
 	s := quiet()
 	const trials, k, rounds = 200, 10, 20
 	var layoutFalse, pooledFalse int

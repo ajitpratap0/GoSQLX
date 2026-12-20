@@ -120,6 +120,9 @@ func TestAppend_LegacyChainDepth(t *testing.T) {
 	} {
 		for _, terms := range []int{1000, 3500, 5000, 20000} {
 			t.Run(fmt.Sprintf("%s/%d", chain.name, terms), func(t *testing.T) {
+				// Each chain parses and marshals its own tree; the deep
+				// legacy marshals dominate, so run them side by side.
+				t.Parallel()
 				sql := chain.prefix + strings.Repeat(chain.term+chain.separator, terms-1) + chain.term
 				tree, err := parseTest(sql, "")
 				if err != nil {

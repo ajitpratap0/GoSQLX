@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 )
@@ -75,10 +76,21 @@ func scratchFormatCorpus(t *testing.T) []scratchFormatCase {
 	return cases
 }
 
+// scratchFormatRaceStride is the input stride of
+// TestScratchFormatDifferentialCorpus under the race detector.
+const scratchFormatRaceStride = 4
+
 func TestScratchFormatDifferentialCorpus(t *testing.T) {
 	cases := scratchFormatCorpus(t)
-	successes := 0
-	for _, tc := range cases {
+	successes, compared := 0, 0
+	for ci, tc := range cases {
+		// Under -race compare every scratchFormatRaceStride-th input (see
+		// internal/racedetect); TestScratchFormatConcurrentCorpusAndRetainedResults
+		// still drives every input concurrently.
+		if !racedetect.Keep(ci, scratchFormatRaceStride) {
+			continue
+		}
+		compared++
 		variants := []formatter.Options{
 			{Dialect: tc.dialect},
 			{Dialect: tc.dialect, Compact: true, Uppercase: true, IndentSize: 4},
@@ -98,7 +110,7 @@ func TestScratchFormatDifferentialCorpus(t *testing.T) {
 	if successes == 0 {
 		t.Fatal("no corpus statements formatted successfully")
 	}
-	t.Logf("compared %d corpus inputs with three formatting options; %d successful results", len(cases), successes)
+	t.Logf("compared %d of %d corpus inputs with three formatting options; %d successful results", compared, len(cases), successes)
 }
 
 func TestScratchFormatConcurrentCorpusAndRetainedResults(t *testing.T) {

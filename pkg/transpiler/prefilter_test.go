@@ -58,7 +58,7 @@ func checkPrefilterEquivalent(t *testing.T, sql string, from, to keywords.SQLDia
 // prefilterRaceStride is the realworld chunk stride of
 // TestPrefilterEquivalence under the race detector, which keeps the package
 // within its 120s race limit.
-const prefilterRaceStride = 4
+const prefilterRaceStride = 16
 
 func TestPrefilterEquivalence(t *testing.T) {
 	dialects := prefilterDialects()

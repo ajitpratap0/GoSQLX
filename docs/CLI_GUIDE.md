@@ -1067,7 +1067,10 @@ construct:
   (a lone `ENGINE = Memory` is kept for MySQL and MariaDB, which have the same
   in-memory engine).
 - Oracle `(+)`, `ROWNUM` (other than the row-limit form above), `CONNECT BY`,
-  `DECODE`, `NVL2`, materialized view logs and `ALTER ... COMPILE`.
+  `DECODE`, `NVL2`, materialized view logs, `ALTER ... COMPILE` (views and
+  materialized views included) and the other Oracle-only `ALTER VIEW` actions
+  (`READ ONLY`, `READ WRITE`, `EDITIONABLE`, `NONEDITIONABLE` and view
+  constraints).
 - Snowflake `COPY INTO` and `CREATE TASK`.
 - A derived table without an alias, for MySQL, MariaDB and SQL Server.
 - Bind parameters and engine variables that the target cannot bind the same
@@ -1419,6 +1422,7 @@ Snowflake, Redshift and BigQuery defaults follow their documentation.
 | `UNION DISTINCT` (and `INTERSECT`, `EXCEPT`) | SQL Server and SQLite reject the word `DISTINCT` there; BigQuery and ClickHouse reject a bare `UNION` | `UNION` for SQL Server and SQLite, `UNION DISTINCT` for BigQuery and ClickHouse |
 | A bare `INTERSECT` / `EXCEPT` to and from ClickHouse | ClickHouse reads it as `INTERSECT ALL` / `EXCEPT ALL` (`(1, 1, 2) INTERSECT (1, 1)` is 2 rows there, 1 on PostgreSQL) | To ClickHouse `INTERSECT DISTINCT` / `EXCEPT DISTINCT`. From ClickHouse `INTERSECT ALL` / `EXCEPT ALL` for PostgreSQL, MySQL, MariaDB, Oracle; refused for SQL Server, SQLite, Snowflake, BigQuery, Redshift, which have no `ALL` form |
 | `LAG(v)`, `LAG(v, n)`, `LEAD(...)` to ClickHouse | Past the partition edge ClickHouse returns the type's default (`0`, `''`), the others NULL | `LAG(v, 1, NULL)`, `LEAD(v, n, NULL)` |
+| `LAG(v, n, d)`, `LEAD(v, n, d)` to MariaDB, Redshift | Their `LAG` / `LEAD` take no default argument (MariaDB 11.8: ER 1064) | A `NULL` default, the value past the window edge anyway, is dropped: `LAG(v, n)`. Any other default is refused: `COALESCE(LAG(v, n), d)` also replaces a NULL that the row read holds |
 | `ROLLUP`, `CUBE`, `GROUPING SETS`, `WITH ROLLUP` / `WITH CUBE` to ClickHouse | In a subtotal row ClickHouse fills the left-out grouping columns with the type's default (`0`, `''`), the others with NULL | `SETTINGS group_by_use_nulls = 1` on the outermost `SELECT` (on the `INSERT` of `INSERT ... SELECT`), which ClickHouse applies to the whole query |
 | `ORDER BY NULL` | Sorts nothing; MySQL, MariaDB, SQLite, Oracle, ClickHouse accept it, PostgreSQL ("non-integer constant in ORDER BY") and SQL Server (Msg 408) reject it | The `NULL` key is dropped from a query or set-operation `ORDER BY` (the `ORDER BY` too when nothing is left); in a window it is kept, without a `NULLS` clause |
 | `ORDER BY RAND()`, `NOW()` and other calls without arguments that never return NULL | NULL placement cannot change the order | Copied without a `NULLS` clause or `CASE` key |

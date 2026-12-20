@@ -1,4 +1,0 @@
-- `security.Scanner.Scan` keeps the new findings of this release without slowing down ordinary queries. On the package benchmarks, measured against `main` before these changes, one-line query scans take 5 to 8% less time with the same allocations, and the multi-dialect corpus scan is 2 to 20% faster. A `UNION SELECT` of a credential column now returns a finding, and building it accounts for that query's extra time and allocations.
-  - Comparisons are folded as constants only when both operands are literals or both are column references.
-  - Identifiers and literals are not pushed onto the walk stack, and absent clauses are skipped.
-  - Column and catalog names in a `UNION` operand are filtered by length and leading bytes before the map lookup.

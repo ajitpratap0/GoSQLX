@@ -21,7 +21,7 @@ function header(): string[] {
     '',
     '> High-performance SQL parsing SDK for Go: zero-copy tokenizer, recursive-descent parser, AST, formatter, linter and security scanner. Multi-dialect and race-free.',
     '',
-    `GoSQLX is a production-ready SQL parsing library for Go with zero-copy tokenization, recursive-descent parsing and AST generation backed by object pooling. It supports ${PROJECT.dialectCount} dialects (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse) and ships a CLI (\`gosqlx\`) for validation, formatting, linting, transpilation and security analysis. Apache-2.0 licensed. Requires ${PROJECT.minGo}.`,
+    `GoSQLX is a production-ready SQL parsing library for Go with zero-copy tokenization, recursive-descent parsing and AST generation backed by object pooling. It supports ${PROJECT.dialectCount} dialects with dedicated grammar (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse); the \`--dialect\` flag also accepts \`generic\`, \`bigquery\` and \`redshift\`, which use the generic keyword set. Redshift adds capability-gated grammar (\`ILIKE\`, \`SELECT TOP n\`, \`PIVOT\`/\`UNPIVOT\`); BigQuery adds its own string, comment and parameter lexing and common Standard SQL forms such as array literals and subscripts, \`STRUCT\`, \`UNNEST ... WITH OFFSET\` and \`SAFE_CAST\`. It ships a CLI (\`gosqlx\`) for validation, formatting, linting, transpilation and security analysis. Apache-2.0 licensed. Requires ${PROJECT.minGo}.`,
     '',
     `Current stable version: ${PROJECT.version}`,
     `Website: ${SITE_URL}`,

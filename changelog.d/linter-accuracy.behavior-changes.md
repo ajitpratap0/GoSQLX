@@ -1,4 +1,0 @@
-- L007 reports nothing for SQL the tokenizer rejects (an unterminated string, for example); the syntax error is still reported and `--auto-fix` leaves such text unchanged. Before, keyword case was checked on the raw text of invalid SQL.
-- `Linter.SetDialect` now replaces rules that implement the new `linter.DialectAware` interface (L007) with copies bound to the dialect, so the rules returned by `Linter.Rules()` apply that dialect's case rules in `Fix`.
-- New helpers: `linter.FirstLocation` (first set location, never 0:0) and `Context.FindWord` (position of a name that has no span of its own).
-- The JSON AST output (`internal/astjson`, used by the WASM, MCP and library AST JSON v1) now includes a `Pos` field on every `SelectStatement`, for example `"Pos":{"Line":1,"Column":12}`. For a WITH-led statement the outer `SelectStatement.Pos` is the position of the outer `SELECT` keyword, not of `WITH`. Consumers that compare AST JSON byte for byte will see this addition.

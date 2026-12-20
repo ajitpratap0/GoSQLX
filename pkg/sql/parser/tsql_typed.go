@@ -115,6 +115,11 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 			return fallback()
 		}
 	}
+	if end > len(p.tokens) {
+		// A nested block left open at the end of input: its END was read
+		// past the last token. The verbatim form keeps it as written.
+		return fallback()
+	}
 	p.seek(end)
 	span := ast.StmtSpan{Pos: pos, End: p.tokens[end-1].End}
 	// The same text the verbatim form kept: for the outermost block, end

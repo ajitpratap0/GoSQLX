@@ -671,11 +671,21 @@ func RecordTokenization(duration time.Duration, querySize int, err error) {
 //	    tokenizer.PutTokenizer(tkz)
 //	    metrics.RecordPoolPut()
 //	}()
+//
+// The enabled check inlines at every call site, so with metrics disabled a
+// tokenizer pool Get costs one load and no call; only the enabled path calls
+// recordPoolGet to lease a stripe.
 func RecordPoolGet(fromPool bool) {
 	if !metricsgate.Enabled() {
 		return
 	}
+	recordPoolGet(fromPool)
+}
 
+// recordPoolGet is RecordPoolGet's enabled path. The stripe lease puts it far
+// over the compiler's inlining budget, so it stays a separate call and
+// RecordPoolGet itself stays inlinable (TestPoolRecordersInline guards this).
+func recordPoolGet(fromPool bool) {
 	st := leaseStripe()
 	st.poolGets.Add(1)
 	releaseStripe(st)
@@ -695,11 +705,19 @@ func RecordPoolGet(fromPool bool) {
 //	    tokenizer.PutTokenizer(tkz)
 //	    metrics.RecordPoolPut()
 //	}()
+//
+// Like RecordPoolGet, the enabled check inlines and the stripe lease is out
+// of line in recordPoolPut.
 func RecordPoolPut() {
 	if !metricsgate.Enabled() {
 		return
 	}
+	recordPoolPut()
+}
 
+// recordPoolPut is RecordPoolPut's enabled path, out of line for the same
+// reason as recordPoolGet.
+func recordPoolPut() {
 	st := leaseStripe()
 	st.poolPuts.Add(1)
 	releaseStripe(st)

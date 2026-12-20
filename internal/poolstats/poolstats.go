@@ -22,15 +22,23 @@ package poolstats
 import (
 	"sync/atomic"
 
+	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
 	"github.com/ajitpratap0/GoSQLX/internal/metricsgate"
 )
 
-// Counter is a Get/Put counter pair padded to its own 64-byte cache line so
-// the three standard pools never false-share.
+// Counter is a Get/Put counter pair. Gets and puts happen at different points
+// of an operation, so each count has a padded line of its own, and the
+// leading padding keeps whatever the linker places before a Counter off the
+// gets line: neither the three standard pools nor a pool's own gets and puts
+// ever false-share. The padding unit is alignedpool.LineSize (128 bytes),
+// which covers the 128-byte lines of Apple M-series cores and the
+// adjacent-line prefetcher pairs on amd64.
 type Counter struct {
+	_    [alignedpool.LineSize]byte
 	gets atomic.Int64
+	_    [alignedpool.LineSize - 8]byte
 	puts atomic.Int64
-	_    [48]byte
+	_    [alignedpool.LineSize - 8]byte
 }
 
 // Get records one Get() only while metrics are enabled and returns the new total.

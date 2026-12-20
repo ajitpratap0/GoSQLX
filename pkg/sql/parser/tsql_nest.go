@@ -188,7 +188,7 @@ func (p *Parser) tsqlNestText(start, end int) (string, bool) {
 // current one, checked through viewEnd. Only the tokens of views change, by
 // replacing their boundary with an EOF.
 func (p *Parser) tsqlViewText(start, end int) (string, bool) {
-	if end > len(p.tokens) || p.viewEnd > 0 && end >= p.viewEnd {
+	if end > len(p.tokens) || p.viewEnd > 0 && end >= int(p.viewEnd) {
 		return "", false
 	}
 	return p.tsqlNestText(start, end)

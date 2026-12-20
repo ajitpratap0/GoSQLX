@@ -169,6 +169,7 @@ func (p *Parser) Reset() {
 	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
+	p.resetExprDraws()
 	p.hasLostDelimiter = false
 	p.names = namesEngine
 	p.currentToken = &p.eof
@@ -495,7 +496,7 @@ type Parser struct {
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
 	// hidden token's source line. See limitTokenView.
-	viewEnd, viewEndLine int
+	viewEnd, viewEndLine int32
 	// tsqlUnbalanced is the last error raised for an unbalanced T-SQL block
 	// (a missing or unmatched END). Block fallback never swallows it.
 	tsqlUnbalanced error
@@ -504,6 +505,11 @@ type Parser struct {
 	// (see tsqlNestState). It is allocated on first use and kept with the
 	// pooled parser, so parsers that never meet a T-SQL block stay small.
 	tsqlNest *tsqlNestState
+	// exprDraws logs the expressions this parse drew from the ast pools
+	// (noteExprDraw), so that a parseExpression that fails returns the ones
+	// it drew and dropped (releaseDroppedDraws). It is nil until the first
+	// draw and a pointer, not a slice, to keep Parser in its size class.
+	exprDraws *[]ast.Expression
 	// eof is this parser's end-of-input sentinel: always the zero token. It is
 	// per parser, not a package variable, so a stray write can neither race
 	// across goroutines nor leak into other parsers. Every parse entry point,
@@ -569,6 +575,7 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
+	p.resetExprDraws()
 	p.hasLostDelimiter = false
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
@@ -840,6 +847,7 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 	p.tsqlUnbalanced = nil
 	p.openBlockWork = 0
 	p.pooledDraws = 0
+	p.resetExprDraws()
 	p.hasLostDelimiter = false
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
@@ -907,6 +915,50 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 // notePooledDraw records one node drawn from an ast pool; see Parser.pooledDraws.
 func (p *Parser) notePooledDraw() { p.pooledDraws++ }
 
+// noteExprDraw records e, an expression just drawn from an ast pool, as
+// notePooledDraw does, and logs it in exprDraws.
+func (p *Parser) noteExprDraw(e ast.Expression) {
+	p.pooledDraws++
+	if p.exprDraws == nil {
+		p.exprDraws = new([]ast.Expression)
+	}
+	*p.exprDraws = append(*p.exprDraws, e)
+}
+
+// exprDrawMark returns the position in exprDraws that releaseDroppedDraws
+// releases back to.
+func (p *Parser) exprDrawMark() int {
+	if p.exprDraws == nil {
+		return 0
+	}
+	return len(*p.exprDraws)
+}
+
+// releaseDroppedDraws returns to their pools the expressions drawn since
+// mark. The caller guarantees they were dropped: the parse that drew them
+// failed and nothing holds them. Each is released alone (see
+// astrelease.ReleaseDropped), so one nested in another is not released twice.
+func (p *Parser) releaseDroppedDraws(mark int) {
+	if p.exprDraws == nil || len(*p.exprDraws) <= mark {
+		return
+	}
+	draws := *p.exprDraws
+	for _, e := range draws[mark:] {
+		astrelease.ReleaseDropped(e)
+	}
+	clear(draws[mark:])
+	*p.exprDraws = draws[:mark]
+}
+
+// resetExprDraws empties exprDraws without releasing anything: the
+// expressions logged by a finished parse belong to its tree or are garbage.
+func (p *Parser) resetExprDraws() {
+	if p.exprDraws != nil && len(*p.exprDraws) != 0 {
+		clear(*p.exprDraws)
+		*p.exprDraws = (*p.exprDraws)[:0]
+	}
+}
+
 // Release releases any resources held by the parser
 func (p *Parser) Release() {
 	// Reset internal state to avoid memory leaks
@@ -916,6 +968,7 @@ func (p *Parser) Release() {
 	p.currentToken = &p.eof
 	p.depth = 0
 	p.ctx = nil
+	p.resetExprDraws()
 }
 
 // parseStatement parses a single SQL statement using O(1) Type-based dispatch.

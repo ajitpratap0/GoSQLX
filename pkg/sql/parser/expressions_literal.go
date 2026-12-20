@@ -1036,7 +1036,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		if err != nil {
 			return nil, err
 		}
-		funcCall.NameQuote = identQuotes
+		funcCall.NameQuote = p.wholeFunctionNameQuote(identQuotes, identName, identPos)
 		// Assign position of function name
 		if funcCall.Pos.IsZero() {
 			funcCall.Pos = identPos

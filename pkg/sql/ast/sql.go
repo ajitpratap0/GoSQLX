@@ -980,15 +980,21 @@ func (f *FunctionCall) SQL() string {
 	return buf.String()
 }
 
-func (f *FunctionCall) writeSQL(buf *bytes.Buffer) {
-	if f == nil {
-		return
-	}
+// writeNameSQL writes the function name, keeping the delimiters recorded in
+// NameQuote.
+func (f *FunctionCall) writeNameSQL(buf *bytes.Buffer) {
 	if f.Extras != nil && f.Extras.BareName && f.NameQuote == 0 && isBareNameChars(f.Name, false) {
 		buf.WriteString(f.Name)
 	} else {
 		writeFunctionNameQ(buf, f.Name, f.NameQuote)
 	}
+}
+
+func (f *FunctionCall) writeSQL(buf *bytes.Buffer) {
+	if f == nil {
+		return
+	}
+	f.writeNameSQL(buf)
 	if f.Extras != nil && f.Extras.TypeArgs != "" {
 		buf.WriteString(f.Extras.TypeArgs)
 	}
@@ -2481,7 +2487,13 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	} else if rows := RowsFromSQL(t, nil); rows != "" {
 		buf.WriteString(rows)
 	} else if t.TableFunc != nil {
-		t.TableFunc.writeSQL(buf)
+		if t.modifiersRO().DBLink == "" {
+			t.TableFunc.writeSQL(buf)
+		} else {
+			var call bytes.Buffer
+			t.TableFunc.writeSQL(&call)
+			buf.WriteString(TableFuncDBLinkSQL(t, call.String()))
+		}
 		if t.WithOrdinality {
 			buf.WriteString(" WITH ORDINALITY")
 		}

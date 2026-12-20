@@ -1423,7 +1423,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	} else if rows := ast.RowsFromSQL(t, f.kw); rows != "" {
 		sb.WriteString(rows)
 	} else if t.TableFunc != nil {
-		sb.WriteString(f.exprSQL(t.TableFunc))
+		sb.WriteString(ast.TableFuncDBLinkSQL(t, f.exprSQL(t.TableFunc)))
 		if t.WithOrdinality {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("WITH ORDINALITY"))

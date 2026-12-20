@@ -494,6 +494,25 @@ func TableRefPostAliasSQL(t *TableReference, kw func(string) string) string {
 	return sb.String()
 }
 
+// TableFuncDBLinkSQL returns call, the rendering of t.TableFunc, with the
+// Oracle "@dblink" of t written between the function name and its argument
+// list (pkg.f@r(1)). It returns call unchanged when t has no link or call
+// does not start with the function name.
+func TableFuncDBLinkSQL(t *TableReference, call string) string {
+	if t == nil || t.TableFunc == nil || t.Modifiers == nil || t.Modifiers.DBLink == "" {
+		return call
+	}
+	var name bytes.Buffer
+	t.TableFunc.writeNameSQL(&name)
+	n := name.Len()
+	if n > len(call) || !strings.EqualFold(call[:n], name.String()) {
+		return call
+	}
+	var link strings.Builder
+	writeTableRefNameSuffix(&link, t)
+	return call[:n] + link.String() + call[n:]
+}
+
 // TableRefNameSuffixSQL returns the Oracle "@dblink" suffix of a table name,
 // or "".
 func TableRefNameSuffixSQL(t *TableReference) string {

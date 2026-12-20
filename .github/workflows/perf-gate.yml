@@ -49,8 +49,8 @@ name: Perf Gate
 #
 # Required-check friendliness: pull_request has no paths filter, so the check
 # always reports. The cheap "changes" job diffs the PR against its base and
-# the gate job is skipped (which satisfies a required check) when no gated
-# path changed. Label events for other labels skip the gate under a different
+# the gate job is skipped (which satisfies a required check) only when that
+# job succeeded and no gated path changed; if it fails, the gate runs. Label events for other labels skip the gate under a different
 # job name, so they can neither cancel a running gate nor replace its result.
 #
 # On a regression the job CPU-profiles the regressed benchmarks on the head
@@ -149,8 +149,20 @@ jobs:
           fi
           # As in the gate job: the checkout is the PR merged into its base,
           # whose first parent is that base. If that cannot be diffed, gate.
-          if git rev-parse --verify -q HEAD^2 >/dev/null && files=$(git diff --name-only HEAD^1 HEAD); then
-            if printf '%s\n' "$files" | grep -Eq "$GATED_PATHS_RE"; then gated=true; else gated=false; fi
+          # --no-renames lists a rename as a deletion and an addition, so a
+          # file moved out of a gated path counts as well as one moved in;
+          # -z prints every name verbatim (no quoting of unusual characters)
+          # NUL-terminated, and grep -z matches each name as one record.
+          changed=$RUNNER_TEMP/perf-gate-changed-files
+          if git rev-parse --verify -q HEAD^2 >/dev/null &&
+            git diff --name-only --no-renames -z HEAD^1 HEAD > "$changed"; then
+            rc=0
+            grep -zEq "$GATED_PATHS_RE" "$changed" || rc=$?
+            case $rc in
+              0) gated=true ;;
+              1) gated=false ;;
+              *) echo "::warning::could not match the changed paths; running the gate"; gated=true ;;
+            esac
           else
             echo "::warning::could not diff the PR merge commit; running the gate"
             gated=true
@@ -167,8 +179,12 @@ jobs:
       ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'perf-regression-accepted') && 'A/B perf gate (not run: unrelated label change)' ||
       'A/B perf gate' }}
     needs: changes
+    # Skipped (a passing required check) only when the changes job succeeded
+    # and found no gated path. If it failed (checkout, diff) the gate runs:
+    # always() keeps a failed dependency from skipping it.
     if: >-
-      needs.changes.outputs.gated == 'true' &&
+      always() && !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.gated != 'false') &&
       (github.event_name != 'workflow_dispatch' || inputs.mode != 'profile') &&
       !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'perf-regression-accepted')
     runs-on: ubuntu-latest
@@ -184,6 +200,12 @@ jobs:
     # profiling after a regression, and is capped at 50.
     timeout-minutes: ${{ inputs.mode == 'matrix' && 240 || 50 }}
     steps:
+      - name: Note a failed changes job
+        if: needs.changes.result != 'success'
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+        run: echo "::warning::the Perf-gated paths job did not succeed ($CHANGES_RESULT); running the gate"
+
       - name: Validate inputs
         # A GOMEMLIMIT the runtime rejects would make every benchmark binary
         # panic at startup; fail here with a clear input error instead. Same

@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -211,44 +212,155 @@ func TestRegressedListNamesBenchmarksAndLines(t *testing.T) {
 	}
 }
 
+// irSample is one perfdriver sample as ab.sh records it: the counts of the
+// short (n1) and long (n2) run and the derived instructions/op.
+type irSample struct{ c1, c2 float64 }
+
+const irN1, irN2 = 2000, 22000
+
+// irRaw renders samples of BenchmarkPerfdriver/e2e/complex with their raw
+// counts, as ab.sh writes them.
+func irRaw(samples ...irSample) string {
+	var b strings.Builder
+	for _, s := range samples {
+		fmt.Fprintf(&b, "BenchmarkPerfdriver/e2e/complex 1 %g instructions/op %d n1-ops %g n1-instructions %d n2-ops %g n2-instructions\n",
+			math.Floor((s.c2-s.c1)/(irN2-irN1)), irN1, s.c1, irN2, s.c2)
+	}
+	return b.String()
+}
+
+// irDerived renders the derived samples only (an ab.sh without raw counts).
+func irDerived(vals ...float64) string {
+	var b strings.Builder
+	for _, v := range vals {
+		fmt.Fprintf(&b, "BenchmarkPerfdriver/e2e/complex 1 %g instructions/op\n", v)
+	}
+	return b.String()
+}
+
+// irFromDerived builds raw samples whose derived values are vals, with every
+// short run at the same count: all the noise in the long run.
+func irFromDerived(vals ...float64) []irSample {
+	const c1 = 5e6 + irN1*100000
+	out := make([]irSample, len(vals))
+	for i, v := range vals {
+		out[i] = irSample{c1, c1 + (irN2-irN1)*v}
+	}
+	return out
+}
+
+func irEvaluate(t *testing.T, base, head string) Result {
+	t.Helper()
+	s := suite()
+	return Evaluate(Inputs{
+		Base: mustParse(t, arm(1, rounds, s)), Head: mustParse(t, arm(2, rounds, s)), AA: mustParse(t, arm(3, rounds, s)),
+		IrBase: mustParse(t, base), IrHead: mustParse(t, head),
+	}, DefaultConfig())
+}
+
 // TestInstructionCountUsesTheMinimumSample: PR #1104 changed code off the
 // parse path, yet two of the three head samples of e2e/complex (perf stat,
 // run 50372190089) picked up about 8% extra instructions and the median rose
 // 6.7%. The minima differ by 0.2%: not a regression. A real rise, every head
-// sample at least 3% above every base sample, still is.
+// sample at least 3% above every base sample, still is. Both with the raw
+// counts ab.sh records now and with derived samples only (older ab.sh).
 func TestInstructionCountUsesTheMinimumSample(t *testing.T) {
-	s := suite()
-	irRun := func(vals ...float64) string {
-		var b strings.Builder
-		for _, v := range vals {
-			fmt.Fprintf(&b, "BenchmarkPerfdriver/e2e/complex 1 %g instructions/op\n", v)
-		}
-		return b.String()
-	}
-	base := irRun(109767, 109527, 108974)
+	base := []float64{109767, 109527, 108974}
 	for _, tc := range []struct {
 		name string
-		head string
+		head []float64
 		want Verdict
 	}{
-		{"PR #1104 counter noise", irRun(116883, 109199, 118434), Pass},
-		{"real rise", irRun(113100, 113400, 114000), Regression},
+		{"PR #1104 counter noise", []float64{116883, 109199, 118434}, Pass},
+		{"real rise", []float64{113100, 113400, 114000}, Regression},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			in := Inputs{
-				Base: mustParse(t, arm(1, rounds, s)), Head: mustParse(t, arm(2, rounds, s)), AA: mustParse(t, arm(3, rounds, s)),
-				IrBase: mustParse(t, base), IrHead: mustParse(t, tc.head),
-			}
-			res := Evaluate(in, DefaultConfig())
-			if res.Verdict != tc.want {
-				t.Fatalf("verdict %s, want %s (%v)", res.Verdict, tc.want, res.Reasons)
-			}
-			if len(res.IrRows) != 1 || res.IrRows[0].Cmp.Base != 108974 {
-				t.Fatalf("Ir rows %+v, want one row with the base minimum 108974", res.IrRows)
-			}
-			if tc.want == Regression && !(res.IrRows[0].Cmp.DeltaPct >= 3) {
-				t.Errorf("real rise reported as %+.2f%%", res.IrRows[0].Cmp.DeltaPct)
+		for _, format := range []string{"raw counts", "derived only"} {
+			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				b, h := irDerived(base...), irDerived(tc.head...)
+				if format == "raw counts" {
+					b, h = irRaw(irFromDerived(base...)...), irRaw(irFromDerived(tc.head...)...)
+				}
+				res := irEvaluate(t, b, h)
+				if res.Verdict != tc.want {
+					t.Fatalf("verdict %s, want %s (%v)", res.Verdict, tc.want, res.Reasons)
+				}
+				if len(res.IrRows) != 1 || res.IrRows[0].Cmp.Base != 108974 {
+					t.Fatalf("Ir rows %+v, want one row with the base estimate 108974", res.IrRows)
+				}
+				if tc.want == Regression && !(res.IrRows[0].Cmp.DeltaPct >= 3) {
+					t.Errorf("real rise reported as %+.2f%%", res.IrRows[0].Cmp.DeltaPct)
+				}
+			})
+		}
+	}
+}
+
+// TestInstructionCountMinimumPerRunLength: a disturbed short run lowers its
+// derived sample, so the minimum of the derived samples is biased low. Here
+// the head really executes 3% more instructions per operation, but one of its
+// n1 runs picked up 4e7 extra instructions; that sample reads +1.0%, under
+// the threshold, and the minimum of the derived samples would pass the change.
+// The gate takes the minimum count of each run length instead, which no
+// disturbance can lower, and reports the +3%.
+func TestInstructionCountMinimumPerRunLength(t *testing.T) {
+	const start = 5e6
+	clean := func(perOp, noise1, noise2 float64) irSample {
+		return irSample{start + irN1*perOp + noise1, start + irN2*perOp + noise2}
+	}
+	baseSamples := []irSample{clean(100000, 0, 0), clean(100000, 2e5, 9e6), clean(100000, 1e5, 3e6)}
+	headSamples := []irSample{clean(103000, 4e7, 0), clean(103000, 3e5, 8e6), clean(103000, 0, 5e6)}
+	derive := func(samples []irSample) []float64 {
+		var out []float64
+		for _, s := range samples {
+			out = append(out, math.Floor((s.c2-s.c1)/(irN2-irN1)))
+		}
+		return out
+	}
+	// The hidden-regression premise: the derived samples alone pass.
+	if d := derive(headSamples); d[0] != 101000 {
+		t.Fatalf("contaminated sample derives %v, want 101000", d[0])
+	}
+	if res := irEvaluate(t, irDerived(derive(baseSamples)...), irDerived(derive(headSamples)...)); res.Verdict != Pass {
+		t.Fatalf("premise: min of derived samples gives %s (%v), want pass (the bias this test is about)", res.Verdict, res.Reasons)
+	}
+	res := irEvaluate(t, irRaw(baseSamples...), irRaw(headSamples...))
+	if res.Verdict != Regression {
+		t.Fatalf("verdict %s, want regression (%v)", res.Verdict, res.Reasons)
+	}
+	if len(res.IrRows) != 1 {
+		t.Fatalf("Ir rows %+v", res.IrRows)
+	}
+	c := res.IrRows[0].Cmp
+	if c.Base != 100000 || c.Head != 103000 {
+		t.Errorf("estimates base %v head %v, want 100000 and 103000", c.Base, c.Head)
+	}
+}
+
+// TestIrEstimatesFallsBackOnInconsistentRawCounts: raw counts missing from
+// some samples, operation counts that vary within an arm, or a long-run
+// minimum not above the short-run one leave the minimum derived sample.
+func TestIrEstimatesFallsBackOnInconsistentRawCounts(t *testing.T) {
+	for name, in := range map[string]string{
+		"partial raw": irRaw(irSample{2e8, 2.2e9}) + irDerived(90000),
+		"varying n1": "BenchmarkPerfdriver/e2e/complex 1 100000 instructions/op 2000 n1-ops 2e8 n1-instructions 22000 n2-ops 2.2e9 n2-instructions\n" +
+			"BenchmarkPerfdriver/e2e/complex 1 90000 instructions/op 4000 n1-ops 2e8 n1-instructions 22000 n2-ops 2.2e9 n2-instructions\n",
+		"long not above short": "BenchmarkPerfdriver/e2e/complex 1 90000 instructions/op 2000 n1-ops 3e9 n1-instructions 22000 n2-ops 2.2e9 n2-instructions\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, est := irEstimates(mustParse(t, in), "BenchmarkPerfdriver/e2e/complex")
+			if est != 90000 {
+				t.Errorf("estimate %v, want the minimum derived sample 90000", est)
 			}
 		})
+	}
+}
+
+// TestAbShRecordsRawInstructionCounts: the gate's per-length estimate needs
+// ab.sh to write the raw counts under the units irEstimates reads.
+func TestAbShRecordsRawInstructionCounts(t *testing.T) {
+	ab := readRepoFile(t, "scripts/perf/ab.sh")
+	want := `instructions/op $n1 ` + unitIrN1Ops + ` $i1 ` + unitIrN1Count + ` $n2 ` + unitIrN2Ops + ` $i2 ` + unitIrN2Count + `"`
+	if !strings.Contains(ab, want) {
+		t.Errorf("scripts/perf/ab.sh does not record the raw counts as %q", want)
 	}
 }

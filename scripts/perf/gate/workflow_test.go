@@ -8,6 +8,7 @@ package main
 // justification, profiling after a regression and the nightly issue.
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,8 +95,17 @@ func TestPerfGateWorkflowIsEnforcingAndRequirable(t *testing.T) {
 	}
 
 	gate, changes := wf.Jobs["gate"], wf.Jobs["changes"]
-	if gate.Needs != "changes" || !strings.Contains(gate.If, "needs.changes.outputs.gated == 'true'") {
-		t.Errorf("gate job: needs %v, if %q; want needs changes and skip when nothing gated changed", gate.Needs, gate.If)
+	// The gate is skipped (a passing required check) only when the changes
+	// job succeeded and reported gated=false. A failed changes job must not
+	// skip it: without always() a failed dependency skips the job, and the
+	// skipped required check passes without a measurement.
+	if gate.Needs != "changes" ||
+		!strings.HasPrefix(strings.TrimSpace(gate.If), "always() && !cancelled() &&") ||
+		!strings.Contains(gate.If, "(needs.changes.result != 'success' || needs.changes.outputs.gated != 'false')") {
+		t.Errorf("gate job: needs %v, if %q; want needs changes, always() && !cancelled(), and a skip only when changes succeeded with gated=false", gate.Needs, gate.If)
+	}
+	if strings.Contains(gate.If, "needs.changes.outputs.gated == 'true'") {
+		t.Errorf("gate job if %q: gated == 'true' alone skips the gate when the changes job fails", gate.If)
 	}
 	if changes.Outputs["gated"] == "" {
 		t.Error("changes job has no gated output")
@@ -177,6 +187,133 @@ func TestPerfGateChangesJobMatchesTheGatedPaths(t *testing.T) {
 		if got := err == nil; got != want {
 			t.Errorf("%s: gated %v, want %v", path, got, want)
 		}
+	}
+}
+
+// isolatedGitEnv is the environment without any GIT_* variable, plus no
+// system or global config. Under a git hook (the pre-commit test run) git
+// exports GIT_DIR, GIT_INDEX_FILE and others, which would point every git
+// command at the repository being committed instead of the scratch one.
+func isolatedGitEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+}
+
+// TestPerfGateChangesJobDiffsRenamesAndOddNames runs the changes job's diff
+// step in a scratch repository shaped like the pull_request checkout (the PR
+// merged into its base, HEAD^1 the base): a rename counts on both sides, and
+// names with spaces, newlines or non-ASCII characters (which git quotes
+// without -z) are matched verbatim.
+func TestPerfGateChangesJobDiffsRenamesAndOddNames(t *testing.T) {
+	for _, tool := range []string{"bash", "git"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not installed")
+		}
+	}
+	wf, _ := perfGateWorkflow(t)
+	step := wf.Jobs["changes"].step(t, "Diff the PR against its base")
+	for _, want := range []string{"--no-renames", "-z", "grep -zEq"} {
+		if !strings.Contains(step.Run, want) {
+			t.Errorf("diff step lacks %q", want)
+		}
+	}
+	type change struct{ del, add string } // del "" adds, add "" deletes, both: rename
+	for _, tc := range []struct {
+		name    string
+		changes []change
+		want    string
+	}{
+		{"docs only", []change{{add: "docs/new.md"}}, "false"},
+		{"gated file", []change{{add: "pkg/sql/parser/x.go"}}, "true"},
+		{"rename out of a gated path", []change{{del: "pkg/moved.go", add: "docs/moved.go"}}, "true"},
+		{"rename into a gated path", []change{{del: "docs/moved.go", add: "pkg/moved.go"}}, "true"},
+		{"deleted gated file", []change{{del: "pkg/gone.go"}}, "true"},
+		{"space in a gated name", []change{{add: "pkg/with space.go"}}, "true"},
+		{"space in another name", []change{{add: "docs/with space.md"}}, "false"},
+		{"non-ASCII gated name", []change{{add: "pkg/\u00fcn\u00efcode.go"}}, "true"},
+		{"newline in a gated name", []change{{add: "pkg/new\nline.go"}}, "true"},
+		{"newline in another name", []change{{add: "docs/new\nline.md"}}, "false"},
+		{"go.mod", []change{{add: "go.mod"}}, "true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			repo := filepath.Join(dir, "repo")
+			hooks := filepath.Join(dir, "no-hooks")
+			if err := os.Mkdir(hooks, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			env := isolatedGitEnv()
+			git := func(args ...string) {
+				t.Helper()
+				cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@e",
+					"-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + hooks, "-c", "rerere.enabled=false"}, args...)...)
+				cmd.Env = env
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+			}
+			write := func(name, content string) {
+				t.Helper()
+				p := filepath.Join(repo, name)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+					t.Skipf("filesystem refuses %q: %v", name, err)
+				}
+			}
+			if err := os.Mkdir(repo, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			git("init", "-q", "-b", "main")
+			write("README.md", "base\n")
+			for _, c := range tc.changes {
+				if c.del != "" {
+					// Enough content for git to pair the rename.
+					write(c.del, strings.Repeat("package moved // unchanged line\n", 20))
+				}
+			}
+			git("add", "-A")
+			git("commit", "-q", "-m", "base")
+			git("checkout", "-q", "-b", "pr")
+			for _, c := range tc.changes {
+				switch {
+				case c.del != "" && c.add != "":
+					write(c.add, "")
+					git("mv", "-f", c.del, c.add)
+				case c.del != "":
+					git("rm", "-q", c.del)
+				default:
+					write(c.add, "new\n")
+				}
+			}
+			git("add", "-A")
+			git("commit", "-q", "-m", "pr")
+			git("checkout", "-q", "main")
+			write("README.md", "base moved on\n")
+			git("commit", "-q", "-am", "main moves on")
+			git("merge", "-q", "--no-ff", "--no-edit", "pr")
+
+			out := filepath.Join(dir, "output")
+			cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", step.Run)
+			cmd.Dir = repo
+			cmd.Env = append(env, "EVENT=pull_request", "GATED_PATHS_RE="+step.Env["GATED_PATHS_RE"],
+				"RUNNER_TEMP="+dir, "GITHUB_OUTPUT="+out)
+			if b, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("diff step: %v\n%s", err, b)
+			} else if bytes.Contains(b, []byte("::warning::")) {
+				t.Errorf("diff step fell back to gating:\n%s", b)
+			}
+			got, _ := os.ReadFile(out)
+			if want := "gated=" + tc.want + "\n"; string(got) != want {
+				t.Errorf("GITHUB_OUTPUT = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

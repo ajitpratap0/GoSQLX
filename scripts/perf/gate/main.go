@@ -12,8 +12,10 @@
 //     run over the per-layout medians, so a regression must hold across code
 //     layouts;
 //   - allocs/op must not increase; B/op must not rise more than 2%;
-//   - instructions/op (cmd/perfdriver, minimum of each arm's samples: the
-//     counter's noise only adds instructions) must not rise more than 1.5%, unless
+//   - instructions/op (cmd/perfdriver at a short and a long operation count;
+//     per arm (minimum long count - minimum short count) / extra operations,
+//     since the counter's noise only adds instructions to a run) must not
+//     rise more than 1.5%, unless
 //     the gated benchmark timing the same workload (e2e/<q> is
 //     ParseE2E/<q>, rw/<d>/<b> is ParseRW/<d>/<b>) is significantly faster
 //     and the A/A' control is quiet: such a rise is reported as

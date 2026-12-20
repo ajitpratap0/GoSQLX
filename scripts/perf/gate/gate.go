@@ -130,25 +130,71 @@ func finish(c Cmp, base, head []float64) Cmp {
 	return c
 }
 
-// compareIr compares instructions/op by the minimum of each arm's samples,
-// not the median. The counter's noise is one-sided: interrupts, page faults
-// and other process activity can only add user-space instructions to a run,
-// never remove real work, so the smallest sample is the best estimate of the
-// true count. ab.sh derives each sample as (count at n2 - count at n1) /
-// (n2 - n1); the n2 run is about ten times longer and collects most of that
-// additive noise, so a disturbed sample reads high. The median of three is
-// not robust to it: in PR #1104 (a change off the parse path) two of the
-// three head samples of e2e/complex picked up about 8% extra instructions
-// (base 109767, 109527, 108974; head 116883, 109199, 118434), the median
-// rose 6.7% and the gate reported a regression; the minima differ by 0.2%.
-// P and Separated still come from all samples; the rule reads DeltaPct only.
-func compareIr(base, head []float64) Cmp {
-	if len(base) == 0 || len(head) == 0 {
+// Raw instruction counts ab.sh records with every perfdriver sample, next to
+// the derived instructions/op: the operation counts of the short (n1) and
+// long (n2) run and the instructions each counted.
+const (
+	unitIrN1Ops   = "n1-ops"
+	unitIrN1Count = "n1-instructions"
+	unitIrN2Ops   = "n2-ops"
+	unitIrN2Count = "n2-instructions"
+)
+
+// irEstimates returns one arm's instructions/op samples and its estimate of
+// the true count.
+//
+// The counter's noise is one-sided: interrupts, page faults and other process
+// activity can only add user-space instructions to a run, never remove real
+// work. ab.sh counts each case at two operation counts, n1 and n2, and a
+// sample is (count(n2) - count(n1)) / (n2 - n1). Interference in the n2 run
+// raises that sample, interference in the n1 run lowers it, so the minimum of
+// the samples is biased low by a disturbed short run and could hide a real
+// regression. Each count is instead estimated on its own by the minimum over
+// the samples (the least disturbed run of that length), and the estimate is
+// (min count(n2) - min count(n1)) / (n2 - n1): one undisturbed run of each
+// length is enough, and no disturbance can lower it.
+//
+// Input without the raw counts (an older ab.sh), or with inconsistent ones,
+// falls back to the minimum of the derived samples.
+func irEstimates(r *Run, name string) (samples []float64, est float64) {
+	samples = r.Get(name, unitIr)
+	if len(samples) == 0 {
+		return nil, 0
+	}
+	est, _ = minMax(samples)
+	n1, n2 := r.Get(name, unitIrN1Ops), r.Get(name, unitIrN2Ops)
+	c1, c2 := r.Get(name, unitIrN1Count), r.Get(name, unitIrN2Count)
+	if len(c1) == 0 || len(c1) != len(samples) || len(c2) != len(c1) || len(n1) != len(c1) || len(n2) != len(c1) {
+		return samples, est
+	}
+	lo1, hi1 := minMax(n1)
+	lo2, hi2 := minMax(n2)
+	if lo1 != hi1 || lo2 != hi2 || lo2 <= lo1 {
+		return samples, est
+	}
+	m1, _ := minMax(c1)
+	m2, _ := minMax(c2)
+	if m2 <= m1 {
+		return samples, est
+	}
+	return samples, (m2 - m1) / (lo2 - lo1)
+}
+
+// compareIr compares instructions/op of one perfdriver case by each arm's
+// irEstimates, not the median of its samples. The median of few samples is
+// not robust to the counter's one-sided noise: in PR #1104 (a change off the
+// parse path) two of the three head samples of e2e/complex picked up about 8%
+// extra instructions (base 109767, 109527, 108974; head 116883, 109199,
+// 118434), the median rose 6.7% and the gate reported a regression; the
+// minima differ by 0.2%. P and Separated still come from all derived samples;
+// the rule reads DeltaPct only.
+func compareIr(base, head *Run, name string) Cmp {
+	bs, be := irEstimates(base, name)
+	hs, he := irEstimates(head, name)
+	if len(bs) == 0 || len(hs) == 0 {
 		return Cmp{}
 	}
-	bLo, _ := minMax(base)
-	hLo, _ := minMax(head)
-	return finish(Cmp{OK: true, Base: bLo, Head: hLo, NBase: len(base), NHead: len(head), SpreadPct: math.NaN()}, base, head)
+	return finish(Cmp{OK: true, Base: be, Head: he, NBase: len(bs), NHead: len(hs), SpreadPct: math.NaN()}, bs, hs)
 }
 
 // compareLayouts compares two arms whose samples come from several code
@@ -475,7 +521,7 @@ func Evaluate(in Inputs, cfg Config) Result {
 			timedRows[r.Name] = r
 		}
 		for _, name := range in.IrBase.Names {
-			c := compareIr(in.IrBase.Get(name, unitIr), in.IrHead.Get(name, unitIr))
+			c := compareIr(in.IrBase, in.IrHead, name)
 			if !c.OK {
 				continue
 			}
@@ -965,7 +1011,7 @@ func Markdown(res Result, cfg Config, meta Meta) string {
 		fmt.Fprintf(&b, "Rules: each arm runs %d randomized code layouts (`-ldflags=-randlayout`); time regresses at >= +%.3g%% when significant at a false discovery rate of %.3g "+
 			"over the suite (Benjamini-Hochberg on exact Mann-Whitney U p-values of the per-layout medians, so a regression must hold across layouts, not within one binary), "+
 			"or a suite geomean >= +%.3g%% (per-layout suite geomeans, same test); "+
-			"allocs/op must not increase; B/op must not rise more than %.3g%%; instructions/op (minimum of each arm's samples) must not rise more than %.3g%% unless the benchmark timing the same workload is significantly faster. "+
+			"allocs/op must not increase; B/op must not rise more than %.3g%%; instructions/op ((minimum long-run count - minimum short-run count) / extra operations, per arm) must not rise more than %.3g%% unless the benchmark timing the same workload is significantly faster. "+
 			"The A/A' control runs the base revision under a disjoint set of layout seeds; when more than %.3g%% of benchmarks move over %.3g%% in it, "+
 			"the run is noisy: re-run once, then inconclusive (neutral). Benchmarks under %.0f%% estimated power for a lone +%.3g%% slowdown at alpha/m get extra layouts (adaptive, budget-limited); plans size to %.0f%% estimated power, and time is judged over all of each benchmark's layouts.\n\n",
 			res.Layouts, cfg.TimePct, cfg.Alpha, cfg.GeomeanPct, cfg.BytesPct, cfg.IrPct, cfg.AANoisyFraction, cfg.AADeltaPct, cfg.LowPowerTarget*100, cfg.LowPowerShiftPct, powerSizingTarget(cfg)*100)
@@ -976,7 +1022,7 @@ func Markdown(res Result, cfg Config, meta Meta) string {
 	} else {
 		fmt.Fprintf(&b, "Rules: time regresses at >= +%.3g%% when significant at a false discovery rate of %.3g over the suite (Benjamini-Hochberg on Mann-Whitney U p-values), "+
 			"or a suite geomean >= +%.3g%% (per-round geomeans, Mann-Whitney U); "+
-			"allocs/op must not increase; B/op must not rise more than %.3g%%; instructions/op (minimum of each arm's samples) must not rise more than %.3g%% unless the benchmark timing the same workload is significantly faster. "+
+			"allocs/op must not increase; B/op must not rise more than %.3g%%; instructions/op ((minimum long-run count - minimum short-run count) / extra operations, per arm) must not rise more than %.3g%% unless the benchmark timing the same workload is significantly faster. "+
 			"An A/A control with more than %.3g%% of benchmarks moving over %.3g%% is noisy: re-run once, then inconclusive (neutral). "+
 			"Code layouts were not randomized, so a change that only moves code can look like a regression.\n\n",
 			cfg.TimePct, cfg.Alpha, cfg.GeomeanPct, cfg.BytesPct, cfg.IrPct, cfg.AANoisyFraction, cfg.AADeltaPct)

@@ -16,10 +16,12 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
+	"gopkg.in/yaml.v3"
 )
 
 const repoRoot = "../../.."
@@ -33,7 +35,7 @@ func readRepoFile(t *testing.T, rel string) string {
 	return string(b)
 }
 
-var perfWorkflows = []string{".github/workflows/perf-gate.yml", ".github/workflows/bench-compare.yml"}
+var perfWorkflows = []string{".github/workflows/perf-gate.yml", ".github/workflows/perf-dispatch.yml", ".github/workflows/bench-compare.yml"}
 
 // TestPerfWorkflowsPinOneGoToolchain: perf numbers from the gate and from the
 // competitor harness are only comparable when both are built by the same Go
@@ -74,8 +76,10 @@ func TestPerfWorkflowsPinOneGoToolchain(t *testing.T) {
 			}
 		}
 	}
-	if a, b := pins[perfWorkflows[0]], pins[perfWorkflows[1]]; a != b {
-		t.Errorf("perf workflows pin different toolchains: %s=%s, %s=%s", perfWorkflows[0], a, perfWorkflows[1], b)
+	for _, wf := range perfWorkflows[1:] {
+		if a, b := pins[perfWorkflows[0]], pins[wf]; a != b {
+			t.Errorf("perf workflows pin different toolchains: %s=%s, %s=%s", perfWorkflows[0], a, wf, b)
+		}
 	}
 }
 
@@ -250,14 +254,14 @@ func TestGOMEMLIMITIsValidated(t *testing.T) {
 	}
 }
 
-// TestWorkflowGOMEMLIMITCheckMatchesLib: perf-gate.yml validates the
+// TestWorkflowGOMEMLIMITCheckMatchesLib: perf-dispatch.yml validates the
 // gomemlimit input inline, before checkout; it must accept exactly what
 // perf_check_gomemlimit accepts.
 func TestWorkflowGOMEMLIMITCheckMatchesLib(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not installed")
 	}
-	lines := strings.Split(readRepoFile(t, ".github/workflows/perf-gate.yml"), "\n")
+	lines := strings.Split(readRepoFile(t, ".github/workflows/perf-dispatch.yml"), "\n")
 	var script []string
 	for i, l := range lines {
 		if strings.TrimSpace(l) != "- name: Validate inputs" {
@@ -272,7 +276,7 @@ func TestWorkflowGOMEMLIMITCheckMatchesLib(t *testing.T) {
 		break
 	}
 	if len(script) == 0 {
-		t.Fatal("perf-gate.yml: no \"Validate inputs\" run block")
+		t.Fatal("perf-dispatch.yml: no \"Validate inputs\" run block")
 	}
 	lib := filepath.Join(repoRoot, "scripts", "perf", "lib.sh")
 	for _, v := range []string{"", "off", "64MiB", "1GiB", "100B", "67108864", "64Mi", "64MB", "6.4MiB", "-1", "abc", "64 MiB", "MiB", "B", "4TiB", "1PiB", "1EiB"} {
@@ -538,9 +542,10 @@ func TestPlanHelpersInLib(t *testing.T) {
 }
 
 func TestPerfGateBudgetFitsTheJob(t *testing.T) {
-	wf := readRepoFile(t, ".github/workflows/perf-gate.yml")
+	gateSrc := readRepoFile(t, ".github/workflows/perf-gate.yml")
+	dispatch := readRepoFile(t, ".github/workflows/perf-dispatch.yml")
 	ab := readRepoFile(t, "scripts/perf/ab.sh")
-	input := regexp.MustCompile(`(?s)\n      power_budget:\n(.*?)(?:\n      [a-z_]+:|\n\S)`).FindStringSubmatch(wf)
+	input := regexp.MustCompile(`(?s)\n      power_budget:\n(.*?)(?:\n      [a-z_]+:|\n\S)`).FindStringSubmatch(dispatch)
 	if input == nil {
 		t.Fatal("power_budget dispatch input missing")
 	}
@@ -548,21 +553,46 @@ func TestPerfGateBudgetFitsTheJob(t *testing.T) {
 	if def == nil {
 		t.Fatal("power_budget numeric default missing")
 	}
-	limits := regexp.MustCompile(`timeout-minutes:\s*\$\{\{[^\n]*\|\|\s*([0-9]+)\s*\}\}`).FindAllStringSubmatch(wf, -1)
-	if len(limits) < 2 {
-		t.Fatalf("gate job/step timeout expressions missing: %v", limits)
+	for _, src := range []string{gateSrc, dispatch} {
+		if !strings.Contains(src, `-B "${POWER_BUDGET:-`+def[1]+`}" -E 2100`) {
+			t.Errorf("gate flags must pass power budget %s and absolute deadline", def[1])
+		}
 	}
-	job, step := limits[0][1], limits[1][1]
-	// After a regression the profile step runs too (scripts/perf/profile-regressed.sh).
-	prof := regexp.MustCompile(`(?s)- name: Profile the regressed benchmarks.*?\n\s+timeout-minutes:\s*([0-9]+)\n`).FindStringSubmatch(wf)
-	if prof == nil {
-		t.Fatal("profile step timeout missing")
+	// The PR gate: literal job and step timeouts.
+	gate := struct {
+		Jobs map[string]struct {
+			TimeoutMinutes int `yaml:"timeout-minutes"`
+			Steps          []struct {
+				Name           string `yaml:"name"`
+				TimeoutMinutes int    `yaml:"timeout-minutes"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}{}
+	if err := yaml.Unmarshal([]byte(gateSrc), &gate); err != nil {
+		t.Fatal(err)
 	}
-	bashLib(t, []string{"B=" + def[1], "JOB=" + job, "STEP=" + step, "PROF=" + prof[1]}, `[ "$STEP" -ge "$((22+(B+59)/60+1))" ]; [ "$((STEP+PROF))" -le "$((JOB-3))" ]; [ "$PROF" -le 5 ]; [ "$JOB" -le 50 ]`)
-	if !strings.Contains(wf, `-B "${POWER_BUDGET:-600}" -E 2100`) {
-		t.Error("gate flags must pass power budget and absolute deadline")
+	limits := [][2]string{{strconv.Itoa(gate.Jobs["gate"].TimeoutMinutes), ""}}
+	for _, st := range gate.Jobs["gate"].Steps {
+		if st.Name == "Run perf gate" {
+			limits[0][1] = strconv.Itoa(st.TimeoutMinutes)
+		}
 	}
-	bashLib(t, []string{"STEP=" + step}, `[ 2100 -lt "$((STEP*60))" ]`)
+	// The dispatch: gate-mode branch of the timeout expressions.
+	expr := regexp.MustCompile(`timeout-minutes:\s*\$\{\{[^\n]*\|\|\s*([0-9]+)\s*\}\}`).FindAllStringSubmatch(dispatch, -1)
+	if len(expr) < 2 {
+		t.Fatalf("dispatch job/step timeout expressions missing: %v", expr)
+	}
+	limits = append(limits, [2]string{expr[0][1], expr[1][1]})
+	for i, src := range []string{gateSrc, dispatch} {
+		job, step := limits[i][0], limits[i][1]
+		// After a regression the profile step runs too (scripts/perf/profile-regressed.sh).
+		prof := regexp.MustCompile(`(?s)- name: Profile the regressed benchmarks.*?\n\s+timeout-minutes:\s*([0-9]+)\n`).FindStringSubmatch(src)
+		if prof == nil || job == "0" || step == "" || step == "0" {
+			t.Fatalf("workflow %d: gate job %q, step %q or profile step timeout missing", i, job, step)
+		}
+		bashLib(t, []string{"B=" + def[1], "JOB=" + job, "STEP=" + step, "PROF=" + prof[1]}, `[ "$STEP" -ge "$((22+(B+59)/60+1))" ]; [ "$((STEP+PROF))" -le "$((JOB-3))" ]; [ "$PROF" -le 5 ]; [ "$JOB" -le 50 ]`)
+		bashLib(t, []string{"STEP=" + step}, `[ 2100 -lt "$((STEP*60))" ]`)
+	}
 	if !regexp.MustCompile(`(?m)\b(?:power_budget|budget|ext_budget)=` + def[1] + `\b`).MatchString(ab) {
 		t.Errorf("ab.sh -G default does not match workflow %s", def[1])
 	}

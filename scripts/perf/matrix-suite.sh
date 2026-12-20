@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # matrix-suite.sh - print the full benchmark matrix as a perf-gate suite file
 # (the format of scripts/perf/gate-suite.txt) for the "matrix" dispatch mode of
-# .github/workflows/perf-gate.yml: every package under ./pkg and
+# .github/workflows/perf-dispatch.yml: every package under ./pkg and
 # ./wasm/internal that has benchmarks, with the regex "." (the packages
 # `task bench:matrix` runs), except pkg/cbinding, which needs CGO
 # (`task test:cbinding` covers it). The list is generated, so a package that

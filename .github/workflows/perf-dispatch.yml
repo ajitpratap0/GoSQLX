@@ -1,0 +1,290 @@
+name: Perf Dispatch
+
+# Manual perf runs (workflow_dispatch only); the methodology is the one of
+# perf-gate.yml, whose header describes it.
+#
+# - mode "gate": the A/B gate between explicit base/head revisions.
+# - mode "matrix": the same interleaved A/B over the full benchmark matrix
+#   (scripts/perf/matrix-suite.sh, about 900 benchmarks; default 5 rounds of
+#   100ms, roughly an hour; base = head gives an A/A of the whole matrix). A
+#   report, not a verdict (continue-on-error).
+# - mode "profile": pprof (-cpu 1, GOGC=off, -cpu 4) of the gap queries, perf
+#   stat counters where the PMU allows, and cachegrind cache simulation (L1i
+#   included) for one revision (input to W0-14).
+#
+# Why a separate workflow: every job of a run reports a check on the run's
+# commit, and a skipped job reports a skipped check, which passes a required
+# check. So no job here may be named "A/B perf gate", and perf-gate.yml (whose
+# gate job carries that name) has no workflow_dispatch trigger; a dispatch on
+# a PR branch reports "A/B perf dispatch (not a required check)" and can
+# neither satisfy nor replace the PR's required check, whatever base/head it
+# was given. scripts/perf/gate/workflow_test.go checks both.
+#
+# YAML anchors cannot reach across files, and keeping the dispatch jobs in
+# perf-gate.yml is exactly what this file avoids; a composite action would
+# be loaded from the inputs.head checkout (an arbitrary, possibly older
+# revision) and cannot carry step timeouts. So the shared steps are written
+# out here and TestPerfDispatchMirrorsTheGate keeps them equal to the gate's.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'gate: A/B of base vs head over the gated suite; matrix: the same A/B over the full benchmark matrix; profile: CPU profiles, perf counters and cachegrind of head'
+        type: choice
+        options: [gate, matrix, profile]
+        default: gate
+      base:
+        description: 'gate mode: base revision (default origin/main)'
+        required: false
+        default: ''
+      head:
+        description: 'Revision to check out as head (default: the branch this run is dispatched on)'
+        required: false
+        default: ''
+      rounds:
+        description: 'gate/matrix mode: interleaved rounds, at least layouts (default 20; matrix 5)'
+        required: false
+        default: ''
+      layouts:
+        description: 'gate/matrix mode: randomized code layouts per arm, -ldflags=-randlayout (default 20; matrix: one per round; 0 disables randomization)'
+        required: false
+        default: ''
+      power_budget:
+        description: 'gate mode: seconds of adaptive extra layouts for low-power benchmarks (default 600; 0 disables)'
+        required: false
+        default: '600'
+      benchtime:
+        description: 'gate/matrix mode: -test.benchtime per run (default 100ms); profile mode: per profile (default 5s)'
+        required: false
+        default: ''
+      gomemlimit:
+        description: 'GOMEMLIMIT of the GOGC=off runs (default: scripts/perf/lib.sh; "off" leaves it unset)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-dispatch-${{ github.ref }}-${{ inputs.mode }}-${{ inputs.gomemlimit }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+  # Same release as perf-gate.yml and bench-compare.yml
+  # (scripts/perf/gate/config_test.go keeps them equal).
+  PERF_GO_VERSION: '1.27.5'
+  PERF_GOMEMLIMIT: ${{ inputs.gomemlimit }}
+  PERF_GATE_ENFORCE: 'true'
+
+jobs:
+  ab:
+    # Literal, and never "A/B perf gate" (see the header). A gate-mode
+    # regression still fails this job, but it is not the required check.
+    name: A/B perf dispatch (not a required check)
+    if: inputs.mode != 'profile'
+    runs-on: ubuntu-latest
+    # Gate mode: the budget of perf-gate.yml's gate job.
+    timeout-minutes: ${{ inputs.mode == 'matrix' && 240 || 50 }}
+    steps:
+      - name: Validate inputs
+        # A GOMEMLIMIT the runtime rejects would make every benchmark binary
+        # panic at startup; fail here with a clear input error instead. Same
+        # rule as perf_check_gomemlimit in scripts/perf/lib.sh (a test keeps
+        # them equal), inlined so it runs before any checked-out code.
+        env:
+          LIMIT: ${{ inputs.gomemlimit }}
+          POWER_BUDGET: ${{ inputs.power_budget }}
+        run: |
+          case $POWER_BUDGET in
+            '') ;;
+            *[!0-9]*) echo "::error::power_budget must contain only decimal digits"; exit 1 ;;
+          esac
+          n=$LIMIT
+          case $n in *B) n=${n%B} n=${n%[KMGT]i} ;; esac
+          case $LIMIT in
+            '' | off) ;;
+            *[!0-9A-Za-z]*) bad=1 ;;
+            *) case $n in '' | *[!0-9]*) bad=1 ;; esac ;;
+          esac
+          if [ -n "${bad:-}" ]; then
+            echo "::error::gomemlimit must be off or digits with an optional B/KiB/MiB/GiB/TiB suffix (e.g. 64MiB), got '$LIMIT'"
+            exit 1
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.head || '' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The next three steps are the same in perf-gate.yml
+      # (TestPerfDispatchMirrorsTheGate keeps them equal).
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.PERF_GO_VERSION }}
+          check-latest: false
+          # No Go cache: this job can check out an arbitrary revision
+          # (inputs.head), and a cache saved from it would land in the
+          # default branch's scope and be restored by later trusted runs
+          # (CodeQL actions/cache-poisoning). The cost is a module
+          # download and a cold build, small next to the timed runs.
+          cache: false
+
+      - name: Install instruction counters (best effort)
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends valgrind linux-tools-common "linux-tools-$(uname -r)" >/dev/null ||
+            sudo apt-get install -y -qq --no-install-recommends valgrind >/dev/null
+          sudo sysctl -w kernel.perf_event_paranoid=1
+
+      - name: Install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@v0.0.0-20260908200009-22c9c6c9d4da
+
+      - name: Resolve base revision
+        id: refs
+        env:
+          INPUT_BASE: ${{ inputs.base }}
+        run: |
+          base=${INPUT_BASE:-origin/main}
+          base=$(git rev-parse --verify "$base^{commit}")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "Base $base, head $(git rev-parse HEAD)"
+
+      - name: Run perf gate
+        id: gate
+        continue-on-error: ${{ env.PERF_GATE_ENFORCE != 'true' || inputs.mode == 'matrix' }}
+        timeout-minutes: ${{ inputs.mode == 'matrix' && 230 || 40 }}
+        env:
+          BASE: ${{ steps.refs.outputs.base }}
+          MODE: ${{ inputs.mode }}
+          ROUNDS: ${{ inputs.rounds }}
+          LAYOUTS: ${{ inputs.layouts }}
+          BENCHTIME: ${{ inputs.benchtime }}
+          POWER_BUDGET: ${{ inputs.power_budget }}
+          # Fresh layouts every run and every re-run attempt; the seeds are in
+          # the report, so a run can be reproduced with ab.sh -S.
+          SEED: ${{ github.run_id }}${{ github.run_attempt }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/perf-gate"
+          if [ "$MODE" = matrix ]; then
+            # The full matrix: base vs head interleaved like the gate, without
+            # the A/A arm and instruction counts (too slow at this size). It
+            # is a report (continue-on-error), not a verdict.
+            scripts/perf/matrix-suite.sh > "$RUNNER_TEMP/matrix-suite.txt"
+            cp "$RUNNER_TEMP/matrix-suite.txt" "$RUNNER_TEMP/perf-gate/"
+            # One randomized layout per round (5 by default), so the matrix
+            # also averages over code placement.
+            rounds=${ROUNDS:-5}
+            flags=(-r "$rounds" -k "${LAYOUTS:-$rounds}" -S "$SEED" -t "${BENCHTIME:-100ms}" -s "$RUNNER_TEMP/matrix-suite.txt" -T 'Matrix A/B')
+          else
+            # The gate's flags, from perf-gate.yml (kept equal by a test).
+            flags=(-G -r "${ROUNDS:-20}" -k "${LAYOUTS:-20}" -S "$SEED" -t "${BENCHTIME:-100ms}" -B "${POWER_BUDGET:-600}" -E 2100)
+            [ "$PERF_GATE_ENFORCE" = true ] && flags+=(-e)
+          fi
+          scripts/perf/ab.sh "${flags[@]}" -o "$RUNNER_TEMP/perf-gate" "$BASE" 2>&1 | tee "$RUNNER_TEMP/perf-gate.log"
+
+      - name: Profile the regressed benchmarks (best effort)
+        # After a regression verdict only (the script checks the status
+        # file); a few seconds per benchmark on the head binaries ab.sh
+        # built. It never changes the verdict.
+        if: always() && steps.gate.outcome != 'skipped' && inputs.mode == 'gate'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: scripts/perf/profile-regressed.sh "$RUNNER_TEMP/perf-gate"
+
+      - name: Job summary
+        if: always()
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          out="$RUNNER_TEMP/perf-gate"
+          mkdir -p "$out"
+          if [ ! -f "$out/report.md" ]; then
+            {
+              echo '<!-- perf-gate-report -->'
+              if [ "$MODE" = matrix ]; then
+                echo '## Matrix A/B: ERROR (report only, not a gate verdict)'
+              else
+                echo '## Perf gate (dispatch): ERROR (no verdict)'
+              fi
+              echo
+              echo "Runner CPU: \`$(. scripts/perf/lib.sh && perf_cpu_model)\`."
+              echo
+              echo "The run did not produce a report; see the \"Run perf gate\" step log of ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Last lines:"
+              echo
+              echo '```'
+              tail -n 30 "$RUNNER_TEMP/perf-gate.log" 2>/dev/null || echo '(no log)'
+              echo '```'
+            } > "$out/report.md"
+          fi
+          if [ -s "$out/profile/summary.md" ]; then
+            {
+              echo
+              echo "### CPU profiles of the regressed benchmarks"
+              echo
+              echo "Best effort, head binaries; in the \`perf-gate-${GITHUB_RUN_ID}\` artifact (\`go tool pprof\` the .pprof files):"
+              echo
+              cat "$out/profile/summary.md"
+            } >> "$out/report.md"
+          fi
+          cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
+          cp "$RUNNER_TEMP/perf-gate.log" "$out/ab.log" 2>/dev/null || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: perf-gate-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/perf-gate/
+            !${{ runner.temp }}/perf-gate/src/
+            !${{ runner.temp }}/perf-gate/bin/
+          retention-days: 30
+          if-no-files-found: warn
+
+  profile:
+    name: Profiles of the gap queries
+    if: inputs.mode == 'profile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.head || '' }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.PERF_GO_VERSION }}
+          check-latest: false
+          # No Go cache: see the ab job.
+          cache: false
+
+      - name: Install perf and valgrind (best effort)
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          # valgrind first: cachegrind's cache simulation is the only L1i data
+          # on hosted runners, whose virtualised PMU usually lacks perf events.
+          sudo apt-get install -y -qq --no-install-recommends valgrind >/dev/null
+          sudo apt-get install -y -qq --no-install-recommends linux-tools-common "linux-tools-$(uname -r)" >/dev/null
+          sudo sysctl -w kernel.perf_event_paranoid=-1
+
+      - name: Profile
+        env:
+          BENCHTIME: ${{ inputs.benchtime || '5s' }}
+        run: scripts/perf/profile.sh -o "$RUNNER_TEMP/profile" -t "$BENCHTIME" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload profiles
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: perf-profile-${{ github.run_id }}
+          path: ${{ runner.temp }}/profile/
+          retention-days: 90

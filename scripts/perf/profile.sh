@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # profile.sh - CPU profiles of the parse gap queries, the input for the amd64
-# profiling task (PLAN W0-14). The perf-gate workflow runs it in "profile"
+# profiling task (PLAN W0-14). The perf-dispatch workflow runs it in "profile"
 # mode on a chosen revision; `task bench:profile` runs it locally.
 #
 # For each query it records a pprof CPU profile of BenchmarkParseE2E/<q> in

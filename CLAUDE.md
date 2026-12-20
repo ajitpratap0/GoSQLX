@@ -33,18 +33,18 @@ GoSQLX is a **production-ready**, **race-free**, high-performance SQL parsing SD
 
 ## Agent Routing (AI-assisted work in this repo)
 
-- **Implementation and grunt work go to Codex** via `~/.claude/scripts/codex-implement`
-  (fast service tier). Use `--model gpt-6.1-sol` for hard or cross-cutting
-  changes, `gpt-6.1-terra` for standard tasks, and `gpt-6-luna` for mechanical
-  edits, docs and bulk fixes.
+- **Send bounded implementation to Codex** via `~/.claude/scripts/codex-implement`
+  (fast service tier) when owned files, acceptance cases and verification commands
+  can be stated up front and the change is big enough to repay the brief; make
+  small edits directly. Use `--model gpt-6.3-astra` for hard or cross-cutting
+  changes, `gpt-6.2-sol` (the wrapper default) for standard tasks, and
+  `gpt-6-luna` for mechanical edits, docs and bulk fixes.
 - **When the work has to be done in Claude**, use Sonnet 5.5 for implementation and
   review and Haiku 5.5 for extraction, docs and simple checks.
 - **Opus 5.5 plans and orchestrates.** It writes each change's plan and the
   Codex brief, coordinates the work through dynamic workflows and makes
   decisions. **Opus reviews every plan before Codex implements it and every
-  PR before it merges**, with no exceptions for earlier approvals. It does
-  not do bulk implementation. Use it
-  only when it is needed, to save usage limits.
+  PR before it merges**, with no exceptions for earlier approvals.
 - **Cleanup is part of every task.** When a task finishes (merged, closed or
   skipped), remove its worktree and its local and remote branches, its Codex
   run directories and per-run `GOCACHE` dirs, any probe or throwaway branches,
@@ -131,8 +131,8 @@ Notes:
 
 This project uses [Task](https://taskfile.dev) as the task runner:
 ```bash
-go install github.com/go-task/task/v3/cmd/task@latest
-# Or: brew install go-task (macOS)
+brew install go-task                                  # macOS
+go install github.com/go-task/task/v3/cmd/task@v3.55.0   # elsewhere (pinned)
 ```
 
 ### Essential Commands
@@ -142,7 +142,7 @@ task build              # Build all packages
 task build:cli          # Build CLI binary
 task install            # Install CLI globally
 task test               # Run all tests
-task test:race          # Run tests with race detection (CRITICAL)
+task test:race          # Run tests with race detection (required)
 task test:pkg PKG=./pkg/sql/parser  # Test specific package
 task bench              # Run benchmarks with memory tracking
 task coverage           # Generate coverage report
@@ -257,7 +257,7 @@ Use the visitor pattern in `pkg/sql/ast/visitor.go` to traverse and inspect AST.
 
 ## Release Workflow
 
-**CRITICAL**: Main branch is protected. Never create tags in feature branches.
+Main is protected, and tags are created only from main after the release PR merges.
 
 ```bash
 # 1. Develop in feature branch

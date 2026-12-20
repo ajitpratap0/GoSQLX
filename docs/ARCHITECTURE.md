@@ -904,7 +904,7 @@ underweighted. Therefore:
   (`-ignore='runtime.kevent|runtime.madvise'`).
 - Take GC and scheduler shares from `runtime/metrics` (`/cpu/classes/*`),
   `GODEBUG=gctrace=1` or `go tool trace`, not from a darwin profile.
-- Treat Linux CI profiles (`perf-gate.yml` profile mode, `pgo-refresh.yml`)
+- Treat Linux CI profiles (`perf-dispatch.yml` profile mode, `pgo-refresh.yml`)
   as the reference.
 - Do not combine a CPU profile with a sub-KiB `-memprofilerate`: stack
   unwinding for the memory profile then dominates the CPU profile.

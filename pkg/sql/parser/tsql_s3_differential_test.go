@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"math/rand"
 	"os"
 	"reflect"
 	"strings"
@@ -84,43 +83,20 @@ func tsqlS3Inputs(t *testing.T) []tsqlS3Input {
 			add(fmt.Sprintf("depth/%s/missing-end/%d", kind, depth), prefix+strings.TrimSuffix(block, "END "))
 		}
 	}
-	// Fixed PRNG seed gives mutation coverage without depending on fuzz scheduling.
-	rng := rand.New(rand.NewSource(0x53c0ffee))
-	var generated func(int) string
-	generated = func(depth int) string {
-		leaves := []string{"SELECT 1", "SELECT @x", "PRINT 'END ELSE'", "UPDATE t SET a = 1", "SELECT FROM", "BREAK", "RETURN"}
-		if depth == 0 {
-			return leaves[rng.Intn(len(leaves))]
-		}
-		conds := []string{"@x = 1", "(@x < 2)", "EXISTS (SELECT 1 FROM t)", "@x + 1 > 0", "CASE WHEN @x = 1 THEN 1 ELSE 0 END = 1"}
-		cond := conds[rng.Intn(len(conds))]
-		switch rng.Intn(5) {
-		case 0:
-			return "IF " + cond + " " + generated(depth-1)
-		case 1:
-			return "IF " + cond + " " + generated(depth-1) + "; ELSE " + generated(depth-1)
-		case 2:
-			return "WHILE " + cond + " " + generated(depth-1)
-		case 3:
-			return "BEGIN " + generated(depth-1) + "; " + generated(depth-1) + "; END"
-		default:
-			return "BEGIN TRY " + generated(depth-1) + "; END TRY BEGIN CATCH " + generated(depth-1) + "; END CATCH"
-		}
+	// These exact generated mutations were captured with the legacy parser
+	// oracle. Keep their inputs stable when changing the test harness.
+	data, err := os.ReadFile("testdata/tsql_s3_generated.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i := 0; i < 180; i++ {
-		sql := generated(1 + rng.Intn(4))
-		switch i % 9 {
-		case 0:
-			sql += "\nGO\nSELECT 9"
-		case 1:
-			sql = "BEGIN " + sql + "; SELECT 9; END"
-		case 2:
-			sql = strings.TrimSuffix(sql, "END")
-		case 3:
-			sql += "; ELSE"
-		case 4:
-			sql = "IF @outer = 0 " + sql + "; ELSE SELECT 9"
-		}
+	var generated []string
+	if err := json.Unmarshal(data, &generated); err != nil {
+		t.Fatal(err)
+	}
+	if len(generated) != 180 {
+		t.Fatalf("generated mutation count = %d, want 180", len(generated))
+	}
+	for i, sql := range generated {
 		add(fmt.Sprintf("generated/%03d", i), sql)
 	}
 	for _, path := range tsqlBoundaryFiles(t) {

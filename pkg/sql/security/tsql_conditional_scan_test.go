@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -23,10 +24,14 @@ func TestScanTSQLConditionalsMatchVerbatimForm(t *testing.T) {
 		// Main reports no STACKED_QUERY inside a BEGIN ... END body, verbatim
 		// or typed; a block body is still scanned for other patterns.
 		{"if block", "IF @x = 1 BEGIN SELECT 1; EXEC xp_cmdshell 'dir'; END", "IF", PatternOutOfBand},
+		{"if block statements", "IF @x = 1 BEGIN SELECT 1; DROP TABLE users; END", "IF", ""},
 		{"if else", "IF @x = 1 SELECT 1 ELSE SELECT * FROM users WHERE 1 = 1", "IF", PatternTautology},
 		{"else if", "IF @x = 1 SELECT 1 ELSE IF @x = 2 EXEC xp_cmdshell 'dir' ELSE SELECT 2", "IF", PatternOutOfBand},
 		{"while block", "WHILE @x = 1 BEGIN SELECT 1; EXEC xp_cmdshell 'dir'; END", "WHILE", PatternOutOfBand},
+		{"while block statements", "WHILE @x = 1 BEGIN SELECT 1; DROP TABLE users; END", "WHILE", ""},
 		{"while external", "WHILE @x = 1 EXEC xp_cmdshell 'dir'", "WHILE", PatternOutOfBand},
+		{"if source position", "\n\n IF @x = 1 EXEC xp_cmdshell 'dir' ELSE SELECT 1", "IF", PatternOutOfBand},
+		{"while source position", "\n\n WHILE @x = 1 EXEC xp_cmdshell 'dir'", "WHILE", PatternOutOfBand},
 		{"nested", "IF @x = 1 WHILE @y = 1 BEGIN SELECT * FROM users WHERE 1 = 1; END ELSE SELECT 2", "IF", PatternTautology},
 	}
 	for _, tt := range tests {
@@ -43,27 +48,41 @@ func TestScanTSQLConditionalsMatchVerbatimForm(t *testing.T) {
 				t.Fatalf("statement kind = %q, want %q", kind, tt.kind)
 			}
 			var text string
+			var pos models.Location
 			switch stmt := tree.Statements[0].(type) {
 			case *ast.IfStatement:
-				text = stmt.Text
+				text, pos = stmt.Text, stmt.Pos
 			case *ast.WhileStatement:
-				text = stmt.Text
+				text, pos = stmt.Text, stmt.Pos
 			default:
 				t.Fatalf("got %T, want typed %s", stmt, tt.kind)
 			}
 			if text == "" {
 				t.Fatal("parsed conditional has empty source text")
 			}
-			verbatim := &ast.AST{Statements: []ast.Statement{&ast.UtilityStatement{Kind: tt.kind, Text: text}}}
+			verbatim := &ast.AST{Statements: []ast.Statement{&ast.UtilityStatement{Kind: tt.kind, Text: text, Pos: pos}}}
 			got := NewScanner().Scan(tree)
 			want := NewScanner().Scan(verbatim)
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("typed findings differ from verbatim form:\ntyped: %+v\nverbatim: %+v", got, want)
 			}
-			if !slices.Contains(findingPatterns(got), tt.want) {
+			if tt.want == "" && got.TotalCount != 0 {
+				t.Fatalf("block statements produced findings: %+v", got.Findings)
+			}
+			if tt.want != "" && !slices.Contains(findingPatterns(got), tt.want) {
 				t.Fatalf("no %s finding in %+v", tt.want, got.Findings)
 			}
-			if ref := scanInspectReference(NewScanner(), tree); !reflect.DeepEqual(got, ref) {
+			// The reference walker intentionally omits source coordinates.
+			// Typed-versus-verbatim equality above checks coordinates directly.
+			withoutPositions := func(r *ScanResult) *ScanResult {
+				normalized := *r
+				normalized.Findings = append([]Finding(nil), r.Findings...)
+				for i := range normalized.Findings {
+					normalized.Findings[i].Line, normalized.Findings[i].Column = 0, 0
+				}
+				return &normalized
+			}
+			if ref := scanInspectReference(NewScanner(), tree); !reflect.DeepEqual(withoutPositions(got), withoutPositions(ref)) {
 				t.Fatalf("walker findings differ from reference:\nwalker: %+v\nreference: %+v", got, ref)
 			}
 		})

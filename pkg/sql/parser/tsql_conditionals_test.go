@@ -149,3 +149,78 @@ func TestTSQLConditionalFallbackConditions(t *testing.T) {
 		})
 	}
 }
+
+// A top-level IF whose branch body is a BEGIN ... END block followed by ELSE
+// types the block and the ELSE, as it does inside a block. The block scanner
+// alone would carry the block on through the ELSE.
+func TestTSQLTopLevelBlockBodyBeforeElse(t *testing.T) {
+	for _, tc := range []struct {
+		sql      string
+		branches int
+		thenKind string // %T of the first branch's body
+		elseKind string // %T of Else, "" for none
+	}{
+		{"IF @x = 1 BEGIN SELECT 1 END ELSE SELECT 2", 1, "*ast.BlockStatement", "*ast.SelectStatement"},
+		{"IF @x = 1 BEGIN SELECT 1; END ELSE BEGIN SELECT 2; END", 1, "*ast.BlockStatement", "*ast.BlockStatement"},
+		{"IF @x = 1 BEGIN SELECT 1 END ELSE IF @y = 2 BEGIN SELECT 2 END ELSE PRINT 3", 2, "*ast.BlockStatement", "*ast.UtilityStatement"},
+		{"IF @x = 1 BEGIN TRY SELECT 1 END TRY BEGIN CATCH PRINT 2 END CATCH ELSE SELECT 3", 1, "*ast.TryCatchStatement", "*ast.SelectStatement"},
+		{"IF @x = 1 BEGIN IF @y = 2 BEGIN SELECT 1 END ELSE SELECT 2 END ELSE SELECT 3", 1, "*ast.BlockStatement", "*ast.SelectStatement"},
+		{"IF @x = 1 -- c\nBEGIN /* ELSE */ SELECT 1 END\nELSE SELECT 2", 1, "*ast.BlockStatement", "*ast.SelectStatement"},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			tree := parseS2(t, tc.sql)
+			defer ast.ReleaseAST(tree)
+			if len(tree.Statements) != 1 {
+				t.Fatalf("statement count = %d", len(tree.Statements))
+			}
+			s, ok := tree.Statements[0].(*ast.IfStatement)
+			if !ok {
+				t.Fatalf("got %T", tree.Statements[0])
+			}
+			if len(s.Branches) != tc.branches {
+				t.Fatalf("branches = %d, want %d", len(s.Branches), tc.branches)
+			}
+			if got := fmt.Sprintf("%T", s.Branches[0].Then); got != tc.thenKind {
+				t.Errorf("then = %s, want %s", got, tc.thenKind)
+			}
+			got := ""
+			if s.Else != nil {
+				got = fmt.Sprintf("%T", s.Else)
+			}
+			if got != tc.elseKind {
+				t.Errorf("else = %q, want %q", got, tc.elseKind)
+			}
+			for i, b := range s.Branches {
+				if u, ok := b.Then.(*ast.UtilityStatement); ok && u.Kind == "BEGIN" {
+					t.Errorf("branch %d body is a verbatim BEGIN: %q", i, u.Text)
+				}
+			}
+			round := parseS2(t, tree.SQL())
+			defer ast.ReleaseAST(round)
+			if s2StatementShape(tree) != s2StatementShape(round) || tree.SQL() != round.SQL() {
+				t.Fatalf("round trip changed shape: %s -> %s", tree.SQL(), round.SQL())
+			}
+		})
+	}
+}
+
+func TestTSQLTopLevelBlockChainIsLinear(t *testing.T) {
+	sql := "IF @x=1 BEGIN SELECT 1 END" + strings.Repeat(" ELSE IF @x=1 BEGIN SELECT 1 END", 19999) + " ELSE SELECT 2"
+	start := time.Now()
+	tree := parseS2(t, sql)
+	elapsed := time.Since(start)
+	defer ast.ReleaseAST(tree)
+	if elapsed >= time.Second {
+		t.Fatalf("parse took %s (want under 1s)", elapsed)
+	}
+	t.Logf("parse took %s", elapsed)
+	s, ok := tree.Statements[0].(*ast.IfStatement)
+	if !ok || len(tree.Statements) != 1 || len(s.Branches) != 20000 || s.Else == nil {
+		t.Fatalf("got %d statements, %T", len(tree.Statements), tree.Statements[0])
+	}
+	for i, b := range s.Branches {
+		if _, ok := b.Then.(*ast.BlockStatement); !ok {
+			t.Fatalf("branch %d body is %T", i, b.Then)
+		}
+	}
+}

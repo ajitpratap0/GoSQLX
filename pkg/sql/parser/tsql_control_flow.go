@@ -56,6 +56,9 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 	}
 	text := p.renderTokenRange(start, end)
 	p.restoreState(saved)
+	if typed != nil && !p.tsqlNestActive() && tsqlSwallowedElse(typed) {
+		typed = p.tsqlRetypeConditional(start, end, kind == "IF", typed)
+	}
 	p.seek(end)
 	if typed != nil && end > len(p.tokens) {
 		// A body read past the last token (a block open at the end of
@@ -74,6 +77,51 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 		return &ast.WhileStatement{StmtSpan: span, Condition: branch.Condition, Body: branch.Then, BodyUnterminated: true, Text: text}, true, nil
 	}
 	return &ast.UtilityStatement{Kind: kind, Text: text, Pos: pos}, true, nil
+}
+
+// tsqlSwallowedElse reports whether a branch body of typed is a verbatim
+// BEGIN ... END that ran on through the ELSE after its END. That is how an
+// outermost block parses when an ELSE follows it: the block scanner, which
+// decides where a top-level block ends, does not stop at that ELSE, so the
+// block falls back to the verbatim form and takes the rest of the chain.
+func tsqlSwallowedElse(typed *ast.IfStatement) bool {
+	for _, branch := range typed.Branches {
+		if u, ok := branch.Then.(*ast.UtilityStatement); ok && u.Kind == "BEGIN" {
+			return true
+		}
+	}
+	return false
+}
+
+// tsqlRetypeConditional types the IF / WHILE made of tokens [start, end)
+// again with the block state active over that range, as it is for an IF
+// inside a block, so that a BEGIN ... END body ends at its END and the ELSE
+// after it starts the next branch. end, found by the first parse, stays
+// authoritative: the second parse runs in a view that ends there and is kept
+// only when it ends there too, so statement boundaries do not move. It
+// returns the typed tree to use, which is typed itself otherwise. Both
+// parses are linear in the statement's length.
+func (p *Parser) tsqlRetypeConditional(start, end int, isIf bool, typed *ast.IfStatement) *ast.IfStatement {
+	saved := p.snapshotState()
+	ctx, unbalanced, blockWork := p.ctx, p.tsqlUnbalanced, p.openBlockWork
+	// The first parse made every cancellation check main makes.
+	p.ctx = nil
+	restore := p.limitTokenView(end)
+	p.tsqlNestBegin(start, end)
+	p.seek(start)
+	retypedEnd, ok, retyped := p.tsqlConditionalEnd(start, isIf)
+	p.tsqlNest.reset()
+	restore()
+	p.restoreState(saved)
+	p.ctx, p.tsqlUnbalanced, p.openBlockWork = ctx, unbalanced, blockWork
+	if !ok || retyped == nil || retypedEnd != end {
+		if retyped != nil {
+			ast.ReleaseStatements([]ast.Statement{retyped})
+		}
+		return typed
+	}
+	ast.ReleaseStatements([]ast.Statement{typed})
+	return retyped
 }
 
 // tsqlConditionalEnd returns the index of the token after the IF / WHILE

@@ -32,6 +32,11 @@ func TestDelimitedNamesDoNotCostExtraAllocations(t *testing.T) {
 			`SELECT Id, Name, Email, Age, City FROM Users WHERE Age > 21 AND City = 'X'`,
 		},
 		{
+			"digit-leading delimited names",
+			`SELECT "2024_sales", "1st", "9x", "3y", "7z" FROM "2024_orders" WHERE "1st" > 21 AND "9x" = 'X'`,
+			`SELECT sales_2024, first, x9, y3, z7 FROM orders_2024 WHERE first > 21 AND x9 = 'X'`,
+		},
+		{
 			"backticks",
 			"SELECT `a`, `b`, `c`, `d`, `e` FROM `t` WHERE `a` = 1 AND `b` = 2",
 			"SELECT a, b, c, d, e FROM t WHERE a = 1 AND b = 2",

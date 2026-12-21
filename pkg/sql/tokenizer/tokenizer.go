@@ -861,7 +861,7 @@ const (
 	pcBlank            // ' ', '\t', '\r'
 	pcNewline          // '\n'
 	pcPunct            // ,()[];.=<>+-*/%|&!^~:?
-	pcQuote            // '"' or '`': a word byte after which a letter starts a (delimited) word
+	pcQuote            // '"' or '`': a word byte after which any word byte starts a (delimited) word
 )
 
 var prescanClass = func() (tbl [256]uint8) {
@@ -903,9 +903,10 @@ const (
 // prescanPair[prev<<3|cur] is the packed contribution of byte class cur
 // following byte class prev: one to the estimate for a word end (a word byte
 // followed by a boundary) and one for every punctuation byte, one to the word
-// lane when cur starts a word with an identifier-start byte (after a boundary,
-// or after '"' or '`': a delimited name is a Word too), and one to the
-// newline lane for a newline.
+// lane when cur starts a word: an identifier-start byte after a boundary, or
+// any word byte after '"' or '`' (a delimited name is a Word whatever its
+// first character, as in "2024_sales"), and one to the newline lane for a
+// newline.
 var prescanPair = func() (tbl [64]uint64) {
 	isWord := func(c int) bool { return c == pcWordCont || c == pcWordStart || c == pcQuote }
 	for p := range pcQuote + 1 {
@@ -917,7 +918,7 @@ var prescanPair = func() (tbl [64]uint64) {
 			if c == pcPunct {
 				v += 1 << prescanEstLane
 			}
-			if (!isWord(p) || p == pcQuote) && c == pcWordStart {
+			if (!isWord(p) && c == pcWordStart) || (p == pcQuote && (c == pcWordStart || c == pcWordCont)) {
 				v += 1 << prescanWordLane
 			}
 			if c == pcNewline {

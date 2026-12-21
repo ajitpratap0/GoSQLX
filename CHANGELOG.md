@@ -7,9 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- A pooled tuple, array constructor, array subscript or array slice that the parser drew for an expression that then failed to parse (for example `SELECT (7, 8) +`) is now returned to its pool instead of being left to the garbage collector. Parse results, errors and allocations are unchanged.
-
 ## [1.19.0] - 2026-12-17 — Go 1.27, typed T-SQL blocks and raw statements
 
 GoSQLX now requires Go 1.27 or later, and release binaries, the MCP image,

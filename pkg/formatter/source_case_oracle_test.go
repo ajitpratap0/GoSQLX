@@ -123,39 +123,72 @@ func oracleInputs(files map[string]string, names []string, dialect string, di in
 	return out
 }
 
-// spellingMismatch is a case-significant word of a formatted output whose
-// spelling is not the one of the source occurrence it pairs with.
+// spellingMismatch is a class of case-significant words of a formatted
+// output that breaks the source-spelling rule: an occurrence whose spelling
+// is not the one of the source occurrence it pairs with, or a class with
+// another number of occurrences than the source.
 type spellingMismatch struct {
 	word     string // the class: the word in upper case
-	index    int    // the occurrence of the class in the output, from 0
+	index    int    // the occurrence of the class in the output, from 0; -1 for a count mismatch
 	got, src string
+	outN     int // occurrences of the class in the output and the source
+	srcN     int
 }
 
 func (m spellingMismatch) String() string {
+	if m.index < 0 {
+		return fmt.Sprintf("%s occurs %d times in the output and %d times in the source, so the positional pairing of source spellings is ambiguous", m.word, m.outN, m.srcN)
+	}
 	return fmt.Sprintf("occurrence %d of %s is %q, the source spells it %q", m.index, m.word, m.got, m.src)
 }
+
+// renderedCountChanges lists the classes (upper-case words) the renderer may
+// legitimately write a different number of times than the source does: it
+// adds or drops occurrences of them, so sourceSpellingMismatch pairs only
+// their common prefix. It is empty: on the whole corpus, in every dialect,
+// case variant and mode, every class the source has occurs in the output as
+// often as in the source. Add a word only with a test that pins which
+// spelling each of its output occurrences gets.
+var renderedCountChanges = map[string]bool{}
 
 // sourceSpellingMismatch checks the formatted SQL out against the source
 // tokens src as RestoreSourceCase documents its result: the n-th
 // case-significant word of out takes the spelling of the n-th source word
 // equal to it ignoring case, delimited words counting as occurrences on
 // both sides and never changed. It pairs the words itself (from the word
-// lists of formatter.SourceCasePairs) rather than through RestoreSourceCase,
-// and returns the first word, by class, that breaks the rule. ok is false
-// when out does not tokenize.
+// lists of formatter.SourceCasePairs) rather than through RestoreSourceCase.
+//
+// The pairing is positional, so it is only unambiguous when a class occurs
+// as often in the output as in the source: a class the source has whose
+// output count differs (an occurrence added or dropped) is a mismatch unless
+// it is in renderedCountChanges, and then only its common prefix is paired.
+// Every paired occurrence must have its source spelling. It returns the
+// first mismatch, by class. ok is false when out does not tokenize.
+//
+// A renderer that writes a class's occurrences in another order than the
+// source is invisible here (the spellings still come out in source order);
+// TestFormat_SourceCasePairing checks that on the renderer's output.
 func sourceSpellingMismatch(out string, src []models.TokenWithSpan, dialect string) (m spellingMismatch, found, ok bool) {
 	source, output := formatter.SourceCasePairs(out, src, dialect)
 	if output == nil {
 		return spellingMismatch{}, false, false
 	}
-	classes := make([]string, 0, len(output))
+	classes := make([]string, 0, len(output)+len(source))
 	for word := range output {
 		classes = append(classes, word)
 	}
+	for word := range source {
+		if _, inOut := output[word]; !inOut {
+			classes = append(classes, word)
+		}
+	}
 	sort.Strings(classes)
 	for _, word := range classes {
-		srcs := source[word]
-		for i, o := range output[word] {
+		srcs, outs := source[word], output[word]
+		if len(srcs) > 0 && len(outs) != len(srcs) && !renderedCountChanges[word] {
+			return spellingMismatch{word: word, index: -1, outN: len(outs), srcN: len(srcs)}, true, true
+		}
+		for i, o := range outs {
 			if i >= len(srcs) {
 				break
 			}
@@ -179,8 +212,9 @@ type oracleDialect struct {
 // TestFormat_SourceCaseOracle formats every testdata/**/*.sql statement and
 // whole file, in the five case variants of recase.Variants, in eleven
 // dialects and the dialect-less Format, with every format mode, and checks
-// that the output gives each case-significant word the spelling of the
-// source occurrence it pairs with (see sourceSpellingMismatch). The pairing
+// that every class of case-significant words occurs as often in the output
+// as in the source and that each occurrence has the spelling of the source
+// occurrence it pairs with (see sourceSpellingMismatch). The pairing
 // is computed here, independently of RestoreSourceCase's own lookup tables,
 // so a change to how RestoreSourceCase collects, classifies or hands out the
 // source spellings that alters any output on the corpus fails here.
@@ -242,7 +276,7 @@ func TestFormat_SourceCaseOracle(t *testing.T) {
 		inputs += len(d.inputs)
 		for _, f := range d.failures {
 			if failed < 20 {
-				t.Errorf("source spelling not restored: %s", f)
+				t.Errorf("source-spelling rule broken: %s", f)
 			}
 			failed++
 		}

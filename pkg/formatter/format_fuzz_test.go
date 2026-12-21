@@ -40,8 +40,9 @@ func corpusDialect(path string) uint8 {
 // FuzzFormatSourceCase formats SQL whose words are re-cased by a mask (word
 // n upper-case when bit n%64 is set, lower-case otherwise) in every format
 // mode and checks, for each output: that formatting did not panic; that every
-// case-significant word has the spelling of the source occurrence it pairs
-// with (sourceSpellingMismatch, as TestFormat_SourceCaseOracle checks the
+// class of case-significant words occurs as often as in the source and each
+// occurrence has the spelling of the source occurrence it pairs with
+// (sourceSpellingMismatch, as TestFormat_SourceCaseOracle checks the
 // corpus); and that the output formats again, in the same mode and dialect,
 // to itself. The seeds are the testdata/**/*.sql statements in their
 // dialect, lower- and upper-cased.
@@ -88,7 +89,7 @@ func FuzzFormatSourceCase(f *testing.F) {
 			}
 			if srcOK {
 				if m, found, _ := sourceSpellingMismatch(out, src, d); found {
-					t.Fatalf("%s [%s]: source spelling not restored: %s\ninput:\n%s\noutput:\n%s", mode.name, d, m, sql, out)
+					t.Fatalf("%s [%s]: source-spelling rule broken: %s\ninput:\n%s\noutput:\n%s", mode.name, d, m, sql, out)
 				}
 			}
 			again, err := mode.format(out, d)

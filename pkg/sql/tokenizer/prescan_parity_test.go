@@ -25,7 +25,9 @@ import (
 )
 
 // legacyTokenBoundary and legacyPrescan are prescan as it was before the
-// pair-table rewrite, kept as the reference for TestPrescanParity.
+// pair-table rewrite, kept as the reference for TestPrescanParity, with
+// prescan's later change: any word byte after '"' or '`' starts a word (a
+// delimited name is a Word too, whatever its first character).
 var legacyTokenBoundary = func() (tbl [256]bool) {
 	for _, c := range []byte(" \t\n\r,()[];.=<>+-*/%|&!^~:?") {
 		tbl[c] = true
@@ -40,7 +42,9 @@ func (t *Tokenizer) legacyPrescan() int {
 	for i := 0; i < len(t.input); i++ {
 		b := t.input[i]
 		if !legacyTokenBoundary[b] {
-			if !inWord && (b >= utf8.RuneSelf || b == '_' || (b|0x20 >= 'a' && b|0x20 <= 'z')) {
+			afterQuote := i > 0 && (t.input[i-1] == '"' || t.input[i-1] == '`')
+			identStart := b >= utf8.RuneSelf || b == '_' || (b|0x20 >= 'a' && b|0x20 <= 'z')
+			if (!inWord && identStart) || (afterQuote && b != '"' && b != '`') {
 				words++
 			}
 			inWord = true

@@ -42,6 +42,9 @@ var (
     `)
 )
 
+// quotedNamesSQL delimits every name, as ORMs and PostgreSQL/MySQL dumps do.
+var quotedNamesSQL = []byte(`SELECT "u"."Id", "u"."Name", "u"."Email", "o"."Total" FROM "Users" "u" JOIN "Orders" "o" ON "o"."UserId" = "u"."Id" WHERE "u"."Status" = 'active' AND "o"."Total" > 100 ORDER BY "o"."Total" DESC`)
+
 func BenchmarkTokenizer(b *testing.B) {
 	b.Run("SimpleSQL", func(b *testing.B) {
 		tokenizer := GetTokenizer()
@@ -50,6 +53,23 @@ func BenchmarkTokenizer(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			tokens, err := tokenizer.Tokenize(simpleSQL)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if len(tokens) == 0 {
+				b.Fatal("no tokens produced")
+			}
+		}
+	})
+
+	b.Run("QuotedNames", func(b *testing.B) {
+		tokenizer := GetTokenizer()
+		defer PutTokenizer(tokenizer)
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			tokens, err := tokenizer.Tokenize(quotedNamesSQL)
 			if err != nil {
 				b.Fatal(err)
 			}

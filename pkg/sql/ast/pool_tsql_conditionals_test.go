@@ -16,13 +16,14 @@ import (
 // Exercise discards after pooled tuples have been drawn in both the condition
 // and body, including failure in a later branch after earlier branches exist.
 func TestPoolLeak_TSQLConditionalDiscards(t *testing.T) {
-	// Partial pooled expressions such as (7, 8) + and (7, ) are covered
-	// by parser fallback tests, but excluded from this ownership assertion:
-	// the pre-existing expression-parser error-path ownership issue on main
-	// can discard their pointers before S3 receives a result. That cleanup
-	// is tracked separately from S3 by the maintainer.
+	// Partial pooled expressions such as (7, 8) + and (7, ) return their
+	// draws to the pools (see TestTSQLConditionReleasesDroppedDraws in
+	// pkg/sql/parser for the ownership assertion).
 	for _, suffix := range []string{
 		" ELSE IF @x + SELECT (7, 8)",
+		" ELSE IF (7, 8) + SELECT (7, 8)",
+		" ELSE IF (7, ) SELECT (7, 8)",
+		" ELSE IF (1, 2) (3, 4) SELECT (7, 8)",
 		" ELSE IF @x = 1 SELECT FROM",
 		" ELSE IF " + strings.Repeat("(", 150) + "1" + strings.Repeat(")", 150) + " SELECT (7, 8)",
 	} {

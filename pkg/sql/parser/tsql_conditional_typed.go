@@ -17,6 +17,7 @@ func (p *Parser) tsqlTypedCondition(start, end int) (ast.Expression, bool) {
 	p.ctx = nil
 	restore := p.limitTokenView(end)
 	p.seek(start)
+	mark := p.exprDrawMark()
 	condition, err := p.parseExpression()
 	complete := err == nil && condition != nil && p.currentPos == end
 	restore()
@@ -24,7 +25,10 @@ func (p *Parser) tsqlTypedCondition(start, end int) (ast.Expression, bool) {
 	p.ctx, p.tsqlUnbalanced, p.openBlockWork = ctx, unbalanced, blockWork
 	p.seek(cursor)
 	if !complete {
-		ast.PutExpression(condition)
+		// A failed parseExpression has returned what it drew; a condition
+		// that parsed but stops short of the body is dropped here the same
+		// way, so each pooled node it drew is released exactly once.
+		p.releaseDroppedDraws(mark)
 		return nil, false
 	}
 	return condition, true

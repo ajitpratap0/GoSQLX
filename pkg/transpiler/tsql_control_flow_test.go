@@ -83,3 +83,15 @@ func TestOpaqueTSQLControlFlowRestores(t *testing.T) {
 		t.Errorf("restore did not put back the typed statements")
 	}
 }
+
+// A script with no IF or WHILE pays no allocation for the replacement.
+func TestOpaqueTSQLControlFlowNoAllocations(t *testing.T) {
+	tree, err := parser.ParseWithDialect("SELECT 1; BEGIN SELECT 2; END", keywords.DialectSQLServer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ast.ReleaseAST(tree)
+	if n := testing.AllocsPerRun(100, func() { opaqueTSQLControlFlow(tree.Statements)() }); n != 0 {
+		t.Errorf("got %v allocations, want 0", n)
+	}
+}

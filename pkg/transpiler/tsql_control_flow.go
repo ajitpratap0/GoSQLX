@@ -25,34 +25,59 @@ type tsqlControlFlowSlot struct {
 // The returned function puts the typed statements back, so the tree is
 // released whole; it must run before the tree is released.
 func opaqueTSQLControlFlow(stmts []ast.Statement) (restore func()) {
-	var slots []tsqlControlFlowSlot
-	var walk func(list []ast.Statement)
-	walk = func(list []ast.Statement) {
-		for i := range list {
-			var opaque *ast.UtilityStatement
-			switch s := list[i].(type) {
-			case *ast.IfStatement:
-				opaque = &ast.UtilityStatement{Kind: "IF", Text: s.Text, Pos: s.Pos}
-			case *ast.WhileStatement:
-				opaque = &ast.UtilityStatement{Kind: "WHILE", Text: s.Text, Pos: s.Pos}
-			case *ast.BlockStatement:
-				walk(s.Body)
-			case *ast.TryCatchStatement:
-				walk(s.Try)
-				walk(s.Catch)
-			}
-			if opaque != nil {
-				slots = append(slots, tsqlControlFlowSlot{slot: &list[i], typed: list[i], opaque: opaque})
-				list[i] = opaque
-			}
-		}
+	if !hasTSQLControlFlow(stmts) {
+		return noRestore // no allocation for the scripts that have none
 	}
-	walk(stmts)
+	var slots []tsqlControlFlowSlot
+	replaceTSQLControlFlow(stmts, &slots)
 	return func() {
 		for _, s := range slots {
 			if *s.slot == s.opaque {
 				*s.slot = s.typed
 			}
+		}
+	}
+}
+
+func noRestore() {}
+
+// hasTSQLControlFlow reports whether opaqueTSQLControlFlow has a statement
+// to replace in list.
+func hasTSQLControlFlow(list []ast.Statement) bool {
+	for _, stmt := range list {
+		switch s := stmt.(type) {
+		case *ast.IfStatement, *ast.WhileStatement:
+			return true
+		case *ast.BlockStatement:
+			if hasTSQLControlFlow(s.Body) {
+				return true
+			}
+		case *ast.TryCatchStatement:
+			if hasTSQLControlFlow(s.Try) || hasTSQLControlFlow(s.Catch) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func replaceTSQLControlFlow(list []ast.Statement, slots *[]tsqlControlFlowSlot) {
+	for i := range list {
+		var opaque *ast.UtilityStatement
+		switch s := list[i].(type) {
+		case *ast.IfStatement:
+			opaque = &ast.UtilityStatement{Kind: "IF", Text: s.Text, Pos: s.Pos}
+		case *ast.WhileStatement:
+			opaque = &ast.UtilityStatement{Kind: "WHILE", Text: s.Text, Pos: s.Pos}
+		case *ast.BlockStatement:
+			replaceTSQLControlFlow(s.Body, slots)
+		case *ast.TryCatchStatement:
+			replaceTSQLControlFlow(s.Try, slots)
+			replaceTSQLControlFlow(s.Catch, slots)
+		}
+		if opaque != nil {
+			*slots = append(*slots, tsqlControlFlowSlot{slot: &list[i], typed: list[i], opaque: opaque})
+			list[i] = opaque
 		}
 	}
 }

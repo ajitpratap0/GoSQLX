@@ -64,7 +64,7 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 		// A body read past the last token (a block open at the end of
 		// input): there is no last token to end the span on. Keep the
 		// verbatim form, as main does.
-		ast.ReleaseStatements([]ast.Statement{typed})
+		p.releaseStatements([]ast.Statement{typed})
 		typed = nil
 	}
 	if typed != nil {
@@ -116,11 +116,11 @@ func (p *Parser) tsqlRetypeConditional(start, end int, isIf bool, typed *ast.IfS
 	p.ctx, p.tsqlUnbalanced, p.openBlockWork = ctx, unbalanced, blockWork
 	if !ok || retyped == nil || retypedEnd != end {
 		if retyped != nil {
-			ast.ReleaseStatements([]ast.Statement{retyped})
+			p.releaseStatements([]ast.Statement{retyped})
 		}
 		return typed
 	}
-	ast.ReleaseStatements([]ast.Statement{typed})
+	p.releaseStatements([]ast.Statement{typed})
 	return retyped
 }
 
@@ -137,7 +137,7 @@ func (p *Parser) tsqlConditionalEnd(start int, isIf bool) (end int, ok bool, typ
 	typeOK := true
 	defer func() {
 		if !ok || !typeOK {
-			ast.ReleaseStatements([]ast.Statement{typed})
+			p.releaseStatements([]ast.Statement{typed})
 			typed = nil
 		}
 	}()
@@ -158,10 +158,10 @@ func (p *Parser) tsqlConditionalEnd(start int, isIf bool) (end int, ok bool, typ
 				})
 			} else {
 				typeOK = false
-				ast.ReleaseStatements([]ast.Statement{stmt})
+				p.releaseStatements([]ast.Statement{stmt})
 			}
 		} else {
-			ast.ReleaseStatements([]ast.Statement{stmt})
+			p.releaseStatements([]ast.Statement{stmt})
 		}
 		end = bodyEnd
 		if !isIf {
@@ -187,7 +187,7 @@ func (p *Parser) tsqlConditionalEnd(start int, isIf bool) (end int, ok bool, typ
 				typed.Else = stmt
 				typed.Unterminated.Mark(len(typed.Branches))
 			} else if stmt != nil {
-				ast.ReleaseStatements([]ast.Statement{stmt})
+				p.releaseStatements([]ast.Statement{stmt})
 			}
 			return end, ok, typed
 		}
@@ -246,7 +246,7 @@ func (p *Parser) tsqlBodyEnd(i int, elseOK bool) (ast.Statement, int, bool) {
 	accepted := false
 	defer func() {
 		if !accepted && stmt != nil {
-			ast.ReleaseStatements([]ast.Statement{stmt})
+			p.releaseStatements([]ast.Statement{stmt})
 		}
 	}()
 	if err != nil {

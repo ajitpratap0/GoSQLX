@@ -83,7 +83,7 @@ jobs:
             echo "moving=$moving"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # refs/tags/ so a dispatch can only build an existing tag, not a branch or SHA.
           ref: ${{ steps.tag.outputs.tag && format('refs/tags/{0}', steps.tag.outputs.tag) || '' }}
@@ -180,7 +180,7 @@ jobs:
       id-token: write      # sign the provenance attestation
       attestations: write  # store it on the repository
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ needs.smoke.outputs.tag }}
           persist-credentials: false

@@ -38,9 +38,6 @@ type scanWalker struct {
 	stmtStart models.Location
 	// readOnly is set while walking a top-level SELECT or set operation.
 	readOnly bool
-	// staleDepth is the length of ancestors inside the T-SQL statement being
-	// walked because it was changed after parsing, or 0. See scanTSQLText.
-	staleDepth int
 }
 
 var scanWalkerPool = sync.Pool{New: func() any {
@@ -49,7 +46,7 @@ var scanWalkerPool = sync.Pool{New: func() any {
 
 func (w *scanWalker) reset(s *Scanner, r *ScanResult, tree *ast.AST) {
 	w.s, w.result, w.tree = s, r, tree
-	w.stmtIdx, w.stmtStart, w.readOnly, w.staleDepth = 0, models.Location{}, false, 0
+	w.stmtIdx, w.stmtStart, w.readOnly = 0, models.Location{}, false
 	w.ancestors = w.ancestors[:0]
 }
 
@@ -83,9 +80,6 @@ func (w *scanWalker) visit(node ast.Node) bool {
 	if node == nil {
 		w.ancestors[len(w.ancestors)-1] = nil
 		w.ancestors = w.ancestors[:len(w.ancestors)-1]
-		if len(w.ancestors) < w.staleDepth {
-			w.staleDepth = 0
-		}
 		return false
 	}
 	var parent ast.Node
@@ -183,19 +177,21 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
 	case *ast.BlockStatement:
-		if w.scanTSQLText(n, n.Text, n.Pos, at) {
+		// T-SQL blocks are scanned as their source text, as they were when
+		// they parsed to a verbatim UtilityStatement, so findings do not
+		// change. A hand-built block without text is walked instead.
+		//
+		// The same holds for TRY ... CATCH, IF and WHILE below. The text is
+		// the source as parsed and is not updated when the tree is edited:
+		// code that edits one of these statements, or anything inside it,
+		// must render the tree and parse the result again before scanning.
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
 	case *ast.TryCatchStatement:
-		if w.scanTSQLText(n, n.Text, n.Pos, at) {
-			return false
-		}
-	case *ast.IfStatement:
-		if w.scanTSQLText(n, n.Text, n.Pos, at) {
-			return false
-		}
-	case *ast.WhileStatement:
-		if w.scanTSQLText(n, n.Text, n.Pos, at) {
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
 	case *ast.CopyIntoStatement:
@@ -216,6 +212,16 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		}
 	case *ast.AlterCompileStatement:
 		if w.scanTypedText(n, n.Pos, at) {
+			return false
+		}
+	case *ast.IfStatement:
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
+			return false
+		}
+	case *ast.WhileStatement:
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
 	case *ast.SetStatement:
@@ -245,26 +251,6 @@ func (w *scanWalker) visit(node ast.Node) bool {
 func (w *scanWalker) scanTypedText(stmt ast.Statement, pos, at models.Location) bool {
 	text := ast.CurrentSourceText(stmt)
 	if text == "" {
-		return false
-	}
-	w.s.scanStatementText(text, posOr(pos, at), w.result)
-	return true
-}
-
-// scanTSQLText scans a parsed T-SQL block, TRY ... CATCH, IF or WHILE as its
-// source text, as it was scanned when it parsed to a verbatim
-// UtilityStatement, so findings do not change. It reports false, and the
-// statements inside are walked instead, for a hand-built node without text
-// and for a parsed one changed since parsing (ast.CurrentSourceText). The
-// parser records only the outermost of these statements, and a change may sit
-// at any depth, so the text of the ones inside a changed statement is not
-// used either.
-func (w *scanWalker) scanTSQLText(stmt ast.Statement, text string, pos, at models.Location) bool {
-	if text == "" || w.staleDepth != 0 {
-		return false
-	}
-	if ast.CurrentSourceText(stmt) == "" {
-		w.staleDepth = len(w.ancestors) + 1
 		return false
 	}
 	w.s.scanStatementText(text, posOr(pos, at), w.result)

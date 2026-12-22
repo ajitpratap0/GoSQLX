@@ -659,7 +659,6 @@ func (p *Parser) parseScriptItem(result *ast.AST) error {
 	startPos := p.currentPos
 	stmt, err := p.parseStatement()
 	if err == nil {
-		recordTSQLSource(stmt)
 		result.Statements = append(result.Statements, stmt)
 		result.StatementStarts = append(result.StatementStarts, start)
 		p.recordUnicodeIdentifiers(result, startPos, p.currentPos)

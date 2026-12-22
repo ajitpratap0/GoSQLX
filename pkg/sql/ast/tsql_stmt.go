@@ -37,12 +37,8 @@ type BlockStatement struct {
 	// Text is the block's source text as the parser keeps verbatim
 	// statements (UtilityStatement.Text), for text-based analysis such as
 	// the security scanner. It is empty in hand-built trees; SQL() does not
-	// use it. It is not updated when the node is changed; CurrentSourceText
-	// tells whether it still describes the parsed node.
+	// use it.
 	Text string
-	// sourceSum is the checksum of SQL() when SetSourceText recorded Text, or
-	// 0 (see CurrentSourceText).
-	sourceSum uint64
 }
 
 // TryCatchStatement represents BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH.
@@ -54,8 +50,7 @@ type TryCatchStatement struct {
 	// BlockStatement.Unterminated.
 	TryUnterminated, CatchUnterminated StatementMarks
 	// Text is the statement's source text; see BlockStatement.Text.
-	Text      string
-	sourceSum uint64 // as BlockStatement.sourceSum
+	Text string
 }
 
 // IfStatement stores IF and ELSE IF branches in source order without nesting.
@@ -70,8 +65,7 @@ type IfStatement struct {
 	// statement's own terminator ends.
 	Unterminated StatementMarks
 	// Text is the statement's source text; see BlockStatement.Text.
-	Text      string
-	sourceSum uint64 // as BlockStatement.sourceSum
+	Text string
 }
 
 // IfBranch is a condition and its statement body.
@@ -91,8 +85,7 @@ type WhileStatement struct {
 	// IfStatement.Unterminated).
 	BodyUnterminated bool
 	// Text is the statement's source text; see BlockStatement.Text.
-	Text      string
-	sourceSum uint64 // as BlockStatement.sourceSum
+	Text string
 }
 
 // DeclareStatement declares variables or a named cursor. Vars and Cursor are exclusive.

@@ -31,19 +31,3 @@ func (p *Parser) tsqlTypedCondition(start, end int) (ast.Expression, bool) {
 	}
 	return condition, true
 }
-
-// recordTSQLSource records how a top-level T-SQL control-flow statement
-// renders as parsed, so that ast.CurrentSourceText can tell when its Text no
-// longer describes it. The statements inside it are part of its rendering.
-func recordTSQLSource(stmt ast.Statement) {
-	switch s := stmt.(type) {
-	case *ast.BlockStatement:
-		ast.SetSourceText(s, s.Text)
-	case *ast.TryCatchStatement:
-		ast.SetSourceText(s, s.Text)
-	case *ast.IfStatement:
-		ast.SetSourceText(s, s.Text)
-	case *ast.WhileStatement:
-		ast.SetSourceText(s, s.Text)
-	}
-}

@@ -1903,12 +1903,6 @@ func (d *DropStatement) SQL() string {
 	return sb.String()
 }
 
-func (d *DropStatement) writeSQL(buf *bytes.Buffer) {
-	if d != nil {
-		writeDrop(buf, d, DDLStyle{})
-	}
-}
-
 // SQL returns the SQL representation of this TRUNCATE statement, including
 // table names, RESTART/CONTINUE IDENTITY options, and CASCADE/RESTRICT behavior.
 func (t *TruncateStatement) SQL() string {

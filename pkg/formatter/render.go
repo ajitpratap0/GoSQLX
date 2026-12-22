@@ -1423,7 +1423,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	} else if rows := ast.RowsFromSQL(t, f.kw); rows != "" {
 		sb.WriteString(rows)
 	} else if t.TableFunc != nil {
-		sb.WriteString(f.exprSQL(t.TableFunc))
+		sb.WriteString(f.tableFuncSQL(t))
 		if t.WithOrdinality {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("WITH ORDINALITY"))
@@ -1714,4 +1714,18 @@ func onConflictSQL(oc *ast.OnConflict, f *nodeFormatter) string {
 		}
 	}
 	return sb.String()
+}
+
+// tableFuncSQL renders the function call of a table reference, with the Oracle
+// database link of FROM pkg.f@remote_db(1) between the name and the arguments.
+func (f *nodeFormatter) tableFuncSQL(t *ast.TableReference) string {
+	call := f.exprSQL(t.TableFunc)
+	if ast.TableRefNameSuffixSQL(t) == "" {
+		return call
+	}
+	nameCall := &ast.FunctionCall{Name: t.TableFunc.Name, NameQuote: t.TableFunc.NameQuote}
+	if x := t.TableFunc.Extras; x != nil && x.BareName {
+		nameCall.Extras = &ast.FunctionExtras{BareName: true}
+	}
+	return ast.TableFuncSQLWithLink(t, call, strings.TrimSuffix(f.exprSQL(nameCall), "()"))
 }

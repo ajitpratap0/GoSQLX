@@ -197,7 +197,12 @@ jobs:
           # are optional platform packages Next.js uses for website image
           # optimisation only; they are never part of the Go SDK. Scoped to these
           # packages (any version) rather than allowing LGPL repo-wide.
+          # docutils (public domain, BSD and GPL parts) comes in through
+          # twine -> readme-renderer in python/requirements-build.txt, the
+          # tooling that uploads the Python package to PyPI; it is never shipped
+          # in or linked into GoSQLX or pygosqlx.
           allow-dependencies-licenses: >-
+            pkg:pypi/docutils,
             pkg:npm/%40img/sharp-libvips-darwin-arm64,
             pkg:npm/%40img/sharp-libvips-darwin-x64,
             pkg:npm/%40img/sharp-libvips-linux-arm,

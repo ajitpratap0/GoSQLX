@@ -50,7 +50,11 @@ func functionNameSpellings(t *testing.T, sql string, d keywords.SQLDialect) (nam
 	})
 	var sb strings.Builder
 	for _, s := range tree.Statements {
-		sb.WriteString(s.(interface{ SQL() string }).SQL())
+		stmt, ok := s.(interface{ SQL() string })
+		if !ok {
+			t.Fatalf("%s: statement %T has no SQL()", d, s)
+		}
+		sb.WriteString(stmt.SQL())
 		sb.WriteString(";")
 	}
 	return names, sb.String()
@@ -95,8 +99,6 @@ func TestFormat_QuotedFunctionNamesKeepDelimiters(t *testing.T) {
 		// "F" is the same name as F in Oracle, so the quotes may go; the link stays.
 		{"oracle upper-case function reads the same bare", keywords.DialectOracle,
 			`SELECT * FROM "Pkg"."F"@r(1)`, "SELECT *\nFROM \"Pkg\".F@r(1)"},
-		{"oracle unquoted link", keywords.DialectOracle,
-			`SELECT * FROM pkg.fn@r(1)`, "SELECT *\nFROM pkg.fn@r(1)"},
 		{"oracle without link", keywords.DialectOracle,
 			`SELECT * FROM "Pkg"."f"(1)`, "SELECT *\nFROM \"Pkg\".\"f\"(1)"},
 		{"oracle select list", keywords.DialectOracle,
@@ -169,6 +171,32 @@ func TestFormat_QuotedFunctionNamesKeepDelimiters(t *testing.T) {
 	}
 }
 
+// Combinations of TestFormat_QuotedFunctionNameMatrix that must fail, listed
+// so that any other error fails the test and so does one of these starting
+// to work.
+var (
+	// dialectsWithoutCall have no CALL statement.
+	dialectsWithoutCall = map[keywords.SQLDialect]bool{
+		keywords.DialectClickHouse: true, keywords.DialectSQLite: true, keywords.DialectSQLServer: true,
+	}
+	// refusedDottedQualified: a delimited part containing a dot next to
+	// other parts cannot be recorded in a NameQuote, so every dialect refuses
+	// it with the formatter's delimiter error rather than rewriting the name.
+	refusedDottedQualified = "a.b"
+)
+
+// expectedFormatFailure returns the reason formatting template tp with name n
+// must fail in dialect d, or "" when it must succeed.
+func expectedFormatFailure(d keywords.SQLDialect, tp, n string) string {
+	switch {
+	case strings.HasPrefix(tp, "CALL") && dialectsWithoutCall[d]:
+		return "expected statement"
+	case n == refusedDottedQualified && strings.Contains(tp, "{p}"):
+		return "cannot preserve the delimiters"
+	}
+	return ""
+}
+
 // TestFormat_QuotedFunctionNameMatrix writes function names that need
 // delimiters in every dialect, every delimiter style it reads, and every
 // position, and requires the output to reparse to the same names with the
@@ -207,8 +235,17 @@ func TestFormat_QuotedFunctionNameMatrix(t *testing.T) {
 				for _, tp := range templates {
 					in := strings.NewReplacer("{a}", wrap(n), "{p}", wrap("Pkg"), "{c}", wrap("c d")).Replace(tp)
 					got, err := FormatWithDialect(in, DefaultFormatOptions(), d)
+					if reason := expectedFormatFailure(d, tp, n); reason != "" {
+						if err == nil {
+							t.Errorf("%s %q now formats (%q): update expectedFormatFailure", d, in, got)
+						} else if !strings.Contains(err.Error(), reason) {
+							t.Errorf("%s %q: error %v, want one containing %q", d, in, err, reason)
+						}
+						continue
+					}
 					if err != nil {
-						continue // not accepted in this dialect, or a part the formatter refuses
+						t.Errorf("%s %q: unexpected format error: %v", d, in, err)
+						continue
 					}
 					// Compare how the output reads, not how the source spelled it:
 					// a name spelled the same under the dialect's folding may

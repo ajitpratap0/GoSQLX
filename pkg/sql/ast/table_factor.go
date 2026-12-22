@@ -494,25 +494,6 @@ func TableRefPostAliasSQL(t *TableReference, kw func(string) string) string {
 	return sb.String()
 }
 
-// TableFuncDBLinkSQL returns call, the rendering of t.TableFunc, with the
-// Oracle "@dblink" of t written between the function name and its argument
-// list (pkg.f@r(1)). It returns call unchanged when t has no link or call
-// does not start with the function name.
-func TableFuncDBLinkSQL(t *TableReference, call string) string {
-	if t == nil || t.TableFunc == nil || t.Modifiers == nil || t.Modifiers.DBLink == "" {
-		return call
-	}
-	var name bytes.Buffer
-	t.TableFunc.writeNameSQL(&name)
-	n := name.Len()
-	if n > len(call) || !strings.EqualFold(call[:n], name.String()) {
-		return call
-	}
-	var link strings.Builder
-	writeTableRefNameSuffix(&link, t)
-	return call[:n] + link.String() + call[n:]
-}
-
 // TableRefNameSuffixSQL returns the Oracle "@dblink" suffix of a table name,
 // or "".
 func TableRefNameSuffixSQL(t *TableReference) string {
@@ -522,6 +503,26 @@ func TableRefNameSuffixSQL(t *TableReference) string {
 	var sb strings.Builder
 	writeTableRefNameSuffix(&sb, t)
 	return sb.String()
+}
+
+// TableFuncSQLWithLink inserts the Oracle "@dblink" of a table function
+// (FROM pkg.f@remote_db(1)) into call, the rendered call of t.TableFunc, right
+// after the function name. nameSQL is the rendered name alone, without the
+// parentheses. It returns call unchanged for a reference without a link.
+func TableFuncSQLWithLink(t *TableReference, call, nameSQL string) string {
+	link := TableRefNameSuffixSQL(t)
+	if link == "" {
+		return call
+	}
+	if !strings.HasPrefix(call, nameSQL) {
+		// The renderer changed the name; the link still goes before the
+		// argument list.
+		if i := strings.IndexByte(call, '('); i >= 0 {
+			return call[:i] + link + call[i:]
+		}
+		return call + link
+	}
+	return nameSQL + link + call[len(nameSQL):]
 }
 
 // MatchRecognizeSQL returns " MATCH_RECOGNIZE (...)" for mr, with keywords

@@ -54,3 +54,12 @@ CVE-2026-33672
 # Severity: HIGH | No fixed version available
 # Transitive dependency in website npm deps. Not in Go code.
 CVE-2026-33532
+
+# CVE-2026-37236 (GHSA-6gx8-r37x-4vw8) — github.com/grpc-ecosystem/grpc-gateway v1.16.0
+# Severity: CRITICAL | No fixed v1 release (v1.16.0 is the last; fixed only in v2.29.0, a different module path)
+# Transitive dependency of benchmarks/compare only: auxten/postgresql-parser → grpc-gateway
+# benchmarks/compare is a separate module that is never shipped, and it runs no
+# HTTP server, which the flaw (HTTP method override bypassing access controls) needs.
+# Re-evaluate if grpc-gateway appears in any other go.mod, or when
+# auxten/postgresql-parser moves to grpc-gateway v2.
+CVE-2026-37236

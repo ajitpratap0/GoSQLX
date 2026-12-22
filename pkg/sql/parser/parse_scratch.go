@@ -70,7 +70,9 @@ func (p *Parser) parseLent(tokens []models.TokenWithSpan) (*ast.AST, error) {
 		return p.ParseFromModelTokens(tokens)
 	}
 	ready, inPlace := p.prepareLent(tokens)
+	p.lent = inPlace
 	tree, err := p.parseTokens(ready)
+	p.lent = false
 	if inPlace {
 		clear(ready[len(tokens):])
 	}
@@ -92,7 +94,9 @@ func (p *Parser) parseLentContext(ctx context.Context, tokens []models.TokenWith
 		return p.ParseContextFromModelTokens(ctx, tokens)
 	}
 	ready, inPlace := p.prepareLent(tokens)
+	p.lent = inPlace
 	tree, err := p.parseContextTokens(ctx, ready)
+	p.lent = false
 	if inPlace {
 		clear(ready[len(tokens):])
 	}

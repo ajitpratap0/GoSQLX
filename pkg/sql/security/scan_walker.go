@@ -180,6 +180,11 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		// T-SQL blocks are scanned as their source text, as they were when
 		// they parsed to a verbatim UtilityStatement, so findings do not
 		// change. A hand-built block without text is walked instead.
+		//
+		// The same holds for TRY ... CATCH, IF and WHILE below. The text is
+		// the source as parsed and is not updated when the tree is edited:
+		// code that edits one of these statements, or anything inside it,
+		// must render the tree and parse the result again before scanning.
 		if n.Text != "" {
 			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
@@ -207,6 +212,16 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		}
 	case *ast.AlterCompileStatement:
 		if w.scanTypedText(n, n.Pos, at) {
+			return false
+		}
+	case *ast.IfStatement:
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
+			return false
+		}
+	case *ast.WhileStatement:
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false
 		}
 	case *ast.SetStatement:

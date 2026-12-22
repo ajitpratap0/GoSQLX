@@ -134,6 +134,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// The tree is pooled on return: rewrite rules must not retain node
 	// references beyond this call.
 	defer ast.ReleaseAST(tree)
+	if from != to {
+		// Runs before the release above (defers run last in, first out).
+		defer opaqueTSQLControlFlow(tree.Statements)()
+	}
 	if to != keywords.DialectSQLServer {
 		for _, stmt := range tree.Statements {
 			if _, ok := stmt.(*ast.BatchSeparator); ok {

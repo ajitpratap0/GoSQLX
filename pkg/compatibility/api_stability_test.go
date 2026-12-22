@@ -365,11 +365,11 @@ func TestAPIStability_TSQLStructFields(t *testing.T) {
 		fields map[string]string
 	}{
 		{"StmtSpan", ast.StmtSpan{}, map[string]string{"Pos": "models.Location", "End": "models.Location"}},
-		{"BlockStatement", ast.BlockStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Body": "[]ast.Statement", "Text": "string"}},
-		{"TryCatchStatement", ast.TryCatchStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Try": "[]ast.Statement", "Catch": "[]ast.Statement", "Text": "string"}},
-		{"IfStatement", ast.IfStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Branches": "[]*ast.IfBranch", "Else": "ast.Statement"}},
+		{"BlockStatement", ast.BlockStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Body": "[]ast.Statement", "Unterminated": "ast.StatementMarks", "Text": "string"}},
+		{"TryCatchStatement", ast.TryCatchStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Try": "[]ast.Statement", "Catch": "[]ast.Statement", "TryUnterminated": "ast.StatementMarks", "CatchUnterminated": "ast.StatementMarks", "Text": "string"}},
+		{"IfStatement", ast.IfStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Branches": "[]*ast.IfBranch", "Else": "ast.Statement", "Unterminated": "ast.StatementMarks", "Text": "string"}},
 		{"IfBranch", ast.IfBranch{}, map[string]string{"Condition": "ast.Expression", "Then": "ast.Statement", "Pos": "models.Location"}},
-		{"WhileStatement", ast.WhileStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Condition": "ast.Expression", "Body": "ast.Statement"}},
+		{"WhileStatement", ast.WhileStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Condition": "ast.Expression", "Body": "ast.Statement", "BodyUnterminated": "bool", "Text": "string"}},
 		{"DeclareStatement", ast.DeclareStatement{}, map[string]string{"StmtSpan": "ast.StmtSpan", "Vars": "[]*ast.VariableDecl", "Cursor": "*ast.CursorDecl"}},
 		{"VariableDecl", ast.VariableDecl{}, map[string]string{"Name": "string", "DataType": "string", "Default": "ast.Expression", "TableDef": "string", "IsCursor": "bool", "Pos": "models.Location"}},
 		{"CursorDecl", ast.CursorDecl{}, map[string]string{"Name": "string", "Options": "[]string", "Query": "ast.Statement", "ReadOnly": "bool", "ForUpdate": "bool", "UpdateOf": "[]string", "Pos": "models.Location"}},

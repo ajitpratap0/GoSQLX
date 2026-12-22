@@ -58,6 +58,14 @@ type IfStatement struct {
 	StmtSpan
 	Branches []*IfBranch
 	Else     Statement
+	// Unterminated marks the bodies whose ";" SQL() leaves out, as
+	// BlockStatement.Unterminated does: index i for Branches[i].Then,
+	// len(Branches) for Else. The parser marks a body the source did not end
+	// with ";", and always the body that ends the statement, which the
+	// statement's own terminator ends.
+	Unterminated StatementMarks
+	// Text is the statement's source text; see BlockStatement.Text.
+	Text string
 }
 
 // IfBranch is a condition and its statement body.
@@ -72,6 +80,12 @@ type WhileStatement struct {
 	StmtSpan
 	Condition Expression
 	Body      Statement
+	// BodyUnterminated leaves the ";" after Body out of SQL(): the parser
+	// sets it, as the statement's own terminator ends the body (see
+	// IfStatement.Unterminated).
+	BodyUnterminated bool
+	// Text is the statement's source text; see BlockStatement.Text.
+	Text string
 }
 
 // DeclareStatement declares variables or a named cursor. Vars and Cursor are exclusive.

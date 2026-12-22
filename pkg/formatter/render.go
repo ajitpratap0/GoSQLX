@@ -294,7 +294,7 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderExplain(v, opts)
 	case *ast.UnsupportedStatement:
 		return renderUnsupported(v, opts)
-	case *ast.BlockStatement, *ast.TryCatchStatement:
+	case *ast.BlockStatement, *ast.TryCatchStatement, *ast.IfStatement, *ast.WhileStatement:
 		return renderTSQLBlock(v, opts)
 	case *ast.CopyIntoStatement:
 		return renderStyled(v, opts)

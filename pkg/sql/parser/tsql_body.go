@@ -120,8 +120,9 @@ func (p *Parser) tsqlBodyLabel(start int, stmt ast.Statement) ast.Statement {
 // limitTokenView hides the tokens from index limit on, replacing the token
 // at limit with an EOF so that FROM-less SELECT validation and utility scans
 // stop there, and returns the function that restores the full view. It only
-// writes parser-owned storage: a caller's token slice is first copied into
-// tokenBuf, once per parse, and the parser keeps using that copy.
+// writes storage the parser may write: lent tokens (see parseLent) or
+// tokenBuf. Any other caller's token slice is first copied into tokenBuf,
+// once per parse, and the parser keeps using that copy.
 func (p *Parser) limitTokenView(limit int) (restore func()) {
 	view := p.enterTokenView(limit)
 	return func() { p.leaveTokenView(&view) }
@@ -143,7 +144,7 @@ func (p *Parser) enterTokenView(limit int) tokenView {
 	if limit >= len(tokens) {
 		return tokenView{}
 	}
-	if len(p.tokenBuf) == 0 || &tokens[0] != &p.tokenBuf[0] {
+	if !p.lent && (len(p.tokenBuf) == 0 || &tokens[0] != &p.tokenBuf[0]) {
 		clear(p.tokenBuf) // keeps tokenBuf[len:cap] zeroed
 		p.tokenBuf = append(p.tokenBuf[:0], tokens...)
 		tokens = p.tokenBuf

@@ -126,6 +126,10 @@ func (v *outermostSelects) Visit(node ast.Node) (ast.Visitor, error) {
 	case *ast.SelectStatement:
 		v.found = append(v.found, n)
 		return v, nil
+	case *ast.IfBranch:
+		// A T-SQL IF branch is an Expression node but holds a statement
+		// body: its SELECTs are outermost.
+		return v, nil
 	case *ast.SetOperation, *ast.WithClause, *ast.CommonTableExpr, ast.Expression:
 		return nil, nil // nothing below is collected: do not descend
 	}

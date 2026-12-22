@@ -19,13 +19,6 @@ import (
 	"strings"
 )
 
-// writeTSQLNested writes a nested statement followed by its terminator,
-// including opaque leaves. It reports whether anything was written.
-func writeTSQLNested(buf *bytes.Buffer, stmt Statement) bool {
-	_, _, ok := writeTSQLNestedIn(buf, stmt, nil, 0)
-	return ok
-}
-
 // TSQLNested returns the text of a statement nested in a T-SQL block (the
 // body of BEGIN ... END, TRY ... CATCH, IF or WHILE) and the terminator SQL()
 // writes after it: ";", "\n;" when the text may end in a line comment, or ""
@@ -62,9 +55,9 @@ func writeTSQLNestedIn(buf *bytes.Buffer, stmt Statement, lay *tsqlLayout, depth
 func writeTSQLNestedText(buf *bytes.Buffer, stmt Statement, lay *tsqlLayout, depth int) bool {
 	start := buf.Len()
 	mark := lay.mark()
-	block := lay != nil && isTSQLBlock(stmt)
+	block := lay != nil && isTSQLLaidOut(stmt)
 	if block {
-		writeTSQLBlock(buf, stmt, lay, depth)
+		writeTSQLLaidOut(buf, stmt, lay, depth)
 	} else {
 		writeStmt(buf, stmt)
 	}
@@ -117,14 +110,37 @@ func isTSQLBlock(stmt Statement) bool {
 	return false
 }
 
+// isTSQLLaidOut reports whether TSQLBlockLayout lays stmt out over several
+// lines: a typed block (see isTSQLBlock), IF chain or WHILE.
+func isTSQLLaidOut(stmt Statement) bool {
+	switch c := stmt.(type) {
+	case *IfStatement:
+		return c != nil && c.hasBranch()
+	case *WhileStatement:
+		return c != nil
+	}
+	return isTSQLBlock(stmt)
+}
+
+// writeTSQLLaidOut writes the SQL() of a statement isTSQLLaidOut accepts,
+// recording its lines at depth in lay unless lay is nil.
+func writeTSQLLaidOut(buf *bytes.Buffer, s Statement, lay *tsqlLayout, depth int) {
+	if isTSQLBlock(s) {
+		writeTSQLBlock(buf, s, lay, depth)
+		return
+	}
+	writeTSQLConditional(buf, s, lay, depth)
+}
+
 // TSQLBlockLine is one line of the layout of a typed T-SQL block (see
 // TSQLBlockLayout).
 type TSQLBlockLine struct {
 	// Depth is the nesting depth: 0 for the block's own BEGIN and END,
 	// one more for each block the line is in.
 	Depth int
-	// Text is BEGIN, END, BEGIN TRY, END TRY, BEGIN CATCH, END CATCH or
-	// the text of a body statement (see TSQLNested).
+	// Text is BEGIN, END, BEGIN TRY, END TRY, BEGIN CATCH, END CATCH, an
+	// IF, ELSE IF, ELSE or WHILE header with its condition, or the text
+	// of a body statement (see TSQLNested).
 	Text string
 	// Term is the terminator written after Text: the body statement's
 	// terminator, or ";" after the END of a nested block, unless the
@@ -154,6 +170,14 @@ func (l *tsqlLayout) truncate(mark int) {
 	}
 }
 
+// header records the line of an IF, ELSE IF, ELSE or WHILE header, the text
+// from..to of the statement's SQL().
+func (l *tsqlLayout) header(depth, from, to int) {
+	if l != nil {
+		l.lines = append(l.lines, TSQLBlockLine{Depth: depth, from: from, to: to})
+	}
+}
+
 func (l *tsqlLayout) keyword(depth int, text string) {
 	if l != nil {
 		l.lines = append(l.lines, TSQLBlockLine{Depth: depth, Text: text})
@@ -161,9 +185,10 @@ func (l *tsqlLayout) keyword(depth int, text string) {
 }
 
 // TSQLBlockLayout returns the SQL() text of a typed T-SQL BEGIN ... END
-// block or BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH pair, rendering
-// it once, and the lines of a layout that puts each keyword and body
-// statement on its own line, nested ones deeper:
+// block, BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH pair, IF chain or
+// WHILE, rendering it once, and the lines of a layout that puts each
+// keyword, IF / ELSE IF / ELSE / WHILE header and body statement on its own
+// line, nested ones deeper (a BEGIN ... END body at its header's depth):
 //
 //	BEGIN                    depth 0
 //	UPDATE t SET a = 1  ;    depth 1, term ";"
@@ -176,13 +201,13 @@ func (l *tsqlLayout) keyword(depth int, text string) {
 // between them and the terminator after a nested END may differ. ok is false
 // when s is not such a block; the lines are then nil.
 func TSQLBlockLayout(s Statement) (sql string, lines []TSQLBlockLine, ok bool) {
-	if !isTSQLBlock(s) {
+	if !isTSQLLaidOut(s) {
 		return stmtSQL(s), nil, false
 	}
 	lay := tsqlLayout{lines: make([]TSQLBlockLine, 0, tsqlBlockLines(s))}
 	buf := getBuf()
 	defer putBuf(buf)
-	writeTSQLBlock(buf, s, &lay, 0)
+	writeTSQLLaidOut(buf, s, &lay, 0)
 	sql = buf.String()
 	if lay.broken {
 		return sql, nil, false
@@ -199,16 +224,33 @@ func TSQLBlockLayout(s Statement) (sql string, lines []TSQLBlockLine, ok bool) {
 // block s out in.
 func tsqlBlockLines(s Statement) int {
 	n := 0
+	one := func(stmt Statement) {
+		if isTSQLLaidOut(stmt) {
+			n += tsqlBlockLines(stmt)
+		} else {
+			n++
+		}
+	}
 	body := func(stmts []Statement) {
 		for _, stmt := range stmts {
-			if isTSQLBlock(stmt) {
-				n += tsqlBlockLines(stmt)
-			} else {
-				n++
-			}
+			one(stmt)
 		}
 	}
 	switch b := s.(type) {
+	case *IfStatement:
+		for _, branch := range b.Branches {
+			if branch != nil {
+				n += 3 // the header, and BEGIN ... END when the body is wrapped
+				one(branch.Then)
+			}
+		}
+		if b.Else != nil {
+			n++
+			one(b.Else)
+		}
+	case *WhileStatement:
+		n++
+		one(b.Body)
 	case *BlockStatement:
 		n += 2
 		body(b.Body)
@@ -286,11 +328,13 @@ func writeTSQLBodyIn(buf *bytes.Buffer, body []Statement, open *StatementMarks, 
 		}
 		switch {
 		case lay == nil:
-		case isTSQLBlock(stmt):
-			// Its lines end with its END.
-			if !isOpen {
-				lay.lines[len(lay.lines)-1].Term = ";"
+		case isTSQLLaidOut(stmt):
+			// Its lines end with its END or its last body, whose
+			// terminator is the statement's.
+			if isOpen {
+				term = ""
 			}
+			lay.lines[len(lay.lines)-1].Term = term
 		default:
 			if isOpen {
 				term = ""
@@ -355,50 +399,121 @@ func (s *TryCatchStatement) writeSQL(buf *bytes.Buffer) {
 	writeTSQLBlock(buf, s, nil, 0)
 }
 
-func writeTSQLIfBranch(buf *bytes.Buffer, branch *IfBranch, followed bool) {
-	buf.WriteString("IF ")
-	writeExpr(buf, branch.Condition)
-	buf.WriteByte(' ')
-	// A following outer ELSE must not bind to a nested open IF, whether the
-	// branch is that IF or ends in one (IF a WHILE w IF b ... ELSE ...).
-	if followed && tsqlEndsInOpenIf(branch.Then) {
-		buf.WriteString("BEGIN ")
-		writeTSQLNested(buf, branch.Then)
-		buf.WriteString(" END;")
-	} else {
-		writeTSQLNested(buf, branch.Then)
+// writeTSQLConditional writes the SQL() of an IF chain or a WHILE: each
+// condition and its body, terminated unless marked unterminated. With lay, it
+// records the lines of its layout at depth: each IF, ELSE IF, ELSE or WHILE
+// header at depth, a BEGIN ... END body at depth too and any other body one
+// deeper.
+func writeTSQLConditional(buf *bytes.Buffer, s Statement, lay *tsqlLayout, depth int) {
+	switch c := s.(type) {
+	case *IfStatement:
+		if c == nil || !c.hasBranch() {
+			return
+		}
+		first := true
+		for i, branch := range c.Branches {
+			if branch == nil {
+				continue
+			}
+			followed := c.Else != nil
+			for j := i + 1; !followed && j < len(c.Branches); j++ {
+				followed = c.Branches[j] != nil
+			}
+			if !first {
+				buf.WriteByte(' ')
+			}
+			start := buf.Len()
+			if !first {
+				buf.WriteString("ELSE ")
+			}
+			first = false
+			buf.WriteString("IF ")
+			writeExpr(buf, branch.Condition)
+			lay.header(depth, start, buf.Len())
+			// A following ELSE must not bind to a nested open IF, whether
+			// the branch is that IF or ends in one (IF a WHILE w IF b ...).
+			writeTSQLConditionalBody(buf, branch.Then, followed && tsqlEndsInOpenIf(branch.Then), c.Unterminated.Has(i), lay, depth)
+		}
+		if c.Else != nil {
+			buf.WriteByte(' ')
+			start := buf.Len()
+			buf.WriteString("ELSE")
+			lay.header(depth, start, buf.Len())
+			writeTSQLConditionalBody(buf, c.Else, false, c.Unterminated.Has(len(c.Branches)), lay, depth)
+		}
+	case *WhileStatement:
+		if c == nil {
+			return
+		}
+		start := buf.Len()
+		buf.WriteString("WHILE ")
+		writeExpr(buf, c.Condition)
+		lay.header(depth, start, buf.Len())
+		writeTSQLConditionalBody(buf, c.Body, false, c.BodyUnterminated, lay, depth)
 	}
 }
 
-// SQL returns an IF chain, iterating flat ELSE IF branches. An IF without
-// any branch is not valid T-SQL and renders as "".
+// writeTSQLConditionalBody writes the body of an IF branch, ELSE or WHILE
+// whose header is at depth, followed by its terminator unless open. wrap
+// puts it in BEGIN ... END.
+func writeTSQLConditionalBody(buf *bytes.Buffer, body Statement, wrap, open bool, lay *tsqlLayout, depth int) {
+	buf.WriteByte(' ')
+	if wrap {
+		buf.WriteString("BEGIN ")
+		lay.keyword(depth, "BEGIN")
+		writeTSQLLine(buf, body, false, lay, depth+1)
+		buf.WriteString(" END;")
+		lay.keyword(depth, "END")
+		if lay != nil {
+			lay.lines[len(lay.lines)-1].Term = ";"
+		}
+		return
+	}
+	bodyDepth := depth + 1
+	if isTSQLBlock(body) {
+		bodyDepth = depth
+	}
+	if !writeTSQLLine(buf, body, open, lay, bodyDepth) {
+		buf.Truncate(buf.Len() - 1)
+	}
+}
+
+// writeTSQLLine writes stmt as a statement nested at depth followed by its
+// terminator, which is left out when open, recording its lines in lay
+// unless lay is nil. It reports whether anything was written.
+func writeTSQLLine(buf *bytes.Buffer, stmt Statement, open bool, lay *tsqlLayout, depth int) bool {
+	start, term, ok := writeTSQLNestedIn(buf, stmt, lay, depth)
+	if !ok {
+		return false
+	}
+	textEnd := buf.Len() - len(term)
+	if open {
+		if b := buf.Bytes(); len(b) > 0 && b[len(b)-1] == ';' {
+			buf.Truncate(len(b) - 1)
+		}
+		term = ""
+	}
+	switch {
+	case lay == nil:
+	case isTSQLLaidOut(stmt):
+		// Its lines end with its last line.
+		lay.lines[len(lay.lines)-1].Term = term
+	default:
+		lay.lines = append(lay.lines, TSQLBlockLine{Depth: depth, Term: term, from: start, to: textEnd})
+	}
+	return true
+}
+
+// SQL returns an IF chain, iterating flat ELSE IF branches, with each body
+// terminated unless Unterminated marks it. An IF without any branch is not
+// valid T-SQL and renders as "".
 func (s *IfStatement) SQL() string {
 	if s == nil || !s.hasBranch() {
 		return ""
 	}
 	buf := getBuf()
 	defer putBuf(buf)
-	first := true
-	for i, branch := range s.Branches {
-		if branch == nil {
-			continue
-		}
-		if !first {
-			buf.WriteString(" ELSE ")
-		}
-		first = false
-		followed := s.Else != nil
-		for j := i + 1; !followed && j < len(s.Branches); j++ {
-			followed = s.Branches[j] != nil
-		}
-		writeTSQLIfBranch(buf, branch, followed)
-	}
-	if s.Else != nil {
-		if !first {
-			buf.WriteString(" ELSE ")
-		}
-		writeTSQLNested(buf, s.Else)
-	}
+	writeTSQLConditional(buf, s, nil, 0)
 	return buf.String()
 }
 
@@ -409,21 +524,21 @@ func (s *IfBranch) SQL() string {
 	}
 	buf := getBuf()
 	defer putBuf(buf)
-	writeTSQLIfBranch(buf, s, false)
+	buf.WriteString("IF ")
+	writeExpr(buf, s.Condition)
+	writeTSQLConditionalBody(buf, s.Then, false, false, nil, 0)
 	return buf.String()
 }
 
-// SQL returns the WHILE condition and terminated body.
+// SQL returns the WHILE condition and body, terminated unless
+// BodyUnterminated.
 func (s *WhileStatement) SQL() string {
 	if s == nil {
 		return ""
 	}
 	buf := getBuf()
 	defer putBuf(buf)
-	buf.WriteString("WHILE ")
-	writeExpr(buf, s.Condition)
-	buf.WriteByte(' ')
-	writeTSQLNested(buf, s.Body)
+	writeTSQLConditional(buf, s, nil, 0)
 	return buf.String()
 }
 

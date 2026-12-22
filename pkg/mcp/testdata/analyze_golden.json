@@ -1245,7 +1245,7 @@
  "corpus/realworld/sqlserver/11_batches_no_semicolons.sql#1|": "5dda09ec725dd4fefc0bf818b211cf374fc3c2f59e9fd66ee0a25dbd9b607ac2",
  "corpus/realworld/sqlserver/11_batches_no_semicolons.sql#1|sqlserver": "a88a79678664d4eb1a1de4b4aeb3fcf53c064cd0fea8cf8245b1c5b6d6788e12",
  "corpus/realworld/sqlserver/11_batches_no_semicolons.sql#7|": "3702ffaf71d37597e194099ae25d1b39cd8b574f9a7488e212f90a4c8308d8e0",
- "corpus/realworld/sqlserver/11_batches_no_semicolons.sql#7|sqlserver": "5e35931e075428b6f8addf5ceee7ea64a5429e4e104c2280b7b2ed6e78a283b6",
+ "corpus/realworld/sqlserver/11_batches_no_semicolons.sql#7|sqlserver": "ea30a4293ad16158939482638b25262dd58f0e3eb3cb58b6e31ccf08d4f33e1c",
  "hand#00|": "ac3c0b741881a46e3779d687bba00bb563461abc69ad35dc7886cd0f60dcf616",
  "hand#00|MSSQL": "c954531b39e59a6b1be2b1ff90d612b8ea8ab98b5fd8a57f4e37bda513c756d5",
  "hand#00|bigquery": "b6f3e03a8cbe63ab3634c3f99dd8e9671e2db8a14f5664444bdf549792938a9f",

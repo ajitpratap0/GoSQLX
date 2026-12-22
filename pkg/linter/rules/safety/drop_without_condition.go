@@ -54,10 +54,41 @@ func (r *DropWithoutConditionRule) Check(ctx *linter.Context) ([]linter.Violatio
 	if ctx.AST == nil {
 		return nil, nil
 	}
+	nodes := ctx.Nodes()
+	var guarded map[ast.Node]struct{}
+	for _, n := range nodes {
+		conditional, ok := n.(*ast.IfStatement)
+		if !ok {
+			continue
+		}
+		for _, branch := range conditional.Branches {
+			if branch == nil {
+				continue
+			}
+			candidate := branch.Then
+			if block, ok := candidate.(*ast.BlockStatement); ok {
+				if block == nil || len(block.Body) == 0 {
+					continue
+				}
+				candidate = block.Body[0]
+			}
+			obj, ok := newDroppedObject(candidate)
+			if !ok || !provesExistence(branch.Condition, obj) {
+				continue
+			}
+			if guarded == nil {
+				guarded = make(map[ast.Node]struct{})
+			}
+			guarded[candidate] = struct{}{}
+		}
+	}
 	var violations []linter.Violation
-	for _, n := range ctx.Nodes() {
+	for _, n := range nodes {
 		switch drop := n.(type) {
 		case *ast.DropStatement:
+			if _, ok := guarded[drop]; ok {
+				continue
+			}
 			if !drop.IfExists {
 				objType := strings.ToUpper(drop.ObjectType)
 				name := ""
@@ -74,6 +105,9 @@ func (r *DropWithoutConditionRule) Check(ctx *linter.Context) ([]linter.Violatio
 				})
 			}
 		case *ast.DropSequenceStatement:
+			if _, ok := guarded[drop]; ok {
+				continue
+			}
 			if !drop.IfExists {
 				name := ""
 				if drop.Name != nil {
@@ -89,6 +123,9 @@ func (r *DropWithoutConditionRule) Check(ctx *linter.Context) ([]linter.Violatio
 				})
 			}
 		case *ast.UtilityStatement:
+			if _, ok := guarded[drop]; ok {
+				continue
+			}
 			if v, ok := r.verbatimDrop(drop); ok {
 				violations = append(violations, v)
 			}

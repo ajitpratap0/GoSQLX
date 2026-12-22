@@ -27,7 +27,7 @@ import (
 
 // stmtShapes describes each statement as its type name without the package
 // prefix and "Statement" suffix; a UtilityStatement adds its Kind:
-// [Set Select Utility(IF)].
+// [If While Utility(PRINT)]. Typed conditionals retain their concrete names.
 func stmtShapes(tree *ast.AST) []string {
 	out := make([]string, len(tree.Statements))
 	for i, s := range tree.Statements {
@@ -110,25 +110,25 @@ func TestParser_ScriptsWithoutSemicolons(t *testing.T) {
 		// IF / WHILE bodies.
 		{"if without block then create", keywords.DialectSQLServer,
 			"IF OBJECT_ID(N'dbo.t') IS NOT NULL DROP TABLE dbo.t\nCREATE TABLE dbo.t (a INT)",
-			"[Utility(IF) CreateTable]"},
+			"[If CreateTable]"},
 		{"if else then select", keywords.DialectSQLServer,
-			"IF @x = 1\n  SELECT 1\nELSE\n  SELECT 2\nSELECT 3", "[Utility(IF) Select]"},
+			"IF @x = 1\n  SELECT 1\nELSE\n  SELECT 2\nSELECT 3", "[If Select]"},
 		{"if semicolon else", keywords.DialectSQLServer,
-			"IF @x = 1 PRINT 'a'; ELSE PRINT 'b'; SELECT 3", "[Utility(IF) Select]"},
+			"IF @x = 1 PRINT 'a'; ELSE PRINT 'b'; SELECT 3", "[If Select]"},
 		{"if blocks then select", keywords.DialectSQLServer,
-			"IF @x = 1 BEGIN SELECT 1 END ELSE BEGIN SELECT 2 END\nSELECT 3", "[Utility(IF) Select]"},
+			"IF @x = 1 BEGIN SELECT 1 END ELSE BEGIN SELECT 2 END\nSELECT 3", "[If Select]"},
 		{"if rollback else commit", keywords.DialectSQLServer,
 			"BEGIN TRAN\nUPDATE t SET a = 1\nIF @@ERROR <> 0 ROLLBACK ELSE COMMIT",
-			"[Transaction Update Utility(IF)]"},
+			"[Transaction Update If]"},
 		{"nested if", keywords.DialectSQLServer,
-			"IF @a = 1 IF @b = 1 PRINT 'ab' ELSE PRINT 'a'\nSELECT 1", "[Utility(IF) Select]"},
+			"IF @a = 1 IF @b = 1 PRINT 'ab' ELSE PRINT 'a'\nSELECT 1", "[If Select]"},
 		{"if exists subquery body", keywords.DialectSQLServer,
 			"IF NOT EXISTS (SELECT 1 FROM t WHERE a = 1) INSERT INTO t (a) VALUES (1)\nSELECT 1",
-			"[Utility(IF) Select]"},
+			"[If Select]"},
 		{"while block then print", keywords.DialectSQLServer,
-			"WHILE @i < 10 BEGIN SET @i = @i + 1 END\nPRINT @i", "[Utility(WHILE) Utility(PRINT)]"},
+			"WHILE @i < 10 BEGIN SET @i = @i + 1 END\nPRINT @i", "[While Utility(PRINT)]"},
 		{"while single statement", keywords.DialectSQLServer,
-			"WHILE @i < 10 SET @i = @i + 1\nSELECT @i", "[Utility(WHILE) Select]"},
+			"WHILE @i < 10 SET @i = @i + 1\nSELECT @i", "[While Select]"},
 		{"try catch block then select", keywords.DialectSQLServer,
 			"BEGIN TRY\n  SELECT 1\nEND TRY\nBEGIN CATCH\n  THROW\nEND CATCH\nSELECT 2",
 			"[TryCatch Select]"},
@@ -210,10 +210,9 @@ func TestParser_TSQLConditionalText(t *testing.T) {
 			"IF OBJECT_ID(N'x') IS NOT NULL DROP TABLE x"},
 		{"IF @a = 1 PRINT 'a'; ELSE PRINT 'b'; SELECT 1", "IF @a = 1 PRINT 'a'; ELSE PRINT 'b'"},
 		{"WHILE @i < 3 SET @i = @i + 1\nSELECT 1", "WHILE @i < 3 SET @i = @i + 1"},
-		// A body the parser reads differently from SQL Server keeps the
-		// verbatim scan to the next ';'.
+		// An alias in the body stays within the conditional's source text.
 		{"IF @a = 1 SELECT 1 garbage; SELECT 2", "IF @a = 1 SELECT 1 garbage"},
-		// A condition that never reaches a statement keyword likewise.
+		// GOTO is a body statement and remains inside the conditional.
 		{"IF @a = 1 GOTO done", "IF @a = 1 GOTO done"},
 	}
 	for _, tc := range tests {
@@ -222,12 +221,9 @@ func TestParser_TSQLConditionalText(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
-			u, ok := tree.Statements[0].(*ast.UtilityStatement)
-			if !ok {
-				t.Fatalf("statement 0 is %T, want *ast.UtilityStatement", tree.Statements[0])
-			}
-			if u.Text != tc.want {
-				t.Errorf("text = %q, want %q", u.Text, tc.want)
+			defer ast.ReleaseAST(tree)
+			if got := utilSourceText(t, tree.Statements[0]); got != tc.want {
+				t.Errorf("text = %q, want %q", got, tc.want)
 			}
 		})
 	}

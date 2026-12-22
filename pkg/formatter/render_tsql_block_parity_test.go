@@ -101,7 +101,7 @@ func refRenderTSQLBlock(s ast.Statement, opts ast.FormatOptions) string {
 		return compact
 	}
 	var sb strings.Builder
-	refWriteBlock(&sb, s, opts, 0)
+	refWriteLaidOut(&sb, s, opts, 0)
 	if layout := sb.String(); slices.Equal(strings.Fields(layout), strings.Fields(compact)) {
 		return layout
 	}
@@ -116,6 +116,121 @@ func refIsBlock(stmt ast.Statement) bool {
 		return b != nil
 	}
 	return false
+}
+
+// refIsLaidOut reports whether stmt is laid out over several lines: a
+// block, an IF chain or a WHILE.
+func refIsLaidOut(stmt ast.Statement) bool {
+	switch c := stmt.(type) {
+	case *ast.IfStatement:
+		if c == nil {
+			return false
+		}
+		for _, b := range c.Branches {
+			if b != nil {
+				return true
+			}
+		}
+		return false
+	case *ast.WhileStatement:
+		return c != nil
+	}
+	return refIsBlock(stmt)
+}
+
+func refWriteLaidOut(sb *strings.Builder, s ast.Statement, opts ast.FormatOptions, depth int) {
+	if refIsBlock(s) {
+		refWriteBlock(sb, s, opts, depth)
+		return
+	}
+	refWriteConditional(sb, s, opts, depth)
+}
+
+func refExprSQL(e ast.Expression) string {
+	if sq, ok := e.(interface{ SQL() string }); ok && e != nil {
+		return sq.SQL()
+	}
+	return ""
+}
+
+// refEndsInOpenIf reports whether an ELSE written after stmt would bind to
+// an IF without ELSE that stmt ends in.
+func refEndsInOpenIf(stmt ast.Statement) bool {
+	switch t := stmt.(type) {
+	case *ast.IfStatement:
+		return t != nil && (t.Else == nil || refEndsInOpenIf(t.Else))
+	case *ast.WhileStatement:
+		return t != nil && refEndsInOpenIf(t.Body)
+	}
+	return false
+}
+
+// refWriteConditional lays an IF chain or WHILE out: each header at depth,
+// a BEGIN ... END body at depth and any other body one deeper.
+func refWriteConditional(sb *strings.Builder, s ast.Statement, opts ast.FormatOptions, depth int) {
+	switch c := s.(type) {
+	case *ast.IfStatement:
+		first := true
+		for i, branch := range c.Branches {
+			if branch == nil {
+				continue
+			}
+			followed := c.Else != nil
+			for _, later := range c.Branches[i+1:] {
+				followed = followed || later != nil
+			}
+			header := "IF " + refExprSQL(branch.Condition)
+			if first {
+				sb.WriteString(header)
+			} else {
+				refWriteLine(sb, opts, depth, "ELSE "+header)
+			}
+			first = false
+			refWriteConditionalBody(sb, branch.Then, followed && refEndsInOpenIf(branch.Then), c.Unterminated.Has(i), opts, depth)
+		}
+		if c.Else != nil {
+			refWriteLine(sb, opts, depth, "ELSE")
+			refWriteConditionalBody(sb, c.Else, false, c.Unterminated.Has(len(c.Branches)), opts, depth)
+		}
+	case *ast.WhileStatement:
+		sb.WriteString("WHILE " + refExprSQL(c.Condition))
+		refWriteConditionalBody(sb, c.Body, false, c.BodyUnterminated, opts, depth)
+	}
+}
+
+func refWriteConditionalBody(sb *strings.Builder, body ast.Statement, wrap, open bool, opts ast.FormatOptions, depth int) {
+	if wrap {
+		refWriteLine(sb, opts, depth, "BEGIN")
+		refWriteNestedLine(sb, body, false, opts, depth+1)
+		// Only a hand-built tree wraps (the parser binds ELSE to the
+		// inner IF), so there are no marks to honor here.
+		refWriteLine(sb, opts, depth, "END;")
+		return
+	}
+	if refIsBlock(body) {
+		refWriteNestedLine(sb, body, open, opts, depth)
+		return
+	}
+	refWriteNestedLine(sb, body, open, opts, depth+1)
+}
+
+// refWriteNestedLine writes stmt on its own lines at depth, terminated
+// unless open.
+func refWriteNestedLine(sb *strings.Builder, stmt ast.Statement, open bool, opts ast.FormatOptions, depth int) {
+	text, term := refTSQLNested(stmt)
+	if text == "" {
+		return
+	}
+	if open {
+		term = ""
+	}
+	if refIsLaidOut(stmt) {
+		refWriteLine(sb, opts, depth, "")
+		refWriteLaidOut(sb, stmt, opts, depth)
+	} else {
+		refWriteLine(sb, opts, depth, text)
+	}
+	sb.WriteString(term)
 }
 
 func refWriteBlock(sb *strings.Builder, s ast.Statement, opts ast.FormatOptions, depth int) {
@@ -137,19 +252,16 @@ func refWriteBlock(sb *strings.Builder, s ast.Statement, opts ast.FormatOptions,
 func refWriteBlockBody(sb *strings.Builder, body []ast.Statement, open *ast.StatementMarks, opts ast.FormatOptions, depth int) {
 	for i, stmt := range body {
 		isOpen := open.Has(i)
-		if refIsBlock(stmt) {
-			refWriteLine(sb, opts, depth, "")
-			refWriteBlock(sb, stmt, opts, depth)
-			if !isOpen {
-				sb.WriteByte(';')
-			}
-			continue
-		}
 		text, term := refTSQLNested(stmt)
 		if text == "" {
 			continue
 		}
-		refWriteLine(sb, opts, depth, text)
+		if refIsLaidOut(stmt) {
+			refWriteLine(sb, opts, depth, "")
+			refWriteLaidOut(sb, stmt, opts, depth)
+		} else {
+			refWriteLine(sb, opts, depth, text)
+		}
 		if !isOpen {
 			sb.WriteString(term)
 		}
@@ -209,7 +321,8 @@ func checkTSQLBlockParity(t *testing.T, name string, s ast.Statement) {
 	}
 }
 
-// collectTSQLBlocks returns the typed blocks in tree, nested ones included.
+// collectTSQLBlocks returns the typed blocks, IF chains and WHILEs in tree,
+// nested ones included.
 func collectTSQLBlocks(tree *ast.AST) []ast.Statement {
 	var out []ast.Statement
 	for _, st := range tree.Statements {
@@ -218,6 +331,10 @@ func collectTSQLBlocks(tree *ast.AST) []ast.Statement {
 			case *ast.BlockStatement:
 				out = append(out, b)
 			case *ast.TryCatchStatement:
+				out = append(out, b)
+			case *ast.IfStatement:
+				out = append(out, b)
+			case *ast.WhileStatement:
 				out = append(out, b)
 			}
 			return true

@@ -422,6 +422,12 @@ func writeFunctionNameQ(buf *bytes.Buffer, name string, q NameQuote) {
 	}
 	style := q.Style()
 	multi := strings.IndexByte(name, '.') >= 0
+	if multi && q.WholeFor(name) {
+		// One delimited token whose text has dots ("a.b"(1)): splitting it
+		// would read as the function b of schema a.
+		writeDelimitedIdentifier(buf, name, style)
+		return
+	}
 	idx := countNameParts(name) - 1
 	for {
 		dot := strings.IndexByte(name, '.')

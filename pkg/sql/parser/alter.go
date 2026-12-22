@@ -70,6 +70,7 @@ func (p *Parser) parseAlterStatement() (ast.Statement, error) {
 	out, err := parse(stmt)
 	if err != nil {
 		ast.PutAlterStatement(stmt)
+		p.resetExprDraws() // the partition expressions went back with stmt
 		return nil, err
 	}
 	return out, nil

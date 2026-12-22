@@ -30,8 +30,12 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
-// parseExpression parses an expression with OR operators (lowest precedence)
-func (p *Parser) parseExpression() (ast.Expression, error) {
+// parseExpression parses an expression with OR operators (lowest precedence).
+//
+// When it fails, the expressions it drew from the ast pools are dropped with
+// the partial result, which it does not return; it returns them to their
+// pools (see releaseDroppedDraws).
+func (p *Parser) parseExpression() (expr ast.Expression, err error) {
 	// Check context if available
 	if p.ctx != nil {
 		if err := p.ctx.Err(); err != nil {
@@ -43,7 +47,13 @@ func (p *Parser) parseExpression() (ast.Expression, error) {
 
 	// Check recursion depth to prevent stack overflow
 	p.depth++
-	defer func() { p.depth-- }()
+	mark := p.exprDrawMark()
+	defer func() {
+		p.depth--
+		if err != nil {
+			p.releaseDroppedDraws(mark)
+		}
+	}()
 
 	if p.depth > MaxRecursionDepth {
 		return nil, goerrors.RecursionDepthLimitError(

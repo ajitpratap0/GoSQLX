@@ -189,6 +189,7 @@ func (p *Parser) parseWithRecovery(tokens []models.TokenWithSpan) ([]ast.Stateme
 	p.currentPos = 0
 	p.implicitEnd = 0
 	p.openBlockWork = 0
+	p.resetExprDraws()
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {

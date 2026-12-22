@@ -146,6 +146,22 @@ func (p *Parser) appendNamePartQuoted(q ast.NameQuote, quote rune) ast.NameQuote
 	return q
 }
 
+// wholeFunctionNameQuote returns q, the NameQuote of a single-part function
+// name, marked as one delimited token when the name is delimited and its text
+// has dots ("a.b"(1)), so it is written back as that token and not as the
+// function b of schema a. A token with too many dots to mark is noted as a
+// lost delimiter, like a table name.
+func (p *Parser) wholeFunctionNameQuote(q ast.NameQuote, name string, pos models.Location) ast.NameQuote {
+	if !q.Part(0) || p.names == namesStable || strings.IndexByte(name, '.') < 0 {
+		return q
+	}
+	if strings.Count(name, ".") > ast.MaxWholeDots {
+		p.noteLostDelimiterAt(pos)
+		return q
+	}
+	return q.WithWhole()
+}
+
 // parseQualifiedNameQuoted parses a possibly qualified object name like
 // parseQualifiedName and also returns how its parts were delimited.
 func (p *Parser) parseQualifiedNameQuoted() (string, ast.NameQuote, error) {

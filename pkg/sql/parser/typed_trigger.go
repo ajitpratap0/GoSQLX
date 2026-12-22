@@ -224,7 +224,7 @@ func (p *Parser) decodeSQLServerTrigger(s *ast.CreateTriggerStatement) bool {
 	start := p.currentPos
 	body, open, err := p.parseTSQLBodyStatements("END", end)
 	if err != nil || p.currentPos != end || len(body) == 0 {
-		ast.ReleaseStatements(body)
+		p.releaseStatements(body)
 		p.seek(start)
 		s.Body = []ast.Statement{p.verbatimLeaf(start, end)}
 		return true
@@ -481,9 +481,9 @@ func (p *Parser) decodeSQLiteTriggerTail(s *ast.CreateTriggerStatement) bool {
 		stmt, ok := p.decodeStatementTo(stmtEnd)
 		if !ok || stmtEnd == end-1 {
 			if ok {
-				ast.ReleaseStatements([]ast.Statement{stmt})
+				p.releaseStatements([]ast.Statement{stmt})
 			}
-			ast.ReleaseStatements(body)
+			p.releaseStatements(body)
 			p.seek(begin)
 			s.Body = []ast.Statement{p.verbatimLeaf(begin, end)}
 			return true

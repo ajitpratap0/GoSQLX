@@ -590,7 +590,7 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 
 			// Create ArraySliceExpression with no start
 			sliceExpr := ast.GetArraySliceExpression()
-			p.notePooledDraw()
+			p.noteExprDraw(sliceExpr)
 			sliceExpr.Array = result
 			sliceExpr.Start = nil
 			sliceExpr.End = endExpr
@@ -642,7 +642,7 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 
 			// Create ArraySliceExpression
 			sliceExpr := ast.GetArraySliceExpression()
-			p.notePooledDraw()
+			p.noteExprDraw(sliceExpr)
 			sliceExpr.Array = result
 			sliceExpr.Start = firstExpr
 			sliceExpr.End = endExpr
@@ -657,7 +657,7 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 
 			// Create ArraySubscriptExpression with single index
 			subscriptExpr := ast.GetArraySubscriptExpression()
-			p.notePooledDraw()
+			p.noteExprDraw(subscriptExpr)
 			subscriptExpr.Array = result
 			subscriptExpr.Indices = append(subscriptExpr.Indices, firstExpr)
 			result = subscriptExpr

@@ -47,7 +47,7 @@ func (p *Parser) batchSeparatorEnd(i int) (int, bool) {
 // line, so it is not a separator.
 func (p *Parser) batchLine(i int) (end int, valid, ok bool) {
 	end, valid, ok = batch.Line(p.tokens, i)
-	if ok && p.viewEnd != 0 && end == p.viewEnd-1 && p.viewEndLine <= p.tokens[i].Start.Line {
+	if ok && p.viewEnd != 0 && end == int(p.viewEnd)-1 && int(p.viewEndLine) <= p.tokens[i].Start.Line {
 		return 0, false, false
 	}
 	return end, valid, ok

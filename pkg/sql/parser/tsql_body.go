@@ -39,7 +39,7 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 	defer n.popBodies(mark)
 	var open ast.StatementMarks
 	fail := func(err error) ([]ast.Statement, ast.StatementMarks, error) {
-		ast.ReleaseStatements(n.bodies[mark:])
+		p.releaseStatements(n.bodies[mark:])
 		return nil, ast.StatementMarks{}, err
 	}
 	for {
@@ -66,7 +66,7 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 		stmt, err := p.parseStatement()
 		if err != nil || p.currentPos <= start {
 			if stmt != nil {
-				ast.ReleaseStatements([]ast.Statement{stmt})
+				p.releaseStatements([]ast.Statement{stmt})
 			}
 			if p.tsqlHardError(err) {
 				return fail(err)
@@ -113,7 +113,7 @@ func (p *Parser) tsqlBodyLabel(start int, stmt ast.Statement) ast.Statement {
 		StmtSpan: ast.StmtSpan{Pos: util.Pos, End: p.tokens[start+1].End},
 		Name:     p.tokens[start].Token.Value,
 	}
-	ast.ReleaseStatements([]ast.Statement{stmt})
+	p.releaseStatements([]ast.Statement{stmt})
 	return label
 }
 
@@ -133,7 +133,7 @@ type tokenView struct {
 	tokens            []models.TokenWithSpan // the full view, nil when no view was entered
 	limit             int
 	boundary          models.TokenWithSpan
-	prevEnd, prevLine int
+	prevEnd, prevLine int32
 }
 
 // enterTokenView is limitTokenView without the closure: the caller passes
@@ -151,7 +151,7 @@ func (p *Parser) enterTokenView(limit int) tokenView {
 	view := tokenView{tokens: tokens, limit: limit, boundary: tokens[limit], prevEnd: p.viewEnd, prevLine: p.viewEndLine}
 	tokens[limit] = models.TokenWithSpan{Start: view.boundary.Start, End: view.boundary.Start}
 	p.tokens = tokens[:limit+1]
-	p.viewEnd, p.viewEndLine = limit+1, view.boundary.Start.Line
+	p.viewEnd, p.viewEndLine = int32(limit+1), int32(view.boundary.Start.Line)
 	p.seek(p.currentPos)
 	return view
 }

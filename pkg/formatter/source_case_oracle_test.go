@@ -4,36 +4,19 @@
 package formatter_test
 
 import (
-	"flag"
 	"fmt"
-	"hash/fnv"
-	"os"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
-	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
-	"github.com/ajitpratap0/GoSQLX/internal/spellgate/recase"
+	"github.com/ajitpratap0/GoSQLX/internal/recase"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
-)
-
-var updateSourceCase = flag.Bool("update-source-case", false,
-	"rewrite testdata/source_case/*.txt from the source-case oracle (full run, without -race)")
-
-// sourceCaseDumpEnv names a file the oracle writes every word
-// RestoreSourceCase changes to, one tab-separated line each, for audits.
-const sourceCaseDumpEnv = "GOSQLX_SOURCE_CASE_DUMP"
-
-// Files of the source-case ratchet, relative to this package.
-const (
-	canonicalisedWordsFile = "testdata/source_case/canonicalised_words.txt"
-	pairingWordsFile       = "testdata/source_case/pairing_words.txt"
 )
 
 // sourceCaseMode is one formatter configuration the source-case oracle
@@ -81,12 +64,11 @@ var sourceCaseDialects = []string{
 }
 
 // sourceCaseRaceStride is the file stride of the oracle under the race
-// detector: it formats every input three times (one per gate mode), so the
-// sample is a third of the usual one-in-eight.
-const sourceCaseRaceStride = 24
+// detector (see internal/racedetect).
+const sourceCaseRaceStride = 8
 
-// sourceTokensIn tokenizes sql as the format entry points do, so
-// RestoreSourceCase sees the source words they saw. The tokens are copies.
+// sourceTokensIn tokenizes sql as the format entry points do, so the oracle
+// sees the source words they saw. The tokens are copies.
 func sourceTokensIn(sql, dialect string) ([]models.TokenWithSpan, bool) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
@@ -141,185 +123,107 @@ func oracleInputs(files map[string]string, names []string, dialect string, di in
 	return out
 }
 
-// formatHash identifies a format result: the output, or the error.
-func formatHash(out string, err error) uint64 {
-	h := fnv.New64a()
-	if err != nil {
-		_, _ = h.Write([]byte("\x00error\x00" + err.Error()))
-	} else {
-		_, _ = h.Write([]byte(out))
+// spellingMismatch is a class of case-significant words of a formatted
+// output that breaks the source-spelling rule: an occurrence whose spelling
+// is not the one of the source occurrence it pairs with, or a class with
+// another number of occurrences than the source.
+type spellingMismatch struct {
+	word     string // the class: the word in upper case
+	index    int    // the occurrence of the class in the output, from 0; -1 for a count mismatch
+	got, src string
+	outN     int // occurrences of the class in the output and the source
+	srcN     int
+}
+
+func (m spellingMismatch) String() string {
+	if m.index < 0 {
+		return fmt.Sprintf("%s occurs %d times in the output and %d times in the source, so the positional pairing of source spellings is ambiguous", m.word, m.outN, m.srcN)
 	}
-	return h.Sum64()
+	return fmt.Sprintf("occurrence %d of %s is %q, the source spells it %q", m.index, m.word, m.got, m.src)
 }
 
-// Kinds of word change RestoreSourceCase makes in render-only output.
-const (
-	// changeCanonicalised: the renderer wrote the word in its upper-case
-	// form, the class has as many output as source occurrences, and every
-	// change is at such a word.
-	changeCanonicalised = "canonicalised"
-	// changeRecased: as changeCanonicalised, but some changed word is in a
-	// case that is neither its upper-case form nor a source spelling.
-	changeRecased = "recased"
-	// changeReordered, changeAdded, changeDropped: pairing anomalies. A
-	// changed word has a source spelling but not the one of the source
-	// occurrence at its position in the class: the renderer wrote the
-	// class's occurrences in another order, or more or fewer of them.
-	changeReordered = "reordered"
-	changeAdded     = "added"
-	changeDropped   = "dropped"
-)
+// renderedCountChanges lists the classes (upper-case words) the renderer may
+// legitimately write a different number of times than the source does: it
+// adds or drops occurrences of them, so sourceSpellingMismatch pairs only
+// their common prefix. It is empty: on the whole corpus, in every dialect,
+// case variant and mode, every class the source has occurs in the output as
+// often as in the source. Add a word only with a test that pins which
+// spelling each of its output occurrences gets.
+var renderedCountChanges = map[string]bool{}
 
-// isPairingChange reports whether kind is a pairing anomaly rather than a
-// word the renderer canonicalised.
-func isPairingChange(kind string) bool {
-	return kind == changeReordered || kind == changeAdded || kind == changeDropped
-}
-
-// classChange is one class (a word, ignoring case) whose occurrences
-// RestoreSourceCase changes in a render-only output: how, and its first
-// change.
-type classChange struct {
-	word, kind string
-	from, to   string
-}
-
-// sourceCaseChanges returns every class whose occurrences RestoreSourceCase
-// changes in out, the render-only output for the source tokens src, sorted
-// by word.
-func sourceCaseChanges(out string, src []models.TokenWithSpan, dialect string) []classChange {
+// sourceSpellingMismatch checks the formatted SQL out against the source
+// tokens src as RestoreSourceCase documents its result: the n-th
+// case-significant word of out takes the spelling of the n-th source word
+// equal to it ignoring case, delimited words counting as occurrences on
+// both sides and never changed. It pairs the words itself (from the word
+// lists of formatter.SourceCasePairs) rather than through RestoreSourceCase.
+//
+// The pairing is positional, so it is only unambiguous when a class occurs
+// as often in the output as in the source: a class the source has whose
+// output count differs (an occurrence added or dropped) is a mismatch unless
+// it is in renderedCountChanges, and then only its common prefix is paired.
+// Every paired occurrence must have its source spelling. It returns the
+// first mismatch, by class. ok is false when out does not tokenize.
+//
+// A renderer that writes a class's occurrences in another order than the
+// source is invisible here (the spellings still come out in source order);
+// TestFormat_SourceCasePairing checks that on the renderer's output.
+func sourceSpellingMismatch(out string, src []models.TokenWithSpan, dialect string) (m spellingMismatch, found, ok bool) {
 	source, output := formatter.SourceCasePairs(out, src, dialect)
-	var changes []classChange
-	for word, outs := range output {
-		srcs := source[word]
-		spelled := map[string]bool{}
-		for _, s := range srcs {
-			spelled[s.Value] = true
+	if output == nil {
+		return spellingMismatch{}, false, false
+	}
+	classes := make([]string, 0, len(output)+len(source))
+	for word := range output {
+		classes = append(classes, word)
+	}
+	for word := range source {
+		if _, inOut := output[word]; !inOut {
+			classes = append(classes, word)
 		}
-		var first *classChange
-		recased, misplaced := false, false
+	}
+	sort.Strings(classes)
+	for _, word := range classes {
+		srcs, outs := source[word], output[word]
+		if len(srcs) > 0 && len(outs) != len(srcs) && !renderedCountChanges[word] {
+			return spellingMismatch{word: word, index: -1, outN: len(outs), srcN: len(srcs)}, true, true
+		}
 		for i, o := range outs {
 			if i >= len(srcs) {
 				break
 			}
-			if o.Delimited || srcs[i].Value == o.Value {
+			if o.Delimited || o.Value == srcs[i].Value {
 				continue
 			}
-			switch {
-			case o.Value == word:
-				// The upper-case form: canonicalised unless the class
-				// is misplaced too.
-			case spelled[o.Value]:
-				misplaced = true
-			default:
-				recased = true
-			}
-			if first == nil {
-				first = &classChange{word: word, from: o.Value, to: srcs[i].Value}
-			}
+			return spellingMismatch{word: word, index: i, got: o.Value, src: srcs[i].Value}, true, true
 		}
-		if first == nil {
-			continue
-		}
-		switch {
-		case misplaced || len(outs) != len(srcs):
-			switch {
-			case len(outs) > len(srcs):
-				first.kind = changeAdded
-			case len(outs) < len(srcs):
-				first.kind = changeDropped
-			default:
-				first.kind = changeReordered
-			}
-		case recased:
-			first.kind = changeRecased
-		default:
-			first.kind = changeCanonicalised
-		}
-		changes = append(changes, *first)
 	}
-	sort.Slice(changes, func(i, j int) bool { return changes[i].word < changes[j].word })
-	return changes
-}
-
-// wordFinding aggregates the changes of one word and kind.
-type wordFinding struct {
-	word, kind string
-	count      int
-	dialects   map[string]bool
-	example    struct{ file, dialect, mode, variant, input, output, from, to string }
-}
-
-// t1Failure is a triple whose Normal output differs from its ForceRestore
-// output.
-type t1Failure struct {
-	input oracleInput
-	mode  int
-	out   string
+	return spellingMismatch{}, false, true
 }
 
 // oracleDialect is the state of the oracle for one dialect.
 type oracleDialect struct {
-	dialect string
-	inputs  []oracleInput
-	forced  []uint64 // formatHash of the ForceRestore result per input and mode
-	checked int      // formatted triples
-	changed int      // triples RestoreSourceCase changes render-only
-	t1      []t1Failure
-	words   map[[2]string]*wordFinding
-	harness []string // triples whose change sourceCaseChanges misses
-	dump    strings.Builder
-
-	// The source tokens of inputs[srcAt], or srcOK false.
-	srcAt int
-	src   []models.TokenWithSpan
-	srcOK bool
+	dialect  string
+	inputs   []oracleInput
+	checked  int      // formatted statement/mode pairs
+	failures []string // pairs whose output breaks the source-spelling rule
 }
 
-func (d *oracleDialect) record(c classChange, in oracleInput, mode, out string) {
-	key := [2]string{c.word, c.kind}
-	f := d.words[key]
-	if f == nil {
-		f = &wordFinding{word: c.word, kind: c.kind, dialects: map[string]bool{}}
-		d.words[key] = f
-	}
-	f.count++
-	f.dialects[d.dialect] = true
-	if f.example.input == "" || len(in.sql) < len(f.example.input) {
-		f.example.file, f.example.dialect, f.example.mode, f.example.variant = in.file, d.dialect, mode, in.variant
-		f.example.input, f.example.output, f.example.from, f.example.to = in.sql, out, c.from, c.to
-	}
-}
-
-// TestFormat_SourceCaseOracle checks the source-case gate of the format
-// entry points (see internal/spellgate) over every testdata/**/*.sql
-// statement and whole file, in the five case variants of recase.Variants,
-// eleven dialects and the dialect-less Format, and every format mode:
-//
-//   - T1 (soundness): the output in Normal mode equals the output with
-//     ForceRestore, the formatting of every release before the gate. A
-//     certified statement skips RestoreSourceCase, so this fails when the
-//     post-pass would have changed a certified output.
-//   - T2 (ratchet): with SkipRestore, every word RestoreSourceCase would
-//     change in the render-only output is recorded. Words the renderer wrote
-//     in a canonical case must be exactly those of canonicalised_words.txt,
-//     and classes whose source spellings the renderer pairs differently
-//     (reordered, added or dropped occurrences) exactly those of
-//     pairing_words.txt, so a new grammar site that canonicalises a word, or
-//     a new pairing anomaly, fails here until it is listed.
-//
-// Rewrite the lists with -update-source-case. With GOSQLX_SOURCE_CASE_DUMP
-// set to a path, every change is written there for audits.
+// TestFormat_SourceCaseOracle formats every testdata/**/*.sql statement and
+// whole file, in the five case variants of recase.Variants, in eleven
+// dialects and the dialect-less Format, with every format mode, and checks
+// that every class of case-significant words occurs as often in the output
+// as in the source and that each occurrence has the spelling of the source
+// occurrence it pairs with (see sourceSpellingMismatch). The pairing
+// is computed here, independently of RestoreSourceCase's own lookup tables,
+// so a change to how RestoreSourceCase collects, classifies or hands out the
+// source spellings that alters any output on the corpus fails here.
 //
 // Under -race every sourceCaseRaceStride-th file is checked, offset by
-// dialect (see internal/racedetect), and the lists are checked for words
-// they lack only; the full sweep runs without -race.
+// dialect (see internal/racedetect); the full sweep runs without -race.
 func TestFormat_SourceCaseOracle(t *testing.T) {
 	if testing.Short() {
 		t.Skip("corpus x case variant x dialect x mode sweep; runs in task test and task check")
-	}
-	if *updateSourceCase && racedetect.Enabled {
-		t.Fatal("-update-source-case needs the full sweep: run it without -race")
 	}
 	files := sourceCaseCorpus(t)
 	names := make([]string, 0, len(files))
@@ -331,189 +235,54 @@ func TestFormat_SourceCaseOracle(t *testing.T) {
 
 	states := make([]*oracleDialect, len(sourceCaseDialects))
 	for di, dialect := range sourceCaseDialects {
-		states[di] = &oracleDialect{
-			dialect: dialect,
-			inputs:  oracleInputs(files, names, dialect, di),
-			words:   map[[2]string]*wordFinding{},
-			srcAt:   -1,
-		}
+		states[di] = &oracleDialect{dialect: dialect, inputs: oracleInputs(files, names, dialect, di)}
 	}
-	dumping := os.Getenv(sourceCaseDumpEnv) != ""
-
-	// Each phase sets the mode for the whole process and formats every
-	// triple, the dialects in parallel; nothing else formats meanwhile, as
-	// this test is not parallel.
-	phase := func(name string, gate spellgate.Mode, each func(d *oracleDialect, i, m int, out string, err error)) {
-		defer spellgate.Set(gate)()
-		t.Run(name, func(t *testing.T) {
-			for _, d := range states {
-				label := d.dialect
-				if label == "" {
-					label = "none"
-				}
-				t.Run(label, func(t *testing.T) {
-					t.Parallel()
-					for i, in := range d.inputs {
-						for m, mode := range modes {
-							out, err := mode.format(in.sql, d.dialect)
-							each(d, i, m, out, err)
+	t.Run("dialects", func(t *testing.T) {
+		for _, d := range states {
+			label := d.dialect
+			if label == "" {
+				label = "none"
+			}
+			t.Run(label, func(t *testing.T) {
+				t.Parallel()
+				for _, in := range d.inputs {
+					src, srcOK := sourceTokensIn(in.sql, d.dialect)
+					for _, mode := range modes {
+						out, err := mode.format(in.sql, d.dialect)
+						if err != nil || !srcOK {
+							continue
+						}
+						m, found, ok := sourceSpellingMismatch(out, src, d.dialect)
+						if !ok {
+							continue
+						}
+						d.checked++
+						if found {
+							d.failures = append(d.failures, fmt.Sprintf("%s [%s/%s/%s]: %s\ninput:\n%s\noutput:\n%s",
+								in.file, d.dialect, mode.name, in.variant, m, in.sql, out))
 						}
 					}
-				})
-			}
-		})
-	}
-	phase("force-restore", spellgate.ForceRestore, func(d *oracleDialect, i, m int, out string, err error) {
-		if d.forced == nil {
-			d.forced = make([]uint64, len(d.inputs)*len(modes))
-		}
-		d.forced[i*len(modes)+m] = formatHash(out, err)
-	})
-	phase("normal", spellgate.Normal, func(d *oracleDialect, i, m int, out string, err error) {
-		if formatHash(out, err) != d.forced[i*len(modes)+m] {
-			d.t1 = append(d.t1, t1Failure{input: d.inputs[i], mode: m, out: out})
-		}
-	})
-	phase("render-only", spellgate.SkipRestore, func(d *oracleDialect, i, m int, out string, err error) {
-		if err != nil {
-			return
-		}
-		d.checked++
-		if d.srcAt != i {
-			d.srcAt = i
-			d.src, d.srcOK = sourceTokensIn(d.inputs[i].sql, d.dialect)
-		}
-		if !d.srcOK {
-			return
-		}
-		if formatter.RestoreSourceCase(out, d.src, d.dialect) == out {
-			return
-		}
-		d.changed++
-		in := d.inputs[i]
-		changes := sourceCaseChanges(out, d.src, d.dialect)
-		if len(changes) == 0 {
-			d.harness = append(d.harness, fmt.Sprintf("%s [%s/%s/%s]: %q", in.file, d.dialect, modes[m].name, in.variant, in.sql))
-		}
-		for _, c := range changes {
-			d.record(c, in, modes[m].name, out)
-			if dumping {
-				fmt.Fprintf(&d.dump, "%s\t%s\t%q -> %q\t%s\t%s\t%s\t%s\t%q\t%q\n",
-					c.word, c.kind, c.from, c.to, d.dialect, modes[m].name, in.variant, in.file, in.sql, out)
-			}
+				}
+			})
 		}
 	})
 
-	// Merge the dialects.
-	checked, changed, inputs := 0, 0, 0
-	findings := map[[2]string]*wordFinding{}
-	var t1 []t1Failure
-	var t1Dialects []string
-	var dump strings.Builder
-	for di, d := range states {
+	checked, inputs, failed := 0, 0, 0
+	for _, d := range states {
 		if d.checked == 0 {
-			t.Errorf("no statement formatted in dialect %q; the corpus walk or the -race sample is broken", sourceCaseDialects[di])
+			t.Errorf("no statement formatted in dialect %q; the corpus walk or the -race sample is broken", d.dialect)
 		}
 		checked += d.checked
-		changed += d.changed
 		inputs += len(d.inputs)
-		for _, f := range d.t1 {
-			t1 = append(t1, f)
-			t1Dialects = append(t1Dialects, d.dialect)
-		}
-		for _, h := range d.harness {
-			t.Errorf("RestoreSourceCase changes %s but sourceCaseChanges finds no changed class: the oracle no longer pairs as RestoreSourceCase does", h)
-		}
-		for key, f := range d.words {
-			g := findings[key]
-			if g == nil {
-				findings[key] = f
-				continue
+		for _, f := range d.failures {
+			if failed < 20 {
+				t.Errorf("source-spelling rule broken: %s", f)
 			}
-			g.count += f.count
-			for dd := range f.dialects {
-				g.dialects[dd] = true
-			}
-			if len(f.example.input) < len(g.example.input) {
-				g.example = f.example
-			}
-		}
-		dump.WriteString(d.dump.String())
-	}
-	if path := os.Getenv(sourceCaseDumpEnv); path != "" {
-		if err := os.WriteFile(path, []byte(dump.String()), 0o600); err != nil {
-			t.Errorf("writing %s: %v", sourceCaseDumpEnv, err)
+			failed++
 		}
 	}
-
-	// T1.
-	for k, f := range t1 {
-		if k == 20 {
-			t.Errorf("... and %d more T1 failures", len(t1)-k)
-			break
-		}
-		restore := spellgate.Set(spellgate.ForceRestore)
-		want, err := modes[f.mode].format(f.input.sql, t1Dialects[k])
-		restore()
-		t.Errorf("T1: certified output differs from RestoreSourceCase's: %s [%s/%s/%s]\ninput:\n%s\nnormal:\n%s\nforce-restore (err %v):\n%s",
-			f.input.file, t1Dialects[k], modes[f.mode].name, f.input.variant, f.input.sql, f.out, err, want)
+	if failed > 20 {
+		t.Errorf("... and %d more source-spelling failures", failed-20)
 	}
-
-	// T2.
-	canonical, pairing := map[string]*wordFinding{}, map[string][]*wordFinding{}
-	pairingKinds := map[string]map[string]bool{}
-	for _, f := range findings {
-		if isPairingChange(f.kind) {
-			pairing[f.word] = append(pairing[f.word], f)
-			if pairingKinds[f.word] == nil {
-				pairingKinds[f.word] = map[string]bool{}
-			}
-			pairingKinds[f.word][f.kind] = true
-			continue
-		}
-		if g := canonical[f.word]; g == nil || f.count > g.count {
-			canonical[f.word] = f
-		}
-	}
-	gotCanonical := make([]string, 0, len(canonical))
-	for w := range canonical {
-		gotCanonical = append(gotCanonical, w)
-	}
-	gotPairing := make([]string, 0, len(pairing))
-	for w := range pairing {
-		kinds := make([]string, 0, len(pairingKinds[w]))
-		for k := range pairingKinds[w] {
-			kinds = append(kinds, k)
-		}
-		sort.Strings(kinds)
-		gotPairing = append(gotPairing, w+"\t"+strings.Join(kinds, ","))
-	}
-	sort.Strings(gotCanonical)
-	sort.Strings(gotPairing)
-
-	if *updateSourceCase {
-		writeRatchetList(t, canonicalisedWordsFile, canonicalisedHeader, gotCanonical)
-		writeRatchetList(t, pairingWordsFile, pairingHeader, gotPairing)
-	}
-	describe := func(f *wordFinding) string {
-		e := f.example
-		return fmt.Sprintf("%d change(s), %s %q -> %q; e.g. %s [%s/%s/%s]\ninput:\n%s\nrender-only output:\n%s",
-			f.count, f.kind, e.from, e.to, e.file, e.dialect, e.mode, e.variant, e.input, e.output)
-	}
-	checkRatchet(t, canonicalisedWordsFile, gotCanonical, func(w string) string { return describe(canonical[w]) })
-	checkRatchet(t, pairingWordsFile, gotPairing, func(line string) string {
-		w, _, _ := strings.Cut(line, "\t")
-		var b strings.Builder
-		for _, f := range pairing[w] {
-			b.WriteString("\n" + describe(f))
-		}
-		return b.String()
-	})
-
-	byKind := map[string]int{}
-	for _, f := range findings {
-		byKind[f.kind] += f.count
-	}
-	t.Logf("%d inputs; %d formatted statement/dialect/mode triples; RestoreSourceCase changes %d render-only; %d canonicalised words, %d pairing classes; class changes by kind: %v",
-		inputs, checked, changed, len(gotCanonical), len(gotPairing), byKind)
+	t.Logf("%d inputs; %d formatted statement/dialect/mode triples checked", inputs, checked)
 }

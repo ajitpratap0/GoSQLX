@@ -23,7 +23,6 @@ import (
 	"github.com/ajitpratap0/GoSQLX/internal/execmask"
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
-	"github.com/ajitpratap0/GoSQLX/internal/spellgate"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -756,13 +755,6 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		SourceDialect: string(dialect),
 	}
 
-	// No parse certifies yet that the renderer wrote every source spelling
-	// itself, so the source spellings are always put back (see spellgate).
-	const certified = false
-	restore := func(out string) string {
-		return formatter.RestoreSourceCase(out, tokens, string(dialect))
-	}
-
 	if len(comments) == 0 {
 		// The source lets readable output keep the line layout of bodies
 		// the parser keeps as written (procedures, PL/SQL blocks).
@@ -770,7 +762,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		if err != nil {
 			return "", fmt.Errorf("cannot format SQL: %w", err)
 		}
-		return spellgate.Finish(out, certified, restore), nil
+		return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
 	}
 
 	// Comments go back around the statements they belonged to. A comment that
@@ -802,7 +794,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	if err != nil {
 		return "", fmt.Errorf("cannot format SQL: %w", err)
 	}
-	return spellgate.Finish(out, certified, restore), nil
+	return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
 }
 
 // ParseWithRecovery tokenizes and parses SQL with error recovery, returning

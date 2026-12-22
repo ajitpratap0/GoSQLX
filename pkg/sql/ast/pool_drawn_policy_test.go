@@ -47,6 +47,16 @@ var releaseDrawnConstructors = []string{
 	"NewAlterSequenceStatement",
 }
 
+// droppableExpressionConstructors are the expression constructors in
+// releaseDrawnConstructors: the parser logs what they return (noteExprDraw)
+// and releaseDroppedExpression returns each to its pool.
+var droppableExpressionConstructors = map[string]bool{
+	"GetTupleExpression":          true,
+	"GetArrayConstructor":         true,
+	"GetArraySubscriptExpression": true,
+	"GetArraySliceExpression":     true,
+}
+
 // This file guards the hand-maintained releaseDrawn policy (issue #556)
 // against drift from pkg/sql/parser. ReleaseAST only recycles node types the
 // parser draws from pools, so a pool constructor the parser starts calling
@@ -327,7 +337,9 @@ func TestReleaseDrawnPolicy_EveryListedTypeIsReleased(t *testing.T) {
 // that lets ReleaseAST skip the release walk (W4-01). Every function in
 // pkg/sql/parser that draws a pooled node must also call notePooledDraw at
 // least once per draw, otherwise a tree holding a pooled node would be
-// released in O(1) and the node would never be recycled.
+// released in O(1) and the node would never be recycled. A pooled expression
+// must be recorded with noteExprDraw (which counts it too), so that a failed
+// parseExpression can return it when it is dropped.
 func TestReleaseDrawnPolicy_ParserCountsDraws(t *testing.T) {
 	pooled := poolConstructors(t)
 	draws := 0
@@ -350,7 +362,7 @@ func TestReleaseDrawnPolicy_ParserCountsDraws(t *testing.T) {
 			if !ok || fn.Body == nil {
 				continue
 			}
-			nDraw, nNote := 0, 0
+			nDraw, nNote, nExprDraw, nExprNote := 0, 0, 0, 0
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
@@ -362,9 +374,16 @@ func TestReleaseDrawnPolicy_ParserCountsDraws(t *testing.T) {
 				}
 				if id, ok := sel.X.(*ast.Ident); ok && id.Name == local && pooled[sel.Sel.Name] && sel.Sel.Name != "NewAST" {
 					nDraw++
+					if droppableExpressionConstructors[sel.Sel.Name] {
+						nExprDraw++
+					}
 				}
-				if sel.Sel.Name == "notePooledDraw" {
+				switch sel.Sel.Name {
+				case "notePooledDraw":
 					nNote++
+				case "noteExprDraw":
+					nNote++
+					nExprNote++
 				}
 				return true
 			})
@@ -373,9 +392,61 @@ func TestReleaseDrawnPolicy_ParserCountsDraws(t *testing.T) {
 				t.Errorf("%s draws %d pooled node(s) but calls notePooledDraw %d time(s); "+
 					"call p.notePooledDraw() after every ast.Get*/ast.New* draw", fn.Name.Name, nDraw, nNote)
 			}
+			if nExprNote < nExprDraw {
+				t.Errorf("%s draws %d pooled expression(s) but calls noteExprDraw %d time(s); "+
+					"record every pooled expression with p.noteExprDraw(e)", fn.Name.Name, nExprDraw, nExprNote)
+			}
 		}
 	}
 	if draws == 0 {
 		t.Fatal("detector found no pooled draws in pkg/sql/parser: guard is vacuous")
+	}
+}
+
+// TestReleaseDrawnPolicy_ParserForgetsReleasedDraws: a function in
+// pkg/sql/parser that itself releases parsed nodes that can hold pooled
+// expressions must empty the draw log, or an enclosing statement that fails
+// would release them again. The helper releaseStatements does both.
+func TestReleaseDrawnPolicy_ParserForgetsReleasedDraws(t *testing.T) {
+	releases := 0
+	for _, f := range parseNonTestFiles(t, filepath.Join("..", "parser")) {
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			released, forgets := "", false
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				id, _ := sel.X.(*ast.Ident)
+				switch name := sel.Sel.Name; {
+				case name == "resetExprDraws":
+					forgets = true
+				case id == nil || id.Name != "ast":
+				case name == "ReleaseAST" || name == "PutShowStatement":
+					// ReleaseAST ends the parse; SHOW holds no expression.
+				case strings.HasPrefix(name, "Put") || strings.HasPrefix(name, "Release"):
+					released = name
+				}
+				return true
+			})
+			if released == "" {
+				continue
+			}
+			releases++
+			if !forgets {
+				t.Errorf("%s calls ast.%s but not resetExprDraws; use p.releaseStatements", fn.Name.Name, released)
+			}
+		}
+	}
+	if releases == 0 {
+		t.Fatal("detector found no release in pkg/sql/parser: guard is vacuous")
 	}
 }

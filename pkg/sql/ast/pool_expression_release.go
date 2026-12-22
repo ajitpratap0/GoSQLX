@@ -957,6 +957,45 @@ func GetTupleExpression() *TupleExpression {
 	return te
 }
 
+// releaseDroppedExpression returns one expression the parser drew from a pool
+// and dropped on an error path to its pool, cleared as putExpressionImpl
+// clears it but without releasing its children (see astrelease.ReleaseDropped).
+// These are the expression types the parser draws (releaseDrawn mode).
+func releaseDroppedExpression(node any) {
+	switch e := node.(type) {
+	case *TupleExpression:
+		if e == nil {
+			return
+		}
+		exprs := e.Expressions
+		clear(exprs)
+		*e = TupleExpression{Expressions: exprs[:0]}
+		tupleExprPool.Put(e)
+	case *ArrayConstructorExpression:
+		if e == nil {
+			return
+		}
+		elems := e.Elements
+		clear(elems)
+		*e = ArrayConstructorExpression{Elements: elems[:0]}
+		arrayConstructorPool.Put(e)
+	case *ArraySubscriptExpression:
+		if e == nil {
+			return
+		}
+		indices := e.Indices
+		clear(indices)
+		*e = ArraySubscriptExpression{Indices: indices[:0]}
+		arraySubscriptExprPool.Put(e)
+	case *ArraySliceExpression:
+		if e == nil {
+			return
+		}
+		*e = ArraySliceExpression{}
+		arraySliceExprPool.Put(e)
+	}
+}
+
 // PutTupleExpression returns a TupleExpression to the pool
 func PutTupleExpression(te *TupleExpression) {
 	if te == nil {

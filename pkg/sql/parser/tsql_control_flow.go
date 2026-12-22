@@ -140,7 +140,7 @@ func (p *Parser) tsqlBodyEnd(i int, elseOK bool) (int, bool) {
 	p.markImplicitEnd(i)
 	stmt, err := p.parseStatement()
 	if stmt != nil {
-		ast.ReleaseStatements([]ast.Statement{stmt})
+		p.releaseStatements([]ast.Statement{stmt})
 	}
 	if err != nil {
 		return 0, false

@@ -5,7 +5,9 @@ package parser
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -255,8 +257,7 @@ func TestTSQLTopLevelBlockBodyBeforeElse(t *testing.T) {
 }
 
 func TestTSQLTopLevelBlockChainIsLinear(t *testing.T) {
-	// The block bodies before ELSE take the re-typing pass, which runs without
-	// cancellation checks (the first pass made main's), so its work is
+	// The block bodies before ELSE take the re-typing pass. Its work is
 	// counted in allocations, not timed: every statement the pass revisits
 	// allocates again, so a pass that revisited the chain would grow them
 	// faster than the input.
@@ -288,5 +289,100 @@ func TestTSQLTopLevelBlockChainIsLinear(t *testing.T) {
 	t.Logf("allocations for 10000/20000 branches: %.0f/%.0f", small, large)
 	if small == 0 || large > 2.1*small {
 		t.Fatalf("allocations grew from %.0f to %.0f for 2x branches, want linear", small, large)
+	}
+}
+
+// A parse cancelled at any point of a conditional, including while a condition
+// is typed or an outermost block body is typed again, returns the context's
+// error and stops soon after; it does not fall back to the verbatim form.
+func TestTSQLConditionalCancellation(t *testing.T) {
+	for _, sql := range []string{
+		"IF @x = 1 SELECT 1",
+		"IF (SELECT COUNT(*) FROM t WHERE a = (1 + 2)) > 0 SELECT 1 ELSE SELECT 2",
+		"IF @x = 1 BEGIN SELECT 1 END ELSE IF @y = 2 BEGIN SELECT 2 END ELSE SELECT 3",
+		"WHILE EXISTS (SELECT 1 FROM t WHERE a = 1) BEGIN SELECT 1; IF @y = 2 SELECT 2 END",
+		"BEGIN IF @x = 1 SELECT 1 ELSE SELECT 2; END",
+		"IF UPDATE(col) SELECT 1",
+		"IF @x = 1 SELECT 1" + strings.Repeat(" ELSE IF @x = 1 SELECT 1", 50),
+	} {
+		t.Run(sql[:min(len(sql), 60)], func(t *testing.T) {
+			tkz := tokenizer.GetTokenizer()
+			defer tokenizer.PutTokenizer(tkz)
+			tokens, err := tkz.TokenizeString(sql)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parse := func(budget int) (int, error) {
+				ctx := &tsqlS3CancelAfter{cancelAfter: cancelAfter{Context: context.Background(), left: budget}}
+				p := NewParser(WithDialect(string(keywords.DialectSQLServer)))
+				defer p.Release()
+				tree, err := p.ParseContextFromModelTokens(ctx, tokens)
+				ast.ReleaseAST(tree)
+				return ctx.checks, err
+			}
+			total, err := parse(1 << 30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for budget := range total {
+				checks, err := parse(budget)
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("cancelled at check %d of %d: err = %v, want context.Canceled", budget+1, total, err)
+				}
+				if after := checks - budget; after > 8 {
+					t.Errorf("cancelled at check %d of %d: %d more checks, want the parse to stop", budget+1, total, after)
+				}
+			}
+		})
+	}
+}
+
+// The parser marks the bodies the source left without ';' and SQL() writes
+// exactly the source's terminators; without the mark a body gets its ';'.
+func TestTSQLConditionalUnterminatedBodies(t *testing.T) {
+	for _, tt := range []struct {
+		sql      string
+		marks    []bool // per branch, then ELSE when there is one
+		want     string // SQL() as parsed
+		unmarked string // SQL() with the marks cleared
+	}{
+		{"IF @x = 1 SELECT 1", []bool{true}, "IF @x = 1 SELECT 1", "IF @x = 1 SELECT 1;"},
+		{"IF @x = 1 SELECT 1;", []bool{true}, "IF @x = 1 SELECT 1", "IF @x = 1 SELECT 1;"},
+		{"IF @x = 1 SELECT 1 ELSE SELECT 2", []bool{true, true}, "IF @x = 1 SELECT 1 ELSE SELECT 2", "IF @x = 1 SELECT 1; ELSE SELECT 2;"},
+		{"IF @x = 1 SELECT 1; ELSE SELECT 2;", []bool{false, true}, "IF @x = 1 SELECT 1; ELSE SELECT 2", "IF @x = 1 SELECT 1; ELSE SELECT 2;"},
+		{"IF @x = 1 SELECT 1; ELSE IF @x = 2 SELECT 2 ELSE SELECT 3", []bool{false, true, true},
+			"IF @x = 1 SELECT 1; ELSE IF @x = 2 SELECT 2 ELSE SELECT 3", "IF @x = 1 SELECT 1; ELSE IF @x = 2 SELECT 2; ELSE SELECT 3;"},
+		{"WHILE @x = 1 SELECT 1", []bool{true}, "WHILE @x = 1 SELECT 1", "WHILE @x = 1 SELECT 1;"},
+		{"WHILE @x = 1 SELECT 1;", []bool{true}, "WHILE @x = 1 SELECT 1", "WHILE @x = 1 SELECT 1;"},
+	} {
+		t.Run(tt.sql, func(t *testing.T) {
+			tree := parseS2(t, tt.sql)
+			defer ast.ReleaseAST(tree)
+			var marks []bool
+			var render func() string
+			var unmark func()
+			switch s := tree.Statements[0].(type) {
+			case *ast.IfStatement:
+				for i := range tt.marks {
+					marks = append(marks, s.Unterminated.Has(i))
+				}
+				render, unmark = s.SQL, func() { s.Unterminated = ast.StatementMarks{} }
+			case *ast.WhileStatement:
+				marks = append(marks, s.BodyUnterminated)
+				render, unmark = s.SQL, func() { s.BodyUnterminated = false }
+			default:
+				t.Fatalf("got %T", s)
+			}
+			if !slices.Equal(marks, tt.marks) {
+				t.Errorf("marks = %v, want %v", marks, tt.marks)
+			}
+			if got := render(); got != tt.want {
+				t.Errorf("SQL() = %q, want %q", got, tt.want)
+			}
+			unmark()
+			if got := render(); got != tt.unmarked {
+				t.Errorf("SQL() without marks = %q, want %q", got, tt.unmarked)
+			}
+		})
 	}
 }

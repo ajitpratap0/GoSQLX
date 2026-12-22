@@ -6,15 +6,13 @@ package parser
 import "github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 
 // tsqlTypedCondition parses only the legacy condition range. Its result may
-// enrich the AST, but cannot affect the cursor, state, cancellation observation
-// points, or errors of the legacy end finder. The body is reused from that
-// finder, in its original token view, rather than reparsed behind an EOF.
+// enrich the AST, but cannot affect the cursor, state or errors of the legacy
+// end finder. The body is reused from that finder, in its original token view,
+// rather than reparsed behind an EOF. A cancelled context fails the condition;
+// parseTSQLConditional then returns the context's error.
 func (p *Parser) tsqlTypedCondition(start, end int) (ast.Expression, bool) {
 	saved, cursor := p.snapshotState(), p.currentPos
-	ctx, unbalanced, blockWork := p.ctx, p.tsqlUnbalanced, p.openBlockWork
-	// Main never parsed conditions. Keep its cancellation checks in the body
-	// parses and statement loops, including the errors swallowed by tsqlBodyEnd.
-	p.ctx = nil
+	unbalanced, blockWork := p.tsqlUnbalanced, p.openBlockWork
 	restore := p.limitTokenView(end)
 	p.seek(start)
 	mark := p.exprDrawMark()
@@ -22,7 +20,7 @@ func (p *Parser) tsqlTypedCondition(start, end int) (ast.Expression, bool) {
 	complete := err == nil && condition != nil && p.currentPos == end
 	restore()
 	p.restoreState(saved)
-	p.ctx, p.tsqlUnbalanced, p.openBlockWork = ctx, unbalanced, blockWork
+	p.tsqlUnbalanced, p.openBlockWork = unbalanced, blockWork
 	p.seek(cursor)
 	if !complete {
 		// A failed parseExpression has returned what it drew; a condition
@@ -32,4 +30,20 @@ func (p *Parser) tsqlTypedCondition(start, end int) (ast.Expression, bool) {
 		return nil, false
 	}
 	return condition, true
+}
+
+// recordTSQLSource records how a top-level T-SQL control-flow statement
+// renders as parsed, so that ast.CurrentSourceText can tell when its Text no
+// longer describes it. The statements inside it are part of its rendering.
+func recordTSQLSource(stmt ast.Statement) {
+	switch s := stmt.(type) {
+	case *ast.BlockStatement:
+		ast.SetSourceText(s, s.Text)
+	case *ast.TryCatchStatement:
+		ast.SetSourceText(s, s.Text)
+	case *ast.IfStatement:
+		ast.SetSourceText(s, s.Text)
+	case *ast.WhileStatement:
+		ast.SetSourceText(s, s.Text)
+	}
 }

@@ -5,10 +5,12 @@ package ast
 
 // SetSourceText sets the Text of s, one of the typed forms of formerly
 // verbatim statements (CopyIntoStatement, CreateTriggerStatement,
-// CreateTaskStatement, MaterializedViewLogStatement, AlterCompileStatement),
+// CreateTaskStatement, MaterializedViewLogStatement, AlterCompileStatement and
+// the T-SQL BlockStatement, TryCatchStatement, IfStatement, WhileStatement),
 // and records how s renders now, so that CurrentSourceText can tell whether
-// s has been changed since. The parser calls it once the node is built. It
-// does nothing for other statements.
+// s has been changed since. The parser calls it once the node is built;
+// for the T-SQL statements, which nest, only for the outermost one, whose
+// rendering covers the ones inside it. It does nothing for other statements.
 func SetSourceText(s Statement, text string) {
 	switch n := s.(type) {
 	case *CopyIntoStatement:
@@ -28,6 +30,22 @@ func SetSourceText(s Statement, text string) {
 			n.Text, n.sourceSQL = text, n.SQL()
 		}
 	case *AlterCompileStatement:
+		if n != nil {
+			n.Text, n.sourceSQL = text, n.SQL()
+		}
+	case *BlockStatement:
+		if n != nil {
+			n.Text, n.sourceSQL = text, n.SQL()
+		}
+	case *TryCatchStatement:
+		if n != nil {
+			n.Text, n.sourceSQL = text, n.SQL()
+		}
+	case *IfStatement:
+		if n != nil {
+			n.Text, n.sourceSQL = text, n.SQL()
+		}
+	case *WhileStatement:
 		if n != nil {
 			n.Text, n.sourceSQL = text, n.SQL()
 		}
@@ -62,6 +80,22 @@ func CurrentSourceText(s Statement) string {
 			text, recorded, render = n.Text, n.sourceSQL, n.SQL
 		}
 	case *AlterCompileStatement:
+		if n != nil {
+			text, recorded, render = n.Text, n.sourceSQL, n.SQL
+		}
+	case *BlockStatement:
+		if n != nil {
+			text, recorded, render = n.Text, n.sourceSQL, n.SQL
+		}
+	case *TryCatchStatement:
+		if n != nil {
+			text, recorded, render = n.Text, n.sourceSQL, n.SQL
+		}
+	case *IfStatement:
+		if n != nil {
+			text, recorded, render = n.Text, n.sourceSQL, n.SQL
+		}
+	case *WhileStatement:
 		if n != nil {
 			text, recorded, render = n.Text, n.sourceSQL, n.SQL
 		}

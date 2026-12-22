@@ -17,7 +17,13 @@ func TestCurrentSourceText(t *testing.T) {
 	task := &CreateTaskStatement{Name: ObjectName{Name: "k"}, Body: &UtilityStatement{Kind: "CALL", Text: "CALL p()"}}
 	mvlog := &MaterializedViewLogStatement{Table: ObjectName{Name: "t"}}
 	compile := &AlterCompileStatement{ObjectType: "PACKAGE", Name: ObjectName{Name: "p"}}
+	leaf := func() *UtilityStatement { return &UtilityStatement{Kind: "PRINT", Text: "PRINT 1"} }
+	inBlock, inTry, inIf, inWhile := leaf(), leaf(), leaf(), leaf()
 	nodes = append(nodes,
+		node{&BlockStatement{Body: []Statement{inBlock}}, func() { inBlock.Text = "PRINT 2" }},
+		node{&TryCatchStatement{Try: []Statement{inTry}}, func() { inTry.Text = "PRINT 2" }},
+		node{&IfStatement{Branches: []*IfBranch{{Condition: &Identifier{Name: "@x"}, Then: inIf}}}, func() { inIf.Text = "PRINT 2" }},
+		node{&WhileStatement{Condition: &Identifier{Name: "@x"}, Body: inWhile}, func() { inWhile.Text = "PRINT 2" }},
 		node{copyInto, func() { copyInto.FromLocation = "@other" }},
 		node{trigger, func() { trigger.Table.Name = "u" }},
 		node{task, func() { task.Body.(*UtilityStatement).Text = "CALL q()" }},
@@ -44,7 +50,8 @@ func TestCurrentSourceText(t *testing.T) {
 	// Nil nodes and other statements.
 	for _, s := range []Statement{(*CopyIntoStatement)(nil), (*CreateTriggerStatement)(nil),
 		(*CreateTaskStatement)(nil), (*MaterializedViewLogStatement)(nil),
-		(*AlterCompileStatement)(nil), &UtilityStatement{Text: text}} {
+		(*AlterCompileStatement)(nil), (*BlockStatement)(nil), (*TryCatchStatement)(nil),
+		(*IfStatement)(nil), (*WhileStatement)(nil), &UtilityStatement{Text: text}} {
 		SetSourceText(s, text)
 		if got := CurrentSourceText(s); got != "" {
 			t.Errorf("%T: %q", s, got)

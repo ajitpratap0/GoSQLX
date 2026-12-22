@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -247,6 +248,10 @@ func TestTSQLS3DifferentialParity(t *testing.T) {
 	}
 	for i, record := range want.Records {
 		t.Run(record.Name, func(t *testing.T) {
+			if strings.HasPrefix(record.Name, "cancellation/") {
+				checkTSQLS3Cancellation(t, got.Records[i], record)
+				return
+			}
 			if !reflect.DeepEqual(got.Records[i], record) {
 				expected, _ := json.Marshal(record)
 				actual, _ := json.Marshal(got.Records[i])
@@ -264,6 +269,34 @@ func TestTSQLS3DifferentialParity(t *testing.T) {
 		if !stable[name] {
 			t.Errorf("%s: SQL or recursive typed statement shape lost its roundtrip fixpoint", name)
 		}
+	}
+}
+
+// checkTSQLS3Cancellation compares a parse under a context that is cancelled
+// after a number of checks (the last part of the record's name) with the
+// baseline. The baseline neither parsed conditions, so it made fewer checks,
+// nor returned the error when a check inside a body reported it: it kept the
+// statement verbatim. Now a parse that observed the cancellation returns it;
+// one that did not matches the baseline's uncancelled result.
+func checkTSQLS3Cancellation(t *testing.T, got, want tsqlS3Record) {
+	t.Helper()
+	budget, err := strconv.Atoi(got.Name[strings.LastIndexByte(got.Name, '/')+1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled := context.Canceled.Error()
+	if got.Checks > budget {
+		if got.Error != canceled || got.Count != 0 {
+			t.Errorf("cancelled at check %d of %d: error %q, %d statements", budget+1, got.Checks, got.Error, got.Count)
+		}
+		return
+	}
+	if want.Error == canceled {
+		t.Errorf("the baseline observed the cancellation, this parse did not (%d checks)", got.Checks)
+	}
+	got.Checks, want.Checks = 0, 0
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("uncancelled parse differs from the baseline\nwant: %+v\ngot:  %+v", want, got)
 	}
 }
 

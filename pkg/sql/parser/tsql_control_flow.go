@@ -46,6 +46,9 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 	pos := p.currentLocation()
 	saved := p.snapshotState()
 	end, ok, typed := p.tsqlConditionalEnd(start, kind == "IF")
+	if err := p.cancelledConditional(typed); err != nil {
+		return nil, true, err
+	}
 	if !ok {
 		p.restoreState(saved)
 		if err := p.tsqlConditionalShapeError(start, kind); err != nil {
@@ -58,6 +61,9 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 	p.restoreState(saved)
 	if typed != nil && !p.tsqlNestActive() && tsqlSwallowedElse(typed) {
 		typed = p.tsqlRetypeConditional(start, end, kind == "IF", typed)
+		if err := p.cancelledConditional(typed); err != nil {
+			return nil, true, err
+		}
 	}
 	p.seek(end)
 	if typed != nil && end > len(p.tokens) {
@@ -77,6 +83,18 @@ func (p *Parser) parseTSQLConditional(kind string) (ast.Statement, bool, error) 
 		return &ast.WhileStatement{StmtSpan: span, Condition: branch.Condition, Body: branch.Then, BodyUnterminated: true, Text: text}, true, nil
 	}
 	return &ast.UtilityStatement{Kind: kind, Text: text, Pos: pos}, true, nil
+}
+
+// cancelledConditional returns the context's error, releasing typed, when the
+// parse was cancelled. The end finder and the typing treat every error of a
+// body or condition as "not typed" and fall back to the verbatim form; a
+// cancellation must stop the parse instead.
+func (p *Parser) cancelledConditional(typed *ast.IfStatement) error {
+	err := p.contextErr()
+	if err != nil && typed != nil {
+		p.releaseStatements([]ast.Statement{typed})
+	}
+	return err
 }
 
 // tsqlSwallowedElse reports whether a branch body of typed is a verbatim
@@ -103,9 +121,7 @@ func tsqlSwallowedElse(typed *ast.IfStatement) bool {
 // parses are linear in the statement's length.
 func (p *Parser) tsqlRetypeConditional(start, end int, isIf bool, typed *ast.IfStatement) *ast.IfStatement {
 	saved := p.snapshotState()
-	ctx, unbalanced, blockWork := p.ctx, p.tsqlUnbalanced, p.openBlockWork
-	// The first parse made every cancellation check main makes.
-	p.ctx = nil
+	unbalanced, blockWork := p.tsqlUnbalanced, p.openBlockWork
 	restore := p.limitTokenView(end)
 	p.tsqlNestBegin(start, end)
 	p.seek(start)
@@ -113,7 +129,7 @@ func (p *Parser) tsqlRetypeConditional(start, end int, isIf bool, typed *ast.IfS
 	p.tsqlNest.reset()
 	restore()
 	p.restoreState(saved)
-	p.ctx, p.tsqlUnbalanced, p.openBlockWork = ctx, unbalanced, blockWork
+	p.tsqlUnbalanced, p.openBlockWork = unbalanced, blockWork
 	if !ok || retyped == nil || retypedEnd != end {
 		if retyped != nil {
 			p.releaseStatements([]ast.Statement{retyped})

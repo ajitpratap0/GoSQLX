@@ -243,6 +243,7 @@ func (p *Parser) parseWithRecovery(tokens []models.TokenWithSpan) ([]ast.Stateme
 			}
 			p.synchronize()
 		} else {
+			recordTSQLSource(stmt)
 			statements = append(statements, stmt)
 			// Optionally consume semicolon after statement
 			if p.isType(models.TokenTypeSemicolon) {

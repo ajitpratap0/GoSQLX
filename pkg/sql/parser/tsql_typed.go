@@ -58,8 +58,8 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 	var first, second []ast.Statement
 	var firstOpen, secondOpen ast.StatementMarks
 	fallback := func() (ast.Statement, bool, error) {
-		ast.ReleaseStatements(first)
-		ast.ReleaseStatements(second)
+		p.releaseStatements(first)
+		p.releaseStatements(second)
 		p.restoreState(saved)
 		p.seek(start)
 		return p.parseVerbatimStatement("BEGIN")
@@ -95,7 +95,7 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 			if isRecursionDepthError(err) {
 				return fallback() // releases first
 			}
-			ast.ReleaseStatements(first)
+			p.releaseStatements(first)
 			return nil, true, err
 		}
 		p.advance() // END
@@ -107,8 +107,8 @@ func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) 
 	end := p.currentPos
 	if outermost {
 		if scanErr != nil {
-			ast.ReleaseStatements(first)
-			ast.ReleaseStatements(second)
+			p.releaseStatements(first)
+			p.releaseStatements(second)
 			return nil, true, scanErr
 		}
 		if legacyEnd != end {

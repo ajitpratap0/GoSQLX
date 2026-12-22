@@ -39,7 +39,7 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 	defer n.popBodies(mark)
 	var open ast.StatementMarks
 	fail := func(err error) ([]ast.Statement, ast.StatementMarks, error) {
-		ast.ReleaseStatements(n.bodies[mark:])
+		p.releaseStatements(n.bodies[mark:])
 		return nil, ast.StatementMarks{}, err
 	}
 	for {
@@ -66,7 +66,7 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 		stmt, err := p.parseStatement()
 		if err != nil || p.currentPos <= start {
 			if stmt != nil {
-				ast.ReleaseStatements([]ast.Statement{stmt})
+				p.releaseStatements([]ast.Statement{stmt})
 			}
 			if p.tsqlHardError(err) {
 				return fail(err)
@@ -113,7 +113,7 @@ func (p *Parser) tsqlBodyLabel(start int, stmt ast.Statement) ast.Statement {
 		StmtSpan: ast.StmtSpan{Pos: util.Pos, End: p.tokens[start+1].End},
 		Name:     p.tokens[start].Token.Value,
 	}
-	ast.ReleaseStatements([]ast.Statement{stmt})
+	p.releaseStatements([]ast.Statement{stmt})
 	return label
 }
 

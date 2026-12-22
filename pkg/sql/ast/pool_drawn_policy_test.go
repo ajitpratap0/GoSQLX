@@ -402,3 +402,51 @@ func TestReleaseDrawnPolicy_ParserCountsDraws(t *testing.T) {
 		t.Fatal("detector found no pooled draws in pkg/sql/parser: guard is vacuous")
 	}
 }
+
+// TestReleaseDrawnPolicy_ParserForgetsReleasedDraws: a function in
+// pkg/sql/parser that itself releases parsed nodes that can hold pooled
+// expressions must empty the draw log, or an enclosing statement that fails
+// would release them again. The helper releaseStatements does both.
+func TestReleaseDrawnPolicy_ParserForgetsReleasedDraws(t *testing.T) {
+	releases := 0
+	for _, f := range parseNonTestFiles(t, filepath.Join("..", "parser")) {
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			released, forgets := "", false
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				id, _ := sel.X.(*ast.Ident)
+				switch name := sel.Sel.Name; {
+				case name == "resetExprDraws":
+					forgets = true
+				case id == nil || id.Name != "ast":
+				case name == "ReleaseAST" || name == "PutShowStatement":
+					// ReleaseAST ends the parse; SHOW holds no expression.
+				case strings.HasPrefix(name, "Put") || strings.HasPrefix(name, "Release"):
+					released = name
+				}
+				return true
+			})
+			if released == "" {
+				continue
+			}
+			releases++
+			if !forgets {
+				t.Errorf("%s calls ast.%s but not resetExprDraws; use p.releaseStatements", fn.Name.Name, released)
+			}
+		}
+	}
+	if releases == 0 {
+		t.Fatal("detector found no release in pkg/sql/parser: guard is vacuous")
+	}
+}

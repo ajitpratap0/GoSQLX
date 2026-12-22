@@ -506,9 +506,10 @@ type Parser struct {
 	// pooled parser, so parsers that never meet a T-SQL block stay small.
 	tsqlNest *tsqlNestState
 	// exprDraws logs the expressions this parse drew from the ast pools
-	// (noteExprDraw), so that a parseExpression that fails returns the ones
-	// it drew and dropped (releaseDroppedDraws). It is nil until the first
-	// draw and a pointer, not a slice, to keep Parser in its size class.
+	// (noteExprDraw), so that a parseExpression or parseStatement that fails
+	// returns the ones it drew and dropped (releaseDroppedDraws). It is nil
+	// until the first draw and a pointer, not a slice, to keep Parser in its
+	// size class.
 	exprDraws *[]ast.Expression
 	// eof is this parser's end-of-input sentinel: always the zero token. It is
 	// per parser, not a package variable, so a stray write can neither race
@@ -952,11 +953,26 @@ func (p *Parser) releaseDroppedDraws(mark int) {
 
 // resetExprDraws empties exprDraws without releasing anything: the
 // expressions logged by a finished parse belong to its tree or are garbage.
+// Like the scratch stacks, an oversized backing array is dropped, so that one
+// huge query does not pin memory in the parser pool. The capacity is checked
+// even when the log is empty: a failed parse leaves it so, at full capacity.
 func (p *Parser) resetExprDraws() {
-	if p.exprDraws != nil && len(*p.exprDraws) != 0 {
-		clear(*p.exprDraws)
-		*p.exprDraws = (*p.exprDraws)[:0]
+	if p.exprDraws != nil && cap(*p.exprDraws) != 0 {
+		*p.exprDraws = resetScratchSlice(*p.exprDraws)
 	}
+}
+
+// releaseStatements releases parsed statements that the parse discards. The
+// release returns their pooled expressions too, so the draw log, which may
+// still name them, is emptied: an enclosing statement that fails later must
+// not release them again. Dropping the other entries only leaves those nodes
+// to the garbage collector.
+func (p *Parser) releaseStatements(stmts []ast.Statement) {
+	if len(stmts) == 0 {
+		return
+	}
+	ast.ReleaseStatements(stmts)
+	p.resetExprDraws()
 }
 
 // Release releases any resources held by the parser
@@ -1018,7 +1034,24 @@ func (p *Parser) Release() {
 //   - Overhead: <5ns when context is set
 //
 // Thread Safety: NOT thread-safe - operates on parser instance state.
+//
+// It is also the boundary that returns dropped pooled expressions: when a
+// statement fails, wherever in it that happens, nothing holds what it drew,
+// so its draws go back to their pools (see releaseDroppedDraws). Statement
+// parsers need no cleanup of their own, whichever expression entry point they
+// call, unless they release parsed nodes themselves (see releaseStatements).
 func (p *Parser) parseStatement() (ast.Statement, error) {
+	mark := p.exprDrawMark()
+	stmt, err := p.dispatchStatement()
+	if err != nil {
+		p.releaseDroppedDraws(mark)
+		return nil, err
+	}
+	return stmt, nil
+}
+
+// dispatchStatement is parseStatement without the draw cleanup.
+func (p *Parser) dispatchStatement() (ast.Statement, error) {
 	// Check context if available
 	if p.ctx != nil {
 		if err := p.ctx.Err(); err != nil {

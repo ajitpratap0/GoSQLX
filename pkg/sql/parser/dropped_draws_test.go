@@ -5,8 +5,8 @@ package parser
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -153,6 +153,33 @@ func pointersIn(tree *ast.AST) map[uintptr]bool {
 	return seen
 }
 
+// sweepDroppedDrawInputs calls visit for each statement of the real-world
+// corpus and its prefixes (see droppedDrawInputs).
+func sweepDroppedDrawInputs(t *testing.T, visit func(dialect keywords.SQLDialect, sql string)) {
+	t.Helper()
+	corpus := os.DirFS("../../../testdata/realworld")
+	for _, dialect := range []keywords.SQLDialect{
+		keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLServer,
+		keywords.DialectOracle, keywords.DialectSQLite, keywords.DialectSnowflake, keywords.DialectClickHouse,
+	} {
+		files, err := fs.Glob(corpus, string(dialect)+"/*.sql")
+		if err != nil || len(files) == 0 {
+			t.Fatalf("%s: %d corpus files, %v", dialect, len(files), err)
+		}
+		for _, file := range files {
+			data, err := fs.ReadFile(corpus, file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, stmt := range strings.Split(string(data), ";") {
+				for _, sql := range droppedDrawInputs(stmt) {
+					visit(dialect, sql)
+				}
+			}
+		}
+	}
+}
+
 // TestDroppedDrawsNeverReachParsedTrees: across the real-world corpus and
 // prefixes of it (which fail mid-expression, and from which several
 // dialects recover through fallbacks), no expression released as dropped is
@@ -161,60 +188,166 @@ func TestDroppedDrawsNeverReachParsedTrees(t *testing.T) {
 	if testing.Short() {
 		t.Skip("corpus sweep")
 	}
-	root := filepath.Join("..", "..", "..", "testdata", "realworld")
-	dirs, err := os.ReadDir(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dialects := map[string]keywords.SQLDialect{
-		"postgresql": keywords.DialectPostgreSQL, "mysql": keywords.DialectMySQL,
-		"mariadb": keywords.DialectMariaDB, "sqlserver": keywords.DialectSQLServer,
-		"oracle": keywords.DialectOracle, "sqlite": keywords.DialectSQLite,
-		"snowflake": keywords.DialectSnowflake, "clickhouse": keywords.DialectClickHouse,
-	}
 	dropped := recordDropped(t)
 	parses, releases := 0, 0
-	for _, dir := range dirs {
-		dialect, ok := dialects[dir.Name()]
-		if !ok {
-			continue
-		}
-		files, err := filepath.Glob(filepath.Join(root, dir.Name(), "*.sql"))
+	sweepDroppedDrawInputs(t, func(dialect keywords.SQLDialect, sql string) {
+		*dropped = (*dropped)[:0]
+		tree, err := ParseWithDialect(sql, dialect)
+		parses++
+		releases += len(*dropped)
 		if err != nil {
-			t.Fatal(err)
+			return
 		}
-		for _, file := range files {
-			data, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, stmt := range strings.Split(string(data), ";") {
-				for _, sql := range droppedDrawInputs(stmt) {
-					*dropped = (*dropped)[:0]
-					tree, err := ParseWithDialect(sql, dialect)
-					parses++
-					releases += len(*dropped)
-					if err != nil || len(*dropped) == 0 {
-						if err == nil {
-							ast.ReleaseAST(tree)
-						}
-						continue
-					}
-					reachable := pointersIn(tree)
-					for _, node := range *dropped {
-						if reachable[reflect.ValueOf(node).Pointer()] {
-							t.Errorf("%s: %T released as dropped is in the parsed tree of %q", dir.Name(), node, sql)
-						}
-					}
-					ast.ReleaseAST(tree)
+		if len(*dropped) != 0 {
+			reachable := pointersIn(tree)
+			for _, node := range *dropped {
+				if reachable[reflect.ValueOf(node).Pointer()] {
+					t.Errorf("%s: %T released as dropped is in the parsed tree of %q", dialect, node, sql)
 				}
 			}
 		}
-	}
+		ast.ReleaseAST(tree)
+	})
 	if releases == 0 {
 		t.Fatalf("%d parses released no dropped expression: the sweep is vacuous", parses)
 	}
 	t.Logf("%d parses, %d dropped expressions released", parses, releases)
+}
+
+// drawnTwice draws from the four expression pools and reports a node that
+// comes out twice: it was put back twice. The nodes are not put back, so
+// each call starts from what was released since the last one.
+func drawnTwice() any {
+	seen := map[any]bool{}
+	for range 32 {
+		for _, node := range []any{
+			ast.GetTupleExpression(), ast.GetArrayConstructor(),
+			ast.GetArraySubscriptExpression(), ast.GetArraySliceExpression(),
+		} {
+			if seen[node] {
+				return node
+			}
+			seen[node] = true
+		}
+	}
+	return nil
+}
+
+// TestDroppedDrawsAreReleasedOnce: with the real release hook, no parse puts
+// a node into its pool twice, including where a parser releases a parsed
+// statement itself and an enclosing statement then fails.
+func TestDroppedDrawsAreReleasedOnce(t *testing.T) {
+	check := func(dialect keywords.SQLDialect, sql string) {
+		if tree, err := ParseWithDialect(sql, dialect); err == nil {
+			ast.ReleaseAST(tree)
+		}
+		if node := drawnTwice(); node != nil {
+			t.Errorf("%s: %T was put into its pool twice by %q", dialect, node, sql)
+		}
+	}
+	drawnTwice()
+	for _, sql := range []string{
+		"BEGIN SELECT (1, 2); SELECT (3, 4) FROM",
+		"BEGIN SELECT (1, 2); BEGIN SELECT (3, 4); END",
+		"BEGIN TRY SELECT (1, 2); END TRY BEGIN CATCH SELECT (3, 4);",
+		"BEGIN IF @x = 1 SELECT (1, 2); SELECT (3, 4) +; ",
+		"BEGIN IF @x = 1 SELECT (1, 2) ELSE SELECT (3, ; END; SELECT (5, 6) +",
+		"CREATE TRIGGER tr ON t AFTER INSERT AS SELECT (1, 2); SELECT (3, 4) +",
+	} {
+		check(keywords.DialectSQLServer, sql)
+	}
+	check(keywords.DialectMySQL, "ALTER TABLE t ADD PARTITION (PARTITION p VALUES IN ((1, 2), (3, 4))), ADD")
+	check(keywords.DialectSQLite, "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT (1, 2); SELECT (3, 4) +; END")
+	if !testing.Short() {
+		sweepDroppedDrawInputs(t, check)
+	}
+}
+
+// TestStatementReleasesDroppedDraws: a statement that fails releases what it
+// drew wherever it fails: in an operand that a statement parser reads through
+// a lower-level entry point than parseExpression, in a later argument, or
+// after an operand that parsed.
+func TestStatementReleasesDroppedDraws(t *testing.T) {
+	tests := []struct {
+		name, sql string
+		dialect   keywords.SQLDialect
+		want      int
+	}{
+		{"delete limit", "DELETE FROM t LIMIT (1, ", keywords.DialectMySQL, 1},
+		{"update limit", "UPDATE t SET a = 1 LIMIT (1, 2", keywords.DialectMySQL, 1},
+		{"returning into", "DELETE FROM t RETURNING a INTO (1, ", keywords.DialectOracle, 1},
+		{"table function argument", "SELECT * FROM f((1, 2), (3, ", keywords.DialectPostgreSQL, 2},
+		{"system time", "SELECT * FROM t FOR SYSTEM_TIME AS OF (1, 2", keywords.DialectMariaDB, 1},
+		{"after a select list", "SELECT (1, 2), (3, 4) FROM", keywords.DialectGeneric, 2},
+		{"after insert values", "INSERT INTO t VALUES ((1, 2)), (", keywords.DialectGeneric, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dropped := recordDropped(t)
+			p, tree, err := parseKeepingParser(t, tt.sql, tt.dialect)
+			defer p.Release()
+			if err == nil {
+				ast.ReleaseAST(tree)
+				t.Fatal("parse succeeded, want an error")
+			}
+			seen := map[any]bool{}
+			for _, node := range *dropped {
+				seen[node] = true
+			}
+			if len(*dropped) != tt.want || len(seen) != tt.want {
+				t.Errorf("released %d expressions (%d distinct), want %d", len(*dropped), len(seen), tt.want)
+			}
+			if p.pooledDraws != int32(tt.want) {
+				t.Errorf("the parse drew %d expressions, want %d", p.pooledDraws, tt.want)
+			}
+		})
+	}
+}
+
+// TestDrawLogCapacityIsBounded: a parser that met a huge query, parsed or
+// failed, keeps no oversized draw log for reuse, and keeps an ordinary one.
+func TestDrawLogCapacityIsBounded(t *testing.T) {
+	list := func(n int) string { return "SELECT " + strings.TrimSuffix(strings.Repeat("(1, 2), ", n), ", ") }
+	for _, tt := range []struct {
+		name, sql string
+		kept      bool
+	}{
+		{"large", list(4 * maxPooledScratch), false},
+		{"large failed", list(4*maxPooledScratch) + " +", false},
+		{"ordinary", list(8), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p, tree, err := parseKeepingParser(t, tt.sql, keywords.DialectGeneric)
+			if err == nil {
+				ast.ReleaseAST(tree)
+			}
+			p.Reset()
+			if p.exprDraws == nil {
+				t.Fatal("the parse logged no draw")
+			}
+			log := *p.exprDraws
+			if len(log) != 0 || cap(log) > maxPooledScratch || (cap(log) > 0) != tt.kept {
+				t.Errorf("draw log after Reset: len %d, cap %d; want kept = %v within %d", len(log), cap(log), tt.kept, maxPooledScratch)
+			}
+			for _, e := range log[:cap(log)] {
+				if e != nil {
+					t.Fatal("the kept draw log still references a node")
+				}
+			}
+			// The parser is still usable.
+			tkz := tokenizer.GetTokenizer()
+			defer tokenizer.PutTokenizer(tkz)
+			tokens, err := tkz.Tokenize([]byte("SELECT (1, 2)"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree, err = p.ParseFromModelTokens(tokens)
+			if err != nil {
+				t.Fatalf("reuse: %v", err)
+			}
+			ast.ReleaseAST(tree)
+		})
+	}
 }
 
 // droppedDrawInputs returns stmt and its prefixes that end just after a

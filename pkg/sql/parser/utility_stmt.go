@@ -638,7 +638,7 @@ func (p *Parser) parseReplicationControl(word, next string) (ast.Statement, bool
 // statement and silently split off.
 func (p *Parser) atStatementBoundary() bool {
 	return p.currentPos == 0 || p.tokens[p.currentPos-1].Token.Type == models.TokenTypeSemicolon ||
-		p.currentPos == p.implicitEnd-1
+		p.currentPos == int(p.implicitEnd)-1
 }
 
 // isTSQLLabelAt reports whether the tokens at index i are a SQL Server label

@@ -411,7 +411,7 @@ func isTSQLCursorOperandOperator(op string) bool {
 // closed by the start of the next one, so that the next statement counts as
 // being at a statement boundary (see atStatementBoundary).
 func (p *Parser) markImplicitEnd(end int) {
-	p.implicitEnd = end + 1
+	p.implicitEnd = int32(end + 1)
 }
 
 // isTransactionStartAt reports whether the token at index i begins a

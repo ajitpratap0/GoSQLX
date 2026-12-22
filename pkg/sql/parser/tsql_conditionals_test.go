@@ -386,3 +386,50 @@ func TestTSQLConditionalUnterminatedBodies(t *testing.T) {
 		})
 	}
 }
+
+// Token views write into lent tokens instead of copying them, and put every
+// hidden token back; any other caller's slice is never written.
+func TestTSQLTokenViewsRestoreTokens(t *testing.T) {
+	for _, sql := range []string{
+		"IF @x = 1 SELECT 1 ELSE SELECT 2; SELECT 3",
+		"IF @x = 1 BEGIN SELECT 1 END ELSE IF (7, 8) + SELECT 2; SELECT 3",
+		"WHILE @x = 1 BEGIN IF @y = 2 SELECT 2 END; SELECT 3",
+		"BEGIN TRY IF @x = 1 SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH",
+		"IF @x = 1 BEGIN SELECT 1",
+	} {
+		t.Run(sql, func(t *testing.T) {
+			tkz := tokenizer.GetTokenizer()
+			defer tokenizer.PutTokenizer(tkz)
+			original, err := tkz.TokenizeString(sql)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := func(tree *ast.AST, err error) string {
+				defer ast.ReleaseAST(tree)
+				if err != nil {
+					return err.Error()
+				}
+				return tree.SQL()
+			}
+			tokens := slices.Clone(original)
+			p := NewParser(WithDialect(string(keywords.DialectSQLServer)))
+			defer p.Release()
+			want := result(p.ParseFromModelTokens(tokens))
+			if !slices.Equal(tokens, original) {
+				t.Error("ParseFromModelTokens changed the caller's tokens")
+			}
+
+			lent := NewParser(WithDialect(string(keywords.DialectSQLServer)))
+			defer lent.Release()
+			if got := result(lent.parseLent(tokens)); got != want {
+				t.Errorf("lent tokens: %q, want %q", got, want)
+			}
+			if ready := preprocessTokensInto(nil, original); !slices.Equal(tokens, ready) {
+				t.Error("a view left a token of the lent slice changed")
+			}
+			if cap(lent.tokenBuf) != 0 || lent.lent {
+				t.Errorf("lent tokens were copied (cap %d) or stay marked as lent (%v)", cap(lent.tokenBuf), lent.lent)
+			}
+		})
+	}
+}

@@ -40,9 +40,9 @@ type BlockStatement struct {
 	// use it. It is not updated when the node is changed; CurrentSourceText
 	// tells whether it still describes the parsed node.
 	Text string
-	// sourceSQL is SQL() when SetSourceText recorded Text (see
-	// CurrentSourceText).
-	sourceSQL string
+	// sourceSum is the checksum of SQL() when SetSourceText recorded Text, or
+	// 0 (see CurrentSourceText).
+	sourceSum uint64
 }
 
 // TryCatchStatement represents BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH.
@@ -55,7 +55,7 @@ type TryCatchStatement struct {
 	TryUnterminated, CatchUnterminated StatementMarks
 	// Text is the statement's source text; see BlockStatement.Text.
 	Text      string
-	sourceSQL string // as BlockStatement.sourceSQL
+	sourceSum uint64 // as BlockStatement.sourceSum
 }
 
 // IfStatement stores IF and ELSE IF branches in source order without nesting.
@@ -71,7 +71,7 @@ type IfStatement struct {
 	Unterminated StatementMarks
 	// Text is the statement's source text; see BlockStatement.Text.
 	Text      string
-	sourceSQL string // as BlockStatement.sourceSQL
+	sourceSum uint64 // as BlockStatement.sourceSum
 }
 
 // IfBranch is a condition and its statement body.
@@ -92,7 +92,7 @@ type WhileStatement struct {
 	BodyUnterminated bool
 	// Text is the statement's source text; see BlockStatement.Text.
 	Text      string
-	sourceSQL string // as BlockStatement.sourceSQL
+	sourceSum uint64 // as BlockStatement.sourceSum
 }
 
 // DeclareStatement declares variables or a named cursor. Vars and Cursor are exclusive.

@@ -171,6 +171,7 @@ func (p *Parser) Reset() {
 	p.pooledDraws = 0
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
+	p.lent = false
 	p.names = namesEngine
 	p.currentToken = &p.eof
 	p.depth = 0
@@ -492,7 +493,10 @@ type Parser struct {
 	// implicitEnd is one more than the token index at which a T-SQL utility
 	// statement ended without a ';' because the next statement began there
 	// (0: none). See utility_implicit_end.go.
-	implicitEnd int
+	implicitEnd int32
+	// lent is set while p.tokens is a slice lent to the parser (parseLent),
+	// which it may write to. It sits here to use the padding.
+	lent bool
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
 	// hidden token's source line. See limitTokenView.

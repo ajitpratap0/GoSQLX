@@ -58,3 +58,16 @@ func TestCurrentSourceText(t *testing.T) {
 		}
 	}
 }
+
+// Every top-level T-SQL block, TRY ... CATCH, IF and WHILE is recorded when it
+// is parsed, so recording must not allocate.
+func TestSetSourceTextTSQLNoAllocations(t *testing.T) {
+	if raceEnabled {
+		t.Skip("sync.Pool drops buffers at random under the race detector")
+	}
+	drop := &DropStatement{ObjectType: "TABLE", Names: []string{"dbo.t"}}
+	stmt := &IfStatement{Branches: []*IfBranch{{Condition: &Identifier{Name: "@x"}, Then: &BlockStatement{Body: []Statement{drop}}}}}
+	if n := testing.AllocsPerRun(200, func() { SetSourceText(stmt, "text") }); n != 0 {
+		t.Errorf("got %v allocations, want 0", n)
+	}
+}

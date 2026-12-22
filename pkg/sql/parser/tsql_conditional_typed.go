@@ -13,12 +13,12 @@ import "github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 func (p *Parser) tsqlTypedCondition(start, end int) (ast.Expression, bool) {
 	saved, cursor := p.snapshotState(), p.currentPos
 	unbalanced, blockWork := p.tsqlUnbalanced, p.openBlockWork
-	restore := p.limitTokenView(end)
+	view := p.enterTokenView(end)
 	p.seek(start)
 	mark := p.exprDrawMark()
 	condition, err := p.parseExpression()
 	complete := err == nil && condition != nil && p.currentPos == end
-	restore()
+	p.leaveTokenView(&view)
 	p.restoreState(saved)
 	p.tsqlUnbalanced, p.openBlockWork = unbalanced, blockWork
 	p.seek(cursor)

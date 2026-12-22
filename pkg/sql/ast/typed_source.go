@@ -3,6 +3,8 @@
 
 package ast
 
+import "hash/maphash"
+
 // SetSourceText sets the Text of s, one of the typed forms of formerly
 // verbatim statements (CopyIntoStatement, CreateTriggerStatement,
 // CreateTaskStatement, MaterializedViewLogStatement, AlterCompileStatement and
@@ -35,19 +37,19 @@ func SetSourceText(s Statement, text string) {
 		}
 	case *BlockStatement:
 		if n != nil {
-			n.Text, n.sourceSQL = text, n.SQL()
+			n.Text, n.sourceSum = text, tsqlSourceSum(n)
 		}
 	case *TryCatchStatement:
 		if n != nil {
-			n.Text, n.sourceSQL = text, n.SQL()
+			n.Text, n.sourceSum = text, tsqlSourceSum(n)
 		}
 	case *IfStatement:
 		if n != nil {
-			n.Text, n.sourceSQL = text, n.SQL()
+			n.Text, n.sourceSum = text, tsqlSourceSum(n)
 		}
 	case *WhileStatement:
 		if n != nil {
-			n.Text, n.sourceSQL = text, n.SQL()
+			n.Text, n.sourceSum = text, tsqlSourceSum(n)
 		}
 	}
 }
@@ -85,22 +87,49 @@ func CurrentSourceText(s Statement) string {
 		}
 	case *BlockStatement:
 		if n != nil {
-			text, recorded, render = n.Text, n.sourceSQL, n.SQL
+			return currentTSQLText(n, n.Text, n.sourceSum)
 		}
 	case *TryCatchStatement:
 		if n != nil {
-			text, recorded, render = n.Text, n.sourceSQL, n.SQL
+			return currentTSQLText(n, n.Text, n.sourceSum)
 		}
 	case *IfStatement:
 		if n != nil {
-			text, recorded, render = n.Text, n.sourceSQL, n.SQL
+			return currentTSQLText(n, n.Text, n.sourceSum)
 		}
 	case *WhileStatement:
 		if n != nil {
-			text, recorded, render = n.Text, n.sourceSQL, n.SQL
+			return currentTSQLText(n, n.Text, n.sourceSum)
 		}
 	}
 	if text == "" || (recorded != "" && render() != recorded) {
+		return ""
+	}
+	return text
+}
+
+// tsqlSourceSeed seeds tsqlSourceSum; sums are compared within the process only.
+var tsqlSourceSeed = maphash.MakeSeed()
+
+// tsqlSourceSum returns a checksum of how a T-SQL block, TRY ... CATCH, IF or
+// WHILE renders. These statements can be large and every parsed one is
+// recorded, so the parser keeps a sum instead of the rendering itself. It is
+// never 0, which means that nothing was recorded.
+func tsqlSourceSum(s Statement) uint64 {
+	buf := getBuf()
+	defer putBuf(buf)
+	switch s.(type) {
+	case *BlockStatement, *TryCatchStatement:
+		writeTSQLBlock(buf, s, nil, 0)
+	default:
+		writeTSQLConditional(buf, s, nil, 0)
+	}
+	return maphash.Bytes(tsqlSourceSeed, buf.Bytes()) | 1
+}
+
+// currentTSQLText is CurrentSourceText for the statements of tsqlSourceSum.
+func currentTSQLText(s Statement, text string, recorded uint64) string {
+	if text == "" || (recorded != 0 && tsqlSourceSum(s) != recorded) {
 		return ""
 	}
 	return text

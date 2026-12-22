@@ -122,12 +122,12 @@ func tsqlSwallowedElse(typed *ast.IfStatement) bool {
 func (p *Parser) tsqlRetypeConditional(start, end int, isIf bool, typed *ast.IfStatement) *ast.IfStatement {
 	saved := p.snapshotState()
 	unbalanced, blockWork := p.tsqlUnbalanced, p.openBlockWork
-	restore := p.limitTokenView(end)
+	view := p.enterTokenView(end)
 	p.tsqlNestBegin(start, end)
 	p.seek(start)
 	retypedEnd, ok, retyped := p.tsqlConditionalEnd(start, isIf)
 	p.tsqlNest.reset()
-	restore()
+	p.leaveTokenView(&view)
 	p.restoreState(saved)
 	p.tsqlUnbalanced, p.openBlockWork = unbalanced, blockWork
 	if !ok || retyped == nil || retypedEnd != end {
@@ -149,7 +149,15 @@ func (p *Parser) tsqlConditionalEnd(start int, isIf bool) (end int, ok bool, typ
 	// Reuse exactly the statements the legacy end finder parses. Parsing them
 	// again at each nesting level would take exponential time. Conditions do
 	// not participate in end finding; their failure only discards the typed tree.
-	typed = &ast.IfStatement{}
+	// One allocation holds the statement, its first branch and the branch
+	// list of an IF without ELSE IF, the common case.
+	node := &struct {
+		stmt   ast.IfStatement
+		branch ast.IfBranch
+		list   [1]*ast.IfBranch
+	}{}
+	typed = &node.stmt
+	typed.Branches = node.list[:0]
 	typeOK := true
 	defer func() {
 		if !ok || !typeOK {
@@ -169,9 +177,12 @@ func (p *Parser) tsqlConditionalEnd(start int, isIf bool) (end int, ok bool, typ
 		if typeOK {
 			condition, complete := p.tsqlTypedCondition(start+1, body)
 			if complete {
-				typed.Branches = append(typed.Branches, &ast.IfBranch{
-					Condition: condition, Then: stmt, Pos: p.tokens[start].Start,
-				})
+				branch := &node.branch
+				if len(typed.Branches) > 0 {
+					branch = new(ast.IfBranch)
+				}
+				*branch = ast.IfBranch{Condition: condition, Then: stmt, Pos: p.tokens[start].Start}
+				typed.Branches = append(typed.Branches, branch)
 			} else {
 				typeOK = false
 				p.releaseStatements([]ast.Statement{stmt})
@@ -288,7 +299,7 @@ func (p *Parser) tsqlBodyEnd(i int, elseOK bool) (ast.Statement, int, bool) {
 // may change.
 type parserState struct {
 	depth                     int
-	implicitEnd               int
+	implicitEnd               int32
 	dmlReturning, inConnectBy bool
 }
 

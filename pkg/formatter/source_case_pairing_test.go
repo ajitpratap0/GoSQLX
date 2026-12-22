@@ -226,7 +226,6 @@ func renderBeforeRestore(sql, dialect string) (rendered, bool) {
 			IndentStyle:      ast.IndentSpaces,
 			IndentWidth:      mode.opts.IndentSize,
 			KeywordCase:      kwCase,
-			LineWidth:        mode.opts.SingleLineLimit,
 			NewlinePerClause: mode.opts.IndentSize > 0,
 			AddSemicolon:     mode.opts.AddSemicolon,
 			Dialect:          string(d),

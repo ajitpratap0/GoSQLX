@@ -73,8 +73,8 @@ func binaryDirectChildren(b *ast.BinaryExpression) []ast.Node {
 // until the collector walks it too.
 func TestFunctionCallDirectChildren(t *testing.T) {
 	// A new field may be a new child; check the walk before updating these.
-	if n := reflect.TypeFor[ast.FunctionCall]().NumField(); n != 12 {
-		t.Errorf("ast.FunctionCall has %d fields, the collector's direct walk was written for 12; check walkFunctionChildren", n)
+	if n := reflect.TypeFor[ast.FunctionCall]().NumField(); n != 13 {
+		t.Errorf("ast.FunctionCall has %d fields, the collector's direct walk was written for 13; check walkFunctionChildren", n)
 	}
 	if n := reflect.TypeFor[ast.BinaryExpression]().NumField(); n != 14 {
 		t.Errorf("ast.BinaryExpression has %d fields, the collector's direct walk was written for 14; check collectFromNode", n)

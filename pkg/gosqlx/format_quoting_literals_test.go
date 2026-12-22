@@ -118,9 +118,10 @@ func TestFormatKeepsNeededQuotesAndLiterals(t *testing.T) {
 func TestFormatRefusesNamesWhoseDelimitersCannotBeKept(t *testing.T) {
 	opts := gosqlx.DefaultFormatOptions()
 	for _, sql := range []string{
-		"SELECT a FROM `p.d.t.x.y`",
-		"SELECT a FROM `p.d.t`.x",
-		"SELECT a FROM x.`p.d`",
+		"SELECT a FROM `a.b.c.d.e.f.g.h.i.j`",
+		"SELECT a FROM `a.b.c.d.e`.`f.g.h.i.j`",
+		"INSERT INTO x.`p.d` (a) VALUES (1)",
+		"DELETE FROM `p.d`.t WHERE a = 1",
 	} {
 		out, err := gosqlx.FormatWithDialect(sql, opts, keywords.DialectBigQuery)
 		if err == nil {

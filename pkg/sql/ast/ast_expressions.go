@@ -144,6 +144,7 @@ type FunctionCall struct {
 	Over          *WindowSpec  // For window functions
 	Distinct      bool
 	NameQuote     NameQuote           // Delimited parts of Name to keep, as in s."select"(1) (see NameQuote); shares Distinct's padding
+	dots          NameDots            // Dots of Name inside a delimited part, as in s."a.b"(1) (see NameDots); same padding
 	Filter        Expression          // WHERE clause for aggregate functions
 	OrderBy       []OrderByExpression // ORDER BY clause for aggregate functions (STRING_AGG, ARRAY_AGG, etc.)
 	WithinGroup   []OrderByExpression // ORDER BY clause for ordered-set aggregates (PERCENTILE_CONT, etc.)

@@ -384,6 +384,12 @@ func countNameParts(name string) int {
 // writeQualifiedNameQ writes a possibly dotted table or view name like
 // writeQualifiedName, honouring the delimiters recorded in q.
 func writeQualifiedNameQ(buf *bytes.Buffer, name string, q NameQuote) {
+	writeQualifiedNameDots(buf, name, q, 0)
+}
+
+// writeQualifiedNameDots is writeQualifiedNameQ for a name with dots inside
+// its parts (see NameDots).
+func writeQualifiedNameDots(buf *bytes.Buffer, name string, q NameQuote, d NameDots) {
 	if q == 0 || name == "" || isStageReference(name) || (isQueryParameterName(name) && q&(nameQuotePartsMask|nameQuoteStyleMask) == 0) {
 		writeQualifiedName(buf, name)
 		return
@@ -393,20 +399,19 @@ func writeQualifiedNameQ(buf *bytes.Buffer, name string, q NameQuote) {
 		writeDelimitedIdentifier(buf, name, style)
 		return
 	}
-	idx := countNameParts(name) - 1
+	d = d.valid(name, q, 0, 0)
+	dots := countNameParts(name) - 1
+	idx := d.partCount(name, 0) - 1
 	for {
-		dot := strings.IndexByte(name, '.')
-		part := name
-		if dot >= 0 {
-			part = name[:dot]
-		}
-		need := part == "" || nameNeedsQuoting(part, true)
+		part, rest, left, more := d.cutPart(name, dots, 0)
+		// SQL Server db..[t]: the omitted schema is written as nothing.
+		need := part == "" && style != '[' || part != "" && nameNeedsQuoting(part, true)
 		writeNamePart(buf, part, partDelimited(part, q.Part(idx), need, q), style)
-		if dot < 0 {
+		if !more {
 			return
 		}
 		buf.WriteByte('.')
-		name = name[dot+1:]
+		name, dots = rest, left
 		idx--
 	}
 }
@@ -416,6 +421,12 @@ func writeQualifiedNameQ(buf *bytes.Buffer, name string, q NameQuote) {
 // delimited in the source (s."select", "MySchema"."MyFunc") keeps its
 // delimiters, while bare keyword parts (DBMS_RANDOM.VALUE) stay bare.
 func writeFunctionNameQ(buf *bytes.Buffer, name string, q NameQuote) {
+	writeFunctionNameDots(buf, name, q, 0)
+}
+
+// writeFunctionNameDots is writeFunctionNameQ for a name with dots inside its
+// parts (see NameDots).
+func writeFunctionNameDots(buf *bytes.Buffer, name string, q NameQuote, d NameDots) {
 	if q == 0 || name == "" {
 		writeFunctionName(buf, name)
 		return
@@ -428,20 +439,18 @@ func writeFunctionNameQ(buf *bytes.Buffer, name string, q NameQuote) {
 		writeDelimitedIdentifier(buf, name, style)
 		return
 	}
-	idx := countNameParts(name) - 1
+	d = d.valid(name, q, 0, 0)
+	dots := countNameParts(name) - 1
+	idx := d.partCount(name, 0) - 1
 	for {
-		dot := strings.IndexByte(name, '.')
-		part := name
-		if dot >= 0 {
-			part = name[:dot]
-		}
+		part, rest, left, more := d.cutPart(name, dots, 0)
 		need := functionNamePartNeedsQuoting(part, !multi)
 		writeNamePart(buf, part, partDelimited(part, q.Part(idx), need, q), style)
-		if dot < 0 {
+		if !more {
 			return
 		}
 		buf.WriteByte('.')
-		name = name[dot+1:]
+		name, dots = rest, left
 		idx--
 	}
 }
@@ -449,22 +458,21 @@ func writeFunctionNameQ(buf *bytes.Buffer, name string, q NameQuote) {
 // writeIdentifierQualifier writes the Table qualifier of an Identifier,
 // quoting each part like writeDottedIdentifierStyle and additionally every
 // part recorded in q. The qualifier's last part is part 1 of the whole
-// reference (the column name is part 0).
-func writeIdentifierQualifier(buf *bytes.Buffer, table string, style rune, q NameQuote) {
-	idx := countNameParts(table)
+// reference (the column name is part 0). d describes the whole reference,
+// in which after dots follow the qualifier.
+func writeIdentifierQualifier(buf *bytes.Buffer, table string, style rune, q NameQuote, d NameDots, after int) {
+	d = d.valid(table, q, after, 1)
+	dots := countNameParts(table) - 1
+	idx := d.partCount(table, after)
 	for {
-		dot := strings.IndexByte(table, '.')
-		part := table
-		if dot >= 0 {
-			part = table[:dot]
-		}
+		part, rest, left, more := d.cutPart(table, dots, after)
 		need := isReservedName(part, true) || identifierNeedsQuoting(part)
 		writeNamePart(buf, part, partDelimited(part, q.Part(idx), need, q), style)
-		if dot < 0 {
+		if !more {
 			return
 		}
 		buf.WriteByte('.')
-		table = table[dot+1:]
+		table, dots = rest, left
 		idx--
 	}
 }

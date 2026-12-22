@@ -64,7 +64,7 @@ func (p *Parser) parseRowsFrom() (ast.TableReference, error) {
 	}
 	p.advance()
 	for {
-		name, quote, err := p.parseTableNameQuoted()
+		name, quote, dots, err := p.parseTableRefName()
 		if err != nil {
 			return ref, err
 		}
@@ -76,6 +76,7 @@ func (p *Parser) parseRowsFrom() (ast.TableReference, error) {
 			return ref, err
 		}
 		function.NameQuote = quote
+		function.SetNameDots(dots)
 		item := ast.RowsFromItem{Function: function}
 		if p.isType(models.TokenTypeAs) {
 			p.advance()

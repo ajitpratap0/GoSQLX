@@ -141,7 +141,11 @@ func (i *Identifier) writeSQL(buf *bytes.Buffer) {
 		if i.Quotes == 0 {
 			writeDottedIdentifierStyle(buf, i.Table, style)
 		} else {
-			writeIdentifierQualifier(buf, i.Table, style, i.Quotes)
+			after := 1
+			if i.dots != 0 {
+				after += strings.Count(i.Name, ".")
+			}
+			writeIdentifierQualifier(buf, i.Table, style, i.Quotes, i.dots, after)
 		}
 		buf.WriteByte('.')
 		if isPositionalColumnName(i.Name) {
@@ -994,10 +998,14 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 	if f.Extras != nil && f.Extras.BareName && f.NameQuote == 0 && isBareNameChars(f.Name, false) {
 		buf.WriteString(f.Name)
 	} else {
-		writeFunctionNameQ(buf, f.Name, f.NameQuote)
+		writeFunctionNameDots(buf, f.Name, f.NameQuote, f.dots)
 	}
 	if t != nil {
 		writeTableRefNameSuffix(buf, t)
+	}
+	if f.Extras != nil && f.Extras.DBLink != "" {
+		buf.WriteByte('@')
+		writeQualifiedName(buf, f.Extras.DBLink)
 	}
 	if f.Extras != nil && f.Extras.TypeArgs != "" {
 		buf.WriteString(f.Extras.TypeArgs)
@@ -2511,7 +2519,7 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		if t.Only {
 			buf.WriteString("ONLY ")
 		}
-		writeQualifiedNameQ(buf, t.Name, t.NameQuote)
+		writeQualifiedNameDots(buf, t.Name, t.NameQuote, t.NameDots())
 		writeTableRefNameSuffix(buf, t)
 	}
 	writeTableRefPreAlias(buf, t, identityKeyword)

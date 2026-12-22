@@ -94,6 +94,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 	case *ast.FunctionCall:
 		copy := *v
 		nameCall := &ast.FunctionCall{Name: v.Name, NameQuote: v.NameQuote}
+		nameCall.SetNameDots(v.NameDots())
 		if v.Extras != nil && v.Extras.BareName {
 			nameCall.Extras = &ast.FunctionExtras{BareName: true}
 		}

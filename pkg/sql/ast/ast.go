@@ -123,8 +123,8 @@ type Identifier struct {
 	// Table is the optional qualifier. For a multi-part reference it holds
 	// every qualifier joined with dots, like TableReference.Name: "db.t" for
 	// db.t.col and "c.s.t" for c.s.t.col. SQL() treats each dot as a part
-	// separator, so a quoted qualifier that itself contains a dot ("a.b".col)
-	// is indistinguishable from a multi-part one.
+	// separator, except one that the parser recorded as text of a quoted
+	// qualifier ("a.b".col); see NameDots.
 	Table string
 	Pos   models.Location // Source position of this identifier (1-based line and column)
 	// Quoted reports that Name was written as a double-quoted (delimited)
@@ -145,6 +145,9 @@ type Identifier struct {
 	// dialect, where it numbers the result rows instead of naming a column.
 	// It fits in the padding after Quotes, so the struct keeps its size.
 	Pseudo PseudoColumn
+	// dots marks the dots that are text of a delimited part (see NameDots);
+	// it takes the last byte of that padding.
+	dots NameDots
 	// QuoteStyle is the opening delimiter the source used for the quoted
 	// part(s) of the reference: '"', '`' (MySQL, MariaDB, ClickHouse) or
 	// '[' (SQL Server), and zero when no part was delimited. A reserved
@@ -290,9 +293,9 @@ func (a *AST) resetTail() {
 }
 
 // NoteLostNameDelimiter records that the tree holds a name whose delimiters
-// must be kept but cannot be recorded in a NameQuote (a delimited part that
-// contains a dot next to other parts, or a delimited token with more than
-// MaxWholeDots dots). Only the first position is kept. Formatters refuse such
+// must be kept but cannot be recorded in a NameQuote or a NameDots (a sixth part,
+// a delimited part with too many dots, or one with a dot in a name that has no
+// NameDots, such as the target of an INSERT). Only the first position is kept. Formatters refuse such
 // input (see LostNameDelimiter) instead of writing the name without them.
 func (a *AST) NoteLostNameDelimiter(loc models.Location) {
 	if a.tail != nil && a.tail.lostLine != 0 {

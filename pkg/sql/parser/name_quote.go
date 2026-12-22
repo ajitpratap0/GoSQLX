@@ -149,17 +149,71 @@ func (p *Parser) appendNamePartQuoted(q ast.NameQuote, quote rune) ast.NameQuote
 // wholeFunctionNameQuote returns q, the NameQuote of a single-part function
 // name, marked as one delimited token when the name is delimited and its text
 // has dots ("a.b"(1)), so it is written back as that token and not as the
-// function b of schema a. A token with too many dots to mark is noted as a
-// lost delimiter, like a table name.
-func (p *Parser) wholeFunctionNameQuote(q ast.NameQuote, name string, pos models.Location) ast.NameQuote {
+// function b of schema a. The dots of a token with too many of them for that
+// mark are returned instead, or noted as a lost delimiter.
+func (p *Parser) wholeFunctionNameQuote(q ast.NameQuote, name string, pos models.Location) (ast.NameQuote, ast.NameDots) {
 	if !q.Part(0) || p.names == namesStable || strings.IndexByte(name, '.') < 0 {
-		return q
+		return q, 0
 	}
-	if strings.Count(name, ".") > ast.MaxWholeDots {
+	n := strings.Count(name, ".")
+	if n <= ast.MaxWholeDots {
+		return q.WithWhole(), 0
+	}
+	d, ok := ast.NameDots(0).AppendPart(n, true)
+	if !ok {
 		p.noteLostDelimiterAt(pos)
-		return q
 	}
-	return q.WithWhole()
+	return q, d
+}
+
+// nameDotsBetween returns the NameDots of the dotted name made of the tokens
+// [from, to). ok is false when a dot inside a part cannot be recorded.
+func (p *Parser) nameDotsBetween(from, to int) (d ast.NameDots, ok bool) {
+	for i := from; i < to; i++ {
+		t := p.tokens[i].Token
+		if t.Type == models.TokenTypePeriod {
+			if p.tokens[i-1].Token.Type != models.TokenTypePeriod {
+				continue
+			}
+			t.Value, t.Quote = "", 0 // db..t: an empty part
+		}
+		delimited := t.Quote != 0 || t.Type == models.TokenTypeDoubleQuotedString
+		if d, ok = d.AppendPart(strings.Count(t.Value, "."), delimited); !ok {
+			return 0, false
+		}
+	}
+	return d, true
+}
+
+// identifierNameDots records the dots inside the parts of ident, whose name
+// starts at token from and ends before the current one, or notes a lost
+// delimiter when they cannot be recorded. Fingerprints were stored without
+// them, so the stable rules record nothing.
+func (p *Parser) identifierNameDots(ident *ast.Identifier, from int) {
+	if p.names == namesStable {
+		return
+	}
+	d, ok := p.nameDotsBetween(from, p.currentPos)
+	if !ok {
+		p.noteLostDelimiterAt(ident.Pos)
+	}
+	ident.SetNameDots(d)
+}
+
+// parseTableRefName is parseTableNameQuoted for a FROM or JOIN table, which
+// can also record the dots inside a delimited part.
+func (p *Parser) parseTableRefName() (string, ast.NameQuote, ast.NameDots, error) {
+	from, noted := p.currentPos, p.hasLostDelimiter
+	name, q, err := p.parseTableNameQuoted()
+	if err != nil || noted == p.hasLostDelimiter || p.names == namesStable {
+		return name, q, 0, err
+	}
+	d, ok := p.nameDotsBetween(from, p.currentPos)
+	if !ok {
+		return name, q, 0, nil // stays noted
+	}
+	p.hasLostDelimiter = false
+	return name, q, d, nil
 }
 
 // parseQualifiedNameQuoted parses a possibly qualified object name like

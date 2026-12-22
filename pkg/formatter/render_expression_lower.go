@@ -243,7 +243,9 @@ func (f *nodeFormatter) writeLowerFunctionName(out *strings.Builder, v *ast.Func
 			return
 		}
 	}
-	name := strings.TrimSuffix((&ast.FunctionCall{Name: v.Name, NameQuote: v.NameQuote}).SQL(), "()")
+	nameCall := &ast.FunctionCall{Name: v.Name, NameQuote: v.NameQuote}
+	nameCall.SetNameDots(v.NameDots())
+	name := strings.TrimSuffix(nameCall.SQL(), "()")
 	if v.NameQuote == 0 && (expressionKeywords.IsKeyword(v.Name) || builtinFunctionName(v.Name)) {
 		writeLowerText(out, name)
 	} else {

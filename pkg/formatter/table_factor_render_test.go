@@ -371,6 +371,9 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 	typ := reflect.TypeFor[ast.TableModifiers]()
 	for field := range typ.Fields() {
 		name := field.Name
+		if name == "nameDots" {
+			continue // describes the table's Name: TestFormat_DottedDelimitedParts
+		}
 		set, ok := samples[name]
 		if !ok {
 			t.Errorf("TableModifiers.%s has no render sample", name)

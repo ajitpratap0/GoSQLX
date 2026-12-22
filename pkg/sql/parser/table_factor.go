@@ -59,22 +59,55 @@ func (p *Parser) parseTableOnly() bool {
 // table name (t@remote_db, t@lnk.example.com). The tokenizer yields the
 // "@name" part as a placeholder token.
 func (p *Parser) parseOracleDBLink(ref *ast.TableReference) {
-	if !p.IsOracle() || !p.isType(models.TokenTypePlaceholder) {
+	link, n := p.oracleDBLink()
+	if n == 0 {
 		return
+	}
+	p.advanceBy(n)
+	tableModifiers(ref).DBLink = link
+}
+
+// oracleDBLink returns the Oracle database link at the current token, without
+// its "@", and the number of tokens it spans: 0 when there is none.
+func (p *Parser) oracleDBLink() (link string, n int) {
+	if !p.isType(models.TokenTypePlaceholder) || !p.IsOracle() {
+		return "", 0
 	}
 	v := p.currentToken.Token.Value
 	if len(v) < 2 || v[0] != '@' {
-		return
+		return "", 0
 	}
-	link := v[1:]
-	p.advance()
+	link, n = v[1:], 1
 	// A dotted link name: @lnk.example.com
-	for p.isType(models.TokenTypePeriod) && p.peekToken().Token.Type == models.TokenTypeIdentifier {
-		p.advance() // Consume .
-		link += "." + p.currentToken.Token.Value
+	for p.tokenAt(n).Token.Type == models.TokenTypePeriod && p.tokenAt(n+1).Token.Type == models.TokenTypeIdentifier {
+		link += "." + p.tokenAt(n+1).Token.Value
+		n += 2
+	}
+	return link, n
+}
+
+// parseOracleCallLink consumes the Oracle database link between the name of a
+// function called in an expression and its arguments, pkg.f@remote_db(1), and
+// returns it without the "@". It returns "" with nothing consumed when the
+// current token starts no link or no argument list follows it. Oracle takes
+// the link only there: pkg.f(1)@remote_db is a syntax error (ORA-00923).
+func (p *Parser) parseOracleCallLink() string {
+	link, n := p.oracleDBLink()
+	if n == 0 || p.tokenAt(n).Token.Type != models.TokenTypeLParen {
+		return ""
+	}
+	if p.tokenAt(n+1).Token.Type == models.TokenTypePlus && p.tokenAt(n+2).Token.Type == models.TokenTypeRParen {
+		return "" // (+) is the outer-join marker of a column
+	}
+	p.advanceBy(n)
+	return link
+}
+
+// advanceBy consumes n tokens.
+func (p *Parser) advanceBy(n int) {
+	for range n {
 		p.advance()
 	}
-	tableModifiers(ref).DBLink = link
 }
 
 // parseQueryPartition parses the Oracle query partition clause of a

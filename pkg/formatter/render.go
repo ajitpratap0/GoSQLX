@@ -1446,7 +1446,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 			sb.WriteString(f.kw("ONLY"))
 			sb.WriteString(" ")
 		}
-		sb.WriteString(ast.QuoteQualifiedNameWith(t.Name, f.nq(t.NameQuote)))
+		sb.WriteString(ast.QuoteQualifiedNameDots(t.Name, f.nq(t.NameQuote), t.NameDots()))
 		sb.WriteString(ast.TableRefNameSuffixSQL(t))
 	}
 	sb.WriteString(ast.TableRefPreAliasSQL(t, f.kw))
@@ -1724,6 +1724,7 @@ func (f *nodeFormatter) tableFuncSQL(t *ast.TableReference) string {
 		return call
 	}
 	nameCall := &ast.FunctionCall{Name: t.TableFunc.Name, NameQuote: t.TableFunc.NameQuote}
+	nameCall.SetNameDots(t.TableFunc.NameDots())
 	if x := t.TableFunc.Extras; x != nil && x.BareName {
 		nameCall.Extras = &ast.FunctionExtras{BareName: true}
 	}

@@ -355,9 +355,11 @@ statements that end without `;`, and comments stay on their side of a `GO` line.
   an expression (`WHERE name = "Bob"`) keeps its quotes, since the dialect may
   read it as a string.
 - A BigQuery `` `project.dataset.table` `` is one token and is written back as one.
-  A name whose delimiters cannot be recorded (a quoted part with a dot next to
-  other parts, such as `s."a.b"`, or a quoted token with more than three dots) is
-  refused with an error and left unchanged; `validate` still accepts it.
+  A quoted part with a dot keeps its quotes next to other parts as well
+  (`s."a.b"`) in column references, function calls and FROM tables. A name whose
+  delimiters cannot be recorded (such a part in an INSERT, UPDATE, DELETE, DDL or
+  CALL name, or a dot before the last eight of the name) is refused with an error
+  and left unchanged; `validate` still accepts it.
 - String literals keep their escapes as written (`'a\nb'` stays `'a\nb'`); in
   MySQL and MariaDB a literal written with a real line break keeps it. BigQuery
   writes an embedded quote as `\'` and writes the character that a `\uhhhh`,
@@ -2087,7 +2089,7 @@ jobs:
 - name: SQL Security Scan
   run: gosqlx validate --output-format sarif --output-file results.sarif queries/
 - name: Upload SARIF
-  uses: github/codeql-action/upload-sarif@v2
+  uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: results.sarif
 ```

@@ -11,8 +11,8 @@ import (
 )
 
 // ErrUnpreservableName reports a name whose delimiters cannot be recorded
-// (a delimited part that contains a dot and sits next to other parts, as in
-// "a.b".c, or a delimited token with more than three dots).
+// (a delimited part that contains a dot in the name of an INSERT target or
+// another name without ast.NameDots, or a name with too many dots or parts).
 // Writing it back without the delimiters would silently change the name, so
 // the checked format functions refuse the input.
 var ErrUnpreservableName = errors.New("formatter: cannot preserve the delimiters of a name")
@@ -25,6 +25,6 @@ func CheckNameDelimiters(tree *ast.AST) error {
 	if !ok {
 		return nil
 	}
-	return fmt.Errorf("%w: the name at line %d, column %d needs delimiters on a part that the formatter cannot record (a quoted part that contains a dot and sits next to other parts, or a quoted token with more than three dots); input left unchanged",
+	return fmt.Errorf("%w: the name at line %d, column %d needs delimiters on a part that the formatter cannot record (a quoted part that contains a dot and sits next to other parts, or a name with too many dots or parts); input left unchanged",
 		ErrUnpreservableName, loc.Line, loc.Column)
 }

@@ -21,6 +21,7 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -374,7 +375,7 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 	if !p.isWordToken() {
 		return nil, p.expectedError("column name")
 	}
-	q := p.currentIdentQuote()
+	q, start := p.currentIdentQuote(), p.currentPos
 	ident := &ast.Identifier{
 		Name:       p.currentToken.Token.Value,
 		Pos:        p.currentLocation(),
@@ -405,6 +406,9 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 			ident.Quotes = p.appendNamePartQuoted(ident.Quotes, q)
 		}
 		p.advance()
+	}
+	if ident.Quotes != 0 && strings.IndexByte(ident.Table, '.') >= 0 {
+		p.identifierNameDots(ident, start) // SET "a.b".c = 1
 	}
 	return ident, nil
 }

@@ -343,13 +343,11 @@ tasks:
     desc: Run staticcheck
     cmds:
       - echo "Running staticcheck..."
-      - |
-        if command -v staticcheck > /dev/null; then
-          staticcheck ./...
-        else
-          echo "staticcheck not installed. Run: go install honnef.co/go/tools/cmd/staticcheck@latest"
-          exit 1
-        fi
+      # Built by the project's Go toolchain: an installed staticcheck built with
+      # an older Go cannot read this module. v0.8.2 is 2026.2.2, the version
+      # .github/workflows/lint.yml pins; change them together.
+      # With cgo, or pkg/cbinding does not compile.
+      - CGO_ENABLED=1 go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
   changelog:check:
     desc: Validate per-change changelog fragments
@@ -381,11 +379,14 @@ tasks:
     deps: [fmt, vet, lint]
 
   check:
-    desc: Run full check suite (format check, vet, lint, test with race)
+    desc: Run full check suite (format check, vet, lint, staticcheck, test with race)
     cmds:
       - task: fmt:check
       - task: vet
       - task: lint
+      # golangci-lint skips test files (.golangci.yml); CI also runs
+      # staticcheck, which reads them.
+      - task: staticcheck
       - task: test:race
 
   # =============================================================================
@@ -512,7 +513,6 @@ tasks:
     cmds:
       - echo "Installing development tools..."
       - go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
-      - go install honnef.co/go/tools/cmd/staticcheck@latest
       - go install golang.org/x/vuln/cmd/govulncheck@latest
       - go install golang.org/x/tools/cmd/godoc@latest
       - echo "Installing task runner..."

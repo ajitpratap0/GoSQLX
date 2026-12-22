@@ -96,6 +96,11 @@ func (p *Parser) parseQualifiedFunctionCall(ident *ast.Identifier) (ast.Expressi
 		return nil, err
 	}
 	fc.NameQuote = ident.Quotes
+	if ident.Quotes != 0 && p.names != namesStable && strings.IndexByte(ident.Name, '.') >= 0 {
+		// pkg."a.b"(1): the dot inside the delimited last part cannot be told
+		// from the dots between parts once the name is joined into one string.
+		p.noteLostDelimiterAt(ident.Pos)
+	}
 	if fc.Pos.IsZero() {
 		fc.Pos = ident.Pos
 	}

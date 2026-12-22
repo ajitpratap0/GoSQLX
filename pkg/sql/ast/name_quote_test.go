@@ -154,6 +154,12 @@ func TestQuoteWith(t *testing.T) {
 		{"bare flag keeps content quoting", ast.QuoteNameWith("a b", ast.NameQuote(0).WithBareHash(true)), `"a b"`},
 		{"whole backtick path", ast.QuoteQualifiedNameWith("proj.ds.t", ast.QuotedName('`').WithWhole()), "`proj.ds.t`"},
 		{"whole path without flag splits", ast.QuoteQualifiedNameWith("proj.ds.t", ast.QuotedName('`')), "proj.ds.`t`"},
+		{"function whole token", ast.QuoteFunctionNameWith("a.b", ast.QuotedName('"').WithWhole()), `"a.b"`},
+		{"function whole backtick path", ast.QuoteFunctionNameWith("p.d.f", ast.QuotedName('`').WithWhole()), "`p.d.f`"},
+		{"function whole bracket escape", ast.QuoteFunctionNameWith("a.b]c", ast.QuotedName('[').WithWhole()), "[a.b]]c]"},
+		{"function dotted without whole splits", ast.QuoteFunctionNameWith("a.b", ast.QuotedName('"')), `a."b"`},
+		{"function whole needs part 0", ast.QuoteFunctionNameWith("a.b", ast.NameQuoteOf('"').WithWhole()), `a.b`},
+		{"function five parts reads the mark as its first part", ast.QuoteFunctionNameWith("a.b.c.d.e", ast.QuotedName('"').WithWhole()), `"a".b.c.d."e"`},
 		{"qualified bare hash", ast.QuoteQualifiedNameWith("s.tab#1", ast.NameQuote(0).WithBareHash(true)), "s.tab#1"},
 	}
 	for _, tc := range tests {

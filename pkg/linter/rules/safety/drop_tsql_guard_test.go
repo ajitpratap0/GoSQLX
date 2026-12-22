@@ -36,9 +36,11 @@ func TestDropWithoutConditionTSQLGuards(t *testing.T) {
 		{"object_id_block", "IF OBJECT_ID('dbo.t', 'U') IS NOT NULL BEGIN DROP TABLE dbo.t; END", 0},
 		{"exists_direct", "IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 't') DROP TABLE dbo.t", 0},
 		{"exists_national_string", "IF EXISTS (SELECT 1 FROM sys.tables WHERE name = N't') DROP TABLE dbo.t", 0},
-		{"exists_block", "IF EXISTS (SELECT 1 FROM sys.tables) BEGIN DROP TABLE dbo.t; END", 0},
-		{"object_id_any_arguments", "IF object_id(@name, @type) IS NOT NULL DROP VIEW dbo.v", 0},
-		{"object_id_no_arguments", "IF OBJECT_ID() IS NOT NULL DROP INDEX ix", 0},
+		{"exists_block", "IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 't') BEGIN DROP TABLE dbo.t; END", 0},
+		{"exists_any_table", "IF EXISTS (SELECT 1 FROM sys.tables) BEGIN DROP TABLE dbo.t; END", 1},
+		{"object_id_lower_case_view", "IF object_id('DBO.V', 'v') IS NOT NULL DROP VIEW dbo.v", 0},
+		{"object_id_variables", "IF object_id(@name, @type) IS NOT NULL DROP VIEW dbo.v", 1},
+		{"object_id_no_arguments", "IF OBJECT_ID() IS NOT NULL DROP INDEX ix", 1},
 		{"unguarded_if", "IF @x = 1 DROP TABLE dbo.t", 1},
 		{"else_not_guarded", "IF OBJECT_ID('dbo.t') IS NOT NULL SELECT 1 ELSE DROP TABLE dbo.t", 1},
 		{"else_block_not_guarded", "IF EXISTS (SELECT 1) SELECT 1 ELSE BEGIN DROP TABLE dbo.t; END", 1},
@@ -48,7 +50,7 @@ func TestDropWithoutConditionTSQLGuards(t *testing.T) {
 		{"only_first_in_block", "IF OBJECT_ID('dbo.t') IS NOT NULL BEGIN DROP TABLE dbo.t; DROP TABLE dbo.t; END", 1},
 		{"guard_only_its_branch", "IF OBJECT_ID('dbo.t') IS NOT NULL DROP TABLE dbo.t ELSE DROP TABLE dbo.t", 1},
 		{"else_if_guard", "IF @x = 1 SELECT 1 ELSE IF OBJECT_ID('dbo.t') IS NOT NULL DROP TABLE dbo.t", 0},
-		{"else_if_exists_guard", "IF @x = 1 DROP TABLE dbo.t ELSE IF EXISTS (SELECT 1) BEGIN DROP TABLE dbo.t; END", 1},
+		{"else_if_exists_guard", "IF @x = 1 DROP TABLE dbo.t ELSE IF OBJECT_ID('dbo.t') IS NOT NULL BEGIN DROP TABLE dbo.t; END", 1},
 		{"else_if_unguarded", "IF OBJECT_ID('dbo.t') IS NOT NULL DROP TABLE dbo.t ELSE IF @x = 1 DROP TABLE dbo.t", 1},
 		{"not_exists", "IF NOT EXISTS (SELECT 1 FROM sys.tables) DROP TABLE dbo.t", 1},
 		{"is_null", "IF OBJECT_ID('dbo.t') IS NULL DROP TABLE dbo.t", 1},
@@ -93,6 +95,75 @@ func TestDropWithoutConditionTSQLGuards(t *testing.T) {
 	}
 }
 
+// The guard must prove that the dropped object itself exists: L013 stays for a
+// condition on another object, schema or kind, and for one that proves nothing.
+func TestDropWithoutConditionTSQLGuardNamesTheObject(t *testing.T) {
+	for _, tc := range []struct {
+		sql  string
+		want int
+	}{
+		// OBJECT_ID
+		{"IF OBJECT_ID(N'[dbo].[t]') IS NOT NULL DROP TABLE dbo.t", 0},
+		{"IF OBJECT_ID('t') IS NOT NULL DROP TABLE dbo.t", 0},
+		{"IF OBJECT_ID('tempdb..#t') IS NOT NULL DROP TABLE #t", 0},
+		{"IF OBJECT_ID('db.dbo.t') IS NOT NULL DROP TABLE [db].[dbo].[t]", 0},
+		{"IF OBJECT_ID('dbo.other') IS NOT NULL DROP TABLE dbo.t", 1},
+		{"IF OBJECT_ID('sales.t') IS NOT NULL DROP TABLE dbo.t", 1},
+		{"IF OBJECT_ID('[dbo.t]') IS NOT NULL DROP TABLE dbo.t", 1},
+		{"IF OBJECT_ID('dbo.t', 'V') IS NOT NULL DROP TABLE dbo.t", 1},
+		{"IF OBJECT_ID('dbo.t', @type) IS NOT NULL DROP TABLE dbo.t", 1},
+		{"IF OBJECT_ID('dbo.t') IS NOT NULL DROP TABLE dbo.t, dbo.u", 1},
+		{"IF OBJECT_ID('dbo.ix') IS NOT NULL DROP INDEX ix ON dbo.t", 1},
+		// Catalog views
+		{"IF EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[t]') AND type IN (N'U')) DROP TABLE [dbo].[t]", 0},
+		{"IF EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[t]') AND type IN (N'V')) DROP TABLE [dbo].[t]", 1},
+		{"IF EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID('dbo.u')) DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT 1 FROM sys.objects WHERE 't' = name AND type = 'U' AND SCHEMA_NAME(schema_id) = 'dbo') DROP TABLE dbo.t", 0},
+		{"IF EXISTS (SELECT 1 FROM sys.objects WHERE name = 't' AND schema_id = SCHEMA_ID('sales')) DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT 1 FROM tempdb.sys.tables WHERE name = '#t') DROP TABLE #t", 0},
+		{"IF EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 't' AND TABLE_SCHEMA = 'dbo') DROP TABLE dbo.t", 0},
+		{"IF EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 't' AND TABLE_SCHEMA = 'sales') DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT 1 FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE t.name = 't' AND s.name = 'dbo') DROP TABLE dbo.t", 0},
+		{"IF EXISTS (SELECT 1 FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE t.name = 't' AND s.name = 'sales') DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix' AND object_id = OBJECT_ID('dbo.t')) DROP INDEX ix ON dbo.t", 0},
+		{"IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix' AND object_id = OBJECT_ID('dbo.u')) DROP INDEX ix ON dbo.t", 1},
+		{"IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 'other') DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT 1 FROM sys.tables WHERE name <> 't') DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT 1 FROM sys.tables WHERE name IN ('t', 'u')) DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 't' OR @x = 1) DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT 1 FROM sys.views WHERE name = 't') DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT COUNT(*) FROM sys.tables WHERE name = 't') DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT 1 FROM dbo.t) DROP TABLE dbo.t", 1},
+		{"IF EXISTS (SELECT 1) DROP TABLE dbo.t", 1},
+		// DROPs the parser keeps verbatim
+		{"IF OBJECT_ID('dbo.s', 'SO') IS NOT NULL DROP SEQUENCE dbo.s", 0},
+		{"IF EXISTS (SELECT 1 FROM sys.sequences WHERE name = 's') DROP SEQUENCE [dbo].[s]", 0},
+		{"IF EXISTS (SELECT 1 FROM sys.sequences WHERE name = 's') BEGIN DROP SEQUENCE dbo.s; END", 0},
+		{"IF EXISTS (SELECT 1 FROM sys.sequences WHERE name = 'other') DROP SEQUENCE dbo.s", 1},
+		{"IF OBJECT_ID('dbo.s', 'U') IS NOT NULL DROP SEQUENCE dbo.s", 1},
+		{"IF OBJECT_ID(N'dbo.f', N'FN') IS NOT NULL DROP FUNCTION dbo.f", 0},
+		{"IF OBJECT_ID(N'dbo.g', N'FN') IS NOT NULL DROP FUNCTION dbo.f", 1},
+		{"IF EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'app') DROP SCHEMA app", 0},
+		{"IF EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'dbo') DROP SCHEMA app", 1},
+		{"IF OBJECT_ID('dbo.s') IS NOT NULL DROP SEQUENCE dbo.s, dbo.u", 1},
+		{"IF @x = 1 DROP SEQUENCE dbo.s", 1},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			ctx := tsqlGuardContext(t, tc.sql)
+			if _, ok := ctx.AST.Statements[0].(*ast.IfStatement); !ok {
+				t.Fatalf("statement = %T, want typed IF", ctx.AST.Statements[0])
+			}
+			violations, err := safety.NewDropWithoutConditionRule().Check(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(violations) != tc.want {
+				t.Fatalf("violations = %v, want %d", violations, tc.want)
+			}
+		})
+	}
+}
+
 func TestDropWithoutConditionTSQLPreservesLocations(t *testing.T) {
 	for _, tc := range []struct {
 		name, sql string
@@ -117,8 +188,8 @@ func TestDropWithoutConditionTSQLPreservesLocations(t *testing.T) {
 	}
 }
 
-// SQL Server keeps DROP SEQUENCE opaque, so use typed trees to cover the other
-// DROP statement type that L013 already checks and its existing source position.
+// SQL Server keeps DROP SEQUENCE verbatim (covered above from parsed SQL), so
+// use typed trees to cover the DropSequenceStatement that L013 already checks and its existing source position.
 func TestDropWithoutConditionTSQLSequenceGuards(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -135,8 +206,14 @@ func TestDropWithoutConditionTSQLSequenceGuards(t *testing.T) {
 			pos := models.Location{Line: 3, Column: 5}
 			drop := &ast.DropSequenceStatement{Name: &ast.Identifier{Name: "dbo.s"}, Pos: pos}
 			branch := &ast.IfBranch{
-				Condition: &ast.ExistsExpression{Subquery: &ast.SelectStatement{}},
-				Then:      drop,
+				Condition: &ast.ExistsExpression{Subquery: &ast.SelectStatement{
+					Columns: []ast.Expression{&ast.LiteralValue{Value: "1", Type: "int"}},
+					From:    []ast.TableReference{{Name: "sys.sequences"}},
+					Where: &ast.BinaryExpression{
+						Left: &ast.Identifier{Name: "name"}, Operator: "=", Right: &ast.LiteralValue{Value: "s", Type: "string"},
+					},
+				}},
+				Then: drop,
 			}
 			conditional := &ast.IfStatement{Branches: []*ast.IfBranch{branch}}
 			switch tc.body {

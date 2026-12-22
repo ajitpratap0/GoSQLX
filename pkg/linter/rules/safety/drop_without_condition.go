@@ -62,7 +62,7 @@ func (r *DropWithoutConditionRule) Check(ctx *linter.Context) ([]linter.Violatio
 			continue
 		}
 		for _, branch := range conditional.Branches {
-			if branch == nil || !isDropExistenceGuard(branch.Condition) {
+			if branch == nil {
 				continue
 			}
 			candidate := branch.Then
@@ -72,7 +72,8 @@ func (r *DropWithoutConditionRule) Check(ctx *linter.Context) ([]linter.Violatio
 				}
 				candidate = block.Body[0]
 			}
-			if !isGuardableDrop(candidate) {
+			obj, ok := newDroppedObject(candidate)
+			if !ok || !provesExistence(branch.Condition, obj) {
 				continue
 			}
 			if guarded == nil {
@@ -131,38 +132,6 @@ func (r *DropWithoutConditionRule) Check(ctx *linter.Context) ([]linter.Violatio
 		}
 	}
 	return violations, nil
-}
-
-// isGuardableDrop reports whether stmt is a DROP that L013 would otherwise
-// check: a typed DROP, DROP SEQUENCE, or a verbatim DROP SCHEMA / SEQUENCE /
-// DOMAIN / FUNCTION.
-func isGuardableDrop(stmt ast.Statement) bool {
-	switch stmt := stmt.(type) {
-	case *ast.DropStatement, *ast.DropSequenceStatement:
-		return true
-	case *ast.UtilityStatement:
-		_, ok := dropKind(stmt.Kind)
-		return ok
-	default:
-		return false
-	}
-}
-
-// isDropExistenceGuard recognizes only a branch's direct positive existence
-// condition. Compound conditions and NOT wrappers do not qualify.
-func isDropExistenceGuard(condition ast.Expression) bool {
-	switch condition := condition.(type) {
-	case *ast.ExistsExpression:
-		return condition != nil && condition.Subquery != nil
-	case *ast.BinaryExpression:
-		if condition == nil || !condition.Not || !strings.EqualFold(condition.Operator, "IS NULL") {
-			return false
-		}
-		function, ok := condition.Left.(*ast.FunctionCall)
-		return ok && function != nil && strings.EqualFold(function.Name, "OBJECT_ID")
-	default:
-		return false
-	}
 }
 
 // dropKind returns the object kind of a utility statement kind that is

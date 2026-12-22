@@ -79,8 +79,7 @@ func TestFunctionNameQuote_WholeToken(t *testing.T) {
 }
 
 // TestFunctionNameQuote_Lost pins the names that cannot be recorded: a token
-// with more dots than a whole-path mark holds, and a dotted delimited part
-// after another part.
+// with more dots than a NameDots holds.
 func TestFunctionNameQuote_Lost(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -89,8 +88,9 @@ func TestFunctionNameQuote_Lost(t *testing.T) {
 		lost    bool
 		whole   bool
 	}{
-		{"four dots in one token", keywords.DialectBigQuery, "SELECT `p.d.t.x.f`(1)", true, false},
-		{"dotted last part after a schema", keywords.DialectPostgreSQL, `SELECT "Pkg"."a.b"(1)`, true, false},
+		{"four dots in one token", keywords.DialectBigQuery, "SELECT `p.d.t.x.f`(1)", false, false},
+		{"nine dots in one token", keywords.DialectBigQuery, "SELECT `a.b.c.d.e.f.g.h.i.j`(1)", true, false},
+		{"dotted last part after a schema", keywords.DialectPostgreSQL, `SELECT "Pkg"."a.b"(1)`, false, false},
 		{"plain qualified", keywords.DialectPostgreSQL, `SELECT "Pkg"."F"(1)`, false, false},
 		{"unquoted single", keywords.DialectPostgreSQL, `SELECT f(1)`, false, false},
 	}

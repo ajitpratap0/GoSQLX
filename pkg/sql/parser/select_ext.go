@@ -1258,6 +1258,7 @@ func (p *Parser) parseApplyFunctionCall(joinType string, ref *ast.TableReference
 		return err
 	}
 	call.NameQuote = ref.NameQuote
+	call.SetNameDots(ref.NameDots())
 	ref.TableFunc = call
 	return nil
 }

@@ -145,6 +145,9 @@ type TableModifiers struct {
 	IndexedBy string
 	// NotIndexed is the SQLite NOT INDEXED modifier.
 	NotIndexed bool
+	// nameDots marks the dots of the table's name inside a delimited part,
+	// FROM s."a.b" (see NameDots). It takes NotIndexed's padding.
+	nameDots NameDots
 	// ValuesBare reports a Snowflake FROM VALUES (...) written without the
 	// enclosing parentheses; it is rendered that way.
 	ValuesBare bool `astjson:"after=Values"`

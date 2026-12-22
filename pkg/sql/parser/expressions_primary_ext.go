@@ -89,17 +89,16 @@ func (p *Parser) parseKeywordFunctionCall() (ast.Expression, error) {
 // parseQualifiedFunctionCall parses a schema- or package-qualified function
 // call such as pg_catalog.now(), auth.uid() or DBMS_RANDOM.VALUE(1, 100).
 // ident holds the qualified name (Table + "." + Name) and the current token
-// is '('.
-func (p *Parser) parseQualifiedFunctionCall(ident *ast.Identifier) (ast.Expression, error) {
+// is '('. link is the Oracle database link written before it, or "".
+func (p *Parser) parseQualifiedFunctionCall(ident *ast.Identifier, link string) (ast.Expression, error) {
 	fc, err := p.parseFunctionCall(ident.Table + "." + ident.Name)
 	if err != nil {
 		return nil, err
 	}
 	fc.NameQuote = ident.Quotes
-	if ident.Quotes != 0 && p.names != namesStable && strings.IndexByte(ident.Name, '.') >= 0 {
-		// pkg."a.b"(1): the dot inside the delimited last part cannot be told
-		// from the dots between parts once the name is joined into one string.
-		p.noteLostDelimiterAt(ident.Pos)
+	fc.SetNameDots(ident.NameDots())
+	if link != "" {
+		fc.EnsureExtras().DBLink = link
 	}
 	if fc.Pos.IsZero() {
 		fc.Pos = ident.Pos

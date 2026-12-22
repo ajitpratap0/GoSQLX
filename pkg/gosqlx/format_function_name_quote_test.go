@@ -179,9 +179,9 @@ var (
 	dialectsWithoutCall = map[keywords.SQLDialect]bool{
 		keywords.DialectClickHouse: true, keywords.DialectSQLite: true, keywords.DialectSQLServer: true,
 	}
-	// refusedDottedQualified: a delimited part containing a dot next to
-	// other parts cannot be recorded in a NameQuote, so every dialect refuses
-	// it with the formatter's delimiter error rather than rewriting the name.
+	// refusedDottedQualified: CALL records no NameDots, so a delimited part
+	// containing a dot next to other parts is refused there with the
+	// formatter's delimiter error rather than rewritten.
 	refusedDottedQualified = "a.b"
 )
 
@@ -191,7 +191,7 @@ func expectedFormatFailure(d keywords.SQLDialect, tp, n string) string {
 	switch {
 	case strings.HasPrefix(tp, "CALL") && dialectsWithoutCall[d]:
 		return "expected statement"
-	case n == refusedDottedQualified && strings.Contains(tp, "{p}"):
+	case n == refusedDottedQualified && strings.HasPrefix(tp, "CALL {p}"):
 		return "cannot preserve the delimiters"
 	}
 	return ""
@@ -271,10 +271,10 @@ func TestFormat_QuotedFunctionNameMatrix(t *testing.T) {
 }
 
 // TestFormat_QuotedFunctionNameDottedPartRefusedNotCorrupted pins that a
-// dotted delimited part next to other parts, which a NameQuote cannot record,
-// is refused rather than written as a different name.
+// dotted delimited part next to other parts is refused where it cannot be
+// recorded, rather than written as a different name.
 func TestFormat_QuotedFunctionNameDottedPartRefusedNotCorrupted(t *testing.T) {
-	in := `SELECT "Pkg"."a.b"(1)`
+	in := `CALL "Pkg"."a.b"(1)`
 	got, err := FormatWithDialect(in, DefaultFormatOptions(), keywords.DialectPostgreSQL)
 	if err == nil {
 		t.Fatalf("format %q = %q, want an error: the name cannot keep its delimiters", in, got)

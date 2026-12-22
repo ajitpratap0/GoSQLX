@@ -318,7 +318,7 @@
 //	  run: gosqlx validate --output-format sarif --output-file results.sarif ./sql/
 //
 //	- name: Upload SARIF
-//	  uses: github/codeql-action/upload-sarif@v2
+//	  uses: github/codeql-action/upload-sarif@v4
 //	  with:
 //	    sarif_file: results.sarif
 //

@@ -16,7 +16,7 @@ import (
 // whose delimiters cannot be kept points at the start of that name, not at
 // the token after it.
 func TestFormat_UnpreservableNameReportsStart(t *testing.T) {
-	_, err := FormatWithDialect("SELECT * FROM `a.b.c.d.e`", DefaultFormatOptions(), keywords.DialectBigQuery)
+	_, err := FormatWithDialect("SELECT * FROM `a.b.c.d.e.f.g.h.i.j`", DefaultFormatOptions(), keywords.DialectBigQuery)
 	if !errors.Is(err, formatter.ErrUnpreservableName) {
 		t.Fatalf("err = %v, want ErrUnpreservableName", err)
 	}

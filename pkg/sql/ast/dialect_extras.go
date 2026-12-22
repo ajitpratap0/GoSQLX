@@ -132,6 +132,10 @@ type FunctionExtras struct {
 	// Limit is the BigQuery LIMIT n after an aggregate's ORDER BY:
 	// ARRAY_AGG(x ORDER BY y LIMIT 10). nil when absent.
 	Limit Expression
+	// DBLink is the Oracle database link of a call in an expression,
+	// pkg.f@remote_db(1), without the "@". Empty when absent. The link of a
+	// table function in FROM is TableModifiers.DBLink.
+	DBLink string
 }
 
 // BinaryExtras holds dialect pattern-matching metadata.

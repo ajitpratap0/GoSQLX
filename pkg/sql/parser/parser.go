@@ -1587,11 +1587,13 @@ func (p *Parser) parseQualifiedName() (string, error) {
 
 // Accepts IDENT or non-reserved keywords that can be used as table names
 func (p *Parser) parseTableReference() (*ast.TableReference, error) {
-	name, q, err := p.parseTableNameQuoted()
+	name, q, dots, err := p.parseTableRefName()
 	if err != nil {
 		return nil, err
 	}
-	return &ast.TableReference{Name: name, NameQuote: q}, nil
+	ref := &ast.TableReference{Name: name, NameQuote: q}
+	ref.SetNameDots(dots)
+	return ref, nil
 }
 
 // isNonReservedKeyword checks if current token is a non-reserved keyword

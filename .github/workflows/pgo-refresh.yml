@@ -160,7 +160,7 @@ jobs:
             echo "- [x] CLI and MCP builds report a \`-pgo\` build setting"
             echo "- [x] Golden suites pass with \`-pgo\`"
             echo "- [ ] Close and reopen this PR so CI runs (PRs opened by GITHUB_TOKEN start no workflows)"
-            echo "- [ ] A/B perf gate (amd64, built with and without \`-pgo\`) is green on this PR; do not merge a refresh that regresses it"
+            echo "- [ ] Benchmarks of builds with the old and the new profile compared (\`go test -c -pgo=<profile>\` for both arms, see docs/PERFORMANCE_METHODOLOGY.md); do not merge a refresh that is slower. The A/B perf gate skips this PR: test binaries never apply \`default.pgo\`"
             echo
             echo "## Breaking Changes"
             echo

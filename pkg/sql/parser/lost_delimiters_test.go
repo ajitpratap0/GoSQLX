@@ -13,7 +13,7 @@ import (
 )
 
 // TestLostNameDelimiters pins which names the parser reports as having
-// delimiters that NameQuote cannot record. Every such statement still parses.
+// delimiters that NameQuote and NameDots cannot record. Every such statement still parses.
 func TestLostNameDelimiters(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -25,10 +25,12 @@ func TestLostNameDelimiters(t *testing.T) {
 		{"five parts with a quoted first part", keywords.DialectPostgreSQL, `SELECT "Srv".db.s.t.c FROM x`, false},
 		{"bigquery path as one token", keywords.DialectBigQuery, "SELECT a FROM `p.d.t`", false},
 		{"bigquery path with three dots", keywords.DialectBigQuery, "SELECT a FROM `p.d.t.x`", false},
-		{"bigquery path with four dots", keywords.DialectBigQuery, "SELECT a FROM `p.d.t.x.y`", true},
-		{"bigquery path followed by a part", keywords.DialectBigQuery, "SELECT a FROM `p.d`.t", true},
-		{"part with a dot after a part", keywords.DialectPostgreSQL, `SELECT a FROM s."a.b"`, true},
-		{"part with a dot before a part", keywords.DialectPostgreSQL, `SELECT a FROM "a.b".c`, true},
+		{"bigquery path with four dots", keywords.DialectBigQuery, "SELECT a FROM `p.d.t.x.y`", false},
+		{"nine dots in one token", keywords.DialectBigQuery, "SELECT a FROM `a.b.c.d.e.f.g.h.i.j`", true},
+		{"bigquery path followed by a part", keywords.DialectBigQuery, "SELECT a FROM `p.d`.t", false},
+		{"part with a dot after a part", keywords.DialectPostgreSQL, `SELECT a FROM s."a.b"`, false},
+		{"part with a dot before a part", keywords.DialectPostgreSQL, `SELECT a FROM "a.b".c`, false},
+		{"insert target", keywords.DialectPostgreSQL, `INSERT INTO s."a.b" (c) VALUES (1)`, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

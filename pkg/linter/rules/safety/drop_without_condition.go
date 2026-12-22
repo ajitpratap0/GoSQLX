@@ -20,6 +20,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
@@ -162,6 +163,11 @@ func (r *DropWithoutConditionRule) verbatimDrop(u *ast.UtilityStatement) (linter
 	}
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
+	if strings.IndexByte(u.Text, '[') >= 0 {
+		// DROP SEQUENCE [dbo].[s]: only SQL Server names have brackets, and
+		// only its lexing reads a bracketed name as one token.
+		tkz.SetDialect(keywords.DialectSQLServer)
+	}
 	toks, err := tkz.TokenizeString(u.Text)
 	if err != nil || len(toks) <= 2 {
 		return linter.Violation{}, false

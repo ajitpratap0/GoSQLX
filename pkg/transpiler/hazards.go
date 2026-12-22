@@ -162,6 +162,7 @@ var (
 	hzSystemTime   = &hazard{name: "FOR SYSTEM_TIME", accepts: []keywords.SQLDialect{dMariaDB, dSQLServer}}
 	hzVersioning   = &hazard{name: "WITH SYSTEM VERSIONING / PERIOD FOR", accepts: []keywords.SQLDialect{dMariaDB}}
 	hzSelectAs     = &hazard{name: "BigQuery SELECT AS STRUCT / AS VALUE", accepts: []keywords.SQLDialect{dBigQuery}}
+	hzCallDBLink   = &hazard{name: "Oracle function call over a database link (f@link(...))", accepts: []keywords.SQLDialect{dOracle}}
 	hzBQAggClause  = &hazard{name: "BigQuery aggregate clause (IGNORE NULLS inside the call, HAVING MAX / MIN, LIMIT)", accepts: []keywords.SQLDialect{dBigQuery}}
 	hzInsertRow    = &hazard{name: "BigQuery MERGE ... INSERT ROW", accepts: []keywords.SQLDialect{dBigQuery}, hint: "list the columns: INSERT (a, b) VALUES (s.a, s.b)"}
 	hzCastFormat   = &hazard{name: "BigQuery CAST ... FORMAT", accepts: []keywords.SQLDialect{dBigQuery}}
@@ -780,7 +781,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 	case tableRefType:
 		if r := addr[ast.TableReference](v); r != nil {
 			if r.Subquery == nil && r.TableFunc == nil {
-				w.checkObjectName(r.Name, r.NameQuote, pos)
+				w.checkNameParts(r.Name, r.NameDots().PartCount(r.Name, r.NameQuote), pos)
 			}
 			if r.Final {
 				w.require(hzFinal, pos)
@@ -963,6 +964,9 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			if x := f.Extras; x != nil && (x.NullsInside != "" || x.Having != nil || x.Limit != nil) {
 				w.require(hzBQAggClause, pos)
 			}
+			if x := f.Extras; x != nil && x.DBLink != "" {
+				w.require(hzCallDBLink, pos)
+			}
 		}
 	case identType:
 		if id := addr[ast.Identifier](v); id != nil && id.Table != "" &&
@@ -1084,11 +1088,15 @@ func isSerialType(typ string) bool {
 // of its statement, so it is reported only when nothing else in the
 // statement is refused: a statement refused before keeps its message.
 func (w *hazardWalk) checkObjectName(name string, q ast.NameQuote, pos models.Location) {
-	dots := strings.Count(name, ".")
-	if w.to != dClickHouse || dots < 2 || q.WholeFor(name) || strings.HasPrefix(name, "@") {
+	w.checkNameParts(name, ast.NameDots(0).PartCount(name, q), pos)
+}
+
+// checkNameParts is checkObjectName for a name known to have parts parts.
+func (w *hazardWalk) checkNameParts(name string, parts int, pos models.Location) {
+	if w.to != dClickHouse || parts < 3 || strings.HasPrefix(name, "@") {
 		return
 	}
-	w.late = append(w.late, &UnsupportedConstructError{Construct: fmt.Sprintf("%d-part name %s", dots+1, name), Pos: pos, Target: w.to,
+	w.late = append(w.late, &UnsupportedConstructError{Construct: fmt.Sprintf("%d-part name %s", parts, name), Pos: pos, Target: w.to,
 		Hint: "ClickHouse names have at most two parts (database.table)"})
 }
 

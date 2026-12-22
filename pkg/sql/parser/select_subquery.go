@@ -126,7 +126,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	} else {
 		only := p.parseTableOnly()
 		// Parse regular table name (supports schema.table qualification)
-		qualifiedName, nameQuote, err := p.parseTableNameQuoted()
+		qualifiedName, nameQuote, dots, err := p.parseTableRefName()
 		if err != nil {
 			return tableRef, err
 		}
@@ -137,6 +137,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			Lateral:   isLateral,
 			Only:      only,
 		}
+		tableRef.SetNameDots(dots)
 		p.parseOracleDBLink(&tableRef)
 
 		// Function-call table reference (Snowflake FLATTEN, TABLE(...),
@@ -330,7 +331,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		}
 	} else {
 		only := p.parseTableOnly()
-		joinedName, joinedQuote, err := p.parseTableNameQuoted()
+		joinedName, joinedQuote, dots, err := p.parseTableRefName()
 		if isQualifiedNameTooLong(err) {
 			return ref, err
 		}
@@ -343,6 +344,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			)
 		}
 		ref = ast.TableReference{Name: joinedName, NameQuote: joinedQuote, Lateral: isLateral, Only: only}
+		ref.SetNameDots(dots)
 		p.parseOracleDBLink(&ref)
 		if err := p.parseApplyFunctionCall(joinType, &ref); err != nil {
 			return ref, err
@@ -440,6 +442,7 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 		return err
 	}
 	call.NameQuote = ref.NameQuote
+	call.SetNameDots(ref.NameDots())
 	ref.TableFunc = call
 	// PostgreSQL: unnest(arr) WITH ORDINALITY. The other table-function
 	// dialects have no such modifier (BigQuery spells it WITH OFFSET after

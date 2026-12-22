@@ -998,7 +998,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		return p.parseHierarchicalOperator()
 	}
 
-	identPos := p.currentLocation()
+	identPos, identStart := p.currentLocation(), p.currentPos
 	identName := p.currentToken.Token.Value
 	identQuote := p.digitLeadingQuote(identName, p.currentIdentQuote())
 	var identQuotes ast.NameQuote
@@ -1025,6 +1025,11 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		return nil, p.expectedError("STRUCT field types between < and >")
 	}
 
+	var link string // f@remote_db(1)
+	if p.isType(models.TokenTypePlaceholder) {
+		link = p.parseOracleCallLink()
+	}
+
 	// Check for function call (identifier followed by parentheses)
 	if p.isType(models.TokenTypeLParen) {
 		// Oracle outer-join marker: col(+)
@@ -1036,7 +1041,12 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		if err != nil {
 			return nil, err
 		}
-		funcCall.NameQuote = p.wholeFunctionNameQuote(identQuotes, identName, identPos)
+		quotes, dots := p.wholeFunctionNameQuote(identQuotes, identName, identPos)
+		funcCall.NameQuote = quotes
+		funcCall.SetNameDots(dots)
+		if link != "" {
+			funcCall.EnsureExtras().DBLink = link
+		}
 		// Assign position of function name
 		if funcCall.Pos.IsZero() {
 			funcCall.Pos = identPos
@@ -1074,6 +1084,9 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 			ident.Quoted = false
 			ident.Quotes = p.appendBarePart(ident.Quotes)
 			p.advance()
+			if ident.Quotes != 0 && strings.IndexByte(ident.Table, '.') >= 0 {
+				p.identifierNameDots(ident, identStart) // "a.b".*
+			}
 		} else if p.isQualifiedNamePart() {
 			// Handle table.column (qualified identifier).
 			// isNonReservedKeyword covers reserved words valid as column
@@ -1104,6 +1117,12 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 					return nil, err
 				}
 			}
+			if ident.Quotes != 0 && (strings.IndexByte(ident.Table, '.') >= 0 || strings.IndexByte(ident.Name, '.') >= 0) {
+				p.identifierNameDots(ident, identStart) // "a.b".c
+			}
+			if p.isType(models.TokenTypePlaceholder) {
+				link = p.parseOracleCallLink() // pkg.f@remote_db(1)
+			}
 		} else {
 			return nil, goerrors.InvalidSyntaxError(
 				"expected column name or * after table qualifier (use table.column or table.*)",
@@ -1120,7 +1139,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		}
 		// Qualified function call: pg_catalog.now(), pkg.fn(1)
 		if ident.Table != "" && ident.Name != "*" {
-			return p.parseQualifiedFunctionCall(ident)
+			return p.parseQualifiedFunctionCall(ident, link)
 		}
 	}
 

@@ -167,7 +167,9 @@ func (p *Parser) wholeFunctionNameQuote(q ast.NameQuote, name string, pos models
 }
 
 // nameDotsBetween returns the NameDots of the dotted name made of the tokens
-// [from, to). ok is false when a dot inside a part cannot be recorded.
+// [from, to). ok is false when a dot inside a part cannot be recorded. The
+// range must start at the first part of the name: an empty part is recognised
+// by the period before it, which is read from the token at i-1.
 func (p *Parser) nameDotsBetween(from, to int) (d ast.NameDots, ok bool) {
 	for i := from; i < to; i++ {
 		t := p.tokens[i].Token

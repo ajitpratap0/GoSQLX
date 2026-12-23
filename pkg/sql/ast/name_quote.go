@@ -546,8 +546,8 @@ func QuoteFunctionNameWith(name string, q NameQuote) string {
 	return quoteWith(name, q, writeFunctionNameQ)
 }
 
-// writeQualifiedNameListQ writes names separated by ", " like
-// writeQualifiedNameList; qs, when not nil, holds each name's NameQuote.
+// writeQualifiedNameListQ writes names separated by ", ", each via
+// writeQualifiedNameQ; qs, when not nil, holds each name's NameQuote.
 func writeQualifiedNameListQ(buf *bytes.Buffer, names []string, qs []NameQuote) {
 	for i, n := range names {
 		if i > 0 {

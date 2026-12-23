@@ -47,6 +47,13 @@ func TestNameDots(t *testing.T) {
 		{"last dot that fits", []part{{1, true}, {6, false}}, 0x80, true},
 		{"pushed out", []part{{1, true}, {7, false}}, 0, false},
 		{"partly pushed out", []part{{2, true}, {6, false}}, 0, false},
+		{"last delimited part that fits", []part{{1, true}, {6, true}}, 0xbf, true},
+		{"delimited part one dot too long", []part{{1, true}, {7, true}}, 0, false},
+		{"eight dots after a plain part", []part{{0, false}, {8, true}}, 0xff, true},
+		{"nine dots after a plain part", []part{{0, false}, {9, true}}, 0, false},
+		{"bare part of any length", []part{{0, true}, {20, false}}, 0, true},
+		{"part after eight dots", []part{{8, true}, {0, false}}, 0, false},
+		{"part after seven dots", []part{{7, true}, {0, false}}, 0xfe, true},
 	} {
 		if got, ok := build(tc.parts...); got != tc.want || ok != tc.ok {
 			t.Errorf("%s: %08b, %v; want %08b, %v", tc.name, got, ok, tc.want, tc.ok)

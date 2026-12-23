@@ -576,6 +576,12 @@ type ForClause struct {
 	// Tables specifies which tables to lock (FOR UPDATE OF table_name)
 	// Empty slice means lock all tables in the query
 	Tables []string
+	// TableQuotes records the delimiters of each Tables entry by index (nil
+	// when no name keeps its delimiters).
+	TableQuotes []NameQuote
+	// tableDots records the dots inside the parts of each Tables entry by
+	// index (nil when no part has one); see TableDots.
+	tableDots []NameDots
 	// NoWait indicates NOWAIT option (fail immediately if lock cannot be acquired)
 	NoWait bool
 	// SkipLocked indicates SKIP LOCKED option (skip rows that can't be locked)

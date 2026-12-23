@@ -1554,17 +1554,6 @@ func writeShowType(buf *bytes.Buffer, t string) {
 	writeQuotedIdentifier(buf, t)
 }
 
-// writeQualifiedNameList writes names separated by ", ", each via
-// writeQualifiedName.
-func writeQualifiedNameList(buf *bytes.Buffer, names []string) {
-	for i, n := range names {
-		if i > 0 {
-			buf.WriteString(", ")
-		}
-		writeQualifiedName(buf, n)
-	}
-}
-
 // ShowTakesFrom reports whether a SHOW statement of this kind names its
 // object after FROM (SHOW COLUMNS FROM t, SHOW INDEX FROM t) rather than
 // directly (SHOW CREATE TABLE t).

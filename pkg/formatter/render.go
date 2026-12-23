@@ -1667,7 +1667,16 @@ func forOneSQL(lock *ast.ForClause, f *nodeFormatter) string {
 	sb.WriteString(f.kw(ast.LockTypeText(lock.LockType)))
 	if len(lock.Tables) > 0 {
 		sb.WriteString(f.kw(" OF "))
-		sb.WriteString(quoteQualifiedNames(lock.Tables))
+		for i, name := range lock.Tables {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			var q ast.NameQuote
+			if i < len(lock.TableQuotes) {
+				q = f.nq(lock.TableQuotes[i])
+			}
+			sb.WriteString(ast.QuoteQualifiedNameDots(name, q, lock.TableDots(i)))
+		}
 	}
 	if lock.NoWait {
 		sb.WriteString(f.kw(" NOWAIT"))

@@ -1259,7 +1259,13 @@ func (p *Parser) parseForClause() (*ast.ForClause, error) {
 			if !p.isIdentifier() {
 				return nil, p.expectedError("table name after OF")
 			}
+			from, pos := p.currentPos, p.currentLocation()
+			keep := p.names != namesStable // fingerprints were stored without the marks
 			name := p.currentToken.Token.Value
+			var q ast.NameQuote
+			if keep {
+				q = p.currentNameQuote()
+			}
 			p.advance()
 			// Qualified target: schema.table or Oracle table.column
 			// (PostgreSQL, MySQL and Oracle parse it).
@@ -1269,7 +1275,19 @@ func (p *Parser) parseForClause() (*ast.ForClause, error) {
 					return nil, p.expectedError("name after . in OF list")
 				}
 				name += "." + p.currentToken.Token.Value
+				if keep {
+					q = p.appendNamePart(q)
+				}
 				p.advance()
+			}
+			if keep {
+				d, ok := p.nameDotsBetween(from, p.currentPos)
+				if !ok {
+					p.noteLostDelimiterAt(pos)
+				}
+				i := len(forClause.Tables)
+				forClause.TableQuotes = nameQuoteList(forClause.TableQuotes, i, q)
+				forClause.SetTableDots(i, d)
 			}
 			forClause.Tables = append(forClause.Tables, name)
 

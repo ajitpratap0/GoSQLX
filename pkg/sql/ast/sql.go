@@ -2707,7 +2707,12 @@ func writeForOne(buf *bytes.Buffer, f *ForClause) {
 	buf.WriteString(LockTypeText(f.LockType))
 	if len(f.Tables) > 0 {
 		buf.WriteString(" OF ")
-		writeQualifiedNameList(buf, f.Tables)
+		for i, name := range f.Tables {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			writeQualifiedNameDots(buf, name, nameQuoteAt(f.TableQuotes, i), f.TableDots(i))
+		}
 	}
 	if f.NoWait {
 		buf.WriteString(" NOWAIT")

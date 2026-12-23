@@ -138,6 +138,8 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 		case *DropStatement:
 			restyleList(v.NameQuotes, restyle)
 			v.OnTableQuote = restyle(v.OnTableQuote)
+		case *ForClause:
+			restyleList(v.TableQuotes, restyle)
 		case *TruncateStatement:
 			restyleList(v.TableQuotes, restyle)
 		case *AlterStatement:

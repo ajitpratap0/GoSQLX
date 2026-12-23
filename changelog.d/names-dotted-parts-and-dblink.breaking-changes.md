@@ -1,0 +1,2 @@
+- `ast.Identifier`, `ast.FunctionCall`, `ast.TableModifiers`, `ast.FunctionExtras` and `ast.ForClause` have new fields. Composite literals of these types without field names (`ast.Identifier{"a", ...}`) no longer compile; keyed literals and all other uses are unaffected.
+  - Migration: name the fields in such literals: `ast.Identifier{Name: "a"}`.

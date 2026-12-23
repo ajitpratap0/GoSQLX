@@ -160,3 +160,22 @@ func (t *TableReference) SetNameDots(d NameDots) {
 	}
 	t.Modifiers.nameDots = d
 }
+
+// TableDots returns the dots of Tables[i] that are text of a part.
+func (f *ForClause) TableDots(i int) NameDots {
+	if i < len(f.tableDots) {
+		return f.tableDots[i]
+	}
+	return 0
+}
+
+// SetTableDots records the dots of Tables[i] that are text of a part.
+func (f *ForClause) SetTableDots(i int, d NameDots) {
+	if i >= len(f.tableDots) {
+		if d == 0 {
+			return
+		}
+		f.tableDots = append(f.tableDots, make([]NameDots, i+1-len(f.tableDots))...)
+	}
+	f.tableDots[i] = d
+}

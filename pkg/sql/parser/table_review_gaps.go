@@ -64,9 +64,14 @@ func (p *Parser) parseRowsFrom() (ast.TableReference, error) {
 	}
 	p.advance()
 	for {
-		name, quote, dots, err := p.parseTableRefName()
+		from, noted := p.currentPos, p.hasLostDelimiter
+		name, quote, err := p.parseTableNameQuoted()
 		if err != nil {
 			return ref, err
+		}
+		var dots ast.NameDots
+		if p.hasLostDelimiter != noted {
+			dots = p.recoverTableDots(from)
 		}
 		if !p.isType(models.TokenTypeLParen) {
 			return ref, p.expectedError("function call in ROWS FROM")

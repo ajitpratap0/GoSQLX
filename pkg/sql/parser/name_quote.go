@@ -202,20 +202,22 @@ func (p *Parser) identifierNameDots(ident *ast.Identifier, from int) {
 	ident.SetNameDots(d)
 }
 
-// parseTableRefName is parseTableNameQuoted for a FROM or JOIN table, which
-// can also record the dots inside a delimited part.
-func (p *Parser) parseTableRefName() (string, ast.NameQuote, ast.NameDots, error) {
-	from, noted := p.currentPos, p.hasLostDelimiter
-	name, q, err := p.parseTableNameQuoted()
-	if err != nil || noted == p.hasLostDelimiter || p.names == namesStable {
-		return name, q, 0, err
+// recoverTableDots returns the dots inside the delimited parts of the FROM or
+// JOIN table name made of the tokens from from up to the current one, s."a.b",
+// and withdraws the note that its delimiters were lost. It returns 0, and the
+// note stays, when they cannot be recorded. Callers call it right after
+// parseTableNameQuoted, and only when that noted a loss not noted before, which
+// almost no name does.
+func (p *Parser) recoverTableDots(from int) ast.NameDots {
+	if p.names == namesStable {
+		return 0
 	}
 	d, ok := p.nameDotsBetween(from, p.currentPos)
 	if !ok {
-		return name, q, 0, nil // stays noted
+		return 0
 	}
 	p.hasLostDelimiter = false
-	return name, q, d, nil
+	return d
 }
 
 // parseQualifiedNameQuoted parses a possibly qualified object name like

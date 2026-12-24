@@ -123,6 +123,12 @@ func tsqlS3Statements(node ast.Node) []tsqlS3Statement {
 			case *ast.UtilityStatement:
 				kind = v.Kind
 				conditional = kind == "IF" || kind == "WHILE"
+			case *ast.SetVariableStatement:
+				result = append(result, tsqlS3Statement{Kind: "*ast.SetStatement"})
+				return
+			case *ast.DeclareStatement, *ast.PrintStatement, *ast.ReturnStatement, *ast.ThrowStatement, *ast.RaiserrorStatement, *ast.WaitForStatement, *ast.ExecStatement:
+				result = append(result, tsqlS3Statement{Kind: ast.StatementKind(stmt)})
+				return
 			case *ast.IfStatement:
 				kind, conditional = "IF", true
 			case *ast.WhileStatement:

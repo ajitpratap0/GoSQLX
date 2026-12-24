@@ -1,0 +1,1 @@
+- Transpiling a script to its own dialect no longer refuses engine-specific forms that dialect has, such as a SQL Server method call on a value (`SELECT @g.STDistance(@h) SELECT 1`). It failed only when the script had to be rendered, for example to add missing semicolons.

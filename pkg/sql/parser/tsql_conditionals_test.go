@@ -23,14 +23,14 @@ func TestTSQLTypedS3Shapes(t *testing.T) {
 		opaque    bool
 	}{
 		{"IF @x = 1 SELECT 1 ELSE SELECT 2", "IF", 1, false},
-		{"IF @x = 1 PRINT 1; ELSE IF @x = 2 SELECT 2 ELSE PRINT 3", "IF", 2, true},
+		{"IF @x = 1 PRINT 1; ELSE IF @x = 2 SELECT 2 ELSE PRINT 3", "IF", 2, false},
 		{"IF @x = 1 IF @y = 2 SELECT 1 ELSE SELECT 2", "IF", 1, false},
 		{"WHILE @x < 10 SET @x = @x + 1", "WHILE", 0, false},
 		{"WHILE @x = 1 BEGIN done: BREAK; CONTINUE; END", "WHILE", 0, true},
-		{"WHILE @x = 1 IF @y = 2 PRINT 1; ELSE PRINT 2", "WHILE", 0, true},
+		{"WHILE @x = 1 IF @y = 2 PRINT 1; ELSE PRINT 2", "WHILE", 0, false},
 		{"IF EXISTS (SELECT 1 FROM t WHERE x = 1) SELECT 1", "IF", 1, false},
 		{"IF @x IN (SELECT x FROM t) SELECT 1", "IF", 1, false},
-		{"IF COLUMNS_UPDATED() = 1 PRINT 1", "IF", 1, true},
+		{"IF COLUMNS_UPDATED() = 1 PRINT 1", "IF", 1, false},
 	} {
 		t.Run(tc.sql, func(t *testing.T) {
 			tree := parseS2(t, tc.sql)
@@ -214,7 +214,7 @@ func TestTSQLTopLevelBlockBodyBeforeElse(t *testing.T) {
 	}{
 		{"IF @x = 1 BEGIN SELECT 1 END ELSE SELECT 2", 1, "*ast.BlockStatement", "*ast.SelectStatement"},
 		{"IF @x = 1 BEGIN SELECT 1; END ELSE BEGIN SELECT 2; END", 1, "*ast.BlockStatement", "*ast.BlockStatement"},
-		{"IF @x = 1 BEGIN SELECT 1 END ELSE IF @y = 2 BEGIN SELECT 2 END ELSE PRINT 3", 2, "*ast.BlockStatement", "*ast.UtilityStatement"},
+		{"IF @x = 1 BEGIN SELECT 1 END ELSE IF @y = 2 BEGIN SELECT 2 END ELSE PRINT 3", 2, "*ast.BlockStatement", "*ast.PrintStatement"},
 		{"IF @x = 1 BEGIN TRY SELECT 1 END TRY BEGIN CATCH PRINT 2 END CATCH ELSE SELECT 3", 1, "*ast.TryCatchStatement", "*ast.SelectStatement"},
 		{"IF @x = 1 BEGIN IF @y = 2 BEGIN SELECT 1 END ELSE SELECT 2 END ELSE SELECT 3", 1, "*ast.BlockStatement", "*ast.SelectStatement"},
 		{"IF @x = 1 -- c\nBEGIN /* ELSE */ SELECT 1 END\nELSE SELECT 2", 1, "*ast.BlockStatement", "*ast.SelectStatement"},
@@ -262,7 +262,7 @@ func TestTSQLTopLevelBlockChainIsLinear(t *testing.T) {
 	// allocates again, so a pass that revisited the chain would grow them
 	// faster than the input.
 	chain := func(branches int) string {
-		return "IF @x=1 BEGIN SELECT 1 END" + strings.Repeat(" ELSE IF @x=1 BEGIN SELECT 1 END", branches-1) + " ELSE SELECT 2"
+		return "IF @x=1 BEGIN SELECT 1 END" + strings.Repeat(" ELSE IF @x=1 BEGIN SELECT 1; PRINT 1 END", branches-1) + " ELSE SELECT 2"
 	}
 	tree := parseS2(t, chain(20000))
 	s, ok := tree.Statements[0].(*ast.IfStatement)
@@ -297,6 +297,9 @@ func TestTSQLTopLevelBlockChainIsLinear(t *testing.T) {
 // error and stops soon after; it does not fall back to the verbatim form.
 func TestTSQLConditionalCancellation(t *testing.T) {
 	for _, sql := range []string{
+		"PRINT (7, 8) +", "RETURN @x", "WAITFOR TIME @x", "THROW",
+		"RAISERROR(N'bad', 16, 1) WITH NOWAIT", "DECLARE @x int = (1, 2)",
+		"BEGIN SET @x = (1,2) END", "IF @ok = 1 EXEC dbo.p @n = (1, 2)",
 		"IF @x = 1 SELECT 1",
 		"IF (SELECT COUNT(*) FROM t WHERE a = (1 + 2)) > 0 SELECT 1 ELSE SELECT 2",
 		"IF @x = 1 BEGIN SELECT 1 END ELSE IF @y = 2 BEGIN SELECT 2 END ELSE SELECT 3",

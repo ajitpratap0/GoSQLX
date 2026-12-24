@@ -1477,6 +1477,11 @@ func (p *Parser) parseVerbatimStatement(kind string) (ast.Statement, bool, error
 	if err := p.verbatimTailError(start, p.currentPos); err != nil {
 		return nil, true, err
 	}
+	if p.IsSQLServer() {
+		if leaf, err := p.tsqlTypedLeaf(kind, text, start, p.currentPos); leaf != nil || err != nil {
+			return leaf, true, err
+		}
+	}
 	u := &ast.UtilityStatement{Kind: kind, Text: text, Pos: pos}
 	typed, err := p.typedVerbatim(u, start, p.currentPos)
 	if err != nil {
@@ -1548,6 +1553,11 @@ func (p *Parser) parseSetStatement() (ast.Statement, bool, error) {
 	}
 	stmt.Text = p.renderTokenRange(start, end)
 	p.seek(end)
+	if p.IsSQLServer() && strings.HasPrefix(stmt.Name, "@") {
+		if leaf, err := p.tsqlTypedLeaf("SET", stmt.Text, start, end); leaf != nil || err != nil {
+			return leaf, true, err
+		}
+	}
 	return stmt, true, nil
 }
 

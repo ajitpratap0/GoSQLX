@@ -27,7 +27,7 @@ import (
 
 // stmtShapes describes each statement as its type name without the package
 // prefix and "Statement" suffix; a UtilityStatement adds its Kind:
-// [If While Utility(PRINT)]. Typed conditionals retain their concrete names.
+// [If While Utility(DENY)]. Typed conditionals retain their concrete names.
 func stmtShapes(tree *ast.AST) []string {
 	out := make([]string, len(tree.Statements))
 	for i, s := range tree.Statements {
@@ -57,23 +57,23 @@ func TestParser_ScriptsWithoutSemicolons(t *testing.T) {
 		{"set around select", keywords.DialectSQLServer,
 			"SET NOCOUNT ON\nSELECT 1\nSET NOCOUNT OFF", "[Set Select Set]"},
 		{"print after select", keywords.DialectSQLServer,
-			"SELECT a FROM t\nPRINT 'done'", "[Select Utility(PRINT)]"},
+			"SELECT a FROM t\nPRINT 'done'", "[Select Print]"},
 		{"print after where", keywords.DialectSQLServer,
-			"SELECT a FROM t WHERE x = 1 PRINT 'done'", "[Select Utility(PRINT)]"},
+			"SELECT a FROM t WHERE x = 1 PRINT 'done'", "[Select Print]"},
 		{"set variable after insert", keywords.DialectSQLServer,
-			"INSERT INTO t (a) VALUES (1)\nSET @x = 2", "[Insert Set]"},
+			"INSERT INTO t (a) VALUES (1)\nSET @x = 2", "[Insert SetVariable]"},
 		{"commit after delete", keywords.DialectSQLServer,
 			"DELETE FROM t WHERE a = 1\nCOMMIT TRANSACTION", "[Delete Transaction]"},
 		{"exec after select", keywords.DialectSQLServer,
-			"SELECT 1\nEXEC dbo.p 1", "[Select Utility(EXEC)]"},
+			"SELECT 1\nEXEC dbo.p 1", "[Select Exec]"},
 		{"declare after update from", keywords.DialectSQLServer,
-			"UPDATE t SET a = 1 FROM t JOIN u ON u.id = t.id\nDECLARE @x INT", "[Update Utility(DECLARE)]"},
+			"UPDATE t SET a = 1 FROM t JOIN u ON u.id = t.id\nDECLARE @x INT", "[Update Declare]"},
 		{"cte query then select", keywords.DialectSQLServer,
 			"WITH c AS (SELECT 1 AS a) SELECT a FROM c\nSELECT 2", "[Select Select]"},
 		{"begin tran inside script", keywords.DialectSQLServer,
 			"SELECT 1\nBEGIN TRAN\nSELECT 2\nCOMMIT", "[Select Transaction Select Transaction]"},
 		{"go separates batches", keywords.DialectSQLServer,
-			"SELECT 1\nGO\nSELECT 2\nGO 3\nPRINT 'x'", "[Select BatchSeparator Select BatchSeparator Utility(PRINT)]"},
+			"SELECT 1\nGO\nSELECT 2\nGO 3\nPRINT 'x'", "[Select BatchSeparator Select BatchSeparator Print]"},
 		{"go after a utility statement", keywords.DialectSQLServer,
 			"USE db\nGO\nSET NOCOUNT ON\nGO", "[Use BatchSeparator Set BatchSeparator]"},
 		{"deny then select", keywords.DialectSQLServer,
@@ -87,7 +87,7 @@ func TestParser_ScriptsWithoutSemicolons(t *testing.T) {
 		// (b) Table variables.
 		{"table variable dml", keywords.DialectSQLServer,
 			"DECLARE @t TABLE (id INT)\nINSERT INTO @t (id) VALUES (1)\nUPDATE @t SET id = 2\nDELETE FROM @t WHERE id = 2\nSELECT * FROM @t",
-			"[Utility(DECLARE) Insert Update Delete Select]"},
+			"[Declare Insert Update Delete Select]"},
 		{"table variable alias and join", keywords.DialectSQLServer,
 			"SELECT * FROM @t AS x JOIN dbo.u ON u.id = x.id JOIN @v v ON v.id = x.id", "[Select]"},
 		{"table variable merge target", keywords.DialectSQLServer,
@@ -126,7 +126,7 @@ func TestParser_ScriptsWithoutSemicolons(t *testing.T) {
 			"IF NOT EXISTS (SELECT 1 FROM t WHERE a = 1) INSERT INTO t (a) VALUES (1)\nSELECT 1",
 			"[If Select]"},
 		{"while block then print", keywords.DialectSQLServer,
-			"WHILE @i < 10 BEGIN SET @i = @i + 1 END\nPRINT @i", "[While Utility(PRINT)]"},
+			"WHILE @i < 10 BEGIN SET @i = @i + 1 END\nPRINT @i", "[While Print]"},
 		{"while single statement", keywords.DialectSQLServer,
 			"WHILE @i < 10 SET @i = @i + 1\nSELECT @i", "[While Select]"},
 		{"try catch block then select", keywords.DialectSQLServer,
@@ -261,7 +261,7 @@ func TestParser_RoutineBodiesAreOneStatement(t *testing.T) {
 			"[Utility(CREATE PROCEDURE)]"},
 		{"tsql procedure runs to go", keywords.DialectSQLServer,
 			"CREATE PROCEDURE p AS SELECT 1\nSELECT 2\nGO\nEXEC p",
-			"[Utility(CREATE PROCEDURE) BatchSeparator Utility(EXEC)]"},
+			"[Utility(CREATE PROCEDURE) BatchSeparator Exec]"},
 		{"oracle anonymous block", keywords.DialectOracle,
 			"BEGIN NULL; END;\nSELECT 1 FROM dual;", "[Utility(BEGIN) Select]"},
 		{"oracle block with commit", keywords.DialectOracle,

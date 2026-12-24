@@ -45,7 +45,10 @@ func (s *ExecStatement) SQL() string {
 	} else {
 		buf.WriteString(s.Keyword)
 	}
-	buf.WriteByte(' ')
+	standaloneAs := s.As != "" && s.Module.Name == "" && s.ModuleVar == "" && len(s.Dynamic) == 0 && s.ReturnVar == ""
+	if !standaloneAs {
+		buf.WriteByte(' ')
+	}
 	if s.ReturnVar != "" {
 		buf.WriteString(s.ReturnVar)
 		buf.WriteString(" = ")
@@ -66,7 +69,7 @@ func (s *ExecStatement) SQL() string {
 		buf.WriteByte(')')
 	case s.ModuleVar != "":
 		buf.WriteString(s.ModuleVar)
-	default:
+	case !standaloneAs:
 		writeQualifiedNameQ(buf, s.Module.Name, s.Module.Quote)
 	}
 	if len(s.Args) > 0 {
@@ -83,11 +86,11 @@ func (s *ExecStatement) SQL() string {
 	}
 	if s.AtServer != "" {
 		buf.WriteString(" AT ")
-		writeQualifiedName(buf, s.AtServer)
+		writeTSQLExecServer(buf, s.AtServer)
 	}
 	if s.AtSource != "" {
 		buf.WriteString(" AT DATA_SOURCE ")
-		writeQualifiedName(buf, s.AtSource)
+		writeTSQLExecServer(buf, s.AtSource)
 	}
 	if s.Options != "" {
 		buf.WriteByte(' ')
@@ -97,6 +100,16 @@ func (s *ExecStatement) SQL() string {
 		buf.WriteString(s.Options)
 	}
 	return buf.String()
+}
+
+// Parsed AT names retain delimiters because ExecStatement has no NameQuote
+// field for these names. Hand-built undelimited names use normal quoting.
+func writeTSQLExecServer(buf *bytes.Buffer, name string) {
+	if tsqlCursorQuotedName(name) {
+		buf.WriteString(name)
+		return
+	}
+	writeQualifiedName(buf, name)
 }
 
 // SQL returns one positional or named EXEC argument.

@@ -678,18 +678,18 @@ func tsqlCursorQuotedName(name string) bool {
 	if len(name) < 2 {
 		return false
 	}
-	close := byte('"')
+	closer := byte('"')
 	if name[0] == '[' {
-		close = ']'
+		closer = ']'
 	} else if name[0] != '"' {
 		return false
 	}
-	if name[len(name)-1] != close {
+	if name[len(name)-1] != closer {
 		return false
 	}
 	for i := 1; i < len(name)-1; i++ {
-		if name[i] == close {
-			if i+1 >= len(name)-1 || name[i+1] != close {
+		if name[i] == closer {
+			if i+1 >= len(name)-1 || name[i+1] != closer {
 				return false
 			}
 			i++

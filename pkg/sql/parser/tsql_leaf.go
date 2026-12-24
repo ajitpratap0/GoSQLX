@@ -56,7 +56,11 @@ func (p *Parser) tsqlTypedLeaf(kind, text string, start, end int) (ast.Statement
 	p.seek(cursor)
 	if complete {
 		writer, ok := stmt.(interface{ SQL() string })
-		complete = ok && p.tsqlLeafSpelling(start, end, writer.SQL())
+		if complete = ok; ok {
+			// text is the source of the range, so equal text needs no check.
+			sql := writer.SQL()
+			complete = sql == text || p.tsqlLeafSpelling(start, end, sql)
+		}
 	}
 	if err := p.contextErr(); err != nil || !complete {
 		p.releaseDroppedDraws(mark)

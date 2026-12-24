@@ -139,7 +139,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			Only:      only,
 		}
 		if p.hasLostDelimiter != noted {
-			tableRef.SetNameDots(p.recoverTableDots(from))
+			tableRef.SetNameDots(p.recoverNameDots(from))
 		}
 		p.parseOracleDBLink(&tableRef)
 
@@ -349,7 +349,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		}
 		ref = ast.TableReference{Name: joinedName, NameQuote: joinedQuote, Lateral: isLateral, Only: only}
 		if p.hasLostDelimiter != noted {
-			ref.SetNameDots(p.recoverTableDots(from))
+			ref.SetNameDots(p.recoverNameDots(from))
 		}
 		p.parseOracleDBLink(&ref)
 		if err := p.parseApplyFunctionCall(joinType, &ref); err != nil {

@@ -390,7 +390,9 @@ func writeQualifiedNameQ(buf *bytes.Buffer, name string, q NameQuote) {
 // writeQualifiedNameDots is writeQualifiedNameQ for a name with dots inside
 // its parts (see NameDots).
 func writeQualifiedNameDots(buf *bytes.Buffer, name string, q NameQuote, d NameDots) {
-	if q == 0 || name == "" || isStageReference(name) || (isQueryParameterName(name) && q&(nameQuotePartsMask|nameQuoteStyleMask) == 0) {
+	// A delimited part such as "@s.x" can look like a Snowflake stage.
+	if q == 0 || name == "" || (isStageReference(name) && d == 0 && !q.WholeFor(name)) ||
+		(isQueryParameterName(name) && q&(nameQuotePartsMask|nameQuoteStyleMask) == 0) {
 		writeQualifiedName(buf, name)
 		return
 	}
@@ -546,14 +548,13 @@ func QuoteFunctionNameWith(name string, q NameQuote) string {
 	return quoteWith(name, q, writeFunctionNameQ)
 }
 
-// writeQualifiedNameListQ writes names separated by ", ", each via
-// writeQualifiedNameQ; qs, when not nil, holds each name's NameQuote.
-func writeQualifiedNameListQ(buf *bytes.Buffer, names []string, qs []NameQuote) {
+// writeQualifiedNameListQ writes names with their delimiters and inner dots.
+func writeQualifiedNameListQ(buf *bytes.Buffer, names []string, qs []NameQuote, ds []NameDots) {
 	for i, n := range names {
 		if i > 0 {
 			buf.WriteString(", ")
 		}
-		writeQualifiedNameQ(buf, n, nameQuoteAt(qs, i))
+		writeQualifiedNameDots(buf, n, nameQuoteAt(qs, i), dotsAt(ds, i))
 	}
 }
 

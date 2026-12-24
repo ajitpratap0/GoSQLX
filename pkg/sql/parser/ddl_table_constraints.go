@@ -253,11 +253,15 @@ func (p *Parser) parseTableConstraintInto(constraint *ast.TableConstraint, tail 
 		if !p.isIdentifier() {
 			return p.expectedError("table name after REFERENCES")
 		}
+		from, noted := p.currentPos, p.hasLostDelimiter
 		refTable, refTableQuote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return err
 		}
 		refDef := &ast.ReferenceDefinition{Table: refTable, TableQuote: refTableQuote}
+		if p.hasLostDelimiter != noted {
+			refDef.SetTableDots(p.recoverNameDots(from))
+		}
 
 		// Parse optional referenced column list
 		if p.isType(models.TokenTypeLParen) {
@@ -799,11 +803,15 @@ func (p *Parser) parseUsingIndex() (*ast.ConstraintUsingIndex, error) {
 		}
 		u.Args = args
 	case p.isIdentifier() && !p.isConstraintTailWord():
+		from, noted := p.currentPos, p.hasLostDelimiter
 		name, q, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return nil, err
 		}
 		u.Name, u.NameQuote = name, q
+		if p.hasLostDelimiter != noted {
+			u.SetNameDots(p.recoverNameDots(from))
+		}
 	}
 	return u, nil
 }

@@ -781,7 +781,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 	case tableRefType:
 		if r := addr[ast.TableReference](v); r != nil {
 			if r.Subquery == nil && r.TableFunc == nil {
-				w.checkNameParts(r.Name, r.NameDots().PartCount(r.Name, r.NameQuote), pos)
+				w.checkObjectName(r.Name, r.NameQuote, r.NameDots(), pos)
 			}
 			if r.Final {
 				w.require(hzFinal, pos)
@@ -823,7 +823,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			if s.Extras != nil {
 				q = s.Extras.TableNameQuote
 			}
-			w.checkObjectName(s.TableName, q, pos)
+			w.checkObjectName(s.TableName, q, s.TableNameDots(), pos)
 			w.checkInsert(s, pos)
 		}
 	case insertDialectT:
@@ -832,12 +832,12 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 	case updateType:
 		if s := addr[ast.UpdateStatement](v); s != nil {
-			w.checkObjectName(s.TableName, s.TableNameQuote, pos)
+			w.checkObjectName(s.TableName, s.TableNameQuote, s.TableNameDots(), pos)
 			w.checkReturning(len(s.Returning) > 0, s.Extras != nil && len(s.Extras.ReturningInto) > 0, pos)
 		}
 	case deleteType:
 		if s := addr[ast.DeleteStatement](v); s != nil {
-			w.checkObjectName(s.TableName, s.TableNameQuote, pos)
+			w.checkObjectName(s.TableName, s.TableNameQuote, s.TableNameDots(), pos)
 			w.checkReturning(len(s.Returning) > 0, s.Extras != nil && len(s.Extras.ReturningInto) > 0, pos)
 		}
 	case replaceType:
@@ -859,7 +859,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 	case createTableT:
 		if s := addr[ast.CreateTableStatement](v); s != nil {
-			w.checkObjectName(s.Name, s.NameQuote, pos)
+			w.checkObjectName(s.Name, s.NameQuote, s.NameDots(), pos)
 			if s.WithSystemVersioning || len(s.PeriodDefinitions) > 0 {
 				w.require(hzVersioning, pos)
 			}
@@ -921,7 +921,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		}
 	case createViewT:
 		if s := addr[ast.CreateViewStatement](v); s != nil {
-			w.checkObjectName(s.Name, s.NameQuote, pos)
+			w.checkObjectName(s.Name, s.NameQuote, s.NameDots(), pos)
 			w.checkView(s, pos)
 			w.checkBigQueryOptions(s.Options, pos)
 		}
@@ -932,7 +932,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 	case dropType:
 		if s := addr[ast.DropStatement](v); s != nil {
 			for i, n := range s.Names {
-				w.checkObjectName(n, quoteAt(s.NameQuotes, i), pos)
+				w.checkObjectName(n, quoteAt(s.NameQuotes, i), s.NameDots(i), pos)
 			}
 			if s.Temporary {
 				w.requireChecked(hzDropTemporary, pos)
@@ -944,7 +944,7 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 	case truncateType:
 		if s := addr[ast.TruncateStatement](v); s != nil {
 			for i, n := range s.Tables {
-				w.checkObjectName(n, quoteAt(s.TableQuotes, i), pos)
+				w.checkObjectName(n, quoteAt(s.TableQuotes, i), s.TableDots(i), pos)
 			}
 		}
 	case castType:
@@ -1087,8 +1087,8 @@ func isSerialType(typ string) bool {
 // Snowflake @stage path is not a table name. The name carries the position
 // of its statement, so it is reported only when nothing else in the
 // statement is refused: a statement refused before keeps its message.
-func (w *hazardWalk) checkObjectName(name string, q ast.NameQuote, pos models.Location) {
-	w.checkNameParts(name, ast.NameDots(0).PartCount(name, q), pos)
+func (w *hazardWalk) checkObjectName(name string, q ast.NameQuote, dots ast.NameDots, pos models.Location) {
+	w.checkNameParts(name, dots.PartCount(name, q), pos)
 }
 
 // checkNameParts is checkObjectName for a name known to have parts parts.

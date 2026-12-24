@@ -640,7 +640,7 @@ func renderUpdate(u *ast.UpdateStatement, opts ast.FormatOptions) string {
 	sb.WriteString(" ")
 	writeDMLModifiers(sb, f, x.Modifiers)
 	writeDMLTop(sb, f, x.Top)
-	writeDMLTargets(sb, f, x, u.TableName, u.TableNameQuote, u.Alias, u.AliasQuote)
+	writeDMLTargets(sb, f, x, u.TableName, u.TableNameQuote, u.TableNameDots(), u.Alias, u.AliasQuote)
 	if len(u.From) == 0 {
 		writeDMLJoins(sb, f, x.Joins)
 	}
@@ -704,7 +704,7 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.kw("FROM"))
 		sb.WriteString(" ")
 	}
-	writeDMLTargets(sb, f, x, d.TableName, d.TableNameQuote, d.Alias, d.AliasQuote)
+	writeDMLTargets(sb, f, x, d.TableName, d.TableNameQuote, d.TableNameDots(), d.Alias, d.AliasQuote)
 	var history ast.DeleteHistoryOptions
 	if x.History != nil {
 		history = *x.History
@@ -986,7 +986,7 @@ func renderRefreshMaterializedView(r *ast.RefreshMaterializedViewStatement, opts
 		sb.WriteString(f.kw("CONCURRENTLY"))
 		sb.WriteString(" ")
 	}
-	sb.WriteString(ast.QuoteQualifiedName(r.Name))
+	sb.WriteString(ast.QuoteQualifiedNameDots(r.Name, f.nq(r.NameQuote), r.NameDots()))
 
 	if r.WithData != nil {
 		sb.WriteString(f.clauseSep())

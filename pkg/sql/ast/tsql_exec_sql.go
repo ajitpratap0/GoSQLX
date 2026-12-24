@@ -67,7 +67,7 @@ func (s *ExecStatement) SQL() string {
 	case s.ModuleVar != "":
 		buf.WriteString(s.ModuleVar)
 	default:
-		writeQualifiedNameQ(buf, s.Module.Name, s.Module.Quote)
+		writeQualifiedNameDots(buf, s.Module.Name, s.Module.Quote, s.Module.NameDots())
 	}
 	if len(s.Args) > 0 {
 		buf.WriteByte(' ')
@@ -205,7 +205,7 @@ func (s *CreateRoutineStatement) SQL() string {
 	}
 	buf.WriteString(keyword)
 	buf.WriteByte(' ')
-	writeQualifiedNameQ(buf, s.Name.Name, s.Name.Quote)
+	writeQualifiedNameDots(buf, s.Name.Name, s.Name.Quote, s.Name.NameDots())
 	function := strings.EqualFold(s.Kind, "FUNCTION") || strings.EqualFold(keyword, "FUNCTION")
 	if function {
 		buf.WriteByte('(')

@@ -19,7 +19,8 @@ type ObjectName struct {
 	Name string
 	// Quote records the delimiters of Name's parts when they must be kept
 	// (see NameQuote).
-	Quote NameQuote
+	Quote    NameQuote
+	nameDots NameDots
 }
 
 // TokenLiteral implements Node and returns the object name string.

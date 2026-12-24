@@ -84,3 +84,30 @@ func TestNameDots_ReplacedName(t *testing.T) {
 		t.Errorf("renamed table SQL() = %s", got)
 	}
 }
+
+func TestTargetNameDots(t *testing.T) {
+	d := GetDeleteStatement()
+	d.TableName, d.TableNameQuote = "s.a.b", QuotedName('"')
+	d.SetTableNameDots(1)
+	if got := d.SQL(); got != `DELETE FROM s."a.b"` {
+		t.Errorf("DELETE SQL() = %s", got)
+	}
+	PutDeleteStatement(d)
+
+	reused := GetDeleteStatement()
+	defer PutDeleteStatement(reused)
+	reused.TableName, reused.TableNameQuote = "x.y", QuotedName('"')
+	if got := reused.SQL(); got != `DELETE FROM x."y"` {
+		t.Errorf("after release SQL() = %s", got)
+	}
+
+	drop := &DropStatement{ObjectType: "TABLE", Names: []string{"t", "db.s.x.a.b"}, NameQuotes: []NameQuote{0, QuotedName('"').WithPart(1)}}
+	drop.SetNameDots(1, 0b101)
+	if got := drop.SQL(); got != `DROP TABLE t, db."s.x"."a.b"` {
+		t.Errorf("DROP SQL() = %s", got)
+	}
+	drop.Names[1], drop.NameQuotes[1] = "x.y.z", NameQuoteOf('"')
+	if got := drop.SQL(); got != "DROP TABLE t, x.y.z" {
+		t.Errorf("after replacing the name SQL() = %s", got)
+	}
+}

@@ -46,14 +46,14 @@ func writeDMLTop(sb *strings.Builder, f *nodeFormatter, top *ast.TopClause) {
 }
 
 // writeDMLTargets writes the UPDATE / DELETE target list.
-func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFields, name string, nameQ ast.NameQuote, alias string, aliasQ ast.NameQuote) {
+func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFields, name string, nameQ ast.NameQuote, dots ast.NameDots, alias string, aliasQ ast.NameQuote) {
 	if d.Only {
 		sb.WriteString(f.kw("ONLY"))
 		sb.WriteString(" ")
 	}
 	first := true
 	if name != "" {
-		sb.WriteString(ast.QuoteQualifiedNameWith(name, f.nq(nameQ)))
+		sb.WriteString(ast.QuoteQualifiedNameDots(name, f.nq(nameQ), dots))
 		if po := d.PortionOf; po != nil {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("FOR PORTION OF"))
@@ -166,7 +166,7 @@ func writeInsertHead(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 		sb.WriteString(f.exprSQL(insertExtras(i).TableFunction))
 		return
 	}
-	sb.WriteString(ast.QuoteQualifiedNameWith(i.TableName, f.nq(insertExtras(i).TableNameQuote)))
+	sb.WriteString(ast.QuoteQualifiedNameDots(i.TableName, f.nq(insertExtras(i).TableNameQuote), i.TableNameDots()))
 	if x := insertExtras(i); x.TableAlias != "" {
 		sb.WriteString(" ")
 		if !x.TableAliasBare {
@@ -235,7 +235,7 @@ func writeInsertTail(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("INTO"))
 			sb.WriteString(" ")
-			sb.WriteString(ast.QuoteQualifiedNameWith(l.Into, f.nq(l.IntoQuote)))
+			sb.WriteString(ast.QuoteQualifiedNameDots(l.Into, f.nq(l.IntoQuote), l.IntoDots()))
 		}
 		if l.Tag != nil {
 			sb.WriteString(" (")

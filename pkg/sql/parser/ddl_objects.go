@@ -1107,20 +1107,28 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 	switch {
 	case p.isType(models.TokenTypeLike):
 		p.advance() // LIKE
+		from, noted := p.currentPos, p.hasLostDelimiter
 		name, q, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return true, p.qualifiedNameError(err, "source table after LIKE")
 		}
 		stmt.Like = name
 		stmt.SourceQuote = q
+		if p.hasLostDelimiter != noted {
+			stmt.SetSourceDots(p.recoverNameDots(from))
+		}
 		return true, nil
 	case p.dialect == string(keywords.DialectSnowflake) && p.wordAt(0) == "CLONE":
 		p.advance() // CLONE
+		from, noted := p.currentPos, p.hasLostDelimiter
 		name, q, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return true, p.qualifiedNameError(err, "source table after CLONE")
 		}
 		stmt.SourceQuote = q
+		if p.hasLostDelimiter != noted {
+			stmt.SetSourceDots(p.recoverNameDots(from))
+		}
 		clone := &ast.TableClone{Source: name}
 		if at := p.wordAt(0); (at == "AT" || at == "BEFORE") &&
 			p.tokenAt(1).Token.Type == models.TokenTypeLParen {
@@ -1152,12 +1160,16 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 	case p.isType(models.TokenTypePartition) && p.wordAt(1) == "OF":
 		p.advance() // PARTITION
 		p.advance() // OF
+		from, noted := p.currentPos, p.hasLostDelimiter
 		name, q, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return true, p.qualifiedNameError(err, "parent table after PARTITION OF")
 		}
 		stmt.PartitionOf = name
 		stmt.SourceQuote = q
+		if p.hasLostDelimiter != noted {
+			stmt.SetSourceDots(p.recoverNameDots(from))
+		}
 		bound, err := p.parsePartitionBound()
 		if err != nil {
 			return true, err
@@ -1169,12 +1181,16 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 		p.tokenAt(1).Token.Type != models.TokenTypeWith &&
 		p.tokenAt(1).Token.Type != models.TokenTypeLParen:
 		p.advance() // AS
+		from, noted := p.currentPos, p.hasLostDelimiter
 		name, q, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return true, p.qualifiedNameError(err, "source table after AS")
 		}
 		stmt.AsTable = name
 		stmt.SourceQuote = q
+		if p.hasLostDelimiter != noted {
+			stmt.SetSourceDots(p.recoverNameDots(from))
+		}
 		return true, nil
 	}
 	return false, nil
@@ -1508,11 +1524,15 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 			p.advance() // INHERITS
 			p.advance() // (
 			for {
+				from, noted := p.currentPos, p.hasLostDelimiter
 				name, nq, err := p.parseQualifiedNameQuoted()
 				if err != nil {
 					return p.qualifiedNameError(err, "parent table")
 				}
 				stmt.InheritsQuotes = nameQuoteList(stmt.InheritsQuotes, len(stmt.Inherits), nq)
+				if p.hasLostDelimiter != noted {
+					stmt.SetInheritsDots(len(stmt.Inherits), p.recoverNameDots(from))
+				}
 				stmt.Inherits = append(stmt.Inherits, name)
 				if !p.isType(models.TokenTypeComma) {
 					break
@@ -1608,11 +1628,15 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 			// PostgreSQL: AS TABLE source [WITH [NO] DATA].
 			p.advance() // AS
 			p.advance() // TABLE
+			from, noted := p.currentPos, p.hasLostDelimiter
 			name, q, err := p.parseQualifiedNameQuoted()
 			if err != nil {
 				return p.qualifiedNameError(err, "source table after AS TABLE")
 			}
 			stmt.AsTable, stmt.SourceQuote, stmt.AsTableKeyword = name, q, true
+			if p.hasLostDelimiter != noted {
+				stmt.SetSourceDots(p.recoverNameDots(from))
+			}
 			p.parseWithData(stmt)
 			return nil
 		case p.isType(models.TokenTypeAs) && stmt.AsQuery == nil:

@@ -193,11 +193,16 @@ func (p *Parser) parseCreateSequenceStatement(orReplace bool) (*ast.CreateSequen
 // parseSequenceName parses a possibly qualified sequence name.
 func (p *Parser) parseSequenceName() (*ast.Identifier, error) {
 	pos := p.currentLocation()
+	from, noted := p.currentPos, p.hasLostDelimiter
 	name, quotes, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "sequence name")
 	}
-	return &ast.Identifier{Name: name, Pos: pos, Quotes: quotes}, nil
+	id := &ast.Identifier{Name: name, Pos: pos, Quotes: quotes}
+	if p.hasLostDelimiter != noted {
+		id.SetNameDots(p.recoverNameDots(from))
+	}
+	return id, nil
 }
 
 // parseDropSequenceStatement parses:

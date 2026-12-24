@@ -84,11 +84,18 @@ func (p *Parser) parseMultiInsertIntos() ([]ast.MultiInsertInto, error) {
 	var intos []ast.MultiInsertInto
 	for p.isType(models.TokenTypeInto) {
 		p.advance() // Consume INTO
-		name, err := p.parseQualifiedName()
+		from, noted := p.currentPos, p.hasLostDelimiter
+		name, quote, err := p.parseQualifiedNameOpts(false, false, false)
+		if p.names == namesStable {
+			quote = 0
+		}
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "table name")
 		}
-		in := ast.MultiInsertInto{Table: name}
+		in := ast.MultiInsertInto{Table: name, TableQuote: quote}
+		if p.hasLostDelimiter != noted {
+			in.SetTableDots(p.recoverNameDots(from))
+		}
 		if p.isType(models.TokenTypeLParen) {
 			cols, err := p.parseInsertColumnList()
 			if err != nil {

@@ -95,6 +95,7 @@ type CreateTableExtras struct {
 	// InheritsQuotes records the delimiters of each Inherits entry by index
 	// (nil when none keeps delimiters); see NameQuote.
 	InheritsQuotes []NameQuote
+	inheritsDots   []NameDots
 	// Like is the source table of CREATE TABLE t LIKE src.
 	Like string
 	// Clone is the Snowflake CLONE source.
@@ -112,6 +113,7 @@ type CreateTableExtras struct {
 	// Clone.Source, PartitionOf or AsTable, whichever is set) when they
 	// must be kept (see NameQuote).
 	SourceQuote NameQuote
+	sourceDots  NameDots
 	// AsQuery is the query of CREATE TABLE ... AS query.
 	AsQuery Statement
 	// WithData is the PostgreSQL WITH [NO] DATA of CREATE TABLE AS (nil
@@ -226,6 +228,7 @@ type ViewExtras struct {
 	// ToQuote records its delimiters when they must be kept.
 	To      string
 	ToQuote NameQuote
+	toDots  NameDots
 	// ColumnDefs are typed columns of a ClickHouse materialized view
 	// (TO dst (a UInt8) or (a UInt8) ENGINE = ...).
 	ColumnDefs []ColumnDef
@@ -272,6 +275,7 @@ type DropExtras struct {
 	// OnTableQuote records its delimiters when they must be kept.
 	OnTable      string
 	OnTableQuote NameQuote
+	onTableDots  NameDots
 	// OnCluster is the ClickHouse ON CLUSTER name.
 	OnCluster string
 	// Purge is Oracle PURGE.

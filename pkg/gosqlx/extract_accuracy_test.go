@@ -18,6 +18,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -295,5 +296,44 @@ func TestExtractTables_QualifiedNameContract(t *testing.T) {
 	want := []QualifiedName{{Schema: "db", Table: "sch", Name: "u"}, {Schema: "public", Name: "t"}}
 	if !slices.Equal(m.TablesQualified, want) {
 		t.Errorf("TablesQualified = %v, want %v", m.TablesQualified, want)
+	}
+}
+
+func TestExtractTablesQualifiedDottedTargets(t *testing.T) {
+	for _, tc := range []struct {
+		sql  string
+		want []QualifiedName
+	}{
+		{`INSERT INTO s."a.b" VALUES (1)`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`UPDATE s."a.b" SET x = 1`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`DELETE FROM s."a.b"`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`CREATE TABLE s."a.b" (x INT)`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`CREATE VIEW s."a.b" AS SELECT 1`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`CREATE INDEX i ON s."a.b" (x)`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`DROP TABLE s."a.b"`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`TRUNCATE TABLE s."a.b"`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`ALTER TABLE s."a.b" ADD COLUMN x INT`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`REFRESH MATERIALIZED VIEW s."a.b"`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`SELECT * FROM s."a.b"`, []QualifiedName{{Schema: "s", Name: "a.b"}}},
+		{`SELECT * FROM db."s.x"."a.b"`, []QualifiedName{{Schema: "db", Table: "s.x", Name: "a.b"}}},
+		{`SELECT * FROM "a.b"`, []QualifiedName{{Name: "a.b"}}},
+		{`SELECT * FROM s.ab`, []QualifiedName{{Schema: "s", Name: "ab"}}},
+		{`CREATE TABLE t (x INT REFERENCES s."a.b"(x))`, []QualifiedName{{Name: "t"}, {Schema: "s", Name: "a.b"}}},
+		{`CREATE TABLE t (x INT) INHERITS (s."a.b")`, []QualifiedName{{Name: "t"}, {Schema: "s", Name: "a.b"}}},
+		{`DROP TABLE t, s."a.b"`, []QualifiedName{{Name: "t"}, {Schema: "s", Name: "a.b"}}},
+		{`TRUNCATE TABLE t, s."a.b"`, []QualifiedName{{Name: "t"}, {Schema: "s", Name: "a.b"}}},
+		{`INSERT INTO db."s.x"."a.b" VALUES (1)`, []QualifiedName{{Schema: "db", Table: "s.x", Name: "a.b"}}},
+		{`UPDATE "a.b" SET x = 1`, []QualifiedName{{Name: "a.b"}}},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			tree, err := ParseWithDialect(tc.sql, keywords.DialectPostgreSQL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ast.ReleaseAST(tree)
+			if got := ExtractTablesQualified(tree); !slices.Equal(got, tc.want) {
+				t.Errorf("qualified tables = %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }

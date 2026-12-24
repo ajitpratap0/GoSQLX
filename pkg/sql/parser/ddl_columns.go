@@ -324,11 +324,15 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 		if !p.isIdentifier() {
 			return false, p.expectedError("table name after REFERENCES")
 		}
+		from, noted := p.currentPos, p.hasLostDelimiter
 		refTable, refTableQuote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return false, err
 		}
 		refDef := &ast.ReferenceDefinition{Table: refTable, TableQuote: refTableQuote}
+		if p.hasLostDelimiter != noted {
+			refDef.SetTableDots(p.recoverNameDots(from))
+		}
 
 		// Parse optional column list
 		if p.isType(models.TokenTypeLParen) {

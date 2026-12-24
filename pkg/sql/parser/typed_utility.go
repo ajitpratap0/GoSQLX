@@ -128,11 +128,16 @@ func (p *Parser) decodeObjectName() (ast.ObjectName, bool) {
 	if p.atEnd() || p.isStringLiteral() {
 		return ast.ObjectName{}, false
 	}
+	from, noted := p.currentPos, p.hasLostDelimiter
 	name, q, err := p.parseQualifiedNameQuoted()
 	if err != nil || name == "" {
 		return ast.ObjectName{}, false
 	}
-	return ast.ObjectName{Name: name, Quote: q}, true
+	obj := ast.ObjectName{Name: name, Quote: q}
+	if p.hasLostDelimiter != noted {
+		obj.SetNameDots(p.recoverNameDots(from))
+	}
+	return obj, true
 }
 
 // decodeObjectNames reads a comma-separated list of names.
@@ -173,6 +178,7 @@ func (p *Parser) decodeIdentifier() (ast.Identifier, bool) {
 		return ast.Identifier{}, false
 	}
 	id := ast.Identifier{Name: n.Name, Pos: pos, Quotes: n.Quote}
+	id.SetNameDots(n.NameDots())
 	if n.Quote.HasStyle() {
 		id.QuoteStyle = n.Quote.Style()
 		id.Quoted = id.QuoteStyle == '"'

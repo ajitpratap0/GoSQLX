@@ -1,0 +1,1 @@
+- Preserve dots inside quoted parts of DML and DDL targets, such as `INSERT INTO s."a.b"` and `CREATE TABLE s."a.b"`, when formatting, rendering SQL, transpiling and extracting qualified table names.

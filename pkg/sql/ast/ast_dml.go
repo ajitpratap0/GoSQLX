@@ -202,6 +202,7 @@ type InsertDialectFields struct {
 	// TableNameQuote records the delimiters of TableName when they must be
 	// kept (see NameQuote).
 	TableNameQuote NameQuote
+	tableNameDots  NameDots
 	// TableAlias is the PostgreSQL target-table alias: INSERT INTO t AS u.
 	// The AS form is the only valid one; a bare alias without AS is not
 	// accepted by the parser.
@@ -237,6 +238,7 @@ type LogErrorsClause struct {
 	// default error table is meant. IntoQuote records its delimiters.
 	Into      string
 	IntoQuote NameQuote
+	intoDots  NameDots
 	// Tag is the optional simple expression identifying the statement in the
 	// error table.
 	Tag Expression
@@ -339,9 +341,11 @@ type MultiInsertBranch struct {
 // MultiInsertInto is one INTO table [(cols)] [VALUES (...)] clause of a
 // multi-table insert.
 type MultiInsertInto struct {
-	Table   string
-	Columns []Expression
-	Values  []Expression // nil when the clause has no VALUES list
+	Table      string
+	TableQuote NameQuote // Delimited parts of Table to keep
+	tableDots  NameDots
+	Columns    []Expression
+	Values     []Expression // nil when the clause has no VALUES list
 }
 
 // DefaultExpr is the DEFAULT keyword used as a value: INSERT ... VALUES

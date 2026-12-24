@@ -202,13 +202,13 @@ func (p *Parser) identifierNameDots(ident *ast.Identifier, from int) {
 	ident.SetNameDots(d)
 }
 
-// recoverTableDots returns the dots inside the delimited parts of the FROM or
-// JOIN table name made of the tokens from from up to the current one, s."a.b",
+// recoverNameDots returns the dots inside the delimited parts of the
+// qualified name made of the tokens from from up to the current one, s."a.b",
 // and withdraws the note that its delimiters were lost. It returns 0, and the
 // note stays, when they cannot be recorded. Callers call it right after
-// parseTableNameQuoted, and only when that noted a loss not noted before, which
+// parsing a name, and only when that noted a loss not noted before, which
 // almost no name does.
-func (p *Parser) recoverTableDots(from int) ast.NameDots {
+func (p *Parser) recoverNameDots(from int) ast.NameDots {
 	if p.names == namesStable {
 		return 0
 	}

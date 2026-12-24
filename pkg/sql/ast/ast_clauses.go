@@ -845,6 +845,7 @@ type ReferenceDefinition struct {
 	// each Columns entry by index (nil when none keeps delimiters); see
 	// NameQuote.
 	TableQuote   NameQuote
+	tableDots    NameDots
 	ColumnQuotes []NameQuote
 }
 

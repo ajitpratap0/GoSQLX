@@ -27,6 +27,7 @@ import (
 type nameSpelling struct {
 	kind, name string
 	quote      ast.NameQuote
+	dots       ast.NameDots
 }
 
 // functionNameSpellings returns, in tree order, every function name and every
@@ -39,12 +40,13 @@ func functionNameSpellings(t *testing.T, sql string, d keywords.SQLDialect) (nam
 	if err != nil {
 		t.Fatalf("%s: parse %q: %v", d, sql, err)
 	}
+	defer ast.ReleaseAST(tree)
 	ast.Inspect(tree, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.FunctionCall:
-			names = append(names, nameSpelling{"fn", x.Name, x.NameQuote})
+			names = append(names, nameSpelling{"fn", x.Name, x.NameQuote, x.NameDots()})
 		case *ast.CallStatement:
-			names = append(names, nameSpelling{"call", x.Name, x.NameQuote})
+			names = append(names, nameSpelling{"call", x.Name, x.NameQuote, x.NameDots()})
 		}
 		return true
 	})
@@ -71,7 +73,7 @@ func keepsReading(want, got []nameSpelling) bool {
 	const parts = ast.NameQuote(1<<5 - 1)
 	for i := range want {
 		w, g := want[i], got[i]
-		if w.kind != g.kind || w.name != g.name {
+		if w.kind != g.kind || w.name != g.name || w.dots != g.dots {
 			return false
 		}
 		if w.quote&parts&^g.quote != 0 {
@@ -171,28 +173,16 @@ func TestFormat_QuotedFunctionNamesKeepDelimiters(t *testing.T) {
 	}
 }
 
-// Combinations of TestFormat_QuotedFunctionNameMatrix that must fail, listed
-// so that any other error fails the test and so does one of these starting
-// to work.
-var (
-	// dialectsWithoutCall have no CALL statement.
-	dialectsWithoutCall = map[keywords.SQLDialect]bool{
-		keywords.DialectClickHouse: true, keywords.DialectSQLite: true, keywords.DialectSQLServer: true,
-	}
-	// refusedDottedQualified: CALL records no NameDots, so a delimited part
-	// containing a dot next to other parts is refused there with the
-	// formatter's delimiter error rather than rewritten.
-	refusedDottedQualified = "a.b"
-)
+// dialectsWithoutCall have no CALL statement.
+var dialectsWithoutCall = map[keywords.SQLDialect]bool{
+	keywords.DialectClickHouse: true, keywords.DialectSQLite: true, keywords.DialectSQLServer: true,
+}
 
-// expectedFormatFailure returns the reason formatting template tp with name n
+// expectedFormatFailure returns the reason formatting template tp
 // must fail in dialect d, or "" when it must succeed.
-func expectedFormatFailure(d keywords.SQLDialect, tp, n string) string {
-	switch {
-	case strings.HasPrefix(tp, "CALL") && dialectsWithoutCall[d]:
+func expectedFormatFailure(d keywords.SQLDialect, tp string) string {
+	if strings.HasPrefix(tp, "CALL") && dialectsWithoutCall[d] {
 		return "expected statement"
-	case n == refusedDottedQualified && strings.HasPrefix(tp, "CALL {p}"):
-		return "cannot preserve the delimiters"
 	}
 	return ""
 }
@@ -235,7 +225,7 @@ func TestFormat_QuotedFunctionNameMatrix(t *testing.T) {
 				for _, tp := range templates {
 					in := strings.NewReplacer("{a}", wrap(n), "{p}", wrap("Pkg"), "{c}", wrap("c d")).Replace(tp)
 					got, err := FormatWithDialect(in, DefaultFormatOptions(), d)
-					if reason := expectedFormatFailure(d, tp, n); reason != "" {
+					if reason := expectedFormatFailure(d, tp); reason != "" {
 						if err == nil {
 							t.Errorf("%s %q now formats (%q): update expectedFormatFailure", d, in, got)
 						} else if !strings.Contains(err.Error(), reason) {
@@ -274,7 +264,7 @@ func TestFormat_QuotedFunctionNameMatrix(t *testing.T) {
 // dotted delimited part next to other parts is refused where it cannot be
 // recorded, rather than written as a different name.
 func TestFormat_QuotedFunctionNameDottedPartRefusedNotCorrupted(t *testing.T) {
-	in := `CALL "Pkg"."a.b"(1)`
+	in := `CALL "Pkg"."a.b.c.d.e.f.g.h.i.j"(1)`
 	got, err := FormatWithDialect(in, DefaultFormatOptions(), keywords.DialectPostgreSQL)
 	if err == nil {
 		t.Fatalf("format %q = %q, want an error: the name cannot keep its delimiters", in, got)

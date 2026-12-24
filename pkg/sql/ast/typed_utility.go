@@ -148,7 +148,7 @@ func writeOptions(sb *strings.Builder, options []StatementOption, comma bool, r 
 
 // writeObjectName writes a possibly qualified name with its recorded quotes.
 func writeObjectName(sb *strings.Builder, o ObjectName, r DDLStyle) {
-	sb.WriteString(QuoteQualifiedNameWith(o.Name, r.nq(o.Quote)))
+	sb.WriteString(QuoteQualifiedNameDots(o.Name, r.nq(o.Quote), o.NameDots()))
 }
 
 // writeObjectNames writes a comma-separated list of names.

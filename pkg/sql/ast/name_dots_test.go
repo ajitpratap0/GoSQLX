@@ -14,7 +14,10 @@
 
 package ast
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNameDots(t *testing.T) {
 	type part struct {
@@ -109,5 +112,99 @@ func TestTargetNameDots(t *testing.T) {
 	drop.Names[1], drop.NameQuotes[1] = "x.y.z", NameQuoteOf('"')
 	if got := drop.SQL(); got != "DROP TABLE t, x.y.z" {
 		t.Errorf("after replacing the name SQL() = %s", got)
+	}
+}
+
+// TestTargetNameDots_EveryNode writes s."a.b" from every node that records
+// dots beside its own name field.
+func TestTargetNameDots_EveryNode(t *testing.T) {
+	const name = "s.a.b"
+	q := NameQuoteOf('"').AppendPart(false).AppendPart(true)
+	obj := ObjectName{Name: name, Quote: q}
+	obj.SetNameDots(1)
+
+	insert := &InsertStatement{TableName: name}
+	insert.EnsureExtras().TableNameQuote = q
+	insert.SetTableNameDots(1)
+	update := &UpdateStatement{TableName: name, TableNameQuote: q}
+	update.SetTableNameDots(1)
+	replace := &ReplaceStatement{TableName: name, TableNameQuote: q}
+	replace.SetTableNameDots(1)
+	call := &CallStatement{Name: name, NameQuote: q}
+	call.SetNameDots(1)
+	table := &CreateTableStatement{Name: name, NameQuote: q}
+	table.SetNameDots(1)
+	table.Inherits, table.InheritsQuotes = []string{"p", name}, []NameQuote{0, q}
+	table.SetInheritsDots(1, 1)
+	like := &CreateTableStatement{Name: "t"}
+	like.Like, like.SourceQuote = name, q
+	like.SetSourceDots(1)
+	index := &CreateIndexStatement{Name: name, NameQuote: q, Table: name, TableQuote: q}
+	index.SetNameDots(1)
+	index.SetTableDots(1)
+	view := &CreateViewStatement{Name: name, NameQuote: q}
+	view.SetNameDots(1)
+	matview := &CreateMaterializedViewStatement{Name: name, NameQuote: q}
+	matview.SetNameDots(1)
+	matview.To, matview.ToQuote = name, q
+	matview.SetToDots(1)
+	refresh := &RefreshMaterializedViewStatement{Name: name, NameQuote: q}
+	refresh.SetNameDots(1)
+	drop := &DropStatement{ObjectType: "INDEX", Names: []string{"i"}}
+	drop.OnTable, drop.OnTableQuote = name, q
+	drop.SetOnTableDots(1)
+	truncate := &TruncateStatement{Tables: []string{"t", name}, TableQuotes: []NameQuote{0, q}}
+	truncate.SetTableDots(1, 1)
+	alter := &AlterStatement{Type: AlterTypeTable, Name: name, NameQuote: q}
+	alter.SetNameDots(1)
+	compile := &AlterCompileStatement{ObjectType: "PACKAGE", Name: obj}
+
+	for _, tc := range []struct {
+		stmt  interface{ SQL() string }
+		count int
+	}{
+		{insert, 1}, {update, 1}, {replace, 1}, {call, 1}, {table, 2}, {like, 1}, {index, 2},
+		{view, 1}, {matview, 2}, {refresh, 1}, {drop, 1}, {truncate, 1}, {alter, 1}, {compile, 1},
+	} {
+		if got := tc.stmt.SQL(); strings.Count(got, `s."a.b"`) != tc.count {
+			t.Errorf("%T: SQL() = %s, want s.\"a.b\" %d time(s)", tc.stmt, got, tc.count)
+		}
+	}
+
+	// The dots follow the name through a change of delimiter.
+	for _, n := range []interface {
+		Node
+		SQL() string
+	}{replace, call, refresh, table, compile} {
+		SetNameQuoteStyle(n, '`', false)
+		if got := n.SQL(); !strings.Contains(got, "s.`a.b`") || strings.Contains(got, `"`) {
+			t.Errorf("%T restyled: SQL() = %s", n, got)
+		}
+	}
+}
+
+func TestNameDots_Parts(t *testing.T) {
+	q := NameQuoteOf('"').AppendPart(false).AppendPart(true)
+	for _, tc := range []struct {
+		name string
+		q    NameQuote
+		d    NameDots
+		want [3]string
+		n    int
+	}{
+		{"a.b", QuotedName('"').WithWhole(), 0, [3]string{"a.b"}, 1},
+		{"s.a.b", q, 1, [3]string{"s", "a.b"}, 2},
+		{"s.t", 0, 0, [3]string{"s", "t"}, 2},
+		{"a.b.c.d", 0, 0, [3]string{"a", "b", "c"}, 4},
+	} {
+		if got, n := tc.d.Parts(tc.name, tc.q); got != tc.want || n != tc.n {
+			t.Errorf("Parts(%q) = %q, %d; want %q, %d", tc.name, got, n, tc.want, tc.n)
+		}
+	}
+	var none []NameDots
+	setDotsAt(&none, -1, 1)
+	setDotsAt(&none, 3, 0)
+	if none != nil || dotsAt(none, 3) != 0 || dotsAt(none, -1) != 0 {
+		t.Errorf("recording nothing allocated a list: %v", none)
 	}
 }

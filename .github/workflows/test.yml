@@ -5,7 +5,7 @@ on:
     branches: [ main, develop ]
   pull_request:
     branches: [ main, 'release/**' ]
-  # Nightly full matrix, including macOS, which pull requests skip.
+  # Nightly full matrix, including macOS, which pull requests and pushes skip.
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
@@ -51,10 +51,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS arm64 hosted runners are capacity-constrained: PR jobs sat queued and were
-        # abandoned ("not acquired by Runner of type hosted"), blocking merges. PRs skip macOS;
-        # pushes to main (and test.yml's nightly run) still cover it.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        # macOS runs nightly only. GitHub often has no arm64 macOS runner free and cancels
+        # the job after 15 minutes ("not acquired by Runner of type hosted"), which blocked
+        # pull requests and then turned commits on main red with nothing wrong in them.
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     env:
       # Prevent Go from auto-downloading toolchain which conflicts with setup-go cache
       GOTOOLCHAIN: local
@@ -76,8 +76,20 @@ jobs:
       shell: bash
       run: for i in 1 2 3; do go mod download && exit 0; echo "go mod download failed (attempt $i), retrying"; sleep $((i * 15)); done; exit 1
 
-    - name: Run tests
-      run: go test -v -race -coverprofile coverage.txt -covermode atomic ./pkg/...
+    # Never combine -race with coverage: every coverage counter becomes an
+    # atomic the race detector instruments, about 5x the CPU of -race alone.
+    # That took pkg/sql/parser past the 10-minute limit on Windows. So Linux
+    # measures coverage (its race runs are the Race Detector shards below) and
+    # the other systems run the race detector.
+    - name: Run tests with coverage
+      if: matrix.os == 'ubuntu-latest'
+      # TestPerformanceRegression compares absolute timings, which coverage
+      # changes; the Performance Regression job runs it alone.
+      run: go test -v -skip '^TestPerformanceRegression$' -coverprofile coverage.txt ./pkg/...
+
+    - name: Run tests with the race detector
+      if: matrix.os != 'ubuntu-latest'
+      run: go test -v -race ./pkg/...
 
     # Packages whose race runs sample or skip work, run in full without -race
     # (list and rationale in the script; release.yml runs it too).
@@ -86,6 +98,7 @@ jobs:
       run: bash scripts/race-sampled-full.sh
 
     - name: Upload coverage to Codecov
+      if: matrix.os == 'ubuntu-latest'
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
         files: ./coverage.txt

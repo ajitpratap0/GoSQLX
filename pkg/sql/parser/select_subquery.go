@@ -126,7 +126,8 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	} else {
 		only := p.parseTableOnly()
 		// Parse regular table name (supports schema.table qualification)
-		qualifiedName, nameQuote, dots, err := p.parseTableRefName()
+		from, noted := p.currentPos, p.hasLostDelimiter
+		qualifiedName, nameQuote, err := p.parseTableNameQuoted()
 		if err != nil {
 			return tableRef, err
 		}
@@ -137,7 +138,9 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			Lateral:   isLateral,
 			Only:      only,
 		}
-		tableRef.SetNameDots(dots)
+		if p.hasLostDelimiter != noted {
+			tableRef.SetNameDots(p.recoverTableDots(from))
+		}
 		p.parseOracleDBLink(&tableRef)
 
 		// Function-call table reference (Snowflake FLATTEN, TABLE(...),
@@ -331,7 +334,8 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		}
 	} else {
 		only := p.parseTableOnly()
-		joinedName, joinedQuote, dots, err := p.parseTableRefName()
+		from, noted := p.currentPos, p.hasLostDelimiter
+		joinedName, joinedQuote, err := p.parseTableNameQuoted()
 		if isQualifiedNameTooLong(err) {
 			return ref, err
 		}
@@ -344,7 +348,9 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			)
 		}
 		ref = ast.TableReference{Name: joinedName, NameQuote: joinedQuote, Lateral: isLateral, Only: only}
-		ref.SetNameDots(dots)
+		if p.hasLostDelimiter != noted {
+			ref.SetNameDots(p.recoverTableDots(from))
+		}
 		p.parseOracleDBLink(&ref)
 		if err := p.parseApplyFunctionCall(joinType, &ref); err != nil {
 			return ref, err

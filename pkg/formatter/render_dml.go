@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // writeDMLModifiers writes each known statement modifier followed by a space.
@@ -70,6 +71,11 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFiel
 		}
 		if alias != "" {
 			sb.WriteString(" ")
+			if strings.EqualFold(f.opts.Dialect, string(keywords.DialectSQLite)) {
+				// SQLite takes the alias of an UPDATE or DELETE target only after AS.
+				sb.WriteString(f.kw("AS"))
+				sb.WriteString(" ")
+			}
 			sb.WriteString(ast.QuoteTableAliasWith(alias, f.nq(aliasQ)))
 		}
 		first = false

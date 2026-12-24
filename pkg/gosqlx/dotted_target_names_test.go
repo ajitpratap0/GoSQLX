@@ -125,6 +125,40 @@ func TestDottedTargetNames(t *testing.T) {
 	}
 }
 
+// TestDottedNamesKeywordCase formats names that expressions and MERGE hold
+// with every keyword case, which writes some of them on a separate path.
+func TestDottedNamesKeywordCase(t *testing.T) {
+	for _, tc := range []struct {
+		d         keywords.SQLDialect
+		sql, name string
+	}{
+		{keywords.DialectMariaDB, "SELECT NEXT VALUE FOR s.`a.b`", "s.`a.b`"},
+		{keywords.DialectSQLServer, "SELECT NEXT VALUE FOR s.[a.b]", "s.[a.b]"},
+		{keywords.DialectPostgreSQL, `MERGE INTO t USING u ON t.x = u.x WHEN MATCHED THEN UPDATE SET s."a.b" = 1`, `s."a.b"`},
+		{keywords.DialectPostgreSQL, `CREATE TABLE t (LIKE s."a.b")`, `s."a.b"`},
+	} {
+		for _, upper := range []bool{false, true} {
+			opts := DefaultFormatOptions()
+			opts.UppercaseKeywords = upper
+			got, err := FormatWithDialect(tc.sql, opts, tc.d)
+			if err != nil {
+				t.Errorf("%s (upper %v): %v", tc.sql, upper, err)
+				continue
+			}
+			if !strings.Contains(got, tc.name) {
+				t.Errorf("%s (upper %v) = %q, want %s kept", tc.sql, upper, got, tc.name)
+			}
+			if again, err := FormatWithDialect(got, opts, tc.d); err != nil || again != got {
+				t.Errorf("%s (upper %v): second pass %q, %v", tc.sql, upper, again, err)
+			}
+		}
+	}
+	out, err := Transpile("SELECT NEXT VALUE FOR s.`a.b`", keywords.DialectMariaDB, keywords.DialectSQLServer)
+	if err != nil || !strings.Contains(out, "s.[a.b]") {
+		t.Errorf("mariadb -> sqlserver = %q, %v; want s.[a.b]", out, err)
+	}
+}
+
 func TestDottedTargetNamesUnrecordable(t *testing.T) {
 	for _, sql := range []string{
 		`INSERT INTO s."a.b.c.d.e.f.g.h.i.j" (x) VALUES (1)`,

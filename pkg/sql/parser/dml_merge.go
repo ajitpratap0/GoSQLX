@@ -360,18 +360,21 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 // and the other engines with MERGE reject it.
 func (p *Parser) parseMergeSetTarget() (ast.SetClause, error) {
 	if !p.isType(models.TokenTypeLParen) || !p.dialectAllows(dialect.Generic, dialect.PostgreSQL) {
-		name, quote, err := p.parseMergeSetColumn()
-		return ast.SetClause{Column: name, ColumnQuote: quote}, err
+		name, quote, dots, err := p.parseMergeSetColumn()
+		clause := ast.SetClause{Column: name, ColumnQuote: quote}
+		clause.SetColumnDots(dots)
+		return clause, err
 	}
 	p.advance() // Consume (
 	tuple := &ast.SetTuple{}
 	clause := ast.SetClause{Tuple: tuple}
 	for {
-		name, quote, err := p.parseMergeSetColumn()
+		name, quote, dots, err := p.parseMergeSetColumn()
 		if err != nil {
 			return clause, err
 		}
 		tuple.Quotes = nameQuoteList(tuple.Quotes, len(tuple.Columns), quote)
+		tuple.SetColumnDots(len(tuple.Columns), dots)
 		tuple.Columns = append(tuple.Columns, name)
 		if !p.isType(models.TokenTypeComma) {
 			break
@@ -386,10 +389,11 @@ func (p *Parser) parseMergeSetTarget() (ast.SetClause, error) {
 }
 
 // parseMergeSetColumn parses one possibly qualified SET column name.
-func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, error) {
+func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, ast.NameDots, error) {
 	if !p.isIdentifier() && !p.canBeAlias() && !p.isWordToken() {
-		return "", 0, p.expectedError("column name")
+		return "", 0, 0, p.expectedError("column name")
 	}
+	from := p.currentPos
 	// Handle qualified column names (e.g., t.name)
 	columnName := p.currentToken.Token.Value
 	columnQuote := p.currentNameQuote()
@@ -399,13 +403,13 @@ func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, error) {
 	if p.isType(models.TokenTypePeriod) {
 		p.advance() // Consume .
 		if !p.isIdentifier() && !p.canBeAlias() {
-			return "", 0, p.expectedError("column name after .")
+			return "", 0, 0, p.expectedError("column name after .")
 		}
 		columnName = fmt.Sprintf("%s.%s", columnName, p.currentToken.Token.Value)
 		columnQuote = p.appendNamePart(columnQuote)
 		p.advance()
 	}
-	return columnName, columnQuote, nil
+	return columnName, columnQuote, p.joinedNameDots(columnQuote, from), nil
 }
 
 // parseMergeActionWhere parses the Oracle action predicates that follow a

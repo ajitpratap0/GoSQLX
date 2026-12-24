@@ -358,3 +358,27 @@ func (a *AlterPolicyOperation) TableDots() NameDots { return a.tableDots }
 
 // SetTableDots records the dots of Table that are text of a part.
 func (a *AlterPolicyOperation) SetTableDots(d NameDots) { a.tableDots = d }
+
+// LikeTableDots returns the dots of LikeTable that are text of a part.
+func (t *TableConstraint) LikeTableDots() NameDots { return t.likeTableDots }
+
+// SetLikeTableDots records the dots of LikeTable that are text of a part.
+func (t *TableConstraint) SetLikeTableDots(d NameDots) { t.likeTableDots = d }
+
+// ColumnDots returns the dots of Column that are text of a part.
+func (s *SetClause) ColumnDots() NameDots { return s.columnDots }
+
+// SetColumnDots records the dots of Column that are text of a part.
+func (s *SetClause) SetColumnDots(d NameDots) { s.columnDots = d }
+
+// ColumnDots returns the dots of Columns[i] that are text of a part.
+func (s *SetTuple) ColumnDots(i int) NameDots { return dotsAt(s.dots, i) }
+
+// SetColumnDots records the dots of Columns[i] that are text of a part.
+func (s *SetTuple) SetColumnDots(i int, d NameDots) { setDotsAt(&s.dots, i, d) }
+
+// SequenceDots returns the dots of Sequence that are text of a part.
+func (n *NextValueForExpression) SequenceDots() NameDots { return n.sequenceDots }
+
+// SetSequenceDots records the dots of Sequence that are text of a part.
+func (n *NextValueForExpression) SetSequenceDots(d NameDots) { n.sequenceDots = d }

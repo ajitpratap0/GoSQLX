@@ -80,6 +80,8 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 			for i := range v.ColumnQuotes {
 				v.ColumnQuotes[i] = restyle(v.ColumnQuotes[i])
 			}
+		case *NextValueForExpression:
+			v.SequenceQuote = restyle(v.SequenceQuote)
 		case *CallStatement:
 			v.NameQuote = restyle(v.NameQuote)
 		case *ObjectName:

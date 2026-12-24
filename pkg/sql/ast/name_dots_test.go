@@ -208,3 +208,48 @@ func TestNameDots_Parts(t *testing.T) {
 		t.Errorf("recording nothing allocated a list: %v", none)
 	}
 }
+
+// TestSetNameQuoteStyle_TypedStatements restyles every name of the typed
+// statements that hold ObjectNames or their own quote marks.
+func TestSetNameQuoteStyle_TypedStatements(t *testing.T) {
+	q := QuotedName('"')
+	name := func(s string) ObjectName { return ObjectName{Name: s, Quote: q} }
+	names := func(s string) []ObjectName { return []ObjectName{name(s)} }
+
+	trigger := &CreateTriggerStatement{
+		Name: name("n 1"), Table: name("n 2"), FromTable: name("n 3"),
+		Referencing:   []TriggerReferencing{{TransitionRelationName: name("n 4")}},
+		OrderTriggers: names("n 5"),
+		Exec:          &TriggerExecBody{FuncDesc: FunctionDesc{Name: name("n 6")}},
+	}
+	copyInto := &CopyIntoStatement{Into: name("n 1"), From: name("n 2"), Columns: names("n 3")}
+	log := &MaterializedViewLogStatement{Table: name("n 1"), StagingLog: name("n 2"), WithColumns: names("n 3")}
+	task := &CreateTaskStatement{Name: name("n 1"), After: names("n 2")}
+	compile := &AlterCompileStatement{Name: name("n 1")}
+	multi := &MultiTableInsert{Branches: []MultiInsertBranch{{Into: []MultiInsertInto{{Table: "n 1", TableQuote: q}}}}}
+	insert := &InsertStatement{TableName: "t"}
+	insert.EnsureExtras().MultiTable = multi
+	insert.Extras.LogErrors = &LogErrorsClause{Into: "n 2", IntoQuote: q}
+	policy := &AlterPolicyOperation{Table: "n 1", TableQuote: q}
+	table := &CreateTableStatement{Name: "t"}
+	table.Constraints = []TableConstraint{{Tail: &ConstraintTail{UsingIndex: &ConstraintUsingIndex{Name: "n 1", NameQuote: q}}}}
+
+	for _, n := range []Node{trigger, copyInto, log, task, compile, insert, table} {
+		SetNameQuoteStyle(n, '`', false)
+	}
+	SetNameQuoteStyle(&AlterStatement{Type: AlterTypePolicy, Operation: policy}, '`', false)
+
+	for i, got := range []NameQuote{
+		trigger.Name.Quote, trigger.Table.Quote, trigger.FromTable.Quote,
+		trigger.Referencing[0].TransitionRelationName.Quote, trigger.OrderTriggers[0].Quote, trigger.Exec.FuncDesc.Name.Quote,
+		copyInto.Into.Quote, copyInto.From.Quote, copyInto.Columns[0].Quote,
+		log.Table.Quote, log.StagingLog.Quote, log.WithColumns[0].Quote,
+		task.Name.Quote, task.After[0].Quote, compile.Name.Quote,
+		multi.Branches[0].Into[0].TableQuote, insert.Extras.LogErrors.IntoQuote, policy.TableQuote,
+		table.Constraints[0].Tail.UsingIndex.NameQuote,
+	} {
+		if got.Style() != '`' || !got.Part(0) {
+			t.Errorf("name %d: style %q, delimited %v; want a backtick and still delimited", i, got.Style(), got.Part(0))
+		}
+	}
+}

@@ -839,6 +839,7 @@ type SetClause struct {
 	// ColumnQuote records the delimiters of Column's parts when they must
 	// be kept (see NameQuote).
 	ColumnQuote NameQuote
+	columnDots  NameDots
 	// Tuple is the column list of a tuple target, (a, b) = (x, y), whose
 	// Column is empty; nil for a single-column target. It sits behind a
 	// pointer so the common single-column SetClause keeps its 48-byte size.
@@ -851,6 +852,7 @@ type SetClause struct {
 type SetTuple struct {
 	Columns []string
 	Quotes  []NameQuote
+	dots    []NameDots
 }
 
 func (s *SetClause) expressionNode()     {}
@@ -867,7 +869,7 @@ func (s *SetClause) TargetSQL(nq func(NameQuote) NameQuote) string {
 		return nq(q)
 	}
 	if s.Tuple == nil || len(s.Tuple.Columns) == 0 {
-		return QuoteQualifiedNameWith(s.Column, conv(s.ColumnQuote))
+		return QuoteQualifiedNameDots(s.Column, conv(s.ColumnQuote), s.columnDots)
 	}
 	var sb strings.Builder
 	sb.WriteByte('(')
@@ -875,7 +877,7 @@ func (s *SetClause) TargetSQL(nq func(NameQuote) NameQuote) string {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		sb.WriteString(QuoteQualifiedNameWith(c, conv(nameQuoteAt(s.Tuple.Quotes, i))))
+		sb.WriteString(QuoteQualifiedNameDots(c, conv(nameQuoteAt(s.Tuple.Quotes, i)), dotsAt(s.Tuple.dots, i)))
 	}
 	sb.WriteByte(')')
 	return sb.String()

@@ -7,5 +7,5 @@
   - `ast.CallStatement`
   - `ast.CreateTableExtras`, `ast.ViewExtras`, `ast.DropExtras`
   - `ast.ConstraintUsingIndex`
-  - `ast.ReferenceDefinition`
+  - `ast.ReferenceDefinition`, `ast.TableConstraint`, `ast.SetClause`, `ast.SetTuple`, `ast.NextValueForExpression`
   - `ast.AlterStatement`, `ast.AlterTableOperation`, `ast.AlterPolicyOperation`

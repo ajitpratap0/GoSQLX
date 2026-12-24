@@ -81,6 +81,12 @@ api-reference-*.png
 
 # Accidentally built example binary (go build in examples/cmd)
 /examples/cmd/cmd
+# Tutorial binaries: `go build` names them after the directory, and the
+# tutorials' READMEs use -o sql-validator / -o sql-formatter
+/examples/tutorials/01-sql-validator/01-sql-validator
+/examples/tutorials/01-sql-validator/sql-validator
+/examples/tutorials/02-sql-formatter/02-sql-formatter
+/examples/tutorials/02-sql-formatter/sql-formatter
 
 # Built by `make -C wasm build`; not used by the website (see website/scripts/build-wasm.sh)
 /wasm/playground/gosqlx.wasm

@@ -335,6 +335,8 @@ func (p *Parser) parseNextValueFor() (ast.Expression, error) {
 	if !p.isIdentifier() && !p.isNonReservedKeyword() {
 		return nil, p.expectedError("sequence name after NEXT VALUE FOR")
 	}
+	from := p.currentPos
+	quotes := p.appendNamePart(0)
 	var sb strings.Builder
 	sb.WriteString(p.currentToken.Token.Value)
 	p.advance()
@@ -345,9 +347,16 @@ func (p *Parser) parseNextValueFor() (ast.Expression, error) {
 		}
 		sb.WriteByte('.')
 		sb.WriteString(p.currentToken.Token.Value)
+		quotes = p.appendNamePart(quotes)
 		p.advance()
 	}
-	return &ast.NextValueForExpression{Sequence: sb.String(), Previous: previous, Pos: pos}, nil
+	seq := &ast.NextValueForExpression{Sequence: sb.String(), Previous: previous, Pos: pos}
+	if dots := p.joinedNameDots(quotes, from); dots != 0 {
+		// Other names need no marks: SQL() delimits a part by its content.
+		seq.SequenceQuote = quotes
+		seq.SetSequenceDots(dots)
+	}
+	return seq, nil
 }
 
 // isSystemVariable reports whether the current token starts a MySQL/MariaDB

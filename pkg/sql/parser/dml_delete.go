@@ -39,7 +39,7 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 	// The dialect-specific fields are collected in x and copied to
 	// stmt.Extras only when one of them is set.
 	var x ast.DMLTargetFields
-	q := dmlTargetQuotes{&stmt.TableNameQuote, &stmt.AliasQuote}
+	q := dmlTargetQuotes{name: &stmt.TableNameQuote, alias: &stmt.AliasQuote}
 	x.Modifiers = p.parseDMLModifiers(dmlDelete)
 	top, err := p.parseTopClause()
 	if err != nil {
@@ -102,6 +102,10 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 			// Oracle, SQL Server and BigQuery do).
 			return nil, p.expectedError("FROM")
 		}
+	}
+
+	if q.dots != 0 {
+		stmt.SetTableNameDots(q.dots)
 	}
 
 	// SQL Server: DELETE FROM t OUTPUT ... [FROM t JOIN ...]
@@ -187,11 +191,15 @@ func (p *Parser) parseDeleteHistory(stmt *ast.DeleteStatement, x *ast.DMLTargetF
 	x.Modifiers = append(x.Modifiers, "HISTORY")
 	p.advance() // Consume HISTORY
 	p.advance() // Consume FROM
+	from, noted := p.currentPos, p.hasLostDelimiter
 	name, quote, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, err
 	}
 	stmt.TableName, stmt.TableNameQuote = name, quote
+	if p.hasLostDelimiter != noted {
+		stmt.SetTableNameDots(p.recoverNameDots(from))
+	}
 	var history ast.DeleteHistoryOptions
 	if p.isType(models.TokenTypePartition) {
 		p.advance() // Consume PARTITION

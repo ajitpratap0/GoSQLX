@@ -206,12 +206,16 @@ func (p *Parser) parseAlterPolicyStatement(stmt *ast.AlterStatement) (*ast.Alter
 	if !p.matchType(models.TokenTypeOn) {
 		return nil, p.expectedError("ON")
 	}
+	from, noted := p.currentPos, p.hasLostDelimiter
 	table, tableQuote, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}
 
 	op := &ast.AlterPolicyOperation{Table: table, TableQuote: tableQuote}
+	if p.hasLostDelimiter != noted {
+		op.SetTableDots(p.recoverNameDots(from))
+	}
 
 	if p.matchType(models.TokenTypeRename) {
 		if !p.matchType(models.TokenTypeTo) {

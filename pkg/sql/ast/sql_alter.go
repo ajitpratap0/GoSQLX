@@ -97,7 +97,7 @@ func (w alterWriter) writeTable(a *AlterStatement) {
 		w.kwStr("ONLY")
 	}
 	w.str(" ")
-	w.str(QuoteQualifiedNameWith(a.Name, w.st.nq(a.NameQuote)))
+	w.str(QuoteQualifiedNameDots(a.Name, w.st.nq(a.NameQuote), a.NameDots()))
 	if cluster := alterClusterText(a.OnCluster); cluster != "" {
 		w.str(" ")
 		w.kwStr("ON CLUSTER")
@@ -261,7 +261,7 @@ func (w alterWriter) writeColumnSub(op *AlterTableOperation) {
 			w.str(" ")
 			w.kwStr("COLLATE")
 			w.str(" ")
-			w.str(QuoteQualifiedNameWith(op.Collate, w.st.nq(op.CollateQuote)))
+			w.str(QuoteQualifiedNameDots(op.Collate, w.st.nq(op.CollateQuote), op.CollateDots()))
 		}
 		if op.Using != nil {
 			w.str(" ")
@@ -391,7 +391,7 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 	case RenameTable:
 		w.kwStr("RENAME TO")
 		w.str(" ")
-		w.str(QuoteQualifiedNameWith(op.NewTableName.Name, w.st.nq(op.NewTableName.Quote)))
+		w.str(QuoteQualifiedNameDots(op.NewTableName.Name, w.st.nq(op.NewTableName.Quote), op.NewTableName.NameDots()))
 	case RenameColumn:
 		oldName := op.ColumnName
 		if oldName == nil {
@@ -530,7 +530,7 @@ func (w alterWriter) writeOther(a *AlterStatement) bool {
 		w.str(" ")
 		w.kwStr("ON")
 		w.str(" ")
-		w.str(QuoteQualifiedNameWith(op.Table, w.st.nq(op.TableQuote)))
+		w.str(QuoteQualifiedNameDots(op.Table, w.st.nq(op.TableQuote), op.TableDots()))
 		w.str(w.st.sep())
 		w.writePolicyOperation(op)
 	case *AlterConnectorOperation:

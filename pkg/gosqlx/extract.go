@@ -505,8 +505,13 @@ func (c *metadataCollector) collect(astNode *ast.AST) {
 }
 
 // addTable records a table the statement defines or modifies, or one a
-// relation resolves to. Use addRelation for names that may be CTE references.
+// relation resolves to. Use addRelationMarked for names that may be CTE references.
 func (c *metadataCollector) addTable(name string) {
+	c.addTableMarked(name, 0, 0)
+}
+
+// addTableMarked records a table while retaining dots inside delimited parts.
+func (c *metadataCollector) addTableMarked(name string, q ast.NameQuote, d ast.NameDots) {
 	if name == "" {
 		return
 	}
@@ -514,7 +519,30 @@ func (c *metadataCollector) addTable(name string) {
 		c.tables.add(name)
 	}
 	if c.want&extractTablesQualified != 0 {
-		c.tablesQualified.add(parseQualifiedTableName(name))
+		if d == 0 && !q.WholeFor(name) {
+			c.tablesQualified.add(parseQualifiedTableName(name))
+			return
+		}
+		parts, n := d.Parts(name, q)
+		var qualified QualifiedName
+		switch n {
+		case 1:
+			qualified.Name = parts[0]
+		case 2:
+			qualified.Schema, qualified.Name = parts[0], parts[1]
+		case 3:
+			qualified.Schema, qualified.Table, qualified.Name = parts[0], parts[1], parts[2]
+		default:
+			qualified.Name = name
+		}
+		c.tablesQualified.add(qualified)
+	}
+}
+
+// addRelationMarked records a relation with the delimiters of its name.
+func (c *metadataCollector) addRelationMarked(name string, q ast.NameQuote, d ast.NameDots) {
+	if !c.isCTE(name) {
+		c.addTableMarked(name, q, d)
 	}
 }
 
@@ -522,14 +550,6 @@ func (c *metadataCollector) addTable(name string) {
 // a visible common table expression. A schema-qualified name never does.
 func (c *metadataCollector) isCTE(name string) bool {
 	return c.sc != nil && len(c.sc.cte) != 0 && strings.IndexByte(name, '.') < 0 && c.sc.cte.has(name)
-}
-
-// addRelation records the relation a FROM, JOIN, USING or MERGE source names:
-// a table or view, but not a CTE reference.
-func (c *metadataCollector) addRelation(name string) {
-	if !c.isCTE(name) {
-		c.addTable(name)
-	}
 }
 
 // addTableRef adds the table a reference names; a parenthesized join group
@@ -549,7 +569,7 @@ func (c *metadataCollector) addTableRef(t *ast.TableReference) {
 	if t.TableFunc != nil || t.Stage {
 		return // a table function or a Snowflake stage location is not a table
 	}
-	c.addRelation(t.Name)
+	c.addRelationMarked(t.Name, t.NameQuote, t.NameDots())
 }
 
 // addDMLTargetTables adds the extra UPDATE / DELETE targets and the joined
@@ -559,7 +579,7 @@ func (c *metadataCollector) addDMLTargetTables(d *ast.DMLTargetFields) {
 		return
 	}
 	for i := range d.Tables {
-		c.addTable(d.Tables[i].Name)
+		c.addTableMarked(d.Tables[i].Name, d.Tables[i].NameQuote, d.Tables[i].NameDots())
 	}
 	for i := range d.Joins {
 		c.addTableRef(&d.Joins[i].Right)
@@ -1134,7 +1154,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 			return
 		}
 	case *ast.ReferenceDefinition:
-		c.addTable(n.Table)
+		c.addTableMarked(n.Table, n.TableQuote, n.TableDots())
 	case *ast.SetOperation:
 		if w := leftmostWith(n); w != nil {
 			scope, scoped = c.mark(), true
@@ -1204,11 +1224,16 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 			scope, scoped = c.mark(), true
 			c.enterWith(n.With)
 		}
-		c.addTable(n.TableName)
+		var quote ast.NameQuote
+		if n.Extras != nil {
+			quote = n.Extras.TableNameQuote
+		}
+		c.addTableMarked(n.TableName, quote, n.TableNameDots())
 		if x := n.Extras; x != nil && x.MultiTable != nil {
 			for i := range x.MultiTable.Branches {
 				for j := range x.MultiTable.Branches[i].Into {
-					c.addTable(x.MultiTable.Branches[i].Into[j].Table)
+					in := &x.MultiTable.Branches[i].Into[j]
+					c.addTableMarked(in.Table, in.TableQuote, in.TableDots())
 				}
 			}
 		}
@@ -1225,9 +1250,9 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 			scope, scoped = c.mark(), true
 			c.enterWith(n.With)
 		}
-		c.addTable(n.TableName)
+		c.addTableMarked(n.TableName, n.TableNameQuote, n.TableNameDots())
 		for _, from := range n.From {
-			c.addRelation(from.Name)
+			c.addRelationMarked(from.Name, from.NameQuote, from.NameDots())
 		}
 		c.addDMLTargetTables(n.Extras)
 		c.collectFromExpression(n.Where, c.want, nil)
@@ -1239,13 +1264,13 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 		// In DELETE t1 FROM t1 JOIN t2 the targets name FROM entries
 		// (often by alias), so the tables are the FROM list.
 		if len(n.From) == 0 {
-			c.addTable(n.TableName)
+			c.addTableMarked(n.TableName, n.TableNameQuote, n.TableNameDots())
 		}
 		for _, using := range n.Using {
-			c.addRelation(using.Name)
+			c.addRelationMarked(using.Name, using.NameQuote, using.NameDots())
 		}
 		for _, from := range n.From {
-			c.addRelation(from.Name)
+			c.addRelationMarked(from.Name, from.NameQuote, from.NameDots())
 		}
 		if len(n.From) == 0 {
 			c.addDMLTargetTables(n.Extras)
@@ -1263,57 +1288,57 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 		c.addTableRef(&n.TargetTable)
 		c.addTableRef(&n.SourceTable)
 	case *ast.ReplaceStatement:
-		c.addTable(n.TableName)
+		c.addTableMarked(n.TableName, n.TableNameQuote, n.TableNameDots())
 	case *ast.CreateTableStatement:
-		c.addTable(n.Name)
-		for _, parent := range n.Inherits {
-			c.addTable(parent)
+		c.addTableMarked(n.Name, n.NameQuote, n.NameDots())
+		for i, parent := range n.Inherits {
+			c.addTableMarked(parent, extractNameQuoteAt(n.InheritsQuotes, i), n.InheritsDots(i))
 		}
-		c.addTable(n.Like)
-		c.addTable(n.PartitionOf)
-		c.addTable(n.AsTable)
+		c.addTableMarked(n.Like, n.SourceQuote, n.SourceDots())
+		c.addTableMarked(n.PartitionOf, n.SourceQuote, n.SourceDots())
+		c.addTableMarked(n.AsTable, n.SourceQuote, n.SourceDots())
 		if n.Clone != nil {
-			c.addTable(n.Clone.Source)
+			c.addTableMarked(n.Clone.Source, n.SourceQuote, n.SourceDots())
 		}
 	case *ast.AlterStatement:
 		if n.Type == ast.AlterTypeTable {
-			c.addTable(n.Name)
+			c.addTableMarked(n.Name, n.NameQuote, n.NameDots())
 		}
 	case *ast.AlterTableStatement:
 		c.addTable(n.Table)
 	case *ast.CreateIndexStatement:
-		c.addTable(n.Table)
+		c.addTableMarked(n.Table, n.TableQuote, n.TableDots())
 	case *ast.CreateViewStatement:
-		c.addTable(n.Name)
+		c.addTableMarked(n.Name, n.NameQuote, n.NameDots())
 	case *ast.CreateMaterializedViewStatement:
-		c.addTable(n.Name)
+		c.addTableMarked(n.Name, n.NameQuote, n.NameDots())
 	case *ast.RefreshMaterializedViewStatement:
-		c.addTable(n.Name)
+		c.addTableMarked(n.Name, n.NameQuote, n.NameDots())
 	case *ast.DropStatement:
 		switch n.ObjectType {
 		case "TABLE", "VIEW", "MATERIALIZED VIEW":
-			for _, name := range n.Names {
-				c.addTable(name)
+			for i, name := range n.Names {
+				c.addTableMarked(name, extractNameQuoteAt(n.NameQuotes, i), n.NameDots(i))
 			}
 		case "INDEX":
-			c.addTable(n.OnTable)
+			c.addTableMarked(n.OnTable, n.OnTableQuote, n.OnTableDots())
 		}
 	case *ast.TruncateStatement:
-		for _, name := range n.Tables {
-			c.addTable(name)
+		for i, name := range n.Tables {
+			c.addTableMarked(name, extractNameQuoteAt(n.TableQuotes, i), n.TableDots(i))
 		}
 	case *ast.CopyIntoStatement:
 		// A stage location (@stage, 's3://...') is not a table.
 		if n.IntoLocation == "" {
-			c.addTable(n.Into.Name)
+			c.addTableMarked(n.Into.Name, n.Into.Quote, n.Into.NameDots())
 		}
 		if n.FromQuery == nil && n.FromLocation == "" {
-			c.addTable(n.From.Name)
+			c.addTableMarked(n.From.Name, n.From.Quote, n.From.NameDots())
 		}
 	case *ast.CreateTriggerStatement:
-		c.addTable(n.Table.Name)
+		c.addTableMarked(n.Table.Name, n.Table.Quote, n.Table.NameDots())
 	case *ast.MaterializedViewLogStatement:
-		c.addTable(n.Table.Name)
+		c.addTableMarked(n.Table.Name, n.Table.Quote, n.Table.NameDots())
 	case *ast.UpdateExpression:
 		c.collectFromExpression(n.Column, c.want&^extractFunctions, nil)
 		c.collectFromExpression(n.Value, c.want, nil)
@@ -1673,4 +1698,12 @@ type Metadata struct {
 func (m *Metadata) String() string {
 	return fmt.Sprintf("Tables: %v, Columns: %v, Functions: %v",
 		m.Tables, m.Columns, m.Functions)
+}
+
+// extractNameQuoteAt returns the marks of an entry whose list may be sparse.
+func extractNameQuoteAt(qs []ast.NameQuote, i int) ast.NameQuote {
+	if i < len(qs) {
+		return qs[i]
+	}
+	return 0
 }

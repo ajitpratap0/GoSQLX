@@ -241,12 +241,16 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 	}
 
 	// Parse table name (supports schema.table qualification and double-quoted identifiers)
+	from, noted := p.currentPos, p.hasLostDelimiter
 	createTableName, createTableQuote, err := p.parseQualifiedNameRules(true, true)
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}
 	stmt.Name = createTableName
 	stmt.NameQuote = createTableQuote
+	if p.hasLostDelimiter != noted {
+		stmt.SetNameDots(p.recoverNameDots(from))
+	}
 
 	if stmt.OnCluster, err = p.parseOnCluster(); err != nil {
 		return nil, err
@@ -756,11 +760,15 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 
 	// Parse object names (can be comma-separated, supports schema.name qualification)
 	for {
+		from, noted := p.currentPos, p.hasLostDelimiter
 		dropName, dropQuote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "object name")
 		}
 		stmt.NameQuotes = nameQuoteList(stmt.NameQuotes, len(stmt.Names), dropQuote)
+		if p.hasLostDelimiter != noted {
+			stmt.SetNameDots(len(stmt.Names), p.recoverNameDots(from))
+		}
 		stmt.Names = append(stmt.Names, dropName)
 
 		if p.isType(models.TokenTypeComma) {
@@ -777,12 +785,16 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	// MySQL / SQL Server / MariaDB: DROP INDEX name ON table
 	if stmt.ObjectType == "INDEX" && p.isType(models.TokenTypeOn) && len(stmt.Names) == 1 {
 		p.advance() // ON
+		from, noted := p.currentPos, p.hasLostDelimiter
 		table, tableQuote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "table name after ON")
 		}
 		stmt.OnTable = table
 		stmt.OnTableQuote = tableQuote
+		if p.hasLostDelimiter != noted {
+			stmt.SetOnTableDots(p.recoverNameDots(from))
+		}
 	}
 
 	// Parse optional CASCADE [CONSTRAINTS] / RESTRICT
@@ -848,11 +860,15 @@ func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
 			}
 			stmt.Only = append(stmt.Only, true)
 		}
+		from, noted := p.currentPos, p.hasLostDelimiter
 		truncTableName, truncQuote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "table name")
 		}
 		stmt.TableQuotes = nameQuoteList(stmt.TableQuotes, len(stmt.Tables), truncQuote)
+		if p.hasLostDelimiter != noted {
+			stmt.SetTableDots(len(stmt.Tables), p.recoverNameDots(from))
+		}
 		stmt.Tables = append(stmt.Tables, truncTableName)
 
 		if p.isType(models.TokenTypeComma) {

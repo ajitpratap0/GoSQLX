@@ -43,12 +43,16 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 			stmt.Only = true
 		}
 	}
+	from, noted := p.currentPos, p.hasLostDelimiter
 	name, nameQuote, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}
 	stmt.Name = name
 	stmt.NameQuote = nameQuote
+	if p.hasLostDelimiter != noted {
+		stmt.SetNameDots(p.recoverNameDots(from))
+	}
 	if p.alterDialect(dialectClickHouse) && p.isType(models.TokenTypeOn) && p.utilityWord(p.currentPos+1) == "CLUSTER" {
 		p.advance() // ON
 		p.advance() // CLUSTER
@@ -708,12 +712,16 @@ func (p *Parser) parseAlterRename(op *ast.AlterTableOperation) (*ast.AlterTableO
 
 // parseAlterRenameTable parses the new name of RENAME [TO] name.
 func (p *Parser) parseAlterRenameTable(op *ast.AlterTableOperation) (*ast.AlterTableOperation, error) {
+	from, noted := p.currentPos, p.hasLostDelimiter
 	name, nameQuote, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}
 	op.Type = ast.RenameTable
 	op.NewTableName = ast.ObjectName{Name: name, Quote: nameQuote}
+	if p.hasLostDelimiter != noted {
+		op.NewTableName.SetNameDots(p.recoverNameDots(from))
+	}
 	return op, nil
 }
 
@@ -833,11 +841,15 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 		// PostgreSQL: ALTER COLUMN c TYPE t COLLATE name.
 		if p.isType(models.TokenTypeCollate) && p.alterDialect(dialectPostgres) {
 			p.advance()
+			from, noted := p.currentPos, p.hasLostDelimiter
 			collate, quote, err := p.parseQualifiedNameQuoted()
 			if err != nil {
 				return false, p.qualifiedNameError(err, "collation name")
 			}
 			op.Collate, op.CollateQuote = collate, quote
+			if p.hasLostDelimiter != noted {
+				op.SetCollateDots(p.recoverNameDots(from))
+			}
 		}
 		if p.isType(models.TokenTypeUsing) {
 			p.advance()

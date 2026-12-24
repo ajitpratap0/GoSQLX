@@ -295,7 +295,7 @@ func (a *AST) resetTail() {
 // NoteLostNameDelimiter records that the tree holds a name whose delimiters
 // must be kept but cannot be recorded in a NameQuote or a NameDots (a sixth part,
 // a delimited part with too many dots, or one with a dot in a name that has no
-// NameDots, such as the target of an INSERT). Only the first position is kept. Formatters refuse such
+// NameDots). Only the first position is kept. Formatters refuse such
 // input (see LostNameDelimiter) instead of writing the name without them.
 func (a *AST) NoteLostNameDelimiter(loc models.Location) {
 	if a.tail != nil && a.tail.lostLine != 0 {

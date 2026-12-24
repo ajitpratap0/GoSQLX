@@ -1,2 +1,11 @@
 - `ast.Identifier`, `ast.FunctionCall`, `ast.TableModifiers`, `ast.FunctionExtras` and `ast.ForClause` have new fields. Composite literals of these types without field names (`ast.Identifier{"a", ...}`) no longer compile; keyed literals and all other uses are unaffected.
   - Migration: name the fields in such literals: `ast.Identifier{Name: "a"}`.
+- The following AST types also gain fields for dotted object names. Use keyed literals when constructing them.
+  - `ast.UpdateStatement`, `ast.DeleteStatement`, `ast.ReplaceStatement`, `ast.CreateTableStatement`, `ast.CreateIndexStatement`, `ast.CreateViewStatement`, `ast.CreateMaterializedViewStatement`, `ast.RefreshMaterializedViewStatement`, `ast.DropStatement`, `ast.TruncateStatement`
+  - `ast.InsertDialectFields`, `ast.MultiInsertInto`, `ast.LogErrorsClause`
+  - `ast.ObjectName`
+  - `ast.CallStatement`
+  - `ast.CreateTableExtras`, `ast.ViewExtras`, `ast.DropExtras`
+  - `ast.ConstraintUsingIndex`
+  - `ast.ReferenceDefinition`, `ast.TableConstraint`, `ast.SetClause`, `ast.SetTuple`, `ast.NextValueForExpression`
+  - `ast.AlterStatement`, `ast.AlterTableOperation`, `ast.AlterPolicyOperation`

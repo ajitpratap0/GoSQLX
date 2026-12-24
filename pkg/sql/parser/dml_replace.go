@@ -38,9 +38,14 @@ func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
 		return nil, p.expectedError("INTO")
 	}
 
+	from, noted := p.currentPos, p.hasLostDelimiter
 	tableName, tableQuote, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
+	}
+	var dots ast.NameDots
+	if p.hasLostDelimiter != noted {
+		dots = p.recoverNameDots(from)
 	}
 
 	var columns []ast.Expression
@@ -93,6 +98,7 @@ func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
 	p.notePooledDraw()
 
 	replStmt.TableName, replStmt.TableNameQuote = tableName, tableQuote
+	replStmt.SetTableNameDots(dots)
 	replStmt.Columns = append(replStmt.Columns, columns...)
 	replStmt.Values = append(replStmt.Values, values...)
 	replStmt.Query = query

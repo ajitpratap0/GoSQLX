@@ -429,7 +429,7 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		writeConstraintTail(buf, tc.Tail)
 	case "LIKE":
 		buf.WriteString("LIKE ")
-		writeQualifiedNameQ(buf, tc.LikeTable, tc.LikeTableQuote)
+		writeQualifiedNameDots(buf, tc.LikeTable, tc.LikeTableQuote, tc.likeTableDots)
 		for _, o := range tc.LikeOptions {
 			if kw := keywordOneOf(o, likeOptionKeywords); kw != "" {
 				buf.WriteString(" ")

@@ -1658,11 +1658,15 @@ func (p *Parser) parseCallStatementStructured() (*ast.CallStatement, error) {
 	stmt := &ast.CallStatement{Pos: p.currentLocation()}
 	p.advance() // CALL
 	// Not parseQualifiedNameQuoted: CALL takes no BigQuery dashed path.
+	from, noted := p.currentPos, p.hasLostDelimiter
 	name, quote, err := p.parseQualifiedNameOpts(false, false, false)
 	if err != nil {
 		return nil, err
 	}
 	stmt.Name, stmt.NameQuote = name, quote
+	if p.hasLostDelimiter != noted {
+		stmt.SetNameDots(p.recoverNameDots(from))
+	}
 	if !p.isType(models.TokenTypeLParen) {
 		stmt.NoParens = true
 	} else {

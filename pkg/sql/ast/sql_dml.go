@@ -61,13 +61,13 @@ func writeDMLTop(buf *bytes.Buffer, top *TopClause) {
 }
 
 // writeDMLTargets writes the target list: name [alias] followed by Tables.
-func (d *DMLTargetFields) writeDMLTargets(buf *bytes.Buffer, name string, nameQ NameQuote, alias string, aliasQ NameQuote) {
+func (d *DMLTargetFields) writeDMLTargets(buf *bytes.Buffer, name string, nameQ NameQuote, dots NameDots, alias string, aliasQ NameQuote) {
 	if d.Only {
 		buf.WriteString("ONLY ")
 	}
 	first := true
 	if name != "" {
-		writeQualifiedNameQ(buf, name, nameQ)
+		writeQualifiedNameDots(buf, name, nameQ, dots)
 		if d.PortionOf != nil {
 			buf.WriteString(" FOR PORTION OF ")
 			writeTableAliasQ(buf, d.PortionOf.Period, d.PortionOf.PeriodQuote)
@@ -159,7 +159,7 @@ func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
 		i.extrasRO().TableFunction.writeSQL(buf)
 		return
 	}
-	writeQualifiedNameQ(buf, i.TableName, i.extrasRO().TableNameQuote)
+	writeQualifiedNameDots(buf, i.TableName, i.extrasRO().TableNameQuote, i.TableNameDots())
 	if x := i.extrasRO(); x.TableAlias != "" {
 		if x.TableAliasBare {
 			buf.WriteByte(' ')
@@ -238,7 +238,7 @@ func (i *InsertStatement) writeMultiTableInsert(buf *bytes.Buffer) {
 		for j := range b.Into {
 			in := &b.Into[j]
 			buf.WriteString(" INTO ")
-			writeQualifiedName(buf, in.Table)
+			writeQualifiedNameDots(buf, in.Table, in.TableQuote, in.tableDots)
 			if len(in.Columns) > 0 {
 				buf.WriteString(" (")
 				writeColumnRefList(buf, in.Columns)
@@ -298,7 +298,7 @@ func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer) {
 	} else {
 		buf.WriteString("REPLACE INTO ")
 	}
-	writeQualifiedNameQ(buf, r.TableName, r.TableNameQuote)
+	writeQualifiedNameDots(buf, r.TableName, r.TableNameQuote, r.TableNameDots())
 	if r.SetSyntax && r.Query == nil && len(r.Values) == 1 && len(r.Values[0]) == len(r.Columns) && len(r.Columns) > 0 {
 		buf.WriteString(" SET ")
 		for idx, col := range r.Columns {
@@ -343,7 +343,7 @@ func writeLogErrors(buf *bytes.Buffer, l *LogErrorsClause) {
 	buf.WriteString(" LOG ERRORS")
 	if l.Into != "" {
 		buf.WriteString(" INTO ")
-		writeQualifiedNameQ(buf, l.Into, l.IntoQuote)
+		writeQualifiedNameDots(buf, l.Into, l.IntoQuote, l.IntoDots())
 	}
 	if l.Tag != nil {
 		buf.WriteString(" (")

@@ -141,7 +141,7 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	if c.IfNotExists {
 		st.writeKw(buf, "IF NOT EXISTS ")
 	}
-	writeQualifiedNameQ(buf, c.Name, st.nq(c.NameQuote))
+	writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
 	writeOnCluster(buf, c.OnCluster, st)
 	if len(c.AsColumns) > 0 && (c.AsQuery != nil || c.AsTableKeyword) {
 		buf.WriteString(" (")
@@ -152,11 +152,11 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	case c.Like != "":
 		buf.WriteByte(' ')
 		st.writeKw(buf, "LIKE ")
-		writeQualifiedNameQ(buf, c.Like, st.nq(c.SourceQuote))
+		writeQualifiedNameDots(buf, c.Like, st.nq(c.SourceQuote), c.SourceDots())
 	case c.Clone != nil:
 		buf.WriteByte(' ')
 		st.writeKw(buf, "CLONE ")
-		writeQualifiedNameQ(buf, c.Clone.Source, st.nq(c.SourceQuote))
+		writeQualifiedNameDots(buf, c.Clone.Source, st.nq(c.SourceQuote), c.SourceDots())
 		if at := keywordOneOf(c.Clone.At, []string{"AT", "BEFORE"}); at != "" && c.Clone.Point != nil {
 			if kind := keywordOneOf(c.Clone.PointKind, clonePointKeywords); kind != "" {
 				buf.WriteByte(' ')
@@ -171,7 +171,7 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	case c.PartitionOf != "":
 		buf.WriteByte(' ')
 		st.writeKw(buf, "PARTITION OF ")
-		writeQualifiedNameQ(buf, c.PartitionOf, st.nq(c.SourceQuote))
+		writeQualifiedNameDots(buf, c.PartitionOf, st.nq(c.SourceQuote), c.SourceDots())
 		writePartitionBound(buf, c.PartitionBound, st)
 	case c.AsTable != "":
 		buf.WriteByte(' ')
@@ -180,7 +180,7 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		} else {
 			st.writeKw(buf, "AS ")
 		}
-		writeQualifiedNameQ(buf, c.AsTable, st.nq(c.SourceQuote))
+		writeQualifiedNameDots(buf, c.AsTable, st.nq(c.SourceQuote), c.SourceDots())
 	}
 }
 
@@ -247,7 +247,7 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	if len(c.Inherits) > 0 {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "INHERITS (")
-		writeQualifiedNameListQ(buf, c.Inherits, st.nqList(c.InheritsQuotes, len(c.Inherits)))
+		writeQualifiedNameListQ(buf, c.Inherits, st.nqList(c.InheritsQuotes, len(c.Inherits)), c.inheritsDots)
 		buf.WriteByte(')')
 	}
 	if c.WithSystemVersioning {
@@ -771,14 +771,14 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 		st.writeKw(buf, "IF NOT EXISTS ")
 	}
 	if c.Name != "" {
-		writeQualifiedNameQ(buf, c.Name, st.nq(c.NameQuote))
+		writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
 		buf.WriteByte(' ')
 	}
 	st.writeKw(buf, "ON ")
 	if c.Only {
 		st.writeKw(buf, "ONLY ")
 	}
-	writeQualifiedNameQ(buf, c.Table, st.nq(c.TableQuote))
+	writeQualifiedNameDots(buf, c.Table, st.nq(c.TableQuote), c.TableDots())
 
 	if c.Using != "" {
 		buf.WriteByte(' ')
@@ -924,7 +924,7 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	if c.IfNotExists {
 		st.writeKw(buf, "IF NOT EXISTS ")
 	}
-	writeQualifiedNameQ(buf, c.Name, st.nq(c.NameQuote))
+	writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
 	writeOnCluster(buf, c.OnCluster, st)
 	if len(c.Columns) > 0 {
 		buf.WriteString(" (")
@@ -1007,12 +1007,12 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 	if c.IfNotExists {
 		st.writeKw(buf, "IF NOT EXISTS ")
 	}
-	writeQualifiedNameQ(buf, c.Name, st.nq(c.NameQuote))
+	writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
 	writeOnCluster(buf, c.OnCluster, st)
 	if c.To != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TO ")
-		writeQualifiedNameQ(buf, c.To, st.nq(c.ToQuote))
+		writeQualifiedNameDots(buf, c.To, st.nq(c.ToQuote), c.ToDots())
 	}
 	switch {
 	case len(c.ColumnDefs) > 0:
@@ -1085,12 +1085,12 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	if d.IfExists {
 		st.writeKw(buf, "IF EXISTS ")
 	}
-	writeQualifiedNameListQ(buf, d.Names, st.nqList(d.NameQuotes, len(d.Names)))
+	writeQualifiedNameListQ(buf, d.Names, st.nqList(d.NameQuotes, len(d.Names)), d.nameDots)
 	writeOnCluster(buf, d.OnCluster, st)
 	if d.OnTable != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "ON ")
-		writeQualifiedNameQ(buf, d.OnTable, st.nq(d.OnTableQuote))
+		writeQualifiedNameDots(buf, d.OnTable, st.nq(d.OnTableQuote), d.OnTableDots())
 	}
 	if c := CascadeText(d.CascadeType); c != "" {
 		buf.WriteByte(' ')
@@ -1121,7 +1121,7 @@ func writeTruncate(buf *bytes.Buffer, t *TruncateStatement, st DDLStyle) {
 	}
 	quotes := st.nqList(t.TableQuotes, len(t.Tables))
 	if len(t.Only) == 0 {
-		writeQualifiedNameListQ(buf, t.Tables, quotes)
+		writeQualifiedNameListQ(buf, t.Tables, quotes, t.tableDots)
 	} else {
 		for i, name := range t.Tables {
 			if i > 0 {
@@ -1130,7 +1130,7 @@ func writeTruncate(buf *bytes.Buffer, t *TruncateStatement, st DDLStyle) {
 			if i < len(t.Only) && t.Only[i] {
 				st.writeKw(buf, "ONLY ")
 			}
-			writeQualifiedNameQ(buf, name, nameQuoteAt(quotes, i))
+			writeQualifiedNameDots(buf, name, nameQuoteAt(quotes, i), t.TableDots(i))
 		}
 	}
 	if t.RestartIdentity {
@@ -1225,7 +1225,7 @@ func writeSequenceName(buf *bytes.Buffer, name *Identifier, st DDLStyle) {
 		return
 	}
 	buf.WriteByte(' ')
-	writeQualifiedNameQ(buf, name.Name, st.nq(name.Quotes))
+	writeQualifiedNameDots(buf, name.Name, st.nq(name.Quotes), name.NameDots())
 }
 
 // writeSequenceOptions writes the options of CREATE / ALTER SEQUENCE, each

@@ -317,7 +317,9 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		return c.result(&copy)
 	case *ast.NextValueForExpression:
 		copy := *v
-		copy.Sequence = c.slot(ast.QuoteQualifiedName(v.Sequence))
+		copy.Sequence = c.slot(ast.QuoteQualifiedNameDots(v.Sequence, v.SequenceQuote, v.SequenceDots()))
+		copy.SequenceQuote = 0 // the slot holds the delimited name
+		copy.SetSequenceDots(0)
 		return c.result(&copy)
 	case *ast.AssignmentExpression:
 		copy := *v

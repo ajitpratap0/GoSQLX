@@ -120,8 +120,8 @@ func TestFormatRefusesNamesWhoseDelimitersCannotBeKept(t *testing.T) {
 	for _, sql := range []string{
 		"SELECT a FROM `a.b.c.d.e.f.g.h.i.j`",
 		"SELECT a FROM `a.b.c.d.e`.`f.g.h.i.j`",
-		"INSERT INTO x.`p.d` (a) VALUES (1)",
-		"DELETE FROM `p.d`.t WHERE a = 1",
+		"INSERT INTO x.`a.b.c.d.e.f.g.h.i.j` (a) VALUES (1)",
+		"DELETE FROM `a.b.c.d.e.f.g.h.i`.t WHERE a = 1",
 	} {
 		out, err := gosqlx.FormatWithDialect(sql, opts, keywords.DialectBigQuery)
 		if err == nil {

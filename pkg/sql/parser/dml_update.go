@@ -34,7 +34,7 @@ func (p *Parser) parseUpdateStatement() (ast.Statement, error) {
 	// The dialect-specific fields are collected in x and copied to
 	// stmt.Extras only when one of them is set.
 	var x ast.DMLTargetFields
-	q := dmlTargetQuotes{&stmt.TableNameQuote, &stmt.AliasQuote}
+	q := dmlTargetQuotes{name: &stmt.TableNameQuote, alias: &stmt.AliasQuote}
 	x.Modifiers = p.parseDMLModifiers(dmlUpdate)
 	top, err := p.parseTopClause()
 	if err != nil {
@@ -54,6 +54,9 @@ func (p *Parser) parseUpdateStatement() (ast.Statement, error) {
 		}
 	} else if _, err := p.parseDMLTargets(&stmt.TableName, &stmt.Alias, &q, &x, false, nil); err != nil {
 		return nil, err
+	}
+	if q.dots != 0 {
+		stmt.SetTableNameDots(q.dots)
 	}
 
 	// Parse SET
@@ -126,6 +129,7 @@ func (p *Parser) parseMultiTableUpdateTargets(stmt *ast.UpdateStatement, q *dmlT
 	if p.isJoinKeyword() {
 		if !isParen {
 			first = ast.TableReference{Name: stmt.TableName, NameQuote: stmt.TableNameQuote, Alias: stmt.Alias, AliasQuote: stmt.AliasQuote}
+			first.SetNameDots(q.dots)
 		}
 		joins, err := p.parseJoinClauses(first, nil)
 		if err != nil {

@@ -447,6 +447,7 @@ type UpdateStatement struct {
 	// TableNameQuote and AliasQuote record the delimiters of TableName and
 	// Alias when they must be kept (see NameQuote).
 	TableNameQuote NameQuote
+	tableNameDots  NameDots
 	AliasQuote     NameQuote
 	// Extras holds modifiers, TOP, ONLY, extra targets, joins, OUTPUT,
 	// ORDER BY, LIMIT and RETURNING INTO; nil when the statement has none
@@ -512,6 +513,7 @@ type CreateTableStatement struct {
 	// NameQuote records the delimiters of Name when they must be kept
 	// (see NameQuote).
 	NameQuote NameQuote
+	nameDots  NameDots
 }
 
 func (c *CreateTableStatement) statementNode()      {}
@@ -569,6 +571,7 @@ type DeleteStatement struct {
 	// TableNameQuote and AliasQuote record the delimiters of TableName and
 	// Alias when they must be kept (see NameQuote).
 	TableNameQuote NameQuote
+	tableNameDots  NameDots
 	AliasQuote     NameQuote
 	// NoFrom reports DELETE t without FROM (Oracle, SQL Server), written
 	// back that way.
@@ -680,7 +683,9 @@ type CreateIndexStatement struct {
 	// NameQuote and TableQuote record the delimiters of Name and Table
 	// when they must be kept (see NameQuote).
 	NameQuote  NameQuote
+	nameDots   NameDots
 	TableQuote NameQuote
+	tableDots  NameDots
 }
 
 func (c *CreateIndexStatement) statementNode()      {}
@@ -834,6 +839,7 @@ type SetClause struct {
 	// ColumnQuote records the delimiters of Column's parts when they must
 	// be kept (see NameQuote).
 	ColumnQuote NameQuote
+	columnDots  NameDots
 	// Tuple is the column list of a tuple target, (a, b) = (x, y), whose
 	// Column is empty; nil for a single-column target. It sits behind a
 	// pointer so the common single-column SetClause keeps its 48-byte size.
@@ -846,6 +852,7 @@ type SetClause struct {
 type SetTuple struct {
 	Columns []string
 	Quotes  []NameQuote
+	dots    []NameDots
 }
 
 func (s *SetClause) expressionNode()     {}
@@ -862,7 +869,7 @@ func (s *SetClause) TargetSQL(nq func(NameQuote) NameQuote) string {
 		return nq(q)
 	}
 	if s.Tuple == nil || len(s.Tuple.Columns) == 0 {
-		return QuoteQualifiedNameWith(s.Column, conv(s.ColumnQuote))
+		return QuoteQualifiedNameDots(s.Column, conv(s.ColumnQuote), s.columnDots)
 	}
 	var sb strings.Builder
 	sb.WriteByte('(')
@@ -870,7 +877,7 @@ func (s *SetClause) TargetSQL(nq func(NameQuote) NameQuote) string {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		sb.WriteString(QuoteQualifiedNameWith(c, conv(nameQuoteAt(s.Tuple.Quotes, i))))
+		sb.WriteString(QuoteQualifiedNameDots(c, conv(nameQuoteAt(s.Tuple.Quotes, i)), dotsAt(s.Tuple.dots, i)))
 	}
 	sb.WriteByte(')')
 	return sb.String()
@@ -900,6 +907,7 @@ type CreateViewStatement struct {
 	// ColumnQuotes those of each Columns entry by index (nil when no column
 	// keeps delimiters); see NameQuote.
 	NameQuote    NameQuote
+	nameDots     NameDots
 	ColumnQuotes []NameQuote
 }
 
@@ -933,6 +941,7 @@ type CreateMaterializedViewStatement struct {
 	// each Columns entry by index (nil when none keeps delimiters); see
 	// NameQuote.
 	NameQuote    NameQuote
+	nameDots     NameDots
 	ColumnQuotes []NameQuote
 }
 
@@ -958,6 +967,8 @@ func (c CreateMaterializedViewStatement) Children() []Node {
 // Syntax: REFRESH MATERIALIZED VIEW [CONCURRENTLY] name [WITH [NO] DATA]
 type RefreshMaterializedViewStatement struct {
 	Concurrently bool
+	NameQuote    NameQuote // Delimited parts of Name to keep
+	nameDots     NameDots
 	Name         string
 	WithData     *bool // nil = default, true = WITH DATA, false = WITH NO DATA
 }
@@ -981,6 +992,7 @@ type DropStatement struct {
 	// NameQuotes records the delimiters of each Names entry by index (nil
 	// when none keeps delimiters); see NameQuote.
 	NameQuotes []NameQuote
+	nameDots   []NameDots
 }
 
 func (d *DropStatement) statementNode()      {}
@@ -1001,6 +1013,7 @@ type TruncateStatement struct {
 	// TableQuotes records the delimiters of each Tables entry by index (nil
 	// when none keeps delimiters); see NameQuote.
 	TableQuotes []NameQuote
+	tableDots   []NameDots
 	// IfExists is the IF EXISTS of TRUNCATE TABLE IF EXISTS (ClickHouse).
 	IfExists bool
 	// Only marks, by index into Tables, the names written with the
@@ -1107,6 +1120,7 @@ type ReplaceStatement struct {
 	// TableNameQuote records the delimiters of TableName when they must be
 	// kept (see NameQuote).
 	TableNameQuote NameQuote
+	tableNameDots  NameDots
 	// Returning is the MariaDB RETURNING list.
 	Returning []Expression `astjson:"after=SetSyntax"`
 }

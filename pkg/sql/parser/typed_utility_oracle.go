@@ -206,14 +206,19 @@ func (p *Parser) decodeCreateMViewLog() (ast.Statement, bool) {
 func (p *Parser) parseDropMViewLog(dropIdx int) (ast.Statement, error) {
 	p.advance() // LOG
 	p.advance() // ON
+	from, noted := p.currentPos, p.hasLostDelimiter
 	name, q, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name after ON")
 	}
+	obj := ast.ObjectName{Name: name, Quote: q}
+	if p.hasLostDelimiter != noted {
+		obj.SetNameDots(p.recoverNameDots(from))
+	}
 	return &ast.MaterializedViewLogStatement{
 		StmtSpan: ast.StmtSpan{Pos: p.tokens[dropIdx].Start, End: p.tokens[p.currentPos-1].End},
 		Drop:     true,
-		Table:    ast.ObjectName{Name: name, Quote: q},
+		Table:    obj,
 		Text:     p.renderTokenRange(dropIdx, p.currentPos),
 	}, nil
 }

@@ -71,7 +71,7 @@ func (p *Parser) parseRowsFrom() (ast.TableReference, error) {
 		}
 		var dots ast.NameDots
 		if p.hasLostDelimiter != noted {
-			dots = p.recoverTableDots(from)
+			dots = p.recoverNameDots(from)
 		}
 		if !p.isType(models.TokenTypeLParen) {
 			return ref, p.expectedError("function call in ROWS FROM")

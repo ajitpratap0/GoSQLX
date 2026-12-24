@@ -179,7 +179,11 @@ func (p *Parser) parseDMLTargetRef() (ast.TableReference, error) {
 		return p.parseFromTableReference()
 	}
 	var ref ast.TableReference
-	err := p.parseDMLTargetName(&ref.Name, &ref.NameQuote, &ref.Alias, &ref.AliasQuote, nil)
+	var dots ast.NameDots
+	err := p.parseDMLTargetName(&ref.Name, &ref.NameQuote, &ref.Alias, &ref.AliasQuote, nil, &dots)
+	if dots != 0 {
+		ref.SetNameDots(dots)
+	}
 	return ref, err
 }
 
@@ -188,10 +192,14 @@ func (p *Parser) parseDMLTargetRef() (ast.TableReference, error) {
 // the name parsed; on an error after AS only the name is set. When portion
 // is not nil, a MariaDB FOR PORTION OF clause between the name and the alias
 // is parsed into it.
-func (p *Parser) parseDMLTargetName(name *string, nameQuote *ast.NameQuote, alias *string, aliasQuote *ast.NameQuote, portion **ast.ForPortionOf) error {
+func (p *Parser) parseDMLTargetName(name *string, nameQuote *ast.NameQuote, alias *string, aliasQuote *ast.NameQuote, portion **ast.ForPortionOf, dots *ast.NameDots) error {
+	from, noted := p.currentPos, p.hasLostDelimiter
 	n, q, err := p.parseTableNameQuoted()
 	if err != nil {
 		return p.qualifiedNameError(err, "table name")
+	}
+	if p.hasLostDelimiter != noted {
+		*dots = p.recoverNameDots(from)
 	}
 	*name, *nameQuote = n, q
 	if portion != nil && p.isMariaDB() && p.isType(models.TokenTypeFor) && p.peekValueIs(1, "PORTION") {
@@ -251,6 +259,7 @@ func (p *Parser) parseForPortionOf() (*ast.ForPortionOf, error) {
 // UPDATE / DELETE statement being parsed.
 type dmlTargetQuotes struct {
 	name, alias *ast.NameQuote
+	dots        ast.NameDots
 }
 
 // finishDMLExtras returns a heap copy of x for the statement's Extras, or nil
@@ -276,7 +285,7 @@ func (p *Parser) parseDMLTargets(name, alias *string, q *dmlTargetQuotes, d *ast
 		// building a TableReference.
 		var n, a string
 		var nq, aq ast.NameQuote
-		if err := p.parseDMLTargetName(&n, &nq, &a, &aq, &d.PortionOf); err != nil {
+		if err := p.parseDMLTargetName(&n, &nq, &a, &aq, &d.PortionOf, &q.dots); err != nil {
 			return false, err
 		}
 		*name, *alias = n, a
@@ -309,6 +318,7 @@ func (p *Parser) parseDMLParenTarget(name, alias *string, q *dmlTargetQuotes, d 
 	if first.Subquery == nil && first.SetSubquery == nil && first.TableFunc == nil {
 		*name, *alias = first.Name, first.Alias
 		*q.name, *q.alias = first.NameQuote, first.AliasQuote
+		q.dots = first.NameDots()
 	} else {
 		d.Tables = append(d.Tables, first)
 	}

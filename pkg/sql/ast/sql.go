@@ -65,7 +65,9 @@ func putBuf(b *bytes.Buffer) {
 	bufPool.Put(b)
 }
 
-// SQL returns the SQL string representation of the AST.
+// SQL returns the SQL string representation of the AST. It cannot report an
+// error, so check LostNameDelimiter first when a name may not be writable with
+// its delimiters; the formatter refuses such a tree.
 func (a AST) SQL() string {
 	buf := getBuf()
 	defer putBuf(buf)
@@ -1748,7 +1750,7 @@ func (u *UpdateStatement) writeSQL(buf *bytes.Buffer) {
 	buf.WriteString("UPDATE ")
 	writeDMLModifiers(buf, x.Modifiers)
 	writeDMLTop(buf, x.Top)
-	x.writeDMLTargets(buf, u.TableName, u.TableNameQuote, u.Alias, u.AliasQuote)
+	x.writeDMLTargets(buf, u.TableName, u.TableNameQuote, u.TableNameDots(), u.Alias, u.AliasQuote)
 	if len(u.From) == 0 {
 		writeDMLJoins(buf, x.Joins)
 	}
@@ -1800,7 +1802,7 @@ func (d *DeleteStatement) writeSQL(buf *bytes.Buffer) {
 	if len(d.From) == 0 && !d.NoFrom {
 		buf.WriteString("FROM ")
 	}
-	x.writeDMLTargets(buf, d.TableName, d.TableNameQuote, d.Alias, d.AliasQuote)
+	x.writeDMLTargets(buf, d.TableName, d.TableNameQuote, d.TableNameDots(), d.Alias, d.AliasQuote)
 	var history DeleteHistoryOptions
 	if x.History != nil {
 		history = *x.History
@@ -2097,7 +2099,7 @@ func (r *RefreshMaterializedViewStatement) SQL() string {
 	if r.Concurrently {
 		sb.WriteString("CONCURRENTLY ")
 	}
-	writeQualifiedName(sb, r.Name)
+	writeQualifiedNameDots(sb, r.Name, r.NameQuote, r.nameDots)
 	if r.WithData != nil {
 		if *r.WithData {
 			sb.WriteString(" WITH DATA")
@@ -2812,7 +2814,7 @@ func referenceSQL(r *ReferenceDefinition) string {
 	sb := getBuf()
 	defer putBuf(sb)
 	sb.WriteString("REFERENCES ")
-	writeQualifiedNameQ(sb, r.Table, r.TableQuote)
+	writeQualifiedNameDots(sb, r.Table, r.TableQuote, r.TableDots())
 	if len(r.Columns) > 0 {
 		sb.WriteString(" (")
 		writeColumnNameListQ(sb, r.Columns, r.ColumnQuotes)

@@ -30,7 +30,7 @@ func TestLostNameDelimiters(t *testing.T) {
 		{"bigquery path followed by a part", keywords.DialectBigQuery, "SELECT a FROM `p.d`.t", false},
 		{"part with a dot after a part", keywords.DialectPostgreSQL, `SELECT a FROM s."a.b"`, false},
 		{"part with a dot before a part", keywords.DialectPostgreSQL, `SELECT a FROM "a.b".c`, false},
-		{"insert target", keywords.DialectPostgreSQL, `INSERT INTO s."a.b" (c) VALUES (1)`, true},
+		{"insert target", keywords.DialectPostgreSQL, `INSERT INTO s."a.b" (c) VALUES (1)`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,6 +44,25 @@ func TestLostNameDelimiters(t *testing.T) {
 				t.Errorf("%q: lost delimiters = %v (%v), want %v", tc.sql, got, loc, tc.lost)
 			}
 		})
+	}
+}
+
+// Stable fingerprints were stored before targets recorded dots inside a part.
+func TestStableTargetNameMarks(t *testing.T) {
+	const sql = `DELETE FROM s."a.b"`
+	for _, stable := range []bool{false, true} {
+		var opts []parser.ParserOption
+		if stable {
+			opts = append(opts, parser.WithStableNameMarks())
+		}
+		tree := parseWith(t, sql, keywords.DialectPostgreSQL, opts...)
+		stmt, ok := tree.Statements[0].(*ast.DeleteStatement)
+		if !ok {
+			t.Fatalf("got %T, want DELETE", tree.Statements[0])
+		}
+		if (stmt.TableNameDots() == 0) != stable {
+			t.Errorf("stable = %v, target dots = %08b", stable, stmt.TableNameDots())
+		}
 	}
 }
 

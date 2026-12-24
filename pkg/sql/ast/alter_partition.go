@@ -76,7 +76,7 @@ func (w alterWriter) writePartitionAction(op *AlterTableOperation) {
 		w.str(" ")
 		w.kwStr("WITH TABLE")
 		w.str(" ")
-		w.str(QuoteQualifiedNameWith(op.ExchangeTable.Name, w.st.nq(op.ExchangeTable.Quote)))
+		w.str(QuoteQualifiedNameDots(op.ExchangeTable.Name, w.st.nq(op.ExchangeTable.Quote), op.ExchangeTable.NameDots()))
 		if v := keywordOneOf(op.Validation, []string{"WITH", "WITHOUT"}); v != "" {
 			w.str(" ")
 			w.kwStr(v + " VALIDATION")

@@ -346,6 +346,10 @@ func (m *MatchAgainstExpression) writeSQL(buf *bytes.Buffer) {
 type NextValueForExpression struct {
 	// Sequence is the possibly qualified sequence name (dbo.seq).
 	Sequence string
+	// SequenceQuote records the delimiters of Sequence when one of its parts
+	// contains a dot, s."a.b" (see NameQuote).
+	SequenceQuote NameQuote
+	sequenceDots  NameDots
 	// Previous is set for MariaDB's PREVIOUS VALUE FOR seq, which returns the
 	// value most recently generated in the session.
 	Previous bool
@@ -376,7 +380,7 @@ func (n *NextValueForExpression) writeSQL(buf *bytes.Buffer) {
 	} else {
 		buf.WriteString("NEXT VALUE FOR ")
 	}
-	writeQualifiedName(buf, n.Sequence)
+	writeQualifiedNameDots(buf, n.Sequence, n.SequenceQuote, n.sequenceDots)
 }
 
 // SystemVariable is a MySQL/MariaDB system variable reference:

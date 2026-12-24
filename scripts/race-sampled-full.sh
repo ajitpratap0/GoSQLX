@@ -2,7 +2,7 @@
 # Run, without -race, every package whose race-detector runs sample or skip
 # work, so CI still checks all of it.
 #
-# Under -race (task test:race, the CI race shards, the Test jobs' race step)
+# Under -race (task test:race, the CI race shards, the Windows and macOS Test jobs)
 # corpus correctness sweeps check a strided subset of their inputs
 # (internal/racedetect), and timing-ratio scaling checks
 # (scaletest.AssertLinearGrowth) and script integration tests are skipped, to

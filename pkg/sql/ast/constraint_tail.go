@@ -64,6 +64,7 @@ type ConstraintTail struct {
 type ConstraintUsingIndex struct {
 	Name            string
 	NameQuote       NameQuote
+	nameDots        NameDots
 	Tablespace      string
 	TablespaceQuote NameQuote
 	// Args is the verbatim parenthesised text of an Oracle
@@ -190,7 +191,7 @@ func writeUsingIndex(buf *bytes.Buffer, u *ConstraintUsingIndex) {
 	switch {
 	case u.Name != "":
 		buf.WriteByte(' ')
-		writeQualifiedNameQ(buf, u.Name, u.NameQuote)
+		writeQualifiedNameDots(buf, u.Name, u.NameQuote, u.NameDots())
 	case u.Tablespace != "":
 		buf.WriteString(" TABLESPACE ")
 		writeTableAliasQ(buf, u.Tablespace, u.TablespaceQuote)

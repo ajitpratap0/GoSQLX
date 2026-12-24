@@ -118,6 +118,7 @@ type AlterStatement struct {
 	// NameQuote records the delimiters of Name when they must be kept
 	// (see NameQuote).
 	NameQuote NameQuote
+	nameDots  NameDots
 	// Wait is the MariaDB lock-wait clause written after the table name:
 	// "WAIT n" (n decimal digits) or "NOWAIT"; empty when absent.
 	Wait string
@@ -247,6 +248,7 @@ type AlterTableOperation struct {
 	// NameQuote), which PostgreSQL needs to keep (COLLATE "C").
 	Collate      string
 	CollateQuote NameQuote
+	collateDots  NameDots
 	// Assignments, PartitionExpr and Where describe a ClickHouse UPDATE or
 	// DELETE mutation.
 	Assignments   []UpdateExpression
@@ -479,6 +481,7 @@ type AlterPolicyOperation struct {
 	Table string
 	// TableQuote records the delimiters of Table (see NameQuote).
 	TableQuote NameQuote
+	tableDots  NameDots
 	NewName    string
 	// NewNameQuote records the delimiters of NewName.
 	NewNameQuote NameQuote

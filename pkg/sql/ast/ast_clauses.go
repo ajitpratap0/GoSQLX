@@ -790,6 +790,7 @@ type TableConstraint struct {
 	// LikeTableQuote records the delimiters of LikeTable when they must
 	// be kept (see NameQuote).
 	LikeTableQuote NameQuote
+	likeTableDots  NameDots
 	LikeOptions    []string
 	// NameQuote records the delimiters of Name, and ColumnQuotes those of
 	// each Columns entry by index (nil when none keeps delimiters); see
@@ -845,6 +846,7 @@ type ReferenceDefinition struct {
 	// each Columns entry by index (nil when none keeps delimiters); see
 	// NameQuote.
 	TableQuote   NameQuote
+	tableDots    NameDots
 	ColumnQuotes []NameQuote
 }
 

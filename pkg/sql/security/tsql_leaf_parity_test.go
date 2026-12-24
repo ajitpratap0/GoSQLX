@@ -94,7 +94,7 @@ func TestTSQLTypedLeavesMatchVerbatim(t *testing.T) {
 		"SET @X = 1", "SET @X += 2", "SET @X ^= 2", "SET @c = CURSOR LOCAL FOR SELECT x FROM t", "SET NOCOUNT ON",
 		"PRINT N'hello'", "RETURN", "RETURN @X+1", "THROW", "THROW 50000, N'bad', 1",
 		"RAISERROR(N'bad %s',16,1,N'arg') WITH NOWAIT, LOG", "WAITFOR DELAY '00:00:01'", "WAITFOR TIME @t",
-		"EXEC dbo.p", "EXEC [a.b].c", "EXECUTE @m @x=1, @y=@v OUTPUT", "EXEC @r = dbo.p DEFAULT, @x OUTPUT",
+		"EXEC dbo.p", "EXEC [a.b].c", "EXEC s.[a.b] 1", "EXECUTE @m @x=1, @y=@v OUTPUT", "EXEC @r = dbo.p DEFAULT, @x OUTPUT",
 		"EXEC (N'SELECT '+ @x) AT [remote]", "EXECUTE ('SELECT ?', @x) AS USER = 'u'", "EXEC p WITH RECOMPILE",
 		// Incomplete or unsupported forms: the error or the fallback is the same.
 		"DECLARE", "SET @x =", "PRINT (1,2)+", "RETURN (", "THROW 1,2", "RAISERROR(1)", "WAITFOR RECEIVE", "EXEC", "EXECUTE (",

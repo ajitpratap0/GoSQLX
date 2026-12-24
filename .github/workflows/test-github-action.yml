@@ -12,6 +12,9 @@ on:
   pull_request:
     paths:
       - 'action.yml'
+  # Nightly, including macOS, which pull requests and pushes skip.
+  schedule:
+    - cron: '13 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -23,10 +26,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        # macOS arm64 hosted runners are capacity-constrained: PR jobs sat queued and were
-        # abandoned ("not acquired by Runner of type hosted"), blocking merges. PRs skip macOS;
-        # pushes to main still cover it.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
+        # macOS runs nightly only: GitHub often has no arm64 macOS runner free and cancels the
+        # job ("not acquired by Runner of type hosted"), which turned commits on main red.
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
 
     steps:
       - name: Checkout repository

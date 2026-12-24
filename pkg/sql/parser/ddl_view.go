@@ -48,15 +48,19 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 	}
 
 	// Parse view name (supports schema.view qualification and double-quoted identifiers)
+	from, noted := p.currentPos, p.hasLostDelimiter
 	viewName, viewQuote, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "view name")
 	}
 	stmt.Name = viewName
+	stmt.NameQuote = viewQuote
+	if p.hasLostDelimiter != noted {
+		stmt.SetNameDots(p.recoverNameDots(from))
+	}
 	if stmt.OnCluster, err = p.parseOnCluster(); err != nil {
 		return nil, err
 	}
-	stmt.NameQuote = viewQuote
 
 	// Parse optional column list
 	if p.isType(models.TokenTypeLParen) {
@@ -257,26 +261,34 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 	}
 
 	// Parse view name (supports schema.view qualification and double-quoted identifiers)
+	from, noted := p.currentPos, p.hasLostDelimiter
 	matViewName, matViewQuote, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "materialized view name")
 	}
 	stmt.Name = matViewName
+	stmt.NameQuote = matViewQuote
+	if p.hasLostDelimiter != noted {
+		stmt.SetNameDots(p.recoverNameDots(from))
+	}
 	if stmt.OnCluster, err = p.parseOnCluster(); err != nil {
 		return nil, err
 	}
 	clickhouse := p.dialect == string(keywords.DialectClickHouse)
-	stmt.NameQuote = matViewQuote
 
 	// ClickHouse: optional TO <table> before the column list / ENGINE / AS
 	if clickhouse && p.isType(models.TokenTypeTo) {
 		p.advance() // Consume TO
+		from, noted := p.currentPos, p.hasLostDelimiter
 		toName, toQuote, toErr := p.parseQualifiedNameQuoted()
 		if toErr != nil {
 			return nil, p.qualifiedNameError(toErr, "target table after TO")
 		}
 		stmt.To = toName
 		stmt.ToQuote = toQuote
+		if p.hasLostDelimiter != noted {
+			stmt.SetToDots(p.recoverNameDots(from))
+		}
 	}
 
 	// Parse optional column list: names, or ClickHouse typed columns
@@ -464,11 +476,19 @@ func (p *Parser) parseRefreshStatement() (*ast.RefreshMaterializedViewStatement,
 	}
 
 	// Parse view name (supports schema.view qualification and double-quoted identifiers)
-	refreshViewName, err := p.parseQualifiedName()
+	from, noted := p.currentPos, p.hasLostDelimiter
+	refreshViewName, refreshQuote, err := p.parseQualifiedNameOpts(false, false, false)
+	if p.names == namesStable {
+		refreshQuote = 0
+	}
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "materialized view name")
 	}
 	stmt.Name = refreshViewName
+	stmt.NameQuote = refreshQuote
+	if p.hasLostDelimiter != noted {
+		stmt.SetNameDots(p.recoverNameDots(from))
+	}
 
 	// Parse optional WITH [NO] DATA
 	// Note: DATA and NO may be tokenized as IDENT since they're common identifiers

@@ -183,6 +183,7 @@ type CallStatement struct {
 	// CALL "Pkg"."Proc"(1) (see NameQuote). The zero value records nothing:
 	// the name is quoted only where its content requires it.
 	NameQuote NameQuote
+	nameDots  NameDots
 }
 
 func (c *CallStatement) statementNode()      {}
@@ -209,7 +210,7 @@ func (c *CallStatement) SQL() string {
 	}
 	var buf bytes.Buffer
 	buf.WriteString("CALL ")
-	buf.WriteString(QuoteQualifiedNameWith(c.Name, c.NameQuote))
+	buf.WriteString(QuoteQualifiedNameDots(c.Name, c.NameQuote, c.NameDots()))
 	if c.NoParens && len(c.Arguments) == 0 {
 		return buf.String()
 	}

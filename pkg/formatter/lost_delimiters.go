@@ -11,8 +11,8 @@ import (
 )
 
 // ErrUnpreservableName reports a name whose delimiters cannot be recorded
-// (a delimited part that contains a dot in the name of an INSERT target or
-// another name without ast.NameDots, or a name with too many dots or parts).
+// (a dot inside a part of a name without ast.NameDots, or a name with too
+// many dots or parts).
 // Writing it back without the delimiters would silently change the name, so
 // the checked format functions refuse the input.
 var ErrUnpreservableName = errors.New("formatter: cannot preserve the delimiters of a name")

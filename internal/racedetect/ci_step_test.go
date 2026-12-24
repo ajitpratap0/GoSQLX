@@ -38,7 +38,8 @@ var scriptPackage = regexp.MustCompile(`(?m)^\s+\./(\S+)\s*$`)
 // step with the code: every package whose tests sample or skip work under
 // -race must be listed in scripts/race-sampled-full.sh, and both the Tests
 // and Release workflows must run that script, or that work is never checked
-// (the Test jobs and race shards all run with -race).
+// (the race shards and the Windows and macOS Test jobs run with -race; the
+// Linux Test job, which measures coverage, runs only ./pkg).
 func TestRaceReducedPackagesRunWithoutRaceInCI(t *testing.T) {
 	root := os.DirFS(moduleRoot)
 	script, err := fs.ReadFile(root, fullRunScript)

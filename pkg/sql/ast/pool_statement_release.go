@@ -217,6 +217,7 @@ func releaseUpdateStatement(stmt *UpdateStatement, mode releaseMode) {
 	stmt.Alias = ""
 	stmt.Pos = models.Location{}
 	stmt.TableNameQuote, stmt.AliasQuote = 0, 0
+	stmt.tableNameDots = 0
 	if stmt.Extras != nil {
 		releaseDMLTargetFields(stmt.Extras, mode)
 		stmt.Extras = nil
@@ -297,6 +298,7 @@ func releaseDeleteStatement(stmt *DeleteStatement, mode releaseMode) {
 	}
 	stmt.From = nil
 	stmt.TableNameQuote, stmt.AliasQuote = 0, 0
+	stmt.tableNameDots = 0
 	stmt.NoFrom = false
 	if stmt.Extras != nil {
 		releaseDMLTargetFields(stmt.Extras, mode)
@@ -779,6 +781,7 @@ func releaseCreateTableStatement(stmt *CreateTableStatement, mode releaseMode) {
 	stmt.WithSystemVersioning = false
 	stmt.PeriodDefinitions = nil
 	stmt.NameQuote = 0
+	stmt.nameDots = 0
 
 	if mode == releaseAll {
 		createTableStmtPool.Put(stmt)
@@ -988,6 +991,7 @@ func releaseReplaceStatement(stmt *ReplaceStatement, mode releaseMode) {
 	stmt.SetSyntax = false
 	stmt.NoInto, stmt.EmptyColumnList = false, false
 	stmt.TableNameQuote = 0
+	stmt.tableNameDots = 0
 	stmt.TableName = ""
 
 	replaceStmtPool.Put(stmt)

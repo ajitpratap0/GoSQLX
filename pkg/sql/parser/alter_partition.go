@@ -149,11 +149,15 @@ func (p *Parser) parseMySQLPartitionAction(op *ast.AlterTableOperation) (*ast.Al
 		}
 		p.advance()
 		p.advance()
+		from, noted := p.currentPos, p.hasLostDelimiter
 		tbl, quote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "table name")
 		}
 		op.ExchangeTable = ast.ObjectName{Name: tbl, Quote: quote}
+		if p.hasLostDelimiter != noted {
+			op.ExchangeTable.SetNameDots(p.recoverNameDots(from))
+		}
 		if w := p.utilityWord(p.currentPos); (w == "WITH" || w == "WITHOUT") && p.utilityWord(p.currentPos+1) == "VALIDATION" {
 			op.Validation = w
 			p.advance()

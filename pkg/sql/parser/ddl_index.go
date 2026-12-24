@@ -57,12 +57,16 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 	// Parse index name (supports schema.index qualification and double-quoted
 	// identifiers). PostgreSQL allows the name to be omitted.
 	if !p.isType(models.TokenTypeOn) || stmt.IfNotExists {
+		from, noted := p.currentPos, p.hasLostDelimiter
 		indexName, indexQuote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "index name")
 		}
 		stmt.Name = indexName
 		stmt.NameQuote = indexQuote
+		if p.hasLostDelimiter != noted {
+			stmt.SetNameDots(p.recoverNameDots(from))
+		}
 	}
 
 	// Expect ON
@@ -76,12 +80,16 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 	}
 
 	// Parse table name (supports schema.table qualification and double-quoted identifiers)
+	from, noted := p.currentPos, p.hasLostDelimiter
 	indexTableName, indexTableQuote, err := p.parseQualifiedNameQuoted()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}
 	stmt.Table = indexTableName
 	stmt.TableQuote = indexTableQuote
+	if p.hasLostDelimiter != noted {
+		stmt.SetTableDots(p.recoverNameDots(from))
+	}
 
 	// Parse optional USING method (hash is a keyword)
 	if p.isType(models.TokenTypeUsing) {

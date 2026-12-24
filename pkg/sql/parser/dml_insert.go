@@ -89,11 +89,15 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.EnsureExtras().TableFunction = fn
 	} else {
 		// Parse table name (supports schema.table qualification and double-quoted identifiers)
+		from, noted := p.currentPos, p.hasLostDelimiter
 		tableName, tableQuote, err := p.parseTargetTableNameQuoted()
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "table name")
 		}
 		stmt.TableName = tableName
+		if p.hasLostDelimiter != noted {
+			stmt.SetTableNameDots(p.recoverNameDots(from))
+		}
 		if tableQuote != 0 {
 			stmt.EnsureExtras().TableNameQuote = tableQuote
 		}
@@ -514,11 +518,15 @@ func (p *Parser) parseInsertExec() (*ast.ExecStatement, error) {
 		exec.ModuleVar = p.currentToken.Token.Value
 		p.advance()
 	default:
+		from, noted := p.currentPos, p.hasLostDelimiter
 		name, quote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return nil, p.qualifiedNameError(err, "procedure name")
 		}
 		exec.Module = ast.ObjectName{Name: name, Quote: quote}
+		if p.hasLostDelimiter != noted {
+			exec.Module.SetNameDots(p.recoverNameDots(from))
+		}
 	}
 
 	for !p.isAnyType(models.TokenTypeSemicolon, models.TokenTypeEOF) && !p.isInsertExecEnd() {
@@ -940,11 +948,15 @@ func (p *Parser) parseLogErrors() (*ast.LogErrorsClause, error) {
 	p.advance() // Consume ERRORS
 	if p.isType(models.TokenTypeInto) {
 		p.advance() // Consume INTO
+		from, noted := p.currentPos, p.hasLostDelimiter
 		name, quote, err := p.parseQualifiedNameQuoted()
 		if err != nil {
 			return nil, err
 		}
 		l.Into, l.IntoQuote = name, quote
+		if p.hasLostDelimiter != noted {
+			l.SetIntoDots(p.recoverNameDots(from))
+		}
 	}
 	if p.isType(models.TokenTypeLParen) {
 		p.advance() // Consume (

@@ -721,7 +721,9 @@ func PutCreateIndexStatement(stmt *CreateIndexStatement) {
 	stmt.Table = ""
 	stmt.Using = ""
 	stmt.NameQuote = 0
+	stmt.nameDots = 0
 	stmt.TableQuote = 0
+	stmt.tableDots = 0
 
 	createIndexStmtPool.Put(stmt)
 }
@@ -752,6 +754,7 @@ func PutCreateViewStatement(stmt *CreateViewStatement) {
 	stmt.WithOption = ""
 	resetViewExtras(&stmt.ViewExtras, releaseAll)
 	stmt.NameQuote = 0
+	stmt.nameDots = 0
 	stmt.ColumnQuotes = nil
 
 	createViewStmtPool.Put(stmt)
@@ -783,6 +786,7 @@ func PutCreateMaterializedViewStatement(stmt *CreateMaterializedViewStatement) {
 	stmt.OrReplace = false
 	resetViewExtras(&stmt.ViewExtras, releaseAll)
 	stmt.NameQuote = 0
+	stmt.nameDots = 0
 	stmt.ColumnQuotes = nil
 
 	createMaterializedViewStmtPool.Put(stmt)
@@ -800,6 +804,7 @@ func PutRefreshMaterializedViewStatement(stmt *RefreshMaterializedViewStatement)
 	}
 
 	stmt.Concurrently = false
+	stmt.NameQuote, stmt.nameDots = 0, 0
 	stmt.Name = ""
 	stmt.WithData = nil
 
@@ -826,6 +831,7 @@ func PutDropStatement(stmt *DropStatement) {
 	stmt.CascadeType = ""
 	stmt.DropExtras = DropExtras{}
 	stmt.NameQuotes = nil
+	stmt.nameDots = nil
 
 	dropStmtPool.Put(stmt)
 }
@@ -850,6 +856,7 @@ func PutTruncateStatement(stmt *TruncateStatement) {
 	stmt.CascadeType = ""
 	stmt.Storage = ""
 	stmt.TableQuotes = nil
+	stmt.tableDots = nil
 
 	truncateStmtPool.Put(stmt)
 }
@@ -946,6 +953,7 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	}
 	stmt.Operations = stmt.Operations[:0]
 	stmt.NameQuote = 0
+	stmt.nameDots = 0
 
 	alterStmtPool.Put(stmt)
 }

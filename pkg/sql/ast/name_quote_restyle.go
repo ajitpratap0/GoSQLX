@@ -80,6 +80,22 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 			for i := range v.ColumnQuotes {
 				v.ColumnQuotes[i] = restyle(v.ColumnQuotes[i])
 			}
+		case *NextValueForExpression:
+			v.SequenceQuote = restyle(v.SequenceQuote)
+		case *CallStatement:
+			v.NameQuote = restyle(v.NameQuote)
+		case *ObjectName:
+			v.Quote = restyle(v.Quote)
+		case *ReplaceStatement:
+			v.TableNameQuote = restyle(v.TableNameQuote)
+		case *MultiTableInsert:
+			for _, b := range v.Branches {
+				for i := range b.Into {
+					b.Into[i].TableQuote = restyle(b.Into[i].TableQuote)
+				}
+			}
+		case *LogErrorsClause:
+			v.IntoQuote = restyle(v.IntoQuote)
 		case *InsertStatement:
 			if v.Extras != nil {
 				v.Extras.TableNameQuote = restyle(v.Extras.TableNameQuote)
@@ -112,6 +128,7 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 		case *CreateTableStatement:
 			v.NameQuote = restyle(v.NameQuote)
 			v.SourceQuote = restyle(v.SourceQuote)
+			restyleList(v.InheritsQuotes, restyle)
 			for i := range v.Columns {
 				restyleColumnDef(&v.Columns[i], restyle)
 			}
@@ -128,6 +145,8 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 			for i := range v.ColumnDefs {
 				restyleColumnDef(&v.ColumnDefs[i], restyle)
 			}
+		case *RefreshMaterializedViewStatement:
+			v.NameQuote = restyle(v.NameQuote)
 		case *CreateIndexStatement:
 			v.NameQuote = restyle(v.NameQuote)
 			v.TableQuote = restyle(v.TableQuote)
@@ -142,6 +161,34 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 			restyleList(v.TableQuotes, restyle)
 		case *TruncateStatement:
 			restyleList(v.TableQuotes, restyle)
+		case *AlterPolicyOperation:
+			v.TableQuote = restyle(v.TableQuote)
+		case *CreateTriggerStatement:
+			v.Name.Quote = restyle(v.Name.Quote)
+			v.Table.Quote = restyle(v.Table.Quote)
+			v.FromTable.Quote = restyle(v.FromTable.Quote)
+			for i := range v.Referencing {
+				name := &v.Referencing[i].TransitionRelationName
+				name.Quote = restyle(name.Quote)
+			}
+			restyleObjects(v.OrderTriggers, restyle)
+			if v.Exec != nil {
+				name := &v.Exec.FuncDesc.Name
+				name.Quote = restyle(name.Quote)
+			}
+		case *CopyIntoStatement:
+			v.Into.Quote = restyle(v.Into.Quote)
+			v.From.Quote = restyle(v.From.Quote)
+			restyleObjects(v.Columns, restyle)
+		case *MaterializedViewLogStatement:
+			v.Table.Quote = restyle(v.Table.Quote)
+			v.StagingLog.Quote = restyle(v.StagingLog.Quote)
+			restyleObjects(v.WithColumns, restyle)
+		case *CreateTaskStatement:
+			v.Name.Quote = restyle(v.Name.Quote)
+			restyleObjects(v.After, restyle)
+		case *AlterCompileStatement:
+			v.Name.Quote = restyle(v.Name.Quote)
 		case *AlterStatement:
 			v.NameQuote = restyle(v.NameQuote)
 			ops := v.Operations
@@ -156,6 +203,19 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 		}
 		return true
 	})
+}
+
+func restyleObjects(names []ObjectName, restyle func(NameQuote) NameQuote) {
+	for i := range names {
+		names[i].Quote = restyle(names[i].Quote)
+	}
+}
+
+func restyleUsingIndex(tail *ConstraintTail, restyle func(NameQuote) NameQuote) {
+	if tail != nil && tail.UsingIndex != nil {
+		u := tail.UsingIndex
+		u.NameQuote = restyle(u.NameQuote)
+	}
 }
 
 // restyleList applies restyle to every entry of qs in place.
@@ -174,6 +234,7 @@ func restyleColumnDef(c *ColumnDef, restyle func(NameQuote) NameQuote) {
 	c.NameQuote = restyle(c.NameQuote)
 	for i := range c.Constraints {
 		restyleReference(c.Constraints[i].References, restyle)
+		restyleUsingIndex(c.Constraints[i].Tail, restyle)
 	}
 }
 
@@ -187,6 +248,7 @@ func restyleTableConstraint(tc *TableConstraint, restyle func(NameQuote) NameQuo
 	tc.LikeTableQuote = restyle(tc.LikeTableQuote)
 	restyleList(tc.ColumnQuotes, restyle)
 	restyleReference(tc.References, restyle)
+	restyleUsingIndex(tc.Tail, restyle)
 }
 
 // restyleReference applies restyle to a REFERENCES clause's table and
@@ -220,5 +282,6 @@ func restyleAlterTableOperation(op *AlterTableOperation, restyle func(NameQuote)
 		}
 	}
 	op.NewTableName.Quote = restyle(op.NewTableName.Quote)
+	op.ExchangeTable.Quote = restyle(op.ExchangeTable.Quote)
 	op.CollateQuote = restyle(op.CollateQuote)
 }

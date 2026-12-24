@@ -163,7 +163,9 @@ func sourceSpelling(n Node, reset bool) bool {
 		if x != nil {
 			set(&x.NoInto)
 			set(&x.EmptyColumnList)
-			if x.TableNameQuote != 0 {
+			// Dots inside a part need the marks even in canonical SQL.
+			// Stable fingerprint trees carry neither kind of dot mark.
+			if x.TableNameQuote != 0 && x.tableNameDots == 0 && !x.TableNameQuote.WholeFor(x.TableName) {
 				found = true
 				if reset {
 					x.TableNameQuote = 0

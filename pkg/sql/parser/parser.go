@@ -1594,7 +1594,7 @@ func (p *Parser) parseTableReference() (*ast.TableReference, error) {
 	}
 	ref := &ast.TableReference{Name: name, NameQuote: q}
 	if p.hasLostDelimiter != noted {
-		ref.SetNameDots(p.recoverTableDots(from))
+		ref.SetNameDots(p.recoverNameDots(from))
 	}
 	return ref, nil
 }

@@ -1,1 +1,0 @@
-- Add a source-case oracle test and a fuzz target for the formatter's source-spelling restore pass, checking every corpus statement in five case variants, eleven dialects and nine format modes. Formatter output and timing are unchanged; the restore pass accounts for 12.3% of formatting time on source as written and 21.2% on lowercase source.

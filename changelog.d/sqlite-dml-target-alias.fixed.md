@@ -1,1 +1,0 @@
-- SQLite: formatting or transpiling an `UPDATE` or `DELETE` whose target has an alias writes `AS` (`UPDATE t AS a SET ...`). It was dropped, and SQLite rejects the statement without it.

@@ -32,6 +32,12 @@ import (
 // This version tracks feature releases and compatibility.
 // Format: MAJOR.MINOR.PATCH (Semantic Versioning 2.0.0)
 //
+// Version 1.20.0 includes:
+//   - SQL Server IF, WHILE, DECLARE, SET @v, PRINT, RETURN, THROW, RAISERROR, WAITFOR and EXEC parse to typed nodes
+//   - Quoted names that contain a dot (s."a.b") keep their quotes in every statement
+//   - Faster tokenizing, parsing, linting, formatting, security scans and LSP completion; PGO builds of the CLI and MCP server
+//   - Go 1.27.5 minimum
+//
 // Version 1.19.0 includes:
 //   - Go 1.27 minimum; release binaries, MCP image, wheels and WASM playground built with Go 1.27.5
 //   - SQL Server BEGIN...END and BEGIN TRY...END CATCH parse to typed BlockStatement and TryCatchStatement

@@ -34,7 +34,7 @@ import (
 )
 
 // Version is the current GoSQLX library version.
-const Version = "1.19.0"
+const Version = "1.20.0"
 
 // Parse tokenizes and parses SQL in one call, returning an Abstract Syntax Tree (AST).
 //

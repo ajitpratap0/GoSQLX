@@ -2,6 +2,30 @@
 
 All notable changes to the "GoSQLX" extension will be documented in this file.
 
+## [1.20.0] - 2026-12-25
+
+Bundles the GoSQLX v1.20.0 language server. See the
+[main CHANGELOG](https://github.com/ajitpratap0/GoSQLX/blob/main/CHANGELOG.md)
+for the full list.
+
+### Changed
+- **Formatting SQL Server statements**: Format Document prints `IF`, `WHILE`,
+  `DECLARE`, `SET @v`, `PRINT`, `RETURN`, `THROW`, `RAISERROR`, `WAITFOR` and
+  `EXEC` from the parsed statement. For example, `set @Count+=1` becomes
+  `SET @Count += 1`, and each `IF` or `WHILE` body goes on its own indented
+  line.
+- **Diagnostics inside SQL Server statements**: lint rules now check the
+  conditions, bodies and queries of these statements.
+- **Faster completion and diagnostics**: completion lists take about half the
+  time and a third of the memory to build.
+
+### Fixed
+- **Quoted names that contain a dot**: Format Document keeps the quotes of a
+  name such as `s."a.b"` in every statement that supports it, instead of
+  writing a different name or refusing to format.
+- **SQLite `UPDATE` and `DELETE`**: a target alias keeps its `AS`, which SQLite
+  requires.
+
 ## [1.19.0] - 2026-12-17
 
 Bundles the GoSQLX v1.19.0 language server. See the

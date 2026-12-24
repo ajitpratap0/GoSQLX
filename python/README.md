@@ -282,6 +282,14 @@ Invalid SQL arguments are rejected before they reach the library: a value that
 is not a `str` raises `TypeError`, and a string with an embedded NUL character
 or a lone surrogate raises `ValueError`.
 
+### Changes in 1.20.0
+
+- With `dialect="sqlserver"`, `extract_*` and `lint` see the queries and
+  expressions inside `IF`, `WHILE`, `DECLARE`, `SET @v`, `PRINT`, `RETURN`,
+  `THROW`, `RAISERROR`, `WAITFOR` and `EXEC` statements.
+- `format` keeps the quotes of a name that contains a dot, such as `s."a.b"`,
+  in every statement.
+
 ### Changes in 1.19.0
 
 - `statement_types` names statement kinds (`UNION`, `VALUES`, `ALTER`,

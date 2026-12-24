@@ -35,7 +35,10 @@ import (
 // When it fails, the expressions it drew from the ast pools are dropped with
 // the partial result, which it does not return; it returns them to their
 // pools (see releaseDroppedDraws).
-func (p *Parser) parseExpression() (expr ast.Expression, err error) {
+//
+// It runs for every expression, so it has no deferred cleanup: every exit
+// after the depth check leaves through leaveRecursion or failExpression.
+func (p *Parser) parseExpression() (ast.Expression, error) {
 	// Check context if available
 	if p.ctx != nil {
 		if err := p.ctx.Err(); err != nil {
@@ -46,28 +49,21 @@ func (p *Parser) parseExpression() (expr ast.Expression, err error) {
 	}
 
 	// Check recursion depth to prevent stack overflow
-	p.depth++
 	mark := p.exprDrawMark()
-	defer func() {
-		p.depth--
-		if err != nil {
-			p.releaseDroppedDraws(mark)
-		}
-	}()
-
+	p.depth++
 	if p.depth > MaxRecursionDepth {
-		return nil, goerrors.RecursionDepthLimitError(
+		return p.failExpression(mark, goerrors.RecursionDepthLimitError(
 			p.depth,
 			MaxRecursionDepth,
 			p.currentLocation(),
 			"",
-		)
+		))
 	}
 
 	// Start by parsing XOR/AND expressions (higher precedence)
 	left, err := p.parseXorExpression()
 	if err != nil {
-		return nil, err
+		return p.failExpression(mark, err)
 	}
 
 	// Handle OR operators (lowest precedence, left-associative). In MySQL and
@@ -84,7 +80,7 @@ func (p *Parser) parseExpression() (expr ast.Expression, err error) {
 
 		right, err := p.parseXorExpression()
 		if err != nil {
-			return nil, err
+			return p.failExpression(mark, err)
 		}
 
 		left = &ast.BinaryExpression{
@@ -98,7 +94,12 @@ func (p *Parser) parseExpression() (expr ast.Expression, err error) {
 
 	// ClickHouse conditional operator: cond ? then : else (right-associative).
 	if p.isType(models.TokenTypeQuestion) && p.IsClickHouse() {
-		return p.parseTernaryTail(left)
+		ternary, err := p.parseTernaryTail(left)
+		if err != nil {
+			return p.failExpression(mark, err)
+		}
+		p.leaveRecursion()
+		return ternary, nil
 	}
 
 	// MySQL / MariaDB user-variable assignment: @a := expr (right-associative,
@@ -114,12 +115,22 @@ func (p *Parser) parseExpression() (expr ast.Expression, err error) {
 		p.advance() // Consume := or =
 		right, err := p.parseExpression()
 		if err != nil {
-			return nil, err
+			return p.failExpression(mark, err)
 		}
+		p.leaveRecursion()
 		return &ast.AssignmentExpression{Target: left, Value: right, Pos: opPos}, nil
 	}
 
+	p.leaveRecursion()
 	return left, nil
+}
+
+// failExpression ends a parseExpression that failed with err: it undoes the
+// depth increment and returns the expressions drawn since mark to their pools.
+func (p *Parser) failExpression(mark int, err error) (ast.Expression, error) {
+	p.leaveRecursion()
+	p.releaseDroppedDraws(mark)
+	return nil, err
 }
 
 // parseTernaryTail parses the "? then : else" tail of the ClickHouse

@@ -12,7 +12,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
-// TestTSQLConditionReleasesDroppedDraws: an IF or WHILE condition that fails,
+// TestTSQLConditionReleasesDroppedDraws: a leaf or condition that fails,
 // or parses but stops short of the body, returns the pooled expressions it
 // drew exactly once, and none of them is part of the tree the parse returns.
 func TestTSQLConditionReleasesDroppedDraws(t *testing.T) {
@@ -20,6 +20,14 @@ func TestTSQLConditionReleasesDroppedDraws(t *testing.T) {
 		sql  string
 		want int // pooled expressions released as dropped
 	}{
+		{"PRINT (7, 8) +", 1},
+		{"BEGIN RETURN (1, 2) junk; END", 1},
+		{"SET @x = ((1, 2), (3, 4)) junk", 3},
+		{"DECLARE @x int = (7, 8), @y int = (1, 2) junk", 2},
+		{"THROW (1, 2), (3, 4)", 2},
+		{"RAISERROR((1, 2), 16, 1) WITH invalid", 1},
+		{"EXEC p (1, 2) junk", 1},
+		{"WAITFOR TIME (1, 2)", 0},
 		{"IF (7, 8) + SELECT 1", 1},
 		{"IF (7, ) SELECT 1", 1},
 		{"IF (1, 2) (3, 4) SELECT 1", 1}, // the condition stops before (3, 4)

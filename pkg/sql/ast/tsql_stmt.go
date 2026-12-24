@@ -91,6 +91,8 @@ type WhileStatement struct {
 // DeclareStatement declares variables or a named cursor. Vars and Cursor are exclusive.
 type DeclareStatement struct {
 	StmtSpan
+	// Text is the verbatim source for analysis, as in BlockStatement.
+	Text   string
 	Vars   []*VariableDecl
 	Cursor *CursorDecl
 }
@@ -120,6 +122,8 @@ type CursorDecl struct {
 // SetVariableStatement assigns a value or cursor to a variable.
 type SetVariableStatement struct {
 	StmtSpan
+	// Text is the verbatim source for analysis, as in BlockStatement.
+	Text     string
 	Variable string
 	Operator string
 	Value    Expression
@@ -129,24 +133,32 @@ type SetVariableStatement struct {
 // PrintStatement represents PRINT expression.
 type PrintStatement struct {
 	StmtSpan
+	// Text is the verbatim source for analysis, as in BlockStatement.
+	Text    string
 	Message Expression
 }
 
 // ReturnStatement represents RETURN with an optional value.
 type ReturnStatement struct {
 	StmtSpan
+	// Text is the verbatim source for analysis, as in BlockStatement.
+	Text  string
 	Value Expression
 }
 
 // ThrowStatement represents THROW; all expressions are nil for a rethrow.
 type ThrowStatement struct {
 	StmtSpan
+	// Text is the verbatim source for analysis, as in BlockStatement.
+	Text                   string
 	Number, Message, State Expression
 }
 
 // RaiserrorStatement represents RAISERROR and its optional arguments and options.
 type RaiserrorStatement struct {
 	StmtSpan
+	// Text is the verbatim source for analysis, as in BlockStatement.
+	Text                     string
 	Message, Severity, State Expression
 	Args                     []Expression
 	Options                  []string
@@ -155,6 +167,8 @@ type RaiserrorStatement struct {
 // WaitForStatement represents WAITFOR DELAY or WAITFOR TIME.
 type WaitForStatement struct {
 	StmtSpan
+	// Text is the verbatim source for analysis, as in BlockStatement.
+	Text  string
 	Kind  string
 	Value Expression
 }
@@ -163,6 +177,8 @@ type WaitForStatement struct {
 // Keyword preserves EXEC or EXECUTE; Options preserves a WITH clause verbatim.
 type ExecStatement struct {
 	StmtSpan
+	// Text is the verbatim source for analysis, as in BlockStatement.
+	Text        string
 	Keyword     string
 	ReturnVar   string
 	Module      ObjectName

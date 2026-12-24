@@ -655,17 +655,47 @@ func writeTSQLCursor(buf *bytes.Buffer, s *CursorDecl, named bool) {
 		buf.WriteString(" FOR UPDATE")
 		if len(s.UpdateOf) > 0 {
 			buf.WriteString(" OF ")
-			writeColumnNameList(buf, s.UpdateOf)
+			for i, name := range s.UpdateOf {
+				if i > 0 {
+					buf.WriteString(", ")
+				}
+				writeTSQLCursorName(buf, name)
+			}
 		}
 	}
 }
 
 func writeTSQLCursorName(buf *bytes.Buffer, name string) {
-	if isVariableName(name) {
+	if isVariableName(name) || tsqlCursorQuotedName(name) {
 		buf.WriteString(name)
 	} else {
 		writeQualifiedName(buf, name)
 	}
+}
+
+// Parser-produced names retain their delimiters for source-faithful rendering.
+func tsqlCursorQuotedName(name string) bool {
+	if len(name) < 2 {
+		return false
+	}
+	closer := byte('"')
+	if name[0] == '[' {
+		closer = ']'
+	} else if name[0] != '"' {
+		return false
+	}
+	if name[len(name)-1] != closer {
+		return false
+	}
+	for i := 1; i < len(name)-1; i++ {
+		if name[i] == closer {
+			if i+1 >= len(name)-1 || name[i+1] != closer {
+				return false
+			}
+			i++
+		}
+	}
+	return true
 }
 
 // SQL returns a cursor declaration, including its name when present.

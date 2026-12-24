@@ -659,6 +659,14 @@ func TestTSQLCursorLoopLabel(t *testing.T) {
 				}
 				stmt := tree.Statements[i]
 				switch kind {
+				case "DECLARE":
+					if _, ok := stmt.(*ast.DeclareStatement); !ok {
+						t.Fatalf("statement %d: got %T", i, stmt)
+					}
+				case "PRINT":
+					if _, ok := stmt.(*ast.PrintStatement); !ok {
+						t.Fatalf("statement %d: got %T", i, stmt)
+					}
 				case "BEGIN TRY":
 					if _, ok := stmt.(*ast.TryCatchStatement); !ok {
 						t.Fatalf("statement %d: got %T, want *ast.TryCatchStatement", i, stmt)

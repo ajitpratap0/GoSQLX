@@ -95,3 +95,62 @@ func TestOpaqueTSQLControlFlowNoAllocations(t *testing.T) {
 		t.Errorf("got %v allocations, want 0", n)
 	}
 }
+
+// Across dialects, compare against the original representations and keep
+// successful translations byte-for-byte even when the typed SQL differs.
+func TestTSQLLeafTranspile(t *testing.T) {
+	d := keywords.DialectSQLServer
+	for _, tc := range []struct{ sql, typed string }{
+		{"EXECUTE dbo.p", "EXECUTE dbo.p"},
+		{"SET @i=1", "SET @i = 1"},
+		{"print @i+1", "PRINT @i + 1"},
+		{"declare @n int=1", "DECLARE @n int = 1"},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			out, err := Transpile(tc.sql, d, d)
+			if err != nil || out != tc.typed {
+				t.Fatalf("same dialect got %q (%v), want %q", out, err, tc.typed)
+			}
+			tree, err := parser.ParseWithDialect(tc.sql, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ast.ReleaseAST(tree)
+			orig := tree.Statements[0]
+			restore := opaqueTSQLControlFlow(tree.Statements)
+			switch v := tree.Statements[0].(type) {
+			case *ast.SetStatement:
+				if v.Name != "@i" || v.Text != tc.sql {
+					t.Fatalf("incorrect SET restoration: %#v", v)
+				}
+			case *ast.UtilityStatement:
+				if v.Kind != ast.StatementKind(orig) || v.Text != tc.sql {
+					t.Fatalf("incorrect restoration: %#v", v)
+				}
+			default:
+				t.Fatalf("unreplaced %T", orig)
+			}
+			restore()
+			if tree.Statements[0] != orig {
+				t.Fatal("typed leaf was not restored for release")
+			}
+		})
+	}
+	if out, err := Transpile("EXECUTE dbo.p", d, keywords.DialectPostgreSQL); err != nil || out != "EXECUTE dbo.p" {
+		t.Fatalf("EXECUTE got %q (%v)", out, err)
+	}
+	wantRefusal(t, "DECLARE @n int", d, keywords.DialectPostgreSQL, "DECLARE (procedural body kept as written)")
+}
+
+func TestTSQLTriggerLeafRetarget(t *testing.T) {
+	for _, sql := range []string{
+		"CREATE TRIGGER tr ON dbo.t AFTER INSERT AS BEGIN print 1+1; END",
+		"CREATE TRIGGER tr ON dbo.t AFTER INSERT AS IF 1 = 1 print 1+1",
+		"CREATE TRIGGER tr ON dbo.t AFTER INSERT AS WHILE 1 = 1 print 1+1",
+	} {
+		out, err := Transpile(sql, keywords.DialectSQLServer, keywords.DialectGeneric)
+		if err != nil || out != sql {
+			t.Errorf("retarget %q = %q (%v)", sql, out, err)
+		}
+	}
+}

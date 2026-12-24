@@ -55,6 +55,14 @@ func utilSourceText(t *testing.T, s ast.Statement) string {
 		return stmt.Text
 	case *ast.WhileStatement:
 		return stmt.Text
+	case *ast.DeclareStatement:
+		return stmt.Text
+	case *ast.PrintStatement:
+		return stmt.Text
+	case *ast.ThrowStatement:
+		return stmt.Text
+	case *ast.ExecStatement:
+		return stmt.Text
 	default:
 		t.Fatalf("%T has no utility or conditional source text", s)
 		return ""
@@ -182,6 +190,13 @@ func TestParser_SetStatement(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(string(tt.dialect)+"/"+tt.sql, func(t *testing.T) {
 			stmt := utilParseOne(t, tt.dialect, tt.sql)
+			if tt.dialect == keywords.DialectSQLServer && tt.name == "@i" {
+				v, ok := stmt.(*ast.SetVariableStatement)
+				if !ok || v.Variable != tt.name || v.Text != tt.sql || v.SQL() != tt.sql {
+					t.Fatalf("assignment = %#v", stmt)
+				}
+				return
+			}
 			set, ok := stmt.(*ast.SetStatement)
 			if !ok {
 				t.Fatalf("got %T, want *ast.SetStatement", stmt)
@@ -349,9 +364,10 @@ func TestParser_UtilityStatementVerbatim(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(string(tt.dialect)+"/"+tt.sql, func(t *testing.T) {
 			stmt := utilParseOne(t, tt.dialect, tt.sql)
-			if tt.dialect == keywords.DialectSQLServer && tt.kind == "IF" {
-				if _, ok := stmt.(*ast.IfStatement); !ok {
-					t.Fatalf("got %T, want *ast.IfStatement", stmt)
+			typed := map[string]string{"IF": "*ast.IfStatement", "DECLARE": "*ast.DeclareStatement", "EXEC": "*ast.ExecStatement", "PRINT": "*ast.PrintStatement", "THROW": "*ast.ThrowStatement"}
+			if want := typed[tt.kind]; tt.dialect == keywords.DialectSQLServer && want != "" {
+				if fmt.Sprintf("%T", stmt) != want {
+					t.Fatalf("got %T, want %s", stmt, want)
 				}
 			} else if _, ok := stmt.(*ast.UtilityStatement); !ok {
 				t.Fatalf("got %T, want *ast.UtilityStatement", stmt)

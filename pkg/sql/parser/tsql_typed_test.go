@@ -61,8 +61,8 @@ func TestTSQLTypedS2MixedBlock(t *testing.T) {
 	if !ok || len(conditional.Branches) != 1 {
 		t.Fatalf("IF got %T (%v)", body[3], body[3])
 	}
-	if !tree.HasOpaqueTSQL() {
-		t.Error("opaque PRINT inside typed IF was not reported")
+	if tree.HasOpaqueTSQL() {
+		t.Error("typed PRINT inside IF reported as opaque")
 	}
 }
 

@@ -313,6 +313,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	style := ast.CompactStyle()
 	style.Dialect = string(to)
 	out, err := formatter.FormatASTChecked(tree, style)
+	if err != nil && from == to {
+		// The formatter does not know that the tree is already in this dialect
+		// and refuses forms no other dialect has, such as SQL Server's
+		// @g.ToString(). They need no rewrite here: write the tree as parsed.
+		style.SourceDialect = string(from)
+		out, err = formatter.FormatASTChecked(tree, style)
+	}
 	if err != nil {
 		return "", fmt.Errorf("format: %w", err)
 	}

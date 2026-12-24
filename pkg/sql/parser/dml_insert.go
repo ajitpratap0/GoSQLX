@@ -530,25 +530,9 @@ func (p *Parser) parseInsertExec() (*ast.ExecStatement, error) {
 	}
 
 	for !p.isAnyType(models.TokenTypeSemicolon, models.TokenTypeEOF) && !p.isInsertExecEnd() {
-		arg := &ast.ExecArg{Pos: p.currentLocation()}
-		if p.isType(models.TokenTypePlaceholder) && p.peekToken().Token.Type == models.TokenTypeEq {
-			arg.Name = p.currentToken.Token.Value
-			p.advance() // Consume @name
-			p.advance() // Consume =
-		}
-		if p.isType(models.TokenTypeDefault) && !isDefaultFunction(p.peekToken().Token.Type) {
-			p.advance() // Consume DEFAULT
-			arg.Default = true
-		} else {
-			value, err := p.parseExpression()
-			if err != nil {
-				return nil, err
-			}
-			arg.Value = value
-		}
-		if p.isUnquotedWord("OUTPUT") || p.isUnquotedWord("OUT") {
-			arg.Output = true
-			p.advance()
+		arg, err := p.parseExecArg()
+		if err != nil {
+			return nil, err
 		}
 		exec.Args = append(exec.Args, arg)
 		if !p.isType(models.TokenTypeComma) {
@@ -557,6 +541,31 @@ func (p *Parser) parseInsertExec() (*ast.ExecStatement, error) {
 		p.advance() // Consume ,
 	}
 	return exec, nil
+}
+
+// parseExecArg is shared by INSERT EXEC and standalone EXEC.
+func (p *Parser) parseExecArg() (*ast.ExecArg, error) {
+	arg := &ast.ExecArg{Pos: p.currentLocation()}
+	if p.isType(models.TokenTypePlaceholder) && p.peekToken().Token.Type == models.TokenTypeEq {
+		arg.Name = p.currentToken.Token.Value
+		p.advance() // Consume @name
+		p.advance() // Consume =
+	}
+	if p.isType(models.TokenTypeDefault) && !isDefaultFunction(p.peekToken().Token.Type) {
+		p.advance() // Consume DEFAULT
+		arg.Default = true
+	} else {
+		value, err := p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+		arg.Value = value
+	}
+	if p.isUnquotedWord("OUTPUT") || p.isUnquotedWord("OUT") {
+		arg.Output = true
+		p.advance()
+	}
+	return arg, nil
 }
 
 // isDefaultFunction reports whether DEFAULT followed by a token of type t is

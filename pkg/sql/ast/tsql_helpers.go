@@ -53,7 +53,8 @@ func tsqlRoutineKind(n CreateRoutineStatement) string {
 // StatementKind returns a statement's leading kind for both legacy and typed
 // nodes. Routine kinds preserve PROC versus PROCEDURE as the legacy parser does.
 // CREATE OR ALTER routines have the legacy CREATE kind.
-// EXECUTE normalizes to EXEC, labels return LABEL, and other statements use
+// Parsed EXECUTE keeps its kind. Embedded and hand-built executions without
+// source text normalize to EXEC. Labels return LABEL, and other statements use
 // their upper-cased TokenLiteral. A nil statement returns an empty string.
 func StatementKind(s Statement) string {
 	if tsqlNilNode(s) {
@@ -63,6 +64,9 @@ func StatementKind(s Statement) string {
 	case *UtilityStatement:
 		return node.Kind
 	case *ExecStatement:
+		if node.Text != "" {
+			return node.TokenLiteral()
+		}
 		return "EXEC"
 	case *LabelStatement:
 		return "LABEL"

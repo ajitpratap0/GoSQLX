@@ -141,6 +141,46 @@ func scanInspectReference(s *Scanner, tree *ast.AST) *ScanResult {
 				s.scanStatementText(n.Text, models.Location{}, result)
 				return false
 			}
+		case *ast.DeclareStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.SetVariableStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.PrintStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.ReturnStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.ThrowStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.RaiserrorStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.WaitForStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
+		case *ast.ExecStatement:
+			if n.Text != "" {
+				s.scanStatementText(n.Text, models.Location{}, result)
+				return false
+			}
 		case *ast.SetStatement:
 			s.scanStatementText(n.Text, models.Location{}, result)
 			return false

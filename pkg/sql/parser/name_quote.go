@@ -46,6 +46,9 @@ const (
 	// (see internal/parsehook.ParseForRetarget): the target decides the
 	// delimiters of a double-quoted name.
 	namesRetarget
+	// namesTSQLLeaf retains even optional delimiters when replacing a
+	// verbatim SQL Server statement with a typed one.
+	namesTSQLLeaf
 )
 
 // delimitedNameMustStayQuoted reports whether name, written delimited with
@@ -55,6 +58,9 @@ const (
 func (p *Parser) delimitedNameMustStayQuoted(name string, quote rune) bool {
 	if quote == 0 {
 		return false
+	}
+	if p.names == namesTSQLLeaf {
+		return true
 	}
 	if p.names == namesStable {
 		return namequote.MustStayQuoted(name, keywords.SQLDialect(p.dialect))

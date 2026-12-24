@@ -5,31 +5,32 @@ package transpiler
 
 import "github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 
-// tsqlControlFlowSlot is a statement slot whose typed IF or WHILE statement
+// tsqlControlFlowSlot is a statement slot whose typed T-SQL statement
 // was replaced by its verbatim form.
 type tsqlControlFlowSlot struct {
 	slot          *ast.Statement
 	typed, opaque ast.Statement
 }
 
-// opaqueTSQLControlFlow replaces each typed SQL Server IF and WHILE statement
-// (#861 S3) at the top level and in BEGIN ... END and TRY ... CATCH bodies
-// with the verbatim statement the parser produced before it typed them: a
-// UtilityStatement of kind IF or WHILE with the source text. The transpiler
-// has no rewrite for T-SQL control flow. Across dialects it keeps the
-// statement as written and refuses it as procedural code of its dialect
-// (isTopCompoundKind), so every stage sees the tree it saw before, and the
-// refusal, its position and the order of refusals stay as they were. Nothing
-// inside the statement is rewritten, checked or bound as a parameter.
+// opaqueTSQLControlFlow restores the pre-typing representation before any
+// cross-dialect rewrite. This preserves successful output as well as refusals.
+// IF and WHILE already cover their whole body. BEGIN and TRY/CATCH keep
+// their structure, so replace the individual statements inside them.
 //
 // The returned function puts the typed statements back, so the tree is
 // released whole; it must run before the tree is released.
 func opaqueTSQLControlFlow(stmts []ast.Statement) (restore func()) {
-	if !hasTSQLControlFlow(stmts) {
-		return noRestore // no allocation for the scripts that have none
-	}
 	var slots []tsqlControlFlowSlot
-	replaceTSQLControlFlow(stmts, &slots)
+	replaceTSQLControlFlow(stmts, &slots, false)
+	if len(slots) == 0 {
+		return noRestore
+	}
+	return restoreTSQLSlots(slots)
+}
+
+// Capture the completed slice by value so a script with no replacements
+// does not allocate a captured slice header.
+func restoreTSQLSlots(slots []tsqlControlFlowSlot) func() {
 	return func() {
 		for _, s := range slots {
 			if *s.slot == s.opaque {
@@ -41,43 +42,60 @@ func opaqueTSQLControlFlow(stmts []ast.Statement) (restore func()) {
 
 func noRestore() {}
 
-// hasTSQLControlFlow reports whether opaqueTSQLControlFlow has a statement
-// to replace in list.
-func hasTSQLControlFlow(list []ast.Statement) bool {
-	for _, stmt := range list {
-		switch s := stmt.(type) {
-		case *ast.IfStatement, *ast.WhileStatement:
-			return true
-		case *ast.BlockStatement:
-			if hasTSQLControlFlow(s.Body) {
-				return true
-			}
-		case *ast.TryCatchStatement:
-			if hasTSQLControlFlow(s.Try) || hasTSQLControlFlow(s.Catch) {
-				return true
-			}
-		}
+func replaceTSQLControlFlow(list []ast.Statement, slots *[]tsqlControlFlowSlot, trigger bool) {
+	for i := range list {
+		replaceTSQLSlot(&list[i], slots, trigger)
 	}
-	return false
 }
 
-func replaceTSQLControlFlow(list []ast.Statement, slots *[]tsqlControlFlowSlot) {
-	for i := range list {
-		var opaque *ast.UtilityStatement
-		switch s := list[i].(type) {
-		case *ast.IfStatement:
-			opaque = &ast.UtilityStatement{Kind: "IF", Text: s.Text, Pos: s.Pos}
-		case *ast.WhileStatement:
-			opaque = &ast.UtilityStatement{Kind: "WHILE", Text: s.Text, Pos: s.Pos}
-		case *ast.BlockStatement:
-			replaceTSQLControlFlow(s.Body, slots)
-		case *ast.TryCatchStatement:
-			replaceTSQLControlFlow(s.Try, slots)
-			replaceTSQLControlFlow(s.Catch, slots)
+func replaceTSQLSlot(slot *ast.Statement, slots *[]tsqlControlFlowSlot, trigger bool) {
+	var opaque ast.Statement
+	switch s := (*slot).(type) {
+	case *ast.DeclareStatement:
+		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
+	case *ast.SetVariableStatement:
+		opaque = &ast.SetStatement{Name: s.Variable, Text: s.Text, Pos: s.Pos}
+	case *ast.PrintStatement:
+		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
+	case *ast.ReturnStatement:
+		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
+	case *ast.ThrowStatement:
+		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
+	case *ast.RaiserrorStatement:
+		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
+	case *ast.WaitForStatement:
+		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
+	case *ast.ExecStatement:
+		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
+	case *ast.CreateTriggerStatement:
+		if s.TableFirst {
+			replaceTSQLControlFlow(s.Body, slots, true)
 		}
-		if opaque != nil {
-			*slots = append(*slots, tsqlControlFlowSlot{slot: &list[i], typed: list[i], opaque: opaque})
-			list[i] = opaque
+	case *ast.IfStatement:
+		// S3 left trigger conditionals typed. Preserve their structure
+		// and replace only their newly typed children.
+		if trigger {
+			for _, branch := range s.Branches {
+				replaceTSQLSlot(&branch.Then, slots, true)
+			}
+			replaceTSQLSlot(&s.Else, slots, true)
+			return
 		}
+		opaque = &ast.UtilityStatement{Kind: "IF", Text: s.Text, Pos: s.Pos}
+	case *ast.WhileStatement:
+		if trigger {
+			replaceTSQLSlot(&s.Body, slots, true)
+			return
+		}
+		opaque = &ast.UtilityStatement{Kind: "WHILE", Text: s.Text, Pos: s.Pos}
+	case *ast.BlockStatement:
+		replaceTSQLControlFlow(s.Body, slots, trigger)
+	case *ast.TryCatchStatement:
+		replaceTSQLControlFlow(s.Try, slots, trigger)
+		replaceTSQLControlFlow(s.Catch, slots, trigger)
+	}
+	if opaque != nil {
+		*slots = append(*slots, tsqlControlFlowSlot{slot: slot, typed: *slot, opaque: opaque})
+		*slot = opaque
 	}
 }

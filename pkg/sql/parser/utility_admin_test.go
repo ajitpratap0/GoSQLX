@@ -82,7 +82,7 @@ func TestParser_AdminUtilityStatements(t *testing.T) {
 		{ms, "RECONFIGURE\nSELECT 1", []string{tUtil, tSel}},
 		{ms, "DISABLE TRIGGER t ON x\nSELECT 1", []string{tUtil, tSel}},
 		{ms, "RESTORE DATABASE d FROM DISK = 'x'\nSELECT 1", []string{tUtil, tSel}},
-		{ms, "PRINT 'a'\nRECONFIGURE\nPRINT 'b'", []string{tUtil, tUtil, tUtil}},
+		{ms, "PRINT 'a'\nRECONFIGURE\nPRINT 'b'", []string{"*ast.PrintStatement", tUtil, "*ast.PrintStatement"}},
 		{ms, "ALTER TABLE t DISABLE TRIGGER x\nSELECT 1", []string{"*ast.AlterStatement", tSel}},
 		{pg, "RECONFIGURE", nil},
 		{my, "RESTORE DATABASE d FROM DISK = 'x'", nil},

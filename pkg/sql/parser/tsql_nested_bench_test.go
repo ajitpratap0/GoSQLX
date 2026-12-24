@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/ajitpratap0/GoSQLX/internal/scaletest"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -62,21 +62,6 @@ func nestedAllocs(t *testing.T, sql string) float64 {
 	})
 }
 
-func nestedTime(t *testing.T, sql string) time.Duration {
-	t.Helper()
-	best := time.Duration(1<<63 - 1)
-	for i := 0; i < 7; i++ {
-		start := time.Now()
-		if err := parseNestedOnce(sql); err != nil {
-			t.Fatal(err)
-		}
-		if d := time.Since(start); d < best {
-			best = d
-		}
-	}
-	return best
-}
-
 // TestTSQLNestedBlocksLinear guards against nested typed blocks rescanning
 // and re-rendering their subtree at every level (quadratic in the depth).
 //
@@ -105,18 +90,14 @@ func TestTSQLNestedBlocksLinear(t *testing.T) {
 			if testing.Short() {
 				return
 			}
-			// Scheduling noise only ever adds time, so the best observed time
-			// is the estimate closest to the real cost. Interleave the two
-			// sizes over several rounds so a busy period slows both.
-			sqlSmall, sqlLarge := gen(small), gen(large)
-			t1, t2 := nestedTime(t, sqlSmall), nestedTime(t, sqlLarge)
-			for round := 1; round < 3; round++ {
-				t1 = min(t1, nestedTime(t, sqlSmall))
-				t2 = min(t2, nestedTime(t, sqlLarge))
+			run := func(sql string) func() {
+				return func() {
+					if err := parseNestedOnce(sql); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
-			if ratio := float64(t2) / float64(t1); ratio > timeBound {
-				t.Errorf("time grew %.2fx for %dx nesting (%v -> %v), want linear", ratio, depthFactor, t1, t2)
-			}
+			scaletest.AssertLinearGrowth(t, name, timeBound, run(gen(small)), run(gen(large)))
 		})
 	}
 }

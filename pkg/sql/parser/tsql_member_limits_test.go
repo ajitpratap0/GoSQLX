@@ -66,14 +66,18 @@ func TestSQLServerNestedStaticMemberLinear(t *testing.T) {
 		return
 	}
 	// Time it on a statement whose innermost first argument is a syntax error:
-	// a parse that does not scan ahead stops there, whatever follows, so
-	// parsing the arguments does not hide the cost of scanning them. With one
-	// scan per nested call the ratio is about 6; without, about 1.2.
-	broken := func(depth int) func() {
-		toks := sqlServerTokens(t, strings.Replace(nestedStaticSQL(depth, width), "F(-1,", "F(-1 1,", 1))
+	// a parse that does not scan ahead stops there, whatever follows, so its
+	// time does not depend on the number of arguments, while one scan per
+	// nested call grows with it. Both sizes nest equally deep and the tokens
+	// are prepared outside the timing, so a runner on which deep recursion or
+	// allocation is slow slows both alike. The ratio is about 1, and over 100
+	// with one scan per nested call.
+	broken := func(width int) func() {
+		sql := strings.Replace(nestedStaticSQL(depth, width), "F(-1,", "F(-1 1,", 1)
+		toks := preprocessTokens(sqlServerTokens(t, sql))
 		return func() {
 			p := NewParser(WithDialect(string(keywords.DialectSQLServer)))
-			tree, err := p.ParseFromModelTokens(toks)
+			tree, err := p.parseTokens(toks)
 			p.Release()
 			if err == nil {
 				ast.ReleaseAST(tree)
@@ -81,8 +85,9 @@ func TestSQLServerNestedStaticMemberLinear(t *testing.T) {
 			}
 		}
 	}
-	scaletest.AssertLinearGrowth(t, fmt.Sprintf("1 -> %d nested static calls before %d unread arguments", depth, width), 3.5,
-		broken(1), broken(depth))
+	const few, many = 100, 40000
+	scaletest.AssertLinearGrowth(t, fmt.Sprintf("%d -> %d unread arguments inside %d nested static calls", few, many, depth), 10,
+		broken(few), broken(many))
 }
 
 // TestSQLServerNestedStaticMemberCancellation checks that cancellation stops

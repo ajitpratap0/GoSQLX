@@ -223,6 +223,12 @@ func importsOtherModule(program []block) bool {
 	return false
 }
 
+var (
+	goDirective = regexp.MustCompile(`(?m)^go .*$`)
+	testFile    = regexp.MustCompile(`(?m)^package \w+_test$|\*testing\.T\)`)
+	tempPaths   = regexp.MustCompile(`(?m)^#.*\n|\bp\d{3}/`)
+)
+
 // vet type-checks the programs in a temporary module. Positions in its output
 // are lines of the Markdown files.
 func vet(root string, programs [][]block) (string, error) {
@@ -236,7 +242,7 @@ func vet(root string, programs [][]block) (string, error) {
 	if err != nil {
 		return err.Error(), err
 	}
-	goVersion := regexp.MustCompile(`(?m)^go .*$`).Find(goMod)
+	goVersion := goDirective.Find(goMod)
 	files := map[string]string{
 		"go.mod": fmt.Sprintf("module docexamples\n\n%s\n\nrequire %s v0.0.0\n\nreplace %s => %s\n",
 			goVersion, modulePath, modulePath, strconv.Quote(filepath.ToSlash(root))),
@@ -249,7 +255,7 @@ func vet(root string, programs [][]block) (string, error) {
 			name := b.fileName
 			if name == "" {
 				name = "example.go"
-				if regexp.MustCompile(`(?m)^package \w+_test$|\*testing\.T\)`).MatchString(b.code) {
+				if testFile.MatchString(b.code) {
 					name = "example_test.go"
 				}
 			}
@@ -275,7 +281,7 @@ func vet(root string, programs [][]block) (string, error) {
 	}
 	// "vet: p012/docs/X.md:7: ..." names the temporary directory; drop it and
 	// the "# docexamples/p012" headers, which mean nothing to the reader.
-	output = regexp.MustCompile(`(?m)^#.*\n|\bp\d{3}/`).ReplaceAll(output, nil)
+	output = tempPaths.ReplaceAll(output, nil)
 	return string(bytes.TrimSpace(output)), err
 }
 
@@ -342,7 +348,9 @@ func addNames(names map[string]bool, decl ast.Decl) {
 
 // unknownNames reports each pkg.Name in a snippet where pkg is a GoSQLX
 // package without that name. A package name the snippet also declares as a
-// variable (ast, err := gosqlx.Parse(sql)) is not checked.
+// variable (ast, err := gosqlx.Parse(sql)) is not checked. Declarations are
+// guessed from the next token, so a few wrong names can go unreported, but a
+// correct snippet is not rejected.
 func unknownNames(b block, exports map[string]map[string]bool) []string {
 	type item struct {
 		pos token.Pos

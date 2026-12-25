@@ -44,8 +44,8 @@ export const PROJECT = {
   mcpToolCount: 7,
   /** Minimum supported Go version. */
   minGo: 'Go 1.27+',
-  /** Top-level Go test functions under pkg/ and cmd/ (counted 2026-10-14; a floor, rounded down). */
-  testFunctions: 3100,
+  /** Top-level Go test functions under pkg/ and cmd/ (counted 2026-12-25; a floor, rounded down). */
+  testFunctions: 5200,
   /** SQL-99 compliance is an estimate, see docs/sql99-compliance-analysis.md. */
   sql99: '~80\u201385%',
 } as const;
@@ -107,6 +107,8 @@ export const BENCH_ENV = {
   hardware: 'Apple M4',
   goVersion: 'Go 1.27',
   stage: 'parse stage',
+  /** Number of runs behind each median. */
+  runs: 20,
   /** Date the PARSE_BENCHMARKS figures were re-measured (ISO). */
   measuredOn: '2026-12-25',
   /** Parse-stage benchmark source file and CI baseline file, as repo paths. */
@@ -151,7 +153,7 @@ export const HEADLINE_OPS_PER_SEC = opsPerSec(PARSE_BENCHMARKS[0].nsPerOp);
 /** Short stage-labelled caption for the headline figure. */
 export const HEADLINE_CAPTION = `simple SELECT, ${BENCH_ENV.stage}, ${BENCH_ENV.hardware}, ${BENCH_ENV.goVersion}`;
 
-/** "3,100+" style formatting for counts. */
+/** "5,200+" style formatting for counts. */
 export function formatCount(n: number): string {
   return `${n.toLocaleString('en-US')}+`;
 }

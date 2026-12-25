@@ -14,8 +14,8 @@ export interface Doc {
   description: string;
   content: string;
   category: string;
-  /** Last content change (ISO 8601): git commit date, mtime fallback. Used for TechArticle dateModified. */
-  modifiedAt: string;
+  /** Last content change (ISO 8601 git commit date), or undefined when it is unknown. */
+  modifiedAt?: string;
   /** Path of the source file relative to the repo root (for edit-on-GitHub links). */
   file: string;
 }
@@ -28,43 +28,33 @@ export interface DocHeading {
 
 const DOCS_DIR = path.join(process.cwd(), '..', 'docs');
 
-let shallowClone: boolean | null = null;
-
-function isShallowClone(): boolean {
-  if (shallowClone === null) {
-    try {
-      shallowClone =
-        execFileSync('git', ['rev-parse', '--is-shallow-repository'], {
-          cwd: DOCS_DIR,
-          encoding: 'utf-8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }).trim() !== 'false';
-    } catch {
-      shallowClone = true;
-    }
-  }
-  return shallowClone;
-}
-
 /**
- * Date the doc file last changed. Uses the git commit date, but falls back to the
- * file mtime when git history is unavailable or shallow (Vercel clones are shallow,
- * so every file would otherwise report the tip commit date).
+ * Git commit date (ISO 8601) of the last change to a file, or undefined when git
+ * history does not reach that change. In a shallow clone, the oldest commit has no
+ * parents and seems to add every file, so its date is not the date of the change.
+ * scripts/fetch-history.sh completes shallow clones before a build. File mtimes are
+ * never used: in a fresh clone they are the time of the deploy.
  */
-export function getLastUpdated(filePath: string): string {
-  if (!isShallowClone()) {
-    try {
-      const out = execFileSync('git', ['log', '-1', '--format=%cI', '--', filePath], {
+function getLastUpdated(filePath: string): string | undefined {
+  try {
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
         cwd: DOCS_DIR,
         encoding: 'utf-8',
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
-      if (out) return out;
-    } catch {
-      // fall through to mtime
-    }
+    const [date, parents] = git('log', '-1', '--format=%cI%n%P', '--', filePath).split('\n');
+    if (!date) return undefined;
+    if (!parents && git('rev-parse', '--is-shallow-repository') !== 'false') return undefined;
+    return date;
+  } catch {
+    return undefined;
   }
-  return fs.statSync(filePath).mtime.toISOString();
+}
+
+/** Last content change of a docs file given relative to docs/ (see DOCS_SIDEBAR). */
+export function getDocLastUpdated(file: string): string | undefined {
+  return getLastUpdated(path.join(DOCS_DIR, file));
 }
 
 function extractTitleFromMarkdown(content: string): string {
@@ -254,7 +244,7 @@ export function getDocBySlug(slug: string): Doc | null {
     description: sidebarItem.description,
     content: rewriteDocLinks(content, sidebarItem.file),
     category: categoryName,
-    modifiedAt: getLastUpdated(filePath),
+    modifiedAt: getDocLastUpdated(sidebarItem.file),
     file: `docs/${sidebarItem.file}`,
   };
 }

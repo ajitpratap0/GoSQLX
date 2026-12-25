@@ -484,17 +484,22 @@ is copied unchanged; see
 
 ```go
 import (
-    "context"
-    "github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+    "database/sql"
+    "fmt"
+
     "github.com/ajitpratap0/GoSQLX/pkg/schema/postgres"
 )
 
-loader, _ := postgres.New("postgres://user:pw@host/db")
-defer loader.Close()
-
-schema, _ := gosqlx.LoadSchema(context.Background(), loader)
-for _, table := range schema.Tables {
-    fmt.Printf("%s.%s (%d columns)\n", table.Schema, table.Name, len(table.Columns))
+// db is an open *sql.DB from the PostgreSQL driver you use.
+func printTables(db *sql.DB) error {
+    schema, err := postgres.NewLoader().Load(db, "public")
+    if err != nil {
+        return err
+    }
+    for _, table := range schema.Tables {
+        fmt.Printf("%s (%d columns)\n", table.Name, len(table.Columns))
+    }
+    return nil
 }
 ```
 
@@ -505,10 +510,10 @@ Also available: `pkg/schema/mysql` and `pkg/schema/sqlite`.
 ```go
 import "github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 
-norm := fingerprint.Normalize("SELECT * FROM users WHERE id = 123")
+norm, err := fingerprint.Normalize("SELECT * FROM users WHERE id = 123")
 // norm: "SELECT * FROM users WHERE id = ?"
 
-hash := fingerprint.Fingerprint("SELECT * FROM users WHERE id = 123")
+hash, err := fingerprint.Fingerprint("SELECT * FROM users WHERE id = 123")
 // hash: deterministic SHA-256 of the normalized form
 ```
 
@@ -628,6 +633,7 @@ The legacy string-based `token.Type` system has been completely removed. All tok
 
 #### Step 1: Update Token Creation
 
+<!-- old API -->
 ```go
 // BEFORE (v1.7.0)
 import "github.com/ajitpratap0/GoSQLX/pkg/sql/token"
@@ -650,6 +656,7 @@ tok := token.Token{
 
 #### Step 2: Update Token Type Comparisons
 
+<!-- old API -->
 ```go
 // BEFORE (v1.7.0) - string comparison
 if tok.Type == token.SELECT {
@@ -720,6 +727,7 @@ tokenType := tok.Type       // ModelType renamed to Type
 
 #### Step 5: Replace ConvertTokensForParser
 
+<!-- old API -->
 ```go
 // BEFORE (v1.7.0)
 tokens, _ := tkz.Tokenize([]byte(sql))

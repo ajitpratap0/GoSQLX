@@ -5,4 +5,5 @@ SELECT
 FROM users
 WHERE
     active = true
-ORDER BY created_at DESC
+    AND role IN ('admin', 'user')
+ORDER BY created_at DESC;

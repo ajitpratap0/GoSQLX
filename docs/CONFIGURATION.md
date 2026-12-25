@@ -57,7 +57,7 @@ validate:
   recursive: <bool>             # Recursively process directories
   pattern: <string>             # File pattern for recursive processing
   security:
-    max_file_size: <int>        # Maximum file size in bytes
+    max_file_size: <int>        # Accepted but not applied yet (limit is 10 MB)
 
 output:
   format: <string>              # Output format
@@ -206,13 +206,7 @@ validate:
 
 #### `validate.security.max_file_size`
 
-Maximum file size to process (bytes).
-
-```yaml
-validate:
-  security:
-    max_file_size: 52428800  # 50 MB
-```
+The configuration accepts this option, but the CLI does not apply it yet. Files over 10 MB (10,485,760 bytes) are always rejected.
 
 ### Output Options
 
@@ -356,8 +350,6 @@ validate:
   strict_mode: true
   recursive: true
   pattern: "*.sql"
-  security:
-    max_file_size: 52428800
 
 output:
   format: json

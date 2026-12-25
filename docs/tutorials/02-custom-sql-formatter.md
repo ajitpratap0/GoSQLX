@@ -13,7 +13,7 @@ In this tutorial, you'll create a SQL formatter that enforces your team's coding
 
 ## What You'll Learn
 
-- How to traverse and manipulate SQL AST with GoSQLX
+- How to read a GoSQLX AST and write it back as SQL
 - Implementing custom formatting rules
 - Building configurable CLI tools
 - Integration with development workflows
@@ -29,11 +29,10 @@ In this tutorial, you'll create a SQL formatter that enforces your team's coding
 
 Good SQL formatting improves readability and maintainability. Common formatting preferences include:
 
-- **Keyword casing**: UPPER, lower, or Title Case for SQL keywords
+- **Keyword casing**: UPPER or lower case for SQL keywords
 - **Indentation**: 2 or 4 spaces, or tabs
-- **Line length**: Maximum characters per line
 - **Comma placement**: Leading or trailing in SELECT lists
-- **JOIN alignment**: How to align JOIN clauses
+- **Condition layout**: One `AND` condition per line in `WHERE`
 
 Example of unformatted SQL:
 ```sql
@@ -43,9 +42,9 @@ select id,name,email from users where active=true and role in ('admin','user') o
 After formatting:
 ```sql
 SELECT
-    id,
-    name,
-    email
+    id
+    , name
+    , email
 FROM users
 WHERE
     active = true
@@ -73,64 +72,65 @@ package main
 
 import (
     "encoding/json"
+    "errors"
+    "fmt"
+    "io/fs"
     "os"
+    "path/filepath"
 )
 
 // FormatterConfig holds all formatting preferences
 type FormatterConfig struct {
-    // Keyword casing: "upper", "lower", "title"
+    // Keyword casing: "upper" or "lower"
     KeywordCase string `json:"keyword_case"`
 
     // Indentation: number of spaces (use 0 for tabs)
     IndentSpaces int `json:"indent_spaces"`
 
-    // Maximum line length before wrapping
-    MaxLineLength int `json:"max_line_length"`
-
-    // Comma style: "leading", "trailing"
+    // Comma style: "leading" or "trailing"
     CommaStyle string `json:"comma_style"`
-
-    // Add spaces around operators (=, +, -, etc.)
-    SpaceAroundOperators bool `json:"space_around_operators"`
-
-    // Align JOIN keywords
-    AlignJoins bool `json:"align_joins"`
-
-    // Uppercase function names
-    UppercaseFunctions bool `json:"uppercase_functions"`
 }
 
 // DefaultConfig returns the default formatting configuration
 func DefaultConfig() FormatterConfig {
     return FormatterConfig{
-        KeywordCase:          "upper",
-        IndentSpaces:         4,
-        MaxLineLength:        80,
-        CommaStyle:           "leading",
-        SpaceAroundOperators: true,
-        AlignJoins:           true,
-        UppercaseFunctions:   true,
+        KeywordCase:  "upper",
+        IndentSpaces: 4,
+        CommaStyle:   "leading",
     }
 }
 
-// LoadConfig loads configuration from a JSON file
-func LoadConfig(filePath string) (FormatterConfig, error) {
-    // If file doesn't exist, return default config
-    if _, err := os.Stat(filePath); os.IsNotExist(err) {
-        return DefaultConfig(), nil
+// Validate reports settings the formatter does not know
+func (c FormatterConfig) Validate() error {
+    if c.KeywordCase != "upper" && c.KeywordCase != "lower" {
+        return fmt.Errorf("keyword_case must be upper or lower, got %q", c.KeywordCase)
     }
+    if c.CommaStyle != "leading" && c.CommaStyle != "trailing" {
+        return fmt.Errorf("comma_style must be leading or trailing, got %q", c.CommaStyle)
+    }
+    if c.IndentSpaces < 0 {
+        return fmt.Errorf("indent_spaces must not be negative, got %d", c.IndentSpaces)
+    }
+    return nil
+}
 
-    data, err := os.ReadFile(filePath)
+// LoadConfig loads configuration from a JSON file. Settings missing from the
+// file keep their defaults, and a missing file means all defaults.
+func LoadConfig(filePath string) (FormatterConfig, error) {
+    config := DefaultConfig()
+
+    data, err := os.ReadFile(filepath.Clean(filePath))
+    if errors.Is(err, fs.ErrNotExist) {
+        return config, nil
+    }
     if err != nil {
         return FormatterConfig{}, err
     }
 
-    var config FormatterConfig
     if err := json.Unmarshal(data, &config); err != nil {
         return FormatterConfig{}, err
     }
-
-    return config, nil
+    return config, config.Validate()
 }
 
 // SaveConfig saves configuration to a JSON file
@@ -140,11 +140,15 @@ func SaveConfig(config FormatterConfig, filePath string) error {
         return err
     }
 
-    return os.WriteFile(filePath, data, 0644)
+    return os.WriteFile(filePath, append(data, '\n'), 0600)
 }
 ```
 
 ## Step 4: Create the Formatter Core
+
+`FormatStatement` and `FormatExpression` from `pkg/formatter` can already write every statement and expression GoSQLX parses. The custom part is the layout of a `SELECT`: one column per line, your comma style, and one line per `AND` condition.
+
+A custom layout must never lose part of a query. `sameStatement` guards against that: it parses the new text and compares it with the original. If a clause is missing, for example a `WITH` or an `OFFSET` that `formatSelect` does not write, the formatter uses the built-in layout for that statement instead.
 
 Create `formatter.go`:
 
@@ -152,379 +156,209 @@ Create `formatter.go`:
 package main
 
 import (
-    "bytes"
+    "context"
     "fmt"
+    "strconv"
     "strings"
 
+    "github.com/ajitpratap0/GoSQLX/pkg/formatter"
+    "github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
     "github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
-    "github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
-    "github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 // Formatter handles SQL formatting with custom rules
 type Formatter struct {
     config FormatterConfig
-    buffer *bytes.Buffer
-    indent int
 }
 
 // NewFormatter creates a new formatter with the given configuration
 func NewFormatter(config FormatterConfig) *Formatter {
-    return &Formatter{
-        config: config,
-        buffer: &bytes.Buffer{},
-        indent: 0,
-    }
+    return &Formatter{config: config}
 }
 
 // Format formats SQL according to the configuration
 func (f *Formatter) Format(sql string) (string, error) {
-    // Reset buffer
-    f.buffer.Reset()
-    f.indent = 0
-
-    // Get tokenizer from pool
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)
-
-    // Tokenize
-    tokens, err := tkz.Tokenize([]byte(sql))
-    if err != nil {
-        return "", fmt.Errorf("tokenization error: %w", err)
-    }
-
-    // Convert tokens for parser
-    p := parser.NewParser()
-    defer p.Release()
-    if err != nil {
-        return "", fmt.Errorf("token conversion error: %w", err)
-    }
-
-    // Create parser and parse
-    p := parser.NewParser()
-
-    result, err := p.ParseFromModelTokens(tokens)
+    parsed, err := gosqlx.ParseTree(context.Background(), sql, gosqlx.WithComments())
     if err != nil {
         return "", fmt.Errorf("parse error: %w", err)
     }
+    defer parsed.Release()
+    tree := parsed.Raw()
 
-    // Format the AST
-    f.formatNode(result)
-
-    return f.buffer.String(), nil
-}
-
-// formatNode formats an AST node
-func (f *Formatter) formatNode(node ast.Node) {
-    if node == nil {
-        return
+    // The custom layout below does not place comments, so leave them to the
+    // GoSQLX formatter, which keeps them.
+    if len(tree.Comments) > 0 {
+        return formatter.FormatAST(tree, f.options()) + "\n", nil
     }
 
-    switch n := node.(type) {
-    case *ast.SelectStatement:
-        f.formatSelectStatement(n)
-    case *ast.InsertStatement:
-        f.formatInsertStatement(n)
-    case *ast.UpdateStatement:
-        f.formatUpdateStatement(n)
-    case *ast.DeleteStatement:
-        f.formatDeleteStatement(n)
-    default:
-        // Fallback: just write the token literal
-        f.writeString(node.TokenLiteral())
+    var out strings.Builder
+    for _, stmt := range tree.Statements {
+        out.WriteString(f.formatStatement(stmt))
+        out.WriteString(";\n")
     }
+    return out.String(), nil
 }
 
-// formatSelectStatement formats a SELECT statement
-func (f *Formatter) formatSelectStatement(stmt *ast.SelectStatement) {
-    // SELECT keyword
-    f.writeKeyword("SELECT")
-    f.newline()
+// formatStatement uses the custom layout for the SELECT statements it can
+// write completely, and the GoSQLX formatter for everything else.
+func (f *Formatter) formatStatement(stmt ast.Statement) string {
+    if sel, ok := stmt.(*ast.SelectStatement); ok {
+        if text := f.formatSelect(sel); sameStatement(sel, text) {
+            return text
+        }
+    }
+    return formatter.FormatStatement(stmt, f.options())
+}
 
-    // Indent for columns
-    f.increaseIndent()
+// sameStatement reports whether text still means what sel meant: it parses,
+// and both give the same SQL when GoSQLX writes them (ignoring keyword case).
+// A clause formatSelect does not know about would be missing from text and
+// fail this check.
+func sameStatement(sel *ast.SelectStatement, text string) bool {
+    tree, err := gosqlx.Parse(text)
+    if err != nil || len(tree.Statements) != 1 {
+        return false
+    }
+    again, ok := tree.Statements[0].(*ast.SelectStatement)
+    return ok && strings.EqualFold(again.SQL(), sel.SQL())
+}
 
-    // Format columns
-    if stmt.Columns != nil {
-        for i, col := range stmt.Columns {
-            switch {
-            case i == 0:
-                f.writeIndent()
-            case f.config.CommaStyle == "trailing":
-                f.writeString(",")
-                f.newline()
-                f.writeIndent()
-            default:
-                // Leading commas sit inside the indent: "    , name".
-                f.newline()
-                f.writeIndent()
-                f.writeString(", ")
+// formatSelect writes the common SELECT clauses in the team's layout
+func (f *Formatter) formatSelect(stmt *ast.SelectStatement) string {
+    lines := []string{f.keyword("SELECT")}
+    lines = append(lines, f.columnLines(stmt.Columns)...)
+
+    if len(stmt.From) > 0 {
+        tables := make([]string, len(stmt.From))
+        for i, table := range stmt.From {
+            tables[i] = f.tableName(table)
+        }
+        lines = append(lines, f.keyword("FROM")+" "+strings.Join(tables, ", "))
+    }
+
+    for _, join := range stmt.Joins {
+        line := f.keyword(join.Type+" JOIN") + " " + f.tableName(join.Right)
+        if join.Condition != nil {
+            line += " " + f.keyword("ON") + " " + f.expression(join.Condition)
+        }
+        lines = append(lines, line)
+    }
+
+    if stmt.Where != nil {
+        lines = append(lines, f.keyword("WHERE"))
+        for i, condition := range splitAnd(stmt.Where) {
+            prefix := ""
+            if i > 0 {
+                prefix = f.keyword("AND") + " "
             }
-            f.formatExpression(col)
+            lines = append(lines, f.indent()+prefix+f.expression(condition))
         }
     }
 
-    f.decreaseIndent()
-    f.newline()
-
-    // FROM clause
-    if stmt.From != nil {
-        f.writeKeyword("FROM")
-        f.writeString(" ")
-        f.formatTableReference(stmt.From)
-        f.newline()
-    }
-
-    // WHERE clause
-    if stmt.Where != nil {
-        f.writeKeyword("WHERE")
-        f.newline()
-        f.increaseIndent()
-        f.writeIndent()
-        f.formatExpression(stmt.Where)
-        f.decreaseIndent()
-        f.newline()
-    }
-
-    // GROUP BY clause
     if len(stmt.GroupBy) > 0 {
-        f.writeKeyword("GROUP BY")
-        f.writeString(" ")
-        for i, expr := range stmt.GroupBy {
-            if i > 0 {
-                f.writeString(", ")
-            }
-            f.formatExpression(expr)
-        }
-        f.newline()
+        lines = append(lines, f.keyword("GROUP BY")+" "+f.expressionList(stmt.GroupBy))
     }
 
-    // ORDER BY clause
+    if stmt.Having != nil {
+        lines = append(lines, f.keyword("HAVING")+" "+f.expression(stmt.Having))
+    }
+
     if len(stmt.OrderBy) > 0 {
-        f.writeKeyword("ORDER BY")
-        f.writeString(" ")
-        for i, order := range stmt.OrderBy {
-            if i > 0 {
-                f.writeString(", ")
-            }
-            f.formatExpression(order.Expression)
-            if !order.Ascending {
-                f.writeString(" ")
-                f.writeKeyword("DESC")
+        items := make([]string, len(stmt.OrderBy))
+        for i, item := range stmt.OrderBy {
+            items[i] = f.expression(item.Expression)
+            if !item.Ascending {
+                items[i] += " " + f.keyword("DESC")
             }
         }
-        f.newline()
+        lines = append(lines, f.keyword("ORDER BY")+" "+strings.Join(items, ", "))
     }
 
-    // LIMIT clause
     if stmt.Limit != nil {
-        f.writeKeyword("LIMIT")
-        f.writeString(" ")
-        f.formatExpression(stmt.Limit)
-        f.newline()
+        lines = append(lines, f.keyword("LIMIT")+" "+strconv.Itoa(*stmt.Limit))
     }
+
+    return strings.Join(lines, "\n")
 }
 
-// formatInsertStatement formats an INSERT statement
-func (f *Formatter) formatInsertStatement(stmt *ast.InsertStatement) {
-    f.writeKeyword("INSERT INTO")
-    f.writeString(" ")
-    f.writeString(stmt.Table.TokenLiteral())
-
-    if len(stmt.Columns) > 0 {
-        f.writeString(" (")
-        for i, col := range stmt.Columns {
-            if i > 0 {
-                f.writeString(", ")
-            }
-            f.writeString(col.TokenLiteral())
+// columnLines puts each column on its own line with the configured commas
+func (f *Formatter) columnLines(columns []ast.Expression) []string {
+    lines := make([]string, len(columns))
+    for i, column := range columns {
+        text := f.expression(column)
+        switch {
+        case f.config.CommaStyle == "leading" && i > 0:
+            text = ", " + text
+        case f.config.CommaStyle == "trailing" && i < len(columns)-1:
+            text += ","
         }
-        f.writeString(")")
+        lines[i] = f.indent() + text
     }
-
-    f.newline()
-    f.writeKeyword("VALUES")
-    f.writeString(" ")
-
-    // Format values
-    if stmt.Values != nil {
-        f.writeString("(")
-        for i, val := range stmt.Values {
-            if i > 0 {
-                f.writeString(", ")
-            }
-            f.formatExpression(val)
-        }
-        f.writeString(")")
-    }
-
-    f.newline()
+    return lines
 }
 
-// formatUpdateStatement formats an UPDATE statement
-func (f *Formatter) formatUpdateStatement(stmt *ast.UpdateStatement) {
-    f.writeKeyword("UPDATE")
-    f.writeString(" ")
-    f.writeString(stmt.Table.TokenLiteral())
-    f.newline()
-
-    f.writeKeyword("SET")
-    f.newline()
-    f.increaseIndent()
-
-    for i, assignment := range stmt.Assignments {
-        if i > 0 {
-            if f.config.CommaStyle == "trailing" {
-                f.writeString(",")
-                f.newline()
-            } else {
-                f.newline()
-                f.writeString(", ")
-            }
-        }
-        f.writeIndent()
-        f.writeString(assignment.Column.TokenLiteral())
-        if f.config.SpaceAroundOperators {
-            f.writeString(" = ")
-        } else {
-            f.writeString("=")
-        }
-        f.formatExpression(assignment.Value)
+// splitAnd returns the conditions joined by top-level ANDs, left to right
+func splitAnd(expr ast.Expression) []ast.Expression {
+    if and, ok := expr.(*ast.BinaryExpression); ok && strings.EqualFold(and.Operator, "AND") {
+        return append(splitAnd(and.Left), splitAnd(and.Right)...)
     }
-
-    f.decreaseIndent()
-    f.newline()
-
-    if stmt.Where != nil {
-        f.writeKeyword("WHERE")
-        f.writeString(" ")
-        f.formatExpression(stmt.Where)
-        f.newline()
-    }
+    return []ast.Expression{expr}
 }
 
-// formatDeleteStatement formats a DELETE statement
-func (f *Formatter) formatDeleteStatement(stmt *ast.DeleteStatement) {
-    f.writeKeyword("DELETE FROM")
-    f.writeString(" ")
-    f.writeString(stmt.Table.TokenLiteral())
-    f.newline()
-
-    if stmt.Where != nil {
-        f.writeKeyword("WHERE")
-        f.writeString(" ")
-        f.formatExpression(stmt.Where)
-        f.newline()
+// tableName writes a table and its alias
+func (f *Formatter) tableName(table ast.TableReference) string {
+    if table.Alias == "" {
+        return table.Name
     }
+    return table.Name + " " + table.Alias
 }
 
-// formatExpression formats an expression
-func (f *Formatter) formatExpression(expr ast.Expression) {
-    if expr == nil {
-        return
+// expression lets GoSQLX write an expression, so every operator, function and
+// subquery it can parse is covered.
+func (f *Formatter) expression(expr ast.Expression) string {
+    options := f.options()
+    options.NewlinePerClause = false
+    return formatter.FormatExpression(expr, options)
+}
+
+func (f *Formatter) expressionList(list []ast.Expression) string {
+    items := make([]string, len(list))
+    for i, expr := range list {
+        items[i] = f.expression(expr)
     }
-
-    switch e := expr.(type) {
-    case *ast.Identifier:
-        f.writeString(e.Value)
-    case *ast.IntegerLiteral:
-        f.writeString(e.TokenLiteral())
-    case *ast.StringLiteral:
-        f.writeString("'")
-        f.writeString(e.Value)
-        f.writeString("'")
-    case *ast.BinaryExpression:
-        f.formatExpression(e.Left)
-        if f.config.SpaceAroundOperators {
-            f.writeString(" ")
-        }
-        f.writeString(e.Operator)
-        if f.config.SpaceAroundOperators {
-            f.writeString(" ")
-        }
-        f.formatExpression(e.Right)
-    case *ast.FunctionCall:
-        funcName := e.Name.Value
-        if f.config.UppercaseFunctions {
-            funcName = strings.ToUpper(funcName)
-        }
-        f.writeString(funcName)
-        f.writeString("(")
-        for i, arg := range e.Arguments {
-            if i > 0 {
-                f.writeString(", ")
-            }
-            f.formatExpression(arg)
-        }
-        f.writeString(")")
-    default:
-        f.writeString(expr.TokenLiteral())
-    }
+    return strings.Join(items, ", ")
 }
 
-// formatTableReference formats a table reference
-func (f *Formatter) formatTableReference(table ast.Node) {
-    if table == nil {
-        return
-    }
-    f.writeString(table.TokenLiteral())
-}
-
-// writeKeyword writes a keyword with proper casing
-func (f *Formatter) writeKeyword(keyword string) {
-    switch f.config.KeywordCase {
-    case "upper":
-        f.writeString(strings.ToUpper(keyword))
-    case "lower":
-        f.writeString(strings.ToLower(keyword))
-    case "title":
-        // Title case for keywords (capitalize first letter of each word)
-        words := strings.Fields(strings.ToLower(keyword))
-        for i, word := range words {
-            if len(word) > 0 {
-                words[i] = strings.ToUpper(word[:1]) + word[1:]
-            }
-        }
-        f.writeString(strings.Join(words, " "))
-    default:
-        f.writeString(keyword)
-    }
-}
-
-// writeString writes a string to the buffer
-func (f *Formatter) writeString(s string) {
-    f.buffer.WriteString(s)
-}
-
-// newline writes a newline and resets to proper indentation
-func (f *Formatter) newline() {
-    f.buffer.WriteString("\n")
-}
-
-// writeIndent writes the current indentation
-func (f *Formatter) writeIndent() {
+// options translates the configuration for the GoSQLX formatter
+func (f *Formatter) options() ast.FormatOptions {
+    options := ast.ReadableStyle()
+    options.AddSemicolon = false
+    options.IndentWidth = f.config.IndentSpaces
     if f.config.IndentSpaces == 0 {
-        for i := 0; i < f.indent; i++ {
-            f.buffer.WriteString("\t")
-        }
-    } else {
-        spaces := f.indent * f.config.IndentSpaces
-        for i := 0; i < spaces; i++ {
-            f.buffer.WriteString(" ")
-        }
+        options.IndentStyle = ast.IndentTabs
+        options.IndentWidth = 1
     }
+    options.KeywordCase = ast.KeywordUpper
+    if f.config.KeywordCase == "lower" {
+        options.KeywordCase = ast.KeywordLower
+    }
+    return options
 }
 
-// increaseIndent increases indentation level
-func (f *Formatter) increaseIndent() {
-    f.indent++
+// keyword writes a keyword with the configured casing
+func (f *Formatter) keyword(word string) string {
+    if f.config.KeywordCase == "lower" {
+        return strings.ToLower(word)
+    }
+    return strings.ToUpper(word)
 }
 
-// decreaseIndent decreases indentation level
-func (f *Formatter) decreaseIndent() {
-    if f.indent > 0 {
-        f.indent--
+// indent returns one level of indentation
+func (f *Formatter) indent() string {
+    if f.config.IndentSpaces == 0 {
+        return "\t"
     }
+    return strings.Repeat(" ", f.config.IndentSpaces)
 }
 ```
 
@@ -597,16 +431,7 @@ func initCommand() {
     }
 
     fmt.Printf("Created default config file: %s\n", configPath)
-    fmt.Println("\nEdit this file to customize formatting rules:")
-    fmt.Printf("  {\n")
-    fmt.Printf("    \"keyword_case\": \"upper\",\n")
-    fmt.Printf("    \"indent_spaces\": 4,\n")
-    fmt.Printf("    \"max_line_length\": 80,\n")
-    fmt.Printf("    \"comma_style\": \"leading\",\n")
-    fmt.Printf("    \"space_around_operators\": true,\n")
-    fmt.Printf("    \"align_joins\": true,\n")
-    fmt.Printf("    \"uppercase_functions\": true\n")
-    fmt.Printf("  }\n")
+    fmt.Println("Edit this file to customize formatting rules.")
 }
 
 func formatCommand() {
@@ -651,7 +476,7 @@ func formatCommand() {
     }
 
     // Read SQL file
-    content, err := os.ReadFile(filePath)
+    content, err := os.ReadFile(filepath.Clean(filePath))
     if err != nil {
         fmt.Printf("Error reading file: %v\n", err)
         os.Exit(1)
@@ -667,7 +492,7 @@ func formatCommand() {
 
     // Output or write to file
     if inPlace {
-        if err := os.WriteFile(filePath, []byte(formatted), 0644); err != nil {
+        if err := os.WriteFile(filePath, []byte(formatted), 0600); err != nil {
             fmt.Printf("Error writing file: %v\n", err)
             os.Exit(1)
         }
@@ -712,8 +537,9 @@ SELECT
     , email
 FROM users
 WHERE
-    active = true AND role IN ('admin', 'user')
-ORDER BY created_at DESC
+    active = true
+    AND role IN ('admin', 'user')
+ORDER BY created_at DESC;
 ```
 
 Format in-place:
@@ -731,11 +557,7 @@ Edit `.sqlformat.json` to change formatting style:
 {
   "keyword_case": "lower",
   "indent_spaces": 2,
-  "max_line_length": 100,
-  "comma_style": "trailing",
-  "space_around_operators": true,
-  "align_joins": true,
-  "uppercase_functions": false
+  "comma_style": "trailing"
 }
 ```
 
@@ -748,8 +570,9 @@ select
   email
 from users
 where
-  active = true and role in ('admin', 'user')
-order by created_at desc
+  active = true
+  and role in ('admin', 'user')
+order by created_at desc;
 ```
 
 ## Step 8: Pre-commit Hook Integration
@@ -884,22 +707,6 @@ check-sql-format:
 
 ## Advanced Features
 
-### Team-Specific Rules
-
-Add custom rules to `config.go`:
-
-```go
-type FormatterConfig struct {
-    // ... existing fields ...
-
-    // Team-specific rules
-    RequireTableAliases     bool     `json:"require_table_aliases"`
-    ForbiddenKeywords       []string `json:"forbidden_keywords"`
-    PreferredJoinStyle      string   `json:"preferred_join_style"` // "explicit", "implicit"
-    MaxSubqueryDepth        int      `json:"max_subquery_depth"`
-}
-```
-
 ### Add Batch Processing
 
 Process multiple files:
@@ -928,7 +735,9 @@ func formatDirectory(dirPath string, config FormatterConfig, inPlace bool) error
         }
 
         if inPlace {
-            os.WriteFile(path, []byte(formatted), 0644)
+            if err := os.WriteFile(path, []byte(formatted), info.Mode()); err != nil {
+                return err
+            }
             fmt.Printf("Formatted: %s\n", path)
         } else {
             fmt.Printf("=== %s ===\n%s\n", path, formatted)
@@ -945,7 +754,7 @@ func formatDirectory(dirPath string, config FormatterConfig, inPlace bool) error
 **Solution**: The SQL has syntax errors. Run it through the validator from the SQL Validator tutorial first.
 
 ### Issue: Formatting changes semantics
-**Solution**: This shouldn't happen. Report as a bug. Always test formatted SQL before committing.
+**Solution**: `sameStatement` is there to prevent this. If you find a case it misses, please [open an issue](https://github.com/ajitpratap0/GoSQLX/issues) with the query.
 
 ### Issue: Config file not found
 **Solution**: Run `sql-formatter init` to create a default config file.
@@ -957,7 +766,7 @@ func formatDirectory(dirPath string, config FormatterConfig, inPlace bool) error
 
 Now that you have a SQL formatter, you can:
 
-1. **Add more formatting rules**: Implement window function formatting, CTE formatting
+1. **Add more formatting rules**: Lay out CTEs and `UNION` queries your own way instead of using the built-in layout
 2. **Create a diff mode**: Show what would change without modifying files
 3. **Add auto-fix mode**: Automatically format on file save in your editor
 4. **Build a language server**: Integrate with IDEs for real-time formatting
@@ -980,9 +789,10 @@ go build
 
 You've learned how to:
 - Build a configurable SQL formatter using GoSQLX AST
-- Implement custom formatting rules (keyword casing, indentation, operators)
+- Implement custom formatting rules (keyword casing, indentation, comma style)
+- Check that a formatter never drops part of a query
 - Create a CLI tool with multiple commands
 - Integrate formatting into development workflows (pre-commit hooks, CI/CD)
 - Share formatting standards across a team with configuration files
 
-This formatter is production-ready and can be customized to match your team's SQL coding standards!
+If the built-in layout already suits your team, call `gosqlx.Format` or run `gosqlx format` instead. See [Format SQL in Go](../guides/format-sql-in-go.md).

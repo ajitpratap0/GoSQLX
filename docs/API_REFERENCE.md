@@ -101,10 +101,6 @@ defer p.Release()
 // AST
 astObj := ast.NewAST()
 defer ast.ReleaseAST(astObj)
-
-// Statements
-stmt := ast.NewSelectStatement()
-defer ast.ReleaseSelectStatement(stmt)
 ```
 
 ### Batch Processing
@@ -147,19 +143,15 @@ import (
     "github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
     "github.com/ajitpratap0/GoSQLX/pkg/sql/security"
     "github.com/ajitpratap0/GoSQLX/pkg/metrics"
-    "github.com/ajitpratap0/GoSQLX/pkg/config"
 )
 
 func main() {
-    // Load configuration
-    cfg, _ := config.Load(".gosqlx.yml")
-
     // Enable metrics
     metrics.Enable()
     defer func() {
-        snapshot := metrics.GetSnapshot()
-        fmt.Printf("Processed %d queries with %.2f%% success rate\n",
-            snapshot.TotalQueries, snapshot.SuccessRate)
+        stats := metrics.GetStats()
+        fmt.Printf("Tokenized %d times (errors: %d)\n",
+            stats.TokenizeOperations, stats.TokenizeErrors)
     }()
 
     sql := `
@@ -196,7 +188,6 @@ func main() {
         HAVING COUNT(o.id) > 5
         ORDER BY dept_id, completed_orders DESC NULLS LAST
         FETCH FIRST 10 ROWS WITH TIES
-        RETURNING u.id, u.name, completed_orders
     `
 
     // Parse SQL with timeout
@@ -243,44 +234,44 @@ func main() {
         if stmt, ok := astNode.Statements[0].(*ast.SelectStatement); ok {
             fmt.Printf("\nQuery Analysis:\n")
             fmt.Printf("  Columns: %d\n", len(stmt.Columns))
-            fmt.Printf("  DISTINCT ON: %v\n", len(stmt.DistinctOn) > 0)
+            fmt.Printf("  DISTINCT ON: %v\n", len(stmt.DistinctOnColumns) > 0)
 
             if stmt.With != nil {
                 fmt.Printf("  CTEs: %d (Recursive: %v)\n",
                     len(stmt.With.CTEs), stmt.With.Recursive)
             }
 
-            if len(stmt.Windows) > 0 {
-                fmt.Printf("  Window Functions: %d\n", len(stmt.Windows))
+            // Window functions and FILTER clauses sit on the function calls
+            windowFuncs, hasFilter := 0, false
+            for _, col := range stmt.Columns {
+                if aliased, ok := col.(*ast.AliasedExpression); ok {
+                    col = aliased.Expr
+                }
+                if fc, ok := col.(*ast.FunctionCall); ok {
+                    if fc.Over != nil {
+                        windowFuncs++
+                    }
+                    if fc.Filter != nil {
+                        hasFilter = true
+                    }
+                }
             }
+            fmt.Printf("  Window Functions: %d\n", windowFuncs)
+            fmt.Printf("  FILTER Clause: %v\n", hasFilter)
 
-            // Check for PostgreSQL features
+            // LATERAL is recorded on the joined table
             hasLateral := false
-            for _, from := range stmt.From {
-                if from.Lateral {
+            for _, join := range stmt.Joins {
+                if join.Right.Lateral {
                     hasLateral = true
                     break
                 }
             }
             fmt.Printf("  LATERAL JOIN: %v\n", hasLateral)
 
-            // Check for FILTER clause
-            hasFilter := false
-            for _, col := range stmt.Columns {
-                if fc, ok := col.(*ast.FunctionCall); ok && fc.Filter != nil {
-                    hasFilter = true
-                    break
-                }
-            }
-            fmt.Printf("  FILTER Clause: %v\n", hasFilter)
-
-            if stmt.FetchClause != nil {
-                fmt.Printf("  FETCH FIRST: %v rows (WITH TIES: %v)\n",
-                    *stmt.FetchClause.Count, stmt.FetchClause.WithTies)
-            }
-
-            if len(stmt.Returning) > 0 {
-                fmt.Printf("  RETURNING: %d columns\n", len(stmt.Returning))
+            if stmt.Fetch != nil && stmt.Fetch.FetchValue != nil {
+                fmt.Printf("  FETCH FIRST: %d rows (WITH TIES: %v)\n",
+                    *stmt.Fetch.FetchValue, stmt.Fetch.WithTies)
             }
         }
     }
@@ -293,22 +284,30 @@ func main() {
 ```
 Security scan: CLEAN
 
-Linting violations: 2
-  [L003] Multiple consecutive blank lines at line 11
-  [L005] Line length exceeds 120 characters at line 17
+Linting violations: 11
+  [L001] Line has trailing whitespace at line 35
+  [L007] Keyword 'as' should be uppercase: 'AS' at line 4
+  [L007] Keyword 'true' should be uppercase: 'TRUE' at line 6
+  [L007] Keyword 'as' should be uppercase: 'AS' at line 18
+  [L007] Keyword 'as' should be uppercase: 'AS' at line 19
+  [L007] Keyword 'as' should be uppercase: 'AS' at line 20
+  [L007] Keyword 'as' should be uppercase: 'AS' at line 21
+  [L007] Keyword 'as' should be uppercase: 'AS' at line 22
+  [L007] Keyword 'true' should be uppercase: 'TRUE' at line 29
+  [L016] SELECT * fetches all columns; specify only needed columns at line 25
+  [L030] DISTINCT on 7 columns is expensive and may indicate a missing GROUP BY or join issue at line 15
 
 Query Analysis:
   Columns: 7
   DISTINCT ON: true
   CTEs: 1 (Recursive: true)
   Window Functions: 1
-  LATERAL JOIN: true
   FILTER Clause: true
+  LATERAL JOIN: true
   FETCH FIRST: 10 rows (WITH TIES: true)
-  RETURNING: 3 columns
 
 SQL parsed, validated, and analyzed successfully!
-Processed 1 queries with 100.00% success rate
+Tokenized 2 times (errors: 0)
 ```
 
 ## Additional Resources

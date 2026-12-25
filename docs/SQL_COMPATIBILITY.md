@@ -826,7 +826,7 @@ GoSQLX provides a first-class dialect mode engine that threads the SQL dialect t
 | **Oracle** | `"oracle"` | Oracle keywords | DUAL table, basic PL/SQL keywords, MINUS as EXCEPT, `:1`/`:name` binds, CONNECT BY / START WITH / PRIOR | ⚠️ Queries and DDL parse; PL/SQL is verbatim text |
 | **SQLite** | `"sqlite"` | SQLite keywords | Flexible typing, PRAGMA, upsert, RETURNING, WITHOUT ROWID/STRICT; triggers are typed (`CreateTriggerStatement`); ATTACH, VACUUM and virtual tables are verbatim text | ⚠️ Core syntax parses; utility statements are verbatim text |
 | **Snowflake** | `"snowflake"` | Snowflake keywords | MATCH_RECOGNIZE, @stage, SAMPLE, QUALIFY, VARIANT paths, time-travel, MINUS, LATERAL FLATTEN, TRY_CAST, IGNORE/RESPECT NULLS, LIKE ANY/ALL, typed `COPY INTO` and `CREATE TASK`, CREATE STAGE/STREAM/PIPE stubs | ✅ 87/87 on the project's QA corpus (project metric, not real-world coverage) |
-| **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 on the project's QA corpus (project metric, not real-world coverage; was 69/83 in v1.14.0) |
+| **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 on the project's QA corpus (project metric, not real-world coverage) |
 | **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, FOR PORTION OF, WITH SYSTEM VERSIONING, PERIOD FOR; Oracle-style CONNECT BY is accepted although MariaDB servers lack it | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text; see [MariaDB-Specific Features](#mariadb-specific-features) |
 | **BigQuery** | `"bigquery"` | Generic keywords + BigQuery grammar | Arrays and subscripts, `STRUCT`, `UNNEST ... WITH OFFSET`, `SAFE_CAST`, BigQuery string/comment/parameter lexing, composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT | ⚠️ Common Standard SQL forms parse; scripting statements are verbatim text |
 | **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT, column `ENCODE` / `DISTKEY` / `SORTKEY` / `IDENTITY(seed, step)` / `COLLATE CASE_INSENSITIVE`, table `DISTSTYLE` / `DISTKEY` / `[COMPOUND \| INTERLEAVED] SORTKEY` | ⚠️ Keywords + basic parsing |
@@ -987,41 +987,6 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 | **Snowflake** | n/a | n/a | ⭐⭐⭐⭐ Good | 87/87 on the project's QA corpus; a project metric, not real-world coverage and not a core/extension percentage |
 | **ClickHouse** | n/a | n/a | ⭐⭐⭐⭐ Good | 83/83 on the project's QA corpus; a project metric, not real-world coverage and not a core/extension percentage |
 
-## Performance Characteristics by Feature
-
-### High Performance Features (>1M ops/sec)
-
-- Basic SELECT statements
-- Simple INSERT/UPDATE/DELETE
-- Basic WHERE clauses
-- Simple JOINs (2-3 tables)
-- Standard aggregate functions
-- Basic subqueries
-
-### Good Performance Features (100K-1M ops/sec)
-
-- Complex WHERE clauses
-- Multi-table JOINs (4-6 tables)
-- Window functions
-- Simple CTEs
-- Set operations (UNION, etc.)
-- Complex subqueries
-
-### Moderate Performance Features (10K-100K ops/sec)
-
-- Recursive CTEs
-- Very complex JOINs (7+ tables)
-- Deeply nested subqueries
-- Complex window functions with frames
-- Large CASE expressions
-
-### Lower Performance Features (<10K ops/sec)
-
-- Extremely complex queries (1000+ tokens)
-- Deeply nested expressions (10+ levels)
-- Very large DDL statements
-- Queries with 100+ columns
-
 ## Edge Case Support
 
 ### Unicode and International Support
@@ -1080,7 +1045,7 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 - **OFFSET-FETCH** - Standard row limiting
 - **Multi-dialect basic syntax**
 - **Unicode and international text**
-- **High-performance scenarios** (1.38M+ ops/sec, 1.5M peak)
+- **High-performance scenarios** ([benchmarks](https://gosqlx.dev/benchmarks/))
 
 ### Suitable with Considerations
 
@@ -1114,7 +1079,7 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 - ⚠️ **Consider dialect-specific features** for advanced analytics
 
 ### For PostgreSQL Applications
-- ✅ **Industry-leading PostgreSQL support** with 95% core feature coverage
+- ✅ **Industry-leading PostgreSQL support**
 - ✅ **Complete JSON/JSONB operator support** (10 operators)
 - ✅ **LATERAL JOIN** for advanced correlated subqueries
 - ✅ **DISTINCT ON** for PostgreSQL-specific deduplication
@@ -1132,11 +1097,3 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 - ✅ **Robust error handling**
 - ✅ **PostgreSQL extension awareness**
 - ⚠️ **Manual handling needed** for dialect-specific features (PIVOT, CONNECT BY)
-
----
-
-**Total Test Cases**: 800+
-**Coverage Percentage**: 95%+
-**SQL-99 Compliance**: ~85%
-**PostgreSQL Compliance**: ~95% (core features), ~85% (extensions)
-**MySQL Compliance**: ~95% (core features), ~85% (extensions)

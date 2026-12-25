@@ -374,6 +374,11 @@ tasks:
     cmds:
       - go run ./scripts/gen-readme-metrics --check
 
+  docs:examples:
+    desc: Fail if Go examples in README.md or docs/ no longer match the library
+    cmds:
+      - go run ./scripts/check-doc-examples
+
   quality:
     desc: Run all quality checks (fmt, vet, lint)
     deps: [fmt, vet, lint]

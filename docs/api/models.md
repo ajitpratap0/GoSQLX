@@ -16,16 +16,15 @@ type TokenType int
 Constants: `TokenTypeSelect`, `TokenTypeFrom`, `TokenTypeWhere`, `TokenTypeIdentifier`, etc.
 
 **Enhancements:**
-- **120+ new SQL token types** with proper categorization
-- `ModelType` field for O(1) int-based comparisons
+- Integer token types, so comparing `Token.Type` is a single integer comparison
 - Helper methods: `IsKeyword()`, `IsOperator()`, `IsLiteral()`, `IsDMLKeyword()`, `IsDDLKeyword()`, etc.
 
 ### `TokenWithSpan`
 ```go
 type TokenWithSpan struct {
-    Type  TokenType
-    Value string
-    Span  Span
+    Token Token    // Type, Value and, for words, keyword details
+    Start Location // Inclusive
+    End   Location // Exclusive
 }
 ```
 

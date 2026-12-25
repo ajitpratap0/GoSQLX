@@ -1519,33 +1519,19 @@ gosqlx lsp --log /tmp/lsp.log --verbose
 Create `.gosqlx.yml` in your project root:
 
 ```yaml
-# SQL dialect
-dialect: postgresql
-
-# Formatting options
-formatting:
+format:
   indent: 2
   uppercase_keywords: true
   max_line_length: 80
 
-# Linting configuration
-linting:
-  enabled: true
-  rules:
-    L001: true
-    L002: true
-    L003: true
+validate:
+  dialect: postgresql
+  recursive: true
+  pattern: "*.sql"
 
-# Security scanning
-security:
-  enabled: true
-  severity_threshold: medium
-
-# LSP configuration
-lsp:
-  diagnostics_enabled: true
-  completion_enabled: true
-  hover_enabled: true
+output:
+  format: auto
+  verbose: false
 ```
 
 For complete configuration documentation, see [Configuration](CONFIGURATION.md).
@@ -2183,10 +2169,10 @@ func BenchmarkTokenization(b *testing.B) {
 12. **Use configuration files** (`.gosqlx.yml`) for consistent team settings
 
 ### Performance
-13. **Benchmark critical paths** to ensure performance (target: 1M+ ops/sec)
+13. **Benchmark critical paths** to ensure performance
 14. **Use concurrent processing** for independent queries
 15. **Monitor with metrics** package for production observability
-16. **Leverage object pooling** for 60-80% memory reduction
+16. **Leverage object pooling** to reduce allocations
 
 ### CI/CD Integration
 17. **Validate SQL** in CI/CD pipelines with `gosqlx validate`

@@ -433,6 +433,13 @@ func TestNormalizeV2SQLServerAtAtWord(t *testing.T) {
 		{keywords.DialectSQLServer, "@@ IS (A00", "@@IS(A00"},
 		{keywords.DialectSQLServer, "SELECT @@ is (1)", "SELECT @@IS(?)"},
 		{keywords.DialectSQLServer, "SELECT @@ FROM (1)", "SELECT @@FROM(?)"},
+		// A sign that starts an operand is joined to the name.
+		{keywords.DialectSQLServer, "@ + @@ A0", "@ +@@A0"},
+		{keywords.DialectSQLServer, "SELECT - @@ ASC a", "SELECT -@@a"},
+		{keywords.DialectSQLServer, "SELECT - @@ AS a", "SELECT -@@a"},
+		{keywords.DialectSQLServer, "SELECT a - @@ b", "SELECT a - @@b"},
+		{keywords.DialectSQLServer, "SELECT - @@ 1", "SELECT - @@?"},
+		{keywords.DialectMySQL, "SELECT - @@ a", "SELECT - @@a"},
 		// Unchanged: already fixed points.
 		{keywords.DialectSQLServer, "SELECT @@ version", "SELECT @@version"},
 		{keywords.DialectSQLServer, "SELECT @@version, @@ROWCOUNT FROM t", "SELECT @@version, @@ROWCOUNT FROM t"},

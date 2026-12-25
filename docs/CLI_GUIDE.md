@@ -895,6 +895,10 @@ but return different results are rewritten where the tree proves the meaning
 (see [Semantic rewrites](#semantic-rewrites)); the rest are copied unchanged:
 see
 [Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate).
+Syntax that the target engine itself rejects is checked for PostgreSQL, MySQL,
+MariaDB, SQLite, SQL Server, Oracle and ClickHouse. For Snowflake, BigQuery,
+Redshift and `generic` the check is partial or missing, so success there does
+not mean that the engine accepts the output.
 Review the output of a migration before you run it.
 
 #### Syntax

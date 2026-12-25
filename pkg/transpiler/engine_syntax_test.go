@@ -184,7 +184,8 @@ func TestTranspileEngineRunFixes(t *testing.T) {
 			sql: "SELECT CURRENT_DATE() - 1", want: "SELECT DATEADD(day, -1, CAST(GETDATE() AS DATE))"},
 		{name: "CURRENT_DATE() plus days", from: dClickHouse, to: dMySQL,
 			sql: "SELECT CURRENT_DATE() + 1", want: "SELECT DATE_ADD(CURRENT_DATE(), INTERVAL 1 DAY)"},
-		// MariaDB keeps repeated keys, MySQL the last one.
+		// JSON_OBJECT_AGG and JSON_AGG, not the JSONB forms used for MySQL:
+		// MariaDB keeps repeated keys, and JSONB would drop all but the last.
 		{name: "MariaDB JSON aggregates", from: dMariaDB, to: dPostgres,
 			sql: "SELECT JSON_OBJECTAGG(k, v), JSON_ARRAYAGG(v) FROM t", want: "SELECT JSON_OBJECT_AGG(k, v), JSON_AGG(v) FROM t"},
 		// ORA-00969 without the parentheses.

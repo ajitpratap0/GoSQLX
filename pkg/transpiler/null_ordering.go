@@ -329,7 +329,9 @@ func offsetRange(f *ast.WindowFrame) bool {
 }
 
 // ignoresFrame reports whether the window function name numbers or reads rows
-// by their position in the partition, whatever the frame is.
+// by their position in the partition, whatever the frame is. FIRST_VALUE,
+// LAST_VALUE, NTH_VALUE and the aggregates read the frame: listing one here
+// would drop a frame that changes its result.
 func ignoresFrame(name string) bool {
 	switch strings.ToUpper(name) {
 	case "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD":

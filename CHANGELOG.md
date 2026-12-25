@@ -4539,7 +4539,8 @@ For questions about upgrading or changelog entries:
 - Open an issue: https://github.com/ajitpratap0/GoSQLX/issues
 - Join discussions: https://github.com/ajitpratap0/GoSQLX/discussions
 
-[Unreleased]: https://github.com/ajitpratap0/GoSQLX/compare/v1.19.0...HEAD
+[Unreleased]: https://github.com/ajitpratap0/GoSQLX/compare/v1.20.0...HEAD
+[1.20.0]: https://github.com/ajitpratap0/GoSQLX/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.2...v1.19.0
 [1.18.2]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.1...v1.18.2
 [1.18.1]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.0...v1.18.1

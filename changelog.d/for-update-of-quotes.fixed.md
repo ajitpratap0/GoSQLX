@@ -1,1 +1,0 @@
-- The tables of a locking clause keep their quotes: `FOR UPDATE OF "a.b"` was formatted to `FOR UPDATE OF a.b`, a different name. `ast.ForClause.TableQuotes` records them, as `ColumnQuotes` does elsewhere. A name whose inner dots cannot be recorded (more than its last eight dots) is refused by the formatter, never rewritten.

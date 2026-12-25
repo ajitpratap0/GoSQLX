@@ -1,2 +1,0 @@
-- Preserve dots inside quoted parts of DML and DDL targets, such as `INSERT INTO s."a.b"` and `CREATE TABLE s."a.b"`, when formatting, rendering SQL, transpiling and extracting qualified table names.
-- `CREATE TABLE t (LIKE s."a.b")`, `MERGE ... UPDATE SET t."a.b" = 1` and `NEXT VALUE FOR s."a.b"` are no longer written with the wrong name (`s.a."b"`); nothing reported it before.

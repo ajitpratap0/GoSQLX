@@ -1,5 +1,53 @@
 # Migration Guide
 
+## v1.19.0 → v1.20.0 (2026-12-25)
+
+**Typed SQL Server statements, and quoted names that contain dots**: exported function signatures are unchanged apart from additions. SQL Server `IF`, `WHILE`, `DECLARE`, `SET @v`, `PRINT`, `RETURN`, `THROW`, `RAISERROR`, `WAITFOR` and `EXEC` now parse to typed nodes, so code that type-switches on `*ast.UtilityStatement` or `*ast.SetStatement` for them needs a change. Many AST structs gained fields, so unkeyed composite literals of them no longer compile. The minimum Go version is 1.27.5.
+
+### Why upgrade
+
+- **Typed T-SQL statements**: visitors, `ast.Inspect`, metadata extraction and lint rules see the conditions, bodies, expressions and queries inside these statements. The same SQL is accepted, with the same statement boundaries, security findings, fingerprints and translations to other dialects.
+- **Quoted names that contain a dot**: `INSERT INTO s."a.b"`, `CREATE TABLE s."a.b"`, `SELECT "a.b".c`, `FOR UPDATE OF "a.b"` and the like keep their quotes. Earlier releases refused to format some of them and wrote others as a different name.
+- **Performance**: tokenizing, parsing, linting, formatting, security scans, LSP completion and transpiling are faster or allocate less. The CLI and MCP server are built with profile-guided optimisation. The [changelog](../CHANGELOG.md) lists the measurements.
+- **Fixes**: two formatter and parser panics, dropped Oracle `@link`s on table functions, dropped quotes of `CALL` names, and the `AS` that SQLite requires in `UPDATE t AS a` and `DELETE FROM t AS a`.
+
+### Upgrade checklist
+
+- [ ] **Go 1.27.5**: `go.mod` requires `go 1.27.5` (was 1.27.0). With the default `GOTOOLCHAIN=auto`, older Go 1.27 toolchains download it.
+- [ ] **Type switches on SQL Server statements**: handle the typed nodes as well, or use `ast.StatementKind`, which returns the same kind for the typed and the verbatim form. A statement outside the typed grammar still arrives in its old form, so keep the old case.
+
+  ```go
+  switch s := stmt.(type) {
+  case *ast.SetVariableStatement: // SET @x = 1, new in v1.20.0
+      fmt.Println(s.Variable, s.Operator, s.Value)
+  case *ast.ExecStatement: // EXEC dbo.p 1, new in v1.20.0
+      fmt.Println(s.Module.Name, len(s.Args))
+  case *ast.UtilityStatement: // verbatim fallback, and all of these before
+      fmt.Println(s.Kind, s.Text)
+  }
+  ```
+
+- [ ] **Unkeyed composite literals**: name the fields, for example `ast.Identifier{Name: "a"}`. The changelog lists the structs that gained fields.
+- [ ] **Formatted SQL Server output**: `format`, the LSP formatter and same-dialect transpile print the typed form (`set @Count+=1` becomes `SET @Count += 1`; an `IF` or `WHILE` body goes on its own line). Expect a one-time diff in formatted files and update snapshots.
+- [ ] **New lint findings**: rules now check these statements. For example, L016 reports `SELECT *` in `DECLARE c CURSOR FOR SELECT * FROM t`. L013 no longer reports a `DROP` guarded by `IF OBJECT_ID(...) IS NOT NULL` or `IF EXISTS (...)` that proves the object exists.
+- [ ] **`validate --strict`**: typed statements no longer count as unchecked, so some SQL Server files that exited 1 now pass.
+- [ ] **Edited trees and the security scanner**: the scanner reads a parsed statement's `Text`. After changing a typed SQL Server node, render the tree and parse it again before scanning.
+- [ ] **Qualified table names**: `gosqlx.ExtractTablesQualified` reports `s."a.b"` as schema `s`, table `a.b`.
+
+### Companion release versions
+
+| Component | v1.19.0 | v1.20.0 |
+|-----------|---------|---------|
+| Minimum Go | 1.27.0 | **1.27.5** |
+| Library (`github.com/ajitpratap0/GoSQLX`) | 1.19.0 | **1.20.0** |
+| CLI | 1.19.0 | **1.20.0** |
+| MCP server (`server.json`) | 1.19.0 | **1.20.0** |
+| LSP and MCP `serverInfo.version` (follows `gosqlx.Version`) | 1.19.0 | **1.20.0** |
+| VS Code extension and Claude Code plugin | 1.19.0 | **1.20.0** |
+| C binding (`libgosqlx`, version from `gosqlx.Version`) | 1.19.0 | **1.20.0**: same exports |
+| Python bindings (`pygosqlx`, `python/pyproject.toml`) | 1.19.0 | **1.20.0** |
+| Integrations (`integrations/gorm`, `integrations/opentelemetry`) | require 1.19.0 | updated to **1.20.0** after the tag |
+
 ## v1.18.2 → v1.19.0 (2026-12-17)
 
 **Go 1.27 required, and typed AST nodes for SQL Server blocks and raw statements**: v1.19.0 needs Go 1.27 or later. Exported function signatures are unchanged apart from additions. Struct fields were added to `ast.InsertDialectFields` (a new first field), `ast.TableOption` and `ast.AlterTableOperation` (a `Pos` field), so unkeyed composite literals of those structs no longer compile. SQL Server `BEGIN ... END` and `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH`, Snowflake `COPY INTO` and `CREATE TASK`, `CREATE TRIGGER`, Oracle materialized view logs and `ALTER ... COMPILE` now parse to new node types instead of `*ast.UtilityStatement`, and metadata extraction and lint now reach into them. `gosqlx lint` exit codes, WASM `gosqlxParse`, JSON escaping, `format` output and the MCP HTTP header limit also change, and `transpile` refuses more constructs that the target engine rejects. Work through the checklist below; the [CHANGELOG](../CHANGELOG.md) has the full list.

@@ -349,14 +349,21 @@ type StmtSpan struct{ Pos, End models.Location } // End is exclusive
 
 ### Produced by the parser
 
-In v1.19.0, the SQL Server dialect parser produces two of these types:
+The SQL Server dialect parser produces these types:
 
 | Source | Node |
 |---|---|
 | `BEGIN ... END` | `*ast.BlockStatement` |
 | `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` | `*ast.TryCatchStatement` |
+| `IF ... ELSE IF ... ELSE` (since v1.20.0) | `*ast.IfStatement` |
+| `WHILE` (since v1.20.0) | `*ast.WhileStatement` |
+| `DECLARE` of variables, table variables and cursors (since v1.20.0) | `*ast.DeclareStatement` |
+| `SET @v = ...`, `SET @v += ...`, `SET @c = CURSOR ...` (since v1.20.0) | `*ast.SetVariableStatement` |
+| `PRINT`, `RETURN`, `THROW`, `RAISERROR` (since v1.20.0) | `*ast.PrintStatement`, `*ast.ReturnStatement`, `*ast.ThrowStatement`, `*ast.RaiserrorStatement` |
+| `WAITFOR DELAY`, `WAITFOR TIME` (since v1.20.0) | `*ast.WaitForStatement` |
+| `EXEC`, `EXECUTE` (since v1.20.0) | `*ast.ExecStatement` |
 
-The statements inside a block are parsed as ordinary statements. A statement that cannot be parsed stays a `*ast.UtilityStatement` leaf, and a block that cannot be completed falls back to a verbatim `*ast.UtilityStatement`. Blocks nested past the parser depth limit (`MaxRecursionDepth`, 100) are typed while they are within the limit, and the innermost block that reaches it, or that holds a statement that reaches it, is kept verbatim. `HasOpaqueTSQL` reports that case, and nothing that parsed before is rejected. `IF`, `WHILE`, `DECLARE`, `SET @v`, `PRINT` and `EXEC` are not typed in v1.19.0: they stay verbatim `*ast.UtilityStatement` leaves, also inside blocks. Other dialects and `BEGIN TRAN[SACTION]` are unchanged. Before v1.19.0, these blocks were a verbatim `*ast.UtilityStatement` with `Kind` `"BEGIN"`.
+The statements inside a block are parsed as ordinary statements. A statement that cannot be parsed stays a `*ast.UtilityStatement` leaf, and a block that cannot be completed falls back to a verbatim `*ast.UtilityStatement`. Blocks nested past the parser depth limit (`MaxRecursionDepth`, 100) are typed while they are within the limit, and the innermost block that reaches it, or that holds a statement that reaches it, is kept verbatim. `HasOpaqueTSQL` reports that case, and nothing that parsed before is rejected. The statements added in v1.20.0 follow the same rule at top level and inside blocks: one that cannot be typed, or that its typed node would not write back with the same tokens, stays in its verbatim form (`*ast.SetStatement` for `SET @v`, `*ast.UtilityStatement` for the others). Each keeps its source in `Text`. Cursor operations, `BREAK`, `CONTINUE`, `GOTO`, labels and routine definitions stay verbatim. Other dialects and `BEGIN TRAN[SACTION]` are unchanged. Before v1.19.0, these blocks were a verbatim `*ast.UtilityStatement` with `Kind` `"BEGIN"`.
 
 ```go
 type BlockStatement struct {
@@ -526,7 +533,7 @@ type RoutineParam struct {
 func StatementKind(s Statement) string
 ```
 
-Returns a statement's leading kind for both the verbatim `*ast.UtilityStatement` and the typed nodes. It returns `BEGIN` for a `BlockStatement` and `BEGIN TRY` for a `TryCatchStatement`, so the result is the same for a typed node and for a verbatim block, except that a verbatim TRY/CATCH block reported `BEGIN`. `*ast.ExecStatement` returns `EXEC` for both `EXEC` and `EXECUTE`, and `*ast.LabelStatement` returns `LABEL`. Routine kinds keep `PROC` versus `PROCEDURE`, and `CREATE OR ALTER` returns the `CREATE` kind. The typed raw statements (since v1.19.0) return the kinds their verbatim form reported: `COPY` for `CopyIntoStatement`, `CREATE TRIGGER`, `CREATE TASK`, `CREATE MATERIALIZED VIEW LOG` or `DROP MATERIALIZED VIEW LOG`, and `ALTER PACKAGE`, `ALTER PROCEDURE`, ... for `AlterCompileStatement` (see [Typed raw statements](#typed-raw-statements)). Other statements return the upper-cased `TokenLiteral()`. A nil statement returns an empty string.
+Returns a statement's leading kind for both the verbatim `*ast.UtilityStatement` and the typed nodes. It returns `BEGIN` for a `BlockStatement` and `BEGIN TRY` for a `TryCatchStatement`, so the result is the same for a typed node and for a verbatim block, except that a verbatim TRY/CATCH block reported `BEGIN`. A parsed `*ast.ExecStatement` returns `EXEC` or `EXECUTE` as written; one inside `INSERT ... EXEC` or built by hand without `Text` returns `EXEC`. `*ast.LabelStatement` returns `LABEL`. Routine kinds keep `PROC` versus `PROCEDURE`, and `CREATE OR ALTER` returns the `CREATE` kind. The typed raw statements (since v1.19.0) return the kinds their verbatim form reported: `COPY` for `CopyIntoStatement`, `CREATE TRIGGER`, `CREATE TASK`, `CREATE MATERIALIZED VIEW LOG` or `DROP MATERIALIZED VIEW LOG`, and `ALTER PACKAGE`, `ALTER PROCEDURE`, ... for `AlterCompileStatement` (see [Typed raw statements](#typed-raw-statements)). Other statements return the upper-cased `TokenLiteral()`. A nil statement returns an empty string.
 
 ### `(*AST).HasOpaqueTSQL`
 ```go
@@ -543,7 +550,7 @@ type InsertDialectFields struct {
 }
 ```
 
-`Exec` is the first field of `InsertDialectFields`, so an unkeyed composite literal of that struct no longer compiles. Use keyed fields instead, for example `ast.InsertDialectFields{Top: top}`. `Exec` holds the source of an `INSERT ... EXEC`. It is reached through `InsertStatement.DialectExtras()`, and `Children()` and `SQL()` include it. The parser does not set it in v1.19.0.
+`Exec` is the first field of `InsertDialectFields`, so an unkeyed composite literal of that struct no longer compiles. Use keyed fields instead, for example `ast.InsertDialectFields{Top: top}`. `Exec` holds the source of an `INSERT ... EXEC`. It is reached through `InsertStatement.DialectExtras()`, and `Children()` and `SQL()` include it.
 
 ### Metadata extraction
 
@@ -571,9 +578,9 @@ for _, stmt := range tree.Statements {
 }
 fmt.Println(tree.HasOpaqueTSQL()) // false
 
-// IF is not typed in v1.19.0, so it stays a verbatim leaf inside the block.
+// OPEN is not typed, so it stays a verbatim leaf inside the block.
 tree2, err := gosqlx.ParseWithDialect(
-    "BEGIN SELECT 1; IF 1=1 SELECT 2; END", keywords.DialectSQLServer)
+    "BEGIN SELECT 1; OPEN c; END", keywords.DialectSQLServer)
 if err != nil {
     log.Fatal(err)
 }

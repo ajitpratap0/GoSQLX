@@ -27,7 +27,7 @@ func writeRepo(t *testing.T, files map[string]string) string {
 	}
 	for name, content := range all {
 		target := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
@@ -83,4 +83,71 @@ func TestRunWithoutPrograms(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "found no complete Go programs") {
 		t.Fatalf("got %v, want an error about missing programs", err)
 	}
+}
+
+// The checker reads nothing outside the repository, whether a page names a
+// path with ".." or a link in the repository leads out of it.
+func TestRunStaysInRepository(t *testing.T) {
+	outside := t.TempDir()
+	for name, content := range map[string]string{
+		"page.md": goBlock("demo.Walk()"),
+		"code.go": "package demo\n\nfunc Walk() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(outside, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("import path with parent directories", func(t *testing.T) {
+		root := writeRepo(t, nil)
+		rel, err := filepath.Rel(root, outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := "Import path: `" + modulePath + "/" + filepath.ToSlash(rel) + "`\n\n### `Walk()`\n"
+		if err := os.Mkdir(filepath.Join(root, "docs", "api"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "docs", "api", "demo.md"), []byte(page), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(root, io.Discard); err == nil || !strings.Contains(err.Error(), "docs/api/demo.md: ") {
+			t.Fatalf("got %v, want an error about the path in docs/api/demo.md", err)
+		}
+	})
+
+	for link, target := range map[string]string{
+		"docs/link.md":     "page.md",
+		"docs/api/link.md": "page.md",
+		"pkg/demo/link.go": "code.go",
+		"go.mod":           "code.go",
+		"pkg/demo/sub":     "",
+	} {
+		t.Run("link "+link, func(t *testing.T) {
+			root := writeRepo(t, map[string]string{
+				"docs/api/demo.md":  "Import path: `" + modulePath + "/pkg/demo/sub`\n\n### `Walk()`\n",
+				"pkg/demo/sub/x.go": "package sub\n\nfunc Walk() {}\n",
+			})
+			name := filepath.Join(root, filepath.FromSlash(link))
+			if err := os.RemoveAll(name); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(outside, target), name); err != nil {
+				t.Skip("cannot create symbolic links:", err)
+			}
+			if err := run(root, io.Discard); err == nil || !strings.Contains(err.Error(), "escapes") {
+				t.Fatalf("got %v, want an error about a path that escapes the repository", err)
+			}
+		})
+	}
+
+	t.Run("link within the repository", func(t *testing.T) {
+		root := writeRepo(t, nil)
+		if err := os.Symlink("x.md", filepath.Join(root, "docs", "link.md")); err != nil {
+			t.Skip("cannot create symbolic links:", err)
+		}
+		if err := run(root, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

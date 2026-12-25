@@ -67,7 +67,15 @@ func run(root string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	docs, err := markdownFiles(root)
+	// Markdown pages name the package directories to read. An os.Root keeps
+	// those paths, and any symbolic link, inside the repository.
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	repo := dir.FS()
+	docs, err := markdownFiles(repo)
 	if err != nil {
 		return err
 	}
@@ -75,7 +83,7 @@ func run(root string, out io.Writer) error {
 	var snippets []block
 	skipped := 0
 	for _, doc := range docs {
-		src, err := os.ReadFile(filepath.Join(root, doc)) // #nosec G304 -- path from walking the repository
+		src, err := fs.ReadFile(repo, doc)
 		if err != nil {
 			return err
 		}
@@ -93,18 +101,18 @@ func run(root string, out io.Writer) error {
 		return errors.New("found no complete Go programs in README.md or docs/")
 	}
 
-	exports, err := packageExports(root)
+	exports, err := packageExports(repo)
 	if err != nil {
 		return err
 	}
-	problems, err := unknownHeadings(root)
+	problems, err := unknownHeadings(repo)
 	if err != nil {
 		return err
 	}
 	for _, s := range snippets {
 		problems = append(problems, unknownNames(s, exports)...)
 	}
-	vetOutput, vetErr := vet(root, programs)
+	vetOutput, vetErr := vet(root, repo, programs)
 	if vetErr != nil {
 		problems = append(problems, vetOutput)
 	}
@@ -116,9 +124,9 @@ func run(root string, out io.Writer) error {
 	return err
 }
 
-func markdownFiles(root string) ([]string, error) {
+func markdownFiles(repo fs.FS) ([]string, error) {
 	files := []string{"README.md"}
-	err := fs.WalkDir(os.DirFS(root), "docs", func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(repo, "docs", func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && path.Ext(p) == ".md" {
 			files = append(files, p)
 		}
@@ -231,14 +239,14 @@ var (
 
 // vet type-checks the programs in a temporary module. Positions in its output
 // are lines of the Markdown files.
-func vet(root string, programs [][]block) (string, error) {
+func vet(root string, repo fs.FS, programs [][]block) (string, error) {
 	dir, err := os.MkdirTemp("", "doc-examples-")
 	if err != nil {
 		return err.Error(), err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	goMod, err := os.ReadFile(filepath.Join(root, "go.mod")) // #nosec G304 -- the repository's own go.mod
+	goMod, err := fs.ReadFile(repo, "go.mod")
 	if err != nil {
 		return err.Error(), err
 	}
@@ -247,7 +255,7 @@ func vet(root string, programs [][]block) (string, error) {
 		"go.mod": fmt.Sprintf("module docexamples\n\n%s\n\nrequire %s v0.0.0\n\nreplace %s => %s\n",
 			goVersion, modulePath, modulePath, strconv.Quote(filepath.ToSlash(root))),
 	}
-	if goSum, err := os.ReadFile(filepath.Join(root, "go.sum")); err == nil { // #nosec G304 -- the repository's own go.sum
+	if goSum, err := fs.ReadFile(repo, "go.sum"); err == nil {
 		files["go.sum"] = string(goSum)
 	}
 	for i, program := range programs {
@@ -264,7 +272,7 @@ func vet(root string, programs [][]block) (string, error) {
 	}
 	for name, content := range files {
 		target := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return err.Error(), err
 		}
 		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
@@ -287,26 +295,25 @@ func vet(root string, programs [][]block) (string, error) {
 
 // packageExports maps the name of each public GoSQLX package to its exported
 // package-level names. Packages that share a name share a set.
-func packageExports(root string) (map[string]map[string]bool, error) {
+func packageExports(repo fs.FS) (map[string]map[string]bool, error) {
 	exports := map[string]map[string]bool{
 		// Examples also use the standard library's errors package.
 		"errors": {"As": true, "AsType": true, "ErrUnsupported": true, "Is": true, "Join": true, "New": true, "Unwrap": true},
 	}
-	pkgDir := filepath.Join(root, "pkg")
-	err := filepath.WalkDir(pkgDir, func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(repo, "pkg", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
 			if d.Name() == "testdata" || d.Name() == "internal" {
-				return filepath.SkipDir
+				return fs.SkipDir
 			}
 			return nil
 		}
-		if filepath.Ext(p) != ".go" || strings.HasSuffix(p, "_test.go") {
+		if path.Ext(p) != ".go" || strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)
+		file, err := parseFile(repo, p)
 		if err != nil {
 			return err
 		}
@@ -324,6 +331,14 @@ func packageExports(root string) (map[string]map[string]bool, error) {
 	delete(exports, "testing")
 	delete(exports, "sql")
 	return exports, err
+}
+
+func parseFile(repo fs.FS, name string) (*ast.File, error) {
+	src, err := fs.ReadFile(repo, name)
+	if err != nil {
+		return nil, err
+	}
+	return parser.ParseFile(token.NewFileSet(), name, src, parser.SkipObjectResolution)
 }
 
 func addNames(names map[string]bool, decl ast.Decl) {
@@ -406,14 +421,14 @@ var (
 
 // unknownHeadings reports headings of docs/api pages that name something the
 // documented package does not have.
-func unknownHeadings(root string) ([]string, error) {
-	pages, err := filepath.Glob(filepath.Join(root, "docs", "api", "*.md"))
+func unknownHeadings(repo fs.FS) ([]string, error) {
+	pages, err := fs.Glob(repo, "docs/api/*.md")
 	if err != nil {
 		return nil, err
 	}
 	var problems []string
 	for _, page := range pages {
-		src, err := os.ReadFile(page) // #nosec G304 -- path from listing docs/api
+		src, err := fs.ReadFile(repo, page)
 		if err != nil {
 			return nil, err
 		}
@@ -421,17 +436,17 @@ func unknownHeadings(root string) ([]string, error) {
 		if m == nil {
 			continue
 		}
-		names, err := declaredNames(filepath.Join(root, filepath.FromSlash(string(m[1]))))
+		names, err := declaredNames(repo, string(m[1]))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", page, err)
 		}
 		for _, h := range apiHeading.FindAllSubmatchIndex(src, -1) {
 			if name := string(src[h[2]:h[3]]); !names[name] {
-				problems = append(problems, fmt.Sprintf("docs/api/%s:%d: %s does not exist in %s",
-					filepath.Base(page), 1+bytes.Count(src[:h[0]], []byte("\n")), name, m[1]))
+				problems = append(problems, fmt.Sprintf("%s:%d: %s does not exist in %s",
+					page, 1+bytes.Count(src[:h[0]], []byte("\n")), name, m[1]))
 			}
 		}
-		for _, b := range goBlocks("docs/api/"+filepath.Base(page), string(src)) {
+		for _, b := range goBlocks(page, string(src)) {
 			problems = append(problems, unknownDeclarations(b, names)...)
 		}
 	}
@@ -496,13 +511,13 @@ func members(spec *ast.TypeSpec) map[string]token.Pos {
 }
 
 // declaredNames returns the package-level names and methods declared in the non-test files of dir and its sub-packages.
-func declaredNames(dir string) (map[string]bool, error) {
+func declaredNames(repo fs.FS, dir string) (map[string]bool, error) {
 	names := map[string]bool{}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(p) != ".go" || strings.HasSuffix(p, "_test.go") {
+	err := fs.WalkDir(repo, dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || path.Ext(p) != ".go" || strings.HasSuffix(p, "_test.go") {
 			return err
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)
+		file, err := parseFile(repo, p)
 		if err != nil {
 			return err
 		}

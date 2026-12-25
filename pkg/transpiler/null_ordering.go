@@ -144,9 +144,10 @@ type nullOrderWalk struct {
 }
 
 var (
-	setOpType     = reflect.TypeFor[ast.SetOperation]()
-	queryTailType = reflect.TypeFor[ast.QueryTail]()
-	orderListType = reflect.TypeFor[[]ast.OrderByExpression]()
+	setOpType      = reflect.TypeFor[ast.SetOperation]()
+	queryTailType  = reflect.TypeFor[ast.QueryTail]()
+	windowSpecType = reflect.TypeFor[ast.WindowSpec]()
+	orderListType  = reflect.TypeFor[[]ast.OrderByExpression]()
 )
 
 func (w *nullOrderWalk) walk(v reflect.Value, p *reflplan.Plan) {
@@ -295,11 +296,21 @@ func (w *nullOrderWalk) visit(v reflect.Value) {
 		return
 	case funcCallType:
 		f := v.Addr().Interface().(*ast.FunctionCall)
+		if w.caseKey && f.Over != nil && offsetRange(f.Over.FrameClause) && ignoresFrame(f.Name) {
+			// The frame has no effect here, and without it the window takes
+			// the CASE key.
+			f.Over.FrameClause = nil
+		}
 		f.OrderBy = w.items(f.OrderBy, nil)
 		if !nullsIgnoredWithinGroup(f.Name) && (!w.caseKey || stringAggregate(f.Name)) {
 			f.WithinGroup = w.items(f.WithinGroup, nil)
 		}
 		return
+	case windowSpecType:
+		if s := v.Addr().Interface().(*ast.WindowSpec); w.caseKey && offsetRange(s.FrameClause) {
+			w.offsetRangeKeys(s)
+			return
+		}
 	}
 	// WindowSpec, DELETE / UPDATE ORDER BY, MATCH_RECOGNIZE, KEEP, PIVOT ...
 	for _, i := range orderFieldsOf(v.Type()) {
@@ -308,6 +319,46 @@ func (w *nullOrderWalk) visit(v reflect.Value) {
 		if len(list) > 0 {
 			fv.Set(reflect.ValueOf(w.items(list, nil)))
 		}
+	}
+}
+
+// offsetRange reports whether f is RANGE with a value PRECEDING or FOLLOWING,
+// which every engine reads with a single sort key only.
+func offsetRange(f *ast.WindowFrame) bool {
+	return f != nil && strings.EqualFold(f.Type, "RANGE") && (f.Start.Value != nil || f.End != nil && f.End.Value != nil)
+}
+
+// ignoresFrame reports whether the window function name numbers or reads rows
+// by their position in the partition, whatever the frame is.
+func ignoresFrame(name string) bool {
+	switch strings.ToUpper(name) {
+	case "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD":
+		return true
+	}
+	return false
+}
+
+// offsetRangeKeys settles the sort key of a window with a RANGE offset, where
+// a CASE key cannot lead it. With no UNBOUNDED end such a frame holds the rows
+// within the offset, or the other NULL rows for a NULL key, so the place of
+// the NULLs does not matter and the key keeps the target's own. An UNBOUNDED
+// end reaches over the NULLs, and a named window may serve a function that
+// ignores the frame: both are refused when a CASE key would be needed.
+func (w *nullOrderWalk) offsetRangeKeys(s *ast.WindowSpec) {
+	keys := w.items(s.OrderBy, nil)
+	if w.err != nil || len(keys) == len(s.OrderBy) {
+		s.OrderBy = keys
+		return
+	}
+	unbounded := func(b *ast.WindowFrameBound) bool {
+		return b != nil && strings.HasPrefix(strings.ToUpper(b.Type), "UNBOUNDED")
+	}
+	if s.Name != "" || s.BaseWindow != "" || unbounded(&s.FrameClause.Start) || unbounded(s.FrameClause.End) {
+		w.refuse("in a window with a RANGE offset")
+		return
+	}
+	for i := range s.OrderBy {
+		s.OrderBy[i].NullsFirst = nil
 	}
 }
 

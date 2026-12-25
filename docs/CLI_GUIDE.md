@@ -1127,9 +1127,32 @@ construct:
   `EXECUTE s (values)` and `DEALLOCATE s`. `EXECUTE s` and
   `DEALLOCATE PREPARE s` are kept between the two families; other targets
   have no such commands.
+- Statements that belong to one engine: `SET` of a session setting, `SHOW`,
+  `DESCRIBE`, `EXPLAIN` options, table locks, and `CREATE`, `ALTER` or `DROP`
+  of extensions, policies, tablespaces, stages, dictionaries and similar
+  objects. Kept where both engines read them: `SET ROLE name`,
+  `SET TRANSACTION`, `GRANT` or `REVOKE` of `SELECT`, `INSERT`, `UPDATE`,
+  `DELETE` or `ALL PRIVILEGES` on one named table to one or more names (also
+  on `database.*` between MySQL, MariaDB and ClickHouse, and of `EXECUTE`
+  between Oracle and SQL Server), `GRANT role TO name`, plain `EXPLAIN`,
+  `EXPLAIN ANALYZE` of a query between MySQL, PostgreSQL and ClickHouse, and
+  `SHOW TABLES [FROM db] [LIKE 'x']` and `SHOW DATABASES` between MySQL,
+  MariaDB and ClickHouse.
+- `MERGE`, `LATERAL`, `TABLESAMPLE`, `TRY_CAST`, `ANY` / `ALL` over an array,
+  materialized views, `CREATE OR REPLACE` and `IF [NOT] EXISTS` guards for a
+  target without them, `ALTER TABLE` actions the target spells differently,
+  and names with more parts than the target reads (two for MySQL, MariaDB,
+  SQLite, Oracle and ClickHouse, three for PostgreSQL).
 - For Oracle: `SELECT ... INTO new_table` (use `CREATE TABLE ... AS SELECT`)
   and a bare `OFFSET n` without `ROWS` or a limit (Oracle requires
   `OFFSET n ROWS`).
+- Intervals of one unit and a whole number are written as the target reads
+  them (`INTERVAL 30 DAY` or `INTERVAL '30 DAY'`). An interval with several
+  units or a computed amount is an error between the two spellings.
+- A window `RANGE` with a value `PRECEDING` or `FOLLOWING` for SQL Server, and
+  with an `INTERVAL` for MariaDB. For MySQL and MariaDB such a window takes one
+  sort key, so it is also an error where the `NULL` order of the source would
+  need a second one: with an `UNBOUNDED` end, or in a named window.
 - `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
   Oracle (except the `INTERVAL '3' MONTH` form).
 - Grouping forms the target engine does not run (Snowflake, BigQuery and

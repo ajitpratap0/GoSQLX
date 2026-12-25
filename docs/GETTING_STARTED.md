@@ -148,9 +148,9 @@ func ValidateUserQuery(sql string) error {
 
     // With security scanning
     scanner := security.NewScanner()
-    result := scanner.Scan(sql)
-    if len(result.Threats) > 0 {
-        return fmt.Errorf("security threats detected: %v", result.Threats)
+    result := scanner.ScanSQL(sql)
+    if !result.IsClean() {
+        return fmt.Errorf("security findings: %v", result.Findings)
     }
 
     return nil
@@ -208,15 +208,11 @@ func ValidateCodeStyle(sql string) error {
 
 ### IDE Integration with LSP
 ```bash
-# Start LSP server for VSCode/Neovim
+# Start the LSP server for Neovim, Emacs and other editors
 gosqlx lsp --log /tmp/lsp.log
-
-# Or in VSCode settings.json
-{
-  "sql.lsp.command": "gosqlx",
-  "sql.lsp.args": ["lsp"]
-}
 ```
+
+For VS Code, install the [GoSQLX extension](https://gosqlx.dev/vscode/), which starts the server for you. Other editors are covered in the [LSP Guide](LSP_GUIDE.md).
 
 ---
 
@@ -251,7 +247,7 @@ gosqlx lsp --log /tmp/lsp.log
 
 - **Expanded Dialects:**
   - Snowflake at 100% QA pass (87/87: MATCH_RECOGNIZE, @stage, SAMPLE, QUALIFY, VARIANT, time-travel)
-  - ClickHouse 83% QA pass at v1.14.0, up from 53% (nested types, parametric aggregates, WITH FILL, CODEC); now 83/83 as of v1.15.0
+  - ClickHouse at 100% QA pass (83/83: nested types, parametric aggregates, WITH FILL, CODEC)
   - MariaDB with SEQUENCE, temporal tables, CONNECT BY
 
 - **IDE Integration:**
@@ -317,18 +313,18 @@ gosqlx validate "your SQL here"
 ## Feature Highlights
 
 ### Production-Ready Performance
-- **~0.6 µs** to parse a window-function query (parse stage only, Apple M4, Go 1.27; see `performance_baselines.json`)
+- **~0.5 µs** to parse a window-function query (parse stage only, Apple M4, Go 1.27; see `performance_baselines.json`)
 - **Zero race conditions** - validated with comprehensive concurrent testing
 
 ### SQL Compliance
 - **~80-85% SQL-99 compliance** including window functions, CTEs, set operations
-- **Snowflake at 100%** of the QA corpus (87/87); **ClickHouse at 100%** (83/83 as of v1.15.0)
+- **Snowflake at 100%** of the QA corpus (87/87); **ClickHouse at 100%** (83/83)
 - **Multi-dialect support** - PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse
 - **Full Unicode support** for international SQL processing
 
 ### Enterprise Features
 - **Thread-safe** - Race-free codebase confirmed through extensive testing
-- **Memory efficient** - 60-80% memory reduction with object pooling
+- **Memory efficient** - object pooling reduces allocations
 - **Security scanning** - Built-in SQL injection detection
 - **IDE integration** - LSP server for VSCode, Neovim, and other editors
 - **Code quality** - 30 linter rules for consistent SQL style

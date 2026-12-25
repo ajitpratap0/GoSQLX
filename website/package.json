@@ -5,7 +5,7 @@
   "scripts": {
     "predev": "bash scripts/build-wasm.sh --if-missing",
     "dev": "next dev",
-    "prebuild": "bash scripts/build-wasm.sh && node scripts/split-changelog.js",
+    "prebuild": "bash scripts/fetch-history.sh && bash scripts/build-wasm.sh && node scripts/split-changelog.js",
     "build": "next build",
     "start": "next start",
     "analyze": "ANALYZE=true next build",

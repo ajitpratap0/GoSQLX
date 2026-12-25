@@ -1708,20 +1708,6 @@ analyze:
   performance: true            # Enable performance analysis
   complexity: true             # Enable complexity analysis
   all: false                   # Enable all analysis features
-
-# Linter settings - controls linting behavior
-linter:
-  rules:
-    L001: enabled              # Trailing whitespace
-    L002: enabled              # Mixed indentation
-    L003: enabled              # Consecutive blank lines
-    L004: enabled              # Indentation depth
-    L005: enabled              # Line length
-    L006: enabled              # Column alignment
-    L007: enabled              # Keyword case
-    L008: enabled              # Comma placement
-    L009: enabled              # Aliasing consistency
-    L010: enabled              # Redundant whitespace
 ```
 
 See [Configuration](CONFIGURATION.md) for complete configuration guide.
@@ -1843,13 +1829,6 @@ validate:
 analyze:
   security: true
   performance: true
-
-linter:
-  rules:
-    L001: enabled
-    L002: enabled
-    L005: enabled
-    L007: enabled
 ```
 
 ---

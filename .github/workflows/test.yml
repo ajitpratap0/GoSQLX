@@ -291,3 +291,6 @@ jobs:
           (cd "$dir" && go build ./... && go vet ./... && go test ./...)
           echo "::endgroup::"
         done
+
+    - name: Check Go examples in README.md and docs/
+      run: go run ./scripts/check-doc-examples

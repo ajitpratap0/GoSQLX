@@ -48,22 +48,15 @@ defer tokenizer.PutTokenizer(tkz)
 // 2. Tokenize the SQL
 tokens, err := tkz.Tokenize([]byte(sqlContent))
 if err != nil {
+    // Bad token found, such as an unterminated string
+}
+
+// 3. Parse the tokens into an AST
+p := parser.NewParser()
+defer p.Release()
+
+if _, err := p.ParseFromModelTokens(tokens); err != nil {
     // Syntax error found
-}
-
-// 3. Convert tokens for parser
-p := parser.NewParser()
-    defer p.Release()
-if err != nil {
-    // Token conversion error
-}
-
-// 4. Parse the tokens into an AST
-p := parser.NewParser()
-
-result, err := p.ParseFromModelTokens(tokens)
-if err != nil {
-    // Parse error found
 }
 ```
 
@@ -80,7 +73,6 @@ import (
     "path/filepath"
     "strings"
 
-    "github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
     "github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
     "github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
@@ -95,7 +87,7 @@ type ValidationResult struct {
 // ValidateFile validates a single SQL file
 func ValidateFile(filePath string) ValidationResult {
     // Read the file
-    content, err := os.ReadFile(filePath)
+    content, err := os.ReadFile(filepath.Clean(filePath))
     if err != nil {
         return ValidationResult{
             FilePath: filePath,
@@ -118,19 +110,9 @@ func ValidateFile(filePath string) ValidationResult {
         }
     }
 
-    // Convert tokens for parser
-    p := parser.NewParser()
-    defer p.Release()
-    if err != nil {
-        return ValidationResult{
-            FilePath: filePath,
-            Valid:    false,
-            Error:    fmt.Errorf("token conversion error: %w", err),
-        }
-    }
-
     // Create parser and parse
     p := parser.NewParser()
+    defer p.Release()
 
     _, err = p.ParseFromModelTokens(tokens)
     if err != nil {
@@ -382,7 +364,7 @@ validate-sql:
     - git clone https://github.com/ajitpratap0/GoSQLX.git
     - cd GoSQLX/examples/tutorials/01-sql-validator
     - go build -o sql-validator
-    - ./sql-validator ../../sql
+    - ./sql-validator "$CI_PROJECT_DIR/sql"
   only:
     - merge_requests
     - main

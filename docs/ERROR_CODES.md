@@ -821,37 +821,39 @@ See [pkg/sql/security/scanner.go](https://github.com/ajitpratap0/GoSQLX/blob/mai
 
 ```go
 import (
+    "fmt"
+
     "github.com/ajitpratap0/GoSQLX/pkg/errors"
-    "github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+    "github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 )
 
-p := parser.NewParser()
-ast, err := p.Parse(tokens)
-if err != nil {
-    // Check for specific error code
-    if errors.IsCode(err, errors.ErrCodeExpectedToken) {
+func check(sql string) {
+    err := gosqlx.Validate(sql)
+    if err == nil {
+        return
+    }
+    if gosqlx.ErrorCode(err) == errors.ErrCodeExpectedToken {
         fmt.Println("SQL syntax error detected")
     }
-
-    // Get error code
-    code := errors.GetCode(err)
-    fmt.Printf("Error code: %s\n", code)
+    fmt.Println("hint:", gosqlx.ErrorHint(err))
+    if loc := gosqlx.ErrorLocation(err); loc != nil {
+        fmt.Printf("line %d, column %d\n", loc.Line, loc.Column)
+    }
 }
 ```
 
 ### Use Structured Error Information
 
+The `gosqlx` functions wrap the structured error. Use `errors.As` from the standard library to reach it. `sqlerrors` is `github.com/ajitpratap0/GoSQLX/pkg/errors` here:
+
 ```go
-if parseErr, ok := err.(*errors.Error); ok {
+var parseErr *sqlerrors.Error
+if errors.As(err, &parseErr) {
     fmt.Printf("Error %s: %s\n", parseErr.Code, parseErr.Message)
     fmt.Printf("Location: Line %d, Column %d\n",
         parseErr.Location.Line, parseErr.Location.Column)
 
-    if parseErr.Hint != "" {
-        fmt.Printf("Hint: %s\n", parseErr.Hint)
-    }
-
-    // Error already includes formatted context
+    // The full message includes the SQL around the error and the hint
     fmt.Println(parseErr.Error())
 }
 ```

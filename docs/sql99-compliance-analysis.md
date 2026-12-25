@@ -6,6 +6,8 @@
 **Analysis Date**: 2025-12-11
 **Version**: v1.6.0
 
+> **Note:** This is the planning analysis written for v1.6.0. Many of the gaps it lists have been closed since then, and the code sketches are proposals, not the current API. See [SQL Compatibility](SQL_COMPATIBILITY.md) for what is supported today.
+
 ## Executive Summary
 
 This document provides a comprehensive analysis of SQL-99 standard compliance gaps in GoSQLX. Based on detailed codebase analysis, the parser currently implements approximately 80-85% of SQL-99 core features, with strong support for DML operations, JOINs, CTEs, window functions, and set operations. To reach the target of 95% compliance, we need to implement 10-12 key missing features, which are prioritized below by importance and implementation effort.
@@ -801,6 +803,8 @@ func (p *Parser) parseFetchClause() (*ast.FetchClause, error) {
 **Implementation Details:**
 
 1. **AST Changes**:
+
+<!-- old API -->
 ```go
 type GroupByClause struct {
     Type       string        // "SIMPLE", "ROLLUP", "CUBE", "GROUPING_SETS"
@@ -815,6 +819,7 @@ type SelectStatement struct {
 ```
 
 2. **Parser Changes**:
+<!-- old API -->
 ```go
 func (p *Parser) parseGroupByClause() (*ast.GroupByClause, error) {
     p.expect("GROUP")

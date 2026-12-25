@@ -364,6 +364,7 @@ Token type constants have been reorganized to prevent collisions.
 **Action**: Review any code that directly references token type constants.
 
 **Example**:
+<!-- old API -->
 ```go
 // May need adjustment if you directly compare token types
 if token.Type == token.SELECT { ... }

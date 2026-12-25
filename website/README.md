@@ -27,6 +27,12 @@ builds `public/wasm/gosqlx.wasm` and `wasm_exec.js` from the Go sources in this 
 
 The WASM files are build output and are not committed.
 
+### "Last updated" dates
+
+Docs pages show the git date of their last change. Vercel clones only the latest commits,
+so `npm run build` first runs `scripts/fetch-history.sh` to complete the history. A page
+whose date is still unknown shows none.
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.

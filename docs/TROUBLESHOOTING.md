@@ -101,58 +101,35 @@ func ConcurrentGood(queries []string) {
 
 #### Issue: LSP Server Not Starting
 
-**Symptom:** `gosqlx lsp` command exits immediately or hangs
+**Symptom:** `gosqlx lsp` exits immediately or seems to hang
 
-**Common Causes:**
-1. Port already in use
-2. Invalid configuration
-3. Permission issues with log file
+The server talks over standard input and output. It opens no network port, and it prints nothing while it waits for an editor to send a request, so a terminal that shows no output is normal.
 
 **Diagnosis:**
 ```bash
-# Check if port is in use
-lsof -i :9999  # Default LSP port
+# Is the right binary on PATH?
+which gosqlx
+gosqlx --version
 
-# Start with debug logging
+# Write a log, then look at it while the editor connects
 gosqlx lsp --log /tmp/gosqlx-lsp.log
-
-# Check log file for errors
-tail -f /tmp/gosqlx-lsp.log
 ```
 
-**Solutions:**
-```bash
-# Solution 1: Use different port (if implementing custom transport)
-# For stdio (default), no port conflict possible
+If the server exits at once, check that the log path is writable.
 
-# Solution 2: Check configuration file
-cat .gosqlx.yml
-# Ensure valid YAML syntax
-
-# Solution 3: Test with minimal config
-rm .gosqlx.yml
-gosqlx lsp  # Uses defaults
-```
-
-**Code Example - Programmatic LSP Server:**
+**Embedding the server in a Go program:**
 ```go
 import (
-    "context"
-    "github.com/ajitpratap0/GoSQLX/pkg/lsp"
     "log"
+    "os"
+
+    "github.com/ajitpratap0/GoSQLX/pkg/lsp"
 )
 
 func StartLSPServer() {
-    server := lsp.NewServer()
-
-    // Set up error handler
-    server.OnError(func(err error) {
-        log.Printf("LSP error: %v", err)
-    })
-
-    // Start server
-    if err := server.Start(context.Background()); err != nil {
-        log.Fatalf("Failed to start LSP: %v", err)
+    logger := log.New(os.Stderr, "gosqlx-lsp: ", log.LstdFlags)
+    if err := lsp.NewStdioServer(logger).Run(); err != nil {
+        logger.Fatalf("LSP server stopped: %v", err)
     }
 }
 ```
@@ -169,14 +146,16 @@ func StartLSPServer() {
 **Solutions:**
 
 **VS Code Configuration (.vscode/settings.json):**
+Install the GoSQLX extension first. It includes the server and accepts these settings:
 ```json
 {
-  "gosqlx.lsp.enabled": true,
-  "gosqlx.lsp.command": "gosqlx",
-  "gosqlx.lsp.args": ["lsp"],
-  "gosqlx.lsp.trace.server": "verbose"
+  "gosqlx.enable": true,
+  "gosqlx.dialect": "postgresql",
+  "gosqlx.trace.server": "verbose"
 }
 ```
+
+Set `gosqlx.executablePath` only if you want the extension to use another `gosqlx` binary.
 
 **Neovim Configuration (init.lua):**
 ```lua
@@ -211,10 +190,6 @@ gosqlx lsp --log /tmp/lsp-debug.log
 # 3. Check IDE LSP client logs
 # VS Code: Output > Language Server Protocol
 # Neovim: :LspLog
-
-# 4. Enable verbose logging
-export GOSQLX_LSP_VERBOSE=1
-gosqlx lsp
 ```
 
 #### Issue: Diagnostics Not Appearing
@@ -222,21 +197,13 @@ gosqlx lsp
 **Symptom:** Errors in SQL but no diagnostics shown in IDE
 
 **Common Causes:**
-1. File not saved
-2. Diagnostics disabled in config
-3. Severity threshold too high
-4. File type not recognized as SQL
+1. The file is not recognized as SQL
+2. The file is larger than the server's 5 MB document limit
+3. The dialect is wrong, so an error is accepted or valid SQL is rejected
 
 **Solutions:**
-```yaml
-# .gosqlx.yml - Enable all diagnostics
-lsp:
-  diagnostics:
-    enabled: true
-    severity_threshold: "hint"  # Show all levels
-    debounce_ms: 300
-    max_diagnostics: 100
-```
+
+Check the language mode of the file in the editor, and set the dialect in the [editor settings](LSP_GUIDE.md#sql-dialect). The server does not read `.gosqlx.yml`. It reports parse errors only, not lint violations.
 
 **Verify Diagnostics Programmatically:**
 
@@ -259,87 +226,21 @@ func CheckDiagnostics(sqlContent string) {
 
 #### Issue: High Memory Usage with Large Files
 
-**Symptom:** LSP server consumes excessive memory with large SQL files
+**Symptom:** The LSP server uses a lot of memory with large SQL files
 
-**Common Causes:**
-1. Full file re-parsing on every change
-2. AST cache growing unbounded
-3. Too many diagnostics stored
+The server parses the whole document again after each change, so memory use follows the size of the open files. Split very large files, and close the ones you are not editing. Documents over 5 MB are not analyzed.
 
-**Solutions:**
-```yaml
-# .gosqlx.yml - Optimize for large files
-lsp:
-  max_file_size: 1048576  # 1MB limit
-  diagnostics:
-    max_diagnostics: 50  # Limit diagnostic count
-    debounce_ms: 1000    # Reduce parsing frequency
-```
-
-The parser's own limits (`parser.MaxRecursionDepth`, `tokenizer.MaxTokens`) are
-fixed constants, not settings; see "Complex Nested Query Parsing" below.
-
-**Monitor Memory Usage:**
-```go
-import (
-    "runtime"
-    "time"
-)
-
-func MonitorLSPMemory() {
-    ticker := time.NewTicker(10 * time.Second)
-    defer ticker.Stop()
-
-    for range ticker.C {
-        var m runtime.MemStats
-        runtime.ReadMemStats(&m)
-        log.Printf("LSP Memory: Alloc=%dMB HeapInuse=%dMB",
-            m.Alloc/1024/1024, m.HeapInuse/1024/1024)
-
-        // Force GC if memory high
-        if m.Alloc > 500*1024*1024 { // 500MB
-            runtime.GC()
-        }
-    }
-}
-```
+The parser's own limits (`parser.MaxRecursionDepth`, `tokenizer.MaxTokens`) are fixed constants, not settings. See [Complex Nested Query Parsing](#issue-complex-nested-query-parsing).
 
 #### Issue: Hover Information Not Displaying
 
-**Symptom:** No information shown when hovering over SQL keywords or identifiers
+**Symptom:** Nothing is shown when you hover over SQL
 
-**Common Cause:** Hover provider not fully implemented or position calculation incorrect
+The server has hover text for SQL keywords, not for table or column names. If keywords show nothing either:
 
-**Workaround:**
-```yaml
-# .gosqlx.yml - Enable hover with fallback
-lsp:
-  hover:
-    enabled: true
-    show_documentation: true
-    show_examples: true
-```
-
-**Test Hover Programmatically:**
-```go
-func TestHover(content string, line, char int) {
-    server := lsp.NewServer()
-
-    // Simulate hover request
-    params := lsp.HoverParams{
-        TextDocument: lsp.TextDocumentIdentifier{URI: "file:///test.sql"},
-        Position:     lsp.Position{Line: line, Character: char},
-    }
-
-    hover, err := server.Hover(params)
-    if err != nil {
-        log.Printf("Hover failed: %v", err)
-        return
-    }
-
-    log.Printf("Hover content: %s", hover.Contents)
-}
-```
+1. Check that diagnostics work in the same file. If they do not, the editor is not connected to the server.
+2. Check that hover is turned on in the editor.
+3. Set the dialect, so that its own keywords are recognized.
 
 ### Linter Issues
 
@@ -595,150 +496,67 @@ func BenchmarkLinter(b *testing.B) {
 
 #### Issue: False Positives on UNION Queries
 
-**Symptom:** Legitimate UNION queries flagged as SQL injection risks
+**Symptom:** A legitimate UNION query is reported
 
-**Common Cause:** Security scanner detects UNION keyword without context
+The scanner cannot know whether a UNION was written by you or injected. It is meant for SQL that contains user input. Do not scan fixed queries from your own code, and pass user input as query parameters.
 
-**Solutions:**
+If you have to scan mixed input, filter the findings by pattern and severity:
 ```go
 import "github.com/ajitpratap0/GoSQLX/pkg/sql/security"
 
-// Solution 1: Use parameterized queries (recommended)
-func SafeUnionQuery(userID int) string {
-    return fmt.Sprintf(`
-        SELECT name, email FROM users WHERE id = %d
-        UNION
-        SELECT name, email FROM archived_users WHERE id = %d
-    `, userID, userID)
-}
-
-// Solution 2: Suppress false positives
-func ScanWithContext(sql string) {
-    scanner := security.NewScanner()
-    result := scanner.Scan(sql)
-
-    // Filter findings by context
-    realThreats := []security.Finding{}
-    for _, finding := range result.Findings {
-        if !isFalsePositive(finding, sql) {
-            realThreats = append(realThreats, finding)
+func SeriousFindings(sql string) []security.Finding {
+    var kept []security.Finding
+    for _, f := range security.NewScanner().ScanSQL(sql).Findings {
+        if f.Pattern == security.PatternUnionGeneric {
+            continue // expected in our reports
         }
+        kept = append(kept, f)
     }
-}
-
-func isFalsePositive(finding security.Finding, sql string) bool {
-    // Check if UNION is part of legitimate query structure
-    if finding.Pattern == "UNION" {
-        // Verify UNION has proper SELECT statements
-        if strings.Contains(sql, "SELECT") &&
-           strings.Count(sql, "SELECT") >= 2 {
-            return true
-        }
-    }
-    return false
+    return kept
 }
 ```
 
-**Configuration:**
-```yaml
-# .gosqlx.yml - Tune security scanner
-security:
-  enabled: true
-  severity_threshold: "medium"  # Ignore low-severity findings
-
-  # Disable specific patterns if false positives
-  ignore_patterns:
-    - "UNION in subquery"
-
-  # Enable allowlist for known-safe patterns
-  allowlist:
-    - "SELECT .* UNION SELECT .* FROM"
-```
+To report only findings at or above one severity, use `security.NewScannerWithSeverity(security.SeverityHigh)`.
 
 #### Issue: Pattern Detection Missing Obfuscated Injections
 
-**Symptom:** Security scanner doesn't detect sophisticated injection attempts
+**Symptom:** The scanner does not report an injection attempt
 
-**Common Cause:** Scanner uses simple pattern matching, not semantic analysis
+The scanner matches known patterns, so an unusual attack can pass. A clean result does not prove that a query is safe. Use [parameterized queries](SECURITY.md) as the real protection.
 
-**Solutions:**
+Two steps raise the chance of detection:
+
+- Scan the text with `ScanSQL` and the parsed tree with `Scan`. Each finds patterns the other cannot see.
+- Reject input that does not parse. Broken quoting often fails there.
+
 ```go
-// Enhanced security checking
-func EnhancedSecurityScan(sql string) error {
-    // Step 1: Basic pattern scanning
-    scanner := security.NewScanner()
-    result := scanner.Scan(sql)
-
-    if result.HasHighOrAbove() {
-        return fmt.Errorf("high-risk SQL detected")
-    }
-
-    // Step 2: Parse and validate structure
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)
-
-    tokens, err := tkz.Tokenize([]byte(sql))
+func CheckInput(sql string) error {
+    tree, err := gosqlx.Parse(sql)
     if err != nil {
-        return fmt.Errorf("failed to tokenize: %v", err)
+        return fmt.Errorf("invalid SQL: %w", err)
     }
-
-    // Step 3: Check for suspicious patterns
-    if hasSuspiciousComments(tokens) {
-        return fmt.Errorf("suspicious comment detected")
+    scanner := security.NewScanner()
+    if scanner.ScanSQL(sql).HasHighOrAbove() || scanner.Scan(tree).HasHighOrAbove() {
+        return fmt.Errorf("possible SQL injection")
     }
-
-    if hasNestedQuotes(tokens) {
-        return fmt.Errorf("nested quotes detected")
-    }
-
     return nil
-}
-
-func hasSuspiciousComments(tokens []models.TokenWithSpan) bool {
-    for _, t := range tokens {
-        if t.Token.Type == models.TokenTypeComment {
-            // Check for comment injection patterns
-            if strings.Contains(t.Token.Value, "';") ||
-               strings.Contains(t.Token.Value, "';--") {
-                return true
-            }
-        }
-    }
-    return false
 }
 ```
 
 #### Issue: Performance Impact on Large Codebases
 
-**Symptom:** Security scanning slows down CI/CD pipeline
+**Symptom:** Security scanning slows down a CI pipeline
 
-**Solutions:**
-```yaml
-# .gosqlx.yml - Optimize security scanning
-security:
-  enabled: true
-  max_file_size: 524288  # 512KB limit
-  timeout_ms: 5000       # 5 second timeout per file
-  parallel: true         # Scan files in parallel
-  cache_results: true    # Cache scan results
-```
-
-**Selective Scanning:**
+The scanner has no settings in `.gosqlx.yml`. Scan only the files that changed, or only the directories that hold SQL built from user input:
 ```go
-func SelectiveScan(files []string) error {
+func ScanFiles(files []string) error {
     scanner := security.NewScanner()
-
-    // Scan only user-input handling files
     for _, file := range files {
-        if !strings.Contains(file, "_handler") &&
-           !strings.Contains(file, "_controller") {
-            continue  // Skip non-critical files
+        content, err := os.ReadFile(file)
+        if err != nil {
+            return err
         }
-
-        content, _ := os.ReadFile(file)
-        result := scanner.Scan(string(content))
-
-        if result.HasHighOrAbove() {
+        if scanner.ScanSQL(string(content)).HasHighOrAbove() {
             return fmt.Errorf("security issue in %s", file)
         }
     }
@@ -1170,142 +988,29 @@ Error E2002 at line 1, column 20: expected FROM but got WHERE
 ### Slow Parsing/Tokenization
 
 **Common Causes:**
-- Very large SQL queries (>1MB)
-- Not reusing tokenizers from pool
-- Processing in tight loops
-- LSP server re-parsing entire files on every keystroke
+- Very large queries, or whole dump files passed as one query
+- More parallel work than there are CPUs
+- Parsing the same query again and again
 
 **Solutions:**
 
-```go
-// 1. Reuse tokenizers for batch processing
-func BatchProcess(queries []string) {
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)
+- Split files into statements with `gosqlx.SplitStatements` and reject oversized input.
+- Use `gosqlx.ParseMultiple` or `gosqlx.ValidateMultiple` for batches.
+- Cache what you derive from a query, such as its tables, by [fingerprint](FEATURE_TOUR.md#fingerprinting).
 
-    for _, sql := range queries {
-        tkz.Reset()
-        tokens, _ := tkz.Tokenize([]byte(sql))
-        // Process...
-    }
-}
-
-// 2. Parallel processing with worker pool
-func ParallelProcess(queries []string) {
-    numWorkers := runtime.NumCPU()
-    work := make(chan string, len(queries))
-
-    for _, sql := range queries {
-        work <- sql
-    }
-    close(work)
-
-    var wg sync.WaitGroup
-    for i := 0; i < numWorkers; i++ {
-        wg.Add(1)
-        go func() {
-            defer wg.Done()
-            tkz := tokenizer.GetTokenizer()
-            defer tokenizer.PutTokenizer(tkz)
-
-            for sql := range work {
-                tkz.Reset()
-                tokens, _ := tkz.Tokenize([]byte(sql))
-                // Process...
-            }
-        }()
-    }
-    wg.Wait()
-}
-
-// 3. Limit input size
-const MaxQuerySize = 1_000_000 // 1MB
-if len(sql) > MaxQuerySize {
-    return fmt.Errorf("query too large: %d bytes", len(sql))
-}
-```
-
-**Profiling:**
+Profile before you change anything else:
 ```bash
-# CPU profiling
-go test -bench=. -cpuprofile=cpu.prof
+go test -bench=. -cpuprofile=cpu.prof -memprofile=mem.prof
 go tool pprof cpu.prof
-
-# Memory profiling
-go test -bench=. -memprofile=mem.prof
-go tool pprof mem.prof
-
-# Live profiling
-import _ "net/http/pprof"
-# Visit http://localhost:6060/debug/pprof/
 ```
+
+The [Performance Tuning guide](PERFORMANCE_TUNING.md) covers each of these in detail.
 
 ### LSP Performance Optimization
 
-**Issue:** LSP server slow with large files or frequent edits
+**Issue:** The LSP server is slow with large files or frequent edits
 
-**Solutions:**
-```yaml
-# .gosqlx.yml - Performance tuning
-lsp:
-  # Debounce diagnostics to reduce parsing frequency
-  diagnostics:
-    debounce_ms: 500  # Wait 500ms after last edit before re-parsing
-    max_diagnostics: 50
-
-  # Limit file size
-  max_file_size: 1048576  # 1MB limit
-
-  # Enable incremental parsing (if supported)
-  incremental_sync: true
-
-parser:
-  # Enable parser caching
-  cache_enabled: true
-  cache_ttl_seconds: 300  # 5 minutes
-```
-
-**Code-Level Optimization:**
-```go
-import (
-    "sync"
-    "time"
-)
-
-// Debouncer prevents excessive re-parsing
-type Debouncer struct {
-    mu    sync.Mutex
-    timer *time.Timer
-    delay time.Duration
-}
-
-func NewDebouncer(delay time.Duration) *Debouncer {
-    return &Debouncer{delay: delay}
-}
-
-func (d *Debouncer) Debounce(fn func()) {
-    d.mu.Lock()
-    defer d.mu.Unlock()
-
-    if d.timer != nil {
-        d.timer.Stop()
-    }
-
-    d.timer = time.AfterFunc(d.delay, fn)
-}
-
-// Usage in LSP server
-type LSPServer struct {
-    debouncer *Debouncer
-}
-
-func (s *LSPServer) OnDocumentChange(content string) {
-    // Debounce diagnostics
-    s.debouncer.Debounce(func() {
-        s.runDiagnostics(content)
-    })
-}
-```
+The server parses the whole document again after each change. Split large files, and see the [LSP guide](LSP_GUIDE.md#performance) for its limits and logging.
 
 ### Linter Performance Issues
 
@@ -1362,229 +1067,92 @@ func BenchmarkLinterRules(b *testing.B) {
 
 **Issue:** High memory usage in production
 
-**Diagnosis:**
+The usual cause is keeping syntax trees alive in a cache, a slice or a global variable. Keep only what you need from a tree, such as its table names, and take a heap profile to find what holds the memory:
+```bash
+go tool pprof http://localhost:6060/debug/pprof/heap
+```
+
+With the low-level packages, release each tree in the same loop step. A `defer` inside a loop waits until the function returns:
 ```go
-import (
-    "runtime"
-    "runtime/debug"
-    "time"
-)
-
-func MonitorMemoryUsage() {
-    ticker := time.NewTicker(30 * time.Second)
-    defer ticker.Stop()
-
-    for range ticker.C {
-        var m runtime.MemStats
-        runtime.ReadMemStats(&m)
-
-        log.Printf("Memory Stats:")
-        log.Printf("  Alloc: %d MB", m.Alloc/1024/1024)
-        log.Printf("  TotalAlloc: %d MB", m.TotalAlloc/1024/1024)
-        log.Printf("  Sys: %d MB", m.Sys/1024/1024)
-        log.Printf("  NumGC: %d", m.NumGC)
-        log.Printf("  HeapObjects: %d", m.HeapObjects)
-
-        // Alert if memory high
-        if m.Alloc > 500*1024*1024 { // 500MB
-            log.Println("WARNING: High memory usage detected")
-            debug.FreeOSMemory()
-        }
+func ProcessManyQueries(queries []string) {
+    for _, sql := range queries {
+        processOne(sql)
     }
 }
-```
 
-**Solutions:**
-```yaml
-# .gosqlx.yml - Memory optimization
-parser:
-  pool_size: 100  # Limit pool size
-  max_ast_cache: 50  # Limit AST cache
-
-lsp:
-  max_documents: 100  # Limit open documents
-  gc_interval_seconds: 300  # Run GC every 5 minutes
-```
-
-**Code-Level Optimization:**
-```go
-// Proper resource cleanup
-func ProcessManyQueries(queries []string) {
+func processOne(sql string) {
     tkz := tokenizer.GetTokenizer()
     defer tokenizer.PutTokenizer(tkz)
 
-    p := parser.NewParser()
-
-    for i, sql := range queries {
-        // Reset tokenizer between uses
-        tkz.Reset()
-
-        tokens, err := tkz.Tokenize([]byte(sql))
-        if err != nil {
-            continue
-        }
-
-        p := parser.NewParser()
-        defer p.Release()
-        astTree, err := p.ParseFromModelTokens(tokens)
-        if err != nil {
-            continue
-        }
-
-        // CRITICAL: Always release AST
-        ast.ReleaseAST(astTree)
-
-        // Periodic GC for long-running processes
-        if i%1000 == 0 {
-            runtime.GC()
-        }
+    tokens, err := tkz.Tokenize([]byte(sql))
+    if err != nil {
+        return
     }
+
+    p := parser.NewParser()
+    defer p.Release()
+
+    tree, err := p.ParseFromModelTokens(tokens)
+    if err != nil {
+        return
+    }
+    defer ast.ReleaseAST(tree)
+
+    // Use tree here.
 }
 ```
 
 ### Pool Configuration
 
-**Issue:** Pool not providing expected performance benefits
+**Issue:** Pooled objects are not reused
 
-**Diagnosis:**
+The pools have no settings. Check that objects are returned:
 ```go
 import "github.com/ajitpratap0/GoSQLX/pkg/metrics"
 
-func DiagnosePoolPerformance() {
-    snapshot := metrics.GetSnapshot()
-
-    log.Printf("Pool Statistics:")
-    log.Printf("  Tokenizer Gets: %d", snapshot.TokenizerGets)
-    log.Printf("  Tokenizer Puts: %d", snapshot.TokenizerPuts)
-    log.Printf("  AST Gets: %d", snapshot.ASTGets)
-    log.Printf("  AST Puts: %d", snapshot.ASTPuts)
-
-    // Calculate hit rates
-    getTotal := snapshot.TokenizerGets
-    putTotal := snapshot.TokenizerPuts
-    hitRate := float64(putTotal) / float64(getTotal) * 100
-
-    log.Printf("  Pool Hit Rate: %.2f%%", hitRate)
-
-    // Should be >95% in production
-    if hitRate < 95.0 {
-        log.Println("WARNING: Low pool hit rate - check for resource leaks")
+func LogPoolBalance() {
+    for name, pool := range metrics.GetPoolStats() {
+        log.Printf("%s: %d taken, %d returned", name, pool.Gets, pool.Puts)
     }
 }
 ```
 
-**Solutions:**
+Call `metrics.Enable()` at startup first. If far fewer objects are returned than taken, look for a function that returns early without `defer`:
 ```go
-// Ensure proper pool usage pattern
-func CorrectPoolUsage() {
-    // ALWAYS use defer immediately after Get
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)  // MANDATORY
-
-    // Use the object
-    tokens, _ := tkz.Tokenize([]byte("SELECT * FROM users"))
-
-    // AST pool usage
-    astObj := ast.NewAST()
-    defer ast.ReleaseAST(astObj)  // MANDATORY
-
-    // Object automatically returned to pool on function exit
+// WRONG: the tokenizer is not returned when Tokenize fails
+tkz := tokenizer.GetTokenizer()
+tokens, err := tkz.Tokenize([]byte(sql))
+if err != nil {
+    return err
 }
+tokenizer.PutTokenizer(tkz)
 
-// Common mistake - conditional return
-func IncorrectPoolUsage(sql string) error {
-    tkz := tokenizer.GetTokenizer()
-
-    tokens, err := tkz.Tokenize([]byte(sql))
-    if err != nil {
-        return err  // LEAK! Tokenizer never returned
-    }
-
-    tokenizer.PutTokenizer(tkz)
-    return nil
-}
+// CORRECT
+tkz := tokenizer.GetTokenizer()
+defer tokenizer.PutTokenizer(tkz)
 ```
 
 ### Large File Handling
 
-**Issue:** Processing large SQL files (>10MB) causes timeouts or memory issues
+**Issue:** Large SQL files cause timeouts or high memory use
 
-**Solutions:**
+Split the file into statements and handle them one at a time. `gosqlx.SplitStatements` understands strings, comments and procedural blocks, which splitting on `;` does not:
 ```go
-import (
-    "bufio"
-    "io"
-    "os"
-)
-
-// Stream large files instead of loading into memory
-func ProcessLargeFile(filename string) error {
-    file, err := os.Open(filename)
+func ProcessFile(name string) error {
+    data, err := os.ReadFile(name)
     if err != nil {
         return err
     }
-    defer file.Close()
-
-    reader := bufio.NewReader(file)
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)
-
-    var buffer []byte
-    delimiter := []byte(";")
-
-    for {
-        line, err := reader.ReadBytes('\n')
-        if err != nil && err != io.EOF {
-            return err
+    for i, stmt := range gosqlx.SplitStatements(string(data), "postgresql") {
+        if strings.TrimSpace(stmt) == "" {
+            continue
         }
-
-        buffer = append(buffer, line...)
-
-        // Process when we hit a delimiter
-        if bytes.Contains(buffer, delimiter) {
-            statements := bytes.Split(buffer, delimiter)
-
-            for i := 0; i < len(statements)-1; i++ {
-                stmt := statements[i]
-                if len(bytes.TrimSpace(stmt)) == 0 {
-                    continue
-                }
-
-                tkz.Reset()
-                tokens, _ := tkz.Tokenize(stmt)
-                // Process tokens...
-            }
-
-            // Keep incomplete statement in buffer
-            buffer = statements[len(statements)-1]
-        }
-
-        if err == io.EOF {
-            break
+        if err := gosqlx.Validate(stmt); err != nil {
+            log.Printf("statement %d: %v", i+1, err)
         }
     }
-
     return nil
 }
-
-// Alternative: Memory-mapped files for very large files
-func ProcessMemoryMappedFile(filename string) error {
-    // Use mmap for efficient large file access
-    // Implementation depends on platform
-    return nil
-}
-```
-
-**Configuration:**
-```yaml
-# .gosqlx.yml - Large file handling
-parser:
-  streaming_mode: true
-  chunk_size: 65536  # 64KB chunks
-
-lsp:
-  max_file_size: 10485760  # 10MB limit
-  stream_large_files: true
 ```
 
 ## Memory Issues
@@ -1637,31 +1205,7 @@ func SafeAsync(sql string) {
 
 ### Memory Monitoring
 
-```go
-func MonitorMemory() {
-    var m runtime.MemStats
-    runtime.ReadMemStats(&m)
-    fmt.Printf("Alloc: %d MB, NumGC: %d\n", m.Alloc/1024/1024, m.NumGC)
-}
-
-func DetectLeak() {
-    var m runtime.MemStats
-    runtime.GC()
-    runtime.ReadMemStats(&m)
-    baseline := m.Alloc
-
-    for i := 0; i < 1000; i++ {
-        tkz := tokenizer.GetTokenizer()
-        tkz.Tokenize([]byte("SELECT * FROM users"))
-        tokenizer.PutTokenizer(tkz)
-    }
-
-    runtime.GC()
-    runtime.ReadMemStats(&m)
-    leaked := m.Alloc - baseline
-    fmt.Printf("Potential leak: %d bytes\n", leaked)
-}
-```
+Use the heap profile above rather than comparing `runtime.MemStats` by hand. Pools keep some objects after use, and the garbage collector frees them later, so a small rise in memory after the first queries is not a leak.
 
 ## Debugging Techniques
 
@@ -1731,7 +1275,7 @@ import "github.com/ajitpratap0/GoSQLX/pkg/sql/security"
 
 func CheckSQLSecurity(sql string) {
     scanner := security.NewScanner()
-    result := scanner.Scan(sql)
+    result := scanner.ScanSQL(sql)
 
     if result.HasHighOrAbove() {
         fmt.Printf("Security issues found:\n")
@@ -1756,38 +1300,11 @@ defer tokenizer.PutTokenizer(tkz)
 
 #### Q: Can I modify tokens after tokenization?
 
-**A:** Yes, tokens are copies and can be safely modified:
-```go
-tokens, _ := tkz.Tokenize([]byte(sql))
-for i := range tokens {
-    if tokens[i].Token.Type == models.TokenTypeIdentifier {
-        tokens[i].Token.Value = strings.ToUpper(tokens[i].Token.Value)
-    }
-}
-```
+**A:** Yes. `Tokenize` returns values that you own, so you can change them before you pass them to the parser. To change a query, the [`transform` package](FEATURE_TOUR.md) is a safer choice, because it edits the syntax tree.
 
 #### Q: How do I handle large SQL files (>10MB)?
 
-**A:** Stream and process in chunks:
-```go
-func ProcessLargeFile(filename string) error {
-    file, _ := os.Open(filename)
-    defer file.Close()
-
-    scanner := bufio.NewScanner(file)
-    scanner.Split(SplitOnSemicolon) // Custom splitter
-
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)
-
-    for scanner.Scan() {
-        tkz.Reset()
-        tokens, _ := tkz.Tokenize([]byte(scanner.Text()))
-        // Process tokens...
-    }
-    return scanner.Err()
-}
-```
+**A:** Split them with `gosqlx.SplitStatements` and handle one statement at a time. See [Large File Handling](#large-file-handling).
 
 #### Q: How do I test for race conditions?
 
@@ -1802,11 +1319,8 @@ go run -race main.go
 **A:** Yes, use it to validate queries before execution:
 ```go
 func ValidateBeforeExecute(db *sql.DB, query string) error {
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)
-
-    if _, err := tkz.Tokenize([]byte(query)); err != nil {
-        return fmt.Errorf("invalid SQL: %v", err)
+    if err := gosqlx.Validate(query); err != nil {
+        return fmt.Errorf("invalid SQL: %w", err)
     }
 
     _, err := db.Exec(query)
@@ -1820,14 +1334,7 @@ func ValidateBeforeExecute(db *sql.DB, query string) error {
 
 **A:** Add to your IDE configuration:
 
-**VS Code** - Create `.vscode/settings.json`:
-```json
-{
-  "gosqlx.lsp.enabled": true,
-  "gosqlx.lsp.command": "gosqlx",
-  "gosqlx.lsp.args": ["lsp"]
-}
-```
+**VS Code** - Install the [GoSQLX extension](https://marketplace.visualstudio.com/items?itemName=ajitpratap0.gosqlx). It includes the server.
 
 **Neovim** - Add to `init.lua`:
 ```lua
@@ -1858,15 +1365,7 @@ rules:
 
 #### Q: How do I get hover documentation to work?
 
-**A:** Hover support is IDE-dependent. Ensure:
-1. LSP server is running: `ps aux | grep gosqlx`
-2. Hover is enabled in `.gosqlx.yml`:
-```yaml
-lsp:
-  hover:
-    enabled: true
-    show_documentation: true
-```
+**A:** It is always on in the server and covers SQL keywords. See [Hover Information Not Displaying](#issue-hover-information-not-displaying).
 
 ### Linter Questions
 
@@ -1913,15 +1412,7 @@ rules:
 
 #### Q: How do I ignore linter warnings for specific queries?
 
-**A:** Use inline comments (feature planned):
-```sql
--- gosqlx-disable-next-line L007
-SELECT * FROM users;
-
--- gosqlx-disable L001
-select * from orders;
--- gosqlx-enable L001
-```
+**A:** Comments that switch rules off inside a file are not supported. In Go code, use the `ignore` list of `pkg/linter/config` to skip files, or turn a rule off with `enabled: false`.
 
 ### Parser Questions
 
@@ -1988,7 +1479,7 @@ RETURNING id, created_at;
 import "github.com/ajitpratap0/GoSQLX/pkg/sql/security"
 
 scanner := security.NewScanner()
-result := scanner.Scan(sqlQuery)
+result := scanner.ScanSQL(sqlQuery)
 
 if result.HasHighOrAbove() {
     // Handle security issues
@@ -1997,33 +1488,25 @@ if result.HasHighOrAbove() {
 
 #### Q: Why is my UNION query flagged as SQL injection?
 
-**A:** Security scanner may flag UNION queries. Verify:
-1. Query is properly parameterized
-2. UNION is structurally valid
-3. Consider whitelisting in `.gosqlx.yml`:
-```yaml
-security:
-  allowlist:
-    - "SELECT .* UNION SELECT .* FROM"
-```
+**A:** The scanner cannot tell a UNION that you wrote from an injected one. See [False Positives on UNION Queries](#issue-false-positives-on-union-queries).
 
 #### Q: Can I customize security scan severity levels?
 
-**A:** Yes, configure thresholds:
-```yaml
-security:
-  enabled: true
-  severity_threshold: "medium"  # Only report medium+ findings
+**A:** Yes, in Go code. This scanner reports only findings of high severity and above:
+```go
+scanner, err := security.NewScannerWithSeverity(security.SeverityHigh)
 ```
 
 ### Configuration Questions
 
 #### Q: Where should I place the `.gosqlx.yml` file?
 
-**A:** Configuration file search order:
-1. `.gosqlx.yml` in current directory
-2. `.gosqlx.yml` in parent directories (up to git root)
-3. `~/.gosqlx.yml` (user home directory)
+**A:** The CLI uses the first file it finds:
+1. `.gosqlx.yml` in the current directory
+2. `~/.gosqlx.yml`
+3. `/etc/gosqlx.yml`
+
+See [Configuration](CONFIGURATION.md) for every option.
 
 #### Q: How do I generate a default configuration file?
 
@@ -2046,14 +1529,7 @@ cfg, err := config.Load("ci/.gosqlx.yml") // pick the file per environment
 
 #### Q: Why is the LSP server slow with large files?
 
-**A:** Optimize configuration:
-```yaml
-lsp:
-  max_file_size: 1048576  # 1MB limit
-  diagnostics:
-    debounce_ms: 500      # Reduce parsing frequency
-    max_diagnostics: 50
-```
+**A:** It parses the whole document again after each change. See [LSP Performance Optimization](#lsp-performance-optimization).
 
 #### Q: How can I improve linter performance?
 
@@ -2111,10 +1587,6 @@ lsp:
 ### Debugging Tools
 
 ```bash
-# Enable verbose logging
-export GOSQLX_DEBUG=1
-gosqlx parse query.sql
-
 # LSP debug logging
 gosqlx lsp --log /tmp/gosqlx-lsp.log
 
@@ -2198,9 +1670,10 @@ If experiencing performance problems:
 ```go
 import "github.com/ajitpratap0/GoSQLX/pkg/metrics"
 
-snapshot := metrics.GetSnapshot()
-log.Printf("Pool hit rate: %.2f%%",
-    float64(snapshot.TokenizerPuts)/float64(snapshot.TokenizerGets)*100)
+metrics.Enable() // once, at startup
+
+stats := metrics.GetStats()
+log.Printf("%d queries, average %v", stats.TokenizeOperations, stats.AverageTokenizeDuration)
 ```
 
 2. **Profile Application:**
@@ -2225,8 +1698,8 @@ grep -n "GetTokenizer()" *.go | grep -v "defer"
 ### Quick Reference
 
 **Most Common Issues:**
-1. Missing `defer` with pool operations (95% of panics)
-2. LSP not in PATH (most IDE integration issues)
+1. Missing `defer` with pool operations
+2. `gosqlx` not in PATH for editor integration
 3. Configuration file syntax errors (YAML validation)
 4. Race conditions from shared tokenizer instances
 5. Memory leaks from unreleased AST objects

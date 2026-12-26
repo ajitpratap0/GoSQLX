@@ -54,6 +54,54 @@ func bareDateTimeStep(to keywords.SQLDialect) (step, bool) {
 	}), true
 }
 
+// localTimeStep renames LOCALTIME, LOCALTIME() and LOCALTIME(n), which both
+// sides accept with different meanings. In MySQL and MariaDB it is NOW(), a
+// date and a time; in PostgreSQL, Snowflake and ClickHouse it is the time of
+// day alone, so a copied name silently loses or gains the date. LOCALTIMESTAMP
+// and CURRENT_TIME are the names that keep the meaning. Oracle has no
+// LOCALTIME, and its LOCALTIMESTAMP is MySQL's value.
+func localTimeStep(from, to keywords.SQLDialect) (step, bool) {
+	var name string
+	switch from {
+	case keywords.DialectMySQL, keywords.DialectMariaDB:
+		switch to {
+		case keywords.DialectPostgreSQL, keywords.DialectSnowflake, keywords.DialectClickHouse, keywords.DialectOracle:
+			name = "LOCALTIMESTAMP"
+		}
+	case keywords.DialectPostgreSQL, keywords.DialectSnowflake, keywords.DialectClickHouse:
+		if to == keywords.DialectMySQL || to == keywords.DialectMariaDB {
+			name = "CURRENT_TIME"
+		}
+	}
+	if name == "" {
+		return step{}, false
+	}
+	return exprStep(isLocalTime, func(e ast.Expression) (ast.Expression, error) {
+		if !isLocalTime(e) {
+			return e, nil
+		}
+		if f, ok := e.(*ast.FunctionCall); ok {
+			return &ast.FunctionCall{Name: name, Arguments: f.Arguments, Pos: f.Pos}, nil
+		}
+		return identNamed(name), nil
+	}), true
+}
+
+// isLocalTime reports whether n is the keyword LOCALTIME, bare or called with
+// at most a precision. A quoted or qualified name is a column or a user's
+// function.
+func isLocalTime(n ast.Node) bool {
+	switch x := n.(type) {
+	case *ast.Identifier:
+		return x != nil && x.Table == "" && !x.Quoted && x.Quotes == 0 && x.QuoteStyle == 0 &&
+			strings.EqualFold(x.Name, "LOCALTIME")
+	case *ast.FunctionCall:
+		return x != nil && x.NameQuote == 0 &&
+			(plainCall(x, 0, "LOCALTIME") != nil || plainCall(x, 1, "LOCALTIME") != nil)
+	}
+	return false
+}
+
 // intervalUnits maps an interval unit in any spelling the sources use to its
 // singular name and, for QUARTER, which PostgreSQL's interval input does not
 // read, the equal number of months.

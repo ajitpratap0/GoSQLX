@@ -101,6 +101,10 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 	// Target-keyed rewrites.
 	entries = append(entries, gated(portableStep(to)), plain(AutoIncrementTo(to)))
 	if from != to {
+		// Before bareDateTimeStep, which drops the renamed call's parentheses.
+		if s, ok := localTimeStep(from, to); ok {
+			entries = append(entries, gated(s))
+		}
 		if s, ok := bareDateTimeStep(to); ok {
 			entries = append(entries, gated(s))
 		}

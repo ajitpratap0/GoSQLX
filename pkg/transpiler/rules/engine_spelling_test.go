@@ -93,3 +93,28 @@ func TestTranspileSubstringLimits(t *testing.T) {
 			sql: "SELECT SUBSTRING(s FOR 3) FROM t", refusal: "SUBSTRING(... FOR ...)"},
 	})
 }
+
+// TestTranspileJSONAggregatesLeftAlone covers the JSON aggregate calls that are
+// not renamed for PostgreSQL (#1149). The rename is known to keep the meaning
+// for JSON_ARRAYAGG with one value and JSON_OBJECTAGG with two. MariaDB
+// documents DISTINCT and ORDER BY for JSON_ARRAYAGG only. Any other call keeps
+// its name, so PostgreSQL's error names what the source wrote.
+//
+// MariaDB's JSON_ARRAYAGG with DISTINCT or ORDER BY is left out on purpose. It
+// is copied too, but that is a gap and not the wanted result: PostgreSQL's
+// JSON_ARRAYAGG leaves null elements out unless told otherwise.
+func TestTranspileJSONAggregatesLeftAlone(t *testing.T) {
+	const counts = "SELECT JSON_OBJECTAGG(k), JSON_OBJECTAGG(k, v, w), JSON_ARRAYAGG(), JSON_ARRAYAGG(a, b) FROM t"
+	runGapCases(t, []gapCase{
+		{name: "argument count, MySQL", from: dMySQL, to: dPostgres, sql: counts, want: counts},
+		{name: "argument count, MariaDB", from: dMariaDB, to: dPostgres, sql: counts, want: counts},
+		{name: "DISTINCT array, MySQL", from: dMySQL, to: dPostgres,
+			sql: "SELECT JSON_ARRAYAGG(DISTINCT v) FROM t", want: "SELECT JSON_ARRAYAGG(DISTINCT v) FROM t"},
+		{name: "ORDER BY array, MySQL", from: dMySQL, to: dPostgres,
+			sql: "SELECT JSON_ARRAYAGG(v ORDER BY v) FROM t", want: "SELECT JSON_ARRAYAGG(v ORDER BY v NULLS FIRST) FROM t"},
+		{name: "DISTINCT object, MariaDB", from: dMariaDB, to: dPostgres,
+			sql: "SELECT JSON_OBJECTAGG(DISTINCT k, v) FROM t", want: "SELECT JSON_OBJECTAGG(DISTINCT k, v) FROM t"},
+		{name: "ORDER BY object, MariaDB", from: dMariaDB, to: dPostgres,
+			sql: "SELECT JSON_OBJECTAGG(k, v ORDER BY k) FROM t", want: "SELECT JSON_OBJECTAGG(k, v ORDER BY k NULLS FIRST) FROM t"},
+	})
+}

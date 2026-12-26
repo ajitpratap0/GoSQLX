@@ -38,7 +38,7 @@ execFileSync('git', ['init', '--quiet', '--initial-branch=main']);
 execFileSync('git', ['fast-import', '--quiet'], {
   input: [
     'commit refs/heads/main',
-    `committer Test <test@example.com> ${Date.parse('2026-01-02T03:04:05Z') / 1000} +0000`,
+    'committer Test <test@example.com> 1767323045 +0000', // 2026-01-02T03:04:05Z
     'data 0',
     ...files.map((file) => `M 100644 inline ${file}\ndata 0`),
     '',

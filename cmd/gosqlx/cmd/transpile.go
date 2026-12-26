@@ -20,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -69,7 +70,7 @@ Examples:
 			return fmt.Errorf("--to: %w", err)
 		}
 
-		sql, notFound, err := transpileInput(args)
+		sql, notFound, err := transpileInput(cmd, args)
 		if err != nil {
 			return err
 		}
@@ -103,7 +104,7 @@ Examples:
 // contains path characters, and transpile has always accepted it. notFound
 // then holds the missing-file error, reported with the transpile error only
 // if the argument does not transpile either (a mistyped missing.sql).
-func transpileInput(args []string) (sql string, notFound, err error) {
+func transpileInput(cmd *cobra.Command, args []string) (sql string, notFound, err error) {
 	if len(args) == 0 || args[0] == "-" {
 		if !ShouldReadFromStdin(args) {
 			return "", nil, fmt.Errorf("no SQL provided: pass SQL or a file path as an argument, or pipe SQL via stdin")
@@ -117,7 +118,11 @@ func transpileInput(args []string) (sql string, notFound, err error) {
 		}
 		return string(content), nil, nil
 	}
-	input, err := DetectAndReadInput(args[0])
+	maxFileSize, err := cmdutil.MaxFileSizeFor(args[0], configWarnings(cmd))
+	if err != nil {
+		return "", nil, err
+	}
+	input, err := DetectAndReadInputLimit(args[0], maxFileSize)
 	switch {
 	case errors.Is(err, ErrEmptyFile):
 		return "", nil, nil

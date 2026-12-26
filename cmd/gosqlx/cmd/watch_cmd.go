@@ -83,6 +83,10 @@ func newWatcherFromCommand(cmd *cobra.Command) (*FileWatcher, error) {
 	default:
 		return nil, fmt.Errorf("invalid --mode %q: want validate or format", modeStr)
 	}
+	cfg, err := loadConfig(cmd)
+	if err != nil {
+		return nil, err
+	}
 	fw, err := NewFileWatcher(WatchOptions{
 		Mode:        mode,
 		DebounceMs:  debounce,
@@ -96,6 +100,8 @@ func newWatcherFromCommand(cmd *cobra.Command) (*FileWatcher, error) {
 	}
 	fw.opts.ValidatorOpts.Dialect = dialect
 	fw.opts.FormatterOpts.Dialect = dialect
+	fw.opts.ValidatorOpts.MaxFileSize = cfg.Validation.Security.MaxFileSize
+	fw.opts.FormatterOpts.MaxFileSize = cfg.Validation.Security.MaxFileSize
 	return fw, nil
 }
 

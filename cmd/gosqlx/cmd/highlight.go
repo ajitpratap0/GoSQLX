@@ -30,6 +30,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/pkg/highlight"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -125,7 +126,7 @@ func highlightRun(cmd *cobra.Command, args []string) error {
 		return WriteOutput([]byte(highlight.CSS(cfg.theme, "")), outputFile, cmd.OutOrStdout())
 	}
 
-	input, err := readHighlightInput(args)
+	input, err := readHighlightInput(cmd, args)
 	if err != nil {
 		return err
 	}
@@ -164,7 +165,7 @@ func newHighlightConfig(format, theme, dialect, color string, standalone bool) (
 // readHighlightInput reads the SQL to highlight from stdin ("-" or piped with
 // no argument), a file, or an inline query, applying the shared size, path
 // and binary-content checks.
-func readHighlightInput(args []string) (*InputResult, error) {
+func readHighlightInput(cmd *cobra.Command, args []string) (*InputResult, error) {
 	if len(args) == 0 || args[0] == "-" {
 		if !ShouldReadFromStdin(args) {
 			return nil, fmt.Errorf("no input provided: specify file path, SQL query, or pipe via stdin")
@@ -179,7 +180,11 @@ func readHighlightInput(args []string) (*InputResult, error) {
 		return &InputResult{Type: InputTypeSQL, Content: content, Source: "stdin"}, nil
 	}
 
-	input, err := GetInputSource(args[0])
+	maxFileSize, err := cmdutil.MaxFileSizeFor(args[0], configWarnings(cmd))
+	if err != nil {
+		return nil, err
+	}
+	input, err := DetectAndReadInputLimit(args[0], maxFileSize)
 	if errors.Is(err, ErrEmptyFile) {
 		// An empty file is empty input, as zero-byte stdin: nothing to highlight.
 		return &InputResult{Type: InputTypeFile, Content: nil, Source: args[0]}, nil

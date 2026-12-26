@@ -180,7 +180,7 @@
 //
 //	validate:
 //	  security:
-//	    max_file_size: 20971520  # 20MB
+//	    max_file_size: 5242880  # 5MB (can only lower the limit)
 //
 // # Security Best Practices
 //

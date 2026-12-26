@@ -39,6 +39,8 @@ type CLIParserOptions struct {
 	Format     string
 	Verbose    bool
 	Dialect    string
+	// MaxFileSize is the largest file to read, in bytes; 0 means 10MB.
+	MaxFileSize int64
 }
 
 // Parser provides SQL parsing functionality with injectable output
@@ -69,7 +71,7 @@ func (p *Parser) Parse(input string) (*ParserResult, error) {
 	result := &ParserResult{}
 
 	// Use robust input detection with security checks
-	inputResult, err := DetectAndReadInput(input)
+	inputResult, err := DetectAndReadInputLimit(input, p.Opts.MaxFileSize)
 	if err != nil {
 		if errors.Is(err, ErrEmptyFile) {
 			// An empty file is valid input with zero statements.
@@ -403,8 +405,9 @@ type ParserFlags struct {
 // ParserOptionsFromConfig creates CLIParserOptions from config and CLI flags
 func ParserOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags ParserFlags) CLIParserOptions {
 	opts := CLIParserOptions{
-		Format:  cfg.Output.Format,
-		Verbose: cfg.Output.Verbose,
+		Format:      cfg.Output.Format,
+		MaxFileSize: cfg.Validation.Security.MaxFileSize,
+		Verbose:     cfg.Output.Verbose,
 	}
 
 	// Override with CLI flags if explicitly set

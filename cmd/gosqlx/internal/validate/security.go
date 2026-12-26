@@ -16,6 +16,7 @@ package validate
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,7 +37,7 @@ const (
 	//
 	//	validate:
 	//	  security:
-	//	    max_file_size: 20971520  # 20MB
+	//	    max_file_size: 5242880  # 5MB; it can only lower the limit
 	MaxFileSize = 10 * 1024 * 1024
 )
 
@@ -138,8 +139,78 @@ func NewSecurityValidator() *SecurityValidator {
 //
 // ValidateInputFile performs comprehensive security validation on a file path
 func ValidateInputFile(path string) error {
+	return ValidateInputFileLimit(path, MaxFileSize)
+}
+
+// ValidateInputFileLimit is ValidateInputFile with the configured file size
+// limit (validate.security.max_file_size); see fileSizeLimit.
+func ValidateInputFileLimit(path string, maxSize int64) error {
 	validator := NewSecurityValidator()
+	validator.MaxFileSize = fileSizeLimit(maxSize)
 	return validator.Validate(path)
+}
+
+// fileSizeLimit returns the limit to apply for a configured maximum. A setting
+// can only lower the limit: zero or less, or more than MaxFileSize, means
+// MaxFileSize. The tokenizer accepts no more than that (tokenizer.MaxInputSize),
+// so a larger file would be read only to be rejected.
+func fileSizeLimit(maxSize int64) int64 {
+	if maxSize <= 0 || maxSize > MaxFileSize {
+		return MaxFileSize
+	}
+	return maxSize
+}
+
+// ReadFileLimit reads a regular file of at most maxSize bytes (see
+// fileSizeLimit). The size is checked before the file is opened, and the
+// read stops at the limit, so a file that grows in between is an error rather
+// than a larger read. It checks nothing else about the path; see
+// ReadInputFile.
+func ReadFileLimit(path string, maxSize int64) ([]byte, error) {
+	limit := fileSizeLimit(maxSize)
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file: %s (mode: %s)", path, info.Mode())
+	}
+	if info.Size() > limit {
+		return nil, fmt.Errorf("file too large: %d bytes (max %d bytes)", info.Size(), limit)
+	}
+
+	file, err := os.Open(path) // #nosec G304 -- the caller chose the file; ReadInputFile validates it
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return readLimit(file, limit)
+}
+
+// readLimit reads r to its end and fails if it holds more than limit bytes.
+func readLimit(r io.Reader, limit int64) ([]byte, error) {
+	// One more byte than the limit, to notice longer input.
+	content, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(content)) > limit {
+		return nil, fmt.Errorf("file too large: more than %d bytes", limit)
+	}
+	return content, nil
+}
+
+// ReadInputFile validates path like ValidateInputFileLimit, then reads it with
+// ReadFileLimit.
+func ReadInputFile(path string, maxSize int64) ([]byte, error) {
+	if err := ValidateInputFileLimit(path, maxSize); err != nil {
+		return nil, fmt.Errorf("file access validation failed: %w", err)
+	}
+	content, err := ReadFileLimit(path, maxSize)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read file: %w", err)
+	}
+	return content, nil
 }
 
 // Validate performs comprehensive security checks on a file path.

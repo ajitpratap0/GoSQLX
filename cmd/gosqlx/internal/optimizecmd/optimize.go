@@ -26,6 +26,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/pkg/advisor"
 )
 
@@ -80,7 +81,11 @@ func runOptimize(cmd *cobra.Command, args []string, outputFile *string, format *
 		return fmt.Errorf("no input provided: specify file path, SQL query, or pipe via stdin")
 	}
 
-	input, err := cmdutil.DetectAndReadInput(args[0])
+	maxFileSize, err := cmdutil.MaxFileSizeFor(args[0], config.NewWarnings(cmd.ErrOrStderr()))
+	if err != nil {
+		return err
+	}
+	input, err := cmdutil.DetectAndReadInputLimit(args[0], maxFileSize)
 	if err != nil {
 		if errors.Is(err, cmdutil.ErrEmptyFile) {
 			return cmdutil.ErrNoStatements

@@ -27,7 +27,11 @@ func chdirWithConfig(t *testing.T, config string) {
 	if config != "" {
 		files[".gosqlx.yml"] = config
 	}
-	if err := os.Mkdir("sub", 0o700); err != nil {
+	sub, err := os.MkdirTemp(".", "sub") // private to the owner
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(sub, "sub"); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range files {

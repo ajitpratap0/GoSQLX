@@ -18,6 +18,18 @@ const privateDirMode = 0o700
 func writeRepo(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
+	writeRepoAt(t, root, files)
+	return root
+}
+
+func writeRepoAt(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	repo, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = repo.Close() }()
+
 	all := map[string]string{
 		"go.mod":    "module " + modulePath + "\n\ngo 1.27\n",
 		"README.md": "# Test\n\n```go\npackage main\n\nfunc main() {}\n```\n",
@@ -29,15 +41,14 @@ func writeRepo(t *testing.T, files map[string]string) string {
 		all[name] = content
 	}
 	for name, content := range all {
-		target := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(target), privateDirMode); err != nil {
+		target := filepath.FromSlash(name)
+		if err := repo.MkdirAll(filepath.Dir(target), privateDirMode); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+		if err := repo.WriteFile(target, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return root
 }
 
 func goBlock(code string) string { return "```go\n" + code + "\n```\n" }
@@ -102,18 +113,13 @@ func TestRunStaysInRepository(t *testing.T) {
 	}
 
 	t.Run("import path with parent directories", func(t *testing.T) {
-		root := writeRepo(t, nil)
+		root := t.TempDir()
 		rel, err := filepath.Rel(root, outside)
 		if err != nil {
 			t.Fatal(err)
 		}
 		page := "Import path: `" + modulePath + "/" + filepath.ToSlash(rel) + "`\n\n### `Walk()`\n"
-		if err := os.Mkdir(filepath.Join(root, "docs", "api"), privateDirMode); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, "docs", "api", "demo.md"), []byte(page), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeRepoAt(t, root, map[string]string{"docs/api/demo.md": page})
 		if err := run(root, io.Discard); err == nil || !strings.Contains(err.Error(), "docs/api/demo.md: ") {
 			t.Fatalf("got %v, want an error about the path in docs/api/demo.md", err)
 		}

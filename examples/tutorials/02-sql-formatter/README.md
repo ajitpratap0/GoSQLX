@@ -47,7 +47,7 @@ The default `.sqlformat.json` config:
 ### Input (testdata/input.sql)
 
 ```sql
-select id,name,email from users where active=true and role in('admin','user')order by created_at desc;
+select id,name,email from users where active=true order by created_at desc;
 ```
 
 ### Output (with default config)
@@ -60,7 +60,6 @@ SELECT
 FROM users
 WHERE
     active = true
-    AND role IN ('admin', 'user')
 ORDER BY created_at DESC;
 ```
 

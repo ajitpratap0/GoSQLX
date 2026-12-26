@@ -44,6 +44,10 @@ import (
 
 const modulePath = "github.com/ajitpratap0/GoSQLX"
 
+// privateDirMode permits only the owner to read, write and search temporary
+// directories. The search bit is required to access the 0600 files inside.
+const privateDirMode fs.FileMode = 0o700
+
 func main() {
 	root := flag.String("root", ".", "repository root")
 	flag.Parse()
@@ -272,7 +276,7 @@ func vet(root string, repo fs.FS, programs [][]block) (string, error) {
 	}
 	for name, content := range files {
 		target := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), privateDirMode); err != nil {
 			return err.Error(), err
 		}
 		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {

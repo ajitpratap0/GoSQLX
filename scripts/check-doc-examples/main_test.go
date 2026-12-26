@@ -27,7 +27,7 @@ func writeRepo(t *testing.T, files map[string]string) string {
 	}
 	for name, content := range all {
 		target := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), privateDirMode); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
@@ -105,7 +105,7 @@ func TestRunStaysInRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 		page := "Import path: `" + modulePath + "/" + filepath.ToSlash(rel) + "`\n\n### `Walk()`\n"
-		if err := os.Mkdir(filepath.Join(root, "docs", "api"), 0o700); err != nil {
+		if err := os.Mkdir(filepath.Join(root, "docs", "api"), privateDirMode); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(root, "docs", "api", "demo.md"), []byte(page), 0o600); err != nil {

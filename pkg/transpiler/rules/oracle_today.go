@@ -36,7 +36,7 @@ import (
 func OracleToday(e ast.Expression, to keywords.SQLDialect) (repl ast.Expression, ok bool) {
 	f, isCall := e.(*ast.FunctionCall)
 	if !isCall || f == nil || !strings.EqualFold(f.Name, "TRUNC") || f.Over != nil || f.Filter != nil || f.Distinct ||
-		len(f.Arguments) < 1 || len(f.Arguments) > 2 || !isCurrentDate(f.Arguments[0]) || f.Arguments[0].(*ast.Identifier).QuoteStyle != 0 {
+		len(f.Arguments) < 1 || len(f.Arguments) > 2 || !isCurrentDate(f.Arguments[0]) {
 		return nil, false
 	}
 	if len(f.Arguments) == 2 {

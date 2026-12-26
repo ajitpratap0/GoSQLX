@@ -324,7 +324,7 @@ var currentDateStep = exprStep(isCurrentDate, func(e ast.Expression) (ast.Expres
 func isCurrentDate(n ast.Node) bool {
 	switch x := n.(type) {
 	case *ast.Identifier:
-		return x != nil && x.Table == "" && !x.Quoted && strings.EqualFold(x.Name, "CURRENT_DATE")
+		return x != nil && x.Table == "" && !x.Quoted && x.QuoteStyle == 0 && strings.EqualFold(x.Name, "CURRENT_DATE")
 	case *ast.FunctionCall:
 		return x != nil && x.NameQuote == 0 && plainCall(x, 0, "CURRENT_DATE") != nil
 	}

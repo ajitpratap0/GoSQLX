@@ -23,6 +23,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 	"golang.org/x/term"
 )
@@ -58,17 +59,24 @@ type InputResult struct {
 // DetectAndReadInput robustly detects whether input is a file path or direct SQL
 // and returns the SQL content with proper validation and security limits.
 func DetectAndReadInput(input string) (*InputResult, error) {
+	return DetectAndReadInputLimit(input, 0)
+}
+
+// DetectAndReadInputLimit is DetectAndReadInput with the configured maximum
+// file size (see MaxFileSizeFor). It applies to files only: inline SQL keeps
+// the MaxFileSize limit.
+func DetectAndReadInputLimit(input string, maxFileSize int64) (*InputResult, error) {
 	// Blank input is inline SQL with no statements, like an empty file or
 	// stdin; os.Stat("") fails, so it is never read as a path.
 	input = strings.TrimSpace(input)
 
 	_, statErr := os.Stat(input)
 	if statErr == nil {
-		if err := validate.ValidateInputFile(input); err != nil {
+		if err := validate.ValidateInputFileLimit(input, maxFileSize); err != nil {
 			return nil, fmt.Errorf("security validation failed: %w", err)
 		}
 
-		content, err := os.ReadFile(input) // #nosec G304
+		content, err := validate.ReadFileLimit(input, maxFileSize)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read file %s: %w", input, err)
 		}
@@ -97,6 +105,21 @@ func DetectAndReadInput(input string) (*InputResult, error) {
 		Content: []byte(input),
 		Source:  "direct input",
 	}, nil
+}
+
+// MaxFileSizeFor returns validate.security.max_file_size for input when it
+// names an existing file, for commands that use no other setting of
+// .gosqlx.yml. Inline SQL needs no file limit, so the configuration is not
+// loaded for it and 0 is returned.
+func MaxFileSizeFor(input string, warn *config.Warnings) (int64, error) {
+	if _, err := os.Stat(strings.TrimSpace(input)); err != nil {
+		return 0, nil
+	}
+	cfg, _, err := config.LoadDefaultWith(warn)
+	if err != nil {
+		return 0, err
+	}
+	return cfg.Validation.Security.MaxFileSize, nil
 }
 
 // IsValidSQLFileExtension checks if the file extension is acceptable for SQL.

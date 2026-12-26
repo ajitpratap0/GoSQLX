@@ -423,6 +423,7 @@ func (v *Validator) checkStatements(src string) (ok bool, unchecked []output.Unc
 	segments := gosqlx.SplitStatements(src, v.Opts.Dialect)
 	checked := 0
 	cursor := 0
+	pos := scriptPos{src: src, line: 1}
 	for _, seg := range segments {
 		trimmed := strings.TrimSpace(seg)
 		if trimmed == "" {
@@ -431,9 +432,7 @@ func (v *Validator) checkStatements(src string) (ok bool, unchecked []output.Unc
 		at := strings.Index(src[cursor:], seg)
 		line, col := 1, 0
 		if at >= 0 {
-			before := src[:cursor+at]
-			line = 1 + strings.Count(before, "\n")
-			col = len(before) - (strings.LastIndexByte(before, '\n') + 1)
+			line, col = pos.advance(cursor + at)
 			cursor += at + len(seg)
 		}
 		empty, segUnchecked, segErr := v.checkSQL(seg, line-1, col)
@@ -446,6 +445,28 @@ func (v *Validator) checkStatements(src string) (ok bool, unchecked []output.Unc
 		unchecked = append(unchecked, segUnchecked...)
 	}
 	return checked > 0, unchecked, nil
+}
+
+// scriptPos tracks the line and column of an offset that only moves forward
+// through src. Each advance scans just the bytes since the previous offset, so
+// locating every statement of a script takes linear time in total.
+type scriptPos struct {
+	src       string
+	off       int // offset reached so far
+	line      int // 1-based line of off
+	lineStart int // offset at which that line starts
+}
+
+// advance moves to offset off, which must not be before the current one, and
+// returns its 1-based line and its 0-based byte column.
+func (p *scriptPos) advance(off int) (line, col int) {
+	skipped := p.src[p.off:off]
+	if nl := strings.LastIndexByte(skipped, '\n'); nl >= 0 {
+		p.line += strings.Count(skipped, "\n")
+		p.lineStart = p.off + nl + 1
+	}
+	p.off = off
+	return p.line, off - p.lineStart
 }
 
 // isTokenLimitError reports whether err is the tokenizer's token-limit error.

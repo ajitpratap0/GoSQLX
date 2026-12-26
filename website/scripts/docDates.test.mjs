@@ -1,7 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -29,20 +29,22 @@ after(() => {
   process.chdir(cwd);
   rmSync(repo, { recursive: true, force: true });
 });
-for (const file of ['website/x', 'README.md', 'docs/NOT_LISTED.md', ...sidebarFiles.map((f) => `docs/${f}`)]) {
-  mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
-  writeFileSync(path.join(repo, file), '# Page\n');
-}
-const date = '2026-01-02T03:04:05+00:00';
-const git = (...args) => execFileSync('git', args, {
-  cwd: repo,
-  stdio: 'ignore',
-  env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+process.chdir(repo);
+mkdirSync('docs');
+mkdirSync('website');
+// One commit with every file, made without a work tree (see git-fast-import).
+const files = ['README.md', 'docs/NOT_LISTED.md', ...sidebarFiles.map((file) => `docs/${file}`)];
+execFileSync('git', ['init', '--quiet', '--initial-branch=main']);
+execFileSync('git', ['fast-import', '--quiet'], {
+  input: [
+    'commit refs/heads/main',
+    `committer Test <test@example.com> ${Date.parse('2026-01-02T03:04:05Z') / 1000} +0000`,
+    'data 0',
+    ...files.map((file) => `M 100644 inline ${file}\ndata 0`),
+    '',
+  ].join('\n'),
 });
-git('init');
-git('add', '.');
-git('-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', 'docs');
-process.chdir(path.join(repo, 'website'));
+process.chdir('website');
 const { getDocLastUpdated } = await import('../src/lib/docs.ts');
 
 test('every sidebar file has a date', () => {

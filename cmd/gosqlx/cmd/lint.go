@@ -18,12 +18,14 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
@@ -149,21 +151,32 @@ func lintRun(cmd *cobra.Command, args []string) error {
 	if len(targets) == 0 {
 		return fmt.Errorf("no SQL files found matching the specified patterns")
 	}
+	maxFileSize := cfg.Validation.Security.MaxFileSize
 	var result linter.Result
-	for _, path := range targets {
-		if lintRecursive {
-			if st, statErr := os.Stat(path); statErr == nil && st.IsDir() {
-				r := l.LintDirectory(path, lintPattern)
-				result.Files = append(result.Files, r.Files...)
-				result.TotalFiles += r.TotalFiles
-				result.TotalViolations += r.TotalViolations
-				continue
-			}
-		}
-		fr := lintFileChecked(l, path)
+	addResult := func(fr linter.FileResult) {
 		result.Files = append(result.Files, fr)
 		result.TotalFiles++
 		result.TotalViolations += len(fr.Violations)
+	}
+	for _, path := range targets {
+		if lintRecursive {
+			if st, statErr := os.Stat(path); statErr == nil && st.IsDir() {
+				files, err := findLintFiles(path, lintPattern)
+				if err != nil {
+					result.Files = append(result.Files, linter.FileResult{
+						Filename: path, Error: fmt.Errorf("failed to walk directory: %w", err),
+					})
+					continue
+				}
+				for _, file := range files {
+					content, err := validate.ReadFileLimit(file, maxFileSize)
+					addResult(lintContent(l, file, content, err))
+				}
+				continue
+			}
+		}
+		content, err := validate.ReadInputFile(path, maxFileSize)
+		addResult(lintContent(l, path, content, err))
 	}
 
 	// Use a buffer to capture output when writing to file
@@ -182,14 +195,14 @@ func lintRun(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(outWriter, "\nApplying auto-fixes...")
 		fixCount := 0
 
-		fixedIdx := make([]int, 0, len(result.Files))
+		fixedFiles := make(map[int]linter.FileResult)
 		for idx, fileResult := range result.Files {
 			if len(fileResult.Violations) == 0 {
 				continue
 			}
 
 			// Read file content
-			content, err := os.ReadFile(filepath.Clean(fileResult.Filename)) // #nosec G304
+			content, err := validate.ReadFileLimit(fileResult.Filename, maxFileSize)
 			if err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Error reading %s: %v\n", fileResult.Filename, err)
 				continue
@@ -229,18 +242,16 @@ func lintRun(cmd *cobra.Command, args []string) error {
 					continue
 				}
 				fixCount++
-				fixedIdx = append(fixedIdx, idx)
+				fixedFiles[idx] = l.LintString(fixed, fileResult.Filename)
 				fmt.Fprintf(outWriter, "Fixed: %s\n", fileResult.Filename)
 			}
 		}
 
 		// Judge the run by what is left after the fixes, not by the report
 		// printed before them.
-		if len(fixedIdx) > 0 {
-			for _, idx := range fixedIdx {
-				before := result.Files[idx]
-				after := l.LintFile(before.Filename)
-				result.TotalViolations += len(after.Violations) - len(before.Violations)
+		if len(fixedFiles) > 0 {
+			for idx, after := range fixedFiles {
+				result.TotalViolations += len(after.Violations) - len(result.Files[idx].Violations)
 				result.Files[idx] = after
 			}
 			fmt.Fprintf(outWriter, "\n%d violation(s) remain after auto-fix\n", result.TotalViolations)
@@ -259,12 +270,15 @@ func lintRun(cmd *cobra.Command, args []string) error {
 	// Run security scanner if --security flag is set
 	securityFindingCount := 0
 	if lintSecurity {
-		for _, fileResult := range result.Files {
+		for idx, fileResult := range result.Files {
 			if fileResult.Error != nil {
 				continue
 			}
-			content, readErr := os.ReadFile(fileResult.Filename)
+			content, readErr := validate.ReadFileLimit(fileResult.Filename, maxFileSize)
 			if readErr != nil {
+				// A file that could not be scanned must not pass the scan.
+				fmt.Fprintf(cmd.ErrOrStderr(), "Error reading %s: %v\n", fileResult.Filename, readErr)
+				result.Files[idx].Error = readErr
 				continue
 			}
 			securityFindingCount += runSecurityScan(string(content), fileResult.Filename, outWriter)
@@ -320,12 +334,28 @@ func lintTargets(args []string) ([]string, error) {
 	return targets, nil
 }
 
-// lintFileChecked lints one file after the shared file access checks.
-func lintFileChecked(l *linter.Linter, path string) linter.FileResult {
-	if err := ValidateFileAccess(path); err != nil {
-		return linter.FileResult{Filename: path, Error: fmt.Errorf("file access validation failed: %w", err)}
+// findLintFiles returns the files under dir whose names match pattern.
+func findLintFiles(dir, pattern string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		matched, err := filepath.Match(pattern, d.Name())
+		if matched {
+			files = append(files, path)
+		}
+		return err
+	})
+	return files, err
+}
+
+// lintContent lints the content read from path, or reports why reading failed.
+func lintContent(l *linter.Linter, path string, content []byte, readErr error) linter.FileResult {
+	if readErr != nil {
+		return linter.FileResult{Filename: path, Error: readErr}
 	}
-	return l.LintFile(path)
+	return l.LintString(string(content), path)
 }
 
 // lintFromStdin handles linting from stdin input

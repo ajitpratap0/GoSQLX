@@ -41,8 +41,9 @@ validate:
 
   # Security settings - controls security limits
   security:
-    # Maximum file size in bytes (10MB = 10485760 bytes)
-    # Default: 10485760 (10MB)
+    # Maximum size in bytes of a SQL file a command reads
+    # (inline SQL and stdin have their own fixed 10MB limit)
+    # Default: 10485760 (10MB). A larger value does not raise the limit.
     max_file_size: 10485760
 
 # Output settings - controls how results are displayed

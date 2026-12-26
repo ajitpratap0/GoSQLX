@@ -45,14 +45,16 @@ import (
 //   - Dialect: SQL dialect for validation (postgresql, mysql, etc.)
 //   - StrictMode: Fail when procedural code was accepted but not fully checked
 //   - Verbose: Enable verbose output with debugging information
+//   - MaxFileSize: Largest file to read, in bytes (0 means 10MB)
 type ValidatorOptions struct {
-	Recursive  bool
-	Pattern    string
-	Quiet      bool
-	ShowStats  bool
-	Dialect    string
-	StrictMode bool
-	Verbose    bool
+	Recursive   bool
+	Pattern     string
+	Quiet       bool
+	ShowStats   bool
+	Dialect     string
+	StrictMode  bool
+	Verbose     bool
+	MaxFileSize int64
 }
 
 // Validator provides SQL validation functionality with injectable output.
@@ -228,7 +230,7 @@ func (v *Validator) validateFile(filename string) output.FileValidationResult {
 	}
 
 	// Use robust input detection with security checks
-	inputResult, err := DetectAndReadInput(filename)
+	inputResult, err := DetectAndReadInputLimit(filename, v.Opts.MaxFileSize)
 	if err != nil {
 		// Special handling for empty files - they're considered valid
 		if errors.Is(err, ErrEmptyFile) {
@@ -557,11 +559,12 @@ type ValidatorFlags struct {
 // ValidatorOptionsFromConfig creates ValidatorOptions from config and CLI flags
 func ValidatorOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags ValidatorFlags) ValidatorOptions {
 	opts := ValidatorOptions{
-		Recursive:  cfg.Validation.Recursive,
-		Pattern:    cfg.Validation.Pattern,
-		Dialect:    cfg.Validation.Dialect,
-		StrictMode: cfg.Validation.StrictMode,
-		Verbose:    cfg.Output.Verbose,
+		Recursive:   cfg.Validation.Recursive,
+		Pattern:     cfg.Validation.Pattern,
+		Dialect:     cfg.Validation.Dialect,
+		StrictMode:  cfg.Validation.StrictMode,
+		MaxFileSize: cfg.Validation.Security.MaxFileSize,
+		Verbose:     cfg.Output.Verbose,
 	}
 
 	// Override with CLI flags if explicitly set

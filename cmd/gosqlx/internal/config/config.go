@@ -111,12 +111,14 @@ type ValidationConfig struct {
 // Prevents resource exhaustion and security vulnerabilities.
 //
 // Fields:
-//   - MaxFileSize: Maximum allowed file size in bytes (default: 10MB)
+//   - MaxFileSize: Maximum size in bytes of a SQL file a command reads
+//     (default and highest limit: 10MB; 0 means the default). Inline SQL and stdin have their own
+//     fixed 10MB limit.
 //
 // Example:
 //
 //	security:
-//	  max_file_size: 20971520  # 20MB
+//	  max_file_size: 5242880  # 5MB
 type SecurityConfig struct {
 	MaxFileSize int64 `yaml:"max_file_size"` // Maximum file size in bytes
 }
@@ -523,6 +525,10 @@ func (c *Config) Validate() error {
 		if _, err := keywords.ResolveDialect(c.Validation.Dialect); err != nil {
 			return fmt.Errorf("validate.dialect must be one of: %v, got '%s'", keywords.DialectNames(), c.Validation.Dialect)
 		}
+	}
+
+	if c.Validation.Security.MaxFileSize < 0 {
+		return fmt.Errorf("validate.security.max_file_size must not be negative, got %d", c.Validation.Security.MaxFileSize)
 	}
 
 	// Validate output format

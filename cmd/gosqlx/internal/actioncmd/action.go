@@ -27,6 +27,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -105,7 +107,7 @@ func envDefault(flagVal, envKey, fallback string) string {
 	return fallback
 }
 
-func runAction(_ *cobra.Command, _ []string, f *actionFlags) error {
+func runAction(cmd *cobra.Command, _ []string, f *actionFlags) error {
 	pattern := envDefault(f.files, "SQL_FILES", "**/*.sql")
 	rules := envDefault(f.rules, "RULES", "")
 	severity := envDefault(f.severity, "SEVERITY", "warning")
@@ -134,7 +136,12 @@ func runAction(_ *cobra.Command, _ []string, f *actionFlags) error {
 			}
 		} else {
 			ghAnnotation("warning", "", 0, fmt.Sprintf("Config file not found: %s", cfgPath))
+			cfgPath = ""
 		}
+	}
+	maxFileSize, err := configuredMaxFileSize(cfgPath, config.NewWarnings(cmd.ErrOrStderr()))
+	if err != nil {
+		return err
 	}
 
 	files, err := findSQLFiles(pattern)
@@ -170,7 +177,7 @@ func runAction(_ *cobra.Command, _ []string, f *actionFlags) error {
 	for _, file := range files {
 		displayFile := strings.TrimPrefix(file, "./")
 
-		vErr := validateFileWithTimeout(file, timeout)
+		vErr := validateFileWithTimeout(file, timeout, maxFileSize)
 		if vErr != nil {
 			validateErrors++
 			if strings.Contains(vErr.Error(), "timeout") {
@@ -189,7 +196,7 @@ func runAction(_ *cobra.Command, _ []string, f *actionFlags) error {
 			totalValid++
 		}
 
-		violations := lintFile(file, ruleList)
+		violations := lintFile(file, ruleList, maxFileSize)
 		for _, v := range violations {
 			level := "notice"
 			if strings.EqualFold(v.Severity, "error") {
@@ -230,6 +237,22 @@ func runAction(_ *cobra.Command, _ []string, f *actionFlags) error {
 			validateErrors, lintErrors, lintWarnings)
 	}
 	return nil
+}
+
+// configuredMaxFileSize returns validate.security.max_file_size from the given
+// configuration file, or from the default one (.gosqlx.yml) when path is empty.
+func configuredMaxFileSize(path string, warn *config.Warnings) (int64, error) {
+	var cfg *config.Config
+	var err error
+	if path != "" {
+		cfg, err = config.LoadWith(path, warn)
+	} else {
+		cfg, _, err = config.LoadDefaultWith(warn)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return cfg.Validation.Security.MaxFileSize, nil
 }
 
 func ghAnnotation(level, file string, line int, msg string) {
@@ -335,7 +358,7 @@ func allRules() map[string]linter.Rule {
 
 // lintFile runs the linter on a file and returns violations.
 // When ruleList is non-empty only the rules whose IDs match are executed.
-func lintFile(filePath string, ruleList []string) []lintViolation {
+func lintFile(filePath string, ruleList []string, maxFileSize int64) []lintViolation {
 	var l *linter.Linter
 	if len(ruleList) == 0 {
 		l = defaultLinter()
@@ -352,7 +375,11 @@ func lintFile(filePath string, ruleList []string) []lintViolation {
 		}
 		l = linter.New(selected...)
 	}
-	result := l.LintFile(filePath)
+	content, err := validate.ReadFileLimit(filePath, maxFileSize)
+	if err != nil {
+		return []lintViolation{{Line: 0, Severity: "error", Message: fmt.Sprintf("lint error: failed to read file: %v", err)}}
+	}
+	result := l.LintString(string(content), filePath)
 
 	if result.Error != nil {
 		return []lintViolation{{Line: 0, Severity: "error", Message: fmt.Sprintf("lint error: %v", result.Error)}}
@@ -373,14 +400,14 @@ func lintFile(filePath string, ruleList []string) []lintViolation {
 	return violations
 }
 
-func validateFileWithTimeout(filePath string, timeout time.Duration) error {
+func validateFileWithTimeout(filePath string, timeout time.Duration, maxFileSize int64) error {
 	type result struct {
 		err error
 	}
 	ch := make(chan result, 1)
 
 	go func() {
-		data, err := os.ReadFile(filepath.Clean(filePath))
+		data, err := validate.ReadFileLimit(filePath, maxFileSize)
 		if err != nil {
 			ch <- result{err: fmt.Errorf("cannot read file: %w", err)}
 			return

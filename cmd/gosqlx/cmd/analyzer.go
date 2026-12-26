@@ -36,6 +36,8 @@ type CLIAnalyzerOptions struct {
 	Format      string // Output format: json, yaml, table
 	Verbose     bool
 	Dialect     string
+	// MaxFileSize is the largest file to read, in bytes; 0 means 10MB.
+	MaxFileSize int64
 }
 
 // Analyzer provides SQL analysis functionality with injectable output
@@ -65,7 +67,7 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
 	result := &AnalyzerResult{}
 
 	// Use robust input detection with security checks
-	inputResult, err := DetectAndReadInput(input)
+	inputResult, err := DetectAndReadInputLimit(input, a.Opts.MaxFileSize)
 	if err != nil {
 		if errors.Is(err, ErrEmptyFile) {
 			// An empty file holds no statements: an empty report, as for
@@ -263,6 +265,7 @@ func AnalyzerOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool,
 		Complexity:  cfg.Analyze.Complexity,
 		All:         cfg.Analyze.All,
 		Format:      cfg.Output.Format,
+		MaxFileSize: cfg.Validation.Security.MaxFileSize,
 		Verbose:     cfg.Output.Verbose,
 	}
 

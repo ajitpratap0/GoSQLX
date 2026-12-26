@@ -749,9 +749,7 @@ func ParseLargeScript(script string) error {
 }
 ```
 
-`gosqlx validate` does this for you: when a file fails as a whole it re-checks
-it statement by statement, so a file past the token limit validates as long as
-each statement is under it.
+`gosqlx validate` checks the [file size limit](CLI_GUIDE.md#file-size-limits) before parsing. If a file passes that check but exceeds the token limit, the CLI retries one statement at a time. This retry cannot bypass the file size limit.
 
 `SplitStatements` keeps compound
 statements whole: a `BEGIN ... END` body of a trigger, procedure or function,
@@ -1136,7 +1134,10 @@ defer tokenizer.PutTokenizer(tkz)
 
 **Issue:** Large SQL files cause timeouts or high memory use
 
-Split the file into statements and handle them one at a time. `gosqlx.SplitStatements` understands strings, comments and procedural blocks, which splitting on `;` does not:
+If the CLI reports `file too large`, check the maximum in the error message and `validate.security.max_file_size` in [your configuration](CONFIGURATION.md). Split the script at statement boundaries so each file fits that limit. The ceiling is 10 MiB (10,485,760 bytes).
+
+In Go, split the file into statements and handle them one at a time. `gosqlx.SplitStatements` understands strings, comments and procedural blocks, which splitting on `;` does not.
+
 ```go
 func ProcessFile(name string) error {
     data, err := os.ReadFile(name)
@@ -1304,7 +1305,7 @@ defer tokenizer.PutTokenizer(tkz)
 
 #### Q: How do I handle large SQL files (>10MB)?
 
-**A:** Split them with `gosqlx.SplitStatements` and handle one statement at a time. See [Large File Handling](#large-file-handling).
+**A:** Split the script into files that fit the CLI limit before running the command. In Go, use `gosqlx.SplitStatements` to process one statement at a time. See [Large File Handling](#large-file-handling).
 
 #### Q: How do I test for race conditions?
 
@@ -1520,7 +1521,8 @@ gosqlx config init
 
 #### Q: Can I use different configs for different environments?
 
-**A:** Yes. `gosqlx lint` does not read `.gosqlx.yml`, so choose the file in Go code with `config.Load`:
+**A:** Yes. `gosqlx lint` reads CLI settings such as `validate.security.max_file_size` from `.gosqlx.yml`. To select a separate file for lint rules in Go, use `config.Load` from `pkg/linter/config`.
+
 ```go
 cfg, err := config.Load("ci/.gosqlx.yml") // pick the file per environment
 ```

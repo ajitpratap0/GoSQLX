@@ -874,7 +874,7 @@ echo "SELECT 1" | gosqlx highlight
 gosqlx highlight < query.sql
 ```
 
-An inline query is detected by the same rules as the other commands (see [Input Methods](#input-methods)). Files larger than 10 MB are rejected.
+An inline query is detected by the same rules as the other commands (see [Input Methods](#input-methods)). `gosqlx highlight` checks the [file size limit](#file-size-limits) before highlighting a file.
 
 ---
 
@@ -1696,6 +1696,8 @@ validate:
   strict_mode: false           # Fail validate when procedural code is not fully checked
   recursive: false             # Recursively process directories
   pattern: "*.sql"             # File pattern for recursive processing
+  security:
+    max_file_size: 10485760    # Bytes per SQL file (default and maximum: 10 MiB)
 
 # Output settings - controls result display
 output:
@@ -1977,9 +1979,11 @@ GoSQLX CLI implements comprehensive security validation to protect against malic
 
 ### File Size Limits
 
-- **Maximum file size**: 10MB (10,485,760 bytes)
-- **Maximum direct SQL query length**: 10MB
-- Prevents DoS attacks via oversized files
+The CLI allows up to 10 MiB (10,485,760 bytes) per SQL file. Set `validate.security.max_file_size` in [the CLI configuration](CONFIGURATION.md) to enforce a lower limit in bytes. A file exactly at the limit passes the size check.
+
+An omitted, blank or zero value uses the default. Values above `10485760` are capped at 10 MiB. Negative or nonnumeric values cause a configuration error. Inline SQL and stdin keep their fixed 10 MiB limit.
+
+The same file limit applies to `validate`, `format`, `parse`, `analyze`, `lint`, `highlight`, `transpile`, `optimize`, `watch` and `action`. For `gosqlx action`, `--config` selects the file that supplies this limit.
 
 ```bash
 # Rejected - file too large
@@ -2293,7 +2297,7 @@ $ gosqlx validate huge.sql
 Error: file too large: 15728640 bytes (max 10485760 bytes)
 ```
 
-**Solution**: File exceeds 10MB limit. Consider splitting or increasing limit (not recommended).
+**Solution**: Split the script at statement boundaries so each file fits the [file size limit](#file-size-limits). The 15 MiB file in this example exceeds the 10 MiB ceiling.
 
 #### Format check failed in CI
 

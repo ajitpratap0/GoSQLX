@@ -75,14 +75,16 @@ The scanner matches patterns. It can miss an unusual attack, and it can report a
 
 ## File Checks in the CLI
 
-The `gosqlx` command checks each file before it reads it. It rejects:
+The CLI checks the size of each SQL file before reading it. It reads at most one byte beyond the limit to detect files that grow during the read. Set `validate.security.max_file_size` in [the CLI configuration](CONFIGURATION.md) to lower the 10 MiB limit.
+
+The table shows examples of file checks and their error messages.
 
 | Input | Example message |
 |-------|-----------------|
 | Paths with several `..` parts | `path traversal detected: multiple '..' sequences in path` |
 | Symbolic links | `symlinks are not allowed for security reasons` |
 | Extensions other than `.sql`, `.txt` or none | `unsupported file extension: .sh (allowed: [.sql .txt ])` |
-| Files over 10 MB | `file too large: 11000000 bytes (max 10485760 bytes)` |
+| Files over the configured limit (10 MiB by default) | `file too large: 11000000 bytes (max 10485760 bytes)` |
 | Devices, directories and other special files | `not a regular file: /dev/null` |
 
 ## Advice for Your Own Service

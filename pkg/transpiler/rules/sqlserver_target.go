@@ -319,9 +319,16 @@ var currentDateStep = exprStep(isCurrentDate, func(e ast.Expression) (ast.Expres
 	}, nil
 })
 
+// isCurrentDate reports whether n is CURRENT_DATE, or CURRENT_DATE() as MySQL,
+// MariaDB, Snowflake and ClickHouse also write it.
 func isCurrentDate(n ast.Node) bool {
-	id, ok := n.(*ast.Identifier)
-	return ok && id != nil && id.Table == "" && !id.Quoted && strings.EqualFold(id.Name, "CURRENT_DATE")
+	switch x := n.(type) {
+	case *ast.Identifier:
+		return x != nil && x.Table == "" && !x.Quoted && x.QuoteStyle == 0 && strings.EqualFold(x.Name, "CURRENT_DATE")
+	case *ast.FunctionCall:
+		return x != nil && x.NameQuote == 0 && plainCall(x, 0, "CURRENT_DATE") != nil
+	}
+	return false
 }
 
 // sqlServerIntervalUnit maps INTERVAL units that DATEADD accepts.

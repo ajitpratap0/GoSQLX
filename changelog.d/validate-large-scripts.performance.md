@@ -1,0 +1,1 @@
+- `gosqlx validate` no longer slows down quadratically on scripts that it checks statement by statement, such as files with more than 1,000,000 tokens.

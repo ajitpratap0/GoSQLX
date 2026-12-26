@@ -11,6 +11,9 @@ import (
 	"testing"
 )
 
+// Only the owner may read, write and search the fixture directories.
+const privateDirMode = 0o700
+
 // writeRepo creates a small GoSQLX checkout with one package and the given page.
 func writeRepo(t *testing.T, files map[string]string) string {
 	t.Helper()

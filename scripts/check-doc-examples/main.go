@@ -44,10 +44,6 @@ import (
 
 const modulePath = "github.com/ajitpratap0/GoSQLX"
 
-// privateDirMode permits only the owner to read, write and search temporary
-// directories. The search bit is required to access the 0600 files inside.
-const privateDirMode fs.FileMode = 0o700
-
 func main() {
 	root := flag.String("root", ".", "repository root")
 	flag.Parse()
@@ -238,7 +234,7 @@ func importsOtherModule(program []block) bool {
 var (
 	goDirective = regexp.MustCompile(`(?m)^go .*$`)
 	testFile    = regexp.MustCompile(`(?m)^package \w+_test$|\*testing\.T\)`)
-	tempPaths   = regexp.MustCompile(`(?m)^#.*\n|\bp\d{3}/`)
+	tempPaths   = regexp.MustCompile(`(?m)^#.*\n|\bp\d{3,}-\d+[/\\]`)
 )
 
 // vet type-checks the programs in a temporary module. Positions in its output
@@ -249,6 +245,12 @@ func vet(root string, repo fs.FS, programs [][]block) (string, error) {
 		return err.Error(), err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
+
+	module, err := os.OpenRoot(dir)
+	if err != nil {
+		return err.Error(), err
+	}
+	defer func() { _ = module.Close() }()
 
 	goMod, err := fs.ReadFile(repo, "go.mod")
 	if err != nil {
@@ -263,6 +265,10 @@ func vet(root string, repo fs.FS, programs [][]block) (string, error) {
 		files["go.sum"] = string(goSum)
 	}
 	for i, program := range programs {
+		programDir, err := os.MkdirTemp(dir, fmt.Sprintf("p%03d-", i))
+		if err != nil {
+			return err.Error(), err
+		}
 		for _, b := range program {
 			name := b.fileName
 			if name == "" {
@@ -271,15 +277,15 @@ func vet(root string, repo fs.FS, programs [][]block) (string, error) {
 					name = "example_test.go"
 				}
 			}
-			files[fmt.Sprintf("p%03d/%s", i, name)] = fmt.Sprintf("//line %s:%d\n%s", b.doc, b.line, b.code)
+			if !filepath.IsLocal(name) || filepath.Base(name) != name {
+				err := fmt.Errorf("invalid example file name %q", name)
+				return err.Error(), err
+			}
+			files[filepath.Join(filepath.Base(programDir), name)] = fmt.Sprintf("//line %s:%d\n%s", b.doc, b.line, b.code)
 		}
 	}
 	for name, content := range files {
-		target := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(target), privateDirMode); err != nil {
-			return err.Error(), err
-		}
-		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+		if err := module.WriteFile(name, []byte(content), 0o600); err != nil {
 			return err.Error(), err
 		}
 	}
@@ -291,8 +297,8 @@ func vet(root string, repo fs.FS, programs [][]block) (string, error) {
 	if err != nil && len(output) == 0 {
 		output = []byte(err.Error())
 	}
-	// "vet: p012/docs/X.md:7: ..." names the temporary directory; drop it and
-	// the "# docexamples/p012" headers, which mean nothing to the reader.
+	// Remove the random program directory from "vet: p012-123/docs/X.md:7: ..."
+	// and drop the corresponding "# docexamples/p012-123" headers.
 	output = tempPaths.ReplaceAll(output, nil)
 	return string(bytes.TrimSpace(output)), err
 }

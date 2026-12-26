@@ -34,7 +34,7 @@ func TestLintFile_FilterSpecificRule(t *testing.T) {
 	// Trailing whitespace triggers L001; lowercase keyword triggers L007.
 	path := writeTempSQL(t, "select 1; \n")
 
-	violations := lintFile(path, []string{"L001"})
+	violations := lintFile(path, []string{"L001"}, 0)
 	if len(violations) == 0 {
 		t.Fatal("expected at least one L001 violation for trailing whitespace")
 	}
@@ -49,7 +49,7 @@ func TestLintFile_EmptyRulesRunsAll(t *testing.T) {
 	// Trailing whitespace (L001) + lowercase keyword (L007).
 	path := writeTempSQL(t, "select 1; \n")
 
-	violations := lintFile(path, nil)
+	violations := lintFile(path, nil, 0)
 	ruleIDs := make(map[string]bool)
 	for _, v := range violations {
 		if i := strings.Index(v.Message, "["); i >= 0 {
@@ -66,7 +66,7 @@ func TestLintFile_EmptyRulesRunsAll(t *testing.T) {
 func TestLintFile_InvalidRuleIgnored(t *testing.T) {
 	path := writeTempSQL(t, "SELECT 1;\n")
 
-	violations := lintFile(path, []string{"INVALID_RULE"})
+	violations := lintFile(path, []string{"INVALID_RULE"}, 0)
 	if len(violations) != 0 {
 		t.Errorf("expected no violations for invalid rule, got %d", len(violations))
 	}

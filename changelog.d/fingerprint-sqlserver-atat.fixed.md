@@ -1,0 +1,1 @@
+- Fingerprint normalization of SQL Server `- @@ name` (a unary sign, `@@`, a space and a word) now writes `-@@name`, so normalizing the result again no longer changes it. The fingerprint of such statements changes; `-@@name` and other forms keep theirs.

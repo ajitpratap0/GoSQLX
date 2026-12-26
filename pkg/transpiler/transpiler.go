@@ -330,9 +330,15 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			return "", fmt.Errorf("rewrite: %w", err)
 		}
 	}
-	// Catch-all: whatever no table knows about, the target's own parser must
-	// accept the output. Same-dialect runs are plain reformatting.
-	if from != to && hazardKnown(to) {
+	if from != to && to == keywords.DialectBigQuery {
+		if err := checkBigQueryNames(out); err != nil {
+			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+		}
+	}
+	// Every named database target must accept the output, including targets
+	// without hazard tables. Generic/default targets and same-dialect runs
+	// retain their permissive reformatting behavior.
+	if from != to && to != "" && to != keywords.DialectGeneric {
 		if err := verifyTarget(out, to); err != nil {
 			return "", fmt.Errorf("verify: %w", err)
 		}

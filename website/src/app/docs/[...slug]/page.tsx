@@ -149,10 +149,12 @@ export default async function DocPage({ params }: PageProps) {
           </svg>
           {readingTime} min read
           </span>
-          <span>
-            Last updated{' '}
-            <time dateTime={doc.modifiedAt}>{formatDate(doc.modifiedAt)}</time>
-          </span>
+          {doc.modifiedAt && (
+            <span>
+              Last updated{' '}
+              <time dateTime={doc.modifiedAt}>{formatDate(doc.modifiedAt)}</time>
+            </span>
+          )}
           <span className="rounded-full border border-fg/10 px-2 py-0.5 text-xs text-fg-muted">
             {PROJECT.version}
           </span>

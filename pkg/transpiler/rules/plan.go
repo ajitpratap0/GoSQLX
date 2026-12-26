@@ -100,6 +100,30 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 
 	// Target-keyed rewrites.
 	entries = append(entries, gated(portableStep(to)), plain(AutoIncrementTo(to)))
+	if from != to {
+		// Before bareDateTimeStep, which drops the renamed call's parentheses.
+		if s, ok := localTimeStep(from, to); ok {
+			entries = append(entries, gated(s))
+		}
+		if s, ok := bareDateTimeStep(to); ok {
+			entries = append(entries, gated(s))
+		}
+		if to == keywords.DialectPostgreSQL && (from == keywords.DialectMySQL || from == keywords.DialectMariaDB) {
+			entries = append(entries, gated(stringDateStep(from)))
+		}
+		if s, ok := intervalSpellingStep(from, to); ok {
+			entries = append(entries, gated(s))
+		}
+		if to == keywords.DialectPostgreSQL && (from == keywords.DialectMySQL || from == keywords.DialectMariaDB) {
+			entries = append(entries, gated(jsonAggStep(from)))
+		}
+		if to == keywords.DialectSQLite {
+			entries = append(entries, gated(substringStep()))
+			if from == keywords.DialectMySQL || from == keywords.DialectMariaDB || from == keywords.DialectClickHouse {
+				entries = append(entries, gated(isNullStep()))
+			}
+		}
+	}
 	if from != to && lagLeadDefaultTarget(to) {
 		entries = append(entries, gated(lagLeadDefaultStep(to)))
 	}

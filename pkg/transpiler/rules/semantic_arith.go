@@ -303,7 +303,9 @@ func isDateTyped(e ast.Expression, from keywords.SQLDialect) bool {
 			return false
 		}
 		switch strings.ToUpper(x.Name) {
-		case "CURRENT_DATE", "CURDATE":
+		case "CURRENT_DATE":
+			return from != keywords.DialectOracle // no such call there
+		case "CURDATE":
 			return mysqlFamily(from)
 		case "TODAY":
 			return from == keywords.DialectClickHouse

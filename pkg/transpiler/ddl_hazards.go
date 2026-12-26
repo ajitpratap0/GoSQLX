@@ -15,6 +15,7 @@
 package transpiler
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -77,8 +78,8 @@ var indexKindHazards = map[string]*hazard{
 
 // sequenceOptionHazards are the sequence options whose spelling differs
 // between engines (NO MINVALUE or NOMINVALUE, ...), by their spelling in
-// the output. The other spelling is not written automatically. Oracle-only
-// options (ORDER, KEEP, SCALE, ...) have no row.
+// the output. The other spelling is not written automatically. Oracle's KEEP
+// and SCALE have no row.
 var sequenceOptionHazards = map[string]*hazard{
 	"NO MINVALUE": spelling("NO MINVALUE", "Oracle writes NOMINVALUE", dPostgres, dMariaDB, dSQLServer),
 	"NO MAXVALUE": spelling("NO MAXVALUE", "Oracle writes NOMAXVALUE", dPostgres, dMariaDB, dSQLServer),
@@ -90,7 +91,13 @@ var sequenceOptionHazards = map[string]*hazard{
 		"Oracle and MariaDB write NOCACHE; PostgreSQL has no such option (CACHE 1 is the least)", dSQLServer),
 	"NOCACHE": spelling("NOCACHE",
 		"SQL Server writes NO CACHE; PostgreSQL has no such option (CACHE 1 is the least)", dOracle, dMariaDB),
+	"ORDER":   oneOf("sequence option", "ORDER", "leave the option out", dOracle, dSnowflake),
+	"NOORDER": oneOf("sequence option", "NOORDER", "leave the option out: it is the default", dOracle, dSnowflake),
+	"AS":      oneOf("sequence option", "AS type", "leave the type out", dPostgres, dSQLServer),
 }
+
+// sequenceAsBigint matches the option AS BIGINT with the space before it.
+var sequenceAsBigint = regexp.MustCompile(`(?i)\s+AS\s+BIGINT\b`)
 
 // requireChecked is require for the rows above, which were checked against
 // live engines. Snowflake has none here (#1044), so its output is unchanged.

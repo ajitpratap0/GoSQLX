@@ -45,7 +45,7 @@ func FuzzNormalizeV2(f *testing.F) {
 		";;SELECT 1; SELECT 2;;", "SELECT $$text$$, $1, x::varchar(10)", "", "SELECT FROM WHERE", "SELECT 'unterminated",
 		// Fuzz regressions: a SQL Server @@N'..' name with invalid UTF-8,
 		// and @@ before a word, which SQL Server reads back as one name.
-		"@@N'\xb2\xe8'", "@@ IS (A00",
+		"@@N'\xb2\xe8'", "@@ IS (A00", "@ + @@ A0",
 	} {
 		add(sql)
 	}

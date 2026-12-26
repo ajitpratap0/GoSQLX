@@ -1,0 +1,13 @@
+- `transpile` writes these forms in the spelling the target reads instead of copying them (#1149):
+  - `INTERVAL 30 DAY` and `INTERVAL '30 days'` are converted into each other.
+  - `CURRENT_TIMESTAMP()`, `CURRENT_DATE()` and the other date and time keywords lose their empty parentheses for PostgreSQL, SQLite, Oracle and SQL Server. `CURRENT_DATE()` becomes `TRUNC(CURRENT_DATE)` for Oracle and `CAST(GETDATE() AS DATE)` for SQL Server, as `CURRENT_DATE` already did.
+  - `CURRENT_DATE() - 1` from Snowflake and ClickHouse is date arithmetic for every target, as `CURRENT_DATE - 1` already was.
+  - `'2024-02-28' - INTERVAL 1 DAY` from MySQL and MariaDB casts the string to a date for PostgreSQL, which read it as an interval.
+  - `SET t.a = 1` in a single-table `UPDATE` loses its qualifier for PostgreSQL and SQLite, and in `MERGE` for PostgreSQL.
+  - MySQL `JSON_OBJECTAGG(k, v)` and `JSON_ARRAYAGG(x)` become `JSONB_OBJECT_AGG` and `JSONB_AGG` for PostgreSQL. From MariaDB, which keeps repeated keys, they become `JSON_OBJECT_AGG` and `JSON_AGG`.
+  - `MERGE ... ON` gets the parentheses Oracle requires, `WHEN MATCHED AND c THEN UPDATE ...` and `WHEN NOT MATCHED AND c THEN INSERT ...` become Oracle's `UPDATE ... WHERE c` and `INSERT ... WHERE c`, and a `THEN DO NOTHING` that is the last clause of its kind is left out for Oracle and SQL Server.
+  - Ranking functions, `LAG` and `LEAD`, which ignore the window frame, lose it for MariaDB, SQL Server and Oracle. SQL Server and Oracle reject a frame there, and MariaDB does on all but `LAG` and `LEAD`.
+  - A window `RANGE` with an offset keeps its single sort key for MySQL and MariaDB; the `CASE` key for the `NULL` order made the statement fail.
+  - `CREATE SEQUENCE s AS BIGINT` loses the type for MariaDB, and the statement in `EXECUTE IMMEDIATE '...'` is translated for MariaDB.
+  - SQL Server `WHEN NOT MATCHED BY TARGET` becomes `WHEN NOT MATCHED` for other targets.
+  - For SQLite, `SUBSTRING(s FROM 2 FOR 3)`, `ISNULL(x)` and `REPLACE t SET a = 1` use SQLite's own forms.

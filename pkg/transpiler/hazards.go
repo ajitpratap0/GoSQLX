@@ -387,6 +387,7 @@ type fieldFlags struct{ slotOK, konst bool }
 // nameFields and constFields (which stay the source of truth).
 type structFlags struct {
 	pos    int          // field index of a models.Location Pos field, or -1
+	engine engineNode   // the type's number for checkEngineSyntax
 	fields []fieldFlags // parallel to Plan.Fields
 }
 
@@ -399,7 +400,7 @@ func structFlagsOf(p *reflplan.Plan) *structFlags {
 		}
 	}
 	t := p.Type
-	sf := &structFlags{pos: -1, fields: make([]fieldFlags, len(p.Fields))}
+	sf := &structFlags{pos: -1, engine: engineNodes[t], fields: make([]fieldFlags, len(p.Fields))}
 	if f, ok := t.FieldByName("Pos"); ok && f.Type == locationType && len(f.Index) == 1 {
 		sf.pos = f.Index[0]
 	}
@@ -461,7 +462,7 @@ func (w *hazardWalk) run(root reflect.Value) {
 					f.pos = loc
 				}
 			}
-			w.visit(f.p.Type, v, f.pos)
+			w.visit(f.p.Type, sf.engine, v, f.pos)
 			for i := len(f.p.Fields) - 1; i >= 0; i-- {
 				fp, ff := f.p.Fields[i], sf.fields[i]
 				stack = append(stack, hazardFrame{v: v.Field(fp.Index), p: fp.Plan, pos: f.pos,
@@ -755,7 +756,7 @@ var (
 // visit dispatches on the node type. Source-side rewrites (w.translate) run
 // before the rewrite rules; target-side checks run after them, so a rule that
 // fixes a construct (LIMIT, ILIKE, ARRAY for SQLite) is never second-guessed.
-func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location) {
+func (w *hazardWalk) visit(t reflect.Type, engine engineNode, v reflect.Value, pos models.Location) {
 	if w.translate {
 		w.visitSource(t, v)
 		return
@@ -769,7 +770,33 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		return
 	}
 	w.visitValues(t, v, pos)
+	if engine != engineNone {
+		w.checkEngineSyntax(engine, v, pos)
+	}
 	switch t {
+	// The cases are compared in order: the most frequent nodes come first.
+	case binaryType:
+		if b := addr[ast.BinaryExpression](v); b != nil && b.Operator == "||" && !b.PipesOr && b.CustomOp == nil {
+			w.require(hzPipesConcat, pos)
+		}
+	case identType:
+		if id := addr[ast.Identifier](v); id != nil && id.Table != "" &&
+			(strings.EqualFold(id.Name, "NEXTVAL") || strings.EqualFold(id.Name, "CURRVAL")) {
+			w.require(hzSeqRef, pos)
+		}
+		if id := addr[ast.Identifier](v); id != nil && w.from == dOracle && id.QuoteStyle == 0 && !id.Quoted && id.Table == "" {
+			switch {
+			case id.Pseudo == ast.PseudoColumnRownum || strings.EqualFold(id.Name, "ROWNUM") || strings.EqualFold(id.Name, "ROWID"):
+				w.require(hzRownum, pos)
+			case strings.EqualFold(id.Name, "SYSDATE"):
+				w.require(hzSysdate, pos)
+			}
+		}
+	case literalType:
+		// Placeholders are classified by the parameter stage (params.go).
+		if l := addr[ast.LiteralValue](v); l != nil && l.DialectExtras().Charset != "" {
+			w.require(hzCharsetHex, pos)
+		}
 	case selectType:
 		if s := addr[ast.SelectStatement](v); s != nil {
 			w.checkSelect(s, pos)
@@ -954,10 +981,6 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if c := addr[ast.CastExpression](v); c != nil && c.Format != nil {
 			w.require(hzCastFormat, pos)
 		}
-	case binaryType:
-		if b := addr[ast.BinaryExpression](v); b != nil && b.Operator == "||" && !b.PipesOr && b.CustomOp == nil {
-			w.require(hzPipesConcat, pos)
-		}
 	case funcCallType:
 		if f := addr[ast.FunctionCall](v); f != nil {
 			w.checkFunction(f, pos)
@@ -967,24 +990,6 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 			if x := f.Extras; x != nil && x.DBLink != "" {
 				w.require(hzCallDBLink, pos)
 			}
-		}
-	case identType:
-		if id := addr[ast.Identifier](v); id != nil && id.Table != "" &&
-			(strings.EqualFold(id.Name, "NEXTVAL") || strings.EqualFold(id.Name, "CURRVAL")) {
-			w.require(hzSeqRef, pos)
-		}
-		if id := addr[ast.Identifier](v); id != nil && w.from == dOracle && id.QuoteStyle == 0 && !id.Quoted && id.Table == "" {
-			switch {
-			case id.Pseudo == ast.PseudoColumnRownum || strings.EqualFold(id.Name, "ROWNUM") || strings.EqualFold(id.Name, "ROWID"):
-				w.require(hzRownum, pos)
-			case strings.EqualFold(id.Name, "SYSDATE"):
-				w.require(hzSysdate, pos)
-			}
-		}
-	case literalType:
-		// Placeholders are classified by the parameter stage (params.go).
-		if l := addr[ast.LiteralValue](v); l != nil && l.DialectExtras().Charset != "" {
-			w.require(hzCharsetHex, pos)
 		}
 	case outerJoinType:
 		w.require(hzOuterJoin, pos)
@@ -1019,6 +1024,10 @@ func (w *hazardWalk) visit(t reflect.Type, v reflect.Value, pos models.Location)
 		if u != nil && slices.Contains(strings.Fields(strings.ToUpper(u.Kind)), "SEQUENCE") {
 			w.require(hzSequence, pos)
 			if hzSequence.allows(w.to) {
+				if w.to == dMariaDB {
+					// MariaDB sequences are BIGINT; it reads the type since 11.5.
+					u.Text = sequenceAsBigint.ReplaceAllString(u.Text, "")
+				}
 				w.checkSequenceOptions(sequenceTextOptions(u.Text), pos)
 			}
 		}
@@ -1093,11 +1102,25 @@ func (w *hazardWalk) checkObjectName(name string, q ast.NameQuote, dots ast.Name
 
 // checkNameParts is checkObjectName for a name known to have parts parts.
 func (w *hazardWalk) checkNameParts(name string, parts int, pos models.Location) {
-	if w.to != dClickHouse || parts < 3 || strings.HasPrefix(name, "@") {
+	limit, form := 0, ""
+	switch w.to {
+	case dClickHouse:
+		limit, form = 2, "ClickHouse names have at most two parts (database.table)"
+	case dMySQL, dMariaDB:
+		limit, form = 2, "MySQL and MariaDB names have at most two parts (database.table)"
+	case dSQLite:
+		limit, form = 2, "SQLite names have at most two parts (schema.table)"
+	case dOracle:
+		limit, form = 2, "Oracle names have at most two parts (schema.table); use a database link for another database"
+	case dPostgres:
+		// PostgreSQL reads three parts when the first is the current database.
+		limit, form = 3, "PostgreSQL names have at most three parts (database.schema.table)"
+	}
+	if limit == 0 || parts <= limit || strings.HasPrefix(name, "@") {
 		return
 	}
 	w.late = append(w.late, &UnsupportedConstructError{Construct: fmt.Sprintf("%d-part name %s", parts, name), Pos: pos, Target: w.to,
-		Hint: "ClickHouse names have at most two parts (database.table)"})
+		Hint: form})
 }
 
 func quoteAt(qs []ast.NameQuote, i int) ast.NameQuote {
@@ -1498,13 +1521,18 @@ func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls
 	w := &hazardWalk{from: from, to: to, groupingOnly: !hazardKnown(to), groupingCalls: groupingCalls}
 	w.placeValues(stmt, valuesStatement)
 	w.run(reflect.ValueOf(stmt))
-	if len(w.found) == 0 {
-		if len(w.late) > 0 {
-			return firstError(w.late)
-		}
-		return nil
+	if len(w.found) > 0 {
+		return firstError(w.found)
 	}
-	return firstError(w.found)
+	// A refusal that names the statement as a whole comes after the ones
+	// that name the part of it the target rejects.
+	if e := checkEngineStatement(stmt, from, to); e != nil {
+		return e
+	}
+	if len(w.late) > 0 {
+		return firstError(w.late)
+	}
+	return nil
 }
 
 // before orders locations; an unknown (zero) location sorts last.

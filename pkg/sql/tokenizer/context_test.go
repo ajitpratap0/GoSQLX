@@ -93,8 +93,9 @@ func TestTokenizeContext_Timeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
 	defer cancel()
 
-	// Give the timeout time to expire
-	time.Sleep(10 * time.Millisecond)
+	// Wait for the context itself: a fixed sleep can end before the timer has
+	// fired on a coarse clock (Windows).
+	<-ctx.Done()
 
 	tkz := GetTokenizer()
 	defer PutTokenizer(tkz)

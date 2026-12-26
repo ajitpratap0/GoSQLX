@@ -1,0 +1,1 @@
+- `transpile` keeps a quoted column named `current_date` for SQL Server and Oracle (#1149). From MySQL, MariaDB, ClickHouse and BigQuery to either, and from SQL Server to Oracle, it was replaced with today's date.

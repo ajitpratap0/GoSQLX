@@ -36,7 +36,7 @@ import (
 func OracleToday(e ast.Expression, to keywords.SQLDialect) (repl ast.Expression, ok bool) {
 	f, isCall := e.(*ast.FunctionCall)
 	if !isCall || f == nil || !strings.EqualFold(f.Name, "TRUNC") || f.Over != nil || f.Filter != nil || f.Distinct ||
-		len(f.Arguments) < 1 || len(f.Arguments) > 2 || !isCurrentDate(f.Arguments[0]) || f.Arguments[0].(*ast.Identifier).QuoteStyle != 0 {
+		len(f.Arguments) < 1 || len(f.Arguments) > 2 || !isCurrentDate(f.Arguments[0]) {
 		return nil, false
 	}
 	if len(f.Arguments) == 2 {
@@ -81,11 +81,11 @@ func oracleTodayStep(to keywords.SQLDialect) step {
 }
 
 // oracleCurrentDateStep spells another dialect's CURRENT_DATE (today, a day)
-// as TRUNC(CURRENT_DATE) for Oracle, whose CURRENT_DATE carries the time of
+// or CURRENT_DATE() as TRUNC(CURRENT_DATE) for Oracle, whose CURRENT_DATE carries the time of
 // day.
 var oracleCurrentDateStep = exprStep(isCurrentDate, func(e ast.Expression) (ast.Expression, error) {
 	if !isCurrentDate(e) {
 		return e, nil
 	}
-	return &ast.FunctionCall{Name: "TRUNC", Arguments: []ast.Expression{e}}, nil
+	return &ast.FunctionCall{Name: "TRUNC", Arguments: []ast.Expression{identNamed("CURRENT_DATE")}}, nil
 })

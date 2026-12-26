@@ -317,7 +317,10 @@ func TestTranspileClickHouseEngineRefusals(t *testing.T) {
 		{name: "three-part column reference is kept", from: dPostgres, to: dClickHouse,
 			sql:  "SELECT sch.t.a FROM sch.t",
 			want: "SELECT sch.t.a FROM sch.t"},
-		{name: "three-part name to Oracle is kept", from: dPostgres, to: dOracle,
+		// Oracle, MySQL, MariaDB and SQLite read two parts, PostgreSQL three.
+		{name: "three-part name to Oracle", from: dPostgres, to: dOracle,
+			sql: "SELECT a FROM db.sch.t", refusal: "3-part name"},
+		{name: "three-part name to PostgreSQL is kept", from: dSQLServer, to: dPostgres,
 			sql:  "SELECT a FROM db.sch.t",
 			want: "SELECT a FROM db.sch.t"},
 

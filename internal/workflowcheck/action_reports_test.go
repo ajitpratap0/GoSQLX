@@ -6,7 +6,9 @@ package workflowcheck
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +27,7 @@ type actionStep struct {
 
 func actionSteps(t *testing.T) map[string]actionStep {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(moduleRoot, "action.yml"))
+	data, err := fs.ReadFile(os.DirFS(moduleRoot), "action.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,10 +59,34 @@ func TestActionReportConditions(t *testing.T) {
 	}
 }
 
-// Execute the composite's actual Bash blocks. Only the installed CLI path is
-// redirected to a local mock; gh is mocked on PATH, so no request can be sent.
+// Limit PATH to the tools the scripts need. Even if a command bypasses the
+// gh shell function, it cannot find a real gh binary.
+func reportTools(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	for _, name := range []string{"go", "python3", "awk", "cat", "mktemp", "mv", "rm", "touch", "timeout", "gtimeout"} {
+		path, err := exec.LookPath(name)
+		if errors.Is(err, exec.ErrNotFound) && (name == "timeout" || name == "gtimeout") {
+			continue // validate.sh also supports hosts without timeout.
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return bin
+}
+
+// Execute the composite's actual Bash blocks with local CLI and gh mocks.
 func TestActionReports(t *testing.T) {
 	steps := actionSteps(t)
+	bin := reportTools(t)
+	validation, err := fs.ReadFile(os.DirFS(moduleRoot), "action/scripts/validate.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name     string
 		files    []string
@@ -81,6 +107,7 @@ func TestActionReports(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
+			reports := os.DirFS(dir)
 			write := func(name, content string) string {
 				t.Helper()
 				name = filepath.Join(dir, name)
@@ -89,9 +116,8 @@ func TestActionReports(t *testing.T) {
 				}
 				return name
 			}
-			// Executable mocks are private to the owner, including search permission.
-			const executableMode = 0o700
-			cli := write("mock-cli", `#!/usr/bin/env python3
+			// timeout requires an external command, so invoke Python directly.
+			cli := write("mock-cli.py", `
 import json, os, sys
 args = sys.argv[1:]
 if '--output-format' in args:
@@ -102,28 +128,29 @@ if '--output-format' in args:
 print('PRIVATE_SQL_SENTINEL')
 sys.exit(1 if 'invalid' in args[-1] else 0)
 `)
-			gh := write("gh", "#!/usr/bin/env bash\ncat > \"$COMMENT_FILE\"\nprintf '%s\\n' \"$@\" > \"$GH_ARGS_FILE\"\n")
-			for _, path := range []string{cli, gh} {
-				if err := os.Chmod(path, executableMode); err != nil {
-					t.Fatal(err)
-				}
-			}
+			const mockGH = `gh() {
+  cat > "$COMMENT_FILE"
+  printf '%s\n' "$@" > "$GH_ARGS_FILE"
+}
+readonly -f gh
+`
 			write("gosqlx-files.txt", strings.Join(tc.files, "\n")+"\n")
 			write("gosqlx-results.sarif", "PREVIOUS_REPORT")
 			out := write("outputs", "")
 			summary := write("summary", "")
-			env := append(os.Environ(), "RUNNER_TEMP="+dir, "GITHUB_OUTPUT="+out, "GITHUB_STEP_SUMMARY="+summary,
-				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "MOCK_CLI="+cli,
-				"COMMENT_FILE="+filepath.Join(dir, "comment"), "GH_ARGS_FILE="+filepath.Join(dir, "gh-args"),
-				"SARIF_ARGS_FILE="+filepath.Join(dir, "sarif-args"), "PR_NUMBER=123", "INPUT_CONFIG=",
+			env := []string{"RUNNER_TEMP=" + dir, "GITHUB_OUTPUT=" + out, "GITHUB_STEP_SUMMARY=" + summary,
+				"PATH=" + bin, "MOCK_CLI=" + cli, "HOME=" + os.Getenv("HOME"), "GOCACHE=" + os.Getenv("GOCACHE"),
+				"GOTOOLCHAIN=local",
+				"COMMENT_FILE=" + filepath.Join(dir, "comment"), "GH_ARGS_FILE=" + filepath.Join(dir, "gh-args"),
+				"SARIF_ARGS_FILE=" + filepath.Join(dir, "sarif-args"), "PR_NUMBER=123", "INPUT_CONFIG=",
 				"INPUT_DIALECT=mysql", "INPUT_STRICT=true", "INPUT_SHOW_STATS=false", "INPUT_TIMEOUT=5",
-				"VALIDATION_TIME=100", "MOCK_NO_SARIF="+map[bool]string{true: "true", false: "false"}[tc.noSARIF],
-				"INPUT_FAIL_ON_ERROR="+map[bool]string{true: "true", false: "false"}[tc.fail],
-				"INPUT_PR_COMMENT_COMPACT="+map[bool]string{true: "true", false: "false"}[tc.compact])
+				"VALIDATION_TIME=100", "MOCK_NO_SARIF=" + map[bool]string{true: "true", false: "false"}[tc.noSARIF],
+				"INPUT_FAIL_ON_ERROR=" + map[bool]string{true: "true", false: "false"}[tc.fail],
+				"INPUT_PR_COMMENT_COMPACT=" + map[bool]string{true: "true", false: "false"}[tc.compact]}
 			run := func(script string) error {
 				t.Helper()
-				script = strings.ReplaceAll(script, "$HOME/go/bin/gosqlx", "$MOCK_CLI")
-				cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", script)
+				script = strings.ReplaceAll(script, `"$HOME/go/bin/gosqlx"`, `python3 "$MOCK_CLI"`)
+				cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", mockGH+script)
 				cmd.Dir, cmd.Env = dir, env
 				output, err := cmd.CombinedOutput()
 				if err != nil {
@@ -138,17 +165,13 @@ sys.exit(1 if 'invalid' in args[-1] else 0)
 				}
 			}
 			if tc.validate {
-				script, err := os.ReadFile(filepath.Join(moduleRoot, "action/scripts/validate.sh"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := run(string(script)); (err != nil) != (tc.fail && invalid > 0) {
+				if err := run(string(validation)); (err != nil) != (tc.fail && invalid > 0) {
 					t.Fatalf("validation status: %v, invalid=%d fail=%t", err, invalid, tc.fail)
 				}
 				if err := run(steps["Post PR Comment"].Run); err != nil {
 					t.Fatal(err)
 				}
-				data, err := os.ReadFile(filepath.Join(dir, "gosqlx-validation-files.bin"))
+				data, err := fs.ReadFile(reports, "gosqlx-validation-files.bin")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -161,7 +184,7 @@ sys.exit(1 if 'invalid' in args[-1] else 0)
 						t.Fatalf("wrong per-file result for %q: %q", path, fields)
 					}
 				}
-				comment, err := os.ReadFile(filepath.Join(dir, "comment"))
+				comment, err := fs.ReadFile(reports, "comment")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -192,16 +215,16 @@ sys.exit(1 if 'invalid' in args[-1] else 0)
 				t.Fatalf("SARIF status: %v, want failure=%t", err, tc.noSARIF)
 			}
 			if tc.noSARIF {
-				previous, err := os.ReadFile(filepath.Join(dir, "gosqlx-results.sarif"))
+				previous, err := fs.ReadFile(reports, "gosqlx-results.sarif")
 				if err != nil || string(previous) != "PREVIOUS_REPORT" {
 					t.Fatalf("previous report changed: %q, %v", previous, err)
 				}
-				outputs, err := os.ReadFile(out)
+				outputs, err := fs.ReadFile(reports, "outputs")
 				if err != nil || strings.Contains(string(outputs), "sarif-file=") {
 					t.Fatalf("failed SARIF advertised an upload: %q, %v", outputs, err)
 				}
 			}
-			data, err := os.ReadFile(filepath.Join(dir, "sarif-args"))
+			data, err := fs.ReadFile(reports, "sarif-args")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -524,17 +524,13 @@ continues serving requests after these changes.
 
 ## Performance
 
-### Throughput
+The server parses the open document again after each change, so the size of the file decides how fast it responds. If a large file feels slow:
 
-- **Message Processing**: 100+ concurrent requests/sec
-- **Latency**: <100ms for most operations
-- **Token Processing**: 8M+ tokens/sec (underlying parser)
+- Split it into smaller files. Documents over the size limit above are not analyzed.
+- Set the dialect, so that dialect-specific syntax is not reported as an error.
+- Start the server with `gosqlx lsp --log /tmp/lsp.log` and look for slow or rate-limited requests.
 
-### Memory Usage
-
-- **Per Document**: ~10KB baseline + document size
-- **Per Connection**: ~1MB for internal buffers
-- **Pool Efficiency**: 95%+ hit rate
+For the speed of the parser itself, see the [benchmarks page](https://gosqlx.dev/benchmarks/).
 
 ---
 

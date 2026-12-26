@@ -1,940 +1,182 @@
 # Migrating from SQLFluff to GoSQLX
 
-
-This guide helps you migrate from SQLFluff (Python) to GoSQLX (Go), covering feature mapping, code examples, and practical migration steps.
+This guide is for teams that use [SQLFluff](https://sqlfluff.com/) and want to move some or all of their checks to GoSQLX. It maps commands, rules and settings, and explains when to keep SQLFluff.
 
 **See also:** [GoSQLX vs SQLFluff: when to pick each](https://gosqlx.dev/compare/sqlfluff/)
 
----
-
-## Overview Comparison
-
-### SQLFluff
-**SQLFluff** is a Python-based SQL linter and auto-formatter with support for multiple dialects and templated code.
-
-**Key Strengths:**
-- 60+ SQL dialects supported
-- Comprehensive linting rules (60+ rules)
-- Mature VSCode extension
-- Python ecosystem integration
-- Template language support (Jinja, dbt)
-
-**Key Weaknesses:**
-- Slow performance (1,000 ops/sec)
-- High memory usage (50KB per query)
-- Limited by Python GIL for concurrency
-- Complex configuration required
-
-### GoSQLX
-**GoSQLX** is a production-ready, race-free, high-performance SQL parsing SDK for Go.
-
-**Key Strengths:**
-- Blazing fast (1.38M+ ops/sec - 1000x faster!)
-- Memory efficient (1.8KB per query - 95% less memory)
-- Native Go concurrency (linear scaling)
-- Zero dependencies
-- Simple API
-
-**Key Trade-offs:**
-- 5 SQL dialects (vs SQLFluff's 60+)
-- 30 linting rules (vs SQLFluff's 60+)
-- No template language support
-- VSCode extension
-
----
-
-## Why Migrate to GoSQLX?
-
-### You Should Migrate If:
-
-**Performance is critical**
-- CI/CD pipelines taking too long (SQLFluff validates at ~1 query/sec)
-- Real-time SQL validation in web applications
-- Processing thousands of queries per second
-- Batch processing large SQL files
-
-**You're in the Go ecosystem**
-- Building Go applications or tools
-- Want zero-dependency deployment
-- Need native concurrency support
-
-**Memory efficiency matters**
-- Processing very large SQL files
-- High-throughput services
-- Memory-constrained environments
-
-### You Should Stay with SQLFluff If:
-
-- **You need extensive linting rules** (GoSQLX has 30 rules, vs SQLFluff's 60+)
-- **You need exotic SQL dialects** (Snowflake, BigQuery-specific features)
-- **You're heavily invested in Python** ecosystem
-- **You need template language support** (Jinja, dbt)
-
----
-
-## Feature Mapping
-
-| Feature | SQLFluff | GoSQLX | Notes |
-|---------|----------|--------|-------|
-| **Core Functionality** |
-| SQL Parsing | Yes | Yes | GoSQLX 1000x faster |
-| SQL Validation | Yes | Yes | Similar accuracy |
-| SQL Formatting | Yes | Yes | Different style defaults |
-| Syntax Error Detection | Yes | Yes | Both provide line/column info |
-| **Linting & Rules** |
-| Linting Rules | 60+ rules | 30 rules | GoSQLX growing |
-| Custom Rules | Yes | Coming soon | |
-| Rule Configuration | .sqlfluff | .gosqlx.yml | |
-| Auto-fix | Yes | Yes | |
-| **SQL Dialect Support** |
-| PostgreSQL | Yes | Yes | GoSQLX ~80-85% coverage |
-| MySQL | Yes | Yes | GoSQLX ~80% coverage |
-| SQL Server | Yes | Yes | GoSQLX ~75% coverage |
-| Oracle | Yes | Yes | GoSQLX ~70% coverage |
-| SQLite | Yes | Yes | GoSQLX ~85% coverage |
-| Snowflake | Yes | No | |
-| BigQuery | Yes | No | |
-| Redshift | Yes | No | |
-| 50+ Other Dialects | Yes | No | |
-| **API & Integration** |
-| CLI Tool | Yes | Yes | GoSQLX is faster |
-| Programmatic API | Complex | Simple | GoSQLX easier to use |
-| Library Integration | Python | Go | |
-| VSCode Extension | Yes | Yes | |
-| Pre-commit Hooks | Yes | Yes | GoSQLX 100-1000x faster |
-| **Performance** |
-| Parse Speed | 1,000 ops/sec | 1.38M ops/sec | 1380x faster |
-| Memory per Query | 50KB | 1.8KB | 28x less memory |
-| Concurrent Processing | Limited (GIL) | Native | Linear scaling |
-| **Configuration** |
-| Config Files | .sqlfluff | .gosqlx.yml | |
-| Inline Ignores | Yes | Coming soon | |
-| Rule Exclusions | Yes | Coming soon | |
-| **Template Support** |
-| Jinja Templates | Yes | No | |
-| dbt Integration | Yes | No | |
-| Custom Templating | Yes | No | |
-
----
-
-## Side-by-Side Code Examples
-
-### Example 1: Basic SQL Validation
-
-#### SQLFluff (Python)
-```python
-# Install: pip install sqlfluff
-from sqlfluff.core import Linter
-
-# Create linter instance
-linter = Linter(dialect='postgres')
-
-# Validate SQL
-sql = "SELECT * FROM users WHERE active = true"
-result = linter.lint_string(sql)
-
-# Check for errors
-if result.violations:
-    for violation in result.violations:
-        print(f"Error at line {violation.line_no}: {violation.description}")
-else:
-    print("Valid SQL!")
-```
-
-#### GoSQLX (Go)
-```go
-// Install: go get github.com/ajitpratap0/GoSQLX
-package main
-
-import (
-    "fmt"
-    "github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
-)
-
-func main() {
-    // Get tokenizer from pool
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)
-
-    // Validate SQL
-    sql := "SELECT * FROM users WHERE active = true"
-    tokens, err := tkz.Tokenize([]byte(sql))
-
-    // Check for errors
-    if err != nil {
-        fmt.Printf("Error: %v\n", err)
-    } else {
-        fmt.Println("Valid SQL!")
-    }
-}
-```
-
-### Example 2: SQL Formatting
-
-#### SQLFluff (Python)
-```python
-from sqlfluff.core import Linter
-
-linter = Linter(dialect='postgres')
-sql = "select id,name from users where age>18"
-
-# Format SQL
-formatted = linter.fix_string(sql)
-print(formatted)
-
-# Output:
-# SELECT
-#     id,
-#     name
-# FROM users
-# WHERE age > 18
-```
-
-#### GoSQLX (Go)
-```go
-package main
-
-import (
-    "fmt"
-    "strings"
-    "github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
-    "github.com/ajitpratap0/GoSQLX/pkg/models"
-)
-
-func main() {
-    sql := "select id,name from users where age>18"
-    formatted := FormatSQL(sql)
-    fmt.Println(formatted)
-}
-
-func FormatSQL(sql string) string {
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)
-
-    tokens, _ := tkz.Tokenize([]byte(sql))
-
-    var result strings.Builder
-
-    for i, tok := range tokens {
-        if tok.Token.Type == models.TokenTypeEOF {
-            break
-        }
-
-        // Add space between tokens
-        if i > 0 && tok.Token.Value != "," && tok.Token.Value != ")" {
-            result.WriteString(" ")
-        }
-
-        result.WriteString(strings.ToUpper(tok.Token.Value))
-    }
-
-    return strings.TrimSpace(result.String())
-}
-```
-
-### Example 3: Batch Processing Multiple Files
-
-#### SQLFluff (Python)
-```python
-import os
-from sqlfluff.core import Linter
-
-def validate_directory(directory):
-    linter = Linter(dialect='postgres')
-    results = {}
-
-    # Process all .sql files
-    for filename in os.listdir(directory):
-        if filename.endswith('.sql'):
-            filepath = os.path.join(directory, filename)
-
-            with open(filepath, 'r') as f:
-                sql = f.read()
-
-            # Validate (slow - ~1 query/sec)
-            result = linter.lint_string(sql)
-            results[filename] = {
-                'valid': len(result.violations) == 0,
-                'violations': len(result.violations)
-            }
-
-    return results
-
-# Takes ~30 seconds for 100 files
-results = validate_directory('./queries/')
-for filename, result in results.items():
-    status = "VALID" if result['valid'] else "INVALID"
-    print(f"{filename}: {status}")
-```
-
-#### GoSQLX (Go)
-```go
-package main
-
-import (
-    "fmt"
-    "os"
-    "path/filepath"
-    "sync"
-    "github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
-)
-
-func validateDirectory(directory string) map[string]bool {
-    files, _ := filepath.Glob(filepath.Join(directory, "*.sql"))
-    results := make(map[string]bool)
-    var mu sync.Mutex
-    var wg sync.WaitGroup
-
-    // Process files concurrently (1000x faster!)
-    for _, file := range files {
-        wg.Add(1)
-        go func(filepath string) {
-            defer wg.Done()
-
-            // Each goroutine gets its own tokenizer
-            tkz := tokenizer.GetTokenizer()
-            defer tokenizer.PutTokenizer(tkz)
-
-            sql, _ := os.ReadFile(filepath)
-            _, err := tkz.Tokenize(sql)
-
-            mu.Lock()
-            results[filepath] = (err == nil)
-            mu.Unlock()
-        }(file)
-    }
-
-    wg.Wait()
-    return results
-}
-
-func main() {
-    // Takes ~0.03 seconds for 100 files (1000x faster!)
-    results := validateDirectory("./queries/")
-    for filename, valid := range results {
-        status := "INVALID"
-        if valid {
-            status = "VALID"
-        }
-        fmt.Printf("%s: %s\n", filename, status)
-    }
-}
-```
-
-### Example 4: CI/CD Integration
-
-#### SQLFluff (Python)
-```yaml
-# .github/workflows/sqlfluff.yml
-name: SQLFluff Validation
-on: [push, pull_request]
-
-jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v2
-
-      - name: Set up Python
-        uses: actions/setup-python@v2
-        with:
-          python-version: '3.11'
-
-      - name: Install SQLFluff
-        run: pip install sqlfluff
-
-      - name: Validate SQL files (slow - ~41 minutes for 5000 files)
-        run: sqlfluff lint migrations/*.sql
-```
-
-#### GoSQLX (Go)
-```yaml
-# .github/workflows/gosqlx.yml
-name: GoSQLX Validation
-on: [push, pull_request]
-
-jobs:
-  validate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v2
-
-      - name: Set up Go
-        uses: actions/setup-go@v3
-        with:
-          go-version: '1.27'
-
-      - name: Install GoSQLX
-        run: go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
-
-      - name: Validate SQL files (fast - ~3.6 seconds for 5000 files)
-        run: gosqlx validate migrations/*.sql
-```
-
-### Example 5: Web API for SQL Validation
-
-#### SQLFluff (Python with Flask)
-```python
-from flask import Flask, request, jsonify
-from sqlfluff.core import Linter
-
-app = Flask(__name__)
-linter = Linter(dialect='postgres')
-
-@app.route('/validate', methods=['POST'])
-def validate_sql():
-    sql = request.json.get('sql')
-
-    # Slow - can only handle ~1 request/sec per worker
-    result = linter.lint_string(sql)
-
-    return jsonify({
-        'valid': len(result.violations) == 0,
-        'violations': [
-            {
-                'line': v.line_no,
-                'column': v.line_pos,
-                'message': v.description
-            }
-            for v in result.violations
-        ]
-    })
-
-# Requires many workers for scale
-# gunicorn -w 50 app:app  # 50 workers for ~50 req/sec
-```
-
-#### GoSQLX (Go with net/http)
-```go
-package main
-
-import (
-    "encoding/json"
-    "net/http"
-    "github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
-)
-
-type ValidateRequest struct {
-    SQL string `json:"sql"`
-}
-
-type ValidateResponse struct {
-    Valid  bool   `json:"valid"`
-    Error  string `json:"error,omitempty"`
-}
-
-func validateHandler(w http.ResponseWriter, r *http.Request) {
-    var req ValidateRequest
-    json.NewDecoder(r.Body).Decode(&req)
-
-    // Fast - can handle 1.38M+ requests/sec!
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)
-
-    _, err := tkz.Tokenize([]byte(req.SQL))
-
-    resp := ValidateResponse{
-        Valid: err == nil,
-    }
-    if err != nil {
-        resp.Error = err.Error()
-    }
-
-    json.NewEncoder(w).Encode(resp)
-}
-
-func main() {
-    http.HandleFunc("/validate", validateHandler)
-
-    // Single process handles millions of requests!
-    http.ListenAndServe(":8080", nil)
-}
-```
-
----
-
-## Common Patterns Translation
-
-### Pattern 1: Configuration Files
-
-#### SQLFluff (.sqlfluff)
+## Should You Migrate?
+
+SQLFluff is a linter and formatter written in Python. GoSQLX is a parser library written in Go, with a linter, a formatter and a command-line tool built on it.
+
+**Move to GoSQLX if:**
+
+- You want one binary in CI, without a Python environment.
+- You want to lint, format or parse SQL inside a Go program.
+- Your SQL files are plain SQL in a [supported dialect](../SQL_COMPATIBILITY.md).
+
+**Stay with SQLFluff if:**
+
+- Your SQL contains Jinja or dbt templates. GoSQLX parses plain SQL only.
+- You use a dialect that GoSQLX does not cover, such as Databricks, Trino or Teradata.
+- You depend on its larger rule set, or on switching rules on and off from the command line.
+
+You can also use both: GoSQLX for a fast syntax check on every commit, and SQLFluff for its style rules.
+
+## Command Mapping
+
+| SQLFluff | GoSQLX |
+|----------|--------|
+| `sqlfluff parse query.sql` | `gosqlx parse query.sql` |
+| `sqlfluff lint models/` | `gosqlx lint -r models/` |
+| `sqlfluff fix query.sql` | `gosqlx lint --auto-fix query.sql` |
+| `sqlfluff format query.sql` | `gosqlx format -i query.sql` |
+| `sqlfluff lint --dialect postgres` | `gosqlx lint --dialect postgresql` |
+
+`gosqlx validate` checks syntax only. `gosqlx format --check` fails if a file is not formatted, which is useful in CI.
+
+`gosqlx lint` exits with an error for violations of error severity and for syntax errors. Add `--fail-on-warn` to fail on warnings too.
+
+## Rule Mapping
+
+GoSQLX has 30 rules. The rules below check something similar to a SQLFluff rule, but not always in exactly the same way:
+
+| SQLFluff | GoSQLX |
+|----------|--------|
+| LT01 (spacing) | [L001](../LINTING_RULES.md#l001-trailing-whitespace) trailing whitespace, [L010](../LINTING_RULES.md#l010-redundant-whitespace) redundant whitespace |
+| LT02 (indentation) | [L002](../LINTING_RULES.md#l002-mixed-indentation) mixed indentation, [L004](../LINTING_RULES.md#l004-indentation-depth) indentation depth |
+| LT04 (commas) | [L008](../LINTING_RULES.md#l008-comma-placement) comma placement |
+| LT05 (long lines) | [L005](../LINTING_RULES.md#l005-long-lines) long lines |
+| LT15 (blank lines) | [L003](../LINTING_RULES.md#l003-consecutive-blank-lines) consecutive blank lines |
+| CP01 (keyword case) | [L007](../LINTING_RULES.md#l007-keyword-case-consistency) keyword case |
+| AL01, AL02 (aliases) | [L009](../LINTING_RULES.md#l009-aliasing-consistency) aliasing consistency |
+| AM02 (bare `UNION`) | [L027](../LINTING_RULES.md#l027-union-instead-of-union-all) `UNION` instead of `UNION ALL` |
+| AM04 (unknown column count) | [L016](../LINTING_RULES.md#l016-select-star) `SELECT *` |
+| AM08 (join without a condition) | [L023](../LINTING_RULES.md#l023-implicit-cross-join) implicit cross join |
+| AM09 (`LIMIT` without `ORDER BY`) | [L028](../LINTING_RULES.md#l028-missing-order-by-with-limit) missing `ORDER BY` |
+| RF04 (keywords as identifiers) | [L025](../LINTING_RULES.md#l025-reserved-keyword-identifier) reserved keyword identifier |
+
+GoSQLX also has rules for risky statements, such as [L011](../LINTING_RULES.md#l011-delete-without-where) `DELETE` without `WHERE`.
+
+Two differences matter when you plan the move:
+
+- **Which rules run:** `gosqlx lint` runs the style rules L001 to L010. All 30 rules run through the [Go library](#lint-from-go).
+- **Which rules can fix:** L001, L002, L003, L007 and L010 can change the file. `gosqlx format` takes care of most other layout.
+
+## Configuration
+
+A `.sqlfluff` file like this:
+
 ```ini
 [sqlfluff]
 dialect = postgres
-templater = jinja
-exclude_rules = L003,L009
-max_line_length = 120
+max_line_length = 100
 
-[sqlfluff:rules]
+[sqlfluff:indentation]
 tab_space_size = 4
-indent_unit = space
 
-[sqlfluff:rules:L010]
+[sqlfluff:rules:capitalisation.keywords]
 capitalisation_policy = upper
 ```
 
-#### GoSQLX
+becomes this `.gosqlx.yml`:
+
 ```yaml
-# .gosqlx.yml
-dialect: postgres
-formatting:
-  max_line_length: 120
-  indent_size: 4
-  indent_style: space
-  keyword_case: upper
+format:
+  indent: 4
+  uppercase_keywords: true
+  max_line_length: 100
+
+validate:
+  dialect: postgresql
 ```
 
-**Current Workaround:** Set formatting options programmatically:
-```go
-formatter := &SQLFormatter{
-    indentSize: 4,
-    uppercase: true,
-    maxLineLength: 120,
-}
-```
+The dialect also applies to `gosqlx lint`. The line length for rule L005 is a flag: `gosqlx lint --max-length 100`. The command-line linter has no setting to turn off one rule, and comments such as `-- noqa` have no effect. See [Configuration](../CONFIGURATION.md) for all options.
 
-### Pattern 2: Pre-commit Hooks
+## Pre-commit
 
-#### SQLFluff (.pre-commit-config.yaml)
-```yaml
-repos:
-  - repo: https://github.com/sqlfluff/sqlfluff
-    rev: 2.3.0
-    hooks:
-      - id: sqlfluff-lint
-        # Slow - 100-1000x slower than GoSQLX
-        args: [--dialect, postgres]
-      - id: sqlfluff-fix
-        args: [--dialect, postgres]
-```
+Install `gosqlx` first, then replace the SQLFluff hooks in `.pre-commit-config.yaml`:
 
-#### GoSQLX (.pre-commit-config.yaml)
 ```yaml
 repos:
   - repo: local
     hooks:
-      - id: gosqlx-validate
-        name: Validate SQL with GoSQLX
-        entry: gosqlx validate
+      - id: gosqlx-lint
+        name: Lint SQL
+        entry: gosqlx lint
         language: system
         files: \.sql$
-        # Fast - completes in <1 second for most repos
-
       - id: gosqlx-format
-        name: Format SQL with GoSQLX
-        entry: gosqlx format
+        name: Check SQL formatting
+        entry: gosqlx format --check
         language: system
         files: \.sql$
 ```
 
-### Pattern 3: Error Handling with Position Info
+## CI
 
-#### SQLFluff (Python)
-```python
-from sqlfluff.core import Linter
+On GitHub Actions, use the GoSQLX action:
 
-linter = Linter(dialect='postgres')
-sql = "SELECT * FORM users"  # Typo: FORM instead of FROM
-
-result = linter.lint_string(sql)
-for violation in result.violations:
-    print(f"Error at line {violation.line_no}, "
-          f"column {violation.line_pos}: "
-          f"{violation.description}")
-
-    # Show context
-    lines = sql.split('\n')
-    print(f"  {lines[violation.line_no - 1]}")
-    print(f"  {' ' * (violation.line_pos - 1)}^")
+```yaml
+name: SQL
+on: [pull_request]
+jobs:
+  sql:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ajitpratap0/GoSQLX@v1
+        with:
+          files: "**/*.sql"
+          dialect: postgresql
+          lint: true
+          format-check: true
 ```
 
-#### GoSQLX (Go)
+The [CI guide](../guides/lint-sql-in-ci.md) covers other CI systems and the exit codes.
+
+## Lint from Go
+
+If you call SQLFluff's Python API, this is the equivalent in Go. It runs all 30 rules:
+
 ```go
 package main
 
 import (
     "fmt"
-    "strings"
-    "github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
+    "log"
+
+    "github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 )
 
 func main() {
-    sql := "SELECT * FORM users" // Typo: FORM instead of FROM
-
-    tkz := tokenizer.GetTokenizer()
-    defer tokenizer.PutTokenizer(tkz)
-
-    _, err := tkz.Tokenize([]byte(sql))
+    result, err := gosqlx.Lint("SELECT * FROM users LIMIT 10")
     if err != nil {
-        fmt.Printf("Error: %v\n", err)
-
-        // Show context (tokenizer provides position info)
-        lines := strings.Split(sql, "\n")
-        fmt.Printf("  %s\n", lines[0])
+        log.Fatal(err)
+    }
+    for _, v := range result.Violations {
+        fmt.Printf("%s at line %d: %s\n", v.Rule, v.Location.Line, v.Message)
     }
 }
 ```
 
----
+To choose rules, change their severity or ignore files, use [`pkg/linter` with `pkg/linter/config`](../api/linter.md). You can write your own rules with the `linter.Rule` interface.
 
-## Performance Comparison
+## Templated SQL
 
-### Benchmark: Validating 1000 SQL Queries
+GoSQLX cannot read Jinja or dbt templates. Compile them first, and check the result:
 
-**Test Query:**
-```sql
-SELECT u.id, u.name, u.email, COUNT(o.id) as order_count
-FROM users u
-LEFT JOIN orders o ON u.id = o.user_id
-WHERE u.active = true AND u.created_at > '2023-01-01'
-GROUP BY u.id, u.name, u.email
-HAVING COUNT(o.id) > 5
-ORDER BY order_count DESC
-LIMIT 100
-```
-
-**Results:**
-
-| Metric | SQLFluff | GoSQLX | Improvement |
-|--------|----------|--------|-------------|
-| Total Time | 1000 seconds | 0.72 seconds | 1388x faster |
-| Throughput | 1 query/sec | 1,388,889 queries/sec | 1388x faster |
-| Memory Usage | 50MB | 1.8MB | 28x less |
-| CPU Usage | 100% (1 core) | 5% (1 core) | 20x more efficient |
-
-### Example Scenario: CI/CD Pipeline
-
-**Scenario:** Validate 5,000 SQL migration files in CI/CD
-
-**SQLFluff:**
 ```bash
-time sqlfluff lint migrations/*.sql
-
-# Results:
-# - Time: ~2500 seconds (41 minutes)
-# - Memory: 250MB peak
-# - CPU: 100% (single-threaded due to GIL)
-# - Conclusion: Too slow for CI/CD
+dbt compile
+gosqlx validate -r --dialect postgresql target/compiled/
 ```
 
-**GoSQLX:**
-```bash
-time gosqlx validate migrations/*.sql
-
-# Results:
-# - Time: ~3.6 seconds
-# - Memory: 50MB peak
-# - CPU: 1600% (uses all 16 cores)
-# - Conclusion: Perfect for CI/CD
-```
-
-**Improvement:** 694x faster, practical for pre-commit hooks!
-
----
+Violations then point to lines in the compiled files, not in your models.
 
 ## Migration Checklist
 
-### Phase 1: Assessment (Day 1)
-- List all current uses of SQLFluff in your project
-- Identify which features you actually use (parsing, linting, formatting)
-- Check which SQL dialects you support (GoSQLX supports 5)
-- Review your linting rules (GoSQLX has none yet)
-- Assess template language usage (Jinja, dbt - not supported in GoSQLX)
-
-### Phase 2: Preparation (Day 1-2)
-- Install Go 1.27+ on development machines
-- Install GoSQLX: `go get github.com/ajitpratap0/GoSQLX`
-- Test GoSQLX with sample queries from your project
-- Benchmark performance improvement on your queries
-- Document any unsupported features
-
-### Phase 3: Migration (Day 2-3)
-- Replace SQLFluff validation with GoSQLX in codebase
-- Update CI/CD pipelines to use GoSQLX
-- Update pre-commit hooks
-- Migrate formatting scripts
-- Update documentation and developer guides
-
-### Phase 4: Testing (Day 3-4)
-- Test all SQL files with GoSQLX
-- Verify error messages are helpful
-- Compare formatting output (may differ)
-- Load test if using in production API
-- Train team on new tools
-
-### Phase 5: Cleanup (Day 4-5)
-- Remove SQLFluff dependencies
-- Clean up old configuration files (.sqlfluff)
-- Update team documentation
-- Monitor performance improvements
-- Celebrate 1000x speedup and improved developer experience!
-
----
-
-## Example Migration Case Study
-
-### Scenario: TechCorp (illustrative example, not a real company)
-**Industry:** SaaS Platform
-**SQL Files:** 5,000 migration files + 2,000 query templates
-**Previous Setup:** SQLFluff in CI/CD and pre-commit hooks
-
-### Problem
-- SQLFluff validation took 41 minutes in CI/CD
-- Pre-commit hooks took 30-60 seconds (developers bypassed them)
-- Python dependency management issues
-- High memory usage on CI runners
-
-### Migration Process
-
-#### Week 1: Assessment
-```bash
-# Analyzed current usage
-$ grep -r "sqlfluff" . | wc -l
-45  # 45 places using SQLFluff
-
-# Tested GoSQLX
-$ go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
-$ time gosqlx validate migrations/*.sql
-# Completed in 3.6 seconds vs 41 minutes!
-```
-
-#### Week 2: Implementation
-
-**Before (SQLFluff):**
-```python
-# scripts/validate_sql.py
-from sqlfluff.core import Linter
-import sys
-
-linter = Linter(dialect='postgres')
-errors = []
-
-for filename in sys.argv[1:]:
-    with open(filename) as f:
-        result = linter.lint_string(f.read())
-        if result.violations:
-            errors.append(filename)
-
-sys.exit(1 if errors else 0)
-```
-
-**After (GoSQLX):**
-```go
-// scripts/validate_sql.go
-package main
-
-import (
-    "fmt"
-    "os"
-    "sync"
-    "github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
-)
-
-func main() {
-    var wg sync.WaitGroup
-    var hasErrors bool
-
-    for _, filename := range os.Args[1:] {
-        wg.Add(1)
-        go func(file string) {
-            defer wg.Done()
-
-            tkz := tokenizer.GetTokenizer()
-            defer tokenizer.PutTokenizer(tkz)
-
-            sql, _ := os.ReadFile(file)
-            _, err := tkz.Tokenize(sql)
-            if err != nil {
-                fmt.Printf("Error in %s: %v\n", file, err)
-                hasErrors = true
-            }
-        }(filename)
-    }
-
-    wg.Wait()
-    if hasErrors {
-        os.Exit(1)
-    }
-}
-```
-
-#### Week 3: Results
-
-**CI/CD Pipeline:**
-```
-Before: 41 minutes
-After:  3.6 seconds
-Improvement: 683x faster
-Status: PASS
-```
-
-**Pre-commit Hooks:**
-```
-Before: 30-60 seconds (developers bypassed)
-After:  0.1-0.3 seconds (developers always use)
-Improvement: 100-600x faster
-Status: PASS
-```
-
-**Infrastructure Costs:**
-```
-Before: $500/month (50 CI runners needed for parallelism)
-After:  $50/month (5 CI runners sufficient)
-Savings: $450/month = $5,400/year
-Status: SUCCESS
-```
-
-**Developer Productivity:**
-```
-Before: Developers bypassed slow pre-commit hooks
-After:  100% adoption of fast validation
-Result: Fewer bugs in production
-Status: SUCCESS
-```
-
-### Lessons Learned
-
-1. **Test First:** Validate that GoSQLX works with your SQL dialect
-2. **Parallel Migration:** Run both tools during transition period
-3. **Train Team:** Developers need to learn Go tooling
-4. **Document Changes:** Update all internal documentation
-5. **Celebrate Wins:** Share performance improvements with team
-
----
-
-## Known Limitations
-
-### Features Not Available in GoSQLX
-
-#### 1. Linting Rules
-**SQLFluff Has:**
-- 60+ built-in rules (L001-L064)
-- Custom rule creation
-- Rule configuration per project
-
-**GoSQLX Status:**
-- 30 linting rules (L001-L030)
-- Rules cover: trailing whitespace, missing semicolons, keyword case, etc.
-- Auto-fix support for applicable rules
-
-**Workaround:**
-Keep SQLFluff for linting, use GoSQLX for parsing/validation:
-```bash
-# Fast validation with GoSQLX
-gosqlx validate query.sql
-
-# Thorough linting with SQLFluff (slower)
-sqlfluff lint --rules L001,L003,L009 query.sql
-```
-
-#### 2. Template Languages
-**SQLFluff Has:**
-- Jinja template support
-- dbt integration
-- Custom template engines
-
-**GoSQLX Status:**
-- No template support
-- No plans currently
-
-**Workaround:**
-Render templates first, then validate:
-```bash
-# Render Jinja template
-jinja2 template.sql.j2 > output.sql
-
-# Validate with GoSQLX
-gosqlx validate output.sql
-```
-
-#### 3. Exotic SQL Dialects
-**SQLFluff Has:**
-- 60+ dialects (Snowflake, BigQuery, Redshift, etc.)
-
-**GoSQLX Has:**
-- 5 dialects (PostgreSQL, MySQL, SQL Server, Oracle, SQLite)
-
-**Workaround:**
-Use SQLFluff for unsupported dialects, or contribute dialect support to GoSQLX!
-
-#### 4. Auto-fix
-**SQLFluff Has:**
-- Automatic fixing of common issues
-- `sqlfluff fix` command
-
-**GoSQLX Status:**
-- Auto-fix
-- Supports 30 linting rules, with automatic corrections for the formatting rules that support them
-- Use `gosqlx lint --auto-fix` to apply fixes
-
----
-
-## Getting Help
-
-### Documentation
-- **[GoSQLX Documentation](../README.md)** - Complete documentation
-- **[Getting Started Guide](../GETTING_STARTED.md)** - Quick start in 5 minutes
-- **[Usage Guide](../USAGE_GUIDE.md)** - Comprehensive patterns
-- **[API Reference](../API_REFERENCE.md)** - Complete API documentation
-
-### Community Support
-- **[GitHub Issues](https://github.com/ajitpratap0/GoSQLX/issues)** - Report bugs or request features
-- **[GitHub Discussions](https://github.com/ajitpratap0/GoSQLX/discussions)** - Ask questions
-- **[Examples Directory](../../examples/)** - Real-world code examples
-
-### Migration Support
-- **[Comparison Guide](../COMPARISON.md)** - Detailed feature comparison
-- **[Production Guide](../PRODUCTION_GUIDE.md)** - Production best practices
-- **[Troubleshooting](../TROUBLESHOOTING.md)** - Common issues and solutions
-
----
-
-## Next Steps
-
-### After Migration
-
-1. **Monitor Performance**
-   - Track validation times in CI/CD
-   - Measure developer productivity improvements
-   - Document cost savings
-
-2. **Contribute Back**
-   - Found missing features? Open an issue!
-   - Want to add dialect support? Contribute a PR!
-   - Share your migration story in GitHub Discussions
-
-3. **Stay Updated**
-   - Watch the repository for updates
-   - Follow release notes for new features
-   - Upgrade regularly for bug fixes and improvements
-
----
-
-## FAQ
-
-### Q: Can I use both SQLFluff and GoSQLX together?
-**A:** Yes! GoSQLX has 30 linting rules (L001-L030) with auto-fix for the whitespace and keyword-case rules. Use GoSQLX for fast parsing/validation/linting, and SQLFluff for comprehensive 60+ rule coverage.
-
-### Q: Will GoSQLX replace SQLFluff completely?
-**A:** Not yet. SQLFluff has more features (linting, templates, dialects). But for parsing/validation, GoSQLX is 1000x faster!
-
-### Q: How do I handle Jinja templates?
-**A:** Render templates first, then validate with GoSQLX. Or continue using SQLFluff for templated SQL.
-
-### Q: What about dbt integration?
-**A:** GoSQLX doesn't integrate with dbt yet. Continue using SQLFluff for dbt projects, or validate rendered SQL with GoSQLX.
-
-### Q: Can I contribute missing features?
-**A:** Absolutely! We welcome contributions. See [CONTRIBUTING.md](../../CONTRIBUTING.md) for guidelines.
-
----
-
-**Migration Time Estimate:** 3-5 days for most projects
-**Performance Improvement:** 100-1000x faster validation
-**Cost Savings:** Up to 90% reduction in CI/CD infrastructure
-
-**Ready to migrate?** Start with our [Getting Started Guide](../GETTING_STARTED.md)!
-
----
-
-**Maintained by:** GoSQLX Community
+- [ ] Run `gosqlx validate -r` on your SQL with the right `--dialect`, and collect the files it rejects.
+- [ ] Check that the rules you rely on are in the mapping above.
+- [ ] Move your settings to `.gosqlx.yml`.
+- [ ] Run `gosqlx format -i` once and commit the result separately, because its layout differs from SQLFluff's.
+- [ ] Replace the pre-commit hooks and the CI step.
+- [ ] Remove Python from the CI job if nothing else needs it.

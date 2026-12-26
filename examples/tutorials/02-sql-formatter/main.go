@@ -76,16 +76,7 @@ func initCommand() {
 	}
 
 	fmt.Printf("Created default config file: %s\n", configPath)
-	fmt.Println("\nEdit this file to customize formatting rules:")
-	fmt.Printf("  {\n")
-	fmt.Printf("    \"keyword_case\": \"upper\",\n")
-	fmt.Printf("    \"indent_spaces\": 4,\n")
-	fmt.Printf("    \"max_line_length\": 80,\n")
-	fmt.Printf("    \"comma_style\": \"leading\",\n")
-	fmt.Printf("    \"space_around_operators\": true,\n")
-	fmt.Printf("    \"align_joins\": true,\n")
-	fmt.Printf("    \"uppercase_functions\": true\n")
-	fmt.Printf("  }\n")
+	fmt.Println("Edit this file to customize formatting rules.")
 }
 
 func formatCommand() {

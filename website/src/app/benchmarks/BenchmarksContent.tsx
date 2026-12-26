@@ -42,7 +42,7 @@ const reproduceSteps = [
   {
     title: 'Parse stage (the charts above)',
     command: BENCH_ENV.command,
-    note: 'Summarise the 10 runs with benchstat to get the median.',
+    note: `Summarise the ${BENCH_ENV.runs} runs with benchstat to get the median.`,
   },
   {
     title: 'Competitor comparison (end-to-end)',
@@ -138,7 +138,7 @@ export function BenchmarksContent() {
             </GlassCard>
             <p className="text-xs text-fg-subtle mt-2">
               Measured on {BENCH_ENV.hardware} &middot; {BENCH_ENV.goVersion} &middot; {BENCH_ENV.stage} &middot;
-              median of 10 runs &middot; {BENCH_ENV.measuredOn} &middot; source{' '}
+              median of {BENCH_ENV.runs} runs &middot; {BENCH_ENV.measuredOn} &middot; source{' '}
               <a href={`${REPO}/blob/main/${BENCH_ENV.benchFile}`} className="text-accent underline underline-offset-2">
                 <code className="font-mono">BenchmarkPerformanceBaseline</code>
               </a>

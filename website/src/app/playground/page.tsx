@@ -49,7 +49,7 @@ export default function PlaygroundPage() {
         <p className="mt-1 max-w-3xl text-sm text-fg-muted">
           Parse, format, lint, analyze and transpile SQL right in your browser
           with GoSQLX compiled to WebAssembly. Pick a dialect (PostgreSQL, MySQL,
-          SQL Server, Oracle, SQLite, Snowflake, ClickHouse), paste a query, and
+          MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse), paste a query, and
           inspect the tokens and AST, or convert it to another dialect. Nothing
           leaves your machine.
         </p>

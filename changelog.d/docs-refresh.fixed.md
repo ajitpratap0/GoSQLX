@@ -1,0 +1,4 @@
+- Documentation matches v1.20.0 again: the examples in `docs/` compile, the pages in `docs/api/` list the functions and types that exist, invented settings are gone from the troubleshooting, usage and CLI guides, and unsourced speed figures are replaced by links to the measured benchmarks.
+- The migration guides from pg_query, SQLFluff and JSQLParser are rewritten. They no longer say that normalization, fingerprinting, linting and SQL generation are missing.
+- The SQL formatter tutorial (`examples/tutorials/02-sql-formatter`) no longer drops `INSERT` values, `UPDATE` assignments or joins, and it keeps comments.
+- Documentation pages on gosqlx.dev show the date they last changed instead of the date of the deploy.

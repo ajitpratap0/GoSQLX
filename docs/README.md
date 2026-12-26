@@ -7,10 +7,10 @@ Comprehensive documentation for the GoSQLX SQL parsing SDK.
 GoSQLX is a production-ready, high-performance SQL parsing SDK for Go with comprehensive feature support:
 
 ### Core Capabilities
-- **High-Performance Parsing** - 1.38M+ operations/second sustained, 1.5M peak with zero-copy tokenization
+- **High-Performance Parsing** - Zero-copy tokenization, with measured figures on the [benchmarks page](https://gosqlx.dev/benchmarks/)
 - **Multi-Dialect Support** - PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake and ClickHouse (plus `generic`, `bigquery` and `redshift` as accepted dialect names) with ~80-85% SQL-99 compliance
 - **Thread-Safe Operations** - Race-free concurrent processing validated with 20,000+ concurrent operations
-- **Memory Efficient** - Object pooling architecture with 60-80% memory reduction
+- **Memory Efficient** - Object pooling reduces allocations and garbage collection
 - **Production Ready** - Comprehensive error handling, position tracking, and recovery
 
 ### PostgreSQL Extensions
@@ -376,7 +376,6 @@ The command-line tool now includes:
 - Better error messages and diagnostics
 
 ### Production Improvements
-- **Performance**: Maintained 1.38M+ ops/sec with new features
 - **Thread Safety**: All new features validated race-free
 - **Memory Efficiency**: Object pooling extended to new components
 - **Documentation**: 3 new comprehensive guides (LSP, Linting, Configuration)
@@ -385,9 +384,8 @@ The command-line tool now includes:
 
 ### Production-Ready
 - **Thread-Safe**: Zero race conditions, validated with 20,000+ concurrent operations
-- **High Performance**: 1.38M+ operations/second sustained, 1.5M peak
-- **Memory Efficient**: 60-80% memory reduction with object pooling
-- **Reliable**: 95%+ success rate on real-world SQL queries
+- **High Performance**: Measured figures on the [benchmarks page](https://gosqlx.dev/benchmarks/)
+- **Memory Efficient**: Object pooling reduces allocations and garbage collection
 
 ### Comprehensive SQL Support
 - **80-85% SQL-99 Compliance**: Window functions, CTEs, set operations
@@ -397,7 +395,7 @@ The command-line tool now includes:
 
 ### Developer-Focused
 - **IDE Integration**: LSP server for VS Code, Neovim, and other editors
-- **Code Quality**: Built-in linter with 10 customizable rules
+- **Code Quality**: Built-in linter with 30 rules
 - **Security**: SQL injection detection with severity classification
 - **Flexibility**: YAML configuration for project-wide settings
 

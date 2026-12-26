@@ -23,12 +23,12 @@ GoSQLX is a production-ready, high-performance SQL parsing library with comprehe
 ### Core Design Principles
 
 1. **Zero-Copy Operations**: Minimize memory allocations by working directly with byte slices
-2. **Object Pooling**: Reuse expensive objects through sync.Pool (60-80% memory reduction)
+2. **Object Pooling**: Reuse expensive objects through sync.Pool
 3. **Immutable Tokens**: Tokens are immutable once created - safe for concurrent access
 4. **Stateless Parsing**: Parser maintains no global state - enables horizontal scaling
 5. **Unicode-First**: Full UTF-8 support throughout (8 languages validated)
 6. **Multi-Dialect**: Support for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
-7. **Type-Safe Dispatch**: O(1) integer-based token type comparisons (14x faster)
+7. **Type-Safe Dispatch**: O(1) integer-based token type comparisons
 8. **Lock-Free Metrics**: Atomic counters for production observability
 
 ### High-Level Architecture
@@ -68,40 +68,38 @@ GoSQLX is a production-ready, high-performance SQL parsing library with comprehe
 │       Core Models, Error Handling, Metrics & Keywords             │
 │  ┌──────────┬──────────┬──────────┬──────────┬─────────────────┐ │
 │  │ Models   │ Errors   │ Metrics  │ Keywords │ Configuration   │ │
-│  │ (Token,  │ (codes,  │ (atomic  │ (5 SQL   │ (YAML-based,    │ │
-│  │  Span,   │  pos.    │  counters│  dialects│  linter, format │ │
-│  │  Loc.)   │  track)  │  lock-   │  120+    │  security opts) │ │
-│  │  100%    │  91.9%   │  free)   │  kwds)   │  81.8% coverage │ │
-│  │  coverage│  coverage│  73.9%   │  100%    │                 │ │
+│  │ (Token,  │ (codes,  │ (atomic  │ (11 SQL  │ (YAML-based,    │ │
+│  │  Span,   │  pos.    │  counters│  dialect │  linter, format │ │
+│  │  Loc.)   │  track)  │  )       │  names)  │  security opts) │ │
 │  └──────────┴──────────┴──────────┴──────────┴─────────────────┘ │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
 ## Package Structure
 
-The codebase is organized into focused packages with clear responsibilities and high test coverage:
+The codebase is organized into focused packages with clear responsibilities. Run `task coverage` for current test coverage:
 
 ### Core Packages (Foundation Layer)
 
-- **pkg/models** (100% coverage): Core data structures
+- **pkg/models**: Core data structures
   - Token, TokenType with 120+ types and helper methods (IsKeyword, IsOperator, etc.)
   - Span, Location for position tracking
   - Whitespace types (space, newline, tab, comments)
   - O(1) token type categorization
 
-- **pkg/errors** (91.9% coverage): Structured error handling
-  - Error codes (PARSE-001 through PARSE-010)
+- **pkg/errors**: Structured error handling
+  - Error codes (E1001 through E4002, see [Error Codes](ERROR_CODES.md))
   - Position tracking with line/column information
   - Context preservation for debugging
   - Integration with LSP diagnostics
 
-- **pkg/metrics** (73.9% coverage): Performance monitoring
+- **pkg/metrics**: Performance monitoring
   - Atomic counters (lock-free, race-free)
-  - Pool hit rate tracking
+  - Pool get and put counters
   - Query/token/byte counters
   - Production observability integration
 
-- **pkg/config** (81.8% coverage): Configuration management
+- **pkg/config**: Configuration management
   - YAML-based configuration (.gosqlx.yml)
   - Format options (indent, keyword case, line length)
   - Linter rule configuration
@@ -110,14 +108,14 @@ The codebase is organized into focused packages with clear responsibilities and 
 
 ### SQL Processing (Core Engine)
 
-- **pkg/sql/tokenizer** (75.3% coverage): Zero-copy SQL lexer
+- **pkg/sql/tokenizer**: Zero-copy SQL lexer
   - 120+ token types with range-based categorization
   - Multi-dialect keyword recognition (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL)
   - Unicode-aware identifier processing
   - Position tracking (line, column, byte offset)
   - Object pooling for performance
 
-- **pkg/sql/parser** (76.1% coverage): Recursive descent parser
+- **pkg/sql/parser**: Recursive descent parser
   - Modular architecture (9 files: parser.go, select.go, dml.go, cte.go, expressions.go, window.go, grouping.go, alter.go, ddl.go)
   - 14 SQL statement types
   - PostgreSQL-specific features (LATERAL, DISTINCT ON, FILTER, JSON operators)
@@ -126,30 +124,30 @@ The codebase is organized into focused packages with clear responsibilities and 
   - GROUPING SETS, ROLLUP, CUBE support
   - Max recursion depth protection (100 levels)
 
-- **pkg/sql/ast** (80.3% coverage): Abstract Syntax Tree
+- **pkg/sql/ast**: Abstract Syntax Tree
   - 14 statement types, 20+ expression types
   - Visitor pattern for tree traversal
   - Object pooling for nodes
   - Immutable design for concurrent access
 
-- **pkg/sql/token** (68.8% coverage): Token type definitions
+- **pkg/sql/token**: Token type definitions
   - Internal token representation for parser
   - Token conversion layer (models.Token → token.Token)
 
-- **pkg/sql/keywords** (100% coverage): SQL keyword categorization
+- **pkg/sql/keywords**: SQL keyword categorization
   - 11 SQL dialects (`keywords.AllDialects()`), with aliases resolved by `keywords.ResolveDialect`
   - 120+ keywords organized by category
   - O(1) keyword lookup via maps
   - Reserved/non-reserved classification
 
-- **pkg/sql/security** (90.2% coverage): SQL injection detection
-  - 8 pattern types (tautologies, comment bypasses, UNION-based, stacked queries, time-based, out-of-band, dangerous functions, boolean-based)
+- **pkg/sql/security**: SQL injection detection
+  - Pattern types for tautologies, comment bypasses, UNION injection, stacked queries, time-based, boolean-based and out-of-band attacks, dangerous functions and oversized input
   - 4 severity levels (CRITICAL, HIGH, MEDIUM, LOW)
   - Pre-compiled regex patterns (sync.Once initialization)
   - AST-based analysis
   - Integration with CLI analyze command
 
-- **pkg/sql/monitor** (98.6% coverage): Query monitoring
+- **pkg/sql/monitor**: Query monitoring
   - Query pattern tracking
   - Duration metrics
   - Error rate calculation
@@ -157,12 +155,12 @@ The codebase is organized into focused packages with clear responsibilities and 
 
 ### Tools & Integration (Application Layer)
 
-- **pkg/gosqlx** (65.6% coverage): Main API surface
+- **pkg/gosqlx**: Main API surface
   - High-level API for parsing, validation, formatting
   - Convenience wrappers around core components
   - Error handling and recovery
 
-- **pkg/lsp** (70.2% coverage): Language Server Protocol implementation
+- **pkg/lsp**: Language Server Protocol implementation
   - **Architecture**: Server → Handler → Documents
   - **server.go**: JSON-RPC 2.0 message handling over stdio
   - **handler.go**: Request/notification dispatcher (8 methods: initialize, hover, completion, formatting, documentSymbol, signatureHelp, codeAction, shutdown)
@@ -173,7 +171,7 @@ The codebase is organized into focused packages with clear responsibilities and 
 
 - **pkg/mcp**: MCP server - Config, BearerAuthMiddleware, 7 tool handlers, Server (thin adapter over pkg/gosqlx, pkg/linter, pkg/sql/security)
 
-- **pkg/linter** (96.7% coverage): SQL linting and style checking
+- **pkg/linter**: SQL linting and style checking
   - **Architecture**: Linter → Rules → Context
   - **linter.go**: Linting engine with file/directory support
   - **rule.go**: Rule interface (Check, Fix, CanAutoFix methods)
@@ -210,7 +208,7 @@ ALTER TABLE, ALTER (generic), DROP, REFRESH MATERIALIZED VIEW
 
 ## Token Type System (ARCH-002)
 
-**Design Decision**: GoSQLX uses a comprehensive token type system with 120+ distinct token types for O(1) categorization and 14x performance improvement over string comparisons.
+**Design Decision**: GoSQLX uses a comprehensive token type system with 120+ distinct token types for O(1) categorization, compared as integers instead of strings.
 
 ### Token Type Architecture
 
@@ -268,7 +266,7 @@ const (
 ### Helper Methods (O(1) categorization)
 
 ```go
-// Fast token type classification (14x faster than string comparisons)
+// Fast token type classification (integer range checks, no string comparisons)
 func (t TokenType) IsKeyword() bool {
     return t >= TokenRangeKeywordStart && t < TokenRangeKeywordEnd
 }
@@ -318,7 +316,7 @@ func (t TokenType) IsSetOperation() bool {
 
 ### Performance Benefits
 
-1. **14x Faster Type Checking**: Integer comparisons vs string matching
+1. **Fast Type Checking**: Integer comparisons instead of string matching
 2. **O(1) Categorization**: Range checks for all categories
 3. **Jump Table Optimization**: Compiler optimizes switch statements on integers
 4. **Cache Friendly**: Integer comparisons have better cache locality
@@ -661,8 +659,7 @@ defer ast.ReleaseAST(astObj)        // MANDATORY
 ```
 
 **Performance Benefits:**
-- 60-80% memory reduction vs non-pooled
-- 95%+ pool hit rate in production
+- Fewer allocations and less garbage collection work than creating objects for each query
 - Zero race conditions (validated via race detector)
 
 ### Memory Optimization Strategies
@@ -746,8 +743,6 @@ func ProcessConcurrent(queries []string) []Result {
             defer parser.PutParser(p)
 
             tokens, _ := tkz.Tokenize([]byte(query))
-            p := parser.NewParser()
-            defer p.Release()
             ast, _ := p.ParseFromModelTokens(tokens)
 
             results[idx] = Result{AST: ast}
@@ -762,7 +757,7 @@ func ProcessConcurrent(queries []string) []Result {
 **Key Points:**
 - Lock-free design: Each goroutine uses its own pooled instances
 - Zero race conditions: Validated with 20,000+ concurrent operations
-- High throughput: 1.38M+ ops/sec sustained
+- Throughput: see the [benchmarks page](https://gosqlx.dev/benchmarks/) for measured figures
 
 ## Design Patterns
 
@@ -771,7 +766,7 @@ The codebase employs several design patterns for maintainability:
 ### 1. Object Pool Pattern
 - **Purpose**: Reduce allocation overhead
 - **Implementation**: sync.Pool for Tokenizer, Parser, AST
-- **Benefit**: 60-80% memory reduction
+- **Benefit**: Fewer allocations per query
 
 ### 2. Visitor Pattern
 - **Purpose**: AST traversal and transformation
@@ -915,24 +910,16 @@ GoSQLX includes built-in metrics collection for production observability.
 
 ### Metrics Package (pkg/metrics)
 
-The metrics package provides atomic counters for lock-free performance tracking:
+The metrics package counts tokenizer operations, errors, timings and pool use with atomic counters. Collection is off until you call `metrics.Enable()`:
 
 ```go
-// Available metrics
-type Metrics struct {
-    QueriesParsed     int64  // Total queries processed
-    TokensGenerated   int64  // Total tokens created
-    BytesProcessed    int64  // Total SQL bytes scanned
-    Errors            int64  // Parsing errors encountered
-    PoolHits          int64  // Pool reuse count
-    PoolMisses        int64  // Pool allocations
-}
+metrics.Enable()
 
-// Usage
-snapshot := metrics.GetSnapshot()
-fmt.Printf("Queries: %d, Pool hit rate: %.2f%%\n",
-    snapshot.QueriesParsed,
-    float64(snapshot.PoolHits) / float64(snapshot.PoolHits + snapshot.PoolMisses) * 100)
+// ... process queries ...
+
+stats := metrics.GetStats()
+fmt.Printf("Tokenized %d queries, %d errors, average %v\n",
+    stats.TokenizeOperations, stats.TokenizeErrors, stats.AverageTokenizeDuration)
 ```
 
 ### Security Scanning (pkg/sql/security)
@@ -941,10 +928,10 @@ Built-in SQL injection detection with severity classification:
 
 ```go
 // Scan for security issues
-issues := security.ScanQuery(sqlBytes)
-for _, issue := range issues {
+result := security.NewScanner().ScanSQL(sql)
+for _, finding := range result.Findings {
     fmt.Printf("Security: %s - %s (severity: %s)\n",
-        issue.Type, issue.Description, issue.Severity)
+        finding.Pattern, finding.Description, finding.Severity)
 }
 ```
 
@@ -953,13 +940,15 @@ for _, issue := range issues {
 Track query patterns and performance characteristics:
 
 ```go
-// Monitor query execution
-monitor := monitor.New()
-monitor.RecordQuery(sql, duration, err)
+monitor.Enable()
 
-stats := monitor.GetStats()
+start := time.Now()
+_, err := gosqlx.Parse(sql)
+monitor.RecordParserCall(time.Since(start), err)
+
+summary := monitor.GetSummary()
 fmt.Printf("Avg duration: %v, Error rate: %.2f%%\n",
-    stats.AvgDuration, stats.ErrorRate*100)
+    summary.AvgParserLatency, summary.ErrorRate)
 ```
 
 ## LSP Architecture
@@ -1068,7 +1057,7 @@ type Server struct {
 - **Keywords**: 100+ SQL keywords (SELECT, FROM, WHERE, JOIN, etc.)
 - **Functions**: Aggregate (COUNT, SUM), window (ROW_NUMBER, RANK), string (CONCAT, SUBSTRING)
 - **Snippets**: 23 templates (SELECT statement, JOIN, CTE, window function, etc.)
-- **Caching**: 575x faster with LRU cache (100 entry limit)
+- **Caching**: LRU cache (100 entry limit)
 
 **Hover Documentation:**
 - 70+ SQL keywords with descriptions
@@ -1114,7 +1103,7 @@ type DocumentManager struct {
 
 1. **Rate Limiting**: 100 requests/second (DoS protection)
 2. **Content Limits**: 10MB messages, 5MB documents (memory protection)
-3. **Caching**: 575x faster keyword suggestions with LRU cache
+3. **Caching**: Keyword suggestions come from an LRU cache
 4. **Incremental Sync**: Efficient updates for large SQL files
 5. **UTF-8 Safe**: Rune-based position handling (international support)
 
@@ -1185,16 +1174,16 @@ type Linter struct {
 }
 
 // Create linter with specific rules
-linter := linter.New(
-    whitespace.NewTrailingWhitespace(),
-    keywords.NewKeywordCase(true), // uppercase
-    style.NewCommaPlacement("trailing"),
+l := linter.New(
+    whitespace.NewTrailingWhitespaceRule(),
+    keywords.NewKeywordCaseRule(keywords.CaseUpper),
+    style.NewCommaPlacementRule(style.CommaTrailing),
 )
 
 // Lint operations
-fileResult := linter.LintFile("query.sql")
-dirResult := linter.LintDirectory("./sql", "*.sql")
-stringResult := linter.LintString(sqlContent, "inline.sql")
+fileResult := l.LintFile("query.sql")
+dirResult := l.LintDirectory("./sql", "*.sql")
+stringResult := l.LintString(sqlContent, "inline.sql")
 ```
 
 **Output:**
@@ -1391,11 +1380,11 @@ for _, finding := range results.Findings {
 ```go
 type ScanResult struct {
     Findings        []Finding  // All detected issues
+    TotalCount      int
     CriticalCount   int        // Count by severity
     HighCount       int
     MediumCount     int
     LowCount        int
-    ScannedAt       time.Time  // Scan timestamp
 }
 
 type Finding struct {
@@ -1542,8 +1531,8 @@ The architecture supports high-throughput production workloads:
 1. **Stateless Design**: Enables horizontal scaling across multiple instances
 2. **Lock-Free Operations**: Each goroutine uses its own pooled instances
 3. **Concurrent Safety**: Zero race conditions (validated with race detector)
-4. **Memory Efficiency**: Object pooling reduces GC pressure (60-80% reduction)
-5. **Performance**: 1.38M+ operations/sec sustained, 1.5M peak throughput
+4. **Memory Efficiency**: Object pooling reduces GC pressure
+5. **Performance**: Measured figures with hardware and Go version are on the [benchmarks page](https://gosqlx.dev/benchmarks/)
 6. **LSP Rate Limiting**: 100 req/sec prevents DoS attacks
 7. **Atomic Metrics**: Lock-free counters for production observability
 

@@ -290,7 +290,7 @@ func appendNormal(b []byte, ts []models.TokenWithSpan, sql string, opts Options)
 	var unary bool
 	pendingInto := false
 	pendingAS := 0
-	unaryColon, unaryAtAt := false, false
+	afterSign := false // the last written token follows a unary sign
 	ddl, selected, with, main, statement, pending := false, false, false, false, false, false
 	line, lineStart := 1, 0
 	for i := range ts {
@@ -325,7 +325,7 @@ func appendNormal(b []byte, ts []models.TokenWithSpan, sql string, opts Options)
 			joinSide = false
 			unary = false
 			pendingInto = false
-			unaryColon, unaryAtAt = false, false
+			afterSign = false
 			continue
 		}
 		if !statement {
@@ -473,7 +473,7 @@ func appendNormal(b []byte, ts []models.TokenWithSpan, sql string, opts Options)
 					innerStart = -1
 					joinSide = false
 					unary = false
-					unaryColon, unaryAtAt = false, false
+					afterSign = false
 					pendingInto = false
 				}
 				pendingAS = 0
@@ -508,21 +508,27 @@ func appendNormal(b []byte, ts []models.TokenWithSpan, sql string, opts Options)
 				b = b[:outerStart]
 				written = outerPrevious
 			}
-			// A discarded token can reveal a bare or quoted identifier
-			// after a unary sign and colon. Match unaryTarget's identifier
-			// lookahead even when the identifier retains its quotes.
-			if unaryColon && (bindName || typ == models.TokenTypeIdentifier) && len(b) >= 3 && b[len(b)-2] == ' ' && b[len(b)-1] == ':' {
-				b[len(b)-2] = ':'
-				b = b[:len(b)-1]
+			if afterSign && len(b) >= 3 {
+				switch written.Token.Type {
+				case models.TokenTypeColon:
+					// A discarded token can reveal a bare or quoted identifier
+					// after a unary sign and colon. Match unaryTarget's
+					// identifier lookahead even when the identifier retains
+					// its quotes.
+					if (bindName || typ == models.TokenTypeIdentifier) && b[len(b)-2] == ' ' && b[len(b)-1] == ':' {
+						b[len(b)-2] = ':'
+						b = b[:len(b)-1]
+					}
+				case models.TokenTypeAtAt:
+					// SQL Server reads @@ joined to a word as one name (see
+					// the end of the loop), so a unary sign before it is
+					// joined as it is to any other name.
+					if opts.Dialect == keywords.DialectSQLServer && quote == 0 && nameStart(value) && bytes.HasSuffix(b, []byte(" @@")) {
+						b = append(b[:len(b)-3], "@@"...)
+					}
+				}
 			}
-			unaryColon = unary && typ == models.TokenTypeColon
-			// SQL Server reads @@ joined to a word as one name (see the end
-			// of the loop), so a unary sign before it is joined as it is to
-			// any other name.
-			if unaryAtAt && quote == 0 && nameStart(value) && bytes.HasSuffix(b, []byte(" @@")) {
-				b = append(b[:len(b)-3], "@@"...)
-			}
-			unaryAtAt = unary && typ == models.TokenTypeAtAt && opts.Dialect == keywords.DialectSQLServer
+			afterSign = unary
 			// Delay N12 until the next emitted token. Discarded ASC tokens
 			// cannot hide an INSERT/MERGE target from the canonical form.
 			if pendingInto && nameToken(t) {

@@ -29,13 +29,15 @@ export interface DocHeading {
 const DOCS_DIR = path.join(process.cwd(), '..', 'docs');
 
 /**
- * Git commit date (ISO 8601) of the last change to a file, or undefined when git
- * history does not reach that change. In a shallow clone, the oldest commit has no
- * parents and seems to add every file, so its date is not the date of the change.
- * scripts/fetch-history.sh completes shallow clones before a build. File mtimes are
- * never used: in a fresh clone they are the time of the deploy.
+ * Git commit date (ISO 8601) of the last change to a docs file listed in DOCS_SIDEBAR
+ * (relative to docs/), or undefined for any other file and when git history does not
+ * reach that change. In a shallow clone, the oldest commit has no parents and seems to
+ * add every file, so its date is not the date of the change. scripts/fetch-history.sh
+ * completes shallow clones before a build. File mtimes are never used: in a fresh clone
+ * they are the time of the deploy.
  */
-function getLastUpdated(filePath: string): string | undefined {
+export function getDocLastUpdated(file: string): string | undefined {
+  if (!docsFileMap().has(file)) return undefined;
   try {
     const git = (...args: string[]) =>
       execFileSync('git', args, {
@@ -43,18 +45,13 @@ function getLastUpdated(filePath: string): string | undefined {
         encoding: 'utf-8',
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
-    const [date, parents] = git('log', '-1', '--format=%cI%n%P', '--', filePath).split('\n');
+    const [date, parents] = git('log', '-1', '--format=%cI%n%P', '--', file).split('\n');
     if (!date) return undefined;
     if (!parents && git('rev-parse', '--is-shallow-repository') !== 'false') return undefined;
     return date;
   } catch {
     return undefined;
   }
-}
-
-/** Last content change of a docs file given relative to docs/ (see DOCS_SIDEBAR). */
-export function getDocLastUpdated(file: string): string | undefined {
-  return getLastUpdated(path.join(DOCS_DIR, file));
 }
 
 function extractTitleFromMarkdown(content: string): string {

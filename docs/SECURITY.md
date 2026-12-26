@@ -94,7 +94,7 @@ The `gosqlx` command checks each file before it reads it. It rejects:
 
 ## How the Project Checks Its Code
 
-- **Tests:** the test suite runs with Go's race detector, and fuzz tests cover the tokenizer, the parser and the scanner.
+- **Tests:** the test suite runs with Go's race detector. The tokenizer, the parser and the scanner also have fuzz tests. CI replays their example inputs with the other tests, but it generates new inputs only for the fingerprint code.
 - **Code scanning:** GoSec looks for insecure code, and govulncheck looks for known vulnerabilities in Go dependencies.
 - **Dependencies:** Trivy scans dependencies and configuration files, a review step checks new dependencies in pull requests, and Dependabot proposes updates.
 

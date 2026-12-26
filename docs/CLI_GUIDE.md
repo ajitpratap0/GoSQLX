@@ -886,8 +886,9 @@ registered for that pair. The same engine backs `gosqlx.Transpile` in Go.
 Coverage is best-effort, and the guarantee is limited to what the tool can
 check: `transpile` translates a construct correctly or exits 1 with an error
 that names it for every construct in its tables (listed below), and for any
-output that the target dialect's parser rejects. It cannot know what a
-function name means, so a function that is not in the tables passes through
+output that a named database target's parser rejects, including BigQuery and
+Redshift. Generic/default targets keep their permissive output. It cannot know
+what a function name means, so a function that is not in the tables passes through
 unchanged if the target parser accepts a call with that name. For example,
 `DATE_FORMAT` is checked and refused for most targets, but a vendor function
 that the tables do not list is not. Constructs that are valid in both dialects

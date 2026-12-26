@@ -262,11 +262,14 @@ jobs:
         check-latest: true
         cache: true
 
+    # Each pattern must select exactly one fuzz target. Let any failure
+    # propagate so a broken selector cannot silently disable a smoke test.
     - name: Run fuzz regression
+      shell: bash
       run: |
-        go test -fuzz=FuzzTokenizer -fuzztime=10s -timeout=2m ./pkg/sql/tokenizer/ || true
-        go test -fuzz=FuzzScanSQL -fuzztime=10s -timeout=2m ./pkg/sql/security/ || true
-        go test -run ^$ -fuzz=FuzzNormalizeV2 -fuzztime=10s -timeout=2m ./pkg/fingerprint/
+        go test -run '^$' -fuzz '^FuzzTokenizer$' -fuzztime=10s -timeout=2m ./pkg/sql/tokenizer/
+        go test -run '^$' -fuzz '^FuzzScanSQL$' -fuzztime=10s -timeout=2m ./pkg/sql/security/
+        go test -run '^$' -fuzz '^FuzzNormalizeV2$' -fuzztime=10s -timeout=2m ./pkg/fingerprint/
 
   tutorials:
     name: Tutorial examples

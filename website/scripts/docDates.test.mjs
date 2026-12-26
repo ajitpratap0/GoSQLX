@@ -32,18 +32,21 @@ after(() => {
 process.chdir(repo);
 mkdirSync('docs');
 mkdirSync('website');
-// One commit with every file, made without a work tree (see git-fast-import).
+// One commit that lists every file as empty, straight from the index.
 const files = ['README.md', 'docs/NOT_LISTED.md', ...sidebarFiles.map((file) => `docs/${file}`)];
-execFileSync('git', ['init', '--quiet', '--initial-branch=main']);
-execFileSync('git', ['fast-import', '--quiet'], {
-  input: [
-    'commit refs/heads/main',
-    'committer Test <test@example.com> 1767323045 +0000', // 2026-01-02T03:04:05Z
-    'data 0',
-    ...files.map((file) => `M 100644 inline ${file}\ndata 0`),
-    '',
-  ].join('\n'),
-});
+const git = (...args) =>
+  execFileSync('git', args, {
+    encoding: 'utf-8',
+    input: '',
+    env: { ...process.env, GIT_COMMITTER_DATE: '2026-01-02T03:04:05Z' },
+  }).trim();
+git('init', '--quiet', '--initial-branch=main');
+git('config', 'user.name', 'Test');
+git('config', 'user.email', 'test@example.com');
+git('config', 'commit.gpgsign', 'false');
+const emptyBlob = git('hash-object', '-w', '--stdin');
+git('update-index', '--add', ...files.flatMap((file) => ['--cacheinfo', `100644,${emptyBlob},${file}`]));
+git('commit', '--quiet', '--message=Add docs');
 process.chdir('website');
 const { getDocLastUpdated } = await import('../src/lib/docs.ts');
 

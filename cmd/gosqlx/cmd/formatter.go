@@ -24,6 +24,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 	"github.com/ajitpratap0/GoSQLX/internal/batch"
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	pkgformatter "github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -46,6 +47,8 @@ type CLIFormatterOptions struct {
 	Verbose    bool
 	Output     string // Output file path
 	Dialect    string
+	// MaxFileSize is the largest file to read, in bytes; 0 means 10MB.
+	MaxFileSize int64
 }
 
 // Formatter provides SQL formatting functionality with injectable output
@@ -189,16 +192,9 @@ func (f *Formatter) formatFile(filename string) FileFormatterResult {
 		Path: filename,
 	}
 
-	// Use security validation first
-	if err := ValidateFileAccess(filename); err != nil {
-		result.Error = fmt.Errorf("file access validation failed: %w", err)
-		return result
-	}
-
-	// G304: Path is validated by ValidateFileAccess above
-	data, err := os.ReadFile(filename) // #nosec G304
+	data, err := validate.ReadInputFile(filename, f.Opts.MaxFileSize)
 	if err != nil {
-		result.Error = fmt.Errorf("failed to read file: %w", err)
+		result.Error = err
 		return result
 	}
 
@@ -947,11 +943,12 @@ type FormatterFlags struct {
 // FormatterOptionsFromConfig creates CLIFormatterOptions from config and CLI flags
 func FormatterOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags FormatterFlags) CLIFormatterOptions {
 	opts := CLIFormatterOptions{
-		IndentSize: cfg.Format.Indent,
-		Uppercase:  cfg.Format.UppercaseKeywords,
-		Compact:    cfg.Format.Compact,
-		MaxLine:    cfg.Format.MaxLineLength,
-		Verbose:    cfg.Output.Verbose,
+		IndentSize:  cfg.Format.Indent,
+		Uppercase:   cfg.Format.UppercaseKeywords,
+		Compact:     cfg.Format.Compact,
+		MaxLine:     cfg.Format.MaxLineLength,
+		MaxFileSize: cfg.Validation.Security.MaxFileSize,
+		Verbose:     cfg.Output.Verbose,
 	}
 
 	// Override with CLI flags if explicitly set

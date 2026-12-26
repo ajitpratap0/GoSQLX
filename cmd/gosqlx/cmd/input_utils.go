@@ -119,6 +119,13 @@ type InputResult struct {
 // DetectAndReadInput robustly detects whether input is a file path or direct SQL
 // and returns the SQL content with proper validation and security limits
 func DetectAndReadInput(input string) (*InputResult, error) {
+	return DetectAndReadInputLimit(input, 0)
+}
+
+// DetectAndReadInputLimit is DetectAndReadInput with the configured maximum
+// file size (validate.security.max_file_size; 0 means the 10MB default, and
+// a larger value does not raise it). It applies to files only: inline SQL keeps the MaxFileSize limit.
+func DetectAndReadInputLimit(input string, maxFileSize int64) (*InputResult, error) {
 	// Blank input is inline SQL with no statements, like an empty file or
 	// stdin; os.Stat("") fails, so it is never read as a path.
 	// Detect paths on the trimmed text, but keep SQL as written so error
@@ -130,13 +137,12 @@ func DetectAndReadInput(input string) (*InputResult, error) {
 	_, statErr := os.Stat(input)
 	if statErr == nil {
 		// Input is a valid file path - perform comprehensive security validation
-		if err := validate.ValidateInputFile(input); err != nil {
+		if err := validate.ValidateInputFileLimit(input, maxFileSize); err != nil {
 			return nil, fmt.Errorf("security validation failed: %w", err)
 		}
 
 		// Read the file
-		// G304: Path is validated by ValidateInputFile above
-		content, err := os.ReadFile(input) // #nosec G304
+		content, err := validate.ReadFileLimit(input, maxFileSize)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read file %s: %w", input, err)
 		}

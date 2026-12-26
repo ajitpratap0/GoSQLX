@@ -472,6 +472,42 @@ func TestNormalizeV2SQLServerAtAtWord(t *testing.T) {
 	}
 }
 
+// TestNormalizeV2SQLServerAtAtSpacing checks that whitespace and comments
+// around @@ do not reach the fingerprint: - @@ name has one normal form
+// however it is laid out, and the binary minus keeps its own.
+func TestNormalizeV2SQLServerAtAtSpacing(t *testing.T) {
+	for _, group := range []struct {
+		want string
+		sqls []string
+	}{
+		{"SELECT -@@a", []string{
+			"SELECT -@@a", "SELECT - @@ a", "SELECT -\t@@\ta", "SELECT -\r\n@@\r\na",
+			"SELECT -/*c*/@@/*c*/a", "SELECT - @@ /* c */ a", "SELECT -@@/**/a", "SELECT - --c\n @@ --c\n a",
+			"SELECT - @@ /*c*/ [a]", "SELECT - @@ /*c*/ ASC a",
+		}},
+		{"SELECT b - @@a", []string{"SELECT b - @@a", "SELECT b-/*c*/@@/*c*/a", "SELECT b - --c\n @@ --c\n a"}},
+		// Not a name: @@ stays an operator, and so does its space.
+		{"SELECT - @@?", []string{"SELECT - @@ 1", "SELECT -/*c*/@@/*c*/1", "SELECT - @@ --c\n N'x'"}},
+		{"SELECT - @@[a b]", []string{"SELECT - @@ [a b]", "SELECT -/*c*/@@/*c*/[a b]"}},
+		// The sign of one statement does not reach the next.
+		{"SELECT - @@; a", []string{"SELECT - @@; a", "SELECT - @@ /*c*/; /*c*/ a"}},
+	} {
+		for _, sql := range group.sqls {
+			for _, mode := range []fingerprint.Mode{fingerprint.ModeTokens, fingerprint.ModeFolded} {
+				o := fingerprint.Options{Mode: mode, Dialect: keywords.DialectSQLServer}
+				got, err := fingerprint.NormalizeWithOptions(sql, o)
+				if err != nil || got != group.want {
+					t.Errorf("mode %v Normalize(%q) = %q, %v, want %q", mode, sql, got, err, group.want)
+					continue
+				}
+				if again, err := fingerprint.NormalizeWithOptions(got, o); err != nil || again != got {
+					t.Errorf("mode %v: normal form %q of %q is not a fixed point: %q, %v", mode, got, sql, again, err)
+				}
+			}
+		}
+	}
+}
+
 // TestNormalizeV2QuotedCastNames covers a delimited name that spells a
 // function whose AS operand is a type or a name (CAST, XMLATTRIBUTES, ...).
 // Where the normal form drops its quotes, it is read back as that function,

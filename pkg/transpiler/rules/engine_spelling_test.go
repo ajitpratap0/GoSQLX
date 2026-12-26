@@ -1,0 +1,95 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package rules_test
+
+import "testing"
+
+const (
+	refusedInterval  = "INTERVAL with an unquoted value"
+	refusedDateText  = "reads the string as a date, PostgreSQL as an interval"
+	refusedSubstring = "SUBSTRING(... FROM ...)"
+)
+
+// TestTranspileIntervalSpellingLimits covers the intervals parseInterval
+// cannot read as one whole number and one unit (#1149). They have to be
+// refused: copied, PostgreSQL and MySQL reject them or read another length.
+func TestTranspileIntervalSpellingLimits(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "unit without a shared name", from: dMySQL, to: dPostgres,
+			sql: "SELECT a + INTERVAL 5 MICROSECOND FROM t", refusal: refusedInterval},
+		{name: "fraction", from: dMySQL, to: dPostgres,
+			sql: "SELECT a + INTERVAL 1.5 DAY FROM t", refusal: refusedInterval},
+		{name: "plus sign", from: dMySQL, to: dPostgres,
+			sql: "SELECT a + INTERVAL +5 DAY FROM t", refusal: refusedInterval},
+		{name: "negated column", from: dMySQL, to: dPostgres,
+			sql: "SELECT a + INTERVAL -b DAY FROM t", refusal: refusedInterval},
+		{name: "unknown unit in the string", from: dPostgres, to: dMySQL,
+			sql: "SELECT a + INTERVAL '5 fortnights' FROM t", refusal: "INTERVAL string without a separate unit"},
+		// A quarter is written as three months: the last value that fits, and
+		// the first ones on both sides that do not.
+		{name: "largest quarter", from: dMySQL, to: dPostgres,
+			sql: "SELECT a + INTERVAL 3074457345618258602 QUARTER FROM t", want: "SELECT a + INTERVAL '9223372036854775806 MONTH' FROM t"},
+		{name: "quarter overflow", from: dMySQL, to: dPostgres,
+			sql: "SELECT a + INTERVAL 3074457345618258603 QUARTER FROM t", refusal: refusedInterval},
+		{name: "negative quarter overflow", from: dMySQL, to: dPostgres,
+			sql: "SELECT a + INTERVAL -3074457345618258603 QUARTER FROM t", refusal: refusedInterval},
+	})
+}
+
+// TestTranspileIntervalUnitNames covers the unit names PostgreSQL reads and
+// MySQL does not (#1149): each becomes MySQL's own unit.
+func TestTranspileIntervalUnitNames(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "short names", from: dPostgres, to: dMySQL,
+			sql:  "SELECT a + INTERVAL '2 mons' + INTERVAL '3 mins' + INTERVAL '4 secs' + INTERVAL '-5 hours' FROM t",
+			want: "SELECT a + INTERVAL 2 MONTH + INTERVAL 3 MINUTE + INTERVAL 4 SECOND + INTERVAL -5 HOUR FROM t"},
+	})
+}
+
+// TestTranspileBareDateTimeNames covers which calls lose their empty
+// parentheses (#1149). A quoted name is a user's function, not the keyword.
+func TestTranspileBareDateTimeNames(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "LOCALTIMESTAMP call", from: dMySQL, to: dPostgres,
+			sql: "SELECT LOCALTIMESTAMP(), CURRENT_DATE() FROM t", want: "SELECT LOCALTIMESTAMP, CURRENT_DATE FROM t"},
+		{name: "precision kept", from: dMySQL, to: dPostgres,
+			sql: "SELECT CURRENT_TIMESTAMP(3) FROM t", want: "SELECT CURRENT_TIMESTAMP(3) FROM t"},
+		{name: "quoted name is not the keyword", from: dMySQL, to: dPostgres,
+			sql: "SELECT `CURRENT_DATE`() FROM t", want: `SELECT "CURRENT_DATE"() FROM t`},
+	})
+}
+
+// TestTranspileStringDateLimits covers the strings and intervals beside which
+// the date cast for PostgreSQL is not written (#1149).
+func TestTranspileStringDateLimits(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "interval of a column", from: dMySQL, to: dPostgres,
+			sql: "SELECT '2024-01-01' + INTERVAL b DAY FROM t", refusal: refusedInterval},
+		{name: "no such day", from: dMySQL, to: dPostgres,
+			sql: "SELECT '2023-02-29' + INTERVAL 1 DAY", refusal: refusedDateText},
+		{name: "T between date and time", from: dMySQL, to: dPostgres,
+			sql: "SELECT '2024-01-01T10:00:00' - INTERVAL 1 DAY", want: "SELECT CAST('2024-01-01T10:00:00' AS TIMESTAMP) - INTERVAL '1 DAY'"},
+	})
+}
+
+// TestTranspileSubstringLimits covers the SUBSTRING ... FROM forms SQLite's
+// SUBSTR does not read the same way (#1149): it counts a start below 1 from
+// the end of the string, so a start or length that is not a literal is not
+// known to be safe.
+func TestTranspileSubstringLimits(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "start only", from: dPostgres, to: dSQLite,
+			sql: "SELECT SUBSTRING(s FROM 1) FROM t", want: "SELECT SUBSTR(s, 1) FROM t"},
+		{name: "zero length", from: dPostgres, to: dSQLite,
+			sql: "SELECT SUBSTRING(s FROM 2 FOR 0) FROM t", want: "SELECT SUBSTR(s, 2, 0) FROM t"},
+		{name: "zero start", from: dPostgres, to: dSQLite,
+			sql: "SELECT SUBSTRING(s FROM 0) FROM t", refusal: refusedSubstring},
+		{name: "column start", from: dPostgres, to: dSQLite,
+			sql: "SELECT SUBSTRING(s FROM n) FROM t", refusal: refusedSubstring},
+		{name: "column length", from: dPostgres, to: dSQLite,
+			sql: "SELECT SUBSTRING(s FROM 2 FOR n) FROM t", refusal: refusedSubstring},
+		{name: "length only", from: dPostgres, to: dSQLite,
+			sql: "SELECT SUBSTRING(s FOR 3) FROM t", refusal: "SUBSTRING(... FOR ...)"},
+	})
+}

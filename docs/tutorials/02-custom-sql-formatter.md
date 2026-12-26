@@ -577,7 +577,7 @@ order by created_at desc;
 
 ## Step 8: Pre-commit Hook Integration
 
-Create `.pre-commit-config.yaml`:
+Put `sql-formatter` on your `PATH`. It takes one file at a time, so the hook loops over the filenames that pre-commit supplies. Create `.pre-commit-config.yaml` with the following contents.
 
 ```yaml
 repos:
@@ -585,32 +585,30 @@ repos:
     hooks:
       - id: format-sql
         name: Format SQL Files
-        entry: sql-formatter format -i
+        entry: >-
+          sh -c 'for file in "$@"; do
+            sql-formatter format -i "./$file" || exit 1;
+          done' --
         language: system
         files: \.sql$
         pass_filenames: true
 ```
 
-Or create a git hook at `.git/hooks/pre-commit`:
+Alternatively, save this Bash script as `.git/hooks/pre-commit`. It stages each formatted file and stops if a file has unstaged edits to avoid including them in the commit.
 
 ```bash
 #!/bin/bash
+set -eo pipefail
 
-# Find all staged .sql files
-SQL_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep '\.sql$')
-
-if [ -n "$SQL_FILES" ]; then
-    echo "Formatting SQL files..."
-
-    for file in $SQL_FILES; do
-        sql-formatter format -i "$file"
-        git add "$file"
-    done
-
-    echo "SQL files formatted!"
-fi
-
-exit 0
+git diff --cached --name-only --diff-filter=ACMR -z -- '*.sql' |
+while IFS= read -r -d '' file; do
+    if ! git --literal-pathspecs diff --quiet -- "./$file"; then
+        echo "Stage or stash unstaged changes in $file first." >&2
+        exit 1
+    fi
+    sql-formatter format -i "./$file"
+    git --literal-pathspecs add -- "./$file"
+done
 ```
 
 Make it executable:
@@ -620,6 +618,8 @@ chmod +x .git/hooks/pre-commit
 ```
 
 ## Step 9: CI Integration
+
+Run the check from the project root so the formatter reads your `.sqlformat.json`. Both examples use Bash and check only tracked SQL files, which excludes the separate GoSQLX checkout. A formatter error or a difference in the output fails the job.
 
 ### GitHub Actions
 
@@ -653,27 +653,11 @@ jobs:
 
     - name: Check SQL Formatting
       run: |
-        FILES=$(find . -name "*.sql")
-        UNFORMATTED=""
-
-        for file in $FILES; do
-          ORIGINAL=$(cat "$file")
-          FORMATTED=$(sql-formatter format "$file")
-
-          if [ "$ORIGINAL" != "$FORMATTED" ]; then
-            echo "Unformatted: $file"
-            UNFORMATTED="$UNFORMATTED $file"
-          fi
+        set -eo pipefail
+        git ls-files -z -- '*.sql' |
+        while IFS= read -r -d '' file; do
+          sql-formatter format "./$file" | diff -u "./$file" -
         done
-
-        if [ -n "$UNFORMATTED" ]; then
-          echo "The following files are not formatted:"
-          echo "$UNFORMATTED"
-          echo "Run: sql-formatter format -i <file>"
-          exit 1
-        fi
-
-        echo "All SQL files are properly formatted!"
 ```
 
 ### GitLab CI
@@ -691,15 +675,12 @@ check-sql-format:
     - git clone https://github.com/ajitpratap0/GoSQLX.git
     - cd GoSQLX/examples/tutorials/02-sql-formatter
     - go build -o sql-formatter
-    - cd ../../../
+    - cd "$CI_PROJECT_DIR"
     - |
-      for file in $(find . -name "*.sql"); do
-        ORIGINAL=$(cat "$file")
-        FORMATTED=$(./GoSQLX/examples/tutorials/02-sql-formatter/sql-formatter format "$file")
-        if [ "$ORIGINAL" != "$FORMATTED" ]; then
-          echo "Unformatted: $file"
-          exit 1
-        fi
+      set -eo pipefail
+      git ls-files -z -- '*.sql' |
+      while IFS= read -r -d '' file; do
+        ./GoSQLX/examples/tutorials/02-sql-formatter/sql-formatter format "./$file" | diff -u "./$file" -
       done
   only:
     - merge_requests
@@ -780,7 +761,7 @@ To run it:
 
 ```bash
 cd examples/tutorials/02-sql-formatter
-go build
+go build -o sql-formatter
 ./sql-formatter init
 ./sql-formatter format testdata/input.sql
 ```

@@ -372,7 +372,7 @@ validate-sql:
 
 ## Step 8: Pre-commit Hook Integration
 
-Create `.pre-commit-config.yaml`:
+Put `sql-validator` on your `PATH`. It takes one file at a time, so the hook loops over the filenames that pre-commit supplies. Create `.pre-commit-config.yaml` with the following contents.
 
 ```yaml
 repos:
@@ -380,7 +380,10 @@ repos:
     hooks:
       - id: validate-sql
         name: Validate SQL Files
-        entry: sql-validator
+        entry: >-
+          sh -c 'for file in "$@"; do
+            sql-validator "./$file" || exit 1;
+          done' --
         language: system
         files: \.sql$
         pass_filenames: true
@@ -393,29 +396,20 @@ pip install pre-commit
 pre-commit install
 ```
 
-Alternatively, create a simple git hook at `.git/hooks/pre-commit`:
+Alternatively, save this Bash script as `.git/hooks/pre-commit`. It stops if a staged SQL file has unstaged edits so it only validates the content you intend to commit.
 
 ```bash
 #!/bin/bash
+set -eo pipefail
 
-# Find all staged .sql files
-SQL_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep '\.sql$')
-
-if [ -n "$SQL_FILES" ]; then
-    echo "Validating SQL files..."
-
-    for file in $SQL_FILES; do
-        sql-validator "$file"
-        if [ $? -ne 0 ]; then
-            echo "SQL validation failed for $file"
-            exit 1
-        fi
-    done
-
-    echo "All SQL files validated successfully!"
-fi
-
-exit 0
+git diff --cached --name-only --diff-filter=ACMR -z -- '*.sql' |
+while IFS= read -r -d '' file; do
+    if ! git --literal-pathspecs diff --quiet -- "./$file"; then
+        echo "Stage or stash unstaged changes in $file first." >&2
+        exit 1
+    fi
+    sql-validator "./$file"
+done
 ```
 
 Make it executable:
@@ -559,9 +553,11 @@ To run it:
 
 ```bash
 cd examples/tutorials/01-sql-validator
-go build
-./sql-validator testdata/
+go build -o sql-validator
+./sql-validator testdata/valid.sql
 ```
+
+To check the failure path, run `./sql-validator testdata/invalid.sql`. It reports a parse error and exits with status 1. The same happens when you validate the whole `testdata/` directory because it contains both files.
 
 ## Summary
 

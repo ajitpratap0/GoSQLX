@@ -412,6 +412,35 @@ sql := `SELECT * FROM employees e
         WHERE salary > (SELECT AVG(salary) FROM employees WHERE dept = e.dept)`
 ```
 
+### Checking SELECT references against a catalog
+
+With a populated `*schema.Catalog` from `pkg/schema`, opt in to checking
+schema-qualified tables and correlated references in scalar, IN and EXISTS
+subqueries. For example, given `public.users(id)` and `sales.orders(id)`:
+
+```go
+v := schema.NewScopedCatalogValidator(cat)
+issues, err := v.Validate(`SELECT u.id FROM public.users u
+    WHERE EXISTS (SELECT 1 FROM sales.orders o WHERE o.id = u.id)`)
+if err != nil {
+    return err // parse failure
+}
+for _, issue := range issues {
+    fmt.Println(issue.Severity, issue.Message)
+}
+```
+
+For a caller-owned AST, use `v.ValidateAST(tree)` or
+`schema.ValidateQueryScoped(tree, cat)`. Keep the catalog and tree read-only
+during validation. Bare tables use `Catalog.ResolveTable`. An alias hides the
+original table name, and the nearest matching alias wins.
+
+Checks cover SELECT expressions, JOIN ON, WHERE, GROUP BY, HAVING and ORDER BY.
+WITH queries, set operations, derived outputs and merged join columns produce
+incomplete-validation warnings. Dialect-specific clauses and complex ambiguity
+rules are outside these checks. INSERT, UPDATE and DELETE use the existing
+catalog validator. An empty diagnostic list does not guarantee database acceptance.
+
 ### Window Functions (SQL-99)
 
 GoSQLX fully supports SQL-99 window functions with PARTITION BY, ORDER BY, and frame specifications:

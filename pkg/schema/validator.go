@@ -237,7 +237,7 @@ func (v *Validator) validateInsert(s *ast.InsertStatement) []ValidationError {
 			errors = append(errors, ValidationError{
 				Message:    fmt.Sprintf("column %q does not exist in table %q", colName, tableName),
 				Severity:   "error",
-				Suggestion: v.suggestColumn(table, colName),
+				Suggestion: suggestColumn(table, colName),
 				Line:       line,
 				Column:     col,
 			})
@@ -319,7 +319,7 @@ func (v *Validator) validateUpdate(s *ast.UpdateStatement) []ValidationError {
 			errors = append(errors, ValidationError{
 				Message:    fmt.Sprintf("column %q does not exist in table %q", colName, tableName),
 				Severity:   "error",
-				Suggestion: v.suggestColumn(table, colName),
+				Suggestion: suggestColumn(table, colName),
 				Line:       line,
 				Column:     col,
 			})
@@ -500,7 +500,7 @@ func (v *Validator) validateQualifiedColumn(tableRef, colName string, tableMap m
 			errors = append(errors, ValidationError{
 				Message:    fmt.Sprintf("column %q does not exist in table %q", colName, actualTableName),
 				Severity:   "error",
-				Suggestion: v.suggestColumn(table, colName),
+				Suggestion: suggestColumn(table, colName),
 			})
 		}
 	}
@@ -569,7 +569,7 @@ func (v *Validator) suggestTable(name string) string {
 }
 
 // suggestColumn suggests a similar column name within a table.
-func (v *Validator) suggestColumn(table *Table, name string) string {
+func suggestColumn(table *Table, name string) string {
 	cols := table.ColumnNames()
 	if suggestion := findClosest(name, cols); suggestion != "" {
 		return fmt.Sprintf("did you mean %q?", suggestion)

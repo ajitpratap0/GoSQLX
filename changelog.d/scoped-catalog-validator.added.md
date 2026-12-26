@@ -1,0 +1,1 @@
+- Add `schema.NewScopedCatalogValidator` and `schema.ValidateQueryScoped` for opt-in checks of schema-qualified tables and correlated SELECT subqueries.

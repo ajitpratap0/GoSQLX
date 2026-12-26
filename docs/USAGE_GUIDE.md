@@ -436,8 +436,15 @@ during validation. Bare tables use `Catalog.ResolveTable`. An alias hides the
 original table name, and the nearest matching alias wins.
 
 Checks cover SELECT expressions, JOIN ON, WHERE, GROUP BY, HAVING and ORDER BY.
-WITH queries, set operations, derived outputs and merged join columns produce
-incomplete-validation warnings. Dialect-specific clauses and complex ambiguity
+Grouping checks compare direct column references in the current query. Outer
+references are constant within a correlated subquery. The validator does not
+prove that grouping expressions are equivalent or infer functional dependencies.
+
+An incomplete-validation warning means some references could not be checked.
+This applies to WITH queries, set operations, derived outputs, merged join
+columns, unsupported sources and explicit column alias lists such as
+`users AS u(uid)`. In that example the validator reserves `u` but cannot
+verify which columns it exposes. Dialect-specific clauses and complex ambiguity
 rules are outside these checks. INSERT, UPDATE and DELETE use the existing
 catalog validator. An empty diagnostic list does not guarantee database acceptance.
 

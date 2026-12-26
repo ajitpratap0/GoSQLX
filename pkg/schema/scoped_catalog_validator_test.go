@@ -57,6 +57,28 @@ func TestScopedCatalog(t *testing.T) {
 		{"O2", `SELECT o.id FROM sales.orders o ORDER BY o.missing`, `E column "missing" does not exist in table "sales.orders"`},
 		{"G1", `SELECT id, COUNT(*) FROM users`, `E non-aggregated column(s) (id) mixed with aggregate functions in SELECT without GROUP BY`},
 		{"G2", `SELECT o.id, COUNT(*) FROM sales.orders o GROUP BY o.id`, ``},
+		{"group by alias", "SELECT id, COUNT(*) FROM public.users u GROUP BY u.id", ""},
+		{"group by bare", "SELECT public.users.id, COUNT(*) FROM public.users GROUP BY id", ""},
+		{"outer constant", "SELECT u.id FROM users u WHERE EXISTS (SELECT u.id, COUNT(*) FROM orders o)", ""},
+		{"inner ungrouped", "SELECT u.id FROM users u WHERE EXISTS (SELECT o.id, COUNT(*) FROM orders o)", "E non-aggregated column(s) (o.id) mixed with aggregate functions in SELECT without GROUP BY"},
+		{"group by short", "SELECT users.id, COUNT(*) FROM public.users GROUP BY public.users.id", ""},
+		{"different bindings", "SELECT a.id, COUNT(*) FROM users a JOIN users b ON a.id=b.id GROUP BY b.id", `E column "a.id" must appear in GROUP BY or be used in an aggregate function`},
+		{"window count", "SELECT id, COUNT(*) OVER () FROM public.users", ""},
+		{"window expression", "SELECT id, 1 + SUM(id) OVER (PARTITION BY id ORDER BY id) FROM users", ""},
+		{"window argument", "SELECT id, SUM(bad) OVER () FROM users", `E column "bad" does not exist in any referenced table`},
+		{"window partition", "SELECT id, COUNT(*) OVER (PARTITION BY bad) FROM users", `E column "bad" does not exist in any referenced table`},
+		{"window order", "SELECT id, COUNT(*) OVER (ORDER BY bad) FROM users", `E column "bad" does not exist in any referenced table`},
+		{"named window", "SELECT COUNT(*) OVER w FROM users WINDOW w AS (ORDER BY bad)", `E column "bad" does not exist in any referenced table`},
+		{"bare date and time", "SELECT CURRENT_DATE, current_timestamp, COUNT(*) FROM users", ""},
+		{"quoted date", `SELECT "CURRENT_DATE" FROM users`, `E column "CURRENT_DATE" does not exist in any referenced table`},
+		{"qualified timestamp", "SELECT u.CURRENT_TIMESTAMP FROM users u", `E column "CURRENT_TIMESTAMP" does not exist in table "users"`},
+		{"renamed column", "SELECT u.uid FROM public.users AS u(uid)", "W catalog validation incomplete: column alias list"},
+		{"hidden column", "SELECT u.id FROM public.users AS u(uid)", "W catalog validation incomplete: column alias list"},
+		{"shadowed source", "SELECT u.id FROM users u WHERE EXISTS (SELECT u.uid FROM users AS u(uid))", "W catalog validation incomplete: column alias list"},
+		{"unsupported short", "SELECT orders.id FROM db.sales.orders", "W catalog validation incomplete: unsupported FROM source"},
+		{"unsupported full", "SELECT db.sales.orders.id FROM db.sales.orders", "W catalog validation incomplete: unsupported FROM source"},
+		{"unsupported aliased", "SELECT o.id FROM db.sales.orders o", "W catalog validation incomplete: unsupported FROM source"},
+		{"unsupported dotted", `SELECT "my.orders".id FROM db.sales."my.orders"`, "W catalog validation incomplete: unsupported FROM source"},
 		{"Q9", `SELECT id FROM sales.orders`, ``},
 		{"Q10", `SELECT u.id FROM public.users u`, ``},
 		{"E4", `SELECT u.id FROM public.users u WHERE EXISTS (SELECT 1 FROM sales.orders o WHERE o.missing = u.id)`, `E column "missing" does not exist in table "sales.orders"`},
@@ -113,6 +135,21 @@ func TestScopedCatalog(t *testing.T) {
 				t.Fatalf("want %s, got %v", tc.want, got)
 			}
 		})
+	}
+}
+
+func TestScopedCatalogIncompleteSourceIsolation(t *testing.T) {
+	v := schema.NewScopedCatalogValidator(scopeCatalog())
+	for _, sql := range []string{
+		"SELECT x.id FROM public.users AS u(uid)",
+		"SELECT x.id FROM db.sales.orders",
+		"SELECT x.id FROM db.sales.x AS o",
+	} {
+		ds, err := v.Validate(sql)
+		if err != nil || len(ds) != 2 || ds[0].Severity != "warning" || ds[1].Severity != "error" ||
+			ds[1].Message != `table or alias "x" is not referenced in FROM clause` {
+			t.Errorf("%s: %v %v", sql, ds, err)
+		}
 	}
 }
 

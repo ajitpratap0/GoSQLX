@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/scaletest"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
 // inlineReference is the straightforward definition of Comment.Inline: some
@@ -79,9 +80,7 @@ func TestTokenizer_CommentInlineMatchesReference(t *testing.T) {
 // the inline check must not rescan the line prefix for every comment. The
 // work of a rescan is comments x prefix length, so the test grows both by 4x
 // (1/64 vs 1/16 of the input, so a regressed run fails fast):
-// a linear tokenizer takes about 4x as long, a rescanning one about 16x. The
-// comparison is between two sizes of the same input, so race and coverage
-// instrumentation slow both alike (see scaletest).
+// a linear scan takes about 4x as long, a rescanning one about 16x.
 func TestTokenizer_CommentRunLinearTime(t *testing.T) {
 	const (
 		spaces   = 1 << 20
@@ -119,11 +118,27 @@ func TestTokenizer_CommentRunLinearTime(t *testing.T) {
 	if testing.Short() {
 		t.Skip("scaling check skipped in short mode")
 	}
-	// Compare 1/64 with 1/16 of the input (prefix and comments both grow 4x)
-	// so a rescanning tokenizer costs a fraction of a second per run (2s race), not the 13s
-	// of the full input.
-	small, large := build(4*div), input
+
+	// The first nextToken scans the entire comment run before SELECT.
+	// Time that path without allocating the estimated token slice. Reset
+	// retains only the smaller comment buffer, so reuse the storage from
+	// the correctness check after load resets the scanner for each size.
+	buf := tkz.Comments[:0]
+	run := func(src string, want int) {
+		tkz.load(stringBytes(src), src)
+		tkz.Comments = buf
+		tkz.prescan()
+		tkz.skipWhitespace()
+		var tok models.Token
+		if err := tkz.nextToken(&tok); err != nil {
+			t.Fatalf("nextToken: %v", err)
+		}
+		if got := len(tkz.Comments); got != want {
+			t.Fatalf("scanned %d comments, want %d", got, want)
+		}
+	}
+	small := build(4 * div)
 	scaletest.AssertLinearGrowth(t, "comments after whitespace", 10,
-		func() { _, _ = tkz.TokenizeString(small) },
-		func() { _, _ = tkz.TokenizeString(large) })
+		func() { run(small, comments/(4*div)) },
+		func() { run(input, n) })
 }

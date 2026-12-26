@@ -330,6 +330,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			return "", fmt.Errorf("rewrite: %w", err)
 		}
 	}
+	if from != to && to == keywords.DialectBigQuery {
+		if err := checkBigQueryNames(out); err != nil {
+			return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+		}
+	}
 	// Catch-all: whatever no table knows about, the target's own parser must
 	// accept the output. Same-dialect runs are plain reformatting.
 	if from != to && hazardKnown(to) {

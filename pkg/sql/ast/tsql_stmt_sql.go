@@ -562,7 +562,7 @@ func (s *DeclareStatement) SQL() string {
 			buf.WriteString(", ")
 		}
 		first = false
-		buf.WriteString(v.SQL())
+		writeTSQLVariable(buf, v)
 	}
 	return buf.String()
 }
@@ -574,6 +574,11 @@ func (s *VariableDecl) SQL() string {
 	}
 	buf := getBuf()
 	defer putBuf(buf)
+	writeTSQLVariable(buf, s)
+	return buf.String()
+}
+
+func writeTSQLVariable(buf *bytes.Buffer, s *VariableDecl) {
 	buf.WriteString(s.Name)
 	switch {
 	case s.IsCursor:
@@ -596,7 +601,6 @@ func (s *VariableDecl) SQL() string {
 		buf.WriteString(" = ")
 		writeExpr(buf, s.Default)
 	}
-	return buf.String()
 }
 
 func writeTSQLCursor(buf *bytes.Buffer, s *CursorDecl, named bool) {
@@ -737,6 +741,13 @@ func (s *SetVariableStatement) SQL() string {
 func (s *PrintStatement) SQL() string {
 	if s == nil {
 		return ""
+	}
+	if lit, ok := s.Message.(*LiteralValue); ok && lit != nil && strings.EqualFold(lit.Type, "STRING") {
+		buf := getBuf()
+		defer putBuf(buf)
+		buf.WriteString("PRINT ")
+		lit.writeSQL(buf)
+		return buf.String()
 	}
 	return "PRINT " + exprSQL(s.Message)
 }

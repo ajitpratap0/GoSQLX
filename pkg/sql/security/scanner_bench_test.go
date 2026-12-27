@@ -409,6 +409,9 @@ func BenchmarkScanSQLStackedScript(b *testing.B) {
 			sql := strings.Repeat("SELECT 1234567;\n", size/16) + "SELECT update_count FROM t"
 			s := NewScanner()
 			b.ReportAllocs()
+			// Charge only ScanSQL. Otherwise a one-iteration change in b.N
+			// can move the 1 MiB case's reported bytes per scan by over 2%.
+			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				s.ScanSQL(sql)
 			}

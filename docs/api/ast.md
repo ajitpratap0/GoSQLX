@@ -138,13 +138,14 @@ if stmt, ok := ast.Statements[0].(*ast.InsertStatement); ok {
 ### `UpdateStatement`
 ```go
 type UpdateStatement struct {
-    With        *WithClause      // CTE support
+    With        *WithClause        // CTE support
     TableName   string
-    Updates     []UpdateExpression // SET column = value pairs
-    Assignments []UpdateExpression // Alias for Updates (preferred)
-    From        []TableReference  // PostgreSQL UPDATE ... FROM
+    Alias       string
+    Assignments []UpdateExpression // SET column = value pairs
+    From        []TableReference   // PostgreSQL UPDATE ... FROM
     Where       Expression
-    Returning   []Expression      // PostgreSQL RETURNING clause
+    Returning   []Expression       // PostgreSQL RETURNING clause
+    Extras      *DMLTargetFields   // Joins, ORDER BY, LIMIT, TOP, OUTPUT and other dialect clauses; nil when unused
 }
 ```
 
@@ -188,11 +189,11 @@ ast, _ := gosqlx.Parse(sql)
 ### `TruncateStatement`
 ```go
 type TruncateStatement struct {
-    Tables          []string // Table names to truncate
-    RestartIdentity bool     // RESTART IDENTITY (PostgreSQL)
-    ContinueIdentity bool    // CONTINUE IDENTITY (PostgreSQL)
-    Cascade         bool     // CASCADE option
-    Restrict        bool     // RESTRICT option
+    Tables           []string // Table names to truncate
+    RestartIdentity  bool     // RESTART IDENTITY (PostgreSQL)
+    ContinueIdentity bool     // CONTINUE IDENTITY (PostgreSQL)
+    CascadeType      string   // "CASCADE", "RESTRICT" or empty
+    IfExists         bool     // TRUNCATE TABLE IF EXISTS (ClickHouse)
 }
 ```
 
@@ -202,7 +203,7 @@ type TruncateStatement struct {
 sql := "TRUNCATE TABLE logs, events RESTART IDENTITY CASCADE"
 ast, _ := gosqlx.Parse(sql)
 if stmt, ok := ast.Statements[0].(*ast.TruncateStatement); ok {
-    fmt.Printf("Truncating %d tables with CASCADE=%v\n", len(stmt.Tables), stmt.Cascade)
+    fmt.Printf("Truncating %d tables with %s\n", len(stmt.Tables), stmt.CascadeType)
 }
 ```
 
@@ -229,26 +230,26 @@ type CreateTableStatement struct {
 ### `CreateIndexStatement`
 ```go
 type CreateIndexStatement struct {
-    Name         string
-    Unique       bool
-    TableName    string
-    Columns      []IndexColumn
-    Where        Expression
-    Using        string
-    Concurrently bool // PostgreSQL CONCURRENTLY option
+    Unique      bool
+    IfNotExists bool
+    Name        string
+    Table       string
+    Columns     []IndexColumn
+    Using       string     // Index method, such as btree or gin
+    Where       Expression // Partial index condition
 }
 ```
 
 ### `CreateViewStatement`
 ```go
 type CreateViewStatement struct {
-    Name        string
-    Columns     []string
-    Query       *SelectStatement
     OrReplace   bool
     Temporary   bool
-    Recursive   bool
-    CheckOption string
+    IfNotExists bool
+    Name        string
+    Columns     []string
+    Query       Statement // SELECT or set operation
+    WithOption  string    // WITH CHECK OPTION and its variants
 }
 ```
 
@@ -276,21 +277,27 @@ type RefreshMaterializedViewStatement struct {
 }
 ```
 
-### `AlterTableStatement`
+### `AlterStatement`
 ```go
-type AlterTableStatement struct {
-    TableName string
-    Actions   []AlterAction
+type AlterStatement struct {
+    Type       AlterType        // Kind of object, such as AlterTypeTable
+    Name       string           // Object being altered
+    Operation  AlterOperation   // First action
+    Operations []AlterOperation // Every comma-separated action, in source order
+    IfExists   bool
+    Only       bool             // ALTER TABLE ONLY (PostgreSQL)
 }
 ```
+
+The parser returns an `*ast.AlterStatement` for `ALTER TABLE` too. `AlterTableStatement` is kept only for code that builds one by hand; a type assertion to it never succeeds on a parsed tree.
 
 ### `DropStatement`
 ```go
 type DropStatement struct {
-    ObjectType string // TABLE, INDEX, VIEW, MATERIALIZED VIEW, etc.
-    ObjectName string
-    IfExists   bool
-    Cascade    bool   // CASCADE option
+    ObjectType  string   // TABLE, INDEX, VIEW, MATERIALIZED VIEW, etc.
+    IfExists    bool
+    Names       []string // One or more objects
+    CascadeType string   // "CASCADE", "RESTRICT" or empty
 }
 ```
 
@@ -716,27 +723,29 @@ ast, _ := gosqlx.Parse(sql)
 ### `WindowSpec`
 ```go
 type WindowSpec struct {
-    Name        string
+    Name        string // Named window: OVER w, or WINDOW w AS (...)
+    BaseWindow  string // Window that a parenthesized spec refines: OVER (w ORDER BY x)
     PartitionBy []Expression
     OrderBy     []OrderByExpression
-    Frame       *WindowFrame
+    FrameClause *WindowFrame
 }
 ```
 
 ### `WindowFrame`
 ```go
 type WindowFrame struct {
-    Type  string       // ROWS or RANGE
-    Start *FrameBound
-    End   *FrameBound
+    Type    string            // ROWS, RANGE or GROUPS
+    Start   WindowFrameBound
+    End     *WindowFrameBound // nil when only a start is written
+    Exclude string            // CURRENT ROW, GROUP, TIES, NO OTHERS or empty
 }
 ```
 
-### `FrameBound`
+### `WindowFrameBound`
 ```go
-type FrameBound struct {
-    Type       string     // UNBOUNDED, CURRENT, PRECEDING, FOLLOWING
-    Expression Expression // Offset value for PRECEDING/FOLLOWING
+type WindowFrameBound struct {
+    Type  string     // CURRENT ROW, UNBOUNDED PRECEDING, etc.
+    Value Expression // Offset for PRECEDING or FOLLOWING
 }
 ```
 
@@ -851,19 +860,24 @@ ast, _ := gosqlx.Parse(sql)
 ### `CaseExpression`
 ```go
 type CaseExpression struct {
-    CaseExpr  Expression
-    WhenPairs []WhenPair
-    ElseExpr  Expression
+    Value       Expression // CASE value WHEN ...; nil for a searched CASE
+    WhenClauses []WhenClause
+    ElseClause  Expression
+}
+
+type WhenClause struct {
+    Condition Expression
+    Result    Expression
 }
 ```
 
 ### `InExpression`
 ```go
 type InExpression struct {
-    Expr   Expression
-    Not    bool
-    Values []Expression
-    Query  *SelectStatement
+    Expr     Expression
+    List     []Expression // IN (1, 2, 3)
+    Subquery Statement    // IN (SELECT ...)
+    Not      bool
 }
 ```
 
@@ -880,7 +894,7 @@ type BetweenExpression struct {
 ### `SubqueryExpression`
 ```go
 type SubqueryExpression struct {
-    Query *SelectStatement
+    Subquery Statement
 }
 ```
 
@@ -892,10 +906,11 @@ type SubqueryExpression struct {
 ### `JoinClause`
 ```go
 type JoinClause struct {
-    Type      string // INNER, LEFT, RIGHT, FULL, CROSS, NATURAL
-    Table     TableReference
-    Condition Expression   // ON condition (nil for USING / CROSS / NATURAL)
-    Using     []Expression // USING (col, ...) columns
+    Type      string         // INNER, LEFT, RIGHT, FULL, CROSS, NATURAL
+    Left      TableReference // Copy of the left side; From[0] owns the first one
+    Right     TableReference // The joined table
+    Condition Expression     // ON condition (nil for USING / CROSS / NATURAL)
+    Using     []Expression   // USING (col, ...) columns
 }
 ```
 
@@ -903,9 +918,8 @@ type JoinClause struct {
 ```go
 type OrderByExpression struct {
     Expression Expression
-    Descending bool
-    NullsFirst bool // NULLS FIRST
-    NullsLast  bool // NULLS LAST
+    Ascending  bool  // true for ASC (default), false for DESC
+    NullsFirst *bool // nil when not written, true for NULLS FIRST, false for NULLS LAST
 }
 ```
 
@@ -1038,34 +1052,24 @@ defer ast.ReleaseAST(astObj)
 ### `ReleaseAST(a *AST)`
 Return AST to pool.
 
-### `NewSelectStatement() *SelectStatement`
-Get SELECT statement from pool.
+### `Get...` and `Put...` functions
+Node types have their own pools for code that builds trees by hand, such as `GetSelectStatement` and `PutSelectStatement`, or `GetIdentifier` and `PutIdentifier`. A node that is part of a tree passed to `ReleaseAST` must not also be returned with a `Put` function.
 
 ```go
-stmt := ast.NewSelectStatement()
-defer ast.ReleaseSelectStatement(stmt)
+stmt := ast.GetSelectStatement()
+defer ast.PutSelectStatement(stmt)
 ```
-
-**Pool Functions Available For:**
-- `SelectStatement`, `InsertStatement`, `UpdateStatement`, `DeleteStatement`
-- `Identifier`, `BinaryExpression`, `LiteralValue`
-- `ExistsExpression`, `AnyExpression`, `AllExpression`
-- `ListExpression`, `UnaryExpression`
-- `ExtractExpression`, `PositionExpression`, `SubstringExpression`
-
-**Pool Optimizations:**
-- Iterative cleanup with work queue pattern (prevents stack overflow)
-- MaxCleanupDepth and MaxWorkQueueSize limits
-- 8 new expression pools added
 
 ## Visitor Pattern
 
 ### Interface: `Visitor`
 ```go
 type Visitor interface {
-    Visit(node Node) Visitor
+    Visit(node Node) (w Visitor, err error)
 }
 ```
+
+`Walk` visits the children of a node with the returned visitor. Return nil to skip them, or an error to stop the walk.
 
 **Example:**
 ```go
@@ -1073,16 +1077,18 @@ type TableCollector struct {
     Tables []string
 }
 
-func (tc *TableCollector) Visit(node ast.Node) ast.Visitor {
+func (tc *TableCollector) Visit(node ast.Node) (ast.Visitor, error) {
     if sel, ok := node.(*ast.SelectStatement); ok {
         for _, from := range sel.From {
             tc.Tables = append(tc.Tables, from.Name)
         }
     }
-    return tc
+    return tc, nil
 }
 
 collector := &TableCollector{}
-ast.Walk(collector, astNode)
+if err := ast.Walk(collector, astNode); err != nil {
+    log.Fatal(err)
+}
 fmt.Printf("Tables: %v\n", collector.Tables)
 ```

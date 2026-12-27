@@ -30,6 +30,7 @@ const (
 //   - || concatenation becomes CONCAT() in MySQL and MariaDB, where || is OR.
 //   - PostgreSQL containment, JSON key, text search, overlap, distance and
 //     regular-expression operators are refused in the other known dialects.
+//     BigQuery refuses #>, #>> and #-, where # would start a comment.
 //   - A lambda (lambda is BinaryExpression.Lambda) is refused in every known
 //     dialect without lambdas, where -> is JSON field access. JSON -> and ->>
 //     are refused in ClickHouse and Snowflake, where -> is the lambda operator
@@ -97,6 +98,12 @@ func binaryTargetForm(op string, pipesOr, lambda bool, target string) (binaryFor
 		switch target {
 		case "mysql", "mariadb", "sqlserver", "oracle", "sqlite", "snowflake", "clickhouse":
 			return formRefuse, ""
+		case "bigquery":
+			// # starts a comment in BigQuery, so these would cut the
+			// statement short instead of failing.
+			if op[0] == '#' {
+				return formRefuse, ""
+			}
 		}
 	}
 	return formKeep, ""

@@ -27,7 +27,7 @@ func RestyleDataTypes(node Node, style rune) {
 func RestyleDataTypesForDialect(node Node, dialect string) {
 	style := rune('"')
 	switch strings.ToLower(dialect) {
-	case "mysql", "mariadb":
+	case "mysql", "mariadb", "bigquery":
 		style = '`'
 	case "sqlserver":
 		style = '['
@@ -47,7 +47,7 @@ func DataTypeNeedsRestyleForDialect(typ, target string) bool {
 		return false
 	}
 	style := byte('"')
-	if strings.EqualFold(target, "mysql") || strings.EqualFold(target, "mariadb") {
+	if strings.EqualFold(target, "mysql") || strings.EqualFold(target, "mariadb") || strings.EqualFold(target, "bigquery") {
 		style = '`'
 	} else if strings.EqualFold(target, "sqlserver") {
 		style = '['

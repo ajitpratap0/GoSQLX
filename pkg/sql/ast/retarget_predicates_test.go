@@ -84,7 +84,7 @@ func TestDataTypeNeedsRestyleForDialect(t *testing.T) {
 		"Tuple(`x y` UInt8, \"z\" String)", `DateTime64(3, 'a"b')`, `Enum('a''"b', 'c')`,
 		`"unfinished`, `"valid"."unfinished`, `"valid"('unfinished)`,
 	} {
-		for _, target := range []string{"", "generic", "postgresql", "mysql", "mariadb", "sqlserver", "clickhouse", "MYSQL"} {
+		for _, target := range []string{"", "generic", "postgresql", "mysql", "mariadb", "sqlserver", "clickhouse", "bigquery", "MYSQL"} {
 			t.Run(target+"/"+typ, func(t *testing.T) {
 				cast := &CastExpression{Type: typ}
 				defer PutCastExpression(cast)

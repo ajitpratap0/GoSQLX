@@ -26,7 +26,8 @@ go build -o sql-formatter
 This formatter:
 - Parses SQL into an AST using GoSQLX
 - Applies custom formatting rules from a JSON config file
-- Supports keyword casing, indentation, comma style, and more
+- Supports keyword casing, indentation and comma style
+- Uses the built-in GoSQLX layout for statements and clauses the custom layout does not cover, so nothing is dropped
 - Can format files in-place or output to stdout
 
 ## Configuration
@@ -37,11 +38,7 @@ The default `.sqlformat.json` config:
 {
   "keyword_case": "upper",
   "indent_spaces": 4,
-  "max_line_length": 80,
-  "comma_style": "leading",
-  "space_around_operators": true,
-  "align_joins": true,
-  "uppercase_functions": true
+  "comma_style": "leading"
 }
 ```
 
@@ -50,7 +47,7 @@ The default `.sqlformat.json` config:
 ### Input (testdata/input.sql)
 
 ```sql
-select id,name,email from users where active=true and role in('admin','user')order by created_at desc;
+select id,name,email from users where active=true order by created_at desc;
 ```
 
 ### Output (with default config)
@@ -62,8 +59,8 @@ SELECT
     , email
 FROM users
 WHERE
-    active = true AND role IN ('admin', 'user')
-ORDER BY created_at DESC
+    active = true
+ORDER BY created_at DESC;
 ```
 
 ## Integration

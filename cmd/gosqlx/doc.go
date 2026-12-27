@@ -309,7 +309,7 @@
 //	  recursive: false
 //	  pattern: "*.sql"
 //	  security:
-//	    max_file_size: 10485760  # 10MB
+//	    max_file_size: 10485760  # 10 MiB (default and maximum)
 //
 //	output:
 //	  format: auto
@@ -431,7 +431,7 @@
 //
 //   - File path validation with path traversal prevention
 //   - Symlink resolution and validation
-//   - File size limits (default: 10MB, configurable)
+//   - File size limit of 10 MiB, which validate.security.max_file_size can lower
 //   - Binary data detection in stdin input
 //   - SQL injection pattern detection in queries
 //
@@ -444,7 +444,7 @@
 // ## DoS Prevention
 //
 //   - Maximum file size enforcement
-//   - Stdin size limits (10MB default)
+//   - Fixed 10 MiB limit for stdin and inline SQL
 //   - Timeout handling for long operations
 //   - Resource cleanup with defer patterns
 //
@@ -619,7 +619,7 @@
 // Solution: Check file permissions and path traversal restrictions
 //
 // Problem: "stdin input too large"
-// Solution: Input exceeds 10MB limit - use file input instead
+// Solution: Split the input at statement boundaries. Stdin and files both have a 10 MiB ceiling.
 //
 // Problem: "parsing failed: unexpected token"
 // Solution: SQL may use dialect-specific syntax - specify --dialect flag

@@ -1,0 +1,1 @@
+- `task docs:examples` and a CI step compile the complete Go programs in `README.md` and `docs/`, and check that shorter snippets and the `docs/api/` pages only name functions, types and fields that exist.

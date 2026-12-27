@@ -354,6 +354,25 @@ func appendChildren(dst []Node, n Node) []Node {
 		}
 		return t.Extras.dmlTargetChildren(dst)
 
+	case *ExecStatement:
+		// childrenInPlace: visit the module stored in the statement.
+		if t.Module.Name != "" {
+			dst = append(dst, &t.Module)
+		}
+		for _, arg := range t.Args {
+			dst = appendTSQLChild(dst, arg)
+		}
+		for _, expr := range t.Dynamic {
+			dst = appendTSQLChild(dst, expr)
+		}
+		for _, arg := range t.DynamicArgs {
+			dst = appendTSQLChild(dst, arg)
+		}
+		return dst
+
+	case *ExecArg:
+		return appendTSQLChild(dst, t.Value)
+
 	case *Insert:
 		// childrenInPlace: Table is addressed inside *t.
 		dst = append(dst, &t.Table)

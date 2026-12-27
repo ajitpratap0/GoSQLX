@@ -1,99 +1,144 @@
 # config package
 
-Unified configuration loading for the CLI, LSP and library defaults.
+The configuration model shared by the LSP server, the VS Code extension and Go programs.
 
 Import path: `github.com/ajitpratap0/GoSQLX/pkg/config` ([pkg.go.dev](https://pkg.go.dev/github.com/ajitpratap0/GoSQLX/pkg/config))
 
 Part of the [GoSQLX API reference](../API_REFERENCE.md).
 
-The configuration package provides unified configuration management for GoSQLX.
+This package reads YAML and JSON files, environment variables and LSP settings into one `Config`. For the `.gosqlx.yml` file that the command line reads, see [Configuration](../CONFIGURATION.md). Lint rules have their own configuration package, `pkg/linter/config`, described in [Linting Rules](../LINTING_RULES.md#configuration).
 
 ## Types
 
 ### `Config`
 ```go
 type Config struct {
-    Linter   LinterConfig   // Linter settings
-    Format   FormatConfig   // Formatting settings
-    Dialect  string         // SQL dialect (postgresql, mysql, sqlite, etc.)
-    MaxDepth int            // Maximum parsing depth
+    Format     FormatConfig
+    Validation ValidationConfig
+    Output     OutputConfig
+    Analyze    AnalyzeConfig
+    LSP        LSPConfig
+    Server     ServerConfig
+    Source     string // Where the configuration came from
 }
 ```
 
-### `LinterConfig`
-```go
-type LinterConfig struct {
-    Enabled bool              // Enable linting
-    Rules   map[string]bool   // Rule enablement (L001, L002, etc.)
-    Severity map[string]string // Rule severity overrides
-}
-```
+Booleans are `*bool`, so "not set" (nil) differs from "set to false" when configurations are merged. Use `config.Bool(true)` to set one and `config.BoolValue(p)` to read one.
 
 ### `FormatConfig`
 ```go
 type FormatConfig struct {
-    IndentSize        int  // Indent size (default: 2)
-    UppercaseKeywords bool // Uppercase SQL keywords
-    InsertFinalNewline bool // Insert newline at end of file
+    Indent            int   // Spaces per level (default: 2)
+    UppercaseKeywords *bool // Default: true
+    MaxLineLength     int   // Default: 120
+    Compact           *bool // Default: false
 }
 ```
 
-## Functions
+### `ValidationConfig`
+```go
+type ValidationConfig struct {
+    Dialect    string         // Any name from keywords.DialectNames() (default: "postgresql")
+    StrictMode *bool          // Default: false
+    Recursive  *bool          // Default: false
+    Pattern    string         // File pattern for recursive validation (default: "*.sql")
+    Security   SecurityConfig // MaxFileSize in bytes (default: 10 MB)
+}
+```
 
-### `Load(filename string) (*Config, error)`
-Load configuration from file (.gosqlx.yml).
+### `OutputConfig`
+```go
+type OutputConfig struct {
+    Format  string // text, json or yaml (default: "text")
+    Verbose *bool  // Default: false
+}
+```
+
+### `AnalyzeConfig`
+```go
+type AnalyzeConfig struct {
+    Security    *bool
+    Performance *bool
+    Complexity  *bool
+    All         *bool
+}
+```
+
+### `LSPConfig`
+```go
+type LSPConfig struct {
+    RateLimitRequests int           // Default: 100 per window
+    RateLimitWindow   time.Duration // Default: 1s
+    RequestTimeout    time.Duration // Default: 30s
+    MaxDocumentSize   int           // Default: 1 MB
+    MaxContentLength  int           // Default: 10 MB
+    TraceServer       string        // off, messages or verbose (default: "off")
+}
+```
+
+### `ServerConfig`
+```go
+type ServerConfig struct {
+    LogLevel        string        // debug, info, warn or error (default: "info")
+    LogFile         string        // Empty for stderr
+    MetricsEnabled  *bool         // Default: true
+    ShutdownTimeout time.Duration // Default: 5s
+}
+```
+
+## Loading
+
+### `LoadWithDefaults(configFile string, useEnv bool) (*Config, error)`
+Start from the defaults, apply the file, then apply `GOSQLX_*` environment variables, and validate the result. This is the function most programs need.
 
 ```go
-cfg, err := config.Load(".gosqlx.yml")
+cfg, err := config.LoadWithDefaults("gosqlx.yaml", true)
 if err != nil {
     log.Fatal(err)
 }
+fmt.Println(cfg.Validation.Dialect)
 ```
 
-### `LoadFromEnv() *Config`
-Load configuration from environment variables.
+### `LoadFromFile(path string) (*Config, error)`
+Load one YAML or JSON file, chosen by its extension.
+
+### `LoadFromFiles(searchPaths []string) (*Config, error)`
+Return the first configuration that loads from the given paths. `GetDefaultConfigPaths()` returns the usual ones: the current directory, `~/.config/gosqlx/` and `/etc/gosqlx/`.
+
+### `LoadFromEnvironment(prefix string) (*Config, error)`
+Load the values set in environment variables, such as `GOSQLX_FORMAT_INDENT` for the prefix `GOSQLX_`.
 
 ```go
-cfg := config.LoadFromEnv()
+cfg, err := config.LoadFromEnvironment("GOSQLX_")
 ```
 
-### `Default() *Config`
-Get default configuration.
+### `LoadFromFileCached(path string) (*Config, error)`
+Like `LoadFromFile`, but returns the cached configuration until the file changes. The cache is safe for concurrent use.
 
-```go
-cfg := config.Default()
-```
+### `DefaultConfig() *Config`
+Return a configuration with every default filled in.
 
-## Configuration File Example
+## Combining and checking
+
+### `Merge(configs ...*Config) *Config`
+Merge configurations. Later ones win, and values they leave unset do not override earlier ones.
+
+### `(c *Config) Validate() error`
+Report invalid values, such as an unknown dialect.
+
+### `(c *Config) Clone() *Config`
+Copy a configuration before changing it.
+
+## Example file
 
 ```yaml
-# .gosqlx.yml
-dialect: postgresql
-
-linter:
-  enabled: true
-  rules:
-    L001: true  # Trailing whitespace
-    L002: true  # Mixed tabs/spaces
-    L003: true  # Consecutive blank lines
-    L004: true  # Indentation depth
-    L005: true  # Line length
-    L006: false # Column alignment (disabled)
-    L007: true  # Keyword case
-    L008: false # Comma placement (disabled)
-    L009: true  # Aliasing consistency
-    L010: true  # Redundant whitespace
-
-  severity:
-    L007: error  # Override: keyword case is error instead of warning
-
+# gosqlx.yaml
 format:
-  indent_size: 2
+  indent: 4
   uppercase_keywords: true
-  insert_final_newline: true
-
-max_depth: 100
+validation:
+  dialect: mysql
+  pattern: "*.sql"
+output:
+  format: json
 ```
-
-**Caching:**
-- Thread-safe cache with automatic invalidation on file modification

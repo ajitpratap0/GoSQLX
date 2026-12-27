@@ -123,6 +123,8 @@ func TestScopedCatalog(t *testing.T) {
 		{"qualified timestamp", "SELECT u.CURRENT_TIMESTAMP FROM users u", `E column "CURRENT_TIMESTAMP" does not exist in table "users"`},
 		{"renamed column", "SELECT u.uid FROM public.users AS u(uid)", "W catalog validation incomplete: column alias list"},
 		{"hidden column", "SELECT u.id FROM public.users AS u(uid)", "W catalog validation incomplete: column alias list"},
+		{"incomplete alias last", "SELECT x.uid FROM orders x JOIN users AS x(uid) ON 1 = 1", "W catalog validation incomplete: column alias list"},
+		{"incomplete alias first", "SELECT x.uid FROM users AS x(uid) JOIN orders x ON 1 = 1", "W catalog validation incomplete: column alias list"},
 		{"shadowed source", "SELECT u.id FROM users u WHERE EXISTS (SELECT u.uid FROM users AS u(uid))", "W catalog validation incomplete: column alias list"},
 		{"unsupported short", "SELECT orders.id FROM db.sales.orders", "W catalog validation incomplete: unsupported FROM source"},
 		{"unsupported full", "SELECT db.sales.orders.id FROM db.sales.orders", "W catalog validation incomplete: unsupported FROM source"},
@@ -137,6 +139,9 @@ func TestScopedCatalog(t *testing.T) {
 		{"IN", "SELECT id FROM users WHERE id IN (SELECT o.missing FROM sales.orders o)", `E column "missing" does not exist in table "sales.orders"`},
 		{"scalar", "SELECT (SELECT MAX(o.id) FROM orders o WHERE o.id = u.id) FROM users u", ""},
 		{"scalar error", "SELECT (SELECT MAX(o.bad) FROM orders o) FROM users u", `E column "bad" does not exist in table "orders"`},
+		{"distinct dotted I", `SELECT "İ".id, i.id FROM users "İ", orders i`, ""},
+		{"alias shadowing", "SELECT x.id FROM users x WHERE EXISTS (SELECT x.id FROM orders x)", ""},
+		{"self join aliases", "SELECT a.id FROM users a JOIN users b ON a.id = b.id", ""},
 		{"alias hides base", "SELECT users.id FROM public.users u", `E table or alias "users" is not referenced in FROM clause`},
 		{"no inner leak", "SELECT o.id FROM users u WHERE EXISTS (SELECT 1 FROM orders o)", `E table or alias "o" is not referenced in FROM clause`},
 		{"no statement leak", "SELECT u.id FROM users u; SELECT u.id FROM orders o", `E table or alias "u" is not referenced in FROM clause`},
@@ -184,6 +189,57 @@ func TestScopedCatalog(t *testing.T) {
 				t.Fatalf("want %s, got %v", tc.want, got)
 			}
 		})
+	}
+}
+
+func TestScopedCatalogDuplicateAliases(t *testing.T) {
+	cat := scopeCatalog()
+	public, _ := cat.GetSchema("public")
+	users, _ := public.GetTable("users")
+	users.AddColumn(&schema.Column{Name: "email"})
+	v := schema.NewScopedCatalogValidator(cat)
+	for _, tc := range []struct{ sql, alias string }{
+		{"SELECT x.email FROM users x JOIN orders x ON x.id = 1", "x"},
+		{"SELECT x.email FROM orders x JOIN users x ON x.id = 1", "x"},
+		{"SELECT x.* FROM users AS x JOIN orders AS x ON 1 = 1", "x"},
+		{"SELECT x.id FROM users x JOIN users x ON 1 = 1", "x"},
+		{"SELECT x.id FROM users X, orders x", "x"},
+		{"SELECT 1 FROM orders x JOIN users x ON 1 = 1 WHERE EXISTS (SELECT x.email)", "x"},
+		{"SELECT 1 FROM users x WHERE EXISTS (SELECT x.bad FROM orders x JOIN users x ON 1 = 1)", "x"},
+		{"SELECT x.id, COUNT(*) FROM users x JOIN orders x ON x.bad = 1", "x"},
+		{"SELECT 1 FROM users x JOIN orders x USING (id)", "x"},
+		{"SELECT users.email FROM users JOIN orders AS users ON 1 = 1", "users"},
+		{"SELECT users.email FROM orders AS users JOIN users ON 1 = 1", "users"},
+		{`SELECT "Σ".email FROM orders "σ", users "ς"`, "ς"},
+		{"SELECT id FROM users x, orders x", "x"},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			got, err := v.Validate(tc.sql)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := `duplicate table alias "` + tc.alias + `"`
+			if len(got) != 1 || got[0].Severity != "error" || got[0].Message != want ||
+				got[0].Suggestion == "" || strings.Contains(got[0].Suggestion, "x.id") {
+				t.Fatalf("want only %s with a suggestion, got %+v", want, got)
+			}
+		})
+	}
+	for _, from := range []string{
+		"users x, orders x, users AS x(uid)",
+		"users AS x(uid), users x, orders x",
+		"orders x, users AS x(uid), users x",
+	} {
+		got, err := v.Validate("SELECT x.bad FROM " + from)
+		if err != nil || len(got) != 2 ||
+			!slices.ContainsFunc(got, func(d schema.ValidationError) bool {
+				return d.Severity == "error" && d.Message == `duplicate table alias "x"`
+			}) ||
+			!slices.ContainsFunc(got, func(d schema.ValidationError) bool {
+				return d.Severity == "warning" && strings.Contains(d.Message, "incomplete")
+			}) {
+			t.Errorf("%s: want a duplicate error and an incomplete warning, got %+v, %v", from, got, err)
+		}
 	}
 }
 
@@ -243,6 +299,7 @@ func TestScopedCatalogLookup(t *testing.T) {
 	for _, q := range []string{
 		"SELECT id FROM users",
 		"SELECT sales_only FROM sales.users",
+		"SELECT public.users.id, sales.users.sales_only FROM public.users JOIN sales.users ON public.users.id = sales.users.sales_only",
 		`SELECT sales."order.items"."item.id" FROM sales."order.items"`,
 		"SELECT u.sales_only FROM sales.users u WHERE EXISTS (SELECT 1 FROM orders o WHERE sales_only = o.id)",
 	} {
@@ -250,7 +307,23 @@ func TestScopedCatalogLookup(t *testing.T) {
 			t.Errorf("%s: %v %v", q, ds, err)
 		}
 	}
-	ds, err := v.Validate("SELECT u.sales_only FROM sales.users u WHERE EXISTS (SELECT 1 FROM orders u WHERE u.sales_only = 1)")
+	for _, q := range []string{
+		"SELECT users.id FROM public.users, sales.users",
+		"SELECT users.id FROM sales.users, public.users",
+		"SELECT 1 FROM sales.users, public.users WHERE EXISTS (SELECT users.id)",
+	} {
+		ds, err := v.Validate(q)
+		if err != nil || len(ds) != 1 || ds[0].Severity != "error" || !strings.Contains(ds[0].Message, "ambiguous") || ds[0].Suggestion == "" {
+			t.Errorf("%s: want an ambiguous qualifier error with a suggestion, got %+v, %v", q, ds, err)
+		}
+	}
+	// When both inputs supply id, suggesting users.id would still be ambiguous.
+	users.AddColumn(&schema.Column{Name: "id"})
+	ds, err := v.Validate("SELECT id FROM public.users, sales.users")
+	if err != nil || len(ds) != 1 || ds[0].Severity != "warning" || !strings.Contains(ds[0].Suggestion, "schema-qualified") {
+		t.Fatalf("want an unambiguous qualification suggestion, got %+v, %v", ds, err)
+	}
+	ds, err = v.Validate("SELECT u.sales_only FROM sales.users u WHERE EXISTS (SELECT 1 FROM orders u WHERE u.sales_only = 1)")
 	if err != nil || len(ds) != 1 || ds[0].Message != `column "sales_only" does not exist in table "orders"` {
 		t.Fatalf("inner alias must hide outer: %v %v", ds, err)
 	}

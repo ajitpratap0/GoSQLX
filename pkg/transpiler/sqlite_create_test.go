@@ -6,6 +6,7 @@ package transpiler_test
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -44,6 +45,8 @@ func TestSQLiteCreateAndStarRefusals(t *testing.T) {
 		var u *transpiler.UnsupportedConstructError
 		if out != "" || !errors.As(err, &u) || u.Target != keywords.DialectSQLite || u.Output || u.Construct != tc.construct || u.Hint == "" {
 			t.Errorf("%s: got %q, %v, want SQLite refusal for %q with a hint", tc.sql, out, err, tc.construct)
+		} else if tc.construct == "PERSISTENT generated column" && !strings.Contains(u.Hint, "rebuild") {
+			t.Errorf("%s: hint must account for populated tables, got %q", tc.sql, u.Hint)
 		}
 	}
 }

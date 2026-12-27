@@ -474,7 +474,7 @@ func (w *hazardWalk) checkSQLiteColumn(c *ast.ColumnDef, pos models.Location) {
 	for i := range c.Constraints {
 		k := &c.Constraints[i]
 		if k.Expr != nil && strings.EqualFold(k.Keyword, "PERSISTENT") {
-			w.syntaxError("PERSISTENT generated column", "use STORED with a deterministic expression supported by SQLite", pos)
+			w.syntaxError("PERSISTENT generated column", "use STORED with a deterministic expression when creating the table, or rebuild a populated table to add the column", pos)
 		}
 		// SQLite needs parentheses here. Adding them cannot guarantee the
 		// same function or cast semantics. Prefer more specific refusals.

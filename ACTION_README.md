@@ -130,8 +130,16 @@ jobs:
 
 Enable linting with `lint: true`. The default `core` profile runs ten style rules and works with older CLIs because the action omits `--profile`. Choose `full` to add safety, performance and naming checks. For example, `DELETE FROM users` triggers L011 under `full`.
 
+The full profile requires two compatible versions. The `uses` revision must declare `lint-profile` in [action.yml](action.yml). An older wrapper can ignore the input and run only the core rules, even with a newer CLI. Check the revision behind `@v1` before relying on that alias.
+
+In downstream repositories, the commit SHA pins the Action wrapper only. The installer accepts `latest` or a semantic version in `gosqlx-version` and the installed CLI must list `--profile` in `gosqlx lint --help`. Releases through v1.20.0 lack this flag. In a GoSQLX workspace the installer builds the checked-out GoSQLX source instead.
+
+To try the rules before upgrading, run `go run ./cmd/gosqlx lint --profile full 'DELETE FROM users'` from a checkout of the revision below. This probe reports L011 and exits with status 1 because the CLI found an error.
+
+Use this example once `latest` provides the flag, or set `gosqlx-version` to a release tag that provides it.
+
 ```yaml
-- uses: ajitpratap0/GoSQLX@v1
+- uses: ajitpratap0/GoSQLX@5887dfbd7627a3bfeeaa60e8fe488ad35ca2038d
   with:
     lint: true
     lint-profile: full
@@ -139,7 +147,7 @@ Enable linting with `lint: true`. The default `core` profile runs ten style rule
     fail-on-error: false
 ```
 
-This example reports failing files without failing the build. Both profiles use the same severity thresholds and `lint-failed-files` output. When the lint step runs, an invalid profile or a CLI without the requested `--profile full` support fails the step before processing files, even in advisory mode. If you pin `gosqlx-version`, check that `gosqlx lint --help` lists `--profile` before opting in.
+This example reports failing files without failing the build. Both profiles use the same severity thresholds and `lint-failed-files` output. With this Action revision, an invalid profile or a CLI without `--profile full` support fails the lint step before processing files, even in advisory mode. To verify the profile, lint a file containing only `DELETE FROM users` and check for L011 and a `lint-failed-files` count of one.
 
 ### Lint severity
 

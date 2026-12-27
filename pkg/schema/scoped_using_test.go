@@ -31,6 +31,13 @@ func TestScopedCatalogUsing(t *testing.T) {
 	v := schema.NewScopedCatalogValidator(cat)
 	for _, tc := range []struct{ name, sql, severity, contains string }{
 		{"J5", "SELECT id FROM users u JOIN sales.orders o USING (id)", "", ""},
+		{"cte", "WITH ids AS (SELECT id FROM users) SELECT id FROM ids JOIN sales.orders USING (id)", "", ""},
+		{"cte missing left", "WITH ids AS (SELECT id AS other FROM users) SELECT 1 FROM ids JOIN sales.orders USING (id)", "error", "id"},
+		{"cte missing right", "WITH ids AS (SELECT id AS other FROM users) SELECT 1 FROM users JOIN ids USING (id)", "error", "id"},
+		{"no outer fallback", "WITH ids AS (SELECT id AS other FROM users) SELECT id FROM users WHERE EXISTS (SELECT 1 FROM ids JOIN orders USING (id))", "error", "id"},
+		{"CTE merged chain", "WITH a AS (SELECT id FROM users), b AS (SELECT id FROM a JOIN orders USING (id)) SELECT id FROM b JOIN users USING (id)", "", ""},
+		{"CTE unknown width", "WITH a AS (SELECT * FROM users) SELECT id FROM a JOIN orders USING (id)", "warning", "incomplete"},
+		{"CTE merged invalid", "WITH a AS (SELECT bad FROM users JOIN orders USING (id)) SELECT bad FROM a", "error", "bad"},
 		{"later comma", "SELECT 1 FROM users u JOIN orders o USING (id), users x JOIN orders y ON u.id=y.id", "warning", "incomplete"},
 		{"later grouped join", "SELECT u.id FROM users u JOIN orders o USING (id) JOIN (users x JOIN orders y ON x.id=y.id) ON x.id=u.id", "warning", "incomplete"},
 		{"grouped input", "SELECT u.id FROM users u JOIN (users x JOIN orders y USING (id)) USING (id)", "warning", "incomplete"},

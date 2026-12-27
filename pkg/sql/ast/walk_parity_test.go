@@ -289,6 +289,31 @@ func panics(f func()) (p bool) {
 	return false
 }
 
+func TestWalk_PruneNilKeyword(t *testing.T) {
+	var missing *ast.KeywordArgument
+	a, b := &ast.Identifier{Name: "a"}, &ast.Identifier{Name: "b"}
+	call := &ast.FunctionCall{Name: "f", Arguments: []ast.Expression{a, missing, b}}
+	want := []ast.Node{call, a, nil, missing, b, nil, nil}
+	var got []ast.Node
+	prune := func(n ast.Node) bool {
+		got = append(got, n)
+		k, ok := n.(*ast.KeywordArgument)
+		return !ok || k != nil
+	}
+
+	ast.Inspect(call, prune)
+	if d := diffNodes(got, want); d != "" {
+		t.Errorf("Inspect: %s", d)
+	}
+	got = nil
+	if err := ast.Walk(ast.Inspector(prune), call); err != nil {
+		t.Fatal(err)
+	}
+	if d := diffNodes(got, want); d != "" {
+		t.Errorf("Walk: %s", d)
+	}
+}
+
 // TestWalk_NilAndTypedNil pins the nil handling Walk and Inspect inherit
 // from the recursive implementation: a nil root is not visited, a typed nil
 // child is visited like any other node, and a typed nil node whose

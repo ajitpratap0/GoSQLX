@@ -87,6 +87,32 @@ func TestPrimaryNodes_NilSafe(t *testing.T) {
 	}
 }
 
+// A missing slot in a hand-built call renders the same way whether the
+// expression interface is nil or contains a nil *KeywordArgument.
+func TestFunctionCallSQLNilKeyword(t *testing.T) {
+	var missing *KeywordArgument
+	for _, tc := range []struct {
+		name  string
+		index int
+	}{
+		{"first", 0},
+		{"middle", 1},
+		{"last", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &FunctionCall{Name: "f", Arguments: []Expression{
+				&Identifier{Name: "a"}, &Identifier{Name: "b"}, &Identifier{Name: "c"},
+			}}
+			f.Arguments[tc.index] = nil
+			want := f.SQL()
+			f.Arguments[tc.index] = missing
+			if got := f.SQL(); got != want {
+				t.Fatalf("SQL() = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestPrimaryNodes_Children(t *testing.T) {
 	a, b := &Identifier{Name: "a"}, &Identifier{Name: "b"}
 	tests := []struct {

@@ -198,48 +198,60 @@ runs:
 
     - name: Generate SARIF output
       id: sarif
-      if: inputs.sarif-output == 'true' && steps.find-files.outputs.file-count != '0'
+      if: ${{ !cancelled() && inputs.sarif-output == 'true' && steps.find-files.outcome == 'success' && steps.find-files.outputs.file-count != '0' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_DIALECT: ${{ inputs.dialect }}
+        INPUT_STRICT: ${{ inputs.strict }}
       run: |
         echo "::group::Generate SARIF Report"
 
         # Build validation command with SARIF output
-        CMD="$HOME/go/bin/gosqlx validate --output-format sarif --output-file gosqlx-results.sarif"
+        SARIF_FILE="$(mktemp "$RUNNER_TEMP/gosqlx-sarif.XXXXXX")"
+        trap 'rm -f -- "$SARIF_FILE"' EXIT
+        CMD=("$HOME/go/bin/gosqlx" validate --output-format sarif --output-file "$SARIF_FILE")
 
         # Add config if provided
-        if [ -n "${{ inputs.config }}" ]; then
-          if [ -f "${{ inputs.config }}" ]; then
-            export GOSQLX_CONFIG="${{ inputs.config }}"
+        if [ -n "$INPUT_CONFIG" ]; then
+          if [ -f "$INPUT_CONFIG" ]; then
+            export GOSQLX_CONFIG="$INPUT_CONFIG"
           fi
         fi
 
         # Add dialect if provided
-        DIALECT="${{ inputs.dialect }}"
+        DIALECT="$INPUT_DIALECT"
         if [ -n "$DIALECT" ] && [[ "$DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
-          CMD="$CMD --dialect $DIALECT"
+          CMD+=(--dialect "$DIALECT")
         fi
 
         # Add strict mode if enabled
-        if [ "${{ inputs.strict }}" = "true" ]; then
-          CMD="$CMD --strict"
+        if [ "$INPUT_STRICT" = "true" ]; then
+          CMD+=(--strict)
         fi
 
         # Read files and run validation to generate SARIF
-        cat "$RUNNER_TEMP/gosqlx-files.txt" | tr '\n' ' ' | xargs $CMD || true
+        FILES=()
+        while IFS= read -r file; do
+          FILES+=("$file")
+        done < "$RUNNER_TEMP/gosqlx-files.txt"
+        "${CMD[@]}" -- "${FILES[@]}" || true
 
         # Check if SARIF file was created
-        if [ -f "gosqlx-results.sarif" ]; then
+        if [ -s "$SARIF_FILE" ]; then
+          mv -- "$SARIF_FILE" gosqlx-results.sarif
           echo "✓ SARIF report generated: gosqlx-results.sarif"
           echo "sarif-file=gosqlx-results.sarif" >> $GITHUB_OUTPUT
         else
-          echo "::warning::SARIF report generation failed"
+          echo "::error::SARIF report generation failed"
+          exit 1
         fi
 
         echo "::endgroup::"
 
     - name: Upload SARIF to GitHub Code Scanning
-      if: inputs.sarif-output == 'true' && steps.sarif.outputs.sarif-file != ''
+      if: ${{ !cancelled() && inputs.sarif-output == 'true' && steps.sarif.outputs.sarif-file != '' }}
       uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: ${{ inputs.working-directory }}/gosqlx-results.sarif
@@ -247,21 +259,30 @@ runs:
 
     - name: Post PR Comment
       id: pr-comment
-      if: inputs.pr-comment == 'true' && github.event_name == 'pull_request' && steps.validate.conclusion != 'skipped'
+      if: ${{ !cancelled() && inputs.pr-comment == 'true' && github.event_name == 'pull_request' && (steps.validate.outcome == 'success' || steps.validate.outcome == 'failure') }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         GH_TOKEN: ${{ github.token }}
+        INPUT_PR_COMMENT_COMPACT: ${{ inputs.pr-comment-compact }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        VALIDATION_TIME: ${{ steps.validate.outputs.validation-time }}
       run: |
         echo "::group::Generate PR Comment"
+        # Validation may fail before it can produce a report.
+        if [ ! -s "$RUNNER_TEMP/gosqlx-validation-files.bin" ]; then
+          echo "::error::No validation report available for PR comment"
+          exit 1
+        fi
 
         # Create a temporary Go program to format the validation results as a PR comment
         cat > "$RUNNER_TEMP/format_comment.go" << 'SCRIPT_EOF'
         package main
 
         import (
-            "encoding/json"
+            "bytes"
             "fmt"
+            "io"
             "os"
             "strings"
             "time"
@@ -283,6 +304,11 @@ runs:
             Files        []FileValidationResult
         }
 
+        func displayPath(path string) string {
+            return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;",
+                "`", "&#96;", "\r", " ", "\n", " ").Replace(path)
+        }
+
         func formatPRComment(result *ValidationResult, compact bool) string {
             var sb strings.Builder
 
@@ -298,7 +324,7 @@ runs:
                     maxErrors := 5
                     for _, file := range result.Files {
                         if file.Error != nil && errorCount < maxErrors {
-                            sb.WriteString(fmt.Sprintf("- ❌ `%s`: %s\n", file.Path, *file.Error))
+                            sb.WriteString(fmt.Sprintf("- ❌ `%s`: %s\n", displayPath(file.Path), *file.Error))
                             errorCount++
                         }
                     }
@@ -334,7 +360,7 @@ runs:
                     sb.WriteString("### 📋 Validation Errors\n\n")
                     for _, file := range result.Files {
                         if file.Error != nil {
-                            sb.WriteString(fmt.Sprintf("#### ❌ `%s`\n\n```\n%s\n```\n\n", file.Path, *file.Error))
+                            sb.WriteString(fmt.Sprintf("#### ❌ `%s`\n\n```\n%s\n```\n\n", displayPath(file.Path), *file.Error))
                         }
                     }
                 }
@@ -344,40 +370,47 @@ runs:
         }
 
         func main() {
-            var result ValidationResult
-            if err := json.NewDecoder(os.Stdin).Decode(&result); err != nil {
-                fmt.Fprintf(os.Stderr, "Error decoding JSON: %v\n", err)
+            data, err := io.ReadAll(os.Stdin)
+            if err != nil {
+                fmt.Fprintln(os.Stderr, "Error reading validation report")
                 os.Exit(1)
+            }
+            fields := bytes.Split(data, []byte{0})
+            if len(fields)%2 != 1 || len(fields[len(fields)-1]) != 0 {
+                fmt.Fprintln(os.Stderr, "Invalid validation report")
+                os.Exit(1)
+            }
+            result := ValidationResult{Duration: os.Getenv("VALIDATION_TIME") + "ms"}
+            for i := 0; i+1 < len(fields); i += 2 {
+                message := string(fields[i+1])
+                file := FileValidationResult{Path: string(fields[i]), Valid: message == ""}
+                result.TotalFiles++
+                if file.Valid {
+                    result.ValidFiles++
+                } else {
+                    result.InvalidFiles++
+                    file.Error = &message
+                }
+                result.Files = append(result.Files, file)
             }
             compact := len(os.Args) > 1 && os.Args[1] == "compact"
             fmt.Print(formatPRComment(&result, compact))
         }
         SCRIPT_EOF
 
-        # Create JSON from validation results
-        cat > "$RUNNER_TEMP/validation_results.json" << JSON_EOF
-        {
-          "TotalFiles": ${{ steps.validate.outputs.validated-files || 0 }} + ${{ steps.validate.outputs.invalid-files || 0 }},
-          "ValidFiles": ${{ steps.validate.outputs.validated-files || 0 }},
-          "InvalidFiles": ${{ steps.validate.outputs.invalid-files || 0 }},
-          "Duration": "${{ steps.validate.outputs.validation-time || 0 }}ms",
-          "Files": []
-        }
-        JSON_EOF
-
         # Format the compact argument
         COMPACT_ARG=""
-        if [ "${{ inputs.pr-comment-compact }}" = "true" ]; then
+        if [ "$INPUT_PR_COMMENT_COMPACT" = "true" ]; then
           COMPACT_ARG="compact"
         fi
 
         # Generate comment using Go script
-        COMMENT_BODY=$(go run "$RUNNER_TEMP/format_comment.go" $COMPACT_ARG < "$RUNNER_TEMP/validation_results.json")
+        COMMENT_BODY=$(go run "$RUNNER_TEMP/format_comment.go" $COMPACT_ARG < "$RUNNER_TEMP/gosqlx-validation-files.bin")
 
         # Post comment to PR using gh CLI
-        echo "$COMMENT_BODY" | gh pr comment ${{ github.event.pull_request.number }} --body-file -
+        printf '%s\n' "$COMMENT_BODY" | gh pr comment "$PR_NUMBER" --body-file -
 
-        echo "✓ Posted validation results to PR #${{ github.event.pull_request.number }}"
+        echo "✓ Posted validation results to PR #$PR_NUMBER"
         echo "::endgroup::"
 
     - name: Check SQL formatting
@@ -506,4 +539,4 @@ runs:
       if: always()
       shell: bash
       run: |
-        rm -f "$RUNNER_TEMP/gosqlx-files.txt" "$RUNNER_TEMP/format_comment.go" "$RUNNER_TEMP/validation_results.json"
+        rm -f "$RUNNER_TEMP/gosqlx-files.txt" "$RUNNER_TEMP/format_comment.go" "$RUNNER_TEMP/gosqlx-validation-files.bin"

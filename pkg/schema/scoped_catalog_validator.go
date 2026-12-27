@@ -70,8 +70,10 @@ type scopeCheck struct {
 }
 
 type queryScope struct {
-	outer   *queryScope
-	sources []scopeSource
+	outer     *queryScope
+	sources   []scopeSource
+	merged    map[string]mergedKey
+	coalesced scopeSource // Local grouping identity for FULL JOIN outputs.
 }
 
 // Keep the exposed name separate from the physical name for alias hiding.
@@ -95,6 +97,12 @@ func (c *scopeCheck) query(s *ast.SelectStatement, outer *queryScope) {
 	for i := range s.From {
 		c.bind(scope, &s.From[i])
 	}
+	// Commas split join operands, and a parenthesized right input has its
+	// own join scope. Avoid checking these aliases against a flattened list.
+	if unsupportedUsingChain(s) {
+		c.incomplete("merged join columns")
+		return
+	}
 	for i := range s.Joins {
 		j := &s.Joins[i]
 		// The parser also records the first FROM item as the left join input.
@@ -102,8 +110,11 @@ func (c *scopeCheck) query(s *ast.SelectStatement, outer *queryScope) {
 			c.bind(scope, &j.Left)
 		}
 		c.bind(scope, &j.Right)
-		if len(j.Using) > 0 || strings.Contains(j.Type, "NATURAL") {
+		if strings.Contains(j.Type, "NATURAL") {
 			c.incomplete("merged join columns")
+			return
+		}
+		if len(j.Using) > 0 && !c.bindUsing(scope, j) {
 			return
 		}
 		// Later join inputs are not visible to this predicate.
@@ -196,6 +207,9 @@ func (c *scopeCheck) checkGrouping(scope *queryScope, s *ast.SelectStatement) {
 	}
 	key := func(id *ast.Identifier) columnKey {
 		src, _ := scope.column(id)
+		if src == &scope.coalesced {
+			return columnKey{src, strings.ToLower(id.Name)}
+		}
 		// A correlated column is constant for this invocation of the subquery.
 		for i := range scope.sources {
 			if src == &scope.sources[i] {
@@ -305,29 +319,27 @@ func (scope *queryScope) column(id *ast.Identifier) (*scopeSource, *ValidationEr
 	}
 
 	for s := scope; s != nil; s = s.outer {
-		var matches []string
-		var match *scopeSource
-		for i := range s.sources {
-			src := &s.sources[i]
-			// An unresolved input could supply this column. Avoid a cascade.
-			if src.table == nil {
-				return nil, nil
-			}
-			if _, ok := src.table.GetColumn(id.Name); ok {
-				match = src
-				matches = append(matches, src.name)
-			}
+		binding, matches, known := s.localMatches(id.Name, len(s.sources))
+		if !known {
+			return nil, nil
 		}
 		switch len(matches) {
 		case 0:
 			continue
 		case 1:
-			return match, nil
+			if binding < 0 {
+				return &s.coalesced, nil
+			}
+			return &s.sources[binding], nil
 		default:
+			example := matches[0]
+			if key, ok := s.merged[strings.ToLower(id.Name)]; ok && key.binding < 0 {
+				example = matches[1]
+			}
 			return nil, &ValidationError{
 				Severity:   "warning",
 				Message:    fmt.Sprintf("column %q is ambiguous, exists in multiple tables: %s", id.Name, strings.Join(matches, ", ")),
-				Suggestion: fmt.Sprintf("qualify the column with a table name, e.g. %s.%s", matches[0], id.Name),
+				Suggestion: fmt.Sprintf("qualify the column with a table name, e.g. %s.%s", example, id.Name),
 			}
 		}
 	}

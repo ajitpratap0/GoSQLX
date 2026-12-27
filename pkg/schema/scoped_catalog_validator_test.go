@@ -253,7 +253,7 @@ func TestScopedCatalogCompatibility(t *testing.T) {
 		"WITH users AS (SELECT 1 AS x) SELECT x FROM users",
 		"SELECT d.x FROM (SELECT 1 AS x) d",
 		"SELECT 1 UNION SELECT 2",
-		"SELECT id FROM users JOIN orders USING (id)",
+		"SELECT id FROM users NATURAL JOIN orders",
 		"CREATE TABLE foo (id INT)",
 	} {
 		if ds, err := v.Validate(sql); err != nil || len(ds) != 1 || ds[0].Severity != "warning" || !strings.Contains(ds[0].Message, "incomplete") {

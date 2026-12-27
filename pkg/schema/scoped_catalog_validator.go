@@ -71,12 +71,13 @@ type scopeCheck struct {
 }
 
 type queryScope struct {
-	outer     *queryScope
-	sources   []scopeSource
-	names     map[string]scopeName
-	ctes      map[string]*Table
-	merged    map[string]mergedKey
-	coalesced scopeSource // Local grouping identity for FULL JOIN outputs.
+	outer           *queryScope
+	sources         []scopeSource
+	names           map[string]scopeName
+	ctes            map[string]*Table
+	merged          map[string]mergedKey
+	coalesced       scopeSource // Local grouping identity for FULL JOIN outputs.
+	skipSuggestions bool        // Lineage binds names without enumerating unrelated catalog entries.
 }
 
 // An incomplete source reserves its name but cannot establish a conflict
@@ -105,6 +106,7 @@ func qualifierKey(name string) string {
 // A nil table reserves the local name after a failed or incomplete lookup.
 type scopeSource struct {
 	schema, name, physical string
+	owner                  string // Canonical schema, retained when an alias hides the qualifier.
 	table                  *Table
 }
 
@@ -326,12 +328,12 @@ func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
 			c.errs = append(c.errs, ValidationError{Severity: "error", Message: err.Error()})
 		} else if src.table == nil {
 			d := ValidationError{Severity: "error", Message: fmt.Sprintf("table %q does not exist in schema", ref.Name)}
-			if owner != nil {
+			if owner != nil && !scope.skipSuggestions {
 				d.Suggestion = NewValidator(owner).suggestTable(src.name)
 			}
 			c.errs = append(c.errs, d)
 		} else {
-			src.schema = owner.Name
+			src.schema, src.owner = owner.Name, owner.Name
 		}
 	}
 	if src.table != nil && ref.ColumnAliases != nil {
@@ -560,11 +562,14 @@ func (scope *queryScope) qualified(id *ast.Identifier) (*scopeSource, *Validatio
 				return nil, nil
 			}
 			if _, ok := src.table.GetColumn(id.Name); !ok {
-				return nil, &ValidationError{
-					Severity:   "error",
-					Message:    fmt.Sprintf("column %q does not exist in table %q", id.Name, src.physical),
-					Suggestion: suggestColumn(src.table, id.Name),
+				d := &ValidationError{
+					Severity: "error",
+					Message:  fmt.Sprintf("column %q does not exist in table %q", id.Name, src.physical),
 				}
+				if !s.skipSuggestions {
+					d.Suggestion = suggestColumn(src.table, id.Name)
+				}
+				return nil, d
 			}
 			return src, nil
 		}

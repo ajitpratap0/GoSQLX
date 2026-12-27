@@ -1,0 +1,1 @@
+- Add `schema.TraceSelectLineage` to report the physical columns behind each output of a simple SELECT, with diagnostics for ambiguous references and unsupported expressions.

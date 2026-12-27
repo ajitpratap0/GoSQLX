@@ -473,6 +473,48 @@ verify which columns it exposes. Dialect-specific clauses and complex ambiguity
 rules are outside these checks. INSERT, UPDATE and DELETE use the existing
 catalog validator. An empty diagnostic list does not guarantee database acceptance.
 
+### Tracing SELECT output columns
+
+With the same catalog, `schema.TraceSelectLineage` identifies the physical
+columns used by each output. This query returns two outputs named `k`. Only
+the first depends on `public.users.id`. The join condition is checked, but
+`sales.orders.id` does not contribute to either output value.
+
+```go
+tree, err := gosqlx.Parse(`SELECT u.id + 1 AS k, 42 AS k FROM public.users u
+    JOIN sales.orders o ON o.id = u.id`)
+if err != nil {
+    return err
+}
+defer ast.ReleaseAST(tree)
+report := schema.TraceSelectLineage(tree, cat)
+for _, output := range report.Outputs {
+    fmt.Println(output.Ordinal, output.Name, output.Resolved, output.Inputs)
+}
+if !report.Complete {
+    fmt.Println(report.Diagnostics)
+}
+```
+
+The function borrows the tree and catalog read-only. It supports a single
+SELECT with literals, columns, aliases, parentheses and simple arithmetic
+over physical tables. Simple JOIN ON and WHERE predicates can use comparisons,
+AND, OR, NOT, LIKE and null checks. Other forms such as IN and BETWEEN are
+outside this subset. Function calls, including COUNT and COALESCE, and
+window expressions produce unresolved outputs. Check the diagnostic for
+the output ordinal or the failing predicate clause.
+
+Inputs
+use catalog spelling and appear once per output in first-use order. A resolved
+constant has no inputs. An unresolved output has no partial inputs. Wildcards
+and unsupported query shapes return diagnostics without output ordinals.
+Qualify a physical column when another projection uses its name as an alias.
+Dialects can bind that bare name differently, so the report marks it unresolved.
+The traversal limits are 128 levels and 4,096 visits per expression.
+Use `Complete` to check the whole report and `Resolved` for individual outputs.
+Predicate dependencies are excluded, so this report alone cannot establish
+whether dropping a column is safe.
+
 ### Window Functions (SQL-99)
 
 GoSQLX fully supports SQL-99 window functions with PARTITION BY, ORDER BY, and frame specifications:

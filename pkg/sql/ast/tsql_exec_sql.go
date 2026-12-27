@@ -29,7 +29,7 @@ func writeTSQLExecArgs(buf *bytes.Buffer, args []*ExecArg) {
 			buf.WriteString(", ")
 		}
 		first = false
-		buf.WriteString(arg.SQL())
+		writeTSQLExecArg(buf, arg)
 	}
 }
 
@@ -119,6 +119,11 @@ func (s *ExecArg) SQL() string {
 	}
 	buf := getBuf()
 	defer putBuf(buf)
+	writeTSQLExecArg(buf, s)
+	return buf.String()
+}
+
+func writeTSQLExecArg(buf *bytes.Buffer, s *ExecArg) {
 	if s.Name != "" {
 		buf.WriteString(s.Name)
 		buf.WriteString(" = ")
@@ -131,7 +136,6 @@ func (s *ExecArg) SQL() string {
 	if s.Output {
 		buf.WriteString(" OUTPUT")
 	}
-	return buf.String()
 }
 
 // SQL returns OPEN, FETCH, CLOSE, or DEALLOCATE.

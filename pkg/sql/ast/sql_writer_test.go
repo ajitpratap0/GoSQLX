@@ -398,3 +398,67 @@ func TestSQL_LeafAllocationBudget(t *testing.T) {
 	}
 	_ = sink
 }
+
+// Embedding an AST node promotes its private writer. PRINT must still use
+// the caller's public SQL method for expressions outside its literal path.
+type customPrintMessage struct{ *LiteralValue }
+
+func (*customPrintMessage) SQL() string { return "custom" }
+
+func TestTSQLLeafSQLParity(t *testing.T) {
+	var missing *Identifier
+	for _, tc := range []struct {
+		stmt Statement
+		want string
+	}{
+		{&DeclareStatement{Vars: []*VariableDecl{nil, {}, {Name: "@x", DataType: "INT", Default: missing}, nil}}, "DECLARE , @x INT = "},
+		{&ExecStatement{ModuleVar: "@p", Args: []*ExecArg{nil, {}, {Name: "@x", Output: true}, nil}}, "EXEC @p , @x =  OUTPUT"},
+		{&ExecStatement{Dynamic: []Expression{nil, &Identifier{Name: "@s"}, nil}, DynamicArgs: []*ExecArg{nil}}, "EXEC ( + @s + , )"},
+		{&PrintStatement{}, "PRINT "},
+		{&PrintStatement{Message: &customPrintMessage{&LiteralValue{Type: "string", Value: "inner"}}}, "PRINT custom"},
+	} {
+		if got := stmtSQL(tc.stmt); got != tc.want {
+			t.Errorf("%T: got %q, want %q", tc.stmt, got, tc.want)
+		}
+	}
+}
+
+func TestTSQLLeafSQLAllocations(t *testing.T) {
+	msg := &LiteralValue{Type: "string", Value: "it's ready"}
+	msg.EnsureExtras().Prefix = "N"
+	decl := &DeclareStatement{Vars: []*VariableDecl{
+		{Name: "@n", DataType: "INT"}, nil, {Name: "@s", DataType: "NVARCHAR(30)", Default: msg},
+	}}
+	exec := &ExecStatement{
+		ReturnVar: "@rc", Module: ObjectName{Name: "dbo.run"},
+		Args: []*ExecArg{{Value: msg}, nil, {Name: "@n", Default: true}},
+	}
+	dynamic := &ExecStatement{
+		Dynamic:     []Expression{&Identifier{Name: "@sql"}},
+		DynamicArgs: []*ExecArg{nil, {Value: &Identifier{Name: "@x"}, Output: true}, {Value: msg}},
+		AtServer:    "[remote]",
+	}
+	for _, tc := range []struct {
+		sql  func() string
+		want string
+	}{
+		{decl.SQL, "DECLARE @n INT, @s NVARCHAR(30) = N'it''s ready'"},
+		{exec.SQL, "EXEC @rc = dbo.run N'it''s ready', @n = DEFAULT"},
+		{dynamic.SQL, "EXEC (@sql, @x OUTPUT, N'it''s ready') AT [remote]"},
+		{(&PrintStatement{Message: msg}).SQL, "PRINT N'it''s ready'"},
+		{(&PrintStatement{Message: &Identifier{Name: "@@ROWCOUNT"}}).SQL, "PRINT @@ROWCOUNT"},
+		{(&PrintStatement{Message: (*LiteralValue)(nil)}).SQL, "PRINT "},
+	} {
+		if got := tc.sql(); got != tc.want {
+			t.Fatalf("got %q, want %q", got, tc.want)
+		}
+		if !raceDetectorEnabled { // The race detector randomly drops pooled buffers.
+			var got string
+			n := testing.AllocsPerRun(200, func() { got = tc.sql() })
+			t.Logf("%q: %g allocs/op", got, n)
+			if n > 1 {
+				t.Errorf("%q allocated %v times, want only the result string", got, n)
+			}
+		}
+	}
+}

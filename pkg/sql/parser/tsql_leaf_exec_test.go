@@ -13,6 +13,8 @@ import (
 func TestTSQLExecLeafClauses(t *testing.T) {
 	for _, sql := range []string{
 		"EXECUTE AS USER = 'bob'", "EXECUTE AS LOGIN = 'app' WITH NO REVERT", "EXEC dbo.p", "EXEC [db].[schema].[p]", "EXEC \"schema\".\"p\"", "EXECUTE @proc",
+		"EXEC [dbo].[p] @s = N'it''s ready', @n = DEFAULT", "EXEC @proc @x OUTPUT",
+		"EXEC (@sql, N'it''s ready', @x OUTPUT) AT [remote]",
 		"EXEC @ret = dbo.p @x = 1 OUTPUT, DEFAULT", "EXEC ('SELECT 1')",
 		"EXEC (@sql + N' more', @x OUTPUT) AT [server]", "EXEC dbo.p AS USER = 'bo''b'",
 		"EXEC dbo.p AS LOGIN = 'bob' WITH RECOMPILE", "EXEC dbo.p WITH RESULT SETS NONE",
@@ -57,7 +59,7 @@ func TestTSQLExecLeafFields(t *testing.T) {
 
 func TestTSQLExecLeafFallbacks(t *testing.T) {
 	for _, sql := range []string{
-		"EXEC dbo.p WITH",
+		"EXEC dbo.p WITH", "EXEC (@sql, )", "EXEC dbo.p @x = 1 extra",
 		"EXEC dbo.p AS USER = N'bob'",
 		`EXEC [db]."p"`,              // NameQuote represents one delimiter style.
 		`EXEC dbo.p @x OUT`,          // ExecArg renders the OUTPUT spelling.

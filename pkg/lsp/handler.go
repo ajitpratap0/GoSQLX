@@ -122,14 +122,14 @@ type Handler struct {
 	debounceMu     sync.Mutex
 	debounceTimers map[string]*time.Timer
 
-	// dialectMu guards dialect, which is set from the client's
+	// dialectMu guards settings, which are set from the client's
 	// initializationOptions or workspace/didChangeConfiguration and read by
 	// every feature that tokenizes, parses or offers keywords (see dialect.go).
 	dialectMu sync.RWMutex
-	dialect   keywords.SQLDialect
+	settings  diagnosticSettings
 
-	// publishMu serialises the dialect staleness check and the publish in
-	// validateDocument, so diagnostics computed under a superseded dialect
+	// publishMu serialises the settings check and publication so
+	// diagnostics computed under a superseded dialect or profile
 	// can never be published after the ones that replace them.
 	publishMu sync.Mutex
 
@@ -162,7 +162,7 @@ func NewHandler(server *Server) *Handler {
 		server:         server,
 		keywords:       keywords.New(keywords.DialectGeneric, true),
 		debounceTimers: make(map[string]*time.Timer),
-		dialect:        keywords.DialectGeneric,
+		settings:       diagnosticSettings{dialect: keywords.DialectGeneric, profile: "off"},
 	}
 }
 
@@ -228,6 +228,7 @@ func (h *Handler) handleInitialize(params json.RawMessage) (*InitializeResult, e
 	h.server.Logger().Printf("Initialize request from client, rootURI: %s", initParams.RootURI)
 	initDialect, dialectErr := dialectFromInitOptions(initParams.InitializationOptions)
 	h.setDialect(initDialect)
+	h.configure("", initParams.InitializationOptions)
 	h.noteDialectSetting(initDialectName(initParams.InitializationOptions))
 	h.warnUnknownDialect(dialectErr)
 	if ws := initParams.Capabilities.Workspace; ws != nil && ws.SemanticTokens != nil {
@@ -300,6 +301,7 @@ func (h *Handler) handleDidOpen(params json.RawMessage) {
 	}
 
 	h.server.Logger().Printf("Document opened: %s", p.TextDocument.URI)
+	h.cancelValidation(p.TextDocument.URI)
 
 	// Check document size limit
 	if len(p.TextDocument.Text) > h.server.MaxDocumentSizeBytes() {
@@ -340,6 +342,7 @@ func (h *Handler) handleDidChange(params json.RawMessage) {
 
 	h.server.Logger().Printf("Document changed: %s (version %d)", p.TextDocument.URI, p.TextDocument.Version)
 
+	h.cancelValidation(p.TextDocument.URI)
 	h.server.Documents().Update(
 		p.TextDocument.URI,
 		p.TextDocument.Version,
@@ -364,17 +367,14 @@ func (h *Handler) handleDidChange(params json.RawMessage) {
 		return
 	}
 
-	// Debounce diagnostics — cancel existing timer and schedule new one
+	// Keep the timer registered until publication so a save, edit, close or
+	// configuration change can supersede even an already running validation.
 	uri := p.TextDocument.URI
 	version := p.TextDocument.Version
+	cfg := h.diagnosticSettings()
 	h.debounceMu.Lock()
-	if t, ok := h.debounceTimers[uri]; ok {
-		t.Stop()
-	}
-	h.debounceTimers[uri] = time.AfterFunc(300*time.Millisecond, func() {
-		h.debounceMu.Lock()
-		delete(h.debounceTimers, uri)
-		h.debounceMu.Unlock()
+	var timer *time.Timer
+	timer = time.AfterFunc(300*time.Millisecond, func() {
 		// Timer callbacks run outside the server loop's recover; a panic here
 		// would otherwise terminate the process.
 		defer func() {
@@ -382,9 +382,26 @@ func (h *Handler) handleDidChange(params json.RawMessage) {
 				h.server.Logger().Printf("Panic validating %s: %v\n%s", uri, value, debug.Stack())
 			}
 		}()
-		h.validateDocument(uri, content, version)
+		diagnostics := cfg.diagnostics(uri, content, h.utf8Pos())
+		h.debounceMu.Lock()
+		defer h.debounceMu.Unlock()
+		if h.debounceTimers[uri] != timer {
+			return
+		}
+		delete(h.debounceTimers, uri)
+		h.publishDiagnostics(uri, version, cfg, diagnostics)
 	})
+	h.debounceTimers[uri] = timer
 	h.debounceMu.Unlock()
+}
+
+func (h *Handler) cancelValidation(uri string) {
+	h.debounceMu.Lock()
+	defer h.debounceMu.Unlock()
+	if t := h.debounceTimers[uri]; t != nil {
+		t.Stop()
+		delete(h.debounceTimers, uri)
+	}
 }
 
 // handleDidClose handles document close notifications
@@ -398,14 +415,7 @@ func (h *Handler) handleDidClose(params json.RawMessage) {
 
 	h.server.Logger().Printf("Document closed: %s", p.TextDocument.URI)
 
-	// Cancel any pending debounce timer for this document
-	h.debounceMu.Lock()
-	if t, ok := h.debounceTimers[p.TextDocument.URI]; ok {
-		t.Stop()
-		delete(h.debounceTimers, p.TextDocument.URI)
-	}
-	h.debounceMu.Unlock()
-
+	h.cancelValidation(p.TextDocument.URI)
 	h.server.Documents().Close(p.TextDocument.URI)
 
 	// Clear diagnostics for closed document
@@ -434,30 +444,42 @@ func (h *Handler) handleDidSave(params json.RawMessage) {
 		}
 	}
 
-	if content != "" {
+	if content != "" && len(content) <= h.server.MaxDocumentSizeBytes() {
+		h.cancelValidation(p.TextDocument.URI)
 		h.validateDocument(p.TextDocument.URI, content, 0)
 	}
 }
 
 // validateDocument parses the SQL and publishes diagnostics
 func (h *Handler) validateDocument(uri, content string, version int) {
-	// Use ParseWithRecovery for multi-error diagnostics so the user sees
-	// every problem at once instead of fixing them one-by-one.
-	dialect := h.currentDialect()
-	_, errs := parseWithRecoveryForDialect(content, dialect)
-	diagnostics := buildDiagnostics(content, errs, h.utf8Pos())
+	cfg := h.diagnosticSettings()
+	h.publishDiagnostics(uri, version, cfg, cfg.diagnostics(uri, content, h.utf8Pos()))
+}
+
+func (cfg diagnosticSettings) diagnostics(uri, content string, utf8Pos bool) []Diagnostic {
+	_, errs := parseWithRecoveryForDialect(content, cfg.dialect)
+	if len(errs) != 0 {
+		return buildDiagnostics(content, errs, utf8Pos)
+	}
+	if cfg.profile != "off" {
+		return cfg.lint(uri, content, utf8Pos)
+	}
+	return nil
+}
+
+func (h *Handler) publishDiagnostics(uri string, version int, cfg diagnosticSettings, diagnostics []Diagnostic) {
 	if diagnostics == nil {
 		// Publish an empty (non-nil) slice so the JSON stays "diagnostics":[].
 		diagnostics = []Diagnostic{}
 	}
 
-	// Publish diagnostics, unless the dialect changed while parsing: the
-	// dialect change re-validates every open document (see
+	// Publish diagnostics, unless settings changed while parsing: the
+	// settings change re-validates every open document (see
 	// revalidateOpenDocuments), and that result must not be overwritten.
 	h.publishMu.Lock()
 	defer h.publishMu.Unlock()
-	if h.currentDialect() != dialect {
-		h.server.Logger().Printf("Dropped diagnostics for %s: dialect changed during validation", uri)
+	if h.diagnosticSettings() != cfg {
+		h.server.Logger().Printf("Dropped diagnostics for %s: settings changed during validation", uri)
 		return
 	}
 	h.server.SendNotification("textDocument/publishDiagnostics", PublishDiagnosticsParams{
@@ -1879,6 +1901,10 @@ func (h *Handler) handleCodeAction(params json.RawMessage) ([]CodeAction, error)
 // getCodeActionsForDiagnostic generates code actions for a specific diagnostic
 func (h *Handler) getCodeActionsForDiagnostic(uri string, diag Diagnostic) []CodeAction {
 	actions := []CodeAction{}
+	// Lint locations mark a point, not a safe replacement range.
+	if code, ok := diag.Code.(string); ok && strings.HasPrefix(code, "L0") {
+		return actions
+	}
 	msg := strings.ToLower(diag.Message)
 
 	// Common SQL error fixes
@@ -2053,19 +2079,14 @@ func (h *Handler) noteDialectSetting(name string) bool {
 // setDialect records the SQL dialect used by all language features and
 // reports whether it differs from the previous one.
 func (h *Handler) setDialect(d keywords.SQLDialect) bool {
-	h.dialectMu.Lock()
-	changed := h.dialect != d
-	h.dialect = d
-	h.dialectMu.Unlock()
+	changed, _ := h.configure(d, nil)
 	h.server.Logger().Printf("SQL dialect: %s", d)
 	return changed
 }
 
 // currentDialect returns the SQL dialect used by all language features.
 func (h *Handler) currentDialect() keywords.SQLDialect {
-	h.dialectMu.RLock()
-	defer h.dialectMu.RUnlock()
-	return h.dialect
+	return h.diagnosticSettings().dialect
 }
 
 // semanticTokenSpec describes how a highlight.Category is reported to LSP

@@ -1,0 +1,1 @@
+- The GitHub Action accepts `lint-profile: full` to run all 30 rules when `lint: true`. The default `core` profile keeps the original ten rules and works with older CLIs.

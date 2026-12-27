@@ -123,6 +123,13 @@
           "scope": "resource",
           "description": "Enable real-time SQL validation"
         },
+        "gosqlx.lintProfile": {
+          "type": "string",
+          "enum": ["off", "core", "full"],
+          "default": "off",
+          "scope": "window",
+          "description": "SQL diagnostics for all open documents. Use off for syntax only, core for L001-L010 or full for L001-L030."
+        },
         "gosqlx.dialect": {
           "type": "string",
           "enum": [

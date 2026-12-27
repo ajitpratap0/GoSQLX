@@ -13,7 +13,7 @@ inputs:
     default: '**/*.sql'
 
   rules:
-    description: 'Not used: `gosqlx lint` always runs rules L001-L010. Kept so existing workflows that set it keep working; a non-empty value logs a warning.'
+    description: 'Ignored for compatibility. A non-empty value logs a warning. Use lint-profile to select the rule set.'
     required: false
     default: ''
 
@@ -28,9 +28,14 @@ inputs:
     default: 'true'
 
   lint:
-    description: 'Enable SQL linting with gosqlx lint (rules L001-L010); fails per the severity input when fail-on-error is true'
+    description: 'Run gosqlx lint on each file using lint-profile and the severity threshold'
     required: false
     default: 'false'
+
+  lint-profile:
+    description: 'Rule set when lint is enabled. Use core (L001-L010) or full (L001-L030). Full requires a CLI with --profile support.'
+    required: false
+    default: 'core'
 
   format-check:
     description: 'Check if SQL files are properly formatted (CI mode)'
@@ -470,6 +475,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         INPUT_DIALECT: ${{ inputs.dialect }}
+        INPUT_LINT_PROFILE: ${{ inputs.lint-profile }}
         INPUT_SEVERITY: ${{ inputs.severity }}
         INPUT_RULES: ${{ inputs.rules }}
         INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
@@ -477,7 +483,7 @@ runs:
         echo "::group::SQL Linting"
 
         if [ -n "$INPUT_RULES" ]; then
-          echo "::warning::The rules input is not used: gosqlx lint runs rules L001-L010"
+          echo "::warning::The rules input is not used. Select a rule set with lint-profile."
         fi
 
         # gosqlx lint exits 1 on error-severity violations and syntax errors;
@@ -491,7 +497,23 @@ runs:
             LINT_ARGS=(--fail-on-warn)
             ;;
           *)
-            echo "::error::Invalid severity '$INPUT_SEVERITY': use error, warning or info"
+            echo "::error::Invalid severity. Use error, warning or info."
+            exit 1
+            ;;
+        esac
+
+        case "$INPUT_LINT_PROFILE" in
+          core) ;;  # Older CLIs use core by default and have no --profile flag.
+          full)
+            # Fail once for an incompatible binary, even in advisory mode.
+            if ! "$HOME/go/bin/gosqlx" lint --profile full --help >/dev/null 2>&1; then
+              echo "::error::lint-profile full requires a GoSQLX CLI with --profile support. Check gosqlx-version."
+              exit 1
+            fi
+            LINT_ARGS+=(--profile full)
+            ;;
+          *)
+            echo "::error::Invalid lint-profile. Use core or full."
             exit 1
             ;;
         esac
@@ -502,7 +524,7 @@ runs:
           if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
             DIALECT_ARGS=(--dialect "$INPUT_DIALECT")
           else
-            echo "::warning::Invalid dialect '$INPUT_DIALECT', skipping dialect flag"
+            echo "::warning::Invalid dialect, skipping dialect flag"
           fi
         fi
 
@@ -525,6 +547,7 @@ runs:
         # Add to summary
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "### Linting Results" >> $GITHUB_STEP_SUMMARY
+        echo "Lint profile: $INPUT_LINT_PROFILE" >> $GITHUB_STEP_SUMMARY
         echo "Files failing lint (severity ${INPUT_SEVERITY:-warning}): $LINT_FAILED" >> $GITHUB_STEP_SUMMARY
 
         if [ $LINT_FAILED -gt 0 ]; then

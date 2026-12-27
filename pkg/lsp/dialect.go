@@ -29,7 +29,7 @@ import (
 
 // Dialect routing
 //
-// The configured dialect (Handler.dialect) drives every feature that
+// The configured dialect (Handler.settings.dialect) drives every feature that
 // tokenizes or parses: diagnostics, formatting, document symbols and
 // semantic tokens. Completion and hover additionally offer the dialect's
 // own keywords.
@@ -180,36 +180,7 @@ func dialectKeywordHover(upperWord string, d keywords.SQLDialect) string {
 	return fmt.Sprintf("**%s** - %s-specific keyword.", upperWord, dialectDisplayName(d))
 }
 
-// dialectFromSettings extracts the dialect from workspace/didChangeConfiguration
-// settings shaped {"gosqlx": {"dialect": "mysql"}}. ok is false when the
-// settings carry no gosqlx.dialect entry at all (for example the null
-// settings vscode-languageclient sends without a configurationSection), in
-// which case the current dialect is kept. A present but non-string, empty or
-// unrecognised value is validated exactly like initializationOptions and
-// falls back to DialectGeneric, so a live change and a server restart with
-// the same setting always agree.
-func dialectFromSettings(settings any) (d keywords.SQLDialect, ok bool, err error) {
-	root, isMap := settings.(map[string]any)
-	if !isMap {
-		return "", false, nil
-	}
-	section, isMap := root["gosqlx"].(map[string]any)
-	if !isMap {
-		return "", false, nil
-	}
-	if _, present := section["dialect"]; !present {
-		return "", false, nil
-	}
-	d, err = dialectFromInitOptions(section)
-	return d, true, err
-}
-
-// handleDidChangeConfiguration applies a gosqlx.dialect change without a
-// server restart. When the dialect actually changes, diagnostics of every
-// open document are re-published under the new dialect and, if the client
-// advertised workspace.semanticTokens.refreshSupport, the client is asked to
-// re-request semantic tokens. Hover, completion, formatting and document
-// symbols read the dialect per request and need no refresh.
+// Apply dialect and lint changes in one pass. Only dialect affects highlighting.
 func (h *Handler) handleDidChangeConfiguration(params json.RawMessage) {
 	var p DidChangeConfigurationParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -218,46 +189,40 @@ func (h *Handler) handleDidChangeConfiguration(params json.RawMessage) {
 		return
 	}
 
-	d, ok, dialectErr := dialectFromSettings(p.Settings)
-	if !ok {
-		h.server.Logger().Printf("workspace/didChangeConfiguration: no gosqlx.dialect setting; keeping %s", h.currentDialect())
-		return
+	root, _ := p.Settings.(map[string]any)
+	section, _ := root["gosqlx"].(map[string]any)
+	var d keywords.SQLDialect
+	if _, present := section["dialect"]; present {
+		var err error
+		d, err = dialectFromInitOptions(section)
+		if h.noteDialectSetting(dialectSettingName(p.Settings)) {
+			h.warnUnknownDialect(err)
+		}
 	}
-	// Warn once per configured value: a client that re-sends the same
-	// unknown name with every settings change is not warned again.
-	if h.noteDialectSetting(dialectSettingName(p.Settings)) {
-		h.warnUnknownDialect(dialectErr)
-	}
-	if !h.setDialect(d) {
+	dialectChanged, profileChanged := h.configure(d, section)
+	if !dialectChanged && !profileChanged {
 		return
 	}
 
 	h.revalidateOpenDocuments()
 
-	if h.semanticRefresh.Load() {
+	if dialectChanged && h.semanticRefresh.Load() {
 		h.server.sendRequest("workspace/semanticTokens/refresh", nil)
 	}
 }
 
 // revalidateOpenDocuments re-publishes diagnostics for every open document
-// that is within the size limit, using the current dialect.
+// that is within the size limit, using the current dialect and profile.
 //
 // Each document is re-fetched just before it is validated, so a document
 // closed or edited since the snapshot is skipped or validated at its current
 // version rather than publishing diagnostics for stale content. A pending
 // debounced didChange validation is cancelled: it would only re-validate the
-// same content. One that is already running and parsed under the previous
-// dialect is dropped by validateDocument's dialect check.
+// same content. Its callback checks ownership before publishing.
 func (h *Handler) revalidateOpenDocuments() {
 	docs := h.server.Documents()
 	for _, snap := range docs.snapshots() {
-		h.debounceMu.Lock()
-		if t, ok := h.debounceTimers[snap.URI]; ok {
-			t.Stop()
-			delete(h.debounceTimers, snap.URI)
-		}
-		h.debounceMu.Unlock()
-
+		h.cancelValidation(snap.URI)
 		doc, ok := docs.Get(snap.URI)
 		if !ok || len(doc.Content) > h.server.MaxDocumentSizeBytes() {
 			continue

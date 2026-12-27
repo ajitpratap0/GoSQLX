@@ -74,7 +74,7 @@ All 7 GoSQLX SQL tools are available instantly:
 - `parse_sql` - Parse SQL into AST statement types
 - `extract_metadata` - Extract tables, columns, and functions
 - `security_scan` - Detect SQL injection patterns
-- `lint_sql` - Lint against the ten style rules L001–L010 (not the L011–L030 safety, performance and naming rules)
+- `lint_sql` - Check style with the default `core` profile (L001–L010) or choose `full` for all 30 rules
 - `analyze_sql` - Run all 6 tools in one concurrent request
 
 ### Rate Limits
@@ -316,7 +316,7 @@ All tools accept a required `sql` string parameter. An empty string is valid inp
 - **Tool errors** (`isError: true`, message in the text content): input problems the model can fix, such as a missing, null or non-string `sql`, SQL that `parse_sql`, `extract_metadata` or `format_sql` cannot parse, or an optional argument of the wrong type or out of range (the message names the argument).
 - **JSON-RPC errors**: unknown tools, malformed requests and genuine server faults.
 
-Optional arguments must match their schema type. Absent or `null` means the default. For clients that stringify scalars, `"true"`/`"false"` and decimal-integer strings are also accepted.
+Optional arguments must match their schema type. Omitting an argument selects its default. An explicit `null` also selects the default except for `lint_sql.profile`, which requires a string when supplied. For clients that stringify scalars, `"true"`/`"false"` and decimal-integer strings are also accepted.
 
 ---
 
@@ -556,13 +556,16 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 
 ### lint\_sql
 
-**Description**: Lint SQL against the ten GoSQLX style rules L001–L010, the same set `gosqlx lint` runs, with L005's maximum line length fixed at 100 characters. The safety, performance and naming rules L011–L030, which `gosqlx.Lint` also runs, are not applied.
+By default, `lint_sql` runs the ten style rules L001–L010, just like `gosqlx lint`. Set `profile` to `"full"` to add the [safety, performance and naming rules](LINTING_RULES.md#safety-rules) L011–L030. Both profiles use a 100-character line limit for L005.
+
+For example, `{"sql":"DELETE FROM users","profile":"full"}` reports L011 at line 1, column 1 and returns `passed: false`. The default profile passes this query.
 
 #### Parameters
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `sql` | string | yes | The SQL string to lint |
+| `profile` | string | no | `core` (default) or `full`. Values are case-sensitive. Empty strings, unknown names and non-string values including `null` return a tool error. |
 | `dialect` | string | no | Defaults to generic parsing; one of the dialects listed under `validate_sql`. Aliases (`mssql`, `tsql`, `postgres`, `pg`) are accepted. Use `sqlserver` to analyse T-SQL blocks such as `BEGIN TRY ... END CATCH`. An unknown dialect is a tool error |
 
 #### Response
@@ -575,7 +578,7 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 | `passed` | boolean | The `gosqlx lint` exit code as a boolean: `false` when the SQL does not parse or has an error-severity violation. Warnings and info do not fail (the CLI fails warnings only with `--fail-on-warn`) |
 | `parse_error` | string | Present when the SQL does not tokenize or parse; the text rules still report their violations |
 
-#### Lint Rules
+#### Core rules in both profiles
 
 | Rule | Name | Category |
 |------|------|----------|
@@ -640,7 +643,7 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 | `parse` | object | Output of `parse_sql` |
 | `metadata` | object | Output of `extract_metadata` |
 | `security` | object | Output of `security_scan` |
-| `lint` | object | Output of `lint_sql` |
+| `lint` | object | Output of `lint_sql` with the `core` profile. To use `full`, call `lint_sql` directly. |
 | `format` | object | Output of `format_sql` (indent_size=2, defaults) |
 | `errors` | object | *(present only on partial failure)* Map of tool name → error message |
 

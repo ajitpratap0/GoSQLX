@@ -12,7 +12,7 @@ Ultra-fast SQL validation, linting, and formatting for your CI/CD pipelines. **1
 - **Multi-Dialect Support**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
 - **Comprehensive Validation**: Syntax checking with detailed error reporting
 - **Format Checking**: Ensure consistent SQL formatting across your codebase
-- **Linting**: `gosqlx lint` rules L001-L010, failing the build at the `severity` you choose
+- **Linting**: Choose the `core` or `full` rule set and the `severity` that fails the build
 - **Zero Configuration**: Works out of the box with intelligent defaults
 - **Production Ready**: Race-free, memory-efficient with object pooling
 
@@ -103,9 +103,10 @@ jobs:
 |-------|-------------|----------|---------|
 | `files` | Glob pattern for SQL files | Yes | `**/*.sql` |
 | `validate` | Enable SQL validation | No | `true` |
-| `lint` | Run `gosqlx lint` (rules L001-L010) on each file | No | `false` |
+| `lint` | Run `gosqlx lint` on each file | No | `false` |
+| `lint-profile` | Select `core` (L001-L010) or `full` (L001-L030) when linting | No | `core` |
 | `severity` | Lint severity that fails the build: `error` (error-severity violations and syntax errors) or `warning` (also warnings, via `--fail-on-warn`). `info` behaves like `warning`, because info rules never fail `gosqlx lint` | No | `warning` |
-| `rules` | Not used: `gosqlx lint` always runs L001-L010. Kept for compatibility; a non-empty value logs a warning | No | `` |
+| `rules` | Ignored for compatibility. A non-empty value logs a warning | No | `` |
 | `format-check` | Check SQL formatting | No | `false` |
 | `fail-on-error` | Fail build on errors | No | `true` |
 | `config` | Path to config file | No | `` |
@@ -124,6 +125,21 @@ jobs:
 | `formatted-files` | Number of files needing formatting |
 | `validation-time` | Total validation time (ms) |
 | `lint-failed-files` | Number of files that failed lint at the `severity` input |
+
+### Lint profiles
+
+Enable linting with `lint: true`. The default `core` profile runs ten style rules and works with older CLIs because the action omits `--profile`. Choose `full` to add safety, performance and naming checks. For example, `DELETE FROM users` triggers L011 under `full`.
+
+```yaml
+- uses: ajitpratap0/GoSQLX@v1
+  with:
+    lint: true
+    lint-profile: full
+    severity: error
+    fail-on-error: false
+```
+
+This example reports failing files without failing the build. Both profiles use the same severity thresholds and `lint-failed-files` output. When the lint step runs, an invalid profile or a CLI without the requested `--profile full` support fails the step before processing files, even in advisory mode. If you pin `gosqlx-version`, check that `gosqlx lint --help` lists `--profile` before opting in.
 
 ### Lint severity
 

@@ -25,9 +25,14 @@ GoSQLX ships 30 linting rules in six categories: whitespace, style, keywords, sa
 | `pkg/linter` | The rules you pass to `linter.New(...)`. All 30 rule constructors are exported from `pkg/linter/rules/*` |
 | `gosqlx lint` or `gosqlx lint --profile core` | The ten style rules (L001-L010) |
 | `gosqlx lint --profile full` | All 30 rules (L001-L030) |
-| `gosqlx action` and the MCP `lint_sql` tool | The ten style rules (L001-L010) |
+| `gosqlx action` subcommand | The ten style rules (L001-L010) by default |
+| [GitHub Action](../ACTION_README.md) with `lint: true` | `lint-profile: core` (default) or `lint-profile: full`. The latter requires a CLI with `--profile` support. |
+| [MCP](MCP_GUIDE.md) | `lint_sql` accepts `profile` set to `core` (default) or `full`. The lint step in `analyze_sql` always uses `core`. |
+| [Language server](LSP_GUIDE.md) and VS Code | `gosqlx.lintProfile` defaults to `off` for syntax diagnostics only. Choose `core` or `full` to add lint diagnostics. |
 
-The full profile adds safety, performance and naming checks. Both CLI profiles default to a 100-character limit for L005. Use `--max-length 120` to match `gosqlx.Lint`. In Go, `rules.FullRules(cfg)` accepts the same `rules.CoreConfig` as `rules.CoreRules(cfg)`. The LSP server reports syntax diagnostics and does not run lint rules.
+The full profile adds safety, performance and naming checks. Both CLI profiles default to a 100-character limit for L005. Use `--max-length 120` to match `gosqlx.Lint`. In Go, `rules.FullRules(cfg)` accepts the same `rules.CoreConfig` as `rules.CoreRules(cfg)`.
+
+For example, `DELETE FROM users` triggers L011 only under `full`. The CLI exits with an error and `lint_sql` reports `passed: false`. The Action counts a failing file and respects `fail-on-error`. Editors display a diagnostic without editing the query.
 
 ---
 
@@ -731,8 +736,8 @@ The core profile does not check L011. The separate `--security` scanner is
 opt-in for either profile. With `--auto-fix`, the remaining violations determine
 the result.
 
-The MCP `lint_sql` tool and the C and Python bindings report `passed` for
-L001-L010. The WASM playground reports it for L001-L030.
+The MCP `lint_sql` tool reports `passed` for the selected profile. The C and
+Python bindings report it for L001-L010 and the WASM playground for L001-L030.
 
 | Code | Meaning |
 |------|---------|

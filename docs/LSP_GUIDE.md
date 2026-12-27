@@ -21,7 +21,7 @@ The GoSQLX Language Server Protocol (LSP) implementation provides real-time SQL 
 
 ### Key Features
 
-- **Real-time Diagnostics**: Syntax error detection with precise error positions
+- **Real-time Diagnostics**: Syntax errors and optional SQL lint findings
 - **Code Completion**: 100+ SQL keywords, functions, and 23 snippet templates
 - **Hover Documentation**: Inline help for 70+ SQL keywords
 - **Document Formatting**: Intelligent SQL formatting with configurable options
@@ -298,8 +298,7 @@ section:
   re-requests highlighting. Other features read the dialect on each request.
 
 The VS Code extension sends `gosqlx.dialect` as `initializationOptions.dialect`
-and restarts the server when the setting changes; it does not send
-`workspace/didChangeConfiguration`. Other clients can push the setting with
+and restarts the server when the dialect changes. Other clients can push the setting with
 `workspace/didChangeConfiguration` or restart the server (in nvim-lspconfig,
 `:LspRestart`).
 
@@ -333,6 +332,40 @@ Any client sends the initial setting in the `initialize` request:
   }
 }
 ```
+
+### Lint profiles
+
+Set `gosqlx.lintProfile` in VS Code to choose diagnostics for all SQL documents
+in the window. Changing the profile rechecks open documents without a restart.
+
+| Profile | Diagnostics |
+| --- | --- |
+| `off` (default) | Syntax errors only |
+| `core` | Syntax errors and the ten style rules L001–L010 |
+| `full` | Syntax errors and all 30 rules L001–L030, including safety, performance and naming |
+
+Other clients can set `initializationOptions.lintProfile` alongside `dialect`
+at startup, for example `{"dialect":"mysql","lintProfile":"core"}`. To change
+the profile at runtime, send this notification.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "workspace/didChangeConfiguration",
+  "params": { "settings": { "gosqlx": { "lintProfile": "full" } } }
+}
+```
+
+Missing or invalid profile values keep the current profile. A single notification
+can change both settings. The server republishes diagnostics once per open
+document within the size limit and clears previous lint findings on `off`.
+Syntax errors always take priority. Lint runs only after a successful parse
+and uses the active dialect and the CLI's default rule settings.
+
+For example, `DELETE FROM users` reports error `L011` only with `full`.
+Each finding has source `gosqlx`, the rule ID as its code and the rule's
+severity. The range marks the character at the reported location in the
+negotiated position encoding. Lint findings offer no automatic edits.
 
 ### Diagnostic Debouncing
 

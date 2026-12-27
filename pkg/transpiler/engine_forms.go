@@ -229,6 +229,12 @@ func (w *hazardWalk) checkCallName(f *ast.FunctionCall, pos models.Location) {
 	}
 	name := strings.ToUpper(f.Name)
 	switch name {
+	case "ISNULL":
+		// SQL Server's ISNULL replaces a missing value. The source call
+		// tests for NULL and can serve as either a predicate or a number.
+		if w.to == dSQLServer && (mysqlFamily(w.from) || w.from == dClickHouse) && len(f.Arguments) == 1 {
+			w.syntaxError("one-argument ISNULL", "use x IS NULL in a predicate or CASE WHEN x IS NULL THEN 1 ELSE 0 END for a number", pos)
+		}
 	case "TIME":
 		if w.from == dSQLite && w.to == dPostgres {
 			w.syntaxError("SQLite time()", "choose a PostgreSQL time expression and check the time zone and modifiers", pos)

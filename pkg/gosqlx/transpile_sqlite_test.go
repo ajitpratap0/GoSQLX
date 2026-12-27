@@ -1,0 +1,102 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package gosqlx
+
+import (
+	"database/sql"
+	"errors"
+	"slices"
+	"testing"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler"
+)
+
+// TestTranspileSQLiteRows checks values and order on a real SQLite engine
+// (#1149). Only the fixed SELECTs below are eligible for execution.
+func TestTranspileSQLiteRows(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+
+	// The duplicate 4 needs an explicit tie-breaker. PostgreSQL and SQLite
+	// disagree on where NULL sorts, including inside a window.
+	const data = " FROM (SELECT 4 AS id, 4 AS v UNION ALL SELECT 2, NULL UNION ALL SELECT 3, -2 UNION ALL SELECT 1, 4) AS t"
+	type row [2]any
+	cases := []struct {
+		name    string
+		from    keywords.SQLDialect
+		query   string
+		want    []row
+		refusal string
+	}{
+		{name: "ascending", from: keywords.DialectPostgreSQL,
+			query: "SELECT id, v" + data + " ORDER BY v, id",
+			want:  []row{{int64(3), int64(-2)}, {int64(1), int64(4)}, {int64(4), int64(4)}, {int64(2), nil}}},
+		{name: "descending fetch", from: keywords.DialectPostgreSQL,
+			query: "SELECT id, v" + data + " ORDER BY v DESC, id FETCH FIRST 2 ROWS ONLY",
+			want:  []row{{int64(2), nil}, {int64(1), int64(4)}}},
+		{name: "window", from: keywords.DialectPostgreSQL,
+			query: "SELECT id, ROW_NUMBER() OVER (ORDER BY v, id)" + data + " ORDER BY id",
+			want:  []row{{int64(1), int64(2)}, {int64(2), int64(4)}, {int64(3), int64(1)}, {int64(4), int64(3)}}},
+		{name: "null arithmetic", from: keywords.DialectMySQL,
+			query: "SELECT id, ISNULL(v) + 2 * COALESCE(v, 0)" + data + " ORDER BY id",
+			want:  []row{{int64(1), int64(8)}, {int64(2), int64(1)}, {int64(3), int64(-4)}, {int64(4), int64(8)}}},
+		{name: "leap day", from: keywords.DialectPostgreSQL,
+			query: "SELECT DATE '2024-02-28' + 1, DATE '2024-03-01' - DATE '2024-02-28'",
+			want:  []row{{"2024-02-29", int64(2)}}},
+		{name: "substring", from: keywords.DialectPostgreSQL,
+			query: "SELECT SUBSTRING('abcde' FROM 2 FOR 3), SUBSTRING(NULL FROM 2 FOR 3)",
+			want:  []row{{"bcd", nil}}},
+		{name: "multiset difference", from: keywords.DialectPostgreSQL,
+			query: "SELECT 1 EXCEPT ALL SELECT 1", refusal: "EXCEPT ALL"},
+		{name: "quantified comparison", from: keywords.DialectSQLServer,
+			query: "SELECT 1 WHERE 2 > ALL (SELECT 1)", refusal: "ANY / SOME / ALL (subquery)"},
+	}
+	var attempted, matched, refused int
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			attempted++
+			out, err := Transpile(tc.query, tc.from, keywords.DialectSQLite)
+			if tc.refusal != "" {
+				var u *transpiler.UnsupportedConstructError
+				if !errors.As(err, &u) || u.Target != keywords.DialectSQLite ||
+					u.Output || u.Construct != tc.refusal || out != "" {
+					t.Fatalf("got %q, %v; want SQLite refusal for %q and no SQL", out, err, tc.refusal)
+				}
+				refused++
+				return
+			}
+			if err != nil {
+				t.Fatalf("transpile %q: %v", tc.query, err)
+			}
+			rows, err := db.Query(out)
+			if err != nil {
+				t.Fatalf("SQLite rejected %q: %v", out, err)
+			}
+			defer func() { _ = rows.Close() }()
+			var got []row
+			for rows.Next() {
+				var r row
+				if err := rows.Scan(&r[0], &r[1]); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, r)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("%q: got %#v, want %#v", out, got, tc.want)
+			}
+			matched++
+		})
+	}
+	t.Logf("SQLite: %d SELECTs attempted, %d matched expected rows, %d expected refusals", attempted, matched, refused)
+}

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"unsafe"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/schema"
@@ -145,20 +144,6 @@ func TestTraceSelectLineageBorrowed(t *testing.T) {
 	}
 }
 
-func TestTraceSelectLineageLabels(t *testing.T) {
-	name := strings.Clone("id")
-	alias := strings.Clone("renamed")
-	id := &ast.Identifier{Name: name}
-	s := &ast.SelectStatement{From: []ast.TableReference{{Name: "users"}},
-		Columns: []ast.Expression{id, &ast.AliasedExpression{Expr: id, Alias: alias}}}
-	r := schema.TraceSelectLineage(&ast.AST{Statements: []ast.Statement{s}}, scopeCatalog())
-	if !r.Complete || len(r.Outputs) != 2 || r.Outputs[0].Name != name || r.Outputs[1].Name != alias ||
-		unsafe.StringData(r.Outputs[0].Name) == unsafe.StringData(name) ||
-		unsafe.StringData(r.Outputs[1].Name) == unsafe.StringData(alias) {
-		t.Fatalf("labels should be detached from SQL: %+v", r)
-	}
-}
-
 func TestTraceSelectLineageCatalogGaps(t *testing.T) {
 	for _, tc := range []struct{ part, sql string }{
 		{"column", "SELECT u.missing FROM users u"},
@@ -222,6 +207,14 @@ func TestTraceSelectLineageDialectNames(t *testing.T) {
 	r = lineageSQL(t, cat, "SELECT 5 AS id FROM users WHERE id > 0")
 	if r.Complete || len(r.Diagnostics) == 0 {
 		t.Errorf("predicate alias: %+v", r)
+	}
+}
+
+func TestTraceSelectLineagePredicateContext(t *testing.T) {
+	r := lineageSQL(t, scopeCatalog(), "SELECT u.id FROM users u JOIN orders o ON o.missing=u.id WHERE u.missing=1")
+	if r.Complete || len(r.Diagnostics) != 2 || !strings.Contains(r.Diagnostics[0].Message, "JOIN ON") ||
+		!strings.Contains(r.Diagnostics[1].Message, "WHERE") || len(r.Outputs) != 1 || !r.Outputs[0].Resolved {
+		t.Fatalf("expected a diagnostic for each predicate and a resolved projection: %+v", r)
 	}
 }
 

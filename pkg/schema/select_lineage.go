@@ -92,10 +92,10 @@ func TraceSelectLineage(tree *ast.AST, cat *Catalog) LineageReport {
 			return LineageReport{Diagnostics: t.errs}
 		}
 		// Later sources must not satisfy a forward reference in this ON.
-		t.checkExpression(j.Condition, nil)
+		t.checkExpression(j.Condition, nil, "JOIN ON")
 	}
 	if s.Where != nil {
-		t.checkExpression(s.Where, nil)
+		t.checkExpression(s.Where, nil, "WHERE")
 	}
 
 	outputs := make([]LineageOutput, len(s.Columns))
@@ -140,8 +140,10 @@ func TraceSelectLineage(tree *ast.AST, cat *Catalog) LineageReport {
 				return noLineage("dynamic column list")
 			}
 		}
-		t.checkExpression(projection, out)
+		t.checkExpression(projection, out, "")
 	}
+	// Every unresolved projection adds a diagnostic. Predicate and source
+	// errors can also make a report incomplete when all outputs resolve.
 	return LineageReport{Complete: len(t.errs) == 0, Outputs: outputs, Diagnostics: t.errs}
 }
 
@@ -213,7 +215,7 @@ type lineageExpr struct {
 }
 
 // A nil output checks a predicate. Publish inputs only on complete success.
-func (t *lineageTrace) checkExpression(expr ast.Expression, out *LineageOutput) {
+func (t *lineageTrace) checkExpression(expr ast.Expression, out *LineageOutput, clause string) {
 	e := lineageExpr{scope: &t.scope, aliases: t.aliases}
 	if out != nil {
 		e.ordinal = out.Ordinal
@@ -221,6 +223,8 @@ func (t *lineageTrace) checkExpression(expr ast.Expression, out *LineageOutput) 
 	if issue := e.walk(expr, 0); issue != nil {
 		if out != nil {
 			issue.Message = fmt.Sprintf("output %d: %s", out.Ordinal, issue.Message)
+		} else {
+			issue.Message = clause + ": " + issue.Message
 		}
 		t.errs = append(t.errs, *issue)
 	} else if out != nil {

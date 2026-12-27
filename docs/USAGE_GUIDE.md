@@ -497,8 +497,14 @@ if !report.Complete {
 ```
 
 The function borrows the tree and catalog read-only. It supports a single
-SELECT with literals, columns, aliases, parentheses and simple arithmetic,
-with optional physical tables, JOIN ON and simple WHERE predicates. Inputs
+SELECT with literals, columns, aliases, parentheses and simple arithmetic
+over physical tables. Simple JOIN ON and WHERE predicates can use comparisons,
+AND, OR, NOT, LIKE and null checks. Other forms such as IN and BETWEEN are
+outside this subset. Function calls, including COUNT and COALESCE, and
+window expressions produce unresolved outputs. Check the diagnostic for
+the output ordinal or the failing predicate clause.
+
+Inputs
 use catalog spelling and appear once per output in first-use order. A resolved
 constant has no inputs. An unresolved output has no partial inputs. Wildcards
 and unsupported query shapes return diagnostics without output ordinals.

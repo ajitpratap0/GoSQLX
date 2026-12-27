@@ -119,6 +119,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 		}
 		if to == keywords.DialectSQLite {
 			entries = append(entries, gated(substringStep()))
+			if from == keywords.DialectMySQL || from == keywords.DialectMariaDB {
+				entries = append(entries, gated(mysqlTrimStep()))
+			}
 			if from == keywords.DialectMySQL || from == keywords.DialectMariaDB || from == keywords.DialectClickHouse {
 				entries = append(entries, gated(isNullStep()))
 			}

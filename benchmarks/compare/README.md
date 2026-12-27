@@ -126,6 +126,19 @@ parsing DDL"), which would count a rejection as an acceptance.
 Path note: PLAN 2.3 names the sets `corpus/<dialect>.accept.txt`; they live in
 `commonaccept/<dialect>.txt`. Consumers (W0-11) should read that path.
 
+## PostgreSQL transpilation check
+
+Run `go test -race -v -run '^TestTranspilePostgreSQLGrammar$' .` from this
+directory. The test transpiles the reviewed ClickHouse, MariaDB, MySQL, Oracle,
+SQLite and SQL Server corpus to PostgreSQL, then parses each successful output
+with the pinned `pg_query_go` grammar. It counts typed refusals separately and
+counts a parsed batch as one accepted output. It does not execute queries or
+establish semantic equivalence.
+
+Every successful translation must produce at least one statement and parse
+in full. [The test](transpile_postgres_test.go) reports the source file,
+statement index and emitted SQL for a grammar failure.
+
 ## Caveat
 
 The libraries implement different dialects and build different ASTs.

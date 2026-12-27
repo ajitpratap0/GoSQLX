@@ -1,0 +1,1 @@
+- Translate MySQL and MariaDB `TRIM(... FROM ...)` on text to SQLite `TRIM`, `LTRIM` or `RTRIM` for the default space or one plain literal character. Multi-character and dynamic trim strings, numeric and binary inputs, and expressions requiring implicit conversion remain unsupported.

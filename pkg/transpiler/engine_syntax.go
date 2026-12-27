@@ -21,6 +21,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
 
 // Clauses and operators the target engine rejects as a syntax error although
@@ -204,8 +205,13 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 			}
 		}
 	case engineTableModifiers:
-		if m := addr[ast.TableModifiers](v); m != nil && m.TableSample != nil {
-			w.checkTableSample(m.TableSample, pos)
+		if m := addr[ast.TableModifiers](v); m != nil {
+			if m.TableSample != nil {
+				w.checkTableSample(m.TableSample, pos)
+			}
+			if w.to == dPostgres && mysqlFamily(w.from) && commaJoinGroup(m.Group) {
+				w.syntaxError("parenthesized table list", "use explicit CROSS JOIN inside the parentheses and check the scope of each ON clause", pos)
+			}
 		}
 	case engineFunctionCall:
 		if f := addr[ast.FunctionCall](v); f != nil {
@@ -232,6 +238,9 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 			if c.Search != nil || c.Cycle != nil {
 				w.requireChecked(hzSearchCycle, pos)
 			}
+			if w.to == dPostgres && w.from == dOracle && c.Cycle != nil && c.Cycle.Using == "" {
+				w.syntaxError("Oracle CYCLE without USING", "choose a unique path column for USING and check the recursive query's output columns", c.Cycle.Pos)
+			}
 		}
 	case engineWindowFrame:
 		// MySQL reads RANGE BETWEEN INTERVAL ...; MariaDB, which it shares
@@ -248,6 +257,23 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 	default:
 		w.checkEngineForms(n, v, pos)
 	}
+}
+
+// A comma before the first explicit JOIN adds a table. A later comma is
+// recorded on the join itself. Explicit joins can stay parenthesized.
+func commaJoinGroup(g *ast.JoinGroup) bool {
+	if g == nil {
+		return false
+	}
+	if len(g.Tables) > 1 {
+		return true
+	}
+	for i := range g.Joins {
+		if g.Joins[i].Comma {
+			return true
+		}
+	}
+	return false
 }
 
 // intervalFrame reports whether a bound of the window frame f is an interval.
@@ -275,6 +301,43 @@ func (w *hazardWalk) syntaxError(construct, hint string, pos models.Location) {
 func (w *hazardWalk) lateSyntaxError(construct, hint string, pos models.Location) {
 	if w.checksTarget() {
 		w.late = append(w.late, &UnsupportedConstructError{Construct: construct, Pos: pos, Target: w.to, Hint: hint})
+	}
+}
+
+// Oracle permits an explicit length unit inside a character type's
+// parentheses. The column type contains no constraints.
+func oracleLengthUnit(typ string) bool {
+	name, args, ok := strings.Cut(typ, "(")
+	if !ok {
+		return false
+	}
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "CHAR", "VARCHAR", "VARCHAR2":
+		fields := strings.Fields(strings.TrimSuffix(args, ")"))
+		return len(fields) == 2 && (strings.EqualFold(fields[1], "CHAR") || strings.EqualFold(fields[1], "BYTE"))
+	}
+	return false
+}
+
+// checkPostgresColumnType runs after the type rewrites, so e.g. a TINYINT(1)
+// already translated to BOOLEAN passes unchanged.
+func (w *hazardWalk) checkPostgresColumnType(typ string, pos models.Location) {
+	switch w.from {
+	case dMySQL, dMariaDB:
+		if name, _, width := strings.Cut(typ, "("); width {
+			switch strings.ToUpper(strings.TrimSpace(name)) {
+			case "INT", "INTEGER", "SMALLINT", "BIGINT":
+				w.syntaxError("integer display width", "choose a PostgreSQL integer type without a display width", pos)
+			}
+		}
+	case dOracle:
+		if oracleLengthUnit(typ) {
+			w.syntaxError("Oracle character length unit", "choose a character limit or enforce a byte limit with a check constraint", pos)
+		}
+	case dSQLite:
+		if strings.HasSuffix(strings.ToUpper(typ), " UNSIGNED") {
+			w.syntaxError("UNSIGNED column type", "choose a signed type with sufficient range and check the allowed values", pos)
+		}
 	}
 }
 
@@ -406,6 +469,33 @@ func (w *hazardWalk) checkCreateTableSyntax(s *ast.CreateTableStatement, pos mod
 	}
 }
 
+// Both CREATE TABLE and ALTER TABLE ADD carry column definitions.
+func (w *hazardWalk) checkSQLiteColumn(c *ast.ColumnDef, pos models.Location) {
+	for i := range c.Constraints {
+		k := &c.Constraints[i]
+		if k.Expr != nil && strings.EqualFold(k.Keyword, "PERSISTENT") {
+			w.syntaxError("PERSISTENT generated column", "use STORED with a deterministic expression supported by SQLite", pos)
+		}
+		// SQLite needs parentheses here. Adding them cannot guarantee the
+		// same function or cast semantics. Prefer more specific refusals.
+		switch k.Default.(type) {
+		case *ast.FunctionCall, *ast.CastExpression, *ast.BinaryExpression:
+			w.lateSyntaxError("unparenthesized DEFAULT expression", "use a literal or a parenthesized constant expression supported by SQLite", pos)
+		}
+	}
+
+	switch w.from {
+	case dMySQL, dMariaDB:
+		if name, _, ok := strings.Cut(c.Type, "("); ok && strings.EqualFold(strings.TrimSpace(name), "ENUM") {
+			w.lateSyntaxError("ENUM column", "use TEXT with a CHECK constraint and review ordering and collation", pos)
+		}
+	case dOracle:
+		if oracleLengthUnit(c.Type) {
+			w.lateSyntaxError("Oracle character length unit", "use TEXT with an explicit CHECK on the character or byte length", pos)
+		}
+	}
+}
+
 func (w *hazardWalk) checkCreateViewSyntax(s *ast.CreateViewStatement, pos models.Location) {
 	switch {
 	case s.OrReplace && (w.to == dSQLite || w.to == dSQLServer):
@@ -480,6 +570,10 @@ func (w *hazardWalk) checkCallSyntax(f *ast.FunctionCall, pos models.Location) {
 	}
 	if w.to == dSQLite {
 		for _, a := range f.Arguments {
+			if sqliteQualifiedStar(a) {
+				w.syntaxError("qualified star in a function argument", "pass explicit columns or construct a JSON object from the required fields", pos)
+				return
+			}
 			if k, ok := a.(*ast.KeywordArgument); ok && k != nil && !k.Comma {
 				w.syntaxError(strings.ToUpper(f.Name)+"(... "+k.Keyword+" ...)",
 					"SQLite functions take comma-separated arguments", pos)
@@ -487,6 +581,20 @@ func (w *hazardWalk) checkCallSyntax(f *ast.FunctionCall, pos models.Location) {
 			}
 		}
 	}
+}
+
+// Parentheses do not turn a qualified star into a scalar argument.
+// Bound the walk even for cyclic trees. Only the last name part matters.
+func sqliteQualifiedStar(arg ast.Expression) bool {
+	for range parser.MaxRecursionDepth {
+		p, ok := arg.(*ast.ParenthesizedExpression)
+		if !ok || p == nil {
+			break
+		}
+		arg = p.Expr
+	}
+	id, ok := arg.(*ast.Identifier)
+	return ok && id != nil && id.Table != "" && id.Name == "*" && !id.Quoted && !id.Quotes.Part(0)
 }
 
 // checkOperatorSyntax checks operators spelled with a word.

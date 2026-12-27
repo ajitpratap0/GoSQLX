@@ -1,0 +1,1 @@
+- Add `gosqlx lint --profile full` to run all 30 built-in rules, including safety, performance and naming checks. The default `core` profile keeps the ten style rules. Go callers can build the same full rule set with `rules.FullRules(cfg)`.

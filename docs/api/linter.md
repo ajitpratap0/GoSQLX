@@ -102,9 +102,9 @@ if err := result.SyntaxError(); err != nil {
 ### `(r FileResult) Fails(failOnWarn bool) bool`
 The pass/fail rule of `gosqlx lint`, shared by the MCP `lint_sql` tool, the
 WASM playground and the C and Python bindings (their `passed` field is
-`!Fails(false)` over the rules each one runs: L001-L010 for the CLI, MCP, C
-and Python; L001-L030 for the playground and `gosqlx.Lint`, where an
-error-severity rule such as L011 can fail SQL that `gosqlx lint` passes). It is true when `Error` or `SyntaxError()` is set, when a
+`!Fails(false)` over the rules each one runs). MCP, C, Python and the default
+CLI profile use L001-L010. The playground, `gosqlx.Lint` and the CLI's
+`--profile full` use L001-L030. The result fails when `Error` or `SyntaxError()` is set, when a
 violation has `SeverityError`, or, with `failOnWarn`, when one has
 `SeverityWarning`. `SeverityInfo` never fails.
 

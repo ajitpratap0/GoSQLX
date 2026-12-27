@@ -23,9 +23,11 @@ GoSQLX ships 30 linting rules in six categories: whitespace, style, keywords, sa
 |-------------|----------------|
 | `gosqlx.Lint()` (Go library) and the WASM playground | All 30 rules (L001-L030), enabled by default |
 | `pkg/linter` | The rules you pass to `linter.New(...)`. All 30 rule constructors are exported from `pkg/linter/rules/*` |
-| `gosqlx lint` (CLI), `gosqlx action` and the MCP `lint_sql` tool | The style rules L001-L010 |
+| `gosqlx lint` or `gosqlx lint --profile core` | The ten style rules (L001-L010) |
+| `gosqlx lint --profile full` | All 30 rules (L001-L030) |
+| `gosqlx action` and the MCP `lint_sql` tool | The ten style rules (L001-L010) |
 
-The CLI help for `gosqlx lint` says the same: it runs L001-L010 only. The LSP server reports syntax diagnostics and does not run the lint rules. The safety, performance and naming rules (L011-L030) are applied through the Go library and the WASM playground. To enforce them in CI, call `gosqlx.Lint` from a Go test, as shown in [Lint SQL in CI](guides/lint-sql-in-ci.md).
+The full profile adds safety, performance and naming checks. Both CLI profiles default to a 100-character limit for L005. Use `--max-length 120` to match `gosqlx.Lint`. In Go, `rules.FullRules(cfg)` accepts the same `rules.CoreConfig` as `rules.CoreRules(cfg)`. The LSP server reports syntax diagnostics and does not run lint rules.
 
 ---
 
@@ -683,7 +685,7 @@ SELECT DISTINCT a, b, c, d, e FROM wide_table;
 
 ## CLI Usage
 
-The `gosqlx lint` command runs the style rules L001-L010. See [Which rules run where](#which-rules-run-where).
+Choose `--profile core` (the default) or `--profile full` for files, inline SQL or stdin. An empty or unknown profile fails before the command reads or fixes SQL.
 
 ### Basic Commands
 
@@ -711,6 +713,9 @@ gosqlx lint --auto-fix -r ./queries/
 ### Options
 
 ```bash
+# Run all 30 rules and fail on warnings
+gosqlx lint --profile full --fail-on-warn query.sql
+
 # Set max line length (L005)
 gosqlx lint --max-length 120 query.sql
 
@@ -720,16 +725,19 @@ gosqlx lint --fail-on-warn query.sql
 
 ### Exit Codes
 
-The same for files, inline SQL and stdin. The MCP `lint_sql` tool and the C
-and Python bindings run the same rules (L001-L010) and report this verdict as
-`passed`. The WASM playground applies the same rule as `passed` to the rules it
-runs (L001-L030), so an error-severity rule outside L001-L010, such as L011
-(DELETE without WHERE), fails there and not in `gosqlx lint`.
+Both profiles use the same exit policy for files, inline SQL and stdin.
+For example, `DELETE FROM users` triggers L011 and exits 1 with `--profile full`.
+The core profile does not check L011. The separate `--security` scanner is
+opt-in for either profile. With `--auto-fix`, the remaining violations determine
+the result.
+
+The MCP `lint_sql` tool and the C and Python bindings report `passed` for
+L001-L010. The WASM playground reports it for L001-L030.
 
 | Code | Meaning |
 |------|---------|
 | 0 | No error-severity violations (warnings and info only, or none) |
-| 1 | An error-severity violation, a warning with `--fail-on-warn`, or a syntax error. Info never fails the run |
+| 1 | An error-severity violation, a warning with `--fail-on-warn`, a syntax error, an unreadable file, or a `--security` finding. Info never fails the run |
 
 ---
 

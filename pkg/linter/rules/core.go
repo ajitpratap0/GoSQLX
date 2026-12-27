@@ -21,6 +21,9 @@ package rules
 import (
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/naming"
+	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/performance"
+	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/safety"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/style"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/whitespace"
 )
@@ -77,4 +80,37 @@ func CoreRules(cfg CoreConfig) []linter.Rule {
 		// Keyword rules (L007)
 		keywords.NewKeywordCaseRule(keywords.CaseUpper), // L007
 	}
+}
+
+// FullRules returns fresh instances of L001-L030 in reporting order.
+// The first ten are CoreRules configured by cfg, followed by safety,
+// performance and naming rules.
+func FullRules(cfg CoreConfig) []linter.Rule {
+	return append(CoreRules(cfg),
+		// Safety rules (L011-L015)
+		safety.NewDeleteWithoutWhereRule(),   // L011
+		safety.NewUpdateWithoutWhereRule(),   // L012
+		safety.NewDropWithoutConditionRule(), // L013
+		safety.NewTruncateTableRule(),        // L014
+		safety.NewSelectIntoOutfileRule(),    // L015
+
+		// Performance rules (L016-L023)
+		performance.NewSelectStarRule(),        // L016
+		performance.NewMissingWhereRule(),      // L017
+		performance.NewLeadingWildcardRule(),   // L018
+		performance.NewNotInWithNullRule(),     // L019
+		performance.NewSubqueryInSelectRule(),  // L020
+		performance.NewOrInsteadOfInRule(),     // L021
+		performance.NewFunctionOnColumnRule(),  // L022
+		performance.NewImplicitCrossJoinRule(), // L023
+
+		// Naming rules (L024-L030)
+		naming.NewTableAliasRequiredRule(),        // L024
+		naming.NewReservedKeywordIdentifierRule(), // L025
+		naming.NewImplicitColumnListRule(),        // L026
+		naming.NewUnionAllPreferredRule(),         // L027
+		naming.NewMissingOrderByLimitRule(),       // L028
+		naming.NewSubqueryCanBeJoinRule(),         // L029
+		naming.NewDistinctOnManyColumnsRule(),     // L030
+	)
 }

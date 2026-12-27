@@ -614,7 +614,7 @@ gosqlx analyze < query.sql
 
 ### `gosqlx lint` - Style and Quality Checking
 
-Check SQL files for style issues and best practices. **The command-line `lint` runs only the ten style rules L001-L010.** The full set of 30 rules (L001-L030) runs from the Go library (`gosqlx.Lint`) and the WASM playground, not from this command; see [Linting Rules](LINTING_RULES.md).
+By default, `gosqlx lint` runs ten style rules (L001-L010). Choose `--profile full` to include safety, performance and naming checks (L011-L030). Both profiles use the same exit policy and line length limit. See [Linting Rules](LINTING_RULES.md).
 
 #### Syntax
 
@@ -630,6 +630,7 @@ gosqlx lint [file...] [flags]
 | `-p, --pattern` | string | `*.sql` | File pattern for recursive processing |
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
+| `--profile` | string | `core` | `core` (L001-L010) or `full` (L001-L030) |
 | `--max-length` | int | 100 | Maximum line length for L005 rule |
 | `--fail-on-warn` | bool | false | Also exit 1 on warning-severity violations (info never fails the run) |
 | `--security` | bool | false | Also run the SQL security scanner |
@@ -639,7 +640,7 @@ AST scanner (`Scan`) and the full-input text scanner (`ScanSQL`), removing
 duplicates with the same pattern, severity and description. Security findings
 cause a non-zero exit status.
 
-#### Available Lint Rules
+#### Core Lint Rules
 
 | Rule | Name | Auto-Fix | Description |
 |------|------|----------|-------------|
@@ -661,6 +662,9 @@ See [Linting Rules](LINTING_RULES.md) for complete rule documentation.
 ```bash
 # Lint single file
 gosqlx lint query.sql
+
+# Run all 30 rules
+gosqlx lint --profile full query.sql
 
 # Lint multiple files
 gosqlx lint query1.sql query2.sql

@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -327,6 +328,90 @@ func substringStep() step {
 			}
 			return e, nil
 		})
+}
+
+// mysqlTrimStep writes TRIM([direction] [remstr] FROM s) for SQLite.
+// MySQL and MariaDB trim repeated substrings. SQLite trims a character set.
+// They agree for the default space or one literal character. Leave other
+// keyword forms for the existing SQLite syntax refusal (#1149).
+func mysqlTrimStep() step {
+	return exprStep(func(n ast.Node) bool {
+		f, ok := n.(*ast.FunctionCall)
+		return ok && f != nil && strings.EqualFold(f.Name, "TRIM")
+	}, func(e ast.Expression) (ast.Expression, error) {
+		f := plainCall(e, 2, "TRIM")
+		if f == nil || f.NameQuote != 0 || f.Extras != nil {
+			return e, nil
+		}
+		from, ok := f.Arguments[1].(*ast.KeywordArgument)
+		if !ok || from == nil || from.Keyword != "FROM" || !sqliteTrimInput(from.Value) {
+			return e, nil
+		}
+		name, rem := "TRIM", f.Arguments[0]
+		if rem == nil {
+			return e, nil
+		}
+		if dir, ok := rem.(*ast.KeywordArgument); ok {
+			if dir == nil {
+				return e, nil
+			}
+			switch dir.Keyword {
+			case "BOTH":
+			case "LEADING":
+				name = "LTRIM"
+			case "TRAILING":
+				name = "RTRIM"
+			default:
+				return e, nil
+			}
+			rem = dir.Value
+		}
+		args := []ast.Expression{from.Value}
+		if rem != nil {
+			if !sqliteTrimChar(rem) {
+				return e, nil
+			}
+			args = append(args, rem)
+		}
+		return &ast.FunctionCall{Name: name, Arguments: args, Pos: f.Pos}, nil
+	})
+}
+
+func sqliteTrimChar(e ast.Expression) bool {
+	lit, ok := e.(*ast.LiteralValue)
+	if !ok || lit == nil || lit.DialectExtras().Prefix != "" {
+		return false
+	}
+	s, ok := stringLiteral(lit)
+	return ok && utf8.ValidString(s) && utf8.RuneCountInString(s) == 1 && s != "\x00"
+}
+
+// sqliteTrimInput assumes text for column references and bind parameters.
+// Do not coerce numbers, binary literals or arbitrary expressions to text:
+// MySQL trims 0x78 as "x", whereas SQLite trims "120". Nested calls have
+// already been rewritten from the inside out, so check their inputs too.
+func sqliteTrimInput(e ast.Expression) bool {
+	switch x := unparen(e).(type) {
+	case *ast.Identifier:
+		return x != nil && x.Name != "" && x.Name != "*"
+	case *ast.LiteralValue:
+		if x == nil || x.DialectExtras().Prefix != "" {
+			return false
+		}
+		if x.Type == "null" || x.Type == "placeholder" && x.Value == "?" {
+			return true
+		}
+		s, ok := stringLiteral(x)
+		return ok && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+	case *ast.FunctionCall:
+		if x == nil || x.NameQuote != 0 || x.Extras != nil {
+			return false
+		}
+		n := len(x.Arguments)
+		return (n == 1 || n == 2 && sqliteTrimChar(x.Arguments[1])) &&
+			plainCall(x, n, "TRIM", "LTRIM", "RTRIM") != nil && sqliteTrimInput(x.Arguments[0])
+	}
+	return false
 }
 
 // isNullStep writes ISNULL(x), the one-argument test of MySQL, MariaDB and

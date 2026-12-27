@@ -229,6 +229,22 @@ func (w *hazardWalk) checkCallName(f *ast.FunctionCall, pos models.Location) {
 	}
 	name := strings.ToUpper(f.Name)
 	switch name {
+	case "TIME":
+		if w.from == dSQLite && w.to == dPostgres {
+			w.syntaxError("SQLite time()", "choose a PostgreSQL time expression and check the time zone and modifiers", pos)
+		}
+	case "CONVERT":
+		// In CONVERT(value, CHAR(n)) the parser represents the type
+		// argument as a call. PostgreSQL reads these names as type syntax.
+		if mysqlFamily(w.from) && w.to == dPostgres && len(f.Arguments) == 2 {
+			if typ, ok := f.Arguments[1].(*ast.FunctionCall); ok && typ != nil && typ.NameQuote == 0 {
+				switch strings.ToUpper(typ.Name) {
+				case "CHAR", "NCHAR", "CHARACTER", "VARCHAR", "TIME", "TIMESTAMP",
+					"DECIMAL", "DEC", "NUMERIC", "FLOAT", "REAL", "INTEGER":
+					w.syntaxError("CONVERT with a parameterized type", "use CAST with the intended PostgreSQL type and check truncation and rounding", pos)
+				}
+			}
+		}
 	case "ANY":
 		// The aggregate ClickHouse's any(x); ANY is a keyword elsewhere.
 		if w.to != dClickHouse {

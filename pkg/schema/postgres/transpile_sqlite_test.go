@@ -7,7 +7,6 @@ import (
 	"context"
 	"database/sql"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -22,8 +21,8 @@ type scoreRow struct {
 	value sql.NullInt64
 }
 
-// Prepare only the fixed SELECTs below and their translations. Bind the
-// label separately so the fixture also exercises the target's placeholders.
+// Both engines receive only the fixed SELECTs in the test table. Bind the
+// label separately to exercise the placeholders in both dialects.
 func readScores(t *testing.T, db *sql.DB, query string) []scoreRow {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -63,62 +62,71 @@ func readScores(t *testing.T, db *sql.DB, query string) []scoreRow {
 
 func TestTranspilePostgresSQLite(t *testing.T) {
 	// Break ties by id in the result, but preserve peers inside RANK.
-	const scores = `WITH scores(id, points, label) AS (VALUES
-		(2, 10, CAST(? AS TEXT)), (1, NULL, 'a'), (5, -1, 'beta'),
-		(4, NULL, NULL), (3, 10, 'Alpha'), (6, 0, 'able'))
-		`
+	const prefix = "WITH scores (id, points, label) AS (VALUES (2, 10, CAST("
+	const suffix = " AS TEXT)), (1, NULL, 'a'), (5, -1, 'beta'), (4, NULL, NULL), (3, 10, 'Alpha'), (6, 0, 'able')) "
+	const pgScores = prefix + "$1" + suffix
+	const liteScores = prefix + "?" + suffix
 	const pg, lite = keywords.DialectPostgreSQL, keywords.DialectSQLite
 	n := func(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: true} }
 	null := sql.NullInt64{}
 	cases := []struct {
-		name  string
-		from  keywords.SQLDialect
-		query string
-		want  []scoreRow
+		name           string
+		from           keywords.SQLDialect
+		source, target string
+		want           []scoreRow
 	}{
 		{
 			"pg_fetch_across_ties", pg,
-			`SELECT id, points FROM scores ORDER BY points DESC, id OFFSET 1 ROW FETCH NEXT 3 ROWS ONLY`,
+			pgScores + `SELECT id, points FROM scores ORDER BY points DESC, id OFFSET 1 ROW FETCH NEXT 3 ROWS ONLY`,
+			liteScores + `SELECT id, points FROM scores ORDER BY points DESC NULLS FIRST, id NULLS LAST LIMIT 3 OFFSET 1`,
 			[]scoreRow{{4, null}, {2, n(10)}, {3, n(10)}},
 		},
 		{
 			"pg_offset_only", pg,
-			`SELECT id, points FROM scores ORDER BY points, id OFFSET 3`,
+			pgScores + `SELECT id, points FROM scores ORDER BY points, id OFFSET 3`,
+			liteScores + `SELECT id, points FROM scores ORDER BY points NULLS LAST, id NULLS LAST LIMIT -1 OFFSET 3`,
 			[]scoreRow{{3, n(10)}, {1, null}, {4, null}},
 		},
 		{
 			"pg_rank", pg,
-			`SELECT id, RANK() OVER (ORDER BY points DESC) FROM scores ORDER BY id`,
+			pgScores + `SELECT id, RANK() OVER (ORDER BY points DESC) FROM scores ORDER BY id`,
+			liteScores + `SELECT id, RANK() OVER (ORDER BY points DESC NULLS FIRST) FROM scores ORDER BY id NULLS LAST`,
 			[]scoreRow{{1, n(1)}, {2, n(3)}, {3, n(3)}, {4, n(1)}, {5, n(6)}, {6, n(5)}},
 		},
 		{
 			"pg_ilike", pg,
-			`SELECT id, points FROM scores WHERE label ILIKE 'a%' ORDER BY points, id`,
+			pgScores + `SELECT id, points FROM scores WHERE label ILIKE 'a%' ORDER BY points, id`,
+			liteScores + `SELECT id, points FROM scores WHERE LOWER(label) LIKE LOWER('a%') ORDER BY points NULLS LAST, id NULLS LAST`,
 			[]scoreRow{{6, n(0)}, {2, n(10)}, {3, n(10)}, {1, null}},
 		},
 		{
 			"sqlite_unbounded_limit", lite,
-			`SELECT id, points FROM scores ORDER BY points, id LIMIT -1 OFFSET 1`,
+			liteScores + `SELECT id, points FROM scores ORDER BY points, id LIMIT -1 OFFSET 1`,
+			pgScores + `SELECT id, points FROM scores ORDER BY points NULLS FIRST, id NULLS FIRST OFFSET 1`,
 			[]scoreRow{{4, null}, {5, n(-1)}, {6, n(0)}, {2, n(10)}, {3, n(10)}},
 		},
 		{
 			"sqlite_dense_rank", lite,
-			`SELECT id, DENSE_RANK() OVER (ORDER BY points DESC) FROM scores ORDER BY id`,
+			liteScores + `SELECT id, DENSE_RANK() OVER (ORDER BY points DESC) FROM scores ORDER BY id`,
+			pgScores + `SELECT id, DENSE_RANK() OVER (ORDER BY points DESC NULLS LAST) FROM scores ORDER BY id NULLS FIRST`,
 			[]scoreRow{{1, n(4)}, {2, n(1)}, {3, n(1)}, {4, n(4)}, {5, n(3)}, {6, n(2)}},
 		},
 		{
 			"sqlite_ifnull_ordinal", lite,
-			`SELECT id, IFNULL(points, 0) FROM scores ORDER BY 2 DESC, id DESC`,
+			liteScores + `SELECT id, IFNULL(points, 0) FROM scores ORDER BY 2 DESC, id DESC`,
+			pgScores + `SELECT id, COALESCE(points, 0) FROM scores ORDER BY 2 DESC NULLS LAST, id DESC NULLS LAST`,
 			[]scoreRow{{3, n(10)}, {2, n(10)}, {6, n(0)}, {4, n(0)}, {1, n(0)}, {5, n(-1)}},
 		},
 		{
 			"sqlite_iif", lite,
-			`SELECT id, IIF(points < 0, NULL, points) AS adjusted FROM scores ORDER BY points DESC, id LIMIT 4 OFFSET 1`,
+			liteScores + `SELECT id, IIF(points < 0, NULL, points) AS adjusted FROM scores ORDER BY points DESC, id LIMIT 4 OFFSET 1`,
+			pgScores + `SELECT id, CASE WHEN points < 0 THEN NULL ELSE points END AS adjusted FROM scores ORDER BY points DESC NULLS LAST, id NULLS FIRST LIMIT 4 OFFSET 1`,
 			[]scoreRow{{3, n(10)}, {6, n(0)}, {5, null}, {1, null}},
 		},
 		{
 			"sqlite_iif_qualified", lite,
-			`SELECT id, IIF(points < 0, NULL, points) FROM scores ORDER BY scores.points DESC, id LIMIT 4 OFFSET 1`,
+			liteScores + `SELECT id, IIF(points < 0, NULL, points) FROM scores ORDER BY scores.points DESC, id LIMIT 4 OFFSET 1`,
+			pgScores + `SELECT id, CASE WHEN points < 0 THEN NULL ELSE points END FROM scores ORDER BY scores.points DESC NULLS LAST, id NULLS FIRST LIMIT 4 OFFSET 1`,
 			[]scoreRow{{3, n(10)}, {6, n(0)}, {5, null}, {1, null}},
 		},
 	}
@@ -144,17 +152,17 @@ func TestTranspilePostgresSQLite(t *testing.T) {
 				if tc.from == lite {
 					to = pg
 				}
-				source := scores + tc.query
-				if tc.from == pg {
-					source = strings.Replace(source, "?", "$1", 1)
-				}
-				target, err := gosqlx.Transpile(source, tc.from, to)
+				gotSQL, err := gosqlx.Transpile(tc.source, tc.from, to)
 				if err != nil {
-					t.Fatalf("transpile %s to %s: %v", source, to, err)
+					t.Fatalf("transpile %s to %s: %v", tc.source, to, err)
 				}
-				pgSQL, sqliteSQL := source, target
+				// Require a byte-for-byte match before executing the target fixture.
+				if gotSQL != tc.target {
+					t.Fatalf("translation = %q, want %q", gotSQL, tc.target)
+				}
+				pgSQL, sqliteSQL := tc.source, tc.target
 				if tc.from == lite {
-					pgSQL, sqliteSQL = target, source
+					pgSQL, sqliteSQL = tc.target, tc.source
 				}
 				got := readScores(t, sqlite, sqliteSQL)
 				if !slices.Equal(got, tc.want) {

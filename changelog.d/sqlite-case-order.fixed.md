@@ -1,0 +1,1 @@
+- SQLite to PostgreSQL translation now refuses a bare `ORDER BY` name that can bind to an unaliased `CASE` or rewritten `IIF` result through its `ELSE` column (#1149). Qualify the sort key or give the result a distinct alias to preserve the original order.

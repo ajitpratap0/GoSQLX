@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,11 +22,11 @@ type scoreRow struct {
 	value sql.NullInt64
 }
 
-func readScores(t *testing.T, db *sql.DB, query string) []scoreRow {
+func readScores(t *testing.T, db *sql.DB, query string, args ...any) []scoreRow {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	rows, err := db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		t.Fatalf("query %s: %v", query, err)
 	}
@@ -52,7 +53,7 @@ func readScores(t *testing.T, db *sql.DB, query string) []scoreRow {
 func TestTranspilePostgresSQLite(t *testing.T) {
 	// Break ties by id in the result, but preserve peers inside RANK.
 	const scores = `WITH scores(id, points, label) AS (VALUES
-		(2, 10, 'ALPHA'), (1, NULL, 'a'), (5, -1, 'beta'),
+		(2, 10, CAST(? AS TEXT)), (1, NULL, 'a'), (5, -1, 'beta'),
 		(4, NULL, NULL), (3, 10, 'Alpha'), (6, 0, 'able'))
 		`
 	const pg, lite = keywords.DialectPostgreSQL, keywords.DialectSQLite
@@ -101,7 +102,12 @@ func TestTranspilePostgresSQLite(t *testing.T) {
 		},
 		{
 			"sqlite_iif", lite,
-			`SELECT id, IIF(points < 0, NULL, points) FROM scores ORDER BY points DESC, id LIMIT 4 OFFSET 1`,
+			`SELECT id, IIF(points < 0, NULL, points) AS adjusted FROM scores ORDER BY points DESC, id LIMIT 4 OFFSET 1`,
+			[]scoreRow{{3, n(10)}, {6, n(0)}, {5, null}, {1, null}},
+		},
+		{
+			"sqlite_iif_qualified", lite,
+			`SELECT id, IIF(points < 0, NULL, points) FROM scores ORDER BY scores.points DESC, id LIMIT 4 OFFSET 1`,
 			[]scoreRow{{3, n(10)}, {6, n(0)}, {5, null}, {1, null}},
 		},
 	}
@@ -128,6 +134,9 @@ func TestTranspilePostgresSQLite(t *testing.T) {
 					to = pg
 				}
 				source := scores + tc.query
+				if tc.from == pg {
+					source = strings.Replace(source, "?", "$1", 1)
+				}
 				target, err := gosqlx.Transpile(source, tc.from, to)
 				if err != nil {
 					t.Fatalf("transpile %s to %s: %v", source, to, err)
@@ -136,12 +145,12 @@ func TestTranspilePostgresSQLite(t *testing.T) {
 				if tc.from == lite {
 					pgSQL, sqliteSQL = target, source
 				}
-				got := readScores(t, sqlite, sqliteSQL)
+				got := readScores(t, sqlite, sqliteSQL, "ALPHA")
 				if !slices.Equal(got, tc.want) {
 					t.Errorf("SQLite %s gave %+v, want %+v", sqliteSQL, got, tc.want)
 				}
 				if postgres != nil {
-					other := readScores(t, postgres, pgSQL)
+					other := readScores(t, postgres, pgSQL, "ALPHA")
 					if !slices.Equal(other, got) || !slices.Equal(other, tc.want) {
 						t.Errorf("PostgreSQL %s gave %+v, SQLite %s gave %+v, want %+v", pgSQL, other, sqliteSQL, got, tc.want)
 					}

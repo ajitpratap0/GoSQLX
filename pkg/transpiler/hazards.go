@@ -1150,6 +1150,9 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 	if w.to == dOracle {
 		addDual(s)
 	}
+	if w.from == dSQLite && w.to == dPostgres && len(s.OrderBy) > 0 {
+		w.checkCaseOrder(s)
+	}
 	w.checkGrouping(s, pos)
 	if s.ArrayJoin != nil {
 		w.require(hzArrayJoin, pos)
@@ -1175,6 +1178,85 @@ func (w *hazardWalk) checkSelect(s *ast.SelectStatement, pos models.Location) {
 	if s.For != nil {
 		w.require(hzLocking, pos)
 	}
+}
+
+// PostgreSQL can name an unaliased CASE after a column in its ELSE arm.
+// A bare ORDER BY can then sort the CASE result instead of the input column
+// SQLite sorts. This includes CASE expressions produced by rewriting IIF.
+func (w *hazardWalk) checkCaseOrder(s *ast.SelectStatement) {
+	names := make(map[string]bool)
+	for _, col := range s.Columns {
+		if id := caseOrderColumn(col, true); id != nil {
+			names[pgOrderName(id)] = true
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	for _, key := range s.OrderBy {
+		id := caseOrderColumn(key.Expression, false)
+		if id != nil && id.Table == "" && names[pgOrderName(id)] {
+			w.found = append(w.found, &UnsupportedConstructError{
+				Construct: "ORDER BY matching a CASE output", Target: w.to, Pos: id.Pos,
+				Reason: "PostgreSQL can sort the CASE output instead of the SQLite input column",
+				Hint:   "qualify the ORDER BY column or give the CASE or IIF expression a distinct alias",
+			})
+			return
+		}
+	}
+}
+
+// On the projection side, PostgreSQL's FigureColnameInternal carries a
+// column name through casts, collations and nested ELSE arms. On the sort
+// side, only a bare (possibly parenthesized) name can bind to the output.
+func caseOrderColumn(e ast.Expression, projection bool) *ast.Identifier {
+	sawCase := false
+	for range parser.MaxRecursionDepth {
+		switch x := e.(type) {
+		case *ast.Identifier:
+			if !projection || sawCase {
+				return x
+			}
+			return nil
+		case *ast.ParenthesizedExpression:
+			if x == nil {
+				return nil
+			}
+			e = x.Expr
+		case *ast.CaseExpression:
+			if !projection || x == nil {
+				return nil
+			}
+			sawCase = true
+			e = x.ElseClause
+		case *ast.CastExpression:
+			if !projection || x == nil {
+				return nil
+			}
+			e = x.Expr
+		case *ast.CollateExpression:
+			if !projection || x == nil {
+				return nil
+			}
+			e = x.Expr
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+// PostgreSQL folds ASCII capitals in unquoted identifiers.
+func pgOrderName(id *ast.Identifier) string {
+	if id.Quotes.Part(0) {
+		return id.Name
+	}
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, id.Name)
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {

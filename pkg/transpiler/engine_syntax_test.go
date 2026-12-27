@@ -75,6 +75,13 @@ func TestTranspileEngineSyntaxRefusals(t *testing.T) {
 		from, to     keywords.SQLDialect
 		sql, refusal string
 	}{
+		{dSQLite, dPostgres, "SELECT id, IIF(points < 0, NULL, points) FROM scores ORDER BY points DESC, id LIMIT 4 OFFSET 1", "CASE output"},
+		{dSQLite, dPostgres, "SELECT (CASE WHEN a > 0 THEN 0 ELSE (t.a) END) FROM t ORDER BY (a)", "CASE output"},
+		{dSQLite, dPostgres, "SELECT * FROM (SELECT IIF(x < 0, NULL, x) FROM t ORDER BY X LIMIT 1) AS s", "CASE output"},
+		{dSQLite, dPostgres, "SELECT IIF(x < 0, NULL, CAST(x AS INTEGER)) FROM t ORDER BY x", "CASE output"},
+		{dSQLite, dPostgres, "SELECT CAST(IIF(x < 0, NULL, x) AS INTEGER) FROM t ORDER BY x", "CASE output"},
+		{dSQLite, dPostgres, "SELECT IIF(x < 0, NULL, IIF(x = 0, 0, x)) FROM t ORDER BY x", "CASE output"},
+		{dSQLite, dPostgres, `SELECT CASE WHEN a IS NULL THEN '' ELSE a COLLATE "C" END FROM t ORDER BY a`, "CASE output"},
 		// Session settings and utility statements.
 		{dMySQL, dSQLServer, "SET FOREIGN_KEY_CHECKS = 0", "MySQL SET FOREIGN_KEY_CHECKS"},
 		{dPostgres, dMySQL, "SET lock_timeout = 0", "PostgreSQL SET LOCK_TIMEOUT"},
@@ -178,6 +185,12 @@ func TestTranspileKeepsSharedForms(t *testing.T) {
 // Oracle 26ai showed to be wrong (#1149).
 func TestTranspileEngineRunFixes(t *testing.T) {
 	runGapCases(t, []gapCase{
+		{name: "non-ASCII CASE name differs from sort key", from: dSQLite, to: dPostgres,
+			sql:  `SELECT IIF("Å" < 0, NULL, "Å") FROM t ORDER BY "å"`,
+			want: `SELECT CASE WHEN "Å" < 0 THEN NULL ELSE "Å" END FROM t ORDER BY "å" NULLS FIRST`},
+		{name: "quoted alias differs from CASE name", from: dSQLite, to: dPostgres,
+			sql:  `SELECT x AS "A b", IIF("a b" < 0, NULL, "a b") FROM t ORDER BY "A b"`,
+			want: `SELECT x AS "A b", CASE WHEN "a b" < 0 THEN NULL ELSE "a b" END FROM t ORDER BY "A b" NULLS FIRST`},
 		// Oracle's CURRENT_DATE has a time of day, so d = CURRENT_DATE finds
 		// no row; SQL Server has no CURRENT_DATE.
 		{name: "CURRENT_DATE() to Oracle", from: dSnowflake, to: dOracle,

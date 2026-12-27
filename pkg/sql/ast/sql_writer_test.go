@@ -423,6 +423,26 @@ func TestTSQLLeafSQLParity(t *testing.T) {
 	}
 }
 
+func TestTSQLLeafSQLStandalone(t *testing.T) {
+	for _, tc := range []struct {
+		sql  func() string
+		want string
+	}{
+		{(*VariableDecl)(nil).SQL, ""},
+		{(*ExecArg)(nil).SQL, ""},
+		{(&VariableDecl{Name: "@c", IsCursor: true}).SQL, "@c CURSOR"},
+		{(&VariableDecl{Name: "@t", TableDef: " id INT "}).SQL, "@t TABLE (id INT)"},
+		{(&VariableDecl{Name: "@t", TableDef: "(id INT)"}).SQL, "@t TABLE (id INT)"},
+		{(&VariableDecl{Name: "@n", DataType: "INT", Default: &Identifier{Name: "@x"}}).SQL, "@n INT = @x"},
+		{(&ExecArg{Name: "@n", Value: &Identifier{Name: "@x"}, Output: true}).SQL, "@n = @x OUTPUT"},
+		{(&ExecArg{Default: true}).SQL, "DEFAULT"},
+	} {
+		if got := tc.sql(); got != tc.want {
+			t.Errorf("standalone SQL: got %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestTSQLLeafSQLAllocations(t *testing.T) {
 	msg := &LiteralValue{Type: "string", Value: "it's ready"}
 	msg.EnsureExtras().Prefix = "N"

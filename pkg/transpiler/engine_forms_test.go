@@ -4,8 +4,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
+
+func TestCaseOrderColumnMalformed(t *testing.T) {
+	cycle := &ast.CaseExpression{}
+	cycle.ElseClause = cycle
+	for _, expr := range []ast.Expression{
+		(*ast.ParenthesizedExpression)(nil), (*ast.CaseExpression)(nil),
+		(*ast.CastExpression)(nil), (*ast.CollateExpression)(nil), cycle,
+	} {
+		if id := caseOrderColumn(expr, true); id != nil {
+			t.Errorf("inferred a column from malformed %T", expr)
+		}
+	}
+}
 
 // TestTranspileRefusesEngineOnlyForms: forms only some engines accept fail
 // closed instead of being copied into targets that reject or misread them.

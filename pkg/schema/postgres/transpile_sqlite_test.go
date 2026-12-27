@@ -22,11 +22,22 @@ type scoreRow struct {
 	value sql.NullInt64
 }
 
-func readScores(t *testing.T, db *sql.DB, query string, args ...any) []scoreRow {
+// Prepare only the fixed SELECTs below and their translations. Bind the
+// label separately so the fixture also exercises the target's placeholders.
+func readScores(t *testing.T, db *sql.DB, query string) []scoreRow {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	rows, err := db.QueryContext(ctx, query, args...)
+	stmt, err := db.PrepareContext(ctx, query)
+	if err != nil {
+		t.Fatalf("prepare %s: %v", query, err)
+	}
+	defer func() {
+		if err := stmt.Close(); err != nil {
+			t.Errorf("close statement: %v", err)
+		}
+	}()
+	rows, err := stmt.QueryContext(ctx, "ALPHA")
 	if err != nil {
 		t.Fatalf("query %s: %v", query, err)
 	}
@@ -145,12 +156,12 @@ func TestTranspilePostgresSQLite(t *testing.T) {
 				if tc.from == lite {
 					pgSQL, sqliteSQL = target, source
 				}
-				got := readScores(t, sqlite, sqliteSQL, "ALPHA")
+				got := readScores(t, sqlite, sqliteSQL)
 				if !slices.Equal(got, tc.want) {
 					t.Errorf("SQLite %s gave %+v, want %+v", sqliteSQL, got, tc.want)
 				}
 				if postgres != nil {
-					other := readScores(t, postgres, pgSQL, "ALPHA")
+					other := readScores(t, postgres, pgSQL)
 					if !slices.Equal(other, got) || !slices.Equal(other, tc.want) {
 						t.Errorf("PostgreSQL %s gave %+v, SQLite %s gave %+v, want %+v", pgSQL, other, sqliteSQL, got, tc.want)
 					}

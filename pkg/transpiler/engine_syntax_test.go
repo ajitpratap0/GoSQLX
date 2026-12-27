@@ -98,6 +98,10 @@ func TestTranspileEngineSyntaxRefusals(t *testing.T) {
 		{dMySQL, dSQLServer, "CREATE DATABASE IF NOT EXISTS app", "CREATE DATABASE IF NOT EXISTS"},
 		{dMariaDB, dPostgres, "CREATE OR REPLACE SEQUENCE s START WITH 1", "CREATE OR REPLACE SEQUENCE"},
 		{dOracle, dPostgres, "CREATE SEQUENCE s START WITH 1 NOORDER", "NOORDER"},
+		// SQL Server's ISNULL requires a replacement value.
+		{dMySQL, dSQLServer, "SELECT ISNULL(v) + 2 * COALESCE(v, 0) FROM t", "one-argument ISNULL"},
+		{dMariaDB, dSQLServer, "SELECT id FROM t WHERE isnull(v)", "one-argument ISNULL"},
+		{dClickHouse, dSQLServer, "SELECT isNull(v) FROM t", "one-argument ISNULL"},
 		// DDL.
 		{dPostgres, dSQLServer, "CREATE OR REPLACE VIEW v AS SELECT a FROM t", "CREATE OR REPLACE VIEW"},
 		{dMariaDB, dMySQL, "CREATE INDEX IF NOT EXISTS i ON o (t)", "CREATE INDEX IF NOT EXISTS"},
@@ -154,6 +158,9 @@ func TestTranspileKeepsSharedForms(t *testing.T) {
 		from, to keywords.SQLDialect
 		sql      string
 	}{
+		{dMySQL, dMariaDB, "SELECT ISNULL(v) FROM t"},
+		{dSQLServer, dSQLServer, "SELECT ISNULL(v, 0) FROM t"},
+		{dMySQL, dSQLServer, "SELECT dbo.ISNULL(v) FROM t"},
 		{dMariaDB, dPostgres, "SET ROLE reporting"},
 		{dOracle, dPostgres, "SET TRANSACTION READ ONLY"},
 		{dMySQL, dPostgres, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"},

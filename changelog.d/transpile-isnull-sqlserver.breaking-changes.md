@@ -1,0 +1,1 @@
+- Translating MySQL, MariaDB or ClickHouse `ISNULL(x)` to SQL Server now returns an `UnsupportedConstructError` instead of emitting an invalid one-argument call (#1149). Use `x IS NULL` as a predicate or `CASE WHEN x IS NULL THEN 1 ELSE 0 END` for a numeric result.

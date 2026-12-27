@@ -575,8 +575,11 @@ func (w *hazardWalk) checkCallSyntax(f *ast.FunctionCall, pos models.Location) {
 				return
 			}
 			if k, ok := a.(*ast.KeywordArgument); ok && k != nil && !k.Comma {
-				w.syntaxError(strings.ToUpper(f.Name)+"(... "+k.Keyword+" ...)",
-					"SQLite functions take comma-separated arguments", pos)
+				hint := "SQLite functions take comma-separated arguments"
+				if (w.from == dMySQL || w.from == dMariaDB) && strings.EqualFold(f.Name, "TRIM") {
+					hint = "SQLite TRIM always returns text; trim one literal character from a string literal, or from CAST(value AS CHAR) when the value is text"
+				}
+				w.syntaxError(strings.ToUpper(f.Name)+"(... "+k.Keyword+" ...)", hint, pos)
 				return
 			}
 		}

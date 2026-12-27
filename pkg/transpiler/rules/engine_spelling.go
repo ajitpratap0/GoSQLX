@@ -386,19 +386,22 @@ func sqliteTrimChar(e ast.Expression) bool {
 	return ok && utf8.ValidString(s) && utf8.RuneCountInString(s) == 1 && s != "\x00"
 }
 
-// sqliteTrimInput assumes text for column references and bind parameters.
+// sqliteTrimInput accepts only values the statement itself shows to be text.
+// MySQL and MariaDB keep a trimmed BLOB binary, SQLite returns text, and text
+// never equals a BLOB there. A column or a bind parameter may hold either, so
+// it needs an explicit CAST(value AS CHAR).
 // Do not coerce numbers, binary literals or arbitrary expressions to text:
 // MySQL trims 0x78 as "x", whereas SQLite trims "120". Nested calls have
 // already been rewritten from the inside out, so check their inputs too.
 func sqliteTrimInput(e ast.Expression) bool {
 	switch x := unparen(e).(type) {
-	case *ast.Identifier:
-		return x != nil && x.Name != "" && x.Name != "*"
+	case *ast.CastExpression:
+		return sqliteTextCast(x)
 	case *ast.LiteralValue:
 		if x == nil || x.DialectExtras().Prefix != "" {
 			return false
 		}
-		if x.Type == "null" || x.Type == "placeholder" && x.Value == "?" {
+		if x.Type == "null" {
 			return true
 		}
 		s, ok := stringLiteral(x)
@@ -410,6 +413,23 @@ func sqliteTrimInput(e ast.Expression) bool {
 		n := len(x.Arguments)
 		return (n == 1 || n == 2 && sqliteTrimChar(x.Arguments[1])) &&
 			plainCall(x, n, "TRIM", "LTRIM", "RTRIM") != nil && sqliteTrimInput(x.Arguments[0])
+	}
+	return false
+}
+
+// sqliteTextCast reports CAST(value AS CHAR) of a column, a bind parameter or
+// a text literal. SQLite reads CHAR as text. It ignores the length in CHAR(n),
+// and it converts numeric and binary literals differently.
+func sqliteTextCast(c *ast.CastExpression) bool {
+	if c == nil || c.Try || c.Safe || c.Format != nil || !strings.EqualFold(c.Type, "CHAR") {
+		return false
+	}
+	switch x := unparen(c.Expr).(type) {
+	case *ast.Identifier:
+		return x != nil && x.Name != "" && x.Name != "*"
+	case *ast.LiteralValue:
+		return x != nil && x.DialectExtras().Prefix == "" && x.Type == "placeholder" && x.Value == "?" ||
+			sqliteTrimInput(x)
 	}
 	return false
 }

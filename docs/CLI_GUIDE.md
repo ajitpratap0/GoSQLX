@@ -1049,6 +1049,7 @@ Translated, because the target has an exact equivalent:
 | SQL Server | `'a' + 'b'`, `N'a' + col`, `CAST(a AS VARCHAR) + b`, `UPPER(a) + b` (a `+` chain with a string literal, a CAST or CONVERT to a character type, or a string function) | `'a' \|\| 'b'`, or `CONCAT(...)` for MySQL and MariaDB; an error for Oracle when an operand is not a literal (`\|\|` treats NULL as empty) |
 | SQL Server | `ISNULL(a, b)` | `COALESCE(a, b)` |
 | Oracle | `NVL(a, b)` | `COALESCE(a, b)` (kept for Snowflake and MariaDB) |
+| MySQL, MariaDB | `TRIM(BOTH 'x' FROM v)`, `LEADING`, `TRAILING` or no direction, trimming spaces or one literal character, where `v` is a string literal, `NULL`, or a column or parameter written as `CAST(v AS CHAR)` | SQLite `TRIM(v, 'x')`, `LTRIM`, `RTRIM`. The cast promises that the value is text: on a `BLOB` the results can differ |
 | PostgreSQL | `ARRAY[1, 2]` | `[1, 2]` for ClickHouse and Snowflake |
 | Oracle | `SYSDATE` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`: Oracle adds days) |
 | SQL Server | `GETDATE()` | `CURRENT_TIMESTAMP` (an error when it is an operand of `+` or `-`) |
@@ -1069,6 +1070,11 @@ construct:
   columns with `UNSIGNED` or `SIGNED` (`TINYINT` to `BIGINT`, not `MEDIUMINT`
   or `ZEROFILL`) are kept, because ClickHouse maps them to integers of the
   same range.
+- MySQL and MariaDB `TRIM(... FROM v)` to SQLite where `v` is a bare column or
+  parameter. It may be binary, and SQLite `TRIM` always returns text, which
+  never equals a `BLOB`. Plain `TRIM(v)` is copied unchanged and has the same
+  limit. SQLite's collation applies to the result, so letter case, trailing
+  spaces and sort order can differ.
 - `RETURNING`, `ON CONFLICT`, `DISTINCT ON` (kept for ClickHouse),
   `ARRAY[...]`, `FOR UPDATE` and sequence DDL for targets that do not have them.
 - Snowflake `DIV0`, `DIV0NULL`, `TRY_TO_*`, `DATEADD`/`DATEDIFF` (except for SQL

@@ -136,7 +136,7 @@ func (cv *CatalogValidator) validateSelectExtended(s *ast.SelectStatement, sv *V
 	errs = append(errs, validateOrderBy(sv, s.OrderBy, tableMap, s.Columns)...)
 
 	// 2. GROUP BY aggregate validation
-	errs = append(errs, validateGroupByAggregates(sv, s, tableMap)...)
+	errs = append(errs, validateGroupByAggregates(s)...)
 
 	return errs
 }
@@ -315,7 +315,7 @@ func collectColumnRefs(expr ast.Expression) []string {
 // validateGroupByAggregates checks GROUP BY aggregate rules:
 //  1. If SELECT has aggregates and non-aggregate columns but no GROUP BY → warning
 //  2. If SELECT has GROUP BY, every non-aggregate SELECT column must appear in GROUP BY
-func validateGroupByAggregates(sv *Validator, s *ast.SelectStatement, tableMap map[string]string) []ValidationError {
+func validateGroupByAggregates(s *ast.SelectStatement) []ValidationError {
 	// Skip if no explicit columns or using SELECT *
 	if len(s.Columns) == 0 {
 		return nil
@@ -446,7 +446,7 @@ func (v *Validator) ValidateSelectFull(sql string) ([]ValidationError, error) {
 				}
 			}
 			errs = append(errs, validateOrderBy(v, sel.OrderBy, tableMap, sel.Columns)...)
-			errs = append(errs, validateGroupByAggregates(v, sel, tableMap)...)
+			errs = append(errs, validateGroupByAggregates(sel)...)
 			putTableMap(tableMap)
 		}
 	}

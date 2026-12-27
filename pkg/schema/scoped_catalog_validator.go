@@ -1,0 +1,365 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package schema
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+)
+
+// ScopedCatalogValidator checks SELECT references against catalog tables in
+// each query block. It reports incomplete checks for unsupported sources such
+// as CTEs and derived tables. DML keeps CatalogValidator's behavior.
+type ScopedCatalogValidator struct {
+	catalog *Catalog
+}
+
+// NewScopedCatalogValidator borrows cat. Calls can run concurrently while
+// callers keep the catalog read-only.
+func NewScopedCatalogValidator(cat *Catalog) *ScopedCatalogValidator {
+	return &ScopedCatalogValidator{catalog: cat}
+}
+
+// Validate parses sql and returns semantic diagnostics separately from parse errors.
+func (v *ScopedCatalogValidator) Validate(sql string) ([]ValidationError, error) {
+	tree, err := gosqlx.Parse(sql)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse SQL: %w", err)
+	}
+	defer ast.ReleaseAST(tree)
+	return v.ValidateAST(tree), nil
+}
+
+// ValidateAST checks tree without modifying it or taking ownership.
+// A missing catalog or tree produces one error diagnostic.
+func (v *ScopedCatalogValidator) ValidateAST(tree *ast.AST) []ValidationError {
+	if v == nil || v.catalog == nil {
+		return []ValidationError{{Severity: "error", Message: "catalog is nil"}}
+	}
+	if tree == nil {
+		return []ValidationError{{Severity: "error", Message: "AST is nil"}}
+	}
+	check := scopeCheck{catalog: v.catalog}
+	for _, stmt := range tree.Statements {
+		switch s := stmt.(type) {
+		case *ast.SelectStatement:
+			check.query(s, nil)
+		case *ast.SetOperation:
+			check.incomplete("set operation")
+		case *ast.InsertStatement, *ast.UpdateStatement, *ast.DeleteStatement:
+			check.errs = append(check.errs, NewCatalogValidator(v.catalog).validateStatement(stmt)...)
+		default:
+			check.incomplete("unsupported statement")
+		}
+	}
+	return check.errs
+}
+
+// ValidateQueryScoped checks an existing AST using the same rules as ScopedCatalogValidator.
+func ValidateQueryScoped(tree *ast.AST, cat *Catalog) []ValidationError {
+	return NewScopedCatalogValidator(cat).ValidateAST(tree)
+}
+
+type scopeCheck struct {
+	catalog *Catalog
+	errs    []ValidationError
+}
+
+type queryScope struct {
+	outer   *queryScope
+	sources []scopeSource
+}
+
+// Keep the exposed name separate from the physical name for alias hiding.
+// A nil table reserves the local name after a failed or incomplete lookup.
+type scopeSource struct {
+	schema, name, physical string
+	table                  *Table
+}
+
+func (c *scopeCheck) incomplete(feature string) {
+	c.errs = append(c.errs, ValidationError{Severity: "warning", Message: "catalog validation incomplete: " + feature})
+}
+
+func (c *scopeCheck) query(s *ast.SelectStatement, outer *queryScope) {
+	if s.With != nil {
+		// Never silently bind a CTE to a physical table of the same name.
+		c.incomplete("WITH query")
+		return
+	}
+	scope := &queryScope{outer: outer}
+	for i := range s.From {
+		c.bind(scope, &s.From[i])
+	}
+	for i := range s.Joins {
+		j := &s.Joins[i]
+		// The parser also records the first FROM item as the left join input.
+		if i == 0 && len(s.From) == 0 {
+			c.bind(scope, &j.Left)
+		}
+		c.bind(scope, &j.Right)
+		if len(j.Using) > 0 || strings.Contains(j.Type, "NATURAL") {
+			c.incomplete("merged join columns")
+			return
+		}
+		// Later join inputs are not visible to this predicate.
+		c.expr(scope, j.Condition)
+	}
+	for _, e := range s.Columns {
+		c.expr(scope, e)
+	}
+	c.expr(scope, s.Where)
+	for _, e := range s.GroupBy {
+		c.expr(scope, e)
+	}
+	c.expr(scope, s.Having)
+	for i := range s.Windows {
+		c.expr(scope, &s.Windows[i])
+	}
+	if len(s.OrderBy) > 0 {
+		aliases := collectSelectAliases(s.Columns)
+		for _, ob := range s.OrderBy {
+			if id, ok := ob.Expression.(*ast.Identifier); ok && id.Table == "" && aliases[strings.ToLower(id.Name)] {
+				continue
+			}
+			c.expr(scope, ob.Expression)
+		}
+	}
+	c.checkGrouping(scope, s)
+}
+
+func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
+	parts, n := ref.NameDots().Parts(ref.Name, ref.NameQuote)
+	src := scopeSource{physical: ref.Name, name: ref.Name}
+	var owner *Schema
+	var err error
+	switch {
+	case ref.Subquery != nil:
+		parent := scope.outer
+		if ref.Lateral {
+			parent = scope
+		}
+		c.query(ref.Subquery, parent)
+		c.incomplete("derived table columns")
+	case ref.Name == "" || ref.TableFunc != nil || ref.Stage || n > 2:
+		c.incomplete("unsupported FROM source")
+		// Keep the exposed name even when the catalog cannot resolve the
+		// prefix. Parts returns at most three components, starting at the left.
+		for n > len(parts) {
+			src.name = src.name[len(parts[0])+1:]
+			parts, n = ref.NameDots().Parts(src.name, ref.NameQuote)
+		}
+		if n >= 2 {
+			src.schema, src.name = parts[n-2], parts[n-1]
+		}
+	default:
+		if n == 1 {
+			owner, src.table, err = c.catalog.ResolveTable(parts[0])
+		} else {
+			src.schema, src.name = parts[0], parts[1]
+			if owner, _ = c.catalog.GetSchema(src.schema); owner != nil {
+				src.table, _ = owner.GetTable(src.name)
+			}
+		}
+		if err != nil {
+			c.errs = append(c.errs, ValidationError{Severity: "error", Message: err.Error()})
+		} else if src.table == nil {
+			d := ValidationError{Severity: "error", Message: fmt.Sprintf("table %q does not exist in schema", ref.Name)}
+			if owner != nil {
+				d.Suggestion = NewValidator(owner).suggestTable(src.name)
+			}
+			c.errs = append(c.errs, d)
+		} else if ref.ColumnAliases != nil {
+			// The physical column names no longer describe the projection.
+			c.incomplete("column alias list")
+			src.table = nil
+		} else {
+			src.schema = owner.Name
+		}
+	}
+	if ref.Alias != "" {
+		src.name, src.schema = ref.Alias, ""
+	}
+	scope.sources = append(scope.sources, src)
+}
+
+// checkGrouping compares resolved columns within this query block. The
+// normal expression walk already checks names inside aggregates and windows.
+func (c *scopeCheck) checkGrouping(scope *queryScope, s *ast.SelectStatement) {
+	type columnKey struct {
+		source *scopeSource
+		name   string
+	}
+	key := func(id *ast.Identifier) columnKey {
+		src, _ := scope.column(id)
+		// A correlated column is constant for this invocation of the subquery.
+		for i := range scope.sources {
+			if src == &scope.sources[i] {
+				return columnKey{src, strings.ToLower(id.Name)}
+			}
+		}
+		return columnKey{}
+	}
+	grouped := make(map[columnKey]bool)
+	var refs []*ast.Identifier
+	aggregate := false
+	visit := func(node ast.Node) bool {
+		switch x := node.(type) {
+		case *ast.SelectStatement, *ast.SetOperation:
+			return false
+		case *ast.FunctionCall:
+			if x.Over == nil && aggregateFunctions[strings.ToLower(x.Name)] {
+				aggregate = true
+				return false
+			}
+		case *ast.Identifier:
+			refs = append(refs, x)
+		}
+		return true
+	}
+	for _, e := range s.GroupBy {
+		ast.Inspect(e, visit)
+	}
+	for _, id := range refs {
+		grouped[key(id)] = true
+	}
+	refs = nil
+	aggregate = false
+	for _, e := range s.Columns {
+		if id, ok := e.(*ast.Identifier); ok && id.Name == "*" && !id.Quoted {
+			return // Wildcard expansion is not available.
+		}
+		ast.Inspect(e, visit)
+	}
+	if !aggregate && len(s.GroupBy) == 0 {
+		return
+	}
+	var missing []string
+	for _, id := range refs {
+		k := key(id)
+		if k.source == nil || grouped[k] {
+			continue
+		}
+		name := strings.ToLower(id.SQL())
+		if len(s.GroupBy) == 0 {
+			missing = append(missing, name)
+			continue
+		}
+		c.errs = append(c.errs, ValidationError{
+			Severity: "error", Line: id.Pos.Line, Column: id.Pos.Column,
+			Message:    fmt.Sprintf("column %q must appear in GROUP BY or be used in an aggregate function", name),
+			Suggestion: fmt.Sprintf("add %q to the GROUP BY clause", name),
+		})
+	}
+	if len(missing) != 0 {
+		names := strings.Join(missing, ", ")
+		c.errs = append(c.errs, ValidationError{
+			Severity:   "error",
+			Message:    fmt.Sprintf("non-aggregated column(s) (%s) mixed with aggregate functions in SELECT without GROUP BY", names),
+			Suggestion: fmt.Sprintf("add GROUP BY %s or use aggregate functions for all columns", names),
+		})
+	}
+}
+
+// Inspect expression children (including EXISTS, IN and scalar subqueries).
+// Prune each nested statement so its identifiers are visited in one scope only.
+func (c *scopeCheck) expr(scope *queryScope, e ast.Node) {
+	ast.Inspect(e, func(node ast.Node) bool {
+		switch x := node.(type) {
+		case *ast.SelectStatement:
+			c.query(x, scope)
+			return false
+		case *ast.SetOperation:
+			c.incomplete("set operation")
+			return false
+		case *ast.Identifier:
+			if _, d := scope.column(x); d != nil {
+				d.Line, d.Column = x.Pos.Line, x.Pos.Column
+				c.errs = append(c.errs, *d)
+			}
+			return false
+		}
+		return true
+	})
+}
+
+// A successful lookup returns the binding, not just the physical table:
+// two aliases of one table supply different columns for grouping purposes.
+func (scope *queryScope) column(id *ast.Identifier) (*scopeSource, *ValidationError) {
+	if id.Pseudo != 0 {
+		return nil, nil
+	}
+	if id.Table != "" {
+		return scope.qualified(id)
+	}
+	if id.Name == "*" && !id.Quoted {
+		return nil, nil
+	}
+	if !id.Quoted && id.Quotes == 0 && id.QuoteStyle == 0 &&
+		(strings.EqualFold(id.Name, "CURRENT_DATE") || strings.EqualFold(id.Name, "CURRENT_TIMESTAMP")) {
+		return nil, nil
+	}
+
+	for s := scope; s != nil; s = s.outer {
+		var matches []string
+		var match *scopeSource
+		for i := range s.sources {
+			src := &s.sources[i]
+			// An unresolved input could supply this column. Avoid a cascade.
+			if src.table == nil {
+				return nil, nil
+			}
+			if _, ok := src.table.GetColumn(id.Name); ok {
+				match = src
+				matches = append(matches, src.name)
+			}
+		}
+		switch len(matches) {
+		case 0:
+			continue
+		case 1:
+			return match, nil
+		default:
+			return nil, &ValidationError{
+				Severity:   "warning",
+				Message:    fmt.Sprintf("column %q is ambiguous, exists in multiple tables: %s", id.Name, strings.Join(matches, ", ")),
+				Suggestion: fmt.Sprintf("qualify the column with a table name, e.g. %s.%s", matches[0], id.Name),
+			}
+		}
+	}
+	return nil, &ValidationError{Severity: "error", Message: fmt.Sprintf("column %q does not exist in any referenced table", id.Name)}
+}
+
+func (scope *queryScope) qualified(id *ast.Identifier) (*scopeSource, *ValidationError) {
+	// The dot and quote metadata covers the entire identifier, including the
+	// column. Splitting Table alone would shift the recorded part boundaries.
+	parts, n := id.NameDots().Parts(id.Table+"."+id.Name, id.Quotes)
+	for s := scope; s != nil; s = s.outer {
+		for i := range s.sources {
+			src := &s.sources[i]
+			short := n == 2 && strings.EqualFold(src.name, parts[0])
+			full := n == 3 && src.schema != "" && strings.EqualFold(src.schema, parts[0]) && strings.EqualFold(src.name, parts[1])
+			opaque := n > 3 && src.table == nil && src.schema != "" && strings.EqualFold(src.physical, id.Table)
+			if !short && !full && !opaque {
+				continue
+			}
+			// A local alias shadows its parent even when the column is absent.
+			if src.table == nil || (id.Name == "*" && !id.Quoted) {
+				return nil, nil
+			}
+			if _, ok := src.table.GetColumn(id.Name); !ok {
+				return nil, &ValidationError{
+					Severity:   "error",
+					Message:    fmt.Sprintf("column %q does not exist in table %q", id.Name, src.physical),
+					Suggestion: suggestColumn(src.table, id.Name),
+				}
+			}
+			return src, nil
+		}
+	}
+	return nil, &ValidationError{Severity: "error", Message: fmt.Sprintf("table or alias %q is not referenced in FROM clause", id.Table)}
+}

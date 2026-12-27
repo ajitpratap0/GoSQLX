@@ -8,7 +8,7 @@ import { initializationOptions } from '../../utils/initializationOptions';
 test('automatic server restarts re-read the current lint profile', () => {
     let profile = 'core';
     const initialize = initializationOptions(() => ({
-        get<T>(name: string, fallback: T) {
+        get<T>(name: string, fallback?: T) {
             return name === 'lintProfile' ? profile as T : fallback;
         }
     }));

@@ -12,19 +12,21 @@ import (
 	"testing"
 )
 
-// Run the composite's Bash verbatim. The stub records argument boundaries
+// Replace only the CLI command. The stub records argument boundaries
 // and simulates a lint failure, or a CLI that predates --profile.
 func TestActionLintProfiles(t *testing.T) {
 	step := actionSteps(t)["Run SQL linting"]
 	if step.Env["INPUT_LINT_PROFILE"] != "${{ inputs.lint-profile }}" || strings.Contains(step.Run, "${{") {
 		t.Error("lint-profile must reach Bash through the step environment")
 	}
-	const cli = `#!/bin/bash
-if [[ "$OLD_CLI" == true && "$*" == *--profile* ]]; then exit 1; fi
-if [[ "$*" == *--help* ]]; then exit 0; fi
-printf '%s\n' "$@" >> args
-exit 1
+	const cli = `mock_gosqlx() {
+  if [[ "$OLD_CLI" == true && "$*" == *--profile* ]]; then return 1; fi
+  if [[ "$*" == *--help* ]]; then return 0; fi
+  printf '%s\n' "$@" >> args
+  return 1
+}
 `
+	script := cli + strings.ReplaceAll(step.Run, `"$HOME/go/bin/gosqlx"`, "mock_gosqlx")
 	const base = "lint\n--dialect\nmysql\n"
 	const file = "query with spaces.sql\n"
 	for _, tc := range []struct {
@@ -45,17 +47,19 @@ exit 1
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			bin := filepath.Join(dir, "go", "bin")
-			if err := os.MkdirAll(bin, 0o700); err != nil {
+			reports, err := os.OpenRoot(dir)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(bin, "gosqlx"), []byte(cli), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			t.Cleanup(func() {
+				if err := reports.Close(); err != nil {
+					t.Error(err)
+				}
+			})
 			if err := os.WriteFile(filepath.Join(dir, "gosqlx-files.txt"), []byte(file), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", step.Run)
+			cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", script)
 			cmd.Dir = dir
 			cmd.Env = []string{"HOME=" + dir, "RUNNER_TEMP=" + dir, "GITHUB_OUTPUT=outputs", "GITHUB_STEP_SUMMARY=summary",
 				"INPUT_LINT_PROFILE=" + tc.profile, "INPUT_DIALECT=mysql", "INPUT_RULES=L001", "INPUT_SEVERITY=" + tc.severity,
@@ -81,7 +85,7 @@ exit 1
 			}
 			read := func(name string) string {
 				t.Helper()
-				data, err := os.ReadFile(filepath.Join(dir, name))
+				data, err := reports.ReadFile(name)
 				if err != nil {
 					t.Fatal(err)
 				}

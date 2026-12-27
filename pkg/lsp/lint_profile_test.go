@@ -171,5 +171,22 @@ func TestLintProfilePendingEdit(t *testing.T) {
 		if got := len(s.methodFrames(t, "textDocument/publishDiagnostics")); got != 4 {
 			t.Fatalf("got %d publishes, want one each for open, config, save and final edit", got)
 		}
+		edit(5, "DELETE FROM users")
+		s.handler.HandleNotification("textDocument/didSave", mustMarshal(t, DidSaveTextDocumentParams{
+			TextDocument: TextDocumentIdentifier{URI: uri},
+			Text:         strings.Repeat(" ", MaxDocumentSize+1),
+		}))
+		time.Sleep(time.Second)
+		if ds := s.lastDiagnostics(t, uri); len(ds) != 0 {
+			t.Fatalf("oversized save retained stale diagnostics: %+v", ds)
+		}
+		s.changeConfig(`{"gosqlx":{"dialect":"mysql"}}`)
+		if ds := s.lastDiagnostics(t, uri); len(ds) != 0 {
+			t.Fatalf("configuration change restored stale lint: %+v", ds)
+		}
+		s.handler.HandleNotification("textDocument/didSave", json.RawMessage(`{"textDocument":{"uri":"file:///pending.sql"},"text":""}`))
+		if doc, ok := s.Documents().Get(uri); !ok || doc.Version != 5 || doc.Content != "" {
+			t.Fatal("save did not preserve the version and replace the contents")
+		}
 	})
 }

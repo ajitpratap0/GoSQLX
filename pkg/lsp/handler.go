@@ -427,7 +427,11 @@ func (h *Handler) handleDidClose(params json.RawMessage) {
 
 // handleDidSave handles document save notifications
 func (h *Handler) handleDidSave(params json.RawMessage) {
-	var p DidSaveTextDocumentParams
+	// Distinguish an omitted snapshot from saving an empty document.
+	var p struct {
+		TextDocument TextDocumentIdentifier `json:"textDocument"`
+		Text         *string                `json:"text"`
+	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		h.server.Logger().Printf("textDocument/didSave: failed to parse params: %v (raw: %s)", err, truncateForLog(params))
 		h.sendParseError("didSave", err)
@@ -436,18 +440,31 @@ func (h *Handler) handleDidSave(params json.RawMessage) {
 
 	h.server.Logger().Printf("Document saved: %s", p.TextDocument.URI)
 
-	// If text is included, use it; otherwise get from document manager
-	content := p.Text
-	if content == "" {
-		if c, ok := h.server.Documents().GetContent(p.TextDocument.URI); ok {
-			content = c
+	uri := p.TextDocument.URI
+	docs := h.server.Documents()
+	doc, open := docs.Get(uri)
+	if !open && p.Text == nil {
+		return
+	}
+	h.cancelValidation(uri)
+	var content string
+	if p.Text != nil {
+		content = *p.Text
+		// Later profile changes must recheck the same snapshot as this save.
+		if open && doc.Content != content {
+			docs.Update(uri, doc.Version, []TextDocumentContentChangeEvent{{Text: content}})
 		}
+	} else {
+		content = doc.Content
 	}
-
-	if content != "" && len(content) <= h.server.MaxDocumentSizeBytes() {
-		h.cancelValidation(p.TextDocument.URI)
-		h.validateDocument(p.TextDocument.URI, content, 0)
+	if len(content) > h.server.MaxDocumentSizeBytes() {
+		h.server.SendNotification("textDocument/publishDiagnostics", PublishDiagnosticsParams{
+			URI:         uri,
+			Diagnostics: []Diagnostic{},
+		})
+		return
 	}
+	h.validateDocument(uri, content, 0)
 }
 
 // validateDocument parses the SQL and publishes diagnostics

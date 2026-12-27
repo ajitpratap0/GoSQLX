@@ -1,6 +1,6 @@
-interface ServerSettings {
-    get<T>(name: string, fallback: T): T;
-}
+import type { WorkspaceConfiguration } from 'vscode';
+
+type ServerSettings = Pick<WorkspaceConfiguration, 'get'>;
 
 // The language client reuses its options on automatic server restarts.
 // Read a fresh snapshot for each initialize request, including after a live change.

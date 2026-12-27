@@ -148,9 +148,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                         await restartServerCommand();
                     } else if (e.affectsConfiguration('gosqlx.lintProfile')) {
                         const lintProfile = newConfig.get<string>('lintProfile', 'off');
-                        await client.sendNotification('workspace/didChangeConfiguration', {
-                            settings: { gosqlx: { lintProfile } }
-                        });
+                        try {
+                            await client.sendNotification('workspace/didChangeConfiguration', {
+                                settings: { gosqlx: { lintProfile } }
+                            });
+                        } catch {
+                            // A concurrent restart reads the setting at initialization.
+                            outputChannel.appendLine('Could not send the lint profile to the language server.');
+                        }
                     }
                 } else {
                     await stopLanguageServer();

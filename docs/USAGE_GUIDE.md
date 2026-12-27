@@ -435,14 +435,20 @@ For a caller-owned AST, use `v.ValidateAST(tree)` or
 during validation. Bare tables use `Catalog.ResolveTable`. An alias hides the
 original table name, and the nearest matching alias wins.
 
-Checks cover SELECT expressions, JOIN ON, WHERE, GROUP BY, HAVING and ORDER BY.
+Checks cover SELECT expressions, JOIN ON, JOIN USING, WHERE, GROUP BY, HAVING and ORDER BY.
+For `users u JOIN orders o USING (id)`, both inputs must supply exactly one
+`id`. The joined result exposes a single bare `id`, while `u.id` and `o.id`
+retain their original bindings. A later join can make the bare name ambiguous
+again. NATURAL joins and USING chains mixed with commas or parenthesized
+right inputs produce an incomplete-validation warning.
+
 Grouping checks compare direct column references in the current query. Outer
 references are constant within a correlated subquery. The validator does not
 prove that grouping expressions are equivalent or infer functional dependencies.
 
 An incomplete-validation warning means some references could not be checked.
-This applies to WITH queries, set operations, derived outputs, merged join
-columns, unsupported sources and explicit column alias lists such as
+This applies to WITH queries, set operations, derived outputs,
+unsupported sources and explicit column alias lists such as
 `users AS u(uid)`. In that example the validator reserves `u` but cannot
 verify which columns it exposes. Dialect-specific clauses and complex ambiguity
 rules are outside these checks. INSERT, UPDATE and DELETE use the existing

@@ -239,7 +239,8 @@ func (w *hazardWalk) checkCallName(f *ast.FunctionCall, pos models.Location) {
 		if mysqlFamily(w.from) && w.to == dPostgres && len(f.Arguments) == 2 {
 			if typ, ok := f.Arguments[1].(*ast.FunctionCall); ok && typ != nil && typ.NameQuote == 0 {
 				switch strings.ToUpper(typ.Name) {
-				case "CHAR", "DECIMAL":
+				case "CHAR", "NCHAR", "CHARACTER", "VARCHAR", "TIME", "TIMESTAMP",
+					"DECIMAL", "DEC", "NUMERIC", "FLOAT", "REAL", "INTEGER":
 					w.syntaxError("CONVERT with a parameterized type", "use CAST with the intended PostgreSQL type and check truncation and rounding", pos)
 				}
 			}

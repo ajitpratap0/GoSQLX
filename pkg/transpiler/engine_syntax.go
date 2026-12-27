@@ -312,7 +312,7 @@ func oracleLengthUnit(typ string) bool {
 		return false
 	}
 	switch strings.ToUpper(strings.TrimSpace(name)) {
-	case "CHAR", "VARCHAR", "VARCHAR2":
+	case "CHAR", "NCHAR", "VARCHAR", "VARCHAR2", "NVARCHAR2":
 		fields := strings.Fields(strings.TrimSuffix(args, ")"))
 		return len(fields) == 2 && (strings.EqualFold(fields[1], "CHAR") || strings.EqualFold(fields[1], "BYTE"))
 	}

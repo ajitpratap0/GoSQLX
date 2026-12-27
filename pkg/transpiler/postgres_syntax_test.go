@@ -5,6 +5,23 @@ package transpiler_test
 
 import "testing"
 
+func TestPostgresConvertTypeArgs(t *testing.T) {
+	// PostgreSQL parses these nested names as type syntax, not as calls.
+	var cases []gapCase
+	for _, typ := range []string{
+		"CHAR(50)", "NCHAR(5)", "CHARACTER(8)", "VARCHAR(8)", "TIME(2)", "TIMESTAMP(2)",
+		"DECIMAL(8, 2)", "DEC(12, 2)", "NUMERIC(8, 2)", "FLOAT(20)", "REAL(10, 2)", "INTEGER(11)",
+	} {
+		cases = append(cases, gapCase{name: typ, from: dMySQL, to: dPostgres,
+			sql: "SELECT CONVERT(x, " + typ + ")", refusal: "CONVERT"})
+	}
+	for _, typ := range []string{"BINARY(10)", "DATETIME(2)", "YEAR(4)"} {
+		sql := "SELECT CONVERT(x, " + typ + ")"
+		cases = append(cases, gapCase{name: typ, from: dMySQL, to: dPostgres, sql: sql, want: sql})
+	}
+	runGapCases(t, cases)
+}
+
 // These forms pass GoSQLX's target reparse but fail PostgreSQL's grammar.
 func TestTranspilePostgresSyntax(t *testing.T) {
 	runGapCases(t, []gapCase{
@@ -24,6 +41,14 @@ func TestTranspilePostgresSyntax(t *testing.T) {
 			sql: "CREATE TABLE t (v VARCHAR2(50 CHAR))", refusal: "length unit"},
 		{name: "Oracle byte length", from: dOracle, to: dPostgres,
 			sql: "CREATE TABLE t (v CHAR(4 BYTE))", refusal: "length unit"},
+		{name: "national character length unit", from: dOracle, to: dPostgres,
+			sql: "CREATE TABLE t (v NVARCHAR2(10 CHAR))", refusal: "length unit"},
+		{name: "national character length", from: dOracle, to: dPostgres,
+			sql: "CREATE TABLE t (v NVARCHAR2(10))", want: "CREATE TABLE t (v NVARCHAR2(10))"},
+		{name: "integer display width with space", from: dMySQL, to: dPostgres,
+			sql: "CREATE TABLE t (v INT (11))", refusal: "display width"},
+		{name: "integer display width with modifiers", from: dMySQL, to: dPostgres,
+			sql: "CREATE TABLE t (v integer(11) unsigned zerofill)", refusal: "display width"},
 		{name: "Oracle cycle mark", from: dOracle, to: dPostgres,
 			sql: "WITH x (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM x) CYCLE n SET flag TO 'Y' DEFAULT 'N' SELECT * FROM x", refusal: "CYCLE"},
 		{name: "SQLite time", from: dSQLite, to: dPostgres,

@@ -42,10 +42,9 @@ func CountSeverities(violations []Violation) SeverityCounts {
 // `gosqlx lint` exit code, MCP lint_sql, the WASM playground and the C and
 // Python bindings): error-severity violations fail; warnings fail only when
 // failOnWarn is set; info violations never fail. Invalid SQL also fails; see
-// FileResult.Fails. The rule is applied to the violations of the rules a
-// surface runs: the WASM playground runs gosqlx.Lint's L001-L030, so an
-// error-severity rule outside the CLI's L001-L010 (such as L011, DELETE
-// without WHERE) fails there and not in `gosqlx lint`.
+// FileResult.Fails. The result depends on the active rules. A DELETE without
+// WHERE fails L011 in the WASM playground, gosqlx.Lint and the CLI's full
+// profile. The default CLI profile covers L001-L010.
 func (c SeverityCounts) Fails(failOnWarn bool) bool {
 	return c.Errors > 0 || (failOnWarn && c.Warnings > 0)
 }

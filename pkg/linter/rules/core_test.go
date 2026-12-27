@@ -15,9 +15,13 @@
 package rules_test
 
 import (
+	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
 )
@@ -82,6 +86,41 @@ func TestCoreRules_FreshInstances(t *testing.T) {
 	for i := range a {
 		if a[i] == b[i] {
 			t.Fatalf("rule %s shared between calls", a[i].ID())
+		}
+	}
+}
+
+func TestFullRulesOrderAndSDKParity(t *testing.T) {
+	cfg := rules.DefaultCoreConfig()
+	cfg.MaxLineLength = 120
+	full := rules.FullRules(cfg)
+	want := ruleIDs(t, cfg)
+	for id := 11; id <= 30; id++ {
+		want = append(want, fmt.Sprintf("L%03d", id))
+	}
+	if len(full) != len(want) {
+		t.Fatalf("got %d rules, want %d", len(full), len(want))
+	}
+	for i, rule := range full {
+		if rule.ID() != want[i] {
+			t.Errorf("rule %d = %s, want %s", i, rule.ID(), want[i])
+		}
+	}
+
+	l := linter.New(full...)
+	for _, query := range []string{
+		"DELETE FROM users",
+		"SELECT * FROM users LIMIT 1",
+		"SELECT '" + strings.Repeat("a", 101) + "'",
+		"SELECT '" + strings.Repeat("a", 121) + "'",
+	} {
+		sdk, err := gosqlx.Lint(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := l.LintString(query, "<input>")
+		if !reflect.DeepEqual(got.Violations, sdk.Violations) {
+			t.Errorf("%q: full rules = %v, SDK = %v", query, got.Violations, sdk.Violations)
 		}
 	}
 }

@@ -57,7 +57,7 @@ echo "SELECT COUNT(*) FROM orders GROUP BY status" | gosqlx analyze
 - `format` - High-performance SQL formatting with style options
 - `analyze` - Advanced SQL analysis with complexity metrics
 - `parse` - AST structure inspection (JSON/text output)
-- `lint` - Check SQL code for style issues (rules L001-L010; all 30 rules run through the Go library with `gosqlx.Lint`)
+- `lint` - Check SQL style with L001-L010 by default. Use `gosqlx lint --profile full` for all 30 rules.
 - `transpile` - Convert SQL between dialects (MySQL ↔ PostgreSQL, PostgreSQL → SQLite)
 - `optimize` - Run optimization advisor (OPT-001 through OPT-020)
 - `action` - GitHub Actions integration with annotations

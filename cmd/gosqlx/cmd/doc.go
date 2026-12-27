@@ -21,7 +21,7 @@
 //   - format: Intelligent SQL formatting with AST-based transformations
 //   - parse: AST generation and inspection with multiple output formats
 //   - analyze: Security and complexity analysis with grading
-//   - lint: Style and quality checking with L001-L010 rules
+//   - lint: Style and quality checking with core or full rules
 //   - highlight (alias hl): Syntax highlighting as ANSI, HTML, CSS or JSON spans
 //   - lsp: Language Server Protocol server for IDE integration
 //   - config: Configuration file management
@@ -339,7 +339,8 @@
 //
 // Implementation: lint.go
 // Key functions: lintRun(), createLinter()
-// Rules: L001-L010 (see pkg/linter); --dialect is passed to Linter.SetDialect
+// The core profile runs L001-L010 and full runs L001-L030.
+// Both pass --dialect to Linter.SetDialect.
 //
 // ## lsp Command
 //

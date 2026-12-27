@@ -35,7 +35,7 @@
 //	├── format      - Intelligent SQL formatting with customizable rules
 //	├── parse       - AST generation and inspection
 //	├── analyze     - Security and complexity analysis
-//	├── lint        - Style and quality checking (L001-L010 rules)
+//	├── lint        - Style and quality checking (core or full)
 //	├── lsp         - Language Server Protocol for IDE integration
 //	├── config      - Configuration file management
 //	└── completion  - Shell autocompletion setup
@@ -47,7 +47,7 @@
 //   - Intelligent formatting with AST-based transformations
 //   - Security vulnerability detection (SQL injection patterns)
 //   - Complexity scoring and performance analysis
-//   - Linting with 10 built-in rules (L001-L010)
+//   - Linting with ten default style rules or all 30 rules
 //   - LSP server for real-time IDE integration
 //   - Configuration file support (.gosqlx.yml)
 //   - Multiple output formats (JSON, YAML, SARIF, text)
@@ -201,13 +201,14 @@
 //
 //	gosqlx lint [file...]
 //	gosqlx lint query.sql                      # Lint single file
+//	gosqlx lint --profile full query.sql       # All 30 rules
 //	gosqlx lint -r ./queries/                  # Recursive directory
 //	gosqlx lint --auto-fix query.sql           # Auto-fix violations
 //	gosqlx lint --max-length 120 query.sql     # Custom line length
 //	gosqlx lint --fail-on-warn query.sql       # Fail on warnings
 //	cat query.sql | gosqlx lint                # Stdin input
 //
-// Linting rules (L001-L010):
+// Default linting rules (L001-L010):
 //
 //	L001 - Trailing whitespace at end of lines
 //	L002 - Mixed tabs and spaces for indentation

@@ -184,7 +184,7 @@ The codebase is organized into focused packages with clear responsibilities. Run
     - **Performance** (8 rules): L016-L023 (SELECT *, full scans, leading wildcards, NOT IN with NULL, and more)
     - **Naming** (7 rules): L024-L030 (table aliases, reserved keywords, implicit INSERT columns, UNION vs UNION ALL, and more)
   - **Auto-fix Support**: 5 of the 30 rules (L001, L002, L003, L007, L010) support automatic fixes
-  - **Integration**: `gosqlx.Lint` runs all 30 rules; the CLI lint command and MCP `lint_sql` tool run the style rules L001-L010
+  - **Integration** — `gosqlx.Lint` and `gosqlx lint --profile full` use `rules.FullRules` (L001-L030). The CLI defaults to the same ten style rules as MCP `lint_sql`.
 
 - **pkg/compatibility**: Compatibility layer for API evolution
 
@@ -1284,8 +1284,9 @@ Whitespace rules inspect the source text, while most safety, performance and nam
 ### Linter Usage Example
 
 ```bash
-# CLI usage (runs the style rules L001-L010)
+# The default profile runs L001-L010.
 $ gosqlx lint query.sql
+$ gosqlx lint --profile full query.sql  # Run L001-L030
 $ gosqlx lint --auto-fix query.sql      # Apply available auto-fixes
 $ gosqlx lint --max-length 120 *.sql    # Set the L005 line length
 ```

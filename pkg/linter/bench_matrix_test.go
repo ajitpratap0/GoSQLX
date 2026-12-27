@@ -26,43 +26,17 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	lintrules "github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
-	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/naming"
-	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/performance"
-	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/safety"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
-// benchRules mirrors the rule list of gosqlx.Lint (pkg/gosqlx/lint.go
-// allRules), which is unexported. TestBenchRulesAreTheDefaultSet pins its
-// id set to L001..L030 so a drift is caught here.
+// benchRules uses the same full profile and line limit as gosqlx.Lint.
 func benchRules() []linter.Rule {
 	core := lintrules.DefaultCoreConfig()
 	core.MaxLineLength = 120
-	return append(lintrules.CoreRules(core),
-		safety.NewDeleteWithoutWhereRule(),
-		safety.NewUpdateWithoutWhereRule(),
-		safety.NewDropWithoutConditionRule(),
-		safety.NewTruncateTableRule(),
-		safety.NewSelectIntoOutfileRule(),
-		performance.NewSelectStarRule(),
-		performance.NewMissingWhereRule(),
-		performance.NewLeadingWildcardRule(),
-		performance.NewNotInWithNullRule(),
-		performance.NewSubqueryInSelectRule(),
-		performance.NewOrInsteadOfInRule(),
-		performance.NewFunctionOnColumnRule(),
-		performance.NewImplicitCrossJoinRule(),
-		naming.NewTableAliasRequiredRule(),
-		naming.NewReservedKeywordIdentifierRule(),
-		naming.NewImplicitColumnListRule(),
-		naming.NewUnionAllPreferredRule(),
-		naming.NewMissingOrderByLimitRule(),
-		naming.NewSubqueryCanBeJoinRule(),
-		naming.NewDistinctOnManyColumnsRule(),
-	)
+	return lintrules.FullRules(core)
 }
 
 // rwDialects returns the dialects that have a real-world corpus, in

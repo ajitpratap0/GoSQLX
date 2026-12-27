@@ -38,6 +38,7 @@ var (
 	lintRecursive  bool
 	lintPattern    string
 	lintAutoFix    bool
+	lintProfile    string
 	lintMaxLength  int
 	lintFailOnWarn bool
 	lintSecurity   bool
@@ -50,7 +51,7 @@ var lintCmd = &cobra.Command{
 	Short: "Check SQL code for style and quality issues",
 	Long: `Lint SQL files to detect style and quality issues.
 
-The linter checks for common issues like:
+The default core profile checks ten style rules (L001-L010):
   • L001: Trailing whitespace at end of lines
   • L002: Mixed tabs and spaces for indentation
   • L003: Consecutive blank lines
@@ -62,12 +63,13 @@ The linter checks for common issues like:
   • L009: Aliasing consistency (table aliases)
   • L010: Redundant whitespace (multiple spaces)
 
-The command line runs these ten rules (L001-L010) only. The remaining rules
-(L011-L030, 30 in total) run from the Go library (gosqlx.Lint) and the WASM
-playground, not from this command.
+Use --profile full for all 30 rules (L001-L030), including safety,
+performance and naming. Both profiles use --max-length for L005.
+The separate --security scanner is opt-in for either profile.
 
 Examples:
   gosqlx lint query.sql                # Lint single file
+  gosqlx lint --profile full query.sql # Run all 30 rules
   gosqlx lint query1.sql query2.sql    # Lint multiple files
   gosqlx lint "*.sql"                  # Lint all SQL files (with quotes)
   gosqlx lint -r ./queries/            # Recursively lint directory
@@ -97,6 +99,9 @@ syntax error. The dialect defaults to validate.dialect from .gosqlx.yml.`,
 func lintRun(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 
+	if lintProfile != "core" && lintProfile != "full" {
+		return fmt.Errorf("invalid --profile %q: expected core or full", lintProfile)
+	}
 	// Reject unknown dialect names early before any parsing.
 	if err := normalizeDialectFlag(&lintDialect); err != nil {
 		return err
@@ -138,7 +143,6 @@ func lintRun(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Create linter with default rules
 	l := createLinter()
 
 	// Expand quoted globs and directories, then process each file. Files go
@@ -208,28 +212,8 @@ func lintRun(cmd *cobra.Command, args []string) error {
 				continue
 			}
 
-			fixed := string(content)
-			modified := false
-
-			// Apply fixes from each rule
-			for _, rule := range l.Rules() {
-				if !rule.CanAutoFix() {
-					continue
-				}
-
-				fixedContent, err := rule.Fix(fixed, fileResult.Violations)
-				if err != nil {
-					continue
-				}
-
-				if fixedContent != fixed {
-					fixed = fixedContent
-					modified = true
-				}
-			}
-
-			// Write back if modified, preserving original file permissions
-			if modified {
+			fixed := applyLintFixes(l, string(content), fileResult.Violations)
+			if fixed != string(content) {
 				// Get original file permissions
 				fileInfo, statErr := os.Stat(fileResult.Filename)
 				perm := os.FileMode(0644) // Default fallback permission
@@ -408,15 +392,7 @@ func lintFromStdin(cmd *cobra.Command) error {
 	// in the fixed text.
 	if lintAutoFix {
 		fmt.Fprintln(outWriter, "\nAuto-fixed output:")
-		fixed := string(content)
-		for _, rule := range l.Rules() {
-			if rule.CanAutoFix() {
-				fixedContent, err := rule.Fix(fixed, result.Violations)
-				if err == nil && fixedContent != fixed {
-					fixed = fixedContent
-				}
-			}
-		}
+		fixed := applyLintFixes(l, string(content), result.Violations)
 		fmt.Fprintln(outWriter, fixed)
 		if fixed != string(content) {
 			result = l.LintString(fixed, "stdin")
@@ -426,6 +402,24 @@ func lintFromStdin(cmd *cobra.Command) error {
 	}
 
 	return finishLintText(cmd, &outputBuf, outWriter, string(content), "stdin", result.Violations, synErr)
+}
+
+// Some fixers scan the entire input. Only run them for their own fixable findings.
+func applyLintFixes(l *linter.Linter, sql string, violations []linter.Violation) string {
+	byRule := make(map[string][]linter.Violation)
+	for _, v := range violations {
+		if v.CanAutoFix {
+			byRule[v.Rule] = append(byRule[v.Rule], v)
+		}
+	}
+	for _, rule := range l.Rules() {
+		if findings := byRule[rule.ID()]; len(findings) > 0 && rule.CanAutoFix() {
+			if fixed, err := rule.Fix(sql, findings); err == nil {
+				sql = fixed
+			}
+		}
+	}
+	return sql
 }
 
 // finishLintText completes a lint of SQL given as text (stdin or inline):
@@ -522,12 +516,15 @@ func runSecurityScan(sql string, filename string, outWriter io.Writer) int {
 	return result.TotalCount
 }
 
-// createLinter creates a new linter instance with the core rule set
-// (L001-L010) from rules.CoreRules, using --max-length for L005.
+// createLinter applies the same line limit and dialect to either profile.
 func createLinter() *linter.Linter {
 	cfg := rules.DefaultCoreConfig()
 	cfg.MaxLineLength = lintMaxLength
-	l := linter.New(rules.CoreRules(cfg)...)
+	build := rules.CoreRules
+	if lintProfile == "full" {
+		build = rules.FullRules
+	}
+	l := linter.New(build(cfg)...)
 	if lintDialect != "" {
 		l.SetDialect(sqlkeywords.SQLDialect(lintDialect))
 	}
@@ -540,6 +537,7 @@ func init() {
 	lintCmd.Flags().BoolVarP(&lintRecursive, "recursive", "r", false, "recursively process directories")
 	lintCmd.Flags().StringVarP(&lintPattern, "pattern", "p", "*.sql", "file pattern for recursive processing")
 	lintCmd.Flags().BoolVar(&lintAutoFix, "auto-fix", false, "automatically fix violations where possible")
+	lintCmd.Flags().StringVar(&lintProfile, "profile", "core", "lint rules: core (L001-L010) or full (L001-L030)")
 	lintCmd.Flags().IntVar(&lintMaxLength, "max-length", 100, "maximum line length (L005 rule)")
 	lintCmd.Flags().BoolVar(&lintFailOnWarn, "fail-on-warn", false, "also exit 1 on warning-severity violations")
 	lintCmd.Flags().BoolVar(&lintSecurity, "security", false, "run security scanner (LIKE injection, tautology, UNION injection)")

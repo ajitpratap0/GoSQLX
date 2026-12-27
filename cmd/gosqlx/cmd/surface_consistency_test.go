@@ -205,13 +205,12 @@ func TestCLI_ValidateReportsWithFunctionAsUnchecked(t *testing.T) {
 	}
 }
 
-// gosqlx lint runs the documented CLI rule set L001-L010 (docs/LINTING_RULES.md,
-// "Which rules run where"), not the library's L001-L030 (#1051 keeps it).
+// The default CLI profile keeps the original L001-L010 rules.
 func TestCLI_LintRunsTheDocumentedCoreRules(t *testing.T) {
 	inDir(t, t.TempDir())
 	res := runCLI(t, nil, "lint", "DELETE FROM t")
 	if strings.Contains(res.stdout, "L011") {
-		t.Errorf("lint reported a safety rule the CLI does not run: %q", res.stdout)
+		t.Errorf("default profile reported a full-only rule: %q", res.stdout)
 	}
 	for _, rule := range createLinter().Rules() {
 		if id := rule.ID(); id < "L001" || id > "L010" {

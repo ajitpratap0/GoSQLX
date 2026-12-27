@@ -353,11 +353,12 @@ whichever is set.
 
 **Diagnosis:**
 ```bash
-# Run the CLI on the file; it reports every violation from the style rules L001-L010
+# Compare the default style checks with the full set.
 gosqlx lint query.sql
+gosqlx lint --profile full query.sql
 ```
 
-The CLI runs only the style rules L001-L010 (see [Linting Rules](LINTING_RULES.md)). The safety, performance and naming rules (L011-L030) run only through the Go library, so a missing L011-L030 violation on the command line is expected.
+The default `core` profile runs L001-L010. Choose `--profile full` to include safety, performance and naming checks (L011-L030). See [Linting Rules](LINTING_RULES.md).
 
 **Solutions:**
 ```yaml
@@ -1355,7 +1356,7 @@ require('lspconfig').gosqlx.setup{
 
 #### Q: Can I disable specific linter rules in the LSP?
 
-**A:** The LSP server does not run lint rules; it reports parse/syntax errors only. To lint, use `gosqlx lint` (L001-L010) or `gosqlx.Lint` / `pkg/linter` (all 30 rules), and disable rules with the `rules` map read by `pkg/linter/config`:
+**A:** The LSP server reports syntax errors only. Use `gosqlx lint` for the ten core rules or `gosqlx lint --profile full` for all 30. In Go, `pkg/linter/config` reads a `rules` map that can disable individual rules.
 ```yaml
 rules:
   L001:
@@ -1383,7 +1384,7 @@ Not auto-fixable: L004 (Indentation Depth), L005 (Long Lines), L006 (Column Alig
 
 #### Q: How do I run only specific linter rules?
 
-**A:** The CLI cannot select rules; `gosqlx lint` always runs the style rules L001-L010. To run a subset, use `.gosqlx.yml` with `pkg/linter/config`, or pass just the rules you want to `linter.New(rules...)`:
+**A:** The CLI offers two profiles, `core` and `full`. For a custom subset in Go, use `.gosqlx.yml` with `pkg/linter/config` or pass the rules to `linter.New(rules...)`.
 ```go
 l := linter.New(
     whitespace.NewTrailingWhitespaceRule(),

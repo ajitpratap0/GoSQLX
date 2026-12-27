@@ -123,7 +123,7 @@ if result.Fails(false) {
 Create linter with specified rules.
 
 ```go
-linter := linter.New(
+l := linter.New(
     whitespace.NewTrailingWhitespaceRule(),
     whitespace.NewMixedIndentationRule(),
     keywords.NewKeywordCaseRule(keywords.CaseUpper),
@@ -150,11 +150,11 @@ Lint a single SQL file.
 
 ```go
 // Pass the rules to run; use gosqlx.Lint to run all 30 built-in rules.
-linter := linter.New(
+l := linter.New(
     whitespace.NewTrailingWhitespaceRule(),
     whitespace.NewMixedIndentationRule(),
 )
-result := linter.LintFile("query.sql")
+result := l.LintFile("query.sql")
 
 for _, violation := range result.Violations {
     fmt.Println(linter.FormatViolation(violation))
@@ -165,14 +165,14 @@ for _, violation := range result.Violations {
 Lint SQL content provided as a string.
 
 ```go
-result := linter.LintString("SELECT * from users", "inline.sql")
+result := l.LintString("SELECT * from users", "inline.sql")
 ```
 
 ### `(l *Linter) LintFiles(filenames []string) Result`
 Lint multiple files.
 
 ```go
-result := linter.LintFiles([]string{"query1.sql", "query2.sql"})
+result := l.LintFiles([]string{"query1.sql", "query2.sql"})
 fmt.Printf("Total violations: %d\n", result.TotalViolations)
 ```
 
@@ -180,7 +180,7 @@ fmt.Printf("Total violations: %d\n", result.TotalViolations)
 Recursively lint all SQL files matching pattern in directory.
 
 ```go
-result := linter.LintDirectory("./sql", "*.sql")
+result := l.LintDirectory("./sql", "*.sql")
 ```
 
 ### `FormatViolation(v Violation) string`

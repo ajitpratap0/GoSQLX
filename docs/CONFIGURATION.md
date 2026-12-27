@@ -57,7 +57,7 @@ validate:
   recursive: <bool>             # Recursively process directories
   pattern: <string>             # File pattern for recursive processing
   security:
-    max_file_size: <int>        # Maximum file size in bytes
+    max_file_size: <int>        # Maximum SQL file size in bytes, up to 10485760
 
 output:
   format: <string>              # Output format
@@ -103,7 +103,7 @@ GoSQLX searches for configuration files in this order:
 | `validate.strict_mode` | `false` | bool | - |
 | `validate.recursive` | `false` | bool | - |
 | `validate.pattern` | `*.sql` | string | Any glob pattern |
-| `validate.security.max_file_size` | `10485760` | int | Bytes (10MB) |
+| `validate.security.max_file_size` | `10485760` | int | Bytes (10 MiB maximum) |
 
 ### Output Configuration
 
@@ -206,12 +206,14 @@ validate:
 
 #### `validate.security.max_file_size`
 
-Maximum file size to process (bytes).
+This setting limits each SQL file read by the CLI. The default and maximum are 10 MiB (10,485,760 bytes). Use a smaller positive value to lower the limit. Zero restores the default, larger values are capped at 10 MiB, and negative values are configuration errors. Inline SQL and standard input keep their own limits.
+
+The following configuration limits each file to 1 MiB.
 
 ```yaml
 validate:
   security:
-    max_file_size: 52428800  # 50 MB
+    max_file_size: 1048576
 ```
 
 ### Output Options
@@ -356,8 +358,6 @@ validate:
   strict_mode: true
   recursive: true
   pattern: "*.sql"
-  security:
-    max_file_size: 52428800
 
 output:
   format: json

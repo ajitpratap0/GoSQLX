@@ -123,14 +123,12 @@ func TestParseContext_CancelledContext(t *testing.T) {
 
 // TestParseContext_Timeout verifies that timeout is respected
 func TestParseContext_Timeout(t *testing.T) {
-	// Use a short timeout and wait well beyond it to guarantee expiry.
-	// Windows has ~15.6ms timer granularity, so 1ns+10ms is unreliable there.
-	// Using 1ms timeout + 100ms sleep ensures the context is expired on all platforms.
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Millisecond)
 	defer cancel()
 
-	// Wait long enough for the deadline to expire on all platforms (including Windows)
-	time.Sleep(100 * time.Millisecond)
+	// Wait for the context itself: a fixed sleep can end before the timer has
+	// fired on a coarse clock (Windows).
+	<-ctx.Done()
 
 	sql := "SELECT * FROM users"
 	tokens := tokenizeSQL(t, sql)

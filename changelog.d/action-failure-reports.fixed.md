@@ -1,0 +1,1 @@
+- The GitHub Action posts per-file PR validation results and generates SARIF even when invalid SQL fails validation. SARIF preserves filenames containing whitespace, and a failed report generation cannot upload an older report.

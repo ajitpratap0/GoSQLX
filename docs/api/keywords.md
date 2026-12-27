@@ -6,82 +6,90 @@ Import path: `github.com/ajitpratap0/GoSQLX/pkg/sql/keywords` ([pkg.go.dev](http
 
 Part of the [GoSQLX API reference](../API_REFERENCE.md).
 
-## Core Types
+## Dialects
 
-### `Category` (Type)
+### `SQLDialect`
+The dialect type that `gosqlx.ParseWithDialect` and the tokenizer take.
+
 ```go
 const (
-    CategoryReserved Category = iota
-    CategoryDML
-    CategoryDDL
-    CategoryDataType
-    CategoryFunction
-    CategoryOperator
-    CategoryJoin
-    CategoryWindow
-    CategoryAggregate
+    DialectGeneric    SQLDialect = "generic"
+    DialectPostgreSQL SQLDialect = "postgresql"
+    DialectMySQL      SQLDialect = "mysql"
+    DialectMariaDB    SQLDialect = "mariadb"
+    DialectSQLServer  SQLDialect = "sqlserver"
+    DialectOracle     SQLDialect = "oracle"
+    DialectSQLite     SQLDialect = "sqlite"
+    DialectSnowflake  SQLDialect = "snowflake"
+    DialectBigQuery   SQLDialect = "bigquery"
+    DialectRedshift   SQLDialect = "redshift"
+    DialectClickHouse SQLDialect = "clickhouse"
 )
 ```
 
-## Functions
-
-### `IsKeyword(word string) bool`
-Check if string is a SQL keyword.
+### `ResolveDialect(name string) (SQLDialect, error)`
+Turn a name or alias (`postgres`, `mssql`, `ch`) into a dialect, ignoring case. An empty name returns an empty dialect, which means the default. An unknown name returns a `*UnknownDialectError`.
 
 ```go
-keywords.IsKeyword("SELECT")  // true
-keywords.IsKeyword("LATERAL") // true
+dialect, err := keywords.ResolveDialect("MSSQL")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(dialect) // sqlserver
 ```
 
-### `GetCategory(word string) (Category, bool)`
-Get keyword category.
+### `DetectDialect(sql string) SQLDialect`
+Guess the dialect of a query from its keywords and quoting. Returns `DialectGeneric` when nothing points to one dialect.
 
 ```go
-cat, ok := keywords.GetCategory("SELECT")
-// Returns: CategoryDML, true
+keywords.DetectDialect("SELECT DISTINCT ON (dept) * FROM emp") // DialectPostgreSQL
 ```
 
-### `IsDMLKeyword(word string) bool`
-Check if DML keyword.
+### `DialectNames() []string`
+The names users can choose, for help text and error messages.
 
-### `IsDDLKeyword(word string) bool`
-Check if DDL keyword.
+### `DialectAliases() []string`
+The accepted alternative names, sorted.
 
-### `IsReserved(word string) bool`
-Check if reserved keyword.
+### `AllDialects() []SQLDialect`
+Every supported dialect as an `SQLDialect`.
 
-### `IsFunction(word string) bool`
-Check if function name.
+### `IsValidDialect(name string) bool`
+Check a dialect name. An empty string counts as valid and means the default dialect.
 
-### `IsAggregate(word string) bool`
-Check if aggregate function.
+## Keyword tables
 
-### `IsWindowFunction(word string) bool`
-Check if window function.
-
-### `IsDataType(word string) bool`
-Check if data type.
-
-### `GetAllKeywords() []string`
-Get all keywords.
-
-### `GetKeywordsByCategory(cat Category) []string`
-Get keywords by category.
-
-## Dialect-Specific Functions
-
-### `IsPostgreSQLKeyword(word string) bool`
-### `IsMySQLKeyword(word string) bool`
-### `IsSQLServerKeyword(word string) bool`
-### `IsOracleKeyword(word string) bool`
-### `IsSQLiteKeyword(word string) bool`
-
-### `GetSuggestions(prefix string, maxResults int) []string`
-Get keyword suggestions for autocomplete.
-
-Suggestions are served from an LRU cache. See [benchmarks](/benchmarks/) for measured performance.
+### `New(dialect SQLDialect, ignoreCase bool) *Keywords`
+Build the keyword table of a dialect.
 
 ```go
-suggestions := keywords.GetSuggestions("SEL", 5)
-// Returns: ["SELECT"]
+kw := keywords.New(keywords.DialectPostgreSQL, true)
+
+kw.IsKeyword("LATERAL") // true
+kw.IsReserved("SELECT") // true
 ```
+
+### `(k *Keywords) IsKeyword(s string) bool`
+Check whether a word is a keyword in this dialect.
+
+### `(k *Keywords) IsReserved(s string) bool`
+Check whether a word is reserved, so that it cannot be used as an unquoted identifier.
+
+### `(k *Keywords) IsCompoundKeyword(s string) bool`
+Check whether a phrase such as `GROUP BY` is a compound keyword.
+
+### `(k *Keywords) GetKeyword(word string) (Keyword, bool)`
+Look up a keyword and its properties.
+
+### `Keyword`
+```go
+type Keyword struct {
+    Word                  string
+    Type                  models.TokenType
+    Reserved              bool // Cannot be used as an identifier
+    ReservedForTableAlias bool // Cannot be used as a table alias
+}
+```
+
+### `DialectKeywords(dialect SQLDialect) []Keyword`
+The keywords a dialect adds to the base table. Returns nil for `DialectGeneric`.

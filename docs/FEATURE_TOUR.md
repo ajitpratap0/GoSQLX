@@ -26,8 +26,7 @@ func main() {
         FROM users
         WHERE profile @> '{"role": "admin"}'
     `
-    ast, err := gosqlx.Parse(jsonQuery)
-    if err != nil {
+    if err := gosqlx.Validate(jsonQuery); err != nil {
         log.Fatal(err)
     }
     fmt.Println("Parsed JSON operator query successfully!")
@@ -43,8 +42,7 @@ func main() {
             LIMIT 3
         ) r
     `
-    ast, err = gosqlx.Parse(lateralQuery)
-    if err != nil {
+    if err := gosqlx.Validate(lateralQuery); err != nil {
         log.Fatal(err)
     }
     fmt.Println("Parsed LATERAL JOIN successfully!")
@@ -55,8 +53,7 @@ func main() {
         FROM employees
         ORDER BY dept_id, salary DESC
     `
-    ast, err = gosqlx.Parse(distinctOnQuery)
-    if err != nil {
+    if err := gosqlx.Validate(distinctOnQuery); err != nil {
         log.Fatal(err)
     }
     fmt.Println("Parsed DISTINCT ON successfully!")
@@ -68,8 +65,7 @@ func main() {
             SUM(amount) FILTER (WHERE type = 'credit') AS total_credits
         FROM transactions
     `
-    ast, err = gosqlx.Parse(filterQuery)
-    if err != nil {
+    if err := gosqlx.Validate(filterQuery); err != nil {
         log.Fatal(err)
     }
     fmt.Println("Parsed FILTER clause successfully!")
@@ -83,26 +79,25 @@ package main
 
 import (
     "fmt"
-    "log"
 
     "github.com/ajitpratap0/GoSQLX/pkg/sql/security"
 )
 
 func main() {
-    // Scan SQL for injection vulnerabilities
+    // Unsafe: user input concatenated into the query
+    userInput := "' OR 1=1 --"
     suspiciousSQL := "SELECT * FROM users WHERE id = '" + userInput + "'"
 
     scanner := security.NewScanner()
-    result := scanner.Scan(suspiciousSQL)
+    result := scanner.ScanSQL(suspiciousSQL)
 
-    if len(result.Threats) > 0 {
-        fmt.Printf("Found %d security threats:\n", len(result.Threats))
-        for _, threat := range result.Threats {
-            fmt.Printf("  [%s] %s at line %d\n",
-                threat.Severity, threat.Description, threat.Location.Line)
-        }
-    } else {
-        fmt.Println("No security threats detected!")
+    if result.IsClean() {
+        fmt.Println("No security findings")
+        return
+    }
+    fmt.Printf("Found %d security findings:\n", result.TotalCount)
+    for _, f := range result.Findings {
+        fmt.Printf("  [%s] %s: %s\n", f.Severity, f.Pattern, f.Description)
     }
 }
 ```
@@ -404,6 +399,7 @@ package main
 
 import (
     "context"
+    "errors"
     "fmt"
     "log"
     "time"
@@ -433,15 +429,22 @@ func main() {
 
     // Parse with timeout for long queries
     sql := "SELECT * FROM large_table"
-    ast, err := gosqlx.ParseWithTimeout(sql, 5*time.Second)
-    if err == context.DeadlineExceeded {
+    tree, err := gosqlx.ParseWithTimeout(sql, 5*time.Second)
+    if errors.Is(err, context.DeadlineExceeded) {
         fmt.Println("Query took too long to parse")
+    } else if err != nil {
+        log.Fatal(err)
+    } else {
+        fmt.Printf("Parsed %d statement(s)\n", len(tree.Statements))
     }
 
-    // Parse from byte slice (zero-copy optimization)
-    sqlBytes := []byte("SELECT * FROM users")
-    ast, err = gosqlx.ParseBytes(sqlBytes)
+    // Parse from a byte slice
+    tree, err = gosqlx.ParseBytes([]byte("SELECT * FROM users"))
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Printf("Parsed %d statement(s)\n", len(tree.Statements))
 }
 ```
 
-> **Performance Note:** The simple API has < 1% overhead compared to the low-level API. Use it everywhere unless you need fine-grained control over resource management.
+> **Note:** The simple API borrows and returns pooled objects for you. Use it unless you need the tokens themselves or control over each stage.

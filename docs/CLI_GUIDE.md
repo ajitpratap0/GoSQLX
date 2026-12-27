@@ -874,7 +874,7 @@ echo "SELECT 1" | gosqlx highlight
 gosqlx highlight < query.sql
 ```
 
-An inline query is detected by the same rules as the other commands (see [Input Methods](#input-methods)). Files larger than 10 MB are rejected.
+An inline query is detected by the same rules as the other commands (see [Input Methods](#input-methods)). `gosqlx highlight` checks the [file size limit](#file-size-limits) before highlighting a file.
 
 ---
 
@@ -886,8 +886,9 @@ registered for that pair. The same engine backs `gosqlx.Transpile` in Go.
 Coverage is best-effort, and the guarantee is limited to what the tool can
 check: `transpile` translates a construct correctly or exits 1 with an error
 that names it for every construct in its tables (listed below), and for any
-output that the target dialect's parser rejects. It cannot know what a
-function name means, so a function that is not in the tables passes through
+output that a named database target's parser rejects, including BigQuery and
+Redshift. Generic/default targets keep their permissive output. It cannot know
+what a function name means, so a function that is not in the tables passes through
 unchanged if the target parser accepts a call with that name. For example,
 `DATE_FORMAT` is checked and refused for most targets, but a vendor function
 that the tables do not list is not. Constructs that are valid in both dialects
@@ -895,6 +896,10 @@ but return different results are rewritten where the tree proves the meaning
 (see [Semantic rewrites](#semantic-rewrites)); the rest are copied unchanged:
 see
 [Semantic differences transpile does not translate](#semantic-differences-transpile-does-not-translate).
+Syntax that the target engine itself rejects is checked for PostgreSQL, MySQL,
+MariaDB, SQLite, SQL Server, Oracle and ClickHouse. For Snowflake, BigQuery,
+Redshift and `generic` the check is partial or missing, so success there does
+not mean that the engine accepts the output.
 Review the output of a migration before you run it.
 
 #### Syntax
@@ -1127,9 +1132,32 @@ construct:
   `EXECUTE s (values)` and `DEALLOCATE s`. `EXECUTE s` and
   `DEALLOCATE PREPARE s` are kept between the two families; other targets
   have no such commands.
+- Statements that belong to one engine: `SET` of a session setting, `SHOW`,
+  `DESCRIBE`, `EXPLAIN` options, table locks, and `CREATE`, `ALTER` or `DROP`
+  of extensions, policies, tablespaces, stages, dictionaries and similar
+  objects. Kept where both engines read them: `SET ROLE name`,
+  `SET TRANSACTION`, `GRANT` or `REVOKE` of `SELECT`, `INSERT`, `UPDATE`,
+  `DELETE` or `ALL PRIVILEGES` on one named table to one or more names (also
+  on `database.*` between MySQL, MariaDB and ClickHouse, and of `EXECUTE`
+  between Oracle and SQL Server), `GRANT role TO name`, plain `EXPLAIN`,
+  `EXPLAIN ANALYZE` of a query between MySQL, PostgreSQL and ClickHouse, and
+  `SHOW TABLES [FROM db] [LIKE 'x']` and `SHOW DATABASES` between MySQL,
+  MariaDB and ClickHouse.
+- `MERGE`, `LATERAL`, `TABLESAMPLE`, `TRY_CAST`, `ANY` / `ALL` over an array,
+  materialized views, `CREATE OR REPLACE` and `IF [NOT] EXISTS` guards for a
+  target without them, `ALTER TABLE` actions the target spells differently,
+  and names with more parts than the target reads (two for MySQL, MariaDB,
+  SQLite, Oracle and ClickHouse, three for PostgreSQL).
 - For Oracle: `SELECT ... INTO new_table` (use `CREATE TABLE ... AS SELECT`)
   and a bare `OFFSET n` without `ROWS` or a limit (Oracle requires
   `OFFSET n ROWS`).
+- Intervals of one unit and a whole number are written as the target reads
+  them (`INTERVAL 30 DAY` or `INTERVAL '30 DAY'`). An interval with several
+  units or a computed amount is an error between the two spellings.
+- A window `RANGE` with a value `PRECEDING` or `FOLLOWING` for SQL Server, and
+  with an `INTERVAL` for MariaDB. For MySQL and MariaDB such a window takes one
+  sort key, so it is also an error where the `NULL` order of the source would
+  need a second one: with an `UNBOUNDED` end, or in a named window.
 - `INTERVAL` expressions for SQLite, SQL Server (when no rewrite applies) and
   Oracle (except the `INTERVAL '3' MONTH` form).
 - Grouping forms the target engine does not run (Snowflake, BigQuery and
@@ -1696,6 +1724,8 @@ validate:
   strict_mode: false           # Fail validate when procedural code is not fully checked
   recursive: false             # Recursively process directories
   pattern: "*.sql"             # File pattern for recursive processing
+  security:
+    max_file_size: 10485760    # Bytes per SQL file (default and maximum: 10 MiB)
 
 # Output settings - controls result display
 output:
@@ -1708,20 +1738,6 @@ analyze:
   performance: true            # Enable performance analysis
   complexity: true             # Enable complexity analysis
   all: false                   # Enable all analysis features
-
-# Linter settings - controls linting behavior
-linter:
-  rules:
-    L001: enabled              # Trailing whitespace
-    L002: enabled              # Mixed indentation
-    L003: enabled              # Consecutive blank lines
-    L004: enabled              # Indentation depth
-    L005: enabled              # Line length
-    L006: enabled              # Column alignment
-    L007: enabled              # Keyword case
-    L008: enabled              # Comma placement
-    L009: enabled              # Aliasing consistency
-    L010: enabled              # Redundant whitespace
 ```
 
 See [Configuration](CONFIGURATION.md) for complete configuration guide.
@@ -1843,13 +1859,6 @@ validate:
 analyze:
   security: true
   performance: true
-
-linter:
-  rules:
-    L001: enabled
-    L002: enabled
-    L005: enabled
-    L007: enabled
 ```
 
 ---
@@ -1998,9 +2007,11 @@ GoSQLX CLI implements comprehensive security validation to protect against malic
 
 ### File Size Limits
 
-- **Maximum file size**: 10MB (10,485,760 bytes)
-- **Maximum direct SQL query length**: 10MB
-- Prevents DoS attacks via oversized files
+The CLI allows up to 10 MiB (10,485,760 bytes) per SQL file. Set `validate.security.max_file_size` in [the CLI configuration](CONFIGURATION.md) to enforce a lower limit in bytes. A file exactly at the limit passes the size check.
+
+An omitted, blank or zero value uses the default. Values above `10485760` are capped at 10 MiB. Negative or nonnumeric values cause a configuration error. Inline SQL and stdin keep their fixed 10 MiB limit.
+
+The same file limit applies to `validate`, `format`, `parse`, `analyze`, `lint`, `highlight`, `transpile`, `optimize`, `watch` and `action`. For `gosqlx action`, `--config` selects the file that supplies this limit.
 
 ```bash
 # Rejected - file too large
@@ -2314,7 +2325,7 @@ $ gosqlx validate huge.sql
 Error: file too large: 15728640 bytes (max 10485760 bytes)
 ```
 
-**Solution**: File exceeds 10MB limit. Consider splitting or increasing limit (not recommended).
+**Solution**: Split the script at statement boundaries so each file fits the [file size limit](#file-size-limits). The 15 MiB file in this example exceeds the 10 MiB ceiling.
 
 #### Format check failed in CI
 

@@ -245,7 +245,8 @@ go test -bench=. -benchmem -cpuprofile=cpu.prof ./pkg/...    # With profiling
 4. Add parsing logic in `pkg/sql/parser/parser.go`
 5. Write comprehensive tests
 6. Run: `task test:race && task bench`
-7. Add a `changelog.d/<slug>.<section>.md` fragment with Markdown list items (see `changelog.d/README.md`), then run `task changelog:check`.
+7. If you change public API, run `task docs:examples` (compiles the Go examples in `README.md` and `docs/`; put `<!-- old API -->` above a snippet that shows a removed API on purpose)
+8. Add a `changelog.d/<slug>.<section>.md` fragment with Markdown list items (see `changelog.d/README.md`), then run `task changelog:check`.
 
 ### Debugging Parsing Issues
 ```bash

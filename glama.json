@@ -69,7 +69,7 @@
     },
     {
       "name": "lint_sql",
-      "description": "Lint SQL with the same 10 rules as `gosqlx lint` (L001–L010), with an optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted): trailing whitespace, mixed indentation, consecutive blank lines, indentation depth, line length (>100), column alignment, keyword case (upper), comma placement (trailing), aliasing consistency and redundant whitespace. Returns {violation_count, violations, error_count, warning_count, info_count, passed} with line/column positions, plus parse_error when the SQL does not parse; passed follows the `gosqlx lint` exit code."
+      "description": "Lint SQL with the ten core rules (L001–L010) by default. If tools/list includes the profile argument, choose full for all 30 rules (L001–L030), including safety, performance and naming checks. The optional dialect accepts 11 dialects and aliases such as mssql, tsql, pg and postgres. Results include violation counts, positions, severity totals, passed and any parse_error. The passed field follows the gosqlx lint exit policy."
     },
     {
       "name": "analyze_sql",
@@ -125,7 +125,7 @@
         "L009",
         "L010"
       ],
-      "note": "The GoSQLX CLI and Go SDK provide 30 rules (L001–L030); the MCP lint_sql tool applies L001–L010."
+      "note": "These IDs describe the default core profile. On servers that advertise lint_sql.profile in tools/list, set profile to full to run L001–L030. The lint step in analyze_sql uses core."
     },
     "performance": {
       "concurrency": "race-free",

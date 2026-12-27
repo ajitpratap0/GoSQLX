@@ -6,6 +6,7 @@ package schema
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -72,9 +73,32 @@ type scopeCheck struct {
 type queryScope struct {
 	outer     *queryScope
 	sources   []scopeSource
+	names     map[string]scopeName
 	ctes      map[string]*Table
 	merged    map[string]mergedKey
 	coalesced scopeSource // Local grouping identity for FULL JOIN outputs.
+}
+
+// An incomplete source reserves its name but cannot establish a conflict
+// or hide a conflict between two known sources.
+type scopeName struct {
+	known            int
+	aliased, unknown bool
+}
+
+func (n scopeName) duplicate() bool { return n.known > 1 && n.aliased }
+
+// Use the smallest rune in each simple-fold cycle to match strings.EqualFold.
+func qualifierKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, name)
 }
 
 // Keep the exposed name separate from the physical name for alias hiding.
@@ -318,6 +342,26 @@ func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
 	if ref.Alias != "" {
 		src.name, src.schema = ref.Alias, ""
 	}
+	if scope.names == nil {
+		scope.names = make(map[string]scopeName)
+	}
+	key := qualifierKey(src.name)
+	name := scope.names[key]
+	if src.table == nil {
+		name.unknown = true
+	} else {
+		duplicate := name.duplicate()
+		name.known++
+		name.aliased = name.aliased || ref.Alias != ""
+		if !duplicate && name.duplicate() {
+			c.errs = append(c.errs, ValidationError{
+				Severity:   "error",
+				Message:    fmt.Sprintf("duplicate table alias %q", src.name),
+				Suggestion: "use a distinct alias for each table in this SELECT",
+			})
+		}
+	}
+	scope.names[key] = name
 	scope.sources = append(scope.sources, src)
 }
 
@@ -461,10 +505,19 @@ func (scope *queryScope) column(id *ast.Identifier) (*scopeSource, *ValidationEr
 			if key, ok := s.merged[strings.ToLower(id.Name)]; ok && key.binding < 0 {
 				example = matches[1]
 			}
+			for _, match := range matches {
+				if s.names[qualifierKey(match)].duplicate() {
+					return nil, nil // Already diagnosed. The qualifier would be invalid.
+				}
+			}
+			suggestion := fmt.Sprintf("qualify the column with a table name, e.g. %s.%s", example, id.Name)
+			if s.names[qualifierKey(example)].known > 1 {
+				suggestion = "use a schema-qualified table name or distinct table aliases"
+			}
 			return nil, &ValidationError{
 				Severity:   "warning",
 				Message:    fmt.Sprintf("column %q is ambiguous, exists in multiple tables: %s", id.Name, strings.Join(matches, ", ")),
-				Suggestion: fmt.Sprintf("qualify the column with a table name, e.g. %s.%s", example, id.Name),
+				Suggestion: suggestion,
 			}
 		}
 	}
@@ -475,7 +528,25 @@ func (scope *queryScope) qualified(id *ast.Identifier) (*scopeSource, *Validatio
 	// The dot and quote metadata covers the entire identifier, including the
 	// column. Splitting Table alone would shift the recorded part boundaries.
 	parts, n := id.NameDots().Parts(id.Table+"."+id.Name, id.Quotes)
+	var key string
+	if n == 2 {
+		key = qualifierKey(parts[0])
+	}
 	for s := scope; s != nil; s = s.outer {
+		if n == 2 {
+			name := s.names[key]
+			if name.duplicate() || (name.unknown && name.known < 2) {
+				return nil, nil // Still shadows outer scopes.
+			}
+			// Different schemas can expose the same short name.
+			if name.known > 1 {
+				return nil, &ValidationError{
+					Severity:   "error",
+					Message:    fmt.Sprintf("table qualifier %q is ambiguous", parts[0]),
+					Suggestion: "use a schema-qualified table name or distinct table aliases",
+				}
+			}
+		}
 		for i := range s.sources {
 			src := &s.sources[i]
 			short := n == 2 && strings.EqualFold(src.name, parts[0])

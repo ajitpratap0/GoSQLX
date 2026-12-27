@@ -1,0 +1,1 @@
+- Rendering a manually constructed function call with a nil `*ast.KeywordArgument` now treats it like an empty argument slot instead of panicking.

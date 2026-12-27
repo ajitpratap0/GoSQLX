@@ -149,7 +149,7 @@ func (k *KeywordArgument) writeSQL(buf *bytes.Buffer) {
 func writeFunctionArgs(buf *bytes.Buffer, args []Expression) {
 	for i, e := range args {
 		if i > 0 {
-			if k, ok := e.(*KeywordArgument); ok && !k.Comma {
+			if k, ok := e.(*KeywordArgument); ok && k != nil && !k.Comma {
 				buf.WriteByte(' ')
 			} else {
 				buf.WriteString(", ")

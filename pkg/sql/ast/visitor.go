@@ -100,6 +100,10 @@ type Visitor interface {
 // from the given node. It uses the Visitor interface to allow custom processing
 // at each node.
 //
+// In a hand-built tree, a Node holding a typed nil pointer is still visited.
+// Return a nil visitor for that node to prune it before reading its children.
+// Descending into a typed nil can panic if Children has a value receiver.
+//
 // Traversal Algorithm:
 //  1. Call v.Visit(node) for the current node
 //  2. If Visit returns a non-nil visitor w and no error:
@@ -399,6 +403,9 @@ func (f Inspector) Visit(node Node) (Visitor, error) {
 // Inspect is a convenience wrapper around Walk that allows AST traversal using
 // a simple function instead of implementing the full Visitor interface. It's
 // ideal for one-off traversals and simple node inspection tasks.
+//
+// As with Walk, prune typed nil pointers in hand-built trees by returning
+// false for those nodes. A nil interface marks the end of a subtree.
 //
 // Traversal Behavior:
 //   - Calls f(node) for each node in depth-first order

@@ -56,7 +56,7 @@ func TestTranspileSQLiteRows(t *testing.T) {
 			query: "SELECT SUBSTRING('abcde' FROM 2 FOR 3), SUBSTRING(NULL FROM 2 FOR 3)",
 			want:  []row{{"bcd", nil}}},
 		{name: "trim both and null", from: keywords.DialectMySQL,
-			query: "SELECT TRIM(BOTH 'x' FROM name), TRIM(BOTH 'x' FROM NULL) FROM (SELECT 'xxaxxbxx' AS name) AS t",
+			query: "SELECT TRIM(BOTH 'x' FROM CAST(name AS CHAR)), TRIM(BOTH 'x' FROM NULL) FROM (SELECT 'xxaxxbxx' AS name) AS t",
 			want:  []row{{"axxb", nil}}},
 		{name: "trim direction", from: keywords.DialectMySQL,
 			query: "SELECT TRIM(LEADING '猫' FROM '猫猫a猫'), TRIM(TRAILING '猫' FROM '猫a猫猫')",
@@ -68,8 +68,14 @@ func TestTranspileSQLiteRows(t *testing.T) {
 			query: "SELECT TRIM(TRAILING FROM '  a  '), TRIM(BOTH 'x' FROM TRIM(LEADING 'y' FROM 'yxax'))",
 			want:  []row{{"  a", "a"}}},
 		{name: "trim parameter order", from: keywords.DialectMySQL,
-			query: "SELECT TRIM(BOTH 'x' FROM ?), ?", args: []any{"xxaxx", "sentinel"},
+			query: "SELECT TRIM(BOTH 'x' FROM CAST(? AS CHAR)), ?", args: []any{"xxaxx", "sentinel"},
 			want: []row{{"a", "sentinel"}}},
+		// MySQL 8.4 and MariaDB 11.8 give 1 for TRIM(BOTH 'x' FROM b) = c with
+		// BLOB columns. SQLite's text result never equals a BLOB, so it gives 0.
+		{name: "trim blob column", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(BOTH 'x' FROM b) = c FROM (SELECT X'784178' AS b, X'41' AS c) AS t", refusal: "TRIM(... BOTH ...)"},
+		{name: "trim untyped bind", from: keywords.DialectMariaDB,
+			query: "SELECT TRIM(BOTH 'x' FROM ?)", refusal: "TRIM(... BOTH ...)"},
 		// MySQL reads 0x78 here as "x". SQLite converts it to the text "120".
 		{name: "trim hex input", from: keywords.DialectMySQL,
 			query: "SELECT TRIM(BOTH 'x' FROM 0x78)", refusal: "TRIM(... BOTH ...)"},

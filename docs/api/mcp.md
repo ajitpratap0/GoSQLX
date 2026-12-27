@@ -69,7 +69,7 @@ How long an idle MCP session's transport state is kept before the sweeper frees 
 | `parse_sql` | AST summary with optional dialect - statement count and types |
 | `extract_metadata` | Tables, columns, functions referenced |
 | `security_scan` | Injection pattern detection with severity |
-| `lint_sql` | Style rule enforcement (L001–L010) |
+| `lint_sql` | Optional `profile` selects `core` (default, L001–L010) or `full` (L001–L030) |
 | `analyze_sql` | Concurrent composite of all 6 above |
 
 `parse_sql` accepts a required `sql` string and an optional `dialect` string (default: `generic`).

@@ -99,6 +99,7 @@ This extension contributes the following settings:
 | `gosqlx.format.indentSize` | `2` | Resource | Number of spaces for indentation |
 | `gosqlx.format.uppercaseKeywords` | `true` | Resource | Convert keywords to uppercase |
 | `gosqlx.validation.enable` | `true` | Resource | Enable real-time SQL validation |
+| `gosqlx.lintProfile` | `off` | Window | Choose syntax only (`off`), style rules (`core`, L001–L010) or all rules (`full`, L001–L030). Changes recheck open documents immediately. |
 | `gosqlx.dialect` | `generic` | Resource | SQL dialect for validation: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` |
 | `gosqlx.timeouts.startup` | `10000` | Window | Language server startup timeout (ms) |
 | `gosqlx.timeouts.validation` | `5000` | Window | Executable validation timeout (ms) |

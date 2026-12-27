@@ -275,11 +275,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Create warning-only SQL
+      - name: Create lint fixtures
         run: |
           mkdir -p test-action/lint
           # Lower-case keywords: L007 (keyword case) is a warning, no errors.
           printf 'select id from users\n' > test-action/lint/warn.sql
+          # L011 is an error only in the full profile.
+          printf 'DELETE FROM users\n' > test-action/lint/delete.sql
 
       - name: Lint with severity error (should pass)
         uses: ./
@@ -288,6 +290,22 @@ jobs:
           validate: false
           lint: true
           severity: error
+
+      - name: Check full profile in advisory mode
+        uses: ./
+        id: lint-full
+        with:
+          files: 'test-action/lint/**/*.sql'
+          validate: false
+          lint: true
+          lint-profile: full
+          severity: error
+          fail-on-error: false
+
+      - name: Verify only the unsafe DELETE failed lint
+        env:
+          FAILED: ${{ steps.lint-full.outputs.lint-failed-files }}
+        run: test "$FAILED" = 1
 
       - name: Lint with severity warning (should fail)
         uses: ./

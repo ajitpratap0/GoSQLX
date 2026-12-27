@@ -444,14 +444,20 @@ func securityScanInternal(sql string) (map[string]any, error) {
 	}, nil
 }
 
-// lintSQLInternal runs the `gosqlx lint` rule set (L001-L010) against a SQL
-// string and reports the verdict with the CLI's rule (linter.FileResult.Fails).
+// lintSQLInternal keeps analyze_sql and requests without a profile on core.
 func lintSQLInternal(sql, dialect string) (map[string]any, error) {
+	return lintSQLWithProfile(sql, dialect, "core")
+}
+
+func lintSQLWithProfile(sql, dialect, profile string) (map[string]any, error) {
 	resolved, err := resolveDialect(dialect)
 	if err != nil {
 		return nil, err
 	}
-	l := newFullLinter()
+	l, err := newProfileLinter(profile)
+	if err != nil {
+		return nil, err
+	}
 	if resolved != "" {
 		l.SetDialect(resolved)
 	}
@@ -491,11 +497,17 @@ func lintSQLInternal(sql, dialect string) (map[string]any, error) {
 // Private helpers
 // ---------------------------------------------------------------------------
 
-// newFullLinter builds the rule set of the `gosqlx lint` CLI command (the
-// core rules L001-L010 from rules.CoreRules with the CLI's configuration,
-// L005 limit 100).
-func newFullLinter() *linter.Linter {
-	return linter.New(rules.CoreRules(rules.DefaultCoreConfig())...)
+// Both profiles use the CLI defaults, including the 100-column limit for L005.
+func newProfileLinter(profile string) (*linter.Linter, error) {
+	cfg := rules.DefaultCoreConfig()
+	switch profile {
+	case "core":
+		return linter.New(rules.CoreRules(cfg)...), nil
+	case "full":
+		return linter.New(rules.FullRules(cfg)...), nil
+	default:
+		return nil, fmt.Errorf("parameter 'profile' must be 'core' or 'full'")
+	}
 }
 
 // toolResult marshals a map[string]any result into an MCP CallToolResult.
@@ -735,7 +747,16 @@ func handleLintSQL(ctx context.Context, req mcpmcp.CallToolRequest) (*mcpmcp.Cal
 	if err != nil {
 		return mcpmcp.NewToolResultError(err.Error()), nil
 	}
-	return toolOutcome(lintSQLInternal(sql, dialect))
+	// Only omission selects the default. An explicit null is invalid.
+	raw, supplied := req.GetArguments()["profile"]
+	if !supplied {
+		return toolOutcome(lintSQLInternal(sql, dialect))
+	}
+	profile, ok := raw.(string)
+	if !ok {
+		return mcpmcp.NewToolResultError(fmt.Sprintf("parameter 'profile' must be a string, got %s", jsonTypeName(raw))), nil
+	}
+	return toolOutcome(lintSQLWithProfile(sql, dialect, profile))
 }
 
 // handleAnalyzeSQL is the MCP tool handler for "analyze_sql".

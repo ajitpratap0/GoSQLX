@@ -203,6 +203,14 @@ export function validateConfiguration(config: Record<string, unknown>): Validati
         }
     }
 
+    if (config.lintProfile !== undefined &&
+        (typeof config.lintProfile !== 'string' || !['off', 'core', 'full'].includes(config.lintProfile))) {
+        results.push({
+            valid: false,
+            message: 'gosqlx.lintProfile must be off, core or full'
+        });
+    }
+
     // Validate format options
     const format = config.format as Record<string, unknown> | undefined;
     if (format) {

@@ -1,0 +1,1 @@
+- Add an optional `profile` to MCP `lint_sql`. Choose `full` for all 30 rules or keep the default `core` for the ten style rules. `analyze_sql` continues to use `core`.

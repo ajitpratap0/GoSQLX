@@ -55,7 +55,7 @@ The skills also trigger from plain requests, for example "is this query valid on
 
 ### Things to know
 
-- `lint_sql` and the default `gosqlx lint` apply the style rules **L001-L010**. Use `gosqlx lint --profile full` or `gosqlx.Lint` for L001-L030. See [LINTING_RULES.md](https://github.com/ajitpratap0/GoSQLX/blob/main/docs/LINTING_RULES.md).
+- `lint_sql` and `gosqlx lint` default to the style rules **L001-L010**. For L001-L030, pass `"profile": "full"` to a server that advertises it, run `gosqlx lint --profile full` or use `gosqlx.Lint`. See [LINTING_RULES.md](https://github.com/ajitpratap0/GoSQLX/blob/main/docs/LINTING_RULES.md).
 - Every tool except `security_scan` takes an optional `dialect`: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift` or `clickhouse`. Names are case-insensitive and aliases such as `postgres`, `pg`, `mssql`, `tsql`, `plsql`, `sqlite3`, `ch` and `bq` are accepted. An unknown name is a tool error.
 - The public server is rate limited: a burst of 10 requests per second and 120 weighted requests per minute per IP. `analyze_sql` costs more than the other tools.
 

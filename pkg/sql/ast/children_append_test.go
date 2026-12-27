@@ -37,6 +37,7 @@ var appendChildrenHandled = []reflect.Type{
 	reflect.TypeFor[UpdateExpression](), reflect.TypeFor[ColumnDef](), reflect.TypeFor[InsertStatement](),
 	reflect.TypeFor[UpdateStatement](), reflect.TypeFor[DeleteStatement](), reflect.TypeFor[Insert](),
 	reflect.TypeFor[Update](), reflect.TypeFor[Delete](),
+	reflect.TypeFor[ExecStatement](), reflect.TypeFor[ExecArg](),
 }
 
 // appendChildrenCases is every Node type of the children coverage registry
@@ -186,6 +187,28 @@ func checkAppendChildren(t *testing.T, name string, n Node, handled bool) {
 				reflect.ValueOf(want[i]).Pointer() != reflect.ValueOf(got[i]).Pointer() {
 				t.Fatalf("%s: child %d of a handled type is not the in-place pointer childrenOf returns", name, i)
 			}
+		}
+	}
+}
+
+func TestAppendChildren_Exec(t *testing.T) {
+	arg := &ExecArg{Name: "@id", Value: &LiteralValue{Value: 1}}
+	var absent *Identifier
+	// Populate both forms to check the full childrenInPlace order, including
+	// the stored module pointer and nil entries in each child list.
+	stmt := &ExecStatement{
+		Module:      ObjectName{Name: "dbo.p"},
+		Args:        []*ExecArg{nil, arg, {Default: true}},
+		Dynamic:     []Expression{nil, &Identifier{Name: "@sql"}, absent},
+		DynamicArgs: []*ExecArg{{Value: &Identifier{Name: "@x"}}, nil},
+	}
+	checkAppendChildren(t, "unnamed", &ExecStatement{Dynamic: stmt.Dynamic}, true)
+	checkAppendChildren(t, "typed nil", &ExecArg{Value: absent}, true)
+	for _, node := range []Node{stmt, arg} {
+		checkAppendChildren(t, node.TokenLiteral(), node, true)
+		buf := make([]Node, 0, 8)
+		if allocs := testing.AllocsPerRun(100, func() { _ = appendChildren(buf, node) }); allocs != 0 {
+			t.Errorf("appendChildren(%T) with spare capacity allocated %g times, want 0", node, allocs)
 		}
 	}
 }

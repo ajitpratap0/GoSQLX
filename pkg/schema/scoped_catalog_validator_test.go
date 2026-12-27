@@ -12,6 +12,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/schema"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 func scopeCatalog() *schema.Catalog {
@@ -50,6 +51,54 @@ func TestScopedCatalog(t *testing.T) {
 		{"R3", `SELECT u.id FROM users u WHERE EXISTS (SELECT 1 FROM sales.orders o WHERE o.missing = u.id)`, `E column "missing" does not exist in table "sales.orders"`},
 		{"R4", `SELECT u.id FROM users u WHERE EXISTS (SELECT 1 FROM sales.orders o WHERE o.id = x.id)`, `E table or alias "x" is not referenced in FROM clause`},
 		{"R5", `SELECT u.id FROM users u WHERE EXISTS (SELECT id FROM sales.orders o WHERE id = u.id)`, ``},
+		{"C1", `WITH users AS (SELECT id AS order_id FROM sales.orders) SELECT order_id FROM users`, ``},
+		{"C2", `WITH users AS (SELECT id AS order_id FROM sales.orders) SELECT id FROM users`, `E column "id" does not exist in any referenced table`},
+		{"C3", `WITH users AS (SELECT id AS order_id FROM sales.orders) SELECT id FROM public.users`, ``},
+		{"C4", `WITH users(order_id) AS (SELECT id FROM sales.orders) SELECT u.order_id FROM users u`, ``},
+		{"C5", `WITH users AS (SELECT o.missing AS id FROM sales.orders o) SELECT id FROM users`, `E column "missing" does not exist in table "sales.orders"`},
+		{"C6", `WITH users AS (SELECT 1 AS x) SELECT x FROM users`, ``},
+		{"C7", `WITH users AS (SELECT 1 AS x) SELECT id FROM users`, `E column "id" does not exist in any referenced table`},
+		{"C8", `WITH users AS (SELECT 1 AS x) SELECT u.x FROM users u WHERE EXISTS (SELECT 1 FROM sales.orders u WHERE u.x = 1)`, `E column "x" does not exist in table "sales.orders"`},
+		{"C9", `WITH users AS (SELECT 1 AS x) SELECT u.x FROM users u WHERE EXISTS (SELECT 1 FROM sales.orders o WHERE o.id = u.x)`, ``},
+		{"prior CTE", "WITH a AS (SELECT o.id FROM sales.orders o), b AS (SELECT x.id AS k FROM a x) SELECT b.k FROM b", ""},
+		{"prior missing", "WITH a AS (SELECT 1 AS k), b AS (SELECT x.id FROM a x) SELECT id FROM b", `E column "id" does not exist in table "a"`},
+		{"no forward reference", "WITH a AS (SELECT id FROM b), b AS (SELECT id FROM users) SELECT id FROM a", `E table "b" does not exist in schema`},
+		{"no self shadow", "WITH users AS (SELECT id AS k FROM users) SELECT users.k FROM users", ""},
+		{"explicit names win", "WITH c(a,b) AS (SELECT 1 AS x, 2) SELECT a, b FROM c", ""},
+		{"explicit hides alias", "WITH c(a) AS (SELECT 1 AS x) SELECT c.x FROM c", `E column "x" does not exist in table "c"`},
+		{"case insensitive", "WITH Totals AS (SELECT COUNT(*) AS N FROM users) SELECT t.n FROM totals t", ""},
+		{"quoted dot", `WITH "a.b" AS (SELECT 1 AS "x.y") SELECT "a.b"."x.y" FROM "a.b"`, ""},
+		{"alias hides CTE", "WITH c AS (SELECT 1 AS x) SELECT c.x FROM c t", `E table or alias "c" is not referenced in FROM clause`},
+		{"no implicit FROM", "WITH c AS (SELECT 1 AS x) SELECT c.x FROM users", `E table or alias "c" is not referenced in FROM clause`},
+		{"CTE in nested FROM", "WITH c AS (SELECT id FROM users) SELECT 1 WHERE EXISTS (SELECT c.id FROM c)", ""},
+		{"inner WITH correlation", "SELECT u.id FROM users u WHERE EXISTS (WITH a AS (SELECT u.id AS k) SELECT k FROM a)", ""},
+		{"inner WITH error", "SELECT u.id FROM users u WHERE EXISTS (WITH a AS (SELECT u.bad AS k) SELECT k FROM a)", `E column "bad" does not exist in table "users"`},
+		{"nested shadow", "WITH c AS (SELECT 1 AS x) SELECT x FROM c WHERE EXISTS (WITH c AS (SELECT x AS y FROM c) SELECT c.y FROM c)", ""},
+		{"nested shadow hides", "WITH c AS (SELECT 1 AS x) SELECT x FROM c WHERE EXISTS (WITH c AS (SELECT 1 AS y) SELECT c.x FROM c)", `E column "x" does not exist in table "c"`},
+		{"join ambiguity", "WITH c AS (SELECT id FROM users) SELECT id FROM c a JOIN c b ON a.id=b.id", `W column "id" is ambiguous, exists in multiple tables: a, b`},
+		{"unused body", "WITH c AS (SELECT id FROM users WHERE bad = 0) SELECT 1", `E column "bad" does not exist in any referenced table`},
+		{"wrong width", "WITH c(a,b) AS (SELECT id FROM users) SELECT a FROM c", `E CTE "c" declares 2 columns but selects 1`},
+		{"short list", "WITH c(a) AS (SELECT id, 1 AS b FROM users) SELECT a FROM c", "W catalog validation incomplete: partial CTE column list"},
+		{"duplicate name", "WITH c AS (SELECT 1 AS x), C AS (SELECT 2 AS y) SELECT y FROM c", `E duplicate CTE name "C"`},
+		{"duplicate outputs", "WITH c AS (SELECT id, id FROM users) SELECT id FROM c", "W catalog validation incomplete: duplicate CTE output"},
+		{"duplicate list", "WITH c(x,X) AS (SELECT 1, 2) SELECT x FROM c", "W catalog validation incomplete: duplicate CTE output"},
+		{"bare date has no portable name", "WITH c AS (SELECT CURRENT_DATE) SELECT x FROM c", "W catalog validation incomplete: unnamed CTE output"},
+		{"named date", "WITH c(x) AS (SELECT CURRENT_DATE) SELECT x FROM c", ""},
+		{"CTE body cannot see later alias", "WITH c AS (SELECT u.id) SELECT c.id FROM c JOIN users u ON u.id=c.id", `E table or alias "u" is not referenced in FROM clause`},
+		{"independent reference", "WITH c AS (SELECT 1 AS x) SELECT u.bad FROM c JOIN users u ON c.x=u.id", `E column "bad" does not exist in table "users"`},
+		{"unnamed", "WITH users AS (SELECT 1+1) SELECT users.x FROM users", "W catalog validation incomplete: unnamed CTE output"},
+		{"composite wildcard width", "WITH c(a,b) AS (SELECT (f(id)).* FROM users) SELECT c.a FROM c", "W catalog validation incomplete: CTE wildcard"},
+		{"composite wildcard single", "WITH c(a) AS (SELECT (f(id)).* FROM users) SELECT c.a FROM c", "W catalog validation incomplete: CTE wildcard"},
+		{"composite quoted star", `WITH c(a) AS (SELECT (f(id))."*" FROM users) SELECT c.a FROM c`, ""},
+		{"unknown width", "WITH users(x) AS (SELECT o.* FROM sales.orders o) SELECT users.x FROM users", "W catalog validation incomplete: CTE wildcard"},
+		{"unknown shadows physical", "WITH users AS (SELECT * FROM sales.orders) SELECT users.x FROM users", "W catalog validation incomplete: CTE wildcard"},
+		{"unknown prior", "WITH users AS (SELECT 1), b AS (SELECT x FROM users) SELECT x FROM b", "W catalog validation incomplete: unnamed CTE output"},
+		{"derived source", "WITH c AS (SELECT d.x FROM (SELECT 1 AS x) d) SELECT x FROM c", "W catalog validation incomplete: derived table columns"},
+		{"derived sees CTE", "WITH c AS (SELECT 1 AS x) SELECT d.x FROM (SELECT x FROM c) d", "W catalog validation incomplete: derived table columns"},
+		{"set body", "WITH users AS (SELECT 1 UNION SELECT 2) SELECT users.x FROM users", "W catalog validation incomplete: CTE body"},
+		{"recursive", "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c", "W catalog validation incomplete: recursive WITH"},
+		{"relation column list", "WITH c AS (SELECT 1 AS x) SELECT t.y FROM c t(y)", "W catalog validation incomplete: column alias list"},
+		{"no CTE statement leak", "WITH users AS (SELECT 1 AS x) SELECT x FROM users; SELECT id FROM users", ""},
 		{"J1", `SELECT id FROM public.users u JOIN sales.orders o ON u.id = o.id`, `W column "id" is ambiguous, exists in multiple tables: u, o`},
 		{"J2", `SELECT u.id, o.id FROM public.users u JOIN sales.orders o ON u.id = o.id`, ``},
 		{"J6", `SELECT u.id FROM users u JOIN sales.orders o ON u.id = o.missing`, `E column "missing" does not exist in table "sales.orders"`},
@@ -235,6 +284,50 @@ func TestScopedCatalogOwnership(t *testing.T) {
 	}
 }
 
+func TestScopedCatalogScalarWith(t *testing.T) {
+	tree, err := gosqlx.ParseWithDialect("WITH 5 AS five SELECT five + 1", keywords.DialectClickHouse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ast.ReleaseAST(tree)
+	cat := scopeCatalog()
+	got := schema.NewScopedCatalogValidator(cat).ValidateAST(tree)
+	if !slices.Equal(got, schema.ValidateQueryScoped(tree, cat)) {
+		t.Fatal("scoped AST diagnostics differ")
+	}
+	if len(got) != 1 || got[0].Severity != "warning" || got[0].Message != "catalog validation incomplete: scalar WITH" {
+		t.Fatalf("expected only an incomplete scalar WITH warning, got %v", got)
+	}
+}
+
+func TestScopedCatalogCTEOwnership(t *testing.T) {
+	const sql = "WITH users AS (SELECT id AS x FROM public.users) SELECT x FROM users"
+	tree, err := gosqlx.Parse(sql)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ast.ReleaseAST(tree) })
+	before := tree.SQL()
+	cat := scopeCatalog()
+	v := schema.NewScopedCatalogValidator(cat)
+	for range 4 {
+		t.Run("shared CTE", func(t *testing.T) {
+			t.Parallel()
+			if ds := v.ValidateAST(tree); len(ds) != 0 {
+				t.Fatal(ds)
+			}
+			if tree.SQL() != before {
+				t.Error("caller AST changed")
+			}
+			// Legacy callers should still see only the physical users(id).
+			ds := schema.ValidateQuery(tree, cat)
+			if len(ds) != 1 || ds[0].Message != `column "x" does not exist in any referenced table` {
+				t.Errorf("legacy behavior changed: %v", ds)
+			}
+		})
+	}
+}
+
 func TestScopedCatalogCompatibility(t *testing.T) {
 	cat := scopeCatalog()
 	v := schema.NewScopedCatalogValidator(cat)
@@ -250,7 +343,7 @@ func TestScopedCatalogCompatibility(t *testing.T) {
 		t.Errorf("parse error: %v %v", ds, err)
 	}
 	for _, sql := range []string{
-		"WITH users AS (SELECT 1 AS x) SELECT x FROM users",
+		"WITH RECURSIVE c AS (SELECT 1 AS x) SELECT x FROM c",
 		"SELECT d.x FROM (SELECT 1 AS x) d",
 		"SELECT 1 UNION SELECT 2",
 		"SELECT id FROM users NATURAL JOIN orders",

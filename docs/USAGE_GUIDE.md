@@ -432,8 +432,27 @@ for _, issue := range issues {
 
 For a caller-owned AST, use `v.ValidateAST(tree)` or
 `schema.ValidateQueryScoped(tree, cat)`. Keep the catalog and tree read-only
-during validation. Bare tables use `Catalog.ResolveTable`. An alias hides the
-original table name, and the nearest matching alias wins.
+during validation. An alias hides the original table name, and the nearest
+matching alias wins.
+
+The scoped validator checks nonrecursive common table expressions (CTEs)
+in declaration order. Each body can reference earlier CTEs and visible outer
+queries. A bare table name resolves to the nearest visible CTE first, then
+uses `Catalog.ResolveTable`. A schema-qualified name always uses the catalog.
+
+```sql
+WITH users AS (SELECT id AS order_id FROM sales.orders),
+     recent(k) AS (SELECT order_id FROM users)
+SELECT r.k, u.id FROM recent r JOIN public.users u ON r.k = u.id
+```
+
+Here `users` exposes only `order_id`, while `public.users` retains `id`.
+A complete CTE column list overrides output names by position. Otherwise,
+the validator uses SELECT aliases and direct column names. Duplicate CTE
+declarations and lists longer than a known projection are errors. Shorter
+lists, duplicate or unnamed outputs, wildcards and unsupported CTE bodies
+produce incomplete-validation warnings. These CTE names still shadow
+catalog tables.
 
 Checks cover SELECT expressions, JOIN ON, JOIN USING, WHERE, GROUP BY, HAVING and ORDER BY.
 For `users u JOIN orders o USING (id)`, both inputs must supply exactly one
@@ -447,7 +466,7 @@ references are constant within a correlated subquery. The validator does not
 prove that grouping expressions are equivalent or infer functional dependencies.
 
 An incomplete-validation warning means some references could not be checked.
-This applies to WITH queries, set operations, derived outputs,
+This applies to recursive or scalar WITH queries, set operations, derived outputs,
 unsupported sources and explicit column alias lists such as
 `users AS u(uid)`. In that example the validator reserves `u` but cannot
 verify which columns it exposes. Dialect-specific clauses and complex ambiguity

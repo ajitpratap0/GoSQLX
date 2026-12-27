@@ -13,7 +13,7 @@ import (
 
 // ScopedCatalogValidator checks SELECT references against catalog tables in
 // each query block. It reports incomplete checks for unsupported sources such
-// as CTEs and derived tables. DML keeps CatalogValidator's behavior.
+// as recursive CTEs and derived tables. DML keeps CatalogValidator's behavior.
 type ScopedCatalogValidator struct {
 	catalog *Catalog
 }
@@ -72,6 +72,7 @@ type scopeCheck struct {
 type queryScope struct {
 	outer     *queryScope
 	sources   []scopeSource
+	ctes      map[string]*Table
 	merged    map[string]mergedKey
 	coalesced scopeSource // Local grouping identity for FULL JOIN outputs.
 }
@@ -89,9 +90,23 @@ func (c *scopeCheck) incomplete(feature string) {
 
 func (c *scopeCheck) query(s *ast.SelectStatement, outer *queryScope) {
 	if s.With != nil {
-		// Never silently bind a CTE to a physical table of the same name.
-		c.incomplete("WITH query")
-		return
+		if s.With.Recursive {
+			c.incomplete("recursive WITH")
+			return
+		}
+		if s.With.Declarations != "" || len(s.With.CTEs) == 0 {
+			c.incomplete("WITH query")
+			return
+		}
+		// Scalar WITH names can be used in expressions throughout the block.
+		// Treating them as relations would invent missing-column errors.
+		for _, def := range s.With.CTEs {
+			if def != nil && def.ScalarExpr != nil {
+				c.incomplete("scalar WITH")
+				return
+			}
+		}
+		outer = c.withScope(s.With, outer)
 	}
 	scope := &queryScope{outer: outer}
 	for i := range s.From {
@@ -143,6 +158,109 @@ func (c *scopeCheck) query(s *ast.SelectStatement, outer *queryScope) {
 	c.checkGrouping(scope, s)
 }
 
+// Keep WITH declarations separate from FROM bindings. Each body can see
+// earlier CTEs and enclosing queries, but not the consuming SELECT's aliases.
+// A non-lateral derived query also inherits this frame without its siblings.
+func (c *scopeCheck) withScope(with *ast.WithClause, outer *queryScope) *queryScope {
+	scope := &queryScope{outer: outer, ctes: make(map[string]*Table, len(with.CTEs))}
+	for _, def := range with.CTEs {
+		if def == nil || def.Name == "" {
+			c.incomplete("CTE declaration")
+			continue
+		}
+		key := strings.ToLower(def.Name)
+		if _, exists := scope.ctes[key]; exists {
+			c.errs = append(c.errs, ValidationError{
+				Severity: "error", Line: def.Pos.Line, Column: def.Pos.Column,
+				Message: fmt.Sprintf("duplicate CTE name %q", def.Name),
+			})
+			scope.ctes[key] = nil
+			continue
+		}
+		// Publish only after checking the body. A nil projection still
+		// shadows any outer CTE or physical table with the same name.
+		scope.ctes[key] = c.cteTable(def, scope)
+	}
+	return scope
+}
+
+func (c *scopeCheck) cteTable(def *ast.CommonTableExpr, scope *queryScope) *Table {
+	body, ok := def.Statement.(*ast.SelectStatement)
+	if !ok || body == nil || len(body.Columns) == 0 || def.Search != nil || def.Cycle != nil {
+		c.incomplete("CTE body")
+		return nil
+	}
+	c.query(body, scope)
+
+	// A wildcard may stand for several columns, even with an explicit list.
+	for _, expr := range body.Columns {
+		if alias, ok := expr.(*ast.AliasedExpression); ok {
+			expr = alias.Expr
+		}
+		var wildcard bool
+		switch x := expr.(type) {
+		case *ast.StarExpression:
+			wildcard = true
+		case *ast.Identifier:
+			wildcard = x.Name == "*" && !x.Quoted
+		case *ast.FieldAccessExpression:
+			wildcard = x.Field == "*" && !x.Quoted
+		}
+		if wildcard {
+			c.incomplete("CTE wildcard")
+			return nil
+		}
+	}
+	if n := len(def.Columns); n > len(body.Columns) {
+		c.errs = append(c.errs, ValidationError{
+			Severity: "error", Line: def.Pos.Line, Column: def.Pos.Column,
+			Message: fmt.Sprintf("CTE %q declares %d columns but selects %d", def.Name, n, len(body.Columns)),
+		})
+		return nil
+	} else if n > 0 && n < len(body.Columns) {
+		// Dialects differ on whether a shorter list can rename a prefix.
+		c.incomplete("partial CTE column list")
+		return nil
+	}
+
+	table := NewTable(def.Name)
+	for i, expr := range body.Columns {
+		var name string
+		if len(def.Columns) != 0 {
+			name = def.Columns[i]
+		} else {
+			switch x := expr.(type) {
+			case *ast.AliasedExpression:
+				name = x.Alias
+			case *ast.Identifier:
+				if !isScopedPseudoColumn(x) {
+					name = x.Name
+				}
+			}
+		}
+		if name == "" {
+			c.incomplete("unnamed CTE output")
+			return nil
+		}
+		if _, exists := table.GetColumn(name); exists {
+			c.incomplete("duplicate CTE output")
+			return nil
+		}
+		table.AddColumn(&Column{Name: name})
+	}
+	return table
+}
+
+func (scope *queryScope) cte(name string) (*Table, bool) {
+	key := strings.ToLower(name)
+	for s := scope; s != nil; s = s.outer {
+		if table, found := s.ctes[key]; found {
+			return table, true
+		}
+	}
+	return nil, false
+}
+
 func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
 	parts, n := ref.NameDots().Parts(ref.Name, ref.NameQuote)
 	src := scopeSource{physical: ref.Name, name: ref.Name}
@@ -169,6 +287,10 @@ func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
 		}
 	default:
 		if n == 1 {
+			if table, found := scope.cte(parts[0]); found {
+				src.table = table
+				break
+			}
 			owner, src.table, err = c.catalog.ResolveTable(parts[0])
 		} else {
 			src.schema, src.name = parts[0], parts[1]
@@ -184,13 +306,14 @@ func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
 				d.Suggestion = NewValidator(owner).suggestTable(src.name)
 			}
 			c.errs = append(c.errs, d)
-		} else if ref.ColumnAliases != nil {
-			// The physical column names no longer describe the projection.
-			c.incomplete("column alias list")
-			src.table = nil
 		} else {
 			src.schema = owner.Name
 		}
+	}
+	if src.table != nil && ref.ColumnAliases != nil {
+		// The source column names no longer describe the projection.
+		c.incomplete("column alias list")
+		src.table = nil
 	}
 	if ref.Alias != "" {
 		src.name, src.schema = ref.Alias, ""
@@ -301,20 +424,22 @@ func (c *scopeCheck) expr(scope *queryScope, e ast.Node) {
 	})
 }
 
+// Pseudo-columns do not identify an input column or a portable output name.
+func isScopedPseudoColumn(id *ast.Identifier) bool {
+	return id.Pseudo != 0 || (id.Table == "" && !id.Quoted && id.Quotes == 0 && id.QuoteStyle == 0 &&
+		(strings.EqualFold(id.Name, "CURRENT_DATE") || strings.EqualFold(id.Name, "CURRENT_TIMESTAMP")))
+}
+
 // A successful lookup returns the binding, not just the physical table:
 // two aliases of one table supply different columns for grouping purposes.
 func (scope *queryScope) column(id *ast.Identifier) (*scopeSource, *ValidationError) {
-	if id.Pseudo != 0 {
+	if isScopedPseudoColumn(id) {
 		return nil, nil
 	}
 	if id.Table != "" {
 		return scope.qualified(id)
 	}
 	if id.Name == "*" && !id.Quoted {
-		return nil, nil
-	}
-	if !id.Quoted && id.Quotes == 0 && id.QuoteStyle == 0 &&
-		(strings.EqualFold(id.Name, "CURRENT_DATE") || strings.EqualFold(id.Name, "CURRENT_TIMESTAMP")) {
 		return nil, nil
 	}
 

@@ -1,0 +1,1 @@
+- Report conflicting table aliases in the scoped catalog validator. Tables in different schemas can share a name, but an ambiguous short qualifier now requires a schema name or a distinct alias.

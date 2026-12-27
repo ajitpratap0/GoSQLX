@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 import { spawn } from 'child_process';
+import { initializationOptions } from './utils/initializationOptions';
 import {
     LanguageClient,
     LanguageClientOptions,
@@ -145,6 +146,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                         // The server reads the dialect at initialize (it drives
                         // semantic highlighting), so restart to apply it.
                         await restartServerCommand();
+                    } else if (e.affectsConfiguration('gosqlx.lintProfile')) {
+                        const lintProfile = newConfig.get<string>('lintProfile', 'off');
+                        try {
+                            await client.sendNotification('workspace/didChangeConfiguration', {
+                                settings: { gosqlx: { lintProfile } }
+                            });
+                        } catch {
+                            // A concurrent restart reads the setting at initialization.
+                            outputChannel.appendLine('Could not send the lint profile to the language server.');
+                        }
                     }
                 } else {
                     await stopLanguageServer();
@@ -182,6 +193,7 @@ async function validateAndWarnConfiguration(): Promise<void> {
         enable: config.get('enable'),
         executablePath: config.get('executablePath'),
         dialect: config.get('dialect'),
+        lintProfile: config.get('lintProfile'),
         format: {
             indentSize: config.get('format.indentSize'),
             uppercaseKeywords: config.get('format.uppercaseKeywords')
@@ -254,7 +266,6 @@ async function validateExecutable(executablePath: string): Promise<boolean> {
 }
 
 async function startLanguageServer(context: vscode.ExtensionContext, retryCount: number = 0): Promise<void> {
-    const config = vscode.workspace.getConfiguration('gosqlx');
     const executablePath = await getBinaryPath();
     const maxRetries = 3;
 
@@ -319,13 +330,7 @@ async function startLanguageServer(context: vscode.ExtensionContext, retryCount:
         },
         outputChannel: outputChannel,
         traceOutputChannel: outputChannel,
-        initializationOptions: {
-            dialect: config.get<string>('dialect', 'generic'),
-            format: {
-                indentSize: config.get<number>('format.indentSize', 2),
-                uppercaseKeywords: config.get<boolean>('format.uppercaseKeywords', true)
-            }
-        }
+        initializationOptions: initializationOptions(() => vscode.workspace.getConfiguration('gosqlx'))
     };
 
     // Create and start the client

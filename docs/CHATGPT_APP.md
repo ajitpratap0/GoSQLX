@@ -81,8 +81,9 @@ oracle, sqlite, snowflake, bigquery, redshift, clickhouse`: all 11 dialects GoSQ
 supports, the same list the other tools' `dialect` parameters use. A test checks that
 each one is accepted by `gosqlx.ParseWithDialect`.
 
-`lint_sql` applies the 10 rules that `newFullLinter` registers. They are the same set
-`gosqlx lint` uses: L001–L010, with a line-length limit of 100.
+`lint_sql` defaults to `core` (L001–L010). Pass `"profile": "full"` to check
+all 30 rules. Both profiles keep the 100-character line limit. The
+`analyze_sql` widget always reports the core verdict.
 
 ## UI resource
 

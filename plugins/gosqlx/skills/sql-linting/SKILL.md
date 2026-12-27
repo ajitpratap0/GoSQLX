@@ -13,12 +13,12 @@ Input: `$ARGUMENTS` - SQL, a `.sql` file, or a rule ID to explain.
 
 | Entry point | Rules applied |
 |---|---|
-| MCP `lint_sql` (`mcp__plugin_gosqlx_gosqlx__lint_sql`) | L001-L010 (style). Keyword case expected UPPER, trailing commas, max line 100 |
+| MCP `lint_sql` (`mcp__plugin_gosqlx_gosqlx__lint_sql`) | L001-L010 by default, L001-L030 with `"profile": "full"`. Keyword case expected UPPER, trailing commas, max line 100 |
 | `gosqlx lint` CLI | L001-L010 by default, L001-L030 with `--profile full`. `--auto-fix` fixes L001, L002, L003, L007, L010 |
 | `gosqlx.Lint()` Go library | All 30 rules, L001-L030 |
 | WASM playground (gosqlx.dev/playground) | All 30 rules, L001-L030, so its `passed` can differ from the default CLI profile |
 
-For L011-L030, use `gosqlx lint --profile full` if supported by the installed CLI. When reporting an observation outside the rules that ran, distinguish it from a tool finding.
+For L011-L030, pass `"profile": "full"` if the server advertises the `profile` parameter. Older servers may ignore it. In that case use `gosqlx lint --profile full` if supported by the installed CLI. When reporting an observation outside the rules that ran, distinguish it from a tool finding.
 
 ## Rules
 

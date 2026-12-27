@@ -15,6 +15,7 @@
 | `files` | string | `**/*.sql` | Glob pattern for SQL files |
 | `validate` | boolean | `true` | Enable validation |
 | `lint` | boolean | `false` | Enable linting |
+| `lint-profile` | string | `core` | Choose `core` (L001-L010) or `full` (L001-L030) when linting. Full requires CLI support for `--profile` |
 | `format-check` | boolean | `false` | Check formatting |
 | `fail-on-error` | boolean | `true` | Fail build on errors |
 | `config` | string | `` | Config file path |

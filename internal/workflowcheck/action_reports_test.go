@@ -19,10 +19,11 @@ import (
 )
 
 type actionStep struct {
-	Name string `yaml:"name"`
-	ID   string `yaml:"id"`
-	If   string `yaml:"if"`
-	Run  string `yaml:"run"`
+	Name string            `yaml:"name"`
+	ID   string            `yaml:"id"`
+	If   string            `yaml:"if"`
+	Run  string            `yaml:"run"`
+	Env  map[string]string `yaml:"env"`
 }
 
 func actionSteps(t *testing.T) map[string]actionStep {

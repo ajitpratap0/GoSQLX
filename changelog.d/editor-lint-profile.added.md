@@ -1,0 +1,1 @@
+- Set `gosqlx.lintProfile` in VS Code or `initializationOptions.lintProfile` in other LSP clients to enable `core` or `full` lint diagnostics. The default `off` keeps syntax checks only. Changing the profile rechecks open documents.

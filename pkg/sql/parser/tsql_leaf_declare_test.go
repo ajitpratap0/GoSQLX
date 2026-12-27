@@ -10,6 +10,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 func TestTSQLDeclareSetLeaves(t *testing.T) {
@@ -98,5 +99,63 @@ func TestTSQLDeclareSetFallbacks(t *testing.T) {
 			t.Errorf("typed leaf in %s", dialect)
 		}
 		ast.ReleaseAST(tree)
+	}
+}
+
+func TestTSQLDeclareSingleOwnership(t *testing.T) {
+	const sql = "DECLARE @x AS nvarchar(10) = N'a''b'"
+	p := NewParser(WithDialect(string(keywords.DialectSQLServer)))
+	defer p.Release()
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	tkz.SetDialect(keywords.DialectSQLServer)
+	parse := func() *ast.DeclareStatement {
+		t.Helper()
+		toks, err := tkz.TokenizeString(sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, err := p.ParseFromModelTokens(toks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ast.ReleaseAST(tree) })
+		s, ok := tree.Statements[0].(*ast.DeclareStatement)
+		if !ok || len(s.Vars) != 1 || cap(s.Vars) != 1 || s.Vars[0] == nil {
+			t.Fatalf("unexpected declaration: %#v", tree.Statements[0])
+		}
+		return s
+	}
+	first, second := parse(), parse()
+	if first == second || first.Vars[0] == second.Vars[0] || &first.Vars[0] == &second.Vars[0] {
+		t.Fatal("declarations share mutable storage across parses")
+	}
+	first.Vars[0].Name = "@changed"
+	first.Vars[0] = nil
+	v := second.Vars[0]
+	if v.Pos.Column != 9 || v.DataType != "AS nvarchar(10)" || second.Text != sql || second.SQL() != sql {
+		t.Fatalf("second declaration changed: %#v, SQL %q", second, second.SQL())
+	}
+}
+
+func TestTSQLDeclareSingleAllocs(t *testing.T) {
+	if raceEnabled {
+		t.Skip("allocation counts require a non-race build")
+	}
+	// A cursor variable needs no type rendering or default expression, so
+	// this measures just the declaration, variable and single pointer slot.
+	p := NewParser(WithDialect(string(keywords.DialectSQLServer)))
+	defer p.Release()
+	p.tokens = preprocessTokens(sqlServerTokens(t, "DECLARE @cur CURSOR"))
+	var s *ast.DeclareStatement
+	n := testing.AllocsPerRun(100, func() {
+		p.seek(0)
+		s = p.parseTSQLDeclareLeaf()
+	})
+	if s == nil || len(s.Vars) != 1 || !s.Vars[0].IsCursor {
+		t.Fatalf("unexpected cursor variable: %#v", s)
+	}
+	if n > 1 {
+		t.Fatalf("single DECLARE allocated %g times, want at most 1", n)
 	}
 }

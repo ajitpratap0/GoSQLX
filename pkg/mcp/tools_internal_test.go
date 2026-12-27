@@ -355,16 +355,18 @@ func TestToolResult_MarshalError(t *testing.T) {
 	}
 }
 
-// --- newFullLinter ---
-
-func TestNewFullLinter_Returns10Rules(t *testing.T) {
-	l := newFullLinter()
-	if l == nil {
-		t.Fatal("newFullLinter returned nil")
-	}
-	result := l.LintString("SELECT 1", "<test>")
-	if result.Filename != "<test>" {
-		t.Errorf("expected filename '<test>', got %q", result.Filename)
+func TestNewProfileLinter(t *testing.T) {
+	for profile, want := range map[string]int{"core": 10, "full": 30} {
+		l, err := newProfileLinter(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(l.Rules()); got != want {
+			t.Errorf("%s has %d rules, want %d", profile, got, want)
+		}
+		if result := l.LintString("SELECT 1", "<test>"); result.Filename != "<test>" {
+			t.Errorf("expected filename '<test>', got %q", result.Filename)
+		}
 	}
 }
 

@@ -3,7 +3,13 @@
 
 package rules_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
+)
 
 const (
 	refusedInterval  = "INTERVAL with an unquoted value"
@@ -92,6 +98,90 @@ func TestTranspileSubstringLimits(t *testing.T) {
 		{name: "length only", from: dPostgres, to: dSQLite,
 			sql: "SELECT SUBSTRING(s FOR 3) FROM t", refusal: "SUBSTRING(... FOR ...)"},
 	})
+}
+
+// SQLite trims individual characters. MySQL and MariaDB trim repeated substrings.
+func TestTranspileTrimSQLite(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "both", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM 'xAx')", want: "SELECT TRIM('xAx', 'x')"},
+		{name: "column cast to text", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM CAST(name AS CHAR)) FROM t", want: "SELECT TRIM(CAST(name AS CHAR), 'x') FROM t"},
+		{name: "qualified column cast to text", from: dMariaDB, to: dSQLite,
+			sql: "SELECT TRIM(LEADING 'x' FROM (CAST(t.name AS CHAR))) FROM t", want: "SELECT LTRIM((CAST(t.name AS CHAR)), 'x') FROM t"},
+		{name: "leading Unicode", from: dMariaDB, to: dSQLite,
+			sql: "SELECT TRIM(LEADING '猫' FROM '猫猫a猫')", want: "SELECT LTRIM('猫猫a猫', '猫')"},
+		{name: "trailing space", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(TRAILING FROM CAST(? AS CHAR)), ?", want: "SELECT RTRIM(CAST(? AS CHAR)), ?"},
+		{name: "implicit both", from: dMariaDB, to: dSQLite,
+			sql: "SELECT TRIM('x' FROM NULL)", want: "SELECT TRIM(NULL, 'x')"},
+		{name: "nested", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM TRIM(LEADING 'y' FROM 'yxax'))", want: "SELECT TRIM(LTRIM('yxax', 'y'), 'x')"},
+		{name: "ordinary trim", from: dMariaDB, to: dSQLite,
+			sql: "SELECT TRIM(name) FROM t", want: "SELECT TRIM(name) FROM t"},
+	})
+}
+
+// The plan must leave these calls intact so the hazard pass can refuse them.
+func TestTrimPlanLeavesUnsupportedCalls(t *testing.T) {
+	const both = "TRIM(... BOTH ...)"
+	cases := []gapCase{
+		{name: "substring", from: dMariaDB, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'ab' FROM 'abaab')", refusal: both},
+		{name: "dynamic", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(c FROM name) FROM t", refusal: "TRIM(... FROM ...)"},
+		{name: "hex input", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM ((0x78)))", refusal: both},
+		{name: "nested decimal", from: dMariaDB, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM LTRIM(1.00))", refusal: both},
+		{name: "binary input", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM X'78')", refusal: both},
+		{name: "binary removal", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH X'78' FROM name) FROM t", refusal: both},
+		{name: "computed input", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM 1 + 2)", refusal: both},
+		// MySQL and MariaDB keep a BLOB binary here; SQLite would return text,
+		// which never equals a BLOB. The statement does not show the type.
+		{name: "column", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM b) FROM t", refusal: both},
+		{name: "qualified column", from: dMariaDB, to: dSQLite,
+			sql: "SELECT TRIM(LEADING 'x' FROM t.b) FROM t", refusal: "TRIM(... LEADING ...)"},
+		{name: "column, default space", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(TRAILING FROM b) FROM t", refusal: "TRIM(... TRAILING ...)"},
+		{name: "column, implicit both", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM('x' FROM b) FROM t", refusal: "TRIM(... FROM ...)"},
+		{name: "nested column", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM TRIM(b)) FROM t", refusal: both},
+		{name: "bind", from: dMariaDB, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM ?)", refusal: both},
+		{name: "binary cast", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM CAST(b AS BINARY)) FROM t", refusal: both},
+		{name: "cast with length", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM CAST(s AS CHAR(2))) FROM t", refusal: both},
+		{name: "cast hex literal", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM CAST(0x78 AS CHAR))", refusal: both},
+		{name: "cast decimal literal", from: dMySQL, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM CAST(1.00 AS CHAR))", refusal: both},
+		{name: "quoted function", from: dMariaDB, to: dSQLite,
+			sql: "SELECT TRIM(BOTH 'x' FROM `custom trim`(name)) FROM t", refusal: both},
+	}
+	for _, tc := range cases {
+		t.Run("plan/"+tc.name, func(t *testing.T) {
+			tree, err := parser.ParseWithDialect(tc.sql, tc.from)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ast.ReleaseAST(tree)
+			before := tree.SQL()
+			if err := rules.NewPlan(tc.from, tc.to).Run(tree.Statements[0]); err != nil {
+				t.Fatal(err)
+			}
+			if got := tree.SQL(); got != before {
+				t.Fatalf("plan changed unsupported TRIM from %q to %q", before, got)
+			}
+		})
+	}
+	runGapCases(t, cases)
 }
 
 // TestTranspileJSONAggregatesLeftAlone covers the JSON aggregate calls that are

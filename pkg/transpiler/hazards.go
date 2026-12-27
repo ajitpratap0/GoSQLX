@@ -934,6 +934,12 @@ func (w *hazardWalk) visit(t reflect.Type, engine engineNode, v reflect.Value, p
 	case columnDefType:
 		if c := addr[ast.ColumnDef](v); c != nil {
 			w.checkBigQueryColumn(c, pos)
+			switch w.to {
+			case dPostgres:
+				w.checkPostgresColumnType(c.Type, pos)
+			case dSQLite:
+				w.checkSQLiteColumn(c, pos)
+			}
 		}
 		if c := addr[ast.ColumnDef](v); c != nil && mysqlFamily(w.from) && hasUnsigned(c.Type) &&
 			!(w.to == dClickHouse && clickHouseIntegerType(c.Type)) {

@@ -203,11 +203,11 @@ gosqlx lsp --log /tmp/lsp-debug.log
 
 **Solutions:**
 
-Check the language mode of the file in the editor, and set the dialect in the [editor settings](LSP_GUIDE.md#sql-dialect). The server does not read `.gosqlx.yml`. It reports parse errors only, not lint violations.
+Check the language mode of the file in the editor, and set the dialect in the [editor settings](LSP_GUIDE.md#sql-dialect). The server does not read `.gosqlx.yml`. It reports parse errors by default. Set `gosqlx.lintProfile` to `core` or `full` to add lint diagnostics for valid SQL.
 
 **Verify Diagnostics Programmatically:**
 
-The LSP server publishes parse errors, so reproduce them with the same recovering parser (this is not the linter):
+To reproduce a syntax diagnostic, use the same recovering parser.
 ```go
 import (
     "log"
@@ -411,7 +411,7 @@ func TestRuleDetection(sql string, rule linter.Rule) {
 
 **Diagnosis:**
 
-`gosqlx lint` loads `.gosqlx.yml` like the other commands (a broken file is an error, and `validate.dialect` is the default dialect), then runs the style rules L001-L010 with its own flags (`--max-length`, `--auto-fix`, `--fail-on-warn`, `--dialect`, `--security`). Rule-level settings under `linter:` are read by the Go package `pkg/linter/config`, not by the CLI.
+`gosqlx lint` loads `.gosqlx.yml` like the other commands (a broken file is an error, and `validate.dialect` is the default dialect), then runs the selected rules (L001-L010 by default or L001-L030 with `--profile full`) with its own flags (`--max-length`, `--auto-fix`, `--fail-on-warn`, `--dialect`, `--security`). Rule-level settings under `linter:` are read by the Go package `pkg/linter/config`, not by the CLI.
 
 ```bash
 # Validate YAML syntax
@@ -1356,7 +1356,7 @@ require('lspconfig').gosqlx.setup{
 
 #### Q: Can I disable specific linter rules in the LSP?
 
-**A:** The LSP server reports syntax errors only. Use `gosqlx lint` for the ten core rules or `gosqlx lint --profile full` for all 30. In Go, `pkg/linter/config` reads a `rules` map that can disable individual rules.
+**A:** Set `gosqlx.lintProfile` to `off` for syntax diagnostics only, `core` for ten rules or `full` for all 30. This setting selects a profile for the entire document. In Go, `pkg/linter/config` reads a `rules` map that can disable individual rules.
 ```yaml
 rules:
   L001:

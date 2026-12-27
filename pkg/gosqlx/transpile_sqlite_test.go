@@ -33,6 +33,7 @@ func TestTranspileSQLiteRows(t *testing.T) {
 		name    string
 		from    keywords.SQLDialect
 		query   string
+		args    []any
 		want    []row
 		refusal string
 	}{
@@ -54,6 +55,44 @@ func TestTranspileSQLiteRows(t *testing.T) {
 		{name: "substring", from: keywords.DialectPostgreSQL,
 			query: "SELECT SUBSTRING('abcde' FROM 2 FOR 3), SUBSTRING(NULL FROM 2 FOR 3)",
 			want:  []row{{"bcd", nil}}},
+		{name: "trim both and null", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(BOTH 'x' FROM CAST(name AS CHAR)), TRIM(BOTH 'x' FROM NULL) FROM (SELECT 'xxaxxbxx' AS name) AS t",
+			want:  []row{{"axxb", nil}}},
+		{name: "trim direction", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(LEADING '猫' FROM '猫猫a猫'), TRIM(TRAILING '猫' FROM '猫a猫猫')",
+			want:  []row{{"a猫", "猫a"}}},
+		{name: "trim defaults", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(LEADING FROM '  a  '), TRIM('x' FROM 'xxaxx')",
+			want:  []row{{"a  ", "a"}}},
+		{name: "trim trailing space and nested", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(TRAILING FROM '  a  '), TRIM(BOTH 'x' FROM TRIM(LEADING 'y' FROM 'yxax'))",
+			want:  []row{{"  a", "a"}}},
+		{name: "trim parameter order", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(BOTH 'x' FROM CAST(? AS CHAR)), ?", args: []any{"xxaxx", "sentinel"},
+			want: []row{{"a", "sentinel"}}},
+		// MySQL 8.4 and MariaDB 11.8 give 1 for TRIM(BOTH 'x' FROM b) = c with
+		// BLOB columns. SQLite's text result never equals a BLOB, so it gives 0.
+		{name: "trim blob column", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(BOTH 'x' FROM b) = c FROM (SELECT X'784178' AS b, X'41' AS c) AS t", refusal: "TRIM(... BOTH ...)"},
+		{name: "trim untyped bind", from: keywords.DialectMariaDB,
+			query: "SELECT TRIM(BOTH 'x' FROM ?)", refusal: "TRIM(... BOTH ...)"},
+		// MySQL reads 0x78 here as "x". SQLite converts it to the text "120".
+		{name: "trim hex input", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(BOTH 'x' FROM 0x78)", refusal: "TRIM(... BOTH ...)"},
+		{name: "trim parenthesized hex input", from: keywords.DialectMariaDB,
+			query: "SELECT TRIM(BOTH 'x' FROM ((0x78)))", refusal: "TRIM(... BOTH ...)"},
+		{name: "trim decimal input", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(BOTH 'x' FROM 1.00)", refusal: "TRIM(... BOTH ...)"},
+		{name: "trim nested hex input", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(BOTH 'x' FROM LTRIM(0x78))", refusal: "TRIM(... BOTH ...)"},
+		// MySQL removes repeated copies of "ab", leaving "a". SQLite's
+		// trim('abaab', 'ab') removes every a and b, leaving an empty string.
+		{name: "trim substring", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(BOTH 'ab' FROM 'abaab')", refusal: "TRIM(... BOTH ...)"},
+		{name: "trim variable", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(c FROM 'abc') FROM (SELECT 'ab' AS c) AS t", refusal: "TRIM(... FROM ...)"},
+		{name: "trim bit string", from: keywords.DialectMySQL,
+			query: "SELECT TRIM(BOTH B'1' FROM '11')", refusal: "TRIM(... BOTH ...)"},
 		{name: "multiset difference", from: keywords.DialectPostgreSQL,
 			query: "SELECT 1 EXCEPT ALL SELECT 1", refusal: "EXCEPT ALL"},
 		{name: "quantified comparison", from: keywords.DialectSQLServer,
@@ -76,7 +115,7 @@ func TestTranspileSQLiteRows(t *testing.T) {
 			if err != nil {
 				t.Fatalf("transpile %q: %v", tc.query, err)
 			}
-			rows, err := db.Query(out)
+			rows, err := db.Query(out, tc.args...)
 			if err != nil {
 				t.Fatalf("SQLite rejected %q: %v", out, err)
 			}

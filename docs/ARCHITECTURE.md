@@ -1567,7 +1567,7 @@ cmd/gosqlx-mcp/main.go
                       ├─ parse_sql       → pkg/gosqlx.Parse / ParseWithDialect
                       ├─ extract_metadata→ pkg/gosqlx.Parse / ParseWithDialect + ExtractMetadata
                       ├─ security_scan   → pkg/sql/security.NewScanner().ScanSQL
-                      ├─ lint_sql        → pkg/linter.New(L001-L010) [+ SetDialect].LintString
+                      ├─ lint_sql        → pkg/linter.New(core or full) [+ SetDialect].LintString
                       └─ analyze_sql     → concurrent fan-out of all 6 above
 ```
 

@@ -65,7 +65,7 @@ Pick the narrowest tool for the request:
 - parse_sql: statement count and AST statement types.
 - extract_metadata: tables, columns, and functions referenced.
 - security_scan: SQL-injection pattern detection (tautologies, UNION-based, stacked queries, comment bypass, ...), with severities.
-- lint_sql: style rules L001-L010 (whitespace, indentation, line length, alignment, keyword case, comma placement, aliasing); passed is the gosqlx lint verdict, and parse_error is set when the SQL does not parse.
+- lint_sql: the default core profile checks style (L001-L010). Set profile to "full" for all 30 rules including safety, performance and naming. analyze_sql always uses core. The passed field follows the gosqlx lint verdict, and parse_error reports syntax errors.
 
 Every tool except security_scan takes an optional dialect: ` + strings.Join(sqlkeywords.DialectNames(), ", ") +
 	`. Names are case-insensitive, and aliases are accepted (` + strings.Join(sqlkeywords.DialectAliases(), ", ") +
@@ -438,10 +438,11 @@ func (s *Server) registerTools() {
 
 	s.mcpSrv.AddTool(
 		newTool("lint_sql", "Lint SQL",
-			"Use this when the user wants SQL style feedback. Applies the same 10 rules as `gosqlx lint`: "+
+			"Use this for SQL lint feedback. The default core profile applies the same 10 rules as `gosqlx lint`: "+
 				"L001 trailing whitespace, L002 mixed indentation, L003 consecutive blank lines, "+
 				"L004 indentation depth, L005 line length (>100), L006 column alignment, L007 keyword case (upper), "+
 				"L008 comma placement (trailing), L009 aliasing consistency, L010 redundant whitespace. "+
+				"The full profile adds safety, performance and naming checks (L011-L030). "+
 				"Returns {violation_count, violations, error_count, warning_count, info_count, passed} and parse_error when the SQL does not parse. "+
 				"passed follows the `gosqlx lint` exit code: false for a parse error or an error-severity violation; warnings and info do not fail "+
 				"(the CLI fails warnings only with --fail-on-warn).",
@@ -453,6 +454,11 @@ func (s *Server) registerTools() {
 			mcp.WithString("dialect",
 				mcp.Description(dialectDescription("Default: generic parsing")),
 				mcp.Enum(dialectEnum...),
+			),
+			mcp.WithString("profile",
+				mcp.Description("Choose core for style rules L001-L010 or full for all rules L001-L030."),
+				mcp.Enum("core", "full"),
+				mcp.DefaultString("core"),
 			),
 		),
 		handleLintSQL,

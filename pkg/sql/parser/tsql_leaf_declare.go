@@ -12,19 +12,19 @@ import (
 // owns speculative state and pooled expression cleanup.
 func (p *Parser) parseTSQLDeclareLeaf() *ast.DeclareStatement {
 	p.advance()
-	s := &ast.DeclareStatement{}
 	if !p.tsqlLeafLocalVariable() {
-		s.Cursor = p.tsqlLeafCursor(true)
+		s := &ast.DeclareStatement{Cursor: p.tsqlLeafCursor(true)}
 		if s.Cursor == nil {
 			return nil
 		}
 		return s
 	}
+	var vars []*ast.VariableDecl
 	for {
 		if !p.tsqlLeafLocalVariable() {
 			return nil
 		}
-		v := &ast.VariableDecl{Name: p.currentToken.Token.Value, Pos: p.currentLocation()}
+		v := ast.VariableDecl{Name: p.currentToken.Token.Value, Pos: p.currentLocation()}
 		p.advance()
 		switch p.utilityWord(p.currentPos) {
 		case "CURSOR":
@@ -63,9 +63,25 @@ func (p *Parser) parseTSQLDeclareLeaf() *ast.DeclareStatement {
 			}
 			v.Default = expr
 		}
-		s.Vars = append(s.Vars, v)
-		if !p.matchType(models.TokenTypeComma) {
-			return s
+		more := p.matchType(models.TokenTypeComma)
+		if !more && len(vars) == 0 {
+			// Keep the single variable and its slice in the statement's
+			// allocation. None of this storage belongs to the parser.
+			b := &struct {
+				stmt ast.DeclareStatement
+				decl ast.VariableDecl
+				vars [1]*ast.VariableDecl
+			}{decl: v}
+			b.vars[0] = &b.decl
+			b.stmt.Vars = b.vars[:]
+			return &b.stmt
+		}
+		// Give each variable in a list its own address. Taking &v here
+		// would also move the single-variable temporary to the heap.
+		decl := v
+		vars = append(vars, &decl)
+		if !more {
+			return &ast.DeclareStatement{Vars: vars}
 		}
 	}
 }

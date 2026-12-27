@@ -1,0 +1,5 @@
+- `Transpile` now returns an `*UnsupportedConstructError` for additional statements that the target database rejects (#1149).
+  - PostgreSQL rejects MySQL and MariaDB integer display widths, parenthesized comma joins and `CONVERT` with type arguments such as `CHAR(n)`, `TIME(p)` or `DECIMAL(p, s)`. It also rejects Oracle `CYCLE` without `USING`, and SQLite `time()` and `UNSIGNED` column modifiers.
+  - SQLite rejects unparenthesized function, cast and binary expression defaults, MySQL and MariaDB `ENUM` declarations, `PERSISTENT` generated columns and qualified wildcards in function arguments.
+  - Both targets reject Oracle character length units such as `VARCHAR2(20 BYTE)`.
+  - Use `errors.As` to inspect `Construct`, `Pos` and `Hint` before rewriting or skipping the statement. For example, choose an explicit character or byte limit and enforce it with a target-specific check constraint.

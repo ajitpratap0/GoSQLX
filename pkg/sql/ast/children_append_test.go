@@ -37,6 +37,9 @@ var appendChildrenHandled = []reflect.Type{
 	reflect.TypeFor[UpdateExpression](), reflect.TypeFor[ColumnDef](), reflect.TypeFor[InsertStatement](),
 	reflect.TypeFor[UpdateStatement](), reflect.TypeFor[DeleteStatement](), reflect.TypeFor[Insert](),
 	reflect.TypeFor[Update](), reflect.TypeFor[Delete](),
+	reflect.TypeFor[DeclareStatement](), reflect.TypeFor[VariableDecl](), reflect.TypeFor[SetVariableStatement](),
+	reflect.TypeFor[PrintStatement](), reflect.TypeFor[ThrowStatement](), reflect.TypeFor[RaiserrorStatement](),
+	reflect.TypeFor[WaitForStatement](),
 	reflect.TypeFor[ExecStatement](), reflect.TypeFor[ExecArg](),
 }
 
@@ -189,6 +192,36 @@ func checkAppendChildren(t *testing.T, name string, n Node, handled bool) {
 			}
 		}
 	}
+}
+
+func TestAppendChildren_TSQLLeaves(t *testing.T) {
+	var absent *Identifier
+	value := &Identifier{Name: "@value"}
+	message := &LiteralValue{Value: "message"}
+	severity := &LiteralValue{Value: 16}
+	state := &LiteralValue{Value: 1}
+	decl := &VariableDecl{Name: "@n", Default: value}
+	cursor := &CursorDecl{Name: "c"}
+
+	// Populate both forms of DECLARE and SET to check the cursor comes last.
+	for _, node := range []Node{
+		&DeclareStatement{Vars: []*VariableDecl{decl, nil, {Name: "@m"}}, Cursor: cursor},
+		decl,
+		&SetVariableStatement{Value: value, Cursor: cursor},
+		&PrintStatement{Message: message},
+		&ThrowStatement{Number: value, Message: message, State: state},
+		&RaiserrorStatement{Message: message, Severity: severity, State: state,
+			Args: []Expression{value, nil, absent, &LiteralValue{Value: 2}}},
+		&WaitForStatement{Value: value},
+	} {
+		checkAppendChildren(t, node.TokenLiteral(), node, true)
+		buf := make([]Node, 0, 8)
+		if allocs := testing.AllocsPerRun(100, func() { _ = appendChildren(buf, node) }); allocs != 0 {
+			t.Errorf("appendChildren(%T) with spare capacity allocated %g times, want 0", node, allocs)
+		}
+	}
+	checkAppendChildren(t, "typed nil default", &VariableDecl{Default: absent}, true)
+	checkAppendChildren(t, "partial throw", &ThrowStatement{Number: absent, State: state}, true)
 }
 
 func TestAppendChildren_Exec(t *testing.T) {

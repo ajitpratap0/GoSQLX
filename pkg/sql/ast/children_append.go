@@ -354,6 +354,39 @@ func appendChildren(dst []Node, n Node) []Node {
 		}
 		return t.Extras.dmlTargetChildren(dst)
 
+	case *DeclareStatement:
+		for _, decl := range t.Vars {
+			dst = appendTSQLChild(dst, decl)
+		}
+		return appendTSQLChild(dst, t.Cursor)
+
+	case *VariableDecl:
+		return appendTSQLChild(dst, t.Default)
+
+	case *SetVariableStatement:
+		dst = appendTSQLChild(dst, t.Value)
+		return appendTSQLChild(dst, t.Cursor)
+
+	case *PrintStatement:
+		return appendTSQLChild(dst, t.Message)
+
+	case *ThrowStatement:
+		dst = appendTSQLChild(dst, t.Number)
+		dst = appendTSQLChild(dst, t.Message)
+		return appendTSQLChild(dst, t.State)
+
+	case *RaiserrorStatement:
+		dst = appendTSQLChild(dst, t.Message)
+		dst = appendTSQLChild(dst, t.Severity)
+		dst = appendTSQLChild(dst, t.State)
+		for _, arg := range t.Args {
+			dst = appendTSQLChild(dst, arg)
+		}
+		return dst
+
+	case *WaitForStatement:
+		return appendTSQLChild(dst, t.Value)
+
 	case *ExecStatement:
 		// childrenInPlace: visit the module stored in the statement.
 		if t.Module.Name != "" {

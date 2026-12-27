@@ -129,6 +129,14 @@ func TestTranspilePostgresSQLite(t *testing.T) {
 			pgScores + `SELECT id, CASE WHEN points < 0 THEN NULL ELSE points END FROM scores ORDER BY scores.points DESC NULLS LAST, id NULLS FIRST LIMIT 4 OFFSET 1`,
 			[]scoreRow{{3, n(10)}, {6, n(0)}, {5, null}, {1, null}},
 		},
+		{
+			// After UNION ALL the sort key deliberately names the result, so
+			// the negative score sorts with the NULLs rather than before them.
+			"sqlite_union_result_order", lite,
+			liteScores + `SELECT id, IIF(points < 0, NULL, points) AS points FROM scores WHERE id > 3 UNION ALL SELECT id, points FROM scores WHERE id <= 3 ORDER BY points DESC, id LIMIT 4 OFFSET 1`,
+			pgScores + `SELECT id, CASE WHEN points < 0 THEN NULL ELSE points END AS points FROM scores WHERE id > 3 UNION ALL SELECT id, points FROM scores WHERE id <= 3 ORDER BY points DESC NULLS LAST, id NULLS FIRST LIMIT 4 OFFSET 1`,
+			[]scoreRow{{3, n(10)}, {6, n(0)}, {1, null}, {4, null}},
+		},
 	}
 
 	sqlite, err := sql.Open("sqlite", ":memory:")

@@ -124,6 +124,40 @@ func TestTranspilePostgresSQLite(t *testing.T) {
 			[]scoreRow{{3, n(10)}, {6, n(0)}, {5, null}, {1, null}},
 		},
 		{
+			// The alias wins over the input scores.points. In PostgreSQL
+			// the rewritten CASE can also inherit the name points.
+			"sqlite_quoted_alias_ties", lite,
+			liteScores + `SELECT CASE WHEN id < 4 THEN 1 ELSE 2 END AS "POINTS", IIF(points < 0, NULL, points) FROM scores ORDER BY "Points", id DESC`,
+			pgScores + `SELECT CASE WHEN id < 4 THEN 1 ELSE 2 END AS POINTS, CASE WHEN points < 0 THEN NULL ELSE points END FROM scores ORDER BY 1 NULLS FIRST, id DESC NULLS LAST`,
+			[]scoreRow{{1, n(10)}, {1, n(10)}, {1, null}, {2, n(0)}, {2, null}, {2, null}},
+		},
+		{
+			"sqlite_quoted_duplicate_alias", lite,
+			liteScores + `SELECT id AS "points", points AS "POINTS" FROM scores ORDER BY "POINTS" DESC`,
+			pgScores + `SELECT id AS points, points AS POINTS FROM scores ORDER BY 1 DESC NULLS LAST`,
+			[]scoreRow{{6, n(0)}, {5, n(-1)}, {4, null}, {3, n(10)}, {2, n(10)}, {1, null}},
+		},
+		{
+			// The explicit alias wins even after a projected input column
+			// of the same name. The qualified input only breaks ties.
+			"sqlite_alias_after_input", lite,
+			liteScores + `SELECT scores.id, points AS "ID" FROM scores ORDER BY "id", scores.id DESC`,
+			pgScores + `SELECT scores.id, points AS ID FROM scores ORDER BY 2 NULLS FIRST, scores.id DESC NULLS LAST`,
+			[]scoreRow{{4, null}, {1, null}, {5, n(-1)}, {6, n(0)}, {3, n(10)}, {2, n(10)}},
+		},
+		{
+			"sqlite_unquoted_duplicate_alias", lite,
+			liteScores + `SELECT id AS points, points AS POINTS FROM scores ORDER BY points DESC`,
+			pgScores + `SELECT id AS points, points AS POINTS FROM scores ORDER BY 1 DESC NULLS LAST`,
+			[]scoreRow{{6, n(0)}, {5, n(-1)}, {4, null}, {3, n(10)}, {2, n(10)}, {1, null}},
+		},
+		{
+			"sqlite_quoted_alias_qualified_input", lite,
+			liteScores + `SELECT id AS "POINTS", IIF(points < 0, NULL, points) FROM scores ORDER BY scores.points DESC, id`,
+			pgScores + `SELECT id AS POINTS, CASE WHEN points < 0 THEN NULL ELSE points END FROM scores ORDER BY scores.points DESC NULLS LAST, id NULLS FIRST`,
+			[]scoreRow{{2, n(10)}, {3, n(10)}, {6, n(0)}, {5, null}, {1, null}, {4, null}},
+		},
+		{
 			"sqlite_iif_qualified", lite,
 			liteScores + `SELECT id, IIF(points < 0, NULL, points) FROM scores ORDER BY scores.points DESC, id LIMIT 4 OFFSET 1`,
 			pgScores + `SELECT id, CASE WHEN points < 0 THEN NULL ELSE points END FROM scores ORDER BY scores.points DESC NULLS LAST, id NULLS FIRST LIMIT 4 OFFSET 1`,

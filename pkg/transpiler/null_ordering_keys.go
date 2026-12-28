@@ -21,6 +21,99 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
+type sqliteOrderAlias struct {
+	position  int
+	pgName    string
+	duplicate bool
+}
+
+// SQLite uses the first explicit alias, even after a projected input of
+// the same name. A preceding * has unknown width and may itself introduce
+// a matching name, so leave the position unknown.
+func sqliteAliasPositions(cols []ast.Expression) map[string]sqliteOrderAlias {
+	var names map[string]sqliteOrderAlias
+	star := false
+	for i, col := range cols {
+		expr, a, _ := unalias(col)
+		if isStarItem(expr) {
+			// t."*" is one column. Only the last part matters for "t".*.
+			if id, ok := expr.(*ast.Identifier); !ok || !id.Quotes.Part(0) {
+				star = true
+				continue
+			}
+		}
+		if a == nil {
+			continue
+		}
+		if names == nil {
+			names = make(map[string]sqliteOrderAlias)
+		}
+		name := foldOrderName(a.Alias)
+		if first, exists := names[name]; exists {
+			first.duplicate = true
+			names[name] = first
+			continue
+		}
+		entry := sqliteOrderAlias{pgName: name}
+		if !star {
+			entry.position = i + 1
+		}
+		if a.AliasQuote.Part(0) {
+			entry.pgName = a.Alias
+		}
+		names[name] = entry
+	}
+	// An unaliased input can make the PostgreSQL output name ambiguous,
+	// but it must never supply the alias position.
+	if names == nil {
+		return nil
+	}
+	for _, col := range cols {
+		id := caseOrderColumn(col, false)
+		if id == nil {
+			continue
+		}
+		name := foldOrderName(id.Name)
+		if a, ok := names[name]; ok && a.pgName == pgOrderName(id) {
+			a.duplicate = true
+			names[name] = a
+		}
+	}
+	return names
+}
+
+// SQLite's optional alias quotes can disappear while the sort key stays
+// quoted. PostgreSQL folds AS A to a, so ORDER BY "A" could fail or sort
+// an input column. Duplicate outputs can also make a bare key ambiguous.
+// Use the output position without renaming or repeating the expression.
+func sqliteOrderAliases(list []ast.OrderByExpression, cols []ast.Expression) error {
+	var names map[string]sqliteOrderAlias
+	for i, key := range list {
+		id := caseOrderColumn(key.Expression, false)
+		if id == nil || id.Table != "" {
+			continue
+		}
+		if names == nil {
+			names = sqliteAliasPositions(cols)
+			if names == nil {
+				return nil
+			}
+		}
+		a, ok := names[foldOrderName(id.Name)]
+		if !ok || (!a.duplicate && a.pgName == pgOrderName(id)) {
+			continue
+		}
+		if a.position == 0 {
+			return &UnsupportedConstructError{
+				Construct: "ORDER BY alias after a wildcard", Target: dPostgres, Pos: id.Pos,
+				Hint: "list the columns explicitly so the alias position is known",
+			}
+		}
+		list[i].Expression = &ast.LiteralValue{Type: "int", Value: strconv.Itoa(a.position)}
+	}
+	return nil
+}
+
 // constantKey reports whether e is a sort key whose NULL placement cannot
 // matter: NULL (ORDER BY NULL sorts nothing), any other literal in a window or
 // aggregate ORDER BY, a non-integer literal in a statement ORDER BY (an

@@ -262,7 +262,9 @@ export function MiniPlayground() {
                 aria-selected={activeTab === tab.id}
                 aria-controls="mini-output-panel"
                 tabIndex={activeTab === tab.id ? 0 : -1}
-                onClick={() => selectTab(tab.id)}
+                onClick={() => {
+                  selectTab(tab.id);
+                }}
                 onKeyDown={(e) => onTabKeyDown(e, i)}
                 className={`inline-flex items-center min-h-11 md:min-h-8 px-3 md:px-2 text-xs font-mono rounded transition-colors ${
                   activeTab === tab.id

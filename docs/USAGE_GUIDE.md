@@ -515,6 +515,37 @@ Use `Complete` to check the whole report and `Resolved` for individual outputs.
 Predicate dependencies are excluded, so this report alone cannot establish
 whether dropping a column is safe.
 
+### Tracing JOIN ON and WHERE dependencies
+
+Use `schema.TraceSelectDependencies` when you also need to know which
+columns determine whether a row appears. It embeds the same `LineageReport`
+and uses the same SELECT subset, diagnostics and traversal limits.
+
+```go
+tree, err := gosqlx.Parse(`SELECT u.id FROM public.users u
+    JOIN sales.orders o ON o.id = u.id WHERE o.id > 0`)
+if err != nil {
+    return err
+}
+defer ast.ReleaseAST(tree)
+deps := schema.TraceSelectDependencies(tree, cat)
+if deps.Complete {
+    fmt.Println(deps.Outputs[0].Inputs) // public.users.id
+    fmt.Println(deps.JoinOn[0].Inputs)  // sales.orders.id, public.users.id
+    fmt.Println(deps.Where.Inputs)      // sales.orders.id
+}
+```
+
+Each `JoinOn` entry corresponds to one join in source order. A later table
+cannot resolve a reference in an earlier join. Inputs are deduplicated
+within each clause in first-use order. A missing WHERE yields a nil
+`Where`. A constant predicate such as `WHERE 1 = 1` is resolved with no
+inputs. An unresolved predicate also has no inputs, but its `Resolved`
+flag is false. Inspect individual flags and diagnostics when `Complete`
+is false. Unsupported query shapes, including wildcard projections,
+return neither output nor predicate lists. A complete report describes
+only this query and catalog, so check other consumers before a migration.
+
 ### Window Functions (SQL-99)
 
 GoSQLX fully supports SQL-99 window functions with PARTITION BY, ORDER BY, and frame specifications:

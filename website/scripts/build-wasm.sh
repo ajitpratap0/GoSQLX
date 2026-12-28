@@ -73,3 +73,7 @@ echo "build-wasm: wrote $OUT_DIR/gosqlx.wasm ($(wc -c <"$OUT_DIR/gosqlx.wasm" | 
 (cd "$REPO_ROOT" && go run ./website/scripts/gen-sample-ast \
   website/src/components/home/sample.sql website/src/generated/sample-ast.json)
 echo "build-wasm: regenerated src/generated/sample-ast.json"
+
+# Tokens, AST and translations behind the homepage's animated demos.
+(cd "$REPO_ROOT" && go run ./website/scripts/gen-home-demos website/src/generated/home-demos.json)
+echo "build-wasm: regenerated src/generated/home-demos.json"

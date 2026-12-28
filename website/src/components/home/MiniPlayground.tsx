@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import sample from '@/generated/sample-ast.json';
+import { highlightSql } from '@/lib/sql-highlight';
 import { useWasm, type GoSQLXApi } from '@/components/playground/WasmLoader';
 import type { LintData } from '@/components/playground/bridgeTypes';
 
@@ -208,7 +209,7 @@ export function MiniPlayground() {
           </div>
           <span className="text-xs text-fg-muted font-mono ml-2">query.sql</span>
           <div className="ml-auto flex items-center gap-1.5">
-            <label htmlFor="mini-dialect" className="text-xs text-fg-muted font-mono">Dialect:</label>
+            <label htmlFor="mini-dialect" className="hidden sm:inline text-xs text-fg-muted font-mono">Dialect:</label>
             <select
               id="mini-dialect"
               value={dialect}
@@ -223,7 +224,7 @@ export function MiniPlayground() {
           </div>
         </div>
         {/* The editor fills whatever height the card has (the output pane is fixed height) */}
-        <div className="code-surface relative flex-1 min-h-[200px]">
+        <div className="relative flex-1 min-h-[200px] bg-code-bg">
           <textarea
             value={sql}
             onChange={handleSqlChange}
@@ -232,7 +233,7 @@ export function MiniPlayground() {
             className="absolute inset-0 h-full w-full p-4 text-[14px] leading-relaxed font-mono text-fg bg-transparent resize-none focus:outline-none focus:ring-2 focus:ring-accent/50 overflow-auto"
           />
           <div
-            className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-bg-raised to-transparent pointer-events-none md:hidden"
+            className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-code-bg to-transparent pointer-events-none md:hidden"
             aria-hidden="true"
           />
         </div>
@@ -266,7 +267,7 @@ export function MiniPlayground() {
               </button>
             ))}
           </div>
-          {status && <span className="ml-auto text-xs font-mono text-fg-muted">{status}</span>}
+          {status && <span className="ml-auto min-w-0 truncate text-xs font-mono text-fg-muted">{status}</span>}
         </div>
         <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 border-b border-fg/[0.06]">
           {elapsed !== null && !parseError && (
@@ -290,16 +291,20 @@ export function MiniPlayground() {
             </pre>
           ) : (
             <pre className="p-4 text-[14px] leading-relaxed font-mono whitespace-pre-wrap text-fg">
-              <code>{shown}</code>
+              <code key={activeTab} className="swap-in block">
+                {activeTab === 'format'
+                  ? highlightSql(shown).map((seg, i) => <span key={i} className={seg.cls}>{seg.text}</span>)
+                  : shown}
+              </code>
             </pre>
           )}
         </div>
         <div className="px-4 py-2 border-t border-fg/[0.06]">
           <Link
             href="/playground"
-            className="inline-flex min-h-11 md:min-h-8 items-center text-xs text-accent hover:underline font-medium"
+            className="link-arrow inline-flex min-h-11 md:min-h-8 items-center text-xs text-accent hover:underline font-medium"
           >
-            Open Full Playground &rarr;
+            Open Full Playground
           </Link>
         </div>
       </div>

@@ -1,7 +1,6 @@
 'use client';
 
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { m } from 'motion/react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { highlightGoLine } from '@/lib/go-highlight';
 
@@ -47,7 +46,7 @@ export function CodeExamplesTabs({ examples }: { examples: ApiExample[] }) {
 
   return (
     <>
-      <div role="tablist" aria-label="API examples" className="flex flex-wrap gap-1 mb-4">
+      <div role="tablist" aria-label="API examples" className="mb-4 flex gap-1 overflow-x-auto">
         {examples.map((ex, i) => (
           <button
             key={ex.id}
@@ -62,7 +61,7 @@ export function CodeExamplesTabs({ examples }: { examples: ApiExample[] }) {
             tabIndex={active === i ? 0 : -1}
             onClick={() => select(i)}
             onKeyDown={(e) => onKeyDown(e, i)}
-            className={`relative min-h-11 px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
+            className={`relative min-h-11 shrink-0 px-2.5 sm:px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
               active === i ? 'text-fg' : 'text-fg-subtle hover:text-fg-muted'
             }`}
           >
@@ -76,7 +75,7 @@ export function CodeExamplesTabs({ examples }: { examples: ApiExample[] }) {
           </button>
         ))}
       </div>
-      <GlassCard hover={false} className="p-0 overflow-hidden">
+      <GlassCard className="p-0 overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-3 border-b border-fg/[0.06]">
           <div aria-hidden="true" className="w-3 h-3 rounded-full bg-dot-red" />
           <div aria-hidden="true" className="w-3 h-3 rounded-full bg-dot-yellow" />
@@ -94,14 +93,9 @@ export function CodeExamplesTabs({ examples }: { examples: ApiExample[] }) {
             className="p-4 font-mono text-sm leading-relaxed overflow-x-auto"
           >
             {active === i && (
-              <m.div
-                key={ex.id}
-                initial={switched ? { opacity: 0, y: 8 } : false}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.2 }}
-              >
+              <div key={ex.id} className={switched ? 'swap-in' : undefined}>
                 {renderCode(ex.code)}
-              </m.div>
+              </div>
             )}
           </div>
         ))}

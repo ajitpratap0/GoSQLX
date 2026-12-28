@@ -1,0 +1,1 @@
+- Rework the gosqlx.dev homepage around two animated demos built from real GoSQLX output: one query turning from text into tokens into a syntax tree, and one MySQL query rewritten for each of the 8 dialects.

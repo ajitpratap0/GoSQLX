@@ -43,7 +43,6 @@
   --dot-yellow: #FEBC2E;
   --dot-green: #28C840;
   --hero-glow-strength: 1;
-  --hero-dot-strength: 3%;
 
   --danger: #F87171;
   --ok: #4ADE80;
@@ -93,7 +92,6 @@ html.light {
   --accent-warm: #9A3412;
   --accent-warm-decor: #F97316;
   --hero-glow-strength: 0.5;
-  --hero-dot-strength: 14%;
 
   --danger: #B91C1C;
   --ok: #166534;
@@ -263,6 +261,19 @@ body {
   margin-right: auto;
 }
 
+/* Homepage sections share the header's width, so every left edge lines up. */
+.home-section {
+  padding-block: clamp(4rem, 8vw, 7rem);
+  border-top: 1px solid var(--border);
+}
+
+.home-width {
+  width: 100%;
+  max-width: 80rem;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 2.5vw, 2rem);
+}
+
 /* Scrollbar */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -314,18 +325,161 @@ body {
 
 /* Scroll reveal: progressive enhancement. Without support, content is simply visible. */
 @keyframes reveal-up {
-  from { opacity: 0; transform: translateY(12px); }
+  from { opacity: 0; transform: translateY(16px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
     .reveal {
-      animation: reveal-up linear both;
+      animation: reveal-up cubic-bezier(0.22, 1, 0.36, 1) both;
       animation-timeline: view();
-      animation-range: entry 0% entry 30%;
+      animation-range: entry calc(0% + var(--reveal-shift, 0%)) entry calc(35% + var(--reveal-shift, 0%));
     }
   }
+}
+
+/* Shared motion. Every animation on the site uses one curve, --ease-out, and
+   animates only transform, opacity or clip-path. */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pressable {
+  transition: background-color 160ms, border-color 160ms, transform 160ms var(--ease-out);
+}
+.pressable:active {
+  transform: scale(0.97);
+}
+
+/* Header links: a rule grows under the hovered link and stays under the current page. */
+.nav-link::after {
+  content: '';
+  position: absolute;
+  inset: auto 0.75rem 0.25rem;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--fg-subtle);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 250ms var(--ease-out);
+}
+.nav-link:hover::after { transform: scaleX(1); }
+.nav-link[aria-current]::after {
+  background: var(--brand);
+  transform: scaleX(1);
+}
+
+/* Arrow that leads a link's direction of travel. Decorative: empty alt text. */
+.link-arrow::after {
+  content: '\2192';
+  content: '\2192' / '';
+  margin-left: 0.375rem;
+  transition: translate 200ms var(--ease-out);
+}
+.link-arrow:hover::after {
+  translate: 0.25rem 0;
+}
+
+/* Text that replaces other text in place (tab panels, demo output). */
+@keyframes swap-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+.swap-in {
+  animation: swap-in 220ms var(--ease-out);
+}
+
+/* ==========================================================================
+   PARSE DEMO (src/components/home/ParsePipeline.tsx)
+   One query moves through three stages: text, tokens, tree. Each token is the
+   same element throughout; only its transform changes. x positions use cqw
+   (percent of the stage) and ch, so the layout holds at every width.
+   ========================================================================== */
+.parse-stage {
+  --gap: 2cqw;
+  --line: 9.5rem;  /* where the query sits before it becomes a tree */
+  container-type: inline-size;
+  position: relative;
+  height: 20rem;
+  overflow: hidden;
+}
+@media (min-width: 768px) {
+  .parse-stage { --gap: 3.4cqw; }
+}
+
+.parse-token {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-family: var(--font-jetbrains), ui-monospace, monospace;
+  font-size: clamp(0.65rem, 3.3cqw, 1.375rem);
+  line-height: 1;
+  white-space: nowrap;
+  transform: translate(calc(50cqw + var(--mid) * 1ch), var(--line));
+  transition: transform 700ms var(--ease-out), opacity 300ms;
+  transition-delay: calc(var(--i) * 35ms);
+}
+.parse-stage[data-stage='tokens'] .parse-token {
+  transform: translate(calc(50cqw + var(--mid) * 1ch + var(--order) * var(--gap)), var(--line));
+}
+.parse-stage[data-stage='tree'] .parse-token {
+  transform: translate(calc(var(--x) * 1cqw), calc(var(--y) * 1rem));
+}
+/* FROM and WHERE become field names, so their tokens give way to the labels. */
+.parse-stage[data-stage='tree'] .parse-token[data-absorbed] {
+  opacity: 0;
+}
+
+/* Centres the text on the token's anchor point and carries its chip outline. */
+.parse-text {
+  display: block;
+  translate: -50% -50%;
+  padding: 0.35em 0.5em;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  transition: background-color 400ms, border-color 400ms, color 400ms;
+}
+.parse-stage:not([data-stage='text']) .parse-text {
+  background: var(--code-bg);
+  border-color: var(--code-border);
+}
+.parse-stage:not([data-stage='text']) [data-kind='keyword'] .parse-text { color: var(--accent); }
+.parse-stage:not([data-stage='text']) [data-kind='name'] .parse-text { color: var(--ok); }
+.parse-stage:not([data-stage='text']) [data-kind='number'] .parse-text { color: var(--cyan); }
+
+.parse-caption {
+  position: absolute;
+  left: 0;
+  top: 1.4rem;
+  translate: -50% 0;
+  font-size: 0.625rem;
+  color: var(--fg-muted);
+  opacity: 0;
+  transition: opacity 300ms;
+}
+@media (min-width: 768px) {
+  .parse-caption { top: 1.6rem; font-size: 0.75rem; }
+}
+/* Neighbouring token names would collide on one line, so every other one drops. */
+.parse-caption[data-for='tokens'][data-low] { top: 2.5rem; }
+.parse-stage[data-stage='tokens'] .parse-caption[data-for='tokens'],
+.parse-stage[data-stage='tree'] .parse-caption[data-for='tree'] {
+  opacity: 1;
+  transition-delay: 350ms;
+}
+
+/* The branches are uncovered from the root down once the tokens are moving. */
+.parse-branches {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 0 100% 0);
+  opacity: 0;
+  transition: clip-path 250ms, opacity 200ms;
+}
+.parse-stage[data-stage='tree'] .parse-branches {
+  clip-path: inset(0);
+  opacity: 1;
+  transition: clip-path 800ms var(--ease-out) 350ms, opacity 200ms 350ms;
 }
 
 /* Literal operators: no programming ligatures (!=, :=, <=, ->) in any code (#810) */

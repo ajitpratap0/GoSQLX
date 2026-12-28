@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { FadeIn } from '@/components/ui/FadeIn';
 import { ReproduceSnippet } from '@/components/home/ReproduceSnippet';
+import { SectionHeading } from '@/components/home/SectionHeading';
 import { Button } from '@/components/ui/Button';
 import { PROJECT } from '@/data/metrics';
 
@@ -26,18 +27,13 @@ const EDITORS = [
 /** "Use it everywhere": the MCP server for AI assistants and the language server for editors. */
 export function UseEverywhere() {
   return (
-    <section aria-labelledby="everywhere-heading" className="py-20 border-t border-fg/[0.06]">
-      <div className="max-w-6xl mx-auto px-4">
-        <FadeIn viewport>
-          <h2 id="everywhere-heading" className="text-3xl font-bold text-fg text-center mb-4">
-            Use it everywhere
-          </h2>
-          <p className="text-fg-muted text-center mb-12 max-w-2xl mx-auto">
-            The same parser powers your Go code, your AI assistant and your editor.
-          </p>
-        </FadeIn>
+    <section aria-labelledby="everywhere-heading" className="home-section">
+      <div className="home-width">
+        <SectionHeading id="everywhere-heading" title="Use it everywhere">
+          The same parser powers your Go code, your AI assistant and your editor.
+        </SectionHeading>
 
-        <div className="grid gap-6 md:grid-cols-2">
+        <div className="mt-10 grid gap-6 md:grid-cols-2">
           {/* AI assistants (MCP) */}
           <FadeIn viewport className="h-full min-w-0">
             <div className="glass h-full min-w-0 p-6 flex flex-col">
@@ -46,9 +42,6 @@ export function UseEverywhere() {
                 Connect {PROJECT.mcpToolCount} SQL tools to Claude, Cursor or any MCP client. No installation, no API key.
               </p>
               <ReproduceSnippet command={MCP_ADD_COMMAND} what="MCP install command" />
-              <p className="mt-2 font-mono text-xs text-fg-subtle">
-                {PROJECT.mcpToolCount} tools: see the list below
-              </p>
               <ul className="mt-4 flex flex-wrap gap-2" aria-label="MCP tools">
                 {MCP_TOOLS.map((tool) => (
                   <li
@@ -61,9 +54,9 @@ export function UseEverywhere() {
               </ul>
               <Link
                 href="/docs/integrations/mcp/"
-                className="mt-auto pt-6 text-sm text-accent hover:underline inline-flex min-h-11 items-center gap-1"
+                className="mt-auto pt-6 link-arrow text-sm text-accent hover:underline inline-flex min-h-11 items-center"
               >
-                MCP guide <span aria-hidden="true">→</span>
+                MCP guide
               </Link>
             </div>
           </FadeIn>
@@ -96,9 +89,9 @@ export function UseEverywhere() {
                   <li key={e.name}>
                     <Link
                       href={e.href}
-                      className="text-sm text-accent hover:underline inline-flex min-h-11 items-center gap-1"
+                      className="link-arrow text-sm text-accent hover:underline inline-flex min-h-11 items-center"
                     >
-                      {e.name} setup <span aria-hidden="true">→</span>
+                      {e.name} setup
                     </Link>
                   </li>
                 ))}

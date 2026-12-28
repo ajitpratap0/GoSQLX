@@ -13,7 +13,8 @@ interface FadeInProps {
  * a progressive enhancement defined in globals.css (scroll-driven animation).
  */
 export function FadeIn({ children, delay = 0, className = '' }: FadeInProps) {
-  const style = { '--reveal-delay': `${Math.min(delay, 0.2)}s` } as CSSProperties;
+  // The reveal follows scroll, not time, so a "delay" becomes a later start point.
+  const style = { '--reveal-shift': `${Math.round(Math.min(delay, 0.25) * 100)}%` } as CSSProperties;
   return (
     <div className={`reveal ${className}`.trim()} style={style}>
       {children}

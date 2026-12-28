@@ -1,0 +1,1 @@
+- When translating SQLite to PostgreSQL, `Transpile` returns `*UnsupportedConstructError` for an unqualified `ORDER BY` alias after a wildcard such as `*` or `t.*` (#1149). The wildcard can introduce a competing name and hides the alias position. List the projected columns explicitly, or qualify the sort key if you meant the input column.

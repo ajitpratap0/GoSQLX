@@ -34,11 +34,10 @@ var gateDialects = [...]keywords.SQLDialect{
 // engine accepts it (checked against live PostgreSQL 17, MySQL 8.4, MariaDB
 // 11, SQL Server, Oracle 23ai, ClickHouse and SQLite 3), plus the generic
 // dialect for standard forms. Snowflake, BigQuery and Redshift were not
-// checked, so the gates keep main's verdict there; the exceptions are their
-// own type grammar added in this release (Snowflake ARRAY / OBJECT(...),
-// BigQuery ARRAY<T>), which the gates narrow but do not remove. main is the
-// mask origin/main gives; every dialect main accepted must still accept
-// (parity).
+// checked on live engines. Vendor docs confirm standalone GROUP BY () for
+// BigQuery and COUNT(ALL expr) for Redshift (#1044). Dialect-specific type
+// grammar includes Snowflake ARRAY / OBJECT(...) and BigQuery ARRAY<T>.
+// The main mask records historical acceptance for the parity check.
 //
 // Columns: generic postgresql mysql mariadb sqlserver oracle sqlite
 // snowflake clickhouse bigquery redshift.
@@ -46,7 +45,7 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 	cases := []struct {
 		sql, want, main string
 	}{
-		{`SELECT a FROM t GROUP BY ()`, "OO..OO..O..", "..........."},
+		{`SELECT a FROM t GROUP BY ()`, "OO..OO..OO.", "..........."},
 		{`SELECT a FROM t GROUP BY (), a`, "OO..OO..O..", "..........."},
 		{`SELECT count(*) FROM t GROUP BY GROUPING SETS ((a), ())`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT * FROM t1, t2 FOR SHARE OF t1 FOR UPDATE OF t2`, "OOO........", "..........."},
@@ -78,7 +77,7 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT JSON_OBJECTAGG(k VALUE v RETURNING CLOB) FROM t`, ".O...O.....", "..........."},
 		{`SELECT JSON_SERIALIZE(doc RETURNING CLOB PRETTY) FROM t`, "OO...O.....", "..........."},
 		{`SELECT JSON_TRANSFORM(doc, SET '$.a' = 1, REMOVE '$.b') FROM t`, "O....O.....", "..........."},
-		{`SELECT COUNT(ALL x) FROM t`, "OOOOOOO.O..", "..........."},
+		{`SELECT COUNT(ALL x) FROM t`, "OOOOOOO.O.O", "..........."},
 		{`SELECT SUBSTRING(x SIMILAR 'a' ESCAPE '#') FROM t`, "OO.........", "..........."},
 		{`SELECT SUBSTRING(x FROM 1 FOR 2) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT TREAT(x AS ty) FROM t`, "OO...O.....", "..........."},

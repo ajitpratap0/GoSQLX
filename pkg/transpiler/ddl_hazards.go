@@ -27,8 +27,8 @@ import (
 // (issue #1041), so the target re-parse in verifyTarget lets them through,
 // although the target engine rejects them. Each accepts list was checked
 // against the live engines (PostgreSQL 17, MySQL 8.4, MariaDB 11, SQL
-// Server, Oracle 23ai, ClickHouse, SQLite 3.54). Snowflake has no engine to
-// check against (#1044), so these rows never refuse it (requireChecked).
+// Server, Oracle 23ai, ClickHouse, SQLite 3.54). Snowflake has separate
+// checks based on its documented grammar (#1044).
 var (
 	hzSetUnused   = &hazard{name: "Oracle ALTER TABLE ... SET UNUSED", accepts: []keywords.SQLDialect{dOracle}, hint: "use DROP COLUMN"}
 	hzCTASColumns = &hazard{name: "column list of CREATE TABLE ... AS query", accepts: []keywords.SQLDialect{dPostgres, dOracle},
@@ -100,7 +100,7 @@ var sequenceOptionHazards = map[string]*hazard{
 var sequenceAsBigint = regexp.MustCompile(`(?i)\s+AS\s+BIGINT\b`)
 
 // requireChecked is require for the rows above, which were checked against
-// live engines. Snowflake has none here (#1044), so its output is unchanged.
+// live engines. Snowflake has no live engine here (#1044).
 func (w *hazardWalk) requireChecked(h *hazard, pos models.Location) {
 	if !w.checksTarget() {
 		return
@@ -116,7 +116,15 @@ func (w *hazardWalk) checkAlterTableOp(op *ast.AlterTableOperation, pos models.L
 		w.require(hzBQOptions, pos)
 	}
 	if op.Type == ast.AlterTableOther && strings.EqualFold(op.Keyword, "SET") && firstWordIs(op.Text, "UNUSED") {
-		w.requireChecked(hzSetUnused, pos)
+		if w.to == dSnowflake {
+			// Snowflake has no SET UNUSED column action. Dropping a column
+			// is not a safe substitute for Oracle's deferred removal.
+			h := *hzSetUnused
+			h.hint = "review column access and data retention before changing the table"
+			w.require(&h, pos)
+		} else {
+			w.requireChecked(hzSetUnused, pos)
+		}
 	}
 	w.checkAlterTableOption(op, pos)
 }
@@ -188,6 +196,14 @@ func (w *hazardWalk) checkView(s *ast.CreateViewStatement, pos models.Location) 
 // differently. words are the options as the output writes them.
 func (w *hazardWalk) checkSequenceOptions(words []string, pos models.Location) {
 	for _, s := range words {
+		if w.to == dSnowflake && s == "NO MINVALUE" {
+			// Neither CREATE nor ALTER SEQUENCE has a minimum bound option
+			// in Snowflake. The usual hint to use NOMINVALUE is Oracle-only.
+			h := *sequenceOptionHazards[s]
+			h.hint = "review the sequence bounds before omitting NO MINVALUE"
+			w.require(&h, pos)
+			continue
+		}
 		w.requireChecked(sequenceOptionHazards[s], pos)
 	}
 }

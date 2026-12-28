@@ -43,6 +43,11 @@ def valid_change(change, revision, base, head, overlap=None):
     return change in ("unchanged", "changed_binding", "changed_column")
 
 
+def reject_constant(_):
+    # Python accepts NaN and +/-Infinity by default, even in unused fields.
+    raise ValueError("invalid JSON number")
+
+
 def summarize(report, overlap, gate):
     queries = report["queries"]
     if type(report["version"]) is not int or report["version"] != 1:
@@ -136,7 +141,8 @@ def main():
                 stdout=output, stderr=subprocess.DEVNULL, check=True,
             )
         with report.open("rb") as source:
-            status = summarize(json.load(source), bool(env.get("REVIEW_OVERLAP_SCHEMA")), gate)
+            data = json.load(source, parse_constant=reject_constant)
+            status = summarize(data, bool(env.get("REVIEW_OVERLAP_SCHEMA")), gate)
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"report={report}\n")
         published = True

@@ -68,4 +68,9 @@ hook to remove this job's `gosqlx-review-*` directories under `RUNNER_TEMP`
 before reuse. An interrupted job can leave files behind without publishing
 a report path or running the cleanup step.
 
-Run `bash actions/review/smoke.sh` for an offline check with a stub CLI.
+## Test the Action
+
+Run `bash actions/review/smoke.sh` for offline fixtures with a stub CLI.
+In a trusted checkout, run `task build:cli` and then
+`bash actions/review/smoke.sh --real` to check the installed dialect list,
+alias resolution and a strict rollout against the built executable.

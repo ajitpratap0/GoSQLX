@@ -106,6 +106,17 @@ func TestReviewToolsCLI(t *testing.T) {
 	}
 }
 
+func TestReviewWitnessInconclusive(t *testing.T) {
+	dir := t.TempDir()
+	schema := reviewFile(t, dir, "schema.sql", "CREATE TABLE orders(id INT, n INT)")
+	before := reviewFile(t, dir, "before.sql", "SELECT id FROM orders WHERE n > 4")
+	after := reviewFile(t, dir, "after.sql", "SELECT id FROM orders WHERE n >= 5")
+	out, err := runReview(t, "witness", "--schema", schema, before, after)
+	if err == nil || !strings.Contains(err.Error(), "no difference found") || out != "" {
+		t.Fatalf("inconclusive witness must return an error without a result, got %q and %v", out, err)
+	}
+}
+
 func TestReviewRejectsSymlink(t *testing.T) {
 	dir := t.TempDir()
 	q := reviewFile(t, dir, "q.sql", "SELECT 1")

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Offline test. The fake installed CLI only records arguments and returns fixtures.
+# Offline tests. Pass --real to check the locally built CLI instead of the stub.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 tmp=$(mktemp -d)
@@ -8,6 +8,26 @@ tmp=$(cd "$tmp" && pwd -P)
 export RUNNER_TEMP="$tmp/temp" GITHUB_WORKSPACE="$tmp/checkout"
 export GITHUB_OUTPUT="$tmp/output" GITHUB_STEP_SUMMARY="$tmp/summary"
 mkdir -p "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$tmp/bin"
+if [[ ${1:-} == --real ]]; then
+  build=$(cd "$here/../../build" && pwd -P)
+  [[ -x "$build/gosqlx" ]] || { echo "Run task build:cli first" >&2; exit 1; }
+  export PATH="$build:$PATH"
+  export REVIEW_BASE_SCHEMA=schema.sql REVIEW_HEAD_SCHEMA=schema.sql REVIEW_OLD=read.sql
+  export REVIEW_GATE=strict REVIEW_NEW='' REVIEW_OVERLAP_SCHEMA='' REVIEW_DEFAULT_SCHEMA='' REVIEW_WORKLOAD=''
+  echo 'CREATE TABLE orders(id INT);' >"$GITHUB_WORKSPACE/schema.sql"
+  echo 'SELECT id FROM orders;' >"$GITHUB_WORKSPACE/read.sql"
+  for dialect in postgresql pg; do
+    : >"$GITHUB_OUTPUT"
+    : >"$GITHUB_STEP_SUMMARY"
+    REVIEW_DIALECT="$dialect" /usr/bin/python3 -I "$here/review.py"
+    grep -Fxq '| 1 | 0 | 0 | 0 | 0 |' "$GITHUB_STEP_SUMMARY"
+    report=$(sed -n 's/^report=//p' "$GITHUB_OUTPUT")
+    [[ "$report" == "$RUNNER_TEMP/"* && -s "$report" ]]
+    grep -Eq '"dialect":[[:space:]]*"postgresql"' "$report"
+  done
+  echo 'review action with built CLI passed'
+  exit 0
+fi
 export PATH="$tmp/bin:$PATH"
 cat >"$tmp/bin/gosqlx" <<'SH'
 #!/bin/bash
@@ -132,6 +152,13 @@ check breaks 1
 check strict 1
 printf 'bad json' >"$tmp/bin/response"
 check advisory 2
+for number in NaN Infinity -Infinity; do
+  fixture 0 0 unchanged ok ok ',"overlap":{"state":"ok"}'
+  sed "s/\"::warning::untrusted\"/$number/" "$tmp/bin/response" >"$tmp/invalid.json"
+  mv "$tmp/invalid.json" "$tmp/bin/response"
+  check advisory 2
+  check strict 2
+done
 fixture 0 0 unchanged ok ok
 check advisory 2 # missing requested overlap
 unset REVIEW_OVERLAP_SCHEMA

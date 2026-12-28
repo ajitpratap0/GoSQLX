@@ -1,0 +1,1 @@
+- SQLite to PostgreSQL translation uses the output column position when an `ORDER BY` key would lose its alias through case folding or could match duplicate output names (#1149). The first explicit alias takes precedence over an individually projected input of the same name.

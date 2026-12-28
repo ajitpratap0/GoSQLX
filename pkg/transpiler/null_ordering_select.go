@@ -254,6 +254,11 @@ func (w *nullOrderWalk) items(list []ast.OrderByExpression, ctx *selectCtx) []as
 	if len(list) == 0 || w.err != nil {
 		return list
 	}
+	if w.from == dSQLite && w.to == dPostgres && ctx != nil {
+		// Only a statement ORDER BY can name a select alias. For a set
+		// operation ctx already points at its first projection.
+		w.err = sqliteOrderAliases(list, ctx.cols)
+	}
 	if w.to != dSQLServer {
 		return w.placeNulls(list, ctx)
 	}

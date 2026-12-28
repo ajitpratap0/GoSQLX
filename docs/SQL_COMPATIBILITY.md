@@ -71,6 +71,27 @@ and both library and CLI rendering keep it on a separate line. The splitter
 removes client directives when returning individual SQL statements, so the
 statement-by-statement corpus totals above do not count GO directives.
 
+### Warehouse verification fixtures (v1)
+
+[TestWarehouseV1](../pkg/sql/parser/warehouse_v1_test.go) checks project-written
+examples against GoSQLX. The links below identify the syntax references.
+The fixture version is independent of database versions and the corpus totals
+above. No warehouse engine runs in this test.
+
+| Dialect | Typed SELECT checks | Preserved as utility text |
+| --- | --- | --- |
+| Snowflake | Two rows from [VALUES](https://docs.snowflake.com/en/sql-reference/constructs/values) with descending order on the outer query | [CREATE SEQUENCE](https://docs.snowflake.com/en/sql-reference/sql/create-sequence) |
+| BigQuery | Standalone [GROUP BY ()](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/query-syntax#group_by_clause) and a UTC offset in a [TIMESTAMP literal](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/lexical#timestamp_literals) | [ASSERT](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/debugging-statements#assert) |
+| Redshift | [COUNT(ALL expr)](https://docs.aws.amazon.com/redshift/latest/dg/r_COUNT.html) as an aggregate and a [window function](https://docs.aws.amazon.com/redshift/latest/dg/r_WF_COUNT.html), plus distinct counts in [GROUPING SETS](https://docs.aws.amazon.com/redshift/latest/dg/r_GROUP_BY_aggregation-extensions.html) | [UNLOAD](https://docs.aws.amazon.com/redshift/latest/dg/r_UNLOAD.html) |
+
+The test reparses both `AST.SQL()` and formatted SQL in the original dialect.
+For utility statements it checks text preservation only. The other two dialects
+reject the `ASSERT` and `UNLOAD` examples at the first keyword.
+
+```sh
+go test -race ./pkg/sql/parser -run '^TestWarehouseV1$' -count=1
+```
+
 ### Feature Highlights
 
 #### Snowflake and ClickHouse

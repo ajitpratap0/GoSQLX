@@ -1251,12 +1251,17 @@ func pgOrderName(id *ast.Identifier) string {
 	if id.Quotes.Part(0) {
 		return id.Name
 	}
+	return foldOrderName(id.Name)
+}
+
+// SQLite also folds ASCII capitals when matching quoted ORDER BY names.
+func foldOrderName(name string) string {
 	return strings.Map(func(r rune) rune {
 		if 'A' <= r && r <= 'Z' {
 			return r + ('a' - 'A')
 		}
 		return r
-	}, id.Name)
+	}, name)
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {

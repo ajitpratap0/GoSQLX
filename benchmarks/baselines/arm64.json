@@ -2,7 +2,7 @@
   "schema": 1,
   "arch": "arm64",
   "comment": "ns_per_op is trend-only. bytes_per_op and allocs_per_op are gated by scripts/perf/baseline (allocs/op may rise at most 0.01 percent, so one allocation always fails below 10000 allocs/op; B/op may rise at most 2 percent). Measured with GOGC=off and no GOMEMLIMIT (no GC, so no pool drains), -cpu 1, medians. Regenerate with: task bench:baseline:update",
-  "updated": "2026-12-09",
+  "updated": "2026-12-28",
   "go_version": "go1.27.5",
   "benchmarks": {
     "pkg/fingerprint:BenchmarkNormalize/complex": {
@@ -341,17 +341,17 @@
       "allocs_per_op": 362
     },
     "pkg/sql/security:BenchmarkScanSQLStackedScript/1024KB": {
-      "ns_per_op": 3107012,
-      "bytes_per_op": 28135,
+      "ns_per_op": 3196372,
+      "bytes_per_op": 64,
       "allocs_per_op": 1
     },
     "pkg/sql/security:BenchmarkScanSQLStackedScript/30KB": {
-      "ns_per_op": 91576,
-      "bytes_per_op": 88,
+      "ns_per_op": 91183,
+      "bytes_per_op": 64,
       "allocs_per_op": 1
     },
     "pkg/sql/security:BenchmarkScanSQLStackedScript/4KB": {
-      "ns_per_op": 12383,
+      "ns_per_op": 12399,
       "bytes_per_op": 64,
       "allocs_per_op": 1
     },
@@ -384,6 +384,46 @@
       "ns_per_op": 454.3,
       "bytes_per_op": 704,
       "allocs_per_op": 3
+    },
+    "pkg/transpiler:BenchmarkTranspileShape/clickhouse_sqlite/medium": {
+      "ns_per_op": 48988,
+      "bytes_per_op": 13800,
+      "allocs_per_op": 171
+    },
+    "pkg/transpiler:BenchmarkTranspileShape/clickhouse_sqlite/small": {
+      "ns_per_op": 4900,
+      "bytes_per_op": 2040,
+      "allocs_per_op": 19
+    },
+    "pkg/transpiler:BenchmarkTranspileShape/mssql_pg/medium": {
+      "ns_per_op": 51413,
+      "bytes_per_op": 15056,
+      "allocs_per_op": 188
+    },
+    "pkg/transpiler:BenchmarkTranspileShape/mssql_pg/small": {
+      "ns_per_op": 5759,
+      "bytes_per_op": 2088,
+      "allocs_per_op": 20
+    },
+    "pkg/transpiler:BenchmarkTranspileShape/mysql_pg/medium": {
+      "ns_per_op": 47720,
+      "bytes_per_op": 16552,
+      "allocs_per_op": 189
+    },
+    "pkg/transpiler:BenchmarkTranspileShape/mysql_pg/small": {
+      "ns_per_op": 4557,
+      "bytes_per_op": 2040,
+      "allocs_per_op": 19
+    },
+    "pkg/transpiler:BenchmarkTranspileShape/pg_mysql/medium": {
+      "ns_per_op": 65973,
+      "bytes_per_op": 21360,
+      "allocs_per_op": 229
+    },
+    "pkg/transpiler:BenchmarkTranspileShape/pg_mysql/small": {
+      "ns_per_op": 4446,
+      "bytes_per_op": 2040,
+      "allocs_per_op": 19
     },
     "wasm/internal/bridge:BenchmarkWASMBridge/lint/large": {
       "ns_per_op": 63326,

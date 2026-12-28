@@ -901,7 +901,7 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 		)
 
 		switch {
-		case p.isType(models.TokenTypeLParen) && p.peekToken().Token.Type == models.TokenTypeRParen && p.supportsEmptyGroupBy():
+		case p.isType(models.TokenTypeLParen) && p.peekToken().Token.Type == models.TokenTypeRParen && p.supportsEmptyGroupBy(base):
 			// GROUP BY (): the empty grouping set (one group of all rows).
 			p.advance() // Consume (
 			p.advance() // Consume )
@@ -936,11 +936,16 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 
 // supportsEmptyGroupBy reports whether GROUP BY () (the empty grouping set
 // written on its own) is accepted.
-func (p *Parser) supportsEmptyGroupBy() bool {
+func (p *Parser) supportsEmptyGroupBy(base int) bool {
+	// GoogleSQL lists () as a complete GROUP BY specification, separate
+	// from a list of groupable items (#1044).
+	if p.IsBigQuery() {
+		next := p.peekTypeAt(2)
+		return p.exprMark() == base && next != models.TokenTypeComma && next != models.TokenTypeWith
+	}
 	// Checked against the engines: PostgreSQL, SQL Server, Oracle and
 	// ClickHouse accept GROUP BY (); MySQL, MariaDB and SQLite reject it.
-	// Snowflake, BigQuery and Redshift were not confirmed to accept it, so
-	// they keep rejecting it, as main did in every dialect.
+	// Standalone () remains unverified for Snowflake and Redshift.
 	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.SQLServer, dialect.Oracle, dialect.ClickHouse)
 }
 

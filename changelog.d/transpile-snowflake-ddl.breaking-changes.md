@@ -1,0 +1,1 @@
+- Transpiling to Snowflake now returns `*UnsupportedConstructError` for MySQL and MariaDB secondary indexes (`KEY`, `INDEX`, `FULLTEXT` or `SPATIAL`) in `CREATE TABLE`, `NO MINVALUE` in `CREATE SEQUENCE` or `ALTER SEQUENCE`, and Oracle `ALTER TABLE ... SET UNUSED` (#1044). Review these clauses before migrating the statement. Earlier versions copied them into the output.

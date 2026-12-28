@@ -1,0 +1,1 @@
+- Add `schema.TraceSelectDependencies` to trace physical columns in each JOIN ON and WHERE separately from SELECT outputs. Existing `TraceSelectLineage` reports are unchanged.

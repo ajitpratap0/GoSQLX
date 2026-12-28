@@ -183,17 +183,48 @@ func (r *reviewRun) snapshot(path string) (*schema.Catalog, error) {
 }
 
 func (r *reviewRun) write(result any) error {
-	w, finish := outputSink(r.cmd)
-	if data, ok := result.(string); ok {
-		if _, err := io.WriteString(w, data); err != nil {
-			return err
-		}
-	} else {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(result); err != nil {
-			return err
-		}
+	if outputFile == "" {
+		return encodeReview(r.cmd.OutOrStdout(), result)
 	}
-	return finish()
+	return writeReviewFile(outputFile, result)
+}
+
+// Write in the destination directory, then replace the directory entry.
+// This keeps partial output private, including when replacing a prior report,
+// and never opens a destination symlink or hard-linked target for writing.
+func writeReviewFile(path string, result any) (err error) {
+	info, statErr := os.Lstat(path)
+	if statErr == nil && !info.Mode().IsRegular() {
+		return errors.New("review output must be a regular file")
+	}
+	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+		return statErr
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".gosqlx-review-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() {
+		if err != nil {
+			if cleanupErr := os.Remove(name); cleanupErr != nil && !errors.Is(cleanupErr, fs.ErrNotExist) {
+				err = errors.Join(err, cleanupErr)
+			}
+		}
+	}()
+	writeErr := encodeReview(tmp, result)
+	if err = errors.Join(writeErr, tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+func encodeReview(w io.Writer, result any) error {
+	if data, ok := result.(string); ok {
+		_, err := io.WriteString(w, data)
+		return err
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(result)
 }

@@ -157,3 +157,12 @@ func TestAppliedRenameIsStable(t *testing.T) {
 		t.Fatal("stale query accepted")
 	}
 }
+
+func TestReservedRename(t *testing.T) {
+	const query = "SELECT price FROM orders"
+	for _, name := range []string{"window", "WinDow", "returning"} {
+		if got, err := rename.Preview(query, catalog(), "orders", "price", name); err == nil || got != query {
+			t.Errorf("unsafe preview %q, %v", got, err)
+		}
+	}
+}

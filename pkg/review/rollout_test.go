@@ -174,3 +174,28 @@ func TestCloudReviewControls(t *testing.T) {
 		t.Errorf("serial: %+v %v", r, err)
 	}
 }
+
+func TestReviewWrappedColumnAndSpecialName(t *testing.T) {
+	b := snapshot(t, "CREATE TABLE t(total INT NOT NULL)")
+	h := snapshot(t, "CREATE TABLE t(total INT)")
+	for _, q := range []string{"SELECT (total) FROM t", "SELECT ((total)) AS gross FROM t"} {
+		r, err := Compare(Input{Base: b, Head: h, Old: map[string]string{"q": q}})
+		if err != nil || len(r.Queries) != 1 || r.Queries[0].Change != "changed_column" {
+			t.Errorf("wrapped %s: %+v %v", q, r, err)
+		}
+	}
+	r, err := Compare(Input{Base: b, Head: h, Old: map[string]string{"q": "SELECT CURRENT_USER FROM t"}})
+	if err != nil || len(r.Queries) != 1 || r.Queries[0].Head.State != "incomplete" {
+		t.Errorf("special value: %+v %v", r, err)
+	}
+}
+
+func TestUnsupportedGroupingCannotProveBreak(t *testing.T) {
+	cat := snapshot(t, "CREATE TABLE orders(id INT PRIMARY KEY,code TEXT,total INT)")
+	for _, q := range []string{"SELECT code AS sku, SUM(total) FROM orders GROUP BY sku", "SELECT id,code,SUM(total) FROM orders GROUP BY id", "SELECT id FROM orders WHERE code=CURRENT_ROLE"} {
+		r, err := Compare(Input{Base: cat, Head: cat, New: map[string]string{"q": q}})
+		if err != nil || r.Breaks != 0 || r.Incomplete != 1 {
+			t.Errorf("%s: %+v %v", q, r, err)
+		}
+	}
+}

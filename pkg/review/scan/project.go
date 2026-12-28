@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/review/internal/sqlshape"
 	"github.com/ajitpratap0/GoSQLX/pkg/schema"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
@@ -45,13 +46,16 @@ func project(sql string, cat *schema.Catalog) []column {
 	if !deps.Complete {
 		return nil
 	}
+	if sqlshape.UncertainReference(s) {
+		return nil
+	}
 	cols := make([]column, len(deps.Outputs))
 	for i, out := range deps.Outputs {
 		expr := s.Columns[i]
 		if a, ok := expr.(*ast.AliasedExpression); ok {
 			expr = a.Expr
 		}
-		id, ok := expr.(*ast.Identifier)
+		id, ok := sqlshape.Unparen(expr).(*ast.Identifier)
 		if !ok || len(out.Inputs) != 1 {
 			return nil
 		}
@@ -80,6 +84,9 @@ func project(sql string, cat *schema.Catalog) []column {
 // Resolve unqualified names only in the configured default schema. The
 // general catalog resolver can fall back to an unrelated schema on a miss.
 func sourceTable(ref *ast.TableReference, cat *schema.Catalog) *schema.Table {
+	if ref.NameQuote != 0 || ref.AliasQuote != 0 {
+		return nil
+	}
 	parts, n := ref.NameDots().Parts(ref.Name, ref.NameQuote)
 	owner, name := cat.DefaultSchema, parts[0]
 	switch n {
@@ -129,17 +136,14 @@ func nullExtended(s *ast.SelectStatement, id *ast.Identifier, table *schema.Tabl
 // Binding already succeeded, so an unqualified name is unambiguous.
 // Keep qualifiers distinct for self joins. OR does not prove either side.
 func guarded(where ast.Expression, id *ast.Identifier) bool {
-	if p, ok := where.(*ast.ParenthesizedExpression); ok {
-		return guarded(p.Expr, id)
-	}
-	b, ok := where.(*ast.BinaryExpression)
+	b, ok := sqlshape.Unparen(where).(*ast.BinaryExpression)
 	if !ok {
 		return false
 	}
 	if b.Operator == "AND" {
 		return guarded(b.Left, id) || guarded(b.Right, id)
 	}
-	x, ok := b.Left.(*ast.Identifier)
+	x, ok := sqlshape.Unparen(b.Left).(*ast.Identifier)
 	return ok && b.Operator == "IS NULL" && b.Not && strings.EqualFold(id.Name, x.Name) &&
 		(id.Table == "" || x.Table == "" || strings.EqualFold(id.Table, x.Table))
 }
@@ -158,7 +162,20 @@ func checkDest(t types.Type, col column, i int, add func(int, string, string)) {
 	}
 	var numeric bool
 	switch sqlName(elem) {
-	case "NullString", "NullBool", "NullTime":
+	case "NullString", "NullBool":
+		return
+	case "NullTime":
+		// NullTime accepts NULL, but non-NULL values still need to scan
+		// into time.Time. database/sql does not infer epochs from numbers.
+		typ := strings.ToUpper(strings.TrimSpace(col.dataType))
+		if strings.HasSuffix(typ, ")") {
+			typ, _, _ = strings.Cut(typ, "(")
+		}
+		switch strings.TrimSpace(typ) {
+		case "INT", "INTEGER", "SMALLINT", "BIGINT", "TINYINT", "MEDIUMINT", "INT2", "INT4", "INT8",
+			"NUMERIC", "DECIMAL", "DEC", "NUMBER", "REAL", "FLOAT", "FLOAT4", "FLOAT8", "DOUBLE", "DOUBLE PRECISION":
+			add(i, "type", "Numeric column may not convert to sql.NullTime")
+		}
 		return
 	case "NullInt16", "NullInt32", "NullInt64", "NullFloat64", "NullByte":
 		nullable, numeric = true, true

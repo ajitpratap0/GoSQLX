@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/review/internal/sqlshape"
 	"github.com/ajitpratap0/GoSQLX/pkg/schema"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
@@ -24,15 +25,11 @@ func columnNames(inputs []gosqlx.QualifiedName) []string {
 }
 
 func readCheck(tree *ast.AST, s *ast.SelectStatement, cat *schema.Catalog) Check {
-	quoted := false
-	ast.Inspect(s, func(node ast.Node) bool {
-		if id, ok := node.(*ast.Identifier); ok && (id.Quoted || id.Quotes != 0) {
-			quoted = true
-		}
-		return !quoted
-	})
-	if quoted {
-		return incomplete("quoted identifier")
+	if sqlshape.UncertainReference(s) {
+		return incomplete("quoted identifier or SQL value function")
+	}
+	if len(s.GroupBy) > 0 || s.Having != nil {
+		return incomplete("grouped SELECT requires aggregate analysis")
 	}
 	if s.With != nil || len(s.From) > 1 {
 		return incomplete("requires nested or multiple source analysis")
@@ -80,7 +77,7 @@ func readCheck(tree *ast.AST, s *ast.SelectStatement, cat *schema.Catalog) Check
 		if a, ok := e.(*ast.AliasedExpression); ok {
 			e = a.Expr
 		}
-		if _, ok := e.(*ast.Identifier); ok && len(o.Inputs) == 1 {
+		if _, ok := sqlshape.Unparen(e).(*ast.Identifier); ok && len(o.Inputs) == 1 {
 			src := o.Inputs[0]
 			_, table := lookup(cat, src.Schema+"."+src.Table)
 			if table == nil {

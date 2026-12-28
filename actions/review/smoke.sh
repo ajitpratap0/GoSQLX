@@ -27,8 +27,8 @@ export REVIEW_DIALECT=postgresql
 touch base.sql head.sql "./$REVIEW_OLD" new.sql counts.json overlap.sql
 
 fixture() {
-  printf '{"version":1,"breaks":%s,"incomplete":%s,"queries":[{"file":"::warning::untrusted","change":"%s","base":{"state":"%s"},"head":{"state":"%s"}%s}]}\n' \
-    "$1" "$2" "$3" "$4" "$5" "${6:-}" >"$tmp/bin/response"
+  printf '{"version":1,"breaks":%s,"incomplete":%s,"queries":[{"file":"::warning::untrusted","change":"%s","base":{"state":"%s"},"head":{"state":"%s"}%s,"revision":"%s"}]}\n' \
+    "$1" "$2" "$3" "$4" "$5" "${6:-}" "${7:-both}" >"$tmp/bin/response"
 }
 
 check() {
@@ -57,8 +57,10 @@ check advisory 0
 grep -Fxq '| 1 | 1 | 1 | 0 | 0 |' "$GITHUB_STEP_SUMMARY"
 check breaks 1
 check strict 1
-fixture 0 0 requires_schema broken ok
+fixture 0 0 requires_schema broken ok '' new
 check breaks 0
+check strict 1
+fixture 0 0 resolved broken ok
 check strict 1
 fixture 0 0 pre_existing broken broken
 check strict 1
@@ -74,6 +76,29 @@ grep -Fxq '| 1 | 0 | 0 | 0 | 1 |' "$GITHUB_STEP_SUMMARY"
 fixture 0 0 unchanged ok ok
 check strict 0
 
+# Malformed reports are errors even in advisory mode. No report or summary
+# should be published when a gate cannot trust its inputs.
+fixture 0 1 unchanged ok ok
+check advisory 2
+fixture 0 0 incomplete incomplete ok
+check strict 2
+fixture 0 0 new_break ok broken
+check breaks 2
+fixture 1 0 unchanged ok ok
+check advisory 2
+fixture 0 0 unexpected ok ok
+check strict 2
+fixture 0 0 unchanged ok broken
+check advisory 2
+fixture 0 0 pre_existing broken broken '' new
+check advisory 2
+fixture 0 0 unchanged ok ok '' unknown
+check advisory 2
+fixture 0 0 unchanged ok unknown
+check advisory 2
+fixture 1 0 new_break broken broken '' new
+check breaks 1
+
 export REVIEW_NEW=new.sql REVIEW_OVERLAP_SCHEMA=overlap.sql REVIEW_DEFAULT_SCHEMA='--help' REVIEW_WORKLOAD=counts.json
 fixture 0 1 incomplete ok ok ',"overlap":{"state":"incomplete"}'
 check strict 1
@@ -82,6 +107,21 @@ for arg in "--new=$PWD/new.sql" "--overlap-schema=$PWD/overlap.sql" '--default-s
   grep -Fxq -- "$arg" "$tmp/bin/args"
 done
 fixture 1 0 overlap_break ok ok ',"overlap":{"state":"broken"}'
+check breaks 1
+check strict 1
+fixture 0 0 overlap_break ok ok ',"overlap":{"state":"broken"}'
+check advisory 2
+# A break can take precedence over incompleteness on another snapshot.
+# Count each affected version once, even when several checks are incomplete.
+cat >"$tmp/bin/response" <<'JSON'
+{"version":1,"breaks":2,"incomplete":3,"queries":[
+  {"revision":"old","change":"new_break","base":{"state":"ok"},"head":{"state":"broken"},"overlap":{"state":"incomplete"}},
+  {"revision":"both","change":"overlap_break","base":{"state":"incomplete"},"head":{"state":"ok"},"overlap":{"state":"broken"}},
+  {"revision":"new","change":"incomplete","base":{"state":"incomplete"},"head":{"state":"incomplete"},"overlap":{"state":"incomplete"}}
+]}
+JSON
+check advisory 0
+grep -Fxq '| 3 | 2 | 2 | 5 | 0 |' "$GITHUB_STEP_SUMMARY"
 check breaks 1
 check strict 1
 printf 'bad json' >"$tmp/bin/response"

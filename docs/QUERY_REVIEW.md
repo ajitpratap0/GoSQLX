@@ -56,7 +56,7 @@ constant SQL on known `database/sql` handles, direct `QueryRow` and
 | --- | --- |
 | `nullable` | A declared nullable column or LEFT JOIN can expose a scalar to NULL. A matching `IS NOT NULL` conjunct can remove that exposure. |
 | `arity` | The numbers of explicit outputs and destinations differ. |
-| `type` | A narrow conversion risk such as a timestamp into a number. Driver behavior varies. |
+| `type` | A narrow conversion risk such as a timestamp into a number or an integer into `sql.NullTime`. Driver behavior varies. |
 | `order` | Unique names suggest a same-type permutation. Review the first displacement. This is a heuristic. |
 | `incomplete` | Recognized call with uncertain binding, dynamic SQL, unsupported scanner, expression, size limit or query shape. |
 
@@ -172,7 +172,9 @@ queries are checked regardless of rank.
   [optional composite Action](../actions/review/README.md).
 - Rollout defaults to a text summary. Use `-f json` for report version 1.
   Other commands write JSON unless exporting a Go test. Use `-o` for a
-  separate output path. Reports can contain private names, SQL and literals.
+  separate output path. The CLI rejects output symlinks and replaces prior
+  regular reports using a private temporary file in the same directory.
+  Reports can contain private names, SQL and literals.
   Discovery is recursive for `.sql` or `.go`. Avoid symlinks. The CLI limits
   reads to 1,000 files and 32 MiB per invocation, subject to the configured
   per-file limit. Rollout accepts at most 10,000 query versions.

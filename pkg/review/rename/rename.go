@@ -14,8 +14,10 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	"github.com/ajitpratap0/GoSQLX/pkg/review/internal/sqlshape"
 	"github.com/ajitpratap0/GoSQLX/pkg/schema"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
@@ -85,15 +87,20 @@ func Preview(query string, cat *schema.Catalog, table, oldName, newName string) 
 	return candidate, nil
 }
 
-// Some SQL value functions also parse as identifiers (see gosqlx.niladicNames).
 func safeName(name string) bool {
-	switch strings.ToUpper(name) {
-	case "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "LOCALTIME", "LOCALTIMESTAMP",
-		"CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "USER", "CURRENT_ROLE", "CURRENT_CATALOG",
-		"CURRENT_SCHEMA", "CURRENT_PATH", "SYSDATE", "SYSTIMESTAMP", "ROWNUM":
+	if !plain.MatchString(name) || sqlshape.ValueFunction(name) || tokenizer.IsKeyword(name) || ast.IsReservedNameWord(name) {
 		return false
 	}
-	return plain.MatchString(name) && !tokenizer.IsKeyword(name) && !ast.IsReservedNameWord(name)
+	// The token lookup omits words such as WINDOW and RETURNING that
+	// can still be reserved in a column position.
+	for _, list := range [][]keywords.Keyword{keywords.RESERVED_FOR_TABLE_ALIAS, keywords.ADDITIONAL_KEYWORDS, keywords.POSTGRESQL_SPECIFIC} {
+		for _, word := range list {
+			if word.Reserved && strings.EqualFold(word.Word, name) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // A miss in the default schema must never redirect an edit to another
@@ -180,7 +187,7 @@ func analyze(query string, cat *schema.Catalog) (bindings, []reference, error) {
 		return empty, nil, errBinding
 	}
 	s, ok := tree.Statements[0].(*ast.SelectStatement)
-	if !ok {
+	if !ok || sqlshape.UncertainReference(s) {
 		return empty, nil, errBinding
 	}
 	for _, ref := range s.From {

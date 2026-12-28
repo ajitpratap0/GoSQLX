@@ -30,8 +30,11 @@ does not install software, upload results, or require a token.
 | `breaks` | The report counts one or more new or overlap breaks |
 | `strict` | Any broken or incomplete check across any supplied snapshot, or a changed binding or column |
 
-Invalid inputs, CLI failures and unreadable reports fail every mode. The job
-summary shows counts only. The full report can contain sensitive identifiers.
+Invalid inputs, CLI failures and inconsistent reports fail every mode. The
+action checks change labels against snapshot states and reconciles both
+report totals before publishing. The summary counts individual incomplete
+checks, while JSON counts each affected query version once. The full report
+can contain sensitive identifiers.
 Use `steps.rollout.outputs.report` in a later step of the same job to read its
 path under the runner's temporary directory. No report is uploaded automatically.
 

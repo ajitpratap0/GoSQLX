@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -133,5 +134,50 @@ func TestReviewStrictAndPreviewRefusal(t *testing.T) {
 	out, err := runReview(t, "rename", "--schema", schema, "--table", "t", "--from", "amount", "--to", "price", query)
 	if err != nil || !strings.Contains(out, "incomplete") || strings.Contains(out, "preview") {
 		t.Fatalf("partial rename: %s %v", out, err)
+	}
+}
+
+func TestReviewOutputFileSafety(t *testing.T) {
+	dir := t.TempDir()
+	original := reviewFile(t, dir, "source.sql", "SELECT 1")
+	other := reviewFile(t, dir, "config.yml", "must be kept")
+	old := outputFile
+	t.Cleanup(func() { outputFile = old })
+	cmd := newReviewCmd()
+	cmd.SetArgs([]string{"workload", original})
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	for _, dst := range []string{original, filepath.Join(dir, "report-link.json")} {
+		if dst != original {
+			if err := os.Symlink(other, dst); err != nil {
+				t.Logf("no symlinks: %v", err)
+				continue
+			}
+		}
+		outputFile = dst
+		if err := cmd.Execute(); err == nil {
+			t.Error("expected refusal to use", dst)
+		}
+	}
+	if data, err := os.ReadFile(other); err != nil || string(data) != "must be kept" {
+		t.Errorf("unrelated file changed: %q, %v", data, err)
+	}
+	outputFile = reviewFile(t, dir, "report.json", "existing unrelated data in previous report")
+	if err := os.Chmod(outputFile, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(outputFile)
+	if err != nil || !json.Valid(got) {
+		t.Fatalf("invalid report %v %q", err, got)
+	}
+	info, err := os.Stat(outputFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+		t.Errorf("report readable outside owner: %v", info.Mode())
 	}
 }

@@ -26,28 +26,51 @@ def workspace_path(root, value):
     return str(current)
 
 
+def valid_change(change, revision, base, head, overlap=None):
+    """Mirror Query.inspect's state precedence. Only the CLI compares bindings."""
+    if revision not in ("old", "new", "both"):
+        return False
+    if head == "broken" and (base == "ok" or revision == "new"):
+        return change == "new_break"
+    if overlap == "broken" and (base == "ok" or head == "ok"):
+        return change == "overlap_break"
+    if "incomplete" in (base, head, overlap):
+        return change == "incomplete"
+    if head == "broken":
+        return change == "pre_existing"
+    if base == "broken":
+        return change == ("requires_schema" if revision == "new" else "resolved")
+    return change in ("unchanged", "changed_binding", "changed_column")
+
+
 def summarize(report, overlap, gate):
     queries = report["queries"]
     if type(report["version"]) is not int or report["version"] != 1:
         raise ValueError
     if not isinstance(queries, list) or not queries:
         raise ValueError
-    breaks = report["breaks"]
-    for count in (breaks, report["incomplete"]):
-        if type(count) is not int or not 0 <= count <= len(queries):
-            raise ValueError
+    breaks = incomplete_versions = 0
     broken = incomplete = changed = 0
     snapshots = ("base", "overlap", "head") if overlap else ("base", "head")
     for query in queries:
         if ("overlap" in query) != overlap:
             raise ValueError
-        changed += query["change"] in ("changed_binding", "changed_column")
-        for name in snapshots:
-            state = query[name]["state"]
-            if state not in ("ok", "broken", "incomplete"):
-                raise ValueError
-            broken += state == "broken"
-            incomplete += state == "incomplete"
+        states = {name: query[name]["state"] for name in snapshots}
+        if any(state not in ("ok", "broken", "incomplete") for state in states.values()):
+            raise ValueError
+        change = query["change"]
+        if not valid_change(change, query["revision"], **states):
+            raise ValueError
+        breaks += change in ("new_break", "overlap_break")
+        changed += change in ("changed_binding", "changed_column")
+        # Compare counts versions, while the summary counts individual checks.
+        incomplete_versions += "incomplete" in states.values()
+        broken += sum(state == "broken" for state in states.values())
+        incomplete += sum(state == "incomplete" for state in states.values())
+
+    for key, expected in (("breaks", breaks), ("incomplete", incomplete_versions)):
+        if type(report[key]) is not int or report[key] != expected:
+            raise ValueError
 
     # Only numeric fields reach Markdown. Keep SQL, file names and errors local.
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
@@ -58,7 +81,7 @@ def summarize(report, overlap, gate):
             f"| {len(queries)} | {breaks} | {broken} | {incomplete} | {changed} |\n"
         )
     if gate == "strict":
-        return int(bool(broken or incomplete or changed or breaks))
+        return int(any(query["change"] != "unchanged" for query in queries))
     return int(gate == "breaks" and breaks > 0)
 
 

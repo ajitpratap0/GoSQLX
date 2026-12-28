@@ -12,7 +12,8 @@ import (
 func TestCheck(t *testing.T) {
 	cat, err := schema.LoadCatalogFromDDL(`
  CREATE TABLE users (id INT NOT NULL, nick TEXT, active BOOLEAN NOT NULL);
- CREATE TABLE roles (uid INT NOT NULL, code TEXT NOT NULL);`)
+ CREATE TABLE roles (uid INT NOT NULL, code TEXT NOT NULL);
+ CREATE TABLE events (ts TIMESTAMP, total NUMERIC(12,2), n INTEGER);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,11 +38,27 @@ func f(db *s.DB, fake other, q string) {
 		{"direct", call + ".\nScan(&name)", "nullable", 1, 12},
 		{"join", "db.QueryRowContext(ctx, `" + join + "`).Scan(&id,&name)", "nullable", 2, 11},
 		{"guard", "db.QueryRow(`" + join + " WHERE r.code IS NOT NULL`).Scan(&id,&name)", "", 0, 0},
+		{"parenthesized guard", `db.QueryRow("SELECT nick FROM users WHERE (nick) IS NOT NULL").Scan(&name)`, "", 0, 0},
+		{"parenthesized join guard", "db.QueryRow(`" + join + " WHERE ((r.code)) IS NOT NULL`).Scan(&id,&name)", "", 0, 0},
+		{"parenthesized projection", `db.QueryRow("SELECT ((nick)) AS label FROM users").Scan(&name)`, "nullable", 1, 11},
+		{"parenthesized projection guarded", `db.QueryRow("SELECT (nick) FROM users WHERE ((nick) IS NOT NULL)").Scan(&name)`, "", 0, 0},
+		{"other guard", `db.QueryRow("SELECT (nick) FROM users WHERE (id) IS NOT NULL").Scan(&name)`, "nullable", 1, 11},
+		{"parenthesized expression", `db.QueryRow("SELECT (id+1) FROM users").Scan(&id)`, "incomplete", 0, 11},
+		{"quoted source", `db.QueryRow("SELECT nick FROM \"Users\"").Scan(&name)`, "incomplete", 0, 11},
+		{"quoted column", `db.QueryRow("SELECT \"Nick\" FROM users").Scan(&name)`, "incomplete", 0, 11},
+		{"quoted guard", `db.QueryRow("SELECT nick FROM users WHERE \"Nick\" IS NOT NULL").Scan(&name)`, "incomplete", 0, 11},
+		{"quoted alias", `db.QueryRow("SELECT u.nick FROM users AS \"U\"").Scan(&name)`, "incomplete", 0, 11},
+		{"plain casing", `db.QueryRow("SELECT NICK FROM Users").Scan(&name)`, "nullable", 1, 11},
 		{"or", "db.QueryRow(`" + join + " WHERE r.code IS NOT NULL OR u.id=2`).Scan(&id,&name)", "nullable", 2, 11},
 		{"pointer", call + ".Scan(&maybe)", "", 0, 0},
 		{"null string", call + ".Scan(&safe)", "", 0, 0},
 		{"count", call + ".Scan(&id,&name)", "arity", 0, 11},
 		{"type", `db.QueryRow("SELECT active FROM users").Scan(&id)`, "type", 1, 11},
+		{"time from int", `var tm s.NullTime; db.QueryRow("SELECT id FROM users").Scan(&tm)`, "type", 1, 11},
+		{"time from nullable integer", `var tm s.NullTime; db.QueryRow("SELECT n FROM events").Scan(&tm)`, "type", 1, 11},
+		{"time from decimal", `var tm s.NullTime; db.QueryRow("SELECT total FROM events").Scan(&tm)`, "type", 1, 11},
+		{"time from timestamp", `var tm s.NullTime; db.QueryRow("SELECT ts FROM events").Scan(&tm)`, "", 0, 0},
+		{"string from number", `db.QueryRow("SELECT n FROM events").Scan(&safe)`, "", 0, 0},
 		{"const", "const sql = \"SELECT nick \" + \"FROM users\"; db.QueryRow(sql).Scan(&name)", "nullable", 1, 11},
 		{"loop", rows + "for rows.Next() {\n rows.Scan(&name) }", "nullable", 1, 13},
 		{"shadow", rows + "{ rows := fake; rows.Scan(&name) }", "", 0, 0},

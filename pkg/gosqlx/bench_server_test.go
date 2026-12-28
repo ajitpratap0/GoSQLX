@@ -74,6 +74,8 @@ func BenchmarkParseE2EMetrics(b *testing.B) {
 // BenchmarkParseFresh parses on a new goroutine for every operation, so each
 // parse starts on a fresh small stack and pays for stack growth, as in a
 // goroutine-per-request server.
+// Both fresh benchmarks use explicit Add/Done because WaitGroup.Go adds a
+// wrapper allocation per statement to the parser's measured budget.
 func BenchmarkParseFresh(b *testing.B) {
 	for _, q := range portableQueries(b) {
 		b.Run(q.ID, func(b *testing.B) {
@@ -83,11 +85,13 @@ func BenchmarkParseFresh(b *testing.B) {
 			var firstErr error
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				wg.Go(func() {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
 					if err := parseAndRelease(q.SQL); err != nil {
 						errOnce.Do(func() { firstErr = err })
 					}
-				})
+				}()
 				wg.Wait()
 			}
 			b.StopTimer()
@@ -113,14 +117,16 @@ func BenchmarkParseFreshRW(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for _, sql := range cell.sqls {
-					wg.Go(func() {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
 						tree, err := gosqlx.ParseWithDialect(sql, cell.dialect)
 						if err != nil {
 							errOnce.Do(func() { firstErr = err })
 							return
 						}
 						ast.ReleaseAST(tree)
-					})
+					}()
 					wg.Wait()
 				}
 			}

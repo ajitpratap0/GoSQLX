@@ -37,6 +37,8 @@ var appendChildrenHandled = []reflect.Type{
 	reflect.TypeFor[UpdateExpression](), reflect.TypeFor[ColumnDef](), reflect.TypeFor[InsertStatement](),
 	reflect.TypeFor[UpdateStatement](), reflect.TypeFor[DeleteStatement](), reflect.TypeFor[Insert](),
 	reflect.TypeFor[Update](), reflect.TypeFor[Delete](),
+	reflect.TypeFor[BlockStatement](), reflect.TypeFor[TryCatchStatement](), reflect.TypeFor[IfStatement](),
+	reflect.TypeFor[IfBranch](), reflect.TypeFor[WhileStatement](),
 	reflect.TypeFor[DeclareStatement](), reflect.TypeFor[VariableDecl](), reflect.TypeFor[SetVariableStatement](),
 	reflect.TypeFor[PrintStatement](), reflect.TypeFor[ThrowStatement](), reflect.TypeFor[RaiserrorStatement](),
 	reflect.TypeFor[WaitForStatement](),
@@ -192,6 +194,34 @@ func checkAppendChildren(t *testing.T, name string, n Node, handled bool) {
 			}
 		}
 	}
+}
+
+func TestAppendChildren_TSQLControlFlow(t *testing.T) {
+	var absentStmt *PrintStatement
+	var absentExpr *Identifier
+	cond := &Identifier{Name: "@ready"}
+	first := &PrintStatement{Message: cond}
+	second := &BreakStatement{}
+	branch := &IfBranch{Condition: cond, Then: first}
+	other := &IfBranch{Condition: absentExpr, Then: second}
+
+	for _, node := range []Node{
+		&BlockStatement{Body: []Statement{first, nil, absentStmt, second}},
+		&TryCatchStatement{Try: []Statement{absentStmt, first}, Catch: []Statement{nil, second}},
+		&IfStatement{Branches: []*IfBranch{branch, nil, other}, Else: second},
+		branch,
+		&WhileStatement{Condition: cond, Body: first},
+	} {
+		checkAppendChildren(t, node.TokenLiteral(), node, true)
+		buf := make([]Node, 1, 8)
+		buf[0] = cond
+		if allocs := testing.AllocsPerRun(100, func() { _ = appendChildren(buf, node) }); allocs != 0 {
+			t.Errorf("appendChildren(%T) with spare capacity allocated %g times, want 0", node, allocs)
+		}
+	}
+	checkAppendChildren(t, "typed nil condition", other, true)
+	checkAppendChildren(t, "typed nil else", &IfStatement{Branches: []*IfBranch{branch}, Else: absentStmt}, true)
+	checkAppendChildren(t, "typed nil body", &WhileStatement{Condition: cond, Body: absentStmt}, true)
 }
 
 func TestAppendChildren_TSQLLeaves(t *testing.T) {

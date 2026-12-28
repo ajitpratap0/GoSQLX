@@ -48,6 +48,12 @@ func TestSQLiteOrderAlias(t *testing.T) {
 			`SELECT a, t.a FROM t ORDER BY a NULLS FIRST`},
 		{"star follows alias", `SELECT x AS "A", t.* FROM t ORDER BY "A"`,
 			`SELECT x AS A, t.* FROM t ORDER BY 1 NULLS FIRST`},
+		{"star may duplicate same-case alias", `SELECT x AS a, t.* FROM t ORDER BY a`,
+			`SELECT x AS a, t.* FROM t ORDER BY 1 NULLS FIRST`},
+		{"qualified input with star", `SELECT t.*, x AS a FROM t ORDER BY t.a`,
+			`SELECT t.*, x AS a FROM t ORDER BY t.a NULLS FIRST`},
+		{"quoted star is one column", `SELECT t."*", x AS a FROM t ORDER BY a`,
+			`SELECT t."*", x AS a FROM t ORDER BY a NULLS FIRST`},
 		{"qualified literal star before alias", `SELECT t."*", x AS "A" FROM t ORDER BY "A"`,
 			`SELECT t."*", x AS A FROM t ORDER BY 2 NULLS FIRST`},
 		{"literal star has alias", `SELECT "*" AS "A", x FROM t ORDER BY "A"`,
@@ -67,6 +73,8 @@ func TestSQLiteOrderAlias(t *testing.T) {
 }
 
 func TestSQLiteOrderAliasAfterStar(t *testing.T) {
+	wantRefusal(t, `SELECT t.*, x AS a FROM t ORDER BY a`, dSQLite, dPostgres, "ORDER BY alias after a wildcard")
+	wantRefusal(t, `SELECT *, x AS a FROM t ORDER BY a`, dSQLite, dPostgres, "ORDER BY alias after a wildcard")
 	wantRefusal(t, `SELECT "t".*, x AS "A" FROM t ORDER BY "A"`, dSQLite, dPostgres, "ORDER BY alias after a wildcard")
 	out, err := Transpile(`SELECT t.*, x AS "A" FROM t ORDER BY "A"`, dSQLite, dPostgres)
 	var u *UnsupportedConstructError

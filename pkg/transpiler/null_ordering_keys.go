@@ -68,6 +68,16 @@ func sqliteAliasPositions(cols []ast.Expression) map[string]sqliteOrderAlias {
 	if names == nil {
 		return nil
 	}
+	if star {
+		// A wildcard can introduce any output name, even one with the
+		// same spelling as the alias. An alias before it still has a
+		// known position. One after it may also lose to an expanded name.
+		for name, a := range names {
+			a.duplicate = true
+			names[name] = a
+		}
+		return names
+	}
 	for _, col := range cols {
 		id := caseOrderColumn(col, false)
 		if id == nil {

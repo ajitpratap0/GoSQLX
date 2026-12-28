@@ -15,7 +15,7 @@ import { useEffect, useRef, type RefObject } from 'react';
 export function useReplayOnView(
   ref: RefObject<HTMLElement | null>,
   rewind: () => void,
-  play: () => void | (() => void),
+  play: () => (() => void) | undefined,
   threshold = 0.5,
 ) {
   const callbacks = useRef({ rewind, play });
@@ -27,7 +27,7 @@ export function useReplayOnView(
     if (el.getBoundingClientRect().top < window.innerHeight) return;
 
     callbacks.current.rewind();
-    let cleanup: void | (() => void);
+    let cleanup: (() => void) | undefined;
     const observer = new IntersectionObserver(
       ([entry]) => {
         // Also play when a fast scroll or an anchor jump has already passed it.

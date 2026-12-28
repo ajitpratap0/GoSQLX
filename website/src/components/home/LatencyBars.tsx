@@ -19,7 +19,17 @@ const SLOWDOWN = 2_000_000;
 export function LatencyBars({ rows }: { rows: LatencyRow[] }) {
   const ref = useRef<HTMLDivElement>(null);
   const [done, setDone] = useState(true);
-  useReplayOnView(ref, () => setDone(false), () => setDone(true), 0.4);
+  useReplayOnView(
+    ref,
+    () => {
+      setDone(false);
+    },
+    () => {
+      setDone(true);
+      return undefined;
+    },
+    0.4,
+  );
 
   const max = Math.max(...rows.map((r) => r.ns));
 

@@ -12,7 +12,10 @@ const SECTION_ID = 'dialect-switcher';
 async function loadLayoutFeatures() {
   await new Promise<void>((resolve) => {
     const el = document.getElementById(SECTION_ID);
-    if (!el) return resolve();
+    if (!el) {
+      resolve();
+      return;
+    }
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!entry.isIntersecting) return;
@@ -145,7 +148,9 @@ export function DialectSwitcher({ dialects, corpusStatus }: { dialects: DialectO
                 name="dialect"
                 value={d.key}
                 checked={d.key === active.key}
-                onChange={() => setActive(d)}
+                onChange={() => {
+                  setActive(d);
+                }}
                 className="sr-only"
               />
               {d.key === active.key && (

@@ -75,5 +75,7 @@ echo "build-wasm: wrote $OUT_DIR/gosqlx.wasm ($(wc -c <"$OUT_DIR/gosqlx.wasm" | 
 echo "build-wasm: regenerated src/generated/sample-ast.json"
 
 # Tokens, AST and translations behind the homepage's animated demos.
-(cd "$REPO_ROOT" && go run ./website/scripts/gen-home-demos website/src/generated/home-demos.json)
+# Captured first, so a failed run stops the build and leaves the file as it was.
+home_demos="$(cd "$REPO_ROOT" && go run ./website/scripts/gen-home-demos)"
+printf '%s\n' "$home_demos" >"$WEBSITE_DIR/src/generated/home-demos.json"
 echo "build-wasm: regenerated src/generated/home-demos.json"

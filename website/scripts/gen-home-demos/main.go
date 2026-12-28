@@ -1,9 +1,9 @@
-// Command gen-home-demos writes the data behind the homepage's two animated
+// Command gen-home-demos prints the data behind the homepage's two animated
 // demos: the tokens and AST of one short query, and one MySQL query translated
 // to every dialect. All of it is real GoSQLX output, so the page cannot show
 // something the library does not produce.
 //
-// Usage: go run ./website/scripts/gen-home-demos <out-json>
+// Usage: go run ./website/scripts/gen-home-demos
 package main
 
 import (
@@ -91,9 +91,6 @@ func buildTranspile() (transpileDemo, error) {
 }
 
 func run() error {
-	if len(os.Args) != 2 {
-		return fmt.Errorf("usage: gen-home-demos <out-json>")
-	}
 	parse, err := buildParse()
 	if err != nil {
 		return err
@@ -109,7 +106,8 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	return os.WriteFile(os.Args[1], append(b, '\n'), 0o644) // #nosec G703 G306 -- output path is a CLI argument of this website build script; the generated JSON is a committed, public site asset
+	_, err = os.Stdout.Write(append(b, '\n'))
+	return err
 }
 
 func main() {

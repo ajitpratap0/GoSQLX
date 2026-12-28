@@ -36,7 +36,7 @@ const BRANCHES: [number, number, string][] = [
   [6, 7, 'Right'],
 ];
 
-const KIND: Record<string, string> = { IDENTIFIER: 'name', NUMBER: 'number', GT: 'operator' };
+const KIND: Partial<Record<string, string>> = { IDENTIFIER: 'name', NUMBER: 'number', GT: 'operator' };
 
 const STEPS: { id: Stage; title: string; detail: string }[] = [
   { id: 'text', title: 'SQL text', detail: `${sql.length} bytes, read in place.` },
@@ -56,11 +56,13 @@ export function ParsePipeline() {
 
   useReplayOnView(
     stageRef,
-    () => setStage('text'),
+    () => {
+      setStage('text');
+    },
     () => {
       timers.current = [
-        setTimeout(() => setStage('tokens'), 600),
-        setTimeout(() => setStage('tree'), 2200),
+        setTimeout(setStage, 600, 'tokens'),
+        setTimeout(setStage, 2200, 'tree'),
       ];
       return stop;
     },

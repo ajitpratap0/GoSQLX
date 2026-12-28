@@ -1,10 +1,10 @@
 // Unit tests for the homepage translation demo (src/lib/sql-diff.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import demos from '../src/generated/home-demos.json' with { type: 'json' };
 import { diffWords } from '../src/lib/sql-diff.ts';
 
-const { transpile } = JSON.parse(readFileSync(new URL('../src/generated/home-demos.json', import.meta.url), 'utf8'));
+const { transpile } = demos;
 const unique = (a, b) => diffWords(a, b).flat().filter((w) => w.unique).map((w) => w.text);
 const text = (sql) => diffWords(sql, '').flat().map((w) => (w.spaced ? ' ' : '') + w.text).join('');
 

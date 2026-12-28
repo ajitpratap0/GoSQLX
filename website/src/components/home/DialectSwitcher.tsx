@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useState } from 'react';
+import { Fragment, memo, useDeferredValue, useState } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, LazyMotion, m } from 'motion/react';
 import demos from '@/generated/home-demos.json';
@@ -92,11 +92,43 @@ function Output({ lines, label }: { lines: SqlWord[][]; label: string }) {
   );
 }
 
-export function DialectSwitcher({ dialects, corpusStatus }: { dialects: DialectOption[]; corpusStatus: string }) {
-  const [active, setActive] = useState<DialectOption>(dialects.find((d) => d.key === 'sqlserver') ?? dialects[0]);
+/** Memoized so that choosing a dialect paints the choice first and renders the translation after. */
+const Translation = memo(function Translation({ active, corpusStatus }: { active: DialectOption; corpusStatus: string }) {
   const output = outputs[active.key];
   const outputLines = diffWords(output, SOURCE);
   const unchanged = outputLines.flat().every((w) => !w.unique);
+
+  return (
+    <>
+      <div className="code-surface mt-4 grid overflow-hidden md:grid-cols-2">
+        <div className="min-w-0 border-b border-code-border md:border-b-0 md:border-r">
+          <p className="border-b border-code-border px-4 py-2.5 text-xs text-fg-muted sm:px-5">MySQL</p>
+          <Source lines={diffWords(SOURCE, output)} />
+        </div>
+        <div className="min-w-0">
+          <p className="border-b border-code-border px-4 py-2.5 text-xs text-fg-muted sm:px-5">{active.name}</p>
+          <Output lines={outputLines} label={`${active.name} query`} />
+        </div>
+      </div>
+      <p className="sr-only" role="status">{`${active.name}: ${output}`}</p>
+
+      <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 text-sm text-fg-muted">
+        <p>
+          {unchanged ? 'Nothing to rewrite here except the optional backticks. ' : ''}
+          GoSQLX parses, formats and re-parses {active.corpus.pass} of {active.corpus.total} {active.name} statements in its
+          production-style test corpus{corpusStatus && ` (${corpusStatus})`}.
+        </p>
+        <Link href={active.href} className="link-arrow inline-flex min-h-11 items-center text-accent hover:underline">
+          {active.name} coverage notes
+        </Link>
+      </div>
+    </>
+  );
+});
+
+export function DialectSwitcher({ dialects, corpusStatus }: { dialects: DialectOption[]; corpusStatus: string }) {
+  const [active, setActive] = useState<DialectOption>(dialects.find((d) => d.key === 'sqlserver') ?? dialects[0]);
+  const shown = useDeferredValue(active);
 
   return (
     <LazyMotion features={loadLayoutFeatures}>
@@ -130,28 +162,7 @@ export function DialectSwitcher({ dialects, corpusStatus }: { dialects: DialectO
         </div>
       </fieldset>
 
-      <div className="code-surface mt-4 grid overflow-hidden md:grid-cols-2">
-        <div className="min-w-0 border-b border-code-border md:border-b-0 md:border-r">
-          <p className="border-b border-code-border px-4 py-2.5 text-xs text-fg-muted sm:px-5">MySQL</p>
-          <Source lines={diffWords(SOURCE, output)} />
-        </div>
-        <div className="min-w-0">
-          <p className="border-b border-code-border px-4 py-2.5 text-xs text-fg-muted sm:px-5">{active.name}</p>
-          <Output lines={outputLines} label={`${active.name} query`} />
-        </div>
-      </div>
-      <p className="sr-only" role="status">{`${active.name}: ${output}`}</p>
-
-      <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 text-sm text-fg-muted">
-        <p>
-          {unchanged ? 'Nothing to rewrite here except the optional backticks. ' : ''}
-          GoSQLX parses, formats and re-parses {active.corpus.pass} of {active.corpus.total} {active.name} statements in its
-          production-style test corpus{corpusStatus && ` (${corpusStatus})`}.
-        </p>
-        <Link href={active.href} className="link-arrow inline-flex min-h-11 items-center text-accent hover:underline">
-          {active.name} coverage notes
-        </Link>
-      </div>
+      <Translation active={shown} corpusStatus={corpusStatus} />
     </LazyMotion>
   );
 }

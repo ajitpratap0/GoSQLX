@@ -117,6 +117,12 @@ export function MiniPlayground() {
   const [sql, setSql] = useState(SAMPLE_SQL);
   const [dialect, setDialect] = useState('generic');
   const [activeTab, setActiveTab] = useState<TabId>('format');
+  // The first output is the page's largest text, so it must paint without a fade.
+  const [switched, setSwitched] = useState(false);
+  const selectTab = (tab: TabId) => {
+    setActiveTab(tab);
+    setSwitched(true);
+  };
   const [output, setOutput] = useState('');
   const [parseError, setParseError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState<number | null>(null);
@@ -178,7 +184,7 @@ export function MiniPlayground() {
     else if (e.key === 'End') next = last;
     if (next === null) return;
     e.preventDefault();
-    setActiveTab(TABS[next].id);
+    selectTab(TABS[next].id);
     tabRefs.current[next]?.focus();
   };
   const dialectLabel = DIALECTS.find((d) => d.value === dialect)?.label ?? dialect;
@@ -226,6 +232,7 @@ export function MiniPlayground() {
         {/* The editor fills whatever height the card has (the output pane is fixed height) */}
         <div className="relative flex-1 min-h-[200px] bg-code-bg">
           <textarea
+            name="sql"
             value={sql}
             onChange={handleSqlChange}
             spellCheck={false}
@@ -255,7 +262,7 @@ export function MiniPlayground() {
                 aria-selected={activeTab === tab.id}
                 aria-controls="mini-output-panel"
                 tabIndex={activeTab === tab.id ? 0 : -1}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => selectTab(tab.id)}
                 onKeyDown={(e) => onTabKeyDown(e, i)}
                 className={`inline-flex items-center min-h-11 md:min-h-8 px-3 md:px-2 text-xs font-mono rounded transition-colors ${
                   activeTab === tab.id
@@ -291,7 +298,7 @@ export function MiniPlayground() {
             </pre>
           ) : (
             <pre className="p-4 text-[14px] leading-relaxed font-mono whitespace-pre-wrap text-fg">
-              <code key={activeTab} className="swap-in block">
+              <code key={activeTab} className={switched ? 'swap-in block' : 'block'}>
                 {activeTab === 'format'
                   ? highlightSql(shown).map((seg, i) => <span key={i} className={seg.cls}>{seg.text}</span>)
                   : shown}

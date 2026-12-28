@@ -116,12 +116,12 @@ export function Navbar() {
             onClick={() => setSearchOpen(true)}
             data-search-trigger=""
             className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-fg/[0.08] bg-fg/[0.03] px-3 py-1.5 text-sm text-fg-muted transition-colors hover:border-fg/[0.12] hover:bg-fg/[0.06] hover:text-fg-muted"
-            aria-label="Search documentation"
           >
-            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
             </svg>
-            <span className="hidden xl:inline">Search</span>
+            <span className="sr-only xl:not-sr-only">Search</span>
+            <span className="sr-only">documentation</span>
             <kbd className="font-mono text-[10px] text-fg-subtle border border-fg/[0.08] rounded px-1 py-0.5 bg-fg/[0.03]">&#8984;K</kbd>
           </button>
           <a

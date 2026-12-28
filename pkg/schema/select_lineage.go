@@ -36,6 +36,42 @@ type LineageOutput struct {
 // explicit projection, check Resolved before using Inputs, even on a constant.
 // The caller keeps tree and cat read-only during the call and retains ownership.
 func TraceSelectLineage(tree *ast.AST, cat *Catalog) LineageReport {
+	return traceSelectLineage(tree, cat, nil)
+}
+
+// SelectDependencies separates the columns used to compute output values
+// from those used to join and filter rows. JoinOn has one entry per JOIN
+// in source order. Where is nil when there is no WHERE. Unsupported query
+// shapes have no outputs or predicate dependencies.
+type SelectDependencies struct {
+	LineageReport
+	JoinOn []PredicateDependency
+	Where  *PredicateDependency
+}
+
+// PredicateDependency describes one ON or WHERE expression. Inputs lists
+// physical columns once in first-use order. A constant resolves with no
+// inputs. An unresolved predicate never exposes a partial list of inputs.
+type PredicateDependency struct {
+	Resolved bool
+	Inputs   []gosqlx.QualifiedName
+}
+
+// TraceSelectDependencies traces the same SELECT subset as TraceSelectLineage
+// and also reports predicate inputs. Complete covers the entire query. Check
+// Resolved for each predicate before using its Inputs. The function borrows
+// tree and cat read-only and returns independent result slices.
+func TraceSelectDependencies(tree *ast.AST, cat *Catalog) SelectDependencies {
+	var deps SelectDependencies
+	deps.LineageReport = traceSelectLineage(tree, cat, &deps)
+	if len(deps.Outputs) == 0 {
+		// A later unsupported join or wildcard invalidates earlier bindings.
+		deps.JoinOn, deps.Where = nil, nil
+	}
+	return deps
+}
+
+func traceSelectLineage(tree *ast.AST, cat *Catalog, deps *SelectDependencies) LineageReport {
 	if cat == nil || tree == nil || len(tree.Statements) != 1 {
 		return noLineage("expected a catalog and one SELECT")
 	}
@@ -92,10 +128,16 @@ func TraceSelectLineage(tree *ast.AST, cat *Catalog) LineageReport {
 			return LineageReport{Diagnostics: t.errs}
 		}
 		// Later sources must not satisfy a forward reference in this ON.
-		t.checkExpression(j.Condition, nil, "JOIN ON")
+		inputs, ok := t.checkExpression(j.Condition, 0, "JOIN ON", deps != nil)
+		if deps != nil {
+			deps.JoinOn = append(deps.JoinOn, PredicateDependency{Resolved: ok, Inputs: inputs})
+		}
 	}
 	if s.Where != nil {
-		t.checkExpression(s.Where, nil, "WHERE")
+		inputs, ok := t.checkExpression(s.Where, 0, "WHERE", deps != nil)
+		if deps != nil {
+			deps.Where = &PredicateDependency{Resolved: ok, Inputs: inputs}
+		}
 	}
 
 	outputs := make([]LineageOutput, len(s.Columns))
@@ -140,7 +182,7 @@ func TraceSelectLineage(tree *ast.AST, cat *Catalog) LineageReport {
 				return noLineage("dynamic column list")
 			}
 		}
-		t.checkExpression(projection, out, "")
+		out.Inputs, out.Resolved = t.checkExpression(projection, out.Ordinal, "", true)
 	}
 	// Every unresolved projection adds a diagnostic. Predicate and source
 	// errors can also make a report incomplete when all outputs resolve.
@@ -209,27 +251,25 @@ type lineageExpr struct {
 	scope   *queryScope
 	aliases map[string]int
 	ordinal int // zero for predicates
+	collect bool
 	visits  int
 	seen    map[gosqlx.QualifiedName]bool
 	inputs  []gosqlx.QualifiedName
 }
 
-// A nil output checks a predicate. Publish inputs only on complete success.
-func (t *lineageTrace) checkExpression(expr ast.Expression, out *LineageOutput, clause string) {
-	e := lineageExpr{scope: &t.scope, aliases: t.aliases}
-	if out != nil {
-		e.ordinal = out.Ordinal
-	}
+// Projection-only callers still validate predicates without building input lists.
+func (t *lineageTrace) checkExpression(expr ast.Expression, ordinal int, clause string, collect bool) ([]gosqlx.QualifiedName, bool) {
+	e := lineageExpr{scope: &t.scope, aliases: t.aliases, ordinal: ordinal, collect: collect}
 	if issue := e.walk(expr, 0); issue != nil {
-		if out != nil {
-			issue.Message = fmt.Sprintf("output %d: %s", out.Ordinal, issue.Message)
+		if ordinal != 0 {
+			issue.Message = fmt.Sprintf("output %d: %s", ordinal, issue.Message)
 		} else {
 			issue.Message = clause + ": " + issue.Message
 		}
 		t.errs = append(t.errs, *issue)
-	} else if out != nil {
-		out.Resolved, out.Inputs = true, e.inputs
+		return nil, false
 	}
+	return e.inputs, true
 }
 
 func (e *lineageExpr) walk(expr ast.Expression, depth int) *ValidationError {
@@ -265,7 +305,7 @@ func (e *lineageExpr) walk(expr ast.Expression, depth int) *ValidationError {
 		if col == nil || col.Name == "" || src.table.Name == "" {
 			break
 		}
-		if e.ordinal != 0 {
+		if e.collect {
 			key := gosqlx.QualifiedName{Schema: src.owner, Table: src.table.Name, Name: col.Name}
 			if e.seen == nil {
 				e.seen = make(map[gosqlx.QualifiedName]bool)

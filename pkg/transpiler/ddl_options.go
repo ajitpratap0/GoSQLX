@@ -438,22 +438,20 @@ func translateIndexOption(o *ast.TableOption, to keywords.SQLDialect) {
 	}
 }
 
-var hzSecondaryKey = &hazard{name: "MySQL CREATE TABLE ... KEY / INDEX", accepts: onlyMySQLFamily,
-	hint: "review the secondary index separately for Snowflake"}
-
 // checkCreateTableClauses refuses the structural CREATE TABLE clauses of one
-// engine family: MySQL secondary keys, PostgreSQL INHERITS, PARTITION OF and UNLOGGED, and
-// partitioning outside the MySQL family (PostgreSQL rejects partition
-// definitions; MySQL and Oracle read a bare PostgreSQL HASH key as a table
-// of one partition, and their LIST / KEY forms differ).
+// engine family: MySQL secondary keys, PostgreSQL INHERITS, PARTITION OF
+// and UNLOGGED, and partitioning outside the MySQL family. PostgreSQL
+// rejects partition definitions. MySQL and Oracle read a bare PostgreSQL
+// HASH key as a table of one partition, and their LIST / KEY forms differ.
 func (w *hazardWalk) checkCreateTableClauses(s *ast.CreateTableStatement, pos models.Location) {
 	if w.to == dSnowflake && mysqlFamily(w.from) {
 		// Snowflake's out-of-line constraints exclude secondary indexes.
 		// Re-parsing KEY k (...) can mistake it for a column named KEY.
 		for i := range s.Constraints {
-			switch s.Constraints[i].Type {
-			case "KEY", "INDEX":
-				w.require(hzSecondaryKey, pos)
+			switch kind := s.Constraints[i].Type; kind {
+			case "KEY", "INDEX", "FULLTEXT", "SPATIAL":
+				w.require(oneOf("MySQL CREATE TABLE ...", kind,
+					"review the secondary index separately for Snowflake", onlyMySQLFamily...), pos)
 				return
 			}
 		}

@@ -178,6 +178,10 @@ func TestTranspileSnowflakeDDL(t *testing.T) {
 		{"CREATE TABLE sales (order_id INT, KEY k (order_id) COMMENT 'lookup')", my, "KEY"},
 		{"CREATE TABLE sales (order_id INT, INDEX k (order_id))", my, "INDEX"},
 		{"CREATE TABLE sales (order_id INT, KEY k (order_id))", mar, "KEY"},
+		{"CREATE TABLE x (title TEXT, FULLTEXT ix (title))", my, "FULLTEXT"},
+		{"CREATE TABLE x (title TEXT, FULLTEXT KEY ix (title))", mar, "FULLTEXT"},
+		{"CREATE TABLE x (g GEOMETRY NOT NULL, SPATIAL INDEX ix (g))", my, "SPATIAL"},
+		{"CREATE TABLE x (g GEOMETRY NOT NULL, SPATIAL ix (g))", mar, "SPATIAL"},
 		{"CREATE SEQUENCE order_ids NO MINVALUE", pg, "NO MINVALUE"},
 		{"CREATE SEQUENCE order_ids NO MINVALUE", mar, "NO MINVALUE"},
 		{"CREATE SEQUENCE IF NOT EXISTS sales.order_ids START WITH 5 no /* gap */ minvalue", pg, "NO MINVALUE"},
@@ -196,6 +200,8 @@ func TestTranspileSnowflakeDDL(t *testing.T) {
 		from, to keywords.SQLDialect
 	}{
 		{"CREATE TABLE sales (order_id INT, PRIMARY KEY (order_id))", my, sf},
+		{"CREATE TABLE x (title TEXT, FULLTEXT KEY ix (title))", my, mar},
+		{"CREATE TABLE x (g GEOMETRY NOT NULL, SPATIAL INDEX ix (g))", mar, my},
 		{"CREATE TABLE sales (key INT)", my, sf},
 		{"CREATE TABLE sales (order_id INT, KEY k (order_id) COMMENT 'lookup')", my, mar},
 		{"CREATE SEQUENCE order_ids START WITH 1 INCREMENT BY 2", pg, sf},

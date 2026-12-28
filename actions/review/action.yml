@@ -1,5 +1,5 @@
 name: GoSQLX rollout review
-description: Compare application queries against offline schema snapshots using a trusted preinstalled GoSQLX CLI.
+description: Review schema changes on Linux only. Requires Bash, /usr/bin/python3 (3.9+) and a trusted preinstalled GoSQLX CLI.
 inputs:
   base-schema:
     description: Original CREATE TABLE snapshot in the workspace
@@ -27,12 +27,12 @@ inputs:
     default: postgresql
     required: false
   gate:
-    description: Advisory, breaks, or strict (lowercase)
+    description: Use advisory, breaks, or strict. Strict fails even on compatible binding or column changes.
     default: advisory
     required: false
 outputs:
   report:
-    description: Absolute runner-local path to the JSON rollout report
+    description: Absolute path to a potentially sensitive runner-local JSON report. Delete after use.
     value: ${{ steps.review.outputs.report }}
 runs:
   using: composite

@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"go/format"
+	"go/parser"
+	"go/token"
 	"maps"
 	"regexp"
 	"strconv"
@@ -265,7 +267,7 @@ func Generate(before, after string, cat *schema.Catalog) (Case, error) {
 			return Case{}, err
 		}
 		if !maps.Equal(bag(c.BeforeRows), bag(c.AfterRows)) {
-			c.TestGo, err = c.testSource(p.literal == "")
+			c.TestGo, err = c.testSource(runner, p.literal == "")
 			if err != nil {
 				return Case{}, err
 			}
@@ -278,11 +280,18 @@ func Generate(before, after string, cat *schema.Catalog) (Case, error) {
 //go:embed runner.go
 var runner string
 
-func (c Case) testSource(joinCase bool) (string, error) {
-	header, body, ok := strings.Cut(runner, "package witness")
-	if !ok {
+func (c Case) testSource(source string, joinCase bool) (string, error) {
+	// Locate the actual package clause, even if comments mention it first.
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "runner.go", source, parser.PackageClauseOnly)
+	if err != nil {
+		return "", fmt.Errorf("witness: parse runner package: %w", err)
+	}
+	if file.Name.Name != "witness" {
 		return "", errors.New("witness: missing runner package")
 	}
+	header := source[:files.PositionFor(file.Package, false).Offset]
+	body := source[files.PositionFor(file.Name.End(), false).Offset:]
 	src := header + `package witness_test
 
 import (

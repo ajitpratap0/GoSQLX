@@ -13,6 +13,10 @@ cat >"$tmp/bin/gosqlx" <<'SH'
 #!/bin/bash
 set -eu
 dir=$(dirname "$0")
+if [[ "$1 $2" == "validate --list-dialects" ]]; then
+  printf '%s\n' postgresql sqlite '# alias pg = postgresql'
+  exit 0
+fi
 [[ "$1 $2 $3 $4" == "review rollout -f json" ]]
 [[ ! -e "$dir/fail" ]] || exit 3
 printf '%s\n' "$@" >"$dir/args"
@@ -79,7 +83,9 @@ check strict 0
 # Malformed reports are errors even in advisory mode. No report or summary
 # should be published when a gate cannot trust its inputs.
 fixture 0 1 unchanged ok ok
-check advisory 2
+mkdir "$tmp/invalid"
+RUNNER_TEMP="$tmp/invalid" check advisory 2
+rmdir "$tmp/invalid" # Never retain an invalid report.
 fixture 0 0 incomplete incomplete ok
 check strict 2
 fixture 0 0 new_break ok broken
@@ -130,6 +136,16 @@ fixture 0 0 unchanged ok ok
 check advisory 2 # missing requested overlap
 unset REVIEW_OVERLAP_SCHEMA
 check typo 2
+REVIEW_DIALECT=' PG ' check advisory 0
+grep -Fxq -- '--dialect=pg' "$tmp/bin/args"
+REVIEW_DIALECT=sqlite check advisory 0
+grep -Fxq -- '--dialect=sqlite' "$tmp/bin/args"
+(unset REVIEW_DIALECT; check advisory 0)
+grep -Fxq -- '--dialect=postgresql' "$tmp/bin/args"
+rm -f "$tmp/bin/args"
+REVIEW_DIALECT='::warning::untrusted' check advisory 2
+grep -Fq 'gosqlx validate --list-dialects' "$tmp/log"
+[[ ! -e "$tmp/bin/args" ]]
 touch "$tmp/bin/fail"
 check advisory 2
 rm -f "$tmp/bin/args"

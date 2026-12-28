@@ -4,6 +4,8 @@
 package witness
 
 import (
+	"go/parser"
+	"go/token"
 	"maps"
 	"os"
 	"os/exec"
@@ -63,6 +65,27 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+func TestRunnerPackageClause(t *testing.T) {
+	source := "// package witness\n" + strings.ReplaceAll(runner, "\r\n", "\n")
+	for _, tc := range []struct{ name, newline string }{
+		{"LF", "\n"}, {"CRLF", "\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, err := (Case{}).testSource(strings.ReplaceAll(source, "\n", tc.newline), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), "regression_test.go", src, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if file.Name.Name != "witness_test" {
+				t.Fatalf("unexpected generated package %q", file.Name.Name)
+			}
+		})
+	}
+}
+
 func TestTextBoundary(t *testing.T) {
 	c, err := Generate("SELECT id FROM t WHERE state > 'a'", "SELECT id FROM t WHERE state >= 'b'", nil)
 	if err != nil || len(c.BeforeRows) != 1 || len(c.AfterRows) != 0 {
@@ -92,6 +115,7 @@ func TestRefuse(t *testing.T) {
 		{paid, strings.Replace(voided, "id ", "status ", 1)},
 		{paid, strings.Replace(voided, "'void'", "123", 1)},
 		{"SELECT id FROM t WHERE n > 4", "SELECT id FROM t WHERE n >= 5"},
+		{"SELECT a.id, b.code FROM a INNER JOIN b ON b.a_id=a.id", "SELECT a.id, b.code FROM a LEFT JOIN b ON b.a_id=a.id"},
 		{inner, strings.Replace(left, "r.order_id", "o.id", 1)},
 		{inner, strings.Replace(left, "r.code", "x.code", 1)},
 		{inner, left + " WHERE r.code IS NOT NULL"}, {left, inner},

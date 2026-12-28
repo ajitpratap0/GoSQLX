@@ -85,6 +85,21 @@ def summarize(report, overlap, gate):
     return int(gate == "breaks" and breaks > 0)
 
 
+def supported_dialect(binary, dialect, directory, child_env):
+    """Use the trusted CLI's registry, including its '# alias pg = postgresql' lines."""
+    result = subprocess.run(
+        [str(binary), "validate", "--list-dialects"], cwd=directory, env=child_env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        check=True, text=True,
+    )
+    for line in result.stdout.splitlines():
+        if line.startswith("# alias "):
+            line = line.removeprefix("# alias ").partition(" = ")[0]
+        if dialect and dialect == line:
+            return True
+    return False
+
+
 def main():
     env = os.environ
     gate = env.get("REVIEW_GATE", "advisory")
@@ -102,22 +117,33 @@ def main():
             args.append(f"--{name}={workspace_path(root, value)}")
     if env.get("REVIEW_DEFAULT_SCHEMA"):
         args.append("--default-schema=" + env["REVIEW_DEFAULT_SCHEMA"])
-    args.extend(["--dialect=" + env["REVIEW_DIALECT"], "--", workspace_path(root, env["REVIEW_OLD"])])
+    dialect = env.get("REVIEW_DIALECT", "postgresql").strip().lower()
+    args.extend(["--dialect=" + dialect, "--", workspace_path(root, env["REVIEW_OLD"])])
 
     # A private runner directory prevents config discovery in the checkout.
     # Pass no workflow credentials or command files to the subprocess.
     directory = Path(tempfile.mkdtemp(prefix="gosqlx-review-", dir=temp))
-    report = directory / "report.json"
-    with report.open("xb") as output:
-        subprocess.run(
-            args, cwd=directory, env={"HOME": str(directory), "PATH": os.defpath},
-            stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL, check=True,
-        )
-    with report.open("rb") as source:
-        status = summarize(json.load(source), bool(env.get("REVIEW_OVERLAP_SCHEMA")), gate)
-    with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        output.write(f"report={report}\n")
-    return status
+    published = False
+    try:
+        child_env = {"HOME": str(directory), "PATH": os.defpath}
+        if not supported_dialect(binary, dialect, directory, child_env):
+            print("Invalid review dialect. See gosqlx validate --list-dialects.", file=sys.stderr)
+            return 2
+        report = directory / "report.json"
+        with report.open("xb") as output:
+            subprocess.run(
+                args, cwd=directory, env=child_env, stdin=subprocess.DEVNULL,
+                stdout=output, stderr=subprocess.DEVNULL, check=True,
+            )
+        with report.open("rb") as source:
+            status = summarize(json.load(source), bool(env.get("REVIEW_OVERLAP_SCHEMA")), gate)
+        with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            output.write(f"report={report}\n")
+        published = True
+        return status
+    finally:
+        if not published:
+            shutil.rmtree(directory)
 
 
 if __name__ == "__main__":

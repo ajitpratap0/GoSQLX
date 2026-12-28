@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -113,24 +111,23 @@ try {
 // starts. Never configure, stop or delete the runner's automatic instance.
 func startSQLServerLocalDB(t *testing.T, ctx context.Context) string {
 	t.Helper()
-	tool, err := exec.LookPath("SqlLocalDB.exe")
-	if err != nil {
-		// The Visual Studio component can install the utility off PATH.
-		root := os.Getenv("ProgramFiles")
-		matches, err := filepath.Glob(filepath.Join(root, "Microsoft SQL Server", "[0-9][0-9][0-9]", "Tools", "Binn", "SqlLocalDB.exe"))
-		if !filepath.IsAbs(root) || err != nil || len(matches) == 0 {
-			t.Fatal("SqlLocalDB.exe unavailable on the hosted Windows runner")
-		}
-		tool = matches[len(matches)-1]
-	}
-
 	name := "GoSQLX_" + rand.Text()
+	// Prefer the hosted runner's SQL Server 2025 utility. On images
+	// where it isn't installed there, use the standard executable on PATH.
+	const localDB = `C:\Program Files\Microsoft SQL Server\170\Tools\Binn\SqlLocalDB.exe`
+	_, statErr := os.Stat(localDB)
+	command := func(ctx context.Context, op string) *exec.Cmd {
+		if statErr == nil {
+			return exec.CommandContext(ctx, localDB, op, name)
+		}
+		return exec.CommandContext(ctx, "SqlLocalDB.exe", op, name)
+	}
 	t.Cleanup(func() {
 		// Creation can leave a partial instance. Try both operations even
 		// if startup timed out or the instance has already stopped.
 		for _, op := range []string{"stop", "delete"} {
 			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			cmd := exec.CommandContext(cleanup, tool, op, name)
+			cmd := command(cleanup, op)
 			if err := cmd.Run(); err != nil {
 				t.Errorf("SqlLocalDB %s: %s", op, localDBFailure(cleanup, cmd))
 			}
@@ -141,17 +138,8 @@ func startSQLServerLocalDB(t *testing.T, ctx context.Context) string {
 	start, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	for _, op := range []string{"create", "start"} {
-		cmd := exec.CommandContext(start, tool, op, name)
+		cmd := command(start, op)
 		if err := cmd.Run(); err != nil {
-			// A startup failure may precede any SqlClient error. Only log
-			// numeric diagnostics from this instance's own UTF-16 error log.
-			logPath := filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft", "Microsoft SQL Server Local DB", "Instances", name, "error.log")
-			if log, err := os.ReadFile(logPath); err == nil {
-				codes := regexp.MustCompile("Error: [0-9]+, Severity: [0-9]+, State: [0-9]+")
-				for _, code := range codes.FindAllString(strings.ReplaceAll(string(log), "\x00", ""), 5) {
-					t.Logf("SQL Server startup: %s", code)
-				}
-			}
 			t.Fatalf("SqlLocalDB %s: %s", op, localDBFailure(start, cmd))
 		}
 	}

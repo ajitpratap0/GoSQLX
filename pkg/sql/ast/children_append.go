@@ -354,6 +354,35 @@ func appendChildren(dst []Node, n Node) []Node {
 		}
 		return t.Extras.dmlTargetChildren(dst)
 
+	case *BlockStatement:
+		for _, child := range t.Body {
+			dst = appendTSQLChild(dst, child)
+		}
+		return dst
+
+	case *TryCatchStatement:
+		for _, child := range t.Try {
+			dst = appendTSQLChild(dst, child)
+		}
+		for _, child := range t.Catch {
+			dst = appendTSQLChild(dst, child)
+		}
+		return dst
+
+	case *IfStatement:
+		for _, branch := range t.Branches {
+			dst = appendTSQLChild(dst, branch)
+		}
+		return appendTSQLChild(dst, t.Else)
+
+	case *IfBranch:
+		dst = appendTSQLChild(dst, t.Condition)
+		return appendTSQLChild(dst, t.Then)
+
+	case *WhileStatement:
+		dst = appendTSQLChild(dst, t.Condition)
+		return appendTSQLChild(dst, t.Body)
+
 	case *DeclareStatement:
 		for _, decl := range t.Vars {
 			dst = appendTSQLChild(dst, decl)

@@ -47,12 +47,12 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		distinctPos = p.currentLocation()
 		p.advance()
 	} else if p.isType(models.TokenTypeAll) && p.peekToken().Token.Type != models.TokenTypeRParen &&
-		p.peekToken().Token.Type != models.TokenTypeComma && !p.IsSnowflake() && !p.IsBigQuery() && !p.IsRedshift() {
+		p.peekToken().Token.Type != models.TokenTypeComma && !p.IsSnowflake() && !p.IsBigQuery() &&
+		(!p.IsRedshift() || equalsUpper(funcName, "COUNT")) {
 		// COUNT(ALL x): the ALL set quantifier, the default, written out.
 		// Live PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite and
-		// ClickHouse accept it. Snowflake, BigQuery and Redshift were not
-		// checked against an engine or their documentation, so they keep
-		// rejecting it as main did.
+		// ClickHouse accept it. Redshift documents COUNT(ALL expression)
+		// separately from COUNT(*) (#1044).
 		allQuantifier = true
 		p.advance()
 	}
@@ -244,6 +244,16 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		// return has anything to unwind on the scratch stack.
 		funcCall = newFunctionCall(p.exprScratch[argBase:])
 		p.exprDrop(argBase)
+		if allQuantifier && p.IsRedshift() {
+			args := funcCall.Arguments
+			if len(args) != 1 || !p.isType(models.TokenTypeRParen) {
+				return nil, p.expectedError("one expression in COUNT(ALL ...)")
+			}
+			_, named := args[0].(*ast.NamedArgument)
+			if named || redshiftCountWildcard(args[0]) {
+				return nil, p.expectedError("an expression in COUNT(ALL ...)")
+			}
+		}
 	}
 
 	// BigQuery aggregate clauses before ORDER BY:
@@ -554,6 +564,29 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	}
 
 	return funcCall, nil
+}
+
+// redshiftCountWildcard checks only the expression owned by COUNT(ALL ...).
+// Calls and subqueries have their own rules for *. Use an explicit stack
+// because a chain of binary operators can be much deeper than parser nesting.
+func redshiftCountWildcard(arg ast.Expression) bool {
+	stack := []ast.Node{arg}
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		node := stack[last]
+		stack = stack[:last]
+		switch n := node.(type) {
+		case *ast.Identifier:
+			if n.Name == "*" && !n.Quoted {
+				return true
+			}
+		case *ast.FunctionCall, ast.Statement, nil:
+			continue
+		default:
+			stack = append(stack, node.Children()...)
+		}
+	}
+	return false
 }
 
 // windowFrameUnitTypes holds the frame units that start a window frame

@@ -15,6 +15,7 @@
 package transpiler
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -159,10 +160,48 @@ func TestTranspileKeepsEngineAcceptedForms(t *testing.T) {
 		// The source dialect itself is never refused.
 		{"ALTER TABLE t SET UNUSED COLUMN c", ora, ora, "ALTER TABLE t SET UNUSED COLUMN c"},
 		{"SELECT a, COUNT(*) FROM t GROUP BY ALL", ora, ora, "SELECT a, COUNT(*) FROM t GROUP BY ALL"},
-		// Snowflake has no live engine here (#1044): its output is unchanged.
-		{"ALTER TABLE t SET UNUSED COLUMN c", ora, sf, "ALTER TABLE t SET UNUSED COLUMN c"},
 	}
 	for _, tc := range kept {
 		wantTranspiled(t, tc.sql, tc.from, tc.to, tc.want)
+	}
+}
+
+// TestTranspileSnowflakeDDL covers forms outside Snowflake's documented
+// grammar (#1044). GoSQLX can reparse a MySQL secondary key as another
+// column in the Snowflake dialect. These are not live engine tests.
+func TestTranspileSnowflakeDDL(t *testing.T) {
+	for _, tc := range []struct {
+		sql  string
+		from keywords.SQLDialect
+		name string
+	}{
+		{"CREATE TABLE sales (order_id INT, KEY k (order_id) COMMENT 'lookup')", my, "KEY"},
+		{"CREATE TABLE sales (order_id INT, INDEX k (order_id))", my, "INDEX"},
+		{"CREATE TABLE sales (order_id INT, KEY k (order_id))", mar, "KEY"},
+		{"CREATE SEQUENCE order_ids NO MINVALUE", pg, "NO MINVALUE"},
+		{"CREATE SEQUENCE order_ids NO MINVALUE", mar, "NO MINVALUE"},
+		{"CREATE SEQUENCE IF NOT EXISTS sales.order_ids START WITH 5 no /* gap */ minvalue", pg, "NO MINVALUE"},
+		{"ALTER SEQUENCE order_ids NO MINVALUE", pg, "NO MINVALUE"},
+		{"ALTER TABLE sales SET UNUSED COLUMN legacy_id", ora, "SET UNUSED"},
+		{"ALTER TABLE sales SET UNUSED (legacy_id, legacy_date)", ora, "SET UNUSED"},
+	} {
+		uc := wantRefusal(t, tc.sql, tc.from, sf, tc.name)
+		if uc != nil && (strings.Contains(uc.Hint, "DROP COLUMN") || strings.Contains(uc.Hint, "NOMINVALUE")) {
+			t.Errorf("%q: unsafe Snowflake suggestion %q", tc.sql, uc.Hint)
+		}
+	}
+
+	for _, tc := range []struct {
+		sql      string
+		from, to keywords.SQLDialect
+	}{
+		{"CREATE TABLE sales (order_id INT, PRIMARY KEY (order_id))", my, sf},
+		{"CREATE TABLE sales (key INT)", my, sf},
+		{"CREATE TABLE sales (order_id INT, KEY k (order_id) COMMENT 'lookup')", my, mar},
+		{"CREATE SEQUENCE order_ids START WITH 1 INCREMENT BY 2", pg, sf},
+		{`CREATE SEQUENCE "NO MINVALUE"`, pg, sf},
+		{"ALTER TABLE sales ADD COLUMN legacy_id INT", pg, sf},
+	} {
+		wantTranspiled(t, tc.sql, tc.from, tc.to, tc.sql)
 	}
 }

@@ -1,24 +1,7 @@
-/* Playground only. Colours come from globals.css. */
+/* Playground only. Colours come from globals.css, motion values and rules from motion.css. */
 
-/* Motion: every movement answers a tap, key press or cursor move, and uses these values. */
-.pg-frame {
-  --pg-ease: var(--ease-out);
-  --pg-quick: 160ms;  /* small marks */
-  --pg-move: 240ms;   /* things that travel or enter */
-}
-
-/* A chosen tab's result enters from the side its tab is on. The first one does not move. */
-@keyframes pg-enter {
-  from { opacity: 0; transform: translateX(calc(var(--from) * 12px)); }
-}
-.pg-result:not([style*="--from: 0"], [style*="--from:0"]) {
-  animation: pg-enter var(--pg-move) var(--pg-ease);
-}
-
-@keyframes pg-unfold {
-  from { opacity: 0; transform: translateY(-6px); }
-}
-.pg-branch[data-unfold] { animation: pg-unfold var(--pg-quick) var(--pg-ease); }
+/* A branch the visitor opens. */
+.pg-branch[data-unfold] { animation: swap-in var(--dur-swap) var(--ease-out); }
 
 @media (min-width: 1024px) {
   .pg-input { flex: 0 0 var(--split, 50%); }
@@ -63,7 +46,7 @@
   border-radius: 2px;
   background: var(--fg-subtle);
 }
-.pg-split, .pg-split::after { transition: background-color var(--pg-quick); }
+.pg-split, .pg-split::after { transition: background-color var(--dur-press); }
 .pg-split:hover, .pg-split:active { background: var(--fg-subtle); }
 
 /* One marker for all tabs. --tab-x and --tab-w are set in TabList.tsx. */
@@ -79,16 +62,16 @@
   background: var(--brand);
   transform-origin: left;
   transform: translateX(var(--tab-x, 0)) scaleX(var(--tab-w, 0));
-  transition: transform var(--pg-move) var(--pg-ease);
+  transition: transform var(--dur-move) var(--ease-out);
 }
 
-.pg-chevron { transition: transform var(--pg-quick) var(--pg-ease); }
+.pg-chevron { transition: transform var(--dur-press) var(--ease-out); }
 .pg-chevron[data-open] { transform: rotate(90deg); }
 
 .pg-meter {
   transform-origin: left;
   transform: scaleX(var(--value, 0));
-  transition: transform var(--pg-move) var(--pg-ease);
+  transition: transform var(--dur-move) var(--ease-out);
 }
 @starting-style {
   .pg-meter { transform: scaleX(0); }

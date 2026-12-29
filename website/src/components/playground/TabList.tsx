@@ -1,5 +1,6 @@
 'use client';
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { reducedMotion } from "@/lib/motion";
 import { TABS, type TabId } from "./tabs";
 
 interface TabListProps {
@@ -29,7 +30,7 @@ export function TabList({ active, onSelect, lintCount }: TabListProps) {
     if (tab) {
       const left = Math.min(list.scrollLeft, tab.offsetLeft - 16);
       const right = tab.offsetLeft + tab.offsetWidth + 16 - list.clientWidth;
-      list.scrollTo({ left: Math.max(left, right), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      list.scrollTo({ left: Math.max(left, right), behavior: reducedMotion() ? "auto" : "smooth" });
     }
     const observer = new ResizeObserver(place);
     for (const tab of list.querySelectorAll('[role="tab"]')) observer.observe(tab);

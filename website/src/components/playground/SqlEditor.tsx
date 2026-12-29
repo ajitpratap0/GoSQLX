@@ -79,8 +79,8 @@ const baseTheme = EditorView.theme({
   },
   ".cm-linked": {
     borderRadius: "0.25rem",
-    backgroundColor: "color-mix(in srgb, var(--brand) 24%, transparent)",
-    boxShadow: "0 0 0 2px color-mix(in srgb, var(--brand) 24%, transparent)",
+    backgroundColor: "color-mix(in srgb, var(--accent) 22%, transparent)",
+    boxShadow: "0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent)",
   },
 });
 

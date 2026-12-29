@@ -1,5 +1,6 @@
 'use client';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { reducedMotion } from "@/lib/motion";
 import { childPath, nodeRange, type SqlRange } from "./astLink";
 import CopyAction, { PANE_ACTION } from "./CopyAction";
 import { EmptyNotice, ErrorNotice, PaneHeader } from "./ResultParts";
@@ -33,7 +34,7 @@ interface AstNodeProps {
 const DEFAULT_DEPTH = 3;
 
 const ROW =
-  "-ml-1 flex min-h-7 whitespace-nowrap items-center gap-1.5 rounded-md px-1 text-sm transition-colors hover:bg-fg/[0.07] data-active:bg-brand/20 pointer-coarse:min-h-11";
+  "-ml-1 flex min-h-7 whitespace-nowrap items-center gap-1.5 rounded-md px-1 text-sm transition-colors hover:bg-fg/[0.07] duration-(--dur-press) data-active:bg-accent/[0.22] pointer-coarse:min-h-11";
 
 function Chevron({ open }: { open: boolean }) {
   return (
@@ -222,7 +223,7 @@ export default function AstTab({ data, gif, link }: AstTabProps) {
     if (at.top >= box.top && at.bottom <= box.bottom) return;
     pane.scrollTo({
       top: pane.scrollTop + at.top - box.top - box.height / 2,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      behavior: reducedMotion() ? "auto" : "smooth",
     });
   }, [activePath]);
 

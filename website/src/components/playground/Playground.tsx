@@ -8,7 +8,7 @@ import { DEFAULT_SQL, EXAMPLES, type Example } from "./examples";
 import { EmptyNotice } from "./ResultParts";
 import { SplitHandle } from "./SplitHandle";
 import { TabList } from "./TabList";
-import { TABS, type TabId } from "./tabs";
+import type { TabId } from "./tabs";
 import { useWasm, type GoSQLXApi } from "./WasmLoader";
 import SqlEditor from "./SqlEditor";
 import AstTab from "./AstTab";
@@ -109,8 +109,8 @@ export default function Playground() {
   const [dialect, setDialect] = useState("generic");
   const [transpileTarget, setTranspileTarget] = useState("postgresql");
   const [activeTab, setActiveTab] = useState<TabId>("ast");
-  // Which way the last tab change went, so the new result enters from that side.
-  const [direction, setDirection] = useState(0);
+  // The first result appears at once; later ones replace it with the shared swap.
+  const [switched, setSwitched] = useState(false);
   const [computedResults, setResults] = useState<Results>(EMPTY_RESULTS);
   const resultsRef = useRef(computedResults);
   useEffect(() => {
@@ -185,8 +185,7 @@ export default function Playground() {
   const activeExample = EXAMPLES.find((e) => e.sql === sql);
 
   const selectTab = (tab: TabId) => {
-    const indexOf = (id: TabId) => TABS.findIndex((t) => t.id === id);
-    if (tab !== activeTab) setDirection(Math.sign(indexOf(tab) - indexOf(activeTab)));
+    setSwitched(true);
     setActiveTab(tab);
   };
 
@@ -347,7 +346,7 @@ export default function Playground() {
           >
             {loading && <ParserLoading progress={progress} />}
             {ready && (
-              <div key={activeTab} className="pg-result h-full" style={{ "--from": direction } as React.CSSProperties}>
+              <div key={activeTab} className={`h-full ${switched ? "swap-in" : ""}`}>
                 {activeTab === "ast" && (
                   <AstTab data={results.ast} gif={gif} link={{ sql: results.source ?? "", activePath, onLink: setLink }} />
                 )}

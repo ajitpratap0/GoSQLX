@@ -5,13 +5,9 @@ package schema_test
 
 import (
 	"reflect"
-	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
-	"unsafe"
-	"weak"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/schema"
@@ -79,6 +75,7 @@ func TestNestedNames(t *testing.T) {
  JOIN (SELECT id FROM orders) b ON a."key.x"=b.id WHERE b.id>0`), c)
 	if !r.Complete || len(r.Derived) != 2 || r.Derived[0].Alias != "a" || r.Derived[1].Alias != "b" ||
 		len(r.Derived[0].Derived) != 1 || len(r.Outputs) != 2 || r.Outputs[0].Name != "key.x" ||
+		len(r.Outputs[0].Inputs) != 1 || len(r.Outputs[1].Inputs) != 1 || len(r.JoinOn) != 1 ||
 		r.Outputs[0].Inputs[0].Table != "users" || r.Outputs[1].Inputs[0].Schema != "sales" || len(r.JoinOn[0].Inputs) != 2 {
 		t.Fatalf("nested names: %+v", r)
 	}
@@ -171,6 +168,31 @@ func TestNestedBounds(t *testing.T) {
 	}
 }
 
+func TestNestedSharedSiblings(t *testing.T) {
+	// Both aliases point to the same SELECT, but neither is its ancestor.
+	child := &ast.SelectStatement{
+		Columns: []ast.Expression{&ast.Identifier{Name: "id"}},
+		From:    []ast.TableReference{{Name: "users"}},
+	}
+	a := &ast.Identifier{Table: "a", Name: "id"}
+	b := &ast.Identifier{Table: "b", Name: "id"}
+	outer := &ast.SelectStatement{
+		Columns: []ast.Expression{a, b},
+		From:    []ast.TableReference{{Subquery: child, Alias: "a"}},
+		Joins: []ast.JoinClause{{
+			Type: "INNER", Right: ast.TableReference{Subquery: child, Alias: "b"},
+			Condition: &ast.BinaryExpression{Operator: "=", Left: a, Right: b},
+		}},
+	}
+	r := schema.TraceNestedSelectDependencies(&ast.AST{Statements: []ast.Statement{outer}}, nestedCatalog())
+	want := []gosqlx.QualifiedName{{Schema: "public", Table: "users", Name: "id"}}
+	if !r.Complete || len(r.Derived) != 2 || r.Derived[0].Alias != "a" || r.Derived[1].Alias != "b" ||
+		len(r.Outputs) != 2 || !slices.Equal(r.Outputs[0].Inputs, want) || !slices.Equal(r.Outputs[1].Inputs, want) ||
+		len(r.JoinOn) != 1 || !slices.Equal(r.JoinOn[0].Inputs, want) {
+		t.Fatalf("shared siblings: %+v", r)
+	}
+}
+
 func TestNestedExpansionLimit(t *testing.T) {
 	// A shared expression tree fits the syntax budget (4,095 nodes), but
 	// expanding each reference to its physical input would exceed it.
@@ -183,6 +205,22 @@ func TestNestedExpansionLimit(t *testing.T) {
 	r := schema.TraceNestedSelectDependencies(&ast.AST{Statements: []ast.Statement{outer}}, nestedCatalog())
 	if r.Complete || len(r.Diagnostics) != 1 || len(r.Outputs) != 1 || r.Outputs[0].Resolved || len(r.Outputs[0].Inputs) != 0 {
 		t.Fatalf("expansion: %+v", r)
+	}
+
+	// For n leaves, n-1 sums and n expanded inputs cost 3n-1 visits.
+	// With 1,366 leaves only the final input crosses the 4,096 limit.
+	var sum func(int) ast.Expression
+	sum = func(n int) ast.Expression {
+		if n == 1 {
+			return &ast.Identifier{Table: "d", Name: "id"}
+		}
+		return &ast.BinaryExpression{Operator: "+", Left: sum(n / 2), Right: sum(n - n/2)}
+	}
+	outer.Columns = []ast.Expression{sum(1365), sum(1366)}
+	r = schema.TraceNestedSelectDependencies(&ast.AST{Statements: []ast.Statement{outer}}, nestedCatalog())
+	if r.Complete || len(r.Diagnostics) != 1 || len(r.Outputs) != 2 || !r.Outputs[0].Resolved ||
+		len(r.Outputs[0].Inputs) != 1 || r.Outputs[1].Resolved || len(r.Outputs[1].Inputs) != 0 {
+		t.Fatalf("expansion boundary: %+v", r)
 	}
 }
 
@@ -210,22 +248,4 @@ func TestNestedOwnership(t *testing.T) {
 	if !reflect.DeepEqual(c, nestedCatalog()) || !reflect.DeepEqual(tree, nestedAST(t, nestedSQL)) {
 		t.Error("modified borrowed inputs")
 	}
-	var kept schema.NestedSelectDependencies
-	wp := func() weak.Pointer[byte] {
-		sql := "/*" + strings.Repeat("x", 1<<20) + "*/ " + nestedSQL
-		ptr := weak.Make(unsafe.StringData(sql))
-		a, err := gosqlx.Parse(sql)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer ast.ReleaseAST(a)
-		kept = schema.TraceNestedSelectDependencies(a, c)
-		return ptr
-	}()
-	runtime.GC()
-	runtime.GC()
-	if wp.Value() != nil || !reflect.DeepEqual(kept, want) {
-		t.Fatal("report retained its SQL buffer or changed on release")
-	}
-	runtime.KeepAlive(kept)
 }

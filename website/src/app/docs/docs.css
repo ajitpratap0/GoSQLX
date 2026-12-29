@@ -28,7 +28,7 @@
   background: var(--scrim);
   opacity: 0;
   visibility: hidden;
-  transition: opacity var(--dur-move) var(--ease-out), visibility var(--dur-move);
+  transition: opacity var(--dur-move) var(--ease-spring), visibility var(--dur-move);
 }
 .docs-scrim[data-open] {
   opacity: 1;
@@ -49,13 +49,13 @@
   /* visibility keeps the closed drawer out of the tab order. */
   visibility: hidden;
   transform: translateX(-100%);
-  transition: transform var(--dur-move) var(--ease-out), visibility var(--dur-move);
+  transition: transform var(--dur-move) var(--ease-spring), visibility var(--dur-move);
 }
 .docs-drawer[data-open] {
   visibility: visible;
   transform: none;
   /* Visible from the first frame, so the close button can take focus. */
-  transition: transform var(--dur-move) var(--ease-out);
+  transition: transform var(--dur-move) var(--ease-spring);
 }
 @media (max-width: 1023.98px) {
   .docs-menu-link {
@@ -156,7 +156,7 @@
 .docs-step-title::after {
   display: inline-block;
   color: var(--fg-muted);
-  transition: transform var(--dur-move) var(--ease-out);
+  transition: transform var(--dur-swap) var(--ease-out);
 }
 .docs-step[data-dir='prev'] .docs-step-title::before {
   content: '\2190';

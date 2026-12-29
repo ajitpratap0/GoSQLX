@@ -57,7 +57,7 @@ export default function DocsPage() {
   return (
     <>
       <JsonLd data={jsonLd} />
-      <div className="home-width pb-24 pt-10 sm:pt-16">
+      <div className="home-width pb-20 pt-10 sm:pt-12">
         <div className="grid gap-x-16 gap-y-10 lg:grid-cols-[1fr_1.1fr] lg:items-center">
           <div>
             <h1 className="text-balance text-4xl font-bold sm:text-5xl">GoSQLX Documentation</h1>
@@ -77,7 +77,7 @@ export default function DocsPage() {
           </div>
         </div>
 
-        <div className="mt-16 grid gap-x-16 border-t border-border sm:mt-20 lg:grid-cols-[12rem_1fr]">
+        <div className="mt-12 grid gap-x-16 border-t border-border sm:mt-14 lg:grid-cols-[12rem_1fr]">
           <DocsIndexNav sections={SECTIONS.map(({ id, category }) => ({ id, label: category }))} />
           <div className="min-w-0">
             {SECTIONS.map((group) => (

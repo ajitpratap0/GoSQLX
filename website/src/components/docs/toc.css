@@ -24,10 +24,9 @@
   transform-origin: top;
   opacity: 0;
 }
-/* The glide starts only once the marker has a place, so it never flies in on load. */
+/* TrackedList moves it on the site's spring. */
 .docs-tracked[data-marked] > .docs-marker {
   opacity: 1;
-  transition: transform var(--dur-move) var(--ease-out);
 }
 
 .docs-toc-link,

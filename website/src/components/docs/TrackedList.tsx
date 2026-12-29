@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useImperativeHandle, useRef, type Dispatch, type ReactNode, type Ref } from 'react';
+import { reducedMotion, spring, type Motion } from '@/lib/motion';
 import './toc.css';
 
 export interface TrackedListHandle {
@@ -10,6 +11,19 @@ export interface TrackedListHandle {
    */
   follow: Dispatch<number>;
 }
+
+/** Where the marker is drawn, where it is going, and how fast it moves. In pixels. */
+interface Marker {
+  top: number;
+  height: number;
+  goal: { top: number; height: number };
+  speed: { top: number; height: number };
+  /** Time of the last drawn frame, and the request for the next one. */
+  drawn: number;
+  frame: number;
+}
+
+const arrived = ({ offset, velocity }: Motion) => Math.abs(offset) < 0.1 && Math.abs(velocity) < 2;
 
 /** Offset from `root`, ignoring transforms, so a row that is still gliding counts as arrived. */
 function offsetIn(root: HTMLElement, el: HTMLElement): number {
@@ -25,7 +39,8 @@ function offsetIn(root: HTMLElement, el: HTMLElement): number {
 /**
  * A list of links with one marker beside the current one. The marker is a single element
  * placed from the links' boxes, so it travels between them instead of blinking from one to
- * the next. By default it sits at the `a[aria-current]` link, and `current` must change
+ * the next. It moves on the site's spring and keeps its speed when the target changes, so it
+ * stays smooth while scrolling moves the target on every frame. By default it sits at the `a[aria-current]` link, and `current` must change
  * whenever that link does. A list that tracks scrolling drives it with `follow` instead.
  */
 export function TrackedList({
@@ -41,6 +56,7 @@ export function TrackedList({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const position = useRef<number | null>(null);
+  const marker = useRef<Marker | null>(null);
   const placeRef = useRef<(() => void) | null>(null);
 
   useImperativeHandle(ref, () => ({
@@ -54,26 +70,61 @@ export function TrackedList({
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
+
+    const draw = ({ top, height }: Marker) => {
+      root.style.setProperty('--marker-y', `${top.toFixed(2)}px`);
+      root.style.setProperty('--marker-h', height.toFixed(2));
+    };
+    const step = (now: number) => {
+      const m = marker.current;
+      if (!m) return;
+      const seconds = Math.max(0, now - m.drawn) / 1000;
+      const top = spring({ offset: m.top - m.goal.top, velocity: m.speed.top }, seconds);
+      const height = spring({ offset: m.height - m.goal.height, velocity: m.speed.height }, seconds);
+      const done = arrived(top) && arrived(height);
+      m.top = m.goal.top + (done ? 0 : top.offset);
+      m.height = m.goal.height + (done ? 0 : height.offset);
+      m.speed = done ? { top: 0, height: 0 } : { top: top.velocity, height: height.velocity };
+      m.drawn = now;
+      m.frame = done ? 0 : requestAnimationFrame(step);
+      draw(m);
+    };
+    const stop = () => {
+      if (marker.current) cancelAnimationFrame(marker.current.frame);
+    };
+
     const place = () => {
       const links = [...root.querySelectorAll<HTMLElement>('a')];
       const at = position.current;
       const from = at === null ? root.querySelector<HTMLElement>('a[aria-current]') : links.at(Math.floor(at));
       // offsetParent is null while the link sits in a closed group: hide the marker then.
       if (!from?.offsetParent) {
+        stop();
+        marker.current = null;
         root.removeAttribute('data-marked');
         return;
       }
       const to = (at === null ? undefined : links.at(Math.ceil(at))) ?? from;
       const part = at === null ? 0 : at % 1;
       const mix = (a: number, b: number) => a + (b - a) * part;
-      const top = mix(offsetIn(root, from), offsetIn(root, to));
-      root.style.setProperty('--marker-y', `${top.toFixed(1)}px`);
-      root.style.setProperty('--marker-h', mix(from.offsetHeight, to.offsetHeight).toFixed(1));
-      if (!root.hasAttribute('data-marked')) {
-        // Apply the first position before the glide is switched on.
-        void getComputedStyle(root.firstElementChild as Element).transform;
+      const goal = {
+        top: mix(offsetIn(root, from), offsetIn(root, to)),
+        height: mix(from.offsetHeight, to.offsetHeight),
+      };
+      const m = marker.current;
+      if (!m || reducedMotion()) {
+        // The first position is not a move, so the marker never flies in.
+        stop();
+        marker.current = { ...goal, goal, speed: { top: 0, height: 0 }, drawn: 0, frame: 0 };
+        draw(marker.current);
         root.setAttribute('data-marked', '');
+        return;
       }
+      m.goal = goal;
+      if (m.frame) return;
+      // The time of the frame on screen, so it leaves together with the rows of useMoveOnChange.
+      m.drawn = Number(document.timeline.currentTime);
+      m.frame = requestAnimationFrame(step);
     };
     placeRef.current = place;
     place();
@@ -82,6 +133,8 @@ export function TrackedList({
     observer.observe(root);
     return () => {
       observer.disconnect();
+      stop();
+      if (marker.current) marker.current.frame = 0;
     };
   }, [current]);
 

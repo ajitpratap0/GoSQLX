@@ -63,7 +63,7 @@ export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerPars
   };
 
   return (
-    <div ref={demo} className="mt-10 grid gap-6 lg:grid-cols-[18rem_1fr] lg:gap-16">
+    <div ref={demo} className="reveal mt-10 grid gap-6 lg:grid-cols-[18rem_1fr] lg:gap-16">
       {/* Phones get the native picker; wider screens show every query at once. */}
       <label className="block lg:hidden">
         <span className="mb-2 block text-sm font-medium text-fg">Query</span>

@@ -18,7 +18,7 @@ export function ScrollClock({ max, children }: { max: number; children: ReactNod
   return (
     <div ref={ref}>
       {children}
-      <p className="mt-6 text-xs text-fg-muted">
+      <p className="leaves mt-6 text-xs text-fg-muted">
         Shorter is faster.
         <span className="motion-reduce:hidden">
           {' '}Scrolling runs the clock:{' '}

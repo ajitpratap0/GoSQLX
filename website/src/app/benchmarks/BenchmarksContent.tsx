@@ -39,9 +39,9 @@ function Code({ children }: { children: ReactNode }) {
 }
 
 /** Hardware, versions and date behind one set of numbers. */
-function RunFacts({ facts }: { facts: [string, ReactNode][] }) {
+function RunFacts({ facts, motion = 'reveal' }: { facts: [string, ReactNode][]; motion?: 'reveal' | 'leaves' }) {
   return (
-    <dl className="mt-6 flex flex-wrap gap-x-10 gap-y-4 text-sm">
+    <dl className={`${motion} mt-6 flex flex-wrap gap-x-10 gap-y-4 text-sm`}>
       {facts.map(([term, detail]) => (
         <div key={term}>
           <dt className="text-xs text-fg-subtle">{term}</dt>
@@ -95,7 +95,7 @@ export function BenchmarksContent() {
   return (
     <>
       <section className="home-width pb-16 pt-10 sm:pb-20 sm:pt-16">
-        <div className="grid gap-x-16 gap-y-6 lg:grid-cols-[1.25fr_1fr] lg:items-end">
+        <div className="leaves grid gap-x-16 gap-y-6 lg:grid-cols-[1.25fr_1fr] lg:items-end">
           <h1 className="text-display font-bold text-fg text-balance" style={{ letterSpacing: '-0.035em' }}>
             SQL parser benchmarks you can rerun
           </h1>
@@ -119,6 +119,7 @@ export function BenchmarksContent() {
             Time to turn a tokenized query into a syntax tree. Tokenizing is not included.
           </SectionHeading>
           <RunFacts
+            motion="leaves"
             facts={[
               ['Hardware', BENCH_ENV.hardware],
               ['Go version', BENCH_ENV.goVersion],
@@ -130,8 +131,9 @@ export function BenchmarksContent() {
           <div className="mt-10">
             <ScrollClock max={slowestParse}>
               <ul className="space-y-6">
+                {/* On screen when the page opens, so only the bars come in with the scroll. */}
                 {PARSE_BENCHMARKS.map((b) => (
-                  <li key={b.name} className="grid gap-x-8 gap-y-2 sm:grid-cols-[1fr_auto] lg:grid-cols-[17rem_1fr_13rem] lg:items-center">
+                  <li key={b.name} className="leaves grid gap-x-8 gap-y-2 sm:grid-cols-[1fr_auto] lg:grid-cols-[17rem_1fr_13rem] lg:items-center">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-fg">{b.name}</p>
                       <p className="mt-0.5 font-mono text-xs text-fg-muted">{b.query}</p>
@@ -149,7 +151,7 @@ export function BenchmarksContent() {
             </ScrollClock>
           </div>
 
-          <div className="-mb-3 mt-8">
+          <div className="reveal -mb-3 mt-8">
             <Disclosure summary="Show the table with CI limits">
               <div className="overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Parse benchmark table (scrollable)">
                 <table className="bench-table min-w-[40rem]">
@@ -200,12 +202,12 @@ export function BenchmarksContent() {
 
           <CompetitorExplorer parsers={explorerParsers} queries={queries} />
 
-          <p className="mt-10 max-w-3xl text-sm text-fg-muted text-pretty">
+          <p className="reveal mt-10 max-w-3xl text-sm text-fg-muted text-pretty">
             <strong className="text-fg">Read with care.</strong> {COMPETITOR_RUN.caveat} See also the{' '}
             <Link href="/compare/" className={link}>feature comparison</Link>.
           </p>
 
-          <div className="-mb-3 mt-8">
+          <div className="reveal -mb-3 mt-8">
             <Disclosure summary={`Show all ${queries.length} queries in a table`}>
               <div className="overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Parser comparison table (scrollable)">
                 <table className="bench-table min-w-[52rem]">
@@ -266,7 +268,7 @@ export function BenchmarksContent() {
           <div className="mt-10 grid gap-12 lg:grid-cols-[1fr_22rem] lg:gap-16">
             <ol className="min-w-0 space-y-8">
               {reproduceSteps.map((step) => (
-                <li key={step.title}>
+                <li key={step.title} className="reveal">
                   <h3 className="mb-3 text-base font-semibold text-fg">{step.title}</h3>
                   <HighlightedCode code={step.command} lang="bash" label={`${step.title} command`} />
                   <p className="mt-2 text-sm text-fg-muted">{step.note}</p>
@@ -274,16 +276,16 @@ export function BenchmarksContent() {
               ))}
             </ol>
             <div className="min-w-0">
-              <h3 className="text-base font-semibold text-fg">How they were measured</h3>
+              <h3 className="reveal text-base font-semibold text-fg">How they were measured</h3>
               <ul className="mt-3 list-disc space-y-3 pl-5 text-sm text-fg-muted marker:text-fg-subtle">
                 {methodology.map((item, i) => (
-                  <li key={i}>{item}</li>
+                  <li key={i} className="reveal">{item}</li>
                 ))}
               </ul>
-              <h3 className="mt-8 text-base font-semibold text-fg">Source files</h3>
+              <h3 className="reveal mt-8 text-base font-semibold text-fg">Source files</h3>
               <ul className="mt-3 space-y-3 text-sm text-fg-muted">
                 {sources.map((s) => (
-                  <li key={s.href} className="wrap-anywhere">
+                  <li key={s.href} className="reveal wrap-anywhere">
                     {s.label}
                     <br />
                     <a href={s.href} className={link}>{s.text}</a>
@@ -293,7 +295,7 @@ export function BenchmarksContent() {
             </div>
           </div>
 
-          <div className="mt-16 flex flex-wrap items-center gap-x-6 gap-y-4 border-t border-border pt-8">
+          <div className="reveal mt-16 flex flex-wrap items-center gap-x-6 gap-y-4 border-t border-border pt-8">
             <p className="text-base text-fg">Ready to use GoSQLX in your project?</p>
             <div className="flex flex-wrap gap-3">
               <Button href="/docs/getting-started/" variant="primary">Get Started</Button>

@@ -35,7 +35,7 @@ export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerPars
   const options = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   useInView(demo);
-  useScrollProgress(list, { mode: 'enter' });
+  useScrollProgress(list);
   useMoveOnChange(options, activeId);
   useMoveOnChange(list, activeId);
 

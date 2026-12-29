@@ -54,3 +54,14 @@ test('rankRelated: rare shared tags first, ties in the given order', () => {
   assert.deepEqual(rankRelated(list, 'self').map((a) => a.slug), ['ci', 'new', 'old', 'none']);
   assert.deepEqual(rankRelated(list, 'missing').map((a) => a.slug), list.map((a) => a.slug));
 });
+
+test('the list mark follows the scroll and is halfway when the active row changes', async () => {
+  const { markPath, rowAt } = await import('../src/lib/list-track.ts');
+  const track = { bottoms: [100, 300, 400], travel: 800, maxScroll: 1000 };
+  assert.deepEqual([0, 199, 201, 599, 601, 1000].map((y) => rowAt(track, y)), [0, 0, 1, 1, 2, 2]);
+  const path = markPath(track);
+  assert.deepEqual(path.map((k) => k.transform.match(/[\d.]+/)[0]), ['0', '0', '100', '100', '300', '300']);
+  assert.ok(path.every((k, i) => k.offset >= 0 && k.offset <= 1 && (i === 0 || k.offset >= path[i - 1].offset)));
+  assert.equal((path[1].offset + path[2].offset) / 2, 0.2);
+  assert.equal(rowAt({ bottoms: [100, 200], travel: -50, maxScroll: 0 }, 0), 0);
+});

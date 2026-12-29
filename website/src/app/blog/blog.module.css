@@ -1,20 +1,25 @@
 /* Blog list and post layout. Colours, easing and code surfaces come from globals.css. */
 
 /* ---- List: one mark sits beside the row whose code is on show ---- */
-.mark {
+.carrier {
   display: none;
 }
 @media (min-width: 1024px) {
-  /* The box travels (useMoveOnChange); the line inside takes the height of the row,
-     by scaling 1px, so it never lays out the page. */
-  .mark {
+  /* The carrier follows the page scroll. The mark in it moves to the exact post at rest.
+     Its line takes the height of the row by scaling 1px, so it never lays out the page. */
+  .carrier {
     position: absolute;
+    top: 0;
     left: 0;
     z-index: 1;
     display: block;
+    pointer-events: none;
+  }
+  .mark {
+    position: absolute;
+    display: block;
     width: 2px;
     height: 1px;
-    pointer-events: none;
   }
   .mark::before {
     content: '';
@@ -28,23 +33,13 @@
   .mark[data-live]::before {
     transition: transform var(--dur-move) var(--ease-spring);
   }
-  /* Beside a post that rises with the scroll, the line rises with it (.reveal). */
-  @media (prefers-reduced-motion: no-preference) {
-    @supports (animation-timeline: view()) {
-      .mark[data-rises]::before {
-        animation: rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both;
-        animation-timeline: view();
-        animation-range: cover 0% cover min(45svh, 24rem);
-      }
-    }
-  }
   .list a {
     padding-inline: 1.25rem;
   }
 }
 
 @keyframes rise {
-  from { translate: 0 var(--rise, 4rem); }
+  from { translate: 0 1rem; }
 }
 
 /* ---- Preview: every excerpt shares one grid cell, so the frame never resizes ---- */
@@ -56,9 +51,13 @@
   grid-area: 1 / 1;
   min-width: 0;
   visibility: hidden;
+  opacity: 0;
+  /* One text fades into the next in place. Moving it too would flicker during a scroll. */
+  transition: opacity var(--dur-press), visibility var(--dur-press);
 }
 .excerpt[data-active] {
   visibility: visible;
+  opacity: 1;
 }
 .code {
   display: block;
@@ -98,7 +97,6 @@
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
     .body > :is(:global(.code-block), :global(.docs-table-wrap)) {
-      --rise: 1rem;
       animation: rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both;
       animation-timeline: view();
       animation-range: cover 0% cover min(45svh, 24rem);

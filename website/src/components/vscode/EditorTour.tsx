@@ -1,0 +1,272 @@
+'use client';
+
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import demo from '@/generated/vscode-demo.json';
+import { PROJECT } from '@/data/metrics';
+import { highlightSql } from '@/lib/sql-highlight';
+import { useLinkedHighlight } from '@/components/ui/useLinkedHighlight';
+import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
+import { settle, useScrollProgress } from '@/components/ui/useScrollProgress';
+import { editorLines, type Problem } from './editor-text';
+import styles from './editor-tour.module.css';
+
+type StepId = 'errors' | 'help' | 'complete' | 'lint' | 'format';
+type Profile = keyof typeof demo.lint;
+
+/** The published v1.20.0 extension has no lint setting yet; the label goes away with the next version bump. */
+const LINT_IS_PUBLISHED = PROJECT.version !== 'v1.20.0';
+
+const PROFILES: { id: Profile; label: string }[] = [
+  { id: 'off', label: 'Off' },
+  { id: 'core', label: 'Core' },
+  { id: 'full', label: 'Full' },
+];
+
+const before = demo.lint.full.problems.length;
+const after = demo.formatted.problems.length;
+
+const STEPS: { id: StepId; tab: string; title: string; body: ReactNode }[] = [
+  {
+    id: 'errors',
+    tab: 'Errors',
+    title: 'See mistakes as you type',
+    body: 'The parser checks the file while you edit, underlines the word that breaks the query and says what it expected.',
+  },
+  {
+    id: 'help',
+    tab: 'Help',
+    title: 'Look up a keyword in place',
+    body: 'Point at or tap a keyword to read what it does, with an example. Try the underlined words in the editor.',
+  },
+  {
+    id: 'complete',
+    tab: 'Complete',
+    title: 'Finish clauses faster',
+    body: 'Type a letter or two and pick a keyword, function or snippet. Choose one from the list to put it in the query.',
+  },
+  {
+    id: 'lint',
+    tab: 'Lint',
+    title: 'Choose how strict to be',
+    body: (
+      <>
+        Core checks style with rules L001 to L010. Full runs all {PROJECT.lintRuleCount}. The setting is{' '}
+        <code>gosqlx.lintProfile</code> and it starts off.
+        {!LINT_IS_PUBLISHED && ' It arrives in the next release of the extension.'}
+      </>
+    ),
+  },
+  {
+    id: 'format',
+    tab: 'Format',
+    title: 'Format the whole file at once',
+    body: (
+      <>
+        Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd>, or <kbd>Cmd</kbd> <kbd>Shift</kbd> <kbd>F</kbd> on a Mac. Here it
+        clears {before - after} of the {before} warnings from the full lint profile. The last one needs you to name the columns.
+      </>
+    ),
+  },
+];
+
+const LAST = STEPS.length - 1;
+
+/** The text a problem points at and its row in the list light up together. */
+const linkId = (p: Problem) => `${p.line}-${p.start}`;
+
+/** The heading comes in as children, so it stays in view with the editor and is not client code. */
+export function EditorTour({ children }: { children: ReactNode }) {
+  const [active, setActive] = useState(0);
+  const [word, setWord] = useState('where');
+  const [picked, setPicked] = useState<string | null>(null);
+  const [profile, setProfile] = useState<Profile>('full');
+  const [formatted, setFormatted] = useState(true);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const windowRef = useRef<HTMLDivElement>(null);
+  const codeRef = useRef<HTMLDivElement>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const listButton = useRef<HTMLButtonElement>(null);
+  const step = STEPS[active].id;
+
+  // Each step takes an equal share of the scroll. The tour rests on its first
+  // step, which is also what the server HTML shows.
+  const seek = useScrollProgress(trackRef, {
+    mode: 'pin',
+    rest: 0,
+    onProgress: (p) => {
+      const position = p * STEPS.length;
+      setActive(Math.min(LAST, Math.floor(position)));
+      tabsRef.current?.style.setProperty('--at', settle(Math.min(LAST, Math.max(0, position - 0.5))).toFixed(3));
+    },
+  });
+  const select = (i: number) => {
+    seek((i + 0.5) / STEPS.length);
+  };
+
+  // The pressed button disappears, so focus moves to the one that takes its place.
+  const pick = (label: string | null) => {
+    flushSync(() => {
+      setPicked(label);
+    });
+    (label === null ? listButton : undoButton).current?.focus({ preventScroll: true });
+  };
+
+  const suggestion = demo.suggestions.find((s) => s.label === picked);
+  const file: { sql: string; problems: Problem[] } = {
+    errors: demo.typo,
+    help: demo.fixed,
+    complete: suggestion?.after ?? demo.typing,
+    lint: demo.lint[profile],
+    format: formatted ? demo.formatted : demo.lint.full,
+  }[step];
+
+  useMoveOnChange(codeRef, file.sql);
+  useLinkedHighlight(windowRef);
+  const lines = editorLines(file.sql, file.problems, highlightSql);
+  const help = demo.hovers.find((h) => h.word === word);
+  const count = file.problems.length;
+  const summary = count === 0 ? 'No problems' : `${count} ${count === 1 ? 'problem' : 'problems'}`;
+
+  return (
+    <div ref={trackRef} className={`scroll-track home-width ${styles.track}`}>
+      <div className="scroll-pin">
+        {children}
+        <div className={styles.tour}>
+          <div ref={tabsRef} className={styles.tabs} role="group" aria-label="Editor features">
+            {STEPS.map((s, i) => (
+              <button key={s.id} type="button" aria-current={i === active ? 'step' : undefined} onClick={() => { select(i); }}>
+                {s.tab}
+              </button>
+            ))}
+            <span aria-hidden="true" className={`marker ${styles.mark}`} />
+          </div>
+
+          <ol className={styles.steps}>
+            {STEPS.map((s, i) => (
+              <li key={s.id} data-active={i === active ? '' : undefined} style={{ '--i': i } as CSSProperties}>
+                <h3>
+                  <span className="lg:hidden">{s.title}</span>
+                  <button type="button" className="max-lg:hidden" aria-current={i === active ? 'step' : undefined} onClick={() => { select(i); }}>
+                    {s.title}
+                  </button>
+                </h3>
+                <p>{s.body}</p>
+              </li>
+            ))}
+          </ol>
+
+        <div ref={windowRef} className={styles.window} role="group" aria-label="Example file in the editor">
+          <div className={styles.bar}>
+            <span className="font-mono text-fg">orders.sql</span>
+            {step === 'lint' && (
+              <fieldset className={`${styles.choices} swap-in`}>
+                <legend className="sr-only">Lint profile</legend>
+                {PROFILES.map((p) => (
+                  <label key={p.id}>
+                    <input type="radio" name="lint-profile" checked={p.id === profile} onChange={() => { setProfile(p.id); }} className="sr-only" />
+                    {p.label}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {step === 'format' && (
+              <button type="button" className={`${styles.action} pressable swap-in`} onClick={() => { setFormatted(!formatted); }}>
+                {formatted ? 'Undo' : 'Format SQL'}
+              </button>
+            )}
+            {step === 'complete' && picked !== null && (
+              <button ref={undoButton} type="button" className={`${styles.action} pressable swap-in`} onClick={() => pick(null)}>
+                Undo
+              </button>
+            )}
+          </div>
+
+          <div className={styles.body}>
+            <div ref={codeRef} tabIndex={0} className={`${styles.code} font-mono`} role="region" aria-label="SQL in the editor">
+              <code>
+                {lines.map((words, row) => (
+                  <span key={row} className={styles.line}>
+                    {words.map((w, i) => {
+                      const end = i > 0 ? words[i - 1].start + words[i - 1].text.length : 0;
+                      const content = w.pieces.map((p, j) => (
+                        <span key={j} className={p.cls} data-problem={p.problem && (p.problem.error ? 'error' : 'warning')} data-link={p.problem && linkId(p.problem)}>
+                          {p.text}
+                        </span>
+                      ));
+                      const hasHelp = step === 'help' && demo.hovers.some((h) => h.word === w.text);
+                      return (
+                        <span key={w.key}>
+                          {' '.repeat(w.start - end)}
+                          {hasHelp ? (
+                            <button
+                              type="button"
+                              data-move={w.key}
+                              className={styles.lookup}
+                              aria-pressed={w.text === word}
+                              onPointerEnter={() => setWord(w.text)}
+                              onFocus={() => setWord(w.text)}
+                              onClick={() => setWord(w.text)}
+                            >
+                              {content}
+                            </button>
+                          ) : (
+                            <span data-move={w.key} className={styles.word}>
+                              {content}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                    {step === 'complete' && row === lines.length - 1 && <span className={styles.caret} aria-hidden="true" />}
+                    {'\n'}
+                  </span>
+                ))}
+              </code>
+            </div>
+
+            {step === 'help' && help && (
+              <div className={`${styles.popup} swap-in`} role="status">
+                <p className="text-fg">
+                  <strong>{help.word.toUpperCase()}</strong> {help.summary}
+                </p>
+                <p className="mt-1 font-mono text-xs text-fg-muted">{help.example}</p>
+              </div>
+            )}
+            {step === 'complete' && picked === null && (
+              <ul className={`${styles.popup} ${styles.list} swap-in`} aria-label="Suggestions">
+                {demo.suggestions.map((s, i) => (
+                  <li key={s.label}>
+                    <button ref={i === 0 ? listButton : undefined} type="button" onClick={() => pick(s.label)}>
+                      <span className="font-mono text-fg">{s.label}</span>
+                      <span className="text-fg-muted">{s.detail}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className={styles.problems}>
+            <p className={styles.count} role="status">
+              {summary}
+            </p>
+            <ul aria-label="Problems">
+              {file.problems.map((p) => (
+                <li key={`${step}-${p.line}-${p.start}-${p.code}`} data-link={linkId(p)} className="swap-in">
+                  <span className={p.error ? 'text-danger' : 'text-warn'}>{p.code}</span>
+                  <span className="min-w-0 text-fg">{p.text}</span>
+                  <span className="text-fg-muted">
+                    {p.line + 1}:{p.start + 1}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+      </div>
+    </div>
+  );
+}

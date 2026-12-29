@@ -1,0 +1,257 @@
+/* The VS Code page's editor. It holds still while the page scrolls through its
+   steps; the motion itself is the shared system in src/app/motion.css. */
+.track { --travel: 260; }
+
+.tour {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 1rem;
+}
+
+/* Small screens: tabs, the editor, then the text of the current step. */
+.tabs {
+  --count: 5;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  margin-bottom: 0.5rem;
+}
+.tabs button {
+  min-height: 2.75rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--fg-muted);
+  transition: color var(--dur-press);
+}
+.tabs button:hover,
+.tabs button[aria-current] { color: var(--fg); }
+.mark {
+  bottom: 0;
+  height: 2px;
+  background: var(--brand);
+}
+
+/* All step texts share one cell, so the block keeps its height between steps. */
+.steps {
+  display: grid;
+  order: 1;
+  margin-top: 1rem;
+}
+.steps li { grid-area: 1 / 1; }
+.steps li:not([data-active]) { visibility: hidden; }
+.steps h3 { font-size: 1.125rem; }
+.steps p {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--fg-muted);
+  text-wrap: pretty;
+}
+@media (scripting: none) {
+  .tabs { display: none; }
+  .steps { gap: 1.5rem; }
+  .steps li { grid-area: auto; }
+  .steps li:not([data-active]) { visibility: visible; }
+}
+
+/* Large screens: every step is listed beside the editor, on a rail that fills as you scroll. */
+@media (min-width: 64rem) {
+  .tour {
+    grid-template-columns: 22rem minmax(0, 1fr);
+    column-gap: 3.5rem;
+    margin-top: 2.5rem;
+  }
+  .tabs { display: none; }
+  .steps {
+    order: 0;
+    align-content: space-between;
+    gap: 0;
+    margin: 0;
+  }
+  .steps li {
+    position: relative;
+    grid-area: auto;
+    padding: 0.5rem 0 0.5rem 1.25rem;
+  }
+  .steps li:not([data-active]) { visibility: visible; }
+  .steps li::before,
+  .steps li::after {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 2px;
+    background: color-mix(in srgb, var(--fg) 10%, transparent);
+  }
+  .steps li::after {
+    background: var(--brand);
+    transform: scaleY(clamp(0, (var(--p, 0) * 5 - var(--i)) * 2.5, 1));
+    transform-origin: top;
+  }
+  .steps h3 { font-size: 1rem; }
+  .steps button { width: 100%; text-align: left; cursor: pointer; }
+  /* The whole step is the button's target. */
+  .steps button::after { content: ''; position: absolute; inset: 0; }
+  .steps h3 { color: var(--fg-muted); transition: color var(--dur-press); }
+  .steps li:hover h3,
+  .steps li[data-active] h3 { color: var(--fg); }
+  .steps p { font-size: 0.8125rem; }
+}
+.steps kbd {
+  padding: 0.1em 0.4em;
+  border: 1px solid var(--code-border);
+  border-radius: 0.25rem;
+  background: var(--code-bg);
+  font-size: 0.8em;
+  color: var(--fg);
+}
+.steps code { font-size: 0.9em; color: var(--fg); }
+
+.window {
+  overflow: hidden;
+  border: 1px solid var(--code-border);
+  border-radius: 0.75rem;
+  background: var(--code-bg);
+}
+.bar {
+  display: flex;
+  height: 3rem;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 1rem 0.25rem;
+  border-bottom: 1px solid var(--code-border);
+  font-size: 0.8125rem;
+}
+.choices { display: flex; }
+.choices label,
+.action {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  padding-inline: 0.75rem;
+  border-radius: 0.5rem;
+  font-weight: 500;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.choices label:hover { color: var(--fg); }
+.choices label:has(:checked) {
+  color: var(--fg);
+  text-decoration: underline 2px var(--brand);
+  text-underline-offset: 0.4em;
+}
+.choices label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.action { color: var(--accent); }
+
+.body {
+  position: relative;
+  height: 8.5rem;
+}
+.code {
+  position: relative;
+  height: 100%;
+  overflow: auto hidden;
+  padding-block: 0.75rem;
+  white-space: pre;
+  counter-reset: line;
+  font-size: clamp(0.7rem, 3.1vw, 0.875rem);
+  line-height: 1.75rem;
+}
+.line { display: block; padding-right: 1rem; }
+.line::before {
+  counter-increment: line;
+  content: counter(line);
+  content: counter(line) / '';
+  display: inline-block;
+  width: 2.25rem;
+  padding-right: 1rem;
+  text-align: right;
+  color: var(--fg-subtle);
+}
+.word,
+.lookup { display: inline-block; }
+.lookup {
+  cursor: help;
+  text-decoration: underline dotted 1px var(--fg-subtle);
+  text-underline-offset: 0.35em;
+  transition: background-color var(--dur-press);
+}
+.lookup[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+.code [data-problem] {
+  text-decoration: underline wavy 1px var(--warn);
+  text-underline-offset: 0.3em;
+}
+.code [data-problem='error'] { text-decoration-color: var(--danger); }
+
+.caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  vertical-align: -0.15em;
+  background: var(--fg);
+}
+
+.popup {
+  position: absolute;
+  left: 2.25rem;
+  right: 1rem;
+  top: 4.75rem;
+  max-width: 26rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--code-border);
+  border-radius: 0.5rem;
+  background: var(--bg-overlay);
+  box-shadow: 0 8px 24px var(--glass-hover-shadow);
+  font-size: 0.875rem;
+}
+.list {
+  top: 6.25rem;
+  z-index: 1;
+  max-width: 20rem;
+  padding: 0.25rem;
+}
+.list button {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-inline: 0.75rem;
+  border-radius: 0.25rem;
+  font-size: 0.8125rem;
+  text-align: left;
+}
+.list button:hover,
+.list button:focus-visible { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+.problems {
+  height: 13.5rem;
+  border-top: 1px solid var(--code-border);
+  font-size: 0.8125rem;
+}
+.count { padding: 0.5rem 1rem 0.25rem; font-weight: 500; color: var(--fg-muted); }
+.problems ul { padding-inline: 1rem; }
+.problems li {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  line-height: 1.375rem;
+}
+/* Rows of a longer list stay on one line, so the panel never needs its own scrolling. */
+.problems li:not(:only-child) > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (min-width: 64rem) {
+  .body { height: 9.5rem; }
+  .code { font-size: 1rem; line-height: 2rem; }
+  .popup { top: 5.5rem; }
+  .list { top: 7.25rem; }
+  .problems { height: 14rem; }
+}
+/* Fits all five suggestions where a mouse makes 44px rows unnecessary. */
+@media (hover: hover) and (pointer: fine) {
+  .list button { min-height: 2rem; }
+}

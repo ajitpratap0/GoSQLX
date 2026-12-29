@@ -1,0 +1,1 @@
+- The VS Code page on gosqlx.dev now has an interactive editor that follows the page as you scroll. Its errors, keyword help, suggestions, lint warnings and formatting are recorded from the extension's language server at build time.

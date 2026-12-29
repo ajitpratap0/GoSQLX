@@ -1,110 +1,110 @@
-import { FadeIn } from '@/components/ui/FadeIn';
-import { GlassCard } from '@/components/ui/GlassCard';
+import Link from 'next/link';
+import demo from '@/generated/vscode-demo.json';
 import { Button } from '@/components/ui/Button';
 import { HighlightedCode } from '@/components/ui/CodeBlock';
-import { DIALECT_NAMES } from '@/data/metrics';
+import { SectionHeading } from '@/components/home/SectionHeading';
+import { EditorTour } from '@/components/vscode/EditorTour';
+import { PROJECT } from '@/data/metrics';
 
+const MARKETPLACE = 'https://marketplace.visualstudio.com/items?itemName=ajitpratap0.gosqlx';
+const INSTALL = 'code --install-extension ajitpratap0.gosqlx';
 
 const SETTINGS_JSON = `{
-  "gosqlx.executablePath": "/usr/local/bin/gosqlx",
-  "gosqlx.forcePathLookup": false
+  "gosqlx.dialect": "postgresql",
+  "editor.formatOnSave": true
 }`;
 
-const features = [
+const SETTINGS = [
   {
-    title: 'Real-time Diagnostics',
-    description: 'Instant SQL error detection as you type, with precise position information and actionable messages.',
+    name: 'gosqlx.dialect',
+    text: `Which SQL grammar to check against. It starts as generic; the ${demo.extension.dialects.length} choices include ${PROJECT.dialectCount} databases with their own grammar.`,
   },
   {
-    title: 'SQL Formatting',
-    description: 'Auto-format SQL files on save or on demand. Consistent, readable output every time.',
+    name: 'gosqlx.executablePath',
+    text: 'Use your own gosqlx build instead of the bundled one.',
   },
   {
-    title: 'Linting L001\u2013L030',
-    description: '30 built-in lint rules covering SELECT *, missing WHERE on UPDATE/DELETE, implicit joins, and more.',
-  },
-  {
-    title: 'Multi-dialect',
-    description: `Supports ${DIALECT_NAMES.join(', ')} out of the box.`,
-  },
-  {
-    title: 'Bundled Binary',
-    description: 'Ships with the GoSQLX binary for your platform. No external dependencies required.',
-  },
-  {
-    title: 'LSP-powered',
-    description: 'Full Language Server Protocol integration for hover info, diagnostics, and formatting.',
+    name: 'gosqlx.forcePathLookup',
+    text: 'Skip the bundled binary and take gosqlx from your PATH.',
   },
 ];
 
+function InstallButton() {
+  return (
+    <Button variant="primary" href={MARKETPLACE} external aria-label="Install Extension (opens in new tab)">
+      Install Extension
+    </Button>
+  );
+}
+
 export function VscodeContent() {
   return (
-    <div className="min-h-screen">
-      {/* Hero */}
-      <section className="section-padding pt-24 pb-16 text-center">
-        <div className="container-width">
-          <FadeIn>
-            <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight text-fg">
-              GoSQLX for VS Code
-            </h1>
-            <p className="mt-4 text-lg text-fg-muted max-w-2xl mx-auto">
-              Real-time SQL validation, formatting, and linting directly in your editor.
-              Powered by the GoSQLX parser with multi-dialect support.
+    <>
+      <section className="home-width pb-12 pt-10 sm:pb-16 sm:pt-16">
+        <div className="grid gap-x-16 gap-y-6 lg:grid-cols-[1.25fr_1fr] lg:items-end">
+          <h1 className="text-display font-bold text-fg text-balance" style={{ letterSpacing: '-0.035em' }}>
+            GoSQLX for VS Code
+          </h1>
+          <div>
+            <p className="max-w-xl text-base text-fg-muted text-pretty sm:text-lg">
+              Your editor checks, explains, completes and formats SQL as you write it. The parser runs on your machine.
             </p>
-            <div className="mt-8">
-              <Button
-                variant="primary"
-                href="https://marketplace.visualstudio.com/items?itemName=ajitpratap0.gosqlx"
-                external
-                aria-label="Install Extension (opens in new tab)"
-              >
-                Install Extension
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <InstallButton />
+              <Button variant="ghost" href="/docs/integrations/vscode">
+                Read the docs
               </Button>
             </div>
-          </FadeIn>
-        </div>
-      </section>
-
-      {/* Feature Grid */}
-      <section className="section-padding pb-16" aria-label="Features">
-        <div className="container-width">
-          <h2 className="sr-only">Features</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {features.map((f, i) => (
-              <FadeIn key={f.title} delay={i * 0.08}>
-                <GlassCard className="p-6 h-full">
-                  <h3 className="text-lg font-semibold text-fg">{f.title}</h3>
-                  <p className="mt-2 text-sm text-fg-muted">{f.description}</p>
-                </GlassCard>
-              </FadeIn>
-            ))}
           </div>
         </div>
       </section>
 
-      {/* Install via CLI */}
-      <section className="section-padding pb-16">
-        <div className="container-width max-w-2xl mx-auto">
-          <FadeIn>
-            <h2 className="text-2xl font-bold text-fg mb-6 text-center">
-              Install via CLI
-            </h2>
-            <HighlightedCode code="code --install-extension ajitpratap0.gosqlx" lang="bash" label="Install command" />
-          </FadeIn>
+      <section aria-labelledby="tour-heading" className="home-section">
+        <EditorTour>
+          <SectionHeading id="tour-heading" title="One query, from typo to tidy" pinned>
+            Everything the editor shows comes from the extension&apos;s own language server.
+          </SectionHeading>
+        </EditorTour>
+      </section>
+
+      <section aria-labelledby="settings-heading" className="home-section">
+        <div className="home-width grid gap-10 lg:grid-cols-2 lg:gap-16">
+          <div className="min-w-0">
+            <SectionHeading id="settings-heading" title="Tell it which database you use">
+              Set the dialect for a project in <code className="text-[0.9em]">.vscode/settings.json</code>.
+            </SectionHeading>
+            <div className="reveal mt-6">
+              <HighlightedCode code={SETTINGS_JSON} lang="json" label="Example settings.json" />
+            </div>
+          </div>
+          <dl className="reveal border-t border-border lg:self-end">
+            {SETTINGS.map((s) => (
+              <div key={s.name} className="border-b border-border py-5">
+                <dt className="font-mono text-sm text-fg">{s.name}</dt>
+                <dd className="mt-1 text-sm leading-6 text-fg-muted">{s.text}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       </section>
 
-      {/* Key Settings */}
-      <section className="section-padding pb-24">
-        <div className="container-width max-w-2xl mx-auto">
-          <FadeIn>
-            <h2 className="text-2xl font-bold text-fg mb-6 text-center">
-              Key Settings
-            </h2>
-            <HighlightedCode code={SETTINGS_JSON} lang="json" label="Key Settings JSON" />
-          </FadeIn>
+      <section aria-labelledby="install-heading" className="home-section">
+        <div className="home-width grid items-end gap-8 lg:grid-cols-2 lg:gap-16">
+          <SectionHeading id="install-heading" title="Install it and open a .sql file">
+            You need VS Code {demo.extension.minVSCode} or later. The gosqlx binary is included for Linux and macOS (Intel and ARM)
+            and for Windows on Intel, so there is no Go to install.
+          </SectionHeading>
+          <div className="reveal min-w-0">
+            <HighlightedCode code={INSTALL} lang="bash" label="Install command" />
+            <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+              <InstallButton />
+              <Link href="/docs/integrations/lsp" className="link-arrow inline-flex min-h-11 items-center text-sm text-accent hover:underline">
+                Using another editor
+              </Link>
+            </div>
+          </div>
         </div>
       </section>
-    </div>
+    </>
   );
 }

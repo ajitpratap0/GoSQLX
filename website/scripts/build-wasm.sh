@@ -79,3 +79,8 @@ echo "build-wasm: regenerated src/generated/sample-ast.json"
 home_demos="$(cd "$REPO_ROOT" && go run ./website/scripts/gen-home-demos)"
 printf '%s\n' "$home_demos" >"$WEBSITE_DIR/src/generated/home-demos.json"
 echo "build-wasm: regenerated src/generated/home-demos.json"
+
+# What the extension's language server answers in the VS Code page's editor.
+vscode_demo="$(cd "$REPO_ROOT" && go run ./website/scripts/gen-vscode-demo)"
+printf '%s\n' "$vscode_demo" >"$WEBSITE_DIR/src/generated/vscode-demo.json"
+echo "build-wasm: regenerated src/generated/vscode-demo.json"

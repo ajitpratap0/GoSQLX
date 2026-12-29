@@ -7,7 +7,7 @@ import { pageJsonLd } from '@/lib/jsonld';
 export const metadata: Metadata = pageMeta({
   title: 'GoSQLX VS Code Extension: SQL Linting & Formatting',
   description:
-    'Real-time SQL validation, formatting and linting for VS Code. GoSQLX powers instant diagnostics, auto-formatting and 30 built-in lint rules across dialects.',
+    'Check, complete and format SQL as you write it in VS Code. Try the extension on a sample query: live syntax errors, keyword help and one-key formatting.',
   path: '/vscode/',
   absolute: true,
 });

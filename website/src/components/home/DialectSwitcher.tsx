@@ -6,6 +6,7 @@ import demos from '@/generated/home-demos.json';
 import { StepTimer } from '@/components/ui/StepTimer';
 import { useInView } from '@/components/ui/useInView';
 import { useLinkedHighlight } from '@/components/ui/useLinkedHighlight';
+import { useScrollProgress } from '@/components/ui/useScrollProgress';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
 import { reducedMotion } from '@/lib/motion';
 import { diffWords, type SqlWord } from '@/lib/sql-diff';
@@ -88,11 +89,11 @@ const Translation = memo(function Translation({ active, corpusStatus, playing }:
   return (
     <>
       <div ref={panes} className="code-surface mt-4 grid overflow-hidden md:grid-cols-2">
-        <div className="min-w-0 border-b border-code-border md:border-b-0 md:border-r">
+        <div className="relative z-10 min-w-0 border-b border-code-border bg-code-bg md:border-b-0 md:border-r">
           <p className="border-b border-code-border px-4 py-2 text-xs text-fg-muted sm:px-5">MySQL</p>
           <Source lines={diffWords(SOURCE, output)} />
         </div>
-        <div className="min-w-0">
+        <div className="drawn-out min-w-0">
           <p className="border-b border-code-border px-4 py-2 text-xs text-fg-muted sm:px-5">
             <span key={active.key} className="swap-in inline-block">{active.name}</span>
           </p>
@@ -128,6 +129,7 @@ export function DialectSwitcher({ dialects, corpusStatus, children }: {
   const strip = useRef<HTMLDivElement>(null);
   const names = useRef<HTMLDivElement>(null);
   useInView(demo);
+  useScrollProgress(demo, { steps: true });
   useMoveOnChange(names, active);
 
   // On phones the row of names is wider than the screen. It only moves by itself
@@ -144,21 +146,23 @@ export function DialectSwitcher({ dialects, corpusStatus, children }: {
     <>
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
         {children}
-        <button
-          type="button"
-          onClick={() => {
-            if (!playing && active === last) setActive(0);
-            setPlaying(!playing);
-          }}
-          className="pressable inline-flex min-h-11 items-center gap-2 rounded-lg border border-fg/15 px-4 text-sm font-medium text-fg-muted hover:text-fg motion-reduce:hidden"
-        >
-          <svg viewBox="0 0 12 12" className="h-3 w-3" fill="currentColor" aria-hidden="true">
-            <path d={playing ? 'M2 1h3v10H2zM7 1h3v10H7z' : 'M2 1l9 5-9 5z'} />
-          </svg>
-          {playing ? 'Pause' : 'Play'}
-        </button>
+        <div className="reveal">
+          <button
+            type="button"
+            onClick={() => {
+              if (!playing && active === last) setActive(0);
+              setPlaying(!playing);
+            }}
+            className="pressable inline-flex min-h-11 items-center gap-2 rounded-lg border border-fg/15 px-4 text-sm font-medium text-fg-muted hover:text-fg motion-reduce:hidden"
+          >
+            <svg viewBox="0 0 12 12" className="h-3 w-3" fill="currentColor" aria-hidden="true">
+              <path d={playing ? 'M2 1h3v10H2zM7 1h3v10H7z' : 'M2 1l9 5-9 5z'} />
+            </svg>
+            {playing ? 'Pause' : 'Play'}
+          </button>
+        </div>
       </div>
-      <div ref={demo} className="mt-10">
+      <div ref={demo} className="reveal mt-10">
         <fieldset className="min-w-0">
           <legend className="sr-only">Translate the query to</legend>
           <div

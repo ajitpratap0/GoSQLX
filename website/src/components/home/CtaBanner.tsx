@@ -9,7 +9,7 @@ export function CtaBanner() {
         <SectionHeading id="start-heading" title="Ready to parse SQL at the speed of Go?">
           Add the module, then parse your first query.
         </SectionHeading>
-        <div className="min-w-0">
+        <div className="reveal min-w-0">
           <ReproduceSnippet command="go get github.com/ajitpratap0/GoSQLX" what="install command" />
           <div className="mt-4 flex flex-wrap gap-3">
             <Button href="/docs/getting-started" variant="primary">

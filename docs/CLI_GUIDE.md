@@ -909,7 +909,8 @@ Review the output of a migration before you run it.
 When a query or script holds several constructs the target cannot express, the
 error lists them together with their statement and position, so they can be
 fixed in one pass. The list can still be incomplete: a rewrite that fails ends the
-checks of its statement, and SQL that does not parse in the source dialect is
+checks of its statement, a script with parameters is not checked statement by
+statement with the target's parser, and SQL that does not parse in the source dialect is
 reported before any of these checks.
 
 Comments are kept, next to the code they were written against where the output

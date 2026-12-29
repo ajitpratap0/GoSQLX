@@ -110,9 +110,9 @@ func (r *refusals) statements() map[int]bool {
 
 // err returns what was refused: nil, the error of a single construct, or an
 // UnsupportedConstructsError. Constructs are ordered by statement and then by
-// position. Two refusals of one statement at the same position are about the
-// same construct, seen by two stages, so the earlier stage's is kept; without
-// a position the text decides.
+// position. A refusal that two stages repeat word for word is listed once.
+// The position alone does not tell constructs apart: many clauses have only
+// that of their statement.
 func (r *refusals) err(tree *ast.AST) error {
 	slices.SortStableFunc(r.list, func(a, b foundRefusal) int {
 		switch {
@@ -133,10 +133,7 @@ func (r *refusals) err(tree *ast.AST) error {
 	seen := make(map[key]bool, len(r.list))
 	kept := r.list[:0]
 	for _, f := range r.list {
-		k := key{stmt: f.stmt, pos: refusalPos(f.err)}
-		if k.pos.Line == 0 {
-			k.text = f.err.Error()
-		}
+		k := key{stmt: f.stmt, pos: refusalPos(f.err), text: f.err.Error()}
 		if !seen[k] {
 			seen[k] = true
 			kept = append(kept, f)

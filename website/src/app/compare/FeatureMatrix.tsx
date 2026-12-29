@@ -58,6 +58,7 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLTableCellElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
+  const names = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // With the filter on, choosing another library changes the rows as well.
   useMoveOnChange(frame, onlyDifferences ? settled : 'all');
@@ -82,13 +83,11 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
   const followScroll = () => {
     const el = scroller.current;
     const bar = tabs.current;
-    if (!el || !bar || !column.current || el.scrollWidth <= el.clientWidth + 1) return;
+    const row = names.current;
+    if (!el || !bar || !row || !column.current || el.scrollWidth <= el.clientWidth + 1) return;
     const at = Math.min(Math.max(el.scrollLeft / column.current.offsetWidth, 0), libraries.length - 1);
     bar.style.setProperty('--at', String(at));
-    const names = bar.firstElementChild;
-    if (names instanceof HTMLElement) {
-      bar.scrollLeft = names.offsetLeft + ((at + 0.5) * names.offsetWidth) / libraries.length - bar.clientWidth / 2;
-    }
+    bar.scrollLeft = row.offsetLeft + ((at + 0.5) * row.offsetWidth) / libraries.length - bar.clientWidth / 2;
     setChosen(Math.round(at));
     clearTimeout(settling.current);
     settling.current = setTimeout(setSettled, 120, Math.round(at));
@@ -151,7 +150,7 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
           style={{ '--count': libraries.length } as CSSProperties}
           className="overflow-x-auto py-2 [scrollbar-width:none]"
         >
-          <div className="compare-tabs relative mx-4 flex">
+          <div ref={names} className="compare-tabs relative mx-4 flex">
             <span aria-hidden="true" className="marker inset-y-0 rounded-lg border border-fg/15 bg-fg/[0.08]" />
             {libraries.map((lib, i) => (
               <button

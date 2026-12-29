@@ -252,7 +252,7 @@ export function MiniPlayground() {
           <div
             role="tablist"
             aria-label="Output format"
-            className="relative grid"
+            className="relative grid shrink-0"
             style={{
               '--count': TABS.length,
               '--at': TABS.findIndex((tab) => tab.id === activeTab),
@@ -286,7 +286,7 @@ export function MiniPlayground() {
               </button>
             ))}
           </div>
-          {status && <span className="ml-auto min-w-0 truncate text-xs font-mono text-fg-muted">{status}</span>}
+          {status && <span className="ml-auto min-w-0 truncate max-sm:hidden text-xs font-mono text-fg-muted">{status}</span>}
         </div>
         <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 border-b border-fg/[0.06]">
           {elapsed !== null && !parseError && (

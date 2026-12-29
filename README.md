@@ -195,7 +195,7 @@ Formatting turns one-line SQL into a readable query:
 
 ## Contributing
 
-GoSQLX is built by contributors like you. Whether it's a bug fix, new feature, documentation improvement, or just a typo - every contribution matters.
+GoSQLX is built by contributors like you. Whether it's a bug fix, new feature, documentation improvement, or just a typo, every contribution matters.
 
 ```bash
 git clone https://github.com/ajitpratap0/GoSQLX.git && cd GoSQLX

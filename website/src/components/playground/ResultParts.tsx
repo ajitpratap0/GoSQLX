@@ -47,7 +47,7 @@ export function Position({ line, column, onReveal }: { line?: number; column?: n
 export function Panel({ title, old, actions, className = "", children }: { title: string; /** The answer is about earlier SQL. */ old?: boolean; actions?: ReactNode; className?: string; children: ReactNode }) {
   return (
     <section aria-label={title} className={`flex min-w-0 flex-col ${className}`}>
-      <div className="flex min-h-11 items-center justify-between gap-2">
+      <div className="reveal flex min-h-11 items-center justify-between gap-2">
         <h2 className="text-lg text-fg">
           {title}
           {old && <span className="block text-xs font-normal tracking-normal text-fg-muted">From the last valid query</span>}

@@ -289,8 +289,9 @@ export default function Playground() {
 
   return (
     <div>
-      <Headline pieces={pieces} />
-      <Announcer text={plain} />
+      {/* One block: a single line this close to the header would already be fading at rest. */}
+      <div className="leaves">
+        <Headline pieces={pieces} />
 
       <div className="mt-3">
         <div className="pg-scroll-x -mx-1 flex max-w-full items-center gap-1 overflow-x-auto px-1" role="group" aria-label="Example queries">
@@ -310,8 +311,10 @@ export default function Playground() {
           ))}
         </div>
       </div>
+      </div>
+      <Announcer text={plain} />
 
-      <div ref={stageRef} className="pg-stage mt-3 grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div ref={stageRef} className="pg-stage leaves mt-3 grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <section aria-label="Your SQL" tabIndex={-1} className="flex min-w-0 flex-col border-border outline-none max-lg:border-b lg:border-r">
           <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-2 border-b border-border pl-4 pr-2">
             <label className="flex items-center gap-1 max-sm:-ml-2 text-sm text-fg-muted">
@@ -432,13 +435,15 @@ export default function Playground() {
             }
           >
             {facts && (
-              <dl className="mb-3 space-y-1 text-sm">
+              <dl className="reveal mb-3 space-y-1 text-sm">
                 <FactRow label="Tables" values={[...new Set([...facts.reads, ...facts.writes, ...facts.creates, ...facts.drops])]} />
                 <FactRow label="Columns" values={facts.columns} />
                 <FactRow label="Functions" values={facts.functions} />
               </dl>
             )}
-            <Outline rows={rows} caret={treeCaret} onLink={handleLink} />
+            <div className="reveal">
+              <Outline rows={rows} caret={treeCaret} onLink={handleLink} />
+            </div>
           </Panel>
         </div>
         <div className="pg-answers min-w-0" data-old={old || undefined}>

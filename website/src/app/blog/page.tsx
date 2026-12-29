@@ -4,6 +4,8 @@ import { pageMeta } from '@/lib/seo';
 import { articleHref, getAllArticles } from '@/lib/articles';
 import { SITE_URL } from '@/lib/site';
 import { JsonLd } from '@/components/JsonLd';
+import { highlightExcerpt, openingCode } from '@/lib/article-excerpt';
+import { ArticleBrowser, type BrowserItem } from './ArticleBrowser';
 import { formatArticleDate } from './format-date';
 
 export const metadata: Metadata = pageMeta({
@@ -14,8 +16,23 @@ export const metadata: Metadata = pageMeta({
   absolute: true,
 });
 
-export default function BlogIndexPage() {
+export default async function BlogIndexPage() {
   const articles = getAllArticles();
+  const items: BrowserItem[] = await Promise.all(
+    articles.map(async (a) => {
+      const excerpt = openingCode(a.content);
+      return {
+        href: articleHref(a.slug),
+        title: a.title,
+        description: a.description,
+        date: a.date,
+        dateLabel: formatArticleDate(a.date),
+        readingMinutes: a.readingMinutes,
+        tags: a.tags,
+        excerpt: excerpt && { lang: excerpt.lang, html: await highlightExcerpt(excerpt) },
+      };
+    }),
+  );
 
   const listJsonLd = {
     '@context': 'https://schema.org',
@@ -33,57 +50,30 @@ export default function BlogIndexPage() {
   return (
     <>
       <JsonLd data={listJsonLd} />
-      <div className="min-h-screen py-20 px-4">
-        <div className="max-w-3xl mx-auto">
-          <h1 className="text-4xl font-bold tracking-tight mb-3">Blog</h1>
-          <p className="text-fg-muted text-lg mb-4">
-            Deep dives into how GoSQLX parses SQL, how we measure it, and how to put it to work.
-          </p>
-          <p className="text-sm text-fg-subtle mb-12">
-            Looking for release notes? See the{' '}
-            <Link href="/changelog/" className="text-accent underline decoration-accent/50 underline-offset-2 hover:decoration-accent">
-              changelog
-            </Link>
-            . Subscribe with{' '}
-            <a href="/blog/rss.xml" className="text-accent underline decoration-accent/50 underline-offset-2 hover:decoration-accent">
-              RSS
-            </a>
-            .
-          </p>
+      <div className="home-width pb-24 pt-12 sm:pt-16">
+        <header className="grid gap-x-12 gap-y-4 lg:grid-cols-2 lg:items-end xl:gap-x-16">
+          <h1 className="text-display font-bold text-fg" style={{ letterSpacing: '-0.035em' }}>
+            Blog
+          </h1>
+          <div>
+            <p className="max-w-xl text-base text-fg-muted text-pretty sm:text-lg">
+              Deep dives into how GoSQLX parses SQL, how we measure it, and how to put it to work.
+            </p>
+            <p className="mt-3 text-sm text-fg-subtle">
+              Looking for release notes? See the{' '}
+              <Link href="/changelog/" className="text-accent underline decoration-accent/50 underline-offset-2 hover:decoration-accent">
+                changelog
+              </Link>
+              . Subscribe with{' '}
+              <a href="/blog/rss.xml" className="text-accent underline decoration-accent/50 underline-offset-2 hover:decoration-accent">
+                RSS
+              </a>
+              .
+            </p>
+          </div>
+        </header>
 
-          <ul className="space-y-4">
-            {articles.map((a) => (
-              <li key={a.slug}>
-                <Link
-                  href={articleHref(a.slug)}
-                  className="group block rounded-xl border border-border bg-bg-raised/40 p-6 transition-colors hover:border-accent/40"
-                >
-                  <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-subtle">
-                    <time dateTime={a.date}>{formatArticleDate(a.date)}</time>
-                    <span aria-hidden="true">&middot;</span>
-                    <span>{a.readingMinutes} min read</span>
-                  </div>
-                  <h2 className="text-xl font-semibold text-fg group-hover:text-accent transition-colors">
-                    {a.title}
-                  </h2>
-                  <p className="mt-2 text-fg-muted">{a.description}</p>
-                  {a.tags.length > 0 && (
-                    <ul className="mt-4 flex flex-wrap gap-2" aria-label="Tags">
-                      {a.tags.map((tag) => (
-                        <li
-                          key={tag}
-                          className="rounded-full border border-border px-2.5 py-0.5 text-xs text-fg-muted"
-                        >
-                          {tag}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <ArticleBrowser items={items} />
       </div>
     </>
   );

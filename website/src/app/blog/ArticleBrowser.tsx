@@ -1,0 +1,85 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { ArticleRow, type ArticleRowProps } from './ArticleRow';
+import styles from './blog.module.css';
+
+export type BrowserItem = Omit<ArticleRowProps, 'heading'> & {
+  /** Build-time highlighted opening code of the post. */
+  excerpt: { lang: string; html: string } | null;
+};
+
+/**
+ * The list of posts, with the opening code of one of them beside it on wide
+ * screens. The post under the pointer or keyboard focus wins; otherwise the
+ * preview follows the scroll position from the first post to the last.
+ */
+export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const [scrolled, setScrolled] = useState(0);
+  const [pointed, setPointed] = useState<number | null>(null);
+  const active = pointed ?? scrolled;
+
+  useEffect(() => {
+    const wide = window.matchMedia('(min-width: 1024px)');
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const list = listRef.current;
+      if (!list || !wide.matches) return;
+      // The reading line moves down the list as the page moves up, so it starts
+      // on the first post and reaches the last when the end of the list shows.
+      const { top, height } = list.getBoundingClientRect();
+      const travel = top + window.scrollY + height - window.innerHeight;
+      const progress = travel > 0 ? Math.min(1, Math.max(0, window.scrollY / travel)) : 0;
+      const rows = [...list.children] as HTMLElement[];
+      const line = top + progress * height;
+      const at = rows.findIndex((row) => row.getBoundingClientRect().bottom > line);
+      setScrolled(at < 0 ? rows.length - 1 : at);
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  return (
+    <div className="mt-12 grid gap-x-12 lg:grid-cols-2 xl:gap-x-16">
+      <ul ref={listRef} className="border-t border-border" onPointerLeave={() => setPointed(null)} onBlur={() => setPointed(null)}>
+        {items.map((post, i) => (
+          <li
+            key={post.href}
+            data-active={i === active || undefined}
+            className={`${styles.row} border-b border-border`}
+            onPointerEnter={(e) => e.pointerType === 'mouse' && setPointed(i)}
+            onFocus={() => setPointed(i)}
+          >
+            <ArticleRow {...post} heading="h2" />
+          </li>
+        ))}
+      </ul>
+
+      {/* Repeats code from the posts themselves, so assistive technology skips it. */}
+      <div aria-hidden="true" className="max-lg:hidden">
+        <div className={`${styles.preview} code-surface shiki sticky top-24`}>
+          {items.map(
+            ({ href, excerpt }, i) =>
+              excerpt && (
+                <div key={href} data-active={i === active || undefined} className={styles.excerpt}>
+                  <p className="border-b border-code-border px-5 py-3 font-mono text-xs text-fg-subtle">{excerpt.lang}</p>
+                  <code className={styles.code} dangerouslySetInnerHTML={{ __html: excerpt.html }} />
+                </div>
+              ),
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

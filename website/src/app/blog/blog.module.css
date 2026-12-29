@@ -1,0 +1,65 @@
+/* Blog list and post layout. Colours, easing and code surfaces come from globals.css. */
+
+/* ---- List: the row whose code is on show carries the mark ---- */
+@media (min-width: 1024px) {
+  .row {
+    position: relative;
+    padding-inline: 1.25rem;
+  }
+  .row::before {
+    content: '';
+    position: absolute;
+    inset: -1px auto -1px 0;
+    width: 2px;
+    background: var(--brand);
+    opacity: 0;
+  }
+  .row[data-active]::before {
+    opacity: 1;
+  }
+}
+
+/* ---- Preview: every excerpt shares one grid cell, so the frame never resizes ---- */
+.preview {
+  display: grid;
+  overflow: hidden;
+}
+.excerpt {
+  grid-area: 1 / 1;
+  min-width: 0;
+  visibility: hidden;
+}
+.excerpt[data-active] {
+  visibility: visible;
+}
+.code {
+  display: block;
+  overflow: hidden;
+  padding: 1.25rem;
+  font-family: var(--font-jetbrains), ui-monospace, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.75;
+  white-space: pre;
+  tab-size: 2;
+  /* Long lines run out of the frame; they fade instead of being cut mid-letter. */
+  mask-image: linear-gradient(to right, #000 85%, transparent);
+}
+
+/* ---- Post ---- */
+.title {
+  font-size: clamp(2rem, 4.5vw, 3.25rem);
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+/* Text keeps a readable measure; code and tables may use the whole column. */
+.body > * {
+  max-width: 43rem;
+}
+.body > :global(.code-block),
+.body > :global(.docs-table-wrap) {
+  max-width: 54rem;
+}
+.body > :first-child {
+  margin-top: 0;
+}

@@ -1,0 +1,1 @@
+- Rework the gosqlx.dev blog: the post list shows each post's opening code beside it, and posts have a table of contents, wider code blocks and related reading.

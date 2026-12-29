@@ -323,9 +323,13 @@ body {
    PARSE DEMO (src/components/home/ParsePipeline.tsx)
    One query moves through three stages: text, tokens, tree. Every position is
    worked out from --p, the progress of the demo: 0 is the text, 1 the
-   finished tree. x positions use cqw (percent of the stage) and ch, so the
+   finished tree. A stage moves during the first half of its scroll step
+   (useScrollSteps) and can be read during the second. x positions use cqw (percent of the stage) and ch, so the
    layout holds at every width.
    ========================================================================== */
+.parse-demo {
+  --p: calc(clamp(0, (var(--steps, 3) - 1) * 2, 1) * 0.455 + clamp(0, (var(--steps, 3) - 2) * 2, 1) * 0.545);
+}
 .parse-stage {
   --split: clamp(0, (var(--p, 1) - 0.03) / 0.41, 1);
   --grow: clamp(0, (var(--p, 1) - 0.47) / 0.5, 1);
@@ -406,19 +410,24 @@ body {
 
 /* The translation comes out from behind the MySQL query as the page scrolls
    (src/components/home/DialectSwitcher.tsx). */
-.drawn-out {
-  --out: clamp(0, (var(--p, 1) - 0.15) / 0.7, 1);
-  opacity: var(--out);
-  transform: translateY(calc((var(--out) - 1) * 60%));
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .drawn-out {
+      animation: draw-out 1s linear both;
+      animation-timeline: --track;
+      animation-range: cover 40svh cover 75svh;
+    }
+  }
 }
+@keyframes draw-out { from { opacity: 0; transform: translateY(-60%); } }
 @media (min-width: 768px) {
-  .drawn-out { transform: translateX(calc((var(--out) - 1) * 60%)); }
+  @keyframes draw-out { from { opacity: 0; transform: translateX(-60%); } }
 }
 
 /* The rule beside each stage fills while that stage plays. */
-.parse-step-fill { transform: scaleX(clamp(0, (var(--p, 1) - var(--from)) / var(--span), 1)); }
+.parse-step-fill { transform: scaleX(clamp(0, (var(--steps, 3) - var(--step)) * 2, 1)); }
 @media (min-width: 1024px) {
-  .parse-step-fill { transform: scaleY(clamp(0, (var(--p, 1) - var(--from)) / var(--span), 1)); }
+  .parse-step-fill { transform: scaleY(clamp(0, (var(--steps, 3) - var(--step)) * 2, 1)); }
 }
 
 /* Literal operators: no programming ligatures (!=, :=, <=, ->) in any code (#810) */

@@ -3,7 +3,6 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { pageMeta } from '@/lib/seo';
 import { JsonLd } from '@/components/JsonLd';
-import { FadeIn } from '@/components/ui/FadeIn';
 import { Button } from '@/components/ui/Button';
 import { SectionHeading } from '@/components/home/SectionHeading';
 import { PROJECT } from '@/data/metrics';
@@ -136,9 +135,7 @@ export default async function CompetitorComparePage({ params }: Props) {
               <h2 className="text-2xl font-bold text-fg">{title}</h2>
               <ul className="mt-5 border-t border-border">
                 {reasons.map((t) => (
-                  <li key={t} className="border-b border-border">
-                    <FadeIn className="py-4 text-base leading-7 text-fg-muted text-pretty">{t}</FadeIn>
-                  </li>
+                  <li key={t} className="border-b border-border py-4 text-base leading-7 text-fg-muted text-pretty">{t}</li>
                 ))}
               </ul>
             </div>

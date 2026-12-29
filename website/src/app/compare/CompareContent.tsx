@@ -53,8 +53,8 @@ export function CompareContent() {
           </div>
           <ul className="border-t border-border">
             {COMPETITOR_PAGES.map((c) => (
-              <li key={c.slug} className="border-b border-border">
-                <FadeIn>
+              <li key={c.slug}>
+                <FadeIn className="border-b border-border">
                   <Link
                     href={`/compare/${c.slug}/`}
                     className="row-link grid grid-cols-[1fr_1.25rem] items-start gap-x-4 gap-y-1 py-5 sm:grid-cols-[17.5rem_1fr_1.25rem]"

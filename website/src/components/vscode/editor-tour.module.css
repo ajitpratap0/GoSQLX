@@ -1,16 +1,12 @@
-/* The VS Code page's editor. It holds still while the page scrolls through its
-   steps; the motion itself is the shared system in src/app/motion.css. */
-.track { --travel: 260; }
-
+/* The VS Code page's editor. The motion itself is the shared system in src/app/motion.css. */
 .tour {
-  /* Sizes of the editor. Taller screens get a larger one, so the demo fills them. */
   --code-size: clamp(0.7rem, 3.1vw, 0.875rem);
   --code-line: 1.75rem;
   --row-size: 0.8125rem;
   --row-line: 1.375rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  margin-top: 1rem;
+  margin-top: 2.5rem;
 }
 
 /* Small screens: tabs, the editor, then the text of the current step. */
@@ -37,6 +33,13 @@
   pointer-events: none;
 }
 
+/* While the steps go on by themselves, the mark fills up as the time runs out. */
+.timer { height: 100%; background: var(--brand); }
+@media (prefers-reduced-motion: no-preference) {
+  .mark:has(.timer),
+  .rail:has(.timer) { background: color-mix(in srgb, var(--brand) 25%, transparent); }
+}
+
 /* All step texts share one cell, so the block keeps its height between steps. */
 .steps {
   position: relative;
@@ -60,30 +63,28 @@
   text-wrap: pretty;
 }
 @media (scripting: none) {
-  .tabs { display: none; }
+  .tabs, .play { display: none; }
   .steps { gap: 1.5rem; }
   .steps li { grid-area: auto; }
   .steps li:not([data-active]) { visibility: visible; opacity: 1; }
 }
 
-@media (min-width: 48rem) and (min-height: 60rem) {
-  .tour { --code-size: 1.375rem; --code-line: 3rem; --row-size: 1rem; --row-line: 2rem; }
-  .steps p { font-size: 1.0625rem; }
-}
+@keyframes fill-down { from { transform: scaleY(0); } }
 
 /* Large screens: every step is listed beside the editor, on a rail. One mark slides to the current step. */
 @media (min-width: 64rem) {
   .tour {
-    --code-size: 1rem;
-    --code-line: 2rem;
-    grid-template-columns: 22rem minmax(0, 1fr);
-    column-gap: 3.5rem;
-    margin-top: 2.5rem;
+    --code-size: 1.125rem;
+    --code-line: 2.5rem;
+    --row-size: 0.875rem;
+    --row-line: 1.625rem;
+    grid-template-columns: 26rem minmax(0, 1fr);
+    column-gap: 4rem;
   }
   .tabs { display: none; }
   .steps {
     order: 0;
-    align-content: space-between;
+    align-content: stretch;
     gap: 0;
     margin: 0;
   }
@@ -109,24 +110,15 @@
     background: var(--brand);
     pointer-events: none;
   }
-  .steps h3 { font-size: 1rem; }
+  .rail .timer { animation-name: fill-down; transform-origin: top; }
+  .steps h3 { font-size: 1.0625rem; }
   .steps button { width: 100%; text-align: left; cursor: pointer; }
   /* The whole step is the button's target. */
   .steps button::after { content: ''; position: absolute; inset: 0; }
   .steps h3 { color: var(--fg-muted); transition: color var(--dur-press); }
   .steps li:hover h3,
   .steps li[data-active] h3 { color: var(--fg); }
-  .steps p { font-size: 0.8125rem; }
-}
-@media (min-width: 64rem) and (min-height: 52rem) {
-  .tour { --code-size: 1.25rem; --code-line: 2.5rem; --row-size: 0.875rem; --row-line: 1.625rem; }
-  .steps h3 { font-size: 1.125rem; }
-  .steps p { font-size: 0.9375rem; }
-}
-@media (min-width: 64rem) and (min-height: 64rem) {
-  .tour { --code-size: 1.375rem; --code-line: 3rem; --row-size: 0.9375rem; --row-line: 2rem; }
-  .steps li { padding-block: 1rem; }
-  .steps .rail { height: 3.5rem; }
+  .steps p { font-size: 0.875rem; }
 }
 .steps kbd {
   padding: 0.1em 0.4em;
@@ -188,6 +180,7 @@
   position: relative;
   height: 100%;
   overflow: auto hidden;
+  overscroll-behavior-x: contain;
   padding-block: 0.75rem;
   white-space: pre;
   counter-reset: line;

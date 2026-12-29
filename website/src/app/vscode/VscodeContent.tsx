@@ -61,7 +61,7 @@ export function VscodeContent() {
 
       <section aria-labelledby="tour-heading" className="home-section">
         <EditorTour>
-          <SectionHeading id="tour-heading" title="One query, from typo to tidy" pinned>
+          <SectionHeading id="tour-heading" title="One query, from typo to tidy">
             Everything the editor shows comes from the extension&apos;s own language server.
           </SectionHeading>
         </EditorTour>
@@ -73,7 +73,7 @@ export function VscodeContent() {
             <SectionHeading id="settings-heading" title="Tell it which database you use">
               Set the dialect for a project in <code className="text-[0.9em]">.vscode/settings.json</code>.
             </SectionHeading>
-            <div className="reveal mt-6">
+            <div className="reveal mt-10">
               <HighlightedCode code={SETTINGS_JSON} lang="json" label="Example settings.json" />
             </div>
           </div>

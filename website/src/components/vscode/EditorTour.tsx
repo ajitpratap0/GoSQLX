@@ -5,9 +5,10 @@ import { flushSync } from 'react-dom';
 import demo from '@/generated/vscode-demo.json';
 import { PROJECT } from '@/data/metrics';
 import { highlightSql } from '@/lib/sql-highlight';
+import { StepTimer } from '@/components/ui/StepTimer';
+import { useInView } from '@/components/ui/useInView';
 import { useLinkedHighlight } from '@/components/ui/useLinkedHighlight';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
-import { useScrollProgress } from '@/components/ui/useScrollProgress';
 import { editorLines, type Problem } from './editor-text';
 import styles from './editor-tour.module.css';
 
@@ -75,6 +76,9 @@ const STEPS: { id: StepId; tab: string; title: string; body: ReactNode }[] = [
 
 const LAST = STEPS.length - 1;
 
+/** Seconds that each step stays before the next one. Enough to read its text. */
+const DWELL = 6;
+
 /** The text a problem points at and its row in the list light up together. */
 const linkId = (p: Problem) => `${p.line}-${p.start}`;
 
@@ -100,14 +104,17 @@ function LintProfiles({ profile, onChange }: { profile: Profile; onChange: Dispa
   );
 }
 
-/** The heading comes in as children, so it stays in view with the editor and is not client code. */
+/** The heading comes in as children, so it is not client code. */
 export function EditorTour({ children }: { children: ReactNode }) {
   const [active, setActive] = useState(0);
   const [word, setWord] = useState('where');
   const [picked, setPicked] = useState<string | null>(null);
   const [profile, setProfile] = useState<Profile>('full');
   const [formatted, setFormatted] = useState(true);
-  const trackRef = useRef<HTMLDivElement>(null);
+  const [playing, setPlaying] = useState(true);
+  /** The part under the pointer. The steps wait for it. */
+  const [pointed, setPointed] = useState<string | null>(null);
+  const demoRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const stepsRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
@@ -118,18 +125,31 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const listButton = useRef<HTMLButtonElement>(null);
   const step = STEPS[active].id;
 
-  // Each step takes an equal share of the scroll. The tour rests on its first
-  // step, which is also what the server HTML shows.
-  const seek = useScrollProgress(trackRef, {
-    mode: 'pin',
-    rest: 0,
-    onProgress: (_, goal) => {
-      setActive(Math.min(LAST, Math.floor(goal * STEPS.length)));
-    },
-  });
+  useInView(demoRef);
   const select = (i: number) => {
-    seek((i + 0.5) / STEPS.length);
+    setPointed(null);
+    setActive(i);
   };
+  const next = () => {
+    if (active < LAST) select(active + 1);
+    else setPlaying(false);
+  };
+  const togglePlay = () => {
+    if (!playing && active === LAST) {
+      select(0);
+      setPicked(null);
+      setProfile('full');
+      setFormatted(true);
+    }
+    setPlaying(!playing);
+  };
+  // `pointermove`, because a resting pointer also "enters" what scrolls under it.
+  const pointable = (id: string) => ({
+    'data-on': pointed === id ? '' : undefined,
+    onPointerMove: () => { setPointed(id); },
+    onPointerLeave: () => { setPointed(null); },
+  });
+  const timer = playing && <StepTimer key={active} seconds={DWELL} className={styles.timer} onDone={next} />;
 
   // The pressed button disappears, so focus moves to the one that takes its place.
   const pick = (label: string | null) => {
@@ -154,6 +174,8 @@ export function EditorTour({ children }: { children: ReactNode }) {
   useMoveOnChange(popupRef, `${step} ${picked}`, { fadeOut: true });
   useMoveOnChange(problemsRef, file);
   useLinkedHighlight(windowRef);
+  /** Automatic steps are not read out. */
+  const live = playing ? 'off' : 'polite';
   const lines = editorLines(file.sql, file.problems, highlightSql);
   const help = demo.hovers.find((h) => h.word === word);
   const count = file.problems.length;
@@ -161,141 +183,160 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const summary = count === 0 ? 'No problems' : `${count} ${count === 1 ? 'problem' : 'problems'}`;
 
   return (
-    <div ref={trackRef} className={`scroll-track home-width ${styles.track}`}>
-      <div className="scroll-pin">
+    <div className="home-width">
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
         {children}
-        <div className={styles.tour}>
-          <div ref={tabsRef} className={styles.tabs} role="group" aria-label="Editor features">
+        <button
+          type="button"
+          onClick={togglePlay}
+          className={`${styles.play} pressable inline-flex min-h-11 items-center gap-2 rounded-lg border border-fg/15 px-4 text-sm font-medium text-fg-muted hover:text-fg motion-reduce:hidden`}
+        >
+          <svg viewBox="0 0 12 12" className="h-3 w-3" fill="currentColor" aria-hidden="true">
+            <path d={playing ? 'M2 1h3v10H2zM7 1h3v10H7z' : 'M2 1l9 5-9 5z'} />
+          </svg>
+          {playing ? 'Pause' : 'Play'}
+        </button>
+      </div>
+      {/* Any choice in the demo, also by keyboard, ends the automatic steps. */}
+      <div ref={demoRef} className={styles.tour} onClickCapture={() => { setPlaying(false); }}>
+        <div ref={tabsRef} className={styles.tabs} role="group" aria-label="Editor features">
+          {STEPS.map((s, i) => (
+            <button key={s.id} type="button" aria-current={i === active ? 'step' : undefined} onClick={() => { select(i); }}>
+              {s.tab}
+            </button>
+          ))}
+          <span
+            aria-hidden="true"
+            data-move="marker"
+            className={styles.mark}
+            style={{ left: `${(active / STEPS.length) * 100}%`, width: `${100 / STEPS.length}%` }}
+          >
+            {timer}
+          </span>
+        </div>
+
+        <div ref={stepsRef} className={styles.steps}>
+          <ol>
             {STEPS.map((s, i) => (
-              <button key={s.id} type="button" aria-current={i === active ? 'step' : undefined} onClick={() => { select(i); }}>
-                {s.tab}
-              </button>
+              <li key={s.id} data-active={i === active ? '' : undefined} style={{ '--row': i + 1 } as CSSProperties}>
+                <h3>
+                  <span className="lg:hidden">{s.title}</span>
+                  <button type="button" className="max-lg:hidden" aria-current={i === active ? 'step' : undefined} onClick={() => { select(i); }}>
+                    {s.title}
+                  </button>
+                </h3>
+                <p>{s.body}</p>
+              </li>
             ))}
-            <span
-              aria-hidden="true"
-              data-move="marker"
-              className={styles.mark}
-              style={{ left: `${(active / STEPS.length) * 100}%`, width: `${100 / STEPS.length}%` }}
-            />
+          </ol>
+          <span aria-hidden="true" data-move="marker" className={styles.rail} style={{ '--row': active + 1 } as CSSProperties}>
+            {timer}
+          </span>
+        </div>
+
+        <div ref={windowRef} className={styles.window} role="group" aria-label="Example file in the editor">
+          <div className={styles.bar}>
+            <span className="font-mono text-fg">orders.sql</span>
+            {step === 'lint' && <LintProfiles profile={profile} onChange={setProfile} />}
+            {step === 'format' && (
+              <button type="button" className={`${styles.action} pressable swap-in`} onClick={() => { setFormatted(!formatted); }}>
+                {formatted ? 'Undo' : 'Format SQL'}
+              </button>
+            )}
+            {step === 'complete' && picked !== null && (
+              <button ref={undoButton} type="button" className={`${styles.action} pressable swap-in`} onClick={() => { pick(null); }}>
+                Undo
+              </button>
+            )}
           </div>
 
-          <div ref={stepsRef} className={styles.steps}>
-            <ol>
-              {STEPS.map((s, i) => (
-                <li key={s.id} data-active={i === active ? '' : undefined} style={{ '--row': i + 1 } as CSSProperties}>
-                  <h3>
-                    <span className="lg:hidden">{s.title}</span>
-                    <button type="button" className="max-lg:hidden" aria-current={i === active ? 'step' : undefined} onClick={() => { select(i); }}>
-                      {s.title}
-                    </button>
-                  </h3>
-                  <p>{s.body}</p>
+          <div className={styles.body}>
+            <div ref={codeRef} tabIndex={0} className={`${styles.code} font-mono`} role="region" aria-label="SQL in the editor" onScroll={(e) => { if (e.currentTarget.scrollLeft > 0) setPlaying(false); }}>
+              <code>
+                {lines.map((words, row) => (
+                  <span key={row} className={styles.line}>
+                    {words.map((w, i) => {
+                      const end = i > 0 ? words[i - 1].start + words[i - 1].text.length : 0;
+                      const content = w.pieces.map((p, j) => (
+                        <span key={j} className={p.cls} data-problem={p.problem && (p.problem.error ? 'error' : 'warning')} data-link={p.problem && linkId(p.problem)}>
+                          {p.text}
+                        </span>
+                      ));
+                      const hasHelp = step === 'help' && demo.hovers.some((h) => h.word === w.text);
+                      return (
+                        <span key={w.key}>
+                          {' '.repeat(w.start - end)}
+                          {hasHelp ? (
+                            <button
+                              type="button"
+                              data-move={w.key}
+                              className={styles.lookup}
+                              aria-pressed={w.text === word}
+                              {...pointable(w.text)}
+                              onPointerMove={() => {
+                                setPointed(w.text);
+                                setWord(w.text);
+                              }}
+                              onFocus={() => { setWord(w.text); }}
+                              onClick={() => { setWord(w.text); }}
+                            >
+                              {content}
+                            </button>
+                          ) : (
+                            <span data-move={w.key} className={styles.word}>
+                              {content}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                    {step === 'complete' && row === lines.length - 1 && <span className={styles.caret} aria-hidden="true" />}
+                    {/* A new node per query: a moved line break would count as a layout shift. */}
+                    <Fragment key={file.sql}>{'\n'}</Fragment>
+                  </span>
+                ))}
+              </code>
+            </div>
+
+            <div ref={popupRef} className={styles.popups}>
+              {step === 'help' && help && (
+                <div data-move="help" className={styles.popup} aria-live={live}>
+                  <p className="text-fg">
+                    <strong>{help.word.toUpperCase()}</strong> {help.summary}
+                  </p>
+                  <p className="mt-1 font-mono text-xs text-fg-muted">{help.example}</p>
+                </div>
+              )}
+              {step === 'complete' && picked === null && (
+                <ul data-move="list" {...pointable('list')} className={`${styles.popup} ${styles.list}`} aria-label="Suggestions">
+                  {demo.suggestions.map((s, i) => (
+                    <li key={s.label}>
+                      <button ref={i === 0 ? listButton : undefined} type="button" onClick={() => { pick(s.label); }}>
+                        <span className="font-mono text-fg">{s.label}</span>
+                        <span className="text-fg-muted">{s.detail}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          <div className={styles.problems}>
+            <p className={styles.count} aria-live={live}>
+              {summary}
+            </p>
+            <ul ref={problemsRef} aria-label="Problems">
+              {problems.map(({ p, id }) => (
+                <li key={id} data-move={id} data-link={linkId(p)}>
+                  <span className={p.error ? 'text-danger' : 'text-warn'}>{p.code}</span>
+                  <span className="min-w-0 text-fg">{p.text}</span>
+                  <span className="text-fg-muted">
+                    {p.line + 1}:{p.start + 1}
+                  </span>
                 </li>
               ))}
-            </ol>
-            <span aria-hidden="true" data-move="marker" className={styles.rail} style={{ '--row': active + 1 } as CSSProperties} />
-          </div>
-
-          <div ref={windowRef} className={styles.window} role="group" aria-label="Example file in the editor">
-            <div className={styles.bar}>
-              <span className="font-mono text-fg">orders.sql</span>
-              {step === 'lint' && <LintProfiles profile={profile} onChange={setProfile} />}
-              {step === 'format' && (
-                <button type="button" className={`${styles.action} pressable swap-in`} onClick={() => { setFormatted(!formatted); }}>
-                  {formatted ? 'Undo' : 'Format SQL'}
-                </button>
-              )}
-              {step === 'complete' && picked !== null && (
-                <button ref={undoButton} type="button" className={`${styles.action} pressable swap-in`} onClick={() => { pick(null); }}>
-                  Undo
-                </button>
-              )}
-            </div>
-
-            <div className={styles.body}>
-              <div ref={codeRef} tabIndex={0} className={`${styles.code} font-mono`} role="region" aria-label="SQL in the editor">
-                <code>
-                  {lines.map((words, row) => (
-                    <span key={row} className={styles.line}>
-                      {words.map((w, i) => {
-                        const end = i > 0 ? words[i - 1].start + words[i - 1].text.length : 0;
-                        const content = w.pieces.map((p, j) => (
-                          <span key={j} className={p.cls} data-problem={p.problem && (p.problem.error ? 'error' : 'warning')} data-link={p.problem && linkId(p.problem)}>
-                            {p.text}
-                          </span>
-                        ));
-                        const hasHelp = step === 'help' && demo.hovers.some((h) => h.word === w.text);
-                        return (
-                          <span key={w.key}>
-                            {' '.repeat(w.start - end)}
-                            {hasHelp ? (
-                              <button
-                                type="button"
-                                data-move={w.key}
-                                className={styles.lookup}
-                                aria-pressed={w.text === word}
-                                onPointerEnter={() => { setWord(w.text); }}
-                                onFocus={() => { setWord(w.text); }}
-                                onClick={() => { setWord(w.text); }}
-                              >
-                                {content}
-                              </button>
-                            ) : (
-                              <span data-move={w.key} className={styles.word}>
-                                {content}
-                              </span>
-                            )}
-                          </span>
-                        );
-                      })}
-                      {step === 'complete' && row === lines.length - 1 && <span className={styles.caret} aria-hidden="true" />}
-                      {/* A new node per query: a moved line break would count as a layout shift. */}
-                      <Fragment key={file.sql}>{'\n'}</Fragment>
-                    </span>
-                  ))}
-                </code>
-              </div>
-
-              <div ref={popupRef} className={styles.popups}>
-                {step === 'help' && help && (
-                  <div data-move="help" className={styles.popup} role="status">
-                    <p className="text-fg">
-                      <strong>{help.word.toUpperCase()}</strong> {help.summary}
-                    </p>
-                    <p className="mt-1 font-mono text-xs text-fg-muted">{help.example}</p>
-                  </div>
-                )}
-                {step === 'complete' && picked === null && (
-                  <ul data-move="list" className={`${styles.popup} ${styles.list}`} aria-label="Suggestions">
-                    {demo.suggestions.map((s, i) => (
-                      <li key={s.label}>
-                        <button ref={i === 0 ? listButton : undefined} type="button" onClick={() => { pick(s.label); }}>
-                          <span className="font-mono text-fg">{s.label}</span>
-                          <span className="text-fg-muted">{s.detail}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </div>
-
-            <div className={styles.problems}>
-              <p className={styles.count} role="status">
-                {summary}
-              </p>
-              <ul ref={problemsRef} aria-label="Problems">
-                {problems.map(({ p, id }) => (
-                  <li key={id} data-move={id} data-link={linkId(p)}>
-                    <span className={p.error ? 'text-danger' : 'text-warn'}>{p.code}</span>
-                    <span className="min-w-0 text-fg">{p.text}</span>
-                    <span className="text-fg-muted">
-                      {p.line + 1}:{p.start + 1}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            </ul>
           </div>
         </div>
       </div>

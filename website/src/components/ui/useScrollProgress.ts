@@ -35,7 +35,7 @@ export interface ScrollProgressOptions {
    * `pin`: the element is a `.scroll-track` whose first child is a `.scroll-pin`.
    * Progress is how far the page has scrolled while the pin holds still.
    * `enter`: progress is how far the element has come from the bottom of the
-   * screen to just above its middle.
+   * screen to its middle, where `useInView` starts its step timers.
    */
   mode: 'pin' | 'enter';
   /**
@@ -46,19 +46,23 @@ export interface ScrollProgressOptions {
   onProgress?: (progress: number, goal: number) => void;
   /** Progress to show when the visitor asked for less motion, or the screen is too short to pin. Default 1. */
   rest?: number;
+  /** In `enter` mode, the progress that scrolling alone leads to. The rest is up to `seek`. Default 1. */
+  until?: number;
 }
 
 /**
  * Ties an element to the scroll position, forwards and backwards. It sets the
  * CSS variable `--p` (0 to 1) on the element, so CSS can do the drawing.
  *
- * Returns `seek(progress)` for clicks, taps and keys. It moves the page to that
- * point, so scrolling on from there continues the same demo. `--p` is unset in
+ * Returns `seek(progress)` for clicks, taps, keys and step timers. A pinned
+ * demo moves the page to that point, so scrolling on from there continues the
+ * same demo. In `enter` mode the page stays, and the demo keeps that progress
+ * until it has left the bottom of the screen. `--p` is unset in
  * the server HTML: write `var(--p, 1)` to show the finished state without JavaScript.
  */
-export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, onProgress, rest = 1 }: ScrollProgressOptions) {
+export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, onProgress, rest = 1, until = 1 }: ScrollProgressOptions) {
   const report = useRef(onProgress);
-  const seeker = useRef<((progress: number) => void) | null>(null);
+  const seeker = useRef<((progress: number, stiffness: number) => void) | null>(null);
 
   useEffect(() => {
     report.current = onProgress;
@@ -77,6 +81,9 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, on
     let shown = -1;
     let velocity = 0;
     let seeking: number | null = null;
+    let softness = SEEK;
+    /** Where `seek` left a demo in `enter` mode. */
+    let held: number | null = null;
 
     const show = (value: number) => {
       if (value === shown) return;
@@ -85,7 +92,10 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, on
       report.current?.(value, seeking ?? value);
     };
 
-    const target = () => clamp((window.scrollY - start) / (end - start));
+    const target = () => {
+      if (window.scrollY < start) held = null;
+      return held ?? clamp((window.scrollY - start) / (end - start)) * until;
+    };
 
     const measure = () => {
       const screen = document.documentElement.clientHeight;
@@ -106,8 +116,8 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, on
         end = pinEnd - glide;
         linked = getComputedStyle(pin).position === 'sticky';
       } else {
-        start = top - screen * 0.9;
-        end = Math.min(top - Math.max(HEADER, (screen - box.height) / 2, screen * 0.45), document.documentElement.scrollHeight - screen);
+        start = top - screen * 0.95;
+        end = Math.min(top - screen * 0.55, document.documentElement.scrollHeight - screen);
         linked = !reducedMotion();
       }
       linked &&= end - start > 1;
@@ -121,7 +131,7 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, on
       const goal = target();
       // Scrolling on takes over from a click.
       if (seeking !== null && Math.abs(goal - seeking) > 0.002) seeking = null;
-      const next = spring({ offset: shown - goal, velocity }, elapsed / 1000, seeking === null ? FOLLOW : SEEK);
+      const next = spring({ offset: shown - goal, velocity }, elapsed / 1000, seeking === null ? FOLLOW : softness);
       const arrived = Math.abs(next.offset) < 0.0002 && Math.abs(next.velocity) < 0.005;
       velocity = arrived ? 0 : next.velocity;
       show(arrived ? goal : goal + next.offset);
@@ -129,14 +139,21 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, on
       return !arrived;
     };
 
-    seeker.current = (progress) => {
+    seeker.current = (progress, stiffness) => {
       if (shown < 0) measure();
       if (!linked) {
         show(progress);
         return;
       }
+      softness = stiffness;
+      if (!pin) {
+        held = progress;
+        seeking = progress;
+        wake();
+        return;
+      }
       // While the demo is pinned the page can jump unseen; the demo itself still moves smoothly.
-      const pinned = pin !== null && window.scrollY >= pinStart - 1 && window.scrollY <= pinEnd + 1;
+      const pinned = window.scrollY >= pinStart - 1 && window.scrollY <= pinEnd + 1;
       if (pinned) seeking = progress;
       window.scrollTo({ top: start + progress * (end - start), behavior: pinned ? 'instant' : 'smooth' });
       wake();
@@ -163,9 +180,9 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, on
       window.removeEventListener('resize', measure);
       seeker.current = null;
     };
-  }, [ref, mode, rest]);
+  }, [ref, mode, rest, until]);
 
-  return useCallback((progress: number) => {
-    seeker.current?.(progress);
+  return useCallback((progress: number, stiffness = SEEK) => {
+    seeker.current?.(progress, stiffness);
   }, []);
 }

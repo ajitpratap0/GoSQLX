@@ -192,6 +192,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		containsFold(sql, "intersect") || containsFold(sql, "minus")
 	setTails := setOps && from != to && setTailsNeeded(from, to)
 	nullKeys := from != to && (!prefilter || (containsFold(sql, "order") && containsFold(sql, "null")))
+	countAll := countAllNeeded(from, to) && (!prefilter || containsFold(sql, "all"))
 	translate := !prefilter || translateSourceNeeded(sql, src, from)
 	for i, stmt := range tree.Statements {
 		if err := typedUtilityRefusal(stmt, from, to); err != nil {
@@ -213,6 +214,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			if err := translateSource(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
+		}
+		// BigQuery has no ALL quantifier; it is the default (count_all.go).
+		if countAll {
+			dropCountAll(stmt)
 		}
 		// ORDER BY NULL sorts nothing; PostgreSQL and SQL Server reject it.
 		if nullKeys {

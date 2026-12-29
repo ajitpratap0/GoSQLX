@@ -1,8 +1,14 @@
-/* Docs tab only: /docs/ and the pages under it. Shared tokens and motion live in globals.css. */
+/* Docs tab only: /docs/ and the pages under it. Shared tokens live in globals.css, motion in motion.css. */
 
 /* The menu column has its own edge, so it needs no second line. */
 #docs-sidebar .docs-tracked::before {
   display: none;
+}
+
+/* Reading position, along the lower edge of the bar. */
+.docs-bar .read-line {
+  position: absolute;
+  inset: auto 0 -1px;
 }
 
 /* ---- Below lg: menu bar, drawer and the contents menu ---- */
@@ -22,6 +28,7 @@
   background: var(--scrim);
   opacity: 0;
   visibility: hidden;
+  transition: opacity var(--dur-move) var(--ease-out), visibility var(--dur-move);
 }
 .docs-scrim[data-open] {
   opacity: 1;
@@ -42,10 +49,13 @@
   /* visibility keeps the closed drawer out of the tab order. */
   visibility: hidden;
   transform: translateX(-100%);
+  transition: transform var(--dur-move) var(--ease-out), visibility var(--dur-move);
 }
 .docs-drawer[data-open] {
   visibility: visible;
   transform: none;
+  /* Visible from the first frame, so the close button can take focus. */
+  transition: transform var(--dur-move) var(--ease-out);
 }
 @media (max-width: 1023.98px) {
   .docs-menu-link {
@@ -61,6 +71,7 @@
     background: none;
     visibility: visible;
     transform: none;
+    transition: none;
   }
 }
 
@@ -145,7 +156,7 @@
 .docs-step-title::after {
   display: inline-block;
   color: var(--fg-muted);
-  transition: translate 200ms var(--ease-out);
+  transition: transform var(--dur-move) var(--ease-out);
 }
 .docs-step[data-dir='prev'] .docs-step-title::before {
   content: '\2190';
@@ -157,8 +168,8 @@
   content: '\2192' / '';
   margin-left: 0.5rem;
 }
-.docs-step[data-dir='prev']:hover .docs-step-title::before { translate: -0.25rem 0; }
-.docs-step[data-dir='next']:hover .docs-step-title::after { translate: 0.25rem 0; }
+.docs-step[data-dir='prev']:hover .docs-step-title::before { transform: translateX(-0.25rem); }
+.docs-step[data-dir='next']:hover .docs-step-title::after { transform: translateX(0.25rem); }
 @media (min-width: 640px) {
   .docs-step + .docs-step { border-top: 0; }
 }
@@ -175,11 +186,10 @@
   }
 }
 .docs-entry .link-arrow::after {
-  display: inline-block;
   color: var(--fg-muted);
 }
 .docs-entry:hover .link-arrow::after {
-  translate: 0.25rem 0;
+  transform: translateX(0.25rem);
 }
 .docs-package {
   display: inline-flex;
@@ -191,7 +201,6 @@
   font-family: var(--font-jetbrains), ui-monospace, monospace;
   font-size: 0.8125rem;
   color: var(--fg-muted);
-  transition: color 160ms, border-color 160ms;
 }
 .docs-package:hover {
   color: var(--fg);

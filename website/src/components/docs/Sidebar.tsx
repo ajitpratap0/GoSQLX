@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { DOCS_SIDEBAR, docsCategoryAnchor, type DocsSidebarItem } from '@/lib/constants';
 import { TrackedList } from '@/components/docs/TrackedList';
+import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
 
 const PACKAGES = 'packages';
 
@@ -70,8 +71,13 @@ export function Sidebar() {
   const isOpen = (key: string) => toggled[key] ?? (key === PACKAGES ? inPackages : true);
   const toggle = (key: string) => setToggled((prev) => ({ ...prev, [key]: !isOpen(key) }));
 
-  const row = (item: DocsSidebarItem) => (
-    <li key={item.slug}>
+  // Rows below a group glide when it opens or closes. A closed row has no place to move from,
+  // so it is marked only while it shows.
+  const version = JSON.stringify([toggled, inPackages]);
+  useMoveOnChange(asideRef, version);
+
+  const row = (item: DocsSidebarItem, shown: boolean) => (
+    <li key={item.slug} data-move={shown ? item.slug : undefined}>
       <Link
         href={`/docs/${item.slug}/`}
         onClick={() => setMobileOpen(false)}
@@ -100,6 +106,7 @@ export function Sidebar() {
           </svg>
           Docs menu
         </button>
+        <div aria-hidden="true" className="read-line" />
       </div>
 
       <div
@@ -132,12 +139,12 @@ export function Sidebar() {
           </button>
         </div>
         <nav aria-label="Docs pages" className="pb-10 pt-2 lg:pt-8">
-          <TrackedList current={`${slug} ${JSON.stringify(toggled)}`} className="space-y-6">
+          <TrackedList current={`${slug} ${version}`} className="space-y-6">
             {DOCS_SIDEBAR.map((group) => {
               const open = isOpen(group.category);
               const listId = `docs-menu-${docsCategoryAnchor(group.category)}`;
               return (
-                <div key={group.category}>
+                <div key={group.category} data-move={group.category} className="relative">
                   <button
                     type="button"
                     onClick={() => toggle(group.category)}
@@ -150,12 +157,12 @@ export function Sidebar() {
                   </button>
                   <ul id={listId} hidden={!open} className="mt-1">
                     {group.items.filter((item) => !item.depth).map((item) => {
-                      if (item.slug !== 'reference/api') return row(item);
+                      if (item.slug !== 'reference/api') return row(item, open);
                       const packages = group.items.filter((p) => p.depth === 1);
                       const packagesOpen = isOpen(PACKAGES);
                       return [
-                        row(item),
-                        <li key={PACKAGES}>
+                        row(item, open),
+                        <li key={PACKAGES} data-move={open ? PACKAGES : undefined} className="relative">
                           <button
                             type="button"
                             onClick={() => toggle(PACKAGES)}
@@ -167,7 +174,7 @@ export function Sidebar() {
                             <Chevron open={packagesOpen} />
                           </button>
                           <ul id="docs-menu-packages" hidden={!packagesOpen}>
-                            {packages.map(row)}
+                            {packages.map((p) => row(p, open && packagesOpen))}
                           </ul>
                         </li>,
                       ];

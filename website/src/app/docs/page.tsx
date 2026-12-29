@@ -93,7 +93,7 @@ export default function DocsPage() {
                 <p className="mt-1 text-base text-fg-muted">{group.summary}</p>
                 <ul className="mt-5 grid gap-x-10 sm:mt-6 sm:grid-cols-2 sm:gap-y-6">
                   {group.pages.map((item) => (
-                    <li key={item.slug}>
+                    <li key={item.slug} className="reveal">
                       <Link href={`/docs/${item.slug}/`} className="docs-entry">
                         <span className="link-arrow font-semibold text-fg">{item.label}</span>
                         <span className="mt-1 hidden text-sm leading-6 text-fg-muted sm:block">
@@ -109,7 +109,7 @@ export default function DocsPage() {
                     <ul className="mt-3 flex flex-wrap gap-2">
                       {group.packages.map((item) => (
                         <li key={item.slug}>
-                          <Link href={`/docs/${item.slug}/`} className="docs-package">
+                          <Link href={`/docs/${item.slug}/`} className="docs-package pressable">
                             {item.label.replace(/ package$/, '')}
                           </Link>
                         </li>

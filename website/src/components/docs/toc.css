@@ -24,8 +24,10 @@
   transform-origin: top;
   opacity: 0;
 }
+/* The glide starts only once the marker has a place, so it never flies in on load. */
 .docs-tracked[data-marked] > .docs-marker {
   opacity: 1;
+  transition: transform var(--dur-move) var(--ease-out);
 }
 
 .docs-toc-link,
@@ -35,7 +37,7 @@
   padding-block: 0.3125rem;
   line-height: 1.35;
   color: var(--fg-muted);
-  transition: color 160ms;
+  transition: color var(--dur-press);
 }
 .docs-toc-link:hover,
 .docs-menu-link:hover,
@@ -59,6 +61,12 @@
 }
 .docs-toc-panel {
   padding-block: 0.25rem 1rem;
+}
+.docs-toc-menu[open] > .docs-toc-panel {
+  animation: swap-in var(--dur-swap) var(--ease-out);
+}
+.docs-chevron {
+  transition: rotate var(--dur-swap) var(--ease-out);
 }
 @media (max-width: 1023.98px) {
   .docs-toc-menu .docs-toc-link {

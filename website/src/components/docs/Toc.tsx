@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { TrackedList } from '@/components/docs/TrackedList';
+import { TrackedList, type TrackedListHandle } from '@/components/docs/TrackedList';
 import { useActiveHeading } from '@/components/docs/useActiveHeading';
 
 interface TocProps {
@@ -13,11 +13,13 @@ interface TocProps {
 export function Toc({ headings, variant = 'rail' }: TocProps) {
   const navRef = useRef<HTMLElement>(null);
   const detailsRef = useRef<HTMLDetailsElement>(null);
+  const listRef = useRef<TrackedListHandle>(null);
   const ids = useMemo(() => headings.map((h) => h.id), [headings]);
   // Only the visible variant tracks scroll: rail at xl+, collapsible below.
   const activeId = useActiveHeading(
     ids,
     variant === 'rail' ? '(min-width: 1280px)' : '(max-width: 1279.98px)',
+    (position) => listRef.current?.follow(position),
   );
 
   // Keep the active entry visible inside a scrolling list (scroll only the list, never the page).
@@ -60,7 +62,7 @@ export function Toc({ headings, variant = 'rail' }: TocProps) {
   if (headings.length === 0) return null;
 
   const list = (
-    <TrackedList current={activeId}>
+    <TrackedList ref={listRef}>
       <ul className="text-sm">
         {headings.map((heading) => (
           <li key={heading.id}>

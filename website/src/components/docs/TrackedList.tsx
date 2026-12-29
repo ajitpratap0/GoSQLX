@@ -1,48 +1,87 @@
 'use client';
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from 'react';
 import './toc.css';
+
+export interface TrackedListHandle {
+  /** Put the marker between two links: 2.5 is halfway from the third link to the fourth. */
+  follow: (position: number) => void;
+}
+
+/** Offset from `root`, ignoring transforms, so a row that is still gliding counts as arrived. */
+function offsetIn(root: HTMLElement, el: HTMLElement): number {
+  let top = 0;
+  let node: HTMLElement | null = el;
+  while (node && node !== root) {
+    top += node.offsetTop;
+    node = node.offsetParent as HTMLElement | null;
+  }
+  return top;
+}
 
 /**
  * A list of links with one marker beside the current one. The marker is a single element
- * placed from the current link's box, so it can travel between links instead of blinking
- * from one to the next. `current` changes whenever the marked link does.
+ * placed from the links' boxes, so it travels between them instead of blinking from one to
+ * the next. By default it sits at the `a[aria-current]` link, and `current` must change
+ * whenever that link does. A list that tracks scrolling drives it with `follow` instead.
  */
 export function TrackedList({
   current,
   className = '',
   children,
+  ref,
 }: {
-  current: string;
+  current?: string;
   className?: string;
   children: ReactNode;
+  ref?: Ref<TrackedListHandle>;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const position = useRef<number | null>(null);
+  const placeRef = useRef<() => void>(() => {});
+
+  useImperativeHandle(ref, () => ({
+    follow: (next) => {
+      if (next === position.current) return;
+      position.current = next;
+      placeRef.current();
+    },
+  }), []);
 
   useEffect(() => {
-    const root = ref.current;
+    const root = rootRef.current;
     if (!root) return;
     const place = () => {
-      const link = root.querySelector<HTMLElement>('a[aria-current]');
+      const links = root.querySelectorAll<HTMLElement>('a');
+      const at = position.current;
+      const from = at === null ? root.querySelector<HTMLElement>('a[aria-current]') : links[Math.floor(at)];
       // offsetParent is null while the link sits in a closed group: hide the marker then.
-      if (!link || !link.offsetParent) {
+      if (!from?.offsetParent) {
         root.removeAttribute('data-marked');
         return;
       }
-      const top = link.getBoundingClientRect().top - root.getBoundingClientRect().top;
-      root.style.setProperty('--marker-y', `${top}px`);
-      root.style.setProperty('--marker-h', `${link.offsetHeight}`);
-      root.setAttribute('data-marked', '');
+      const to = (at !== null && links[Math.ceil(at)]) || from;
+      const part = at === null ? 0 : at % 1;
+      const mix = (a: number, b: number) => a + (b - a) * part;
+      const top = mix(offsetIn(root, from), offsetIn(root, to));
+      root.style.setProperty('--marker-y', `${top.toFixed(1)}px`);
+      root.style.setProperty('--marker-h', mix(from.offsetHeight, to.offsetHeight).toFixed(1));
+      if (!root.hasAttribute('data-marked')) {
+        // Apply the first position before the glide is switched on.
+        void getComputedStyle(root.firstElementChild as Element).transform;
+        root.setAttribute('data-marked', '');
+      }
     };
+    placeRef.current = place;
     place();
-    // Text wrapping and opened groups move the link without a new `current`.
+    // Text wrapping and opened groups move the links without a new position.
     const observer = new ResizeObserver(place);
     observer.observe(root);
     return () => observer.disconnect();
   }, [current]);
 
   return (
-    <div ref={ref} className={`docs-tracked ${className}`}>
+    <div ref={rootRef} className={`docs-tracked ${className}`}>
       <span aria-hidden="true" className="docs-marker" />
       {children}
     </div>

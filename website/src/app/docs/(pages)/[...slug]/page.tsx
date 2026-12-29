@@ -6,6 +6,7 @@ import { getDocBySlug, getDocSlugs, getAdjacentDocs, extractHeadings, stripCodeF
 import { DOCS_SIDEBAR, docsCategoryAnchor } from '@/lib/constants';
 import { docMarkdownPath } from '@/lib/llms';
 import { PROJECT } from '@/data/metrics';
+import { SwapOnNavigate } from '@/components/docs/SwapOnNavigate';
 import { Toc } from '@/components/docs/Toc';
 import { DocNavigation } from '@/components/docs/DocNavigation';
 import { JsonLd } from '@/components/JsonLd';
@@ -118,6 +119,7 @@ export default async function DocPage({ params }: PageProps) {
       <div className="docs-page min-w-0 flex-1 px-6 pb-16 lg:px-12 lg:pt-10">
         <Toc headings={headings} variant="collapsible" />
 
+        <SwapOnNavigate>
         {/* Breadcrumbs */}
         <nav aria-label="Breadcrumb" className="mb-4 text-sm max-lg:pt-6 text-fg-muted">
           <ol className="flex min-w-0 items-center gap-2 whitespace-nowrap">
@@ -177,6 +179,7 @@ export default async function DocPage({ params }: PageProps) {
 
         {/* Prev / Next */}
         <DocNavigation prev={prev} next={next} />
+        </SwapOnNavigate>
       </div>
 
       {/* Table of Contents */}

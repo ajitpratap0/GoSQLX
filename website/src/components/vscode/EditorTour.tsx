@@ -51,8 +51,8 @@ const STEPS: { id: StepId; tab: string; title: string; body: ReactNode }[] = [
     title: 'Choose how strict to be',
     body: (
       <>
-        Core checks style with rules L001 to L010. Full runs all {PROJECT.lintRuleCount}. The setting is{' '}
-        <code>gosqlx.lintProfile</code> and it starts off.
+        Core checks style with rules L001 to L010. Full runs all {PROJECT.lintRuleCount}. Linting is off until you set{' '}
+        <code>gosqlx.lintProfile</code>.
         {!LINT_IS_PUBLISHED && ' It arrives in the next release of the extension.'}
       </>
     ),
@@ -177,7 +177,7 @@ export function EditorTour({ children }: { children: ReactNode }) {
               </button>
             )}
             {step === 'complete' && picked !== null && (
-              <button ref={undoButton} type="button" className={`${styles.action} pressable swap-in`} onClick={() => pick(null)}>
+              <button ref={undoButton} type="button" className={`${styles.action} pressable swap-in`} onClick={() => { pick(null); }}>
                 Undo
               </button>
             )}
@@ -205,9 +205,9 @@ export function EditorTour({ children }: { children: ReactNode }) {
                               data-move={w.key}
                               className={styles.lookup}
                               aria-pressed={w.text === word}
-                              onPointerEnter={() => setWord(w.text)}
-                              onFocus={() => setWord(w.text)}
-                              onClick={() => setWord(w.text)}
+                              onPointerEnter={() => { setWord(w.text); }}
+                              onFocus={() => { setWord(w.text); }}
+                              onClick={() => { setWord(w.text); }}
                             >
                               {content}
                             </button>
@@ -238,7 +238,7 @@ export function EditorTour({ children }: { children: ReactNode }) {
               <ul className={`${styles.popup} ${styles.list} swap-in`} aria-label="Suggestions">
                 {demo.suggestions.map((s, i) => (
                   <li key={s.label}>
-                    <button ref={i === 0 ? listButton : undefined} type="button" onClick={() => pick(s.label)}>
+                    <button ref={i === 0 ? listButton : undefined} type="button" onClick={() => { pick(s.label); }}>
                       <span className="font-mono text-fg">{s.label}</span>
                       <span className="text-fg-muted">{s.detail}</span>
                     </button>

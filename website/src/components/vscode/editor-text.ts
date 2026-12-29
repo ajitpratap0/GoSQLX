@@ -1,4 +1,4 @@
-import type { SqlSegment } from '@/lib/sql-highlight';
+import type { highlightSql } from '@/lib/sql-highlight';
 
 export interface Problem {
   line: number;
@@ -25,7 +25,7 @@ export interface Word {
 }
 
 /** Cuts the file into lines of words, each coloured and with its problems marked. */
-export function editorLines(sql: string, problems: Problem[], highlight: (line: string) => SqlSegment[]): Word[][] {
+export function editorLines(sql: string, problems: Problem[], highlight: typeof highlightSql): Word[][] {
   const seen = new Map<string, number>();
   return sql.split('\n').map((line, row) => {
     const marks = problems.filter((p) => p.line === row);

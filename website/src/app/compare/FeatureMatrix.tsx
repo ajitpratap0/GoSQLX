@@ -82,7 +82,8 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
     clearTimeout(settling.current);
     settling.current = setTimeout(() => {
       const el = scroller.current;
-      if (!el || !column.current || drag.current?.moving || el.scrollWidth <= el.clientWidth + 1) return;
+      if (drag.current?.moving) return;
+      if (!el || !column.current || el.scrollWidth <= el.clientWidth + 1) return;
       delete el.dataset.swiped;
       setChosen(Math.min(Math.max(Math.round(el.scrollLeft / column.current.offsetWidth), 0), libraries.length - 1));
     }, 120);

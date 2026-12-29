@@ -6,10 +6,11 @@ import demo from '@/generated/vscode-demo.json';
 import { PROJECT } from '@/data/metrics';
 import { highlightSql } from '@/lib/sql-highlight';
 import { StepTimer } from '@/components/ui/StepTimer';
-import { useInView } from '@/components/ui/useInView';
 import { useLinkedHighlight } from '@/components/ui/useLinkedHighlight';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
+import { useScrollProgress } from '@/components/ui/useScrollProgress';
 import { editorLines, type Problem } from './editor-text';
+import { useScrollSteps } from './useScrollSteps';
 import styles from './editor-tour.module.css';
 
 type StepId = 'errors' | 'help' | 'complete' | 'lint' | 'format';
@@ -114,29 +115,34 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const [playing, setPlaying] = useState(true);
   /** The part under the pointer. The steps wait for it. */
   const [pointed, setPointed] = useState<string | null>(null);
-  const demoRef = useRef<HTMLDivElement>(null);
-  const tabsRef = useRef<HTMLDivElement>(null);
-  const stepsRef = useRef<HTMLDivElement>(null);
+  /** Changes when the page comes to rest, so the timer starts afresh. */
+  const [rests, setRests] = useState(0);
+  const trackRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const problemsRef = useRef<HTMLUListElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLDivElement>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
   const listButton = useRef<HTMLButtonElement>(null);
   const step = STEPS[active].id;
 
-  useInView(demoRef);
-  const select = (i: number) => {
-    setPointed(null);
-    setActive(i);
-  };
+  useScrollProgress(trackRef);
+  const go = useScrollSteps(trackRef, {
+    count: STEPS.length,
+    onStep: (i) => {
+      setPointed(null);
+      setActive(i);
+    },
+    onRest: () => { setRests((n) => n + 1); },
+  });
   const next = () => {
-    if (active < LAST) select(active + 1);
+    if (active < LAST) go(active + 1);
     else setPlaying(false);
   };
   const togglePlay = () => {
     if (!playing && active === LAST) {
-      select(0);
+      go(0);
       setPicked(null);
       setProfile('full');
       setFormatted(true);
@@ -149,7 +155,6 @@ export function EditorTour({ children }: { children: ReactNode }) {
     onPointerMove: () => { setPointed(id); },
     onPointerLeave: () => { setPointed(null); },
   });
-  const timer = playing && <StepTimer key={active} seconds={DWELL} className={styles.timer} onDone={next} />;
 
   // The pressed button disappears, so focus moves to the one that takes its place.
   const pick = (label: string | null) => {
@@ -168,8 +173,6 @@ export function EditorTour({ children }: { children: ReactNode }) {
     format: formatted ? demo.formatted : demo.lint.full,
   }[step];
 
-  useMoveOnChange(tabsRef, active);
-  useMoveOnChange(stepsRef, active);
   useMoveOnChange(codeRef, file.sql, { fadeOut: true });
   useMoveOnChange(popupRef, `${step} ${picked}`, { fadeOut: true });
   useMoveOnChange(problemsRef, file);
@@ -183,45 +186,31 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const summary = count === 0 ? 'No problems' : `${count} ${count === 1 ? 'problem' : 'problems'}`;
 
   return (
-    <div className="home-width">
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+    <div ref={trackRef} className={`home-width ${styles.track}`}>
+      <div className={styles.pin}>
         {children}
-        <button
-          type="button"
-          onClick={togglePlay}
-          className={`${styles.play} pressable inline-flex min-h-11 items-center gap-2 rounded-lg border border-fg/15 px-4 text-sm font-medium text-fg-muted hover:text-fg motion-reduce:hidden`}
+        {/* Any choice in the demo, also by keyboard, ends the automatic steps. The Play button decides for itself. */}
+        <div
+          className={styles.tour}
+          onClickCapture={(e) => {
+            if (!playButton.current?.contains(e.target as Node)) setPlaying(false);
+          }}
         >
-          <svg viewBox="0 0 12 12" className="h-3 w-3" fill="currentColor" aria-hidden="true">
-            <path d={playing ? 'M2 1h3v10H2zM7 1h3v10H7z' : 'M2 1l9 5-9 5z'} />
-          </svg>
-          {playing ? 'Pause' : 'Play'}
-        </button>
-      </div>
-      {/* Any choice in the demo, also by keyboard, ends the automatic steps. */}
-      <div ref={demoRef} className={styles.tour} onClickCapture={() => { setPlaying(false); }}>
-        <div ref={tabsRef} className={styles.tabs} role="group" aria-label="Editor features">
-          {STEPS.map((s, i) => (
-            <button key={s.id} type="button" aria-current={i === active ? 'step' : undefined} onClick={() => { select(i); }}>
-              {s.tab}
-            </button>
-          ))}
-          <span
-            aria-hidden="true"
-            data-move="marker"
-            className={styles.mark}
-            style={{ left: `${(active / STEPS.length) * 100}%`, width: `${100 / STEPS.length}%` }}
-          >
-            {timer}
-          </span>
-        </div>
-
-        <div ref={stepsRef} className={styles.steps}>
-          <ol>
+          <div className={styles.tabs} role="group" aria-label="Editor features">
             {STEPS.map((s, i) => (
-              <li key={s.id} data-active={i === active ? '' : undefined} style={{ '--row': i + 1 } as CSSProperties}>
+              <button key={s.id} type="button" aria-current={i === active ? 'step' : undefined} onClick={() => { go(i); }}>
+                {s.tab}
+              </button>
+            ))}
+            <span aria-hidden="true" className={styles.fill} />
+          </div>
+
+          <ol className={styles.steps}>
+            {STEPS.map((s, i) => (
+              <li key={s.id} data-active={i === active ? '' : undefined} style={{ '--i': i } as CSSProperties}>
                 <h3>
                   <span className="lg:hidden">{s.title}</span>
-                  <button type="button" className="max-lg:hidden" aria-current={i === active ? 'step' : undefined} onClick={() => { select(i); }}>
+                  <button type="button" className="max-lg:hidden" aria-current={i === active ? 'step' : undefined} onClick={() => { go(i); }}>
                     {s.title}
                   </button>
                 </h3>
@@ -229,114 +218,124 @@ export function EditorTour({ children }: { children: ReactNode }) {
               </li>
             ))}
           </ol>
-          <span aria-hidden="true" data-move="marker" className={styles.rail} style={{ '--row': active + 1 } as CSSProperties}>
-            {timer}
-          </span>
-        </div>
 
-        <div ref={windowRef} className={styles.window} role="group" aria-label="Example file in the editor">
-          <div className={styles.bar}>
-            <span className="font-mono text-fg">orders.sql</span>
-            {step === 'lint' && <LintProfiles profile={profile} onChange={setProfile} />}
-            {step === 'format' && (
-              <button type="button" className={`${styles.action} pressable swap-in`} onClick={() => { setFormatted(!formatted); }}>
-                {formatted ? 'Undo' : 'Format SQL'}
+          <div ref={windowRef} className={styles.window} role="group" aria-label="Example file in the editor">
+            <div className={styles.bar}>
+              <span className="mr-auto font-mono text-fg">orders.sql</span>
+              {step === 'lint' && <LintProfiles profile={profile} onChange={setProfile} />}
+              {step === 'format' && (
+                <button type="button" className={`${styles.action} pressable swap-in`} onClick={() => { setFormatted(!formatted); }}>
+                  {formatted ? 'Undo' : 'Format SQL'}
+                </button>
+              )}
+              {step === 'complete' && picked !== null && (
+                <button ref={undoButton} type="button" className={`${styles.action} pressable swap-in`} onClick={() => { pick(null); }}>
+                  Undo
+                </button>
+              )}
+              <button
+                ref={playButton}
+                type="button"
+                aria-label={playing ? 'Pause' : 'Play'}
+                title={playing ? 'Pause the automatic steps' : 'Play the steps automatically'}
+                onClick={togglePlay}
+                className={`${styles.play} pressable`}
+              >
+                <svg viewBox="0 0 12 12" className="h-3 w-3" fill="currentColor" aria-hidden="true">
+                  <path d={playing ? 'M2 1h3v10H2zM7 1h3v10H7z' : 'M2 1l9 5-9 5z'} />
+                </svg>
               </button>
-            )}
-            {step === 'complete' && picked !== null && (
-              <button ref={undoButton} type="button" className={`${styles.action} pressable swap-in`} onClick={() => { pick(null); }}>
-                Undo
-              </button>
-            )}
-          </div>
-
-          <div className={styles.body}>
-            <div ref={codeRef} tabIndex={0} className={`${styles.code} font-mono`} role="region" aria-label="SQL in the editor" onScroll={(e) => { if (e.currentTarget.scrollLeft > 0) setPlaying(false); }}>
-              <code>
-                {lines.map((words, row) => (
-                  <span key={row} className={styles.line}>
-                    {words.map((w, i) => {
-                      const end = i > 0 ? words[i - 1].start + words[i - 1].text.length : 0;
-                      const content = w.pieces.map((p, j) => (
-                        <span key={j} className={p.cls} data-problem={p.problem && (p.problem.error ? 'error' : 'warning')} data-link={p.problem && linkId(p.problem)}>
-                          {p.text}
-                        </span>
-                      ));
-                      const hasHelp = step === 'help' && demo.hovers.some((h) => h.word === w.text);
-                      return (
-                        <span key={w.key}>
-                          {' '.repeat(w.start - end)}
-                          {hasHelp ? (
-                            <button
-                              type="button"
-                              data-move={w.key}
-                              className={styles.lookup}
-                              aria-pressed={w.text === word}
-                              {...pointable(w.text)}
-                              onPointerMove={() => {
-                                setPointed(w.text);
-                                setWord(w.text);
-                              }}
-                              onFocus={() => { setWord(w.text); }}
-                              onClick={() => { setWord(w.text); }}
-                            >
-                              {content}
-                            </button>
-                          ) : (
-                            <span data-move={w.key} className={styles.word}>
-                              {content}
-                            </span>
-                          )}
-                        </span>
-                      );
-                    })}
-                    {step === 'complete' && row === lines.length - 1 && <span className={styles.caret} aria-hidden="true" />}
-                    {/* A new node per query: a moved line break would count as a layout shift. */}
-                    <Fragment key={file.sql}>{'\n'}</Fragment>
-                  </span>
-                ))}
-              </code>
+              {playing && <StepTimer key={`${active} ${rests}`} seconds={DWELL} className={styles.timer} onDone={next} />}
             </div>
 
-            <div ref={popupRef} className={styles.popups}>
-              {step === 'help' && help && (
-                <div data-move="help" className={styles.popup} aria-live={live}>
-                  <p className="text-fg">
-                    <strong>{help.word.toUpperCase()}</strong> {help.summary}
-                  </p>
-                  <p className="mt-1 font-mono text-xs text-fg-muted">{help.example}</p>
-                </div>
-              )}
-              {step === 'complete' && picked === null && (
-                <ul data-move="list" {...pointable('list')} className={`${styles.popup} ${styles.list}`} aria-label="Suggestions">
-                  {demo.suggestions.map((s, i) => (
-                    <li key={s.label}>
-                      <button ref={i === 0 ? listButton : undefined} type="button" onClick={() => { pick(s.label); }}>
-                        <span className="font-mono text-fg">{s.label}</span>
-                        <span className="text-fg-muted">{s.detail}</span>
-                      </button>
-                    </li>
+            <div className={styles.body}>
+              <div ref={codeRef} tabIndex={0} className={`${styles.code} font-mono`} role="region" aria-label="SQL in the editor" onScroll={(e) => { if (e.currentTarget.scrollLeft > 0) setPlaying(false); }}>
+                <code>
+                  {lines.map((words, row) => (
+                    <span key={row} className={styles.line}>
+                      {words.map((w, i) => {
+                        const end = i > 0 ? words[i - 1].start + words[i - 1].text.length : 0;
+                        const content = w.pieces.map((p, j) => (
+                          <span key={j} className={p.cls} data-problem={p.problem && (p.problem.error ? 'error' : 'warning')} data-link={p.problem && linkId(p.problem)}>
+                            {p.text}
+                          </span>
+                        ));
+                        const hasHelp = step === 'help' && demo.hovers.some((h) => h.word === w.text);
+                        return (
+                          <span key={w.key}>
+                            {' '.repeat(w.start - end)}
+                            {hasHelp ? (
+                              <button
+                                type="button"
+                                data-move={w.key}
+                                className={styles.lookup}
+                                aria-pressed={w.text === word}
+                                {...pointable(w.text)}
+                                onPointerMove={() => {
+                                  setPointed(w.text);
+                                  setWord(w.text);
+                                }}
+                                onFocus={() => { setWord(w.text); }}
+                                onClick={() => { setWord(w.text); }}
+                              >
+                                {content}
+                              </button>
+                            ) : (
+                              <span data-move={w.key} className={styles.word}>
+                                {content}
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })}
+                      {step === 'complete' && row === lines.length - 1 && <span className={styles.caret} aria-hidden="true" />}
+                      {/* A new node per query: a moved line break would count as a layout shift. */}
+                      <Fragment key={file.sql}>{'\n'}</Fragment>
+                    </span>
                   ))}
-                </ul>
-              )}
-            </div>
-          </div>
+                </code>
+              </div>
 
-          <div className={styles.problems}>
-            <p className={styles.count} aria-live={live}>
-              {summary}
-            </p>
-            <ul ref={problemsRef} aria-label="Problems">
-              {problems.map(({ p, id }) => (
-                <li key={id} data-move={id} data-link={linkId(p)}>
-                  <span className={p.error ? 'text-danger' : 'text-warn'}>{p.code}</span>
-                  <span className="min-w-0 text-fg">{p.text}</span>
-                  <span className="text-fg-muted">
-                    {p.line + 1}:{p.start + 1}
-                  </span>
-                </li>
-              ))}
-            </ul>
+              <div ref={popupRef} className={styles.popups}>
+                {step === 'help' && help && (
+                  <div data-move="help" className={styles.popup} aria-live={live}>
+                    <p className="text-fg">
+                      <strong>{help.word.toUpperCase()}</strong> {help.summary}
+                    </p>
+                    <p className="mt-1 font-mono text-xs text-fg-muted">{help.example}</p>
+                  </div>
+                )}
+                {step === 'complete' && picked === null && (
+                  <ul data-move="list" {...pointable('list')} className={`${styles.popup} ${styles.list}`} aria-label="Suggestions">
+                    {demo.suggestions.map((s, i) => (
+                      <li key={s.label}>
+                        <button ref={i === 0 ? listButton : undefined} type="button" onClick={() => { pick(s.label); }}>
+                          <span className="font-mono text-fg">{s.label}</span>
+                          <span className="text-fg-muted">{s.detail}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <div className={styles.problems}>
+              <p className={styles.count} aria-live={live}>
+                {summary}
+              </p>
+              <ul ref={problemsRef} aria-label="Problems">
+                {problems.map(({ p, id }) => (
+                  <li key={id} data-move={id} data-link={linkId(p)}>
+                    <span className={p.error ? 'text-danger' : 'text-warn'}>{p.code}</span>
+                    <span className="min-w-0 text-fg">{p.text}</span>
+                    <span className="text-fg-muted">
+                      {p.line + 1}:{p.start + 1}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         </div>
       </div>

@@ -1,4 +1,27 @@
 /* The VS Code page's editor. The motion itself is the shared system in src/app/motion.css. */
+
+/* The page scroll drives the steps (useScrollSteps). While the demo holds its
+   place, each step lasts for half a screen of scrolling. */
+.track { --count: 5; }
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 540px) {
+  .track::after {
+    content: '';
+    display: block;
+    height: calc(var(--count) * 50svh);
+  }
+  .pin {
+    position: sticky;
+    top: var(--pin-top, 5rem);
+  }
+}
+
+/* The heading rises into place, then the editor comes forward (--p, useScrollProgress). */
+.pin > :first-child {
+  opacity: calc(0.15 + 0.85 * var(--p, 1));
+  transform: translateY(calc((1 - var(--p, 1)) * 3rem));
+}
+.pin :global(.reveal) { animation: none; }
+
 .tour {
   --code-size: clamp(0.7rem, 3.1vw, 0.875rem);
   --code-line: 1.75rem;
@@ -6,7 +29,7 @@
   --row-line: 1.375rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  margin-top: 2.5rem;
+  margin-top: 1.5rem;
 }
 
 /* Small screens: tabs, the editor, then the text of the current step. */
@@ -33,11 +56,37 @@
   pointer-events: none;
 }
 
-/* While the steps go on by themselves, the mark fills up as the time runs out. */
-.timer { height: 100%; background: var(--brand); }
-@media (prefers-reduced-motion: no-preference) {
-  .mark:has(.timer),
-  .rail:has(.timer) { background: color-mix(in srgb, var(--brand) 25%, transparent); }
+/* The line under the tabs, and the rail on large screens, fill as the page scrolls. */
+.fill {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--brand);
+  transform: scaleX(calc(var(--steps, 0.5) / var(--count)));
+  transform-origin: left;
+}
+
+.play {
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  border-radius: 0.5rem;
+  color: var(--fg-muted);
+}
+.play:hover { color: var(--fg); }
+@media (prefers-reduced-motion: reduce) {
+  .play { display: none; }
+}
+/* Focus elsewhere in the demo makes the steps wait, but not on this button. */
+.track[data-in-view]:has(.play:focus-visible) .timer { animation-play-state: running; }
+
+/* The time left before the next step, along the edge of the editor's title bar. */
+.timer {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 1px;
+  background: var(--brand);
 }
 
 /* All step texts share one cell, so the block keeps its height between steps. */
@@ -47,13 +96,11 @@
   order: 1;
   margin-top: 1rem;
 }
-.steps ol { display: contents; }
 .steps li {
   grid-area: 1 / 1;
   transition: opacity var(--dur-swap) var(--ease-out), visibility var(--dur-swap);
 }
 .steps li:not([data-active]) { visibility: hidden; opacity: 0; }
-.rail { display: none; }
 .steps h3 { font-size: 1.125rem; }
 .steps p {
   margin-top: 0.25rem;
@@ -69,9 +116,7 @@
   .steps li:not([data-active]) { visibility: visible; opacity: 1; }
 }
 
-@keyframes fill-down { from { transform: scaleY(0); } }
-
-/* Large screens: every step is listed beside the editor, on a rail. One mark slides to the current step. */
+/* Large screens: every step is listed beside the editor, on a rail. */
 @media (min-width: 64rem) {
   .tour {
     --code-size: 1.125rem;
@@ -80,6 +125,7 @@
     --row-line: 1.625rem;
     grid-template-columns: 26rem minmax(0, 1fr);
     column-gap: 4rem;
+    margin-top: 2.5rem;
   }
   .tabs { display: none; }
   .steps {
@@ -90,27 +136,23 @@
   }
   .steps li {
     position: relative;
-    grid-area: var(--row) / 1;
+    grid-area: auto;
     padding: 0.5rem 0 0.5rem 1.25rem;
   }
   .steps li:not([data-active]) { visibility: visible; opacity: 1; }
-  .steps li::before {
+  .steps li::before,
+  .steps li::after {
     content: '';
     position: absolute;
     inset: 0 auto 0 0;
     width: 2px;
     background: color-mix(in srgb, var(--fg) 10%, transparent);
   }
-  /* As tall as a title, so it can travel without changing its size. */
-  .rail {
-    display: block;
-    grid-area: var(--row) / 1;
-    width: 2px;
-    height: 2.5rem;
+  .steps li::after {
     background: var(--brand);
-    pointer-events: none;
+    transform: scaleY(clamp(0, var(--steps, 0.5) - var(--i), 1));
+    transform-origin: top;
   }
-  .rail .timer { animation-name: fill-down; transform-origin: top; }
   .steps h3 { font-size: 1.0625rem; }
   .steps button { width: 100%; text-align: left; cursor: pointer; }
   /* The whole step is the button's target. */
@@ -131,6 +173,8 @@
 .steps code { font-size: 0.9em; color: var(--fg); }
 
 .window {
+  transform: translateY(calc((1 - var(--p, 1)) * 5rem)) scale(calc(0.94 + 0.06 * var(--p, 1)));
+  transform-origin: top;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -139,6 +183,7 @@
   background: var(--code-bg);
 }
 .bar {
+  position: relative;
   display: flex;
   height: 3rem;
   flex: none;

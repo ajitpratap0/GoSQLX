@@ -84,18 +84,20 @@ export default async function CompetitorComparePage({ params }: Props) {
     <>
       <JsonLd data={structuredData} />
       <section className="home-width pb-12 pt-10 sm:pt-16">
-        <p className="text-sm text-fg-muted">
-          <Link href="/compare/" className={link}>
-            Compare
-          </Link>{' '}
-          / {page.short}
-        </p>
-        <h1 className="mt-4 max-w-4xl text-4xl font-bold tracking-tight text-fg text-balance sm:text-5xl">
-          {page.short} alternative: GoSQLX compared
-        </h1>
-        <p className="mt-5 max-w-2xl text-base text-fg-muted text-pretty sm:text-lg">{page.summary}</p>
+        <div className="leaves">
+          <p className="text-sm text-fg-muted">
+            <Link href="/compare/" className={link}>
+              Compare
+            </Link>{' '}
+            / {page.short}
+          </p>
+          <h1 className="mt-4 max-w-4xl text-4xl font-bold tracking-tight text-fg text-balance sm:text-5xl">
+            {page.short} alternative: GoSQLX compared
+          </h1>
+          <p className="mt-5 max-w-2xl text-base text-fg-muted text-pretty sm:text-lg">{page.summary}</p>
+        </div>
 
-        <dl className="mt-10 grid gap-x-10 gap-y-6 border-t border-border pt-6 sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="leaves mt-10 grid gap-x-10 gap-y-6 border-t border-border pt-6 sm:grid-cols-2 lg:grid-cols-4">
           {page.facts.map((f) => (
             <div key={f.label}>
               <dt className={term}>{f.label}</dt>
@@ -132,10 +134,10 @@ export default async function CompetitorComparePage({ params }: Props) {
             { title: 'Pick GoSQLX when', reasons: page.pickGoSQLX },
           ].map(({ title, reasons }) => (
             <div key={title}>
-              <h2 className="text-2xl font-bold text-fg">{title}</h2>
+              <h2 className="leaves text-2xl font-bold text-fg">{title}</h2>
               <ul className="mt-5 border-t border-border">
                 {reasons.map((t) => (
-                  <li key={t} className="border-b border-border py-4 text-base leading-7 text-fg-muted text-pretty">{t}</li>
+                  <li key={t} className="leaves border-b border-border py-4 text-base leading-7 text-fg-muted text-pretty">{t}</li>
                 ))}
               </ul>
             </div>
@@ -148,23 +150,23 @@ export default async function CompetitorComparePage({ params }: Props) {
           <div className="home-width grid gap-10 lg:grid-cols-[20rem_1fr] lg:gap-16">
             <div className="lg:sticky lg:top-28 lg:self-start">
               <SectionHeading id="speed-heading" title="Parse speed, measured" />
-              <p className="mt-4 text-sm leading-6 text-fg-muted">
+              <p className="reveal mt-4 text-sm leading-6 text-fg-muted">
                 End-to-end stage (SQL text to AST) &middot; {run.hardware.cpu} ({run.hardware.goos}/
                 {run.hardware.goarch}) &middot; {run.goVersion} &middot; {run.method.statistic} of{' '}
                 {run.method.count} runs &middot; measured {measuredOn} &middot; {them.name}{' '}
                 <code className="font-mono break-words">{them.version}</code>.
               </p>
-              <p className="mt-3 text-sm leading-6 text-fg-muted">
+              <p className="reveal mt-3 text-sm leading-6 text-fg-muted">
                 Lower is faster. Each pair of bars has its own scale, so compare bars within a query, not across queries.
               </p>
             </div>
             <div className="min-w-0">
               <SpeedTable rows={rows} other={them.name} />
-              <p className="mt-6 max-w-3xl text-sm leading-6 text-fg-muted">
+              <p className="reveal mt-6 max-w-3xl text-sm leading-6 text-fg-muted">
                 <strong className="text-fg">Read with care.</strong> {run.caveat} Results vary by query,
                 so check the rows that resemble your workload.
               </p>
-              <p className="mt-3 max-w-3xl text-sm leading-6 text-fg-muted">
+              <p className="reveal mt-3 max-w-3xl text-sm leading-6 text-fg-muted">
                 Full table, methodology and reproduce steps:{' '}
                 <Link href="/benchmarks/#competitors" className={link}>
                   competitor benchmarks
@@ -183,7 +185,7 @@ export default async function CompetitorComparePage({ params }: Props) {
             Pure Go with no CGo, {PROJECT.dialectCount} dialects, {PROJECT.lintRuleCount} built-in lint rules,
             a formatter, a SQL injection scanner, an LSP server and an MCP server. Requires {PROJECT.minGo}.
           </SectionHeading>
-          <div className="min-w-0 lg:self-end">
+          <div className="reveal min-w-0 lg:self-end">
             <div className="flex flex-wrap gap-3">
               <Button href="/docs/getting-started">Try GoSQLX</Button>
               <Button href="/compare" variant="ghost">Full feature matrix</Button>
@@ -203,10 +205,10 @@ export default async function CompetitorComparePage({ params }: Props) {
 
       <nav aria-label="Other comparisons" className="home-section">
         <div className="home-width">
-          <h2 className="text-2xl font-bold text-fg">Other comparisons</h2>
+          <h2 className="reveal text-2xl font-bold text-fg">Other comparisons</h2>
           <ul className="mt-5 grid gap-x-10 border-t border-border sm:grid-cols-2">
             {COMPETITOR_PAGES.filter((c) => c.slug !== page.slug).map((c) => (
-              <li key={c.slug} className="border-b border-border">
+              <li key={c.slug} className="reveal border-b border-border">
                 <Link href={`/compare/${c.slug}/`} className="link-arrow flex min-h-14 items-center justify-between font-medium text-fg">
                   GoSQLX vs {c.short}
                 </Link>

@@ -404,6 +404,17 @@ body {
   mask-image: linear-gradient(#000 calc(var(--c) * 130% - 30%), transparent calc(var(--c) * 130%));
 }
 
+/* The translation comes out from behind the MySQL query as the page scrolls
+   (src/components/home/DialectSwitcher.tsx). */
+.drawn-out {
+  --out: clamp(0, (var(--p, 1) - 0.15) / 0.7, 1);
+  opacity: var(--out);
+  transform: translateY(calc((var(--out) - 1) * 60%));
+}
+@media (min-width: 768px) {
+  .drawn-out { transform: translateX(calc((var(--out) - 1) * 60%)); }
+}
+
 /* The rule beside each stage fills while that stage plays. */
 .parse-step-fill { transform: scaleX(clamp(0, (var(--p, 1) - var(--from)) / var(--span), 1)); }
 @media (min-width: 1024px) {

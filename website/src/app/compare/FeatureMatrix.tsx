@@ -153,11 +153,13 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
     };
   }, []);
 
+  // Only the last group starts below the first screen, so only its rows rise into place.
+  const travels = (group: FeatureGroup) => (group === groups.at(-1) ? 'reveal' : 'leaves');
   const visible = onlyDifferences ? differing(groups, chosen) : groups;
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
+      <div className="leaves flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
         <p className="min-h-10 text-sm text-fg-muted md:min-h-0">
           GoSQLX and <span className="font-medium text-fg">{library.label}</span>: {summary(chosen)}
         </p>
@@ -244,13 +246,13 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
             </thead>
             {visible.map((group) => (
               <tbody key={group.title}>
-                <tr data-move={group.title}>
+                <tr data-move={group.title} className={travels(group)}>
                   <th scope="colgroup" colSpan={libraries.length + 2} className="border-b border-border pb-2 pt-7 text-fg">
                     <span className="sticky left-0 font-semibold">{group.title}</span>
                   </th>
                 </tr>
                 {group.rows.map((row) => (
-                  <tr key={row.feature} data-move={row.feature} className="transition-colors duration-(--dur-press) md:hover:bg-fg/[0.03]">
+                  <tr key={row.feature} data-move={row.feature} className={`transition-colors duration-(--dur-press) md:hover:bg-fg/[0.03] ${travels(group)}`}>
                     <th scope="row" className={`compare-feature border-b border-border font-normal text-fg-muted ${FIRST}`}>{row.feature}</th>
                     {row.values.map((value, i) => (
                       <td
@@ -275,7 +277,7 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
         </div>
       </div>
 
-      <Link href={`/compare/${library.slug}/`} className="link-arrow mt-4 inline-flex min-h-11 items-center text-sm text-accent hover:underline">
+      <Link href={`/compare/${library.slug}/`} className="reveal link-arrow mt-4 inline-flex min-h-11 items-center text-sm text-accent hover:underline">
         GoSQLX and {library.label} in detail
       </Link>
     </div>

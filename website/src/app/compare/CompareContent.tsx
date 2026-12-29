@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { FadeIn } from '@/components/ui/FadeIn';
 import { Button } from '@/components/ui/Button';
 import { SectionHeading } from '@/components/home/SectionHeading';
 import { ReproduceSnippet } from '@/components/home/ReproduceSnippet';
@@ -19,7 +18,7 @@ for (const page of COMPETITOR_PAGES) {
 export function CompareContent() {
   return (
     <>
-      <section className="home-width pb-8 pt-10 sm:pt-14">
+      <section className="leaves home-width pb-8 pt-10 sm:pt-14">
         <h1 className="text-display font-bold text-fg text-balance" style={{ letterSpacing: '-0.035em' }}>
           GoSQLX vs The Competition
         </h1>
@@ -30,7 +29,7 @@ export function CompareContent() {
 
       <section aria-label="Feature comparison" className="home-width pb-[clamp(3.5rem,6vw,5rem)]">
         <FeatureMatrix gosqlx="GoSQLX" libraries={LIBRARIES} groups={FEATURE_GROUPS} />
-        <p className="mt-3 max-w-3xl text-xs leading-5 text-fg-subtle">
+        <p className="reveal mt-3 max-w-3xl text-xs leading-5 text-fg-subtle">
           {NOT_ASSESSED} means not assessed for that tool. SQLFluff is a Python linter and formatter, not a Go parser,
           so it is listed for feature context only and has no benchmark figures.
         </p>
@@ -42,7 +41,7 @@ export function CompareContent() {
           <div className="lg:sticky lg:top-28 lg:self-start">
             <SectionHeading id="detail-heading" title="Compare one library in detail" />
             {/* Performance comparison lives on /benchmarks/, fed by the harness JSON (#673) */}
-            <p className="mt-4 text-sm leading-6 text-fg-muted">
+            <p className="reveal mt-4 text-sm leading-6 text-fg-muted">
               For measured, reproducible performance numbers against pg_query_go, Vitess, TiDB and
               xwb1989/sqlparser, with hardware, Go version and pinned library versions, see the{' '}
               <Link href="/benchmarks/#competitors" className="text-accent underline underline-offset-2">
@@ -53,8 +52,7 @@ export function CompareContent() {
           </div>
           <ul className="border-t border-border">
             {COMPETITOR_PAGES.map((c) => (
-              <li key={c.slug}>
-                <FadeIn className="border-b border-border">
+              <li key={c.slug} className="reveal border-b border-border">
                   <Link
                     href={`/compare/${c.slug}/`}
                     className="row-link grid grid-cols-[1fr_1.25rem] items-start gap-x-4 gap-y-1 py-5 sm:grid-cols-[17.5rem_1fr_1.25rem]"
@@ -68,7 +66,6 @@ export function CompareContent() {
                       →
                     </span>
                   </Link>
-                </FadeIn>
               </li>
             ))}
           </ul>
@@ -80,7 +77,7 @@ export function CompareContent() {
           <SectionHeading id="try-heading" title="Ready to try GoSQLX?">
             Get started in under a minute with a single command.
           </SectionHeading>
-          <div className="min-w-0">
+          <div className="reveal min-w-0">
             <ReproduceSnippet command="go get github.com/ajitpratap0/GoSQLX" what="install command" />
             <div className="mt-4 flex flex-wrap gap-3">
               <Button href="/docs/getting-started">Try GoSQLX</Button>

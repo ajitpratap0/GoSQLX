@@ -12,6 +12,8 @@
 .compare-table {
   width: 260cqw;
   table-layout: fixed;
+  border-collapse: separate;  /* so each line travels with its row */
+  border-spacing: 0;
 }
 .compare-feature { width: var(--compare-feature); }
 .compare-gosqlx { width: var(--compare-gosqlx); }
@@ -27,6 +29,8 @@
     touch-action: pan-y pinch-zoom;  /* sideways is up to FeatureMatrix.tsx */
   }
   .compare-scroller[data-swiped] { scroll-snap-type: none; }
+  /* Inside a scroller, rows would follow its scroll position instead of the page's. */
+  .compare-scroller :is(.reveal, .leaves) { animation: none; }
   .compare-scroller::-webkit-scrollbar { display: none; }
   th.compare-other { scroll-snap-align: start; }
   .compare-feature,

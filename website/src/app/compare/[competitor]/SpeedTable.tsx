@@ -19,9 +19,9 @@ const Swatch = ({ color }: { color: string }) => (
 /** Measured parse times; the bars in each row share a scale, so their ratio is the real one. */
 export function SpeedTable({ rows, other }: { rows: SpeedRow[]; other: string }) {
   return (
-    <table className="w-full text-sm">
+    <table className="w-full border-separate border-spacing-0 text-sm">
       <thead>
-        <tr className="border-b border-border-strong text-fg-muted">
+        <tr className="reveal text-fg-muted *:border-b *:border-border-strong">
           <th scope="col" className="py-3 pr-4 text-left font-medium">Query</th>
           <th scope="col" className="whitespace-nowrap py-3 pl-2 text-right text-xs font-medium text-fg sm:w-36 sm:text-sm"><Swatch color="bg-brand" />GoSQLX</th>
           <th scope="col" className="py-3 pl-2 text-right text-xs font-medium sm:w-44 sm:whitespace-nowrap sm:text-sm"><Swatch color="bg-fg-subtle" />{other}</th>
@@ -31,7 +31,7 @@ export function SpeedTable({ rows, other }: { rows: SpeedRow[]; other: string })
         {rows.map((row) => {
           const { gosqlx, other: theirs } = row;
           return (
-            <tr key={row.id} className="border-b border-border">
+            <tr key={row.id} className="reveal *:border-b *:border-border">
               <th scope="row" className="py-4 pr-4 text-left font-normal text-fg">
                 {row.query}
                 {/* No bars without a second figure: there is nothing to compare. */}

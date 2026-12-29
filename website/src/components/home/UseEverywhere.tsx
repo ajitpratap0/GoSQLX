@@ -61,7 +61,7 @@ export function UseEverywhere() {
           </FadeIn>
 
           {/* Editors (LSP) */}
-          <FadeIn viewport delay={0.1} className="h-full min-w-0">
+          <FadeIn viewport className="h-full min-w-0">
             <div className="glass h-full min-w-0 p-6 flex flex-col">
               <h3 className="text-xl font-semibold text-fg mb-2">Editors</h3>
               <p className="text-sm text-fg-muted mb-5">

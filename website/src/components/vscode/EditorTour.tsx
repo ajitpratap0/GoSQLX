@@ -8,8 +8,8 @@ import { highlightSql } from '@/lib/sql-highlight';
 import { StepTimer } from '@/components/ui/StepTimer';
 import { useLinkedHighlight } from '@/components/ui/useLinkedHighlight';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
+import { useScrollSteps } from '@/components/ui/useScrollSteps';
 import { editorLines, type Problem } from './editor-text';
-import { useScrollSteps } from './useScrollSteps';
 import styles from './editor-tour.module.css';
 
 type StepId = 'errors' | 'help' | 'complete' | 'lint' | 'format';
@@ -114,11 +114,8 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const [playing, setPlaying] = useState(true);
   /** The part under the pointer. The steps wait for it. */
   const [pointed, setPointed] = useState<string | null>(null);
-  /** Changes when the page comes to rest, so the timer starts afresh. */
-  const [rests, setRests] = useState(0);
   const trackRef = useRef<HTMLDivElement>(null);
   const pinRef = useRef<HTMLDivElement>(null);
-  const tourRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const problemsRef = useRef<HTMLUListElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
@@ -128,13 +125,12 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const listButton = useRef<HTMLButtonElement>(null);
   const step = STEPS[active].id;
 
-  const go = useScrollSteps(trackRef, pinRef, tourRef, {
+  const go = useScrollSteps(trackRef, pinRef, {
     count: STEPS.length,
     onStep: (i) => {
       setPointed(null);
       setActive(i);
     },
-    onRest: () => { setRests((n) => n + 1); },
   });
   const next = () => {
     if (active < LAST) go(active + 1);
@@ -186,13 +182,13 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const summary = count === 0 ? 'No problems' : `${count} ${count === 1 ? 'problem' : 'problems'}`;
 
   return (
-    <div ref={trackRef} className={`home-width ${styles.track}`}>
-      <div ref={pinRef} className={styles.pin}>
+    <div ref={trackRef} className={`home-width scroll-track ${styles.track}`}>
+      <div ref={pinRef} className="scroll-pin">
         {children}
         {/* Any choice in the demo, also by keyboard, ends the automatic steps. The Play button decides for itself. */}
         <div
-          ref={tourRef}
-          className={`${styles.tour} reveal`}
+          data-pin-from
+          className={styles.tour}
           onClickCapture={(e) => {
             if (!playButton.current?.contains(e.target as Node)) setPlaying(false);
           }}
@@ -246,7 +242,7 @@ export function EditorTour({ children }: { children: ReactNode }) {
                   <path d={playing ? 'M2 1h3v10H2zM7 1h3v10H7z' : 'M2 1l9 5-9 5z'} />
                 </svg>
               </button>
-              {playing && <StepTimer key={`${active} ${rests}`} seconds={DWELL} className={styles.timer} onDone={next} />}
+              {playing && <StepTimer key={active} seconds={DWELL} className={styles.timer} onDone={next} />}
             </div>
 
             <div className={styles.body}>

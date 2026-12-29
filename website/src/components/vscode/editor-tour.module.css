@@ -1,35 +1,8 @@
 /* The VS Code page's editor. The motion itself is the shared system in src/app/motion.css. */
 
-/* The page scroll drives the steps (useScrollSteps). While the demo holds its
-   place, each step lasts for half a screen of scrolling. Without the inset of 0
-   the timeline would end at the page's scroll-padding. */
-.track { --count: 5; view-timeline: --tour; view-timeline-inset: 0px; }
-@media (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 540px) {
-  .track::after {
-    content: '';
-    display: block;
-    height: calc(var(--count) * 50svh);
-  }
-  .pin {
-    position: sticky;
-    top: var(--pin-top, 5rem);
-  }
-}
-
-/* The heading and the editor come and go like every .reveal (motion.css). They are
-   timed by the track, because browsers differ on what holds still inside it. */
-.pin :global(.reveal) {
-  --below: calc(var(--pin-height, 0px) - var(--lead, 0px));
-  animation-timeline: --tour;
-  animation-range:
-    cover var(--from) cover calc(var(--from) + min(18svh, 9rem)),
-    cover var(--from) cover calc(var(--from) + min(45svh, 24rem)),
-    cover calc(100% - var(--below) - 9rem) cover calc(100% - var(--below) - 4rem);
-}
-.pin .tour {
-  --reveal-shift: var(--lead, 0px);
-  --below: 0px;
-}
+/* The page scroll drives the steps (useScrollSteps). They have more to read than
+   the site's other tabs, so each lasts for half a screen of scrolling. */
+.track { --count: 5; --per-step: 50svh; }
 
 .tour {
   --code-size: clamp(0.7rem, 3.1vw, 0.875rem);
@@ -97,6 +70,8 @@
   height: 1px;
   background: var(--brand);
 }
+/* Scrolling starts the time afresh, so a step never changes right after it. */
+.track:not([data-in-view]) .timer { animation: none; transform: scaleX(0); }
 
 /* All step texts share one cell, so the block keeps its height between steps. */
 .steps {

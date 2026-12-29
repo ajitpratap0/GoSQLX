@@ -53,13 +53,16 @@ const SECTIONS = DOCS_SIDEBAR.map((group) => ({
   packages: group.items.filter((item) => item.depth === 1),
 }));
 
+/** The first group is on screen when the page opens, so it doesn't rise: half risen would look broken. */
+const travel = (index: number) => (index === 0 ? 'leaves' : 'reveal');
+
 export default function DocsPage() {
   return (
     <>
       <JsonLd data={jsonLd} />
       <div className="home-width pt-10 sm:pt-12">
         <div className="grid gap-x-16 gap-y-10 lg:grid-cols-[1fr_1.1fr] lg:items-center">
-          <div>
+          <div className="leaves">
             <h1 className="text-balance text-4xl font-bold sm:text-5xl">GoSQLX Documentation</h1>
             <p className="mt-4 max-w-xl text-pretty text-base text-fg-muted sm:text-lg">
               Everything you need to parse, analyze, lint, and transform SQL with Go.
@@ -72,7 +75,7 @@ export default function DocsPage() {
               </Button>
             </div>
           </div>
-          <div className="min-w-0">
+          <div className="leaves min-w-0">
             <HighlightedCode code={QUICK_START} lang="go" label="Parse a query and list its tables and columns" />
           </div>
         </div>
@@ -87,14 +90,15 @@ export default function DocsPage() {
                 aria-labelledby={`${group.id}-heading`}
                 className="border-b border-border py-10 last:border-b-0 last:pb-0 sm:py-12 sm:last:pb-0"
               >
-                <h2 id={`${group.id}-heading`} className="text-2xl font-bold text-fg">
-                  {group.category}
-                </h2>
-                <p className="mt-1 text-base text-fg-muted">{group.summary}</p>
+                <div className={travel(index)}>
+                  <h2 id={`${group.id}-heading`} className="text-2xl font-bold text-fg">
+                    {group.category}
+                  </h2>
+                  <p className="mt-1 text-base text-fg-muted">{group.summary}</p>
+                </div>
                 <ul className="mt-5 grid gap-x-10 sm:mt-6 sm:grid-cols-2 sm:gap-y-6">
                   {group.pages.map((item) => (
-                    // The first group is on the first screen, where a half-risen row would look broken.
-                    <li key={item.slug} className={index > 0 ? 'reveal' : undefined}>
+                    <li key={item.slug} className={travel(index)}>
                       <Link href={`/docs/${item.slug}/`} className="docs-entry">
                         <span className="link-arrow font-semibold text-fg">{item.label}</span>
                         <span className="mt-1 hidden text-sm leading-6 text-fg-muted sm:block">
@@ -106,8 +110,8 @@ export default function DocsPage() {
                 </ul>
                 {group.packages.length > 0 && (
                   <>
-                    <h3 className="mt-8 text-base font-semibold text-fg">Packages</h3>
-                    <ul className="mt-3 flex flex-wrap gap-2">
+                    <h3 className="reveal mt-8 text-base font-semibold text-fg">Packages</h3>
+                    <ul className="reveal mt-3 flex flex-wrap gap-2">
                       {group.packages.map((item) => (
                         <li key={item.slug}>
                           <Link href={`/docs/${item.slug}/`} className="docs-package pressable">

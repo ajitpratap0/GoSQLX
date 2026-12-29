@@ -25,7 +25,7 @@ function Direction({ doc, dir }: { doc: AdjacentDoc; dir: 'prev' | 'next' }) {
 
 export function DocNavigation({ prev, next }: { prev: AdjacentDoc | null; next: AdjacentDoc | null }) {
   return (
-    <nav aria-label="Previous and next page" className="mt-16 grid border-t border-border sm:grid-cols-2">
+    <nav aria-label="Previous and next page" className="reveal mt-16 grid border-t border-border sm:grid-cols-2">
       {prev && <Direction doc={prev} dir="prev" />}
       {next && <Direction doc={next} dir="next" />}
     </nav>

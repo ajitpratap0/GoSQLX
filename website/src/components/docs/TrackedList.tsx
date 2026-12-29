@@ -39,9 +39,9 @@ function offsetIn(root: HTMLElement, el: HTMLElement): number {
 /**
  * A list of links with one marker beside the current one. The marker is a single element
  * placed from the links' boxes, so it travels between them instead of blinking from one to
- * the next. It moves on the site's spring and keeps its speed when the target changes, so it
- * stays smooth while scrolling moves the target on every frame. By default it sits at the `a[aria-current]` link, and `current` must change
- * whenever that link does. A list that tracks scrolling drives it with `follow` instead.
+ * the next. By default it sits at the `a[aria-current]` link, and `current` must change
+ * whenever that link does; it travels there on the site's spring. A list that tracks scrolling drives it with `follow` instead,
+ * and then the marker is exactly where the scroll position puts it.
  */
 export function TrackedList({
   current,
@@ -112,8 +112,8 @@ export function TrackedList({
         height: mix(from.offsetHeight, to.offsetHeight),
       };
       const m = marker.current;
-      if (!m || reducedMotion()) {
-        // The first position is not a move, so the marker never flies in.
+      if (!m || at !== null || reducedMotion()) {
+        // Scrolling places it directly. The first position is no move either, so it never flies in.
         stop();
         marker.current = { ...goal, goal, speed: { top: 0, height: 0 }, drawn: 0, frame: 0 };
         draw(marker.current);

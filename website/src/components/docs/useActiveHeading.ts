@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState, type Dispatch } from 'react';
 
-/** The marker leaves for the next section over the last stretch of scrolling before it. */
-const LEAD_PX = 160;
+/** The marker travels to the next section while that covers the last part of the screen height. */
+const LEAD = 0.4;
+/** Over the last pixels of the page the reading line drops to the bottom edge, so the last section counts. */
+const END_PX = 160;
 
 /**
  * Id of the section being read: the last one whose top is at or above the live scroll
@@ -34,25 +36,29 @@ export function useActiveHeading(
     const update = () => {
       raf = 0;
       if (!query.matches) return;
-      const offset =
+      const screen = window.innerHeight;
+      const range = document.documentElement.scrollHeight - screen;
+      const end = Math.min(END_PX, range);
+      const left = range - window.scrollY;
+      const drop = left < end ? 1 - Math.max(0, left) / end : 0;
+      const top =
         (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 80) + 16;
+      const line = top + (screen - top) * drop;
       let index = 0;
       let part = 0;
+      let previous = -Infinity;
       for (let i = 0; i < ids.length; i++) {
         const el = document.getElementById(ids[i]);
         if (!el) continue;
-        const distance = el.getBoundingClientRect().top - offset;
-        if (distance <= 0) index = i;
-        else {
-          if (i === index + 1) part = Math.max(0, 1 - distance / LEAD_PX);
+        const distance = el.getBoundingClientRect().top - line;
+        if (distance > 0) {
+          // Sections closer together than the lead share the way between them, so it never jumps.
+          const lead = Math.min(screen * LEAD, distance - previous);
+          if (i > 0) part = Math.max(0, 1 - distance / lead);
           break;
         }
-      }
-      const atBottom =
-        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
-      if (atBottom && window.scrollY > 0) {
-        index = ids.length - 1;
-        part = 0;
+        index = i;
+        previous = distance;
       }
       setActiveId(ids[index]);
       report.current?.(index + part);

@@ -15,6 +15,15 @@
   border-collapse: separate;  /* so each line travels with its row */
   border-spacing: 0;
 }
+/* The whole table should fit on the screen while it is held in place, so rows are close. */
+.compare-table :is(th, td) { padding-block: 0.625rem; }
+.compare-table .compare-group th { padding-block: 1.25rem 0.375rem; }
+.compare-table th.compare-other { padding-block: 0; }
+@media (max-height: 940px) {
+  .compare-table :is(th, td) { padding-block: 0.4375rem; }
+  .compare-table .compare-group th { padding-block: 0.875rem 0.25rem; }
+}
+.compare-pin-from { position: absolute; bottom: calc(100svh - 5rem); }
 .compare-feature { width: var(--compare-feature); }
 .compare-gosqlx { width: var(--compare-gosqlx); }
 .compare-other { width: var(--compare-other); }
@@ -29,8 +38,6 @@
     touch-action: pan-y pinch-zoom;  /* sideways is up to FeatureMatrix.tsx */
   }
   .compare-scroller[data-swiped] { scroll-snap-type: none; }
-  /* Inside a scroller, rows would follow its scroll position instead of the page's. */
-  .compare-scroller :is(.reveal, .leaves) { animation: none; }
   .compare-scroller::-webkit-scrollbar { display: none; }
   th.compare-other { scroll-snap-align: start; }
   .compare-feature,
@@ -53,6 +60,23 @@
     --compare-other: 13cqw;
   }
   .compare-table { width: 100%; }
+}
+
+@media (max-width: 767.98px) {
+  .compare-table :is(th, td) {
+    padding-block: 0.3125rem;
+    font-size: 0.8125rem;
+    line-height: 1rem;
+  }
+  .compare-table .compare-group th { padding-block: 0.625rem 0.25rem; }
+}
+@media (max-width: 767.98px) and (max-height: 740px) {
+  .compare-table :is(th, td) { padding-block: 0.25rem; }
+  .compare-table .compare-group th { padding-block: 0.375rem 0.125rem; }
+}
+/* Every row has to be on the screen with every library. Where that can't be, the page scrolls on. */
+@media (max-width: 767.98px) and (max-height: 599.98px) {
+  .compare-track { --per-step: 0px; }
 }
 
 /* The five library columns, which the marker divides into equal cells. */

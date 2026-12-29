@@ -66,4 +66,14 @@
 .bench-table tbody th { font-weight: 500; color: var(--fg); }
 .bench-table td { color: var(--fg-muted); }
 
-.bench-sql .code-block pre { white-space: pre-wrap; }
+/* Room for every query the page steps through by itself, so nothing below moves. */
+.bench-sql .code-block pre { white-space: pre-wrap; min-height: 8.125rem; }
+@media (max-width: 379.98px) {
+  .bench-sql .code-block pre { min-height: 9.625rem; }
+}
+@media (max-width: 359.98px) {
+  .bench-sql .code-block pre { min-height: 11.125rem; }
+}
+@media (min-width: 640px) {
+  .bench-sql .code-block pre { min-height: 5.25rem; }
+}

@@ -149,9 +149,9 @@ export function BenchmarksContent() {
             </ScrollClock>
           </div>
 
-          <div className="mt-8">
+          <div className="-mb-3 mt-8">
             <Disclosure summary="Show the table with CI limits">
-              <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Parse benchmark table (scrollable)">
+              <div className="overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Parse benchmark table (scrollable)">
                 <table className="bench-table min-w-[40rem]">
                   <caption className="sr-only">GoSQLX parse benchmarks</caption>
                   <thead>
@@ -205,9 +205,9 @@ export function BenchmarksContent() {
             <Link href="/compare/" className={link}>feature comparison</Link>.
           </p>
 
-          <div className="mt-8">
+          <div className="-mb-3 mt-8">
             <Disclosure summary={`Show all ${queries.length} queries in a table`}>
-              <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Parser comparison table (scrollable)">
+              <div className="overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Parser comparison table (scrollable)">
                 <table className="bench-table min-w-[52rem]">
                   <caption className="sr-only">Median nanoseconds per statement, end to end, lower is faster</caption>
                   <thead>

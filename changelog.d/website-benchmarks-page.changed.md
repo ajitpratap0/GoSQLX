@@ -1,1 +1,1 @@
-- Rework the gosqlx.dev Benchmarks page: scrolling runs the bars on one shared clock, picking a query compares every parser on it and shows its SQL, and the full tables are one click away.
+- Rework the gosqlx.dev Benchmarks page: scrolling runs the bars on one shared clock, the comparison steps through four queries until you pause it or pick one, each query shows its SQL, and the full tables are one click away.

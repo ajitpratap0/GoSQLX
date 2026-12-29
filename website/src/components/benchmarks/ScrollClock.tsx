@@ -23,7 +23,15 @@ export function ScrollClock({ max, children }: { max: number; children: ReactNod
         Shorter is faster.
         <span className="motion-reduce:hidden">
           {' '}Scrolling runs the clock:{' '}
-          <span ref={clock} aria-hidden="true" className="stat-number text-fg">{time(1)}</span>
+          <span
+            ref={clock}
+            aria-hidden="true"
+            // Room for the last number from the start, so the line never wraps midway.
+            style={{ minWidth: `${time(1).length}ch` }}
+            className="stat-number inline-block whitespace-nowrap text-fg"
+          >
+            {time(1)}
+          </span>
         </span>
       </p>
     </div>

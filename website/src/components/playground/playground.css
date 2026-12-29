@@ -48,6 +48,19 @@
 /* Answers to the last valid SQL, while the SQL on screen has an error. */
 .pg-answers[data-old] { filter: grayscale(1); }
 
+/* The Go program keeps one height, so nothing moves between tasks. */
+.pg-program { height: clamp(12rem, 100svh - 19rem, 30rem); overflow: auto; }
+/* While it is held in place, the page scroll also takes the visitor to the end
+   of a program that doesn't fit: the top shows for the first half of each step.
+   The same condition as .scroll-pin in motion.css. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 540px) {
+  .pg-go { --per-step: 50svh; }
+  .pg-program { container-type: size; overflow-y: hidden; }
+  .pg-program code {
+    transform: translateY(calc(min(0px, 100cqh - 100%) * clamp(0, (var(--steps, 0) - var(--step) - 0.5) * 2.5, 1)));
+  }
+}
+
 /* Chosen things are marked by a background, which these colours leave out. */
 @media (forced-colors: active) {
   .pg-chip[aria-pressed='true'], label:has(input[name='go-task']:checked) { outline: 2px solid Highlight; outline-offset: -2px; }

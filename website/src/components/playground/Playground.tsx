@@ -420,7 +420,7 @@ export default function Playground() {
         </section>
       </div>
 
-      <div ref={belowRef} className="mt-10 grid gap-x-12 gap-y-10 lg:grid-cols-2">
+      <div ref={belowRef} className="mt-10 space-y-16">
         <div className="pg-answers min-w-0" data-old={old || undefined}>
           <Panel
             title="What the parser sees"
@@ -434,8 +434,9 @@ export default function Playground() {
               )
             }
           >
+            <div className="grid gap-x-12 gap-y-3 lg:grid-cols-[18rem_minmax(0,1fr)]">
             {facts && (
-              <dl className="reveal mb-3 space-y-1 text-sm">
+              <dl className="reveal space-y-1 text-sm">
                 <FactRow label="Tables" values={[...new Set([...facts.reads, ...facts.writes, ...facts.creates, ...facts.drops])]} />
                 <FactRow label="Columns" values={facts.columns} />
                 <FactRow label="Functions" values={facts.functions} />
@@ -443,6 +444,7 @@ export default function Playground() {
             )}
             <div className="reveal">
               <Outline rows={rows} caret={treeCaret} onLink={handleLink} />
+            </div>
             </div>
           </Panel>
         </div>

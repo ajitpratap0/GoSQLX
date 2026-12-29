@@ -17,97 +17,56 @@ package cmd
 import (
 	"bytes"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
 
-// TestPipelineIntegration tests the actual pipeline functionality
-// These tests require the gosqlx binary to be built
+// TestPipelineIntegration checks piped input with and without the explicit
+// stdin marker against the real CLI.
 func TestPipelineIntegration(t *testing.T) {
-	// Skip if we're in a CI environment without the binary
 	if testing.Short() {
 		t.Skip("Skipping integration tests in short mode")
 	}
 
-	// Build the binary for testing
-	buildCmd := exec.Command("go", "build", "-o", "/tmp/gosqlx-test-bin", "../../main.go")
-	buildCmd.Dir = "."
-	if err := buildCmd.Run(); err != nil {
-		t.Skipf("Failed to build gosqlx binary: %v", err)
-		return
+	// A local config takes precedence over user and system settings.
+	// An empty mapping keeps the CLI defaults.
+	dir := t.TempDir()
+	writeIn(t, dir, ".gosqlx.yml", "{}\n")
+	bin := filepath.Join(dir, "gosqlx")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "..").CombinedOutput(); err != nil {
+		t.Fatalf("build gosqlx: %v\n%s", err, out)
 	}
 
 	tests := []struct {
 		name     string
-		command  string
+		args     []string
 		input    string
-		wantCode int
 		contains string
 	}{
-		{
-			name:     "echo to validate",
-			command:  "echo 'SELECT * FROM users' | /tmp/gosqlx-test-bin validate",
-			wantCode: 0,
-			contains: "",
-		},
-		{
-			name:     "echo to format",
-			command:  "echo 'select * from users' | /tmp/gosqlx-test-bin format",
-			wantCode: 0,
-			contains: "SELECT",
-		},
-		{
-			name:     "explicit stdin marker validate",
-			command:  "echo 'SELECT 1' | /tmp/gosqlx-test-bin validate -",
-			wantCode: 0,
-			contains: "",
-		},
-		{
-			name:     "explicit stdin marker format",
-			command:  "echo 'select 1' | /tmp/gosqlx-test-bin format -",
-			wantCode: 0,
-			contains: "SELECT",
-		},
+		{"implicit stdin validate", []string{"validate"}, "SELECT * FROM users\n", "<stdin>: Valid SQL"},
+		{"implicit stdin format", []string{"format"}, "select * from users\n", "SELECT *"},
+		{"explicit stdin marker validate", []string{"validate", "-"}, "SELECT 1\n", "<stdin>: Valid SQL"},
+		{"explicit stdin marker format", []string{"format", "-"}, "select 1\n", "SELECT 1"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Use bash or sh depending on the platform
-			shell := "sh"
-			shellFlag := "-c"
-			if runtime.GOOS == "windows" {
-				shell = "cmd"
-				shellFlag = "/C"
-			}
-
-			cmd := exec.Command(shell, shellFlag, tt.command)
-			var stdout, stderr bytes.Buffer
-			cmd.Stdout = &stdout
+			cmd := exec.CommandContext(t.Context(), bin, tt.args...)
+			cmd.Dir = dir
+			cmd.Stdin = strings.NewReader(tt.input)
+			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
-
-			err := cmd.Run()
-			exitCode := 0
+			stdout, err := cmd.Output()
 			if err != nil {
-				if exitErr, ok := err.(*exec.ExitError); ok {
-					exitCode = exitErr.ExitCode()
-				} else {
-					t.Logf("Command execution error: %v", err)
-					t.Logf("Stdout: %s", stdout.String())
-					t.Logf("Stderr: %s", stderr.String())
-					// Don't fail the test, just log
-					return
-				}
+				t.Fatalf("gosqlx %v: %v\nstdout: %s\nstderr: %s", tt.args, err, stdout, stderr.String())
 			}
-
-			if exitCode != tt.wantCode {
-				t.Errorf("Exit code = %d, want %d", exitCode, tt.wantCode)
-				t.Logf("Stdout: %s", stdout.String())
-				t.Logf("Stderr: %s", stderr.String())
-			}
-
-			if tt.contains != "" && !strings.Contains(stdout.String(), tt.contains) {
-				t.Errorf("Output does not contain %q\nGot: %s", tt.contains, stdout.String())
+			if !strings.Contains(string(stdout), tt.contains) {
+				t.Errorf("stdout = %q, want it to contain %q", stdout, tt.contains)
 			}
 		})
 	}

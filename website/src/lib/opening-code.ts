@@ -41,7 +41,7 @@ function withoutPreamble(lines: string[]): string[] {
 export function openingCode(markdown: string): Excerpt | null {
   let longest: string[] = [];
   let longestLang = '';
-  for (const [, lang, body] of markdown.matchAll(/^```(\w+)\n([\s\S]*?)^```[ \t]*$/gm)) {
+  for (const [, lang, body] of markdown.matchAll(/^```(\w+)[^\n]*\n([\s\S]*?)^```[ \t]*$/gm)) {
     if (lang === 'text' || !body.trim()) continue;
     let lines = body.trimEnd().split('\n');
     if (lang === 'go' && lines[0].startsWith('package ')) lines = withoutPreamble(lines);

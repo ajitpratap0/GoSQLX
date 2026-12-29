@@ -74,7 +74,7 @@ export default async function BlogIndexPage() {
           </div>
         </header>
 
-        <ArticleBrowser items={items} />
+        {items.length > 0 && <ArticleBrowser items={items} />}
       </div>
     </>
   );

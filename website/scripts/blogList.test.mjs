@@ -22,6 +22,10 @@ test('openingCode: first block of 6 lines wins, else the longest; at most 14 lin
   assert.equal(openingCode(fence('go', ...numbered(30))).code, numbered(14).join('\n'));
 });
 
+test('openingCode: a fence may carry more than its language', () => {
+  assert.equal(openingCode(fence('sql {1}', ...numbered(6)) + 'Prose.\n\n' + fence('go', 'x')).code, numbered(6).join('\n'));
+});
+
 test('openingCode: a Go program shows the body of main, dedented', () => {
   const src = fence('go', 'package main', '', 'import "fmt"', '', 'func main() {', '\tif ok {', '\t\tfmt.Println()', '\t}', '}');
   assert.equal(openingCode(src).code, 'if ok {\n\tfmt.Println()\n}');

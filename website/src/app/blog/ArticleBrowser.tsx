@@ -10,6 +10,11 @@ export type BrowserItem = Omit<ArticleRowProps, 'heading'> & {
   excerpt: { lang: string; runs: CodeRun[] } | null;
 };
 
+interface Hold {
+  by: 'pointer' | 'focus';
+  row: number;
+}
+
 /**
  * The list of posts, with the opening code of one of them beside it on wide
  * screens. The post under the pointer or keyboard focus wins; otherwise the
@@ -18,8 +23,9 @@ export type BrowserItem = Omit<ArticleRowProps, 'heading'> & {
 export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
   const listRef = useRef<HTMLUListElement>(null);
   const [scrolled, setScrolled] = useState(0);
-  const [pointed, setPointed] = useState<number | null>(null);
-  const active = pointed ?? scrolled;
+  // Rows held by the pointer and by keyboard focus, the latest one last.
+  const [held, setHeld] = useState<Hold[]>([]);
+  const active = held.at(-1)?.row ?? scrolled;
   // The first preview is simply there; only a replaced one fades in.
   const [changed, setChanged] = useState(false);
   if (active !== 0 && !changed) setChanged(true);
@@ -71,22 +77,35 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
     };
   }, []);
 
-  const release = () => {
-    setPointed(null);
+  const release = (by: Hold['by']) => {
+    setHeld((now) => now.filter((h) => h.by !== by));
+  };
+  const hold = (by: Hold['by'], row: number) => {
+    setHeld((now) => [...now.filter((h) => h.by !== by), { by, row }]);
   };
 
   return (
     <div className="mt-12 grid gap-x-12 lg:grid-cols-2 xl:gap-x-16">
-      <ul ref={listRef} className={`${styles.list} border-t border-border`} data-live={changed || undefined} onPointerLeave={release} onBlur={release}>
+      <ul
+        ref={listRef}
+        className={`${styles.list} border-t border-border`}
+        data-live={changed || undefined}
+        onPointerLeave={() => {
+          release('pointer');
+        }}
+        onBlur={() => {
+          release('focus');
+        }}
+      >
         {items.map((post, i) => (
           <li
             key={post.href}
             className={styles.row}
             onPointerEnter={(e) => {
-              if (e.pointerType !== 'touch') setPointed(i);
+              if (e.pointerType !== 'touch') hold('pointer', i);
             }}
             onFocus={() => {
-              setPointed(i);
+              hold('focus', i);
             }}
           >
             <ArticleRow {...post} heading="h2" />

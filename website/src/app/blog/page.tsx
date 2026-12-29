@@ -4,7 +4,8 @@ import { pageMeta } from '@/lib/seo';
 import { articleHref, getAllArticles } from '@/lib/articles';
 import { SITE_URL } from '@/lib/site';
 import { JsonLd } from '@/components/JsonLd';
-import { highlightExcerpt, openingCode } from '@/lib/article-excerpt';
+import { highlightExcerpt } from '@/lib/article-excerpt';
+import { openingCode } from '@/lib/opening-code';
 import { ArticleBrowser, type BrowserItem } from './ArticleBrowser';
 import { formatArticleDate } from './format-date';
 

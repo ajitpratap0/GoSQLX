@@ -11,6 +11,7 @@ import path from 'path';
 import matter from 'gray-matter';
 import { isValidSlug } from './blog-slug';
 import { expandBenchPlaceholders } from './bench-markdown';
+import { rankRelated } from './related-articles';
 import { SITE_URL } from './site';
 
 export interface Article {
@@ -135,20 +136,9 @@ export function getAllArticles(): Article[] {
     .sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
 }
 
-/**
- * Articles to read after this one: most related first, then newest. A shared tag
- * counts for more the fewer articles carry it, so "go" alone relates nothing.
- */
+/** Articles to read after this one (see rankRelated). */
 export function getRelatedArticles(slug: string, limit = 3): Article[] {
-  const all = getAllArticles();
-  const own = new Set(all.find((a) => a.slug === slug)?.tags);
-  const uses = (tag: string) => all.filter((a) => a.tags.includes(tag)).length;
-  const score = (a: Article) =>
-    a.tags.filter((tag) => own.has(tag)).reduce((sum, tag) => sum + 1 / uses(tag), 0);
-  return all
-    .filter((a) => a.slug !== slug)
-    .sort((a, b) => score(b) - score(a))
-    .slice(0, limit);
+  return rankRelated(getAllArticles(), slug).slice(0, limit);
 }
 
 /**

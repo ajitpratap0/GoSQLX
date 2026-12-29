@@ -1,0 +1,142 @@
+/* ==========================================================================
+   THE SITE'S MOTION SYSTEM
+
+   1. Motion follows the visitor. Scrolling drives it directly, in both
+      directions (.reveal, useScrollProgress). Nothing plays on a timer.
+   2. A press, swap or move started by a click, tap or key uses one curve and
+      one of three durations.
+   3. A selection is one marker that slides (.marker), not one per item.
+   4. An element that stays on screen moves to its new place (useMoveOnChange);
+      only new content fades in (.swap-in).
+   5. Only transform, opacity, clip-path and colour are animated.
+
+   Hooks: src/components/ui/useScrollProgress.ts, useMoveOnChange.ts,
+   useLinkedHighlight.ts. JavaScript durations: src/lib/motion.ts.
+   ========================================================================== */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-press: 160ms;  /* hover, press, focus */
+  --dur-swap: 220ms;   /* content replaced in place, dialogs */
+  --dur-move: 320ms;   /* something travels: markers, words, arrows */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Scroll reveal. Without support, content is simply visible. */
+@keyframes reveal-up {
+  from { opacity: 0; transform: translateY(24px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .reveal {
+      animation: reveal-up var(--ease-out) both;
+      animation-timeline: view();
+      animation-range: entry calc(0% + var(--reveal-shift, 0%)) entry calc(60% + var(--reveal-shift, 0%));
+    }
+  }
+}
+
+/* A demo that holds still while the page scrolls past it. The track adds
+   --travel percent of the screen height for it to play through.
+   useScrollProgress sets --p (0 to 1) on the track and --pin-top. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 540px) {
+  .scroll-track::after {
+    content: '';
+    display: block;
+    height: calc(var(--travel, 140) * 1svh);
+  }
+  .scroll-pin {
+    position: sticky;
+    top: var(--pin-top, 5rem);
+  }
+}
+
+/* The sliding selection marker, for --count equal cells. --at is the selected
+   cell and may be a fraction, so a scroll-driven marker sits between two cells.
+   Add .marker-glide when clicks, not scrolling, move it. */
+.marker {
+  position: absolute;
+  left: 0;
+  width: calc(100% / var(--count));
+  transform: translateX(calc(var(--at, 0) * 100%));
+  pointer-events: none;
+}
+.marker-glide { transition: transform var(--dur-move) var(--ease-out); }
+
+.pressable {
+  transition: background-color var(--dur-press), border-color var(--dur-press), transform var(--dur-press) var(--ease-out);
+}
+.pressable:active { transform: scale(0.97); }
+
+/* Header links: a rule grows under the hovered link and stays under the current page. */
+.nav-link::after {
+  content: '';
+  position: absolute;
+  inset: auto 0.75rem 0.25rem;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--fg-subtle);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform var(--dur-move) var(--ease-out);
+}
+.nav-link:hover::after { transform: scaleX(1); }
+.nav-link[aria-current]::after {
+  background: var(--brand);
+  transform: scaleX(1);
+}
+
+/* Arrow that leads a link's direction of travel. Decorative: empty alt text. */
+.link-arrow::after {
+  content: '\2192';
+  content: '\2192' / '';
+  display: inline-block;
+  margin-left: 0.375rem;
+  transition: transform var(--dur-move) var(--ease-out);
+}
+.link-arrow:hover::after { transform: translateX(0.25rem); }
+
+/* A whole row that is one link. Its .row-arrow leads the way. */
+.row-link { transition: background-color var(--dur-press); }
+.row-link:active { background-color: color-mix(in srgb, var(--fg) 5%, transparent); }
+.row-arrow { transition: transform var(--dur-move) var(--ease-out), color var(--dur-press); }
+.row-link:hover .row-arrow { color: var(--fg); transform: translateX(0.25rem); }
+
+/* A line that fills as the whole page is read. Hidden where unsupported. */
+@keyframes read-line { from { transform: scaleX(0); } }
+.read-line { display: none; }
+@supports (animation-timeline: scroll()) {
+  .read-line {
+    display: block;
+    height: 2px;
+    background: var(--brand);
+    transform-origin: left;
+    animation: read-line linear both;
+    animation-timeline: scroll(root);
+  }
+}
+
+/* New content in a place that held other content (tab panels, demo output). */
+@keyframes swap-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+.swap-in { animation: swap-in var(--dur-swap) var(--ease-out); }
+
+/* Parts of two views that show the same thing (useLinkedHighlight). */
+[data-link] {
+  border-radius: 0.25rem;
+  transition: background-color var(--dur-press), box-shadow var(--dur-press);
+}
+[data-link][data-linked] {
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+dialog[open], dialog[open]::backdrop { animation: swap-in var(--dur-swap) var(--ease-out); }

@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { type CSSProperties, useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import sample from '@/generated/sample-ast.json';
 import { highlightSql } from '@/lib/sql-highlight';
@@ -249,7 +249,17 @@ export function MiniPlayground() {
       {/* Right: output */}
       <div className="text-left min-w-0 flex flex-col">
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-fg/[0.06]">
-          <div className="flex gap-1" role="tablist" aria-label="Output format">
+          <div
+            role="tablist"
+            aria-label="Output format"
+            className="relative grid"
+            style={{
+              '--count': TABS.length,
+              '--at': TABS.findIndex((tab) => tab.id === activeTab),
+              gridTemplateColumns: 'repeat(var(--count), 1fr)',
+            } as CSSProperties}
+          >
+            <span aria-hidden="true" className="marker marker-glide inset-y-0 rounded border border-accent/30 bg-accent/20" />
             {TABS.map((tab, i) => (
               <button
                 key={tab.id}
@@ -266,9 +276,9 @@ export function MiniPlayground() {
                   selectTab(tab.id);
                 }}
                 onKeyDown={(e) => onTabKeyDown(e, i)}
-                className={`inline-flex items-center min-h-11 md:min-h-8 px-3 md:px-2 text-xs font-mono rounded transition-colors ${
+                className={`relative inline-flex items-center justify-center min-h-11 md:min-h-8 px-3 md:px-2 text-xs font-mono rounded transition-colors ${
                   activeTab === tab.id
-                    ? 'bg-accent/20 text-accent border border-accent/30'
+                    ? 'text-accent'
                     : 'text-fg-muted hover:text-fg'
                 }`}
               >

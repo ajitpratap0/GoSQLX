@@ -58,7 +58,7 @@
     .reveal {
       --from: var(--reveal-shift, 0px);
       animation: reveal-fade 1s linear both, reveal-rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both, leave 1s linear forwards;
-      animation-timeline: view();
+      animation-timeline: view(0px);  /* 0px: auto would add the scroll-padding of the page */
       animation-range:
         cover var(--from) cover calc(var(--from) + min(18svh, 9rem)),
         cover var(--from) cover calc(var(--from) + min(45svh, 24rem)),
@@ -66,7 +66,7 @@
     }
     .leaves {
       animation: leave 1s linear forwards;
-      animation-timeline: view();
+      animation-timeline: view(0px);  /* 0px: auto would add the scroll-padding of the page */
       animation-range: cover calc(100% - 9rem) cover calc(100% - 4rem);
     }
   }

@@ -74,6 +74,9 @@ func TestAndTautology(t *testing.T) {
 		{"id = 1 OR NOT (1=2)", crit, crit},
 		{"id = 1 OR NOT (1=1 AND 1=2)", crit, crit},
 		{"id = 1 OR NOT NOT 1=1", crit, crit},
+		{"id = 1 OR " + strings.Repeat("NOT ", 20) + "1=1", crit, crit},
+		{"id = 1 OR " + strings.Repeat("NOT ", 21) + "1=2", crit, crit},
+		{"id = 1 OR " + strings.Repeat("(", 20) + "1=1 AND 2=2" + strings.Repeat(")", 20), crit, crit},
 		{"id = 1 OR (1=1 AND 2=2)", crit, crit},
 		{"id = 1 OR 1=1 AND 2=2", crit, crit},
 		{"id = 1 OR (1)", crit, crit},
@@ -85,6 +88,7 @@ func TestAndTautology(t *testing.T) {
 		{"1=1 AND id = 1", none, none},
 		{"(1=1 AND id = 1)", none, none},
 		{"1=1 AND 2=2 AND id = 1", none, none},
+		{"1=1 AND x = 2 AND 1=1", med, med},
 		{"id = 1 OR (1=1 AND x = 2)", none, none},
 		{"id = 1 AND (1=1 AND x = 2)", none, none},
 		// Not always true.

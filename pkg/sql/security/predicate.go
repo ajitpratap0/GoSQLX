@@ -457,8 +457,13 @@ func (t *textScan) constFactorAt(i, hi, depth int) (termResult, bool) {
 	switch {
 	case tk.kind == tkWord && tk.kw == kwNot:
 		// NOT binds looser than a comparison: NOT 1=2 is NOT (1=2).
-		r, ok := t.constFactorAt(i+1, hi, depth+1)
-		return termResult{end: r.end, value: !r.value, plain: true, inLo: i, inHi: r.end}, ok
+		// A run of NOT is one level, so its length cannot hide a constant.
+		j := i + 1
+		for j < hi && l.word(j, kwNot) {
+			j++
+		}
+		r, ok := t.constFactorAt(j, hi, depth+1)
+		return termResult{end: r.end, value: r.value != ((j-i)%2 == 1), plain: true, inLo: i, inHi: r.end}, ok
 	case l.op(s, i, "!"):
 		// "!" binds tighter than a comparison, so only a lone constant or a
 		// group is its operand.

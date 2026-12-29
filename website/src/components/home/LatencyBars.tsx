@@ -20,7 +20,6 @@ export function LatencyBars({ rows }: { rows: LatencyRow[] }) {
   const time = (progress: number) => `${Math.round(progress * max).toLocaleString('en-US')} ns`;
 
   useScrollProgress(ref, {
-    mode: 'enter',
     onProgress: (p) => {
       if (clock.current) clock.current.textContent = time(p);
     },

@@ -80,7 +80,7 @@ export default function DocsPage() {
         <div className="mt-10 grid gap-x-16 border-t border-border sm:mt-12 lg:grid-cols-[12rem_1fr]">
           <DocsIndexNav sections={SECTIONS.map(({ id, category }) => ({ id, label: category }))} />
           <div className="min-w-0">
-            {SECTIONS.map((group) => (
+            {SECTIONS.map((group, index) => (
               <section
                 key={group.id}
                 id={group.id}
@@ -93,7 +93,8 @@ export default function DocsPage() {
                 <p className="mt-1 text-base text-fg-muted">{group.summary}</p>
                 <ul className="mt-5 grid gap-x-10 sm:mt-6 sm:grid-cols-2 sm:gap-y-6">
                   {group.pages.map((item) => (
-                    <li key={item.slug} className="reveal">
+                    // The first group is on the first screen, where a half-risen row would look broken.
+                    <li key={item.slug} className={index > 0 ? 'reveal' : undefined}>
                       <Link href={`/docs/${item.slug}/`} className="docs-entry">
                         <span className="link-arrow font-semibold text-fg">{item.label}</span>
                         <span className="mt-1 hidden text-sm leading-6 text-fg-muted sm:block">

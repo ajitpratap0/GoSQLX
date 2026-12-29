@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Dispatch } from 'react';
 
 /** The marker leaves for the next section over the last stretch of scrolling before it. */
 const LEAD_PX = 160;
@@ -17,7 +17,7 @@ const LEAD_PX = 160;
 export function useActiveHeading(
   ids: readonly string[],
   media: string,
-  onPosition?: (position: number) => void,
+  onPosition?: Dispatch<number>,
 ): string {
   const [activeId, setActiveId] = useState('');
   const report = useRef(onPosition);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, type Dispatch, type ReactNode, type Ref } from 'react';
 import './toc.css';
 
 export interface TrackedListHandle {
@@ -8,16 +8,16 @@ export interface TrackedListHandle {
    * Put the marker between two links: 2.5 is halfway from the third link to the fourth.
    * It counts every link in the list, so use it only where none of them can be hidden.
    */
-  follow: (position: number) => void;
+  follow: Dispatch<number>;
 }
 
 /** Offset from `root`, ignoring transforms, so a row that is still gliding counts as arrived. */
 function offsetIn(root: HTMLElement, el: HTMLElement): number {
   let top = 0;
-  let node: HTMLElement | null = el;
-  while (node && node !== root) {
-    top += node.offsetTop;
-    node = node.offsetParent as HTMLElement | null;
+  let box: Element | null = el;
+  while (box instanceof HTMLElement && box !== root) {
+    top += box.offsetTop;
+    box = box.offsetParent;
   }
   return top;
 }
@@ -41,13 +41,13 @@ export function TrackedList({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const position = useRef<number | null>(null);
-  const placeRef = useRef<() => void>(() => {});
+  const placeRef = useRef<(() => void) | null>(null);
 
   useImperativeHandle(ref, () => ({
     follow: (next) => {
       if (next === position.current) return;
       position.current = next;
-      placeRef.current();
+      placeRef.current?.();
     },
   }), []);
 
@@ -55,15 +55,15 @@ export function TrackedList({
     const root = rootRef.current;
     if (!root) return;
     const place = () => {
-      const links = root.querySelectorAll<HTMLElement>('a');
+      const links = [...root.querySelectorAll<HTMLElement>('a')];
       const at = position.current;
-      const from = at === null ? root.querySelector<HTMLElement>('a[aria-current]') : links[Math.floor(at)];
+      const from = at === null ? root.querySelector<HTMLElement>('a[aria-current]') : links.at(Math.floor(at));
       // offsetParent is null while the link sits in a closed group: hide the marker then.
       if (!from?.offsetParent) {
         root.removeAttribute('data-marked');
         return;
       }
-      const to = (at !== null && links[Math.ceil(at)]) || from;
+      const to = (at === null ? undefined : links.at(Math.ceil(at))) ?? from;
       const part = at === null ? 0 : at % 1;
       const mix = (a: number, b: number) => a + (b - a) * part;
       const top = mix(offsetIn(root, from), offsetIn(root, to));
@@ -80,7 +80,9 @@ export function TrackedList({
     // Text wrapping and opened groups move the links without a new position.
     const observer = new ResizeObserver(place);
     observer.observe(root);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+    };
   }, [current]);
 
   return (

@@ -1,5 +1,10 @@
 import Link from 'next/link';
-import type { AdjacentDoc } from '@/lib/docs';
+
+interface AdjacentDoc {
+  slug: string;
+  title: string;
+  category: string;
+}
 
 function Direction({ doc, dir }: { doc: AdjacentDoc; dir: 'prev' | 'next' }) {
   const next = dir === 'next';

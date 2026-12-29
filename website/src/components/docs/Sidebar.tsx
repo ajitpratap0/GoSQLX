@@ -42,7 +42,9 @@ export function Sidebar() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMobileOpen(false);
     };
-    const onWide = () => setMobileOpen(false);
+    const onWide = () => {
+      setMobileOpen(false);
+    };
     document.body.style.overflow = 'hidden';
     closeRef.current?.focus();
     window.addEventListener('keydown', onKey);
@@ -69,7 +71,9 @@ export function Sidebar() {
 
   const inPackages = slug.startsWith('reference/api/');
   const isOpen = (key: string) => toggled[key] ?? (key === PACKAGES ? inPackages : true);
-  const toggle = (key: string) => setToggled((prev) => ({ ...prev, [key]: !isOpen(key) }));
+  const toggle = (key: string) => {
+    setToggled((prev) => ({ ...prev, [key]: !isOpen(key) }));
+  };
 
   // Rows below a group glide when it opens or closes. A closed row has no place to move from,
   // so it is marked only while it shows.
@@ -80,7 +84,7 @@ export function Sidebar() {
     <li key={item.slug} data-move={shown ? item.slug : undefined}>
       <Link
         href={`/docs/${item.slug}/`}
-        onClick={() => setMobileOpen(false)}
+        onClick={() => { setMobileOpen(false); }}
         aria-current={item.slug === slug ? 'page' : undefined}
         className={`docs-menu-link ${item.depth === 1 ? 'pl-7 font-mono text-[0.8125rem]' : 'pl-4 text-sm'}`}
       >
@@ -96,7 +100,7 @@ export function Sidebar() {
         <button
           ref={openerRef}
           type="button"
-          onClick={() => setMobileOpen(true)}
+          onClick={() => { setMobileOpen(true); }}
           aria-expanded={mobileOpen}
           aria-controls="docs-sidebar"
           className="flex min-h-11 items-center gap-2 text-sm font-medium text-fg-muted hover:text-fg"
@@ -113,7 +117,7 @@ export function Sidebar() {
         aria-hidden="true"
         data-open={mobileOpen || undefined}
         className="docs-scrim lg:hidden"
-        onClick={() => setMobileOpen(false)}
+        onClick={() => { setMobileOpen(false); }}
       />
 
       {/* Sticky column on lg, drawer below. Hidden from focus and screen readers while closed. */}
@@ -129,7 +133,7 @@ export function Sidebar() {
           <button
             ref={closeRef}
             type="button"
-            onClick={() => setMobileOpen(false)}
+            onClick={() => { setMobileOpen(false); }}
             className="flex h-11 w-11 items-center justify-center rounded-lg text-fg-muted hover:text-fg"
             aria-label="Close docs menu"
           >
@@ -147,7 +151,7 @@ export function Sidebar() {
                 <div key={group.category} data-move={group.category} className="relative">
                   <button
                     type="button"
-                    onClick={() => toggle(group.category)}
+                    onClick={() => { toggle(group.category); }}
                     aria-expanded={open}
                     aria-controls={listId}
                     className="flex w-full items-center justify-between py-1 pl-4 pr-3 text-sm font-semibold text-fg max-lg:min-h-11"
@@ -165,7 +169,7 @@ export function Sidebar() {
                         <li key={PACKAGES} data-move={open ? PACKAGES : undefined} className="relative">
                           <button
                             type="button"
-                            onClick={() => toggle(PACKAGES)}
+                            onClick={() => { toggle(PACKAGES); }}
                             aria-expanded={packagesOpen}
                             aria-controls="docs-menu-packages"
                             className="docs-menu-link w-full justify-between pl-4 text-sm"

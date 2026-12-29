@@ -172,11 +172,11 @@ export default async function ArticlePage({ params }: Props) {
         </article>
 
         {related.length > 0 && (
-          <nav aria-labelledby="related-heading" className="mt-20 grid gap-x-16 gap-y-6 border-t border-border pt-12 lg:grid-cols-[18rem_1fr]">
+          <nav aria-labelledby="related-heading" className="mt-16 grid gap-x-16 gap-y-6 border-t border-border pt-16 lg:grid-cols-[18rem_1fr]">
             <h2 id="related-heading" className="text-h2 font-bold text-fg text-balance">
               Read next
             </h2>
-            <ul className="border-t border-border lg:border-t-0">
+            <ul className={`${styles.related} border-t border-border lg:border-t-0`}>
               {related.map((a) => (
                 <li key={a.slug} className={styles.row}>
                   <ArticleRow

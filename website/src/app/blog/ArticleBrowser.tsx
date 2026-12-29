@@ -29,6 +29,7 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
   // Rows held by the pointer and by keyboard focus, the latest one last.
   const [held, setHeld] = useState<Hold[]>([]);
   const active = held.at(-1)?.row ?? scrolled;
+  const scrolledAt = useRef(-Infinity);
   // The first preview is simply there; only a replaced one fades in.
   const [changed, setChanged] = useState(false);
   if (active !== 0 && !changed) setChanged(true);
@@ -70,15 +71,21 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
       const at = bottoms.findIndex((bottom) => bottom > line);
       setScrolled(at < 0 ? bottoms.length - 1 : at);
     };
-    const onScroll = () => {
+    const onResize = () => {
       if (!raf) raf = requestAnimationFrame(update);
+    };
+    const onScroll = (e: Event) => {
+      scrolledAt.current = e.timeStamp;
+      // A pointer that rests while the page moves under it is not pointing at anything.
+      setHeld((now) => (now.some((h) => h.by === 'pointer') ? now.filter((h) => h.by !== 'pointer') : now));
+      onResize();
     };
     update();
     window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
     return () => {
       window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('resize', onResize);
       cancelAnimationFrame(raf);
     };
   }, []);
@@ -87,7 +94,7 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
     setHeld((now) => now.filter((h) => h.by !== by));
   };
   const hold = (by: Hold['by'], row: number) => {
-    setHeld((now) => [...now.filter((h) => h.by !== by), { by, row }]);
+    setHeld((now) => (now.some((h) => h.by === by && h.row === row) ? now : [...now.filter((h) => h.by !== by), { by, row }]));
   };
 
   return (
@@ -108,8 +115,10 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
             <li
               key={post.href}
               className={styles.row}
-              onPointerEnter={(e) => {
-                if (e.pointerType !== 'touch') hold('pointer', i);
+              // Not onPointerEnter: that also fires when the page scrolls under a resting pointer.
+              // While the page is scrolling, only the scroll position counts.
+              onPointerMove={(e) => {
+                if (e.pointerType !== 'touch' && e.timeStamp - scrolledAt.current > 120) hold('pointer', i);
               }}
               onFocus={() => {
                 hold('focus', i);

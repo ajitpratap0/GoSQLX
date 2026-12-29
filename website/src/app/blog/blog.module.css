@@ -106,3 +106,16 @@
 .body > :first-child {
   margin-top: 0;
 }
+
+/* A sideways swipe that reaches the end of a table or code block stays in it. */
+.body :global(.docs-table-wrap),
+.body :global(.code-block pre) {
+  overscroll-behavior-x: contain;
+}
+
+/* Beside its heading, the first post starts level with it. */
+@media (min-width: 1024px) {
+  .related > :first-child a {
+    padding-top: 0;
+  }
+}

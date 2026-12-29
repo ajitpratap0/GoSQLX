@@ -50,8 +50,7 @@ const STEPS: { id: Stage; title: string; detail: string; at: number; from: numbe
   { id: 'tree', title: 'Syntax tree', detail: 'The parser arranges them into typed Go nodes you can walk, change and print.', at: 1, from: 0.52, span: 0.45 },
 ];
 
-/** Scrolling to the demo splits the text. After a pause to read, the tokens become the tree. */
-const TOKENS_AT = STEPS[1].at;
+/** Scrolling plays the demo. Where the page comes to rest halfway, it goes on by itself after a pause to read. */
 const PAUSE = 1.6;
 /** Softer than a click, so that the tree is seen to grow. */
 const GROW = 5;
@@ -69,13 +68,15 @@ function describe(i: number) {
 export function ParsePipeline() {
   const [stage, setStage] = useState<Stage>('tree');
   const [token, setToken] = useState<number | null>(null);
+  const [done, setDone] = useState(true);
   const [playing, setPlaying] = useState(true);
   const demo = useRef<HTMLDivElement>(null);
   useInView(demo);
   const seek = useScrollProgress(demo, {
-    until: TOKENS_AT,
+    steps: true,
     onProgress: (_, goal) => {
       setStage((STEPS.findLast((s) => goal >= s.from) ?? STEPS[0]).id);
+      setDone(goal > 0.99);
     },
   });
   const step = STEPS.find((s) => s.id === stage) ?? STEPS[0];
@@ -87,7 +88,7 @@ export function ParsePipeline() {
           This is what one <code className="text-[0.9em]">gosqlx.Parse</code> call does to a query.
         </SectionHeading>
 
-        <div ref={demo} className="mt-10 grid gap-4 lg:grid-cols-[18rem_1fr] lg:gap-16">
+        <div ref={demo} className="reveal mt-10 grid gap-4 lg:grid-cols-[18rem_1fr] lg:gap-16">
           <ol className="grid max-lg:content-start max-lg:grid-cols-3" aria-label="Parsing stages">
             {STEPS.map((s) => (
               <li key={s.id}>
@@ -186,12 +187,13 @@ export function ParsePipeline() {
                 </>
               )}
             </p>
-            {playing && stage !== 'tree' && (
+            {playing && !done && (
               <StepTimer
                 key={stage}
                 seconds={PAUSE}
                 onDone={() => {
-                  seek(stage === 'text' ? TOKENS_AT : 1, GROW);
+                  seek(stage === 'text' ? STEPS[1].at : 1, GROW);
+                  if (stage !== 'text') setPlaying(false);
                 }}
               />
             )}

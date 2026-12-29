@@ -47,8 +47,10 @@ export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerPars
     .sort((a, b) => (a.ns ?? Infinity) - (b.ns ?? Infinity));
   const summary = rows.map((r) => `${r.name} ${r.ns === null ? 'not supported' : formatNs(r.ns)}`).join(', ');
 
+  // A query renamed in the benchmark data drops out of the tour instead of stalling it.
+  const tour = TOUR.filter((id) => queries.some((q) => q.id === id));
   /** Undefined after the last query of the tour, and for queries outside it. */
-  const next = TOUR.includes(active.id) ? TOUR[TOUR.indexOf(active.id) + 1] : undefined;
+  const next = tour.includes(active.id) ? tour[tour.indexOf(active.id) + 1] : undefined;
 
   const choose = (id: string) => {
     setPlaying(false);
@@ -56,7 +58,7 @@ export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerPars
   };
 
   const togglePlaying = () => {
-    if (!playing && !next) setActiveId(TOUR[0]);
+    if (!playing && !next) setActiveId(tour[0] ?? queries[0].id);
     setPlaying(!playing);
   };
 

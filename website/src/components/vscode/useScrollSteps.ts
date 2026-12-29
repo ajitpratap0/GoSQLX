@@ -18,11 +18,11 @@ interface Options {
 }
 
 /**
- * Lets the page scroll drive a demo with steps, in both directions. The first
- * child of `track` is `position: sticky`; every step gets an equal share of the
+ * Lets the page scroll drive a demo with steps, in both directions. `held` is
+ * `position: sticky` inside `track`; every step gets an equal share of the
  * distance it holds still for. Sets on the track:
  * - `--steps`: 0 to `count`, how far the scroll has come, smoothed.
- * - `--pin-top`: where the child sticks.
+ * - `--pin-top`: where `held` sticks.
  * - `data-in-view`: the demo is in place and the page is at rest, so its
  *   StepTimer may run.
  *
@@ -30,7 +30,7 @@ interface Options {
  * while the demo stays in place, so scrolling on continues from there. Where
  * nothing sticks (reduced motion, very short screens) it only sets the step.
  */
-export function useScrollSteps(track: RefObject<HTMLElement | null>, options: Options) {
+export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefObject<HTMLElement | null>, options: Options) {
   const latest = useRef(options);
   const goer = useRef<Dispatch<number> | null>(null);
   useEffect(() => {
@@ -39,7 +39,7 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, options: Op
 
   useEffect(() => {
     const el = track.current;
-    const pin = el?.firstElementChild as HTMLElement | null;
+    const pin = held.current;
     if (!el || !pin) return;
 
     let start = 0;
@@ -136,7 +136,7 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, options: Op
       window.removeEventListener('resize', measure);
       goer.current = null;
     };
-  }, [track]);
+  }, [track, held]);
 
   return useCallback((step: number) => {
     goer.current?.(step);

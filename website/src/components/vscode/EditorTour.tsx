@@ -118,6 +118,7 @@ export function EditorTour({ children }: { children: ReactNode }) {
   /** Changes when the page comes to rest, so the timer starts afresh. */
   const [rests, setRests] = useState(0);
   const trackRef = useRef<HTMLDivElement>(null);
+  const pinRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const problemsRef = useRef<HTMLUListElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
@@ -128,7 +129,7 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const step = STEPS[active].id;
 
   useScrollProgress(trackRef);
-  const go = useScrollSteps(trackRef, {
+  const go = useScrollSteps(trackRef, pinRef, {
     count: STEPS.length,
     onStep: (i) => {
       setPointed(null);
@@ -187,7 +188,7 @@ export function EditorTour({ children }: { children: ReactNode }) {
 
   return (
     <div ref={trackRef} className={`home-width ${styles.track}`}>
-      <div className={styles.pin}>
+      <div ref={pinRef} className={styles.pin}>
         {children}
         {/* Any choice in the demo, also by keyboard, ends the automatic steps. The Play button decides for itself. */}
         <div

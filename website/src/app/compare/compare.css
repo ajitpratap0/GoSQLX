@@ -1,0 +1,56 @@
+/* Layout of the feature matrix (FeatureMatrix.tsx).
+   From 768px every library has its own column. Below that the feature and
+   GoSQLX columns stay put and the other libraries slide past them, one at a
+   time, under the visitor's finger. Widths use cqw: percent of the table frame. */
+.compare-frame {
+  --compare-feature: 34cqw;
+  --compare-gosqlx: 26cqw;
+  --compare-other: 40cqw;
+  container-type: inline-size;
+}
+.compare-scroller { position: relative; }  /* contains the visually hidden cell text */
+.compare-table {
+  width: 260cqw;
+  table-layout: fixed;
+}
+.compare-feature { width: var(--compare-feature); }
+.compare-gosqlx { width: var(--compare-gosqlx); }
+.compare-other { width: var(--compare-other); }
+
+@media (max-width: 767.98px) {
+  .compare-scroller {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scroll-padding-left: 60%;
+    scrollbar-width: none;
+  }
+  .compare-scroller::-webkit-scrollbar { display: none; }
+  th.compare-other { scroll-snap-align: start; }
+  .compare-feature,
+  .compare-gosqlx {
+    position: sticky;
+    z-index: 1;
+    background: var(--bg);
+  }
+  .compare-feature { left: 0; }
+  .compare-gosqlx {
+    left: var(--compare-feature);
+    border-right: 1px solid var(--border);
+  }
+}
+
+@media (min-width: 768px) {
+  .compare-frame {
+    --compare-feature: 22cqw;
+    --compare-gosqlx: 13cqw;
+    --compare-other: 13cqw;
+  }
+  .compare-table { width: 100%; }
+}
+
+/* The five library columns, which the marker divides into equal cells. */
+.compare-columns { left: calc(var(--compare-feature) + var(--compare-gosqlx)); }
+
+/* Phone name bar: equal cells, so the marker's position is the swipe's position. */
+.compare-tabs { width: calc(var(--count) * 10.5rem); }

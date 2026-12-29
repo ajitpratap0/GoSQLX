@@ -1,0 +1,1 @@
+- **Website compare pages**: choose a library to line it up next to GoSQLX, by click, keyboard or swipe on phones, and hide the rows that match. The detail pages show measured parse times as bars.

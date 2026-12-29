@@ -3,11 +3,13 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { pageMeta } from '@/lib/seo';
 import { JsonLd } from '@/components/JsonLd';
-import { GlassCard } from '@/components/ui/GlassCard';
+import { FadeIn } from '@/components/ui/FadeIn';
 import { Button } from '@/components/ui/Button';
+import { SectionHeading } from '@/components/home/SectionHeading';
 import { PROJECT } from '@/data/metrics';
 import { COMPETITOR_RUN, competitorResult } from '@/data/competitor-metrics';
 import { COMPETITOR_PAGES, getCompetitorPage } from '../competitors';
+import { SpeedTable } from './SpeedTable';
 
 export const dynamicParams = false;
 
@@ -29,8 +31,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   });
 }
 
-function formatNs(ns: number): string {
-  return `${Math.round(ns).toLocaleString('en-US')} ns`;
+/** Median ns/op, or null when the parser rejects the query. */
+function median(queryId: string, parserId: string): number | null {
+  const result = competitorResult(queryId, parserId);
+  return result?.supported ? result.nsPerOp : null;
 }
 
 export default async function CompetitorComparePage({ params }: Props) {
@@ -43,9 +47,10 @@ export default async function CompetitorComparePage({ params }: Props) {
   const them = page.parserId ? run.parsers.find((p) => p.id === page.parserId) : undefined;
   const rows = them
     ? run.queries.map((q) => ({
-        query: q,
-        gosqlx: competitorResult(q.id, 'gosqlx'),
-        other: competitorResult(q.id, them.id),
+        id: q.id,
+        query: q.name,
+        gosqlx: median(q.id, 'gosqlx'),
+        other: median(q.id, them.id),
       }))
     : [];
 
@@ -73,160 +78,146 @@ export default async function CompetitorComparePage({ params }: Props) {
   };
 
   const link = 'text-accent underline underline-offset-2';
+  const term = 'text-sm font-medium text-fg';
+  const detail = 'mt-1 text-sm leading-6 text-fg-muted';
 
   return (
     <div className="min-h-screen">
       <JsonLd data={structuredData} />
-      <section className="section-padding pt-24 pb-10">
-        <div className="container-width max-w-3xl">
-          <p className="text-sm text-fg-muted">
-            <Link href="/compare/" className={link}>
-              Compare
-            </Link>{' '}
-            / {page.short}
-          </p>
-          <h1 className="mt-3 text-4xl font-bold tracking-tight text-fg">
-            {page.short} alternative: GoSQLX compared
-          </h1>
-          <p className="mt-4 text-lg text-fg-muted">{page.summary}</p>
-        </div>
+      <section className="home-width pb-12 pt-10 sm:pt-16">
+        <p className="text-sm text-fg-muted">
+          <Link href="/compare/" className={link}>
+            Compare
+          </Link>{' '}
+          / {page.short}
+        </p>
+        <h1 className="mt-4 max-w-4xl text-4xl font-bold tracking-tight text-fg text-balance sm:text-5xl">
+          {page.short} alternative: GoSQLX compared
+        </h1>
+        <p className="mt-5 max-w-2xl text-base text-fg-muted text-pretty sm:text-lg">{page.summary}</p>
+
+        <dl className="mt-10 grid gap-x-10 gap-y-6 border-t border-border pt-6 sm:grid-cols-2 lg:grid-cols-4">
+          {page.facts.map((f) => (
+            <div key={f.label}>
+              <dt className={term}>{f.label}</dt>
+              <dd className={detail}>{f.value}</dd>
+            </div>
+          ))}
+          <div>
+            <dt className={term}>Source</dt>
+            <dd className={`${detail} break-words`}>
+              <a href={page.repo} className={link} rel="noopener noreferrer">
+                {page.repo.replace('https://', '')}
+              </a>
+            </dd>
+          </div>
+          {page.maintenance && (
+            <div className="sm:col-span-2">
+              <dt className={term}>Maintenance</dt>
+              <dd className={detail}>
+                {page.maintenance.before}
+                <a href={page.maintenance.href} className={link} rel="noopener noreferrer">
+                  {page.maintenance.linkText}
+                </a>
+                {page.maintenance.after}
+              </dd>
+            </div>
+          )}
+        </dl>
       </section>
 
-      <section className="section-padding pb-10">
-        <div className="container-width max-w-3xl">
-          <GlassCard className="p-6">
-            <dl className="grid gap-3 text-sm sm:grid-cols-[10rem_1fr]">
-              {page.facts.map((f) => (
-                <div key={f.label} className="contents">
-                  <dt className="font-medium text-fg">{f.label}</dt>
-                  <dd className="text-fg-muted">{f.value}</dd>
-                </div>
-              ))}
-              <div className="contents">
-                <dt className="font-medium text-fg">Source</dt>
-                <dd className="text-fg-muted">
-                  <a href={page.repo} className={link} rel="noopener noreferrer">
-                    {page.repo.replace('https://', '')}
-                  </a>
-                </dd>
-              </div>
-              {page.maintenance && (
-                <div className="contents">
-                  <dt className="font-medium text-fg">Maintenance</dt>
-                  <dd className="text-fg-muted">
-                    {page.maintenance.before}
-                    <a href={page.maintenance.href} className={link} rel="noopener noreferrer">
-                      {page.maintenance.linkText}
-                    </a>
-                    {page.maintenance.after}
-                  </dd>
-                </div>
-              )}
-            </dl>
-          </GlassCard>
-        </div>
-      </section>
-
-      <section className="section-padding pb-10">
-        <div className="container-width max-w-3xl grid gap-6 md:grid-cols-2">
-          <GlassCard className="p-6">
-            <h2 className="text-lg font-bold text-fg">Pick {page.short} when</h2>
-            <ul className="mt-3 list-disc pl-5 space-y-2 text-sm text-fg-muted">
-              {page.pickThem.map((t) => (
-                <li key={t}>{t}</li>
-              ))}
-            </ul>
-          </GlassCard>
-          <GlassCard className="p-6">
-            <h2 className="text-lg font-bold text-fg">Pick GoSQLX when</h2>
-            <ul className="mt-3 list-disc pl-5 space-y-2 text-sm text-fg-muted">
-              {page.pickGoSQLX.map((t) => (
-                <li key={t}>{t}</li>
-              ))}
-            </ul>
-          </GlassCard>
+      <section aria-label="Which one to pick" className="home-section">
+        <div className="home-width grid gap-12 md:grid-cols-2 lg:gap-16">
+          {[
+            { title: `Pick ${page.short} when`, reasons: page.pickThem },
+            { title: 'Pick GoSQLX when', reasons: page.pickGoSQLX },
+          ].map(({ title, reasons }) => (
+            <div key={title}>
+              <h2 className="text-2xl font-bold text-fg">{title}</h2>
+              <ul className="mt-5 border-t border-border">
+                {reasons.map((t) => (
+                  <li key={t} className="border-b border-border">
+                    <FadeIn className="py-4 text-base leading-7 text-fg-muted text-pretty">{t}</FadeIn>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </div>
       </section>
 
       {them && (
-        <section className="section-padding pb-10">
-          <div className="container-width max-w-3xl">
-            <h2 className="text-2xl font-bold text-fg mb-2">Parse speed, measured</h2>
-            <p className="text-sm text-fg-muted mb-4">
-              End-to-end stage (SQL text to AST) &middot; {run.hardware.cpu} ({run.hardware.goos}/
-              {run.hardware.goarch}) &middot; {run.goVersion} &middot; {run.method.statistic} of{' '}
-              {run.method.count} runs &middot; measured {measuredOn} &middot; {them.name}{' '}
-              <code className="font-mono">{them.version}</code>. Lower is faster.
-            </p>
-            <GlassCard className="p-0 overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-fg/[0.06] text-fg-muted">
-                    <th className="text-left px-4 py-3 font-medium">Query</th>
-                    <th className="text-right px-4 py-3 font-medium">GoSQLX</th>
-                    <th className="text-right px-4 py-3 font-medium">{them.name}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map(({ query, gosqlx, other }) => (
-                    <tr key={query.id} className="border-b border-fg/[0.04] last:border-0">
-                      <td className="px-4 py-3 text-fg-muted">{query.name}</td>
-                      <td className="px-4 py-3 text-right font-mono text-fg">
-                        {gosqlx?.supported && gosqlx.nsPerOp !== null ? formatNs(gosqlx.nsPerOp) : 'not supported'}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono text-fg-muted">
-                        {other?.supported && other.nsPerOp !== null ? formatNs(other.nsPerOp) : 'not supported'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </GlassCard>
-            <p className="mt-4 text-sm text-fg-muted">
-              <strong className="text-fg">Read with care.</strong> {run.caveat} Results vary by query,
-              so check the rows that resemble your workload.
-            </p>
-            <p className="mt-3 text-sm text-fg-muted">
-              Full table, methodology and reproduce steps:{' '}
-              <Link href="/benchmarks/#competitors" className={link}>
-                competitor benchmarks
-              </Link>
-              . Source: <code className="font-mono">benchmarks/compare/results/latest.json</code>, commit{' '}
-              <code className="font-mono">{run.commit.slice(0, 7)}</code>.
-            </p>
+        <section aria-labelledby="speed-heading" className="home-section">
+          <div className="home-width grid gap-10 lg:grid-cols-[20rem_1fr] lg:gap-16">
+            <div className="lg:sticky lg:top-28 lg:self-start">
+              <SectionHeading id="speed-heading" title="Parse speed, measured" />
+              <p className="mt-4 text-sm leading-6 text-fg-muted">
+                End-to-end stage (SQL text to AST) &middot; {run.hardware.cpu} ({run.hardware.goos}/
+                {run.hardware.goarch}) &middot; {run.goVersion} &middot; {run.method.statistic} of{' '}
+                {run.method.count} runs &middot; measured {measuredOn} &middot; {them.name}{' '}
+                <code className="font-mono break-words">{them.version}</code>.
+              </p>
+              <p className="mt-3 text-sm leading-6 text-fg-muted">
+                Lower is faster. Each pair of bars has its own scale, so compare bars within a query, not across queries.
+              </p>
+            </div>
+            <div className="min-w-0">
+              <SpeedTable rows={rows} other={them.name} />
+              <p className="mt-6 max-w-3xl text-sm leading-6 text-fg-muted">
+                <strong className="text-fg">Read with care.</strong> {run.caveat} Results vary by query,
+                so check the rows that resemble your workload.
+              </p>
+              <p className="mt-3 max-w-3xl text-sm leading-6 text-fg-muted">
+                Full table, methodology and reproduce steps:{' '}
+                <Link href="/benchmarks/#competitors" className={link}>
+                  competitor benchmarks
+                </Link>
+                . Source: <code className="font-mono break-words">benchmarks/compare/results/latest.json</code>, commit{' '}
+                <code className="font-mono">{run.commit.slice(0, 7)}</code>.
+              </p>
+            </div>
           </div>
         </section>
       )}
 
-      <section className="section-padding pb-10">
-        <div className="container-width max-w-3xl text-sm text-fg-muted space-y-2">
-          <h2 className="text-2xl font-bold text-fg mb-2">What GoSQLX offers</h2>
-          <p>
+      <section aria-labelledby="offers-heading" className="home-section">
+        <div className="home-width grid gap-8 lg:grid-cols-2 lg:gap-16">
+          <SectionHeading id="offers-heading" title="What GoSQLX offers">
             Pure Go with no CGo, {PROJECT.dialectCount} dialects, {PROJECT.lintRuleCount} built-in lint rules,
             a formatter, a SQL injection scanner, an LSP server and an MCP server. Requires {PROJECT.minGo}.
-          </p>
-          {page.migrationDoc && (
-            <p>
-              Moving over?{' '}
-              <Link href={`/docs/${page.migrationDoc.slug}/`} className={link}>
-                {page.migrationDoc.label}
-              </Link>
-              .
-            </p>
-          )}
-          <p>
-            <Link href="/compare/" className={link}>
-              Full feature matrix
-            </Link>
-          </p>
+          </SectionHeading>
+          <div className="min-w-0 lg:self-end">
+            <div className="flex flex-wrap gap-3">
+              <Button href="/docs/getting-started">Try GoSQLX</Button>
+              <Button href="/compare" variant="ghost">Full feature matrix</Button>
+            </div>
+            {page.migrationDoc && (
+              <p className="mt-4 text-sm text-fg-muted">
+                Moving over?{' '}
+                <Link href={`/docs/${page.migrationDoc.slug}/`} className={link}>
+                  {page.migrationDoc.label}
+                </Link>
+                .
+              </p>
+            )}
+          </div>
         </div>
       </section>
 
-      <section className="section-padding pb-24">
-        <div className="container-width text-center">
-          <Button href="/docs/getting-started">Try GoSQLX</Button>
+      <nav aria-label="Other comparisons" className="home-section">
+        <div className="home-width">
+          <h2 className="text-2xl font-bold text-fg">Other comparisons</h2>
+          <ul className="mt-5 grid gap-x-10 border-t border-border sm:grid-cols-2">
+            {COMPETITOR_PAGES.filter((c) => c.slug !== page.slug).map((c) => (
+              <li key={c.slug} className="border-b border-border">
+                <Link href={`/compare/${c.slug}/`} className="link-arrow flex min-h-14 items-center justify-between font-medium text-fg">
+                  GoSQLX vs {c.short}
+                </Link>
+              </li>
+            ))}
+          </ul>
         </div>
-      </section>
+      </nav>
     </div>
   );
 }

@@ -1,22 +1,12 @@
 import Link from 'next/link';
 import { FadeIn } from '@/components/ui/FadeIn';
-import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/Button';
-import { PROJECT } from '@/data/metrics';
+import { SectionHeading } from '@/components/home/SectionHeading';
+import { ReproduceSnippet } from '@/components/home/ReproduceSnippet';
 import { COMPETITOR_PAGES } from './competitors';
-
-/* ------------------------------------------------------------------ */
-/*  Data                                                               */
-/* ------------------------------------------------------------------ */
-
-const LIBRARIES = [
-  { label: 'GoSQLX', slug: null },
-  { label: 'pg_query_go', slug: 'pg-query-go' },
-  { label: 'vitess-sqlparser', slug: 'vitess-sqlparser' },
-  { label: 'sqlparser (xwb1989)', slug: 'xwb1989-sqlparser' },
-  { label: 'TiDB parser', slug: 'tidb-parser' },
-  { label: 'SQLFluff (Python)', slug: 'sqlfluff' },
-] as const;
+import { FEATURE_GROUPS, LIBRARIES, NOT_ASSESSED } from './features';
+import { FeatureMatrix } from './FeatureMatrix';
+import './compare.css';
 
 // Build-time guard: every per-competitor page must have a column in this table.
 for (const page of COMPETITOR_PAGES) {
@@ -25,239 +15,77 @@ for (const page of COMPETITOR_PAGES) {
   }
 }
 
-/** Shown where the claim has not been assessed for that tool. */
-const NA = '\u2014';
-
-type Cell = string | boolean;
-
-type FeatureRow = {
-  feature: string;
-  values: [Cell, Cell, Cell, Cell, Cell, Cell];
-};
-
-const FEATURES: FeatureRow[] = [
-  { feature: 'Language',              values: ['Go',     'Go (C via CGo)', 'Go',   'Go', 'Go', 'Python'] },
-  { feature: 'Zero-copy',            values: [true,  false, false, false, NA, NA] },
-  { feature: 'Dialects',             values: [String(PROJECT.dialectCount),   '1 (PostgreSQL)', '1 (MySQL)', '1 (MySQL)', '1 (MySQL)', 'Many'] },
-  { feature: 'Pure Go (no CGo)',     values: [true,  false, true,  true, true, NA] },
-  { feature: 'WASM support',         values: [true,  false, false, false, NA, NA] },
-  { feature: 'SQL injection detection', values: [true,  false, false, false, false, NA] },
-  { feature: 'MCP server',           values: [true,  false, false, false, false, NA] },
-  { feature: 'SQL formatting',       values: [true,  false, false, false, NA, true] },
-  { feature: 'SQL linting',           values: [`Yes (${PROJECT.lintRuleCount} rules)`, false, false, false, false, 'Yes (own rule set)'] },
-  { feature: 'LSP server',           values: [true,  false, false, false, false, NA] },
-  { feature: 'Thread-safe',          values: [true,  true,  true,  true, NA, NA] },
-  { feature: 'Active maintenance',   values: [true,  true,  true,  false, true, true] },
-];
-
-/* ------------------------------------------------------------------ */
-/*  Icons                                                              */
-/* ------------------------------------------------------------------ */
-
-function CheckIcon() {
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 20 20"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className="text-ok"
-      aria-label="Yes"
-      role="img"
-    >
-      <circle cx="10" cy="10" r="10" style={{ fill: "color-mix(in srgb, currentColor 15%, transparent)" }} />
-      <path
-        d="M6 10.5L8.5 13L14 7.5"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function XIcon() {
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 20 20"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className="text-fg-subtle"
-      aria-label="No"
-      role="img"
-    >
-      <circle cx="10" cy="10" r="10" style={{ fill: "color-mix(in srgb, currentColor 15%, transparent)" }} />
-      <path
-        d="M7 7L13 13M13 7L7 13"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Helpers                                                            */
-/* ------------------------------------------------------------------ */
-
-function CellValue({ value }: { value: string | boolean }) {
-  if (typeof value === 'boolean') {
-    return (
-      <span className="inline-flex items-center gap-1.5">
-        {value ? <CheckIcon /> : <XIcon />}
-        <span className="text-xs text-fg-muted">{value ? 'Yes' : 'No'}</span>
-      </span>
-    );
-  }
-  if (value === NA) {
-    return (
-      <span>
-        <span aria-hidden="true">{NA}</span>
-        <span className="sr-only">Not assessed</span>
-      </span>
-    );
-  }
-  return <span>{value}</span>;
-}
-
-/* ------------------------------------------------------------------ */
-/*  Component                                                          */
-/* ------------------------------------------------------------------ */
-
 export function CompareContent() {
   return (
     <div className="min-h-screen">
-      {/* Hero */}
-      <section className="section-padding pt-24 pb-16 text-center">
-        <div className="container-width">
-          <FadeIn>
-            <h1 className="text-4xl font-bold tracking-tight text-fg">
-              GoSQLX vs The Competition
-            </h1>
-            <p className="mt-4 text-lg text-fg-muted max-w-2xl mx-auto">
-              See how GoSQLX compares to other SQL parsing libraries and tools
-            </p>
-          </FadeIn>
-        </div>
+      <section className="home-width pb-10 pt-12 sm:pt-20">
+        <h1 className="text-display font-bold text-fg text-balance" style={{ letterSpacing: '-0.035em' }}>
+          GoSQLX vs The Competition
+        </h1>
+        <p className="mt-5 max-w-2xl text-base text-fg-muted text-pretty sm:text-lg">
+          See how GoSQLX compares to other SQL parsing libraries and tools. Choose one to line it up next to GoSQLX.
+        </p>
       </section>
 
-      {/* Feature Comparison Table */}
-      <section className="section-padding pb-16">
-        <div className="container-width">
-          <FadeIn delay={0.1}>
-            <GlassCard className="p-0 overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-fg/[0.06]">
-                    <th className="text-left px-5 py-4 text-fg-muted font-medium">Feature</th>
-                    {LIBRARIES.map(({ label: lib }) => (
-                      <th
-                        key={lib}
-                        className={`px-5 py-4 text-center font-medium ${
-                          lib === 'GoSQLX' ? 'text-fg' : 'text-fg-muted'
-                        }`}
-                      >
-                        {lib}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {FEATURES.map((row, i) => (
-                    <tr
-                      key={row.feature}
-                      className={
-                        i < FEATURES.length - 1 ? 'border-b border-fg/[0.04]' : ''
-                      }
-                    >
-                      <td className="px-5 py-3.5 text-fg-muted font-medium whitespace-nowrap">
-                        {row.feature}
-                      </td>
-                      {row.values.map((val, j) => (
-                        <td
-                          key={`${row.feature}-${j}`}
-                          className={`px-5 py-3.5 text-center ${
-                            j === 0 ? 'text-fg' : 'text-fg-muted'
-                          }`}
-                        >
-                          <span className="inline-flex justify-center">
-                            <CellValue value={val} />
-                          </span>
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </GlassCard>
-            <p className="mt-3 text-xs text-fg-subtle">
-              {NA} means not assessed for that tool. SQLFluff is a Python linter and formatter, not a Go parser,
-              so it is listed for feature context only and has no benchmark figures.
-            </p>
-          </FadeIn>
-        </div>
-      </section>
-
-      {/* Performance comparison lives on /benchmarks/, fed by the harness JSON (#673) */}
-      <section className="section-padding pb-16">
-        <div className="container-width">
-          <p className="text-sm text-fg-muted">
-            For measured, reproducible performance numbers against pg_query_go, Vitess, TiDB and
-            xwb1989/sqlparser, with hardware, Go version and pinned library versions, see the{' '}
-            <Link href="/benchmarks/#competitors" className="text-accent underline underline-offset-2">
-              competitor benchmarks
-            </Link>
-            .
-          </p>
-        </div>
+      <section aria-label="Feature comparison" className="home-width pb-[clamp(4rem,8vw,7rem)]">
+        <FeatureMatrix gosqlx="GoSQLX" libraries={LIBRARIES} groups={FEATURE_GROUPS} />
+        <p className="mt-3 max-w-3xl text-xs leading-5 text-fg-subtle">
+          {NOT_ASSESSED} means not assessed for that tool. SQLFluff is a Python linter and formatter, not a Go parser,
+          so it is listed for feature context only and has no benchmark figures.
+        </p>
       </section>
 
       {/* Per-competitor alternative pages (#675) */}
-      <section className="section-padding pb-16">
-        <div className="container-width">
-          <h2 className="text-2xl font-bold text-fg mb-4">Compare one library in detail</h2>
-          <ul className="grid gap-3 sm:grid-cols-2">
+      <section aria-labelledby="detail-heading" className="home-section">
+        <div className="home-width grid gap-10 lg:grid-cols-[18rem_1fr] lg:gap-16">
+          <div className="lg:sticky lg:top-28 lg:self-start">
+            <SectionHeading id="detail-heading" title="Compare one library in detail" />
+            {/* Performance comparison lives on /benchmarks/, fed by the harness JSON (#673) */}
+            <p className="mt-4 text-sm leading-6 text-fg-muted">
+              For measured, reproducible performance numbers against pg_query_go, Vitess, TiDB and
+              xwb1989/sqlparser, with hardware, Go version and pinned library versions, see the{' '}
+              <Link href="/benchmarks/#competitors" className="text-accent underline underline-offset-2">
+                competitor benchmarks
+              </Link>
+              .
+            </p>
+          </div>
+          <ul className="border-t border-border">
             {COMPETITOR_PAGES.map((c) => (
-              <li key={c.slug}>
-                <Link
-                  href={`/compare/${c.slug}/`}
-                  className="text-accent underline underline-offset-2"
-                >
-                  GoSQLX vs {c.short}
-                </Link>
+              <li key={c.slug} className="border-b border-border">
+                <FadeIn>
+                  <Link
+                    href={`/compare/${c.slug}/`}
+                    className="row-link grid grid-cols-[1fr_1.25rem] items-start gap-x-4 gap-y-1 py-5 sm:grid-cols-[17.5rem_1fr_1.25rem]"
+                  >
+                    <h3 className="text-base font-semibold text-fg">GoSQLX vs {c.short}</h3>
+                    <p className="col-start-1 text-sm leading-6 text-fg-muted sm:col-start-2">{c.summary}</p>
+                    <span
+                      aria-hidden="true"
+                      className="row-arrow col-start-2 row-start-1 text-fg-subtle sm:col-start-3"
+                    >
+                      →
+                    </span>
+                  </Link>
+                </FadeIn>
               </li>
             ))}
           </ul>
         </div>
       </section>
 
-      {/* CTA */}
-      <section className="section-padding pb-24">
-        <div className="container-width text-center">
-          <FadeIn delay={0.3}>
-            <GlassCard className="p-10">
-              <h2 className="text-2xl font-bold text-fg">
-                Ready to try GoSQLX?
-              </h2>
-              <p className="mt-3 text-fg-muted max-w-xl mx-auto">
-                Get started in under a minute with a single{' '}
-                <code className="font-mono text-xs text-fg bg-fg/[0.06] px-1.5 py-0.5 rounded">
-                  go get
-                </code>{' '}
-                command.
-              </p>
-              <div className="mt-8 flex flex-col sm:flex-row gap-4 justify-center">
-                <Button href="/docs/getting-started">Try GoSQLX</Button>
-                <Button href="/benchmarks" variant="ghost">View Benchmarks</Button>
-              </div>
-            </GlassCard>
-          </FadeIn>
+      <section aria-labelledby="try-heading" className="home-section">
+        <div className="home-width grid items-end gap-8 lg:grid-cols-2 lg:gap-16">
+          <SectionHeading id="try-heading" title="Ready to try GoSQLX?">
+            Get started in under a minute with a single command.
+          </SectionHeading>
+          <div className="min-w-0">
+            <ReproduceSnippet command="go get github.com/ajitpratap0/GoSQLX" what="install command" />
+            <div className="mt-4 flex flex-wrap gap-3">
+              <Button href="/docs/getting-started">Try GoSQLX</Button>
+              <Button href="/benchmarks" variant="ghost">View Benchmarks</Button>
+            </div>
+          </div>
         </div>
       </section>
     </div>

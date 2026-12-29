@@ -1,0 +1,67 @@
+/* Contents list of docs pages and blog posts, plus the moving marker it shares with the
+   docs menu and the /docs/ section index. */
+
+/* One marker that follows the current link. */
+.docs-tracked {
+  position: relative;
+}
+.docs-tracked::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 1px;
+  background: var(--border);
+}
+.docs-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 1px;
+  background: var(--brand);
+  transform: translateY(var(--marker-y, 0)) scaleY(var(--marker-h, 0));
+  transform-origin: top;
+  opacity: 0;
+}
+.docs-tracked[data-marked] > .docs-marker {
+  opacity: 1;
+}
+
+.docs-toc-link,
+.docs-menu-link {
+  display: flex;
+  align-items: center;
+  padding-block: 0.3125rem;
+  line-height: 1.35;
+  color: var(--fg-muted);
+  transition: color 160ms;
+}
+.docs-toc-link:hover,
+.docs-menu-link:hover,
+.docs-toc-link[aria-current],
+.docs-menu-link[aria-current] {
+  color: var(--fg);
+}
+.docs-menu-link[aria-current] {
+  font-weight: 600;
+}
+.docs-menu-link {
+  padding-right: 0.75rem;
+}
+
+/* Collapsible list shown below xl. */
+.docs-toc-menu {
+  margin-bottom: 1.5rem;
+  padding-inline: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+.docs-toc-panel {
+  padding-block: 0.25rem 1rem;
+}
+@media (max-width: 1023.98px) {
+  .docs-toc-menu .docs-toc-link {
+    min-height: 2.75rem;
+  }
+}

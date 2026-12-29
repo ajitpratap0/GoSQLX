@@ -1,0 +1,204 @@
+/* Docs tab only: /docs/ and the pages under it. Shared tokens and motion live in globals.css. */
+
+/* The menu column has its own edge, so it needs no second line. */
+#docs-sidebar .docs-tracked::before {
+  display: none;
+}
+
+/* ---- Below lg: menu bar, drawer and the contents menu ---- */
+.docs-bar {
+  position: sticky;
+  top: 4rem;
+  z-index: 30;
+  height: 2.8125rem;
+  padding-inline: 1.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.docs-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--scrim);
+  opacity: 0;
+  visibility: hidden;
+}
+.docs-scrim[data-open] {
+  opacity: 1;
+  visibility: visible;
+}
+.docs-drawer {
+  position: fixed;
+  top: 4rem;
+  left: 0;
+  z-index: 40;
+  width: min(20rem, 85vw);
+  height: calc(100dvh - 4rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: 0.75rem;
+  background: var(--bg-raised);
+  border-right: 1px solid var(--border);
+  /* visibility keeps the closed drawer out of the tab order. */
+  visibility: hidden;
+  transform: translateX(-100%);
+}
+.docs-drawer[data-open] {
+  visibility: visible;
+  transform: none;
+}
+@media (max-width: 1023.98px) {
+  .docs-menu-link {
+    min-height: 2.75rem;
+  }
+}
+@media (min-width: 1024px) {
+  .docs-drawer {
+    position: sticky;
+    width: 16rem;
+    z-index: auto;
+    padding-inline: 1rem 0.5rem;
+    background: none;
+    visibility: visible;
+    transform: none;
+  }
+}
+
+/* The contents menu opens over the page. Below lg it shares the row of .docs-bar (same height
+   and sticky offset, right end only); from lg to xl it shares the breadcrumb row. */
+.docs-page > .docs-toc-menu {
+  position: relative;
+  z-index: 31;
+  width: fit-content;
+  height: 2.8125rem;
+  margin: -0.75rem 0 -2.0625rem auto;
+  padding: 0;
+  border: 0;
+}
+.docs-page > .docs-toc-menu > .docs-toc-panel {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: calc(100vw - 3rem);
+  max-width: 24rem;
+  max-height: min(28rem, calc(100dvh - 9rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0 0 0.75rem 0.75rem;
+  background: var(--bg-raised);
+  box-shadow: 0 16px 32px -12px var(--glass-hover-shadow);
+}
+@media (max-width: 1023.98px) {
+  .docs-page > .docs-toc-menu {
+    position: sticky;
+    top: 4rem;
+    margin-block: -2.8125rem 0;
+  }
+}
+@media (min-width: 1024px) {
+  .docs-page > .docs-toc-menu > .docs-toc-panel {
+    border-radius: 0.75rem;
+  }
+}
+
+/* ---- Page header and text ---- */
+.docs-title h1 {
+  margin: 0;
+  font-size: clamp(2rem, 1.5rem + 2vw, 2.75rem);
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.docs-meta-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+  text-underline-offset: 3px;
+}
+.docs-meta-link:hover {
+  color: var(--fg);
+  text-decoration: underline;
+}
+/* Text keeps a readable line length; code and tables use the full column. */
+.docs-article > :is(p, ul, ol, blockquote) {
+  max-width: 46rem;
+}
+.docs-article > :first-child {
+  margin-top: 0;
+}
+.docs-article > hr {
+  margin-block: 2.5rem;
+}
+
+/* ---- Previous and next ---- */
+.docs-step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-block: 1.5rem;
+}
+.docs-step + .docs-step {
+  border-top: 1px solid var(--border);
+}
+.docs-step-title::before,
+.docs-step-title::after {
+  display: inline-block;
+  color: var(--fg-muted);
+  transition: translate 200ms var(--ease-out);
+}
+.docs-step[data-dir='prev'] .docs-step-title::before {
+  content: '\2190';
+  content: '\2190' / '';
+  margin-right: 0.5rem;
+}
+.docs-step[data-dir='next'] .docs-step-title::after {
+  content: '\2192';
+  content: '\2192' / '';
+  margin-left: 0.5rem;
+}
+.docs-step[data-dir='prev']:hover .docs-step-title::before { translate: -0.25rem 0; }
+.docs-step[data-dir='next']:hover .docs-step-title::after { translate: 0.25rem 0; }
+@media (min-width: 640px) {
+  .docs-step + .docs-step { border-top: 0; }
+}
+
+/* ---- Landing page ---- */
+.docs-entry {
+  display: block;
+}
+@media (max-width: 639.98px) {
+  .docs-entry {
+    display: flex;
+    align-items: center;
+    min-height: 2.75rem;
+  }
+}
+.docs-entry .link-arrow::after {
+  display: inline-block;
+  color: var(--fg-muted);
+}
+.docs-entry:hover .link-arrow::after {
+  translate: 0.25rem 0;
+}
+.docs-package {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.5rem;
+  font-family: var(--font-jetbrains), ui-monospace, monospace;
+  font-size: 0.8125rem;
+  color: var(--fg-muted);
+  transition: color 160ms, border-color 160ms;
+}
+.docs-package:hover {
+  color: var(--fg);
+  border-color: var(--fg-subtle);
+}
+@media (max-width: 1023.98px) {
+  .docs-package { min-height: 2.75rem; }
+  .docs-index::before,
+  .docs-index > .docs-marker { display: none; }
+}

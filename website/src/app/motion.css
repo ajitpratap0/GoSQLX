@@ -13,8 +13,8 @@
    3. A selection is one marker that slides (.marker), not one per item.
    4. An element that stays on screen moves to its new place (useMoveOnChange);
       only new content fades in (.swap-in).
-   5. Nothing starts, stops or disappears in one frame. A pinned demo slows into
-      its place and out of it, and leaving words fade.
+   5. Nothing starts, stops or disappears in one frame: moves slow into their
+      place, and leaving words fade.
    6. Only transform, opacity, clip-path and colour are animated.
 
    Hooks: src/components/ui/useScrollProgress.ts, useMoveOnChange.ts,
@@ -38,58 +38,23 @@
   }
 }
 
-/* Scroll reveal. Without support, content is simply visible. */
-@keyframes reveal-up {
-  from { opacity: 0; transform: translateY(32px); }
-}
+/* Scroll reveal. Without support, content is simply visible.
+   Measured in screen heights from the bottom edge, not in the element's own
+   height: a one-line heading would otherwise be done before anyone sees it.
+   It can be read early on, and keeps rising until it is well into the screen.
+   The caps let the last element of a page finish. */
+@keyframes reveal-fade { from { opacity: 0; } }
+@keyframes reveal-rise { from { transform: translateY(40px); } }
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
     .reveal {
-      animation: reveal-up cubic-bezier(0.33, 0.67, 0.67, 1) both;
+      --from: var(--reveal-shift, 0px);
+      /* The scroll position sets the pace. The 1s only stops the minifier from writing 0s, which would end both at once. */
+      animation: reveal-fade 1s linear both, reveal-rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both;
       animation-timeline: view();
-      animation-range: entry calc(0% + var(--reveal-shift, 0%)) entry calc(85% + var(--reveal-shift, 0%));
-    }
-  }
-}
-
-/* A demo that holds still while the page scrolls past it. The track adds
-   --travel percent of the screen height for it to play through.
-   useScrollProgress sets --p (0 to 1) on the track, --pin-top and --pin-bottom.
-
-   A sticky element stops dead when it sticks. Here it glides --pin-glide
-   further while it slows to a stop, and gathers speed again before it leaves.
-   Over twice that distance the two curves start and end at exactly the speed
-   of the page, so there is no jolt at either end. */
-@property --pin-glide {
-  syntax: '<length>';
-  inherits: true;
-  initial-value: 0px;
-}
-@keyframes pin-arrive { from { translate: 0 var(--pin-glide); } }
-@keyframes pin-leave { to { transform: translateY(calc(var(--pin-glide) * -1)); } }
-@media (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 540px) {
-  .scroll-track::after {
-    content: '';
-    display: block;
-    height: calc(var(--travel, 140) * 1svh);
-  }
-  .scroll-pin {
-    position: sticky;
-    top: var(--pin-top, 5rem);
-  }
-  @supports (animation-timeline: view()) {
-    .scroll-track {
-      --pin-glide: min(8svh, 5vw + 0.75rem, 5rem);
-      margin-block: calc(var(--pin-glide) * -1);  /* the glide adds no gap */
-      view-timeline: --track block;
-      view-timeline-inset: var(--pin-top, 5rem) var(--pin-bottom, 0px);
-    }
-    .scroll-pin {
-      animation: pin-arrive cubic-bezier(0.3333, 0.6667, 0.6667, 1) both, pin-leave cubic-bezier(0.3333, 0, 0.6667, 0.3333) both;
-      animation-timeline: --track, --track;
       animation-range:
-        contain 0% contain calc(var(--pin-glide) * 2),
-        contain calc(100% - var(--pin-glide) * 2) contain 100%;
+        cover var(--from) cover calc(var(--from) + min(14svh, 7rem)),
+        cover var(--from) cover calc(var(--from) + min(38svh, 20rem));
     }
   }
 }

@@ -26,7 +26,7 @@ export function LatencyBars({ rows }: { rows: LatencyRow[] }) {
   });
 
   return (
-    <div ref={ref}>
+    <div ref={ref} className="reveal">
       <div
         role="img"
         aria-label={`GoSQLX parse-stage latency: ${rows.map((r) => `${r.name} ${r.ns} nanoseconds, ${r.ops} operations per second`).join('; ')}`}

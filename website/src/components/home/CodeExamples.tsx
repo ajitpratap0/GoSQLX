@@ -28,7 +28,7 @@ function loadExamples(): ApiExample[] {
 export function CodeExamples() {
   return (
     <section aria-labelledby="api-heading" className="home-section">
-      <div className="home-width grid gap-8 lg:grid-cols-[18rem_1fr] lg:gap-16">
+      <div className="home-width grid gap-10 lg:grid-cols-[18rem_1fr] lg:gap-16">
         <SectionHeading id="api-heading" title="Simple, powerful API">
           One package and one function call for each job.
         </SectionHeading>

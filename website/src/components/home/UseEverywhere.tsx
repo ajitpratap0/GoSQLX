@@ -52,12 +52,11 @@ export function UseEverywhere() {
                   </li>
                 ))}
               </ul>
-              <Link
-                href="/docs/integrations/mcp/"
-                className="mt-auto pt-6 link-arrow text-sm text-accent hover:underline inline-flex min-h-11 items-center"
-              >
-                MCP guide
-              </Link>
+              <div className="-mb-3 mt-auto pt-3">
+                <Link href="/docs/integrations/mcp/" className="link-arrow text-sm text-accent hover:underline inline-flex min-h-11 items-center">
+                  MCP guide
+                </Link>
+              </div>
             </div>
           </FadeIn>
 
@@ -84,7 +83,7 @@ export function UseEverywhere() {
               <div className="mt-5">
                 <ReproduceSnippet command={CLI_INSTALL_COMMAND} what="CLI install command" />
               </div>
-              <ul className="mt-4 space-y-1">
+              <ul className="-mb-3 mt-auto flex flex-wrap gap-x-6 pt-3">
                 {EDITORS.map((e) => (
                   <li key={e.name}>
                     <Link

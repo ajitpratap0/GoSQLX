@@ -8,6 +8,7 @@ import {
 } from '@/data/metrics';
 import { Button } from '@/components/ui/Button';
 import { GitHubStarButton } from '@/components/home/GitHubStarButton';
+import { IntroVideo } from '@/components/home/IntroVideo';
 import { MiniPlayground } from '@/components/home/MiniPlayground';
 
 export function Hero({ stars }: { stars: number | null }) {
@@ -41,6 +42,9 @@ export function Hero({ stars }: { stars: number | null }) {
                 Try Playground
               </Button>
               <GitHubStarButton stars={stars} />
+            </div>
+            <div className="mt-2">
+              <IntroVideo />
             </div>
           </div>
         </div>

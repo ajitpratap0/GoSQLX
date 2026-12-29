@@ -24,7 +24,7 @@ export function PerformanceSection() {
 
         <div className="mt-10 grid gap-10 lg:grid-cols-[1fr_22rem] lg:gap-16">
           <LatencyBars rows={rows} />
-          <div className="min-w-0">
+          <div className="reveal min-w-0">
             <h3 className="text-base font-semibold text-fg">Run it yourself</h3>
             <p className="mb-4 mt-2 text-sm text-fg-muted">
               Parse stage only (not tokenize or end-to-end), {BENCH_ENV.hardware}, {BENCH_ENV.goVersion}. Source: {BENCH_ENV.source}.

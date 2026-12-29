@@ -1,9 +1,12 @@
 /* ==========================================================================
    THE SITE'S MOTION SYSTEM
 
-   1. Motion follows the visitor. Scrolling drives it directly, in both
-      directions (.reveal, useScrollProgress). A demo with steps goes on by
-      itself while it is in the middle of the screen (StepTimer, useInView).
+   1. The page scroll moves everything. Every block of every section comes in
+      and goes out with .reveal, and demos draw themselves with
+      useScrollProgress: forwards, backwards, and never a frame behind the page.
+      Nothing plays because it "came into view".
+      Only when the page has come to rest, a demo with steps goes on by itself
+      (StepTimer, useInView), and the next scroll continues from there.
       Any choice by the visitor stops that, and pointing at a part of it
       ([data-on], [data-linked]) makes it wait.
       More than five seconds of it needs a pause button.
@@ -38,23 +41,33 @@
   }
 }
 
-/* Scroll reveal. Without support, content is simply visible.
-   Measured in screen heights from the bottom edge, not in the element's own
-   height: a one-line heading would otherwise be done before anyone sees it.
-   It can be read early on, and keeps rising until it is well into the screen.
-   The caps let the last element of a page finish. */
+/* How a block travels with the page: it rises into place over the lower part of
+   the screen, and fades as its last part goes under the header. Scrolling back
+   plays the same in reverse. Without support, content is simply visible.
+   .leaves only does the second half, for what is on screen when the page opens.
+
+   Distances are screen heights, not the block's own height: a one-line heading
+   would otherwise be done before anyone sees it. The caps let the last block of
+   a page finish. The scroll position sets the pace; the 1s only stops the
+   minifier from writing 0s, which would end every animation at once. */
 @keyframes reveal-fade { from { opacity: 0; } }
-@keyframes reveal-rise { from { transform: translateY(40px); } }
+@keyframes reveal-rise { from { transform: translateY(4rem); } }
+@keyframes leave { to { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
     .reveal {
       --from: var(--reveal-shift, 0px);
-      /* The scroll position sets the pace. The 1s only stops the minifier from writing 0s, which would end both at once. */
-      animation: reveal-fade 1s linear both, reveal-rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both;
+      animation: reveal-fade 1s linear both, reveal-rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both, leave 1s linear forwards;
       animation-timeline: view();
       animation-range:
-        cover var(--from) cover calc(var(--from) + min(14svh, 7rem)),
-        cover var(--from) cover calc(var(--from) + min(38svh, 20rem));
+        cover var(--from) cover calc(var(--from) + min(18svh, 9rem)),
+        cover var(--from) cover calc(var(--from) + min(45svh, 24rem)),
+        cover calc(100% - 9rem) cover calc(100% - 4rem);  /* 4rem: the header */
+    }
+    .leaves {
+      animation: leave 1s linear forwards;
+      animation-timeline: view();
+      animation-range: cover calc(100% - 9rem) cover calc(100% - 4rem);
     }
   }
 }

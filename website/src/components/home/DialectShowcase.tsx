@@ -30,9 +30,6 @@ export function DialectShowcase() {
   return (
     <section aria-labelledby="dialects-heading" className="home-section">
       <div className="home-width">
-        <SectionHeading id="dialects-heading" title={`${PROJECT.dialectCount} SQL dialects, one parser`}>
-          Pick a database to see the same MySQL query rewritten for it.
-        </SectionHeading>
         <DialectSwitcher
           dialects={DIALECTS.map(({ name, key, anchor }) => ({
             name,
@@ -41,7 +38,11 @@ export function DialectShowcase() {
             corpus: REALWORLD_CORPUS.perDialect[key],
           }))}
           corpusStatus={REALWORLD_STATUS}
-        />
+        >
+          <SectionHeading id="dialects-heading" title={`${PROJECT.dialectCount} SQL dialects, one parser`} pinned>
+            Scroll or pick a database to see the same MySQL query rewritten for it.
+          </SectionHeading>
+        </DialectSwitcher>
       </div>
     </section>
   );

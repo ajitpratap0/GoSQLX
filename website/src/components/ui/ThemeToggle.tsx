@@ -4,6 +4,7 @@ import { useState, useEffect, useSyncExternalStore } from 'react';
 import { usePathname } from 'next/navigation';
 import { THEME_COLORS } from '@/lib/site';
 import { m, AnimatePresence } from 'motion/react';
+import { swap } from '@/lib/motion';
 
 function SunIcon({ className = '' }: { className?: string }) {
   return (
@@ -142,7 +143,7 @@ export function ThemeToggle() {
       aria-label="Dark mode"
       aria-pressed={theme === 'dark'}
       whileTap={{ scale: 0.9 }}
-      transition={{ type: 'spring', stiffness: 400, damping: 17 }}
+      transition={swap}
     >
       <AnimatePresence mode="wait" initial={false}>
         {theme === 'dark' ? (
@@ -151,7 +152,7 @@ export function ThemeToggle() {
             initial={{ rotate: -90, opacity: 0 }}
             animate={{ rotate: 0, opacity: 1 }}
             exit={{ rotate: 90, opacity: 0 }}
-            transition={{ duration: 0.2 }}
+            transition={swap}
             className="block"
           >
             <SunIcon className="w-5 h-5" />
@@ -162,7 +163,7 @@ export function ThemeToggle() {
             initial={{ rotate: 90, opacity: 0 }}
             animate={{ rotate: 0, opacity: 1 }}
             exit={{ rotate: -90, opacity: 0 }}
-            transition={{ duration: 0.2 }}
+            transition={swap}
             className="block"
           >
             <MoonIcon className="w-5 h-5" />

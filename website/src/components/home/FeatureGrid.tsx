@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { FadeIn } from '@/components/ui/FadeIn';
 import { SectionHeading } from '@/components/home/SectionHeading';
 import { FEATURES } from '@/lib/constants';
 
@@ -50,23 +49,21 @@ export function FeatureGrid() {
         </div>
         <ul className="-mb-px border-t border-border">
           {FEATURES.map((feature) => (
-            <li key={feature.title} className="border-b border-border">
-              <FadeIn>
-                <Link
-                  href={feature.href}
-                  className="row-link group grid grid-cols-[1.25rem_1fr_1.25rem] items-start gap-x-4 gap-y-1 py-5 sm:grid-cols-[1.25rem_11rem_1fr_1.25rem]"
+            <li key={feature.title} className="reveal border-b border-border">
+              <Link
+                href={feature.href}
+                className="row-link group grid grid-cols-[1.25rem_1fr_1.25rem] items-start gap-x-4 gap-y-1 py-5 sm:grid-cols-[1.25rem_11rem_1fr_1.25rem]"
+              >
+                <span className="mt-0.5 text-fg-muted transition-colors group-hover:text-brand">{icons[feature.icon]}</span>
+                <h3 className="text-base font-semibold text-fg">{feature.title}</h3>
+                <p className="col-start-2 text-sm leading-6 text-fg-muted sm:col-start-3">{feature.description}</p>
+                <span
+                  aria-hidden="true"
+                  className="col-start-3 row-start-1 row-arrow text-fg-subtle sm:col-start-4"
                 >
-                  <span className="mt-0.5 text-fg-muted transition-colors group-hover:text-brand">{icons[feature.icon]}</span>
-                  <h3 className="text-base font-semibold text-fg">{feature.title}</h3>
-                  <p className="col-start-2 text-sm leading-6 text-fg-muted sm:col-start-3">{feature.description}</p>
-                  <span
-                    aria-hidden="true"
-                    className="col-start-3 row-start-1 row-arrow text-fg-subtle sm:col-start-4"
-                  >
-                    →
-                  </span>
-                </Link>
-              </FadeIn>
+                  →
+                </span>
+              </Link>
             </li>
           ))}
         </ul>

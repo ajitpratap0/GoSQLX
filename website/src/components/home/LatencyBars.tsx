@@ -20,14 +20,13 @@ export function LatencyBars({ rows }: { rows: LatencyRow[] }) {
   const time = (progress: number) => `${Math.round(progress * max).toLocaleString('en-US')} ns`;
 
   useScrollProgress(ref, {
-    mode: 'enter',
     onProgress: (p) => {
       if (clock.current) clock.current.textContent = time(p);
     },
   });
 
   return (
-    <div ref={ref}>
+    <div ref={ref} className="reveal">
       <div
         role="img"
         aria-label={`GoSQLX parse-stage latency: ${rows.map((r) => `${r.name} ${r.ns} nanoseconds, ${r.ops} operations per second`).join('; ')}`}

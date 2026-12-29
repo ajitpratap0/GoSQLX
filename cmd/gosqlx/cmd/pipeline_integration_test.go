@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -34,36 +33,33 @@ func TestPipelineIntegration(t *testing.T) {
 	// An empty mapping keeps the CLI defaults.
 	dir := t.TempDir()
 	writeIn(t, dir, ".gosqlx.yml", "{}\n")
-	bin := filepath.Join(dir, "gosqlx")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
+	bin := filepath.Join(dir, "gosqlx.exe")
 	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "..").CombinedOutput(); err != nil {
 		t.Fatalf("build gosqlx: %v\n%s", err, out)
 	}
 
 	tests := []struct {
 		name     string
-		args     []string
+		cmd      *exec.Cmd
 		input    string
 		contains string
 	}{
-		{"implicit stdin validate", []string{"validate"}, "SELECT * FROM users\n", "<stdin>: Valid SQL"},
-		{"implicit stdin format", []string{"format"}, "select * from users\n", "SELECT *"},
-		{"explicit stdin marker validate", []string{"validate", "-"}, "SELECT 1\n", "<stdin>: Valid SQL"},
-		{"explicit stdin marker format", []string{"format", "-"}, "select 1\n", "SELECT 1"},
+		{"implicit stdin validate", exec.CommandContext(t.Context(), "./gosqlx.exe", "validate"), "SELECT * FROM users\n", "<stdin>: Valid SQL"},
+		{"implicit stdin format", exec.CommandContext(t.Context(), "./gosqlx.exe", "format"), "select * from users\n", "SELECT *"},
+		{"explicit stdin marker validate", exec.CommandContext(t.Context(), "./gosqlx.exe", "validate", "-"), "SELECT 1\n", "<stdin>: Valid SQL"},
+		{"explicit stdin marker format", exec.CommandContext(t.Context(), "./gosqlx.exe", "format", "-"), "select 1\n", "SELECT 1"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd := exec.CommandContext(t.Context(), bin, tt.args...)
+			cmd := tt.cmd
 			cmd.Dir = dir
 			cmd.Stdin = strings.NewReader(tt.input)
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			stdout, err := cmd.Output()
 			if err != nil {
-				t.Fatalf("gosqlx %v: %v\nstdout: %s\nstderr: %s", tt.args, err, stdout, stderr.String())
+				t.Fatalf("gosqlx %v: %v\nstdout: %s\nstderr: %s", cmd.Args[1:], err, stdout, stderr.String())
 			}
 			if !strings.Contains(string(stdout), tt.contains) {
 				t.Errorf("stdout = %q, want it to contain %q", stdout, tt.contains)

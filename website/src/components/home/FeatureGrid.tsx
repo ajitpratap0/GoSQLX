@@ -48,7 +48,7 @@ export function FeatureGrid() {
         <div className="lg:sticky lg:top-28 lg:self-start">
           <SectionHeading id="features-heading" title="Everything you need to work with SQL in Go" />
         </div>
-        <ul className="border-t border-border">
+        <ul className="-mb-px border-t border-border">
           {FEATURES.map((feature) => (
             <li key={feature.title} className="border-b border-border">
               <FadeIn>

@@ -11,20 +11,25 @@ export function useLinkedHighlight(container: RefObject<HTMLElement | null>) {
     const root = container.current;
     if (!root) return;
 
+    let marked: string | undefined;
+    // `pointermove`, not `pointerover`: that also fires when a word slides under a resting pointer.
     const mark = (event: Event) => {
       const source = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-link]') : null;
       const id = source?.dataset.link;
+      if (id === marked) return;
+      marked = id;
       root.querySelectorAll<HTMLElement>('[data-link]').forEach((el) => {
         el.toggleAttribute('data-linked', id !== undefined && el.dataset.link === id);
       });
     };
     const clear = () => {
+      marked = undefined;
       root.querySelectorAll('[data-linked]').forEach((el) => {
         el.removeAttribute('data-linked');
       });
     };
 
-    const starts = ['pointerover', 'pointerdown', 'focusin'];
+    const starts = ['pointermove', 'pointerdown', 'focusin'];
     starts.forEach((name) => {
       root.addEventListener(name, mark);
     });

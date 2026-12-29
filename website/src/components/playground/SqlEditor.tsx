@@ -20,6 +20,8 @@ import {
   isGosqlxHighlightActive,
   type HighlightSource,
 } from "./editorHighlight";
+import type { SqlRange } from "./astLink";
+import { linkedRange, linkTransaction, revealTransaction } from "./editorLink";
 
 // Override oneDark's coral (#e06c75) which fails WCAG AA (4.38:1 on #282c34).
 // #e87980 achieves ~5.07:1 contrast against #282c34.
@@ -42,18 +44,23 @@ interface SqlEditorProps {
    * highlighting is used.
    */
   highlighter?: HighlightSource | null;
+  /** Wrap long lines instead of scrolling sideways. */
+  wrap?: boolean;
+  /** Range to mark as linked with something outside the editor. */
+  link?: SqlRange | null;
+  /** Called with the text and the cursor's offset when the visitor moves the cursor. */
+  onCaret?: (text: string, offset: number) => void;
+  /** Moves the cursor to a 1-based position and focuses the editor. Pass a new object for each jump. */
+  reveal?: { line: number; column: number } | null;
 }
 
 const baseTheme = EditorView.theme({
   "&": {
     height: "100%",
-    borderRadius: "0.5rem",
     overflow: "hidden",
-    border: "1px solid var(--pane-border)",
   },
   "&.cm-focused": {
-    outline: "2px solid var(--accent)",
-    outlineOffset: "-2px",
+    outline: "none", // The pane draws the ring (playground.css): the gutter would cover it here.
   },
   ".cm-scroller": {
     overflow: "auto",
@@ -69,6 +76,11 @@ const baseTheme = EditorView.theme({
   },
   ".cm-content": {
     maxWidth: "100%",
+  },
+  ".cm-linked": {
+    borderRadius: "0.25rem",
+    backgroundColor: "color-mix(in srgb, var(--brand) 24%, transparent)",
+    boxShadow: "0 0 0 2px color-mix(in srgb, var(--brand) 24%, transparent)",
   },
 });
 
@@ -111,10 +123,15 @@ export default function SqlEditor({
   ariaLabel = "SQL editor",
   errorMarker = null,
   highlighter = null,
+  wrap = false,
+  link = null,
+  onCaret,
+  reveal = null,
 }: SqlEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
+  const onCaretRef = useRef(onCaret);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The latest marker, applied again when the editor is rebuilt.
   const errorMarkerRef = useRef(errorMarker);
@@ -125,7 +142,8 @@ export default function SqlEditor({
   // Keep onChange ref current without recreating the editor
   useEffect(() => {
     onChangeRef.current = onChange;
-  }, [onChange]);
+    onCaretRef.current = onCaret;
+  }, [onChange, onCaret]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -136,6 +154,10 @@ export default function SqlEditor({
       },
     });
 
+    const paddingTheme = EditorView.theme({
+      ".cm-line": { padding: readOnly ? "0 1rem" : "0 1rem 0 0.5rem" },
+    });
+
     const updateListener = EditorView.updateListener.of((update) => {
       if (update.docChanged) {
         if (debounceRef.current) {
@@ -144,6 +166,9 @@ export default function SqlEditor({
         debounceRef.current = setTimeout(() => {
           onChangeRef.current(update.state.doc.toString());
         }, 200);
+      }
+      if ((update.selectionSet || update.focusChanged) && update.view.hasFocus) {
+        onCaretRef.current?.(update.state.doc.toString(), update.state.selection.main.head);
       }
     });
 
@@ -156,12 +181,14 @@ export default function SqlEditor({
     const extensions = [
       baseTheme,
       minHeightTheme,
+      paddingTheme,
 
       themeCompartment.of(themeExtensions(isLightMode(), false)),
       sql(),
       gosqlxHighlighting(),
       sourceCompartment.of(gosqlxHighlightSource(highlighterRef.current)),
       syncFallbackHighlighting,
+      linkedRange(),
       bracketMatching(),
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
@@ -174,6 +201,8 @@ export default function SqlEditor({
     if (!readOnly) {
       extensions.push(parseErrorMarker());
     }
+
+    if (wrap) extensions.push(EditorView.lineWrapping);
 
     if (placeholder) {
       extensions.push(cmPlaceholder(placeholder));
@@ -216,9 +245,9 @@ export default function SqlEditor({
       view.destroy();
       viewRef.current = null;
     };
-    // Only recreate on readOnly/placeholder/minHeight changes, not on value
+    // Only recreate on readOnly/placeholder/minHeight/wrap changes, not on value
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readOnly, placeholder, minHeight]);
+  }, [readOnly, placeholder, minHeight, wrap]);
 
   // Sync external value changes without recreating the editor
   useEffect(() => {
@@ -252,6 +281,18 @@ export default function SqlEditor({
     highlighterRef.current = highlighter;
     viewRef.current?.dispatch({ effects: sourceCompartment.reconfigure(gosqlxHighlightSource(highlighter)) });
   }, [highlighter, sourceCompartment]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view) view.dispatch(linkTransaction(view.state, link));
+  }, [link]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !reveal) return;
+    view.dispatch(revealTransaction(view.state, reveal.line, reveal.column));
+    view.focus();
+  }, [reveal]);
 
   // Clicks on the pane padding (outside .cm-editor) also focus the editor.
   const focusOnPaneClick = (e: ReactMouseEvent<HTMLDivElement>) => {

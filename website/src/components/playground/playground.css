@@ -1,0 +1,95 @@
+/* Playground only. Colours come from globals.css. */
+
+/* Motion: every movement answers a tap, key press or cursor move, and uses these values. */
+.pg-frame {
+  --pg-ease: var(--ease-out);
+  --pg-quick: 160ms;  /* small marks */
+  --pg-move: 240ms;   /* things that travel or enter */
+}
+
+/* A chosen tab's result enters from the side its tab is on. The first one does not move. */
+@keyframes pg-enter {
+  from { opacity: 0; transform: translateX(calc(var(--from) * 12px)); }
+}
+.pg-result:not([style*="--from: 0"], [style*="--from:0"]) {
+  animation: pg-enter var(--pg-move) var(--pg-ease);
+}
+
+@keyframes pg-unfold {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+.pg-branch[data-unfold] { animation: pg-unfold var(--pg-quick) var(--pg-ease); }
+
+@media (min-width: 1024px) {
+  .pg-input { flex: 0 0 var(--split, 50%); }
+}
+
+.pg-editor { position: relative; }
+.pg-editor:has(.cm-focused)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 300; /* above CodeMirror's gutter */
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  pointer-events: none;
+}
+
+.pg-scroll-x { scrollbar-width: none; }
+.pg-scroll-x::-webkit-scrollbar { display: none; }
+
+/* The divider is 1px; the area that can be grabbed is 13px. */
+.pg-split {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 1px;
+  background: var(--border);
+  cursor: col-resize;
+  touch-action: none;
+}
+.pg-split::before {
+  content: '';
+  position: absolute;
+  inset: 0 -6px;
+}
+.pg-split::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 2.5rem;
+  translate: -50% -50%;
+  border-radius: 2px;
+  background: var(--fg-subtle);
+}
+.pg-split, .pg-split::after { transition: background-color var(--pg-quick); }
+.pg-split:hover, .pg-split:active { background: var(--fg-subtle); }
+
+/* One marker for all tabs. --tab-x and --tab-w are set in TabList.tsx. */
+.pg-tabs { position: relative; }
+@media (max-width: 1023.98px) { .pg-tabs { position: sticky; } }
+.pg-tabs::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 2px;
+  background: var(--brand);
+  transform-origin: left;
+  transform: translateX(var(--tab-x, 0)) scaleX(var(--tab-w, 0));
+  transition: transform var(--pg-move) var(--pg-ease);
+}
+
+.pg-chevron { transition: transform var(--pg-quick) var(--pg-ease); }
+.pg-chevron[data-open] { transform: rotate(90deg); }
+
+.pg-meter {
+  transform-origin: left;
+  transform: scaleX(var(--value, 0));
+  transition: transform var(--pg-move) var(--pg-ease);
+}
+@starting-style {
+  .pg-meter { transform: scaleX(0); }
+}

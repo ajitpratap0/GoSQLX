@@ -1,9 +1,11 @@
 'use client';
+import type { CSSProperties } from "react";
 import { type AnalysisData, type OptimizationSuggestion, type SecurityFinding } from "./bridgeTypes";
-import { ErrorNotice, Position, SeverityBadge } from "./ResultParts";
+import { EmptyNotice, ErrorNotice, Position, SeverityBadge, type Reveal } from "./ResultParts";
 
 interface AnalyzeTabProps {
   data: AnalysisData | null;
+  onReveal: Reveal;
 }
 
 function scoreColor(score: number): string {
@@ -12,67 +14,61 @@ function scoreColor(score: number): string {
   return "text-danger";
 }
 
-function scoreBg(score: number): string {
-  if (score >= 80) return "bg-ok/10 border-ok/30";
-  if (score >= 50) return "bg-warn/10 border-warn/30";
-  return "bg-danger/10 border-danger/30";
-}
-
-function scoreRing(score: number): string {
-  if (score >= 80) return "ring-ok/30";
-  if (score >= 50) return "ring-warn/30";
-  return "ring-danger/30";
-}
-
-function ScoreCard({ title, score, subtitle, subtitleTitle }: { title: string; score: number | string; subtitle?: string; subtitleTitle?: string }) {
-  const numScore = typeof score === "number" ? score : NaN;
-  const displayScore = typeof score === "string" ? score : String(score);
-  const isNumeric = !isNaN(numScore);
-
+/** One headline result. Scores out of 100 also draw a bar. */
+function Score({ title, value, note }: { title: string; value: number | string; note: string }) {
+  const score = typeof value === "number" ? value : null;
   return (
-    <div className={`rounded-lg border p-4 text-center ${isNumeric ? scoreBg(numScore) : "bg-bg-overlay border-border"}`}>
-      <div className="text-xs uppercase tracking-wider text-fg-muted mb-2">{title}</div>
-      <div
-        className={`text-3xl font-bold mb-1 ${isNumeric ? scoreColor(numScore) : "text-violet"} ${isNumeric ? `ring-2 ${scoreRing(numScore)}` : ""} rounded-full w-16 h-16 flex items-center justify-center mx-auto`}
-      >
-        {displayScore}
-      </div>
-      {subtitle && <div className="text-xs text-fg-muted mt-1" title={subtitleTitle}>{subtitle}</div>}
+    <div className="px-4 py-4">
+      <dt className="text-sm text-fg-muted">{title}</dt>
+      <dd>
+        <span className={`stat-number block text-2xl font-semibold capitalize ${score === null ? "text-fg" : scoreColor(score)}`}>
+          {value}
+          {score !== null && <span className="text-sm font-normal text-fg-muted"> / 100</span>}
+        </span>
+        {score !== null && (
+          <span className={`mt-2 block h-1 rounded-full bg-fg/10 ${scoreColor(score)}`} aria-hidden="true">
+            <span className="pg-meter block h-full rounded-full bg-current" style={{ "--value": Math.min(Math.max(score, 0), 100) / 100 } as CSSProperties} />
+          </span>
+        )}
+        <span className="mt-2 block text-xs text-fg-muted">{note}</span>
+      </dd>
     </div>
   );
 }
 
-function SecurityFindingCard({ finding }: { finding: SecurityFinding }) {
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+function SecurityFindingCard({ finding, onReveal }: { finding: SecurityFinding; onReveal: Reveal }) {
   return (
-    <li className="bg-bg-overlay border border-border rounded-lg p-3 space-y-2">
+    <li className="space-y-1.5 px-4 py-3">
       <div className="flex items-center gap-2 flex-wrap">
         <SeverityBadge severity={finding.severity} />
         {finding.pattern && (
-          <span className="text-xs font-mono text-violet bg-violet/10 px-1.5 py-0.5 rounded">{finding.pattern}</span>
+          <span className="font-mono text-xs text-fg-muted">{finding.pattern}</span>
         )}
-        <Position line={finding.line} column={finding.column} />
+        <Position line={finding.line} column={finding.column} onReveal={onReveal} />
       </div>
       <p className="text-sm text-fg">{finding.description}</p>
-      {finding.risk && <p className="text-xs text-fg-muted">Risk: {finding.risk}</p>}
-      {finding.suggestion && <p className="text-xs text-info">{finding.suggestion}</p>}
+      {finding.risk && <p className="text-sm text-fg-muted">Risk: {finding.risk}</p>}
+      {finding.suggestion && <p className="text-sm text-fg-muted">{finding.suggestion}</p>}
     </li>
   );
 }
 
-function SuggestionCard({ suggestion }: { suggestion: OptimizationSuggestion }) {
+function SuggestionCard({ suggestion, onReveal }: { suggestion: OptimizationSuggestion; onReveal: Reveal }) {
   return (
-    <li className="bg-bg-overlay border border-border rounded-lg p-3 space-y-2">
+    <li className="space-y-1.5 px-4 py-3">
       <div className="flex items-center gap-2 flex-wrap">
         <SeverityBadge severity={suggestion.severity} />
-        <span className="text-xs font-mono text-violet bg-violet/10 px-1.5 py-0.5 rounded">{suggestion.rule_id}</span>
-        <Position line={suggestion.line} column={suggestion.column} />
+        <span className="font-mono text-xs text-fg-muted">{suggestion.rule_id}</span>
+        <Position line={suggestion.line} column={suggestion.column} onReveal={onReveal} />
       </div>
       <p className="text-sm text-fg">{suggestion.message}</p>
-      {suggestion.detail && <p className="text-xs text-fg-muted">{suggestion.detail}</p>}
+      {suggestion.detail && <p className="text-sm text-fg-muted">{suggestion.detail}</p>}
       {suggestion.suggested_sql && (
         <div className="text-xs">
           <div className="text-fg-subtle mb-1">Suggested</div>
-          <code className="block font-mono text-info bg-bg border border-border rounded px-2 py-1.5 whitespace-pre-wrap break-words">
+          <code className="block font-mono text-fg bg-code-bg border border-border rounded px-2 py-1.5 whitespace-pre-wrap break-words">
             {suggestion.suggested_sql}
           </code>
         </div>
@@ -81,13 +77,9 @@ function SuggestionCard({ suggestion }: { suggestion: OptimizationSuggestion }) 
   );
 }
 
-export default function AnalyzeTab({ data }: AnalyzeTabProps) {
+export default function AnalyzeTab({ data, onReveal }: AnalyzeTabProps) {
   if (!data) {
-    return (
-      <div className="flex items-center justify-center h-full text-fg-muted text-sm">
-        No data available. Enter a SQL query to analyze it.
-      </div>
-    );
+    return <EmptyNotice>Write a SQL query to analyze it.</EmptyNotice>;
   }
 
   if (data.parse_error) {
@@ -120,53 +112,49 @@ export default function AnalyzeTab({ data }: AnalyzeTabProps) {
   const suggestions = optimization.suggestions ?? [];
 
   return (
-    <div className="p-4 overflow-auto h-full space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <ScoreCard
+    <div className="h-full overflow-auto">
+      <dl className="grid divide-border border-b border-border max-sm:divide-y sm:grid-cols-3 sm:divide-x">
+        <Score
           title="Security"
-          score={securityScore}
-          subtitle={`C:${critical} H:${high} M:${medium} L:${low}`}
-          subtitleTitle="Critical / High / Medium / Low severity findings"
+          value={securityScore}
+          note={security.total_count === 0
+            ? "No findings"
+            : [[critical, "critical"], [high, "high"], [medium, "medium"], [low, "low"]]
+                .filter(([n]) => Number(n) > 0)
+                .map(([n, name]) => `${n} ${name}`)
+                .join(", ")}
         />
-        <ScoreCard
-          title="Optimization"
-          score={optimization.score}
-          subtitle="Performance score"
-        />
-        <ScoreCard
-          title="Complexity"
-          score={optimization.complexity || "N/A"}
-          subtitle="simple → moderate → complex"
-        />
-      </div>
+        <Score title="Optimization" value={optimization.score} note={plural(suggestions.length, "suggestion")} />
+        <Score title="Complexity" value={optimization.complexity || "N/A"} note="Simple, moderate or complex" />
+      </dl>
 
       <section aria-labelledby="analyze-security-heading">
-        <h3 id="analyze-security-heading" className="text-sm font-medium text-fg-muted mb-3">
+        <h3 id="analyze-security-heading" className="px-4 pt-5 pb-1 text-sm font-semibold text-fg">
           Security findings ({findings.length})
         </h3>
         {findings.length > 0 ? (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-border">
             {findings.map((f, i) => (
-              <SecurityFindingCard key={`${f.pattern}-${i}`} finding={f} />
+              <SecurityFindingCard key={`${f.pattern}-${i}`} finding={f} onReveal={onReveal} />
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-fg-muted">No security issues detected.</p>
+          <p className="px-4 pb-2 text-sm text-fg-muted">No security issues detected.</p>
         )}
       </section>
 
       <section aria-labelledby="analyze-suggestions-heading">
-        <h3 id="analyze-suggestions-heading" className="text-sm font-medium text-fg-muted mb-3">
+        <h3 id="analyze-suggestions-heading" className="px-4 pt-5 pb-1 text-sm font-semibold text-fg">
           Optimization suggestions ({suggestions.length})
         </h3>
         {suggestions.length > 0 ? (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-border">
             {suggestions.map((s, i) => (
-              <SuggestionCard key={`${s.rule_id}-${i}`} suggestion={s} />
+              <SuggestionCard key={`${s.rule_id}-${i}`} suggestion={s} onReveal={onReveal} />
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-fg-muted">No optimization suggestions.</p>
+          <p className="px-4 pb-2 text-sm text-fg-muted">No optimization suggestions.</p>
         )}
       </section>
     </div>

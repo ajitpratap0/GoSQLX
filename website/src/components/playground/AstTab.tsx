@@ -1,16 +1,46 @@
 'use client';
-import { useCopyFeedback } from "./useCopyFeedback";
-import { useState, useCallback } from "react";
-import { ErrorNotice } from "./ResultParts";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { childPath, nodeRange, type SqlRange } from "./astLink";
+import CopyAction, { PANE_ACTION } from "./CopyAction";
+import { EmptyNotice, ErrorNotice, PaneHeader } from "./ResultParts";
 import SaveGif, { type SaveGifProps } from "./SaveGif";
 import { astNodeType, astVisibleKeys, type AstResult } from "./astJson";
 
+interface AstLink {
+  sql: string;
+  /** Path of the node at the editor's cursor. */
+  activePath: string | null;
+  /** Called with a node's place in the SQL while it is pointed at or focused, then with null. */
+  onLink: (range: SqlRange | null) => void;
+}
+
+interface TreeContext extends AstLink {
+  /** Nodes deeper than this start collapsed. */
+  openDepth: number;
+}
+
+const Tree = createContext<TreeContext | null>(null);
+
 interface AstNodeProps {
   data: unknown;
+  path?: string;
   depth?: number;
   label?: string;
   showEmpty?: boolean;
   compact?: boolean;
+}
+
+const DEFAULT_DEPTH = 3;
+
+const ROW =
+  "-ml-1 flex min-h-7 whitespace-nowrap items-center gap-1.5 rounded-md px-1 text-sm transition-colors hover:bg-fg/[0.07] data-active:bg-brand/20 pointer-coarse:min-h-11";
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg className="pg-chevron h-3.5 w-3.5 shrink-0 text-fg-muted" data-open={open || undefined} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9 6l6 6-6 6" />
+    </svg>
+  );
 }
 
 function TypeBadge({ type }: { type: string }) {
@@ -39,12 +69,22 @@ function TypeBadge({ type }: { type: string }) {
   );
 }
 
-function AstNode({ data, depth = 0, label, showEmpty = false, compact = false }: AstNodeProps) {
-  const [collapsed, setCollapsed] = useState(depth > 3);
+function AstNode({ data, path = "", depth = 0, label, showEmpty = false, compact = false }: AstNodeProps) {
+  const tree = useContext(Tree);
+  const [collapsed, setCollapsed] = useState(depth > (tree?.openDepth ?? DEFAULT_DEPTH));
+  // Branches unfold only for the visitor's own clicks, not when a new tree arrives.
+  const [toggled, setToggled] = useState(false);
+  const toggle = () => {
+    setToggled(true);
+    setCollapsed(!collapsed);
+  };
+  const activePath = tree?.activePath ?? null;
+  // A closed row stands in for the nodes inside it.
+  const active = activePath !== null && (activePath === path || (collapsed && activePath.startsWith(`${path}/`)));
 
   if (data === null || data === undefined) {
     return (
-      <div className="pl-5 text-fg-muted italic text-sm">
+      <div className="min-h-6 pl-5 text-sm italic leading-6 text-fg-muted">
         {label && <span className="text-fg-muted mr-1">{label}:</span>}
         null
       </div>
@@ -53,7 +93,7 @@ function AstNode({ data, depth = 0, label, showEmpty = false, compact = false }:
 
   if (typeof data === "string" || typeof data === "number" || typeof data === "boolean") {
     return (
-      <div className="pl-5 text-sm">
+      <div className="min-h-6 pl-5 text-sm leading-6">
         {label && <span className="text-fg-muted mr-1">{label}:</span>}
         <span className="text-ok font-mono">
           {typeof data === "string" ? `"${data}"` : String(data)}
@@ -65,7 +105,7 @@ function AstNode({ data, depth = 0, label, showEmpty = false, compact = false }:
   if (Array.isArray(data)) {
     if (data.length === 0) {
       return (
-        <div className="pl-5 text-sm">
+        <div className="min-h-6 pl-5 text-sm leading-6">
           {label && <span className="text-fg-muted mr-1">{label}:</span>}
           <span className="text-fg-muted">[]</span>
         </div>
@@ -75,21 +115,20 @@ function AstNode({ data, depth = 0, label, showEmpty = false, compact = false }:
     return (
       <div>
         <button
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={toggle}
           aria-expanded={!collapsed}
           aria-label={`${label ? label + " " : ""}list, ${data.length} items`}
-          className="flex items-center gap-1 hover:bg-bg-overlay rounded px-1 -ml-1 text-sm min-h-[44px] py-2"
+          data-active={active || undefined}
+          className={ROW}
         >
-          <span className="text-fg-muted w-4 text-center" aria-hidden="true">
-            {collapsed ? "+" : "-"}
-          </span>
+          <Chevron open={!collapsed} />
           {label && <span className="text-fg-muted">{label}:</span>}
           <span className="text-fg-muted">[{data.length}]</span>
         </button>
         {!collapsed && (
-          <div className="ml-4 border-l border-border pl-3 mt-0.5 space-y-1">
+          <div data-unfold={toggled || undefined} className="pg-branch ml-[7px] border-l border-border pl-3">
             {data.map((item, i) => (
-              <AstNode key={i} data={item} depth={depth + 1} label={String(i)} showEmpty={showEmpty} compact={compact} />
+              <AstNode key={i} path={childPath(path, i)} data={item} depth={depth + 1} label={String(i)} showEmpty={showEmpty} compact={compact} />
             ))}
           </div>
         )}
@@ -101,11 +140,18 @@ function AstNode({ data, depth = 0, label, showEmpty = false, compact = false }:
     const obj = data as Record<string, unknown>;
     const keys = Object.keys(obj);
     const nodeType = astNodeType(obj);
-    const visibleKeys = astVisibleKeys(obj, showEmpty, compact);
+    // The badge already shows the node type.
+    const visibleKeys = astVisibleKeys(obj, showEmpty, compact).filter((key) => key !== "node_type");
+    const link = () => {
+      tree?.onLink(nodeRange(obj, tree.sql));
+    };
+    const unlink = () => {
+      tree?.onLink(null);
+    };
 
     if (keys.length === 0) {
       return (
-        <div className="pl-5 text-sm">
+        <div className="min-h-6 pl-5 text-sm leading-6">
           {label && <span className="text-fg-muted mr-1">{label}:</span>}
           <span className="text-fg-muted">{"{}"}</span>
         </div>
@@ -115,24 +161,27 @@ function AstNode({ data, depth = 0, label, showEmpty = false, compact = false }:
     return (
       <div>
         <button
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={toggle}
           aria-expanded={!collapsed}
           aria-label={`${label ? label + " " : ""}${nodeType ?? "object"}`}
-          className="flex items-center gap-1.5 hover:bg-bg-overlay rounded px-1 -ml-1 text-sm min-h-[44px] py-2"
+          data-active={active || undefined}
+          onPointerEnter={link}
+          onFocus={link}
+          onPointerLeave={unlink}
+          onBlur={unlink}
+          className={ROW}
         >
-          <span className="text-fg-muted w-4 text-center" aria-hidden="true">
-            {collapsed ? "+" : "-"}
-          </span>
+          <Chevron open={!collapsed} />
           {label && <span className="text-fg-muted">{label}:</span>}
           {nodeType && <TypeBadge type={nodeType} />}
           {collapsed && (
-            <span className="text-fg-muted">{`{${visibleKeys.length} keys}`}</span>
+            <span className="text-fg-muted">{visibleKeys.length === 1 ? "1 field" : `${visibleKeys.length} fields`}</span>
           )}
         </button>
         {!collapsed && (
-          <div className="ml-4 border-l border-border pl-3 mt-0.5 space-y-1">
+          <div data-unfold={toggled || undefined} className="pg-branch ml-[7px] border-l border-border pl-3">
             {visibleKeys.map((key) => (
-              <AstNode key={key} data={obj[key]} depth={depth + 1} label={key} showEmpty={showEmpty} compact={compact} />
+              <AstNode key={key} path={childPath(path, key)} data={obj[key]} depth={depth + 1} label={key} showEmpty={showEmpty} compact={compact} />
             ))}
           </div>
         )}
@@ -149,26 +198,35 @@ interface AstTabProps {
   data: AstResult | null;
   /** What Save as GIF needs besides the AST. Null until the parser is ready. */
   gif: Omit<SaveGifProps, "ast"> | null;
+  link: AstLink;
 }
 
-export default function AstTab({ data, gif }: AstTabProps) {
-  const { copied, copyFailed, flash } = useCopyFeedback();
-  const handleCopy = useCallback(() => {
-    if (!data) return;
-    navigator.clipboard.writeText(JSON.stringify(data, null, 2)).then(() => {
-      flash("copied");
-    }).catch(() => {
-      flash("failed");
-    });
-  }, [data, flash]);
+export default function AstTab({ data, gif, link }: AstTabProps) {
+  // A new id rebuilds the tree, so every row starts from the chosen depth again.
+  const [bulk, setBulk] = useState({ id: 0, openDepth: DEFAULT_DEPTH });
+  const { sql, activePath, onLink } = link;
+  const tree = useMemo(
+    () => ({ sql, activePath, onLink, openDepth: bulk.openDepth }),
+    [sql, activePath, onLink, bulk.openDepth],
+  );
 
-  if (!data) {
-    return (
-      <div className="flex items-center justify-center h-full text-fg-muted text-sm" aria-live="polite">
-        No data available. Enter a SQL query to see the AST.
-      </div>
-    );
-  }
+  // Follow the editor's cursor. Only the pane scrolls: on phones it is as tall as
+  // the tree, so the page stays where the visitor is typing.
+  const paneRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const pane = paneRef.current;
+    const row = activePath === null ? null : pane?.querySelector("[data-active]");
+    if (!pane || !row) return;
+    const box = pane.getBoundingClientRect();
+    const at = row.getBoundingClientRect();
+    if (at.top >= box.top && at.bottom <= box.bottom) return;
+    pane.scrollTo({
+      top: pane.scrollTop + at.top - box.top - box.height / 2,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }, [activePath]);
+
+  if (!data) return <EmptyNotice>Write a SQL query to see its syntax tree.</EmptyNotice>;
 
   if (isAstError(data)) {
     return (
@@ -178,36 +236,29 @@ export default function AstTab({ data, gif }: AstTabProps) {
     );
   }
 
+  const allOpen = bulk.openDepth === Infinity;
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-fg/[0.03]">
-        <span className="text-xs text-fg-muted uppercase tracking-wider font-medium">AST v1</span>
-        <div className="flex items-center gap-1">
-          {gif && <SaveGif ast={data} {...gif} />}
-          <button
-            onClick={handleCopy}
-            className="flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg transition-colors px-2 py-1 rounded hover:bg-bg-overlay"
-            aria-label="Copy AST JSON to clipboard"
-          >
-            {copied ? (
-              <>
-                <svg className="w-3.5 h-3.5 text-ok" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
-                <span className="text-ok">Copied!</span>
-              </>
-            ) : copyFailed ? (
-              <span className="text-danger">Failed</span>
-            ) : (
-              <>
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
-                Copy
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-      <p className="px-4 py-2 text-xs text-fg-muted border-b border-border">Omitted fields have their Go zero values. All emitted values are shown.</p>
-      <div className="flex-1 overflow-auto p-4">
-        <AstNode data={data} compact />
+    <div className="flex h-full flex-col">
+      <PaneHeader title="Syntax tree">
+        <button
+          type="button"
+          onClick={() => {
+            setBulk({ id: bulk.id + 1, openDepth: allOpen ? DEFAULT_DEPTH : Infinity });
+          }}
+          className={PANE_ACTION}
+        >
+          {allOpen ? "Collapse" : "Expand all"}
+        </button>
+        {gif && <SaveGif ast={data} {...gif} />}
+        <CopyAction text={() => JSON.stringify(data, null, 2)} label="Copy AST JSON to clipboard" />
+      </PaneHeader>
+      <div ref={paneRef} className="min-h-0 flex-1 overflow-auto p-4">
+        <Tree value={tree}>
+          <AstNode key={bulk.id} data={data} compact />
+        </Tree>
+        <p className="mt-6 text-xs text-fg-muted">
+          Point at a node to find it in the SQL, or move the cursor in the SQL to find its node. Fields left out have their Go zero values.
+        </p>
       </div>
     </div>
   );

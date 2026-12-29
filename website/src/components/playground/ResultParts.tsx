@@ -16,8 +16,8 @@ export function SeverityBadge({ severity }: { severity: string }) {
   const label = severity || "info";
   const cls = SEVERITY_STYLES[label.toLowerCase()] ?? SEVERITY_STYLES.info;
   return (
-    <span className={`inline-block px-2 py-0.5 text-xs font-medium rounded border ${cls} uppercase`}>
-      {label}
+    <span className={`inline-block px-2 py-0.5 text-xs font-medium rounded-md border ${cls} capitalize`}>
+      {label.toLowerCase()}
     </span>
   );
 }
@@ -30,10 +30,44 @@ function AlertIcon() {
   );
 }
 
-/** A 1-based "line:column" position, or nothing when the position is unknown. */
-export function Position({ line, column }: { line?: number; column?: number }) {
+/** Moves the editor's cursor to a 1-based position. */
+export type Reveal = (line: number, column: number) => void;
+
+/** A 1-based "line:column" position that jumps to the place in the editor, or nothing when it is unknown. */
+export function Position({ line, column, onReveal }: { line?: number; column?: number; onReveal: Reveal }) {
   const pos = formatPosition(line, column);
-  return pos ? <span className="text-xs text-fg-muted font-mono">{pos}</span> : null;
+  if (!pos || !line) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onReveal(line, column || 1);
+      }}
+      aria-label={`Go to line ${line}${column ? `, column ${column}` : ""} in the editor`}
+      className="pressable ml-auto inline-flex min-h-7 items-center rounded-md px-2 font-mono text-xs text-accent hover:bg-fg/[0.07] pointer-coarse:min-h-11"
+    >
+      {pos}
+    </button>
+  );
+}
+
+/** Title and actions above a pane's result. */
+export function PaneHeader({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="flex min-h-11 items-center justify-between gap-2 border-b border-border pl-4 pr-2">
+      <span className="text-sm text-fg-muted">{title}</span>
+      <div className="flex items-center">{children}</div>
+    </div>
+  );
+}
+
+/** Centred text for a pane with nothing to list. */
+export function EmptyNotice({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex h-full min-h-48 items-center justify-center p-6 text-center text-sm text-fg-muted">
+      <p>{children}</p>
+    </div>
+  );
 }
 
 export interface ParsedError {

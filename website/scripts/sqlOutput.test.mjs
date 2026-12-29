@@ -54,13 +54,12 @@ const renderOutput = (data) => renderToStaticMarkup(createElement(SqlOutput, {
 }));
 const renderTranspile = (data) => renderToStaticMarkup(createElement(TranspileTab, {
   data,
-  dialects: [{ value: 'generic', label: 'Generic' }, { value: 'postgresql', label: 'PostgreSQL' }],
-  from: 'generic', to: 'postgresql', onFromChange() {}, onToChange() {},
+  from: 'generic', to: 'postgresql', onToChange() {},
 }));
 
 for (const [name, render, title, copyLabel, emptyText] of [
   ['SqlOutput', renderOutput, 'Format Error', 'formatted sql', 'Waiting for SQL'],
-  ['TranspileTab', renderTranspile, 'Transpile Error', 'transpiled sql', 'No data available. Enter a SQL query to transpile it.'],
+  ['TranspileTab', renderTranspile, 'Transpile Error', 'transpiled sql', 'Write a SQL query to transpile it.'],
 ]) {
   test(`${name} renders a polite error with hint and help, without SQL output controls`, () => {
     const markup = render({ error: 'boom Hint: fix it Help: https://x.dev/e', result: '' });
@@ -75,7 +74,8 @@ for (const [name, render, title, copyLabel, emptyText] of [
     assert.ok(!markup.includes('read-only'));
     assert.ok(!markup.includes('data-editor-stub'));
     if (name === 'TranspileTab') {
-      assert.match(markup, /<select id="transpile-from"/);
+      // The source dialect is chosen in the playground's toolbar; the tab only names it.
+      assert.match(markup, /<label for="transpile-to"[^>]*><span[^>]*>Generic to<\/span>/);
       assert.match(markup, /<select id="transpile-to"/);
     }
   });

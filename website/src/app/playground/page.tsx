@@ -41,29 +41,25 @@ export default function PlaygroundPage() {
       {/* Let useWasm start the download on mount. A preload here also runs
           when another page prefetches this route. */}
       <ServiceWorkerRegister />
-      <div className="border-b border-border bg-bg-raised">
-       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-3">
-        <h1 className="text-lg font-semibold text-fg">
-          Online Go SQL Parser Playground
-        </h1>
-        <p className="mt-1 max-w-3xl text-sm text-fg-muted">
-          Parse, format, lint, analyze and transpile SQL right in your browser
-          with GoSQLX compiled to WebAssembly. Pick a dialect (PostgreSQL, MySQL,
-          MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse), paste a query, and
-          inspect the tokens and AST, or convert it to another dialect. Nothing
-          leaves your machine.
-        </p>
-        <noscript>
-          <p className="mt-2 text-sm text-warn">
-            The playground runs GoSQLX as WebAssembly and needs JavaScript
-            enabled. Without it, see the documentation at /docs/ for usage
-            examples.
+      {/* On wide screens the playground fills the rest of the first screen. */}
+      <div className="home-width flex flex-col pb-4 lg:h-[calc(100dvh-4rem)] lg:min-h-[38rem]">
+        <div className="py-5">
+          <h1 className="text-2xl text-fg">Online Go SQL parser playground</h1>
+          <p className="mt-1 max-w-4xl text-sm text-fg-muted">
+            Parse, format, lint, analyze and transpile SQL for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake and ClickHouse.
+            GoSQLX runs in your browser as WebAssembly, so your SQL stays on your machine.
           </p>
-        </noscript>
-       </div>
-      </div>
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-[calc(100vh-64px-96px)] min-h-[480px]">
-        <PlaygroundLoader />
+          <noscript>
+            <p className="mt-2 text-sm text-warn">
+              The playground runs GoSQLX as WebAssembly and needs JavaScript
+              enabled. Without it, see the documentation at /docs/ for usage
+              examples.
+            </p>
+          </noscript>
+        </div>
+        <div className="min-h-0 flex-1">
+          <PlaygroundLoader />
+        </div>
       </div>
     </>
   );

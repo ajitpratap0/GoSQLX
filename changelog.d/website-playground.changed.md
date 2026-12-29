@@ -1,0 +1,1 @@
+- Rework the gosqlx.dev playground: it fits the first screen, loads example queries in one tap, links syntax tree nodes to their SQL and back, jumps from lint and security findings to the line, and works properly on phones.

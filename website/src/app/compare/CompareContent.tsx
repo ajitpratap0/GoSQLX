@@ -19,7 +19,7 @@ for (const page of COMPETITOR_PAGES) {
 export function CompareContent() {
   return (
     <div className="min-h-screen">
-      <section className="home-width pb-10 pt-12 sm:pt-20">
+      <section className="home-width pb-8 pt-10 sm:pt-14">
         <h1 className="text-display font-bold text-fg text-balance" style={{ letterSpacing: '-0.035em' }}>
           GoSQLX vs The Competition
         </h1>
@@ -28,7 +28,7 @@ export function CompareContent() {
         </p>
       </section>
 
-      <section aria-label="Feature comparison" className="home-width pb-[clamp(4rem,8vw,7rem)]">
+      <section aria-label="Feature comparison" className="home-width pb-[clamp(3.5rem,6vw,5rem)]">
         <FeatureMatrix gosqlx="GoSQLX" libraries={LIBRARIES} groups={FEATURE_GROUPS} />
         <p className="mt-3 max-w-3xl text-xs leading-5 text-fg-subtle">
           {NOT_ASSESSED} means not assessed for that tool. SQLFluff is a Python linter and formatter, not a Go parser,

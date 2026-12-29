@@ -135,7 +135,7 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
           />
           <span
             aria-hidden="true"
-            className="relative h-6 w-10 rounded-full border border-border-strong bg-fg/[0.12] transition-colors duration-(--dur-press) after:absolute after:left-0.5 after:top-0.5 after:h-[1.125rem] after:w-[1.125rem] after:rounded-full after:bg-fg after:transition-transform after:duration-(--dur-move) after:ease-(--ease-out) peer-checked:bg-brand peer-checked:after:translate-x-4 peer-checked:after:bg-brand-fg peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent"
+            className="relative h-6 w-10 rounded-full border border-border-strong bg-fg/[0.12] transition-colors duration-(--dur-press) after:absolute after:left-0.5 after:top-0.5 after:h-[1.125rem] after:w-[1.125rem] after:rounded-full after:bg-fg after:transition-transform after:duration-(--dur-move) after:ease-(--ease-spring) peer-checked:bg-brand peer-checked:after:translate-x-4 peer-checked:after:bg-brand-fg peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent"
           />
           Hide rows that match
         </label>

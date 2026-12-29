@@ -38,16 +38,23 @@
   }
 }
 
-/* Scroll reveal. Without support, content is simply visible. */
-@keyframes reveal-up {
-  from { opacity: 0; transform: translateY(32px); }
-}
+/* Scroll reveal. Without support, content is simply visible.
+   Measured in screen heights from the bottom edge, not in the element's own
+   height: a one-line heading would otherwise be done before anyone sees it.
+   It can be read early on, and keeps rising until it is well into the screen.
+   The caps let the last element of a page finish. */
+@keyframes reveal-fade { from { opacity: 0; } }
+@keyframes reveal-rise { from { transform: translateY(40px); } }
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
     .reveal {
-      animation: reveal-up cubic-bezier(0.33, 0.67, 0.67, 1) both;
+      --from: var(--reveal-shift, 0px);
+      /* The scroll position sets the pace. The 1s only stops the minifier from writing 0s, which would end both at once. */
+      animation: reveal-fade 1s linear both, reveal-rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both;
       animation-timeline: view();
-      animation-range: entry calc(0% + var(--reveal-shift, 0%)) entry calc(85% + var(--reveal-shift, 0%));
+      animation-range:
+        cover var(--from) cover calc(var(--from) + min(14svh, 7rem)),
+        cover var(--from) cover calc(var(--from) + min(38svh, 20rem));
     }
   }
 }

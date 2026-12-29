@@ -5,6 +5,8 @@
       and goes out with .reveal, and demos draw themselves with
       useScrollProgress: forwards, backwards, and never a frame behind the page.
       Nothing plays because it "came into view".
+      A demo with tabs or steps is held in place while the scroll goes through
+      every one of them (useScrollSteps).
       Only when the page has come to rest, a demo with steps goes on by itself
       (StepTimer, useInView), and the next scroll continues from there.
       Any choice by the visitor stops that, and pointing at a part of it
@@ -18,10 +20,10 @@
       only new content fades in (.swap-in).
    5. Nothing starts, stops or disappears in one frame: moves slow into their
       place, and leaving words fade.
-   6. Only transform, opacity, clip-path and colour are animated.
+   6. Only transform, opacity, filter: opacity(), clip-path and colour are animated.
 
-   Hooks: src/components/ui/useScrollProgress.ts, useMoveOnChange.ts,
-   useLinkedHighlight.ts. JavaScript durations: src/lib/motion.ts.
+   Hooks: src/components/ui/useScrollProgress.ts, useScrollSteps.ts,
+   useMoveOnChange.ts, useLinkedHighlight.ts. JavaScript durations: src/lib/motion.ts.
    ========================================================================== */
 :root {
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -52,7 +54,9 @@
    minifier from writing 0s, which would end every animation at once. */
 @keyframes reveal-fade { from { opacity: 0; } }
 @keyframes reveal-rise { from { transform: translateY(4rem); } }
-@keyframes leave { to { opacity: 0; } }
+/* A filter, because Chrome runs two opacity animations on one element outside the
+   compositor, where they lag behind the page. */
+@keyframes leave { to { filter: opacity(0); } }
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
     .reveal {
@@ -72,10 +76,41 @@
   }
 }
 
+/* A demo that stays in place while the page scrolls through its --count tabs or
+   steps (useScrollSteps). Its children come in on the same curve as .reveal. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 540px) {
+  .scroll-track::after {
+    content: '';
+    display: block;
+    height: calc(var(--count) * var(--per-step, 36svh));
+  }
+  .scroll-pin {
+    position: sticky;
+    top: var(--pin-top, 5rem);
+  }
+  .scroll-pin .reveal { animation: none; }
+  @supports (animation-timeline: view()) {
+    .scroll-track {
+      view-timeline: --track block 0px;
+      animation: leave 1s linear forwards;
+      animation-timeline: view(0px);
+      animation-range: cover calc(100% - 9rem) cover calc(100% - 4rem);
+    }
+    /* They follow the track, because what is held in place has no way of its own to measure. */
+    .scroll-pin > * {
+      --from: 0px;
+      animation: reveal-fade 1s linear both, reveal-rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both;
+      animation-timeline: --track;
+      animation-range:
+        cover var(--from) cover calc(var(--from) + min(18svh, 9rem)),
+        cover var(--from) cover calc(var(--from) + min(45svh, 24rem));
+    }
+    .scroll-pin > * ~ * { --from: 10svh; }
+  }
+}
+
 /* The sliding selection marker, for --count equal cells. --at is the selected
-   cell. When scrolling or fast keys change the selection many times in a row,
-   place the marker with `left` and move it with useMoveOnChange instead: it
-   keeps its speed from cell to cell, and always comes to rest on one. */
+   cell; useScrollSteps sets it from the scroll. */
 .marker {
   position: absolute;
   left: 0;

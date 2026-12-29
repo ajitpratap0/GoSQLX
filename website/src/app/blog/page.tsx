@@ -52,7 +52,7 @@ export default async function BlogIndexPage() {
     <>
       <JsonLd data={listJsonLd} />
       <div className="home-width pt-12 sm:pt-16">
-        <header className="grid gap-x-12 gap-y-4 lg:grid-cols-2 lg:items-end xl:gap-x-16">
+        <header className="leaves grid gap-x-12 gap-y-4 lg:grid-cols-2 lg:items-end xl:gap-x-16">
           <h1 className="text-display font-bold text-fg" style={{ letterSpacing: '-0.035em' }}>
             Blog
           </h1>

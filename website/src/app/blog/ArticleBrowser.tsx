@@ -11,6 +11,9 @@ export type BrowserItem = Omit<ArticleRowProps, 'heading'> & {
   excerpt: { lang: string; runs: CodeRun[] } | null;
 };
 
+/** Posts that can be on the first screen. They are in place when the page opens; later ones rise with the scroll. */
+const FIRST_SCREEN = 4;
+
 interface Hold {
   by: 'pointer' | 'focus';
   row: number;
@@ -44,6 +47,7 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
     if (!list || !mark || !row) return;
     mark.style.top = `${row.offsetTop}px`;
     mark.style.setProperty('--tall', String(row.offsetHeight));
+    mark.toggleAttribute('data-rises', active >= FIRST_SCREEN);
     const resized = new ResizeObserver(() => {
       setListHeight(list.offsetHeight);
     });
@@ -61,10 +65,12 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
       raf = 0;
       const list = listRef.current;
       if (!list || !wide.matches) return;
-      // The reading line moves down the list as the page moves up, so it starts
-      // on the first post and reaches the last when the end of the list shows.
+      // The reading line moves down the list as the page moves up. It starts on
+      // the first post and stays above the part of the screen where posts still
+      // rise, so it reaches the last one when that is in place, or at the page's end.
       const { top, height } = list.getBoundingClientRect();
-      const travel = top + window.scrollY + height - window.innerHeight;
+      const end = top + window.scrollY + height - window.innerHeight * 0.55;
+      const travel = Math.min(end, document.documentElement.scrollHeight - window.innerHeight);
       const progress = travel > 0 ? Math.min(1, Math.max(0, window.scrollY / travel)) : 0;
       const line = top + progress * height;
       const bottoms = Array.from(list.children, (row) => row.getBoundingClientRect().bottom);
@@ -114,7 +120,7 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
           {items.map((post, i) => (
             <li
               key={post.href}
-              className={styles.row}
+              className={`${i < FIRST_SCREEN ? 'leaves' : 'reveal'} border-b border-border`}
               // Not onPointerEnter: that also fires when the page scrolls under a resting pointer.
               // While the page is scrolling, only the scroll position counts.
               onPointerMove={(e) => {
@@ -131,7 +137,7 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
       </div>
 
       {/* Repeats code from the posts themselves, so assistive technology skips it. */}
-      <div aria-hidden="true" className="max-lg:hidden">
+      <div aria-hidden="true" className="leaves max-lg:hidden">
         <div className={`${styles.preview} code-surface shiki sticky top-24`}>
           {items.map(
             ({ href, excerpt }, i) =>

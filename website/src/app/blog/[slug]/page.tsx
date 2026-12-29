@@ -125,7 +125,7 @@ export default async function ArticlePage({ params }: Props) {
         </nav>
 
         <article>
-          <header className="mt-4 border-b border-border pb-10">
+          <header className="leaves mt-4 border-b border-border pb-10">
             <h1 className={`${styles.title} max-w-4xl font-bold text-balance`}>{article.title}</h1>
             <p className="mt-5 max-w-2xl text-lg text-fg-muted text-pretty">{article.description}</p>
             <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-fg-subtle">
@@ -149,7 +149,7 @@ export default async function ArticlePage({ params }: Props) {
                 {content}
               </div>
 
-              <div className="mt-12 flex flex-wrap items-center gap-3">
+              <div className="reveal mt-12 flex flex-wrap items-center gap-3">
                 <span className="text-sm text-fg-subtle">Share:</span>
                 {shareLinks.map((s) => (
                   <a
@@ -172,13 +172,14 @@ export default async function ArticlePage({ params }: Props) {
         </article>
 
         {related.length > 0 && (
-          <nav aria-labelledby="related-heading" className="mt-16 grid gap-x-16 gap-y-6 border-t border-border pt-16 lg:grid-cols-[18rem_1fr]">
-            <h2 id="related-heading" className="text-h2 font-bold text-fg text-balance">
+          <nav aria-labelledby="related-heading" className="mt-16 grid gap-x-16 gap-y-6 lg:grid-cols-[18rem_1fr]">
+            <div className="reveal mb-10 border-t border-border lg:col-span-2" />
+            <h2 id="related-heading" className="reveal text-h2 font-bold text-fg text-balance">
               Read next
             </h2>
             <ul className={`${styles.related} border-t border-border lg:border-t-0`}>
               {related.map((a) => (
-                <li key={a.slug} className={styles.row}>
+                <li key={a.slug} className="reveal border-b border-border">
                   <ArticleRow
                     href={articleHref(a.slug)}
                     title={a.title}

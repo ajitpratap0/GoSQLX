@@ -1,34 +1,5 @@
 /* Blog list and post layout. Colours, easing and code surfaces come from globals.css. */
 
-/* ---- Rows: the rule under each post draws itself as the row scrolls in. The text
-   never fades, because a row resting at the fold must stay readable. ---- */
-.row {
-  position: relative;
-}
-.row::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0;
-  height: 1px;
-  background: var(--border);
-  transform-origin: left;
-}
-@keyframes draw {
-  from { transform: scaleX(0); }
-}
-@media (prefers-reduced-motion: no-preference) {
-  @supports (animation-timeline: view()) {
-    .row {
-      view-timeline: --row;
-    }
-    .row::after {
-      animation: draw cubic-bezier(0.33, 0.67, 0.67, 1) both;
-      animation-timeline: --row;
-      animation-range: entry 40% cover 45%;
-    }
-  }
-}
-
 /* ---- List: one mark sits beside the row whose code is on show ---- */
 .mark {
   display: none;
@@ -57,9 +28,23 @@
   .mark[data-live]::before {
     transition: transform var(--dur-move) var(--ease-spring);
   }
-  .list .row a {
+  /* Beside a post that rises with the scroll, the line rises with it (.reveal). */
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      .mark[data-rises]::before {
+        animation: rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both;
+        animation-timeline: view();
+        animation-range: cover 0% cover min(45svh, 24rem);
+      }
+    }
+  }
+  .list a {
     padding-inline: 1.25rem;
   }
+}
+
+@keyframes rise {
+  from { translate: 0 var(--rise, 4rem); }
 }
 
 /* ---- Preview: every excerpt shares one grid cell, so the frame never resizes ---- */
@@ -105,6 +90,20 @@
 }
 .body > :first-child {
   margin-top: 0;
+}
+
+/* Code and tables follow the page scroll like every other block, but only within the
+   gap around them and without a fade. Text holds still to be read, and so do headings:
+   a link to one must land on its resting place. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .body > :is(:global(.code-block), :global(.docs-table-wrap)) {
+      --rise: 1rem;
+      animation: rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both;
+      animation-timeline: view();
+      animation-range: cover 0% cover min(45svh, 24rem);
+    }
+  }
 }
 
 /* A sideways swipe that reaches the end of a table or code block stays in it. */

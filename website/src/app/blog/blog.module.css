@@ -22,7 +22,7 @@
       view-timeline: --row;
     }
     .row::after {
-      animation: draw var(--ease-out) both;
+      animation: draw cubic-bezier(0.33, 0.67, 0.67, 1) both;
       animation-timeline: --row;
       animation-range: entry 40% cover 45%;
     }
@@ -30,25 +30,32 @@
 }
 
 /* ---- List: one mark sits beside the row whose code is on show ---- */
+.mark {
+  display: none;
+}
 @media (min-width: 1024px) {
-  .list {
-    position: relative;
-  }
-  .list::before {
-    content: '';
+  /* The box travels (useMoveOnChange); the line inside takes the height of the row,
+     by scaling 1px, so it never lays out the page. */
+  .mark {
     position: absolute;
-    top: 0;
     left: 0;
     z-index: 1;
+    display: block;
     width: 2px;
     height: 1px;
+    pointer-events: none;
+  }
+  .mark::before {
+    content: '';
+    position: absolute;
+    inset: 0;
     background: var(--brand);
-    transform: var(--mark, scaleY(0));
+    transform: scaleY(var(--tall, 0));
     transform-origin: top;
   }
   /* The first placement is not a move, so it does not animate. */
-  .list[data-live]::before {
-    transition: transform var(--dur-move) var(--ease-out);
+  .mark[data-live]::before {
+    transition: transform var(--dur-move) var(--ease-spring);
   }
   .list .row a {
     padding-inline: 1.25rem;

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
 import type { CodeRun } from '@/lib/article-excerpt';
 import { ArticleRow, type ArticleRowProps } from './ArticleRow';
 import styles from './blog.module.css';
@@ -21,6 +22,8 @@ interface Hold {
  * preview follows the scroll position from the first post to the last.
  */
 export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const markRef = useRef<HTMLSpanElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const [scrolled, setScrolled] = useState(0);
   // Rows held by the pointer and by keyboard focus, the latest one last.
@@ -30,22 +33,25 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
   const [changed, setChanged] = useState(false);
   if (active !== 0 && !changed) setChanged(true);
 
-  // One mark travels between rows of different heights. It scales a 1px line,
-  // so moving it never lays out the page.
+  // One mark travels between rows of different heights. It is placed first, then
+  // useMoveOnChange carries it there and keeps its speed from row to row.
+  const [listHeight, setListHeight] = useState(0);
   useLayoutEffect(() => {
     const list = listRef.current;
-    if (!list) return;
-    const place = () => {
-      const row = list.querySelectorAll<HTMLElement>(':scope > li')[active];
-      list.style.setProperty('--mark', `translateY(${row.offsetTop}px) scaleY(${row.offsetHeight})`);
-    };
-    place();
-    const resized = new ResizeObserver(place);
+    const mark = markRef.current;
+    const row = list?.querySelectorAll<HTMLElement>(':scope > li')[active];
+    if (!list || !mark || !row) return;
+    mark.style.top = `${row.offsetTop}px`;
+    mark.style.setProperty('--tall', String(row.offsetHeight));
+    const resized = new ResizeObserver(() => {
+      setListHeight(list.offsetHeight);
+    });
     resized.observe(list);
     return () => {
       resized.disconnect();
     };
-  }, [active]);
+  }, [active, listHeight]);
+  useMoveOnChange(frameRef, `${active}/${listHeight}`);
 
   useEffect(() => {
     const wide = window.matchMedia('(min-width: 1024px)');
@@ -86,32 +92,34 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
 
   return (
     <div className="mt-12 grid gap-x-12 lg:grid-cols-2 xl:gap-x-16">
-      <ul
-        ref={listRef}
-        className={`${styles.list} border-t border-border`}
-        data-live={changed || undefined}
-        onPointerLeave={() => {
-          release('pointer');
-        }}
-        onBlur={() => {
-          release('focus');
-        }}
-      >
-        {items.map((post, i) => (
-          <li
-            key={post.href}
-            className={styles.row}
-            onPointerEnter={(e) => {
-              if (e.pointerType !== 'touch') hold('pointer', i);
-            }}
-            onFocus={() => {
-              hold('focus', i);
-            }}
-          >
-            <ArticleRow {...post} heading="h2" />
-          </li>
-        ))}
-      </ul>
+      <div ref={frameRef} className="relative">
+        <span ref={markRef} data-move="mark" data-live={changed || undefined} aria-hidden="true" className={styles.mark} />
+        <ul
+          ref={listRef}
+          className={`${styles.list} border-t border-border`}
+          onPointerLeave={() => {
+            release('pointer');
+          }}
+          onBlur={() => {
+            release('focus');
+          }}
+        >
+          {items.map((post, i) => (
+            <li
+              key={post.href}
+              className={styles.row}
+              onPointerEnter={(e) => {
+                if (e.pointerType !== 'touch') hold('pointer', i);
+              }}
+              onFocus={() => {
+                hold('focus', i);
+              }}
+            >
+              <ArticleRow {...post} heading="h2" />
+            </li>
+          ))}
+        </ul>
+      </div>
 
       {/* Repeats code from the posts themselves, so assistive technology skips it. */}
       <div aria-hidden="true" className="max-lg:hidden">

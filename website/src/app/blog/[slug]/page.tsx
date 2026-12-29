@@ -114,7 +114,7 @@ export default async function ArticlePage({ params }: Props) {
     <>
       <JsonLd data={[articleJsonLd, breadcrumbJsonLd]} />
       <div aria-hidden="true" className="read-line fixed inset-x-0 top-16 z-40" />
-      <div className="home-width pb-24 pt-8 sm:pt-10">
+      <div className="home-width pt-8 sm:pt-10">
         <nav aria-label="Breadcrumb" className="text-sm text-fg-muted">
           <Link href="/blog/" className="inline-flex min-h-11 items-center gap-1.5 transition-colors hover:text-fg">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

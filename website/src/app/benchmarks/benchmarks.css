@@ -1,0 +1,48 @@
+/* Benchmarks page only. Colours, easing and type come from globals.css. */
+.bench-track {
+  height: 0.625rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+
+.bench-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: transform 320ms var(--ease-out);
+}
+
+.bench-option {
+  display: flex;
+  min-height: 2.75rem;
+  cursor: pointer;
+  align-items: center;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--fg-muted);
+  transition: color 160ms, background-color 160ms;
+}
+.bench-option:hover { color: var(--fg); }
+.bench-option:has(:checked) {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg);
+  font-weight: 500;
+}
+.bench-option:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.bench-chevron { transition: rotate 160ms var(--ease-out); }
+.bench-details[open] .bench-chevron { rotate: 90deg; }
+
+.bench-table { width: 100%; text-align: left; font-size: 0.875rem; }
+.bench-table :is(th, td) { padding: 0.75rem 1.5rem 0.75rem 0; vertical-align: top; }
+.bench-table thead th { font-weight: 500; color: var(--fg-muted); white-space: nowrap; }
+.bench-table tbody tr { border-top: 1px solid var(--border); }
+.bench-table tbody th { font-weight: 500; color: var(--fg); }
+.bench-table td { color: var(--fg-muted); }
+
+.bench-sql .code-block pre { white-space: pre-wrap; }

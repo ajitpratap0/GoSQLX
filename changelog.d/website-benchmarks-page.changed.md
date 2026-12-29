@@ -1,0 +1,1 @@
+- Rework the gosqlx.dev Benchmarks page: pick a query to compare every parser on it and see its SQL, with the measuring setup beside each chart and the full tables one click away.

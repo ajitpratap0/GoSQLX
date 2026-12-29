@@ -29,6 +29,10 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
+// Box the ten digit strings once for LiteralValue.Value. Each occurrence
+// still gets its own mutable AST node, and no input or parser storage is kept.
+var digitStrings = [...]any{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}
+
 // parsePrimaryExpression parses a primary expression (literals, identifiers, function calls)
 func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 	if p.currentToken.Token.Quote == 'U' {
@@ -265,6 +269,9 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		// Handle numeric literals (int or float)
 		value := p.currentToken.Token.Value
 		p.advance()
+		if len(value) == 1 && value[0] >= '0' && value[0] <= '9' {
+			return &ast.LiteralValue{Value: digitStrings[value[0]-'0'], Type: "int"}, nil
+		}
 		return &ast.LiteralValue{Value: value, Type: numericLiteralType(value)}, nil
 	}
 

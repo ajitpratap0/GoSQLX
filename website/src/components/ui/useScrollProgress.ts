@@ -1,12 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
-import { reducedMotion } from '@/lib/motion';
+import { reducedMotion, spring } from '@/lib/motion';
 
 /** Height of the fixed site header. */
 const HEADER = 64;
-/** How quickly the shown progress catches up with the scroll position. Hides the steps of a mouse wheel. */
-const FOLLOW_MS = 70;
+/** Stiffness of the spring that follows the scroll position. Hides the steps of a mouse wheel. */
+const FOLLOW = 24;
+/** A click covers a long way at once, so its spring is softer. */
+const SEEK = 11;
 
 /** Calls every tracked demo once per frame, from one listener, while any of them is catching up. */
 const followers = new Set<(elapsed: number) => boolean>();
@@ -28,23 +30,20 @@ function wake() {
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
-/** Holds a scroll-driven `.marker` on each cell for most of the way, and moves it in between. */
-export function settle(position: number) {
-  const cell = Math.floor(position);
-  const t = clamp((position - cell - 0.3) / 0.4);
-  return cell + t * t * (3 - 2 * t);
-}
-
 export interface ScrollProgressOptions {
   /**
    * `pin`: the element is a `.scroll-track` whose first child is a `.scroll-pin`.
    * Progress is how far the page has scrolled while the pin holds still.
    * `enter`: progress is how far the element has come from the bottom of the
-   * screen to its middle.
+   * screen to just above its middle.
    */
   mode: 'pin' | 'enter';
-  /** Called with the progress whenever it changes. Use it for state such as the active step. */
-  onProgress?: (progress: number) => void;
+  /**
+   * Called with the progress whenever it changes. `goal` is where a click is
+   * taking it, otherwise the same as `progress`: use it for state such as the
+   * active step, so a click doesn't run through every step on the way.
+   */
+  onProgress?: (progress: number, goal: number) => void;
   /** Progress to show when the visitor asked for less motion, or the screen is too short to pin. Default 1. */
   rest?: number;
 }
@@ -72,14 +71,18 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, on
 
     let start = 0;
     let end = 0;
+    let pinStart = 0;
+    let pinEnd = 0;
     let linked = false;
     let shown = -1;
+    let velocity = 0;
+    let seeking: number | null = null;
 
     const show = (value: number) => {
       if (value === shown) return;
       shown = value;
-      el.style.setProperty('--p', value.toFixed(4));
-      report.current?.(value);
+      el.style.setProperty('--p', value.toFixed(5));
+      report.current?.(value, seeking ?? value);
     };
 
     const target = () => clamp((window.scrollY - start) / (end - start));
@@ -94,12 +97,17 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, on
         // A pin taller than the screen rests on the bottom edge, so its heading scrolls away first.
         const pinTop = spare >= 0 ? HEADER + spare / 2 : screen - height;
         el.style.setProperty('--pin-top', `${Math.round(pinTop)}px`);
-        start = top - pinTop;
-        end = start + box.height - height;
+        el.style.setProperty('--pin-bottom', `${Math.round(screen - pinTop - height)}px`);
+        pinStart = top - pinTop;
+        pinEnd = pinStart + box.height - height;
+        // The first and last step hold while the pin glides in and out.
+        const glide = parseFloat(getComputedStyle(el).getPropertyValue('--pin-glide')) || 0;
+        start = pinStart + glide / 2;
+        end = pinEnd - glide;
         linked = getComputedStyle(pin).position === 'sticky';
       } else {
         start = top - screen * 0.9;
-        end = Math.min(top - Math.max(HEADER, (screen - box.height) / 2), document.documentElement.scrollHeight - screen);
+        end = Math.min(top - Math.max(HEADER, (screen - box.height) / 2, screen * 0.45), document.documentElement.scrollHeight - screen);
         linked = !reducedMotion();
       }
       linked &&= end - start > 1;
@@ -111,9 +119,13 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, on
     const follow = (elapsed: number) => {
       if (!linked) return false;
       const goal = target();
-      const next = goal + (shown - goal) * Math.exp(-elapsed / FOLLOW_MS);
-      const arrived = Math.abs(goal - next) < 0.001;
-      show(arrived ? goal : next);
+      // Scrolling on takes over from a click.
+      if (seeking !== null && Math.abs(goal - seeking) > 0.002) seeking = null;
+      const next = spring({ offset: shown - goal, velocity }, elapsed / 1000, seeking === null ? FOLLOW : SEEK);
+      const arrived = Math.abs(next.offset) < 0.0002 && Math.abs(next.velocity) < 0.005;
+      velocity = arrived ? 0 : next.velocity;
+      show(arrived ? goal : goal + next.offset);
+      if (arrived) seeking = null;
       return !arrived;
     };
 
@@ -124,8 +136,10 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, { mode, on
         return;
       }
       // While the demo is pinned the page can jump unseen; the demo itself still moves smoothly.
-      const pinned = window.scrollY >= start - 1 && window.scrollY <= end + 1;
+      const pinned = pin !== null && window.scrollY >= pinStart - 1 && window.scrollY <= pinEnd + 1;
+      if (pinned) seeking = progress;
       window.scrollTo({ top: start + progress * (end - start), behavior: pinned ? 'instant' : 'smooth' });
+      wake();
     };
 
     // Measuring forces layout, so nothing happens until the demo is a screen away.

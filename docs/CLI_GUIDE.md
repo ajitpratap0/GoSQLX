@@ -906,6 +906,22 @@ Redshift and `generic` the check is partial or missing, so success there does
 not mean that the engine accepts the output.
 Review the output of a migration before you run it.
 
+When a query or script holds several constructs the target cannot express, the
+error lists them together with their statement and position, so they can be
+fixed in one pass. The list can still be incomplete: a rewrite that fails ends the
+checks of its statement, and SQL that does not parse in the source dialect is
+reported before any of these checks.
+
+Comments are kept, next to the code they were written against where the output
+still has it, and otherwise in front of their statement. They are written in a form the
+target reads as a comment: MySQL `# note` becomes `-- note`, and a nested
+`/* */` is unnested for targets that do not nest. Optimizer hints (`/*+ */`)
+and MySQL and MariaDB executable comments (`/*! */`) address the source
+engine, so another dialect gets them as plain comments (`/* + */`, `/* ! */`)
+that do nothing; translate their content yourself if the target needs it. With
+the same source and target dialect they are kept as written, and a hint that
+cannot be put back at its place is an error, as in `gosqlx format`.
+
 #### Syntax
 
 ```bash
@@ -1382,6 +1398,12 @@ gosqlx transpile --from sqlserver --to postgres "SELECT 'a' + 'b'"
 
 gosqlx transpile --from clickhouse --to postgres "SELECT user_id FROM events FINAL LIMIT 3"
 # Error: transpile: rewrite: ClickHouse FINAL is not supported in postgresql and has no safe equivalent (line 1, column 1)
+
+# Several constructs are reported together
+gosqlx transpile --from sqlserver --to oracle "SELECT LEN(a) FROM t; SELECT NEWID()"
+# Error: transpile: rewrite: 2 constructs cannot be translated to oracle:
+#   - statement 1: LEN() (sqlserver function) is not supported in oracle and has no safe equivalent (line 1, column 8)
+#   - statement 2: NEWID() (sqlserver function) is not supported in oracle and has no safe equivalent (line 1, column 30)
 ```
 
 Rewrites are chosen by the construct and the target dialect, whatever the

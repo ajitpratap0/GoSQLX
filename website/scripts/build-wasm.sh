@@ -79,3 +79,6 @@ echo "build-wasm: regenerated src/generated/sample-ast.json"
 home_demos="$(cd "$REPO_ROOT" && go run ./website/scripts/gen-home-demos)"
 printf '%s\n' "$home_demos" >"$WEBSITE_DIR/src/generated/home-demos.json"
 echo "build-wasm: regenerated src/generated/home-demos.json"
+
+# The answers to the playground's first query, from the build just made.
+(cd "$WEBSITE_DIR" && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/gen-playground-sample.mjs)

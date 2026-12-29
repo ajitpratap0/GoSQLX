@@ -1,0 +1,432 @@
+{
+  "sql": "select c.name, ifnull(c.city, 'unknown') as city, count(*) as orders\nfrom `customers` c\njoin orders o on o.customer_id = c.id\nwhere o.status = 'paid' or 1 = 1\ngroup by c.name, c.city\norder by orders desc\nlimit 20, 10",
+  "dialect": "mysql",
+  "problem": null,
+  "ast": {
+    "version": 1,
+    "node_type": "AST",
+    "Statements": [
+      {
+        "node_type": "SelectStatement",
+        "Columns": [
+          {
+            "node_type": "Identifier",
+            "Name": "name",
+            "Table": "c",
+            "Pos": {
+              "Line": 1,
+              "Column": 8
+            }
+          },
+          {
+            "node_type": "AliasedExpression",
+            "Expr": {
+              "node_type": "FunctionCall",
+              "Name": "ifnull",
+              "Arguments": [
+                {
+                  "node_type": "Identifier",
+                  "Name": "city",
+                  "Table": "c",
+                  "Pos": {
+                    "Line": 1,
+                    "Column": 23
+                  }
+                },
+                {
+                  "node_type": "LiteralValue",
+                  "Value": "unknown",
+                  "Type": "string"
+                }
+              ],
+              "Pos": {
+                "Line": 1,
+                "Column": 16
+              }
+            },
+            "Alias": "city"
+          },
+          {
+            "node_type": "AliasedExpression",
+            "Expr": {
+              "node_type": "FunctionCall",
+              "Name": "count",
+              "Arguments": [
+                {
+                  "node_type": "Identifier",
+                  "Name": "*"
+                }
+              ],
+              "Pos": {
+                "Line": 1,
+                "Column": 51
+              }
+            },
+            "Alias": "orders"
+          }
+        ],
+        "From": [
+          {
+            "node_type": "TableReference",
+            "Name": "customers",
+            "Alias": "c"
+          }
+        ],
+        "TableName": "customers",
+        "Joins": [
+          {
+            "node_type": "JoinClause",
+            "Type": "INNER",
+            "Left": {
+              "node_type": "TableReference",
+              "Name": "customers",
+              "Alias": "c"
+            },
+            "Right": {
+              "node_type": "TableReference",
+              "Name": "orders",
+              "Alias": "o"
+            },
+            "Condition": {
+              "node_type": "BinaryExpression",
+              "Left": {
+                "node_type": "Identifier",
+                "Name": "customer_id",
+                "Table": "o",
+                "Pos": {
+                  "Line": 3,
+                  "Column": 18
+                }
+              },
+              "Operator": "=",
+              "Right": {
+                "node_type": "Identifier",
+                "Name": "id",
+                "Table": "c",
+                "Pos": {
+                  "Line": 3,
+                  "Column": 34
+                }
+              },
+              "Pos": {
+                "Line": 3,
+                "Column": 32
+              }
+            },
+            "Pos": {
+              "Line": 3,
+              "Column": 1
+            }
+          }
+        ],
+        "Where": {
+          "node_type": "BinaryExpression",
+          "Left": {
+            "node_type": "BinaryExpression",
+            "Left": {
+              "node_type": "Identifier",
+              "Name": "status",
+              "Table": "o",
+              "Pos": {
+                "Line": 4,
+                "Column": 7
+              }
+            },
+            "Operator": "=",
+            "Right": {
+              "node_type": "LiteralValue",
+              "Value": "paid",
+              "Type": "string"
+            },
+            "Pos": {
+              "Line": 4,
+              "Column": 16
+            }
+          },
+          "Operator": "OR",
+          "Right": {
+            "node_type": "BinaryExpression",
+            "Left": {
+              "node_type": "LiteralValue",
+              "Value": "1",
+              "Type": "int"
+            },
+            "Operator": "=",
+            "Right": {
+              "node_type": "LiteralValue",
+              "Value": "1",
+              "Type": "int"
+            },
+            "Pos": {
+              "Line": 4,
+              "Column": 30
+            }
+          },
+          "Pos": {
+            "Line": 4,
+            "Column": 25
+          }
+        },
+        "GroupBy": [
+          {
+            "node_type": "Identifier",
+            "Name": "name",
+            "Table": "c",
+            "Pos": {
+              "Line": 5,
+              "Column": 10
+            }
+          },
+          {
+            "node_type": "Identifier",
+            "Name": "city",
+            "Table": "c",
+            "Pos": {
+              "Line": 5,
+              "Column": 18
+            }
+          }
+        ],
+        "OrderBy": [
+          {
+            "node_type": "OrderByExpression",
+            "Expression": {
+              "node_type": "Identifier",
+              "Name": "orders",
+              "Pos": {
+                "Line": 6,
+                "Column": 10
+              }
+            }
+          }
+        ],
+        "Limit": 10,
+        "Offset": 20,
+        "Pos": {
+          "Line": 1,
+          "Column": 1
+        },
+        "Extras": {
+          "LimitComma": true
+        }
+      }
+    ],
+    "StatementStarts": [
+      {
+        "Line": 1,
+        "Column": 1
+      }
+    ],
+    "StatementEnds": [
+      {
+        "Line": 7,
+        "Column": 13
+      }
+    ]
+  },
+  "us": null,
+  "lint": {
+    "violations": [
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'select' should be uppercase: 'SELECT'",
+        "line": 1,
+        "column": 1,
+        "suggestion": "Change 'select' to 'SELECT'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'as' should be uppercase: 'AS'",
+        "line": 1,
+        "column": 42,
+        "suggestion": "Change 'as' to 'AS'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'as' should be uppercase: 'AS'",
+        "line": 1,
+        "column": 60,
+        "suggestion": "Change 'as' to 'AS'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'from' should be uppercase: 'FROM'",
+        "line": 2,
+        "column": 1,
+        "suggestion": "Change 'from' to 'FROM'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'join' should be uppercase: 'JOIN'",
+        "line": 3,
+        "column": 1,
+        "suggestion": "Change 'join' to 'JOIN'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'on' should be uppercase: 'ON'",
+        "line": 3,
+        "column": 15,
+        "suggestion": "Change 'on' to 'ON'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'where' should be uppercase: 'WHERE'",
+        "line": 4,
+        "column": 1,
+        "suggestion": "Change 'where' to 'WHERE'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'or' should be uppercase: 'OR'",
+        "line": 4,
+        "column": 25,
+        "suggestion": "Change 'or' to 'OR'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'group' should be uppercase: 'GROUP'",
+        "line": 5,
+        "column": 1,
+        "suggestion": "Change 'group' to 'GROUP'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'by' should be uppercase: 'BY'",
+        "line": 5,
+        "column": 7,
+        "suggestion": "Change 'by' to 'BY'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'order' should be uppercase: 'ORDER'",
+        "line": 6,
+        "column": 1,
+        "suggestion": "Change 'order' to 'ORDER'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'by' should be uppercase: 'BY'",
+        "line": 6,
+        "column": 7,
+        "suggestion": "Change 'by' to 'BY'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'desc' should be uppercase: 'DESC'",
+        "line": 6,
+        "column": 17,
+        "suggestion": "Change 'desc' to 'DESC'"
+      },
+      {
+        "rule": "L007",
+        "rule_name": "Keyword Case Consistency",
+        "severity": "warning",
+        "message": "Keyword 'limit' should be uppercase: 'LIMIT'",
+        "line": 7,
+        "column": 1,
+        "suggestion": "Change 'limit' to 'LIMIT'"
+      }
+    ],
+    "error_count": 0,
+    "warning_count": 14,
+    "info_count": 0,
+    "passed": true
+  },
+  "analysis": {
+    "security": {
+      "findings": [
+        {
+          "severity": "CRITICAL",
+          "pattern": "TAUTOLOGY",
+          "description": "Always-true condition detected (tautology): 1 = 1",
+          "risk": "Authentication bypass via always-true condition",
+          "line": 4,
+          "column": 28,
+          "suggestion": "Use parameterized queries to prevent tautology injection"
+        }
+      ],
+      "total_count": 1,
+      "critical_count": 1,
+      "high_count": 0,
+      "medium_count": 0,
+      "low_count": 0
+    },
+    "optimization": {
+      "score": 95,
+      "complexity": "moderate",
+      "suggestions": [
+        {
+          "rule_id": "OPT-016",
+          "severity": "info",
+          "message": "Column alias \"city\" is defined but never referenced in ORDER BY or HAVING",
+          "detail": "Unused aliases add noise. If the alias is intentional for the caller, this warning can be ignored. Otherwise, check whether ORDER BY references should use the alias."
+        }
+      ]
+    }
+  },
+  "formatted": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 20, 10",
+  "board": {
+    "baseline": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+    "to": {
+      "postgresql": {
+        "sql": "SELECT c.name, COALESCE(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC NULLS LAST\nLIMIT 10\nOFFSET 20",
+        "reason": null
+      },
+      "mysql": {
+        "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+        "reason": null
+      },
+      "mariadb": {
+        "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+        "reason": null
+      },
+      "sqlserver": {
+        "sql": "SELECT c.name, COALESCE(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nOFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY",
+        "reason": null
+      },
+      "oracle": {
+        "sql": "SELECT c.name, COALESCE(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC NULLS LAST\nOFFSET 20 ROWS FETCH FIRST 10 ROWS ONLY",
+        "reason": null
+      },
+      "sqlite": {
+        "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+        "reason": null
+      },
+      "snowflake": {
+        "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC NULLS LAST\nLIMIT 10\nOFFSET 20",
+        "reason": null
+      },
+      "clickhouse": {
+        "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+        "reason": null
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
 'use client';
 import { useRef, useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { EditorView, placeholder as cmPlaceholder, keymap } from "@codemirror/view";
-import { EditorState, Compartment, Prec } from "@codemirror/state";
+import { EditorView, lineNumbers, placeholder as cmPlaceholder, keymap } from "@codemirror/view";
+import { Annotation, EditorState, Compartment, Prec } from "@codemirror/state";
 import { sql } from "@codemirror/lang-sql";
 import { oneDarkHighlightStyle, oneDarkTheme } from "@codemirror/theme-one-dark";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
@@ -22,12 +22,18 @@ import {
 } from "./editorHighlight";
 import type { SqlRange } from "./astLink";
 import { linkedRange, linkTransaction, revealTransaction } from "./editorLink";
+import { editorNotes, notesTransaction, type EditorNotes } from "./editorNotes";
+import { glideWords } from "./glideWords";
+import { SWAP, reducedMotion } from "@/lib/motion";
 
 // Override oneDark's coral (#e06c75) which fails WCAG AA (4.38:1 on #282c34).
 // #e87980 achieves ~5.07:1 contrast against #282c34.
 const accessibleHighlight = HighlightStyle.define([
   { tag: [tags.name, tags.deleted, tags.character, tags.propertyName, tags.macroName], color: "#e87980" },
 ]);
+
+/** Marks text the page put in the editor, which is not reported back as typing. */
+const fromPage = Annotation.define<boolean>();
 
 interface SqlEditorProps {
   value: string;
@@ -46,12 +52,16 @@ interface SqlEditorProps {
   highlighter?: HighlightSource | null;
   /** Wrap long lines instead of scrolling sideways. */
   wrap?: boolean;
+  /** Findings to underline, and the message to show below a line. */
+  notes?: EditorNotes | null;
   /** Range to mark as linked with something outside the editor. */
   link?: SqlRange | null;
   /** Called when the visitor moves the cursor. `text` builds the document's text, so call it only when needed. */
   onCaret?: (text: () => string, offset: number) => void;
   /** Moves the cursor to a 1-based position and focuses the editor. Pass a new object for each jump. */
   reveal?: { line: number; column: number } | null;
+  /** Whether a new `value` is the same query rewritten, so its words move to their new places. */
+  glide?: boolean;
 }
 
 const baseTheme = EditorView.theme({
@@ -125,9 +135,11 @@ export default function SqlEditor({
   errorMarker = null,
   highlighter = null,
   wrap = false,
+  notes = null,
   link = null,
   onCaret,
   reveal = null,
+  glide = false,
 }: SqlEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -138,13 +150,16 @@ export default function SqlEditor({
   const errorMarkerRef = useRef(errorMarker);
   // The latest highlighter, used when the editor is rebuilt.
   const highlighterRef = useRef(highlighter);
+  const notesRef = useRef(notes);
+  const glideRef = useRef(glide);
   const [sourceCompartment] = useState(() => new Compartment());
 
   // Keep onChange ref current without recreating the editor
   useEffect(() => {
     onChangeRef.current = onChange;
     onCaretRef.current = onCaret;
-  }, [onChange, onCaret]);
+    glideRef.current = glide;
+  }, [onChange, onCaret, glide]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -163,10 +178,13 @@ export default function SqlEditor({
       if (update.docChanged) {
         if (debounceRef.current) {
           clearTimeout(debounceRef.current);
+          debounceRef.current = null;
         }
-        debounceRef.current = setTimeout(() => {
-          onChangeRef.current(update.state.doc.toString());
-        }, 200);
+        if (!update.transactions.some((tr) => tr.annotation(fromPage))) {
+          debounceRef.current = setTimeout(() => {
+            onChangeRef.current(update.state.doc.toString());
+          }, 200);
+        }
       }
       if ((update.selectionSet || update.focusChanged) && update.view.hasFocus) {
         const { doc, selection } = update.state;
@@ -191,6 +209,7 @@ export default function SqlEditor({
       sourceCompartment.of(gosqlxHighlightSource(highlighterRef.current)),
       syncFallbackHighlighting,
       linkedRange(),
+      editorNotes(),
       bracketMatching(),
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
@@ -201,7 +220,7 @@ export default function SqlEditor({
     // Only the editable input marks parse errors; the read-only output pane
     // would otherwise carry an empty lint gutter and unused key bindings.
     if (!readOnly) {
-      extensions.push(parseErrorMarker());
+      extensions.push(lineNumbers(), parseErrorMarker());
     }
 
     if (wrap) extensions.push(EditorView.lineWrapping);
@@ -230,6 +249,7 @@ export default function SqlEditor({
     // A rebuilt editor shows the current marker without waiting for the next parse.
     const initialMarker = errorMarkerTransaction(view.state, errorMarkerRef.current);
     if (initialMarker) view.dispatch(initialMarker);
+    view.dispatch(notesTransaction(view.state, notesRef.current));
 
     // Follow the site theme toggle (ThemeToggle flips the `light` class on <html>).
     const observer = new MutationObserver(() => {
@@ -258,13 +278,14 @@ export default function SqlEditor({
 
     const currentDoc = view.state.doc.toString();
     if (currentDoc !== value) {
-      view.dispatch({
-        changes: {
-          from: 0,
-          to: currentDoc.length,
-          insert: value,
-        },
-      });
+      const apply = () => {
+        view.dispatch({ changes: { from: 0, to: currentDoc.length, insert: value }, annotations: fromPage.of(true) });
+      };
+      if (glideRef.current) glideWords(view, value, apply);
+      else {
+        apply();
+        if (!reducedMotion()) view.contentDOM.animate({ opacity: [0, 1] }, { duration: SWAP * 1000, easing: "ease-out" });
+      }
     }
   }, [value]);
 
@@ -277,6 +298,12 @@ export default function SqlEditor({
     const tr = errorMarkerTransaction(view.state, errorMarker);
     if (tr) view.dispatch(tr);
   }, [errorMarker]);
+
+  useEffect(() => {
+    notesRef.current = notes;
+    const view = viewRef.current;
+    if (view) view.dispatch(notesTransaction(view.state, notes));
+  }, [notes]);
 
   // Switch the span source (WASM loaded, dialect changed) without rebuilding the editor.
   useEffect(() => {

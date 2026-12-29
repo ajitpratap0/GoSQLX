@@ -1,7 +1,6 @@
-// Links rows of the AST tab to the SQL they came from. The AST gives each node
+// Links nodes of the syntax tree to the SQL they came from. The AST gives each node
 // a start position, not a range, so a node is linked to the one word at that
 // position: SELECT for a statement, `u.name` for a column, `=` for a comparison.
-import type { AstDocument } from "./astJson";
 
 /** Offsets into the SQL, end-exclusive. */
 export interface SqlRange {
@@ -47,27 +46,4 @@ export function nodeRange(node: Record<string, unknown>, sql: string): SqlRange 
   return pos && typeof pos === "object" && typeof pos.Line === "number" && typeof pos.Column === "number"
     ? wordAt(sql, pos.Line, pos.Column)
     : null;
-}
-
-/** Identifies a node by its keys from the root, for example "/Statements/0/Where". */
-export const childPath = (path: string, key: string | number) => `${path}/${key}`;
-
-/** The path of the deepest node whose word contains `offset`, or null. */
-export function pathAt(ast: AstDocument, sql: string, offset: number): string | null {
-  let found: string | null = null;
-  const visit = (value: unknown, path: string) => {
-    if (!value || typeof value !== "object") return;
-    if (Array.isArray(value)) {
-      value.forEach((item, i) => {
-        visit(item, childPath(path, i));
-      });
-      return;
-    }
-    const node = value as Record<string, unknown>;
-    const range = nodeRange(node, sql);
-    if (range && offset >= range.from && offset <= range.to) found = path;
-    for (const [key, child] of Object.entries(node)) visit(child, childPath(path, key));
-  };
-  visit(ast, "");
-  return found;
 }

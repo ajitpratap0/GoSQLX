@@ -1,8 +1,10 @@
 'use client';
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
+import { PANE_ACTION } from "./CopyAction";
 import type { AstDocument } from "./astJson";
 import type { HighlightSource } from "./editorHighlight";
+import { reducedMotion } from "@/lib/motion";
 
 const FILE_NAME = "gosqlx-query.gif";
 
@@ -37,6 +39,8 @@ export default function SaveGif({ sql, ast, dialect, highlight }: SaveGifProps) 
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [made, setMade] = useState<Made | null>(null);
+  /** The preview loops, so with reduced motion it waits to be asked. */
+  const [play, setPlay] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -53,7 +57,9 @@ export default function SaveGif({ sql, ast, dialect, highlight }: SaveGifProps) 
       const [{ exportGif }, spans] = await Promise.all([import("./gifExport"), highlight(sql)]);
       const blob = await exportGif({ sql, ast, spans: spans ?? [], dialect });
       const url = await toDataUrl(blob);
-      if (mounted.current) setMade({ file: new File([blob], FILE_NAME, { type: "image/gif" }), url });
+      if (!mounted.current) return;
+      setPlay(!reducedMotion());
+      setMade({ file: new File([blob], FILE_NAME, { type: "image/gif" }), url });
     } catch (error) {
       console.error("Save as GIF failed:", error);
       if (mounted.current) setFailed(true);
@@ -74,7 +80,7 @@ export default function SaveGif({ sql, ast, dialect, highlight }: SaveGifProps) 
         }}
         // Not `disabled`: that would drop keyboard focus, and the dialog returns focus here.
         aria-disabled={busy}
-        className="rounded px-2 py-1 text-xs text-fg-muted transition-colors hover:bg-bg-overlay hover:text-fg aria-disabled:cursor-progress"
+        className={`${PANE_ACTION} aria-disabled:cursor-progress`}
       >
         <span aria-live="polite">{busy ? "Making GIF…" : failed ? "GIF failed, try again" : "Save as GIF"}</span>
       </button>
@@ -86,8 +92,20 @@ export default function SaveGif({ sql, ast, dialect, highlight }: SaveGifProps) 
             setMade(null);
           }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element -- made in the browser, so there is nothing to optimise */}
-          <img src={made.url} alt="Animation of your SQL turning into highlighted words, then into its syntax tree" className="mx-auto max-h-[60dvh]" />
+          {play ? (
+            // eslint-disable-next-line @next/next/no-img-element -- made in the browser, so there is nothing to optimise
+            <img src={made.url} alt="Animation of your SQL turning into highlighted words, then into its syntax tree" className="mx-auto max-h-[60dvh]" />
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setPlay(true);
+              }}
+              className={`${action} mx-4 mt-4 border border-border text-fg hover:bg-fg/[0.06]`}
+            >
+              Play the preview
+            </button>
+          )}
           <div className="flex flex-wrap items-center gap-3 p-4">
             <a href={made.url} download={FILE_NAME} className={`${action} bg-brand text-brand-fg`}>
               Download

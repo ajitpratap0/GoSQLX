@@ -1,21 +1,28 @@
 /* Blog list and post layout. Colours, easing and code surfaces come from globals.css. */
 
-/* ---- List: the row whose code is on show carries the mark ---- */
+/* ---- List: one mark sits beside the row whose code is on show ---- */
 @media (min-width: 1024px) {
-  .row {
+  .list {
     position: relative;
-    padding-inline: 1.25rem;
   }
-  .row::before {
+  .list::before {
     content: '';
     position: absolute;
-    inset: -1px auto -1px 0;
+    top: 0;
+    left: 0;
+    z-index: 1;
     width: 2px;
+    height: 1px;
     background: var(--brand);
-    opacity: 0;
+    transform: var(--mark, scaleY(0));
+    transform-origin: top;
   }
-  .row[data-active]::before {
-    opacity: 1;
+  /* The first placement is not a move, so it does not animate. */
+  .list[data-live]::before {
+    transition: transform var(--dur-move) var(--ease-out);
+  }
+  .row a {
+    padding-inline: 1.25rem;
   }
 }
 

@@ -15,13 +15,10 @@ export interface ArticleRowProps {
 /** One post in a list: the whole row is the link. */
 export function ArticleRow({ href, title, description, date, dateLabel, readingMinutes, tags, heading: Heading }: ArticleRowProps) {
   return (
-    <Link href={href} className="group block py-6">
+    <Link href={href} className="row-link block py-6">
       <Heading className="flex items-baseline justify-between gap-4 text-lg font-semibold text-fg sm:text-xl">
         <span className="text-balance">{title}</span>
-        <span
-          aria-hidden="true"
-          className="text-fg-subtle transition-[translate,color] duration-200 group-hover:translate-x-1 group-hover:text-fg"
-        >
+        <span aria-hidden="true" className="row-arrow text-fg-subtle">
           →
         </span>
       </Heading>

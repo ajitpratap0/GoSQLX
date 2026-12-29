@@ -14,6 +14,7 @@ import {
 import { SITE_URL } from '@/lib/site';
 import { JsonLd } from '@/components/JsonLd';
 import { Toc } from '@/components/docs/Toc';
+import { FadeIn } from '@/components/ui/FadeIn';
 import { extractHeadings } from '@/lib/docs';
 import { renderMarkdown } from '@/lib/markdown';
 import { ArticleRow } from '../ArticleRow';
@@ -113,6 +114,7 @@ export default async function ArticlePage({ params }: Props) {
   return (
     <>
       <JsonLd data={[articleJsonLd, breadcrumbJsonLd]} />
+      <div aria-hidden="true" className="read-line fixed inset-x-0 top-16 z-40" />
       <div className="home-width pb-24 pt-8 sm:pt-10">
         <nav aria-label="Breadcrumb" className="text-sm text-fg-muted">
           <Link href="/blog/" className="inline-flex min-h-11 items-center gap-1.5 transition-colors hover:text-fg">
@@ -178,15 +180,17 @@ export default async function ArticlePage({ params }: Props) {
             <ul className="border-t border-border lg:border-t-0">
               {related.map((a) => (
                 <li key={a.slug} className="border-b border-border">
-                  <ArticleRow
-                    href={articleHref(a.slug)}
-                    title={a.title}
-                    description={a.description}
-                    date={a.date}
-                    dateLabel={formatArticleDate(a.date)}
-                    readingMinutes={a.readingMinutes}
-                    heading="h3"
-                  />
+                  <FadeIn>
+                    <ArticleRow
+                      href={articleHref(a.slug)}
+                      title={a.title}
+                      description={a.description}
+                      date={a.date}
+                      dateLabel={formatArticleDate(a.date)}
+                      readingMinutes={a.readingMinutes}
+                      heading="h3"
+                    />
+                  </FadeIn>
                 </li>
               ))}
             </ul>

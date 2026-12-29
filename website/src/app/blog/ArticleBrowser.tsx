@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { FadeIn } from '@/components/ui/FadeIn';
 import { ArticleRow, type ArticleRowProps } from './ArticleRow';
 import styles from './blog.module.css';
 
@@ -19,6 +20,24 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
   const [scrolled, setScrolled] = useState(0);
   const [pointed, setPointed] = useState<number | null>(null);
   const active = pointed ?? scrolled;
+  // The first preview is simply there; only a replaced one fades in.
+  const [changed, setChanged] = useState(false);
+  if (active !== 0 && !changed) setChanged(true);
+
+  // One mark travels between rows of different heights. It scales a 1px line,
+  // so moving it never lays out the page.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const place = () => {
+      const row = list.querySelectorAll<HTMLElement>(':scope > li')[active];
+      list.style.setProperty('--mark', `translateY(${row.offsetTop}px) scaleY(${row.offsetHeight})`);
+    };
+    place();
+    const resized = new ResizeObserver(place);
+    resized.observe(list);
+    return () => resized.disconnect();
+  }, [active]);
 
   useEffect(() => {
     const wide = window.matchMedia('(min-width: 1024px)');
@@ -52,16 +71,17 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
 
   return (
     <div className="mt-12 grid gap-x-12 lg:grid-cols-2 xl:gap-x-16">
-      <ul ref={listRef} className="border-t border-border" onPointerLeave={() => setPointed(null)} onBlur={() => setPointed(null)}>
+      <ul ref={listRef} className={`${styles.list} border-t border-border`} data-live={changed || undefined} onPointerLeave={() => setPointed(null)} onBlur={() => setPointed(null)}>
         {items.map((post, i) => (
           <li
             key={post.href}
-            data-active={i === active || undefined}
             className={`${styles.row} border-b border-border`}
             onPointerEnter={(e) => e.pointerType === 'mouse' && setPointed(i)}
             onFocus={() => setPointed(i)}
           >
-            <ArticleRow {...post} heading="h2" />
+            <FadeIn>
+              <ArticleRow {...post} heading="h2" />
+            </FadeIn>
           </li>
         ))}
       </ul>
@@ -72,7 +92,7 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
           {items.map(
             ({ href, excerpt }, i) =>
               excerpt && (
-                <div key={href} data-active={i === active || undefined} className={styles.excerpt}>
+                <div key={href} data-active={i === active || undefined} className={`${styles.excerpt} ${i === active && changed ? 'swap-in' : ''}`}>
                   <p className="border-b border-code-border px-5 py-3 font-mono text-xs text-fg-subtle">{excerpt.lang}</p>
                   <code className={styles.code} dangerouslySetInnerHTML={{ __html: excerpt.html }} />
                 </div>

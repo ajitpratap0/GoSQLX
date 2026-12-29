@@ -24,7 +24,7 @@ export function Hero({ stars }: { stars: number | null }) {
         }}
       />
 
-      <div className="home-width relative pb-20 pt-10 sm:pt-16">
+      <div className="home-width relative pb-14 pt-10 sm:pb-20 sm:pt-16">
         <div className="grid gap-x-16 gap-y-6 lg:grid-cols-[1.25fr_1fr] lg:items-end">
           <h1 className="text-display font-bold text-fg text-balance" style={{ letterSpacing: '-0.035em' }}>
             Parse SQL at the <span className="text-brand">speed of Go</span>

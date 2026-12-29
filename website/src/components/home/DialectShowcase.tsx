@@ -39,8 +39,8 @@ export function DialectShowcase() {
           }))}
           corpusStatus={REALWORLD_STATUS}
         >
-          <SectionHeading id="dialects-heading" title={`${PROJECT.dialectCount} SQL dialects, one parser`} pinned>
-            Scroll or pick a database to see the same MySQL query rewritten for it.
+          <SectionHeading id="dialects-heading" title={`${PROJECT.dialectCount} SQL dialects, one parser`}>
+            One MySQL query, rewritten for each database. Pick one to stay on it.
           </SectionHeading>
         </DialectSwitcher>
       </div>

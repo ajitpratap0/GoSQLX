@@ -5,7 +5,7 @@ import { ReproduceSnippet } from '@/components/home/ReproduceSnippet';
 export function CtaBanner() {
   return (
     <section aria-labelledby="start-heading" className="home-section">
-      <div className="home-width grid items-end gap-8 lg:grid-cols-2 lg:gap-16">
+      <div className="home-width grid items-end gap-8 lg:grid-cols-2 lg:gap-6">
         <SectionHeading id="start-heading" title="Ready to parse SQL at the speed of Go?">
           Add the module, then parse your first query.
         </SectionHeading>

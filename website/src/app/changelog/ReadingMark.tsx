@@ -5,6 +5,11 @@ import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
 
 /** Where the reading line starts on the screen, in pixels: the header and half a row. */
 const LINE_START = 160;
+/**
+ * Where it ends, as a share of the screen height. Rows below this are still
+ * rising (.reveal), and the footer lifts the last row above it.
+ */
+const LINE_END = 0.6;
 
 /**
  * One mark beside the release being read. Scrolling moves it through the list in
@@ -33,7 +38,7 @@ export function ReadingMark({ listRef, version }: { listRef: RefObject<HTMLEleme
       // below the header, so the row nearest to it never has its mark hidden there.
       const range = document.documentElement.scrollHeight - window.innerHeight;
       const progress = Math.min(1, Math.max(0, window.scrollY / Math.max(1, range)));
-      const line = LINE_START + (window.innerHeight - LINE_START) * progress;
+      const line = LINE_START + (window.innerHeight * LINE_END - LINE_START) * progress;
       const y = line - root.getBoundingClientRect().top;
       const nearest = (a: HTMLElement | null, b: HTMLElement) =>
         a && Math.abs(a.offsetTop - y) <= Math.abs(b.offsetTop - y) ? a : b;

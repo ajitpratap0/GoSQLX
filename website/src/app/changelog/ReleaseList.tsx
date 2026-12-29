@@ -177,8 +177,9 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
             </h2>
             <ol>
               {group.releases.map((release) => (
-                <li key={release.slug} data-move={release.slug} data-row="" className="border-b border-border">
-                  <FadeIn>
+                <li key={release.slug} data-move={release.slug} data-row="">
+                  {/* The rule rises with its row, so the gap above it stays the same. */}
+                  <FadeIn className="border-b border-border">
                     <ReleaseRow release={release} latest={release === releases[0]} />
                   </FadeIn>
                 </li>

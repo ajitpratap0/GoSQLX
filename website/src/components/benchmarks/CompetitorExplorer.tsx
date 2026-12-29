@@ -2,9 +2,9 @@
 
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { StepTimer } from '@/components/ui/StepTimer';
-import { useInView } from '@/components/ui/useInView';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
 import { useScrollProgress } from '@/components/ui/useScrollProgress';
+import { useScrollSteps } from '@/components/ui/useScrollSteps';
 import { Bar } from './Bar';
 
 export interface ExplorerParser {
@@ -23,23 +23,27 @@ export interface ExplorerQuery {
 
 const formatNs = (ns: number) => `${Math.round(ns).toLocaleString('en-US')} ns`;
 
-/** The queries shown one after another until the visitor takes over, and the seconds each one stays. */
-const TOUR = ['simple_select', 'join', 'subquery', 'cte'];
-const DWELL = 3.2;
+/** Seconds that each query stays before the next one, while the page is at rest. */
+const DWELL = 2.8;
 
-/** Pick one benchmark query and compare every parser's median time for it. */
+/**
+ * Compares every parser's median time for one benchmark query. The page scroll
+ * goes through all queries in turn while this stays in place; a pick goes
+ * straight to one.
+ */
 export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerParser[]; queries: ExplorerQuery[] }) {
-  const [activeId, setActiveId] = useState(queries[0].id);
+  const last = queries.length - 1;
+  const [at, setAt] = useState(0);
+  const [picked, setPicked] = useState<number | null>(null);
   const [playing, setPlaying] = useState(true);
-  const demo = useRef<HTMLDivElement>(null);
-  const options = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const held = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  useInView(demo);
-  useScrollProgress(list);
-  useMoveOnChange(options, activeId);
-  useMoveOnChange(list, activeId);
+  const go = useScrollSteps(track, held, { count: queries.length, onStep: setAt });
+  // On the track, not the list: what is held in place has no way of its own to measure.
+  useScrollProgress(track);
+  useMoveOnChange(list, at);
 
-  const at = Math.max(0, queries.findIndex((q) => q.id === activeId));
   const active = queries[at];
   const max = Math.max(...active.ns.map((n) => n ?? 0));
   const rows = parsers
@@ -47,55 +51,48 @@ export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerPars
     .sort((a, b) => (a.ns ?? Infinity) - (b.ns ?? Infinity));
   const summary = rows.map((r) => `${r.name} ${r.ns === null ? 'not supported' : formatNs(r.ns)}`).join(', ');
 
-  // A query renamed in the benchmark data drops out of the tour instead of stalling it.
-  const tour = TOUR.filter((id) => queries.some((q) => q.id === id));
-  /** Undefined after the last query of the tour, and for queries outside it. */
-  const next = tour.includes(active.id) ? tour[tour.indexOf(active.id) + 1] : undefined;
-
-  const choose = (id: string) => {
+  const choose = (step: number) => {
     setPlaying(false);
-    setActiveId(id);
-  };
-
-  const togglePlaying = () => {
-    if (!playing && !next) setActiveId(tour[0] ?? queries[0].id);
-    setPlaying(!playing);
+    setPicked(step);
+    go(step);
   };
 
   return (
-    <div ref={demo} className="reveal mt-10 grid gap-6 lg:grid-cols-[18rem_1fr] lg:gap-16">
+    <div ref={track} className="scroll-track bench-explorer mt-10" style={{ '--count': queries.length } as CSSProperties}>
+      <div ref={held} className="scroll-pin">
+      <div className="grid gap-6 lg:grid-cols-[18rem_1fr] lg:gap-16">
       {/* Phones get the native picker; wider screens show every query at once. */}
       <label className="block lg:hidden">
         <span className="mb-2 block text-sm font-medium text-fg">Query</span>
         <select
-          value={active.id}
+          value={at}
           onPointerDown={() => {
             setPlaying(false);
           }}
           onChange={(e) => {
-            choose(e.target.value);
+            choose(Number(e.target.value));
           }}
           className="min-h-11 w-full rounded-lg border border-border-strong bg-bg-raised px-3 text-base text-fg"
         >
-          {queries.map((q) => (
-            <option key={q.id} value={q.id}>{q.name}</option>
+          {queries.map((q, i) => (
+            <option key={q.id} value={i}>{q.name}</option>
           ))}
         </select>
       </label>
 
       <fieldset className="hidden min-w-0 lg:block">
         <legend className="flex h-11 items-center px-3 text-sm font-medium text-fg">Query</legend>
-        <div ref={options} className="relative" style={{ '--count': queries.length, '--at': at } as CSSProperties}>
-          <span aria-hidden="true" data-move="marker" className="bench-marker" />
-          {queries.map((q) => (
+        <div className="relative">
+          <span aria-hidden="true" className="bench-marker" />
+          {queries.map((q, i) => (
             <label key={q.id} className="bench-option">
               <input
                 type="radio"
                 name="benchmark-query"
                 value={q.id}
-                checked={q.id === active.id}
+                checked={i === at}
                 onChange={() => {
-                  choose(q.id);
+                  choose(i);
                 }}
                 className="sr-only"
               />
@@ -110,7 +107,10 @@ export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerPars
           <p className="text-sm text-fg-muted">Median time, fastest first</p>
           <button
             type="button"
-            onClick={togglePlaying}
+            onClick={() => {
+              if (!playing && at === last) go(0);
+              setPlaying(!playing);
+            }}
             className="pressable relative inline-flex min-h-11 w-24 shrink-0 items-center justify-center gap-2 overflow-hidden rounded-lg border border-fg/15 text-sm font-medium text-fg-muted hover:text-fg motion-reduce:hidden"
           >
             <svg viewBox="0 0 12 12" className="h-3 w-3" fill="currentColor" aria-hidden="true">
@@ -123,14 +123,14 @@ export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerPars
                 seconds={DWELL}
                 className="absolute inset-x-0 bottom-0 h-0.5 bg-brand"
                 onDone={() => {
-                  if (next) setActiveId(next);
+                  if (at < last) go(at + 1);
                   else setPlaying(false);
                 }}
               />
             )}
           </button>
         </div>
-        <ul ref={list} className="relative space-y-5">
+        <ul ref={list} className="relative space-y-4 sm:space-y-5">
           {rows.map(({ id, name, ns }) => {
             const own = id === 'gosqlx';
             return (
@@ -151,7 +151,9 @@ export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerPars
         <div key={active.id} className="bench-sql swap-in mt-6">
           {active.sql}
         </div>
-        <p className="sr-only" role="status">{!playing && `${active.name}: ${summary}`}</p>
+        <p className="sr-only" role="status">{at === picked && `${active.name}: ${summary}`}</p>
+      </div>
+      </div>
       </div>
     </div>
   );

@@ -41,12 +41,16 @@
   color: var(--fg);
 }
 
-/* The selected query. useMoveOnChange slides it, so holding an arrow key keeps its speed. */
+/* About two screens of scrolling for all the queries. */
+.bench-explorer { --per-step: 20svh; }
+
+/* The selected query. useScrollSteps sets --at from the scroll. */
 .bench-marker {
   position: absolute;
   inset-inline: 0;
-  top: calc(100% / var(--count) * var(--at, 0));
+  top: 0;
   height: calc(100% / var(--count));
+  transform: translateY(calc(var(--at, 0) * 100%));
   border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
   border-radius: 0.5rem;
   background: color-mix(in srgb, var(--fg) 8%, transparent);
@@ -66,14 +70,27 @@
 .bench-table tbody th { font-weight: 500; color: var(--fg); }
 .bench-table td { color: var(--fg-muted); }
 
-/* Room for every query the page steps through by itself, so nothing below moves. */
-.bench-sql .code-block pre { white-space: pre-wrap; min-height: 8.125rem; }
+/* The same height for every query, so nothing moves while the page scrolls
+   through them. On short phones it gives way (33rem is the header and the rest
+   of the comparison), and a query that needs more scrolls inside. */
+.bench-sql .code-block pre {
+  --room: 8.125rem;
+  height: clamp(5.25rem, 100svh - 33rem, var(--room));
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
 @media (max-width: 379.98px) {
-  .bench-sql .code-block pre { min-height: 9.625rem; }
+  .bench-sql .code-block pre { --room: 9.625rem; }
 }
 @media (max-width: 359.98px) {
-  .bench-sql .code-block pre { min-height: 11.125rem; }
+  .bench-sql .code-block pre { --room: 11.125rem; }
 }
 @media (min-width: 640px) {
-  .bench-sql .code-block pre { min-height: 5.25rem; }
+  .bench-sql .code-block pre { height: 5.25rem; }
+}
+@media (min-width: 1024px) {
+  .bench-sql .code-block pre { height: 9.625rem; }
+}
+@media (min-width: 1280px) {
+  .bench-sql .code-block pre { height: 8.125rem; }
 }

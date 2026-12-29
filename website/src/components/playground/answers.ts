@@ -109,7 +109,7 @@ export async function answerQuery(api: AnswersApi, sql: string, dialect: string,
 
 /** "rewrite: DISTINCT ON is not supported in mysql and has no safe equivalent (line 1, column 1)" without its wrapping. */
 const plainReason = (raw: string, to: string) => {
-  const text = plainMessage(raw).replace(/ \(line (\d+), column \d+\)$/, (_, line: string) => (line === "1" ? "" : ` (line ${line})`)).replace(new RegExp(`\\b${to}\\b`, "g"), dialectLabel(to)).replace(/ \(\w+ function\)/, "");
+  const text = plainMessage(raw).replace(/ \(line (\d+), column \d+\)$/, (_, line: string) => (line === "1" ? "" : ` (line ${line})`)).replace(/\b[a-z]+\b/g, (word) => (word === to ? dialectLabel(to) : word)).replace(/ \(\w+ function\)/, "");
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 

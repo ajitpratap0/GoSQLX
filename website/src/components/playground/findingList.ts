@@ -31,13 +31,13 @@ export function findingsOf({ analysis, lint }: Answers): Finding[] {
     severity: f.pattern === "STACKED_QUERY" && !serious.has(f) ? "medium" : f.severity.toLowerCase(),
     title: f.description,
     detail: f.pattern === "STACKED_QUERY" ? "Normal in a script. In a query built from user input, it means something was injected." : [f.risk, f.suggestion].filter(Boolean).join(". "),
-    places: f.line ? [{ line: f.line, column: f.column || 1 }] : [],
+    places: f.line ? [{ line: f.line, column: Math.max(1, f.column ?? 1) }] : [],
   }));
 
   // A rule that fires many times is one thing to fix.
   const rules = new Map<string, Finding>();
   for (const v of lint?.violations ?? []) {
-    const places = v.line ? [{ line: v.line, column: v.column || 1 }] : [];
+    const places = v.line ? [{ line: v.line, column: Math.max(1, v.column ?? 1) }] : [];
     const known = rules.get(v.rule);
     if (known) known.places.push(...places);
     else rules.set(v.rule, { key: v.rule, kind: "Lint", severity: v.severity.toLowerCase() || "info", title: v.message, detail: v.suggestion ?? "", places });
@@ -59,7 +59,7 @@ export function findingsOf({ analysis, lint }: Answers): Finding[] {
       known.detail = `And ${more} more like it`;
       return;
     }
-    advice.set(same, { key: `o${i}`, kind: "Speed", severity: s.severity.toLowerCase(), title: s.message, detail: "", places: s.line && s.line * (s.column ?? 1) > 1 ? [{ line: s.line, column: s.column || 1 }] : [] });
+    advice.set(same, { key: `o${i}`, kind: "Speed", severity: s.severity.toLowerCase(), title: s.message, detail: "", places: s.line && s.line * (s.column ?? 1) > 1 ? [{ line: s.line, column: Math.max(1, s.column ?? 1) }] : [] });
   });
   list.push(...advice.values());
   return list.sort((a, b) => rank(a) - rank(b));

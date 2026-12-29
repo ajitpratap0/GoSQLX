@@ -19,20 +19,20 @@ export interface BoardRow {
 /** Functions that all eight dialects have under the same name. */
 const EVERYWHERE = new Set("ABS AVG CAST COALESCE COUNT DENSE_RANK EXP FIRST_VALUE FLOOR LAG LAST_VALUE LEAD LOWER LTRIM MAX MIN NTILE NULLIF RANK REPLACE ROUND ROW_NUMBER RTRIM SIGN SQRT SUM TRIM UPPER".split(" "));
 /** Others the converter keeps on purpose where they exist. */
-const KEPT: Record<string, readonly string[]> = {
+const KEPT = new Map<string, readonly string[]>(Object.entries({
   IFNULL: ["mysql", "mariadb", "sqlite", "snowflake", "clickhouse"],
   NOW: ["mysql", "mariadb", "postgresql", "clickhouse"],
   ISNULL: ["sqlserver"],
   NVL: ["oracle", "snowflake"],
   DATE_TRUNC: ["postgresql", "snowflake"],
   GETDATE: ["sqlserver", "snowflake"],
-};
+}));
 
 function unsureIn(sql: string, functions: string[], source: string, target: string): string[] {
   // MariaDB began as MySQL and has nearly all its functions.
   if (/^(?:mysql|mariadb)$/.test(source) && /^(?:mysql|mariadb)$/.test(target)) return [];
-  const upper = sql.toUpperCase();
-  return functions.filter((name) => !EVERYWHERE.has(name) && !KEPT[name]?.includes(target) && new RegExp(`(?<![\\w$])${name.replace(/[^\w]/g, "\\$&")}\\s*\\(`).test(upper));
+  const called = new Set([...sql.toUpperCase().matchAll(/([\w$]+)\s*\(/g)].map((m) => m[1]));
+  return functions.filter((name) => called.has(name) && !EVERYWHERE.has(name) && !KEPT.get(name)?.includes(target));
 }
 
 export const calls = (names: string[]) => names.map((n) => `${n}()`).join(", ");

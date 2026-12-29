@@ -95,7 +95,19 @@ function FactRow({ label, values }: { label: string; values: string[] }) {
 }
 
 export default function Playground() {
-  const { ready, error: loadError, api, progress } = useWasm();
+  /** The first answers came with the page, so the parser's 4 MB wait until the visitor does something. */
+  const [wanted, setWanted] = useState(false);
+  useEffect(() => {
+    const signs = ["pointermove", "pointerdown", "touchstart", "keydown", "scroll"];
+    const want = () => {
+      setWanted(true);
+    };
+    for (const sign of signs) window.addEventListener(sign, want, { once: true, passive: true });
+    return () => {
+      for (const sign of signs) window.removeEventListener(sign, want);
+    };
+  }, []);
+  const { ready, error: loadError, api, progress } = useWasm(wanted);
   const inBrowser = useSyncExternalStore(noSubscription, () => true, () => false);
   const [sql, setSql] = useState(EXAMPLES[0].sql);
   const [dialect, setDialect] = useState(EXAMPLES[0].dialect);
@@ -117,6 +129,7 @@ export default function Playground() {
   useEffect(() => {
     const load = (kept: Draft | null) => {
       if (!kept) return;
+      setWanted(true);
       setGlide(false);
       setSql(kept.sql);
       setDialect(kept.dialect);
@@ -264,6 +277,7 @@ export default function Playground() {
 
   let status: string;
   if (loadError) status = "The parser didn't load. Refresh to try again";
+  else if (!wanted) status = "Parsed";
   else if (!ready) status = progress < 1 ? `Loading the parser, ${Math.round(progress * 100)}%` : "Starting the parser";
   else if (damaged) status = "That link was damaged, so this is an example";
   else if (empty) status = "Parser ready";

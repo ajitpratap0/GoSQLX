@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type CSSProperties, type Dispatch, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import demo from '@/generated/vscode-demo.json';
 import { PROJECT } from '@/data/metrics';
@@ -78,7 +78,7 @@ const LAST = STEPS.length - 1;
 /** The text a problem points at and its row in the list light up together. */
 const linkId = (p: Problem) => `${p.line}-${p.start}`;
 
-function LintProfiles({ profile, onChange }: { profile: Profile; onChange: (profile: Profile) => void }) {
+function LintProfiles({ profile, onChange }: { profile: Profile; onChange: Dispatch<Profile> }) {
   const ref = useRef<HTMLFieldSetElement>(null);
   useMoveOnChange(ref, profile);
   return (

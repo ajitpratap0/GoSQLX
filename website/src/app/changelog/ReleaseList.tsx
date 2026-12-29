@@ -169,24 +169,24 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
       <div className="relative min-w-0">
         <ReadingMark listRef={listRef} version={version} />
         <div ref={listRef} className="relative">
-        {groups.map((group, index) => (
-          <section key={group.year} aria-labelledby={`y${group.year}`} className="mb-12 last:mb-0">
-            <h2 id={`y${group.year}`} data-move={group.year} className="text-xl font-bold text-fg">
-              <span className={`${index ? 'reveal' : 'leaves'} block border-b border-border pb-3`}>{group.year}</span>
-            </h2>
-            <ol>
-              {group.releases.map((release) => (
-                <li key={release.slug} data-move={release.slug} data-row="">
-                  {/* The rule rises with its row, so the gap above it stays the same.
-                      The first row is on screen when the page opens. */}
-                  <div className={`${release === shown[0] ? 'leaves' : 'reveal'} border-b border-border`}>
-                    <ReleaseRow release={release} latest={release === releases[0]} />
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </section>
-        ))}
+          {groups.map((group, index) => (
+            <section key={group.year} aria-labelledby={`y${group.year}`} className="mb-12 last:mb-0">
+              <h2 id={`y${group.year}`} data-move={group.year} className="text-xl font-bold text-fg">
+                <span className={`${index ? 'reveal' : 'leaves'} block border-b border-border pb-3`}>{group.year}</span>
+              </h2>
+              <ol>
+                {group.releases.map((release) => (
+                  <li key={release.slug} data-move={release.slug} data-row="">
+                    {/* The rule rises with its row, so the gap above it stays the same.
+                        The first row is on screen when the page opens. */}
+                    <div className={`${release === shown[0] ? 'leaves' : 'reveal'} border-b border-border`}>
+                      <ReleaseRow release={release} latest={release === releases[0]} />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ))}
         </div>
       </div>
     </div>

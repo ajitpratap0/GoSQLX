@@ -26,7 +26,7 @@ const between = (share: number) => share * share * (3 - 2 * share);
 export function ReadingMark({ listRef, version }: { listRef: RefObject<HTMLElement | null>; version: string }) {
   const markRef = useRef<HTMLSpanElement>(null);
   /** Where the mark is drawn. Outlives a filter change, so the mark travels to its new place. */
-  const drawn = useRef<number>(undefined);
+  const drawn = useRef({ top: 0, visible: false });
 
   useEffect(() => {
     const root = listRef.current;
@@ -35,13 +35,13 @@ export function ReadingMark({ listRef, version }: { listRef: RefObject<HTMLEleme
     const rows = [...root.querySelectorAll<HTMLElement>('[data-row]')];
     if (rows.length === 0) {
       mark.style.opacity = '0';
-      drawn.current = undefined;
+      drawn.current.visible = false;
       return;
     }
     const still = reducedMotion();
     let tops: number[] = [];
     let called: HTMLElement | null = null;
-    let travelling = drawn.current !== undefined;
+    let travelling = drawn.current.visible && !still;
     let velocity = 0;
     let previous = 0;
     let raf = 0;
@@ -66,9 +66,9 @@ export function ReadingMark({ listRef, version }: { listRef: RefObject<HTMLEleme
       raf = 0;
       const goal = called ? called.offsetTop : reading();
       let top = goal;
-      if (travelling && !still && drawn.current !== undefined) {
+      if (travelling) {
         const elapsed = previous ? now - previous : 16;
-        const next = spring({ offset: drawn.current - goal, velocity }, elapsed / 1000);
+        const next = spring({ offset: drawn.current.top - goal, velocity }, elapsed / 1000);
         velocity = next.velocity;
         travelling = Math.abs(next.offset) > 0.2 || Math.abs(velocity) > 4;
         if (travelling) top = goal + next.offset;
@@ -80,7 +80,7 @@ export function ReadingMark({ listRef, version }: { listRef: RefObject<HTMLEleme
         previous = 0;
         velocity = 0;
       }
-      drawn.current = top;
+      drawn.current = { top, visible: true };
       mark.style.transform = `translateY(${top.toFixed(2)}px)`;
       mark.style.opacity = '1';
     };
@@ -90,7 +90,7 @@ export function ReadingMark({ listRef, version }: { listRef: RefObject<HTMLEleme
     const aim = (row: HTMLElement | null) => {
       if (row === called) return;
       called = row;
-      travelling = true;
+      travelling = !still;
       schedule();
     };
     const call = (event: Event) => {

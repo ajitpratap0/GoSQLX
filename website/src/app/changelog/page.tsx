@@ -24,7 +24,7 @@ export default function ChangelogPage() {
     <>
       <JsonLd data={jsonLd} />
       <div className="home-width pt-12 sm:pt-16">
-        <header className="mb-10 max-w-2xl sm:mb-12">
+        <header className="leaves mb-10 max-w-2xl sm:mb-12">
           <h1 className="text-4xl font-bold sm:text-5xl">Changelog</h1>
           <p className="mt-4 text-base text-fg-muted text-pretty sm:text-lg">
             Every GoSQLX release, newest first. Pick the version you use to see what changed since. New

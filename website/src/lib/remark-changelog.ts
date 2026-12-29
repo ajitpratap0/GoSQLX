@@ -4,7 +4,7 @@
  * Kept free of Node-only and path-alias imports so `node --test` can load this
  * file directly (see scripts/changelog.test.mjs).
  */
-import type { Definition, Heading, Image, Link, Parent, PhrasingContent, Root, Text } from 'mdast';
+import type { Blockquote, Definition, Emphasis, Heading, Image, Link, Parent, PhrasingContent, Root, Text } from 'mdast';
 import GithubSlugger from 'github-slugger';
 import { SKIP, visit } from 'unist-util-visit';
 
@@ -53,6 +53,39 @@ export function remarkCollectHeadings(out: CollectedHeading[]) {
       });
       const id = slugger.slug(text);
       if (id && node.depth <= 3) out.push({ id, text: text.trim(), level: node.depth });
+    });
+  };
+}
+
+/**
+ * Gives every block of a release the classes of src/app/motion.css, so it
+ * travels with the page scroll: list items one by one, other blocks whole. What
+ * comes before the first heading is on screen when the page opens, so it only
+ * leaves. Runs last, because it wraps nodes that other plugins look for.
+ */
+export function remarkScrollReveal() {
+  return (tree: Root) => {
+    let name = 'leaves';
+    tree.children = tree.children.map((node) => {
+      if (node.type === 'heading') {
+        name = 'reveal';
+        // Only the words move. The heading is a link target, and the browser would
+        // scroll to where it is drawn instead of where it comes to rest.
+        const words: Emphasis = {
+          type: 'emphasis',
+          children: node.children,
+          data: { hName: 'span', hProperties: { className: [name, 'inline-block'] } },
+        };
+        return { ...node, children: [words] };
+      }
+      const data = { hProperties: { className: [name] } };
+      if (node.type === 'paragraph') return { ...node, data };
+      if (node.type === 'list') return { ...node, children: node.children.map((item) => ({ ...item, data })) };
+      if (node.type === 'code' || node.type === 'table' || node.type === 'blockquote') {
+        const box: Blockquote = { type: 'blockquote', children: [node], data: { hName: 'div', ...data } };
+        return box;
+      }
+      return node;
     });
   };
 }

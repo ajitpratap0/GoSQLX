@@ -1,7 +1,6 @@
 'use client';
 
 import { useRef, useSyncExternalStore, type Dispatch } from 'react';
-import { FadeIn } from '@/components/ui/FadeIn';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
 import { blogPostHref } from '@/lib/blog-slug';
 import {
@@ -94,7 +93,7 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
   return (
     <div className="grid grid-cols-1 gap-10 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-16">
       <div className="min-w-0 lg:sticky lg:top-28 lg:self-start">
-        <div className="flex flex-col gap-6">
+        <div className="leaves flex flex-col gap-6">
           <div>
             <label htmlFor="since" className="block text-sm font-medium text-fg lg:leading-7">
               Version you use
@@ -170,18 +169,19 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
       <div className="relative min-w-0">
         <ReadingMark listRef={listRef} version={version} />
         <div ref={listRef} className="relative">
-        {groups.map((group) => (
+        {groups.map((group, index) => (
           <section key={group.year} aria-labelledby={`y${group.year}`} className="mb-12 last:mb-0">
-            <h2 id={`y${group.year}`} data-move={group.year} className="border-b border-border pb-3 text-xl font-bold text-fg">
-              {group.year}
+            <h2 id={`y${group.year}`} data-move={group.year} className="text-xl font-bold text-fg">
+              <span className={`${index ? 'reveal' : 'leaves'} block border-b border-border pb-3`}>{group.year}</span>
             </h2>
             <ol>
               {group.releases.map((release) => (
                 <li key={release.slug} data-move={release.slug} data-row="">
-                  {/* The rule rises with its row, so the gap above it stays the same. */}
-                  <FadeIn className="border-b border-border">
+                  {/* The rule rises with its row, so the gap above it stays the same.
+                      The first row is on screen when the page opens. */}
+                  <div className={`${release === shown[0] ? 'leaves' : 'reveal'} border-b border-border`}>
                     <ReleaseRow release={release} latest={release === releases[0]} />
-                  </FadeIn>
+                  </div>
                 </li>
               ))}
             </ol>

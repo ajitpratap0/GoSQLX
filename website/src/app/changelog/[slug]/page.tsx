@@ -11,6 +11,7 @@ import {
   remarkChangelogRepoLinks,
   remarkCollectHeadings,
   remarkGithubIssueRefs,
+  remarkScrollReveal,
   type CollectedHeading,
 } from '@/lib/remark-changelog';
 import { countChanges, releaseName } from '@/lib/releases';
@@ -57,6 +58,7 @@ export default async function BlogPostPage({ params }: Props) {
     [remarkCollectHeadings, headings],
     remarkGithubIssueRefs,
     [remarkChangelogRepoLinks, { ref, resolveDocRoute: docRouteForRepoPath }],
+    remarkScrollReveal,
   ]);
 
   // Find prev/next posts for navigation
@@ -126,7 +128,7 @@ export default async function BlogPostPage({ params }: Props) {
           All releases
         </Link>
 
-        <header className="mt-4 mb-8 max-w-3xl border-b border-border pb-8">
+        <header className="leaves mt-4 mb-8 max-w-3xl border-b border-border pb-8">
           <h1 className="text-3xl font-bold text-balance sm:text-4xl">
             <span className="stat-number font-semibold">v{post.version}</span>
             {name && <span className="mt-2 block">{name}</span>}
@@ -156,7 +158,7 @@ export default async function BlogPostPage({ params }: Props) {
           const shareText = encodeURIComponent(`${post.title} — GoSQLX`);
           const shareUrl = encodeURIComponent(postUrl);
           return (
-            <div className="mt-12 pt-8 border-t border-border flex items-center gap-3">
+            <div className="reveal mt-12 pt-8 border-t border-border flex items-center gap-3">
               <span className="text-sm text-fg-subtle">Share:</span>
               <a
                 href={`https://x.com/intent/tweet?text=${shareText}&url=${shareUrl}`}
@@ -190,7 +192,7 @@ export default async function BlogPostPage({ params }: Props) {
         })()}
 
         {/* Navigation */}
-        <nav aria-label="Other releases" className="mt-12 pt-8 border-t border-border flex justify-between gap-4">
+        <nav aria-label="Other releases" className="reveal mt-12 pt-8 border-t border-border flex justify-between gap-4">
           {prevPost ? (
             <ReleaseLink
               href={blogPostHref(prevPost.slug)}

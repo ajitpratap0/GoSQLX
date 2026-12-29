@@ -13,6 +13,7 @@ import {
   remarkChangelogRepoLinks,
   remarkCollectHeadings,
   remarkGithubIssueRefs,
+  remarkScrollReveal,
   rewriteRepoLink,
 } from '../src/lib/remark-changelog.ts';
 import { countChanges, filterQuery, groupByYear, newerThan, parseFilter, releaseName } from '../src/lib/releases.ts';
@@ -295,6 +296,21 @@ test('remarkCollectHeadings: rendered levels, unique ids, h2 and h3 only', async
     { id: 'the-ast-package', text: 'The ast package', level: 3 },
     { id: 'added-1', text: 'Added', level: 2 },
   ]);
+});
+
+test('remarkScrollReveal: every block moves, and headings stay put as link targets', async () => {
+  const tree = await remark()
+    .use(remarkScrollReveal)
+    .run(remark().parse('Intro\n\n### Added\n\n- a\n  - nested\n- b\n\n```\ncode\n```\n'));
+  const names = (node) => node.data?.hProperties?.className;
+  const [intro, heading, list, code] = tree.children;
+  assert.deepEqual(names(intro), ['leaves']);
+  assert.equal(names(heading), undefined);
+  assert.deepEqual(names(heading.children[0]), ['reveal', 'inline-block']);
+  assert.deepEqual(list.children.map(names), [['reveal'], ['reveal']]);
+  assert.equal(names(list.children[0].children[1].children[0]), undefined);
+  assert.equal(code.data.hName, 'div');
+  assert.equal(code.children[0].type, 'code');
 });
 
 test('countChanges: top-level items per kind, ignoring nested items, fences and other sections', () => {

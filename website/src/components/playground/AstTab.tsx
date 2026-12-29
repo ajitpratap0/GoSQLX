@@ -162,11 +162,18 @@ function AstNode({ data, path = "", depth = 0, label, showEmpty = false, compact
     return (
       <div>
         <button
-          onClick={toggle}
+          onClick={() => {
+            link(); // A tap does not focus the row in Safari.
+            toggle();
+          }}
           aria-expanded={!collapsed}
           aria-label={`${label ? label + " " : ""}${nodeType ?? "object"}`}
           data-active={active || undefined}
-          onPointerEnter={link}
+          // Not on enter, which also fires when a row scrolls under a resting pointer.
+          // A moving finger is scrolling, not pointing.
+          onPointerMove={(e) => {
+            if (e.pointerType !== "touch") link();
+          }}
           onFocus={link}
           onPointerLeave={unlink}
           onBlur={unlink}
@@ -253,7 +260,7 @@ export default function AstTab({ data, gif, link }: AstTabProps) {
         {gif && <SaveGif ast={data} {...gif} />}
         <CopyAction text={() => JSON.stringify(data, null, 2)} label="Copy AST JSON to clipboard" />
       </PaneHeader>
-      <div ref={paneRef} className="min-h-0 flex-1 overflow-auto p-4">
+      <div ref={paneRef} className="min-h-0 flex-1 overflow-auto overscroll-x-contain p-4">
         <Tree value={tree}>
           <AstNode key={bulk.id} data={data} compact />
         </Tree>

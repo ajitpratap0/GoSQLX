@@ -112,7 +112,7 @@ export default function AnalyzeTab({ data, onReveal }: AnalyzeTabProps) {
   const suggestions = optimization.suggestions ?? [];
 
   return (
-    <div className="h-full overflow-auto">
+    <div className="h-full overflow-auto overscroll-x-contain">
       <dl className="grid divide-border border-b border-border max-sm:divide-y sm:grid-cols-3 sm:divide-x">
         <Score
           title="Security"

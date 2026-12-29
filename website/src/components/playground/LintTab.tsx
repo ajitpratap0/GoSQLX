@@ -51,15 +51,17 @@ export default function LintTab({ data, onReveal }: LintTabProps) {
       <PaneHeader title={`${violations.length} violation${violations.length !== 1 ? "s" : ""}`}>
         <CopyAction text={() => violations.map(asText).join('\n')} label="Copy lint violations to clipboard" />
       </PaneHeader>
-      <div className="flex-1 overflow-auto">
+      <div className="flex-1 overflow-auto overscroll-x-contain">
         {parseNotice && <div className="p-4">{parseNotice}</div>}
         <ul className="divide-y divide-border">
           {violations.map((v, i) => (
             <li key={i} className="space-y-1.5 px-4 py-3">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <SeverityBadge severity={v.severity} />
-                <span className="text-sm font-medium text-fg">{v.rule_name || v.rule}</span>
-                {v.rule_name && <span className="font-mono text-xs text-fg-muted">{v.rule}</span>}
+              <div className="flex items-center gap-2.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <SeverityBadge severity={v.severity} />
+                  <span className="text-sm font-medium text-fg">{v.rule_name || v.rule}</span>
+                  {v.rule_name && <span className="font-mono text-xs text-fg-muted">{v.rule}</span>}
+                </div>
                 <Position line={v.line} column={v.column} onReveal={onReveal} />
               </div>
               <p className="text-sm text-fg">{v.message}</p>

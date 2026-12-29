@@ -116,7 +116,7 @@ export default function Playground() {
   useEffect(() => {
     resultsRef.current = computedResults;
   }, [computedResults]);
-  const [caret, setCaret] = useState<{ text: string; offset: number } | null>(null);
+  const [caret, setCaret] = useState<{ text: () => string; offset: number } | null>(null);
   const [link, setLink] = useState<SqlRange | null>(null);
   const [reveal, setReveal] = useState<{ line: number; column: number } | null>(null);
   // The visitor's own SQL, kept when an example replaces it.
@@ -174,8 +174,13 @@ export default function Playground() {
     setLink(null);
   }, []);
 
-  const handleCaret = useCallback((text: string, offset: number) => {
+  const handleCaret = useCallback((text: () => string, offset: number) => {
     setCaret({ text, offset });
+  }, []);
+
+  // Runs on every pointer move over the tree, so the same word again changes nothing.
+  const handleLink = useCallback((range: SqlRange | null) => {
+    setLink((prev) => (prev?.from === range?.from && prev?.to === range?.to ? prev : range));
   }, []);
 
   const handleReveal = useCallback((line: number, column: number) => {
@@ -226,7 +231,7 @@ export default function Playground() {
   // The node at the cursor. Skipped while the tree is for other SQL than the editor holds.
   const activePath = useMemo(() => {
     const { ast, source } = results;
-    if (activeTab !== "ast" || !caret || !ast || source === null || caret.text !== source || !("version" in ast)) return null;
+    if (activeTab !== "ast" || !caret || !ast || source === null || caret.text() !== source || !("version" in ast)) return null;
     return pathAt(ast as AstDocument, source, caret.offset);
   }, [results, caret, activeTab]);
 
@@ -337,7 +342,7 @@ export default function Playground() {
         <section aria-label="Result" className="flex min-w-0 flex-1 flex-col max-lg:border-t max-lg:border-border">
           <TabList active={activeTab} onSelect={selectTab} lintCount={lintCount} />
           <div
-            className="min-h-96 flex-1 overflow-auto lg:min-h-0"
+            className="min-h-96 flex-1 overflow-auto overscroll-x-contain lg:min-h-0"
             role="tabpanel"
             id="playground-panel"
             aria-labelledby={`tab-${activeTab}`}
@@ -348,7 +353,7 @@ export default function Playground() {
             {ready && (
               <div key={activeTab} className={`h-full ${switched ? "swap-in" : ""}`}>
                 {activeTab === "ast" && (
-                  <AstTab data={results.ast} gif={gif} link={{ sql: results.source ?? "", activePath, onLink: setLink }} />
+                  <AstTab data={results.ast} gif={gif} link={{ sql: results.source ?? "", activePath, onLink: handleLink }} />
                 )}
                 {activeTab === "format" && <FormatTab data={results.format} highlighter={highlighter} />}
                 {activeTab === "transpile" && (
@@ -375,7 +380,7 @@ export default function Playground() {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-4 py-2 text-sm text-fg-muted">
         <span>Use it in Go</span>
         <code className="min-w-0 break-all font-mono text-xs text-fg">{INSTALL}</code>
-        <CopyAction text={() => INSTALL} label="Copy install command" />
+        <span className="-ml-2.5"><CopyAction text={() => INSTALL} label="Copy install command" /></span>
         <Link
           href="/docs/getting-started/"
           className="link-arrow inline-flex min-h-8 items-center text-accent hover:underline pointer-coarse:min-h-11 sm:ml-auto"

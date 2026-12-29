@@ -26,14 +26,14 @@ export function TabList({ active, onSelect, lintCount }: TabListProps) {
     };
     place();
     // Bring a tab that is cut off at the edge fully into view, along the strip only.
-    const tab = list.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (tab) {
-      const left = Math.min(list.scrollLeft, tab.offsetLeft - 16);
-      const right = tab.offsetLeft + tab.offsetWidth + 16 - list.clientWidth;
+    const selected = list.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (selected) {
+      const left = Math.min(list.scrollLeft, selected.offsetLeft - 16);
+      const right = selected.offsetLeft + selected.offsetWidth + 16 - list.clientWidth;
       list.scrollTo({ left: Math.max(left, right), behavior: reducedMotion() ? "auto" : "smooth" });
     }
     const observer = new ResizeObserver(place);
-    for (const tab of list.querySelectorAll('[role="tab"]')) observer.observe(tab);
+    for (const button of list.querySelectorAll('[role="tab"]')) observer.observe(button);
     return () => {
       observer.disconnect();
     };
@@ -68,7 +68,7 @@ export function TabList({ active, onSelect, lintCount }: TabListProps) {
           onClick={() => {
             onSelect(tab.id);
           }}
-          className="inline-flex shrink-0 items-center gap-1.5 px-2.5 text-sm font-medium text-fg-muted transition-colors -outline-offset-2 hover:text-fg aria-selected:text-fg sm:px-3"
+          className="inline-flex shrink-0 items-center gap-1.5 px-2 text-sm font-medium text-fg-muted transition-colors -outline-offset-2 hover:text-fg aria-selected:text-fg sm:px-3"
         >
           {tab.label}
           {tab.id === "lint" && lintCount > 0 && (

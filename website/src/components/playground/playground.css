@@ -18,7 +18,8 @@
   pointer-events: none;
 }
 
-.pg-scroll-x { scrollbar-width: none; }
+/* At its end, a sideways swipe stops instead of moving the page or going back. */
+.pg-scroll-x { scrollbar-width: none; overscroll-behavior-x: contain; }
 .pg-scroll-x::-webkit-scrollbar { display: none; }
 
 /* The divider is 1px; the area that can be grabbed is 13px. */

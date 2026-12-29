@@ -41,8 +41,9 @@ export default function PlaygroundPage() {
       {/* Let useWasm start the download on mount. A preload here also runs
           when another page prefetches this route. */}
       <ServiceWorkerRegister />
-      {/* On wide screens the playground fills the rest of the first screen. */}
-      <div className="home-width flex flex-col pb-4 lg:h-[calc(100dvh-4rem)] lg:min-h-[38rem]">
+      {/* On wide screens the playground fills the rest of the first screen.
+          The negative margin halves the footer's own 6rem gap. */}
+      <div className="home-width -mb-12 flex flex-col pb-4 lg:h-[calc(100dvh-4rem)] lg:min-h-[38rem]">
         <div className="py-5">
           <h1 className="text-2xl text-fg">Online Go SQL parser playground</h1>
           <p className="mt-1 max-w-4xl text-sm text-fg-muted">

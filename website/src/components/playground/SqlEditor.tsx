@@ -48,8 +48,8 @@ interface SqlEditorProps {
   wrap?: boolean;
   /** Range to mark as linked with something outside the editor. */
   link?: SqlRange | null;
-  /** Called with the text and the cursor's offset when the visitor moves the cursor. */
-  onCaret?: (text: string, offset: number) => void;
+  /** Called when the visitor moves the cursor. `text` builds the document's text, so call it only when needed. */
+  onCaret?: (text: () => string, offset: number) => void;
   /** Moves the cursor to a 1-based position and focuses the editor. Pass a new object for each jump. */
   reveal?: { line: number; column: number } | null;
 }
@@ -64,6 +64,7 @@ const baseTheme = EditorView.theme({
   },
   ".cm-scroller": {
     overflow: "auto",
+    overscrollBehaviorX: "contain",
     fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace",
     fontSize: "14px",
     lineHeight: "1.6",
@@ -168,7 +169,8 @@ export default function SqlEditor({
         }, 200);
       }
       if ((update.selectionSet || update.focusChanged) && update.view.hasFocus) {
-        onCaretRef.current?.(update.state.doc.toString(), update.state.selection.main.head);
+        const { doc, selection } = update.state;
+        onCaretRef.current?.(() => doc.toString(), selection.main.head);
       }
     });
 

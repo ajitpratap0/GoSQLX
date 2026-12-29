@@ -44,7 +44,7 @@ export function Position({ line, column, onReveal }: { line?: number; column?: n
         onReveal(line, column || 1);
       }}
       aria-label={`Go to line ${line}${column ? `, column ${column}` : ""} in the editor`}
-      className="pressable ml-auto inline-flex min-h-7 items-center rounded-md px-2 font-mono text-xs text-accent hover:bg-fg/[0.07] pointer-coarse:min-h-11"
+      className="pressable -mr-2 ml-auto inline-flex min-h-7 shrink-0 items-center rounded-md px-2 font-mono text-xs text-accent hover:bg-fg/[0.07] pointer-coarse:-my-2.5 pointer-coarse:min-h-11"
     >
       {pos}
     </button>

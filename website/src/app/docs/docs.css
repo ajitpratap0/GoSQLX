@@ -17,9 +17,12 @@
   top: 4rem;
   z-index: 30;
   height: 2.8125rem;
-  padding-inline: 1.5rem;
+  padding-inline: 1rem;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
+}
+@media (min-width: 640px) {
+  .docs-bar { padding-inline: 1.5rem; }
 }
 .docs-scrim {
   position: fixed;
@@ -90,7 +93,7 @@
   position: absolute;
   top: 100%;
   right: 0;
-  width: calc(100vw - 3rem);
+  width: calc(100vw - 2rem);
   max-width: 24rem;
   max-height: min(28rem, calc(100dvh - 9rem));
   overflow-y: auto;
@@ -210,4 +213,9 @@
   .docs-package { min-height: 2.75rem; }
   .docs-index::before,
   .docs-index > .docs-marker { display: none; }
+}
+
+/* A sideways swipe on code stops at its end: it neither moves the page nor goes Back. */
+.code-block pre {
+  overscroll-behavior-x: contain;
 }

@@ -116,7 +116,7 @@ export default async function DocPage({ params }: PageProps) {
   return (
     <>
       <JsonLd data={[breadcrumbJsonLd, articleJsonLd]} />
-      <div className="docs-page min-w-0 flex-1 px-6 pb-16 lg:px-12 lg:pt-10">
+      <div className="docs-page min-w-0 flex-1 px-4 sm:px-6 lg:px-12 lg:pt-10">
         <Toc headings={headings} variant="collapsible" />
 
         <SwapOnNavigate>
@@ -147,7 +147,7 @@ export default async function DocPage({ params }: PageProps) {
           </ol>
         </nav>
 
-        <header className="mb-10 border-b border-border pb-6">
+        <header className="mb-8 border-b border-border pb-8">
           <div className="docs-title prose prose-dark max-w-none">{titleContent}</div>
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-fg-muted">
             <span>{readingTime} min read</span>

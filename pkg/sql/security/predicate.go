@@ -991,7 +991,13 @@ func (t *textScan) findTautologies(lo, hi int) {
 	next := lo // tokens before next belong to a term already examined
 	seen := lo // ctx has advanced over the tokens before seen
 	for i := lo; i < hi; i++ {
-		if i < next || !t.mayStartConstant(i, hi) || !t.termStartOK(i, lo) || orFree && !t.afterFilterOrAnd(i, lo) {
+		if i > lo {
+			// No term starts after a name or a literal: most tokens stop here.
+			if p := &l.toks[i-1]; p.kind == tkNum || p.kind == tkStr || p.kind == tkWord && p.kw == kwNone {
+				continue
+			}
+		}
+		if i < next || orFree && !t.afterFilterOrAnd(i, lo) || !t.mayStartConstant(i, hi) || !t.termStartOK(i, lo) {
 			continue
 		}
 		if i > lo && (l.word(i-1, kwNot) || l.op(t.sql, i-1, "!")) {

@@ -31,7 +31,7 @@ import "strings"
 //   - an OR-connected tautology needs the word OR or "||";
 //   - without OR, a tautology must be a whole WHERE, HAVING, QUALIFY or
 //     PREWHERE condition or follow an AND or "&&", and its first operand is a
-//     literal or equals the other (filterMayBeConstant);
+//     literal or equals the other (orOrConstantFilter);
 //   - dangerous function and table-function findings need a call of a listed
 //     name (callMayBeListed).
 //
@@ -81,10 +81,7 @@ func needsTextAnalysis(sql string, present litSet) bool {
 	if gateSlash.filter.pass(present) && strings.ContainsAny(sql, "\r\n") {
 		return true
 	}
-	if gateOr.filter.pass(present) && hasWordFold(sql, "or") {
-		return true
-	}
-	if (gateFilter.filter.pass(present) || gateAnd.filter.pass(present)) && filterMayBeConstant(sql) {
+	if (gateOr.filter.pass(present) || gateFilter.filter.pass(present) || gateAnd.filter.pass(present)) && orOrConstantFilter(sql) {
 		return true
 	}
 	if gateParen.filter.pass(present) && callMayBeListed(sql) {
@@ -102,27 +99,10 @@ func mayStartWord(sql string, i int) bool {
 	return i == 0 || !wordStart(sql[i-1])
 }
 
-// hasWordFold reports whether sql may contain w (lower-case ASCII letters, two
-// or more) as a whole word, ignoring ASCII case.
-func hasWordFold(sql, w string) bool {
-	n := len(w)
-	pair := uint16(w[0])<<8 | uint16(w[1])
-	for i := 0; i+n <= len(sql); i++ {
-		if (uint16(sql[i])<<8|uint16(sql[i+1]))|0x2020 != pair || !equalFoldLower(sql[i:i+n], w) {
-			continue
-		}
-		if !mayStartWord(sql, i) || i+n < len(sql) && wordPart(sql[i+n]) {
-			continue
-		}
-		return true
-	}
-	return false
-}
-
-// filterInitial maps the first letter of WHERE, HAVING, QUALIFY, PREWHERE and
-// AND, in either case, to the lower-case second one, and other bytes to 0.
+// filterInitial maps the first letter of WHERE, HAVING, QUALIFY, PREWHERE,
+// AND and OR, in either case, to the lower-case second one, and other bytes to 0.
 var filterInitial = func() (t [256]byte) {
-	for _, kw := range [...]string{"where", "having", "qualify", "prewhere", "and"} {
+	for _, kw := range [...]string{"where", "having", "qualify", "prewhere", "and", "or"} {
 		t[kw[0]], t[kw[0]-('a'-'A')] = kw[1], kw[1]
 	}
 	return t
@@ -136,20 +116,31 @@ func asciiLetter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
 }
 
-// filterMayBeConstant reports whether some WHERE, HAVING, QUALIFY, PREWHERE or
-// AND is followed by a condition that may be a constant comparison: its first
-// operand is not a plain column name, or it compares a column with itself.
-// Without an OR these are the only tautologies the analysis reports.
-func filterMayBeConstant(sql string) bool {
-	for i := 0; i < len(sql)-2; i++ {
+// orOrConstantFilter reports whether sql has the word OR, or a WHERE, HAVING,
+// QUALIFY, PREWHERE or AND followed by a condition that may be a constant
+// comparison: its first operand is not a plain column name, or it compares a
+// column with itself. Without an OR these are the only tautologies the analysis
+// reports. One pass looks for all of these words.
+func orOrConstantFilter(sql string) bool {
+	var second byte // the letter that makes sql[k-1:k+1] begin a keyword, or 0
+	for k := range len(sql) {
 		// One comparison of two letters: "a" alone is too common for a branch
 		// on the first letter to be predictable. No byte|0x20 is 0.
-		if sql[i+1]|0x20 != filterInitial[sql[i]] || !mayStartWord(sql, i) {
+		b := sql[k]
+		hit := b|0x20 == second
+		second = filterInitial[b]
+		if !hit {
 			continue
 		}
-		c := sql[i] | 0x20
+		i := k - 1
+		if !mayStartWord(sql, i) {
+			continue
+		}
 		var kw string
+		c := sql[i] | 0x20
 		switch c {
+		case 'o':
+			kw = "or"
 		case 'a':
 			kw = "and"
 		case 'w':
@@ -165,37 +156,52 @@ func filterMayBeConstant(sql string) bool {
 		if i+n > len(sql) || !equalFoldLower(sql[i:i+n], kw) || i+n < len(sql) && wordPart(sql[i+n]) {
 			continue
 		}
-		if conditionMayBeConstant(sql, i+n) && (c != 'a' || !andOfNumericBetween(sql, i)) {
+		if c == 'o' || conditionMayBeConstant(sql, i+n) && (c != 'a' || !andOfConstantBetween(sql, i)) {
 			return true
 		}
-		i += n - 1
 	}
 	return false
 }
 
-// andOfNumericBetween reports whether the AND at sql[i] is certainly the one of
-// "BETWEEN 1 AND" or "BETWEEN 1 PRECEDING AND". Only spaces, digits and those
-// words lie between, so every lexical interpretation agrees on it.
-func andOfNumericBetween(sql string, i int) bool {
-	sawNumber := false
+// andOfConstantBetween reports whether the AND at sql[i] is certainly the one of
+// "BETWEEN 1 AND", "BETWEEN 1 PRECEDING AND" or "BETWEEN '2024-01-31' AND".
+// Only spaces, digits, those words and one quoted run of digits, spaces and
+// "-:./" lie between, so the AND is either the one of BETWEEN or inside a
+// string under every lexical interpretation.
+func andOfConstantBetween(sql string, i int) bool {
+	sawValue := false
 	for j := i; ; {
 		end := j
 		for end > 0 && isSpaceByte(sql[end-1]) {
 			end--
 		}
 		start := end
-		for start > 0 && wordPart(sql[start-1]) {
+		quoted := !sawValue && end > 0 && sql[end-1] == '\''
+		if quoted {
 			start--
+			for start > 0 && (digit(sql[start-1]) || strings.IndexByte(" -:./", sql[start-1]) >= 0) {
+				start--
+			}
+			if start == 0 || sql[start-1] != '\'' {
+				return false
+			}
+			start--
+		} else {
+			for start > 0 && wordPart(sql[start-1]) {
+				start--
+			}
 		}
 		w := sql[start:end]
 		switch {
 		case end == j || w == "" || start == 0 || !isSpaceByte(sql[start-1]):
 			return false
-		case !sawNumber && equalFoldLower(w, "preceding"):
-		case !sawNumber && strings.Trim(w, "0123456789") == "":
-			sawNumber = true
+		case quoted:
+			sawValue = true
+		case !sawValue && equalFoldLower(w, "preceding"):
+		case !sawValue && strings.Trim(w, "0123456789") == "":
+			sawValue = true
 		default:
-			return sawNumber && equalFoldLower(w, "between")
+			return sawValue && equalFoldLower(w, "between")
 		}
 		j = start
 	}

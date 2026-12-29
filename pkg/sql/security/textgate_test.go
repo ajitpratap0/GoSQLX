@@ -59,6 +59,9 @@ func TestNeedsTextAnalysis(t *testing.T) {
 		"SELECT * FROM u WHERE a = 2 AND TRUE",
 		"SELECT * FROM u WHERE a = 2 && 1",
 		"SELECT * FROM u WHERE a BETWEEN 1 AND 2 AND 3 = 3",
+		"SELECT * FROM u WHERE a BETWEEN '2024-01-01' AND '2024-12-31' AND 3 = 3",
+		"SELECT * FROM u WHERE a BETWEEN 'x' AND '2' AND b = 3",
+		"SELECT * FROM u WHERE a = '2024-01-01' AND '1' = '1'",
 		"SELECT * FROM u WHERE a = 2 AND `b` = `b`",
 		"SELECT * FROM a JOIN b ON a.id = b.id AND 1=1",
 	}
@@ -82,6 +85,7 @@ func TestNeedsTextAnalysis(t *testing.T) {
 		"SELECT 1;\nSELECT update_count FROM t;",
 		"SELECT 1;(SELECT 2); 3",
 		"SELECT * FROM u WHERE a BETWEEN 10 AND 20 AND b = 3",
+		"SELECT * FROM u WHERE a BETWEEN '2024-01-01' AND '2024-12-31 10:00' AND b = 3",
 		"SELECT * FROM u WHERE a = 2 AND `b` IS NULL AND `c` = 5",
 		"SELECT * FROM u WHERE a = 2 AND [b] = N'x'",
 	}
@@ -98,7 +102,7 @@ func TestNeedsTextAnalysis(t *testing.T) {
 func TestTextShortcutsEquivalence(t *testing.T) {
 	alphabet := []string{
 		"OR", "or", "Or", "WHERE", "where", "HAVING", "QUALIFY", "PREWHERE", "AND", "NOT",
-		" AND ", " AND 1=1", " BETWEEN ", " 1 ", " PRECEDING ", "`id`", "[id]", "CASE ", "!", "&&", "N'a'",
+		" AND ", " AND 1=1", " BETWEEN ", " 1 ", " PRECEDING ", " '2024-01-31' ", " BETWEEN '", "`id`", "[id]", "CASE ", "!", "&&", "N'a'",
 		"1", "2", "=", "<", "!=", "id", "t.id", "T.ID", " ", "  ", "\n", "\t", "/", "/*", "*/",
 		"--", "-- ", "#", "\\", "'", "\"", "`", "[", "]", "(", ")", ";", "$", "@", ":", "?",
 		"UNION", "SELECT ", " FROM t ", "url", "ord", "ascii", "sleep", "pg_read_file",
@@ -141,6 +145,7 @@ func FuzzScanSQLShortcuts(f *testing.F) {
 	}
 	f.Add("SELECT * FROM u WHERE id = id")
 	f.Add("SELECT * FROM u WHERE id BETWEEN 1 AND 2 AND NOT 1=2 AND `a` = `a` && 1")
+	f.Add("SELECT * FROM u WHERE d BETWEEN '2024-01-01' AND '2024-12-31' AND 1=1")
 	f.Add("SELECT * FROM u WHERE x = 1 -- c\nOR 1=1")
 	f.Add("SELECT [a /* [ */ ] FROM t")
 	s := NewScanner()

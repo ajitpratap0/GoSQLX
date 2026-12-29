@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./motion.css";
 @plugin "@tailwindcss/typography";
 
 /* ==========================================================================
@@ -276,6 +277,8 @@ body {
 
 /* Scrollbar */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); }
@@ -313,89 +316,16 @@ body {
   outline: none;
 }
 
-/* Respect prefers-reduced-motion for all animations */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-
-/* Scroll reveal: progressive enhancement. Without support, content is simply visible. */
-@keyframes reveal-up {
-  from { opacity: 0; transform: translateY(16px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  @supports (animation-timeline: view()) {
-    .reveal {
-      animation: reveal-up cubic-bezier(0.22, 1, 0.36, 1) both;
-      animation-timeline: view();
-      animation-range: entry calc(0% + var(--reveal-shift, 0%)) entry calc(35% + var(--reveal-shift, 0%));
-    }
-  }
-}
-
-/* Shared motion. Every animation on the site uses one curve, --ease-out, and
-   animates only transform, opacity or clip-path. */
-:root {
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.pressable {
-  transition: background-color 160ms, border-color 160ms, transform 160ms var(--ease-out);
-}
-.pressable:active {
-  transform: scale(0.97);
-}
-
-/* Header links: a rule grows under the hovered link and stays under the current page. */
-.nav-link::after {
-  content: '';
-  position: absolute;
-  inset: auto 0.75rem 0.25rem;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--fg-subtle);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 250ms var(--ease-out);
-}
-.nav-link:hover::after { transform: scaleX(1); }
-.nav-link[aria-current]::after {
-  background: var(--brand);
-  transform: scaleX(1);
-}
-
-/* Arrow that leads a link's direction of travel. Decorative: empty alt text. */
-.link-arrow::after {
-  content: '\2192';
-  content: '\2192' / '';
-  margin-left: 0.375rem;
-  transition: translate 200ms var(--ease-out);
-}
-.link-arrow:hover::after {
-  translate: 0.25rem 0;
-}
-
-/* Text that replaces other text in place (tab panels, demo output). */
-@keyframes swap-in {
-  from { opacity: 0; transform: translateY(6px); }
-}
-.swap-in {
-  animation: swap-in 220ms var(--ease-out);
-}
-
 /* ==========================================================================
    PARSE DEMO (src/components/home/ParsePipeline.tsx)
-   One query moves through three stages: text, tokens, tree. Each token is the
-   same element throughout; only its transform changes. x positions use cqw
-   (percent of the stage) and ch, so the layout holds at every width.
+   One query moves through three stages: text, tokens, tree. Every position is
+   worked out from --p, the scroll progress of the track: 0 is the text, 1 the
+   finished tree. x positions use cqw (percent of the stage) and ch, so the
+   layout holds at every width.
    ========================================================================== */
 .parse-stage {
+  --split: clamp(0, (var(--p, 1) - 0.06) / 0.34, 1);
+  --grow: clamp(0, (var(--p, 1) - 0.5) / 0.42, 1);
   --gap: 2cqw;
   --line: 9.5rem;  /* where the query sits before it becomes a tree */
   container-type: inline-size;
@@ -407,7 +337,13 @@ body {
   .parse-stage { --gap: 3.4cqw; }
 }
 
+/* --a: how far this token has split off. --b: how far it is on its way into
+   the tree. Tokens start one after another and ease in and out. */
 .parse-token {
+  --a0: clamp(0, var(--split) * 1.6 - var(--i) * 0.085, 1);
+  --b0: clamp(0, var(--grow) * 1.6 - var(--i) * 0.085, 1);
+  --a: calc(var(--a0) * var(--a0) * (3 - 2 * var(--a0)));
+  --b: calc(var(--b0) * var(--b0) * (3 - 2 * var(--b0)));
   position: absolute;
   left: 0;
   top: 0;
@@ -415,37 +351,29 @@ body {
   font-size: clamp(0.65rem, 3.3cqw, 1.375rem);
   line-height: 1;
   white-space: nowrap;
-  transform: translate(calc(50cqw + var(--mid) * 1ch), var(--line));
-  transition: transform 700ms var(--ease-out), opacity 300ms;
-  transition-delay: calc(var(--i) * 35ms);
-}
-.parse-stage[data-stage='tokens'] .parse-token {
-  transform: translate(calc(50cqw + var(--mid) * 1ch + var(--order) * var(--gap)), var(--line));
-}
-.parse-stage[data-stage='tree'] .parse-token {
-  transform: translate(calc(var(--x) * 1cqw), calc(var(--y) * 1rem));
+  transform: translate(
+    calc((1 - var(--b)) * (50cqw + var(--mid) * 1ch + var(--a) * var(--order) * var(--gap)) + var(--b) * var(--x) * 1cqw),
+    calc((1 - var(--b)) * var(--line) + var(--b) * var(--y) * 1rem)
+  );
 }
 /* FROM and WHERE become field names, so their tokens give way to the labels. */
-.parse-stage[data-stage='tree'] .parse-token[data-absorbed] {
-  opacity: 0;
-}
+.parse-token[data-absorbed] { opacity: clamp(0, 1 - var(--b) * 1.6, 1); }
 
 /* Centres the text on the token's anchor point and carries its chip outline. */
 .parse-text {
+  --kind: var(--fg);
   display: block;
   translate: -50% -50%;
   padding: 0.35em 0.5em;
-  border: 1px solid transparent;
+  border: 1px solid color-mix(in srgb, var(--code-border) calc(var(--a) * 100%), transparent);
   border-radius: 0.375rem;
-  transition: background-color 400ms, border-color 400ms, color 400ms;
+  background: color-mix(in srgb, var(--code-bg) calc(var(--a) * 100%), transparent);
+  color: color-mix(in srgb, var(--kind) calc(var(--a) * 100%), var(--fg));
 }
-.parse-stage:not([data-stage='text']) .parse-text {
-  background: var(--code-bg);
-  border-color: var(--code-border);
-}
-.parse-stage:not([data-stage='text']) [data-kind='keyword'] .parse-text { color: var(--accent); }
-.parse-stage:not([data-stage='text']) [data-kind='name'] .parse-text { color: var(--ok); }
-.parse-stage:not([data-stage='text']) [data-kind='number'] .parse-text { color: var(--cyan); }
+[data-kind='keyword'] > .parse-text { --kind: var(--accent); }
+[data-kind='name'] > .parse-text { --kind: var(--ok); }
+[data-kind='number'] > .parse-text { --kind: var(--cyan); }
+.parse-token[data-on] > .parse-text { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
 
 .parse-caption {
   position: absolute;
@@ -454,32 +382,27 @@ body {
   translate: -50% 0;
   font-size: 0.625rem;
   color: var(--fg-muted);
-  opacity: 0;
-  transition: opacity 300ms;
+  opacity: clamp(0, var(--b) * 3 - 2, 1);
 }
 @media (min-width: 768px) {
   .parse-caption { top: 1.6rem; font-size: 0.75rem; }
 }
+.parse-caption[data-for='tokens'] { opacity: clamp(0, var(--a) * 2 - 1 - var(--b) * 5, 1); }
 /* Neighbouring token names would collide on one line, so every other one drops. */
 .parse-caption[data-for='tokens'][data-low] { top: 2.5rem; }
-.parse-stage[data-stage='tokens'] .parse-caption[data-for='tokens'],
-.parse-stage[data-stage='tree'] .parse-caption[data-for='tree'] {
-  opacity: 1;
-  transition-delay: 350ms;
-}
 
-/* The branches are uncovered from the root down once the tokens are moving. */
+/* The branches are uncovered from the root down as the tokens arrive. */
 .parse-branches {
+  --c: clamp(0, var(--grow) * 1.8 - 0.8, 1);
   position: absolute;
   inset: 0;
-  clip-path: inset(0 0 100% 0);
-  opacity: 0;
-  transition: clip-path 250ms, opacity 200ms;
+  clip-path: inset(0 0 calc((1 - var(--c)) * 100%) 0);
 }
-.parse-stage[data-stage='tree'] .parse-branches {
-  clip-path: inset(0);
-  opacity: 1;
-  transition: clip-path 800ms var(--ease-out) 350ms, opacity 200ms 350ms;
+
+/* The rule beside each stage fills while that stage plays. */
+.parse-step-fill { transform: scaleX(clamp(0, (var(--p, 1) - var(--from)) / var(--span), 1)); }
+@media (min-width: 1024px) {
+  .parse-step-fill { transform: scaleY(clamp(0, (var(--p, 1) - var(--from)) / var(--span), 1)); }
 }
 
 /* Literal operators: no programming ligatures (!=, :=, <=, ->) in any code (#810) */

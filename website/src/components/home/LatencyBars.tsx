@@ -1,7 +1,7 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { useReplayOnView } from '@/components/ui/useReplayOnView';
+import { useRef, type CSSProperties } from 'react';
+import { useScrollProgress } from '@/components/ui/useScrollProgress';
 
 export interface LatencyRow {
   name: string;
@@ -9,34 +9,26 @@ export interface LatencyRow {
   ops: string;
 }
 
-/** One real nanosecond is drawn as this many: a 1,000 ns parse takes two seconds on screen. */
-const SLOWDOWN = 2_000_000;
-
 /**
- * Bars that grow at one constant speed, so each finishes when its parse would,
- * slowed down by SLOWDOWN. Length and duration both show the measured latency.
+ * Bars that share one clock, moved by scrolling. Each bar stops growing when its
+ * parse is done, so length and finishing order both show the measured latency.
  */
 export function LatencyBars({ rows }: { rows: LatencyRow[] }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [done, setDone] = useState(true);
-  useReplayOnView(
-    ref,
-    () => {
-      setDone(false);
-    },
-    () => {
-      setDone(true);
-      return undefined;
-    },
-    0.4,
-  );
-
+  const clock = useRef<HTMLSpanElement>(null);
   const max = Math.max(...rows.map((r) => r.ns));
+  const time = (progress: number) => `${Math.round(progress * max).toLocaleString('en-US')} ns`;
+
+  useScrollProgress(ref, {
+    mode: 'enter',
+    onProgress: (p) => {
+      if (clock.current) clock.current.textContent = time(p);
+    },
+  });
 
   return (
-    <div>
+    <div ref={ref}>
       <div
-        ref={ref}
         role="img"
         aria-label={`GoSQLX parse-stage latency: ${rows.map((r) => `${r.name} ${r.ns} nanoseconds, ${r.ops} operations per second`).join('; ')}`}
         className="space-y-5"
@@ -51,13 +43,13 @@ export function LatencyBars({ rows }: { rows: LatencyRow[] }) {
               </span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-fg/[0.07]">
-              <div className="h-full" style={{ width: `${(row.ns / max) * 100}%` }}>
+              <div className="h-full overflow-hidden rounded-full" style={{ width: `${(row.ns / max) * 100}%` }}>
                 <div
                   className="h-full rounded-full bg-brand"
                   style={{
-                    transform: done ? 'none' : 'translateX(-101%)',
-                    transition: done ? `transform ${(row.ns * SLOWDOWN) / 1e6}ms linear` : 'none',
-                  }}
+                    '--scale': max / row.ns,
+                    transform: 'translateX(calc((min(1, var(--p, 1) * var(--scale)) - 1) * 100%))',
+                  } as CSSProperties}
                 />
               </div>
             </div>
@@ -65,7 +57,8 @@ export function LatencyBars({ rows }: { rows: LatencyRow[] }) {
         ))}
       </div>
       <p className="mt-5 text-xs text-fg-muted">
-        Shorter is faster. The bars fill {SLOWDOWN.toLocaleString('en-US')} times slower than the real parse.
+        Shorter is faster. Scrolling runs the clock:{' '}
+        <span ref={clock} aria-hidden="true" className="stat-number text-fg">{time(1)}</span>
       </p>
     </div>
   );

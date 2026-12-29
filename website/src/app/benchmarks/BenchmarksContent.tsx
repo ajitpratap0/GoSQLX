@@ -6,6 +6,7 @@ import { SectionHeading } from '@/components/home/SectionHeading';
 import { Bar } from '@/components/benchmarks/Bar';
 import { CompetitorExplorer } from '@/components/benchmarks/CompetitorExplorer';
 import { Disclosure } from '@/components/benchmarks/Disclosure';
+import { ScrollClock } from '@/components/benchmarks/ScrollClock';
 import { BENCH_ENV, PARSE_BENCHMARKS, formatOps, opsPerSec } from '@/data/metrics';
 import { COMPETITOR_RUN, competitorResult } from '@/data/competitor-metrics';
 import './benchmarks.css';
@@ -126,24 +127,27 @@ export function BenchmarksContent() {
             ]}
           />
 
-          <ul className="mt-10 space-y-6">
-            {PARSE_BENCHMARKS.map((b) => (
-              <li key={b.name} className="grid gap-x-8 gap-y-2 sm:grid-cols-[1fr_auto] lg:grid-cols-[17rem_1fr_13rem] lg:items-center">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-fg">{b.name}</p>
-                  <p className="mt-0.5 font-mono text-xs text-fg-muted">{b.query}</p>
-                </div>
-                <div className="order-last sm:col-span-2 lg:order-none lg:col-span-1">
-                  <Bar value={b.nsPerOp} max={slowestParse} highlight />
-                </div>
-                <p className="stat-number flex items-baseline gap-4 text-sm text-fg-muted sm:justify-between">
-                  <span className="text-fg">{formatNs(b.nsPerOp)}</span>
-                  <span>{formatOps(opsPerSec(b.nsPerOp))} ops/sec</span>
-                </p>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-6 text-xs text-fg-muted">Shorter is faster.</p>
+          <div className="mt-10">
+            <ScrollClock max={slowestParse}>
+              <ul className="space-y-6">
+                {PARSE_BENCHMARKS.map((b) => (
+                  <li key={b.name} className="grid gap-x-8 gap-y-2 sm:grid-cols-[1fr_auto] lg:grid-cols-[17rem_1fr_13rem] lg:items-center">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-fg">{b.name}</p>
+                      <p className="mt-0.5 font-mono text-xs text-fg-muted">{b.query}</p>
+                    </div>
+                    <div className="order-last sm:col-span-2 lg:order-none lg:col-span-1">
+                      <Bar value={b.nsPerOp} max={slowestParse} highlight />
+                    </div>
+                    <p className="stat-number flex items-baseline gap-4 text-sm text-fg-muted sm:justify-between">
+                      <span className="text-fg">{formatNs(b.nsPerOp)}</span>
+                      <span>{formatOps(opsPerSec(b.nsPerOp))} ops/sec</span>
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </ScrollClock>
+          </div>
 
           <div className="mt-8">
             <Disclosure summary="Show the table with CI limits">

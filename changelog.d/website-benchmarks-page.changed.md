@@ -1,1 +1,1 @@
-- Rework the gosqlx.dev Benchmarks page: pick a query to compare every parser on it and see its SQL, with the measuring setup beside each chart and the full tables one click away.
+- Rework the gosqlx.dev Benchmarks page: scrolling runs the bars on one shared clock, picking a query compares every parser on it and shows its SQL, and the full tables are one click away.

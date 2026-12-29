@@ -10,7 +10,7 @@ export function Disclosure({ summary, children }: { summary: string; children: R
         </svg>
         {summary}
       </summary>
-      <div className="pb-6 pt-2">{children}</div>
+      <div className="swap-in pb-6 pt-2">{children}</div>
     </details>
   );
 }

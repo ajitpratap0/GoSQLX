@@ -1,4 +1,13 @@
-/* Benchmarks page only. Colours, easing and type come from globals.css. */
+/* Benchmarks page only. Colours and type come from globals.css, motion from motion.css. */
+
+/* A number the browser can animate, so choosing a query moves the bars from
+   their old value to the new one while --p keeps following the scroll. */
+@property --value {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+
 .bench-track {
   height: 0.625rem;
   overflow: hidden;
@@ -9,12 +18,14 @@
 .bench-fill {
   height: 100%;
   border-radius: 999px;
-  transition: transform 320ms var(--ease-out);
+  transform: translateX(calc(min(var(--value), var(--p, 1) * 100) * 1% - 100%));
+  transition: --value var(--dur-move) var(--ease-out);
 }
 
 .bench-option {
   display: flex;
-  min-height: 2.75rem;
+  position: relative;
+  height: 2.75rem;
   cursor: pointer;
   align-items: center;
   border-radius: 0.5rem;
@@ -22,21 +33,32 @@
   font-size: 0.875rem;
   line-height: 1.25rem;
   color: var(--fg-muted);
-  transition: color 160ms, background-color 160ms;
+  white-space: nowrap;
+  transition: color var(--dur-press);
 }
 .bench-option:hover { color: var(--fg); }
 .bench-option:has(:checked) {
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
   color: var(--fg);
-  font-weight: 500;
+}
+
+/* The vertical form of .marker in motion.css. */
+.bench-marker {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(100% / var(--count));
+  border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  transform: translateY(calc(var(--at, 0) * 100%));
+  transition: transform var(--dur-move) var(--ease-out);
 }
 .bench-option:has(:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.bench-chevron { transition: rotate 160ms var(--ease-out); }
-.bench-details[open] .bench-chevron { rotate: 90deg; }
+.bench-chevron { transition: transform var(--dur-move) var(--ease-out); }
+.bench-details[open] .bench-chevron { transform: rotate(90deg); }
 
 .bench-table { width: 100%; text-align: left; font-size: 0.875rem; }
 .bench-table :is(th, td) { padding: 0.75rem 1.5rem 0.75rem 0; vertical-align: top; }

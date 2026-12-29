@@ -50,16 +50,16 @@ export function findingsOf({ analysis, lint }: Answers): Finding[] {
   list.push(...rules.values());
 
   // The same advice about several names is one finding too.
-  const advice = new Map<string, Finding>();
+  const advice = new Map<string, Finding & { more: number }>();
   analysis?.optimization?.suggestions.forEach((s, i) => {
     const same = s.message.replace(/"[^"]*"|'[^']*'|\d+/g, "?");
     const known = advice.get(same);
     if (known) {
-      const more = Number(/\d+/.exec(known.detail)?.[0] ?? 0) + 1;
-      known.detail = `And ${more} more like it`;
+      known.more++;
+      known.detail = `And ${known.more} more like it`;
       return;
     }
-    advice.set(same, { key: `o${i}`, kind: "Speed", severity: s.severity.toLowerCase(), title: s.message, detail: "", places: s.line && s.line * (s.column ?? 1) > 1 ? [{ line: s.line, column: Math.max(1, s.column ?? 1) }] : [] });
+    advice.set(same, { more: 0, key: `o${i}`, kind: "Speed", severity: s.severity.toLowerCase(), title: s.message, detail: "", places: s.line && s.line * (s.column ?? 1) > 1 ? [{ line: s.line, column: Math.max(1, s.column ?? 1) }] : [] });
   });
   list.push(...advice.values());
   return list.sort((a, b) => rank(a) - rank(b));

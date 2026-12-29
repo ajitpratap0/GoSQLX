@@ -161,3 +161,11 @@ test('comments are found outside strings only', () => {
   assert.equal(hasComments("SELECT '-- no' FROM t"), false);
   assert.equal(hasComments('SELECT 1 /* yes */'), true);
 });
+
+test('a very long word does not slow the board down', () => {
+  const sql = `SELECT ${'a'.repeat(200_000)} FROM t`;
+  const to = Object.fromEntries(['postgresql', 'mysql', 'mariadb', 'sqlserver', 'oracle', 'sqlite', 'snowflake', 'clickhouse'].map((d) => [d, { sql, reason: null }]));
+  const start = performance.now();
+  boardRows({ baseline: sql, to }, 'mysql', ['IF']);
+  assert.ok(performance.now() - start < 2000);
+});

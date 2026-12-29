@@ -31,7 +31,8 @@ const KEPT = new Map<string, readonly string[]>(Object.entries({
 function unsureIn(sql: string, functions: string[], source: string, target: string): string[] {
   // MariaDB began as MySQL and has nearly all its functions.
   if (/^(?:mysql|mariadb)$/.test(source) && /^(?:mysql|mariadb)$/.test(target)) return [];
-  const called = new Set([...sql.toUpperCase().matchAll(/([\w$]+)\s*\(/g)].map((m) => m[1]));
+  // Starting only where a word starts keeps this fast on a long word, such as an encoded file.
+  const called = new Set([...sql.toUpperCase().matchAll(/(?<![\w$])([\w$]+)\s*\(/g)].map((m) => m[1]));
   return functions.filter((name) => called.has(name) && !EVERYWHERE.has(name) && !KEPT.get(name)?.includes(target));
 }
 

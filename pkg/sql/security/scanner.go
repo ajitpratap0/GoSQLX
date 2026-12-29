@@ -295,6 +295,7 @@ func initPatterns() {
 	// costs nothing beyond the scan ScanSQL already does.
 	patterns = append(patterns, gatePatterns()...)
 	literalMatcher = buildLiteralMatcher(patterns)
+	literalMatcher.markWords(gateWords())
 
 	if len(wordPatterns) > maxWordPatterns {
 		panic("security: more word patterns than patternMask holds")
@@ -661,9 +662,10 @@ func (s *Scanner) scanSQL(sql string, prefilter bool) *ScanResult {
 
 	// Scan the stripped input once; the zero value disables filters and guards.
 	var pf scanPrefilter
+	var words wordEnds
 	if prefilter {
 		patternsOnce.Do(initPatterns)
-		pf = scanPrefilter{on: true, present: literalMatcher.scan(sql)}
+		pf = scanPrefilter{on: true, present: literalMatcher.scan(sql, &words)}
 	}
 
 	// Normalized views only add matches: comments are blanked under each
@@ -677,7 +679,7 @@ func (s *Scanner) scanSQL(sql string, prefilter bool) *ScanResult {
 	// check needs skip the analysis (needsTextAnalysis), and so do comment views
 	// that lex to the raw text's tokens. The reference path runs everything, so
 	// the equivalence tests prove neither shortcut drops a finding.
-	if !pf.on || needsTextAnalysis(sql, pf.present) {
+	if !pf.on || needsTextAnalysis(sql, pf.present, &words) {
 		sink := getSink(orig)
 		analyzeText(sql, views, sink, pf.on)
 		for _, f := range sink.findings {

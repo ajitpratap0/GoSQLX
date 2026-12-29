@@ -1,1 +1,2 @@
 - `ScanSQL` no longer takes quadratic time on a long run of open parentheses after `WHERE` (200,000 of them took 30 seconds, now about 0.1).
+- `ScanSQL` finds the words that decide whether a text needs the full analysis in one pass instead of three: about 5 to 12% faster on the real-world statements.

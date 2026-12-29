@@ -65,8 +65,18 @@ func TestNeedsTextAnalysis(t *testing.T) {
 		"SELECT * FROM u WHERE a = 2 AND `b` = `b`",
 		"SELECT * FROM a JOIN b ON a.id = b.id AND 1=1",
 	}
+	// Each text is also tried after more filter words than wordEnds holds.
+	long := "SELECT * FROM u WHERE " + strings.Repeat("a = b AND ", len(wordEnds{}.end)) + "a = b; "
+	gate := func(sql string) bool {
+		var words wordEnds
+		present := literalMatcher.scan(sql, &words)
+		return needsTextAnalysis(sql, present, &words)
+	}
 	for _, sql := range need {
-		if !needsTextAnalysis(sql, literalMatcher.scan(sql)) {
+		if !gate(long + sql) {
+			t.Errorf("needsTextAnalysis(long text, %q) = false, want true", sql)
+		}
+		if !gate(sql) {
 			t.Errorf("needsTextAnalysis(%q) = false, want true", sql)
 		}
 	}
@@ -90,7 +100,10 @@ func TestNeedsTextAnalysis(t *testing.T) {
 		"SELECT * FROM u WHERE a = 2 AND [b] = N'x'",
 	}
 	for _, sql := range skip {
-		if needsTextAnalysis(sql, literalMatcher.scan(sql)) {
+		if strings.HasPrefix(sql, "SELECT") && gate(long+sql) {
+			t.Errorf("needsTextAnalysis(long text, %q) = true, want false (gate too wide)", sql)
+		}
+		if gate(sql) {
 			t.Errorf("needsTextAnalysis(%q) = true, want false (gate too wide)", sql)
 		}
 	}

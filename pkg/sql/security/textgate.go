@@ -69,9 +69,9 @@ var callNames = func() map[string]bool {
 }()
 
 // needsTextAnalysis reports whether analyzeText can report anything for sql,
-// given the literals present in it. false is only returned when no finding is
+// given the literals present in it and where its filter words end. false is only returned when no finding is
 // possible.
-func needsTextAnalysis(sql string, present litSet) bool {
+func needsTextAnalysis(sql string, present litSet, words *wordEnds) bool {
 	if gateAlways.filter.pass(present) {
 		return true
 	}
@@ -81,7 +81,7 @@ func needsTextAnalysis(sql string, present litSet) bool {
 	if gateSlash.filter.pass(present) && strings.ContainsAny(sql, "\r\n") {
 		return true
 	}
-	if (gateOr.filter.pass(present) || gateFilter.filter.pass(present) || gateAnd.filter.pass(present)) && orOrConstantFilter(sql) {
+	if words.n > 0 && orOrConstantFilter(sql, words) {
 		return true
 	}
 	if gateParen.filter.pass(present) && callMayBeListed(sql) {
@@ -97,6 +97,19 @@ func needsTextAnalysis(sql string, present litSet) bool {
 // OR; that only makes a match more likely.
 func mayStartWord(sql string, i int) bool {
 	return i == 0 || !wordStart(sql[i-1])
+}
+
+// gateWords returns the literals orOrConstantFilter wants the positions of.
+func gateWords() (ids litSet) {
+	for _, p := range []*compiledPattern{&gateOr, &gateFilter, &gateAnd} {
+		ids[0] |= p.filter.all[0]
+		ids[1] |= p.filter.all[1]
+		for _, m := range p.filter.anyOf {
+			ids[0] |= m[0]
+			ids[1] |= m[1]
+		}
+	}
+	return ids
 }
 
 // filterInitial maps the first letter of WHERE, HAVING, QUALIFY, PREWHERE,
@@ -120,47 +133,63 @@ func asciiLetter(c byte) bool {
 // QUALIFY, PREWHERE or AND followed by a condition that may be a constant
 // comparison: its first operand is not a plain column name, or it compares a
 // column with itself. Without an OR these are the only tautologies the analysis
-// reports. One pass looks for all of these words.
-func orOrConstantFilter(sql string) bool {
-	var second byte // the letter that makes sql[k-1:k+1] begin a keyword, or 0
-	for k := range len(sql) {
+// reports. words holds where the first of these letter sequences end; only a
+// text with more of them than it can hold is searched further.
+func orOrConstantFilter(sql string, words *wordEnds) bool {
+	from := 0
+	for _, e := range words.end[:words.n] {
+		from = int(e)
+		n := 5 // WHERE, or the end of PREWHERE
+		switch sql[from-1] | 0x20 {
+		case 'r':
+			n = 2 // OR
+		case 'd':
+			n = 3 // AND
+		case 'g':
+			n = 6 // HAVING
+		case 'y':
+			n = 7 // QUALIFY
+		default:
+			if from >= 8 && equalFoldLower(sql[from-8:from], "prewhere") {
+				n = 8
+			}
+		}
+		if filterWordMatters(sql, from-n, n) {
+			return true
+		}
+	}
+	if words.n < len(words.end) {
+		return false
+	}
+	var second byte // the letter that makes sql[i-1:i+1] begin a word, or 0
+	for i := from; i < len(sql); i++ {
 		// One comparison of two letters: "a" alone is too common for a branch
 		// on the first letter to be predictable. No byte|0x20 is 0.
-		b := sql[k]
+		b := sql[i]
 		hit := b|0x20 == second
 		second = filterInitial[b]
 		if !hit {
 			continue
 		}
-		i := k - 1
-		if !mayStartWord(sql, i) {
-			continue
-		}
-		var kw string
-		c := sql[i] | 0x20
-		switch c {
-		case 'o':
-			kw = "or"
-		case 'a':
-			kw = "and"
-		case 'w':
-			kw = "where"
-		case 'h':
-			kw = "having"
-		case 'q':
-			kw = "qualify"
-		default:
-			kw = "prewhere"
-		}
-		n := len(kw)
-		if i+n > len(sql) || !equalFoldLower(sql[i:i+n], kw) || i+n < len(sql) && wordPart(sql[i+n]) {
-			continue
-		}
-		if c == 'o' || conditionMayBeConstant(sql, i+n) && (c != 'a' || !andOfConstantBetween(sql, i)) {
-			return true
+		for _, kw := range [...]string{"and", "or", "where", "having", "qualify", "prewhere"} {
+			if at, n := i-1, len(kw); at+n <= len(sql) && equalFoldLower(sql[at:at+n], kw) {
+				if filterWordMatters(sql, at, n) {
+					return true
+				}
+				break
+			}
 		}
 	}
 	return false
+}
+
+// filterWordMatters reports whether the n letters at sql[i], which spell one of
+// the words of orOrConstantFilter, are a whole word that makes it true.
+func filterWordMatters(sql string, i, n int) bool {
+	if !mayStartWord(sql, i) || i+n < len(sql) && wordPart(sql[i+n]) {
+		return false
+	}
+	return n == len("or") || conditionMayBeConstant(sql, i+n) && (n != len("and") || !andOfConstantBetween(sql, i))
 }
 
 // andOfConstantBetween reports whether the AND at sql[i] is certainly the one of

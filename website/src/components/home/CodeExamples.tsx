@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { FadeIn } from '@/components/ui/FadeIn';
 import { SectionHeading } from '@/components/home/SectionHeading';
 import { CodeExamplesTabs, type ApiExample } from '@/components/home/CodeExamplesTabs';
 
@@ -28,14 +27,11 @@ function loadExamples(): ApiExample[] {
 export function CodeExamples() {
   return (
     <section aria-labelledby="api-heading" className="home-section">
-      <div className="home-width grid gap-10 lg:grid-cols-[18rem_1fr] lg:gap-16">
+      <CodeExamplesTabs examples={loadExamples()}>
         <SectionHeading id="api-heading" title="Simple, powerful API">
           One package and one function call for each job.
         </SectionHeading>
-        <FadeIn className="min-w-0">
-          <CodeExamplesTabs examples={loadExamples()} />
-        </FadeIn>
-      </div>
+      </CodeExamplesTabs>
     </section>
   );
 }

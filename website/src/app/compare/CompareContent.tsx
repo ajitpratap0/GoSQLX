@@ -15,6 +15,13 @@ for (const page of COMPETITOR_PAGES) {
   }
 }
 
+// The same for the values: one for GoSQLX and one per library in every row.
+for (const row of FEATURE_GROUPS.flatMap((group) => group.rows)) {
+  if (row.values.length !== LIBRARIES.length + 1) {
+    throw new Error(`Compare table row "${row.feature}" does not have a value for every library`);
+  }
+}
+
 export function CompareContent() {
   return (
     <>

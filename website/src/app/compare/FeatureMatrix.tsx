@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
 import { reducedMotion } from '@/lib/motion';
-import { NOT_ASSESSED, tally, type Cell, type FeatureGroup, type Library } from './features';
+import { NOT_ASSESSED, differing, tally, type Cell, type FeatureGroup, type Library } from './matrix';
 
 function Mark({ yes }: { yes: boolean }) {
   return (
@@ -50,16 +50,23 @@ const FIRST = 'py-3 pr-2';
  */
 export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; libraries: Library[]; groups: FeatureGroup[] }) {
   const [chosen, setChosen] = useState(0);
+  // Follows `chosen` once scrolling stops. Rows and announcements wait for it, so
+  // passing a column neither moves the table mid-swipe nor reads its name aloud.
+  const [settled, setSettled] = useState(0);
+  const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [onlyDifferences, setOnlyDifferences] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLTableCellElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // With the filter on, choosing another library changes the rows as well.
-  useMoveOnChange(frame, onlyDifferences ? chosen : 'all');
+  useMoveOnChange(frame, onlyDifferences ? settled : 'all');
 
   const library = libraries[chosen];
-  const counts = tally(groups, chosen);
+  const summary = (index: number) => {
+    const { differ, same, unknown } = tally(groups, index);
+    return `${differ} rows differ, ${same} match${unknown > 0 ? `, ${unknown} not assessed` : ''}.`;
+  };
 
   const choose = (index: number) => {
     const el = scroller.current;
@@ -69,6 +76,7 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
       return;
     }
     setChosen(index);
+    setSettled(index);
   };
 
   const followScroll = () => {
@@ -82,6 +90,8 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
       bar.scrollLeft = names.offsetLeft + ((at + 0.5) * names.offsetWidth) / libraries.length - bar.clientWidth / 2;
     }
     setChosen(Math.round(at));
+    clearTimeout(settling.current);
+    settling.current = setTimeout(setSettled, 120, Math.round(at));
   };
 
   // Turning a phone switches layouts; bring the chosen column back next to GoSQLX.
@@ -92,26 +102,28 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    let width = el.clientWidth;
     const resized = new ResizeObserver(() => {
+      if (el.clientWidth === width) return; // only the number of rows changed
+      width = el.clientWidth;
       if (column.current) el.scrollLeft = chosenNow.current * column.current.offsetWidth;
     });
     resized.observe(el);
     return () => {
       resized.disconnect();
+      clearTimeout(settling.current);
     };
   }, []);
 
-  const visible = groups
-    .map((g) => ({ ...g, rows: g.rows.filter((r) => !onlyDifferences || r.values[0] !== r.values[chosen + 1]) }))
-    .filter((g) => g.rows.length > 0);
+  const visible = onlyDifferences ? differing(groups, settled) : groups;
 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
-        <p aria-live="polite" className="min-h-10 text-sm text-fg-muted md:min-h-0">
-          GoSQLX and <span className="font-medium text-fg">{library.label}</span>: {counts.differ} rows differ, {counts.same} match
-          {counts.unknown > 0 && `, ${counts.unknown} not assessed`}.
+        <p className="min-h-10 text-sm text-fg-muted md:min-h-0">
+          GoSQLX and <span className="font-medium text-fg">{library.label}</span>: {summary(chosen)}
         </p>
+        <p role="status" className="sr-only">{settled === chosen && `${library.label}: ${summary(settled)}`}</p>
         <label className="group flex min-h-11 cursor-pointer items-center gap-3 text-sm text-fg">
           <input
             type="checkbox"

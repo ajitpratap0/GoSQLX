@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/Button';
 import { SectionHeading } from '@/components/home/SectionHeading';
 import { ReproduceSnippet } from '@/components/home/ReproduceSnippet';
 import { COMPETITOR_PAGES } from './competitors';
-import { FEATURE_GROUPS, LIBRARIES, NOT_ASSESSED } from './features';
+import { FEATURE_GROUPS, LIBRARIES } from './features';
+import { NOT_ASSESSED } from './matrix';
 import { FeatureMatrix } from './FeatureMatrix';
 import './compare.css';
 

@@ -8,7 +8,14 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { remark } from 'remark';
-import { remarkChangelogHeadings, remarkChangelogRepoLinks, remarkGithubIssueRefs, rewriteRepoLink } from '../src/lib/remark-changelog.ts';
+import {
+  remarkChangelogHeadings,
+  remarkChangelogRepoLinks,
+  remarkCollectHeadings,
+  remarkGithubIssueRefs,
+  rewriteRepoLink,
+} from '../src/lib/remark-changelog.ts';
+import { countChanges, filterQuery, groupByYear, newerThan, parseFilter, releaseName } from '../src/lib/releases.ts';
 
 const require = createRequire(import.meta.url);
 const { splitChangelog, slugFor, describe } = require('./split-changelog.js');
@@ -273,4 +280,66 @@ test('CHANGELOG.md: no release body keeps a repo-relative link after rewriting',
       .filter((u) => !/^([a-z][a-z0-9+.-]*:|\/|#)/i.test(u));
     assert.deepEqual(bad, [], `v${r.version} still has repo-relative links`);
   }
+});
+
+// --- changelog index: counts, filters and headings ---
+
+test('remarkCollectHeadings: rendered levels, unique ids, h2 and h3 only', async () => {
+  const headings = [];
+  await remark()
+    .use(remarkChangelogHeadings)
+    .use(remarkCollectHeadings, headings)
+    .process('### Added\n\n#### The `ast` package\n\n##### Deep\n\n### Added\n');
+  assert.deepEqual(headings, [
+    { id: 'added', text: 'Added', level: 2 },
+    { id: 'the-ast-package', text: 'The ast package', level: 3 },
+    { id: 'added-1', text: 'Added', level: 2 },
+  ]);
+});
+
+test('countChanges: top-level items per kind, ignoring nested items, fences and other sections', () => {
+  const body = [
+    '### Breaking Changes',
+    '- a',
+    '  - nested',
+    '### Added - Parser (PR #1)',
+    '- b',
+    '#### Sub-section',
+    '- c',
+    '```',
+    '- not an item',
+    '```',
+    '### Goals Achieved',
+    '- d',
+    '### Bug Fixes',
+    '* e',
+  ].join('\n');
+  assert.deepEqual(countChanges(body), { breaking: 1, added: 2, fixed: 1 });
+});
+
+test('releaseName: drops the version prefix', () => {
+  assert.equal(releaseName('v1.18.2 — SQL Server Fixes & Go 1.26.12'), 'SQL Server Fixes & Go 1.26.12');
+  assert.equal(releaseName('v1.0.2'), '');
+});
+
+test('changelog filters: read from the URL, ignore unknown values, keep newer releases', () => {
+  const releases = [
+    { slug: 'v2-0-0', date: '2026-02-01' },
+    { slug: 'v1-1-0', date: '2026-01-01' },
+    { slug: 'v1-0-0', date: '2025-12-01' },
+  ];
+  assert.deepEqual(parseFilter('?since=v1-1-0&changes=fixed', releases), { since: 'v1-1-0', kind: 'fixed' });
+  assert.deepEqual(parseFilter('?since=v9&changes=x', releases), { since: undefined, kind: undefined });
+  assert.equal(filterQuery({ since: 'v1-1-0', kind: 'fixed' }), '?since=v1-1-0&changes=fixed');
+  assert.equal(filterQuery({}), '');
+  assert.deepEqual(newerThan(releases, 'v1-0-0').map((r) => r.slug), ['v2-0-0', 'v1-1-0']);
+  assert.deepEqual(newerThan(releases, 'v2-0-0'), []);
+  assert.equal(newerThan(releases), releases);
+  assert.deepEqual(groupByYear(releases).map((g) => [g.year, g.releases.length]), [['2026', 2], ['2025', 1]]);
+});
+
+test('changelog index: release notes never reach the client list (they made the page 594 KB)', () => {
+  const blog = readFileSync(path.resolve(here, '../src/lib/blog.ts'), 'utf-8');
+  const summaries = blog.slice(blog.indexOf('export function getReleaseSummaries'));
+  assert.match(summaries, /return \{ slug, version, date, name, summary: [^}]*changes: countChanges\(content\) \};/);
 });

@@ -5,6 +5,7 @@
  * file directly (see scripts/changelog.test.mjs).
  */
 import type { Definition, Heading, Image, Link, Parent, PhrasingContent, Root, Text } from 'mdast';
+import GithubSlugger from 'github-slugger';
 import { SKIP, visit } from 'unist-util-visit';
 
 export const GITHUB_REPO_URL = 'https://github.com/ajitpratap0/GoSQLX';
@@ -27,6 +28,31 @@ export function remarkChangelogHeadings() {
       const depth = Math.min(node.depth - shift, previous + 1, 6);
       node.depth = Math.max(depth, 2) as Heading['depth'];
       previous = node.depth;
+    });
+  };
+}
+
+export interface CollectedHeading {
+  id: string;
+  text: string;
+  level: number;
+}
+
+/**
+ * Adds the page's h2 and h3 headings to `out`, for its table of contents. Runs
+ * after remarkChangelogHeadings, so levels are the rendered ones. Ids match the
+ * ones rehype-slug gives the same headings.
+ */
+export function remarkCollectHeadings(out: CollectedHeading[]) {
+  return (tree: Root) => {
+    const slugger = new GithubSlugger();
+    visit(tree, 'heading', (node: Heading) => {
+      let text = '';
+      visit(node, (child) => {
+        if (child.type === 'text' || child.type === 'inlineCode') text += child.value;
+      });
+      const id = slugger.slug(text);
+      if (node.depth <= 3) out.push({ id, text: text.trim(), level: node.depth });
     });
   };
 }

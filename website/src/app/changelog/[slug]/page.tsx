@@ -6,7 +6,18 @@ import { renderMarkdown } from '@/lib/markdown';
 import { JsonLd } from '@/components/JsonLd';
 import { blogPostHref, getAllPosts, getPostBySlug, getPostSlugs } from '@/lib/blog';
 import { docRouteForRepoPath } from '@/lib/docs';
-import { remarkChangelogHeadings, remarkChangelogRepoLinks, remarkGithubIssueRefs } from '@/lib/remark-changelog';
+import {
+  remarkChangelogHeadings,
+  remarkChangelogRepoLinks,
+  remarkCollectHeadings,
+  remarkGithubIssueRefs,
+  type CollectedHeading,
+} from '@/lib/remark-changelog';
+import { countChanges, releaseName } from '@/lib/releases';
+import { Toc } from '@/components/docs/Toc';
+import { formatReleaseDate } from '../format-date';
+import { ReleaseCounts } from '../ReleaseCounts';
+import { ReleaseLink } from '../ReleaseLink';
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -40,8 +51,10 @@ export default async function BlogPostPage({ params }: Props) {
 
   // Release pages link repo files at the release tag; a version-less post falls back to main.
   const ref = /^\d+\.\d+\.\d+/.test(post.version) ? `v${post.version}` : undefined;
+  const headings: CollectedHeading[] = [];
   const content = await renderMarkdown(post.content, [
     remarkChangelogHeadings,
+    [remarkCollectHeadings, headings],
     remarkGithubIssueRefs,
     [remarkChangelogRepoLinks, { ref, resolveDocRoute: docRouteForRepoPath }],
   ]);
@@ -51,6 +64,8 @@ export default async function BlogPostPage({ params }: Props) {
   const currentIndex = allPosts.findIndex((p) => p.slug === slug);
   const prevPost = currentIndex < allPosts.length - 1 ? allPosts[currentIndex + 1] : null;
   const nextPost = currentIndex > 0 ? allPosts[currentIndex - 1] : null;
+
+  const name = releaseName(post.title);
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -101,36 +116,37 @@ export default async function BlogPostPage({ params }: Props) {
   return (
     <>
       <JsonLd data={[jsonLd, breadcrumbJsonLd]} />
-      <div className="min-h-screen py-20 px-4">
-        <article className="max-w-3xl mx-auto">
-        {/* Back link */}
+      <div aria-hidden="true" className="read-line fixed inset-x-0 top-16 z-40" />
+      <div className="home-width py-16 sm:py-20">
         <Link
           href="/changelog"
-          className="inline-flex items-center gap-1.5 text-sm text-fg-subtle hover:text-fg-muted transition-colors mb-8"
+          className="inline-flex min-h-11 items-center gap-1.5 text-sm text-fg-muted transition-colors hover:text-fg"
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M10 4l-4 4 4 4" />
-          </svg>
-          Back to Changelog
+          <span aria-hidden="true">←</span>
+          All releases
         </Link>
 
-        {/* Header */}
-        <header className="mb-10">
-          <div className="flex items-center gap-3 mb-3">
-            <span className="inline-block bg-accent/10 border border-accent/20 rounded-full px-3.5 py-1 text-xs font-medium text-accent">
-              v{post.version}
-            </span>
+        <header className="mt-4 mb-10 max-w-3xl border-b border-border pb-8">
+          <h1 className="text-3xl font-bold text-balance sm:text-4xl">
+            <span className="stat-number font-semibold">v{post.version}</span>
+            {name && <span className="mt-2 block">{name}</span>}
+          </h1>
+          <div className="mt-4 flex flex-wrap items-baseline gap-x-6 gap-y-2">
             {post.date && (
-              <time className="text-sm text-fg-subtle" dateTime={post.date}>
-                {formatDate(post.date)}
+              <time className="text-sm text-fg-muted" dateTime={post.date}>
+                {formatReleaseDate(post.date, 'long')}
               </time>
             )}
+            <ReleaseCounts changes={countChanges(post.content)} />
           </div>
-          <h1 className="text-3xl font-bold tracking-tight">{post.title}</h1>
         </header>
 
+        <div className="xl:grid xl:grid-cols-[minmax(0,48rem)_16rem] xl:justify-between xl:gap-16">
+        <article className="min-w-0 max-w-3xl">
+        <Toc headings={headings} variant="collapsible" />
+
         {/* Content */}
-        <div className="prose prose-invert prose-dark max-w-none prose-headings:font-semibold prose-a:text-accent prose-a:underline prose-a:decoration-accent/50 prose-a:underline-offset-2 prose-a:hover:decoration-accent prose-hr:border-border [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto">
+        <div className="prose prose-invert prose-dark max-w-none break-words prose-headings:font-semibold prose-a:text-accent prose-a:underline prose-a:decoration-accent/50 prose-a:underline-offset-2 prose-a:hover:decoration-accent prose-hr:border-border [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto">
           {content}
         </div>
 
@@ -174,9 +190,9 @@ export default async function BlogPostPage({ params }: Props) {
         })()}
 
         {/* Navigation */}
-        <nav className="mt-16 pt-8 border-t border-border flex justify-between gap-4">
+        <nav aria-label="Other releases" className="mt-16 pt-8 border-t border-border flex justify-between gap-4">
           {prevPost ? (
-            <Link
+            <ReleaseLink
               href={blogPostHref(prevPost.slug)}
               className="group flex flex-col text-sm"
             >
@@ -184,12 +200,12 @@ export default async function BlogPostPage({ params }: Props) {
               <span className="text-fg-muted group-hover:text-fg transition-colors">
                 {prevPost.title}
               </span>
-            </Link>
+            </ReleaseLink>
           ) : (
             <div />
           )}
           {nextPost ? (
-            <Link
+            <ReleaseLink
               href={blogPostHref(nextPost.slug)}
               className="group flex flex-col text-sm text-right ml-auto"
             >
@@ -197,22 +213,17 @@ export default async function BlogPostPage({ params }: Props) {
               <span className="text-fg-muted group-hover:text-fg transition-colors">
                 {nextPost.title}
               </span>
-            </Link>
+            </ReleaseLink>
           ) : (
             <div />
           )}
         </nav>
         </article>
+        <div className="hidden xl:block">
+          <Toc headings={headings} />
+        </div>
+        </div>
       </div>
     </>
   );
-}
-
-function formatDate(dateStr: string): string {
-  try {
-    const d = new Date(dateStr + 'T00:00:00');
-    return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-  } catch {
-    return dateStr;
-  }
 }

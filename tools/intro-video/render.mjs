@@ -1,20 +1,21 @@
 // Renders the intro video: npm ci && npm run render
 // Needs ffmpeg, a Chromium (CHROMIUM=/path/to/it) and the fonts Inter and JetBrains Mono installed.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
-const frames = path.join(root, 'output', 'frames');
-const videos = path.join(root, '../../website/public/videos');
+process.chdir(root);
+const frames = 'output/frames';
+const videos = '../../website/public/videos';
 const profile = mkdtempSync(path.join(tmpdir(), 'intro-video-'));
 const TIMEOUT_MS = 5 * 60 * 1000;
 
 rmSync(frames, { recursive: true, force: true });
-mkdirSync(videos, { recursive: true });
+mkdirSync('../../website/public/videos', { recursive: true });
 
 let finished;
 const done = new Promise((resolve, reject) => {
@@ -63,4 +64,4 @@ ffmpeg('-framerate', '30', '-i', path.join(frames, '%06d.png'),
   '-movflags', '+faststart', '-map_metadata', '-1', video);
 // Shown before the video plays: the finished syntax tree.
 ffmpeg('-ss', '10', '-i', video, '-frames:v', '1', '-c:v', 'libwebp', '-quality', '82', path.join(videos, 'gosqlx-intro.webp'));
-console.log(`${video}: ${Math.round(statSync(video).size / 1024)} KB`);
+console.log(`Wrote ${video}`);

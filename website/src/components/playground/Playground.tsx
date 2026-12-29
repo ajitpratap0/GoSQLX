@@ -197,14 +197,14 @@ export default function Playground() {
 
   const gif = useMemo(
     () =>
-      api && results.source !== null
+      highlighter && results.source !== null
         ? {
             sql: results.source,
             dialect: DIALECTS.find((d) => d.value === dialect)?.label ?? dialect,
-            highlight: async (text: string) => (await api.highlight(text, dialect)).spans,
+            highlight: highlighter,
           }
         : null,
-    [api, results.source, dialect],
+    [highlighter, results.source, dialect],
   );
 
   const { copied, flash } = useCopyFeedback();

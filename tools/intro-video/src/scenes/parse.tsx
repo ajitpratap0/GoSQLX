@@ -99,11 +99,12 @@ export default makeScene2D(function* (view) {
   const HEIGHT = 84;
   const nodes = rows.map((row, i) => {
     const at = NODES[i];
-    const parent = NODES[PARENTS[i]];
-    const edge = parent && ((
+    const root = i === 0;
+    const parent = NODES[root ? 0 : PARENTS[i]];
+    const edge = root ? null : ((
       <Line
         points={[
-          [parent.x, parent.y + HEIGHT / 2 - (i > 0 && PARENTS[i] === 0 ? 14 : 0)],
+          [parent.x, parent.y + HEIGHT / 2 - (PARENTS[i] === 0 ? 14 : 0)],
           [parent.x, at.y - HEIGHT / 2 - 22],
           [at.x, at.y - HEIGHT / 2 - 22],
           [at.x, at.y - HEIGHT / 2],
@@ -115,7 +116,6 @@ export default makeScene2D(function* (view) {
         zIndex={-1}
       />
     ) as Line);
-    const root = i === 0;
     const box = (
       <Rect x={at.x} y={at.y} width={WIDTH} height={root ? HEIGHT - 28 : HEIGHT} radius={10} fill={COLORS.panel} stroke={root ? COLORS.accent : COLORS.line} lineWidth={2} opacity={0} />
     ) as Rect;

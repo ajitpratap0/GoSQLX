@@ -15,9 +15,9 @@ export function Modal({ title, onClose, className = '', children }: {
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
+    // No close() on cleanup: removing the element closes it, and React's development
+    // double run would otherwise send a late close event that dismisses the dialog.
+    ref.current?.showModal();
   }, []);
 
   return (

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import type { AstDocument } from "./astJson";
-import type { HighlightSpan } from "./bridgeTypes";
+import type { HighlightSource } from "./editorHighlight";
 
 const FILE_NAME = "gosqlx-query.gif";
 
@@ -29,7 +29,7 @@ export interface SaveGifProps {
   sql: string;
   ast: AstDocument;
   dialect: string;
-  highlight: (sql: string) => Promise<readonly HighlightSpan[]>;
+  highlight: HighlightSource;
 }
 
 /** Turns the parsed query into an animated GIF the visitor can save or share. */
@@ -51,7 +51,7 @@ export default function SaveGif({ sql, ast, dialect, highlight }: SaveGifProps) 
     setFailed(false);
     try {
       const [{ exportGif }, spans] = await Promise.all([import("./gifExport"), highlight(sql)]);
-      const blob = await exportGif({ sql, ast, spans, dialect });
+      const blob = await exportGif({ sql, ast, spans: spans ?? [], dialect });
       const url = await toDataUrl(blob);
       if (mounted.current) setMade({ file: new File([blob], FILE_NAME, { type: "image/gif" }), url });
     } catch (error) {

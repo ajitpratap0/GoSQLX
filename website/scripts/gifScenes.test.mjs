@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import demos from '../src/generated/home-demos.json' with { type: 'json' };
 import { buildTree, spanAt, wrapSql } from '../src/components/playground/gifScenes.ts';
 
-const demos = JSON.parse(readFileSync(new URL('../src/generated/home-demos.json', import.meta.url), 'utf8'));
 const textOf = (sql, columns) => wrapSql(sql, columns).map((l) => sql.slice(l.start, l.end));
 
 test('wrapSql keeps the lines, breaks long ones at spaces and loses nothing', () => {

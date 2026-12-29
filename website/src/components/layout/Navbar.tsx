@@ -4,6 +4,7 @@ import { Mark } from '@/components/brand/Mark';
 import { useState, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { m, AnimatePresence, useScroll, useTransform } from 'motion/react';
+import { swap } from '@/lib/motion';
 import { NAV_LINKS } from '@/lib/constants';
 import { Button } from '@/components/ui/Button';
 import dynamic from 'next/dynamic';
@@ -30,17 +31,17 @@ function HamburgerIcon({ open }: { open: boolean }) {
       <m.span
         className="block h-0.5 w-full bg-fg-muted rounded-full origin-center"
         animate={open ? { rotate: 45, y: 7 } : { rotate: 0, y: 0 }}
-        transition={{ duration: 0.2 }}
+        transition={swap}
       />
       <m.span
         className="block h-0.5 w-full bg-fg-muted rounded-full"
         animate={open ? { opacity: 0 } : { opacity: 1 }}
-        transition={{ duration: 0.15 }}
+        transition={swap}
       />
       <m.span
         className="block h-0.5 w-full bg-fg-muted rounded-full origin-center"
         animate={open ? { rotate: -45, y: -7 } : { rotate: 0, y: 0 }}
-        transition={{ duration: 0.2 }}
+        transition={swap}
       />
     </div>
   );
@@ -161,7 +162,7 @@ export function Navbar() {
             initial={{ height: 0, opacity: 0, pointerEvents: 'none' }}
             animate={{ height: 'auto', opacity: 1, pointerEvents: 'auto' }}
             exit={{ height: 0, opacity: 0, pointerEvents: 'none' }}
-            transition={{ duration: 0.25, ease: 'easeInOut' }}
+            transition={swap}
             className="lg:hidden overflow-hidden border-t border-fg/[0.06] bg-bg backdrop-blur-xl"
           >
             <div className="px-4 py-4 space-y-1">

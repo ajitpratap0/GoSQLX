@@ -1,35 +1,17 @@
 'use client';
 
-import { Fragment, memo, useDeferredValue, useState } from 'react';
+import { Fragment, memo, useDeferredValue, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
-import { AnimatePresence, LazyMotion, m } from 'motion/react';
 import demos from '@/generated/home-demos.json';
+import { useLinkedHighlight } from '@/components/ui/useLinkedHighlight';
+import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
+import { settle, useScrollProgress } from '@/components/ui/useScrollProgress';
 import { diffWords, type SqlWord } from '@/lib/sql-diff';
 
-const SECTION_ID = 'dialect-switcher';
-
-/** Fetches the layout animation code only once the visitor is about a screen away from the demo. */
-async function loadLayoutFeatures() {
-  await new Promise<void>((resolve) => {
-    const el = document.getElementById(SECTION_ID);
-    if (!el) {
-      resolve();
-      return;
-    }
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry.isIntersecting) return;
-        observer.disconnect();
-        resolve();
-      },
-      { rootMargin: '800px' },
-    );
-    observer.observe(el);
-  });
-  return (await import('@/lib/motion-layout-features')).default;
-}
-
 const { sql: SOURCE, outputs } = demos.transpile;
+
+/** Shown in the server HTML, which has no scroll position. */
+const START = 'sqlserver';
 
 export interface DialectOption {
   name: string;
@@ -38,8 +20,7 @@ export interface DialectOption {
   corpus: { pass: number; total: number };
 }
 
-const move = { type: 'spring' as const, stiffness: 420, damping: 38 };
-const PANE = 'min-h-40 whitespace-pre-wrap p-4 font-mono text-[0.8125rem] leading-7 text-fg-muted sm:p-5 sm:text-sm sm:leading-8';
+const PANE = 'min-h-[9.5rem] whitespace-pre-wrap p-3 font-mono text-[0.8125rem] leading-6 text-fg-muted sm:min-h-44 sm:p-5 sm:text-sm sm:leading-8';
 
 function Source({ lines }: { lines: SqlWord[][] }) {
   return (
@@ -51,11 +32,7 @@ function Source({ lines }: { lines: SqlWord[][] }) {
             {line.map((word, j) => (
               <Fragment key={word.key}>
                 {j > 0 && word.spaced && ' '}
-                <span
-                  className={`transition-colors duration-300 ${
-                    word.unique ? 'text-fg underline decoration-accent-warm decoration-2 underline-offset-4' : ''
-                  }`}
-                >
+                <span data-link={word.key} className={word.unique ? 'text-fg underline decoration-accent-warm decoration-2 underline-offset-4' : undefined}>
                   {word.text}
                 </span>
               </Fragment>
@@ -67,29 +44,28 @@ function Source({ lines }: { lines: SqlWord[][] }) {
   );
 }
 
-/** Words that both translations share slide to their new place; new ones fade in. */
+/** Words that both translations share move to their new place; new ones fade in. */
 function Output({ lines, label }: { lines: SqlWord[][]; label: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  useMoveOnChange(ref, label);
   return (
-    <pre className={PANE} role="region" aria-label={label}>
+    <pre ref={ref} className={`relative ${PANE}`} role="region" aria-label={label}>
       <code>
-        <AnimatePresence initial={false} mode="popLayout">
-          {lines.flatMap((line, i) =>
-            line.map((word, j) => (
-              <Fragment key={word.key}>
-                {j === 0 ? i > 0 && '\n' : word.spaced && ' '}
-                <m.span
-                  layout="position"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ layout: move, opacity: { duration: 0.25, delay: 0.1 } }}
-                  className={`inline-block ${word.unique ? 'rounded bg-brand/15 px-1 leading-6 text-fg' : ''}`}
-                >
-                  {word.text}
-                </m.span>
-              </Fragment>
-            )),
-          )}
-        </AnimatePresence>
+        {lines.flatMap((line, i) =>
+          line.map((word, j) => (
+            <Fragment key={word.key}>
+              {/* A new node per translation: a moved space would count as a layout shift. */}
+              <Fragment key={label}>{j === 0 ? i > 0 && '\n' : word.spaced && ' '}</Fragment>
+              <span
+                data-move={word.key}
+                data-link={word.key}
+                className={`inline-block ${word.unique ? 'rounded bg-brand/15 px-1 leading-6 text-fg' : ''}`}
+              >
+                {word.text}
+              </span>
+            </Fragment>
+          )),
+        )}
       </code>
     </pre>
   );
@@ -99,29 +75,29 @@ function Output({ lines, label }: { lines: SqlWord[][]; label: string }) {
 const Translation = memo(function Translation({ active, corpusStatus }: { active: DialectOption; corpusStatus: string }) {
   const output = outputs[active.key];
   const outputLines = diffWords(output, SOURCE);
-  const unchanged = outputLines.flat().every((w) => !w.unique);
+  const panes = useRef<HTMLDivElement>(null);
+  useLinkedHighlight(panes);
 
   return (
     <>
-      <div className="code-surface mt-4 grid overflow-hidden md:grid-cols-2">
+      <div ref={panes} className="code-surface mt-4 grid overflow-hidden md:grid-cols-2">
         <div className="min-w-0 border-b border-code-border md:border-b-0 md:border-r">
-          <p className="border-b border-code-border px-4 py-2.5 text-xs text-fg-muted sm:px-5">MySQL</p>
+          <p className="border-b border-code-border px-4 py-2 text-xs text-fg-muted sm:px-5">MySQL</p>
           <Source lines={diffWords(SOURCE, output)} />
         </div>
         <div className="min-w-0">
-          <p className="border-b border-code-border px-4 py-2.5 text-xs text-fg-muted sm:px-5">{active.name}</p>
+          <p className="border-b border-code-border px-4 py-2 text-xs text-fg-muted sm:px-5">{active.name}</p>
           <Output lines={outputLines} label={`${active.name} query`} />
         </div>
       </div>
       <p className="sr-only" role="status">{`${active.name}: ${output}`}</p>
 
-      <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 text-sm text-fg-muted">
-        <p>
-          {unchanged ? 'Nothing to rewrite here except the optional backticks. ' : ''}
+      <div className="mt-3 grid items-baseline gap-x-6 text-sm sm:grid-cols-[1fr_auto] text-fg-muted">
+        <p key={active.key} className="min-h-[3.75rem] sm:min-h-10">
           GoSQLX parses, formats and re-parses {active.corpus.pass} of {active.corpus.total} {active.name} statements in its
           production-style test corpus{corpusStatus && ` (${corpusStatus})`}.
         </p>
-        <Link href={active.href} className="link-arrow inline-flex min-h-11 items-center text-accent hover:underline">
+        <Link key={active.href} href={active.href} className="link-arrow inline-flex min-h-11 items-center justify-self-start text-accent hover:underline">
           {active.name} coverage notes
         </Link>
       </div>
@@ -129,45 +105,69 @@ const Translation = memo(function Translation({ active, corpusStatus }: { active
   );
 });
 
-export function DialectSwitcher({ dialects, corpusStatus }: { dialects: DialectOption[]; corpusStatus: string }) {
-  const [active, setActive] = useState<DialectOption>(dialects.find((d) => d.key === 'sqlserver') ?? dialects[0]);
+export function DialectSwitcher({ dialects, corpusStatus, children }: {
+  dialects: DialectOption[];
+  corpusStatus: string;
+  /** The section heading. It holds still together with the demo. */
+  children: ReactNode;
+}) {
+  const last = dialects.length - 1;
+  const start = dialects.findIndex((d) => d.key === START);
+  const [active, setActive] = useState(start);
   const shown = useDeferredValue(active);
+  const track = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+
+  const seek = useScrollProgress(track, {
+    mode: 'pin',
+    rest: start / last,
+    onProgress: (p) => {
+      setActive(Math.round(p * last));
+      // On phones the row of names is wider than the screen; keep the marker in view.
+      const row = strip.current;
+      if (!row) return;
+      const at = settle(p * last);
+      row.style.setProperty('--at', at.toFixed(3));
+      row.scrollLeft = (at / last) * (row.scrollWidth - row.clientWidth);
+    },
+  });
 
   return (
-    <LazyMotion features={loadLayoutFeatures}>
-      <fieldset id={SECTION_ID} className="mt-10">
-        <legend className="sr-only">Translate the query to</legend>
-        <div className="grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-8">
-          {dialects.map((d) => (
-            <label
-              key={d.key}
-              className="relative flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-3 text-sm font-medium text-fg-muted transition-colors hover:text-fg has-checked:text-fg has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent"
-            >
-              <input
-                type="radio"
-                name="dialect"
-                value={d.key}
-                checked={d.key === active.key}
-                onChange={() => {
-                  setActive(d);
-                }}
-                className="sr-only"
+    <div ref={track} className="scroll-track" style={{ '--travel': 190 } as CSSProperties}>
+      <div className="scroll-pin">
+        {children}
+        <fieldset className="mt-6 min-w-0 sm:mt-10">
+          <legend className="sr-only">Translate the query to</legend>
+          <div ref={strip} className="no-scrollbar overflow-x-auto p-0.5" style={{ '--at': start } as CSSProperties}>
+            <div className="relative grid min-w-[48rem]" style={{ '--count': dialects.length, gridTemplateColumns: 'repeat(var(--count), 1fr)' } as CSSProperties}>
+              <span
+                aria-hidden="true"
+                className="marker inset-y-0 rounded-lg border border-fg/15 bg-fg/[0.08]"
               />
-              {d.key === active.key && (
-                <m.span
-                  layoutId="dialect-active"
-                  transition={move}
-                  aria-hidden="true"
-                  className="absolute inset-0 rounded-lg border border-fg/15 bg-fg/[0.08]"
-                />
-              )}
-              <span className="relative">{d.name}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+              {dialects.map((d, i) => (
+                <label
+                  key={d.key}
+                  className="relative flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-2 text-sm font-medium text-fg-muted transition-colors hover:text-fg has-checked:text-fg has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-accent"
+                >
+                  <input
+                    type="radio"
+                    name="dialect"
+                    value={d.key}
+                    checked={i === active}
+                    onChange={() => {
+                      seek(i / last);
+                    }}
+                    className="sr-only"
+                  />
+                  {d.name}
+                </label>
+              ))}
+            </div>
+          </div>
+        </fieldset>
 
-      <Translation active={shown} corpusStatus={corpusStatus} />
-    </LazyMotion>
+        <Translation active={dialects[shown]} corpusStatus={corpusStatus} />
+      </div>
+    </div>
   );
 }

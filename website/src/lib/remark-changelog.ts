@@ -52,7 +52,7 @@ export function remarkCollectHeadings(out: CollectedHeading[]) {
         if (child.type === 'text' || child.type === 'inlineCode') text += child.value;
       });
       const id = slugger.slug(text);
-      if (node.depth <= 3) out.push({ id, text: text.trim(), level: node.depth });
+      if (id && node.depth <= 3) out.push({ id, text: text.trim(), level: node.depth });
     });
   };
 }

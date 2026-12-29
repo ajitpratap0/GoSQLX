@@ -8,9 +8,11 @@ import Link from 'next/link';
  * instead of when it scrolls into view. Release pages are large, and the
  * default would download many of them just for scrolling the list.
  */
-export function ReleaseLink(props: Omit<ComponentProps<typeof Link>, 'prefetch'>) {
+export function ReleaseLink(props: Omit<ComponentProps<typeof Link>, 'prefetch' | 'onPointerEnter' | 'onFocus' | 'onTouchStart'>) {
   const [intent, setIntent] = useState(false);
-  const arm = () => setIntent(true);
+  const arm = () => {
+    setIntent(true);
+  };
   return (
     <Link {...props} prefetch={intent ? null : false} onPointerEnter={arm} onFocus={arm} onTouchStart={arm} />
   );

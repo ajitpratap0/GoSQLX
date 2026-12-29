@@ -80,7 +80,8 @@ export function filterQuery({ since, kind }: ReleaseFilter): string {
 
 /** `releases` is newest first, so everything before `since` is newer than it. */
 export function newerThan(releases: ReleaseSummary[], since?: string): ReleaseSummary[] {
-  return since ? releases.slice(0, releases.findIndex((r) => r.slug === since)) : releases;
+  const at = releases.findIndex((r) => r.slug === since);
+  return at === -1 ? releases : releases.slice(0, at);
 }
 
 /** Groups releases by calendar year, keeping their order. */

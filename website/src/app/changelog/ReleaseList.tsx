@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore, type Dispatch } from 'react';
 import { FadeIn } from '@/components/ui/FadeIn';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
 import { blogPostHref } from '@/lib/blog-slug';
@@ -50,8 +50,12 @@ function subscribe(onChange: () => void) {
   };
 }
 
-/** The filter lives in the URL, so it can be shared and survives Back from a release page. */
-function useFilter(releases: ReleaseSummary[]): [ReleaseFilter, (next: ReleaseFilter) => void] {
+/**
+ * The filter lives in the URL, so it can be shared and survives Back from a
+ * release page. The page is prerendered without it, so a shared link shows the
+ * full list until hydration.
+ */
+function useFilter(releases: ReleaseSummary[]): [ReleaseFilter, Dispatch<ReleaseFilter>] {
   const search = useSyncExternalStore(subscribe, () => window.location.search, () => '');
   const setFilter = (next: ReleaseFilter) => {
     window.history.replaceState(null, '', window.location.pathname + filterQuery(next));
@@ -101,7 +105,9 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
             <select
               id="since"
               value={filter.since ?? ''}
-              onChange={(e) => setFilter({ ...filter, since: e.target.value || undefined })}
+              onChange={(e) => {
+                setFilter({ ...filter, since: e.target.value || undefined });
+              }}
               className="mt-2 min-h-11 w-full rounded-lg border border-border-strong bg-bg-raised px-3 text-sm text-fg"
             >
               <option value="">Show every release</option>
@@ -126,7 +132,9 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
                     key={kind}
                     type="button"
                     aria-pressed={on}
-                    onClick={() => setFilter({ ...filter, kind: on ? undefined : kind })}
+                    onClick={() => {
+                      setFilter({ ...filter, kind: on ? undefined : kind });
+                    }}
                     className={`pressable min-h-11 shrink-0 rounded-lg border px-3 text-sm lg:min-h-9 ${
                       on
                         ? 'border-fg bg-fg text-bg'
@@ -149,7 +157,9 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
             {filtered && (
               <button
                 type="button"
-                onClick={() => setFilter({})}
+                onClick={() => {
+                  setFilter({});
+                }}
                 className="min-h-11 text-accent underline decoration-accent/50 underline-offset-2 hover:decoration-accent"
               >
                 Clear filters

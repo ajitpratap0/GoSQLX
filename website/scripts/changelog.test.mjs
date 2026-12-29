@@ -335,6 +335,7 @@ test('changelog filters: read from the URL, ignore unknown values, keep newer re
   assert.deepEqual(newerThan(releases, 'v1-0-0').map((r) => r.slug), ['v2-0-0', 'v1-1-0']);
   assert.deepEqual(newerThan(releases, 'v2-0-0'), []);
   assert.equal(newerThan(releases), releases);
+  assert.equal(newerThan(releases, 'v9-9-9'), releases);
   assert.deepEqual(groupByYear(releases).map((g) => [g.year, g.releases.length]), [['2026', 2], ['2025', 1]]);
 });
 

@@ -31,7 +31,7 @@ export function useReadingMark(
       const range = document.documentElement.scrollHeight - window.innerHeight;
       const line = window.innerHeight * Math.min(1, window.scrollY / Math.max(1, range));
       const y = line - root.getBoundingClientRect().top;
-      const next = called ?? rows.findLast((row) => row.offsetTop <= y) ?? rows[0];
+      const next = called ?? rows.findLast((row) => row.offsetTop <= y) ?? rows.at(0);
       if (next === current) return;
       current = next;
       el.toggleAttribute('data-placed', next !== undefined);
@@ -59,14 +59,16 @@ export function useReadingMark(
 
     update();
     window.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('resize', replace, { passive: true });
+    // Row offsets change with the width, a font swap or a new row.
+    const resized = new ResizeObserver(replace);
+    resized.observe(root);
     root.addEventListener('pointerover', callByPointer);
     root.addEventListener('pointerleave', release);
     root.addEventListener('focusin', call);
     root.addEventListener('focusout', release);
     return () => {
       window.removeEventListener('scroll', schedule);
-      window.removeEventListener('resize', replace);
+      resized.disconnect();
       root.removeEventListener('pointerover', callByPointer);
       root.removeEventListener('pointerleave', release);
       root.removeEventListener('focusin', call);

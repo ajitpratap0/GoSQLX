@@ -10,6 +10,8 @@ const REST = 200;
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
+type Ref = RefObject<HTMLElement | null>;
+
 interface Options {
   count: number;
   onStep: Dispatch<number>;
@@ -24,7 +26,7 @@ interface Options {
  * - `--steps`: 0 to `count`, exactly how far the scroll has come. Only after
  *   `go` it travels there on a spring.
  * - `--pin-top`: where `held` sticks. `--pin-height` and `--lead`: its height,
- *   and that of the part above its last child, for the reveal in the CSS.
+ *   and that of the part above `demo`, for the reveal in the CSS.
  * - `data-in-view`: the demo is in place and the page is at rest, so its
  *   StepTimer may run.
  *
@@ -32,7 +34,7 @@ interface Options {
  * while the demo stays in place, so scrolling on continues from there. Where
  * nothing sticks (reduced motion, very short screens) it only sets the step.
  */
-export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefObject<HTMLElement | null>, options: Options) {
+export function useScrollSteps(track: Ref, held: Ref, demo: Ref, options: Options) {
   const latest = useRef(options);
   const goer = useRef<Dispatch<number> | null>(null);
   useEffect(() => {
@@ -42,7 +44,8 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefOb
   useEffect(() => {
     const el = track.current;
     const pin = held.current;
-    if (!el || !pin) return;
+    const body = demo.current;
+    if (!el || !pin || !body) return;
 
     let start = 0;
     let end = 0;
@@ -106,7 +109,7 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefOb
       const top = Math.round(spare >= 0 ? HEADER + spare / 2 : screen - height);
       el.style.setProperty('--pin-top', `${top}px`);
       el.style.setProperty('--pin-height', `${height}px`);
-      el.style.setProperty('--lead', `${(pin.lastElementChild as HTMLElement).offsetTop}px`);
+      el.style.setProperty('--lead', `${body.offsetTop}px`);
       const box = el.getBoundingClientRect();
       start = box.top + window.scrollY - top;
       end = start + box.height - height;
@@ -145,7 +148,7 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefOb
       window.removeEventListener('resize', measure);
       goer.current = null;
     };
-  }, [track, held]);
+  }, [track, held, demo]);
 
   return useCallback((step: number) => {
     goer.current?.(step);

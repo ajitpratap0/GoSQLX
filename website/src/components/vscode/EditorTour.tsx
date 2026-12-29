@@ -118,6 +118,7 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const [rests, setRests] = useState(0);
   const trackRef = useRef<HTMLDivElement>(null);
   const pinRef = useRef<HTMLDivElement>(null);
+  const tourRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const problemsRef = useRef<HTMLUListElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
@@ -127,7 +128,7 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const listButton = useRef<HTMLButtonElement>(null);
   const step = STEPS[active].id;
 
-  const go = useScrollSteps(trackRef, pinRef, {
+  const go = useScrollSteps(trackRef, pinRef, tourRef, {
     count: STEPS.length,
     onStep: (i) => {
       setPointed(null);
@@ -190,6 +191,7 @@ export function EditorTour({ children }: { children: ReactNode }) {
         {children}
         {/* Any choice in the demo, also by keyboard, ends the automatic steps. The Play button decides for itself. */}
         <div
+          ref={tourRef}
           className={`${styles.tour} reveal`}
           onClickCapture={(e) => {
             if (!playButton.current?.contains(e.target as Node)) setPlaying(false);

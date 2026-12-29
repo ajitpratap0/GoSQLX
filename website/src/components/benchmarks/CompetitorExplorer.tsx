@@ -24,8 +24,10 @@ const formatNs = (ns: number) => `${Math.round(ns).toLocaleString('en-US')} ns`;
 /** Pick one benchmark query and compare every parser's median time for it. */
 export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerParser[]; queries: ExplorerQuery[] }) {
   const [activeId, setActiveId] = useState(queries[0].id);
+  const options = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   useScrollProgress(list, { mode: 'enter' });
+  useMoveOnChange(options, activeId);
   useMoveOnChange(list, activeId);
 
   const at = Math.max(0, queries.findIndex((q) => q.id === activeId));
@@ -56,8 +58,8 @@ export function CompetitorExplorer({ parsers, queries }: { parsers: ExplorerPars
 
       <fieldset className="hidden min-w-0 lg:block">
         <legend className="mb-2 px-3 text-sm font-medium text-fg">Query</legend>
-        <div className="relative" style={{ '--count': queries.length, '--at': at } as CSSProperties}>
-          <span aria-hidden="true" className="bench-marker" />
+        <div ref={options} className="relative" style={{ '--count': queries.length, '--at': at } as CSSProperties}>
+          <span aria-hidden="true" data-move="marker" className="bench-marker" />
           {queries.map((q) => (
             <label key={q.id} className="bench-option">
               <input

@@ -20,8 +20,11 @@ export function ScrollClock({ max, children }: { max: number; children: ReactNod
     <div ref={ref}>
       {children}
       <p className="mt-6 text-xs text-fg-muted">
-        Shorter is faster. Scrolling runs the clock:{' '}
-        <span ref={clock} aria-hidden="true" className="stat-number text-fg">{time(1)}</span>
+        Shorter is faster.
+        <span className="motion-reduce:hidden">
+          {' '}Scrolling runs the clock:{' '}
+          <span ref={clock} aria-hidden="true" className="stat-number text-fg">{time(1)}</span>
+        </span>
       </p>
     </div>
   );

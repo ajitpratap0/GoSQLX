@@ -19,7 +19,7 @@
   height: 100%;
   border-radius: 999px;
   transform: translateX(calc(min(var(--value), var(--p, 1) * 100) * 1% - 100%));
-  transition: --value var(--dur-move) var(--ease-out);
+  transition: --value var(--dur-move) var(--ease-spring);
 }
 
 .bench-option {
@@ -41,23 +41,22 @@
   color: var(--fg);
 }
 
-/* The vertical form of .marker in motion.css. */
+/* The selected query. useMoveOnChange slides it, so holding an arrow key keeps its speed. */
 .bench-marker {
   position: absolute;
-  inset: 0 0 auto;
+  inset-inline: 0;
+  top: calc(100% / var(--count) * var(--at, 0));
   height: calc(100% / var(--count));
   border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
   border-radius: 0.5rem;
   background: color-mix(in srgb, var(--fg) 8%, transparent);
-  transform: translateY(calc(var(--at, 0) * 100%));
-  transition: transform var(--dur-move) var(--ease-out);
 }
 .bench-option:has(:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.bench-chevron { transition: transform var(--dur-move) var(--ease-out); }
+.bench-chevron { transition: transform var(--dur-swap) var(--ease-out); }
 .bench-details[open] .bench-chevron { transform: rotate(90deg); }
 
 .bench-table { width: 100%; text-align: left; font-size: 0.875rem; }

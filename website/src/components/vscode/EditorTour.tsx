@@ -1,20 +1,23 @@
 'use client';
 
-import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import demo from '@/generated/vscode-demo.json';
 import { PROJECT } from '@/data/metrics';
 import { highlightSql } from '@/lib/sql-highlight';
 import { useLinkedHighlight } from '@/components/ui/useLinkedHighlight';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
-import { settle, useScrollProgress } from '@/components/ui/useScrollProgress';
+import { useScrollProgress } from '@/components/ui/useScrollProgress';
 import { editorLines, type Problem } from './editor-text';
 import styles from './editor-tour.module.css';
 
 type StepId = 'errors' | 'help' | 'complete' | 'lint' | 'format';
 type Profile = keyof typeof demo.lint;
 
-/** The published v1.20.0 extension has no lint setting yet; the label goes away with the next version bump. */
+/**
+ * The published v1.20.0 extension has no lint setting yet; the note goes away with the next version bump.
+ * The extension's package.json can't tell: in the repository it already lists the unreleased setting.
+ */
 const LINT_IS_PUBLISHED = PROJECT.version !== 'v1.20.0';
 
 const PROFILES: { id: Profile; label: string }[] = [
@@ -75,6 +78,28 @@ const LAST = STEPS.length - 1;
 /** The text a problem points at and its row in the list light up together. */
 const linkId = (p: Problem) => `${p.line}-${p.start}`;
 
+function LintProfiles({ profile, onChange }: { profile: Profile; onChange: (profile: Profile) => void }) {
+  const ref = useRef<HTMLFieldSetElement>(null);
+  useMoveOnChange(ref, profile);
+  return (
+    <fieldset ref={ref} className={`${styles.choices} swap-in`}>
+      <legend className="sr-only">Lint profile</legend>
+      {PROFILES.map((p) => (
+        <label key={p.id}>
+          <input type="radio" name="lint-profile" checked={p.id === profile} onChange={() => { onChange(p.id); }} className="sr-only" />
+          {p.label}
+        </label>
+      ))}
+      <span
+        aria-hidden="true"
+        data-move="marker"
+        className={styles.mark}
+        style={{ left: `${(PROFILES.findIndex((p) => p.id === profile) / PROFILES.length) * 100}%`, width: `${100 / PROFILES.length}%` }}
+      />
+    </fieldset>
+  );
+}
+
 /** The heading comes in as children, so it stays in view with the editor and is not client code. */
 export function EditorTour({ children }: { children: ReactNode }) {
   const [active, setActive] = useState(0);
@@ -84,6 +109,9 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const [formatted, setFormatted] = useState(true);
   const trackRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
+  const stepsRef = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const problemsRef = useRef<HTMLUListElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLDivElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
@@ -95,10 +123,8 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const seek = useScrollProgress(trackRef, {
     mode: 'pin',
     rest: 0,
-    onProgress: (p) => {
-      const position = p * STEPS.length;
-      setActive(Math.min(LAST, Math.floor(position)));
-      tabsRef.current?.style.setProperty('--at', settle(Math.min(LAST, Math.max(0, position - 0.5))).toFixed(3));
+    onProgress: (_, goal) => {
+      setActive(Math.min(LAST, Math.floor(goal * STEPS.length)));
     },
   });
   const select = (i: number) => {
@@ -122,11 +148,16 @@ export function EditorTour({ children }: { children: ReactNode }) {
     format: formatted ? demo.formatted : demo.lint.full,
   }[step];
 
-  useMoveOnChange(codeRef, file.sql);
+  useMoveOnChange(tabsRef, active);
+  useMoveOnChange(stepsRef, active);
+  useMoveOnChange(codeRef, file.sql, { fadeOut: true });
+  useMoveOnChange(popupRef, `${step} ${picked}`, { fadeOut: true });
+  useMoveOnChange(problemsRef, file);
   useLinkedHighlight(windowRef);
   const lines = editorLines(file.sql, file.problems, highlightSql);
   const help = demo.hovers.find((h) => h.word === word);
   const count = file.problems.length;
+  const problems = file.problems.map((p, i, all) => ({ p, id: `${p.code}-${all.slice(0, i).filter((q) => q.code === p.code).length}` }));
   const summary = count === 0 ? 'No problems' : `${count} ${count === 1 ? 'problem' : 'problems'}`;
 
   return (
@@ -140,132 +171,133 @@ export function EditorTour({ children }: { children: ReactNode }) {
                 {s.tab}
               </button>
             ))}
-            <span aria-hidden="true" className={`marker ${styles.mark}`} />
+            <span
+              aria-hidden="true"
+              data-move="marker"
+              className={styles.mark}
+              style={{ left: `${(active / STEPS.length) * 100}%`, width: `${100 / STEPS.length}%` }}
+            />
           </div>
 
-          <ol className={styles.steps}>
-            {STEPS.map((s, i) => (
-              <li key={s.id} data-active={i === active ? '' : undefined} style={{ '--i': i } as CSSProperties}>
-                <h3>
-                  <span className="lg:hidden">{s.title}</span>
-                  <button type="button" className="max-lg:hidden" aria-current={i === active ? 'step' : undefined} onClick={() => { select(i); }}>
-                    {s.title}
-                  </button>
-                </h3>
-                <p>{s.body}</p>
-              </li>
-            ))}
-          </ol>
-
-        <div ref={windowRef} className={styles.window} role="group" aria-label="Example file in the editor">
-          <div className={styles.bar}>
-            <span className="font-mono text-fg">orders.sql</span>
-            {step === 'lint' && (
-              <fieldset className={`${styles.choices} swap-in`}>
-                <legend className="sr-only">Lint profile</legend>
-                {PROFILES.map((p) => (
-                  <label key={p.id}>
-                    <input type="radio" name="lint-profile" checked={p.id === profile} onChange={() => { setProfile(p.id); }} className="sr-only" />
-                    {p.label}
-                  </label>
-                ))}
-              </fieldset>
-            )}
-            {step === 'format' && (
-              <button type="button" className={`${styles.action} pressable swap-in`} onClick={() => { setFormatted(!formatted); }}>
-                {formatted ? 'Undo' : 'Format SQL'}
-              </button>
-            )}
-            {step === 'complete' && picked !== null && (
-              <button ref={undoButton} type="button" className={`${styles.action} pressable swap-in`} onClick={() => { pick(null); }}>
-                Undo
-              </button>
-            )}
+          <div ref={stepsRef} className={styles.steps}>
+            <ol>
+              {STEPS.map((s, i) => (
+                <li key={s.id} data-active={i === active ? '' : undefined} style={{ '--row': i + 1 } as CSSProperties}>
+                  <h3>
+                    <span className="lg:hidden">{s.title}</span>
+                    <button type="button" className="max-lg:hidden" aria-current={i === active ? 'step' : undefined} onClick={() => { select(i); }}>
+                      {s.title}
+                    </button>
+                  </h3>
+                  <p>{s.body}</p>
+                </li>
+              ))}
+            </ol>
+            <span aria-hidden="true" data-move="marker" className={styles.rail} style={{ '--row': active + 1 } as CSSProperties} />
           </div>
 
-          <div className={styles.body}>
-            <div ref={codeRef} tabIndex={0} className={`${styles.code} font-mono`} role="region" aria-label="SQL in the editor">
-              <code>
-                {lines.map((words, row) => (
-                  <span key={row} className={styles.line}>
-                    {words.map((w, i) => {
-                      const end = i > 0 ? words[i - 1].start + words[i - 1].text.length : 0;
-                      const content = w.pieces.map((p, j) => (
-                        <span key={j} className={p.cls} data-problem={p.problem && (p.problem.error ? 'error' : 'warning')} data-link={p.problem && linkId(p.problem)}>
-                          {p.text}
-                        </span>
-                      ));
-                      const hasHelp = step === 'help' && demo.hovers.some((h) => h.word === w.text);
-                      return (
-                        <span key={w.key}>
-                          {' '.repeat(w.start - end)}
-                          {hasHelp ? (
-                            <button
-                              type="button"
-                              data-move={w.key}
-                              className={styles.lookup}
-                              aria-pressed={w.text === word}
-                              onPointerEnter={() => { setWord(w.text); }}
-                              onFocus={() => { setWord(w.text); }}
-                              onClick={() => { setWord(w.text); }}
-                            >
-                              {content}
-                            </button>
-                          ) : (
-                            <span data-move={w.key} className={styles.word}>
-                              {content}
-                            </span>
-                          )}
-                        </span>
-                      );
-                    })}
-                    {step === 'complete' && row === lines.length - 1 && <span className={styles.caret} aria-hidden="true" />}
-                    {'\n'}
-                  </span>
-                ))}
-              </code>
+          <div ref={windowRef} className={styles.window} role="group" aria-label="Example file in the editor">
+            <div className={styles.bar}>
+              <span className="font-mono text-fg">orders.sql</span>
+              {step === 'lint' && <LintProfiles profile={profile} onChange={setProfile} />}
+              {step === 'format' && (
+                <button type="button" className={`${styles.action} pressable swap-in`} onClick={() => { setFormatted(!formatted); }}>
+                  {formatted ? 'Undo' : 'Format SQL'}
+                </button>
+              )}
+              {step === 'complete' && picked !== null && (
+                <button ref={undoButton} type="button" className={`${styles.action} pressable swap-in`} onClick={() => { pick(null); }}>
+                  Undo
+                </button>
+              )}
             </div>
 
-            {step === 'help' && help && (
-              <div className={`${styles.popup} swap-in`} role="status">
-                <p className="text-fg">
-                  <strong>{help.word.toUpperCase()}</strong> {help.summary}
-                </p>
-                <p className="mt-1 font-mono text-xs text-fg-muted">{help.example}</p>
+            <div className={styles.body}>
+              <div ref={codeRef} tabIndex={0} className={`${styles.code} font-mono`} role="region" aria-label="SQL in the editor">
+                <code>
+                  {lines.map((words, row) => (
+                    <span key={row} className={styles.line}>
+                      {words.map((w, i) => {
+                        const end = i > 0 ? words[i - 1].start + words[i - 1].text.length : 0;
+                        const content = w.pieces.map((p, j) => (
+                          <span key={j} className={p.cls} data-problem={p.problem && (p.problem.error ? 'error' : 'warning')} data-link={p.problem && linkId(p.problem)}>
+                            {p.text}
+                          </span>
+                        ));
+                        const hasHelp = step === 'help' && demo.hovers.some((h) => h.word === w.text);
+                        return (
+                          <span key={w.key}>
+                            {' '.repeat(w.start - end)}
+                            {hasHelp ? (
+                              <button
+                                type="button"
+                                data-move={w.key}
+                                className={styles.lookup}
+                                aria-pressed={w.text === word}
+                                onPointerEnter={() => { setWord(w.text); }}
+                                onFocus={() => { setWord(w.text); }}
+                                onClick={() => { setWord(w.text); }}
+                              >
+                                {content}
+                              </button>
+                            ) : (
+                              <span data-move={w.key} className={styles.word}>
+                                {content}
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })}
+                      {step === 'complete' && row === lines.length - 1 && <span className={styles.caret} aria-hidden="true" />}
+                      {/* A new node per query: a moved line break would count as a layout shift. */}
+                      <Fragment key={file.sql}>{'\n'}</Fragment>
+                    </span>
+                  ))}
+                </code>
               </div>
-            )}
-            {step === 'complete' && picked === null && (
-              <ul className={`${styles.popup} ${styles.list} swap-in`} aria-label="Suggestions">
-                {demo.suggestions.map((s, i) => (
-                  <li key={s.label}>
-                    <button ref={i === 0 ? listButton : undefined} type="button" onClick={() => { pick(s.label); }}>
-                      <span className="font-mono text-fg">{s.label}</span>
-                      <span className="text-fg-muted">{s.detail}</span>
-                    </button>
+
+              <div ref={popupRef} className={styles.popups}>
+                {step === 'help' && help && (
+                  <div data-move="help" className={styles.popup} role="status">
+                    <p className="text-fg">
+                      <strong>{help.word.toUpperCase()}</strong> {help.summary}
+                    </p>
+                    <p className="mt-1 font-mono text-xs text-fg-muted">{help.example}</p>
+                  </div>
+                )}
+                {step === 'complete' && picked === null && (
+                  <ul data-move="list" className={`${styles.popup} ${styles.list}`} aria-label="Suggestions">
+                    {demo.suggestions.map((s, i) => (
+                      <li key={s.label}>
+                        <button ref={i === 0 ? listButton : undefined} type="button" onClick={() => { pick(s.label); }}>
+                          <span className="font-mono text-fg">{s.label}</span>
+                          <span className="text-fg-muted">{s.detail}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <div className={styles.problems}>
+              <p className={styles.count} role="status">
+                {summary}
+              </p>
+              <ul ref={problemsRef} aria-label="Problems">
+                {problems.map(({ p, id }) => (
+                  <li key={id} data-move={id} data-link={linkId(p)}>
+                    <span className={p.error ? 'text-danger' : 'text-warn'}>{p.code}</span>
+                    <span className="min-w-0 text-fg">{p.text}</span>
+                    <span className="text-fg-muted">
+                      {p.line + 1}:{p.start + 1}
+                    </span>
                   </li>
                 ))}
               </ul>
-            )}
-          </div>
-
-          <div className={styles.problems}>
-            <p className={styles.count} role="status">
-              {summary}
-            </p>
-            <ul aria-label="Problems">
-              {file.problems.map((p) => (
-                <li key={`${step}-${p.line}-${p.start}-${p.code}`} data-link={linkId(p)} className="swap-in">
-                  <span className={p.error ? 'text-danger' : 'text-warn'}>{p.code}</span>
-                  <span className="min-w-0 text-fg">{p.text}</span>
-                  <span className="text-fg-muted">
-                    {p.line + 1}:{p.start + 1}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            </div>
           </div>
         </div>
-      </div>
       </div>
     </div>
   );

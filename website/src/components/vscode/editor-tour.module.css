@@ -3,6 +3,11 @@
 .track { --travel: 260; }
 
 .tour {
+  /* Sizes of the editor. Taller screens get a larger one, so the demo fills them. */
+  --code-size: clamp(0.7rem, 3.1vw, 0.875rem);
+  --code-line: 1.75rem;
+  --row-size: 0.8125rem;
+  --row-line: 1.375rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   margin-top: 1rem;
@@ -10,7 +15,6 @@
 
 /* Small screens: tabs, the editor, then the text of the current step. */
 .tabs {
-  --count: 5;
   position: relative;
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -26,19 +30,27 @@
 .tabs button:hover,
 .tabs button[aria-current] { color: var(--fg); }
 .mark {
+  position: absolute;
   bottom: 0;
   height: 2px;
   background: var(--brand);
+  pointer-events: none;
 }
 
 /* All step texts share one cell, so the block keeps its height between steps. */
 .steps {
+  position: relative;
   display: grid;
   order: 1;
   margin-top: 1rem;
 }
-.steps li { grid-area: 1 / 1; }
-.steps li:not([data-active]) { visibility: hidden; }
+.steps ol { display: contents; }
+.steps li {
+  grid-area: 1 / 1;
+  transition: opacity var(--dur-swap) var(--ease-out), visibility var(--dur-swap);
+}
+.steps li:not([data-active]) { visibility: hidden; opacity: 0; }
+.rail { display: none; }
 .steps h3 { font-size: 1.125rem; }
 .steps p {
   margin-top: 0.25rem;
@@ -51,12 +63,19 @@
   .tabs { display: none; }
   .steps { gap: 1.5rem; }
   .steps li { grid-area: auto; }
-  .steps li:not([data-active]) { visibility: visible; }
+  .steps li:not([data-active]) { visibility: visible; opacity: 1; }
 }
 
-/* Large screens: every step is listed beside the editor, on a rail that fills as you scroll. */
+@media (min-width: 48rem) and (min-height: 60rem) {
+  .tour { --code-size: 1.375rem; --code-line: 3rem; --row-size: 1rem; --row-line: 2rem; }
+  .steps p { font-size: 1.0625rem; }
+}
+
+/* Large screens: every step is listed beside the editor, on a rail. One mark slides to the current step. */
 @media (min-width: 64rem) {
   .tour {
+    --code-size: 1rem;
+    --code-line: 2rem;
     grid-template-columns: 22rem minmax(0, 1fr);
     column-gap: 3.5rem;
     margin-top: 2.5rem;
@@ -70,22 +89,25 @@
   }
   .steps li {
     position: relative;
-    grid-area: auto;
+    grid-area: var(--row) / 1;
     padding: 0.5rem 0 0.5rem 1.25rem;
   }
-  .steps li:not([data-active]) { visibility: visible; }
-  .steps li::before,
-  .steps li::after {
+  .steps li:not([data-active]) { visibility: visible; opacity: 1; }
+  .steps li::before {
     content: '';
     position: absolute;
     inset: 0 auto 0 0;
     width: 2px;
     background: color-mix(in srgb, var(--fg) 10%, transparent);
   }
-  .steps li::after {
+  /* As tall as a title, so it can travel without changing its size. */
+  .rail {
+    display: block;
+    grid-area: var(--row) / 1;
+    width: 2px;
+    height: 2.5rem;
     background: var(--brand);
-    transform: scaleY(clamp(0, (var(--p, 0) * 5 - var(--i)) * 2.5, 1));
-    transform-origin: top;
+    pointer-events: none;
   }
   .steps h3 { font-size: 1rem; }
   .steps button { width: 100%; text-align: left; cursor: pointer; }
@@ -95,6 +117,16 @@
   .steps li:hover h3,
   .steps li[data-active] h3 { color: var(--fg); }
   .steps p { font-size: 0.8125rem; }
+}
+@media (min-width: 64rem) and (min-height: 52rem) {
+  .tour { --code-size: 1.25rem; --code-line: 2.5rem; --row-size: 0.875rem; --row-line: 1.625rem; }
+  .steps h3 { font-size: 1.125rem; }
+  .steps p { font-size: 0.9375rem; }
+}
+@media (min-width: 64rem) and (min-height: 64rem) {
+  .tour { --code-size: 1.375rem; --code-line: 3rem; --row-size: 0.9375rem; --row-line: 2rem; }
+  .steps li { padding-block: 1rem; }
+  .steps .rail { height: 3.5rem; }
 }
 .steps kbd {
   padding: 0.1em 0.4em;
@@ -107,6 +139,8 @@
 .steps code { font-size: 0.9em; color: var(--fg); }
 
 .window {
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--code-border);
   border-radius: 0.75rem;
@@ -115,36 +149,40 @@
 .bar {
   display: flex;
   height: 3rem;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   padding-inline: 1rem 0.25rem;
   border-bottom: 1px solid var(--code-border);
   font-size: 0.8125rem;
 }
-.choices { display: flex; }
+.choices {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
 .choices label,
 .action {
   display: inline-flex;
   min-height: 2.75rem;
   align-items: center;
+  justify-content: center;
   padding-inline: 0.75rem;
   border-radius: 0.5rem;
   font-weight: 500;
   color: var(--fg-muted);
   cursor: pointer;
 }
+.choices label { transition: color var(--dur-press); }
 .choices label:hover { color: var(--fg); }
-.choices label:has(:checked) {
-  color: var(--fg);
-  text-decoration: underline 2px var(--brand);
-  text-underline-offset: 0.4em;
-}
+.choices label:has(:checked) { color: var(--fg); }
 .choices label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 .action { color: var(--accent); }
 
 .body {
   position: relative;
-  height: 8.5rem;
+  height: calc(4 * var(--code-line) + 1.5rem);
+  flex: none;
 }
 .code {
   position: relative;
@@ -153,8 +191,8 @@
   padding-block: 0.75rem;
   white-space: pre;
   counter-reset: line;
-  font-size: clamp(0.7rem, 3.1vw, 0.875rem);
-  line-height: 1.75rem;
+  font-size: var(--code-size);
+  line-height: var(--code-line);
 }
 .line { display: block; padding-right: 1rem; }
 .line::before {
@@ -191,11 +229,13 @@
   background: var(--fg);
 }
 
+.popups { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .popup {
+  pointer-events: auto;
   position: absolute;
   left: 2.25rem;
   right: 1rem;
-  top: 4.75rem;
+  top: calc(2 * var(--code-line) + 1.25rem);
   max-width: 26rem;
   padding: 0.75rem 1rem;
   border: 1px solid var(--code-border);
@@ -205,8 +245,7 @@
   font-size: 0.875rem;
 }
 .list {
-  top: 6.25rem;
-  z-index: 1;
+  top: calc(3 * var(--code-line) + 1rem);
   max-width: 20rem;
   padding: 0.25rem;
 }
@@ -226,30 +265,24 @@
 .list button:focus-visible { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 
 .problems {
-  height: 13.5rem;
+  min-height: calc(8 * var(--row-line) + 2.75rem);
+  flex: 1;
   border-top: 1px solid var(--code-border);
-  font-size: 0.8125rem;
+  font-size: var(--row-size);
 }
 .count { padding: 0.5rem 1rem 0.25rem; font-weight: 500; color: var(--fg-muted); }
-.problems ul { padding-inline: 1rem; }
+.problems ul { position: relative; padding-inline: 1rem; }
 .problems li {
   display: grid;
-  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  grid-template-columns: 4em minmax(0, 1fr) auto;
   gap: 0.5rem;
-  line-height: 1.375rem;
+  line-height: var(--row-line);
 }
 /* Rows of a longer list stay on one line, so the panel never needs its own scrolling. */
 .problems li:not(:only-child) > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-@media (min-width: 64rem) {
-  .body { height: 9.5rem; }
-  .code { font-size: 1rem; line-height: 2rem; }
-  .popup { top: 5.5rem; }
-  .list { top: 7.25rem; }
-  .problems { height: 14rem; }
 }
 /* Fits all five suggestions where a mouse makes 44px rows unnecessary. */
 @media (hover: hover) and (pointer: fine) {

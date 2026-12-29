@@ -28,3 +28,8 @@ test('formatting keeps every word key, so each word can move to its new place', 
   const keys = (state) => editorLines(state.sql, state.problems, highlightSql).flat().map((w) => w.key).sort();
   assert.deepEqual(keys(demo.formatted), keys(demo.lint.full));
 });
+
+test('the data has what the page asks for by name', () => {
+  assert.ok(demo.hovers.some((h) => h.word === 'where'));
+  assert.deepEqual(Object.keys(demo.lint).sort(), ['core', 'full', 'off']);
+});

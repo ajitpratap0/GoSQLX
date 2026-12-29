@@ -264,7 +264,7 @@ body {
 
 /* Homepage sections share the header's width, so every left edge lines up. */
 .home-section {
-  padding-block: clamp(4rem, 8vw, 7rem);
+  padding-block: clamp(3.5rem, 6vw, 5rem);
   border-top: 1px solid var(--border);
 }
 
@@ -324,13 +324,14 @@ body {
    layout holds at every width.
    ========================================================================== */
 .parse-stage {
-  --split: clamp(0, (var(--p, 1) - 0.06) / 0.34, 1);
-  --grow: clamp(0, (var(--p, 1) - 0.5) / 0.42, 1);
+  --split: clamp(0, (var(--p, 1) - 0.03) / 0.41, 1);
+  --grow: clamp(0, (var(--p, 1) - 0.47) / 0.5, 1);
   --gap: 2cqw;
-  --line: 9.5rem;  /* where the query sits before it becomes a tree */
+  --height: clamp(20rem, 100svh - 26rem, 27rem);  /* fills the screen it is pinned to */
+  --line: 47.5;  /* where the query sits before it becomes a tree, in percent */
   container-type: inline-size;
   position: relative;
-  height: 20rem;
+  height: var(--height);
   overflow: hidden;
 }
 @media (min-width: 768px) {
@@ -353,7 +354,7 @@ body {
   white-space: nowrap;
   transform: translate(
     calc((1 - var(--b)) * (50cqw + var(--mid) * 1ch + var(--a) * var(--order) * var(--gap)) + var(--b) * var(--x) * 1cqw),
-    calc((1 - var(--b)) * var(--line) + var(--b) * var(--y) * 1rem)
+    calc(((1 - var(--b)) * var(--line) + var(--b) * var(--y)) * var(--height) / 100)
   );
 }
 /* FROM and WHERE become field names, so their tokens give way to the labels. */
@@ -393,10 +394,11 @@ body {
 
 /* The branches are uncovered from the root down as the tokens arrive. */
 .parse-branches {
-  --c: clamp(0, var(--grow) * 1.8 - 0.8, 1);
+  --c0: clamp(0, var(--grow) * 1.6 - 0.6, 1);
+  --c: calc(var(--c0) * var(--c0) * (3 - 2 * var(--c0)));
   position: absolute;
   inset: 0;
-  clip-path: inset(0 0 calc((1 - var(--c)) * 100%) 0);
+  mask-image: linear-gradient(#000 calc(var(--c) * 130% - 30%), transparent calc(var(--c) * 130%));
 }
 
 /* The rule beside each stage fills while that stage plays. */

@@ -3,21 +3,26 @@
 
    1. Motion follows the visitor. Scrolling drives it directly, in both
       directions (.reveal, useScrollProgress). Nothing plays on a timer.
-   2. A press, swap or move started by a click, tap or key uses one curve and
-      one of three durations.
+   2. A press or swap uses --ease-out. Anything that travels uses the spring:
+      it picks speed up and loses it gradually, and a new target bends its
+      path instead of restarting it.
    3. A selection is one marker that slides (.marker), not one per item.
    4. An element that stays on screen moves to its new place (useMoveOnChange);
       only new content fades in (.swap-in).
-   5. Only transform, opacity, clip-path and colour are animated.
+   5. Nothing starts, stops or disappears in one frame. A pinned demo slows into
+      its place and out of it, and leaving words fade.
+   6. Only transform, opacity, clip-path and colour are animated.
 
    Hooks: src/components/ui/useScrollProgress.ts, useMoveOnChange.ts,
    useLinkedHighlight.ts. JavaScript durations: src/lib/motion.ts.
    ========================================================================== */
 :root {
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* A critically damped spring: no bounce. The same one as SPRING in src/lib/motion.ts. */
+  --ease-spring: linear(0, 0.035 4%, 0.115 8%, 0.216 12%, 0.322 16%, 0.424 20%, 0.540 25%, 0.639 30%, 0.736 36%, 0.809 42%, 0.880 50%, 0.935 60%, 0.971 72%, 0.991 86%, 1);
   --dur-press: 160ms;  /* hover, press, focus */
   --dur-swap: 220ms;   /* content replaced in place, dialogs */
-  --dur-move: 320ms;   /* something travels: markers, words, arrows */
+  --dur-move: 480ms;   /* something travels: markers, words. Use with --ease-spring */
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -31,21 +36,33 @@
 
 /* Scroll reveal. Without support, content is simply visible. */
 @keyframes reveal-up {
-  from { opacity: 0; transform: translateY(24px); }
+  from { opacity: 0; transform: translateY(32px); }
 }
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
     .reveal {
-      animation: reveal-up var(--ease-out) both;
+      animation: reveal-up cubic-bezier(0.33, 0.67, 0.67, 1) both;
       animation-timeline: view();
-      animation-range: entry calc(0% + var(--reveal-shift, 0%)) entry calc(60% + var(--reveal-shift, 0%));
+      animation-range: entry calc(0% + var(--reveal-shift, 0%)) entry calc(85% + var(--reveal-shift, 0%));
     }
   }
 }
 
 /* A demo that holds still while the page scrolls past it. The track adds
    --travel percent of the screen height for it to play through.
-   useScrollProgress sets --p (0 to 1) on the track and --pin-top. */
+   useScrollProgress sets --p (0 to 1) on the track, --pin-top and --pin-bottom.
+
+   A sticky element stops dead when it sticks. Here it glides --pin-glide
+   further while it slows to a stop, and gathers speed again before it leaves.
+   Over twice that distance the two curves start and end at exactly the speed
+   of the page, so there is no jolt at either end. */
+@property --pin-glide {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+@keyframes pin-arrive { from { translate: 0 var(--pin-glide); } }
+@keyframes pin-leave { to { transform: translateY(calc(var(--pin-glide) * -1)); } }
 @media (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 540px) {
   .scroll-track::after {
     content: '';
@@ -56,11 +73,27 @@
     position: sticky;
     top: var(--pin-top, 5rem);
   }
+  @supports (animation-timeline: view()) {
+    .scroll-track {
+      --pin-glide: min(8svh, 5vw + 0.75rem, 5rem);
+      margin-block: calc(var(--pin-glide) * -1);  /* the glide adds no gap */
+      view-timeline: --track block;
+      view-timeline-inset: var(--pin-top, 5rem) var(--pin-bottom, 0px);
+    }
+    .scroll-pin {
+      animation: pin-arrive cubic-bezier(0.3333, 0.6667, 0.6667, 1) both, pin-leave cubic-bezier(0.3333, 0, 0.6667, 0.3333) both;
+      animation-timeline: --track, --track;
+      animation-range:
+        contain 0% contain calc(var(--pin-glide) * 2),
+        contain calc(100% - var(--pin-glide) * 2) contain 100%;
+    }
+  }
 }
 
 /* The sliding selection marker, for --count equal cells. --at is the selected
-   cell and may be a fraction, so a scroll-driven marker sits between two cells.
-   Add .marker-glide when clicks, not scrolling, move it. */
+   cell. When scrolling or fast keys change the selection many times in a row,
+   place the marker with `left` and move it with useMoveOnChange instead: it
+   keeps its speed from cell to cell, and always comes to rest on one. */
 .marker {
   position: absolute;
   left: 0;
@@ -68,7 +101,7 @@
   transform: translateX(calc(var(--at, 0) * 100%));
   pointer-events: none;
 }
-.marker-glide { transition: transform var(--dur-move) var(--ease-out); }
+.marker-glide { transition: transform var(--dur-move) var(--ease-spring); }
 
 .pressable {
   transition: background-color var(--dur-press), border-color var(--dur-press), transform var(--dur-press) var(--ease-out);
@@ -85,7 +118,7 @@
   background: var(--fg-subtle);
   transform: scaleX(0);
   transform-origin: left;
-  transition: transform var(--dur-move) var(--ease-out);
+  transition: transform var(--dur-swap) var(--ease-out);
 }
 .nav-link:hover::after { transform: scaleX(1); }
 .nav-link[aria-current]::after {
@@ -99,14 +132,14 @@
   content: '\2192' / '';
   display: inline-block;
   margin-left: 0.375rem;
-  transition: transform var(--dur-move) var(--ease-out);
+  transition: transform var(--dur-swap) var(--ease-out);
 }
 .link-arrow:hover::after { transform: translateX(0.25rem); }
 
 /* A whole row that is one link. Its .row-arrow leads the way. */
 .row-link { transition: background-color var(--dur-press); }
 .row-link:active { background-color: color-mix(in srgb, var(--fg) 5%, transparent); }
-.row-arrow { transition: transform var(--dur-move) var(--ease-out), color var(--dur-press); }
+.row-arrow { transition: transform var(--dur-swap) var(--ease-out), color var(--dur-press); }
 .row-link:hover .row-arrow { color: var(--fg); transform: translateX(0.25rem); }
 
 /* A line that fills as the whole page is read. Hidden where unsupported. */

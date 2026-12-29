@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { CodeRun } from '@/lib/article-excerpt';
 import { ArticleRow, type ArticleRowProps } from './ArticleRow';
 import styles from './blog.module.css';
 
 export type BrowserItem = Omit<ArticleRowProps, 'heading'> & {
   /** Build-time highlighted opening code of the post. */
-  excerpt: { lang: string; html: string } | null;
+  excerpt: { lang: string; runs: CodeRun[] } | null;
 };
 
 /**
@@ -35,7 +36,9 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
     place();
     const resized = new ResizeObserver(place);
     resized.observe(list);
-    return () => resized.disconnect();
+    return () => {
+      resized.disconnect();
+    };
   }, [active]);
 
   useEffect(() => {
@@ -50,10 +53,10 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
       const { top, height } = list.getBoundingClientRect();
       const travel = top + window.scrollY + height - window.innerHeight;
       const progress = travel > 0 ? Math.min(1, Math.max(0, window.scrollY / travel)) : 0;
-      const rows = [...list.children] as HTMLElement[];
       const line = top + progress * height;
-      const at = rows.findIndex((row) => row.getBoundingClientRect().bottom > line);
-      setScrolled(at < 0 ? rows.length - 1 : at);
+      const bottoms = Array.from(list.children, (row) => row.getBoundingClientRect().bottom);
+      const at = bottoms.findIndex((bottom) => bottom > line);
+      setScrolled(at < 0 ? bottoms.length - 1 : at);
     };
     const onScroll = () => {
       if (!raf) raf = requestAnimationFrame(update);
@@ -68,15 +71,23 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
     };
   }, []);
 
+  const release = () => {
+    setPointed(null);
+  };
+
   return (
     <div className="mt-12 grid gap-x-12 lg:grid-cols-2 xl:gap-x-16">
-      <ul ref={listRef} className={`${styles.list} border-t border-border`} data-live={changed || undefined} onPointerLeave={() => setPointed(null)} onBlur={() => setPointed(null)}>
+      <ul ref={listRef} className={`${styles.list} border-t border-border`} data-live={changed || undefined} onPointerLeave={release} onBlur={release}>
         {items.map((post, i) => (
           <li
             key={post.href}
             className={styles.row}
-            onPointerEnter={(e) => e.pointerType === 'mouse' && setPointed(i)}
-            onFocus={() => setPointed(i)}
+            onPointerEnter={(e) => {
+              if (e.pointerType !== 'touch') setPointed(i);
+            }}
+            onFocus={() => {
+              setPointed(i);
+            }}
           >
             <ArticleRow {...post} heading="h2" />
           </li>
@@ -91,7 +102,11 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
               excerpt && (
                 <div key={href} data-active={i === active || undefined} className={`${styles.excerpt} ${i === active && changed ? 'swap-in' : ''}`}>
                   <p className="border-b border-code-border px-5 py-3 font-mono text-xs text-fg-subtle">{excerpt.lang}</p>
-                  <code className={styles.code} dangerouslySetInnerHTML={{ __html: excerpt.html }} />
+                  <code className={styles.code}>
+                    {excerpt.runs.map(([text, color], run) => (
+                      <span key={run} style={{ color }}>{text}</span>
+                    ))}
+                  </code>
                 </div>
               ),
           )}

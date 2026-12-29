@@ -30,7 +30,7 @@ export default async function BlogIndexPage() {
         dateLabel: formatArticleDate(a.date),
         readingMinutes: a.readingMinutes,
         tags: a.tags,
-        excerpt: excerpt && { lang: excerpt.lang, html: await highlightExcerpt(excerpt) },
+        excerpt: excerpt && { lang: excerpt.lang, runs: await highlightExcerpt(excerpt) },
       };
     }),
   );

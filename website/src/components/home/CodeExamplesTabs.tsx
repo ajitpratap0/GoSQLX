@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { highlightGoLine } from '@/lib/go-highlight';
 
@@ -46,7 +46,13 @@ export function CodeExamplesTabs({ examples }: { examples: ApiExample[] }) {
 
   return (
     <>
-      <div role="tablist" aria-label="API examples" className="mb-4 flex gap-1 overflow-x-auto">
+      <div
+        role="tablist"
+        aria-label="API examples"
+        className="relative mb-4 grid max-w-xl"
+        style={{ '--count': examples.length, '--at': active, gridTemplateColumns: 'repeat(var(--count), 1fr)' } as CSSProperties}
+      >
+        <span aria-hidden="true" className="marker marker-glide bottom-0 h-0.5 bg-accent" />
         {examples.map((ex, i) => (
           <button
             key={ex.id}
@@ -61,17 +67,11 @@ export function CodeExamplesTabs({ examples }: { examples: ApiExample[] }) {
             tabIndex={active === i ? 0 : -1}
             onClick={() => select(i)}
             onKeyDown={(e) => onKeyDown(e, i)}
-            className={`relative min-h-11 shrink-0 px-2.5 sm:px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
+            className={`min-h-11 px-1 py-2 text-sm font-medium rounded-t-lg transition-colors ${
               active === i ? 'text-fg' : 'text-fg-subtle hover:text-fg-muted'
             }`}
           >
             {ex.label}
-            <span
-              aria-hidden="true"
-              className={`absolute bottom-0 left-0 right-0 h-0.5 bg-accent origin-left transition-transform duration-300 ease-out ${
-                active === i ? 'scale-x-100' : 'scale-x-0'
-              }`}
-            />
           </button>
         ))}
       </div>

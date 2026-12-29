@@ -54,14 +54,14 @@ export function FeatureGrid() {
               <FadeIn>
                 <Link
                   href={feature.href}
-                  className="group grid grid-cols-[1.25rem_1fr_1.25rem] items-start gap-x-4 gap-y-1 py-5 sm:grid-cols-[1.25rem_11rem_1fr_1.25rem]"
+                  className="row-link group grid grid-cols-[1.25rem_1fr_1.25rem] items-start gap-x-4 gap-y-1 py-5 sm:grid-cols-[1.25rem_11rem_1fr_1.25rem]"
                 >
                   <span className="mt-0.5 text-fg-muted transition-colors group-hover:text-brand">{icons[feature.icon]}</span>
                   <h3 className="text-base font-semibold text-fg">{feature.title}</h3>
                   <p className="col-start-2 text-sm leading-6 text-fg-muted sm:col-start-3">{feature.description}</p>
                   <span
                     aria-hidden="true"
-                    className="col-start-3 row-start-1 text-fg-subtle transition-[translate,color] duration-200 group-hover:translate-x-1 group-hover:text-fg sm:col-start-4"
+                    className="col-start-3 row-start-1 row-arrow text-fg-subtle sm:col-start-4"
                   >
                     →
                   </span>

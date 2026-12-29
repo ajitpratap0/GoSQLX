@@ -17,8 +17,7 @@ import {
 import { formatReleaseDate } from './format-date';
 import { ReleaseCounts } from './ReleaseCounts';
 import { ReleaseLink } from './ReleaseLink';
-import { useReadingMark } from './useReadingMark';
-import styles from './changelog.module.css';
+import { ReadingMark } from './ReadingMark';
 
 const KIND_LABELS: Record<ChangeKind, string> = {
   breaking: 'Breaking changes',
@@ -89,10 +88,8 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
   const result = describeResult(releases, shown, filter);
 
   const listRef = useRef<HTMLDivElement>(null);
-  const markRef = useRef<HTMLSpanElement>(null);
   const version = filterQuery(filter);
   useMoveOnChange(listRef, version);
-  useReadingMark(listRef, markRef, version);
 
   return (
     <div className="grid grid-cols-1 gap-10 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-16">
@@ -169,10 +166,11 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
         </div>
       </div>
 
-      <div ref={listRef} className="relative min-w-0">
-        <span ref={markRef} aria-hidden="true" className={styles.mark} />
+      <div className="relative min-w-0">
+        <ReadingMark listRef={listRef} version={version} />
+        <div ref={listRef} className="relative">
         {groups.map((group) => (
-          <section key={group.year} aria-labelledby={`y${group.year}`} className="mb-14 last:mb-0">
+          <section key={group.year} aria-labelledby={`y${group.year}`} className="mb-12 last:mb-0">
             <h2 id={`y${group.year}`} data-move={group.year} className="border-b border-border pb-3 text-xl font-bold text-fg">
               {group.year}
             </h2>
@@ -187,6 +185,7 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
             </ol>
           </section>
         ))}
+        </div>
       </div>
     </div>
   );

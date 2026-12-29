@@ -117,7 +117,7 @@ export default async function BlogPostPage({ params }: Props) {
     <>
       <JsonLd data={[jsonLd, breadcrumbJsonLd]} />
       <div aria-hidden="true" className="read-line fixed inset-x-0 top-16 z-40" />
-      <div className="home-width py-16 sm:py-20">
+      <div className="home-width py-10 sm:py-14">
         <Link
           href="/changelog"
           className="inline-flex min-h-11 items-center gap-1.5 text-sm text-fg-muted transition-colors hover:text-fg"
@@ -190,7 +190,7 @@ export default async function BlogPostPage({ params }: Props) {
         })()}
 
         {/* Navigation */}
-        <nav aria-label="Other releases" className="mt-16 pt-8 border-t border-border flex justify-between gap-4">
+        <nav aria-label="Other releases" className="mt-12 pt-8 border-t border-border flex justify-between gap-4">
           {prevPost ? (
             <ReleaseLink
               href={blogPostHref(prevPost.slug)}

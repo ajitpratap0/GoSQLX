@@ -53,7 +53,7 @@ function TypeBadge({ type }: { type: string }) {
     Create: "bg-violet/20 text-violet border-violet/30",
     From: "bg-cyan/20 text-cyan border-cyan/30",
     Where: "bg-warn/20 text-warn border-warn/30",
-    Join: "bg-pink-500/20 text-pink-400 border-pink-500/30",
+    Join: "bg-accent/20 text-accent border-accent/30",
   };
 
   const match = Object.keys(colors).find((k) => type.includes(k));

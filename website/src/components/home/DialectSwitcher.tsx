@@ -5,7 +5,7 @@ import Link from 'next/link';
 import demos from '@/generated/home-demos.json';
 import { useLinkedHighlight } from '@/components/ui/useLinkedHighlight';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
-import { settle, useScrollProgress } from '@/components/ui/useScrollProgress';
+import { useScrollProgress } from '@/components/ui/useScrollProgress';
 import { diffWords, type SqlWord } from '@/lib/sql-diff';
 
 const { sql: SOURCE, outputs } = demos.transpile;
@@ -20,7 +20,7 @@ export interface DialectOption {
   corpus: { pass: number; total: number };
 }
 
-const PANE = 'min-h-[9.5rem] whitespace-pre-wrap p-3 font-mono text-[0.8125rem] leading-6 text-fg-muted sm:min-h-44 sm:p-5 sm:text-sm sm:leading-8';
+const PANE = 'min-h-[9.5rem] whitespace-pre-wrap p-3 font-mono text-[0.8125rem] leading-6 text-fg-muted sm:min-h-44 sm:p-5 sm:text-sm sm:leading-8 xl:min-h-[12.5rem] xl:text-base xl:leading-10';
 
 function Source({ lines }: { lines: SqlWord[][] }) {
   return (
@@ -44,10 +44,10 @@ function Source({ lines }: { lines: SqlWord[][] }) {
   );
 }
 
-/** Words that both translations share move to their new place; new ones fade in. */
+/** Words that both translations share move to their new place; new ones fade in and old ones out. */
 function Output({ lines, label }: { lines: SqlWord[][]; label: string }) {
   const ref = useRef<HTMLPreElement>(null);
-  useMoveOnChange(ref, label);
+  useMoveOnChange(ref, label, { fadeOut: true });
   return (
     <pre ref={ref} className={`relative ${PANE}`} role="region" aria-label={label}>
       <code>
@@ -59,7 +59,7 @@ function Output({ lines, label }: { lines: SqlWord[][]; label: string }) {
               <span
                 data-move={word.key}
                 data-link={word.key}
-                className={`inline-block ${word.unique ? 'rounded bg-brand/15 px-1 leading-6 text-fg' : ''}`}
+                className={`-mx-0.5 inline-block rounded px-0.5 leading-6 xl:leading-7 ${word.unique ? 'bg-brand/15 text-fg' : ''}`}
               >
                 {word.text}
               </span>
@@ -86,7 +86,9 @@ const Translation = memo(function Translation({ active, corpusStatus }: { active
           <Source lines={diffWords(SOURCE, output)} />
         </div>
         <div className="min-w-0">
-          <p className="border-b border-code-border px-4 py-2 text-xs text-fg-muted sm:px-5">{active.name}</p>
+          <p className="border-b border-code-border px-4 py-2 text-xs text-fg-muted sm:px-5">
+            <span key={active.key} className="swap-in inline-block">{active.name}</span>
+          </p>
           <Output lines={outputLines} label={`${active.name} query`} />
         </div>
       </div>
@@ -112,37 +114,40 @@ export function DialectSwitcher({ dialects, corpusStatus, children }: {
   children: ReactNode;
 }) {
   const last = dialects.length - 1;
+  /** Every dialect gets an equal share of the scroll. Whole numbers are the middle of a share. */
+  const cell = (progress: number) => Math.min(last, Math.max(0, progress * dialects.length - 0.5));
   const start = dialects.findIndex((d) => d.key === START);
   const [active, setActive] = useState(start);
   const shown = useDeferredValue(active);
   const track = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
+  const names = useRef<HTMLDivElement>(null);
+  useMoveOnChange(names, active);
 
   const seek = useScrollProgress(track, {
     mode: 'pin',
-    rest: start / last,
-    onProgress: (p) => {
-      setActive(Math.round(p * last));
+    rest: (start + 0.5) / dialects.length,
+    onProgress: (p, goal) => {
+      setActive(Math.round(cell(goal)));
       // On phones the row of names is wider than the screen; keep the marker in view.
       const row = strip.current;
-      if (!row) return;
-      const at = settle(p * last);
-      row.style.setProperty('--at', at.toFixed(3));
-      row.scrollLeft = (at / last) * (row.scrollWidth - row.clientWidth);
+      if (row) row.scrollLeft = (cell(p) / last) * (row.scrollWidth - row.clientWidth);
     },
   });
 
   return (
-    <div ref={track} className="scroll-track" style={{ '--travel': 190 } as CSSProperties}>
+    <div ref={track} className="scroll-track" style={{ '--travel': 160 } as CSSProperties}>
       <div className="scroll-pin">
         {children}
         <fieldset className="mt-6 min-w-0 sm:mt-10">
           <legend className="sr-only">Translate the query to</legend>
-          <div ref={strip} className="no-scrollbar overflow-x-auto p-0.5" style={{ '--at': start } as CSSProperties}>
-            <div className="relative grid min-w-[48rem]" style={{ '--count': dialects.length, gridTemplateColumns: 'repeat(var(--count), 1fr)' } as CSSProperties}>
+          <div ref={strip} className="no-scrollbar overflow-x-auto p-0.5">
+            <div ref={names} className="relative grid min-w-[48rem]" style={{ '--count': dialects.length, gridTemplateColumns: 'repeat(var(--count), 1fr)' } as CSSProperties}>
               <span
                 aria-hidden="true"
-                className="marker inset-y-0 rounded-lg border border-fg/15 bg-fg/[0.08]"
+                data-move="marker"
+                style={{ left: `${(active / dialects.length) * 100}%`, width: `${100 / dialects.length}%` }}
+                className="pointer-events-none absolute inset-y-0 rounded-lg border border-fg/15 bg-fg/[0.08]"
               />
               {dialects.map((d, i) => (
                 <label
@@ -155,7 +160,7 @@ export function DialectSwitcher({ dialects, corpusStatus, children }: {
                     value={d.key}
                     checked={i === active}
                     onChange={() => {
-                      seek(i / last);
+                      seek((i + 0.5) / dialects.length);
                     }}
                     className="sr-only"
                   />

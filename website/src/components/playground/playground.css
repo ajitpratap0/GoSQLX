@@ -62,7 +62,7 @@
   background: var(--brand);
   transform-origin: left;
   transform: translateX(var(--tab-x, 0)) scaleX(var(--tab-w, 0));
-  transition: transform var(--dur-move) var(--ease-out);
+  transition: transform var(--dur-move) var(--ease-spring);
 }
 
 .pg-chevron { transition: transform var(--dur-press) var(--ease-out); }
@@ -71,7 +71,7 @@
 .pg-meter {
   transform-origin: left;
   transform: scaleX(var(--value, 0));
-  transition: transform var(--dur-move) var(--ease-out);
+  transition: transform var(--dur-swap) var(--ease-out);
 }
 @starting-style {
   .pg-meter { transform: scaleX(0); }

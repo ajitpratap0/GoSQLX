@@ -1,0 +1,1 @@
+- Security scan: negated and grouped constants are recognised as always true, so `OR NOT FALSE`, `OR NOT 1=2`, `OR !0` and `OR (1=1 AND 2=2)` are CRITICAL, and `DELETE FROM t WHERE 1=1 AND 2=2` is reported like `WHERE 1=1`. `ScanSQL` also reports `OR (1)`, as `Scan` already did, and prefers a CRITICAL tautology over a weaker one earlier in the same statement.

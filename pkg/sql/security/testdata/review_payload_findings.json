@@ -921,6 +921,15 @@
   ],
   [
     {
+      "severity": "MEDIUM",
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true AND condition detected (tautology): 1=1",
+      "risk": "Boolean-based blind injection probe, or a bypass of the conditions before it",
+      "line": 1,
+      "column": 33,
+      "suggestion": "Use parameterized queries to prevent tautology injection"
+    },
+    {
       "severity": "HIGH",
       "pattern": "TIME_BASED",
       "description": "Pattern detected: SLEEP(",

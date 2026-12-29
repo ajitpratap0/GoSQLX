@@ -117,7 +117,7 @@ Scan the complete raw SQL input for patterns, including comments and statements
 that may not be represented as expression nodes in the AST. The input is
 tokenized, so strings, quoted identifiers and comments never match as code, and
 predicates made of constants are folded (`1=1`, `2>1`, `'x' LIKE 'x'`,
-`1 BETWEEN 0 AND 2`, `1 IN (1)`). Matching combines the raw view with
+`1 BETWEEN 0 AND 2`, `1 IN (1)`, `NOT 1=2`, `1=1 AND 2=2`). Matching combines the raw view with
 comment-normalised views that account for backslash escape modes, nested block
 comments, MySQL/MariaDB comments and executable comments. This method has no
 dialect parameter and considers multiple lexical interpretations. Input that
@@ -154,7 +154,7 @@ Returns true if no findings exist.
 
 The scanner reports the following pattern categories:
 
-1. **Tautologies** - A constant-true predicate joined by `OR` (`OR 1=1`, `OR 2>1`, `OR TRUE`, `OR 'a' LIKE 'a'`; CRITICAL) or the whole `WHERE`/`HAVING` condition (`DELETE FROM t WHERE 1=1` is CRITICAL; on a `SELECT` it is MEDIUM, as in `WHERE 'a'='a'` or `HAVING 1=1`, except a numeric `WHERE 1=1` that is the whole condition or the leading `AND` term, which is not reported). `SET c = c + 1` and `JOIN ... ON 1=1` are not reported
+1. **Tautologies** - A constant-true predicate joined by `OR` (`OR 1=1`, `OR 2>1`, `OR TRUE`, `OR 'a' LIKE 'a'`; CRITICAL) or the whole `WHERE`/`HAVING` condition (`DELETE FROM t WHERE 1=1` is CRITICAL; on a `SELECT` it is MEDIUM, as in `WHERE 'a'='a'` or `HAVING 1=1`, except a numeric `WHERE 1=1` that is the whole condition or the leading `AND` term, which is not reported). An always-true term after another one (`id = 1 AND 1=1`), or after an `OR` and before an `AND` (`name = '' OR 'a'='a' AND pw = ''`), is MEDIUM. `SET c = c + 1` and `JOIN ... ON 1=1` are not reported
 2. **Comment Bypasses** - A comment that truncates a statement mid-clause or follows a quote (`WHERE id = '1'--`); a comment after a complete statement is not reported
 3. **UNION-Based Injection** - `UNION SELECT` with an injection fingerprint; a plain `UNION` is not reported
 4. **Stacked Queries** - A statement after the first that is one of `DROP`, `DELETE`, `TRUNCATE`, `UPDATE`, `INSERT`, `ALTER`, `EXEC`, `EXECUTE`, `COPY`, `SYSTEM`, `UNLOAD`, `EXPORT`, `ATTACH`, `PRAGMA`, `GRANT`, `REVOKE`, `REPLACE`, `MERGE`, `CALL`, `LOAD`, `VACUUM`, `WAITFOR`, `SET ROLE`, `CREATE ROLE`/`USER`/`LOGIN` and similar (CRITICAL). Other statements (a second `SELECT`, `CREATE TABLE`, `SET`) are not reported. `BEGIN ... END` blocks, procedure and trigger bodies and `;` in strings or comments are not stacked

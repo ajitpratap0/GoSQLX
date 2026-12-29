@@ -16,6 +16,7 @@ package security
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -172,13 +173,17 @@ func likeMatch(s, p string) bool {
 
 func firstRune(s string) (rune, int) { return utf8.DecodeRuneInString(s) }
 
-// termResult describes a constant-true boolean term found in a token stream.
+// termResult describes a constant boolean term found in a token stream.
 type termResult struct {
-	end  int  // index of the first token after the term
-	bare bool // the term is a lone TRUE or nonzero number
+	end   int  // index of the first token after the term
+	value bool // the term is always true; otherwise it is always false
+	bare  bool // the term is a lone TRUE, FALSE or number
 	// plain is set for a comparison or TRUE: the forms a MySQL "||" (logical
 	// OR) can connect without being read as string concatenation.
 	plain bool
+	// inLo and inHi are the token span of the term without the parentheses
+	// that enclose it.
+	inLo, inHi int
 }
 
 // operandAt parses a constant operand at token i: a signed number, string,
@@ -414,9 +419,99 @@ var continuationOps = map[string]bool{
 	"<<": true, ">>": true, "::": true, "**": true, "->": true, "->>": true, "~": true,
 }
 
-// constTrueTermAt reports whether a boolean term that is always true starts at
-// token i. lo and hi bound the enclosing statement.
-func (t *textScan) constTrueTermAt(i, lo, hi int) (termResult, bool) {
+// maxTermDepth bounds the nesting of NOT and parentheses that constant folding
+// follows, so that a hostile run of "(((" costs a constant per token.
+// Plain parentheses may nest deeper: connectors peels them.
+const maxTermDepth = 8
+
+// constChainAt folds the constant terms joined by AND that start at token i:
+// "1=1", "1=1 AND NOT 1=2". It stops before the first AND whose right side is
+// not constant. With whole unset it also stops before a constant-false term,
+// so that the result describes the leading constant-true terms.
+func (t *textScan) constChainAt(i, hi, depth int, whole bool) (termResult, bool) {
+	res, ok := t.constFactorAt(i, hi, depth)
+	if !ok || !whole && !res.value {
+		return res, ok
+	}
+	for t.isAnd(res.end, hi) {
+		n, ok := t.constFactorAt(res.end+1, hi, depth)
+		if !ok || !whole && !n.value {
+			break
+		}
+		res = termResult{
+			end: n.end, value: res.value && n.value, bare: res.bare && n.bare,
+			plain: res.plain && n.plain, inLo: i, inHi: n.end,
+		}
+	}
+	return res, true
+}
+
+// constFactorAt folds one constant operand of AND at token i: a comparison or
+// lone constant (constTermAt), its negation, or a parenthesised group.
+func (t *textScan) constFactorAt(i, hi, depth int) (termResult, bool) {
+	l, s := t.l, t.sql
+	if i >= hi || depth >= maxTermDepth {
+		return termResult{}, false
+	}
+	tk := l.toks[i]
+	switch {
+	case tk.kind == tkWord && tk.kw == kwNot:
+		// NOT binds looser than a comparison: NOT 1=2 is NOT (1=2).
+		r, ok := t.constFactorAt(i+1, hi, depth+1)
+		return termResult{end: r.end, value: !r.value, plain: true, inLo: i, inHi: r.end}, ok
+	case l.op(s, i, "!"):
+		// "!" binds tighter than a comparison, so only a lone constant or a
+		// group is its operand.
+		r, ok := t.constFactorAt(i+1, hi, depth+1)
+		if !ok || !r.bare && !l.punct(s, i+1, '(') || t.termContinues(r.end, hi, true) {
+			return termResult{}, false
+		}
+		return termResult{end: r.end, value: !r.value, plain: true, inLo: i, inHi: r.end}, true
+	}
+	if r, ok := t.constTermAt(i, hi); ok {
+		return r, true
+	}
+	if !l.punct(s, i, '(') {
+		return termResult{}, false
+	}
+	r, ok := t.constChainAt(i+1, hi, depth+1, true)
+	if !ok || r.end >= hi || !l.punct(s, r.end, ')') || t.termContinues(r.end+1, hi, true) {
+		return termResult{}, false
+	}
+	r.end++
+	return r, true
+}
+
+// termContinues reports whether token end extends the term before it into a
+// larger expression. group is set for a parenthesised term, which a comparison
+// operator extends as well.
+func (t *textScan) termContinues(end, hi int, group bool) bool {
+	if end >= hi {
+		return false
+	}
+	n := t.l.toks[end]
+	switch n.kind {
+	case tkOp:
+		op := t.sql[n.start:n.end]
+		return continuationOps[op] || group && comparisonOps[op]
+	case tkPunct:
+		c := t.sql[n.start]
+		return c == '(' || c == '.' || c == '['
+	case tkWord:
+		// "1 = 1 IS NULL" and "1 = 1 IN (...)" continue the comparison.
+		return n.kw == kwIs || n.kw == kwIn || n.kw == kwLike || n.kw == kwBetween || group && (n.kw == kwNot || n.kw == kwIlike)
+	}
+	return false
+}
+
+// isAnd reports whether token i is AND or MySQL's && spelling of it.
+func (t *textScan) isAnd(i, hi int) bool {
+	return i >= 0 && i < hi && (t.l.word(i, kwAnd) || t.l.op(t.sql, i, "&&"))
+}
+
+// constTermAt evaluates the comparison, predicate or lone constant that starts
+// at token i. ok is false when it is not constant. hi bounds the statement.
+func (t *textScan) constTermAt(i, hi int) (termResult, bool) {
 	l, s := t.l, t.sql
 	a, j, ok := t.operandAt(i, hi)
 	if !ok {
@@ -433,10 +528,10 @@ func (t *textScan) constTrueTermAt(i, lo, hi int) (termResult, bool) {
 			return termResult{}, false
 		}
 		v, known := t.cmpConst(a, op, b)
-		if !known || !v {
+		if !known {
 			return termResult{}, false
 		}
-		end, value, plain = k, true, true
+		end, value, plain = k, v, true
 	case j < hi && l.toks[j].kind == tkWord && (l.toks[j].kw == kwLike || l.toks[j].kw == kwIlike ||
 		l.toks[j].kw == kwBetween || l.toks[j].kw == kwIn ||
 		l.toks[j].kw == kwNot && j+1 < hi && (l.word(j+1, kwLike) || l.word(j+1, kwIlike) || l.word(j+1, kwBetween) || l.word(j+1, kwIn))):
@@ -459,10 +554,7 @@ func (t *textScan) constTrueTermAt(i, lo, hi int) (termResult, bool) {
 			if a.kind == ckNum {
 				subject = strconv.FormatFloat(a.num, 'f', -1, 64)
 			}
-			if likeConst(subject, b.str) == neg {
-				return termResult{}, false
-			}
-			end, value = e, true
+			end, value = e, likeConst(subject, b.str) != neg
 		case l.word(k, kwBetween):
 			lo2, e1, ok := t.operandAt(k+1, hi)
 			if !ok || !l.word(e1, kwAnd) {
@@ -474,10 +566,10 @@ func (t *textScan) constTrueTermAt(i, lo, hi int) (termResult, bool) {
 			}
 			ge, k1 := t.cmpConst(a, ">=", lo2)
 			le, k2 := t.cmpConst(a, "<=", hi2)
-			if !k1 || !k2 || (ge && le) == neg {
+			if !k1 || !k2 {
 				return termResult{}, false
 			}
-			end, value = e2, true
+			end, value = e2, (ge && le) != neg
 		case l.word(k, kwIn):
 			if !l.punct(s, k+1, '(') {
 				return termResult{}, false
@@ -499,10 +591,10 @@ func (t *textScan) constTrueTermAt(i, lo, hi int) (termResult, bool) {
 				}
 				break
 			}
-			if !l.punct(s, m, ')') || found == neg {
+			if !l.punct(s, m, ')') {
 				return termResult{}, false
 			}
-			end, value = m+1, true
+			end, value = m+1, found != neg
 		}
 	case j < hi && l.word(j, kwIs):
 		k := j + 1
@@ -510,41 +602,22 @@ func (t *textScan) constTrueTermAt(i, lo, hi int) (termResult, bool) {
 		if neg {
 			k++
 		}
-		if !l.word(k, kwNull) || (a.kind == ckNull) == neg || a.kind == ckIdent {
+		if !l.word(k, kwNull) || a.kind == ckIdent {
 			return termResult{}, false
 		}
-		end, value = k+1, true
+		end, value = k+1, (a.kind == ckNull) != neg
 	default:
-		// A lone TRUE or nonzero number.
-		isTrue := l.word(i, kwTrue)
-		if a.kind != ckNum || !(isTrue || a.num != 0 && l.toks[i].kind == tkNum && j == i+1) {
+		// A lone TRUE, FALSE or number.
+		word := l.toks[i].kind == tkWord
+		if a.kind != ckNum || !(word || l.toks[i].kind == tkNum && j == i+1) {
 			return termResult{}, false
 		}
-		end, value, bare = j, true, true
-		plain = isTrue
+		end, value, bare, plain = j, a.num != 0, true, word
 	}
-	if !value {
+	if t.termContinues(end, hi, false) {
 		return termResult{}, false
 	}
-	if end < hi {
-		n := l.toks[end]
-		switch n.kind {
-		case tkOp:
-			if continuationOps[s[n.start:n.end]] {
-				return termResult{}, false
-			}
-		case tkPunct:
-			if c := s[n.start]; c == '(' || c == '.' || c == '[' {
-				return termResult{}, false
-			}
-		case tkWord:
-			// "1 = 1 IS NULL" and "1 = 1 IN (...)" continue the comparison.
-			if n.kw == kwIs || n.kw == kwIn || n.kw == kwLike || n.kw == kwBetween {
-				return termResult{}, false
-			}
-		}
-	}
-	return termResult{end: end, bare: bare, plain: plain}, true
+	return termResult{end: end, value: value, bare: bare, plain: plain, inLo: i, inHi: end}, true
 }
 
 // predicateOpeners may precede a boolean term directly.
@@ -556,7 +629,8 @@ func predicateOpener(k kwID) bool {
 	return false
 }
 
-// termStartOK reports whether a boolean term may begin at token i.
+// termStartOK reports whether a boolean term may begin at token i. The AND
+// before it may still be the one of "x BETWEEN a AND b" (termContext).
 func (t *textScan) termStartOK(i, lo int) bool {
 	l, s := t.l, t.sql
 	if i <= lo {
@@ -568,9 +642,6 @@ func (t *textScan) termStartOK(i, lo int) bool {
 		c := s[p.start]
 		return c == '(' || c == ',' || c == ';'
 	case tkWord:
-		if p.kw == kwAnd && t.andBelongsToBetween(i-1, lo) {
-			return false
-		}
 		return predicateOpener(p.kw)
 	case tkOp:
 		w := s[p.start:p.end]
@@ -579,35 +650,97 @@ func (t *textScan) termStartOK(i, lo int) bool {
 	return false
 }
 
-// andBelongsToBetween reports whether the AND at token i is the separator of
-// "x BETWEEN a AND b": walking back at the same nesting level, a BETWEEN comes
-// before any other AND, OR or clause keyword.
-func (t *textScan) andBelongsToBetween(i, lo int) bool {
-	l, s := t.l, t.sql
-	depth := 0
-	for k := i - 1; k >= lo; k-- {
-		tk := l.toks[k]
-		switch {
-		case tk.kind == tkPunct && s[tk.start] == ')':
-			depth++
-		case tk.kind == tkPunct && s[tk.start] == '(':
-			if depth == 0 {
-				return false
+// termFrame is one open "(" or CASE of the text before a token.
+type termFrame struct {
+	between bool // a BETWEEN waits for its AND
+	isCase  bool // opened by CASE, closed by END
+	// value: the tokens compute a value (a select list, a THEN or ELSE
+	// result) rather than a condition.
+	value bool
+}
+
+// termContext tracks, token by token, what precedes a possible boolean term.
+type termContext struct {
+	top   termFrame
+	stack []termFrame
+	// betweenAnd: the last token is the AND of "x BETWEEN a AND b".
+	betweenAnd bool
+	// filterOrAnd: only NOT, "!" and "(" stand between the next token and a
+	// WHERE, HAVING, QUALIFY, PREWHERE, AND or &&. Without an OR connector a
+	// term is only reported there.
+	filterOrAnd bool
+}
+
+// step advances the context over token i.
+func (c *termContext) step(t *textScan, i int) {
+	tk := &t.l.toks[i]
+	reach := false
+	c.betweenAnd = false
+	switch tk.kind {
+	case tkPunct:
+		switch t.sql[tk.start] {
+		case '(':
+			reach = c.filterOrAnd
+			c.push(termFrame{value: c.top.value})
+		case ')':
+			for c.pop() {
 			}
-			depth--
-		case depth > 0:
-		case tk.kind == tkWord:
-			switch tk.kw {
-			case kwBetween:
-				return true
-			case kwAnd, kwOr, kwWhere, kwHaving, kwOn, kwWhen, kwSelect, kwThen, kwElse:
-				return false
+		case ';':
+			c.top, c.stack = termFrame{}, c.stack[:0]
+		}
+	case tkOp:
+		switch t.sql[tk.start:tk.end] {
+		case "&&":
+			reach = !c.top.value
+		case "!":
+			reach = c.filterOrAnd
+		}
+	case tkWord:
+		switch tk.kw {
+		case kwBetween:
+			c.top.between = true
+		case kwAnd:
+			c.betweenAnd = c.top.between
+			c.top.between = false
+			reach = !c.betweenAnd && !c.top.value
+		case kwWhere, kwHaving, kwQualify, kwPrewhere:
+			c.top.between, c.top.value = false, false
+			reach = true
+		case kwOr:
+			c.top.between = false
+		case kwOn, kwWhen, kwFrom:
+			c.top.between, c.top.value = false, false
+		case kwSelect, kwThen, kwElse:
+			c.top.between, c.top.value = false, true
+		case kwNot:
+			reach = c.filterOrAnd
+		case kwCase:
+			c.push(termFrame{isCase: true})
+		case kwEnd:
+			if c.top.isCase {
+				c.pop()
 			}
-		case tk.kind == tkPunct && s[tk.start] == ';':
-			return false
 		}
 	}
-	return false
+	c.filterOrAnd = reach
+}
+
+func (c *termContext) push(f termFrame) {
+	c.stack = append(c.stack, c.top)
+	c.top = f
+}
+
+// pop closes the innermost frame and reports whether it was a CASE, which a
+// ")" closes together with the parenthesis around it.
+func (c *termContext) pop() (wasCase bool) {
+	n := len(c.stack)
+	if n == 0 {
+		c.top = termFrame{}
+		return false
+	}
+	wasCase = c.top.isCase
+	c.top, c.stack = c.stack[n-1], c.stack[:n-1]
+	return wasCase
 }
 
 // setContext marks tokens inside assignment lists (UPDATE ... SET, ON DUPLICATE
@@ -667,13 +800,14 @@ func (t *textScan) setContext(lo, hi int) []bool {
 }
 
 // connectors returns the tokens that enclose the term [a, e) after peeling
-// parentheses that wrap exactly that term.
+// parentheses that wrap exactly that term. A "(" left open at the end of the
+// text is peeled as well: "1) AND (1=1" is closed by the injected query.
 func (t *textScan) connectors(a, e, lo, hi int) (left, right int) {
 	l, s := t.l, t.sql
 	left, right = a-1, e
-	for left >= lo && right < hi && l.punct(s, left, '(') && l.punct(s, right, ')') && t.groupParen(left, lo) {
+	for left >= lo && l.punct(s, left, '(') && (right >= hi || l.punct(s, right, ')')) && t.groupParen(left, lo) {
 		left--
-		right++
+		right = min(right+1, hi)
 	}
 	return left, right
 }
@@ -705,46 +839,57 @@ func (t *textScan) isOrConnector(i, lo, hi int, pipes bool) bool {
 	return tk.kind == tkWord && tk.kw == kwOr || pipes && tk.kind == tkOp && t.sql[tk.start:tk.end] == "||"
 }
 
-// tautologySeverity classifies the constant-true term [a, e).
+// tautologySeverity classifies the constant-true term [a, res.end).
 //   - OR-connected: it makes the whole condition true (CRITICAL).
-//   - It is the entire WHERE or HAVING condition: unconditional (CRITICAL).
-//   - AND-connected, an ON condition or an assignment: the 1=1 query-builder idiom (none).
-func (t *textScan) tautologySeverity(a, e, lo, hi int, res termResult) (Severity, bool) {
-	bare := res.bare
-	left, right := t.connectors(a, e, lo, hi)
-	if bare {
-		// A lone TRUE or number is only a condition next to an OR; parentheses
-		// around it may be a list or call.
-		left, right = a-1, e
+//   - It is the entire WHERE or HAVING condition: CRITICAL, or MEDIUM on a
+//     SELECT.
+//   - AND-ed after another term, or leading an AND group that follows an OR:
+//     the probe of a boolean-based blind injection, or a login bypass such as
+//     "name = ” OR 'a'='a' AND ..." (MEDIUM).
+//   - Leading a condition or a parenthesised group, as in "WHERE 1=1 AND x",
+//     an ON condition or an assignment: the query-builder idiom (none).
+//
+// value is set where the text computes a value instead of a condition (a select
+// list): an AND operand there filters nothing and is not reported.
+func (t *textScan) tautologySeverity(a, lo, hi int, res termResult, value bool) (sev Severity, and, flag bool) {
+	left, right := t.connectors(a, res.end, lo, hi)
+	if res.bare {
+		// A lone TRUE or number is only a condition next to a connector;
+		// parentheses around it may be a list or call.
+		left, right = a-1, res.end
 	}
-	if left >= lo && t.l.word(left, kwNot) {
-		return "", false
+	if left >= lo && (t.l.word(left, kwNot) || t.l.op(t.sql, left, "!")) {
+		return "", false, false
 	}
 	// AND binds tighter than OR: in "a OR 1=1 AND b" the constant belongs to
 	// the AND group, which is only as true as b.
-	leftAnd := left >= lo && t.l.word(left, kwAnd)
-	rightAnd := right < hi && t.l.word(right, kwAnd)
-	if t.isOrConnector(left, lo, hi, res.plain) && !rightAnd || t.isOrConnector(right, lo, hi, res.plain) && !leftAnd {
-		return SeverityCritical, true
+	leftAnd := left >= lo && t.isAnd(left, hi)
+	rightAnd := t.isAnd(right, hi)
+	leftOr := t.isOrConnector(left, lo, hi, res.plain)
+	if leftOr && !rightAnd || t.isOrConnector(right, lo, hi, res.plain) && !leftAnd {
+		return SeverityCritical, false, true
 	}
-	if bare {
-		return "", false
+	if leftAnd || leftOr {
+		return SeverityMedium, true, !value
+	}
+	if res.bare {
+		return "", false, false
 	}
 	// A SELECT whose whole filter is constant-true is only MEDIUM; the same
 	// filter on UPDATE or DELETE hits every row and stays CRITICAL. A numeric
 	// "WHERE 1=1" on a SELECT is the ORM query-builder idiom and is not a
 	// finding at all (as a leading AND conjunct it never reaches here).
-	sev := SeverityCritical
+	sev = SeverityCritical
 	if t.selectOnly(lo) {
-		if t.l.word(left, kwWhere) && t.oneEqualsOne(a, e) {
-			return "", false
+		if t.l.word(left, kwWhere) && t.oneEqualsOne(res.inLo, res.inHi) {
+			return "", false, false
 		}
 		sev = SeverityMedium
 	}
-	if left >= lo && (t.l.word(left, kwWhere) || t.l.word(left, kwHaving) || t.l.word(left, kwQualify) || t.l.word(left, kwPrewhere)) && (right >= hi || !t.l.word(right, kwAnd) && !t.l.word(right, kwOr)) {
-		return sev, true
+	if left >= lo && (t.l.word(left, kwWhere) || t.l.word(left, kwHaving) || t.l.word(left, kwQualify) || t.l.word(left, kwPrewhere)) && (right >= hi || !rightAnd && !t.l.word(right, kwOr)) {
+		return sev, false, true
 	}
-	return "", false
+	return "", false, false
 }
 
 // oneEqualsOne reports whether the tokens [a, e) are exactly "1 = 1".
@@ -752,31 +897,6 @@ func (t *textScan) oneEqualsOne(a, e int) bool {
 	l, s := t.l, t.sql
 	return e == a+3 && l.toks[a].kind == tkNum && s[l.toks[a].start:l.toks[a].end] == "1" &&
 		l.op(s, a+1, "=") && l.toks[a+2].kind == tkNum && s[l.toks[a+2].start:l.toks[a+2].end] == "1"
-}
-
-// wholeFilterStart reports whether a term starting at token i is the start of
-// a WHERE, HAVING, QUALIFY or PREWHERE condition, possibly inside grouping
-// parentheses: without an OR connector that is the only place
-// tautologySeverity can report a term.
-func (t *textScan) wholeFilterStart(i, lo int) bool {
-	for k := i - 1; k >= lo; k-- {
-		tk := &t.l.toks[k]
-		switch tk.kind {
-		case tkPunct:
-			if t.sql[tk.start] != '(' {
-				return false
-			}
-		case tkWord:
-			switch tk.kw {
-			case kwWhere, kwHaving, kwQualify, kwPrewhere:
-				return true
-			}
-			return false
-		default:
-			return false
-		}
-	}
-	return false
 }
 
 // selectOnly reports whether the statement starting at token lo only reads
@@ -794,36 +914,93 @@ func (t *textScan) selectOnly(lo int) bool {
 	return false
 }
 
-// findTautologies reports constant-true predicates in statement tokens [lo, hi).
+// mayStartConstant is a cheap test of token i and the next one: it is false
+// only when constChainAt finds nothing at i.
+func (t *textScan) mayStartConstant(i, hi int) bool {
+	l := t.l
+	tk := &l.toks[i]
+	switch tk.kind {
+	case tkNum, tkStr, tkQIdent, tkOp:
+		return true
+	case tkPunct:
+		return t.sql[tk.start] == '('
+	case tkWord:
+		switch tk.kw {
+		case kwNot, kwTrue, kwFalse, kwNull:
+			return true
+		case kwNone:
+		default:
+			if !identLikeKeyword(tk.kw) {
+				return false
+			}
+		}
+		// A name is only constant in "name op name" and "t.name op t.name".
+		if i+1 >= hi {
+			return false
+		}
+		n := &l.toks[i+1]
+		return n.kind == tkOp || n.kind == tkPunct && t.sql[n.start] == '.'
+	}
+	return false
+}
+
+// afterFilterOrAnd reports whether the token before i may leave
+// termContext.filterOrAnd set.
+func (t *textScan) afterFilterOrAnd(i, lo int) bool {
+	if i <= lo {
+		return false
+	}
+	p := &t.l.toks[i-1]
+	switch p.kind {
+	case tkWord:
+		switch p.kw {
+		case kwAnd, kwNot, kwWhere, kwHaving, kwQualify, kwPrewhere:
+			return true
+		}
+	case tkPunct:
+		return t.sql[p.start] == '('
+	case tkOp:
+		return true
+	}
+	return false
+}
+
+// findTautologies reports a constant-true predicate in statement tokens
+// [lo, hi): the first CRITICAL one, else the first of any severity.
 func (t *textScan) findTautologies(lo, hi int) {
 	l := t.l
-	if l.kwSeen&(1<<kwOr|1<<kwWhere|1<<kwHaving) == 0 && !t.hasPipesOr {
-		return
-	}
 	// Without an OR (or a "||" that MySQL reads as OR) only a whole filter
-	// condition can be reported, so other term starts are skipped cheaply.
+	// condition or an AND operand can be reported, so other term starts are
+	// skipped cheaply.
 	orFree := l.kwSeen&(1<<kwOr) == 0 && !t.hasPipesOr
-	if orFree && l.kwSeen&(1<<kwWhere|1<<kwHaving|1<<kwQualify|1<<kwPrewhere) == 0 {
+	if orFree && l.kwSeen&(1<<kwAnd|1<<kwWhere|1<<kwHaving|1<<kwQualify|1<<kwPrewhere) == 0 && !strings.Contains(t.sql, "&&") {
 		return
 	}
 	var assign []bool
 	assignReady := false
+	var best termResult
+	var bestSev Severity
+	bestAnd := false
+	ctx := &l.termCtx
+	*ctx = termContext{stack: ctx.stack[:0]}
+	next := lo // tokens before next belong to a term already examined
+	seen := lo // ctx has advanced over the tokens before seen
 	for i := lo; i < hi; i++ {
-		tk := l.toks[i]
-		if orFree && !t.wholeFilterStart(i, lo) {
+		if i < next || !t.mayStartConstant(i, hi) || !t.termStartOK(i, lo) || orFree && !t.afterFilterOrAnd(i, lo) {
 			continue
 		}
-		if tk.kind != tkNum && tk.kind != tkStr && tk.kind != tkWord && tk.kind != tkQIdent && tk.kind != tkOp {
-			// "(1)=(1)": a parenthesised literal starts a term.
-			if !(tk.kind == tkPunct && t.sql[tk.start] == '(' && i+1 < hi && (l.toks[i+1].kind == tkNum || l.toks[i+1].kind == tkStr)) {
-				continue
-			}
+		if i > lo && (l.word(i-1, kwNot) || l.op(t.sql, i-1, "!")) {
+			continue // folded, or refused, together with its negation
 		}
-		if !t.termStartOK(i, lo) {
+		res, ok := t.constChainAt(i, hi, 0, false)
+		if !ok || !res.value {
 			continue
 		}
-		res, ok := t.constTrueTermAt(i, lo, hi)
-		if !ok {
+		// Constants are rare, so the context is only brought up to date here.
+		for ; seen < i; seen++ {
+			ctx.step(t, seen)
+		}
+		if ctx.betweenAnd || orFree && !ctx.filterOrAnd {
 			continue
 		}
 		if !assignReady {
@@ -832,18 +1009,46 @@ func (t *textScan) findTautologies(lo, hi int) {
 		if assign != nil && assign[i-lo] {
 			continue
 		}
-		sev, flag := t.tautologySeverity(i, res.end, lo, hi, res)
-		if !flag {
+		next = res.end
+		sev, and, flag := t.tautologySeverity(i, lo, hi, res, ctx.top.value)
+		if !flag || bestSev != "" && sev != SeverityCritical {
 			continue
 		}
-		snippet := t.sql[l.toks[i].start:l.toks[res.end-1].end]
-		desc := "Always-true condition detected (tautology): " + clip(snippet, 60)
-		risk := "Authentication bypass via always-true condition"
-		sugg := "Use parameterized queries to prevent tautology injection"
-		t.sink.add(tk.start, sev, PatternTautology, "taut"+string(sev), desc, risk, sugg)
+		best, bestSev, bestAnd = res, sev, and
+		if sev == SeverityCritical {
+			break
+		}
+	}
+	// One finding of each kind is reported per text; its strings are only
+	// built when it is new.
+	key := "taut" // CRITICAL
+	switch {
+	case bestSev == "":
+		return
+	case bestAnd:
+		key = "tautand"
+	case bestSev == SeverityMedium:
+		key = "tautwhole"
+	}
+	if slices.Contains(t.sink.keys, key) {
 		return
 	}
+	at := l.toks[best.inLo].start
+	snippet := clip(t.sql[at:l.toks[best.inHi-1].end], 60)
+	desc := "Always-true condition detected (tautology): " + snippet
+	risk := "Authentication bypass via always-true condition"
+	if bestAnd {
+		desc = "Always-true AND condition detected (tautology): " + snippet
+		risk = andTautologyRisk
+	}
+	t.sink.add(at, bestSev, PatternTautology, key, desc, risk, tautologySuggestion)
 }
+
+// Texts shared by the text and AST scans.
+const (
+	andTautologyRisk    = "Boolean-based blind injection probe, or a bypass of the conditions before it"
+	tautologySuggestion = "Use parameterized queries to prevent tautology injection"
+)
 
 // clip shortens s to at most n bytes on a rune boundary.
 func clip(s string, n int) string {

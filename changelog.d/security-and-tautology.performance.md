@@ -1,0 +1,1 @@
+- `ScanSQL` no longer takes quadratic time on a long run of open parentheses after `WHERE` (200,000 of them took 30 seconds, now about 0.1).

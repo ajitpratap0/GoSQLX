@@ -4,7 +4,10 @@ import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from
 import './toc.css';
 
 export interface TrackedListHandle {
-  /** Put the marker between two links: 2.5 is halfway from the third link to the fourth. */
+  /**
+   * Put the marker between two links: 2.5 is halfway from the third link to the fourth.
+   * It counts every link in the list, so use it only where none of them can be hidden.
+   */
   follow: (position: number) => void;
 }
 

@@ -1,5 +1,34 @@
 /* Blog list and post layout. Colours, easing and code surfaces come from globals.css. */
 
+/* ---- Rows: the rule under each post draws itself as the row scrolls in. The text
+   never fades, because a row resting at the fold must stay readable. ---- */
+.row {
+  position: relative;
+}
+.row::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: var(--border);
+  transform-origin: left;
+}
+@keyframes draw {
+  from { transform: scaleX(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .row {
+      view-timeline: --row;
+    }
+    .row::after {
+      animation: draw var(--ease-out) both;
+      animation-timeline: --row;
+      animation-range: entry 40% cover 45%;
+    }
+  }
+}
+
 /* ---- List: one mark sits beside the row whose code is on show ---- */
 @media (min-width: 1024px) {
   .list {
@@ -21,7 +50,7 @@
   .list[data-live]::before {
     transition: transform var(--dur-move) var(--ease-out);
   }
-  .row a {
+  .list .row a {
     padding-inline: 1.25rem;
   }
 }

@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { FadeIn } from '@/components/ui/FadeIn';
 import { ArticleRow, type ArticleRowProps } from './ArticleRow';
 import styles from './blog.module.css';
 
@@ -75,13 +74,11 @@ export function ArticleBrowser({ items }: { items: BrowserItem[] }) {
         {items.map((post, i) => (
           <li
             key={post.href}
-            className={`${styles.row} border-b border-border`}
+            className={styles.row}
             onPointerEnter={(e) => e.pointerType === 'mouse' && setPointed(i)}
             onFocus={() => setPointed(i)}
           >
-            <FadeIn>
-              <ArticleRow {...post} heading="h2" />
-            </FadeIn>
+            <ArticleRow {...post} heading="h2" />
           </li>
         ))}
       </ul>

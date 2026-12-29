@@ -14,7 +14,6 @@ import {
 import { SITE_URL } from '@/lib/site';
 import { JsonLd } from '@/components/JsonLd';
 import { Toc } from '@/components/docs/Toc';
-import { FadeIn } from '@/components/ui/FadeIn';
 import { extractHeadings } from '@/lib/docs';
 import { renderMarkdown } from '@/lib/markdown';
 import { ArticleRow } from '../ArticleRow';
@@ -179,18 +178,16 @@ export default async function ArticlePage({ params }: Props) {
             </h2>
             <ul className="border-t border-border lg:border-t-0">
               {related.map((a) => (
-                <li key={a.slug} className="border-b border-border">
-                  <FadeIn>
-                    <ArticleRow
-                      href={articleHref(a.slug)}
-                      title={a.title}
-                      description={a.description}
-                      date={a.date}
-                      dateLabel={formatArticleDate(a.date)}
-                      readingMinutes={a.readingMinutes}
-                      heading="h3"
-                    />
-                  </FadeIn>
+                <li key={a.slug} className={styles.row}>
+                  <ArticleRow
+                    href={articleHref(a.slug)}
+                    title={a.title}
+                    description={a.description}
+                    date={a.date}
+                    dateLabel={formatArticleDate(a.date)}
+                    readingMinutes={a.readingMinutes}
+                    heading="h3"
+                  />
                 </li>
               ))}
             </ul>

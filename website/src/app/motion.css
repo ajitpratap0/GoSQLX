@@ -2,7 +2,11 @@
    THE SITE'S MOTION SYSTEM
 
    1. Motion follows the visitor. Scrolling drives it directly, in both
-      directions (.reveal, useScrollProgress). Nothing plays on a timer.
+      directions (.reveal, useScrollProgress). A demo with steps goes on by
+      itself while it is in the middle of the screen (StepTimer, useInView).
+      Any choice by the visitor stops that, and pointing at a part of it
+      ([data-on], [data-linked]) makes it wait.
+      More than five seconds of it needs a pause button.
    2. A press or swap uses --ease-out. Anything that travels uses the spring:
       it picks speed up and loses it gradually, and a new target bends its
       path instead of restarting it.
@@ -154,6 +158,20 @@
     animation: read-line linear both;
     animation-timeline: scroll(root);
   }
+}
+
+/* The time left before a demo takes its next step. Hidden, so never finished,
+   with reduced motion. */
+@keyframes step-timer { from { transform: scaleX(0); } }
+.step-timer {
+  display: block;
+  transform-origin: left;
+  animation: step-timer var(--seconds) linear both paused;
+}
+[data-in-view] .step-timer { animation-play-state: running; }
+[data-in-view]:has(:focus-visible, [data-on], [data-linked]) .step-timer { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .step-timer { display: none; }
 }
 
 /* New content in a place that held other content (tab panels, demo output). */

@@ -24,7 +24,9 @@
     scroll-snap-type: x mandatory;
     scroll-padding-left: 60%;
     scrollbar-width: none;
+    touch-action: pan-y pinch-zoom;  /* sideways is up to FeatureMatrix.tsx */
   }
+  .compare-scroller[data-swiped] { scroll-snap-type: none; }
   .compare-scroller::-webkit-scrollbar { display: none; }
   th.compare-other { scroll-snap-align: start; }
   .compare-feature,
@@ -52,5 +54,5 @@
 /* The five library columns, which the marker divides into equal cells. */
 .compare-columns { left: calc(var(--compare-feature) + var(--compare-gosqlx)); }
 
-/* Phone name bar: equal cells, so the marker's position is the swipe's position. */
+/* Phone name bar: equal cells, so the marker's position is the library's index. */
 .compare-tabs { width: calc(var(--count) * 10.5rem); }

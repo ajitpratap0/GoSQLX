@@ -268,6 +268,9 @@ body {
   border-top: 1px solid var(--border);
 }
 
+/* The last section already keeps its distance from the footer. */
+#main-content:has(> .home-section:last-child) + * footer { margin-top: 0; }
+
 .home-width {
   width: 100%;
   max-width: 80rem;
@@ -319,7 +322,7 @@ body {
 /* ==========================================================================
    PARSE DEMO (src/components/home/ParsePipeline.tsx)
    One query moves through three stages: text, tokens, tree. Every position is
-   worked out from --p, the scroll progress of the track: 0 is the text, 1 the
+   worked out from --p, the progress of the demo: 0 is the text, 1 the
    finished tree. x positions use cqw (percent of the stage) and ch, so the
    layout holds at every width.
    ========================================================================== */
@@ -327,7 +330,7 @@ body {
   --split: clamp(0, (var(--p, 1) - 0.03) / 0.41, 1);
   --grow: clamp(0, (var(--p, 1) - 0.47) / 0.5, 1);
   --gap: 2cqw;
-  --height: clamp(20rem, 100svh - 26rem, 27rem);  /* fills the screen it is pinned to */
+  --height: 20rem;
   --line: 47.5;  /* where the query sits before it becomes a tree, in percent */
   container-type: inline-size;
   position: relative;
@@ -335,7 +338,7 @@ body {
   overflow: hidden;
 }
 @media (min-width: 768px) {
-  .parse-stage { --gap: 3.4cqw; }
+  .parse-stage { --gap: 3.4cqw; --height: 23rem; }
 }
 
 /* --a: how far this token has split off. --b: how far it is on its way into

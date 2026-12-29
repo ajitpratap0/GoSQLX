@@ -1,17 +1,19 @@
 'use client';
 
-import { Fragment, memo, useDeferredValue, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, memo, useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import demos from '@/generated/home-demos.json';
+import { StepTimer } from '@/components/ui/StepTimer';
+import { useInView } from '@/components/ui/useInView';
 import { useLinkedHighlight } from '@/components/ui/useLinkedHighlight';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
-import { useScrollProgress } from '@/components/ui/useScrollProgress';
+import { reducedMotion } from '@/lib/motion';
 import { diffWords, type SqlWord } from '@/lib/sql-diff';
 
 const { sql: SOURCE, outputs } = demos.transpile;
 
-/** Shown in the server HTML, which has no scroll position. */
-const START = 'sqlserver';
+/** Seconds that each dialect stays before the next one. */
+const DWELL = 2.8;
 
 export interface DialectOption {
   name: string;
@@ -20,7 +22,7 @@ export interface DialectOption {
   corpus: { pass: number; total: number };
 }
 
-const PANE = 'min-h-[9.5rem] whitespace-pre-wrap p-3 font-mono text-[0.8125rem] leading-6 text-fg-muted sm:min-h-44 sm:p-5 sm:text-sm sm:leading-8 xl:min-h-[12.5rem] xl:text-base xl:leading-10';
+const PANE = 'min-h-[9.5rem] whitespace-pre-wrap p-3 font-mono text-[0.8125rem] leading-6 text-fg-muted sm:min-h-44 sm:p-5 sm:text-sm sm:leading-8';
 
 function Source({ lines }: { lines: SqlWord[][] }) {
   return (
@@ -59,7 +61,7 @@ function Output({ lines, label }: { lines: SqlWord[][]; label: string }) {
               <span
                 data-move={word.key}
                 data-link={word.key}
-                className={`-mx-0.5 inline-block rounded px-0.5 leading-6 xl:leading-7 ${word.unique ? 'bg-brand/15 text-fg' : ''}`}
+                className={`-mx-0.5 inline-block rounded px-0.5 leading-6 ${word.unique ? 'bg-brand/15 text-fg' : ''}`}
               >
                 {word.text}
               </span>
@@ -72,7 +74,12 @@ function Output({ lines, label }: { lines: SqlWord[][]; label: string }) {
 }
 
 /** Memoized so that choosing a dialect paints the choice first and renders the translation after. */
-const Translation = memo(function Translation({ active, corpusStatus }: { active: DialectOption; corpusStatus: string }) {
+const Translation = memo(function Translation({ active, corpusStatus, playing }: {
+  active: DialectOption;
+  corpusStatus: string;
+  /** Automatic steps are not read out. */
+  playing: boolean;
+}) {
   const output = outputs[active.key];
   const outputLines = diffWords(output, SOURCE);
   const panes = useRef<HTMLDivElement>(null);
@@ -92,10 +99,10 @@ const Translation = memo(function Translation({ active, corpusStatus }: { active
           <Output lines={outputLines} label={`${active.name} query`} />
         </div>
       </div>
-      <p className="sr-only" role="status">{`${active.name}: ${output}`}</p>
+      <p className="sr-only" role="status">{!playing && `${active.name}: ${output}`}</p>
 
-      <div className="mt-3 grid items-baseline gap-x-6 text-sm sm:grid-cols-[1fr_auto] text-fg-muted">
-        <p key={active.key} className="min-h-[3.75rem] sm:min-h-10">
+      <div className="-mb-3 mt-3 grid items-baseline gap-x-6 text-sm sm:grid-cols-[1fr_auto] text-fg-muted">
+        <p key={active.key} className="max-sm:min-h-[3.75rem]">
           GoSQLX parses, formats and re-parses {active.corpus.pass} of {active.corpus.total} {active.name} statements in its
           production-style test corpus{corpusStatus && ` (${corpusStatus})`}.
         </p>
@@ -110,45 +117,79 @@ const Translation = memo(function Translation({ active, corpusStatus }: { active
 export function DialectSwitcher({ dialects, corpusStatus, children }: {
   dialects: DialectOption[];
   corpusStatus: string;
-  /** The section heading. It holds still together with the demo. */
+  /** The section heading. */
   children: ReactNode;
 }) {
   const last = dialects.length - 1;
-  /** Every dialect gets an equal share of the scroll. Whole numbers are the middle of a share. */
-  const cell = (progress: number) => Math.min(last, Math.max(0, progress * dialects.length - 0.5));
-  const start = dialects.findIndex((d) => d.key === START);
-  const [active, setActive] = useState(start);
+  const [active, setActive] = useState(0);
+  const [playing, setPlaying] = useState(true);
   const shown = useDeferredValue(active);
-  const track = useRef<HTMLDivElement>(null);
+  const demo = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const names = useRef<HTMLDivElement>(null);
+  useInView(demo);
   useMoveOnChange(names, active);
 
-  const seek = useScrollProgress(track, {
-    mode: 'pin',
-    rest: (start + 0.5) / dialects.length,
-    onProgress: (p, goal) => {
-      setActive(Math.round(cell(goal)));
-      // On phones the row of names is wider than the screen; keep the marker in view.
-      const row = strip.current;
-      if (row) row.scrollLeft = (cell(p) / last) * (row.scrollWidth - row.clientWidth);
-    },
-  });
+  // On phones the row of names is wider than the screen. It only moves by itself
+  // when the choice changes, and a swipe stops the automatic steps, so it never
+  // works against a finger.
+  useEffect(() => {
+    const row = strip.current;
+    if (!row) return;
+    const middle = ((active + 0.5) / dialects.length) * row.scrollWidth;
+    row.scrollTo({ left: middle - row.clientWidth / 2, behavior: reducedMotion() ? 'instant' : 'smooth' });
+  }, [active, dialects.length]);
 
   return (
-    <div ref={track} className="scroll-track" style={{ '--travel': 160 } as CSSProperties}>
-      <div className="scroll-pin">
+    <>
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
         {children}
-        <fieldset className="mt-6 min-w-0 sm:mt-10">
+        <button
+          type="button"
+          onClick={() => {
+            if (!playing && active === last) setActive(0);
+            setPlaying(!playing);
+          }}
+          className="pressable inline-flex min-h-11 items-center gap-2 rounded-lg border border-fg/15 px-4 text-sm font-medium text-fg-muted hover:text-fg motion-reduce:hidden"
+        >
+          <svg viewBox="0 0 12 12" className="h-3 w-3" fill="currentColor" aria-hidden="true">
+            <path d={playing ? 'M2 1h3v10H2zM7 1h3v10H7z' : 'M2 1l9 5-9 5z'} />
+          </svg>
+          {playing ? 'Pause' : 'Play'}
+        </button>
+      </div>
+      <div ref={demo} className="mt-10">
+        <fieldset className="min-w-0">
           <legend className="sr-only">Translate the query to</legend>
-          <div ref={strip} className="no-scrollbar overflow-x-auto p-0.5">
-            <div ref={names} className="relative grid min-w-[48rem]" style={{ '--count': dialects.length, gridTemplateColumns: 'repeat(var(--count), 1fr)' } as CSSProperties}>
+          <div
+            ref={strip}
+            className="no-scrollbar overflow-x-auto overscroll-x-contain p-0.5"
+            onPointerDown={() => {
+              setPlaying(false);
+            }}
+            onWheel={(e) => {
+              if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) setPlaying(false);
+            }}
+          >
+            <div ref={names} className="relative grid min-w-[48rem]" style={{ gridTemplateColumns: `repeat(${dialects.length}, 1fr)` }}>
               <span
                 aria-hidden="true"
                 data-move="marker"
                 style={{ left: `${(active / dialects.length) * 100}%`, width: `${100 / dialects.length}%` }}
-                className="pointer-events-none absolute inset-y-0 rounded-lg border border-fg/15 bg-fg/[0.08]"
-              />
+                className="pointer-events-none absolute inset-y-0 overflow-hidden rounded-lg border border-fg/15 bg-fg/[0.08]"
+              >
+                {playing && (
+                  <StepTimer
+                    key={active}
+                    seconds={DWELL}
+                    className="absolute inset-x-0 bottom-0 h-0.5 bg-brand"
+                    onDone={() => {
+                      if (active < last) setActive(active + 1);
+                      else setPlaying(false);
+                    }}
+                  />
+                )}
+              </span>
               {dialects.map((d, i) => (
                 <label
                   key={d.key}
@@ -160,7 +201,8 @@ export function DialectSwitcher({ dialects, corpusStatus, children }: {
                     value={d.key}
                     checked={i === active}
                     onChange={() => {
-                      seek((i + 0.5) / dialects.length);
+                      setPlaying(false);
+                      setActive(i);
                     }}
                     className="sr-only"
                   />
@@ -171,8 +213,8 @@ export function DialectSwitcher({ dialects, corpusStatus, children }: {
           </div>
         </fieldset>
 
-        <Translation active={dialects[shown]} corpusStatus={corpusStatus} />
+        <Translation active={dialects[shown]} corpusStatus={corpusStatus} playing={playing} />
       </div>
-    </div>
+    </>
   );
 }

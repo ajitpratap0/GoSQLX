@@ -82,7 +82,7 @@ export default async function CompetitorComparePage({ params }: Props) {
   const detail = 'mt-1 text-sm leading-6 text-fg-muted';
 
   return (
-    <div className="min-h-screen">
+    <>
       <JsonLd data={structuredData} />
       <section className="home-width pb-12 pt-10 sm:pt-16">
         <p className="text-sm text-fg-muted">
@@ -181,7 +181,7 @@ export default async function CompetitorComparePage({ params }: Props) {
       )}
 
       <section aria-labelledby="offers-heading" className="home-section">
-        <div className="home-width grid gap-8 lg:grid-cols-2 lg:gap-16">
+        <div className="home-width grid gap-10 lg:grid-cols-2 lg:gap-16">
           <SectionHeading id="offers-heading" title="What GoSQLX offers">
             Pure Go with no CGo, {PROJECT.dialectCount} dialects, {PROJECT.lintRuleCount} built-in lint rules,
             a formatter, a SQL injection scanner, an LSP server and an MCP server. Requires {PROJECT.minGo}.
@@ -218,6 +218,6 @@ export default async function CompetitorComparePage({ params }: Props) {
           </ul>
         </div>
       </nav>
-    </div>
+    </>
   );
 }

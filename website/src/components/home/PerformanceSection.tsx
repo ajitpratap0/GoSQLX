@@ -30,7 +30,7 @@ export function PerformanceSection() {
               Parse stage only (not tokenize or end-to-end), {BENCH_ENV.hardware}, {BENCH_ENV.goVersion}. Source: {BENCH_ENV.source}.
             </p>
             <ReproduceSnippet command={BENCH_ENV.command} />
-            <Link href="/benchmarks" className="link-arrow mt-3 inline-flex min-h-11 items-center text-sm text-accent hover:underline">
+            <Link href="/benchmarks" className="link-arrow -mb-3 mt-2 inline-flex min-h-11 items-center text-sm text-accent hover:underline">
               All benchmarks
             </Link>
           </div>

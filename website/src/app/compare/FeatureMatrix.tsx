@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import Link from 'next/link';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
 import { reducedMotion } from '@/lib/motion';
@@ -41,19 +41,19 @@ function CellValue({ value }: { value: Cell }) {
 
 const CELL = 'px-2 py-3 sm:px-3';
 const FIRST = 'py-3 pr-2';
+/** Sideways travel in px before the table follows a finger, and before letting go chooses another library. */
+const DRAG_START = 10;
+const CLEAR_SWIPE = 48;
 
 /**
  * GoSQLX next to one chosen library. Wide screens show every column and frame
  * the chosen one; on phones the table scrolls sideways and the column that
- * lands next to GoSQLX is the chosen one, so swiping and tapping do the same.
- * There the marker in the name bar follows the finger, not the choice.
+ * comes to rest next to GoSQLX is the chosen one, so swiping and tapping do the same.
  */
 export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; libraries: Library[]; groups: FeatureGroup[] }) {
   const [chosen, setChosen] = useState(0);
-  // Follows `chosen` once scrolling stops. Rows and announcements wait for it, so
-  // passing a column neither moves the table mid-swipe nor reads its name aloud.
-  const [settled, setSettled] = useState(0);
   const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const drag = useRef<{ x: number; y: number; left: number; moving: boolean } | null>(null);
   const [onlyDifferences, setOnlyDifferences] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLTableCellElement>(null);
@@ -61,7 +61,7 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
   const names = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // With the filter on, choosing another library changes the rows as well.
-  useMoveOnChange(frame, onlyDifferences ? settled : 'all');
+  useMoveOnChange(frame, onlyDifferences ? chosen : 'all');
 
   const library = libraries[chosen];
   const summary = (index: number) => {
@@ -72,31 +72,68 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
   const choose = (index: number) => {
     const el = scroller.current;
     if (el && column.current && el.scrollWidth > el.clientWidth + 1) {
-      // The scroll handler picks the column, exactly as it does for a swipe.
       el.scrollTo({ left: index * column.current.offsetWidth, behavior: reducedMotion() ? 'auto' : 'smooth' });
-      return;
     }
     setChosen(index);
-    setSettled(index);
   };
 
-  const followScroll = () => {
-    const el = scroller.current;
+  // Once the table is at rest: snapping is back on, and a trackpad scroll has made its choice.
+  const settle = () => {
+    clearTimeout(settling.current);
+    settling.current = setTimeout(() => {
+      const el = scroller.current;
+      if (!el || !column.current || drag.current?.moving || el.scrollWidth <= el.clientWidth + 1) return;
+      delete el.dataset.swiped;
+      setChosen(Math.min(Math.max(Math.round(el.scrollLeft / column.current.offsetWidth), 0), libraries.length - 1));
+    }, 120);
+  };
+
+  // The browser scrolls the page under a finger (touch-action), and sideways the
+  // finger moves the table here. Left to the browser, a flick of 20px is enough
+  // to change the library. This way only distance counts, and it chooses once.
+  const press = (e: PointerEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (e.pointerType === 'mouse' || !e.isPrimary || el.scrollWidth <= el.clientWidth + 1) return;
+    drag.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, moving: false };
+  };
+  const pull = (e: PointerEvent<HTMLDivElement>) => {
+    const from = drag.current;
+    if (!from || !e.isPrimary) return;
+    const el = e.currentTarget;
+    const dx = e.clientX - from.x;
+    if (!from.moving) {
+      if (Math.abs(dx) < DRAG_START || Math.abs(dx) < Math.abs(e.clientY - from.y)) return;
+      from.moving = true;
+      el.dataset.swiped = '';
+      el.setPointerCapture(e.pointerId);
+    }
+    el.scrollLeft = from.left - dx + Math.sign(dx) * DRAG_START;
+  };
+  const release = (e: PointerEvent<HTMLDivElement>) => {
+    const from = drag.current;
+    if (!from || !e.isPrimary) return;
+    drag.current = null;
+    if (!from.moving || !column.current) return;
+    const dx = e.type === 'pointerup' ? from.x - e.clientX : 0;
+    const steps = Math.abs(dx) < CLEAR_SWIPE ? 0 : Math.max(1, Math.round(Math.abs(dx) / column.current.offsetWidth));
+    choose(Math.min(Math.max(chosen + Math.sign(dx) * steps, 0), libraries.length - 1));
+    settle();
+  };
+
+  // Brings the chosen name to the middle of the phone name bar.
+  const centreName = (index: number, behavior: ScrollBehavior) => {
     const bar = tabs.current;
     const row = names.current;
-    if (!el || !bar || !row || !column.current || el.scrollWidth <= el.clientWidth + 1) return;
-    const at = Math.min(Math.max(el.scrollLeft / column.current.offsetWidth, 0), libraries.length - 1);
-    bar.style.setProperty('--at', String(at));
-    bar.scrollLeft = row.offsetLeft + ((at + 0.5) * row.offsetWidth) / libraries.length - bar.clientWidth / 2;
-    setChosen(Math.round(at));
-    clearTimeout(settling.current);
-    settling.current = setTimeout(setSettled, 120, Math.round(at));
+    if (!bar || !row) return;
+    const left = row.offsetLeft + ((index + 0.5) * row.offsetWidth) / (row.childElementCount - 1) - bar.clientWidth / 2;
+    bar.scrollTo({ left, behavior: reducedMotion() ? 'auto' : behavior });
   };
 
   // Turning a phone switches layouts; bring the chosen column back next to GoSQLX.
   const chosenNow = useRef(chosen);
   useEffect(() => {
     chosenNow.current = chosen;
+    centreName(chosen, 'smooth');
   }, [chosen]);
   useEffect(() => {
     const el = scroller.current;
@@ -106,6 +143,7 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
       if (el.clientWidth === width) return; // only the number of rows changed
       width = el.clientWidth;
       if (column.current) el.scrollLeft = chosenNow.current * column.current.offsetWidth;
+      centreName(chosenNow.current, 'auto');
     });
     resized.observe(el);
     return () => {
@@ -114,7 +152,7 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
     };
   }, []);
 
-  const visible = onlyDifferences ? differing(groups, settled) : groups;
+  const visible = onlyDifferences ? differing(groups, chosen) : groups;
 
   return (
     <div>
@@ -122,7 +160,7 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
         <p className="min-h-10 text-sm text-fg-muted md:min-h-0">
           GoSQLX and <span className="font-medium text-fg">{library.label}</span>: {summary(chosen)}
         </p>
-        <p role="status" className="sr-only">{settled === chosen && `${library.label}: ${summary(settled)}`}</p>
+        <p role="status" className="sr-only">{`${library.label}: ${summary(chosen)}`}</p>
         <label className="group flex min-h-11 cursor-pointer items-center gap-3 text-sm text-fg">
           <input
             type="checkbox"
@@ -147,11 +185,11 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
           ref={tabs}
           role="group"
           aria-label="Compare GoSQLX with"
-          style={{ '--count': libraries.length } as CSSProperties}
-          className="overflow-x-auto py-2 [scrollbar-width:none]"
+          style={{ '--count': libraries.length, '--at': chosen } as CSSProperties}
+          className="overflow-x-auto overscroll-x-contain py-2 [scrollbar-width:none]"
         >
           <div ref={names} className="compare-tabs relative mx-4 flex">
-            <span aria-hidden="true" className="marker inset-y-0 rounded-lg border border-fg/15 bg-fg/[0.08]" />
+            <span aria-hidden="true" className="marker marker-glide inset-y-0 rounded-lg border border-fg/15 bg-fg/[0.08]" />
             {libraries.map((lib, i) => (
               <button
                 key={lib.slug}
@@ -170,7 +208,15 @@ export function FeatureMatrix({ gosqlx, libraries, groups }: { gosqlx: string; l
       </div>
 
       <div ref={frame} className="compare-frame relative md:mt-4">
-        <div ref={scroller} onScroll={followScroll} className="compare-scroller">
+        <div
+          ref={scroller}
+          onScroll={settle}
+          onPointerDown={press}
+          onPointerMove={pull}
+          onPointerUp={release}
+          onPointerCancel={release}
+          className="compare-scroller"
+        >
           <table className="compare-table text-left text-sm">
             <caption className="sr-only">Features of GoSQLX and {libraries.length} other SQL tools</caption>
             <thead className="md:sticky md:top-16 md:z-10 md:bg-bg">

@@ -18,7 +18,7 @@ for (const page of COMPETITOR_PAGES) {
 
 export function CompareContent() {
   return (
-    <div className="min-h-screen">
+    <>
       <section className="home-width pb-8 pt-10 sm:pt-14">
         <h1 className="text-display font-bold text-fg text-balance" style={{ letterSpacing: '-0.035em' }}>
           GoSQLX vs The Competition
@@ -76,7 +76,7 @@ export function CompareContent() {
       </section>
 
       <section aria-labelledby="try-heading" className="home-section">
-        <div className="home-width grid items-end gap-8 lg:grid-cols-2 lg:gap-16">
+        <div className="home-width grid items-end gap-10 lg:grid-cols-2 lg:gap-16">
           <SectionHeading id="try-heading" title="Ready to try GoSQLX?">
             Get started in under a minute with a single command.
           </SectionHeading>
@@ -89,6 +89,6 @@ export function CompareContent() {
           </div>
         </div>
       </section>
-    </div>
+    </>
   );
 }

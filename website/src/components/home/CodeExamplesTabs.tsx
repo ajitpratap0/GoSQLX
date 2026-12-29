@@ -90,7 +90,7 @@ export function CodeExamplesTabs({ examples }: { examples: ApiExample[] }) {
             aria-labelledby={`api-tab-${ex.id}`}
             hidden={active !== i}
             tabIndex={0}
-            className="p-4 font-mono text-sm leading-relaxed overflow-x-auto"
+            className="p-4 font-mono text-sm leading-relaxed overflow-x-auto overscroll-x-contain"
           >
             {active === i && (
               <div key={ex.id} className={switched ? 'swap-in' : undefined}>

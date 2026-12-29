@@ -46,6 +46,23 @@ func TestTranspileSQLiteRows(t *testing.T) {
 		{name: "window", from: keywords.DialectPostgreSQL,
 			query: "SELECT id, ROW_NUMBER() OVER (ORDER BY v, id)" + data + " ORDER BY id",
 			want:  []row{{int64(1), int64(2)}, {int64(2), int64(4)}, {int64(3), int64(1)}, {int64(4), int64(3)}}},
+		// TOP cuts through the tied 4s. Only the CTE's column names are
+		// visible to the outer query.
+		{name: "sqlserver top with CTE aliases", from: keywords.DialectSQLServer,
+			query: "WITH scores(player, points) AS (SELECT id, v" + data + ")" +
+				" SELECT TOP 3 player, points FROM scores ORDER BY points, player",
+			want: []row{{int64(2), nil}, {int64(3), int64(-2)}, {int64(1), int64(4)}}},
+		// ClickHouse limits only the last branch and sorts NULL last.
+		// The outer sort fixes the order across branches.
+		{name: "clickhouse last branch limit", from: keywords.DialectClickHouse,
+			query: "SELECT id, v FROM (SELECT 5 AS id, 9 AS v UNION ALL SELECT id, v" + data +
+				" ORDER BY v, id LIMIT 2) AS picked ORDER BY id",
+			want: []row{{int64(1), int64(4)}, {int64(3), int64(-2)}, {int64(5), int64(9)}}},
+		// Oracle applies FETCH to the whole union, with NULL first for DESC.
+		{name: "oracle compound fetch", from: keywords.DialectOracle,
+			query: "SELECT 3 AS id, 4 AS v FROM DUAL UNION ALL SELECT 2, NULL FROM DUAL" +
+				" UNION ALL SELECT 1, 4 FROM DUAL ORDER BY v DESC, id FETCH FIRST 2 ROWS ONLY",
+			want: []row{{int64(2), nil}, {int64(1), int64(4)}}},
 		{name: "null arithmetic", from: keywords.DialectMySQL,
 			query: "SELECT id, ISNULL(v) + 2 * COALESCE(v, 0)" + data + " ORDER BY id",
 			want:  []row{{int64(1), int64(8)}, {int64(2), int64(1)}, {int64(3), int64(-4)}, {int64(4), int64(8)}}},

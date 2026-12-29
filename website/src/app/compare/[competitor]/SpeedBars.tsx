@@ -9,7 +9,7 @@ import { useScrollProgress } from '@/components/ui/useScrollProgress';
  */
 export function SpeedBars({ gosqlx, other }: { gosqlx: number; other: number }) {
   const ref = useRef<HTMLSpanElement>(null);
-  useScrollProgress(ref, { mode: 'enter' });
+  useScrollProgress(ref);
   const max = Math.max(gosqlx, other);
 
   return (

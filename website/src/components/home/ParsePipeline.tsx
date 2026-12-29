@@ -73,7 +73,6 @@ export function ParsePipeline() {
   const demo = useRef<HTMLDivElement>(null);
   useInView(demo);
   const seek = useScrollProgress(demo, {
-    mode: 'enter',
     until: TOKENS_AT,
     onProgress: (_, goal) => {
       setStage((STEPS.findLast((s) => goal >= s.from) ?? STEPS[0]).id);

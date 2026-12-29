@@ -8,7 +8,6 @@ import { highlightSql } from '@/lib/sql-highlight';
 import { StepTimer } from '@/components/ui/StepTimer';
 import { useLinkedHighlight } from '@/components/ui/useLinkedHighlight';
 import { useMoveOnChange } from '@/components/ui/useMoveOnChange';
-import { useScrollProgress } from '@/components/ui/useScrollProgress';
 import { editorLines, type Problem } from './editor-text';
 import { useScrollSteps } from './useScrollSteps';
 import styles from './editor-tour.module.css';
@@ -128,7 +127,6 @@ export function EditorTour({ children }: { children: ReactNode }) {
   const listButton = useRef<HTMLButtonElement>(null);
   const step = STEPS[active].id;
 
-  useScrollProgress(trackRef);
   const go = useScrollSteps(trackRef, pinRef, {
     count: STEPS.length,
     onStep: (i) => {
@@ -192,7 +190,7 @@ export function EditorTour({ children }: { children: ReactNode }) {
         {children}
         {/* Any choice in the demo, also by keyboard, ends the automatic steps. The Play button decides for itself. */}
         <div
-          className={styles.tour}
+          className={`${styles.tour} reveal`}
           onClickCapture={(e) => {
             if (!playButton.current?.contains(e.target as Node)) setPlaying(false);
           }}

@@ -5,8 +5,8 @@ import { reducedMotion, spring } from '@/lib/motion';
 
 /** Height of the fixed site header. */
 const HEADER = 64;
-/** Stiffness of the spring behind `--steps`. Hides the notches of a mouse wheel. */
-const FOLLOW = 18;
+/** Milliseconds without a scroll event before the page counts as at rest. */
+const REST = 200;
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
@@ -21,8 +21,10 @@ interface Options {
  * Lets the page scroll drive a demo with steps, in both directions. `held` is
  * `position: sticky` inside `track`; every step gets an equal share of the
  * distance it holds still for. Sets on the track:
- * - `--steps`: 0 to `count`, how far the scroll has come, smoothed.
- * - `--pin-top`: where `held` sticks.
+ * - `--steps`: 0 to `count`, exactly how far the scroll has come. Only after
+ *   `go` it travels there on a spring.
+ * - `--pin-top`: where `held` sticks. `--pin-height` and `--lead`: its height,
+ *   and that of the part above its last child, for the reveal in the CSS.
  * - `data-in-view`: the demo is in place and the page is at rest, so its
  *   StepTimer may run.
  *
@@ -47,6 +49,9 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefOb
     let sticky = false;
     let shown = 0;
     let velocity = 0;
+    /** On its way to where `go` sent it. */
+    let seeking = false;
+    let rest = 0;
     let step = 0;
     let frame = 0;
     let previous = 0;
@@ -69,28 +74,28 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefOb
     const tick = (now: number) => {
       const seconds = previous ? (now - previous) / 1000 : 0.016;
       previous = now;
-      let moving = false;
+      frame = 0;
       if (sticky) {
         const goal = target();
         const { count } = latest.current;
         setStep(Math.min(count - 1, Math.floor(goal * count)));
-        const next = spring({ offset: shown - goal, velocity }, seconds, FOLLOW);
-        moving = Math.abs(next.offset) > 0.0003 || Math.abs(next.velocity) > 0.005;
-        velocity = moving ? next.velocity : 0;
-        shown = moving ? goal + next.offset : goal;
+        const next = spring({ offset: shown - goal, velocity }, seconds);
+        seeking &&= Math.abs(next.offset) > 0.0003 || Math.abs(next.velocity) > 0.005;
+        velocity = seeking ? next.velocity : 0;
+        shown = seeking ? goal + next.offset : goal;
         draw();
       }
-      el.toggleAttribute('data-in-view', !moving && inPlace());
-      if (moving) {
-        frame = requestAnimationFrame(tick);
-      } else {
-        frame = 0;
-        previous = 0;
-        latest.current.onRest();
-      }
+      if (seeking) frame = requestAnimationFrame(tick);
+      else previous = 0;
     };
     const wake = () => {
       if (!frame) frame = requestAnimationFrame(tick);
+      el.removeAttribute('data-in-view');
+      window.clearTimeout(rest);
+      rest = window.setTimeout(() => {
+        el.toggleAttribute('data-in-view', inPlace());
+        latest.current.onRest();
+      }, REST);
     };
 
     const measure = () => {
@@ -100,6 +105,8 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefOb
       // A demo taller than the screen rests on the bottom edge, so its heading scrolls away first.
       const top = Math.round(spare >= 0 ? HEADER + spare / 2 : screen - height);
       el.style.setProperty('--pin-top', `${top}px`);
+      el.style.setProperty('--pin-height', `${height}px`);
+      el.style.setProperty('--lead', `${(pin.lastElementChild as HTMLElement).offsetTop}px`);
       const box = el.getBoundingClientRect();
       start = box.top + window.scrollY - top;
       end = start + box.height - height;
@@ -114,8 +121,9 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefOb
     goer.current = (next) => {
       const { count } = latest.current;
       if (sticky) {
-        // In place, the page can jump unseen: only the demo moves, and it does so smoothly.
-        window.scrollTo({ top: start + ((next + 0.5) / count) * (end - start), behavior: inPlace() ? 'instant' : 'smooth' });
+        // In place, the page can jump unseen: only the demo moves, and it does so on a spring.
+        seeking = inPlace();
+        window.scrollTo({ top: start + ((next + 0.5) / count) * (end - start), behavior: seeking ? 'instant' : 'smooth' });
       } else {
         shown = (next + 0.5) / count;
         draw();
@@ -131,6 +139,7 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefOb
     window.addEventListener('resize', measure);
     return () => {
       cancelAnimationFrame(frame);
+      window.clearTimeout(rest);
       resized.disconnect();
       window.removeEventListener('scroll', wake);
       window.removeEventListener('resize', measure);

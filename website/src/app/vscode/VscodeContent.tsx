@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/Button';
 import { HighlightedCode } from '@/components/ui/CodeBlock';
 import { SectionHeading } from '@/components/home/SectionHeading';
 import { EditorTour } from '@/components/vscode/EditorTour';
-import { ScrollIn } from '@/components/vscode/ScrollIn';
 import { PROJECT } from '@/data/metrics';
 
 const MARKETPLACE = 'https://marketplace.visualstudio.com/items?itemName=ajitpratap0.gosqlx';
@@ -42,7 +41,7 @@ export function VscodeContent() {
   return (
     <>
       <section className="home-width pb-12 pt-10 sm:pb-16 sm:pt-16">
-        <div className="grid gap-x-16 gap-y-6 lg:grid-cols-[1.25fr_1fr] lg:items-end">
+        <div className="leaves grid gap-x-16 gap-y-6 lg:grid-cols-[1.25fr_1fr] lg:items-end">
           <h1 className="text-display font-bold text-fg text-balance" style={{ letterSpacing: '-0.035em' }}>
             GoSQLX for VS Code
           </h1>
@@ -69,16 +68,16 @@ export function VscodeContent() {
       </section>
 
       <section aria-labelledby="settings-heading" className="home-section">
-        <ScrollIn className="home-width grid gap-10 lg:grid-cols-2 lg:gap-16">
+        <div className="home-width grid gap-10 lg:grid-cols-2 lg:gap-16">
           <div className="min-w-0">
             <SectionHeading id="settings-heading" title="Tell it which database you use">
               Set the dialect for a project in <code className="text-[0.9em]">.vscode/settings.json</code>.
             </SectionHeading>
-            <div className="mt-10">
+            <div className="reveal mt-10">
               <HighlightedCode code={SETTINGS_JSON} lang="json" label="Example settings.json" />
             </div>
           </div>
-          <dl className="border-t border-border lg:self-end">
+          <dl className="reveal border-t border-border lg:self-end">
             {SETTINGS.map((s) => (
               <div key={s.name} className="border-b border-border py-5">
                 <dt className="font-mono text-sm text-fg">{s.name}</dt>
@@ -86,16 +85,16 @@ export function VscodeContent() {
               </div>
             ))}
           </dl>
-        </ScrollIn>
+        </div>
       </section>
 
       <section aria-labelledby="install-heading" className="home-section">
-        <ScrollIn className="home-width grid items-end gap-8 lg:grid-cols-2 lg:gap-16">
+        <div className="home-width grid items-end gap-8 lg:grid-cols-2 lg:gap-16">
           <SectionHeading id="install-heading" title="Install it and open a .sql file">
             You need VS Code {demo.extension.minVSCode} or later. The gosqlx binary is included for Linux and macOS (Intel and ARM)
             and for Windows on Intel, so there is no Go to install.
           </SectionHeading>
-          <div className="min-w-0">
+          <div className="reveal min-w-0">
             <HighlightedCode code={INSTALL} lang="bash" label="Install command" />
             <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
               <InstallButton />
@@ -104,7 +103,7 @@ export function VscodeContent() {
               </Link>
             </div>
           </div>
-        </ScrollIn>
+        </div>
       </section>
     </>
   );

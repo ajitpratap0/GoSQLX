@@ -117,7 +117,7 @@ export default async function BlogPostPage({ params }: Props) {
     <>
       <JsonLd data={[jsonLd, breadcrumbJsonLd]} />
       <div aria-hidden="true" className="read-line fixed inset-x-0 top-16 z-40" />
-      <div className="home-width py-10 sm:py-14">
+      <div className="home-width pt-10 sm:pt-14">
         <Link
           href="/changelog"
           className="inline-flex min-h-11 items-center gap-1.5 text-sm text-fg-muted transition-colors hover:text-fg"
@@ -126,7 +126,7 @@ export default async function BlogPostPage({ params }: Props) {
           All releases
         </Link>
 
-        <header className="mt-4 mb-10 max-w-3xl border-b border-border pb-8">
+        <header className="mt-4 mb-8 max-w-3xl border-b border-border pb-8">
           <h1 className="text-3xl font-bold text-balance sm:text-4xl">
             <span className="stat-number font-semibold">v{post.version}</span>
             {name && <span className="mt-2 block">{name}</span>}
@@ -146,7 +146,7 @@ export default async function BlogPostPage({ params }: Props) {
         <Toc headings={headings} variant="collapsible" />
 
         {/* Content */}
-        <div className="prose prose-invert prose-dark max-w-none break-words prose-headings:font-semibold prose-a:text-accent prose-a:underline prose-a:decoration-accent/50 prose-a:underline-offset-2 prose-a:hover:decoration-accent prose-hr:border-border [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto">
+        <div className="prose prose-invert prose-dark max-w-none break-words prose-headings:font-semibold prose-a:text-accent prose-a:underline prose-a:decoration-accent/50 prose-a:underline-offset-2 prose-a:hover:decoration-accent prose-hr:border-border [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:overscroll-x-contain [&_pre]:overscroll-x-contain">
           {content}
         </div>
 

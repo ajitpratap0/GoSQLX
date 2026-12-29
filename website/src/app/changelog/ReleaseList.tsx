@@ -96,7 +96,7 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
       <div className="min-w-0 lg:sticky lg:top-28 lg:self-start">
         <div className="flex flex-col gap-6">
           <div>
-            <label htmlFor="since" className="block text-sm font-medium text-fg">
+            <label htmlFor="since" className="block text-sm font-medium text-fg lg:leading-7">
               Version you use
             </label>
             <select
@@ -121,7 +121,7 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
               Releases with
             </p>
             {/* One swipeable row on phones, so the list starts on the first screen. */}
-            <div className="-mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0">
+            <div className="-mx-4 mt-2 flex gap-2 overflow-x-auto overscroll-x-contain px-4 py-1 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0">
               {CHANGE_KINDS.map((kind) => {
                 const on = filter.kind === kind;
                 return (
@@ -145,7 +145,8 @@ export function ReleaseList({ releases }: { releases: ReleaseSummary[] }) {
             </div>
           </div>
 
-          <div className="flex min-h-11 flex-wrap items-center gap-x-4 text-sm">
+          {/* The negative margin takes back the height that the Clear button needs. */}
+          <div className="-my-3 flex min-h-11 flex-wrap items-center gap-x-4 text-sm">
             <p role="status" className="text-fg-muted">
               <span key={result} className={filtered ? 'swap-in block' : 'block'}>
                 {result}

@@ -112,7 +112,7 @@ func TestGroupByAliasKeys(t *testing.T) {
 		{`SELECT x % 2 AS x, count() FROM t GROUP BY x`, ch, pg, `SELECT x % 2 AS x, COUNT(*) FROM t GROUP BY x % 2`},
 		{`SELECT t.*, b AS a FROM t GROUP BY a`, ch, pg, `SELECT t.*, b AS a FROM t GROUP BY b`},
 		{`SELECT toDate(ts) AS d, count() FROM t GROUP BY d`, ch, pg, `SELECT toDate(ts) AS d, COUNT(*) FROM t GROUP BY toDate(ts)`},
-		{`SELECT toDate(ts) AS d, count() FROM t GROUP BY d`, ch, ms, `SELECT toDate(ts) AS d, COUNT(*) FROM t GROUP BY toDate(ts)`},
+		{`SELECT toDate(ts) AS d, count() FROM t GROUP BY d`, ch, ms, `SELECT CAST(ts AS DATE) AS d, COUNT(*) FROM t GROUP BY CAST(ts AS DATE)`},
 		// A constant that is not a literal groups by its value outside SQL
 		// Server.
 		{`SELECT now() AS n, count() FROM t GROUP BY n`, ch, pg, `SELECT now() AS n, COUNT(*) FROM t GROUP BY now()`},

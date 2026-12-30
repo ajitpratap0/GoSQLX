@@ -207,6 +207,8 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	population := populationAggregatesNeeded(sql, from, to, prefilter)
 	// Bind parameters and variables need the source token order (params.go).
 	params := newParamStage(sql, from, to, prefilter)
+	// The rewrites into the target's own forms (target_rewrites.go).
+	gaps := findGaps(sql, src, from, to, prefilter)
 	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
 	// is spelled with the word ORDER.
 	orderBy := nullOrderingNeeded(from, to) && words.has(wordOrder)
@@ -346,7 +348,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// Constructs the target cannot represent fail here, after the rules had
 		// their chance to rewrite them, instead of being emitted (hazards.go).
 		if checkTargets {
-			if err := checkTarget(stmt, from, to, groupingCalls); err != nil {
+			if err := checkTarget(stmt, from, to, groupingCalls, gaps); err != nil {
 				refused.add(i, err)
 				continue
 			}

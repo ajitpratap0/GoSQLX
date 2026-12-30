@@ -5,6 +5,7 @@ package transpiler
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -201,27 +202,53 @@ func TestStructFlagsMatchFieldMaps(t *testing.T) {
 	}
 }
 
+// TestSeenSet compares seenSet with a map through growth, reuse and the wrap
+// of its generation counter. Pointers repeat, also under a second type.
+func TestSeenSet(t *testing.T) {
+	types := []reflect.Type{reflect.TypeFor[int](), reflect.TypeFor[string]()}
+	s := new(seenSet)
+	for round, n := range []int{0, 1, 63, 64, 65, 5000, 10, 300, 40} {
+		if round == 6 {
+			s.gen = math.MaxUint32 - 1 // wraps in the next two rounds
+			clear(s.slots)
+		}
+		want := make(map[seenPtr]bool)
+		for i := range 3 * n {
+			key := seenPtr{types[i%2], uintptr(8 * (i % n / 2))}
+			if got := s.add(key); got == want[key] {
+				t.Fatalf("round %d, key %d: add reported new=%v", round, i, got)
+			}
+			want[key] = true
+		}
+		if s.n != len(want) {
+			t.Fatalf("round %d: %d entries, want %d", round, s.n, len(want))
+		}
+		s.reset()
+	}
+}
+
 // TestSeenPool checks putSeen empties a set before pooling it and drops
 // oversized sets unchanged, and getSeen never returns a used entry.
 func TestSeenPool(t *testing.T) {
-	m := getSeen()
-	m[seenPtr{p: 1}] = true
-	putSeen(m)
-	if len(m) != 0 {
-		t.Fatalf("putSeen left %d entries", len(m))
+	s := getSeen()
+	s.add(seenPtr{p: 1})
+	putSeen(s)
+	if s.n != 0 || !s.add(seenPtr{p: 1}) {
+		t.Fatalf("putSeen left entries")
 	}
-	big := make(map[seenPtr]bool, maxPooledSeen+1)
+	s.reset()
+	big := new(seenSet)
 	for i := range maxPooledSeen + 1 {
-		big[seenPtr{p: uintptr(i + 1)}] = true
+		big.add(seenPtr{p: uintptr(i + 1)})
 	}
 	putSeen(big)
-	if len(big) != maxPooledSeen+1 {
-		t.Fatalf("oversized set was cleared (len %d), so it was pooled", len(big))
+	if big.n != maxPooledSeen+1 {
+		t.Fatalf("oversized set was cleared (len %d), so it was pooled", big.n)
 	}
 	putSeen(nil)
 	for range 8 {
-		if got := getSeen(); len(got) != 0 {
-			t.Fatalf("getSeen returned %d stale entries", len(got))
+		if got := getSeen(); got.n != 0 {
+			t.Fatalf("getSeen returned %d stale entries", got.n)
 		}
 	}
 }

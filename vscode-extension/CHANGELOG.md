@@ -2,6 +2,29 @@
 
 All notable changes to the "GoSQLX" extension will be documented in this file.
 
+## [1.21.0] - 2026-12-31
+
+Bundles the GoSQLX v1.21.0 language server. See the
+[main CHANGELOG](https://github.com/ajitpratap0/GoSQLX/blob/main/CHANGELOG.md)
+for the full list.
+
+### Added
+- **Lint diagnostics**: set `gosqlx.lintProfile` to `core` (ten style rules) or
+  `full` (all 30 rules). The default, `off`, checks syntax only.
+
+### Fixed
+- **Settings that had no effect**: `gosqlx.validation.enable`,
+  `gosqlx.format.indentSize`, `gosqlx.format.uppercaseKeywords` and
+  `gosqlx.performance.collectMetrics` now work, without a restart. The first
+  three are window settings. If you had turned validation off, diagnostics now
+  disappear.
+- **Analyze SQL** uses `gosqlx.dialect`, so it no longer rejects SQL such as
+  SQL Server's `SELECT TOP 5`.
+- **Completion and hover at the end of a line** use the word being typed.
+
+### Security
+- Update `minimatch` to 11.0.31 (GHSA-p9q2-3w37-w9wr).
+
 ## [1.20.0] - 2026-12-25
 
 Bundles the GoSQLX v1.20.0 language server. See the

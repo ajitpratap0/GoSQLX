@@ -1,3 +1,0 @@
-- `gosqlx.validation.enable` now works. Turning it off clears and stops syntax and lint diagnostics, without a restart. Other LSP clients can send `validation.enable` too.
-  - In VS Code it is now a window setting, like `gosqlx.lintProfile`, because one server serves all folders.
-  - If you had set it to `false`, diagnostics now disappear.

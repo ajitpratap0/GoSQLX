@@ -1,4 +1,0 @@
-- Translate MySQL and MariaDB `TRIM(... FROM ...)` on text to SQLite `TRIM`, `LTRIM` or `RTRIM` for the default space or one plain literal character. The value must be a string literal, `NULL`, or a column or parameter written as `CAST(value AS CHAR)`.
-  - The cast is your promise that the value is text; on a `BLOB` the results can differ.
-  - Plain `TRIM(value)` is still copied unchanged, so on a `BLOB` it returns text in SQLite.
-  - SQLite's collation still applies to the result: letter case, trailing spaces and sort order can differ from MySQL and MariaDB.

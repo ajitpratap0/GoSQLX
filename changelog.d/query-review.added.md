@@ -1,1 +1,0 @@
-- Add experimental offline query review in `pkg/review` and `gosqlx review`. Compare rollout snapshots, check Go scan destinations, reproduce result changes with synthetic SQLite tests, flag repeated SUM contributions, preview bound column renames and rank queries with local fingerprint counts. An optional composite Action summarizes rollout checks.

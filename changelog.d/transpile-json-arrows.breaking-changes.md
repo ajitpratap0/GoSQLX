@@ -1,1 +1,0 @@
-- `transpile` now refuses `->` and `->>` when the target reads the right side differently. MySQL takes a path (`d ->> '$.a'`), PostgreSQL a key (`d ->> 'a'`), so a MySQL query copied to PostgreSQL returned NULL and a PostgreSQL one failed in MySQL. Migration: write the key or the path the target takes.

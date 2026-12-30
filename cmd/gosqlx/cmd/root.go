@@ -32,6 +32,12 @@ import (
 // This version tracks feature releases and compatibility.
 // Format: MAJOR.MINOR.PATCH (Semantic Versioning 2.0.0)
 //
+// Version 1.21.0 includes:
+//   - transpile rewrites or refuses statements the target rejects or reads differently, lists every problem and keeps comments
+//   - lint --profile full runs all 30 rules; review compares query changes offline (experimental)
+//   - Security scan reports always-true conditions after AND
+//   - max_file_size and GOSQLX_CONFIG take effect
+//
 // Version 1.20.0 includes:
 //   - SQL Server IF, WHILE, DECLARE, SET @v, PRINT, RETURN, THROW, RAISERROR, WAITFOR and EXEC parse to typed nodes
 //   - Quoted names that contain a dot (s."a.b") keep their quotes in every statement

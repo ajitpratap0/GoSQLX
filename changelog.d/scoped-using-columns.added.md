@@ -1,1 +1,0 @@
-- Check `JOIN ... USING` columns in the opt-in scoped catalog validator. Bare keys resolve to the merged output while qualified names retain their original bindings.

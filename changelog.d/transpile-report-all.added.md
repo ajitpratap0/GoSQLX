@@ -1,1 +1,0 @@
-- `Transpile` and `gosqlx transpile` report every construct the target cannot express, not only the first. Several constructs are returned as the new `*transpiler.UnsupportedConstructsError`, with the statement number and position of each. `errors.As` with a `*transpiler.UnsupportedConstructError` still finds the first one, and a single construct keeps its error and text.

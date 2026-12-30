@@ -1,2 +1,0 @@
-- `GOSQLX_CONFIG` is now read. A file it names that is missing or invalid is an error.
-  - Workflows that set the Action's `config` input can get new results, because the file's dialect, strict mode and format style now apply. Remove the input to keep the old result.

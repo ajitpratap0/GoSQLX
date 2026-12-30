@@ -368,7 +368,7 @@
 //
 // Version information:
 //
-//	Version = "1.20.0" - Current CLI version
+//	Version = "1.21.0" - Current CLI version
 //
 // # Dependencies
 //

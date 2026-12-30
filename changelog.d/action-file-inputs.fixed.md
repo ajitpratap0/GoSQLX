@@ -1,2 +1,0 @@
-- GitHub Action: a relative `working-directory` no longer fails with "Working directory does not exist".
-- GitHub Action: `files` accepts paths and patterns separated by spaces or newlines, `{a,b}` alternatives and `dir/**/sub/*.sql`. These matched no file before, so the step passed without checking anything. An entry that matches no file is now a warning annotation.

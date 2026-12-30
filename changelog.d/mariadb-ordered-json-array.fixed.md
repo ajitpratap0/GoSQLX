@@ -1,1 +1,0 @@
-- MariaDB `JSON_ARRAYAGG` with `ORDER BY` or `DISTINCT` now becomes `JSON_AGG` in PostgreSQL, as the plain call already did. It was copied before, and PostgreSQL's `JSON_ARRAYAGG` leaves out null elements that MariaDB keeps.

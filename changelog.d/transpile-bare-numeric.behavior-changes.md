@@ -1,1 +1,0 @@
-- `transpile` writes the source's default precision on a bare `DECIMAL` / `NUMERIC` where the target's default differs (MySQL `DECIMAL` to PostgreSQL is `DECIMAL(10,0)`), and writes `NUMBER` for an unconstrained `NUMERIC` going to Oracle.

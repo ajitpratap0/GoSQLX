@@ -1,1 +1,0 @@
-- `transpile` keeps the NULL handling of `GREATEST` and `LEAST` between engines that skip NULL arguments (PostgreSQL, Redshift, SQL Server, ClickHouse) and engines that return NULL (MySQL, MariaDB, Oracle, Snowflake, BigQuery), with a `CASE` or `COALESCE` form when an argument may be NULL.

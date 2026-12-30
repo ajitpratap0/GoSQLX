@@ -323,6 +323,16 @@ Invalid SQL arguments are rejected before they reach the library: a value that
 is not a `str` raises `TypeError`, and a string with an embedded NUL character
 or a lone surrogate raises `ValueError`.
 
+### Changes in 1.21.0
+
+- A call in a process forked after the library was first used raises
+  `GoSQLXError` instead of hanging. Start workers with the `spawn` method, or
+  make the first call after forking.
+- `transpile` raises an error for more statements that the target would reject
+  or read differently, and names every problem it finds. It keeps comments.
+- With `dialect="mysql"` or `"mariadb"`, `$$text$$` is a syntax error, as it is
+  in those databases.
+
 ### Changes in 1.20.0
 
 - With `dialect="sqlserver"`, `extract_*` and `lint` see the queries and

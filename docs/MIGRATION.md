@@ -1,46 +1,113 @@
 # Migration Guide
 
-## v1.20.0 → v1.21.0 (not yet released)
+## v1.20.0 → v1.21.0 (2026-12-31)
 
-> Release note for maintainers: this section covers the `changelog.d/` fragments present when it was written. Add any `breaking-changes` or `behavior-changes` fragment merged later before v1.21.0 is tagged, then remove this note.
+**`Transpile` refuses more statements, and some CLI, editor, security scan and fingerprint behavior changes.** No exported Go API was removed or changed. Three structs gained a field, so unkeyed literals of them no longer compile. The minimum Go version stays 1.27.5. The [CHANGELOG](../CHANGELOG.md) has the full list.
 
-**`Transpile` refuses more statements, and a few CLI and fingerprint behaviors change.** No exported API was removed. The minimum Go version stays 1.27.5. The [CHANGELOG](../CHANGELOG.md) has the full list once v1.21.0 ships.
+### Why upgrade
+
+- **Fewer silently wrong translations**: `transpile` rewrites or refuses statements it used to copy although the target reads them differently or rejects them. Examples are `STDDEV`, bare `NUMERIC`, `GREATEST` with `NULL`, `REGEXP_REPLACE`, date casts to SQLite, and quoted names for BigQuery.
+- **Every problem at once**: `transpile` lists all constructs the target cannot express, with their positions, and keeps your comments.
+- **Working settings**: `max_file_size`, `GOSQLX_CONFIG`, the Action's `config` input and several VS Code settings were accepted but ignored. They now apply.
+- **Security scan**: always-true conditions such as `AND 1 = 1` after another term and `OR NOT FALSE` are reported.
 
 ### Breaking changes to act on
 
-`gosqlx transpile`, `gosqlx.Transpile` and `transpiler.Transpile` now return `*transpiler.UnsupportedConstructError` for statements v1.20.0 returned output for. There is no option to restore the old output. Run your translations once with v1.21.0, read `Construct`, `Hint` and `Pos` with `errors.As`, and rewrite or skip each refused statement.
+`gosqlx transpile`, `gosqlx.Transpile` and `transpiler.Transpile` now return an error for statements v1.20.0 returned output for. There is no option to restore the old output. Run your translations once with v1.21.0, and rewrite or skip each refused statement:
+
+```go
+var one *transpiler.UnsupportedConstructError
+if errors.As(err, &one) {
+    fmt.Println(one.Construct, one.Pos, one.Hint) // the first problem
+}
+var all *transpiler.UnsupportedConstructsError
+if errors.As(err, &all) {
+    fmt.Println(all) // every problem, when there is more than one
+}
+```
+
+Statements the target engine rejects:
+
+| To | Now refused | What to do |
+|----|-------------|------------|
+| PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle, ClickHouse | Session `SET`, `SHOW`, `DESCRIBE`, `EXPLAIN` options, `LOCK`, engine-specific `GRANT`/`REVOKE` and DDL, `ALTER TABLE` actions, `IF [NOT] EXISTS`, partial and expression indexes, generated and identity columns, `TRUNCATE` options and materialized views the target lacks | Write the statement for the target by hand |
+| the same targets | `MERGE` forms, multi-table `DELETE ... USING`, `WITH` before `UPDATE` or `DELETE`, `SET (a, b) = ...`, `ON CONFLICT ON CONSTRAINT`, `LATERAL`, `TABLESAMPLE`, `TRY_CAST`, `KEEP`, `IGNORE NULLS`, `SIMILAR TO`, `WITHIN GROUP`, compound intervals, and functions such as `MEDIAN`, where the target lacks them | Follow the error's `Hint` |
+| SQL Server | `JOIN ... USING`, `NATURAL JOIN`, row values in `IN` or comparisons | Join with `ON`, compare the columns one by one |
+| MySQL, MariaDB | `FULL OUTER JOIN` | `LEFT JOIN` `UNION ALL` the unmatched right rows |
+| Oracle | A bare name that Oracle reserves, such as `date` or `level` | Quote it in the source, in the case the table has |
+| PostgreSQL | MySQL and MariaDB integer display widths, parenthesized comma joins, `CONVERT` with `CHAR(n)`, `TIME(p)` or `DECIMAL(p, s)`; Oracle `CYCLE` without `USING`; SQLite `time()` and `UNSIGNED` | Use a plain type, `CAST`, explicit `CROSS JOIN` |
+| SQLite | Unparenthesized `DEFAULT` expressions, `ENUM`, `PERSISTENT` generated columns, qualified `*` in function arguments | Parenthesize, or use `TEXT` with a `CHECK` |
+| PostgreSQL, SQLite | Oracle length units such as `VARCHAR2(20 BYTE)` | Add a `CHECK` constraint |
+| Snowflake | MySQL and MariaDB `KEY`, `INDEX`, `FULLTEXT`, `SPATIAL` in `CREATE TABLE`; `NO MINVALUE` in sequences; Oracle `SET UNUSED` | Review the clause, then remove it |
+| BigQuery | Quoted names that are empty or hold a dot, backtick, backslash or control character; PostgreSQL `#>`, `#>>`, `#-` | Rename, or write the BigQuery form by hand |
+| BigQuery, Redshift | Output the target dialect's parser rejects, such as PostgreSQL `ILIKE` sent to BigQuery | `LOWER(a) LIKE LOWER(...)` |
+
+Statements the target accepts but reads differently:
 
 | From → to | Now refused | What to do |
 |-----------|-------------|------------|
-| to PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle, ClickHouse | Statements the target engine rejects: session `SET`, `SHOW`, `DESCRIBE`, `EXPLAIN` options, `LOCK`, engine-specific `GRANT`/`REVOKE` and DDL, unsupported `ALTER TABLE` actions, `TRUNCATE` and materialized views | Write the statement for the target by hand |
-| to the same targets | DML and query forms the target lacks: some `MERGE` forms, multi-table `DELETE ... USING`, `ON CONFLICT ON CONSTRAINT`, `LATERAL`, `TABLESAMPLE`, `TRY_CAST`, `KEEP`, `IGNORE NULLS`, `SIMILAR TO`, compound intervals | Follow the error's `Hint` |
-| to PostgreSQL | MySQL and MariaDB integer display widths, parenthesized comma joins, `CONVERT` with `CHAR(n)`, `TIME(p)` or `DECIMAL(p, s)`; Oracle `CYCLE` without `USING`; SQLite `time()` and `UNSIGNED` | Use a plain type, `CAST`, explicit `CROSS JOIN` |
-| to SQLite | Unparenthesized `DEFAULT` expressions, `ENUM`, `PERSISTENT` generated columns, qualified `*` in function arguments | Parenthesize, or use `TEXT` with a `CHECK` |
-| to PostgreSQL or SQLite | Oracle length units such as `VARCHAR2(20 BYTE)` | Add a `CHECK` constraint |
-| MySQL, MariaDB or ClickHouse → SQL Server | `ISNULL(x)` | `CASE WHEN x IS NULL THEN 1 ELSE 0 END` |
-| MySQL or MariaDB → Snowflake | `KEY`, `INDEX`, `FULLTEXT`, `SPATIAL` in `CREATE TABLE` | Review the index separately |
-| to Snowflake | `NO MINVALUE` in sequences; Oracle `SET UNUSED` | Review before removing |
-| MySQL or MariaDB → SQLite | `TRIM(... FROM ...)` except the default space or one literal character on a string literal, `NULL` or `CAST(value AS CHAR)` | `TRIM(BOTH ' ' FROM CAST(name AS CHAR))` for text |
-| SQLite → PostgreSQL | `ORDER BY` a name that can bind to an unaliased `CASE` or `IIF` result through its `ELSE` column | Qualify the sort key, or alias the result |
-| SQLite → PostgreSQL | Unqualified `ORDER BY` alias after `*` or `t.*` | List the columns, or qualify the sort key |
-| to BigQuery | Quoted names that are empty or hold a dot, backtick, backslash or control character; PostgreSQL `#>`, `#>>`, `#-` | Rename, or write the BigQuery form by hand |
-| to BigQuery or Redshift | Output the target dialect's parser rejects, such as PostgreSQL `ILIKE` sent to BigQuery | `LOWER(a) LIKE LOWER(...)` |
+| PostgreSQL, SQLite, generic, Oracle `NUMBER` → MySQL, MariaDB, SQL Server, Snowflake, ClickHouse, BigQuery, Redshift | `NUMERIC`, `DECIMAL` or `NUMBER` without a precision, which would drop the decimals | Give the precision and scale: `NUMERIC(18, 4)` |
+| Engines that skip `NULL` in `GREATEST`/`LEAST` (PostgreSQL, Redshift, SQL Server, ClickHouse) ↔ engines that return `NULL` | A call with a possibly `NULL` argument that cannot be repeated (subquery, parameter), or with more than 8 arguments | Write the `CASE`, or pass `COALESCE(x, 0)` |
+| MySQL, MariaDB → others | `STD`, `STDDEV` or `VARIANCE` quoted, or with a space before the parenthesis | `STDDEV(x)`, or `db.stddev(x)` for your own function |
+| MySQL, MariaDB → PostgreSQL, SQLite, SQL Server, Oracle, Snowflake, ClickHouse; Snowflake → these, MySQL, MariaDB | `SYSDATE()`, which is session time in one and UTC in the other | `NOW()` in MySQL; the target's UTC function from Snowflake |
+| PostgreSQL → MariaDB, Redshift, BigQuery, and others | `REGEXP_REPLACE` that replaces one match, uses position or occurrence arguments, or group references the target writes differently | Write the call for the target |
+| MySQL ↔ PostgreSQL; SQLite → either | `->` and `->>` with a path where the target takes a key, or the reverse | `d ->> 'a'` in PostgreSQL, `d ->> '$.a'` in MySQL |
+| any → ClickHouse | `LEFT JOIN r ... WHERE r.col IS NULL` | Write the query with `SETTINGS join_use_nulls = 1` |
+| any → SQLite | `TIME`, `TIMESTAMP` or `DATETIME` casts that may hold fractional seconds, time zones or non-ISO text | Cast an ISO literal with whole seconds, cast to `DATE`, or compare the text |
+| SQL Server → any other | `TIMESTAMP` and `ROWVERSION` columns | A binary column that a trigger updates |
+| any → SQL Server | Timestamp precision above 7, Snowflake `TIMESTAMP` without a precision, casts to `TIMESTAMP WITH TIME ZONE` without an offset | Give a precision of 7 or less, or an offset |
+| Oracle → PostgreSQL, SQL Server, Snowflake and other timestamp targets | `+` and `-` on a cast to `DATE` | The target's date functions |
+| MySQL, MariaDB ↔ others | `UPDATE` where a `SET` value reads a column assigned earlier (`SET a = b, b = a`) | Reorder, or compute the values in a joined subquery |
+| SQL Server ↔ others | `UPDATE` that names its target again in `FROM`; `DELETE t FROM ...` except to MySQL and MariaDB | Name the target once, or filter with `WHERE EXISTS (...)` |
+| MySQL, MariaDB, ClickHouse → SQL Server | `ISNULL(x)` | `CASE WHEN x IS NULL THEN 1 ELSE 0 END` |
+| MySQL, MariaDB → SQLite | `TRIM(... FROM ...)` except the default space or one literal character on a string literal, `NULL` or `CAST(value AS CHAR)` | `TRIM(BOTH ' ' FROM CAST(name AS CHAR))` for text |
+| PostgreSQL, Oracle, Snowflake, ClickHouse → BigQuery | Two names in one statement that differ only in letter case | Rename one of them |
+| SQLite → PostgreSQL | `ORDER BY` a name that can bind to an unaliased `CASE` or `IIF` through its `ELSE` column, or an unqualified alias after `*` or `t.*` | Qualify the sort key, alias the result, or list the columns |
+
+Outside `transpile`:
+
+- [ ] **MySQL and MariaDB parsing**: `$$text$$` is a syntax error; both engines have no such string. Write `'text'`, and put a name that holds `$` between backticks. JavaScript routine bodies (`AS $$ ... $$`) still parse.
+- [ ] **Python and `fork()`**: a `pygosqlx` call in a process forked after the library was first used raises `GoSQLXError`; it used to hang. Start workers with `multiprocessing.get_context("spawn")`, or make the first call after forking.
+- [ ] **Unkeyed Go literals**: `ast.BinaryExtras`, `ast.FunctionExtras` and `transpiler.UnsupportedConstructError` have a new field. Name the fields in literals of them.
 
 ### Behavior changes
 
-- [ ] **Fingerprints**: with the SQL Server dialect, `- @@ name` now normalizes to `-@@name`. Recompute stored fingerprints of statements written that way. This change does not affect other fingerprints.
-- [ ] **`max_file_size`**: the CLI now applies `validate.security.max_file_size` from `.gosqlx.yml` to every SQL file it reads. v1.20.0 accepted it and always used 10 MB.
-  - `0` means 10 MB. The setting can lower the limit, not raise it.
-  - A negative value is a configuration error.
-  - `highlight`, `transpile`, `optimize`, `watch` and `action` now load `.gosqlx.yml` when they read files, so an invalid configuration file is an error for them too.
+- [ ] **Security scan**: an always-true term after `AND` (`WHERE id = 1 AND 1 = 1`), or between `OR` and `AND`, is a MEDIUM `TAUTOLOGY` finding, so `IsClean()` is false and `gosqlx lint --security` fails on it. `WHERE 1=1 AND ...` is still not reported. If your ORM adds such terms, use `HasHighOrAbove()` or `NewScannerWithSeverity(security.SeverityHigh)`.
+- [ ] **`GOSQLX_CONFIG`** is read, and a missing or invalid file is an error. The Action's `config` input takes effect through it: the file's dialect, strict mode and format style now apply. Remove the input to keep the old result.
+- [ ] **`gosqlx format -i` with inline SQL** is an error. It ignored `-i` before.
+- [ ] **Fingerprints**: with the SQL Server dialect, `- @@ name` normalizes to `-@@name`. Recompute stored fingerprints of statements written that way. Others are unchanged.
+- [ ] **`max_file_size`**: the CLI applies `validate.security.max_file_size` from `.gosqlx.yml` to every SQL file it reads. v1.20.0 accepted it and always used 10 MB.
+  - `0` means 10 MB. The setting can lower the limit, not raise it. A negative value is an error.
+  - `highlight`, `transpile`, `optimize`, `watch` and `action` load `.gosqlx.yml` when they read files, so an invalid configuration file is an error for them too.
   - `lint -r` and `action` reject files over the limit before reading them.
   - `lint --security` fails when it cannot read a file again for the scan.
-- [ ] **Translated output**: several constructs are now written in the target's spelling instead of copied (intervals, `CURRENT_DATE()`, `LOCALTIME`, JSON aggregates, Oracle `MERGE`, quoted names for BigQuery). Update snapshots.
+- [ ] **JSON errors**: `gosqlx validate` and `gosqlx parse` fill in `code`, and `type` follows it, so a few errors change from `tokenization` to `parsing`.
+- [ ] **Transpile output**: comments are kept, and many constructs are written in the target's spelling. Update snapshots.
+  - Optimizer hints and MySQL executable comments become plain comments for another dialect.
+  - A bare `DECIMAL` gets the source's default precision: MySQL `DECIMAL` becomes `DECIMAL(10,0)` in PostgreSQL.
+  - `GREATEST`, `LEAST` and `REGEXP_REPLACE` keep the source's `NULL` handling and number of replacements.
+- [ ] **`CONNECT BY`** is read and written before `GROUP BY`, as Oracle requires.
+- [ ] **VS Code settings that were ignored now work**: `gosqlx.validation.enable`, `gosqlx.format.indentSize`, `gosqlx.format.uppercaseKeywords` and `gosqlx.performance.collectMetrics`. If you had set `validation.enable` to `false`, diagnostics now disappear.
 
 ### Optional new features
 
 - All 30 lint rules: `gosqlx lint --profile full`, `lint-profile: full` in the Action, `profile` in MCP `lint_sql`. Editors need `gosqlx.lintProfile` (`core` or `full`); the default `off` checks syntax only.
 - `schema.ValidateQueryScoped`, `schema.TraceSelectLineage`, `schema.TraceSelectDependencies` and `schema.TraceNestedSelectDependencies`.
+- `gosqlx review` and `pkg/review` (experimental): compare query snapshots before a rollout, check Go scan destinations and preview column renames, all offline.
+
+### Companion release versions
+
+| Component | v1.20.0 | v1.21.0 |
+|-----------|---------|---------|
+| Minimum Go | 1.27.5 | 1.27.5 |
+| Library (`github.com/ajitpratap0/GoSQLX`) | 1.20.0 | **1.21.0** |
+| CLI | 1.20.0 | **1.21.0** |
+| MCP server (`server.json`) | 1.20.0 | **1.21.0** |
+| LSP and MCP `serverInfo.version` (follows `gosqlx.Version`) | 1.20.0 | **1.21.0** |
+| VS Code extension and Claude Code plugin | 1.20.0 | **1.21.0** |
+| C binding (`libgosqlx`, version from `gosqlx.Version`) | 1.20.0 | **1.21.0** |
+| Python bindings (`pygosqlx`, `python/pyproject.toml`) | 1.20.0 | **1.21.0** |
+| Integrations (`integrations/gorm`, `integrations/opentelemetry`) | require 1.20.0 | updated to **1.21.0** after the tag |
 
 ## v1.19.0 → v1.20.0 (2026-12-25)
 

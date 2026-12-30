@@ -1,1 +1,0 @@
-- `lint --auto-fix` no longer changes whitespace inside string literals and quoted identifiers: rules L001, L002, L003 and L010 skip multi-line strings, dollar-quoted strings, backtick and bracket names and backslash-escaped quotes, and report nothing there. Content that does not tokenize is returned unchanged by those fixes, as L007 does.

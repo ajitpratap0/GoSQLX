@@ -1,1 +1,0 @@
-- `transpile` now refuses an `UPDATE` between MySQL or MariaDB and another dialect when a `SET` value reads a column assigned earlier in the list (`SET a = b, b = a`): MySQL and MariaDB assign from left to right. Migration: reorder the assignments so that no value reads an earlier column, or compute the values in a joined subquery.

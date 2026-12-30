@@ -7,6 +7,250 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-31 — Correct SQL translation and working settings
+
+`transpile` now rewrites or refuses hundreds of statements that it used to copy
+although the target engine rejects them or returns a different result, and it
+lists every problem at once and keeps your comments. All 30 lint rules can run
+from the CLI, the GitHub Action, MCP and editors. The security scan reports
+always-true conditions after `AND`. Settings that were accepted but ignored,
+such as `max_file_size`, `GOSQLX_CONFIG` and several VS Code options, now apply.
+`gosqlx review` checks query changes offline (experimental). The
+[migration guide](https://github.com/ajitpratap0/GoSQLX/blob/main/docs/MIGRATION.md)
+lists what to check before you upgrade.
+
+### Breaking Changes
+- Translating PostgreSQL, Oracle, Snowflake or ClickHouse to BigQuery now returns an `*UnsupportedConstructError` when two names in a statement differ only in letter case, such as `SELECT -x AS "X" FROM t ORDER BY x`. BigQuery ignores letter case in column names and aliases, so it could read the wrong column or table without an error. Table aliases and CTE names are compared across the statement, column names and aliases within one `SELECT`. Migration: rename one of the two names. A pair that only shows in the schema, not in the statement, is still not found.
+- Transpiling to BigQuery now returns an `UnsupportedConstructError` for a
+  quoted name that is empty or holds a dot, backtick, backslash or control
+  character. This is a deliberate limit of GoSQLX, not a statement of what
+  BigQuery can name: BigQuery may read a dot inside backticks as a path
+  separator, and the other characters may need BigQuery escape sequences that
+  GoSQLX does not write or read yet. Qualified names such as `"ds"."my table"`
+  are not affected. To migrate, rename the column or write the BigQuery
+  statement by hand.
+- Transpiling PostgreSQL `#>`, `#>>` and `#-` to BigQuery now returns an
+  `UnsupportedConstructError`. BigQuery reads `#` as the start of a comment, so
+  the rest of the statement was lost. To migrate, rewrite the expression by hand
+  with BigQuery's JSON functions.
+- MySQL and MariaDB no longer read `$$text$$` or `$tag$text$tag$` as a string value; it is now a syntax error (`SELECT $$binary$$ 'x'` used to become `SELECT BINARY 'x'`). Migration: write a string as `'text'`, and a column name that holds `$` between backticks. JavaScript routine bodies (`AS $$ .. $$`) are unchanged.
+- Transpiling MySQL or MariaDB `TRIM(... FROM ...)` to SQLite now returns an
+  `UnsupportedConstructError` unless the trim string is the default space or one
+  plain literal character, and the value is a string literal, `NULL`, or a
+  column or parameter written as `CAST(value AS CHAR)`. Earlier releases
+  returned output for forms such as `TRIM(BOTH ' ' FROM name)`. To migrate,
+  write `TRIM(BOTH ' ' FROM CAST(name AS CHAR))` when the value is text, or
+  rewrite the expression by hand.
+- Python (`pygosqlx`): a call in a process forked after the library was first used now raises `GoSQLXError` at once. Such a call used to hang or was unsafe, because the Go runtime does not survive `fork()`. Migration: start workers with the `spawn` method (`multiprocessing.get_context("spawn")`, or `ProcessPoolExecutor(mp_context=...)`), or make the first pygosqlx call only after forking.
+- SQLite to PostgreSQL translation now refuses a bare `ORDER BY` name that can bind to an unaliased `CASE` or rewritten `IIF` result through its `ELSE` column (#1149). Qualify the sort key or give the result a distinct alias to preserve the original order.
+- When translating SQLite to PostgreSQL, `Transpile` returns `*UnsupportedConstructError` for an unqualified `ORDER BY` alias after a wildcard such as `*` or `t.*` (#1149). The wildcard can introduce a competing name and hides the alias position. List the projected columns explicitly, or qualify the sort key if you meant the input column.
+- `transpile` now refuses `NUMERIC` / `DECIMAL` / `NUMBER` without a precision from PostgreSQL, SQLite, generic and Oracle `NUMBER` to targets that would drop the decimals (MySQL, MariaDB, SQL Server, Snowflake, ClickHouse, BigQuery, Redshift), in columns and casts; give the precision and scale.
+- `transpile` now refuses `LEFT JOIN r ... WHERE r.col IS NULL` to ClickHouse, which fills unmatched rows with type defaults rather than NULL. Migration: write the ClickHouse query with `SETTINGS join_use_nulls = 1`.
+- `transpile` now refuses casts to date and time types that SQLite cannot reproduce: `TIME` / `TIMESTAMP` / `DATETIME` casts of values that may have fractional seconds, time-zone-aware types, and literals with fractional seconds, a UTC offset or a non-ISO spelling (typed `TIMESTAMP '...'` literals included). Cast an ISO 8601 literal with whole seconds, cast to `DATE`, or compare the stored text.
+- `transpile` now refuses SQL Server `TIMESTAMP` / `ROWVERSION` for every other target; use a binary column that the application or a trigger updates.
+- `transpile` to SQL Server now refuses a timestamp precision above 7, Snowflake `TIMESTAMP` without a precision, and casts to `TIMESTAMP WITH TIME ZONE` of values without an offset; give a precision of 7 or less, or a literal that ends in an offset.
+- `transpile` now refuses `+` and `-` on a cast to Oracle `DATE` for PostgreSQL, SQL Server, Snowflake and other timestamp targets; use the target's date arithmetic functions.
+- `transpile` now refuses a `GREATEST` or `LEAST` across those engine groups when an argument that may be NULL cannot be repeated (a subquery, a parameter, or a function other than common ones such as `SUM`, `ROUND` or `LOWER`) or there are more than 8 arguments. Migration: write the `CASE` or `COALESCE` form yourself, or pass non-NULL arguments such as `COALESCE(x, 0)`.
+- Translating MySQL, MariaDB or ClickHouse `ISNULL(x)` to SQL Server now returns an `UnsupportedConstructError` instead of emitting an invalid one-argument call (#1149). Use `x IS NULL` as a predicate or `CASE WHEN x IS NULL THEN 1 ELSE 0 END` for a numeric result.
+- `transpile` now refuses `->` and `->>` when the target reads the right side differently. MySQL takes a path (`d ->> '$.a'`), PostgreSQL a key (`d ->> 'a'`), so a MySQL query copied to PostgreSQL returned NULL and a PostgreSQL one failed in MySQL. Migration: write the key or the path the target takes.
+- `transpile` from MySQL or MariaDB to PostgreSQL, Redshift, BigQuery, Snowflake, Oracle, SQL Server or ClickHouse now returns an
+  `*UnsupportedConstructError` for `STD`, `STDDEV` or `VARIANCE` with a quoted
+  name or a space before the parenthesis, such as `STDDEV (x)`. MySQL reads such
+  a call as the aggregate or as a stored function, depending on `IGNORE_SPACE`.
+  Migration: write `STDDEV(x)` for the aggregate, or qualify a stored function
+  with its database, `db.stddev(x)`.
+- `transpile` now refuses `REGEXP_REPLACE` calls it cannot keep exact: a first-match PostgreSQL call to MariaDB, Redshift or BigQuery; other position, occurrence or flag arguments; and replacement strings whose group references differ (`$1` and `\1`). Migration: write the call in the target's syntax.
+- Transpiling to Snowflake now returns `*UnsupportedConstructError` for MySQL and MariaDB secondary indexes (`KEY`, `INDEX`, `FULLTEXT` or `SPATIAL`) in `CREATE TABLE`, `NO MINVALUE` in `CREATE SEQUENCE` or `ALTER SEQUENCE`, and Oracle `ALTER TABLE ... SET UNUSED` (#1044). Review these clauses before migrating the statement. Earlier versions copied them into the output.
+- `Transpile` now returns an `*UnsupportedConstructError` for additional statements that the target database rejects (#1149).
+  - PostgreSQL rejects MySQL and MariaDB integer display widths, parenthesized comma joins and `CONVERT` with type arguments such as `CHAR(n)`, `TIME(p)` or `DECIMAL(p, s)`. It also rejects Oracle `CYCLE` without `USING`, and SQLite `time()` and `UNSIGNED` column modifiers.
+  - SQLite rejects unparenthesized function, cast and binary expression defaults, MySQL and MariaDB `ENUM` declarations, `PERSISTENT` generated columns and qualified wildcards in function arguments.
+  - Both targets reject Oracle character length units such as `VARCHAR2(20 BYTE)`.
+  - Use `errors.As` to inspect `Construct`, `Pos` and `Hint` before rewriting or skipping the statement. For example, choose an explicit character or byte limit and enforce it with a target-specific check constraint.
+- Translating `SYSDATE()` from MySQL or MariaDB to PostgreSQL, SQLite, SQL Server, Oracle, Snowflake or ClickHouse, or from Snowflake to any of these, MySQL or MariaDB, now returns an `*UnsupportedConstructError`. The call used to be copied, but MySQL and MariaDB return the session time and Snowflake returns UTC, so between them the value changed without an error. Migration: use `NOW()` in MySQL and MariaDB if the time the statement started will do, or write the target's function for the current UTC time when coming from Snowflake.
+- `transpile` returns an `*UnsupportedConstructError` for more statements that the target engine rejects, where it used to copy them (#1149). To migrate, follow the error's `Hint` or write the statement for the target by hand. Snowflake as the target and translation to the source's own dialect are not affected. The main groups are:
+  - Queries: `JOIN ... USING`, `NATURAL JOIN` and row-value `IN` or comparison (SQL Server); `FULL OUTER JOIN` (MySQL, MariaDB); `->` and `->>`; `FILTER (WHERE)` on aggregates other than `COUNT`, `SUM`, `AVG`, `MIN` and `MAX`; `WITHIN GROUP` forms; `TABLESAMPLE`; table functions; `PIVOT` forms; `FOR SHARE`; `CONNECT BY` to MariaDB; frames with `GROUPS` or `EXCLUDE`; functions such as `MEDIAN`, `MODE`, `RATIO_TO_REPORT`, `SUMIF` and `DATABASE`.
+  - Writes: `WITH` before `UPDATE` or `DELETE`, table aliases, `SET (a, b) = ...`, `UPDATE ... RETURNING` (MariaDB) and `DEFAULT VALUES`, each where the target lacks the form.
+  - Schema and admin: `IF NOT EXISTS` and `IF EXISTS` clauses, `ALTER TABLE` actions, partial and expression indexes, generated and identity columns, `ON UPDATE` actions (Oracle), SQLite's `COLLATE NOCASE` and `RTRIM`, `BEGIN`, `TRUNCATE` options, `SHOW MASTER | SLAVE STATUS` (MariaDB to MySQL) and utility statements.
+  - Names: a column or table written bare that is reserved in Oracle, such as `date`, `level` or `session`. Quote it in the source in the case the table has it.
+- Cross-dialect transpilation to BigQuery and Redshift now verifies the rendered SQL with the target dialect's parser even when that target has no hazard table. Invalid output, such as PostgreSQL `ILIKE` sent to BigQuery, returns an `UnsupportedConstructError` with `Output` set and the target parser's location. Generic/default targets and same-dialect formatting keep their existing behavior. To migrate, handle the error and rewrite the statement by hand, for example with `LOWER(a) LIKE LOWER(...)` for BigQuery.
+- `transpile`, `gosqlx.Transpile` and `transpiler.Transpile` return an `*UnsupportedConstructError` for statements they used to copy although the target engine rejects them (#1149). Snowflake, BigQuery, Redshift and generic as the target are not affected by this item.
+  - Statements: `SET` of a session setting, `SHOW`, `DESCRIBE`, `EXPLAIN` with options, `LOCK`, `GRANT` and `REVOKE` beyond the shared forms, and DDL for objects of one engine (extensions, policies, tablespaces, streams, dictionaries and similar).
+  - DDL: `ALTER TABLE` actions, `OR REPLACE` and `IF [NOT] EXISTS` guards, materialized views and `TRUNCATE` where the target does not have them.
+  - DML: `MERGE` for MySQL, MariaDB, SQLite and ClickHouse, `MERGE` with `DELETE` or several clauses of one kind for Oracle, `MERGE ... RETURNING` for Oracle and SQL Server, multi-table `DELETE ... USING`, `UPDATE` of a joined table with a qualified `SET` column, `ON CONFLICT ON CONSTRAINT`, `OVERRIDING` and `DEFAULT` as a value for SQLite.
+  - Queries: `LATERAL`, `TABLESAMPLE`, `ANY` / `ALL` over an array, `TRY_CAST`, `KEEP`, `IGNORE NULLS`, `SIMILAR TO`, intervals with several units, window `RANGE` offsets the target does not read and names with more parts than the target reads.
+  - Migration: code that treated a nil error as "translated" now gets the error earlier, from GoSQLX instead of the database. Read `Construct`, `Hint` and `Pos` with `errors.As`, and rewrite the statement by hand or skip it. There is no option to restore the old output.
+- `transpile` now refuses an `UPDATE` that names its target again in `FROM` when exactly one of the dialects is SQL Server, and SQL Server `DELETE t FROM ...` for targets other than MySQL and MariaDB: the copied statement updated every row, or did not parse. Migration: name the target once and join the other tables to it in `WHERE`, or filter with `WHERE EXISTS (SELECT ...)`.
+- `transpile` now refuses an `UPDATE` between MySQL or MariaDB and another dialect when a `SET` value reads a column assigned earlier in the list (`SET a = b, b = a`): MySQL and MariaDB assign from left to right. Migration: reorder the assignments so that no value reads an earlier column, or compute the values in a joined subquery.
+
+### Added
+- The GitHub Action accepts `lint-profile: full` to run all 30 rules when `lint: true`. The default `core` profile keeps the original ten rules and works with older CLIs.
+- `task docs:examples` and a CI step compile the complete Go programs in `README.md` and `docs/`, and check that shorter snippets and the `docs/api/` pages only name functions, types and fields that exist.
+- Set `gosqlx.lintProfile` in VS Code or `initializationOptions.lintProfile` in other LSP clients to enable `core` or `full` lint diagnostics. The default `off` keeps syntax checks only. Changing the profile rechecks open documents.
+- Add `gosqlx lint --profile full` to run all 30 built-in rules, including safety, performance and naming checks. The default `core` profile keeps the ten style rules. Go callers can build the same full rule set with `rules.FullRules(cfg)`.
+- Add an optional `profile` to MCP `lint_sql`. Choose `full` for all 30 rules or keep the default `core` for the ten style rules. `analyze_sql` continues to use `core`.
+- Add `schema.TraceNestedSelectDependencies` to trace physical columns through aliased derived tables with separate outputs, JOIN ON and WHERE dependencies for each SELECT.
+- Add experimental offline query review in `pkg/review` and `gosqlx review`. Compare rollout snapshots, check Go scan destinations, reproduce result changes with synthetic SQLite tests, flag repeated SUM contributions, preview bound column renames and rank queries with local fingerprint counts. An optional composite Action summarizes rollout checks.
+- Parse the Redshift forms `QUALIFY`, `GROUP BY ALL`, `START WITH` / `CONNECT BY`,
+  `SELECT * EXCLUDE ...` and `APPROXIMATE COUNT(DISTINCT x)`, so transpiling to
+  Redshift no longer refuses them.
+  - As Redshift requires, `QUALIFY` directly after a table name needs a table alias.
+- Add `schema.NewScopedCatalogValidator` and `schema.ValidateQueryScoped` for opt-in checks of schema-qualified tables and correlated SELECT subqueries. It reports conflicting table aliases: tables in different schemas can share a name, but an ambiguous short qualifier requires a schema name or a distinct alias.
+- Check nonrecursive CTE bodies and their projected columns in the opt-in scoped catalog validator. Resolve earlier CTEs and correlated references, and warn when output names cannot be determined safely.
+- Check `JOIN ... USING` columns in the opt-in scoped catalog validator. Bare keys resolve to the merged output while qualified names retain their original bindings.
+- Add `schema.TraceSelectLineage` to report the physical columns behind each output of a simple SELECT, with diagnostics for ambiguous references and unsupported expressions.
+- Add `schema.TraceSelectDependencies` to trace physical columns in each JOIN ON and WHERE separately from SELECT outputs. Existing `TraceSelectLineage` reports are unchanged.
+- Parse `[NOT] DEFERRABLE` and `INITIALLY DEFERRED | IMMEDIATE` constraint
+  clauses for Snowflake, which documents them.
+- SQL Server compound assignment in `UPDATE` and `MERGE` SET lists (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `^=`, `|=`) now parses and formats. The value of such an item is the expression `a + b`, marked in `BinaryExtras.CompoundAssignment`; `ast.SplitAssignment` returns the operator and right side as written. Transpiling to another dialect writes `a += 1` as `a = a + (1)` and then translates or refuses that expression as usual.
+- `Transpile` and `gosqlx transpile` report every construct the target cannot express, not only the first. Several constructs are returned as the new `*transpiler.UnsupportedConstructsError`, with the statement number and position of each. `errors.As` with a `*transpiler.UnsupportedConstructError` still finds the first one, and a single construct keeps its error and text.
+- Parse and render BigQuery `GROUP BY ()` as a standalone grouping clause and Redshift `COUNT(ALL expression)` with one argument. Redshift preserves the explicit `ALL` in aggregate and window calls.
+- Save the playground's parsed query as an animated GIF. It is made in the browser, so the SQL is not uploaded.
+- Add a 26-second intro video to the gosqlx.dev homepage and the README. Its source is in `tools/intro-video`.
+
+### Changed
+- Rework the gosqlx.dev Benchmarks page: scrolling runs the bars on one shared clock and takes the parser comparison through all 11 queries, each query shows its SQL, and the full tables are one click away.
+- Rework the gosqlx.dev blog: a panel beside the post list shows code from the post you scroll to, point at or focus, and posts have a reading progress line, a table of contents, wider code blocks and related reading.
+- Rework the gosqlx.dev changelog: choose the version you use to see what changed since, filter releases by kind of change, and see how many changes of each kind a release lists. A mark follows the release being read. Release pages have a table of contents and a reading progress line. The changelog page is 84 KB of HTML instead of 594 KB, and scrolling it no longer downloads the release pages. It also shows its content with JavaScript off, where it used to be blank.
+- **Website compare pages**: the table stays in place while the page scrolls through the libraries, lining each up next to GoSQLX. You can also choose one by click, keyboard or swipe on phones, and hide the rows that match. The detail pages show measured parse times as bars.
+- Rework the docs pages on gosqlx.dev: the docs home lists every page with a description and all 15 packages, the menu keeps its place between pages, and the page contents stay one tap away on phones.
+- Rework the gosqlx.dev homepage around two demos built from real GoSQLX output: one query turning from text into tokens into a syntax tree, and one MySQL query rewritten for each of the 8 dialects. Every section is driven by the page scroll, forwards and backwards, and the demos and API examples stay in place while the scroll goes through each of their tabs. When the page comes to rest the demos go on through their steps by themselves, and a click, tap or key takes over at any point. Motion eases in and out of every stop, and a new choice bends a running move instead of restarting it.
+- Rebuild the gosqlx.dev playground around one query with every answer at once, instead of tabs: a headline that says what the query touches and what is wrong with it, the query in all eight dialects with the changed words marked, one list of security, lint and speed findings, the syntax tree, and a Go program for each task, which the page scroll steps through. Until a visitor uses the tool, the page scroll also steps through the example queries. Converted versions flag functions GoSQLX left as written, common typing mistakes get a checked one-click fix, and Copy link keeps the query in the part of the link that is not sent to a server.
+- The VS Code page on gosqlx.dev now has an interactive editor that walks through five steps as you scroll, or by itself when you stop, and can be paused or tried by hand. Its errors, keyword help, suggestions, lint warnings and formatting are recorded from the extension's language server at build time.
+
+### Performance
+- `ScanSQL` no longer takes quadratic time on a long run of open parentheses after `WHERE` (200,000 of them took 30 seconds, now about 0.1).
+- `ScanSQL` finds the words that decide whether a text needs the full analysis in one pass instead of three: about 5 to 12% faster on the real-world statements.
+- `security.Scanner.ScanSQL` allocates less on long scripts: its lexer tokens are
+  half as large (12 bytes, from 24). A 1 MB script scanned with an empty buffer
+  pool allocates about 25% fewer bytes.
+- Parsing single-digit numeric literals avoids a temporary allocation while preserving the original spelling and independent AST nodes (#1151).
+- `transpiler.Transpile` no longer reads the whole script again for every
+  statement in it, so its prefilters cost time linear in the script length.
+- SQL Server linting reuses the AST walker's buffer for blocks, `TRY...CATCH`, `IF` branches and `WHILE` loops, avoiding temporary child slices (#1151).
+- Rendering SQL Server `DECLARE` variables, `EXEC` arguments and `PRINT` string literals reuses the statement buffer, saving intermediate strings without changing the SQL (#1151).
+- Walking SQL Server `EXEC`, `DECLARE`, `SET @v`, `PRINT`, `THROW`, `RAISERROR` and `WAITFOR` statements appends their children to the walker's buffer instead of allocating child slices (#1162, #1168).
+- Parsing a SQL Server `DECLARE` of a single variable keeps the variable in the statement's allocation (#1171).
+- `gosqlx validate` no longer slows down quadratically on scripts that it checks statement by statement, such as files with more than 1,000,000 tokens.
+
+### Behavior changes
+- `START WITH` / `CONNECT BY` is now read and written between `WHERE` and
+  `GROUP BY`, the order Oracle requires. Before, the correct order with
+  `GROUP BY` failed to parse. The old order is still read for Oracle and MariaDB.
+- With the SQL Server dialect, fingerprint normalization of `- @@ name` (a unary sign, `@@`, a space and a word) now writes `-@@name`, so normalizing the result again no longer changes it. The fingerprint of such statements differs from v1.20.0: recompute stored keys for them. `-@@name` and other forms keep theirs.
+- `gosqlx format -i` with inline SQL is now an error. It used to ignore `-i` and print the result.
+- `GOSQLX_CONFIG` is now read. A file it names that is missing or invalid is an error.
+  - Workflows that set the Action's `config` input can get new results, because the file's dialect, strict mode and format style now apply. Remove the input to keep the old result.
+- A negative `validate.security.max_file_size` is a configuration error. `0` means the 10 MB
+  default.
+- `highlight`, `transpile`, `optimize`, `watch` and `action` load `.gosqlx.yml` for the file size
+  limit when they read files, so an invalid configuration file is now an error for them too.
+- `lint -r` and `action` reject files over the limit (10 MB by default) before reading them.
+- `lint --security` fails when it cannot read a file again for the scan. Before, it skipped the file.
+- Security scan (`Scanner.ScanSQL`, `Scanner.Scan`, `gosqlx lint --security`, `gosqlx analyze`, MCP `security_scan`): an always-true term added with `AND` after another term (`WHERE id = 1 AND 1 = 1`, `AND 'a'='a'`, `AND TRUE`), or placed between an `OR` and an `AND` (`WHERE name = '' OR 'a'='a' AND pw = ''`), is now a MEDIUM `TAUTOLOGY` finding. It was not reported before.
+  - A constant that leads its condition or parentheses is still the query-builder idiom and is not reported: `WHERE 1=1 AND status = $1`, `(1=1 AND x = 2)`, `JOIN ... ON 1=1`.
+  - Migration: an ORM that writes `AND 1=1` after other terms, as Prisma does for an empty filter, now gets a MEDIUM finding, so `IsClean()` is false and `gosqlx lint --security` fails on that SQL. To act only on stronger findings, use `HasHighOrAbove()` or `NewScannerWithSeverity(security.SeverityHigh)`.
+- `transpile` writes the source's default precision on a bare `DECIMAL` / `NUMERIC` where the target's default differs (MySQL `DECIMAL` to PostgreSQL is `DECIMAL(10,0)`), and writes `NUMBER` for an unconstrained `NUMERIC` going to Oracle.
+- `Transpile` and `gosqlx transpile` keep the comments of the source, which they used to drop without a word. The SQL itself is unchanged.
+  - Comments are written in the target's form: MySQL `# note` becomes `-- note`, and nested block comments are unnested for targets that do not nest them.
+  - For another dialect, optimizer hints (`/*+ */`) and MySQL and MariaDB executable comments (`/*! */`) become plain comments that do nothing. With the same source and target dialect they are kept as written, and one that cannot be put back at its place is an error (`formatter.ErrUnplaceableComment`), as in `gosqlx format`.
+  - Migration: code that compares transpiled text, or puts it on one line, should expect comments. Remove them from the source first if they are not wanted.
+- `transpile` keeps the NULL handling of `GREATEST` and `LEAST` between engines that skip NULL arguments (PostgreSQL, Redshift, SQL Server, ClickHouse) and engines that return NULL (MySQL, MariaDB, Oracle, Snowflake, BigQuery), with a `CASE` or `COALESCE` form when an argument may be NULL.
+- `transpile` keeps the number of matches `REGEXP_REPLACE` replaces: it adds the `g` flag for a PostgreSQL target, writes occurrence `1, 1` (MySQL, Oracle, Snowflake, SQL Server) or `replaceRegexpOne` (ClickHouse) for a PostgreSQL call without `g`, and turns the flags `g`, `i`, `c` into the target's arguments. A call from an engine that matches case passes `'c'` to MySQL, whose default collations ignore case.
+
+### Fixed
+- The GitHub Action posts per-file PR validation results and generates SARIF even when invalid SQL fails validation. SARIF preserves filenames containing whitespace, and a failed report generation cannot upload an older report.
+- GitHub Action: a relative `working-directory` no longer fails with "Working directory does not exist".
+- GitHub Action: `files` accepts paths and patterns separated by spaces or newlines, `{a,b}` alternatives and `dir/**/sub/*.sql`. These matched no file before, so the step passed without checking anything. An entry that matches no file is now a warning annotation.
+- Transpiling to BigQuery writes quoted names in backticks. They were written
+  in double quotes, which BigQuery reads as string literals, so a filter such as
+  `WHERE "id" = 1` compared text instead of the column.
+- `gosqlx validate <directory>` validates the directory's `.sql` files, as `lint` and `format` do, including with `--stats` and `--output-format sarif`.
+- `gosqlx format --check` accepts newline-terminated stdin and checks inline SQL instead of printing it.
+- `gosqlx watch` uses the format style and `validate.dialect` from the configuration file.
+- Documentation: add the v1.21 upgrade section, fix the MCP guide's curl examples (they now create a session) and sample responses, VS Code setting names, the package READMEs, `SUPPORT.md`, and outdated statements in the website articles.
+- MCP: the `analyze_sql` description no longer says its steps run concurrently, and the `format_sql` `indent_size` description names the 0-16 integer limit.
+- Documentation matches v1.20.0 again: the examples in `docs/` compile, the pages in `docs/api/` list the functions and types that exist, invented settings are gone from the troubleshooting, usage and CLI guides, and unsourced speed figures are replaced by links to the measured benchmarks.
+- The migration guides from pg_query, SQLFluff and JSQLParser are rewritten. They no longer say that normalization, fingerprinting, linting and SQL generation are missing.
+- The SQL formatter tutorial (`examples/tutorials/02-sql-formatter`) no longer drops `INSERT` values, `UPDATE` assignments or joins, and it keeps comments.
+- Documentation pages on gosqlx.dev show the date they last changed instead of the date of the deploy.
+- Editor completion at the end of a line filters by the word being typed. It ignored the typed letters there and offered the first 100 keywords. Hover at the end of a line now finds the word too.
+- The language server applies `gosqlx.format.indentSize` and `gosqlx.format.uppercaseKeywords`, at startup and when they change. The VS Code extension sent both, but the server ignored them.
+  - Turning `uppercaseKeywords` off writes keywords in lowercase.
+  - `indentSize` is now unset by default, so the editor's tab size still applies unless you choose a value. The settings page showed a default of 2 that had no effect.
+  - Both are window settings, because one server formats all folders.
+- `gosqlx.validation.enable` now works. Turning it off clears and stops syntax and lint diagnostics, without a restart. Other LSP clients can send `validation.enable` too.
+  - In VS Code it is now a window setting, like `gosqlx.lintProfile`, because one server serves all folders.
+  - If you had set it to `false`, diagnostics now disappear.
+- `gosqlx validate` and `gosqlx parse` fill in `code` in their JSON errors, such as `"code": "E2002"`. It was documented but always missing, because the lookup did not see through wrapped errors.
+  - `type` follows the code, so a few errors that were reported as `tokenization` because of their wording are now `parsing`.
+  - `errors.ExtractErrorCode` and `errors.ExtractLocation` accept a wrapped `*errors.Error`.
+- Formatting keeps a reserved word that was written bare as a column name in INSERT, UPDATE SET, ON DUPLICATE KEY UPDATE, MERGE, USING, key and index column lists (`offset`, `end`, `first`, `last`). It used to write `"offset"`, which is a string in MySQL and a different, lower-case column in Oracle and Snowflake.
+- Formatting a line comment that holds a lone carriage return no longer turns the text after it into SQL: `-- a\rDROP TABLE t` was written as a comment followed by a `DROP TABLE` statement. The carriage return is now written as a space, also in `#` comments.
+- The CLI reads the configuration file named by `GOSQLX_CONFIG` instead of searching for `.gosqlx.yml`, so the GitHub Action's `config` input now takes effect. `--config` and `--file` flags still take precedence.
+- `lint --auto-fix` no longer changes whitespace inside string literals and quoted identifiers: rules L001, L002, L003 and L010 skip multi-line strings, dollar-quoted strings, backtick and bracket names and backslash-escaped quotes, and report nothing there. Content that does not tokenize is returned unchanged by those fixes, as L007 does.
+- MariaDB `JSON_ARRAYAGG` with `ORDER BY` or `DISTINCT` now becomes `JSON_AGG` in PostgreSQL, as the plain call already did. It was copied before, and PostgreSQL's `JSON_ARRAYAGG` leaves out null elements that MariaDB keeps.
+- The CLI applies `validate.security.max_file_size` from `.gosqlx.yml` to every SQL file it
+  reads. Before, the setting was accepted but the limit was always 10 MB.
+  - It covers `validate`, `format`, `parse`, `analyze`, `lint` (also `-r`, `--auto-fix` and
+    `--security`), `highlight`, `transpile`, `optimize`, `watch` and `action`.
+  - It can lower the limit but not raise it above 10 MB, the most the tokenizer accepts.
+  - Inline SQL and stdin keep their fixed 10 MB limit.
+  - Reading stops at the limit, so a file that grows after the size check is rejected.
+- Translate MySQL and MariaDB `TRIM(... FROM ...)` on text to SQLite `TRIM`, `LTRIM` or `RTRIM` for the default space or one plain literal character. The value must be a string literal, `NULL`, or a column or parameter written as `CAST(value AS CHAR)`.
+  - The cast is your promise that the value is text; on a `BLOB` the results can differ.
+  - Plain `TRIM(value)` is still copied unchanged, so on a `BLOB` it returns text in SQLite.
+  - SQLite's collation still applies to the result: letter case, trailing spaces and sort order can differ from MySQL and MariaDB.
+- Rendering a manually constructed function call with a nil `*ast.KeywordArgument` now treats it like an empty argument slot instead of panicking.
+- Python README, also the PyPI page: remove the speed claims, correct sample output, and correct what it says about transpile rewrites, source installs without a wheel and `validate()` exceptions.
+- `gosqlx validate --output-format sarif` gives the line and column of each error instead of always line 1. Columns, also those of unchecked procedural statements, count UTF-16 code units instead of bytes, and the run says so in `columnKind`. Errors without a position stay on line 1.
+- `ScopedCatalogValidator` and `ValidateQueryScoped` no longer report errors for valid `GROUP BY` ordinals and SELECT aliases (also inside `ROLLUP`, `CUBE` and `GROUPING SETS`), `GROUP BY ALL`, the date part of `DATEDIFF`/`DATEADD`/`DATEPART`, or `CURRENT_TIME`, `CURRENT_USER` and other functions written without parentheses. A `GROUP BY` position outside the select list is now reported.
+- Security scan: negated and grouped constants are recognised as always true, so `OR NOT FALSE`, `OR NOT 1=2`, `OR !0` and `OR (1=1 AND 2=2)` are CRITICAL, and `DELETE FROM t WHERE 1=1 AND 2=2` is reported like `WHERE 1=1`. `ScanSQL` also reports `OR (1)`, as `Scan` already did, and prefers a CRITICAL tautology over a weaker one earlier in the same statement.
+- SQLite to PostgreSQL translation uses the output column position when an `ORDER BY` key would lose its alias through case folding or could match duplicate output names (#1149). The first explicit alias takes precedence over an individually projected input of the same name.
+- `gosqlx validate` reports where an error is in the file, not in its statement, for scripts it can only check statement by statement (more than 1,000,000 tokens). This corrects the text message and the JSON `position`. "starting at line" now names the line the statement starts on, not the line before.
+- `transpile` translates PostgreSQL and Redshift `COUNT(ALL x)` to BigQuery as
+  `COUNT(x)`. `ALL` is the default, and BigQuery's documented syntax does not
+  have it.
+- `transpile` writes date casts to SQLite as `DATE(x)`, `TIME(x)` or `DATETIME(x)`; `CAST('2024-01-01' AS date)` returned the number 2024 there.
+- `transpile` writes `TIMESTAMP` columns and casts for SQL Server as `DATETIME2` / `DATETIMEOFFSET`; `TIMESTAMP` is a row version there.
+- `transpile` keeps the time of day of Oracle `DATE` columns and casts: `TIMESTAMP(0)`, `DATETIME`, `DATETIME2(0)` or the target's equivalent.
+- A PostgreSQL `timestamptz DEFAULT now()` column becomes `DATETIMEOFFSET DEFAULT SYSDATETIMEOFFSET()` for SQL Server; `CURRENT_TIMESTAMP` there stored the local time as UTC.
+- `transpile` parenthesizes the argument of `ISNULL(x)` written as `x IS NULL` for SQLite, so `ISNULL(a OR b)` no longer becomes `a OR b IS NULL`. A ClickHouse alias substituted under an operator (`a OR b AS x, NOT x`) is parenthesized too.
+- `transpile` keeps the meaning of `LOCALTIME`, with or without parentheses or a precision (#1149). In MySQL and MariaDB it is a date and a time, in PostgreSQL, Snowflake and ClickHouse the time of day alone. It becomes `LOCALTIMESTAMP` from MySQL and MariaDB to PostgreSQL, Snowflake, ClickHouse and Oracle, and `CURRENT_TIME` from PostgreSQL, Snowflake and ClickHouse to MySQL and MariaDB. The name was copied before, which lost or added the date.
+- `transpile` from MySQL or MariaDB writes `STD(x)` and `STDDEV(x)` as
+  `STDDEV_POP(x)`, and `VARIANCE(x)` as `VAR_POP(x)`, for PostgreSQL, Redshift,
+  BigQuery, Snowflake, Oracle and ClickHouse, and as `STDEVP(x)` and `VARP(x)`
+  for SQL Server. They were copied unchanged. Except in SQL Server and
+  ClickHouse, those engines read `STDDEV` and `VARIANCE` as the sample
+  functions, so the query returned a different number without an error.
+- `transpile` keeps a quoted column named `current_date` for SQL Server and Oracle (#1149). From MySQL, MariaDB, ClickHouse and BigQuery to either, and from SQL Server to Oracle, it was replaced with today's date.
+- `transpile` writes these in a form the target reads instead of copying them (#1149):
+  - `FILTER (WHERE)` on `COUNT`, `SUM`, `AVG`, `MIN` and `MAX`, `IF`, `multiIf`, `countIf` and `COUNT_IF` as `CASE`.
+  - `IS [NOT] DISTINCT FROM` as `<=>` (MySQL, MariaDB), `DECODE` (Oracle) or `EXISTS` with `EXCEPT` / `INTERSECT` (SQL Server).
+  - Boolean columns as conditions and conditions as values for SQL Server and Oracle.
+  - MySQL `->` and `->>` as `JSON_EXTRACT` and `JSON_UNQUOTE` for MariaDB.
+  - `MATERIALIZED` and `NOT MATERIALIZED` CTE hints are dropped where the target has none and the body calls no volatile function.
+  - Named windows written inline, `SUBSTRING ... FROM ... FOR` and Oracle `SUBSTR`, recursive CTEs without `RECURSIVE`, and column clauses in Oracle's order.
+  - `ON DELETE RESTRICT`, `ADD COLUMN`, `BEGIN`, `USE DATABASE`, `ANALYZE`, `DEFAULT VALUES`, identity columns where they behave alike, and `UPDATE` / `DELETE` without `WHERE` for ClickHouse.
+  - Reserved words used as names or aliases are quoted for MySQL, MariaDB, SQL Server and Oracle (aliases).
+- `transpile` writes these forms in the spelling the target reads instead of copying them (#1149):
+  - `INTERVAL 30 DAY` and `INTERVAL '30 days'` are converted into each other.
+  - `CURRENT_TIMESTAMP()`, `CURRENT_DATE()` and the other date and time keywords lose their empty parentheses for PostgreSQL, SQLite, Oracle and SQL Server. `CURRENT_DATE()` becomes `TRUNC(CURRENT_DATE)` for Oracle and `CAST(GETDATE() AS DATE)` for SQL Server, as `CURRENT_DATE` already did.
+  - `CURRENT_DATE() - 1` from Snowflake and ClickHouse is date arithmetic for every target, as `CURRENT_DATE - 1` already was.
+  - `'2024-02-28' - INTERVAL 1 DAY` from MySQL and MariaDB casts the string to a date for PostgreSQL, which read it as an interval.
+  - `SET t.a = 1` in a single-table `UPDATE` loses its qualifier for PostgreSQL and SQLite, and in `MERGE` for PostgreSQL.
+  - MySQL `JSON_OBJECTAGG(k, v)` and `JSON_ARRAYAGG(x)` become `JSONB_OBJECT_AGG` and `JSONB_AGG` for PostgreSQL. From MariaDB, which keeps repeated keys, they become `JSON_OBJECT_AGG` and `JSON_AGG`.
+  - `MERGE ... ON` gets the parentheses Oracle requires, `WHEN MATCHED AND c THEN UPDATE ...` and `WHEN NOT MATCHED AND c THEN INSERT ...` become Oracle's `UPDATE ... WHERE c` and `INSERT ... WHERE c`, and a `THEN DO NOTHING` that is the last clause of its kind is left out for Oracle and SQL Server.
+  - Ranking functions, `LAG` and `LEAD`, which ignore the window frame, lose it for MariaDB, SQL Server and Oracle. SQL Server and Oracle reject a frame there, and MariaDB does on all but `LAG` and `LEAD`.
+  - A window `RANGE` with an offset keeps its single sort key for MySQL and MariaDB; the `CASE` key for the `NULL` order made the statement fail.
+  - `CREATE SEQUENCE s AS BIGINT` loses the type for MariaDB, and the statement in `EXECUTE IMMEDIATE '...'` is translated for MariaDB.
+  - SQL Server `WHEN NOT MATCHED BY TARGET` becomes `WHEN NOT MATCHED` for other targets.
+  - For SQLite, `SUBSTRING(s FROM 2 FOR 3)`, `ISNULL(x)` and `REPLACE t SET a = 1` use SQLite's own forms.
+- The VS Code extension's **Analyze SQL** command uses `gosqlx.dialect`. It ran without it, so it rejected SQL such as SQL Server's `SELECT TOP 5`.
+- The VS Code extension honours `gosqlx.performance.collectMetrics`. When it is off, no timings are recorded and earlier ones are discarded.
+
+### Security
+- Update `minimatch` from 11.0.10 to 11.0.31 in the VS Code extension and website lockfiles (GHSA-p9q2-3w37-w9wr).
+
 ## [1.20.0] - 2026-12-25 — Typed T-SQL statements and faster parsing
 
 SQL Server `IF`, `WHILE`, `DECLARE`, `SET @v`, `PRINT`, `RETURN`, `THROW`,
@@ -4539,7 +4783,8 @@ For questions about upgrading or changelog entries:
 - Open an issue: https://github.com/ajitpratap0/GoSQLX/issues
 - Join discussions: https://github.com/ajitpratap0/GoSQLX/discussions
 
-[Unreleased]: https://github.com/ajitpratap0/GoSQLX/compare/v1.20.0...HEAD
+[Unreleased]: https://github.com/ajitpratap0/GoSQLX/compare/v1.21.0...HEAD
+[1.21.0]: https://github.com/ajitpratap0/GoSQLX/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/ajitpratap0/GoSQLX/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.2...v1.19.0
 [1.18.2]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.1...v1.18.2

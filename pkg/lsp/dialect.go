@@ -180,7 +180,8 @@ func dialectKeywordHover(upperWord string, d keywords.SQLDialect) string {
 	return fmt.Sprintf("**%s** - %s-specific keyword.", upperWord, dialectDisplayName(d))
 }
 
-// Apply dialect and lint changes in one pass. Only dialect affects highlighting.
+// Apply dialect, lint and validation changes in one pass. Only dialect affects
+// highlighting.
 func (h *Handler) handleDidChangeConfiguration(params json.RawMessage) {
 	var p DidChangeConfigurationParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -199,8 +200,8 @@ func (h *Handler) handleDidChangeConfiguration(params json.RawMessage) {
 			h.warnUnknownDialect(err)
 		}
 	}
-	dialectChanged, profileChanged := h.configure(d, section)
-	if !dialectChanged && !profileChanged {
+	dialectChanged, diagnosticsChanged := h.configure(d, section)
+	if !dialectChanged && !diagnosticsChanged {
 		return
 	}
 
@@ -212,7 +213,7 @@ func (h *Handler) handleDidChangeConfiguration(params json.RawMessage) {
 }
 
 // revalidateOpenDocuments re-publishes diagnostics for every open document
-// that is within the size limit, using the current dialect and profile.
+// that is within the size limit, using the current diagnostic settings, which clears them when validation is off.
 //
 // Each document is re-fetched just before it is validated, so a document
 // closed or edited since the snapshot is skipped or validated at its current

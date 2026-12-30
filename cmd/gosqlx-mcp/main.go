@@ -29,7 +29,9 @@
 //	GOSQLX_MCP_TRUSTED_PROXY_SECRET   shared secret; forwarded IPs are trusted only
 //	                                  on requests that carry it
 //
-// Pass --stdio to serve MCP over stdin/stdout instead of HTTP.
+// Pass --stdio to serve MCP over stdin/stdout instead of HTTP, --version to
+// print the version and --help to print the usage. Any other argument is an
+// error, so that a mistyped --stdio does not start an HTTP server.
 //
 // # Garbage collector defaults
 //
@@ -61,6 +63,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -92,23 +95,53 @@ const (
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "gosqlx-mcp: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+const usage = `gosqlx-mcp serves the GoSQLX SQL tools over the Model Context Protocol.
+
+Usage:
+  gosqlx-mcp            serve MCP over HTTP on 127.0.0.1:8080
+  gosqlx-mcp --stdio    serve MCP over stdin/stdout, for clients that start it
+  gosqlx-mcp --version  print the version
+  gosqlx-mcp --help     print this help
+
+Environment variables for HTTP:
+  GOSQLX_MCP_HOST        bind host (default 127.0.0.1)
+  GOSQLX_MCP_PORT        bind port (default 8080)
+  GOSQLX_MCP_AUTH_TOKEN  bearer token; empty disables auth
+
+All settings: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/MCP_GUIDE.md
+`
+
+func run(args []string, stdout io.Writer) error {
+	stdio := false
+	for _, arg := range args {
+		switch arg {
+		case "--stdio", "-stdio":
+			stdio = true
+		case "--help", "-help", "-h":
+			_, err := io.WriteString(stdout, usage)
+			return err
+		case "--version", "-version":
+			_, err := fmt.Fprintf(stdout, "gosqlx-mcp %s\n", gosqlx.Version)
+			return err
+		default:
+			return fmt.Errorf("unknown argument %q; run gosqlx-mcp --help for the usage", arg)
+		}
+	}
+
 	// Tune the collector before either transport starts serving, so both
 	// paths run with the same GC settings.
 	gc := planGCTuning(os.LookupEnv, os.ReadFile)
 	gc.apply()
 
-	// Check for --stdio flag (used when spawned by mcp-proxy as a subprocess).
-	for _, arg := range os.Args[1:] {
-		if arg == "--stdio" {
-			return runStdio()
-		}
+	// --stdio is used when a client or mcp-proxy starts the server as a subprocess.
+	if stdio {
+		return runStdio()
 	}
 	return runHTTP(gc)
 }

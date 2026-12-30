@@ -487,9 +487,9 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `tables` | array of string | Table names referenced in the query |
-| `columns` | array of string | Column names referenced in the query |
-| `functions` | array of string | Function names called in the query |
+| `tables` | array of string | Table names referenced in the query, sorted |
+| `columns` | array of string | Column names referenced in the query, sorted |
+| `functions` | array of string | Function names called in the query, sorted |
 
 #### Example
 
@@ -502,7 +502,7 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 
 ```json
 {
-  "tables": ["users", "orders"],
+  "tables": ["orders", "users"],
   "columns": ["id", "user_id"],
   "functions": ["COUNT"]
 }

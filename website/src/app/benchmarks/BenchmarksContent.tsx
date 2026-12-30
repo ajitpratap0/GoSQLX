@@ -133,7 +133,7 @@ export function BenchmarksContent() {
         <div className="container-width">
           <FadeIn>
             <h2 className="text-2xl font-bold text-fg mb-4">Parse Benchmarks</h2>
-            <GlassCard className="p-6" hover={false}>
+            <GlassCard className="p-6">
               <ParseChart />
             </GlassCard>
             <p className="text-xs text-fg-subtle mt-2">
@@ -146,7 +146,7 @@ export function BenchmarksContent() {
             </p>
 
             <RawDataToggle id="parse">
-              <GlassCard className="p-0 overflow-hidden" hover={false}>
+              <GlassCard className="p-0 overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm text-left">
                     <caption className="sr-only">GoSQLX Parse Benchmarks</caption>
@@ -192,7 +192,7 @@ export function BenchmarksContent() {
               {COMPETITOR_RUN.method.count} runs &middot; measured {measuredOn} &middot; commit{' '}
               <code className="font-mono">{COMPETITOR_RUN.commit.slice(0, 7)}</code>
             </p>
-            <GlassCard className="p-0 overflow-hidden" hover={false}>
+            <GlassCard className="p-0 overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
                   <caption className="sr-only">
@@ -248,7 +248,7 @@ export function BenchmarksContent() {
             </p>
             <p className="text-xs text-fg-subtle mt-1 md:hidden">&larr; Swipe to see all columns &rarr;</p>
 
-            <GlassCard className="p-6 mt-6" hover={false}>
+            <GlassCard className="p-6 mt-6">
               <p className="text-sm text-fg-muted">
                 <strong className="text-fg">Read with care.</strong> {COMPETITOR_RUN.caveat}
               </p>

@@ -195,6 +195,18 @@ export default function Playground() {
     [api, dialect],
   );
 
+  const gif = useMemo(
+    () =>
+      highlighter && results.source !== null
+        ? {
+            sql: results.source,
+            dialect: DIALECTS.find((d) => d.value === dialect)?.label ?? dialect,
+            highlight: highlighter,
+          }
+        : null,
+    [highlighter, results.source, dialect],
+  );
+
   const { copied, flash } = useCopyFeedback();
 
   const handleCopy = useCallback(() => {
@@ -312,7 +324,7 @@ export default function Playground() {
             aria-busy={loading}
           >
             {loading && <ParserLoading progress={progress} />}
-            {ready && activeTab === "ast" && <AstTab data={results.ast} />}
+            {ready && activeTab === "ast" && <AstTab data={results.ast} gif={gif} />}
             {ready && activeTab === "format" && <FormatTab data={results.format} />}
             {ready && activeTab === "transpile" && (
               <TranspileTab

@@ -1,0 +1,2 @@
+- Save the playground's parsed query as an animated GIF. It is made in the browser, so the SQL is not uploaded.
+- Add a 26-second intro video to the gosqlx.dev homepage and the README. Its source is in `tools/intro-video`.

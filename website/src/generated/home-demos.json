@@ -1,0 +1,123 @@
+{
+  "parse": {
+    "sql": "SELECT name FROM users WHERE age \u003e 18",
+    "tokens": [
+      {
+        "text": "SELECT",
+        "type": "SELECT",
+        "start": 0
+      },
+      {
+        "text": "name",
+        "type": "IDENTIFIER",
+        "start": 7
+      },
+      {
+        "text": "FROM",
+        "type": "FROM",
+        "start": 12
+      },
+      {
+        "text": "users",
+        "type": "IDENTIFIER",
+        "start": 17
+      },
+      {
+        "text": "WHERE",
+        "type": "WHERE",
+        "start": 23
+      },
+      {
+        "text": "age",
+        "type": "IDENTIFIER",
+        "start": 29
+      },
+      {
+        "text": "\u003e",
+        "type": "GT",
+        "start": 33
+      },
+      {
+        "text": "18",
+        "type": "NUMBER",
+        "start": 35
+      }
+    ],
+    "ast": {
+      "version": 1,
+      "node_type": "AST",
+      "Statements": [
+        {
+          "node_type": "SelectStatement",
+          "Columns": [
+            {
+              "node_type": "Identifier",
+              "Name": "name",
+              "Pos": {
+                "Line": 1,
+                "Column": 8
+              }
+            }
+          ],
+          "From": [
+            {
+              "node_type": "TableReference",
+              "Name": "users"
+            }
+          ],
+          "TableName": "users",
+          "Where": {
+            "node_type": "BinaryExpression",
+            "Left": {
+              "node_type": "Identifier",
+              "Name": "age",
+              "Pos": {
+                "Line": 1,
+                "Column": 30
+              }
+            },
+            "Operator": "\u003e",
+            "Right": {
+              "node_type": "LiteralValue",
+              "Value": "18",
+              "Type": "int"
+            },
+            "Pos": {
+              "Line": 1,
+              "Column": 34
+            }
+          },
+          "Pos": {
+            "Line": 1,
+            "Column": 1
+          }
+        }
+      ],
+      "StatementStarts": [
+        {
+          "Line": 1,
+          "Column": 1
+        }
+      ],
+      "StatementEnds": [
+        {
+          "Line": 1,
+          "Column": 38
+        }
+      ]
+    }
+  },
+  "transpile": {
+    "sql": "SELECT `name`, IFNULL(`city`, 'unknown') AS city FROM `users` ORDER BY `name` LIMIT 10",
+    "outputs": {
+      "clickhouse": "SELECT name, IFNULL(city, 'unknown') AS city FROM users ORDER BY name NULLS FIRST LIMIT 10",
+      "mariadb": "SELECT name, IFNULL(city, 'unknown') AS city FROM users ORDER BY name LIMIT 10",
+      "mysql": "SELECT name, IFNULL(city, 'unknown') AS city FROM users ORDER BY name LIMIT 10",
+      "oracle": "SELECT name, COALESCE(city, 'unknown') AS city FROM users ORDER BY name NULLS FIRST FETCH FIRST 10 ROWS ONLY",
+      "postgresql": "SELECT name, COALESCE(city, 'unknown') AS city FROM users ORDER BY name NULLS FIRST LIMIT 10",
+      "snowflake": "SELECT name, IFNULL(city, 'unknown') AS city FROM users ORDER BY name NULLS FIRST LIMIT 10",
+      "sqlite": "SELECT name, IFNULL(city, 'unknown') AS city FROM users ORDER BY name LIMIT 10",
+      "sqlserver": "SELECT TOP 10 name, COALESCE(city, 'unknown') AS city FROM users ORDER BY name"
+    }
+  }
+}

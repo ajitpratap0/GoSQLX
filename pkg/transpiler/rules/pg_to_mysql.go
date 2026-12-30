@@ -33,10 +33,10 @@ func PgSerialToAutoIncrement(stmt ast.Statement) error {
 	for i := range ct.Columns {
 		col := &ct.Columns[i]
 		switch strings.ToUpper(col.Type) {
-		case "SERIAL", "SMALLSERIAL":
+		case "SERIAL", "SERIAL4", "SMALLSERIAL", "SERIAL2":
 			col.Type = "INT"
 			col.Constraints = append(col.Constraints, ast.ColumnConstraint{AutoIncrement: true})
-		case "BIGSERIAL":
+		case "BIGSERIAL", "SERIAL8":
 			col.Type = "BIGINT"
 			col.Constraints = append(col.Constraints, ast.ColumnConstraint{AutoIncrement: true})
 		}

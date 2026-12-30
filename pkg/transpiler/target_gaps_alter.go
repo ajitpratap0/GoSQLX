@@ -91,7 +91,7 @@ func (w *hazardWalk) gapAlter(s *ast.AlterStatement, pos models.Location) {
 		case ast.AlterColumn:
 			w.gapAlterColumn(op, pos)
 		case ast.ModifyColumn:
-			if w.to == dOracle && mysqlFamily(w.from) {
+			if w.to == dOracle && w.from != dOracle {
 				refuse("MODIFY COLUMN", "Oracle writes MODIFY column with only the parts that change")
 			}
 			if op.Parenthesized && w.to != dOracle {

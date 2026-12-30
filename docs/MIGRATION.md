@@ -16,7 +16,8 @@
 | to the same targets | DML and query forms the target lacks: some `MERGE` forms, multi-table `DELETE ... USING`, `ON CONFLICT ON CONSTRAINT`, `LATERAL`, `TABLESAMPLE`, `TRY_CAST`, `KEEP`, `IGNORE NULLS`, `SIMILAR TO`, compound intervals | Follow the error's `Hint` |
 | to PostgreSQL | MySQL and MariaDB integer display widths, parenthesized comma joins, `CONVERT` with `CHAR(n)`, `TIME(p)` or `DECIMAL(p, s)`; Oracle `CYCLE` without `USING`; SQLite `time()` and `UNSIGNED` | Use a plain type, `CAST`, explicit `CROSS JOIN` |
 | to SQLite | Unparenthesized `DEFAULT` expressions, `ENUM`, `PERSISTENT` generated columns, qualified `*` in function arguments | Parenthesize, or use `TEXT` with a `CHECK` |
-| to PostgreSQL or SQLite | Oracle length units such as `VARCHAR2(20 BYTE)` | Add a `CHECK` constraint |
+| Oracle to PostgreSQL, MySQL, MariaDB or ClickHouse | `CHAR(20 BYTE)`, padded to a number of bytes | Write `CHAR(20)`, or add a `CHECK` constraint. `VARCHAR2(20 BYTE)` becomes `VARCHAR(20)`, which holds every such value |
+| Oracle to SQLite | Length units such as `VARCHAR2(20 BYTE)` | Write `TEXT` with a `CHECK` constraint |
 | MySQL, MariaDB or ClickHouse → SQL Server | `ISNULL(x)` | `CASE WHEN x IS NULL THEN 1 ELSE 0 END` |
 | MySQL or MariaDB → Snowflake | `KEY`, `INDEX`, `FULLTEXT`, `SPATIAL` in `CREATE TABLE` | Review the index separately |
 | to Snowflake | `NO MINVALUE` in sequences; Oracle `SET UNUSED` | Review before removing |

@@ -1,0 +1,1 @@
+- `transpile` drops the length unit of Oracle's `VARCHAR(20 BYTE)`, `VARCHAR(20 CHAR)` and `CHAR(4 CHAR)` for PostgreSQL, MySQL, MariaDB, SQL Server and ClickHouse, as it does for `VARCHAR2` (#1149). `CHAR(4 BYTE)` was copied to MySQL, MariaDB and ClickHouse, which cannot read it; it is refused there as for PostgreSQL, and SQL Server gets `CHAR(4)`.

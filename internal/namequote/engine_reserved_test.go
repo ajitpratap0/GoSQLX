@@ -28,7 +28,8 @@ func TestIsEngineReserved(t *testing.T) {
 		{"name", keywords.DialectSQLite, false},
 		{"key", keywords.DialectMySQL, true},
 		{"share", keywords.DialectMySQL, false},
-		{"window", keywords.DialectClickHouse, false},
+		{"window", keywords.DialectClickHouse, true},
+		{"rank", keywords.DialectClickHouse, false},
 		{"a b", keywords.DialectPostgreSQL, false},
 		{"x", keywords.DialectPostgreSQL, false},
 		{"aVeryLongNameThatIsNotAnyReservedWordAtAll", keywords.DialectPostgreSQL, false},
@@ -58,7 +59,7 @@ func TestIsEngineReservedFindsEveryListedWord(t *testing.T) {
 		keywords.DialectSQLServer, keywords.DialectOracle, keywords.DialectSQLite, keywords.DialectSnowflake,
 		keywords.DialectBigQuery,
 	} {
-		set := engineReservedSet(d)
+		set := EngineOf(d).words()
 		if set == nil || len(set.words) == 0 {
 			t.Fatalf("%s: empty reserved word set", d)
 		}

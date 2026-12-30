@@ -137,7 +137,7 @@ func (p *Parser) isQualifyKeyword() bool {
 
 // isQualifyKeywordAt is isQualifyKeyword past its inline screen (a matching word is at least as long as QUALIFY).
 func (p *Parser) isQualifyKeywordAt() bool {
-	if !p.Capabilities().SupportsQualify || !strings.EqualFold(p.currentToken.Token.Value, "QUALIFY") {
+	if !p.Capabilities().SupportsQualify || !p.isUnquotedWord("QUALIFY") {
 		return false
 	}
 	return p.dialectTyped != dialect.Redshift || !p.nextEndsName()

@@ -11,7 +11,7 @@ import (
 )
 
 // engineListsByDialect maps each dialect to the word lists its engine
-// reserves, written independently of engineReservedSet so the tests below
+// reserves, written independently of EngineOf so the tests below
 // check the set selection as well as the set contents.
 var engineListsByDialect = map[keywords.SQLDialect][]string{
 	keywords.DialectGeneric:    {pgReservedWords},
@@ -24,14 +24,14 @@ var engineListsByDialect = map[keywords.SQLDialect][]string{
 	keywords.DialectSQLite:     {sqliteReservedWords},
 	keywords.DialectSnowflake:  {snowflakeReservedWords},
 	keywords.DialectBigQuery:   {bigQueryReservedWords},
-	keywords.DialectClickHouse: nil,
+	keywords.DialectClickHouse: {clickHouseReservedWords},
 }
 
 // allReservedLists is every word list in engine_reserved.go.
 var allReservedLists = []string{
 	pgReservedWords, redshiftExtraReservedWords, mysqlReservedWords, mariadbExtraReservedWords,
 	sqlServerReservedWords, oracleReservedWords, sqliteReservedWords, snowflakeReservedWords,
-	bigQueryReservedWords,
+	bigQueryReservedWords, clickHouseReservedWords,
 }
 
 func wordsOf(lists []string) map[string]bool {
@@ -128,13 +128,7 @@ func TestIsEngineReservedTable(t *testing.T) {
 // listed words.
 func TestEngineReservedSetSizes(t *testing.T) {
 	for d, lists := range engineListsByDialect {
-		set := engineReservedSet(d)
-		if lists == nil {
-			if set != nil {
-				t.Errorf("%s: got a reserved word set, want none", d)
-			}
-			continue
-		}
+		set := EngineOf(d).words()
 		if got, want := len(set.words), len(wordsOf(lists)); got != want {
 			t.Errorf("%s: set holds %d words, want %d", d, got, want)
 		}

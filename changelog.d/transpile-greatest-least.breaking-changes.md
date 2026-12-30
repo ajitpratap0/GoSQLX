@@ -1,0 +1,1 @@
+- `transpile` now refuses a `GREATEST` or `LEAST` across those engine groups when an argument that may be NULL cannot be repeated (a subquery, a parameter, or a function other than common ones such as `SUM`, `ROUND` or `LOWER`) or there are more than 8 arguments. Migration: write the `CASE` or `COALESCE` form yourself, or pass non-NULL arguments such as `COALESCE(x, 0)`.

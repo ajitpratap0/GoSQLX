@@ -1,0 +1,1 @@
+- `transpile` now refuses `REGEXP_REPLACE` calls it cannot keep exact: a first-match PostgreSQL call to MariaDB, Redshift or BigQuery; other position, occurrence or flag arguments; and replacement strings whose group references differ (`$1` and `\1`). Migration: write the call in the target's syntax.

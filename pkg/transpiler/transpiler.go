@@ -42,7 +42,10 @@
 // types MySQL and MariaDB reject, and ClickHouse's default values for LAG /
 // LEAD and ROLLUP (rules.NewPlan), and the scope of ORDER BY and LIMIT after
 // a set operation and the set quantifiers (translateSetTails,
-// fixSetOperands); a date operand of unknown type, and an operand of + or -
+// fixSetOperands), GREATEST / LEAST with a NULL argument and REGEXP_REPLACE;
+// an UPDATE that names its target again in FROM across SQL Server, SET lists
+// that read an earlier assignment across MySQL and the anti-join to ClickHouse
+// are refused; a date operand of unknown type, and an operand of + or -
 // shown to be a date or time for targets that read dates as numbers, and
 // ClickHouse LAG/LEAD without a default as a source, are refused. The rest is
 // copied unchanged: a DATE column plus a number,
@@ -194,21 +197,28 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	checkTargets := !prefilter || targetCheckNeeded(sql, to)
 	// No rule creates a GROUPING() call, so one can only come from the
 	// source text.
-	groupingCalls := !prefilter || containsFold(sql, "grouping")
+	words := ^wordSet(0) // skips nothing
+	if prefilter {
+		words = findWords(sql)
+	}
+	groupingCalls := words.has(wordGrouping)
 	nameCase := nameCaseNeeded(sql, from, to, prefilter)
 	population := populationAggregatesNeeded(sql, from, to, prefilter)
 	// Bind parameters and variables need the source token order (params.go).
 	params := newParamStage(sql, from, to, prefilter)
 	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
 	// is spelled with the word ORDER.
-	orderBy := nullOrderingNeeded(from, to) && (!prefilter || containsFold(sql, "order"))
+	orderBy := nullOrderingNeeded(from, to) && words.has(wordOrder)
 	// Every set operation is spelled with one of these words.
-	setOps := !prefilter || containsFold(sql, "union") || containsFold(sql, "except") ||
-		containsFold(sql, "intersect") || containsFold(sql, "minus")
+	setOps := words.has(wordUnion | wordExcept | wordIntersect | wordMinus)
 	setTails := setOps && from != to && setTailsNeeded(from, to)
-	nullKeys := from != to && (!prefilter || (containsFold(sql, "order") && containsFold(sql, "null")))
-	countAll := countAllNeeded(from, to) && (!prefilter || containsFold(sql, "all"))
+	nullKeys := from != to && words.has(wordOrder) && words.has(wordNull)
+	countAll := countAllNeeded(from, to) && words.has(wordAll)
 	translate := !prefilter || translateSourceNeeded(sql, src, from)
+	// Calls and writes whose text both dialects accept but whose result
+	// differs (meaning_calls.go, meaning_dml.go).
+	calls := from != to && words.has(wordGreatest|wordLeast|wordRegexp)
+	writes := from != to && (words.has(wordUpdate|wordDelete) || to == keywords.DialectClickHouse && words.has(wordLeft))
 	for i, stmt := range tree.Statements {
 		if err := typedUtilityRefusal(stmt, from, to); err != nil {
 			refused.add(i, err)
@@ -246,6 +256,16 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		if translate {
 			if err := translateSource(stmt, from, to); err != nil {
 				refused.add(i, err)
+			}
+		}
+		if writes {
+			checkRowMeaning(stmt, from, to, i, &refused)
+		}
+		// Before NULL ordering copies sort keys into CASE expressions.
+		if calls {
+			if err := translateCalls(stmt, from, to); err != nil {
+				refused.add(i, err)
+				continue
 			}
 		}
 		// BigQuery has no ALL quantifier; it is the default (count_all.go).

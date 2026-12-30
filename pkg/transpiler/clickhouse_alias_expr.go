@@ -20,12 +20,18 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
 )
 
 // walkExpr calls fn for each *ast.Identifier held in an interface slot under
-// v, outside subqueries and lambdas. fn reports whether it replaced the
-// identifier.
-func walkExpr(v reflect.Value, fn func(slot reflect.Value, id *ast.Identifier) bool) {
+// v, outside subqueries and lambdas. parent is the nearest node pointer above
+// the slot, or nil when v is the slot itself. fn reports whether it replaced
+// the identifier.
+func walkExpr(v reflect.Value, fn func(parent any, slot reflect.Value, id *ast.Identifier) bool) {
+	walkExprIn(nil, v, fn)
+}
+
+func walkExprIn(parent any, v reflect.Value, fn func(parent any, slot reflect.Value, id *ast.Identifier) bool) {
 	switch v.Kind() {
 	case reflect.Interface:
 		if v.IsNil() {
@@ -34,11 +40,11 @@ func walkExpr(v reflect.Value, fn func(slot reflect.Value, id *ast.Identifier) b
 		e := v.Elem()
 		if id, ok := e.Interface().(*ast.Identifier); ok {
 			if v.CanSet() {
-				fn(v, id)
+				fn(parent, v, id)
 			}
 			return
 		}
-		walkExpr(e, fn)
+		walkExprIn(parent, e, fn)
 	case reflect.Pointer:
 		if v.IsNil() {
 			return
@@ -51,17 +57,17 @@ func walkExpr(v reflect.Value, fn func(slot reflect.Value, id *ast.Identifier) b
 				return // lambda parameters shadow the aliases
 			}
 		}
-		walkExpr(v.Elem(), fn)
+		walkExprIn(v.Interface(), v.Elem(), fn)
 	case reflect.Struct:
 		t := v.Type()
 		for i := 0; i < t.NumField(); i++ {
 			if t.Field(i).IsExported() {
-				walkExpr(v.Field(i), fn)
+				walkExprIn(parent, v.Field(i), fn)
 			}
 		}
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < v.Len(); i++ {
-			walkExpr(v.Index(i), fn)
+			walkExprIn(parent, v.Index(i), fn)
 		}
 	}
 }
@@ -74,6 +80,26 @@ func setSlot(slot reflect.Value, e ast.Expression) bool {
 	}
 	slot.Set(rv)
 	return true
+}
+
+// groupUnder returns the copy of an aliased expression, parenthesized when the
+// operator it is substituted into would otherwise take only part of it: with
+// a OR b AS x, NOT x is NOT (a OR b).
+func groupUnder(parent any, e ast.Expression) ast.Expression {
+	switch p := parent.(type) {
+	case *ast.UnaryExpression:
+		if p.Operator != ast.Not {
+			// -x of x = a + b negates the sum.
+			if _, ok := e.(*ast.BinaryExpression); ok {
+				return &ast.ParenthesizedExpression{Expr: e}
+			}
+		}
+	case *ast.BinaryExpression, *ast.BetweenExpression, *ast.InExpression, *ast.IsPredicateExpression:
+	case *ast.CastExpression:
+	default:
+		return e
+	}
+	return rules.IsNullOperand(e)
 }
 
 // exprKinds reports whether e holds an aggregate, a window function or a

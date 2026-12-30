@@ -1,0 +1,1 @@
+- `transpile` now refuses `LEFT JOIN r ... WHERE r.col IS NULL` to ClickHouse, which fills unmatched rows with type defaults rather than NULL. Migration: write the ClickHouse query with `SETTINGS join_use_nulls = 1`.

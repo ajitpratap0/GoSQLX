@@ -31,6 +31,8 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/highlight"
+	"github.com/ajitpratap0/GoSQLX/pkg/linter"
+	lintkeywords "github.com/ajitpratap0/GoSQLX/pkg/linter/rules/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -122,14 +124,15 @@ type Handler struct {
 	debounceMu     sync.Mutex
 	debounceTimers map[string]*time.Timer
 
-	// dialectMu guards settings, which are set from the client's
+	// dialectMu guards settings and format, which are set from the client's
 	// initializationOptions or workspace/didChangeConfiguration and read by
 	// every feature that tokenizes, parses or offers keywords (see dialect.go).
 	dialectMu sync.RWMutex
 	settings  diagnosticSettings
+	format    formatSettings
 
 	// publishMu serialises the settings check and publication so
-	// diagnostics computed under a superseded dialect or profile
+	// diagnostics computed under superseded diagnostic settings
 	// can never be published after the ones that replace them.
 	publishMu sync.Mutex
 
@@ -474,6 +477,9 @@ func (h *Handler) validateDocument(uri, content string, version int) {
 }
 
 func (cfg diagnosticSettings) diagnostics(uri, content string, utf8Pos bool) []Diagnostic {
+	if cfg.disabled {
+		return nil
+	}
 	_, errs := parseWithRecoveryForDialect(content, cfg.dialect)
 	if len(errs) != 0 {
 		return buildDiagnostics(content, errs, utf8Pos)
@@ -875,6 +881,9 @@ func completionLabels(items []CompletionItem, fold func(string) string) []string
 //   - InsertFinalNewline: Add newline at end of file
 //   - TrimTrailingWhitespace: Remove trailing spaces
 //
+// The client's gosqlx.format.indentSize setting takes precedence over TabSize,
+// and gosqlx.format.uppercaseKeywords selects keyword case.
+//
 // Returns:
 //   - Array of TextEdit to replace entire document with formatted version
 //   - Empty array if formatting produces no changes
@@ -892,12 +901,22 @@ func (h *Handler) handleFormatting(params json.RawMessage) ([]TextEdit, error) {
 
 	// Format the SQL using the full AST-based formatter
 	opts := gosqlx.DefaultFormatOptions()
+	settings := h.formatSettings()
+	if settings.indent > 0 {
+		p.Options.InsertSpaces, p.Options.TabSize = true, settings.indent
+	}
 	if p.Options.InsertSpaces {
 		opts.IndentSize = p.Options.TabSize
 	}
-	formatted, err := formatForDialect(content, opts, h.currentDialect())
+	dialect := h.currentDialect()
+	formatted, err := formatForDialect(content, opts, dialect)
 	if err != nil {
 		formatted, err = formattingFallback(content, p.Options, err)
+		if err != nil {
+			return nil, err
+		}
+	} else if settings.lowercase {
+		formatted, err = lowercaseKeywords(formatted, dialect)
 		if err != nil {
 			return nil, err
 		}
@@ -919,6 +938,16 @@ func (h *Handler) handleFormatting(params json.RawMessage) ([]TextEdit, error) {
 			NewText: formatted,
 		},
 	}, nil
+}
+
+// lowercaseKeywords writes the keywords of formatted SQL in lower case. It uses
+// the linter's keyword case rule, which leaves names, strings and comments alone.
+func lowercaseKeywords(sql string, d keywords.SQLDialect) (string, error) {
+	var rule linter.Rule = lintkeywords.NewKeywordCaseRule(lintkeywords.CaseLower)
+	if !usesDefaultPipeline(d) {
+		rule = lintkeywords.NewKeywordCaseRule(lintkeywords.CaseLower).WithDialect(d)
+	}
+	return rule.Fix(sql, nil)
 }
 
 // formattingFallback tolerates incomplete SQL while preserving semantic

@@ -50,7 +50,7 @@ export const extensionTests: ReadonlyArray<readonly [string, () => void | Promis
 
         assert.strictEqual(config.get('enable'), true, 'enable should default to true');
         assert.strictEqual(config.get('executablePath'), '', 'An empty executablePath selects automatic discovery');
-        assert.strictEqual(config.get('format.indentSize'), 2, 'indentSize should default to 2');
+        assert.strictEqual(config.get('format.indentSize'), null, 'indentSize should default to the editor tab size');
         assert.strictEqual(config.get('format.uppercaseKeywords'), true, 'uppercaseKeywords should default to true');
         assert.strictEqual(config.get('dialect'), 'generic', 'dialect should default to generic');
     }],

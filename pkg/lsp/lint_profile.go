@@ -14,11 +14,47 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
+// formatSettings holds the client's gosqlx.format options. A zero indent means
+// the client set none, so the request's editor tab size applies. The formatter
+// writes keywords in upper case unless lowercase is set.
+type formatSettings struct {
+	indent    int
+	lowercase bool
+}
+
+// maxIndentSize matches the range the VS Code extension accepts.
+const maxIndentSize = 16
+
+// update applies the keys present in options. A null value restores the
+// default; a missing key or a value of the wrong type or range changes nothing.
+func (f *formatSettings) update(options map[string]any) {
+	if v, ok := options["indentSize"]; ok {
+		if n, isNum := v.(float64); v == nil {
+			f.indent = 0
+		} else if isNum && n >= 1 && n <= maxIndentSize && n == float64(int(n)) {
+			f.indent = int(n)
+		}
+	}
+	if v, ok := options["uppercaseKeywords"]; ok {
+		if b, isBool := v.(bool); isBool || v == nil {
+			f.lowercase = isBool && !b
+		}
+	}
+}
+
+func (h *Handler) formatSettings() formatSettings {
+	h.dialectMu.RLock()
+	defer h.dialectMu.RUnlock()
+	return h.format
+}
+
 // diagnosticSettings is snapshotted for a whole validation, including the
-// debounce interval. A combined configuration change replaces both together.
+// debounce interval. A combined configuration change replaces them together.
 type diagnosticSettings struct {
 	dialect keywords.SQLDialect
 	profile string
+	// disabled is set by validation.enable=false: no syntax or lint diagnostics.
+	disabled bool
 }
 
 func (h *Handler) diagnosticSettings() diagnosticSettings {
@@ -27,8 +63,10 @@ func (h *Handler) diagnosticSettings() diagnosticSettings {
 	return h.settings
 }
 
-// An absent dialect and an absent or invalid profile preserve their old values.
-func (h *Handler) configure(d keywords.SQLDialect, options any) (dialectChanged, profileChanged bool) {
+// An absent dialect, and an absent or invalid profile or validation.enable,
+// preserve their old values. diagnosticsChanged reports a change to either of
+// the last two.
+func (h *Handler) configure(d keywords.SQLDialect, options any) (dialectChanged, diagnosticsChanged bool) {
 	opts, _ := options.(map[string]any)
 	profile, _ := opts["lintProfile"].(string)
 	h.dialectMu.Lock()
@@ -37,11 +75,18 @@ func (h *Handler) configure(d keywords.SQLDialect, options any) (dialectChanged,
 	if d != "" {
 		h.settings.dialect = d
 	}
+	format, _ := opts["format"].(map[string]any)
+	h.format.update(format)
 	switch profile {
 	case "off", "core", "full":
 		h.settings.profile = profile
 	}
-	return old.dialect != h.settings.dialect, old.profile != h.settings.profile
+	validation, _ := opts["validation"].(map[string]any)
+	if enable, ok := validation["enable"].(bool); ok {
+		h.settings.disabled = !enable
+	}
+	return old.dialect != h.settings.dialect,
+		old.profile != h.settings.profile || old.disabled != h.settings.disabled
 }
 
 func (cfg diagnosticSettings) lint(uri, content string, utf8Pos bool) []Diagnostic {

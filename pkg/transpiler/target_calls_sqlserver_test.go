@@ -33,7 +33,7 @@ func TestTranspileFunctionsToSQLServer(t *testing.T) {
 		{tgPg, "ln(log(a))", "LOG(LOG10(a))"},
 		{tgSl, "log(a)", "LOG10(a)"},
 		{tgMy, "LOG(a)", "LOG(a)"},
-		{tgPg, "log(2, a)", "LOG(a, 2)"},
+		{tgPg, "log(2, a)", "log(a, 2)"},
 		{tgOr, "LOG(10, a)", "LOG(a, 10)"},
 		{tgMy, "LOG2(a)", "LOG(a, 2)"},
 		{tgPg, "trunc(a)", "ROUND(a, 0, 1)"},

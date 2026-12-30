@@ -60,22 +60,62 @@ var tableFunctions = map[string][]keywords.SQLDialect{
 	"SPLIT_TO_TABLE": {}, "FLATTEN": {}, "IDENTIFIER": {},
 }
 
-// gapTypes are the types checkGap looks at, so that the walk skips the call for
-// every other node.
-var gapTypes = func() map[reflect.Type]bool {
-	m := map[reflect.Type]bool{}
-	for _, t := range []reflect.Type{truncateType, showType, selectType, tableRefType, tableModType, withClauseType, setOpGapType, funcCallType, binaryType,
-		inExprType, windowFrameType, collateType, subscriptType, sliceType, extractType, updateType, deleteType, insertType,
-		createTableT, createViewT, createIndexT, dropType, alterStmtType, utilityGapType, useType, txType} {
-		m[t] = true
-	}
-	return m
-}()
+// gapTypes says which of the two checks read a node type, so that the walk
+// skips the call for every other node.
+var gapTypes = map[reflect.Type]uint8{
+	truncateType:    gapBase,
+	showType:        gapBase,
+	selectType:      gapBase,
+	tableRefType:    gapBase,
+	tableModType:    gapBase,
+	withClauseType:  gapBase,
+	setOpGapType:    gapBase,
+	funcCallType:    gapBase,
+	binaryType:      gapBase,
+	inExprType:      gapBase,
+	windowFrameType: gapBase,
+	collateType:     gapBase | gapMore,
+	subscriptType:   gapBase,
+	sliceType:       gapBase,
+	extractType:     gapBase | gapMore,
+	updateType:      gapBase,
+	deleteType:      gapBase,
+	insertType:      gapBase | gapMore,
+	createTableT:    gapBase,
+	createViewT:     gapBase,
+	createIndexT:    gapBase,
+	dropType:        gapBase,
+	alterStmtType:   gapBase | gapMore,
+	utilityGapType:  gapBase,
+	useType:         gapBase,
+	txType:          gapBase,
+	castType:        gapMore,
+	intervalType:    gapMore,
+	typedLitGapType: gapMore,
+	systemTimeType:  gapMore,
+	alterSeqType:    gapMore,
+	explainGapType:  gapMore,
+	setGapType:      gapMore,
+	callGapType:     gapMore,
+	tryCatchGapType: gapMore,
+	triggerGapType:  gapMore,
+}
 
-// checkGap checks one node of the target-side walk. A type added here belongs
-// in gapTypes too.
-func (w *hazardWalk) checkGap(t reflect.Type, v reflect.Value, pos models.Location) {
+const (
+	gapBase uint8 = 1 << iota // checkGap
+	gapMore                   // checkMoreGaps
+)
+
+// checkGap checks one node of the target-side walk. A type added here or in
+// checkMoreGaps belongs in gapTypes too.
+func (w *hazardWalk) checkGap(checks uint8, t reflect.Type, v reflect.Value, pos models.Location) {
 	if w.groupingOnly || w.to == dSnowflake || w.from == w.to {
+		return
+	}
+	if checks&gapMore != 0 {
+		w.checkMoreGaps(t, v, pos)
+	}
+	if checks&gapBase == 0 {
 		return
 	}
 	switch t {
@@ -89,11 +129,13 @@ func (w *hazardWalk) checkGap(t reflect.Type, v reflect.Value, pos models.Locati
 		}
 	case selectType:
 		if s := addr[ast.SelectStatement](v); s != nil {
+			w.gapSelect(s, pos)
 			w.gapLocking(s, pos)
 			w.gapJoins(s, pos)
 		}
 	case tableRefType:
 		if r := addr[ast.TableReference](v); r != nil {
+			w.gapTable(r, pos)
 			w.gapTableRef(r, pos)
 		}
 	case tableModType:
@@ -115,6 +157,10 @@ func (w *hazardWalk) checkGap(t reflect.Type, v reflect.Value, pos models.Locati
 	case binaryType:
 		if b := addr[ast.BinaryExpression](v); b != nil {
 			w.gapOperator(b, pos)
+			if mysqlFamily(w.to) {
+				w.gapIntervalOperand(b, pos)
+				w.gapJSONPath(b, pos)
+			}
 		}
 	case inExprType:
 		if in := addr[ast.InExpression](v); in != nil && w.to == dSQLServer && isRow(in.Expr) {
@@ -154,6 +200,8 @@ func (w *hazardWalk) checkGap(t reflect.Type, v reflect.Value, pos models.Locati
 		}
 	case createTableT:
 		if s := addr[ast.CreateTableStatement](v); s != nil {
+			w.gapColumnTypes(s, pos)
+			w.gapColumnForms(s, pos)
 			w.gapIdentity(s, pos)
 			w.gapCreateTable(s, pos)
 		}
@@ -308,6 +356,7 @@ func (w *hazardWalk) gapCall(f *ast.FunctionCall, pos models.Location) {
 		pos = f.Pos
 	}
 	name := strings.ToUpper(f.Name)
+	w.gapHome(f, name, pos)
 	refuse := func(hint string) { w.refuseGap(name+"()", hint, pos) }
 	if len(f.WithinGroup) > 0 {
 		percentile := name == "PERCENTILE_CONT" || name == "PERCENTILE_DISC"
@@ -595,6 +644,7 @@ func (w *hazardWalk) gapUtility(u *ast.UtilityStatement) {
 	if len(words) == 0 {
 		return
 	}
+	w.gapMoreUtility(u, words)
 	at := func(i int) string {
 		if i < len(words) {
 			return words[i]

@@ -62,7 +62,7 @@ func TestTranspileQuotedTypeNames(t *testing.T) {
 		target keywords.SQLDialect
 		want   string
 	}{
-		{`SELECT CAST(x AS "MyType")`, keywords.DialectMySQL, "CAST(x AS `MyType`)"},
+		{`SELECT CAST(x AS "MyType")`, keywords.DialectMariaDB, "CAST(x AS `MyType`)"},
 		{`SELECT x::"char"`, keywords.DialectSQLServer, "CAST(x AS [char])"},
 		{`CREATE TABLE t (a "MyDomain")`, keywords.DialectMySQL, "a `MyDomain`"},
 		{`SELECT CAST(x AS "MySchema"."a]b")`, keywords.DialectSQLServer, "CAST(x AS [MySchema].[a]]b])"},

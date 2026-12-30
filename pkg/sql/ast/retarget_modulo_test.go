@@ -65,8 +65,8 @@ func TestRetargetOperatorsModulo(t *testing.T) {
 			"SELECT (a - a % 1) % (b - b % 1), -7 % 2, (7) % +2, ((a - a % 1) % (b - b % 1)) % 2, NULL % (a - a % 1) FROM t"},
 		{sqlite, generic, "SELECT a * 2 % CAST(b AS REAL) FROM t", "SELECT ((a * 2) - (a * 2) % 1) % (CAST(b AS REAL) - CAST(b AS REAL) % 1) FROM t"},
 		// Operands SQLite always computes as INTEGER need no conversion.
-		{sqlite, pg, "SELECT abs(random()) % 100, length(a) % 2, CAST(a AS INTEGER) % -(2), ABS(a) % 2 FROM t",
-			"SELECT abs(random()) % 100, length(a) % 2, CAST(a AS INTEGER) % -(2), (ABS(a) - ABS(a) % 1) % 2 FROM t"},
+		{sqlite, pg, "SELECT abs(length(b)) % 100, length(a) % 2, CAST(a AS INTEGER) % -(2), ABS(a) % 2 FROM t",
+			"SELECT abs(length(b)) % 100, length(a) % 2, CAST(a AS INTEGER) % -(2), (ABS(a) - ABS(a) % 1) % 2 FROM t"},
 		{sqlite, mysql, "SELECT a % 3 * 2 FROM t", "SELECT TRUNCATE(a, 0) % 3 * 2 FROM t"},
 		{sqlite, sqlserver, "SELECT (a + 1) % b FROM t", "SELECT ROUND((a + 1), 0, 1) % ROUND(b, 0, 1) FROM t"},
 		{sqlite, clickhouse, "SELECT a % b FROM t", "SELECT toInt64(a) % toInt64(b) FROM t"},

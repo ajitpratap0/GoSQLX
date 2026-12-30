@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
@@ -417,6 +418,37 @@ func causedByTokenizer(err error) bool {
 	return false
 }
 
+// statementError prefixes err, found by checkSQL in seg, with the number and
+// start line of the statement. seg starts at line and col (0-based) of src; the
+// statement starts after the whitespace that seg begins with. The position in
+// err counts from the start of seg, so it is moved to the position in src that
+// an error found in the whole script has.
+func statementError(src, seg string, number, line, col int, err error) error {
+	blank := seg[:len(seg)-len(strings.TrimLeftFunc(seg, unicode.IsSpace))]
+	start := line + strings.Count(blank, "\n")
+
+	var e *pkgerrors.Error
+	if errors.As(err, &e) && e.Location.Line > 0 {
+		// checkSQL puts only a prefix such as "parsing failed: " before e.
+		if prefix, ok := strings.CutSuffix(err.Error(), e.Error()); ok {
+			moved := *e
+			if e.Location.Line == 1 {
+				if line == 1 && col > 0 && strings.HasPrefix(src, "\ufeff") {
+					col -= len("\ufeff") // the tokenizer gives a byte order mark no columns
+				}
+				moved.Location.Column += col
+			}
+			moved.Location.Line += line - 1
+			if e.Context != nil && e.Context.SQL != "" {
+				// The excerpt in the message is cut out of this text at Location.
+				moved = *moved.WithContext(src, e.Context.HighlightLen)
+			}
+			err = fmt.Errorf("%s%w", prefix, &moved)
+		}
+	}
+	return fmt.Errorf("statement %d (starting at line %d): %w", number, start, err)
+}
+
 // checkStatements validates src statement by statement. ok is true when src
 // holds at least one statement and every statement is valid. Otherwise err is
 // the first failing statement's error, prefixed with its number and start
@@ -439,7 +471,7 @@ func (v *Validator) checkStatements(src string) (ok bool, unchecked []output.Unc
 		}
 		empty, segUnchecked, segErr := v.checkSQL(seg, line-1, col)
 		if segErr != nil {
-			return false, nil, fmt.Errorf("statement %d (starting at line %d): %w", checked+1, line, segErr)
+			return false, nil, statementError(src, seg, checked+1, line, col, segErr)
 		}
 		if !empty {
 			checked++

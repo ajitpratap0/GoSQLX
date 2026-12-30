@@ -195,6 +195,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// No rule creates a GROUPING() call, so one can only come from the
 	// source text.
 	groupingCalls := !prefilter || containsFold(sql, "grouping")
+	population := populationAggregatesNeeded(sql, from, to, prefilter)
 	// Bind parameters and variables need the source token order (params.go).
 	params := newParamStage(sql, from, to, prefilter)
 	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
@@ -205,6 +206,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		containsFold(sql, "intersect") || containsFold(sql, "minus")
 	setTails := setOps && from != to && setTailsNeeded(from, to)
 	nullKeys := from != to && (!prefilter || (containsFold(sql, "order") && containsFold(sql, "null")))
+	countAll := countAllNeeded(from, to) && (!prefilter || containsFold(sql, "all"))
 	translate := !prefilter || translateSourceNeeded(sql, src, from)
 	for i, stmt := range tree.Statements {
 		if err := typedUtilityRefusal(stmt, from, to); err != nil {
@@ -232,9 +234,20 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				refused.add(i, err)
 			}
 		}
+		// BigQuery has no ALL quantifier; it is the default (count_all.go).
+		if countAll {
+			dropCountAll(stmt)
+		}
 		// ORDER BY NULL sorts nothing; PostgreSQL and SQL Server reject it.
 		if nullKeys {
 			dropNullSortKeys(stmt)
+		}
+		// MySQL STDDEV and VARIANCE are population aggregates; this
+		// needs source positions, so it runs before the rules.
+		if population {
+			if err := populationAggregates(stmt, sql, to); err != nil {
+				refused.add(i, err)
+			}
 		}
 		// The scope of the clauses after a set operation differs between
 		// engines (set_tails.go); NULL placement then sees each ORDER BY where

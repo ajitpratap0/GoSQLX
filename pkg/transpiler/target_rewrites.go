@@ -285,9 +285,34 @@ func (w *hazardWalk) adaptBinary(b *ast.BinaryExpression) ast.Expression {
 			w.refuseGap("JSON operator "+op, "use JSON_EXTRACT and JSON_UNQUOTE", b.Pos)
 		case w.to == dMariaDB && w.from != dMariaDB, w.to == dSQLServer, w.to == dOracle && w.from != dOracle:
 			w.refuseGap("JSON operator "+op, "use JSON_VALUE for a scalar or JSON_QUERY for an object or array", b.Pos)
+		case w.to != w.from && !w.arrowPathReads(b):
+			hint := "the target takes a key or an array index, not a path: write " + op + " 'key', once per level"
+			if w.to == dMySQL {
+				hint = "MySQL takes a path on a column: write column" + op + "'$.key', and note that ->> returns 'null' for a JSON null"
+			}
+			w.refuseGap("JSON operator "+op+" with this right side", hint, b.Pos)
 		}
 	}
 	return b
+}
+
+// arrowPathReads reports whether the target reads the right side of a -> or
+// ->> as the source does. PostgreSQL takes a key or an index, MySQL a path that
+// starts with $ after a column, and SQLite either.
+func (w *hazardWalk) arrowPathReads(b *ast.BinaryExpression) bool {
+	lit, ok := b.Right.(*ast.LiteralValue)
+	s, isString := pathString(lit, ok)
+	path := isString && strings.HasPrefix(s, "$")
+	switch w.to {
+	case dMySQL:
+		_, column := b.Left.(*ast.Identifier)
+		return path && column && w.from != dPostgres
+	case dPostgres:
+		return !path || (w.from != dMySQL && w.from != dSQLite)
+	case dSQLite:
+		return !path || w.from != dPostgres
+	}
+	return true
 }
 
 func pathString(l *ast.LiteralValue, ok bool) (string, bool) {

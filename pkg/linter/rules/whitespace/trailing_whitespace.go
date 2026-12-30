@@ -15,6 +15,7 @@
 package whitespace
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 
@@ -81,8 +82,10 @@ func NewTrailingWhitespaceRule() *TrailingWhitespaceRule {
 func (r *TrailingWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	violations := []linter.Violation{}
 
-	var kept literals
-	found := false
+	if !slices.ContainsFunc(ctx.Lines, endsInBlank) {
+		return violations, nil
+	}
+	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
 	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
 		lineStart, next = next, next+len(line)+1
@@ -97,10 +100,6 @@ func (r *TrailingWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation,
 			trimmed := strings.TrimRight(line, " \t")
 			column := len(trimmed) + 1
 
-			if !found {
-				kept, _ = findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
-				found = true
-			}
 			if kept.inside(lineStart + len(trimmed)) {
 				continue // the line ends inside a string
 			}
@@ -149,6 +148,11 @@ func (r *TrailingWhitespaceRule) Fix(content string, violations []linter.Violati
 	}
 
 	return strings.Join(lines, "\n"), nil
+}
+
+// endsInBlank reports whether line ends in a space or a tab.
+func endsInBlank(line string) bool {
+	return line != "" && (line[len(line)-1] == ' ' || line[len(line)-1] == '\t')
 }
 
 // WithDialect implements linter.DialectAware: the dialect decides where

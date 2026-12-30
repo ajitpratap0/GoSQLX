@@ -15,7 +15,6 @@
 package whitespace
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -26,26 +25,27 @@ import (
 // delimiters open a string literal or a quoted identifier.
 const delimiters = "'\"`[$"
 
-// literal is the byte range [start, end) of a string literal or a quoted
-// identifier. Its whitespace is part of its value, so no rule may change it.
-type literal struct{ start, end int }
-
-// literals are the literal ranges of one source text, in source order.
-type literals []literal
-
-// inside reports whether the byte at off is part of a literal that opened
-// before it. The opening delimiter itself is not inside.
-func (l literals) inside(off int) bool {
-	i := sort.Search(len(l), func(i int) bool { return l[i].end > off })
-	return i < len(l) && l[i].start < off
+// literals walks the string literals and quoted identifiers of one source
+// text. Their whitespace is part of their value, so no rule may change it.
+//
+// It reads the tokens as the caller moves forward, so the offsets passed to
+// its methods must not decrease, and it does not allocate. The zero value
+// holds no literal.
+type literals struct {
+	sql  string
+	toks []models.TokenWithSpan
+	// line is the 1-based line that starts at byte lineStart.
+	line, lineStart int
+	// start and end are the byte range of the current literal.
+	start, end int
 }
 
 // findLiterals returns the literals of sql, using toks when they are the
 // tokens of sql and tokenizing otherwise. ok is false when sql does not
 // tokenize, so that the literals are unknown.
-func findLiterals(sql string, toks []models.TokenWithSpan, dialect sqlkeywords.SQLDialect) (literals, bool) {
+func findLiterals(sql string, toks []models.TokenWithSpan, dialect sqlkeywords.SQLDialect) (found literals, ok bool) {
 	if !strings.ContainsAny(sql, delimiters) {
-		return nil, true
+		return literals{}, true
 	}
 	if toks == nil {
 		tkz := tokenizer.GetTokenizer()
@@ -55,34 +55,56 @@ func findLiterals(sql string, toks []models.TokenWithSpan, dialect sqlkeywords.S
 		}
 		var err error
 		if toks, err = tkz.TokenizeString(sql); err != nil {
-			return nil, false
+			return literals{}, false
 		}
 	}
+	return literals{sql: sql, toks: toks, line: 1}, true
+}
 
-	lineStarts := []int{0}
-	for i := 0; i < len(sql); i++ {
-		if sql[i] == '\n' {
-			lineStarts = append(lineStarts, i+1)
-		}
-	}
-	offset := func(loc models.Location) (int, bool) {
-		if loc.Line < 1 || loc.Line > len(lineStarts) || loc.Column < 1 {
+// offset returns the byte offset of loc, which must not be on a line before
+// that of the last call.
+func (l *literals) offset(loc models.Location) (int, bool) {
+	for l.line < loc.Line {
+		i := strings.IndexByte(l.sql[l.lineStart:], '\n')
+		if i < 0 {
 			return 0, false
 		}
-		off := lineStarts[loc.Line-1] + loc.Column - 1
-		return off, off <= len(sql)
+		l.lineStart += i + 1
+		l.line++
 	}
+	off := l.lineStart + loc.Column - 1
+	return off, loc.Line == l.line && loc.Column >= 1 && off <= len(l.sql)
+}
 
-	var found literals
-	for i := range toks {
-		from, ok := offset(toks[i].Start)
-		to, ok2 := offset(toks[i].End)
-		if ok && ok2 && from < to && isLiteral(sql[from:to]) {
-			found = append(found, literal{from, to})
+// seek makes the current literal the first one that ends after off, if any.
+func (l *literals) seek(off int) {
+	for l.end <= off && len(l.toks) > 0 {
+		tok := &l.toks[0]
+		l.toks = l.toks[1:]
+		from, ok := l.offset(tok.Start)
+		if !ok {
+			continue
+		}
+		to, ok := l.offset(tok.End)
+		if ok && from < to && isLiteral(l.sql[from:to]) {
+			l.start, l.end = from, to
 		}
 	}
-	return found, true
 }
+
+// openAt returns the number of bytes from off to the end of the literal that
+// off is inside, or 0. The opening delimiter itself is not inside.
+func (l *literals) openAt(off int) int {
+	l.seek(off)
+	if l.start < off && off < l.end {
+		return l.end - off
+	}
+	return 0
+}
+
+// inside reports whether the byte at off is part of a literal that opened
+// before it.
+func (l *literals) inside(off int) bool { return l.openAt(off) > 0 }
 
 // isLiteral reports whether the source text of a token is delimited, possibly
 // after a prefix such as N'..' or X'..'. A compound keyword (ORDER  BY) is
@@ -93,14 +115,4 @@ func isLiteral(text string) bool {
 		i++
 	}
 	return i < len(text) && strings.IndexByte(delimiters, text[i]) >= 0
-}
-
-// openAt returns the number of bytes from off to the end of the literal that
-// off is inside, or 0.
-func (l literals) openAt(off int) int {
-	i := sort.Search(len(l), func(i int) bool { return l[i].end > off })
-	if i < len(l) && l[i].start < off {
-		return l[i].end - off
-	}
-	return 0
 }

@@ -90,8 +90,10 @@ func (r *MixedIndentationRule) Check(ctx *linter.Context) ([]linter.Violation, e
 	// Track the first indentation type we encounter
 	var firstIndentType string // "tab" or "space"
 
-	var kept literals
-	found := false
+	if !indentsWithBoth(ctx.Lines) {
+		return violations, nil
+	}
+	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
 	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
 		lineStart, next = next, next+len(line)+1
@@ -105,10 +107,6 @@ func (r *MixedIndentationRule) Check(ctx *linter.Context) ([]linter.Violation, e
 			continue
 		}
 
-		if !found {
-			kept, _ = findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
-			found = true
-		}
 		if kept.inside(lineStart) {
 			continue // the line starts inside a string: not indentation
 		}
@@ -207,6 +205,20 @@ func getLeadingWhitespace(line string) string {
 		}
 	}
 	return line // Entire line is whitespace
+}
+
+// indentsWithBoth reports whether the lines start with both tabs and spaces,
+// inside a string or not. Only such a text can have a violation, and only it
+// needs its strings found.
+func indentsWithBoth(lines []string) bool {
+	tabs, spaces := false, false
+	for _, line := range lines {
+		for i := 0; i < len(line) && (line[i] == ' ' || line[i] == '\t') && !(tabs && spaces); i++ {
+			tabs = tabs || line[i] == '\t'
+			spaces = spaces || line[i] == ' '
+		}
+	}
+	return tabs && spaces
 }
 
 // WithDialect implements linter.DialectAware: the dialect decides where

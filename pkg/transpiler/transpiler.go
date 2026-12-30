@@ -150,10 +150,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 	}
 
-	if from != to && to != keywords.DialectSQLServer {
-		if err := expandCompoundAssignments(tree.Statements, to); err != nil {
-			return "", fmt.Errorf("rewrite: %w", err)
-		}
+	// Only a SQL Server tree holds compound assignments.
+	if from == keywords.DialectSQLServer && to != from {
+		expandCompoundAssignments(tree.Statements)
 	}
 
 	if err := checkSourceTypes(tree, sql, from, to); err != nil {

@@ -89,21 +89,15 @@ func (r *ConsecutiveBlankLinesRule) Check(ctx *linter.Context) ([]linter.Violati
 	consecutiveCount := 0
 	startLine := 0
 
-	var kept literals
-	found := false
+	if !r.hasLongRun(ctx.Lines) {
+		return violations, nil
+	}
+	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
 	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
 		lineStart, next = next, next+len(line)+1
-		blank := strings.TrimSpace(line) == ""
-		if blank {
-			if !found {
-				kept, _ = findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
-				found = true
-			}
-			blank = !kept.inside(lineStart) // a blank line of a string is content
-		}
-
-		if blank {
+		// A blank line of a string is content.
+		if strings.TrimSpace(line) == "" && !kept.inside(lineStart) {
 			if consecutiveCount == 0 {
 				startLine = lineNum + 1 // 1-indexed
 			}
@@ -187,6 +181,23 @@ func (r *ConsecutiveBlankLinesRule) Fix(content string, violations []linter.Viol
 	}
 
 	return strings.Join(result, "\n"), nil
+}
+
+// hasLongRun reports whether more than the allowed number of blank lines follow
+// each other, inside a string or not. Few texts have such a run, and only
+// those need their strings found.
+func (r *ConsecutiveBlankLinesRule) hasLongRun(lines []string) bool {
+	run := 0
+	for _, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			run = 0
+			continue
+		}
+		if run++; run > r.maxConsecutive {
+			return true
+		}
+	}
+	return false
 }
 
 // WithDialect implements linter.DialectAware: the dialect decides where

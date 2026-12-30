@@ -2274,7 +2274,8 @@ func (u *Update) SQL() string {
 	sb.WriteString(" SET ")
 	upds := make([]string, len(u.Updates))
 	for i, upd := range u.Updates {
-		upds[i] = ColumnRefSQL(upd.Column) + " " + AssignmentOperator(upd.Compound) + " " + exprSQL(upd.Value)
+		op, value := SplitAssignment(upd.Value)
+		upds[i] = ColumnRefSQL(upd.Column) + " " + op + " " + exprSQL(value)
 	}
 	sb.WriteString(strings.Join(upds, ", "))
 	if u.Where != nil {
@@ -2421,9 +2422,10 @@ func writeAssignments(buf *bytes.Buffer, upds []UpdateExpression) {
 		}
 		writeColumnRef(buf, upds[i].Column)
 		buf.WriteByte(' ')
-		buf.WriteString(AssignmentOperator(upds[i].Compound))
+		op, value := SplitAssignment(upds[i].Value)
+		buf.WriteString(op)
 		buf.WriteByte(' ')
-		writeExpr(buf, upds[i].Value)
+		writeExpr(buf, value)
 	}
 }
 
@@ -2874,7 +2876,8 @@ func mergeActionSQL(a *MergeAction) string {
 	case "UPDATE":
 		sets := make([]string, len(a.SetClauses))
 		for i, s := range a.SetClauses {
-			sets[i] = s.TargetSQL(nil) + " " + AssignmentOperator(s.Compound) + " " + exprSQL(s.Value)
+			op, value := SplitAssignment(s.Value)
+			sets[i] = s.TargetSQL(nil) + " " + op + " " + exprSQL(value)
 		}
 		return "UPDATE SET " + strings.Join(sets, ", ")
 	case "INSERT":

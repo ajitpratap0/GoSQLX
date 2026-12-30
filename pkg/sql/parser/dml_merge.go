@@ -240,6 +240,7 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 
 		// Parse SET clauses
 		for {
+			columnPos := p.currentLocation()
 			setClause, err := p.parseMergeSetTarget()
 			if err != nil {
 				return nil, err
@@ -249,11 +250,16 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 			if err != nil {
 				return nil, err
 			}
-			setClause.Compound = compound
 
 			value, err := p.parseDMLValue()
 			if err != nil {
 				return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing SET value", locationOf(err, p.currentLocation()), "", err)
+			}
+			if compound != "" {
+				if setClause.Tuple != nil {
+					return nil, p.expectedError("a column before " + compound + "=")
+				}
+				value = ast.NewCompoundAssignment(setClause.ColumnIdentifier(), compound, value, columnPos)
 			}
 			setClause.Value = value
 			action.SetClauses = append(action.SetClauses, setClause)
@@ -398,7 +404,7 @@ func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, ast.NameDots, err
 	// Handle qualified column names (e.g., t.name)
 	columnName := p.currentToken.Token.Value
 	columnQuote := p.currentNameQuote()
-	bareReserved := p.isBareReservedWord()
+	bareReserved := p.currentIdentQuote() == 0 && p.isBareReservedWord()
 	p.advance()
 
 	// Check for qualified name (table.column)
@@ -409,7 +415,7 @@ func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, ast.NameDots, err
 		}
 		columnName = fmt.Sprintf("%s.%s", columnName, p.currentToken.Token.Value)
 		columnQuote = p.appendNamePart(columnQuote)
-		bareReserved = p.isBareReservedWord()
+		bareReserved = p.currentIdentQuote() == 0 && p.isBareReservedWord()
 		p.advance()
 	}
 	if bareReserved {

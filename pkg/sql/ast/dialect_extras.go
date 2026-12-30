@@ -145,6 +145,9 @@ type BinaryExtras struct {
 	// Escape is the ESCAPE character expression of a LIKE / ILIKE /
 	// SIMILAR TO pattern match (a LIKE 'x!%' ESCAPE '!'); nil when absent.
 	Escape Expression
+	// CompoundAssignment marks the value of SQL Server's SET a += b, held as
+	// a + b (see NewCompoundAssignment).
+	CompoundAssignment bool
 }
 
 // rawLiteralExtras, bigQueryLiteralExtras and mysqlLiteralExtras are

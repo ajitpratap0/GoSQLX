@@ -396,7 +396,7 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 	if p.nameQuoteRelevant(q) {
 		ident.Quotes = p.appendNamePartQuoted(0, q)
 	}
-	bareReserved := p.isBareReservedWord()
+	bareReserved := q == 0 && p.isBareReservedWord()
 	p.advance()
 	for p.isType(models.TokenTypePeriod) {
 		p.advance() // Consume .
@@ -417,7 +417,7 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 		if ident.Quotes != 0 || p.nameQuoteRelevant(q) {
 			ident.Quotes = p.appendNamePartQuoted(ident.Quotes, q)
 		}
-		bareReserved = p.isBareReservedWord()
+		bareReserved = q == 0 && p.isBareReservedWord()
 		p.advance()
 	}
 	if bareReserved {
@@ -466,7 +466,15 @@ func (p *Parser) parseAssignments(context string) ([]ast.UpdateExpression, error
 				"",
 			).WithCause(err)
 		}
-		updates = append(updates, ast.UpdateExpression{Column: col, Value: value, Compound: compound})
+		if compound != "" {
+			column, ok := col.(*ast.Identifier)
+			if !ok {
+				return nil, p.expectedError("a column before " + compound + "=")
+			}
+			read := *column // the pools must not get one node twice
+			value = ast.NewCompoundAssignment(&read, compound, value, column.Pos)
+		}
+		updates = append(updates, ast.UpdateExpression{Column: col, Value: value})
 		if !p.isType(models.TokenTypeComma) {
 			return updates, nil
 		}
@@ -475,23 +483,23 @@ func (p *Parser) parseAssignments(context string) ([]ast.UpdateExpression, error
 }
 
 // parseAssignmentOperator consumes the = of a SET assignment or, for SQL
-// Server, a compound operator such as += and returns its operator byte. The
+// Server, a compound operator such as += and returns the + of it. The
 // tokenizer reads += as + and =, which must touch.
-func (p *Parser) parseAssignmentOperator() (byte, error) {
+func (p *Parser) parseAssignmentOperator() (string, error) {
 	if p.isType(models.TokenTypeEq) {
 		p.advance() // Consume =
-		return 0, nil
+		return "", nil
 	}
 	if p.dialectTyped == dialect.SQLServer {
 		op, next := p.currentToken, p.peekToken()
-		if v := op.Token.Value; len(v) == 1 && ast.AssignmentOperator(v[0]) != "=" &&
+		if v := op.Token.Value; ast.IsCompoundAssignmentOperator(v) &&
 			next.Token.Type == models.TokenTypeEq && next.Start == op.End {
 			p.advance() // Consume the operator
 			p.advance() // Consume =
-			return v[0], nil
+			return v, nil
 		}
 	}
-	return 0, p.expectedError("=")
+	return "", p.expectedError("=")
 }
 
 // parseDMLOutputClause parses the SQL Server OUTPUT clause; the current token

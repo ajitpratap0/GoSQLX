@@ -41,6 +41,8 @@ func TestTranspileCompoundAssignment(t *testing.T) {
 		{"UPDATE t SET a += 'x'", "postgresql", "UPDATE t SET a = a || ('x')"},
 		{"UPDATE t SET [order] += 1", "mysql", "UPDATE t SET `order` = `order` + (1)"},
 		{"MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET t.v += s.v;", "postgresql", "MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET v = t.v + (s.v)"},
+		// A dot inside a delimited name does not split it.
+		{"MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET t.[x.y] -= 1;", "oracle", `MERGE INTO t USING s ON (t.a = s.a) WHEN MATCHED THEN UPDATE SET t."x.y" = t."x.y" - (1)`},
 	}
 	for _, c := range cases {
 		got, err := transpiler.Transpile(c.sql, "sqlserver", c.to)

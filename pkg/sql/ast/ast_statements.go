@@ -844,9 +844,6 @@ type SetClause struct {
 	// Column is empty; nil for a single-column target. It sits behind a
 	// pointer so the common single-column SetClause keeps its 48-byte size.
 	Tuple *SetTuple
-	// Compound is the operator of a compound assignment, as in
-	// UpdateExpression.
-	Compound byte
 }
 
 // SetTuple is the parenthesized column list of a tuple SET target (MERGE

@@ -967,23 +967,41 @@ func (a ArraySliceExpression) Children() []Node {
 type UpdateExpression struct {
 	Column Expression
 	Value  Expression
-	// Compound is the operator of a SQL Server compound assignment ('+' for
-	// SET a += 1), 0 for a plain =.
-	Compound byte
-}
-
-// AssignmentOperator returns the text of a SET assignment operator for a
-// Compound field: "=", or "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=".
-func AssignmentOperator(compound byte) string {
-	if i := strings.IndexByte(compoundOperators, compound); i >= 0 {
-		return compoundTexts[i]
-	}
-	return "="
 }
 
 const compoundOperators = "+-*/%&^|"
 
-var compoundTexts = [len(compoundOperators)]string{"+=", "-=", "*=", "/=", "%=", "&=", "^=", "|="}
+// IsCompoundAssignmentOperator reports whether op= is a SQL Server compound
+// assignment: += -= *= /= %= &= ^= |=.
+func IsCompoundAssignmentOperator(op string) bool {
+	return len(op) == 1 && strings.IndexByte(compoundOperators, op[0]) >= 0
+}
+
+// NewCompoundAssignment returns the assigned value of SQL Server's
+// SET column op= value: the expression column op value, marked so that
+// SplitAssignment and SQL() give the compound form back.
+func NewCompoundAssignment(column *Identifier, op string, value Expression, pos models.Location) *BinaryExpression {
+	return &BinaryExpression{
+		Left:     column,
+		Operator: op,
+		Right:    value,
+		// ^ is exclusive OR in T-SQL.
+		BitwiseXor:    op == "^",
+		XorAtAdditive: op == "^",
+		Extras:        &BinaryExtras{CompoundAssignment: true},
+		Pos:           pos,
+	}
+}
+
+// SplitAssignment returns the operator and the right side to write for a SET
+// assignment of value: "=" and value itself, or "+=" and b for the value
+// a + b of SET a += b.
+func SplitAssignment(value Expression) (operator string, right Expression) {
+	if b, ok := value.(*BinaryExpression); ok && b != nil && b.Extras != nil && b.Extras.CompoundAssignment {
+		return b.Operator + "=", b.Right
+	}
+	return "=", value
+}
 
 func (u *UpdateExpression) expressionNode()     {}
 func (u UpdateExpression) TokenLiteral() string { return "=" }

@@ -15,6 +15,7 @@
 package whitespace
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
@@ -81,15 +82,13 @@ func NewRedundantWhitespaceRule() *RedundantWhitespaceRule {
 func (r *RedundantWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	violations := []linter.Violation{}
 
-	var kept literals
-	found := false
+	if !slices.ContainsFunc(ctx.Lines, hasInnerRun) {
+		return violations, nil
+	}
+	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
 	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
 		lineStart, next = next, next+len(line)+1
-		if !found && strings.Contains(line, "  ") {
-			kept, _ = findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
-			found = true
-		}
 		// Single pass over the non-string parts of the line: a run of two or
 		// more spaces outside quotes is a violation unless it starts the line
 		// (indentation). Runs never span a quoted string.
@@ -157,7 +156,7 @@ func (r *RedundantWhitespaceRule) Fix(content string, violations []linter.Violat
 
 	next := 0
 	for i, line := range lines {
-		lines[i] = r.fixLine(line, next, kept)
+		lines[i] = r.fixLine(line, next, &kept)
 		next += len(line) + 1
 	}
 
@@ -171,7 +170,7 @@ func (r *RedundantWhitespaceRule) Fix(content string, violations []linter.Violat
 // including one opened on an earlier line.
 //
 // Returns the fixed line with redundant whitespace removed.
-func (r *RedundantWhitespaceRule) fixLine(line string, lineStart int, kept literals) string {
+func (r *RedundantWhitespaceRule) fixLine(line string, lineStart int, kept *literals) string {
 	result := strings.Builder{}
 	result.Grow(len(line))
 
@@ -208,6 +207,12 @@ func (r *RedundantWhitespaceRule) fixLine(line string, lineStart int, kept liter
 	}
 
 	return result.String()
+}
+
+// hasInnerRun reports whether line has two spaces in a row after its leading
+// spaces, inside a string or not. Only such a line can have a violation.
+func hasInnerRun(line string) bool {
+	return strings.Contains(strings.TrimLeft(line, " "), "  ")
 }
 
 // WithDialect implements linter.DialectAware: the dialect decides where

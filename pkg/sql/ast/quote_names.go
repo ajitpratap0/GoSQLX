@@ -145,27 +145,28 @@ func isReservedName(name string, table bool) bool {
 		return false
 	}
 	bucket := reservedNameIndex[first-'a'][len(name)]
-	if bucket.n == 0 {
-		return false
-	}
-	var up [maxReservedNameLen]byte
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		switch {
-		case c >= 'a' && c <= 'z':
-			c -= 'a' - 'A'
-		case c >= 'A' && c <= 'Z', c == '_':
-		default:
-			return false
-		}
-		up[i] = c
-	}
-	for _, e := range reservedNameEntries[bucket.start : bucket.start+uint16(bucket.n)] {
-		if e.word == up {
+	for i := range reservedNameEntries[bucket.start : bucket.start+uint16(bucket.n)] {
+		e := &reservedNameEntries[int(bucket.start)+i]
+		if e.matches(name) {
 			return e.everyPosition || !table
 		}
 	}
 	return false
+}
+
+// matches reports whether name, of the length of e.word, is that word in any
+// letter case. Most names differ from it in the second byte.
+func (e *reservedNameEntry) matches(name string) bool {
+	for i := 1; i < len(name) && i < maxReservedNameLen; i++ {
+		c := name[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c != e.word[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // IsReservedNameWord reports whether name is one of the words the renderer

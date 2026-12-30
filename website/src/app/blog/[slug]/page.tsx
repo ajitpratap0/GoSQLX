@@ -7,14 +7,18 @@ import {
   articleMarkdownPath,
   articleOgPath,
   articleUrl,
-  getAllArticles,
   getArticleBySlug,
   getArticleSlugs,
+  getRelatedArticles,
 } from '@/lib/articles';
 import { SITE_URL } from '@/lib/site';
 import { JsonLd } from '@/components/JsonLd';
+import { Toc } from '@/components/docs/Toc';
+import { extractHeadings } from '@/lib/docs';
 import { renderMarkdown } from '@/lib/markdown';
+import { ArticleRow } from '../ArticleRow';
 import { formatArticleDate } from '../format-date';
+import styles from '../blog.module.css';
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -64,7 +68,8 @@ export default async function ArticlePage({ params }: Props) {
   const content = await renderMarkdown(article.content);
 
   const url = articleUrl(slug);
-  const others = getAllArticles().filter((a) => a.slug !== slug).slice(0, 3);
+  const headings = extractHeadings(article.content);
+  const related = getRelatedArticles(slug);
 
   const articleJsonLd = {
     '@context': 'https://schema.org',
@@ -108,69 +113,87 @@ export default async function ArticlePage({ params }: Props) {
   return (
     <>
       <JsonLd data={[articleJsonLd, breadcrumbJsonLd]} />
-      <div className="min-h-screen py-20 px-4">
-        <article className="max-w-3xl mx-auto">
-          <nav aria-label="Breadcrumb" className="mb-8 text-sm text-fg-muted">
-            <Link href="/blog/" className="inline-flex min-h-11 items-center gap-1.5 hover:text-fg transition-colors">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M10 4l-4 4 4 4" />
-              </svg>
-              All articles
-            </Link>
-          </nav>
+      <div aria-hidden="true" className="read-line fixed inset-x-0 top-16 z-40" />
+      <div className="home-width pt-8 sm:pt-10">
+        <nav aria-label="Breadcrumb" className="text-sm text-fg-muted">
+          <Link href="/blog/" className="inline-flex min-h-11 items-center gap-1.5 transition-colors hover:text-fg">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M10 4l-4 4 4 4" />
+            </svg>
+            All articles
+          </Link>
+        </nav>
 
-          <header className="mb-10">
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">{article.title}</h1>
-            <p className="mt-4 text-lg text-fg-muted">{article.description}</p>
-            <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-subtle">
+        <article>
+          <header className="leaves mt-4 border-b border-border pb-10">
+            <h1 className={`${styles.title} max-w-4xl font-bold text-balance`}>{article.title}</h1>
+            <p className="mt-5 max-w-2xl text-lg text-fg-muted text-pretty">{article.description}</p>
+            <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-fg-subtle">
               <time dateTime={article.date}>{formatArticleDate(article.date)}</time>
               {article.updated !== article.date && (
-                <>
-                  <span aria-hidden="true">&middot;</span>
-                  <span>
-                    Updated <time dateTime={article.updated}>{formatArticleDate(article.updated)}</time>
-                  </span>
-                </>
+                <span>
+                  Updated <time dateTime={article.updated}>{formatArticleDate(article.updated)}</time>
+                </span>
               )}
-              <span aria-hidden="true">&middot;</span>
               <span>{article.readingMinutes} min read</span>
+              {article.tags.length > 0 && <span>{article.tags.join(', ')}</span>}
             </div>
           </header>
 
-          <div className="prose prose-invert prose-dark max-w-none prose-headings:font-semibold prose-a:text-accent prose-a:underline prose-a:decoration-accent/50 prose-a:underline-offset-2 prose-a:hover:decoration-accent prose-hr:border-border">
-            {content}
-          </div>
-
-          <div className="mt-12 pt-8 border-t border-border flex flex-wrap items-center gap-3">
-            <span className="text-sm text-fg-subtle">Share:</span>
-            {shareLinks.map((s) => (
-              <a
-                key={s.label}
-                href={s.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center text-xs text-fg-muted hover:text-fg border border-border-strong rounded px-2.5 py-1.5 transition-colors"
+          <div className="grid gap-x-16 pt-10 xl:grid-cols-[minmax(0,1fr)_16rem]">
+            <div className="min-w-0">
+              <Toc headings={headings} variant="collapsible" />
+              <div
+                className={`${styles.body} prose prose-invert prose-dark max-w-none prose-headings:font-semibold prose-a:text-accent prose-a:underline prose-a:decoration-accent/50 prose-a:underline-offset-2 prose-a:hover:decoration-accent prose-hr:border-border`}
               >
-                {s.label}
-              </a>
-            ))}
-          </div>
+                {content}
+              </div>
 
-          {others.length > 0 && (
-            <nav aria-label="More articles" className="mt-12 pt-8 border-t border-border">
-              <h2 className="text-sm font-medium text-fg-subtle mb-4">More from the blog</h2>
-              <ul className="space-y-3">
-                {others.map((a) => (
-                  <li key={a.slug}>
-                    <Link href={articleHref(a.slug)} className="text-fg-muted hover:text-fg transition-colors">
-                      {a.title}
-                    </Link>
-                  </li>
+              <div className="reveal mt-12 flex flex-wrap items-center gap-3">
+                <span className="text-sm text-fg-subtle">Share:</span>
+                {shareLinks.map((s) => (
+                  <a
+                    key={s.label}
+                    href={s.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="pressable inline-flex min-h-11 items-center rounded-lg border border-border-strong px-4 text-sm text-fg-muted hover:text-fg"
+                  >
+                    {s.label}
+                  </a>
                 ))}
-              </ul>
-            </nav>
-          )}
+              </div>
+            </div>
+
+            <div className="hidden xl:block">
+              <Toc headings={headings} />
+            </div>
+          </div>
         </article>
+
+        {related.length > 0 && (
+          <nav aria-labelledby="related-heading" className="mt-16 grid gap-x-16 gap-y-6 lg:grid-cols-[18rem_1fr]">
+            <div className="reveal mb-10 border-t border-border lg:col-span-2" />
+            <h2 id="related-heading" className="reveal text-h2 font-bold text-fg text-balance">
+              Read next
+            </h2>
+            <ul className={`${styles.related} border-t border-border lg:border-t-0`}>
+              {related.map((a) => (
+                <li key={a.slug} className="reveal border-b border-border">
+                  <ArticleRow
+                    href={articleHref(a.slug)}
+                    title={a.title}
+                    description={a.description}
+                    date={a.date}
+                    dateLabel={formatArticleDate(a.date)}
+                    readingMinutes={a.readingMinutes}
+                    heading="h3"
+                  />
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
       </div>
     </>
   );

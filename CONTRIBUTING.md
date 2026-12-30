@@ -504,7 +504,7 @@ GoSQLX/
 │   └── metrics/           # Performance metrics
 ├── docs/                  # Documentation
 ├── benchmarks/            # Performance benchmarks
-└── tools/                 # Development tools
+└── scripts/               # Development tools
 ```
 
 ### Design Principles
@@ -615,7 +615,6 @@ func TestMemoryLeak(t *testing.T) {
 
 ### Contributors
 All contributors are recognized in:
-- **CONTRIBUTORS.md**: Comprehensive list of contributors
 - **Release notes**: Major contributions highlighted
 - **Git history**: All commits attributed properly
 

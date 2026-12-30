@@ -15,8 +15,11 @@
 package performance_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/scaletest"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/performance"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -310,6 +313,58 @@ func TestOrInsteadOfIn_Violation_Parenthesized(t *testing.T) {
 				t.Error("expected violation for parenthesized OR chain on same column")
 			}
 		})
+	}
+}
+
+// A chain is one finding, whatever its length and however it is grouped.
+func TestOrInsteadOfIn_OneViolationPerChain(t *testing.T) {
+	tests := []struct {
+		name  string
+		where string
+		want  []string // the column of each finding
+	}{
+		{"five values", "a = 1 OR a = 2 OR a = 3 OR a = 4 OR a = 5", []string{"a"}},
+		{"grouped on the right", "a = 1 OR (a = 2 OR (a = 3 OR a = 4))", []string{"a"}},
+		{"chain, then another column", "a = 1 OR a = 2 OR a = 3 OR a = 4 OR b = 1", []string{"a"}},
+		{"two chains", "(a = 1 OR a = 2 OR a = 3) OR (b = 1 OR b = 2 OR b = 3)", []string{"a", "b"}},
+		{"two chains under AND", "(a = 1 OR a = 2 OR a = 3) AND (b = 1 OR b = 2 OR b = 3)", []string{"a", "b"}},
+		{"mixed columns", "a = 1 OR b = 2 OR a = 3 OR b = 4", nil},
+	}
+	rule := performance.NewOrInsteadOfInRule()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := rule.Check(makeCtx(t, "SELECT id FROM t WHERE "+tt.where))
+			if err != nil {
+				t.Fatalf("Check() error: %v", err)
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("got %d findings, want %d: %+v", len(got), len(tt.want), got)
+			}
+			for i, column := range tt.want {
+				if !strings.Contains(got[i].Message, "'"+column+"'") {
+					t.Errorf("finding %d = %q, want column %s", i, got[i].Message, column)
+				}
+			}
+		})
+	}
+}
+
+func TestOrInsteadOfIn_LinearGrowth(t *testing.T) {
+	rule := performance.NewOrInsteadOfInRule()
+	check := func(n int, columns int) func() {
+		terms := make([]string, n)
+		for i := range terms {
+			terms[i] = fmt.Sprintf("c%d = %d", i%columns, i)
+		}
+		ctx := makeCtx(t, "SELECT id FROM t WHERE "+strings.Join(terms, " OR "))
+		return func() {
+			if _, err := rule.Check(ctx); err != nil {
+				t.Errorf("Check() error: %v", err)
+			}
+		}
+	}
+	for _, columns := range []int{1, 7} {
+		scaletest.AssertLinearGrowth(t, fmt.Sprintf("L021 on %d columns", columns), 10, check(1000, columns), check(4000, columns))
 	}
 }
 

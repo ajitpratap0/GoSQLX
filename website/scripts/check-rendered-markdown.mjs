@@ -71,7 +71,7 @@ const mustHave = [
   ['docs/getting-started.html', /var\(--shiki-token-keyword\)|var\(--shiki-token-function\)/, 'token-coloured spans'],
   ['vscode.html', /<pre[^>]*class="shiki"[^>]*data-language="json"|<pre[^>]*data-language="json"[^>]*class="shiki"/, 'highlighted JSON settings'],
   ['docs/reference/linting-rules.html', /<strong>Severity<\/strong>: Warning<br\/>\s*<strong>Auto-Fix<\/strong>/, '<br> between rule metadata lines'],
-  ['changelog/v1-9-0.html', /<li>\[DIALECT-3\] SQLite PRAGMA parsing[^<]*<\/li>/, 'release-note entries as separate list items'],
+  ['changelog/v1-9-0.html', /<li[^>]*>\[DIALECT-3\] SQLite PRAGMA parsing[^<]*<\/li>/, 'release-note entries as separate list items'],
   ['docs/guides/production.html', /<strong>Symptom<\/strong>[^<]*<br\/>\s*<strong>Cause<\/strong>/, '<br> between troubleshooting lines'],
   ['changelog/v1-15-0.html', /^(?![\s\S]*<br\/>\s*[a-z])/, 'no mid-sentence <br> in the current release notes'],
 ];

@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import matter from 'gray-matter';
 import { isValidSlug } from './blog-slug';
+import { countChanges, releaseName, type ReleaseSummary } from './releases';
 
 export { isValidSlug, blogPostHref } from './blog-slug';
 
@@ -13,6 +14,8 @@ export interface BlogPost {
   updated: string;
   version: string;
   description: string;
+  /** Card summary written by scripts/split-changelog.js. */
+  summary: string;
   content: string;
 }
 
@@ -114,6 +117,7 @@ export function getPostBySlug(slug: string): BlogPost | null {
     version,
     // Frontmatter `description` is unreliable (table rows, stubs), so derive it.
     description: deriveDescription(version, content),
+    summary: data.description ?? '',
     content,
   };
 }
@@ -126,6 +130,14 @@ export function getAllPosts(): BlogPost[] {
     // index in release order even where CHANGELOG.md dates are inconsistent
     // (e.g. 1.1.0 is dated before 1.0.2).
     .sort((a, b) => compareVersions(b.version, a.version));
+}
+
+/** The index's view of every release, without the release notes themselves. */
+export function getReleaseSummaries(): ReleaseSummary[] {
+  return getAllPosts().map(({ slug, version, date, title, summary, content }) => {
+    const name = releaseName(title);
+    return { slug, version, date, name, summary: summary === name ? '' : summary, changes: countChanges(content) };
+  });
 }
 
 function compareVersions(a: string, b: string): number {

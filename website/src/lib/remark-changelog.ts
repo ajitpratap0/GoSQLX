@@ -4,7 +4,8 @@
  * Kept free of Node-only and path-alias imports so `node --test` can load this
  * file directly (see scripts/changelog.test.mjs).
  */
-import type { Definition, Heading, Image, Link, Parent, PhrasingContent, Root, Text } from 'mdast';
+import type { Blockquote, Definition, Emphasis, Heading, Image, Link, Parent, PhrasingContent, Root, Text } from 'mdast';
+import GithubSlugger from 'github-slugger';
 import { SKIP, visit } from 'unist-util-visit';
 
 export const GITHUB_REPO_URL = 'https://github.com/ajitpratap0/GoSQLX';
@@ -27,6 +28,64 @@ export function remarkChangelogHeadings() {
       const depth = Math.min(node.depth - shift, previous + 1, 6);
       node.depth = Math.max(depth, 2) as Heading['depth'];
       previous = node.depth;
+    });
+  };
+}
+
+export interface CollectedHeading {
+  id: string;
+  text: string;
+  level: number;
+}
+
+/**
+ * Adds the page's h2 and h3 headings to `out`, for its table of contents. Runs
+ * after remarkChangelogHeadings, so levels are the rendered ones. Ids match the
+ * ones rehype-slug gives the same headings.
+ */
+export function remarkCollectHeadings(out: CollectedHeading[]) {
+  return (tree: Root) => {
+    const slugger = new GithubSlugger();
+    visit(tree, 'heading', (node: Heading) => {
+      let text = '';
+      visit(node, (child) => {
+        if (child.type === 'text' || child.type === 'inlineCode') text += child.value;
+      });
+      const id = slugger.slug(text);
+      if (id && node.depth <= 3) out.push({ id, text: text.trim(), level: node.depth });
+    });
+  };
+}
+
+/**
+ * Gives every block of a release the classes of src/app/motion.css, so it
+ * travels with the page scroll: list items one by one, other blocks whole. What
+ * comes before the first heading is on screen when the page opens, so it only
+ * leaves. Runs last, because it wraps nodes that other plugins look for.
+ */
+export function remarkScrollReveal() {
+  return (tree: Root) => {
+    let name = 'leaves';
+    tree.children = tree.children.map((node) => {
+      if (node.type === 'heading') {
+        name = 'reveal';
+        // Only the words move. The heading is a link target, and the browser would
+        // scroll to where it is drawn instead of where it comes to rest.
+        const words: Emphasis = {
+          type: 'emphasis',
+          children: node.children,
+          data: { hName: 'span', hProperties: { className: [name, 'inline-block'] } },
+        };
+        return { ...node, children: [words] };
+      }
+      const data = { hProperties: { className: [name] } };
+      if (node.type === 'paragraph') return { ...node, data };
+      if (node.type === 'list') return { ...node, children: node.children.map((item) => ({ ...item, data })) };
+      if (node.type === 'code' || node.type === 'table' || node.type === 'blockquote') {
+        const box: Blockquote = { type: 'blockquote', children: [node], data: { hName: 'div', ...data } };
+        return box;
+      }
+      return node;
     });
   };
 }

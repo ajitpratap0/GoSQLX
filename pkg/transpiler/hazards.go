@@ -770,6 +770,7 @@ func (w *hazardWalk) visit(t reflect.Type, engine engineNode, v reflect.Value, p
 		return
 	}
 	w.visitValues(t, v, pos)
+	w.checkGap(t, v, pos)
 	if engine != engineNone {
 		w.checkEngineSyntax(engine, v, pos)
 	}
@@ -1613,6 +1614,7 @@ func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls
 	}
 	w := &hazardWalk{from: from, to: to, groupingOnly: !hazardKnown(to), groupingCalls: groupingCalls}
 	w.placeValues(stmt, valuesStatement)
+	w.adapt(stmt)
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) > 0 {
 		return firstError(w.found)

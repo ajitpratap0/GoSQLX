@@ -1158,6 +1158,15 @@ construct:
   target without them, `ALTER TABLE` actions the target spells differently,
   and names with more parts than the target reads (two for MySQL, MariaDB,
   SQLite, Oracle and ClickHouse, three for PostgreSQL).
+- Other forms the target rejects: `JOIN ... USING`, `NATURAL JOIN` and
+  row-value `IN` (SQL Server); `FULL OUTER JOIN` (MySQL, MariaDB); `->` and
+  `->>` where the target has no operator; table functions; partial and
+  expression indexes; `ON UPDATE` actions (Oracle); `WITH` before `UPDATE` or
+  `DELETE`; and a bare column name that is reserved in Oracle (quote it in the
+  source). Where an exact form exists it is written instead: aggregate
+  `FILTER`, `IF` and `countIf` as `CASE`, `IS [NOT] DISTINCT FROM`, boolean
+  values and conditions for SQL Server and Oracle, inline named windows,
+  `SUBSTR` for Oracle, and quoted reserved words used as names or aliases.
 - For Oracle: `SELECT ... INTO new_table` (use `CREATE TABLE ... AS SELECT`)
   and a bare `OFFSET n` without `ROWS` or a limit (Oracle requires
   `OFFSET n ROWS`).

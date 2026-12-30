@@ -106,16 +106,21 @@
           "description": "Traces the communication between VS Code and the GoSQLX language server"
         },
         "gosqlx.format.indentSize": {
-          "type": "number",
-          "default": 2,
-          "scope": "resource",
-          "description": "Number of spaces for indentation when formatting SQL"
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "minimum": 1,
+          "maximum": 16,
+          "scope": "window",
+          "description": "Number of spaces for indentation when formatting SQL. Leave empty to use the editor's tab size."
         },
         "gosqlx.format.uppercaseKeywords": {
           "type": "boolean",
           "default": true,
-          "scope": "resource",
-          "description": "Convert SQL keywords to uppercase when formatting"
+          "scope": "window",
+          "description": "Write SQL keywords in uppercase when formatting, or in lowercase when off"
         },
         "gosqlx.validation.enable": {
           "type": "boolean",

@@ -18,8 +18,25 @@ test('automatic server restarts re-read the current lint profile', () => {
     profile = 'off';
     assert.deepEqual(initialize(), {
         dialect: 'generic', lintProfile: 'off',
-        format: { indentSize: 2, uppercaseKeywords: true }
+        format: { indentSize: null, uppercaseKeywords: true }
     });
+});
+
+test('format settings reach the server, and an unset indent is valid', () => {
+    const values: Record<string, unknown> = { 'format.indentSize': 4, 'format.uppercaseKeywords': false };
+    const initialize = initializationOptions(() => ({
+        get<T>(name: string, fallback?: T) {
+            return (name in values ? values[name] : fallback) as T;
+        }
+    }));
+    assert.deepEqual(initialize().format, { indentSize: 4, uppercaseKeywords: false });
+
+    const manifest = JSON.parse(readFileSync(join(__dirname, '../../../package.json'), 'utf8'));
+    const properties = manifest.contributes.configuration.properties;
+    const indentSize = properties['gosqlx.format.indentSize'].default;
+    const uppercaseKeywords = properties['gosqlx.format.uppercaseKeywords'].default;
+    assert.deepEqual({ indentSize, uppercaseKeywords }, { indentSize: null, uppercaseKeywords: true });
+    assert.deepEqual(validateConfiguration({ format: { indentSize, uppercaseKeywords } }), []);
 });
 
 test('lintProfile defaults to syntax only and accepts the advertised profiles', () => {

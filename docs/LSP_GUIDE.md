@@ -333,6 +333,19 @@ Any client sends the initial setting in the `initialize` request:
 }
 ```
 
+### Format settings
+
+`gosqlx.format.indentSize` (1 to 16) sets the indent and takes precedence over
+the `tabSize` in a formatting request. When it is unset or `null`, `tabSize`
+applies. Keywords are written in uppercase, or in lowercase when
+`gosqlx.format.uppercaseKeywords` is `false`. Other clients can send both at startup in
+`initializationOptions`, or at runtime in `workspace/didChangeConfiguration`
+under `settings.gosqlx`:
+
+```json
+{"format": {"indentSize": 4, "uppercaseKeywords": false}}
+```
+
 ### Lint profiles
 
 Set `gosqlx.lintProfile` in VS Code to choose diagnostics for all SQL documents

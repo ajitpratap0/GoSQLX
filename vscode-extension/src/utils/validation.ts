@@ -214,7 +214,7 @@ export function validateConfiguration(config: Record<string, unknown>): Validati
     // Validate format options
     const format = config.format as Record<string, unknown> | undefined;
     if (format) {
-        if (format.indentSize !== undefined) {
+        if (format.indentSize !== undefined && format.indentSize !== null) {
             const indentResult = validateIndentSize(format.indentSize);
             if (!indentResult.valid) {
                 results.push(indentResult);

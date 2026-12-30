@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 import { spawn } from 'child_process';
-import { initializationOptions } from './utils/initializationOptions';
+import { formatSettings, initializationOptions } from './utils/initializationOptions';
 import {
     LanguageClient,
     LanguageClientOptions,
@@ -146,15 +146,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                         // The server reads the dialect at initialize (it drives
                         // semantic highlighting), so restart to apply it.
                         await restartServerCommand();
-                    } else if (e.affectsConfiguration('gosqlx.lintProfile')) {
+                    } else if (e.affectsConfiguration('gosqlx.lintProfile') || e.affectsConfiguration('gosqlx.format')) {
                         const lintProfile = newConfig.get<string>('lintProfile', 'off');
                         try {
                             await client.sendNotification('workspace/didChangeConfiguration', {
-                                settings: { gosqlx: { lintProfile } }
+                                settings: { gosqlx: { lintProfile, format: formatSettings(newConfig) } }
                             });
                         } catch {
                             // A concurrent restart reads the setting at initialization.
-                            outputChannel.appendLine('Could not send the lint profile to the language server.');
+                            outputChannel.appendLine('Could not send the changed settings to the language server.');
                         }
                     }
                 } else {

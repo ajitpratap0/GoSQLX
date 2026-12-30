@@ -1,0 +1,1 @@
+- Add `schema.TraceNestedSelectDependencies` to trace physical columns through aliased derived tables with separate outputs, JOIN ON and WHERE dependencies for each SELECT.

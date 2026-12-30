@@ -208,6 +208,8 @@ validate:
 
 This setting limits each SQL file read by the CLI. The default and maximum are 10 MiB (10,485,760 bytes). Use a smaller positive value to lower the limit. Zero restores the default, larger values are capped at 10 MiB, and negative values are configuration errors. Inline SQL and standard input keep their own limits.
 
+The CLI in v1.20.0 and earlier ignores this setting and always uses the 10 MiB limit.
+
 The following configuration limits each file to 1 MiB.
 
 ```yaml

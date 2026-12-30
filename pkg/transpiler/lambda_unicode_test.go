@@ -123,9 +123,9 @@ func TestTranspileJSONArrowRefusedForLambdaDialects(t *testing.T) {
 			t.Errorf("%s -> %s ->>: got %q, %v; want a parse error", d, d, got, err)
 		}
 	}
-	// Between the JSON dialects the arrow is unchanged.
-	if got, err := Transpile("SELECT data -> 'a' FROM t", keywords.DialectPostgreSQL, keywords.DialectMySQL); err != nil || got != "SELECT data -> 'a' FROM t" {
-		t.Errorf("postgresql -> mysql: got %q, %v", got, err)
+	// PostgreSQL and SQLite both read a key after the arrow.
+	if got, err := Transpile("SELECT data -> 'a' FROM t", keywords.DialectPostgreSQL, keywords.DialectSQLite); err != nil || got != "SELECT data -> 'a' FROM t" {
+		t.Errorf("postgresql -> sqlite: got %q, %v", got, err)
 	}
 }
 

@@ -1,7 +1,7 @@
 // Copyright 2026 GoSQLX Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package transpiler
+package rules_test
 
 import (
 	"errors"
@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler"
 )
 
 // checkTypeTargets transpiles sql to every dialect of want and compares the
@@ -16,9 +17,9 @@ import (
 func checkTypeTargets(t *testing.T, from keywords.SQLDialect, sql string, want map[keywords.SQLDialect]string) {
 	t.Helper()
 	for to, w := range want {
-		got, err := Transpile(sql, from, to)
+		got, err := transpiler.Transpile(sql, from, to)
 		if refused, isRefusal := strings.CutPrefix(w, "!"); isRefusal {
-			var uc *UnsupportedConstructError
+			var uc *transpiler.UnsupportedConstructError
 			if !errors.As(err, &uc) || !strings.Contains(err.Error(), refused) || uc.Hint == "" {
 				t.Errorf("%s -> %s %q = %q, %v; want a refusal with %q and a hint", from, to, sql, got, err, refused)
 			}

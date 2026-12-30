@@ -60,7 +60,7 @@ export const mdxComponents = {
   ),
 
   table: (props: ComponentPropsWithoutRef<'table'>) => (
-    <div className="docs-table-wrap overflow-x-auto">
+    <div className="docs-table-wrap overflow-x-auto overscroll-x-contain">
       <table {...props} className="w-full text-sm" />
     </div>
   ),

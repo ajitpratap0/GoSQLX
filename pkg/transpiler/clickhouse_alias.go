@@ -151,7 +151,7 @@ func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
 func aliasReferenced(s *ast.SelectStatement) bool {
 	found := false
 	self := ""
-	probe := func(_ reflect.Value, id *ast.Identifier) bool {
+	probe := func(_ any, _ reflect.Value, id *ast.Identifier) bool {
 		if !found && id != nil && id.Table == "" && id.Name != "" && id.Name != "*" && id.Name != self &&
 			isSelectAlias(s, id.Name) {
 			found = true
@@ -167,7 +167,7 @@ func aliasReferenced(s *ast.SelectStatement) bool {
 				self = ""
 			}
 		case *ast.Identifier:
-			probe(reflect.Value{}, c)
+			probe(nil, reflect.Value{}, c)
 		default:
 			walkExpr(reflect.ValueOf(&s.Columns[i]).Elem(), probe)
 		}
@@ -362,7 +362,7 @@ func (r *chAliases) template(name string, stack []string) (ast.Expression, error
 	changed := false
 	size := countNodes(c)
 	var walkErr error
-	walkExpr(reflect.ValueOf(&c).Elem(), func(slot reflect.Value, id *ast.Identifier) bool {
+	walkExpr(reflect.ValueOf(&c).Elem(), func(parent any, slot reflect.Value, id *ast.Identifier) bool {
 		other, ok := r.ref(id, name)
 		if !ok || walkErr != nil {
 			return false
@@ -377,7 +377,7 @@ func (r *chAliases) template(name string, stack []string) (ast.Expression, error
 		}
 		size += r.sizes[other] - 1
 		cp, ok := cloneExpression(t)
-		if !ok || !setSlot(slot, cp) {
+		if !ok || !setSlot(slot, groupUnder(parent, cp)) {
 			return false
 		}
 		changed = true
@@ -407,7 +407,7 @@ func (r *chAliases) copyOf(name string) ast.Expression {
 // alias self) as the aliased expression allowed in clause.
 func (r *chAliases) replaceIn(v reflect.Value, self string, clause aliasClause) error {
 	var err error
-	walkExpr(v, func(slot reflect.Value, id *ast.Identifier) bool {
+	walkExpr(v, func(parent any, slot reflect.Value, id *ast.Identifier) bool {
 		name, ok := r.ref(id, self)
 		if !ok || err != nil {
 			return false
@@ -415,7 +415,7 @@ func (r *chAliases) replaceIn(v reflect.Value, self string, clause aliasClause) 
 		if err = r.allowed(name, id, clause); err != nil {
 			return false
 		}
-		return setSlot(slot, r.copyOf(name))
+		return setSlot(slot, groupUnder(parent, r.copyOf(name)))
 	})
 	return err
 }

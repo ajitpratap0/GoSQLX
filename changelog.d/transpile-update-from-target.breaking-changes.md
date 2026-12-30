@@ -1,0 +1,1 @@
+- `transpile` now refuses an `UPDATE` that names its target again in `FROM` when exactly one of the dialects is SQL Server, and SQL Server `DELETE t FROM ...` for targets other than MySQL and MariaDB: the copied statement updated every row, or did not parse. Migration: name the target once and join the other tables to it in `WHERE`, or filter with `WHERE EXISTS (SELECT ...)`.

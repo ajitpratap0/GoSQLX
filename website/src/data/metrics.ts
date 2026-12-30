@@ -16,7 +16,7 @@
  * Competitor numbers come only from the reproducible benchmark harness
  * (issue #673, benchmarks/compare). They live in ./competitor-metrics.ts, which
  * must only be imported by server code: this file is reachable from client
- * components (Navbar, Sidebar, ParseChart) and would otherwise ship the whole
+ * components (Navbar, Sidebar) and would otherwise ship the whole
  * harness JSON in a shared client chunk.
  */
 

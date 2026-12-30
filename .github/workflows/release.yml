@@ -2,8 +2,10 @@ name: Release
 
 on:
   push:
+    # Full versions only: the moving Marketplace tag 'v1' must not release.
     tags:
-      - 'v*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
 
 permissions:
   contents: read

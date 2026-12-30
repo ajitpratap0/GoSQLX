@@ -295,6 +295,12 @@ func (s SelectStatement) Children() []Node {
 	if s.Where != nil {
 		children = append(children, s.Where)
 	}
+	if s.StartWith != nil {
+		children = append(children, s.StartWith)
+	}
+	if s.ConnectBy != nil {
+		children = append(children, s.ConnectBy)
+	}
 	for _, e := range s.GroupBy {
 		children = append(children, e)
 	}
@@ -315,12 +321,6 @@ func (s SelectStatement) Children() []Node {
 	}
 	if s.For != nil {
 		children = append(children, s.For)
-	}
-	if s.StartWith != nil {
-		children = append(children, s.StartWith)
-	}
-	if s.ConnectBy != nil {
-		children = append(children, s.ConnectBy)
 	}
 	for i := range s.Settings {
 		if v := s.Settings[i].Value; v != nil {
@@ -844,6 +844,9 @@ type SetClause struct {
 	// Column is empty; nil for a single-column target. It sits behind a
 	// pointer so the common single-column SetClause keeps its 48-byte size.
 	Tuple *SetTuple
+	// Compound is the operator of a compound assignment, as in
+	// UpdateExpression.
+	Compound byte
 }
 
 // SetTuple is the parenthesized column list of a tuple SET target (MERGE

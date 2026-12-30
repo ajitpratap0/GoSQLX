@@ -997,6 +997,9 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 	if f == nil {
 		return
 	}
+	if f.Extras != nil && f.Extras.Approximate {
+		buf.WriteString("APPROXIMATE ")
+	}
 	if f.Extras != nil && f.Extras.BareName && f.NameQuote == 0 && isBareNameChars(f.Name, false) {
 		buf.WriteString(f.Name)
 	} else {
@@ -1549,20 +1552,7 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		writeExpr(buf, s.Where)
 	}
 
-	writeGroupBy(buf, s)
-
-	if s.Having != nil {
-		buf.WriteString(" HAVING ")
-		writeExpr(buf, s.Having)
-	}
-
-	if s.Qualify != nil {
-		buf.WriteString(" QUALIFY ")
-		writeExpr(buf, s.Qualify)
-	}
-
-	// MariaDB hierarchical query clauses (10.2+): START WITH ... CONNECT BY ...
-	// These must appear after HAVING and before ORDER BY per MariaDB grammar.
+	// START WITH / CONNECT BY come between WHERE and GROUP BY.
 	startAfter := s.ConnectBy != nil && s.ConnectBy.StartWithAfter
 	if s.StartWith != nil && !startAfter {
 		buf.WriteString(" START WITH ")
@@ -1576,6 +1566,19 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString(" START WITH ")
 		writeExpr(buf, s.StartWith)
 	}
+
+	writeGroupBy(buf, s)
+
+	if s.Having != nil {
+		buf.WriteString(" HAVING ")
+		writeExpr(buf, s.Having)
+	}
+
+	if s.Qualify != nil {
+		buf.WriteString(" QUALIFY ")
+		writeExpr(buf, s.Qualify)
+	}
+
 	if s.Extras != nil && s.Extras.Model != nil && s.Extras.Model.Text != "" {
 		buf.WriteByte(' ')
 		buf.WriteString(s.Extras.Model.SQL())
@@ -2271,7 +2274,7 @@ func (u *Update) SQL() string {
 	sb.WriteString(" SET ")
 	upds := make([]string, len(u.Updates))
 	for i, upd := range u.Updates {
-		upds[i] = ColumnRefSQL(upd.Column) + " = " + exprSQL(upd.Value)
+		upds[i] = ColumnRefSQL(upd.Column) + " " + AssignmentOperator(upd.Compound) + " " + exprSQL(upd.Value)
 	}
 	sb.WriteString(strings.Join(upds, ", "))
 	if u.Where != nil {
@@ -2417,7 +2420,9 @@ func writeAssignments(buf *bytes.Buffer, upds []UpdateExpression) {
 			buf.WriteString(", ")
 		}
 		writeColumnRef(buf, upds[i].Column)
-		buf.WriteString(" = ")
+		buf.WriteByte(' ')
+		buf.WriteString(AssignmentOperator(upds[i].Compound))
+		buf.WriteByte(' ')
 		writeExpr(buf, upds[i].Value)
 	}
 }
@@ -2869,7 +2874,7 @@ func mergeActionSQL(a *MergeAction) string {
 	case "UPDATE":
 		sets := make([]string, len(a.SetClauses))
 		for i, s := range a.SetClauses {
-			sets[i] = s.TargetSQL(nil) + " = " + exprSQL(s.Value)
+			sets[i] = s.TargetSQL(nil) + " " + AssignmentOperator(s.Compound) + " " + exprSQL(s.Value)
 		}
 		return "UPDATE SET " + strings.Join(sets, ", ")
 	case "INSERT":

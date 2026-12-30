@@ -245,10 +245,11 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 				return nil, err
 			}
 
-			if !p.isType(models.TokenTypeEq) {
-				return nil, p.expectedError("=")
+			compound, err := p.parseAssignmentOperator()
+			if err != nil {
+				return nil, err
 			}
-			p.advance() // Consume =
+			setClause.Compound = compound
 
 			value, err := p.parseDMLValue()
 			if err != nil {
@@ -279,7 +280,7 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 				if !p.isIdentifier() {
 					return nil, p.expectedError("column name")
 				}
-				action.ColumnQuotes = nameQuoteList(action.ColumnQuotes, len(action.Columns), p.currentNameQuote())
+				action.ColumnQuotes = nameQuoteList(action.ColumnQuotes, len(action.Columns), p.aliasNameQuote())
 				action.Columns = append(action.Columns, p.currentToken.Token.Value)
 				p.advance()
 
@@ -397,6 +398,7 @@ func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, ast.NameDots, err
 	// Handle qualified column names (e.g., t.name)
 	columnName := p.currentToken.Token.Value
 	columnQuote := p.currentNameQuote()
+	bareReserved := p.isBareReservedWord()
 	p.advance()
 
 	// Check for qualified name (table.column)
@@ -407,7 +409,11 @@ func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, ast.NameDots, err
 		}
 		columnName = fmt.Sprintf("%s.%s", columnName, p.currentToken.Token.Value)
 		columnQuote = p.appendNamePart(columnQuote)
+		bareReserved = p.isBareReservedWord()
 		p.advance()
+	}
+	if bareReserved {
+		columnQuote = columnQuote.WithBareHash(true)
 	}
 	return columnName, columnQuote, p.joinedNameDots(columnQuote, from), nil
 }

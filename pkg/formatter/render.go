@@ -442,6 +442,9 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 		sb.WriteString(formatExpression(s.Where, opts))
 	}
 
+	// START WITH, CONNECT BY
+	writeHierarchical(sb, s, f)
+
 	if gb := groupBySQL(s, f); gb != "" {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(gb)
@@ -454,8 +457,8 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 		sb.WriteString(formatExpression(s.Having, opts))
 	}
 
-	// QUALIFY, START WITH, CONNECT BY
-	writeHierarchical(sb, s, f)
+	// QUALIFY, MODEL
+	writeQualifyModel(sb, s, f)
 
 	if len(s.Windows) > 0 {
 		sb.WriteString(f.clauseSep())
@@ -609,7 +612,7 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 		sb.WriteString(" ")
 		upds := make([]string, len(i.OnDuplicateKey.Updates))
 		for k, u := range i.OnDuplicateKey.Updates {
-			upds[k] = ast.ColumnRefSQL(u.Column) + " = " + f.exprSQL(u.Value)
+			upds[k] = ast.ColumnRefSQL(u.Column) + " " + ast.AssignmentOperator(u.Compound) + " " + f.exprSQL(u.Value)
 		}
 		sb.WriteString(strings.Join(upds, ", "))
 	}
@@ -650,7 +653,7 @@ func renderUpdate(u *ast.UpdateStatement, opts ast.FormatOptions) string {
 	sb.WriteString(" ")
 	upds := make([]string, len(u.Assignments))
 	for i, upd := range u.Assignments {
-		upds[i] = ast.ColumnRefSQL(upd.Column) + " = " + f.exprSQL(upd.Value)
+		upds[i] = ast.ColumnRefSQL(upd.Column) + " " + ast.AssignmentOperator(upd.Compound) + " " + f.exprSQL(upd.Value)
 	}
 	sb.WriteString(strings.Join(upds, ", "))
 	writeDMLOutput(sb, f, x.Output, x.OutputInto)
@@ -1091,7 +1094,7 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 				sb.WriteString(" ")
 				sets := make([]string, len(when.Action.SetClauses))
 				for i, sc := range when.Action.SetClauses {
-					sets[i] = sc.TargetSQL(f.nq) + " = " + f.exprSQL(sc.Value)
+					sets[i] = sc.TargetSQL(f.nq) + " " + ast.AssignmentOperator(sc.Compound) + " " + f.exprSQL(sc.Value)
 				}
 				sb.WriteString(strings.Join(sets, ", "))
 			case "DELETE":

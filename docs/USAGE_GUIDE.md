@@ -461,8 +461,10 @@ retain their original bindings. A later join can make the bare name ambiguous
 again. NATURAL joins and USING chains mixed with commas or parenthesized
 right inputs produce an incomplete-validation warning.
 
-Grouping checks compare direct column references in the current query. Outer
-references are constant within a correlated subquery. The validator does not
+Grouping checks compare direct column references in the current query. A
+`GROUP BY` integer is the position of a select item, and a name that is not an
+input column can be a SELECT alias; `GROUP BY ALL` groups every item without an
+aggregate. Outer references are constant within a correlated subquery. The validator does not
 prove that grouping expressions are equivalent or infer functional dependencies.
 
 An incomplete-validation warning means some references could not be checked.

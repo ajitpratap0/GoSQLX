@@ -150,6 +150,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 	}
 
+	if from != to && to != keywords.DialectSQLServer {
+		if err := expandCompoundAssignments(tree.Statements, to); err != nil {
+			return "", fmt.Errorf("rewrite: %w", err)
+		}
+	}
+
 	if err := checkSourceTypes(tree, sql, from, to); err != nil {
 		return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 	}

@@ -214,7 +214,7 @@ type Capabilities struct {
 	// --- Query clauses ---
 
 	// SupportsQualify indicates QUALIFY clause support
-	// (Snowflake, BigQuery, ClickHouse, Databricks, DuckDB).
+	// (Snowflake, BigQuery, ClickHouse, Redshift, Databricks, DuckDB).
 	SupportsQualify bool
 
 	// SupportsArrayJoin indicates ARRAY JOIN clause support (ClickHouse).
@@ -245,7 +245,7 @@ type Capabilities struct {
 	SupportsWindowIgnoreNulls bool
 
 	// SupportsConnectBy indicates CONNECT BY / START WITH hierarchical
-	// queries (Oracle, Snowflake, MariaDB 10.2+).
+	// queries (Oracle, Snowflake, MariaDB 10.2+, Redshift).
 	SupportsConnectBy bool
 
 	// --- Row limiting ---
@@ -492,6 +492,8 @@ func (d Dialect) Capabilities() Capabilities {
 
 	case Redshift:
 		return Capabilities{
+			SupportsQualify:               true,
+			SupportsConnectBy:             true,
 			SupportsTop:                   true, // SELECT TOP n
 			SupportsPivotUnpivot:          true, // PIVOT / UNPIVOT
 			SupportsSample:                true,

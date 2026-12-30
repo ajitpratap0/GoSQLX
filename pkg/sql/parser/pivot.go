@@ -22,6 +22,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -136,10 +137,26 @@ func (p *Parser) isQualifyKeyword() bool {
 
 // isQualifyKeywordAt is isQualifyKeyword past its inline screen (a matching word is at least as long as QUALIFY).
 func (p *Parser) isQualifyKeywordAt() bool {
-	if !p.Capabilities().SupportsQualify {
+	if !p.Capabilities().SupportsQualify || !strings.EqualFold(p.currentToken.Token.Value, "QUALIFY") {
 		return false
 	}
-	return strings.EqualFold(p.currentToken.Token.Value, "QUALIFY")
+	return p.dialectTyped != dialect.Redshift || !p.nextEndsName()
+}
+
+// nextEndsName reports whether the token after the current one can follow a
+// name but cannot start a condition. QUALIFY is not reserved in Redshift, so
+// there it is then an ordinary alias.
+func (p *Parser) nextEndsName() bool {
+	next := p.peekToken().Token.Type
+	switch next {
+	case models.TokenTypeEOF, models.TokenTypeSemicolon, models.TokenTypeComma,
+		models.TokenTypeRParen, models.TokenTypeFrom, models.TokenTypeWhere,
+		models.TokenTypeGroup, models.TokenTypeHaving, models.TokenTypeOrder,
+		models.TokenTypeLimit, models.TokenTypeOn, models.TokenTypeUsing,
+		models.TokenTypeUnion, models.TokenTypeExcept, models.TokenTypeIntersect:
+		return true
+	}
+	return next.IsJoinKeyword()
 }
 
 // isPivotKeyword returns true if the current token is the contextual PIVOT

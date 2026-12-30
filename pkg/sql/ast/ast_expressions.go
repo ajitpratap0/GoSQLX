@@ -15,6 +15,8 @@
 package ast
 
 import (
+	"strings"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
@@ -965,7 +967,23 @@ func (a ArraySliceExpression) Children() []Node {
 type UpdateExpression struct {
 	Column Expression
 	Value  Expression
+	// Compound is the operator of a SQL Server compound assignment ('+' for
+	// SET a += 1), 0 for a plain =.
+	Compound byte
 }
+
+// AssignmentOperator returns the text of a SET assignment operator for a
+// Compound field: "=", or "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=".
+func AssignmentOperator(compound byte) string {
+	if i := strings.IndexByte(compoundOperators, compound); i >= 0 {
+		return compoundTexts[i]
+	}
+	return "="
+}
+
+const compoundOperators = "+-*/%&^|"
+
+var compoundTexts = [len(compoundOperators)]string{"+=", "-=", "*=", "/=", "%=", "&=", "^=", "|="}
 
 func (u *UpdateExpression) expressionNode()     {}
 func (u UpdateExpression) TokenLiteral() string { return "=" }

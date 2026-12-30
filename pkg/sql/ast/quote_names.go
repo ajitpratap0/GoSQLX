@@ -1136,7 +1136,7 @@ func QuoteOperator(op string) string {
 // column, a SET or DO UPDATE SET target, an ON CONFLICT target.
 func columnRefNeedsQuoting(e Expression) (*Identifier, bool) {
 	id, ok := e.(*Identifier)
-	if !ok || id == nil || id.Quoted || id.QuoteStyle != 0 || id.Quotes.Part(0) || !isReservedName(id.Name, true) {
+	if !ok || id == nil || id.Quoted || id.QuoteStyle != 0 || id.Quotes.Part(0) || id.Quotes.BareHash() || !isReservedName(id.Name, true) {
 		return nil, false
 	}
 	return id, true
@@ -1167,9 +1167,9 @@ func writeColumnRefList(buf *bytes.Buffer, exprs []Expression) {
 
 // ColumnRefSQL renders a write-target column (an INSERT column, a SET or DO
 // UPDATE SET target, an ON CONFLICT target): like the expression's own SQL(),
-// except that an identifier whose name is a reserved word is double-quoted
-// even when it was not written with ANSI double quotes, so INSERT INTO t
-// (`select`) renders as INSERT INTO t ("select").
+// except that an identifier whose name is a reserved word is double-quoted,
+// unless the source wrote it bare (NameQuote.BareHash), as in MySQL
+// SET offset = 1.
 func ColumnRefSQL(e Expression) string {
 	if _, ok := columnRefNeedsQuoting(e); !ok {
 		return exprSQL(e)

@@ -430,7 +430,7 @@ level over a parenthesized query that already has one, such as
 | **Full-text search** | ✅ Full | 🔧 Syntax | 30% | tsvector, tsquery types |
 | **LATERAL Joins** | ✅ Full | ✅ Full | 95% | Full support with LEFT/INNER/CROSS variants |
 | **Custom operators** | ✅ Full | ⚠️ Partial | 30% | Basic operator recognition |
-| **Dollar quoting** | ✅ Full | ✅ Full | 90% | `$$body$$` and `$tag$body$tag$` (since v1.8.0) |
+| **Dollar quoting** | ✅ Full | ✅ Full | 90% | `$$body$$` and `$tag$body$tag$` (since v1.8.0). MySQL and MariaDB have no dollar-quoted string values: there it delimits only a JavaScript routine body (`AS $$ .. $$`) and is a syntax error elsewhere |
 
 ### MySQL-Specific Features
 
@@ -527,6 +527,7 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | Feature | Support Level | GoSQLX Parser | Test Coverage | Notes |
 |---------|---------------|---------------|---------------|-------|
 | **MERGE** | ✅ Full | ✅ Full | 95% | MERGE statements with WHEN clauses |
+| **Compound assignment** (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `^=`, `\|=`) | ✅ Full | ✅ Full | — | In `UPDATE` and `MERGE` SET lists. Transpiling writes `a += 1` as `a = a + (1)` and translates or refuses that expression |
 | **PIVOT/UNPIVOT** | ✅ Full | ✅ Full | — | Parsed and rendered since v1.14.0 (`FROM s PIVOT (...) AS p`). Also parsed for Oracle, Snowflake, BigQuery and Redshift: PIVOT/UNPIVOT is gated on the dialect capability `SupportsPivotUnpivot`. A bare table alias spelled `pivot`, `unpivot` or `qualify` is read as the clause in those dialects; write `AS pivot` (format does) |
 | **CROSS/OUTER APPLY** | ✅ Full | ✅ Full | — | `CROSS APPLY f(t.id) x`, `OUTER APPLY (SELECT ...) y` and `CROSS APPLY OPENJSON(...) WITH (...)` parse and format back as written |
 | **TRY/CATCH** | ✅ Full | ✅ Full | — | `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` parses to `ast.TryCatchStatement` since v1.19.0. `gosqlx format`, the LSP formatter and transpile print the typed node and end each statement inside it with `;` |
@@ -593,7 +594,11 @@ named dialect.
 | **`==` operator** | SQLite, ClickHouse | ✅ Full | Accepted only in these dialects and rejected in the others; v1.16.0 accepted `==` in no dialect |
 | **`SELECT TOP n`** | SQL Server, Snowflake, Redshift, ClickHouse | ✅ Full | `TOP n [PERCENT] [WITH TIES]` for SQL Server (and Snowflake as before). Redshift and ClickHouse take no `PERCENT` (`TOP 5 PERCENT a` is a column named `PERCENT` in ClickHouse); `WITH TIES` is read for SQL Server, Snowflake and ClickHouse but not Redshift |
 | **`ILIKE`** | PostgreSQL, Snowflake, Redshift, ClickHouse, DuckDB | ✅ Full | Rejected in the dialects without it (MySQL, BigQuery, generic, ...) |
-| **`QUALIFY`** | Snowflake, BigQuery, ClickHouse | ✅ Full | ClickHouse reads `FROM t qualify` as the clause, like the engine; an alias needs `AS` |
+| **`QUALIFY`** | Snowflake, BigQuery, ClickHouse, Redshift | ✅ Full | ClickHouse reads `FROM t qualify` as the clause, like the engine; an alias needs `AS`. Redshift [needs a table alias](https://docs.aws.amazon.com/redshift/latest/dg/r_QUALIFY_clause.html) when `QUALIFY` directly follows `FROM` |
+| **`GROUP BY ALL`** | Snowflake, BigQuery, ClickHouse, Oracle, Redshift | ✅ Full | [Redshift](https://docs.aws.amazon.com/redshift/latest/dg/r_GROUP_BY_clause.html) takes no `WITH ROLLUP` after it |
+| **`SELECT * EXCLUDE`** (Redshift) | Redshift | ✅ Full | [`SELECT * EXCLUDE col, ...`](https://docs.aws.amazon.com/redshift/latest/dg/r_EXCLUDE_list.html), with or without parentheses; `RENAME` and `REPLACE` are not Redshift |
+| **`CONNECT BY` / `START WITH`** (Redshift) | Redshift | ✅ Full | Before `GROUP BY`, as [documented](https://docs.aws.amazon.com/redshift/latest/dg/r_CONNECT_BY_clause.html); no `NOCYCLE`, `SYS_CONNECT_BY_PATH`, `CONNECT_BY_ISLEAF`/`ISCYCLE`, or `PRIOR`/`CONNECT_BY_ROOT` in the select list |
+| **`APPROXIMATE COUNT(DISTINCT x)`** | Redshift | ✅ Full | [COUNT](https://docs.aws.amazon.com/redshift/latest/dg/r_COUNT.html); transpiling it to another dialect is refused |
 | **JSONPath `@?`** | PostgreSQL | ✅ Full | `data @? '$.a'`; elsewhere `?` is a placeholder |
 | **pgvector `<#>`, network `<<=` / `>>=`, `!~~` / `!~~*`** | PostgreSQL | ✅ Full | Negative inner product, "contained within or equals" / "contains or equals", and `NOT LIKE` / `NOT ILIKE` operators |
 | **`^=`** | Oracle | ✅ Full | Oracle's spelling of `!=`; format writes `!=` |
@@ -850,7 +855,7 @@ GoSQLX provides a first-class dialect mode engine that threads the SQL dialect t
 | **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 on the project's QA corpus (project metric, not real-world coverage) |
 | **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, FOR PORTION OF, WITH SYSTEM VERSIONING, PERIOD FOR; Oracle-style CONNECT BY is accepted although MariaDB servers lack it | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text; see [MariaDB-Specific Features](#mariadb-specific-features) |
 | **BigQuery** | `"bigquery"` | Generic keywords + BigQuery grammar | Arrays and subscripts, `STRUCT`, `UNNEST ... WITH OFFSET`, `SAFE_CAST`, BigQuery string/comment/parameter lexing, composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT | ⚠️ Common Standard SQL forms parse; scripting statements are verbatim text |
-| **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT, column `ENCODE` / `DISTKEY` / `SORTKEY` / `IDENTITY(seed, step)` / `COLLATE CASE_INSENSITIVE`, table `DISTSTYLE` / `DISTKEY` / `[COMPOUND \| INTERLEAVED] SORTKEY` | ⚠️ Keywords + basic parsing |
+| **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT, `QUALIFY`, `GROUP BY ALL`, `CONNECT BY`, `SELECT * EXCLUDE`, `APPROXIMATE COUNT(DISTINCT x)`, column `ENCODE` / `DISTKEY` / `SORTKEY` / `IDENTITY(seed, step)` / `COLLATE CASE_INSENSITIVE`, table `DISTSTYLE` / `DISTKEY` / `[COMPOUND \| INTERLEAVED] SORTKEY` | ⚠️ Keywords + basic parsing |
 | **Generic** | `"generic"` | Standard SQL keywords | No dialect-specific syntax; table functions in FROM/JOIN (accepted by every dialect) and composite field access allowed | ✅ |
 
 ### Usage
@@ -914,6 +919,7 @@ gosqlx format --dialect mysql query.sql
 - LIKE ANY/ALL and ILIKE ANY/ALL
 - `COPY INTO` parses to `ast.CopyIntoStatement` and `CREATE TASK` to `ast.CreateTaskStatement` (since v1.19.0); CREATE STAGE/STREAM/PIPE are stubs (parsed but not semantically validated)
 - USE [WAREHOUSE|DATABASE|SCHEMA|ROLE]
+- Constraint characteristics [`[NOT] DEFERRABLE` and `INITIALLY`](https://docs.snowflake.com/en/sql-reference/constraints-properties) on key constraints
 - DESCRIBE parses for `TABLE`, `VIEW`, `STAGE`, `WAREHOUSE`, `TASK`, `STREAM`, `PIPE` and `SCHEMA`. These are not parsed: `DESCRIBE DATABASE`, `FUNCTION`, `INTEGRATION`, `SEQUENCE`, `USER`, `SHARE`, `FILE FORMAT`, `DYNAMIC TABLE`, `MATERIALIZED VIEW`, `RESULT`, and `DESCRIBE TABLE ... TYPE = ...`
 - COPY INTO / PUT / GET / LIST / REMOVE stubs
 
@@ -948,7 +954,7 @@ gosqlx format --dialect mysql query.sql
 #### BigQuery
 - PIVOT / UNPIVOT (#854): aggregate aliases and multiple aggregates (`PIVOT (SUM(s) AS total, COUNT(*) AS n FOR q IN ('Q1' AS q1, 'Q2' q2))`), `UNPIVOT INCLUDE NULLS` / `EXCLUDE NULLS`, row-value aliases with or without `AS` (string or INT64), and multi-column UNPIVOT (`UNPIVOT ((a, b) FOR k IN ((c1, c2) AS 'x', (c3, c4) AS 'y'))`)
 - PIVOT `IN` values must be literals or names; constant expressions such as `IN (1 + 1)` or `IN (DATE '2024-01-01')` are not parsed
-- QUALIFY is accepted for Snowflake, BigQuery and ClickHouse (23.x+) and rejected for the other dialects
+- QUALIFY is accepted for Snowflake, BigQuery, ClickHouse (23.x+) and Redshift and rejected for the other dialects
 - QUALIFY, `UNNEST` in FROM and `(struct).field` access are capability-gated; BigQuery has no dedicated keyword set
 - Quoted PIVOT aggregate aliases and UNPIVOT value-column names retain their source delimiters, including BigQuery backticks and Oracle double quotes
 - Strings: `"..."` is a string literal, never a name (BigQuery quotes names with backticks), so `WHERE x = "abc"` compares `x` with the text `abc`. Raw strings (`r'a\d'`, `R"a\d"`), bytes strings (`b'abc'`), raw bytes (`rb'a\d'`, `br'a\d'`) and triple-quoted strings (`"""..."""`, `'''...'''`, which may span lines) are lexed, and `#` starts a line comment. A raw string is written back raw when its text allows, otherwise as an ordinary string with the same value; `b'..'` keeps its prefix. A quote inside an ordinary string is written `\'` (BigQuery reads a doubled `''` as two adjacent literals), also when transpiling to BigQuery. `UNNEST()` with no argument, `STRUCT<>(..)` and an `ARRAY<..>` type with two element types are rejected

@@ -371,6 +371,20 @@ func (s *SetClause) ColumnDots() NameDots { return s.columnDots }
 // SetColumnDots records the dots of Column that are text of a part.
 func (s *SetClause) SetColumnDots(d NameDots) { s.columnDots = d }
 
+// ColumnIdentifier returns the single-column target as an Identifier, for
+// code that reads the column as an expression. ok is false for a tuple target
+// and for a name with a dot inside one of its parts.
+func (s *SetClause) ColumnIdentifier() (*Identifier, bool) {
+	if s.Tuple != nil || s.columnDots != 0 {
+		return nil, false
+	}
+	id := &Identifier{Name: s.Column, Quotes: s.ColumnQuote}
+	if i := strings.LastIndexByte(s.Column, '.'); i >= 0 {
+		id.Table, id.Name = s.Column[:i], s.Column[i+1:]
+	}
+	return id, true
+}
+
 // ColumnDots returns the dots of Columns[i] that are text of a part.
 func (s *SetTuple) ColumnDots(i int) NameDots { return dotsAt(s.dots, i) }
 

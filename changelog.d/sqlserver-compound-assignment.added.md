@@ -1,0 +1,1 @@
+- SQL Server compound assignment in `UPDATE` and `MERGE` SET lists (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `^=`, `|=`) now parses and formats. `ast.UpdateExpression` and `ast.SetClause` record the operator in the new `Compound` field. Transpiling to another dialect writes `a += 1` as `a = a + (1)` and then translates or refuses that expression as usual.

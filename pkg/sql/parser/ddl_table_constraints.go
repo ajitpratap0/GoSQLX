@@ -430,7 +430,7 @@ func (p *Parser) parseKeyParts(tc *ast.TableConstraint) error {
 				return p.expectedError("column name")
 			}
 			name = p.currentToken.Token.Value
-			quotes = nameQuoteList(quotes, len(names), p.currentNameQuote())
+			quotes = nameQuoteList(quotes, len(names), p.aliasNameQuote())
 			p.advance()
 			if p.isType(models.TokenTypeLParen) && p.peekTypeAt(1) == models.TokenTypeNumber &&
 				p.peekTypeAt(2) == models.TokenTypeRParen {

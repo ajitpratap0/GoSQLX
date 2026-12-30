@@ -875,13 +875,14 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 	}
 	p.advance() // Consume BY
 
-	// Snowflake / ClickHouse / BigQuery / Oracle 23ai GROUP BY ALL: group by
+	// Snowflake / ClickHouse / BigQuery / Oracle 23ai / Redshift GROUP BY ALL: group by
 	// every non-aggregate select item.
 	if p.isType(models.TokenTypeAll) && p.supportsGroupByAll() {
 		p.advance() // Consume ALL
 		stmt.EnsureExtras().GroupByModifiers.All = true
-		// Oracle has no WITH ROLLUP / CUBE / TOTALS after GROUP BY ALL.
-		if !p.IsOracle() {
+		// Oracle and Redshift have no WITH ROLLUP / CUBE / TOTALS after
+		// GROUP BY ALL.
+		if !p.IsOracle() && !p.IsRedshift() {
 			p.parseGroupByWithModifiers(stmt)
 		}
 		return nil, nil
@@ -953,7 +954,8 @@ func (p *Parser) supportsEmptyGroupBy(base int) bool {
 func (p *Parser) supportsGroupByAll() bool {
 	switch p.dialect {
 	case string(keywords.DialectSnowflake), string(keywords.DialectClickHouse),
-		string(keywords.DialectBigQuery), string(keywords.DialectOracle):
+		string(keywords.DialectBigQuery), string(keywords.DialectOracle),
+		string(keywords.DialectRedshift):
 		return true
 	}
 	return false

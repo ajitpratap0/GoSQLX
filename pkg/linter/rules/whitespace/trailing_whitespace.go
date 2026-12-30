@@ -20,6 +20,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // TrailingWhitespaceRule (L001) detects and removes unnecessary trailing whitespace
@@ -47,6 +48,7 @@ import (
 // The rule preserves newline characters but removes all trailing spaces and tabs.
 type TrailingWhitespaceRule struct {
 	linter.BaseRule
+	dialect sqlkeywords.SQLDialect
 }
 
 // NewTrailingWhitespaceRule creates a new L001 rule instance.
@@ -79,7 +81,11 @@ func NewTrailingWhitespaceRule() *TrailingWhitespaceRule {
 func (r *TrailingWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	violations := []linter.Violation{}
 
+	var kept literals
+	found := false
+	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
+		lineStart, next = next, next+len(line)+1
 		// Check if line has trailing whitespace
 		if len(line) == 0 {
 			continue
@@ -90,6 +96,14 @@ func (r *TrailingWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation,
 			// Find the column where trailing whitespace starts
 			trimmed := strings.TrimRight(line, " \t")
 			column := len(trimmed) + 1
+
+			if !found {
+				kept, _ = findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
+				found = true
+			}
+			if kept.inside(lineStart + len(trimmed)) {
+				continue // the line ends inside a string
+			}
 
 			violations = append(violations, linter.Violation{
 				Rule:       r.ID(),
@@ -113,15 +127,34 @@ func (r *TrailingWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation,
 // of each line. Newlines are preserved. The violations parameter is ignored since
 // the fix is applied uniformly to all lines.
 //
-// This operation is safe to apply automatically and doesn't change SQL semantics.
+// Whitespace inside string literals and quoted identifiers is kept, and
+// content that does not tokenize is returned unchanged, so the fix does not
+// change SQL semantics.
 //
 // Returns the fixed content with all trailing whitespace removed, and nil error.
 func (r *TrailingWhitespaceRule) Fix(content string, violations []linter.Violation) (string, error) {
+	kept, ok := findLiterals(content, nil, r.dialect)
+	if !ok {
+		return content, nil
+	}
 	lines := strings.Split(content, "\n")
 
+	next := 0
 	for i, line := range lines {
-		lines[i] = strings.TrimRight(line, " \t")
+		lineStart := next
+		next += len(line) + 1
+		if trimmed := strings.TrimRight(line, " \t"); !kept.inside(lineStart + len(trimmed)) {
+			lines[i] = trimmed
+		}
 	}
 
 	return strings.Join(lines, "\n"), nil
+}
+
+// WithDialect implements linter.DialectAware: the dialect decides where
+// string literals and quoted identifiers start and end.
+func (r *TrailingWhitespaceRule) WithDialect(dialect sqlkeywords.SQLDialect) linter.Rule {
+	c := *r
+	c.dialect = dialect
+	return &c
 }

@@ -188,6 +188,9 @@ var (
 	// (the supported Oracle target is 19c; GROUP BY ALL needs 23ai). The
 	// other checked engines have no such form (#1041).
 	hzGroupByAll = &hazard{name: "GROUP BY ALL", accepts: []keywords.SQLDialect{dSnowflake, dClickHouse}, hint: "list the grouping expressions", manual: true}
+
+	// Redshift's approximate count; other engines spell it as a function.
+	hzApproximate = &hazard{name: "Redshift APPROXIMATE COUNT(DISTINCT ..)", accepts: []keywords.SQLDialect{dRedshift}, hint: "use the target's approximate distinct count function, or COUNT(DISTINCT ..) for an exact one"}
 )
 
 // insertModifiers maps an INSERT/UPDATE/DELETE modifier keyword to its hazard.
@@ -988,6 +991,9 @@ func (w *hazardWalk) visit(t reflect.Type, engine engineNode, v reflect.Value, p
 			w.require(hzCastFormat, pos)
 		}
 	case funcCallType:
+		if f := addr[ast.FunctionCall](v); f != nil && f.Extras != nil && f.Extras.Approximate {
+			w.require(hzApproximate, pos)
+		}
 		if f := addr[ast.FunctionCall](v); f != nil {
 			w.checkFunction(f, pos)
 			if x := f.Extras; x != nil && (x.NullsInside != "" || x.Having != nil || x.Limit != nil) {

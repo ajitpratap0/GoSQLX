@@ -26,6 +26,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -395,6 +396,7 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 	if p.nameQuoteRelevant(q) {
 		ident.Quotes = p.appendNamePartQuoted(0, q)
 	}
+	bareReserved := p.isBareReservedWord()
 	p.advance()
 	for p.isType(models.TokenTypePeriod) {
 		p.advance() // Consume .
@@ -415,7 +417,11 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 		if ident.Quotes != 0 || p.nameQuoteRelevant(q) {
 			ident.Quotes = p.appendNamePartQuoted(ident.Quotes, q)
 		}
+		bareReserved = p.isBareReservedWord()
 		p.advance()
+	}
+	if bareReserved {
+		ident.Quotes = ident.Quotes.WithBareHash(true)
 	}
 	if ident.Quotes != 0 && strings.IndexByte(ident.Table, '.') >= 0 {
 		p.identifierNameDots(ident, start) // SET "a.b".c = 1
@@ -448,10 +454,10 @@ func (p *Parser) parseAssignments(context string) ([]ast.UpdateExpression, error
 		if err != nil {
 			return nil, err
 		}
-		if !p.isType(models.TokenTypeEq) {
-			return nil, p.expectedError("=")
+		compound, err := p.parseAssignmentOperator()
+		if err != nil {
+			return nil, err
 		}
-		p.advance() // Consume =
 		value, err := p.parseDMLValue()
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
@@ -460,12 +466,32 @@ func (p *Parser) parseAssignments(context string) ([]ast.UpdateExpression, error
 				"",
 			).WithCause(err)
 		}
-		updates = append(updates, ast.UpdateExpression{Column: col, Value: value})
+		updates = append(updates, ast.UpdateExpression{Column: col, Value: value, Compound: compound})
 		if !p.isType(models.TokenTypeComma) {
 			return updates, nil
 		}
 		p.advance() // Consume ,
 	}
+}
+
+// parseAssignmentOperator consumes the = of a SET assignment or, for SQL
+// Server, a compound operator such as += and returns its operator byte. The
+// tokenizer reads += as + and =, which must touch.
+func (p *Parser) parseAssignmentOperator() (byte, error) {
+	if p.isType(models.TokenTypeEq) {
+		p.advance() // Consume =
+		return 0, nil
+	}
+	if p.dialectTyped == dialect.SQLServer {
+		op, next := p.currentToken, p.peekToken()
+		if v := op.Token.Value; len(v) == 1 && ast.AssignmentOperator(v[0]) != "=" &&
+			next.Token.Type == models.TokenTypeEq && next.Start == op.End {
+			p.advance() // Consume the operator
+			p.advance() // Consume =
+			return v[0], nil
+		}
+	}
+	return 0, p.expectedError("=")
 }
 
 // parseDMLOutputClause parses the SQL Server OUTPUT clause; the current token

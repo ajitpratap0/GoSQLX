@@ -443,7 +443,7 @@ func isNullStep() step {
 		return ok && f != nil && f.NameQuote == 0 && plainCall(f, 1, "ISNULL") != nil
 	}, func(e ast.Expression) (ast.Expression, error) {
 		if f := plainCall(e, 1, "ISNULL"); f != nil && f.NameQuote == 0 {
-			return &ast.BinaryExpression{Left: f.Arguments[0], Operator: "IS NULL",
+			return &ast.BinaryExpression{Left: IsNullOperand(f.Arguments[0]), Operator: "IS NULL",
 				Right: &ast.LiteralValue{Type: "null"}}, nil
 		}
 		return e, nil
@@ -484,4 +484,36 @@ func jsonAggStep(from keywords.SQLDialect) step {
 			}
 			return e, nil
 		})
+}
+
+// IsNullOperand returns e as the operand of an IS NULL test, parenthesized
+// when IS would otherwise bind to only part of it. Every target binds IS
+// tighter than NOT, AND, OR and XOR, and MySQL and MariaDB bind it tighter
+// than BETWEEN, so ISNULL(a OR b) written as a OR b IS NULL tests b alone
+// (MySQL 8.4 and MariaDB 11: NOT NULL IS NULL is 0, (NOT NULL) IS NULL is 1).
+// Arithmetic and concatenation bind tighter than IS everywhere and are left
+// bare; every other operator and predicate is wrapped.
+func IsNullOperand(e ast.Expression) ast.Expression {
+	switch k := e.(type) {
+	case *ast.BinaryExpression:
+		if k == nil {
+			return e
+		}
+		if !k.Not && k.CustomOp == nil && !k.PipesOr && !k.Lambda {
+			switch k.Operator {
+			case "+", "-", "*", "/", "%", "||":
+				return e
+			}
+		}
+	case *ast.UnaryExpression:
+		if k == nil || k.Operator != ast.Not && k.Operator != ast.BangNot {
+			return e
+		}
+	case *ast.BetweenExpression, *ast.InExpression, *ast.IsPredicateExpression,
+		*ast.AnyAllExpression, *ast.AnyExpression, *ast.AllExpression,
+		*ast.ExistsExpression, *ast.TernaryExpression, *ast.AssignmentExpression:
+	default:
+		return e
+	}
+	return &ast.ParenthesizedExpression{Expr: e}
 }

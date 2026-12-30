@@ -26,6 +26,11 @@ import (
 // the walk and is reported by rewriteExprs.
 type exprRewriter func(e ast.Expression) (ast.Expression, error)
 
+// RewriteExpressions is rewriteExprs for the transpiler's own rewrites.
+func RewriteExpressions(stmt ast.Statement, fn func(ast.Expression) (ast.Expression, error)) error {
+	return rewriteExprs(stmt, fn)
+}
+
 // rewriteExprs walks every settable expression slot reachable from stmt,
 // children before parents, and lets fn replace the expression held in each
 // slot. Expressions live in interface-typed fields, slices and value structs

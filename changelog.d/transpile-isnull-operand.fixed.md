@@ -1,0 +1,1 @@
+- `transpile` parenthesizes the argument of `ISNULL(x)` written as `x IS NULL` for SQLite, so `ISNULL(a OR b)` no longer becomes `a OR b IS NULL`. A ClickHouse alias substituted under an operator (`a OR b AS x, NOT x`) is parenthesized too.

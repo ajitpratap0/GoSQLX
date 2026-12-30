@@ -151,7 +151,7 @@ export function CompareContent() {
       <section className="section-padding pb-16">
         <div className="container-width">
           <FadeIn delay={0.1}>
-            <GlassCard className="p-0 overflow-x-auto" hover={false}>
+            <GlassCard className="p-0 overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-fg/[0.06]">
@@ -241,7 +241,7 @@ export function CompareContent() {
       <section className="section-padding pb-24">
         <div className="container-width text-center">
           <FadeIn delay={0.3}>
-            <GlassCard className="p-10" hover={false}>
+            <GlassCard className="p-10">
               <h2 className="text-2xl font-bold text-fg">
                 Ready to try GoSQLX?
               </h2>
@@ -253,12 +253,8 @@ export function CompareContent() {
                 command.
               </p>
               <div className="mt-8 flex flex-col sm:flex-row gap-4 justify-center">
-                <Link href="/docs/getting-started">
-                  <Button>Try GoSQLX</Button>
-                </Link>
-                <Link href="/benchmarks">
-                  <Button variant="ghost">View Benchmarks</Button>
-                </Link>
+                <Button href="/docs/getting-started">Try GoSQLX</Button>
+                <Button href="/benchmarks" variant="ghost">View Benchmarks</Button>
               </div>
             </GlassCard>
           </FadeIn>

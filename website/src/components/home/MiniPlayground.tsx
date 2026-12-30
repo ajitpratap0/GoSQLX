@@ -1,7 +1,8 @@
 'use client';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { type CSSProperties, useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import sample from '@/generated/sample-ast.json';
+import { highlightSql } from '@/lib/sql-highlight';
 import { useWasm, type GoSQLXApi } from '@/components/playground/WasmLoader';
 import type { LintData } from '@/components/playground/bridgeTypes';
 
@@ -116,6 +117,12 @@ export function MiniPlayground() {
   const [sql, setSql] = useState(SAMPLE_SQL);
   const [dialect, setDialect] = useState('generic');
   const [activeTab, setActiveTab] = useState<TabId>('format');
+  // The first output is the page's largest text, so it must paint without a fade.
+  const [switched, setSwitched] = useState(false);
+  const selectTab = (tab: TabId) => {
+    setActiveTab(tab);
+    setSwitched(true);
+  };
   const [output, setOutput] = useState('');
   const [parseError, setParseError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState<number | null>(null);
@@ -177,7 +184,7 @@ export function MiniPlayground() {
     else if (e.key === 'End') next = last;
     if (next === null) return;
     e.preventDefault();
-    setActiveTab(TABS[next].id);
+    selectTab(TABS[next].id);
     tabRefs.current[next]?.focus();
   };
   const dialectLabel = DIALECTS.find((d) => d.value === dialect)?.label ?? dialect;
@@ -208,7 +215,7 @@ export function MiniPlayground() {
           </div>
           <span className="text-xs text-fg-muted font-mono ml-2">query.sql</span>
           <div className="ml-auto flex items-center gap-1.5">
-            <label htmlFor="mini-dialect" className="text-xs text-fg-muted font-mono">Dialect:</label>
+            <label htmlFor="mini-dialect" className="hidden sm:inline text-xs text-fg-muted font-mono">Dialect:</label>
             <select
               id="mini-dialect"
               value={dialect}
@@ -223,8 +230,9 @@ export function MiniPlayground() {
           </div>
         </div>
         {/* The editor fills whatever height the card has (the output pane is fixed height) */}
-        <div className="code-surface relative flex-1 min-h-[200px]">
+        <div className="relative flex-1 min-h-[200px] bg-code-bg">
           <textarea
+            name="sql"
             value={sql}
             onChange={handleSqlChange}
             spellCheck={false}
@@ -232,7 +240,7 @@ export function MiniPlayground() {
             className="absolute inset-0 h-full w-full p-4 text-[14px] leading-relaxed font-mono text-fg bg-transparent resize-none focus:outline-none focus:ring-2 focus:ring-accent/50 overflow-auto"
           />
           <div
-            className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-bg-raised to-transparent pointer-events-none md:hidden"
+            className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-code-bg to-transparent pointer-events-none md:hidden"
             aria-hidden="true"
           />
         </div>
@@ -241,7 +249,17 @@ export function MiniPlayground() {
       {/* Right: output */}
       <div className="text-left min-w-0 flex flex-col">
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-fg/[0.06]">
-          <div className="flex gap-1" role="tablist" aria-label="Output format">
+          <div
+            role="tablist"
+            aria-label="Output format"
+            className="relative grid shrink-0"
+            style={{
+              '--count': TABS.length,
+              '--at': TABS.findIndex((tab) => tab.id === activeTab),
+              gridTemplateColumns: 'repeat(var(--count), 1fr)',
+            } as CSSProperties}
+          >
+            <span aria-hidden="true" className="marker marker-glide inset-y-0 rounded border border-accent/30 bg-accent/20" />
             {TABS.map((tab, i) => (
               <button
                 key={tab.id}
@@ -254,11 +272,13 @@ export function MiniPlayground() {
                 aria-selected={activeTab === tab.id}
                 aria-controls="mini-output-panel"
                 tabIndex={activeTab === tab.id ? 0 : -1}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  selectTab(tab.id);
+                }}
                 onKeyDown={(e) => onTabKeyDown(e, i)}
-                className={`inline-flex items-center min-h-11 md:min-h-8 px-3 md:px-2 text-xs font-mono rounded transition-colors ${
+                className={`relative inline-flex items-center justify-center min-h-11 md:min-h-8 px-3 md:px-2 text-xs font-mono rounded transition-colors ${
                   activeTab === tab.id
-                    ? 'bg-accent/20 text-accent border border-accent/30'
+                    ? 'text-accent'
                     : 'text-fg-muted hover:text-fg'
                 }`}
               >
@@ -266,7 +286,7 @@ export function MiniPlayground() {
               </button>
             ))}
           </div>
-          {status && <span className="ml-auto text-xs font-mono text-fg-muted">{status}</span>}
+          {status && <span className="ml-auto min-w-0 truncate max-sm:hidden text-xs font-mono text-fg-muted">{status}</span>}
         </div>
         <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 border-b border-fg/[0.06]">
           {elapsed !== null && !parseError && (
@@ -290,16 +310,20 @@ export function MiniPlayground() {
             </pre>
           ) : (
             <pre className="p-4 text-[14px] leading-relaxed font-mono whitespace-pre-wrap text-fg">
-              <code>{shown}</code>
+              <code key={activeTab} className={switched ? 'swap-in block' : 'block'}>
+                {activeTab === 'format'
+                  ? highlightSql(shown).map((seg, i) => <span key={i} className={seg.cls}>{seg.text}</span>)
+                  : shown}
+              </code>
             </pre>
           )}
         </div>
         <div className="px-4 py-2 border-t border-fg/[0.06]">
           <Link
             href="/playground"
-            className="inline-flex min-h-11 md:min-h-8 items-center text-xs text-accent hover:underline font-medium"
+            className="link-arrow inline-flex min-h-11 md:min-h-8 items-center text-xs text-accent hover:underline font-medium"
           >
-            Open Full Playground &rarr;
+            Open Full Playground
           </Link>
         </div>
       </div>

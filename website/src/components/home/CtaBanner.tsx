@@ -1,29 +1,17 @@
-import { FadeIn } from '@/components/ui/FadeIn';
 import { Button } from '@/components/ui/Button';
+import { SectionHeading } from '@/components/home/SectionHeading';
+import { ReproduceSnippet } from '@/components/home/ReproduceSnippet';
 
 export function CtaBanner() {
   return (
-    <section className="py-20 relative">
-      {/* Glow: radial gradients that fade to transparent inside the section box.
-          (Blurred blobs were clipped by the section, leaving hard rectangle edges.) */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10"
-        style={{
-          background: [
-            'radial-gradient(ellipse 50% 50% at 50% 50%, color-mix(in srgb, var(--accent) 9%, transparent), transparent)',
-            'radial-gradient(ellipse 25% 35% at 25% 40%, color-mix(in srgb, var(--accent) 6%, transparent), transparent)',
-            'radial-gradient(ellipse 25% 35% at 75% 60%, color-mix(in srgb, var(--accent-warm-decor) 5%, transparent), transparent)',
-          ].join(', '),
-        }}
-      />
-
-      <div className="max-w-6xl mx-auto px-4 text-center">
-        <FadeIn viewport>
-          <h2 className="text-3xl md:text-4xl font-bold text-fg mb-6">
-            Ready to parse SQL at the speed of Go?
-          </h2>
-          <div className="flex flex-wrap items-center justify-center gap-4">
+    <section aria-labelledby="start-heading" className="home-section">
+      <div className="home-width grid items-end gap-8 lg:grid-cols-2 lg:gap-6">
+        <SectionHeading id="start-heading" title="Ready to parse SQL at the speed of Go?">
+          Add the module, then parse your first query.
+        </SectionHeading>
+        <div className="reveal min-w-0">
+          <ReproduceSnippet command="go get github.com/ajitpratap0/GoSQLX" what="install command" />
+          <div className="mt-4 flex flex-wrap gap-3">
             <Button href="/docs/getting-started" variant="primary">
               Get Started
             </Button>
@@ -31,7 +19,7 @@ export function CtaBanner() {
               Try Playground
             </Button>
           </div>
-        </FadeIn>
+        </div>
       </div>
     </section>
   );

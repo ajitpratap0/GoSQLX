@@ -1418,7 +1418,7 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `||` to `CONCAT()`; `||` as OR to `OR` | MySQL, MariaDB; other targets |
 | `START TRANSACTION` to `BEGIN TRANSACTION` | SQL Server, SQLite |
 | `DATE '...'` / `TIMESTAMP '...'` to `CAST(... AS DATE / DATETIME2)` | SQL Server |
-| `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
+| `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` (refused with fractional seconds, a UTC offset or a value that is not ISO 8601) | SQLite |
 | `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
 | bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
 | `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake, BigQuery, Redshift |
@@ -1497,7 +1497,7 @@ Snowflake, Redshift and BigQuery defaults follow their documentation.
 | MySQL, MariaDB, ClickHouse `a DIV b` | Truncating division; the others lack `DIV` | PostgreSQL, BigQuery `DIV(a, b)`; SQL Server `a / b` for whole numbers, else `CAST(a / b AS BIGINT)`; Oracle, Snowflake, Redshift `TRUNC(a / b)`; SQLite `CAST(a / b AS INTEGER)` |
 | `7 / 2` with whole-number operands (literals, integer casts) from PostgreSQL, SQL Server, SQLite, Redshift | `3` there, `3.5` on MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery | MySQL, MariaDB, ClickHouse `7 DIV 2`; Oracle, Snowflake `TRUNC(7 / 2)`; BigQuery `DIV(7, 2)` |
 | `7 / 2` with whole-number operands from MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery | `3.5` there, `3` on PostgreSQL, SQL Server, SQLite, Redshift | PostgreSQL, SQL Server, SQLite, Redshift `7 * 1.0 / 2` (the result has the target's number of decimal places) |
-| `CAST(x AS type)` to MySQL, MariaDB | MySQL 8.4 rejects `INT`, `BIGINT`, `VARCHAR(n)`, `TEXT`, `NUMERIC`, `TIMESTAMP`, `BOOLEAN`; MariaDB 11.8 accepts `INT` and `VARCHAR(n)` but not the others | `SIGNED` / `UNSIGNED`, `CHAR(n)` / `CHAR`, `DECIMAL(p,s)`, `FLOAT` / `DOUBLE` by the source's width, `DATETIME(6)`. A bare `NUMERIC` / `DECIMAL` gets the source's default precision (SQL Server, Redshift `(18,0)`; Oracle, Snowflake `(38,0)`; BigQuery `(38,9)`; ClickHouse `(10,0)`). Refused: `BOOLEAN`, time-zone-aware types, `JSON` to MariaDB, SQL Server `TIMESTAMP` (a row version), a bare `NUMERIC` / `DECIMAL` / `NUMBER` that keeps every digit (PostgreSQL `NUMERIC`, Oracle `NUMBER`, a generic `DECIMAL`), and SQLite `NUMERIC` / `DECIMAL` with or without a precision, which SQLite ignores (`CAST(1.555 AS DECIMAL(10,2))` is `1.555`) |
+| `CAST(x AS type)` to MySQL, MariaDB | MySQL 8.4 rejects `INT`, `BIGINT`, `VARCHAR(n)`, `TEXT`, `NUMERIC`, `TIMESTAMP`, `BOOLEAN`; MariaDB 11.8 accepts `INT` and `VARCHAR(n)` but not the others | `SIGNED` / `UNSIGNED`, `CHAR(n)` / `CHAR`, `DECIMAL(p,s)`, `FLOAT` / `DOUBLE` by the source's width, `DATETIME(6)`. A bare `NUMERIC` / `DECIMAL` gets the source's default precision (MySQL, MariaDB `(10,0)`; SQL Server, Redshift `(18,0)`; Oracle, Snowflake `(38,0)`; BigQuery `(38,9)`; ClickHouse `(10,0)`). Refused: `BOOLEAN`, time-zone-aware types, `JSON` to MariaDB, SQL Server `TIMESTAMP` (a row version), a bare `NUMERIC` / `DECIMAL` / `NUMBER` that keeps every digit (PostgreSQL `NUMERIC`, Oracle `NUMBER`, a generic `DECIMAL`), and SQLite `NUMERIC` / `DECIMAL` with or without a precision, which SQLite ignores (`CAST(1.555 AS DECIMAL(10,2))` is `1.555`) |
 | `CAST(3.7 AS INT)` from SQL Server, ClickHouse, SQLite; ClickHouse `CAST(1.555 AS Decimal(10, 2))` | These truncate (`3`, `-3` for `-3.5`, `1.55`); MySQL and MariaDB round (`4`, `-4`, `1.56`) | `CAST(TRUNCATE(x, 0) AS SIGNED)`, `CAST(TRUNCATE(x, 2) AS DECIMAL(10,2))`; an integer literal or integer cast operand is left as is |
 | `ISNULL(a OR b)` (MySQL, MariaDB, ClickHouse) to SQLite | `a OR b IS NULL` tests `b` alone | `(a OR b) IS NULL`: an argument with `AND`, `OR`, `NOT`, a comparison or a predicate is parenthesized, as is a ClickHouse alias substituted under an operator |
 | `UPDATE t ... FROM t o` between SQL Server and another engine, and SQL Server `DELETE t FROM ...` | SQL Server reads the single `FROM` reference to the target as the row being updated; the others join a second copy and update every row | Refused (`DELETE t FROM ...` is kept for MySQL and MariaDB, which read it the same way). Name the target once, or use `WHERE EXISTS (...)` |
@@ -1505,6 +1505,33 @@ Snowflake, Redshift and BigQuery defaults follow their documentation.
 | `REGEXP_REPLACE(s, p, r)` | PostgreSQL replaces the first match, MySQL, MariaDB, Oracle, Snowflake, Redshift, BigQuery, SQL Server and ClickHouse every match | To PostgreSQL the `g` flag. From PostgreSQL without `g`: occurrence `1, 1` for MySQL, Oracle, Snowflake, SQL Server, `replaceRegexpOne` for ClickHouse, refused for MariaDB, Redshift, BigQuery. To MySQL, `'c'` is added when the source matches case, because MySQL's default collations ignore it; MariaDB takes no such argument, so a case-insensitive collation there still ignores case. Only the flags `g`, `i`, `c` and position 1 with occurrence 0 or 1 are translated; a replacement string whose group references read differently is refused |
 | `GREATEST` / `LEAST` | PostgreSQL, Redshift, SQL Server 2022 and ClickHouse 24.12+ skip NULL arguments; MySQL, MariaDB, Oracle, Snowflake, BigQuery return NULL | Copied when every argument is shown not to be NULL (a literal, `COALESCE` with one). Else to a NULL-skipping target `CASE WHEN a IS NULL OR b IS NULL THEN NULL ELSE GREATEST(a, b) END`; to a NULL-returning one `GREATEST(COALESCE(a, b), COALESCE(b, a))`. Refused above 8 arguments, or when an argument is not a column, literal, cast, arithmetic or `COALESCE` of those |
 | `LEFT JOIN r ... WHERE r.col IS NULL` to ClickHouse | ClickHouse fills unmatched rows with type defaults unless `join_use_nulls = 1` | Refused: write the ClickHouse query with `SETTINGS join_use_nulls = 1` |
+
+#### Data types that change meaning
+
+Column types (`CREATE TABLE`, `ALTER TABLE`) and `CAST` / `::` targets whose
+name means something else in the target are rewritten or refused.
+
+| Source type | Difference | `transpile` writes |
+|---|---|---|
+| A `CAST` to a date or time type to SQLite | `CAST('2024-01-01' AS date)` is the number `2024` there | `DATE(x)`; `TIME(x)` / `DATETIME(x)` for an ISO 8601 literal without fractional seconds or offset, `CURRENT_DATE` / `CURRENT_TIMESTAMP`, an Oracle `DATE` cast or a ClickHouse `DateTime` cast. `DATE(x)` of a column assumes ISO 8601 text without a UTC offset ([SQLite converts an offset to UTC](https://www.sqlite.org/lang_datefunc.html)). Refused: any other `TIME` / `TIMESTAMP` / `DATETIME` operand (`datetime()` drops fractional seconds), time-zone-aware types, a literal that is not ISO 8601 |
+| `TIMESTAMP` to SQL Server | It is [`rowversion`](https://learn.microsoft.com/en-us/sql/t-sql/data-types/rowversion-transact-sql) there | `DATETIME2(p)`; without a precision `(6)` from PostgreSQL, Oracle, Redshift and generic, `(0)` from MySQL, MariaDB and ClickHouse, `DATETIME2` from SQLite. `TIMESTAMP WITH TIME ZONE` (and BigQuery `TIMESTAMP`) columns become `DATETIMEOFFSET(p)`; a cast to it only of a literal that ends in an offset. Refused: a precision above 7, and Snowflake `TIMESTAMP` without one ([default 9](https://docs.snowflake.com/en/sql-reference/data-types-datetime)) |
+| SQL Server `TIMESTAMP` / `ROWVERSION` | A row version, not a date | Refused for every other target |
+| Oracle `DATE` | [Holds a time to the second](https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/Data-Types.html) | See the table below. `+` / `-` on a cast to it is refused (Oracle counts days). PostgreSQL `DATE` to Oracle stays `DATE` |
+| `NUMERIC` / `DECIMAL` / `NUMBER` without a precision | [PostgreSQL](https://www.postgresql.org/docs/17/datatype-numeric.html) `NUMERIC`, Oracle `NUMBER`, SQLite and generic keep every digit; [MySQL](https://dev.mysql.com/doc/refman/8.4/en/fixed-point-types.html) and [ClickHouse](https://clickhouse.com/docs/sql-reference/data-types/decimal) default to `(10,0)`, [SQL Server](https://learn.microsoft.com/en-us/sql/t-sql/data-types/decimal-and-numeric-transact-sql) and [Redshift](https://docs.aws.amazon.com/redshift/latest/dg/r_Numeric_types201.html) to `(18,0)`, [Snowflake](https://docs.snowflake.com/en/sql-reference/data-types-numeric) and Oracle `NUMERIC` / `DECIMAL` to `(38,0)`, [BigQuery](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/data-types) to `(38,9)` | See the table below. A cast of a whole number (a literal or an integer cast) gets `(38,0)` |
+
+| Target | Oracle `DATE` | Bare type that keeps every digit | Bare type with a source default, e.g. MySQL `DECIMAL` |
+|---|---|---|---|
+| PostgreSQL | `TIMESTAMP(0)` | kept (`NUMBER` becomes `NUMERIC`) | `DECIMAL(10,0)` |
+| MySQL | `DATETIME` | refused | `DECIMAL(10,0)`, kept from MariaDB and ClickHouse |
+| MariaDB | `DATETIME` | refused | `DECIMAL(10,0)`, kept from MySQL and ClickHouse |
+| SQLite | `DATETIME` | kept | kept (SQLite ignores the precision) |
+| SQL Server | `DATETIME2(0)` | refused | `DECIMAL(10,0)`, kept from Redshift |
+| Oracle | unchanged | `NUMBER` | `NUMBER(10,0)` |
+| Snowflake | `TIMESTAMP_NTZ(0)` | refused | `DECIMAL(10,0)`, kept from Oracle |
+| ClickHouse | `DateTime64(0)` | refused | `DECIMAL(10,0)`, kept from MySQL and MariaDB |
+| BigQuery | `DATETIME` | refused | `DECIMAL(10,0)`; `(38,0)` as `BIGNUMERIC(38,0)` |
+| Redshift | `TIMESTAMP` | refused | `DECIMAL(10,0)`, kept from SQL Server |
+| generic | `TIMESTAMP(0)` | kept | kept |
 
 ```bash
 gosqlx transpile --from postgres --to sqlserver "SELECT a FROM t ORDER BY a LIMIT 5"

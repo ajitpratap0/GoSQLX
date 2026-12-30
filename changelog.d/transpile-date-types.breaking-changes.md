@@ -1,0 +1,4 @@
+- `transpile` now refuses casts to date and time types that SQLite cannot reproduce: `TIME` / `TIMESTAMP` / `DATETIME` casts of values that may have fractional seconds, time-zone-aware types, and literals with fractional seconds, a UTC offset or a non-ISO spelling (typed `TIMESTAMP '...'` literals included). Cast an ISO 8601 literal with whole seconds, cast to `DATE`, or compare the stored text.
+- `transpile` now refuses SQL Server `TIMESTAMP` / `ROWVERSION` for every other target; use a binary column that the application or a trigger updates.
+- `transpile` to SQL Server now refuses a timestamp precision above 7, Snowflake `TIMESTAMP` without a precision, and casts to `TIMESTAMP WITH TIME ZONE` of values without an offset; give a precision of 7 or less, or a literal that ends in an offset.
+- `transpile` now refuses `+` and `-` on a cast to Oracle `DATE` for PostgreSQL, SQL Server, Snowflake and other timestamp targets; use the target's date arithmetic functions.

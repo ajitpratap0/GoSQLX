@@ -1,0 +1,4 @@
+- `transpile` writes date casts to SQLite as `DATE(x)`, `TIME(x)` or `DATETIME(x)`; `CAST('2024-01-01' AS date)` returned the number 2024 there.
+- `transpile` writes `TIMESTAMP` columns and casts for SQL Server as `DATETIME2` / `DATETIMEOFFSET`; `TIMESTAMP` is a row version there.
+- `transpile` keeps the time of day of Oracle `DATE` columns and casts: `TIMESTAMP(0)`, `DATETIME`, `DATETIME2(0)` or the target's equivalent.
+- A PostgreSQL `timestamptz DEFAULT now()` column becomes `DATETIMEOFFSET DEFAULT SYSDATETIMEOFFSET()` for SQL Server; `CURRENT_TIMESTAMP` there stored the local time as UTC.

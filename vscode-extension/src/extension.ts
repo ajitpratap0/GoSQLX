@@ -3,7 +3,13 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 import { spawn } from 'child_process';
-import { initializationOptions } from './utils/initializationOptions';
+import {
+    analyzeArgs,
+    applyMetricsSetting,
+    initializationOptions,
+    LIVE_SETTING_KEYS,
+    liveSettings
+} from './utils/initializationOptions';
 import {
     LanguageClient,
     LanguageClientOptions,
@@ -87,6 +93,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const packageJson = context.extension.packageJSON;
     telemetry = TelemetryManager.getInstance(packageJson.version || '0.1.0');
     metrics = MetricsCollector.getInstance();
+    applyMetricsSetting(vscode.workspace.getConfiguration('gosqlx'), metrics);
 
     outputChannel = vscode.window.createOutputChannel('GoSQLX');
     context.subscriptions.push(outputChannel);
@@ -138,6 +145,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
                 const newConfig = vscode.workspace.getConfiguration('gosqlx');
 
+                applyMetricsSetting(newConfig, metrics);
+                if (performanceStatusBarItem && e.affectsConfiguration('gosqlx.performance.collectMetrics')) {
+                    updatePerformanceStatusBar(performanceStatusBarItem, metrics);
+                }
+
                 // Handle enable/disable
                 if (newConfig.get<boolean>('enable', true)) {
                     if (!client) {
@@ -146,15 +158,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                         // The server reads the dialect at initialize (it drives
                         // semantic highlighting), so restart to apply it.
                         await restartServerCommand();
-                    } else if (e.affectsConfiguration('gosqlx.lintProfile')) {
-                        const lintProfile = newConfig.get<string>('lintProfile', 'off');
+                    } else if (LIVE_SETTING_KEYS.some(key => e.affectsConfiguration(key))) {
                         try {
                             await client.sendNotification('workspace/didChangeConfiguration', {
-                                settings: { gosqlx: { lintProfile } }
+                                settings: { gosqlx: liveSettings(newConfig) }
                             });
                         } catch {
                             // A concurrent restart reads the setting at initialization.
-                            outputChannel.appendLine('Could not send the lint profile to the language server.');
+                            outputChannel.appendLine('Could not send the changed settings to the language server.');
                         }
                     }
                 } else {
@@ -485,6 +496,13 @@ async function validateCommand(): Promise<void> {
         }
 
         // Get current diagnostics for the document
+        if (!vscode.workspace.getConfiguration('gosqlx').get<boolean>('validation.enable', true)) {
+            vscode.window.showWarningMessage(
+                'SQL validation is off. Turn on gosqlx.validation.enable to check this file.'
+            );
+            return;
+        }
+
         const diagnostics = vscode.languages.getDiagnostics(uri);
         const sqlDiagnostics = diagnostics.filter(d =>
             d.source === 'gosqlx' || d.source === 'GoSQLX' || d.source === undefined
@@ -622,7 +640,7 @@ async function analyzeCommand(): Promise<void> {
     }, async (progress, cancellationToken) => {
         try {
             const result = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-                const child = spawn(executablePath, ['analyze'], {
+                const child = spawn(executablePath, analyzeArgs(config), {
                     stdio: ['pipe', 'pipe', 'pipe']
                 });
 

@@ -1,0 +1,1 @@
+- Editor completion at the end of a line filters by the word being typed. It ignored the typed letters there and offered the first 100 keywords. Hover at the end of a line now finds the word too.

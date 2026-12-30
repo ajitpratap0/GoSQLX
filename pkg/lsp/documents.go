@@ -513,9 +513,6 @@ func (doc *Document) GetWordAtPosition(pos Position) string {
 
 	// pos.Character counts UTF-16 code units (bytes for utf-8); convert to a rune index.
 	charIdx := utf8.RuneCountInString(line[:colToByte(line, pos.Character, doc.utf8Pos)])
-	if charIdx >= len(runes) {
-		return ""
-	}
 
 	// Find word boundaries using rune indexing for UTF-8 safety
 	start := charIdx

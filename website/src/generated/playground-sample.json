@@ -387,7 +387,9 @@
             "rule_id": "OPT-016",
             "severity": "info",
             "message": "Column alias \"city\" is defined but never referenced in ORDER BY or HAVING",
-            "detail": "Unused aliases add noise. If the alias is intentional for the caller, this warning can be ignored. Otherwise, check whether ORDER BY references should use the alias."
+            "detail": "Unused aliases add noise. If the alias is intentional for the caller, this warning can be ignored. Otherwise, check whether ORDER BY references should use the alias.",
+            "line": 1,
+            "column": 1
           }
         ]
       }
@@ -833,6 +835,8 @@
             "severity": "info",
             "message": "SELECT with ORDER BY but no LIMIT sorts the full result set",
             "detail": "Without a LIMIT clause, the database must sort every matching row before returning results. Add LIMIT N to cap the result set at a known maximum.",
+            "line": 1,
+            "column": 1,
             "suggested_sql": "SELECT ... ORDER BY ... LIMIT 100"
           }
         ]
@@ -1149,19 +1153,25 @@
             "severity": "info",
             "message": "SELECT with ORDER BY but no LIMIT sorts the full result set",
             "detail": "Without a LIMIT clause, the database must sort every matching row before returning results. Add LIMIT N to cap the result set at a known maximum.",
+            "line": 6,
+            "column": 1,
             "suggested_sql": "SELECT ... ORDER BY ... LIMIT 100"
           },
           {
             "rule_id": "OPT-016",
             "severity": "info",
             "message": "Column alias \"running_total\" is defined but never referenced in ORDER BY or HAVING",
-            "detail": "Unused aliases add noise. If the alias is intentional for the caller, this warning can be ignored. Otherwise, check whether ORDER BY references should use the alias."
+            "detail": "Unused aliases add noise. If the alias is intentional for the caller, this warning can be ignored. Otherwise, check whether ORDER BY references should use the alias.",
+            "line": 6,
+            "column": 1
           },
           {
             "rule_id": "OPT-016",
             "severity": "info",
             "message": "Column alias \"last_month\" is defined but never referenced in ORDER BY or HAVING",
-            "detail": "Unused aliases add noise. If the alias is intentional for the caller, this warning can be ignored. Otherwise, check whether ORDER BY references should use the alias."
+            "detail": "Unused aliases add noise. If the alias is intentional for the caller, this warning can be ignored. Otherwise, check whether ORDER BY references should use the alias.",
+            "line": 6,
+            "column": 1
           }
         ]
       }

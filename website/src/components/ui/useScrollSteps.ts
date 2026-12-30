@@ -30,6 +30,8 @@ interface Options {
   onStep: Dispatch<number>;
   /** The step to show when nothing is held in place. Default 0. */
   rest?: number;
+  /** Where it is held, in pixels from the top of the screen, for a demo the page opens with. By default it is centred. */
+  top?: number;
 }
 
 /**
@@ -136,7 +138,7 @@ export function useScrollSteps(track: RefObject<HTMLElement | null>, held: RefOb
       // Not the bounding box: that includes the travel of what is still coming in.
       const from = pin.querySelector<HTMLElement>(':scope > [data-pin-from]');
       const above = spare < 0 && from ? from.offsetTop : 0;
-      const top = Math.round(HEADER - above + Math.max(EDGE, (spare + above) / 2));
+      const top = latest.current.top ?? Math.round(HEADER - above + Math.max(EDGE, (spare + above) / 2));
       el.style.setProperty('--pin-top', `${top}px`);
       const box = el.getBoundingClientRect();
       start = box.top + window.scrollY - top;

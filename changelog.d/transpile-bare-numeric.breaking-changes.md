@@ -1,0 +1,1 @@
+- `transpile` now refuses `NUMERIC` / `DECIMAL` / `NUMBER` without a precision from PostgreSQL, SQLite, generic and Oracle `NUMBER` to targets that would drop the decimals (MySQL, MariaDB, SQL Server, Snowflake, ClickHouse, BigQuery, Redshift), in columns and casts; give the precision and scale.

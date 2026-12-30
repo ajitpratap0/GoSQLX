@@ -60,6 +60,11 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 			entries = append(entries, gated(clickHouseLagLeadStep(to)))
 		}
 	}
+	// Types that mean something else in the target, read before the type
+	// rewrites below rename them (meaning_types.go).
+	if s, ok := meaningTypeStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
 	if ts, ok := columnTypeSteps(from, to); ok {
 		entries = append(entries, plain(ts.create), gated(ts.cast))
 	}
@@ -141,6 +146,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 		}
 	case keywords.DialectSQLite:
 		entries = append(entries, gated(iLikeStepFor(to)), plain(StartTransactionToBegin(to)), gated(typedFuncStep))
+		if from != to {
+			entries = append(entries, gated(sqliteDateCastStep(from)))
+		}
 	case keywords.DialectOracle:
 		entries = append(entries, gated(iLikeStepFor(to)), gated(boolStep(to)), gated(oracleCurrentDateStep))
 	case keywords.DialectClickHouse:

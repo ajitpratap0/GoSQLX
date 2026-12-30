@@ -63,7 +63,7 @@ func TestCheckStatements_ErrorLine(t *testing.T) {
 	}{
 		{"first", "", "SELECT FROM WHERE;", "statement 1 (starting at line 1)"},
 		{"same line", "", "SELECT 1; SELECT FROM WHERE;", "statement 2 (starting at line 1)"},
-		{"repeated text", "", "SELECT 1;\nSELECT 1;\nSELECT 1;\nSELECT FROM WHERE;", "statement 4 (starting at line 3)"},
+		{"repeated text", "", "SELECT 1;\nSELECT 1;\nSELECT 1;\nSELECT FROM WHERE;", "statement 4 (starting at line 4)"},
 		{"newline inside string", "", "SELECT 'a\nb\nc'; SELECT FROM WHERE;", "statement 2 (starting at line 3)"},
 		{"blank statements", "", ";\n;\nSELECT 1;;\n;SELECT FROM WHERE;", "statement 2 (starting at line 4)"},
 		{"crlf", "", "SELECT 1;\r\nSELECT 2; SELECT FROM WHERE;", "statement 3 (starting at line 2)"},

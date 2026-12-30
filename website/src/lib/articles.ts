@@ -11,6 +11,7 @@ import path from 'path';
 import matter from 'gray-matter';
 import { isValidSlug } from './blog-slug';
 import { expandBenchPlaceholders } from './bench-markdown';
+import { rankRelated } from './related-articles';
 import { SITE_URL } from './site';
 
 export interface Article {
@@ -133,6 +134,11 @@ export function getAllArticles(): Article[] {
     .map((slug) => getArticleBySlug(slug))
     .filter((a): a is Article => a !== null)
     .sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
+}
+
+/** Articles to read after this one (see rankRelated). */
+export function getRelatedArticles(slug: string, limit = 3): Article[] {
+  return rankRelated(getAllArticles(), slug).slice(0, limit);
 }
 
 /**

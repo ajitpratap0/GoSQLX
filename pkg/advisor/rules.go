@@ -298,18 +298,16 @@ func (r *SubqueryInWhereRule) Analyze(stmt ast.Statement) []Suggestion {
 		return suggestions
 	}
 
-	suggestions = append(suggestions, findWhereSubqueries(sel.Where, r.ID())...)
+	suggestions = findWhereSubqueries(suggestions, sel.Where, r.ID())
 
 	return suggestions
 }
 
 // findWhereSubqueries recursively searches for subquery expressions in a WHERE clause.
-func findWhereSubqueries(expr ast.Expression, ruleID string) []Suggestion {
+func findWhereSubqueries(suggestions []Suggestion, expr ast.Expression, ruleID string) []Suggestion {
 	if expr == nil {
-		return nil
+		return suggestions
 	}
-
-	var suggestions []Suggestion
 
 	switch e := expr.(type) {
 	case *ast.InExpression:
@@ -346,14 +344,14 @@ func findWhereSubqueries(expr ast.Expression, ruleID string) []Suggestion {
 			Column:   1,
 		})
 	case *ast.BinaryExpression:
-		suggestions = append(suggestions, findWhereSubqueries(e.Left, ruleID)...)
-		suggestions = append(suggestions, findWhereSubqueries(e.Right, ruleID)...)
+		suggestions = findWhereSubqueries(suggestions, e.Left, ruleID)
+		suggestions = findWhereSubqueries(suggestions, e.Right, ruleID)
 	case *ast.UnaryExpression:
-		suggestions = append(suggestions, findWhereSubqueries(e.Expr, ruleID)...)
+		suggestions = findWhereSubqueries(suggestions, e.Expr, ruleID)
 	case *ast.ParenthesizedExpression:
-		suggestions = append(suggestions, findWhereSubqueries(e.Expr, ruleID)...)
+		suggestions = findWhereSubqueries(suggestions, e.Expr, ruleID)
 	case *ast.FieldAccessExpression:
-		suggestions = append(suggestions, findWhereSubqueries(e.Expr, ruleID)...)
+		suggestions = findWhereSubqueries(suggestions, e.Expr, ruleID)
 	}
 
 	return suggestions
@@ -402,67 +400,57 @@ func (r *OrInWhereRule) Analyze(stmt ast.Statement) []Suggestion {
 // containsOrCondition checks if an expression tree contains a top-level OR condition
 // on different columns.
 func containsOrCondition(expr ast.Expression) bool {
-	if expr == nil {
-		return false
-	}
-
-	switch e := expr.(type) { //nolint:gocritic // singleCaseSwitch: intentional - may grow to handle more expression types
-	case *ast.BinaryExpression:
-		if strings.EqualFold(e.Operator, "OR") {
-			// Check if the OR operates on different columns
-			leftCols := collectColumnNames(e.Left)
-			rightCols := collectColumnNames(e.Right)
-
-			// If the OR is on different columns, it likely prevents index usage
-			if !columnsOverlap(leftCols, rightCols) && len(leftCols) > 0 && len(rightCols) > 0 {
-				return true
-			}
-		}
-		return containsOrCondition(e.Left) || containsOrCondition(e.Right)
-	}
-
-	return false
+	found := false
+	columnNames(expr, true, &found)
+	return found
 }
 
-// collectColumnNames extracts all column identifiers from an expression.
-func collectColumnNames(expr ast.Expression) []string {
-	if expr == nil {
-		return nil
-	}
-
-	var names []string
-
+// columnNames returns the lower-cased names of the columns in expr. With top
+// set it also sets found when an OR reached through binary operators alone has
+// sides that name columns but share none, and stops there. Each name moves
+// from the smaller side to the larger, so a long OR chain stays cheap.
+func columnNames(expr ast.Expression, top bool, found *bool) map[string]struct{} {
 	switch e := expr.(type) {
 	case *ast.Identifier:
 		if e.Name != "*" {
-			names = append(names, e.Name)
+			return map[string]struct{}{strings.ToLower(e.Name): {}}
 		}
 	case *ast.BinaryExpression:
-		names = append(names, collectColumnNames(e.Left)...)
-		names = append(names, collectColumnNames(e.Right)...)
-	case *ast.UnaryExpression:
-		names = append(names, collectColumnNames(e.Expr)...)
-	case *ast.ParenthesizedExpression:
-		names = append(names, collectColumnNames(e.Expr)...)
-	case *ast.FieldAccessExpression:
-		names = append(names, collectColumnNames(e.Expr)...)
-	}
-
-	return names
-}
-
-// columnsOverlap checks if two column name slices share any elements.
-func columnsOverlap(a, b []string) bool {
-	set := make(map[string]bool, len(a))
-	for _, name := range a {
-		set[strings.ToLower(name)] = true
-	}
-	for _, name := range b {
-		if set[strings.ToLower(name)] {
-			return true
+		left := columnNames(e.Left, top, found)
+		if *found {
+			return nil
 		}
+		right := columnNames(e.Right, top, found)
+		if *found {
+			return nil
+		}
+		small, large := left, right
+		if len(small) > len(large) {
+			small, large = large, small
+		}
+		if len(small) == 0 {
+			return large
+		}
+		overlap := false
+		for name := range small {
+			if _, ok := large[name]; ok {
+				overlap = true
+			}
+			large[name] = struct{}{}
+		}
+		if top && !overlap && strings.EqualFold(e.Operator, "OR") {
+			*found = true
+			return nil
+		}
+		return large
+	case *ast.UnaryExpression:
+		return columnNames(e.Expr, false, found)
+	case *ast.ParenthesizedExpression:
+		return columnNames(e.Expr, false, found)
+	case *ast.FieldAccessExpression:
+		return columnNames(e.Expr, false, found)
 	}
-	return false
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -490,18 +478,16 @@ func (r *LeadingWildcardLikeRule) Analyze(stmt ast.Statement) []Suggestion {
 		return suggestions
 	}
 
-	suggestions = append(suggestions, findLeadingWildcardLike(sel.Where, r.ID())...)
+	suggestions = findLeadingWildcardLike(suggestions, sel.Where, r.ID())
 
 	return suggestions
 }
 
 // findLeadingWildcardLike recursively searches for LIKE expressions with leading wildcards.
-func findLeadingWildcardLike(expr ast.Expression, ruleID string) []Suggestion {
+func findLeadingWildcardLike(suggestions []Suggestion, expr ast.Expression, ruleID string) []Suggestion {
 	if expr == nil {
-		return nil
+		return suggestions
 	}
-
-	var suggestions []Suggestion
 
 	switch e := expr.(type) {
 	case *ast.BinaryExpression:
@@ -512,7 +498,7 @@ func findLeadingWildcardLike(expr ast.Expression, ruleID string) []Suggestion {
 					RuleID:       ruleID,
 					Severity:     SeverityWarning,
 					Message:      fmt.Sprintf("Leading wildcard in LIKE pattern on column %q prevents index usage", colName),
-					Detail:       "A LIKE pattern starting with %% (e.g., '%%search') forces a full table scan because the database cannot use a B-tree index to find matching rows. Consider using a full-text search index, a trigram index (pg_trgm), or restructuring the query.",
+					Detail:       "A LIKE pattern starting with % (e.g., '%search') forces a full table scan because the database cannot use a B-tree index to find matching rows. Consider using a full-text search index, a trigram index (pg_trgm), or restructuring the query.",
 					Line:         1,
 					Column:       1,
 					SuggestedSQL: fmt.Sprintf("Use a full-text index: WHERE %s @@ to_tsquery('search_term')", colName),
@@ -520,14 +506,14 @@ func findLeadingWildcardLike(expr ast.Expression, ruleID string) []Suggestion {
 			}
 		}
 		// Recurse into AND/OR branches
-		suggestions = append(suggestions, findLeadingWildcardLike(e.Left, ruleID)...)
-		suggestions = append(suggestions, findLeadingWildcardLike(e.Right, ruleID)...)
+		suggestions = findLeadingWildcardLike(suggestions, e.Left, ruleID)
+		suggestions = findLeadingWildcardLike(suggestions, e.Right, ruleID)
 	case *ast.UnaryExpression:
-		suggestions = append(suggestions, findLeadingWildcardLike(e.Expr, ruleID)...)
+		suggestions = findLeadingWildcardLike(suggestions, e.Expr, ruleID)
 	case *ast.ParenthesizedExpression:
-		suggestions = append(suggestions, findLeadingWildcardLike(e.Expr, ruleID)...)
+		suggestions = findLeadingWildcardLike(suggestions, e.Expr, ruleID)
 	case *ast.FieldAccessExpression:
-		suggestions = append(suggestions, findLeadingWildcardLike(e.Expr, ruleID)...)
+		suggestions = findLeadingWildcardLike(suggestions, e.Expr, ruleID)
 	}
 
 	return suggestions
@@ -579,18 +565,16 @@ func (r *FunctionOnColumnRule) Analyze(stmt ast.Statement) []Suggestion {
 		return suggestions
 	}
 
-	suggestions = append(suggestions, findFunctionOnColumn(sel.Where, r.ID())...)
+	suggestions = findFunctionOnColumn(suggestions, sel.Where, r.ID())
 
 	return suggestions
 }
 
 // findFunctionOnColumn recursively searches for function calls wrapping columns in comparisons.
-func findFunctionOnColumn(expr ast.Expression, ruleID string) []Suggestion {
+func findFunctionOnColumn(suggestions []Suggestion, expr ast.Expression, ruleID string) []Suggestion {
 	if expr == nil {
-		return nil
+		return suggestions
 	}
-
-	var suggestions []Suggestion
 
 	switch e := expr.(type) {
 	case *ast.BinaryExpression:
@@ -625,15 +609,15 @@ func findFunctionOnColumn(expr ast.Expression, ruleID string) []Suggestion {
 
 		// Recurse into AND/OR branches
 		if strings.EqualFold(e.Operator, "AND") || strings.EqualFold(e.Operator, "OR") {
-			suggestions = append(suggestions, findFunctionOnColumn(e.Left, ruleID)...)
-			suggestions = append(suggestions, findFunctionOnColumn(e.Right, ruleID)...)
+			suggestions = findFunctionOnColumn(suggestions, e.Left, ruleID)
+			suggestions = findFunctionOnColumn(suggestions, e.Right, ruleID)
 		}
 	case *ast.UnaryExpression:
-		suggestions = append(suggestions, findFunctionOnColumn(e.Expr, ruleID)...)
+		suggestions = findFunctionOnColumn(suggestions, e.Expr, ruleID)
 	case *ast.ParenthesizedExpression:
-		suggestions = append(suggestions, findFunctionOnColumn(e.Expr, ruleID)...)
+		suggestions = findFunctionOnColumn(suggestions, e.Expr, ruleID)
 	case *ast.FieldAccessExpression:
-		suggestions = append(suggestions, findFunctionOnColumn(e.Expr, ruleID)...)
+		suggestions = findFunctionOnColumn(suggestions, e.Expr, ruleID)
 	}
 
 	return suggestions

@@ -523,7 +523,7 @@ GROUP BY u.id;
 
 ### L021: OR Instead of IN
 
-Several equality conditions on the same column joined with `OR` should use `IN`.
+Several equality conditions on the same column joined with `OR` should use `IN`. A chain is reported once, however long it is.
 
 **Severity**: Warning
 **Auto-Fix**: No

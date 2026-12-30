@@ -39,67 +39,64 @@ func NewOrInsteadOfInRule() *OrInsteadOfInRule {
 	}
 }
 
-// orInsteadOfInVisitor walks the AST looking for OR chains on the same column.
-type orInsteadOfInVisitor struct {
+// eqChain describes the equality comparisons in an OR chain.
+type eqChain struct {
+	column string // the column of the first comparison
+	count  int    // comparisons found
+	same   bool   // every comparison is on column
+}
+
+// orChainFinder reports each OR chain once, at its outermost OR. Every OR is
+// summarized once, so the cost is linear in the length of the chain.
+type orChainFinder struct {
 	rule       *OrInsteadOfInRule
-	violations *[]linter.Violation
+	violations []linter.Violation
+	seen       map[*ast.BinaryExpression]struct{} // ORs inside a chain already summarized
 }
 
-func (v *orInsteadOfInVisitor) Visit(node ast.Node) (ast.Visitor, error) {
-	if node == nil {
-		return nil, nil
+// report adds a violation when the chain under or can be written as IN.
+func (f *orChainFinder) report(or *ast.BinaryExpression, c eqChain) {
+	if or == nil || !c.same || c.count < 3 || c.column == "" {
+		return
 	}
-	binExpr, ok := node.(*ast.BinaryExpression)
-	if !ok {
-		return v, nil
-	}
-	if strings.ToUpper(binExpr.Operator) != "OR" {
-		return v, nil
-	}
-	// Collect all equality comparisons in this OR chain
-	cols := collectEqColumns(binExpr)
-	if len(cols) >= 3 {
-		// Check if all comparisons are on the same column
-		first := cols[0]
-		allSame := true
-		for _, c := range cols[1:] {
-			if c != first {
-				allSame = false
-				break
-			}
-		}
-		if allSame && first != "" {
-			*v.violations = append(*v.violations, linter.Violation{
-				Rule:       v.rule.ID(),
-				RuleName:   v.rule.Name(),
-				Severity:   v.rule.Severity(),
-				Message:    "Multiple OR conditions on column '" + first + "' can be replaced with IN (...)",
-				Location:   linter.FirstLocation(binExpr.Pos),
-				Suggestion: "Replace: " + first + " = a OR " + first + " = b ... with: " + first + " IN (a, b, ...)",
-			})
-		}
-	}
-	return v, nil
+	f.violations = append(f.violations, linter.Violation{
+		Rule:       f.rule.ID(),
+		RuleName:   f.rule.Name(),
+		Severity:   f.rule.Severity(),
+		Message:    "Multiple OR conditions on column '" + c.column + "' can be replaced with IN (...)",
+		Location:   linter.FirstLocation(or.Pos),
+		Suggestion: "Replace: " + c.column + " = a OR " + c.column + " = b ... with: " + c.column + " IN (a, b, ...)",
+	})
 }
 
-// collectEqColumns extracts the left-hand column names from an OR chain of = comparisons.
-func collectEqColumns(expr ast.Expression) []string {
-	binExpr, ok := unwrapParens(expr).(*ast.BinaryExpression)
-	if !ok {
-		return nil
+// summarize describes the chain under expr. It also returns the OR at the top
+// of the chain, nil when expr is not an OR. When the two sides of an OR do not
+// form one chain on one column, a side that does is reported on its own.
+func (f *orChainFinder) summarize(expr ast.Expression) (eqChain, *ast.BinaryExpression) {
+	bin, ok := unwrapParens(expr).(*ast.BinaryExpression)
+	if !ok || bin == nil {
+		return eqChain{same: true}, nil
 	}
-	op := strings.ToUpper(binExpr.Operator)
-	if op == "OR" {
-		left := collectEqColumns(binExpr.Left)
-		right := collectEqColumns(binExpr.Right)
-		return append(left, right...)
+	if strings.EqualFold(bin.Operator, "OR") {
+		f.seen[bin] = struct{}{}
+		left, leftOr := f.summarize(bin.Left)
+		right, rightOr := f.summarize(bin.Right)
+		if left.count == 0 {
+			left.column = right.column
+		}
+		same := left.same && right.same && (right.count == 0 || left.column == right.column)
+		if !same {
+			f.report(leftOr, left)
+			f.report(rightOr, right)
+		}
+		return eqChain{column: left.column, count: left.count + right.count, same: same}, bin
 	}
-	if op == "=" {
-		if ident, ok := unwrapParens(binExpr.Left).(*ast.Identifier); ok {
-			return []string{ident.Name}
+	if bin.Operator == "=" {
+		if ident, ok := unwrapParens(bin.Left).(*ast.Identifier); ok {
+			return eqChain{column: ident.Name, count: 1, same: true}, nil
 		}
 	}
-	return nil
+	return eqChain{same: true}, nil
 }
 
 // unwrapParens strips enclosing ParenthesizedExpression nodes so that
@@ -119,14 +116,24 @@ func (r *OrInsteadOfInRule) Check(ctx *linter.Context) ([]linter.Violation, erro
 	if ctx.AST == nil {
 		return nil, nil
 	}
-	var violations []linter.Violation
-	v := &orInsteadOfInVisitor{rule: r, violations: &violations}
+	f := orChainFinder{rule: r}
+	// Nodes lists an expression before its operands, so the first OR met in a
+	// chain is the outermost one.
 	for _, node := range ctx.Nodes() {
-		if _, err := v.Visit(node); err != nil {
-			return nil, err
+		bin, ok := node.(*ast.BinaryExpression)
+		if !ok || bin == nil || !strings.EqualFold(bin.Operator, "OR") {
+			continue
 		}
+		if _, inside := f.seen[bin]; inside {
+			continue
+		}
+		if f.seen == nil {
+			f.seen = make(map[*ast.BinaryExpression]struct{})
+		}
+		chain, _ := f.summarize(bin)
+		f.report(bin, chain)
 	}
-	return violations, nil
+	return f.violations, nil
 }
 
 // Fix is a no-op: refactoring OR to IN requires careful SQL manipulation.

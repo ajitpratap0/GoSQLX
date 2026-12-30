@@ -76,6 +76,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
 )
 
 // RewriteRule is a function that mutates an AST statement in-place to rewrite
@@ -190,7 +191,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// The tokenizer emits TokenTypeStringConcat only for two adjacent |, and
 	// the parser's OR and concatenation parsing are the only producers of
 	// PipesOr and ||; no rewrite rule creates either.
-	rules := rulesForSource(from, to, !prefilter || src.pipe)
+	ruleList := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
 	// BigQuery and Redshift have no hazard table, only grouping rows
 	// (grouping.go), which act on GROUP BY alone.
@@ -313,7 +314,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			}
 			tree.Statements[i] = stmt
 		}
-		if err := applyRules(rules, stmt); err != nil {
+		if err := applyRules(ruleList, stmt); err != nil {
 			refused.add(i, err)
 			continue
 		}
@@ -452,6 +453,10 @@ func refusal(err error, to keywords.SQLDialect) error {
 	var uc *UnsupportedConstructError
 	if errors.As(err, &uc) {
 		return err
+	}
+	var te *rules.TypeError
+	if errors.As(err, &te) {
+		return &UnsupportedConstructError{Construct: te.Construct, Target: to, Reason: te.Reason, Hint: te.Hint, Cause: err}
 	}
 	return &UnsupportedConstructError{Construct: err.Error(), Target: to, Reason: err.Error(), Cause: err}
 }

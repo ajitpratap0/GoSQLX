@@ -21,8 +21,10 @@ name: Publish VSCode Extension
 
 on:
   push:
+    # Stable versions only: the build rejects pre-releases, and the moving
+    # 'v1' tag must not publish.
     tags:
-      - 'v*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
     inputs:
       tag:
@@ -223,7 +225,7 @@ jobs:
         run: |
           for vsix in vsix/*.vsix; do
             echo "Publishing $vsix..."
-            vsce publish --azure-credential --packagePath "$vsix"
+            vsce publish --skip-duplicate --azure-credential --packagePath "$vsix"
           done
 
       - name: Publish all platforms (PAT fallback)
@@ -237,5 +239,5 @@ jobs:
           fi
           for vsix in vsix/*.vsix; do
             echo "Publishing $vsix..."
-            vsce publish --packagePath "$vsix"
+            vsce publish --skip-duplicate --packagePath "$vsix"
           done

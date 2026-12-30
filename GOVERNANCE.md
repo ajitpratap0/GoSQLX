@@ -56,7 +56,7 @@ GoSQLX follows [Semantic Versioning](https://semver.org/):
 
 Release cadence: ad-hoc driven by feature readiness and bug severity, roughly monthly.
 
-Releases are tagged on `main` and built automatically by GoReleaser. See `CONTRIBUTING.md` for the tagging workflow.
+Releases are tagged on `main` and built automatically by GoReleaser. See the release checklist in [CLAUDE.md](CLAUDE.md#release-workflow).
 
 ## Conflict Resolution
 

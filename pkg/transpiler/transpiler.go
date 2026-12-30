@@ -42,7 +42,10 @@
 // types MySQL and MariaDB reject, and ClickHouse's default values for LAG /
 // LEAD and ROLLUP (rules.NewPlan), and the scope of ORDER BY and LIMIT after
 // a set operation and the set quantifiers (translateSetTails,
-// fixSetOperands); a date operand of unknown type, and an operand of + or -
+// fixSetOperands), GREATEST / LEAST with a NULL argument and REGEXP_REPLACE;
+// an UPDATE that names its target again in FROM across SQL Server, SET lists
+// that read an earlier assignment across MySQL and the anti-join to ClickHouse
+// are refused; a date operand of unknown type, and an operand of + or -
 // shown to be a date or time for targets that read dates as numbers, and
 // ClickHouse LAG/LEAD without a default as a source, are refused. The rest is
 // copied unchanged: a DATE column plus a number,
@@ -193,6 +196,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	setTails := setOps && from != to && setTailsNeeded(from, to)
 	nullKeys := from != to && (!prefilter || (containsFold(sql, "order") && containsFold(sql, "null")))
 	translate := !prefilter || translateSourceNeeded(sql, src, from)
+	// Calls and writes whose text both dialects accept but whose result
+	// differs (meaning_calls.go, meaning_dml.go).
+	calls := from != to && (!prefilter || containsFold(sql, "greatest") || containsFold(sql, "least") ||
+		containsFold(sql, "regexp"))
+	writes := from != to && (!prefilter || containsFold(sql, "update") || containsFold(sql, "delete") ||
+		to == keywords.DialectClickHouse && containsFold(sql, "left"))
 	for i, stmt := range tree.Statements {
 		if err := typedUtilityRefusal(stmt, from, to); err != nil {
 			return "", fmt.Errorf("rewrite: %w", err)
@@ -211,6 +220,17 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// run before any rule re-quotes or retargets it (see hazards.go).
 		if translate {
 			if err := translateSource(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
+		if writes {
+			if err := checkRowMeaning(stmt, from, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
+			}
+		}
+		// Before NULL ordering copies sort keys into CASE expressions.
+		if calls {
+			if err := translateCalls(stmt, from, to); err != nil {
 				return "", fmt.Errorf("rewrite: %w", refusal(err, to))
 			}
 		}

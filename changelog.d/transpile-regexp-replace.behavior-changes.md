@@ -1,0 +1,1 @@
+- `transpile` keeps the number of matches `REGEXP_REPLACE` replaces: it adds the `g` flag for a PostgreSQL target, writes occurrence `1, 1` (MySQL, Oracle, Snowflake, SQL Server) or `replaceRegexpOne` (ClickHouse) for a PostgreSQL call without `g`, and turns the flags `g`, `i`, `c` into the target's arguments.

@@ -16,31 +16,30 @@ import (
 // SQL Server, SET lists that read an earlier assignment across MySQL, and the
 // outer-join anti-join to ClickHouse.
 
-// checkRowMeaning checks every statement below stmt, CTE bodies included. The
-// generic target names no engine and keeps the statement as written.
-func checkRowMeaning(stmt ast.Statement, from, to keywords.SQLDialect) error {
+// checkRowMeaning adds to refused what it finds in every statement below stmt,
+// statement i, CTE bodies included. The generic target names no engine and
+// keeps the statement as written.
+func checkRowMeaning(stmt ast.Statement, from, to keywords.SQLDialect, i int, refused *refusals) {
 	if to == keywords.DialectGeneric {
-		return nil
+		return
 	}
-	var err error
-	ast.Inspect(stmt, func(n ast.Node) bool {
+	check := func(err error) {
 		if err != nil {
-			return false
+			refused.add(i, err)
 		}
+	}
+	ast.Inspect(stmt, func(n ast.Node) bool {
 		switch s := n.(type) {
 		case *ast.UpdateStatement:
-			err = checkRepeatedTarget(s, from, to)
-			if err == nil {
-				err = checkSetOrder(s, from, to)
-			}
+			check(checkRepeatedTarget(s, from, to))
+			check(checkSetOrder(s, from, to))
 		case *ast.DeleteStatement:
-			err = checkDeleteFrom(s, from, to)
+			check(checkDeleteFrom(s, from, to))
 		case *ast.SelectStatement:
-			err = checkAntiJoin(s, from, to)
+			check(checkAntiJoin(s, from, to))
 		}
-		return err == nil
+		return true
 	})
-	return err
 }
 
 // checkRepeatedTarget refuses UPDATE t ... FROM t o when exactly one side is

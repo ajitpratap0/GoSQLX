@@ -455,7 +455,9 @@ func isNullStep() step {
 // PostgreSQL's own JSON_OBJECTAGG takes k : v, not k, v, and its JSON_ARRAYAGG
 // leaves null elements out, which MySQL's keeps. MySQL keeps the last value of
 // a repeated key, as jsonb_object_agg does; MariaDB keeps every pair in row
-// order, as json_object_agg does (compared on the engines).
+// order, as json_object_agg does (compared on the engines). MariaDB's
+// DISTINCT and ORDER BY inside JSON_ARRAYAGG mean the same in json_agg; MySQL
+// has neither, so such a call is not its aggregate and is left alone.
 func jsonAggStep(from keywords.SQLDialect) step {
 	object, array := "JSONB_OBJECT_AGG", "JSONB_AGG"
 	if from == keywords.DialectMariaDB {
@@ -463,13 +465,14 @@ func jsonAggStep(from keywords.SQLDialect) step {
 	}
 	target := func(e ast.Node) string {
 		f, ok := e.(*ast.FunctionCall)
-		if !ok || f == nil || f.NameQuote != 0 || f.Distinct || len(f.OrderBy) > 0 {
+		if !ok || f == nil || f.NameQuote != 0 {
 			return ""
 		}
+		plain := !f.Distinct && len(f.OrderBy) == 0
 		switch {
-		case strings.EqualFold(f.Name, "JSON_OBJECTAGG") && len(f.Arguments) == 2:
+		case strings.EqualFold(f.Name, "JSON_OBJECTAGG") && len(f.Arguments) == 2 && plain:
 			return object
-		case strings.EqualFold(f.Name, "JSON_ARRAYAGG") && len(f.Arguments) == 1:
+		case strings.EqualFold(f.Name, "JSON_ARRAYAGG") && len(f.Arguments) == 1 && (plain || from == keywords.DialectMariaDB):
 			return array
 		}
 		return ""

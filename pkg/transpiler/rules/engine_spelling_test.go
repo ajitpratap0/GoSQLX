@@ -195,10 +195,6 @@ func TestTrimPlanLeavesUnsupportedCalls(t *testing.T) {
 // for JSON_ARRAYAGG with one value and JSON_OBJECTAGG with two. MariaDB
 // documents DISTINCT and ORDER BY for JSON_ARRAYAGG only. Any other call keeps
 // its name, so PostgreSQL's error names what the source wrote.
-//
-// MariaDB's JSON_ARRAYAGG with DISTINCT or ORDER BY is left out on purpose. It
-// is copied too, but that is a gap and not the wanted result: PostgreSQL's
-// JSON_ARRAYAGG leaves null elements out unless told otherwise.
 func TestTranspileJSONAggregatesLeftAlone(t *testing.T) {
 	const counts = "SELECT JSON_OBJECTAGG(k), JSON_OBJECTAGG(k, v, w), JSON_ARRAYAGG(), JSON_ARRAYAGG(a, b) FROM t"
 	runGapCases(t, []gapCase{
@@ -212,5 +208,21 @@ func TestTranspileJSONAggregatesLeftAlone(t *testing.T) {
 			sql: "SELECT JSON_OBJECTAGG(DISTINCT k, v) FROM t", want: "SELECT JSON_OBJECTAGG(DISTINCT k, v) FROM t"},
 		{name: "ORDER BY object, MariaDB", from: dMariaDB, to: dPostgres,
 			sql: "SELECT JSON_OBJECTAGG(k, v ORDER BY k) FROM t", want: "SELECT JSON_OBJECTAGG(k, v ORDER BY k NULLS FIRST) FROM t"},
+	})
+}
+
+// MariaDB documents DISTINCT and ORDER BY inside JSON_ARRAYAGG, and keeps null
+// elements. PostgreSQL's JSON_ARRAYAGG leaves them out unless told otherwise;
+// json_agg keeps them.
+func TestTranspileMariaDBOrderedJSONArray(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "ORDER BY", from: dMariaDB, to: dPostgres,
+			sql: "SELECT JSON_ARRAYAGG(v ORDER BY v) FROM t", want: "SELECT JSON_AGG(v ORDER BY v NULLS FIRST) FROM t"},
+		{name: "DISTINCT", from: dMariaDB, to: dPostgres,
+			sql: "SELECT json_arrayagg(DISTINCT v) FROM t", want: "SELECT JSON_AGG(DISTINCT v) FROM t"},
+		{name: "both", from: dMariaDB, to: dPostgres,
+			sql: "SELECT JSON_ARRAYAGG(DISTINCT v ORDER BY v DESC) FROM t", want: "SELECT JSON_AGG(DISTINCT v ORDER BY v DESC NULLS LAST) FROM t"},
+		{name: "same dialect", from: dMariaDB, to: dMariaDB,
+			sql: "SELECT JSON_ARRAYAGG(v ORDER BY v) FROM t", want: "SELECT JSON_ARRAYAGG(v ORDER BY v) FROM t"},
 	})
 }

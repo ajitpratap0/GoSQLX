@@ -30,6 +30,8 @@
 
 <img src=".github/assets/demo.gif" alt="Terminal demo: gosqlx validate, format and lint on one query, then the WASM playground" width="720">
 
+[Watch the 26-second intro video](https://gosqlx.dev/videos/gosqlx-intro.mp4)
+
 </div>
 
 <br/>

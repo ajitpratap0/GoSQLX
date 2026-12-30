@@ -2,6 +2,7 @@
 import { useCopyFeedback } from "./useCopyFeedback";
 import { useState, useCallback } from "react";
 import { ErrorNotice } from "./ResultParts";
+import SaveGif, { type SaveGifProps } from "./SaveGif";
 import { astNodeType, astVisibleKeys, type AstResult } from "./astJson";
 
 interface AstNodeProps {
@@ -142,11 +143,15 @@ function AstNode({ data, depth = 0, label, showEmpty = false, compact = false }:
   return null;
 }
 
+const isAstError = (data: AstResult): data is { error: string } => typeof data.error === "string";
+
 interface AstTabProps {
   data: AstResult | null;
+  /** What Save as GIF needs besides the AST. Null until the parser is ready. */
+  gif: Omit<SaveGifProps, "ast"> | null;
 }
 
-export default function AstTab({ data }: AstTabProps) {
+export default function AstTab({ data, gif }: AstTabProps) {
   const { copied, copyFailed, flash } = useCopyFeedback();
   const handleCopy = useCallback(() => {
     if (!data) return;
@@ -165,7 +170,7 @@ export default function AstTab({ data }: AstTabProps) {
     );
   }
 
-  if ("error" in data && typeof data.error === "string") {
+  if (isAstError(data)) {
     return (
       <div className="p-4">
         <ErrorNotice title="Parse Error" message={data.error} polite />
@@ -177,25 +182,28 @@ export default function AstTab({ data }: AstTabProps) {
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-fg/[0.03]">
         <span className="text-xs text-fg-muted uppercase tracking-wider font-medium">AST v1</span>
-        <button
-          onClick={handleCopy}
-          className="flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg transition-colors px-2 py-1 rounded hover:bg-bg-overlay"
-          aria-label="Copy AST JSON to clipboard"
-        >
-          {copied ? (
-            <>
-              <svg className="w-3.5 h-3.5 text-ok" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
-              <span className="text-ok">Copied!</span>
-            </>
-          ) : copyFailed ? (
-            <span className="text-danger">Failed</span>
-          ) : (
-            <>
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
-              Copy
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-1">
+          {gif && <SaveGif ast={data} {...gif} />}
+          <button
+            onClick={handleCopy}
+            className="flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg transition-colors px-2 py-1 rounded hover:bg-bg-overlay"
+            aria-label="Copy AST JSON to clipboard"
+          >
+            {copied ? (
+              <>
+                <svg className="w-3.5 h-3.5 text-ok" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                <span className="text-ok">Copied!</span>
+              </>
+            ) : copyFailed ? (
+              <span className="text-danger">Failed</span>
+            ) : (
+              <>
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                Copy
+              </>
+            )}
+          </button>
+        </div>
       </div>
       <p className="px-4 py-2 text-xs text-fg-muted border-b border-border">Omitted fields have their Go zero values. All emitted values are shown.</p>
       <div className="flex-1 overflow-auto p-4">

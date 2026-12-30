@@ -295,6 +295,12 @@ func (s SelectStatement) Children() []Node {
 	if s.Where != nil {
 		children = append(children, s.Where)
 	}
+	if s.StartWith != nil {
+		children = append(children, s.StartWith)
+	}
+	if s.ConnectBy != nil {
+		children = append(children, s.ConnectBy)
+	}
 	for _, e := range s.GroupBy {
 		children = append(children, e)
 	}
@@ -315,12 +321,6 @@ func (s SelectStatement) Children() []Node {
 	}
 	if s.For != nil {
 		children = append(children, s.For)
-	}
-	if s.StartWith != nil {
-		children = append(children, s.StartWith)
-	}
-	if s.ConnectBy != nil {
-		children = append(children, s.ConnectBy)
 	}
 	for i := range s.Settings {
 		if v := s.Settings[i].Value; v != nil {

@@ -733,13 +733,13 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 		c.Type, c.Args = "IDENTITY", args
 		return true, nil
 
-	case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic):
+	case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Snowflake, dialect.Generic):
 		p.advance()
 		c.Type = "DEFERRABLE"
 		return true, nil
 
 	case p.isUnquotedWord("INITIALLY") && (p.peekValueIs(1, "DEFERRED") || p.peekValueIs(1, "IMMEDIATE")) &&
-		p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic):
+		p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Snowflake, dialect.Generic):
 		p.advance() // Consume INITIALLY
 		c.Type = "INITIALLY " + strings.ToUpper(p.currentToken.Token.Value)
 		p.advance()
@@ -795,7 +795,7 @@ func (p *Parser) parseClickHouseColumnClause(c *ast.ColumnConstraint) (bool, err
 // {DEFERRED | IMMEDIATE} clauses that end a table constraint and returns them
 // normalised to upper case, or "".
 func (p *Parser) parseDeferrableClause() string {
-	if !p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic) {
+	if !p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Snowflake, dialect.Generic) {
 		return ""
 	}
 	var parts []string

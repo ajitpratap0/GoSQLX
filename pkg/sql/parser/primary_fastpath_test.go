@@ -12,7 +12,9 @@ import (
 
 func TestPrimaryFastPath_ModelTokenBinaryPrefix(t *testing.T) {
 	for _, typ := range []models.TokenType{
-		models.TokenTypeString, models.TokenTypeSingleQuotedString, models.TokenTypeDollarQuotedString,
+		models.TokenTypeString, models.TokenTypeSingleQuotedString,
+		// Not TokenTypeDollarQuotedString: MySQL has no such string value
+		// (TestMySQLDollarQuoteIsNotAString).
 		models.TokenTypeNumber, models.TokenTypeTrue, models.TokenTypeFalse, models.TokenTypeNull,
 		models.TokenTypeAsterisk, models.TokenTypeMul,
 	} {

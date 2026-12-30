@@ -5,6 +5,7 @@ package schema
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -165,7 +166,8 @@ func (c *scopeCheck) query(s *ast.SelectStatement, outer *queryScope) {
 		c.expr(scope, e)
 	}
 	c.expr(scope, s.Where)
-	for _, e := range s.GroupBy {
+	grouped, all := c.groupingExpressions(scope, s)
+	for _, e := range grouped {
 		c.expr(scope, e)
 	}
 	c.expr(scope, s.Having)
@@ -181,7 +183,147 @@ func (c *scopeCheck) query(s *ast.SelectStatement, outer *queryScope) {
 			c.expr(scope, ob.Expression)
 		}
 	}
-	c.checkGrouping(scope, s)
+	c.checkGrouping(scope, s, grouped, all)
+}
+
+// groupingExpressions returns the expressions the block groups by: the GROUP BY
+// list with ordinals and SELECT aliases replaced by their select items, and
+// ROLLUP, CUBE and GROUPING SETS flattened. all reports GROUP BY ALL, which
+// groups by every select item that holds no aggregate.
+func (c *scopeCheck) groupingExpressions(scope *queryScope, s *ast.SelectStatement) (grouped []ast.Expression, all bool) {
+	items := make([]ast.Expression, len(s.Columns))
+	aliases := make(map[string][]ast.Expression)
+	wildcard := false
+	for i, e := range s.Columns {
+		if a, ok := e.(*ast.AliasedExpression); ok {
+			e = a.Expr
+			if a.Alias != "" {
+				key := strings.ToLower(a.Alias)
+				aliases[key] = append(aliases[key], e)
+			}
+		}
+		if id, ok := e.(*ast.Identifier); ok && id.Name == "*" && !id.Quoted {
+			wildcard = true
+		}
+		items[i] = e
+	}
+
+	if s.Extras != nil && s.Extras.GroupByModifiers.All {
+		for _, e := range items {
+			if !hasAggregate(e) {
+				grouped = append(grouped, e)
+			}
+		}
+		return grouped, true
+	}
+
+	var add func(e ast.Expression)
+	add = func(e ast.Expression) {
+		switch x := e.(type) {
+		case *ast.RollupExpression:
+			for _, sub := range x.Expressions {
+				add(sub)
+			}
+			return
+		case *ast.CubeExpression:
+			for _, sub := range x.Expressions {
+				add(sub)
+			}
+			return
+		case *ast.GroupingSetsExpression:
+			for _, set := range x.Sets {
+				for _, sub := range set {
+					add(sub)
+				}
+			}
+			return
+		case *ast.TupleExpression:
+			for _, sub := range x.Expressions {
+				add(sub)
+			}
+			return
+		case *ast.LiteralValue:
+			// An integer is the position of a select item. A wildcard
+			// makes the positions unknown.
+			n, err := strconv.Atoi(fmt.Sprint(x.Value))
+			if err != nil || strings.EqualFold(x.Type, "string") || wildcard {
+				break
+			}
+			if n < 1 || n > len(items) {
+				c.errs = append(c.errs, ValidationError{
+					Severity: "error",
+					Message:  fmt.Sprintf("GROUP BY position %d is not in the select list", n),
+				})
+				return
+			}
+			grouped = append(grouped, items[n-1])
+			return
+		case *ast.Identifier:
+			// An input column takes precedence over a select alias.
+			if x.Table == "" {
+				if named := aliases[strings.ToLower(x.Name)]; len(named) != 0 {
+					if _, matches, known := scope.localMatches(x.Name, len(scope.sources)); len(matches) == 0 {
+						grouped = append(grouped, named...)
+						if known {
+							return
+						}
+					}
+				}
+			}
+		}
+		grouped = append(grouped, e)
+	}
+	for _, e := range s.GroupBy {
+		add(e)
+	}
+	return grouped, false
+}
+
+// hasAggregate reports whether e calls an aggregate function outside a window
+// and outside a subquery.
+func hasAggregate(e ast.Node) bool {
+	found := false
+	ast.Inspect(e, func(node ast.Node) bool {
+		switch x := node.(type) {
+		case *ast.SelectStatement, *ast.SetOperation:
+			return false
+		case *ast.FunctionCall:
+			if x.Over == nil && aggregateFunctions[strings.ToLower(x.Name)] {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// columnArguments returns the arguments of a call that can name columns: the
+// date part of DATEDIFF(day, a, b), DATEADD(day, 1, a) or DATEPART(day, a) is a
+// keyword.
+func columnArguments(f *ast.FunctionCall) []ast.Expression {
+	want := 0
+	switch strings.ToLower(f.Name) {
+	case "datediff", "dateadd", "datediff_big", "timestampdiff", "timestampadd":
+		want = 3
+	case "datepart", "datename":
+		want = 2
+	}
+	if want != len(f.Arguments) {
+		return nil
+	}
+	if id, ok := f.Arguments[0].(*ast.Identifier); ok && id.Table == "" && !id.Quoted && id.QuoteStyle == 0 && dateParts[strings.ToLower(id.Name)] {
+		return f.Arguments[1:]
+	}
+	return nil
+}
+
+var dateParts = map[string]bool{
+	"year": true, "quarter": true, "month": true, "dayofyear": true, "day": true,
+	"week": true, "weekday": true, "hour": true, "minute": true, "second": true,
+	"millisecond": true, "microsecond": true, "nanosecond": true,
+	"yy": true, "yyyy": true, "qq": true, "q": true, "mm": true, "m": true, "dy": true,
+	"y": true, "dd": true, "d": true, "wk": true, "ww": true, "dw": true, "hh": true,
+	"mi": true, "n": true, "ss": true, "s": true, "ms": true, "mcs": true, "ns": true,
 }
 
 // Keep WITH declarations separate from FROM bindings. Each body can see
@@ -374,7 +516,7 @@ func (c *scopeCheck) registerSource(scope *queryScope, src scopeSource, aliased 
 
 // checkGrouping compares resolved columns within this query block. The
 // normal expression walk already checks names inside aggregates and windows.
-func (c *scopeCheck) checkGrouping(scope *queryScope, s *ast.SelectStatement) {
+func (c *scopeCheck) checkGrouping(scope *queryScope, s *ast.SelectStatement, groupBy []ast.Expression, all bool) {
 	type columnKey struct {
 		source *scopeSource
 		name   string
@@ -404,12 +546,20 @@ func (c *scopeCheck) checkGrouping(scope *queryScope, s *ast.SelectStatement) {
 				aggregate = true
 				return false
 			}
+			if args := columnArguments(x); args != nil && x.Over == nil && x.Filter == nil {
+				for _, a := range args {
+					if id, ok := a.(*ast.Identifier); ok {
+						refs = append(refs, id)
+					}
+				}
+				return false
+			}
 		case *ast.Identifier:
 			refs = append(refs, x)
 		}
 		return true
 	}
-	for _, e := range s.GroupBy {
+	for _, e := range groupBy {
 		ast.Inspect(e, visit)
 	}
 	for _, id := range refs {
@@ -423,7 +573,8 @@ func (c *scopeCheck) checkGrouping(scope *queryScope, s *ast.SelectStatement) {
 		}
 		ast.Inspect(e, visit)
 	}
-	if !aggregate && len(s.GroupBy) == 0 {
+	hasGroupBy := all || len(s.GroupBy) > 0
+	if !aggregate && !hasGroupBy {
 		return
 	}
 	var missing []string
@@ -433,7 +584,7 @@ func (c *scopeCheck) checkGrouping(scope *queryScope, s *ast.SelectStatement) {
 			continue
 		}
 		name := strings.ToLower(id.SQL())
-		if len(s.GroupBy) == 0 {
+		if !hasGroupBy {
 			missing = append(missing, name)
 			continue
 		}
@@ -458,6 +609,13 @@ func (c *scopeCheck) checkGrouping(scope *queryScope, s *ast.SelectStatement) {
 func (c *scopeCheck) expr(scope *queryScope, e ast.Node) {
 	ast.Inspect(e, func(node ast.Node) bool {
 		switch x := node.(type) {
+		case *ast.FunctionCall:
+			if args := columnArguments(x); args != nil && x.Over == nil && x.Filter == nil {
+				for _, a := range args {
+					c.expr(scope, a)
+				}
+				return false
+			}
 		case *ast.SelectStatement:
 			c.query(x, scope)
 			return false
@@ -475,10 +633,17 @@ func (c *scopeCheck) expr(scope *queryScope, e ast.Node) {
 	})
 }
 
+// The SQL functions that are written without parentheses.
+var niladicFunctions = map[string]bool{
+	"CURRENT_DATE": true, "CURRENT_TIME": true, "CURRENT_TIMESTAMP": true,
+	"CURRENT_USER": true, "SESSION_USER": true, "SYSTEM_USER": true,
+	"LOCALTIME": true, "LOCALTIMESTAMP": true,
+}
+
 // Pseudo-columns do not identify an input column or a portable output name.
 func isScopedPseudoColumn(id *ast.Identifier) bool {
 	return id.Pseudo != 0 || (id.Table == "" && !id.Quoted && id.Quotes == 0 && id.QuoteStyle == 0 &&
-		(strings.EqualFold(id.Name, "CURRENT_DATE") || strings.EqualFold(id.Name, "CURRENT_TIMESTAMP")))
+		niladicFunctions[strings.ToUpper(id.Name)])
 }
 
 // A successful lookup returns the binding, not just the physical table:

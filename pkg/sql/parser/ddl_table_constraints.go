@@ -401,12 +401,10 @@ func (p *Parser) parseKeyParts(tc *ast.TableConstraint) error {
 	p.advance() // Consume (
 
 	var (
-		names      []string
-		quotes     []ast.NameQuote
-		suffixes   []string
-		exprs      []ast.Expression
-		functional bool
-		anySuffix  bool
+		names    []string
+		quotes   []ast.NameQuote
+		suffixes []string         // nil until a part has one
+		exprs    []ast.Expression // nil until a part is functional
 	)
 	for {
 		var (
@@ -424,13 +422,13 @@ func (p *Parser) parseKeyParts(tc *ast.TableConstraint) error {
 				return p.expectedError(") after functional key part")
 			}
 			p.advance() // Consume )
-			expr, functional = e, true
+			expr = e
 		} else {
 			if !p.isIdentifier() && !p.isWordToken() {
 				return p.expectedError("column name")
 			}
 			name = p.currentToken.Token.Value
-			quotes = nameQuoteList(quotes, len(names), p.currentNameQuote())
+			quotes = nameQuoteList(quotes, len(names), p.aliasNameQuote())
 			p.advance()
 			if p.isType(models.TokenTypeLParen) && p.peekTypeAt(1) == models.TokenTypeNumber &&
 				p.peekTypeAt(2) == models.TokenTypeRParen {
@@ -451,13 +449,14 @@ func (p *Parser) parseKeyParts(tc *ast.TableConstraint) error {
 				suffix += strings.ToUpper(p.currentToken.Token.Value)
 				p.advance()
 			}
-			if suffix != "" {
-				anySuffix = true
-			}
 		}
 		names = append(names, name)
-		suffixes = append(suffixes, suffix)
-		exprs = append(exprs, expr)
+		if suffix != "" || suffixes != nil {
+			suffixes = appendAt(suffixes, len(names)-1, suffix)
+		}
+		if expr != nil || exprs != nil {
+			exprs = appendAt(exprs, len(names)-1, expr)
+		}
 		if p.isType(models.TokenTypeComma) {
 			p.advance()
 			continue
@@ -469,28 +468,35 @@ func (p *Parser) parseKeyParts(tc *ast.TableConstraint) error {
 	}
 	p.advance() // Consume )
 
-	if !functional {
+	if exprs == nil {
 		tc.Columns = names
 		tc.ColumnQuotes = quotes
-		if anySuffix {
-			tc.ColumnSuffix = suffixes
-		}
+		tc.ColumnSuffix = suffixes
 		return nil
 	}
 	// A functional index keeps every part, in order, as an expression: the
 	// plain columns as identifiers. A prefix length or sort order on a plain
 	// column of such an index has no place to go.
+	if suffixes != nil {
+		return p.expectedError("a functional key part list without column prefix lengths or sort orders")
+	}
 	for i, e := range exprs {
 		if e != nil {
 			continue
-		}
-		if suffixes[i] != "" {
-			return p.expectedError("a functional key part list without column prefix lengths or sort orders")
 		}
 		exprs[i] = &ast.Identifier{Name: names[i], Quotes: nameQuoteAt(quotes, i)}
 	}
 	tc.Exprs = exprs
 	return nil
+}
+
+// appendAt returns s with v at index i, after zero values up to there.
+func appendAt[T any](s []T, i int, v T) []T {
+	for len(s) < i {
+		var zero T
+		s = append(s, zero)
+	}
+	return append(s, v)
 }
 
 // parseTableElement parses an index element that is not a CONSTRAINT; the

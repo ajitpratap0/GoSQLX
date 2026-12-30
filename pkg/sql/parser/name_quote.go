@@ -94,11 +94,27 @@ func (p *Parser) currentNameQuote() ast.NameQuote {
 // delimiters the dialect reads differently (ANSI quotes are a string in MySQL
 // and a different, lower-case name in Snowflake).
 func (p *Parser) aliasNameQuote() ast.NameQuote {
-	q := p.currentNameQuote()
-	if p.names != namesStable && q == 0 && p.currentIdentQuote() == 0 && ast.IsReservedNameWord(p.currentToken.Token.Value) {
+	return p.aliasNameQuoteOf(p.currentIdentQuote())
+}
+
+// aliasNameQuoteOf is aliasNameQuote for the known delimiter of the current
+// token.
+func (p *Parser) aliasNameQuoteOf(quote rune) ast.NameQuote {
+	var q ast.NameQuote
+	if p.nameQuoteRelevant(quote) {
+		q = p.appendNamePartQuoted(0, quote)
+	}
+	if q == 0 && quote == 0 && p.isBareReservedWord() {
 		q = q.WithBareHash(true)
 	}
 	return q
+}
+
+// isBareReservedWord reports whether the current token, a name without
+// delimiters, is a reserved word, which is then written bare again.
+// Fingerprints were stored without the mark.
+func (p *Parser) isBareReservedWord() bool {
+	return p.names != namesStable && ast.IsReservedNameWord(p.currentToken.Token.Value)
 }
 
 // appendNamePart returns q extended by the current token as the next part of
@@ -460,7 +476,8 @@ func (p *Parser) currentColumnIdent() *ast.Identifier {
 		Pos:        p.currentLocation(),
 		Quoted:     q == '"',
 		QuoteStyle: q,
-		Quotes:     p.appendNamePartQuoted(0, q),
+		// A reserved word written bare (SET offset = 1) stays bare.
+		Quotes: p.aliasNameQuoteOf(q),
 	}
 }
 

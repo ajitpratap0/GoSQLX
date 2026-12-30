@@ -34,7 +34,7 @@ func TestCompositeFieldAccessAnalysis(t *testing.T) {
 	if countSubqueries(sel.Columns[0]) != 1 || len(findWhereSubqueries(nil, sel.Columns[0], "OPT-005")) != 1 {
 		t.Fatal("field selection must not hide its scalar subquery")
 	}
-	var found bool
+	var found *ast.BinaryExpression
 	names := columnNames(sel.Columns[1], false, &found)
 	if _, ok := names["payload"]; !ok || len(names) != 1 {
 		t.Fatalf("base column references lost: %v", names)

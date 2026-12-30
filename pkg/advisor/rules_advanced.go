@@ -47,9 +47,11 @@ func (r *CorrelatedSubqueryInSelectRule) Analyze(stmt ast.Statement) []Suggestio
 		if aliased, ok := col.(*ast.AliasedExpression); ok {
 			inner = aliased.Expr
 		}
-		if _, ok := inner.(*ast.SubqueryExpression); ok {
+		if sub, ok := inner.(*ast.SubqueryExpression); ok {
 			suggestions = append(suggestions, Suggestion{
 				RuleID:       r.ID(),
+				Line:         sub.Pos.Line,
+				Column:       sub.Pos.Column,
 				Severity:     SeverityWarning,
 				Message:      "Correlated subquery in SELECT list causes N+1 query execution",
 				Detail:       "Each row in the outer query executes this subquery independently. Replace with a LEFT JOIN for a single-pass query that is typically orders of magnitude faster.",
@@ -121,6 +123,8 @@ func (r *RedundantOrderByInCTERule) Analyze(stmt ast.Statement) []Suggestion {
 		if len(cteQuery.OrderBy) > 0 && !hasLimit {
 			suggestions = append(suggestions, Suggestion{
 				RuleID:   r.ID(),
+				Line:     cteQuery.Pos.Line,
+				Column:   cteQuery.Pos.Column,
 				Severity: SeverityInfo,
 				Message:  fmt.Sprintf("ORDER BY in CTE %q is likely ignored by the database", cte.Name),
 				Detail:   "CTE inner ORDER BY is ignored by PostgreSQL, MySQL, SQL Server, and ClickHouse unless combined with LIMIT/TOP/FETCH. Move the ORDER BY to the outer query.",
@@ -488,6 +492,8 @@ func (r *CountStarRule) Analyze(stmt ast.Statement) []Suggestion {
 			if strings.ToUpper(fn.Name) == "COUNT" && fn.Distinct {
 				suggestions = append(suggestions, Suggestion{
 					RuleID:       r.ID(),
+					Line:         fn.Pos.Line,
+					Column:       fn.Pos.Column,
 					Severity:     SeverityInfo,
 					Message:      "COUNT(DISTINCT col) requires hashing all distinct values — ensure DISTINCT is necessary",
 					Detail:       "COUNT(DISTINCT col) is significantly more expensive than COUNT(*) or COUNT(col) because it must enumerate unique values. Verify that deduplication is actually required for correctness.",

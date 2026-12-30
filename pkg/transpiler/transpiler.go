@@ -227,7 +227,8 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	translate := !prefilter || translateSourceNeeded(sql, src, from)
 	// Calls and writes whose text both dialects accept but whose result
 	// differs (meaning_calls.go, meaning_dml.go).
-	calls := from != to && (words.has(wordsOfMeaning) || strings.IndexByte(sql, '\\') >= 0 && containsFold(sql, "like"))
+	calls := from != to && (words.has(wordsOfMeaning) || strings.IndexByte(sql, '\\') >= 0 && containsFold(sql, "like") ||
+		to == keywords.DialectClickHouse && hasNestedSelect(sql))
 	writes := from != to && (words.has(wordUpdate|wordDelete) || to == keywords.DialectClickHouse && words.has(wordLeft))
 	// Decided once: it reads the whole source, so asking again for every
 	// statement would make a script cost its length squared.

@@ -181,9 +181,10 @@ var (
 	hzTableOptions = &hazard{name: "MySQL table option (ENGINE, CHARSET, ...)", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzCHTableOpts  = &hazard{name: "ClickHouse table engine clause (ENGINE=...)", accepts: []keywords.SQLDialect{dClickHouse}}
 	hzSeqRef       = &hazard{name: "sequence NEXTVAL / CURRVAL reference", accepts: []keywords.SQLDialect{dOracle, dSnowflake}, hint: "use the target's sequence function"}
-	hzUnsigned     = &hazard{name: "MySQL UNSIGNED / ZEROFILL / SIGNED type", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
-	hzPipesConcat  = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
-	hzInterval     = &hazard{name: "INTERVAL expression", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSnowflake, dClickHouse}, hint: "use the target's date arithmetic functions"}
+	hzUnsigned     = &hazard{name: "MySQL UNSIGNED / ZEROFILL / SIGNED type", accepts: []keywords.SQLDialect{dMySQL, dMariaDB},
+		hint: "write CAST(x AS BIGINT) for SIGNED; UNSIGNED needs a wider type, such as DECIMAL(20,0) for BIGINT UNSIGNED"}
+	hzPipesConcat = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
+	hzInterval    = &hazard{name: "INTERVAL expression", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSnowflake, dClickHouse}, hint: "use the target's date arithmetic functions"}
 	// Bind parameters and variables (?, $1, :name, @name, @@name, ...) are
 	// translated or refused by the parameter stage (params.go), which sees
 	// the source token order.

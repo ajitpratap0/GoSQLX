@@ -72,6 +72,11 @@ func sourceOnlyType(t string) bool {
 // containsFold reports whether s contains the lower-case ASCII word w,
 // ignoring case, without allocating.
 func containsFold(s, w string) bool {
+	return indexFold(s, w) >= 0
+}
+
+// indexFold is strings.Index for a lower-case word w, ignoring letter case.
+func indexFold(s, w string) int {
 	for i := 0; i+len(w) <= len(s); i++ {
 		j := 0
 		for ; j < len(w); j++ {
@@ -80,8 +85,8 @@ func containsFold(s, w string) bool {
 			}
 		}
 		if j == len(w) {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }

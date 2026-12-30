@@ -1,0 +1,52 @@
+name: GoSQLX rollout review
+description: Review schema changes on Linux only. Requires Bash, /usr/bin/python3 (3.9+) and a trusted preinstalled GoSQLX CLI.
+inputs:
+  base-schema:
+    description: Original CREATE TABLE snapshot in the workspace
+    required: true
+  head-schema:
+    description: Proposed CREATE TABLE snapshot in the workspace
+    required: true
+  old:
+    description: Original SQL file or directory
+    required: true
+  new:
+    description: Proposed SQL file or directory (defaults to old)
+    required: false
+  overlap-schema:
+    description: Intermediate CREATE TABLE snapshot
+    required: false
+  default-schema:
+    description: Default schema name in multi-schema snapshots
+    required: false
+  workload:
+    description: Optional local workload JSON manifest
+    required: false
+  dialect:
+    description: SQL dialect
+    default: postgresql
+    required: false
+  gate:
+    description: Use advisory, breaks, or strict. Strict fails even on compatible binding or column changes.
+    default: advisory
+    required: false
+outputs:
+  report:
+    description: Absolute path to a potentially sensitive runner-local JSON report. Delete after use.
+    value: ${{ steps.review.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - id: review
+      shell: bash
+      env:
+        REVIEW_BASE_SCHEMA: ${{ inputs.base-schema }}
+        REVIEW_HEAD_SCHEMA: ${{ inputs.head-schema }}
+        REVIEW_OLD: ${{ inputs.old }}
+        REVIEW_NEW: ${{ inputs.new }}
+        REVIEW_OVERLAP_SCHEMA: ${{ inputs.overlap-schema }}
+        REVIEW_DEFAULT_SCHEMA: ${{ inputs.default-schema }}
+        REVIEW_WORKLOAD: ${{ inputs.workload }}
+        REVIEW_DIALECT: ${{ inputs.dialect }}
+        REVIEW_GATE: ${{ inputs.gate }}
+      run: /usr/bin/python3 -I "$GITHUB_ACTION_PATH/review.py"

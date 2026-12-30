@@ -15,6 +15,7 @@
 package security
 
 import (
+	"math"
 	"strings"
 	"sync"
 	"unicode"
@@ -34,12 +35,28 @@ const (
 )
 
 // token is a lexical token; start and end are byte offsets into the lexed
-// text, which has the same length as the caller's original SQL.
+// text, which has the same length as the caller's original SQL. They are int32
+// because a long script holds hundreds of thousands of tokens.
 type token struct {
 	kind       tokKind
 	kw         kwID
 	open       bool // string or quoted identifier without a closing quote
-	start, end int
+	start, end int32
+}
+
+// Offsets must fit a token: ScanSQL lexes nothing above MaxScanInputSize, and
+// this stops compiling if that limit is ever raised to 2 GiB or more.
+const _ = int32(MaxScanInputSize)
+
+// offset converts a byte offset into the lexed text. It saturates, so a larger
+// offset can never wrap to a negative one.
+func offset(i int) int32 {
+	return int32(min(i, math.MaxInt32)) // #nosec G115 -- capped, and offsets are never negative
+}
+
+// newToken returns the token of kind k that spans s[start:end].
+func newToken(k tokKind, start, end int) token {
+	return token{kind: k, start: offset(start), end: offset(end)}
 }
 
 // comment is a comment that lexSQL skipped.
@@ -171,7 +188,7 @@ func lexSQL(s string, o lexOpts, out *lexed) {
 	i := 0
 	if o.startQuote != 0 {
 		end, closed := scanQuoted(s, 0, o.startQuote, o.backslash)
-		out.toks = append(out.toks, token{kind: tkStr, open: !closed, start: 0, end: end})
+		out.toks = append(out.toks, token{kind: tkStr, open: !closed, end: offset(end)})
 		if !closed {
 			out.unterminated = o.startQuote
 			return
@@ -217,27 +234,27 @@ func lexSQL(s string, o lexOpts, out *lexed) {
 			start := i
 			bs := o.backslash
 			if n := len(out.toks); n > 0 {
-				if p := out.toks[n-1]; p.kind == tkWord && p.end == i && p.end-p.start == 1 {
+				if p := out.toks[n-1]; p.kind == tkWord && int(p.end) == i && p.end-p.start == 1 {
 					switch s[p.start] {
 					case 'N', 'n', 'X', 'x', 'B', 'b', 'Q', 'q':
-						start = p.start
+						start = int(p.start)
 						out.toks = out.toks[:n-1]
 					case 'E', 'e':
-						start = p.start
+						start = int(p.start)
 						bs = true
 						out.toks = out.toks[:n-1]
 					}
 				}
 			}
 			end, closed := scanQuoted(s, i+1, '\'', bs)
-			out.toks = append(out.toks, token{kind: tkStr, open: !closed, start: start, end: end})
+			out.toks = append(out.toks, token{kind: tkStr, open: !closed, start: offset(start), end: offset(end)})
 			if !closed {
 				out.unterminated = '\''
 			}
 			i = end
 		case c == '"' || c == '`':
 			end, closed := scanQuoted(s, i+1, c, o.backslash && c == '"')
-			out.toks = append(out.toks, token{kind: tkQIdent, open: !closed, start: i, end: end})
+			out.toks = append(out.toks, token{kind: tkQIdent, open: !closed, start: offset(i), end: offset(end)})
 			if !closed && c == '"' {
 				out.unterminated = '"'
 			}
@@ -245,10 +262,10 @@ func lexSQL(s string, o lexOpts, out *lexed) {
 		case c == '[':
 			// T-SQL [identifier]; a subscript such as a[1] stays punctuation.
 			if end := bracketIdentEnd(s, i, out); end > 0 {
-				out.toks = append(out.toks, token{kind: tkQIdent, start: i, end: end})
+				out.toks = append(out.toks, newToken(tkQIdent, i, end))
 				i = end
 			} else {
-				out.toks = append(out.toks, token{kind: tkPunct, start: i, end: i + 1})
+				out.toks = append(out.toks, newToken(tkPunct, i, i+1))
 				i++
 			}
 		case c == '$':
@@ -257,13 +274,13 @@ func lexSQL(s string, o lexOpts, out *lexed) {
 				for j < len(s) && digit(s[j]) {
 					j++
 				}
-				out.toks = append(out.toks, token{kind: tkParam, start: i, end: j})
+				out.toks = append(out.toks, newToken(tkParam, i, j))
 				i = j
 				continue
 			}
 			// Dollar-quoted bodies were blanked by stripDollarQuotedStrings where
 			// every interpretation agrees; an ambiguous opener stays code.
-			out.toks = append(out.toks, token{kind: tkOp, start: i, end: i + 1})
+			out.toks = append(out.toks, newToken(tkOp, i, i+1))
 			i++
 		case wordStart(c) || (c == '@' && i+1 < len(s) && (wordStart(s[i+1]) || s[i+1] == '@')) ||
 			(c == '#' && i+1 < len(s) && wordStart(s[i+1])):
@@ -271,7 +288,7 @@ func lexSQL(s string, o lexOpts, out *lexed) {
 			for j < len(s) && (wordPart(s[j]) || s[j] == '@' && c == '@') {
 				j++
 			}
-			tk := token{kind: tkWord, start: i, end: j}
+			tk := newToken(tkWord, i, j)
 			tk.kw = keywordID(s[i:j])
 			if tk.kw != kwNone {
 				out.kwSeen |= 1 << tk.kw
@@ -292,24 +309,24 @@ func lexSQL(s string, o lexOpts, out *lexed) {
 				}
 			}
 		numDone:
-			out.toks = append(out.toks, token{kind: tkNum, start: i, end: j})
+			out.toks = append(out.toks, newToken(tkNum, i, j))
 			i = j
 		case c == '?':
-			out.toks = append(out.toks, token{kind: tkParam, start: i, end: i + 1})
+			out.toks = append(out.toks, newToken(tkParam, i, i+1))
 			i++
 		case c == ':' && i+1 < len(s) && wordStart(s[i+1]) && !prevIsOperand(out, i):
 			j := i + 1
 			for j < len(s) && wordPart(s[j]) {
 				j++
 			}
-			out.toks = append(out.toks, token{kind: tkParam, start: i, end: j})
+			out.toks = append(out.toks, newToken(tkParam, i, j))
 			i = j
 		case c == '(' || c == ')' || c == ',' || c == ';' || c == '.' || c == '{' || c == '}' || c == ']':
-			out.toks = append(out.toks, token{kind: tkPunct, start: i, end: i + 1})
+			out.toks = append(out.toks, newToken(tkPunct, i, i+1))
 			i++
 		default:
 			n := operatorLen(s, i)
-			out.toks = append(out.toks, token{kind: tkOp, start: i, end: i + n})
+			out.toks = append(out.toks, newToken(tkOp, i, i+n))
 			i += n
 		}
 	}
@@ -327,7 +344,7 @@ func prevIsOperand(out *lexed, i int) bool {
 		return false
 	}
 	p := out.toks[n-1]
-	if p.end != i {
+	if int(p.end) != i {
 		return false
 	}
 	switch p.kind {
@@ -342,7 +359,7 @@ func prevIsOperand(out *lexed, i int) bool {
 func bracketIdentEnd(s string, i int, out *lexed) int {
 	if n := len(out.toks); n > 0 {
 		p := out.toks[n-1]
-		if p.end == i && (p.kind == tkWord || p.kind == tkNum || p.kind == tkQIdent ||
+		if int(p.end) == i && (p.kind == tkWord || p.kind == tkNum || p.kind == tkQIdent ||
 			p.kind == tkPunct && (s[p.start] == ')' || s[p.start] == ']')) {
 			return 0
 		}
@@ -605,7 +622,7 @@ func hashOperator(s string, i int, out *lexed) bool {
 	if i+1 < len(s) && (s[i+1] == '>' || s[i+1] == '-') {
 		return true
 	}
-	if n := len(out.toks); n > 0 && out.toks[n-1].kind == tkOp && out.toks[n-1].end == i && s[i-1] == '<' {
+	if n := len(out.toks); n > 0 && out.toks[n-1].kind == tkOp && int(out.toks[n-1].end) == i && s[i-1] == '<' {
 		return true
 	}
 	return false

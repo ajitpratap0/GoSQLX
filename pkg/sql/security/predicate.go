@@ -1052,7 +1052,7 @@ func (t *textScan) findTautologies(lo, hi int) {
 		desc = "Always-true AND condition detected (tautology): " + snippet
 		risk = andTautologyRisk
 	}
-	t.sink.add(at, bestSev, PatternTautology, key, desc, risk, tautologySuggestion)
+	t.sink.add(int(at), bestSev, PatternTautology, key, desc, risk, tautologySuggestion)
 }
 
 // Texts shared by the text and AST scans.

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./motion.css";
 @plugin "@tailwindcss/typography";
 
 /* ==========================================================================
@@ -43,7 +44,6 @@
   --dot-yellow: #FEBC2E;
   --dot-green: #28C840;
   --hero-glow-strength: 1;
-  --hero-dot-strength: 3%;
 
   --danger: #F87171;
   --ok: #4ADE80;
@@ -93,7 +93,6 @@ html.light {
   --accent-warm: #9A3412;
   --accent-warm-decor: #F97316;
   --hero-glow-strength: 0.5;
-  --hero-dot-strength: 14%;
 
   --danger: #B91C1C;
   --ok: #166534;
@@ -263,8 +262,26 @@ body {
   margin-right: auto;
 }
 
+/* Homepage sections share the header's width, so every left edge lines up. */
+.home-section {
+  padding-block: clamp(3.5rem, 6vw, 5rem);
+  border-top: 1px solid var(--border);
+}
+
+/* The last section already keeps its distance from the footer. */
+#main-content:has(> .home-section:last-child) + * footer { margin-top: 0; }
+
+.home-width {
+  width: 100%;
+  max-width: 80rem;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 2.5vw, 2rem);
+}
+
 /* Scrollbar */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); }
@@ -302,30 +319,115 @@ body {
   outline: none;
 }
 
-/* Respect prefers-reduced-motion for all animations */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
+/* ==========================================================================
+   PARSE DEMO (src/components/home/ParsePipeline.tsx)
+   One query moves through three stages: text, tokens, tree. Every position is
+   worked out from --p, the progress of the demo: 0 is the text, 1 the
+   finished tree. A stage moves during the first half of its scroll step
+   (useScrollSteps) and can be read during the second. x positions use cqw (percent of the stage) and ch, so the
+   layout holds at every width.
+   ========================================================================== */
+.parse-demo {
+  --p: calc(clamp(0, (var(--steps, 3) - 1) * 2, 1) * 0.455 + clamp(0, (var(--steps, 3) - 2) * 2, 1) * 0.545);
+}
+.parse-stage {
+  --split: clamp(0, (var(--p, 1) - 0.03) / 0.41, 1);
+  --grow: clamp(0, (var(--p, 1) - 0.47) / 0.5, 1);
+  --gap: 2cqw;
+  --height: 20rem;
+  --line: 47.5;  /* where the query sits before it becomes a tree, in percent */
+  container-type: inline-size;
+  position: relative;
+  height: var(--height);
+  overflow: hidden;
+}
+@media (min-width: 768px) {
+  .parse-stage { --gap: 3.4cqw; --height: 23rem; }
 }
 
-/* Scroll reveal: progressive enhancement. Without support, content is simply visible. */
-@keyframes reveal-up {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
+/* --a: how far this token has split off. --b: how far it is on its way into
+   the tree. Tokens start one after another and ease in and out. */
+.parse-token {
+  --a0: clamp(0, var(--split) * 1.6 - var(--i) * 0.085, 1);
+  --b0: clamp(0, var(--grow) * 1.6 - var(--i) * 0.085, 1);
+  --a: calc(var(--a0) * var(--a0) * (3 - 2 * var(--a0)));
+  --b: calc(var(--b0) * var(--b0) * (3 - 2 * var(--b0)));
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-family: var(--font-jetbrains), ui-monospace, monospace;
+  font-size: clamp(0.65rem, 3.3cqw, 1.375rem);
+  line-height: 1;
+  white-space: nowrap;
+  transform: translate(
+    calc((1 - var(--b)) * (50cqw + var(--mid) * 1ch + var(--a) * var(--order) * var(--gap)) + var(--b) * var(--x) * 1cqw),
+    calc(((1 - var(--b)) * var(--line) + var(--b) * var(--y)) * var(--height) / 100)
+  );
+}
+/* FROM and WHERE become field names, so their tokens give way to the labels. */
+.parse-token[data-absorbed] { opacity: clamp(0, 1 - var(--b) * 1.6, 1); }
+
+/* Centres the text on the token's anchor point and carries its chip outline. */
+.parse-text {
+  --kind: var(--fg);
+  display: block;
+  translate: -50% -50%;
+  padding: 0.35em 0.5em;
+  border: 1px solid color-mix(in srgb, var(--code-border) calc(var(--a) * 100%), transparent);
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--code-bg) calc(var(--a) * 100%), transparent);
+  color: color-mix(in srgb, var(--kind) calc(var(--a) * 100%), var(--fg));
+}
+[data-kind='keyword'] > .parse-text { --kind: var(--accent); }
+[data-kind='name'] > .parse-text { --kind: var(--ok); }
+[data-kind='number'] > .parse-text { --kind: var(--cyan); }
+.parse-token[data-on] > .parse-text { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+
+.parse-caption {
+  position: absolute;
+  left: 0;
+  top: 1.4rem;
+  translate: -50% 0;
+  font-size: 0.625rem;
+  color: var(--fg-muted);
+  opacity: clamp(0, var(--b) * 3 - 2, 1);
+}
+@media (min-width: 768px) {
+  .parse-caption { top: 1.6rem; font-size: 0.75rem; }
+}
+.parse-caption[data-for='tokens'] { opacity: clamp(0, var(--a) * 2 - 1 - var(--b) * 5, 1); }
+/* Neighbouring token names would collide on one line, so every other one drops. */
+.parse-caption[data-for='tokens'][data-low] { top: 2.5rem; }
+
+/* The branches are uncovered from the root down as the tokens arrive. */
+.parse-branches {
+  --c0: clamp(0, var(--grow) * 1.6 - 0.6, 1);
+  --c: calc(var(--c0) * var(--c0) * (3 - 2 * var(--c0)));
+  position: absolute;
+  inset: 0;
+  mask-image: linear-gradient(#000 calc(var(--c) * 130% - 30%), transparent calc(var(--c) * 130%));
 }
 
+/* The translation comes out from behind the MySQL query as the page scrolls
+   (src/components/home/DialectSwitcher.tsx). */
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
-    .reveal {
-      animation: reveal-up linear both;
-      animation-timeline: view();
-      animation-range: entry 0% entry 30%;
+    .drawn-out {
+      animation: draw-out 1s linear both;
+      animation-timeline: --track;
+      animation-range: cover 40svh cover 75svh;
     }
   }
+}
+@keyframes draw-out { from { opacity: 0; transform: translateY(-60%); } }
+@media (min-width: 768px) {
+  @keyframes draw-out { from { opacity: 0; transform: translateX(-60%); } }
+}
+
+/* The rule beside each stage fills while that stage plays. */
+.parse-step-fill { transform: scaleX(clamp(0, (var(--steps, 3) - var(--step)) * 2, 1)); }
+@media (min-width: 1024px) {
+  .parse-step-fill { transform: scaleY(clamp(0, (var(--steps, 3) - var(--step)) * 2, 1)); }
 }
 
 /* Literal operators: no programming ligatures (!=, :=, <=, ->) in any code (#810) */

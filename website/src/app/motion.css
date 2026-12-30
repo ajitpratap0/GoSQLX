@@ -1,0 +1,206 @@
+/* ==========================================================================
+   THE SITE'S MOTION SYSTEM
+
+   1. The page scroll moves everything. Every block of every section comes in
+      and goes out with .reveal, and demos draw themselves with
+      useScrollProgress: forwards, backwards, and never a frame behind the page.
+      Nothing plays because it "came into view".
+      A demo with tabs or steps is held in place while the scroll goes through
+      every one of them (useScrollSteps).
+      Only when the page has come to rest, a demo with steps goes on by itself
+      (StepTimer, useInView), and the next scroll continues from there.
+      Any choice by the visitor stops that, and pointing at a part of it
+      ([data-on], [data-linked]) makes it wait.
+      More than five seconds of it needs a pause button.
+   2. A press or swap uses --ease-out. Anything that travels uses the spring:
+      it picks speed up and loses it gradually, and a new target bends its
+      path instead of restarting it.
+   3. A selection is one marker that slides (.marker), not one per item.
+   4. An element that stays on screen moves to its new place (useMoveOnChange);
+      only new content fades in (.swap-in).
+   5. Nothing starts, stops or disappears in one frame: moves slow into their
+      place, and leaving words fade.
+   6. Only transform, opacity, filter: opacity(), clip-path and colour are animated.
+
+   Hooks: src/components/ui/useScrollProgress.ts, useScrollSteps.ts,
+   useMoveOnChange.ts, useLinkedHighlight.ts. JavaScript durations: src/lib/motion.ts.
+   ========================================================================== */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* A critically damped spring: no bounce. The same one as SPRING in src/lib/motion.ts. */
+  --ease-spring: linear(0, 0.035 4%, 0.115 8%, 0.216 12%, 0.322 16%, 0.424 20%, 0.540 25%, 0.639 30%, 0.736 36%, 0.809 42%, 0.880 50%, 0.935 60%, 0.971 72%, 0.991 86%, 1);
+  --dur-press: 160ms;  /* hover, press, focus */
+  --dur-swap: 220ms;   /* content replaced in place, dialogs */
+  --dur-move: 480ms;   /* something travels: markers, words. Use with --ease-spring */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* How a block travels with the page: it rises into place over the lower part of
+   the screen, and fades as its last part goes under the header. Scrolling back
+   plays the same in reverse. Without support, content is simply visible.
+   .leaves only does the second half, for what is on screen when the page opens.
+
+   Distances are screen heights, not the block's own height: a one-line heading
+   would otherwise be done before anyone sees it. The caps let the last block of
+   a page finish. The scroll position sets the pace; the 1s only stops the
+   minifier from writing 0s, which would end every animation at once. */
+@keyframes reveal-fade { from { opacity: 0; } }
+@keyframes reveal-rise { from { transform: translateY(4rem); } }
+/* A filter, because Chrome runs two opacity animations on one element outside the
+   compositor, where they lag behind the page. */
+@keyframes leave { to { filter: opacity(0); } }
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .reveal {
+      --from: var(--reveal-shift, 0px);
+      animation: reveal-fade 1s linear both, reveal-rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both, leave 1s linear forwards;
+      animation-timeline: view(0px);  /* 0px: auto would add the scroll-padding of the page */
+      animation-range:
+        cover var(--from) cover calc(var(--from) + min(18svh, 9rem)),
+        cover var(--from) cover calc(var(--from) + min(45svh, 24rem)),
+        cover calc(100% - 9rem) cover calc(100% - 4rem);  /* 4rem: the header */
+    }
+    .leaves {
+      animation: leave 1s linear forwards;
+      animation-timeline: view(0px);  /* 0px: auto would add the scroll-padding of the page */
+      animation-range: cover calc(100% - 9rem) cover calc(100% - 4rem);
+    }
+  }
+}
+
+/* A demo that stays in place while the page scrolls through its --count tabs or
+   steps (useScrollSteps). Its children come in on the same curve as .reveal. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 540px) {
+  .scroll-track::after {
+    content: '';
+    display: block;
+    height: calc(var(--count) * var(--per-step, 36svh));
+  }
+  .scroll-pin {
+    position: sticky;
+    top: var(--pin-top, 5rem);
+  }
+  .scroll-pin .reveal { animation: none; }
+  @supports (animation-timeline: view()) {
+    .scroll-track {
+      view-timeline: --track block 0px;
+      animation: leave 1s linear forwards;
+      animation-timeline: view(0px);
+      animation-range: cover calc(100% - 9rem) cover calc(100% - 4rem);
+    }
+    /* They follow the track, because what is held in place has no way of its own to measure. */
+    .scroll-pin > * {
+      --from: 0px;
+      animation: reveal-fade 1s linear both, reveal-rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both;
+      animation-timeline: --track;
+      animation-range:
+        cover var(--from) cover calc(var(--from) + min(18svh, 9rem)),
+        cover var(--from) cover calc(var(--from) + min(45svh, 24rem));
+    }
+    .scroll-pin > * ~ * { --from: 10svh; }
+  }
+}
+
+/* The sliding selection marker, for --count equal cells. --at is the selected
+   cell; useScrollSteps sets it from the scroll. */
+.marker {
+  position: absolute;
+  left: 0;
+  width: calc(100% / var(--count));
+  transform: translateX(calc(var(--at, 0) * 100%));
+  pointer-events: none;
+}
+.marker-glide { transition: transform var(--dur-move) var(--ease-spring); }
+
+.pressable {
+  transition: background-color var(--dur-press), border-color var(--dur-press), transform var(--dur-press) var(--ease-out);
+}
+.pressable:active { transform: scale(0.97); }
+
+/* Header links: a rule grows under the hovered link and stays under the current page. */
+.nav-link::after {
+  content: '';
+  position: absolute;
+  inset: auto 0.75rem 0.25rem;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--fg-subtle);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform var(--dur-swap) var(--ease-out);
+}
+.nav-link:hover::after { transform: scaleX(1); }
+.nav-link[aria-current]::after {
+  background: var(--brand);
+  transform: scaleX(1);
+}
+
+/* Arrow that leads a link's direction of travel. Decorative: empty alt text. */
+.link-arrow::after {
+  content: '\2192';
+  content: '\2192' / '';
+  display: inline-block;
+  margin-left: 0.375rem;
+  transition: transform var(--dur-swap) var(--ease-out);
+}
+.link-arrow:hover::after { transform: translateX(0.25rem); }
+
+/* A whole row that is one link. Its .row-arrow leads the way. */
+.row-link { transition: background-color var(--dur-press); }
+.row-link:active { background-color: color-mix(in srgb, var(--fg) 5%, transparent); }
+.row-arrow { transition: transform var(--dur-swap) var(--ease-out), color var(--dur-press); }
+.row-link:hover .row-arrow { color: var(--fg); transform: translateX(0.25rem); }
+
+/* A line that fills as the whole page is read. Hidden where unsupported. */
+@keyframes read-line { from { transform: scaleX(0); } }
+.read-line { display: none; }
+@supports (animation-timeline: scroll()) {
+  .read-line {
+    display: block;
+    height: 2px;
+    background: var(--brand);
+    transform-origin: left;
+    animation: read-line linear both;
+    animation-timeline: scroll(root);
+  }
+}
+
+/* The time left before a demo takes its next step. Hidden, so never finished,
+   with reduced motion. */
+@keyframes step-timer { from { transform: scaleX(0); } }
+.step-timer {
+  display: block;
+  transform-origin: left;
+  animation: step-timer var(--seconds) linear both paused;
+}
+[data-in-view] .step-timer { animation-play-state: running; }
+[data-in-view]:has(:focus-visible, [data-on], [data-linked]) .step-timer { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .step-timer { display: none; }
+}
+
+/* New content in a place that held other content (tab panels, demo output). */
+@keyframes swap-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+.swap-in { animation: swap-in var(--dur-swap) var(--ease-out); }
+
+/* Parts of two views that show the same thing (useLinkedHighlight). */
+[data-link] {
+  border-radius: 0.25rem;
+  transition: background-color var(--dur-press), box-shadow var(--dur-press);
+}
+[data-link][data-linked] {
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+dialog[open], dialog[open]::backdrop { animation: swap-in var(--dur-swap) var(--ease-out); }

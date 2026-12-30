@@ -94,7 +94,7 @@ export default async function CompetitorComparePage({ params }: Props) {
 
       <section className="section-padding pb-10">
         <div className="container-width max-w-3xl">
-          <GlassCard className="p-6" hover={false}>
+          <GlassCard className="p-6">
             <dl className="grid gap-3 text-sm sm:grid-cols-[10rem_1fr]">
               {page.facts.map((f) => (
                 <div key={f.label} className="contents">
@@ -129,7 +129,7 @@ export default async function CompetitorComparePage({ params }: Props) {
 
       <section className="section-padding pb-10">
         <div className="container-width max-w-3xl grid gap-6 md:grid-cols-2">
-          <GlassCard className="p-6" hover={false}>
+          <GlassCard className="p-6">
             <h2 className="text-lg font-bold text-fg">Pick {page.short} when</h2>
             <ul className="mt-3 list-disc pl-5 space-y-2 text-sm text-fg-muted">
               {page.pickThem.map((t) => (
@@ -137,7 +137,7 @@ export default async function CompetitorComparePage({ params }: Props) {
               ))}
             </ul>
           </GlassCard>
-          <GlassCard className="p-6" hover={false}>
+          <GlassCard className="p-6">
             <h2 className="text-lg font-bold text-fg">Pick GoSQLX when</h2>
             <ul className="mt-3 list-disc pl-5 space-y-2 text-sm text-fg-muted">
               {page.pickGoSQLX.map((t) => (
@@ -158,7 +158,7 @@ export default async function CompetitorComparePage({ params }: Props) {
               {run.method.count} runs &middot; measured {measuredOn} &middot; {them.name}{' '}
               <code className="font-mono">{them.version}</code>. Lower is faster.
             </p>
-            <GlassCard className="p-0 overflow-x-auto" hover={false}>
+            <GlassCard className="p-0 overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-fg/[0.06] text-fg-muted">
@@ -224,9 +224,7 @@ export default async function CompetitorComparePage({ params }: Props) {
 
       <section className="section-padding pb-24">
         <div className="container-width text-center">
-          <Link href="/docs/getting-started">
-            <Button>Try GoSQLX</Button>
-          </Link>
+          <Button href="/docs/getting-started">Try GoSQLX</Button>
         </div>
       </section>
     </div>

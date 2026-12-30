@@ -434,11 +434,13 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 // MySQL # comments, as opposed to /* */.
 func isLineText(text string) bool { return text != "" && !strings.HasPrefix(text, "/*") }
 
-// normalizeCommentText uses LF endings, including the CR a line comment can
-// retain from a source CRLF terminator.
+// normalizeCommentText uses LF endings. A line comment loses the CR it can
+// retain from a source CRLF terminator, and any other CR in it becomes a
+// space: as a line feed it would end the comment and turn the rest of its
+// text into SQL.
 func normalizeCommentText(text string) string {
-	if strings.HasPrefix(text, "--") {
-		text = strings.TrimSuffix(text, "\r")
+	if isLineText(text) {
+		return strings.ReplaceAll(strings.TrimSuffix(text, "\r"), "\r", " ")
 	}
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }

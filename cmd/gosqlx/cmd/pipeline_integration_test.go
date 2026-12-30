@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/internal/racedetect"
 )
 
 // TestPipelineIntegration checks piped input with and without the explicit
@@ -34,7 +36,13 @@ func TestPipelineIntegration(t *testing.T) {
 	dir := t.TempDir()
 	writeIn(t, dir, ".gosqlx.yml", "{}\n")
 	bin := filepath.Join(dir, "gosqlx.exe")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "..").CombinedOutput(); err != nil {
+	build := []string{"build", "-o", bin}
+	if racedetect.Enabled {
+		// go test -race has compiled the packages with -race only. Without
+		// the flag they are all compiled again, inside the package's time limit.
+		build = append(build, "-race")
+	}
+	if out, err := exec.CommandContext(t.Context(), "go", append(build, "..")...).CombinedOutput(); err != nil {
 		t.Fatalf("build gosqlx: %v\n%s", err, out)
 	}
 

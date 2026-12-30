@@ -960,8 +960,9 @@ func Fingerprint(sql string, opts ...Option) (string, error) {
 // literals, and the semantic translations described in package transpiler).
 // Coverage is best-effort. A construct listed in the package transpiler
 // tables that the target cannot represent returns a
-// *transpiler.UnsupportedConstructError, and the rendered SQL must parse with
-// the target dialect's parser. A function that no table lists is not checked
+// *transpiler.UnsupportedConstructError (several are returned together in a
+// *transpiler.UnsupportedConstructsError), and the rendered SQL must parse with
+// the target dialect's parser. Comments are kept. A function that no table lists is not checked
 // for its meaning, so it can pass through unchanged. SQL that both dialects
 // accept but evaluate differently is rewritten where the tree proves its
 // meaning (NULL ordering, date arithmetic, integer division, MySQL CAST

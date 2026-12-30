@@ -57,6 +57,9 @@ type UnsupportedConstructError struct {
 	Output bool
 	// Hint suggests an alternative, when there is one.
 	Hint string
+	// Statement is the 1-based number of the source statement that holds the
+	// construct. It is set in an UnsupportedConstructsError only.
+	Statement int
 	// Cause is the target parser error for an Output failure, or the error
 	// a rewrite rule returned.
 	Cause error
@@ -1598,29 +1601,17 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	}
 	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}
 	w.run(reflect.ValueOf(stmt))
-	if len(w.found) > 0 {
-		return firstError(w.found)
-	}
 	if w.plusToConcat && mysqlFamily(to) {
 		// || is logical OR there: the concatenation becomes CONCAT().
-		return rules.PgConcatToConcatFor(to)(stmt)
-	}
-	return nil
-}
-
-// firstError returns the error with the earliest source position.
-func firstError(found []*UnsupportedConstructError) error {
-	best := found[0]
-	for _, e := range found[1:] {
-		if before(e.Pos, best.Pos) {
-			best = e
+		if err := rules.PgConcatToConcatFor(to)(stmt); err != nil && len(w.found) == 0 {
+			return err
 		}
 	}
-	return best
+	return allFound(w.found)
 }
 
-// checkTarget returns an UnsupportedConstructError for the first construct
-// (by source position) the target cannot represent. groupingCalls is false
+// checkTarget returns the constructs the target cannot represent, as one
+// UnsupportedConstructError or an UnsupportedConstructsError. groupingCalls is false
 // only when the source text cannot hold a GROUPING() call.
 func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls bool) error {
 	if from == to || stmt == nil || !(hazardKnown(to) || groupingKnown(to)) {
@@ -1630,17 +1621,14 @@ func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls
 	w.placeValues(stmt, valuesStatement)
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) > 0 {
-		return firstError(w.found)
+		return allFound(w.found)
 	}
 	// A refusal that names the statement as a whole comes after the ones
 	// that name the part of it the target rejects.
 	if e := checkEngineStatement(stmt, from, to); e != nil {
 		return e
 	}
-	if len(w.late) > 0 {
-		return firstError(w.late)
-	}
-	return nil
+	return allFound(w.late)
 }
 
 // before orders locations; an unknown (zero) location sorts last.

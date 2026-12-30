@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import sample from '../src/generated/playground-sample.json' with { type: 'json' };
+import samples from '../src/generated/playground-sample.json' with { type: 'json' };
 import { countBoard, headline, seriousOf } from '../src/components/playground/answerText.ts';
 import { boardRows } from '../src/components/playground/boardRows.ts';
 import { answerQuery, plainMessage } from '../src/components/playground/answers.ts';
 import { EXAMPLES } from '../src/components/playground/examples.ts';
+
+const sample = samples[0];
 import { findingsOf, notesOf } from '../src/components/playground/findingList.ts';
 import { fixCandidates, oneSlip } from '../src/components/playground/fixes.ts';
 import { goString, goSnippet, TASKS } from '../src/components/playground/goSnippet.ts';

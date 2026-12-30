@@ -48,6 +48,20 @@
 /* Answers to the last valid SQL, while the SQL on screen has an error. */
 .pg-answers[data-old] { filter: grayscale(1); }
 
+/* The tool is held while the page scroll goes through the examples. It is on the
+   first screen, so it doesn't come in. When the visitor uses it, that ends. */
+.pg-try { overflow-anchor: none; }
+.pg-try .scroll-pin > * { animation: none; }
+.pg-try[data-own]::after { content: none; }
+.pg-try[data-own] .scroll-pin { position: static; }
+.pg-try-mark {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  clip-path: inset(0 calc(100% - var(--right)) 0 var(--left) round 0.5rem);
+  pointer-events: none;
+}
+
 /* The Go program keeps one height, so nothing moves between tasks. */
 .pg-program { height: clamp(12rem, 100svh - 19rem, 30rem); overflow: auto; }
 /* While it is held in place, the page scroll also takes the visitor to the end

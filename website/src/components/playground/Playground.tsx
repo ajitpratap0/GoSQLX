@@ -1,6 +1,6 @@
 'use client';
 import "./playground.css";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { highlightSql } from "@/lib/sql-highlight";
 import { BOARD, type BoardDialect } from "./answers";
 import type { SqlRange } from "./astLink";
@@ -9,6 +9,7 @@ import { DialectBoard } from "./DialectBoard";
 import { DIALECTS, DIALECT_NAMES, dialectLabel } from "./dialects";
 import type { EditorErrorMarker } from "./editorDiagnostics";
 import type { HighlightSource } from "./editorHighlight";
+import { ExampleChips } from "./ExampleChips";
 import { EXAMPLES, type Example } from "./examples";
 import { Findings, SyntaxError } from "./Findings";
 import { findingsOf, notesOf } from "./findingList";
@@ -17,6 +18,7 @@ import { Headline } from "./Headline";
 import { countBoard, headline, problemHeadline } from "./answerText";
 import { boardRows } from "./boardRows";
 import { MOVE, reducedMotion } from "@/lib/motion";
+import { useScrollSteps } from "@/components/ui/useScrollSteps";
 import { hasComments } from "./sqlChanges";
 import { Outline } from "./Outline";
 import { factsOf, outline } from "./treeRows";
@@ -119,6 +121,11 @@ export default function Playground() {
   const [caret, setCaret] = useState<{ text: () => string; offset: number } | null>(null);
   const [link, setLink] = useState<SqlRange | null>(null);
   const [reveal, setReveal] = useState<{ line: number; column: number } | null>(null);
+  /** Whether the visitor has started to use the tool. From then on the page scroll leaves the query alone. */
+  const [own, setOwn] = useState(false);
+  const takeOver = useCallback(() => {
+    setOwn(true);
+  }, []);
   /** What an example or a conversion replaced, for Undo. */
   const [replaced, setReplaced] = useState<Draft | null>(null);
 
@@ -130,6 +137,7 @@ export default function Playground() {
     const load = (kept: Draft | null) => {
       if (!kept) return;
       setWanted(true);
+      setOwn(true);
       setGlide(false);
       setSql(kept.sql);
       setDialect(kept.dialect);
@@ -150,9 +158,11 @@ export default function Playground() {
     };
   }, []);
   useEffect(() => {
+    // An example that only came by with the scroll is not a draft.
+    if (!own) return;
     if (sql !== EXAMPLES[0].sql || dialect !== EXAMPLES[0].dialect) keepDraft({ sql, dialect });
     else if (touched.current) dropDraft();
-  }, [sql, dialect]);
+  }, [own, sql, dialect]);
 
   const answers = current ?? SAMPLE;
   const shown = valid ?? SAMPLE;
@@ -271,6 +281,39 @@ export default function Playground() {
     } else replace(example, false);
   };
 
+  // Until the visitor uses the tool, the page scroll goes through the examples.
+  const track = useRef<HTMLDivElement>(null);
+  const held = useRef<HTMLDivElement>(null);
+  const go = useScrollSteps(track, held, {
+    count: EXAMPLES.length,
+    top: 72,
+    onStep: (i) => {
+      const next = EXAMPLES[i];
+      if (own || next.sql === sql) return;
+      setGlide(false);
+      setSql(next.sql);
+      setDialect(next.dialect);
+      setCaret(null);
+      setLink(null);
+    },
+  });
+  const pickExample = (example: Example, i: number) => {
+    if (own) loadExample(example);
+    else go(i);
+  };
+  // The room for scrolling through the examples goes away without anything moving on the screen.
+  useLayoutEffect(() => {
+    const el = track.current;
+    const pin = held.current;
+    if (!own || !el || !pin) return;
+    const from = pin.getBoundingClientRect().top;
+    const below = el.getBoundingClientRect().bottom;
+    const passed = below < 0;
+    el.setAttribute("data-own", "");
+    const by = passed ? el.getBoundingClientRect().bottom - below : pin.getBoundingClientRect().top - from;
+    if (Math.abs(by) > 0.5) window.scrollBy({ top: by, behavior: "instant" });
+  }, [own]);
+
   const tidy = answers.formatted !== null && answers.sql === sql && answers.formatted.trim() !== sql.trim() ? answers.formatted : null;
   const shareLink = () => location.origin + location.pathname + toFragment({ sql, dialect });
   const tooLong = sql.length > MAX_LINK;
@@ -289,32 +332,20 @@ export default function Playground() {
 
   return (
     <div>
-      {/* One block: a single line this close to the header would already be fading at rest. */}
-      <div className="leaves">
-        <Headline pieces={pieces} />
-
-      <div className="mt-3">
-        <div className="pg-scroll-x -mx-1 flex max-w-full items-center gap-1 overflow-x-auto px-1" role="group" aria-label="Example queries">
-          <span className="shrink-0 pr-1 text-sm text-fg-muted">Try</span>
-          {EXAMPLES.map((example) => (
-            <button
-              key={example.label}
-              type="button"
-              aria-pressed={example === activeExample}
-              onClick={() => {
-                loadExample(example);
-              }}
-              className="pg-chip pressable inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-sm text-fg-muted hover:bg-fg/[0.07] hover:text-fg aria-pressed:bg-fg/[0.09] aria-pressed:text-fg pointer-coarse:min-h-11"
-            >
-              {example.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      </div>
       <Announcer text={plain} />
+      <div ref={track} className="scroll-track pg-try" style={{ "--count": EXAMPLES.length } as CSSProperties}>
+      <div ref={held} className="scroll-pin">
+      <div>
+        <Headline pieces={pieces} />
+        <ExampleChips active={activeExample} scrolled={!own} onPick={pickExample} />
+      </div>
 
-      <div ref={stageRef} className="pg-stage leaves mt-3 grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div
+        ref={stageRef}
+        onClickCapture={takeOver}
+        onFocusCapture={takeOver}
+        className="pg-stage mt-3 grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+      >
         <section aria-label="Your SQL" tabIndex={-1} className="flex min-w-0 flex-col border-border outline-none max-lg:border-b lg:border-r">
           <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-2 border-b border-border pl-4 pr-2">
             <label className="flex items-center gap-1 max-sm:-ml-2 text-sm text-fg-muted">
@@ -420,8 +451,11 @@ export default function Playground() {
         </section>
       </div>
 
+      </div>
+      </div>
+
       <div ref={belowRef} className="mt-10 space-y-16">
-        <div className="pg-answers min-w-0" data-old={old || undefined}>
+        <div className="pg-answers min-w-0" data-old={old || undefined} onClickCapture={takeOver}>
           <Panel
             title="What the parser sees"
             old={old}

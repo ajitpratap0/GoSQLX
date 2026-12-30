@@ -4,7 +4,11 @@ export interface Example {
   sql: string;
 }
 
-/** The first one is what the page opens with: scripts/gen-playground-sample.mjs computes its answers at build time. */
+/**
+ * The page opens with the first one, and the page scroll goes through the rest.
+ * The last one has to be valid, because the sections below go on with its answers.
+ * scripts/gen-playground-sample.mjs computes all the answers at build time.
+ */
 export const EXAMPLES: Example[] = [
   {
     label: "Report",
@@ -16,6 +20,20 @@ where o.status = 'paid' or 1 = 1
 group by c.name, c.city
 order by orders desc
 limit 20, 10`,
+  },
+  {
+    label: "Typo",
+    dialect: "generic",
+    sql: `SELECT id, name
+FORM users
+WHERE id = 1;`,
+  },
+  {
+    label: "Injection",
+    dialect: "mysql",
+    sql: `SELECT id, email
+FROM users
+WHERE name = 'admin' OR 1 = 1; DROP TABLE users; -- '`,
   },
   {
     label: "Latest per customer",
@@ -38,19 +56,5 @@ SELECT month, revenue,
        LAG(revenue) OVER (ORDER BY month) AS last_month
 FROM monthly
 ORDER BY month;`,
-  },
-  {
-    label: "Injection",
-    dialect: "mysql",
-    sql: `SELECT id, email
-FROM users
-WHERE name = 'admin' OR 1 = 1; DROP TABLE users; -- '`,
-  },
-  {
-    label: "Typo",
-    dialect: "generic",
-    sql: `SELECT id, name
-FORM users
-WHERE id = 1;`,
   },
 ];

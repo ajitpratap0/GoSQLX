@@ -1,4 +1,4 @@
-// Writes the answers to the playground's first query, computed by the WebAssembly
+// Writes the answers to the playground's example queries, computed by the WebAssembly
 // build the page ships, so the page shows real results before it has loaded.
 //
 // Usage: node scripts/gen-playground-sample.mjs   (after scripts/build-wasm.sh)
@@ -29,10 +29,12 @@ const api = {
   validate: (sql, dialect) => call(gosqlxValidate, sql, dialect),
 };
 
-const { sql, dialect } = EXAMPLES[0];
-const answers = await answerQuery(api, sql, dialect);
-if (!answers || answers.problem) throw new Error(`the first example does not parse: ${answers?.problem?.message}`);
-const board = await answerBoard(api, sql, dialect);
-writeFileSync(new URL('../src/generated/playground-sample.json', import.meta.url), `${JSON.stringify({ ...answers, board }, null, 2)}\n`);
+const samples = [];
+for (const { label, sql, dialect } of EXAMPLES) {
+  const answers = await answerQuery(api, sql, dialect);
+  if (!answers || (answers.problem && label !== 'Typo')) throw new Error(`the example "${label}" does not parse: ${answers?.problem?.message}`);
+  samples.push(answers.problem ? answers : { ...answers, board: await answerBoard(api, sql, dialect) });
+}
+writeFileSync(new URL('../src/generated/playground-sample.json', import.meta.url), `${JSON.stringify(samples, null, 2)}\n`);
 console.log('gen-playground-sample: wrote src/generated/playground-sample.json');
 process.exit(0);

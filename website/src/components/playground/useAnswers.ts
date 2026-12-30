@@ -1,11 +1,12 @@
 'use client';
 import { startTransition, useEffect, useRef, useState } from "react";
-import sample from "@/generated/playground-sample.json";
+import samples from "@/generated/playground-sample.json";
 import { answerBoard, answerQuery, type Answers } from "./answers";
 import type { GoSQLXApi } from "./WasmLoader";
 
-/** What the build computed for the first example. */
-export const SAMPLE = sample as unknown as Answers;
+/** What the build computed for the examples. */
+const SAMPLES = samples as unknown as Answers[];
+export const SAMPLE = SAMPLES[0];
 
 /** From this size on, the other dialects wait for a pause in typing. */
 const LARGE = 6000;
@@ -62,5 +63,8 @@ export function useAnswers(api: GoSQLXApi | null, sql: string, dialect: string):
     };
   }, [api, sql, dialect]);
 
-  return state;
+  // The examples have their answers at once, also while the parser is loading.
+  if (state.current?.sql === sql && state.current.dialect === dialect) return state;
+  const sample = SAMPLES.find((s) => s.sql === sql && s.dialect === dialect);
+  return sample ? { current: sample, valid: sample.problem ? state.valid : sample } : state;
 }

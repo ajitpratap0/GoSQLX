@@ -220,6 +220,7 @@ var mysqlFuncHazards = []funcHazard{
 	{"DATEDIFF", 2, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"FIND_IN_SET", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"LAST_INSERT_ID", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"SYSDATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 }
 
 // funcHazard is one row of funcHazards.
@@ -267,6 +268,7 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 		{"ARRAY_CONSTRUCT", -1, []keywords.SQLDialect{dSnowflake}},
 		{"TO_VARIANT", -1, []keywords.SQLDialect{dSnowflake}},
 		{"TO_VARCHAR", -1, []keywords.SQLDialect{dSnowflake}},
+		{"SYSDATE", -1, []keywords.SQLDialect{dSnowflake}},
 	},
 	dSQLServer: {
 		{"GETDATE", 0, []keywords.SQLDialect{dSQLServer}},
@@ -1369,6 +1371,7 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 			!slices.Contains(h.accepts, w.to) && !sameMeaningCall(f, w.from, w.to) {
 			w.found = append(w.found, &UnsupportedConstructError{
 				Construct: strings.ToUpper(f.Name) + "() (" + string(w.from) + " function)", Pos: pos, Target: w.to,
+				Hint: sysdateHint(f.Name, w.from),
 			})
 			refused = true
 		}
@@ -1380,6 +1383,18 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(f.Name) + "() WITHIN GROUP", Pos: pos, Target: w.to,
 			Hint: "rewrite it with a ClickHouse aggregate (a quantile* function, or groupArray over a sorted subquery)"})
 	}
+}
+
+// sysdateHint says what SYSDATE() returns in the source, or returns "" for any
+// other function. MySQL and Snowflake share the name, not the time zone.
+func sysdateHint(name string, from keywords.SQLDialect) string {
+	switch {
+	case !strings.EqualFold(name, "SYSDATE"):
+		return ""
+	case from == dSnowflake:
+		return "Snowflake SYSDATE() is the current time in UTC; use the target's function for the current UTC time"
+	}
+	return "SYSDATE() is the time in the session time zone when the call runs; use NOW() if the time the statement started will do"
 }
 
 // funcNameMatches compares a call name with a table entry; a trailing * in

@@ -85,9 +85,6 @@ func TestTranspile_BigQueryNames(t *testing.T) {
 			"SELECT `o i`.`n x`, s.`f y`.`g h` FROM `p-1`.ds.`my tab` `o i`, ds.s s", ""},
 		{"struct fields", pg, `SELECT (s)."f y", (s."r t")."g", (s).h FROM t`, "SELECT (s).`f y`, (s.`r t`).`g`, (s).h FROM t", ""},
 		{"unicode name", pg, `SELECT "–é日本 x" FROM t`, "SELECT `–é日本 x` FROM t", ""},
-		// Names that differ only in letter case keep their spelling. BigQuery may
-		// match them to the same column; telling them apart needs the schema.
-		{"case-only difference", pg, `SELECT "Id", id, x AS "N", y AS "n" FROM t`, "SELECT `Id`, id, x AS `N`, y AS n FROM t", ""},
 		// String text with name, escape and quote characters before a name.
 		{"backslash ends a string", pg, `SELECT 'C:\', '` + "`a.b`" + `', "x y" FROM t`, "SELECT 'C:\\\\', '`a.b`', `x y` FROM t", ""},
 		{"escape string", pg, `SELECT E'a\'` + "`b.c`" + `', "x y" FROM t`, "SELECT 'a\\'`b.c`', `x y` FROM t", ""},

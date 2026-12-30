@@ -85,7 +85,7 @@ func (w *hazardWalk) quoteTargetWords(stmt ast.Statement) {
 	q := ast.QuotedName(style)
 	quote := func(name string, have ast.NameQuote) ast.NameQuote {
 		parts := strings.Split(name, ".")
-		if have == 0 && slices.ContainsFunc(parts, func(p string) bool { return reservedIn(p, w.to) }) {
+		if writtenBare(have) && slices.ContainsFunc(parts, func(p string) bool { return reservedIn(p, w.to) }) {
 			return partQuote(parts, style, w.to)
 		}
 		return have
@@ -93,11 +93,11 @@ func (w *hazardWalk) quoteTargetWords(stmt ast.Statement) {
 	ast.Inspect(stmt, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.AliasedExpression:
-			if x.AliasQuote == 0 && reservedIn(x.Alias, w.to) {
+			if writtenBare(x.AliasQuote) && reservedIn(x.Alias, w.to) {
 				x.AliasQuote = q
 			}
 		case *ast.TableReference:
-			if x.AliasQuote == 0 && reservedIn(x.Alias, w.to) {
+			if writtenBare(x.AliasQuote) && reservedIn(x.Alias, w.to) {
 				x.AliasQuote = q
 			}
 			if x.TableFunc != nil || x.Subquery != nil {
@@ -109,7 +109,7 @@ func (w *hazardWalk) quoteTargetWords(stmt ast.Statement) {
 				w.refuseGap("unquoted table name "+x.Name+" (reserved in Oracle)", "quote the name in the source, in the case the table has it", models.Location{})
 			}
 		case *ast.Identifier:
-			if x.QuoteStyle != 0 || x.Quoted || x.Quotes != 0 || x.Pseudo != 0 {
+			if x.QuoteStyle != 0 || x.Quoted || !writtenBare(x.Quotes) || x.Pseudo != 0 {
 				break
 			}
 			bare := []string{x.Name}
@@ -132,14 +132,15 @@ func (w *hazardWalk) quoteTargetWords(stmt ast.Statement) {
 	})
 }
 
+// writtenBare reports a name without delimiters. The parser marks one that is
+// a reserved word (NameQuote.BareHash), so the mark alone is not a quote.
+func writtenBare(q ast.NameQuote) bool { return q == 0 || q.BareHash() }
+
 // partQuote keeps the delimiters of the reserved parts of a dotted name.
 func partQuote(parts []string, style rune, to keywords.SQLDialect) ast.NameQuote {
 	q := ast.NameQuoteOf(style)
-	for i, p := range parts {
-		q = q.AppendPart(false)
-		if reservedIn(p, to) {
-			q = q.WithPart(i)
-		}
+	for _, p := range parts {
+		q = q.AppendPart(reservedIn(p, to))
 	}
 	return q
 }

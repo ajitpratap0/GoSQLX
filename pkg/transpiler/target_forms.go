@@ -177,7 +177,7 @@ func (w *hazardWalk) dropMaterialized(c *ast.CommonTableExpr) {
 	}
 	volatile := false
 	ast.Inspect(c.Statement, func(n ast.Node) bool {
-		if e, ok := n.(ast.Expression); ok && !repeatable(e) {
+		if e, ok := n.(ast.Expression); ok && !repeatableCondition(e) {
 			volatile = true
 		}
 		return !volatile

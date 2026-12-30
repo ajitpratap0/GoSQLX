@@ -340,7 +340,7 @@ func (w *hazardWalk) conditionValue(e ast.Expression, pos models.Location) ast.E
 	}
 	// The condition is written twice; a placeholder or a volatile function
 	// would then be read twice.
-	if !repeatable(e) {
+	if !repeatableCondition(e) {
 		w.refuseGap("condition used as a value", "write it as CASE WHEN ... THEN 1 ELSE 0 END", pos)
 		return e
 	}
@@ -366,7 +366,9 @@ func neverUnknown(e ast.Expression) bool {
 	return false
 }
 
-func repeatable(e ast.Expression) bool {
+// repeatableCondition reports whether e can be written twice: it holds no
+// placeholder and no call to a volatile function.
+func repeatableCondition(e ast.Expression) bool {
 	ok := true
 	ast.Inspect(e, func(n ast.Node) bool {
 		switch x := n.(type) {

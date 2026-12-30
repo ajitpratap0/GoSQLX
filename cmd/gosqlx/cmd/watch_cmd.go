@@ -26,6 +26,8 @@ var watchCmd = &cobra.Command{
 	Use:   "watch [file|dir...]",
 	Short: "Watch SQL files and re-validate or re-format on change",
 	Long: `Watch SQL files or directories and automatically re-process them when changes are detected.
+The dialect (validate.dialect) and format style (format.*) come from .gosqlx.yml;
+--dialect overrides the dialect.
 
 Supports two modes:
   • validate (default): Re-run SQL validation on every file change
@@ -87,7 +89,22 @@ func newWatcherFromCommand(cmd *cobra.Command) (*FileWatcher, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The configured dialect applies unless --dialect is given.
+	if !flagSet(cmd, "dialect") {
+		dialect = cfg.Validation.Dialect
+		if err := normalizeDialectFlag(&dialect); err != nil {
+			return nil, fmt.Errorf("validate.dialect: %w", err)
+		}
+	}
+	validatorOpts := ValidatorOptionsFromConfig(cfg, nil, ValidatorFlags{})
+	validatorOpts.Dialect = dialect
+	// The configured style (format.*) is the one format applies.
+	formatterOpts := FormatterOptionsFromConfig(cfg, nil, FormatterFlags{})
+	formatterOpts.Dialect = dialect
 	fw, err := NewFileWatcher(WatchOptions{
+		ValidatorOpts: &validatorOpts,
+		FormatterOpts: &formatterOpts,
+
 		Mode:        mode,
 		DebounceMs:  debounce,
 		ClearScreen: clear,
@@ -98,10 +115,6 @@ func newWatcherFromCommand(cmd *cobra.Command) (*FileWatcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	fw.opts.ValidatorOpts.Dialect = dialect
-	fw.opts.FormatterOpts.Dialect = dialect
-	fw.opts.ValidatorOpts.MaxFileSize = cfg.Validation.Security.MaxFileSize
-	fw.opts.FormatterOpts.MaxFileSize = cfg.Validation.Security.MaxFileSize
 	return fw, nil
 }
 

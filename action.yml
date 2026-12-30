@@ -8,7 +8,7 @@ branding:
 
 inputs:
   files:
-    description: 'Glob pattern for SQL files to process (e.g., "**/*.sql", "queries/*.sql")'
+    description: 'SQL files to process: paths or glob patterns separated by spaces or newlines (e.g., "**/*.sql", "{migrations,queries}/**/*.sql")'
     required: true
     default: '**/*.sql'
 
@@ -184,7 +184,6 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         INPUT_FILES: ${{ inputs.files }}
-        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "${{ github.action_path }}/action/scripts/find-files.sh"
 
     - name: Validate SQL files
@@ -424,9 +423,14 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        INPUT_CONFIG: ${{ inputs.config }}
         INPUT_DIALECT: ${{ inputs.dialect }}
       run: |
         echo "::group::SQL Format Check"
+
+        if [ -n "${INPUT_CONFIG:-}" ] && [ -f "$INPUT_CONFIG" ]; then
+          export GOSQLX_CONFIG="$INPUT_CONFIG"
+        fi
 
         NEEDS_FORMATTING=0
 
@@ -474,6 +478,7 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        INPUT_CONFIG: ${{ inputs.config }}
         INPUT_DIALECT: ${{ inputs.dialect }}
         INPUT_LINT_PROFILE: ${{ inputs.lint-profile }}
         INPUT_SEVERITY: ${{ inputs.severity }}
@@ -481,6 +486,10 @@ runs:
         INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
       run: |
         echo "::group::SQL Linting"
+
+        if [ -n "${INPUT_CONFIG:-}" ] && [ -f "$INPUT_CONFIG" ]; then
+          export GOSQLX_CONFIG="$INPUT_CONFIG"
+        fi
 
         if [ -n "$INPUT_RULES" ]; then
           echo "::warning::The rules input is not used. Select a rule set with lint-profile."

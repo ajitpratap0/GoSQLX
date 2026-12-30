@@ -215,17 +215,8 @@ func formatFromStdin(cmd *cobra.Command) error {
 		return fmt.Errorf("formatting failed: %w", err)
 	}
 
-	// In check mode, compare original and formatted
 	if formatCheck {
-		if string(content) != formattedSQL {
-			fmt.Fprintf(cmd.ErrOrStderr(), "stdin needs formatting\n")
-			os.Exit(1)
-		}
-
-		if verbose {
-			fmt.Fprintf(cmd.OutOrStdout(), "stdin is properly formatted\n")
-		}
-		return nil
+		return checkFormatted(cmd, "stdin", string(content), formattedSQL)
 	}
 
 	// Write formatted output with a trailing newline; blank input formats to
@@ -240,8 +231,25 @@ func formatFromStdin(cmd *cobra.Command) error {
 	return nil
 }
 
+// checkFormatted reports the --check verdict for SQL that is not in a file.
+func checkFormatted(cmd *cobra.Command, name, original, formatted string) error {
+	if needsFormatting(original, formatted) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "%s needs formatting\n", name)
+		// The message is printed; only the exit status is left to report.
+		return silentError{fmt.Errorf("%s needs formatting", name)}
+	}
+	if verbose {
+		fmt.Fprintf(cmd.OutOrStdout(), "%s is properly formatted\n", name)
+	}
+	return nil
+}
+
 // formatInlineSQL formats inline SQL passed as a command argument
 func formatInlineSQL(cmd *cobra.Command, sql string) error {
+	if formatInPlace {
+		return fmt.Errorf("in-place mode (-i) is not supported with inline SQL")
+	}
+
 	// Load configuration
 	cfg, err := loadConfig(cmd)
 	if err != nil {
@@ -267,6 +275,10 @@ func formatInlineSQL(cmd *cobra.Command, sql string) error {
 	formattedSQL, err := formatter.formatSQL(sql)
 	if err != nil {
 		return fmt.Errorf("formatting failed: %w", err)
+	}
+
+	if formatCheck {
+		return checkFormatted(cmd, "inline SQL", sql, formattedSQL)
 	}
 
 	// Ensure trailing newline

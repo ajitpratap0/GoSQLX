@@ -1,368 +1,309 @@
+import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { FadeIn } from '@/components/ui/FadeIn';
-import { GlassCard } from '@/components/ui/GlassCard';
-import { HighlightedCode } from '@/components/ui/CodeBlock';
 import { Button } from '@/components/ui/Button';
-import { RawDataToggle } from '@/components/benchmarks/RawDataToggle';
-import { ParseChart } from '@/components/benchmarks/ParseChart';
-import {
-  BENCH_ENV,
-  PARSE_BENCHMARKS,
-  formatOps,
-  opsPerSec,
-} from '@/data/metrics';
+import { HighlightedCode } from '@/components/ui/CodeBlock';
+import { SectionHeading } from '@/components/home/SectionHeading';
+import { Bar } from '@/components/benchmarks/Bar';
+import { CompetitorExplorer } from '@/components/benchmarks/CompetitorExplorer';
+import { Disclosure } from '@/components/benchmarks/Disclosure';
+import { ScrollClock } from '@/components/benchmarks/ScrollClock';
+import { BENCH_ENV, PARSE_BENCHMARKS, formatOps, opsPerSec } from '@/data/metrics';
 import { COMPETITOR_RUN, competitorResult } from '@/data/competitor-metrics';
-
-const metrics = [
-  {
-    label: `Simple SELECT, parse stage (${BENCH_ENV.hardware})`,
-    value: `${formatOps(opsPerSec(PARSE_BENCHMARKS[0].nsPerOp))} ops/sec`,
-  },
-  { label: 'Simple SELECT parse latency', value: `${PARSE_BENCHMARKS[0].nsPerOp} ns/op` },
-  { label: 'Race detector in CI', value: 'Clean' },
-];
-
-type MethodologyItem = { kind: 'text'; text: string } | { kind: 'command'; command: string };
-
-const methodology: MethodologyItem[] = [
-  { kind: 'text', text: `${BENCH_ENV.goVersion} on ${BENCH_ENV.hardware} (arm64); every figure is for the parse stage only (pre-tokenized input to AST), not tokenize or end-to-end` },
-  { kind: 'text', text: `Source: ${BENCH_ENV.source}, run with -benchmem` },
-  // Single-source command from BENCH_ENV (shell-safe, quoted -run), scrollable with a copy button.
-  { kind: 'command', command: BENCH_ENV.command },
-  { kind: 'text', text: 'Race detector disabled during benchmarks (adds 3\u20135x overhead)' },
-  { kind: 'text', text: 'Object pooling enabled for all runs (production configuration)' },
-  { kind: 'text', text: 'The CI regression baseline is a deliberately loose ceiling used with a tolerance on slower shared runners; it is not a measurement' },
-];
+import './benchmarks.css';
 
 const REPO = 'https://github.com/ajitpratap0/GoSQLX';
+const link = 'text-accent underline underline-offset-2';
 
-const codeCls = 'font-mono text-xs text-fg bg-fg/[0.06] px-1 py-0.5 rounded';
+const [simpleSelect] = PARSE_BENCHMARKS;
+const slowestParse = Math.max(...PARSE_BENCHMARKS.map((b) => b.nsPerOp));
 
-const reproduceSteps = [
+const { parsers, hardware, method } = COMPETITOR_RUN;
+const measuredOn = COMPETITOR_RUN.generatedAt.slice(0, 10);
+
+const queries = COMPETITOR_RUN.queries.map((q) => ({
+  id: q.id,
+  name: q.name,
+  sql: <HighlightedCode code={q.sql} lang="sql" label={`SQL for ${q.name}`} />,
+  ns: parsers.map((p) => {
+    const r = competitorResult(q.id, p.id);
+    return r?.supported ? r.nsPerOp : null;
+  }),
+}));
+
+const explorerParsers = parsers.map(({ id, name }) => ({ id, name }));
+
+const formatNs = (ns: number) => `${Math.round(ns).toLocaleString('en-US')} ns`;
+
+function Code({ children }: { children: ReactNode }) {
+  return <code className="whitespace-nowrap rounded bg-fg/[0.06] px-1 py-0.5 font-mono text-xs text-fg">{children}</code>;
+}
+
+/** Hardware, versions and date behind one set of numbers. */
+function RunFacts({ facts, motion = 'reveal' }: { facts: [string, ReactNode][]; motion?: 'reveal' | 'leaves' }) {
+  return (
+    <dl className={`${motion} mt-6 flex flex-wrap gap-x-10 gap-y-4 text-sm`}>
+      {facts.map(([term, detail]) => (
+        <div key={term}>
+          <dt className="text-xs text-fg-subtle">{term}</dt>
+          <dd className="mt-1 text-fg">{detail}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const reproduceSteps: { title: string; command: string; note: ReactNode }[] = [
   {
-    title: 'Parse stage (the charts above)',
+    title: 'Parse stage',
     command: BENCH_ENV.command,
     note: `Summarise the ${BENCH_ENV.runs} runs with benchstat to get the median.`,
   },
   {
-    title: 'Competitor comparison (end-to-end)',
-    command: `cd benchmarks/compare && ${COMPETITOR_RUN.method.command}`,
-    note: 'Needs CGO for pg_query_go. Summarise with benchstat; `task bench:publish` runs this and writes results/latest.json and latest.txt.',
+    title: 'Comparison with other parsers, end to end',
+    command: `cd benchmarks/compare && ${method.command}`,
+    note: (
+      <>
+        Needs CGO for pg_query_go. Summarise with benchstat. <Code>task bench:publish</Code> runs this and writes
+        results/latest.json and latest.txt.
+      </>
+    ),
   },
   {
-    title: 'CI regression check (not a measurement)',
-    command: "go test -run TestPerformanceRegression ./pkg/sql/parser/",
-    note: 'Compares against the loose ceilings in the baselines file; skipped under the race detector.',
+    title: 'CI regression check, not a measurement',
+    command: 'go test -run TestPerformanceRegression ./pkg/sql/parser/',
+    note: 'Compares against the loose ceilings in the baselines file. Skipped under the race detector.',
   },
 ];
 
-const measuredOn = COMPETITOR_RUN.generatedAt.slice(0, 10);
+const methodology: ReactNode[] = [
+  <>The parse-stage figures start from SQL that is already split into tokens and end at the syntax tree. They leave out tokenizing.</>,
+  <>The comparison figures cover the whole path, from SQL text to syntax tree.</>,
+  <>Parse-stage source: {BENCH_ENV.source}, run with <Code>-benchmem</Code>.</>,
+  <>The race detector is off during benchmarks because it adds 3{'\u2013'}5x overhead. CI runs the tests with it on.</>,
+  <>Object pooling is on for every run, as it is in production.</>,
+  <>The CI regression baseline is a deliberately loose ceiling for slower shared runners. It is not a measurement.</>,
+];
 
-function formatNs(ns: number): string {
-  return `${Math.round(ns).toLocaleString('en-US')} ns`;
-}
-
-/** Lowest median ns/op among the libraries that accept the query. */
-function fastestNs(queryId: string): number | undefined {
-  const values = COMPETITOR_RUN.results.flatMap((r) =>
-    r.query === queryId && r.supported && r.nsPerOp !== null ? [r.nsPerOp] : [],
-  );
-  return values.length > 0 ? Math.min(...values) : undefined;
-}
-
-function renderMethodologyItem(item: MethodologyItem) {
-  if (item.kind === 'command') {
-    return (
-      <span className="block min-w-0">
-        <span className="mb-2 block">Reproduce:</span>
-        <HighlightedCode code={item.command} lang="bash" label="Reproduce benchmark command" />
-      </span>
-    );
-  }
-  const FLAG = '-benchmem';
-  const text = item.text;
-  const idx = text.indexOf(FLAG);
-  if (idx === -1) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, idx)}
-      <code className="font-mono text-xs text-fg bg-fg/[0.06] px-1 py-0.5 rounded">{FLAG}</code>
-      {text.slice(idx + FLAG.length)}
-    </>
-  );
-}
+const sources: { label: string; text: string; href: string }[] = [
+  { label: 'Parse benchmark', text: BENCH_ENV.benchFile, href: `${REPO}/blob/main/${BENCH_ENV.benchFile}` },
+  { label: 'CI baselines', text: BENCH_ENV.baselinesFile, href: `${REPO}/blob/main/${BENCH_ENV.baselinesFile}` },
+  { label: 'Comparison harness', text: 'benchmarks/compare', href: `${REPO}/tree/main/benchmarks/compare` },
+  { label: 'CI runs', text: 'Competitor Benchmarks workflow', href: `${REPO}/actions/workflows/bench-compare.yml` },
+];
 
 export function BenchmarksContent() {
   return (
-    <div className="min-h-screen">
-      {/* Hero */}
-      <section className="section-padding pt-24 pb-16 text-center">
-        <div className="container-width">
-          <FadeIn>
-            <h1 className="text-4xl font-bold tracking-tight text-fg">
-              Performance Benchmarks
-            </h1>
-            <p className="mt-4 text-lg text-fg-muted max-w-2xl mx-auto">
-              Parse-stage performance of the GoSQLX parser, re-measured with the in-repo benchmarks.
+    <>
+      <section className="home-width pb-16 pt-10 sm:pb-20 sm:pt-16">
+        <div className="leaves grid gap-x-16 gap-y-6 lg:grid-cols-[1.25fr_1fr] lg:items-end">
+          <h1 className="text-display font-bold text-fg text-balance" style={{ letterSpacing: '-0.035em' }}>
+            SQL parser benchmarks you can rerun
+          </h1>
+          <div>
+            <p className="max-w-xl text-base text-fg-muted text-pretty sm:text-lg">
+              GoSQLX parses a simple SELECT in {simpleSelect.nsPerOp} ns on an {BENCH_ENV.hardware}, or{' '}
+              {formatOps(opsPerSec(simpleSelect.nsPerOp))} statements a second. That is the parse stage only. The command
+              behind every figure is on this page.
             </p>
-            <p className="mt-3 text-xs text-fg-subtle">
-              Measured {BENCH_ENV.measuredOn} &middot; {BENCH_ENV.hardware} &middot; {BENCH_ENV.goVersion} &middot; {BENCH_ENV.stage} only
-            </p>
-          </FadeIn>
-        </div>
-      </section>
-
-      {/* Metric Cards */}
-      <section className="section-padding pb-16">
-        <div className="container-width">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-            {metrics.map((m, i) => (
-              <FadeIn key={m.label} delay={i * 0.1}>
-                <GlassCard className="p-6 text-center">
-                  <div className="text-3xl font-bold text-fg">{m.value}</div>
-                  <div className="mt-1 text-sm text-fg-muted">{m.label}</div>
-                </GlassCard>
-              </FadeIn>
-            ))}
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Button href="#competitors" variant="primary">Compare parsers</Button>
+              <Button href="#reproduce" variant="ghost">Run the benchmarks</Button>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Parse Benchmarks Chart + Table */}
-      <section className="section-padding pb-16">
-        <div className="container-width">
-          <FadeIn>
-            <h2 className="text-2xl font-bold text-fg mb-4">Parse Benchmarks</h2>
-            <GlassCard className="p-6">
-              <ParseChart />
-            </GlassCard>
-            <p className="text-xs text-fg-subtle mt-2">
-              Measured on {BENCH_ENV.hardware} &middot; {BENCH_ENV.goVersion} &middot; {BENCH_ENV.stage} &middot;
-              median of {BENCH_ENV.runs} runs &middot; {BENCH_ENV.measuredOn} &middot; source{' '}
-              <a href={`${REPO}/blob/main/${BENCH_ENV.benchFile}`} className="text-accent underline underline-offset-2">
-                <code className="font-mono">BenchmarkPerformanceBaseline</code>
-              </a>
-              . <a href="#reproduce" className="text-accent underline underline-offset-2">Reproduce</a>
-            </p>
+      <section aria-labelledby="parse-heading" className="home-section">
+        <div className="home-width">
+          <SectionHeading id="parse-heading" title="Parse stage by query type">
+            Time to turn a tokenized query into a syntax tree. Tokenizing is not included.
+          </SectionHeading>
+          <RunFacts
+            motion="leaves"
+            facts={[
+              ['Hardware', BENCH_ENV.hardware],
+              ['Go version', BENCH_ENV.goVersion],
+              ['Statistic', `Median of ${BENCH_ENV.runs} runs`],
+              ['Measured', BENCH_ENV.measuredOn],
+            ]}
+          />
 
-            <RawDataToggle id="parse">
-              <GlassCard className="p-0 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <caption className="sr-only">GoSQLX Parse Benchmarks</caption>
-                    <thead>
-                      <tr className="border-b border-fg/[0.06]">
-                        <th scope="col" className="px-3 py-3 sm:px-6 sm:py-4 font-medium text-fg-muted">Benchmark</th>
-                        <th scope="col" className="px-3 py-3 sm:px-6 sm:py-4 font-medium text-fg-muted">Query Type</th>
-                        <th scope="col" className="px-3 py-3 sm:px-6 sm:py-4 font-medium text-fg-muted">Apple M4 (median)</th>
-                        <th scope="col" className="px-3 py-3 sm:px-6 sm:py-4 font-medium text-fg-muted">CI tolerance baseline</th>
+          <div className="mt-10">
+            <ScrollClock max={slowestParse}>
+              <ul className="space-y-6">
+                {/* On screen when the page opens, so only the bars come in with the scroll. */}
+                {PARSE_BENCHMARKS.map((b) => (
+                  <li key={b.name} className="leaves grid gap-x-8 gap-y-2 sm:grid-cols-[1fr_auto] lg:grid-cols-[17rem_1fr_13rem] lg:items-center">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-fg">{b.name}</p>
+                      <p className="mt-0.5 font-mono text-xs text-fg-muted">{b.query}</p>
+                    </div>
+                    <div className="order-last sm:col-span-2 lg:order-none lg:col-span-1">
+                      <Bar value={b.nsPerOp} max={slowestParse} highlight />
+                    </div>
+                    <p className="stat-number flex items-baseline gap-4 text-sm text-fg-muted sm:justify-between">
+                      <span className="text-fg">{formatNs(b.nsPerOp)}</span>
+                      <span>{formatOps(opsPerSec(b.nsPerOp))} ops/sec</span>
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </ScrollClock>
+          </div>
+
+          <div className="reveal -mb-3 mt-8">
+            <Disclosure summary="Show the table with CI limits">
+              <div className="overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Parse benchmark table (scrollable)">
+                <table className="bench-table min-w-[40rem]">
+                  <caption className="sr-only">GoSQLX parse benchmarks</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Benchmark</th>
+                      <th scope="col">Query</th>
+                      <th scope="col">{BENCH_ENV.hardware} (median)</th>
+                      <th scope="col">CI limit, not a measurement</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {PARSE_BENCHMARKS.map((b) => (
+                      <tr key={b.name}>
+                        <th scope="row">{b.name}</th>
+                        <td>{b.query}</td>
+                        <td className="font-mono whitespace-nowrap">
+                          {b.nsPerOp} ns/op ({formatOps(opsPerSec(b.nsPerOp))} ops/sec)
+                        </td>
+                        <td className="font-mono whitespace-nowrap">&le; {b.ciBaselineNs} ns/op</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {PARSE_BENCHMARKS.map((b) => (
-                        <tr
-                          key={b.name}
-                          className="border-b border-fg/[0.04] hover:bg-fg/[0.03] transition-colors"
-                        >
-                          <td className="px-3 py-3 sm:px-6 sm:py-4 text-fg font-medium">{b.name}</td>
-                          <td className="px-3 py-3 sm:px-6 sm:py-4 text-fg-muted">{b.query}</td>
-                          <td className="px-3 py-3 sm:px-6 sm:py-4 text-fg-muted font-mono">{b.nsPerOp} ns/op ({formatOps(opsPerSec(b.nsPerOp))} ops/sec)</td>
-                          <td className="px-3 py-3 sm:px-6 sm:py-4 text-fg-muted font-mono">&le; {b.ciBaselineNs} ns/op</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </GlassCard>
-              <p className="text-xs text-fg-subtle mt-2 md:hidden">&larr; Swipe to see all columns &rarr;</p>
-            </RawDataToggle>
-          </FadeIn>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Disclosure>
+          </div>
         </div>
       </section>
 
-      {/* Competitor comparison: every number comes from the committed harness JSON (#673) */}
-      <section className="section-padding pb-16" id="competitors">
-        <div className="container-width">
-          <FadeIn>
-            <h2 className="text-2xl font-bold text-fg mb-2">Competitor Comparison</h2>
-            <p className="text-xs text-fg-subtle mb-4">
-              End-to-end stage (SQL text to AST) &middot; {COMPETITOR_RUN.hardware.cpu} (
-              {COMPETITOR_RUN.hardware.goos}/{COMPETITOR_RUN.hardware.goarch}) &middot;{' '}
-              {COMPETITOR_RUN.goVersion} &middot; {COMPETITOR_RUN.method.statistic} of{' '}
-              {COMPETITOR_RUN.method.count} runs &middot; measured {measuredOn} &middot; commit{' '}
-              <code className="font-mono">{COMPETITOR_RUN.commit.slice(0, 7)}</code>
-            </p>
-            <GlassCard className="p-0 overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
-                  <caption className="sr-only">
-                    Median nanoseconds per statement, end-to-end, lower is faster
-                  </caption>
+      {/* Every number comes from the committed harness JSON (#673). */}
+      <section id="competitors" aria-labelledby="competitors-heading" className="home-section">
+        <div className="home-width">
+          <SectionHeading id="competitors-heading" title="Compared with other Go parsers">
+            Time from SQL text to syntax tree. This run includes tokenizing and used a different machine, so don&apos;t
+            compare it with the parse-stage figures above.
+          </SectionHeading>
+          <RunFacts
+            facts={[
+              ['Hardware', `${hardware.cpu} (${hardware.goos}/${hardware.goarch})`],
+              ['Go version', COMPETITOR_RUN.goVersion],
+              ['Statistic', `${method.statistic === 'median' ? 'Median' : method.statistic} of ${method.count} runs`],
+              ['Measured', measuredOn],
+              ['Commit', <code key="commit" className="font-mono">{COMPETITOR_RUN.commit.slice(0, 7)}</code>],
+            ]}
+          />
+
+          <CompetitorExplorer parsers={explorerParsers} queries={queries} />
+
+          <p className="reveal mt-10 max-w-3xl text-sm text-fg-muted text-pretty">
+            <strong className="text-fg">Read with care.</strong> {COMPETITOR_RUN.caveat} See also the{' '}
+            <Link href="/compare/" className={link}>feature comparison</Link>.
+          </p>
+
+          <div className="reveal -mb-3 mt-8">
+            <Disclosure summary={`Show all ${queries.length} queries in a table`}>
+              <div className="overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Parser comparison table (scrollable)">
+                <table className="bench-table min-w-[52rem]">
+                  <caption className="sr-only">Median nanoseconds per statement, end to end, lower is faster</caption>
                   <thead>
-                    <tr className="border-b border-fg/[0.06]">
-                      <th scope="col" className="px-3 py-3 sm:px-4 sm:py-4 font-medium text-fg-muted">Query</th>
-                      {COMPETITOR_RUN.parsers.map((p) => (
-                        <th key={p.id} scope="col" className="px-3 py-3 sm:px-4 sm:py-4 font-medium text-fg-muted whitespace-nowrap">
-                          {p.name}
-                        </th>
+                    <tr>
+                      <th scope="col">Query</th>
+                      {parsers.map((p) => (
+                        <th key={p.id} scope="col">{p.name}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {COMPETITOR_RUN.queries.map((q) => {
-                      const fastest = fastestNs(q.id);
+                    {queries.map((q) => {
+                      const fastest = Math.min(...q.ns.filter((n) => n !== null));
                       return (
-                        <tr key={q.id} className="border-b border-fg/[0.04]">
-                          <th scope="row" className="px-3 py-3 sm:px-4 sm:py-4 text-fg font-medium" title={q.sql}>
-                            {q.name}
-                          </th>
-                          {COMPETITOR_RUN.parsers.map((p) => {
-                            const r = competitorResult(q.id, p.id);
-                            if (!r || !r.supported || r.nsPerOp === null) {
-                              return (
-                                <td key={p.id} className="px-3 py-3 sm:px-4 sm:py-4 text-fg-subtle whitespace-nowrap">
-                                  not supported
-                                </td>
-                              );
-                            }
-                            const isFastest = r.nsPerOp === fastest;
-                            return (
-                              <td
-                                key={p.id}
-                                className={`px-3 py-3 sm:px-4 sm:py-4 font-mono whitespace-nowrap ${isFastest ? 'text-fg font-semibold' : 'text-fg-muted'}`}
-                              >
-                                {formatNs(r.nsPerOp)}
-                              </td>
-                            );
-                          })}
+                        <tr key={q.id}>
+                          <th scope="row">{q.name}</th>
+                          {q.ns.map((ns, i) => (
+                            <td key={parsers[i].id} className="whitespace-nowrap">
+                              {ns === null ? (
+                                'not supported'
+                              ) : (
+                                <span className={`font-mono ${ns === fastest ? 'font-semibold text-fg' : ''}`}>{formatNs(ns)}</span>
+                              )}
+                            </td>
+                          ))}
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
               </div>
-            </GlassCard>
-            <p className="text-xs text-fg-subtle mt-2">
-              Median ns per statement; lower is faster and the fastest library per query is in bold.
-              Hover a query name to see its SQL.
-            </p>
-            <p className="text-xs text-fg-subtle mt-1 md:hidden">&larr; Swipe to see all columns &rarr;</p>
-
-            <GlassCard className="p-6 mt-6">
-              <p className="text-sm text-fg-muted">
-                <strong className="text-fg">Read with care.</strong> {COMPETITOR_RUN.caveat}
-              </p>
-              <ul className="mt-4 space-y-1 text-xs text-fg-muted">
-                {COMPETITOR_RUN.parsers.map((p) => (
-                  <li key={p.id}>
-                    <span className="text-fg-muted">{p.name}</span>: <code className="font-mono">{p.module}</code>{' '}
-                    {p.version} &middot; {p.dialect}
+              <p className="mt-3 text-xs text-fg-muted">Lower is faster. The fastest parser for each query is in bold.</p>
+            </Disclosure>
+            <Disclosure summary="Show library versions and dialects">
+              <ul className="space-y-3 text-sm text-fg-muted">
+                {parsers.map((p) => (
+                  <li key={p.id} className="wrap-anywhere">
+                    <span className="font-medium text-fg">{p.name}</span>, {p.dialect}
+                    <br />
+                    <code className="font-mono text-xs">{p.module}</code> {p.version}
                   </li>
                 ))}
               </ul>
-              <p className="mt-4 text-sm text-fg-muted">
-                Reproduce with <code className="font-mono text-xs text-fg bg-fg/[0.06] px-1 py-0.5 rounded">task bench:publish</code>{' '}
-                using the{' '}
-                <a
-                  href="https://github.com/ajitpratap0/GoSQLX/tree/main/benchmarks/compare"
-                  className="text-accent underline underline-offset-2"
-                >
-                  benchmark harness
-                </a>
-                , which pins every library version and keeps the raw output for benchstat. See also the{' '}
-                <Link href="/compare/" className="text-accent underline underline-offset-2">
-                  feature comparison
-                </Link>
-                .
-              </p>
-            </GlassCard>
-          </FadeIn>
+            </Disclosure>
+          </div>
         </div>
       </section>
 
-      {/* Reproduce */}
-      <section className="section-padding pb-8" id="reproduce">
-        <div className="container-width max-w-2xl">
-          <FadeIn>
-            <h2 className="text-2xl font-bold text-fg mb-2">Reproduce these numbers</h2>
-            <p className="text-sm text-fg-muted mb-4">
-              Clone the repository, then run the commands below. Absolute numbers depend on your hardware; compare
-              ratios, not raw ns/op.
-            </p>
-            <ol className="space-y-4">
+      <section id="reproduce" aria-labelledby="reproduce-heading" className="home-section">
+        <div className="home-width">
+          <SectionHeading id="reproduce-heading" title="Run them yourself">
+            Clone the repository, then run these commands. Absolute numbers depend on your hardware, so compare ratios
+            instead of raw times.
+          </SectionHeading>
+
+          <div className="mt-10 grid gap-12 lg:grid-cols-[1fr_22rem] lg:gap-16">
+            <ol className="min-w-0 space-y-8">
               {reproduceSteps.map((step) => (
-                <li key={step.title}>
-                  <h3 className="text-sm font-semibold text-fg mb-1">{step.title}</h3>
+                <li key={step.title} className="reveal">
+                  <h3 className="mb-3 text-base font-semibold text-fg">{step.title}</h3>
                   <HighlightedCode code={step.command} lang="bash" label={`${step.title} command`} />
-                  <p className="mt-1 text-xs text-fg-muted">{step.note}</p>
+                  <p className="mt-2 text-sm text-fg-muted">{step.note}</p>
                 </li>
               ))}
             </ol>
-            <ul className="mt-6 space-y-1 text-sm text-fg-muted">
-              <li>
-                Parse benchmark source:{' '}
-                <a href={`${REPO}/blob/main/${BENCH_ENV.benchFile}`} className="text-accent underline underline-offset-2">
-                  <code className={codeCls}>{BENCH_ENV.benchFile}</code>
-                </a>
-              </li>
-              <li>
-                CI baselines:{' '}
-                <a href={`${REPO}/blob/main/${BENCH_ENV.baselinesFile}`} className="text-accent underline underline-offset-2">
-                  <code className={codeCls}>{BENCH_ENV.baselinesFile}</code>
-                </a>
-              </li>
-              <li>
-                Competitor harness:{' '}
-                <a href={`${REPO}/tree/main/benchmarks/compare`} className="text-accent underline underline-offset-2">
-                  <code className={codeCls}>benchmarks/compare</code>
-                </a>
-              </li>
-              <li>
-                CI runs:{' '}
-                <a href={`${REPO}/actions/workflows/bench-compare.yml`} className="text-accent underline underline-offset-2">
-                  Competitor Benchmarks workflow
-                </a>
-              </li>
-            </ul>
-          </FadeIn>
-        </div>
-      </section>
-
-      {/* Methodology */}
-      <section className="section-padding pb-8">
-        <div className="container-width max-w-2xl">
-          <FadeIn>
-            <h2 className="text-2xl font-bold text-fg mb-6">Methodology</h2>
-            <ul className="space-y-3">
-              {methodology.map((item) => (
-                <li key={item.kind === 'text' ? item.text : item.command} className="flex items-start gap-3 text-sm text-fg-muted">
-                  <span aria-hidden="true" className="mt-1.5 block h-1.5 w-1.5 rounded-full bg-fg-muted shrink-0" />
-                  <span className="min-w-0 flex-1">{renderMethodologyItem(item)}</span>
-                </li>
-              ))}
-            </ul>
-          </FadeIn>
-        </div>
-      </section>
-
-      {/* CTA */}
-      <section className="section-padding pb-24">
-        <div className="container-width">
-          <FadeIn>
-            <div className="text-center">
-              <p className="text-fg-muted mb-4">Ready to use GoSQLX in your project?</p>
-              <div className="flex gap-3 justify-center">
-                <Button href="/docs/getting-started/" variant="primary">
-                  Get Started
-                </Button>
-                <Button href="/playground/" variant="ghost">
-                  Try Playground
-                </Button>
-              </div>
+            <div className="min-w-0">
+              <h3 className="reveal text-base font-semibold text-fg">How they were measured</h3>
+              <ul className="mt-3 list-disc space-y-3 pl-5 text-sm text-fg-muted marker:text-fg-subtle">
+                {methodology.map((item, i) => (
+                  <li key={i} className="reveal">{item}</li>
+                ))}
+              </ul>
+              <h3 className="reveal mt-8 text-base font-semibold text-fg">Source files</h3>
+              <ul className="mt-3 space-y-3 text-sm text-fg-muted">
+                {sources.map((s) => (
+                  <li key={s.href} className="reveal wrap-anywhere">
+                    {s.label}
+                    <br />
+                    <a href={s.href} className={link}>{s.text}</a>
+                  </li>
+                ))}
+              </ul>
             </div>
-          </FadeIn>
+          </div>
+
+          <div className="reveal mt-16 flex flex-wrap items-center gap-x-6 gap-y-4 border-t border-border pt-8">
+            <p className="text-base text-fg">Ready to use GoSQLX in your project?</p>
+            <div className="flex flex-wrap gap-3">
+              <Button href="/docs/getting-started/" variant="primary">Get Started</Button>
+              <Button href="/playground/" variant="ghost">Try Playground</Button>
+            </div>
+          </div>
         </div>
       </section>
-    </div>
+    </>
   );
 }

@@ -1,0 +1,1 @@
+- Rework the gosqlx.dev Benchmarks page: scrolling runs the bars on one shared clock and takes the parser comparison through all 11 queries, each query shows its SQL, and the full tables are one click away.

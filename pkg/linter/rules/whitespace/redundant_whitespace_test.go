@@ -336,7 +336,7 @@ func TestRedundantWhitespaceRule_EdgeCases(t *testing.T) {
 		{
 			name:               "Escaped quotes in strings",
 			sql:                "SELECT 'it\\'s  fine' FROM users",
-			expectedViolations: 1, // Current implementation doesn't handle escaped quotes
+			expectedViolations: 0, // the spaces are part of the string
 		},
 		{
 			name:               "Double quotes with spaces",

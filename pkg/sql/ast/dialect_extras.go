@@ -107,6 +107,8 @@ type FunctionExtras struct {
 	// All is set for the ALL set quantifier written before the arguments:
 	// COUNT(ALL x). It is the counterpart of FunctionCall.Distinct.
 	All bool
+	// Approximate is Redshift's APPROXIMATE COUNT(DISTINCT x).
+	Approximate bool
 	// Tail holds the clauses written after the arguments (and any ORDER BY)
 	// inside the parentheses, as KeywordArgument values: JSON_VALUE(doc, p
 	// RETURNING SIGNED NULL ON EMPTY), JSON_QUERY(.. WITH ARRAY WRAPPER),
@@ -143,6 +145,9 @@ type BinaryExtras struct {
 	// Escape is the ESCAPE character expression of a LIKE / ILIKE /
 	// SIMILAR TO pattern match (a LIKE 'x!%' ESCAPE '!'); nil when absent.
 	Escape Expression
+	// CompoundAssignment marks the value of SQL Server's SET a += b, held as
+	// a + b (see NewCompoundAssignment).
+	CompoundAssignment bool
 }
 
 // rawLiteralExtras, bigQueryLiteralExtras and mysqlLiteralExtras are

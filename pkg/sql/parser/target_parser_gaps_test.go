@@ -55,8 +55,8 @@ func TestTargetParserGaps(t *testing.T) {
 		{`WITH final AS (SELECT 1 AS x) SELECT * FROM final`, []string{"generic", "postgresql", "mysql", "mariadb", "sqlserver", "oracle", "clickhouse", "sqlite", "snowflake", "bigquery", "redshift"}, []string{"clickhouse"}},
 		{`WITH a AS (SELECT 1), final AS (SELECT 2) SELECT * FROM final`, []string{"generic", "postgresql", "mysql", "mariadb", "sqlserver", "oracle", "clickhouse", "sqlite", "snowflake", "bigquery", "redshift"}, []string{"clickhouse"}},
 		{`SELECT s.*, (s.a).field FROM s`, []string{"generic", "postgresql", "sqlserver", "oracle", "clickhouse", "bigquery"}, []string{"clickhouse", "oracle", "sqlserver"}},
-		{`SELECT a FROM t GROUP BY ALL`, []string{"oracle", "clickhouse", "snowflake", "bigquery"}, []string{"oracle"}},
-		{`SELECT a, COUNT(*) FROM t GROUP BY ALL ORDER BY a`, []string{"oracle", "clickhouse", "snowflake", "bigquery"}, []string{"oracle"}},
+		{`SELECT a FROM t GROUP BY ALL`, []string{"oracle", "clickhouse", "snowflake", "bigquery", "redshift"}, []string{"oracle"}},
+		{`SELECT a, COUNT(*) FROM t GROUP BY ALL ORDER BY a`, []string{"oracle", "clickhouse", "snowflake", "bigquery", "redshift"}, []string{"oracle"}},
 		{`INSERT INTO t1 SET a = 1, b = 'x'`, []string{"mysql", "mariadb", "oracle"}, []string{"oracle"}},
 		{`ALTER TABLE users DROP INDEX idx_name`, []string{"generic", "mysql", "mariadb", "sqlserver", "clickhouse"}, []string{"sqlserver"}},
 		{`ALTER TABLE users DROP INDEX IF EXISTS idx_name`, []string{"generic", "mysql", "mariadb", "clickhouse"}, []string{}},
@@ -107,7 +107,7 @@ func TestTargetParserGaps(t *testing.T) {
 		{`SELECT a FROM t GROUP BY ALL WITH CUBE`, []string{"clickhouse", "snowflake", "bigquery"}, []string{}},
 		{`SELECT a FROM t GROUP BY ALL WITH TOTALS`, []string{"clickhouse", "snowflake", "bigquery"}, []string{}},
 		{`SELECT a FROM t GROUP BY a WITH ROLLUP`, targetGapDialects, []string{}},
-		{`SELECT a, COUNT(*) FROM t GROUP BY ALL HAVING COUNT(*) > 0`, []string{"oracle", "clickhouse", "snowflake", "bigquery"}, []string{"oracle"}},
+		{`SELECT a, COUNT(*) FROM t GROUP BY ALL HAVING COUNT(*) > 0`, []string{"oracle", "clickhouse", "snowflake", "bigquery", "redshift"}, []string{"oracle"}},
 		// SQL Server DROP INDEX: a T-SQL reserved word is no index name unless
 		// delimited; DROP INDEX CASCADE | RESTRICT keep main's column reading.
 		{`ALTER TABLE users DROP INDEX COLUMN`, []string{"generic", "mysql", "mariadb", "clickhouse"}, []string{}},

@@ -191,6 +191,14 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		return selectStmt, nil
 	}
 
+	// START WITH / CONNECT BY come between WHERE and GROUP BY
+	// (Oracle, Redshift).
+	if p.isMariaDBClauseStart() {
+		if err = p.parseHierarchicalClauses(selectStmt); err != nil {
+			return nil, err
+		}
+	}
+
 	// GROUP BY
 	if p.isType(models.TokenTypeGroup) {
 		if selectStmt.GroupBy, err = p.parseGroupByClause(selectStmt); err != nil {
@@ -208,14 +216,15 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		return selectStmt, nil
 	}
 
-	// Snowflake / BigQuery QUALIFY: filters rows after window functions.
+	// QUALIFY: filters rows after window functions.
 	// Appears between HAVING and ORDER BY. Tokenizes as identifier or
 	// keyword depending on dialect tables; detect by value.
-	// Migrated from p.dialect == "snowflake"/"bigquery" to Capabilities in
-	// Sprint 2. SupportsQualify is true only for Snowflake and BigQuery in
-	// dialect.Capabilities, preserving the exact previous behaviour.
+	// Gated by Capabilities.SupportsQualify.
 	if capabilities.SupportsQualify &&
 		strings.EqualFold(p.currentToken.Token.Value, "QUALIFY") {
+		if p.dialectTyped == dialect.Redshift && qualifiesBareTable(selectStmt) {
+			return nil, p.redshiftQualifyNeedsAlias()
+		}
 		p.advance() // Consume QUALIFY
 		qexpr, qerr := p.parseExpression()
 		if qerr != nil {
@@ -224,10 +233,15 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		selectStmt.Qualify = qexpr
 	}
 
-	// Oracle/MariaDB: START WITH ... CONNECT BY hierarchical queries, and
-	// the Oracle MODEL clause.
+	// Oracle/MariaDB: START WITH / CONNECT BY written after GROUP BY and
+	// HAVING is also read, and the Oracle MODEL clause.
 	if p.isMariaDB() || p.IsOracle() {
-		if err = p.parseHierarchicalClauses(selectStmt); err != nil {
+		if selectStmt.ConnectBy == nil && selectStmt.StartWith == nil {
+			if err = p.parseHierarchicalClauses(selectStmt); err != nil {
+				return nil, err
+			}
+		}
+		if err = p.parseModelTail(selectStmt); err != nil {
 			return nil, err
 		}
 	}
@@ -352,9 +366,8 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	return selectStmt, nil
 }
 
-// parseHierarchicalClauses parses the Oracle / MariaDB START WITH ...
-// CONNECT BY hierarchical query clauses and the Oracle MODEL clause into
-// selectStmt. It is kept out of parseSelectStatement so the clauses the
+// parseHierarchicalClauses parses the START WITH ... CONNECT BY clauses of a
+// hierarchical query into selectStmt. It is kept out of parseSelectStatement so the clauses the
 // other dialects never reach do not grow its frame.
 func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error {
 	if strings.EqualFold(p.currentToken.Token.Value, "START") {
@@ -388,7 +401,8 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 		p.advance() // Consume BY
 		cb := &ast.ConnectByClause{}
 		cb.Pos = connectPos
-		if strings.EqualFold(p.currentToken.Token.Value, "NOCYCLE") {
+		// Redshift documents no NOCYCLE.
+		if p.dialectTyped != dialect.Redshift && strings.EqualFold(p.currentToken.Token.Value, "NOCYCLE") {
 			cb.NoCycle = true
 			p.advance() // Consume NOCYCLE
 		}
@@ -419,8 +433,14 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 			cb.StartWithAfter = true
 		}
 	}
+	if p.dialectTyped == dialect.Redshift && selectStmt.ConnectBy != nil {
+		return redshiftHierarchyRefusal(selectStmt)
+	}
+	return nil
+}
 
-	// Oracle MODEL clause.
+// parseModelTail parses the Oracle MODEL clause.
+func (p *Parser) parseModelTail(selectStmt *ast.SelectStatement) error {
 	if p.isModelClauseStart() {
 		model, err := p.parseModelClause()
 		if err != nil {

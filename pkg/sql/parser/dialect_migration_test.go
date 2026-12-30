@@ -127,8 +127,8 @@ func TestMigration_Qualify_BigQueryAccepts(t *testing.T) {
 	}
 }
 
-// TestMigration_Qualify_CapabilityIsolation verifies that only Snowflake
-// and BigQuery carry SupportsQualify. Adding a new dialect with this flag
+// TestMigration_Qualify_CapabilityIsolation pins the dialects that carry
+// SupportsQualify. Adding a new dialect with this flag
 // should be a deliberate decision gated by a failing test first.
 func TestMigration_Qualify_CapabilityIsolation(t *testing.T) {
 	t.Parallel()
@@ -136,6 +136,7 @@ func TestMigration_Qualify_CapabilityIsolation(t *testing.T) {
 		dialect.Snowflake:  true,
 		dialect.BigQuery:   true,
 		dialect.ClickHouse: true,
+		dialect.Redshift:   true, // docs.aws.amazon.com/redshift/latest/dg/r_QUALIFY_clause.html
 	}
 	for _, d := range []dialect.Dialect{
 		dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,

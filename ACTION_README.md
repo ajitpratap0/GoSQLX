@@ -297,20 +297,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Get changed SQL files
-        id: changed-files
-        uses: tj-actions/changed-files@v40
+      - uses: actions/setup-go@v5
         with:
-          files: '**.sql'
+          go-version: '1.27'
+
+      - name: Install the GoSQLX CLI
+        run: go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
 
       - name: Validate changed SQL files
-        if: steps.changed-files.outputs.any_changed == 'true'
-        uses: ajitpratap0/GoSQLX@v1
-        with:
-          files: ${{ steps.changed-files.outputs.all_changed_files }}
-          validate: true
-          format-check: true
-          strict: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --name-only -z --diff-filter=ACMR "$BASE_SHA"...HEAD -- '*.sql' |
+            xargs -0 -r gosqlx validate --strict
 ```
 
 ### Scheduled SQL Audit
@@ -422,7 +421,7 @@ If the action reports no files found:
 1. Use specific file patterns instead of `**/*.sql` for large repos
 2. Consider matrix strategy to parallelize validation
 3. Cache GoSQLX binary (done automatically)
-4. Use `changed-files` action to validate only modified files
+4. Validate only modified files with the CLI (see [Pre-commit Hook Alternative](#pre-commit-hook-alternative))
 
 ## Local Testing
 

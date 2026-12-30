@@ -100,7 +100,7 @@ The table shows examples of file checks and their error messages.
 - **Code scanning:** GoSec looks for insecure code, and govulncheck looks for known vulnerabilities in Go dependencies.
 - **Dependencies:** Trivy scans dependencies and configuration files, a review step checks new dependencies in pull requests, and Dependabot proposes updates.
 
-The scans run on changes and once a week. Their setup is in [`security.yml`](https://github.com/ajitpratap0/GoSQLX/blob/main/.github/workflows/security.yml), and the [setup guide](SECURITY_SETUP.md) explains how to maintain it.
+The scans run on changes and once a week. Their setup is in [`security.yml`](https://github.com/ajitpratap0/GoSQLX/blob/main/.github/workflows/security.yml).
 
 To run the main checks yourself:
 

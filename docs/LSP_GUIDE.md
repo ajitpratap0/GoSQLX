@@ -383,10 +383,10 @@ Install the official GoSQLX VSCode extension from the marketplace, or configure 
 
 ```json
 {
-  "gosqlx.lsp.enable": true,
-  "gosqlx.lsp.path": "gosqlx",
+  "gosqlx.enable": true,
+  "gosqlx.executablePath": "",
   "[sql]": {
-    "editor.defaultFormatter": "gosqlx.formatter",
+    "editor.defaultFormatter": "ajitpratap0.gosqlx",
     "editor.formatOnSave": true
   }
 }

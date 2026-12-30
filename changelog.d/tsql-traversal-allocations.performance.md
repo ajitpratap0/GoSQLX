@@ -1,0 +1,2 @@
+- Walking SQL Server `EXEC`, `DECLARE`, `SET @v`, `PRINT`, `THROW`, `RAISERROR` and `WAITFOR` statements appends their children to the walker's buffer instead of allocating child slices (#1162, #1168).
+- Parsing a SQL Server `DECLARE` of a single variable keeps the variable in the statement's allocation (#1171).

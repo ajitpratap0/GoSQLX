@@ -369,7 +369,7 @@ func (s *Server) registerTools() {
 				mcp.Description("The SQL string to format"),
 			),
 			mcp.WithNumber("indent_size",
-				mcp.Description("Spaces per indent level for nested blocks such as CREATE TABLE columns; "+
+				mcp.Description("Spaces per indent level (integer 0-16) for nested blocks such as CREATE TABLE columns; "+
 					"clauses always start at column 0. 0 puts each statement on one line (default: 2)"),
 			),
 			mcp.WithBoolean("uppercase_keywords",
@@ -467,7 +467,7 @@ func (s *Server) registerTools() {
 	s.mcpSrv.AddTool(
 		newTool("analyze_sql", "Analyze SQL",
 			"Use this when the user wants a complete review of a SQL query. Runs validate, parse, metadata, "+
-				"security, lint, and format concurrently and returns one composite report; "+
+				"security, lint, and format and returns one composite report; "+
 				"hosts that support MCP Apps render it as an interactive report.",
 			toolMeta(cfg, "Analyzing SQL…", "Analyzed SQL", true),
 			mcp.WithString("sql",

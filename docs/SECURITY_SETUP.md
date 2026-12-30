@@ -1,14 +1,6 @@
 # Security Setup Guide
 
-**This content has been moved to [SECURITY.md](SECURITY.md)**
+This guide was removed. The security scans are configured in [`security.yml`](https://github.com/ajitpratap0/GoSQLX/blob/main/.github/workflows/security.yml).
 
-All security scanning setup, configuration, and operational procedures have been consolidated into the main security documentation.
-
-Please refer to [SECURITY.md](SECURITY.md) for:
-- Security scanning infrastructure setup
-- Enabling GitHub security features
-- Manual security testing procedures
-- Handling security alerts and Dependabot PRs
-- Security metrics and monitoring
-- Troubleshooting
-- Best practices for maintainers and contributors
+- [Security policy](../SECURITY.md): how to report a vulnerability and which versions are supported.
+- [Security guide](SECURITY.md): handling untrusted input, the injection scanner and the project's own checks.

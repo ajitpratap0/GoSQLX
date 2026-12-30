@@ -1395,8 +1395,9 @@ The LSP server provides:
 2. **Hover** - Documentation on SQL keywords and functions
 3. **Code Completion** - SQL keyword and table name suggestions
 4. **Formatting** - Automatic SQL formatting
-5. **Go to Definition** - Navigate to table/column definitions
-6. **Signature Help** - Function parameter information
+5. **Signature Help** - Function parameter information
+6. **Document Symbols** - Outline of the statements in a file
+7. **Code Actions** - Quick fixes
 
 ### IDE Configuration
 
@@ -1406,10 +1407,9 @@ Create `.vscode/settings.json`:
 
 ```json
 {
-  "gosqlx.lsp.enable": true,
-  "gosqlx.lsp.command": "gosqlx",
-  "gosqlx.lsp.args": ["lsp"],
-  "gosqlx.lsp.trace": "verbose"
+  "gosqlx.enable": true,
+  "gosqlx.executablePath": "",
+  "gosqlx.trace.server": "verbose"
 }
 ```
 

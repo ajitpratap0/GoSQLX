@@ -1116,8 +1116,8 @@ $ gosqlx lsp --log /tmp/lsp.log  // With debug logging
 
 // VSCode integration (.vscode/settings.json)
 {
-  "gosqlx.lsp.enabled": true,
-  "gosqlx.format.indent": 2,
+  "gosqlx.enable": true,
+  "gosqlx.format.indentSize": 2,
   "gosqlx.format.uppercaseKeywords": true
 }
 ```
@@ -1568,7 +1568,7 @@ cmd/gosqlx-mcp/main.go
                       ├─ extract_metadata→ pkg/gosqlx.Parse / ParseWithDialect + ExtractMetadata
                       ├─ security_scan   → pkg/sql/security.NewScanner().ScanSQL
                       ├─ lint_sql        → pkg/linter.New(core or full) [+ SetDialect].LintString
-                      └─ analyze_sql     → concurrent fan-out of all 6 above
+                      └─ analyze_sql     → all 6 above in one call
 ```
 
 ### Tool → Package Mapping
@@ -1581,10 +1581,10 @@ cmd/gosqlx-mcp/main.go
 | `extract_metadata` | `pkg/gosqlx` | `Parse()`, `ParseWithDialect()`, `ExtractMetadata()` |
 | `security_scan` | `pkg/sql/security` | `NewScanner()`, `ScanSQL()` |
 | `lint_sql` | `pkg/linter` | `New(rules...)`, `SetDialect()`, `LintString()` |
-| `analyze_sql` | all above | `sync.WaitGroup` concurrent fan-out |
+| `analyze_sql` | all above | runs them in sequence |
 
 Every tool except `security_scan` takes an optional `dialect` argument, resolved by `keywords.ResolveDialect` (case-insensitive, aliases such as `mssql`, `tsql` and `pg` accepted); without it the generic pipeline runs.
 
 ### Concurrency
 
-`analyze_sql` launches 6 goroutines via `sync.WaitGroup`, one per tool, collecting results through a buffered channel. Partial failures are surfaced under an `"errors"` key; successful results are always returned.
+`analyze_sql` runs the six tools in sequence and parses the input once for validate, parse and metadata. Partial failures are surfaced under an `"errors"` key; successful results are always returned.

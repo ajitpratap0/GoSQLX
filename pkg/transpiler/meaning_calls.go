@@ -1,0 +1,240 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package transpiler
+
+import (
+	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
+)
+
+// This file rewrites the calls that keep their name across dialects but not
+// their result: GREATEST / LEAST with a NULL argument, and REGEXP_REPLACE.
+
+// translateCalls rewrites or refuses those calls in stmt.
+func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
+	return rules.RewriteExpressions(stmt, func(e ast.Expression) (ast.Expression, error) {
+		f, ok := e.(*ast.FunctionCall)
+		if !ok || f == nil || f.NameQuote != 0 || f.Over != nil || f.Filter != nil || f.Distinct ||
+			len(f.OrderBy) > 0 || len(f.WithinGroup) > 0 || len(f.Parameters) > 0 {
+			return e, nil
+		}
+		switch {
+		case strings.EqualFold(f.Name, "GREATEST"), strings.EqualFold(f.Name, "LEAST"):
+			return translateExtreme(f, from, to)
+		case strings.EqualFold(f.Name, "REGEXP_REPLACE"):
+			return translateRegexpReplace(f, from, to)
+		}
+		return e, nil
+	})
+}
+
+// nullSkipping reports how d's GREATEST and LEAST treat a NULL argument. known
+// is false for a dialect without the functions or without documented behaviour.
+//
+// NULL arguments are ignored:
+//
+//	https://www.postgresql.org/docs/17/functions-conditional.html
+//	https://docs.aws.amazon.com/redshift/latest/dg/r_GREATEST_LEAST.html
+//	https://learn.microsoft.com/en-us/sql/t-sql/functions/logical-functions-greatest-transact-sql
+//	https://clickhouse.com/docs/sql-reference/functions/conditional-functions (24.12 and later)
+//
+// A NULL argument gives NULL:
+//
+//	https://dev.mysql.com/doc/refman/8.4/en/comparison-operators.html
+//	https://mariadb.com/kb/en/least/
+//	https://docs.snowflake.com/en/sql-reference/functions/greatest
+//	https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/mathematical_functions
+//	Oracle (its SQL reference is silent): https://www.postgresql.org/message-id/20070629224135.GA2150%40wolff.to
+func nullSkipping(d keywords.SQLDialect) (skips, known bool) {
+	switch d {
+	case dPostgres, keywords.DialectRedshift, dSQLServer, dClickHouse:
+		return true, true
+	case dMySQL, dMariaDB, dOracle, dSnowflake, dBigQuery:
+		return false, true
+	}
+	return false, false
+}
+
+// maxExtremeArgs bounds the rewritten call, whose size grows with the square
+// of the argument count.
+const maxExtremeArgs = 8
+
+// translateExtreme keeps a GREATEST / LEAST call whose NULL handling cannot
+// show, or writes the source's handling in the target's terms.
+func translateExtreme(f *ast.FunctionCall, from, to keywords.SQLDialect) (ast.Expression, error) {
+	src, srcKnown := nullSkipping(from)
+	dst, dstKnown := nullSkipping(to)
+	if !srcKnown || !dstKnown || src == dst || len(f.Arguments) < 2 {
+		return f, nil
+	}
+	// Oracle reads '' as NULL.
+	emptyIsNull := from == dOracle || to == dOracle
+	var nullable []int
+	for i, a := range f.Arguments {
+		if !neverNull(a, emptyIsNull) {
+			nullable = append(nullable, i)
+		}
+	}
+	if len(nullable) == 0 {
+		return f, nil
+	}
+	refuse := func(why string) (ast.Expression, error) {
+		return nil, &UnsupportedConstructError{
+			Construct: strings.ToUpper(f.Name) + "() of arguments that may be NULL (" + why + ")", Pos: f.Pos, Target: to,
+			Hint: "one engine skips NULL arguments and the other returns NULL; " +
+				"write a CASE or COALESCE form over columns that states which you want",
+		}
+	}
+	if len(f.Arguments) > maxExtremeArgs {
+		return refuse("more than 8 arguments")
+	}
+	for _, a := range f.Arguments {
+		if !repeatable(a) {
+			return refuse("an argument that cannot be repeated")
+		}
+	}
+	copyOf := func(i int) (ast.Expression, error) {
+		c, ok := cloneExpression(f.Arguments[i])
+		if !ok {
+			return nil, &UnsupportedConstructError{Construct: strings.ToUpper(f.Name) + "() argument that cannot be copied", Pos: f.Pos, Target: to}
+		}
+		return c, nil
+	}
+	if !src {
+		// The source returns NULL for any NULL; the target would skip it.
+		var cond ast.Expression
+		for _, i := range nullable {
+			c, err := copyOf(i)
+			if err != nil {
+				return nil, err
+			}
+			test := ast.Expression(&ast.BinaryExpression{Left: rules.IsNullOperand(c), Operator: "IS NULL",
+				Right: &ast.LiteralValue{Type: "null"}})
+			if cond != nil {
+				test = &ast.BinaryExpression{Left: cond, Operator: "OR", Right: test}
+			}
+			cond = test
+		}
+		return &ast.CaseExpression{
+			WhenClauses: []ast.WhenClause{{Condition: cond, Result: &ast.LiteralValue{Type: "null"}}},
+			ElseClause:  f,
+		}, nil
+	}
+	// The source skips NULLs; the target would return NULL. Each argument
+	// that may be NULL falls back to the others, in turn.
+	args := make([]ast.Expression, len(f.Arguments))
+	copy(args, f.Arguments)
+	for _, i := range nullable {
+		c := &ast.FunctionCall{Name: "COALESCE"}
+		for k := range f.Arguments {
+			a, err := copyOf((i + k) % len(f.Arguments))
+			if err != nil {
+				return nil, err
+			}
+			c.Arguments = append(c.Arguments, a)
+		}
+		args[i] = c
+	}
+	return &ast.FunctionCall{Name: f.Name, Arguments: args, Pos: f.Pos}, nil
+}
+
+// neverNull reports whether the statement itself shows e is not NULL.
+func neverNull(e ast.Expression, emptyIsNull bool) bool {
+	switch x := e.(type) {
+	case *ast.LiteralValue:
+		if x == nil || x.Type == "null" || x.Type == "placeholder" || x.Value == nil {
+			return false
+		}
+		s, isText := stringValue(x)
+		return !emptyIsNull || !isText || s != ""
+	case *ast.TypedLiteral:
+		return x != nil
+	case *ast.ParenthesizedExpression:
+		return x != nil && neverNull(x.Expr, emptyIsNull)
+	case *ast.UnaryExpression:
+		return x != nil && (x.Operator == ast.Minus || x.Operator == ast.Plus) && neverNull(x.Expr, emptyIsNull)
+	case *ast.FunctionCall:
+		if x == nil || x.Over != nil || x.NameQuote != 0 {
+			return false
+		}
+		if strings.EqualFold(x.Name, "COUNT") {
+			return true
+		}
+		if !strings.EqualFold(x.Name, "COALESCE") {
+			return false
+		}
+		for _, a := range x.Arguments {
+			if neverNull(a, emptyIsNull) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func stringValue(l *ast.LiteralValue) (string, bool) {
+	if !strings.EqualFold(l.Type, "string") {
+		return "", false
+	}
+	s, ok := l.Value.(string)
+	return s, ok
+}
+
+// repeatableCalls are functions with one result for the same arguments in
+// every dialect that has them: aggregates and plain math or text functions.
+var repeatableCalls = map[string]bool{
+	"COALESCE": true, "COUNT": true, "SUM": true, "AVG": true, "MIN": true, "MAX": true,
+	"ABS": true, "ROUND": true, "FLOOR": true, "CEIL": true, "CEILING": true,
+	"LOWER": true, "UPPER": true, "LENGTH": true, "NULLIF": true,
+}
+
+// repeatable reports whether e can be written more than once with one result:
+// columns, literals, casts and arithmetic of them, and repeatableCalls of those.
+func repeatable(e ast.Expression) bool {
+	switch x := e.(type) {
+	case *ast.Identifier:
+		if x == nil || x.Name == "" || x.Name == "*" || strings.IndexByte("@:$?", x.Name[0]) >= 0 {
+			return false
+		}
+		return !strings.EqualFold(x.Name, "NEXTVAL") && !strings.EqualFold(x.Name, "CURRVAL") &&
+			!strings.EqualFold(x.Name, "ROWNUM")
+	case *ast.LiteralValue:
+		// A repeated placeholder would take another bind value.
+		return x != nil && x.Type != "placeholder"
+	case *ast.TypedLiteral:
+		return x != nil
+	case *ast.ParenthesizedExpression:
+		return x != nil && repeatable(x.Expr)
+	case *ast.UnaryExpression:
+		return x != nil && (x.Operator == ast.Minus || x.Operator == ast.Plus) && repeatable(x.Expr)
+	case *ast.BinaryExpression:
+		if x == nil || x.CustomOp != nil || x.Not {
+			return false
+		}
+		switch x.Operator {
+		case "+", "-", "*", "/", "%", "||":
+			return repeatable(x.Left) && repeatable(x.Right)
+		}
+	case *ast.CastExpression:
+		return x != nil && repeatable(x.Expr)
+	case *ast.FunctionCall:
+		if x == nil || x.NameQuote != 0 || x.Over != nil || x.Filter != nil || !repeatableCalls[strings.ToUpper(x.Name)] ||
+			len(x.OrderBy) > 0 || len(x.WithinGroup) > 0 || len(x.Parameters) > 0 || x.Extras != nil {
+			return false
+		}
+		for _, a := range x.Arguments {
+			if id, ok := a.(*ast.Identifier); ok && id != nil && id.Name == "*" {
+				continue // COUNT(*)
+			}
+			if !repeatable(a) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}

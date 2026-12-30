@@ -77,8 +77,8 @@ func (r *SelectStarRule) Analyze(stmt ast.Statement) []Suggestion {
 			Severity:     SeverityWarning,
 			Message:      "Avoid using SELECT * in production queries",
 			Detail:       "SELECT * retrieves all columns which can hurt performance by transferring unnecessary data over the network, preventing index-only scans, and making the query fragile to schema changes.",
-			Line:         1,
-			Column:       1,
+			Line:         sel.Pos.Line,
+			Column:       sel.Pos.Column,
 			SuggestedSQL: "List specific columns: SELECT col1, col2, ... FROM ...",
 		}) // One suggestion per SELECT is enough
 	}
@@ -110,8 +110,8 @@ func (r *MissingWhereRule) Analyze(stmt ast.Statement) []Suggestion {
 				Severity:     SeverityError,
 				Message:      fmt.Sprintf("UPDATE on table %q without WHERE clause will modify all rows", s.TableName),
 				Detail:       "An UPDATE without a WHERE clause applies changes to every row in the table. This is almost always unintentional and can cause catastrophic data corruption.",
-				Line:         1,
-				Column:       1,
+				Line:         s.Pos.Line,
+				Column:       s.Pos.Column,
 				SuggestedSQL: fmt.Sprintf("UPDATE %s SET ... WHERE <condition>", s.TableName),
 			})
 		}
@@ -122,8 +122,8 @@ func (r *MissingWhereRule) Analyze(stmt ast.Statement) []Suggestion {
 				Severity:     SeverityError,
 				Message:      fmt.Sprintf("DELETE from table %q without WHERE clause will remove all rows", s.TableName),
 				Detail:       "A DELETE without a WHERE clause removes every row from the table. Use TRUNCATE if that is the intent, or add a WHERE clause to limit the scope.",
-				Line:         1,
-				Column:       1,
+				Line:         s.Pos.Line,
+				Column:       s.Pos.Column,
 				SuggestedSQL: fmt.Sprintf("DELETE FROM %s WHERE <condition>", s.TableName),
 			})
 		}
@@ -182,8 +182,8 @@ func (r *CartesianProductRule) Analyze(stmt ast.Statement) []Suggestion {
 		Severity: SeverityWarning,
 		Message:  fmt.Sprintf("Possible Cartesian product: tables %s listed without join condition", strings.Join(tableNames, ", ")),
 		Detail:   "Multiple tables in the FROM clause without corresponding join conditions produce a Cartesian product (cross join), which can generate an extremely large result set. Use explicit JOIN syntax with ON conditions instead.",
-		Line:     1,
-		Column:   1,
+		Line:     sel.Pos.Line,
+		Column:   sel.Pos.Column,
 		SuggestedSQL: fmt.Sprintf("SELECT ... FROM %s JOIN %s ON %s.id = %s.%s_id",
 			tableNames[0], tableNames[1], tableNames[0], tableNames[1], tableNames[0]),
 	})
@@ -255,8 +255,8 @@ func (r *DistinctOveruseRule) Analyze(stmt ast.Statement) []Suggestion {
 			Severity:     SeverityWarning,
 			Message:      "SELECT DISTINCT with JOINs may indicate incorrect join conditions",
 			Detail:       "Using DISTINCT to remove duplicate rows often masks an underlying join problem. Review the join conditions to ensure they produce the correct result set without duplicates. DISTINCT also adds sorting overhead.",
-			Line:         1,
-			Column:       1,
+			Line:         sel.Pos.Line,
+			Column:       sel.Pos.Column,
 			SuggestedSQL: "Review JOIN conditions or use GROUP BY for intentional aggregation",
 		})
 	} else {
@@ -265,8 +265,8 @@ func (r *DistinctOveruseRule) Analyze(stmt ast.Statement) []Suggestion {
 			Severity: SeverityInfo,
 			Message:  "SELECT DISTINCT adds sorting overhead - ensure it is necessary",
 			Detail:   "DISTINCT forces the database to sort or hash the result set to eliminate duplicates. If the data is already unique (e.g., selecting a primary key), DISTINCT is unnecessary overhead.",
-			Line:     1,
-			Column:   1,
+			Line:     sel.Pos.Line,
+			Column:   sel.Pos.Column,
 		})
 	}
 
@@ -319,8 +319,8 @@ func findWhereSubqueries(suggestions []Suggestion, expr ast.Expression, ruleID s
 				Severity:     SeverityWarning,
 				Message:      msg,
 				Detail:       detail,
-				Line:         1,
-				Column:       1,
+				Line:         e.Pos.Line,
+				Column:       e.Pos.Column,
 				SuggestedSQL: "Rewrite as: SELECT ... FROM table1 JOIN table2 ON table1.col = table2.col",
 			})
 		}
@@ -330,8 +330,8 @@ func findWhereSubqueries(suggestions []Suggestion, expr ast.Expression, ruleID s
 			Severity:     SeverityInfo,
 			Message:      "EXISTS subquery detected - verify it cannot be replaced with a JOIN",
 			Detail:       "EXISTS subqueries are sometimes appropriate (especially for semi-joins), but consider whether a JOIN or IN clause would be clearer and equally performant.",
-			Line:         1,
-			Column:       1,
+			Line:         e.Pos.Line,
+			Column:       e.Pos.Column,
 			SuggestedSQL: "Consider: SELECT ... FROM table1 JOIN table2 ON ...",
 		})
 	case *ast.SubqueryExpression:
@@ -340,8 +340,8 @@ func findWhereSubqueries(suggestions []Suggestion, expr ast.Expression, ruleID s
 			Severity: SeverityWarning,
 			Message:  "Scalar subquery in WHERE clause may impact performance",
 			Detail:   "Scalar subqueries in WHERE clauses may be executed once per row. Consider materializing the result or rewriting as a JOIN if the subquery references outer query columns.",
-			Line:     1,
-			Column:   1,
+			Line:     e.Pos.Line,
+			Column:   e.Pos.Column,
 		})
 	case *ast.BinaryExpression:
 		suggestions = findWhereSubqueries(suggestions, e.Left, ruleID)
@@ -382,14 +382,14 @@ func (r *OrInWhereRule) Analyze(stmt ast.Statement) []Suggestion {
 		return suggestions
 	}
 
-	if containsOrCondition(sel.Where) {
+	if or := disjointOr(sel.Where); or != nil {
 		suggestions = append(suggestions, Suggestion{
 			RuleID:       r.ID(),
 			Severity:     SeverityInfo,
 			Message:      "OR condition in WHERE clause may prevent index usage",
 			Detail:       "When using OR between conditions on different columns, the database may not be able to use indexes efficiently and might resort to a full table scan. Consider rewriting as a UNION of separate queries, each targeting a specific index.",
-			Line:         1,
-			Column:       1,
+			Line:         or.Pos.Line,
+			Column:       or.Pos.Column,
 			SuggestedSQL: "Rewrite as: SELECT ... WHERE cond1 UNION ALL SELECT ... WHERE cond2",
 		})
 	}
@@ -397,19 +397,19 @@ func (r *OrInWhereRule) Analyze(stmt ast.Statement) []Suggestion {
 	return suggestions
 }
 
-// containsOrCondition checks if an expression tree contains a top-level OR condition
-// on different columns.
-func containsOrCondition(expr ast.Expression) bool {
-	found := false
+// disjointOr returns an OR of expr, reached through binary operators alone,
+// whose sides name columns but share none. It returns nil when there is none.
+func disjointOr(expr ast.Expression) *ast.BinaryExpression {
+	var found *ast.BinaryExpression
 	columnNames(expr, true, &found)
 	return found
 }
 
 // columnNames returns the lower-cased names of the columns in expr. With top
-// set it also sets found when an OR reached through binary operators alone has
-// sides that name columns but share none, and stops there. Each name moves
-// from the smaller side to the larger, so a long OR chain stays cheap.
-func columnNames(expr ast.Expression, top bool, found *bool) map[string]struct{} {
+// set it also looks for the OR that disjointOr returns, and stops there. Each
+// name moves from the smaller side to the larger, so a long OR chain stays
+// cheap.
+func columnNames(expr ast.Expression, top bool, found **ast.BinaryExpression) map[string]struct{} {
 	switch e := expr.(type) {
 	case *ast.Identifier:
 		if e.Name != "*" {
@@ -417,11 +417,11 @@ func columnNames(expr ast.Expression, top bool, found *bool) map[string]struct{}
 		}
 	case *ast.BinaryExpression:
 		left := columnNames(e.Left, top, found)
-		if *found {
+		if *found != nil {
 			return nil
 		}
 		right := columnNames(e.Right, top, found)
-		if *found {
+		if *found != nil {
 			return nil
 		}
 		small, large := left, right
@@ -439,7 +439,7 @@ func columnNames(expr ast.Expression, top bool, found *bool) map[string]struct{}
 			large[name] = struct{}{}
 		}
 		if top && !overlap && strings.EqualFold(e.Operator, "OR") {
-			*found = true
+			*found = e
 			return nil
 		}
 		return large
@@ -499,8 +499,8 @@ func findLeadingWildcardLike(suggestions []Suggestion, expr ast.Expression, rule
 					Severity:     SeverityWarning,
 					Message:      fmt.Sprintf("Leading wildcard in LIKE pattern on column %q prevents index usage", colName),
 					Detail:       "A LIKE pattern starting with % (e.g., '%search') forces a full table scan because the database cannot use a B-tree index to find matching rows. Consider using a full-text search index, a trigram index (pg_trgm), or restructuring the query.",
-					Line:         1,
-					Column:       1,
+					Line:         e.Pos.Line,
+					Column:       e.Pos.Column,
 					SuggestedSQL: fmt.Sprintf("Use a full-text index: WHERE %s @@ to_tsquery('search_term')", colName),
 				})
 			}
@@ -587,8 +587,8 @@ func findFunctionOnColumn(suggestions []Suggestion, expr ast.Expression, ruleID 
 					Severity:     SeverityWarning,
 					Message:      fmt.Sprintf("Function %s() wrapping column %q in WHERE prevents index usage", fn.Name, colName),
 					Detail:       "Applying a function to a column in a WHERE clause prevents the database from using an index on that column. Consider creating a functional index, using a computed/generated column, or restructuring the condition.",
-					Line:         1,
-					Column:       1,
+					Line:         fn.Pos.Line,
+					Column:       fn.Pos.Column,
 					SuggestedSQL: fmt.Sprintf("Create a functional index: CREATE INDEX idx ON table (%s(%s))", strings.ToLower(fn.Name), colName),
 				})
 			}
@@ -600,8 +600,8 @@ func findFunctionOnColumn(suggestions []Suggestion, expr ast.Expression, ruleID 
 					Severity:     SeverityWarning,
 					Message:      fmt.Sprintf("Function %s() wrapping column %q in WHERE prevents index usage", fn.Name, colName),
 					Detail:       "Applying a function to a column in a WHERE clause prevents the database from using an index on that column. Consider creating a functional index, using a computed/generated column, or restructuring the condition.",
-					Line:         1,
-					Column:       1,
+					Line:         fn.Pos.Line,
+					Column:       fn.Pos.Column,
 					SuggestedSQL: fmt.Sprintf("Create a functional index: CREATE INDEX idx ON table (%s(%s))", strings.ToLower(fn.Name), colName),
 				})
 			}

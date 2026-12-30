@@ -210,6 +210,11 @@ func (w *hazardWalk) adaptCall(f *ast.FunctionCall) ast.Expression {
 		if e != ast.Expression(f) {
 			return e
 		}
+		if w.to == dSQLServer {
+			if e := w.adaptSQLServerCall(f, strings.ToUpper(f.Name)); e != ast.Expression(f) {
+				return e
+			}
+		}
 		name = strings.ToUpper(f.Name)
 	}
 	plain := f.Over == nil && f.Filter == nil && !f.Distinct

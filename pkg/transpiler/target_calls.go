@@ -330,6 +330,8 @@ func (w *hazardWalk) gapHome(f *ast.FunctionCall, name string, pos models.Locati
 		refuse("STRING_AGG(DISTINCT)", "aggregate the rows of a SELECT DISTINCT subquery, or use GROUP_CONCAT in MySQL")
 	case w.to == dOracle && dottedReserved(f.Name):
 		refuse("function "+f.Name, "a part of the name is reserved in Oracle")
+	case w.to == dSQLServer:
+		w.gapSQLServerCall(f, name, pos)
 	}
 	if mysqlFamily(w.to) {
 		switch name {

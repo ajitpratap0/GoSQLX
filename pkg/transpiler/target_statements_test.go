@@ -28,7 +28,7 @@ func TestTranspileTargetCalls(t *testing.T) {
 		{name: "DATEDIFF", from: tgMy, to: tgMs, sql: "SELECT DATEDIFF(b, a) FROM t", want: "SELECT DATEDIFF(day, a, b) FROM t"},
 		{name: "dateDiff", from: tgCh, to: tgMs, sql: "SELECT dateDiff('hour', a, b) FROM t", want: "SELECT dateDiff(hour, a, b) FROM t"},
 		{name: "SUBSTR", from: tgOr, to: tgMs, sql: "SELECT SUBSTR(a, 2, 3) FROM t", want: "SELECT SUBSTRING(a, 2, 3) FROM t"},
-		{name: "SUBSTR from the end", from: tgOr, to: tgMs, sql: "SELECT SUBSTR(a, -2, 1) FROM t", want: "SELECT SUBSTR(a, -2, 1) FROM t"},
+		{name: "SUBSTR from the end", from: tgOr, to: tgMs, sql: "SELECT SUBSTR(a, -2, 1) FROM t", refusal: "SUBSTR()"},
 		{name: "POSITION SQL Server", from: tgMy, to: tgMs, sql: "SELECT POSITION('a' IN s) FROM t", want: "SELECT CHARINDEX('a', s) FROM t"},
 		{name: "POSITION Oracle", from: tgMy, to: tgOr, sql: "SELECT POSITION('a' IN s) FROM t", want: "SELECT INSTR(s, 'a') FROM t"},
 		{name: "TRIM side", from: tgPg, to: tgMs, sql: "SELECT TRIM(LEADING FROM s), TRIM(TRAILING FROM s) FROM t",

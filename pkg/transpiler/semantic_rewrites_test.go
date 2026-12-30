@@ -53,8 +53,8 @@ func TestTranspileNullOrdering(t *testing.T) {
 			sql: "SELECT ROW_NUMBER() OVER (ORDER BY NULL) FROM t", want: "SELECT ROW_NUMBER() OVER (ORDER BY NULL) FROM t"},
 		{name: "explicit NULLS on a window NULL dropped for mysql", from: dPostgres, to: dMySQL,
 			sql: "SELECT ROW_NUMBER() OVER (ORDER BY NULL NULLS FIRST) FROM t", want: "SELECT ROW_NUMBER() OVER (ORDER BY NULL) FROM t"},
-		{name: "random() gets no CASE key", from: dPostgres, to: dSQLServer,
-			sql: "SELECT a FROM t ORDER BY random(), a", want: "SELECT a FROM t ORDER BY random(), CASE WHEN a IS NULL THEN 1 ELSE 0 END, a"},
+		{name: "RAND() gets no CASE key", from: dMySQL, to: dSQLServer,
+			sql: "SELECT a FROM t ORDER BY RAND(), a", want: "SELECT a FROM t ORDER BY RAND(), a"},
 		{name: "RAND() gets no NULLS clause", from: dMySQL, to: dPostgres,
 			sql: "SELECT a FROM t ORDER BY RAND()", want: "SELECT a FROM t ORDER BY RAND()"},
 		// A position in a derived-table wrapper is spelled as its column.

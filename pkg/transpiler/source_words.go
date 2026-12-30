@@ -19,7 +19,7 @@ import "math/bits"
 // wordSet is a set of the words below. Most stages of transpile act only on
 // constructs spelled with one of them, so the source text is searched once for
 // all of them and the stages it cannot need are skipped.
-type wordSet uint32
+type wordSet uint64
 
 const (
 	wordGrouping wordSet = 1 << iota
@@ -45,12 +45,23 @@ const (
 	wordEqual
 	wordWindow
 	wordMaterialized
+	wordBool
+	wordEvery
+	wordRole
+	wordNextSet // nextval, setval
+	wordCurrval
+	wordDuplicate
+	wordOffset
+	wordJoin
+	wordPublic
+	wordBig
 )
 
 // sourceWords are the lower-case words in the order of the constants.
 var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "intersect", "minus", "all",
 	"greatest", "least", "regexp", "update", "delete", "left", "substr", "trim", "if", "filter", "distinct",
-	"decode", "equal", "window", "materialized"}
+	"decode", "equal", "window", "materialized",
+	"bool", "every", "role", "tval", "currval", "duplicate", "offset", "join", "public", "big"}
 
 // wordStarts[0] and wordStarts[1] hold the words with a given first and
 // second byte, in either letter case.
@@ -71,7 +82,7 @@ func findWords(sql string) wordSet {
 	for i := 0; i+1 < len(sql); i++ {
 		m := wordStarts[0][sql[i]] & wordStarts[1][sql[i+1]] &^ found
 		for ; m != 0; m &= m - 1 {
-			if hasPrefixFold(sql[i:], sourceWords[bits.TrailingZeros32(uint32(m))]) {
+			if hasPrefixFold(sql[i:], sourceWords[bits.TrailingZeros64(uint64(m))]) {
 				found |= m & -m
 			}
 		}

@@ -234,7 +234,7 @@ func TestTranspileSQLiteModuloOperands(t *testing.T) {
 	}
 	// PostgreSQL's truncation writes the operand twice, so an operand that
 	// may give a different value each time is refused.
-	for _, in := range []string{"SELECT (random() / 3.0) % 2 FROM t", "SELECT a % (SELECT MAX(b) FROM u) FROM t"} {
+	for _, in := range []string{"SELECT (f(a) / 3.0) % 2 FROM t", "SELECT a % (SELECT MAX(b) FROM u) FROM t"} {
 		if out, err := Transpile(in, sqlite, keywords.DialectPostgreSQL); !isUnsupported(err) {
 			t.Errorf("sqlite -> postgresql %q = %q, %v; want an UnsupportedConstructError", in, out, err)
 		}

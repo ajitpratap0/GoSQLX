@@ -90,6 +90,15 @@ func TestPrefilterEquivalence(t *testing.T) {
 		"SELECT a, GROUPING(a) FROM t GROUP BY a", "SELECT a, grouping(a) FROM t GROUP BY ROLLUP(a)",
 		"SELECT a, Grouping(a) FROM t GROUP BY a WITH ROLLUP", "SELECT GROUPING(a) FROM t",
 		"SELECT a FROM t GROUP BY a HAVING GROUPING(a) = 0", "SELECT a FROM t GROUP BY a ORDER BY GROUPING(a)",
+		// #1149: the rewrites of adaptShape and adaptForm.
+		"SELECT COUNT_BIG(*) FROM t", "SELECT ROUND(a), DATE(b), DATEDIFF(b, c), POSITION('x' IN d) FROM t",
+		"SELECT Bool_And(a), BOOL_OR(a) FROM t", "SELECT EVERY(a) FROM t", "SELECT CURRENT_ROLE()",
+		"SELECT nextval('q')", "SELECT currval('q')", "SELECT setval('q', 5)", "SELECT max(a, b) FROM t",
+		"UPDATE t SET v = u.v FROM u WHERE t.id = u.id", "UPDATE public.t SET v = 1", "INSERT INTO public.t VALUES (1)",
+		"INSERT INTO t (a) VALUES (1) AS n ON DUPLICATE KEY UPDATE a = n.a", "SELECT * FROM a LEFT JOIN (b, c) ON a.i = b.i",
+		"SELECT * FROM a JOIN /* x */ (b, c)", "SELECT * FROM a JOIN -- x\n (b, c)", "SELECT * FROM a, (b, c)", "SELECT * FROM a CROSS JOIN\t((b, c))",
+		"SELECT a, * FROM t", "SELECT a, /* , */ * FROM t", "SELECT a, -- all\n* FROM t", "SELECT ROW_NUMBER() OVER () FROM t",
+		"SELECT a FROM t OFFSET 5 ROWS", "SELECT a FROM t LIMIT ALL", "SELECT * FROM (SELECT a FROM t ORDER BY a) x",
 	}
 	forEachDialectPair(t, "fixed", dialects, func(t *testing.T, _, _ int, from, to keywords.SQLDialect) {
 		for _, sql := range fixed {

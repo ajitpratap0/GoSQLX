@@ -123,9 +123,12 @@ func TestTranspileJSONArrowRefusedForLambdaDialects(t *testing.T) {
 			t.Errorf("%s -> %s ->>: got %q, %v; want a parse error", d, d, got, err)
 		}
 	}
-	// PostgreSQL and SQLite both read a key after the arrow.
+	// PostgreSQL and SQLite both read a key on the right; MySQL wants a path.
 	if got, err := Transpile("SELECT data -> 'a' FROM t", keywords.DialectPostgreSQL, keywords.DialectSQLite); err != nil || got != "SELECT data -> 'a' FROM t" {
 		t.Errorf("postgresql -> sqlite: got %q, %v", got, err)
+	}
+	if got, err := Transpile("SELECT data -> 'a' FROM t", keywords.DialectPostgreSQL, keywords.DialectMySQL); !isUnsupported(err) {
+		t.Errorf("postgresql -> mysql: got %q, %v; want a refusal", got, err)
 	}
 }
 

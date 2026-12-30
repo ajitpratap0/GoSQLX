@@ -396,7 +396,7 @@ type fieldFlags struct{ slotOK, konst bool }
 type structFlags struct {
 	pos    int          // field index of a models.Location Pos field, or -1
 	engine engineNode   // the type's number for checkEngineSyntax
-	gap    bool         // checkGap looks at the type
+	gap    uint8        // checkGap looks at the type
 	fields []fieldFlags // parallel to Plan.Fields
 }
 
@@ -777,8 +777,8 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 		return
 	}
 	w.visitValues(t, v, pos)
-	if sf.gap {
-		w.checkGap(t, v, pos)
+	if sf.gap != 0 {
+		w.checkGap(sf.gap, t, v, pos)
 	}
 	if sf.engine != engineNone {
 		w.checkEngineSyntax(sf.engine, v, pos)
@@ -790,11 +790,21 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 			w.require(hzPipesConcat, pos)
 		}
 	case identType:
-		if id := addr[ast.Identifier](v); id != nil && id.Table != "" &&
-			(strings.EqualFold(id.Name, "NEXTVAL") || strings.EqualFold(id.Name, "CURRVAL")) {
-			w.require(hzSeqRef, pos)
+		id := addr[ast.Identifier](v)
+		if id == nil {
+			break
 		}
-		if id := addr[ast.Identifier](v); id != nil && w.from == dOracle && id.QuoteStyle == 0 && !id.Quoted && id.Table == "" {
+		if id.Table != "" {
+			if strings.EqualFold(id.Name, "NEXTVAL") || strings.EqualFold(id.Name, "CURRVAL") {
+				w.require(hzSeqRef, pos)
+			}
+			break
+		}
+		if id.QuoteStyle != 0 || id.Quoted {
+			break
+		}
+		w.gapBareName(id, pos)
+		if w.from == dOracle {
 			switch {
 			case id.Pseudo == ast.PseudoColumnRownum || strings.EqualFold(id.Name, "ROWNUM") || strings.EqualFold(id.Name, "ROWID"):
 				w.require(hzRownum, pos)

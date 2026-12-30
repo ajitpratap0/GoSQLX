@@ -1,0 +1,1 @@
+- Python README, also the PyPI page: remove the speed claims, correct sample output, and correct what it says about transpile rewrites, source installs without a wheel and `validate()` exceptions.

@@ -768,8 +768,8 @@ func transpileFor(sql, from, to string) TranspileResult {
 }
 
 // gosqlx_transpile converts SQL from one dialect to another with
-// gosqlx.Transpile. Dialect pairs without dedicated rewrite rules are parsed
-// with the source dialect and re-rendered unchanged.
+// gosqlx.Transpile. A construct with no safe equivalent in the target is an
+// error.
 //
 // Parameters:
 //   - sql: a C string containing the SQL to convert.

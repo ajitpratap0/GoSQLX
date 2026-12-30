@@ -1,7 +1,9 @@
 """PyGoSQLX - Python bindings for GoSQLX SQL parser.
 
-A high-performance SQL parser powered by GoSQLX's Go engine.
-100x+ faster than pure Python SQL parsers.
+A SQL parser powered by GoSQLX's Go engine.
+
+A process forked after the library was first used cannot call it (the call
+raises GoSQLXError); use the multiprocessing "spawn" start method.
 
 Usage:
     import pygosqlx
@@ -24,12 +26,12 @@ Usage:
     print(formatted)
 
     # Extract tables
-    tables = pygosqlx.extract_tables("SELECT * FROM users JOIN orders ON ...")
-    print(tables)  # ['users', 'orders']
+    tables = pygosqlx.extract_tables("SELECT * FROM users u JOIN orders o ON u.id = o.user_id")
+    print(tables)  # ['orders', 'users']
 
     # Extract columns
     columns = pygosqlx.extract_columns("SELECT name, email FROM users")
-    print(columns)  # ['name', 'email']
+    print(columns)  # ['email', 'name']
 
     # Extract functions
     functions = pygosqlx.extract_functions("SELECT COUNT(*), UPPER(name) FROM users")
@@ -37,7 +39,7 @@ Usage:
 
     # Extract all metadata
     metadata = pygosqlx.extract_metadata("SELECT COUNT(*) FROM users u JOIN orders o ON u.id = o.user_id")
-    print(metadata.tables)     # ['users', 'orders']
+    print(metadata.tables)     # ['orders', 'users']
     print(metadata.functions)  # ['COUNT']
 
     # Dialect-aware parsing (every function above accepts dialect=)

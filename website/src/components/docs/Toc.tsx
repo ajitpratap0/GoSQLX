@@ -1,105 +1,95 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { TrackedList, type TrackedListHandle } from '@/components/docs/TrackedList';
+import { useActiveHeading } from '@/components/docs/useActiveHeading';
 
 interface TocProps {
   headings: { id: string; text: string; level: number }[];
-  /** `rail` is the sticky xl sidebar; `collapsible` is the inline disclosure shown below xl. */
+  /** `rail` is the sticky xl sidebar; `collapsible` is the disclosure shown below xl. */
   variant?: 'rail' | 'collapsible';
 }
 
 export function Toc({ headings, variant = 'rail' }: TocProps) {
-  const [activeId, setActiveId] = useState<string>('');
   const navRef = useRef<HTMLElement>(null);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const listRef = useRef<TrackedListHandle>(null);
+  const ids = useMemo(() => headings.map((h) => h.id), [headings]);
+  // Only the visible variant tracks scroll: rail at xl+, collapsible below.
+  const activeId = useActiveHeading(
+    ids,
+    variant === 'rail' ? '(min-width: 1280px)' : '(max-width: 1279.98px)',
+    (position) => listRef.current?.follow(position),
+  );
 
-  // Keep the active entry visible inside the scrollable rail (scroll only the nav, never the page).
-  useEffect(() => {
+  // Keep the active entry visible inside a scrolling list (scroll only the list, never the page).
+  const revealActive = useCallback(() => {
     const nav = navRef.current;
-    if (!nav || !activeId) return;
-    const link = nav.querySelector<HTMLElement>(`a[href="#${CSS.escape(activeId)}"]`);
-    if (!link) return;
+    const link = nav?.querySelector<HTMLElement>('a[aria-current]');
+    if (!nav || !link) return;
     const navRect = nav.getBoundingClientRect();
     const linkRect = link.getBoundingClientRect();
     if (linkRect.top < navRect.top || linkRect.bottom > navRect.bottom) {
       nav.scrollTop += linkRect.top - navRect.top - nav.clientHeight / 2 + linkRect.height / 2;
     }
-  }, [activeId]);
+  }, []);
+  useEffect(revealActive, [activeId, revealActive]);
 
-  // Scroll-spy: the active heading is the last one whose top is at or above the
-  // offset (matches html scroll-padding-top: 5rem plus a little slack). Stays
-  // active through long sections; first heading at top, last heading at bottom.
+  // Close the open disclosure on Escape. Where it floats over the page (docs, below lg), a tap
+  // outside closes it too; where it sits in the text, that would shift what is being tapped.
   useEffect(() => {
-    if (headings.length === 0) return;
-    let raf = 0;
-
-    const update = () => {
-      raf = 0;
-      // Only the visible variant tracks scroll: rail at xl+, collapsible below.
-      if (window.matchMedia('(min-width: 1280px)').matches !== (variant === 'rail')) return;
-      // Live scroll padding (5rem desktop, 7.5rem below lg) plus slack, so a clicked
-      // anchor (which lands at exactly scroll-padding-top) counts as reached.
-      const offset =
-        (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 80) + 16;
-      let current = headings[0].id;
-      for (const h of headings) {
-        const el = document.getElementById(h.id);
-        if (!el) continue;
-        if (el.getBoundingClientRect().top <= offset) current = h.id;
-        else break;
-      }
-      const atBottom =
-        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
-      if (atBottom && window.scrollY > 0) current = headings[headings.length - 1].id;
-      setActiveId(current);
+    if (variant !== 'collapsible') return;
+    const onKey = (e: KeyboardEvent) => {
+      const details = detailsRef.current;
+      if (e.key !== 'Escape' || !details?.open) return;
+      const hadFocus = details.contains(document.activeElement);
+      details.open = false;
+      if (hadFocus) details.querySelector('summary')?.focus();
     };
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(update);
+    const onPointer = (e: PointerEvent) => {
+      const details = detailsRef.current;
+      if (!details?.open || !(e.target instanceof Node) || details.contains(e.target)) return;
+      if (navRef.current && getComputedStyle(navRef.current).position === 'absolute') details.open = false;
     };
-
-    update();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll, { passive: true });
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointer);
     return () => {
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
-      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointer);
     };
-  }, [headings, variant]);
+  }, [variant]);
 
   if (headings.length === 0) return null;
 
   const list = (
-      <ul className="space-y-1.5 text-sm">
+    <TrackedList ref={listRef}>
+      <ul className="text-sm">
         {headings.map((heading) => (
-          <li key={heading.id} className={heading.level === 3 ? 'pl-3' : ''}>
+          <li key={heading.id}>
             <a
               href={`#${heading.id}`}
               aria-current={activeId === heading.id ? 'location' : undefined}
               title={heading.text}
-              className={`line-clamp-2 py-0.5 transition-colors ${
-                heading.level === 3 ? 'text-xs' : 'font-medium'
-              } ${
-                activeId === heading.id
-                  ? 'text-accent font-semibold'
-                  : heading.level === 3
-                  ? 'text-fg-subtle hover:text-fg'
-                  : 'text-fg-muted hover:text-fg'
-              }`}
+              onClick={() => {
+                if (detailsRef.current) detailsRef.current.open = false;
+              }}
+              className={`docs-toc-link ${heading.level === 3 ? 'pl-7 text-[0.8125rem]' : 'pl-4'}`}
             >
-              {heading.text}
+              <span className="line-clamp-2">{heading.text}</span>
             </a>
           </li>
         ))}
       </ul>
+    </TrackedList>
   );
 
   if (variant === 'collapsible') {
     return (
-      <details className="group mb-6 rounded-lg border border-fg/[0.08] bg-fg/[0.03] xl:hidden">
-        <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium text-fg-muted [&::-webkit-details-marker]:hidden">
+      <details ref={detailsRef} onToggle={revealActive} className="docs-toc-menu group xl:hidden">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium text-fg-muted hover:text-fg [&::-webkit-details-marker]:hidden">
           On this page
           <svg
-            className="h-4 w-4 transition-transform group-open:rotate-180"
+            className="docs-chevron h-4 w-4 group-open:rotate-180"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
@@ -109,7 +99,7 @@ export function Toc({ headings, variant = 'rail' }: TocProps) {
             <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
           </svg>
         </summary>
-        <nav aria-label="On this page" className="px-4 pb-4">
+        <nav ref={navRef} aria-label="On this page" className="docs-toc-panel">
           {list}
         </nav>
       </details>
@@ -120,11 +110,9 @@ export function Toc({ headings, variant = 'rail' }: TocProps) {
     <nav
       ref={navRef}
       aria-label="On this page"
-      className="sticky top-20 -mx-1 hidden max-h-[calc(100vh-7rem)] overflow-y-auto overscroll-contain px-1 py-1 xl:block"
+      className="sticky top-24 -mx-1 hidden max-h-[calc(100vh-8rem)] overflow-y-auto overscroll-contain px-1 py-1 xl:block"
     >
-      <h4 className="mb-3 text-xs font-semibold uppercase tracking-wider text-fg-subtle">
-        On this page
-      </h4>
+      <p className="mb-3 text-sm font-semibold text-fg">On this page</p>
       {list}
     </nav>
   );

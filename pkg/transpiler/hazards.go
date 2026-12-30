@@ -1055,7 +1055,7 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 			if hzSequence.allows(w.to) {
 				if w.to == dMariaDB {
 					// MariaDB sequences are BIGINT; it reads the type since 11.5.
-					u.Text = sequenceAsBigint.ReplaceAllString(u.Text, "")
+					u.Text = sequenceAsBigint().ReplaceAllString(u.Text, "")
 				}
 				w.checkSequenceOptions(sequenceTextOptions(u.Text), pos)
 			}

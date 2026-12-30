@@ -1,0 +1,3 @@
+CREATE TABLE orders (id INT PRIMARY KEY, total INT NOT NULL, amount INT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE receipts (order_id INT NOT NULL, code TEXT NOT NULL);
+CREATE TABLE items (id INT PRIMARY KEY, order_id INT NOT NULL);

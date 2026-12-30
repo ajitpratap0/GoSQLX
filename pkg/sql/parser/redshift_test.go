@@ -27,6 +27,7 @@ func TestRedshiftQueryForms(t *testing.T) {
 	cases := []struct{ sql, want string }{
 		{`SELECT * FROM t a QUALIFY row_number() OVER (ORDER BY x) = 1`, ``},
 		{`SELECT * FROM t WHERE y > 0 QUALIFY row_number() OVER (ORDER BY x) = 1`, ``},
+		{`SELECT * FROM t INNER JOIN u USING (id) QUALIFY row_number() OVER (ORDER BY x) = 1`, ``},
 		{`SELECT * FROM t qualify`, `SELECT * FROM t AS qualify`},
 		{`SELECT * FROM t qualify WHERE qualify.a = 1`, `SELECT * FROM t AS qualify WHERE qualify.a = 1`},
 		{`SELECT a, sum(b) FROM t GROUP BY ALL HAVING sum(b) > 1`, ``},

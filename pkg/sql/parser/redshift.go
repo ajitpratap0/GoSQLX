@@ -34,7 +34,7 @@ func qualifiesBareTable(s *ast.SelectStatement) bool {
 	switch {
 	case len(s.Joins) > 0:
 		j := &s.Joins[len(s.Joins)-1]
-		if j.Condition != nil {
+		if j.Condition != nil || len(j.Using) > 0 {
 			return false
 		}
 		last = &j.Right

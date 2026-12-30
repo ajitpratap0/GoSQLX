@@ -28,16 +28,13 @@ import (
 // engine is invalid SQL; no rewrite exists for them, so the conversion fails
 // rather than emit it. Converting a dialect to itself changes nothing and is
 // not checked.
-func checkEnginePredicates(stmt ast.Statement, from, to keywords.SQLDialect) error {
-	var err error
+func checkEnginePredicates(stmt ast.Statement, from, to keywords.SQLDialect, index int, refused *refusals) {
 	ast.Inspect(stmt, func(n ast.Node) bool {
-		if err != nil {
-			return false
+		if err := enginePredicateError(n, from, to); err != nil {
+			refused.add(index, err)
 		}
-		err = enginePredicateError(n, from, to)
-		return err == nil
+		return true
 	})
-	return err
 }
 
 // predicateCheckNeeded is the cheap source-byte screen in front of

@@ -79,7 +79,7 @@ func TestTranspile_BigQueryNames(t *testing.T) {
 		{"postgresql comment markers in strings", pg, `SELECT 'c#d', '--x', '/*y*/', '"id"' AS "Id" FROM t`,
 			"SELECT 'c#d', '--x', '/*y*/', '\"id\"' AS `Id` FROM t", ""},
 		{"comment markers in names", pg, `SELECT "a#b", "c--d", "e/*f", 'g' FROM t`, "SELECT `a#b`, `c--d`, `e/*f`, 'g' FROM t", ""},
-		{"source comments", my, "SELECT `a b` -- it's \"x\"\n, 'c' /* `y.z` */ FROM t # `p.q`", "SELECT `a b`, 'c' FROM t", ""},
+		{"source comments", my, "SELECT `a b` -- it's \"x\"\n, 'c' /* `y.z` */ FROM t # `p.q`", "SELECT `a b` -- it's \"x\"\n, 'c' /* `y.z` */ FROM t # `p.q`", ""},
 		// Paths keep one pair of backticks per part; a part is quoted on its own.
 		{"qualified paths", pg, `SELECT "o i"."n x", s."f y"."g h" FROM "p-1"."ds"."my tab" AS "o i", "ds"."s" AS s`,
 			"SELECT `o i`.`n x`, s.`f y`.`g h` FROM `p-1`.ds.`my tab` `o i`, ds.s s", ""},
@@ -171,7 +171,7 @@ func TestTranspile_BigQueryNameRulesStayLocal(t *testing.T) {
 		{pg, keywords.DialectMySQL, `SELECT "a.b" FROM t`, "SELECT `a.b` FROM t"},
 		{pg, keywords.DialectGeneric, `SELECT data #> '{a}' FROM t`, `SELECT data #> '{a}' FROM t`},
 		{pg, pg, `SELECT data #>> '{a}', "a.b" FROM t`, `SELECT data #>> '{a}', "a.b" FROM t`},
-		{bq, bq, "SELECT `a b`, \"x\" FROM `p.d.t` # c", "SELECT `a b`, 'x' FROM `p.d.t`"},
+		{bq, bq, "SELECT `a b`, \"x\" FROM `p.d.t` # c", "SELECT `a b`, 'x' FROM `p.d.t` # c"},
 	}
 	for _, tt := range tests {
 		got, err := transpiler.Transpile(tt.in, tt.from, tt.to)

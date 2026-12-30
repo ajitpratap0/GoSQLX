@@ -73,7 +73,7 @@ func populationAggregates(stmt ast.Statement, sql string, to keywords.SQLDialect
 		return nil
 	}
 	var lines []int // offset of each line of sql, filled on first use
-	var refused *UnsupportedConstructError
+	var refused []*UnsupportedConstructError
 	ast.Inspect(stmt, func(n ast.Node) bool {
 		f, ok := n.(*ast.FunctionCall)
 		if !ok || f == nil || len(f.Arguments) != 1 {
@@ -92,20 +92,15 @@ func populationAggregates(stmt ast.Statement, sql string, to keywords.SQLDialect
 				return true
 			}
 		}
-		if refused == nil {
-			written := strings.ToUpper(f.Name)
-			refused = &UnsupportedConstructError{
-				Construct: written + " call with a quoted name or a space before its parenthesis", Pos: f.Pos, Target: to,
-				Hint: "MySQL reads it as the aggregate or as a stored function, depending on the SQL mode; write " +
-					written + "(x) for the aggregate, or qualify the stored function with its database",
-			}
-		}
+		written := strings.ToUpper(f.Name)
+		refused = append(refused, &UnsupportedConstructError{
+			Construct: written + " call with a quoted name or a space before its parenthesis", Pos: f.Pos, Target: to,
+			Hint: "MySQL reads it as the aggregate or as a stored function, depending on the SQL mode; write " +
+				written + "(x) for the aggregate, or qualify the stored function with its database",
+		})
 		return true
 	})
-	if refused != nil {
-		return refused
-	}
-	return nil
+	return allFound(refused)
 }
 
 // of returns the target's name for a MySQL aggregate that computes a

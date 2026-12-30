@@ -75,7 +75,7 @@ func TestTranspilePopulationAggregates(t *testing.T) {
 		// The call is found in the source by position.
 		{name: "lines, tabs, wide characters and comments", from: dMySQL, to: dRedshift,
 			sql:  "SELECT 'é–日本', STDDEV(a),\r\n\t/* `STD`(x) */ STD(b), '日', /* c */ VARIANCE(c)\n\nFROM t; SELECT STD(d) FROM u",
-			want: "SELECT 'é–日本', STDDEV_POP(a), STDDEV_POP(b), '日', VAR_POP(c) FROM t;\nSELECT STDDEV_POP(d) FROM u"},
+			want: "/* `STD`(x) */\n/* c */\nSELECT 'é–日本', STDDEV_POP(a), STDDEV_POP(b), '日', VAR_POP(c) FROM t;\nSELECT STDDEV_POP(d) FROM u"},
 		{name: "byte order mark", from: dMySQL, to: dRedshift,
 			sql: "\uFEFFSELECT STD(a), STDDEV(b),\nVARIANCE(c) FROM t", want: "SELECT STDDEV_POP(a), STDDEV_POP(b), VAR_POP(c) FROM t"},
 

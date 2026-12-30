@@ -95,6 +95,9 @@ release:
   github:
     owner: ajitpratap0
     name: GoSQLX
+  # Lets a re-run of a partly failed release upload over assets that an earlier
+  # attempt left in the release.
+  replace_existing_artifacts: true
   
   header: |
     ## GoSQLX {{ .Tag }}

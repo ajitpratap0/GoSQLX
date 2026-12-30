@@ -1,5 +1,5 @@
-import { GlassCard } from '@/components/ui/GlassCard';
-import { FadeIn } from '@/components/ui/FadeIn';
+import Link from 'next/link';
+import { SectionHeading } from '@/components/home/SectionHeading';
 import { FEATURES } from '@/lib/constants';
 
 const icons: Record<string, React.ReactNode> = {
@@ -40,41 +40,33 @@ const icons: Record<string, React.ReactNode> = {
   ),
 };
 
-const colorMap: Record<string, string> = {
-  'brand': 'bg-brand/10 text-brand',
-  'accent-warm': 'bg-accent-warm/10 text-accent-warm',
-  'accent': 'bg-accent/10 text-accent',
-  'danger': 'bg-danger/10 text-danger',
-  'cyan': 'bg-cyan/10 text-cyan',
-};
-
 export function FeatureGrid() {
   return (
-    <section className="py-20 border-t border-fg/[0.06]">
-      <div className="max-w-6xl mx-auto px-4">
-        <FadeIn viewport>
-          <h2 className="text-3xl font-bold text-fg text-center mb-12">
-            Everything you need to work with SQL in Go
-          </h2>
-        </FadeIn>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {FEATURES.map((feature, i) => (
-            <FadeIn
-              viewport
-              key={feature.title}
-              delay={i * 0.1}
-              className={feature.wide ? 'md:col-span-2 lg:col-span-3' : undefined}
-            >
-              <GlassCard className="p-6 h-full">
-                <div className={`w-10 h-10 rounded-lg flex items-center justify-center mb-4 ${colorMap[feature.color] || 'bg-fg/10 text-fg'}`}>
-                  {icons[feature.icon]}
-                </div>
-                <h3 className="text-lg font-semibold text-fg mb-1">{feature.title}</h3>
-                <p className="text-sm text-fg">{feature.description}</p>
-              </GlassCard>
-            </FadeIn>
-          ))}
+    <section aria-labelledby="features-heading" className="home-section">
+      <div className="home-width grid gap-10 lg:grid-cols-[18rem_1fr] lg:gap-16">
+        <div className="lg:sticky lg:top-28 lg:self-start">
+          <SectionHeading id="features-heading" title="Everything you need to work with SQL in Go" />
         </div>
+        <ul className="-mb-px border-t border-border">
+          {FEATURES.map((feature) => (
+            <li key={feature.title} className="reveal border-b border-border">
+              <Link
+                href={feature.href}
+                className="row-link group grid grid-cols-[1.25rem_1fr_1.25rem] items-start gap-x-4 gap-y-1 py-5 sm:grid-cols-[1.25rem_11rem_1fr_1.25rem]"
+              >
+                <span className="mt-0.5 text-fg-muted transition-colors group-hover:text-brand">{icons[feature.icon]}</span>
+                <h3 className="text-base font-semibold text-fg">{feature.title}</h3>
+                <p className="col-start-2 text-sm leading-6 text-fg-muted sm:col-start-3">{feature.description}</p>
+                <span
+                  aria-hidden="true"
+                  className="col-start-3 row-start-1 row-arrow text-fg-subtle sm:col-start-4"
+                >
+                  →
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );

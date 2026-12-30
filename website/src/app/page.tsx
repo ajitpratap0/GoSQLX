@@ -1,5 +1,5 @@
 import { Hero } from '@/components/home/Hero';
-import { ProofStrip } from '@/components/home/ProofStrip';
+import { ParsePipeline } from '@/components/home/ParsePipeline';
 import { PerformanceSection } from '@/components/home/PerformanceSection';
 import { FeatureGrid } from '@/components/home/FeatureGrid';
 import { DialectShowcase } from '@/components/home/DialectShowcase';
@@ -75,10 +75,10 @@ export default async function Home() {
     <>
       <JsonLd data={homeJsonLd} />
       <Hero stars={stars} />
-      <ProofStrip stars={stars} />
+      <ParsePipeline />
+      <DialectShowcase />
       <PerformanceSection />
       <FeatureGrid />
-      <DialectShowcase />
       <CodeExamples />
       <UseEverywhere />
       <CtaBanner />

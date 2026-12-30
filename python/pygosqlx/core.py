@@ -202,6 +202,17 @@ class SecurityScanResult:
 
 _lib = None
 _lib_lock = threading.Lock()
+# PID of the process that loaded the shared library, and so the only one its Go
+# runtime works in; None until then.
+_lib_pid: Optional[int] = None
+
+_FORK_MESSAGE = (
+    "pygosqlx cannot be used in a process forked after its shared library was "
+    "loaded: the Go runtime does not survive fork(). Use the 'spawn' start "
+    "method, e.g. multiprocessing.get_context('spawn') or "
+    "ProcessPoolExecutor(mp_context=...), or make the first pygosqlx call "
+    "only after forking."
+)
 
 # Original single-argument exports mapped to their dialect-aware variants.
 _DIALECT_EXPORTS = {
@@ -263,8 +274,16 @@ def _load_library() -> ctypes.CDLL:
     ctypes from auto-converting the pointer to bytes (which would lose the
     original pointer needed for gosqlx_free).
     """
+    global _lib_pid
     lib_path = _get_lib_path()
-    lib = ctypes.CDLL(lib_path)
+    # Recorded before loading, which starts the Go runtime, so that a fork from
+    # another thread during the load is caught too.
+    _lib_pid = os.getpid()
+    try:
+        lib = ctypes.CDLL(lib_path)
+    except OSError:
+        _lib_pid = None
+        raise
 
     # --- gosqlx_parse ---
     lib.gosqlx_parse.argtypes = [ctypes.c_char_p]
@@ -333,9 +352,37 @@ def _bind_optional(
         pass
 
 
+def _forked_after_load() -> bool:
+    """True in a child forked after the parent loaded the shared library.
+
+    Comparing PIDs also catches a fork made by C code (e.g. an application
+    server) that does not run Python's fork hooks.
+    """
+    return _lib_pid is not None and _lib_pid != os.getpid()
+
+
+def _after_fork_in_child() -> None:
+    global _lib_lock, _lib_pid
+    # Another thread may have held the lock at fork time.
+    _lib_lock = threading.Lock()
+    if _lib_pid is not None:
+        _lib_pid = -1  # stays different even if a descendant reuses the PID
+
+
+if hasattr(os, "register_at_fork"):  # not on Windows, which has no fork
+    os.register_at_fork(after_in_child=_after_fork_in_child)
+
+
 def _get_lib() -> ctypes.CDLL:
-    """Get the shared library, loading it lazily with thread-safe initialization."""
+    """Get the shared library, loading it lazily with thread-safe initialization.
+
+    Raises:
+        GoSQLXError: In a child forked after the library was loaded, where a
+            call into it would hang.
+    """
     global _lib
+    if _forked_after_load():
+        raise GoSQLXError(_FORK_MESSAGE)
     if _lib is not None:
         return _lib
     with _lib_lock:
@@ -348,6 +395,16 @@ def _get_lib() -> ctypes.CDLL:
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _free(lib: ctypes.CDLL, ptr: int) -> None:
+    """Free a C string returned by the library.
+
+    In a child forked between the call and here, the string is left alone:
+    gosqlx_free is a Go function and would hang.
+    """
+    if not _forked_after_load():
+        lib.gosqlx_free(ptr)
 
 
 def _call_and_decode(func: Any, *args: Any) -> Dict[str, Any]:
@@ -366,6 +423,7 @@ def _call_and_decode(func: Any, *args: Any) -> Dict[str, Any]:
     Raises:
         GoSQLXError: If the C function returns NULL.
     """
+    lib = _get_lib()
     result_ptr = func(*args)
     if result_ptr is None:
         raise GoSQLXError("C function returned NULL — possible out-of-memory")
@@ -373,7 +431,7 @@ def _call_and_decode(func: Any, *args: Any) -> Dict[str, Any]:
         result_bytes = ctypes.string_at(result_ptr)
         return json.loads(result_bytes.decode("utf-8"))
     finally:
-        _get_lib().gosqlx_free(result_ptr)
+        _free(lib, result_ptr)
 
 
 def _has_func(name: str) -> bool:
@@ -540,6 +598,10 @@ def validate(sql: str, *, dialect: Optional[str] = None) -> bool:
 
     Raises:
         UnsupportedDialectError: If ``dialect`` is not a supported dialect.
+        TypeError: If an argument is not a str.
+        ValueError: If an argument has a NUL or a lone surrogate.
+        GoSQLXError: In a child forked after the library was loaded, or if the
+            library cannot serve the call.
     """
     data = _call_sql("gosqlx_validate", sql, dialect)
     return data.get("valid", False)
@@ -826,9 +888,11 @@ def security_scan(sql: str) -> SecurityScanResult:
 def transpile(sql: str, from_dialect: str, to_dialect: str) -> str:
     """Convert SQL from one dialect to another.
 
-    Dedicated rewrites exist for MySQL -> PostgreSQL, PostgreSQL -> MySQL and
-    PostgreSQL -> SQLite (e.g. ``AUTO_INCREMENT`` <-> ``SERIAL``); other pairs
-    are parsed with the source dialect and re-rendered without rewrites.
+    Most rewrites depend on the construct and the target dialect (e.g.
+    ``LIMIT`` becomes ``TOP`` for SQL Server); MySQL -> PostgreSQL,
+    PostgreSQL -> MySQL and PostgreSQL -> SQLite have some extra rules.
+    Coverage is best-effort: a function that is not in the rewrite tables is
+    copied unchanged.
 
     Args:
         sql: The SQL string to convert.
@@ -894,4 +958,4 @@ def version() -> str:
         result_bytes = ctypes.string_at(result_ptr)
         return result_bytes.decode("utf-8")
     finally:
-        lib.gosqlx_free(result_ptr)
+        _free(lib, result_ptr)

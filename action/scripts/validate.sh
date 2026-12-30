@@ -27,6 +27,19 @@ run_with_timeout() {
   fi
 }
 
+# annotation_path escapes a path for the file= property of a workflow command,
+# the way @actions/core does, so an annotation lands on the real file and a
+# file name cannot end the property or start another command.
+annotation_path() {
+  local p="${1#./}"
+  p="${p//\%/%25}"
+  p="${p//$'\r'/%0D}"
+  p="${p//$'\n'/%0A}"
+  p="${p//:/%3A}"
+  p="${p//,/%2C}"
+  printf '%s' "$p"
+}
+
 # Build validation command
 CMD=("$HOME/go/bin/gosqlx" validate)
 
@@ -63,7 +76,7 @@ RESULTS_FILE="$RUNNER_TEMP/gosqlx-validation-files.bin"
 : > "$RESULTS_FILE"
 
 while IFS= read -r file; do
-  SAFE_FILE="${file//[^a-zA-Z0-9\/._-]/}"
+  SAFE_FILE=$(annotation_path "$file")
   echo "Validating: $file"
 
   ERROR=""

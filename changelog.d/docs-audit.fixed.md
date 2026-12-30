@@ -1,0 +1,2 @@
+- Documentation: add the v1.21 upgrade section, fix the MCP guide's curl examples (they now create a session) and sample responses, VS Code setting names, the package READMEs, `SUPPORT.md`, and outdated statements in the website articles.
+- MCP: the `analyze_sql` description no longer says its steps run concurrently, and the `format_sql` `indent_size` description names the 0-16 integer limit.

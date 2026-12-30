@@ -186,11 +186,11 @@ validate:
 
 #### `validate.strict_mode`
 
-Enable strict validation mode.
+Fail (exit 1) when procedural code was accepted but not fully checked, the same as `validate --strict`. It does not reject non-standard SQL.
 
 ```yaml
 validate:
-  strict_mode: true  # Fail on any non-standard SQL
+  strict_mode: true
 ```
 
 #### `validate.recursive`

@@ -36,8 +36,8 @@ import (
 
 // ---------------------------------------------------------------------------
 // Internal result functions
-// These return map[string]any so that handleAnalyzeSQL can fan-out
-// concurrently and collect results without JSON round-trips.
+// These return map[string]any so that handleAnalyzeSQL can collect results
+// without JSON round-trips.
 // ---------------------------------------------------------------------------
 
 // validateSQLInternal validates a SQL string, optionally against a specific dialect.

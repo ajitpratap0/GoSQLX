@@ -18,7 +18,7 @@ ARG TARGETOS=linux TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /gosqlx-mcp ./cmd/gosqlx-mcp
 
 # Stage 2: Runtime
-FROM gcr.io/distroless/static:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=builder /gosqlx-mcp /gosqlx-mcp
 USER nonroot:nonroot
 EXPOSE 8080

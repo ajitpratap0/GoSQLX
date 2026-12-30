@@ -195,6 +195,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// No rule creates a GROUPING() call, so one can only come from the
 	// source text.
 	groupingCalls := !prefilter || containsFold(sql, "grouping")
+	nameCase := nameCaseNeeded(sql, from, to, prefilter)
 	population := populationAggregatesNeeded(sql, from, to, prefilter)
 	// Bind parameters and variables need the source token order (params.go).
 	params := newParamStage(sql, from, to, prefilter)
@@ -220,6 +221,19 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// would have been translated, so it ends the statement.
 		if checkPredicates {
 			checkEnginePredicates(stmt, from, to, i, &refused)
+		}
+		// BigQuery reads names that differ only in letter case as one name
+		// (bigquery_name_case.go).
+		if nameCase {
+			var clash *UnsupportedConstructError
+			checkNameCase(stmt, from, func(a, b sourceName, what string) {
+				if clash == nil {
+					clash = nameCaseRefusal(a, b, what, to)
+				}
+			})
+			if clash != nil {
+				refused.add(i, clash)
+			}
 		}
 		// Statements kept as written whose meaning is the source engine's
 		// (prepared statements, procedural units for BigQuery and Redshift).

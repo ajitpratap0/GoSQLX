@@ -4,6 +4,7 @@
 package transpiler
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -56,9 +57,20 @@ func translateRegexpReplace(f *ast.FunctionCall, from, to keywords.SQLDialect) (
 	if why := replacementDiffers(f.Arguments[2], from, to); why != "" {
 		return refuse(why, "write the replacement in the target's syntax after transpiling a call without it")
 	}
+	str := func(s string) ast.Expression { return &ast.LiteralValue{Value: s, Type: "string"} }
+	num := func(s string) ast.Expression { return &ast.LiteralValue{Value: s, Type: "int"} }
+	// MySQL matches case by collation, and its default ones ignore case; the
+	// sources other than MariaDB match case unless the call says otherwise.
+	byCollation := from == dMySQL || from == dMariaDB
 	// The same argument list means the same call here.
 	if positionalRegexp(from) && positionalRegexp(to) {
-		return f, nil
+		if to != dMySQL || byCollation || len(f.Arguments) > 5 {
+			return f, nil
+		}
+		// The defaults left out are position 1 and occurrence 0.
+		tail := []ast.Expression{num("1"), num("0"), str("c")}
+		args := slices.Concat(f.Arguments, tail[len(f.Arguments)-3:])
+		return &ast.FunctionCall{Name: f.Name, Arguments: args, Pos: f.Pos}, nil
 	}
 	c, ok := parseRegexpCall(f.Arguments, from)
 	if !ok {
@@ -66,8 +78,9 @@ func translateRegexpReplace(f *ast.FunctionCall, from, to keywords.SQLDialect) (
 			"only the first or every match from position 1, with the flags i or c, can be translated")
 	}
 	out := &ast.FunctionCall{Name: f.Name, Arguments: f.Arguments[:3:3], Pos: f.Pos}
-	str := func(s string) ast.Expression { return &ast.LiteralValue{Value: s, Type: "string"} }
-	num := func(s string) ast.Expression { return &ast.LiteralValue{Value: s, Type: "int"} }
+	if to == dMySQL && !byCollation && c.match == "" {
+		c.match = "c"
+	}
 	switch {
 	case to == dPostgres:
 		// Case-sensitive is the default.

@@ -32,7 +32,7 @@ func TestForEachLiteralDeepChain(t *testing.T) {
 		expr = &ast.BinaryExpression{Left: expr, Operator: "OR", Right: last}
 	}
 	var got []string
-	forEachLiteral(reflect.ValueOf(expr), make(map[seenPtr]bool), func(l *ast.LiteralValue) {
+	forEachLiteral(reflect.ValueOf(expr), new(seenSet), func(l *ast.LiteralValue) {
 		if s, ok := l.Value.(string); ok {
 			got = append(got, s)
 		}
@@ -52,7 +52,7 @@ func TestForEachLiteralCycleAndMap(t *testing.T) {
 	node := &holder{First: lit, Values: map[string]*ast.LiteralValue{"shared": lit}}
 	node.Next = node
 	count := 0
-	forEachLiteral(reflect.ValueOf(node), make(map[seenPtr]bool), func(*ast.LiteralValue) { count++ })
+	forEachLiteral(reflect.ValueOf(node), new(seenSet), func(*ast.LiteralValue) { count++ })
 	if count != 1 {
 		t.Fatalf("literal visits = %d, want 1", count)
 	}
@@ -69,7 +69,7 @@ func stringValues(t *testing.T, sql string, d keywords.SQLDialect) []string {
 	defer ast.ReleaseAST(tree)
 	var out []string
 	for _, stmt := range tree.Statements {
-		forEachLiteral(reflect.ValueOf(stmt), make(map[seenPtr]bool), func(l *ast.LiteralValue) {
+		forEachLiteral(reflect.ValueOf(stmt), new(seenSet), func(l *ast.LiteralValue) {
 			if s, ok := l.Value.(string); ok && strings.EqualFold(l.Type, "string") {
 				out = append(out, s)
 			}

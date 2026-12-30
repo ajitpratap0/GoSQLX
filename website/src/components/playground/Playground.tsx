@@ -1,376 +1,491 @@
 'use client';
-import { useCopyFeedback } from "./useCopyFeedback";
-import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react";
-import { useWasm, type GoSQLXApi } from "./WasmLoader";
-import SqlEditor from "./SqlEditor";
-import AstTab from "./AstTab";
-import FormatTab, { type SqlOutputData } from "./FormatTab";
-import LintTab from "./LintTab";
-import TranspileTab, { type DialectOption } from "./TranspileTab";
-import type { AnalysisData, LintData } from "./bridgeTypes";
+import "./playground.css";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { highlightSql } from "@/lib/sql-highlight";
+import { BOARD, type BoardDialect } from "./answers";
+import type { SqlRange } from "./astLink";
+import CopyAction, { PANE_ACTION } from "./CopyAction";
+import { DialectBoard } from "./DialectBoard";
+import { DIALECTS, DIALECT_NAMES, dialectLabel } from "./dialects";
 import type { EditorErrorMarker } from "./editorDiagnostics";
 import type { HighlightSource } from "./editorHighlight";
-import type { AstResult } from "./astJson";
-const AnalyzeTab = React.lazy(() => import("./AnalyzeTab"));
+import { ExampleChips } from "./ExampleChips";
+import { EXAMPLES, type Example } from "./examples";
+import { Findings, SyntaxError } from "./Findings";
+import { findingsOf, notesOf } from "./findingList";
+import { GoCode } from "./GoCode";
+import { Headline } from "./Headline";
+import { countBoard, headline, problemHeadline } from "./answerText";
+import { boardRows } from "./boardRows";
+import { MOVE, reducedMotion } from "@/lib/motion";
+import { useScrollSteps } from "@/components/ui/useScrollSteps";
+import { hasComments } from "./sqlChanges";
+import { Outline } from "./Outline";
+import { factsOf, outline } from "./treeRows";
+import { Panel } from "./ResultParts";
+import SaveGif from "./SaveGif";
+import { dropDraft, fromFragment, hasQuery, keepDraft, keptDraft, MAX_LINK, toFragment, type Draft } from "./share";
+import { SAMPLE, useAnswers } from "./useAnswers";
+import { useWasm } from "./WasmLoader";
 
-// The comment shows that Format keeps comments.
-const DEFAULT_SQL = `-- Active users with more than five orders
-SELECT u.id, u.name, COUNT(o.id) AS order_count
-FROM users u
-LEFT JOIN orders o ON u.id = o.user_id
-WHERE u.active = true
-GROUP BY u.id, u.name
-HAVING COUNT(o.id) > 5
-ORDER BY order_count DESC
-LIMIT 10;`;
+const formatDuration = (us: number) => (us < 1000 ? `${Math.max(1, Math.round(us / 10) * 10)} µs` : `${(us / 1000).toFixed(1)} ms`);
 
-const DIALECTS: DialectOption[] = [
-  { value: "generic", label: "Generic" },
-  { value: "postgresql", label: "PostgreSQL" },
-  { value: "mysql", label: "MySQL" },
-  { value: "mariadb", label: "MariaDB" },
-  { value: "sqlite", label: "SQLite" },
-  { value: "sqlserver", label: "SQL Server" },
-  { value: "oracle", label: "Oracle" },
-  { value: "snowflake", label: "Snowflake" },
-  { value: "bigquery", label: "BigQuery" },
-  { value: "redshift", label: "Redshift" },
-  { value: "clickhouse", label: "ClickHouse" },
-];
+/** Loaded after the first paint; until then the same SQL is shown as text. */
+const Editor = lazy(() => import("./SqlEditor"));
 
-type TabId = "ast" | "format" | "transpile" | "lint" | "analyze";
-
-const TABS: { id: TabId; label: string }[] = [
-  { id: "ast", label: "AST" },
-  { id: "format", label: "Format" },
-  { id: "transpile", label: "Transpile" },
-  { id: "lint", label: "Lint" },
-  { id: "analyze", label: "Analyze" },
-];
-
-interface Results {
-  /** The SQL these results were computed for. */
-  source: string | null;
-  /** SQL, dialect and transpile target these results were computed for. */
-  inputKey: string | null;
-  ast: AstResult | null;
-  format: SqlOutputData;
-  transpile: SqlOutputData;
-  lint: LintData | null;
-  analyze: AnalysisData | null;
-}
-
-type ResultKey = TabId;
-
-const EMPTY_RESULTS: Results = {
-  source: null,
-  inputKey: null,
-  ast: null,
-  format: null,
-  transpile: null,
-  lint: null,
-  analyze: null,
-};
-
-function callFor(api: GoSQLXApi, key: ResultKey, query: string, dial: string, target: string): Promise<unknown> {
-  switch (key) {
-    case "ast":
-      return api.parse(query, dial);
-    case "format":
-      return api.format(query, dial);
-    case "transpile":
-      return api.transpile(query, dial, target);
-    case "lint":
-      return api.lint(query, dial);
-    case "analyze":
-      return api.analyze(query, dial);
-  }
-}
-
-/** The result for key, or { error } when the call fails. */
-async function computeResult(api: GoSQLXApi, key: ResultKey, query: string, dial: string, target: string): Promise<unknown> {
-  try {
-    return await callFor(api, key, query, dial, target);
-  } catch (e: unknown) {
-    return { error: e instanceof Error ? e.message : String(e) };
-  }
-}
-
-// Shown in the output panel while the parser downloads and starts. The
-// editor is already usable, so the page renders it straight away instead of
-// a full-page skeleton; that also keeps mounting the editor and rendering the
-// first results in separate main-thread tasks.
-function ParserLoading({ progress }: { progress: number }) {
+function StaticEditor({ sql }: { sql: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  // The editor needs a frame to wrap its lines; hold this height until it has.
+  useLayoutEffect(() => {
+    const pane = ref.current?.parentElement;
+    return () => {
+      if (!pane) return;
+      pane.style.minHeight = `${pane.offsetHeight}px`;
+      setTimeout(() => {
+        pane.style.minHeight = "";
+      }, 600);
+    };
+  }, []);
   return (
-    <div className="flex flex-col h-full" aria-label="Loading SQL parser">
-      <div className="flex-1 p-4 flex flex-col gap-3">
-        <div className="animate-pulse bg-bg-overlay rounded h-3 w-1/2" />
-        <div className="animate-pulse bg-bg-overlay rounded h-3 w-3/4" />
-        <div className="animate-pulse bg-bg-overlay rounded h-3 w-2/3" />
-      </div>
-      <div className="px-4 py-2 border-t border-border bg-fg/[0.03] flex items-center gap-3">
-        <div className="inline-block w-4 h-4 border-2 border-info border-t-transparent rounded-full animate-spin flex-shrink-0" role="status" />
-        <p className="text-fg-muted text-xs">
-          {progress < 1 ? `Downloading SQL parser… ${Math.round(progress * 100)}%` : "Initializing…"}
-        </p>
-        {progress > 0 && progress < 1 && (
-          <div
-            className="flex-1 bg-bg-overlay rounded-full h-1"
-            role="progressbar"
-            aria-valuenow={Math.round(progress * 100)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label="Download progress"
-          >
-            <div className="bg-info h-1 rounded-full transition-all duration-300" style={{ width: `${progress * 100}%` }} />
-          </div>
-        )}
-      </div>
+    <pre ref={ref} className="pg-editor-static">
+      {sql.split("\n").map((line, n) => (
+        <span key={n} className="block">
+          {highlightSql(line).map((s, i) => (
+            <span key={i} className={s.cls}>{s.text}</span>
+          ))}
+          {"\n"}
+        </span>
+      ))}
+    </pre>
+  );
+}
+
+const noSubscription = () => () => undefined;
+
+/** Speaks the answer once typing has paused, instead of after every key. */
+function Announcer({ text }: { text: string }) {
+  const [said, setSaid] = useState("");
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      setSaid(text);
+    }, 1200);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [text]);
+  return <p className="sr-only" role="status">{said}</p>;
+}
+
+const MAX_FACTS = 24;
+
+function FactRow({ label, values }: { label: string; values: string[] }) {
+  if (values.length === 0) return null;
+  return (
+    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
+      <dt className="text-fg-muted">{label}</dt>
+      <dd className="break-words font-mono text-xs leading-5 text-fg">
+        {values.slice(0, MAX_FACTS).join(", ")}
+        {values.length > MAX_FACTS && ` and ${values.length - MAX_FACTS} more`}
+      </dd>
     </div>
   );
 }
 
 export default function Playground() {
-  const { loading, ready, error, api, progress } = useWasm();
-  const [sql, setSql] = useState(DEFAULT_SQL);
-  const [dialect, setDialect] = useState("generic");
-  const [transpileTarget, setTranspileTarget] = useState("postgresql");
-  const [activeTab, setActiveTab] = useState<TabId>("ast");
-  const [computedResults, setResults] = useState<Results>(EMPTY_RESULTS);
-  const resultsRef = useRef(computedResults);
+  /** The first answers came with the page, so the parser's 4 MB wait until the visitor does something. */
+  const [wanted, setWanted] = useState(false);
   useEffect(() => {
-    resultsRef.current = computedResults;
-  }, [computedResults]);
-  const results = sql.trim() ? computedResults : EMPTY_RESULTS;
-
-  // The parser runs in a Web Worker (see WasmLoader). Compute only what is on
-  // screen: the active tab, plus lint, whose parse error span marks the
-  // editor; other tabs are computed when opened. New results are committed
-  // together, so the previous output stays visible until they are ready, and
-  // results for input that changed meanwhile are dropped.
-  useEffect(() => {
-    if (!ready || !api || !sql.trim()) return;
-
-    const inputKey = JSON.stringify([sql, dialect, transpileTarget]);
-    const current = resultsRef.current;
-    const base = current.inputKey === inputKey ? current : { ...EMPTY_RESULTS, source: sql, inputKey };
-    const wanted: ResultKey[] = activeTab === "lint" ? ["lint"] : [activeTab, "lint"];
-    const pending = wanted.filter((key) => base[key] === null);
-    if (pending.length === 0) return;
-
-    let cancelled = false;
-    (async () => {
-      const computed: Partial<Record<ResultKey, unknown>> = {};
-      for (const key of pending) {
-        computed[key] = await computeResult(api, key, sql, dialect, transpileTarget);
-        if (cancelled) return;
-      }
-      setResults((prev) => ({
-        ...(prev.inputKey === inputKey ? prev : base),
-        ...(computed as Partial<Results>),
-      }));
-    })();
-    return () => {
-      cancelled = true;
+    const signs = ["pointermove", "pointerdown", "touchstart", "keydown", "scroll"];
+    const want = () => {
+      setWanted(true);
     };
-  }, [ready, api, sql, dialect, transpileTarget, activeTab]);
+    for (const sign of signs) window.addEventListener(sign, want, { once: true, passive: true });
+    return () => {
+      for (const sign of signs) window.removeEventListener(sign, want);
+    };
+  }, []);
+  const { ready, error: loadError, api, progress } = useWasm(wanted);
+  const inBrowser = useSyncExternalStore(noSubscription, () => true, () => false);
+  const [sql, setSql] = useState(EXAMPLES[0].sql);
+  const [dialect, setDialect] = useState(EXAMPLES[0].dialect);
+  /** Whether the SQL was last replaced by a rewritten form of itself. */
+  const [glide, setGlide] = useState(false);
+  const [damaged, setDamaged] = useState(false);
+  const { current, valid } = useAnswers(api, sql, dialect);
+  const [open, setOpen] = useState<BoardDialect | null>("sqlserver");
+  const [caret, setCaret] = useState<{ text: () => string; offset: number } | null>(null);
+  const [link, setLink] = useState<SqlRange | null>(null);
+  const [reveal, setReveal] = useState<{ line: number; column: number } | null>(null);
+  /** Whether the visitor has started to use the tool. From then on the page scroll leaves the query alone. */
+  const [own, setOwn] = useState(false);
+  const takeOver = useCallback(() => {
+    setOwn(true);
+  }, []);
+  /** What an example or a conversion replaced, for Undo. */
+  const [replaced, setReplaced] = useState<Draft | null>(null);
 
-  const handleSqlChange = useCallback(
-    (value: string) => {
-      setSql(value);
-    },
-    []
-  );
+  // A shared link wins over this tab's own draft. The query leaves the address
+  // bar at once, so it is not part of what error reports or statistics record.
+  /** Whether the visitor has changed anything; until then the example says nothing about the kept draft. */
+  const touched = useRef(false);
+  useEffect(() => {
+    const load = (kept: Draft | null) => {
+      if (!kept) return;
+      setWanted(true);
+      setOwn(true);
+      setGlide(false);
+      setSql(kept.sql);
+      setDialect(kept.dialect);
+      setReplaced(null);
+    };
+    const takeLink = () => {
+      if (!hasQuery(location.hash)) return false;
+      const shared = fromFragment(location.hash, DIALECT_NAMES);
+      history.replaceState(history.state, "", location.pathname + location.search);
+      setDamaged(shared === null);
+      load(shared);
+      return shared !== null;
+    };
+    if (!takeLink()) load(keptDraft(DIALECT_NAMES));
+    window.addEventListener("hashchange", takeLink);
+    return () => {
+      window.removeEventListener("hashchange", takeLink);
+    };
+  }, []);
+  useEffect(() => {
+    // An example that only came by with the scroll is not a draft.
+    if (!own) return;
+    if (sql !== EXAMPLES[0].sql || dialect !== EXAMPLES[0].dialect) keepDraft({ sql, dialect });
+    else if (touched.current) dropDraft();
+  }, [own, sql, dialect]);
 
-  // Lint and Analyze both parse the SQL and locate a parse error the same way.
-  const errorSpan = results.lint?.parse_error_span ?? results.analyze?.parse_error_span;
+  const answers = current ?? SAMPLE;
+  const shown = valid ?? SAMPLE;
+  const empty = !sql.trim();
+  const problem = empty ? null : answers.problem;
+  const old = problem !== null || empty;
+
+  const facts = useMemo(() => (shown.ast ? factsOf(shown.ast) : null), [shown.ast]);
+  const rows = useMemo(() => (shown.ast ? outline(shown.ast, shown.sql) : []), [shown.ast, shown.sql]);
+  const findings = useMemo(() => findingsOf(shown), [shown]);
+  const board = useMemo(() => (shown.board ? boardRows(shown.board, shown.dialect, facts?.functions ?? []) : null), [shown, facts]);
+  const counts = useMemo(() => (board ? countBoard(board) : null), [board]);
+  const comments = useMemo(() => hasComments(shown.sql), [shown.sql]);
+  const notes = useMemo(() => notesOf(answers, problem ? [] : findings, rows), [answers, problem, findings, rows]);
+  const pieces = useMemo(() => {
+    if (empty) return [{ text: "Write or paste any SQL to see what it touches, where it runs and what is wrong with it." }];
+    if (answers.problem) return problemHeadline(answers);
+    return facts ? headline(shown, facts, counts) : [];
+  }, [empty, answers, shown, facts, counts]);
+
   const errorMarker = useMemo<EditorErrorMarker | null>(
-    () => (results.source !== null && errorSpan ? { source: results.source, span: errorSpan } : null),
-    [results.source, errorSpan],
+    () => (answers.problem?.span ? { source: answers.sql, span: answers.problem.span } : null),
+    [answers],
   );
-
-  // GoSQLX highlighting in the selected dialect once the parser is loaded.
   const highlighter = useMemo<HighlightSource | null>(
     () => (api ? async (text: string) => (await api.highlight(text, dialect)).spans : null),
     [api, dialect],
   );
+  // The place of the cursor in the tree, unless the tree is for other SQL than the editor holds.
+  const treeCaret = useMemo(() => (caret && caret.text() === shown.sql ? caret.offset : null), [caret, shown.sql]);
 
-  const gif = useMemo(
-    () =>
-      highlighter && results.source !== null
-        ? {
-            sql: results.source,
-            dialect: DIALECTS.find((d) => d.value === dialect)?.label ?? dialect,
-            highlight: highlighter,
-          }
-        : null,
-    [highlighter, results.source, dialect],
-  );
+  /** The dialect of every version the page put in the editor, for when Ctrl+Z brings one back. */
+  const dialectOf = useRef(new Map<string, string>());
+  const handleChange = useCallback((value: string) => {
+    touched.current = true;
+    const known = dialectOf.current.get(value);
+    if (known) setDialect(known);
+    setSql(value);
+    setLink(null);
+    setReplaced(null);
+    setDamaged(false);
+  }, []);
+  const handleCaret = useCallback((text: () => string, offset: number) => {
+    setCaret({ text, offset });
+  }, []);
+  // Runs on every pointer move over the tree, so the same words again change nothing.
+  const handleLink = useCallback((range: SqlRange | null) => {
+    setLink((prev) => (prev?.from === range?.from && prev?.to === range?.to ? prev : range));
+  }, []);
+  const handleReveal = useCallback((line: number, column: number) => {
+    setReveal({ line, column });
+  }, []);
 
-  const { copied, flash } = useCopyFeedback();
+  const stageRef = useRef<HTMLDivElement>(null);
+  /** The pressed button may be gone after the change, so the keyboard goes to the editor, and a phone scrolls there. */
+  const showEditor = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    if (stage.getBoundingClientRect().top < 0) stage.scrollIntoView({ block: "start", behavior: "instant" });
+    // Focus in the editor would open a phone's keyboard over the answer.
+    const target = stage.querySelector<HTMLElement>(matchMedia("(pointer: coarse)").matches ? "section" : ".cm-content");
+    target?.focus({ preventScroll: true });
+  }, []);
 
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText('go get github.com/ajitpratap0/GoSQLX').then(() => {
-      flash("copied");
-    }).catch(() => {
-      flash("failed");
+  /** Puts other SQL in the editor. `same` says it is the same query in another form. */
+  const put = useCallback((next: Draft, same: boolean) => {
+    touched.current = true;
+    dialectOf.current.set(sql, dialect).set(next.sql, next.dialect);
+    setGlide(same);
+    setSql(next.sql);
+    setDialect(next.dialect);
+    setCaret(null);
+    setLink(null);
+    setDamaged(false);
+  }, [sql, dialect]);
+  const replace = useCallback((next: Draft, same = true) => {
+    setReplaced((prev) => prev ?? { sql, dialect });
+    put(next, same);
+    if (same) showEditor();
+  }, [sql, dialect, put, showEditor]);
+  const undo = () => {
+    if (!replaced) return;
+    setReplaced(null);
+    put(replaced, true);
+    showEditor();
+  };
+  const handleUse = useCallback((converted: string, to: string) => {
+    replace({ sql: converted, dialect: to });
+  }, [replace]);
+
+  // What follows an opened or closed row moves with the rows.
+  const noteRef = useRef<HTMLParagraphElement>(null);
+  const belowRef = useRef<HTMLDivElement>(null);
+  const tops = useRef<number[] | null>(null);
+  const handleOpen = useCallback((next: BoardDialect | null) => {
+    tops.current = [noteRef, belowRef].map((r) => r.current?.getBoundingClientRect().top ?? 0);
+    setOpen(next);
+  }, []);
+  useLayoutEffect(() => {
+    const before = tops.current;
+    tops.current = null;
+    if (!before || reducedMotion()) return;
+    const easing = getComputedStyle(document.documentElement).getPropertyValue("--ease-spring").trim() || "ease-out";
+    [noteRef, belowRef].forEach((r, i) => {
+      const by = before[i] - (r.current?.getBoundingClientRect().top ?? 0);
+      if (Math.abs(by) > 0.5) r.current?.animate({ transform: [`translateY(${by}px)`, "none"] }, { duration: MOVE * 1000, easing });
     });
-  }, [flash]);
+  }, [open]);
 
-  if (error) {
-    return (
-      <div className="flex items-center justify-center h-full bg-bg">
-        <div className="max-w-md text-center space-y-4">
-          <div className="w-12 h-12 rounded-full bg-danger/20 flex items-center justify-center mx-auto">
-            <svg className="w-6 h-6 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-          </div>
-          <p className="text-danger font-medium">Failed to load SQL parser</p>
-          <p className="text-fg-muted text-sm">{error.message}</p>
-          <p className="text-fg-muted text-xs">Try refreshing the page to retry.</p>
-        </div>
-      </div>
-    );
-  }
+  const activeExample = EXAMPLES.find((e) => e.sql === sql);
+  const loadExample = (example: Example) => {
+    // Going from example to example loses nothing worth restoring.
+    if (activeExample) {
+      setReplaced(null);
+      put(example, false);
+    } else replace(example, false);
+  };
 
-  const hasResults = results.source !== null;
+  // Until the visitor uses the tool, the page scroll goes through the examples.
+  const track = useRef<HTMLDivElement>(null);
+  const held = useRef<HTMLDivElement>(null);
+  const go = useScrollSteps(track, held, {
+    count: EXAMPLES.length,
+    top: 72,
+    onStep: (i) => {
+      const next = EXAMPLES[i];
+      if (own || next.sql === sql) return;
+      setGlide(false);
+      setSql(next.sql);
+      setDialect(next.dialect);
+      setCaret(null);
+      setLink(null);
+    },
+  });
+  const pickExample = (example: Example, i: number) => {
+    if (own) loadExample(example);
+    else go(i);
+  };
+  // The room for scrolling through the examples goes away without anything moving on the screen.
+  useLayoutEffect(() => {
+    const el = track.current;
+    const pin = held.current;
+    if (!own || !el || !pin) return;
+    const from = pin.getBoundingClientRect().top;
+    const below = el.getBoundingClientRect().bottom;
+    const passed = below < 0;
+    el.setAttribute("data-own", "");
+    const by = passed ? el.getBoundingClientRect().bottom - below : pin.getBoundingClientRect().top - from;
+    if (Math.abs(by) > 0.5) window.scrollBy({ top: by, behavior: "instant" });
+  }, [own]);
+
+  const tidy = answers.formatted !== null && answers.sql === sql && answers.formatted.trim() !== sql.trim() ? answers.formatted : null;
+  const shareLink = () => location.origin + location.pathname + toFragment({ sql, dialect });
+  const tooLong = sql.length > MAX_LINK;
+
+  let status: string;
+  if (loadError) status = "The parser didn't load. Refresh to try again";
+  else if (!wanted) status = "Parsed";
+  else if (!ready) status = progress < 1 ? `Loading the parser, ${Math.round(progress * 100)}%` : "Starting the parser";
+  else if (damaged) status = "That link was damaged, so this is an example";
+  else if (empty) status = "Parser ready";
+  else if (problem) status = "Not parsed";
+  else status = shown.us === null ? "Parsed" : `Parsed in ${formatDuration(shown.us)}`;
+
+  const target = open && open !== dialect ? open : (BOARD.find((d) => d !== dialect) ?? "postgresql");
+  const plain = pieces.map((p) => p.text).join("");
 
   return (
-    <div className="flex flex-col h-full bg-bg">
-      {/* Top toolbar */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-fg/[0.03] min-h-[44px]">
-        <div className="flex items-center gap-3">
-          <span className="hidden sm:block text-sm font-semibold text-fg" aria-hidden="true">SQL Playground</span>
-          <div className="hidden sm:block h-4 w-px bg-bg-overlay" />
-          <label htmlFor="dialect-select" className="flex items-center gap-2 text-sm text-fg-muted">
-            Dialect:
-            <select
-              id="dialect-select"
-              value={dialect}
-              onChange={(e) => setDialect(e.target.value)}
-              className="bg-bg-overlay text-fg text-sm rounded px-2 py-1 border border-border focus:outline-none focus:border-info appearance-none cursor-pointer"
-            >
-              {DIALECTS.map((d) => (
-                <option key={d.value} value={d.value}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className={`w-2 h-2 rounded-full ${ready ? "bg-ok" : "bg-warn animate-pulse"}`} aria-hidden="true" />
-          <span className="text-xs text-fg-muted">{ready ? "Parser ready" : "Loading parser…"}</span>
-        </div>
+    <div>
+      <Announcer text={plain} />
+      <div ref={track} className="scroll-track pg-try" style={{ "--count": EXAMPLES.length } as CSSProperties}>
+      <div ref={held} className="scroll-pin">
+      <div>
+        <Headline pieces={pieces} />
+        <ExampleChips active={activeExample} scrolled={!own} onPick={pickExample} />
       </div>
 
-      {/* Main content: split panels */}
-      <div className="flex flex-col lg:flex-row flex-1 min-h-0 border-x border-b border-pane-border">
-        {/* Left panel - SQL Editor */}
-        <div className="w-full lg:w-1/2 border-r border-border bg-pane-bg flex flex-col min-h-[240px] lg:min-h-0">
-          <div className="px-4 py-2 border-b border-border bg-pane-band">
-            <span className="text-xs text-fg-muted uppercase tracking-wider font-medium">Input</span>
-          </div>
-          <div className="flex-1 overflow-hidden p-2">
-            <SqlEditor
-              value={sql}
-              onChange={handleSqlChange}
-              placeholder="Enter your SQL query here..."
-              minHeight="200px"
-              errorMarker={errorMarker}
-              highlighter={highlighter}
-            />
-          </div>
-        </div>
-
-        {/* Right panel - Tabs + Content */}
-        <div className="w-full lg:w-1/2 bg-pane-bg flex flex-col min-h-[240px] lg:min-h-0">
-          {/* Tab bar with animated underline */}
-          <div className="flex overflow-x-auto border-b border-border bg-pane-band" role="tablist" aria-label="Output format">
-            {TABS.map((tab) => (
-              <button
-                key={tab.id}
-                id={`tab-${tab.id}`}
-                role="tab"
-                aria-selected={activeTab === tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`shrink-0 whitespace-nowrap px-3 sm:px-4 py-3 text-sm font-medium transition-colors relative ${
-                  activeTab === tab.id
-                    ? "text-info"
-                    : "text-fg-muted hover:text-fg"
-                }`}
+      <div
+        ref={stageRef}
+        onClickCapture={takeOver}
+        onFocusCapture={takeOver}
+        className="pg-stage mt-3 grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+      >
+        <section aria-label="Your SQL" tabIndex={-1} className="flex min-w-0 flex-col border-border outline-none max-lg:border-b lg:border-r">
+          <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-2 border-b border-border pl-4 pr-2">
+            <label className="flex items-center gap-1 max-sm:-ml-2 text-sm text-fg-muted">
+              <span className="max-sm:sr-only">Written in</span>
+              <span className="relative">
+                {/* A native select, so phones show their own picker. */}
+                <select
+                  id="dialect-select"
+                  value={dialect}
+                  onChange={(e) => {
+                    setDialect(e.target.value);
+                  }}
+                  className="min-h-9 cursor-pointer appearance-none rounded-lg bg-transparent py-1 pl-2 pr-7 text-sm font-medium text-fg hover:bg-fg/[0.07] pointer-coarse:min-h-11 pointer-coarse:text-base"
+                >
+                  {DIALECTS.map((d) => (
+                    <option key={d.value} value={d.value} className="bg-bg-overlay">
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+                <svg className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+              </span>
+            </label>
+            <div className="flex flex-wrap items-center">
+              {replaced && (
+                <button type="button" onClick={undo} className={`${PANE_ACTION} text-accent`}>
+                  Undo
+                </button>
+              )}
+              {(tidy !== null || !replaced) && <button
+                type="button"
+                aria-disabled={tidy === null}
+                onClick={() => {
+                  if (tidy !== null) replace({ sql: tidy, dialect });
+                }}
+                className={`${PANE_ACTION} aria-disabled:pointer-events-none aria-disabled:opacity-50`}
               >
-                {tab.label}
-                <span
-                  aria-hidden="true"
-                  className={`absolute bottom-0 left-0 right-0 h-0.5 bg-info origin-left ${
-                    activeTab === tab.id
-                      ? "scale-x-100 transition-transform duration-300 ease-out motion-reduce:transition-none"
-                      : "hidden"
-                  }`}
+                Tidy up
+              </button>}
+              {!empty && !tooLong && <CopyAction text={shareLink} label="Copy link. The query is kept in the link and is not sent to a server.">Copy link</CopyAction>}
+            </div>
+          </div>
+          <div className="pg-editor min-h-[13rem] py-2">
+            {inBrowser ? (
+              <Suspense fallback={<StaticEditor sql={sql} />}>
+                <Editor
+                  value={sql}
+                  onChange={handleChange}
+                  placeholder="Type or paste SQL"
+                  minHeight="12rem"
+                  wrap
+                  errorMarker={errorMarker}
+                  notes={notes}
+                  highlighter={highlighter}
+                  link={link}
+                  onCaret={handleCaret}
+                  reveal={reveal}
+                  glide={glide}
                 />
-              </button>
-            ))}
-          </div>
-
-          {/* Tab content */}
-          <div
-            className="flex-1 overflow-auto min-h-0"
-            role="tabpanel"
-            id={`tabpanel-${activeTab}`}
-            aria-labelledby={`tab-${activeTab}`}
-            aria-live="polite"
-            aria-busy={loading}
-          >
-            {loading && <ParserLoading progress={progress} />}
-            {ready && activeTab === "ast" && <AstTab data={results.ast} gif={gif} />}
-            {ready && activeTab === "format" && <FormatTab data={results.format} />}
-            {ready && activeTab === "transpile" && (
-              <TranspileTab
-                data={results.transpile}
-                dialects={DIALECTS}
-                from={dialect}
-                to={transpileTarget}
-                onFromChange={setDialect}
-                onToChange={setTranspileTarget}
-              />
-            )}
-            {ready && activeTab === "lint" && <LintTab data={results.lint} />}
-            {ready && activeTab === "analyze" && (
-              <Suspense fallback={<div className="flex items-center justify-center h-full text-fg-muted text-sm">Loading analyzer...</div>}>
-                <AnalyzeTab data={results.analyze} />
               </Suspense>
+            ) : (
+              <StaticEditor sql={sql} />
             )}
           </div>
+          <p className="border-y border-border px-4 py-2.5 text-xs tabular-nums text-fg-muted">{status}. Your SQL stays on this device.</p>
+          <div className="max-h-[30rem] flex-1 overflow-y-auto overscroll-x-contain px-4 pb-2 pt-3">
+            <h2 className="mb-1.5 text-sm font-medium tracking-normal text-fg">Worth fixing</h2>
+            {problem ? (
+              <SyntaxError
+                problem={problem}
+                dialect={dialect}
+                onReveal={handleReveal}
+                onFix={(fixed) => {
+                  replace({ sql: fixed, dialect });
+                }}
+                onDialect={(d) => {
+                  setDialect(d);
+                  showEditor();
+                }}
+              />
+            ) : empty ? (
+              <p className="text-sm text-fg-muted">Nothing to check yet.</p>
+            ) : (
+              <Findings findings={findings} onReveal={handleReveal} />
+            )}
+          </div>
+        </section>
+
+        <section aria-label="In other databases" className="pg-answers flex min-w-0 flex-col" data-old={old || undefined}>
+          <div className="flex min-h-12 items-center border-b border-border px-4">
+            <h2 className="text-sm font-medium tracking-normal text-fg">{old ? "The last valid query, in every dialect" : "In every dialect"}</h2>
+          </div>
+          <div>
+            {board ? (
+              <DialectBoard rows={board} open={open} onOpen={handleOpen} onUse={handleUse} />
+            ) : (
+              <p className="p-4 text-sm text-fg-muted">Converting to eight dialects</p>
+            )}
+          </div>
+          <p ref={noteRef} className="border-t border-border px-4 py-2.5 text-xs text-fg-muted">Checked by the parser, not run on a database.{comments && " Converting leaves out comments."}</p>
+        </section>
+      </div>
+
+      </div>
+      </div>
+
+      <div ref={belowRef} className="mt-10 space-y-16">
+        <div className="pg-answers min-w-0" data-old={old || undefined} onClickCapture={takeOver}>
+          <Panel
+            title="What the parser sees"
+            old={old}
+            actions={
+              shown.ast && (
+                <>
+                  {highlighter && <SaveGif ast={shown.ast} sql={shown.sql} dialect={dialectLabel(shown.dialect)} highlight={highlighter} />}
+                  <CopyAction text={() => JSON.stringify(shown.ast, null, 2)} label="Copy the syntax tree as JSON">JSON</CopyAction>
+                </>
+              )
+            }
+          >
+            <div className="grid gap-x-12 gap-y-3 lg:grid-cols-[18rem_minmax(0,1fr)]">
+            {facts && (
+              <dl className="reveal space-y-1 text-sm">
+                <FactRow label="Tables" values={[...new Set([...facts.reads, ...facts.writes, ...facts.creates, ...facts.drops])]} />
+                <FactRow label="Columns" values={facts.columns} />
+                <FactRow label="Functions" values={facts.functions} />
+              </dl>
+            )}
+            <div className="reveal">
+              <Outline rows={rows} caret={treeCaret} onLink={handleLink} />
+            </div>
+            </div>
+          </Panel>
+        </div>
+        <div className="pg-answers min-w-0" data-old={old || undefined}>
+          <GoCode sql={shown.sql} dialect={shown.dialect} target={target} old={old} />
         </div>
       </div>
-      {/* Post-use CTA — appears after first successful parse */}
-      {hasResults && (
-        <div className="flex items-center justify-between gap-4 px-4 py-2.5 border-t border-border bg-fg/[0.03]">
-          <span className="text-xs text-fg-muted hidden sm:block">Ready to use this in your project?</span>
-          <div className="flex items-center gap-2 flex-1 sm:flex-none">
-            <code className="text-xs font-mono text-brand bg-bg-overlay px-2.5 py-1 rounded">
-              go get github.com/ajitpratap0/GoSQLX
-            </code>
-            <button
-              onClick={handleCopy}
-              className="text-xs text-fg-muted hover:text-fg border border-border hover:border-fg-subtle rounded px-3 py-2 transition-colors flex-shrink-0 min-h-[36px]"
-              aria-label="Copy install command"
-            >
-              {copied ? '✓ Copied' : 'Copy'}
-            </button>
-          </div>
-          <a
-            href="https://github.com/ajitpratap0/GoSQLX"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs text-fg-muted hover:text-fg transition-colors flex-shrink-0"
-          >
-            GitHub →
-          </a>
-        </div>
-      )}
     </div>
   );
 }

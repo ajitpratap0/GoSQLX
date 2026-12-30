@@ -429,6 +429,11 @@ func (w *hazardWalk) condition(slot *ast.Expression) {
 		if x.Name != "*" {
 			*slot = &ast.BinaryExpression{Left: x, Operator: "<>", Right: intLiteral("0"), Pos: x.Pos}
 		}
+	case *ast.CastExpression:
+		switch strings.ToUpper(x.Type) {
+		case "BOOLEAN", "BOOL", "BIT":
+			*slot = &ast.BinaryExpression{Left: x, Operator: "<>", Right: intLiteral("0")}
+		}
 	case *ast.LiteralValue:
 		if strings.EqualFold(x.Type, "bool") || strings.EqualFold(x.Type, "boolean") {
 			want := "0"

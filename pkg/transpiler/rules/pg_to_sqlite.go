@@ -34,7 +34,7 @@ func PgSerialToIntegerPK(stmt ast.Statement) error {
 	for i := range ct.Columns {
 		col := &ct.Columns[i]
 		switch strings.ToUpper(col.Type) {
-		case "SERIAL", "SMALLSERIAL", "BIGSERIAL":
+		case "SERIAL", "SERIAL4", "SMALLSERIAL", "SERIAL2", "BIGSERIAL", "SERIAL8":
 			col.Type = "INTEGER"
 		}
 	}

@@ -31,10 +31,12 @@ func TestCompositeFieldAccessAnalysis(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected select, got %T", tree.Statements[0])
 	}
-	if countSubqueries(sel.Columns[0]) != 1 || len(findWhereSubqueries(sel.Columns[0], "OPT-005")) != 1 {
+	if countSubqueries(sel.Columns[0]) != 1 || len(findWhereSubqueries(nil, sel.Columns[0], "OPT-005")) != 1 {
 		t.Fatal("field selection must not hide its scalar subquery")
 	}
-	if names := collectColumnNames(sel.Columns[1]); len(names) != 1 || names[0] != "payload" {
+	var found bool
+	names := columnNames(sel.Columns[1], false, &found)
+	if _, ok := names["payload"]; !ok || len(names) != 1 {
 		t.Fatalf("base column references lost: %v", names)
 	}
 	aliases := map[string]bool{"payload": false}
@@ -45,8 +47,8 @@ func TestCompositeFieldAccessAnalysis(t *testing.T) {
 	if !containsCastExprInWhere(sel.Columns[2]) {
 		t.Fatal("field selection must not hide a composite cast")
 	}
-	if len(findLeadingWildcardLike(sel.Columns[1], "OPT-007")) != 0 ||
-		len(findFunctionOnColumn(sel.Columns[1], "OPT-008")) != 0 ||
+	if len(findLeadingWildcardLike(nil, sel.Columns[1], "OPT-007")) != 0 ||
+		len(findFunctionOnColumn(nil, sel.Columns[1], "OPT-008")) != 0 ||
 		containsNotInSubquery(sel.Columns[1]) {
 		t.Fatal("ordinary composite-field access must not produce predicate warnings")
 	}

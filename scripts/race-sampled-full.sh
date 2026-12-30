@@ -21,9 +21,11 @@ set -euo pipefail
 packages=(
 	./cmd/gosqlx/cmd
 	./internal/scaletest
+	./pkg/advisor
 	./pkg/formatter
 	./pkg/gosqlx
 	./pkg/linter
+	./pkg/linter/rules/performance
 	./pkg/sql/parser
 	./pkg/sql/security
 	./pkg/sql/tokenizer

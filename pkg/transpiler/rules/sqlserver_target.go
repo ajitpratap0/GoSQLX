@@ -207,6 +207,11 @@ var typedFuncStep = exprStep(isTypedLiteral, func(e ast.Expression) (ast.Express
 	if !known {
 		return e, nil
 	}
+	if !sqliteLiteralExact(name, tl.Value) {
+		return nil, typeError(tl.TypeName+" '"+tl.Value+"'", keywords.DialectSQLite,
+			"SQLite's date functions drop fractional seconds, convert offsets to UTC and read only ISO 8601 text",
+			"write an ISO 8601 value with whole seconds and no time zone")
+	}
 	return &ast.FunctionCall{Name: name, Arguments: []ast.Expression{strLit(tl.Value)}}, nil
 })
 

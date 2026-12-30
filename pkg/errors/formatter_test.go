@@ -495,6 +495,17 @@ func TestExtractErrorCode(t *testing.T) {
 	}
 }
 
+func TestExtractFromWrappedError(t *testing.T) {
+	want := models.Location{Line: 3, Column: 7}
+	err := fmt.Errorf("file.sql: %w", fmt.Errorf("parsing failed: %w", NewError(ErrCodeExpectedToken, "test", want)))
+	if code, ok := ExtractErrorCode(err); !ok || code != ErrCodeExpectedToken {
+		t.Errorf("ExtractErrorCode() = %q, %v", code, ok)
+	}
+	if loc, ok := ExtractLocation(err); !ok || loc != want {
+		t.Errorf("ExtractLocation() = %+v, %v", loc, ok)
+	}
+}
+
 func TestFormatErrorWithUnicode(t *testing.T) {
 	tests := []struct {
 		name     string

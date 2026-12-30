@@ -61,7 +61,7 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		{"oracle sysdate", `SELECT SYSDATE FROM t`, ora, pg, `SELECT CURRENT_TIMESTAMP FROM t`},
 		{"oracle sysdate comparison", `SELECT a FROM t WHERE d < SYSDATE`, ora, my, `SELECT a FROM t WHERE d < CURRENT_TIMESTAMP`},
 		{"sqlserver getdate", `SELECT GETDATE()`, ms, pg, `SELECT CURRENT_TIMESTAMP`},
-		{"sqlserver getdate in call", `SELECT CAST(GETDATE() AS DATE)`, ms, sl, `SELECT CAST(CURRENT_TIMESTAMP AS DATE)`},
+		{"sqlserver getdate in call", `SELECT CAST(GETDATE() AS DATE)`, ms, sl, `SELECT DATE(CURRENT_TIMESTAMP)`},
 		{"oracle dual dropped", `SELECT 1 FROM DUAL`, ora, pg, `SELECT 1`},
 		{"oracle dual dropped sqlserver", `SELECT SYSDATE FROM dual`, ora, ms, `SELECT CURRENT_TIMESTAMP`},
 		{"oracle dual where", `SELECT 1 FROM dual WHERE 1 = 1`, ora, sl, `SELECT 1 WHERE 1 = 1`},

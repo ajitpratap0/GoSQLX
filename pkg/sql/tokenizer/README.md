@@ -266,7 +266,7 @@ go test -v -run TestTokenizer_PostgreSQL ./pkg/sql/tokenizer/
 go test -bench=BenchmarkTokenizer -benchmem ./pkg/sql/tokenizer/
 
 # Fuzz testing
-go test -fuzz=FuzzTokenizer -fuzztime=30s ./pkg/sql/tokenizer/
+go test -fuzz='^FuzzTokenizer$' -fuzztime=30s ./pkg/sql/tokenizer/
 ```
 
 ## Best Practices

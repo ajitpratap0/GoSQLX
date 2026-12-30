@@ -117,18 +117,39 @@ func TestAssertLinearGrowthStallOnSmallDoesNotHideQuadratic(t *testing.T) {
 	budget = time.Nanosecond // over budget from the first pair on
 	defer func() { budget = old }()
 	quad := work(20000, true)
-	calls := 0
+	slow := work(160000, true)
+	largeCalls, stalled := 0, false
 	small := func() {
-		calls++
-		if calls == 2 { // first timed run, right after calibration's warm-up call
+		// calibrate and matchSpan run the large case once each; the next
+		// small run is the first sample.
+		if largeCalls == 2 && !stalled {
+			stalled = true
 			time.Sleep(500 * time.Millisecond)
 		}
 		quad()
 	}
 	r := &recorder{TB: t}
-	assertLinearGrowth(r, "stalled quadratic", 10, small, work(160000, true))
+	assertLinearGrowth(r, "stalled quadratic", 10, small, func() { largeCalls++; slow() })
+	if !stalled {
+		t.Fatal("no sample was stalled")
+	}
 	if !r.failed {
 		t.Error("a stall on the small run hid quadratic growth")
+	}
+}
+
+// Samples of both sizes must span about the same time, or a busy machine
+// interrupts only the longer ones.
+func TestMatchSpan(t *testing.T) {
+	sleep := func(d time.Duration) func() { return func() { time.Sleep(d) } }
+	if got := matchSpan(sleep(5*time.Millisecond), 2, sleep(50*time.Millisecond), 1); got < 5 || got > 11 {
+		t.Errorf("5ms against 50ms: %d repetitions, want about 10", got)
+	}
+	if got := matchSpan(sleep(5*time.Millisecond), 3, sleep(time.Millisecond), 1); got != 3 {
+		t.Errorf("a shorter large case changed the repetitions to %d, want 3", got)
+	}
+	if got := matchSpan(sleep(20*time.Millisecond), 1, sleep(time.Second), 1); got > 10 {
+		t.Errorf("%d repetitions of 20ms pass maxSpan", got)
 	}
 }
 

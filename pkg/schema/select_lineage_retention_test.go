@@ -40,3 +40,34 @@ func TestTraceSelectLineageDoesNotRetainInput(t *testing.T) {
 	}
 	runtime.KeepAlive(kept)
 }
+
+func TestTraceNestedSelectDependenciesDoesNotRetainInput(t *testing.T) {
+	cat := NewCatalog()
+	s := NewSchema("public")
+	users := NewTable("users")
+	users.AddColumn(&Column{Name: "id"})
+	s.AddTable(users)
+	cat.AddSchema(s)
+
+	var kept NestedSelectDependencies
+	wp := func() weak.Pointer[byte] {
+		sql, wp := largeDDL(`SELECT outer_d.k AS result_id
+            FROM (SELECT inner_d.id AS k FROM (SELECT id FROM users) inner_d) outer_d`)
+		tree, err := gosqlx.Parse(sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ast.ReleaseAST(tree)
+		kept = TraceNestedSelectDependencies(tree, cat)
+		return wp
+	}()
+	if !ddlCollected(wp) {
+		t.Error("nested report keeps the entire SQL input alive")
+	}
+	if !kept.Complete || len(kept.Outputs) != 1 || kept.Outputs[0].Name != "result_id" ||
+		len(kept.Derived) != 1 || kept.Derived[0].Alias != "outer_d" ||
+		len(kept.Derived[0].Derived) != 1 || kept.Derived[0].Derived[0].Alias != "inner_d" {
+		t.Fatalf("unexpected labels after release: %+v", kept)
+	}
+	runtime.KeepAlive(kept)
+}

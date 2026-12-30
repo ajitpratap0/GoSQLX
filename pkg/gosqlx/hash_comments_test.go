@@ -75,7 +75,7 @@ func TestHashCommentsIntegration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != "SELECT a FROM t WHERE x = 1 AND y = 2" {
+			if got != "SELECT a FROM t WHERE x = 1 -- c\nAND y = 2" {
 				t.Fatalf("transpiled = %q", got)
 			}
 		})

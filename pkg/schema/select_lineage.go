@@ -36,7 +36,7 @@ type LineageOutput struct {
 // explicit projection, check Resolved before using Inputs, even on a constant.
 // The caller keeps tree and cat read-only during the call and retains ownership.
 func TraceSelectLineage(tree *ast.AST, cat *Catalog) LineageReport {
-	return traceSelectLineage(tree, cat, nil)
+	return traceSelectLineage(tree, cat, nil, nil)
 }
 
 // SelectDependencies separates the columns used to compute output values
@@ -63,15 +63,19 @@ type PredicateDependency struct {
 // tree and cat read-only and returns independent result slices.
 func TraceSelectDependencies(tree *ast.AST, cat *Catalog) SelectDependencies {
 	var deps SelectDependencies
-	deps.LineageReport = traceSelectLineage(tree, cat, &deps)
-	if len(deps.Outputs) == 0 {
-		// A later unsupported join or wildcard invalidates earlier bindings.
-		deps.JoinOn, deps.Where = nil, nil
-	}
+	deps.LineageReport = traceSelectLineage(tree, cat, &deps, nil)
+	deps.clearUnsupported()
 	return deps
 }
 
-func traceSelectLineage(tree *ast.AST, cat *Catalog, deps *SelectDependencies) LineageReport {
+// A later unsupported join or wildcard invalidates earlier bindings.
+func (deps *SelectDependencies) clearUnsupported() {
+	if len(deps.Outputs) == 0 {
+		deps.JoinOn, deps.Where = nil, nil
+	}
+}
+
+func traceSelectLineage(tree *ast.AST, cat *Catalog, deps *SelectDependencies, nested *nestedTrace) LineageReport {
 	if cat == nil || tree == nil || len(tree.Statements) != 1 {
 		return noLineage("expected a catalog and one SELECT")
 	}
@@ -89,7 +93,14 @@ func traceSelectLineage(tree *ast.AST, cat *Catalog, deps *SelectDependencies) L
 			return noLineage("nil catalog schema")
 		}
 	}
-	t := lineageTrace{scopeCheck: scopeCheck{catalog: cat}, scope: queryScope{skipSuggestions: true}}
+	return traceBlock(s, cat, deps, nested)
+}
+
+func traceBlock(s *ast.SelectStatement, cat *Catalog, deps *SelectDependencies, nested *nestedTrace) LineageReport {
+	if nested != nil && !nested.enter(s) {
+		return noLineage("nested SELECT traversal limit or cycle")
+	}
+	t := lineageTrace{nested: nested, scopeCheck: scopeCheck{catalog: cat}, scope: queryScope{skipSuggestions: true}}
 	// A bare name can mean an alias in one dialect and a physical column in
 	// another. The alias isn't visible inside its own defining expression.
 	for i, expr := range s.Columns {
@@ -205,6 +216,7 @@ func plainLineageSelect(s *ast.SelectStatement) bool {
 }
 
 type lineageTrace struct {
+	nested *nestedTrace
 	scopeCheck
 	scope     queryScope
 	unaliased map[gosqlx.QualifiedName]bool
@@ -212,6 +224,9 @@ type lineageTrace struct {
 }
 
 func (t *lineageTrace) source(ref *ast.TableReference) bool {
+	if ref.Subquery != nil && t.nested != nil {
+		return t.bindDerived(ref)
+	}
 	// Admit only physical names and aliases. Dots within delimited names live
 	// in Modifiers, so checking Modifiers != nil would reject quoted tables.
 	plain := ast.TableReference{Name: ref.Name, NameQuote: ref.NameQuote, Alias: ref.Alias,
@@ -248,6 +263,7 @@ const (
 )
 
 type lineageExpr struct {
+	derived map[*Column][]gosqlx.QualifiedName
 	scope   *queryScope
 	aliases map[string]int
 	ordinal int // zero for predicates
@@ -260,6 +276,9 @@ type lineageExpr struct {
 // Projection-only callers still validate predicates without building input lists.
 func (t *lineageTrace) checkExpression(expr ast.Expression, ordinal int, clause string, collect bool) ([]gosqlx.QualifiedName, bool) {
 	e := lineageExpr{scope: &t.scope, aliases: t.aliases, ordinal: ordinal, collect: collect}
+	if t.nested != nil {
+		e.derived = t.nested.inputs
+	}
 	if issue := e.walk(expr, 0); issue != nil {
 		if ordinal != 0 {
 			issue.Message = fmt.Sprintf("output %d: %s", ordinal, issue.Message)
@@ -270,6 +289,16 @@ func (t *lineageTrace) checkExpression(expr ast.Expression, ordinal int, clause 
 		return nil, false
 	}
 	return e.inputs, true
+}
+
+func (e *lineageExpr) addInput(key gosqlx.QualifiedName) {
+	if e.seen == nil {
+		e.seen = make(map[gosqlx.QualifiedName]bool)
+	}
+	if !e.seen[key] {
+		e.seen[key] = true
+		e.inputs = append(e.inputs, key)
+	}
 }
 
 func (e *lineageExpr) walk(expr ast.Expression, depth int) *ValidationError {
@@ -306,13 +335,18 @@ func (e *lineageExpr) walk(expr ast.Expression, depth int) *ValidationError {
 			break
 		}
 		if e.collect {
-			key := gosqlx.QualifiedName{Schema: src.owner, Table: src.table.Name, Name: col.Name}
-			if e.seen == nil {
-				e.seen = make(map[gosqlx.QualifiedName]bool)
-			}
-			if !e.seen[key] {
-				e.seen[key] = true
-				e.inputs = append(e.inputs, key)
+			if inputs, ok := e.derived[col]; ok {
+				// Charge expansion as well as syntax so repeated references to a
+				// wide expression cannot multiply work through a derived chain.
+				e.visits += len(inputs)
+				if e.visits > lineageVisits {
+					return &ValidationError{Severity: "warning", Message: "lineage expression exceeds traversal limit"}
+				}
+				for _, key := range inputs {
+					e.addInput(key)
+				}
+			} else {
+				e.addInput(gosqlx.QualifiedName{Schema: src.owner, Table: src.table.Name, Name: col.Name})
 			}
 		}
 		return nil

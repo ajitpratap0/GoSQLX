@@ -8,42 +8,38 @@ set -e
 DURATION=${1:-30s}
 echo "Running fuzz tests with duration: $DURATION"
 
-# Temporarily disable broken test files
-echo "Disabling broken test files..."
-mv pkg/sql/tokenizer/coverage_test.go pkg/sql/tokenizer/coverage_test.go.skip 2>/dev/null || true
-mv pkg/sql/tokenizer/unicode_internationalization_test.go pkg/sql/tokenizer/unicode_internationalization_test.go.skip 2>/dev/null || true
-mv pkg/sql/parser/sql_compatibility_test.go pkg/sql/parser/sql_compatibility_test.go.skip 2>/dev/null || true
-mv pkg/sql/parser/memory_leak_test.go pkg/sql/parser/memory_leak_test.go.skip 2>/dev/null || true
+# go test exits 0 when -fuzz matches nothing, so check that the target exists.
+run_fuzz() {
+    local target=$1 pkg=$2 listed
+    listed=$(go test -list "^${target}\$" "$pkg")
+    if ! grep -qx "$target" <<<"$listed"; then
+        echo "Error: fuzz target $target not found in $pkg" >&2
+        return 1
+    fi
+    go test -fuzz="^${target}\$" -fuzztime="$DURATION" -run=^Fuzz "$pkg"
+}
 
 echo ""
 echo "=== Running Tokenizer Fuzz Tests ==="
 echo ""
 
 echo "1. FuzzTokenizer (main tokenizer fuzzing)..."
-go test -fuzz=FuzzTokenizer$ -fuzztime=$DURATION -run=^Fuzz ./pkg/sql/tokenizer/
+run_fuzz FuzzTokenizer ./pkg/sql/tokenizer/
 
 echo ""
 echo "2. FuzzTokenizerUTF8Boundary..."
-go test -fuzz=FuzzTokenizerUTF8Boundary -fuzztime=$DURATION -run=^Fuzz ./pkg/sql/tokenizer/
+run_fuzz FuzzTokenizerUTF8Boundary ./pkg/sql/tokenizer/
 
 echo ""
 echo "=== Running Parser Fuzz Tests ==="
 echo ""
 
-echo "1. FuzzParser (main parser fuzzing)..."
-go test -fuzz=FuzzParser$ -fuzztime=$DURATION -run=^Fuzz ./pkg/sql/parser/
+echo "1. FuzzParse (main parser fuzzing)..."
+run_fuzz FuzzParse ./pkg/sql/parser/
 
 echo ""
-echo "2. FuzzParserRecursionDepth..."
-go test -fuzz=FuzzParserRecursionDepth -fuzztime=$DURATION -run=^Fuzz ./pkg/sql/parser/
-
-# Restore broken test files
-echo ""
-echo "Restoring test files..."
-mv pkg/sql/tokenizer/coverage_test.go.skip pkg/sql/tokenizer/coverage_test.go 2>/dev/null || true
-mv pkg/sql/tokenizer/unicode_internationalization_test.go.skip pkg/sql/tokenizer/unicode_internationalization_test.go 2>/dev/null || true
-mv pkg/sql/parser/sql_compatibility_test.go.skip pkg/sql/parser/sql_compatibility_test.go 2>/dev/null || true
-mv pkg/sql/parser/memory_leak_test.go.skip pkg/sql/parser/memory_leak_test.go 2>/dev/null || true
+echo "2. Recursion depth limits (regular tests; there is no fuzz target for these)..."
+go test -count=1 -run=^TestRecursionDepthLimit ./pkg/sql/parser/
 
 echo ""
 echo "=== Fuzz Testing Complete ==="

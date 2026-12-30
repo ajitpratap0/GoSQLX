@@ -227,6 +227,14 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// differs (meaning_calls.go, meaning_dml.go).
 	calls := from != to && words.has(wordGreatest|wordLeast|wordRegexp)
 	writes := from != to && (words.has(wordUpdate|wordDelete) || to == keywords.DialectClickHouse && words.has(wordLeft))
+	// Decided once: it reads the whole source, so asking again for every
+	// statement would make a script cost its length squared.
+	// The ILIKE rewrite wraps both operands in LOWER, so a long chain of
+	// ILIKE operators grows deeper than the source and can reach the 512
+	// nesting guard; see rewritesILike.
+	// src.forms flags the engine-specific expression forms (hasEngineFormWord).
+	retarget := !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
+		retargetsModulo(sql, src, from, to)
 	for i, stmt := range tree.Statements {
 		if err := typedUtilityRefusal(stmt, from, to); err != nil {
 			refused.add(i, err)
@@ -331,12 +339,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// bytes: parser.MaxRecursionDepth is 100. U& is caught by '&'; <-, =>,
 		// and := are conservative pairs; W7-05 owns pruning. This list mirrors
 		// pkg/sql/ast/retarget_operators.go and retarget_bitwise.go.
-		// The ILIKE rewrite wraps both operands in LOWER, so a long chain of
-		// ILIKE operators grows deeper than the source and can reach the 512
-		// nesting guard; see rewritesILike.
-		// src.forms flags the engine-specific expression forms (hasEngineFormWord).
-		if !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
-			retargetsModulo(sql, src, from, to) {
+		if retarget {
 			if err := retargetOperators(stmt, from, to); err != nil {
 				refused.add(i, err)
 				continue
@@ -603,10 +606,17 @@ func retargetsModulo(sql string, src sourceFeatures, from, to keywords.SQLDialec
 	return containsMOD(sql)
 }
 
+// sourceScanned, when a test sets it, receives the length of each source that
+// containsMOD or containsILike reads.
+var sourceScanned func(int)
+
 // containsMOD reports whether sql contains the letters MOD in any case, a
 // superset test for the MySQL, MariaDB and ClickHouse MOD operator and the
 // MOD and modulo functions.
 func containsMOD(sql string) bool {
+	if sourceScanned != nil {
+		sourceScanned(len(sql))
+	}
 	for i := 0; i+3 <= len(sql); i++ {
 		if sql[i]|0x20 == 'm' && sql[i+1]|0x20 == 'o' && sql[i+2]|0x20 == 'd' {
 			return true
@@ -618,6 +628,9 @@ func containsMOD(sql string) bool {
 // containsILike reports whether sql contains the letters ILIKE in any case. It
 // is a superset test: a match inside a string or comment only costs a walk.
 func containsILike(sql string) bool {
+	if sourceScanned != nil {
+		sourceScanned(len(sql))
+	}
 	const word = "ilike"
 	for i := 0; i+len(word) <= len(sql); i++ {
 		if sql[i]|0x20 != 'i' {

@@ -162,7 +162,7 @@ func (t *textScan) findFunctions() {
 		if rule, ok := lookupFold(funcRules, name); ok {
 			end := t.callEnd(i + 1)
 			if !rule.errBased || end > 0 && t.argsEmbedSubquery(i+1, end, true) {
-				t.sink.add(tk.start, rule.severity, rule.pattern, "fn"+strings.ToLower(name),
+				t.sink.add(int(tk.start), rule.severity, rule.pattern, "fn"+strings.ToLower(name),
 					"Dangerous function detected: "+name, rule.risk, "Block dangerous functions or use an allowlist")
 			}
 		}
@@ -170,7 +170,7 @@ func (t *textScan) findFunctions() {
 			end := t.callEnd(i + 1)
 			if end > 0 && end+1 < len(l.toks) && l.toks[end+1].kind == tkOp && comparisonOps[s[l.toks[end+1].start:l.toks[end+1].end]] &&
 				t.argsEmbedSubquery(i+1, end, false) {
-				t.sink.add(tk.start, SeverityHigh, PatternBooleanBased, "blind",
+				t.sink.add(int(tk.start), SeverityHigh, PatternBooleanBased, "blind",
 					"Blind extraction: a character of a subquery result is compared ("+name+")",
 					"Boolean-based blind SQL injection reads data one character at a time",
 					"Use parameterized queries and review the subquery")
@@ -178,7 +178,7 @@ func (t *textScan) findFunctions() {
 		}
 		if ok, _ := lookupFold(tableFuncNames, name); ok && i > 0 && (l.word(i-1, kwFrom) || l.word(i-1, kwJoin)) {
 			if lit, _ := lookupFold(literalFixedFuncs, name); !lit || !t.firstArgLiteral(i+1) {
-				t.sink.add(tk.start, SeverityCritical, PatternOutOfBand, "tablefn"+strings.ToLower(name),
+				t.sink.add(int(tk.start), SeverityCritical, PatternOutOfBand, "tablefn"+strings.ToLower(name),
 					"Out-of-band table function with a non-literal argument: "+name,
 					"Out-of-band data exfiltration or command execution",
 					"Block table functions that reach files, URLs or other servers, or use an allowlist")

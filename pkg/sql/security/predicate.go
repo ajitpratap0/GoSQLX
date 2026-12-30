@@ -840,7 +840,7 @@ func (t *textScan) findTautologies(lo, hi int) {
 		desc := "Always-true condition detected (tautology): " + clip(snippet, 60)
 		risk := "Authentication bypass via always-true condition"
 		sugg := "Use parameterized queries to prevent tautology injection"
-		t.sink.add(tk.start, sev, PatternTautology, "taut"+string(sev), desc, risk, sugg)
+		t.sink.add(int(tk.start), sev, PatternTautology, "taut"+string(sev), desc, risk, sugg)
 		return
 	}
 }

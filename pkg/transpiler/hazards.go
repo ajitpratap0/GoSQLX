@@ -57,6 +57,9 @@ type UnsupportedConstructError struct {
 	Output bool
 	// Hint suggests an alternative, when there is one.
 	Hint string
+	// Statement is the 1-based number of the source statement that holds the
+	// construct. It is set in an UnsupportedConstructsError only.
+	Statement int
 	// Cause is the target parser error for an Output failure, or the error
 	// a rewrite rule returned.
 	Cause error
@@ -220,6 +223,7 @@ var mysqlFuncHazards = []funcHazard{
 	{"DATEDIFF", 2, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"FIND_IN_SET", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"LAST_INSERT_ID", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
+	{"SYSDATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 }
 
 // funcHazard is one row of funcHazards.
@@ -267,6 +271,7 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 		{"ARRAY_CONSTRUCT", -1, []keywords.SQLDialect{dSnowflake}},
 		{"TO_VARIANT", -1, []keywords.SQLDialect{dSnowflake}},
 		{"TO_VARCHAR", -1, []keywords.SQLDialect{dSnowflake}},
+		{"SYSDATE", -1, []keywords.SQLDialect{dSnowflake}},
 	},
 	dSQLServer: {
 		{"GETDATE", 0, []keywords.SQLDialect{dSQLServer}},
@@ -1371,6 +1376,7 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 			!slices.Contains(h.accepts, w.to) && !sameMeaningCall(f, w.from, w.to) {
 			w.found = append(w.found, &UnsupportedConstructError{
 				Construct: strings.ToUpper(f.Name) + "() (" + string(w.from) + " function)", Pos: pos, Target: w.to,
+				Hint: sysdateHint(f.Name, w.from),
 			})
 			refused = true
 		}
@@ -1382,6 +1388,18 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(f.Name) + "() WITHIN GROUP", Pos: pos, Target: w.to,
 			Hint: "rewrite it with a ClickHouse aggregate (a quantile* function, or groupArray over a sorted subquery)"})
 	}
+}
+
+// sysdateHint says what SYSDATE() returns in the source, or returns "" for any
+// other function. MySQL and Snowflake share the name, not the time zone.
+func sysdateHint(name string, from keywords.SQLDialect) string {
+	switch {
+	case !strings.EqualFold(name, "SYSDATE"):
+		return ""
+	case from == dSnowflake:
+		return "Snowflake SYSDATE() is the current time in UTC; use the target's function for the current UTC time"
+	}
+	return "SYSDATE() is the time in the session time zone when the call runs; use NOW() if the time the statement started will do"
 }
 
 // funcNameMatches compares a call name with a table entry; a trailing * in
@@ -1585,29 +1603,17 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	}
 	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}
 	w.run(reflect.ValueOf(stmt))
-	if len(w.found) > 0 {
-		return firstError(w.found)
-	}
 	if w.plusToConcat && mysqlFamily(to) {
 		// || is logical OR there: the concatenation becomes CONCAT().
-		return rules.PgConcatToConcatFor(to)(stmt)
-	}
-	return nil
-}
-
-// firstError returns the error with the earliest source position.
-func firstError(found []*UnsupportedConstructError) error {
-	best := found[0]
-	for _, e := range found[1:] {
-		if before(e.Pos, best.Pos) {
-			best = e
+		if err := rules.PgConcatToConcatFor(to)(stmt); err != nil && len(w.found) == 0 {
+			return err
 		}
 	}
-	return best
+	return allFound(w.found)
 }
 
-// checkTarget returns an UnsupportedConstructError for the first construct
-// (by source position) the target cannot represent. groupingCalls is false
+// checkTarget returns the constructs the target cannot represent, as one
+// UnsupportedConstructError or an UnsupportedConstructsError. groupingCalls is false
 // only when the source text cannot hold a GROUPING() call.
 func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls bool, gaps gapScreen) error {
 	if from == to || stmt == nil || !(hazardKnown(to) || groupingKnown(to)) {
@@ -1618,17 +1624,14 @@ func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls
 	w.adapt(stmt, gaps)
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) > 0 {
-		return firstError(w.found)
+		return allFound(w.found)
 	}
 	// A refusal that names the statement as a whole comes after the ones
 	// that name the part of it the target rejects.
 	if e := checkEngineStatement(stmt, from, to); e != nil {
 		return e
 	}
-	if len(w.late) > 0 {
-		return firstError(w.late)
-	}
-	return nil
+	return allFound(w.late)
 }
 
 // before orders locations; an unknown (zero) location sorts last.

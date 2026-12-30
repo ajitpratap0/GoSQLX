@@ -46,6 +46,9 @@ const (
 	// functions are repeated within the sample and the time divided by the
 	// repeat count, so a coarse clock (Windows) cannot read a run as zero.
 	minSample = 10 * time.Millisecond
+	// maxSpan caps how long a sample of the small case is stretched to match
+	// one of the large case (see matchSpan).
+	maxSpan = 200 * time.Millisecond
 	// maxReps caps the repeat count of very fast functions.
 	maxReps = 1 << 14
 )
@@ -100,6 +103,7 @@ func AssertLinearGrowth(t testing.TB, name string, maxRatio float64, small, larg
 func assertLinearGrowth(t testing.TB, name string, maxRatio float64, small, large func()) {
 	t.Helper()
 	smallReps, largeReps := calibrate(small), calibrate(large) // also warms caches and pools
+	smallReps = matchSpan(small, smallReps, large, largeReps)
 	start := time.Now()
 	overBudget := func() bool { return time.Since(start) > budget }
 	var last float64
@@ -147,6 +151,19 @@ func calibrate(fn func()) int {
 	}
 	reps := min(int(minSample/one)+1, maxReps)
 	return reps
+}
+
+// matchSpan returns how many repetitions of small make its samples span about
+// as long as those of large, up to maxSpan. A busy machine runs a short sample
+// in one undisturbed slice and interrupts a long one, so samples of unequal
+// length make the large case look slower than it is.
+func matchSpan(small func(), smallReps int, large func(), largeReps int) int {
+	one := timeReps(small, smallReps)
+	if one <= 0 {
+		return smallReps
+	}
+	span := min(timeReps(large, largeReps)*time.Duration(largeReps), maxSpan)
+	return min(max(smallReps, int(span/one)), maxReps)
 }
 
 // timeReps returns the per-call time of reps calls of fn.

@@ -42,8 +42,11 @@ knows is translated correctly or the command exits 1 with an error that names
 it (for example ClickHouse FINAL, MySQL ON DUPLICATE KEY UPDATE, Oracle ROWNUM
 other than WHERE ROWNUM <= n, or (+) for another target). The output is also
 re-parsed with the target dialect's parser, and SQL it rejects is an error,
-never printed. A function that is in no table passes through unchecked, so
-review the output.
+never printed. Several such constructs are listed in one error. A function that
+is in no table passes through unchecked, so review the output.
+
+Comments are kept. Optimizer hints and MySQL executable comments become plain
+comments for another dialect.
 
 SQL can be given as a positional argument (inline SQL or a file path) or piped
 via stdin ("-" or no argument). Input with no statements (empty, whitespace,

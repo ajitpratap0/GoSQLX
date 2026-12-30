@@ -36,7 +36,7 @@ func (w *hazardWalk) gapAlter(s *ast.AlterStatement, pos models.Location) {
 	adds := 0
 	for _, o := range ops {
 		op, ok := o.(*ast.AlterTableOperation)
-		if !ok || op == nil {
+		if !ok || op == nil || w.refusesAction(op, pos) {
 			continue
 		}
 		noIfExists := w.to == dMySQL || w.to == dOracle
@@ -137,6 +137,14 @@ func (w *hazardWalk) gapAlter(s *ast.AlterStatement, pos models.Location) {
 	if adds > 1 && (w.to == dSQLServer || w.to == dOracle) {
 		refuse("several ADD COLUMN actions", "write one ALTER TABLE for each column")
 	}
+}
+
+// refusesAction reports an action that checkAlterSyntax refuses as a whole, so
+// that it is not listed a second time.
+func (w *hazardWalk) refusesAction(op *ast.AlterTableOperation, pos models.Location) bool {
+	probe := hazardWalk{from: w.from, to: w.to}
+	probe.checkAlterSyntax(op, pos)
+	return len(probe.late) > 0
 }
 
 func (w *hazardWalk) gapAlterColumn(op *ast.AlterTableOperation, pos models.Location) {

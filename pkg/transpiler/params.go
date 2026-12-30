@@ -399,8 +399,11 @@ func (ps *paramStage) refuse(t *paramTok, reason, hint string) *UnsupportedConst
 
 // bind matches the classified tokens with the tree's placeholder literals,
 // decides each statement's translation, and writes it into the tree. A
-// refusal leaves the tree as it was.
-func (ps *paramStage) bind(stmts []ast.Statement) error {
+// refusal, here or before, leaves the tree as it was. Of a statement refused
+// before, whose rewrites did not all run, only the engine variables are
+// checked: they have no equivalent wherever they stand.
+func (ps *paramStage) bind(tree *ast.AST, refused *refusals) {
+	stmts := tree.Statements
 	byPos := make(map[models.Location]int, len(ps.toks))
 	for i := range ps.toks {
 		byPos[ps.toks[i].pos] = i
@@ -423,7 +426,15 @@ func (ps *paramStage) bind(stmts []ast.Statement) error {
 			ps.toks[i].stmt = si
 		})
 	}
-	var found []*UnsupportedConstructError
+	earlier := refused.statements()
+	add := func(e *UnsupportedConstructError, stmt int) {
+		if stmt < 0 {
+			stmt = statementAt(tree, e.Pos)
+		}
+		refused.add(stmt, e)
+	}
+	// skip reports whether token i sits in a statement refused before.
+	skip := func(i int) bool { return len(earlier) > 0 && earlier[statementAt(tree, ps.toks[i].pos)] }
 	groups := make(map[int][]int)
 	var order []int
 	for i := range ps.toks {
@@ -431,12 +442,12 @@ func (ps *paramStage) bind(stmts []ast.Statement) error {
 		switch {
 		case t.class == pcVariable:
 			if !ps.keeps() {
-				found = append(found, ps.refuse(t, fmt.Sprintf("%s has no equivalent in %s", ps.describe(t), ps.to),
-					"engine variables do not carry across engines; pass the value as a parameter"))
+				add(ps.refuse(t, fmt.Sprintf("%s has no equivalent in %s", ps.describe(t), ps.to),
+					"engine variables do not carry across engines; pass the value as a parameter"), -1)
 			}
 		case len(t.lits) == 0:
-			if !ps.keeps() {
-				found = append(found, ps.refuse(t, fmt.Sprintf("%s is in a position that is not rewritten for %s", ps.describe(t), ps.to), ""))
+			if !ps.keeps() && !skip(i) {
+				add(ps.refuse(t, fmt.Sprintf("%s is in a position that is not rewritten for %s", ps.describe(t), ps.to), ""), -1)
 			}
 		default:
 			if _, ok := groups[t.stmt]; !ok {
@@ -446,11 +457,14 @@ func (ps *paramStage) bind(stmts []ast.Statement) error {
 		}
 	}
 	for _, si := range order {
-		found = append(found, ps.planStatement(groups[si])...)
+		if earlier[si] {
+			continue
+		}
+		for _, e := range ps.planStatement(groups[si]) {
+			add(e, si)
+		}
 	}
-	if len(found) > 0 {
-		return firstError(found)
+	if !refused.any() {
+		ps.apply()
 	}
-	ps.apply()
-	return nil
 }

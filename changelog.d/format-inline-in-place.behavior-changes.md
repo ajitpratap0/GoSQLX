@@ -1,0 +1,1 @@
+- `gosqlx format -i` with inline SQL is now an error. It used to ignore `-i` and print the result.

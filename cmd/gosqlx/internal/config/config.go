@@ -433,7 +433,13 @@ func (w *Warnings) report(path string, unknown []string) {
 	}
 }
 
-// LoadDefault loads the first configuration file found in the search path, or
+// EnvConfigPath is the environment variable that names the configuration file
+// to load instead of searching for one. An explicit --config or --file flag
+// takes precedence over it.
+const EnvConfigPath = "GOSQLX_CONFIG"
+
+// LoadDefault loads the file named by GOSQLX_CONFIG when it is set, else the
+// first configuration file found in the search path, or
 // the defaults when there is none. A file that is found but cannot be read,
 // parsed or validated is an error that names the file: it is never skipped, so
 // a typo in .gosqlx.yml cannot silently change what the commands do.
@@ -453,6 +459,14 @@ func LoadDefaultWithSource() (*Config, string, error) {
 // LoadDefaultWith is LoadDefaultWithSource that reports unknown keys to warn,
 // as LoadWith does.
 func LoadDefaultWith(warn *Warnings) (*Config, string, error) {
+	if path := os.Getenv(EnvConfigPath); path != "" {
+		config, err := LoadWith(path, warn)
+		if err != nil {
+			return nil, path, fmt.Errorf("%s=%s: %w", EnvConfigPath, path, err)
+		}
+		return config, path, nil
+	}
+
 	searchPaths := []string{
 		".gosqlx.yml",
 		"~/.gosqlx.yml",

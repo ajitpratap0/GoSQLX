@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
 	pkgerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -541,17 +542,14 @@ func (v *Validator) expandFileArgs(args []string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-		} else if looksLikePath(arg) && (strings.Contains(arg, "*") || strings.Contains(arg, "?") || strings.Contains(arg, "[")) {
-			// Only treat as glob pattern if it doesn't look like SQL
-			// This prevents "SELECT * FROM" from being treated as a glob pattern
-			matches, err := filepath.Glob(arg)
+		} else {
+			// Directories, quoted globs, files and inline SQL expand by
+			// the same rules as in format and lint.
+			expanded, err := cmdutil.ExpandSQLArgs([]string{arg})
 			if err != nil {
 				return nil, err
 			}
-			files = append(files, matches...)
-		} else {
-			// Regular file or direct SQL input
-			files = append(files, arg)
+			files = append(files, expanded...)
 		}
 	}
 

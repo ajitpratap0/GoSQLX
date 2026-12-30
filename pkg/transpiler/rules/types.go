@@ -168,8 +168,6 @@ func sqlServerType(base, arg string) (string, bool) {
 		return "bool", arg == ""
 	case "tinyint":
 		return "uint1", arg == ""
-	case "datetime", "datetime2", "smalldatetime":
-		return "datetime", true
 	case "uniqueidentifier":
 		return "uuid", arg == ""
 	}
@@ -242,7 +240,7 @@ func MapColumnTypes(from, to keywords.SQLDialect) func(ast.Statement) error {
 	}
 }
 
-// typeSteps holds the two halves of MapColumnTypes: the CREATE TABLE columns
+// typeSteps holds the two halves of MapColumnTypes: the defined columns
 // (found by statement type, no traversal) and the CAST targets (a gated step).
 type typeSteps struct {
 	create func(ast.Statement) error
@@ -264,13 +262,11 @@ func columnTypeSteps(from, to keywords.SQLDialect) (typeSteps, bool) {
 	}
 	return typeSteps{
 		create: func(stmt ast.Statement) error {
-			if ct, isCreate := stmt.(*ast.CreateTableStatement); isCreate && ct != nil {
-				for i := range ct.Columns {
-					if t, mapped := mapType(src, unwrap, fam, ct.Columns[i].Type); mapped {
-						ct.Columns[i].Type = t
-					}
+			eachColumn(stmt, func(col *ast.ColumnDef) {
+				if t, mapped := mapType(src, unwrap, fam, col.Type); mapped {
+					col.Type = t
 				}
-			}
+			})
 			return nil
 		},
 		cast: exprStep(isCast, func(e ast.Expression) (ast.Expression, error) {
@@ -315,22 +311,17 @@ func StripMySQLDisplayWidth(to keywords.SQLDialect) func(ast.Statement) error {
 		return nil
 	}
 	return func(stmt ast.Statement) error {
-		ct, ok := stmt.(*ast.CreateTableStatement)
-		if !ok || ct == nil {
-			return nil
-		}
-		for i := range ct.Columns {
-			col := &ct.Columns[i]
+		eachColumn(stmt, func(col *ast.ColumnDef) {
 			base, arg, ok := splitType(col.Type)
 			if !ok || arg == "" {
-				continue
+				return
 			}
 			upper := strings.ToUpper(base)
 			if !isMySQLIntegerWidthType(upper) {
-				continue
+				return
 			}
 			if _, err := strconv.Atoi(arg); err != nil {
-				continue
+				return
 			}
 			switch {
 			case upper == "TINYINT" && arg == "1" && to == keywords.DialectSQLServer:
@@ -342,7 +333,7 @@ func StripMySQLDisplayWidth(to keywords.SQLDialect) func(ast.Statement) error {
 			default:
 				col.Type = base
 			}
-		}
+		})
 		return nil
 	}
 }

@@ -91,6 +91,9 @@ func meaningTypeStep(from, to keywords.SQLDialect) (step, bool) {
 			}
 			switch x := n.(type) {
 			case *ast.ColumnDef:
+				if err = serialColumn(x, from, to); err != nil {
+					break
+				}
 				set(&x.Type, nil)
 				if err == nil && to == keywords.DialectSQLServer && strings.HasPrefix(x.Type, "DATETIMEOFFSET") {
 					offsetDefault(x)
@@ -182,6 +185,9 @@ func meaningType(typ string, from, to keywords.SQLDialect, operand ast.Expressio
 			return bareNumeric(typ, word, from, to, operand)
 		}
 		return typ, nil
+	}
+	if out, err := targetType(typ, word, arg, from, to, operand != nil); out != "" || err != nil {
+		return out, err
 	}
 	if to == keywords.DialectSQLServer {
 		return sqlServerTimestamp(typ, word, arg, from, operand)

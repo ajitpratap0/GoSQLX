@@ -166,6 +166,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 			gated(boolStep(to)),
 		)
 	}
+	if f := columnDefaults(from, to); f != nil {
+		entries = append(entries, plain(f))
+	}
 	p := &Plan{entries: entries}
 	for _, e := range entries {
 		if e.gated != nil {

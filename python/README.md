@@ -1,8 +1,6 @@
 # PyGoSQLX
 
-Python bindings for [GoSQLX](https://github.com/ajitpratap0/GoSQLX) -- a high-performance SQL parser written in Go. Parses, validates, formats, and analyzes SQL statements at native speed via a shared library (ctypes FFI).
-
-Powered by Go's compiled performance, PyGoSQLX is 100x+ faster than pure Python SQL parsers while providing a simple, Pythonic API.
+Python bindings for [GoSQLX](https://github.com/ajitpratap0/GoSQLX) -- a SQL parser written in Go. Parses, validates, formats, and analyzes SQL statements through a shared library (ctypes FFI).
 
 ## Installation
 
@@ -24,9 +22,8 @@ Wheels are available for Python 3.10-3.14 on:
 | Windows | AMD64 | `win_amd64` |
 
 There are no wheels for musl-based Linux (Alpine) or 32-bit platforms. On
-those, pip falls back to the source distribution, which installs the Python
-package without the native library; build it as described below and point
-`GOSQLX_LIB_PATH` at it.
+those, pip falls back to the source distribution, which fails to build without
+the native library; see [Building from source](#building-from-source).
 
 ### Building from source
 
@@ -57,6 +54,34 @@ the library:
 PYGOSQLX_ALLOW_MISSING_LIB=1 pip install pygosqlx
 export GOSQLX_LIB_PATH=/path/to/libgosqlx.so
 ```
+
+## Using pygosqlx with multiple processes
+
+The Go runtime inside the shared library does not survive `fork()`. In a child
+forked after the parent has called pygosqlx, every call raises `GoSQLXError`.
+Importing pygosqlx does not load the library, so a child forked before the first
+call works.
+
+`fork` is the default `multiprocessing` start method on Linux for Python
+3.10-3.13. Use `spawn` instead:
+
+```python
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+
+import pygosqlx
+
+if __name__ == "__main__":
+    pygosqlx.validate("SELECT 1")  # the parent uses the library
+    spawn = multiprocessing.get_context("spawn")
+    with spawn.Pool(2) as pool:
+        print(pool.map(pygosqlx.validate, ["SELECT 1", "SELEC 1"]))  # [True, False]
+    with ProcessPoolExecutor(2, mp_context=spawn) as executor:
+        print(list(executor.map(pygosqlx.validate, ["SELECT 1"])))  # [True]
+```
+
+This also applies to servers that fork workers, such as Gunicorn with
+`--preload`: do not call pygosqlx before the workers are forked.
 
 ## Quick Start
 
@@ -90,29 +115,33 @@ print(formatted)
 tables = pygosqlx.extract_tables(
     "SELECT u.name, o.total FROM users u JOIN orders o ON u.id = o.user_id"
 )
-print(tables)  # ['users', 'orders']
+print(tables)  # ['orders', 'users']
 
 # Extract column names
 columns = pygosqlx.extract_columns("SELECT id, name, email FROM users")
-print(columns)  # ['id', 'name', 'email']
+print(columns)  # ['email', 'id', 'name']
 
 # Extract function calls
 functions = pygosqlx.extract_functions(
     "SELECT COUNT(*), AVG(price) FROM orders"
 )
-print(functions)  # ['COUNT', 'AVG']
+print(functions)  # ['AVG', 'COUNT']
 
 # Extract all metadata at once
 meta = pygosqlx.extract_metadata(
     "SELECT u.name, COUNT(o.id) FROM users u JOIN orders o ON u.id = o.user_id GROUP BY u.name"
 )
-print(meta.tables)     # ['users', 'orders']
-print(meta.columns)    # ['name', 'id']
+print(meta.tables)     # ['orders', 'users']
+print(meta.columns)    # ['id', 'name', 'user_id']
 print(meta.functions)  # ['COUNT']
 # Qualified names available too:
 for qn in meta.tables_qualified:
     print(f"{qn.schema}.{qn.name}" if qn.schema else qn.name)
+# orders
+# users
 ```
+
+The `extract_*` functions return each name once, sorted.
 
 ### Dialects
 
@@ -157,6 +186,7 @@ result = pygosqlx.lint("select id from users  ", max_line_length=100)
 for v in result.violations:
     print(v.rule, v.severity, v.line, v.column, v.message)
 # L001 warning 1 21 Line has trailing whitespace
+# L010 info 1 21 Multiple consecutive spaces found
 # L007 warning 1 1 Keyword 'select' should be uppercase: 'SELECT'
 # ...
 print(result.is_clean, result.violation_count)
@@ -188,9 +218,19 @@ pygosqlx.transpile(
 # 'CREATE TABLE t (id SERIAL PRIMARY KEY)'
 ```
 
-Dedicated rewrites exist for MySQL to PostgreSQL, PostgreSQL to MySQL and
-PostgreSQL to SQLite. Other pairs are parsed with the source dialect and
-re-rendered without rewrites.
+Most rewrites depend on the construct and the target dialect, so they apply to
+any dialect pair:
+
+```python
+pygosqlx.transpile("SELECT NOW() FROM t LIMIT 5", "mysql", "sqlserver")
+# 'SELECT TOP 5 GETDATE() FROM t'
+```
+
+MySQL to PostgreSQL, PostgreSQL to MySQL and PostgreSQL to SQLite have some
+extra rules. A construct known to have no safe equivalent in the target raises
+`TranspileError`. Coverage is best-effort, and a function that is not in the
+rewrite tables is copied unchanged. See
+[semantic rewrites](https://github.com/ajitpratap0/GoSQLX/blob/main/docs/CLI_GUIDE.md#semantic-rewrites).
 
 ### Library compatibility
 
@@ -213,7 +253,8 @@ except ParseError as e:
     print(f"Error: {e.message}")
     print(f"At line {e.line}, column {e.column}")
 
-# validate() returns a boolean (never raises)
+# validate() returns False for invalid SQL. It still raises for an unknown
+# dialect (UnsupportedDialectError) or a bad argument (TypeError, ValueError).
 if not validate("BAD SQL"):
     print("Invalid SQL")
 
@@ -269,7 +310,7 @@ aliases (see [Dialects](#dialects)), in any letter case; an unknown name raises
 
 | Exception | Base | When |
 |---|---|---|
-| `GoSQLXError` | `Exception` | Base for all PyGoSQLX errors |
+| `GoSQLXError` | `Exception` | Base for all PyGoSQLX errors; also raised for library problems, such as a call in a [forked child](#using-pygosqlx-with-multiple-processes) |
 | `ParseError` | `GoSQLXError` | SQL parsing fails |
 | `FormatError` | `GoSQLXError` | SQL formatting fails |
 | `ValidationError` | `GoSQLXError` | SQL validation fails |
@@ -316,14 +357,10 @@ or a lone surrogate raises `ValueError`.
 
 ## Performance
 
-PyGoSQLX calls into compiled Go code via ctypes, avoiding the overhead of pure Python parsing. Typical performance characteristics:
-
-- **1M+ operations/sec** for simple queries
-- **Sub-microsecond** validation for short SQL statements
-- **Zero-copy** tokenization in the Go layer
-- **Object pooling** for minimal GC pressure
-
-This makes PyGoSQLX suitable for high-throughput use cases such as SQL proxies, query analyzers, and CI/CD validation pipelines.
+Parsing runs in compiled Go code. Each call also pays for crossing ctypes and
+for decoding the JSON result in Python, so time it with your own SQL.
+`python benchmarks/bench_core.py` (in the repository's `python/` directory)
+reports per-call latency for three fixed queries on your machine.
 
 ## Development
 
@@ -372,6 +409,7 @@ python/
     test_integration.py            # Integration tests with shared library
     test_dialect_and_analysis.py   # dialect=, lint, security_scan, transpile, dialects
     test_installed_wheel.py        # Installed-wheel checks (PYGOSQLX_TEST_INSTALLED=1)
+    test_fork.py                   # Calls in forked processes
   scripts/
     install-go-linux.sh  # Pinned, checksum-verified Go install for manylinux CI
   pyproject.toml      # Package metadata and build config

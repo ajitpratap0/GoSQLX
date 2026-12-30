@@ -220,8 +220,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// Appears between HAVING and ORDER BY. Tokenizes as identifier or
 	// keyword depending on dialect tables; detect by value.
 	// Gated by Capabilities.SupportsQualify.
-	if capabilities.SupportsQualify &&
-		strings.EqualFold(p.currentToken.Token.Value, "QUALIFY") {
+	if capabilities.SupportsQualify && p.isUnquotedWord("QUALIFY") {
 		if p.dialectTyped == dialect.Redshift && qualifiesBareTable(selectStmt) {
 			return nil, p.redshiftQualifyNeedsAlias()
 		}
@@ -249,7 +248,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// SQL:2003 WINDOW clause: WINDOW w AS (spec), w2 AS (spec2), ...
 	// Only the ASCII letters fold to those of WINDOW, so a word of another
 	// length cannot match and skips the EqualFold call.
-	if v := p.currentToken.Token.Value; len(v) == len("WINDOW") && strings.EqualFold(v, "WINDOW") {
+	if v := p.currentToken.Token.Value; len(v) == len("WINDOW") && p.isUnquotedWord("WINDOW") {
 		if err = p.parseWindowClause(selectStmt); err != nil {
 			return nil, err
 		}

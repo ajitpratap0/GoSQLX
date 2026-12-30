@@ -127,7 +127,8 @@ func unlistedType(t string) bool {
 	if _, listed := typeHomes()[string(up[:n])]; listed {
 		return false
 	}
-	return string(up[:n]) != "VARCHAR" || n < len(t)
+	// A word at the end of the parentheses may be Oracle's length unit.
+	return n < len(t) && t[len(t)-2]|0x20 < 'a' || n == len(t) && string(up[:n]) != "VARCHAR"
 }
 
 // typeUse says where a type stands.
@@ -156,6 +157,14 @@ func (w *hazardWalk) gapType(t *string, use typeUse, pos models.Location) {
 		return
 	}
 	word, arg := typeName(*t)
+	if w.from == dOracle && oracleLengthUnit(*t) {
+		if out, ok := w.respellLengthUnit(word, arg, use); ok {
+			*t = out
+		} else if w.to != dPostgres { // checkPostgresColumnType refuses it
+			refuse("the unit is Oracle's; write CHAR(n) with n in characters")
+		}
+		return
+	}
 	if strings.HasSuffix(word, " UNSIGNED") && !mysqlFamily(w.to) && w.to != dClickHouse {
 		refuse("use the next wider integer type and a CHECK (column >= 0)")
 		return
@@ -185,6 +194,23 @@ func (w *hazardWalk) gapType(t *string, use typeUse, pos models.Location) {
 		if first, _, _ = strings.Cut(word, " "); !slices.Contains(mysqlCastTypes, first) {
 			refuse("MySQL casts to CHAR, SIGNED, UNSIGNED, DECIMAL, DOUBLE, DATE, DATETIME, TIME and JSON only")
 		}
+	}
+}
+
+// respellLengthUnit writes an Oracle character type that names its length unit,
+// as in VARCHAR2(20 BYTE). A column of n characters holds every value of n
+// bytes, so the variable-length types only lose the unit. CHAR(n BYTE) is
+// padded to n bytes, which only the CHAR of SQL Server is too; its NCHAR
+// counts characters.
+func (w *hazardWalk) respellLengthUnit(word, arg string, use typeUse) (string, bool) {
+	fields := strings.Fields(arg)
+	switch size := "(" + fields[0] + ")"; {
+	case word != "CHAR" && word != "NCHAR":
+		return w.respellType("VARCHAR2", arg, use)
+	case strings.EqualFold(fields[1], "BYTE"):
+		return w.perTarget("", "", "CHAR"+size, "", "")
+	default:
+		return w.perTarget("CHAR"+size, "CHAR"+size, "NCHAR"+size, "", "CHAR"+size)
 	}
 }
 

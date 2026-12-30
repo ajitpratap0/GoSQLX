@@ -2062,8 +2062,8 @@ func (p *Parser) isAliasAfterAS() bool {
 // may be written unquoted as a column name in the current dialect
 // (SELECT owner, first, key FROM t). The parser reaches it only where an
 // operand starts, where none of these words has a keyword meaning: role
-// options (OWNER, URL, VALID, ...) are keyword tokens only so the role and
-// ALTER statements can match them, and FIRST / LAST / NEXT / FILTER /
+// options (OWNER, URL, VALID, ...), RESET and AUTO_INCREMENT are keyword
+// tokens only so the role, table and ALTER statements can match them, and FIRST / LAST / NEXT / FILTER /
 // SHARE / SOURCE / TARGET / MATCHED / FINAL are keywords only inside their
 // clauses. KEY, INDEX and VIEW are reserved in MySQL, MariaDB, SQL Server
 // and Oracle, so there they must stay quoted. A word followed by '(' is not
@@ -2076,8 +2076,10 @@ func (p *Parser) isKeywordColumnName() bool {
 		models.TokenTypeNocreatedb, models.TokenTypeNocreaterole, models.TokenTypeNosuperuser,
 		models.TokenTypeFirst, models.TokenTypeLast, models.TokenTypeFilter,
 		models.TokenTypeShare, models.TokenTypeSource, models.TokenTypeTarget,
-		models.TokenTypeMatched:
+		models.TokenTypeMatched, models.TokenTypeReset:
 		return !p.nextIsLParen()
+	case models.TokenTypeAutoIncrement:
+		return p.isMySQLAutoIncrementWord() && !p.nextIsLParen()
 	case models.TokenTypeNext:
 		// NEXT VALUE FOR seq is a sequence expression.
 		return !p.nextIsLParen() && !strings.EqualFold(p.peekToken().Token.Value, "VALUE")

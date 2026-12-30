@@ -45,15 +45,17 @@ LINEAR LINES LOAD LOCALTIME LOCALTIMESTAMP LOCK LONG LONGBLOB LONGTEXT LOOP LOW_
 MASTER_SSL_VERIFY_SERVER_CERT MATCH MAXVALUE MEDIUMBLOB MEDIUMINT MEDIUMTEXT MIDDLEINT MINUTE_MICROSECOND
 MINUTE_SECOND MOD MODIFIES NATURAL NOT NO_WRITE_TO_BINLOG NTH_VALUE NTILE NULL NUMERIC OF ON OPTIMIZE
 OPTIMIZER_COSTS OPTION OPTIONALLY OR ORDER OUT OUTER OUTFILE OVER PARTITION PERCENT_RANK PRECISION PRIMARY
-PROCEDURE PURGE RANGE RANK READ READS READ_WRITE REAL RECURSIVE REFERENCES REGEXP RELEASE RENAME REPEAT REPLACE
+PROCEDURE PURGE QUALIFY RANGE RANK READ READS READ_WRITE REAL RECURSIVE REFERENCES REGEXP RELEASE RENAME REPEAT REPLACE
 REQUIRE RESIGNAL RESTRICT RETURN REVOKE RIGHT RLIKE ROW ROWS ROW_NUMBER SCHEMA SCHEMAS SECOND_MICROSECOND SELECT
 SENSITIVE SEPARATOR SET SHOW SIGNAL SMALLINT SPATIAL SPECIFIC SQL SQLEXCEPTION SQLSTATE SQLWARNING SQL_BIG_RESULT
-SQL_CALC_FOUND_ROWS SQL_SMALL_RESULT SSL STARTING STORED STRAIGHT_JOIN SYSTEM TABLE TERMINATED THEN TINYBLOB
+SQL_BUFFER_RESULT SQL_CALC_FOUND_ROWS SQL_NO_CACHE SQL_SMALL_RESULT SSL STARTING STORED STRAIGHT_JOIN SYSTEM TABLE TERMINATED THEN TINYBLOB
 TINYINT TINYTEXT TO TRAILING TRIGGER TRUE UNDO UNION UNIQUE UNLOCK UNSIGNED UPDATE USAGE USE USING UTC_DATE
 UTC_TIME UTC_TIMESTAMP VALUES VARBINARY VARCHAR VARCHARACTER VARYING VIRTUAL WHEN WHERE WHILE WINDOW WITH WRITE
 XOR YEAR_MONTH ZEROFILL`
 
-const mariadbExtraReservedWords = `OFFSET RETURNING`
+const mariadbExtraReservedWords = `DELETE_DOMAIN_ID DO_DOMAIN_IDS IGNORE_DOMAIN_IDS MASTER_DEMOTE_TO_REPLICA
+MASTER_DEMOTE_TO_SLAVE OFFSET PAGE_CHECKSUM PARSE_VCOL_EXPR PORTION REF_SYSTEM_ID RETURNING SQL_AFTER_GTIDS
+SQL_BEFORE_GTIDS SQL_CACHE STATS_AUTO_RECALC STATS_PERSISTENT STATS_SAMPLE_PAGES VECTOR`
 
 const sqlServerReservedWords = `ADD ALL ALTER AND ANY AS ASC AUTHORIZATION BACKUP BEGIN BETWEEN BREAK BROWSE BULK BY CASCADE
 CASE CHECK CHECKPOINT CLOSE CLUSTERED COALESCE COLLATE COLUMN COMMIT COMPUTE CONSTRAINT CONTAINS CONTAINSTABLE
@@ -80,7 +82,7 @@ USER VALIDATE VALUES VARCHAR VARCHAR2 VIEW WHENEVER WHERE WITH`
 const sqliteReservedWords = `ALL ALTER AND AS AUTOINCREMENT BETWEEN CASE CHECK COLLATE COMMIT CONSTRAINT CREATE CROSS DEFAULT
 DEFERRABLE DELETE DISTINCT DROP ELSE ESCAPE EXCEPT EXISTS FILTER FOREIGN FROM FULL GLOB GROUP HAVING IN INDEX
 INDEXED INNER INSERT INTERSECT INTO IS ISNULL JOIN LEFT LIMIT NATURAL NOT NOTHING NOTNULL NULL ON OR ORDER OUTER
-OVER PRIMARY REFERENCES REGEXP RETURNING RIGHT SELECT SET TABLE THEN TO TRANSACTION UNION UNIQUE UPDATE USING
+OVER PRIMARY RAISE REFERENCES REGEXP RETURNING RIGHT SELECT SET TABLE THEN TO TRANSACTION UNION UNIQUE UPDATE USING
 VALUES WHEN WHERE WINDOW`
 
 const snowflakeReservedWords = `ACCOUNT ALL ALTER AND ANY AS BETWEEN BY CASE CAST CHECK COLUMN CONNECT CONNECTION CONSTRAINT
@@ -96,6 +98,10 @@ FOLLOWING FOR FROM FULL GROUP GROUPING GROUPS HASH HAVING IF IGNORE IN INNER INT
 LATERAL LEFT LIKE LIMIT LOOKUP MERGE NATURAL NEW NO NOT NULL NULLS OF ON OR ORDER OUTER OVER PARTITION PRECEDING
 PROTO QUALIFY RANGE RECURSIVE RESPECT RIGHT ROLLUP ROWS SELECT SET SOME STRUCT TABLESAMPLE THEN TO TREAT TRUE
 UNBOUNDED UNION UNNEST USING WHEN WHERE WINDOW WITH WITHIN`
+
+// clickHouseReservedWords are not reserved words: ClickHouse takes any word as a
+// column. As the alias of a table without AS it reads these as clauses.
+const clickHouseReservedWords = `SETTINGS SHUFFLE STREAM WINDOW`
 
 // maxEngineReservedLen is the length of the longest word in the lists above
 // (SEMANTICSIMILARITYDETAILSTABLE); longer names are never reserved.
@@ -167,20 +173,22 @@ const (
 	sqliteSet
 	snowflakeSet
 	bigQuerySet
+	clickHouseSet
 	numEngineSets
 )
 
 // engineSetLists are the word lists each set is built from.
 var engineSetLists = [numEngineSets][]string{
-	pgSet:        {pgReservedWords},
-	redshiftSet:  {pgReservedWords, redshiftExtraReservedWords},
-	mysqlSet:     {mysqlReservedWords},
-	mariadbSet:   {mysqlReservedWords, mariadbExtraReservedWords},
-	sqlServerSet: {sqlServerReservedWords},
-	oracleSet:    {oracleReservedWords},
-	sqliteSet:    {sqliteReservedWords},
-	snowflakeSet: {snowflakeReservedWords},
-	bigQuerySet:  {bigQueryReservedWords},
+	pgSet:         {pgReservedWords},
+	redshiftSet:   {pgReservedWords, redshiftExtraReservedWords},
+	mysqlSet:      {mysqlReservedWords},
+	mariadbSet:    {mysqlReservedWords, mariadbExtraReservedWords},
+	sqlServerSet:  {sqlServerReservedWords},
+	oracleSet:     {oracleReservedWords},
+	sqliteSet:     {sqliteReservedWords},
+	snowflakeSet:  {snowflakeReservedWords},
+	bigQuerySet:   {bigQueryReservedWords},
+	clickHouseSet: {clickHouseReservedWords},
 }
 
 // engineSets holds each engine's set, built on first use: most programs
@@ -199,44 +207,65 @@ func engineWords(e engineSet) *wordSet {
 	return s.set
 }
 
-// engineReservedSet returns the reserved words of the dialect's engine.
-// Generic and unknown dialects use PostgreSQL's list, the strictest standard
-// SQL flavour. ClickHouse reserves no word that cannot be a name, so it has
-// no list.
-func engineReservedSet(d keywords.SQLDialect) *wordSet {
+// Engine names the engine whose reserved words decide which names stay
+// delimited. The zero value reserves nothing. It is one byte, so the parser
+// can hold it.
+type Engine uint8
+
+// EngineOf returns the engine of dialect d. Generic and unknown dialects use
+// PostgreSQL's, the strictest standard SQL flavour.
+// The result is never the zero Engine.
+func EngineOf(d keywords.SQLDialect) Engine {
+	e := pgSet
 	switch d {
 	case keywords.DialectMySQL:
-		return engineWords(mysqlSet)
+		e = mysqlSet
 	case keywords.DialectMariaDB:
-		return engineWords(mariadbSet)
+		e = mariadbSet
 	case keywords.DialectSQLServer:
-		return engineWords(sqlServerSet)
+		e = sqlServerSet
 	case keywords.DialectOracle:
-		return engineWords(oracleSet)
+		e = oracleSet
 	case keywords.DialectSQLite:
-		return engineWords(sqliteSet)
+		e = sqliteSet
 	case keywords.DialectSnowflake:
-		return engineWords(snowflakeSet)
+		e = snowflakeSet
 	case keywords.DialectBigQuery:
-		return engineWords(bigQuerySet)
+		e = bigQuerySet
 	case keywords.DialectRedshift:
-		return engineWords(redshiftSet)
+		e = redshiftSet
 	case keywords.DialectClickHouse:
+		e = clickHouseSet
+	}
+	return Engine(e) + 1
+}
+
+// words returns the reserved words of e, nil for the zero Engine.
+func (e Engine) words() *wordSet {
+	if e == 0 {
 		return nil
 	}
-	return engineWords(pgSet)
+	return engineWords(engineSet(e - 1))
+}
+
+// NeedsDelimiters reports whether e refuses name, made of the characters of a
+// bare name, unless it is delimited: a reserved word (IsEngineReserved), or in
+// Oracle a name that does not start with a letter.
+func (e Engine) NeedsDelimiters(name string) bool {
+	return e.reserves(name) || e == Engine(oracleSet)+1 && name != "" && name[0] == '_'
 }
 
 // IsEngineReserved reports whether name, ignoring ASCII case, is a word the
 // dialect's engine refuses as a bare name. It does not allocate.
 func IsEngineReserved(name string, d keywords.SQLDialect) bool {
-	if len(name) < 2 || len(name) > maxEngineReservedLen {
+	return EngineOf(d).reserves(name)
+}
+
+func (e Engine) reserves(name string) bool {
+	if e == 0 || len(name) < 2 || len(name) > maxEngineReservedLen {
 		return false
 	}
-	set := engineReservedSet(d)
-	if set == nil {
-		return false
-	}
+	set := e.words()
 	var up wordKey
 	h := wordHashInit
 	for i := 0; i < len(name); i++ {

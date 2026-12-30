@@ -84,6 +84,9 @@ type FileValidationResult struct {
 	Valid bool
 	Size  int64
 	Error error
+	// ErrorColumnUTF16 is the 1-based column of Error in UTF-16 code units,
+	// or 0 when it is not known. See SetUTF16Columns.
+	ErrorColumnUTF16 int
 	// Unchecked lists the statements the parser accepted but kept as verbatim
 	// text, so their syntax was not fully checked. It is set for valid files
 	// and, under --strict, for the files that fail because of it.
@@ -94,8 +97,10 @@ type FileValidationResult struct {
 // fully checked (procedural code kept as verbatim text).
 type UncheckedStatement struct {
 	Line   int
-	Column int
+	Column int // 1-based, in bytes
 	Kind   string
+	// ColumnUTF16 is Column in UTF-16 code units, or 0 when it is not known.
+	ColumnUTF16 int
 }
 
 // ErrUncheckedStrict is wrapped by the error of a file that --strict rejects
@@ -147,10 +152,12 @@ type SARIF struct {
 //
 // Fields:
 //   - Tool: Information about the analysis tool (GoSQLX)
+//   - ColumnKind: Unit of the column numbers, set when a result has one
 //   - Results: Array of findings from the analysis
 type SARIFRun struct {
-	Tool    SARIFTool     `json:"tool"`
-	Results []SARIFResult `json:"results"`
+	Tool       SARIFTool     `json:"tool"`
+	ColumnKind string        `json:"columnKind,omitempty"`
+	Results    []SARIFResult `json:"results"`
 }
 
 // SARIFTool describes the analysis tool.
@@ -426,6 +433,12 @@ func FormatSARIF(result *ValidationResult, toolVersion string) ([]byte, error) {
 			sarif.Runs[0].Results = append(sarif.Runs[0].Results, createUncheckedSARIFResult(fileResult.Path, u))
 		}
 	}
+	for _, res := range sarif.Runs[0].Results {
+		if res.Locations[0].PhysicalLocation.Region.StartColumn > 0 {
+			sarif.Runs[0].ColumnKind = columnKindUTF16
+			break
+		}
+	}
 
 	// Marshal to JSON with indentation for readability
 	data, err := json.MarshalIndent(sarif, "", "  ")
@@ -477,6 +490,13 @@ func createSARIFResult(fileResult FileValidationResult) SARIFResult {
 	// Create partial fingerprint for deduplication
 	fingerprint := generateFingerprint(relPath, ruleID, errorMsg)
 
+	// An error without a position (for example a file that cannot be read) is
+	// reported on line 1.
+	region := SARIFRegion{StartLine: 1}
+	if p := errorPosition(fileResult.Error); p != nil {
+		region = SARIFRegion{StartLine: p.Line, StartColumn: fileResult.ErrorColumnUTF16}
+	}
+
 	return SARIFResult{
 		RuleID: ruleID,
 		Level:  "error",
@@ -490,9 +510,7 @@ func createSARIFResult(fileResult FileValidationResult) SARIFResult {
 						URI:       normalizeURI(relPath),
 						URIBaseID: "%SRCROOT%",
 					},
-					Region: SARIFRegion{
-						StartLine: 1, // Default to line 1 since we don't have line info yet
-					},
+					Region: region,
 				},
 			},
 		},
@@ -520,10 +538,7 @@ func createUncheckedSARIFResult(path string, u UncheckedStatement) SARIFResult {
 		kind = "statement"
 	}
 	msg := fmt.Sprintf("%s at line %d is procedural code kept as verbatim text; its syntax was not fully checked", kind, line)
-	region := SARIFRegion{StartLine: line}
-	if u.Column > 0 {
-		region.StartColumn = u.Column
-	}
+	region := SARIFRegion{StartLine: line, StartColumn: u.ColumnUTF16}
 	return SARIFResult{
 		RuleID:  RuleUncheckedProcedural,
 		Level:   "note",

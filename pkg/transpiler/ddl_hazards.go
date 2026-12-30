@@ -17,6 +17,7 @@ package transpiler
 import (
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -97,7 +98,9 @@ var sequenceOptionHazards = map[string]*hazard{
 }
 
 // sequenceAsBigint matches the option AS BIGINT with the space before it.
-var sequenceAsBigint = regexp.MustCompile(`(?i)\s+AS\s+BIGINT\b`)
+var sequenceAsBigint = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\s+AS\s+BIGINT\b`)
+})
 
 // requireChecked is require for the rows above, which were checked against
 // live engines. Snowflake has no live engine here (#1044).

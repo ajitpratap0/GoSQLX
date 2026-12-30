@@ -22,6 +22,9 @@ func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
 			translateLike(b, from, to)
 			return e, nil
 		}
+		if q, ok := e.(*ast.SubqueryExpression); ok && to == dClickHouse {
+			return translateEmptyCount(q)
+		}
 		f, ok := e.(*ast.FunctionCall)
 		if !ok || f == nil || f.NameQuote != 0 {
 			return e, nil
@@ -49,6 +52,12 @@ func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
 			return translateSubstring(f, from, to)
 		case "TRUNC":
 			return f, refuseDateTrunc(f, from, to)
+		case "MD5", "SHA1", "SHA":
+			return translateHash(f, name, from, to), nil
+		case "HEX", "TO_HEX":
+			return translateHashText(f, name, from, to), nil
+		case "INSTR":
+			return translateInstr(f, from, to)
 		}
 		return e, nil
 	})

@@ -29,7 +29,7 @@ import (
 // here is one the source wrote.
 
 const wordsOfMeaning = wordGreatest | wordLeast | wordRegexp | wordStddev | wordVariance | wordLog | wordConcat |
-	wordSubstr | wordTrunc
+	wordSubstr | wordTrunc | wordMD5 | wordSHA | wordInstr
 
 // translateSample names the sample standard deviation and variance for a
 // target where the short names are the population values, or absent. MySQL and

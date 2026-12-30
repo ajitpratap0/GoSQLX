@@ -60,6 +60,9 @@ const (
 	wordLog
 	wordConcat
 	wordTrunc
+	wordMD5
+	wordSHA
+	wordInstr
 )
 
 // sourceWords are the lower-case words in the order of the constants.
@@ -67,7 +70,7 @@ var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "i
 	"greatest", "least", "regexp", "update", "delete", "left", "substr", "trim", "if", "filter", "distinct",
 	"decode", "equal", "window", "materialized",
 	"bool", "every", "role", "tval", "currval", "duplicate", "offset", "join", "public", "big",
-	"stddev", "variance", "log", "concat", "trunc"}
+	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr"}
 
 // wordStarts[0] and wordStarts[1] hold the words with a given first and
 // second byte, in either letter case.

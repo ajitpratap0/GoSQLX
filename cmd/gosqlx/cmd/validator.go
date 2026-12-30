@@ -293,8 +293,9 @@ func (v *Validator) ValidateInput(name string, data []byte) *output.ValidationRe
 // batches, DELIMITER scripts, procedural bodies) and each statement checked
 // on its own: a script the parser accepts statement by statement is valid, and
 // a file past the tokenizer's token limit is validated without it.
-func (v *Validator) validateData(name string, data []byte) output.FileValidationResult {
-	result := output.FileValidationResult{Path: name, Size: int64(len(data))}
+func (v *Validator) validateData(name string, data []byte) (result output.FileValidationResult) {
+	defer func() { result.SetUTF16Columns(data) }()
+	result = output.FileValidationResult{Path: name, Size: int64(len(data))}
 	if len(data) == 0 {
 		result.Valid = true
 		return result

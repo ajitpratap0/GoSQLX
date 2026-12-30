@@ -15,6 +15,7 @@
 package errors
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -239,10 +240,11 @@ func IsStructuredError(err error) bool {
 // This is the preferred way to obtain location data for IDE integrations such as
 // LSP diagnostics, since it handles the type assertion safely.
 //
-// Returns the Location and true when err is a *Error; returns a zero Location
-// and false for all other error types.
+// Returns the Location and true when err is or wraps a *Error; returns a zero
+// Location and false for all other error types.
 func ExtractLocation(err error) (models.Location, bool) {
-	if structErr, ok := err.(*Error); ok {
+	var structErr *Error
+	if errors.As(err, &structErr) {
 		return structErr.Location, true
 	}
 	return models.Location{}, false
@@ -252,10 +254,11 @@ func ExtractLocation(err error) (models.Location, bool) {
 // Unlike GetCode, this function returns a boolean indicating whether the extraction
 // succeeded, making it suitable for use in type-switch–style handling.
 //
-// Returns the ErrorCode and true when err is a *Error; returns an empty string
-// and false for all other error types.
+// Returns the ErrorCode and true when err is or wraps a *Error; returns an empty
+// string and false for all other error types.
 func ExtractErrorCode(err error) (ErrorCode, bool) {
-	if structErr, ok := err.(*Error); ok {
+	var structErr *Error
+	if errors.As(err, &structErr) {
 		return structErr.Code, true
 	}
 	return "", false

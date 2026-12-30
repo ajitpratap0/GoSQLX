@@ -169,6 +169,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 	}
 
+	// Only a SQL Server tree holds compound assignments.
+	if from == keywords.DialectSQLServer && to != from {
+		expandCompoundAssignments(tree.Statements)
+	}
+
 	checkSourceTypes(tree, sql, from, to, &refused)
 
 	// Oracle WITH FUNCTION / PROCEDURE declarations are PL/SQL text kept

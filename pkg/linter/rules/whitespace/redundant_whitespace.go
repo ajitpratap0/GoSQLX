@@ -15,10 +15,12 @@
 package whitespace
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // RedundantWhitespaceRule (L010) detects and removes multiple consecutive spaces
@@ -48,6 +50,7 @@ import (
 //   - Tabs (not replaced, only consecutive spaces are affected)
 type RedundantWhitespaceRule struct {
 	linter.BaseRule
+	dialect sqlkeywords.SQLDialect
 }
 
 // NewRedundantWhitespaceRule creates a new L010 rule instance.
@@ -79,7 +82,13 @@ func NewRedundantWhitespaceRule() *RedundantWhitespaceRule {
 func (r *RedundantWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	violations := []linter.Violation{}
 
+	if !slices.ContainsFunc(ctx.Lines, hasInnerRun) {
+		return violations, nil
+	}
+	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
+	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
+		lineStart, next = next, next+len(line)+1
 		// Single pass over the non-string parts of the line: a run of two or
 		// more spaces outside quotes is a violation unless it starts the line
 		// (indentation). Runs never span a quoted string.
@@ -87,7 +96,7 @@ func (r *RedundantWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation
 		var quote byte
 		runStart := -1
 		report := func(end int) {
-			if runStart >= 0 && end-runStart >= 2 && runStart != 0 {
+			if runStart >= 0 && end-runStart >= 2 && runStart != 0 && !kept.inside(lineStart+runStart) {
 				violations = append(violations, linter.Violation{
 					Rule:       r.ID(),
 					RuleName:   r.Name(),
@@ -101,7 +110,8 @@ func (r *RedundantWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation
 			}
 			runStart = -1
 		}
-		for i := 0; i < len(line); i++ {
+		// A literal opened on an earlier line is skipped first.
+		for i := kept.openAt(lineStart); i < len(line); i++ {
 			c := line[i]
 			if inString {
 				if c == quote {
@@ -133,75 +143,82 @@ func (r *RedundantWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation
 // Fix removes redundant whitespace from SQL content.
 //
 // Processes content line by line, reducing multiple consecutive spaces to single
-// spaces while preserving leading indentation and spaces inside string literals.
+// spaces while preserving leading indentation and spaces inside string literals
+// and quoted identifiers. Content that does not tokenize is returned unchanged.
 //
 // Returns the fixed content with redundant whitespace removed, and nil error.
 func (r *RedundantWhitespaceRule) Fix(content string, violations []linter.Violation) (string, error) {
+	kept, ok := findLiterals(content, nil, r.dialect)
+	if !ok {
+		return content, nil
+	}
 	lines := strings.Split(content, "\n")
 
+	next := 0
 	for i, line := range lines {
-		lines[i] = r.fixLine(line)
+		lines[i] = r.fixLine(line, next, &kept)
+		next += len(line) + 1
 	}
 
 	return strings.Join(lines, "\n"), nil
 }
 
-// fixLine reduces multiple spaces to single space in a line.
+// fixLine reduces multiple spaces to single space in a line that starts at
+// byte lineStart of the content.
 //
-// Preserves leading whitespace (indentation) and spaces inside string literals
-// (both single and double quoted). Uses state machine to track whether currently
-// inside a string.
+// Preserves leading whitespace (indentation) and spaces inside literals,
+// including one opened on an earlier line.
 //
 // Returns the fixed line with redundant whitespace removed.
-func (r *RedundantWhitespaceRule) fixLine(line string) string {
-	// Preserve leading whitespace (indentation)
-	leading := ""
-	trimmed := line
-	for i, ch := range line {
-		if ch != ' ' && ch != '\t' {
-			leading = line[:i]
-			trimmed = line[i:]
-			break
+func (r *RedundantWhitespaceRule) fixLine(line string, lineStart int, kept *literals) string {
+	result := strings.Builder{}
+	result.Grow(len(line))
+
+	// The rest of a literal from an earlier line, then the indentation.
+	i := min(kept.openAt(lineStart), len(line))
+	if i == 0 {
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+			i++
 		}
 	}
+	result.WriteString(line[:i])
 
-	// Process the rest of the line, preserving strings
-	result := strings.Builder{}
-	result.WriteString(leading)
-
-	inString := false
-	stringChar := rune(0)
+	var quote byte
 	prevSpace := false
-
-	for _, ch := range trimmed {
-		if !inString && (ch == '\'' || ch == '"') {
-			inString = true
-			stringChar = ch
-			result.WriteRune(ch)
-			prevSpace = false
-			continue
-		}
-
-		if inString {
-			result.WriteRune(ch)
-			if ch == stringChar {
-				inString = false
-				stringChar = 0
+	for ; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
 			}
-			continue
-		}
-
-		// Reduce multiple spaces to single space
-		if ch == ' ' {
-			if !prevSpace {
-				result.WriteRune(ch)
+		case c == '\'' || c == '"':
+			quote, prevSpace = c, false
+		case c == ' ':
+			// Reduce multiple spaces to single space
+			if prevSpace && !kept.inside(lineStart+i) {
+				continue
 			}
 			prevSpace = true
-		} else {
-			result.WriteRune(ch)
+		default:
 			prevSpace = false
 		}
+		result.WriteByte(c)
 	}
 
 	return result.String()
+}
+
+// hasInnerRun reports whether line has two spaces in a row after its leading
+// spaces, inside a string or not. Only such a line can have a violation.
+func hasInnerRun(line string) bool {
+	return strings.Contains(strings.TrimLeft(line, " "), "  ")
+}
+
+// WithDialect implements linter.DialectAware: the dialect decides where
+// string literals and quoted identifiers start and end.
+func (r *RedundantWhitespaceRule) WithDialect(dialect sqlkeywords.SQLDialect) linter.Rule {
+	c := *r
+	c.dialect = dialect
+	return &c
 }

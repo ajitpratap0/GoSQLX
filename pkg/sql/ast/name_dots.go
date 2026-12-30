@@ -371,6 +371,23 @@ func (s *SetClause) ColumnDots() NameDots { return s.columnDots }
 // SetColumnDots records the dots of Column that are text of a part.
 func (s *SetClause) SetColumnDots(d NameDots) { s.columnDots = d }
 
+// ColumnIdentifier returns the single-column target as an Identifier, for
+// code that reads the column as an expression.
+func (s *SetClause) ColumnIdentifier() *Identifier {
+	id := &Identifier{Name: s.Column, Quotes: s.ColumnQuote, dots: s.columnDots}
+	for i, dot := len(s.Column)-1, 0; i >= 0; i-- {
+		if s.Column[i] != '.' {
+			continue
+		}
+		if !s.columnDots.inner(dot) {
+			id.Table, id.Name = s.Column[:i], s.Column[i+1:]
+			break
+		}
+		dot++
+	}
+	return id
+}
+
 // ColumnDots returns the dots of Columns[i] that are text of a part.
 func (s *SetTuple) ColumnDots(i int) NameDots { return dotsAt(s.dots, i) }
 

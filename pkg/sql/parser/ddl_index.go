@@ -241,7 +241,7 @@ func (p *Parser) parseIndexElement() (ast.IndexColumn, error) {
 	col := ast.IndexColumn{}
 	if p.isIdentifier() && p.isIndexElementEnd(1) {
 		col.Column = p.currentToken.Token.Value
-		col.ColumnQuote = p.currentNameQuote()
+		col.ColumnQuote = p.aliasNameQuote()
 		p.advance()
 	} else {
 		e, err := p.parseExpression()
@@ -251,6 +251,9 @@ func (p *Parser) parseIndexElement() (ast.IndexColumn, error) {
 		if id, ok := e.(*ast.Identifier); ok && id.Table == "" && !id.Quoted {
 			col.Column = id.Name
 			col.ColumnQuote = id.Quotes
+			if p.names != namesStable && id.QuoteStyle == 0 && ast.IsReservedNameWord(id.Name) {
+				col.ColumnQuote = col.ColumnQuote.WithBareHash(true)
+			}
 		} else {
 			col.Expr = e
 		}

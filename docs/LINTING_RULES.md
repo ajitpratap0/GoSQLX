@@ -102,6 +102,8 @@ gosqlx lint query.sql
 gosqlx lint --auto-fix query.sql
 ```
 
+The whitespace rules (L001, L002, L003, L010) neither report nor change whitespace inside string literals and quoted identifiers, including strings that span lines. Their fixes leave content that does not tokenize unchanged.
+
 ---
 
 ### L002: Mixed Indentation

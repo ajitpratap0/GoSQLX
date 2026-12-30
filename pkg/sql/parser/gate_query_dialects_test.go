@@ -34,9 +34,24 @@ var gateDialects = [...]keywords.SQLDialect{
 // engine accepts it (checked against live PostgreSQL 17, MySQL 8.4, MariaDB
 // 11, SQL Server, Oracle 23ai, ClickHouse and SQLite 3), plus the generic
 // dialect for standard forms. Snowflake, BigQuery and Redshift were not
-// checked on live engines. Vendor docs confirm standalone GROUP BY () for
-// BigQuery and COUNT(ALL expr) for Redshift (#1044). Dialect-specific type
-// grammar includes Snowflake ARRAY / OBJECT(...) and BigQuery ARRAY<T>.
+// checked on live engines; their columns follow vendor docs (#1044):
+//   - GROUP BY () on its own: BigQuery documents it
+//     (https://cloud.google.com/bigquery/docs/reference/standard-sql/query-syntax#group_by_clause);
+//     https://docs.snowflake.com/en/sql-reference/constructs/group-by and
+//     https://docs.aws.amazon.com/redshift/latest/dg/r_GROUP_BY_clause.html do not.
+//   - COUNT(ALL x): Redshift documents it
+//     (https://docs.aws.amazon.com/redshift/latest/dg/r_COUNT.html);
+//     https://docs.snowflake.com/en/sql-reference/functions/count and
+//     https://cloud.google.com/bigquery/docs/reference/standard-sql/aggregate_functions#count
+//     show DISTINCT only.
+//   - Zone-typed literals (TIMESTAMP WITH TIME ZONE '..'):
+//     https://docs.snowflake.com/en/sql-reference/data-types-datetime shows
+//     DATE / TIME / TIMESTAMP only, and the Redshift datetime pages show none.
+//   - VALUES ... ORDER BY: https://docs.snowflake.com/en/sql-reference/constructs/values
+//     shows VALUES in FROM only.
+//
+// Dialect-specific type grammar includes Snowflake ARRAY / OBJECT(...) and
+// BigQuery ARRAY<T>.
 // The main mask records historical acceptance for the parity check.
 //
 // Columns: generic postgresql mysql mariadb sqlserver oracle sqlite

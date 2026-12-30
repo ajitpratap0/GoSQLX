@@ -235,15 +235,9 @@ func groupBySQL(s *ast.SelectStatement, f *nodeFormatter) string {
 	return sb.String()
 }
 
-// writeHierarchical writes QUALIFY and the Oracle / MariaDB START WITH and
-// CONNECT BY clauses, each preceded by a clause separator.
+// writeHierarchical writes the START WITH and CONNECT BY clauses, each
+// preceded by a clause separator.
 func writeHierarchical(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatter) {
-	if s.Qualify != nil {
-		sb.WriteString(f.clauseSep())
-		sb.WriteString(f.kw("QUALIFY"))
-		sb.WriteString(" ")
-		sb.WriteString(formatExpression(s.Qualify, f.opts))
-	}
 	startAfter := s.ConnectBy != nil && s.ConnectBy.StartWithAfter
 	writeStart := func() {
 		sb.WriteString(f.clauseSep())
@@ -266,6 +260,16 @@ func writeHierarchical(sb *strings.Builder, s *ast.SelectStatement, f *nodeForma
 	}
 	if s.StartWith != nil && startAfter {
 		writeStart()
+	}
+}
+
+// writeQualifyModel writes QUALIFY and the Oracle MODEL clause.
+func writeQualifyModel(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatter) {
+	if s.Qualify != nil {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw("QUALIFY"))
+		sb.WriteString(" ")
+		sb.WriteString(formatExpression(s.Qualify, f.opts))
 	}
 	if s.Extras != nil && s.Extras.Model != nil && s.Extras.Model.Text != "" {
 		// The Oracle MODEL clause is kept as written (see ast.ModelClause).

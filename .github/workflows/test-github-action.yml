@@ -8,10 +8,13 @@ on:
     branches: [main, develop]
     paths:
       - 'action.yml'
+      - 'action/scripts/**'
       - '.github/workflows/test-github-action.yml'
   pull_request:
     paths:
       - 'action.yml'
+      - 'action/scripts/**'
+      - '.github/workflows/test-github-action.yml'
   # Nightly, including macOS, which pull requests and pushes skip.
   schedule:
     - cron: '13 4 * * *'
@@ -325,6 +328,38 @@ jobs:
           fi
           echo "✅ Lint severity test passed"
 
+  test-inputs:
+    name: Test Working Directory, File Lists and Config
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Create fixtures
+        run: |
+          mkdir -p test-action/wd/one test-action/wd/two/x/mig
+          # SELECT TOP parses only with the dialect from prod.yml.
+          echo "SELECT TOP 5 id FROM users;" > test-action/wd/one/a.sql
+          echo "SELECT TOP 5 id FROM users;" > test-action/wd/two/x/mig/b.sql
+          echo "SELECT TOP 5 id FROM users;" > test-action/wd/c.sql
+          printf 'validate:\n  dialect: sqlserver\n' > test-action/wd/prod.yml
+
+      - name: Test action with inputs relative to working-directory
+        uses: ./
+        id: test
+        with:
+          working-directory: test-action/wd
+          files: |
+            c.sql {one,missing}/**/*.sql
+            two/**/mig/*.sql
+          config: prod.yml
+
+      - name: Verify every file was validated
+        env:
+          VALIDATED: ${{ steps.test.outputs.validated-files }}
+        run: test "$VALIDATED" = 3
+
   summary:
     name: Test Summary
     needs:
@@ -336,6 +371,7 @@ jobs:
       - test-performance
       - test-strict-mode
       - test-lint-severity
+      - test-inputs
     runs-on: ubuntu-latest
     if: always()
 
@@ -354,6 +390,7 @@ jobs:
           echo "| Performance | ${{ needs.test-performance.result == 'success' && '✅' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Strict Mode | ${{ needs.test-strict-mode.result == 'success' && '✅' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Lint Severity | ${{ needs.test-lint-severity.result == 'success' && '✅' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Inputs | ${{ needs.test-inputs.result == 'success' && '✅' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
 
           # Check if any test failed
           if [[ "${{ needs.test-valid-sql.result }}" == "failure" ]] || \
@@ -363,7 +400,8 @@ jobs:
              [[ "${{ needs.test-no-files.result }}" == "failure" ]] || \
              [[ "${{ needs.test-performance.result }}" == "failure" ]] || \
              [[ "${{ needs.test-strict-mode.result }}" == "failure" ]] || \
-             [[ "${{ needs.test-lint-severity.result }}" == "failure" ]]; then
+             [[ "${{ needs.test-lint-severity.result }}" == "failure" ]] || \
+             [[ "${{ needs.test-inputs.result }}" == "failure" ]]; then
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "❌ **Some tests failed**" >> $GITHUB_STEP_SUMMARY
             exit 1

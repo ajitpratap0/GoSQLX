@@ -213,16 +213,23 @@ func (f *Formatter) formatFile(filename string) FileFormatterResult {
 
 	// Formatted text ends with a newline, so -i and -o write a complete last
 	// line like the stdout path does.
-	// A file that differs from the formatted text only in its final newline
-	// is not reported as needing formatting.
-	bare := strings.TrimSuffix(formatted, "\n")
+	result.Changed = needsFormatting(original, formatted)
 	if formatted != "" && !strings.HasSuffix(formatted, "\n") {
 		formatted += "\n"
 	}
 	result.Formatted = formatted
-	result.Changed = original != formatted && original != bare
 	result.Differs = original != formatted
 	return result
+}
+
+// needsFormatting is the --check verdict for files, stdin and inline SQL:
+// input that differs from its formatted text only in the final newline is
+// already formatted.
+func needsFormatting(original, formatted string) bool {
+	if formatted != "" && !strings.HasSuffix(formatted, "\n") {
+		formatted += "\n"
+	}
+	return original != formatted && original+"\n" != formatted
 }
 
 // utf8BOM is the byte order mark some editors put at the start of a file.

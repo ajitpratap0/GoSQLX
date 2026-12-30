@@ -344,8 +344,13 @@ func (w *hazardWalk) conditionValue(e ast.Expression, pos models.Location) ast.E
 		w.refuseGap("condition used as a value", "write it as CASE WHEN ... THEN 1 ELSE 0 END", pos)
 		return e
 	}
+	again, ok := cloneExpression(e)
+	if !ok {
+		w.refuseGap("condition used as a value", "write it as CASE WHEN ... THEN 1 ELSE 0 END", pos)
+		return e
+	}
 	c := caseWhen(e, intLiteral("1"), nil)
-	c.WhenClauses = append(c.WhenClauses, ast.WhenClause{Condition: negate(cloneExpr(e)), Result: intLiteral("0")})
+	c.WhenClauses = append(c.WhenClauses, ast.WhenClause{Condition: negate(again), Result: intLiteral("0")})
 	return c
 }
 

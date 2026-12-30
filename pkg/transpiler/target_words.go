@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -99,8 +100,13 @@ func (w *hazardWalk) quoteTargetWords(stmt ast.Statement) {
 			if x.AliasQuote == 0 && reservedIn(x.Alias, w.to) {
 				x.AliasQuote = q
 			}
-			if x.TableFunc == nil && x.Subquery == nil && w.to != dOracle {
-				x.NameQuote = quote(x.Name, x.NameQuote)
+			if x.TableFunc != nil || x.Subquery != nil {
+				break
+			}
+			have := x.NameQuote
+			if x.NameQuote = quote(x.Name, have); w.to == dOracle && x.NameQuote != have {
+				x.NameQuote = have
+				w.refuseGap("unquoted table name "+x.Name+" (reserved in Oracle)", "quote the name in the source, in the case the table has it", models.Location{})
 			}
 		case *ast.Identifier:
 			if x.QuoteStyle != 0 || x.Quoted || x.Quotes != 0 || x.Pseudo != 0 {

@@ -184,25 +184,26 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	checkTargets := !prefilter || targetCheckNeeded(sql, to)
 	// No rule creates a GROUPING() call, so one can only come from the
 	// source text.
-	groupingCalls := !prefilter || containsFold(sql, "grouping")
+	words := ^wordSet(0) // skips nothing
+	if prefilter {
+		words = findWords(sql)
+	}
+	groupingCalls := words.has(wordGrouping)
 	// Bind parameters and variables need the source token order (params.go).
 	params := newParamStage(sql, from, to, prefilter)
 	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
 	// is spelled with the word ORDER.
-	orderBy := nullOrderingNeeded(from, to) && (!prefilter || containsFold(sql, "order"))
+	orderBy := nullOrderingNeeded(from, to) && words.has(wordOrder)
 	// Every set operation is spelled with one of these words.
-	setOps := !prefilter || containsFold(sql, "union") || containsFold(sql, "except") ||
-		containsFold(sql, "intersect") || containsFold(sql, "minus")
+	setOps := words.has(wordUnion | wordExcept | wordIntersect | wordMinus)
 	setTails := setOps && from != to && setTailsNeeded(from, to)
-	nullKeys := from != to && (!prefilter || (containsFold(sql, "order") && containsFold(sql, "null")))
-	countAll := countAllNeeded(from, to) && (!prefilter || containsFold(sql, "all"))
+	nullKeys := from != to && words.has(wordOrder) && words.has(wordNull)
+	countAll := countAllNeeded(from, to) && words.has(wordAll)
 	translate := !prefilter || translateSourceNeeded(sql, src, from)
 	// Calls and writes whose text both dialects accept but whose result
 	// differs (meaning_calls.go, meaning_dml.go).
-	calls := from != to && (!prefilter || containsFold(sql, "greatest") || containsFold(sql, "least") ||
-		containsFold(sql, "regexp"))
-	writes := from != to && (!prefilter || containsFold(sql, "update") || containsFold(sql, "delete") ||
-		to == keywords.DialectClickHouse && containsFold(sql, "left"))
+	calls := from != to && words.has(wordGreatest|wordLeast|wordRegexp)
+	writes := from != to && (words.has(wordUpdate|wordDelete) || to == keywords.DialectClickHouse && words.has(wordLeft))
 	for i, stmt := range tree.Statements {
 		if err := typedUtilityRefusal(stmt, from, to); err != nil {
 			return "", fmt.Errorf("rewrite: %w", err)

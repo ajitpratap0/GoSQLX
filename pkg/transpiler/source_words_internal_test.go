@@ -20,7 +20,7 @@ import (
 )
 
 func TestFindWords(t *testing.T) {
-	if 1<<(len(sourceWords)-1) != wordTrunc {
+	if 1<<(len(sourceWords)-1) != wordInstr {
 		t.Fatalf("%d words do not match the constants", len(sourceWords))
 	}
 	for k, w := range sourceWords {

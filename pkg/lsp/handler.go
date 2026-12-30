@@ -132,7 +132,7 @@ type Handler struct {
 	format    formatSettings
 
 	// publishMu serialises the settings check and publication so
-	// diagnostics computed under a superseded dialect or profile
+	// diagnostics computed under superseded diagnostic settings
 	// can never be published after the ones that replace them.
 	publishMu sync.Mutex
 
@@ -477,6 +477,9 @@ func (h *Handler) validateDocument(uri, content string, version int) {
 }
 
 func (cfg diagnosticSettings) diagnostics(uri, content string, utf8Pos bool) []Diagnostic {
+	if cfg.disabled {
+		return nil
+	}
 	_, errs := parseWithRecoveryForDialect(content, cfg.dialect)
 	if len(errs) != 0 {
 		return buildDiagnostics(content, errs, utf8Pos)

@@ -348,6 +348,11 @@ under `settings.gosqlx`:
 
 ### Lint profiles
 
+Set `gosqlx.validation.enable` to `false` in VS Code to clear and stop all syntax
+and lint diagnostics. Other clients can send `{"validation": {"enable": false}}` in
+`initializationOptions`, or the same object under `settings.gosqlx` in
+`workspace/didChangeConfiguration`.
+
 Set `gosqlx.lintProfile` in VS Code to choose diagnostics for all SQL documents
 in the window. Changing the profile rechecks open documents without a restart.
 

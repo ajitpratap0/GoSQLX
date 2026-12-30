@@ -125,8 +125,8 @@
         "gosqlx.validation.enable": {
           "type": "boolean",
           "default": true,
-          "scope": "resource",
-          "description": "Enable real-time SQL validation"
+          "scope": "window",
+          "description": "Show syntax and lint diagnostics for SQL documents"
         },
         "gosqlx.lintProfile": {
           "type": "string",
@@ -188,7 +188,7 @@
         "gosqlx.performance.collectMetrics": {
           "type": "boolean",
           "default": true,
-          "description": "Collect performance metrics for debugging"
+          "description": "Record operation timings in memory for Show Performance Metrics. Turning this off discards them."
         }
       }
     },

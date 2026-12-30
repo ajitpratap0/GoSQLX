@@ -266,6 +266,11 @@ export class MetricsCollector {
         const stats = this.getAllStats();
         const lines: string[] = ['=== GoSQLX Performance Metrics ===', ''];
 
+        if (!this.enabled) {
+            lines.push('Collection is off (gosqlx.performance.collectMetrics).');
+            return lines.join('\n');
+        }
+
         if (stats.size === 0) {
             lines.push('No metrics collected yet.');
             return lines.join('\n');

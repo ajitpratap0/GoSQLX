@@ -18,7 +18,8 @@ test('automatic server restarts re-read the current lint profile', () => {
     profile = 'off';
     assert.deepEqual(initialize(), {
         dialect: 'generic', lintProfile: 'off',
-        format: { indentSize: null, uppercaseKeywords: true }
+        format: { indentSize: null, uppercaseKeywords: true },
+        validation: { enable: true }
     });
 });
 

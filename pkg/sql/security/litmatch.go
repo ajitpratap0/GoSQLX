@@ -25,14 +25,26 @@ type litMatcher struct {
 	next   []uint16 // state*nclass + class -> state
 	hasOut []bool
 	// trans is next premultiplied for scan: the target state times nclass,
-	// with transOut set when the target has outputs.
+	// with transOut set when the target has outputs and transWord when one of
+	// them is a word (markWords).
 	trans []uint32
 	out   []litSet
 	lits  []string
 }
 
-// transOut marks a trans entry whose target state has outputs.
-const transOut = 1 << 31
+// wordEnds holds the byte offsets just past the first occurrences of the
+// matcher's words, in increasing order. When it is full there may be more.
+type wordEnds struct {
+	n   int
+	end [32]int32
+}
+
+// Flags of a trans entry: its target state has outputs, one of them a word.
+const (
+	transOut   = 1 << 31
+	transWord  = 1 << 30
+	transFlags = transOut | transWord
+)
 
 func newLitMatcher(lits []string) *litMatcher {
 	a := &litMatcher{lits: lits}
@@ -113,10 +125,20 @@ func newLitMatcher(lits []string) *litMatcher {
 	return a
 }
 
+// markWords makes scan record the positions of the given literals.
+func (a *litMatcher) markWords(ids litSet) {
+	for i, t := range a.next {
+		if o := a.out[t]; o[0]&ids[0]|o[1]&ids[1] != 0 {
+			a.trans[i] |= transWord
+		}
+	}
+}
+
 // scan reports every literal present in s, folding ASCII and the Unicode simple
 // fold equivalents U+017F and U+212A inline. Other non-ASCII bytes use class zero,
-// which is equivalent to foldASCII for the ASCII-only literal alphabet.
-func (a *litMatcher) scan(s string) litSet {
+// which is equivalent to foldASCII for the ASCII-only literal alphabet. It
+// records in w where the matcher's words end.
+func (a *litMatcher) scan(s string, w *wordEnds) litSet {
 	var pres litSet
 	st := uint32(0) // current state times nclass
 	n := uint32(a.nclass)
@@ -134,11 +156,15 @@ func (a *litMatcher) scan(s string) litSet {
 			}
 		}
 		v := trans[st+uint32(k)]
-		st = v &^ transOut
+		st = v &^ transFlags
 		if v&transOut != 0 {
 			o := &a.out[st/n]
 			pres[0] |= o[0]
 			pres[1] |= o[1]
+			if v&transWord != 0 && w.n < len(w.end) {
+				w.end[w.n] = int32(i + 1)
+				w.n++
+			}
 		}
 	}
 	return pres
@@ -166,7 +192,7 @@ func (a *litMatcher) hits(s string) iter.Seq2[int, litSet] {
 				}
 			}
 			v := trans[st+uint32(k)]
-			st = v &^ transOut
+			st = v &^ transFlags
 			if v&transOut != 0 && !yield(i+1, a.out[st/n]) {
 				return
 			}

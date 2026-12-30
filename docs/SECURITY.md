@@ -55,7 +55,7 @@ The scanner reports these patterns:
 
 | Pattern | What it finds |
 |---------|---------------|
-| `TAUTOLOGY` | Conditions that are always true, such as `1=1`, `'a'='a'` or `OR TRUE` |
+| `TAUTOLOGY` | Conditions that are always true, such as `1=1`, `'a'='a'`, `OR TRUE` or `AND 1=1` |
 | `COMMENT_BYPASS` | Comments used to cut off the rest of a query |
 | `STACKED_QUERY` | A second, destructive statement after the first |
 | `UNION_BASED` | `UNION SELECT` used to read other data |

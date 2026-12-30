@@ -37,9 +37,10 @@
 // The scanner detects 8 types of SQL injection patterns:
 //
 //   - TAUTOLOGY: A constant-true predicate (1=1, 2>1, 'a'='a', TRUE, 'x' LIKE 'x',
-//     1 BETWEEN 0 AND 2, 1 IN (1), col = col) joined by OR (CRITICAL), or the
-//     whole WHERE or HAVING condition. 1=1 after AND, assignments such as
-//     SET c = c + 1, and join conditions are not reported
+//     1 BETWEEN 0 AND 2, 1 IN (1), col = col, or a NOT or AND of constants)
+//     joined by OR (CRITICAL), the whole WHERE or HAVING condition, or AND-ed
+//     after another term (id = 1 AND 1=1, MEDIUM). A leading WHERE 1=1 AND ...,
+//     assignments such as SET c = c + 1, and JOIN ... ON 1=1 are not reported
 //   - COMMENT_BYPASS: A comment that truncates a statement mid-clause or follows a
 //     quote with no space; a comment after a complete statement is not reported
 //   - UNION_BASED: UNION SELECT with an injection fingerprint (NULL padding, a system
@@ -294,6 +295,7 @@ func initPatterns() {
 	// costs nothing beyond the scan ScanSQL already does.
 	patterns = append(patterns, gatePatterns()...)
 	literalMatcher = buildLiteralMatcher(patterns)
+	literalMatcher.markWords(gateWords())
 
 	if len(wordPatterns) > maxWordPatterns {
 		panic("security: more word patterns than patternMask holds")
@@ -660,9 +662,10 @@ func (s *Scanner) scanSQL(sql string, prefilter bool) *ScanResult {
 
 	// Scan the stripped input once; the zero value disables filters and guards.
 	var pf scanPrefilter
+	var words wordEnds
 	if prefilter {
 		patternsOnce.Do(initPatterns)
-		pf = scanPrefilter{on: true, present: literalMatcher.scan(sql)}
+		pf = scanPrefilter{on: true, present: literalMatcher.scan(sql, &words)}
 	}
 
 	// Normalized views only add matches: comments are blanked under each
@@ -676,7 +679,7 @@ func (s *Scanner) scanSQL(sql string, prefilter bool) *ScanResult {
 	// check needs skip the analysis (needsTextAnalysis), and so do comment views
 	// that lex to the raw text's tokens. The reference path runs everything, so
 	// the equivalence tests prove neither shortcut drops a finding.
-	if !pf.on || needsTextAnalysis(sql, pf.present) {
+	if !pf.on || needsTextAnalysis(sql, pf.present, &words) {
 		sink := getSink(orig)
 		analyzeText(sql, views, sink, pf.on)
 		for _, f := range sink.findings {

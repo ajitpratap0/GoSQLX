@@ -83,6 +83,8 @@ type lexed struct {
 	assign       []bool
 	assignStack  []bool
 	pathA, pathB []byte
+	// termCtx is scratch space for textScan.findTautologies.
+	termCtx termContext
 }
 
 var lexedPool = sync.Pool{New: func() any {

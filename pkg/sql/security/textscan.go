@@ -15,6 +15,7 @@
 package security
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -67,10 +68,8 @@ func lineCol(sql string, offset int) (line, col int) {
 }
 
 func (k *findingSink) add(offset int, sev Severity, pat PatternType, key, desc, risk, sugg string) {
-	for _, have := range k.keys {
-		if have == key {
-			return
-		}
+	if slices.Contains(k.keys, key) {
+		return
 	}
 	k.keys = append(k.keys, key)
 	line, col := lineCol(k.sql, offset)

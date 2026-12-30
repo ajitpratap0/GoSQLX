@@ -73,7 +73,7 @@ Each finding has a `Pattern` that names the technique:
 
 | Pattern | What it catches |
 |---|---|
-| `TAUTOLOGY` | A constant-true condition joined by `OR`, such as `OR 1=1`, `OR 2>1`, `OR TRUE` or `OR 'a' LIKE 'a'`, or an always-true whole condition (CRITICAL on `UPDATE`/`DELETE`, MEDIUM on `SELECT`). A `SELECT ... WHERE 1=1` or `WHERE 1=1 AND ...` and `SET c = c + 1` are not reported |
+| `TAUTOLOGY` | A constant-true condition joined by `OR`, such as `OR 1=1`, `OR 2>1`, `OR TRUE` or `OR 'a' LIKE 'a'`, or an always-true whole condition (CRITICAL on `UPDATE`/`DELETE`, MEDIUM on `SELECT`). An always-true term added with `AND`, as in `id = 1 AND 1=1`, is MEDIUM. A `SELECT ... WHERE 1=1` or `WHERE 1=1 AND ...` and `SET c = c + 1` are not reported |
 | `UNION_GENERIC`, `UNION_BASED`, `UNION_INJECTION` | `UNION SELECT` with an injection fingerprint: `NULL` padding, system catalogs or server metadata (`UNION_INJECTION`), a column-count probe or a credential column (`UNION_GENERIC`). A plain `UNION` is not reported |
 | `STACKED_QUERY` | A data, schema, privilege or server statement after the first, such as `; DROP TABLE users`, `; GRANT`, `; CREATE ROLE evil`, `; COPY ... TO PROGRAM`, `; PRAGMA` or `; ATTACH` (CRITICAL). Others such as `; SELECT * FROM users` are not reported. `BEGIN ... END` bodies are one statement |
 | `COMMENT_BYPASS` | A `--`, `#` or `/* */` that cuts off the rest of a clause, or follows a quote (`WHERE id = '1'--`) |

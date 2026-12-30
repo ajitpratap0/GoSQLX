@@ -1,0 +1,1 @@
+- Rework the gosqlx.dev blog: a panel beside the post list shows code from the post you scroll to, point at or focus, and posts have a reading progress line, a table of contents, wider code blocks and related reading.

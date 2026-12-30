@@ -182,7 +182,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// No rule creates a GROUPING() call, so one can only come from the
 	// source text.
 	groupingCalls := !prefilter || containsFold(sql, "grouping")
-	populationNames := populationAggregatesNeeded(sql, from, to, prefilter)
+	population := populationAggregatesNeeded(sql, from, to, prefilter)
 	// Bind parameters and variables need the source token order (params.go).
 	params := newParamStage(sql, from, to, prefilter)
 	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
@@ -221,8 +221,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 		// MySQL STDDEV and VARIANCE are population aggregates; this
 		// needs source positions, so it runs before the rules.
-		if populationNames {
-			populationAggregates(stmt, sql)
+		if population {
+			if err := populationAggregates(stmt, sql, to); err != nil {
+				return "", fmt.Errorf("rewrite: %w", err)
+			}
 		}
 		// The scope of the clauses after a set operation differs between
 		// engines (set_tails.go); NULL placement then sees each ORDER BY where

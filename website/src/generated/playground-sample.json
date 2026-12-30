@@ -1,0 +1,1208 @@
+[
+  {
+    "sql": "select c.name, ifnull(c.city, 'unknown') as city, count(*) as orders\nfrom `customers` c\njoin orders o on o.customer_id = c.id\nwhere o.status = 'paid' or 1 = 1\ngroup by c.name, c.city\norder by orders desc\nlimit 20, 10",
+    "dialect": "mysql",
+    "problem": null,
+    "ast": {
+      "version": 1,
+      "node_type": "AST",
+      "Statements": [
+        {
+          "node_type": "SelectStatement",
+          "Columns": [
+            {
+              "node_type": "Identifier",
+              "Name": "name",
+              "Table": "c",
+              "Pos": {
+                "Line": 1,
+                "Column": 8
+              }
+            },
+            {
+              "node_type": "AliasedExpression",
+              "Expr": {
+                "node_type": "FunctionCall",
+                "Name": "ifnull",
+                "Arguments": [
+                  {
+                    "node_type": "Identifier",
+                    "Name": "city",
+                    "Table": "c",
+                    "Pos": {
+                      "Line": 1,
+                      "Column": 23
+                    }
+                  },
+                  {
+                    "node_type": "LiteralValue",
+                    "Value": "unknown",
+                    "Type": "string"
+                  }
+                ],
+                "Pos": {
+                  "Line": 1,
+                  "Column": 16
+                }
+              },
+              "Alias": "city"
+            },
+            {
+              "node_type": "AliasedExpression",
+              "Expr": {
+                "node_type": "FunctionCall",
+                "Name": "count",
+                "Arguments": [
+                  {
+                    "node_type": "Identifier",
+                    "Name": "*"
+                  }
+                ],
+                "Pos": {
+                  "Line": 1,
+                  "Column": 51
+                }
+              },
+              "Alias": "orders"
+            }
+          ],
+          "From": [
+            {
+              "node_type": "TableReference",
+              "Name": "customers",
+              "Alias": "c"
+            }
+          ],
+          "TableName": "customers",
+          "Joins": [
+            {
+              "node_type": "JoinClause",
+              "Type": "INNER",
+              "Left": {
+                "node_type": "TableReference",
+                "Name": "customers",
+                "Alias": "c"
+              },
+              "Right": {
+                "node_type": "TableReference",
+                "Name": "orders",
+                "Alias": "o"
+              },
+              "Condition": {
+                "node_type": "BinaryExpression",
+                "Left": {
+                  "node_type": "Identifier",
+                  "Name": "customer_id",
+                  "Table": "o",
+                  "Pos": {
+                    "Line": 3,
+                    "Column": 18
+                  }
+                },
+                "Operator": "=",
+                "Right": {
+                  "node_type": "Identifier",
+                  "Name": "id",
+                  "Table": "c",
+                  "Pos": {
+                    "Line": 3,
+                    "Column": 34
+                  }
+                },
+                "Pos": {
+                  "Line": 3,
+                  "Column": 32
+                }
+              },
+              "Pos": {
+                "Line": 3,
+                "Column": 1
+              }
+            }
+          ],
+          "Where": {
+            "node_type": "BinaryExpression",
+            "Left": {
+              "node_type": "BinaryExpression",
+              "Left": {
+                "node_type": "Identifier",
+                "Name": "status",
+                "Table": "o",
+                "Pos": {
+                  "Line": 4,
+                  "Column": 7
+                }
+              },
+              "Operator": "=",
+              "Right": {
+                "node_type": "LiteralValue",
+                "Value": "paid",
+                "Type": "string"
+              },
+              "Pos": {
+                "Line": 4,
+                "Column": 16
+              }
+            },
+            "Operator": "OR",
+            "Right": {
+              "node_type": "BinaryExpression",
+              "Left": {
+                "node_type": "LiteralValue",
+                "Value": "1",
+                "Type": "int"
+              },
+              "Operator": "=",
+              "Right": {
+                "node_type": "LiteralValue",
+                "Value": "1",
+                "Type": "int"
+              },
+              "Pos": {
+                "Line": 4,
+                "Column": 30
+              }
+            },
+            "Pos": {
+              "Line": 4,
+              "Column": 25
+            }
+          },
+          "GroupBy": [
+            {
+              "node_type": "Identifier",
+              "Name": "name",
+              "Table": "c",
+              "Pos": {
+                "Line": 5,
+                "Column": 10
+              }
+            },
+            {
+              "node_type": "Identifier",
+              "Name": "city",
+              "Table": "c",
+              "Pos": {
+                "Line": 5,
+                "Column": 18
+              }
+            }
+          ],
+          "OrderBy": [
+            {
+              "node_type": "OrderByExpression",
+              "Expression": {
+                "node_type": "Identifier",
+                "Name": "orders",
+                "Pos": {
+                  "Line": 6,
+                  "Column": 10
+                }
+              }
+            }
+          ],
+          "Limit": 10,
+          "Offset": 20,
+          "Pos": {
+            "Line": 1,
+            "Column": 1
+          },
+          "Extras": {
+            "LimitComma": true
+          }
+        }
+      ],
+      "StatementStarts": [
+        {
+          "Line": 1,
+          "Column": 1
+        }
+      ],
+      "StatementEnds": [
+        {
+          "Line": 7,
+          "Column": 13
+        }
+      ]
+    },
+    "us": null,
+    "lint": {
+      "violations": [
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'select' should be uppercase: 'SELECT'",
+          "line": 1,
+          "column": 1,
+          "suggestion": "Change 'select' to 'SELECT'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'as' should be uppercase: 'AS'",
+          "line": 1,
+          "column": 42,
+          "suggestion": "Change 'as' to 'AS'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'as' should be uppercase: 'AS'",
+          "line": 1,
+          "column": 60,
+          "suggestion": "Change 'as' to 'AS'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'from' should be uppercase: 'FROM'",
+          "line": 2,
+          "column": 1,
+          "suggestion": "Change 'from' to 'FROM'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'join' should be uppercase: 'JOIN'",
+          "line": 3,
+          "column": 1,
+          "suggestion": "Change 'join' to 'JOIN'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'on' should be uppercase: 'ON'",
+          "line": 3,
+          "column": 15,
+          "suggestion": "Change 'on' to 'ON'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'where' should be uppercase: 'WHERE'",
+          "line": 4,
+          "column": 1,
+          "suggestion": "Change 'where' to 'WHERE'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'or' should be uppercase: 'OR'",
+          "line": 4,
+          "column": 25,
+          "suggestion": "Change 'or' to 'OR'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'group' should be uppercase: 'GROUP'",
+          "line": 5,
+          "column": 1,
+          "suggestion": "Change 'group' to 'GROUP'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'by' should be uppercase: 'BY'",
+          "line": 5,
+          "column": 7,
+          "suggestion": "Change 'by' to 'BY'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'order' should be uppercase: 'ORDER'",
+          "line": 6,
+          "column": 1,
+          "suggestion": "Change 'order' to 'ORDER'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'by' should be uppercase: 'BY'",
+          "line": 6,
+          "column": 7,
+          "suggestion": "Change 'by' to 'BY'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'desc' should be uppercase: 'DESC'",
+          "line": 6,
+          "column": 17,
+          "suggestion": "Change 'desc' to 'DESC'"
+        },
+        {
+          "rule": "L007",
+          "rule_name": "Keyword Case Consistency",
+          "severity": "warning",
+          "message": "Keyword 'limit' should be uppercase: 'LIMIT'",
+          "line": 7,
+          "column": 1,
+          "suggestion": "Change 'limit' to 'LIMIT'"
+        }
+      ],
+      "error_count": 0,
+      "warning_count": 14,
+      "info_count": 0,
+      "passed": true
+    },
+    "analysis": {
+      "security": {
+        "findings": [
+          {
+            "severity": "CRITICAL",
+            "pattern": "TAUTOLOGY",
+            "description": "Always-true condition detected (tautology): 1 = 1",
+            "risk": "Authentication bypass via always-true condition",
+            "line": 4,
+            "column": 28,
+            "suggestion": "Use parameterized queries to prevent tautology injection"
+          }
+        ],
+        "total_count": 1,
+        "critical_count": 1,
+        "high_count": 0,
+        "medium_count": 0,
+        "low_count": 0
+      },
+      "optimization": {
+        "score": 95,
+        "complexity": "moderate",
+        "suggestions": [
+          {
+            "rule_id": "OPT-016",
+            "severity": "info",
+            "message": "Column alias \"city\" is defined but never referenced in ORDER BY or HAVING",
+            "detail": "Unused aliases add noise. If the alias is intentional for the caller, this warning can be ignored. Otherwise, check whether ORDER BY references should use the alias."
+          }
+        ]
+      }
+    },
+    "formatted": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 20, 10",
+    "board": {
+      "baseline": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+      "to": {
+        "postgresql": {
+          "sql": "SELECT c.name, COALESCE(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC NULLS LAST\nLIMIT 10\nOFFSET 20",
+          "reason": null
+        },
+        "mysql": {
+          "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+          "reason": null
+        },
+        "mariadb": {
+          "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+          "reason": null
+        },
+        "sqlserver": {
+          "sql": "SELECT c.name, COALESCE(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nOFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY",
+          "reason": null
+        },
+        "oracle": {
+          "sql": "SELECT c.name, COALESCE(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC NULLS LAST\nOFFSET 20 ROWS FETCH FIRST 10 ROWS ONLY",
+          "reason": null
+        },
+        "sqlite": {
+          "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+          "reason": null
+        },
+        "snowflake": {
+          "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC NULLS LAST\nLIMIT 10\nOFFSET 20",
+          "reason": null
+        },
+        "clickhouse": {
+          "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+          "reason": null
+        }
+      }
+    }
+  },
+  {
+    "sql": "SELECT id, name\nFORM users\nWHERE id = 1;",
+    "dialect": "generic",
+    "problem": {
+      "message": "expected FROM, semicolon, or end of statement, found \"users\"",
+      "span": {
+        "code": "E2002",
+        "message": "expected FROM, semicolon, or end of statement, got IDENTIFIER",
+        "line": 2,
+        "column": 6,
+        "end_line": 2,
+        "end_column": 11
+      },
+      "fix": {
+        "from": "FORM",
+        "to": "FROM",
+        "label": "Change FORM to FROM",
+        "sql": "SELECT id, name\nFROM users\nWHERE id = 1;"
+      },
+      "validIn": []
+    },
+    "ast": null,
+    "us": null,
+    "lint": null,
+    "analysis": null,
+    "formatted": null,
+    "board": null
+  },
+  {
+    "sql": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1; DROP TABLE users; -- '",
+    "dialect": "mysql",
+    "problem": null,
+    "ast": {
+      "version": 1,
+      "node_type": "AST",
+      "Statements": [
+        {
+          "node_type": "SelectStatement",
+          "Columns": [
+            {
+              "node_type": "Identifier",
+              "Name": "id",
+              "Pos": {
+                "Line": 1,
+                "Column": 8
+              }
+            },
+            {
+              "node_type": "Identifier",
+              "Name": "email",
+              "Pos": {
+                "Line": 1,
+                "Column": 12
+              }
+            }
+          ],
+          "From": [
+            {
+              "node_type": "TableReference",
+              "Name": "users"
+            }
+          ],
+          "TableName": "users",
+          "Where": {
+            "node_type": "BinaryExpression",
+            "Left": {
+              "node_type": "BinaryExpression",
+              "Left": {
+                "node_type": "Identifier",
+                "Name": "name",
+                "Pos": {
+                  "Line": 3,
+                  "Column": 7
+                }
+              },
+              "Operator": "=",
+              "Right": {
+                "node_type": "LiteralValue",
+                "Value": "admin",
+                "Type": "string"
+              },
+              "Pos": {
+                "Line": 3,
+                "Column": 12
+              }
+            },
+            "Operator": "OR",
+            "Right": {
+              "node_type": "BinaryExpression",
+              "Left": {
+                "node_type": "LiteralValue",
+                "Value": "1",
+                "Type": "int"
+              },
+              "Operator": "=",
+              "Right": {
+                "node_type": "LiteralValue",
+                "Value": "1",
+                "Type": "int"
+              },
+              "Pos": {
+                "Line": 3,
+                "Column": 27
+              }
+            },
+            "Pos": {
+              "Line": 3,
+              "Column": 22
+            }
+          },
+          "Pos": {
+            "Line": 1,
+            "Column": 1
+          }
+        },
+        {
+          "node_type": "DropStatement",
+          "Pos": {
+            "Line": 3,
+            "Column": 32
+          },
+          "ObjectType": "TABLE",
+          "Names": [
+            "users"
+          ]
+        }
+      ],
+      "StatementStarts": [
+        {
+          "Line": 1,
+          "Column": 1
+        },
+        {
+          "Line": 3,
+          "Column": 32
+        }
+      ],
+      "StatementEnds": [
+        {
+          "Line": 3,
+          "Column": 31
+        },
+        {
+          "Line": 3,
+          "Column": 49
+        }
+      ]
+    },
+    "us": null,
+    "lint": {
+      "violations": [
+        {
+          "rule": "L013",
+          "rule_name": "Drop Without IF EXISTS",
+          "severity": "warning",
+          "message": "DROP TABLE users is missing IF EXISTS",
+          "line": 3,
+          "column": 32,
+          "suggestion": "Use DROP TABLE IF EXISTS users"
+        }
+      ],
+      "error_count": 0,
+      "warning_count": 1,
+      "info_count": 0,
+      "passed": true
+    },
+    "analysis": {
+      "security": {
+        "findings": [
+          {
+            "severity": "CRITICAL",
+            "pattern": "TAUTOLOGY",
+            "description": "Always-true condition detected (tautology): 1 = 1",
+            "risk": "Authentication bypass via always-true condition",
+            "line": 3,
+            "column": 25,
+            "suggestion": "Use parameterized queries to prevent tautology injection"
+          },
+          {
+            "severity": "CRITICAL",
+            "pattern": "STACKED_QUERY",
+            "description": "Stacked statement detected: ; DROP TABLE",
+            "risk": "Stacked query injection: an additional statement follows the first",
+            "line": 3,
+            "column": 30,
+            "suggestion": "Block semicolons in user input or use parameterized queries"
+          },
+          {
+            "severity": "HIGH",
+            "pattern": "COMMENT_BYPASS",
+            "description": "Comment after quote/bracket (potential bypass)",
+            "risk": "SQL injection via comment-based bypass",
+            "line": 3,
+            "column": 50,
+            "suggestion": "Sanitize input to remove SQL comments"
+          }
+        ],
+        "total_count": 3,
+        "critical_count": 2,
+        "high_count": 1,
+        "medium_count": 0,
+        "low_count": 0
+      },
+      "optimization": {
+        "score": 100,
+        "complexity": "moderate",
+        "suggestions": []
+      }
+    },
+    "formatted": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1;\nDROP TABLE users -- '",
+    "board": {
+      "baseline": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1;\nDROP TABLE users",
+      "to": {
+        "postgresql": {
+          "sql": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1;\nDROP TABLE users",
+          "reason": null
+        },
+        "mysql": {
+          "sql": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1;\nDROP TABLE users",
+          "reason": null
+        },
+        "mariadb": {
+          "sql": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1;\nDROP TABLE users",
+          "reason": null
+        },
+        "sqlserver": {
+          "sql": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1;\nDROP TABLE users",
+          "reason": null
+        },
+        "oracle": {
+          "sql": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1;\nDROP TABLE users",
+          "reason": null
+        },
+        "sqlite": {
+          "sql": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1;\nDROP TABLE users",
+          "reason": null
+        },
+        "snowflake": {
+          "sql": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1;\nDROP TABLE users",
+          "reason": null
+        },
+        "clickhouse": {
+          "sql": "SELECT id, email\nFROM users\nWHERE name = 'admin' OR 1 = 1;\nDROP TABLE users",
+          "reason": null
+        }
+      }
+    }
+  },
+  {
+    "sql": "SELECT DISTINCT ON (customer_id) customer_id, total, created_at\nFROM orders\nWHERE status = 'paid'\nORDER BY customer_id, created_at DESC;",
+    "dialect": "postgresql",
+    "problem": null,
+    "ast": {
+      "version": 1,
+      "node_type": "AST",
+      "Statements": [
+        {
+          "node_type": "SelectStatement",
+          "Distinct": true,
+          "DistinctOnColumns": [
+            {
+              "node_type": "Identifier",
+              "Name": "customer_id",
+              "Pos": {
+                "Line": 1,
+                "Column": 21
+              }
+            }
+          ],
+          "Columns": [
+            {
+              "node_type": "Identifier",
+              "Name": "customer_id",
+              "Pos": {
+                "Line": 1,
+                "Column": 34
+              }
+            },
+            {
+              "node_type": "Identifier",
+              "Name": "total",
+              "Pos": {
+                "Line": 1,
+                "Column": 47
+              }
+            },
+            {
+              "node_type": "Identifier",
+              "Name": "created_at",
+              "Pos": {
+                "Line": 1,
+                "Column": 54
+              }
+            }
+          ],
+          "From": [
+            {
+              "node_type": "TableReference",
+              "Name": "orders"
+            }
+          ],
+          "TableName": "orders",
+          "Where": {
+            "node_type": "BinaryExpression",
+            "Left": {
+              "node_type": "Identifier",
+              "Name": "status",
+              "Pos": {
+                "Line": 3,
+                "Column": 7
+              }
+            },
+            "Operator": "=",
+            "Right": {
+              "node_type": "LiteralValue",
+              "Value": "paid",
+              "Type": "string",
+              "RawBackslash": true
+            },
+            "Pos": {
+              "Line": 3,
+              "Column": 14
+            }
+          },
+          "OrderBy": [
+            {
+              "node_type": "OrderByExpression",
+              "Expression": {
+                "node_type": "Identifier",
+                "Name": "customer_id",
+                "Pos": {
+                  "Line": 4,
+                  "Column": 10
+                }
+              },
+              "Ascending": true
+            },
+            {
+              "node_type": "OrderByExpression",
+              "Expression": {
+                "node_type": "Identifier",
+                "Name": "created_at",
+                "Pos": {
+                  "Line": 4,
+                  "Column": 23
+                }
+              }
+            }
+          ],
+          "Pos": {
+            "Line": 1,
+            "Column": 1
+          }
+        }
+      ],
+      "StatementStarts": [
+        {
+          "Line": 1,
+          "Column": 1
+        }
+      ],
+      "StatementEnds": [
+        {
+          "Line": 4,
+          "Column": 39
+        }
+      ]
+    },
+    "us": null,
+    "lint": {
+      "violations": [],
+      "error_count": 0,
+      "warning_count": 0,
+      "info_count": 0,
+      "passed": true
+    },
+    "analysis": {
+      "security": {
+        "findings": [],
+        "total_count": 0,
+        "critical_count": 0,
+        "high_count": 0,
+        "medium_count": 0,
+        "low_count": 0
+      },
+      "optimization": {
+        "score": 90,
+        "complexity": "simple",
+        "suggestions": [
+          {
+            "rule_id": "OPT-004",
+            "severity": "info",
+            "message": "SELECT DISTINCT adds sorting overhead - ensure it is necessary",
+            "detail": "DISTINCT forces the database to sort or hash the result set to eliminate duplicates. If the data is already unique (e.g., selecting a primary key), DISTINCT is unnecessary overhead.",
+            "line": 1,
+            "column": 1
+          },
+          {
+            "rule_id": "OPT-015",
+            "severity": "info",
+            "message": "SELECT with ORDER BY but no LIMIT sorts the full result set",
+            "detail": "Without a LIMIT clause, the database must sort every matching row before returning results. Add LIMIT N to cap the result set at a known maximum.",
+            "suggested_sql": "SELECT ... ORDER BY ... LIMIT 100"
+          }
+        ]
+      }
+    },
+    "formatted": "SELECT DISTINCT ON (customer_id) customer_id, total, created_at\nFROM orders\nWHERE status = 'paid'\nORDER BY customer_id, created_at DESC",
+    "board": {
+      "baseline": "SELECT DISTINCT ON (customer_id) customer_id, total, created_at\nFROM orders\nWHERE status = 'paid'\nORDER BY customer_id, created_at DESC",
+      "to": {
+        "postgresql": {
+          "sql": "SELECT DISTINCT ON (customer_id) customer_id, total, created_at\nFROM orders\nWHERE status = 'paid'\nORDER BY customer_id, created_at DESC",
+          "reason": null
+        },
+        "mysql": {
+          "sql": null,
+          "reason": "DISTINCT ON is not supported in MySQL and has no safe equivalent"
+        },
+        "mariadb": {
+          "sql": null,
+          "reason": "DISTINCT ON is not supported in MariaDB and has no safe equivalent"
+        },
+        "sqlserver": {
+          "sql": null,
+          "reason": "DISTINCT ON is not supported in SQL Server and has no safe equivalent"
+        },
+        "oracle": {
+          "sql": null,
+          "reason": "DISTINCT ON is not supported in Oracle and has no safe equivalent"
+        },
+        "sqlite": {
+          "sql": null,
+          "reason": "DISTINCT ON is not supported in SQLite and has no safe equivalent"
+        },
+        "snowflake": {
+          "sql": null,
+          "reason": "DISTINCT ON is not supported in Snowflake and has no safe equivalent"
+        },
+        "clickhouse": {
+          "sql": "SELECT DISTINCT ON (customer_id) customer_id, total, created_at\nFROM orders\nWHERE status = 'paid'\nORDER BY customer_id, created_at DESC NULLS FIRST",
+          "reason": null
+        }
+      }
+    }
+  },
+  {
+    "sql": "WITH monthly AS (\n  SELECT date_trunc('month', created_at) AS month, SUM(total) AS revenue\n  FROM orders\n  GROUP BY 1\n)\nSELECT month, revenue,\n       SUM(revenue) OVER (ORDER BY month) AS running_total,\n       LAG(revenue) OVER (ORDER BY month) AS last_month\nFROM monthly\nORDER BY month;",
+    "dialect": "postgresql",
+    "problem": null,
+    "ast": {
+      "version": 1,
+      "node_type": "AST",
+      "Statements": [
+        {
+          "node_type": "SelectStatement",
+          "With": {
+            "node_type": "WithClause",
+            "CTEs": [
+              {
+                "node_type": "CommonTableExpr",
+                "Name": "monthly",
+                "Statement": {
+                  "node_type": "SelectStatement",
+                  "Columns": [
+                    {
+                      "node_type": "AliasedExpression",
+                      "Expr": {
+                        "node_type": "FunctionCall",
+                        "Name": "date_trunc",
+                        "Arguments": [
+                          {
+                            "node_type": "LiteralValue",
+                            "Value": "month",
+                            "Type": "string",
+                            "RawBackslash": true
+                          },
+                          {
+                            "node_type": "Identifier",
+                            "Name": "created_at",
+                            "Pos": {
+                              "Line": 2,
+                              "Column": 30
+                            }
+                          }
+                        ],
+                        "Pos": {
+                          "Line": 2,
+                          "Column": 10
+                        }
+                      },
+                      "Alias": "month"
+                    },
+                    {
+                      "node_type": "AliasedExpression",
+                      "Expr": {
+                        "node_type": "FunctionCall",
+                        "Name": "SUM",
+                        "Arguments": [
+                          {
+                            "node_type": "Identifier",
+                            "Name": "total",
+                            "Pos": {
+                              "Line": 2,
+                              "Column": 56
+                            }
+                          }
+                        ],
+                        "Pos": {
+                          "Line": 2,
+                          "Column": 52
+                        }
+                      },
+                      "Alias": "revenue"
+                    }
+                  ],
+                  "From": [
+                    {
+                      "node_type": "TableReference",
+                      "Name": "orders"
+                    }
+                  ],
+                  "TableName": "orders",
+                  "GroupBy": [
+                    {
+                      "node_type": "LiteralValue",
+                      "Value": "1",
+                      "Type": "int"
+                    }
+                  ],
+                  "Pos": {
+                    "Line": 2,
+                    "Column": 3
+                  }
+                },
+                "Pos": {
+                  "Line": 1,
+                  "Column": 6
+                }
+              }
+            ],
+            "Pos": {
+              "Line": 1,
+              "Column": 1
+            }
+          },
+          "Columns": [
+            {
+              "node_type": "Identifier",
+              "Name": "month",
+              "Pos": {
+                "Line": 6,
+                "Column": 8
+              }
+            },
+            {
+              "node_type": "Identifier",
+              "Name": "revenue",
+              "Pos": {
+                "Line": 6,
+                "Column": 15
+              }
+            },
+            {
+              "node_type": "AliasedExpression",
+              "Expr": {
+                "node_type": "FunctionCall",
+                "Name": "SUM",
+                "Arguments": [
+                  {
+                    "node_type": "Identifier",
+                    "Name": "revenue",
+                    "Pos": {
+                      "Line": 7,
+                      "Column": 12
+                    }
+                  }
+                ],
+                "Over": {
+                  "node_type": "WindowSpec",
+                  "OrderBy": [
+                    {
+                      "node_type": "OrderByExpression",
+                      "Expression": {
+                        "node_type": "Identifier",
+                        "Name": "month",
+                        "Pos": {
+                          "Line": 7,
+                          "Column": 36
+                        }
+                      },
+                      "Ascending": true
+                    }
+                  ]
+                },
+                "Pos": {
+                  "Line": 7,
+                  "Column": 8
+                }
+              },
+              "Alias": "running_total"
+            },
+            {
+              "node_type": "AliasedExpression",
+              "Expr": {
+                "node_type": "FunctionCall",
+                "Name": "LAG",
+                "Arguments": [
+                  {
+                    "node_type": "Identifier",
+                    "Name": "revenue",
+                    "Pos": {
+                      "Line": 8,
+                      "Column": 12
+                    }
+                  }
+                ],
+                "Over": {
+                  "node_type": "WindowSpec",
+                  "OrderBy": [
+                    {
+                      "node_type": "OrderByExpression",
+                      "Expression": {
+                        "node_type": "Identifier",
+                        "Name": "month",
+                        "Pos": {
+                          "Line": 8,
+                          "Column": 36
+                        }
+                      },
+                      "Ascending": true
+                    }
+                  ]
+                },
+                "Pos": {
+                  "Line": 8,
+                  "Column": 8
+                }
+              },
+              "Alias": "last_month"
+            }
+          ],
+          "From": [
+            {
+              "node_type": "TableReference",
+              "Name": "monthly"
+            }
+          ],
+          "TableName": "monthly",
+          "OrderBy": [
+            {
+              "node_type": "OrderByExpression",
+              "Expression": {
+                "node_type": "Identifier",
+                "Name": "month",
+                "Pos": {
+                  "Line": 10,
+                  "Column": 10
+                }
+              },
+              "Ascending": true
+            }
+          ],
+          "Pos": {
+            "Line": 6,
+            "Column": 1
+          }
+        }
+      ],
+      "StatementStarts": [
+        {
+          "Line": 1,
+          "Column": 1
+        }
+      ],
+      "StatementEnds": [
+        {
+          "Line": 10,
+          "Column": 16
+        }
+      ]
+    },
+    "us": null,
+    "lint": {
+      "violations": [
+        {
+          "rule": "L017",
+          "rule_name": "Missing WHERE on Full Scan",
+          "severity": "warning",
+          "message": "SELECT has no WHERE clause and no LIMIT — may cause a full table scan",
+          "line": 6,
+          "column": 1,
+          "suggestion": "Add a WHERE clause to filter rows, or add LIMIT to bound the result set"
+        }
+      ],
+      "error_count": 0,
+      "warning_count": 1,
+      "info_count": 0,
+      "passed": true
+    },
+    "analysis": {
+      "security": {
+        "findings": [],
+        "total_count": 0,
+        "critical_count": 0,
+        "high_count": 0,
+        "medium_count": 0,
+        "low_count": 0
+      },
+      "optimization": {
+        "score": 85,
+        "complexity": "moderate",
+        "suggestions": [
+          {
+            "rule_id": "OPT-015",
+            "severity": "info",
+            "message": "SELECT with ORDER BY but no LIMIT sorts the full result set",
+            "detail": "Without a LIMIT clause, the database must sort every matching row before returning results. Add LIMIT N to cap the result set at a known maximum.",
+            "suggested_sql": "SELECT ... ORDER BY ... LIMIT 100"
+          },
+          {
+            "rule_id": "OPT-016",
+            "severity": "info",
+            "message": "Column alias \"running_total\" is defined but never referenced in ORDER BY or HAVING",
+            "detail": "Unused aliases add noise. If the alias is intentional for the caller, this warning can be ignored. Otherwise, check whether ORDER BY references should use the alias."
+          },
+          {
+            "rule_id": "OPT-016",
+            "severity": "info",
+            "message": "Column alias \"last_month\" is defined but never referenced in ORDER BY or HAVING",
+            "detail": "Unused aliases add noise. If the alias is intentional for the caller, this warning can be ignored. Otherwise, check whether ORDER BY references should use the alias."
+          }
+        ]
+      }
+    },
+    "formatted": "WITH monthly AS (SELECT date_trunc('month', created_at) AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY 1)\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY month) AS running_total, LAG(revenue) OVER (ORDER BY month) AS last_month\nFROM monthly\nORDER BY month",
+    "board": {
+      "baseline": "WITH monthly AS (SELECT date_trunc('month', created_at) AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY 1)\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY month) AS running_total, LAG(revenue) OVER (ORDER BY month) AS last_month\nFROM monthly\nORDER BY month",
+      "to": {
+        "postgresql": {
+          "sql": "WITH monthly AS (SELECT date_trunc('month', created_at) AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY 1)\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY month) AS running_total, LAG(revenue) OVER (ORDER BY month) AS last_month\nFROM monthly\nORDER BY month",
+          "reason": null
+        },
+        "mysql": {
+          "sql": null,
+          "reason": "DATE_TRUNC() is not supported in MySQL and has no safe equivalent (line 2)"
+        },
+        "mariadb": {
+          "sql": null,
+          "reason": "DATE_TRUNC() is not supported in MariaDB and has no safe equivalent (line 2)"
+        },
+        "sqlserver": {
+          "sql": null,
+          "reason": "DATE_TRUNC() is not supported in SQL Server and has no safe equivalent (line 2)"
+        },
+        "oracle": {
+          "sql": null,
+          "reason": "DATE_TRUNC() is not supported in Oracle and has no safe equivalent (line 2)"
+        },
+        "sqlite": {
+          "sql": null,
+          "reason": "DATE_TRUNC() is not supported in SQLite and has no safe equivalent (line 2)"
+        },
+        "snowflake": {
+          "sql": "WITH monthly AS (SELECT date_trunc('month', created_at) AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY 1)\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY month) AS running_total, LAG(revenue) OVER (ORDER BY month) AS last_month\nFROM monthly\nORDER BY month",
+          "reason": null
+        },
+        "clickhouse": {
+          "sql": null,
+          "reason": "DATE_TRUNC() is not supported in ClickHouse and has no safe equivalent (line 2)"
+        }
+      }
+    }
+  }
+]

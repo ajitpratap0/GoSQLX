@@ -325,7 +325,7 @@ type hazardWalk struct {
 	arithSeen     map[ast.Node]struct{}
 	concats       map[*ast.BinaryExpression]struct{}
 	arith         map[ast.Expression]string // current-time operands of + or - ("date arithmetic") or of Oracle TRUNC / ROUND
-	seen          map[seenPtr]bool
+	seen          *seenSet
 	valuesAt      map[*ast.Values]valuesPlace // where each VALUES query sits (values_hazards.go)
 }
 
@@ -393,6 +393,7 @@ type fieldFlags struct{ slotOK, konst bool }
 type structFlags struct {
 	pos    int          // field index of a models.Location Pos field, or -1
 	engine engineNode   // the type's number for checkEngineSyntax
+	gap    bool         // checkGap looks at the type
 	fields []fieldFlags // parallel to Plan.Fields
 }
 
@@ -405,7 +406,7 @@ func structFlagsOf(p *reflplan.Plan) *structFlags {
 		}
 	}
 	t := p.Type
-	sf := &structFlags{pos: -1, engine: engineNodes[t], fields: make([]fieldFlags, len(p.Fields))}
+	sf := &structFlags{pos: -1, engine: engineNodes[t], gap: gapTypes[t], fields: make([]fieldFlags, len(p.Fields))}
 	if f, ok := t.FieldByName("Pos"); ok && f.Type == locationType && len(f.Index) == 1 {
 		sf.pos = f.Index[0]
 	}
@@ -454,11 +455,9 @@ func (w *hazardWalk) run(root reflect.Value) {
 			if v.IsNil() {
 				continue
 			}
-			key := seenPtr{f.p.Type, v.Pointer()}
-			if w.seen[key] {
+			if !w.seen.add(seenPtr{f.p.Type, v.Pointer()}) {
 				continue
 			}
-			w.seen[key] = true
 			stack = append(stack, hazardFrame{v: v.Elem(), p: f.p.Elem, pos: f.pos})
 		case reflect.Struct:
 			sf := structFlagsOf(f.p)
@@ -467,7 +466,7 @@ func (w *hazardWalk) run(root reflect.Value) {
 					f.pos = loc
 				}
 			}
-			w.visit(f.p.Type, sf.engine, v, f.pos)
+			w.visit(f.p.Type, sf, v, f.pos)
 			for i := len(f.p.Fields) - 1; i >= 0; i-- {
 				fp, ff := f.p.Fields[i], sf.fields[i]
 				stack = append(stack, hazardFrame{v: v.Field(fp.Index), p: fp.Plan, pos: f.pos,
@@ -761,7 +760,7 @@ var (
 // visit dispatches on the node type. Source-side rewrites (w.translate) run
 // before the rewrite rules; target-side checks run after them, so a rule that
 // fixes a construct (LIMIT, ILIKE, ARRAY for SQLite) is never second-guessed.
-func (w *hazardWalk) visit(t reflect.Type, engine engineNode, v reflect.Value, pos models.Location) {
+func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos models.Location) {
 	if w.translate {
 		w.visitSource(t, v)
 		return
@@ -775,8 +774,11 @@ func (w *hazardWalk) visit(t reflect.Type, engine engineNode, v reflect.Value, p
 		return
 	}
 	w.visitValues(t, v, pos)
-	if engine != engineNone {
-		w.checkEngineSyntax(engine, v, pos)
+	if sf.gap {
+		w.checkGap(t, v, pos)
+	}
+	if sf.engine != engineNone {
+		w.checkEngineSyntax(sf.engine, v, pos)
 	}
 	switch t {
 	// The cases are compared in order: the most frequent nodes come first.
@@ -1613,12 +1615,13 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // checkTarget returns the constructs the target cannot represent, as one
 // UnsupportedConstructError or an UnsupportedConstructsError. groupingCalls is false
 // only when the source text cannot hold a GROUPING() call.
-func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls bool) error {
+func checkTarget(stmt ast.Statement, from, to keywords.SQLDialect, groupingCalls bool, gaps gapScreen) error {
 	if from == to || stmt == nil || !(hazardKnown(to) || groupingKnown(to)) {
 		return nil
 	}
 	w := &hazardWalk{from: from, to: to, groupingOnly: !hazardKnown(to), groupingCalls: groupingCalls}
 	w.placeValues(stmt, valuesStatement)
+	w.adapt(stmt, gaps)
 	w.run(reflect.ValueOf(stmt))
 	if len(w.found) > 0 {
 		return allFound(w.found)

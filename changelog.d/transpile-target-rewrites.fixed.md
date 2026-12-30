@@ -1,0 +1,9 @@
+- `transpile` writes these in a form the target reads instead of copying them (#1149):
+  - `FILTER (WHERE)` on `COUNT`, `SUM`, `AVG`, `MIN` and `MAX`, `IF`, `multiIf`, `countIf` and `COUNT_IF` as `CASE`.
+  - `IS [NOT] DISTINCT FROM` as `<=>` (MySQL, MariaDB), `DECODE` (Oracle) or `EXISTS` with `EXCEPT` / `INTERSECT` (SQL Server).
+  - Boolean columns as conditions and conditions as values for SQL Server and Oracle.
+  - MySQL `->` and `->>` as `JSON_EXTRACT` and `JSON_UNQUOTE` for MariaDB.
+  - `MATERIALIZED` and `NOT MATERIALIZED` CTE hints are dropped where the target has none and the body calls no volatile function.
+  - Named windows written inline, `SUBSTRING ... FROM ... FOR` and Oracle `SUBSTR`, recursive CTEs without `RECURSIVE`, and column clauses in Oracle's order.
+  - `ON DELETE RESTRICT`, `ADD COLUMN`, `BEGIN`, `USE DATABASE`, `ANALYZE`, `DEFAULT VALUES`, identity columns where they behave alike, and `UPDATE` / `DELETE` without `WHERE` for ClickHouse.
+  - Reserved words used as names or aliases are quoted for MySQL, MariaDB, SQL Server and Oracle (aliases).

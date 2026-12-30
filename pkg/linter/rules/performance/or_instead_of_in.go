@@ -51,7 +51,7 @@ type eqChain struct {
 type orChainFinder struct {
 	rule       *OrInsteadOfInRule
 	violations []linter.Violation
-	seen       map[*ast.BinaryExpression]struct{} // ORs inside a chain already summarized
+	seen       map[*ast.BinaryExpression]struct{} // ORs below the top of a chain already summarized
 }
 
 // report adds a violation when the chain under or can be written as IN.
@@ -69,6 +69,18 @@ func (f *orChainFinder) report(or *ast.BinaryExpression, c eqChain) {
 	})
 }
 
+// markSeen records an OR below another OR of its chain. The outermost OR is met
+// only once, so the usual condition with one OR needs no map.
+func (f *orChainFinder) markSeen(or *ast.BinaryExpression) {
+	if or == nil {
+		return
+	}
+	if f.seen == nil {
+		f.seen = make(map[*ast.BinaryExpression]struct{})
+	}
+	f.seen[or] = struct{}{}
+}
+
 // summarize describes the chain under expr. It also returns the OR at the top
 // of the chain, nil when expr is not an OR. When the two sides of an OR do not
 // form one chain on one column, a side that does is reported on its own.
@@ -78,9 +90,10 @@ func (f *orChainFinder) summarize(expr ast.Expression) (eqChain, *ast.BinaryExpr
 		return eqChain{same: true}, nil
 	}
 	if strings.EqualFold(bin.Operator, "OR") {
-		f.seen[bin] = struct{}{}
 		left, leftOr := f.summarize(bin.Left)
 		right, rightOr := f.summarize(bin.Right)
+		f.markSeen(leftOr)
+		f.markSeen(rightOr)
 		if left.count == 0 {
 			left.column = right.column
 		}
@@ -126,9 +139,6 @@ func (r *OrInsteadOfInRule) Check(ctx *linter.Context) ([]linter.Violation, erro
 		}
 		if _, inside := f.seen[bin]; inside {
 			continue
-		}
-		if f.seen == nil {
-			f.seen = make(map[*ast.BinaryExpression]struct{})
 		}
 		chain, _ := f.summarize(bin)
 		f.report(bin, chain)

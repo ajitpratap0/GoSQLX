@@ -1,0 +1,1 @@
+- The CLI reads the configuration file named by `GOSQLX_CONFIG` instead of searching for `.gosqlx.yml`, so the GitHub Action's `config` input now takes effect. `--config` and `--file` flags still take precedence.

@@ -17,6 +17,7 @@ package transpiler
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -31,11 +32,11 @@ import (
 // MySQL 8.4: https://dev.mysql.com/doc/refman/8.4/en/keywords.html
 const mysqlWords = `CUBE CUME_DIST DENSE_RANK FIRST_VALUE FUNCTION GROUPS KEY LAG LAST_VALUE LEAD
 NTH_VALUE NTILE OF OVER PERCENT_RANK RANK ROW ROWS ROW_NUMBER SYSTEM WINDOW INDEX RANGE READ TABLE
-CONDITION USAGE CHECK CHANGE DATABASE SCHEMA ORDER GROUP LATERAL`
+CONDITION USAGE CHECK CHANGE DATABASE SCHEMA ORDER GROUP LATERAL SQL`
 
 // MariaDB: https://mariadb.com/docs/server/reference/sql-structure/sql-language-structure/reserved-words
 const mariadbWords = `KEY ROWS OVER INDEX RANGE READ TABLE CONDITION USAGE CHECK CHANGE ORDER
-GROUP`
+GROUP SQL`
 
 // SQL Server:
 // https://learn.microsoft.com/en-us/sql/t-sql/language-elements/reserved-keywords-transact-sql
@@ -53,7 +54,9 @@ SIZE START SYNONYM TABLE TRIGGER UID VALIDATE VIEW`
 // maxTargetWord is the length of the longest word above.
 const maxTargetWord = 12
 
-var targetWords = func() map[keywords.SQLDialect]map[string]bool {
+// targetWords is built on first use, so that programs that never translate do
+// not hold it.
+var targetWords = sync.OnceValue(func() map[keywords.SQLDialect]map[string]bool {
 	out := map[keywords.SQLDialect]map[string]bool{}
 	for d, list := range map[keywords.SQLDialect]string{dMySQL: mysqlWords, dMariaDB: mariadbWords,
 		dSQLServer: sqlServerWords, dOracle: oracleWords} {
@@ -67,7 +70,7 @@ var targetWords = func() map[keywords.SQLDialect]map[string]bool {
 		out[d] = m
 	}
 	return out
-}()
+})
 
 // reservedIn reports whether name cannot be written bare in the target.
 func reservedIn(name string, to keywords.SQLDialect) bool {
@@ -75,7 +78,7 @@ func reservedIn(name string, to keywords.SQLDialect) bool {
 		// Oracle names start with a letter.
 		return true
 	}
-	return isTargetWord(targetWords[to], name)
+	return isTargetWord(targetWords()[to], name)
 }
 
 // isTargetWord reports whether words holds name in any letter case. It does
@@ -99,7 +102,7 @@ func isTargetWord(words map[string]bool, name string) bool {
 // quoteTargetWords may act on. The ORDER and GROUP of ORDER BY and GROUP BY,
 // which are in most queries, do not count.
 func holdsTargetWord(sql string, from, to keywords.SQLDialect) bool {
-	words := targetWords[to]
+	words := targetWords()[to]
 	if words == nil {
 		return false
 	}
@@ -150,7 +153,7 @@ func isSpaceByte(c byte) bool { return c == ' ' || c >= '\t' && c <= '\r' }
 // table name is quoted where quoted names ignore case as bare ones do; in
 // Oracle quoting would pick the case, so the name is refused there.
 func (w *hazardWalk) quoteTargetWords(stmt ast.Statement) {
-	if targetWords[w.to] == nil || w.groupingOnly {
+	if targetWords()[w.to] == nil || w.groupingOnly {
 		return
 	}
 	style := identifierDelimiter(w.to)
@@ -164,6 +167,27 @@ func (w *hazardWalk) quoteTargetWords(stmt ast.Statement) {
 	}
 	ast.Inspect(stmt, func(n ast.Node) bool {
 		switch x := n.(type) {
+		case *ast.CommonTableExpr:
+			// Oracle: quoting would pick the case, as below.
+			if w.to != dOracle && writtenBare(x.NameQuote) && reservedIn(x.Name, w.to) {
+				x.NameQuote = q
+			}
+		case *ast.UpdateStatement:
+			w.quoteTargetTable(x.TableName, &x.TableNameQuote, quote)
+		case *ast.InsertStatement:
+			var have ast.NameQuote
+			if x.Extras != nil {
+				have = x.Extras.TableNameQuote
+			}
+			q := have
+			if w.quoteTargetTable(x.TableName, &q, quote); q != have {
+				if x.Extras == nil {
+					x.Extras = &ast.InsertDialectFields{}
+				}
+				x.Extras.TableNameQuote = q
+			}
+		case *ast.DeleteStatement:
+			w.quoteTargetTable(x.TableName, &x.TableNameQuote, quote)
 		case *ast.AliasedExpression:
 			if writtenBare(x.AliasQuote) && reservedIn(x.Alias, w.to) {
 				x.AliasQuote = q
@@ -215,4 +239,14 @@ func partQuote(parts []string, style rune, to keywords.SQLDialect) ast.NameQuote
 		q = q.AppendPart(reservedIn(p, to))
 	}
 	return q
+}
+
+// quoteTargetTable delimits the reserved parts of the table a statement
+// changes.
+func (w *hazardWalk) quoteTargetTable(name string, have *ast.NameQuote, quote func(string, ast.NameQuote) ast.NameQuote) {
+	if w.to != dOracle {
+		*have = quote(name, *have)
+		return
+	}
+	w.gapPublic(name, *have, models.Location{})
 }

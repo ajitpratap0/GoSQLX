@@ -437,11 +437,6 @@ func (w *hazardWalk) adaptSQLServerCall(f *ast.FunctionCall, name string) ast.Ex
 			return call("CEILING", args[0])
 		case "LN":
 			return call("LOG", args[0])
-		case "LOG":
-			// PostgreSQL and SQLite: base 10. SQL Server: base e.
-			if bit&(inPostgres|inSQLite) != 0 {
-				return call("LOG10", args[0])
-			}
 		case "LOG2":
 			if bit&(inMySQL|inSQLite|inClickHouse) != 0 {
 				return call("LOG", args[0], intLiteral("2"))
@@ -498,11 +493,6 @@ func (w *hazardWalk) adaptSQLServerCall(f *ast.FunctionCall, name string) ast.Ex
 		}
 	case 2:
 		switch name {
-		case "LOG":
-			if bit != inClickHouse {
-				// SQL Server takes the base last.
-				return call("LOG", args[1], args[0])
-			}
 		case "POW", "POWER":
 			// They compute in floating point; SQL Server's POWER returns the
 			// type of its first argument, so POWER(2, -1) is 0 there.

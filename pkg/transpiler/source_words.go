@@ -55,13 +55,19 @@ const (
 	wordJoin
 	wordPublic
 	wordBig
+	wordStddev
+	wordVariance
+	wordLog
+	wordConcat
+	wordTrunc
 )
 
 // sourceWords are the lower-case words in the order of the constants.
 var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "intersect", "minus", "all",
 	"greatest", "least", "regexp", "update", "delete", "left", "substr", "trim", "if", "filter", "distinct",
 	"decode", "equal", "window", "materialized",
-	"bool", "every", "role", "tval", "currval", "duplicate", "offset", "join", "public", "big"}
+	"bool", "every", "role", "tval", "currval", "duplicate", "offset", "join", "public", "big",
+	"stddev", "variance", "log", "concat", "trunc"}
 
 // wordStarts[0] and wordStarts[1] hold the words with a given first and
 // second byte, in either letter case.

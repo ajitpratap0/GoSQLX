@@ -199,7 +199,7 @@ func TestMySQLPipesOr_ToPostgres_Issue781(t *testing.T) {
 		{keywords.DialectMySQL, "SELECT * FROM t WHERE a = 1 AND b = 2 || c = 3",
 			"SELECT * FROM t WHERE a = 1 AND b = 2 OR c = 3"},
 		{keywords.DialectMySQL, "SELECT CONCAT(a, b) FROM t WHERE x || y",
-			"SELECT CONCAT(a, b) FROM t WHERE x OR y"},
+			"SELECT (CAST(a AS TEXT) || b) FROM t WHERE x OR y"},
 		{keywords.DialectMySQL, "SELECT * FROM t JOIN u ON t.a = u.a || t.b = u.b",
 			"SELECT * FROM t INNER JOIN u ON t.a = u.a OR t.b = u.b"},
 		{keywords.DialectMySQL, "SELECT * FROM t WHERE x IN (SELECT a FROM u WHERE p || q)",

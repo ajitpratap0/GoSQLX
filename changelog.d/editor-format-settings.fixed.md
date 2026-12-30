@@ -1,0 +1,4 @@
+- The language server applies `gosqlx.format.indentSize` and `gosqlx.format.uppercaseKeywords`, at startup and when they change. The VS Code extension sent both, but the server ignored them.
+  - Turning `uppercaseKeywords` off writes keywords in lowercase.
+  - `indentSize` is now unset by default, so the editor's tab size still applies unless you choose a value. The settings page showed a default of 2 that had no effect.
+  - Both are window settings, because one server formats all folders.

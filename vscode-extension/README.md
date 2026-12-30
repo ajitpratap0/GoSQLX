@@ -96,17 +96,17 @@ This extension contributes the following settings:
 | `gosqlx.executablePath` | `""` (empty) | Machine | Path to the gosqlx executable. Leave empty to use the bundled binary, then PATH |
 | `gosqlx.forcePathLookup` | `false` | Machine | Skip the bundled binary and always use `gosqlx` from PATH |
 | `gosqlx.trace.server` | `off` | Window | Traces communication with the language server |
-| `gosqlx.format.indentSize` | `2` | Resource | Number of spaces for indentation |
-| `gosqlx.format.uppercaseKeywords` | `true` | Resource | Convert keywords to uppercase |
-| `gosqlx.validation.enable` | `true` | Resource | Enable real-time SQL validation |
+| `gosqlx.format.indentSize` | `null` | Window | Number of spaces for indentation (1–16). When unset, the editor's tab size applies |
+| `gosqlx.format.uppercaseKeywords` | `true` | Window | Write keywords in uppercase, or in lowercase when `false` |
+| `gosqlx.validation.enable` | `true` | Window | Show syntax and lint diagnostics. Changes apply to open documents immediately. |
 | `gosqlx.lintProfile` | `off` | Window | Choose syntax only (`off`), style rules (`core`, L001–L010) or all rules (`full`, L001–L030). Changes recheck open documents immediately. |
-| `gosqlx.dialect` | `generic` | Resource | SQL dialect for validation: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` |
+| `gosqlx.dialect` | `generic` | Resource | SQL dialect for validation and analysis: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` |
 | `gosqlx.timeouts.startup` | `10000` | Window | Language server startup timeout (ms) |
 | `gosqlx.timeouts.validation` | `5000` | Window | Executable validation timeout (ms) |
 | `gosqlx.timeouts.analysis` | `30000` | Window | SQL analysis timeout (ms) |
 | `gosqlx.telemetry.enable` | `false` | Global | Enable anonymous usage telemetry |
 | `gosqlx.performance.showStatusBar` | `false` | Window | Show performance metrics in status bar |
-| `gosqlx.performance.collectMetrics` | `true` | Window | Collect performance metrics |
+| `gosqlx.performance.collectMetrics` | `true` | Window | Record operation timings in memory for Show Performance Metrics. Turning it off discards them. |
 
 ### Workspace Settings
 

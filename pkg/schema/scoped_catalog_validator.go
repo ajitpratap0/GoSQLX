@@ -344,6 +344,11 @@ func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
 	if ref.Alias != "" {
 		src.name, src.schema = ref.Alias, ""
 	}
+	c.registerSource(scope, src, ref.Alias != "")
+}
+
+// registerSource applies the same alias rules to physical and derived inputs.
+func (c *scopeCheck) registerSource(scope *queryScope, src scopeSource, aliased bool) {
 	if scope.names == nil {
 		scope.names = make(map[string]scopeName)
 	}
@@ -354,7 +359,7 @@ func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
 	} else {
 		duplicate := name.duplicate()
 		name.known++
-		name.aliased = name.aliased || ref.Alias != ""
+		name.aliased = name.aliased || aliased
 		if !duplicate && name.duplicate() {
 			c.errs = append(c.errs, ValidationError{
 				Severity:   "error",

@@ -1,0 +1,1 @@
+- Parsing single-digit numeric literals avoids a temporary allocation while preserving the original spelling and independent AST nodes (#1151).

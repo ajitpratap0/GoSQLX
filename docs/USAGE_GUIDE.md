@@ -546,6 +546,42 @@ is false. Unsupported query shapes, including wildcard projections,
 return neither output nor predicate lists. A complete report describes
 only this query and catalog, so check other consumers before a migration.
 
+### Tracing dependencies through derived tables
+
+Use `schema.TraceNestedSelectDependencies` to follow a column through a
+derived table while keeping each SELECT's filters separate. With the
+same catalog, the outer WHERE depends on the user ID and the inner WHERE
+depends on the order ID.
+
+```go
+tree, err := gosqlx.Parse(`SELECT u.id FROM public.users u
+    JOIN (SELECT id AS k FROM sales.orders WHERE id > 0) d ON d.k = u.id
+    WHERE u.id < 100`)
+if err != nil {
+    return err
+}
+defer ast.ReleaseAST(tree)
+r := schema.TraceNestedSelectDependencies(tree, cat)
+if r.Complete {
+    fmt.Println(r.JoinOn[0].Inputs)        // sales.orders.id, public.users.id
+    fmt.Println(r.Where.Inputs)            // public.users.id
+    fmt.Println(r.Derived[0].Alias)        // d
+    fmt.Println(r.Derived[0].Where.Inputs) // sales.orders.id
+}
+```
+
+Each result embeds `SelectDependencies`. Its `Derived` slice lists the
+immediate derived tables visited in FROM and JOIN order. Tables need an
+alias and unique output names from direct columns or explicit aliases.
+An incomplete child prevents binding its parent. Inspect diagnostics in
+both blocks. The two existing trace functions keep their physical-table
+scope.
+
+The nested API excludes CTEs, LATERAL, correlated references and scalar
+subqueries. It allows up to 16 SELECT levels including the root and a
+combined 4,096 SELECTs, projections and joins. Expanding a derived column
+counts each physical input toward the per-expression visit limit.
+
 ### Window Functions (SQL-99)
 
 GoSQLX fully supports SQL-99 window functions with PARTITION BY, ORDER BY, and frame specifications:

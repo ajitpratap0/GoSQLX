@@ -1,1 +1,1 @@
-- Add `schema.NewScopedCatalogValidator` and `schema.ValidateQueryScoped` for opt-in checks of schema-qualified tables and correlated SELECT subqueries.
+- Add `schema.NewScopedCatalogValidator` and `schema.ValidateQueryScoped` for opt-in checks of schema-qualified tables and correlated SELECT subqueries. It reports conflicting table aliases: tables in different schemas can share a name, but an ambiguous short qualifier requires a schema name or a distinct alias.

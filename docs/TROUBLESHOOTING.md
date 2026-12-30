@@ -1540,7 +1540,7 @@ cfg, err := config.Load("ci/.gosqlx.yml") // pick the file per environment
 
 #### Q: What's the expected performance for parsing?
 
-**A:** See the [benchmarks page](/benchmarks/) for measured numbers, each labelled with stage (tokenize / parse / end-to-end), hardware and Go version. Reproduce them locally with `task bench`.
+**A:** See the [benchmarks page](https://gosqlx.dev/benchmarks/) for measured numbers, each labelled with stage (tokenize / parse / end-to-end), hardware and Go version. Reproduce them locally with `task bench`.
 
 ### Contributing
 

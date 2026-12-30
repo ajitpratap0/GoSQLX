@@ -33,7 +33,7 @@ The GoSQLX MCP server (`gosqlx-mcp`) exposes all GoSQLX SQL capabilities as [Mod
 - **Streamable HTTP**: Compatible with any MCP client that supports the streamable HTTP transport
 - **Optional Bearer Auth**: Protect the server with a token when exposing to a network
 - **Dialect argument on every SQL tool**: `validate_sql`, `format_sql`, `parse_sql`, `extract_metadata`, `lint_sql` and `analyze_sql` take an optional, case-insensitive `dialect` (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, or an alias such as `mssql`, `tsql`, `pg`, `postgres`); `security_scan` is dialect-independent
-- **Concurrent Analysis**: `analyze_sql` fans out all 6 tools via `sync.WaitGroup` - one round trip for a full SQL health report
+- **Composite Analysis**: `analyze_sql` runs the 6 tools in sequence - one round trip for a full SQL health report
 - **Zero Business Logic Duplication**: Every tool delegates to the existing `pkg/gosqlx`, `pkg/linter`, and `pkg/sql/security` packages
 
 ---
@@ -48,19 +48,11 @@ A public GoSQLX MCP server is available at `https://mcp.gosqlx.dev/mcp` - no ins
 claude mcp add --transport http gosqlx https://mcp.gosqlx.dev/mcp
 ```
 
-### Claude Desktop
+### Claude Desktop and claude.ai
 
-Add to your `claude_desktop_config.json`:
+Add the server as a custom connector: open **Customize > Connectors** (in some versions **Settings > Connectors**), choose **Add custom connector**, and enter `https://mcp.gosqlx.dev/mcp`. No sign-in is needed. Team and Enterprise steps are in the [plugin README](../plugins/gosqlx/README.md#claudeai-and-claude-desktop-custom-connector).
 
-```json
-{
-  "mcpServers": {
-    "gosqlx": {
-      "url": "https://mcp.gosqlx.dev/mcp"
-    }
-  }
-}
-```
+`claude_desktop_config.json` is for local servers. To run one there, use `"command": "gosqlx-mcp", "args": ["--stdio"]`.
 
 ### Cursor
 
@@ -75,7 +67,7 @@ All 7 GoSQLX SQL tools are available instantly:
 - `extract_metadata` - Extract tables, columns, and functions
 - `security_scan` - Detect SQL injection patterns
 - `lint_sql` - Check style with the default `core` profile (L001–L010) or choose `full` for all 30 rules
-- `analyze_sql` - Run all 6 tools in one concurrent request
+- `analyze_sql` - Run all 6 tools in one request
 
 ### Rate Limits
 
@@ -169,18 +161,34 @@ gosqlx-mcp
 
 ### Smoke Test with curl
 
+The server uses MCP sessions, so a `tools/call` without one is rejected. Initialize once and keep the `Mcp-Session-Id` response header. The other curl examples in this guide reuse `$SID`.
+
 ```bash
-# Validate SQL
-curl -s -X POST http://127.0.0.1:8080/mcp \
+URL=http://127.0.0.1:8080/mcp
+
+SID=$(curl -s -D - -o /dev/null "$URL" \
   -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"validate_sql","arguments":{"sql":"SELECT 1"}}}'
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}' \
+  | tr -d '\r' | awk 'tolower($1)=="mcp-session-id:" {print $2}')
+
+curl -s "$URL" -H "Content-Type: application/json" -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+
+# Validate SQL
+curl -s -X POST "$URL" \
+  -H "Content-Type: application/json" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"validate_sql","arguments":{"sql":"SELECT 1"}}}'
 ```
 
-Expected response:
+The reply is a JSON-RPC response. The tool's output is in `result.structuredContent`, and the same JSON is a string in `result.content[0].text`:
 
 ```json
-{"valid": true}
+{"statement_count": 1, "unchecked_statements": {"count": 0, "statements": []}, "valid": true}
 ```
+
+The example responses under [Tools Reference](#tools-reference) show the tool output only.
 
 ### MCP Inspector
 
@@ -295,11 +303,12 @@ GOSQLX_MCP_AUTH_TOKEN=supersecret gosqlx-mcp
 # gosqlx-mcp: listening on 127.0.0.1:8080 (auth=true)
 ```
 
-All requests must then include the `Authorization` header:
+All requests must then include the `Authorization` header, including the `initialize` and `notifications/initialized` requests that create the [session](#smoke-test-with-curl):
 
 ```bash
 curl -s -X POST http://127.0.0.1:8080/mcp \
   -H "Content-Type: application/json" \
+  -H "Mcp-Session-Id: $SID" \
   -H "Authorization: Bearer supersecret" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"validate_sql","arguments":{"sql":"SELECT 1"}}}'
 ```
@@ -348,13 +357,19 @@ An unknown dialect is returned as a tool error (`isError`), exactly like `parse_
 ```bash
 curl -s -X POST http://127.0.0.1:8080/mcp \
   -H "Content-Type: application/json" \
+  -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"validate_sql","arguments":{"sql":"SELECT id FROM users","dialect":"postgresql"}}}'
 ```
 
 ```json
 {
   "valid": true,
-  "dialect": "postgresql"
+  "dialect": "postgresql",
+  "statement_count": 1,
+  "unchecked_statements": {
+    "count": 0,
+    "statements": []
+  }
 }
 ```
 
@@ -363,7 +378,7 @@ Invalid SQL:
 ```json
 {
   "valid": false,
-  "error": "unexpected token 'FORM' at position 7"
+  "error": "gosqlx: syntax error: Error E2002 at line 1, column 10: expected FROM, semicolon, or end of statement, got IDENTIFIER\n\n\nHint: expected FROM, semicolon, or end of statement here\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2002"
 }
 ```
 
@@ -395,12 +410,13 @@ Invalid SQL:
 ```bash
 curl -s -X POST http://127.0.0.1:8080/mcp \
   -H "Content-Type: application/json" \
+  -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"format_sql","arguments":{"sql":"select id,name from users where active=true","uppercase_keywords":true,"indent_size":4}}}'
 ```
 
 ```json
 {
-  "formatted_sql": "SELECT\n    id,\n    name\nFROM users\nWHERE active = true",
+  "formatted_sql": "SELECT id, name\nFROM users\nWHERE active = TRUE",
   "options": {
     "indent_size": 4,
     "uppercase_keywords": true,
@@ -440,6 +456,7 @@ parse T-SQL scripts containing `GO`; repeat counts on `GO` do not increase
 ```bash
 curl -s -X POST http://127.0.0.1:8080/mcp \
   -H "Content-Type: application/json" \
+  -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"parse_sql","arguments":{"sql":"SELECT 1; INSERT INTO t VALUES (1)"}}}'
 ```
 
@@ -479,13 +496,14 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 ```bash
 curl -s -X POST http://127.0.0.1:8080/mcp \
   -H "Content-Type: application/json" \
+  -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"extract_metadata","arguments":{"sql":"SELECT u.id, COUNT(o.id) FROM users u JOIN orders o ON u.id = o.user_id GROUP BY u.id"}}}'
 ```
 
 ```json
 {
   "tables": ["users", "orders"],
-  "columns": ["id", "id"],
+  "columns": ["id", "user_id"],
   "functions": ["COUNT"]
 }
 ```
@@ -527,6 +545,7 @@ customer_id ORDER BY orders`, `columns` holds only `customer_id`.
 ```bash
 curl -s -X POST http://127.0.0.1:8080/mcp \
   -H "Content-Type: application/json" \
+  -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"security_scan","arguments":{"sql":"SELECT * FROM users WHERE id = 1 OR 1=1"}}}'
 ```
 
@@ -543,10 +562,10 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
   "findings": [
     {
       "severity": "CRITICAL",
-      "pattern": "tautology",
-      "description": "Tautology injection detected: always-true condition",
-      "risk": "Authentication bypass or full table disclosure",
-      "suggestion": "Use parameterized queries; never interpolate user input into SQL"
+      "pattern": "TAUTOLOGY",
+      "description": "Always-true condition detected (tautology): 1=1",
+      "risk": "Authentication bypass via always-true condition",
+      "suggestion": "Use parameterized queries to prevent tautology injection"
     }
   ]
 }
@@ -598,25 +617,35 @@ For example, `{"sql":"DELETE FROM users","profile":"full"}` reports L011 at line
 ```bash
 curl -s -X POST http://127.0.0.1:8080/mcp \
   -H "Content-Type: application/json" \
+  -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lint_sql","arguments":{"sql":"select id,name from users"}}}'
 ```
 
 ```json
 {
-  "violation_count": 1,
+  "violation_count": 2,
   "violations": [
     {
       "rule": "L007",
-      "rule_name": "KeywordCase",
+      "rule_name": "Keyword Case Consistency",
       "severity": "warning",
-      "message": "Keyword 'select' should be uppercase",
+      "message": "Keyword 'select' should be uppercase: 'SELECT'",
       "line": 1,
       "column": 1,
-      "suggestion": "Use 'SELECT' instead of 'select'"
+      "suggestion": "Change 'select' to 'SELECT'"
+    },
+    {
+      "rule": "L007",
+      "rule_name": "Keyword Case Consistency",
+      "severity": "warning",
+      "message": "Keyword 'from' should be uppercase: 'FROM'",
+      "line": 1,
+      "column": 16,
+      "suggestion": "Change 'from' to 'FROM'"
     }
   ],
   "error_count": 0,
-  "warning_count": 1,
+  "warning_count": 2,
   "info_count": 0,
   "passed": true
 }
@@ -626,7 +655,7 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 
 ### analyze\_sql
 
-**Description**: Run all 6 analysis tools concurrently and return a composite report. Results are keyed by tool name (`validate`, `parse`, `metadata`, `security`, `lint`, `format`). Partial failures appear under an `errors` key.
+**Description**: Run all 6 analysis tools in one call and return a composite report. Results are keyed by tool name (`validate`, `parse`, `metadata`, `security`, `lint`, `format`). Partial failures appear under an `errors` key.
 
 #### Parameters
 
@@ -652,13 +681,16 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 ```bash
 curl -s -X POST http://127.0.0.1:8080/mcp \
   -H "Content-Type: application/json" \
+  -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"analyze_sql","arguments":{"sql":"SELECT id FROM users"}}}'
 ```
 
 ```json
 {
   "validate": {
-    "valid": true
+    "valid": true,
+    "statement_count": 1,
+    "unchecked_statements": {"count": 0, "statements": []}
   },
   "parse": {
     "statement_count": 1,
@@ -682,7 +714,11 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
   },
   "lint": {
     "violation_count": 0,
-    "violations": []
+    "violations": [],
+    "error_count": 0,
+    "warning_count": 0,
+    "info_count": 0,
+    "passed": true
   },
   "format": {
     "formatted_sql": "SELECT id\nFROM users",
@@ -916,8 +952,8 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 Verify the server is running and listening on the correct address:
 
 ```bash
-curl -s http://127.0.0.1:8080/mcp
-# Should return an MCP protocol response, not "connection refused"
+curl -s http://127.0.0.1:8080/health
+# Should return the server status, not "connection refused". A GET on /mcp opens a stream and prints nothing.
 ```
 
 ### analyze\_sql Returns Partial Results with "errors" Key

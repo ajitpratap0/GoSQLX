@@ -71,7 +71,7 @@ For example, `DELETE FROM users` triggers L011 only under `full`. The CLI exits 
 | [L029](#l029-subquery-can-be-join) | Subquery Can Be JOIN | Warning | No | Enabled |
 | [L030](#l030-distinct-on-many-columns) | Distinct on Many Columns | Warning | No | Enabled |
 
-Severity and auto-fix values are the defaults declared by each rule. A [`.gosqlx.yml` configuration](#configuration) can override the severity or disable individual rules.
+Severity and auto-fix values are the defaults declared by each rule. In the Go library only, a [`.gosqlx.yml` configuration](#configuration) read by `pkg/linter/config` can override the severity or disable individual rules. The `gosqlx lint` CLI ignores these settings.
 
 ---
 
@@ -750,7 +750,7 @@ Python bindings report it for L001-L010 and the WASM playground for L001-L030.
 
 ## Configuration
 
-The `pkg/linter/config` package loads a `.gosqlx.yml` file that controls which rules run, per-rule severity overrides, and ignore patterns. Rules that do not appear in the file keep their defaults.
+**Go library only.** The `pkg/linter/config` package loads a `.gosqlx.yml` file that controls which rules run, per-rule severity overrides, and ignore patterns. The `gosqlx lint` CLI, the GitHub Action and the editors do not read `rules:`. Rules that do not appear in the file keep their defaults.
 
 ```yaml
 rules:

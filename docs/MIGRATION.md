@@ -1,5 +1,47 @@
 # Migration Guide
 
+## v1.20.0 → v1.21.0 (not yet released)
+
+> Release note for maintainers: this section covers the `changelog.d/` fragments present when it was written. Add any `breaking-changes` or `behavior-changes` fragment merged later before v1.21.0 is tagged, then remove this note.
+
+**`Transpile` refuses more statements, and a few CLI and fingerprint behaviors change.** No exported API was removed. The minimum Go version stays 1.27.5. The [CHANGELOG](../CHANGELOG.md) has the full list once v1.21.0 ships.
+
+### Breaking changes to act on
+
+`gosqlx transpile`, `gosqlx.Transpile` and `transpiler.Transpile` now return `*transpiler.UnsupportedConstructError` for statements v1.20.0 returned output for. There is no option to restore the old output. Run your translations once with v1.21.0, read `Construct`, `Hint` and `Pos` with `errors.As`, and rewrite or skip each refused statement.
+
+| From → to | Now refused | What to do |
+|-----------|-------------|------------|
+| to PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle, ClickHouse | Statements the target engine rejects: session `SET`, `SHOW`, `DESCRIBE`, `EXPLAIN` options, `LOCK`, engine-specific `GRANT`/`REVOKE` and DDL, unsupported `ALTER TABLE` actions, `TRUNCATE` and materialized views | Write the statement for the target by hand |
+| to the same targets | DML and query forms the target lacks: some `MERGE` forms, multi-table `DELETE ... USING`, `ON CONFLICT ON CONSTRAINT`, `LATERAL`, `TABLESAMPLE`, `TRY_CAST`, `KEEP`, `IGNORE NULLS`, `SIMILAR TO`, compound intervals | Follow the error's `Hint` |
+| to PostgreSQL | MySQL and MariaDB integer display widths, parenthesized comma joins, `CONVERT` with `CHAR(n)`, `TIME(p)` or `DECIMAL(p, s)`; Oracle `CYCLE` without `USING`; SQLite `time()` and `UNSIGNED` | Use a plain type, `CAST`, explicit `CROSS JOIN` |
+| to SQLite | Unparenthesized `DEFAULT` expressions, `ENUM`, `PERSISTENT` generated columns, qualified `*` in function arguments | Parenthesize, or use `TEXT` with a `CHECK` |
+| to PostgreSQL or SQLite | Oracle length units such as `VARCHAR2(20 BYTE)` | Add a `CHECK` constraint |
+| MySQL, MariaDB or ClickHouse → SQL Server | `ISNULL(x)` | `CASE WHEN x IS NULL THEN 1 ELSE 0 END` |
+| MySQL or MariaDB → Snowflake | `KEY`, `INDEX`, `FULLTEXT`, `SPATIAL` in `CREATE TABLE` | Review the index separately |
+| to Snowflake | `NO MINVALUE` in sequences; Oracle `SET UNUSED` | Review before removing |
+| MySQL or MariaDB → SQLite | `TRIM(... FROM ...)` except the default space or one literal character on a string literal, `NULL` or `CAST(value AS CHAR)` | `TRIM(BOTH ' ' FROM CAST(name AS CHAR))` for text |
+| SQLite → PostgreSQL | `ORDER BY` a name that can bind to an unaliased `CASE` or `IIF` result through its `ELSE` column | Qualify the sort key, or alias the result |
+| SQLite → PostgreSQL | Unqualified `ORDER BY` alias after `*` or `t.*` | List the columns, or qualify the sort key |
+| to BigQuery | Quoted names that are empty or hold a dot, backtick, backslash or control character; PostgreSQL `#>`, `#>>`, `#-` | Rename, or write the BigQuery form by hand |
+| to BigQuery or Redshift | Output the target dialect's parser rejects, such as PostgreSQL `ILIKE` sent to BigQuery | `LOWER(a) LIKE LOWER(...)` |
+
+### Behavior changes
+
+- [ ] **Fingerprints**: with the SQL Server dialect, `- @@ name` now normalizes to `-@@name`. Recompute stored fingerprints of statements written that way. This change does not affect other fingerprints.
+- [ ] **`max_file_size`**: the CLI now applies `validate.security.max_file_size` from `.gosqlx.yml` to every SQL file it reads. v1.20.0 accepted it and always used 10 MB.
+  - `0` means 10 MB. The setting can lower the limit, not raise it.
+  - A negative value is a configuration error.
+  - `highlight`, `transpile`, `optimize`, `watch` and `action` now load `.gosqlx.yml` when they read files, so an invalid configuration file is an error for them too.
+  - `lint -r` and `action` reject files over the limit before reading them.
+  - `lint --security` fails when it cannot read a file again for the scan.
+- [ ] **Translated output**: several constructs are now written in the target's spelling instead of copied (intervals, `CURRENT_DATE()`, `LOCALTIME`, JSON aggregates, Oracle `MERGE`, quoted names for BigQuery). Update snapshots.
+
+### Optional new features
+
+- All 30 lint rules: `gosqlx lint --profile full`, `lint-profile: full` in the Action, `profile` in MCP `lint_sql`. Editors need `gosqlx.lintProfile` (`core` or `full`); the default `off` checks syntax only.
+- `schema.ValidateQueryScoped`, `schema.TraceSelectLineage`, `schema.TraceSelectDependencies` and `schema.TraceNestedSelectDependencies`.
+
 ## v1.19.0 → v1.20.0 (2026-12-25)
 
 **Typed SQL Server statements, and quoted names that contain dots**: exported function signatures are unchanged apart from additions. SQL Server `IF`, `WHILE`, `DECLARE`, `SET @v`, `PRINT`, `RETURN`, `THROW`, `RAISERROR`, `WAITFOR` and `EXEC` now parse to typed nodes, so code that type-switches on `*ast.UtilityStatement` or `*ast.SetStatement` for them needs a change. Many AST structs gained fields, so unkeyed composite literals of them no longer compile. The minimum Go version is 1.27.5.
@@ -469,7 +511,8 @@ SQL the target rejects or reads differently. For example, PostgreSQL
 
 ```bash
 gosqlx transpile --from postgresql --to sqlite "SELECT * FROM users WHERE id = ANY(ARRAY[1,2,3])"
-# Error: transpile: rewrite: ARRAY[...] constructor is not supported in sqlite and has no safe equivalent (line 1, column 32)
+# Error: transpile: rewrite: ANY / ALL (array) is not supported in sqlite and has no safe equivalent (line 1, column 32); use IN with a list, or a subquery
+# (v1.21.0 message; v1.20.0 reports the ARRAY[...] constructor)
 ```
 
 SQL that both dialects accept but evaluate differently is rewritten where the

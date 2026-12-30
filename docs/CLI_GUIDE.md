@@ -131,6 +131,9 @@ gosqlx validate query1.sql query2.sql query3.sql
 gosqlx validate "*.sql"
 gosqlx validate "queries/*.sql"
 
+# Validate the .sql files in a directory (not its subdirectories)
+gosqlx validate ./queries/
+
 # Recursively validate directory
 gosqlx validate -r ./queries/
 
@@ -391,6 +394,10 @@ gosqlx format --check query.sql
 # Exit code 0: already formatted
 # Exit code 1: needs formatting
 
+# The same check works on stdin and inline SQL
+cat query.sql | gosqlx format --check
+gosqlx format --check "SELECT 1"
+
 # Format all SQL files with glob
 gosqlx format "*.sql"
 gosqlx format "queries/*.sql"
@@ -431,8 +438,8 @@ cat query.sql | gosqlx format | gosqlx validate
 
 | Code | Meaning |
 |------|---------|
-| 0 | File is already formatted correctly |
-| 1 | File needs formatting |
+| 0 | Input is already formatted correctly (a missing or present final newline does not matter) |
+| 1 | Input needs formatting |
 
 ---
 
@@ -1702,6 +1709,10 @@ created, until you press Ctrl+C.
 - `format` mode rewrites each file in place through the same checked path as
   `gosqlx format -i`, printing `Formatted` or `No changes needed`.
 
+Both modes take the dialect from `validate.dialect` and the format style from
+`format.*` in the [configuration file](#configuration-file-locations).
+`--dialect` overrides the dialect.
+
 #### Syntax
 
 ```bash
@@ -1713,7 +1724,7 @@ gosqlx watch [file|dir...] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--mode` | string | validate | `validate` or `format`; any other value is an error |
-| `--dialect` | string | postgresql | SQL dialect used to parse (and format) files |
+| `--dialect` | string | `validate.dialect`, else postgresql | SQL dialect used to parse (and format) files |
 | `--debounce` | int | 300 | Delay in milliseconds before a change event is handled |
 | `--clear` | bool | false | Clear the screen when a change is handled |
 | `--watch-verbose` | bool | false | List the watched files and print watcher errors |

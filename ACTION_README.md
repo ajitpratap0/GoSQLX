@@ -101,7 +101,7 @@ jobs:
 
 | Input | Description | Required | Default |
 |-------|-------------|----------|---------|
-| `files` | Glob pattern for SQL files | Yes | `**/*.sql` |
+| `files` | SQL files to process: paths or glob patterns separated by spaces or newlines (see [File Patterns](#file-patterns)) | Yes | `**/*.sql` |
 | `validate` | Enable SQL validation | No | `true` |
 | `lint` | Run `gosqlx lint` on each file | No | `false` |
 | `lint-profile` | Select `core` (L001-L010) or `full` (L001-L030) when linting | No | `core` |
@@ -109,12 +109,12 @@ jobs:
 | `rules` | Ignored for compatibility. A non-empty value logs a warning | No | `` |
 | `format-check` | Check SQL formatting | No | `false` |
 | `fail-on-error` | Fail build on errors | No | `true` |
-| `config` | Path to config file | No | `` |
+| `config` | Path to a `.gosqlx.yml` file, relative to `working-directory`. Needs a CLI that reads `GOSQLX_CONFIG`; releases through v1.20.0 ignore it | No | `` |
 | `dialect` | SQL dialect to use | No | `` (auto-detect) |
 | `strict` | Enable strict mode | No | `false` |
 | `show-stats` | Show performance stats | No | `false` |
 | `gosqlx-version` | GoSQLX version | No | `latest` |
-| `working-directory` | Working directory | No | `.` |
+| `working-directory` | Directory inside the repository that `files` and `config` are relative to | No | `.` |
 
 ### Outputs
 
@@ -165,7 +165,7 @@ Pinning `gosqlx-version` to v1.18.2 or earlier changes the result: those CLIs' `
 
 ### File Patterns
 
-The `files` input supports glob patterns:
+The `files` input takes paths and glob patterns, separated by spaces or newlines. `{a,b}` lists alternatives and `**/` stands for any number of directories, including none. `*` also matches `/`, except in `*.sql` on its own, which matches the working directory only. An entry that matches no file is reported as a warning annotation and does not fail the step.
 
 ```yaml
 # All SQL files recursively
@@ -174,8 +174,13 @@ files: '**/*.sql'
 # Specific directory
 files: 'queries/*.sql'
 
-# Multiple patterns (use matrix)
+# Several directories
 files: '{migrations,queries}/**/*.sql'
+
+# A list of files or patterns
+files: |
+  schema.sql
+  migrations/**/up/*.sql
 
 # Single directory only
 files: '*.sql'

@@ -1,0 +1,3 @@
+- `gosqlx validate <directory>` validates the directory's `.sql` files, as `lint` and `format` do, including with `--stats` and `--output-format sarif`.
+- `gosqlx format --check` accepts newline-terminated stdin and checks inline SQL instead of printing it.
+- `gosqlx watch` uses the format style and `validate.dialect` from the configuration file.

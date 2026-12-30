@@ -1,0 +1,4 @@
+- `transpile` keeps the quotes of a name that only the target database reserves (#1149). `` SELECT `date` FROM t `` from MySQL to Oracle gave the bare `date`; it now gives `"date"`. The same holds for every place a name can stand, `[rank]` to MySQL, `` `external` `` to SQL Server and `[window]` to PostgreSQL. The other targets are covered too. A name written bare that Oracle reserves is still refused.
+- `format` keeps the quotes of words that the MySQL, MariaDB and SQLite releases of today reserve and its lists lacked, such as `qualify`, `vector` and `raise`.
+- A quoted `"window"`, `"qualify"`, `"settings"`, `"match_recognize"` or `"minus"` is read as an alias, not as the start of a clause.
+- `reset` and `auto_increment` are read as column and table names; no database reserves them.

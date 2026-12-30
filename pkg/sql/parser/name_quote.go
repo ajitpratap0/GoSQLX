@@ -44,7 +44,8 @@ const (
 	namesStable
 	// namesRetarget is namesEngine for a tree rendered for another dialect
 	// (see internal/parsehook.ParseForRetarget): the target decides the
-	// delimiters of a double-quoted name.
+	// delimiters of a double-quoted name, and a delimited name that the
+	// target's engine reserves stays delimited.
 	namesRetarget
 	// namesTSQLLeaf retains even optional delimiters when replacing a
 	// verbatim SQL Server statement with a typed one.
@@ -72,7 +73,7 @@ func (p *Parser) delimitedNameMustStayQuoted(name string, quote rune) bool {
 		// takes the target's delimiters instead.
 		return true
 	}
-	return namequote.MustStayQuotedForEngine(name, keywords.SQLDialect(p.dialect))
+	return p.target.NeedsDelimiters(name) || namequote.MustStayQuotedForEngine(name, keywords.SQLDialect(p.dialect))
 }
 
 // isOracleBareHashName reports whether the current token is a bare Oracle
@@ -166,6 +167,18 @@ func (p *Parser) appendNamePartQuoted(q ast.NameQuote, quote rune) ast.NameQuote
 		q = q.WithStyle(quote)
 	}
 	return q
+}
+
+// calledNameQuote returns q, the NameQuote of the delimited name of a one-part
+// call, for a tree rendered for another dialect. Only MySQL and MariaDB never
+// read a delimited name as a built-in function; "replace"(a, b, c) is the
+// built-in one in PostgreSQL, and delimiting it for MySQL, which reserves
+// REPLACE, would call a stored function.
+func (p *Parser) calledNameQuote(q ast.NameQuote, name string) ast.NameQuote {
+	if p.target == 0 || !q.Part(0) || p.isMySQLFamily() || namequote.MustStayQuotedForEngine(name, keywords.SQLDialect(p.dialect)) {
+		return q
+	}
+	return 0
 }
 
 // wholeFunctionNameQuote returns q, the NameQuote of a single-part function

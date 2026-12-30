@@ -503,8 +503,6 @@ func (p *Parser) isMinusSetOpToken(tok models.Token) bool {
 		p.dialect != string(keywords.DialectOracle) {
 		return false
 	}
-	if tok.Type != models.TokenTypeIdentifier && tok.Type != models.TokenTypeDoubleQuotedString {
-		return false
-	}
-	return strings.EqualFold(tok.Value, "MINUS")
+	// The quoted name "minus" is a name.
+	return tok.Type == models.TokenTypeIdentifier && tok.Quote == 0 && strings.EqualFold(tok.Value, "MINUS")
 }

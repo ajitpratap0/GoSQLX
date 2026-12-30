@@ -130,12 +130,14 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	//
 	// Executable comments (/*! .. */) stay comments: their content may be
 	// MySQL-only SQL that the target would reject, so it is not rewritten.
-	parse := parser.ParseWithDialectKeepingExecutableComments
-	if from != to {
+	var tree *ast.AST
+	var err error
+	if from == to {
+		tree, err = parser.ParseWithDialectKeepingExecutableComments(sql, from)
+	} else {
 		// The target decides which names are delimited.
-		parse = parsehook.ParseForRetarget
+		tree, err = parsehook.ParseForRetarget(sql, from, to)
 	}
-	tree, err := parse(sql, from)
 	if err != nil {
 		// Input with no statements (empty, whitespace, comments or only ";")
 		// has nothing to transpile: empty output, as gosqlx.Format and

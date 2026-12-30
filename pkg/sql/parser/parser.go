@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/internal/alignedpool"
+	"github.com/ajitpratap0/GoSQLX/internal/namequote"
 	"github.com/ajitpratap0/GoSQLX/internal/poolstats"
 	"github.com/ajitpratap0/GoSQLX/internal/stackgrow"
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -172,7 +173,7 @@ func (p *Parser) Reset() {
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
 	p.lent = false
-	p.names = namesEngine
+	p.names, p.target = namesEngine, 0
 	p.currentToken = &p.eof
 	p.depth = 0
 	p.ctx = nil
@@ -497,6 +498,9 @@ type Parser struct {
 	// lent is set while p.tokens is a slice lent to the parser (parseLent),
 	// which it may write to. It sits here to use the padding.
 	lent bool
+	// target is the engine a tree is rendered for with namesRetarget. It sits
+	// here to use the padding.
+	target namequote.Engine
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
 	// hidden token's source line. See limitTokenView.
@@ -1642,10 +1646,13 @@ func (p *Parser) isNonReservedWord(withDDL bool) bool {
 	case models.TokenTypeOwner, models.TokenTypeUrl, models.TokenTypeMember,
 		models.TokenTypeConnector, models.TokenTypePolicy, models.TokenTypeUntil,
 		models.TokenTypeValid, models.TokenTypeDcproperties, models.TokenTypeNologin,
-		models.TokenTypeNocreatedb, models.TokenTypeNocreaterole, models.TokenTypeNosuperuser:
+		models.TokenTypeNocreatedb, models.TokenTypeNocreaterole, models.TokenTypeNosuperuser,
+		models.TokenTypeReset:
 		// Role-option words (ALTER ... OWNER TO, VALID UNTIL) are keyword
 		// tokens only so those statements can match them by type.
 		return true
+	case models.TokenTypeAutoIncrement:
+		return p.isMySQLAutoIncrementWord()
 	case models.TokenTypeTable, models.TokenTypeIndex, models.TokenTypeView,
 		models.TokenTypeKey, models.TokenTypeColumn, models.TokenTypeDatabase,
 		models.TokenTypePartition, models.TokenTypeRows, models.TokenTypeDefault:
@@ -1674,6 +1681,13 @@ func (p *Parser) isNonReservedWord(withDDL bool) bool {
 	return false
 }
 
+// isMySQLAutoIncrementWord reports whether the current AUTO_INCREMENT token is
+// spelled that way. No engine reserves it; SQLite reserves AUTOINCREMENT, which
+// has the same token type.
+func (p *Parser) isMySQLAutoIncrementWord() bool {
+	return len(p.currentToken.Token.Value) == len("AUTO_INCREMENT")
+}
+
 // isOraclePseudoColumn returns true when the current keyword token is an
 // Oracle/MariaDB pseudo-column that should be parsed as an expression.
 func (p *Parser) isOraclePseudoColumn() bool {
@@ -1691,21 +1705,21 @@ func (p *Parser) isOraclePseudoColumn2(name string) bool {
 
 // isWindowClauseKeyword returns true if the current token is the WINDOW
 // keyword that starts a named window clause (SQL:2003). Must not be consumed
-// as a table alias.
+// as a table alias; the quoted name "window" is one.
 func (p *Parser) isWindowClauseKeyword() bool {
 	return len(p.currentToken.Token.Value) >= len("WINDOW") && p.isWindowClauseKeywordAt()
 }
 
 // isWindowClauseKeywordAt is isWindowClauseKeyword past its inline screen (a matching word is at least as long as WINDOW).
 func (p *Parser) isWindowClauseKeywordAt() bool {
-	return p.isIdentifier() && strings.EqualFold(p.currentToken.Token.Value, "WINDOW")
+	return p.isUnquotedWord("WINDOW")
 }
 
 // isSettingsKeyword returns true if the current token is the ClickHouse
 // SETTINGS keyword. Must not be consumed as a table alias.
 func (p *Parser) isSettingsKeyword() bool {
 	return p.dialect == string(keywords.DialectClickHouse) &&
-		p.isTokenMatch("SETTINGS")
+		p.isUnquotedWord("SETTINGS")
 }
 
 // isReturningKeyword reports whether the current token is an unquoted

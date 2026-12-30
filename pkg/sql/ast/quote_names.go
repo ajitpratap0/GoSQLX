@@ -145,27 +145,28 @@ func isReservedName(name string, table bool) bool {
 		return false
 	}
 	bucket := reservedNameIndex[first-'a'][len(name)]
-	if bucket.n == 0 {
-		return false
-	}
-	var up [maxReservedNameLen]byte
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		switch {
-		case c >= 'a' && c <= 'z':
-			c -= 'a' - 'A'
-		case c >= 'A' && c <= 'Z', c == '_':
-		default:
-			return false
-		}
-		up[i] = c
-	}
-	for _, e := range reservedNameEntries[bucket.start : bucket.start+uint16(bucket.n)] {
-		if e.word == up {
+	for i := range reservedNameEntries[bucket.start : bucket.start+uint16(bucket.n)] {
+		e := &reservedNameEntries[int(bucket.start)+i]
+		if e.matches(name) {
 			return e.everyPosition || !table
 		}
 	}
 	return false
+}
+
+// matches reports whether name, of the length of e.word, is that word in any
+// letter case. Most names differ from it in the second byte.
+func (e *reservedNameEntry) matches(name string) bool {
+	for i := 1; i < len(name) && i < maxReservedNameLen; i++ {
+		c := name[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c != e.word[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // IsReservedNameWord reports whether name is one of the words the renderer
@@ -1136,7 +1137,7 @@ func QuoteOperator(op string) string {
 // column, a SET or DO UPDATE SET target, an ON CONFLICT target.
 func columnRefNeedsQuoting(e Expression) (*Identifier, bool) {
 	id, ok := e.(*Identifier)
-	if !ok || id == nil || id.Quoted || id.QuoteStyle != 0 || id.Quotes.Part(0) || !isReservedName(id.Name, true) {
+	if !ok || id == nil || id.Quoted || id.QuoteStyle != 0 || id.Quotes.Part(0) || id.Quotes.BareHash() || !isReservedName(id.Name, true) {
 		return nil, false
 	}
 	return id, true
@@ -1167,9 +1168,9 @@ func writeColumnRefList(buf *bytes.Buffer, exprs []Expression) {
 
 // ColumnRefSQL renders a write-target column (an INSERT column, a SET or DO
 // UPDATE SET target, an ON CONFLICT target): like the expression's own SQL(),
-// except that an identifier whose name is a reserved word is double-quoted
-// even when it was not written with ANSI double quotes, so INSERT INTO t
-// (`select`) renders as INSERT INTO t ("select").
+// except that an identifier whose name is a reserved word is double-quoted,
+// unless the source wrote it bare (NameQuote.BareHash), as in MySQL
+// SET offset = 1.
 func ColumnRefSQL(e Expression) string {
 	if _, ok := columnRefNeedsQuoting(e); !ok {
 		return exprSQL(e)

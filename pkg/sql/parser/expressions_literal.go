@@ -35,6 +35,9 @@ var digitStrings = [...]any{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}
 
 // parsePrimaryExpression parses a primary expression (literals, identifiers, function calls)
 func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
+	if p.currentToken.Token.Type == models.TokenTypeDollarQuotedString && p.isMySQLFamily() {
+		return nil, p.mysqlDollarQuoteRefusal()
+	}
 	if p.currentToken.Token.Quote == 'U' {
 		raw := p.currentToken.Token.Value
 		// U&"..." names arrive as decoded quoted identifiers; only
@@ -819,6 +822,19 @@ func startsWithOperatorChar(v string) bool {
 	return v != "" && strings.IndexByte("+-*/<>=~!@#%^&|?`", v[0]) >= 0
 }
 
+// mysqlDollarQuoteRefusal rejects $$..$$ as a value in MySQL and MariaDB. It
+// delimits only a routine body there (MySQL JavaScript programs); elsewhere
+// $$x$$ is at most a column name (MariaDB, MySQL 8.0), never the string x.
+// https://dev.mysql.com/doc/refman/8.4/en/identifiers.html
+// https://mariadb.com/docs/server/reference/sql-structure/sql-language-structure/identifier-names
+func (p *Parser) mysqlDollarQuoteRefusal() error {
+	return goerrors.InvalidSyntaxError(
+		"dollar quoting is not a string literal in "+p.dialect,
+		p.currentLocation(),
+		"",
+	).WithHint("write a string as '...' and a name that holds $ between backticks")
+}
+
 // isMySQLBinaryOperator reports whether the current token is the BINARY prefix
 // operator of MySQL and MariaDB: BINARY followed by a string literal or a
 // name, as in "BINARY 'a'" or "BINARY name". BINARY( is the BINARY function.
@@ -830,7 +846,7 @@ func (p *Parser) isMySQLBinaryOperator() bool {
 // isMySQLBinaryOperatorAt is isMySQLBinaryOperator past the length screen.
 func (p *Parser) isMySQLBinaryOperatorAt() bool {
 	if v := p.currentToken.Token.Value; len(v) != len("BINARY") || p.currentToken.Token.Quote != 0 ||
-		!p.isMySQLFamily() || !equalsUpper(v, "BINARY") {
+		p.currentToken.Token.Type == models.TokenTypeDollarQuotedString || !p.isMySQLFamily() || !equalsUpper(v, "BINARY") {
 		return false
 	}
 	next := p.peekToken().Token
@@ -999,6 +1015,9 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 	}
 	if len(p.currentToken.Token.Value) == len("PREVIOUS") && p.isPreviousValueFor() {
 		return p.parseNextValueFor()
+	}
+	if len(p.currentToken.Token.Value) == len("APPROXIMATE") && p.isApproximateCount() {
+		return p.parseApproximateCount()
 	}
 	// Oracle CONNECT_BY_ROOT expr, and PRIOR expr in the select list.
 	if p.isHierarchicalOperator() {

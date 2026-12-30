@@ -229,7 +229,7 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 		case p.isType(models.TokenTypeNull):
 			p.advance() // Consume NULL
 			constraint.Type = "NOT NULL"
-		case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic):
+		case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Snowflake, dialect.Generic):
 			p.advance() // Consume DEFERRABLE
 			constraint.Type = "NOT DEFERRABLE"
 		case p.isType(models.TokenTypeFor) && p.peekValueIs(1, "REPLICATION") && p.dialectAllows(dialect.SQLServer):

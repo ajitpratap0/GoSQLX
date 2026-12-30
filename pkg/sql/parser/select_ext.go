@@ -146,7 +146,7 @@ func (p *Parser) parseSelectModifiers() []string {
 func (p *Parser) supportsStarModifiers() bool {
 	switch p.dialect {
 	case string(keywords.DialectSnowflake), string(keywords.DialectClickHouse),
-		string(keywords.DialectBigQuery):
+		string(keywords.DialectBigQuery), string(keywords.DialectRedshift):
 		return true
 	}
 	return false
@@ -160,6 +160,12 @@ func (p *Parser) isStarModifierStart() bool {
 		return false
 	}
 	next := p.peekToken().Token.Type
+	if p.dialect == string(keywords.DialectRedshift) {
+		// Redshift has EXCLUDE only:
+		// https://docs.aws.amazon.com/redshift/latest/dg/r_EXCLUDE_list.html
+		return (p.isType(models.TokenTypeExclude) || p.isUnquotedWord("EXCLUDE")) &&
+			next != models.TokenTypeFrom && next != models.TokenTypeComma && next != models.TokenTypeEOF
+	}
 	switch {
 	case p.isType(models.TokenTypeExclude) || p.isUnquotedWord("EXCLUDE"):
 		return p.dialect == string(keywords.DialectSnowflake) &&
@@ -245,11 +251,26 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 					continue
 				}
 			}
+			parenthesized := p.isType(models.TokenTypeLParen)
 			cols, err := p.parseStarColumnList()
 			if err != nil {
 				return nil, err
 			}
 			se.Exclude = append(se.Exclude, cols...)
+			if p.dialect == string(keywords.DialectRedshift) {
+				// The list may be bare (EXCLUDE a, b) and ends the whole
+				// select list.
+				for p.isType(models.TokenTypeComma) {
+					if parenthesized {
+						return nil, p.expectedError("FROM after the EXCLUDE column list")
+					}
+					p.advance()
+					if cols, err = p.parseStarColumnList(); err != nil {
+						return nil, err
+					}
+					se.Exclude = append(se.Exclude, cols...)
+				}
+			}
 		case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
 			p.advance() // REPLACE
 			se.ReplaceStrict = p.parseStrictWord() || se.ReplaceStrict

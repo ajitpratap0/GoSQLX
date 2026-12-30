@@ -41,29 +41,17 @@ export default function PlaygroundPage() {
       {/* Let useWasm start the download on mount. A preload here also runs
           when another page prefetches this route. */}
       <ServiceWorkerRegister />
-      <div className="border-b border-border bg-bg-raised">
-       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-3">
-        <h1 className="text-lg font-semibold text-fg">
-          Online Go SQL Parser Playground
+      {/* The negative margin halves the footer's own 6rem gap. */}
+      <div className="home-width -mb-12 pb-4 pt-6 sm:pt-8">
+        <h1 className="mb-3 text-sm font-medium tracking-normal text-fg-muted">
+          SQL playground. GoSQLX is a Go library that understands SQL; this is it, running in your browser.
         </h1>
-        <p className="mt-1 max-w-3xl text-sm text-fg-muted">
-          Parse, format, lint, analyze and transpile SQL right in your browser
-          with GoSQLX compiled to WebAssembly. Pick a dialect (PostgreSQL, MySQL,
-          MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse), paste a query, and
-          inspect the tokens and AST, or convert it to another dialect. Nothing
-          leaves your machine.
-        </p>
+        <PlaygroundLoader />
         <noscript>
-          <p className="mt-2 text-sm text-warn">
-            The playground runs GoSQLX as WebAssembly and needs JavaScript
-            enabled. Without it, see the documentation at /docs/ for usage
-            examples.
+          <p className="mt-4 text-sm text-warn">
+            These are the answers for the first example. Trying your own SQL needs JavaScript, because GoSQLX runs here as WebAssembly.
           </p>
         </noscript>
-       </div>
-      </div>
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-[calc(100vh-64px-96px)] min-h-[480px]">
-        <PlaygroundLoader />
       </div>
     </>
   );

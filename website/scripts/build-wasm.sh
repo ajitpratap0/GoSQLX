@@ -84,3 +84,5 @@ echo "build-wasm: regenerated src/generated/home-demos.json"
 vscode_demo="$(cd "$REPO_ROOT" && go run ./website/scripts/gen-vscode-demo)"
 printf '%s\n' "$vscode_demo" >"$WEBSITE_DIR/src/generated/vscode-demo.json"
 echo "build-wasm: regenerated src/generated/vscode-demo.json"
+# The answers to the playground's first query, from the build just made.
+(cd "$WEBSITE_DIR" && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/gen-playground-sample.mjs)

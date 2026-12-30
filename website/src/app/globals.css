@@ -1,5 +1,10 @@
-@import "tailwindcss";
+/* Class names are only read from code. Articles, changelog pages, scripts and
+   recorded data hold words such as "table" or "container" that would each add
+   an unused rule. */
+@import "tailwindcss" source("../");
 @import "./motion.css";
+@source not "../content";
+@source not "../generated";
 @plugin "@tailwindcss/typography";
 
 /* ==========================================================================

@@ -60,7 +60,20 @@ var tableFunctions = map[string][]keywords.SQLDialect{
 	"SPLIT_TO_TABLE": {}, "FLATTEN": {}, "IDENTIFIER": {},
 }
 
-// checkGap checks one node of the target-side walk.
+// gapTypes are the types checkGap looks at, so that the walk skips the call for
+// every other node.
+var gapTypes = func() map[reflect.Type]bool {
+	m := map[reflect.Type]bool{}
+	for _, t := range []reflect.Type{truncateType, showType, selectType, tableRefType, tableModType, withClauseType, setOpGapType, funcCallType, binaryType,
+		inExprType, windowFrameType, collateType, subscriptType, sliceType, extractType, updateType, deleteType, insertType,
+		createTableT, createViewT, createIndexT, dropType, alterStmtType, utilityGapType, useType, txType} {
+		m[t] = true
+	}
+	return m
+}()
+
+// checkGap checks one node of the target-side walk. A type added here belongs
+// in gapTypes too.
 func (w *hazardWalk) checkGap(t reflect.Type, v reflect.Value, pos models.Location) {
 	if w.groupingOnly || w.to == dSnowflake || w.from == w.to {
 		return

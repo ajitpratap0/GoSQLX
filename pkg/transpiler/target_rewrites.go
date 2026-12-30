@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
 )
 
@@ -29,12 +30,25 @@ import (
 // What has no exact form is refused in target_gaps.go.
 
 // adapt rewrites stmt for the target.
-func (w *hazardWalk) adapt(stmt ast.Statement) {
+func (w *hazardWalk) adapt(stmt ast.Statement, gaps gapScreen) {
 	if w.groupingOnly || w.to == dSnowflake {
 		return
 	}
 	// Replacing an expression cannot fail here: refusals go to w.late.
-	_ = rules.RewriteExpressions(stmt, w.adaptExpr)
+	if gaps.expressions {
+		_ = rules.RewriteExpressions(stmt, w.adaptExpr)
+	}
+	if gaps.clauses {
+		w.adaptClauses(stmt)
+	}
+	w.adaptStatement(stmt)
+	if gaps.names {
+		w.quoteTargetWords(stmt)
+	}
+}
+
+// adaptClauses rewrites the clauses of every statement and query in stmt.
+func (w *hazardWalk) adaptClauses(stmt ast.Statement) {
 	ast.Inspect(stmt, func(n ast.Node) bool {
 		switch s := n.(type) {
 		case *ast.SelectStatement:
@@ -63,8 +77,32 @@ func (w *hazardWalk) adapt(stmt ast.Statement) {
 		}
 		return true
 	})
-	w.adaptStatement(stmt)
-	w.quoteTargetWords(stmt)
+}
+
+// gapScreen tells which rewrites of adapt a source text can need. Each field
+// is a superset test: true only costs a walk.
+type gapScreen struct{ expressions, clauses, names bool }
+
+func findGaps(sql string, src sourceFeatures, from, to keywords.SQLDialect, prefilter bool) gapScreen {
+	if !prefilter {
+		return gapScreen{true, true, true}
+	}
+	if from == to {
+		return gapScreen{}
+	}
+	words := findWords(sql)
+	booleans := lacksBooleans(from, to)
+	windows := to == dSQLServer || to == dOracle
+	return gapScreen{
+		// adaptExpr: function names, IS DISTINCT FROM however the source
+		// spells it (<=>, IS in SQLite, DECODE, EQUAL_NULL), -> and ->>.
+		expressions: booleans || from == dSQLite || strings.Contains(sql, "->") || strings.Contains(sql, "<=>") ||
+			words.has(wordSubstr|wordTrim|wordIf|wordFilter|wordDistinct|wordDecode|wordEqual),
+		// adaptClauses.
+		clauses: booleans || words.has(wordMaterialized) || windows && words.has(wordWindow) ||
+			to == dClickHouse && words.has(wordUpdate|wordDelete),
+		names: src.nonASCII || holdsTargetWord(sql, from, to),
+	}
 }
 
 func trueLiteral() ast.Expression { return &ast.LiteralValue{Value: "TRUE", Type: "bool"} }
@@ -89,8 +127,10 @@ func (w *hazardWalk) refuseGap(construct, hint string, pos models.Location) {
 
 // noBooleans reports a target whose conditions are not values and whose
 // values are not conditions: SQL Server, and Oracle before 23ai.
-func (w *hazardWalk) noBooleans() bool {
-	return (w.to == dSQLServer || w.to == dOracle) && w.from != dSQLServer && w.from != dOracle
+func (w *hazardWalk) noBooleans() bool { return lacksBooleans(w.from, w.to) }
+
+func lacksBooleans(from, to keywords.SQLDialect) bool {
+	return (to == dSQLServer || to == dOracle) && from != dSQLServer && from != dOracle
 }
 
 func (w *hazardWalk) adaptExpr(e ast.Expression) (ast.Expression, error) {

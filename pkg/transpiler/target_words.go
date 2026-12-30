@@ -17,7 +17,6 @@ package transpiler
 import (
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -51,18 +50,24 @@ const oracleWords = `ACCESS AUDIT CLUSTER COMMENT COMPRESS DATE FILE IDENTIFIED 
 INITIAL LEVEL LOCK LONG MODE NUMBER OPTION PRIOR RAW RESOURCE ROW ROWID ROWNUM ROWS SESSION SHARE
 SIZE START SYNONYM TABLE TRIGGER UID VALIDATE VIEW`
 
-var targetWords = sync.OnceValue(func() map[keywords.SQLDialect]map[string]bool {
+// maxTargetWord is the length of the longest word above.
+const maxTargetWord = 12
+
+var targetWords = func() map[keywords.SQLDialect]map[string]bool {
 	out := map[keywords.SQLDialect]map[string]bool{}
 	for d, list := range map[keywords.SQLDialect]string{dMySQL: mysqlWords, dMariaDB: mariadbWords,
 		dSQLServer: sqlServerWords, dOracle: oracleWords} {
 		m := map[string]bool{}
 		for _, w := range strings.Fields(list) {
+			if len(w) > maxTargetWord {
+				panic("target word longer than maxTargetWord: " + w)
+			}
 			m[w] = true
 		}
 		out[d] = m
 	}
 	return out
-})
+}()
 
 // reservedIn reports whether name cannot be written bare in the target.
 func reservedIn(name string, to keywords.SQLDialect) bool {
@@ -70,15 +75,82 @@ func reservedIn(name string, to keywords.SQLDialect) bool {
 		// Oracle names start with a letter.
 		return true
 	}
-	return targetWords()[to][strings.ToUpper(name)]
+	return isTargetWord(targetWords[to], name)
 }
+
+// isTargetWord reports whether words holds name in any letter case. It does
+// not allocate.
+func isTargetWord(words map[string]bool, name string) bool {
+	if len(name) < 2 || len(name) > maxTargetWord {
+		return false
+	}
+	var up [maxTargetWord]byte
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		up[i] = c
+	}
+	return words[string(up[:len(name)])]
+}
+
+// holdsTargetWord reports whether an ASCII source holds a word that
+// quoteTargetWords may act on. The ORDER and GROUP of ORDER BY and GROUP BY,
+// which are in most queries, do not count.
+func holdsTargetWord(sql string, from, to keywords.SQLDialect) bool {
+	words := targetWords[to]
+	if words == nil {
+		return false
+	}
+	user := mysqlFamily(from) && (to == dSQLServer || to == dOracle)
+	dotted := false // the last byte that is not a space is a dot
+	for i := 0; i < len(sql); {
+		if !isNameByte(sql[i]) {
+			dotted = sql[i] == '.' || dotted && isSpaceByte(sql[i])
+			i++
+			continue
+		}
+		start := i
+		for i < len(sql) && isNameByte(sql[i]) {
+			i++
+		}
+		w := sql[start:i]
+		if to == dOracle && w[0] == '_' || user && strings.EqualFold(w, "USER") {
+			return true
+		}
+		if isTargetWord(words, w) && (dotted || !startsByClause(w, sql[i:])) {
+			return true
+		}
+		dotted = false
+	}
+	return false
+}
+
+// startsByClause reports whether w followed by rest is ORDER BY or GROUP BY.
+func startsByClause(w, rest string) bool {
+	if !strings.EqualFold(w, "ORDER") && !strings.EqualFold(w, "GROUP") {
+		return false
+	}
+	i := 0
+	for i < len(rest) && isSpaceByte(rest[i]) {
+		i++
+	}
+	return i > 0 && hasPrefixFold(rest[i:], "by") && (i+2 == len(rest) || !isNameByte(rest[i+2]))
+}
+
+func isNameByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z'
+}
+
+func isSpaceByte(c byte) bool { return c == ' ' || c >= '\t' && c <= '\r' }
 
 // quoteTargetWords delimits the reserved names of stmt for the target. An
 // alias only names a result, so it is quoted for every target. A column or
 // table name is quoted where quoted names ignore case as bare ones do; in
 // Oracle quoting would pick the case, so the name is refused there.
 func (w *hazardWalk) quoteTargetWords(stmt ast.Statement) {
-	if targetWords()[w.to] == nil || w.groupingOnly {
+	if targetWords[w.to] == nil || w.groupingOnly {
 		return
 	}
 	style := identifierDelimiter(w.to)

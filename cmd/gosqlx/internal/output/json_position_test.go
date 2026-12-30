@@ -17,6 +17,8 @@ package output
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -67,4 +69,39 @@ func TestJSONErrorsCarryPosition(t *testing.T) {
 			t.Errorf("position = %+v, want nil", p)
 		}
 	})
+}
+
+// The CLI wraps parser errors with the file and phase; the code must survive.
+func TestJSONErrorsCarryCodeWhenWrapped(t *testing.T) {
+	_, perr := parser.ParseWithDialect("SELECT * FROM", keywords.DialectPostgreSQL)
+	if perr == nil {
+		t.Fatal("expected a parse error")
+	}
+	// The wording says tokenization; the code decides the type.
+	wrapped := fmt.Errorf("tokenization or parse failure: %w", perr)
+
+	data, err := FormatValidationJSON(&ValidationResult{TotalFiles: 1, InvalidFiles: 1,
+		Files: []FileValidationResult{{Path: "a.sql", Error: wrapped}}}, []string{"a.sql"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out JSONValidationOutput
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Errors) != 1 || !strings.HasPrefix(out.Errors[0].Code, "E2") || out.Errors[0].Type != "parsing" {
+		t.Errorf("validate errors = %+v, want an E2 code and type parsing", out.Errors)
+	}
+
+	data, err = FormatParseErrorJSON(wrapped, "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed JSONParseOutput
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Error == nil || !strings.HasPrefix(parsed.Error.Code, "E2") || parsed.Error.Type != "parsing" {
+		t.Errorf("parse error = %+v, want an E2 code and type parsing", parsed.Error)
+	}
 }

@@ -82,8 +82,8 @@ Twenty layouts is enough for some benchmarks and not for others. A benchmark wit
 
 With `-G`, the default `-B 600` gives a 600-second budget to fix that by adding base and head layouts in batches of at most eight, up to three stages, capped by `-K` (default 200). The workflow sets `-E 2100` as a deadline for starting extension work, which keeps the job inside its 40-minute step and 45-minute job limit. If the cap or the time runs out, the report names the benchmark still underpowered and why; instruction counts, `allocs/op` and the suite geomean keep guarding it meanwhile.
 
-## Why it is still in shadow mode
+## From shadow mode to enforced
 
-The workflow header and the job name ("A/B perf gate (shadow)") are explicit: the gate reports on pull requests and never fails them. `PERF_GATE_ENFORCE` is `'false'`, and only when it is `'true'` does the workflow pass `-e` to `ab.sh`. Enforcement is meant to come only after that shadow period; the workflow header says to flip `PERF_GATE_ENFORCE` then. Once it is on, a maintainer can accept a known regression with the `perf-regression-accepted` label plus a written justification in the PR body.
+The gate first ran in shadow mode, where it reported on pull requests without failing them. It is now enforced: `PERF_GATE_ENFORCE` is `'true'` in the workflow, so the workflow passes `-e` to `ab.sh` and a regression verdict fails the "A/B perf gate" job. A maintainer can accept a known regression with the `perf-regression-accepted` label plus a `Perf-regression-accepted: <reason>` line in the PR description; the label without a reason fails the job.
 
 The cost is about 13.5 minutes of measurement plus up to 10 for extension, and a statistics program with its own tests (`scripts/perf/gate/*_test.go`). The benefit is a verdict that stays meaningful on hardware nobody controls and says "I cannot tell" when it cannot. Gated benchmarks are listed in `scripts/perf/gate-suite.txt`; run the same machinery locally with `task bench:ab` or `task bench:gate`.

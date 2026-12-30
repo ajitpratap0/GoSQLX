@@ -73,13 +73,13 @@
     },
     {
       "name": "analyze_sql",
-      "description": "Run validate, parse, metadata, security, lint and format concurrently, with an optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted), and return one composite report. The most efficient way to get a full review of a query in one call."
+      "description": "Run validate, parse, metadata, security, lint and format, with an optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted), and return one composite report. The most efficient way to get a full review of a query in one call."
     }
   ],
   "capabilities": {
     "tools": true,
     "prompts": false,
-    "resources": false
+    "resources": true
   },
   "features": {
     "dialects": [

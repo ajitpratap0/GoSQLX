@@ -92,7 +92,7 @@ gosqlx config init
 
 ### `gosqlx validate` - Ultra-Fast SQL Validation
 
-Validate SQL syntax for one or more files, a SQL string or stdin. Measured parse and validation numbers are on the [benchmarks page](/benchmarks/).
+Validate SQL syntax for one or more files, a SQL string or stdin. Measured parse and validation numbers are on the [benchmarks page](https://gosqlx.dev/benchmarks/).
 
 #### Syntax
 
@@ -720,7 +720,7 @@ gosqlx lint -
 
 > The exit code is the same whether the SQL comes from a file, an inline argument or stdin.
 > Info violations (L005, L006, L008, L010) never fail the run, with or without `--fail-on-warn`.
-> From v1.9.0 until this release, files exited 1 on any violation while stdin and inline SQL
+> From v1.9.0 until v1.19.0, files exited 1 on any violation while stdin and inline SQL
 > did not; use `--fail-on-warn` to keep failing CI on warnings.
 >
 > SQL that does not tokenize or parse is reported as a syntax error and exits 1; the style
@@ -1392,7 +1392,7 @@ gosqlx transpile --from sqlite --to postgres "SELECT * FROM t WHERE a = ? AND b 
 # SELECT * FROM t WHERE a = $1 AND b = $2
 
 gosqlx transpile --from mysql --to postgres "SELECT id FROM t ORDER BY id LIMIT ?, ?"
-# SELECT id FROM t ORDER BY id LIMIT $2 OFFSET $1
+# SELECT id FROM t ORDER BY id NULLS FIRST LIMIT $2 OFFSET $1
 
 gosqlx transpile --from postgres --to snowflake "SELECT * FROM t WHERE a = \$2 OR b = \$1"
 # SELECT * FROM t WHERE a = :2 OR b = :1
@@ -2279,7 +2279,7 @@ Run with: `task sql:validate`, `task sql:format`, or `task sql:check`
 ## Performance
 
 Measured numbers for parsing, formatting and validation, with the hardware and
-method behind them, are published on the [benchmarks page](/benchmarks/). For
+method behind them, are published on the [benchmarks page](https://gosqlx.dev/benchmarks/). For
 faster runs:
 
 1. **Use batch processing** for multiple files with glob patterns

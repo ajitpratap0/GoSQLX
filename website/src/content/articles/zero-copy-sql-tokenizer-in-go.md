@@ -43,7 +43,7 @@ func stringBytes(s string) []byte {
 }
 ```
 
-This is the only use of `unsafe` in the tokenizer, and it is sound because of one invariant: the scanner never writes to, appends to or returns `t.input`. Everything it hands out is a substring of `t.src` or a fresh copy. The high-level `gosqlx.Parse` uses `TokenizeString`, which is why parsing a string never copies it.
+This view is sound because of one invariant: the scanner never writes to, appends to or returns `t.input`. Everything it hands out is a substring of `t.src` or a fresh copy. The high-level `gosqlx.Parse` uses `TokenizeString`, which is why parsing a string never copies it.
 
 The repository has a benchmark that compares the two entry points on the same inputs, so you can see the cost of that one copy on your own machine:
 
@@ -55,9 +55,9 @@ go test -run='^$' -bench=BenchmarkTokenizeString -benchmem ./pkg/sql/tokenizer/
 
 SQL keywords are case-insensitive, so `select`, `Select` and `SELECT` must all map to the same token type. The textbook approach is `strings.ToUpper(ident)` followed by a map lookup, and `ToUpper` allocates a new string whenever the input has a lowercase letter.
 
-GoSQLX upper-cases ASCII words into a 32-byte array on the stack instead, then indexes the keyword map with `m[string(buf[:n])]`. The Go compiler recognises that pattern and performs the lookup without converting the bytes to a heap string. The longest keyword key is shorter than the buffer, so any ASCII word that does not fit can be rejected without a lookup at all. Only non-ASCII words fall back to `strings.ToUpper`, which keeps Unicode case folding exactly right.
+GoSQLX does not build an upper-cased string. No keyword key is longer than 12 bytes, so the tokenizer loads an identifier of up to 12 bytes into two `uint64` words, upper-cases the ASCII letters eight bytes at a time, and probes a small hash table that compares the two words. A longer ASCII word cannot be a keyword, so it is rejected without a lookup. Words with non-ASCII bytes take a slower Unicode path, which keeps case folding right.
 
-Compound keywords such as `GROUP BY` or `ORDER BY` get the same treatment. When the two words are separated by exactly one space, the token value is again a substring of the input. Only unusual spacing (`GROUP    BY`, or a newline in between) forces the scanner to build a normalised `"GROUP BY"` string.
+Compound keywords such as `GROUP BY` or `ORDER BY` are recognised too. When the two words are separated by exactly one space, the token value is again a substring of the input. Only unusual spacing (`GROUP    BY`, or a newline in between) forces the scanner to build a normalised `"GROUP BY"` string.
 
 ## Where zero-copy has to stop
 

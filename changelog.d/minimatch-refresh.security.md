@@ -1,0 +1,1 @@
+- Update `minimatch` from 11.0.10 to 11.0.31 in the VS Code extension and website lockfiles (GHSA-p9q2-3w37-w9wr).

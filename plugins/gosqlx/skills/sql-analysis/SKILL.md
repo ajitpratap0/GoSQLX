@@ -11,7 +11,7 @@ Input: `$ARGUMENTS` - a SQL string, or a path to a `.sql` file (read the file fi
 
 ## Steps
 
-1. Call `analyze_sql` (MCP server `gosqlx`, tool `mcp__plugin_gosqlx_gosqlx__analyze_sql`) with `{"sql": "<the SQL>", "dialect": "<d>"}`. It runs validate, parse, metadata, security, lint and format concurrently and returns one report with those six sections. Pass `dialect` when the user names the database or you can infer it (see the `sql-dialects` skill for names and aliases); T-SQL such as `TOP` or `BEGIN TRY ... END CATCH` blocks needs `sqlserver`. Without it the generic parser is used, which rejects dialect-only syntax. `extract_metadata` takes the same `dialect` argument when only the tables and columns are needed.
+1. Call `analyze_sql` (MCP server `gosqlx`, tool `mcp__plugin_gosqlx_gosqlx__analyze_sql`) with `{"sql": "<the SQL>", "dialect": "<d>"}`. It runs validate, parse, metadata, security, lint and format and returns one report with those six sections. Pass `dialect` when the user names the database or you can infer it (see the `sql-dialects` skill for names and aliases); T-SQL such as `TOP` or `BEGIN TRY ... END CATCH` blocks needs `sqlserver`. Without it the generic parser is used, which rejects dialect-only syntax. `extract_metadata` takes the same `dialect` argument when only the tables and columns are needed.
 2. For a large multi-statement file, it is fine to analyze statement by statement.
 
 ## Report back

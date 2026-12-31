@@ -324,10 +324,6 @@ func (w *hazardWalk) gapHome(f *ast.FunctionCall, name string, pos models.Locati
 		}
 	case name == "JSON_ARRAYAGG" && len(f.OrderBy) > 0 && (w.to == dMySQL || w.to == dSQLServer || w.to == dClickHouse):
 		refuse("JSON_ARRAYAGG(... ORDER BY ...)", "sort the rows where the array is read")
-	case (name == "STRING_AGG" || name == "LISTAGG") && f.Distinct && len(f.WithinGroup) > 0 && w.to == dPostgres:
-		refuse(name+"(DISTINCT) WITHIN GROUP", "PostgreSQL writes STRING_AGG(DISTINCT x, ',' ORDER BY x)")
-	case name == "STRING_AGG" && f.Distinct && (mysqlFamily(w.to) || w.to == dSQLServer || w.to == dOracle):
-		refuse("STRING_AGG(DISTINCT)", "aggregate the rows of a SELECT DISTINCT subquery, or use GROUP_CONCAT in MySQL")
 	case w.to == dOracle && dottedReserved(f.Name):
 		refuse("function "+f.Name, "a part of the name is reserved in Oracle")
 	case w.to == dSQLServer:

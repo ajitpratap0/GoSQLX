@@ -44,6 +44,8 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		from, to keywords.SQLDialect
 		want     string
 	}{
+		{"mysql group_concat to oracle", `SELECT GROUP_CONCAT(a) FROM t`, my, ora, `SELECT LISTAGG(a, ',') FROM t`},
+		{"mysql group_concat to sqlserver", `SELECT GROUP_CONCAT(a) FROM t`, my, ms, `SELECT STRING_AGG(a, ',') FROM t`},
 		{"mysql double quotes are a string", `SELECT * FROM users WHERE name = "Bob"`, my, pg, `SELECT * FROM users WHERE name = 'Bob'`},
 		{"mariadb double quotes are a string", `SELECT * FROM users WHERE name = "bob"`, mar, pg, `SELECT * FROM users WHERE name = 'bob'`},
 		{"mysql double quoted string to sqlserver", `SELECT * FROM users WHERE name = "Bob"`, my, ms, `SELECT * FROM users WHERE name = 'Bob'`},
@@ -307,8 +309,6 @@ func TestTranspileMoreFailClosed(t *testing.T) {
 		{"mysql date_format", `SELECT DATE_FORMAT(a, '%Y') FROM t`, my, ora, "DATE_FORMAT"},
 		{"mysql date_format to sqlserver", `SELECT DATE_FORMAT(a, '%Y') FROM t`, my, ms, "DATE_FORMAT"},
 		{"mysql date_format to sqlite", `SELECT DATE_FORMAT(a, '%Y') FROM t`, my, sl, "DATE_FORMAT"},
-		{"mysql group_concat to oracle", `SELECT GROUP_CONCAT(a) FROM t`, my, ora, "GROUP_CONCAT"},
-		{"mysql group_concat to sqlserver", `SELECT GROUP_CONCAT(a) FROM t`, my, ms, "GROUP_CONCAT"},
 		{"mysql unix_timestamp", `SELECT UNIX_TIMESTAMP() FROM t`, my, ora, "UNIX_TIMESTAMP"},
 		{"mysql date_sub", `SELECT DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 DAY)`, my, ora, "DATE_SUB"},
 		{"mysql date_sub to sqlite", `SELECT DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 DAY)`, my, sl, "DATE_SUB"},

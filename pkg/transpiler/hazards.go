@@ -218,7 +218,6 @@ var mysqlFuncHazards = []funcHazard{
 	{"DATE_FORMAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"TIME_FORMAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"STR_TO_DATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
-	{"GROUP_CONCAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB, dSQLite}},
 	{"UNIX_TIMESTAMP", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"FROM_UNIXTIME", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"DATE_SUB", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
@@ -247,7 +246,6 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 	dMariaDB: mysqlFuncHazards,
 	dPostgres: {
 		{"DATE_TRUNC", -1, []keywords.SQLDialect{dPostgres, dSnowflake}},
-		{"STRING_AGG", -1, []keywords.SQLDialect{dPostgres, dSQLServer}},
 		{"GENERATE_SERIES", -1, []keywords.SQLDialect{dPostgres}},
 		{"ARRAY_AGG", -1, []keywords.SQLDialect{dPostgres, dSnowflake}},
 		{"TO_CHAR", -1, []keywords.SQLDialect{dPostgres, dOracle, dSnowflake}},
@@ -258,7 +256,6 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 		{"ADD_MONTHS", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"LAST_DAY", -1, []keywords.SQLDialect{dOracle, dSnowflake, dMySQL, dMariaDB}},
 		{"NEXT_DAY", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
-		{"LISTAGG", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"DECODE", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"NVL2", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"SYSTIMESTAMP", -1, []keywords.SQLDialect{dOracle}},

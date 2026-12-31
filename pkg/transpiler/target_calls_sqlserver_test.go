@@ -31,6 +31,7 @@ func TestTranspileFunctionsToSQLServer(t *testing.T) {
 		{tgOr, "CEIL(a)", "CEILING(a)"},
 		{tgPg, "ln(a)", "LOG(a)"},
 		{tgPg, "ln(log(a))", "LOG(LOG10(a))"},
+		{tgSl, "group_concat(a)", "STRING_AGG(a, ',')"},
 		{tgSl, "log(a)", "LOG10(a)"},
 		{tgMy, "LOG(a)", "LOG(a)"},
 		{tgPg, "log(2, a)", "log(a, 2)"},
@@ -90,7 +91,6 @@ func TestTranspileFunctionsToSQLServer(t *testing.T) {
 		{tgOr, "TO_CHAR(a, 'YYYY')", "TO_CHAR()"},
 		{tgSf, "MEDIAN(a)", "PERCENTILE_CONT(0.5)"},
 		{tgCh, "toStartOfMonth(a)", "DATETRUNC()"},
-		{tgSl, "group_concat(a)", "STRING_AGG"},
 		{tgPg, "nth_value(a, 2) OVER (ORDER BY b)", "ROW_NUMBER()"},
 	} {
 		runGapCases(t, []gapCase{{name: string(tc.from) + " " + tc.call, from: tc.from, to: tgMs, sql: from + tc.call + tail, refusal: tc.want}})

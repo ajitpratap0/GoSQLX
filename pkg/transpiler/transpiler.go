@@ -347,6 +347,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				continue
 			}
 		}
+		if from != to && words.has(wordStringAgg|wordGroupConcat|wordListagg) {
+			if err := translateTextAggregates(stmt, from, to); err != nil {
+				refused.add(i, err)
+				continue
+			}
+		}
 		// RetargetOperators acts on ops spellings, $ money, { objects and U& escapes.
 		// Its formKeep regrouping is repeated by the formatter's dialect pass.
 		// Its 512 nesting guard cannot trigger on parser-built trees without these

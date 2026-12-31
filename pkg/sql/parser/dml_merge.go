@@ -283,10 +283,16 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 		if p.isType(models.TokenTypeLParen) {
 			p.advance() // Consume (
 			for {
-				if !p.isIdentifier() {
+				// The list holds only names, so a keyword is one too, as
+				// in the column list of INSERT INTO.
+				if !p.isWordToken() {
 					return nil, p.expectedError("column name")
 				}
-				action.ColumnQuotes = nameQuoteList(action.ColumnQuotes, len(action.Columns), p.aliasNameQuote())
+				quote := p.aliasNameQuote()
+				if p.currentIdentQuote() == 0 && p.isBareReservedWord() {
+					quote = quote.WithBareHash(true)
+				}
+				action.ColumnQuotes = nameQuoteList(action.ColumnQuotes, len(action.Columns), quote)
 				action.Columns = append(action.Columns, p.currentToken.Token.Value)
 				p.advance()
 

@@ -56,10 +56,6 @@ var callHomes = sync.OnceValue(func() map[string]callHome {
 		"PATH":              {from: clickHouseOnly, in: clickHouseOnly, hint: hintNoSuchCall},
 		"PROTOCOL":          {from: clickHouseOnly, in: clickHouseOnly, hint: hintNoSuchCall},
 
-		"DATETIME":      {from: sqliteOnly, in: sqliteOnly, hint: hintSQLiteDate},
-		"TIME":          {from: sqliteOnly, in: sqliteOnly, hint: hintSQLiteDate},
-		"JULIANDAY":     {from: sqliteOnly, in: sqliteOnly, hint: hintSQLiteDate},
-		"UNIXEPOCH":     {from: sqliteOnly, in: sqliteOnly, hint: hintSQLiteDate},
 		"STRFTIME":      {from: sqliteOnly, in: sqliteOnly, hint: hintSQLiteDate},
 		"RANDOM":        {from: sqliteOnly, in: sqliteOnly, hint: "SQLite returns a signed 64-bit integer, other engines a fraction"},
 		"JSON":          {from: sqliteOnly, in: sqliteOnly, hint: "cast to the target's JSON type"},
@@ -80,10 +76,7 @@ var callHomes = sync.OnceValue(func() map[string]callHome {
 		"BOOL_OR":  {in: []keywords.SQLDialect{dPostgres, dClickHouse}, hint: "aggregate a CASE of 1 and 0 with MAX()"},
 		"EVERY":    {in: []keywords.SQLDialect{dPostgres}, hint: "aggregate a CASE of 1 and 0 with MIN()"},
 
-		"GENERATE_SERIES": {in: []keywords.SQLDialect{dPostgres}, hint: "generate the rows with a recursive CTE"},
-		"SETVAL":          {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's ALTER SEQUENCE ... RESTART"},
-		"NEXTVAL":         {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's sequence syntax"},
-		"CURRVAL":         {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's sequence syntax"},
+		"SETVAL": {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's ALTER SEQUENCE ... RESTART"},
 
 		"AES_ENCRYPT": {in: mysqlOnly, hint: "use the target's encryption functions"},
 		"AES_DECRYPT": {in: mysqlOnly, hint: "use the target's encryption functions"},
@@ -136,30 +129,10 @@ func (w *hazardWalk) adaptShape(f *ast.FunctionCall, name string) ast.Expression
 		if w.to == dPostgres && len(args) == 0 && plain {
 			return &ast.Identifier{Name: "CURRENT_ROLE", Pos: f.Pos}
 		}
-	case "MAX", "MIN":
-		if w.from == dSQLite && w.to != dSQLite && len(args) > 1 {
-			if !mysqlFamily(w.to) {
-				w.refuseGap(name+"() of several values", "write GREATEST or LEAST and test the values for NULL, which makes SQLite return NULL", f.Pos)
-				return f
-			}
-			// NULL when any value is NULL, as in SQLite.
-			if f.Name = "GREATEST"; name == "MIN" {
-				f.Name = "LEAST"
-			}
-		}
-	case "DATE", "DATETIME":
-		if w.from == dSQLite && mysqlFamily(w.to) && len(args) == 1 && isString(args[0], "now") {
-			f.Arguments = nil
-			if f.Name = "UTC_DATE"; name == "DATETIME" {
-				f.Name = "UTC_TIMESTAMP"
-			}
-			return f
-		}
-		if name == "DATE" && mysqlFamily(w.from) && w.to == dSQLServer && len(args) == 1 && plain {
+	case "DATE":
+		if mysqlFamily(w.from) && w.to == dSQLServer && len(args) == 1 && plain {
 			return &ast.CastExpression{Expr: args[0], Type: "DATE"}
 		}
-	case "DATEDIFF":
-		return w.adaptDateDiff(f)
 	case "POSITION":
 		if k := positionOf(args); k != nil && (w.to == dSQLServer || w.to == dOracle) && nonEmptyString(args[0]) {
 			if f.Name = "CHARINDEX"; w.to == dOracle {
@@ -170,16 +143,13 @@ func (w *hazardWalk) adaptShape(f *ast.FunctionCall, name string) ast.Expression
 		}
 	case "TRIM":
 		return w.adaptTrimSide(f)
-	case "NEXTVAL", "CURRVAL", "SETVAL":
-		if w.from != dPostgres || w.to != dMariaDB || len(args) == 0 || name == "SETVAL" && len(args) != 2 {
+	case "SETVAL":
+		if w.from != dPostgres || w.to != dMariaDB || len(args) != 2 {
 			break
 		}
 		if l, ok := args[0].(*ast.LiteralValue); ok {
 			if seq, isString := pathString(l, ok); isString && plainName(seq) {
 				args[0] = &ast.Identifier{Name: seq}
-				if name == "CURRVAL" {
-					f.Name = "LASTVAL"
-				}
 			}
 		}
 	}
@@ -234,33 +204,6 @@ func positionOf(args []ast.Expression) ast.Expression {
 	return nil
 }
 
-// adaptDateDiff writes the argument order and the unit SQL Server reads.
-func (w *hazardWalk) adaptDateDiff(f *ast.FunctionCall) ast.Expression {
-	if w.to != dSQLServer || w.from == dSQLServer {
-		return f
-	}
-	switch args := f.Arguments; {
-	case len(args) == 2 && mysqlFamily(w.from):
-		// MySQL: the days from the second date to the first.
-		f.Arguments = []ast.Expression{&ast.Identifier{Name: "day"}, args[1], args[0]}
-	case len(args) == 2:
-		w.refuseGap("DATEDIFF(a, b)", "SQL Server writes DATEDIFF(day, start, end)", f.Pos)
-	case len(args) == 3 && w.from == dClickHouse:
-		// Both count the unit boundaries crossed. Weeks start on Monday in
-		// ClickHouse and on Sunday in SQL Server.
-		l, ok := args[0].(*ast.LiteralValue)
-		unit, isString := pathString(l, ok)
-		switch unit = strings.ToLower(unit); {
-		case !isString:
-		case unit == "second", unit == "minute", unit == "hour", unit == "day", unit == "month", unit == "quarter", unit == "year":
-			f.Arguments[0] = &ast.Identifier{Name: unit}
-		default:
-			w.refuseGap("dateDiff('"+unit+"', ...)", "SQL Server writes the unit as a bare word and starts weeks on Sunday", f.Pos)
-		}
-	}
-	return f
-}
-
 // adaptTrimSide writes TRIM(LEADING | TRAILING ...) for SQL Server before
 // 2022, which trims spaces on one side with LTRIM and RTRIM, and gives
 // ClickHouse the space it wants written.
@@ -308,8 +251,6 @@ func (w *hazardWalk) gapHome(f *ast.FunctionCall, name string, pos models.Locati
 		refuse("OVERLAY(... PLACING ...)", "use INSERT() in MySQL, STUFF() in SQL Server or SUBSTR() and concatenation")
 	case name == "POSITION" && positionOf(f.Arguments) != nil && (w.to == dSQLServer || w.to == dOracle):
 		refuse("POSITION(x IN s)", "use CHARINDEX(x, s) in SQL Server or INSTR(s, x) in Oracle, and check an empty x")
-	case name == "DATE" && w.from == dSQLite && w.to != dSQLite && (len(f.Arguments) != 1 || w.to == dSQLServer || isString(f.Arguments[0], "now")):
-		refuse("date() with modifiers", hintSQLiteDate)
 	case name == "DATE" && w.to == dOracle && w.from != dOracle:
 		refuse("DATE(x)", "use TRUNC(x) for a date and time, TO_DATE() for text")
 	case name == "TRUNC" && w.from == dOracle && w.to == dSQLServer && len(f.Arguments) == 2 && nonEmptyString(f.Arguments[1]):
@@ -324,10 +265,6 @@ func (w *hazardWalk) gapHome(f *ast.FunctionCall, name string, pos models.Locati
 		}
 	case name == "JSON_ARRAYAGG" && len(f.OrderBy) > 0 && (w.to == dMySQL || w.to == dSQLServer || w.to == dClickHouse):
 		refuse("JSON_ARRAYAGG(... ORDER BY ...)", "sort the rows where the array is read")
-	case (name == "STRING_AGG" || name == "LISTAGG") && f.Distinct && len(f.WithinGroup) > 0 && w.to == dPostgres:
-		refuse(name+"(DISTINCT) WITHIN GROUP", "PostgreSQL writes STRING_AGG(DISTINCT x, ',' ORDER BY x)")
-	case name == "STRING_AGG" && f.Distinct && (mysqlFamily(w.to) || w.to == dSQLServer || w.to == dOracle):
-		refuse("STRING_AGG(DISTINCT)", "aggregate the rows of a SELECT DISTINCT subquery, or use GROUP_CONCAT in MySQL")
 	case w.to == dOracle && dottedReserved(f.Name):
 		refuse("function "+f.Name, "a part of the name is reserved in Oracle")
 	case w.to == dSQLServer:

@@ -107,6 +107,11 @@ func TestTranspileOracleRownumLimit(t *testing.T) {
 		sql  string
 		want map[keywords.SQLDialect]string
 	}{
+		{"empty inclusive", "SELECT id FROM t WHERE ROWNUM <= 0", map[keywords.SQLDialect]string{pg: "SELECT id FROM t WHERE 1 = 0"}},
+		{"empty exclusive", "SELECT id FROM t WHERE ROWNUM < 1", map[keywords.SQLDialect]string{pg: "SELECT id FROM t WHERE 1 = 0"}},
+		{"two bounds", "SELECT id FROM t WHERE ROWNUM <= 3 AND ROWNUM <= 2", map[keywords.SQLDialect]string{pg: "SELECT id FROM t FETCH FIRST 2 ROWS ONLY"}},
+		{"projected", "SELECT ROWNUM, id FROM t WHERE ROWNUM <= 3", map[keywords.SQLDialect]string{pg: "SELECT ROW_NUMBER() OVER (), id FROM t ORDER BY ROW_NUMBER() OVER () FETCH FIRST 3 ROWS ONLY"}},
+		{"first", "SELECT id FROM t WHERE ROWNUM = 1", map[keywords.SQLDialect]string{pg: "SELECT id FROM t FETCH FIRST 1 ROW ONLY"}},
 		{"le", "SELECT id FROM t WHERE ROWNUM <= 3", map[keywords.SQLDialect]string{
 			pg:  "SELECT id FROM t FETCH FIRST 3 ROWS ONLY",
 			my:  "SELECT id FROM t LIMIT 3",
@@ -155,7 +160,7 @@ func TestTranspileOracleRownumLimit(t *testing.T) {
 		"SELECT a FROM t WHERE ROWNUM <= 3 GROUP BY a",
 		"SELECT ROW_NUMBER() OVER (ORDER BY a) FROM t WHERE ROWNUM <= 3",
 		"SELECT my_agg(a) FROM t WHERE ROWNUM <= 3",
-		"SELECT * FROM (SELECT id FROM t ORDER BY id) WHERE ROWNUM <= 3",
+		"SELECT id + 1 FROM (SELECT id FROM t ORDER BY id) WHERE ROWNUM <= 3",
 		// An ordered CTE is the same top-N idiom as an ordered derived table,
 		// read directly, through a derived table or through another CTE.
 		"WITH c AS (SELECT id FROM t ORDER BY id DESC) SELECT id FROM c WHERE ROWNUM <= 2",
@@ -163,12 +168,7 @@ func TestTranspileOracleRownumLimit(t *testing.T) {
 		"WITH c AS (SELECT id FROM t ORDER BY id DESC), d AS (SELECT id FROM c) SELECT id FROM d WHERE ROWNUM <= 2",
 		"WITH c AS (SELECT id FROM t ORDER BY id DESC) SELECT u.id FROM u JOIN C ON u.id = C.id WHERE ROWNUM <= 2",
 		"WITH c AS (SELECT id FROM t UNION ALL SELECT id FROM u ORDER BY 1) SELECT id FROM c WHERE ROWNUM <= 2",
-		"SELECT id FROM t WHERE ROWNUM <= 0",
-		"SELECT id FROM t WHERE ROWNUM < 1",
 		"SELECT id FROM t WHERE ROWNUM <= 3 OR id = 1",
-		"SELECT id FROM t WHERE ROWNUM <= 3 AND ROWNUM <= 2",
-		"SELECT ROWNUM, id FROM t WHERE ROWNUM <= 3",
-		"SELECT id FROM t WHERE ROWNUM = 1",
 		"SELECT id FROM t WHERE ROWNUM <= 3 FOR UPDATE",
 		"SELECT id FROM t WHERE ROWNUM <= 3 UNION SELECT id FROM u",
 		"SELECT id FROM t WHERE id IN (SELECT id FROM u WHERE ROWNUM <= 3)",
@@ -230,14 +230,13 @@ func TestRownumToFetchSkipsConnectBy(t *testing.T) {
 
 // MySQL, MariaDB and SQL Server reject a derived table without an alias
 // (checked on the live engines, #1047: the ROWNUM translation made such
-// queries reach them); the other targets accept it.
+// queries reach them), so it gets one; the other targets accept it.
 func TestTranspileDerivedTableAlias(t *testing.T) {
 	const sql = "SELECT * FROM (SELECT a FROM t) WHERE a > 1"
 	for _, to := range []keywords.SQLDialect{my, mar, ms} {
-		_, err := Transpile(sql, ora, to)
-		var uc *UnsupportedConstructError
-		if !errors.As(err, &uc) || uc.Construct != "derived table without an alias" {
-			t.Errorf("Transpile(oracle->%s) error = %v, want the derived-table refusal", to, err)
+		const want = "SELECT * FROM (SELECT a FROM t) derived_1 WHERE a > 1"
+		if got, err := Transpile(sql, ora, to); err != nil || got != want {
+			t.Errorf("Transpile(oracle->%s) = %q, %v; want %q", to, got, err, want)
 		}
 	}
 	for _, to := range []keywords.SQLDialect{pg, sl, sf, ch} {

@@ -1,0 +1,1 @@
+- `transpile` returns SQL for many statements that were an `*UnsupportedConstructError`, and other SQL for some that were copied. Compare the new output if you match translated SQL by text or rely on the error.

@@ -268,6 +268,10 @@ func (w *hazardWalk) gapTableRef(r *ast.TableReference, pos models.Location) {
 	if f == nil || f.NameQuote != 0 {
 		return
 	}
+	if strings.EqualFold(f.Name, "numbers") && w.from != dClickHouse ||
+		strings.EqualFold(f.Name, "generate_series") && !slices.Contains(tableFunctions["GENERATE_SERIES"], w.from) {
+		return
+	}
 	if accepts, ok := tableFunctions[strings.ToUpper(f.Name)]; ok && !slices.Contains(accepts, w.to) {
 		w.refuseGap(strings.ToUpper(f.Name)+"() in FROM", "the target has no such table function; load or generate the rows another way", pos)
 	}
@@ -355,6 +359,9 @@ func (w *hazardWalk) gapCall(f *ast.FunctionCall, pos models.Location) {
 		pos = f.Pos
 	}
 	name := strings.ToUpper(f.Name)
+	if f.NameQuote != 0 && dateFunction(name) {
+		return
+	}
 	w.gapHome(f, name, pos)
 	refuse := func(hint string) { w.refuseGap(name+"()", hint, pos) }
 	if len(f.WithinGroup) > 0 {
@@ -378,7 +385,7 @@ func (w *hazardWalk) gapCall(f *ast.FunctionCall, pos models.Location) {
 		if mysqlFamily(w.to) {
 			refuse("divide by SUM(x) OVER (...)")
 		}
-	case "SUMIF", "AVGIF", "MINIF", "MAXIF", "UNIQIF":
+	case "UNIQIF":
 		// Over no matching rows ClickHouse gives 0 or the type's default,
 		// where the CASE form gives NULL.
 		if w.from == dClickHouse && w.to != dClickHouse {

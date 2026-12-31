@@ -28,13 +28,19 @@ import (
 // engine is invalid SQL; no rewrite exists for them, so the conversion fails
 // rather than emit it. Converting a dialect to itself changes nothing and is
 // not checked.
-func checkEnginePredicates(stmt ast.Statement, from, to keywords.SQLDialect, index int, refused *refusals) {
+// The return value tells the call stage to rewrite PostgreSQL array comparisons.
+func checkEnginePredicates(stmt ast.Statement, from, to keywords.SQLDialect, index int, refused *refusals) bool {
+	var array bool
 	ast.Inspect(stmt, func(n ast.Node) bool {
+		if _, ok := n.(*ast.AnyAllExpression); ok && from == dPostgres {
+			array = true
+		}
 		if err := enginePredicateError(n, from, to); err != nil {
 			refused.add(index, err)
 		}
 		return true
 	})
+	return array
 }
 
 // predicateCheckNeeded is the cheap source-byte screen in front of
@@ -107,10 +113,7 @@ func enginePredicateError(n ast.Node, from, to keywords.SQLDialect) error {
 			return unsupportedPredicate(e.TokenLiteral()+" (expression list)", to)
 		}
 	case *ast.InExpression:
-		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse && (e.Bare || e.Global) {
-			if e.Global {
-				return unsupportedPredicate("GLOBAL IN", to)
-			}
+		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse && e.Bare {
 			return unsupportedPredicate("IN without parentheses", to)
 		}
 	case *ast.BinaryExpression:

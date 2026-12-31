@@ -273,7 +273,7 @@ func (w *nullOrderWalk) visit(v reflect.Value) {
 		// DISTINCT ON is not a restriction here: the targets that need a CASE
 		// key (MySQL, MariaDB, SQL Server) lack DISTINCT ON, which a later rule
 		// refuses.
-		ctx := &selectCtx{cols: s.Columns, distinct: s.Distinct && len(s.DistinctOnColumns) == 0}
+		ctx := &selectCtx{cols: s.Columns, distinct: s.Distinct && len(s.DistinctOnColumns) == 0, grouped: len(s.GroupBy) > 0}
 		if ctx.distinct && w.distinctNeedsWrap(s.OrderBy, ctx) {
 			w.wrapSelect(s)
 			return

@@ -1,0 +1,5 @@
+- `transpile` translates many constructs it used to refuse; of the queries and writes in the benchmark corpus, 29.8% are refused now, down from 35.5%. What has no exact equivalent stays refused. The full list is in the CLI guide under "Common forms".
+  - Dates: shifts, differences, truncation, fields and formats between all engines, SQLite `date()` modifiers and ClickHouse `toStartOf...()` included.
+  - Queries: `QUALIFY`, `DISTINCT ON`, `LIMIT BY`, `WITH TIES`, `PERCENT`, `ROWNUM`, Oracle `(+)`, `CROSS APPLY` and `LATERAL`, row generators, sequences, plan hints, and ClickHouse `PREWHERE`, `FORMAT`, `SETTINGS`, scalar `WITH` and semi joins.
+  - Writes: `UPDATE` and `DELETE` with joins or a row limit, `RETURNING` and `OUTPUT`, `SELECT ... INTO`.
+  - Text aggregates with their order, separator and window, `CONVERT` styles, `DECODE`, `NVL2`, `<=>`, `XOR` and `= ANY(ARRAY[...])`.

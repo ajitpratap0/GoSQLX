@@ -150,7 +150,6 @@ var missingInSQLServer = []missingCalls{
 	{inSnowflake, "use VARP() or VAR()", "VARIANCE_POP VARIANCE_SAMP"},
 	{inPostgres | inOracle | inSnowflake, hintSample, "STDDEV VARIANCE"},
 	{inMySQL, "use CAST(GETDATE() AS DATE)", "CURDATE"},
-	{inClickHouse, "use CAST(GETDATE() AS DATE)", "TODAY"},
 	{inMySQL | inSnowflake, "use EOMONTH()", "LAST_DAY"},
 	{inMySQL, "use UPPER() or LOWER()", "UCASE LCASE"},
 	{inMySQL | inSnowflake, hintDateParts, "DAYOFMONTH DAYOFYEAR HOUR MINUTE SECOND QUARTER"},
@@ -163,8 +162,7 @@ var missingInSQLServer = []missingCalls{
 	{inPostgres, hintNewID, "GEN_RANDOM_UUID UUIDV4 UUIDV7"},
 	{inClickHouse, hintNewID, "GENERATEUUIDV4 GENERATEUUIDV7"},
 	{inClickHouse, hintDistinct, "UNIQEXACT"},
-	{inClickHouse, hintConvert, "TODATE"},
-	{inClickHouse, hintDateParts, "TOYEAR TOMONTH TODAYOFMONTH TODAYOFYEAR TOHOUR TOMINUTE TOSECOND TOQUARTER"},
+	{inClickHouse, hintDateParts, "TODAYOFYEAR TOQUARTER"},
 
 	// Text.
 	{inAll, hintLen, "LENGTH"},
@@ -242,8 +240,7 @@ var missingInSQLServer = []missingCalls{
 	{inClickHouse, hintMedian, "QUANTILE QUANTILES QUANTILEEXACT"},
 	{inClickHouse, hintDistinct, "UNIQ UNIQCOMBINED UNIQCOMBINED64 UNIQHLL12"},
 	{inSnowflake, hintDistinct, "HLL"},
-	{inOracle | inSQLite, hintStringAgg, "WM_CONCAT GROUP_CONCAT"},
-	{inSnowflake, hintStringAgg, "LISTAGG"},
+	{inOracle, hintStringAgg, "WM_CONCAT"},
 	{inSQLite, "use COALESCE(SUM(x), 0)", "TOTAL"},
 	{inSnowflake | inClickHouse, hintArray, "ARRAY_AGG"},
 	{inClickHouse, hintArray, "GROUPARRAY GROUPUNIQARRAY SUMARRAY SUMFOREACH SUMMAP"},
@@ -253,12 +250,12 @@ var missingInSQLServer = []missingCalls{
 
 	// Dates.
 	{inSnowflake | inClickHouse, hintDateTrunc, "DATE_TRUNC"},
-	{inClickHouse, hintDateTrunc, "TOSTARTOFYEAR TOSTARTOFQUARTER TOSTARTOFMONTH TOSTARTOFWEEK TOSTARTOFDAY TOSTARTOFHOUR TOSTARTOFMINUTE TOSTARTOFSECOND TOSTARTOFFIVEMINUTES TOSTARTOFTENMINUTES TOSTARTOFFIFTEENMINUTES TOMONDAY TOLASTDAYOFMONTH"},
+	{inClickHouse, hintDateTrunc, "TOSTARTOFSECOND TOSTARTOFFIVEMINUTES TOSTARTOFTENMINUTES TOSTARTOFFIFTEENMINUTES TOLASTDAYOFMONTH"},
 	{inPostgres | inSnowflake, hintDateParts, "DATE_PART"},
 	{inMySQL | inSnowflake, hintDateParts, "DAYOFWEEK WEEK WEEKOFYEAR"},
 	{inMySQL, hintDateParts, "WEEKDAY YEARWEEK"},
 	{inSnowflake, hintDateParts, "DAYOFWEEKISO WEEKISO YEAROFWEEK YEAROFWEEKISO"},
-	{inClickHouse, hintDateParts, "TODAYOFWEEK TOWEEK TOISOWEEK TOYYYYMM TOYYYYMMDD TOYYYYMMDDHHMMSS"},
+	{inClickHouse, hintDateParts, "TODAYOFWEEK TOWEEK TOISOWEEK TOYYYYMMDD TOYYYYMMDDHHMMSS"},
 	{inMySQL | inSnowflake, hintDateName, "DAYNAME MONTHNAME"},
 	{inMySQL, hintDateAdd, "TIMESTAMPADD PERIOD_ADD FROM_DAYS"},
 	{inSnowflake, hintDateAdd, "ADD_MONTHS NEXT_DAY PREVIOUS_DAY"},
@@ -283,7 +280,6 @@ var missingInSQLServer = []missingCalls{
 	{inClickHouse, hintFormat, "FORMATDATETIME FORMATREADABLESIZE FORMATREADABLEQUANTITY FORMATREADABLETIMEDELTA"},
 	{inClickHouse, "use DATEDIFF(second, '19700101', d)", "TOUNIXTIMESTAMP"},
 	{inClickHouse, "use SYSDATETIME()", "NOW64"},
-	{inClickHouse, "use DATEADD(day, -1, CAST(GETDATE() AS DATE))", "YESTERDAY"},
 
 	// Conversions and types.
 	{inOracle, "use CAST(x AS NVARCHAR(MAX)) or CAST(x AS VARBINARY(MAX))", "TO_CLOB TO_BLOB TO_NCLOB TO_LOB TO_NCHAR EMPTY_CLOB EMPTY_BLOB"},
@@ -294,7 +290,6 @@ var missingInSQLServer = []missingCalls{
 	{inOracle | inMySQL, hintNewID, "SYS_GUID"},
 	{inMySQL, hintNewID, "UUID UUID_SHORT UUID_TO_BIN BIN_TO_UUID IS_UUID"},
 	{inSnowflake, hintNewID, "UUID_STRING"},
-	{inSnowflake, hintCondition, "DECODE NVL2"},
 	{inOracle, hintCondition, "LNNVL"},
 	{inOracle, hintNone, "DUMP VSIZE"},
 
@@ -379,7 +374,7 @@ var missingIndex = sync.OnceValue(func() map[string][]missingCall {
 // gapSQLServerCall refuses a built-in function of the source that SQL Server
 // does not have. name is in upper case.
 func (w *hazardWalk) gapSQLServerCall(f *ast.FunctionCall, name string, pos models.Location) {
-	if f.NameQuote != 0 {
+	if f.NameQuote != 0 || w.from == dClickHouse && clickHouseCallRefused(f) {
 		return
 	}
 	bit := sourceBit(w.from)
@@ -426,7 +421,7 @@ func (w *hazardWalk) adaptSQLServerCall(f *ast.FunctionCall, name string) ast.Ex
 	switch len(args) {
 	case 0:
 		switch {
-		case name == "CURDATE" && bit == inMySQL, name == "TODAY" && bit == inClickHouse:
+		case name == "CURDATE" && bit == inMySQL:
 			return &ast.CastExpression{Expr: call("GETDATE"), Type: "DATE"}
 		case name == "GEN_RANDOM_UUID" && bit == inPostgres, name == "GENERATEUUIDV4" && bit == inClickHouse:
 			return call("NEWID")
@@ -466,17 +461,9 @@ func (w *hazardWalk) adaptSQLServerCall(f *ast.FunctionCall, name string) ast.Ex
 			if bit == inMySQL {
 				return part("microsecond")
 			}
-		case "TOYEAR", "TOMONTH", "TODAYOFMONTH":
-			if bit == inClickHouse {
-				return call(map[string]string{"TOYEAR": "YEAR", "TOMONTH": "MONTH", "TODAYOFMONTH": "DAY"}[name], args[0])
-			}
-		case "TOHOUR", "TOMINUTE", "TOSECOND", "TOQUARTER", "TODAYOFYEAR":
+		case "TOQUARTER", "TODAYOFYEAR":
 			if bit == inClickHouse {
 				return part(strings.ToLower(name[2:]))
-			}
-		case "TODATE":
-			if bit == inClickHouse {
-				return &ast.CastExpression{Expr: args[0], Type: "DATE"}
 			}
 		case "UNIQEXACT":
 			if bit == inClickHouse {

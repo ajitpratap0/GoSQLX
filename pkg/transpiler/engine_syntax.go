@@ -167,6 +167,7 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 		}
 	case engineMerge:
 		if m := addr[ast.MergeStatement](v); m != nil {
+			w.mergeSource = &m.SourceTable
 			w.checkMerge(m, pos)
 		}
 	case engineMatchAgainst:

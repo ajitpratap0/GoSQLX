@@ -88,14 +88,13 @@ func (w *hazardWalk) adaptClauses(stmt ast.Statement) {
 // is a superset test: true only costs a walk.
 type gapScreen struct{ expressions, clauses, names bool }
 
-func findGaps(sql string, src sourceFeatures, from, to keywords.SQLDialect, prefilter bool) gapScreen {
+func findGaps(sql string, words wordSet, src sourceFeatures, from, to keywords.SQLDialect, prefilter bool) gapScreen {
 	if !prefilter {
 		return gapScreen{true, true, true}
 	}
 	if from == to {
 		return gapScreen{}
 	}
-	words := findWords(sql)
 	windows := to == dSQLServer || to == dOracle
 	return gapScreen{
 		// adaptExpr: function names, IS DISTINCT FROM however the source
@@ -228,13 +227,9 @@ func (w *hazardWalk) adaptCall(f *ast.FunctionCall) ast.Expression {
 			f.Arguments[0] = k.Value
 		}
 		return f
-	case name == "IF" && len(f.Arguments) == 3 && plain && (w.to == dSQLServer || w.to == dOracle) &&
-		(mysqlFamily(w.from) || w.from == dClickHouse):
+	case name == "IF" && len(f.Arguments) == 3 && plain && w.from == dClickHouse && w.to != dClickHouse && !mysqlFamily(w.to):
 		cond := f.Arguments[0]
 		w.condition(&cond)
-		if w.from != dClickHouse && !w.noBooleans() {
-			return f
-		}
 		return caseWhen(cond, f.Arguments[1], f.Arguments[2])
 	case name == "MULTIIF" && w.from == dClickHouse && w.to != dClickHouse && plain &&
 		len(f.Arguments) >= 3 && len(f.Arguments)%2 == 1:
@@ -333,6 +328,9 @@ func (w *hazardWalk) adaptBinary(b *ast.BinaryExpression) ast.Expression {
 		b.Left = w.conditionValue(b.Left, b.Pos)
 		b.Right = w.conditionValue(b.Right, b.Pos)
 	case "->", "->>":
+		if b.Lambda {
+			return b
+		}
 		switch {
 		case w.to == dMariaDB && w.from == dMySQL:
 			// MySQL defines col->path as JSON_EXTRACT and ->> as

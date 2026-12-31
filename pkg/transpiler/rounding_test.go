@@ -20,6 +20,7 @@ func TestIntegerCastFraction(t *testing.T) {
 		{dPostgres, dSQLite, "SELECT CAST(a / 2.0 AS INTEGER) FROM t", "SELECT CAST(ROUND(a / 2.0, 0) AS INTEGER) FROM t"},
 		{dPostgres, dClickHouse, "SELECT CAST(-2.5 AS INTEGER) FROM t", "SELECT CAST(ROUND(toDecimal128(-2.5, 10), 0) AS INTEGER) FROM t"},
 		{dPostgres, dSQLServer, "SELECT CAST(ROUND(a * 1.5) AS INTEGER) FROM t", "SELECT CAST(ROUND(a * 1.5, 0) AS INTEGER) FROM t"},
+		{dSQLServer, dPostgres, "SELECT CAST(a AS INT), CAST(FLOOR(a * 1.5) AS INT), CAST(CEILING(a * 1.5) AS INT) FROM t", "SELECT CAST(a AS INT), CAST(FLOOR(a * 1.5) AS INT), CAST(CEILING(a * 1.5) AS INT) FROM t"},
 		{dPostgres, dOracle, "SELECT CAST(a * 1.5 AS INTEGER) FROM t", "SELECT CAST(a * 1.5 AS INTEGER) FROM t"},
 		{dSQLite, dPostgres, "SELECT CAST(julianday(a) - julianday(b) AS INTEGER) FROM t", "SELECT CAST(TRUNC((EXTRACT(EPOCH FROM CAST(a AS TIMESTAMP) - CAST(b AS TIMESTAMP)) / 86400.0)) AS INTEGER) FROM t"},
 	} {

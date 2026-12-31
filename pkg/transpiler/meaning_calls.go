@@ -16,11 +16,15 @@ import (
 // the ones of meaning_functions.go.
 
 // translateCalls rewrites or refuses those calls in stmt.
-func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
-	return rules.RewriteExpressions(stmt, func(e ast.Expression) (ast.Expression, error) {
+func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect) error {
+	var lines []int
+	return rewriteCalls(stmt, func(e ast.Expression) (ast.Expression, error) {
 		if b, ok := e.(*ast.BinaryExpression); ok {
 			translateLike(b, from, to)
-			return e, nil
+			return translateDateBinary(b, from, to)
+		}
+		if from == dOracle && to != dBigQuery && bareDateWord(e, "SYSTIMESTAMP") {
+			return currentTimestamp(to), nil
 		}
 		if q, ok := e.(*ast.SubqueryExpression); ok && to == dClickHouse {
 			return translateEmptyCount(q)
@@ -30,6 +34,9 @@ func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
 			return e, nil
 		}
 		name := strings.ToUpper(f.Name)
+		if dateFunction(name) && quotedDateCall(f, sql, &lines) {
+			return f, nil
+		}
 		if name == "STDDEV" || name == "VARIANCE" {
 			return translateSample(f, name, from, to)
 		}
@@ -58,8 +65,10 @@ func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
 			return translateSubstring(f, from, to)
 		case "LEFT", "RIGHT":
 			return translateEnds(f, name, from, to)
-		case "TRUNC":
-			return f, refuseDateTrunc(f, from, to)
+		case "TRUNC", "DATE_TRUNC", "TO_CHAR", "STRFTIME", "DATE_FORMAT":
+			return translateDateFormat(f, name, from, to)
+		case "DATE_ADD", "DATE_SUB", "ADDDATE", "SUBDATE", "DATEADD", "CURDATE", "CURRENT_DATE", "CURTIME", "GETUTCDATE", "SYSUTCDATETIME", "GETDATE", "NOW":
+			return translateDateCall(f, name, from, to)
 		case "MD5", "SHA1", "SHA":
 			return translateHash(f, name, from, to), nil
 		case "HEX", "TO_HEX":

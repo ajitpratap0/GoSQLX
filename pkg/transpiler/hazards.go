@@ -245,7 +245,7 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 	dMySQL:   mysqlFuncHazards,
 	dMariaDB: mysqlFuncHazards,
 	dPostgres: {
-		{"DATE_TRUNC", -1, []keywords.SQLDialect{dPostgres, dSnowflake}},
+		{"DATE_TRUNC", -1, []keywords.SQLDialect{dPostgres, dSnowflake, dClickHouse}},
 		{"GENERATE_SERIES", -1, []keywords.SQLDialect{dPostgres}},
 		{"ARRAY_AGG", -1, []keywords.SQLDialect{dPostgres, dSnowflake}},
 		{"TO_CHAR", -1, []keywords.SQLDialect{dPostgres, dOracle, dSnowflake}},
@@ -522,6 +522,9 @@ func (w *hazardWalk) replaceSlot(e reflect.Value, konst bool, pos models.Locatio
 		return nil
 	}
 	if w.from == dOracle {
+		if w.deferSysdate(x) {
+			return x
+		}
 		if repl, today := w.oracleToday(x); today {
 			return repl
 		}
@@ -602,7 +605,7 @@ func isCurrentTime(e ast.Expression, from keywords.SQLDialect) bool {
 		return from == dOracle && x != nil && (strings.EqualFold(x.Name, "SYSDATE") || strings.EqualFold(x.Name, "CURRENT_DATE")) &&
 			x.Table == "" && x.QuoteStyle == 0 && !x.Quoted
 	case *ast.FunctionCall:
-		return from == dSQLServer && x != nil && strings.EqualFold(x.Name, "GETDATE") && len(x.Arguments) == 0 &&
+		return from == dSQLServer && x != nil && x.NameQuote == 0 && strings.EqualFold(x.Name, "GETDATE") && len(x.Arguments) == 0 &&
 			x.Over == nil && x.Filter == nil && !x.Distinct
 	}
 	return false
@@ -1425,7 +1428,7 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 			Hint: "ClickHouse aggregates take no ordering; drop the ORDER BY if the order does not matter, or aggregate a sorted subquery and check the result"})
 		return
 	}
-	if w.checkValuesCall(f, pos) {
+	if f.NameQuote != 0 && dateFunction(strings.ToUpper(f.Name)) || w.checkValuesCall(f, pos) {
 		return
 	}
 	refused := false
@@ -1510,7 +1513,7 @@ func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value) {
 		}
 	case funcCallType:
 		if f := addr[ast.FunctionCall](v); f != nil {
-			if w.from == dOracle && (strings.EqualFold(f.Name, "TRUNC") || strings.EqualFold(f.Name, "ROUND")) {
+			if w.from == dOracle && f.NameQuote == 0 && (strings.EqualFold(f.Name, "TRUNC") || strings.EqualFold(f.Name, "ROUND")) {
 				// TRUNC/ROUND of a date shift to day precision in Oracle only.
 				for _, a := range f.Arguments {
 					w.markCurrentTimeBelow(a, strings.ToUpper(f.Name))
@@ -1644,7 +1647,7 @@ func (w *hazardWalk) translateFunction(f *ast.FunctionCall) {
 
 // translateSource rewrites the constructs of the source dialect that have an
 // exact equivalent in the target (see hazardWalk.visitSource and replaceSlot).
-func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
+func translateSource(stmt ast.Statement, from, to keywords.SQLDialect, oracleClocks bool) error {
 	if stmt == nil {
 		return nil
 	}
@@ -1652,6 +1655,7 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	// target, including the source dialect itself: written back as an
 	// identifier it would become a column.
 	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from))
+	full = full || oracleClocks
 	if !full && !stringDoubleQuotes(from) {
 		return nil
 	}

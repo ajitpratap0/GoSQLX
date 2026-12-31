@@ -27,6 +27,7 @@ import (
 // on PostgreSQL 16 and SQLite 3.55.
 func TestTranspileEngineSpellings(t *testing.T) {
 	runGapCases(t, []gapCase{
+		{name: "interval of a column", from: dMySQL, to: dPostgres, sql: "SELECT a + INTERVAL b DAY FROM t", want: "SELECT a + (b) * INTERVAL '1 DAY' FROM t"},
 		{name: "interval number quoted", from: dMySQL, to: dPostgres,
 			sql: "SELECT NOW() - INTERVAL 30 DAY", want: "SELECT NOW() - INTERVAL '30 DAY'"},
 		{name: "negative interval quoted", from: dMySQL, to: dPostgres,
@@ -34,7 +35,7 @@ func TestTranspileEngineSpellings(t *testing.T) {
 		{name: "quarter is three months", from: dMySQL, to: dPostgres,
 			sql: "SELECT a + INTERVAL 1 QUARTER FROM t", want: "SELECT a + INTERVAL '3 MONTH' FROM t"},
 		{name: "interval string unquoted", from: dPostgres, to: dMariaDB,
-			sql: "SELECT now() - INTERVAL '30 days'", want: "SELECT now() - INTERVAL 30 DAY"},
+			sql: "SELECT now() - INTERVAL '30 days'", want: "SELECT DATE_SUB(now(), INTERVAL 30 DAY)"},
 		{name: "interval string to ClickHouse", from: dPostgres, to: dClickHouse,
 			sql: "SELECT now() - INTERVAL '2 weeks'", want: "SELECT now() - INTERVAL 2 WEEK"},
 		{name: "CURRENT_TIMESTAMP() to PostgreSQL", from: dSnowflake, to: dPostgres,
@@ -135,7 +136,6 @@ func TestTranspileEngineSyntaxRefusals(t *testing.T) {
 		{dPostgres, dSQLite, "SELECT TRIM(BOTH 'x' FROM a) FROM t", "TRIM"},
 		{dMySQL, dPostgres, "SELECT BINARY a FROM t", "BINARY expression"},
 		{dMySQL, dPostgres, "SELECT DEFAULT(a) FROM t", "DEFAULT(column)"},
-		{dMySQL, dPostgres, "SELECT a + INTERVAL b DAY FROM t", "INTERVAL"},
 		{dPostgres, dMySQL, "SELECT a + INTERVAL '1 year 2 months' FROM t", "INTERVAL"},
 		{dSQLServer, dPostgres, "SELECT TRY_CAST(a AS INT) FROM t", "TRY_CAST"},
 		{dClickHouse, dPostgres, "SELECT any(a) FROM t", "ClickHouse any()"},
@@ -246,13 +246,13 @@ func TestTranspileEngineRunFixes(t *testing.T) {
 		{name: "SUM keeps its frame", from: dMySQL, to: dMariaDB,
 			sql:  "SELECT SUM(a) OVER (ORDER BY c ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM p",
 			want: "SELECT SUM(a) OVER (ORDER BY c ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM p"},
-		// PostgreSQL reads the string as an interval.
+		// A string base needs an explicit type.
 		{name: "date string minus days", from: dMySQL, to: dPostgres,
-			sql:  "SELECT id FROM t WHERE d > '2024-02-28' - INTERVAL 1 DAY",
-			want: "SELECT id FROM t WHERE d > CAST(CAST('2024-02-28' AS DATE) - INTERVAL '1 DAY' AS DATE)"},
+			sql:     "SELECT id FROM t WHERE d > '2024-02-28' - INTERVAL 1 DAY",
+			refusal: "CAST('...' AS DATE)"},
 		{name: "date string plus hours", from: dMySQL, to: dPostgres,
-			sql:  "SELECT INTERVAL 1 HOUR + '2024-02-28', '2024-02-28 10:00:00' - INTERVAL 1 DAY",
-			want: "SELECT CAST('2024-02-28' AS DATE) + INTERVAL '1 HOUR', CAST('2024-02-28 10:00:00' AS TIMESTAMP) - INTERVAL '1 DAY'"},
+			sql:     "SELECT INTERVAL 1 HOUR + '2024-02-28', '2024-02-28 10:00:00' - INTERVAL 1 DAY",
+			refusal: "CAST('...' AS DATE)"},
 		// A RANGE offset takes one sort key, and NULLs are outside the range.
 		{name: "RANGE interval to MySQL", from: dPostgres, to: dMySQL,
 			sql:  "SELECT SUM(a) OVER (ORDER BY c RANGE BETWEEN INTERVAL '1 day' PRECEDING AND CURRENT ROW) FROM p",

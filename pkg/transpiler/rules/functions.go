@@ -119,7 +119,7 @@ func portableStep(to keywords.SQLDialect) step {
 		if f := plainCall(e, 1, "NULLIFZERO"); f != nil && !nativeFunction(to, "NULLIFZERO") {
 			return &ast.FunctionCall{Name: "NULLIF", Arguments: []ast.Expression{f.Arguments[0], intLit(0)}}, nil
 		}
-		if f := plainCall(e, 0, "NOW"); f != nil {
+		if f := plainCall(e, 0, "NOW"); f != nil && f.NameQuote == 0 {
 			return currentTimestamp(f, to), nil
 		}
 		return e, nil

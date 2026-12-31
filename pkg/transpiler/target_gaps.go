@@ -355,6 +355,9 @@ func (w *hazardWalk) gapCall(f *ast.FunctionCall, pos models.Location) {
 		pos = f.Pos
 	}
 	name := strings.ToUpper(f.Name)
+	if f.NameQuote != 0 && dateFunction(name) {
+		return
+	}
 	w.gapHome(f, name, pos)
 	refuse := func(hint string) { w.refuseGap(name+"()", hint, pos) }
 	if len(f.WithinGroup) > 0 {

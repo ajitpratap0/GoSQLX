@@ -24,8 +24,8 @@ func TestTranspileReportsEveryRefusal(t *testing.T) {
 		want     []string // "statement line:column construct"
 	}{
 		{"one statement", cmMySQL, cmPostgres,
-			"SELECT DATE_FORMAT(a, '%Y'),\n FIND_IN_SET('x', b), IFNULL(c, 0) FROM t",
-			[]string{"1 1:8 DATE_FORMAT", "1 2:2 FIND_IN_SET"}},
+			"SELECT DATE_FORMAT(a, '%Y'), FIND_IN_SET('z', a),\n FIND_IN_SET('x', b), IFNULL(c, 0) FROM t",
+			[]string{"1 1:30 FIND_IN_SET", "1 2:2 FIND_IN_SET"}},
 		{"population aggregates", cmMySQL, cmPostgres,
 			"SELECT STDDEV (a), `VARIANCE`(b), FIND_IN_SET('x', c) FROM t; SELECT 1; SELECT STD (d) FROM u",
 			[]string{"1 1:8 STDDEV", "1 1:20 VARIANCE", "1 1:35 FIND_IN_SET", "3 1:80 STD"}},

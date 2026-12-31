@@ -225,9 +225,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	nullKeys := from != to && words.has(wordOrder) && words.has(wordNull)
 	countAll := countAllNeeded(from, to) && words.has(wordAll)
 	translate := !prefilter || translateSourceNeeded(sql, src, from)
+	oracleClocks := from == dOracle && to == dRedshift && (containsFold(sql, "sysdate") || containsFold(sql, "systimestamp"))
 	// Calls and writes whose text both dialects accept but whose result
 	// differs (meaning_calls.go, meaning_dml.go).
-	calls := from != to && (words.has(wordsOfMeaning) || strings.IndexByte(sql, '\\') >= 0 && containsFold(sql, "like") ||
+	calls := from != to && (words.has(wordsOfMeaning) || dateCallsNeeded(words, sql, to) || strings.IndexByte(sql, '\\') >= 0 && containsFold(sql, "like") ||
 		to == keywords.DialectClickHouse && hasNestedSelect(sql))
 	writes := from != to && (words.has(wordUpdate|wordDelete) || to == keywords.DialectClickHouse && words.has(wordLeft))
 	// Decided once: it reads the whole source, so asking again for every
@@ -273,7 +274,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// Source-side semantic rewrites see the tree exactly as parsed, so they
 		// run before any rule re-quotes or retargets it (see hazards.go).
 		if translate {
-			if err := translateSource(stmt, from, to); err != nil {
+			if err := translateSource(stmt, from, to, oracleClocks); err != nil {
 				refused.add(i, err)
 			}
 		}
@@ -282,7 +283,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 		// Before NULL ordering copies sort keys into CASE expressions.
 		if calls {
-			if err := translateCalls(stmt, from, to); err != nil {
+			if err := translateCalls(stmt, sql, from, to); err != nil {
 				refused.add(i, err)
 				continue
 			}

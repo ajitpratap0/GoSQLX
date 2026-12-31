@@ -63,6 +63,15 @@ class UnsupportedDialectError(GoSQLXError, ValueError):
     pass
 
 
+class SchemaError(GoSQLXError):
+    """Raised when the ``schema`` argument holds no readable CREATE TABLE.
+
+    ``line`` and ``column`` are positions in ``schema``, not in the SQL.
+    """
+
+    pass
+
+
 class TranspileError(GoSQLXError):
     """Raised when SQL cannot be transpiled from one dialect to another."""
 

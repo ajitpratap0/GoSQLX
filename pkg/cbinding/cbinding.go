@@ -50,6 +50,9 @@
 //	gosqlx_lint(sql, options_json)                 - run the `gosqlx lint` rules (L001-L010, or all 30 with "profile": "full")
 //	gosqlx_security_scan(sql)                      - scan SQL for injection patterns
 //	gosqlx_transpile(sql, from, to)                - convert SQL between dialects
+//	gosqlx_optimize(sql, dialect)                  - advice of the optimizer rules
+//	gosqlx_check_schema(sql, ddl, dialect)         - check tables and columns against CREATE TABLE statements
+//	gosqlx_lineage(sql, ddl, dialect)              - table columns behind each result column of a SELECT
 //	gosqlx_dialects()                              - list the accepted dialect names
 //
 // The *_dialect variants take the dialect as a plain C string rather than an

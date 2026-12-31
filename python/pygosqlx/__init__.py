@@ -54,27 +54,41 @@ Usage:
     scan = pygosqlx.security_scan("SELECT * FROM users WHERE id = 1 OR 1=1 --")
     print(scan.is_clean, scan.has_critical)
 
+    # Check names against a schema, and trace result columns to tables
+    schema = "CREATE TABLE users (id INT, name TEXT)"
+    print(pygosqlx.check_schema("SELECT age FROM users", schema).valid)  # False
+    print(pygosqlx.lineage("SELECT name AS n FROM users", schema).outputs[0].inputs)
+
     # Convert between dialects
     print(pygosqlx.transpile("CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY)",
                              "mysql", "postgresql"))
 """
 
 from pygosqlx.core import (
+    LineageOutput,
+    LineageResult,
     LintResult,
     LintViolation,
     Metadata,
+    OptimizationResult,
     ParseResult,
     QualifiedName,
+    SchemaCheckResult,
+    SchemaIssue,
     SecurityFinding,
     SecurityScanResult,
+    Suggestion,
     ValidationResult,
+    check_schema,
     dialects,
     extract_columns,
     extract_functions,
     extract_metadata,
     extract_tables,
     format,
+    lineage,
     lint,
+    optimize,
     parse,
     security_scan,
     transpile,
@@ -86,6 +100,7 @@ from pygosqlx.exceptions import (
     FormatError,
     GoSQLXError,
     ParseError,
+    SchemaError,
     TranspileError,
     UnsupportedDialectError,
     ValidationError,
@@ -104,6 +119,9 @@ __all__ = [
     "extract_metadata",
     "lint",
     "security_scan",
+    "optimize",
+    "check_schema",
+    "lineage",
     "transpile",
     "dialects",
     "version",
@@ -116,11 +134,18 @@ __all__ = [
     "LintViolation",
     "SecurityScanResult",
     "SecurityFinding",
+    "OptimizationResult",
+    "Suggestion",
+    "SchemaCheckResult",
+    "SchemaIssue",
+    "LineageResult",
+    "LineageOutput",
     # Exceptions
     "GoSQLXError",
     "ParseError",
     "FormatError",
     "ValidationError",
     "TranspileError",
+    "SchemaError",
     "UnsupportedDialectError",
 ]

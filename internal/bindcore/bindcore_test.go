@@ -22,6 +22,15 @@ func TestOptimize(t *testing.T) {
 	}
 }
 
+func TestBlankInput(t *testing.T) {
+	if got, err := Optimize(" -- nothing\n", ""); err != nil || got.Score != 100 || len(got.Suggestions) != 0 {
+		t.Errorf("Optimize = %+v, %v", got, err)
+	}
+	if got, err := CheckSchema(";", ddl, ""); err != nil || !got.Valid {
+		t.Errorf("CheckSchema = %+v, %v", got, err)
+	}
+}
+
 func TestCheckSchema(t *testing.T) {
 	for sql, want := range map[string]string{
 		"SELECT id, name FROM users":           "",

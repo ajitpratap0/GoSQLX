@@ -1816,7 +1816,14 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 			writeStmt(buf, exec)
 		} else if i.Query != nil {
 			buf.WriteByte(' ')
+			n := i.extrasRO().TrailingSettingsParens
+			writeRepeated(buf, '(', n)
 			writeStmt(buf, i.Query)
+			writeRepeated(buf, ')', n)
+			if settings := i.extrasRO().TrailingSettings; len(settings) > 0 {
+				buf.WriteString(" SETTINGS ")
+				writeQuerySettings(buf, settings)
+			}
 		} else if len(i.Values) > 0 {
 			buf.WriteString(" VALUES ")
 			if i.extrasRO().ValuesParam && len(i.Values) == 1 {

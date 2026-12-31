@@ -126,7 +126,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		// merge(...), values(...), null(...).
 		funcName := p.currentToken.Token.Value
 		p.advance() // Consume the function name
-		funcCall, ferr := p.parseFunctionCall(funcName)
+		funcCall, ferr := p.parseTableFunctionArguments(funcName)
 		if ferr != nil {
 			return tableRef, ferr
 		}
@@ -479,7 +479,7 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
 		return p.snowflakeSemanticView(ref)
 	}
-	call, err := p.parseFunctionCall(ref.Name)
+	call, err := p.parseTableFunctionArguments(ref.Name)
 	if err != nil {
 		return err
 	}

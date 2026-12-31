@@ -93,6 +93,9 @@ func (p *Parser) parseFromFirstSelect() (ast.Statement, error) {
 	}
 	p.advance() // Consume SELECT
 	left, err := p.parseSelectBody(from)
+	if err == nil && p.isSettingsKeyword() {
+		err = p.finishSelectOperandSettings(left)
+	}
 	if err != nil {
 		return nil, err
 	}

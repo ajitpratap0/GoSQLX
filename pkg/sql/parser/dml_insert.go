@@ -83,7 +83,7 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		if !p.isType(models.TokenTypeLParen) {
 			return nil, p.expectedError("(")
 		}
-		fn, err := p.parseFunctionCall(name)
+		fn, err := p.parseTableFunctionArguments(name)
 		if err != nil {
 			return nil, err
 		}
@@ -230,11 +230,17 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	case p.isSubqueryStart(), p.isInsertQueryParenStart():
 		// INSERT ... SELECT, INSERT ... WITH cte AS (...) SELECT (#537), or a
 		// parenthesized query INSERT INTO t [(cols)] (SELECT ...) (#610).
+		queryStart := p.currentPos
 		qe, err := p.parseInsertQuery()
 		if err != nil {
 			return nil, err
 		}
 		stmt.Query = qe
+		if p.isSettingsKeyword() {
+			if err := p.parseTrailingInsertSettings(stmt, queryStart); err != nil {
+				return nil, err
+			}
+		}
 	case p.isType(models.TokenTypeValues):
 		p.advance() // Consume VALUES
 		if p.isHostListParam() {
@@ -873,7 +879,9 @@ func (p *Parser) parseInsertSourceQuery() (ast.Statement, error) {
 		}
 		p.advance() // Consume )
 	}
-	p.recordQueryParens(stmt, parens)
+	if !p.isSettingsKeyword() {
+		p.recordQueryParens(stmt, parens)
+	}
 	return stmt, nil
 }
 

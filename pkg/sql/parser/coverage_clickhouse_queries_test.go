@@ -239,3 +239,25 @@ func TestClickHouseQueryExpressionVariants(t *testing.T) {
 	rejectClickHouseQueryIn(t, "SELECT 1 WHERE EXISTS (EXPLAIN SELECT 1)", keywords.DialectClickHouse)
 	rejectClickHouseQueryIn(t, "SELECT a FROM t WHERE a AS b", keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectGeneric)
 }
+
+func TestClickHouseQuerySettingsPlacementVariants(t *testing.T) {
+	outer := clickHouseQueryTree(t, "SELECT * FROM (SELECT 1 SETTINGS max_threads = 1 UNION ALL SELECT 2 SETTINGS max_threads = 2)").(*ast.SelectStatement)
+	set := outer.From[0].SetSubquery
+	for i, operand := range []ast.Statement{set.Left, set.Right} {
+		s := operand.(*ast.SelectStatement)
+		if len(s.Settings) != 1 || !s.DialectExtras().LocalSettings || s.Settings[0].Value.(*ast.LiteralValue).SQL() != []string{"1", "2"}[i] {
+			t.Fatalf("unexpected settings for operand %d: %#v", i, s.Settings)
+		}
+	}
+	insert := clickHouseQueryTree(t, "INSERT INTO t (SELECT 1) SETTINGS max_threads = 1").(*ast.InsertStatement)
+	if len(insert.DialectExtras().TrailingSettings) != 1 || insert.DialectExtras().TrailingSettingsParens != 1 || len(insert.Query.(*ast.SelectStatement).Settings) != 0 {
+		t.Fatalf("unexpected INSERT settings: %#v", insert.DialectExtras())
+	}
+	for _, sql := range []string{
+		"SELECT * FROM ((SELECT 1) SETTINGS max_threads = 1)",
+		"SELECT * FROM (SELECT 1 SETTINGS max_threads = 1 FORMAT Null)",
+		"SELECT mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)",
+	} {
+		rejectClickHouseQueryIn(t, sql, keywords.DialectClickHouse)
+	}
+}

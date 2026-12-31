@@ -213,3 +213,17 @@ SELECT 1 WHERE 1 IN (1 AS x, x + 1)
 SELECT a FROM t PREWHERE a AS p WHERE p AS w GROUP BY a AS g HAVING g AS h ORDER BY a AS o
 SELECT a FROM t QUALIFY a AS q
 SELECT json.items[][1].name FROM t
+SELECT * FROM (SELECT 1 SETTINGS max_threads = 1 UNION ALL SELECT 2 SETTINGS max_threads = 2)
+SELECT * FROM (SELECT 1 UNION ALL (SELECT 2 SETTINGS max_threads = 1))
+WITH c AS (WITH d AS (SELECT 1) SELECT * FROM d SETTINGS max_threads = 1) SELECT * FROM c
+INSERT INTO t (SELECT 1) SETTINGS max_threads = 1 FORMAT Null
+INSERT INTO t (SELECT 1 SETTINGS max_threads = 1)
+INSERT INTO t SETTINGS max_threads = 1 SELECT 1 SETTINGS max_threads = 1
+SELECT * FROM postgresql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)
+SELECT * FROM url('https://localhost/f.csv', 'CSV', 'x Int32', SETTINGS connect_timeout = 1)
+SELECT * FROM file('f.csv', 'CSV', SETTINGS connect_timeout = 1)
+SELECT * FROM mysql(SETTINGS connect_timeout = 1)
+SELECT * FROM mysql(conn, SETTINGS connect_timeout = 1)
+INSERT INTO FUNCTION file('a.csv', SETTINGS x = 1) SELECT 1
+DESCRIBE TABLE mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)
+SELECT 1 SETTINGS max_threads = 1 |> WHERE 1

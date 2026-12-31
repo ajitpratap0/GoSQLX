@@ -302,6 +302,9 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 			if s.Extras.FunctionPartitionBy != nil {
 				return "INSERT INTO FUNCTION PARTITION BY"
 			}
+			if len(s.Extras.TrailingSettings) > 0 {
+				return "ClickHouse INSERT source SETTINGS"
+			}
 			if name := clickHouseMapSettingsSyntax(s.Extras.Settings); name != "" {
 				return name
 			}

@@ -1854,8 +1854,7 @@ func (p *Parser) isWindowClauseKeywordAt() bool {
 // isSettingsKeyword returns true if the current token is the ClickHouse
 // SETTINGS keyword. Must not be consumed as a table alias.
 func (p *Parser) isSettingsKeyword() bool {
-	return p.dialect == string(keywords.DialectClickHouse) &&
-		p.isUnquotedWord("SETTINGS")
+	return len(p.currentToken.Token.Value) == len("SETTINGS") && p.dialectTyped == dialect.ClickHouse && p.isUnquotedWord("SETTINGS")
 }
 
 // isReturningKeyword reports whether the current token is an unquoted

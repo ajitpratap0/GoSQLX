@@ -709,7 +709,13 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 		sb.WriteString(strings.TrimPrefix(exec.SQL(), exec.Keyword))
 	} else if i.Query != nil {
 		sb.WriteString(f.clauseSep())
+		n := insertExtras(i).TrailingSettingsParens
+		sb.WriteString(strings.Repeat("(", n))
 		sb.WriteString(formatStatement(i.Query, nestedOpts(opts)))
+		sb.WriteString(strings.Repeat(")", n))
+		if settings := insertExtras(i).TrailingSettings; len(settings) > 0 {
+			writeInsertSettings(sb, f, settings)
+		}
 	} else if len(i.Values) > 0 {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("VALUES"))

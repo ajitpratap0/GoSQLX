@@ -20,17 +20,37 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
-// finishNestedQuerySettings consumes a SELECT suffix at the current query
-// boundary, before the caller consumes a closing parenthesis or an INSERT
-// resumes parsing. A statement-level SELECT handles its own suffix.
+// finishSelectOperandSettings reads settings before looking for a set
+// operator. The final operand may keep the existing statement-level
+// translation of operational settings.
+func (p *Parser) finishSelectOperandSettings(stmt ast.Statement) error {
+	sel, ok := stmt.(*ast.SelectStatement)
+	if !ok {
+		return nil
+	}
+	if err := p.parseTrailingSelectSettings(sel); err != nil {
+		return err
+	}
+	if p.setOperatorPrecedence() != 0 || p.isType(models.TokenTypePipeInput) {
+		sel.EnsureExtras().LocalSettings = true
+	}
+	return nil
+}
+
+// finishNestedQuerySettings marks the final SELECT's suffix as local to a
+// subquery or INSERT source. FORMAT is a statement-level option.
 func (p *Parser) finishNestedQuerySettings(stmt ast.Statement, err error) (ast.Statement, error) {
-	if err != nil || p.dialectTyped != dialect.ClickHouse || !p.isSettingsKeyword() {
+	if err != nil || p.dialectTyped != dialect.ClickHouse {
 		return stmt, err
 	}
-	if err := p.parseTrailingSelectSettings(stmt); err != nil {
-		return nil, err
+	if sel := rightmostSelect(stmt); sel != nil {
+		if p.isType(models.TokenTypeRParen) && sel.DialectExtras().OutputFormat != "" {
+			return nil, p.expectedError("FORMAT outside the subquery")
+		}
+		if len(sel.Settings) > 0 {
+			sel.EnsureExtras().LocalSettings = true
+		}
 	}
-	rightmostSelect(stmt).EnsureExtras().LocalSettings = true
 	return stmt, nil
 }
 
@@ -56,7 +76,17 @@ func (p *Parser) parseInsertFunctionPartition(stmt *ast.InsertStatement) error {
 	return nil
 }
 
-// pushClickHouseFunctionSettings reads the final argument of mysql(...).
+func (p *Parser) parseFunctionCall(name string) (*ast.FunctionCall, error) {
+	return p.parseFunctionCallWithTableSettings(name, false)
+}
+
+// ClickHouse enables the final SETTINGS argument in a table-function call
+// even when its name is unknown. Scalar calls have ordinary arguments.
+func (p *Parser) parseTableFunctionArguments(name string) (*ast.FunctionCall, error) {
+	return p.parseFunctionCallWithTableSettings(name, p.dialectTyped == dialect.ClickHouse)
+}
+
+// pushClickHouseFunctionSettings reads the final argument of a table function.
 func (p *Parser) pushClickHouseFunctionSettings() error {
 	pos := p.currentLocation()
 	settings, err := p.parseInsertSettings()
@@ -67,5 +97,20 @@ func (p *Parser) pushClickHouseFunctionSettings() error {
 		return p.expectedError(") after table function SETTINGS")
 	}
 	p.exprPushOutOfLine(&ast.FunctionSettingsArgument{Settings: settings, Pos: pos})
+	return nil
+}
+
+func (p *Parser) parseTrailingInsertSettings(stmt *ast.InsertStatement, queryStart int) error {
+	parens := 0
+	for i := queryStart; i < p.currentPos && p.tokens[i].Token.Type == models.TokenTypeLParen; i++ {
+		parens++
+	}
+	settings, err := p.parseInsertSettings()
+	if err != nil {
+		return err
+	}
+	extras := stmt.EnsureExtras()
+	extras.TrailingSettings = settings
+	extras.TrailingSettingsParens = parens
 	return nil
 }

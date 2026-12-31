@@ -75,3 +75,10 @@ func TestClickHouseQueryExpressionVariantRefusals(t *testing.T) {
 	wantRefusal(t, "SELECT (1, 2,)", dClickHouse, dPostgres, "tuple trailing comma")
 	wantRefusal(t, "SELECT 0x1.8", dClickHouse, dPostgres, "hexadecimal floating-point literal")
 }
+
+func TestClickHouseQuerySettingsPlacementRefusals(t *testing.T) {
+	wantRefusal(t, "SELECT 1 SETTINGS max_threads = 1 UNION ALL SELECT 2",
+		dClickHouse, dPostgres, "ClickHouse query SETTINGS")
+	wantRefusal(t, "INSERT INTO t (SELECT 1) SETTINGS max_threads = 1",
+		dClickHouse, dPostgres, "ClickHouse INSERT source SETTINGS")
+}

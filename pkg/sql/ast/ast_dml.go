@@ -206,7 +206,9 @@ type InsertDialectFields struct {
 	TableFunction       *FunctionCall
 	FunctionPartitionBy Expression // PARTITION BY for a ClickHouse table-function target
 	// Settings is the ClickHouse INSERT ... SETTINGS name = value list.
-	Settings []QuerySetting
+	Settings               []QuerySetting
+	TrailingSettings       []QuerySetting // SETTINGS outside a parenthesized INSERT source
+	TrailingSettingsParens int            // parentheses that separate the source from its trailing SETTINGS
 	// DataFormat is the ClickHouse FORMAT name of the inserted data
 	// (INSERT INTO t FORMAT CSV).
 	DataFormat  string
@@ -306,6 +308,7 @@ func (d InsertDialectFields) insertDialectChildren(children []Node) []Node {
 			children = append(children, v)
 		}
 	}
+	children = appendSettingValues(children, d.TrailingSettings)
 	children = appendExprChild(children, d.Infile)
 	children = appendExprChild(children, d.Compression)
 	if d.MultiTable != nil {

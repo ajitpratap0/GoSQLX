@@ -41,6 +41,9 @@ import (
 func (p *Parser) parseSelectWithSetOperations() (ast.Statement, error) {
 	// Parse the first SELECT statement
 	leftStmt, err := p.parseSelectStatement()
+	if err == nil && p.isSettingsKeyword() {
+		err = p.finishSelectOperandSettings(leftStmt)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -262,6 +265,9 @@ func (p *Parser) parseSetOperand(operationLiteral string) (ast.Statement, bool, 
 	p.advance() // Consume SELECT
 
 	stmt, err := p.parseSelectStatement()
+	if err == nil && p.isSettingsKeyword() {
+		err = p.finishSelectOperandSettings(stmt)
+	}
 	if err != nil {
 		return nil, false, goerrors.InvalidSetOperationError(
 			operationLiteral,
@@ -323,7 +329,7 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 		return stmt, p.attachValuesTail(v, stmt)
 	case models.TokenTypeFrom:
 		if p.fromQueryAllowed() {
-			return p.parseFromQuery()
+			return p.finishNestedQuerySettings(p.parseFromQuery())
 		}
 	}
 	return nil, p.expectedError(ctx)

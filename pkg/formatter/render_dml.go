@@ -217,20 +217,22 @@ func writeInsertHead(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 // writeInsertBeforeSource writes ClickHouse SETTINGS and PostgreSQL
 // OVERRIDING ... VALUE, which sit between the column list and the source.
 func writeInsertBeforeSource(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStatement) {
-	if len(insertExtras(i).Settings) > 0 {
-		sb.WriteString(" ")
-		sb.WriteString(f.kw("SETTINGS"))
-		sb.WriteString(" ")
-		for k := range insertExtras(i).Settings {
-			if k > 0 {
-				sb.WriteString(", ")
-			}
-			sb.WriteString(insertExtras(i).Settings[k].SQL())
-		}
+	if settings := insertExtras(i).Settings; len(settings) > 0 {
+		writeInsertSettings(sb, f, settings)
 	}
 	if t := ast.OverridingText(insertExtras(i).Overriding); t != "" {
 		sb.WriteString(" ")
 		sb.WriteString(f.kw("OVERRIDING " + t + " VALUE"))
+	}
+}
+
+func writeInsertSettings(sb *strings.Builder, f *nodeFormatter, settings []ast.QuerySetting) {
+	sb.WriteString(f.kw(" SETTINGS "))
+	for i := range settings {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(settings[i].SQL())
 	}
 }
 

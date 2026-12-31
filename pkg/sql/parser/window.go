@@ -28,7 +28,7 @@ import (
 )
 
 // SUM(salary) OVER (PARTITION BY dept ORDER BY date ROWS UNBOUNDED PRECEDING) -> window function with frame
-func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
+func (p *Parser) parseFunctionCallWithTableSettings(funcName string, tableSettings bool) (*ast.FunctionCall, error) {
 	// Expect opening parenthesis
 	if !p.isType(models.TokenTypeLParen) {
 		return nil, p.expectedError("(")
@@ -81,6 +81,13 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		// call skips those checks.
 		quirky := hasQuirkyArgs(funcName)
 		for !p.isType(models.TokenTypeOrder) {
+			if tableSettings && p.isSettingsKeyword() {
+				if err := p.pushClickHouseFunctionSettings(); err != nil {
+					p.exprDrop(argBase)
+					return nil, err
+				}
+				break
+			}
 			var arg ast.Expression
 			var err error
 			form := argPlain
@@ -659,8 +666,6 @@ func hasQuirkyArgs(funcName string) bool {
 	switch len(funcName) {
 	case 4:
 		return equalsUpper(funcName, "VIEW")
-	case 5:
-		return funcName[0]|0x20 == 'm' && equalsUpper(funcName, "MYSQL")
 	case 6:
 		return equalsUpper(funcName, "CURSOR") || equalsUpper(funcName, "STRUCT")
 	case 8:

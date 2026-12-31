@@ -88,6 +88,9 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 	for i := range d.Settings {
 		releaseExpression(d.Settings[i].Value, mode)
 	}
+	for i := range d.TrailingSettings {
+		releaseExpression(d.TrailingSettings[i].Value, mode)
+	}
 	if m := d.MultiTable; m != nil {
 		for i := range m.Branches {
 			b := &m.Branches[i]

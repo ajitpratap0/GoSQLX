@@ -418,8 +418,22 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 		if r.from != r.to {
 			return nil, r.checkEngineForm(e)
 		}
-	case *TypedLiteral, *IntervalExpression, *FieldAccessExpression, *StaticMemberExpression,
-		*AtTimeZoneExpression, *NextValueForExpression:
+	case *CollateExpression:
+		if collationNeedsParens(x, r.to) {
+			out := *x
+			out.Expr = &ParenthesizedExpression{Expr: x.Expr, Pos: x.Pos}
+			return &out, nil
+		}
+	case *AtTimeZoneExpression:
+		if zoneNeedsParens(x, r.to) {
+			out := *x
+			out.Zone = &ParenthesizedExpression{Expr: x.Zone, Pos: x.Pos}
+			return &out, nil
+		}
+		if r.from != r.to {
+			return nil, r.checkEngineForm(e)
+		}
+	case *TypedLiteral, *IntervalExpression, *FieldAccessExpression, *StaticMemberExpression, *NextValueForExpression:
 		if r.from != r.to {
 			return nil, r.checkEngineForm(e)
 		}

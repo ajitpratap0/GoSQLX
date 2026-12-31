@@ -138,3 +138,25 @@ func TestOperatorBindingOracle(t *testing.T) {
 	}
 	bindingReject(t, "oracle", "SELECT * FROM t SUBPARTITION (p,q)")
 }
+
+func TestOperatorBindingPostfix(t *testing.T) {
+	const sql = `SELECT ts AT TIME ZONE tz COLLATE "C" FROM t`
+	s := bindingSelect(t, "postgresql", sql)
+	z := s.Columns[0].(*ast.AtTimeZoneExpression)
+	c := z.Zone.(*ast.CollateExpression)
+	if !c.Quoted || c.Collation != "C" || c.Expr.(*ast.Identifier).Name != "tz" {
+		t.Fatal(s.SQL())
+	}
+	other := bindingSelect(t, "oracle", sql).Columns[0].(*ast.CollateExpression)
+	if _, ok := other.Expr.(*ast.AtTimeZoneExpression); !ok {
+		t.Fatal(other.SQL())
+	}
+	const variant = "SELECT -v:k::NUMBER FROM t"
+	u := bindingSelect(t, "snowflake", variant).Columns[0].(*ast.UnaryExpression)
+	cast := u.Expr.(*ast.CastExpression)
+	path := cast.Expr.(*ast.VariantPath)
+	if u.Operator != ast.Minus || cast.Type != "NUMBER" || path.Root.(*ast.Identifier).Name != "v" || path.Segments[0].Name != "k" {
+		t.Fatal(u.SQL())
+	}
+	bindingReject(t, "postgresql", variant)
+}

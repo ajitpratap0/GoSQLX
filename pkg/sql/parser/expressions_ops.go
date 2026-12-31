@@ -515,7 +515,7 @@ func (p *Parser) parsePostfixOperators(left ast.Expression) (ast.Expression, err
 			p.advance() // Consume AT
 			p.advance() // Consume TIME
 			p.advance() // Consume ZONE
-			zone, err := p.parseCastOperand()
+			zone, err := p.parseZoneOperand()
 			if err != nil {
 				return nil, err
 			}
@@ -542,12 +542,6 @@ func (p *Parser) isAtTimeZone() bool {
 	return p.peekValueIs(1, "TIME") && p.peekValueIs(2, "ZONE")
 }
 
-// parseCastOperand parses a primary expression with any trailing :: casts,
-// the operand of AT TIME ZONE ('UTC'::text).
-func (p *Parser) parseCastOperand() (ast.Expression, error) {
-	return p.parsePrimaryWithCasts()
-}
-
 // parsePrimaryWithCasts parses a primary expression and the :: casts that
 // follow it, which bind tighter than any operator, prefix signs included. In
 // SQL Server the CLR member access on a call result binds as tightly, so it
@@ -561,6 +555,9 @@ func (p *Parser) parsePrimaryWithCasts() (ast.Expression, error) {
 	operand, err := p.parsePrimaryExpression()
 	if err != nil {
 		return nil, err
+	}
+	if p.isType(models.TokenTypeColon) && p.dialectTyped == dialect.Snowflake {
+		return p.parseVariantOperand(operand)
 	}
 	sqlServerMember := p.IsSQLServer()
 	if sqlServerMember && p.isType(models.TokenTypePeriod) {

@@ -71,3 +71,22 @@ func (p *Parser) parseSQLiteConcat(left ast.Expression) (ast.Expression, error) 
 	}
 	return left, nil
 }
+
+// In PostgreSQL the zone operand includes COLLATE but stops before the
+// next AT TIME ZONE, so chained conversions remain left associative.
+func (p *Parser) parseZoneOperand() (ast.Expression, error) {
+	zone, err := p.parsePrimaryWithCasts()
+	for err == nil && p.isType(models.TokenTypeCollate) && p.dialectTyped == dialect.PostgreSQL {
+		zone, err = p.parseCollateSuffix(zone)
+	}
+	return zone, err
+}
+
+// Snowflake path access binds inside both a cast and a prefix sign.
+func (p *Parser) parseVariantOperand(root ast.Expression) (ast.Expression, error) {
+	path, err := p.parseSnowflakeVariantPath(root)
+	if err != nil {
+		return nil, err
+	}
+	return p.parsePostfixCasts(path)
+}

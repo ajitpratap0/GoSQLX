@@ -52,3 +52,10 @@ func TestOperatorBindingOracle(t *testing.T) {
 	}
 	bindingRefusal(t, dOracle, "SELECT * FROM t SUBPARTITION (p)", "SUBPARTITION")
 }
+
+func TestOperatorBindingPostfix(t *testing.T) {
+	const sql = `SELECT ts AT TIME ZONE tz COLLATE "C" FROM t`
+	bindingOutput(t, dPostgres, dSnowflake, sql, `SELECT ts AT TIME ZONE (tz COLLATE "C") FROM t`)
+	bindingOutput(t, dSnowflake, dPostgres, sql, `SELECT (ts AT TIME ZONE tz) COLLATE "C" FROM t`)
+	bindingRefusal(t, dSnowflake, "SELECT -v:k::NUMBER FROM t", "Snowflake : path")
+}

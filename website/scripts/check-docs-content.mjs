@@ -38,7 +38,7 @@ function realLintFlags() {
     if (f !== 'lint.go') continue;
     const utils = readFileSync(join(repoRoot, 'cmd', 'gosqlx', 'cmd', 'cmd_utils.go'), 'utf8');
     for (const [, helper] of text.matchAll(/^\t(add\w+)\(lintCmd\)/gm)) {
-      const body = utils.match(new RegExp(`^func ${helper}\\(cmd \\*cobra\\.Command\\) \\{\\n([\\s\\S]*?)^\\}`, 'm'))?.[1] ?? '';
+      const body = utils.split(`\nfunc ${helper}(cmd *cobra.Command) {\n`)[1]?.split('\n}')[0] ?? '';
       for (const m of body.matchAll(/cmd\.Flags\(\)\.\w+\("([a-z-]+)"/g)) flags.add(`--${m[1]}`);
     }
   }

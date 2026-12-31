@@ -370,6 +370,12 @@ func (p *Parser) beginOpensBlockAt(i int) bool {
 			return false
 		}
 		t := &p.tokens[i+1]
+		if i+2 < len(p.tokens) && p.tokens[i+2].Token.Type == models.TokenTypeColon &&
+			(p.IsMySQL() || p.isMariaDB()) && p.isNamePartAt(i+1) {
+			// BEGIN b2: LOOP ... END LOOP b2: a label utilityWord does not
+			// report (long, quoted or holding digits).
+			return true
+		}
 		if p.IsOracle() && p.isBareNameAt(i+1) {
 			// A name utilityWord does not report (longer than its bound or
 			// holding digits): BEGIN dbms_redefinition.f(1); ... A

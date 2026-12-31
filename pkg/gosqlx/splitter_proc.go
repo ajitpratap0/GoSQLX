@@ -630,6 +630,12 @@ func (s *procState) beginIsBlock(src string, j int) bool {
 			return true
 		case '<':
 			return end+1 < len(src) && src[end+1] == '<'
+		case '`':
+			// BEGIN `label`: LOOP ... END LOOP (MySQL)
+			if n := strings.IndexByte(src[end+1:], '`'); n >= 0 {
+				_, c, _ = peekWordWithHash(src, end+n+2, hashComments)
+				return c == ':'
+			}
 		}
 		return false
 	}

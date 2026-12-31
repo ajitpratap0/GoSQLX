@@ -16,9 +16,10 @@ package ast
 
 // ColumnPosition represents the position of a column in a table
 type ColumnPosition struct {
-	First    bool
-	After    *Ident
-	Position int
+	First     bool
+	After     *Ident
+	AfterPath *ObjectName // ClickHouse AFTER Nested.column
+	Position  int
 }
 
 // Partition represents table partitioning information

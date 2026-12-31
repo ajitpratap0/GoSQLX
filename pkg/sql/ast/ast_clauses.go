@@ -717,6 +717,8 @@ type ColumnDef struct {
 	// identifiers (a INTEGER name TEXT); Type is then rendered verbatim
 	// instead of being quoted as one name.
 	FreeFormType bool
+	NamePath     bool // ClickHouse ALTER TABLE Nested column name
+	nameDots     NameDots
 	WithOptions  bool // PostgreSQL typed table column
 }
 

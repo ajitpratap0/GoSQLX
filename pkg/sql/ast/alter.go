@@ -264,6 +264,9 @@ type AlterTableOperation struct {
 	Assignments   []UpdateExpression
 	PartitionExpr Expression
 	Where         Expression
+	PartitionMode ClickHousePartitionMode
+	ClickHouse    *ClickHouseAlterFields
+	ActionParens  bool // ClickHouse parenthesized ALTER TABLE action
 
 	// Structured MySQL partition actions; Keyword identifies the action.
 	Partitioning         *PartitionBy
@@ -360,7 +363,8 @@ const (
 	// AlterPartitioning is a structured MySQL partition action.
 	AlterPartitioning
 	AddExternalPartition
-	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
+	SetDefaultCollate    // BigQuery SET DEFAULT COLLATE string
+	ClickHouseAlterTable // action described by ClickHouseAlterFields
 )
 
 // RoleOption represents an option in ROLE statement

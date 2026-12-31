@@ -353,6 +353,10 @@ func (a *AlterTableOperation) CollateDots() NameDots { return a.collateDots }
 // SetCollateDots records the dots of Collate that are text of a part.
 func (a *AlterTableOperation) SetCollateDots(d NameDots) { a.collateDots = d }
 
+func (c *ColumnDef) NameDots() NameDots { return c.nameDots }
+
+func (c *ColumnDef) SetNameDots(d NameDots) { c.nameDots = d }
+
 // TableDots returns the dots of Table that are text of a part.
 func (a *AlterPolicyOperation) TableDots() NameDots { return a.tableDots }
 

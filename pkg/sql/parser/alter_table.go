@@ -26,6 +26,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -78,6 +79,10 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 
 	for {
 		opPos, opStart := p.currentLocation(), p.currentPos
+		wrapped := p.isType(models.TokenTypeLParen) && p.dialectTyped == dialect.ClickHouse
+		if wrapped {
+			p.advance()
+		}
 		var op *ast.AlterTableOperation
 		if p.IsSQLServer() && p.isDropContinuation(stmt.Operations) {
 			op, err = p.parseAlterDrop(&ast.AlterTableOperation{DropContinuation: true})
@@ -88,6 +93,12 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 			return nil, err
 		}
 		op.Pos = opPos
+		if wrapped {
+			if !p.matchType(models.TokenTypeRParen) {
+				return nil, p.expectedError(") after ALTER TABLE action")
+			}
+			op.ActionParens = true
+		}
 		if op.Type == ast.AlterTableOther || op.Text != "" || op.ConstraintSuffix != "" {
 			op.Unchecked = p.unchecked("ALTER TABLE", opStart, p.currentPos)
 		}
@@ -117,6 +128,11 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	op := &ast.AlterTableOperation{}
 	word := p.utilityWord(p.currentPos)
+	if p.dialectTyped == dialect.ClickHouse {
+		if handled, err := p.parseClickHouseAlterAction(op, word); handled {
+			return op, err
+		}
+	}
 	if p.redshiftActionStart(word) {
 		if !p.IsRedshift() {
 			return nil, p.expectedError("Redshift table action")
@@ -164,6 +180,10 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	}
 
 	switch word {
+	case "RESET":
+		if p.utilityWord(p.currentPos+1) == "SETTING" {
+			return nil, p.expectedError("ALTER TABLE action")
+		}
 	case "SET":
 		// Oracle SET UNUSED (c, ...) | COLUMN c
 		if p.alterDialectStrict(dialectOracle) && p.utilityWord(p.currentPos+1) == "UNUSED" {
@@ -357,6 +377,9 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 		op.ColumnDef = op.ColumnDefs[0]
 		return nil
 	}
+	if p.peekTypeAt(1) == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseNestedColumnDef(op)
+	}
 	def, err := p.parseColumnDef()
 	if err != nil {
 		return err
@@ -401,6 +424,11 @@ func (p *Parser) parseAlterColumnPosition() *ast.ColumnPosition {
 	case "AFTER":
 		saved, savedTok := p.currentPos, p.currentToken
 		p.advance()
+		if p.peekTypeAt(1) == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse {
+			if pos := p.parseClickHouseAfterPath(); pos != nil {
+				return pos
+			}
+		}
 		if name := p.parseColumnName(); name != nil {
 			return &ast.ColumnPosition{After: &ast.Ident{Name: name.Name, Quote: name.Quotes}}
 		}
@@ -671,6 +699,9 @@ func isTSQLReservedWord(w string) bool {
 // after DROP [COLUMN].
 func (p *Parser) parseAlterDropColumn(op *ast.AlterTableOperation) (*ast.AlterTableOperation, error) {
 	op.Type = ast.DropColumn
+	if p.dialectTyped == dialect.ClickHouse && p.clickHouseDropPathAhead() {
+		return p.parseClickHouseDropNestedColumn(op)
+	}
 	return p.parseAlterDropNames(op, "column name", func(i *ast.Ident) { op.ColumnName = i })
 }
 
@@ -799,6 +830,9 @@ func (p *Parser) parseAlterColumn(op *ast.AlterTableOperation, typ ast.AlterTabl
 			return nil, err
 		}
 		return op, nil
+	}
+	if typ == ast.ModifyColumn && p.peekTypeAt(1) == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseModifyNestedColumn(op)
 	}
 	start, startTok := p.currentPos, p.currentToken
 	name := p.parseColumnName()
@@ -967,14 +1001,10 @@ func (p *Parser) parseAlterMutation(op *ast.AlterTableOperation, typ ast.AlterTa
 			return nil, err
 		}
 	}
-	if p.isType(models.TokenTypeIn) && p.utilityWord(p.currentPos+1) == "PARTITION" {
-		p.advance()
-		p.advance()
-		part, err := p.parseExpression()
-		if err != nil {
-			return nil, err
-		}
-		op.PartitionExpr = part
+	if part, id, err := p.parseClickHousePartition(); err != nil {
+		return nil, err
+	} else {
+		op.PartitionExpr, op.PartitionMode = part, id
 	}
 	if !p.isType(models.TokenTypeWhere) {
 		return nil, p.expectedError("WHERE")

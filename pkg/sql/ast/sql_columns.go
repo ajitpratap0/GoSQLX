@@ -31,7 +31,11 @@ func TableConstraintSQL(tc *TableConstraint) string { return tableConstraintSQL(
 func columnDefSQL(c *ColumnDef) string {
 	sb := getBuf()
 	defer putBuf(sb)
-	writeTableAliasQ(sb, c.Name, c.NameQuote)
+	if c.NamePath {
+		writeQualifiedNameDots(sb, c.Name, c.NameQuote, c.NameDots())
+	} else {
+		writeTableAliasQ(sb, c.Name, c.NameQuote)
+	}
 	if c.WithOptions {
 		sb.WriteString(" WITH OPTIONS")
 	}

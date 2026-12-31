@@ -31,3 +31,18 @@ func TestClickHouseStatementSettingsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestClickHouseAlterActionsRefused(t *testing.T) {
+	for _, tc := range []struct{ sql, name string }{
+		{"ALTER TABLE t RESET SETTING max_part_loading_threads", "RESET SETTING"},
+		{"ALTER TABLE t ADD COLUMN n.b Array(UInt8)", "ADD COLUMN Nested column path"},
+		{"ALTER TABLE t MODIFY COLUMN c REMOVE DEFAULT", "MODIFY COLUMN REMOVE"},
+		{"ALTER TABLE t MODIFY COLUMN c MODIFY SETTING min_compress_block_size = 1", "MODIFY COLUMN MODIFY SETTING"},
+		{"ALTER TABLE t ADD STATISTICS c TYPE tdigest", "ADD STATISTICS"},
+		{"ALTER TABLE t APPLY PATCHES", "APPLY PATCHES"},
+	} {
+		for _, to := range chFormTargets {
+			wantRefusal(t, tc.sql, dClickHouse, to, tc.name)
+		}
+	}
+}

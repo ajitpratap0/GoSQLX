@@ -82,7 +82,7 @@ func TestClickHouseDeleteOnCluster(t *testing.T) {
 	rejectClickHouseStatementElsewhere(t, sql)
 }
 
-func rejectClickHouseStatementElsewhere(t *testing.T, sql string) {
+func rejectClickHouseStatementElsewhere(t *testing.T, sql string, alsoAccepted ...keywords.SQLDialect) {
 	t.Helper()
 	for _, d := range []keywords.SQLDialect{
 		keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB,
@@ -90,6 +90,9 @@ func rejectClickHouseStatementElsewhere(t *testing.T, sql string) {
 		keywords.DialectSnowflake, keywords.DialectBigQuery, keywords.DialectRedshift,
 		keywords.DialectDuckDB, keywords.DialectGeneric,
 	} {
+		if slices.Contains(alsoAccepted, d) {
+			continue
+		}
 		tree, err := gosqlx.ParseWithDialect(sql, d)
 		if err == nil {
 			ast.ReleaseAST(tree)

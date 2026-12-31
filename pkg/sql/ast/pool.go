@@ -1070,6 +1070,15 @@ func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
 		releaseExpression(op.DefaultValue, mode)
 		op.DefaultValue = nil
 	}
+	if op.PartitionExpr != nil {
+		releaseExpression(op.PartitionExpr, mode)
+		op.PartitionExpr = nil
+	}
+	if x := op.ClickHouse; x != nil {
+		releaseStatementSettings(&x.Settings, mode)
+		putExpressions(x.Statistics, mode)
+		op.ClickHouse = nil
+	}
 	releaseAlterPartitionFields(op, mode)
 }
 

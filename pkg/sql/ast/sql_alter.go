@@ -125,7 +125,13 @@ func (w alterWriter) writeTable(a *AlterStatement) {
 			w.str(",")
 		}
 		w.str(w.st.sep())
+		if op.ActionParens {
+			w.str("(")
+		}
 		w.writeOperation(op)
+		if op.ActionParens {
+			w.str(")")
+		}
 		first = false
 	}
 }
@@ -205,6 +211,9 @@ func (w alterWriter) writeColumnPosition(op *AlterTableOperation) {
 	case pos.First:
 		w.str(" ")
 		w.kwStr("FIRST")
+	case pos.AfterPath != nil:
+		w.kwStr(" AFTER ")
+		w.objectName(*pos.AfterPath)
 	case pos.After != nil:
 		w.str(" ")
 		w.kwStr("AFTER")
@@ -473,6 +482,8 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 			w.str(columnDefSQL(op.ColumnDef))
 		}
 		w.writeColumnPosition(op)
+	case ClickHouseAlterTable:
+		w.writeClickHouseAlterAction(op)
 	case AlterPartitioning:
 		w.writePartitionAction(op)
 	case SetDefaultCollate:
@@ -535,12 +546,7 @@ func (w alterWriter) writeColumnTarget(op *AlterTableOperation) {
 // writeMutationTail renders [IN PARTITION p] [WHERE cond] of a ClickHouse
 // mutation.
 func (w alterWriter) writeMutationTail(op *AlterTableOperation) {
-	if op.PartitionExpr != nil {
-		w.str(" ")
-		w.kwStr("IN PARTITION")
-		w.str(" ")
-		w.expr(op.PartitionExpr)
-	}
+	w.writeClickHousePartition(op)
 	if op.Where != nil {
 		w.str(" ")
 		w.kwStr("WHERE")

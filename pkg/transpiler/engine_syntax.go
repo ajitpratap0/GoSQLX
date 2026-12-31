@@ -353,6 +353,29 @@ func clickHouseStatementSyntax(n ast.Node) string {
 		if len(s.Settings) > 0 {
 			return "ALTER TABLE SETTINGS"
 		}
+	case *ast.AlterTableOperation:
+		if x := s.ClickHouse; x != nil {
+			name := "ALTER TABLE "
+			if x.Column != nil && x.Command != ast.CHDropNestedColumn {
+				name += "MODIFY COLUMN "
+			}
+			return name + x.Command.SQL(x.PluralSettings)
+		}
+		if s.ColumnDef != nil && s.ColumnDef.NamePath {
+			if s.Type == ast.ModifyColumn {
+				return "ALTER TABLE MODIFY COLUMN Nested column path"
+			}
+			return "ALTER TABLE ADD COLUMN Nested column path"
+		}
+		if s.ColumnPosition != nil && s.ColumnPosition.AfterPath != nil {
+			return "ALTER TABLE AFTER Nested column path"
+		}
+		if s.ActionParens {
+			return "parenthesized ALTER TABLE action"
+		}
+		if s.PartitionMode == ast.CHPartitionID {
+			return "ALTER TABLE IN PARTITION ID"
+		}
 	case *ast.DeleteStatement:
 		if s.Extras != nil && s.Extras.ClickHouseDelete != nil {
 			opts := s.Extras.ClickHouseDelete

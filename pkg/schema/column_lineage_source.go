@@ -39,7 +39,7 @@ func (t *columnTracer) joined(scope *lineageScope, before func() *lineageRelatio
 			if n := len(j.Using); n <= len(last.cols) {
 				keys = &lineageRelation{cols: last.cols[:n:n]}
 			}
-			scope.sources = append(scope.sources, lineageSource{name: a.UsingAlias, rel: keys})
+			scope.sources = append(scope.sources, lineageSource{name: a.UsingAlias, quoted: a.UsingAliasQuote.Part(0), rel: keys})
 		}
 	}
 	if rows := t.concat(listed, last); rows != nil {
@@ -65,11 +65,17 @@ func (t *columnTracer) join(left, right *lineageRelation, j *ast.JoinClause) *li
 			}
 		}
 		for i := range left.cols {
-			if name := left.cols[i].name; name != "" {
-				if _, ok := right.find(name); ok {
-					keys = append(keys, name)
-				}
+			// PostgreSQL also joins on the name it gives an expression.
+			name := left.cols[i].name
+			if name == "" {
+				return unknownRelation(lineageIssue("NATURAL JOIN with a column that has no name").at(j.Pos))
 			}
+			if _, ok := right.at(name); ok {
+				keys = append(keys, name)
+			}
+		}
+		if slices.ContainsFunc(right.cols, func(c lineageColumn) bool { return c.name == "" }) {
+			return unknownRelation(lineageIssue("NATURAL JOIN with a column that has no name").at(j.Pos))
 		}
 	}
 
@@ -80,6 +86,18 @@ func (t *columnTracer) join(left, right *lineageRelation, j *ast.JoinClause) *li
 		merged := make(map[string]bool, len(keys))
 		for _, key := range keys {
 			merged[strings.ToLower(key)] = true
+			var sides [2]lineageColumn
+			for i, side := range []*lineageRelation{left, right} {
+				if at, ok := side.at(key); ok && at >= 0 {
+					sides[i] = side.cols[at]
+				}
+				if at, ok := side.at(key); ok && (at < 0 || sides[i].name == "") {
+					return unknownRelation(lineageIssue("the joined column %q is not a single named column", key).at(j.Pos))
+				}
+			}
+			if a, b := &sides[0], &sides[1]; a.name != "" && b.name != "" && differ(a.name, a.quoted, b.name, b.quoted) {
+				return unknownRelation(caseIssue(key).at(j.Pos))
+			}
 			value := func(r *lineageRelation) lineageValue {
 				v, ok := r.column(key)
 				if !ok {
@@ -94,6 +112,10 @@ func (t *columnTracer) join(left, right *lineageRelation, j *ast.JoinClause) *li
 				col.value = t.merge(value(left), value(right))
 			case strings.Contains(j.Type, "RIGHT"):
 				col.value = value(right)
+			case !strings.Contains(j.Type, "LEFT") && sides[0].value.dataType != sides[1].value.dataType &&
+				sides[0].value.dataType != "" && sides[1].value.dataType != "":
+				// PostgreSQL takes the side that needs no cast.
+				col.value.issue = lineageIssue("dialects take the joined column %q from either table, because the types differ", key).at(j.Pos)
 			default:
 				col.value = value(left)
 			}
@@ -149,7 +171,7 @@ func (t *columnTracer) source(scope *lineageScope, visible func() *lineageRelati
 		inner = t.withoutLateral(scope, visible())
 	}
 
-	src := lineageSource{name: ref.Alias}
+	src := lineageSource{name: ref.Alias, quoted: ref.AliasQuote.Part(0)}
 	m := ref.Modifiers
 	what := ref.Alias
 	if what == "" {
@@ -182,10 +204,12 @@ func (t *columnTracer) source(scope *lineageScope, visible func() *lineageRelati
 		src.schema, src.name, src.rel = t.table(ref, scope.env)
 		if ref.Alias != "" {
 			src.schema, src.name = "", ref.Alias
+		} else {
+			src.quoted = ref.NameQuote.Part(0)
 		}
 	}
 	if ref.ColumnAliases != nil && len(ref.ColumnAliases.Names) != 0 && ref.TableFunc == nil {
-		src.rel = t.rename(src.rel, ref.ColumnAliases.Names, "the alias "+what)
+		src.rel = t.rename(src.rel, ref.ColumnAliases.Names, ref.ColumnAliases.Quotes, "the alias "+what)
 	}
 	if src.name != "" {
 		scope.sources = append(scope.sources, src)
@@ -229,7 +253,7 @@ func (t *columnTracer) table(ref *ast.TableReference, env *lineageCTE) (schema, 
 	switch n {
 	case 1:
 		name = parts[0]
-		rel, selves := t.cte(name, env)
+		rel, selves := t.cte(name, ref.NameQuote.Part(0), env)
 		if rel == nil {
 			var err error
 			if owner, table, err = t.catalog.ResolveTable(name); err != nil {
@@ -253,6 +277,9 @@ func (t *columnTracer) table(ref *ast.TableReference, env *lineageCTE) (schema, 
 	default:
 		// The parts beyond the third are not known. No column can name them.
 		return "", "", unknownRelation(lineageIssue("unsupported name %q in FROM", ref.Name))
+	}
+	if owner != nil && (t.catalog.clashes[strings.ToLower(owner.Name)] || owner.clashes[strings.ToLower(name)]) {
+		return schema, name, unknownRelation(caseIssue(ref.Name))
 	}
 	if table == nil {
 		return schema, name, unknownRelation(&ValidationError{Severity: "error", Message: fmt.Sprintf("table %q does not exist in schema", ref.Name)})
@@ -281,14 +308,37 @@ func (t *columnTracer) physical(owner *Schema, table *Table) *lineageRelation {
 			r = unknownRelation(lineageIssue("the catalog has an invalid column in table %q", table.Name))
 			break
 		}
+		if table.clashes[strings.ToLower(col.Name)] {
+			r = unknownRelation(caseIssue(col.Name))
+			break
+		}
 		input := gosqlx.QualifiedName{Schema: owner.Name, Table: table.Name, Name: col.Name}
-		r.cols = append(r.cols, lineageColumn{name: col.Name, value: lineageValue{inputs: []gosqlx.QualifiedName{input}, composite: compositeType(col.DataType)}})
+		r.cols = append(r.cols, lineageColumn{name: col.Name, quoted: col.quoted, value: lineageValue{
+			inputs: []gosqlx.QualifiedName{input}, composite: compositeType(col.DataType), dataType: baseType(col.DataType)}})
 	}
 	if len(cols) == 0 {
 		r = unknownRelation(lineageIssue("the catalog has no columns for table %q", table.Name))
 	}
 	t.tables[key] = r
 	return r
+}
+
+// baseType returns a type without its length, by one of its names.
+func baseType(name string) string {
+	name, _, _ = strings.Cut(strings.ToUpper(name), "(")
+	switch name = strings.TrimSpace(name); name {
+	case "INTEGER", "INT4", "SERIAL":
+		return "INT"
+	case "INT8", "BIGSERIAL":
+		return "BIGINT"
+	case "INT2", "SMALLSERIAL":
+		return "SMALLINT"
+	case "CHARACTER VARYING":
+		return "VARCHAR"
+	case "DECIMAL":
+		return "NUMERIC"
+	}
+	return name
 }
 
 // expandingFunctions are the built-in table functions whose rows come from
@@ -304,6 +354,9 @@ var expandingFunctions = map[string]bool{
 
 func (t *columnTracer) tableFunction(ref *ast.TableReference, scope *lineageScope) *lineageRelation {
 	f := ref.TableFunc
+	if len(f.Arguments) > 1 && strings.EqualFold(f.Name, "unnest") {
+		return t.unnestAll(ref, scope)
+	}
 	if strings.EqualFold(f.Name, "TABLE") && len(f.Arguments) == 1 {
 		if call, ok := f.Arguments[0].(*ast.FunctionCall); ok && call != nil {
 			f = call
@@ -337,6 +390,24 @@ func (t *columnTracer) tableFunction(ref *ast.TableReference, scope *lineageScop
 		r.cols = append(r.cols, lineageColumn{name: column, value: value})
 	}
 	return r
+}
+
+// unnestAll handles UNNEST(a, b) AS t(x, y), whose columns come from one array
+// each.
+func (t *columnTracer) unnestAll(ref *ast.TableReference, scope *lineageScope) *lineageRelation {
+	args := ref.TableFunc.Arguments
+	names := 0
+	if ref.ColumnAliases != nil {
+		names = len(ref.ColumnAliases.Names)
+	}
+	if names != len(args) && !(ref.WithOrdinality && names == len(args)+1) {
+		return unknownRelation(lineageIssue("the columns of UNNEST with several arrays are unknown").at(ref.TableFunc.Pos))
+	}
+	r := &lineageRelation{cols: make([]lineageColumn, names)}
+	for i, arg := range args {
+		r.cols[i].value = t.expression(arg, scope, -1)
+	}
+	return t.rename(r, ref.ColumnAliases.Names, ref.ColumnAliases.Quotes, "the alias "+ref.Alias)
 }
 
 // arrayJoin adds the aliases of a ClickHouse ARRAY JOIN. Without an alias the

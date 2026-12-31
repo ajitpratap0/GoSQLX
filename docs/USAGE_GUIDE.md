@@ -614,7 +614,8 @@ for _, d := range report.Diagnostics {
 which rows exist are left out and not checked: ON, WHERE, HAVING, QUALIFY,
 GROUP BY, ORDER BY and the right side of EXCEPT. Clauses inside an expression
 count: CASE conditions, aggregate FILTER and ORDER BY, and OVER. `COUNT(*)` has
-no inputs.
+no inputs. A field of a struct, an array element or a column of `FLATTEN` counts
+as the whole value it is read from.
 
 A wildcard adds one output per column, in the order of
 `Table.OrderedColumns`: that of the CREATE TABLE statement or of the `AddColumn`
@@ -629,6 +630,14 @@ Where dialects read a name differently and the answers differ, the output is not
 ClickHouse reads the second `name` as the alias and most other dialects read it
 as the column. Also not resolved:
 
+- a name when two tables, columns, aliases or CTEs differ only in case and one of
+  them is quoted (`x` and `"X"`)
+- a table without a schema that exists in several schemas, unless
+  `Catalog.DefaultSchema` says which one is meant
+- a word that names both a column and a keyword or function, such as `day` in
+  `DATE_PART(day, d)` or `current_schema`
+- the joined column of an inner join with USING whose two sides have different
+  types
 - `EXISTS`, which depends on rows and not on column values
 - columns read from a name that a later CTE of the same WITH defines: SQLite and
   ClickHouse see that CTE, most other dialects a table

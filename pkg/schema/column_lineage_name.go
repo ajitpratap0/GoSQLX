@@ -82,7 +82,21 @@ func (t *columnTracer) composite(e ast.Expression, scope *lineageScope) bool {
 				return false
 			}
 			name := strings.ToLower(x.Name)
-			return name == "row" || strings.HasPrefix(name, "struct_")
+			if name == "row" || strings.HasPrefix(name, "struct_") {
+				return true
+			}
+			// Other functions can return an argument, except those that make a list.
+			return !strings.Contains(name, "list") && !strings.Contains(name, "array") &&
+				slices.ContainsFunc(x.Arguments, func(arg ast.Expression) bool { return t.composite(arg, scope) })
+		case *ast.CaseExpression:
+			return x != nil && (t.composite(x.ElseClause, scope) ||
+				slices.ContainsFunc(x.WhenClauses, func(w ast.WhenClause) bool { return t.composite(w.Result, scope) }))
+		case *ast.SubqueryExpression:
+			if x == nil {
+				return false
+			}
+			rel := t.query(x.Subquery, scope.env, scope)
+			return slices.ContainsFunc(rel.cols, func(c lineageColumn) bool { return c.value.composite })
 		case *ast.Identifier:
 			if x == nil || isWildcard(x) {
 				return false
@@ -93,7 +107,7 @@ func (t *columnTracer) composite(e ast.Expression, scope *lineageScope) bool {
 						if _, ok := s.rows.find(x.Name); ok {
 							break
 						}
-						if src, _ := (&lineageScope{sources: s.sources}).lookupSource([3]string{x.Name}, 2); src != nil {
+						if src, _ := (&lineageScope{sources: s.sources}).lookupSource([3]string{x.Name}, 2, false); src != nil {
 							return true
 						}
 					}
@@ -124,7 +138,7 @@ func (t *columnTracer) star(id *ast.Identifier, scope *lineageScope) *lineageRel
 		return unknownRelation(lineageIssue("wildcard without a table").at(id.Pos))
 	}
 	parts, n := id.NameDots().Parts(id.Table+"."+id.Name, id.Quotes)
-	src, issue := scope.lookupSource(parts, n)
+	src, issue := scope.lookupSource(parts, n, id.Quotes.Part(1))
 	if issue == nil && src == nil {
 		issue = lineageIssue("%q in a wildcard is not a table in FROM", id.Table)
 	}
@@ -195,7 +209,9 @@ func (t *columnTracer) wildcardRow(id *ast.Identifier, scope *lineageScope) line
 
 // lookupSource finds the table that qualifies a column reference of n parts,
 // the last of which is the column.
-func (scope *lineageScope) lookupSource(parts [3]string, n int) (*lineageSource, *ValidationError) {
+func (scope *lineageScope) lookupSource(parts [3]string, n int, quoted bool) (*lineageSource, *ValidationError) {
+	var first *lineageSource
+	name := parts[min(max(n-2, 0), 1)]
 	for s := scope; s != nil; s = s.outer {
 		var found *lineageSource
 		for i := range s.sources {
@@ -208,16 +224,27 @@ func (scope *lineageScope) lookupSource(parts [3]string, n int) (*lineageSource,
 				found = src
 			}
 		}
-		if found != nil {
+		switch {
+		case found == nil:
+		case first != nil:
+			return nil, caseIssue(name)
+		case !differ(name, quoted, found.name, found.quoted):
 			return found, nil
+		default:
+			// An outer table can be the one that is meant.
+			first = found
 		}
 	}
-	return nil, nil
+	return first, nil
 }
 
 // Words without parentheses that are not columns, for names that no table has.
 var constantNames = wordSet(`sysdate systimestamp level user uid rowid current_schema current_catalog current_role current_database
 	current_warehouse sessiontimezone dbtimezone`)
+
+// Those of them that can also name a column, with quotes or in some dialects.
+var reservedNames = wordSet(`user current_user session_user system_user current_role current_schema current_catalog current_database
+	current_date current_time current_timestamp localtime localtimestamp`)
 
 func (t *columnTracer) identifier(id *ast.Identifier, scope *lineageScope, self int) lineageValue {
 	if id.Name == "" {
@@ -228,6 +255,9 @@ func (t *columnTracer) identifier(id *ast.Identifier, scope *lineageScope, self 
 	}
 	if id.Table == "" {
 		v, found := t.bare(id, scope, self)
+		if found && reservedNames[strings.ToLower(id.Name)] && !id.Quoted && !id.Quotes.Part(0) && id.QuoteStyle == 0 {
+			v = lineageValue{issue: lineageIssue("%q names a column and a function without parentheses", id.Name).at(id.Pos)}
+		}
 		if !found {
 			if constantNames[strings.ToLower(id.Name)] && !id.Quoted {
 				return lineageValue{}
@@ -247,7 +277,7 @@ func (t *columnTracer) qualified(id *ast.Identifier, scope *lineageScope) lineag
 			return lineageValue{}
 		}
 	}
-	src, issue := scope.lookupSource(parts, n)
+	src, issue := scope.lookupSource(parts, n, id.Quotes.Part(1))
 	if issue != nil {
 		return lineageValue{issue: issue.at(id.Pos)}
 	}
@@ -261,13 +291,13 @@ func (t *columnTracer) qualified(id *ast.Identifier, scope *lineageScope) lineag
 
 	// A field of a struct column: address.city, or u.address.city.
 	if n > 2 {
-		if src, _ := scope.lookupSource([3]string{parts[0]}, 2); src != nil {
+		if src, _ := scope.lookupSource([3]string{parts[0]}, 2, id.Quotes.Part(n-1)); src != nil {
 			if v, ok := src.rel.column(parts[1]); ok {
 				return v
 			}
 		}
 	}
-	if v, ok := t.bareIn(parts[0], scope); ok {
+	if v, ok := t.bareIn(parts[0], id.Quotes.Part(n-1), scope); ok {
 		return v
 	}
 	if strings.EqualFold(id.Name, "nextval") || strings.EqualFold(id.Name, "currval") {
@@ -291,7 +321,7 @@ func (t *columnTracer) bare(id *ast.Identifier, scope *lineageScope, self int) (
 	if block == nil {
 		return lineageValue{}, false
 	}
-	v, found := t.bareIn(id.Name, block)
+	v, found := t.bareIn(id.Name, quotedName(id), block)
 	agree := func(o lineageValue, what string) {
 		switch {
 		case !found:
@@ -320,26 +350,49 @@ func (t *columnTracer) bare(id *ast.Identifier, scope *lineageScope, self int) (
 // bareIn resolves a name to a column of the innermost block that has it. The
 // query is valid, so a column of a known table is the only candidate even when
 // the columns of another table are unknown.
-func (t *columnTracer) bareIn(name string, scope *lineageScope) (lineageValue, bool) {
+func (t *columnTracer) bareIn(name string, quoted bool, scope *lineageScope) (lineageValue, bool) {
 	for s := scope; s != nil; s = s.outer {
 		if s.rows == nil {
 			continue
 		}
-		if v, ok := s.rows.find(name); ok {
+		if i, ok := s.rows.at(name); ok {
+			v, _ := s.rows.find(name)
+			if i >= 0 {
+				if c := &s.rows.cols[i]; c.name == "" || differ(name, quoted, c.name, c.quoted) {
+					return t.unlessOuter(v, name, s.outer), true
+				}
+			}
 			return v, true
 		}
 		// The name of a table stands for its whole row.
-		if src, issue := (&lineageScope{sources: s.sources}).lookupSource([3]string{name}, 2); issue != nil {
+		if src, issue := (&lineageScope{sources: s.sources}).lookupSource([3]string{name}, 2, quoted); issue != nil {
 			return lineageValue{issue: issue}, true
 		} else if src != nil {
-			return t.row(src.rel), true
+			return t.unlessOuter(t.row(src.rel), name, s.outer), true
 		}
 		if s.rows.unknown != nil {
 			return lineageValue{issue: s.rows.unknown}, true
 		}
 		if v, ok := s.rows.column(name); ok {
-			return v, true
+			return t.unlessOuter(v, name, s.outer), true
 		}
 	}
 	return lineageValue{}, false
+}
+
+// unlessOuter returns v, the value of a match that not every dialect sees, if
+// no enclosing query has a column of that name.
+func (t *columnTracer) unlessOuter(v lineageValue, name string, scope *lineageScope) lineageValue {
+	for s := scope; s != nil && v.issue == nil; s = s.outer {
+		if !t.spend(0) {
+			return lineageValue{issue: lineageLimit()}
+		}
+		if s.rows == nil {
+			continue
+		}
+		if _, ok := s.rows.at(name); ok || s.rows.unknown != nil {
+			return lineageValue{issue: lineageIssue("%q can be a column of this query or of an enclosing one", name)}
+		}
+	}
+	return v
 }

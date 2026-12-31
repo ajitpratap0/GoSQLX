@@ -20,7 +20,8 @@
 // references to non-existent tables or columns, ambiguous cross-schema column references,
 // and INSERT column-count mismatches. Schemas can be built programmatically or loaded
 // from DDL (CREATE TABLE) statements using GoSQLX's own parser via LoadFromDDL.
-// All table and column lookups are case-insensitive to match SQL standard behaviour.
+// All schema, table and column lookups are case-insensitive, for quoted names too: of
+// two names that differ only in case, the later one replaces the earlier one.
 // For multi-schema environments the Catalog type resolves table references across schemas
 // and returns a clear error when the same table name exists in more than one schema.
 //
@@ -69,6 +70,10 @@ type Catalog struct {
 	Name          string
 	DefaultSchema string
 	Schemas       map[string]*Schema
+
+	// clashes has the keys of schemas that the DDL wrote in two ways, of
+	// which at least one was quoted.
+	clashes map[string]bool
 }
 
 // NewCatalog creates a new empty Catalog.
@@ -173,6 +178,11 @@ func (c *Catalog) SchemaNames() []string {
 type Schema struct {
 	Name   string
 	Tables map[string]*Table
+
+	// clashes has the keys of tables that the loader replaced by one whose
+	// name differs only in case. quoted records how the DDL wrote Name.
+	clashes map[string]bool
+	quoted  bool
 }
 
 // Table represents a database table.
@@ -189,6 +199,10 @@ type Table struct {
 	// it first changes it, which orderOwner detects.
 	order      []string
 	orderOwner *Table
+
+	// clashes has the keys of columns that the loader replaced by one whose
+	// name differs only in case.
+	clashes map[string]bool
 }
 
 // Column represents a table column.
@@ -198,6 +212,8 @@ type Column struct {
 	Nullable   bool
 	Default    string
 	References *ForeignKeyRef // if this column references another table
+
+	quoted bool // how the DDL wrote Name
 }
 
 // ForeignKey represents a foreign key constraint.

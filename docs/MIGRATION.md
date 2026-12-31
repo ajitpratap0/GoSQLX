@@ -48,6 +48,7 @@
   - `gosqlx analyze` with a focus flag, or with an `analyze.*` key set to `false`, leaves the other parts out of the scores and of the JSON and YAML output. Pass `--all` to get every field.
   - `GOSQLX_CONFIG` is read. A file it names that is missing or invalid is an error.
 - [ ] **MySQL and MariaDB `$$text$$`** is a syntax error, as on the server; it was read as a string. Write `'text'`. JavaScript routine bodies are unchanged.
+- [ ] **`schema.LoadCatalogFromDDL`** leaves `Catalog.DefaultSchema` empty when the DDL has several schemas and neither `USE` nor a table without a schema; it picked one at random before. Set `DefaultSchema` if your queries name tables without a schema.
 - [ ] **`START WITH` / `CONNECT BY`** is written between `WHERE` and `GROUP BY`, the order Oracle requires. Update snapshots.
 - [ ] **Python (`pygosqlx`)**: a call in a process forked after the library was first used raises `GoSQLXError`; it could hang before. Start workers with the `spawn` method.
 - [ ] **Automatic lint fixes**: `gosqlx lint --auto-fix` now also aligns columns (L006) and moves commas (L008), and with `--profile full` it rewrites `OR` chains as `IN` (L021). To keep one of them as it was, set `enabled: false` for the rule.

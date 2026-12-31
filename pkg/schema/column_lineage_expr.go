@@ -157,7 +157,7 @@ func (t *columnTracer) rowField(name, field string, scope *lineageScope) (lineag
 			return lineageValue{}, false
 		}
 	}
-	src, issue := scope.lookupSource([3]string{name}, 2)
+	src, issue := scope.lookupSource([3]string{name}, 2, false)
 	if src == nil || issue != nil {
 		return lineageValue{}, false
 	}
@@ -205,7 +205,7 @@ func (t *columnTracer) receiver(f *ast.FunctionCall, scope *lineageScope, set *l
 		}
 	}
 	if n > 2 {
-		if src, _ := scope.lookupSource([3]string{parts[0]}, 2); src != nil {
+		if src, _ := scope.lookupSource([3]string{parts[0]}, 2, f.NameQuote.Part(n-1)); src != nil {
 			if v, ok := src.rel.column(parts[1]); ok {
 				set.add(v)
 				return
@@ -213,7 +213,7 @@ func (t *columnTracer) receiver(f *ast.FunctionCall, scope *lineageScope, set *l
 		}
 	}
 	if name := strings.ToLower(parts[0]); functionSchemas[name] || strings.HasPrefix(name, "dbms_") || strings.HasPrefix(name, "utl_") {
-		src, _ := scope.lookupSource([3]string{parts[0]}, 2)
+		src, _ := scope.lookupSource([3]string{parts[0]}, 2, f.NameQuote.Part(n-1))
 		known := src != nil
 		for s := scope; s != nil && !known; s = s.outer {
 			if s.rows != nil {
@@ -224,7 +224,7 @@ func (t *columnTracer) receiver(f *ast.FunctionCall, scope *lineageScope, set *l
 			return
 		}
 	}
-	if _, ok := t.bareIn(parts[0], scope); ok {
+	if _, ok := t.bareIn(parts[0], f.NameQuote.Part(n-1), scope); ok {
 		set.fail(lineageIssue("%q names a column or table, or the schema of function %s", parts[0], f.Name).at(f.Pos))
 	}
 }
@@ -238,6 +238,8 @@ var (
 	typeWords = wordSet(`int integer bigint smallint tinyint bit decimal numeric money smallmoney float real date datetime datetime2
 		smalldatetime datetimeoffset time char varchar nchar nvarchar text ntext binary varbinary image uniqueidentifier xml sql_variant
 		signed unsigned json double year hierarchyid sysname`)
+	expressionUnits = wordSet("date_part datepart date_trunc datetrunc date_diff datediff date_add date_sub")
+
 	weekdays = wordSet("sunday monday tuesday wednesday thursday friday saturday")
 )
 
@@ -294,6 +296,12 @@ func (t *columnTracer) keywordArgument(function string, args []ast.Expression, s
 		}
 		return -1, lineageIssue("the first or the last argument of %s can be a keyword", strings.ToUpper(function))
 	case first:
+		// PostgreSQL and DuckDB read an expression where others read a keyword.
+		if id, ok := head.(*ast.Identifier); ok && expressionUnits[function] {
+			if _, found := t.bareIn(id.Name, false, scope); found {
+				return -1, lineageIssue("%q can be a column or a keyword of %s", id.Name, strings.ToUpper(function))
+			}
+		}
 		return 0, nil
 	case last:
 		return len(args) - 1, nil
@@ -341,6 +349,12 @@ func (t *columnTracer) window(w *ast.WindowSpec, scope *lineageScope, self int, 
 			}
 			for i := range s.stmt.Windows {
 				if def := &s.stmt.Windows[i]; strings.EqualFold(def.Name, name) {
+					for _, other := range s.stmt.Windows[i+1:] {
+						if strings.EqualFold(other.Name, name) {
+							set.fail(caseIssue(name))
+							return
+						}
+					}
 					// The definition carries its own name.
 					t.walk(&ast.WindowSpec{BaseWindow: def.BaseWindow, PartitionBy: def.PartitionBy, OrderBy: def.OrderBy,
 						FrameClause: def.FrameClause}, s, self, set)

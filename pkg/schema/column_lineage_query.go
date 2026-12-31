@@ -107,6 +107,9 @@ func (t *columnTracer) query(stmt ast.Statement, env *lineageCTE, outer *lineage
 
 func (t *columnTracer) setOperation(s *ast.SetOperation, env *lineageCTE, outer *lineageScope) *lineageRelation {
 	left, right := t.query(s.Left, env, outer), t.query(s.Right, env, outer)
+	if strings.EqualFold(s.Operator, "EXCEPT") && s.ColumnMatch == nil && right.star != nil {
+		return left
+	}
 	for _, r := range []*lineageRelation{left, right} {
 		if r.star != nil {
 			return unknownRelation(r.star)
@@ -147,7 +150,7 @@ func byName(left, right *lineageRelation) (*lineageRelation, bool) {
 	for _, col := range left.cols {
 		name := strings.ToLower(col.name)
 		i, ok := places[name]
-		if !ok || name == "" {
+		if !ok || name == "" || differ(col.name, col.quoted, right.cols[i].name, right.cols[i].quoted) {
 			return right, false
 		}
 		delete(places, name)
@@ -157,7 +160,8 @@ func byName(left, right *lineageRelation) (*lineageRelation, bool) {
 }
 
 func (t *columnTracer) values(v *ast.Values, scope *lineageScope) *lineageRelation {
-	r := &lineageRelation{}
+	// The names differ: column1, column_0 or col0.
+	r := &lineageRelation{unnamed: lineageIssue("the column can be one of VALUES, which has no name")}
 	for i, row := range v.Rows {
 		if i == 0 {
 			r.cols = make([]lineageColumn, len(row))
@@ -176,7 +180,7 @@ func (t *columnTracer) values(v *ast.Values, scope *lineageScope) *lineageRelati
 
 // cte looks up a table name among the visible CTEs. selves lists the CTEs whose
 // own body the name occurs in without RECURSIVE, for which it was skipped.
-func (t *columnTracer) cte(name string, env *lineageCTE) (rel *lineageRelation, selves []*lineageCTE) {
+func (t *columnTracer) cte(name string, quoted bool, env *lineageCTE) (rel *lineageRelation, selves []*lineageCTE) {
 	var with *ast.WithClause
 	for c := env; c != nil; c = c.outer {
 		if !t.spend(0) {
@@ -196,6 +200,20 @@ func (t *columnTracer) cte(name string, env *lineageCTE) (rel *lineageRelation, 
 		}
 		if c.def.ScalarExpr != nil || !strings.EqualFold(c.def.Name, name) {
 			continue
+		}
+		if own := c.def.NameQuote.Part(0); differ(name, quoted, c.def.Name, own) {
+			// The name can also be that of another CTE or of a table.
+			_, table, err := t.catalog.ResolveTable(name)
+			other := table != nil || err != nil
+			for o := c.outer; o != nil && !other; o = o.outer {
+				if !t.spend(0) {
+					return unknownRelation(lineageLimit()), nil
+				}
+				other = o.def.ScalarExpr == nil && strings.EqualFold(o.def.Name, name) && differ(c.def.Name, own, o.def.Name, o.def.NameQuote.Part(0))
+			}
+			if other {
+				return unknownRelation(caseIssue(name)), selves
+			}
 		}
 		if !c.busy {
 			return t.cteRelation(c), selves
@@ -269,7 +287,7 @@ func recursiveForm(stmt ast.Statement) bool {
 }
 
 func (t *columnTracer) cteBody(c *lineageCTE, stmt ast.Statement) *lineageRelation {
-	return t.rename(t.query(stmt, c, c.scope), c.def.Columns, "CTE "+c.def.Name)
+	return t.rename(t.query(stmt, c, c.scope), c.def.Columns, c.def.ColumnQuotes, "CTE "+c.def.Name)
 }
 
 // recursive starts from the first term of the body and repeats the whole body
@@ -350,7 +368,7 @@ func (t *columnTracer) selectBlock(s *ast.SelectStatement, env *lineageCTE, oute
 		}
 		col := lineageColumn{}
 		if a, ok := e.(*ast.AliasedExpression); ok && a != nil {
-			col.name, e = a.Alias, a.Expr
+			col.name, col.quoted, e = a.Alias, a.AliasQuote.Part(0), a.Expr
 		}
 		if all := t.wildcard(e, scope); all != nil {
 			// A wildcard that cannot be expanded can still supply names.
@@ -359,6 +377,9 @@ func (t *columnTracer) selectBlock(s *ast.SelectStatement, env *lineageCTE, oute
 		}
 		if col.name == "" {
 			col.name, col.implicit = outputName(e)
+			if id, ok := e.(*ast.Identifier); ok && id != nil {
+				col.quoted = quotedName(id)
+			}
 		}
 		col.value = t.item(scope, i)
 		if name := assignedName(e); name != nil && col.name == "" {

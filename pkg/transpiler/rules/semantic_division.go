@@ -75,29 +75,34 @@ func intDivStep(from, to keywords.SQLDialect) (step, bool) {
 // An operand of unknown type, such as a column, is left as written: the tree
 // cannot tell an integer column from a decimal one.
 func intSlashStep(from, to keywords.SQLDialect) (step, bool) {
-	if !slashTruncates(from) || !slashExact(to) {
+	if !SlashTruncates(from) || !SlashExact(to) {
 		return step{}, false
 	}
-	return exprStep(isIntSlash, func(e ast.Expression) (ast.Expression, error) {
+	return exprStep(IsIntSlash, func(e ast.Expression) (ast.Expression, error) {
 		b, ok := e.(*ast.BinaryExpression)
-		if !ok || !isIntSlash(b) {
+		if !ok || !IsIntSlash(b) {
 			return e, nil
 		}
-		switch to {
-		case keywords.DialectOracle, keywords.DialectSnowflake:
-			return &ast.FunctionCall{Name: "TRUNC", Arguments: []ast.Expression{b}, Pos: b.Pos}, nil
-		case keywords.DialectBigQuery:
-			return &ast.FunctionCall{Name: "DIV", Arguments: []ast.Expression{b.Left, b.Right}, Pos: b.Pos}, nil
-		}
-		b.Operator = "DIV"
-		return b, nil
+		return TruncatedSlash(b, to), nil
 	}), true
 }
 
-// slashTruncates reports whether / of two integers truncates in d (7 / 2 is
+// TruncatedSlash writes a quotient that truncates toward zero in the target.
+func TruncatedSlash(b *ast.BinaryExpression, to keywords.SQLDialect) ast.Expression {
+	switch to {
+	case keywords.DialectOracle, keywords.DialectSnowflake:
+		return &ast.FunctionCall{Name: "TRUNC", Arguments: []ast.Expression{b}, Pos: b.Pos}
+	case keywords.DialectBigQuery:
+		return &ast.FunctionCall{Name: "DIV", Arguments: []ast.Expression{b.Left, b.Right}, Pos: b.Pos}
+	}
+	b.Operator = "DIV"
+	return b
+}
+
+// SlashTruncates reports whether / of two integers truncates in d (7 / 2 is
 // 3): PostgreSQL, SQL Server and SQLite (checked on the engines) and Redshift
 // (documented).
-func slashTruncates(d keywords.SQLDialect) bool {
+func SlashTruncates(d keywords.SQLDialect) bool {
 	switch d {
 	case keywords.DialectPostgreSQL, keywords.DialectSQLServer, keywords.DialectSQLite, keywords.DialectRedshift:
 		return true
@@ -105,10 +110,10 @@ func slashTruncates(d keywords.SQLDialect) bool {
 	return false
 }
 
-// slashExact reports whether / of two integers divides exactly in d (7 / 2 is
+// SlashExact reports whether / of two integers divides exactly in d (7 / 2 is
 // 3.5): MySQL, MariaDB, Oracle and ClickHouse (checked on the engines),
 // Snowflake and BigQuery (documented).
-func slashExact(d keywords.SQLDialect) bool {
+func SlashExact(d keywords.SQLDialect) bool {
 	switch d {
 	case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectOracle, keywords.DialectClickHouse,
 		keywords.DialectSnowflake, keywords.DialectBigQuery:
@@ -118,8 +123,8 @@ func slashExact(d keywords.SQLDialect) bool {
 }
 
 // exactSlashStep returns the rewrite of / between two whole-number operands
-// from a dialect where it divides exactly (slashExact: 7 / 2 is 3.5) to one
-// where it truncates (slashTruncates: 3). The dividend is made a decimal (a
+// from a dialect where it divides exactly (SlashExact: 7 / 2 is 3.5) to one
+// where it truncates (SlashTruncates: 3). The dividend is made a decimal (a
 // float in SQLite) first, so the target divides exactly too:
 //
 //	MySQL:      SELECT 7 / 2
@@ -130,7 +135,7 @@ func slashExact(d keywords.SQLDialect) bool {
 // column, is left as written: the tree cannot tell an integer column from a
 // decimal one.
 func exactSlashStep(from, to keywords.SQLDialect) (step, bool) {
-	if !slashExact(from) || !slashTruncates(to) {
+	if !SlashExact(from) || !SlashTruncates(to) {
 		return step{}, false
 	}
 	whole := func(e ast.Expression) bool {
@@ -150,15 +155,20 @@ func exactSlashStep(from, to keywords.SQLDialect) (step, bool) {
 		if !ok || !pred(b) {
 			return e, nil
 		}
-		// A multiplicative left operand (2 * 3 / 4) associates the same way
-		// with * 1.0 appended; anything else is parenthesized.
-		left := b.Left
-		if lb, bin := left.(*ast.BinaryExpression); bin && !multiplicative(lb) {
-			left = &ast.ParenthesizedExpression{Expr: left}
-		}
-		b.Left = &ast.BinaryExpression{Left: left, Operator: "*", Right: &ast.LiteralValue{Value: "1.0", Type: "float"}}
-		return b, nil
+		return PromoteDividend(b), nil
 	}), true
+}
+
+// PromoteDividend forces fractional division in the target.
+func PromoteDividend(b *ast.BinaryExpression) ast.Expression {
+	// A multiplicative left operand (2 * 3 / 4) associates the same way
+	// with * 1.0 appended; anything else is parenthesized.
+	left := b.Left
+	if lb, bin := left.(*ast.BinaryExpression); bin && !multiplicative(lb) {
+		left = &ast.ParenthesizedExpression{Expr: left}
+	}
+	b.Left = &ast.BinaryExpression{Left: left, Operator: "*", Right: &ast.LiteralValue{Value: "1.0", Type: "float"}}
+	return b
 }
 
 func multiplicative(b *ast.BinaryExpression) bool {
@@ -169,8 +179,8 @@ func multiplicative(b *ast.BinaryExpression) bool {
 	return false
 }
 
-// isIntSlash reports whether n is a / whose operands are both whole numbers.
-func isIntSlash(n ast.Node) bool {
+// IsIntSlash reports whether n is a / whose operands are both whole numbers.
+func IsIntSlash(n ast.Node) bool {
 	b, ok := n.(*ast.BinaryExpression)
 	return ok && b != nil && b.CustomOp == nil && !b.Not && b.Operator == "/" &&
 		isWhole(b.Left) && isWhole(b.Right)
@@ -195,7 +205,7 @@ func isWhole(e ast.Expression) bool {
 		if len(x.Arguments) == 2 && strings.EqualFold(x.Name, "DIV") {
 			return isWhole(x.Arguments[0]) && isWhole(x.Arguments[1])
 		}
-		return len(x.Arguments) == 1 && strings.EqualFold(x.Name, "TRUNC") && isIntSlash(x.Arguments[0])
+		return len(x.Arguments) == 1 && strings.EqualFold(x.Name, "TRUNC") && IsIntSlash(x.Arguments[0])
 	}
 	return false
 }

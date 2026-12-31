@@ -901,6 +901,14 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 	return astNode, nil
 }
 
+// TranspileOptions supplies optional schema information to TranspileWithOptions.
+type TranspileOptions = transpiler.Options
+
+// TranspileWithOptions converts SQL using the supplied source schema.
+func TranspileWithOptions(sql string, from, to keywords.SQLDialect, opts TranspileOptions) (string, error) {
+	return transpiler.TranspileWithOptions(sql, from, to, opts)
+}
+
 // Transpile converts SQL from one dialect to another.
 //
 // Supported dialect pairs:

@@ -323,7 +323,7 @@ func legacyParseRawForTest(sql string) string {
 func legacyLintRawForTest(sql string) string {
 	cSQL := C.CString(sql)
 	defer freeCString(cSQL)
-	fileResult := newLinter(defaultLintMaxLineLength, "").LintString(C.GoString(cSQL), "<input>")
+	fileResult := newLinter(defaultLintMaxLineLength, "", lintProfileCore).LintString(C.GoString(cSQL), "<input>")
 	return takeResult(legacyToJSONForTest(lintResultFrom(fileResult)))
 }
 

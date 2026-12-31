@@ -27,6 +27,7 @@ GoSQLX ships 30 linting rules in six categories: whitespace, style, keywords, sa
 | `gosqlx lint --profile full` | All 30 rules (L001-L030) |
 | `gosqlx action` subcommand | The ten style rules (L001-L010) by default |
 | [GitHub Action](../ACTION_README.md) with `lint: true` | `lint-profile: core` (default) or `lint-profile: full`. The latter requires a CLI with `--profile` support. |
+| Python `pygosqlx.lint()` and C `gosqlx_lint` | `profile` set to `core` (default) or `full` |
 | [MCP](MCP_GUIDE.md) | `lint_sql` accepts `profile` set to `core` (default) or `full`. The lint step in `analyze_sql` always uses `core`. |
 | [Language server](LSP_GUIDE.md) and VS Code | `gosqlx.lintProfile` defaults to `off` for syntax diagnostics only. Choose `core` or `full` to add lint diagnostics. |
 
@@ -738,8 +739,8 @@ The core profile does not check L011. The separate `--security` scanner is
 opt-in for either profile. With `--auto-fix`, the remaining violations determine
 the result.
 
-The MCP `lint_sql` tool reports `passed` for the selected profile. The C and
-Python bindings report it for L001-L010 and the WASM playground for L001-L030.
+The MCP `lint_sql` tool and the C and Python bindings report `passed` for the
+selected profile, and the WASM playground for L001-L030.
 
 | Code | Meaning |
 |------|---------|

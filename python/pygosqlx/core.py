@@ -760,11 +760,14 @@ def lint(
     *,
     dialect: Optional[str] = None,
     max_line_length: Optional[int] = None,
+    profile: Optional[str] = None,
 ) -> LintResult:
-    """Lint SQL with the rule set of the ``gosqlx lint`` CLI command.
+    """Lint SQL with the rules of the ``gosqlx lint`` CLI command.
 
-    The rules are L001-L010 (whitespace, indentation, line length, column
-    alignment, keyword case, comma placement, aliasing). SQL that does not
+    By default these are L001-L010 (whitespace, indentation, line length,
+    column alignment, keyword case, comma placement, aliasing).
+    ``profile="full"`` runs all 30 rules (L001-L030), adding safety,
+    performance and naming checks such as DELETE without WHERE. SQL that does not
     parse is still linted by the text and token rules, and the result's
     ``parse_error`` is set. ``LintResult.passed`` follows the ``gosqlx lint``
     exit code: a parse error or an error-severity violation fails; warnings
@@ -775,12 +778,15 @@ def lint(
         dialect: Optional SQL dialect name (see :func:`dialects`).
         max_line_length: Maximum line length for rule L005 (default 100,
             like ``gosqlx lint --max-length``). Must be a positive int.
+        profile: ``"core"`` (the default) or ``"full"``, like
+            ``gosqlx lint --profile``.
 
     Returns:
         LintResult with the list of violations.
 
     Raises:
-        ValueError: If ``max_line_length`` is not a positive int.
+        ValueError: If ``max_line_length`` is not a positive int, or
+            ``profile`` is not ``"core"`` or ``"full"``.
         UnsupportedDialectError: If ``dialect`` is not a supported dialect.
         GoSQLXError: If the library predates gosqlx_lint or linting fails.
     """
@@ -798,6 +804,10 @@ def lint(
                 f"max_line_length must be a positive int, got {max_line_length!r}"
             )
         options["max_line_length"] = max_line_length
+    if profile is not None:
+        if profile not in ("core", "full"):
+            raise ValueError(f"profile must be 'core' or 'full', got {profile!r}")
+        options["profile"] = profile
 
     _require_func("gosqlx_lint")
     lib = _get_lib()

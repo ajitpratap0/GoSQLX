@@ -40,7 +40,7 @@ func TestTranspileReportsEveryRefusal(t *testing.T) {
 			[]string{"1 1:1 ON DUPLICATE KEY UPDATE", "2 1:68 MySQL user variable @v", "3 1:79 MATCH"}},
 		{"one position", ch, cmPostgres,
 			"SELECT a FROM t FINAL PREWHERE b = 1 SETTINGS max_threads = 1",
-			[]string{"1 1:1 ClickHouse PREWHERE", "1 1:1 ClickHouse SETTINGS", "1 1:1 ClickHouse FINAL"}},
+			[]string{"1 1:1 ClickHouse SETTINGS", "1 1:1 ClickHouse FINAL"}},
 		{"predicates", cmPostgres, cmMySQL,
 			"SELECT 1 FROM t WHERE a BETWEEN SYMMETRIC 1 AND 2 AND (b, c) OVERLAPS (d, e)",
 			[]string{"1 0:0 BETWEEN SYMMETRIC", "1 0:0 OVERLAPS"}},

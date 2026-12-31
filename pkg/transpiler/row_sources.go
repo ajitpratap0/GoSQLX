@@ -397,3 +397,26 @@ func (g integerSeries) render(r *ast.TableReference, col string, quote ast.NameQ
 	s.Columns = []ast.Expression{value}
 	return ""
 }
+
+// PREWHERE reads the columns needed for its predicate first. Rows must
+// satisfy both predicates regardless of the order in which they are read.
+// https://clickhouse.com/docs/sql-reference/statements/select/prewhere
+func translatePrewhere(stmt ast.Statement) {
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		if s, ok := n.(*ast.SelectStatement); ok && s.PrewhereClause != nil {
+			p := s.PrewhereClause
+			if s.Where != nil {
+				p = rowBinary(andOperand(p), "AND", andOperand(s.Where))
+			}
+			s.Where, s.PrewhereClause = p, nil
+		}
+		return true
+	})
+}
+
+func andOperand(e ast.Expression) ast.Expression {
+	if b, ok := e.(*ast.BinaryExpression); ok && strings.EqualFold(b.Operator, "OR") {
+		return paren(e)
+	}
+	return e
+}

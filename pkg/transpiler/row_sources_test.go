@@ -62,3 +62,14 @@ func TestRowSourcesRefused(t *testing.T) {
 		wantRefusal(t, tc.sql, tc.from, tc.to, tc.why)
 	}
 }
+
+func TestPrewhere(t *testing.T) {
+	const sql = "SELECT a FROM t PREWHERE a = 1 OR b = 2 WHERE c = 3 OR d = 4"
+	for _, to := range []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dSQLServer, dSQLite, dSnowflake, dBigQuery, dRedshift, dOracle} {
+		wantTranspiled(t, sql, dClickHouse, to, "SELECT a FROM t WHERE (a = 1 OR b = 2) AND (c = 3 OR d = 4)")
+	}
+	wantTranspiled(t, "SELECT a FROM t PREWHERE b = 1 WHERE a > 0", dClickHouse, dPostgres, "SELECT a FROM t WHERE b = 1 AND a > 0")
+	wantTranspiled(t, "SELECT * FROM (SELECT a FROM t PREWHERE b > 0) x", dClickHouse, dPostgres, "SELECT * FROM (SELECT a FROM t WHERE b > 0) x")
+	wantTranspiled(t, "SELECT a AS x FROM t PREWHERE x > 0", dClickHouse, dPostgres, "SELECT a AS x FROM t WHERE a > 0")
+	wantTranspiled(t, sql, dClickHouse, dClickHouse, sql)
+}

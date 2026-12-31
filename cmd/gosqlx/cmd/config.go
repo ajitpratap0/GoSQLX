@@ -24,8 +24,9 @@ import (
 var configTemplate string
 
 var (
-	configFile string
-	configPath string
+	configFile  string
+	configPath  string
+	configForce bool
 )
 
 // configCmd represents the config command
@@ -83,7 +84,7 @@ Examples:
 func configInitRun(cmd *cobra.Command, args []string) error {
 	// Create options from flags
 	flags := ConfigManagerFlags{
-		Force:   false, // Force flag not implemented yet
+		Force:   configForce,
 		Verbose: verbose,
 	}
 	opts := ConfigManagerOptionsFromFlags(flags)
@@ -129,11 +130,14 @@ func configShowRun(cmd *cobra.Command, args []string) error {
 	opts := ConfigManagerOptionsFromFlags(flags)
 
 	// Create config manager with injectable output
-	cm := NewConfigManager(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts, configTemplate)
+	out, finish := outputSink(cmd)
+	cm := NewConfigManager(out, cmd.ErrOrStderr(), opts, configTemplate)
 
 	// Run show
-	_, err := cm.Show(configFile)
-	return err
+	if _, err := cm.Show(configFile); err != nil {
+		return err
+	}
+	return finish()
 }
 
 func init() {
@@ -146,6 +150,7 @@ func init() {
 
 	// Flags for init subcommand
 	configInitCmd.Flags().StringVar(&configPath, "path", "", "path where to create the config file (default: .gosqlx.yml)")
+	configInitCmd.Flags().BoolVar(&configForce, "force", false, "overwrite an existing config file")
 
 	// Flags for validate and show subcommands
 	configValidateCmd.Flags().StringVar(&configFile, "file", "", "config file to validate (default: auto-detect)")

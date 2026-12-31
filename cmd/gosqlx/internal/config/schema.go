@@ -157,8 +157,8 @@ func GetSchema() *ConfigSchema {
 			}{
 				Min:     0,
 				Max:     500,
-				Default: 80,
-				Desc:    "Maximum line length for formatting (0-500, 0 = unlimited)",
+				Default: 0,
+				Desc:    "Break longer lines when formatting (0-500, 0 = no limit)",
 			},
 			Compact: struct {
 				Default bool   `yaml:"default"`

@@ -103,7 +103,7 @@ func (c *Config) LintSettings() *lintconfig.Config {
 // Fields:
 //   - Indent: Number of spaces for indentation (0-8, default: 2)
 //   - UppercaseKeywords: Convert SQL keywords to uppercase (default: true)
-//   - MaxLineLength: Maximum line length for wrapping (0-500, default: 80)
+//   - MaxLineLength: Longest line of formatted SQL (0-500, default: 0 = no limit)
 //   - Compact: Use compact format with minimal whitespace (default: false)
 type FormatConfig struct {
 	Indent            int  `yaml:"indent"`
@@ -201,7 +201,7 @@ func DefaultConfig() *Config {
 		Format: FormatConfig{
 			Indent:            2,
 			UppercaseKeywords: true,
-			MaxLineLength:     80,
+			MaxLineLength:     0,
 			Compact:           false,
 		},
 		Validation: ValidationConfig{

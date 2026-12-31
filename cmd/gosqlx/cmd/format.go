@@ -297,7 +297,7 @@ func init() {
 	formatCmd.Flags().BoolVar(&formatUppercase, "uppercase", true, "uppercase SQL keywords; names and other words keep their source case (config: format.uppercase_keywords)")
 	formatCmd.Flags().BoolVar(&formatCompact, "compact", false, "compact format (config: format.compact)")
 	formatCmd.Flags().BoolVar(&formatCheck, "check", false, "check if files need formatting (CI mode)")
-	formatCmd.Flags().IntVar(&formatMaxLine, "max-line", 80, "maximum line length (config: format.max_line_length)")
+	formatCmd.Flags().IntVar(&formatMaxLine, "max-line", 0, "break longer lines after a comma or before AND/OR (0-500, 0 = no limit; config: format.max_line_length)")
 	formatCmd.Flags().StringVar(&formatDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
 
 	// Negation flag. It has its own variable: sharing formatUppercase made

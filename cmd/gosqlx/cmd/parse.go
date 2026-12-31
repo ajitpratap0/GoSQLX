@@ -18,7 +18,6 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -38,8 +37,9 @@ var parseCmd = &cobra.Command{
 	Long: `Parse SQL queries and display Abstract Syntax Tree (AST) structure.
 
 Examples:
-  gosqlx parse query.sql                          # Parse file and show AST
-  gosqlx parse --ast query.sql                    # Show detailed AST structure
+  gosqlx parse query.sql                          # Parse file and list its statements
+  gosqlx parse --ast query.sql                    # Also print the full AST
+  gosqlx parse --ast -f json query.sql            # Full AST as JSON (results.ast.tree)
   gosqlx parse --tokens query.sql                 # Show tokenization output
   gosqlx parse --tree query.sql                   # Show tree visualization
   gosqlx parse -f json query.sql                  # JSON output format
@@ -82,15 +82,7 @@ func parseRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Track which flags were explicitly set
-	flagsChanged := make(map[string]bool)
-	cmd.Flags().Visit(func(f *pflag.Flag) {
-		flagsChanged[f.Name] = true
-	})
-	if cmd.Parent() != nil && cmd.Parent().PersistentFlags() != nil {
-		cmd.Parent().PersistentFlags().Visit(func(f *pflag.Flag) {
-			flagsChanged[f.Name] = true
-		})
-	}
+	flagsChanged := trackChangedFlags(cmd)
 
 	// Create parser options from config and flags
 	opts := ParserOptionsFromConfig(cfg, flagsChanged, ParserFlags{
@@ -144,15 +136,7 @@ func parseFromStdin(cmd *cobra.Command) error {
 	}
 
 	// Track which flags were explicitly set
-	flagsChanged := make(map[string]bool)
-	cmd.Flags().Visit(func(f *pflag.Flag) {
-		flagsChanged[f.Name] = true
-	})
-	if cmd.Parent() != nil && cmd.Parent().PersistentFlags() != nil {
-		cmd.Parent().PersistentFlags().Visit(func(f *pflag.Flag) {
-			flagsChanged[f.Name] = true
-		})
-	}
+	flagsChanged := trackChangedFlags(cmd)
 
 	// Create parser options
 	opts := ParserOptionsFromConfig(cfg, flagsChanged, ParserFlags{
@@ -189,8 +173,9 @@ func parseFromStdin(cmd *cobra.Command) error {
 func init() {
 	rootCmd.AddCommand(parseCmd)
 
-	parseCmd.Flags().BoolVar(&parseShowAST, "ast", false, "show detailed AST structure")
+	parseCmd.Flags().BoolVar(&parseShowAST, "ast", false, "print the full AST after the statement summary (json: results.ast.tree)")
 	parseCmd.Flags().BoolVar(&parseShowTokens, "tokens", false, "show tokenization output")
 	parseCmd.Flags().BoolVar(&parseTreeView, "tree", false, "show tree visualization")
+	parseCmd.MarkFlagsMutuallyExclusive("ast", "tokens", "tree")
 	parseCmd.Flags().StringVar(&parseDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
 }

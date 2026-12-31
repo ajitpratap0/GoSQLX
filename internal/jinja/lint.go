@@ -95,11 +95,18 @@ func (t *Template) sameExpressions(fixed string) bool {
 	to := slices.Collect(sqlTokens(fixed, !t.plain, false))
 	same := func(a, b token) bool { return sameToken(a.text, b.text) }
 	for i, p := range t.parts {
-		if p.role != comment && p.role != query || strings.HasPrefix(t.src[p.start:], "{#") {
+		if p.role == text || strings.HasPrefix(t.src[p.start:], "{#") {
 			continue
 		}
 		leftA, rightA := expressions(from, t.masks[i].span)
 		leftB, rightB := expressions(to, after[i])
+		if p.role == name {
+			// As a value, it does not stand for an operator. As an alias it can.
+			if len(leftA) == 0 || !operand(leftA[0].text) {
+				continue
+			}
+			rightA, rightB = nil, nil
+		}
 		if !slices.EqualFunc(leftA, leftB, same) || !slices.EqualFunc(rightA, rightB, same) {
 			return false
 		}
@@ -131,6 +138,17 @@ func expressions(tokens []token, s span) (left, right []token) {
 		}
 	}
 	return left, right
+}
+
+// operand reports whether a token can end a value, so that a construct right
+// after it is not a value of its own.
+func operand(text string) bool {
+	switch strings.ToUpper(text) {
+	case "AND", "OR", "NOT", "IN", "LIKE", "ILIKE", "RLIKE", "REGEXP", "IS", "BETWEEN", "ESCAPE",
+		"CASE", "WHEN", "THEN", "ELSE", "DISTINCT", "ALL", "ANY", "SOME", "BY", "INTERVAL", "DIV", "MOD", "XOR":
+		return false
+	}
+	return text == ")" || text == "]" || quotable(text[0])
 }
 
 // ends reports whether an expression stops at a token. opening and closing are

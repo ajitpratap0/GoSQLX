@@ -56,6 +56,7 @@ func releaseDMLTargetFields(d *DMLTargetFields, mode releaseMode) {
 		releaseExpression(d.PortionOf.From, mode)
 		releaseExpression(d.PortionOf.To, mode)
 	}
+	d.OraclePartition.release(mode)
 	*d = DMLTargetFields{}
 }
 
@@ -92,6 +93,7 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 			b := &m.Branches[i]
 			releaseExpression(b.When, mode)
 			for j := range b.Into {
+				b.Into[j].Partition.release(mode)
 				for _, e := range b.Into[j].Columns {
 					releaseExpression(e, mode)
 				}
@@ -107,5 +109,6 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 	for _, partition := range d.Partitions {
 		releaseExpression(partition, mode)
 	}
+	d.OraclePartition.release(mode)
 	*d = InsertDialectFields{}
 }

@@ -59,6 +59,8 @@ type DMLTargetFields struct {
 	// PortionOf is the MariaDB FOR PORTION OF period FROM x TO y clause of
 	// an UPDATE or DELETE; nil for every other statement.
 	PortionOf *ForPortionOf
+	// OraclePartition selects an Oracle UPDATE or DELETE partition.
+	OraclePartition *PartitionExtension
 }
 
 // ReturningAlias names the OLD or NEW row in PostgreSQL RETURNING WITH.
@@ -131,7 +133,7 @@ func (d *DeleteStatement) EnsureExtras() *DMLTargetFields {
 func (d *DMLTargetFields) IsZero() bool {
 	return len(d.Modifiers) == 0 && d.Top == nil && !d.Only && len(d.Tables) == 0 &&
 		len(d.Joins) == 0 && len(d.Output) == 0 && d.OutputInto == nil &&
-		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil
+		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil && d.OraclePartition == nil
 }
 
 // dmlTargetChildren appends the nodes of d to children.
@@ -156,6 +158,9 @@ func (d *DMLTargetFields) dmlTargetChildren(children []Node) []Node {
 		children = append(children, d.Limit)
 	}
 	children = append(children, nodifyExpressions(d.ReturningInto)...)
+	if d.OraclePartition != nil {
+		children = append(children, d.OraclePartition)
+	}
 	if d.PortionOf != nil {
 		children = append(children, nodifyExpressions([]Expression{d.PortionOf.From, d.PortionOf.To})...)
 	}
@@ -235,15 +240,17 @@ type InsertDialectFields struct {
 	TableAliasBare bool
 	// By is DuckDB's INSERT INTO t BY {NAME | POSITION}.
 	By ColumnMatchBy `astjson:"after=Overriding"`
-	// Partitions is the MySQL / MariaDB PARTITION (p0, p1) list that
-	// follows the table name.
-	Partitions []*Identifier
 	// ValuesRow marks the MySQL VALUES ROW(...), ROW(...) row spelling.
-	ValuesRow bool
+	ValuesRow bool `astjson:"after=Partitions"`
 	// ValuesParam marks VALUES followed by one application parameter that
 	// the driver replaces by all the rows (psycopg2 execute_values: VALUES
 	// %s). Values then holds that parameter as its single row.
-	ValuesParam bool
+	ValuesParam bool `astjson:"after=ValuesRow"`
+	// Partitions is the MySQL / MariaDB PARTITION (p0, p1) list that
+	// follows the table name.
+	Partitions []*Identifier
+	// OraclePartition selects the target partition before the alias.
+	OraclePartition *PartitionExtension
 	// InlineData is the data that follows a ClickHouse FORMAT name in the
 	// statement text, as written. Its first byte is the separator between
 	// the format name and the data: a space, or a line feed when the data
@@ -312,6 +319,9 @@ func (d InsertDialectFields) insertDialectChildren(children []Node) []Node {
 	if d.LogErrors != nil {
 		children = append(children, d.LogErrors)
 	}
+	if d.OraclePartition != nil {
+		children = append(children, d.OraclePartition)
+	}
 	for _, partition := range d.Partitions {
 		if partition != nil {
 			children = append(children, partition)
@@ -351,6 +361,9 @@ func (m MultiTableInsert) Children() []Node {
 			children = append(children, b.When)
 		}
 		for j := range b.Into {
+			if p := b.Into[j].Partition; p != nil {
+				children = append(children, p)
+			}
 			children = append(children, nodifyExpressions(b.Into[j].Columns)...)
 			children = append(children, nodifyExpressions(b.Into[j].Values)...)
 		}
@@ -374,6 +387,7 @@ type MultiInsertInto struct {
 	tableDots  NameDots
 	Columns    []Expression
 	Values     []Expression // nil when the clause has no VALUES list
+	Partition  *PartitionExtension
 }
 
 // DefaultExpr is the DEFAULT keyword used as a value: INSERT ... VALUES

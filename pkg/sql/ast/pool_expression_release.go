@@ -514,6 +514,13 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = append(workQueue, e.Else)
 			}
 
+		case *PartitionExtension:
+			if e.Name != nil {
+				workQueue = append(workQueue, e.Name)
+			}
+			workQueue = append(workQueue, e.ForValues...)
+			*e = PartitionExtension{}
+
 		case *DatetimeDifference:
 			if e.Difference != nil {
 				workQueue = append(workQueue, e.Difference)

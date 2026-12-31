@@ -83,3 +83,14 @@ func TestCoverageNthValueDirectionTranslation(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverageOracleDMLPartitionRefusals(t *testing.T) {
+	for _, tc := range []struct{ sql, name string }{
+		{"INSERT INTO t PARTITION (p) VALUES (1)", "DML PARTITION"},
+		{"DELETE FROM t PARTITION (p) WHERE a = 1", "DML PARTITION"},
+		{"UPDATE t SUBPARTITION FOR (2) SET a = 1", "DML SUBPARTITION FOR"},
+		{"INSERT ALL INTO t PARTITION (p) VALUES (a) SELECT a FROM u", "DML PARTITION"},
+	} {
+		coverageOracleRefuses(t, tc.sql, tc.name, dPostgres, dBigQuery, keywords.DialectDuckDB)
+	}
+}

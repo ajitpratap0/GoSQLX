@@ -101,6 +101,7 @@ var aliasCheckTypes = []any{
 	(*OrderByExpression)(nil),
 	(*ParenthesizedExpression)(nil),
 	(*PartitionBy)(nil),
+	(*PartitionExtension)(nil),
 	(*PartitionDefinition)(nil),
 	(*PeriodDefinition)(nil),
 	(*PivotClause)(nil),

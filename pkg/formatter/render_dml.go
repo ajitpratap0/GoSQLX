@@ -55,6 +55,7 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFiel
 	first := true
 	if name != "" {
 		sb.WriteString(ast.QuoteQualifiedNameDots(name, f.nq(nameQ), dots))
+		writeDMLPartitionExtension(sb, f, d.OraclePartition)
 		if po := d.PortionOf; po != nil {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("FOR PORTION OF"))
@@ -188,6 +189,7 @@ func writeInsertHead(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 		return
 	}
 	sb.WriteString(ast.QuoteQualifiedNameDots(i.TableName, f.nq(insertExtras(i).TableNameQuote), i.TableNameDots()))
+	writeDMLPartitionExtension(sb, f, insertExtras(i).OraclePartition)
 	if x := insertExtras(i); x.TableAlias != "" {
 		sb.WriteString(" ")
 		if !x.TableAliasBare {
@@ -321,5 +323,12 @@ func writeMergeActionWhere(sb *strings.Builder, f *nodeFormatter, a *ast.MergeAc
 		sb.WriteString(f.kw("DELETE WHERE"))
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(a.DeleteWhere))
+	}
+}
+
+func writeDMLPartitionExtension(sb *strings.Builder, f *nodeFormatter, part *ast.PartitionExtension) {
+	if part != nil {
+		sb.WriteByte(' ')
+		sb.WriteString(part.RenderSQL(f.ddlStyle()))
 	}
 }

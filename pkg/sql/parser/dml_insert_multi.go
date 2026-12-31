@@ -96,6 +96,11 @@ func (p *Parser) parseMultiInsertIntos() ([]ast.MultiInsertInto, error) {
 		if p.hasLostDelimiter != noted {
 			in.SetTableDots(p.recoverNameDots(from))
 		}
+		if p.IsOracle() && p.coverageOraclePartitionAhead() {
+			if in.Partition, err = p.parseCoverageOraclePartition(); err != nil {
+				return nil, err
+			}
+		}
 		if p.isType(models.TokenTypeLParen) {
 			cols, err := p.parseInsertColumnList()
 			if err != nil {

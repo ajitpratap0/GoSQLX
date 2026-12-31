@@ -185,3 +185,39 @@ func TestCoverageOracleQueries(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverageOracleDMLPartition(t *testing.T) {
+	const insert = `INSERT INTO t SUBPARTITION ("p.a") (a) VALUES (1)`
+	i := coverageOracleStatement(t, insert).(*ast.InsertStatement)
+	part := i.Extras.OraclePartition
+	if !part.Subpartition || part.Name.Name != "p.a" || part.Name.Quotes == 0 ||
+		len(part.Children()) != 1 || i.SQL() != insert {
+		t.Fatalf("insert partition = %+v, SQL = %s", part, i.SQL())
+	}
+
+	const update = "UPDATE t PARTITION FOR (1, 'x') v SET v.a = 1"
+	u := coverageOracleStatement(t, update).(*ast.UpdateStatement)
+	part = u.Extras.OraclePartition
+	if part.Name != nil || len(part.ForValues) != 2 || u.Alias != "v" || u.SQL() != update {
+		t.Fatalf("update partition = %+v, SQL = %s", part, u.SQL())
+	}
+
+	const deleteSQL = "DELETE FROM t PARTITION (p) WHERE a = 1"
+	d := coverageOracleStatement(t, deleteSQL).(*ast.DeleteStatement)
+	part = d.Extras.OraclePartition
+	if part.Subpartition || part.Name.Name != "p" || d.Where == nil || d.SQL() != deleteSQL {
+		t.Fatalf("delete partition = %+v, SQL = %s", part, d.SQL())
+	}
+
+	const multi = "INSERT ALL INTO t PARTITION (p) VALUES (a) SELECT a FROM u"
+	i = coverageOracleStatement(t, multi).(*ast.InsertStatement)
+	part = i.Extras.MultiTable.Branches[0].Into[0].Partition
+	if part.Name == nil || part.Name.Name != "p" || i.SQL() != multi {
+		t.Fatalf("multitable insert partition = %+v, SQL = %s", part, i.SQL())
+	}
+
+	for _, sql := range []string{insert, update, deleteSQL, multi} {
+		coverageOracleRejectOtherDialects(t, sql)
+	}
+	coverageOracleRejectOtherDialects(t, "INSERT INTO t PARTITION (p) VALUES (1)", keywords.DialectMySQL, keywords.DialectMariaDB)
+}

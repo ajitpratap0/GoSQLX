@@ -68,6 +68,7 @@ func (d *DMLTargetFields) writeDMLTargets(buf *bytes.Buffer, name string, nameQ 
 	first := true
 	if name != "" {
 		writeQualifiedNameDots(buf, name, nameQ, dots)
+		writeDMLPartitionExtension(buf, d.OraclePartition)
 		if d.PortionOf != nil {
 			buf.WriteString(" FOR PORTION OF ")
 			writeTableAliasQ(buf, d.PortionOf.Period, d.PortionOf.PeriodQuote)
@@ -181,6 +182,7 @@ func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
 	}
 	writeQualifiedNameDots(buf, i.TableName, i.extrasRO().TableNameQuote, i.TableNameDots())
 	writeTableHints(buf, i.extrasRO().TableHints, false)
+	writeDMLPartitionExtension(buf, i.extrasRO().OraclePartition)
 	if x := i.extrasRO(); x.TableAlias != "" {
 		if x.TableAliasBare {
 			buf.WriteByte(' ')
@@ -268,6 +270,7 @@ func (i *InsertStatement) writeMultiTableInsert(buf *bytes.Buffer) {
 			in := &b.Into[j]
 			buf.WriteString(" INTO ")
 			writeQualifiedNameDots(buf, in.Table, in.TableQuote, in.tableDots)
+			writeDMLPartitionExtension(buf, in.Partition)
 			if len(in.Columns) > 0 {
 				buf.WriteString(" (")
 				writeColumnRefList(buf, in.Columns)

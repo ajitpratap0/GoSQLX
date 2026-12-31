@@ -1082,6 +1082,8 @@ func oracleCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 		return ""
 	}
 	switch s := n.(type) {
+	case *ast.PartitionExtension:
+		return "Oracle DML " + s.TokenLiteral()
 	case *ast.DatetimeDifference:
 		return "Oracle datetime difference " + s.TokenLiteral()
 	case *ast.TableReference:

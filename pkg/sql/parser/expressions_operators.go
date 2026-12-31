@@ -417,11 +417,14 @@ func (p *Parser) parsePatternMatch(left ast.Expression, operator string, not, al
 // parameter (models.HostParameters) that its driver can replace by more than
 // one value: %s, %(name)s and :name, but not ? and :1.
 func (p *Parser) isHostListParam() bool {
-	if !p.isType(models.TokenTypePlaceholder) || !p.currentToken.Token.Long {
-		return false
-	}
-	v := p.currentToken.Token.Value
-	return len(v) > 1 && (v[0] == '%' || v[0] == ':' && (v[1] < '0' || v[1] > '9'))
+	return p.isType(models.TokenTypePlaceholder) && isHostTextParam(p.currentToken.Token)
+}
+
+// isHostTextParam reports whether the placeholder t is an application
+// parameter that drivers replace in the SQL text: %s, %(name)s and :name.
+func isHostTextParam(t models.Token) bool {
+	v := t.Value
+	return t.Long && len(v) > 1 && (v[0] == '%' || v[0] == ':' && (v[1] < '0' || v[1] > '9'))
 }
 
 // parseInTail parses the right side of IN once left (and any NOT / GLOBAL)

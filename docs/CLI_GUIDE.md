@@ -1932,10 +1932,13 @@ Set `validate.params: true` in `.gosqlx.yml` to make it the default.
 - A character that already has a meaning where it stands keeps it: `a % b`,
   `data ? 'key'`, `a[1:n]` and `x::int` read as before.
 - A parameter can stand for a list (`IN %s`, `IN :ids`), for all rows
-  (`VALUES %s`) and for an interval (`INTERVAL %s`).
+  (`VALUES %s`), for an interval (`INTERVAL %s`) and for the string of a typed
+  literal (`DATE %s`).
 - `%%` is the modulo operator, as the drivers that use `%s` require it.
 - A parameter stands for a value. One in the place of a table or column name
   (`FROM %s`) is still a syntax error.
+- `transpile` has no `--params`: it reads only the parameters of the source
+  dialect.
 
 In Go, use `gosqlx.WithParameters()` with `ParseTree` and `LintWithOptions`, and
 `FormatOptions.Parameters` with `Format` and `FormatWithDialect`.

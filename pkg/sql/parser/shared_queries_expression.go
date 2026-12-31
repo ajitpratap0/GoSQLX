@@ -27,6 +27,12 @@ func (p *Parser) sharedFieldBase(expr ast.Expression) bool {
 	return false
 }
 
+// parseSubquery is the ordinary unwrapped form used by query operands.
 func (p *Parser) parseSubquery() (ast.Statement, error) {
 	return p.subqueryBody(false)
+}
+
+// Preserve the normal SQL Server diagnostic for unrelated brace syntax.
+func (p *Parser) isSharedEscape() bool {
+	return p.dialectTyped.ODBCEscapes() && (p.dialectTyped != dialect.SQLServer || ast.ODBCEscapeKindText(p.peekToken().Token.Value) != "")
 }

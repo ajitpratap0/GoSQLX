@@ -66,6 +66,7 @@ func TestSharedQueryRejections(t *testing.T) {
 		{"mysql", "SELECT LIKE(a, 'x%') FROM t"},
 		{"oracle", "SELECT TOP 3 a FROM t"},
 		{"bigquery", "SELECT ARRAY(1,2)"},
+		{"sqlite", "SELECT * FROM a, (b,c)"},
 		{"mysql", "SELECT * FROM (a JOIN b USING (id)) j"},
 		{"sqlserver", "SELECT * FROM (a JOIN b ON a.i=b.i) AS j"},
 		{"postgresql", "SELECT {fn NOW()}"},
@@ -97,7 +98,7 @@ func TestSharedQueryPivot(t *testing.T) {
 }
 
 func TestSharedQueryExpressions(t *testing.T) {
-	s := sharedSelect(t, "postgresql", "SELECT a[1].b FROM t")
+	s := sharedSelect(t, "postgresql", "SELECT s.a[0].b FROM t")
 	f := s.Columns[0].(*ast.FieldAccessExpression)
 	if _, ok := f.Expr.(*ast.ArraySubscriptExpression); !ok || f.Field != "b" {
 		t.Fatal("missing array base")

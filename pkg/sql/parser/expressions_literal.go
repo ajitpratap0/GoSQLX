@@ -210,7 +210,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		switch {
 		case p.dialect == string(keywords.DialectSnowflake) || (p.dialect == string(keywords.DialectClickHouse) && p.insertClause == insertClauseValues):
 			return p.parseObjectLiteral()
-		case p.dialectTyped.ODBCEscapes():
+		case p.isSharedEscape():
 			return p.parseODBCEscape()
 		}
 	}
@@ -560,7 +560,7 @@ func (p *Parser) parseNotOperand() (ast.Expression, error) {
 	return operand, err
 }
 
-// parseSubquery parses a nested subquery (SELECT or WITH statement), such as
+// subqueryBody parses a nested subquery (SELECT or WITH statement), such as
 // an IN/EXISTS/scalar subquery. Expects current token to be SELECT or WITH.
 // A nested scope never ends at a DML RETURNING clause, so the INSERT-source
 // RETURNING stop is cleared for its duration (#610).
@@ -999,7 +999,7 @@ func (p *Parser) parseObjectLiteral() (ast.Expression, error) {
 // the dialect-neutral renderer must delimit them with the MySQL delimiter,
 // since "1col" is a string literal in MySQL's default mode.
 func (p *Parser) digitLeadingQuote(name string, quote rune) rune {
-	if quote == 0 && name != "" && name[0] >= '0' && name[0] <= '9' && (p.isMySQLFamily() || p.dialectTyped == dialect.BigQuery || p.dialectTyped == dialect.ClickHouse) {
+	if quote == 0 && name != "" && name[0] >= '0' && name[0] <= '9' && (p.isMySQLFamily() || p.dialectTyped == dialect.BigQuery || p.dialectTyped == dialect.ClickHouse && p.isType(models.TokenTypeIdentifier)) {
 		return '`'
 	}
 	return quote

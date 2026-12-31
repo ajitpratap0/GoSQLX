@@ -41,10 +41,10 @@ func (p *Parser) nestedJoin(right *ast.TableReference) error {
 	if !p.dialectTyped.NestedJoinConditions() || !p.isJoinKeyword() {
 		return nil
 	}
-	p.depth++
-	defer func() { p.depth-- }()
-	if p.depth > MaxRecursionDepth {
-		return goerrors.RecursionDepthLimitError(int(p.depth), MaxRecursionDepth, p.currentLocation(), "")
+	err := p.enterRecursion()
+	defer p.leaveRecursion()
+	if err != nil {
+		return err
 	}
 	joins, err := p.parseJoinClauses(*right, nil)
 	if err != nil {
@@ -59,7 +59,11 @@ func (p *Parser) nestedJoin(right *ast.TableReference) error {
 // same grouped representation as a joined table on the right of JOIN.
 func (p *Parser) commaTable() (ast.TableReference, error) {
 	if p.dialectTyped.JoinAlias() && p.isParenthesizedJoinStart() {
-		return p.parseJoinGroup()
+		ref, err := p.parseJoinGroup()
+		if err == nil && ref.Alias == "" {
+			return ref, p.expectedError("alias after a joined table in the FROM list")
+		}
+		return ref, err
 	}
 	return p.parseFromTableReference()
 }

@@ -47,9 +47,13 @@ func (p *Parser) sharedOperandName() bool {
 		return (d == dialect.Snowflake || d == dialect.SQLite) && p.nextIsLParen()
 	case models.TokenTypeILike:
 		return d == dialect.Snowflake && p.nextIsLParen()
-	default:
-		return p.sharedColumnWord()
+	case models.TokenTypeOffset:
+		// The first word of [OFFSET(n)] is a subscript operator.
+		if d == dialect.BigQuery && p.currentPos > 0 && p.tokens[p.currentPos-1].Token.Type == models.TokenTypeLBracket && p.peekTypeAt(1) == models.TokenTypeRBracket {
+			return false
+		}
 	}
+	return p.sharedColumnWord() && !p.nextIsLParen()
 }
 
 func (p *Parser) sharedColumnWord() bool {

@@ -101,8 +101,11 @@ func TestStorageSizeUnits(t *testing.T) {
 			}
 		}
 	}
-	// Other dialects do not take storage units.
-	for _, dialect := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectSQLite, keywords.DialectClickHouse} {
+	// ClickHouse has no storage unit here either: 10M is one name.
+	if got := lexAll(t, keywords.DialectClickHouse, "SIZE 10M"); len(got) != 2 || got[1].typ != models.TokenTypeIdentifier || got[1].val != "10M" {
+		t.Errorf("ClickHouse: %v", got)
+	}
+	for _, dialect := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectSQLite} {
 		tk, err := NewWithDialect(dialect)
 		if err != nil {
 			t.Fatal(err)

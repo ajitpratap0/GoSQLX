@@ -63,7 +63,7 @@ func TestOpenSourceDialectGates(t *testing.T) {
 		{`CREATE TABLE t IGNORE AS SELECT * FROM s`, []keywords.SQLDialect{my, ma}},
 		{`CREATE TABLE t REPLACE AS SELECT * FROM s`, []keywords.SQLDialect{my, ma}},
 		{`CREATE INDEX i ON t ((CAST(j->'$.a' AS UNSIGNED ARRAY)))`, []keywords.SQLDialect{my, pg, keywords.DialectRedshift}},
-		{`SELECT * FROM { OJ a LEFT OUTER JOIN b ON a.id = b.id }`, []keywords.SQLDialect{my, ma}},
+		{`SELECT * FROM { OJ a LEFT OUTER JOIN b ON a.id = b.id }`, []keywords.SQLDialect{my, ma, keywords.DialectSQLServer}},
 		{`CREATE TABLE t (a INT) PARTITION BY RANGE (a) SUBPARTITION BY HASH (a) (PARTITION p0 VALUES LESS THAN (10) (SUBPARTITION s0 ENGINE = InnoDB))`, []keywords.SQLDialect{my, ma}},
 		{`SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'oops'`, []keywords.SQLDialect{my, ma}},
 		{`GET DIAGNOSTICS @n = NUMBER`, []keywords.SQLDialect{my, ma, keywords.DialectSnowflake}},

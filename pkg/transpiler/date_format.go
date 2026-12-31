@@ -242,6 +242,9 @@ func readDateElement(s string, from keywords.SQLDialect) (string, int) {
 		}
 	}
 	model := usesToChar(from)
+	if model && hasPrefixFold(s, "ssss") { // seconds past midnight
+		return "", 0
+	}
 	for _, e := range dateElements {
 		code := e.spelling(from)
 		if code == "" || len(s) < len(code) {

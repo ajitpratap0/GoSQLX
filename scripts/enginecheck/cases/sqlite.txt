@@ -98,3 +98,5 @@ INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON 
 INSERT INTO users (id, name) VALUES (1, 'Ann'), (8, 'Hal') ON CONFLICT (id) DO NOTHING
 ? SELECT id, name FROM users ORDER BY id
 SELECT GROUP_CONCAT(name, '|' ORDER BY id) FROM users
+SELECT SUBSTR('éab', 0, 3), LENGTH('éab')
+SELECT CAST(1 AS SMALLINT) << 20

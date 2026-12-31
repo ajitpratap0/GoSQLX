@@ -6,6 +6,7 @@ package ast
 import (
 	"math"
 	"strconv"
+	"strings"
 )
 
 // ClickHouse gives a literal the narrowest type that holds it, and its bit
@@ -33,7 +34,8 @@ func (r *operatorRetargeter) clickHouseBits(op string, left, right Expression) (
 	case "mysql", "mariadb":
 		return unsignedBits(left), right
 	case "postgresql", "redshift", "sqlserver", "sqlite", "bigquery", "snowflake":
-		if op != ">>" && (op == "<<" || op == "~" || intLiteral(left) && intLiteral(right)) {
+		// bitShiftRight(-1, 8) is 0: an Int8 has no more bits.
+		if op == "<<" || op == "~" || op == ">>" && negativeLiteral(left) || op != ">>" && intLiteral(left) && intLiteral(right) {
 			return r.widenBits(left, op == "<<"), right
 		}
 	}
@@ -58,6 +60,9 @@ func (r *operatorRetargeter) widenBits(e Expression, shift bool) Expression {
 	inner := withoutParens(e)
 	switch x := inner.(type) {
 	case *CastExpression:
+		if shift && r.from == "sqlite" {
+			break // its integers have 64 bits after any cast
+		}
 		return e
 	case *Identifier:
 		if shift && !r.bits32() {
@@ -97,11 +102,27 @@ func (r *operatorRetargeter) widenBits(e Expression, shift bool) Expression {
 	}
 	name := "toInt64"
 	if r.bits32() {
-		if v, ok := intValue(inner); ok && v >= math.MinInt32 && v <= math.MaxInt32 {
+		if shortNumbers(inner) {
 			name = "toInt32"
 		}
 	}
 	return &FunctionCall{Name: name, Arguments: []Expression{inner}}
+}
+
+// shortNumbers reports whether e is computed from literals of 32 bits only.
+func shortNumbers(e Expression) bool {
+	if v, ok := intValue(e); ok {
+		return v >= math.MinInt32 && v <= math.MaxInt32
+	}
+	b, ok := withoutParens(e).(*BinaryExpression)
+	if !ok || b == nil || b.CustomOp != nil || b.Not {
+		return false
+	}
+	switch b.Operator {
+	case "+", "-", "*", "%":
+		return shortNumbers(b.Left) && shortNumbers(b.Right)
+	}
+	return false
 }
 
 // bits32 reports whether the source gives a short whole number 32 bits.
@@ -162,6 +183,9 @@ func intValue(e Expression) (int64, bool) {
 		case string:
 			if x.Type != "int" {
 				return 0, false
+			}
+			if len(v) > 1 && v[0] == '0' && v[1] >= '0' && v[1] <= '9' {
+				v = strings.TrimLeft(v[:len(v)-1], "0") + v[len(v)-1:] // 08 is eight
 			}
 			n, err := strconv.ParseInt(v, 0, 64)
 			return n, err == nil

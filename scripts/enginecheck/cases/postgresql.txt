@@ -187,3 +187,7 @@ SELECT 3 AS c, dept, COUNT(*) FROM users GROUP BY 1, 2 ORDER BY 2
 CREATE TABLE marks (id INT PRIMARY KEY, code VARCHAR(9) DEFAULT lower('X'), qty INT DEFAULT 1 + 1); INSERT INTO marks (id) VALUES (1)
 ? SELECT id, code, qty FROM marks ORDER BY id
 SELECT id, EXTRACT(DOW FROM created_at), EXTRACT(ISODOW FROM created_at), EXTRACT(ISOYEAR FROM created_at), EXTRACT(WEEK FROM created_at) FROM users ORDER BY id
+SELECT id, id NOT IN (1, NULL), LENGTH(name || 'é'), RIGHT('猫' || name || 'é', 2), POSITION('n' IN 'é' || name) FROM users ORDER BY id
+SELECT id FROM users WHERE id NOT IN (1, NULL)
+SELECT (1 + 1) << 20, 08 << 10
+SELECT -1 >> 8

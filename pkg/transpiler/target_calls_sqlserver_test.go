@@ -97,7 +97,7 @@ func TestTranspileFunctionsToSQLServer(t *testing.T) {
 	}
 	// Other targets keep the names.
 	runGapCases(t, []gapCase{
-		{name: "PostgreSQL", from: tgMy, to: tgPg, sql: "SELECT CEIL(a), LN(a), LENGTH(a) FROM t", want: "SELECT CEIL(a), LN(a), LENGTH(a) FROM t"},
+		{name: "PostgreSQL", from: tgMy, to: tgPg, sql: "SELECT CEIL(a), LN(a), LENGTH(a) FROM t", want: "SELECT CEIL(a), LN(a), OCTET_LENGTH(a) FROM t"},
 		{name: "SQL Server to itself", from: tgMs, to: tgMs, sql: "SELECT LOG(a, 2), POWER(a, 2) FROM t", want: "SELECT LOG(a, 2), POWER(a, 2) FROM t"},
 	})
 }

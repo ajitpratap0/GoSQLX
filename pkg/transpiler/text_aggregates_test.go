@@ -72,7 +72,7 @@ func TestTextAggregateForms(t *testing.T) {
 		{dSQLServer, dBigQuery, "STRING_AGG(x, N', ') WITHIN GROUP (ORDER BY x)", "STRING_AGG(x, ', ' ORDER BY x)"},
 		{dSQLServer, dPostgres, "STRING_AGG(x, N', ') WITHIN GROUP (ORDER BY x)", "STRING_AGG(CAST(x AS TEXT), ', ' ORDER BY x NULLS FIRST)"},
 		{dOracle, dPostgres, "LISTAGG(DISTINCT city, ';') WITHIN GROUP (ORDER BY city)", "STRING_AGG(DISTINCT CAST(city AS TEXT), ';' ORDER BY CAST(city AS TEXT))"},
-		{dMySQL, dPostgres, "GROUP_CONCAT(DISTINCT status ORDER BY status DESC)", "STRING_AGG(DISTINCT CAST(status AS TEXT), ',' ORDER BY CAST(status AS TEXT) DESC NULLS LAST)"},
+		{dMySQL, dPostgres, "GROUP_CONCAT(DISTINCT status ORDER BY status DESC)", "ARRAY_TO_STRING(ARRAY_AGG(DISTINCT status ORDER BY status DESC NULLS LAST) FILTER (WHERE status IS NOT NULL), ',')"},
 		{dSQLite, dPostgres, "GROUP_CONCAT(CAST(x AS TEXT)), GROUP_CONCAT(LOWER(x)), GROUP_CONCAT('text')", "STRING_AGG(CAST(x AS TEXT), ','), STRING_AGG(LOWER(x), ','), STRING_AGG('text', ',')"},
 		{dSQLite, dOracle, "STRING_AGG(x, ';' ORDER BY k)", "LISTAGG(x, ';') WITHIN GROUP (ORDER BY k NULLS FIRST)"},
 		{dBigQuery, dPostgres, "STRING_AGG(x)", "STRING_AGG(CAST(x AS TEXT), ',')"},

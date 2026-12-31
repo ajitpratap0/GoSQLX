@@ -147,6 +147,17 @@ func qualifyName(c ast.Expression) ast.Expression {
 	return nil
 }
 
+// alias returns the select item that the name e stands for. ClickHouse tells
+// names apart by letter case.
+// https://clickhouse.com/docs/sql-reference/syntax#identifiers
+func (q *qualifyQuery) alias(e ast.Expression) (ast.Expression, *ast.AliasedExpression, bool) {
+	item, a, ok := resolveSelectItem(e, q.visible)
+	if id, name := e.(*ast.Identifier); name && ok && a != nil && q.from == dClickHouse && id.Name != a.Alias {
+		return nil, nil, false
+	}
+	return item, a, ok
+}
+
 func (q *qualifyQuery) usesAlias(e ast.Expression) bool {
 	found := false
 	ast.Inspect(e, func(n ast.Node) bool {
@@ -154,7 +165,7 @@ func (q *qualifyQuery) usesAlias(e ast.Expression) bool {
 			return false
 		}
 		if id, ok := n.(*ast.Identifier); ok && id.Table == "" {
-			_, _, found = resolveSelectItem(id, q.visible)
+			_, _, found = q.alias(id)
 		}
 		return !found
 	})
@@ -185,7 +196,7 @@ func (q *qualifyQuery) filter(e ast.Expression) string {
 			q.refs[x] = q.hidden(x)
 			return false
 		case *ast.Identifier:
-			if _, a, ok := resolveSelectItem(x, q.visible); ok {
+			if _, a, ok := q.alias(x); ok {
 				q.aliases[strings.ToLower(a.Alias)] = true
 			}
 			name := q.lookup(x, q.inner.Columns)
@@ -205,7 +216,7 @@ func (q *qualifyQuery) filter(e ast.Expression) string {
 func (q *qualifyQuery) expandAliases(f *ast.FunctionCall) bool {
 	safe := true
 	walkExpr(reflect.ValueOf(f), func(parent any, slot reflect.Value, id *ast.Identifier) bool {
-		item, alias, ok := resolveSelectItem(id, q.visible)
+		item, alias, ok := q.alias(id)
 		if !ok {
 			return false
 		}
@@ -223,7 +234,7 @@ func (q *qualifyQuery) expandAliases(f *ast.FunctionCall) bool {
 // Only original aliases can resolve a source name. An earlier hidden column
 // named qualify_1 must never capture a later reference to t.qualify_1.
 func (q *qualifyQuery) lookup(e ast.Expression, cols []ast.Expression) ast.Expression {
-	if _, a, ok := resolveSelectItem(e, q.visible); ok && a != nil {
+	if _, a, ok := q.alias(e); ok && a != nil {
 		return qualifyName(a)
 	}
 	for _, c := range cols {

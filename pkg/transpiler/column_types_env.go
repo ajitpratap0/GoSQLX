@@ -537,6 +537,9 @@ func (s *columnScope) common(args []ast.Expression) columnKind {
 			// The kinds are in the order of numeric type precedence. SQLite
 			// keeps the type of each value.
 			k = max(k, next)
+		case s.from == dSQLite && exactNumber(k) && exactNumber(next):
+			// A decimal column holds whole numbers and fractions already.
+			k = decimalKind
 		case k != next:
 			return unknownKind
 		}
@@ -711,7 +714,7 @@ func (s *columnScope) call(f *ast.FunctionCall) columnKind {
 		// https://mariadb.com/docs/server/reference/sql-functions/aggregate-functions/sum
 		// https://docs.aws.amazon.com/redshift/latest/dg/r_SUM.html
 		if name == "SUM" {
-			if s.from == dPostgres && k == bigintKind || mysqlFamily(s.from) && k.whole() {
+			if (s.from == dPostgres || s.from == dRedshift) && k == bigintKind || mysqlFamily(s.from) && k.whole() {
 				return decimalSumKind
 			}
 			if (s.from == dPostgres || s.from == dRedshift) && k.whole() {

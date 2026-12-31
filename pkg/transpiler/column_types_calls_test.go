@@ -70,8 +70,13 @@ func TestSchemaDivisionOfCalls(t *testing.T) {
 			"SELECT DIV(CHOOSE(1, a, b), 2), DIV(LEN(s), 2) FROM t"},
 		{dSQLite, dMySQL, "SELECT IIF(a > 1, a, b) / 2, MAX(a, b) / 2, SIGN(a) / 2 FROM t",
 			"SELECT CASE WHEN a > 1 THEN a ELSE b END DIV 2, GREATEST(a, b) DIV 2, SIGN(a) DIV 2 FROM t"},
-		{dSQLite, dMySQL, "SELECT MAX(a) / 2, MAX(n, a) / 2 FROM t",
-			"SELECT MAX(a) DIV 2, GREATEST(n, a) / 2 FROM t"},
+		{dSQLite, dMySQL, "SELECT MAX(a) / 2 FROM t",
+			"SELECT MAX(a) DIV 2 FROM t"},
+		// PostgreSQL gives SUM of a BIGINT a numeric type.
+		{dSQLServer, dPostgres, "SELECT SUM(CAST(a AS BIGINT)) / 2, SUM(a) / 2 FROM t",
+			"SELECT CAST(SUM(CAST(a AS BIGINT)) AS BIGINT) / 2, SUM(a) / 2 FROM t"},
+		{dSQLite, dPostgres, "SELECT SUM(a) / 2 FROM t",
+			"SELECT CAST(SUM(a) AS BIGINT) / 2 FROM t"},
 		{dSQLite, dPostgres, "SELECT MOD(a, 3) / 2, 7 / MOD(a, 3) FROM t",
 			"SELECT MOD(a, 3) * 1.0 / 2, 7 * 1.0 / MOD(a, 3) FROM t"},
 		{dSQLite, dPostgres, "SELECT SIGN(a) / 2 FROM t",
@@ -107,6 +112,7 @@ func TestSchemaDivisionRefusals(t *testing.T) {
 		sql, construct string
 	}{
 		{dSQLite, dPostgres, "SELECT FLOOR(n) / 2 FROM t", "sqlite decimal division FLOOR(n) / 2"},
+		{dSQLite, dPostgres, "SELECT COALESCE(n, 0) / 2 FROM t", "sqlite decimal division COALESCE(n, 0) / 2"},
 		{dClickHouse, dPostgres, "SELECT floor(n) / 2 FROM t", "clickhouse decimal division floor(n) / 2"},
 		{dMySQL, dPostgres, "SELECT DATE(ts) + 1 FROM t", "mysql date arithmetic +"},
 		{dMySQL, dPostgres, "SELECT CURDATE() + 1 FROM t", "mysql date arithmetic +"},

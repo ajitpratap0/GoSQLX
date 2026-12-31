@@ -121,6 +121,18 @@ func readTextAggregate(f *ast.FunctionCall, from, to keywords.SQLDialect) (textA
 	// https://dev.mysql.com/doc/refman/8.4/en/aggregate-functions.html#function_group-concat
 	// https://mariadb.com/docs/server/reference/sql-functions/aggregate-functions/group_concat
 	if mysqlFamily(from) {
+		// ORDER BY 1 names the first argument; elsewhere it is a constant.
+		if !mysqlFamily(to) {
+			for i, key := range a.order {
+				if n, ok := intValue(key.Expression); ok && n >= 1 && n <= len(args) {
+					c, ok := cloneExpression(args[n-1])
+					if !ok {
+						return a, "order by the expression instead of its position"
+					}
+					a.order[i].Expression = c
+				}
+			}
+		}
 		if len(args) > 1 && !(mysqlFamily(to) && a.distinct) {
 			if a.distinct {
 				return a, "deduplicate the input tuples first because different tuples can concatenate to the same string"
@@ -254,6 +266,9 @@ func (a textAggregate) write(f *ast.FunctionCall, from, to keywords.SQLDialect) 
 	if to == dOracle && (from == dSnowflake || from == dRedshift || isString(original, "")) {
 		return refuse(" with an empty string result", "choose a nonempty replacement for the empty string in Oracle")
 	}
+	if out := a.distinctArray(f, from, to); out != nil {
+		return a.emptyGroup(f, out, from, to)
+	}
 	if !a.prepareMeasure(original, to) {
 		return refuse(" with DISTINCT and ORDER BY", "order by the expression being aggregated and compute any volatile inputs in a subquery")
 	}
@@ -284,6 +299,28 @@ func (a textAggregate) write(f *ast.FunctionCall, from, to keywords.SQLDialect) 
 		out = redshiftValues(out, sep)
 	}
 	return a.emptyGroup(f, out, from, to)
+}
+
+// distinctArray sorts the distinct values of an expression that may not be
+// text before they become text: PostgreSQL wants the sort key of a DISTINCT
+// STRING_AGG to be its argument, and as text 10 comes before 2.
+// https://www.postgresql.org/docs/current/functions-array.html
+func (a textAggregate) distinctArray(f *ast.FunctionCall, from, to keywords.SQLDialect) *ast.FunctionCall {
+	if !a.distinct || to != dPostgres || from == dOracle || from == dRedshift || a.over != nil || len(a.order) != 1 ||
+		textMeasure(a.value) || !sameMeasure(a.order[0].Expression, a.value) || !repeatableCondition(a.value) {
+		return nil
+	}
+	tested, ok := cloneExpression(a.value)
+	if !ok {
+		return nil
+	}
+	kept := opExpr(rules.IsNullOperand(tested), "IS NULL", &ast.LiteralValue{Type: "null"})
+	kept.Not = true
+	if a.filter != nil {
+		kept = opExpr(operandOf(a.filter), "AND", kept)
+	}
+	list := &ast.FunctionCall{Name: "ARRAY_AGG", Arguments: []ast.Expression{a.value}, Distinct: true, OrderBy: a.order, Filter: kept, Pos: f.Pos}
+	return call("ARRAY_TO_STRING", list, a.separator)
 }
 
 // prepareMeasure keeps a DISTINCT sort key identical to the value after

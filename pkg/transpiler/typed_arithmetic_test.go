@@ -66,7 +66,7 @@ func TestSchemaDivision(t *testing.T) {
 		{dPostgres, dMySQL, "SELECT SUM(qty) / COUNT(*) FROM orders", "SELECT SUM(qty) DIV COUNT(*) FROM orders"},
 		{dPostgres, dMySQL, "SELECT MIN(a) / MAX(b), AVG(a) / b, ROUND(a) / b FROM nums", "SELECT MIN(a) DIV MAX(b), AVG(a) / b, ROUND(a) / b FROM nums"},
 		{dPostgres, dMySQL, "SELECT a / -b, a % b / k, (a + b) / k, CAST(s AS INT) / b FROM nums", "SELECT a DIV -b, a % b DIV k, (a + b) DIV k, CAST(s AS SIGNED) DIV b FROM nums"},
-		{dPostgres, dMySQL, "SELECT COALESCE(a, 0) / NULLIF(b, 0), LENGTH(s) / b, ROW_NUMBER() OVER () / b FROM nums", "SELECT COALESCE(a, 0) DIV NULLIF(b, 0), LENGTH(s) DIV b, ROW_NUMBER() OVER () DIV b FROM nums"},
+		{dPostgres, dMySQL, "SELECT COALESCE(a, 0) / NULLIF(b, 0), LENGTH(s) / b, ROW_NUMBER() OVER () / b FROM nums", "SELECT COALESCE(a, 0) DIV NULLIF(b, 0), CHAR_LENGTH(s) DIV b, ROW_NUMBER() OVER () DIV b FROM nums"},
 		{dPostgres, dMySQL, "SELECT CASE WHEN a > 0 THEN a ELSE b END / k FROM nums", "SELECT CASE WHEN a > 0 THEN a ELSE b END DIV k FROM nums"},
 		{dPostgres, dMySQL, "SELECT f / b, COALESCE(a, f) / k, (a + f) / b FROM nums", "SELECT f / b, COALESCE(a, f) / k, (a + f) / b FROM nums"},
 		{dPostgres, dMySQL, "SELECT \"COUNT\"(a) / b FROM nums", "SELECT `COUNT`(a) / b FROM nums"},

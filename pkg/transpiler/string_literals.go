@@ -54,6 +54,11 @@ func retargetStringLiterals(node ast.Node, from, to keywords.SQLDialect) error {
 		if err != nil || !strings.EqualFold(lit.Type, "string") {
 			return
 		}
+		if lit.DialectExtras().Prefix == "B" && (target == dialect.SQLite || target == dialect.SQLServer) && from != to {
+			// They read B'101' as a column B with the alias 101.
+			err = &UnsupportedConstructError{Construct: "bit literal B'...'", Pos: lit.SourcePos(), Target: to, Hint: "write its value as a whole number"}
+			return
+		}
 		if p := lit.DialectExtras().Prefix; (p == "b" || p == "rb") && target != dialect.BigQuery {
 			// A BigQuery bytes literal (the parser writes its prefix in lower
 			// case; a MySQL bit string is B'..') is a BYTES value, not text;

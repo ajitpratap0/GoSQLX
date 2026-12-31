@@ -67,7 +67,9 @@ func (d *change) limit() {
 	case dPostgres, dSQLite, dOracle:
 		// The row identifier selects the physical rows chosen by the ordered
 		// query. A ctid is unique only within one physical table, so partitions
-		// and child tables need their tableoid too. SQLite requires a rowid table with an unshadowed rowid.
+		// and child tables need their tableoid too. SQLite needs a rowid table. A
+		// column named rowid hides the row identifier, one named _rowid_ is
+		// far less likely.
 		// https://www.postgresql.org/docs/current/sql-update.html
 		// https://www.postgresql.org/docs/current/ddl-system-columns.html
 		// https://www.sqlite.org/rowidtable.html
@@ -80,7 +82,7 @@ func (d *change) limit() {
 			q.Fetch = &ast.FetchClause{FetchType: "FIRST", FetchValue: &n}
 		} else {
 			if d.to == dSQLite {
-				keys = []string{"rowid"}
+				keys = []string{"_rowid_"}
 			}
 			size := int(n)
 			q.Limit = &size

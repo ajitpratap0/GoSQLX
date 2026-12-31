@@ -41,9 +41,9 @@ func TestTranspileClickHouseMeaning(t *testing.T) {
 		{dBigQuery, dRedshift, "SELECT MD5(a), TO_HEX(MD5(b)) FROM t", "SELECT FROM_HEX(MD5(a)), MD5(b) FROM t"},
 		{dMySQL, dPostgres, "SELECT MD5(a) FROM t", "SELECT MD5(a) FROM t"},
 
-		{dOracle, dClickHouse, "SELECT INSTR(a, 'x') FROM t", "SELECT position(a, 'x') FROM t"},
-		{dSQLite, dClickHouse, "SELECT instr(a, 'x') FROM t", "SELECT position(a, 'x') FROM t"},
-		{dMySQL, dClickHouse, "SELECT INSTR(a, 'x') FROM t", "SELECT INSTR(a, 'x') FROM t"},
+		{dOracle, dClickHouse, "SELECT INSTR(a, 'x') FROM t", "SELECT positionUTF8(a, 'x') FROM t"},
+		{dSQLite, dClickHouse, "SELECT instr(a, 'x') FROM t", "SELECT positionUTF8(a, 'x') FROM t"},
+		{dMySQL, dClickHouse, "SELECT INSTR(a, 'x') FROM t", "SELECT positionUTF8(a, 'x') FROM t"},
 		{dClickHouse, dSQLite, "SELECT INSTR(a, 'x') FROM t", "SELECT INSTR(LOWER(a), LOWER('x')) FROM t"},
 
 		{

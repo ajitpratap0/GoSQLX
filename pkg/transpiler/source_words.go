@@ -36,7 +36,7 @@ const (
 	wordUpdate
 	wordDelete
 	wordLeft
-	wordSubstr
+	wordSubstr // also the functions of text_units.go
 	wordTrim
 	wordIf
 	wordFilter
@@ -92,7 +92,7 @@ const (
 // separates words that share a constant: a stage that acts on one of them also
 // runs for the others, which only costs time.
 var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "intersect", "minus", "all",
-	"greatest", "least", "regexp|xor", "update", "delete", "left", "substr", "trim", "if", "filter", "distinct",
+	"greatest", "least", "regexp|xor", "update", "delete", "left", "substr|length|lpad|rpad|reverse|position", "trim", "if", "filter", "distinct",
 	"decode|nvl2|div0|database|schema|newid|charindex|convert|try_cast|db_name|utc_|sys_extract_utc|from_tz|new_time|tz_offset|sessiontimezone|dbtimezone|year(|year (|month(|month (|day(|day (|hour(|hour (|minute(|minute (|second(|second (|quarter|dayof|week|yearofweek", "equal", "window", "materialized",
 	"bool", "every", "role", "tval|next|previous", "currval", "duplicate", "offset", "join", "public", "big",
 	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "string_agg", "group_concat", "groupconcat|any|tod|tos|toy|tom|toh|add|subtract|yesterday|final|sample|fill|global|setting", "listagg", "date", "time", "interval|extract|months", "to_char", "now", "qualify|ties|percent|prewhere|rownum|numbers|generat|seq4|seq8", "locate", "signed", "mid(",
@@ -101,7 +101,7 @@ var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "i
 	"left(", "left (", "right(", "right ("}
 
 // maxSourceWords bounds the words above, counting each one between bars.
-const maxSourceWords = 151
+const maxSourceWords = 156
 
 // wordTable holds the words grouped by their first two letters. first is the
 // position after the group's first word in words, and 0 without a word.

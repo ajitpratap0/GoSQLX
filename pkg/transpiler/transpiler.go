@@ -279,7 +279,7 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 	// Calls and writes whose text both dialects accept but whose result
 	// differs (meaning_calls.go, meaning_dml.go).
 	calls := from != to && (sourceOperatorsNeeded(sql, from) || words.has(wordsOfMeaning) || dateCallsNeeded(words, sql, from, to) || strings.IndexByte(sql, '\\') >= 0 && containsFold(sql, "like") ||
-		to == keywords.DialectClickHouse && hasNestedSelect(sql))
+		to == keywords.DialectClickHouse && (hasNestedSelect(sql) || words.has(wordNull) && listsNull(sql)))
 	joinComparisons := calls && to == dClickHouse && words.has(wordJoin) &&
 		(mysqlFamily(from) && strings.Contains(sql, "<=>") || from == dSQLite && operatorWord(sql, "is"))
 	// The IF screen covers IFNULL and TIMESTAMPDIFF as well.

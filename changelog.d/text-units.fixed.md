@@ -1,0 +1,2 @@
+- `transpile` keeps the unit of `LENGTH()`: MySQL, MariaDB and ClickHouse count bytes, the other databases characters. A limited `DELETE ... ORDER BY LENGTH(s)` could remove another row.
+- `SUBSTR`, `LEFT`, `RIGHT`, `LPAD`, `RPAD`, `REVERSE` and `POSITION` count characters in ClickHouse output (`substringUTF8` and others). They cut non-ASCII letters apart.

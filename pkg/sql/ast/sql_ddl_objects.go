@@ -289,6 +289,10 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	}
 	writeEngineClauses(buf, c.Engine, st)
 	c.RowAccess.writeRowAccess(buf, st)
+	if c.Tags != nil {
+		buf.WriteByte(' ')
+		writeColumnConstraint(buf, c.Tags)
+	}
 	if c.UsingTemplate {
 		st.writeKw(buf, " USING TEMPLATE (")
 		st.writeStmt(buf, c.AsQuery)
@@ -943,6 +947,11 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 				buf.WriteString(", ")
 			}
 			writeNameQ(buf, name, st.nq(nameQuoteAt(c.ColumnQuotes, i)))
+			policies := c.ColumnPolicies[i]
+			for j := range policies {
+				buf.WriteByte(' ')
+				writeColumnConstraint(buf, &policies[j])
+			}
 			if comment, ok := c.ColumnComments[i]; ok {
 				st.writeKw(buf, " COMMENT ")
 				writeStringLiteral(buf, comment)
@@ -952,6 +961,10 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	}
 	writeViewAttributes(buf, c.Attributes, st)
 	c.RowAccess.writeRowAccess(buf, st)
+	if c.Tags != nil {
+		buf.WriteByte(' ')
+		writeColumnConstraint(buf, c.Tags)
+	}
 	writeTableOptions(buf, c.Options, st)
 	buf.WriteByte(' ')
 	st.writeKw(buf, "AS")

@@ -562,6 +562,9 @@ func (c CreateTableStatement) Children() []Node {
 	if c.RowAccess != nil {
 		children = append(children, c.RowAccess)
 	}
+	if c.Tags != nil {
+		children = append(children, c.Tags)
+	}
 	return c.CreateTableExtras.appendChildren(children)
 }
 
@@ -911,6 +914,8 @@ func (s SetClause) Children() []Node {
 // CreateViewStatement represents a CREATE VIEW statement
 // Syntax: CREATE [OR REPLACE] [TEMP|TEMPORARY] VIEW [IF NOT EXISTS] name [(columns)] AS select
 type CreateViewStatement struct {
+	Tags           *ColumnConstraint          // Snowflake [WITH] TAG
+	ColumnPolicies map[int][]ColumnConstraint // Snowflake masking and tag clauses by column
 	RowAccess      *PolicyBinding
 	ColumnComments map[int]string // Snowflake comments by column index
 	OrReplace      bool
@@ -938,6 +943,17 @@ func (c CreateViewStatement) Children() []Node {
 	children := appendTableOptionChildren(nil, c.Options)
 	if c.RowAccess != nil {
 		children = append(children, c.RowAccess)
+	}
+	if c.Tags != nil {
+		children = append(children, c.Tags)
+	}
+	if len(c.ColumnPolicies) > 0 {
+		for i := range c.Columns {
+			policies := c.ColumnPolicies[i]
+			for j := range policies {
+				children = append(children, &policies[j])
+			}
+		}
 	}
 	if c.Query != nil {
 		children = append(children, c.Query)

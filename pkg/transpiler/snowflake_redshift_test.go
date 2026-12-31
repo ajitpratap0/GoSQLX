@@ -78,6 +78,11 @@ func TestSnowflakeRedshiftNamedRefusals(t *testing.T) {
 		{"redshift", "ALTER DATASHARE d ADD FUNCTION f(int)", "ALTER DATASHARE"},
 		{"redshift", "GRANT USAGE ON DATASHARE d TO ACCOUNT '123' VIA DATA CATALOG", "GRANT DATASHARE"},
 		{"redshift", "CREATE GROUP g", "CREATE GROUP"},
+		{"snowflake", "CREATE TABLE t (a INT MASKING POLICY p)", "MASKING POLICY"},
+		{"snowflake", "CREATE TABLE t (a INT) WITH TAG (k = 'v')", "TAG"},
+		{"snowflake", "CREATE VIEW v (a MASKING POLICY p) AS SELECT a FROM t", "MASKING POLICY"},
+		{"snowflake", "CREATE VIEW v TAG (k = 'v') AS SELECT a FROM t", "TAG"},
+		{"snowflake", "WITH p AS PROCEDURE () RETURNS FLOAT LANGUAGE JAVASCRIPT AS $$ return 1; $$ CALL p()", "AS PROCEDURE"},
 		{"redshift", "CANCEL 123", "CANCEL"},
 		{"redshift", "USE db", "USE"},
 	} {

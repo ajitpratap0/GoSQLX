@@ -144,7 +144,7 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		buf.WriteString("CHECK (")
 		writeExpr(buf, c.Check)
 		buf.WriteString(")")
-	case "WITH TAG", "WITH MASKING POLICY":
+	case "WITH TAG", "WITH MASKING POLICY", "TAG", "MASKING POLICY":
 		buf.WriteString(c.Type + " ")
 		writeExpr(buf, c.Expr)
 	case "COMMENT":

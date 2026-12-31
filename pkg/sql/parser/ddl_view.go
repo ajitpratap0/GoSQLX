@@ -73,8 +73,8 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 			stmt.ColumnQuotes = nameQuoteList(stmt.ColumnQuotes, len(stmt.Columns), p.currentNameQuote())
 			stmt.Columns = append(stmt.Columns, p.currentToken.Token.Value)
 			p.advance()
-			if p.IsSnowflake() && p.isUnquotedWord("COMMENT") {
-				if err := p.snowflakeViewComment(stmt); err != nil {
+			if p.IsSnowflake() {
+				if err := p.snowflakeViewColumn(stmt); err != nil {
 					return nil, err
 				}
 			}
@@ -104,7 +104,10 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 		if stmt.RowAccess, err = p.snowflakeRowAccess(); err != nil {
 			return nil, err
 		}
-		if stmt.RowAccess != nil {
+		if stmt.Tags, err = p.snowflakeObjectTags(); err != nil {
+			return nil, err
+		}
+		if stmt.RowAccess != nil || stmt.Tags != nil {
 			if stmt.Options, err = p.parseTableOptions(viewOptionSpecs, stmt.Options); err != nil {
 				return nil, err
 			}

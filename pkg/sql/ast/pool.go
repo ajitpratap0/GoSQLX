@@ -692,6 +692,12 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		releaseExpression(s.Comment, mode)
 		s.Comment = nil
 	case *AnonymousProcedureStatement:
+		releaseExpression(s.RuntimeVersion, mode)
+		releaseExpression(s.Handler, mode)
+		putExpressions(s.Packages, mode)
+		putExpressions(s.Imports, mode)
+		s.RuntimeVersion, s.Handler = nil, nil
+		s.Packages, s.Imports = nil, nil
 		releaseExpression(s.Body, mode)
 		s.Body = nil
 		if s.Call != nil {
@@ -784,6 +790,16 @@ func PutCreateViewStatement(stmt *CreateViewStatement) {
 	stmt.ColumnQuotes = nil
 
 	stmt.RowAccess = nil
+	if stmt.Tags != nil {
+		releaseColumnConstraint(stmt.Tags, releaseAll)
+		stmt.Tags = nil
+	}
+	for _, policies := range stmt.ColumnPolicies {
+		for i := range policies {
+			releaseColumnConstraint(&policies[i], releaseAll)
+		}
+	}
+	stmt.ColumnPolicies = nil
 	stmt.ColumnComments = nil
 	createViewStmtPool.Put(stmt)
 }

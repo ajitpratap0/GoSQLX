@@ -76,7 +76,8 @@ const (
 // CreateTableExtras holds the parts of CREATE TABLE beyond the column list.
 // It is embedded in CreateTableStatement.
 type CreateTableExtras struct {
-	OrAlter, UsingTemplate bool // Snowflake CREATE OR ALTER, USING TEMPLATE (AsQuery)
+	OrAlter, UsingTemplate bool              // Snowflake CREATE OR ALTER, USING TEMPLATE (AsQuery)
+	Tags                   *ColumnConstraint // Snowflake [WITH] TAG
 	RowAccess              *PolicyBinding
 	// OrReplace is CREATE OR REPLACE TABLE (Snowflake, MariaDB, ClickHouse).
 	OrReplace bool
@@ -418,6 +419,9 @@ func putExpressions(list []Expression, mode releaseMode) {
 
 // resetCreateTableExtras releases the nodes held by x and clears it.
 func resetCreateTableExtras(x *CreateTableExtras, mode releaseMode) {
+	if x.Tags != nil {
+		releaseColumnConstraint(x.Tags, mode)
+	}
 	releaseStatement(x.AsQuery, mode)
 	if x.Clone != nil {
 		releaseExpression(x.Clone.Point, mode)

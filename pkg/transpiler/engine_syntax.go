@@ -784,11 +784,13 @@ func (w *hazardWalk) checkWarehouseSyntax(node any, pos models.Location) {
 			name = "Snowflake CREATE TABLE USING TEMPLATE"
 		case x.RowAccess != nil:
 			name = "Snowflake ROW ACCESS POLICY"
+		case x.Tags != nil:
+			name = "Snowflake " + x.Tags.Type
 		default:
 			name = w.warehouseObject(x.Name, x.NameQuote, x.NameDots())
 		}
 	case *ast.ColumnConstraint:
-		if x.Type == "WITH MASKING POLICY" || x.Type == "WITH TAG" {
+		if x.Type == "WITH MASKING POLICY" || x.Type == "WITH TAG" || x.Type == "MASKING POLICY" || x.Type == "TAG" {
 			name = "Snowflake column " + x.Type
 		}
 	case *ast.CreateViewStatement:
@@ -796,6 +798,15 @@ func (w *hazardWalk) checkWarehouseSyntax(node any, pos models.Location) {
 		switch {
 		case x.RowAccess != nil:
 			name = "Snowflake ROW ACCESS POLICY"
+		case x.Tags != nil:
+			name = "Snowflake " + x.Tags.Type
+		case len(x.ColumnPolicies) > 0:
+			for i := range x.Columns {
+				if policies := x.ColumnPolicies[i]; len(policies) > 0 {
+					name = "Snowflake view column " + policies[0].Type
+					break
+				}
+			}
 		case len(x.ColumnComments) > 0:
 			name = "Snowflake view column COMMENT"
 		default:

@@ -118,16 +118,54 @@ func (p *Parser) snowflakeBinding(row, with bool) (*ast.PolicyBinding, error) {
 	return b, err
 }
 
+func (p *Parser) snowflakeColumnPolicyStart() bool {
+	return p.isUnquotedWord("MASKING") && p.peekValueIs(1, "POLICY") || p.isUnquotedWord("TAG") && p.peekTypeAt(1) == models.TokenTypeLParen ||
+		p.isUnquotedWord("WITH") && (p.peekValueIs(1, "MASKING") || p.peekValueIs(1, "TAG"))
+}
+
+// Table and view tags have the same assignment list as column tags.
+func (p *Parser) snowflakeObjectTags() (*ast.ColumnConstraint, error) {
+	if !p.isUnquotedWord("TAG") && !(p.isUnquotedWord("WITH") && p.peekValueIs(1, "TAG")) {
+		return nil, nil
+	}
+	c := &ast.ColumnConstraint{}
+	if err := p.snowflakeColumnPolicy(c); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (p *Parser) snowflakeViewColumn(s *ast.CreateViewStatement) error {
+	i := len(s.Columns) - 1
+	for p.snowflakeColumnPolicyStart() {
+		var c ast.ColumnConstraint
+		if err := p.snowflakeColumnPolicy(&c); err != nil {
+			return err
+		}
+		if s.ColumnPolicies == nil {
+			s.ColumnPolicies = make(map[int][]ast.ColumnConstraint)
+		}
+		s.ColumnPolicies[i] = append(s.ColumnPolicies[i], c)
+	}
+	if p.isUnquotedWord("COMMENT") {
+		return p.snowflakeViewComment(s)
+	}
+	return nil
+}
+
 func (p *Parser) snowflakeColumnPolicy(c *ast.ColumnConstraint) error {
-	p.advance() // WITH
+	with := p.acceptWords("WITH")
 	if p.isUnquotedWord("MASKING") {
 		p.advance()
 		if !p.isUnquotedWord("POLICY") {
 			return p.expectedError("POLICY after MASKING")
 		}
 		p.advance()
-		c.Type = "WITH MASKING POLICY"
-		b, err := p.snowflakeBinding(false, true)
+		c.Type = "MASKING POLICY"
+		if with {
+			c.Type = "WITH MASKING POLICY"
+		}
+		b, err := p.snowflakeBinding(false, with)
 		if err != nil {
 			return err
 		}
@@ -135,7 +173,10 @@ func (p *Parser) snowflakeColumnPolicy(c *ast.ColumnConstraint) error {
 		return nil
 	}
 	p.advance() // TAG
-	c.Type = "WITH TAG"
+	c.Type = "TAG"
+	if with {
+		c.Type = "WITH TAG"
+	}
 	assignments, err := p.parseWarehouseAssignments(true)
 	if err != nil {
 		return err
@@ -360,20 +401,38 @@ func (p *Parser) snowflakeProcedure() (ast.Statement, error) {
 	if !p.acceptWords("RETURNS") {
 		return nil, p.expectedError("RETURNS")
 	}
-	if s.Returns, err = p.parseDataType(); err != nil {
+	if p.acceptWords("TABLE") {
+		s.ReturnsTable = true
+		s.ReturnColumns, err = p.parseTypedParameters()
+	} else {
+		s.Returns, err = p.parseDataType()
+	}
+	if err != nil {
 		return nil, err
 	}
 	if p.acceptWords("LANGUAGE") {
-		if !p.acceptWords("SQL") {
-			return nil, p.expectedError("SQL")
+		s.Language = p.wordAt(0)
+		switch s.Language {
+		case "SQL", "JAVASCRIPT":
+			p.advance()
+		case "PYTHON", "JAVA", "SCALA":
+			p.advance()
+			if err := p.snowflakeHandlerOptions(s); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, p.expectedError("SQL, JAVASCRIPT, PYTHON, JAVA or SCALA")
 		}
-		s.Language = "SQL"
 	}
-	if !p.acceptWords("AS") || !p.isStringLiteral() {
-		return nil, p.expectedError("AS procedure body")
-	}
-	if s.Body, err = p.parsePrimaryExpression(); err != nil {
-		return nil, err
+	if p.acceptWords("AS") {
+		if !p.isStringLiteral() {
+			return nil, p.expectedError("procedure body")
+		}
+		if s.Body, err = p.parsePrimaryExpression(); err != nil {
+			return nil, err
+		}
+	} else if s.Handler == nil || len(s.Imports) == 0 {
+		return nil, p.expectedError("AS procedure body or imported handler")
 	}
 	if !p.isUnquotedWord("CALL") {
 		return nil, p.expectedError("CALL")
@@ -397,4 +456,68 @@ func (p *Parser) snowflakeViewComment(stmt *ast.CreateViewStatement) error {
 	}
 	stmt.ColumnComments[len(stmt.Columns)-1] = p.parseStringLiteral()
 	return nil
+}
+
+// snowflakeHandlerOptions parses the runtime and dependencies of a
+// Snowpark handler. A staged handler can omit the inline AS body.
+func (p *Parser) snowflakeHandlerOptions(s *ast.AnonymousProcedureStatement) error {
+	for {
+		kw := p.wordAt(0)
+		switch kw {
+		case "RUNTIME_VERSION", "PACKAGES", "IMPORTS", "HANDLER":
+		default:
+			if s.Handler == nil {
+				return p.expectedError("HANDLER")
+			}
+			return nil
+		}
+		p.advance()
+		if !p.tokenIsEq(p.currentPos) {
+			return p.expectedError("= after " + kw)
+		}
+		p.advance()
+		var err error
+		switch kw {
+		case "PACKAGES", "IMPORTS":
+			dst := &s.Packages
+			if kw == "IMPORTS" {
+				dst = &s.Imports
+			}
+			if *dst != nil || !p.isType(models.TokenTypeLParen) {
+				return p.expectedError("one parenthesized " + kw + " list")
+			}
+			p.advance()
+			for {
+				if !p.isStringLiteral() {
+					return p.expectedError("string literal in " + kw)
+				}
+				e, err := p.parsePrimaryExpression()
+				if err != nil {
+					return err
+				}
+				*dst = append(*dst, e)
+				if !p.isType(models.TokenTypeComma) {
+					break
+				}
+				p.advance()
+			}
+			if !p.isType(models.TokenTypeRParen) {
+				return p.expectedError(") after " + kw)
+			}
+			p.advance()
+		case "RUNTIME_VERSION":
+			if s.RuntimeVersion != nil || !(p.isStringLiteral() || p.isType(models.TokenTypeNumber)) {
+				return p.expectedError("one runtime version")
+			}
+			s.RuntimeVersion, err = p.parsePrimaryExpression()
+		case "HANDLER":
+			if s.Handler != nil || !p.isStringLiteral() {
+				return p.expectedError("one handler string")
+			}
+			s.Handler, err = p.parsePrimaryExpression()
+		}
+		if err != nil {
+			return err
+		}
+	}
 }

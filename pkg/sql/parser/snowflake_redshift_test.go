@@ -203,6 +203,11 @@ func TestSnowflakeRedshiftDialectBoundaries(t *testing.T) {
 		"ALTER DATASHARE ds ADD ALL TABLES IN SCHEMA public",
 		"ALTER DATASHARE ds SET PUBLICACCESSIBLE FALSE",
 		"ATTACH MASKING POLICY p ON t (a) TO PUBLIC PRIORITY 10",
+		"CREATE TABLE t (a INT MASKING POLICY p TAG (k = 'v'))",
+		"CREATE VIEW v (a MASKING POLICY p) AS SELECT a FROM t",
+		"CREATE TABLE t (a INT) TAG (k = 'v')",
+		"CREATE VIEW v WITH TAG (k = 'v') AS SELECT a FROM t",
+		"WITH p AS PROCEDURE () RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$ CALL p()",
 		"DETACH MASKING POLICY p ON t (a) FROM ROLE r",
 		"DETACH RLS POLICY p ON TABLE t, u FROM user, ROLE r, PUBLIC",
 		"ALTER DATASHARE d ADD FUNCTION f(int)",
@@ -334,5 +339,36 @@ func TestRedshiftAdministrativeForms(t *testing.T) {
 	parts := warehouseTree[*ast.AlterStatement](t, rs, "ALTER TABLE t ADD PARTITION (a = 1) LOCATION 's3://b/1' PARTITION (a = 2) LOCATION 's3://b/2'").Operation.(*ast.AlterTableOperation)
 	if len(parts.MorePartitions) != 1 || parts.MorePartitions[0].Location != "s3://b/2" || len(parts.Children()) != 2 {
 		t.Fatal("missing partition")
+	}
+}
+
+func TestSnowflakePolicyAndHandlerFields(t *testing.T) {
+	const sf = keywords.DialectSnowflake
+	table := warehouseTree[*ast.CreateTableStatement](t, sf, "CREATE TABLE t (a INT MASKING POLICY p TAG (k = 'v')) ROW ACCESS POLICY rp ON (a) WITH TAG (k = 'v')")
+	if table.RowAccess == nil || table.RowAccess.With || table.Tags == nil || table.Tags.Type != "WITH TAG" || len(table.Columns[0].Constraints) != 2 {
+		t.Fatal(table.SQL())
+	}
+	view := warehouseTree[*ast.CreateViewStatement](t, sf, "CREATE VIEW v (a WITH MASKING POLICY p USING (a, b) TAG (k = 'v') COMMENT 'hi', b) WITH ROW ACCESS POLICY rp ON (a) TAG (k = 'v') AS SELECT a,b FROM t")
+	if len(view.ColumnPolicies[0]) != 2 || view.ColumnComments[0] != "hi" || view.Tags == nil || view.Tags.Type != "TAG" || view.RowAccess == nil || !view.RowAccess.With {
+		t.Fatal(view.SQL())
+	}
+	var bindings, tags int
+	ast.Inspect(view, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.PolicyBinding:
+			bindings++
+		case *ast.ColumnConstraint:
+			if x.Type == "TAG" {
+				tags++
+			}
+		}
+		return true
+	})
+	if bindings != 2 || tags != 2 {
+		t.Fatalf("walk saw %d policies and %d tags", bindings, tags)
+	}
+	proc := warehouseTree[*ast.AnonymousProcedureStatement](t, sf, "WITH p AS PROCEDURE (x INT) RETURNS TABLE (a INT) LANGUAGE PYTHON RUNTIME_VERSION = '3.11' PACKAGES = ('snowflake-snowpark-python') IMPORTS = ('@s/p.py') HANDLER = 'p.run' CALL p(1)")
+	if proc.Language != "PYTHON" || !proc.ReturnsTable || len(proc.ReturnColumns) != 1 || proc.RuntimeVersion == nil || len(proc.Packages) != 1 || len(proc.Imports) != 1 || proc.Handler == nil || proc.Body != nil || len(proc.Children()) != 8 {
+		t.Fatal(proc.SQL())
 	}
 }

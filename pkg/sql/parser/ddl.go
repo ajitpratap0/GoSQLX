@@ -305,6 +305,9 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		if stmt.RowAccess, err = p.snowflakeRowAccess(); err != nil {
 			return nil, err
 		}
+		if stmt.Tags, err = p.snowflakeObjectTags(); err != nil {
+			return nil, err
+		}
 	}
 	// Without a column list, a source or a query there is nothing to
 	// create: CREATE TABLE t ENGINE = x.

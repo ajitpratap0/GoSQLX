@@ -205,7 +205,7 @@ func (p *Parser) parseColumnConstraintBody(c *ast.ColumnConstraint) (bool, error
 // parseColumnConstraintKind parses the constraint itself into constraint,
 // without its characteristics (see parseConstraintTail).
 func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bool, error) {
-	if p.IsSnowflake() && p.isUnquotedWord("WITH") && (p.peekValueIs(1, "MASKING") || p.peekValueIs(1, "TAG")) {
+	if p.IsSnowflake() && p.snowflakeColumnPolicyStart() {
 		return true, p.snowflakeColumnPolicy(constraint)
 	}
 	// PRIMARY KEY

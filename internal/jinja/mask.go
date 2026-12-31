@@ -167,6 +167,18 @@ const maxTries = 64
 // the last call is the one whose error is reported: that of the roles that
 // read the furthest, without a block hidden, since an error can be in it.
 func (t *Template) Resolve(try func(string) error) error {
+	err := t.resolve(try)
+	if err == nil || !escapedQuote(t.src) {
+		return err
+	}
+	if other, e := scanTemplate(t.src, !t.plain); e == nil && other.resolve(try) == nil {
+		*t = *other
+		return nil
+	}
+	return try(t.sql)
+}
+
+func (t *Template) resolve(try func(string) error) error {
 	first := try(t.sql)
 	if first == nil || len(t.parts) == 0 {
 		return first

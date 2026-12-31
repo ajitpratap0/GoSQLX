@@ -43,6 +43,7 @@ type Template struct {
 	blocks      []span
 	masks       []mask
 	sql         string
+	plain       bool // a backslash is an ordinary character
 }
 
 type scanner struct {
@@ -79,8 +80,32 @@ func compilePatterns() {
 
 // Parse scans SQL and Jinja together. In particular, a quote inside a Jinja
 // expression cannot close the enclosing SQL literal (or vice versa).
+//
+// A backslash in a literal escapes the character after it in some dialects
+// only. Parse reads it as an escape unless that gives an error; Resolve tries
+// the other reading when the SQL is not valid.
 func Parse(src string) (*Template, error) {
-	t := &Template{src: src, sql: src}
+	t, err := scanTemplate(src, false)
+	if err != nil && escapedQuote(src) {
+		if plain, e := scanTemplate(src, true); e == nil {
+			return plain, nil
+		}
+	}
+	return t, err
+}
+
+// escapedQuote reports whether the two readings of a backslash can differ.
+func escapedQuote(s string) bool {
+	for i := 1; i < len(s); i++ {
+		if s[i-1] == '\\' && (s[i] == '\'' || s[i] == '"' || s[i] == '`') {
+			return true
+		}
+	}
+	return false
+}
+
+func scanTemplate(src string, plain bool) (*Template, error) {
+	t := &Template{src: src, sql: src, plain: plain}
 	if !strings.Contains(src, "{") {
 		return t, nil
 	}
@@ -130,7 +155,7 @@ func Parse(src string) (*Template, error) {
 				} else {
 					quote = ""
 				}
-			case len(quote) == 1 && src[i] == '\\' && i+1 < len(src) && (src[i+1] == quote[0] || src[i+1] == '\\'):
+			case !plain && len(quote) == 1 && src[i] == '\\' && i+1 < len(src) && (src[i+1] == quote[0] || src[i+1] == '\\'):
 				i += 2
 			default:
 				i++

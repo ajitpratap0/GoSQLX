@@ -3102,6 +3102,9 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		if t.pos.Index < len(t.input) {
 			nextR, nextSize := utf8.DecodeRune(t.input[t.pos.Index:])
 
+			if t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing && t.readGeometricOperator(nextR) {
+				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: t.src[qStart:t.pos.Index]})
+			}
 			// Check for ?| (any key exists)
 			if nextR == '|' {
 				t.pos.AdvanceRune(nextR, nextSize)
@@ -3248,8 +3251,8 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				t.pos.AdvanceRune(nextR, nextSize)
 				return setToken(out, models.Token{Type: models.TokenTypeTildeAsterisk, Value: "~*"})
 			}
-			if nextR == '~' && t.dialect == keywords.DialectDuckDB {
-				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: t.readDuckDBTildes()})
+			if nextR == '~' && (t.dialect == keywords.DialectDuckDB || t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing) {
+				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: t.readLikeOperator()})
 			}
 		}
 		// Just ~ (case-sensitive regex match)

@@ -586,7 +586,7 @@ func (p *Parser) isJSONOperator() bool {
 		models.TokenTypeQuestionAnd:   // ?&
 		return true
 	case models.TokenTypeQuestion: // ? (the conditional operator in ClickHouse)
-		return !p.IsClickHouse()
+		return p.questionIsJSON()
 	}
 	return false
 }

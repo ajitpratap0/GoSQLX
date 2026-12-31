@@ -177,12 +177,8 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 			if p.Capabilities().SupportsDistanceOp || p.duckDB() && v == "<->" {
 				return v, 2, 1
 			}
-		case "@?", "!~~", "!~~*", "<<=", ">>=", "~~", "~~*", "~~~":
-			// PostgreSQL's jsonpath existence, NOT LIKE / NOT ILIKE and
-			// network containment operators. The tokenizer reads them only in
-			// the PostgreSQL dialect (and so in the no-dialect default); like
-			// the other "any other operator" forms they bind at level 2.
-			return v, 2, 1
+		default:
+			return p.vendorSymbolOperator(v)
 		}
 	}
 	return "", 0, 0

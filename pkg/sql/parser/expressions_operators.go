@@ -350,7 +350,7 @@ func (p *Parser) parseComparisonOperatorSuffix(left ast.Expression, afterCompari
 
 	// Check if this is a comparison binary expression (uses O(1) switch instead of O(n) isAnyType)
 	operator, nTok := p.combinedComparison()
-	if nTok == 0 && p.isComparisonOperator() {
+	if nTok == 0 && p.isComparisonOperator() && !(p.isType(models.TokenTypeTilde) && p.splitTildes()) {
 		operator, nTok = p.currentToken.Token.Value, 1
 	}
 	if nTok > 0 {

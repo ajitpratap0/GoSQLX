@@ -1072,3 +1072,15 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
 }
+
+// postgresSymbolSyntax checks the source spelling before any bitwise
+// rewrites, including when the target has no operator support table.
+func postgresSymbolSyntax(n ast.Node) string {
+	if b, ok := n.(*ast.BinaryExpression); ok && b.CustomOp == nil {
+		switch b.Operator {
+		case "~~", "~~*", "!~~", "!~~*", "?-", "?-|", "?||", "?#":
+			return "PostgreSQL " + b.Operator + " operator"
+		}
+	}
+	return ""
+}

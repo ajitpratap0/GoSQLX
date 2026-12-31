@@ -184,3 +184,7 @@ ALTER LANGUAGE l OWNER TO u
 ALTER RULE r ON t RENAME TO q
 ALTER ROUTINE r() OWNER TO u
 ALTER GROUP g ADD USER u
+SELECT a ~~ 'y', a ~~ b FROM t
+SELECT p ?- q FROM t
+SELECT a ~~* 'y', a !~~ b, a !~~* b FROM t
+SELECT p ?-| q, p ?|| q, p ?# q FROM t

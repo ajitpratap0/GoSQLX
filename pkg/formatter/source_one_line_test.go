@@ -49,7 +49,7 @@ func TestSourceOnOneLineKeepsRendering(t *testing.T) {
 		renderings := []string{joined, strings.ToUpper(joined), joined + ";", "  " + joined + "  ", strings.Join(words, "  "), "SELECT 1"}
 		oneLine := sourceOnOneLine(it, tokens)
 		for _, rendered := range renderings {
-			text, ok := verbatimLayout(rendered, it, tokens, nil, c.dialect)
+			text, ok := verbatimLayout(rendered, it, tokens, nil, c.dialect, 0)
 			if oneLine && ok && text != rendered {
 				t.Errorf("%q rendered %q: one-line source laid out as %q", c.sql, rendered, text)
 			}

@@ -43,7 +43,7 @@ type literals struct {
 // findLiterals returns the literals of sql, using toks when they are the
 // tokens of sql and tokenizing otherwise. ok is false when sql does not
 // tokenize, so that the literals are unknown.
-func findLiterals(sql string, toks []models.TokenWithSpan, dialect sqlkeywords.SQLDialect) (found literals, ok bool) {
+func findLiterals(sql string, toks []models.TokenWithSpan, dialect sqlkeywords.SQLDialect, host models.HostSyntax) (found literals, ok bool) {
 	if !strings.ContainsAny(sql, delimiters) {
 		return literals{}, true
 	}
@@ -53,6 +53,7 @@ func findLiterals(sql string, toks []models.TokenWithSpan, dialect sqlkeywords.S
 		if dialect != "" && dialect != sqlkeywords.DialectUnknown {
 			tkz.SetDialect(dialect)
 		}
+		tkz.SetHostSyntax(host)
 		var err error
 		if toks, err = tkz.TokenizeString(sql); err != nil {
 			return literals{}, false

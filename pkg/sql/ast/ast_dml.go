@@ -223,6 +223,10 @@ type InsertDialectFields struct {
 	Partitions []*Identifier
 	// ValuesRow marks the MySQL VALUES ROW(...), ROW(...) row spelling.
 	ValuesRow bool
+	// ValuesParam marks VALUES followed by one application parameter that
+	// the driver replaces by all the rows (psycopg2 execute_values: VALUES
+	// %s). Values then holds that parameter as its single row.
+	ValuesParam bool
 	// InlineData is the data that follows a ClickHouse FORMAT name in the
 	// statement text, as written. Its first byte is the separator between
 	// the format name and the data: a space, or a line feed when the data

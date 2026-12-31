@@ -78,6 +78,7 @@ const (
 type CommaPlacementRule struct {
 	linter.BaseRule
 	dialect        keywords.SQLDialect
+	host           models.HostSyntax
 	preferredStyle CommaStyle
 }
 
@@ -110,6 +111,13 @@ func (r *CommaPlacementRule) WithDialect(d keywords.SQLDialect) linter.Rule {
 	return &c
 }
 
+// WithHostSyntax implements linter.HostSyntaxAware, so Fix reads what Check does.
+func (r *CommaPlacementRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
+	return &c
+}
+
 // Check looks only at comma tokens, including those beside comments.
 func (r *CommaPlacementRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	if ctx.Tokens != nil {
@@ -125,6 +133,7 @@ func (r *CommaPlacementRule) Check(ctx *linter.Context) ([]linter.Violation, err
 	if r.dialect != "" && r.dialect != keywords.DialectUnknown {
 		tkz.SetDialect(r.dialect)
 	}
+	tkz.SetHostSyntax(r.host)
 	tokens, err := tokscratch.String(tkz, ctx.SQL)
 	if err != nil {
 		return nil, nil
@@ -207,7 +216,7 @@ func isNewClause(line string) bool {
 
 // Fix moves each selected comma across the intervening whitespace and comments.
 func (r *CommaPlacementRule) Fix(content string, violations []linter.Violation) (string, error) {
-	return fix.Apply(r, r.dialect, content, violations, r.checkTokens)
+	return fix.Apply(r, r.dialect, r.host, content, violations, r.checkTokens)
 }
 
 // ParamNames implements linter.Configurable.

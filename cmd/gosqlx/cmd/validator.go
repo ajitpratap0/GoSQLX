@@ -29,6 +29,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
 	pkgerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -49,11 +50,13 @@ import (
 //   - Verbose: Enable verbose output with debugging information
 //   - MaxFileSize: Largest file to read, in bytes (0 means 10MB)
 type ValidatorOptions struct {
-	Recursive   bool
-	Pattern     string
-	Quiet       bool
-	ShowStats   bool
-	Dialect     string
+	Recursive bool
+	Pattern   string
+	Quiet     bool
+	ShowStats bool
+	Dialect   string
+	// HostSyntax is read besides Dialect (--params).
+	HostSyntax  models.HostSyntax
 	StrictMode  bool
 	Verbose     bool
 	MaxFileSize int64
@@ -371,10 +374,11 @@ func (v *Validator) checkSQL(src string, lineOffset, colOffset int) (empty bool,
 	if v.Opts.Dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(v.Opts.Dialect))
 	}
+	tkz.SetHostSyntax(v.Opts.HostSyntax)
 
 	tokens, err := tkz.TokenizeString(src)
 	if err != nil {
-		return false, nil, earliestTokenizeError(src, v.Opts.Dialect, err)
+		return false, nil, earliestTokenizeError(src, v.Opts.Dialect, v.Opts.HostSyntax, err)
 	}
 	if !hasStatementTokens(tokens, tkz.Comments) {
 		return true, nil, nil
@@ -396,10 +400,10 @@ func (v *Validator) checkSQL(src string, lineOffset, colOffset int) (empty bool,
 // earliestTokenizeError reports a lexical error found in a whole script. A
 // syntax error in a complete statement before the bad token comes first in
 // the file, so it is reported instead (the same rule as parser.Validate).
-func earliestTokenizeError(src, dialect string, tokErr error) error {
+func earliestTokenizeError(src, dialect string, host models.HostSyntax, tokErr error) error {
 	var verr error
-	if dialect != "" {
-		verr = parser.ValidateWithDialect(src, keywords.SQLDialect(dialect))
+	if dialect != "" || host != 0 {
+		verr = parser.ValidateWithSyntax(src, keywords.SQLDialect(dialect), host)
 	} else {
 		verr = parser.Validate(src)
 	}

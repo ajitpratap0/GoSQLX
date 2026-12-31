@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -31,6 +32,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	lintconfig "github.com/ajitpratap0/GoSQLX/pkg/linter/config"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	sqlsecurity "github.com/ajitpratap0/GoSQLX/pkg/sql/security"
@@ -45,6 +47,7 @@ var (
 	lintFailOnWarn bool
 	lintSecurity   bool
 	lintDialect    string
+	lintHost       models.HostSyntax // set by lintRun from --params and the configuration
 )
 
 // lintCmd represents the lint command
@@ -136,6 +139,9 @@ func lintRun(cmd *cobra.Command, args []string) error {
 		defer func() { lintDialect = saved }()
 	}
 
+	if lintHost, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 	l := createLinter(cmd, cfg.LintSettings())
 
 	// Handle stdin input
@@ -503,7 +509,16 @@ func runSecurityScan(sql string, filename string, outWriter io.Writer) int {
 		tree *ast.AST
 		err  error
 	)
-	if lintDialect != "" {
+	if lintHost != 0 {
+		opts := []gosqlx.Option{gosqlx.WithDialect(lintDialect)}
+		if lintHost.Has(models.HostParameters) {
+			opts = append(opts, gosqlx.WithParameters())
+		}
+		var t *gosqlx.Tree
+		if t, err = gosqlx.ParseTree(context.Background(), sql, opts...); err == nil {
+			tree = t.Raw()
+		}
+	} else if lintDialect != "" {
 		tree, err = gosqlx.ParseWithDialect(sql, sqlkeywords.SQLDialect(lintDialect))
 	} else {
 		tree, err = gosqlx.Parse(sql)
@@ -537,6 +552,9 @@ func createLinter(cmd *cobra.Command, settings *lintconfig.Config) *linter.Linte
 	if lintDialect != "" {
 		l.SetDialect(sqlkeywords.SQLDialect(lintDialect))
 	}
+	if lintHost != 0 {
+		l.SetHostSyntax(lintHost)
+	}
 	return l
 }
 
@@ -551,4 +569,5 @@ func init() {
 	lintCmd.Flags().BoolVar(&lintFailOnWarn, "fail-on-warn", false, "also exit 1 on warning-severity violations")
 	lintCmd.Flags().BoolVar(&lintSecurity, "security", false, "run security scanner (LIKE injection, tautology, UNION injection)")
 	lintCmd.Flags().StringVar(&lintDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
+	addHostSyntaxFlags(lintCmd)
 }

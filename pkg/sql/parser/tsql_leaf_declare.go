@@ -97,7 +97,7 @@ func (p *Parser) parseTSQLSetLeaf() *ast.SetVariableStatement {
 	switch op {
 	case "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=":
 		p.advance()
-	case "+", "-", "*", "/", "%", "&", "|", "^":
+	case "+", "-", "*", "/", "%", "%%", "&", "|", "^":
 		p.advance()
 		if !p.matchType(models.TokenTypeEq) {
 			return nil

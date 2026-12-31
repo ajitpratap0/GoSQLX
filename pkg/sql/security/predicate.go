@@ -415,7 +415,7 @@ var comparisonOps = map[string]bool{"=": true, "==": true, "<>": true, "!=": tru
 // continuationOps are operators that extend an operand into a larger
 // expression, so a pair next to them is not a whole comparison.
 var continuationOps = map[string]bool{
-	"+": true, "-": true, "*": true, "/": true, "%": true, "|": true, "&": true, "^": true,
+	"+": true, "-": true, "*": true, "/": true, "%": true, "%%": true, "|": true, "&": true, "^": true,
 	"<<": true, ">>": true, "::": true, "**": true, "->": true, "->>": true, "~": true,
 }
 

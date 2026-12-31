@@ -31,6 +31,7 @@ import (
 type OrInsteadOfInRule struct {
 	linter.BaseRule
 	dialect keywords.SQLDialect
+	host    models.HostSyntax
 }
 
 // NewOrInsteadOfInRule creates a new L021 rule instance.
@@ -341,7 +342,14 @@ func (r *OrInsteadOfInRule) WithDialect(d keywords.SQLDialect) linter.Rule {
 	return &c
 }
 
+// WithHostSyntax implements linter.HostSyntaxAware, so Fix reads what Check does.
+func (r *OrInsteadOfInRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
+	return &c
+}
+
 // Fix replaces only the selected chains of literal comparisons.
 func (r *OrInsteadOfInRule) Fix(content string, violations []linter.Violation) (string, error) {
-	return fix.Apply(r, r.dialect, content, violations, r.checkChains)
+	return fix.Apply(r, r.dialect, r.host, content, violations, r.checkChains)
 }

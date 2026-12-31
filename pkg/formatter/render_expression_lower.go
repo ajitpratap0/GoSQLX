@@ -301,7 +301,7 @@ func writeLowerText(out *strings.Builder, text string) {
 // SQL() remains responsible for validating custom and hand-built operators.
 func directBinaryOperator(op string) bool {
 	switch strings.ToUpper(op) {
-	case "+", "-", "*", "/", "%", "^", "=", "!=", "<>", "<", ">", "<=", ">=", "==", "AND", "OR", "XOR", "NOT", "IS", "IS NOT", "IS NULL", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "ILIKE", "SIMILAR TO", "REGEXP", "RLIKE", "GLOB", "MATCH", "SOUNDS LIKE", "DIV", "MOD", "||", "&", "|", "#", "<<", ">>":
+	case "+", "-", "*", "/", "%", "%%", "^", "=", "!=", "<>", "<", ">", "<=", ">=", "==", "AND", "OR", "XOR", "NOT", "IS", "IS NOT", "IS NULL", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "ILIKE", "SIMILAR TO", "REGEXP", "RLIKE", "GLOB", "MATCH", "SOUNDS LIKE", "DIV", "MOD", "||", "&", "|", "#", "<<", ">>":
 		return true
 	}
 	return false

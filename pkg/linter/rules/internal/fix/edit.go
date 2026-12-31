@@ -81,7 +81,7 @@ func (r *rescan) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	return nil, nil
 }
 
-func Apply(rule linter.Rule, dialect keywords.SQLDialect, sql string, vs []linter.Violation, scan func(*linter.Context, *Edits) []linter.Violation) (string, error) {
+func Apply(rule linter.Rule, dialect keywords.SQLDialect, host models.HostSyntax, sql string, vs []linter.Violation, scan func(*linter.Context, *Edits) []linter.Violation) (string, error) {
 	r := &rescan{Rule: rule, scan: scan}
 	e := &r.edits
 	e.wanted = make(map[models.Location]bool, len(vs))
@@ -95,6 +95,7 @@ func Apply(rule linter.Rule, dialect keywords.SQLDialect, sql string, vs []linte
 	}
 	l := linter.New(r)
 	l.SetDialect(dialect)
+	l.SetHostSyntax(host)
 	if res := l.LintString(sql, ""); res.Error != nil || len(e.changes) == 0 {
 		return sql, res.Error
 	}

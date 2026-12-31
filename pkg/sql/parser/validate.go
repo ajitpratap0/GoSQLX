@@ -340,12 +340,23 @@ func ValidateWithDialect(sql string, dialect keywords.SQLDialect) error {
 	return validateWithDialect(sqlText{s: sql, isString: true}, dialect)
 }
 
+// ValidateWithSyntax is ValidateWithDialect for SQL that also holds notations
+// of the surrounding program, such as the parameters :id and %s (see
+// models.HostSyntax).
+func ValidateWithSyntax(sql string, dialect keywords.SQLDialect, host models.HostSyntax) error {
+	return validateWithSyntax(sqlText{s: sql, isString: true}, dialect, host)
+}
+
 // ValidateBytesWithDialect is like ValidateWithDialect but accepts []byte.
 func ValidateBytesWithDialect(input []byte, dialect keywords.SQLDialect) error {
 	return validateWithDialect(sqlText{b: input}, dialect)
 }
 
 func validateWithDialect(in sqlText, dialect keywords.SQLDialect) error {
+	return validateWithSyntax(in, dialect, 0)
+}
+
+func validateWithSyntax(in sqlText, dialect keywords.SQLDialect, host models.HostSyntax) error {
 	if in.blank() {
 		return in.noStatementsError(nil)
 	}
@@ -365,6 +376,7 @@ func validateWithDialect(in sqlText, dialect keywords.SQLDialect) error {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	tkz.SetDialect(dialect)
+	tkz.SetHostSyntax(host)
 
 	tokens, err := in.tokenize(tkz)
 	if err != nil {

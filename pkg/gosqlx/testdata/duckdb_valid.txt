@@ -525,3 +525,34 @@ pivot s on (q, r) in (('Q1', 1) as x) using sum(a)
 pivot s on q in (select 1) using sum(a)
 pivot s on q in ('Q1' as x), r using sum(a)
 pivot s on q not in ('Q1') using sum(a)
+SELECT * FROM (DESCRIBE t)
+SELECT column_name FROM (SHOW TABLES) AS s
+SELECT * FROM (SUMMARIZE SELECT a, (b + 1) AS c FROM t)
+SELECT * FROM (PIVOT s ON q USING sum(a)) AS p
+SELECT * FROM t JOIN (VALUES (1, 2)) AS v(a, b) ON t.a = v.a
+SELECT * FROM t JOIN 'b.parquet' AS b USING (id)
+FROM a: t JOIN b: u ON a.id = b.id
+SELECT a FROM ((SELECT 1 AS a) UNION (SELECT 2) ORDER BY 1)
+SELECT ((SELECT 1) UNION (SELECT 2) LIMIT 1)
+SELECT (VALUES (1))
+SELECT a IN (FROM t)
+SELECT EXISTS (FROM t WHERE a = 1)
+CREATE TABLE t (a VARCHAR USING COMPRESSION zstd, b INTEGER)
+MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *
+MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN ERROR
+MERGE INTO t USING s ON t.a = s.a WHEN MATCHED AND s.b < 0 THEN ERROR 'negative ' || s.b WHEN NOT MATCHED THEN INSERT BY NAME
+WITH x AS (SELECT 1 AS a) PIVOT x ON a USING count(*) ORDER BY 1 LIMIT 5
+WITH x AS (SELECT 1 AS a) UNPIVOT x ON a INTO NAME n VALUE v
+PIVOT s JOIN t USING (id) ON q USING sum(a) GROUP BY r
+FROM t SELECT DISTINCT a
+FROM t SELECT DISTINCT ON (a) a, b
+FROM t UNION ALL FROM u
+SELECT a ~~ 'x%', a ~~* 'x%', a ~~~ 'x*', a !~~ 'x%' FROM t
+SELECT 1 AS 🦆
+SELECT lambda x, i: x + i
+SELECT list_filter([1, 2], lambda x: x > 1)
+SELECT [x + 1 FOR x IN [1, 2, 3] IF x > 1]
+SELECT MAP {'a': 1, 'b': 2}, {'a': 1}, MAP {}
+SELECT count(*) FILTER (a > 1), sum(a ORDER BY b DESC) FILTER (WHERE a > 1) FROM t
+SELECT * FROM t USING SAMPLE 10 PERCENT (bernoulli, 42)
+SELECT * FROM t TABLESAMPLE reservoir(20%) REPEATABLE (7)

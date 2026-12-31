@@ -144,6 +144,21 @@ func TestJinjaFixSkipsUnsafe(t *testing.T) {
 			"SELECT a FROM t WHERE {{ p }} id = 1 OR id = 2 OR id = 3\n",
 		},
 		{
+			"operator read as an alias",
+			"select id = 1 or id = 2 or id = 3 {{ e }}, b from t\n",
+			"SELECT id = 1 OR id = 2 OR id = 3 {{ e }}, b FROM t\n",
+		},
+		{
+			"value after OR chain",
+			"select a from t where id = 1 or id = 2 or id = 3 and {{ e }}\n",
+			"SELECT a FROM t WHERE id = 1 OR id = 2 OR id = 3 AND {{ e }}\n",
+		},
+		{
+			"value next to AND",
+			"select a from t where {{ e }} and (id = 1 or id = 2 or id = 3)\n",
+			"SELECT a FROM t WHERE {{ e }} AND (id IN (1, 2, 3))\n",
+		},
+		{
 			"parentheses around OR chain",
 			"select a from t where {{ p }} (id = 1 or id = 2 or id = 3) {{ q }} order by a\n",
 			"SELECT a FROM t WHERE {{ p }} (id IN (1, 2, 3)) {{ q }} ORDER BY a\n",

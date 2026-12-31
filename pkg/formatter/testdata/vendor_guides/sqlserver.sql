@@ -172,3 +172,4 @@ SELECT TOP 2 n = a FROM t
 SELECT DISTINCT @p = a FROM t
 SELECT TOP 2 @p = a FROM t
 SELECT (n = a), CASE WHEN n = a THEN 1 END FROM t WHERE n = a
+SELECT * FROM a, b JOIN c ON b.id = c.id

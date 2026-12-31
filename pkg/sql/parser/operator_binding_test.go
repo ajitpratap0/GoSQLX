@@ -197,3 +197,19 @@ func TestOperatorBindingDuckDB(t *testing.T) {
 	pg := bindingSelect(t, "postgresql", sql)
 	bindingBinary(t, pg.From[0].TableFunc.Arguments[1], "=")
 }
+
+func TestOperatorBindingCommaJoin(t *testing.T) {
+	const sql = "SELECT * FROM a, b JOIN c ON b.id = c.id"
+	for _, d := range []keywords.SQLDialect{"generic", "postgresql", "mysql", "mariadb", "sqlserver", "oracle", "sqlite", "snowflake", "bigquery", "redshift", "clickhouse", "duckdb"} {
+		t.Run(string(d), func(t *testing.T) {
+			s := bindingSelect(t, d, sql)
+			if len(s.From) != 2 || s.From[0].Name != "a" || s.From[1].Name != "b" || len(s.Joins) != 1 || s.Joins[0].Left.Name != "b" || s.Joins[0].Right.Name != "c" {
+				t.Fatalf("%+v", s.Joins)
+			}
+		})
+	}
+	s := bindingSelect(t, "postgresql", "SELECT * FROM a JOIN b ON true, t AS x JOIN c ON x.id = c.id")
+	if len(s.Joins) != 3 || !s.Joins[1].Comma || s.Joins[2].Left.Name != "t" || s.Joins[2].Left.Alias != "x" {
+		t.Fatalf("%+v", s.Joins)
+	}
+}

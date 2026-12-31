@@ -154,3 +154,4 @@ INSERT INTO t (*) VALUES (1)
 SELECT p.1.2 FROM t
 SELECT a[1].1 FROM t
 SELECT t.p.1.2, (p).1.2, tuple(1, 2).1.2 FROM t
+SELECT * FROM a, b JOIN c ON b.id = c.id

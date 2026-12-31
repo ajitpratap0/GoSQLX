@@ -149,8 +149,9 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 		tables = append(tables, ref)
 	}
 
-	// JOIN clauses
-	joins, err = p.parseJoinClauses(firstRef, joins)
+	// JOIN binds to the last comma-separated table, without changing
+	// the first table recorded for the FROM list.
+	joins, err = p.parseJoinClauses(tables[len(tables)-1], joins)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -176,7 +177,7 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 			Right: ref,
 			Pos:   joinPos,
 		})
-		if joins, err = p.parseJoinClauses(firstRef, joins); err != nil {
+		if joins, err = p.parseJoinClauses(ref, joins); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -449,7 +450,7 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 
 		// Build left-side reference (synthetic for chained joins)
 		var leftTable ast.TableReference
-		if len(joins) == 0 {
+		if len(joins) == 0 || joins[len(joins)-1].Comma {
 			leftTable = firstRef
 		} else {
 			leftTable = ast.TableReference{

@@ -1,1 +1,2 @@
 - Preserve dots inside quoted wildcard EXCLUDE names in Snowflake and retain ClickHouse LIMIT BY and MariaDB ROWS EXAMINED after parenthesized set operands.
+- Exclude SELECT aliases referenced by QUALIFY from extracted column names, as for HAVING.

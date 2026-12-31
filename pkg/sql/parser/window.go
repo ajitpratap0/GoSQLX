@@ -192,6 +192,11 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	if funcCall == nil {
 		funcCall = &ast.FunctionCall{Arguments: arguments}
 	}
+	if p.duckDB() {
+		for _, arg := range funcCall.Arguments {
+			markDuckDBLambda(arg)
+		}
+	}
 	funcCall.Name = funcName
 	funcCall.Distinct = distinct
 	funcCall.OrderBy = orderByExprs

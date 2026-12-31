@@ -35,7 +35,7 @@ func TestDMLResults(t *testing.T) {
 		{ms, pg, "UPDATE a SET x = b.y OUTPUT INSERTED.x, b.y FROM t a JOIN u b ON a.id = b.id", "UPDATE t a SET x = b.y FROM u b WHERE a.id = b.id RETURNING a.x, b.y"},
 		{pg, ms, "UPDATE t a SET x = b.y FROM u b WHERE a.id = b.id RETURNING a.x, b.y", "UPDATE a SET x = b.y OUTPUT INSERTED.x, b.y FROM t a INNER JOIN u b ON a.id = b.id"},
 		{pg, ms, "DELETE FROM t RETURNING (SELECT MAX(u.i) FROM u), id", "DELETE FROM t OUTPUT (SELECT MAX(u.i) FROM u), DELETED.id"},
-		{ms, pg, "UPDATE TOP (2) t SET x = 3 OUTPUT INSERTED.x", "UPDATE t SET x = 3 WHERE ctid IN (SELECT ctid FROM t LIMIT 2) RETURNING x"},
+		{ms, pg, "UPDATE TOP (2) t SET x = 3 OUTPUT INSERTED.x", "UPDATE t SET x = 3 WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM t LIMIT 2) RETURNING x"},
 		{ms, pg, "WITH changed AS (DELETE FROM t OUTPUT DELETED.id) SELECT id FROM changed", "WITH changed AS (DELETE FROM t RETURNING id) SELECT id FROM changed"},
 	} {
 		wantTranspiled(t, c.sql, c.from, c.to, c.want)

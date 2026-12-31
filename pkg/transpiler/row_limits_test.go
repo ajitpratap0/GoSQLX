@@ -143,8 +143,8 @@ func TestTranspileLimitWithTiesToSQLServerRefused(t *testing.T) {
 
 func TestTranspileDMLTop(t *testing.T) {
 	runGapCases(t, []gapCase{
-		{name: "UPDATE TOP", from: dSQLServer, to: dPostgres, sql: "UPDATE TOP (2) t SET a = 1", want: "UPDATE t SET a = 1 WHERE ctid IN (SELECT ctid FROM t LIMIT 2)"},
-		{name: "DELETE TOP", from: dSQLServer, to: dPostgres, sql: "DELETE TOP (2) FROM t", want: "DELETE FROM t WHERE ctid IN (SELECT ctid FROM t LIMIT 2)"},
+		{name: "UPDATE TOP", from: dSQLServer, to: dPostgres, sql: "UPDATE TOP (2) t SET a = 1", want: "UPDATE t SET a = 1 WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM t LIMIT 2)"},
+		{name: "DELETE TOP", from: dSQLServer, to: dPostgres, sql: "DELETE TOP (2) FROM t", want: "DELETE FROM t WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM t LIMIT 2)"},
 	})
 }
 

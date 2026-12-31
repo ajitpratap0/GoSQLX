@@ -50,7 +50,7 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		{"clickhouse PREWHERE", `SELECT a FROM t PREWHERE b = 1`, ch, my, "SELECT a FROM t WHERE b = 1"},
 		{"clickhouse LIMIT BY", `SELECT a FROM t ORDER BY a LIMIT 1 BY a`, ch, pg, `SELECT a FROM (SELECT a, ROW_NUMBER() OVER (PARTITION BY a ORDER BY a) AS qualify_1 FROM t) qualified WHERE qualify_1 <= 1 ORDER BY a`},
 		{"snowflake qualify", `SELECT a FROM t QUALIFY ROW_NUMBER() OVER (ORDER BY a) = 1`, sf, pg, `SELECT a FROM (SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS qualify_1 FROM t) qualified WHERE qualify_1 = 1`},
-		{"mariadb delete order limit", `DELETE FROM t ORDER BY a LIMIT 2`, mar, pg, "DELETE FROM t WHERE ctid IN (SELECT ctid FROM t ORDER BY a NULLS FIRST LIMIT 2)"},
+		{"mariadb delete order limit", `DELETE FROM t ORDER BY a LIMIT 2`, mar, pg, "DELETE FROM t WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM t ORDER BY a NULLS FIRST LIMIT 2)"},
 		{"mariadb returning to sqlserver", `INSERT INTO t VALUES (1) RETURNING id`, mar, ms, "INSERT INTO t OUTPUT INSERTED.id VALUES (1)"},
 		{"sqlserver table hint", `SELECT a FROM t WITH (NOLOCK)`, ms, my, `SELECT a FROM t`},
 		{"pg distinct on to mysql", `SELECT DISTINCT ON (a) a, b FROM t`, pg, my, `SELECT a, b FROM (SELECT a, b, ROW_NUMBER() OVER (PARTITION BY a ORDER BY a) AS distinct_on_row FROM t) distinct_on WHERE distinct_on_row = 1`},

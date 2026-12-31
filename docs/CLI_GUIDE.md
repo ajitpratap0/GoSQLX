@@ -1648,7 +1648,7 @@ without one is refused, and the error's `Hint` says what to change.
 | `a <=> b`, `IS NOT DISTINCT FROM`, SQLite `a IS b`, `XOR`, `==`, `!a` | The target's operator or an equal condition |
 | `= ANY(ARRAY[...])` and `<> ALL(ARRAY[...])` | `IN (...)` and `NOT IN (...)` |
 | `NEXTVAL('s')`, `s.NEXTVAL`, `NEXT VALUE FOR s` | Each other, for the targets with sequences |
-| `UPDATE` and `DELETE` with a join, `ORDER BY`, `LIMIT` or `TOP` | The target's joined write, or a condition on the table's row identifier (`ctid`, `rowid`, `ROWID`). `ctid` is unique only within one PostgreSQL partition, so do not use that form on a partitioned table |
+| `UPDATE` and `DELETE` with a join, `ORDER BY`, `LIMIT` or `TOP` | The target's joined write, or a condition on the table's row identifier (`tableoid` and `ctid` for PostgreSQL, `rowid`, `ROWID`) |
 | `SELECT ... INTO t` | `CREATE TABLE t AS SELECT ...`, except for Oracle |
 | `DECODE`, `NVL2`, `DIV0`, `CHARINDEX`, `NEWID()`, SQLite `max(a, b)`, `countIf` | `CASE` or the target's function |
 | MySQL, MariaDB `CAST(x AS CHAR)` | `TEXT`, `NVARCHAR(MAX)` or, for Oracle, `VARCHAR2(4000)`, which does not hold a longer text |

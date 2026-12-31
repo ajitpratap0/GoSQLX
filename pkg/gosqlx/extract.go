@@ -756,6 +756,72 @@ func (c *metadataCollector) enterWith(w *ast.WithClause) {
 	}
 }
 
+// collectPipeQuery walks a BigQuery pipe query in the order it is written.
+// Each |> step reads the columns of the step before, so a name that an earlier
+// step made (|> EXTEND a + b AS c) is not a column of a table, while the names
+// that a step defines are not in scope in the step itself.
+func (c *metadataCollector) collectPipeQuery(q *ast.PipeQuery) {
+	scope := c.mark()
+	defer func() { c.release(scope) }()
+	if q.With != nil {
+		c.enterWith(q.With)
+	} else if s, ok := q.Query.(ast.Statement); ok {
+		if w := leftmostWith(s); w != nil {
+			c.pushNames(w)
+		}
+	}
+	if q.Query != nil {
+		c.collectFromNode(q.Query, nil)
+	}
+	for i := range q.From {
+		c.addTableRef(&q.From[i])
+		c.collectFromNode(&q.From[i], nil)
+	}
+	for i := range q.Joins {
+		c.addTableRef(&q.Joins[i].Right)
+		c.collectFromNode(&q.Joins[i], nil)
+	}
+	var made nameList
+	if s, ok := q.Query.(*ast.SelectStatement); ok && s != nil {
+		made = aliasNames(made, s.Columns)
+	}
+	for i := range q.Operators {
+		op := &q.Operators[i]
+		if op.With != nil {
+			c.enterWith(op.With)
+		}
+		if op.Join != nil {
+			c.addTableRef(&op.Join.Right)
+		}
+		for _, child := range op.Children() {
+			if _, ok := child.(*ast.WithClause); ok {
+				continue
+			}
+			if _, ok := child.(ast.QueryExpression); ok {
+				c.collectFromNode(child, nil)
+				continue
+			}
+			c.collectFromNode(child, made)
+		}
+		made = aliasNames(made, op.Expressions)
+		for _, list := range [2][]ast.PipeItem{op.Aggregates, op.GroupBy} {
+			for j := range list {
+				made = aliasNames(made, []ast.Expression{list[j].Expression})
+			}
+		}
+	}
+}
+
+// aliasNames appends the aliases of the items of list to names.
+func aliasNames(names nameList, list []ast.Expression) nameList {
+	for _, e := range list {
+		if a, ok := e.(*ast.AliasedExpression); ok && a != nil && a.Alias != "" {
+			names = append(names, a.Alias)
+		}
+	}
+	return names
+}
+
 // selfReferenceMayRecurse reports whether a CTE written without RECURSIVE can
 // still refer to itself. Oracle, SQL Server and SQLite recurse without the
 // keyword, but a recursive CTE always combines an anchor and a recursive member
@@ -774,6 +840,15 @@ func leftmostWith(s ast.Statement) *ast.WithClause {
 		switch t := s.(type) {
 		case *ast.SetOperation:
 			s = t.Left
+		case *ast.PipeQuery:
+			if t.With != nil || t.Query == nil {
+				return t.With
+			}
+			q, ok := t.Query.(ast.Statement)
+			if !ok {
+				return nil
+			}
+			s = q
 		case *ast.SelectStatement:
 			return t.With
 		default:
@@ -1160,6 +1235,9 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 			scope, scoped = c.mark(), true
 			c.pushNames(w)
 		}
+	case *ast.PipeQuery:
+		c.collectPipeQuery(n)
+		return
 	case *ast.SelectStatement:
 		if n.With != nil {
 			scope, scoped = c.mark(), true

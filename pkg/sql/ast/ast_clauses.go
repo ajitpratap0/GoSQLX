@@ -355,6 +355,9 @@ func (t TableReference) Children() []Node {
 	if t.modifiersRO().Values != nil {
 		nodes = append(nodes, t.modifiersRO().Values)
 	}
+	if t.modifiersRO().Pipe != nil {
+		nodes = append(nodes, t.modifiersRO().Pipe)
+	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		nodes = append(nodes, g.Group)
 	}

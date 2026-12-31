@@ -1190,8 +1190,10 @@ func (p *Parser) parseFormatClause() string {
 // may follow the select list of a SELECT without FROM.
 func (p *Parser) isSelectTailStart() bool {
 	switch p.currentToken.Token.Type {
-	case models.TokenTypeWhere, models.TokenTypeGroup, models.TokenTypeHaving:
+	case models.TokenTypeWhere, models.TokenTypeGroup, models.TokenTypeHaving, models.TokenTypePipeInput:
 		return true
+	case models.TokenTypeInner, models.TokenTypeFull, models.TokenTypeLeft:
+		return p.dialectTyped == dialect.BigQuery && p.setOperationPrefix() > 0
 	case models.TokenTypeInto:
 		return p.supportsSelectInto()
 	case models.TokenTypeFor:

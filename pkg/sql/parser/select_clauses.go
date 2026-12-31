@@ -232,7 +232,7 @@ func (p *Parser) parenOpensQueryExpression() bool {
 	if first >= len(p.tokens) {
 		return false
 	}
-	if t := p.tokens[first].Token.Type; t != models.TokenTypeSelect && t != models.TokenTypeWith {
+	if !p.isSubqueryStartType(p.tokens[first].Token.Type) {
 		return false
 	}
 
@@ -270,7 +270,8 @@ func (p *Parser) parenOpensQueryExpression() bool {
 		case models.TokenTypeRParen:
 			// Level k only wraps level k+1: keep its classification.
 		case models.TokenTypeUnion, models.TokenTypeExcept, models.TokenTypeIntersect,
-			models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeOffset, models.TokenTypeFetch:
+			models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeOffset, models.TokenTypeFetch,
+			models.TokenTypePipeInput:
 			isQuery = true
 		default:
 			isQuery = p.isMinusSetOpToken(tok)
@@ -376,6 +377,9 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 	}
 
 	for p.isJoinKeyword() {
+		if p.dialectTyped == dialect.BigQuery && p.setOperationPrefix() > 0 {
+			break // LEFT OUTER UNION ALL BY NAME: a set operation, not a join
+		}
 		joinPos := p.currentLocation()
 		var jc ast.JoinClause
 		joinType, isNatural, err := p.parseJoinType(&jc)
@@ -674,7 +678,7 @@ func (p *Parser) parseJoinCondition(joinType string, isNatural, isApply bool) (a
 
 		var usingColumns []ast.Expression
 		for {
-			if !p.isIdentifier() {
+			if !p.isIdentifier() && !p.isNonReservedKeyword() {
 				return nil, nil, p.expectedError("column name in USING")
 			}
 			usingColumns = append(usingColumns, p.currentColumnIdent())

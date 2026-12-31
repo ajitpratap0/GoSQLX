@@ -276,6 +276,17 @@ func statementComplexity(stmt ast.Statement) int {
 	case *ast.SetOperation:
 		score += statementComplexity(s.Left) + statementComplexity(s.Right) + 1
 
+	case *ast.PipeQuery:
+		if q, ok := s.Query.(ast.Statement); ok {
+			score += statementComplexity(q)
+		} else {
+			score++
+		}
+		score += len(s.Joins) + len(s.Operators)
+		if s.With != nil {
+			score += len(s.With.CTEs)
+		}
+
 	default:
 		score++
 	}

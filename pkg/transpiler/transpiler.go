@@ -221,6 +221,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	orderBy := nullOrderingNeeded(from, to) && words.has(wordOrder)
 	// Every set operation is spelled with one of these words.
 	setOps := words.has(wordUnion | wordExcept | wordIntersect | wordMinus)
+	bigQueryForms := bigQueryFormsNeeded(sql, from, to, setOps)
 	setTails := setOps && from != to && setTailsNeeded(from, to)
 	nullKeys := from != to && words.has(wordOrder) && words.has(wordNull)
 	countAll := countAllNeeded(from, to) && words.has(wordAll)
@@ -262,6 +263,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			})
 			if clash != nil {
 				refused.add(i, clash)
+			}
+		}
+		if bigQueryForms {
+			if err := checkBigQueryForms(stmt, to); err != nil {
+				refused.add(i, err)
 			}
 		}
 		// Statements kept as written whose meaning is the source engine's

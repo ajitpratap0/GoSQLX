@@ -154,15 +154,15 @@ type TableModifiers struct {
 	// HintsNoWith reports SQL Server table hints written without WITH
 	// (dbo.t (NOLOCK)); they are rendered that way.
 	HintsNoWith bool `astjson:"after=ValuesBare"`
-	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
-	WithSchema []OpenJSONColumn
 	// InheritStar is the PostgreSQL descendant marker after a table name
 	// (FROM parent *): the table and all its inheritance children.
-	InheritStar bool
+	InheritStar bool `astjson:"after=WithSchema"`
 	// ForPath is the SQL Server graph FOR PATH modifier (FROM Person FOR
 	// PATH AS p) that marks a table as a path variable of an arbitrary
 	// length pattern.
-	ForPath bool
+	ForPath bool `astjson:"after=InheritStar"`
+	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
+	WithSchema []OpenJSONColumn
 	// QueryPartition is the Oracle query partition clause of a partitioned
 	// outer join, written after the table (and its alias): t1 PARTITION BY
 	// (c) RIGHT OUTER JOIN t2 ON ....
@@ -174,6 +174,9 @@ type TableModifiers struct {
 	// a join operand: a JOIN (b JOIN c ON ...) ON ... or t1 LEFT JOIN (t2, t3)
 	// ON .... The reference has no name, alias or other modifier then.
 	Group *JoinGroup
+	// Pipe is a derived table whose body is a BigQuery pipe query:
+	// FROM (FROM t |> WHERE a > 1) AS s.
+	Pipe *PipeQuery
 }
 
 // WithOffsetClause is the BigQuery WITH OFFSET [AS alias] modifier of an
@@ -883,6 +886,10 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 	if m := tr.Modifiers; m != nil && m.Values != nil {
 		releaseValues(m.Values, mode)
 		m.Values, m.ValuesBare = nil, false
+	}
+	if m := tr.Modifiers; m != nil && m.Pipe != nil {
+		releasePipeQuery(m.Pipe, mode)
+		m.Pipe = nil
 	}
 	if g := tr.joinGroup(); g != nil {
 		for i := range g.Tables {

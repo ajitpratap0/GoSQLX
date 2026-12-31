@@ -40,8 +40,11 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
-	if from == to || from != dBigQuery && from != dClickHouse {
+	if from == to {
 		return false
+	}
+	if from != dBigQuery && from != dClickHouse {
+		return jsonXMLSyntaxNeeded(sql, from)
 	}
 	first, special := vendorFirstBigQuery, vendorAnyByte
 	if from == dClickHouse {
@@ -150,8 +153,11 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	var name string
 	if w.from == dBigQuery {
 		name = bigQuerySyntax(n, w.to)
-	} else {
+	} else if w.from == dClickHouse {
 		name = clickHouseSyntax(n, w.to)
+	} else if name = jsonXMLSyntax(n, w.from, w.to); name != "" {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos, Reason: "the " + name + " syntax has no equivalent in " + string(w.to)})
+		return
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})
@@ -526,4 +532,14 @@ func (w *hazardWalk) vendorCall(f *ast.FunctionCall) string {
 		}
 	}
 	return ""
+}
+
+// Use the vectorized byte search to skip ordinary SQL before looking
+// for any function words. These clauses must be checked before rewrites.
+func jsonXMLSyntaxNeeded(sql string, from keywords.SQLDialect) bool {
+	switch from {
+	case dPostgres, dOracle, dSQLServer, dMySQL:
+		return (strings.IndexByte(sql, 'j') >= 0 || strings.IndexByte(sql, 'J') >= 0) && containsFold(sql, "json")
+	}
+	return false
 }

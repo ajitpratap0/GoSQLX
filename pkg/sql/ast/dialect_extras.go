@@ -112,12 +112,7 @@ type FunctionExtras struct {
 	// Approximate is Redshift's APPROXIMATE COUNT(DISTINCT x).
 	Approximate bool
 	LimitComma  bool // MariaDB aggregate LIMIT offset, count
-	// Tail holds the clauses written after the arguments (and any ORDER BY)
-	// inside the parentheses, as KeywordArgument values: JSON_VALUE(doc, p
-	// RETURNING SIGNED NULL ON EMPTY), JSON_QUERY(.. WITH ARRAY WRAPPER),
-	// JSON_ARRAYAGG(x RETURNING CLOB), JSON_SERIALIZE(doc PRETTY). Empty when
-	// the call has none.
-	Tail []Expression
+	JSONClauses
 	// TypeArgs is the BigQuery type argument list written between a
 	// constructor's name and its arguments, STRUCT<x INT64, y STRING>(1, 'a'),
 	// from "<" to the closing ">". Empty when absent.

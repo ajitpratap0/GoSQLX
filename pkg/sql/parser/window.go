@@ -641,7 +641,7 @@ func (p *Parser) parseJSONObjectArg() (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ast.JSONObjectEntry{Key: key, Value: value, KeyKeyword: keyword, Colon: colon, Pos: pos, FormatJSON: p.IsOracle() && p.takeWords("FORMAT", "JSON")}, nil
+	return &ast.JSONObjectEntry{Key: key, Value: value, KeyKeyword: keyword, Colon: colon, Pos: pos}, nil
 }
 
 // isXMLNamedArgFunc reports whether funcName is an SQL/XML constructor whose
@@ -656,6 +656,9 @@ func isXMLNamedArgFunc(funcName string) bool {
 // JSON_OBJECTAGG. It
 // looks at the name length first so ordinary calls pay almost nothing.
 func hasQuirkyArgs(funcName string) bool {
+	if len(funcName) >= 4 && funcName[0]|32 == 'j' {
+		return jsonFunctionArgs(funcName)
+	}
 	switch len(funcName) {
 	case 4:
 		return equalsUpper(funcName, "VIEW")
@@ -666,14 +669,10 @@ func hasQuirkyArgs(funcName string) bool {
 	case 9:
 		return equalsUpper(funcName, "XMLFOREST")
 	case 10:
-		return equalsUpper(funcName, "OPENROWSET") || equalsUpper(funcName, "JSON_TABLE") ||
+		return equalsUpper(funcName, "OPENROWSET") ||
 			equalsUpper(funcName, "XMLELEMENT")
-	case 11:
-		return equalsUpper(funcName, "JSON_OBJECT")
 	case 13:
 		return equalsUpper(funcName, "XMLATTRIBUTES") || equalsUpper(funcName, "VECTOR_SEARCH")
-	case 14:
-		return equalsUpper(funcName, "JSON_OBJECTAGG") || equalsUpper(funcName, "JSON_TRANSFORM")
 	}
 	return false
 }

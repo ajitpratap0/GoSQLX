@@ -1072,3 +1072,43 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
 }
+
+// jsonXMLSyntax runs on the source tree, including arguments which may
+// otherwise turn into plain calls or disappear during a rewrite.
+func jsonXMLSyntax(n ast.Node, from, to keywords.SQLDialect) string {
+	f, ok := n.(*ast.FunctionCall)
+	if !ok || f.NameQuote != 0 || len(f.Name) < 4 {
+		return ""
+	}
+	name := strings.ToUpper(f.Name)
+	switch name {
+	case "JSON_SCALAR":
+		if from == dPostgres {
+			return name + "()"
+		}
+	case "JSON_QUERY", "JSON_VALUE", "JSON_EXISTS", "JSON_SERIALIZE", "JSON_OBJECT", "JSON_ARRAY", "JSON_OBJECTAGG", "JSON_ARRAYAGG", "JSON":
+		if x := f.Extras; x != nil {
+			if len(x.Passing) > 0 {
+				return name + " PASSING"
+			}
+			if len(x.Tail) > 0 {
+				return name + " " + x.Tail[0].TokenLiteral()
+			}
+		}
+		for _, a := range f.Arguments {
+			switch arg := a.(type) {
+			case *ast.JSONFormat:
+				return name + " FORMAT JSON"
+			case *ast.JSONObjectEntry:
+				if arg.FormatJSON {
+					return name + " FORMAT JSON"
+				}
+			case *ast.SubqueryExpression:
+				if arg.Bare && name == "JSON_ARRAY" {
+					return name + "(SELECT ...)"
+				}
+			}
+		}
+	}
+	return ""
+}

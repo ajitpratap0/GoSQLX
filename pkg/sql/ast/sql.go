@@ -1078,10 +1078,7 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 		}
 	}
 	if f.Extras != nil {
-		for _, t := range f.Extras.Tail {
-			buf.WriteByte(' ')
-			writeExpr(buf, t)
-		}
+		f.Extras.JSONClauses.writeSQL(buf)
 	}
 	if f.extrasRO().Separator != nil {
 		buf.WriteString(" SEPARATOR ")

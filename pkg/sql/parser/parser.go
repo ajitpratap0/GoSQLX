@@ -1900,7 +1900,7 @@ func (p *Parser) isQuotedIdentifierToken() bool {
 // alias (FROM s JOIN r returning ON ..., FROM s returning LEFT JOIN ...), as
 // it is in dialects that do not reserve the word.
 func (p *Parser) isDMLReturningKeyword() bool {
-	return p.dmlReturning && p.isDMLReturningKeywordAt()
+	return p.dmlReturning && (p.isDMLReturningKeywordAt() || p.isJSONArrayFormat())
 }
 
 // isDMLReturningKeywordAt is isDMLReturningKeyword past its inline screen (only inside an INSERT source or UPDATE FROM).

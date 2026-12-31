@@ -1961,3 +1961,14 @@ func (f *nodeFormatter) tableFuncSQL(t *ast.TableReference) string {
 	}
 	return ast.TableFuncSQLWithLink(t, call, strings.TrimSuffix(f.exprSQL(nameCall), "()"))
 }
+
+// Protect PASSING names, types and DEFAULT expressions from keyword casing.
+func (c *expressionCase) jsonClauses(x ast.JSONClauses) ast.JSONClauses {
+	if len(x.Passing) > 0 {
+		x.Passing = c.exprs(x.Passing)
+	}
+	if len(x.Tail) > 0 {
+		x.Tail = c.exprs(x.Tail)
+	}
+	return x
+}

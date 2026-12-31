@@ -380,6 +380,7 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = appendOrderByExprs(workQueue, e.extrasRO().Keep.OrderBy)
 			}
 			if e.Extras != nil {
+				workQueue = append(workQueue, e.Extras.Passing...)
 				for _, t := range e.Extras.Tail {
 					if t != nil {
 						workQueue = append(workQueue, t)
@@ -844,6 +845,20 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 
 		// Default case - expression type not pooled, just ignore
 		// Unpooled primary-expression nodes: release their children only.
+		case *JSONBehavior:
+			if e.Default != nil {
+				workQueue = append(workQueue, e.Default)
+			}
+		case *JSONFormat:
+			if e.Value != nil {
+				workQueue = append(workQueue, e.Value)
+			}
+		case *JSONObjectEntry:
+			workQueue = append(workQueue, e.Key, e.Value)
+		case *ClauseArgument:
+			if e.Head != nil {
+				workQueue = append(workQueue, e.Head)
+			}
 		case *KeywordArgument:
 			if e.Value != nil {
 				workQueue = append(workQueue, e.Value)

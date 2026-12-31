@@ -562,3 +562,9 @@ func (d Dialect) Capabilities() Capabilities {
 		}
 	}
 }
+
+// SupportsJSONPassing reports which engines bind SQL expressions to
+// variables in a SQL/JSON path using PASSING expr AS name.
+func (d Dialect) SupportsJSONPassing() bool {
+	return d == PostgreSQL || d == Oracle
+}

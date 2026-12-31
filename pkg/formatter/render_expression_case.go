@@ -131,6 +131,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 				keep.OrderBy = c.orders(keep.OrderBy)
 				x.Keep = &keep
 			}
+			x.JSONClauses = c.jsonClauses(x.JSONClauses)
 			x.Having = c.expr(x.Having)
 			x.Limit = c.expr(x.Limit)
 			x.Offset = c.expr(x.Offset)
@@ -369,6 +370,14 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 			copy.Entries[i].Key = c.expr(copy.Entries[i].Key)
 			copy.Entries[i].Value = c.expr(copy.Entries[i].Value)
 		}
+		return c.result(&copy)
+	case *ast.JSONFormat:
+		copy := *v
+		copy.Value = c.expr(v.Value)
+		return c.result(&copy)
+	case *ast.JSONBehavior:
+		copy := *v
+		copy.Default = c.expr(v.Default)
 		return c.result(&copy)
 	case *ast.JSONObjectEntry:
 		copy := *v

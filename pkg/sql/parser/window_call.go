@@ -81,6 +81,8 @@ func (p *Parser) parseSpecialArg(funcName string, quirky bool, argBase int) (ast
 	}
 	first := len(p.exprScratch) == argBase
 	switch {
+	case first && p.isJSONArrayQuery(funcName):
+		return p.parseJSONArrayQuery()
 	case p.isBareSubqueryArg(funcName):
 		// Oracle CURSOR/MULTISET and ClickHouse view: the query is
 		// the argument, with no parentheses of its own.
@@ -158,6 +160,9 @@ func (p *Parser) finishSpecialArg(funcName string, quirky, pushed bool, arg ast.
 	}
 	if !quirky {
 		return arg, nil
+	}
+	if p.isWord("FORMAT") && p.jsonFormatAllowed(funcName) {
+		return p.jsonArgumentFormat(funcName,arg)
 	}
 	if p.isType(models.TokenTypeAs) && (isXMLNamedArgFunc(funcName) || p.isBigQueryStruct(funcName)) {
 		// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name) /
@@ -290,15 +295,7 @@ func (p *Parser) parseCallTail(funcName string, call *ast.FunctionCall) error {
 	// JSON function clauses after the arguments: RETURNING type, WRAPPER,
 	// ON EMPTY / ON ERROR handlers, PRETTY.
 	if !p.isType(models.TokenTypeRParen) && p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
-		var err error
-		if p.IsPostgreSQL() && postgresConstructor(funcName) {
-			err = p.postgresConstructorOptions(funcName, call)
-		} else {
-			err = p.parseJSONTailInto(call)
-		}
-		if err != nil {
-			return err
-		}
+		return p.parseJSONTailInto(funcName, call)
 	}
 
 	// Handle MySQL SEPARATOR clause (GROUP_CONCAT). It is kept apart from the

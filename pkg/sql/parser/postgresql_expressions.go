@@ -15,8 +15,6 @@
 package parser
 
 import (
-	"strings"
-
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
@@ -45,48 +43,6 @@ func postgresConstructor(name string) bool {
 
 func (p *Parser) postgresEmptyConstructor(name string) bool {
 	return p.IsPostgreSQL() && (equalsUpper(name, "JSON_OBJECT") || equalsUpper(name, "JSON_ARRAY")) && p.peekTypeAt(1) != models.TokenTypeRParen
-}
-
-func (p *Parser) postgresConstructorOptions(name string, f *ast.FunctionCall) error {
-	scalar := equalsUpper(name, "JSON")
-	if scalar && len(f.Arguments) != 1 {
-		return p.expectedError("one argument to JSON")
-	}
-	add := func(keyword string, n int) {
-		x := f.EnsureExtras()
-		x.Tail = append(x.Tail, &ast.KeywordArgument{Keyword: keyword, Pos: p.currentLocation()})
-		for range n {
-			p.advance()
-		}
-	}
-	if scalar && p.isWord("FORMAT") && p.peekValueIs(1, "JSON") {
-		add("FORMAT JSON", 2)
-	}
-	if !scalar && (p.isWord("NULL") || p.isWord("ABSENT")) && p.peekValueIs(1, "ON") && p.peekValueIs(2, "NULL") {
-		add(strings.ToUpper(p.currentToken.Token.Value)+" ON NULL", 3)
-	}
-	if !equalsUpper(name, "JSON_ARRAY") && (p.isWord("WITH") || p.isWord("WITHOUT")) && p.peekValueIs(1, "UNIQUE") {
-		kw := strings.ToUpper(p.currentToken.Token.Value) + " UNIQUE"
-		if p.peekValueIs(2, "KEYS") {
-			add(kw+" KEYS", 3)
-		} else {
-			add(kw, 2)
-		}
-	}
-	if !scalar && p.isWord("RETURNING") {
-		pos := p.currentLocation()
-		p.advance()
-		typ, err := p.parseDataType()
-		if err != nil {
-			return err
-		}
-		x := f.EnsureExtras()
-		x.Tail = append(x.Tail, &ast.KeywordArgument{Keyword: "RETURNING", TypeName: typ, Pos: pos})
-		if p.isWord("FORMAT") && p.peekValueIs(1, "JSON") {
-			add("FORMAT JSON", 2)
-		}
-	}
-	return nil
 }
 
 func (p *Parser) postgresNormalized() string {

@@ -85,6 +85,7 @@ var keywordArgumentKeywords = []string{
 	"SIMILAR", "ESCAPE",
 	// JSON function clauses (JSON_VALUE, JSON_QUERY, JSON_ARRAYAGG,
 	// JSON_SERIALIZE, JSON_TRANSFORM).
+	"KEEP QUOTES", "OMIT QUOTES", "KEEP QUOTES ON SCALAR STRING", "OMIT QUOTES ON SCALAR STRING",
 	"RETURNING", "PRETTY", "ASCII", "TRUNCATE", "STRICT", "FORMAT JSON",
 	"WITH UNIQUE KEYS", "WITHOUT UNIQUE KEYS",
 	"ERROR", "NULL", "ABSENT", "EMPTY", "EMPTY ARRAY", "EMPTY OBJECT", "TRUE", "FALSE", "DEFAULT",
@@ -569,11 +570,7 @@ func (f *FunctionCall) appendClauseChildren(children []Node) []Node {
 		children = append(children, f.extrasRO().Keep)
 	}
 	if f.Extras != nil {
-		for _, t := range f.Extras.Tail {
-			if t != nil {
-				children = append(children, t)
-			}
-		}
+		children = f.Extras.JSONClauses.appendChildren(children)
 		if f.Extras.Having != nil {
 			children = append(children, f.Extras.Having)
 		}

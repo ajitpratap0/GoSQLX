@@ -82,7 +82,7 @@ type FormatConfig struct {
 // The Dialect field determines which SQL keywords and syntax are recognized.
 // Supported values are those returned by keywords.DialectNames(): "generic",
 // "postgresql", "mysql", "mariadb", "sqlserver", "oracle", "sqlite",
-// "snowflake", "bigquery", "redshift", "clickhouse".
+// "snowflake", "bigquery", "redshift", "clickhouse", "duckdb".
 //
 // The Pattern field is used for recursive file validation and supports standard
 // glob patterns like "*.sql", "queries/**/*.sql", etc.

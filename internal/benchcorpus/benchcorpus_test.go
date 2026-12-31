@@ -505,7 +505,7 @@ func TestDialectCoverage(t *testing.T) {
 			t.Errorf("dialect %s: %d statements, no-corpus=%v", d, n, none)
 		}
 	}
-	for _, d := range []string{"clickhouse", "mariadb", "mysql", "oracle", "postgresql", "snowflake", "sqlite", "sqlserver"} {
+	for _, d := range []string{"clickhouse", "duckdb", "mariadb", "mysql", "oracle", "postgresql", "snowflake", "sqlite", "sqlserver"} {
 		if len(set.RealWorld(d)) == 0 {
 			t.Errorf("no realworld statements for %s", d)
 		}

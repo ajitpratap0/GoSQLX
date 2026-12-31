@@ -78,6 +78,10 @@ func TestBigQueryClickHouseSyntaxGates(t *testing.T) {
 				if d == tc.from {
 					continue
 				}
+				// DuckDB has these forms too.
+				if d == keywords.DialectDuckDB && (tc.name == "DESCRIBE (SELECT)" || tc.name == "underscore") {
+					continue
+				}
 				// Snowflake also has CLONE and UNDROP SCHEMA. Numeric separators
 				// exist in PostgreSQL and SQLite. MySQL permits digit-leading names.
 				if d == keywords.DialectSnowflake && (tc.name == "CREATE TABLE CLONE" || tc.name == "UNDROP SCHEMA") {

@@ -126,8 +126,8 @@ func (p *Parser) resetDialectState() {
 	p.capabilitiesCache = dialect.Unknown.Capabilities()
 	p.capabilitiesSet = true
 	p.rawStringLiterals = false // Unknown.StringEscape() is StringEscapeStrict.
-	p.bigQueryStrings = false
 	p.oracleNames = false
+	p.flavor = flavorOther
 	p.refreshPipesMode()
 }
 
@@ -318,8 +318,8 @@ func WithDialect(newDialect string) ParserOption {
 		p.capabilitiesCache = p.dialectTyped.Capabilities()
 		p.capabilitiesSet = true
 		p.rawStringLiterals = p.dialectTyped.StringEscape() == dialect.StringEscapeNone
-		p.bigQueryStrings = p.dialectTyped == dialect.BigQuery
 		p.oracleNames = p.dialectTyped == dialect.Oracle
+		p.flavor = flavorOf(p.dialectTyped)
 		p.refreshPipesMode()
 	}
 }
@@ -404,6 +404,42 @@ const (
 	scopeIndexKey            // MySQL functional key part: CAST(... AS type ARRAY)
 )
 
+// flavor names the dialects that the expression levels and the string
+// literals ask for again and again.
+type flavor uint8
+
+const (
+	flavorOther flavor = iota
+	flavorBigQuery
+	flavorRedshift
+	flavorPostgreSQL
+	flavorDuckDB
+)
+
+func flavorOf(d dialect.Dialect) flavor {
+	switch d {
+	case dialect.BigQuery:
+		return flavorBigQuery
+	case dialect.Redshift:
+		return flavorRedshift
+	case dialect.PostgreSQL:
+		return flavorPostgreSQL
+	case dialect.DuckDB:
+		return flavorDuckDB
+	}
+	return flavorOther
+}
+
+// duckDB reports the DuckDB dialect.
+func (p *Parser) duckDB() bool { return p.flavor == flavorDuckDB }
+
+// pgOperators reports DuckDB and PostgreSQL, which share PostgreSQL's
+// operator set.
+func (p *Parser) pgOperators() bool { return p.flavor >= flavorPostgreSQL }
+
+// bigQueryStrings reports BigQuery, whose strings take its own escapes.
+func (p *Parser) bigQueryStrings() bool { return p.flavor == flavorBigQuery }
+
 // Parser is a recursive-descent SQL parser that converts a token stream into an
 // Abstract Syntax Tree (AST).
 //
@@ -485,14 +521,14 @@ type Parser struct {
 	// rawStringLiterals caches the dialect's string escape mode for each
 	// literal, avoiding repeated dialect dispatch on the expression path.
 	rawStringLiterals bool
-	// bigQueryStrings is set for the BigQuery dialect, whose string literals
-	// are written back with \' for a quote.
-	bigQueryStrings bool
+	// flavor caches the dialects whose rules are read for every operand or
+	// string. It is one byte: see TestParserSizeClass.
+	flavor flavor
+	strict bool // Strict mode rejects empty statements
 	// oracleNames is set for the Oracle dialect, whose bare names may carry
 	// a '#' that NameQuote records (see nameQuoteRelevant). It mirrors
 	// dialectTyped == dialect.Oracle as a single bool for the name paths.
 	oracleNames bool
-	strict      bool // Strict mode rejects empty statements
 	// freeFormType is set by parseColumnType when a SQLite type used free-form
 	// type words (a INTEGER name TEXT).
 	freeFormType     bool
@@ -1128,6 +1164,12 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.duckDB() {
+		if stmt, ok, err := p.parseDuckDBStatement(); ok {
+			return stmt, err
+		}
+	}
+
 	// Statements one dialect alone starts this way. SELECT never does.
 	if !p.isType(models.TokenTypeSelect) && (p.IsBigQuery() || p.IsSnowflake() || p.IsRedshift()) {
 		if stmt, err := p.warehouseStatement(); stmt != nil || err != nil {
@@ -1186,7 +1228,7 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			// (VALUES (1), (2)): PostgreSQL 17, MariaDB 11 and MySQL 8.4
 			// (with ROW(...) rows) run a parenthesized table value
 			// constructor as a statement; SQLite and SQL Server reject it.
-			if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB) {
+			if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.DuckDB) {
 				return nil, p.expectedError("statement")
 			}
 		case models.TokenTypeFrom:
@@ -1194,6 +1236,9 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 				return nil, p.expectedError("statement")
 			}
 		default:
+			if p.duckDB() && p.isQueryWordAt(1) {
+				break
+			}
 			return nil, p.expectedError("statement")
 		}
 		stmtPos := p.currentLocation()
@@ -1725,6 +1770,9 @@ func (p *Parser) isNonReservedWord(withDDL bool) bool {
 	// These keywords can be used as table/column names in most SQL dialects.
 	// Use Type where possible, with value fallback for tokens that have
 	// the generic TokenTypeKeyword.
+	if p.duckDB() {
+		return p.isDuckDBName()
+	}
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeTarget, models.TokenTypeSource, models.TokenTypeMatched:
 		return true
@@ -1959,8 +2007,8 @@ func (p *Parser) isDialectJoinKeyword() bool {
 			return true
 		}
 		return p.isExtJoinStart()
-	case dialect.Snowflake, dialect.MySQL, dialect.MariaDB, dialect.Oracle:
-		// ASOF, STRAIGHT_JOIN, Oracle OUTER APPLY (see isExtJoinStart).
+	case dialect.Snowflake, dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.DuckDB:
+		// ASOF, SEMI, STRAIGHT_JOIN, Oracle OUTER APPLY (see isExtJoinStart).
 		return p.isExtJoinStart()
 	}
 	return false

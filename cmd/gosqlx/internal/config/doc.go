@@ -152,7 +152,7 @@
 //	    max_file_size: 10485760    # Maximum file size in bytes
 //
 // Fields:
-//   - Dialect: SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse)
+//   - Dialect: SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb)
 //   - StrictMode: Enable strict validation rules (default: false)
 //   - Recursive: Recursively process directories (default: false)
 //   - Pattern: File pattern for recursive processing (default: "*.sql")

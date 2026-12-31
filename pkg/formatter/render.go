@@ -340,6 +340,8 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderStyled(v, opts)
 	case *ast.CreateTaskStatement:
 		return renderStyled(v, opts)
+	case *ast.PivotStatement:
+		return renderPivot(v, opts)
 	case *ast.MaterializedViewLogStatement:
 		return renderStyled(v, opts)
 	case *ast.AlterCompileStatement:
@@ -382,7 +384,11 @@ func formatExpression(e ast.Expression, opts ast.FormatOptions) string {
 
 // writeFromClause writes the FROM clause of s with its joins.
 func writeFromClause(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatter) {
-	sb.WriteString(f.kw("FROM"))
+	if duckDBSelect(s).TableWord {
+		sb.WriteString(f.kw("TABLE"))
+	} else {
+		sb.WriteString(f.kw("FROM"))
+	}
 	sb.WriteString(" ")
 	froms := make([]string, len(s.From))
 	for i := range s.From {
@@ -431,42 +437,16 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.clauseSep())
 	}
 
+	duck := duckDBSelect(s)
 	if s.FromFirst && len(s.From) > 0 {
 		writeFromClause(sb, s, f)
-		sb.WriteString(f.clauseSep())
-	}
-
-	sb.WriteString(f.kw("SELECT"))
-	sb.WriteString(" ")
-
-	if mode := s.Privacy.String(); mode != "" {
-		sb.WriteString(f.kw("WITH " + mode))
-		if len(s.Settings) > 0 {
-			sb.WriteString(f.kw(" OPTIONS ("))
-			for i := range s.Settings {
-				if i > 0 {
-					sb.WriteString(", ")
-				}
-				sb.WriteString(s.Settings[i].SQL())
-			}
-			sb.WriteByte(')')
+		if !duck.NoSelect {
+			sb.WriteString(f.clauseSep())
 		}
-		sb.WriteByte(' ')
 	}
-	if len(s.DistinctOnColumns) > 0 {
-		sb.WriteString(f.kw("DISTINCT ON"))
-		sb.WriteString(" (")
-		sb.WriteString(f.exprListSQL(s.DistinctOnColumns))
-		sb.WriteString(") ")
-	} else if s.Distinct {
-		sb.WriteString(f.kw(ast.DistinctKeyword(s)))
-		sb.WriteString(" ")
+	if !duck.NoSelect {
+		writeSelectClause(sb, s, f)
 	}
-
-	// MySQL select modifiers and TOP, between SELECT [DISTINCT] and columns.
-	writeSelectPrologue(sb, s, f)
-
-	sb.WriteString(selectColumnsForDialect(s.Columns, f))
 
 	if into := selectExtras(s).Into; into != nil && !into.Trailing {
 		sb.WriteString(" ")
@@ -518,18 +498,19 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 		sb.WriteString(formatExpression(s.Having, opts))
 	}
 
+	if duck.WindowFirst {
+		writeWindowClause(sb, s, f)
+	}
+
 	// QUALIFY, MODEL
 	writeQualifyModel(sb, s, f)
 
-	if len(s.Windows) > 0 {
+	if !duck.WindowFirst {
+		writeWindowClause(sb, s, f)
+	}
+	if sample := ast.UsingSampleSQL(s, f.kw); sample != "" {
 		sb.WriteString(f.clauseSep())
-		sb.WriteString(f.kw("WINDOW"))
-		sb.WriteString(" ")
-		wins := make([]string, len(s.Windows))
-		for i := range s.Windows {
-			wins[i] = ast.QuoteNameWith(s.Windows[i].Name, f.nq(s.Windows[i].NameQuote)) + " " + f.kw("AS") + " (" + f.windowSpecSQL(&s.Windows[i]) + ")"
-		}
-		sb.WriteString(strings.Join(wins, ", "))
+		sb.WriteString(sample)
 	}
 
 	// (SELECT ...) ORDER BY x: the clauses below follow the parentheses.
@@ -580,6 +561,79 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 	return f.result()
 }
 
+// writeSelectClause writes SELECT [DISTINCT] and the select list.
+func writeSelectClause(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatter) {
+	sb.WriteString(f.kw("SELECT"))
+	sb.WriteString(" ")
+
+	if mode := s.Privacy.String(); mode != "" {
+		sb.WriteString(f.kw("WITH " + mode))
+		if len(s.Settings) > 0 {
+			sb.WriteString(f.kw(" OPTIONS ("))
+			for i := range s.Settings {
+				if i > 0 {
+					sb.WriteString(", ")
+				}
+				sb.WriteString(s.Settings[i].SQL())
+			}
+			sb.WriteByte(')')
+		}
+		sb.WriteByte(' ')
+	}
+	if len(s.DistinctOnColumns) > 0 {
+		sb.WriteString(f.kw("DISTINCT ON"))
+		sb.WriteString(" (")
+		sb.WriteString(f.exprListSQL(s.DistinctOnColumns))
+		sb.WriteString(") ")
+	} else if s.Distinct {
+		sb.WriteString(f.kw(ast.DistinctKeyword(s)))
+		sb.WriteString(" ")
+	}
+
+	// MySQL select modifiers and TOP, between SELECT [DISTINCT] and columns.
+	writeSelectPrologue(sb, s, f)
+
+	sb.WriteString(selectColumnsForDialect(s.Columns, f))
+}
+
+// writeWindowClause writes the WINDOW clause on its own line.
+func writeWindowClause(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatter) {
+	if len(s.Windows) > 0 {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw("WINDOW"))
+		sb.WriteString(" ")
+		wins := make([]string, len(s.Windows))
+		for i := range s.Windows {
+			wins[i] = ast.QuoteNameWith(s.Windows[i].Name, f.nq(s.Windows[i].NameQuote)) + " " + f.kw("AS") + " (" + f.windowSpecSQL(&s.Windows[i]) + ")"
+		}
+		sb.WriteString(strings.Join(wins, ", "))
+	}
+}
+
+// duckDBSelect returns the DuckDB parts of a SELECT for reading.
+func duckDBSelect(s *ast.SelectStatement) ast.DuckDBSelect {
+	if s.Extras == nil || s.Extras.DuckDB == nil {
+		return ast.DuckDBSelect{}
+	}
+	return *s.Extras.DuckDB
+}
+
+// mysqlSelect returns the MySQL parts of a SELECT for reading.
+func mysqlSelect(s *ast.SelectStatement) ast.MySQLSelect {
+	if s.Extras == nil || s.Extras.MySQL == nil {
+		return ast.MySQLSelect{}
+	}
+	return *s.Extras.MySQL
+}
+
+// dialectTable returns the single-dialect forms of a table for reading.
+func dialectTable(t *ast.TableReference) ast.DialectTable {
+	if d := t.DialectModifiers().Dialect; d != nil {
+		return *d
+	}
+	return ast.DialectTable{}
+}
+
 // normalizeSelectForDialect converts generic LIMIT/OFFSET fields into
 // dialect-specific AST fields (TOP for SQL Server, FETCH for Oracle) on a
 // shallow copy of the statement. This keeps the rendering code simple —
@@ -608,6 +662,7 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 	}
 
 	writeInsertHead(sb, f, i)
+	sb.WriteString(ast.InsertBySQL(i, f.kw))
 	if hints := insertExtras(i).TableHints; len(hints) > 0 {
 		sb.WriteString(f.kw(" WITH ("))
 		for i, h := range hints {
@@ -1163,9 +1218,13 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 	}
 
 	sb.WriteString(f.clauseSep())
-	sb.WriteString(f.kw("ON"))
-	sb.WriteString(" ")
-	sb.WriteString(f.exprSQL(m.OnCondition))
+	if using := ast.MergeUsingSQL(m, f.kw); using != "" {
+		sb.WriteString(using)
+	} else {
+		sb.WriteString(f.kw("ON"))
+		sb.WriteString(" ")
+		sb.WriteString(f.exprSQL(m.OnCondition))
+	}
 
 	if m.RemoveDuplicates {
 		sb.WriteString(f.clauseSep())
@@ -1199,6 +1258,10 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 
 		if when.Action != nil {
 			sb.WriteString(" ")
+			if all := ast.DuckDBMergeActionSQL(when.Action, f.kw); all != "" {
+				sb.WriteString(all)
+				continue
+			}
 			if a := when.Action; a.AllColumns && a.By == "NAME" && (a.ActionType == "UPDATE" || a.ActionType == "INSERT") {
 				sb.WriteString(f.kw(a.ActionType + " ALL BY NAME"))
 				continue
@@ -1486,6 +1549,8 @@ func orderBySQL(orders []ast.OrderByExpression) string {
 			s += " USING " + op
 		} else if !o.Ascending {
 			s += " DESC"
+		} else if o.ExplicitAsc {
+			s += " ASC"
 		}
 		if o.NullsFirst != nil {
 			if *o.NullsFirst {
@@ -1573,10 +1638,16 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		if !m.ValuesBare {
 			sb.WriteString(")")
 		}
-	} else if m.Pipe != nil {
+	} else if d := dialectTable(t); d.Pipe != nil {
 		sb.WriteString("(")
-		sb.WriteString(tableSubqueryForDialect(m.Pipe, f))
+		sb.WriteString(tableSubqueryForDialect(d.Pipe, f))
 		sb.WriteString(")")
+	} else if d.Query != nil {
+		sb.WriteString("(")
+		sb.WriteString(tableSubqueryForDialect(d.Query, f))
+		sb.WriteString(")")
+	} else if d.File {
+		sb.WriteString(exprSQL(&ast.LiteralValue{Value: t.Name, Type: "string"}))
 	} else {
 		if t.Only {
 			sb.WriteString(f.kw("ONLY"))

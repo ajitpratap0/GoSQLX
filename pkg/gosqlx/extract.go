@@ -1297,6 +1297,29 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 			c.release(scope)
 		}
 		return
+	case *ast.ListComprehension:
+		// [x + y FOR x IN l IF x > 1]: x is bound in the element and the
+		// condition, not in the list.
+		c.collectFromNode(n.List, aliases)
+		m := c.mark()
+		for _, v := range n.Vars {
+			c.bindLambdaParams(v)
+		}
+		c.collectFromNode(n.Element, aliases)
+		if n.If != nil {
+			c.collectFromNode(n.If, aliases)
+		}
+		c.release(m)
+		return
+	case *ast.PivotStatement:
+		if n.With != nil {
+			scope, scoped = c.mark(), true
+			c.enterWith(n.With)
+		}
+		c.addTableRef(&n.Source)
+		for i := range n.Joins {
+			c.addTableRef(&n.Joins[i].Right)
+		}
 	case *ast.InsertStatement:
 		if n.With != nil {
 			scope, scoped = c.mark(), true

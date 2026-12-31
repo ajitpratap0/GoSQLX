@@ -66,8 +66,8 @@ type SelectExtras struct {
 	// The parser's recursion limit (MaxRecursionDepth) keeps them far below
 	// 255, so they are bytes in the padding after OrderSiblings and
 	// SelectExtras keeps its size class with Model. JSON writes them after
-	// Procedure.
-	Parens      uint8 `astjson:"after=Procedure"`
+	// MySQL.
+	Parens      uint8 `astjson:"after=MySQL"`
 	OuterParens uint8 `astjson:"after=Parens"`
 
 	LimitExpr     Expression // LIMIT value that is not a plain integer ($1, ?, -1, 1 + 1); Limit wins when both are set
@@ -94,10 +94,20 @@ type SelectExtras struct {
 	ForOutput       *ForOutputClause   // SQL Server FOR JSON / FOR XML / FOR BROWSE
 	QueryHints      []QueryHint        // SQL Server OPTION (hint, ...)
 	OutputFormat    string             // ClickHouse FORMAT name
-	RowsExamined    Expression         // MariaDB LIMIT ... ROWS EXAMINED n
-	Procedure       *FunctionCall      // MySQL / MariaDB PROCEDURE ANALYSE(...)
+	// MySQL holds the clauses that only MySQL and MariaDB have after LIMIT,
+	// nil when absent.
+	MySQL *MySQLSelect
 	// Model is the Oracle MODEL clause, nil when absent.
 	Model *ModelClause
+	// DuckDB holds the DuckDB-only parts of the SELECT, nil when absent.
+	DuckDB *DuckDBSelect
+}
+
+// MySQLSelect holds the clauses that follow LIMIT in MySQL and MariaDB only
+// (SelectExtras.MySQL).
+type MySQLSelect struct {
+	RowsExamined Expression    // MariaDB LIMIT ... ROWS EXAMINED n
+	Procedure    *FunctionCall // MySQL / MariaDB PROCEDURE ANALYSE(...)
 }
 
 // SelectShape is the BigQuery SELECT AS STRUCT / SELECT AS VALUE result
@@ -248,7 +258,27 @@ func (s *SelectStatement) HasClausesAfterWindow() bool {
 		return false
 	}
 	return x.Interpolate != nil || x.LimitBy != nil || (x.Into != nil && x.Into.Trailing) || x.ForOutput != nil ||
-		len(x.QueryHints) > 0 || x.OutputFormat != "" || x.RowsExamined != nil || x.Procedure != nil
+		len(x.QueryHints) > 0 || x.OutputFormat != "" || x.MySQL != nil
+}
+
+// EnsureMySQL returns s.Extras.MySQL, allocating it when it is absent.
+func (s *SelectStatement) EnsureMySQL() *MySQLSelect {
+	if s.Extras == nil {
+		// One allocation for both: ROWS EXAMINED and PROCEDURE are most often
+		// the only extra clause of a SELECT.
+		both := &struct {
+			extras SelectExtras
+			mysql  MySQLSelect
+		}{}
+		both.extras.MySQL = &both.mysql
+		s.Extras = &both.extras
+		return s.Extras.MySQL
+	}
+	x := s.Extras
+	if x.MySQL == nil {
+		x.MySQL = &MySQLSelect{}
+	}
+	return x.MySQL
 }
 
 // EnsureExtras returns s.Extras, allocating it first when it is nil. Use it
@@ -486,7 +516,7 @@ var (
 		"ROOT", "INCLUDE_NULL_VALUES", "WITHOUT_ARRAY_WRAPPER", "TYPE", "ELEMENTS",
 		"ELEMENTS XSINIL", "ELEMENTS ABSENT", "BINARY BASE64", "XMLDATA", "XMLSCHEMA",
 	}
-	joinStrictnessKeywords = []string{"ANY", "ALL", "ASOF", "SEMI", "ANTI"}
+	joinStrictnessKeywords = []string{"ANY", "ALL", "ASOF", "SEMI", "ANTI", "POSITIONAL"}
 	joinHintKeywords       = []string{"HASH", "LOOP", "MERGE", "REMOTE"}
 )
 
@@ -564,6 +594,9 @@ func (s *SelectStatement) appendSelectExtChildren(children []Node) []Node {
 	if x.Into != nil {
 		children = append(children, x.Into)
 	}
+	if d := s.duckDB(); d.Sample != nil {
+		children = append(children, d.Sample)
+	}
 	if x.Interpolate != nil {
 		children = append(children, x.Interpolate)
 	}
@@ -576,11 +609,13 @@ func (s *SelectStatement) appendSelectExtChildren(children []Node) []Node {
 	if s.extrasRO().OffsetExpr != nil {
 		children = append(children, s.extrasRO().OffsetExpr)
 	}
-	if x.RowsExamined != nil {
-		children = append(children, x.RowsExamined)
-	}
-	if x.Procedure != nil {
-		children = append(children, x.Procedure)
+	if m := x.MySQL; m != nil {
+		if m.RowsExamined != nil {
+			children = append(children, m.RowsExamined)
+		}
+		if m.Procedure != nil {
+			children = append(children, m.Procedure)
+		}
 	}
 	if x.ForOutput != nil {
 		children = append(children, x.ForOutput)
@@ -612,9 +647,14 @@ func releaseSelectExt(stmt *SelectStatement, mode releaseMode) {
 func releaseSelectExtras(x *SelectExtras, mode releaseMode) {
 	releaseExpression(x.LimitExpr, mode)
 	releaseExpression(x.OffsetExpr, mode)
-	releaseExpression(x.RowsExamined, mode)
-	if x.Procedure != nil {
-		releaseExpression(x.Procedure, mode)
+	if m := x.MySQL; m != nil {
+		releaseExpression(m.RowsExamined, mode)
+		if m.Procedure != nil {
+			releaseExpression(m.Procedure, mode)
+		}
+	}
+	if x.DuckDB != nil {
+		releaseTableSample(x.DuckDB.Sample, mode)
 	}
 	if x.Into != nil {
 		for _, t := range x.Into.Targets {
@@ -865,6 +905,11 @@ func writeLimitOffset(buf *bytes.Buffer, s *SelectStatement) {
 			buf.WriteString(", ")
 		}
 		writeLimitValue(buf, s)
+		if d := s.duckDB(); d.PercentSign {
+			buf.WriteByte('%')
+		} else if d.LimitPercent {
+			buf.WriteString(" PERCENT")
+		}
 		if s.extrasRO().LimitWithTies {
 			buf.WriteString(" WITH TIES")
 		}
@@ -888,13 +933,17 @@ func writeOffsetClause(buf *bytes.Buffer, s *SelectStatement) {
 // writeLimitTail writes the MariaDB ROWS EXAMINED and MySQL PROCEDURE clauses
 // that follow LIMIT.
 func writeLimitTail(buf *bytes.Buffer, s *SelectStatement) {
-	if x := s.Extras; x != nil && x.RowsExamined != nil {
-		buf.WriteString(" ROWS EXAMINED ")
-		writeExpr(buf, x.RowsExamined)
+	m := s.extrasRO().MySQL
+	if m == nil {
+		return
 	}
-	if x := s.Extras; x != nil && x.Procedure != nil {
+	if m.RowsExamined != nil {
+		buf.WriteString(" ROWS EXAMINED ")
+		writeExpr(buf, m.RowsExamined)
+	}
+	if m.Procedure != nil {
 		buf.WriteString(" PROCEDURE ")
-		x.Procedure.writeSQL(buf)
+		m.Procedure.writeSQL(buf)
 	}
 }
 
@@ -1020,6 +1069,11 @@ func writeJoinKeywords(buf *bytes.Buffer, j *JoinClause) {
 	}
 	if j.Global {
 		buf.WriteString("GLOBAL ")
+	}
+	if t == "NATURAL" && (j.Strictness == "SEMI" || j.Strictness == "ANTI") {
+		// DuckDB: NATURAL SEMI JOIN.
+		buf.WriteString("NATURAL ")
+		t = ""
 	}
 	if strictness := JoinStrictnessText(j.Strictness); strictness != "" && j.StrictnessAfter && t != "" {
 		// LEFT SEMI JOIN, as written.

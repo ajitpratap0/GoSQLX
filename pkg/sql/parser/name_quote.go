@@ -375,7 +375,7 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 				"",
 			).WithCause(errQualifiedNameTooLong)
 		}
-		if (table && p.isReservedTopName()) || (!p.isIdentifier() && !p.isNonReservedKeyword() && !p.isClickHouseFinalName()) {
+		if (table && p.isReservedTopName()) || (!p.isIdentifier() && !p.isNonReservedKeyword() && !p.isClickHouseFinalName() && !(p.duckDB() && p.isWordToken())) {
 			return "", 0, p.expectedError("identifier after .")
 		}
 		parts[n] = p.currentToken.Token.Value

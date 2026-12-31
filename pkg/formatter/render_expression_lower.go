@@ -105,6 +105,12 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 		if v == nil {
 			return
 		}
+		if v.AliasFirst {
+			out.WriteString(ast.QuoteNameWith(v.Alias, v.AliasQuote))
+			out.WriteString(": ")
+			f.writeLowerChild(out, v.Expr)
+			return
+		}
 		f.writeLowerChild(out, v.Expr)
 		if v.AliasBare {
 			out.WriteByte(' ')
@@ -318,6 +324,8 @@ func (f *nodeFormatter) writeLowerOrders(out *strings.Builder, orders []ast.Orde
 			out.WriteString(op)
 		} else if !o.Ascending {
 			out.WriteString(" desc")
+		} else if o.ExplicitAsc {
+			out.WriteString(" asc")
 		}
 		if o.NullsFirst != nil {
 			if *o.NullsFirst {

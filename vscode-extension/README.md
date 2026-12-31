@@ -46,9 +46,10 @@ Full support for database-specific syntax:
 - **Snowflake**: QUALIFY and Snowflake-specific statements
 - **BigQuery**, **Redshift**: use the generic keyword set with capability-gated grammar (BigQuery: QUALIFY, UNNEST, PIVOT/UNPIVOT; Redshift: ILIKE, TOP)
 - **ClickHouse**: dialect-specific keywords and syntax (ARRAY JOIN, LIMIT BY, PREWHERE, FINAL, SETTINGS)
+- **DuckDB**: FROM-first queries, PIVOT/UNPIVOT, lists, structs and lambdas, ASOF and POSITIONAL joins, COPY and ATTACH
 - **Generic SQL**: Standard SQL-99 compliance
 
-Select the dialect with the `gosqlx.dialect` setting (all 11 dialects are listed there). Support levels per feature are in the [SQL compatibility matrix](https://github.com/ajitpratap0/GoSQLX/blob/main/docs/SQL_COMPATIBILITY.md).
+Select the dialect with the `gosqlx.dialect` setting (all 12 dialects are listed there). Support levels per feature are in the [SQL compatibility matrix](https://github.com/ajitpratap0/GoSQLX/blob/main/docs/SQL_COMPATIBILITY.md).
 
 ## Requirements
 
@@ -109,7 +110,7 @@ This extension contributes the following settings:
 | `gosqlx.format.uppercaseKeywords` | `true` | Window | Write keywords in uppercase, or in lowercase when `false` |
 | `gosqlx.validation.enable` | `true` | Window | Show syntax and lint diagnostics. Changes apply to open documents immediately. |
 | `gosqlx.lintProfile` | `off` | Window | Choose syntax only (`off`), style rules (`core`, L001–L010) or all rules (`full`, L001–L030). Changes recheck open documents immediately. The `rules` and `ignore` settings in the workspace's `.gosqlx.yml` apply, and a `-- gosqlx:ignore L016` comment silences a finding. |
-| `gosqlx.dialect` | `generic` | Resource | SQL dialect for validation and analysis: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` |
+| `gosqlx.dialect` | `generic` | Resource | SQL dialect for validation and analysis: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` |
 | `gosqlx.timeouts.startup` | `10000` | Window | Language server startup timeout (ms) |
 | `gosqlx.timeouts.validation` | `5000` | Window | Executable validation timeout (ms) |
 | `gosqlx.timeouts.analysis` | `30000` | Window | SQL analysis timeout (ms) |

@@ -165,6 +165,11 @@ func appendChildren(dst []Node, n Node) []Node {
 		if t.Cycle != nil {
 			dst = append(dst, t.Cycle)
 		}
+		if t.UsingKey != nil {
+			for _, k := range t.UsingKey.Keys {
+				dst = append(dst, k)
+			}
+		}
 		return dst
 
 	case *SetOperation:
@@ -604,8 +609,10 @@ func (t *TableReference) appendChildren(dst []Node) []Node {
 	if t.modifiersRO().Values != nil {
 		dst = append(dst, t.modifiersRO().Values)
 	}
-	if t.modifiersRO().Pipe != nil {
-		dst = append(dst, t.modifiersRO().Pipe)
+	if d := t.modifiersRO().dialectTable(); d.Pipe != nil {
+		dst = append(dst, d.Pipe)
+	} else if d.Query != nil {
+		dst = append(dst, d.Query)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		dst = append(dst, g.Group)

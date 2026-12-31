@@ -6,7 +6,7 @@
 # Validation settings (validate, and the default dialect of lint)
 validate:
   # SQL dialect; empty applies no dialect
-  # Options: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse
+  # Options: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb
   dialect: postgresql
 
   # Strict mode: additional syntax checks

@@ -87,7 +87,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 	p.advance() // Consume USING
 
 	// Parse source: a table, or a derived table (SELECT ...) [AS] alias.
-	if p.isType(models.TokenTypeLParen) {
+	if p.isType(models.TokenTypeLParen) || p.duckDB() {
 		sourceRef, err := p.parseFromTableReference()
 		if err != nil {
 			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE source", locationOf(err, p.currentLocation()), "", err)
@@ -121,17 +121,25 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 		p.advance()
 	}
 
-	// Parse ON condition
-	if !p.isType(models.TokenTypeOn) {
-		return nil, p.expectedError("ON")
-	}
-	p.advance() // Consume ON
+	if p.duckDB() && p.isType(models.TokenTypeUsing) {
+		cols, err := p.parseDuckDBMergeUsing()
+		if err != nil {
+			return nil, err
+		}
+		stmt.Using = &ast.MergeUsing{Columns: cols}
+	} else {
+		// Parse ON condition
+		if !p.isType(models.TokenTypeOn) {
+			return nil, p.expectedError("ON")
+		}
+		p.advance() // Consume ON
 
-	onCondition, err := p.parseExpression()
-	if err != nil {
-		return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE ON condition", locationOf(err, p.currentLocation()), "", err)
+		onCondition, err := p.parseExpression()
+		if err != nil {
+			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE ON condition", locationOf(err, p.currentLocation()), "", err)
+		}
+		stmt.OnCondition = onCondition
 	}
-	stmt.OnCondition = onCondition
 
 	if p.IsRedshift() && p.isUnquotedWord("REMOVE") && p.acceptWords("REMOVE", "DUPLICATES") {
 		stmt.RemoveDuplicates = true
@@ -238,6 +246,12 @@ func (p *Parser) parseMergeWhenClause() (*ast.MergeWhenClause, error) {
 // parseMergeAction parses the action in a WHEN clause
 func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 	action := &ast.MergeAction{}
+
+	if p.duckDB() {
+		if done, err := p.parseDuckDBMergeAction(action); done || err != nil {
+			return action, err
+		}
+	}
 
 	if p.isType(models.TokenTypeUpdate) {
 		action.ActionType = "UPDATE"

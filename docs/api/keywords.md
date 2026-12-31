@@ -24,6 +24,7 @@ const (
     DialectBigQuery   SQLDialect = "bigquery"
     DialectRedshift   SQLDialect = "redshift"
     DialectClickHouse SQLDialect = "clickhouse"
+    DialectDuckDB     SQLDialect = "duckdb"
 )
 ```
 

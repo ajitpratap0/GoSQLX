@@ -95,6 +95,13 @@ func (p *Parser) dmlModifierAt(verb dmlVerb) string {
 				return m
 			}
 		}
+	case p.duckDB():
+		if next := p.peekToken().Token.Value; verb == dmlInsert && p.isType(models.TokenTypeOr) &&
+			(equalsUpper(next, "REPLACE") || equalsUpper(next, "IGNORE")) {
+			p.advance() // OR
+			p.advance() // REPLACE / IGNORE
+			return "OR " + strings.ToUpper(next)
+		}
 	case p.dialect == string(keywords.DialectSQLite):
 		if verb == dmlDelete || !p.isType(models.TokenTypeOr) {
 			return ""
@@ -496,6 +503,9 @@ func (p *Parser) parseAssignments(context string) ([]ast.UpdateExpression, error
 			return updates, nil
 		}
 		p.advance() // Consume ,
+		if p.duckDB() && p.isDuckDBListEnd() {
+			return updates, nil // SET a = 1, WHERE ...
+		}
 	}
 }
 

@@ -51,6 +51,9 @@ const (
 // (fillfactor = 70, ONLINE = ON). It is plain data, not a Node.
 type OptionParam struct {
 	Name string
+	// StringName reports a name written as a string literal (DuckDB WITH
+	// ('format-version' = 2)).
+	StringName bool
 	// HasValue reports whether "= value" was written.
 	HasValue  bool
 	Value     string

@@ -61,6 +61,8 @@ func (p *Parser) isSelectExtClauseStartAt() bool {
 	case string(keywords.DialectClickHouse):
 		return p.isPasteJoin() || p.isFormatClauseStart() || p.isJoinStrictnessStart() ||
 			(p.isUnquotedWord("GLOBAL") && p.peekStartsJoin())
+	case string(keywords.DialectDuckDB):
+		return p.isJoinStrictnessStart()
 	case string(keywords.DialectSnowflake):
 		return p.isJoinStrictnessStart() ||
 			(p.isUnquotedWord("MATCH_CONDITION") && p.peekToken().Token.Type == models.TokenTypeLParen)
@@ -110,6 +112,14 @@ func (p *Parser) isJoinStrictnessStart() bool {
 		return p.peekStartsJoin()
 	case string(keywords.DialectSnowflake):
 		return equalsUpper(v, "ASOF") && p.peekToken().Token.Type == models.TokenTypeJoin
+	case string(keywords.DialectDuckDB):
+		// ASOF [LEFT | RIGHT | FULL | INNER] JOIN; POSITIONAL, SEMI and ANTI
+		// come directly before JOIN.
+		if equalsUpper(v, "ASOF") {
+			return p.peekStartsJoin()
+		}
+		return (equalsUpper(v, "SEMI") || equalsUpper(v, "ANTI") || equalsUpper(v, "POSITIONAL")) &&
+			p.peekToken().Token.Type == models.TokenTypeJoin
 	}
 	return false
 }
@@ -146,7 +156,8 @@ func (p *Parser) parseSelectModifiers() []string {
 func (p *Parser) supportsStarModifiers() bool {
 	switch p.dialect {
 	case string(keywords.DialectSnowflake), string(keywords.DialectClickHouse),
-		string(keywords.DialectBigQuery), string(keywords.DialectRedshift):
+		string(keywords.DialectBigQuery), string(keywords.DialectRedshift),
+		string(keywords.DialectDuckDB):
 		return true
 	}
 	return false
@@ -160,6 +171,17 @@ func (p *Parser) isStarModifierStart() bool {
 		return false
 	}
 	next := p.peekToken().Token.Type
+	if p.duckDB() {
+		// The patterns (* LIKE 'a%', * GLOB 'a*') are ordinary operators.
+		switch {
+		case p.isType(models.TokenTypeExclude), p.isUnquotedWord("EXCLUDE"), p.isType(models.TokenTypeReplace),
+			p.isUnquotedWord("REPLACE"), p.isUnquotedWord("RENAME"):
+			return true // never an alias of the star
+		case p.isType(models.TokenTypeExcept):
+			return next == models.TokenTypeLParen && !p.isQueryStartAt(2)
+		}
+		return false
+	}
 	if p.dialect == string(keywords.DialectRedshift) {
 		// Redshift has EXCLUDE only:
 		// https://docs.aws.amazon.com/redshift/latest/dg/r_EXCLUDE_list.html
@@ -217,6 +239,9 @@ func (p *Parser) parseStrictWord() bool {
 func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error) {
 	if !p.isStarModifierStart() {
 		return star, nil
+	}
+	if p.duckDB() {
+		return p.parseDuckDBStarModifiers(star)
 	}
 	se := &ast.StarExpression{Star: star}
 	for p.isStarModifierStart() {
@@ -714,7 +739,7 @@ func (p *Parser) parseLimitOffsetInto(s *ast.SelectStatement) error {
 			if err := p.parseOffsetValue(s); err != nil {
 				return err
 			}
-		case (s.Extras == nil || s.Extras.RowsExamined == nil) && sawLimit && p.isRowsExamined():
+		case (s.Extras == nil || s.Extras.MySQL == nil || s.Extras.MySQL.RowsExamined == nil) && sawLimit && p.isRowsExamined():
 			if err := p.parseRowsExamined(s); err != nil {
 				return err
 			}
@@ -757,7 +782,7 @@ func (p *Parser) parseSelectProcedure(s *ast.SelectStatement) error {
 	if err != nil {
 		return err
 	}
-	s.EnsureExtras().Procedure = call
+	s.EnsureMySQL().Procedure = call
 	return nil
 }
 
@@ -793,6 +818,21 @@ func (p *Parser) parseLimitValue(s *ast.SelectStatement) error {
 	if p.isType(models.TokenTypeEOF) || p.isType(models.TokenTypeSemicolon) {
 		return p.expectedError("value for LIMIT")
 	}
+	if p.duckDB() && p.isNumericLiteral() && p.peekTypeAt(1) == models.TokenTypeMod {
+		// DuckDB: LIMIT 10%
+		switch p.peekTypeAt(2) {
+		case models.TokenTypeEOF, models.TokenTypeSemicolon, models.TokenTypeRParen, models.TokenTypeOffset:
+			n, err := p.parsePrimaryExpression()
+			if err != nil {
+				return err
+			}
+			p.advance() // Consume %
+			s.Limit, s.EnsureExtras().LimitExpr = nil, n
+			d := s.EnsureDuckDB()
+			d.LimitPercent, d.PercentSign = true, true
+			return nil
+		}
+	}
 	n, e, err := p.parseRowCountValue()
 	if err != nil {
 		return err
@@ -813,6 +853,10 @@ func (p *Parser) parseLimitValue(s *ast.SelectStatement) error {
 	if e != nil || s.Extras != nil {
 		x := s.EnsureExtras()
 		x.LimitExpr, x.LimitAll = e, false
+	}
+	if p.duckDB() && p.isTokenMatch("PERCENT") {
+		p.advance() // Consume PERCENT
+		s.EnsureDuckDB().LimitPercent = true
 	}
 	if p.dialect == string(keywords.DialectClickHouse) && p.isType(models.TokenTypeWith) &&
 		p.peekToken().Token.Type == models.TokenTypeTies {
@@ -890,7 +934,7 @@ func (p *Parser) parseRowsExamined(s *ast.SelectStatement) error {
 	if err != nil {
 		return err
 	}
-	s.EnsureExtras().RowsExamined = n
+	s.EnsureMySQL().RowsExamined = n
 	return nil
 }
 

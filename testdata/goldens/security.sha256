@@ -178,6 +178,10 @@ realworld/clickhouse/08_etl_pipelines.sql 40 f26bb19c10604ae9 7e413c8449a2d764
 realworld/clickhouse/09_deep_nesting.sql 36 26b1c5112ae638d1 =
 realworld/clickhouse/10_misc_real.sql 28 8d701dc2ab7964d3 =
 realworld/clickhouse/90_review_gaps.sql 2 41f4bad5c7eb86cd =
+realworld/duckdb/01_analytics.sql 35 52380a8a5fe193be =
+realworld/duckdb/02_pivot.sql 14 b7885b23c779272d =
+realworld/duckdb/03_nested_types.sql 22 7a70e49e40cd8af7 =
+realworld/duckdb/04_files_and_ddl.sql 39 c098ece945f13a4b =
 realworld/mariadb/01_app_crud.sql 35 52380a8a5fe193be =
 realworld/mariadb/02_reporting.sql 45 d2e86fc8f3bdfe05 =
 realworld/mariadb/03_ddl_migrations.sql 54 8a68caa22729c1f0 =

@@ -329,9 +329,6 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 		"Values": func(m *ast.TableModifiers) {
 			m.Values = &ast.Values{Rows: [][]ast.Expression{{num("1")}}}
 		},
-		"Pipe": func(m *ast.TableModifiers) {
-			m.Pipe = &ast.PipeQuery{From: []ast.TableReference{{Name: "u"}}}
-		},
 		"TableSample": func(m *ast.TableModifiers) {
 			m.TableSample = &ast.TableSampleClause{Keyword: "SAMPLE", Args: []ast.Expression{num("5")}}
 		},
@@ -363,6 +360,9 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 		},
 		"ValuesBare":  func(m *ast.TableModifiers) { m.ValuesBare = true },
 		"HintsNoWith": func(m *ast.TableModifiers) { m.HintsNoWith = true },
+		"Dialect": func(m *ast.TableModifiers) {
+			m.Dialect = &ast.DialectTable{Pipe: &ast.PipeQuery{From: []ast.TableReference{{Name: "u"}}}}
+		},
 	}
 	// Some samples need a companion field set in the baseline too, so that
 	// only the field under test differs.

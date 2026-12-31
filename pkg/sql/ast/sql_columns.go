@@ -135,6 +135,11 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		if strings.EqualFold(c.Keyword, "HIDDEN") {
 			buf.WriteString(" HIDDEN")
 		}
+	case "USING COMPRESSION":
+		buf.WriteString(c.Type)
+		if isShowWord(c.Value) {
+			buf.WriteString(" " + c.Value)
+		}
 	case "COMPRESSION":
 		if isShowWord(c.Value) {
 			buf.WriteString("COMPRESSION " + c.Value)

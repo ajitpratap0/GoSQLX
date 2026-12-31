@@ -78,7 +78,9 @@ func (p *Parser) notOperatorFollows() bool {
 		return true
 	case equalsUpper(nv, "SIMILAR"):
 		return p.peekValueIs(2, "TO")
-	case equalsUpper(nv, "GLOB"), equalsUpper(nv, "MATCH"):
+	case equalsUpper(nv, "GLOB"):
+		return p.IsSQLite() || p.duckDB()
+	case equalsUpper(nv, "MATCH"):
 		return p.IsSQLite()
 	}
 	return false
@@ -237,13 +239,13 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 	}
 
 	// SQLite GLOB and MATCH pattern operators.
-	if p.currentToken.Token.Type == models.TokenTypeIdentifier && p.IsSQLite() {
+	if p.currentToken.Token.Type == models.TokenTypeIdentifier && (p.IsSQLite() || p.duckDB()) {
 		opPos := p.currentLocation()
 		switch {
 		case equalsUpper(p.currentToken.Token.Value, "GLOB"):
 			p.advance()
 			return p.parsePatternMatch(left, "GLOB", notPrefix, false, opPos)
-		case equalsUpper(p.currentToken.Token.Value, "MATCH"):
+		case equalsUpper(p.currentToken.Token.Value, "MATCH") && !p.duckDB():
 			p.advance()
 			return p.parsePatternMatch(left, "MATCH", notPrefix, false, opPos)
 		}
@@ -483,6 +485,10 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 			}
 			return &ast.InExpression{Expr: left, List: []ast.Expression{ref}, Not: notPrefix, Bare: true, Pos: inPos}, nil
 		}
+		if p.duckDB() {
+			// DuckDB: x IN list_expression, contains(list, x).
+			return p.parseDuckDBBareIn(left, notPrefix, inPos)
+		}
 		return nil, p.expectedError("(")
 	}
 	p.advance() // Consume (
@@ -541,6 +547,9 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 
 		if p.isType(models.TokenTypeComma) {
 			p.advance() // Consume comma
+			if p.duckDB() && p.isType(models.TokenTypeRParen) {
+				break // IN (1, 2,)
+			}
 		} else if p.isType(models.TokenTypeRParen) {
 			break
 		} else {
@@ -577,6 +586,9 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 //	arr[:5]              -> ArraySliceExpression with end only
 //	(SELECT arr)[1]      -> Array access on subquery result
 func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expression, error) {
+	if p.duckDB() {
+		return p.parseDuckDBSubscripts(arrayExpr)
+	}
 	// arrayExpr is the expression before the first '['
 	// We need to parse one or more '[...]' subscripts/slices
 

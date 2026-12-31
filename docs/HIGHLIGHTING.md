@@ -246,7 +246,7 @@ spans := highlight.Spans(sql, highlight.WithDialect(keywords.DialectMySQL))
 
 Accepted dialect names, as listed by `keywords.AllDialects()`, are `generic`,
 `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`,
-`bigquery`, `redshift` and `clickhouse`. The CLI `--dialect` flag and the LSP
+`bigquery`, `redshift`, `clickhouse` and `duckdb`. The CLI `--dialect` flag and the LSP
 `initializationOptions.dialect` setting take the same names.
 
 The dialect changes classification where the languages differ, for example:
@@ -274,7 +274,7 @@ gosqlx highlight -f json "SELECT 1"
 |------|--------|---------|
 | `--format`, `-f` | `ansi`, `html`, `json`, `css` | `ansi` |
 | `--theme` | `dark`, `light`, `mono` | `dark` |
-| `--dialect` | `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` | generic keyword set |
+| `--dialect` | `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` | generic keyword set |
 | `--color` | `auto`, `always`, `never` (ANSI only) | `auto` |
 | `--standalone` | full HTML page with inline CSS (with `-f html`) | off |
 

@@ -174,7 +174,7 @@ func (p *Parser) isTypedLiteralStart() bool {
 	switch p.dialect {
 	case string(keywords.DialectSQLServer), string(keywords.DialectSQLite):
 		return false
-	case string(keywords.DialectPostgreSQL):
+	case string(keywords.DialectPostgreSQL), string(keywords.DialectDuckDB):
 		return !param || isTypedLiteralType(p.currentToken.Token.Value)
 	case string(keywords.DialectBigQuery):
 		return isTypedLiteralType(p.currentToken.Token.Value) || isBigQueryTypedLiteralType(p.currentToken.Token.Value)
@@ -207,7 +207,7 @@ func (p *Parser) zoneLiteralHead() bool {
 	// Only PostgreSQL has the typed literal (checked against the engines:
 	// Oracle rejects it, and MySQL, MariaDB, ClickHouse, SQL Server and
 	// SQLite read the words as a column and an alias).
-	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL)
+	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.DuckDB)
 }
 
 // timeZoneLiteralLen returns the number of tokens before the string literal

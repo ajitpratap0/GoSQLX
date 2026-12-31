@@ -89,6 +89,7 @@ func (a *armResolver) scan(start, end int, verb string) {
 	}
 	deleteTargets := verb == "DELETE" && (a.d == "mysql" || a.d == "mariadb")
 	values := false
+	brackets := 0 // open [ and {: a comma inside does not add a source
 	for i := start; i < end; i = a.next(i) {
 		t := &a.tokens[i]
 		if t.skip {
@@ -108,7 +109,7 @@ func (a *armResolver) scan(start, end int, verb string) {
 			a.markOpaque(t.key, t.line)
 		}
 		if t.word == "(" {
-			if a.is(i-1, "OBJECT_ID", "TO_REGCLASS") {
+			if a.is(i-1, "OBJECT_ID", "TO_REGCLASS") || a.d == "duckdb" && a.is(i-1, "QUERY_TABLE") {
 				// Nested parentheses and concatenations can hide a literal at
 				// any depth. Avoid depending on a fixed token distance.
 				for _, arg := range a.tokens[i+1 : t.close] {
@@ -117,7 +118,10 @@ func (a *armResolver) scan(start, end int, verb string) {
 					}
 				}
 			}
-			if a.is(i+1, "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE") {
+			// DuckDB also reads (DESCRIBE t) and the like in FROM. They stay
+			// opaque, so a rename of t is refused and not done in part.
+			if a.is(i+1, "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE") ||
+				a.d == "duckdb" && !a.is(i-1, "TRIM") && (a.duckDBQuery(i+1) || a.is(i+1, "DESCRIBE", "DESC", "SHOW", "SUMMARIZE", "TABLE")) {
 				*a.subqueries = append(*a.subqueries, pendingQuery{i, a.scope, a.ctes})
 			} else if aliased, group := a.groups[i]; group {
 				// A join alias hides all the group's input names outside it.
@@ -179,6 +183,7 @@ func (a *armResolver) scan(start, end int, verb string) {
 			}
 		case "SELECT":
 			selecting = true
+			from = false // FROM can come first in DuckDB
 		case "TABLE", "VIEW":
 			if verb == "INSERT" && t.word == "TABLE" && !selecting {
 				a.source(i+1, end, tableUse)
@@ -199,7 +204,12 @@ func (a *armResolver) scan(start, end int, verb string) {
 					a.tableList(j, end, tableUse)
 				}
 			}
-		case "PIVOT", "UNPIVOT":
+		case "PIVOT", "UNPIVOT", "PIVOT_WIDER", "PIVOT_LONGER":
+			if a.d == "duckdb" && !from && !selecting {
+				// The statement form names its source first.
+				a.source(i+1, end, fromSource)
+				continue
+			}
 			if a.is(i+1, "(") && i > start && a.tokens[i-1].def {
 				if k := a.alias(a.next(i+1), end); k >= 0 {
 					v := &a.tokens[k]
@@ -283,7 +293,14 @@ func (a *armResolver) scan(start, end int, verb string) {
 				continue
 			}
 			a.source(i+1, end, fromSource)
+		case "[", "{":
+			brackets++
+		case "]", "}":
+			brackets--
 		case ",":
+			if brackets > 0 {
+				continue
+			}
 			if from && deleteTargets {
 				a.source(i+1, end, targetSource)
 			} else if from {

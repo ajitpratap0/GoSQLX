@@ -717,7 +717,7 @@ What this means in practice:
 |------------------|---------------|---------------|-------|
 | **JSON data type** | 🔧 Syntax | 40% | Type recognition |
 | **JSON functions** | ⚠️ Partial | 20% | Limited function support |
-| **Row pattern recognition** | ❌ Not Supported | 0% | MATCH_RECOGNIZE clause |
+| **Row pattern recognition** | ✅ Full | — | `MATCH_RECOGNIZE` for Snowflake, Oracle and BigQuery |
 
 ## PostgreSQL Extension Summary
 
@@ -854,8 +854,8 @@ GoSQLX provides a first-class dialect mode engine that threads the SQL dialect t
 | **Snowflake** | `"snowflake"` | Snowflake keywords | MATCH_RECOGNIZE, @stage, SAMPLE, QUALIFY, VARIANT paths, time-travel, MINUS, LATERAL FLATTEN, TRY_CAST, IGNORE/RESPECT NULLS, LIKE ANY/ALL, typed `COPY INTO` and `CREATE TASK`, CREATE STAGE/STREAM/PIPE stubs | ✅ 87/87 on the project's QA corpus (project metric, not real-world coverage) |
 | **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 on the project's QA corpus (project metric, not real-world coverage) |
 | **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, FOR PORTION OF, WITH SYSTEM VERSIONING, PERIOD FOR; Oracle-style CONNECT BY is accepted although MariaDB servers lack it | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text; see [MariaDB-Specific Features](#mariadb-specific-features) |
-| **BigQuery** | `"bigquery"` | Generic keywords + BigQuery grammar | Arrays and subscripts, `STRUCT`, `UNNEST ... WITH OFFSET`, `SAFE_CAST`, BigQuery string/comment/parameter lexing, composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT | ⚠️ Common Standard SQL forms parse; scripting statements are verbatim text |
-| **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT, `QUALIFY`, `GROUP BY ALL`, `CONNECT BY`, `SELECT * EXCLUDE`, `APPROXIMATE COUNT(DISTINCT x)`, column `ENCODE` / `DISTKEY` / `SORTKEY` / `IDENTITY(seed, step)` / `COLLATE CASE_INSENSITIVE`, table `DISTSTYLE` / `DISTKEY` / `[COMPOUND \| INTERLEAVED] SORTKEY` | ⚠️ Keywords + basic parsing |
+| **BigQuery** | `"bigquery"` | Generic keywords + BigQuery grammar | Arrays and subscripts, `STRUCT`, `UNNEST ... WITH OFFSET`, `SAFE_CAST`, BigQuery string/comment/parameter lexing, composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT, pipe syntax (`\|>`), MATCH_RECOGNIZE | ⚠️ Common Standard SQL forms parse; scripting statements are verbatim text |
+| **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT, `QUALIFY`, `GROUP BY ALL`, `CONNECT BY`, `SELECT * EXCLUDE`, `APPROXIMATE COUNT(DISTINCT x)`, column `ENCODE` / `DISTKEY` / `SORTKEY` / `IDENTITY(seed, step)` / `COLLATE CASE_INSENSITIVE`, table `DISTSTYLE` / `DISTKEY` / `[COMPOUND \| INTERLEAVED] SORTKEY`, materialized view `AUTO REFRESH` / `BACKUP` / `DISTKEY` / `SORTKEY` | ⚠️ Keywords + basic parsing |
 | **Generic** | `"generic"` | Standard SQL keywords | No dialect-specific syntax; table functions in FROM/JOIN (accepted by every dialect) and composite field access allowed | ✅ |
 
 ### Usage
@@ -948,6 +948,7 @@ gosqlx format --dialect mysql query.sql
 - SETTINGS, TTL, INSERT FORMAT (JSONEachRow, CSV, etc.)
 - `table`, `partition`, `tables`, `databases` as identifiers
 - Table functions in FROM: `numbers(N)`, `remote(...)`, `file(...)`, `url(...)`, `merge(...)`, `s3(...)`, `values(...)`, etc.
+- `FROM` before `SELECT`: `FROM t SELECT a WHERE a > 1`; format keeps the order, and transpiling writes `SELECT ... FROM`
 - Column matchers after `*` and `t.*`: `LIKE 'pat'`, `ILIKE 'pat'`, `EXCEPT [STRICT] (cols)`, `EXCEPT ('regexp')`, `REPLACE [STRICT] (expr AS col)` and `APPLY f` / `APPLY(f)`; transpiling them to another dialect is refused
 - 30+ ClickHouse-specific keywords: TTL, CODEC, FORMAT, SETTINGS, DISTRIBUTED, etc.
 
@@ -966,7 +967,11 @@ gosqlx format --dialect mysql query.sql
 - Bytes literals: `\xhh`, `\Xhh` and `\ooo` in `b'..'` are bytes (`b'\xff'` is the byte 0xff, written back as `\xff`); in a string they name the character U+00hh (`'\xe9'` is `é`)
 - Scripting: `DECLARE`, `SET`, `BEGIN ... [EXCEPTION WHEN ERROR THEN ...] END`, `IF ... ELSEIF ... ELSE ... END IF`, `LOOP`, `WHILE ... DO`, `REPEAT ... UNTIL ... END REPEAT`, `FOR x IN (query) DO ... END FOR`, `CASE ... END CASE`, labels (`lbl: LOOP ... END LOOP lbl`), `RETURN`, `RAISE USING MESSAGE = ...`, `BEGIN TRANSACTION` / `COMMIT` / `ROLLBACK`, `EXECUTE IMMEDIATE` and `CALL`. A block or compound statement is one statement kept as written (`validate` reports it as not fully checked), and `SplitStatements` agrees. Each statement inside must start with a GoogleSQL statement word, so PL/SQL (`NULL;`, `x := 1`) and T-SQL bodies are errors. `BREAK`, `LEAVE`, `CONTINUE`, `ITERATE` and a bare `RAISE` are errors outside a loop or handler. Transpiling any of them is refused
 - DDL: `OPTIONS (name = value, ...)` on tables, columns, views and materialized views, `ALTER TABLE | VIEW | MATERIALIZED VIEW | SCHEMA ... SET OPTIONS (...)`, `PARTITION BY expression`, `CLUSTER BY a, b`, and `ARRAY<..>` / `STRUCT<..>` column types. Transpiling them is refused
-- Not parsed yet: pipe syntax (`|>`)
+- Pipe syntax: `FROM t |> WHERE a > 1 |> AGGREGATE COUNT(*) AS n GROUP BY b` parses to `ast.PipeQuery` wherever a query may stand, with every operator of [BigQuery's pipe syntax page](https://cloud.google.com/bigquery/docs/reference/standard-sql/pipe-syntax): `SELECT`, `EXTEND`, `SET`, `DROP`, `RENAME`, `AS`, `WHERE`, `AGGREGATE`, `DISTINCT`, joins, `CALL`, `ORDER BY`, `LIMIT`, set operations, `TABLESAMPLE`, `WITH`, `PIVOT`, `UNPIVOT`, `WINDOW` and `MATCH_RECOGNIZE`. Transpiling it to another dialect is refused. The operators that only open-source GoogleSQL has (`ASSERT`, `FORK`, `TEE`, `IF`, `DESCRIBE`, `LOG`, ...) are rejected
+- Fields of any value: `STRUCT(1 AS a).a`, `f(x).b.c`, `f(x)[OFFSET(0)].a`, `CAST(x AS STRUCT<a INT64>).a` and `f(x).*`
+- Set operations that match columns by name: `UNION ALL BY NAME [ON (a)]`, `CORRESPONDING`, and the `INNER`, `LEFT` and `FULL [OUTER]` prefixes. Transpiling them is refused, also from Snowflake (`UNION [ALL] BY NAME`)
+- A comma after the last select item (`SELECT a, FROM t`), also for Snowflake and ClickHouse
+- Not parsed: graph queries (`GRAPH_TABLE`, `GRAPH ... MATCH`), in any dialect
 - Transpiling to another dialect turns `"..."` and raw strings into that dialect's string literal with the same text; a `b'..'` / `rb'..'` bytes literal is refused because no other dialect has the same type
 
 Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE NULLS` and multi-column UNPIVOT; Snowflake accepts `INCLUDE`/`EXCLUDE NULLS`. SQL Server keeps the single-aggregate form without aliases or a NULLS modifier. Oracle's tuple row-value aliases (`(c1, c2) AS ('a', 'b')`) are not parsed.
@@ -1085,7 +1090,6 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 ### Development Needed
 
 - **Full XML function support**
-- **Row pattern recognition (MATCH_RECOGNIZE)**
 - **Complete temporal table support**
 - **Advanced array operations**
 

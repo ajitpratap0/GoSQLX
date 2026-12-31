@@ -97,6 +97,7 @@ var aliasCheckTypes = []any{
 	(*PeriodDefinition)(nil),
 	(*PivotClause)(nil),
 	(*PositionExpression)(nil),
+	(*PipeQuery)(nil),
 	(*PragmaStatement)(nil),
 	(*Query)(nil),
 	(*ReferenceDefinition)(nil),

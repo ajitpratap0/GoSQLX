@@ -130,7 +130,7 @@ func (v *outermostSelects) Visit(node ast.Node) (ast.Visitor, error) {
 		// A T-SQL IF branch is an Expression node but holds a statement
 		// body: its SELECTs are outermost.
 		return v, nil
-	case *ast.SetOperation, *ast.WithClause, *ast.CommonTableExpr, ast.Expression:
+	case *ast.SetOperation, *ast.PipeQuery, *ast.WithClause, *ast.CommonTableExpr, ast.Expression:
 		return nil, nil // nothing below is collected: do not descend
 	}
 	return v, nil

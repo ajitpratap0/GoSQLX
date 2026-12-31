@@ -345,6 +345,7 @@ var tableRefEndTypes = newTokenTypeSet(
 	models.TokenTypeJoin, models.TokenTypeInner, models.TokenTypeLeft, models.TokenTypeRight,
 	models.TokenTypeFull, models.TokenTypeCross, models.TokenTypeOn,
 	models.TokenTypeUnion, models.TokenTypeExcept, models.TokenTypeIntersect,
+	models.TokenTypePipeInput,
 )
 
 // atTableRefEnd reports whether the current token ends a table reference
@@ -1012,7 +1013,7 @@ func (p *Parser) parsePivotInSpecial(clause *ast.PivotClause) (bool, error) {
 			}
 			clause.InAnyOrderBy = order
 		}
-	case p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith):
+	case p.isSubqueryStart():
 		q, err := p.parseQueryExpression("SELECT in PIVOT IN list")
 		if err != nil {
 			return false, err

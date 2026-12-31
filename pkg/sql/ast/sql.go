@@ -1464,6 +1464,19 @@ func (s *SelectStatement) SQL() string {
 	return buf.String()
 }
 
+// writeFromClause writes the FROM clause of s with its joins.
+func (s *SelectStatement) writeFromClause(buf *bytes.Buffer) {
+	buf.WriteString("FROM ")
+	writeOpenParens(buf, s.Joins)
+	writeTableRefList(buf, s.From)
+	for i := range s.Joins {
+		if !s.Joins[i].Comma {
+			buf.WriteByte(' ')
+		}
+		writeJoin(buf, &s.Joins[i])
+	}
+}
+
 func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 	if s == nil {
 		return
@@ -1482,6 +1495,10 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(' ')
 	}
 
+	if s.FromFirst && len(s.From) > 0 {
+		s.writeFromClause(buf)
+		buf.WriteByte(' ')
+	}
 	buf.WriteString("SELECT ")
 
 	if len(s.DistinctOnColumns) > 0 {
@@ -1505,17 +1522,9 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		writeSelectInto(buf, x.Into)
 	}
 
-	if len(s.From) > 0 {
-		buf.WriteString(" FROM ")
-		writeOpenParens(buf, s.Joins)
-		writeTableRefList(buf, s.From)
-	}
-
-	for i := range s.Joins {
-		if !s.Joins[i].Comma {
-			buf.WriteByte(' ')
-		}
-		writeJoin(buf, &s.Joins[i])
+	if !s.FromFirst && len(s.From) > 0 {
+		buf.WriteByte(' ')
+		s.writeFromClause(buf)
 	}
 
 	// ClickHouse writes SAMPLE with the table expression, before ARRAY JOIN.
@@ -2032,6 +2041,7 @@ func (s *SetOperation) writeBody(buf *bytes.Buffer) {
 	buf.WriteByte(' ')
 	op, _ := SetOperationKeyword(s, "")
 	buf.WriteString(op)
+	writeSetMatchColumns(buf, s.ColumnMatch, DDLStyle{})
 	buf.WriteByte(' ')
 	if SetOperandNeedsParens(s, true, "") {
 		buf.WriteByte('(')
@@ -2524,6 +2534,10 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 			m.Values.writeSQL(buf)
 			buf.WriteByte(')')
 		}
+	} else if m.Pipe != nil {
+		buf.WriteByte('(')
+		m.Pipe.writeSQL(buf)
+		buf.WriteByte(')')
 	} else {
 		if t.Only {
 			buf.WriteString("ONLY ")

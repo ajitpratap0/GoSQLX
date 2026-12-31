@@ -178,6 +178,9 @@ func appendChildren(dst []Node, n Node) []Node {
 		if t.Right != nil {
 			dst = append(dst, t.Right)
 		}
+		if t.ColumnMatch != nil {
+			dst = append(dst, t.ColumnMatch)
+		}
 		if t.Tail != nil {
 			dst = append(dst, t.Tail)
 		}
@@ -600,6 +603,9 @@ func (t *TableReference) appendChildren(dst []Node) []Node {
 	}
 	if t.modifiersRO().Values != nil {
 		dst = append(dst, t.modifiersRO().Values)
+	}
+	if t.modifiersRO().Pipe != nil {
+		dst = append(dst, t.modifiersRO().Pipe)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		dst = append(dst, g.Group)

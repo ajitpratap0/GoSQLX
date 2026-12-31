@@ -646,6 +646,8 @@ func releaseSetOperationOperands(s *SetOperation, mode releaseMode) {
 	for s != nil {
 		s.Tail.release(mode)
 		s.Tail = nil
+		releaseSetColumnMatch(s.ColumnMatch, mode)
+		s.ColumnMatch = nil
 		if right, ok := s.Right.(*SetOperation); ok {
 			releaseSetOperationOperands(right, mode)
 		} else {

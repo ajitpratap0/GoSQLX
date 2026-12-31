@@ -233,7 +233,7 @@ type Capabilities struct {
 	SupportsTimeTravel bool
 
 	// SupportsMatchRecognize indicates MATCH_RECOGNIZE row-pattern
-	// recognition (Oracle 12c+, Snowflake, Trino).
+	// recognition (Oracle 12c+, Snowflake, BigQuery, Trino).
 	SupportsMatchRecognize bool
 
 	// SupportsPivotUnpivot indicates PIVOT / UNPIVOT support
@@ -479,6 +479,7 @@ func (d Dialect) Capabilities() Capabilities {
 		return Capabilities{
 			SupportsQualify:               true,
 			SupportsPivotUnpivot:          true,
+			SupportsMatchRecognize:        true,
 			SupportsWindowIgnoreNulls:     true,
 			SupportsLimitOffset:           true,
 			SupportsMerge:                 true,

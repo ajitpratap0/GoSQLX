@@ -148,6 +148,9 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 			leftSelect.With = withClause
 		}
 		return stmt, nil
+	case *ast.PipeQuery:
+		stmt.With = withClause
+		return stmt, nil
 	case *ast.InsertStatement:
 		stmt.With = withClause
 		return stmt, nil
@@ -309,7 +312,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 		// For SELECT statements, use parseSelectWithSetOperations to support UNION, EXCEPT, INTERSECT
 		p.advance() // Consume SELECT
 		stmt, err = p.parseSelectWithSetOperations()
-	} else if p.isAnyType(models.TokenTypeValues, models.TokenTypeLParen) {
+	} else if p.isAnyType(models.TokenTypeValues, models.TokenTypeLParen) || p.isFromQueryStart() {
 		// VALUES body or a parenthesized query expression:
 		// WITH c AS (VALUES (1), (2)), WITH c AS ((SELECT 1) UNION SELECT 2)
 		stmt, err = p.parseQueryExpression("CTE query")
@@ -437,6 +440,9 @@ func (p *Parser) parseMainStatementAfterWith() (ast.Statement, error) {
 		p.advance() // Consume SELECT
 		return p.parseSelectWithSetOperations()
 	}
+	if p.isFromQueryStart() {
+		return p.parseFromQuery()
+	}
 	pos := p.currentLocation()
 	var (
 		stmt ast.Statement
@@ -501,6 +507,15 @@ func (p *Parser) parseWithParenthesizedQuery(with *ast.WithClause) (ast.Statemen
 	stmt, err := p.parseSetOperationChain(q, true)
 	if err != nil {
 		return nil, wrap(err)
+	}
+
+	if q, ok := stmt.(*ast.PipeQuery); ok {
+		// WITH c AS (...) (SELECT ...) |> ...: the pipe query takes it.
+		if q.Parens > 0 {
+			q = &ast.PipeQuery{Query: q, Pos: q.Pos}
+		}
+		q.With = with
+		return q, nil
 	}
 
 	// The first SELECT of the whole expression takes the WITH clause.

@@ -23,6 +23,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -202,6 +203,18 @@ var mvOptionSpecs = append([]optionSpec{
 	{[]string{"CLUSTER", "BY"}, optArgs},
 }, viewOptionSpecs...)
 
+// redshiftMVOptionSpecs are the Redshift materialized-view attributes written
+// before AS: BACKUP, the distribution and sort keys, and AUTO REFRESH.
+var redshiftMVOptionSpecs = []optionSpec{
+	{[]string{"AUTO", "REFRESH"}, optSpaced},
+	{[]string{"BACKUP"}, optSpaced},
+	{[]string{"DISTSTYLE"}, optSpaced},
+	{[]string{"DISTKEY"}, optParen},
+	{[]string{"COMPOUND", "SORTKEY"}, optParen},
+	{[]string{"INTERLEAVED", "SORTKEY"}, optParen},
+	{[]string{"SORTKEY"}, optParen},
+}
+
 // parseViewAttributes parses the SQL Server view attributes after the column
 // list: WITH SCHEMABINDING | ENCRYPTION | VIEW_METADATA [, ...]. It returns
 // nil without consuming anything when WITH does not start such a list.
@@ -348,6 +361,11 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 	}
 	if p.IsBigQuery() {
 		if stmt.Options, err = p.parseTableOptions(bigQueryOptionSpecs, stmt.Options); err != nil {
+			return nil, err
+		}
+	}
+	if p.dialectTyped == dialect.Redshift {
+		if stmt.Options, err = p.parseTableOptions(redshiftMVOptionSpecs, stmt.Options); err != nil {
 			return nil, err
 		}
 	}

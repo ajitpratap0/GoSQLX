@@ -463,7 +463,7 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	}
 
 	// Check if this is a subquery (starts with SELECT, WITH or VALUES)
-	if isValues := p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInList); isValues || p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) {
+	if isValues := p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInList); isValues || p.isSubqueryStart() {
 		// Parse subquery
 		var subquery ast.Statement
 		var err error

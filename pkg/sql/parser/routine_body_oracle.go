@@ -903,8 +903,14 @@ func (r *routineParser) oracleImmediate(s *ast.ProcedureStatement) bool {
 	return (!r.acceptWords("RETURNING") && !r.acceptWords("RETURN")) || r.oracleInto(s)
 }
 
+// oracleBulkCollect reports whether BULK COLLECT INTO starts here in a PL/SQL
+// body. It is small enough to inline into the SELECT parser.
 func (p *Parser) oracleBulkCollect() bool {
-	return p.scope == scopePLSQL && p.wordAt(0) == "BULK" && p.wordAt(1) == "COLLECT" && p.wordAt(2) == "INTO"
+	return p.scope == scopePLSQL && p.bulkCollectWords()
+}
+
+func (p *Parser) bulkCollectWords() bool {
+	return p.wordAt(0) == "BULK" && p.wordAt(1) == "COLLECT" && p.wordAt(2) == "INTO"
 }
 
 // oracleTriggerFieldWidth recognizes :NEW.x and :OLD.x in either
@@ -914,6 +920,10 @@ func (p *Parser) oracleTriggerFieldWidth() int {
 	if p.scope != scopePLSQL {
 		return 0
 	}
+	return p.triggerFieldWidth()
+}
+
+func (p *Parser) triggerFieldWidth() int {
 	switch {
 	case p.isType(models.TokenTypePlaceholder):
 		name := p.currentToken.Token.Value

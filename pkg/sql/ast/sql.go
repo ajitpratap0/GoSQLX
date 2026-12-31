@@ -1299,6 +1299,9 @@ func (t *TupleExpression) writeSQL(buf *bytes.Buffer) {
 	}
 	buf.WriteByte('(')
 	writeExprList(buf, t.Expressions)
+	if t.Single && len(t.Expressions) == 1 {
+		buf.WriteByte(',')
+	}
 	buf.WriteByte(')')
 }
 
@@ -2522,6 +2525,8 @@ func writeOrderBy(buf *bytes.Buffer, orders []OrderByExpression) {
 			buf.WriteString(op)
 		} else if !o.Ascending {
 			buf.WriteString(" DESC")
+		} else if o.ExplicitAsc {
+			buf.WriteString(" ASC")
 		}
 		if o.NullsFirst != nil {
 			if *o.NullsFirst {

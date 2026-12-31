@@ -323,7 +323,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 
 			// Check for ASC/DESC after the expression
 			if p.isType(models.TokenTypeAsc) {
-				orderByExpr.Ascending = true
+				orderByExpr.ExplicitAsc = p.duckDB
 				p.advance() // Consume ASC
 			} else if p.isType(models.TokenTypeDesc) {
 				orderByExpr.Ascending = false
@@ -504,7 +504,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 
 			// Check for ASC/DESC after the expression
 			if p.isType(models.TokenTypeAsc) {
-				orderByExpr.Ascending = true
+				orderByExpr.ExplicitAsc = p.duckDB
 				p.advance() // Consume ASC
 			} else if p.isType(models.TokenTypeDesc) {
 				orderByExpr.Ascending = false
@@ -691,7 +691,7 @@ func (p *Parser) parseWindowSpec() (*ast.WindowSpec, error) {
 
 			// Check for ASC/DESC after the expression
 			if p.isType(models.TokenTypeAsc) {
-				orderByExpr.Ascending = true
+				orderByExpr.ExplicitAsc = p.duckDB
 				p.advance() // Consume ASC
 			} else if p.isType(models.TokenTypeDesc) {
 				orderByExpr.Ascending = false

@@ -1443,6 +1443,8 @@ func orderBySQL(orders []ast.OrderByExpression) string {
 			s += " USING " + op
 		} else if !o.Ascending {
 			s += " DESC"
+		} else if o.ExplicitAsc {
+			s += " ASC"
 		}
 		if o.NullsFirst != nil {
 			if *o.NullsFirst {

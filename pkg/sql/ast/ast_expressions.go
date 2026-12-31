@@ -622,6 +622,9 @@ func (l ListExpression) Children() []Node     { return nodifyExpressions(l.Value
 // Used in: WHERE (user_id, status) IN ((1, 'active'), (2, 'pending'))
 type TupleExpression struct {
 	Expressions []Expression
+	// Single records the comma of a DuckDB tuple of one value, (1,), without
+	// which (1) is the value itself.
+	Single bool
 }
 
 func (t *TupleExpression) expressionNode()     {}

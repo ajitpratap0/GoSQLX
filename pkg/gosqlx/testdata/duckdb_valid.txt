@@ -511,3 +511,17 @@ explain (analyze true) select 1
 explain merge into t using s on t.a=s.a when matched then delete
 explain drop table t
 explain execute p
+from s, where a = 1
+select * from s, t, order by 1
+select * from s, limit 3
+select * from s, qualify true
+select * from s join t using (a), where true
+select * from (from s,)
+delete from s using t, where true
+update s set a = 1 from t, where true
+pivot s on q in ('Q1' as x, 'Q2') using sum(a)
+pivot s on q in ('Q1' x, 'Q2') using sum(a)
+pivot s on (q, r) in (('Q1', 1) as x) using sum(a)
+pivot s on q in (select 1) using sum(a)
+pivot s on q in ('Q1' as x), r using sum(a)
+pivot s on q not in ('Q1') using sum(a)

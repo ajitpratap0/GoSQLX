@@ -324,6 +324,8 @@ func (f *nodeFormatter) writeLowerOrders(out *strings.Builder, orders []ast.Orde
 			out.WriteString(op)
 		} else if !o.Ascending {
 			out.WriteString(" desc")
+		} else if o.ExplicitAsc {
+			out.WriteString(" asc")
 		}
 		if o.NullsFirst != nil {
 			if *o.NullsFirst {

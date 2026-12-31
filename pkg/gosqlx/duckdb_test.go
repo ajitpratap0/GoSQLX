@@ -232,3 +232,32 @@ func TestDuckDB_TranspileRefused(t *testing.T) {
 		t.Errorf("duckdb to duckdb: got %q, %v", out, err)
 	}
 }
+
+// TestDuckDB_KeptSpelling checks source text that both renderers must keep:
+// an ASC, which differs from no direction when default_order is DESC, and the
+// bare names of functions that are keywords elsewhere. The comma of the tuple
+// (1,) tells it from the value (1).
+func TestDuckDB_KeptSpelling(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT a FROM s ORDER BY a ASC, b, c DESC",
+		"SELECT sum(a) OVER (PARTITION BY b ORDER BY c ASC NULLS LAST) FROM s",
+		"SELECT list(a ORDER BY b ASC), filter(a, x -> x) FROM s",
+		`SELECT "list"(a) FROM s`,
+		"SELECT (1,), (1), (1, 2) FROM s WHERE (a, b) IN ((1,), (3, 4))",
+	} {
+		if got := duckDBRender(t, sql); got != sql {
+			t.Errorf("SQL()\n  got:  %s\n  want: %s", got, sql)
+		}
+		out, err := FormatWithDialect(sql, DefaultFormatOptions(), keywords.DialectDuckDB)
+		if got := strings.TrimSuffix(strings.Join(strings.Fields(out), " "), ";"); err != nil || got != sql {
+			t.Errorf("format\n  got:  %s\n  want: %s\n  error: %v", got, sql, err)
+		}
+	}
+	tree, err := ParseWithDialect("SELECT a FROM s ORDER BY a ASC", keywords.DialectPostgreSQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := FormatAST(tree); strings.Contains(got, "ASC") {
+		t.Errorf("PostgreSQL output changed: %s", got)
+	}
+}

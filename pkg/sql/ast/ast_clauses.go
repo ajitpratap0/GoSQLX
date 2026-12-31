@@ -373,7 +373,10 @@ func (t TableReference) Children() []Node {
 type OrderByExpression struct {
 	Expression Expression // The expression to order by
 	Ascending  bool       // true for ASC (default), false for DESC
-	NullsFirst *bool      // nil = default behavior, true = NULLS FIRST, false = NULLS LAST
+	// ExplicitAsc records an ASC written in DuckDB SQL, where leaving it out
+	// sorts by the default_order setting, which can be DESC.
+	ExplicitAsc bool
+	NullsFirst  *bool // nil = default behavior, true = NULLS FIRST, false = NULLS LAST
 	// WithFill — ClickHouse "WITH FILL FROM x TO y STEP z" modifier.
 	// Fields are nil when the corresponding part is absent.
 	WithFill *WithFillClause

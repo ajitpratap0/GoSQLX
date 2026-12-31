@@ -138,6 +138,9 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 			)
 		}
 		p.advance()
+		if p.duckDB && p.atDuckDBSelectListEnd() {
+			return tables, nil, nil // FROM a, b, WHERE ...
+		}
 		ref, e2 := p.parseFromTableReference()
 		if e2 != nil {
 			return nil, nil, e2
@@ -156,6 +159,9 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 	for len(joins) > 0 && p.isType(models.TokenTypeComma) {
 		joinPos := p.currentLocation()
 		p.advance() // Consume ,
+		if p.duckDB && p.atDuckDBSelectListEnd() {
+			break // FROM a JOIN b ON ..., WHERE ...
+		}
 		ref, e2 := p.parseFromTableReference()
 		if e2 != nil {
 			return nil, nil, e2
@@ -1046,7 +1052,7 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 		}
 
 		if p.isType(models.TokenTypeAsc) {
-			entry.Ascending = true
+			entry.ExplicitAsc = p.duckDB
 			p.advance()
 		} else if p.isType(models.TokenTypeDesc) {
 			entry.Ascending = false

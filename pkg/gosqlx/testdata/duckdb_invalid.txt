@@ -98,3 +98,9 @@ explain verbose select 1
 explain analyze verbose select 1
 explain t
 explain
+select * from s,,
+select * from (s,)
+select * from s, select 1
+pivot s on -q in ('Q1' as x) using sum(a)
+pivot s on q || r in ('Q1' as x) using sum(a)
+select q in ('Q1' as x) from s

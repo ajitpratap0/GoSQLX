@@ -70,6 +70,9 @@ type ConstraintUsingIndex struct {
 	// Args is the verbatim parenthesised text of an Oracle
 	// "USING INDEX (CREATE INDEX ...)".
 	Args string
+	// Options are Oracle physical attributes. Index is an inline CREATE INDEX.
+	Options []TableOption
+	Index   *CreateIndexStatement
 }
 
 // ConstraintIndexOption is one MySQL index option. Name is COMMENT, VISIBLE,
@@ -151,6 +154,12 @@ func (t *ConstraintTail) release(mode releaseMode) {
 	if t == nil {
 		return
 	}
+	if u := t.UsingIndex; u != nil {
+		resetTableOptions(u.Options, mode)
+		if u.Index != nil {
+			releaseStatement(u.Index, mode)
+		}
+	}
 	for i := range t.Options {
 		releaseExpression(t.Options[i].Expr, mode)
 	}
@@ -161,6 +170,14 @@ func (t *ConstraintTail) children() []Node {
 		return nil
 	}
 	var out []Node
+	if u := t.UsingIndex; u != nil {
+		for i := range u.Options {
+			out = append(out, &u.Options[i])
+		}
+		if u.Index != nil {
+			out = append(out, u.Index)
+		}
+	}
 	for _, o := range t.Options {
 		if o.Expr != nil {
 			out = append(out, o.Expr)
@@ -196,6 +213,12 @@ func writeUsingIndex(buf *bytes.Buffer, u *ConstraintUsingIndex) {
 	case u.Tablespace != "":
 		buf.WriteString(" TABLESPACE ")
 		writeTableAliasQ(buf, u.Tablespace, u.TablespaceQuote)
+	case u.Index != nil:
+		buf.WriteString(" (")
+		writeCreateIndex(buf, u.Index, DDLStyle{})
+		buf.WriteByte(')')
+	case len(u.Options) > 0:
+		writeIndexOptions(buf, u.Options, DDLStyle{})
 	case u.Args != "":
 		buf.WriteByte(' ')
 		writeRawArgs(buf, u.Args)

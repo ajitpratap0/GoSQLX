@@ -22,6 +22,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
 
 // checkVendorSyntax runs on the source tree. Some of these forms would look
@@ -40,11 +41,13 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
-	if from == to || from != dBigQuery && from != dClickHouse {
+	if from == to || from != dBigQuery && from != dClickHouse && from != dOracle {
 		return false
 	}
 	first, special := vendorFirstBigQuery, vendorAnyByte
-	if from == dClickHouse {
+	if from == dOracle {
+		first = vendorFirstOracle
+	} else if from == dClickHouse {
 		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte
 	}
 	for i := 0; i < len(sql); i++ {
@@ -75,6 +78,7 @@ const (
 	vendorPathByte              // starts the ClickHouse JSON .:Type and .^ access
 	vendorFirstBigQuery         // starts a word of vendorWord
 	vendorFirstClickHouse       // the same for that source
+	vendorFirstOracle           // the same for Oracle
 )
 
 // vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
@@ -92,6 +96,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
+	mark("i", vendorFirstOracle)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -102,6 +107,9 @@ var vendorBytes = func() (t [256]uint8) {
 // vendorWord reports whether word belongs to a form of vendorSyntaxNeeded. The
 // first letters of the words are in vendorBytes.
 func vendorWord(word string, from keywords.SQLDialect) bool {
+	if from == dOracle {
+		return strings.EqualFold(word, "index")
+	}
 	if from == dClickHouse {
 		if word[0] <= '9' {
 			return strings.IndexByte(word, '_') > 0 // 1_000
@@ -148,10 +156,13 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 		return
 	}
 	var name string
-	if w.from == dBigQuery {
+	switch w.from {
+	case dBigQuery:
 		name = bigQuerySyntax(n, w.to)
-	} else {
+	case dClickHouse:
 		name = clickHouseSyntax(n, w.to)
+	case dOracle:
+		name = oracleCoverageSyntax(n, w.to)
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})
@@ -526,4 +537,20 @@ func (w *hazardWalk) vendorCall(f *ast.FunctionCall) string {
 		}
 	}
 	return ""
+}
+
+// DuckDB has a general translation refusal. Prefer the specific Oracle
+// clause when it is present in the parsed source.
+func checkOracleCoverageBeforeDuckDBRefusal(sql string, from, to keywords.SQLDialect) error {
+	tree, err := parser.ParseWithDialectKeepingExecutableComments(sql, from)
+	if err != nil {
+		return nil
+	}
+	defer ast.ReleaseAST(tree)
+	for _, stmt := range tree.Statements {
+		if err := checkVendorSyntax(stmt, from, to); err != nil {
+			return err
+		}
+	}
+	return nil
 }

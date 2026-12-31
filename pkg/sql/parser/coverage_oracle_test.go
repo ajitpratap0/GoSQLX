@@ -1,0 +1,100 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package parser_test
+
+import (
+	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+)
+
+func coverageOracleStatement(t *testing.T, sql string) ast.Statement {
+	t.Helper()
+	tree, err := gosqlx.ParseWithDialect(sql, keywords.DialectOracle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ast.ReleaseAST(tree) })
+	return tree.Statements[0]
+}
+
+func coverageOracleRejectOtherDialects(t *testing.T, sql string, except ...keywords.SQLDialect) {
+	t.Helper()
+	for _, d := range []keywords.SQLDialect{
+		keywords.DialectGeneric,
+		keywords.DialectPostgreSQL,
+		keywords.DialectMySQL,
+		keywords.DialectMariaDB,
+		keywords.DialectSQLServer,
+		keywords.DialectSQLite,
+		keywords.DialectSnowflake,
+		keywords.DialectBigQuery,
+		keywords.DialectRedshift,
+		keywords.DialectClickHouse,
+		keywords.DialectDuckDB,
+	} {
+		skip := false
+		for _, other := range except {
+			skip = skip || d == other
+		}
+		if skip {
+			continue
+		}
+		if tree, err := gosqlx.ParseWithDialect(sql, d); err == nil {
+			ast.ReleaseAST(tree)
+			t.Errorf("%s accepted %q", d, sql)
+		}
+	}
+}
+
+func TestCoverageOracleIndex(t *testing.T) {
+	const physical = `CREATE INDEX i ON t (a) PCTFREE 10 INITRANS 2 STORAGE (INITIAL 64K NEXT 1M) TABLESPACE "USERS"`
+	idx := coverageOracleStatement(t, physical).(*ast.CreateIndexStatement)
+	if len(idx.Options) != 4 || idx.Options[0].Value != "10" || idx.Options[1].Value != "2" {
+		t.Fatalf("index options = %+v", idx.Options)
+	}
+	storage := idx.Options[2]
+	if storage.Form != ast.TableOptionStorage || len(storage.Sub) != 2 ||
+		storage.Sub[0].Name != "INITIAL" || storage.Sub[0].Value != "64K" ||
+		storage.Sub[1].Name != "NEXT" || storage.Sub[1].Value != "1M" {
+		t.Fatalf("STORAGE = %+v", storage)
+	}
+	tablespace := idx.Options[3].Args[0].(*ast.Identifier)
+	if tablespace.Name != "USERS" || tablespace.Quotes == 0 || idx.SQL() != physical {
+		t.Fatalf("TABLESPACE = %+v, SQL = %s", tablespace, idx.SQL())
+	}
+
+	const hash = `CREATE INDEX i ON t (a) GLOBAL PARTITION BY HASH (a) PARTITIONS 4 STORE IN (ts1, "ts2")`
+	idx = coverageOracleStatement(t, hash).(*ast.CreateIndexStatement)
+	if idx.Partitioning.Type != "HASH" || idx.Partitioning.Partitions.TokenLiteral() != "4" ||
+		len(idx.Children()) != 3 || idx.SQL() != hash {
+		t.Fatalf("index partitions = %+v, SQL = %s", idx.Partitioning, idx.SQL())
+	}
+
+	const using = `CREATE TABLE t (a NUMBER, CONSTRAINT pk PRIMARY KEY (a) USING INDEX PCTFREE 10 TABLESPACE "USERS" ENABLE)`
+	table := coverageOracleStatement(t, using).(*ast.CreateTableStatement)
+	tail := table.Constraints[0].Tail
+	if len(tail.UsingIndex.Options) != 2 || tail.State != "ENABLE" || table.SQL() != using {
+		t.Fatalf("constraint tail = %+v, SQL = %s", tail, table.SQL())
+	}
+
+	const inline = "CREATE TABLE t (a NUMBER UNIQUE USING INDEX (CREATE UNIQUE INDEX i ON t (a) INITRANS 2) ENABLE)"
+	table = coverageOracleStatement(t, inline).(*ast.CreateTableStatement)
+	nested := table.Columns[0].Constraints[0].Tail.UsingIndex.Index
+	if !nested.Unique || nested.Name != "i" || len(nested.Options) != 1 || table.SQL() != inline {
+		t.Fatalf("inline index = %+v, SQL = %s", nested, table.SQL())
+	}
+
+	for _, sql := range []string{
+		physical, hash, using, inline,
+		"CREATE INDEX i ON t (a, b) COMPRESS 1 NOSORT ONLINE",
+		"CREATE INDEX i ON t (a) LOCAL STORE IN (ts1, ts2)",
+		"CREATE INDEX i ON t (a) TABLESPACE ts MAXTRANS 4",
+		"CREATE INDEX i ON t (a) COMPRESS ADVANCED LOW",
+	} {
+		coverageOracleRejectOtherDialects(t, sql)
+	}
+}

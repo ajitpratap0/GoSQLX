@@ -1072,3 +1072,52 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
 }
+
+// oracleCoverageSyntax checks Oracle clauses whose meaning is tied to the
+// source engine, even for targets without a general hazard table.
+func oracleCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
+	if to == dOracle {
+		return ""
+	}
+	switch s := n.(type) {
+	case *ast.CreateIndexStatement:
+		if s.Partitioning != nil && s.Partitioning.Type == "HASH" {
+			return "Oracle GLOBAL PARTITION BY HASH index"
+		}
+		for i := range s.Options {
+			o := &s.Options[i]
+			switch o.Name {
+			case "PCTFREE", "INITRANS", "MAXTRANS", "STORAGE", "STORE IN", "NOSORT",
+				"COMPRESS ADVANCED", "COMPRESS ADVANCED LOW", "COMPRESS ADVANCED HIGH",
+				"COMPUTE STATISTICS", "UNUSABLE":
+				return "Oracle CREATE INDEX " + o.Name
+			case "COMPRESS", "PARALLEL":
+				if o.Name == "COMPRESS" && o.Form == ast.TableOptionSpaced ||
+					o.Name == "PARALLEL" && o.Form == ast.TableOptionFlag {
+					return "Oracle CREATE INDEX " + o.Name
+				}
+			}
+		}
+	case *ast.ColumnConstraint:
+		return oracleCoverageUsingIndex(s.Tail)
+	case *ast.TableConstraint:
+		return oracleCoverageUsingIndex(s.Tail)
+	}
+	return ""
+}
+
+func oracleCoverageUsingIndex(tail *ast.ConstraintTail) string {
+	if tail == nil || tail.UsingIndex == nil {
+		return ""
+	}
+	u := tail.UsingIndex
+	if u.Index != nil {
+		return "Oracle USING INDEX (CREATE INDEX)"
+	}
+	for i := range u.Options {
+		if u.Options[i].Name != "TABLESPACE" {
+			return "Oracle USING INDEX " + u.Options[i].Name
+		}
+	}
+	return ""
+}

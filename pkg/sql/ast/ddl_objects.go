@@ -45,6 +45,10 @@ const (
 	// tokens, string literals and delimited names keeping their
 	// delimiters; renderers write it only when RawClauseIsSafe accepts it.
 	TableOptionText
+	// TableOptionExpression writes a single expression after the name.
+	TableOptionExpression
+	// TableOptionStorage writes Oracle STORAGE parameters from Sub.
+	TableOptionStorage
 )
 
 // OptionParam is one entry of a parenthesized option list: name [= value]
@@ -488,6 +492,9 @@ func resetCreateIndexExtras(x *CreateIndexExtras, mode releaseMode) {
 	if x.Vector != nil {
 		releaseExpression(x.Vector.Accuracy, mode)
 	}
+	if x.Partitioning != nil || len(x.PartitionDefs) != 0 {
+		releaseIndexPartitions(x, mode)
+	}
 	*x = CreateIndexExtras{
 		Include: x.Include[:0],
 		Options: resetTableOptions(x.Options, mode),
@@ -553,7 +560,7 @@ func appendExprChildren(children []Node, list []Expression) []Node {
 // arguments (ENGINE = Distributed(a, b), CLUSTER BY (a, b)).
 func appendTableOptionChildren(children []Node, opts []TableOption) []Node {
 	for i := range opts {
-		if len(opts[i].Args) > 0 || len(opts[i].ValueArgs) > 0 {
+		if len(opts[i].Args) > 0 || len(opts[i].ValueArgs) > 0 || opts[i].Form == TableOptionStorage {
 			children = append(children, &opts[i])
 		}
 	}

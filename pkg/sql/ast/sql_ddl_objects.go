@@ -527,6 +527,13 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 			}
 		}
 		buf.WriteByte(')')
+	case TableOptionStorage:
+		writeOracleStorageOptions(buf, o.Sub, st)
+	case TableOptionExpression:
+		if len(o.Args) == 1 {
+			buf.WriteByte(' ')
+			st.writeExpr(buf, o.Args[0])
+		}
 	case TableOptionSpaced:
 		buf.WriteByte(' ')
 		writeTableOptionValue(buf, o)

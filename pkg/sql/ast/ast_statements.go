@@ -741,6 +741,12 @@ func (c CreateIndexStatement) Children() []Node {
 		children = append(children, &c.Columns[i])
 	}
 	children = appendTableOptionChildren(children, c.Options)
+	if c.Partitioning != nil {
+		children = append(children, c.Partitioning)
+	}
+	for i := range c.PartitionDefs {
+		children = append(children, &c.PartitionDefs[i])
+	}
 	if c.Where != nil {
 		children = append(children, c.Where)
 	}

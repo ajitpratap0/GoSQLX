@@ -802,6 +802,11 @@ func (p *Parser) parseUsingIndex() (*ast.ConstraintUsingIndex, error) {
 	p.advance() // Consume USING
 	p.advance() // Consume INDEX
 	u := &ast.ConstraintUsingIndex{}
+	if p.dialectTyped == dialect.Oracle {
+		if handled, err := p.parseCoverageOracleUsingIndex(u); handled {
+			return u, err
+		}
+	}
 	switch {
 	case p.isUnquotedWord("TABLESPACE"):
 		p.advance() // Consume TABLESPACE
@@ -812,6 +817,9 @@ func (p *Parser) parseUsingIndex() (*ast.ConstraintUsingIndex, error) {
 		u.TablespaceQuote = p.currentNameQuote()
 		p.advance()
 	case p.isType(models.TokenTypeLParen):
+		if p.peekTypeAt(1) == models.TokenTypeCreate {
+			return nil, p.expectedError("an index name")
+		}
 		args, err := p.parseTypeArgsString()
 		if err != nil {
 			return nil, err

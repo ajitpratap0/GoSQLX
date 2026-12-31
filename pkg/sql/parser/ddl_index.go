@@ -20,6 +20,7 @@ package parser
 import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 // parseCreateIndex parses CREATE [UNIQUE] [kind] INDEX after the INDEX
@@ -203,6 +204,9 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 // it: LOCAL (PARTITION p [TABLESPACE ts], ...) or GLOBAL PARTITION BY RANGE
 // (cols) (PARTITION p VALUES LESS THAN (...), ...).
 func (p *Parser) parseIndexOptions(stmt *ast.CreateIndexStatement, opts []ast.TableOption) ([]ast.TableOption, error) {
+	if p.dialectTyped == dialect.Oracle {
+		return p.parseCoverageOracleIndexOptions(stmt, opts)
+	}
 	for {
 		var err error
 		if opts, err = p.parseTableOptions(p.indexSpecs(), opts); err != nil {

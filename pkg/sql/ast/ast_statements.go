@@ -877,6 +877,9 @@ type MergeAction struct {
 	// ColumnQuotes records the delimiters of each Columns entry by index
 	// (nil when no column keeps delimiters); see NameQuote.
 	ColumnQuotes []NameQuote
+	// InsertColumnRefs holds Oracle qualified INSERT column names by index
+	// into Columns. A missing or nil entry denotes an unqualified name.
+	InsertColumnRefs []*Identifier
 	// DuckDB holds the parts of an action that only DuckDB has.
 	DuckDB *DuckDBMergeAction
 }
@@ -896,6 +899,11 @@ func (a MergeAction) Children() []Node {
 	}
 	if a.DeleteWhere != nil {
 		children = append(children, a.DeleteWhere)
+	}
+	for _, ref := range a.InsertColumnRefs {
+		if ref != nil {
+			children = append(children, ref)
+		}
 	}
 	if a.DuckDB != nil && a.DuckDB.ErrorMessage != nil {
 		children = append(children, a.DuckDB.ErrorMessage)

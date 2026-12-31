@@ -221,3 +221,17 @@ func TestCoverageOracleDMLPartition(t *testing.T) {
 	}
 	coverageOracleRejectOtherDialects(t, "INSERT INTO t PARTITION (p) VALUES (1)", keywords.DialectMySQL, keywords.DialectMariaDB)
 }
+
+func TestCoverageOracleMerge(t *testing.T) {
+	const sql = `MERGE INTO t d USING u s ON (d.id = s.id) WHEN MATCHED THEN UPDATE SET d.a = s.a DELETE WHERE d.a = 0 WHEN NOT MATCHED THEN INSERT (d.id, d.a) VALUES (s.id, s.a) WHERE s.a > 0`
+	stmt := coverageOracleStatement(t, sql).(*ast.MergeStatement)
+	update, insert := stmt.WhenClauses[0].Action, stmt.WhenClauses[1].Action
+	if update.DeleteWhere == nil || insert.Where == nil ||
+		len(insert.InsertColumnRefs) != 2 || insert.InsertColumnRefs[0].Table != "d" ||
+		insert.InsertColumnRefs[0].Name != "id" || insert.InsertColumnRefs[1].Name != "a" ||
+		len(insert.Children()) != 5 || stmt.SQL() != sql {
+		t.Fatalf("UPDATE = %+v, INSERT = %+v, SQL = %s", update, insert, stmt.SQL())
+	}
+	coverageOracleRejectOtherDialects(t, sql)
+	coverageOracleRejectOtherDialects(t, "MERGE INTO t d USING u s ON (d.id = s.id) WHEN NOT MATCHED THEN INSERT (d.id) VALUES (s.id)")
+}

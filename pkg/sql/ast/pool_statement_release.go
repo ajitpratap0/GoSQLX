@@ -864,6 +864,12 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 			stmt.WhenClauses[i].Action.Values = stmt.WhenClauses[i].Action.Values[:0]
 			stmt.WhenClauses[i].Action.Columns = stmt.WhenClauses[i].Action.Columns[:0]
 			stmt.WhenClauses[i].Action.ColumnQuotes = nil
+			for _, ref := range stmt.WhenClauses[i].Action.InsertColumnRefs {
+				if ref != nil {
+					releaseExpression(ref, mode)
+				}
+			}
+			stmt.WhenClauses[i].Action.InsertColumnRefs = nil
 			stmt.WhenClauses[i].Action.ActionType = ""
 			stmt.WhenClauses[i].Action.DefaultValues = false
 			stmt.WhenClauses[i].Action.InsertRow = false

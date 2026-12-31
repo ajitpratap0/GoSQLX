@@ -74,3 +74,24 @@ func writeDMLPartitionExtension(buf *bytes.Buffer, part *PartitionExtension) {
 		part.writePartitionExtension(buf, DDLStyle{})
 	}
 }
+
+// QualifiedInsertColumnsSQL renders the INSERT column list of a MERGE that
+// spells at least one column with its target qualifier.
+func (a *MergeAction) QualifiedInsertColumnsSQL(restyle func(NameQuote) NameQuote) string {
+	buf := getBuf()
+	defer putBuf(buf)
+	st := DDLStyle{NameQuote: restyle}
+	for i, name := range a.Columns {
+		if i > 0 {
+			buf.WriteString(", ")
+		}
+		if i < len(a.InsertColumnRefs) && a.InsertColumnRefs[i] != nil {
+			ref := *a.InsertColumnRefs[i]
+			ref.Quotes = st.nq(ref.Quotes)
+			writeColumnRef(buf, &ref)
+		} else {
+			writeTableAliasQ(buf, name, st.nq(nameQuoteAt(a.ColumnQuotes, i)))
+		}
+	}
+	return buf.String()
+}

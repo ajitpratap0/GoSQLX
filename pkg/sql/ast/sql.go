@@ -3087,11 +3087,15 @@ func mergeActionSQL(a *MergeAction) string {
 		} else {
 			if len(a.Columns) > 0 {
 				sb.WriteString(" (")
-				for i, c := range a.Columns {
-					if i > 0 {
-						sb.WriteString(", ")
+				if len(a.InsertColumnRefs) != 0 {
+					sb.WriteString(a.QualifiedInsertColumnsSQL(nil))
+				} else {
+					for i, c := range a.Columns {
+						if i > 0 {
+							sb.WriteString(", ")
+						}
+						sb.WriteString(QuoteColumnNameWith(c, nameQuoteAt(a.ColumnQuotes, i)))
 					}
-					sb.WriteString(QuoteColumnNameWith(c, nameQuoteAt(a.ColumnQuotes, i)))
 				}
 				sb.WriteString(")")
 			}

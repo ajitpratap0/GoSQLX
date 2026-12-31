@@ -182,3 +182,6 @@ DELETE t SUBPARTITION (s) WHERE a = 1
 DELETE FROM t SUBPARTITION FOR (1, 'x') x WHERE x.a = 1
 UPDATE s.t PARTITION FOR (7) x SET x.a = 1
 UPDATE t SUBPARTITION ("p.1") SET a = 3
+MERGE INTO t d USING u s ON (d.id = s.id) WHEN MATCHED THEN UPDATE SET d.a = s.a DELETE WHERE d.a = 0 WHEN NOT MATCHED THEN INSERT (d.id, d.a) VALUES (s.id, s.a) WHERE s.a > 0
+MERGE INTO t "d.x" USING u s ON ("d.x".id = s.id) WHEN NOT MATCHED THEN INSERT ("d.x".id, a, "d.x"."b.c") VALUES (s.id, s.a, s.b) WHERE s.a > 0
+MERGE INTO t d USING u s ON (d.id = s.id) WHEN MATCHED THEN UPDATE SET d.a = s.a WHERE s.a > 0 DELETE WHERE d.a = 0

@@ -1082,6 +1082,15 @@ func oracleCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 		return ""
 	}
 	switch s := n.(type) {
+	case *ast.MergeAction:
+		switch {
+		case s.DeleteWhere != nil:
+			return "Oracle MERGE UPDATE DELETE WHERE"
+		case s.Where != nil:
+			return "Oracle MERGE " + s.ActionType + " WHERE"
+		case len(s.InsertColumnRefs) != 0:
+			return "Oracle MERGE INSERT qualified columns"
+		}
 	case *ast.PartitionExtension:
 		return "Oracle DML " + s.TokenLiteral()
 	case *ast.DatetimeDifference:

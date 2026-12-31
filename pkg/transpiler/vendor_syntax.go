@@ -153,7 +153,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		return strings.EqualFold(word, "index") || strings.EqualFold(word, "modify") ||
 			strings.EqualFold(word, "partition") || strings.EqualFold(word, "subpartition") ||
 			strings.EqualFold(word, "day") || strings.EqualFold(word, "year") ||
-			strings.EqualFold(word, "table") || strings.EqualFold(word, "nth_value")
+			strings.EqualFold(word, "table") || strings.EqualFold(word, "nth_value") || strings.EqualFold(word, "merge")
 	}
 	if from == dClickHouse {
 		if word[0] <= '9' {

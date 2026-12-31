@@ -1292,7 +1292,11 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 				} else {
 					if len(when.Action.Columns) > 0 {
 						sb.WriteString(" (")
-						sb.WriteString(f.quoteColumnNamesWith(when.Action.Columns, when.Action.ColumnQuotes))
+						if len(when.Action.InsertColumnRefs) != 0 {
+							sb.WriteString(when.Action.QualifiedInsertColumnsSQL(f.nq))
+						} else {
+							sb.WriteString(f.quoteColumnNamesWith(when.Action.Columns, when.Action.ColumnQuotes))
+						}
 						sb.WriteString(")")
 					}
 					if len(when.Action.Values) > 0 {

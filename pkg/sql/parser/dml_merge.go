@@ -314,18 +314,24 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 		if p.isType(models.TokenTypeLParen) {
 			p.advance() // Consume (
 			for {
-				// The list holds only names, so a keyword is one too, as
-				// in the column list of INSERT INTO.
-				if !p.isWordToken() {
-					return nil, p.expectedError("column name")
+				if p.dialectTyped == dialect.Oracle && p.peekTypeAt(1) == models.TokenTypePeriod {
+					if err := p.parseCoverageOracleMergeInsertColumn(action); err != nil {
+						return nil, err
+					}
+				} else {
+					// The list holds only names, so a keyword is one too, as
+					// in the column list of INSERT INTO.
+					if !p.isWordToken() {
+						return nil, p.expectedError("column name")
+					}
+					quote := p.aliasNameQuote()
+					if p.currentIdentQuote() == 0 && p.isBareReservedWord() {
+						quote = quote.WithBareHash(true)
+					}
+					action.ColumnQuotes = nameQuoteList(action.ColumnQuotes, len(action.Columns), quote)
+					action.Columns = append(action.Columns, p.currentToken.Token.Value)
+					p.advance()
 				}
-				quote := p.aliasNameQuote()
-				if p.currentIdentQuote() == 0 && p.isBareReservedWord() {
-					quote = quote.WithBareHash(true)
-				}
-				action.ColumnQuotes = nameQuoteList(action.ColumnQuotes, len(action.Columns), quote)
-				action.Columns = append(action.Columns, p.currentToken.Token.Value)
-				p.advance()
 
 				if !p.isType(models.TokenTypeComma) {
 					break
@@ -466,6 +472,9 @@ func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, ast.NameDots, err
 // VALUES list (WHERE c). A WHERE here cannot start anything else: WHEN
 // clauses begin with WHEN.
 func (p *Parser) parseMergeActionWhere(action *ast.MergeAction, isUpdate bool) error {
+	if p.dialectTyped != dialect.Oracle {
+		return nil
+	}
 	if p.isType(models.TokenTypeWhere) {
 		p.advance() // Consume WHERE
 		where, err := p.parseExpression()

@@ -168,6 +168,16 @@ func TestJinjaRequotedNeighbor(t *testing.T) {
 		{"bigquery", "SELECT a FROM t WHERE b = {% if x %} \"x\" {% else %} \"y\" {% endif %}", "SELECT a FROM t WHERE b = {% if x %} 'x' {% else %} \"y\" {% endif %}"},
 		{"bigquery", "SELECT a FROM t WHERE b = {% if x %} \"it's\" {% endif %}", "SELECT a FROM t WHERE b = {% if x %} 'it\\'s' {% endif %}"},
 		{"mysql", "SELECT a FROM t WHERE b = {% if x %} 'it\\'s' {% endif %}", "SELECT a FROM t WHERE b = {% if x %} 'it''s' {% endif %}"},
+		// What a construct stands for can hold a quote or a backslash, so the
+		// literal around it keeps its quotes and escapes.
+		{"bigquery", "SELECT \"it's {{ x }}\", \"b\" FROM t", "SELECT \"it's {{ x }}\", 'b' FROM t"},
+		{"snowflake", "SELECT $$it's {{ x }}\\d$$, 'a' FROM t", "SELECT $$it's {{ x }}\\d$$, 'a' FROM t"},
+		{"postgresql", "SELECT $a$ {{ x }}{{ y }} {{ z }}$a$ FROM t", "SELECT $a$ {{ x }}{{ y }} {{ z }}$a$ FROM t"},
+		{"oracle", "SELECT q'{a'b {{ x }}}' FROM t", "SELECT q'{a'b {{ x }}}' FROM t"},
+		{"postgresql", "SELECT $$x$$ {# c #} FROM t", "SELECT 'x' {# c #} FROM t"},
+		{"oracle", "SELECT {# c #} q'[a'b]' {# d #} FROM t", "SELECT {# c #} q'[a'b]' {# d #} FROM t"},
+		{"oracle", "SELECT {% for c in cols %} q'[a'b]', {% endfor %} b FROM t", "SELECT {% for c in cols %} q'[a'b]', {% endfor %} b FROM t"},
+		{"oracle", "SELECT a FROM t WHERE b = nq'!it's!' {# c #}", "SELECT a FROM t WHERE b = nq'[it's]' {# c #}"},
 		{"postgresql", "SELECT a AS \"it's {{ x }}\" FROM t", "SELECT a AS \"it's {{ x }}\" FROM t"},
 		{"sqlserver", "SELECT {% if x %} [b], {% endif %} c FROM t", "SELECT {% if x %} b, {% endif %} c FROM t"},
 		{"sqlite", "SELECT c {% if x %}, [b] {% endif %} FROM t", "SELECT c {% if x %}, b {% endif %} FROM t"},

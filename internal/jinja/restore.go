@@ -4,8 +4,10 @@
 package jinja
 
 import (
+	"errors"
 	"fmt"
 	"iter"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -141,21 +143,9 @@ func neighbors(sql string, spans []span, escapes, brackets bool) [][2]string {
 			continue
 		}
 		start := i
-		if delim := delimiter(sql, i); delim != "" {
-			i += len(delim)
-			for i < len(sql) {
-				if escapes && len(delim) == 1 && sql[i] == '\\' && i+1 < len(sql) {
-					i += 2
-				} else if strings.HasPrefix(sql[i:], delim) {
-					i += len(delim)
-					if len(delim) > 1 || !strings.HasPrefix(sql[i:], delim) {
-						break
-					}
-					i++
-				} else {
-					i++
-				}
-			}
+		text := ""
+		if end, literal := literalAt(sql, i, escapes); end > i {
+			i, text = end, literal
 		} else if n := bracketName(sql[i:]); brackets && n > 0 {
 			i += n
 		} else if nameByte(sql[i]) {
@@ -169,7 +159,10 @@ func neighbors(sql string, spans []span, escapes, brackets bool) [][2]string {
 				}
 			}
 		}
-		tok := sql[start:i]
+		tok := text
+		if tok == "" {
+			tok = sql[start:i]
+		}
 		if strings.EqualFold(tok, "AS") || strings.EqualFold(tok, "INNER") || strings.EqualFold(tok, "OUTER") {
 			continue
 		}
@@ -266,7 +259,7 @@ func (t *Template) Restore(out string) (string, error) {
 	}
 	kept := t.keptPlace(out, before, spans)
 	out, spans = t.dropInserted(out, before, spans)
-	if out, err = t.keepQuotes(out, spans); err != nil {
+	if out, spans, err = t.keepLiterals(out, spans); err != nil {
 		return "", err
 	}
 	var b strings.Builder
@@ -332,38 +325,98 @@ func (t *Template) dropInserted(out string, before, after []span) (string, []spa
 	return b.String(), moved
 }
 
-// keepQuotes puts back the double quotes of a string that a formatter wrote
-// in single quotes (MySQL, BigQuery): the text of a construct in it can hold
-// a single quote.
-func (t *Template) keepQuotes(out string, spans []span) (string, error) {
-	var b []byte
+// keepLiterals puts back the literals and quoted names that hold a construct
+// as they were. Other quotes or escapes, as in 'x' for "x" or $$x$$, would be
+// wrong when the construct stands for text with a quote or a backslash.
+func (t *Template) keepLiterals(out string, spans []span) (string, []span, error) {
+	found := make([]bool, len(t.parts))
+	missing := 0
 	for i, p := range t.parts {
-		if !p.double {
-			continue
+		found[i] = p.role != text
+		if !found[i] {
+			missing++
 		}
-		// The text before the construct can hold a single quote of its own.
-		text := t.sql[strings.LastIndexByte(t.sql[:t.masks[i].start], '"')+1 : t.masks[i].start]
-		if strings.HasSuffix(out[:spans[i].start], `"`+text) {
-			continue
-		}
-		open := strings.LastIndexAny(out[:spans[i].start], `'"`)
-		end := strings.IndexAny(out[spans[i].end:], `'"`) + spans[i].end
-		if open < 0 || end < spans[i].end || out[open] != '\'' {
-			continue
-		}
-		if out[end] != '\'' || open > 0 && (out[open-1] == '\\' || out[open-1] == '\'') ||
-			out[end-1] == '\\' || end+1 < len(out) && out[end+1] == '\'' {
-			return "", fmt.Errorf("quotes around Jinja construct %d changed", i+1)
-		}
-		if b == nil {
-			b = []byte(out)
-		}
-		b[open], b[end] = '"', '"'
 	}
-	if b == nil {
-		return out, nil
+	if missing == 0 || out == t.sql {
+		return out, spans, nil
 	}
-	return string(b), nil
+	before := make([]span, len(t.masks))
+	for i, m := range t.masks {
+		before[i] = m.span
+	}
+	type edit struct{ old, new span }
+	var edits []edit
+	for _, escapes := range []bool{false, true} {
+		from, to := literals(t.sql, before, escapes), literals(out, spans, escapes)
+		for i := range t.parts {
+			a, b := from[i], to[i]
+			if found[i] || a.end == 0 || b.end == 0 || !sameToken(a.text, b.text) || !samePrefix(t.sql[:a.start], out[:b.start]) {
+				continue
+			}
+			found[i] = true
+			if n := len(edits); n == 0 || edits[n-1].old != b.span {
+				edits = append(edits, edit{b.span, a.span})
+			}
+		}
+	}
+	for i := range found {
+		if !found[i] {
+			return "", nil, fmt.Errorf("literal around Jinja construct %d changed", i+1)
+		}
+	}
+	slices.SortFunc(edits, func(a, b edit) int { return a.old.start - b.old.start })
+	var b strings.Builder
+	cursor := 0
+	for _, e := range edits {
+		if e.old.start < cursor {
+			return "", nil, errors.New("literals around Jinja constructs overlap")
+		}
+		b.WriteString(out[cursor:e.old.start])
+		b.WriteString(t.sql[e.new.start:e.new.end])
+		cursor = e.old.end
+	}
+	b.WriteString(out[cursor:])
+	out = b.String()
+	spans, err := t.locate(out)
+	return out, spans, err
+}
+
+type literal struct {
+	span
+	text string
+}
+
+// literals returns for each construct the literal or quoted name around it.
+func literals(sql string, spans []span, escapes bool) []literal {
+	result := make([]literal, len(spans))
+	next := 0
+	for i := 0; i < len(sql) && next < len(spans); {
+		if end := skipComment(sql, i); end > i {
+			i = end
+			continue
+		}
+		end, text := literalAt(sql, i, escapes)
+		if end == i {
+			i++
+			continue
+		}
+		for next < len(spans) && spans[next].start < i {
+			next++
+		}
+		for next < len(spans) && spans[next].end <= end {
+			result[next] = literal{span{i, end}, text}
+			next++
+		}
+		i = end
+	}
+	return result
+}
+
+// samePrefix reports whether the literals after a and b have the same prefix,
+// such as r or E. A longer word is a keyword that has no space after it.
+func samePrefix(a, b string) bool {
+	a, b = suffixWord(a), suffixWord(b)
+	return strings.EqualFold(a, b) || len(a) > 2 && b == ""
 }
 
 func optional(word string) bool {

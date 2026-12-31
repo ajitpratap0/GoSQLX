@@ -262,7 +262,7 @@ func TestSameToken(t *testing.T) {
 }
 
 func FuzzRestore(f *testing.F) {
-	for _, s := range []string{"select 1", "select {{x}}", "{{ config() }}\n{% if x %}foo{% else %}bar{% endif %}", "'{{ var('a') }}'", "{#\r\n#}select a{{x}}{{y}}", "{{\n}}", "a{% x %}b", "{{00}}0{%%}0", "x{%%}x{{\n}}", "as{% x %}as ", "select \xff, {{ x }}", "\"a'b{%%}c\""} {
+	for _, s := range []string{"select 1", "select {{x}}", "{{ config() }}\n{% if x %}foo{% else %}bar{% endif %}", "'{{ var('a') }}'", "{#\r\n#}select a{{x}}{{y}}", "{{\n}}", "a{% x %}b", "{{00}}0{%%}0", "x{%%}x{{\n}}", "as{% x %}as ", "select \xff, {{ x }}", "\"a'b{%%}c\"", "q'[a'{{x}}]'", "$a$'{{x}}$a$"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

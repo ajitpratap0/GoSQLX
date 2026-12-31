@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	sqlerr "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -32,8 +33,6 @@ type part struct {
 	// quoted is set inside a quoted name. The stand-in then needs its quotes:
 	// a formatter drops those of a plain name.
 	quoted bool
-	// double is set inside double quotes.
-	double bool
 }
 
 // Template keeps all source offsets in bytes. Only the stand-ins change during
@@ -101,7 +100,6 @@ func Parse(src string) (*Template, error) {
 			case quote != "":
 				p.role = text
 				scan.unread = scan.unread || src[i+1] == '%'
-				p.double = quote == `"`
 				p.quoted = quote == `"` || quote == "`"
 			case src[i+1] == '{' && !patterns.loopEdge.MatchString(body):
 				p.expr = true
@@ -151,8 +149,9 @@ func Parse(src string) (*Template, error) {
 		}
 		if !space(src[i]) {
 			scan.atStart = src[i] == ';'
-			if quote = delimiter(src, i); quote != "" {
-				i += len(quote)
+			var open int
+			if open, quote = delimiter(src, i); open > 0 {
+				i += open
 				continue
 			}
 		}
@@ -329,24 +328,81 @@ func space(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
 }
 
-func delimiter(s string, i int) string {
+// delimiter returns the length of the opening delimiter of the literal or
+// quoted name at s[i:], and what closes it. The length is 0 when there is none.
+func delimiter(s string, i int) (int, string) {
 	switch s[i] {
-	case '\'', '"', '`':
-		return s[i : i+1]
+	case '\'':
+		if end := alternative(s, i); end != "" {
+			return 2, end
+		}
+		return 1, "'"
+	case '"', '`':
+		return 1, s[i : i+1]
 	case '$':
 		if i > 0 && nameByte(s[i-1]) {
-			return ""
+			return 0, ""
 		}
 		for j := i + 1; j < len(s); j++ {
 			if s[j] == '$' {
-				return s[i : j+1]
+				return j + 1 - i, s[i : j+1]
 			}
 			if !nameByte(s[j]) || j == i+1 && s[j] >= '0' && s[j] <= '9' {
 				break
 			}
 		}
 	}
-	return ""
+	return 0, ""
+}
+
+// alternative returns what closes an Oracle q'[...]' literal whose quote is at
+// s[i], or "" for another literal.
+func alternative(s string, i int) string {
+	if i == 0 || i+1 >= len(s) || s[i-1]|0x20 != 'q' || space(s[i+1]) || s[i+1] >= utf8.RuneSelf {
+		return ""
+	}
+	before := i - 1
+	if before > 0 && s[before-1]|0x20 == 'n' {
+		before--
+	}
+	if before > 0 && nameByte(s[before-1]) {
+		return ""
+	}
+	end := s[i+1 : i+2]
+	if n := strings.Index("[({<", end); n >= 0 {
+		end = "])}>"[n : n+1]
+	}
+	end += "'"
+	if !strings.Contains(s[i+2:], end) {
+		return ""
+	}
+	return end
+}
+
+// literalAt returns the end of the literal or quoted name at s[i:], or i when
+// there is none, and its text. The text of a dollar-quoted or q'[...]' literal
+// is written in plain quotes, so that it compares equal to its plain form.
+func literalAt(s string, i int, escapes bool) (int, string) {
+	open, end := delimiter(s, i)
+	if open == 0 {
+		return i, ""
+	}
+	j := i + open
+	for j < len(s) {
+		switch {
+		case escapes && len(end) == 1 && s[j] == '\\' && j+1 < len(s):
+			j += 2
+		case !strings.HasPrefix(s[j:], end):
+			j++
+		case len(end) == 1 && strings.HasPrefix(s[j+1:], end):
+			j += 2
+		case len(end) == 1:
+			return j + 1, s[i : j+1]
+		default:
+			return j + len(end), "'" + s[i+open:j] + "'"
+		}
+	}
+	return len(s), s[i:]
 }
 
 func skipComment(s string, i int) int {

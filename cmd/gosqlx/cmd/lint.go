@@ -428,17 +428,18 @@ func lintFromStdin(cmd *cobra.Command, l *linter.Linter) error {
 }
 
 func fixSQL(cmd *cobra.Command, l *linter.Linter, sql, name string) (string, error) {
-	fix := func(s string) string { return applyLintFixes(cmd, l, s, name) }
+	fix := func(s string, accept func(string) bool) string { return applyLintFixes(cmd, l, s, name, accept) }
 	if lintJinja {
 		return jinja.Fix(l, sql, fix)
 	}
-	return fix(sql), nil
+	return fix(sql, nil), nil
 }
 
 // applyLintFixes returns sql with the auto-fixable findings corrected. A rule
-// that fails is reported and leaves the text to the other rules.
-func applyLintFixes(cmd *cobra.Command, l *linter.Linter, sql, name string) string {
-	fixed, err := l.Fix(sql)
+// that fails is reported and leaves the text to the other rules. Corrections
+// that accept refuses are left out; it can be nil.
+func applyLintFixes(cmd *cobra.Command, l *linter.Linter, sql, name string, accept func(string) bool) string {
+	fixed, err := l.FixAccepted(sql, accept)
 	if err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Error fixing %s: %v\n", name, err)
 	}

@@ -47,7 +47,7 @@
 //	gosqlx_extract_columns_dialect(sql, dialect)   - gosqlx_extract_columns with a SQL dialect
 //	gosqlx_extract_functions_dialect(sql, dialect) - gosqlx_extract_functions with a SQL dialect
 //	gosqlx_extract_metadata_dialect(sql, dialect)  - gosqlx_extract_metadata with a SQL dialect
-//	gosqlx_lint(sql, options_json)                 - run the `gosqlx lint` rule set (L001-L010)
+//	gosqlx_lint(sql, options_json)                 - run the `gosqlx lint` rules (L001-L010, or all 30 with "profile": "full")
 //	gosqlx_security_scan(sql)                      - scan SQL for injection patterns
 //	gosqlx_transpile(sql, from, to)                - convert SQL between dialects
 //	gosqlx_dialects()                              - list the accepted dialect names

@@ -46,7 +46,7 @@ Usage:
     pygosqlx.parse("SELECT TOP 5 [id] FROM [users]", dialect="sqlserver")
     print(pygosqlx.dialects())  # ['generic', 'postgresql', 'mysql', ...]
 
-    # Lint with the `gosqlx lint` rule set (L001-L010)
+    # Lint with the `gosqlx lint` rule set (profile="full" runs all 30)
     for v in pygosqlx.lint("select id from users").violations:
         print(v.rule, v.message)
 

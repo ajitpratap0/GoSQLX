@@ -4,7 +4,9 @@
 package transpiler
 
 import (
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -505,4 +507,86 @@ func arrayConstant(e ast.Expression) bool {
 		return ok && (x.Operator == ast.Plus || x.Operator == ast.Minus) && l.Type != "placeholder"
 	}
 	return false
+}
+
+// A date through the 28th exists in every destination month. SQLite
+// otherwise rolls overflow forward, Oracle can raise ORA-01839, and
+// ADD_MONTHS also moves the last day of a short month to a later day.
+// Oracle interval literals default to two digits in the leading field.
+// https://www.sqlite.org/lang_datefunc.html
+// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Literals.html
+// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ADD_MONTHS.html
+// https://www.postgresql.org/docs/current/functions-datetime.html
+// https://dev.mysql.com/doc/refman/8.4/en/date-and-time-functions.html#function_date-add
+// https://mariadb.com/kb/en/date_add/
+// https://docs.snowflake.com/en/sql-reference/data-types-datetime
+// https://docs.aws.amazon.com/redshift/latest/dg/r_interval_data_types.html
+// https://cloud.google.com/bigquery/docs/reference/standard-sql/operators#interval_arithmetic_operators
+// https://clickhouse.com/docs/sql-reference/functions/date-time-functions
+func (s dateShift) literalShift(date *ast.TypedLiteral, from, to keywords.SQLDialect) (ast.Expression, error) {
+	switch s.unit {
+	case "DAY", "WEEK", "MONTH", "YEAR":
+	default:
+		return s.write(to)
+	}
+	base, err := time.Parse(time.DateOnly, date.Value)
+	if err != nil || base.Year() < 1 {
+		return s.refuse(to, "use a valid DATE 'YYYY-MM-DD' without a time part")
+	}
+	amount := withoutParens(s.amount)
+	if u, ok := amount.(*ast.UnaryExpression); ok && u.Operator == ast.Plus {
+		amount = u.Expr
+	}
+	n, ok := intValue(amount)
+	// Even the smallest supported unit cannot span more than 10,000 years.
+	if !ok || n < -366*10000 || n > 366*10000 {
+		return s.refuse(to, "use a whole number of units within the calendar range")
+	}
+	if s.subtract {
+		n = -n
+	}
+	if s.unit == "WEEK" {
+		n *= 7
+		s.unit = "DAY"
+	}
+	var result time.Time
+	switch s.unit {
+	case "DAY":
+		result = base.AddDate(0, 0, n)
+	case "MONTH":
+		result = base.AddDate(0, n, 0)
+	case "YEAR":
+		result = base.AddDate(n, 0, 0)
+	}
+	// MySQL DATE starts at 1000. ClickHouse Date counts unsigned days
+	// from 1970 and ends on 2149-06-06.
+	// https://dev.mysql.com/doc/refman/8.4/en/datetime.html
+	// https://mariadb.com/kb/en/date/
+	// https://clickhouse.com/docs/sql-reference/data-types/date
+	if result.Year() < 1 || result.Year() > 9999 || mysqlFamily(from) && (base.Year() < 1000 || result.Year() < 1000) ||
+		from == dClickHouse && (base.Unix() < 0 || base.Unix()/86400 > 65535 || result.Unix() < 0 || result.Unix()/86400 > 65535) {
+		return s.refuse(to, "keep the result in the supported date range")
+	}
+	if s.unit != "DAY" && base.Day() > 28 {
+		return s.refuse(to, "choose an explicit policy for the last days of the month")
+	}
+	num := strconv.Itoa(n)
+	if to == dSQLite {
+		if n >= 0 {
+			num = "+" + num
+		}
+		return call("date", stringLiteralOf(date.Value), stringLiteralOf(num+" "+strings.ToLower(s.unit)+"s")), nil
+	}
+	op := "+"
+	if n < 0 {
+		op = "-"
+		num = num[1:]
+	}
+	if s.unit == "DAY" {
+		return opExpr(s.base, op, call("NUMTODSINTERVAL", intLiteral(num), stringLiteralOf("DAY"))), nil
+	}
+	if len(num) > 2 {
+		return s.refuse(to, "use an explicit Oracle interval precision for more than two digits")
+	}
+	return opExpr(s.base, op, &ast.IntervalExpression{Value: num, Qualifier: s.unit}), nil
 }

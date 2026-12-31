@@ -126,3 +126,52 @@ func TestSourceOpArrayMembership(t *testing.T) {
 	}
 	wantTranspiled(t, prefix+"= ANY(ARRAY['x', NULL])", dPostgres, dMySQL, prefix+"IN ('x', NULL)")
 }
+
+func TestSourceOpLiteralShifts(t *testing.T) {
+	const base = "DATE '1994-01-01'"
+	for _, from := range []keywords.SQLDialect{dGeneric, dPostgres, dMySQL, dMariaDB, dOracle, dSnowflake, dRedshift, dBigQuery, dClickHouse} {
+		interval := "INTERVAL '3' MONTH"
+		switch from {
+		case dPostgres, dGeneric, dSnowflake, dRedshift:
+			interval = "INTERVAL '3 months'"
+		case dBigQuery, dClickHouse, dMySQL, dMariaDB:
+			interval = "INTERVAL 3 MONTH"
+		}
+		sql := "SELECT " + base + " + " + interval + " FROM t"
+		wantTranspiled(t, sql, from, dSQLite, "SELECT date('1994-01-01', '+3 months') FROM t")
+		if from != dOracle {
+			wantTranspiled(t, sql, from, dOracle, "SELECT DATE '1994-01-01' + INTERVAL '3' MONTH FROM t")
+		}
+	}
+	for _, from := range []keywords.SQLDialect{dGeneric, dPostgres} {
+		for _, tc := range []struct{ expr, sqlite, oracle string }{
+			{"- INTERVAL '1 year'", "-1 years", "- INTERVAL '1' YEAR"},
+			{"- INTERVAL '-2 months'", "+2 months", "+ INTERVAL '2' MONTH"},
+			{"+ INTERVAL '5 days'", "+5 days", "+ NUMTODSINTERVAL(5, 'DAY')"},
+			{"- INTERVAL '2 weeks'", "-14 days", "- NUMTODSINTERVAL(14, 'DAY')"},
+		} {
+			sql := "SELECT " + base + " " + tc.expr
+			wantTranspiled(t, sql, from, dSQLite, "SELECT date('1994-01-01', '"+tc.sqlite+"')")
+			wantTranspiled(t, sql, from, dOracle, "SELECT "+base+" "+tc.oracle+" FROM DUAL")
+		}
+		for _, to := range []keywords.SQLDialect{dSQLite, dOracle} {
+			for _, expr := range []string{
+				"d + INTERVAL '3 months'",
+				"DATE '2024-01-29' + INTERVAL '1 month'",
+				"DATE '2024-02-29' - INTERVAL '1 year'",
+				"DATE '2024-02-30' + INTERVAL '1 month'",
+				"TIMESTAMP '2024-01-01 12:34:00' + INTERVAL '1 month'",
+				base + " + INTERVAL '0.5 months'",
+				base + " + INTERVAL '99999999999999999999 years'",
+				"DATE '9999-12-01' + INTERVAL '1 month'",
+			} {
+				wantRefusal(t, "SELECT "+expr+" FROM t", from, to, "INTERVAL")
+			}
+		}
+	}
+	wantTranspiled(t, "SELECT DATE '2023-02-28' + INTERVAL '1 month'", dPostgres, dOracle, "SELECT DATE '2023-02-28' + INTERVAL '1' MONTH FROM DUAL")
+	wantRefusal(t, "SELECT "+base+" + INTERVAL '100 months'", dPostgres, dOracle, "INTERVAL")
+	wantRefusal(t, "SELECT DATE '1970-01-01' - INTERVAL 1 MONTH", dClickHouse, dSQLite, "INTERVAL")
+	wantRefusal(t, "SELECT DATE '1000-01-01' - INTERVAL 1 MONTH", dMySQL, dOracle, "INTERVAL")
+	wantRefusal(t, "SELECT "+base+" + INTERVAL n MONTH FROM t", dMySQL, dSQLite, "INTERVAL")
+}

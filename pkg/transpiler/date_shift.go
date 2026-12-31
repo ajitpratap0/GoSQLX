@@ -271,7 +271,7 @@ func translateDateBinary(b *ast.BinaryExpression, from, to keywords.SQLDialect) 
 	if b == nil || b.CustomOp != nil || (b.Operator != "+" && b.Operator != "-") || to == dBigQuery || to == dGeneric {
 		return b, nil
 	}
-	if !mysqlFamily(from) && from != dPostgres && from != dGeneric && from != dOracle {
+	if !mysqlFamily(from) && from != dPostgres && from != dGeneric && from != dOracle && to != dSQLite && to != dOracle {
 		return b, nil
 	}
 	s := dateShift{base: b.Left, subtract: b.Operator == "-", pos: b.Pos, construct: "INTERVAL"}
@@ -306,6 +306,11 @@ func translateDateBinary(b *ast.BinaryExpression, from, to keywords.SQLDialect) 
 		return b, nil
 	}
 	s.readInterval(iv)
+	if to == dSQLite || to == dOracle {
+		if date, ok := withoutParens(s.base).(*ast.TypedLiteral); ok && strings.EqualFold(date.TypeName, "DATE") {
+			return s.literalShift(date, from, to)
+		}
+	}
 	return s.write(to)
 }
 

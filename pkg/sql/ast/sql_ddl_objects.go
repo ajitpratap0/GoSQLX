@@ -1061,6 +1061,9 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	st.writeKw(buf, "AS")
 	buf.WriteString(st.sep())
 	st.writeStmt(buf, c.Query)
+	if len(c.QuerySettings) > 0 {
+		writeStatementSettings(buf, c.QuerySettings, st)
+	}
 	if c.Duality && len(c.DualityActions) > 0 {
 		st.writeKw(buf, " WITH")
 		for _, a := range c.DualityActions {
@@ -1205,6 +1208,9 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 	st.writeKw(buf, "AS")
 	buf.WriteString(st.sep())
 	st.writeStmt(buf, c.Query)
+	if len(c.QuerySettings) > 0 {
+		writeStatementSettings(buf, c.QuerySettings, st)
+	}
 	writeWithData(buf, c.WithData, st)
 }
 
@@ -1251,6 +1257,9 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	if d.Sync {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "SYNC")
+	}
+	if len(d.Settings) > 0 {
+		writeStatementSettings(buf, d.Settings, st)
 	}
 }
 

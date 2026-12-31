@@ -1006,7 +1006,7 @@ func (c CreateViewStatement) Children() []Node {
 	if c.Query != nil {
 		children = append(children, c.Query)
 	}
-	return children
+	return appendSettingValues(children, c.QuerySettings)
 }
 
 // CreateMaterializedViewStatement represents a CREATE MATERIALIZED VIEW statement
@@ -1056,7 +1056,7 @@ func (c CreateMaterializedViewStatement) Children() []Node {
 	if c.Query != nil {
 		children = append(children, c.Query)
 	}
-	return children
+	return appendSettingValues(children, c.QuerySettings)
 }
 
 // RefreshMaterializedViewStatement represents a REFRESH MATERIALIZED VIEW statement
@@ -1093,7 +1093,7 @@ type DropStatement struct {
 
 func (d *DropStatement) statementNode()      {}
 func (d DropStatement) TokenLiteral() string { return "DROP " + d.ObjectType }
-func (d DropStatement) Children() []Node     { return nil }
+func (d DropStatement) Children() []Node     { return appendSettingValues(nil, d.Settings) }
 
 // TruncateStatement represents a TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
@@ -1169,6 +1169,7 @@ type DescribeStatement struct {
 	// Source is what DESCRIBE reads when that is not a named object: a
 	// ClickHouse subquery or table function, or the query id of Snowflake
 	// DESC RESULT (ObjectKind is RESULT).
+	Settings  []QuerySetting // ClickHouse trailing SETTINGS
 	Source    Expression
 	TableName string
 
@@ -1179,7 +1180,9 @@ type DescribeStatement struct {
 
 func (d *DescribeStatement) statementNode()      {}
 func (d DescribeStatement) TokenLiteral() string { return "DESCRIBE" }
-func (d DescribeStatement) Children() []Node     { return appendExprChild(nil, d.Source) }
+func (d DescribeStatement) Children() []Node {
+	return appendSettingValues(appendExprChild(nil, d.Source), d.Settings)
+}
 
 // ExplainStatement represents EXPLAIN / DESCRIBE / DESC applied to a
 // statement, e.g. "EXPLAIN ANALYZE SELECT ...", "EXPLAIN (FORMAT JSON) ...",

@@ -122,6 +122,8 @@ type AlterStatement struct {
 	// Wait is the MariaDB lock-wait clause written after the table name:
 	// "WAIT n" (n decimal digits) or "NOWAIT"; empty when absent.
 	Wait string
+	// Settings holds ClickHouse ALTER TABLE trailing SETTINGS.
+	Settings []QuerySetting
 }
 
 func (a *AlterStatement) statementNode() {}
@@ -137,12 +139,13 @@ func (a AlterStatement) Children() []Node {
 		for i, op := range a.Operations {
 			children[i] = op
 		}
-		return children
+		return appendSettingValues(children, a.Settings)
 	}
+	var children []Node
 	if a.Operation != nil {
-		return []Node{a.Operation}
+		children = append(children, a.Operation)
 	}
-	return nil
+	return appendSettingValues(children, a.Settings)
 }
 
 // AlterType represents the type of object being altered

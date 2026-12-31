@@ -956,6 +956,7 @@ func PutDropStatement(stmt *DropStatement) {
 	stmt.IfExists = false
 	stmt.Names = stmt.Names[:0]
 	stmt.CascadeType = ""
+	releaseStatementSettings(&stmt.Settings, releaseAll)
 	stmt.DropExtras = DropExtras{}
 	stmt.NameQuotes = nil
 	stmt.nameDots = nil
@@ -1032,6 +1033,7 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 	stmt.Filter = ""
 	releaseExpression(stmt.Source, releaseAll)
 	stmt.Source = nil
+	releaseStatementSettings(&stmt.Settings, releaseAll)
 	describeStmtPool.Put(stmt)
 }
 
@@ -1093,6 +1095,7 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	stmt.Modifiers = nil
 	stmt.OnCluster = ""
 	stmt.Wait = ""
+	releaseStatementSettings(&stmt.Settings, mode)
 	for i := range stmt.Operations {
 		stmt.Operations[i] = nil
 	}

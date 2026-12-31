@@ -902,6 +902,12 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		p.advance()
 	}
 
+	if p.hasStatementSettings() && stmt.ObjectType != "INDEX" {
+		stmt.Settings, err = p.parseQuerySettingsList()
+		if err != nil {
+			return nil, err
+		}
+	}
 	return stmt, nil
 }
 

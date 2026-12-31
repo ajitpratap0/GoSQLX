@@ -1855,6 +1855,9 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 
 	writeReturning(buf, i.Returning, i.extrasRO().ReturningInto, i.extrasRO().ReturningAliases)
 	writeLogErrors(buf, i.extrasRO().LogErrors)
+	if i.Extras != nil && len(i.Extras.TrailingSettings) > 0 {
+		writeStatementSettings(buf, i.Extras.TrailingSettings, DDLStyle{})
+	}
 	i.writeInsertFormat(buf)
 }
 
@@ -1938,6 +1941,10 @@ func (d *DeleteStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString("FROM ")
 	}
 	x.writeDMLTargets(buf, d.TableName, d.TableNameQuote, d.TableNameDots(), d.Alias, d.AliasQuote)
+	if opts := x.ClickHouseDelete; opts != nil && opts.OnCluster != nil {
+		buf.WriteString(" ON CLUSTER ")
+		writeExpr(buf, opts.OnCluster)
+	}
 	if x.IndexedBy != "" {
 		buf.WriteString(" INDEXED BY ")
 		writeTableAliasQ(buf, x.IndexedBy, x.IndexQuote)
@@ -1982,6 +1989,9 @@ func (d *DeleteStatement) writeSQL(buf *bytes.Buffer) {
 	}
 	x.writeDMLOrderLimit(buf)
 	writeReturning(buf, d.Returning, x.ReturningInto, x.ReturningAliases)
+	if opts := x.ClickHouseDelete; opts != nil {
+		writeStatementSettings(buf, opts.Settings, DDLStyle{})
+	}
 }
 
 // SQL returns the full SQL string for this CREATE TABLE statement including
@@ -3239,12 +3249,17 @@ func (d *DescribeStatement) SQL() string {
 	if d == nil {
 		return ""
 	}
+	var out string
 	if d.Source != nil {
-		return d.Prefix() + " " + exprSQL(d.Source)
+		out = d.Prefix() + " " + exprSQL(d.Source)
+	} else {
+		out = d.Prefix() + " " + QuoteQualifiedName(d.TableName)
+		if d.Filter != "" {
+			out += " " + d.Filter
+		}
 	}
-	out := d.Prefix() + " " + QuoteQualifiedName(d.TableName)
-	if d.Filter != "" {
-		out += " " + d.Filter
+	if len(d.Settings) > 0 {
+		out += statementSettingsSQL(d.Settings, DDLStyle{})
 	}
 	return out
 }

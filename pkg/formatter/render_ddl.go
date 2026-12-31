@@ -93,6 +93,9 @@ func renderDescribe(s *ast.DescribeStatement, opts ast.FormatOptions) string {
 		sb.WriteString(" ")
 		sb.WriteString(s.Filter)
 	}
+	if len(s.Settings) > 0 {
+		writeStatementSettings(f, s.Settings)
+	}
 	return sb.String()
 }
 

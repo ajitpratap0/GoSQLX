@@ -562,3 +562,7 @@ func (d Dialect) Capabilities() Capabilities {
 		}
 	}
 }
+
+// SupportsStatementSettings reports whether the dialect accepts a trailing
+// SETTINGS clause on supported DDL and DML statements.
+func (d Dialect) SupportsStatementSettings() bool { return d == ClickHouse }

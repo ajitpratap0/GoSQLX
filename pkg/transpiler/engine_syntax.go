@@ -337,6 +337,48 @@ func postgresTargetPart(e ast.Expression) string {
 	return ""
 }
 
+// clickHouseStatementSyntax names statement clauses that have no other
+// target spelling. The vendor walk checks them before any rewrites.
+func clickHouseStatementSyntax(n ast.Node) string {
+	switch s := n.(type) {
+	case *ast.InsertStatement:
+		if s.Extras != nil && len(s.Extras.TrailingSettings) > 0 {
+			return "INSERT SELECT SETTINGS"
+		}
+	case *ast.DropStatement:
+		if len(s.Settings) > 0 {
+			return "DROP SETTINGS"
+		}
+	case *ast.AlterStatement:
+		if len(s.Settings) > 0 {
+			return "ALTER TABLE SETTINGS"
+		}
+	case *ast.DeleteStatement:
+		if s.Extras != nil && s.Extras.ClickHouseDelete != nil {
+			opts := s.Extras.ClickHouseDelete
+			if len(opts.Settings) > 0 {
+				return "DELETE SETTINGS"
+			}
+			if opts.OnCluster != nil {
+				return "DELETE ON CLUSTER"
+			}
+		}
+	case *ast.CreateViewStatement:
+		if len(s.QuerySettings) > 0 {
+			return "CREATE VIEW SETTINGS"
+		}
+	case *ast.CreateMaterializedViewStatement:
+		if len(s.QuerySettings) > 0 {
+			return "CREATE MATERIALIZED VIEW SETTINGS"
+		}
+	case *ast.DescribeStatement:
+		if len(s.Settings) > 0 {
+			return "DESCRIBE SETTINGS"
+		}
+	}
+	return ""
+}
+
 // checkEngineSyntax checks one node of the target-side walk.
 func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models.Location) {
 	switch n {

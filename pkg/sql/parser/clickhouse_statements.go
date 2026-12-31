@@ -94,7 +94,7 @@ func (p *Parser) parseClickHouseDescribe(keyword, kind string) (ast.Statement, e
 		}
 		d.Source = ref.TableFunc
 	}
-	return d, nil
+	return p.finishClickHouseDescribe(d)
 }
 
 func (p *Parser) parseClickHouseInsertStar() ([]ast.Expression, error) {

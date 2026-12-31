@@ -299,6 +299,8 @@ type ViewExtras struct {
 	// other REFRESH words stay in Refresh.
 	RefreshStart Expression
 	RefreshNext  Expression
+	// QuerySettings is the ClickHouse SETTINGS tail after AS query.
+	QuerySettings []QuerySetting
 }
 
 // DropExtras holds the DROP forms beyond the core. It is embedded in
@@ -319,6 +321,8 @@ type DropExtras struct {
 	Purge bool
 	// Sync is ClickHouse SYNC.
 	Sync bool
+	// Settings holds ClickHouse trailing SETTINGS.
+	Settings []QuerySetting
 }
 
 // truncateStorageKeywords are the TRUNCATE storage clauses the renderers write.
@@ -513,6 +517,7 @@ func resetViewExtras(x *ViewExtras, mode releaseMode) {
 	releaseEngineClauses(x.Engine, mode)
 	releaseExpression(x.RefreshStart, mode)
 	releaseExpression(x.RefreshNext, mode)
+	releaseStatementSettings(&x.QuerySettings, mode)
 	*x = ViewExtras{}
 }
 

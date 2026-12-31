@@ -248,6 +248,9 @@ func writeInsertAfterSource(sb *strings.Builder, f *nodeFormatter, i *ast.Insert
 
 // writeInsertTail writes RETURNING [INTO] and the ClickHouse FORMAT name.
 func writeInsertTail(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStatement) {
+	if i.Extras != nil && len(i.Extras.TrailingSettings) > 0 {
+		writeStatementSettings(f, i.Extras.TrailingSettings)
+	}
 	writeReturning(sb, f, i.Returning, insertExtras(i).ReturningInto, insertExtras(i).ReturningAliases)
 	if l := insertExtras(i).LogErrors; l != nil {
 		sb.WriteString(f.clauseSep())

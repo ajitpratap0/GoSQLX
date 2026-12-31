@@ -91,7 +91,7 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcd", vendorFirstClickHouse)
+	mark("0123456789nivpcds", vendorFirstClickHouse)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -116,8 +116,10 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			return strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
 		case 6:
 			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
+		case 7:
+			return strings.EqualFold(word, "cluster")
 		case 8:
-			return strings.EqualFold(word, "describe")
+			return strings.EqualFold(word, "describe") || strings.EqualFold(word, "settings")
 		}
 		return false
 	}
@@ -247,6 +249,9 @@ func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
 }
 
 func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
+	if name := clickHouseStatementSyntax(n); name != "" {
+		return name
+	}
 	switch s := n.(type) {
 	case *ast.JoinClause:
 		if s.Type == "PASTE" {

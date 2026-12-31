@@ -229,6 +229,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			return nil, err
 		}
 		stmt.Query = qe
+		if p.hasStatementSettings() {
+			if err := p.parseClickHouseInsertTail(stmt); err != nil {
+				return nil, err
+			}
+		}
 	case p.isType(models.TokenTypeValues):
 		p.advance() // Consume VALUES
 		if p.isHostListParam() {

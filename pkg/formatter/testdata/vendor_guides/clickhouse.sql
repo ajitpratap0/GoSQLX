@@ -151,3 +151,23 @@ SELECT * FROM a PASTE JOIN b
 SELECT * FROM a PASTE JOIN b JOIN c ON b.id=c.id
 INSERT INTO t FROM INFILE 'f.csv.gz' COMPRESSION 'gzip' FORMAT CSV
 INSERT INTO t (*) VALUES (1)
+INSERT INTO t SELECT 1 SETTINGS max_threads = 1
+INSERT INTO t SELECT 1 UNION ALL SELECT 2 SETTINGS max_threads = 1, max_block_size = 123
+DROP TABLE t SYNC SETTINGS max_threads = 1
+DROP VIEW IF EXISTS v ON CLUSTER c SETTINGS max_threads = 1
+ALTER TABLE t DELETE WHERE a = 1 SETTINGS mutations_sync = 2
+ALTER TABLE t ON CLUSTER c UPDATE a = 2 IN PARTITION 'p' WHERE a = 1 SETTINGS mutations_sync = 2, max_threads = 1
+DELETE FROM t WHERE a = 1 SETTINGS lightweight_deletes_sync = 2
+DELETE FROM t ON CLUSTER c WHERE a = 1
+DELETE FROM t ON CLUSTER 'cluster.main' WHERE a = 1 SETTINGS lightweight_deletes_sync = 2
+CREATE VIEW v AS SELECT 1 SETTINGS max_threads = 1
+CREATE VIEW IF NOT EXISTS v AS SELECT 1 UNION ALL SELECT 2 SETTINGS max_threads = 1, max_block_size = 123
+DESCRIBE TABLE (SELECT 1) SETTINGS describe_compact_output = 1
+DESC t SETTINGS describe_compact_output = 1
+DESCRIBE numbers(10) SETTINGS describe_compact_output = 1
+INSERT INTO t SETTINGS max_threads = 2 SELECT 1 SETTINGS max_threads = 1
+INSERT INTO t SELECT 1 SETTINGS max_threads = 1 FORMAT Null
+ALTER TABLE t ADD COLUMN a UInt8 SETTINGS max_threads = 1
+CREATE VIEW v AS SELECT 1 UNION ALL SELECT 2 ORDER BY 1 SETTINGS max_threads = 1
+CREATE VIEW v AS (SELECT 1) SETTINGS max_threads = 1
+CREATE MATERIALIZED VIEW v TO dst AS SELECT 1 SETTINGS max_threads = 1

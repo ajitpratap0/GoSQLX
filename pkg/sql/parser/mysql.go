@@ -204,6 +204,9 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 			p.advance()
 		}
 	}
+	if p.hasStatementSettings() {
+		return p.finishClickHouseDescribe(desc)
+	}
 	return desc, nil
 }
 

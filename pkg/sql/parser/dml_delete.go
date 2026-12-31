@@ -133,6 +133,12 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.isClickHouseDeleteCluster() {
+		if err := p.parseClickHouseDeleteCluster(x.EnsureClickHouseDelete()); err != nil {
+			return nil, err
+		}
+	}
+
 	// Parse WHERE clause if present
 	if p.isType(models.TokenTypeWhere) {
 		p.advance() // Consume WHERE
@@ -155,6 +161,9 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 		}
 	}
 	stmt.Extras = finishDMLExtras(&x)
+	if p.hasStatementSettings() {
+		return p.finishClickHouseDelete(stmt)
+	}
 	return stmt, nil
 }
 

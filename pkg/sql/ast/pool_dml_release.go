@@ -56,6 +56,10 @@ func releaseDMLTargetFields(d *DMLTargetFields, mode releaseMode) {
 		releaseExpression(d.PortionOf.From, mode)
 		releaseExpression(d.PortionOf.To, mode)
 	}
+	if opts := d.ClickHouseDelete; opts != nil {
+		releaseExpression(opts.OnCluster, mode)
+		releaseStatementSettings(&opts.Settings, mode)
+	}
 	*d = DMLTargetFields{}
 }
 
@@ -87,6 +91,7 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 	for i := range d.Settings {
 		releaseExpression(d.Settings[i].Value, mode)
 	}
+	releaseStatementSettings(&d.TrailingSettings, mode)
 	if m := d.MultiTable; m != nil {
 		for i := range m.Branches {
 			b := &m.Branches[i]

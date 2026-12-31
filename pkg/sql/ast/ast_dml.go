@@ -59,6 +59,21 @@ type DMLTargetFields struct {
 	// PortionOf is the MariaDB FOR PORTION OF period FROM x TO y clause of
 	// an UPDATE or DELETE; nil for every other statement.
 	PortionOf *ForPortionOf
+	// ClickHouseDelete holds the cluster and settings clauses of DELETE.
+	ClickHouseDelete *ClickHouseDeleteOptions
+}
+
+// ClickHouseDeleteOptions holds the optional clauses of a lightweight DELETE.
+type ClickHouseDeleteOptions struct {
+	OnCluster Expression // cluster identifier or string literal
+	Settings  []QuerySetting
+}
+
+func (d *DMLTargetFields) EnsureClickHouseDelete() *ClickHouseDeleteOptions {
+	if d.ClickHouseDelete == nil {
+		d.ClickHouseDelete = &ClickHouseDeleteOptions{}
+	}
+	return d.ClickHouseDelete
 }
 
 // ReturningAlias names the OLD or NEW row in PostgreSQL RETURNING WITH.
@@ -131,7 +146,7 @@ func (d *DeleteStatement) EnsureExtras() *DMLTargetFields {
 func (d *DMLTargetFields) IsZero() bool {
 	return len(d.Modifiers) == 0 && d.Top == nil && !d.Only && len(d.Tables) == 0 &&
 		len(d.Joins) == 0 && len(d.Output) == 0 && d.OutputInto == nil &&
-		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil
+		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil && d.ClickHouseDelete == nil
 }
 
 // dmlTargetChildren appends the nodes of d to children.
@@ -158,6 +173,9 @@ func (d *DMLTargetFields) dmlTargetChildren(children []Node) []Node {
 	children = append(children, nodifyExpressions(d.ReturningInto)...)
 	if d.PortionOf != nil {
 		children = append(children, nodifyExpressions([]Expression{d.PortionOf.From, d.PortionOf.To})...)
+	}
+	if opts := d.ClickHouseDelete; opts != nil {
+		children = appendSettingValues(appendExprChild(children, opts.OnCluster), opts.Settings)
 	}
 	return children
 }
@@ -205,7 +223,8 @@ type InsertDialectFields struct {
 	// TableName is empty when it is set.
 	TableFunction *FunctionCall
 	// Settings is the ClickHouse INSERT ... SETTINGS name = value list.
-	Settings []QuerySetting
+	TrailingSettings []QuerySetting // ClickHouse SETTINGS after the query source
+	Settings         []QuerySetting
 	// DataFormat is the ClickHouse FORMAT name of the inserted data
 	// (INSERT INTO t FORMAT CSV).
 	DataFormat  string
@@ -304,6 +323,7 @@ func (d InsertDialectFields) insertDialectChildren(children []Node) []Node {
 			children = append(children, v)
 		}
 	}
+	children = appendSettingValues(children, d.TrailingSettings)
 	children = appendExprChild(children, d.Infile)
 	children = appendExprChild(children, d.Compression)
 	if d.MultiTable != nil {

@@ -847,6 +847,10 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 		sb.WriteString(" ")
 	}
 	writeDMLTargets(sb, f, x, d.TableName, d.TableNameQuote, d.TableNameDots(), d.Alias, d.AliasQuote)
+	if opts := x.ClickHouseDelete; opts != nil && opts.OnCluster != nil {
+		sb.WriteString(f.kw(" ON CLUSTER "))
+		sb.WriteString(f.exprSQL(opts.OnCluster))
+	}
 	if x.IndexedBy != "" {
 		sb.WriteString(f.kw(" INDEXED BY "))
 		sb.WriteString(ast.QuoteTableAliasWith(x.IndexedBy, f.nq(x.IndexQuote)))
@@ -911,6 +915,9 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 	writeDMLOrderLimit(sb, f, x)
 	writeReturning(sb, f, d.Returning, x.ReturningInto, x.ReturningAliases)
 
+	if ext := x.ClickHouseDelete; ext != nil && len(ext.Settings) > 0 {
+		writeStatementSettings(f, ext.Settings)
+	}
 	if opts.AddSemicolon {
 		sb.WriteString(";")
 	}

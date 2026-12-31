@@ -3,3 +3,5 @@
   `.gosqlx.yml`. Every `{{ }}`, `{% %}` and `{# #}` is written back as it was, and
   formatting refuses a file when it cannot do that. The template is not run.
   - In Go: `gosqlx.WithJinja()` and `FormatOptions.Jinja`.
+  - `lint --auto-fix` leaves out a correction that would move SQL across a
+    construct and makes the others. In Go: `linter.Linter.FixAccepted`.

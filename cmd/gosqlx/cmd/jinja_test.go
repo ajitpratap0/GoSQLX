@@ -117,3 +117,33 @@ func TestJinjaTextFixes(t *testing.T) {
 		}
 	}
 }
+
+// TestJinjaFixSkipsUnsafe checks that a correction that cannot be made next to
+// a construct does not stop the others.
+func TestJinjaFixSkipsUnsafe(t *testing.T) {
+	chdirWithConfig(t, "")
+	for _, tc := range []struct{ name, sql, want string }{
+		{
+			"leading comma",
+			"select\n    a\n    , b\n  {% for c in d %}\n  , {{ c }}\n  {% endfor %}\nfrom {{ ref('t') }}  \n",
+			"SELECT\n    a,\n    b\n  {% for c in d %}\n    , {{ c }}\n  {% endfor %}\nFROM {{ ref('t') }}\n",
+		},
+		{
+			"OR instead of IN",
+			"select a from t where (k = 1 or k = 2 or k = 3) and {% if x %} id = 2 or id = 3 or id = 4 {% endif %}  \n",
+			"SELECT a FROM t WHERE (k IN (1, 2, 3)) AND {% if x %} id = 2 OR id = 3 OR id = 4 {% endif %}\n",
+		},
+	} {
+		if err := os.WriteFile("model.sql", []byte(tc.sql), 0600); err != nil {
+			t.Fatal(err)
+		}
+		res := runCLI(t, nil, "lint", "--jinja", "--profile", "full", "--auto-fix", "model.sql")
+		got, err := os.ReadFile("model.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(res.stderr+res.stdout, "Cannot fix") || string(got) != tc.want {
+			t.Errorf("%s: got %q\nwant %q\n%s", tc.name, got, tc.want, res.stderr)
+		}
+	}
+}

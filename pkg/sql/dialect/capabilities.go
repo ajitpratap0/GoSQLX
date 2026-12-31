@@ -580,3 +580,15 @@ func (d Dialect) ODBCEscapes() bool {
 
 // QualifiedPivot permits a dotted column after PIVOT ... FOR.
 func (d Dialect) QualifiedPivot() bool { return d == Snowflake || d == BigQuery }
+
+// WrappedExists permits a parenthesized query expression inside EXISTS.
+func (d Dialect) WrappedExists() bool {
+	switch d {
+	case PostgreSQL, MySQL, MariaDB, ClickHouse, BigQuery, DuckDB:
+		return true
+	}
+	return false
+}
+
+// WrappedArrayQuery permits ARRAY((SELECT ...)).
+func (d Dialect) WrappedArrayQuery() bool { return d == BigQuery || d == PostgreSQL || d == DuckDB }

@@ -53,6 +53,10 @@ func TestSharedQueryRejections(t *testing.T) {
 		{"oracle", "SELECT * FROM t PIVOT (SUM(a) FOR (b,c) IN ((1)))"},
 		{"sqlserver", "SELECT * FROM t PIVOT (SUM(a) FOR t.b IN (x))"},
 		{"snowflake", "SELECT * FROM t PIVOT (SUM(a) FOR (b,c) IN ((1,2)))"},
+		{"sqlite", "SELECT EXISTS((SELECT 1))"},
+		{"sqlserver", "SELECT ARRAY((SELECT 1))"},
+		{"mysql", "SELECT a[1].f FROM t"},
+		{"postgresql", "SELECT x IS NULL::BOOLEAN FROM t"},
 		{"mysql", "SELECT * FROM (a JOIN b USING (id)) j"},
 		{"sqlserver", "SELECT * FROM (a JOIN b ON a.i=b.i) AS j"},
 		{"postgresql", "SELECT {fn NOW()}"},
@@ -79,5 +83,29 @@ func TestSharedQueryPivot(t *testing.T) {
 	s = sharedSelect(t, "bigquery", "SELECT * FROM p PIVOT (SUM(a) FOR p.b IN ('x'))")
 	if s.From[0].Pivot.Columns[0].Column.(*ast.Identifier).Table != "p" {
 		t.Fatal("missing qualifier")
+	}
+}
+
+func TestSharedQueryExpressions(t *testing.T) {
+	s := sharedSelect(t, "postgresql", "SELECT a[1].b FROM t")
+	f := s.Columns[0].(*ast.FieldAccessExpression)
+	if _, ok := f.Expr.(*ast.ArraySubscriptExpression); !ok || f.Field != "b" {
+		t.Fatal("missing array base")
+	}
+	s = sharedSelect(t, "snowflake", "SELECT $1.elem, x:from.a[1].b FROM @s t")
+	if s.Columns[0].(*ast.FieldAccessExpression).Field != "elem" || len(s.Columns[1].(*ast.VariantPath).Segments) != 4 {
+		t.Fatal("path segments lost")
+	}
+	s = sharedSelect(t, "bigquery", "SELECT ARRAY((SELECT 1 UNION ALL SELECT 2))")
+	if !s.Columns[0].(*ast.ArrayConstructorExpression).Query.(*ast.SetOperation).All {
+		t.Fatal("missing UNION ALL")
+	}
+	s = sharedSelect(t, "mysql", "SELECT EXISTS((SELECT 1))")
+	if s.Columns[0].(*ast.ExistsExpression).Subquery == nil {
+		t.Fatal("missing EXISTS query")
+	}
+	s = sharedSelect(t, "duckdb", "SELECT x IS NULL::BOOLEAN FROM t")
+	if s.Columns[0].(*ast.CastExpression).Expr.(*ast.BinaryExpression).Operator != "IS NULL" {
+		t.Fatal("cast does not cover IS NULL")
 	}
 }

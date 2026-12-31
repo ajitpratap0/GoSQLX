@@ -112,3 +112,22 @@ func isTupleElementNumber(field string) bool {
 	}
 	return true
 }
+
+// AfterSubscript reports a field of an indexed or sliced value.
+func (f *FieldAccessExpression) AfterSubscript() bool {
+	switch f.Expr.(type) {
+	case *ArraySubscriptExpression, *ArraySliceExpression:
+		return true
+	}
+	return false
+}
+
+// AfterPosition reports the first field of a Snowflake stage column.
+func (f *FieldAccessExpression) AfterPosition() bool {
+	lit, ok := f.Expr.(*LiteralValue)
+	if !ok || lit.Type != "placeholder" {
+		return false
+	}
+	name, _ := lit.Value.(string)
+	return isPositionalColumnName(name)
+}

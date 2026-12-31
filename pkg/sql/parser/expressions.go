@@ -656,7 +656,7 @@ func (p *Parser) parseVariantFieldName() (string, error) {
 		name := tok.Value
 		p.advance()
 		return name, nil
-	case p.isType(models.TokenTypeKeyword):
+	case p.isFieldLabelWord():
 		// Keywords may appear as field names (e.g. TYPE, VALUE, STATUS).
 		name := tok.Value
 		p.advance()

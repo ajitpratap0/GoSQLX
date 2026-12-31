@@ -45,6 +45,15 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		return false
 	}
 	src, dst := dialect.Dialect(from), dialect.Dialect(to)
+	if src == dialect.Snowflake && strings.IndexByte(sql, '$') >= 0 && strings.IndexByte(sql, '.') >= 0 {
+		return true
+	}
+	if (src == dialect.PostgreSQL || src == dialect.Snowflake || src == dialect.BigQuery || src == dialect.ClickHouse) && strings.IndexByte(sql, ']') >= 0 && strings.IndexByte(sql, '.') >= 0 {
+		return true
+	}
+	if src.WrappedExists() && (!dst.WrappedExists() || src.WrappedArrayQuery() && !dst.WrappedArrayQuery()) && hasWrappedQuery(sql) {
+		return true
+	}
 	if (src == dialect.Oracle || src == dialect.Snowflake) && strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "pivot") {
 		return true
 	}
@@ -543,4 +552,19 @@ func (w *hazardWalk) vendorCall(f *ast.FunctionCall) string {
 		}
 	}
 	return ""
+}
+
+// hasWrappedQuery screens for two opening parentheses, allowing trivia
+// between them. Comments are rare and can simply trigger the full walk.
+func hasWrappedQuery(sql string) bool {
+	for {
+		i := strings.IndexByte(sql, '(')
+		if i < 0 {
+			return false
+		}
+		sql = strings.TrimLeft(sql[i+1:], " \t\r\n\v\f")
+		if len(sql) > 0 && (sql[0] == '(' || sql[0] == '/' || sql[0] == '-' || sql[0] == '#' || sql[0] >= utf8.RuneSelf) {
+			return true
+		}
+	}
 }

@@ -213,3 +213,7 @@ WITH p AS PROCEDURE () RETURNS INT LANGUAGE SCALA RUNTIME_VERSION = '2.12' PACKA
 INSERT INTO t VALUES (1) ->> INSERT INTO u VALUES (2) ->> SELECT * FROM $1
 SELECT * FROM t PIVOT (SUM(a) FOR t.b IN ('x', 'y'))
 SELECT * FROM t PIVOT (SUM(a) FOR t.b IN (ANY ORDER BY b) DEFAULT ON NULL (0))
+SELECT array_col[0].a, v:a[0].b.c::INT FROM t
+SELECT $1:a, $1.elem, t.$1 FROM @s t
+SELECT x:from, x:select, x:values, x:"a b" FROM t
+SELECT a[0].b[1].c::INT, $2.name FROM @s

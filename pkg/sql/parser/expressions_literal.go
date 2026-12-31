@@ -427,7 +427,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		p.advance() // Consume (
 
 		// Parse the subquery
-		subquery, err := p.parseSubquery()
+		subquery, err := p.subqueryBody(p.dialectTyped.WrappedExists())
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse EXISTS subquery: %v", err),
@@ -460,7 +460,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			}
 			p.advance() // Consume (
 
-			subquery, err := p.parseSubquery()
+			subquery, err := p.subqueryBody(p.dialectTyped.WrappedExists())
 			if err != nil {
 				return nil, goerrors.InvalidSyntaxError(
 					fmt.Sprintf("failed to parse NOT EXISTS subquery: %v", err),
@@ -558,7 +558,7 @@ func (p *Parser) parseNotOperand() (ast.Expression, error) {
 // an IN/EXISTS/scalar subquery. Expects current token to be SELECT or WITH.
 // A nested scope never ends at a DML RETURNING clause, so the INSERT-source
 // RETURNING stop is cleared for its duration (#610).
-func (p *Parser) parseSubquery() (ast.Statement, error) {
+func (p *Parser) subqueryBody(wrapped bool) (ast.Statement, error) {
 	prev := p.dmlReturning
 	p.dmlReturning = false
 	// PRIOR is not valid inside a subquery of a CONNECT BY condition.
@@ -569,6 +569,9 @@ func (p *Parser) parseSubquery() (ast.Statement, error) {
 		p.insertClause = insertClauseNone
 	}
 	defer func() { p.dmlReturning = prev; p.inConnectBy = prevConnectBy; p.insertClause = prevClause }()
+	if wrapped && p.isType(models.TokenTypeLParen) && p.parenOpensQueryExpression() {
+		return p.parseQueryExpression("SELECT or WITH inside parentheses")
+	}
 	return p.parseQuerySource()
 }
 

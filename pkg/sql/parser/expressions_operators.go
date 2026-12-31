@@ -317,7 +317,10 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		if err != nil {
 			return nil, suffixNone, err
 		}
-		return is, suffixPredicate, nil
+		if p.isType(models.TokenTypeDoubleColon) && p.duckDB() {
+			is, err = p.parsePostfixCasts(is)
+		}
+		return is, suffixPredicate, err
 	}
 
 	// PostgreSQL / SQLite postfix ISNULL and NOTNULL.

@@ -42,6 +42,18 @@ func (r *operatorRetargeter) checkEngineForm(e Expression) error {
 	case *FieldAccessExpression:
 		switch {
 		case x == nil:
+		case x.Bare && !r.sourceKnown && r.to == "snowflake":
+			switch x.Expr.(type) {
+			case *FieldAccessExpression:
+				return nil
+			}
+			if !x.AfterSubscript() && !x.AfterPosition() {
+				form, targets = "member access on a call result", " "
+			}
+		case x.Bare && x.AfterSubscript():
+			form, targets = "field after array subscript", " postgresql bigquery snowflake clickhouse redshift duckdb "
+		case x.Bare && x.AfterPosition():
+			form, targets = "Snowflake positional column field", " snowflake "
 		case x.Bare:
 			form, targets = "member access on a call result", " "
 		case x.IsCall:

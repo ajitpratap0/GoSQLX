@@ -1077,6 +1077,25 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // sharedQuerySyntax checks forms that must survive rewriting as a unit.
 func sharedQuerySyntax(n ast.Node, to dialect.Dialect) string {
 	switch s := n.(type) {
+	case *ast.ExistsExpression:
+		if !to.WrappedExists() && wrappedQuery(s.Subquery) {
+			return "EXISTS with parenthesized subquery"
+		}
+	case *ast.ArrayConstructorExpression:
+		if !to.WrappedArrayQuery() && (s.Subquery != nil && wrappedQuery(s.Subquery) || wrappedQuery(s.Query)) {
+			return "ARRAY with parenthesized subquery"
+		}
+	case *ast.FieldAccessExpression:
+		if s.Bare && s.AfterPosition() && to != dialect.Snowflake {
+			return "Snowflake positional column field"
+		}
+		if s.AfterSubscript() {
+			switch to {
+			case dialect.PostgreSQL, dialect.Snowflake, dialect.ClickHouse, dialect.BigQuery, dialect.Redshift, dialect.DuckDB:
+			default:
+				return "field after array subscript"
+			}
+		}
 	case *ast.TableReference:
 		if s.Pivot != nil && len(s.Pivot.Columns) > 0 {
 			switch s.Pivot.Columns[0].Column.(type) {
@@ -1107,4 +1126,14 @@ func sharedQuerySyntax(n ast.Node, to dialect.Dialect) string {
 		}
 	}
 	return ""
+}
+
+func wrappedQuery(q ast.Statement) bool {
+	switch s := q.(type) {
+	case *ast.SelectStatement:
+		return s.Extras != nil && (s.Extras.Parens > 0 || s.Extras.OuterParens > 0)
+	case *ast.SetOperation:
+		return s.Parens > 0 || s.OuterParens > 0 || s.LeftParenthesized
+	}
+	return false
 }

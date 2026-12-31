@@ -31,10 +31,14 @@ func checkRowMeaning(stmt ast.Statement, from, to keywords.SQLDialect, i int, re
 	ast.Inspect(stmt, func(n ast.Node) bool {
 		switch s := n.(type) {
 		case *ast.UpdateStatement:
-			check(checkRepeatedTarget(s, from, to))
+			if from != dSQLServer || !directWrite(stmt, s, to) {
+				check(checkRepeatedTarget(s, from, to))
+			}
 			check(checkSetOrder(s, from, to))
 		case *ast.DeleteStatement:
-			check(checkDeleteFrom(s, from, to))
+			if from == dSQLServer && !directWrite(stmt, s, to) {
+				check(checkDeleteFrom(s, from, to))
+			}
 		case *ast.SelectStatement:
 			check(checkAntiJoin(s, from, to))
 		}

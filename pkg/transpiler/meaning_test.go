@@ -64,12 +64,12 @@ func TestMeaningChanges(t *testing.T) {
 
 	const join = " FROM orders o INNER JOIN c ON c.id = o.cid WHERE c.vip = 1"
 	run("repeated target", []tc{
-		{ms, pg, "UPDATE orders SET s = 1" + join, ""},
-		{ms, lt, "UPDATE o SET s = 1" + join, ""},
-		{ms, sf, "UPDATE orders SET s = 1 FROM orders AS o", ""},
-		{ms, rs, "UPDATE dbo.orders SET s = 1" + join, ""},
-		{ms, sf, "DELETE o" + join, ""},
-		{ms, pg, "DELETE FROM orders" + join, ""},
+		{ms, pg, "UPDATE orders SET s = 1" + join, "UPDATE orders o SET s = 1 FROM c WHERE c.id = o.cid AND c.vip = 1"},
+		{ms, lt, "UPDATE o SET s = 1" + join, "UPDATE orders AS o SET s = 1 FROM c WHERE c.id = o.cid AND c.vip = 1"},
+		{ms, sf, "UPDATE orders SET s = 1 FROM orders AS o", "UPDATE orders o SET s = 1"},
+		{ms, rs, "UPDATE dbo.orders SET s = 1" + join, "UPDATE dbo.orders o SET s = 1 FROM c WHERE c.id = o.cid AND c.vip = 1"},
+		{ms, sf, "DELETE o" + join, "DELETE FROM orders o USING c WHERE c.id = o.cid AND c.vip = 1"},
+		{ms, pg, "DELETE FROM orders" + join, "DELETE FROM orders o USING c WHERE c.id = o.cid AND c.vip = 1"},
 		{pg, ms, "UPDATE t SET a = o.b FROM t o WHERE t.id = o.pid", ""},
 		{ms, pg, "UPDATE orders SET s = 1 FROM c WHERE c.id = orders.cid",
 			"UPDATE orders SET s = 1 FROM c WHERE c.id = orders.cid"},

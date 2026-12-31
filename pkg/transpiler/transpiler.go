@@ -43,7 +43,7 @@
 // LEAD and ROLLUP (rules.NewPlan), and the scope of ORDER BY and LIMIT after
 // a set operation and the set quantifiers (translateSetTails,
 // fixSetOperands), GREATEST / LEAST with a NULL argument and REGEXP_REPLACE;
-// an UPDATE that names its target again in FROM across SQL Server, SET lists
+// ambiguous target references in a joined UPDATE or DELETE, SET lists
 // that read an earlier assignment across MySQL and the anti-join to ClickHouse
 // are refused; a date operand of unknown type, and an operand of + or -
 // shown to be a date or time for targets that read dates as numbers, and
@@ -354,6 +354,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			if stmt, err = translateUpsert(stmt, tree.Statements[:i], from, to); err != nil {
 				refused.add(i, err)
 			}
+			stmt = translateDML(stmt, from, to, i, &refused)
 			tree.Statements[i] = stmt
 		}
 		if err := applyRules(ruleList, stmt); err != nil {

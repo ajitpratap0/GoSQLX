@@ -37,7 +37,7 @@ var (
 	hzFetchPercent = &hazard{name: "FETCH ... PERCENT", accepts: []keywords.SQLDialect{dOracle},
 		hint: "compute the number of rows first"}
 	hzLockWait    = &hazard{name: "FOR UPDATE WAIT n", accepts: []keywords.SQLDialect{dOracle, dMariaDB}, hint: "set the target's lock timeout"}
-	hzDeleteUsing = &hazard{name: "DELETE with several tables", accepts: []keywords.SQLDialect{dPostgres, dSnowflake},
+	hzDeleteUsing = &hazard{name: "DELETE with several tables", accepts: []keywords.SQLDialect{dPostgres, dSnowflake, dRedshift},
 		hint: "use WHERE EXISTS (SELECT ...)"}
 	hzOverriding = &hazard{name: "INSERT ... OVERRIDING SYSTEM | USER VALUE", accepts: []keywords.SQLDialect{dPostgres},
 		hint: "use the target's own way to insert identity values"}
@@ -102,14 +102,8 @@ func (w *hazardWalk) checkEngineForms(n engineNode, v reflect.Value, pos models.
 		}
 	case engineDelete:
 		if s := addr[ast.DeleteStatement](v); s != nil {
-			// MySQL and MariaDB repeat the target in USING and join it there,
-			// which PostgreSQL and Snowflake reject; theirs leave it out,
-			// which MySQL rejects (Unknown table in MULTI DELETE).
-			switch {
-			case len(s.Using) == 0 || sameFamily(w.from, w.to):
-			case mysqlFamily(w.from) && w.to == dPostgres:
-				w.syntaxError("MySQL multi-table DELETE", "leave the target table out of USING and move its join condition to WHERE", pos)
-			default:
+			// The DML stage has already removed any repeated target.
+			if len(s.Using) > 0 && !sameFamily(w.from, w.to) {
 				w.requireChecked(hzDeleteUsing, pos)
 			}
 			w.checkDMLTarget(s.Extras, pos)

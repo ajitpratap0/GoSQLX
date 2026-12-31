@@ -1376,6 +1376,20 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 			c.release(scope)
 		}
 		return
+	case *ast.ObjectLiteral:
+		if n.Map || n.JSON || n.Wildcard != nil {
+			break
+		}
+		for _, entry := range n.Entries {
+			// In DuckDB's {a: b}, a names the field.
+			if _, name := entry.Key.(*ast.Identifier); !name && entry.Key != nil {
+				c.collectFromNode(entry.Key, aliases)
+			}
+			if entry.Value != nil {
+				c.collectFromNode(entry.Value, aliases)
+			}
+		}
+		return
 	case *ast.ListComprehension:
 		// [x + y FOR x IN l IF x > 1]: x is bound in the element and the
 		// condition, not in the list.

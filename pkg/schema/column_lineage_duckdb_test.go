@@ -39,6 +39,11 @@ func TestTraceColumnLineageDuckDB(t *testing.T) {
 		{"SELECT list_transform([1], lambda org_id: org_id + id) AS a FROM users", "a=users.id"},
 		{"SELECT [id FOR id IN [1, 2]] AS a FROM users", "a=?"},
 
+		{"SELECT {id: org_id} AS s FROM users", "s=users.org_id"},
+		{"SELECT {nosuch: id, \"name\": {email: org_id}} AS s FROM users", "s=users.id+users.org_id"},
+		{"SELECT s.id FROM (SELECT {id: org_id} AS s FROM users)", "id=users.org_id"},
+		{"SELECT MAP {id: org_id} AS m FROM users", "m=users.id+users.org_id"},
+
 		{"SELECT x: id, y: x + org_id FROM users", "x=users.id, y=users.id+users.org_id"},
 		{"SELECT a.id FROM a: archived", "id=archived.id"},
 		{"SELECT id + 1 AS org_id, org_id + 1 AS m FROM users", "org_id=users.id, m=?"},

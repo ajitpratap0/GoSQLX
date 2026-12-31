@@ -63,3 +63,6 @@ SELECT id, CONVERT(VARCHAR(10), ordered_on, 23) FROM orders ORDER BY id
 = SELECT id, TO_CHAR(ordered_on, 'YYYY-MM-DD') FROM orders ORDER BY id
 SELECT DATEPART(quarter, ordered_on), DATEPART(dayofyear, ordered_on) FROM orders ORDER BY id
 = SELECT extract(quarter from ordered_on)::int, extract(doy from ordered_on)::int FROM orders ORDER BY id
+CREATE TABLE marks (id INT PRIMARY KEY, made DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(), code VARCHAR(9) DEFAULT LOWER('X')); INSERT INTO marks (id) VALUES (1)
+= CREATE TABLE marks (id INT PRIMARY KEY, made TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'), code VARCHAR(9) DEFAULT lower('X')); INSERT INTO marks (id) VALUES (1)
+? SELECT id, code FROM marks WHERE made IS NOT NULL ORDER BY id

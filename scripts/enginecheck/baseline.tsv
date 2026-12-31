@@ -565,6 +565,7 @@ postgresql	-	same	same	same	same	SELECT DISTINCT ON (user_id) user_id, id, amoun
 postgresql	-	same	same	same	same	SELECT DISTINCT ON (dept) id FROM users ORDER BY dept, id DESC
 postgresql	-	same	refused	refused	refused	SELECT u.id, x.amount FROM users u CROSS JOIN LATERAL (SELECT amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC, id LIMIT 1) x ORDER BY u.id
 postgresql	-	same	same	same	same	SELECT 3 AS c, dept, COUNT(*) FROM users GROUP BY 1, 2 ORDER BY 2
+postgresql	-	same	same	refused	same	CREATE TABLE marks (id INT PRIMARY KEY, code VARCHAR(9) DEFAULT lower('X'), qty INT DEFAULT 1 + 1); INSERT INTO marks (id) VALUES (1)
 redshift	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
 redshift	failed	failed	failed	failed	failed	SELECT GETDATE() IS NULL
 redshift	same	same	same	refused	same	SELECT DATEADD(day, 7, ordered_on) FROM orders ORDER BY id
@@ -716,3 +717,4 @@ sqlserver	same	same	same	same	same	SELECT TOP 30 PERCENT WITH TIES dept AS d FRO
 sqlserver	same	same	same	same	same	SELECT id, N'a ' + name FROM users WHERE name <> N'é' ORDER BY id
 sqlserver	same	same	same	same	same	SELECT id, CONVERT(VARCHAR(10), ordered_on, 23) FROM orders ORDER BY id
 sqlserver	same	same	same	same	same	SELECT DATEPART(quarter, ordered_on), DATEPART(dayofyear, ordered_on) FROM orders ORDER BY id
+sqlserver	same	same	same	refused	same	CREATE TABLE marks (id INT PRIMARY KEY, made DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(), code VARCHAR(9) DEFAULT LOWER('X')); INSERT INTO marks (id) VALUES (1)

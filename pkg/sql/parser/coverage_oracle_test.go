@@ -129,3 +129,59 @@ func TestCoverageOracleAlter(t *testing.T) {
 		coverageOracleRejectOtherDialects(t, sql)
 	}
 }
+
+func TestCoverageOracleQueries(t *testing.T) {
+	const day = "SELECT (a - b) DAY(9) TO SECOND FROM t"
+	stmt := coverageOracleStatement(t, day).(*ast.SelectStatement)
+	diff := stmt.Columns[0].(*ast.DatetimeDifference)
+	sub := diff.Difference.(*ast.BinaryExpression)
+	if diff.YearToMonth || diff.LeadingPrecision != "9" || diff.FractionalPrecision != "" ||
+		sub.Operator != "-" || len(diff.Children()) != 1 || stmt.SQL() != day {
+		t.Fatalf("datetime difference = %+v, SQL = %s", diff, stmt.SQL())
+	}
+
+	const year = "SELECT (a - b) YEAR(3) TO MONTH FROM t"
+	stmt = coverageOracleStatement(t, year).(*ast.SelectStatement)
+	if diff = stmt.Columns[0].(*ast.DatetimeDifference); !diff.YearToMonth || diff.LeadingPrecision != "3" || stmt.SQL() != year {
+		t.Fatalf("datetime difference = %+v, SQL = %s", diff, stmt.SQL())
+	}
+
+	const table = "SELECT * FROM TABLE(SELECT nt FROM t WHERE a = 1)"
+	stmt = coverageOracleStatement(t, table).(*ast.SelectStatement)
+	fn := stmt.From[0].TableFunc
+	query := fn.Arguments[0].(*ast.SubqueryExpression)
+	if fn.Name != "TABLE" || !query.Bare || query.Subquery.(*ast.SelectStatement).Where == nil || stmt.SQL() != table {
+		t.Fatalf("table subquery = %+v, SQL = %s", query, stmt.SQL())
+	}
+
+	const nth = "SELECT NTH_VALUE(a, 2) FROM FIRST IGNORE NULLS OVER (ORDER BY b) FROM t"
+	stmt = coverageOracleStatement(t, nth).(*ast.SelectStatement)
+	fn = stmt.Columns[0].(*ast.FunctionCall)
+	if fn.Extras.NthValueFrom != ast.NthValueFirst || fn.NullTreatment != "IGNORE NULLS" ||
+		fn.Over == nil || stmt.SQL() != nth {
+		t.Fatalf("NTH_VALUE = %+v, SQL = %s", fn, stmt.SQL())
+	}
+	for _, sql := range []string{day, year, table} {
+		coverageOracleRejectOtherDialects(t, sql)
+	}
+	coverageOracleRejectOtherDialects(t, nth, keywords.DialectSnowflake)
+
+	for _, tc := range []struct {
+		dialect keywords.SQLDialect
+		sql     string
+		origin  ast.NthValueOrigin
+	}{
+		{keywords.DialectSnowflake, "SELECT NTH_VALUE(a, 2) FROM LAST IGNORE NULLS OVER (ORDER BY b) FROM t", ast.NthValueLast},
+		{keywords.DialectMySQL, "SELECT NTH_VALUE(a, 2) FROM FIRST RESPECT NULLS OVER (ORDER BY b) FROM t", ast.NthValueFirst},
+	} {
+		tree, err := gosqlx.ParseWithDialect(tc.sql, tc.dialect)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ast.ReleaseAST(tree)
+		fn := tree.Statements[0].(*ast.SelectStatement).Columns[0].(*ast.FunctionCall)
+		if fn.Extras.NthValueFrom != tc.origin {
+			t.Errorf("%s did not record %s", tc.dialect, tc.origin)
+		}
+	}
+}

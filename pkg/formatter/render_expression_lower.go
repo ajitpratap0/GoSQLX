@@ -36,6 +36,10 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 		} else {
 			out.WriteString(v.SQL())
 		}
+	case *ast.DatetimeDifference:
+		out.WriteString(v.RenderSQL(ast.DDLStyle{Keyword: f.kw, Expr: func(e ast.Expression) string {
+			return formatExpression(e, f.opts)
+		}}))
 	case *ast.ParenthesizedExpression:
 		if v == nil {
 			return

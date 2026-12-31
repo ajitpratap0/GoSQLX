@@ -110,8 +110,9 @@ type FunctionExtras struct {
 	// COUNT(ALL x). It is the counterpart of FunctionCall.Distinct.
 	All bool
 	// Approximate is Redshift's APPROXIMATE COUNT(DISTINCT x).
-	Approximate bool
-	LimitComma  bool // MariaDB aggregate LIMIT offset, count
+	Approximate  bool
+	LimitComma   bool // MariaDB aggregate LIMIT offset, count
+	NthValueFrom NthValueOrigin
 	// Tail holds the clauses written after the arguments (and any ORDER BY)
 	// inside the parentheses, as KeywordArgument values: JSON_VALUE(doc, p
 	// RETURNING SIGNED NULL ON EMPTY), JSON_QUERY(.. WITH ARRAY WRAPPER),

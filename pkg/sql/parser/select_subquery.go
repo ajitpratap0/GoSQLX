@@ -479,6 +479,10 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
 		return p.snowflakeSemanticView(ref)
 	}
+	if p.dialectTyped == dialect.Oracle && ref.NameQuote == 0 && len(ref.Name) == len("TABLE") &&
+		(p.peekTypeAt(1) == models.TokenTypeSelect || p.peekTypeAt(1) == models.TokenTypeWith) && equalsUpper(ref.Name, "TABLE") {
+		return p.parseCoverageOracleTableSubquery(ref)
+	}
 	call, err := p.parseFunctionCall(ref.Name)
 	if err != nil {
 		return err

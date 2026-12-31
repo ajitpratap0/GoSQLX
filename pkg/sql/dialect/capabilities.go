@@ -355,6 +355,12 @@ type Capabilities struct {
 	SupportsTableFunction bool
 }
 
+// SupportsNthValueOrigin reports whether NTH_VALUE permits an explicit FROM
+// FIRST or FROM LAST. MySQL implements FROM FIRST only.
+func (d Dialect) SupportsNthValueOrigin(last bool) bool {
+	return d == Oracle || d == Snowflake || (d == MySQL && !last)
+}
+
 // Capabilities returns the capability matrix for d.
 //
 // For Unknown, the returned Capabilities is the "permissive default": flags

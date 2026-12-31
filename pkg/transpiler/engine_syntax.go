@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
@@ -769,7 +770,8 @@ func (w *hazardWalk) checkCallSyntax(f *ast.FunctionCall, pos models.Location) {
 		w.requireChecked(hzKeep, pos)
 	}
 	w.checkCallName(f, pos)
-	if f.NullTreatment != "" {
+	if f.NullTreatment != "" && !(w.to == dMySQL && f.NullTreatment == "RESPECT NULLS" &&
+		f.Extras != nil && f.Extras.NthValueFrom == ast.NthValueFirst) {
 		w.requireChecked(hzNullTreatment, pos)
 	}
 	if len(f.WithinGroup) > 0 {
@@ -1080,6 +1082,17 @@ func oracleCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 		return ""
 	}
 	switch s := n.(type) {
+	case *ast.DatetimeDifference:
+		return "Oracle datetime difference " + s.TokenLiteral()
+	case *ast.TableReference:
+		if f := s.TableFunc; f != nil && f.NameQuote == 0 && len(f.Arguments) == 1 &&
+			strings.EqualFold(f.Name, "TABLE") {
+			if q, ok := f.Arguments[0].(*ast.SubqueryExpression); ok && q.Bare {
+				return "Oracle TABLE(subquery)"
+			}
+		}
+	case *ast.FunctionCall:
+		return nthValueOriginSyntax(s, to)
 	case *ast.CreateIndexStatement:
 		if s.Partitioning != nil && s.Partitioning.Type == "HASH" {
 			return "Oracle GLOBAL PARTITION BY HASH index"
@@ -1132,6 +1145,20 @@ func oracleCoverageUsingIndex(tail *ast.ConstraintTail) string {
 		if u.Options[i].Name != "TABLESPACE" {
 			return "Oracle USING INDEX " + u.Options[i].Name
 		}
+	}
+	return ""
+}
+
+func nthValueOriginSyntax(f *ast.FunctionCall, to keywords.SQLDialect) string {
+	if f.Extras == nil || f.Extras.NthValueFrom == ast.NthValueDefault {
+		return ""
+	}
+	origin := f.Extras.NthValueFrom
+	if !dialect.Dialect(to).SupportsNthValueOrigin(origin == ast.NthValueLast) {
+		return "NTH_VALUE " + origin.String()
+	}
+	if to == dMySQL && f.NullTreatment == "IGNORE NULLS" {
+		return "NTH_VALUE IGNORE NULLS"
 	}
 	return ""
 }

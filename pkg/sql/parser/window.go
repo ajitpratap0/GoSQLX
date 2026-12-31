@@ -223,6 +223,12 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		funcCall.EnsureExtras().Keep = keep
 	}
 
+	if p.currentToken.Token.Type == models.TokenTypeFrom && len(funcName) == len("NTH_VALUE") && p.coverageNthValueFromAhead(funcName) {
+		if err := p.parseCoverageNthValueFrom(funcCall); err != nil {
+			return nil, err
+		}
+	}
+
 	// Check for IGNORE NULLS / RESPECT NULLS (SQL:2016 null treatment).
 	// Used by LAG, LEAD, FIRST_VALUE, LAST_VALUE, NTH_VALUE in Snowflake,
 	// Oracle, BigQuery, etc. IGNORE arrives as TokenTypeKeyword; RESPECT is

@@ -412,6 +412,9 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		// re-render, e.g. `(a OR b) AND c` → `a OR b AND c` (see #519).
 		// Keep the wrapper before subscripts too: `(a)[1].c` must not become
 		// `a[1].c`, and `(a + b)[1]` must retain its operand grouping.
+		if p.dialectTyped == dialect.Oracle && p.coverageOracleDatetimeDifferenceAhead() {
+			return p.parseCoverageOracleDatetimeDifference(expr, parenPos)
+		}
 		return p.parseCompositeIndirection(&ast.ParenthesizedExpression{Expr: expr, Pos: parenPos})
 	}
 

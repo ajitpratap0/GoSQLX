@@ -217,6 +217,8 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Start = c.expr(v.Start)
 		copy.Length = c.expr(v.Length)
 		return c.result(&copy)
+	case *ast.DatetimeDifference:
+		return v.RenderSQL(ast.DDLStyle{Keyword: f.kw, Expr: f.exprSQL})
 	case *ast.IntervalExpression:
 		copy := *v
 		copy.ValueExpr = c.expr(v.ValueExpr)

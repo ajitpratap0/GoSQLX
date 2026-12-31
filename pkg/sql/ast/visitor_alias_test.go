@@ -59,6 +59,7 @@ var aliasCheckTypes = []any{
 	(*CreateTableStatement)(nil),
 	(*CreateViewStatement)(nil),
 	(*CubeExpression)(nil),
+	(*DatetimeDifference)(nil),
 	(*Delete)(nil),
 	(*DeleteStatement)(nil),
 	(*DescribeStatement)(nil),

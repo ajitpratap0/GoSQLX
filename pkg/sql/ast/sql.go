@@ -1108,6 +1108,10 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 		writeOpenXML(buf, f.Extras.OpenXML)
 	}
 	f.extrasRO().Keep.writeSQL(buf)
+	if origin := f.extrasRO().NthValueFrom; origin != NthValueDefault {
+		buf.WriteByte(' ')
+		buf.WriteString(origin.String())
+	}
 	// NullTreatment is IGNORE NULLS or RESPECT NULLS; anything else can only
 	// come from a hand-built AST and is dropped rather than written raw.
 	if NullTreatmentText(f.NullTreatment) != "" {

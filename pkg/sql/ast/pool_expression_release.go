@@ -514,6 +514,12 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = append(workQueue, e.Else)
 			}
 
+		case *DatetimeDifference:
+			if e.Difference != nil {
+				workQueue = append(workQueue, e.Difference)
+				e.Difference = nil
+			}
+
 		case *ParenthesizedExpression:
 			if e.Expr != nil {
 				workQueue = append(workQueue, e.Expr)

@@ -152,7 +152,7 @@ func refuseDuckDB(sql string, from, to keywords.SQLDialect) error {
 	if from == to || from != keywords.DialectDuckDB && to != keywords.DialectDuckDB || emptyinput.HoldsNoStatements(sql, from) {
 		return nil
 	}
-	if from == dOracle && vendorSyntaxNeeded(sql, from, to) {
+	if (from == dOracle || from == dSnowflake || from == dMySQL) && vendorSyntaxNeeded(sql, from, to) {
 		if err := checkOracleCoverageBeforeDuckDBRefusal(sql, from, to); err != nil {
 			return err
 		}

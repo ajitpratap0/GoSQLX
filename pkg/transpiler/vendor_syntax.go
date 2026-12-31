@@ -41,7 +41,14 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
-	if from == to || from != dBigQuery && from != dClickHouse && from != dOracle {
+	if from == to {
+		return false
+	}
+	switch from {
+	case dMySQL, dSnowflake:
+		return nthValueOriginNeeded(sql)
+	case dBigQuery, dClickHouse, dOracle:
+	default:
 		return false
 	}
 	first, special := vendorFirstBigQuery, vendorAnyByte
@@ -65,7 +72,10 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		for end < len(sql) && vendorBytes[sql[end]]&vendorWordByte != 0 {
 			end++
 		}
-		if vendorWord(sql[i:end], from) {
+		if word := sql[i:end]; vendorWord(word, from) {
+			if from == dOracle && strings.EqualFold(word, "table") && !oracleTableCallAhead(sql[end:]) {
+				continue
+			}
 			return true
 		}
 	}
@@ -96,7 +106,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
-	mark("imps", vendorFirstOracle)
+	mark("dimnpsty", vendorFirstOracle)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -104,12 +114,46 @@ var vendorBytes = func() (t [256]uint8) {
 	return t
 }()
 
+// nthValueOriginNeeded screens the dialects where NTH_VALUE is the only
+// form checked here. Find its fixed separator before folding the letters.
+func nthValueOriginNeeded(sql string) bool {
+	for start := 0; start < len(sql); {
+		at := strings.IndexByte(sql[start:], '_')
+		if at < 0 {
+			return false
+		}
+		at += start
+		if at >= len("nth") && at+len("_value") <= len(sql) &&
+			strings.EqualFold(sql[at-len("nth"):at+len("_value")], "nth_value") {
+			return true
+		}
+		start = at + 1
+	}
+	return false
+}
+
+// oracleTableCallAhead avoids a walk for the TABLE keyword in ordinary DDL.
+func oracleTableCallAhead(rest string) bool {
+	for i := 0; i < len(rest); i++ {
+		switch c := rest[i]; c {
+		case ' ', '\t', '\r', '\n', '\f', '\v':
+		case '(', '/', '-':
+			return true
+		default:
+			return c >= utf8.RuneSelf
+		}
+	}
+	return false
+}
+
 // vendorWord reports whether word belongs to a form of vendorSyntaxNeeded. The
 // first letters of the words are in vendorBytes.
 func vendorWord(word string, from keywords.SQLDialect) bool {
 	if from == dOracle {
 		return strings.EqualFold(word, "index") || strings.EqualFold(word, "modify") ||
-			strings.EqualFold(word, "partition") || strings.EqualFold(word, "subpartition")
+			strings.EqualFold(word, "partition") || strings.EqualFold(word, "subpartition") ||
+			strings.EqualFold(word, "day") || strings.EqualFold(word, "year") ||
+			strings.EqualFold(word, "table") || strings.EqualFold(word, "nth_value")
 	}
 	if from == dClickHouse {
 		if word[0] <= '9' {
@@ -164,6 +208,10 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 		name = clickHouseSyntax(n, w.to)
 	case dOracle:
 		name = oracleCoverageSyntax(n, w.to)
+	case dMySQL, dSnowflake:
+		if f, ok := n.(*ast.FunctionCall); ok {
+			name = nthValueOriginSyntax(f, w.to)
+		}
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})

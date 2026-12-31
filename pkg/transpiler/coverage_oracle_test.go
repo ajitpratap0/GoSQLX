@@ -46,3 +46,40 @@ func TestCoverageOracleAlterRefusals(t *testing.T) {
 		coverageOracleRefuses(t, tc.sql, tc.name, dPostgres, dMySQL, dBigQuery, keywords.DialectDuckDB)
 	}
 }
+
+func TestCoverageOracleQueryRefusals(t *testing.T) {
+	for _, tc := range []struct{ sql, name string }{
+		{"SELECT (a - b) DAY(9) TO SECOND FROM t", "DAY TO SECOND"},
+		{"SELECT (a - b) YEAR TO MONTH FROM t", "YEAR TO MONTH"},
+		{"SELECT * FROM TABLE(/* query */ SELECT nt FROM t)", "TABLE(subquery)"},
+		{"SELECT NTH_VALUE(a, 2) FROM LAST OVER (ORDER BY b) FROM t", "NTH_VALUE FROM LAST"},
+	} {
+		coverageOracleRefuses(t, tc.sql, tc.name, dPostgres, dMySQL, dBigQuery, keywords.DialectDuckDB)
+	}
+}
+
+func TestCoverageNthValueDirectionTranslation(t *testing.T) {
+	const first = "SELECT NTH_VALUE(a, 2) FROM FIRST RESPECT NULLS OVER (ORDER BY b) FROM t"
+	const last = "SELECT NTH_VALUE(a, 2) FROM LAST IGNORE NULLS OVER (ORDER BY b) FROM t"
+	for _, tc := range []struct {
+		from, to  keywords.SQLDialect
+		sql, want string
+	}{
+		{dOracle, dMySQL, first, "SELECT NTH_VALUE(a, 2) FROM FIRST RESPECT NULLS OVER (ORDER BY CASE WHEN b IS NULL THEN 1 ELSE 0 END, b) FROM t"},
+		{dMySQL, dOracle, first, "SELECT NTH_VALUE(a, 2) FROM FIRST RESPECT NULLS OVER (ORDER BY b NULLS FIRST) FROM t"},
+		{dOracle, dSnowflake, last, last},
+		{dSnowflake, dOracle, last, last},
+	} {
+		got, err := transpiler.Transpile(tc.sql, tc.from, tc.to)
+		if err != nil || got != tc.want {
+			t.Errorf("%s to %s: %q, %v", tc.from, tc.to, got, err)
+		}
+	}
+	for _, from := range []keywords.SQLDialect{dMySQL, dSnowflake} {
+		_, err := transpiler.Transpile(first, from, dBigQuery)
+		var unsupported *transpiler.UnsupportedConstructError
+		if !errors.As(err, &unsupported) || !strings.Contains(unsupported.Construct, "NTH_VALUE FROM FIRST") {
+			t.Errorf("%s to %s: %v", from, dBigQuery, err)
+		}
+	}
+}

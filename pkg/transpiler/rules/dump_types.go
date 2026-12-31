@@ -136,7 +136,9 @@ func signedCast(e ast.Expression, to keywords.SQLDialect, construct string) (ast
 	case keywords.DialectSQLite:
 		typ = "INTEGER"
 	case keywords.DialectClickHouse:
-		typ = "Int64"
+		// A cast of NULL to a plain Int64 is an error.
+		// https://clickhouse.com/docs/sql-reference/functions/type-conversion-functions#cast
+		typ = "Nullable(Int64)"
 	case keywords.DialectBigQuery:
 		typ = "INT64"
 	}
@@ -146,18 +148,11 @@ func signedCast(e ast.Expression, to keywords.SQLDialect, construct string) (ast
 		if _, err := strconv.ParseInt(prefix, 10, 64); err != nil {
 			return nil, construct, rangeHint
 		}
-		if !integerText(e) || prefix != strings.TrimSpace(text) {
-			switch to {
-			case keywords.DialectClickHouse:
-				return nil, construct, "supply a whole number or explicitly parse the integer prefix before using toInt64OrZero"
-			case keywords.DialectOracle, keywords.DialectSnowflake, keywords.DialectBigQuery, keywords.DialectRedshift:
-				// Oracle treats the empty string as NULL. Casting decimal
-				// text to NUMBER would round instead of reading its prefix.
-				// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Nulls.html
-				e = strLit(prefix)
-			}
-		} else if to == keywords.DialectClickHouse {
-			e = strLit(strings.TrimPrefix(strings.TrimSpace(text), "+"))
+		if to != keywords.DialectSQLite && (!integerText(e) || prefix != text) {
+			// The other targets reject the text, round it or, in Oracle,
+			// read an empty string as NULL.
+			// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Nulls.html
+			e = strLit(strings.TrimPrefix(prefix, "+"))
 		}
 	} else if lit, ok := unparen(e).(*ast.LiteralValue); ok && lit.Type == "null" {
 		if to == keywords.DialectClickHouse {
@@ -292,7 +287,10 @@ func dumpNumber(e ast.Expression) bool {
 // https://clickhouse.com/docs/sql-reference/functions/conditional-functions#if
 func mysqlIf(f *ast.FunctionCall, to keywords.SQLDialect, predicate func(ast.Expression) bool) ast.Expression {
 	a := f.Arguments
-	if _, boolean := boolLiteral(unparen(a[0])); !boolean && !predicate(a[0]) {
+	// SQLite reads a number or the leading number of a text as MySQL does,
+	// but finds any text unequal to 0.
+	// https://www.sqlite.org/lang_expr.html#boolean_expressions
+	if _, boolean := boolLiteral(unparen(a[0])); to != keywords.DialectSQLite && !boolean && !predicate(a[0]) {
 		a[0] = &ast.BinaryExpression{Left: a[0], Operator: "<>", Right: intLit(0)}
 	}
 	switch to {

@@ -169,3 +169,5 @@ SELECT dept, STRING_AGG(DISTINCT dept, ',' ORDER BY dept DESC) FROM users GROUP 
 SELECT STRING_AGG(id::text, '|' ORDER BY id) FILTER (WHERE id > 1) FROM users
 SELECT id, STRING_AGG(name, ',') OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
 SELECT STRING_AGG(name, ',') FROM users WHERE id < 0
+SELECT id, TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI') FROM users ORDER BY id
+SELECT DATE_TRUNC('month', created_at), COUNT(*) FROM users GROUP BY DATE_TRUNC('month', created_at) ORDER BY 1

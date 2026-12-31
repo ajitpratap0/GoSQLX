@@ -145,3 +145,7 @@ INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON 
 ? SELECT id, name, dept FROM users ORDER BY id
 CREATE TABLE stock (sku INT PRIMARY KEY, qty INT); INSERT INTO stock (sku, qty) VALUES (1, 5), (2, 6); INSERT INTO stock (sku, qty) VALUES (1, 10), (3, 7) ON DUPLICATE KEY UPDATE qty = qty + VALUES(qty)
 ? SELECT sku, qty FROM stock ORDER BY sku
+SELECT id, IF(salary > 60000, 'high', 'low'), IFNULL(dept, '-') FROM users ORDER BY id
+SELECT id, CAST(salary AS SIGNED), LOCATE('a', name) FROM users ORDER BY id
+SELECT id, DATE_FORMAT(created_at, '%Y-%m') FROM users ORDER BY id
+SELECT id, DATE_ADD(created_at, INTERVAL 1 MONTH) FROM users ORDER BY id

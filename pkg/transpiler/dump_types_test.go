@@ -58,7 +58,7 @@ func TestDumpSigned(t *testing.T) {
 		{dSQLServer, "CAST(ROUND(n, 0) AS BIGINT), CAST(ROUND(-3.7, 0) AS BIGINT), CAST('42' AS BIGINT)"},
 		{dSQLite, "CAST(CASE WHEN TYPEOF(n) = 'real' THEN ROUND(n, 0) ELSE n END AS INTEGER), CAST(ROUND(-3.7, 0) AS INTEGER), CAST('42' AS INTEGER)"},
 		{dOracle, "CAST(n AS NUMBER(19)), CAST(-3.7 AS NUMBER(19)), CAST('42' AS NUMBER(19))"},
-		{dClickHouse, "CAST(ROUND(n, 0) AS Int64), CAST(ROUND(-3.7, 0) AS Int64), CAST('42' AS Int64)"},
+		{dClickHouse, "CAST(ROUND(n, 0) AS Nullable(Int64)), CAST(ROUND(-3.7, 0) AS Nullable(Int64)), CAST('42' AS Nullable(Int64))"},
 	} {
 		for _, from := range []keywords.SQLDialect{dMySQL, dMariaDB} {
 			wantTranspiled(t, sql, from, tc.to, "SELECT "+tc.want+" FROM t")
@@ -69,12 +69,13 @@ func TestDumpSigned(t *testing.T) {
 		in, out string
 	}{
 		{dSQLite, "CAST('12abc' AS SIGNED), CAST('' AS SIGNED)", "CAST('12abc' AS INTEGER), CAST('' AS INTEGER)"},
-		{dPostgres, "CAST('12abc' AS SIGNED)", "CAST('12abc' AS BIGINT)"},
+		{dPostgres, "CAST('12abc' AS SIGNED)", "CAST('12' AS BIGINT)"},
 		{dOracle, "CAST('' AS SIGNED), CONVERT('12abc', SIGNED)", "CAST('0' AS NUMBER(19)), CAST('12' AS NUMBER(19))"},
 		{dSQLite, "CAST('9007199254740993' AS SIGNED), CAST(9007199254740993 AS SIGNED)", "CAST('9007199254740993' AS INTEGER), CAST(9007199254740993 AS INTEGER)"},
 		{dSQLServer, "CAST(3.7 AS SIGNED), CAST(7 AS SIGNED)", "CAST(ROUND(3.7, 0) AS BIGINT), CAST(7 AS BIGINT)"},
-		{dClickHouse, "CAST(' -42 ' AS SIGNED)", "CAST('-42' AS Int64)"},
-		{dClickHouse, "CAST(2.5 AS SIGNED)", "CAST(3 AS Int64)"},
+		{dClickHouse, "CAST(' -42 ' AS SIGNED)", "CAST('-42' AS Nullable(Int64))"},
+		{dClickHouse, "CAST('12abc' AS SIGNED), CONVERT('', SIGNED)", "CAST('12' AS Nullable(Int64)), CAST('0' AS Nullable(Int64))"},
+		{dClickHouse, "CAST(2.5 AS SIGNED)", "CAST(3 AS Nullable(Int64))"},
 		{dSQLServer, "CAST(9.9 AS SIGNED)", "CAST(10 AS BIGINT)"},
 		{dSQLite, "CAST(9007199254740993.5 AS SIGNED)", "CAST(9007199254740994 AS INTEGER)"},
 		{dSQLite, "CAST(NULL AS SIGNED)", "CAST(NULL AS INTEGER)"},
@@ -91,9 +92,6 @@ func TestDumpSigned(t *testing.T) {
 		{dPostgres, "CAST(LOWER(x) AS SIGNED)", "SIGNED"},
 		{dSQLite, "CONVERT(LOWER(x), SIGNED)", "CONVERT"},
 		{dOracle, "CONVERT(x, UNSIGNED)", "UNSIGNED"},
-		{dClickHouse, "CAST('12abc' AS SIGNED)", "SIGNED"},
-		{dClickHouse, "CAST('3.7' AS SIGNED)", "SIGNED"},
-		{dClickHouse, "CONVERT('', SIGNED)", "CONVERT"},
 	} {
 		if uc := wantRefusal(t, "SELECT "+tc.in+" FROM t", dMariaDB, tc.to, tc.construct); uc != nil && (uc.Pos.Line == 0 || uc.Hint == "") {
 			t.Errorf("missing position or hint for %s", tc.in)

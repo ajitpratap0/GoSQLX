@@ -71,3 +71,4 @@ CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHE
 SELECT id, substring(name, 2, id - 3) FROM users ORDER BY id
 SELECT groupConcat(name) FROM users WHERE id = 1
 SELECT groupConcat('; ')(name) FROM users WHERE id = 2
+SELECT id FROM users QUALIFY ROW_NUMBER() OVER (PARTITION BY dept ORDER BY id) = 1 ORDER BY id

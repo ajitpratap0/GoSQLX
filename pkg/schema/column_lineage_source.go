@@ -185,7 +185,8 @@ func (t *columnTracer) source(scope *lineageScope, visible func() *lineageRelati
 	case m != nil && m.Dialect != nil && m.Dialect.Query != nil:
 		src.rel = t.query(m.Dialect.Query, scope.env, inner)
 	case m != nil && m.Dialect != nil && m.Dialect.File:
-		src.rel = unknownRelation(lineageIssue("unsupported FROM item %q", what))
+		// The name is a path or URL, not a table: the message leaves it out.
+		src.rel = unknownRelation(lineageIssue("unsupported file in FROM"))
 	case ref.Subquery != nil:
 		src.rel = t.query(ref.Subquery, scope.env, inner)
 	case ref.SetSubquery != nil:

@@ -85,7 +85,8 @@ func TestTranspileSameMeaningAllowances(t *testing.T) {
 			sql:  "SELECT DISTINCT ON (user_id) user_id, id FROM orders ORDER BY user_id, created_at DESC",
 			want: "SELECT DISTINCT ON (user_id) user_id, id FROM orders ORDER BY user_id, created_at DESC NULLS FIRST"},
 		{name: "DISTINCT ON to MySQL", from: dPostgres, to: dMySQL,
-			sql: "SELECT DISTINCT ON (a) a, b FROM t ORDER BY a", refusal: "DISTINCT ON"},
+			sql:  "SELECT DISTINCT ON (a) a, b FROM t ORDER BY a",
+			want: "SELECT a, b FROM (SELECT a, b, ROW_NUMBER() OVER (PARTITION BY a ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a) AS distinct_on_row, CASE WHEN a IS NULL THEN 1 ELSE 0 END AS distinct_on_sort FROM t) distinct_on WHERE distinct_on_row = 1 ORDER BY distinct_on_sort, a"},
 
 		{name: "ENGINE=Memory to MySQL", from: dClickHouse, to: dMySQL,
 			sql:  "CREATE TEMPORARY TABLE tmp2 ENGINE = Memory AS SELECT 1 AS a",

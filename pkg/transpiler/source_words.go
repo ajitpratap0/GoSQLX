@@ -14,7 +14,10 @@
 
 package transpiler
 
-import "math/bits"
+import (
+	"math/bits"
+	"strings"
+)
 
 // wordSet is a set of the words below. Most stages of transpile act only on
 // constructs spelled with one of them, so the source text is searched once for
@@ -76,6 +79,10 @@ const (
 	wordLocate
 	wordSigned
 	wordMid // MySQL takes no space before the parenthesis
+	wordLateral
+	wordIndex
+	wordPlan
+	wordLock
 	// The functions, not the joins.
 	wordLeftCall
 	wordLeftSpaceCall
@@ -83,21 +90,25 @@ const (
 	wordRightSpaceCall
 )
 
-// sourceWords are the lower-case words in the order of the constants.
+// sourceWords are the lower-case words in the order of the constants. A bar
+// separates words that share a constant, as no stage tells them apart.
 var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "intersect", "minus", "all",
 	"greatest", "least", "regexp", "update", "delete", "left", "substr", "trim", "if", "filter", "distinct",
 	"decode", "equal", "window", "materialized",
 	"bool", "every", "role", "tval", "currval", "duplicate", "offset", "join", "public", "big",
 	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "string_agg", "group_concat", "groupconcat", "listagg", "date", "time", "interval", "to_char", "now", "qualify", "locate", "signed", "mid(",
+	"apply|lateral", "index|key", "priority|quick|delayed|straight|ignore", "with|option|lock|read|snapshot|serializable|force",
 	"left(", "left (", "right(", "right ("}
 
 // wordStarts[0] and wordStarts[1] hold the words with a given first and
 // second byte, in either letter case.
 var wordStarts = func() (t [2][256]wordSet) {
-	for k, w := range sourceWords {
-		for i := range t {
-			t[i][w[i]] |= 1 << k
-			t[i][w[i]&^0x20] |= 1 << k
+	for k, words := range sourceWords {
+		for w := range strings.SplitSeq(words, "|") {
+			for i := range t {
+				t[i][w[i]] |= 1 << k
+				t[i][w[i]&^0x20] |= 1 << k
+			}
 		}
 	}
 	return t
@@ -110,12 +121,27 @@ func findWords(sql string) wordSet {
 	for i := 0; i+1 < len(sql); i++ {
 		m := wordStarts[0][sql[i]] & wordStarts[1][sql[i+1]] &^ found
 		for ; m != 0; m &= m - 1 {
-			if hasPrefixFold(sql[i:], sourceWords[bits.TrailingZeros64(uint64(m))]) {
+			if hasAnyPrefixFold(sql[i:], sourceWords[bits.TrailingZeros64(uint64(m))]) {
 				found |= m & -m
 			}
 		}
 	}
 	return found
+}
+
+// hasAnyPrefixFold reports whether s starts with one of the lower-case words,
+// which a bar separates, ignoring case.
+func hasAnyPrefixFold(s, words string) bool {
+	for {
+		w, rest, more := strings.Cut(words, "|")
+		if hasPrefixFold(s, w) {
+			return true
+		}
+		if !more {
+			return false
+		}
+		words = rest
+	}
 }
 
 // hasPrefixFold reports whether s starts with the lower-case ASCII word w,

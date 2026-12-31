@@ -30,8 +30,20 @@ func expandPositions(s *ast.SelectStatement, g groupingSupport, from keywords.SQ
 		}
 	}
 	if !g.positions {
-		for i, k := range s.GroupBy {
-			s.GroupBy[i] = selectedKey(k, s.Columns)
+		// A constant splits no group, so its position goes when another key
+		// stays. As the last key it stays: without GROUP BY an aggregate
+		// returns a row for empty input.
+		keys := make([]ast.Expression, 0, len(s.GroupBy))
+		for _, k := range s.GroupBy {
+			if _, ok := k.(*ast.LiteralValue); ok {
+				if item, _, ok := resolveSelectItem(k, s.Columns); ok && constantGroupKey(item, dSQLServer) {
+					continue
+				}
+			}
+			keys = append(keys, selectedKey(k, s.Columns))
+		}
+		if len(keys) > 0 {
+			s.GroupBy = keys
 		}
 	}
 	for _, k := range s.GroupBy {

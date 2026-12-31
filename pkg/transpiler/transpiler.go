@@ -210,6 +210,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		words = findWords(sql)
 	}
 	groupingCalls := words.has(wordGrouping)
+	hints := from != to && needsHints(sql, from, words)
 	nameCase := nameCaseNeeded(sql, from, to, prefilter)
 	population := populationAggregatesNeeded(sql, from, to, prefilter)
 	// Bind parameters and variables need the source token order (params.go).
@@ -356,6 +357,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			}
 			stmt = translateDML(stmt, from, to, i, &refused)
 			tree.Statements[i] = stmt
+			if err := translateQueryForms(stmt, from, to, words, hints); err != nil {
+				refused.add(i, err)
+				continue
+			}
 		}
 		if err := applyRules(ruleList, stmt); err != nil {
 			refused.add(i, err)

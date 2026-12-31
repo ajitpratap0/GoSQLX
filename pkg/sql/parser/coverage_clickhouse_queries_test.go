@@ -167,3 +167,33 @@ func TestClickHouseQueryJSONPaths(t *testing.T) {
 		rejectClickHouseQueryIn(t, sql, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLite, keywords.DialectGeneric)
 	}
 }
+
+func TestClickHouseQueryArrayJoinsFillAndTotals(t *testing.T) {
+	tree := clickHouseQueryTree(t, "SELECT * FROM t ARRAY JOIN a AS b INNER JOIN u ON b = u.b LEFT ARRAY JOIN c").(*ast.SelectStatement)
+	joins := tree.DialectExtras().ArrayJoins
+	if len(tree.Joins) != 1 || len(joins) != 2 || joins[0].After != 0 || joins[1].After != 1 || !joins[1].Clause.Left {
+		t.Fatalf("unexpected normal and array joins: %#v, %#v", tree.Joins, joins)
+	}
+	if elem := joins[0].Clause.Elements[0]; elem.Alias != "b" || elem.Expr.(*ast.Identifier).Name != "a" {
+		t.Fatalf("unexpected array join element: %#v", elem)
+	}
+	fill := clickHouseQueryTree(t, "SELECT a FROM t ORDER BY a WITH FILL FROM 1 TO 10 STEP 2 STALENESS 3").(*ast.SelectStatement).OrderBy[0].WithFill
+	if len(fill.Children()) != 4 || fill.Staleness.(*ast.LiteralValue).SQL() != "3" {
+		t.Fatalf("unexpected fill bounds: %#v", fill)
+	}
+	totals := clickHouseQueryTree(t, "SELECT count() FROM t WITH TOTALS").(*ast.SelectStatement)
+	if len(totals.GroupBy) != 0 || !totals.DialectExtras().GroupByModifiers.WithTotals {
+		t.Fatalf("unexpected grouping for standalone WITH TOTALS: %#v", totals.DialectExtras())
+	}
+}
+
+func TestClickHouseQueryArrayJoinsFillAndTotalsDialectGates(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT * FROM t ARRAY JOIN a AS b INNER JOIN u ON b = u.b",
+		"SELECT * FROM t ARRAY JOIN a ARRAY JOIN b",
+		"SELECT a FROM t ORDER BY a WITH FILL FROM 1 TO 10 STEP 2 STALENESS 3",
+		"SELECT count() FROM t WITH TOTALS",
+	} {
+		rejectClickHouseQueryIn(t, sql, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectDuckDB, keywords.DialectGeneric)
+	}
+}

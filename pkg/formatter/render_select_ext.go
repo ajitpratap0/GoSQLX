@@ -184,11 +184,7 @@ func writeIntoFileOptions(sb *strings.Builder, clause string, opts []ast.IntoFil
 // arrayJoinSQL renders a ClickHouse [LEFT] ARRAY JOIN clause.
 func arrayJoinSQL(a *ast.ArrayJoinClause, f *nodeFormatter) string {
 	var sb strings.Builder
-	if a.Left {
-		sb.WriteString(f.kw("LEFT ARRAY JOIN"))
-	} else {
-		sb.WriteString(f.kw("ARRAY JOIN"))
-	}
+	sb.WriteString(f.kw(a.Keyword()))
 	sb.WriteString(" ")
 	for i, e := range a.Elements {
 		if i > 0 {
@@ -197,9 +193,11 @@ func arrayJoinSQL(a *ast.ArrayJoinClause, f *nodeFormatter) string {
 		sb.WriteString(f.exprSQL(e.Expr))
 		if e.Alias != "" {
 			sb.WriteString(" ")
-			sb.WriteString(f.kw("AS"))
-			sb.WriteString(" ")
-			sb.WriteString(ast.QuoteName(e.Alias))
+			if !e.AliasBare {
+				sb.WriteString(f.kw("AS"))
+				sb.WriteString(" ")
+			}
+			sb.WriteString(ast.QuoteNameWith(e.Alias, e.AliasQuote))
 		}
 	}
 	return sb.String()
@@ -210,6 +208,9 @@ func arrayJoinSQL(a *ast.ArrayJoinClause, f *nodeFormatter) string {
 func groupBySQL(s *ast.SelectStatement, f *nodeFormatter) string {
 	m := selectExtras(s).GroupByModifiers
 	if len(s.GroupBy) == 0 && !m.All {
+		if m.WithTotals {
+			return f.kw("WITH TOTALS")
+		}
 		return ""
 	}
 	var sb strings.Builder
@@ -720,4 +721,21 @@ func containsFoldASCII(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func writeInterleavedJoins(sb *strings.Builder, joins []ast.JoinClause, arrays []ast.ArrayJoinPlacement, f *nodeFormatter) {
+	next := 0
+	for i := 0; i <= len(joins); i++ {
+		for next < len(arrays) && arrays[next].After == i {
+			sb.WriteString(f.clauseSep())
+			sb.WriteString(arrayJoinSQL(arrays[next].Clause, f))
+			next++
+		}
+		if i < len(joins) {
+			if !joins[i].Comma {
+				sb.WriteString(f.clauseSep())
+			}
+			sb.WriteString(joinSQL(&joins[i], f))
+		}
+	}
 }

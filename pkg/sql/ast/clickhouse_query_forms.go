@@ -84,3 +84,96 @@ func explainSettingsSQL(settings []QuerySetting) string {
 	writeQuerySettings(buf, settings)
 	return buf.String()
 }
+
+// Keyword gives the written ARRAY JOIN kind, including any explicit prefix.
+func (a *ArrayJoinClause) Keyword() string {
+	switch {
+	case a.Left:
+		return "LEFT ARRAY JOIN"
+	case a.Inner:
+		return "INNER ARRAY JOIN"
+	default:
+		return "ARRAY JOIN"
+	}
+}
+
+func (a *ArrayJoinClause) writeSQL(buf *bytes.Buffer) {
+	buf.WriteString(a.Keyword())
+	buf.WriteByte(' ')
+	for i, e := range a.Elements {
+		if i > 0 {
+			buf.WriteString(", ")
+		}
+		writeExpr(buf, e.Expr)
+		if e.Alias != "" {
+			if e.AliasBare {
+				buf.WriteByte(' ')
+			} else {
+				buf.WriteString(" AS ")
+			}
+			writeNameQ(buf, e.Alias, e.AliasQuote)
+		}
+	}
+}
+
+func releaseArrayJoin(a *ArrayJoinClause, mode releaseMode) {
+	if a == nil {
+		return
+	}
+	for i := range a.Elements {
+		releaseExpression(a.Elements[i].Expr, mode)
+	}
+	clear(a.Elements)
+	a.Elements = nil
+}
+
+func appendArrayJoinChildren(dst []Node, a *ArrayJoinClause) []Node {
+	if a != nil {
+		for i := range a.Elements {
+			dst = appendExprChild(dst, a.Elements[i].Expr)
+		}
+	}
+	return dst
+}
+
+func (s *SelectStatement) appendInterleavedJoinChildren(dst []Node, arrays []ArrayJoinPlacement) []Node {
+	next := 0
+	for i := 0; i <= len(s.Joins); i++ {
+		for next < len(arrays) && arrays[next].After == i {
+			dst = appendArrayJoinChildren(dst, arrays[next].Clause)
+			next++
+		}
+		if i < len(s.Joins) {
+			dst = append(dst, &s.Joins[i])
+		}
+	}
+	return dst
+}
+
+func (s *SelectStatement) writeInterleavedJoins(buf *bytes.Buffer, arrays []ArrayJoinPlacement) {
+	next := 0
+	for i := 0; i <= len(s.Joins); i++ {
+		for next < len(arrays) && arrays[next].After == i {
+			buf.WriteByte(' ')
+			arrays[next].Clause.writeSQL(buf)
+			next++
+		}
+		if i < len(s.Joins) {
+			if !s.Joins[i].Comma {
+				buf.WriteByte(' ')
+			}
+			writeJoin(buf, &s.Joins[i])
+		}
+	}
+}
+
+func releaseWithFill(w *WithFillClause, mode releaseMode) {
+	if w == nil {
+		return
+	}
+	releaseExpression(w.From, mode)
+	releaseExpression(w.To, mode)
+	releaseExpression(w.Step, mode)
+	releaseExpression(w.Staleness, mode)
+	*w = WithFillClause{}
+}

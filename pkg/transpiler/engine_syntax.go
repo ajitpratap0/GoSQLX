@@ -484,6 +484,10 @@ func clickHouseQueryExpressionSyntax(n ast.Node, to keywords.SQLDialect) string 
 		return "ClickHouse table function SETTINGS argument"
 	case *ast.JSONArrayPathExpression:
 		return "ClickHouse JSON [] path access"
+	case *ast.WithFillClause:
+		if e.Staleness != nil {
+			return "ClickHouse WITH FILL STALENESS"
+		}
 	case *ast.AliasedExpression:
 		if e.Nested {
 			return "ClickHouse AS alias inside an expression"

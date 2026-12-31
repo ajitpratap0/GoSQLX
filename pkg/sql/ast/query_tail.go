@@ -117,6 +117,7 @@ func (t *QueryTail) release(mode releaseMode) {
 	}
 	for i := range t.OrderBy {
 		releaseExpression(t.OrderBy[i].Expression, mode)
+		releaseWithFill(t.OrderBy[i].WithFill, mode)
 	}
 	releaseExpression(t.LimitExpr, mode)
 	releaseExpression(t.OffsetExpr, mode)

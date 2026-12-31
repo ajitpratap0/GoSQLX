@@ -293,16 +293,14 @@ func (s SelectStatement) Children() []Node {
 	for i := range s.From {
 		children = append(children, &s.From[i])
 	}
-	for i := range s.Joins {
-		children = append(children, &s.Joins[i])
-	}
-	if s.ArrayJoin != nil {
-		for i := range s.ArrayJoin.Elements {
-			if e := s.ArrayJoin.Elements[i].Expr; e != nil {
-				children = append(children, e)
-			}
+	if arrays := s.extrasRO().ArrayJoins; len(arrays) > 0 {
+		children = s.appendInterleavedJoinChildren(children, arrays)
+	} else {
+		for i := range s.Joins {
+			children = append(children, &s.Joins[i])
 		}
 	}
+	children = appendArrayJoinChildren(children, s.ArrayJoin)
 	if s.Sample != nil {
 		children = append(children, s.Sample)
 	}

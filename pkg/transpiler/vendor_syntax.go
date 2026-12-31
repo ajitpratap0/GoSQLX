@@ -97,7 +97,7 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcdsae", vendorFirstClickHouse)
+	mark("0123456789nivpcdsaet", vendorFirstClickHouse)
 	mark("(,[", vendorEmptyListByte)
 	mark(":^@", vendorPathByte)
 	for c := utf8.RuneSelf; c < len(t); c++ {
@@ -122,13 +122,15 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			// DESC is mostly a sort order: the caller looks at the statement.
 			return strings.EqualFold(word, "view")
 		case 5:
-			return strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
+			return strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone") || strings.EqualFold(word, "array")
 		case 6:
-			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
+			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile") || strings.EqualFold(word, "totals")
 		case 7:
 			return strings.EqualFold(word, "explain")
 		case 8:
 			return strings.EqualFold(word, "describe") || strings.EqualFold(word, "settings")
+		case 9:
+			return strings.EqualFold(word, "staleness")
 		}
 		return false
 	}
@@ -260,7 +262,7 @@ func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
 func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch s := n.(type) {
 	case *ast.SelectStatement:
-		return clickHouseSelectSettingsSyntax(s)
+		return clickHouseSelectQuerySyntax(s)
 	case *ast.JoinClause:
 		if s.Type == "PASTE" {
 			return "ClickHouse PASTE JOIN"

@@ -18,9 +18,17 @@ import "github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 
 // Existing top-level query settings retain their translation rules. Settings
 // at a newly supported query boundary have no corresponding target clause.
-func clickHouseSelectSettingsSyntax(s *ast.SelectStatement) string {
-	if s.Extras != nil && s.Extras.LocalSettings {
-		return "ClickHouse query SETTINGS"
+func clickHouseSelectQuerySyntax(s *ast.SelectStatement) string {
+	if x := s.Extras; x != nil {
+		if len(x.ArrayJoins) != 0 {
+			return "ClickHouse interleaved ARRAY JOIN"
+		}
+		if len(s.GroupBy) == 0 && !x.GroupByModifiers.All && x.GroupByModifiers.WithTotals {
+			return "ClickHouse WITH TOTALS"
+		}
+		if x.LocalSettings {
+			return "ClickHouse query SETTINGS"
+		}
 	}
 	return clickHouseMapSettingsSyntax(s.Settings)
 }

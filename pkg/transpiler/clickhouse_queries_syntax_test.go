@@ -51,3 +51,10 @@ func TestClickHouseQueryJSONPathRefusals(t *testing.T) {
 	wantRefusal(t, "SELECT json.a.b[].c FROM t", dClickHouse, dPostgres, "JSON [] path access")
 	wantRefusal(t, "SELECT json.@a FROM t", dClickHouse, dPostgres, "JSON .@ path access")
 }
+
+func TestClickHouseQueryArrayJoinsFillAndTotalsRefusals(t *testing.T) {
+	wantRefusal(t, "SELECT * FROM t ARRAY JOIN a AS b INNER JOIN u ON b = u.b",
+		dClickHouse, dPostgres, "ARRAY JOIN")
+	wantRefusal(t, "SELECT a FROM t ORDER BY a WITH FILL STALENESS 3", dClickHouse, dPostgres, "WITH FILL STALENESS")
+	wantRefusal(t, "SELECT count() FROM t WITH TOTALS", dClickHouse, dPostgres, "WITH TOTALS")
+}

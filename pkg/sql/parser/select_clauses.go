@@ -1143,7 +1143,7 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 	return p.orderPop(base), nil
 }
 
-// parseClickHouseWithFill consumes "WITH FILL [FROM x] [TO y] [STEP z]" and
+// parseClickHouseWithFill consumes "WITH FILL [FROM x] [TO y] [STEP z] [STALENESS n]" and
 // models it into a *ast.WithFillClause so it can round-trip.
 func (p *Parser) parseClickHouseWithFill() (*ast.WithFillClause, error) {
 	pos := p.currentLocation()
@@ -1174,6 +1174,10 @@ func (p *Parser) parseClickHouseWithFill() (*ast.WithFillClause, error) {
 				return nil, err
 			}
 			fill.Step = e
+		case len(v) == len("STALENESS") && p.isUnquotedWord("STALENESS"):
+			if err := p.parseFillStaleness(fill); err != nil {
+				return nil, err
+			}
 		default:
 			return fill, nil
 		}
@@ -1367,65 +1371,6 @@ func (p *Parser) parseForClause() (*ast.ForClause, error) {
 	}
 
 	return forClause, nil
-}
-
-// parseArrayJoinClause parses ClickHouse [LEFT] ARRAY JOIN expr [AS alias], ...
-// Returns nil if the current token is not ARRAY (or LEFT ARRAY).
-func (p *Parser) parseArrayJoinClause() (*ast.ArrayJoinClause, error) {
-	isLeft := false
-
-	// Detect LEFT ARRAY JOIN
-	if p.isType(models.TokenTypeLeft) && p.peekToken().Token.Type == models.TokenTypeArray {
-		isLeft = true
-	}
-
-	if !p.isType(models.TokenTypeArray) && !isLeft {
-		return nil, nil
-	}
-
-	pos := p.currentLocation()
-	if isLeft {
-		p.advance() // Consume LEFT
-	}
-
-	// Must be ARRAY
-	if !p.isType(models.TokenTypeArray) {
-		return nil, nil
-	}
-	p.advance() // Consume ARRAY
-
-	// Must be JOIN
-	if !p.isType(models.TokenTypeJoin) {
-		return nil, p.expectedError("JOIN after ARRAY")
-	}
-	p.advance() // Consume JOIN
-
-	clause := &ast.ArrayJoinClause{Left: isLeft, Pos: pos}
-	for {
-		expr, err := p.parseExpression()
-		if err != nil {
-			return nil, err
-		}
-		elem := ast.ArrayJoinElement{Expr: expr}
-		// Optional alias: AS name or bare name
-		if p.isType(models.TokenTypeAs) {
-			p.advance() // Consume AS
-			if !p.isIdentifier() {
-				return nil, p.expectedError("alias after AS in ARRAY JOIN")
-			}
-			elem.Alias = p.currentToken.Token.Value
-			p.advance()
-		} else if p.canBeAlias() {
-			elem.Alias = p.currentToken.Token.Value
-			p.advance()
-		}
-		clause.Elements = append(clause.Elements, elem)
-		if !p.isType(models.TokenTypeComma) {
-			break
-		}
-		p.advance() // Consume comma
-	}
-	return clause, nil
 }
 
 // isOrderByAll reports whether the current token is the ALL of ClickHouse's,

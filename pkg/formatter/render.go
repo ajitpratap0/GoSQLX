@@ -397,6 +397,10 @@ func writeFromClause(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatt
 	}
 	sb.WriteString(strings.Repeat("(", ast.JoinOpenParens(s.Joins)))
 	sb.WriteString(strings.Join(froms, ", "))
+	if arrays := selectExtras(s).ArrayJoins; len(arrays) > 0 {
+		writeInterleavedJoins(sb, s.Joins, arrays, f)
+		return
+	}
 	for i := range s.Joins {
 		if !s.Joins[i].Comma {
 			sb.WriteString(f.clauseSep())
@@ -1573,6 +1577,9 @@ func orderBySQL(orders []ast.OrderByExpression) string {
 			}
 			if w.Step != nil {
 				s += " STEP " + exprSQL(w.Step)
+			}
+			if w.Staleness != nil {
+				s += " STALENESS " + exprSQL(w.Staleness)
 			}
 		}
 		parts[i] = s

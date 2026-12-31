@@ -412,12 +412,13 @@ type OrderByExpression struct {
 	Collate *LiteralValue
 }
 
-// WithFillClause — ClickHouse "WITH FILL [FROM x] [TO y] [STEP z]".
+// WithFillClause is ClickHouse WITH FILL [FROM x] [TO y] [STEP z] [STALENESS n].
 type WithFillClause struct {
-	From Expression
-	To   Expression
-	Step Expression
-	Pos  models.Location
+	From      Expression
+	To        Expression
+	Step      Expression
+	Staleness Expression
+	Pos       models.Location
 }
 
 func (w *WithFillClause) expressionNode()     {}
@@ -433,7 +434,7 @@ func (w WithFillClause) Children() []Node {
 	if w.Step != nil {
 		out = append(out, w.Step)
 	}
-	return out
+	return appendExprChild(out, w.Staleness)
 }
 
 func (*OrderByExpression) expressionNode()        {}
@@ -1396,18 +1397,27 @@ func (c ConnectByClause) Children() []Node {
 // via TABLESAMPLE, but this implementation targets SAMPLE).
 // Value is stored as a raw string to preserve the original representation
 // (e.g., "0.1", "1000", "1/10").
-// ArrayJoinClause represents a ClickHouse ARRAY JOIN or LEFT ARRAY JOIN clause.
-// Syntax: [LEFT] ARRAY JOIN expr [AS alias], expr [AS alias], ...
+// ArrayJoinClause represents a ClickHouse [LEFT | INNER] ARRAY JOIN clause.
 type ArrayJoinClause struct {
 	Left     bool               // true for LEFT ARRAY JOIN
+	Inner    bool               // true when INNER was written explicitly
 	Elements []ArrayJoinElement // One or more join elements
 	Pos      models.Location
 }
 
 // ArrayJoinElement is a single expression in an ARRAY JOIN clause with an optional alias.
 type ArrayJoinElement struct {
-	Expr  Expression
-	Alias string
+	Expr       Expression
+	Alias      string
+	AliasQuote NameQuote
+	AliasBare  bool
+}
+
+// ArrayJoinPlacement places an ARRAY JOIN after After regular joins in a
+// SELECT's FROM clause. Zero places it immediately after the table list.
+type ArrayJoinPlacement struct {
+	Clause *ArrayJoinClause
+	After  int
 }
 
 type SampleClause struct {

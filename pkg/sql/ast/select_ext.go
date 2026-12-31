@@ -88,13 +88,14 @@ type SelectExtras struct {
 	// shape; JSON writes it after Model.
 	SelectAs SelectShape `astjson:"after=Model"`
 
-	SelectModifiers []string           // MySQL/MariaDB HIGH_PRIORITY, STRAIGHT_JOIN, SQL_CALC_FOUND_ROWS, ... after SELECT [DISTINCT]
-	Into            *SelectInto        // SELECT ... INTO table / variables / OUTFILE
-	Interpolate     *InterpolateClause // ClickHouse ORDER BY ... WITH FILL INTERPOLATE (col AS expr, ...)
-	LimitBy         *LimitByClause     // ClickHouse LIMIT n [OFFSET m] BY expr, ...
-	ForOutput       *ForOutputClause   // SQL Server FOR JSON / FOR XML / FOR BROWSE
-	QueryHints      []QueryHint        // SQL Server OPTION (hint, ...)
-	OutputFormat    string             // ClickHouse FORMAT name
+	SelectModifiers []string             // MySQL/MariaDB HIGH_PRIORITY, STRAIGHT_JOIN, SQL_CALC_FOUND_ROWS, ... after SELECT [DISTINCT]
+	Into            *SelectInto          // SELECT ... INTO table / variables / OUTFILE
+	ArrayJoins      []ArrayJoinPlacement // ClickHouse ARRAY JOINs interleaved with regular joins
+	Interpolate     *InterpolateClause   // ClickHouse ORDER BY ... WITH FILL INTERPOLATE (col AS expr, ...)
+	LimitBy         *LimitByClause       // ClickHouse LIMIT n [OFFSET m] BY expr, ...
+	ForOutput       *ForOutputClause     // SQL Server FOR JSON / FOR XML / FOR BROWSE
+	QueryHints      []QueryHint          // SQL Server OPTION (hint, ...)
+	OutputFormat    string               // ClickHouse FORMAT name
 	// MySQL holds the clauses that only MySQL and MariaDB have after LIMIT,
 	// nil when absent.
 	MySQL *MySQLSelect
@@ -671,6 +672,9 @@ func releaseSelectExtras(x *SelectExtras, mode releaseMode) {
 			releaseExpression(o.Value, mode)
 		}
 	}
+	for i := range x.ArrayJoins {
+		releaseArrayJoin(x.ArrayJoins[i].Clause, mode)
+	}
 	if x.Interpolate != nil {
 		for _, it := range x.Interpolate.Items {
 			releaseExpression(it.Expr, mode)
@@ -834,6 +838,9 @@ func writeIntoFileOptions(buf *bytes.Buffer, clause string, opts []IntoFileOptio
 func writeGroupBy(buf *bytes.Buffer, s *SelectStatement) {
 	m := s.extrasRO().GroupByModifiers
 	if len(s.GroupBy) == 0 && !m.All {
+		if m.WithTotals {
+			buf.WriteString(" WITH TOTALS")
+		}
 		return
 	}
 	buf.WriteString(" GROUP BY ")

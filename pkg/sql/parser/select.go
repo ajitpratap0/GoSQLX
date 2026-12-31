@@ -196,7 +196,7 @@ func (p *Parser) parseSelectRest(selectStmt *ast.SelectStatement) (ast.Statement
 	// for the clauses below instead of copying the matrix for each gate.
 	capabilities := p.Capabilities()
 	if capabilities.SupportsArrayJoin {
-		if selectStmt.ArrayJoin, err = p.parseArrayJoinClause(); err != nil {
+		if err = p.parseSelectArrayJoins(selectStmt); err != nil {
 			return nil, err
 		}
 	}
@@ -248,6 +248,8 @@ func (p *Parser) parseSelectRest(selectStmt *ast.SelectStatement) (ast.Statement
 		if selectStmt.GroupBy, err = p.parseGroupByClause(selectStmt); err != nil {
 			return nil, err
 		}
+	} else if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.ClickHouse {
+		p.parseClickHouseStandaloneTotals(selectStmt)
 	}
 
 	// HAVING

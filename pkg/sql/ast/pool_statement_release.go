@@ -391,12 +391,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 
 	// ── ARRAY JOIN (ClickHouse) ────────────────────────────────────────
 	if stmt.ArrayJoin != nil {
-		for i := range stmt.ArrayJoin.Elements {
-			releaseExpression(stmt.ArrayJoin.Elements[i].Expr, mode)
-			stmt.ArrayJoin.Elements[i].Expr = nil
-			stmt.ArrayJoin.Elements[i].Alias = ""
-		}
-		stmt.ArrayJoin.Elements = nil
+		releaseArrayJoin(stmt.ArrayJoin, mode)
 		stmt.ArrayJoin = nil
 	}
 
@@ -469,9 +464,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 			stmt.OrderBy[i].Collate = nil
 		}
 		if wf := stmt.OrderBy[i].WithFill; wf != nil {
-			releaseExpression(wf.From, mode)
-			releaseExpression(wf.To, mode)
-			releaseExpression(wf.Step, mode)
+			releaseWithFill(wf, mode)
 			stmt.OrderBy[i].WithFill = nil
 		}
 	}

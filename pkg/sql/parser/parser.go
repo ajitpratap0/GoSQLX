@@ -1993,10 +1993,8 @@ func (p *Parser) isJoinKeyword() bool {
 func (p *Parser) isDialectJoinKeyword() bool {
 	t := p.currentToken.Token.Type
 	if joinKeywordTypes.has(t) {
-		// ClickHouse: LEFT ARRAY JOIN is not a regular JOIN — exclude it so
-		// the ARRAY JOIN parser handles it separately.
-		return t != models.TokenTypeLeft || p.dialectTyped != dialect.ClickHouse ||
-			p.peekToken().Token.Type != models.TokenTypeArray
+		// ClickHouse ARRAY JOIN is handled along with the SELECT clauses.
+		return p.dialectTyped != dialect.ClickHouse || !p.isClickHouseArrayJoinStart()
 	}
 	switch p.dialectTyped {
 	case dialect.SQLServer:

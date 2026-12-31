@@ -184,3 +184,11 @@ SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1, read_
 SELECT json.a.b[].c, json.^a, json.@a FROM t
 SELECT json.items[][].name, json.^a.b, json.@a.b, json.@`a b` FROM t
 SELECT t.json.items[].price.:Int64 FROM t
+SELECT a FROM t ORDER BY a WITH FILL FROM 1 TO 10 STEP 2 STALENESS 3
+SELECT d, a FROM t ORDER BY d WITH FILL STEP INTERVAL 1 DAY STALENESS INTERVAL 3 DAY, a WITH FILL STALENESS 2 INTERPOLATE (a AS a + 1)
+SELECT * FROM t ARRAY JOIN a AS b INNER JOIN u ON b = u.b
+SELECT * FROM t ARRAY JOIN a ARRAY JOIN b
+SELECT * FROM t LEFT ARRAY JOIN a AS aa, b AS bb INNER JOIN u ON aa = u.aa INNER ARRAY JOIN u.c AS c LEFT ARRAY JOIN t.d AS d
+SELECT * FROM t INNER JOIN u ON t.id = u.id LEFT ARRAY JOIN a INNER ARRAY JOIN b
+SELECT count() FROM t WITH TOTALS
+SELECT count() FROM t WHERE id > 0 WITH TOTALS HAVING count() > 1 ORDER BY count()

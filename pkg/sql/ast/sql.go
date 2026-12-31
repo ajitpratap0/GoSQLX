@@ -1553,6 +1553,10 @@ func (s *SelectStatement) writeFromClause(buf *bytes.Buffer) {
 	}
 	writeOpenParens(buf, s.Joins)
 	writeTableRefList(buf, s.From)
+	if arrays := s.extrasRO().ArrayJoins; len(arrays) > 0 {
+		s.writeInterleavedJoins(buf, arrays)
+		return
+	}
 	for i := range s.Joins {
 		if !s.Joins[i].Comma {
 			buf.WriteByte(' ')
@@ -1606,21 +1610,8 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 	}
 
 	if s.ArrayJoin != nil {
-		if s.ArrayJoin.Left {
-			buf.WriteString(" LEFT ARRAY JOIN ")
-		} else {
-			buf.WriteString(" ARRAY JOIN ")
-		}
-		for i, e := range s.ArrayJoin.Elements {
-			if i > 0 {
-				buf.WriteString(", ")
-			}
-			writeExpr(buf, e.Expr)
-			if e.Alias != "" {
-				buf.WriteString(" AS ")
-				writeName(buf, e.Alias)
-			}
-		}
+		buf.WriteByte(' ')
+		s.ArrayJoin.writeSQL(buf)
 	}
 
 	if s.PrewhereClause != nil {
@@ -2638,6 +2629,10 @@ func writeWithFill(buf *bytes.Buffer, w *WithFillClause) {
 	if w.Step != nil {
 		buf.WriteString(" STEP ")
 		writeExpr(buf, w.Step)
+	}
+	if w.Staleness != nil {
+		buf.WriteString(" STALENESS ")
+		writeExpr(buf, w.Staleness)
 	}
 }
 

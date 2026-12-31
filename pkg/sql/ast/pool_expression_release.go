@@ -933,6 +933,9 @@ func appendOrderByExprs(q []Expression, obs []OrderByExpression) []Expression {
 			if wf.Step != nil {
 				q = append(q, wf.Step)
 			}
+			if wf.Staleness != nil {
+				q = append(q, wf.Staleness)
+			}
 		}
 	}
 	return q

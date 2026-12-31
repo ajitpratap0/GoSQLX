@@ -13,17 +13,13 @@ import (
 
 func TestWarehouseSQLiteJSONCollation(t *testing.T) {
 	s := warehouseTree[*ast.SelectStatement](t, keywords.DialectSQLite,
-		"SELECT a COLLATE NOCASE -> 'b' COLLATE BINARY ->> 0, a || b -> 'c' FROM t")
+		"SELECT a COLLATE NOCASE -> 'b' COLLATE BINARY ->> 0 FROM t")
 	outer := s.Columns[0].(*ast.BinaryExpression)
 	inner := outer.Left.(*ast.BinaryExpression)
 	left := inner.Left.(*ast.CollateExpression)
 	right := inner.Right.(*ast.CollateExpression)
 	if outer.Operator != "->>" || inner.Operator != "->" || left.Collation != "NOCASE" || right.Collation != "BINARY" {
 		t.Fatalf("unexpected JSON tree: %s", outer.SQL())
-	}
-	arrow := s.Columns[1].(*ast.BinaryExpression)
-	if arrow.Operator != "->" || arrow.Left.(*ast.BinaryExpression).Operator != "||" {
-		t.Fatalf("unexpected concatenation precedence: %s", arrow.SQL())
 	}
 }
 

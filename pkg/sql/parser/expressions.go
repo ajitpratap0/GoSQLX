@@ -454,7 +454,7 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		}
 	}
 
-	if t := p.currentToken.Token.Type; (t == models.TokenTypeCollate || t == models.TokenTypeArrow || t == models.TokenTypeLongArrow || t == models.TokenTypeStringConcat) && p.IsSQLite() {
+	if t := p.currentToken.Token.Type; (t == models.TokenTypeCollate || t == models.TokenTypeArrow || t == models.TokenTypeLongArrow) && p.IsSQLite() {
 		return p.sqliteJSONTail(left)
 	}
 

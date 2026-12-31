@@ -152,8 +152,8 @@ func refuseDuckDB(sql string, from, to keywords.SQLDialect) error {
 	if from == to || from != keywords.DialectDuckDB && to != keywords.DialectDuckDB || emptyinput.HoldsNoStatements(sql, from) {
 		return nil
 	}
-	if from == keywords.DialectDuckDB && vendorSyntaxNeeded(sql, from, to) {
-		if err := duckDBVendorRefusal(sql, from, to); err != nil {
+	if vendorSyntaxNeeded(sql, from, to) {
+		if err := vendorRefusalBeforeDuckDB(sql, from, to); err != nil {
 			return err
 		}
 	}

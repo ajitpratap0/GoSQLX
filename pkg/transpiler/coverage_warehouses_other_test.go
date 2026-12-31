@@ -30,6 +30,9 @@ func TestWarehouseSyntaxRefusals(t *testing.T) {
 		{dRedshift, dBigQuery, "ALTER TABLE s.t DROP PARTITION (d = '2020')", "DROP PARTITION (values)"},
 		{dRedshift, dBigQuery, "REVOKE ALL ON SCHEMA s FROM IAM_ROLE 'arn'", "REVOKE IAM_ROLE"},
 		{dRedshift, dPostgres, "CREATE MODEL m FROM t TARGET y FUNCTION f IAM_ROLE default SETTINGS (S3_BUCKET 'b')", "Redshift CREATE MODEL"},
+		{dSQLite, dRedshift, "SELECT a COLLATE NOCASE -> 'b' FROM t", "COLLATE with JSON ->"},
+		{dSQLite, dBigQuery, "SELECT a ->> 'b' COLLATE BINARY FROM t", "COLLATE with JSON ->>"},
+		{dBigQuery, keywords.DialectDuckDB, "SELECT b'a' /* separator */ br'b'", "adjacent STRING or BYTES literals"},
 		{dSQLite, dPostgres, "INSERT INTO t VALUES (1) ON CONFLICT (lower(a) COLLATE NOCASE ASC) DO NOTHING", "ON CONFLICT target ASC"},
 		{dSQLite, dBigQuery, "INSERT INTO t VALUES (1) ON CONFLICT (a DESC) DO NOTHING", "ON CONFLICT target DESC"},
 	} {

@@ -8,8 +8,8 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
-// In SQLite COLLATE binds tighter than -> and ->>, which share the precedence
-// of ||. All three binary operators associate to the left.
+// In SQLite COLLATE binds tighter than JSON extraction. Chained -> and ->>
+// operators associate to the left.
 func (p *Parser) sqliteJSONTail(left ast.Expression) (ast.Expression, error) {
 	var err error
 	if left, err = p.sqliteCollations(left); err != nil {
@@ -17,7 +17,7 @@ func (p *Parser) sqliteJSONTail(left ast.Expression) (ast.Expression, error) {
 	}
 	for {
 		switch p.currentToken.Token.Type {
-		case models.TokenTypeArrow, models.TokenTypeLongArrow, models.TokenTypeStringConcat:
+		case models.TokenTypeArrow, models.TokenTypeLongArrow:
 			pos, op := p.currentLocation(), p.currentToken.Token.Value
 			p.advance()
 			right, err := p.parsePrimaryWithCasts()

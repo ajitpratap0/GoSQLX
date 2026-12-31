@@ -17,7 +17,7 @@ func TestWarehouseRedshiftUnpivotPath(t *testing.T) {
 	source := ref.Modifiers.Dialect.Query.(*ast.RedshiftUnpivotSource)
 	path := source.Path.(*ast.ArraySubscriptExpression)
 	array := path.Array.(*ast.Identifier)
-	if !ref.Modifiers.UnpivotObject || ref.Alias != "v" || !ref.AliasAS || ref.Modifiers.WithOffset.Alias != "k" ||
+	if !s.From[0].AliasAS || !ref.Modifiers.UnpivotObject || ref.Alias != "v" || !ref.AliasAS || ref.Modifiers.WithOffset.Alias != "k" ||
 		array.Table != "c" || array.Name != "arr" || path.Indices[0].(*ast.LiteralValue).Value != "0" {
 		t.Fatalf("unexpected PartiQL unpivot: %s", s.SQL())
 	}

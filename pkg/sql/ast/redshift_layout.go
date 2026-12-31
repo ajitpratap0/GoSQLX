@@ -12,6 +12,8 @@ type RedshiftLayoutChange struct {
 	Compound bool // the optional COMPOUND keyword before SORTKEY
 }
 
+func (*RedshiftLayoutChange) TokenLiteral() string { return "ALTER TABLE" }
+
 func (c *RedshiftLayoutChange) Children() []Node {
 	var nodes []Node
 	if c.DistKey != nil {

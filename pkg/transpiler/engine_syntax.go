@@ -1073,9 +1073,18 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 	}
 }
 
-func sqliteConflictSyntax(n ast.Node) string {
-	if term, ok := n.(*ast.ConflictIndexTerm); ok {
-		return "SQLite ON CONFLICT target " + term.Direction()
+func sqliteWarehouseSyntax(n ast.Node, to keywords.SQLDialect) string {
+	switch x := n.(type) {
+	case *ast.ConflictIndexTerm:
+		return "SQLite ON CONFLICT target " + x.Direction()
+	case *ast.BinaryExpression:
+		if x.Operator == "->" || x.Operator == "->>" {
+			_, collatedLeft := x.Left.(*ast.CollateExpression)
+			_, collatedRight := x.Right.(*ast.CollateExpression)
+			if to != dPostgres && (collatedLeft || collatedRight) {
+				return "SQLite COLLATE with JSON " + x.Operator
+			}
+		}
 	}
 	return ""
 }
@@ -1097,11 +1106,12 @@ func duckDBWarehouseSyntax(n ast.Node) string {
 func bigQueryAggregateSyntax(f *ast.FunctionCall) string {
 	if x := f.Extras; x != nil {
 		switch {
-		case x.Limit != nil:
+		case x.Limit != nil && (strings.EqualFold(f.Name, "ARRAY_AGG") ||
+			strings.EqualFold(f.Name, "ARRAY_CONCAT_AGG") || strings.EqualFold(f.Name, "STRING_AGG")):
 			return "BigQuery " + f.Name + " aggregate LIMIT"
-		case x.Having != nil:
+		case x.Having != nil && strings.EqualFold(f.Name, "ANY_VALUE"):
 			return "BigQuery " + f.Name + " aggregate HAVING " + x.HavingKind
-		case x.NullsInside != "":
+		case x.NullsInside != "" && strings.EqualFold(f.Name, "ARRAY_AGG"):
 			return "BigQuery " + f.Name + " aggregate " + x.NullsInside
 		}
 	}

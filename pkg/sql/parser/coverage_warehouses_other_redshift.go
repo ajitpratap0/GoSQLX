@@ -8,6 +8,13 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
+// Keep the explicit AS on the relation that introduces the SUPER value.
+func (p *Parser) keepRedshiftUnpivotInputAlias(ref *ast.TableReference) {
+	if p.wordAt(1) == "UNPIVOT" {
+		ref.AliasAS = true
+	}
+}
+
 func (p *Parser) parseRedshiftUnpivotObject(ref *ast.TableReference) error {
 	start := p.currentPos
 	object, err := p.parseTableReference()
@@ -54,8 +61,9 @@ func (p *Parser) redshiftWarehouseAlterStart(word string) bool {
 			return p.wordAt(2) == "SORTKEY"
 		}
 	case "DROP":
-		return p.wordAt(1) == "PARTITION" || p.wordAt(1) == "IF" && p.wordAt(2) == "EXISTS" &&
-			p.wordAt(3) == "PARTITION"
+		return p.wordAt(1) == "PARTITION" && p.peekTypeAt(2) == models.TokenTypeLParen ||
+			p.wordAt(1) == "IF" && p.wordAt(2) == "EXISTS" && p.wordAt(3) == "PARTITION" &&
+				p.peekTypeAt(4) == models.TokenTypeLParen
 	}
 	return false
 }

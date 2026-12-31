@@ -37,9 +37,8 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 }
 
 // vendorSyntaxNeeded reports whether checkVendorSyntax can find something in a
-// statement of sql: it holds a word or a number that one of the forms in
-// bigQuerySyntax or clickHouseSyntax is written with. A false positive only
-// costs a walk. A new form there needs its word in vendorWord.
+// statement of SQL by screening for the source dialect's syntax words and
+// punctuation. A false positive only costs a walk.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 	if from == to {
 		return false
@@ -47,7 +46,8 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 	if from != dBigQuery && from != dClickHouse {
 		switch from {
 		case dSQLite:
-			return containsFold(sql, "conflict") && (containsFold(sql, "asc") || containsFold(sql, "desc"))
+			return containsFold(sql, "conflict") && (containsFold(sql, "asc") || containsFold(sql, "desc")) ||
+				strings.Contains(sql, "->") && containsFold(sql, "collate")
 		case dRedshift:
 			return containsFold(sql, "unpivot") || containsFold(sql, "iam") && containsFold(sql, "role") ||
 				containsFold(sql, "alter") && (containsFold(sql, "diststyle") || containsFold(sql, "distkey") ||
@@ -62,18 +62,13 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 	if from == dClickHouse {
 		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte
 	}
-	quotes := 0
 	for i := 0; i < len(sql); i++ {
 		k := vendorBytes[sql[i]]
 		if k&(first|special) == 0 {
 			continue
 		}
 		if k&special != 0 {
-			if k&vendorQuoteByte == 0 {
-				return true
-			}
-			quotes++
-			if quotes >= 4 {
+			if k&vendorQuoteByte == 0 || bigQueryLiteralChunkFollows(sql[i+1:]) {
 				return true
 			}
 			continue
@@ -86,6 +81,36 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 			end++
 		}
 		if vendorWord(sql[i:end], from) {
+			return true
+		}
+	}
+	return false
+}
+
+// A chunk must follow a quote with whitespace or a comment in between.
+func bigQueryLiteralChunkFollows(tail string) bool {
+	i := 0
+	for i < len(tail) && tail[i] <= ' ' {
+		i++
+	}
+	if i == len(tail) {
+		return false
+	}
+	tail = tail[i:]
+	if strings.HasPrefix(tail, "/*") || strings.HasPrefix(tail, "--") || tail[0] == '#' {
+		return true
+	}
+	if i == 0 {
+		return false
+	}
+	if tail[0] == '\'' || tail[0] == '"' {
+		return true
+	}
+	for n := 0; n < 2 && n+1 < len(tail); n++ {
+		if c := tail[n] | 0x20; c != 'b' && c != 'r' {
+			return false
+		}
+		if tail[n+1] == '\'' || tail[n+1] == '"' {
 			return true
 		}
 	}
@@ -187,7 +212,7 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	case dClickHouse:
 		name = clickHouseSyntax(n, w.to)
 	case dSQLite:
-		name = sqliteConflictSyntax(n)
+		name = sqliteWarehouseSyntax(n, w.to)
 	case keywords.DialectDuckDB:
 		name = duckDBWarehouseSyntax(n)
 	case dRedshift:
@@ -574,9 +599,9 @@ func (w *hazardWalk) vendorCall(f *ast.FunctionCall) string {
 	return ""
 }
 
-// duckDBVendorRefusal diagnoses known clauses before the general DuckDB
+// vendorRefusalBeforeDuckDB diagnoses known clauses before the general DuckDB
 // translation refusal. The screen in refuseDuckDB keeps other input off this path.
-func duckDBVendorRefusal(sql string, from, to keywords.SQLDialect) error {
+func vendorRefusalBeforeDuckDB(sql string, from, to keywords.SQLDialect) error {
 	tree, err := parser.ParseWithDialect(sql, from)
 	if err != nil {
 		return nil

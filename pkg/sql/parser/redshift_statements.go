@@ -417,6 +417,9 @@ func (p *Parser) redshiftEncoding(op *ast.AlterTableOperation) (bool, error) {
 }
 
 func (p *Parser) redshiftAtAlias(ref *ast.TableReference, as bool) error {
+	if as && p.isType(models.TokenTypeComma) {
+		p.keepRedshiftUnpivotInputAlias(ref)
+	}
 	if !p.isUnquotedWord("AT") {
 		return nil
 	}

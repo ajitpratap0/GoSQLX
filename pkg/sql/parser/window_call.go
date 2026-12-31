@@ -268,7 +268,7 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 			return nil, p.expectedError(", or )")
 		case p.isWord("SEPARATOR"): // parseCallTail reads these clauses
 		case p.jsonTailAllowed(funcName) && p.isJSONTailStart():
-		case p.isType(models.TokenTypeLimit) && (p.bigQueryAggregateLimit(funcName) || p.mariaAggregateLimit(funcName)):
+		case p.isType(models.TokenTypeLimit) && (p.IsBigQuery() || p.mariaAggregateLimit(funcName)):
 		case p.duckDB() && p.isBigQueryAggregateClause():
 		default:
 			return nil, p.expectedError(", or )")
@@ -281,7 +281,7 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 // parenthesis into call.
 func (p *Parser) parseCallTail(funcName string, call *ast.FunctionCall) error {
 	// BigQuery ARRAY_AGG / STRING_AGG(... LIMIT n).
-	if p.isType(models.TokenTypeLimit) && p.bigQueryAggregateLimit(funcName) {
+	if p.isType(models.TokenTypeLimit) && p.dialectTyped == dialect.BigQuery {
 		p.advance() // LIMIT
 		limit, err := p.parseExpression()
 		if err != nil {

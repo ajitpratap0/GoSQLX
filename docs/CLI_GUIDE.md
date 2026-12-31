@@ -1167,12 +1167,15 @@ Translated, because the target has an exact equivalent:
 | Oracle | `WHERE ROWNUM <= n` or `ROWNUM < n` as an `AND` term of a query with no `ORDER BY`, `GROUP BY`, `HAVING`, `DISTINCT`, aggregate or window function, row limit, `FOR UPDATE` or ordered derived table | `LIMIT n` (MySQL, MariaDB, SQLite), `FETCH FIRST n ROWS ONLY` (PostgreSQL, Snowflake, ClickHouse), `ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH FIRST n ROWS ONLY` (SQL Server) |
 
 Refused with an error (exit code 1), unless the target dialect has the
-construct:
+construct. The error names the construct, its line and column in your SQL, and
+what to write instead. A statement that the target's parser rejects for a
+reason `transpile` cannot name is quoted from your SQL at the place where the
+parser stopped:
 
-- ClickHouse `FINAL`, `PREWHERE`, `SAMPLE`, `LIMIT .. BY`, `ARRAY JOIN`,
-  `SETTINGS`, `FORMAT`, `WITH FILL`.
-- MySQL and MariaDB `REPLACE`, `INSERT IGNORE`, `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `UNSIGNED`, `FOR SYSTEM_TIME`,
-  sequences.
+- ClickHouse `FINAL`, `SAMPLE`, `ARRAY JOIN`, `WITH FILL`, `ORDER BY ALL` and
+  lambdas.
+- MySQL and MariaDB `REPLACE`, `INSERT IGNORE`, `UNSIGNED`, `FOR SYSTEM_TIME`
+  and `SQL_CALC_FOUND_ROWS`.
 - Table, index and `ALTER TABLE` options and storage clauses that the target
   engine rejects or reads differently; see [DDL options](#ddl-options). For ClickHouse, integer
   columns with `UNSIGNED` or `SIGNED` (`TINYINT` to `BIGINT`, not `MEDIUMINT`
@@ -1807,6 +1810,7 @@ function.
 | `'a' = 'A'` | Equal: MySQL, MariaDB, SQL Server (case-insensitive default collations). Different: PostgreSQL, Oracle, SQLite, ClickHouse | `LOWER(a) = LOWER(b)` for a case-insensitive match (ASCII letters only on SQLite without ICU) |
 | `'ABC' LIKE 'a%'` | Match: MySQL, MariaDB, SQL Server, SQLite. No match: PostgreSQL, Oracle, ClickHouse | `LOWER(a) LIKE LOWER(b)`, or `ILIKE`, which `transpile` rewrites to that form for targets without it. For non-ASCII text this holds only where the target folds case beyond ASCII: SQLite's built-in `LOWER` and `LIKE` fold only ASCII letters (`LOWER('É')` stays `'É'`) unless it is built with ICU, and the other engines fold by their collation or locale |
 | `'abc' = 0` | True: MySQL, MariaDB (the string converts to `0`). False: SQLite. Error: PostgreSQL, SQL Server, Oracle, ClickHouse | Compare a string with a string (`code = '0'`) and a number with a number |
+| `LOCATE('a', 'Ada')`, `INSTR('Ada', 'a')` | 1: MySQL, MariaDB, SQL Server `CHARINDEX`. 3: PostgreSQL, Oracle, SQLite, ClickHouse | `LOCATE('a', LOWER(s))` with a lower-case search text gives 1 on every engine |
 
 The case-sensitivity rows depend on the collation of the database or column;
 the results above are the engines' defaults.

@@ -274,6 +274,7 @@ uses the files at the tag.
 2. Bump the version in:
    - `pkg/gosqlx/gosqlx.go` (`const Version`)
    - `server.json`, `glama.json`
+   - `npm/package.json`
    - `vscode-extension/package.json` and `package-lock.json`
      (`npm version X.Y.Z --no-git-tag-version`), plus an entry in
      `vscode-extension/CHANGELOG.md`

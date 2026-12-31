@@ -548,6 +548,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				castExprPool.Put(e)
 			}
 
+		case *CollationForExpression:
+			workQueue = append(workQueue, e.Expr)
+
 		case *IntervalExpression:
 			if e.ValueExpr != nil {
 				workQueue = append(workQueue, e.ValueExpr)

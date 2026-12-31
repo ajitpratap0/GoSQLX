@@ -184,6 +184,13 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		return nil, err
 	}
 
+	var interval *ast.IntervalTypeModifier
+	if len(dataType) == len("INTERVAL") && p.IsPostgreSQL() && equalsUpper(dataType, "INTERVAL") {
+		if interval, err = p.postgresIntervalCast(); err != nil {
+			return nil, err
+		}
+	}
+
 	// Multi-word types and array suffixes: DOUBLE PRECISION,
 	// TIMESTAMP WITH TIME ZONE, SIGNED INTEGER, int[], text[][].
 	dataType, err = p.parseCastTypeSuffix(dataType)
@@ -226,6 +233,7 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		Try:               try,
 		ConversionDefault: fallback,
 		Format:            format,
+		Interval:          interval,
 	}, nil
 }
 
@@ -259,6 +267,9 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 		p.advance()
 		if p.IsOracle() && p.isUnquotedWord("YEAR") && p.peekTypeAt(1) == models.TokenTypeLParen {
 			return p.parseOracleYearInterval(value)
+		}
+		if p.IsPostgreSQL() {
+			return p.postgresQuotedInterval(value)
 		}
 		return &ast.IntervalExpression{Value: value, Qualifier: p.parseIntervalQualifier()}, nil
 	}

@@ -1097,6 +1097,16 @@ func postgresCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 		if s.Alias != "" && ast.TableRefJoinGroup(s) != nil {
 			return "alias on a parenthesized join"
 		}
+	case *ast.CollationForExpression:
+		return "COLLATION FOR"
+	case *ast.CastExpression:
+		if s.Interval != nil {
+			return "INTERVAL cast with a field qualifier"
+		}
+	case *ast.IntervalExpression:
+		if s.Precision != "" && s.Qualifier != "" {
+			return "INTERVAL SECOND precision"
+		}
 	case *ast.Values:
 		if s.With != nil {
 			return "WITH ... VALUES"

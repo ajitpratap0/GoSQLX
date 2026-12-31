@@ -787,6 +787,8 @@ type CastExpression struct {
 	// dialects that share it), which SQL() writes back as written. Rendering
 	// for another dialect writes CAST(expr AS type) instead.
 	DoubleColon bool
+	// Interval holds the optional field range in a PostgreSQL INTERVAL cast.
+	Interval *IntervalTypeModifier
 }
 
 func (c *CastExpression) expressionNode() {}
@@ -802,6 +804,9 @@ func (c CastExpression) TokenLiteral() string {
 func (c CastExpression) Children() []Node {
 	if c.Expr == nil {
 		return nil
+	}
+	if c.Interval != nil {
+		return []Node{c.Expr, c.Interval}
 	}
 	if c.ConversionDefault != nil {
 		if c.Format != nil {
@@ -902,7 +907,9 @@ func (s SubstringExpression) Children() []Node {
 // Examples: INTERVAL '1 day', INTERVAL '2 hours', INTERVAL '1 year 2 months',
 // and the ANSI qualified forms INTERVAL '1' DAY, INTERVAL '1-2' YEAR TO MONTH.
 type IntervalExpression struct {
-	Precision     string // PostgreSQL INTERVAL(p), empty when omitted (zero is explicit)
+	// Precision is the PostgreSQL precision. Without Qualifier it follows
+	// INTERVAL. With Qualifier it follows the last field, SECOND.
+	Precision     string
 	YearPrecision *uint8 // Oracle leading precision of YEAR(p) [TO MONTH]
 	Value         string // The interval specification string (e.g., '1 day', '2 hours')
 	// Qualifier is the ANSI interval qualifier written after the quoted value,

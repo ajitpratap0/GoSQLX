@@ -601,7 +601,13 @@ func (p *Parser) parsePostfixCasts(operand ast.Expression) (ast.Expression, erro
 		if err != nil {
 			return nil, err
 		}
-		operand = &ast.CastExpression{Expr: operand, Type: dataType, DoubleColon: true}
+		var interval *ast.IntervalTypeModifier
+		if len(dataType) == len("INTERVAL") && p.IsPostgreSQL() && equalsUpper(dataType, "INTERVAL") {
+			if interval, err = p.postgresIntervalCast(); err != nil {
+				return nil, err
+			}
+		}
+		operand = &ast.CastExpression{Expr: operand, Type: dataType, DoubleColon: true, Interval: interval}
 	}
 	return operand, nil
 }

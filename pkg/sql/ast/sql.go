@@ -722,6 +722,9 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 		}
 		buf.WriteString("::")
 		writeDataType(buf, c.Type)
+		if c.Interval != nil {
+			c.Interval.writeSQL(buf)
+		}
 		return
 	}
 	if c.Try {
@@ -738,6 +741,9 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 	} else {
 		buf.WriteString(" AS ")
 		writeDataType(buf, c.Type)
+		if c.Interval != nil {
+			c.Interval.writeSQL(buf)
+		}
 		if c.Array {
 			buf.WriteString(" ARRAY")
 		}
@@ -1281,7 +1287,7 @@ func (i *IntervalExpression) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	buf.WriteString("INTERVAL")
-	if isDigits(i.Precision) {
+	if i.Qualifier == "" && isDigits(i.Precision) {
 		buf.WriteString("(" + i.Precision + ")")
 	}
 	buf.WriteByte(' ')
@@ -1306,6 +1312,7 @@ func (i *IntervalExpression) writeSQL(buf *bytes.Buffer) {
 	if IntervalQualifierText(i.Qualifier) != "" {
 		buf.WriteByte(' ')
 		buf.WriteString(i.Qualifier)
+		writeIntervalSecondPrecision(buf, i.Qualifier, i.Precision)
 	}
 }
 

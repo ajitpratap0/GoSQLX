@@ -41,3 +41,16 @@ func TestCoveragePostgreSQLQueryRefusal(t *testing.T) {
 		})
 	}
 }
+
+func TestCoveragePostgreSQLIntervalAndCollationRefusal(t *testing.T) {
+	for sql, want := range map[string]string{
+		"SELECT COLLATION FOR ('a')":             "COLLATION FOR",
+		"SELECT interval '1.234' second(2)":      "INTERVAL SECOND precision",
+		"SELECT '1 day'::interval day to minute": "INTERVAL cast with a field qualifier",
+	} {
+		_, err := Transpile(sql, dPostgres, dMySQL)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want refusal naming %s", sql, err, want)
+		}
+	}
+}

@@ -38,7 +38,8 @@ func postgresVendorSyntaxNeeded(sql string) bool {
 			}
 			word := sql[i:end]
 			switch {
-			case strings.EqualFold(word, "using"), strings.EqualFold(word, "operator"):
+			case strings.EqualFold(word, "using"), strings.EqualFold(word, "operator"),
+				strings.EqualFold(word, "interval"), strings.EqualFold(word, "collation"):
 				return true
 			case strings.EqualFold(word, "select"):
 				if postgresEmptyProjectionPossible(sql[end:]) {

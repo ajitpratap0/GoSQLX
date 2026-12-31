@@ -211,3 +211,7 @@ SELECT * FROM t JOIN (a JOIN b USING (id)) AS j(x, y, z) USING (id)
 SELECT * FROM f() AS (a text COLLATE "C", b public.my_type[])
 SELECT * FROM ROWS FROM (f() AS (a text COLLATE "C", b public.my_type[]))
 WITH x AS (SELECT 1) VALUES (FALSE), (TRUE) ORDER BY 1 LIMIT 2
+SELECT collation for ('a')
+SELECT interval '1.234' second(2), '1 day'::interval day to minute
+SELECT COLLATION FOR (a COLLATE "C"), INTERVAL '1 02:03:04.5' DAY TO SECOND(3), CAST(v AS INTERVAL HOUR TO MINUTE) FROM t
+SELECT v::interval second(0), v::interval year to month, CAST(v AS interval minute to second(06)) FROM t

@@ -1255,6 +1255,11 @@ func (p *Parser) parseIdentifierLedForm() (expr ast.Expression, ok bool, err err
 	}
 	v := p.currentToken.Token.Value
 	switch len(v) {
+	case len("COLLATION"):
+		if p.peekTypeAt(1) == models.TokenTypeFor && p.IsPostgreSQL() && p.isWord("COLLATION") {
+			expr, err = p.parsePostgresCollationFor()
+			return expr, true, err
+		}
 	case len("NAN"):
 		if p.IsClickHouse() && p.isClickHouseFloatWord() {
 			p.advance()

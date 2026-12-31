@@ -49,6 +49,35 @@ task build:cli  # or: go build -o gosqlx ./cmd/gosqlx
 go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
 ```
 
+### Download a Release
+
+From v1.21.0, every [GitHub release](https://github.com/ajitpratap0/GoSQLX/releases)
+has the `gosqlx` command ready to run, so you do not need Go:
+
+| Platform | Archive |
+|----------|---------|
+| Linux | `gosqlx_<version>_linux_x86_64.tar.gz`, `gosqlx_<version>_linux_arm64.tar.gz` |
+| macOS 13 or later | `gosqlx_<version>_darwin_x86_64.tar.gz` (Intel), `gosqlx_<version>_darwin_arm64.tar.gz` (Apple silicon) |
+| Windows | `gosqlx_<version>_windows_x86_64.zip`, `gosqlx_<version>_windows_arm64.zip` |
+
+On Linux, for example:
+
+```bash
+VERSION=1.21.0
+BASE=https://github.com/ajitpratap0/GoSQLX/releases/download/v$VERSION
+curl -fLO "$BASE/gosqlx_${VERSION}_linux_x86_64.tar.gz"
+curl -fL "$BASE/checksums.txt" | sha256sum --check --ignore-missing
+tar -xzf "gosqlx_${VERSION}_linux_x86_64.tar.gz" gosqlx
+sudo install gosqlx /usr/local/bin/
+```
+
+On macOS, use `shasum -a 256 --check --ignore-missing` for the checksum. The
+binaries are not signed by Apple: macOS blocks one that a browser downloaded
+until you run `xattr -d com.apple.quarantine gosqlx`. Files fetched with `curl`
+are not blocked.
+
+The `gosqlx_tools_*` archives hold two small example programs, not the CLI.
+
 ### Install Globally (from project)
 
 ```bash

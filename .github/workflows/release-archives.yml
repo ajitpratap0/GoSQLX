@@ -1,0 +1,95 @@
+name: Release Archives
+
+# Builds the release archives without publishing, so a change that would break
+# them is found on the PR and not after the tag. Runs only when a file that
+# decides what is in them changes.
+on:
+  pull_request:
+    paths:
+      - '.goreleaser.yml'
+      - '.github/workflows/release-archives.yml'
+      - '.github/workflows/release.yml'
+      - 'scripts/release/check-cli-archives.sh'
+      - 'scripts/release/homebrew-formula.sh'
+      - 'cmd/gosqlx/main.go'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-archives-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and check archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          check-latest: true
+
+      - name: Build a snapshot
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --snapshot --clean
+
+      - name: Check the CLI archives
+        run: scripts/release/check-cli-archives.sh dist
+
+      # A snapshot has no vX.Y.Z version; the formula only needs the file names.
+      - name: Check the Homebrew formula
+        run: |
+          sed -E 's/gosqlx_[0-9]+\.[0-9]+\.[0-9]+-next_/gosqlx_9.9.9_/' dist/checksums.txt > checksums-9.9.9.txt
+          scripts/release/homebrew-formula.sh v9.9.9 checksums-9.9.9.txt > gosqlx.rb
+          ruby -c gosqlx.rb
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-archives
+          path: dist/gosqlx_[0-9]*
+          retention-days: 1
+
+  # The build job runs the linux/amd64 binary. The macOS binaries are checked
+  # there by file only.
+  run:
+    name: Run on ${{ matrix.archive }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            archive: linux_arm64.tar.gz
+          - os: windows-2025
+            archive: windows_x86_64.zip
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: cli-archives
+      - name: Unpack and run
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          case "$ARCHIVE" in
+            *.zip) unzip -q gosqlx_*_"$ARCHIVE" ;;
+            *) tar -xzf gosqlx_*_"$ARCHIVE" ;;
+          esac
+          ./gosqlx --version
+          ./gosqlx validate "SELECT 1"

@@ -806,7 +806,8 @@ func (c CastExpression) Children() []Node {
 		return nil
 	}
 	if c.Charset != nil {
-		return []Node{c.Expr, c.Charset}
+		nodes := appendExprChild([]Node{c.Expr, c.Charset}, c.ConversionDefault)
+		return appendExprChild(nodes, c.Format)
 	}
 	if c.ConversionDefault != nil {
 		if c.Format != nil {

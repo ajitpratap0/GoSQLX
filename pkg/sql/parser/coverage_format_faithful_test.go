@@ -110,7 +110,7 @@ func TestFaithfulEngineArguments(t *testing.T) {
 	if eq.Operator != "=" || concat.Operator != "||" {
 		t.Error(tree.SQL())
 	}
-	concat.Right = &ast.LiteralValue{Value: "y", Type: "string"}
+	concat.Right.(*ast.LiteralValue).Value = "y"
 	for _, out := range formatterOutputs(tree) {
 		if !strings.Contains(out, "currentDatabase() || 'y'") {
 			t.Errorf("stale engine: %s", out)
@@ -156,6 +156,7 @@ func TestFaithfulCharsets(t *testing.T) {
 		rejectFaithful(t, q, "postgresql", "sqlite", "clickhouse", "sqlserver", "bigquery")
 	}
 }
+
 func TestFaithfulSRID(t *testing.T) {
 	for _, v := range []string{"0x10E6", "0b110", "4326"} {
 		sql := "CREATE TABLE t (p POINT SRID " + v + ")"

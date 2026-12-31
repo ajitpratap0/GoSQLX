@@ -938,10 +938,10 @@ func targetExpressionPrecedence(e Expression, target string) int {
 	return retargetExpressionPrecedence(e) * 10
 }
 
-// lambdaTarget reports whether -> is the lambda operator in target, as the
-// parser reads it (see Parser.arrowIsLambda).
+// lambdaTarget reports whether target supports arrow lambdas. In DuckDB
+// only direct arguments of calls are eligible, as marked by the parser.
 func lambdaTarget(target string) bool {
-	return target == "clickhouse" || target == "snowflake"
+	return target == "clickhouse" || target == "snowflake" || target == "duckdb"
 }
 
 // rewriteXor handles ^ as bitwise XOR (MySQL, MariaDB, SQL Server).

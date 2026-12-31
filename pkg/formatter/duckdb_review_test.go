@@ -25,6 +25,8 @@ func TestDuckDBReviewLower(t *testing.T) {
 		{"SELECT [1,2,3][1: :2]", "select [1, 2, 3][1: :2]"},
 		{"(PIVOT t ON k USING sum(v)) LIMIT 50%", "(pivot t on k using sum(v)) limit 50%"},
 		{"SELECT j -> p AS v FROM t", "select j -> p as v from t"},
+		{"SELECT list_transform(l, x -> x + 1) FROM t", "select list_transform(l, x -> x + 1) from t"},
+		{"SELECT list_transform([1,2], lambda x,: x + 1)", "select list_transform([1, 2], lambda x: x + 1)"},
 	} {
 		t.Run(tc.sql, func(t *testing.T) {
 			tree, err := gosqlx.ParseWithDialect(tc.sql, keywords.DialectDuckDB)

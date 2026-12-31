@@ -39,7 +39,7 @@ func TestLintAndFix(t *testing.T) {
 	if v.Line != "{{ var('x') }}," || v.Message != v.Line || v.Location.Line != 5 {
 		t.Fatalf("bad diagnostic: %+v", v)
 	}
-	out, err := Fix(l, sql, func(s string) string {
+	out, err := Fix(l, sql, func(s string, _ func(string) bool) string {
 		if strings.Contains(s, "{{") || !strings.Contains(s, "SELECT zj") {
 			t.Errorf("expected masked SQL, got %q", s)
 		}

@@ -15,8 +15,10 @@
 package linter
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // LineFixer is implemented by rules whose Fix corrects every line of the
@@ -48,7 +50,13 @@ func unwrap(rule Rule) Rule {
 // positions, and a rule with nothing to report changes nothing. When a rule
 // fails, its change is dropped, the others still apply, and the error is
 // returned with the resulting text.
-func (l *Linter) Fix(sql string) (string, error) {
+func (l *Linter) Fix(sql string) (string, error) { return l.FixAccepted(sql, nil) }
+
+// FixAccepted is Fix for a caller that cannot take every correction. accept
+// is given the whole text after a correction and reports whether to keep it.
+// When it refuses the corrections of a rule together, they are tried one by
+// one, and those it refuses are left out. A nil accept keeps everything.
+func (l *Linter) FixAccepted(sql string, accept func(fixed string) bool) (string, error) {
 	var errs []error
 	for _, rule := range l.rules {
 		if !rule.CanAutoFix() {
@@ -69,12 +77,29 @@ func (l *Linter) Fix(sql string) (string, error) {
 		if len(fixable) == 0 {
 			continue
 		}
-		var fixed string
-		var err error
-		if lf, ok := unwrap(rule).(LineFixer); ok {
-			fixed, err = lf.FixLines(sql, func(line int) bool { return !silenced.covers(rule.ID(), line) })
-		} else {
-			fixed, err = rule.Fix(sql, fixable)
+		lines, byLine := unwrap(rule).(LineFixer)
+		// fix corrects findings, or all of them on one line for a LineFixer.
+		fix := func(sql string, findings []Violation, only int) (string, error) {
+			if !byLine {
+				return rule.Fix(sql, findings)
+			}
+			return lines.FixLines(sql, func(line int) bool {
+				return (only == 0 || line == only) && !silenced.covers(rule.ID(), line)
+			})
+		}
+		fixed, err := fix(sql, fixable, 0)
+		if err == nil && accept != nil && fixed != sql && !accept(fixed) {
+			fixed = sql
+			// From the last to the first, so that the positions of the others
+			// stay right.
+			slices.SortStableFunc(fixable, func(a, b Violation) int {
+				return cmp.Or(cmp.Compare(b.Location.Line, a.Location.Line), cmp.Compare(b.Location.Column, a.Location.Column))
+			})
+			for i := range fixable {
+				if one, e := fix(fixed, fixable[i:i+1], fixable[i].Location.Line); e == nil && accept(one) {
+					fixed = one
+				}
+			}
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("rule %s could not fix: %w", rule.ID(), err))

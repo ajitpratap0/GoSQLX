@@ -2137,6 +2137,10 @@ each `{{ }}` for what fits its place: a name or value, a whole query, or nothing
   `{% set x %}…{% endset %}`, `{% raw %}`, every `{% elif %}` and `{% else %}`
   branch, and an `{% if loop.… %}`. A file that holds only macros stays unchanged.
 - A construct inside an SQL comment is part of the comment.
+- `lint --auto-fix` leaves out a correction that would move SQL across a construct,
+  such as that of a leading comma after `{% for … %}`. It makes the others.
+- An [ignore comment](LINTING_RULES.md#ignore-comments) has to be an SQL comment
+  (`-- gosqlx:ignore L016`), not a `{# #}`.
 - When GoSQLX cannot put every construct back in its place, it reports an error and
   writes nothing.
 - A block tag without its partner, such as an `{% if %}` with no `{% endif %}`, is a

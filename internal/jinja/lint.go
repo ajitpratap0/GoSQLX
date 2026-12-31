@@ -65,9 +65,10 @@ func Lint(l *linter.Linter, src, path string) linter.FileResult {
 	return result
 }
 
-// Fix returns src with the SQL that fix returns for it. It parses the current
-// file first, since it may have changed since the report.
-func Fix(l *linter.Linter, src string, fix func(string) string) (string, error) {
+// Fix returns src with the SQL that fix returns for it. accept tells fix whether
+// the constructs still have their place in a text. Fix parses the current file
+// first, since it may have changed since the report.
+func Fix(l *linter.Linter, src string, fix func(sql string, accept func(string) bool) string) (string, error) {
 	t, result := lint(l, src, "<input>")
 	if result.Error != nil {
 		return "", result.Error
@@ -75,5 +76,8 @@ func Fix(l *linter.Linter, src string, fix func(string) string) (string, error) 
 	if err := result.SyntaxError(); err != nil {
 		return "", err
 	}
-	return t.Restore(fix(t.sql))
+	return t.Restore(fix(t.sql, func(fixed string) bool {
+		_, err := t.Restore(fixed)
+		return err == nil
+	}))
 }

@@ -122,6 +122,9 @@ func (r *operatorRetargeter) rewriteBitwise(x *BinaryExpression, inOperator bool
 	form, name := binaryTargetForm(x.Operator, x.PipesOr, x.Lambda, r.to)
 	switch form {
 	case formFunc:
+		if r.to == "clickhouse" {
+			x.Left, x.Right = r.clickHouseBits(x.Operator, x.Left, x.Right)
+		}
 		return &FunctionCall{Name: name, Arguments: []Expression{x.Left, x.Right}}, true, nil
 	case formXorOp:
 		return groupOperator(x, "^", inOperator, r.to == "sqlserver"), true, nil

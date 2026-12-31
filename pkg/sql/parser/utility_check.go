@@ -149,7 +149,9 @@ func (p *Parser) utilityChecked(kind string, start, end int) bool {
 }
 
 // formSteps bounds the work spent on one form, so that backtracking stays
-// linear in the length of the statement.
+// linear in the length of the statement. An instruction is one step, and so is
+// each token a class reads: the same long expression may be read again on
+// every path that leads to it.
 func formSteps(tokens int) int { return 2000 + 200*tokens }
 
 // maxFormDepth bounds the recursion of formMatcher.match, which grows with
@@ -201,6 +203,7 @@ func (m *formMatcher) match(pc, i, depth int) bool {
 			if next <= i || next > m.end {
 				return false
 			}
+			m.steps -= next - i
 			i = next
 			pc++
 		}
@@ -250,8 +253,9 @@ func (m *formMatcher) classEnd(class utilityClass, i int) int {
 			return i + 1
 		}
 	case classVar:
-		if p.tokens[i].Token.Type != models.TokenTypePlaceholder && !m.punctAt(i, "@") && !m.punctAt(i, "@@") ||
-			!strings.HasPrefix(p.tokens[i].Token.Value, "@") {
+		// The tokenizer makes @x a placeholder, like $1 and ?, or an @ and a word.
+		if v := p.tokens[i].Token.Value; !strings.HasPrefix(v, "@") ||
+			(p.tokens[i].Token.Type != models.TokenTypePlaceholder && !m.punctAt(i, "@") && !m.punctAt(i, "@@")) {
 			return -1
 		}
 		for i++; i < m.end && tokensAdjacent(&p.tokens[i-1], &p.tokens[i]) &&
@@ -272,6 +276,7 @@ func (m *formMatcher) classEnd(class utilityClass, i int) int {
 	case classExpr, classQuery:
 		end, err := p.subParse(i, class == classExpr)
 		if err != nil {
+			m.steps -= m.end - i // it may have read all of it
 			return -1
 		}
 		return end
@@ -282,6 +287,7 @@ func (m *formMatcher) classEnd(class utilityClass, i int) int {
 			return -1
 		}
 		for i++; ; i++ {
+			m.steps--
 			if i = m.classEnd(classID, i); i < 0 {
 				return -1
 			}
@@ -339,6 +345,7 @@ func (m *formMatcher) longWordAt(i int) bool {
 func (m *formMatcher) nameEnd(i int) int {
 	p := m.p
 	for {
+		m.steps--
 		if i = m.classEnd(classID, i); i < 0 {
 			return -1
 		}
@@ -412,6 +419,7 @@ func (m *formMatcher) optionsEnd(i int, eq bool, depth int) int {
 		return i + 1 // OPTIONS ()
 	}
 	for {
+		m.steps--
 		if e := m.strEnd(i); e > 0 { // BigQuery and ClickHouse quote some keys
 			i = e
 		} else if i = m.nameEnd(i); i < 0 {
@@ -461,6 +469,7 @@ func (m *formMatcher) optionValueEnd(i int, eq bool, depth int) int {
 		return i + 1
 	}
 	for {
+		m.steps--
 		if m.punctAt(i, "(") && depth < maxOptionDepth {
 			i = m.optionValueEnd(i, eq, depth+1)
 		} else {
@@ -490,9 +499,11 @@ func (m *formMatcher) typeEnd(i int) int {
 		i++
 	}
 	if m.punctAt(i, "(") {
+		open := i
 		if i = m.p.groupEnd(i); i < 0 {
 			return -1
 		}
+		m.steps -= i - open
 	}
 	if m.wordAt(i, "UNSIGNED") {
 		i++

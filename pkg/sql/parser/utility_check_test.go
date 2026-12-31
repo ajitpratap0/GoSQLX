@@ -501,3 +501,34 @@ func TestUtilityFormsStayLinear(t *testing.T) {
 		t.Errorf("long RENAME TABLE is reported as not checked: %v", got)
 	}
 }
+
+// A form that can read the same text in two ways backtracks into it. The
+// tokens read again count as steps, or a few ambiguous columns before one long
+// expression would keep the parser busy for minutes.
+func TestUtilityFormStepsCountTokens(t *testing.T) {
+	p := NewParser(WithDialect("snowflake"))
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	for _, tc := range []struct{ form, item, long, end string }{
+		{"C {A {( <expr> ) | <expr>}},...", "A (1), ", "A (" + strings.Repeat("1+", 1000) + "1)", " x"},
+		{"C {A {( <expr> ) | <expr>}},...", "A (1), ", "A (" + strings.Repeat("1+", 1000), "+"},
+		{"C {A {<opts> | <opts>}},...", "A (a = 1), ", "A (" + strings.Repeat("a = 1, ", 500), "!"},
+		{"C {A {<cols> | <cols>}},...", "A (a), ", "A (" + strings.Repeat("a, ", 1000), "!"},
+		{"C {A {<type> | <type>}},...", "A a(1), ", "A a(" + strings.Repeat("1, ", 1000) + "1)", "[x"},
+		{"C {A {<name> | <name>}},...", "A a, ", "A " + strings.Repeat("a.", 1000), "!"},
+	} {
+		tokens, err := tkz.TokenizeString("C " + strings.Repeat(tc.item, 20) + tc.long + tc.end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.tokens = tokens
+		m := formMatcher{p: p, prog: compileForm(tc.form), end: len(tokens) - 1}
+		m.steps = formSteps(m.end)
+		if m.match(0, 0, 0) {
+			t.Fatalf("%s: matched", tc.form)
+		}
+		if m.steps >= 0 {
+			t.Errorf("%s: %d steps left after 2^20 paths", tc.form, m.steps)
+		}
+	}
+}

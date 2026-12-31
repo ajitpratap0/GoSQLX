@@ -67,14 +67,14 @@ func UncheckedStatementsReference(a *AST) []UncheckedStatement {
 		}
 		if u, ok := current.node.(*UtilityStatement); ok {
 			topLevel := a.Statements[current.index] == Statement(u)
-			procedural := current.typed || (topLevel && uncheckedProceduralKinds[u.Kind])
+			procedural := current.typed || (topLevel && uncheckedProceduralKinds[u.Kind]) || isProceduralDo(u)
 			if (procedural || u.Unchecked) && !reported[u] {
 				reported[u] = true
 				kind := u.Kind
 				if current.typed {
 					kind = stableUncheckedKind(kind)
 				}
-				out = append(out, UncheckedStatement{Index: current.index, Kind: kind, Pos: u.Pos, Procedural: procedural || isProceduralDo(u)})
+				out = append(out, UncheckedStatement{Index: current.index, Kind: kind, Pos: u.Pos, Procedural: procedural})
 			}
 			continue
 		}

@@ -37,4 +37,6 @@ var bigqueryUtilityForms = []utilityForm{
 	{"CREATE SNAPSHOT TABLE", dialectBigQuery, `CREATE SNAPSHOT TABLE $INX <name> CLONE <name> [FOR SYSTEM_TIME AS OF <expr>] [OPTIONS <eqopts>]`},
 	{"CREATE ROW", dialectBigQuery, `CREATE [OR REPLACE] ROW ACCESS POLICY $INX <id> ON <name> [GRANT TO ( <str>,... )] FILTER USING ( <expr> )`},
 	{"CREATE MODEL", dialectBigQuery, `CREATE [OR REPLACE] MODEL $INX <name> [REMOTE WITH CONNECTION {DEFAULT | <name>}] [OPTIONS <eqopts>] [AS <query>]`},
+	{"ALTER TABLE", dialectBigQuery, `SET {OPTIONS <eqopts> | DEFAULT COLLATE <str>}`},
+	{"ALTER TABLE", dialectBigQuery, `ALTER COLUMN $IFX <id> SET OPTIONS <eqopts>`},
 }

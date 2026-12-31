@@ -658,6 +658,8 @@ func (c *formCompiler) element(sym string) {
 		c.emit(formInstr{op: formPunct, text: sym[1 : len(sym)-1]})
 	case sym[0] >= 'A' && sym[0] <= 'Z':
 		c.emit(formInstr{op: formWord, text: sym})
+	case len(sym) > 1 || sym[0]|0x20 >= 'a' && sym[0]|0x20 <= 'z':
+		panic("parser: " + sym + " in a utility form is neither upper-case nor quoted")
 	default:
 		c.emit(formInstr{op: formPunct, text: sym})
 	}

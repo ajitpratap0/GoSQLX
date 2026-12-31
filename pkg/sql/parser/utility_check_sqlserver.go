@@ -76,4 +76,10 @@ var sqlserverUtilityForms = []utilityForm{
 	{"ALTER TABLE", dialectSQLServer, `{ADD PERIOD FOR SYSTEM_TIME ( <id> , <id> ) | DROP PERIOD FOR SYSTEM_TIME}`},
 	{"ALTER TABLE", dialectSQLServer, `[WITH {CHECK | NOCHECK}] ADD [CONSTRAINT <id>] {CHECK [NOT FOR REPLICATION] ( <expr> ) | DEFAULT <expr> FOR <id> [WITH VALUES] | {UNIQUE | PRIMARY KEY} [CLUSTERED | NONCLUSTERED] ( {<id> [ASC | DESC]},... ) [WITH <opts>] [ON <name>]
 		| FOREIGN KEY <cols> REFERENCES <name> [<cols>] [$REFACT]... [NOT FOR REPLICATION]}`},
+	{"CREATE EXTERNAL", dialectSQLServer, `CREATE EXTERNAL {DATA SOURCE | FILE FORMAT} <id> WITH <eqopts>`},
+	{"CREATE EXTERNAL TABLE", dialectSQLServer, `CREATE EXTERNAL TABLE <name> ( {<id> <type> [COLLATE <id> | NULL | NOT NULL]...},... ) WITH <eqopts>`},
+	{"CREATE XML", dialectSQLServer, `CREATE XML SCHEMA COLLECTION <name> AS {<str> | <var>}`},
+	{"DROP EXTERNAL|DROP EXTERNAL TABLE", dialectSQLServer, `DROP EXTERNAL {TABLE | DATA SOURCE | FILE FORMAT} $IFX <name>`},
+	{"OPEN", dialectSQLServer, `OPEN SYMMETRIC KEY <id> DECRYPTION BY {CERTIFICATE <id> [WITH PASSWORD = <str>] | PASSWORD = <str>}`},
+	{"CLOSE", dialectSQLServer, `CLOSE {SYMMETRIC KEY <id> | ALL SYMMETRIC KEYS}`},
 }

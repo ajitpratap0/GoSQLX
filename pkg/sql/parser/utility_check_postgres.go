@@ -82,7 +82,7 @@ var postgresUtilityForms = []utilityForm{
 	{"ALTER TABLESPACE", dialectPostgres, `ALTER TABLESPACE <id> {RENAME TO <id> | OWNER TO <id> | SET <eqopts> | RESET <cols>}`},
 	{"CREATE POLICY", dialectPostgres, `CREATE POLICY <id> ON <name> [AS {PERMISSIVE | RESTRICTIVE}] [FOR {ALL | SELECT | INSERT | UPDATE | DELETE}] [TO <id>,...] [USING ( <expr> )] [WITH CHECK ( <expr> )]`},
 	{"CREATE RULE", dialectPostgres, `CREATE [OR REPLACE] RULE <id> AS ON {SELECT | INSERT | UPDATE | DELETE} TO <name> [WHERE <expr>] DO [ALSO | INSTEAD] {NOTHING | <query>}`},
-	{"CREATE STATISTICS", dialectPostgres, `CREATE STATISTICS [$INX <name>] [( {ndistinct | dependencies | mcv},... )] ON <expr>,... FROM <name>`},
+	{"CREATE STATISTICS", dialectPostgres, `CREATE STATISTICS [$INX <name>] [( {NDISTINCT | DEPENDENCIES | MCV},... )] ON <expr>,... FROM <name>`},
 	{"CREATE COLLATION", dialectPostgres, `CREATE COLLATION $INX <name> {<eqopts> | FROM <name>}`},
 	{"CREATE CAST", dialectPostgres, `CREATE CAST ( <type> AS <type> ) {WITH FUNCTION <name> [$PGARGS] | WITHOUT FUNCTION | WITH INOUT} [AS ASSIGNMENT | AS IMPLICIT]`},
 	{"CREATE AGGREGATE", dialectPostgres, `CREATE [OR REPLACE] AGGREGATE <name> {( * ) | $PGARGS} <eqopts>`},
@@ -120,4 +120,10 @@ var postgresUtilityForms = []utilityForm{
 		| IGNOREBLANKLINES | REMOVEQUOTES | ROUNDEC | TRIMBLANKS | TRUNCATECOLUMNS | COMPROWS <num> | COMPUPDATE [ON | OFF | TRUE | FALSE | PRESET] | MAXERROR [AS] <num> | NOLOAD
 		| STATUPDATE [ON | OFF | TRUE | FALSE] | READRATIO <num> | SSH}...`},
 	{"CREATE EXTERNAL", dialectRedshift, `CREATE EXTERNAL SCHEMA $INX <id> FROM <id>... DATABASE <str> [SCHEMA <str> | URI <str> | PORT <num> | REGION <str> | IAM_ROLE {DEFAULT | <str>} | SECRET_ARN <str> | CREATE EXTERNAL DATABASE IF NOT EXISTS]...`},
+	{"CREATE EVENT TRIGGER", dialectPostgres, `CREATE EVENT TRIGGER <id> ON {DDL_COMMAND_START | DDL_COMMAND_END | TABLE_REWRITE | SQL_DROP | LOGIN} [WHEN {<id> IN ( <str>,... ) [AND]}...] EXECUTE {FUNCTION | PROCEDURE} <name> ( )`},
+	{"CREATE TEXT SEARCH|CREATE TEXT", dialectPostgres, `CREATE TEXT SEARCH {CONFIGURATION | DICTIONARY | PARSER | TEMPLATE} <name> <eqopts>`},
+	{"ALTER TABLE", dialectPostgres, `ALTER [COLUMN] <id> {SET {STORAGE | COMPRESSION} <id> | SET STATISTICS {<num> | DEFAULT} | SET <eqopts> | RESET <cols> | DROP EXPRESSION $IFX | SET EXPRESSION AS ( <expr> )
+		| ADD GENERATED {ALWAYS | BY DEFAULT} AS IDENTITY [( $PGSEQ... )] | {SET GENERATED {ALWAYS | BY DEFAULT} | SET $PGSEQ | RESTART [[WITH] <num>]}... | DROP IDENTITY $IFX}`},
+	{"CREATE EXTERNAL TABLE", dialectRedshift, `CREATE EXTERNAL TABLE <name> ( {<id> <type>},... ) [PARTITIONED BY ( {<id> <type>},... )] [ROW FORMAT {DELIMITED {{FIELDS | LINES} TERMINATED BY <str>}... | SERDE <str> [WITH SERDEPROPERTIES <opts>]}]
+		STORED AS {<id> | INPUTFORMAT <str> OUTPUTFORMAT <str>} LOCATION <str> [TABLE PROPERTIES ( {<str> = <str>},... )]`},
 }

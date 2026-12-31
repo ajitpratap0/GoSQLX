@@ -71,4 +71,5 @@ var snowflakeUtilityForms = []utilityForm{
 	{"ALTER TABLE", dialectSnowflake, `{CLUSTER BY ( <expr>,... ) | SWAP WITH <name> | SET $SFSET | UNSET $SFUNSET | {SUSPEND | RESUME} RECLUSTER | DROP CLUSTERING KEY | $SFPOLICY
 		| {ADD | DROP} SEARCH OPTIMIZATION [ON {<expr>},...]}`},
 	{"ALTER TABLE", dialectSnowflake, `{ALTER | MODIFY} [COLUMN] <id> {{SET | UNSET} MASKING POLICY [<name> [USING <cols>] [FORCE]] | SET TAG {<name> = <str>},... | UNSET TAG <name>,... | COMMENT <str>}`},
+	{"USE", dialectSnowflake, `USE [ROLE | WAREHOUSE | DATABASE | SCHEMA] IDENTIFIER ( <expr> )`},
 }

@@ -125,4 +125,7 @@ var mysqlUtilityForms = []utilityForm{
 	{"ALTER TABLE", dialectMariaDB, `CONVERT {PARTITION <id> TO TABLE <name> | TABLE <name> TO $MYPART} [{WITH | WITHOUT} VALIDATION]`},
 	{"ALTER TABLE", dialectMariaDB, `{ADD | DROP} SYSTEM VERSIONING`},
 	{"ALTER TABLE", dialectMariaDB, `{ADD PERIOD FOR <id> ( <id> , <id> ) | DROP PERIOD FOR <id>}`},
+	{"DO", dialectMySQLFamily, `DO <expr>,...`},
+	{"CHANGE", dialectMySQLFamily, `CHANGE {MASTER [<str>] | REPLICATION SOURCE} TO {<id> = {<val> | ( [<num>,...] )}},... [FOR CHANNEL <str>]`},
+	{"CHANGE", dialectMySQLFamily, `CHANGE REPLICATION FILTER {<id> = ( [{<val> | ( <val> , <val> )},...] )},... [FOR CHANNEL <str>]`},
 }

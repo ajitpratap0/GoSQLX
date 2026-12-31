@@ -158,7 +158,7 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 		}
 		if u, ok := current.node.(*UtilityStatement); ok {
 			topLevel := a.Statements[current.index] == Statement(u)
-			procedural := current.typed || topLevel && uncheckedProceduralKinds[u.Kind]
+			procedural := current.typed || topLevel && uncheckedProceduralKinds[u.Kind] || isProceduralDo(u)
 			if (procedural || u.Unchecked) && !reported[u] {
 				if reported == nil {
 					reported = make(map[*UtilityStatement]bool)
@@ -170,7 +170,7 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 				}
 				out = append(out, UncheckedStatement{
 					Index: current.index, Kind: kind, Pos: u.Pos,
-					Procedural: procedural || isProceduralDo(u),
+					Procedural: procedural,
 				})
 			}
 			continue

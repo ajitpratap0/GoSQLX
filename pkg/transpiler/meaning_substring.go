@@ -136,7 +136,7 @@ func (b *substringBuilder) start() ast.Expression { return operandOf(b.copyArg(1
 // length is the length of the string in the unit the target's SUBSTR counts.
 func (b *substringBuilder) length() ast.Expression {
 	name := "LENGTH"
-	if mysqlFamily(b.to) {
+	if lengthInBytes(b.to) {
 		name = "CHAR_LENGTH"
 	}
 	return &ast.FunctionCall{Name: name, Arguments: []ast.Expression{b.copyArg(0)}, Pos: b.f.Pos}
@@ -251,7 +251,7 @@ func atLeast(e ast.Expression, n int) bool {
 		}
 		switch strings.ToUpper(x.Name) {
 		case "INSTR", "LOCATE", "POSITION", "STRPOS", "CHARINDEX", "POSITIONUTF8",
-			"LENGTH", "CHAR_LENGTH", "CHARACTER_LENGTH", "OCTET_LENGTH", "LEN", "ABS", "COUNT":
+			"LENGTH", "CHAR_LENGTH", "CHARACTER_LENGTH", "OCTET_LENGTH", "LENGTHB", "LEN", "ABS", "COUNT":
 			if len(x.Arguments) == 1 && strings.Contains(strings.ToUpper(x.Name), "LEN") {
 				if l, ok := x.Arguments[0].(*ast.LiteralValue); ok {
 					if s, ok := stringValue(l); ok && s != "" {

@@ -47,7 +47,7 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 	joins := nullSafeJoins(stmt, joinComparisons)
 	// MySQL and MariaDB read date arithmetic and formats the same way.
 	family := mysqlFamily(from) && mysqlFamily(to)
-	return rewriteCalls(stmt, to, &pending, func(e ast.Expression) (ast.Expression, error) {
+	translate := func(e ast.Expression) (ast.Expression, error) {
 		if out, err := sourceOperator(e, from, to, joins); out != nil || err != nil {
 			return out, err
 		}
@@ -77,6 +77,9 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 		}
 		if from == dOracle && to != dBigQuery && bareDateWord(e, "SYSTIMESTAMP") {
 			return currentTimestamp(to), nil
+		}
+		if in, ok := e.(*ast.InExpression); ok && to == dClickHouse && hasNullLiteral(in.List) {
+			return clickHouseMembership(in)
 		}
 		if q, ok := e.(*ast.SubqueryExpression); ok && to == dClickHouse {
 			return translateEmptyCount(q)
@@ -158,8 +161,18 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 			return translateHashText(f, name, from, to), nil
 		case "INSTR":
 			return translateInstr(f, from, to)
+		case "LENGTH", "CHAR_LENGTH", "CHARACTER_LENGTH", "OCTET_LENGTH", "LENGTHB", "LENGTHUTF8":
+			return translateTextLength(f, name, from, to), nil
 		}
 		return e, nil
+	}
+	if to != dClickHouse {
+		return rewriteCalls(stmt, to, &pending, translate)
+	}
+	return rewriteCalls(stmt, to, &pending, func(e ast.Expression) (ast.Expression, error) {
+		out, err := translate(e)
+		clickHouseCharacters(out)
+		return out, err
 	})
 }
 

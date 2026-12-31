@@ -61,7 +61,7 @@ func TestServerConversions(t *testing.T) {
 		{dRedshift, "CONVERT(VARCHAR(23),x,121)", "TO_CHAR(x, 'YYYY-MM-DD HH24:MI:SS.MS')"},
 		{dSnowflake, "CONVERT(VARCHAR(23),x,121)", "TO_CHAR(x, 'YYYY-MM-DD HH24:MI:SS.FF3')"},
 		{dSQLite, "CONVERT(VARCHAR(23),x,121)", "strftime('%Y-%m-%d %H:%M:%f', x)"},
-		{dClickHouse, "CONVERT(VARCHAR(23),x,121)", "LEFT(formatDateTime(x, '%Y-%m-%d %H:%i:%S.%f'), 23)"},
+		{dClickHouse, "CONVERT(VARCHAR(23),x,121)", "leftUTF8(formatDateTime(x, '%Y-%m-%d %H:%i:%S.%f'), 23)"},
 		{dBigQuery, "CONVERT(VARCHAR(23),x,121)", "FORMAT_DATETIME('%Y-%m-%d %H:%M:%E3S', x)"},
 		{dPostgres, "CONVERT(VARCHAR(19),x,126)", `TO_CHAR(x, 'YYYY-MM-DD"T"HH24:MI:SS')`},
 		{dSQLite, "CONVERT(VARCHAR(23),x,126)", "CASE WHEN SUBSTR(strftime('%Y-%m-%dT%H:%M:%f', x), 20, 4) = '.000' THEN strftime('%Y-%m-%dT%H:%M:%S', x) ELSE strftime('%Y-%m-%dT%H:%M:%f', x) END"},

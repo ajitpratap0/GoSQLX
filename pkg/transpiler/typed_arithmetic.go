@@ -103,7 +103,7 @@ func typedDivision(b *ast.BinaryExpression, l, r columnKind, from, to keywords.S
 		} else if rules.SlashExact(from) && rules.SlashTruncates(to) {
 			return rules.PromoteDividend(b), nil
 		} else if rules.SlashTruncates(from) && rules.SlashTruncates(to) && from != to {
-			b.Left, b.Right = wholeCall(b.Left, to), wholeCall(b.Right, to)
+			b.Left, b.Right = wholeCall(b.Left, l, from, to), wholeCall(b.Right, r, from, to)
 			return b, nil
 		}
 	}
@@ -141,12 +141,15 @@ func typedDivision(b *ast.BinaryExpression, l, r columnKind, from, to keywords.S
 // https://www.sqlite.org/lang_mathfunc.html#mod
 // https://www.postgresql.org/docs/current/functions-math.html
 // https://docs.aws.amazon.com/redshift/latest/dg/r_SIGN.html
-func wholeCall(e ast.Expression, to keywords.SQLDialect) ast.Expression {
+func wholeCall(e ast.Expression, k columnKind, from, to keywords.SQLDialect) ast.Expression {
 	f, ok := withoutParens(e).(*ast.FunctionCall)
 	if !ok || f.NameQuote != 0 {
 		return e
 	}
 	name := strings.ToUpper(f.Name)
+	if (to == dPostgres || to == dRedshift) && name == "SUM" && (k == bigintKind || from == dSQLite) {
+		return castAs(f, "BIGINT") // numeric there
+	}
 	if to == dSQLite && name == "MOD" || (to == dPostgres || to == dRedshift) && name == "SIGN" {
 		return castAs(f, "INTEGER")
 	}

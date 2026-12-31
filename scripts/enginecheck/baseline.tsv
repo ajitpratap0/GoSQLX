@@ -383,6 +383,9 @@ mysql	same	-	same	same	same	SELECT id, HOUR(created_at) / 5, MINUTE(created_at) 
 mysql	same	-	same	same	same	SELECT id, DATEDIFF('2026-03-10', ordered_on) / 4, EXTRACT(MONTH FROM ordered_on) / 4 FROM orders ORDER BY id
 mysql	same	-	same	same	same	SELECT id, DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at), WEEK(created_at, 3) FROM users ORDER BY id
 mysql	same	-	same	same	same	SELECT YEAR('2026-01-15'), DAYOFMONTH('2026-01-15 10:20:30'), HOUR('2026-01-15 10:20:30'), WEEKDAY('2026-01-15')
+mysql	same	-	same	same	same	SELECT id, LENGTH(CONCAT(name, 'é')), CHAR_LENGTH(CONCAT(name, 'é')), LEFT(CONCAT('é猫', name), 3), SUBSTR(CONCAT('é', name), 2, 2) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM users ORDER BY LENGTH(CASE id WHEN 1 THEN '猫' WHEN 2 THEN 'aa' ELSE '' END) DESC, id LIMIT 1
+mysql	same	-	same	same	refused	SELECT GROUP_CONCAT(DISTINCT n ORDER BY n), GROUP_CONCAT(n ORDER BY 1 DESC) FROM (SELECT 2 AS n UNION ALL SELECT 10 UNION ALL SELECT 10 UNION ALL SELECT 3) AS v
 oracle	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
 oracle	same	same	same	same	same	SELECT NVL2(dept, 'y', 'n') FROM users ORDER BY id
 oracle	different	different	different	different	different	SELECT name || '-' || dept FROM users ORDER BY id
@@ -576,6 +579,10 @@ postgresql	-	same	refused	refused	refused	SELECT u.id, x.amount FROM users u CRO
 postgresql	-	same	same	same	same	SELECT 3 AS c, dept, COUNT(*) FROM users GROUP BY 1, 2 ORDER BY 2
 postgresql	-	same	same	refused	same	CREATE TABLE marks (id INT PRIMARY KEY, code VARCHAR(9) DEFAULT lower('X'), qty INT DEFAULT 1 + 1); INSERT INTO marks (id) VALUES (1)
 postgresql	-	same	same	refused	same	SELECT id, EXTRACT(DOW FROM created_at), EXTRACT(ISODOW FROM created_at), EXTRACT(ISOYEAR FROM created_at), EXTRACT(WEEK FROM created_at) FROM users ORDER BY id
+postgresql	-	same	same	refused	same	SELECT id, id NOT IN (1, NULL), LENGTH(name || 'é'), RIGHT('猫' || name || 'é', 2), POSITION('n' IN 'é' || name) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE id NOT IN (1, NULL)
+postgresql	-	same	same	same	same	SELECT (1 + 1) << 20, 08 << 10
+postgresql	-	different	different	same	same	SELECT -1 >> 8
 redshift	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
 redshift	failed	failed	failed	failed	failed	SELECT GETDATE() IS NULL
 redshift	same	same	same	refused	same	SELECT DATEADD(day, 7, ordered_on) FROM orders ORDER BY id
@@ -698,6 +705,8 @@ sqlite	same	same	same	-	same	SELECT id, SUBSTR(name, 3, id - 3), SUBSTR(name, 1,
 sqlite	same	same	same	-	refused	INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON CONFLICT (id) DO UPDATE SET dept = EXCLUDED.dept WHERE users.name <> 'x'
 sqlite	same	same	same	-	refused	INSERT INTO users (id, name) VALUES (1, 'Ann'), (8, 'Hal') ON CONFLICT (id) DO NOTHING
 sqlite	same	same	same	-	refused	SELECT GROUP_CONCAT(name, '|' ORDER BY id) FROM users
+sqlite	same	same	same	-	same	SELECT SUBSTR('éab', 0, 3), LENGTH('éab')
+sqlite	different	same	same	-	same	SELECT CAST(1 AS SMALLINT) << 20
 sqlserver	same	same	same	same	same	SELECT TOP 2 id FROM users ORDER BY id
 sqlserver	same	same	same	same	same	SELECT ISNULL(dept, 'none') FROM users ORDER BY id
 sqlserver	same	same	same	same	same	SELECT name + '-' + dept FROM users ORDER BY id

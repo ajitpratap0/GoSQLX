@@ -424,6 +424,31 @@ func arrayMembership(a *ast.AnyAllExpression, to keywords.SQLDialect) (ast.Expre
 	return nil, &UnsupportedConstructError{Construct: hzArrayQuantifier.name, Pos: a.Pos, Target: to, Hint: "use = ANY or <> ALL with an ARRAY of constants, or write a subquery"}
 }
 
+// listsNull reports whether sql writes NULL as an item between commas or
+// parentheses.
+func listsNull(sql string) bool {
+	for i := 0; i+4 <= len(sql); i++ {
+		if sql[i]|0x20 != 'n' || !strings.EqualFold(sql[i:i+4], "null") {
+			continue
+		}
+		before := strings.TrimRight(sql[:i], " \t\r\n")
+		after := strings.TrimLeft(sql[i+4:], " \t\r\n")
+		if before != "" && after != "" && (before[len(before)-1] == '(' || before[len(before)-1] == ',') && (after[0] == ')' || after[0] == ',') {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNullLiteral(list []ast.Expression) bool {
+	for _, e := range list {
+		if l, ok := withoutParens(e).(*ast.LiteralValue); ok && l.Type == "null" {
+			return true
+		}
+	}
+	return false
+}
+
 // ClickHouse normally treats NULL as a failed IN match. PostgreSQL
 // returns unknown when no match is found and either side contains NULL.
 // https://clickhouse.com/docs/sql-reference/operators/in#null-processing

@@ -113,7 +113,7 @@ func TestDumpCalls(t *testing.T) {
 		{dOracle, branch + "COALESCE(a, b), INSTR(s, 'x'), INSTR(s, 'x')"},
 		{dSnowflake, "IFF(n <> 0, a, b), IFNULL(a, b), POSITION('x' IN s), POSITION('x' IN s)"},
 		{dBigQuery, "IF(n <> 0, a, b), IFNULL(a, b), INSTR(s, 'x'), INSTR(s, 'x')"},
-		{dClickHouse, "if(n <> 0, a, b), ifNull(a, b), positionUTF8(s, 'x'), INSTR(s, 'x')"},
+		{dClickHouse, "if(n <> 0, a, b), ifNull(a, b), positionUTF8(s, 'x'), positionUTF8(s, 'x')"},
 	} {
 		for _, from := range []keywords.SQLDialect{dMySQL, dMariaDB} {
 			wantTranspiled(t, sql, from, tc.to, "SELECT "+tc.want+" FROM t")

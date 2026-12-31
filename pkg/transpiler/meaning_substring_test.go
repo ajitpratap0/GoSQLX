@@ -23,7 +23,7 @@ func TestTranspileSubstringComputedStart(t *testing.T) {
 		{dPostgres, dMySQL, "SUBSTR(s, n, 2)",
 			"SUBSTR(s, CASE WHEN n < 1 THEN 1 ELSE n END, CASE WHEN n < 1 AND n + 2 < 2 THEN 0 WHEN n < 1 THEN n + 2 - 1 ELSE 2 END)"},
 		{dPostgres, dSQLite, "SUBSTR(s, n)", "SUBSTR(s, CASE WHEN n < 0 THEN 1 ELSE n END)"},
-		{dMySQL, dClickHouse, "SUBSTR(s, n)", "SUBSTR(s, CASE WHEN n < -LENGTH(s) THEN LENGTH(s) + 1 ELSE n END)"},
+		{dMySQL, dClickHouse, "SUBSTR(s, n)", "substringUTF8(s, CASE WHEN n < -CHAR_LENGTH(s) THEN CHAR_LENGTH(s) + 1 ELSE n END)"},
 		{dSQLite, dMySQL, "SUBSTR(s, n)", "SUBSTR(s, CASE WHEN n = 0 THEN 1 WHEN n < -CHAR_LENGTH(s) THEN 1 ELSE n END)"},
 		{dSQLite, dPostgres, "SUBSTR(s, n)", "SUBSTR(s, CASE WHEN n < 0 THEN LENGTH(s) + n + 1 ELSE n END)"},
 		{dOracle, dPostgres, "SUBSTR(s, n, 1)",

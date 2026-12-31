@@ -176,10 +176,10 @@ func (r *symbolTable) rename(s *symbol, newName string, utf8Pos bool) ([]TextEdi
 		}
 		expected = key
 		if t.quote != 0 {
-			close := string(closing(t.quote))
-			replacement = strings.ReplaceAll(name, close, close+close)
+			end := string(closing(t.quote))
+			replacement = strings.ReplaceAll(name, end, end+end)
 			if t.path == "" {
-				replacement = string(t.quote) + replacement + close
+				replacement = string(t.quote) + replacement + end
 			}
 		}
 		if replacement == r.content[t.start:t.end] {

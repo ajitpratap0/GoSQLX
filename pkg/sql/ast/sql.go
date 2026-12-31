@@ -2158,6 +2158,9 @@ func (m *MergeStatement) SQL() string {
 	sb.WriteString(" ON ")
 	sb.WriteString(exprSQL(m.OnCondition))
 
+	if m.RemoveDuplicates {
+		sb.WriteString(" REMOVE DUPLICATES")
+	}
 	for _, when := range m.WhenClauses {
 		sb.WriteString(" WHEN ")
 		switch when.Type {
@@ -2542,7 +2545,14 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		if t.Only {
 			buf.WriteString("ONLY ")
 		}
-		writeQualifiedNameDots(buf, t.Name, t.NameQuote, t.NameDots())
+		if m.UnpivotObject {
+			buf.WriteString("UNPIVOT ")
+		}
+		if m.FlowResult && ValidFlowResult(t.Name) {
+			buf.WriteString(t.Name)
+		} else {
+			writeQualifiedNameDots(buf, t.Name, t.NameQuote, t.NameDots())
+		}
 		writeTableRefNameSuffix(buf, t)
 	}
 	writeTableRefPreAlias(buf, t, identityKeyword)
@@ -2886,6 +2896,9 @@ func alterActionSQL(a *AlterTableAction) string {
 }
 
 func mergeActionSQL(a *MergeAction) string {
+	if a.AllColumns && a.By == "NAME" && (a.ActionType == "UPDATE" || a.ActionType == "INSERT") {
+		return a.ActionType + " ALL BY NAME"
+	}
 	switch a.ActionType {
 	case "UPDATE":
 		sets := make([]string, len(a.SetClauses))
@@ -3059,6 +3072,9 @@ func (s *ShowStatement) SQL() string {
 func (d *DescribeStatement) SQL() string {
 	if d == nil {
 		return ""
+	}
+	if d.Result != nil {
+		return d.Prefix() + " " + exprSQL(d.Result)
 	}
 	out := d.Prefix() + " " + QuoteQualifiedName(d.TableName)
 	if d.Filter != "" {

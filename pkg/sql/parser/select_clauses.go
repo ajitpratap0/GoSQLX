@@ -66,6 +66,7 @@ func (p *Parser) parseFromClause(buf []ast.TableReference) (tableName string, ta
 			!p.isType(models.TokenTypeSemicolon) &&
 			!p.isType(models.TokenTypeRParen) &&
 			!p.isAnyType(models.TokenTypeUnion, models.TokenTypeExcept, models.TokenTypeIntersect) &&
+			!(p.IsSnowflake() && p.isType(models.TokenTypeLongArrow)) &&
 			!p.isMinusSetOp() &&
 			!p.isDMLReturningKeyword() &&
 			!p.isAnyType(models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeOffset, models.TokenTypeFetch) &&

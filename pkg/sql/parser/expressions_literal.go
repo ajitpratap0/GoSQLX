@@ -913,6 +913,9 @@ func (p *Parser) peekMoneyFraction() bool {
 func (p *Parser) parseObjectLiteral() (ast.Expression, error) {
 	obj := &ast.ObjectLiteral{Pos: p.currentLocation()}
 	p.advance() // Consume {
+	if p.isAnyType(models.TokenTypeMul, models.TokenTypeAsterisk) {
+		return p.parseSnowflakeObjectStar(obj)
+	}
 	if p.isType(models.TokenTypeRBrace) {
 		p.advance()
 		return obj, nil
@@ -1020,8 +1023,8 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 	if len(p.currentToken.Token.Value) == len("PREVIOUS") && p.isPreviousValueFor() {
 		return p.parseNextValueFor()
 	}
-	if len(p.currentToken.Token.Value) == len("APPROXIMATE") && p.isApproximateCount() {
-		return p.parseApproximateCount()
+	if len(p.currentToken.Token.Value) == len("APPROXIMATE") && p.isApproximateAggregate() {
+		return p.parseApproximateAggregate()
 	}
 	// Oracle CONNECT_BY_ROOT expr, and PRIOR expr in the select list.
 	if p.isHierarchicalOperator() {

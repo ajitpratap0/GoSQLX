@@ -1,0 +1,234 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package ast
+
+import "strings"
+
+// RedshiftPolicyStatement defines or attaches an RLS or masking policy.
+type RedshiftPolicyStatement struct {
+	Attach          bool
+	Kind            string // RLS or MASKING
+	Name            ObjectName
+	Parameters      []*ColumnDef
+	Using           Expression
+	Table           ObjectName
+	Columns, Inputs []ObjectName
+	PrincipalKind   string // ROLE, PUBLIC, or empty for a user
+	Principal       ObjectName
+	Priority        string
+}
+
+func (s *RedshiftPolicyStatement) TokenLiteral() string {
+	if s.Attach {
+		return "ATTACH"
+	}
+	return "CREATE"
+}
+
+func (s *RedshiftPolicyStatement) Children() []Node {
+	out := []Node{&s.Name}
+	for _, p := range s.Parameters {
+		out = append(out, p)
+	}
+	if s.Using != nil {
+		out = append(out, s.Using)
+	}
+	if s.Attach {
+		out = append(out, &s.Table)
+	}
+	out = appendObjectNodes(out, s.Columns)
+	out = appendObjectNodes(out, s.Inputs)
+	if s.Principal.Name != "" {
+		out = append(out, &s.Principal)
+	}
+	return out
+}
+
+func appendObjectNodes(out []Node, names []ObjectName) []Node {
+	for i := range names {
+		out = append(out, &names[i])
+	}
+	return out
+}
+
+func (s *RedshiftPolicyStatement) RenderSQL(st DDLStyle) string {
+	var b strings.Builder
+	b.WriteString(st.kw(s.TokenLiteral() + " " + KeywordWordsText(s.Kind) + " POLICY "))
+	writeObjectName(&b, s.Name, st)
+	if !s.Attach {
+		if len(s.Parameters) > 0 {
+			b.WriteString(st.kw(" WITH ("))
+			for i, p := range s.Parameters {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(ColumnDefSQL(p))
+			}
+			b.WriteByte(')')
+		}
+		b.WriteString(st.kw(" USING ("))
+		b.WriteString(st.exprText(s.Using))
+		b.WriteByte(')')
+		return b.String()
+	}
+	b.WriteString(st.kw(" ON "))
+	writeObjectName(&b, s.Table, st)
+	if len(s.Columns) > 0 {
+		b.WriteString(" (")
+		writeObjectNames(&b, s.Columns, st)
+		b.WriteByte(')')
+	}
+	if len(s.Inputs) > 0 {
+		b.WriteString(st.kw(" USING ("))
+		writeObjectNames(&b, s.Inputs, st)
+		b.WriteByte(')')
+	}
+	b.WriteString(st.kw(" TO "))
+	if s.PrincipalKind == "PUBLIC" {
+		b.WriteString(st.kw("PUBLIC"))
+	} else {
+		if s.PrincipalKind == "ROLE" {
+			b.WriteString(st.kw("ROLE "))
+		}
+		writeObjectName(&b, s.Principal, st)
+	}
+	if s.Priority != "" && decimalDigits(s.Priority) {
+		b.WriteString(st.kw(" PRIORITY "))
+		b.WriteString(s.Priority)
+	}
+	return b.String()
+}
+
+// DatashareStatement manages a share, its members and access grants.
+type DatashareStatement struct {
+	Verb               string
+	Name               ObjectName
+	PublicAccessible   *bool
+	Action, ObjectKind string
+	Objects            []ObjectName
+	RecipientKind      string
+	Recipient          Expression
+}
+
+func (s *DatashareStatement) TokenLiteral() string { return KeywordWordsText(s.Verb) }
+
+func (s *DatashareStatement) Children() []Node {
+	out := appendObjectNodes([]Node{&s.Name}, s.Objects)
+	if s.Recipient != nil {
+		out = append(out, s.Recipient)
+	}
+	return out
+}
+
+func (s *DatashareStatement) RenderSQL(st DDLStyle) string {
+	var b strings.Builder
+	b.WriteString(st.kw(s.TokenLiteral()))
+	if s.Recipient != nil {
+		b.WriteString(st.kw(" USAGE ON"))
+	}
+	b.WriteString(st.kw(" DATASHARE "))
+	writeObjectName(&b, s.Name, st)
+	switch {
+	case s.PublicAccessible != nil:
+		b.WriteString(st.kw(" SET PUBLICACCESSIBLE "))
+		if *s.PublicAccessible {
+			b.WriteString(st.kw("TRUE"))
+		} else {
+			b.WriteString(st.kw("FALSE"))
+		}
+	case s.Recipient != nil:
+		if s.Verb == "GRANT" {
+			b.WriteString(st.kw(" TO "))
+		} else {
+			b.WriteString(st.kw(" FROM "))
+		}
+		b.WriteString(st.kw(KeywordWordsText(s.RecipientKind) + " "))
+		b.WriteString(st.exprText(s.Recipient))
+	case s.Action != "":
+		b.WriteString(st.kw(" " + KeywordWordsText(s.Action) + " " + KeywordWordsText(s.ObjectKind) + " "))
+		writeObjectNames(&b, s.Objects, st)
+	}
+	return b.String()
+}
+
+// CreateGroupStatement assigns the initial members of a Redshift group.
+type CreateGroupStatement struct {
+	Name  ObjectName
+	Users []ObjectName
+}
+
+func (*CreateGroupStatement) TokenLiteral() string { return "CREATE GROUP" }
+
+func (s *CreateGroupStatement) Children() []Node { return appendObjectNodes([]Node{&s.Name}, s.Users) }
+
+func (s *CreateGroupStatement) RenderSQL(st DDLStyle) string {
+	var b strings.Builder
+	b.WriteString(st.kw("CREATE GROUP "))
+	writeObjectName(&b, s.Name, st)
+	b.WriteString(st.kw(" WITH USER "))
+	writeObjectNames(&b, s.Users, st)
+	return b.String()
+}
+
+// CancelStatement cancels a Redshift session query, optionally with a message.
+type CancelStatement struct {
+	PID     string
+	Message Expression
+}
+
+func (*CancelStatement) TokenLiteral() string { return "CANCEL" }
+
+func (s *CancelStatement) Children() []Node {
+	if s.Message == nil {
+		return nil
+	}
+	return []Node{s.Message}
+}
+
+func (s *CancelStatement) RenderSQL(st DDLStyle) string {
+	sql := st.kw("CANCEL")
+	if decimalDigits(s.PID) {
+		sql += " " + s.PID
+	}
+	if s.Message != nil {
+		sql += " " + st.exprText(s.Message)
+	}
+	return sql
+}
+
+func decimalDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func (*RedshiftPolicyStatement) statementNode() {}
+
+func (s *RedshiftPolicyStatement) SQL() string { return s.RenderSQL(DDLStyle{}) }
+
+func (*DatashareStatement) statementNode() {}
+
+func (s *DatashareStatement) SQL() string { return s.RenderSQL(DDLStyle{}) }
+
+func (*CreateGroupStatement) statementNode() {}
+
+func (s *CreateGroupStatement) SQL() string { return s.RenderSQL(DDLStyle{}) }
+
+func (*CancelStatement) statementNode() {}
+
+func (s *CancelStatement) SQL() string { return s.RenderSQL(DDLStyle{}) }

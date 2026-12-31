@@ -47,6 +47,9 @@ func (p *Parser) isTokenMatch(keyword string) bool {
 // UtilityStatement so it round-trips unchanged.
 func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	createIdx := p.currentPos - 1 // the CREATE token
+	if p.isUnquotedWord("MASKING") && p.peekValueIs(1, "POLICY") && p.peekValueIs(3, "WITH") {
+		return nil, p.expectedError("Redshift for CREATE MASKING POLICY ... WITH")
+	}
 	if kind := p.createVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(createIdx, kind)
 	}
@@ -151,7 +154,7 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		return stmt, nil
 	case p.isType(models.TokenTypeTable):
 		p.advance() // Consume TABLE
-		if orAlter || (modText != "" && ast.TableKindText(modText) == "") {
+		if (orAlter && (!p.IsSnowflake() || orReplace)) || (modText != "" && ast.TableKindText(modText) == "") {
 			return nil, p.expectedError("TABLE kind")
 		}
 		stmt, err := p.parseCreateTable(temporary)
@@ -159,6 +162,7 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 			return nil, err
 		}
 		stmt.OrReplace = orReplace
+		stmt.OrAlter = orAlter
 		if modText != "TEMPORARY" {
 			stmt.Kind = modText
 		}
@@ -264,6 +268,9 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		stmt.Options = append(stmt.Options, ast.TableOption{Name: "COPY GRANTS", Form: ast.TableOptionFlag, Pos: pos})
 	}
 
+	if p.IsSnowflake() && p.isUnquotedWord("USING") && p.peekValueIs(1, "TEMPLATE") {
+		return p.parseSnowflakeTemplate(stmt)
+	}
 	hasSource, err := p.parseCreateTableSource(stmt)
 	if err != nil {
 		return nil, err
@@ -293,6 +300,11 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 
 	if err := p.parseCreateTableTail(stmt); err != nil {
 		return nil, err
+	}
+	if p.IsSnowflake() {
+		if stmt.RowAccess, err = p.snowflakeRowAccess(); err != nil {
+			return nil, err
+		}
 	}
 	// Without a column list, a source or a query there is nothing to
 	// create: CREATE TABLE t ENGINE = x.

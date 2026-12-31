@@ -58,7 +58,7 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 			}
 			expr = property
 		case p.isType(models.TokenTypePeriod):
-			if !p.compositeFieldAccessAllowed(expr) {
+			if !p.compositeFieldAccessAllowed(expr) && !(p.IsRedshift() && isSuperPath(expr)) {
 				return nil, goerrors.UnsupportedFeatureError(
 					fmt.Sprintf("composite field access (expr).field is not supported in %s", p.dialect),
 					p.currentLocation(), "",
@@ -381,7 +381,7 @@ func (p *Parser) parseCallResultAccess(expr ast.Expression) (ast.Expression, err
 				Quoted: p.isType(models.TokenTypeDoubleQuotedString), Bare: true, Pos: pos,
 			}
 			p.advance() // Consume the attribute name
-		case p.dialectTyped == dialect.BigQuery && isStructValue(expr):
+		case p.dialectTyped == dialect.BigQuery && isStructValue(expr), p.IsRedshift() && isSuperPath(expr):
 			access, err := p.parseCompositeIndirection(expr)
 			if err != nil {
 				return nil, err

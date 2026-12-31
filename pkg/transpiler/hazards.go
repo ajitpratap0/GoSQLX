@@ -148,7 +148,7 @@ var (
 	// does (checked on a live server). Oracle stays refused: the supported
 	// Oracle target is 19c, and QUALIFY needs 23ai.
 	hzQualify   = &hazard{name: "QUALIFY", accepts: []keywords.SQLDialect{dSnowflake, dClickHouse}, hint: "filter on the window function in an enclosing SELECT"}
-	hzConnectBy = &hazard{name: "CONNECT BY / START WITH", accepts: []keywords.SQLDialect{dOracle, dMariaDB}, hint: "use WITH RECURSIVE"}
+	hzConnectBy = &hazard{name: "CONNECT BY / START WITH", accepts: []keywords.SQLDialect{dOracle, dMariaDB, dSnowflake, dRedshift}, hint: "use WITH RECURSIVE"}
 	hzSiblings  = &hazard{name: "ORDER SIBLINGS BY", accepts: []keywords.SQLDialect{dOracle}}
 	hzOuterJoin = &hazard{name: "Oracle outer join operator (+)", accepts: []keywords.SQLDialect{dOracle}, hint: "use LEFT/RIGHT JOIN"}
 	hzSysdate   = &hazard{name: "Oracle SYSDATE", accepts: []keywords.SQLDialect{dOracle}, hint: "use CURRENT_TIMESTAMP and check any date arithmetic: Oracle adds days as numbers"}
@@ -769,6 +769,10 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 		w.visitSource(t, v)
 		return
 	}
+	// These clauses must also be checked for targets without a full support table.
+	if (w.from == dSnowflake || w.from == dRedshift) && v.CanAddr() && v.CanInterface() {
+		w.checkWarehouseSyntax(v.Addr().Interface(), pos)
+	}
 	if w.groupingOnly {
 		if t == selectType {
 			if s := addr[ast.SelectStatement](v); s != nil {
@@ -1009,7 +1013,7 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 			w.require(hzCastFormat, pos)
 		}
 	case funcCallType:
-		if f := addr[ast.FunctionCall](v); f != nil && f.Extras != nil && f.Extras.Approximate {
+		if f := addr[ast.FunctionCall](v); f != nil && f.Extras != nil && f.Extras.Approximate && !strings.EqualFold(f.Name, "PERCENTILE_DISC") {
 			w.require(hzApproximate, pos)
 		}
 		if f := addr[ast.FunctionCall](v); f != nil {

@@ -270,6 +270,11 @@ func (w alterWriter) writeColumnSub(op *AlterTableOperation) {
 			w.expr(op.Using)
 		}
 	case AlterColumnOther:
+		if op.Keyword == "ENCODE" && isShowWord(op.Encoding) {
+			w.kwStr("ENCODE ")
+			w.str(op.Encoding)
+			return
+		}
 		w.writeKeywordText(op.Keyword, op.Text)
 	}
 }
@@ -303,6 +308,20 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.str(" ")
 	}
 	switch op.Type {
+	case AddExternalPartition:
+		w.kwStr("ADD ")
+		if op.IfNotExists {
+			w.kwStr("IF NOT EXISTS ")
+		}
+		w.kwStr("PARTITION (")
+		for i, e := range op.PartitionValues {
+			if i > 0 {
+				w.str(", ")
+			}
+			w.expr(e)
+		}
+		w.kwStr(") LOCATION ")
+		w.str("'" + strings.ReplaceAll(op.Location, "'", "''") + "'")
 	case AddColumn:
 		w.str(w.columnKeyword("ADD", op))
 		if op.IfNotExists {

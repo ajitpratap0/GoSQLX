@@ -76,6 +76,8 @@ const (
 // CreateTableExtras holds the parts of CREATE TABLE beyond the column list.
 // It is embedded in CreateTableStatement.
 type CreateTableExtras struct {
+	OrAlter, UsingTemplate bool // Snowflake CREATE OR ALTER, USING TEMPLATE (AsQuery)
+	RowAccess              *PolicyBinding
 	// OrReplace is CREATE OR REPLACE TABLE (Snowflake, MariaDB, ClickHouse).
 	OrReplace bool
 	// Kind is the table-kind modifier as written, upper-cased: TEMP,

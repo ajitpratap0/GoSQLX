@@ -26,8 +26,9 @@ import (
 //
 // It is the constant form of OBJECT_CONSTRUCT.
 type ObjectLiteral struct {
-	Entries []ObjectEntry
-	Pos     models.Location // Source position of the opening brace
+	Wildcard Expression // * or * EXCLUDE ... instead of key-value pairs
+	Entries  []ObjectEntry
+	Pos      models.Location // Source position of the opening brace
 }
 
 // ObjectEntry is one key: value pair of an ObjectLiteral.
@@ -41,6 +42,9 @@ func (o ObjectLiteral) TokenLiteral() string { return "{" }
 
 // Children returns the keys and values in source order.
 func (o ObjectLiteral) Children() []Node {
+	if o.Wildcard != nil {
+		return []Node{o.Wildcard}
+	}
 	nodes := make([]Node, 0, 2*len(o.Entries))
 	for _, e := range o.Entries {
 		if e.Key != nil {
@@ -69,6 +73,9 @@ func (o *ObjectLiteral) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	buf.WriteByte('{')
+	if o.Wildcard != nil {
+		writeExpr(buf, o.Wildcard)
+	}
 	for i, e := range o.Entries {
 		if i > 0 {
 			buf.WriteString(", ")

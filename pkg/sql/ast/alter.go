@@ -163,6 +163,9 @@ type AlterOperation interface {
 
 // AlterTableOperation represents operations that can be performed on a table
 type AlterTableOperation struct {
+	Encoding         string       // Redshift ALTER COLUMN ... ENCODE
+	PartitionValues  []Expression // Redshift external table partition assignments
+	Location         string       // LOCATION of an external partition
 	Type             AlterTableOpType
 	ColumnKeyword    bool                  // Used for AddColumn
 	IfNotExists      bool                  // Used for AddColumn, AddPartition
@@ -284,6 +287,9 @@ func (a AlterTableOperation) TokenLiteral() string { return "ALTER TABLE" }
 // and/or alter column operation, depending on the operation type.
 func (a AlterTableOperation) Children() []Node {
 	var children []Node
+	for _, v := range a.PartitionValues {
+		children = append(children, v)
+	}
 	if a.ColumnDef != nil {
 		children = append(children, a.ColumnDef)
 	}
@@ -344,6 +350,7 @@ const (
 	DeleteMutation
 	// AlterPartitioning is a structured MySQL partition action.
 	AlterPartitioning
+	AddExternalPartition
 )
 
 // RoleOption represents an option in ROLE statement

@@ -559,6 +559,9 @@ func (c CreateTableStatement) Children() []Node {
 		}
 	}
 	children = appendTableOptionChildren(children, c.Options)
+	if c.RowAccess != nil {
+		children = append(children, c.RowAccess)
+	}
 	return c.CreateTableExtras.appendChildren(children)
 }
 
@@ -740,6 +743,7 @@ type MergeStatement struct {
 	// TargetAliasAS and SourceAliasAS record an AS the source wrote before
 	// an alias that keeps it (see TableReference.AliasAS).
 	TargetAliasAS, SourceAliasAS bool
+	RemoveDuplicates             bool // Redshift simplified MERGE
 }
 
 func (m *MergeStatement) statementNode()      {}
@@ -815,7 +819,9 @@ type MergeAction struct {
 	DefaultValues bool         // For INSERT: use DEFAULT VALUES
 	// InsertRow is the BigQuery INSERT ROW, which inserts every column of
 	// the source row (no Columns or Values).
-	InsertRow bool
+	InsertRow  bool
+	AllColumns bool   // Snowflake UPDATE or INSERT ALL
+	By         string // NAME for ALL BY NAME
 	// Where is the Oracle action predicate: UPDATE SET ... WHERE cond or
 	// INSERT ... VALUES (...) WHERE cond.
 	Where Expression
@@ -905,13 +911,15 @@ func (s SetClause) Children() []Node {
 // CreateViewStatement represents a CREATE VIEW statement
 // Syntax: CREATE [OR REPLACE] [TEMP|TEMPORARY] VIEW [IF NOT EXISTS] name [(columns)] AS select
 type CreateViewStatement struct {
-	OrReplace   bool
-	Temporary   bool
-	IfNotExists bool
-	Name        string
-	Columns     []string  // Optional column list
-	Query       Statement // The SELECT statement
-	WithOption  string    // PostgreSQL: WITH (CHECK OPTION | CASCADED | LOCAL)
+	RowAccess      *PolicyBinding
+	ColumnComments map[int]string // Snowflake comments by column index
+	OrReplace      bool
+	Temporary      bool
+	IfNotExists    bool
+	Name           string
+	Columns        []string  // Optional column list
+	Query          Statement // The SELECT statement
+	WithOption     string    // PostgreSQL: WITH (CHECK OPTION | CASCADED | LOCAL)
 
 	// ViewExtras holds OR ALTER, SECURE / FORCE modifiers and WITH READ
 	// ONLY (see ddl_objects.go).
@@ -928,6 +936,9 @@ func (c *CreateViewStatement) statementNode()      {}
 func (c CreateViewStatement) TokenLiteral() string { return "CREATE VIEW" }
 func (c CreateViewStatement) Children() []Node {
 	children := appendTableOptionChildren(nil, c.Options)
+	if c.RowAccess != nil {
+		children = append(children, c.RowAccess)
+	}
 	if c.Query != nil {
 		children = append(children, c.Query)
 	}
@@ -1071,6 +1082,7 @@ func (s ShowStatement) Children() []Node     { return nil }
 
 // DescribeStatement represents MySQL DESCRIBE/DESC/EXPLAIN table commands
 type DescribeStatement struct {
+	Result    Expression // Snowflake DESC RESULT query id or LAST_QUERY_ID()
 	TableName string
 
 	Keyword    string // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
@@ -1080,7 +1092,12 @@ type DescribeStatement struct {
 
 func (d *DescribeStatement) statementNode()      {}
 func (d DescribeStatement) TokenLiteral() string { return "DESCRIBE" }
-func (d DescribeStatement) Children() []Node     { return nil }
+func (d DescribeStatement) Children() []Node {
+	if d.Result != nil {
+		return []Node{d.Result}
+	}
+	return nil
+}
 
 // ExplainStatement represents EXPLAIN / DESCRIBE / DESC applied to a
 // statement, e.g. "EXPLAIN ANALYZE SELECT ...", "EXPLAIN (FORMAT JSON) ...",

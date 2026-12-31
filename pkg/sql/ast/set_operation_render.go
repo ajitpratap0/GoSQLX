@@ -232,5 +232,5 @@ func SetOperationKeyword(s *SetOperation, dialect string) (string, bool) {
 // minusDialect reports whether MINUS can be written for dialect: Oracle,
 // Snowflake, or an unspecified dialect (the source used MINUS).
 func minusDialect(dialect string) bool {
-	return dialect == "" || dialect == "oracle" || dialect == "snowflake"
+	return dialect == "" || dialect == "oracle" || dialect == "snowflake" || dialect == "redshift"
 }

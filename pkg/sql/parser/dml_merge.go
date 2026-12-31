@@ -126,6 +126,10 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 	}
 	stmt.OnCondition = onCondition
 
+	if p.IsRedshift() && p.isUnquotedWord("REMOVE") && p.acceptWords("REMOVE", "DUPLICATES") {
+		stmt.RemoveDuplicates = true
+		return stmt, nil
+	}
 	// Parse WHEN clauses
 	for p.isType(models.TokenTypeWhen) {
 		whenClause, err := p.parseMergeWhenClause()
@@ -231,6 +235,9 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 	if p.isType(models.TokenTypeUpdate) {
 		action.ActionType = "UPDATE"
 		p.advance() // Consume UPDATE
+		if p.IsSnowflake() && p.isUnquotedWord("ALL") {
+			return p.parseSnowflakeAllByName(action, clauseType)
+		}
 
 		// Parse SET
 		if !p.isType(models.TokenTypeSet) {
@@ -278,6 +285,9 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 		}
 		action.ActionType = "INSERT"
 		p.advance() // Consume INSERT
+		if p.IsSnowflake() && p.isUnquotedWord("ALL") {
+			return p.parseSnowflakeAllByName(action, clauseType)
+		}
 
 		// Parse optional column list
 		if p.isType(models.TokenTypeLParen) {

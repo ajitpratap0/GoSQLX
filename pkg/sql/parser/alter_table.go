@@ -103,6 +103,15 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	op := &ast.AlterTableOperation{}
 	word := p.utilityWord(p.currentPos)
+	if p.redshiftActionStart(word) {
+		if !p.IsRedshift() {
+			return nil, p.expectedError("Redshift table action")
+		}
+		return p.redshiftTableAction(op, word)
+	}
+	if p.IsSnowflake() && p.snowflakeClusteringAction(op, word) {
+		return op, nil
+	}
 	if p.alterDialectStrict(dialectMySQLFamily) && p.isMySQLPartitionAction() {
 		if res, ok := p.parseMySQLPartitionActionOrGeneric(op); ok {
 			return res, nil
@@ -303,7 +312,7 @@ func (p *Parser) parseAlterAddColumns(op *ast.AlterTableOperation, withIfNotExis
 }
 
 // parseAlterColumnDefs parses the column definition(s) of an ADD or MODIFY:
-// one definition, an Oracle / MySQL parenthesized list, or (SQL Server) a
+// one definition, an Oracle / MySQL parenthesized list, or (SQL Server, Snowflake) a
 // comma-separated list that follows ADD without repeating it.
 func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 	if p.isType(models.TokenTypeLParen) {
@@ -332,9 +341,9 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 		return err
 	}
 	op.ColumnDef = def
-	for p.dialect == string(keywords.DialectSQLServer) && p.isType(models.TokenTypeComma) && !p.alterActionStartsAt(p.currentPos+1) {
+	for (p.IsSQLServer() || (p.IsSnowflake() && op.Type == ast.AddColumn)) && p.isType(models.TokenTypeComma) && !p.alterActionStartsAt(p.currentPos+1) {
 		p.advance()
-		if p.isTokenMatch("PERIOD") && p.peekValueIs(1, "FOR") {
+		if p.IsSQLServer() && p.isTokenMatch("PERIOD") && p.peekValueIs(1, "FOR") {
 			// SQL Server temporal table: the ADD list ends with the
 			// PERIOD FOR SYSTEM_TIME (start, end) of its period columns.
 			periodPos := p.currentLocation()
@@ -802,6 +811,8 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 	w3 := p.utilityWord(p.currentPos + 2)
 	var sub ast.AlterColumnOperation
 	switch {
+	case w1 == "ENCODE":
+		return p.redshiftEncoding(op)
 	case w1 == "SET" && w2 == "DEFAULT", w1 == "DROP" && w2 == "DEFAULT":
 		sub = ast.AlterColumnDropDefault
 		if w1 == "SET" {

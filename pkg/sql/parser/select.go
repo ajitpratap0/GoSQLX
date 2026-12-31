@@ -413,8 +413,8 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 		p.advance() // Consume BY
 		cb := &ast.ConnectByClause{}
 		cb.Pos = connectPos
-		// Redshift documents no NOCYCLE.
-		if p.dialectTyped != dialect.Redshift && strings.EqualFold(p.currentToken.Token.Value, "NOCYCLE") {
+		// Neither Snowflake nor Redshift accepts NOCYCLE.
+		if !p.IsSnowflake() && p.dialectTyped != dialect.Redshift && strings.EqualFold(p.currentToken.Token.Value, "NOCYCLE") {
 			cb.NoCycle = true
 			p.advance() // Consume NOCYCLE
 		}
@@ -433,7 +433,7 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 		selectStmt.ConnectBy = cb
 
 		// Oracle also accepts START WITH after CONNECT BY.
-		if selectStmt.StartWith == nil && p.isMariaDBClauseStart() &&
+		if !p.IsSnowflake() && selectStmt.StartWith == nil && p.isMariaDBClauseStart() &&
 			equalsUpper(p.currentToken.Token.Value, "START") {
 			p.advance() // START
 			p.advance() // WITH
@@ -444,6 +444,9 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 			selectStmt.StartWith = startExpr
 			cb.StartWithAfter = true
 		}
+	}
+	if p.IsSnowflake() && selectStmt.ConnectBy == nil {
+		return p.expectedError("CONNECT BY")
 	}
 	if p.dialectTyped == dialect.Redshift && selectStmt.ConnectBy != nil {
 		return redshiftHierarchyRefusal(selectStmt)
@@ -774,6 +777,8 @@ func (p *Parser) pushSelectColumns() error {
 					p.advance()
 				}
 				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote, AliasLiteral: aliasLiteral}
+			case p.isUnquotedWord("MINUS") && !p.isMinusSetOp() && p.peekTypeAt(1) == models.TokenTypeSelect:
+				return p.expectedError("supported set operator")
 			case p.canBeAlias() && !p.isSelectAliasRefused():
 				// Implicit alias: SELECT expr name. canBeAlias refuses the
 				// words that end the item or start the next statement.

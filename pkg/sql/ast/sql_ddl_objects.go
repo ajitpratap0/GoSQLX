@@ -131,6 +131,9 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	if c.OrReplace {
 		st.writeKw(buf, "OR REPLACE ")
 	}
+	if c.OrAlter {
+		st.writeKw(buf, "OR ALTER ")
+	}
 	if k := TableKindText(c.Kind); k != "" {
 		st.writeKw(buf, k)
 		buf.WriteByte(' ')
@@ -285,6 +288,13 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		st.writeKw(buf, "WITHOUT ROWID")
 	}
 	writeEngineClauses(buf, c.Engine, st)
+	c.RowAccess.writeRowAccess(buf, st)
+	if c.UsingTemplate {
+		st.writeKw(buf, " USING TEMPLATE (")
+		st.writeStmt(buf, c.AsQuery)
+		buf.WriteByte(')')
+		return
+	}
 	if c.AsTableKeyword {
 		writeWithData(buf, c.WithData, st)
 	}
@@ -928,10 +938,20 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	writeOnCluster(buf, c.OnCluster, st)
 	if len(c.Columns) > 0 {
 		buf.WriteString(" (")
-		writeNameListQ(buf, c.Columns, st.nqList(c.ColumnQuotes, len(c.Columns)))
+		for i, name := range c.Columns {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			writeNameQ(buf, name, st.nq(nameQuoteAt(c.ColumnQuotes, i)))
+			if comment, ok := c.ColumnComments[i]; ok {
+				st.writeKw(buf, " COMMENT ")
+				writeStringLiteral(buf, comment)
+			}
+		}
 		buf.WriteByte(')')
 	}
 	writeViewAttributes(buf, c.Attributes, st)
+	c.RowAccess.writeRowAccess(buf, st)
 	writeTableOptions(buf, c.Options, st)
 	buf.WriteByte(' ')
 	st.writeKw(buf, "AS")

@@ -520,14 +520,14 @@ func lastSetOperation(s *ast.SetOperation) *ast.SetOperation {
 	return s
 }
 
-// isMinusSetOp returns true if the current token is the Snowflake / Oracle
+// isMinusSetOp returns true if the current token is the Snowflake / Redshift / Oracle
 // MINUS keyword used as a set operator (synonym for EXCEPT). MINUS tokenizes
 // as an identifier; gate by dialect so that MINUS as a legitimate column
 // alias in other dialects is not hijacked.
 func (p *Parser) isMinusSetOp() bool {
-	// MINUS is a set operator only in Snowflake and Oracle; the inline
+	// MINUS is a set operator only in Snowflake, Redshift and Oracle; the inline
 	// dialect test spares every other dialect the call.
-	return (p.dialectTyped == dialect.Snowflake || p.dialectTyped == dialect.Oracle) &&
+	return (p.dialectTyped == dialect.Snowflake || p.dialectTyped == dialect.Oracle || p.IsRedshift()) &&
 		p.isMinusSetOpToken(p.currentToken.Token)
 }
 
@@ -535,7 +535,7 @@ func (p *Parser) isMinusSetOp() bool {
 // lookahead that must not move the parser.
 func (p *Parser) isMinusSetOpToken(tok models.Token) bool {
 	if p.dialect != string(keywords.DialectSnowflake) &&
-		p.dialect != string(keywords.DialectOracle) {
+		p.dialect != string(keywords.DialectOracle) && !p.IsRedshift() {
 		return false
 	}
 	// The quoted name "minus" is a name.

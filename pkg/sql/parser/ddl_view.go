@@ -73,7 +73,11 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 			stmt.ColumnQuotes = nameQuoteList(stmt.ColumnQuotes, len(stmt.Columns), p.currentNameQuote())
 			stmt.Columns = append(stmt.Columns, p.currentToken.Token.Value)
 			p.advance()
-
+			if p.IsSnowflake() && p.isUnquotedWord("COMMENT") {
+				if err := p.snowflakeViewComment(stmt); err != nil {
+					return nil, err
+				}
+			}
 			if p.isType(models.TokenTypeComma) {
 				p.advance() // Consume comma
 				continue
@@ -94,6 +98,16 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 	if p.alterDialect(dialectSnowflake) {
 		if stmt.Options, err = p.parseTableOptions(viewOptionSpecs, stmt.Options); err != nil {
 			return nil, err
+		}
+	}
+	if p.IsSnowflake() {
+		if stmt.RowAccess, err = p.snowflakeRowAccess(); err != nil {
+			return nil, err
+		}
+		if stmt.RowAccess != nil {
+			if stmt.Options, err = p.parseTableOptions(viewOptionSpecs, stmt.Options); err != nil {
+				return nil, err
+			}
 		}
 	}
 	// BigQuery: OPTIONS (name = value, ...)

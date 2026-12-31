@@ -760,7 +760,16 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			e.Apply = e.Apply[:0]
 			e.ApplyBare = 0
 
+		case *LambdaParameter:
+			if e.Name != nil {
+				workQueue = append(workQueue, e.Name)
+				e.Name = nil
+			}
 		case *ObjectLiteral:
+			if e.Wildcard != nil {
+				workQueue = append(workQueue, e.Wildcard)
+				e.Wildcard = nil
+			}
 			for i := range e.Entries {
 				if e.Entries[i].Key != nil {
 					workQueue = append(workQueue, e.Entries[i].Key)

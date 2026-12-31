@@ -41,7 +41,19 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	}
 
 	// Check for derived table (subquery in parentheses)
-	if p.isRowsFromStart() {
+	if p.IsRedshift() && p.isUnquotedWord("UNPIVOT") && p.peekTypeAt(2) == models.TokenTypePeriod {
+		p.advance()
+		ref, err := p.parseTableReference()
+		if err != nil {
+			return tableRef, err
+		}
+		tableRef = *ref
+		tableRef.EnsureModifiers().UnpivotObject = true
+	} else if p.inSnowflakeFlow && p.isFlowReference() {
+		tableRef.EnsureModifiers().FlowResult = true
+		tableRef.Name = p.currentToken.Token.Value
+		p.advance()
+	} else if p.isRowsFromStart() {
 		ref, err := p.parseRowsFrom()
 		if err != nil {
 			return tableRef, err
@@ -165,6 +177,9 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		return tableRef, err
 	}
 
+	if p.isUnquotedWord("MINUS") && !p.isMinusSetOp() && p.peekTypeAt(1) == models.TokenTypeSelect {
+		return tableRef, p.expectedError("supported set operator")
+	}
 	// Check for table alias (required for derived tables, optional for regular tables).
 	// Guard: in MariaDB, CONNECT followed by BY is a hierarchical query clause, not an alias.
 	// Similarly, START followed by WITH is a hierarchical query seed, not an alias.
@@ -183,6 +198,11 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()
+			if p.IsRedshift() && p.isUnquotedWord("AT") {
+				if err := p.redshiftAtAlias(&tableRef, as); err != nil {
+					return tableRef, err
+				}
+			}
 			if err := p.parseTableColumnAliases(&tableRef); err != nil {
 				return tableRef, err
 			}
@@ -441,6 +461,9 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if !p.isType(models.TokenTypeLParen) || !p.acceptsTableFunctionCall() || p.isBareTableHintListStart() {
 		return nil
+	}
+	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
+		return p.snowflakeSemanticView(ref)
 	}
 	call, err := p.parseFunctionCall(ref.Name)
 	if err != nil {

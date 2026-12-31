@@ -160,7 +160,9 @@ type TableModifiers struct {
 	// ForPath is the SQL Server graph FOR PATH modifier (FROM Person FOR
 	// PATH AS p) that marks a table as a path variable of an arbitrary
 	// length pattern.
-	ForPath bool `astjson:"after=InheritStar"`
+	ForPath       bool `astjson:"after=InheritStar"`
+	FlowResult    bool // Snowflake result reference ($1, $2, ...) in a flow
+	UnpivotObject bool // Redshift PartiQL UNPIVOT before the object path
 	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
 	WithSchema []OpenJSONColumn
 	// QueryPartition is the Oracle query partition clause of a partitioned
@@ -179,9 +181,10 @@ type TableModifiers struct {
 	Pipe *PipeQuery
 }
 
-// WithOffsetClause is the BigQuery WITH OFFSET [AS alias] modifier of an
-// UNNEST table function.
+// WithOffsetClause names the index or key produced by expanding a collection
+// (BigQuery WITH OFFSET [AS alias] or Redshift AT alias).
 type WithOffsetClause struct {
+	At bool // Redshift AT alias for the element index or object key
 	// Alias is the name of the offset column ("" when it keeps the default,
 	// offset), with the delimiters the source gave it in AliasQuote.
 	Alias      string
@@ -451,7 +454,10 @@ func writeTableRefPostAliasModifiers(w textWriter, t *TableReference, kw func(st
 		}
 		w.WriteByte(')')
 	}
-	if o := m.WithOffset; o != nil {
+	if o := m.WithOffset; o != nil && o.At {
+		w.WriteString(kw(" AT "))
+		w.WriteString(QuoteNameWith(o.Alias, o.AliasQuote))
+	} else if o != nil {
 		w.WriteByte(' ')
 		w.WriteString(kw("WITH OFFSET"))
 		if o.Alias != "" {

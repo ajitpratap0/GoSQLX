@@ -173,6 +173,7 @@ func (p *Parser) Reset() {
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
 	p.lent = false
+	p.inSnowflakeFlow = false
 	p.names, p.target = namesEngine, 0
 	p.currentToken = &p.eof
 	p.depth = 0
@@ -497,7 +498,8 @@ type Parser struct {
 	implicitEnd int32
 	// lent is set while p.tokens is a slice lent to the parser (parseLent),
 	// which it may write to. It sits here to use the padding.
-	lent bool
+	lent            bool
+	inSnowflakeFlow bool // FROM $n is a result reference only in a flow step
 	// target is the engine a tree is rendered for with namesRetarget. It sits
 	// here to use the padding.
 	target namequote.Engine
@@ -662,6 +664,9 @@ func (p *Parser) parseScriptItem(result *ast.AST) error {
 	}
 	startPos := p.currentPos
 	stmt, err := p.parseStatement()
+	if err == nil && p.IsSnowflake() && p.isType(models.TokenTypeLongArrow) {
+		stmt, err = p.snowflakeFlow(stmt)
+	}
 	if err == nil {
 		result.Statements = append(result.Statements, stmt)
 		result.StatementStarts = append(result.StatementStarts, start)
@@ -1069,6 +1074,22 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.IsSnowflake() {
+		if p.isType(models.TokenTypeWith) && p.peekValueIs(2, "AS") && p.peekValueIs(3, "PROCEDURE") {
+			return p.snowflakeProcedure()
+		}
+		if p.isUnquotedWord("COMMENT") && p.peekValueIs(1, "IF") {
+			return p.snowflakeComment()
+		}
+	}
+	if !p.IsRedshift() && (p.isUnquotedWord("GRANT") || p.isUnquotedWord("REVOKE")) && p.peekValueIs(1, "USAGE") && p.peekValueIs(2, "ON") && p.peekValueIs(3, "DATASHARE") {
+		return nil, p.expectedError("Redshift for DATASHARE")
+	}
+	if p.IsRedshift() && !p.isType(models.TokenTypeSelect) {
+		if stmt, err := p.redshiftStatement(); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
 	// O(1) switch dispatch on Token.Type (compiles to jump table).
 	// All tokens are normalized at parse entry so Type is always set.
 	switch p.currentToken.Token.Type {

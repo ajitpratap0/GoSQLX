@@ -443,6 +443,7 @@ func (d Dialect) Capabilities() Capabilities {
 
 	case Snowflake:
 		return Capabilities{
+			SupportsConnectBy:             true,
 			SupportsQualify:               true,
 			SupportsSample:                true,
 			SupportsTimeTravel:            true, // AT/BEFORE

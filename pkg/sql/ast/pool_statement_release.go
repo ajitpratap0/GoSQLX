@@ -936,6 +936,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 	stmt.TargetAliasQuote = 0
 	stmt.SourceAliasQuote = 0
 	stmt.TargetAliasAS, stmt.SourceAliasAS = false, false
+	stmt.RemoveDuplicates = false
 
 	if mode == releaseAll {
 		mergeStmtPool.Put(stmt)

@@ -674,6 +674,30 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		releaseSetOperationOperands(s, mode)
 	case *Values:
 		releaseValues(s, mode)
+	case *RedshiftPolicyStatement:
+		releaseExpression(s.Using, mode)
+		s.Using = nil
+	case *CancelStatement:
+		releaseExpression(s.Message, mode)
+		s.Message = nil
+	case *DatashareStatement:
+		releaseExpression(s.Recipient, mode)
+		s.Recipient = nil
+	case *FlowStatement:
+		for _, step := range s.Steps {
+			releaseStatement(step, mode)
+		}
+		s.Steps = nil
+	case *CommentStatement:
+		releaseExpression(s.Comment, mode)
+		s.Comment = nil
+	case *AnonymousProcedureStatement:
+		releaseExpression(s.Body, mode)
+		s.Body = nil
+		if s.Call != nil {
+			putExpressions(s.Call.Arguments, mode)
+			s.Call = nil
+		}
 	case *PipeQuery:
 		releasePipeQuery(s, mode)
 	// Sequence statements are pooled via NewXxx/ReleaseXxx helpers.
@@ -759,6 +783,8 @@ func PutCreateViewStatement(stmt *CreateViewStatement) {
 	stmt.nameDots = 0
 	stmt.ColumnQuotes = nil
 
+	stmt.RowAccess = nil
+	stmt.ColumnComments = nil
 	createViewStmtPool.Put(stmt)
 }
 
@@ -896,6 +922,8 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 	stmt.Keyword = ""
 	stmt.ObjectKind = ""
 	stmt.Filter = ""
+	releaseExpression(stmt.Result, releaseAll)
+	stmt.Result = nil
 
 	describeStmtPool.Put(stmt)
 }

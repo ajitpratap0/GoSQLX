@@ -658,3 +658,195 @@ func (w *hazardWalk) checkIntervalSyntax(iv *ast.IntervalExpression, pos models.
 		w.syntaxError("INTERVAL string without a separate unit", hint, pos)
 	}
 }
+
+// warehouseCheckNeeded covers the targets with only grouping rules. Other
+// engines already run the target walk. The screen only skips statements
+// that cannot contain any of the source-specific forms below.
+func warehouseCheckNeeded(sql string, from, to keywords.SQLDialect) bool {
+	if from == to || (to != dBigQuery && to != dRedshift) {
+		return false
+	}
+	switch from {
+	case dSnowflake:
+		return strings.ContainsAny(sql, "{>") || strings.Count(sql, ".") >= 2 ||
+			containsFold(sql, "connect") || containsFold(sql, "merge") ||
+			containsFold(sql, "construct") || containsFold(sql, "semantic") ||
+			containsFold(sql, "create") || containsFold(sql, "alter") ||
+			containsFold(sql, "desc") || containsFold(sql, "comment") || containsFold(sql, "procedure")
+	case dRedshift:
+		return strings.ContainsAny(sql, "#]") || containsFold(sql, "at") ||
+			containsFold(sql, "unpivot") || containsFold(sql, "approximate") ||
+			containsFold(sql, "merge") || containsFold(sql, "minus") ||
+			containsFold(sql, "alter") || containsFold(sql, "create") ||
+			containsFold(sql, "cancel") || containsFold(sql, "use") || containsFold(sql, "policy")
+	}
+	return false
+}
+
+// checkWarehouseSyntax runs on the same target walk as checkEngineSyntax.
+// Inspect the actual node, since many of these words are legal aliases.
+func (w *hazardWalk) checkWarehouseSyntax(node any, pos models.Location) {
+	if w.from == w.to {
+		return
+	}
+	var name string
+	switch x := node.(type) {
+	case *ast.FlowStatement:
+		name = "Snowflake flow operator ->>"
+	case *ast.AnonymousProcedureStatement:
+		name = "Snowflake WITH ... AS PROCEDURE"
+	case *ast.CommentStatement:
+		name = "COMMENT IF EXISTS ON"
+	case *ast.DescribeStatement:
+		if x.Result != nil {
+			name = "DESC RESULT"
+		}
+	case *ast.ObjectLiteral:
+		if x.Wildcard != nil {
+			name = "Snowflake object wildcard {*}"
+		}
+	case *ast.LambdaParameter:
+		name = "Snowflake typed lambda parameter"
+	case *ast.FunctionCall:
+		switch {
+		case x.Extras != nil && x.Extras.Approximate && strings.EqualFold(x.Name, "PERCENTILE_DISC"):
+			name = "Redshift APPROXIMATE PERCENTILE_DISC"
+		case strings.EqualFold(x.Name, "OBJECT_CONSTRUCT") && len(x.Arguments) > 0:
+			if _, ok := x.Arguments[0].(*ast.StarExpression); ok {
+				name = "Snowflake OBJECT_CONSTRUCT(* EXCLUDE)"
+			}
+		}
+	case *ast.SelectStatement:
+		if x.ConnectBy != nil && w.to == dBigQuery {
+			name = "CONNECT BY / START WITH"
+		}
+		if w.from == dRedshift && x.Extras != nil && x.Extras.Into != nil && strings.HasPrefix(x.Extras.Into.Table, "#") && w.to != dSQLServer {
+			name = "Redshift SELECT INTO #temporary table"
+		}
+	case *ast.FieldAccessExpression:
+		if w.from == dRedshift && x.Bare {
+			name = "Redshift SUPER navigation"
+		}
+	case *ast.SetOperation:
+		if x.Minus && w.from == dRedshift && w.to != dOracle && w.to != dSnowflake {
+			name = "Redshift MINUS"
+		}
+	case *ast.InsertStatement:
+		var q ast.NameQuote
+		if x.Extras != nil {
+			q = x.Extras.TableNameQuote
+		}
+		name = w.warehouseObject(x.TableName, q, x.TableNameDots())
+	case *ast.UpdateStatement:
+		name = w.warehouseObject(x.TableName, x.TableNameQuote, x.TableNameDots())
+	case *ast.DeleteStatement:
+		name = w.warehouseObject(x.TableName, x.TableNameQuote, x.TableNameDots())
+	case *ast.AlterStatement:
+		name = w.warehouseObject(x.Name, x.NameQuote, x.NameDots())
+	case *ast.DropStatement:
+		for i, n := range x.Names {
+			if name = w.warehouseObject(n, quoteAt(x.NameQuotes, i), x.NameDots(i)); name != "" {
+				break
+			}
+		}
+	case *ast.TruncateStatement:
+		for i, n := range x.Tables {
+			if name = w.warehouseObject(n, quoteAt(x.TableQuotes, i), x.TableDots(i)); name != "" {
+				break
+			}
+		}
+	case *ast.TableReference:
+		switch {
+		case w.from == dSnowflake && x.TableFunc != nil && strings.EqualFold(x.Name, "SEMANTIC_VIEW"):
+			name = "Snowflake SEMANTIC_VIEW"
+		case x.Modifiers != nil && x.Modifiers.UnpivotObject:
+			name = "Redshift UNPIVOT object AT"
+		case x.Modifiers != nil && x.Modifiers.WithOffset != nil && x.Modifiers.WithOffset.At:
+			name = "Redshift array iteration AT"
+		default:
+			name = w.warehouseObject(x.Name, x.NameQuote, x.NameDots())
+		}
+	case *ast.MergeStatement:
+		if x.RemoveDuplicates {
+			name = "Redshift MERGE REMOVE DUPLICATES"
+		}
+		for _, cl := range x.WhenClauses {
+			if cl != nil && cl.Action != nil && cl.Action.AllColumns {
+				name = "Snowflake MERGE " + cl.Action.ActionType + " ALL BY NAME"
+				break
+			}
+		}
+	case *ast.CreateTableStatement:
+		switch {
+		case x.OrAlter:
+			name = "Snowflake CREATE OR ALTER TABLE"
+		case x.UsingTemplate:
+			name = "Snowflake CREATE TABLE USING TEMPLATE"
+		case x.RowAccess != nil:
+			name = "Snowflake ROW ACCESS POLICY"
+		default:
+			name = w.warehouseObject(x.Name, x.NameQuote, x.NameDots())
+		}
+	case *ast.ColumnConstraint:
+		if x.Type == "WITH MASKING POLICY" || x.Type == "WITH TAG" {
+			name = "Snowflake column " + x.Type
+		}
+	case *ast.CreateViewStatement:
+		name = w.warehouseObject(x.Name, x.NameQuote, x.NameDots())
+		switch {
+		case x.RowAccess != nil:
+			name = "Snowflake ROW ACCESS POLICY"
+		case len(x.ColumnComments) > 0:
+			name = "Snowflake view column COMMENT"
+		default:
+			for _, o := range x.Options {
+				if o.Name == "COPY GRANTS" {
+					name = "Snowflake view COPY GRANTS"
+				}
+			}
+		}
+	case *ast.AlterTableOperation:
+		switch {
+		case x.Encoding != "":
+			name = "Redshift ALTER COLUMN ENCODE"
+		case x.Type == ast.AddExternalPartition:
+			name = "Redshift ADD PARTITION LOCATION"
+		case x.Keyword == "ROW LEVEL SECURITY ON" || x.Keyword == "ROW LEVEL SECURITY OFF":
+			name = "Redshift ROW LEVEL SECURITY"
+		case x.Keyword == "DROP CLUSTERING KEY" || x.Keyword == "SUSPEND RECLUSTER" || x.Keyword == "RESUME RECLUSTER":
+			name = "Snowflake " + x.Keyword
+		case w.from == dSnowflake && x.Type == ast.AddColumn && len(x.ColumnDefs) > 1 && !x.Parenthesized:
+			name = "Snowflake ADD COLUMN with multiple columns"
+		}
+	case *ast.RedshiftPolicyStatement:
+		name = "Redshift " + x.TokenLiteral() + " " + x.Kind + " POLICY"
+	case *ast.DatashareStatement:
+		name = "Redshift " + x.Verb + " DATASHARE"
+	case *ast.CancelStatement:
+		name = "Redshift CANCEL"
+	case *ast.CreateGroupStatement:
+		name = "Redshift CREATE GROUP WITH USER"
+	case *ast.UseStatement:
+		if w.from == dRedshift && !mysqlFamily(w.to) && w.to != dSQLServer && w.to != dSnowflake && w.to != dClickHouse {
+			name = "Redshift USE"
+		}
+	}
+	if name != "" {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Pos: pos, Target: w.to})
+	}
+}
+
+// warehouseObject checks names in both table references and DDL/DML targets.
+// Quoted names can contain literal dots or a leading hash in any dialect.
+func (w *hazardWalk) warehouseObject(name string, q ast.NameQuote, dots ast.NameDots) string {
+	if w.to == dSQLServer {
+		return ""
+	}
+	if w.from == dSnowflake && dots == 0 && !q.WholeFor(name) && strings.Contains(name, "..") {
+		return "Snowflake database..table"
+	}
+	if w.from == dRedshift && strings.HasPrefix(name, "#") && !q.Part(0) {
+		return "Redshift #temporary table"
+	}
+	return ""
+}

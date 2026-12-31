@@ -345,6 +345,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		return copy.SQL()
 	case *ast.ObjectLiteral:
 		copy := *v
+		copy.Wildcard = c.expr(v.Wildcard)
 		copy.Entries = append([]ast.ObjectEntry(nil), v.Entries...)
 		for i := range copy.Entries {
 			copy.Entries[i].Key = c.expr(copy.Entries[i].Key)

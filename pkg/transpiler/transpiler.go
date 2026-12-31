@@ -202,7 +202,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	checkPredicates := predicateCheckNeeded(sql, from, to)
 	// BigQuery and Redshift have no hazard table, only grouping rows
 	// (grouping.go), which act on GROUP BY alone.
-	checkTargets := !prefilter || targetCheckNeeded(sql, to)
+	checkTargets := !prefilter || targetCheckNeeded(sql, to) || warehouseCheckNeeded(sql, from, to)
 	// No rule creates a GROUPING() call, so one can only come from the
 	// source text.
 	words := ^wordSet(0) // skips nothing

@@ -262,6 +262,20 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderCreateTable(v, opts)
 	case *ast.SetOperation:
 		return renderSetOperation(v, opts)
+	case *ast.RedshiftPolicyStatement:
+		return renderStyled(v, opts)
+	case *ast.DatashareStatement:
+		return renderStyled(v, opts)
+	case *ast.CreateGroupStatement:
+		return renderStyled(v, opts)
+	case *ast.CancelStatement:
+		return renderStyled(v, opts)
+	case *ast.FlowStatement:
+		return renderStyled(v, opts)
+	case *ast.CommentStatement:
+		return renderStyled(v, opts)
+	case *ast.AnonymousProcedureStatement:
+		return renderStyled(v, opts)
 	case *ast.PipeQuery:
 		return renderPipeQuery(v, opts)
 	case *ast.AlterTableStatement: //nolint:staticcheck // AlterTableStatement kept for backward compatibility
@@ -1091,6 +1105,10 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 	sb.WriteString(" ")
 	sb.WriteString(f.exprSQL(m.OnCondition))
 
+	if m.RemoveDuplicates {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw("REMOVE DUPLICATES"))
+	}
 	for _, when := range m.WhenClauses {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("WHEN"))
@@ -1119,6 +1137,10 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 
 		if when.Action != nil {
 			sb.WriteString(" ")
+			if a := when.Action; a.AllColumns && a.By == "NAME" && (a.ActionType == "UPDATE" || a.ActionType == "INSERT") {
+				sb.WriteString(f.kw(a.ActionType + " ALL BY NAME"))
+				continue
+			}
 			switch when.Action.ActionType {
 			case "UPDATE":
 				sb.WriteString(f.kw("UPDATE"))
@@ -1487,7 +1509,14 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 			sb.WriteString(f.kw("ONLY"))
 			sb.WriteString(" ")
 		}
-		sb.WriteString(ast.QuoteQualifiedNameDots(t.Name, f.nq(t.NameQuote), t.NameDots()))
+		if m.UnpivotObject {
+			sb.WriteString(f.kw("UNPIVOT "))
+		}
+		if m.FlowResult && ast.ValidFlowResult(t.Name) {
+			sb.WriteString(t.Name)
+		} else {
+			sb.WriteString(ast.QuoteQualifiedNameDots(t.Name, f.nq(t.NameQuote), t.NameDots()))
+		}
 		sb.WriteString(ast.TableRefNameSuffixSQL(t))
 	}
 	sb.WriteString(ast.TableRefPreAliasSQL(t, f.kw))

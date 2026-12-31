@@ -189,6 +189,12 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				p.exprDrop(argBase)
 				return nil, err
 			}
+			if p.IsSnowflake() && !pushed {
+				if arg, err = p.snowflakeArgTail(funcName, arg); err != nil {
+					p.exprDrop(argBase)
+					return nil, err
+				}
+			}
 			if quirky && p.isType(models.TokenTypeAs) && (isXMLNamedArgFunc(funcName) || p.isBigQueryStruct(funcName)) {
 				// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name) /
 				// BigQuery STRUCT(1 AS a)
@@ -563,6 +569,13 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		funcCall.Over = windowSpec
 	}
 
+	if p.IsSnowflake() && equalsUpper(funcName, "FILTER") && len(funcCall.Arguments) > 1 {
+		if lambda, ok := funcCall.Arguments[1].(*ast.BinaryExpression); ok && lambda.Lambda {
+			if _, typed := lambda.Left.(*ast.LambdaParameter); typed {
+				funcCall.EnsureExtras().BareName = true
+			}
+		}
+	}
 	return funcCall, nil
 }
 

@@ -50,6 +50,10 @@ type scanner struct {
 	*Template
 	stack   []frame
 	atStart bool
+	// unread is set when a tag inside a SQL comment or literal was not read as
+	// a block tag. It can open or close a block for Jinja.
+	unread bool
+	err    error
 }
 
 type frame struct {
@@ -90,13 +94,13 @@ func Parse(src string) (*Template, error) {
 		if opener(src[i:]) {
 			end, body := construct(src, i)
 			if end < 0 {
-				loc := models.Location{Line: 1 + strings.Count(src[:i], "\n"), Column: i - bom - strings.LastIndexByte(src[bom:i], '\n')}
-				return nil, sqlerr.NewError(sqlerr.ErrCodeInvalidSyntax, "unterminated Jinja "+src[i:i+2], loc).WithContext(src, 2)
+				return nil, t.fault(i, "unterminated Jinja "+src[i:i+2])
 			}
 			p := part{span: span{i, end}}
 			switch {
 			case quote != "":
 				p.role = text
+				scan.unread = scan.unread || src[i+1] == '%'
 				p.double = quote == `"`
 				p.quoted = quote == `"` || quote == "`"
 			case src[i+1] == '{' && !patterns.loopEdge.MatchString(body):
@@ -141,6 +145,7 @@ func Parse(src string) (*Template, error) {
 			continue
 		}
 		if end := skipComment(src, i); end > i {
+			scan.unread = scan.unread || strings.Contains(src[i:end], "{%")
 			i = end
 			continue
 		}
@@ -153,6 +158,13 @@ func Parse(src string) (*Template, error) {
 		}
 		i++
 	}
+	if n := len(scan.stack); n > 0 {
+		open := scan.stack[n-1]
+		scan.fail(t.parts[open.index].start, open.tag, "end"+open.tag)
+	}
+	if scan.err != nil && !scan.unread {
+		return nil, scan.err
+	}
 	if len(t.parts) > 0 {
 		folded := fold(src)
 		t.marker = "zj"
@@ -162,6 +174,22 @@ func Parse(src string) (*Template, error) {
 		t.build()
 	}
 	return t, nil
+}
+
+func (t *Template) fault(at int, message string) error {
+	bom := len(t.src) - len(strings.TrimPrefix(t.src, "\ufeff"))
+	loc := models.Location{
+		Line:   1 + strings.Count(t.src[:at], "\n"),
+		Column: at - bom - strings.LastIndexByte(t.src[bom:at], '\n'),
+	}
+	return sqlerr.NewError(sqlerr.ErrCodeInvalidSyntax, message, loc).WithContext(t.src, 2)
+}
+
+// fail records the first block tag that has no partner.
+func (s *scanner) fail(at int, tag, partner string) {
+	if s.err == nil {
+		s.err = s.fault(at, "Jinja tag "+tag+" without "+partner)
+	}
 }
 
 // masked reports whether the text at this point ends up inside a comment.
@@ -189,6 +217,12 @@ func (s *scanner) tag(p *part, body string) {
 		return
 	}
 	if len(s.stack) == 0 {
+		// Not endset: {% set x | f(a=1) %} opens a block that reads as an
+		// assignment here.
+		switch tag {
+		case "endif", "endfor", "endmacro", "endcall", "endfilter":
+			s.fail(p.start, tag, tag[len("end"):])
+		}
 		return
 	}
 	top := &s.stack[len(s.stack)-1]

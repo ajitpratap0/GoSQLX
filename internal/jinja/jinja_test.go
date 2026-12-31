@@ -35,7 +35,7 @@ func TestRoles(t *testing.T) {
 		{"/* {{ no }} */ -- {% ignore %}\nselect {{ foo({'x': 'y'}) }}; {{ config() }}", []role{name, comment}},
 		{"select {{\r\n  ref('a') }}\r\n{# a\r\nb #} {% if x %}from t{% endif %}", []role{name, comment, comment, comment}},
 		{"select zj0, ZJ1, '{{ loop.last }}', {{ var('loop.first') }}", []role{text, name}},
-		{"{% set x='=' %}select 1{% endset %}{% endif %}", []role{comment, comment, comment}},
+		{"{% set x='=' %}select 1{% endset %}", []role{comment, comment}},
 	} {
 		m := parse(t, tc.sql)
 		if len(m.parts) != len(tc.roles) {
@@ -210,6 +210,38 @@ func TestUnterminated(t *testing.T) {
 	var e *sqlerr.Error
 	if !errors.As(err, &e) || e.Location != (models.Location{Line: 2, Column: 3}) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestBlockWithoutPartner(t *testing.T) {
+	for _, tc := range []struct {
+		sql, want string
+		col       int
+	}{
+		{"{% if x %} select 1", "if without endif", 1},
+		{"select 1 {% endif %}", "endif without if", 10},
+		{"{% if a %}select 1{% for x in y %}{% endif %}", "for without endfor", 19},
+		{"{% macro m() %} select 1", "macro without endmacro", 1},
+		{"{% set x %} select 1", "set without endset", 1},
+		{"{% if a %}{% if b %}{% endif %} select 1", "if without endif", 1},
+	} {
+		_, err := Parse(tc.sql)
+		var e *sqlerr.Error
+		if !errors.As(err, &e) || !strings.Contains(e.Message, tc.want) || e.Location != (models.Location{Line: 1, Column: tc.col}) {
+			t.Errorf("%q: %v", tc.sql, err)
+		}
+	}
+	for _, sql := range []string{
+		"{% if x %} select 1 {% endif %}", "{% set x = 1 %} select 1",
+		"{% set x | f(a=1) %}select 1{% endset %} select 1",
+		"{% raw %}{% if %}{% endraw %} select 1", "{# {% if x %} #} select 1",
+		// Jinja also runs a tag that stands in a SQL comment or literal.
+		"{% if x %} select 1 -- {% endif %}", "select '{% if x %}a' {% endif %}",
+		"-- {% if x %}\nselect 1\n{% endif %}",
+	} {
+		if _, err := Parse(sql); err != nil {
+			t.Errorf("%q: %v", sql, err)
+		}
 	}
 }
 

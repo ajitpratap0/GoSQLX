@@ -1973,6 +1973,8 @@ each `{{ }}` for what fits its place: a name or value, a whole query, or nothing
 - A construct inside an SQL comment is part of the comment.
 - When GoSQLX cannot put every construct back in its place, it reports an error and
   writes nothing.
+- A block tag without its partner, such as an `{% if %}` with no `{% endif %}`, is a
+  syntax error.
 - A `{{ }}` in the place of an operator (`WHERE a {{ op }} 1`) or of a whole assignment
   (`SET {{ assignments }}`) is a syntax error.
 

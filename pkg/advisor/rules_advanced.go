@@ -564,22 +564,22 @@ func maxSubqueryDepth(node any, depth int) int {
 		return right
 
 	case *ast.PipeQuery:
-		max := depth
+		deepest := depth
 		if v.Query != nil {
-			max = maxSubqueryDepth(v.Query, depth)
+			deepest = maxSubqueryDepth(v.Query, depth)
 		}
 		for i := range v.Operators {
 			op := &v.Operators[i]
-			if d := maxSubqueryDepthExpr(op.Condition, depth); d > max {
-				max = d
+			if d := maxSubqueryDepthExpr(op.Condition, depth); d > deepest {
+				deepest = d
 			}
 			for _, e := range op.Expressions {
-				if d := maxSubqueryDepthExpr(e, depth); d > max {
-					max = d
+				if d := maxSubqueryDepthExpr(e, depth); d > deepest {
+					deepest = d
 				}
 			}
 		}
-		return max
+		return deepest
 	}
 	return depth
 }

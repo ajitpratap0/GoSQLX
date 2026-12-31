@@ -92,8 +92,8 @@ VALUES (1, 'John', 'john@example.com')`,
 				if v.Severity != linter.SeverityInfo {
 					t.Errorf("Expected severity 'info', got '%s'", v.Severity)
 				}
-				if v.CanAutoFix {
-					t.Error("Expected CanAutoFix to be false")
+				if !v.CanAutoFix {
+					t.Error("Expected CanAutoFix to be true")
 				}
 			}
 		})
@@ -335,8 +335,8 @@ func TestCommaPlacementRule_Metadata(t *testing.T) {
 		t.Errorf("Expected severity 'info', got '%s'", rule.Severity())
 	}
 
-	if rule.CanAutoFix() {
-		t.Error("Expected CanAutoFix to be false")
+	if !rule.CanAutoFix() {
+		t.Error("Expected CanAutoFix to be true")
 	}
 
 	if rule.Description() == "" {

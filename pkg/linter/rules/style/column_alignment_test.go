@@ -269,8 +269,8 @@ func TestColumnAlignmentRule_Metadata(t *testing.T) {
 		t.Errorf("Expected severity 'info', got '%s'", rule.Severity())
 	}
 
-	if rule.CanAutoFix() {
-		t.Error("Expected CanAutoFix to be false")
+	if !rule.CanAutoFix() {
+		t.Error("Expected CanAutoFix to be true")
 	}
 
 	if rule.Description() == "" {

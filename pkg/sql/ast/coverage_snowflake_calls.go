@@ -32,6 +32,42 @@ func (m *ModelMethodCall) SQL() string {
 	return b.String()
 }
 
+// ObjectWildcardExclusion filters the columns of a qualified wildcard in a
+// Snowflake object literal, keeping delimiters on each excluded name.
+type ObjectWildcardExclusion struct {
+	Star          *Identifier
+	Columns       []string
+	ColumnQuotes  []NameQuote
+	Parenthesized bool
+}
+
+func (*ObjectWildcardExclusion) expressionNode()      {}
+func (*ObjectWildcardExclusion) TokenLiteral() string { return "EXCLUDE" }
+
+func (e *ObjectWildcardExclusion) Children() []Node {
+	if e.Star != nil {
+		return []Node{e.Star}
+	}
+	return nil
+}
+
+func (e *ObjectWildcardExclusion) SQL() string { return e.RenderSQL(DDLStyle{}) }
+
+func (e *ObjectWildcardExclusion) RenderSQL(st DDLStyle) string {
+	buf := getBuf()
+	defer putBuf(buf)
+	st.writeExpr(buf, e.Star)
+	st.writeKw(buf, " EXCLUDE ")
+	if e.Parenthesized {
+		buf.WriteByte('(')
+	}
+	writeColumnNameListQ(buf, e.Columns, st.nqList(e.ColumnQuotes, len(e.Columns)))
+	if e.Parenthesized {
+		buf.WriteByte(')')
+	}
+	return buf.String()
+}
+
 func (m *ModelMethodCall) writeSQL(b *bytes.Buffer) {
 	writeQualifiedNameDots(b, m.Model.Name, m.Model.Quote, m.Model.NameDots())
 	b.WriteByte('!')

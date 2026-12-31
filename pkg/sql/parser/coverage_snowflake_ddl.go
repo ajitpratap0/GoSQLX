@@ -96,7 +96,7 @@ func (p *Parser) parseCoverageViewCopyGrants(s *ast.CreateMaterializedViewStatem
 }
 
 func (p *Parser) parseCoverageCopyTags(s *ast.CreateTableStatement) bool {
-	if p.dialectTyped != dialect.Snowflake || s.Like == "" || !p.isUnquotedWord("COPY") || !p.peekValueIs(1, "TAGS") {
+	if !p.isUnquotedWord("COPY") || !p.peekValueIs(1, "TAGS") {
 		return false
 	}
 	pos := p.currentLocation()

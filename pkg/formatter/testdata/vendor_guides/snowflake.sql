@@ -250,5 +250,7 @@ CREATE SEMANTIC VIEW v TABLES (t PRIMARY KEY (a)) METRICS (t.c AS COUNT(*));
 SHOW TERSE TABLES HISTORY LIKE 'a%' IN DATABASE d STARTS WITH 'a' LIMIT 10 FROM 'a1' ->> SELECT * FROM $1;
 SHOW TABLES IN ACCOUNT;
 SHOW TABLES IN SCHEMA LIMIT 5;
+SHOW TABLES IN SCHEMA analytics.public;
 SHOW TABLES LIKE 't%' IN APPLICATION PACKAGE p;
 CREATE OR REPLACE SEMANTIC VIEW s.v TABLES (o AS db.s.orders PRIMARY KEY (id) WITH SYNONYMS = ('sales orders'), c AS db.s.customers UNIQUE (id)) RELATIONSHIPS (orders_customer AS o (customer_id) REFERENCES c (id)) FACTS (o.amount AS o.total) DIMENSIONS (c.region AS c.region) METRICS (o.sales AS SUM(o.amount) COMMENT = 'Gross sales') COMMENT = 'Sales metrics';
+SELECT {"T".* EXCLUDE ("MiXeD", "dot.name")} FROM t AS "T";

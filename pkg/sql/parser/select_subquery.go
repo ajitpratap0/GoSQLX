@@ -625,7 +625,7 @@ func (p *Parser) isSnowflakeStageStartAt() bool {
 			return tokensAdjacent(next, &name) && (name.Token.Type == models.TokenTypeIdentifier || name.Token.Quote == '"')
 		}
 	}
-	return p.coverageStageLocationAhead()
+	return (cur.Token.Type == models.TokenTypeAtSign || cur.Token.Type == models.TokenTypeString || cur.Token.Type == models.TokenTypeSingleQuotedString) && p.coverageStageLocationAhead()
 }
 
 // parseSnowflakeStageName consumes the name part of a stage reference that

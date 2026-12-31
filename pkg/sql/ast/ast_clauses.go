@@ -328,7 +328,7 @@ func (t TableReference) TokenLiteral() string {
 	if t.Alias != "" {
 		return t.Alias
 	}
-	if t.Stage {
+	if t.Stage && t.Modifiers != nil && t.Modifiers.Dialect != nil && t.Modifiers.Dialect.StageLocation != nil {
 		return "@"
 	}
 	return "subquery"

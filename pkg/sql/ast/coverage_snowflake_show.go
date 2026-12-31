@@ -19,7 +19,7 @@ type SnowflakeShowTablesStatement struct {
 }
 
 func (*SnowflakeShowTablesStatement) statementNode()       {}
-func (*SnowflakeShowTablesStatement) TokenLiteral() string { return "SHOW TABLES" }
+func (*SnowflakeShowTablesStatement) TokenLiteral() string { return "SHOW" }
 
 func (o *SnowflakeShowTablesStatement) SQL() string { return o.RenderSQL(DDLStyle{}) }
 

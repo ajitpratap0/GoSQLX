@@ -1109,9 +1109,10 @@ func snowflakeCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 			if star.Table != "" {
 				return "Snowflake qualified object wildcard"
 			}
+		case *ast.ObjectWildcardExclusion:
+			return "Snowflake object wildcard filter"
 		case *ast.StarExpression:
-			id, _ := star.Star.(*ast.Identifier)
-			if star.Ilike != nil || id != nil && id.Table != "" {
+			if star.Ilike != nil {
 				return "Snowflake object wildcard filter"
 			}
 		}

@@ -7,7 +7,9 @@ package parser_test
 import (
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 func TestSnowflakeCoverageStatements(t *testing.T) {
@@ -21,6 +23,20 @@ func TestSnowflakeCoverageStatements(t *testing.T) {
 		if show.Scope != "SCHEMA" || show.ScopeName == nil || show.ScopeName.Name != "s" ||
 			show.Like.(*ast.LiteralValue).Value != "a%" || !results.From[0].Modifiers.FlowResult {
 			t.Fatalf("unexpected show or result reference: %+v, %+v", show, results.From[0])
+		}
+	})
+	t.Run("show tables with schema", func(t *testing.T) {
+		sql := "SHOW TABLES IN SCHEMA analytics.public"
+		tree, err := gosqlx.ParseWithDialect(sql, keywords.DialectSnowflake)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ast.ReleaseAST(tree)
+		stmt := tree.Statements[0]
+		show, ok := stmt.(*ast.SnowflakeShowTablesStatement)
+		if !ok || ast.StatementKind(stmt) != "SHOW" || show.Scope != "SCHEMA" ||
+			show.ScopeName == nil || show.ScopeName.Name != "analytics.public" || show.SQL() != sql {
+			t.Fatalf("unexpected SHOW TABLES: %#v", stmt)
 		}
 	})
 	t.Run("semantic view", func(t *testing.T) {

@@ -330,7 +330,6 @@ func TestParser_UtilityStatementVerbatim(t *testing.T) {
 		{keywords.DialectMySQL, "SHOW VARIABLES LIKE 'max_%'", "SHOW", ""},
 		{keywords.DialectMySQL, "SHOW FULL PROCESSLIST", "SHOW", ""},
 		{keywords.DialectMySQL, "SHOW GRANTS FOR 'app'@'%'", "SHOW", ""},
-		{keywords.DialectSnowflake, "SHOW TABLES IN SCHEMA analytics.public", "SHOW", ""},
 		{keywords.DialectSnowflake, "GRANT SELECT ON FUTURE TABLES IN SCHEMA analytics.public TO ROLE analyst", "GRANT", ""},
 		{keywords.DialectSnowflake, "PUT file:///tmp/data.csv @my_stage AUTO_COMPRESS = TRUE", "PUT", ""},
 		{keywords.DialectSnowflake, "LIST @my_stage", "LIST", ""},

@@ -48,6 +48,14 @@ func TestSnowflakeCoverageCalls(t *testing.T) {
 			t.Fatalf("unexpected wildcards: %+v, %+v", qualified, filter)
 		}
 	})
+	t.Run("qualified object exclusion", func(t *testing.T) {
+		s := snowflakeCoverageStatement(t, `SELECT {t.* EXCLUDE "MiXeD"} FROM t`).(*ast.SelectStatement)
+		exclusion := s.Columns[0].(*ast.ObjectLiteral).Wildcard.(*ast.ObjectWildcardExclusion)
+		if exclusion.Star.Table != "t" || len(exclusion.Columns) != 1 || exclusion.Columns[0] != "MiXeD" ||
+			!exclusion.ColumnQuotes[0].Part(0) || exclusion.Parenthesized {
+			t.Fatalf("unexpected object exclusion: %+v", exclusion)
+		}
+	})
 	t.Run("table binding", func(t *testing.T) {
 		// Oracle and SQLite accept ordinary table functions with a
 		// bind argument. In Snowflake this bind supplies an object name.

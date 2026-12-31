@@ -310,6 +310,10 @@ func (s *SelectInto) writeSQLServerIntoTable(buf *bytes.Buffer, st DDLStyle) {
 // SQLServerTableSource contains SQL Server extensions of a FROM entry.
 type SQLServerTableSource struct {
 	HintsBeforeAlias bool
+	// Method is an XML nodes() call on a local variable.
+	Method *FieldAccessExpression
+	// Schema is the column list of OPENROWSET(BULK ...) WITH (...).
+	Schema []SQLServerRowsetColumn
 }
 
 // SQLServerSource returns the SQL Server extensions of a FROM entry, if any.
@@ -366,4 +370,93 @@ func (a *SQLServerSelectAssignment) writeSQL(buf *bytes.Buffer) {
 	}
 	buf.WriteString("= ")
 	writeExpr(buf, a.Value)
+}
+
+// SQLServerRowsetColumn defines one output column of a SQL Server rowset.
+type SQLServerRowsetColumn struct {
+	Name      *Identifier
+	Type      string
+	Collation ObjectName
+	Ordinal   *LiteralValue
+	Path      Expression
+}
+
+func (c SQLServerRowsetColumn) TokenLiteral() string { return c.Type }
+func (c *SQLServerRowsetColumn) Children() []Node {
+	var out []Node
+	if c.Name != nil {
+		out = append(out, c.Name)
+	}
+	if c.Collation.Name != "" {
+		out = append(out, &c.Collation)
+	}
+	if c.Ordinal != nil {
+		out = append(out, c.Ordinal)
+	}
+	if c.Path != nil {
+		out = append(out, c.Path)
+	}
+	return out
+}
+
+func (x *SQLServerTableSource) children(nodes []Node) []Node {
+	if x.Method != nil {
+		nodes = append(nodes, x.Method)
+	}
+	for i := range x.Schema {
+		nodes = append(nodes, &x.Schema[i])
+	}
+	return nodes
+}
+
+func (x *SQLServerTableSource) release(mode releaseMode) {
+	if x.Method != nil {
+		releaseExpression(x.Method, mode)
+	}
+	for i := range x.Schema {
+		c := &x.Schema[i]
+		if c.Name != nil {
+			releaseExpression(c.Name, mode)
+		}
+		if c.Ordinal != nil {
+			releaseExpression(c.Ordinal, mode)
+		}
+		releaseExpression(c.Path, mode)
+	}
+}
+
+// RowsetSchemaSQL writes the WITH (...) clause of a SQL Server rowset.
+func (x *SQLServerTableSource) RowsetSchemaSQL(st DDLStyle) string {
+	buf := getBuf()
+	defer putBuf(buf)
+	x.writeRowsetSchema(buf, st)
+	return buf.String()
+}
+
+func (x *SQLServerTableSource) writeRowsetSchema(buf *bytes.Buffer, st DDLStyle) {
+	buf.WriteString(st.kw(" WITH "))
+	buf.WriteByte('(')
+	for i, c := range x.Schema {
+		if i > 0 {
+			buf.WriteString(", ")
+		}
+		if c.Name != nil {
+			writeTableAliasQ(buf, c.Name.Name, st.nq(c.Name.Quotes))
+		}
+		buf.WriteByte(' ')
+		writeDataType(buf, c.Type)
+		if c.Collation.Name != "" {
+			buf.WriteString(st.kw(" COLLATE "))
+			writeQualifiedNameDots(buf, c.Collation.Name, st.nq(c.Collation.Quote), c.Collation.NameDots())
+		}
+		if c.Ordinal != nil {
+			buf.WriteByte(' ')
+			st.writeExpr(buf, c.Ordinal)
+		}
+		if c.Path != nil {
+			buf.WriteByte(' ')
+			st.writeExpr(buf, c.Path)
+		}
+	}
+	buf.WriteByte(')')
 }

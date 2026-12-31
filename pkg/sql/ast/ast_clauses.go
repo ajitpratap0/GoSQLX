@@ -385,6 +385,8 @@ func (t TableReference) Children() []Node {
 		nodes = append(nodes, d.Pipe)
 	} else if d.Query != nil {
 		nodes = append(nodes, d.Query)
+	} else if d.SQLServer != nil {
+		nodes = d.SQLServer.children(nodes)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		nodes = append(nodes, g.Group)

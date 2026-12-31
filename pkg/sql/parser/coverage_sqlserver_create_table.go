@@ -187,7 +187,7 @@ func (p *Parser) parseSQLServerConnection(tc *ast.TableConstraint) error {
 	conn := &ast.SQLServerConnection{}
 	tc.Tail = &ast.ConstraintTail{SQLServer: &ast.SQLServerConstraintOptions{Connection: conn}}
 	for {
-		from, err := p.parseSQLServerNodeTable()
+		from, err := p.parseSQLServerObjectName("node table")
 		if err != nil {
 			return err
 		}
@@ -195,7 +195,7 @@ func (p *Parser) parseSQLServerConnection(tc *ast.TableConstraint) error {
 			return p.expectedError("TO after source node table")
 		}
 		p.advance()
-		to, err := p.parseSQLServerNodeTable()
+		to, err := p.parseSQLServerObjectName("node table")
 		if err != nil {
 			return err
 		}
@@ -228,11 +228,11 @@ func (p *Parser) parseSQLServerConnection(tc *ast.TableConstraint) error {
 	return nil
 }
 
-func (p *Parser) parseSQLServerNodeTable() (ast.ObjectName, error) {
+func (p *Parser) parseSQLServerObjectName(expected string) (ast.ObjectName, error) {
 	from, noted := p.currentPos, p.hasLostDelimiter
 	name, quote, err := p.parseQualifiedNameQuoted()
 	if err != nil {
-		return ast.ObjectName{}, p.qualifiedNameError(err, "node table")
+		return ast.ObjectName{}, p.qualifiedNameError(err, expected)
 	}
 	n := ast.ObjectName{Name: name, Quote: quote}
 	if p.hasLostDelimiter != noted {

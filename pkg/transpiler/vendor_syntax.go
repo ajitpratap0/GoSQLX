@@ -119,7 +119,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			return strings.EqualFold(word, "with") || strings.EqualFold(word, "hash") ||
 				strings.EqualFold(word, "into")
 		case 5:
-			return strings.EqualFold(word, "index") || strings.EqualFold(word, "check") ||
+			return strings.EqualFold(word, "nodes") || strings.EqualFold(word, "index") || strings.EqualFold(word, "check") ||
 				strings.EqualFold(word, "xlock")
 		case 6:
 			return strings.EqualFold(word, "unique") || strings.EqualFold(word, "sparse") ||
@@ -138,7 +138,8 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 				strings.EqualFold(word, "forceseek") || strings.EqualFold(word, "forcescan")
 		case 10:
 			return strings.EqualFold(word, "rowguidcol") || strings.EqualFold(word, "filestream") ||
-				strings.EqualFold(word, "column_set") || strings.EqualFold(word, "connection")
+				strings.EqualFold(word, "column_set") || strings.EqualFold(word, "connection") ||
+				strings.EqualFold(word, "openrowset")
 		case 12:
 			return strings.EqualFold(word, "nonclustered") || strings.EqualFold(word, "serializable")
 		case 13:

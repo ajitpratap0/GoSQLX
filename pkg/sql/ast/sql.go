@@ -2689,6 +2689,8 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		buf.WriteByte(')')
 	} else if d.File {
 		writeStringLiteral(buf, t.Name)
+	} else if d.SQLServer != nil && d.SQLServer.Method != nil {
+		writeExpr(buf, d.SQLServer.Method)
 	} else {
 		if t.Only {
 			buf.WriteString("ONLY ")
@@ -2702,6 +2704,9 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 			writeQualifiedNameDots(buf, t.Name, t.NameQuote, t.NameDots())
 		}
 		writeTableRefNameSuffix(buf, t)
+	}
+	if x := t.SQLServerSource(); x != nil && len(x.Schema) > 0 {
+		x.writeRowsetSchema(buf, DDLStyle{})
 	}
 	writeTableRefPreAlias(buf, t, identityKeyword)
 	if t.Alias != "" && !tableAliasFollowsClause(t) {

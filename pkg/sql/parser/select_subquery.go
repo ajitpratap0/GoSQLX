@@ -473,7 +473,13 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 // parseTableFunctionCall keeps FROM and JOIN function-call references under
 // the same dialect gate and preserves their arguments for AST consumers.
 func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
-	if !p.isType(models.TokenTypeLParen) || !p.acceptsTableFunctionCall() || p.isBareTableHintListStart() {
+	if !p.isType(models.TokenTypeLParen) {
+		if p.isType(models.TokenTypePeriod) && p.dialectTyped == dialect.SQLServer {
+			return p.parseSQLServerXMLNodes(ref)
+		}
+		return nil
+	}
+	if !p.acceptsTableFunctionCall() || p.isBareTableHintListStart() {
 		return nil
 	}
 	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
@@ -497,6 +503,11 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 		p.advance() // Consume WITH
 		p.advance() // Consume ORDINALITY
 		ref.WithOrdinality = true
+	}
+	if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.SQLServer {
+		if err := p.parseSQLServerOpenRowsetSchema(ref); err != nil {
+			return err
+		}
 	}
 	return p.parseOpenXMLColumns(ref)
 }

@@ -71,6 +71,7 @@ func TestCoverageSQLServerRejectsInOtherDialects(t *testing.T) {
 		"DROP INDEX i ON t WITH (ONLINE = ON)",
 		"SELECT a INTO b ON [PRIMARY] FROM c",
 		"SELECT @a += 1",
+		"SELECT * FROM OPENROWSET(BULK 'https://x/y.csv', FORMAT = 'CSV', PARSER_VERSION = '2.0') WITH (region varchar(100), n int 2) AS r",
 		"UPDATE t WITH (ROWLOCK) SET a = 1",
 		"DELETE FROM t WITH (ROWLOCK) WHERE a = 1",
 	} {
@@ -189,6 +190,31 @@ func TestCoverageSQLServerSelectExtensions(t *testing.T) {
 	pg := parseOne(t, keywords.DialectPostgreSQL, "SELECT * FROM t (NOLOCK) AS a").(*ast.SelectStatement)
 	if r := &pg.From[0]; r.TableFunc == nil || len(r.TableHints) != 0 || r.SQLServerHintsBeforeAlias() {
 		t.Fatalf("SQL Server table hint leaked into PostgreSQL: %+v", r)
+	}
+	for _, stmt := range []ast.Statement{s, q} {
+		first := sqlOf(t, stmt)
+		if again := sqlOf(t, parseOne(t, d, first)); first != again {
+			t.Fatalf("SQL round trip: %q became %q", first, again)
+		}
+	}
+}
+
+func TestCoverageSQLServerRowsetSchemas(t *testing.T) {
+	const d = keywords.DialectSQLServer
+	s := parseOne(t, d, "SELECT T.c.query('.') FROM @x.nodes('/Root/row') AS T(c)").(*ast.SelectStatement)
+	r := &s.From[0]
+	m := r.SQLServerSource().Method
+	if r.Alias != "T" || !slices.Equal(r.ColumnAliases.Names, []string{"c"}) || m.Field != "nodes" ||
+		!m.IsCall || m.Expr.TokenLiteral() != "@x" || len(m.Args) != 1 || !slices.Contains(r.Children(), ast.Node(m)) {
+		t.Fatalf("unexpected XML rowset: %+v", r)
+	}
+	q := parseOne(t, d, "SELECT * FROM OPENROWSET(BULK 'file.csv', FORMAT = 'CSV') WITH (region varchar(100) COLLATE Latin1_General_BIN2, n int 2, p varchar(20) '$.path') AS r").(*ast.SelectStatement)
+	bulk := &q.From[0]
+	cols := bulk.SQLServerSource().Schema
+	if bulk.TableFunc.Name != "OPENROWSET" || len(cols) != 3 || cols[0].Name.Name != "region" ||
+		cols[0].Collation.Name != "Latin1_General_BIN2" || cols[1].Ordinal == nil || cols[1].Ordinal.TokenLiteral() != "2" ||
+		cols[2].Path == nil {
+		t.Fatalf("unexpected OPENROWSET schema: %+v", cols)
 	}
 	for _, stmt := range []ast.Statement{s, q} {
 		first := sqlOf(t, stmt)

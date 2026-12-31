@@ -36,6 +36,9 @@ func TestCoverageSQLServerRefusesTranslation(t *testing.T) {
 		{"SELECT a INTO b ON [PRIMARY] FROM c", "ON filegroup"},
 		{"SELECT * FROM t (NOLOCK) AS a", "NOLOCK"},
 		{"SELECT @a += 1", "+="},
+		{"SELECT T.c.query('.') FROM @x.nodes('/Root/row') AS T(c)", "XML nodes()"},
+		{"SELECT * FROM OPENROWSET(BULK 'file.csv', FORMAT = 'CSV') WITH (region varchar(100), n int 2) AS r", "OPENROWSET WITH"},
+
 		{"UPDATE t WITH (ROWLOCK) SET a = 1", "ROWLOCK"},
 		{"DELETE FROM t WITH (READPAST) WHERE a = 1", "READPAST"},
 	} {

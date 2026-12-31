@@ -37,7 +37,7 @@ func (p *Parser) parseSQLServerDropIndexes(stmt *ast.DropStatement) error {
 		if !p.matchType(models.TokenTypeComma) {
 			return nil
 		}
-		name, err := p.parseSQLServerNodeTable()
+		name, err := p.parseSQLServerObjectName("index name")
 		if err != nil {
 			return err
 		}
@@ -49,7 +49,7 @@ func (p *Parser) parseSQLServerDropIndexes(stmt *ast.DropStatement) error {
 		stmt.Names = append(stmt.Names, name.Name)
 		table = ast.ObjectName{}
 		if p.matchType(models.TokenTypeOn) {
-			table, err = p.parseSQLServerNodeTable()
+			table, err = p.parseSQLServerObjectName("table name after ON")
 			if err != nil {
 				return err
 			}

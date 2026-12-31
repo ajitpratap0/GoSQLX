@@ -1161,8 +1161,17 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 			return "SQL Server table hint " + d.TableHints[0]
 		}
 	case engineTableRef:
-		if r := addr[ast.TableReference](v); r != nil && len(r.TableHints) > 0 && r.SQLServerHintsBeforeAlias() {
-			return "SQL Server table hint " + r.TableHints[0] + " before table alias"
+		if r := addr[ast.TableReference](v); r != nil {
+			if x := r.SQLServerSource(); x != nil {
+				switch {
+				case x.HintsBeforeAlias && len(r.TableHints) > 0:
+					return "SQL Server table hint " + r.TableHints[0] + " before table alias"
+				case x.Method != nil:
+					return "SQL Server XML nodes() rowset"
+				case len(x.Schema) > 0:
+					return "SQL Server OPENROWSET WITH column schema"
+				}
+			}
 		}
 	case engineSelectInto:
 		if i := addr[ast.SelectInto](v); i != nil && i.Filegroup != nil {

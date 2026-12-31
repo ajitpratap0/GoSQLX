@@ -938,6 +938,9 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 		if m.Dialect.Query != nil {
 			releaseStatement(m.Dialect.Query, mode)
 		}
+		if x := m.Dialect.SQLServer; x != nil {
+			x.release(mode)
+		}
 		m.Dialect = nil
 	}
 	if g := tr.joinGroup(); g != nil {

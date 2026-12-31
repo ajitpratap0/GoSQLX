@@ -1649,6 +1649,8 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		sb.WriteString(")")
 	} else if d.File {
 		sb.WriteString(exprSQL(&ast.LiteralValue{Value: t.Name, Type: "string"}))
+	} else if d.SQLServer != nil && d.SQLServer.Method != nil {
+		sb.WriteString(f.exprSQL(d.SQLServer.Method))
 	} else {
 		if t.Only {
 			sb.WriteString(f.kw("ONLY"))
@@ -1663,6 +1665,9 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 			sb.WriteString(ast.QuoteQualifiedNameDots(t.Name, f.nq(t.NameQuote), t.NameDots()))
 		}
 		sb.WriteString(ast.TableRefNameSuffixSQL(t))
+	}
+	if x := t.SQLServerSource(); x != nil && len(x.Schema) > 0 {
+		sb.WriteString(x.RowsetSchemaSQL(f.ddlStyle()))
 	}
 	sb.WriteString(ast.TableRefPreAliasSQL(t, f.kw))
 	if t.Alias != "" && !ast.TableAliasFollowsClause(t) {

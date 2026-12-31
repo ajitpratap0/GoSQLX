@@ -211,3 +211,7 @@ SELECT @a += 1
 SELECT a INTO dbo.[new table] ON [my filegroup] FROM dbo.t
 SELECT a.c FROM t (ROWLOCK) a JOIN u (UPDLOCK) AS b ON a.i = b.i
 SELECT @a -= 1, @b *= 2, @c /= 3, @d %= 4, @e &= 5, @f ^= 6, @g |= 7 FROM t
+SELECT T.c.query('.') FROM @x.nodes('/Root/row') AS T(c)
+SELECT * FROM OPENROWSET(BULK 'https://x/y.csv', FORMAT = 'CSV', PARSER_VERSION = '2.0') WITH (region varchar(100), n int 2) AS r
+SELECT n.c.value('.', 'int') FROM dbo.t CROSS APPLY @x.nodes(N'/a') AS n(c)
+SELECT * FROM OPENROWSET(BULK 'example.csv', FORMAT = 'CSV') WITH ([name] varchar(100) COLLATE Latin1_General_100_BIN2_UTF8 1, [city] varchar(80) '$.city') AS b

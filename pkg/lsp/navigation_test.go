@@ -327,3 +327,39 @@ func TestReviewRename(t *testing.T) {
 		})
 	}
 }
+
+// The keywords of the statement are not uses of a name such as "select".
+// A bare word that can be a column or a whole row still refuses.
+func TestRenameToQuotedKeyword(t *testing.T) {
+	for _, tc := range []struct {
+		d             keywords.SQLDialect
+		sql, old, new string
+		want          string // empty when refused
+	}{
+		{"postgresql", "SELECT a.id FROM users a", "a.", `"select"`, `SELECT "select".id FROM users "select"`},
+		{"generic", "SELECT a.id FROM users a", "a.", `"from"`, `SELECT "from".id FROM users "from"`},
+		{"redshift", "SELECT a.id FROM users a", "a.", `"select"`, `SELECT "select".id FROM users "select"`},
+		{"sqlite", "SELECT a.id FROM users a WHERE a.id IN (1)", "a.", "[WHERE]", "SELECT [WHERE].id FROM users [WHERE] WHERE [WHERE].id IN (1)"},
+		{"bigquery", "SELECT a.id FROM users a", "a.", "`select`", "SELECT `select`.id FROM users `select`"},
+		{"postgresql", "WITH c AS (SELECT 1) SELECT * FROM c", "c AS", `"with"`, `WITH "with" AS (SELECT 1) SELECT * FROM "with"`},
+		{"postgresql", "CREATE TABLE t (id int); SELECT t.id FROM t", "t (", `"table"`, `CREATE TABLE "table" (id int); SELECT "table".id FROM "table"`},
+		{"postgresql", "SELECT name, a.id FROM users a", "a.", `"name"`, ""},
+		{"postgresql", `SELECT "select", a.id FROM users a`, "a.", `"select"`, ""},
+	} {
+		r := resolveSymbols(tc.sql, tc.d)
+		edits, err := r.rename(r.lookup(strings.Index(tc.sql, tc.old)), tc.new, true)
+		if tc.want == "" {
+			if err == nil {
+				t.Errorf("%s: %s: rename to %s was not refused", tc.d, tc.sql, tc.new)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %s: %v", tc.d, tc.sql, err)
+			continue
+		}
+		if got := applyNavigationEdits(t, tc.sql, edits, true); got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.d, got, tc.want)
+		}
+	}
+}

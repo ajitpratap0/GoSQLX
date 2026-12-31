@@ -14,7 +14,11 @@
 
 package lsp
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/internal/namequote"
+)
 
 func (r *symbolTable) finish() {
 	// Resolve the longest spelling once for each distinct leaf, not
@@ -49,6 +53,9 @@ func (r *symbolTable) finish() {
 		} else if (r.d == "generic" || r.d == "postgresql" || r.d == "redshift" || r.d == "bigquery" || r.d == "sqlite") && !r.is(i+1, "(") && !r.is(i-1, "AS") {
 			for s := t.scope; s != nil; s = s.parent {
 				if sym, ok := s.exposed[t.key]; ok {
+					if r.keyword(i) {
+						break
+					}
 					s.doubtAmbiguous(t.key, t.line)
 					sym.doubt(t.line)
 					break
@@ -84,6 +91,18 @@ func (r *symbolTable) finish() {
 	r.checkUnbound()
 }
 
+// keyword reports whether token i is syntax and cannot be a name: an
+// undelimited word that the engine reserves. A name such as "select" must
+// not be confused with the SELECT around it.
+func (r *symbolTable) keyword(i int) bool {
+	d := r.d
+	if d == "generic" {
+		d = "postgresql" // the keyword rules of the default pipeline
+	}
+	t := &r.tokens[i]
+	return t.quote == 0 && namequote.IsEngineReserved(t.word, d)
+}
+
 // A missed qualifier can survive both re-resolution and parsing. Keep
 // statement-local evidence for aliases and CTEs, file-wide evidence for
 // tables. Two passes avoid searching the entire file for each symbol.
@@ -113,6 +132,9 @@ func (r *symbolTable) checkUnbound() {
 			last := j
 			if r.is(j+1, ".") {
 				last += 2
+			}
+			if last == i && !bound && r.keyword(i) {
+				continue
 			}
 			unresolved := !bound && last > i && !r.is(j+1, "(")
 			for k := i; k <= j; k += 2 {

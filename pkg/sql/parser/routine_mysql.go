@@ -442,16 +442,19 @@ func (r *routineParser) mysqlDeclare(block *ast.ProcedureStatement) bool {
 	if name == "" {
 		return false
 	}
+	index := len(block.Names)
 	block.Names = append(block.Names, name)
 	s := &ast.ProcedureStatement{Kind: "DECLARE"}
 	var ok bool
 	switch {
 	case r.acceptWords("CURSOR"):
+		block.NameFlags.Mark(index, ast.RoutineNameNonValue)
 		if r.acceptWords("FOR") && r.currentPos < end {
 			s.Query = r.sql(end)
 			ok = true
 		}
 	case r.acceptWords("CONDITION"):
+		block.NameFlags.Mark(index, ast.RoutineNameNonValue)
 		ok = r.acceptWords("FOR") && r.mysqlCondition()
 	default:
 		for r.matchType(models.TokenTypeComma) {

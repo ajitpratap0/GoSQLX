@@ -46,6 +46,7 @@ type RoutineNameFlag uint8
 const (
 	RoutineNameQuoted RoutineNameFlag = 1 << iota
 	RoutineNameRecord
+	RoutineNameNonValue // A declaration in a separate namespace, such as a MySQL cursor.
 )
 
 // RoutineNameFlags stores binding details only up to the last marked name.

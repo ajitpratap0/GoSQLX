@@ -535,6 +535,9 @@ func pgRoutineName(name string, quoted bool) string {
 func (s *routineScope) bind(names []string, flags ast.RoutineNameFlags, qualifier string) {
 	for i, name := range names {
 		flag := flags.At(i)
+		if flag&ast.RoutineNameNonValue != 0 {
+			continue
+		}
 		if s.postgres {
 			name = pgRoutineName(name, flag&ast.RoutineNameQuoted != 0)
 		}
